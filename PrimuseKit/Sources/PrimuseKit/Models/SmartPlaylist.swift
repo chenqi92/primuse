@@ -936,8 +936,8 @@ public struct SmartPlaylistCompiledFilter: Sendable {
             return value.timeIntervalSinceReferenceDate >= threshold.timeIntervalSinceReferenceDate
         case .after(let threshold): return value > threshold
         case .before(let threshold): return value < threshold
-        case .inDay(let start, let end): return value >= start && value < end
-        case .notInDay(let start, let end): return value < start || value >= end
+        case .inDay(let start, let end): return value.timeIntervalSinceReferenceDate >= start.timeIntervalSinceReferenceDate && value < end
+        case .notInDay(let start, let end): return value < start || value.timeIntervalSinceReferenceDate >= end.timeIntervalSinceReferenceDate
         case .between(let lo, let hi):
             return value.timeIntervalSinceReferenceDate >= lo.timeIntervalSinceReferenceDate
                 && value.timeIntervalSinceReferenceDate <= hi.timeIntervalSinceReferenceDate

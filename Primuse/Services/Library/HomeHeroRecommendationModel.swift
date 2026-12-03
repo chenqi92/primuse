@@ -47,6 +47,10 @@ final class HomeHeroRecommendationModel {
     // crash-pattern: allow library-array-property active hero card recommendation songs (<= configuration.songCount, <= 24)
     private(set) var songs: [Song] = []
     private(set) var albums: [Album] = []
+    /// 推荐的这几张专辑的歌(卡片封面、拼图、详情页头图与「全部播放」用),在主线程外读好(`loadAlbumSongs`)。
+    // crash-pattern: allow library-array-property songs of the recommended albums only (<= albumCount albums)
+    private(set) var albumSongs: [String: [Song]] = [:]
+    @ObservationIgnored private var albumSongsKey: AlbumSongsKey?
     private(set) var providerName: String?
     private(set) var isLoading = false
     private(set) var revision = 0
@@ -146,9 +150,12 @@ final class HomeHeroRecommendationModel {
         if usesAI {
             var remaining = candidates
             let unit: AIRecommendationUnit = configuration.content == .albums ? .albums : .songs
+            // 候选专辑的歌在主线程外一次读完:同步读要在主线程上排目录的读连接(PM-NTWKF2)。
+            let candidateTracks = await library.albumSongsOffTheMain(albumIDs) ?? [:]
+            guard operation == generation, !Task.isCancelled else { return }
             let albumCandidates = albumIDs.compactMap { id -> AIRecommendationAlbumCandidate? in
                 guard let album = albumByID[id] else { return nil }
-                let tracks = library.albumSongs(id).filteredPlayable()
+                let tracks = (candidateTracks[id] ?? []).filteredPlayable()
                 return AIRecommendationAlbumCandidate(
                     albumKey: id, title: album.title, artist: album.artistName ?? "", genre: album.genre,
                     year: album.year, trackCount: tracks.count,
@@ -204,6 +211,43 @@ final class HomeHeroRecommendationModel {
                               songIDs: songIDs, albumIDs: chosenAlbumIDs, providerName: source,
                               usesAI: usesAI, routingSignature: routingSignature)
         if !songs.isEmpty, let data = try? JSONEncoder().encode(result) { defaults.set(data, forKey: key) }
+    }
+}
+
+extension HomeHeroRecommendationModel {
+    struct AlbumSongsKey: Equatable {
+        let albumIDs: [String]
+        let version: MusicLibrary.VisibleSongsVersion
+        /// 曲库目录的修订号(歌、成员、整份):目录变了重读。没开目录时 nil。
+        let catalog: [UInt64]?
+    }
+
+    /// 这一刻要读的那一组:在视图 body 里取,推荐换了专辑、目录变了都会换键。
+    func albumSongsKey(library: MusicLibrary) -> AlbumSongsKey {
+        let revisions = library.catalogHost?.revisions
+        return AlbumSongsKey(albumIDs: albums.map(\.id), version: library.visibleSongsVersion,
+                             catalog: revisions.map { [$0.songs, $0.membership, $0.everything] })
+    }
+
+    /// 推荐卡上这张专辑的歌:读好的那一份;界面编辑的预览(`preview` 给了)从预览歌里取,不读目录。
+    func songs(ofAlbum albumID: String, preview: [Song]? = nil) -> [Song] {
+        preview.map { $0.filter { $0.albumID == albumID } } ?? albumSongs[albumID] ?? []
+    }
+
+    /// 在主线程外读这几张专辑的歌。以前卡片、封面墙、详情页头图在 body 里各自同步读,目录的读连接被整库计算占着时
+    /// 主线程排在后面等,等过看门狗的时限就被杀(PM-NTWKF2)。重读期间留着上一份,不闪空。
+    func loadAlbumSongs(library: MusicLibrary) async {
+        let key = albumSongsKey(library: library)
+        guard key != albumSongsKey else { return }
+        guard !key.albumIDs.isEmpty else {
+            albumSongs = [:]
+            albumSongsKey = key
+            return
+        }
+        guard let loaded = await library.untilTheCatalogAnswers({ await library.albumSongsOffTheMain(key.albumIDs) }),
+              !Task.isCancelled else { return }
+        if loaded != albumSongs { albumSongs = loaded }
+        albumSongsKey = key
     }
 }
 #endif

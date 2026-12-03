@@ -251,6 +251,18 @@ final class SettingsDiscoveryTests: XCTestCase {
         XCTAssertTrue(SettingsCatalog.search("动效强度").contains { $0.id == "appearance.immersiveMotionIntensity" })
     }
 
+    /// 艺人页区块(#549)和资料库分类在同一页,搜「艺人页」或英文都找得到。
+    func testArtistPageSectionsAreSearchableNextToLibraryCategories() {
+        let id = "library.artistSections"
+        #if os(iOS)
+        XCTAssertEqual(SettingsCatalog.byID[id]?.page, .libraryDisplay)
+        XCTAssertEqual(SettingsCatalog.byID[id]?.page, SettingsCatalog.byID["library.sectionOrder"]?.page)
+        #endif
+        for query in ["艺人页", "artist page"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
+        }
+    }
+
     /// 播放时屏幕常亮只在全屏画面上起作用，从播放设置挪到了全屏效果那一页；id 不变，快捷指令照旧能开关。
     func testKeepScreenAwakeIsFoundWithTheFullscreenSettings() {
         let id = "player.keepScreenAwake"

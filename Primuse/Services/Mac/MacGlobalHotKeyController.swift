@@ -360,39 +360,13 @@ extension MacGlobalHotKeyController {
     }
 
     private static func defaultPerform(_ action: MacGlobalHotKeyAction) {
-        guard let delegate = PrimuseAppDelegate.shared else { return }
-        if let shortcutAction = action.keyboardShortcutAction {
-            delegate.performKeyboardShortcut(shortcutAction)
-            return
-        }
-        switch action {
-        case .toggleMute:
-            delegate.performToggleMute()
-        case .toggleLike:
-            delegate.performToggleLike()
-        default:
-            break
-        }
+        PrimuseAppDelegate.shared?.performKeyboardShortcut(action.keyboardShortcutAction)
     }
 }
 
 extension MacGlobalHotKeyAction {
     var localizedTitle: String {
-        switch self {
-        case .playPause: return String(localized: "play_pause")
-        case .nextTrack: return String(localized: "next_song")
-        case .previousTrack: return String(localized: "previous_song")
-        case .volumeUp: return String(localized: "volume_up")
-        case .volumeDown: return String(localized: "volume_down")
-        case .toggleMute: return String(localized: "global_hotkeys_toggle_mute")
-        case .toggleLike: return String(localized: "global_hotkeys_toggle_like")
-        case .showDesktopLyrics: return String(localized: "show_desktop_lyrics")
-        case .toggleDesktopLyricsLock: return String(localized: "toggle_desktop_lyrics_lock")
-        case .toggleLyricsIsland: return String(localized: "desktop_lyrics_island")
-        case .toggleMenuBarLyrics: return String(localized: "menu_bar_lyrics")
-        case .showMiniPlayer: return String(localized: "mini_player")
-        case .openMainWindow: return String(localized: "open_main_window")
-        }
+        keyboardShortcutAction.localizedTitle
     }
 }
 #endif

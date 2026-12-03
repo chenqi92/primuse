@@ -1,0 +1,40 @@
+#if os(tvOS)
+import Foundation
+import PrimuseKit
+import XCTest
+@testable import PrimuseTV
+
+/// Ting Reader 服务端进度按章节算出歌曲 id 再取歌。电视存的是规范化的短 id(扫描入库与装快照后的迁移都这样存),
+/// 按算出的长 id 直接问一首也对不上;电视上要换成短 id 问,没迁移完的长 id 也认。
+@MainActor
+final class TVTingReaderChapterLookupTests: XCTestCase {
+    func testChaptersStoredUnderTheTVsShortIDsAreFound() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TVTingReaderChapterLookupTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let defaultsName = "TVTingReaderChapterLookupTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        let library = MusicLibrary(storageDirectory: directory)
+        let ting = MusicSource(id: "ting-source", name: "Ting", type: .tingReader)
+        try sources.addDurably(ting)
+        func longID(_ chapterID: String) -> String { TingReaderCatalogBook.songID(sourceID: ting.id, chapterID: chapterID) }
+        func chapter(_ chapterID: String, id: String) -> Song {
+            Song(id: id, title: "Chapter \(chapterID)", fileFormat: .mp3,
+                 filePath: TingReaderAPIProtocol.trackPath(bookID: "book", chapterID: chapterID, fileExtension: "mp3"),
+                 sourceID: ting.id)
+        }
+        // 电视扫描入库的样子(短 id),和快照带来、还没迁移的长 id。
+        library.addSongs([chapter("c1", id: TVScanPipelinePolicy.canonicalSongID(longID("c1"))), chapter("c2", id: longID("c2"))])
+        await library.waitForCatalogMirror()
+        let store = TVStore(sourcesStore: sources, library: library, defaults: defaults,
+                            sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
+
+        XCTAssertEqual(library.sourceVisibleSongs(ting.id, ids: [longID("c1")])?.count, 0, "the long id alone misses the TV's row")
+        let found = store.tingReaderChapterSongs(sourceID: ting.id, ids: ["c1", "c2", "missing"].map(longID))
+        XCTAssertEqual(found.map { Set($0.compactMap { TingReaderAPIProtocol.trackReference(from: $0.filePath)?.chapterID }) },
+                       ["c1", "c2"])
+    }
+}
+#endif

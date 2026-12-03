@@ -83,8 +83,9 @@ public enum AudioStreamHeaderParser {
         let headerEnd = min(b.count, Int(clamping: readUInt64LE(b, 16) ?? 0))
         var cursor = 30
         while cursor + 24 <= headerEnd {
-            guard let size = readUInt64LE(b, cursor + 16), size >= 24 else { return nil }
-            let objectEnd = cursor + Int(clamping: size)
+            // 1 TB 以上的对象只会是坏数据:卡在这里,游标加上它才不会溢出闪退(扫描坏的 WMA 文件头时)。
+            guard let size = readUInt64LE(b, cursor + 16), size >= 24, size <= 1 << 40 else { return nil }
+            let objectEnd = cursor + Int(size)
             if Array(b[cursor..<(cursor + 16)]) == asfStreamPropertiesGUID {
                 let payload = cursor + 24
                 if payload + 54 + 16 <= min(objectEnd, b.count),
@@ -255,7 +256,7 @@ public enum AudioStreamHeaderParser {
         }
         return AudioStreamHeaderInfo(
             codec: codec,
-            sampleRate: sampleRate.isFinite && sampleRate >= 1 ? Int(sampleRate.rounded()) : nil,
+            sampleRate: plausibleSampleRate(sampleRate),
             bitDepth: bitDepth,
             channelCount: channels > 0 ? Int(channels) : nil
         )
@@ -322,11 +323,11 @@ public enum AudioStreamHeaderParser {
                         while audioCursor < field.payload.upperBound, let value = element(b, at: audioCursor) {
                             switch value.id {
                             case EBML.samplingFrequency:
-                                if let rate = float(b, value.payload), rate.isFinite, rate >= 1 {
-                                    info.sampleRate = Int(rate.rounded())
+                                if let rate = float(b, value.payload).flatMap(plausibleSampleRate) {
+                                    info.sampleRate = rate
                                 }
-                            case EBML.channels: info.channelCount = unsigned(b, value.payload).map(Int.init)
-                            case EBML.bitDepth: info.bitDepth = unsigned(b, value.payload).map(Int.init)
+                            case EBML.channels: info.channelCount = unsigned(b, value.payload).flatMap { Int(exactly: $0) }
+                            case EBML.bitDepth: info.bitDepth = unsigned(b, value.payload).flatMap { Int(exactly: $0) }
                             default: break
                             }
                             guard value.payload.upperBound > audioCursor else { break }
@@ -398,6 +399,11 @@ public enum AudioStreamHeaderParser {
         let end = allOnes ? b.count : min(b.count, start + Int(clamping: size))
         guard end >= start else { return nil }
         return EBMLElement(id: id, payload: start..<end)
+    }
+
+    /// 文件头里的采样率:非有限、小于 1 或大得离谱(坏数据;DSD1024 也才 45 MHz)的当没写,转整数前卡住免得溢出闪退。
+    static func plausibleSampleRate(_ rate: Double) -> Int? {
+        rate.isFinite && rate >= 1 && rate <= 100_000_000 ? Int(rate.rounded()) : nil
     }
 
     private static func unsigned(_ b: [UInt8], _ range: Range<Int>) -> UInt64? {

@@ -625,29 +625,29 @@ struct PodcastRegionHiddenNote: View {
 private struct PodcastContinueListeningRow: View {
     let navigation: PodcastNavigationModel
 
-    @Environment(MusicLibrary.self) private var library
-
     var body: some View {
-        let items = PodcastResumeItem.recent(in: library, limit: 12)
-        if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                PodcastSectionHeader(titleKey: "podcast_continue_listening")
-                    .padding(.horizontal, 16)
-                if items.count == 1, let item = items.first {
-                    // 只有一集时不做横滑,卡片铺满一行,不在右边留一大块空。
-                    PodcastContinueCard(item: item, width: nil) { open(item) }
-                    .frame(maxWidth: 560, alignment: .leading)
-                    .padding(.horizontal, 16)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 12) {
-                            ForEach(items, id: \.id) { item in
-                                PodcastContinueCard(item: item) { open(item) }
-                            }
-                        }
+        // 在后台算,视图求值时不读目录;第一个答案回来之前不画这一行。
+        PodcastResumeItemsHost(limit: 12) { items in
+            if !items.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    PodcastSectionHeader(titleKey: "podcast_continue_listening")
                         .padding(.horizontal, 16)
+                    if items.count == 1, let item = items.first {
+                        // 只有一集时不做横滑,卡片铺满一行,不在右边留一大块空。
+                        PodcastContinueCard(item: item, width: nil) { open(item) }
+                        .frame(maxWidth: 560, alignment: .leading)
+                        .padding(.horizontal, 16)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(alignment: .top, spacing: 12) {
+                                ForEach(items, id: \.id) { item in
+                                    PodcastContinueCard(item: item) { open(item) }
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
+                        .pmStopsAtVerticalBar()
                     }
-                    .pmStopsAtVerticalBar()
                 }
             }
         }

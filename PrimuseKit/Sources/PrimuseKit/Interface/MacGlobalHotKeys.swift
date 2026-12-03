@@ -40,22 +40,23 @@ public enum MacGlobalHotKeyAction: String, Codable, CaseIterable, Sendable {
         allCases.first { $0.hotKeyIdentifier == hotKeyIdentifier }
     }
 
-    /// Matching in-app shortcut action when one exists, so global and in-app triggers share the
-    /// same performer without duplicating dispatch logic.
-    public var keyboardShortcutAction: MacKeyboardShortcutAction? {
+    /// Matching in-app shortcut action so global and in-app triggers share the same performer
+    /// without duplicating dispatch logic.
+    public var keyboardShortcutAction: MacKeyboardShortcutAction {
         switch self {
         case .playPause: return .playPause
         case .nextTrack: return .nextTrack
         case .previousTrack: return .previousTrack
         case .volumeUp: return .volumeUp
         case .volumeDown: return .volumeDown
+        case .toggleMute: return .toggleMute
+        case .toggleLike: return .toggleLike
         case .showDesktopLyrics: return .showDesktopLyrics
         case .toggleDesktopLyricsLock: return .toggleDesktopLyricsLock
         case .toggleLyricsIsland: return .toggleLyricsIsland
         case .toggleMenuBarLyrics: return .toggleMenuBarLyrics
         case .showMiniPlayer: return .showMiniPlayer
         case .openMainWindow: return .openMainWindow
-        case .toggleMute, .toggleLike: return nil
         }
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -244,6 +245,180 @@ final class CatalogViewsAndAppShellCleanupTests: XCTestCase {
         #endif
 
         XCTAssertTrue(library.isReady)
+    }
+
+    func testSnapshotReplaceProgressUIThresholdAndTrackerState() throws {
+        XCTAssertFalse(CatalogSnapshotReplaceState.idle.showsProgressUI)
+        XCTAssertFalse(
+            CatalogSnapshotReplaceState.replacing(
+                imported: 4_999, total: 4_999, phase: .importingSongs
+            ).showsProgressUI
+        )
+        XCTAssertTrue(
+            CatalogSnapshotReplaceState.replacing(
+                imported: 0, total: 5_000, phase: .importingSongs
+            ).showsProgressUI
+        )
+        XCTAssertTrue(
+            CatalogSnapshotReplaceState.replacing(
+                imported: 24_229, total: 24_229, phase: .rebuildingGroups
+            ).showsProgressUI
+        )
+
+        let library = try makeCatalogOnlyLibrary(named: "snapshot-progress-state")
+        let tracker = try XCTUnwrap(library.catalogHost?.migrationTracker)
+        XCTAssertEqual(tracker.snapshotReplaceState, .idle)
+        XCTAssertFalse(library.showsCatalogProgressUI)
+
+        tracker.updateSnapshotReplace(.replacing(imported: 2_048, total: 24_229, phase: .importingSongs))
+        XCTAssertTrue(tracker.snapshotReplaceState.showsProgressUI)
+        XCTAssertTrue(library.showsCatalogProgressUI)
+
+        tracker.updateSnapshotReplace(.idle)
+        XCTAssertEqual(tracker.snapshotReplaceState, .idle)
+        XCTAssertFalse(library.showsCatalogProgressUI)
+    }
+
+    func testFavoriteCollectionMembershipSkipsSynchronousCatalogScanWhilePreparing() async throws {
+        let dir = rootDirectory.appendingPathComponent("preparing-hub-pins", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let seed = MusicLibrary(storageDirectory: dir, artistNameConfiguration: .defaultValue)
+        let s1 = Self.makeSong(
+            id: "prep-1", title: "Dawn", album: "Skyline", artist: "Ada", track: 1,
+            path: "/Music/Ada/Skyline/01.flac"
+        )
+        seed.addSongs([s1], affectedSourceIDs: ["source-a"], pruneMissingSongs: false)
+        let playlist = seed.createPlaylist(name: "Morning", songIDs: ["prep-1"])
+        guard case .success = await seed.persistNowAndWait() else {
+            return XCTFail("Seed library failed to persist")
+        }
+        let skyline = try XCTUnwrap(seed.catalogAlbums().first { $0.title == "Skyline" })
+        await seed.stopCatalogMirror()
+
+        let suiteName = "preparing-pins-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(true, forKey: FavoriteCollectionStore.migrationKey)
+        defaults.set(LibraryPinStorage.encode([
+            FavoriteCollectionStore.anchor,
+            QuickAccessPinReference(kind: .playlist, itemID: playlist.id),
+        ]), forKey: LibraryPinStorage.defaultsKey)
+
+        let likes = LibraryFavoritesStore(fileURL: dir.appendingPathComponent("likes.json"))
+        likes.setLiked(true, album: skyline)
+        likes.setLiked(true, artistNamed: "Ada")
+        let store = FavoriteCollectionStore(
+            defaults: defaults,
+            favorites: likes,
+            cloud: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
+        )
+
+        let preparing = MusicLibrary.makePreparing(storageDirectory: dir)
+        libraries.append(preparing)
+        XCTAssertNotNil(preparing.catalogHost)
+        XCTAssertFalse(preparing.isUsable)
+
+        XCTAssertFalse(store.answersAlbumsAndArtists(library: preparing))
+        XCTAssertNil(
+            LibraryHubPins.visible(
+                library: preparing, playlists: [playlist], folderIndex: nil, store: store
+            )
+        )
+        let preparingRefs = store.references(library: preparing)
+        XCTAssertFalse(preparingRefs.contains { $0.kind == .album || $0.kind == .artist })
+        XCTAssertTrue(preparingRefs.contains(QuickAccessPinReference(kind: .playlist, itemID: playlist.id)))
+
+        let prepared = await MusicLibrary.prepareStartup(
+            storageDirectory: dir,
+            artistNameConfiguration: .defaultValue
+        )
+        await preparing.publishAsync(prepared)
+        XCTAssertTrue(preparing.isUsable)
+
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !store.answersAlbumsAndArtists(library: preparing), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(store.answersAlbumsAndArtists(library: preparing))
+        let visible = try XCTUnwrap(
+            LibraryHubPins.visible(
+                library: preparing, playlists: [playlist], folderIndex: nil, store: store
+            )
+        )
+        XCTAssertTrue(visible.contains(QuickAccessPinReference(kind: .album, itemID: skyline.id)))
+        XCTAssertTrue(visible.contains { $0.kind == .artist })
+    }
+
+    func testReloadFromDiskInBackgroundReplacesExternalSnapshotOffMainActorAndReportsPhases() async throws {
+        let dir = rootDirectory.appendingPathComponent("async-external-replace", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let ranOnMainThread = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+        let recordedPhases = OSAllocatedUnfairLock<[(Int, Int, CatalogUpgradeMigrationPhase)]>(initialState: [])
+        let writer: @Sendable (LibraryCatalog, [Song], String?) throws -> Void = { catalog, songs, importID in
+            ranOnMainThread.withLock { $0 = Thread.isMainThread }
+            try LibraryCatalogMirror.defaultReplaceAll(
+                in: catalog,
+                songs: songs,
+                snapshotImportID: importID,
+                chunkSize: 2,
+                onProgress: { imported, total, phase in
+                    recordedPhases.withLock { $0.append((imported, total, phase)) }
+                }
+            )
+        }
+
+        let library = MusicLibrary(
+            storageDirectory: dir,
+            artistNameConfiguration: .defaultValue,
+            catalogSnapshotWriter: writer
+        )
+        libraries.append(library)
+        let oldSong = Self.makeSong(id: "old-1", title: "Old", path: "/Music/Old/01.flac")
+        library.addSongs([oldSong], affectedSourceIDs: ["source-a"], pruneMissingSongs: false)
+        guard case .success = await library.persistNowAndWait() else {
+            return XCTFail("Initial persist failed")
+        }
+
+        let incomingSongs = [
+            Self.makeSong(id: "new-1", title: "Alpha", album: "Horizon", artist: "Ada", track: 1, path: "/Music/H/01.flac"),
+            Self.makeSong(id: "new-2", title: "Beta", album: "Horizon", artist: "Ada", track: 2, path: "/Music/H/02.flac"),
+            Self.makeSong(id: "new-3", title: "Gamma", album: "Summit", artist: "Ben", albumArtist: "Ben", track: 1, path: "/Music/S/01.flac"),
+        ]
+        let incomingSnapshot = MusicLibrary.Snapshot(songs: incomingSongs, playlists: [])
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(incomingSnapshot).write(
+            to: dir.appendingPathComponent("library-cache.json"),
+            options: .atomic
+        )
+
+        await library.reloadFromDiskInBackground(preferExternalSnapshot: true)
+
+        XCTAssertEqual(ranOnMainThread.withLock { $0 }, false)
+        let phases = recordedPhases.withLock { $0 }
+        XCTAssertTrue(phases.contains { $0.0 == 2 && $0.1 == 3 && $0.2 == .importingSongs })
+        XCTAssertTrue(phases.contains { $0.0 == 3 && $0.1 == 3 && $0.2 == .importingSongs })
+        XCTAssertEqual(Set(library.songs.map(\.id)), ["new-1", "new-2", "new-3"])
+        XCTAssertEqual(Set(library.catalogAlbums().map(\.title)), ["Horizon", "Summit"])
+
+        let freshCatalog = try LibraryCatalog(path: rootDirectory.appendingPathComponent("fresh-replace.sqlite").path)
+        try? freshCatalog.setGroupingConfiguration(
+            LibraryGroupingConfiguration(unknownArtist: "Custom Unknown")
+        ) { true }
+        let freshPhases = OSAllocatedUnfairLock<[(Int, Int, CatalogUpgradeMigrationPhase)]>(initialState: [])
+        try LibraryCatalogMirror.defaultReplaceAll(
+            in: freshCatalog,
+            songs: incomingSongs,
+            snapshotImportID: "imp-1",
+            chunkSize: 2,
+            onProgress: { imported, total, phase in
+                freshPhases.withLock { $0.append((imported, total, phase)) }
+            }
+        )
+        XCTAssertTrue(freshPhases.withLock { $0 }.contains { $0.0 == 3 && $0.1 == 3 && $0.2 == .rebuildingGroups })
+        XCTAssertEqual(try freshCatalog.mirrorMetadata("snapshot.lastImportID"), "imp-1")
     }
 }
 #endif

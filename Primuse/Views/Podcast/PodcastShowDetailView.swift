@@ -190,11 +190,13 @@ struct PodcastShowDetailView: View {
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if PodcastDownloadStore.shared.isDownloaded(episode.id) {
-                Button(role: .destructive) {
+                // 删的是下载文件,单集行一般留着:不用 destructive(#475 那种集合视图断言闪退)。
+                Button {
                     PodcastDownloadStore.shared.delete(episode.id)
                 } label: {
                     Label("podcast_remove_download", systemImage: "trash")
                 }
+                .tint(.red)
             } else {
                 Button {
                     PodcastDownloadStore.shared.download(episode)

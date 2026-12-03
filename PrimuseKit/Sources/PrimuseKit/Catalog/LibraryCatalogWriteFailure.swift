@@ -14,6 +14,19 @@ public enum LibraryCatalogWriteFailure {
         }
     }
 
+    /// 写入时 SQLite 报「database disk image is malformed」(`SQLITE_CORRUPT`,含 `SQLITE_CORRUPT_INDEX`)。
+    /// 目录文件多半没坏,是某条用系统本地化比较建的索引内部先后不一致(见 `LibraryCatalog.healLocalizedIndexesAfterCorruptWrite`),
+    /// 调用方拆掉那些索引后重试一次;文件真的损坏时重试照样失败,再按持久错误处理。
+    public static func isIndexCorruption(_ error: Error) -> Bool {
+        guard let database = error as? DatabaseError else { return false }
+        return database.resultCode.primaryResultCode == .SQLITE_CORRUPT
+    }
+
+    /// 测试用:造一个「索引损坏」(`SQLITE_CORRUPT`)的写入错误。
+    public static func makeCorruptIndexErrorForTesting() -> Error {
+        DatabaseError(resultCode: .SQLITE_CORRUPT, message: "database disk image is malformed")
+    }
+
     /// 测试用:造一个一时的(`SQLITE_BUSY`)写入错误,App 的测试不必自己链接 GRDB。
     public static func makeTransientErrorForTesting() -> Error {
         DatabaseError(resultCode: .SQLITE_BUSY, message: "database is locked")

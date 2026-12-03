@@ -94,7 +94,8 @@ private struct QuickAccessCustomArtworkView: View {
             guard style == .collage else { return }
             let identity = loadIdentity
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-            let songs = memberSongs()
+            let songs = await memberSongs()
+            guard !Task.isCancelled, identity == loadIdentity else { return }
             let itemID = item.id
             watchedArtworkTokens = Set(songs.flatMap { [$0.id] + [$0.coverArtFileName].compactMap { $0 } })
             let plan = await Task.detached(priority: .utility) {
@@ -140,10 +141,11 @@ private struct QuickAccessCustomArtworkView: View {
         }
     }
 
-    private func memberSongs() -> [PrimuseKit.Song] {
+    /// 专辑、艺人的歌在主线程外读(`CatalogSongGroup.read`):一屏几张拼图卡同时在主线程上排目录的读连接会卡死(PM-NTWKF2)。
+    private func memberSongs() async -> [PrimuseKit.Song] {
         switch item {
-        case .album(let album): return library.albumSongs(album.id)
-        case .artist(let artist): return library.artistSongs(artist.id)
+        case .album(let album): return await CatalogSongGroup.album(album.id).read(library: library) ?? []
+        case .artist(let artist): return await CatalogSongGroup.artist(artist.id).read(library: library) ?? []
         case .playlist(let playlist): return library.playlistSongs(playlist.id)
         }
     }

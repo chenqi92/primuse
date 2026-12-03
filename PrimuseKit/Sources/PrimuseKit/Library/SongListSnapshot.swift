@@ -1087,7 +1087,7 @@ public enum SongListSnapshotBuilder {
             if lhsKey != rhsKey {
                 return order.isAscending ? lhsKey < rhsKey : rhsKey < lhsKey
             }
-            comparison = lhs.title.localizedCompare(rhs.title)
+            comparison = LibraryCatalogDerivedFields.compareBinary(lhs.title, rhs.title)
         case .fileName, .fileNameDescending:
             comparison = fileNames[lhsIndex].localizedStandardCompare(fileNames[rhsIndex])
         case .artist, .artistDescending:

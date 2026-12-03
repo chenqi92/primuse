@@ -752,6 +752,10 @@
 "library_preparing" = "Préparation de la bibliothèque…";
 "library_upgrade_failed_title" = "Impossible d’ouvrir la bibliothèque";
 "library_upgrade_failed_message" = "Votre musique, vos playlists et votre historique d’écoute sont toujours sur cet appareil. Rien n’a été supprimé. Vérifiez qu’il reste de l’espace libre, puis quittez et rouvrez l’app.";
+"library_upgrade_rebuilding_groups" = "Organisation des albums et des artistes…";
+"library_upgrade_keep_open_hint" = "Mise à jour de la bibliothèque pour cette version. Veuillez garder l’app ouverte.";
+"library_snapshot_updating_title" = "Mise à jour de la bibliothèque…";
+"library_snapshot_keep_open_hint" = "Application de la mise à jour. Veuillez garder l’app ouverte.";
 "cache_size" = "Taille du cache";
 "clear_cache" = "Vider le cache";
 "clear_cache_confirm" = "Supprimer tous les fichiers en cache ?";
@@ -788,6 +792,26 @@
 "silence_skipping_desc" = "Les transitions intelligentes analysent automatiquement les limites audibles. Ces options ignorent aussi les silences en lecture normale. Le mode haute fidélité ne modifie pas les limites audio.";
 "keep_albums_as_mastered" = "Conserver les albums tels que masterisés";
 "keep_albums_as_mastered_desc" = "Les pistes consécutives d’un album s’enchaînent sans coupure ni fondu.";
+"saved_transition_menu" = "Enregistrer la transition vers le morceau suivant";
+"saved_transition_editor_title" = "Transition vers le morceau suivant";
+"saved_transition_blend_start" = "Début du mélange";
+"saved_transition_before_end %@" = "%@ avant la fin de ce morceau";
+"saved_transition_next_start" = "Début du morceau suivant";
+"saved_transition_length" = "Durée du mélange";
+"saved_transition_curve" = "Courbe de fondu";
+"saved_transition_curve_smooth" = "Douce";
+"saved_transition_curve_linear" = "Linéaire";
+"saved_transition_curve_fade_in_only" = "Fondu entrant seul";
+"saved_transition_curve_fade_out_only" = "Fondu sortant seul";
+"saved_transition_preview" = "Écouter";
+"saved_transition_preview_footer" = "La lecture reprend quelques secondes avant le mélange.";
+"saved_transition_preview_unavailable" = "L’écoute est possible pendant la lecture du premier morceau, si le second vient ensuite.";
+"saved_transition_delete" = "Supprimer la transition";
+"saved_transition_crossfade_off" = "Le fondu enchaîné est désactivé. Les transitions enregistrées ne servent que s’il est activé.";
+"saved_transition_seconds %@" = "%@ s";
+"saved_transitions" = "Transitions enregistrées";
+"saved_transitions_empty" = "Aucune transition enregistrée. Enregistrez-en une depuis le menu Plus de l’écran En cours de lecture.";
+"saved_transitions_footer" = "Utilisées quand le fondu enchaîné est activé, et synchronisées avec vos autres appareils via iCloud.";
 "Crossfade Mode" = "Mode de fondu";
 "Energy-aware song boundaries" = "Limites basées sur l’énergie";
 "Fixed overlap" = "Chevauchement fixe";
@@ -3411,6 +3435,17 @@
 "keyboard_shortcuts_clear" = "Effacer le raccourci";
 "keyboard_shortcuts_recording_short" = "Enregistrement…";
 "keyboard_shortcuts_not_set" = "Non défini";
+"keyboard_shortcuts_navigation_section" = "Navigation et panneaux";
+"keyboard_shortcuts_builtin_hint" = "Raccourcis intégrés : ⌘1–⌘6 changent de section ; dans l’éditeur de paroles : Espace (Lecture/Pause), T (Marquer), ←/→ (Changer de ligne), ⌥←/⌥→ (Saut 3 s), [ / ] (Ajuster ±0,1 s), ⌘Z/⇧⌘Z (Annuler/Rétablir) et ⌘S (Enregistrer).";
+"keyboard_shortcut_seek_forward" = "Avancer de 10 s";
+"keyboard_shortcut_seek_backward" = "Reculer de 10 s";
+"keyboard_shortcut_toggle_mute" = "Couper / rétablir le son";
+"keyboard_shortcut_toggle_like" = "Aimer / ne plus aimer le morceau";
+"keyboard_shortcut_toggle_queue" = "Afficher / masquer la file";
+"keyboard_shortcut_toggle_now_playing" = "Afficher / masquer À l’écoute";
+"keyboard_shortcut_edit_tags" = "Modifier les métadonnées";
+"keyboard_shortcut_navigate_back" = "Page précédente";
+"keyboard_shortcut_navigate_forward" = "Page suivante";
 "global_hotkeys_section_title" = "Raccourcis globaux";
 "global_hotkeys_section_hint" = "Contrôlez la lecture et les paroles même en arrière-plan. Utilise les raccourcis natifs de macOS sans autorisation d’accessibilité. Les combinaisons réservées par macOS ou une autre app peuvent ne pas se déclencher.";
 "global_hotkeys_enable_title" = "Activer les raccourcis globaux";
@@ -3423,8 +3458,6 @@
 "global_hotkeys_option_only_unsupported" = "Option ou Option-Maj seuls ne peuvent pas être utilisés pour un raccourci global. Ajoutez Commande ou Contrôle.";
 "global_hotkeys_registration_failed" = "Impossible d’enregistrer ce raccourci auprès de macOS.";
 "global_hotkeys_in_app_conflict_format" = "Identique au raccourci de l’app « %@ ». Le raccourci global aura la priorité.";
-"global_hotkeys_toggle_mute" = "Couper / rétablir le son";
-"global_hotkeys_toggle_like" = "Aimer / ne plus aimer le morceau";
 
 /* MARK: - Convertisseur de paroles macOS */
 "lyrics_converter_title" = "Convertisseur de paroles";
@@ -3567,7 +3600,7 @@
 "player_blur_inactive_lyrics_description" = "Floute légèrement les paroles synchronisées sauf la ligne actuelle afin de mettre en valeur ce qui est chanté.";
 "player_lyrics_motion" = "Changement de ligne";
 "player_lyrics_motion_pulse" = "Pulsation";
-"player_lyrics_motion_description" = "Pulsation : la ligne en cours grandit, rebondit doucement puis reprend sa taille de mise en évidence. Cascade : au changement de ligne, les paroles en dessous suivent l’une après l’autre et se posent avec un léger rebond ; plus une ligne est loin de la ligne en cours, plus elle est pâle et floue. Fluide : toutes les paroles défilent ensemble jusqu’à la ligne suivante. Avec « Réduire les animations », le mode économie d’énergie ou un appareil chaud, Fluide est toujours utilisé.";
+"player_lyrics_motion_description" = "Pulsation : la ligne en cours grandit, rebondit doucement puis reprend sa taille de mise en évidence. Cascade : au changement de ligne, les paroles en dessous suivent l’une après l’autre et se posent avec un léger rebond ; plus une ligne est loin de la ligne en cours, plus elle est pâle. Fluide : toutes les paroles défilent ensemble jusqu’à la ligne suivante. Avec « Réduire les animations », le mode économie d’énergie ou un appareil chaud, Fluide est toujours utilisé.";
 "player_lyrics_motion_standard" = "Fluide";
 "player_lyrics_motion_cascade" = "Cascade";
 "screen_idle_title" = "Garder l’écran allumé pendant la lecture";
@@ -4476,6 +4509,10 @@
 "artist_most_played_albums" = "Albums les plus écoutés";
 "artist_releases" = "Sorties";
 "artist_appears_on" = "Apparaît sur";
+"artist_sections_title" = "Organiser les sections";
+"artist_sections_settings_label" = "Sections de la page d’artiste";
+"artist_sections_footer" = "Faites glisser pour réorganiser. Les sections désactivées sont masquées. « Tous les morceaux » reste toujours en bas.";
+"artist_section_latest_release" = "Dernière sortie";
 "ai_recommendation_stream_progress_format" = "%d recommandations reçues. Écoutez-les pendant que la suite arrive…";
 "ai_recommendation_stream_partial_format" = "%d recommandations complètes conservées. Écoutez-les ou chargez-en d’autres.";
 "ai_recommendation_stream_retained_format" = "Actualisation inachevée. Vos %d recommandations précédentes restent disponibles.";
@@ -6538,7 +6575,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Ces paroles ne tiennent pas dans du texte LRC";
 "lyrics_editor_source_text_unavailable_title" = "Modification en texte LRC impossible";
 "lyrics_editor_source_text_unavailable_message" = "Ces paroles contiennent un minutage mot à mot, des traductions, des chœurs ou une structure TTML que le texte LRC ferait perdre.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Ces paroles contiennent un minutage mot à mot, des traductions, des chœurs ou une structure TTML que le texte LRC ferait perdre. Vous pouvez modifier directement le fichier d’origine dans « Sources des paroles ».";
+"lyrics_editor_source_text_unavailable_sources_message" = "Ces paroles contiennent des fins de mots explicites, des traductions, des chœurs ou une structure TTML que le texte LRC supprimerait (les débuts de mots sont conservés). Modifiez la source TTML ou convertissez en texte LRC.";
+"lyrics_editor_edit_ttml_source" = "Modifier la source TTML";
+"lyrics_editor_convert_lrc_source" = "Convertir en texte LRC";
 "lyrics_sources_title" = "Sources des paroles";
 "lyrics_sources_loading" = "Recherche des fichiers de paroles…";
 "lyrics_sources_count %lld" = "Sources des paroles : %lld";

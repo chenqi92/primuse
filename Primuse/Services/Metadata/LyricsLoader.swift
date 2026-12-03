@@ -848,12 +848,12 @@ enum LyricsLoader {
         MetadataAssetStore.embeddedLyricsDocument(for: variant, in: alternatives)
     }
 
-    /// 读标签时因为歌旁边有歌词文件而没进缓存的内嵌歌词。源里读不到歌词文件时先用它,
-    /// 再去在线找; 用上了就写进缓存, 下次直接命中。
+    /// 文件里的内嵌歌词: 读标签时存下的副本, 副本不在就现读一次文件(`EmbeddedLyricsProbe`)。
+    /// 源里读不到歌词文件时先用它, 再去在线找; 用上了就写进缓存, 下次直接命中。
     static func embeddedFallbackLyrics(for song: Song) async -> [LyricLine]? {
         let store = MetadataAssetStore.shared
         guard await !store.hasUserClearedLyrics(forSongID: song.id) else { return nil }
-        guard let fallback = await store.embeddedFallbackLyrics(forSongID: song.id),
+        guard let fallback = await EmbeddedLyricsProbe.fallback(for: song),
               let embedded = await store.preferredEmbeddedLyrics(forSongID: song.id, fallback: fallback),
               !Task.isCancelled else { return nil }
         let wrote = await store.replaceLyricsIfUnchanged(

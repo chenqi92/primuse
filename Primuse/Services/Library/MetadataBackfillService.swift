@@ -1877,22 +1877,15 @@ extension MetadataBackfillService {
         let peerCovers = peerCoverKeyBySongID
         let workReasons = makeRowWorkReasons()
         inspectedArtworkDeferralTask = Task { [weak self] in
-            let scan = Task.detached(priority: .utility) {
-                var ids = Set<String>()
-                try? stream.forEachSongWithMaintenance(store: store) { song, row in
-                    guard readable.contains(song.sourceID), !song.isCueTrack, !song.isStreamDescriptor,
-                          peerCovers[song.id] == nil else { return true }
-                    if row.flags.contains(.titleChecked), workReasons(song, row) == .artwork { ids.insert(song.id) }
-                    return true
+            // 遍历出错就再走一趟,不拿半截当整份(见 `artworkOnlyCandidates`)。
+            var candidates: Set<String>?
+            for _ in 0..<3 where candidates == nil && !Task.isCancelled {
+                let scan = Task.detached(priority: .utility) {
+                    Self.artworkOnlyCandidates(stream, store: store, readable: readable, peerCovers: peerCovers, workReasons)
                 }
-                return Task.isCancelled ? Set<String>() : ids
+                candidates = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
             }
-            let candidates = await withTaskCancellationHandler {
-                await scan.value
-            } onCancel: {
-                scan.cancel()
-            }
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let candidates, let self else { return }
             self.inspectedArtworkDeferralTask = nil
             // 筛选期间可能换源、补好标签或收到同伴封面, 只应用仍满足条件的结果。
             let currentSources = self.backfillableSourceIDs().intersection(self.manuallyReadableSourceIDs())

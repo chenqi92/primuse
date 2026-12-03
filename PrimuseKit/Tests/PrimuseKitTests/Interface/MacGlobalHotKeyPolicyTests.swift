@@ -19,21 +19,21 @@ struct MacGlobalHotKeyPolicyTests {
         }
     }
 
-    @Test("Global actions map cleanly to shared in-app shortcut actions where overlapping")
+    @Test("Every global action maps 1-to-1 to a shared in-app shortcut action")
     func mapsToSharedKeyboardShortcutActions() {
         #expect(MacGlobalHotKeyAction.playPause.keyboardShortcutAction == .playPause)
         #expect(MacGlobalHotKeyAction.nextTrack.keyboardShortcutAction == .nextTrack)
         #expect(MacGlobalHotKeyAction.previousTrack.keyboardShortcutAction == .previousTrack)
         #expect(MacGlobalHotKeyAction.volumeUp.keyboardShortcutAction == .volumeUp)
         #expect(MacGlobalHotKeyAction.volumeDown.keyboardShortcutAction == .volumeDown)
+        #expect(MacGlobalHotKeyAction.toggleMute.keyboardShortcutAction == .toggleMute)
+        #expect(MacGlobalHotKeyAction.toggleLike.keyboardShortcutAction == .toggleLike)
         #expect(MacGlobalHotKeyAction.showDesktopLyrics.keyboardShortcutAction == .showDesktopLyrics)
         #expect(MacGlobalHotKeyAction.toggleDesktopLyricsLock.keyboardShortcutAction == .toggleDesktopLyricsLock)
         #expect(MacGlobalHotKeyAction.toggleLyricsIsland.keyboardShortcutAction == .toggleLyricsIsland)
         #expect(MacGlobalHotKeyAction.toggleMenuBarLyrics.keyboardShortcutAction == .toggleMenuBarLyrics)
         #expect(MacGlobalHotKeyAction.showMiniPlayer.keyboardShortcutAction == .showMiniPlayer)
         #expect(MacGlobalHotKeyAction.openMainWindow.keyboardShortcutAction == .openMainWindow)
-        #expect(MacGlobalHotKeyAction.toggleMute.keyboardShortcutAction == nil)
-        #expect(MacGlobalHotKeyAction.toggleLike.keyboardShortcutAction == nil)
     }
 
     @Test("Global hotkeys reject bare, Shift-only, Option-only, Option-Shift, and reserved combos")

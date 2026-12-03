@@ -752,6 +752,10 @@
 "library_preparing" = "Mediathek wird vorbereitet …";
 "library_upgrade_failed_title" = "Mediathek konnte nicht geöffnet werden";
 "library_upgrade_failed_message" = "Deine Musik, Playlists und dein Hörverlauf befinden sich weiterhin auf diesem Gerät. Es wurde nichts gelöscht. Stelle sicher, dass genügend Speicherplatz frei ist, und beende und öffne die App dann erneut.";
+"library_upgrade_rebuilding_groups" = "Alben und Künstler werden geordnet …";
+"library_upgrade_keep_open_hint" = "Mediathek wird für diese Version aktualisiert. Bitte die App geöffnet lassen.";
+"library_snapshot_updating_title" = "Mediathek wird aktualisiert …";
+"library_snapshot_keep_open_hint" = "Mediatheksdaten werden übernommen. Bitte die App geöffnet lassen.";
 "cache_size" = "Cachegröße";
 "clear_cache" = "Cache leeren";
 "clear_cache_confirm" = "Alle zwischengespeicherten Dateien löschen?";
@@ -788,6 +792,26 @@
 "silence_skipping_desc" = "Intelligente Übergänge analysieren hörbare Grenzen automatisch. Diese Schalter überspringen Stille auch bei normaler Wiedergabe. Im High-Fidelity-Modus bleiben Audiogrenzen unverändert.";
 "keep_albums_as_mastered" = "Alben wie gemastert belassen";
 "keep_albums_as_mastered_desc" = "Aufeinanderfolgende Titel eines Albums laufen lückenlos, ohne Überblendung.";
+"saved_transition_menu" = "Übergang zum nächsten Titel speichern";
+"saved_transition_editor_title" = "Übergang zum nächsten Titel";
+"saved_transition_blend_start" = "Überblendung beginnt bei";
+"saved_transition_before_end %@" = "%@ vor dem Ende dieses Titels";
+"saved_transition_next_start" = "Nächster Titel beginnt bei";
+"saved_transition_length" = "Länge der Überblendung";
+"saved_transition_curve" = "Blendkurve";
+"saved_transition_curve_smooth" = "Weich";
+"saved_transition_curve_linear" = "Linear";
+"saved_transition_curve_fade_in_only" = "Nur einblenden";
+"saved_transition_curve_fade_out_only" = "Nur ausblenden";
+"saved_transition_preview" = "Anhören";
+"saved_transition_preview_footer" = "Die Wiedergabe beginnt einige Sekunden vor der Überblendung.";
+"saved_transition_preview_unavailable" = "Anhören geht, solange der erste Titel läuft und der zweite als Nächstes kommt.";
+"saved_transition_delete" = "Übergang löschen";
+"saved_transition_crossfade_off" = "Überblenden ist aus. Gespeicherte Übergänge werden nur verwendet, wenn es an ist.";
+"saved_transition_seconds %@" = "%@ s";
+"saved_transitions" = "Gespeicherte Übergänge";
+"saved_transitions_empty" = "Noch keine gespeicherten Übergänge. Speichere einen über das Menü „Mehr“ in der aktuellen Wiedergabe.";
+"saved_transitions_footer" = "Werden verwendet, wenn Überblenden an ist, und über iCloud mit deinen anderen Geräten synchronisiert.";
 "Crossfade Mode" = "Überblendmodus";
 "Energy-aware song boundaries" = "Energieabhängige Titelgrenzen";
 "Fixed overlap" = "Feste Überlappung";
@@ -3411,6 +3435,17 @@
 "keyboard_shortcuts_clear" = "Kurzbefehl löschen";
 "keyboard_shortcuts_recording_short" = "Aufnahme…";
 "keyboard_shortcuts_not_set" = "Nicht festgelegt";
+"keyboard_shortcuts_navigation_section" = "Navigation & Bereiche";
+"keyboard_shortcuts_builtin_hint" = "Integrierte Kurzbefehle: ⌘1–⌘6 wechseln Seitenleisten-Bereiche; im Liedtext-Editor: Leertaste (Wiedergabe/Pause), T (Zeitmarke), ←/→ (Zeile wechseln), ⌥←/⌥→ (3 Sek. springen), [ / ] (±0,1 Sek.), ⌘Z/⇧⌘Z (Widerrufen/Wiederholen), ⌘S (Sichern).";
+"keyboard_shortcut_seek_forward" = "10 Sek. vorwärts";
+"keyboard_shortcut_seek_backward" = "10 Sek. zurück";
+"keyboard_shortcut_toggle_mute" = "Stumm / Ton an";
+"keyboard_shortcut_toggle_like" = "Aktuellen Titel favorisieren / entfernen";
+"keyboard_shortcut_toggle_queue" = "Warteschlange ein-/ausblenden";
+"keyboard_shortcut_toggle_now_playing" = "Aktuelle Wiedergabe ein-/ausblenden";
+"keyboard_shortcut_edit_tags" = "Titel-Tags bearbeiten";
+"keyboard_shortcut_navigate_back" = "Zurück navigieren";
+"keyboard_shortcut_navigate_forward" = "Vorwärts navigieren";
 "global_hotkeys_section_title" = "Globale Kurzbefehle";
 "global_hotkeys_section_hint" = "Steuere Wiedergabe und Desktop-Liedtexte auch im Hintergrund. Nutzt native macOS-Hotkeys ohne Bedienungshilfen-Berechtigung. Von macOS oder anderen Apps reservierte Kombinationen werden möglicherweise nicht ausgelöst.";
 "global_hotkeys_enable_title" = "Globale Kurzbefehle aktivieren";
@@ -3423,8 +3458,6 @@
 "global_hotkeys_option_only_unsupported" = "Option oder Option-Shift allein kann nicht als globaler Kurzbefehl verwendet werden. Füge Command oder Control hinzu.";
 "global_hotkeys_registration_failed" = "Kurzbefehl konnte nicht bei macOS registriert werden.";
 "global_hotkeys_in_app_conflict_format" = "Entspricht dem App-Kurzbefehl „%@“. Der globale Kurzbefehl hat Vorrang.";
-"global_hotkeys_toggle_mute" = "Stumm / Ton an";
-"global_hotkeys_toggle_like" = "Aktuellen Titel favorisieren / entfernen";
 
 /* MARK: - macOS Liedtextkonverter */
 "lyrics_converter_title" = "Liedtextkonverter";
@@ -3567,7 +3600,7 @@
 "player_blur_inactive_lyrics_description" = "Synchronisierte Liedtexte außer der aktuellen Zeile werden leicht weichgezeichnet, damit die aktuelle Zeile hervorsticht.";
 "player_lyrics_motion" = "Zeilenwechsel";
 "player_lyrics_motion_pulse" = "Pulsieren";
-"player_lyrics_motion_description" = "Pulsieren: Die aktuelle Zeile wird größer, federt sanft zurück und nimmt ihre hervorgehobene Größe an. Kaskade: Beim Zeilenwechsel folgen die Zeilen darunter nacheinander und federn sanft ein; je weiter eine Zeile von der aktuellen entfernt ist, desto blasser und unschärfer. Fließend: Der ganze Text scrollt gemeinsam zur nächsten Zeile. Bei „Bewegung reduzieren“, im Stromsparmodus oder bei heißem Gerät immer Fließend.";
+"player_lyrics_motion_description" = "Pulsieren: Die aktuelle Zeile wird größer, federt sanft zurück und nimmt ihre hervorgehobene Größe an. Kaskade: Beim Zeilenwechsel folgen die Zeilen darunter nacheinander und federn sanft ein; je weiter eine Zeile von der aktuellen entfernt ist, desto blasser. Fließend: Der ganze Text scrollt gemeinsam zur nächsten Zeile. Bei „Bewegung reduzieren“, im Stromsparmodus oder bei heißem Gerät immer Fließend.";
 "player_lyrics_motion_standard" = "Fließend";
 "player_lyrics_motion_cascade" = "Kaskade";
 "screen_idle_title" = "Bildschirm beim Abspielen anlassen";
@@ -4476,6 +4509,10 @@
 "artist_most_played_albums" = "Meistgespielte Alben";
 "artist_releases" = "Veröffentlichungen";
 "artist_appears_on" = "Erscheint auf";
+"artist_sections_title" = "Bereiche anordnen";
+"artist_sections_settings_label" = "Bereiche der Künstlerseite";
+"artist_sections_footer" = "Zum Sortieren ziehen. Ausgeschaltete Bereiche werden ausgeblendet. „Alle Titel“ bleibt immer ganz unten.";
+"artist_section_latest_release" = "Neueste Veröffentlichung";
 "ai_recommendation_stream_progress_format" = "%d Empfehlungen erhalten. Schon anhören, während weitere eintreffen…";
 "ai_recommendation_stream_partial_format" = "%d vollständige Empfehlungen behalten. Abspielen oder weitere laden.";
 "ai_recommendation_stream_retained_format" = "Aktualisierung nicht abgeschlossen. Die vorherigen %d Empfehlungen bleiben verfügbar.";
@@ -6538,7 +6575,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Dieser Songtext passt nicht in LRC-Text";
 "lyrics_editor_source_text_unavailable_title" = "Nicht als LRC-Text bearbeitbar";
 "lyrics_editor_source_text_unavailable_message" = "Dieser Songtext enthält wortgenaue Zeiten, Übersetzungen, Hintergrundgesang oder TTML-Struktur, die als LRC-Text verloren gingen.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Dieser Songtext enthält wortgenaue Zeiten, Übersetzungen, Hintergrundgesang oder TTML-Struktur, die als LRC-Text verloren gingen. Unter „Songtextquellen“ kannst du die Originaldatei direkt bearbeiten.";
+"lyrics_editor_source_text_unavailable_sources_message" = "Dieser Songtext enthält explizite Wortenden, Übersetzungen, Hintergrundgesang oder TTML-Struktur, die als LRC-Text entfallen (Wort-Startzeiten bleiben erhalten). Bearbeite direkt den TTML-Quelltext oder wandle ihn in LRC-Text um.";
+"lyrics_editor_edit_ttml_source" = "TTML-Quelltext bearbeiten";
+"lyrics_editor_convert_lrc_source" = "Als LRC-Text bearbeiten";
 "lyrics_sources_title" = "Songtextquellen";
 "lyrics_sources_loading" = "Songtextdateien werden gesucht …";
 "lyrics_sources_count %lld" = "Liedtextquellen: %lld";

@@ -26,7 +26,7 @@ struct LyricsEditorView: View {
     let onStageVersions: (([String: LyricsVersionDraft]) -> Void)?
     let onVersionsChanged: ((Set<String>) async -> Void)?
 
-    @Environment(AudioPlayerService.self) private var player
+    @Environment(AudioPlayerService.self) var player
     @Environment(MusicLibrary.self) private var library
     @Environment(MusicIntelligenceService.self) private var intelligence
     @Environment(SourceManager.self) private var sourceManager
@@ -37,25 +37,28 @@ struct LyricsEditorView: View {
 
     @State private var document: LyricsEditorDocument
     @State private var originalDocument: LyricsEditorDocument
-    @State private var mode: Mode = .text
+    @State var mode: Mode = .text
     @State private var sourceText: String
     @State private var sourceBaselineText = ""
-    @State private var showSourceEditor = false
-    /// 点了「LRC 源码」但这份歌词装不进 LRC：说明原因，给出去歌词来源改原文的路。
+    @State private var sourceEditorFormat: SourceEditorFormat = .lrc
+    @State private var sourceEditorErrorMessage: String?
+    @State var showSourceEditor = false
+    /// 点了「LRC 文本」但这份歌词装不进 LRC：提供编辑 TTML 原文、转为 LRC 文本或去歌词来源的路径。
     @State private var showSourceTextUnavailable = false
     @State private var playbackTime: TimeInterval = 0
     @State private var timingSession: LyricsTimingSession
     /// 文本模式中展开微调的逐字单元。用行 UUID 而不是下标，拖动排序后仍指向
     /// 同一行。
     @State private var selectedTextSyllable: SyllableSelection?
+    @State private var syllableTextDraft = ""
     /// 打轴模式在逐字行内的游标；行级歌词保持 nil，继续走原有逐句流程。
     @State private var timingSyllableIndex: Int?
     /// 打轴页进入时跟随当前播放句；用户手动前后切换或打点后暂停跟随，避免游标
     /// 在手指操作期间被播放进度抢走。
     @State private var timingFollowsPlayback = false
-    @State private var showShiftPanel = false
-    @State private var showUnstampedWarning = false
-    @State private var showTimingRepair = false
+    @State var showShiftPanel = false
+    @State var showUnstampedWarning = false
+    @State var showTimingRepair = false
     @State private var adjustsWholeTimeline = true
     @State private var timelineWasComplete: Bool
     /// 整体偏移用"基线 + 待定量"模型:每次都从基线重算,而不是在当前值上累加。
@@ -66,24 +69,23 @@ struct LyricsEditorView: View {
     /// 打轴模式下强制展开,否则看不见自己打到哪了。
     @State private var showTimestamps = true
     /// 粘贴后的拆句预览。非 nil 时占满整屏,让用户先确认拆得对不对再落库。
-    @State private var pasteDraft: LyricsTextTools.SplitResult?
+    @State var pasteDraft: LyricsTextTools.SplitResult?
     /// 边听边写。歌在放,打字 + 回车即记时间戳。
     @State private var isLiveWriting = false
     @State private var liveDraft = ""
-    @State private var showClearConfirm = false
-    @State private var alignmentDraft: LyricAlignmentDraft?
-    @State private var isTranscribingAudio = false
+    @State var showClearConfirm = false
+    @State var alignmentDraft: LyricAlignmentDraft?
+    @State var isTranscribingAudio = false
     @State private var audioTranscriptionTask: Task<Void, Never>?
     @State private var didAutoStartAudioTranscription = false
-    @State private var showsTranscriptionOptions = false
-    @State private var showTranscriptionReplaceConfirm = false
+    @State var showsTranscriptionOptions = false
     @State private var transcriptionMessage: String?
     @State private var versionEntries: [LyricsDocumentCatalog.Entry] = []
     @State private var versionDrafts: [String: LyricsVersionDraft]
     @State private var openedVersion: LyricsVersionDraft?
     @State private var keepsPreviousVersions = false
     @State private var canChangePlaybackVersion = false
-    @State private var versionBusy = false
+    @State var versionBusy = false
     @State private var versionError: String?
     @State private var removal: VersionRemoval?
     @State private var versionLabels: [String: String] = [:]
@@ -92,14 +94,16 @@ struct LyricsEditorView: View {
     @State private var showsOtherLyricsSources = false
     @State private var changedFromSources = false
 
-    @FocusState private var focusedLine: UUID?
-    @FocusState private var focusedTranslationLine: UUID?
-    @FocusState private var focusedRomanizationLine: UUID?
-    @FocusState private var liveDraftFocused: Bool
+    @FocusState var focusedLine: UUID?
+    @FocusState var focusedTranslationLine: UUID?
+    @FocusState var focusedRomanizationLine: UUID?
+    @FocusState var focusedSyllable: SyllableSelection?
+    @FocusState var liveDraftFocused: Bool
 
     enum Mode { case timing, text }
+    private enum SourceEditorFormat { case lrc, ttml }
 
-    private struct SyllableSelection: Hashable {
+    struct SyllableSelection: Hashable {
         let lineID: UUID
         let index: Int
     }
@@ -152,7 +156,7 @@ struct LyricsEditorView: View {
     }
 
     var body: some View {
-        content
+        content.macLyricsEditorShortcuts(self)
             .task(id: song.id) { await loadVersions(preservesInitialChanges: true) }
             .sheet(isPresented: $showsOtherLyricsSources, onDismiss: reloadEditedSources) {
                 LyricsSourcesView(song: library.song(id: song.id) ?? song, editorHasUnsavedChanges: false) { _ in
@@ -184,36 +188,26 @@ struct LyricsEditorView: View {
                 }
             }
             .sheet(isPresented: $showsTranscriptionOptions) {
-                SongTranscriptionOptions(song: song, method: initialTranscriptionMethod) { method, language in
+                SongTranscriptionOptions(
+                    song: song,
+                    method: initialTranscriptionMethod,
+                    replacesExistingLyrics: !document.lines.isEmpty
+                ) { method, language in
                     showsTranscriptionOptions = false
                     startAudioTranscriptionTask(method: method, language: language)
                 }
             }
             .task(id: "\(song.id)#\(autoStartsAudioTranscription)") {
                 guard autoStartsAudioTranscription,
-                      !didAutoStartAudioTranscription,
-                      document.lines.isEmpty else { return }
+                      !didAutoStartAudioTranscription else { return }
                 didAutoStartAudioTranscription = true
                 requestAudioTranscription()
             }
             .onDisappear {
-                audioTranscriptionTask?.cancel()
-                audioTranscriptionTask = nil
+                cancelAudioTranscription()
                 LyricsWriteback.cancelNewVersionRequest(forSongID: song.id)
             }
             .sheet(isPresented: $showTimingRepair) { timingRepairSheet }
-            #if os(macOS)
-            // iOS 的这个确认挂在顶栏的「⋯」上（见 editorActionsMenu）。
-            .confirmationDialog(
-                String(localized: "ai_audio_transcription_replace_title"),
-                isPresented: $showTranscriptionReplaceConfirm,
-                titleVisibility: .visible
-            ) {
-                transcriptionReplaceActions
-            } message: {
-                Text(String(localized: "ai_audio_transcription_replace_message"))
-            }
-            #endif
             .alert(
                 String(localized: "ai_audio_transcription_title"),
                 isPresented: Binding(
@@ -229,8 +223,10 @@ struct LyricsEditorView: View {
                 String(localized: "lyrics_editor_source_text_unavailable_title"),
                 isPresented: $showSourceTextUnavailable
             ) {
+                Button(String(localized: "lyrics_editor_edit_ttml_source")) { openSourceEditor(as: .ttml) }
+                Button(String(localized: "lyrics_editor_convert_lrc_source")) { openSourceEditor(as: .lrc) }
                 Button(String(localized: "lyrics_sources_title")) { showLyricsSources() }
-                Button(String(localized: "done"), role: .cancel) {}
+                Button(String(localized: "cancel"), role: .cancel) {}
             } message: {
                 Text(String(localized: "lyrics_editor_source_text_unavailable_sources_message"))
             }
@@ -263,6 +259,7 @@ struct LyricsEditorView: View {
                         focusedLine = nil
                         focusedTranslationLine = nil
                         focusedRomanizationLine = nil
+                        focusedSyllable = nil
                     }
                 }
             }
@@ -286,10 +283,15 @@ struct LyricsEditorView: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 13) {
+                if isTranscribingAudio {
+                    ProgressView().controlSize(.small)
+                }
                 editorActionsMenu
                 Button(String(localized: "done")) { requestReplacingCommit() }
                     .accessibilityIdentifier("lyrics.editor.done")
                     .font(.subheadline.weight(.semibold))
+                    .disabled(isTranscribingAudio || versionBusy)
+                    .opacity(isTranscribingAudio || versionBusy ? 0.45 : 1)
                     // 挂在「完成」上，弹框从按钮长出来而不是贴在整页边缘。
                     .confirmationDialog(
                         String(localized: "lyrics_editor_unstamped_warning_title"),
@@ -366,7 +368,9 @@ struct LyricsEditorView: View {
                         } else {
                             Image(systemName: "waveform.badge.mic")
                         }
-                        Text(String(localized: "ai_audio_transcription_action"))
+                        Text(String(localized: isTranscribingAudio
+                                    ? "ai_audio_transcription_working"
+                                    : "ai_audio_transcription_action"))
                     }
                     .font(PMFont.bodyM)
                     .foregroundStyle(PMColor.brand)
@@ -392,6 +396,7 @@ struct LyricsEditorView: View {
                     .background(PMColor.glassBtn, in: .rect(cornerRadius: PMRadius.s))
                 }
                 .buttonStyle(.plain)
+                .disabled(isTranscribingAudio)
             }
             Button {
                 openSourceEditor()
@@ -401,12 +406,13 @@ struct LyricsEditorView: View {
                     systemImage: "chevron.left.forwardslash.chevron.right"
                 )
                 .font(PMFont.bodyM)
-                .foregroundStyle(document.permitsSourceTextEditing ? PMColor.textMuted : PMColor.textFaint)
+                .foregroundStyle(document.canOpenDirectlyAsELRCSource ? PMColor.textMuted : PMColor.textFaint)
                 .padding(.horizontal, 10)
                 .frame(height: 26)
                 .background(PMColor.glassBtn, in: .rect(cornerRadius: PMRadius.s))
             }
             .buttonStyle(.plain)
+            .disabled(isTranscribingAudio)
         }
         .padding(.horizontal, PMSpace.m16)
         .padding(.vertical, PMSpace.s10)
@@ -493,6 +499,7 @@ struct LyricsEditorView: View {
                         .background(PMColor.glassBtn, in: .rect(cornerRadius: PMRadius.s))
                 }
                 .buttonStyle(.plain)
+                .disabled(isTranscribingAudio || versionBusy)
                 .help(String(localized: "lyrics_version_save_as_new_hint"))
             }
 
@@ -507,6 +514,8 @@ struct LyricsEditorView: View {
                     .background(PMColor.brand, in: .rect(cornerRadius: PMRadius.s))
             }
             .buttonStyle(.plain)
+            .disabled(isTranscribingAudio || versionBusy)
+            .opacity(isTranscribingAudio || versionBusy ? 0.5 : 1)
             .keyboardShortcut(.defaultAction)
             .accessibilityIdentifier("lyrics.editor.done")
         }
@@ -536,7 +545,28 @@ struct LyricsEditorView: View {
                 }
             }
         }
-        .disabled(versionBusy)
+        .disabled(versionBusy || isTranscribingAudio)
+        .overlay {
+            if isTranscribingAudio { transcribingOverlay }
+        }
+    }
+
+    private var transcribingOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.18)
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("ai_audio_transcription_working")
+                    .font(.subheadline.weight(.medium))
+                Button(String(localized: "cancel")) { cancelAudioTranscription() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 18)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .ignoresSafeArea()
     }
 
     // MARK: - 零歌词空状态
@@ -718,7 +748,9 @@ struct LyricsEditorView: View {
         focusedLine = nil
         focusedTranslationLine = nil
         focusedRomanizationLine = nil
+        focusedSyllable = nil
         selectedTextSyllable = nil
+        syllableTextDraft = ""
         shiftBaseline = nil
         timingSession = LyricsTimingSession(document: document)
         prepareTimingSession()
@@ -746,9 +778,9 @@ struct LyricsEditorView: View {
                 return LyricsEditorDocument(lyricLines: LyricsContentParser.parseText(original.text))
             }.value
             try Task.checkCancellation()
-            let hadChanges = !document.hasSameContent(as: originalDocument)
-            let current = initial && hadChanges ? document : fromFile
-            let baseline = initial && hadChanges ? originalDocument : fromFile
+            let preserveCurrent = initial && (!document.hasSameContent(as: originalDocument) || isTranscribingAudio)
+            let current = preserveCurrent ? document : fromFile
+            let baseline = preserveCurrent ? originalDocument : fromFile
             displayVersion(LyricsVersionDraft(entry: entry, original: original, baseline: baseline, document: current))
         } catch is CancellationError {
             return
@@ -1007,19 +1039,26 @@ struct LyricsEditorView: View {
 
     private func requestAudioTranscription() {
         guard canTranscribeSongAudio, !isTranscribingAudio else { return }
-        guard document.lines.isEmpty else {
-            showTranscriptionReplaceConfirm = true
-            return
-        }
         showsTranscriptionOptions = true
     }
 
     private func startAudioTranscriptionTask(method: SongTranscriptionMethod, language: String?) {
+        guard canTranscribeSongAudio, !isTranscribingAudio else { return }
         audioTranscriptionTask?.cancel()
+        isTranscribingAudio = true
         audioTranscriptionTask = Task { @MainActor in
+            defer {
+                isTranscribingAudio = false
+                audioTranscriptionTask = nil
+            }
             await transcribeSongAudio(method: method, language: language)
-            audioTranscriptionTask = nil
         }
+    }
+
+    private func cancelAudioTranscription() {
+        audioTranscriptionTask?.cancel()
+        audioTranscriptionTask = nil
+        isTranscribingAudio = false
     }
 
     private struct LocalTranscriptionInput {
@@ -1029,10 +1068,6 @@ struct LyricsEditorView: View {
     }
 
     private func transcribeSongAudio(method: SongTranscriptionMethod, language: String?) async {
-        guard canTranscribeSongAudio, !isTranscribingAudio else { return }
-        isTranscribingAudio = true
-        defer { isTranscribingAudio = false }
-
         let baseline = document
         do {
             let input: LocalTranscriptionInput
@@ -1088,10 +1123,12 @@ struct LyricsEditorView: View {
                     transcriptionMessage = String(localized: "ai_audio_transcription_no_speech")
                     return
                 }
-                guard document == baseline else {
+                guard document.hasSameContent(as: baseline) else {
                     transcriptionMessage = String(localized: "ai_audio_transcription_draft_changed")
                     return
                 }
+                selectedTextSyllable = nil
+                focusedSyllable = nil
                 document = transcribed
                 sourceText = transcribed.serialized()
                 timingSession.reset(document: transcribed)
@@ -1654,66 +1691,6 @@ struct LyricsEditorView: View {
         #endif
     }
 
-    /// 文本模式顶部的三个整篇操作 + 时间戳折叠开关。
-    private var textToolbar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                textToolButton(
-                    titleKey: "lyrics_editor_paste_replace",
-                    systemImage: "doc.on.clipboard"
-                ) {
-                    pasteReplace()
-                }
-
-                // 重新分行会把整篇拼回一段再拆，已打的轴必然对不上，
-                // 所以打过轴之后就不给点了。
-                textToolButton(
-                    titleKey: "lyrics_editor_resplit",
-                    systemImage: "text.append",
-                    enabled: document.stampedCount == 0 && !document.lines.isEmpty
-                ) {
-                    resplitLines()
-                }
-
-                textToolButton(
-                    titleKey: "lyrics_editor_drop_blanks",
-                    systemImage: "wand.and.rays",
-                    enabled: document.lines.contains {
-                        $0.text.trimmingCharacters(in: .whitespaces).isEmpty
-                    }
-                ) {
-                    dropBlankLines()
-                }
-            }
-
-            HStack {
-                Text(String(
-                    format: String(localized: "lyrics_editor_line_summary %lld %lld"),
-                    document.lines.count,
-                    document.stampedCount
-                ))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-                Spacer()
-
-                Button {
-                    withAnimation(.easeOut(duration: 0.18)) { showTimestamps.toggle() }
-                } label: {
-                    Label(
-                        String(localized: "lyrics_editor_show_timestamps"),
-                        systemImage: showTimestamps ? "checkmark.square.fill" : "square"
-                    )
-                    .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
     private func textToolButton(
         titleKey: String.LocalizationValue,
         systemImage: String,
@@ -1829,13 +1806,14 @@ struct LyricsEditorView: View {
             Button {
                 openSourceEditor()
             } label: {
-                // 系统菜单里灰掉的项点不动：不置灰，用副标题说明，点了再讲清楚。
+                // 系统菜单里灰掉的项点不动：不置灰，用副标题说明，点了再给转换与原文入口。
                 Text(String(localized: "lyrics_editor_mode_lrc_text"))
-                if !document.permitsSourceTextEditing {
+                if !document.canOpenDirectlyAsELRCSource {
                     Text(String(localized: "lyrics_editor_source_text_unavailable_hint"))
                 }
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
             }
+            .disabled(isTranscribingAudio)
             Button {
                 insertLine(after: document.lines.count - 1)
             } label: {
@@ -1873,17 +1851,8 @@ struct LyricsEditorView: View {
                 .frame(width: 28, height: 30)
                 .contentShape(.rect)
         }
+        .disabled(isTranscribingAudio || versionBusy)
         .accessibilityLabel(String(localized: "lyrics_editor_more_actions"))
-        // 菜单里「听歌识词」「清空」的确认框挂在这颗「⋯」上，从按钮长出来。
-        .confirmationDialog(
-            String(localized: "ai_audio_transcription_replace_title"),
-            isPresented: $showTranscriptionReplaceConfirm,
-            titleVisibility: .visible
-        ) {
-            transcriptionReplaceActions
-        } message: {
-            Text(String(localized: "ai_audio_transcription_replace_message"))
-        }
         .confirmationDialog(
             String(localized: "lyrics_editor_clear_confirm_title"),
             isPresented: $showClearConfirm,
@@ -1895,14 +1864,6 @@ struct LyricsEditorView: View {
             }
             Button(String(localized: "cancel"), role: .cancel) {}
         }
-    }
-
-    @ViewBuilder
-    private var transcriptionReplaceActions: some View {
-        Button(String(localized: "ai_audio_transcription_replace"), role: .destructive) {
-            showsTranscriptionOptions = true
-        }
-        Button(String(localized: "cancel"), role: .cancel) {}
     }
 
     private var modeBinding: Binding<Mode> {
@@ -1923,7 +1884,7 @@ struct LyricsEditorView: View {
 
     // MARK: - 播放联动
 
-    private var isLinkedToPlayback: Bool { player.currentSong?.id == song.id }
+    var isLinkedToPlayback: Bool { player.currentSong?.id == song.id }
 
     private var transportBar: some View {
         HStack(spacing: 12) {
@@ -2130,19 +2091,6 @@ struct LyricsEditorView: View {
         guard !title.isEmpty, !artist.isEmpty else { return false }
         return line.localizedCaseInsensitiveContains(title)
             && line.localizedCaseInsensitiveContains(artist)
-    }
-
-    private var lineList: some View {
-        List {
-            ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
-                lineRow(line: line, index: index)
-                    .id(line.id)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-            }
-            .onMove { document.moveLines(from: $0, to: $1) }
-            .onDelete { document.removeLines(at: $0) }
-        }
-        .listStyle(.plain)
     }
 
     private var editableLineScroll: some View {
@@ -2377,10 +2325,12 @@ struct LyricsEditorView: View {
                     index: syllableIndex
                 )
                 Button {
-                    selectedTextSyllable = SyllableSelection(
+                    let nextSelection = SyllableSelection(
                         lineID: line.id,
                         index: syllableIndex
                     )
+                    selectedTextSyllable = nextSelection
+                    syllableTextDraft = syllable.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     if isLinkedToPlayback {
                         player.seek(to: syllable.start)
                     }
@@ -2432,17 +2382,38 @@ struct LyricsEditorView: View {
         syllable: LyricSyllable,
         count: Int
     ) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "waveform")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-            Text("\(syllableIndex + 1)/\(count)")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-            Text(timeLabel(syllable.start))
+        let selection = SyllableSelection(lineID: document.lines[lineIndex].id, index: syllableIndex)
+        return HStack(spacing: 8) {
+            TextField(
+                "",
+                text: $syllableTextDraft
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5, weight: .medium))
+            .padding(.horizontal, 8)
+            .frame(minWidth: 56, maxWidth: 150)
+            .frame(height: 24)
+            .background(Color.secondary.opacity(0.10), in: .rect(cornerRadius: 6))
+            .focused($focusedSyllable, equals: selection)
+            .onChange(of: syllableTextDraft) { _, updated in
+                let trimmed = updated.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                document.updateSyllableText(trimmed, at: lineIndex, syllableIndex: syllableIndex)
+            }
+            .onSubmit {
+                restoreEmptySyllableDraft(lineIndex: lineIndex, syllableIndex: syllableIndex)
+            }
+            .onChange(of: focusedSyllable) { oldFocus, newFocus in
+                if oldFocus == selection, newFocus != selection {
+                    restoreEmptySyllableDraft(lineIndex: lineIndex, syllableIndex: syllableIndex)
+                }
+            }
+
+            Text("\(syllableIndex + 1)/\(count) · \(timeLabel(syllable.start))")
                 .font(.system(size: 10, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
 
             Spacer(minLength: 0)
 
@@ -2458,8 +2429,41 @@ struct LyricsEditorView: View {
             ) {
                 nudgeTextSyllable(lineIndex: lineIndex, syllableIndex: syllableIndex, by: 0.1)
             }
+            if count > 1 {
+                Button(role: .destructive) {
+                    removeSelectedSyllable(lineIndex: lineIndex, syllableIndex: syllableIndex)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.red)
+                        .frame(width: 30, height: 24)
+                        .background(Color.red.opacity(0.10), in: .rect(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "delete"))
+            }
         }
         .frame(height: 26)
+    }
+
+    private func restoreEmptySyllableDraft(lineIndex: Int, syllableIndex: Int) {
+        guard syllableTextDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              document.lines.indices.contains(lineIndex),
+              let syllables = document.lines[lineIndex].syllables,
+              syllables.indices.contains(syllableIndex) else { return }
+        syllableTextDraft = syllables[syllableIndex].text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func removeSelectedSyllable(lineIndex: Int, syllableIndex: Int) {
+        guard document.removeSyllable(at: lineIndex, syllableIndex: syllableIndex) else { return }
+        if let syllables = document.lines[lineIndex].syllables, !syllables.isEmpty {
+            let nextIndex = min(syllableIndex, syllables.count - 1)
+            selectedTextSyllable = SyllableSelection(lineID: document.lines[lineIndex].id, index: nextIndex)
+            syllableTextDraft = syllables[nextIndex].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            selectedTextSyllable = nil
+            syllableTextDraft = ""
+        }
     }
 
     private func syllableNudgeButton(
@@ -2643,73 +2647,6 @@ struct LyricsEditorView: View {
         #if os(iOS)
         UISelectionFeedbackGenerator().selectionChanged()
         #endif
-    }
-
-    // MARK: - 底部工具条
-
-    private var bottomBar: some View {
-        VStack(spacing: 0) {
-            Divider()
-
-            HStack(spacing: 14) {
-                Button {
-                    insertLine(after: document.lines.count - 1)
-                } label: {
-                    Label(String(localized: "lyrics_editor_add_line"), systemImage: "plus")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    beginShiftAdjustment()
-                } label: {
-                    Label(String(localized: "lyrics_editor_shift_all"), systemImage: "arrow.left.and.right")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .disabled(document.stampedCount == 0)
-
-                if !document.isMonotonic {
-                    Button {
-                        document.sortByTimestamp()
-                    } label: {
-                        Label(String(localized: "lyrics_editor_sort"), systemImage: "arrow.up.arrow.down")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Button(role: .destructive) {
-                    showClearConfirm = true
-                } label: {
-                    Label(String(localized: "lyrics_editor_clear_all"), systemImage: "trash")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.red)
-
-                Spacer()
-
-                Button {
-                    modeBinding.wrappedValue = .timing
-                } label: {
-                    Label(String(localized: "lyrics_editor_tap_sync"), systemImage: "stopwatch")
-                        .font(.caption.weight(.semibold))
-                }
-                .buttonStyle(.plain)
-                .disabled(document.lines.isEmpty)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-
-            HStack {
-                stampProgressLabel
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
-        }
     }
 
     // MARK: - 专注打轴
@@ -3085,16 +3022,24 @@ struct LyricsEditorView: View {
         }
     }
 
+    private var sourceEditorTitle: String {
+        sourceEditorFormat == .ttml ? "TTML" : String(localized: "lyrics_editor_mode_lrc_text")
+    }
+
     private func openSourceEditor() {
-        guard document.permitsSourceTextEditing else {
-            // 逐字、译文、和声和 TTML 结构没法在 LRC 文本里保住：说清楚，
-            // 而不是让入口灰着不能点。
+        guard document.canOpenDirectlyAsELRCSource else {
             showSourceTextUnavailable = true
             return
         }
-        // 译文是独立结构字段，不在这里平铺成普通歌词行再猜。
-        // 这也让同文字体系的多语译文在修改原文源码后仍原样保留。
-        let serialized = document.originalOnlySerialized()
+        openSourceEditor(as: .lrc)
+    }
+
+    private func openSourceEditor(as format: SourceEditorFormat) {
+        sourceEditorFormat = format
+        sourceEditorErrorMessage = nil
+        let serialized = format == .ttml
+            ? document.editableTTMLSource()
+            : document.originalOnlySerialized()
         sourceText = serialized
         sourceBaselineText = serialized
         showSourceEditor = true
@@ -3105,7 +3050,7 @@ struct LyricsEditorView: View {
         TextEditor(text: $sourceText)
             .font(.system(size: 12, design: .monospaced))
             .padding(.horizontal, 8)
-            .navigationTitle(String(localized: "lyrics_editor_mode_lrc_text"))
+            .navigationTitle(sourceEditorTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
             .toolbar {
@@ -3113,12 +3058,23 @@ struct LyricsEditorView: View {
                     Button(String(localized: "done")) { applySourceEditor() }
                 }
             }
+            .alert(
+                String(localized: "lyrics_sources_cannot_save_title"),
+                isPresented: Binding(
+                    get: { sourceEditorErrorMessage != nil },
+                    set: { if !$0 { sourceEditorErrorMessage = nil } }
+                )
+            ) {
+                Button(String(localized: "done"), role: .cancel) {}
+            } message: {
+                Text(sourceEditorErrorMessage ?? "")
+            }
     }
     #else
     private var sourceEditorSheet: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Text(String(localized: "lyrics_editor_mode_lrc_text"))
+                Text(sourceEditorTitle)
                     .font(.system(size: 13.5, weight: .semibold))
                 Spacer()
                 Button(String(localized: "cancel")) { showSourceEditor = false }
@@ -3141,6 +3097,17 @@ struct LyricsEditorView: View {
                 .padding(.horizontal, 8)
         }
         .frame(width: 560, height: 620)
+        .alert(
+            String(localized: "lyrics_sources_cannot_save_title"),
+            isPresented: Binding(
+                get: { sourceEditorErrorMessage != nil },
+                set: { if !$0 { sourceEditorErrorMessage = nil } }
+            )
+        ) {
+            Button(String(localized: "done"), role: .cancel) {}
+        } message: {
+            Text(sourceEditorErrorMessage ?? "")
+        }
     }
     #endif
 
@@ -3149,8 +3116,21 @@ struct LyricsEditorView: View {
             showSourceEditor = false
             return
         }
-        document = document.replacingOriginalSource(with: sourceText)
+        if sourceEditorFormat == .ttml || LyricsContentParser.isTTML(sourceText) {
+            let validation = LyricsRawDocumentPolicy.validate(
+                sourceText,
+                fileName: sourceEditorFormat == .ttml ? "lyrics.ttml" : ""
+            )
+            if let message = LyricsDocumentCatalog.message(for: validation.outcome, fileName: "TTML") {
+                sourceEditorErrorMessage = message
+                return
+            }
+        }
+        document = document.permitsSourceTextEditing
+            ? document.replacingOriginalSource(with: sourceText)
+            : document.replacingSourceAllowingConversion(with: sourceText)
         selectedTextSyllable = nil
+        focusedSyllable = nil
         prepareTimingSession()
         showSourceEditor = false
     }
@@ -3289,7 +3269,7 @@ struct LyricsEditorView: View {
         timingFollowsPlayback = playbackIndex != nil
     }
 
-    private func stampTimingUnit() {
+    func stampTimingUnit() {
         guard isLinkedToPlayback else { return }
         let now = player.interpolatedTime()
         let linked = linkedTimingIndices
@@ -3322,7 +3302,7 @@ struct LyricsEditorView: View {
         #endif
     }
 
-    private func selectPreviousTimingUnit() {
+    func selectPreviousTimingUnit() {
         timingFollowsPlayback = false
         if let context = timingWordContext, context.syllableIndex > 0 {
             timingSyllableIndex = context.syllableIndex - 1
@@ -3333,7 +3313,7 @@ struct LyricsEditorView: View {
         updateTimingSyllableSelection(for: previousTimingIndex, preferLast: true)
     }
 
-    private func selectNextTimingUnit() {
+    func selectNextTimingUnit() {
         timingFollowsPlayback = false
         if let context = timingWordContext,
            context.syllableIndex + 1 < context.syllables.count {
@@ -3353,7 +3333,7 @@ struct LyricsEditorView: View {
         updateTimingSyllableSelection(for: playbackTimingIndex, at: liveTime)
     }
 
-    private func undoTimingChange() {
+    func undoTimingChange() {
         timingFollowsPlayback = false
         guard let restoredLine = timingSession.undo(document: &document) else { return }
         if let syllableIndex = timingSession.affectedSyllableIndex {
@@ -3363,7 +3343,7 @@ struct LyricsEditorView: View {
         }
     }
 
-    private func redoTimingChange() {
+    func redoTimingChange() {
         timingFollowsPlayback = false
         guard let redone = timingSession.redo(document: &document) else { return }
         if let syllableIndex = timingSession.affectedSyllableIndex {
@@ -3376,7 +3356,7 @@ struct LyricsEditorView: View {
         }
     }
 
-    private func nudgeTimingUnit(by delta: TimeInterval) {
+    func nudgeTimingUnit(by delta: TimeInterval) {
         timingFollowsPlayback = false
         let linked = linkedTimingIndices
         let didNudge: Bool
@@ -3483,7 +3463,7 @@ struct LyricsEditorView: View {
     }
 
     /// 「完成」：保存时替换当前版本，被替换的那份不再留在歌词来源里。
-    private func requestReplacingCommit() {
+    func requestReplacingCommit() {
         keepsPreviousVersions = false
         requestCommit()
     }
@@ -3783,7 +3763,7 @@ private struct LyricsWordTimingFlowLayout: Layout {
 }
 
 
-private struct LyricAlignmentDraft: Identifiable {
+struct LyricAlignmentDraft: Identifiable {
     let id = UUID()
     let document: LyricsEditorDocument
 }
@@ -3884,14 +3864,19 @@ private struct SongTranscriptionOptions: View {
     @Environment(MusicIntelligenceService.self) private var intelligence
     @Environment(\.dismiss) private var dismiss
     @State var method: SongTranscriptionMethod
+    let replacesExistingLyrics: Bool
     let onStart: (SongTranscriptionMethod, String?) -> Void
     @State private var language: String?
 
     private var canStart: Bool {
         switch method {
-        case .onDevice: OnDeviceSpeechTranscription.isAvailable && language != nil
+        case .onDevice: OnDeviceSpeechTranscription.isAvailable && method.supports(song) && language != nil
         case .builtIn, .ownKey: intelligence.canUseCloudTranscription(for: song, usesBuiltIn: method == .builtIn)
         }
+    }
+
+    private var actionKey: LocalizedStringKey {
+        replacesExistingLyrics ? "ai_audio_transcription_replace" : "ai_audio_transcription_action"
     }
 
     var body: some View {
@@ -3909,35 +3894,50 @@ private struct SongTranscriptionOptions: View {
                         )
                     }
                 } footer: {
-                    switch method {
-                    case .onDevice:
-                        Text(OnDeviceSpeechTranscription.isAvailable ? LocalizedStringKey("ai_audio_transcription_on_device_detail")
-                                                                    : LocalizedStringKey("transcript_generation_on_device_unavailable"))
-                    case .builtIn:
-                        Text("lyrics_transcription_builtin_footer")
-                    case .ownKey:
-                        Text("ai_audio_transcription_google_detail")
+                    VStack(alignment: .leading, spacing: 6) {
+                        switch method {
+                        case .onDevice:
+                            Text(OnDeviceSpeechTranscription.isAvailable ? LocalizedStringKey("ai_audio_transcription_on_device_detail")
+                                                                        : LocalizedStringKey("transcript_generation_on_device_unavailable"))
+                        case .builtIn:
+                            Text("lyrics_transcription_builtin_footer")
+                        case .ownKey:
+                            Text("ai_audio_transcription_google_detail")
+                        }
+                        if replacesExistingLyrics {
+                            Text("ai_audio_transcription_replace_message")
+                        }
                     }
                 }
-                Section {
-                    if method != .onDevice, method.supports(song), !canStart {
-                        NavigationLink {
-                            GoogleLyricsTranscriptionSettingsView()
-                        } label: {
+                let needsSettings = method != .onDevice && method.supports(song) && !canStart
+                #if os(macOS)
+                if needsSettings {
+                    Section {
+                        NavigationLink(destination: GoogleLyricsTranscriptionSettingsView()) {
                             Label("lyrics_transcription_settings_title", systemImage: "gearshape")
                         }
                     }
-                    Button("ai_audio_transcription_action") {
+                }
+                #else
+                Section {
+                    if needsSettings {
+                        NavigationLink(destination: GoogleLyricsTranscriptionSettingsView()) {
+                            Label("lyrics_transcription_settings_title", systemImage: "gearshape")
+                        }
+                    }
+                    Button(actionKey, role: replacesExistingLyrics ? .destructive : nil) {
                         if canStart { onStart(method, language) }
                     }
                     .disabled(!canStart)
                 }
+                #endif
             }
             #if os(macOS)
+            .formStyle(.grouped)
             .macFormSheet(title: Text("ai_audio_transcription_title"), systemImage: "waveform.and.mic") {
-                Button("cancel") { dismiss() }
-                    .buttonStyle(.macSheet)
-                    .keyboardShortcut(.cancelAction)
+                Button("cancel") { dismiss() }.buttonStyle(.macSheet).keyboardShortcut(.cancelAction)
+                Button(actionKey) { if canStart { onStart(method, language) } }
+                    .buttonStyle(.macSheetPrimary).disabled(!canStart).keyboardShortcut(.defaultAction)
             }
             #else
             .navigationTitle("ai_audio_transcription_title")
@@ -3946,7 +3946,7 @@ private struct SongTranscriptionOptions: View {
             #endif
         }
         #if os(macOS)
-        .frame(minWidth: 420, minHeight: 320)
+        .frame(minWidth: 440, minHeight: 330)
         #endif
     }
 }

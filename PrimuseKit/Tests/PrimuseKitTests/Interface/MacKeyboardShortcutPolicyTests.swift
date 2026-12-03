@@ -25,11 +25,11 @@ struct MacKeyboardShortcutPolicyTests {
             MacKeyboardShortcut(keyCode: 49)
         ) == .accepted)
         #expect(MacKeyboardShortcutPolicy.validate(
-            MacKeyboardShortcut(keyCode: 0, modifiers: MacKeyboardShortcut.commandModifier)
+            MacKeyboardShortcut(keyCode: 2, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "d")
         ) == .accepted)
     }
 
-    @Test("Reserved and modifier-only keys are rejected")
+    @Test("Reserved, Edit, fixed app menu, and modifier-only keys are rejected")
     func rejectsReservedKeys() {
         #expect(MacKeyboardShortcutPolicy.validate(
             MacKeyboardShortcut(keyCode: 53)
@@ -39,6 +39,28 @@ struct MacKeyboardShortcutPolicyTests {
         ) == .reserved)
         #expect(MacKeyboardShortcutPolicy.validate(
             MacKeyboardShortcut(keyCode: 12, modifiers: MacKeyboardShortcut.commandModifier)
+        ) == .reserved)
+
+        let reservedCommands: [(UInt16, String)] = [
+            (0, "a"), (8, "c"), (9, "v"), (7, "x"), (6, "z"), (15, "r"), (1, "s"),
+        ]
+        for (keyCode, key) in reservedCommands {
+            #expect(MacKeyboardShortcutPolicy.validate(
+                MacKeyboardShortcut(
+                    keyCode: keyCode,
+                    modifiers: MacKeyboardShortcut.commandModifier,
+                    keyEquivalent: key
+                )
+            ) == .reserved)
+        }
+
+        // Dvorak Cmd+O uses physical keyCode 1 but character "o", so it is not Cmd+S.
+        #expect(MacKeyboardShortcutPolicy.validate(
+            MacKeyboardShortcut(keyCode: 1, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "o")
+        ) == .accepted)
+        // Dvorak Cmd+S uses physical keyCode 39 with character "s", so it is reserved.
+        #expect(MacKeyboardShortcutPolicy.validate(
+            MacKeyboardShortcut(keyCode: 39, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "s")
         ) == .reserved)
     }
 
@@ -54,7 +76,7 @@ struct MacKeyboardShortcutPolicyTests {
         #expect(updated[.playPause] == nil)
     }
 
-    @Test("Semantic keys match across keyboard layouts")
+    @Test("Semantic keys match across Latin layouts and fall back to keyCode on non-Latin layouts")
     func semanticKeyMatching() {
         let defaultMiniPlayer = MacKeyboardShortcutAction.showMiniPlayer.defaultShortcut
         let alternatePhysicalM = MacKeyboardShortcut(
@@ -63,6 +85,20 @@ struct MacKeyboardShortcutPolicyTests {
             keyEquivalent: "M"
         )
         #expect(MacKeyboardShortcutPolicy.shortcutsMatch(defaultMiniPlayer, alternatePhysicalM))
+
+        let cyrillicSamePhysicalM = MacKeyboardShortcut(
+            keyCode: 46,
+            modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier,
+            keyEquivalent: "ь"
+        )
+        #expect(MacKeyboardShortcutPolicy.shortcutsMatch(defaultMiniPlayer, cyrillicSamePhysicalM))
+
+        let wrongLatinOnSamePhysicalKey = MacKeyboardShortcut(
+            keyCode: 46,
+            modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier,
+            keyEquivalent: "a"
+        )
+        #expect(!MacKeyboardShortcutPolicy.shortcutsMatch(defaultMiniPlayer, wrongLatinOnSamePhysicalKey))
     }
 
     @Test("Storage round trip keeps custom values and cleared actions")
@@ -111,6 +147,26 @@ struct MacKeyboardShortcutPolicyTests {
         #expect(restored[.openMainWindow] == MacKeyboardShortcutAction.openMainWindow.defaultShortcut)
     }
 
+    @Test("Newly reserved stored bindings fall back to free defaults without stealing occupied ones")
+    func newlyReservedBindingsFallBackToFreeDefaults() {
+        let occupiedLikeDefault = MacKeyboardShortcutAction.toggleLike.defaultShortcut
+        let data = Data("""
+        {"version":1,"bindings":[
+          {"action":"shuffle","shortcut":{"keyCode":1,"modifiers":\(MacKeyboardShortcut.commandModifier),"keyEquivalent":"s"}},
+          {"action":"repeatMode","shortcut":{"keyCode":15,"modifiers":\(MacKeyboardShortcut.commandModifier),"keyEquivalent":"r"}},
+          {"action":"toggleLike","shortcut":{"keyCode":0,"modifiers":\(MacKeyboardShortcut.commandModifier),"keyEquivalent":"a"}},
+          {"action":"playPause","shortcut":{"keyCode":\(occupiedLikeDefault.keyCode),"modifiers":\(occupiedLikeDefault.modifiers),"keyEquivalent":"h"}},
+          {"action":"showDesktopLyrics","shortcut":null}
+        ]}
+        """.utf8)
+        let decoded = MacKeyboardShortcutPolicy.decode(data)
+        #expect(decoded[.shuffle] == MacKeyboardShortcutAction.shuffle.defaultShortcut)
+        #expect(decoded[.repeatMode] == MacKeyboardShortcutAction.repeatMode.defaultShortcut)
+        #expect(decoded[.playPause] == occupiedLikeDefault)
+        #expect(decoded[.toggleLike] == nil)
+        #expect(decoded[.showDesktopLyrics] == nil)
+    }
+
     @Test("Text editing, recording, and unrelated windows bypass dispatch")
     func eventDispatchGate() {
         #expect(MacKeyboardShortcutPolicy.shouldHandleEvent(
@@ -141,7 +197,180 @@ struct MacKeyboardShortcutPolicyTests {
         #expect(!MacKeyboardShortcutPolicy.shouldPerform(action: .nextTrack, isRepeat: true))
         #expect(MacKeyboardShortcutPolicy.shouldPerform(action: .volumeUp, isRepeat: true))
         #expect(MacKeyboardShortcutPolicy.shouldPerform(action: .volumeDown, isRepeat: true))
+        #expect(!MacKeyboardShortcutPolicy.shouldPerform(action: .seekForward, isRepeat: true))
+        #expect(!MacKeyboardShortcutPolicy.shouldPerform(action: .seekBackward, isRepeat: true))
+        #expect(MacKeyboardShortcutPolicy.shouldPerform(action: .seekForward, isRepeat: false))
+        #expect(MacKeyboardShortcutPolicy.shouldPerform(action: .seekBackward, isRepeat: false))
         #expect(MacKeyboardShortcutPolicy.shouldPerform(action: .playPause, isRepeat: false))
+    }
+
+    @Test("Sidebar Cmd+1..6 quick jump resolves destinations and yields to custom bindings")
+    func sidebarQuickJumpPolicy() {
+        var shortcuts = MacKeyboardShortcutPolicy.defaults
+        let cmd1 = MacKeyboardShortcut(keyCode: 18, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "1")
+        let cmd6 = MacKeyboardShortcut(keyCode: 22, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "6")
+        let cmd7 = MacKeyboardShortcut(keyCode: 26, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "7")
+        let opt1 = MacKeyboardShortcut(keyCode: 18, modifiers: MacKeyboardShortcut.optionModifier, keyEquivalent: "1")
+
+        #expect(MacSidebarShortcutPolicy.destinationIndex(for: cmd1, customShortcuts: shortcuts) == 0)
+        #expect(MacSidebarShortcutPolicy.destinationIndex(for: cmd6, customShortcuts: shortcuts) == 5)
+        #expect(MacSidebarShortcutPolicy.destinationIndex(for: cmd7, customShortcuts: shortcuts) == nil)
+        #expect(MacSidebarShortcutPolicy.destinationIndex(for: opt1, customShortcuts: shortcuts) == nil)
+
+        shortcuts = MacKeyboardShortcutPolicy.assigning(cmd1, to: .toggleLike, in: shortcuts)
+        #expect(MacSidebarShortcutPolicy.destinationIndex(for: cmd1, customShortcuts: shortcuts) == nil)
+    }
+
+    @Test("Lyrics editor policy maps timing, playback, and save keys safely")
+    func lyricsEditorShortcutPolicy() {
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 1, modifiers: MacKeyboardShortcut.commandModifier, characters: "s",
+            isTimingMode: false, isEditingText: true
+        ) == .save)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 49, modifiers: 0, characters: " ",
+            isTimingMode: false, isEditingText: true
+        ) == nil)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 49, modifiers: 0, characters: " ",
+            isTimingMode: false, isEditingText: false
+        ) == .togglePlayPause)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 36, modifiers: 0, characters: "\r",
+            isTimingMode: true, isEditingText: false
+        ) == nil)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 76, modifiers: 0, characters: "\u{03}",
+            isTimingMode: true, isEditingText: false
+        ) == nil)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 17, modifiers: 0, characters: "t",
+            isTimingMode: true, isEditingText: false
+        ) == .stampCurrentUnit)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 17, modifiers: 0, characters: "t",
+            isTimingMode: false, isEditingText: false
+        ) == nil)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 123, modifiers: MacKeyboardShortcut.optionModifier, characters: "\u{F702}",
+            isTimingMode: false, isEditingText: false
+        ) == .seekBackward)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 124, modifiers: MacKeyboardShortcut.optionModifier, characters: "\u{F703}",
+            isTimingMode: true, isEditingText: false
+        ) == .seekForward)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 123, modifiers: 0, characters: "\u{F702}",
+            isTimingMode: true, isEditingText: false
+        ) == .previousUnit)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 124, modifiers: 0, characters: "\u{F703}",
+            isTimingMode: true, isEditingText: false
+        ) == .nextUnit)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 33, modifiers: 0, characters: "[",
+            isTimingMode: true, isEditingText: false
+        ) == .nudgeEarlier)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 30, modifiers: 0, characters: "]",
+            isTimingMode: true, isEditingText: false
+        ) == .nudgeLater)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 126, modifiers: MacKeyboardShortcut.optionModifier, characters: "\u{F700}",
+            isTimingMode: true, isEditingText: false
+        ) == .nudgeEarlier)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 125, modifiers: MacKeyboardShortcut.optionModifier, characters: "\u{F701}",
+            isTimingMode: true, isEditingText: false
+        ) == .nudgeLater)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 6, modifiers: MacKeyboardShortcut.commandModifier, characters: "z",
+            isTimingMode: true, isEditingText: false
+        ) == .undoTiming)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 6,
+            modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier,
+            characters: "z",
+            isTimingMode: true,
+            isEditingText: false
+        ) == .redoTiming)
+
+        // Modal overlays (such as audio transcription) suppress every editor shortcut including Cmd+S.
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 1, modifiers: MacKeyboardShortcut.commandModifier, characters: "s",
+            isTimingMode: true, isEditingText: false, isBlocked: true
+        ) == nil)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 49, modifiers: 0, characters: " ",
+            isTimingMode: true, isEditingText: false, isBlocked: true
+        ) == nil)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 17, modifiers: 0, characters: "t",
+            isTimingMode: true, isEditingText: false, isBlocked: true
+        ) == nil)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 33, modifiers: 0, characters: "[",
+            isTimingMode: true, isEditingText: false, isBlocked: true
+        ) == nil)
+    }
+
+    @Test("Lyrics editor matches letter shortcuts by character on AZERTY and Dvorak layouts")
+    func lyricsEditorLetterMatchingAcrossLayouts() {
+        // AZERTY Cmd+W uses physical keyCode 6 (QWERTY Z) and must not undo or redo.
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 6, modifiers: MacKeyboardShortcut.commandModifier, characters: "w",
+            isTimingMode: true, isEditingText: false
+        ) == nil)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 6,
+            modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier,
+            characters: "w",
+            isTimingMode: true,
+            isEditingText: false
+        ) == nil)
+        // AZERTY Cmd+Z uses physical keyCode 13 (QWERTY W).
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 13, modifiers: MacKeyboardShortcut.commandModifier, characters: "z",
+            isTimingMode: true, isEditingText: false
+        ) == .undoTiming)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 13,
+            modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier,
+            characters: "z",
+            isTimingMode: true,
+            isEditingText: false
+        ) == .redoTiming)
+
+        // Dvorak Cmd+O uses physical keyCode 1 (QWERTY S) and must not save.
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 1, modifiers: MacKeyboardShortcut.commandModifier, characters: "o",
+            isTimingMode: true, isEditingText: false
+        ) == nil)
+        // Dvorak Cmd+S uses physical keyCode 39.
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 39, modifiers: MacKeyboardShortcut.commandModifier, characters: "s",
+            isTimingMode: false, isEditingText: true
+        ) == .save)
+
+        // Dvorak Y on physical keyCode 17 (QWERTY T) must not stamp; Dvorak T on keyCode 40 stamps.
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 17, modifiers: 0, characters: "y",
+            isTimingMode: true, isEditingText: false
+        ) == nil)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 40, modifiers: 0, characters: "t",
+            isTimingMode: true, isEditingText: false
+        ) == .stampCurrentUnit)
+
+        // Dvorak "/" on keyCode 33 and "=" on keyCode 30 must not nudge.
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 33, modifiers: 0, characters: "/",
+            isTimingMode: true, isEditingText: false
+        ) == nil)
+        #expect(MacLyricsEditorShortcutPolicy.action(
+            keyCode: 30, modifiers: 0, characters: "=",
+            isTimingMode: true, isEditingText: false
+        ) == nil)
     }
 
     @Test("Title-bar search ignores whitespace and releases focus outside Search")

@@ -198,6 +198,7 @@ final class MacGlobalHotKeyTests: XCTestCase {
         let store = MacKeyboardShortcutStore.shared
         let previousCallback = store.onRecordingStateChanged
         let previousRecording = store.recordingAction
+        XCTAssertNotNil(previousCallback)
         defer {
             store.onRecordingStateChanged = previousCallback
             store.recordingAction = previousRecording
@@ -246,10 +247,28 @@ final class MacGlobalHotKeyTests: XCTestCase {
         XCTAssertTrue(registrar.registered.isEmpty)
         XCTAssertEqual(registrar.registerCallCount, registerCountBeforeSwitch)
 
-        // Resigning key clears global recording and resumes global hotkeys.
-        center.post(name: NSWindow.didResignKeyNotification, object: nil)
+        // Switching directly from global recording back to in-app recording clears global recording
+        // without briefly re-registering hotkeys.
+        let registerCountBeforeReverseSwitch = registrar.registerCallCount
+        store.recordingAction = .toggleMute
         XCTAssertNil(controller.recordingAction)
+        XCTAssertTrue(controller.isRecordingSuspended)
+        XCTAssertTrue(registrar.registered.isEmpty)
+        XCTAssertEqual(registrar.registerCallCount, registerCountBeforeReverseSwitch)
+
+        // Resigning key clears in-app recording and resumes global hotkeys.
+        center.post(name: NSWindow.didResignKeyNotification, object: nil)
+        XCTAssertNil(store.recordingAction)
+        XCTAssertNil(controller.recordingAction)
+        XCTAssertFalse(controller.isRecordingSuspended)
         XCTAssertEqual(registrar.registered.count, 1)
+    }
+
+    func testEveryGlobalActionDelegatesTitleToSharedInAppAction() {
+        for action in MacGlobalHotKeyAction.allCases {
+            XCTAssertFalse(action.localizedTitle.isEmpty)
+            XCTAssertEqual(action.localizedTitle, action.keyboardShortcutAction.localizedTitle)
+        }
     }
 
     func testMatchingInAppActionFlagsGlobalBindingEqualToInAppShortcut() {

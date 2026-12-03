@@ -109,6 +109,8 @@ extension MetadataBackfillService {
         var picked: [Song] = []
         let limit = max(1, input.limit)
         var visited = 0
+        let walk = store.beginWalk() // 叠账按遍历登记(见 `MetadataBackfillMaintenanceStore.Walk`)
+        defer { store.endWalk(walk) }
         while cursor.priority < 3 {
             var reachedLimit = false
             var cancelled = false
@@ -141,7 +143,7 @@ extension MetadataBackfillService {
                         currentSong = song
                     }
                     guard input.admits(currentSong), selection.admits(currentSong),
-                          selectionPriority(currentSong, input: input, row: store.overlaid(stored, for: currentSong.id)) == cursor.priority
+                          selectionPriority(currentSong, input: input, row: store.overlaid(stored, for: currentSong.id, in: walk)) == cursor.priority
                     else { return true }
                     picked.append(currentSong)
                     if picked.count == limit {
@@ -223,6 +225,8 @@ extension MetadataBackfillService {
         let renamedTargets = CatalogSongStreamSnapshot.renamedTargets(from: source.pending)
         var seenPending = Set<String>()
         var stopped = false
+        let walk = maintenance.beginWalk() // 叠账按遍历登记(见 `MetadataBackfillMaintenanceStore.Walk`)
+        defer { maintenance.endWalk(walk) }
         try source.catalog.forEachSongMaintenance(scope) { _, song, row in
             let current: Song
             switch source.pending[song.id] {
@@ -243,7 +247,7 @@ extension MetadataBackfillService {
                 current = song
             }
             guard sourceIDs.contains(current.sourceID), source.admits(current) else { return true }
-            let keepGoing = visit(current, maintenance.overlaid(row, for: current.id))
+            let keepGoing = visit(current, maintenance.overlaid(row, for: current.id, in: walk))
             if !keepGoing { stopped = true }
             return keepGoing
         }

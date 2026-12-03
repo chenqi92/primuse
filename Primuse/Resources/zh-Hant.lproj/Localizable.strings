@@ -460,6 +460,10 @@
 "library_preparing" = "正在準備資料庫…";
 "library_upgrade_failed_title" = "資料庫暫時無法開啟";
 "library_upgrade_failed_message" = "你的音樂、播放清單和播放記錄都還在這部裝置上，沒有被刪除。請確認裝置有可用空間，然後結束並重新開啟 App。";
+"library_upgrade_rebuilding_groups" = "正在整理專輯與藝人索引…";
+"library_upgrade_keep_open_hint" = "版本更新正在升級資料庫，完成前請勿關閉應用程式。";
+"library_snapshot_updating_title" = "正在同步更新資料庫…";
+"library_snapshot_keep_open_hint" = "正在寫入曲庫資料，完成前請勿關閉應用程式。";
 "cache_size" = "快取大小";
 "clear_cache" = "清除快取";
 "clear_cache_confirm" = "確定要清除所有快取檔案嗎？";
@@ -496,6 +500,26 @@
 "silence_skipping_desc" = "智慧轉場會自動分析可聽邊界；這些開關也會在一般播放時略過首尾靜音。高傳真模式不會修改音訊邊界。";
 "keep_albums_as_mastered" = "按原樣保留專輯";
 "keep_albums_as_mastered_desc" = "專輯裡相鄰的曲目無縫銜接，不做淡入淡出。";
+"saved_transition_menu" = "儲存到下一首的過渡";
+"saved_transition_editor_title" = "到下一首的過渡";
+"saved_transition_blend_start" = "從這裡開始混合";
+"saved_transition_before_end %@" = "距這首結束還有 %@";
+"saved_transition_next_start" = "下一首從這裡開始";
+"saved_transition_length" = "混合時長";
+"saved_transition_curve" = "淡變方式";
+"saved_transition_curve_smooth" = "平滑";
+"saved_transition_curve_linear" = "線性";
+"saved_transition_curve_fade_in_only" = "只淡入";
+"saved_transition_curve_fade_out_only" = "只淡出";
+"saved_transition_preview" = "試聽";
+"saved_transition_preview_footer" = "從混合點前幾秒開始播放。";
+"saved_transition_preview_unavailable" = "第一首正在播放、第二首排在下一首時才能試聽。";
+"saved_transition_delete" = "刪除過渡";
+"saved_transition_crossfade_off" = "淡入淡出已關閉，開啟後才會使用儲存的過渡。";
+"saved_transition_seconds %@" = "%@ 秒";
+"saved_transitions" = "儲存的過渡";
+"saved_transitions_empty" = "還沒有儲存的過渡。可以在播放頁的「更多」裡儲存。";
+"saved_transitions_footer" = "淡入淡出開啟時使用，並透過 iCloud 同步到你的其他裝置。";
 "Crossfade Mode" = "轉場模式";
 "Energy-aware song boundaries" = "感知歌曲能量邊界";
 "Fixed overlap" = "固定重疊時長";
@@ -3401,6 +3425,17 @@
 "keyboard_shortcuts_clear" = "清除快速鍵";
 "keyboard_shortcuts_recording_short" = "錄製中…";
 "keyboard_shortcuts_not_set" = "未設定";
+"keyboard_shortcuts_navigation_section" = "導覽與面板";
+"keyboard_shortcuts_builtin_hint" = "內建快捷鍵：⌘1–⌘6 切換側欄分區；在歌詞編輯器中使用空白鍵（播放/暫停）、T（打軸）、←/→（換句）、⌥←/⌥→（倒退/快轉 3 秒）、[ / ]（微調 ±0.1 秒）、⌘Z/⇧⌘Z（還原/重做）與 ⌘S（儲存）。";
+"keyboard_shortcut_seek_forward" = "快轉 10 秒";
+"keyboard_shortcut_seek_backward" = "倒退 10 秒";
+"keyboard_shortcut_toggle_mute" = "靜音 / 取消靜音";
+"keyboard_shortcut_toggle_like" = "喜歡 / 取消喜歡目前歌曲";
+"keyboard_shortcut_toggle_queue" = "顯示 / 隱藏播放佇列";
+"keyboard_shortcut_toggle_now_playing" = "展開 / 收合正在播放";
+"keyboard_shortcut_edit_tags" = "編輯目前歌曲標籤";
+"keyboard_shortcut_navigate_back" = "返回上一頁";
+"keyboard_shortcut_navigate_forward" = "前進下一頁";
 "global_hotkeys_section_title" = "全域快捷鍵";
 "global_hotkeys_section_hint" = "即使 Primuse 在背景執行也能控制播放與桌面歌詞。使用 macOS 原生熱鍵介面，無需輔助使用權限。已被系統或其他 App 保留的按鍵組合可能不會觸發。";
 "global_hotkeys_enable_title" = "啟用全域快捷鍵";
@@ -3413,8 +3448,6 @@
 "global_hotkeys_option_only_unsupported" = "無法僅使用 Option 或 Option-Shift 作為全域快捷鍵，請同時包含 Command 或 Control。";
 "global_hotkeys_registration_failed" = "系統無法註冊此快捷鍵。";
 "global_hotkeys_in_app_conflict_format" = "與 App 內快捷鍵「%@」相同，將優先觸發全域快捷鍵。";
-"global_hotkeys_toggle_mute" = "靜音 / 取消靜音";
-"global_hotkeys_toggle_like" = "喜歡 / 取消喜歡目前歌曲";
 
 /* MARK: - macOS 歌詞格式轉換 */
 "lyrics_converter_title" = "歌詞格式轉換";
@@ -3557,7 +3590,7 @@
 "player_blur_inactive_lyrics_description" = "輕微模糊目前行以外的同步歌詞，突顯正在播放的歌詞。";
 "player_lyrics_motion" = "換句捲動";
 "player_lyrics_motion_pulse" = "躍動縮放";
-"player_lyrics_motion_description" = "躍動縮放：目前這句放大、輕輕回彈，再恢復高亮大小。層疊彈性：換句時下面的歌詞一行接一行跟上來，像彈簧一樣落位，離目前這句越遠越淡、越虛。整體平滑：整份歌詞一起捲到下一句。開著「減少動態效果」、低耗電模式或機身發熱時照舊整體平滑。";
+"player_lyrics_motion_description" = "躍動縮放：目前這句放大、輕輕回彈，再恢復高亮大小。層疊彈性：換句時下面的歌詞一行接一行跟上來，像彈簧一樣落位，離目前這句越遠越淡。整體平滑：整份歌詞一起捲到下一句。開著「減少動態效果」、低耗電模式或機身發熱時照舊整體平滑。";
 "player_lyrics_motion_standard" = "整體平滑";
 "player_lyrics_motion_cascade" = "層疊彈性";
 "screen_idle_title" = "播放時螢幕常亮";
@@ -4466,6 +4499,10 @@
 "artist_most_played_albums" = "常聽專輯";
 "artist_releases" = "發行作品";
 "artist_appears_on" = "參與作品";
+"artist_sections_title" = "調整區塊";
+"artist_sections_settings_label" = "藝人頁區塊";
+"artist_sections_footer" = "拖移以調整順序，關閉的區塊不再顯示。「所有歌曲」始終在最下方。";
+"artist_section_latest_release" = "最新發行";
 "ai_recommendation_stream_progress_format" = "已收到 %d 首推薦，可以開始播放，更多歌曲正在抵達…";
 "ai_recommendation_stream_partial_format" = "已保留 %d 首完整推薦，可先播放或載入更多。";
 "ai_recommendation_stream_retained_format" = "重新整理未完成，已保留先前的 %d 首推薦。";
@@ -6515,7 +6552,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "這份歌詞無法放進 LRC 文字";
 "lyrics_editor_source_text_unavailable_title" = "無法以 LRC 文字修改";
 "lyrics_editor_source_text_unavailable_message" = "這份歌詞含有逐字時間、譯文、和聲或 TTML 結構，寫成 LRC 文字會遺失這些內容。";
-"lyrics_editor_source_text_unavailable_sources_message" = "這份歌詞含有逐字時間、譯文、和聲或 TTML 結構，寫成 LRC 文字會遺失這些內容。可以到「歌詞來源」直接修改原始檔案。";
+"lyrics_editor_source_text_unavailable_sources_message" = "這份歌詞含有顯式詞尾間隔、譯文、和聲或 TTML 結構，直接轉為 LRC 文字會遺失這些擴充結構（逐字起始時間仍會保留）。可直接編輯 TTML 原文，或轉為 LRC 文字編輯。";
+"lyrics_editor_edit_ttml_source" = "編輯 TTML 原文";
+"lyrics_editor_convert_lrc_source" = "轉為 LRC 文字編輯";
 "lyrics_sources_title" = "歌詞來源";
 "lyrics_sources_loading" = "正在尋找歌詞檔案…";
 "lyrics_sources_count %lld" = "歌詞來源：%lld";
