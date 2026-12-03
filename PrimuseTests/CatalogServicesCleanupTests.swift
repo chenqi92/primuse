@@ -211,6 +211,36 @@ final class CatalogServicesCleanupTests: XCTestCase {
         assertNeverLoadedModel(library)
     }
 
+    /// PM-NTWKF2:曲库可用、目录答不了时,启动检查隔一段再来,不当场一遍遍重问(以前主线程空转到迁移做完)。
+    func testSongTagEditLaunchPassWaitsWhileTheCatalogCannotAnswer() async throws {
+        let dir = try makeSubdirectory("tag-edits-unavailable")
+        let library = makeUnloadedLibrary(in: dir)
+        SongTagEditStore.launchChecksForTesting = 0
+        SongTagEditStore.launchCheckCatalogUnavailableForTesting = true
+        MusicLibrary.catalogRetryDelayForTesting = .milliseconds(400)
+        defer {
+            SongTagEditStore.launchCheckCatalogUnavailableForTesting = false
+            MusicLibrary.catalogRetryDelayForTesting = nil
+        }
+
+        let store = SongTagEditStore(fileURL: dir.appendingPathComponent("song-tag-edits.json"))
+        store.attach(library: library)
+        let first = await store.launchPass?.value
+        XCTAssertEqual(first, .deferred)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(SongTagEditStore.launchChecksForTesting, 1)
+
+        SongTagEditStore.launchCheckCatalogUnavailableForTesting = false
+        let deadline = ContinuousClock.now + .seconds(10)
+        while SongTagEditStore.launchChecksForTesting < 2, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let second = await store.launchPass?.value
+        XCTAssertEqual(second, .nothingToDo)
+        XCTAssertEqual(SongTagEditStore.launchChecksForTesting, 2)
+        assertNeverLoadedModel(library)
+    }
+
     // MARK: - 5. SmartPlaylistEngine rule match, preview, and AI identity resolution
 
     func testSmartPlaylistEngineMatchesAndPreviewsOnUnloadedCatalog() async throws {

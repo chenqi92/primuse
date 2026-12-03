@@ -186,6 +186,14 @@ struct LibraryIndexMaintenancePolicyTests {
         #expect(LibraryIndexMaintenancePolicy.suspendedTimerResumeGrace > .milliseconds(500))
     }
 
+    @Test("waiting for an unavailable catalog doubles from 2 s and stays under a minute")
+    func catalogUnavailableRetryBacksOff() {
+        let delays = (0...8).map { LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: $0) }
+        #expect(delays == [.seconds(2), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(32),
+                           .seconds(60), .seconds(60), .seconds(60)])
+        #expect(LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: .max) == .seconds(60))
+    }
+
     @Test("preparation generations advance by one and wrap past Int.max")
     func preparationGenerationWrapsAtIntMax() {
         #expect(LibraryIndexMaintenancePolicy.nextPreparationGeneration(current: 0) == 1)

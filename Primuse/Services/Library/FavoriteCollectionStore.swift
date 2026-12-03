@@ -766,7 +766,7 @@ final class FavoriteCollectionStore {
         }
         Task { @MainActor [weak self] in
             guard let answer = await Self.sourcesByBookOutsideTheModel(library: library) else {
-                library.onUsable(retry)
+                library.retryWhenTheCatalogMayAnswer(retry) // 不交给 `onUsable`:可用时当场又来,空转(PM-NTWKF2)
                 return
             }
             guard let self else { return }
