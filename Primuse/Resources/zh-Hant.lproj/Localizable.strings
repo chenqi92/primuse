@@ -3444,6 +3444,18 @@
 "keyboard_shortcut_edit_tags" = "編輯目前歌曲標籤";
 "keyboard_shortcut_navigate_back" = "返回上一頁";
 "keyboard_shortcut_navigate_forward" = "前進下一頁";
+"global_hotkeys_section_title" = "全域快捷鍵";
+"global_hotkeys_section_hint" = "即使 Primuse 在背景執行也能控制播放與桌面歌詞。使用 macOS 原生熱鍵介面，無需輔助使用權限。已被系統或其他 App 保留的按鍵組合可能不會觸發。";
+"global_hotkeys_enable_title" = "啟用全域快捷鍵";
+"global_hotkeys_enable_subtitle" = "在任何 App 中回應下方的快捷鍵";
+"global_hotkeys_clear_all" = "清除全部全域快捷鍵";
+"global_hotkeys_recorder_idle" = "準備錄製全域快捷鍵";
+"global_hotkeys_recorder_idle_hint" = "點擊下方任一操作即可指定按鍵組合，所有操作預設不指定快捷鍵。";
+"global_hotkeys_press_combination" = "請按下包含 Command 或 Control 的組合鍵。";
+"global_hotkeys_modifier_required" = "全域快捷鍵必須包含 Command 或 Control 鍵。";
+"global_hotkeys_option_only_unsupported" = "無法僅使用 Option 或 Option-Shift 作為全域快捷鍵，請同時包含 Command 或 Control。";
+"global_hotkeys_registration_failed" = "系統無法註冊此快捷鍵。";
+"global_hotkeys_in_app_conflict_format" = "與 App 內快捷鍵「%@」相同，將優先觸發全域快捷鍵。";
 
 /* MARK: - macOS 歌詞格式轉換 */
 "lyrics_converter_title" = "歌詞格式轉換";

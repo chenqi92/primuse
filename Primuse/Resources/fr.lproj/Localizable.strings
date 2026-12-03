@@ -3454,6 +3454,18 @@
 "keyboard_shortcut_edit_tags" = "Modifier les métadonnées";
 "keyboard_shortcut_navigate_back" = "Page précédente";
 "keyboard_shortcut_navigate_forward" = "Page suivante";
+"global_hotkeys_section_title" = "Raccourcis globaux";
+"global_hotkeys_section_hint" = "Contrôlez la lecture et les paroles même en arrière-plan. Utilise les raccourcis natifs de macOS sans autorisation d’accessibilité. Les combinaisons réservées par macOS ou une autre app peuvent ne pas se déclencher.";
+"global_hotkeys_enable_title" = "Activer les raccourcis globaux";
+"global_hotkeys_enable_subtitle" = "Répondre aux raccourcis ci-dessous depuis n’importe quelle app";
+"global_hotkeys_clear_all" = "Effacer tous les raccourcis globaux";
+"global_hotkeys_recorder_idle" = "Prêt à enregistrer un raccourci global";
+"global_hotkeys_recorder_idle_hint" = "Sélectionnez une action ci-dessous pour attribuer une combinaison. Aucun raccourci n’est attribué par défaut.";
+"global_hotkeys_press_combination" = "Appuyez sur une combinaison avec Commande ou Contrôle.";
+"global_hotkeys_modifier_required" = "Les raccourcis globaux nécessitent Commande ou Contrôle.";
+"global_hotkeys_option_only_unsupported" = "Option ou Option-Maj seuls ne peuvent pas être utilisés pour un raccourci global. Ajoutez Commande ou Contrôle.";
+"global_hotkeys_registration_failed" = "Impossible d’enregistrer ce raccourci auprès de macOS.";
+"global_hotkeys_in_app_conflict_format" = "Identique au raccourci de l’app « %@ ». Le raccourci global aura la priorité.";
 
 /* MARK: - Convertisseur de paroles macOS */
 "lyrics_converter_title" = "Convertisseur de paroles";

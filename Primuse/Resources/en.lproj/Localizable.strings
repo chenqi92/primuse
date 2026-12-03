@@ -3230,6 +3230,18 @@
 "keyboard_shortcut_edit_tags" = "Edit Song Tags";
 "keyboard_shortcut_navigate_back" = "Navigate Back";
 "keyboard_shortcut_navigate_forward" = "Navigate Forward";
+"global_hotkeys_section_title" = "Global Shortcuts";
+"global_hotkeys_section_hint" = "Trigger playback and lyrics controls even while Primuse is in the background. Uses macOS native hotkeys and requires no Accessibility permission. Combinations reserved by macOS or another app may not trigger.";
+"global_hotkeys_enable_title" = "Enable Global Shortcuts";
+"global_hotkeys_enable_subtitle" = "Listen for the shortcuts below from any app";
+"global_hotkeys_clear_all" = "Clear All Global Shortcuts";
+"global_hotkeys_recorder_idle" = "Ready to record global shortcut";
+"global_hotkeys_recorder_idle_hint" = "Select an action below to assign a key combination. Actions start unassigned.";
+"global_hotkeys_press_combination" = "Press a combination with Command or Control.";
+"global_hotkeys_modifier_required" = "Global shortcuts require Command or Control.";
+"global_hotkeys_option_only_unsupported" = "Option or Option-Shift alone cannot be used for global shortcuts. Include Command or Control.";
+"global_hotkeys_registration_failed" = "Could not register this shortcut with macOS.";
+"global_hotkeys_in_app_conflict_format" = "Matches in-app shortcut “%@”. The global shortcut will take precedence.";
 
 /* MARK: - macOS lyrics converter */
 "lyrics_converter_title" = "Lyrics Converter";

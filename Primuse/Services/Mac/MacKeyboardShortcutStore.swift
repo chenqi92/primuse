@@ -9,9 +9,16 @@ import SwiftUI
 @Observable
 final class MacKeyboardShortcutStore {
     var shortcuts: [MacKeyboardShortcutAction: MacKeyboardShortcut]
-    var recordingAction: MacKeyboardShortcutAction?
+    var recordingAction: MacKeyboardShortcutAction? {
+        didSet {
+            if (oldValue != nil) != (recordingAction != nil) {
+                onRecordingStateChanged?(recordingAction != nil)
+            }
+        }
+    }
     var isEditingText: Bool
     var isEligibleWindow: Bool
+    @ObservationIgnored var onRecordingStateChanged: (@MainActor (Bool) -> Void)?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let acceptsWindow: @MainActor (NSWindow?) -> Bool
     @ObservationIgnored private var lastNonZeroVolume: Float
@@ -23,10 +30,12 @@ final class MacKeyboardShortcutStore {
     init(
         defaults: UserDefaults = .standard,
         observesWindowContext: Bool = true,
-        acceptsWindow: @escaping @MainActor (NSWindow?) -> Bool = PrimuseAppDelegate.acceptsKeyboardShortcut(in:)
+        acceptsWindow: @escaping @MainActor (NSWindow?) -> Bool = PrimuseAppDelegate.acceptsKeyboardShortcut(in:),
+        onRecordingStateChanged: (@MainActor (Bool) -> Void)? = nil
     ) {
         self.defaults = defaults
         self.acceptsWindow = acceptsWindow
+        self.onRecordingStateChanged = onRecordingStateChanged
         self.shortcuts = MacKeyboardShortcutPolicy.decode(
             defaults.data(forKey: MacKeyboardShortcutPolicy.storageKey)
         )
@@ -54,7 +63,11 @@ final class MacKeyboardShortcutStore {
 }
 
 extension MacKeyboardShortcutStore {
-    static let shared = MacKeyboardShortcutStore()
+    static let shared = MacKeyboardShortcutStore(
+        onRecordingStateChanged: { isRecording in
+            MacGlobalHotKeyController.shared.setInAppRecordingSuspended(isRecording)
+        }
+    )
 
     var suspendsMenuKeyEquivalents: Bool {
         recordingAction != nil || isEditingText || !isEligibleWindow

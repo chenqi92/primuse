@@ -403,6 +403,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "deleted.hiddenPlaylists", titleKey: "hidden_source_playlists", iosPage: .deleted, macPage: .deleted),
         SettingDefinition(id: "deleted.clearAll", titleKey: "clear_all", iosPage: .deleted, macPage: .deleted),
         SettingDefinition(id: "keyboard.restoreDefaults", titleKey: "keyboard_shortcuts_restore_defaults", iosPage: nil, macPage: .keyboard),
+        SettingDefinition(id: "keyboard.globalHotKeys", titleKey: "global_hotkeys_enable_title", iosPage: nil, macPage: .keyboard),
         SettingDefinition(id: "keyboard.clearShortcut", titleKey: "keyboard_shortcuts_clear", iosPage: nil, macPage: .keyboard, macAnchor: "page.keyboard"),
         SettingDefinition(id: "keyboard.playPause", titleKey: "play_pause", iosPage: nil, macPage: .keyboard),
         SettingDefinition(id: "keyboard.nextTrack", titleKey: "next_song", iosPage: nil, macPage: .keyboard),
