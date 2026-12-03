@@ -23,6 +23,8 @@ extension TVStore {
         let endDate = Date().addingTimeInterval(Double(clampedMinutes) * 60)
         applySleepTimerState(minutes: clampedMinutes, endDate: endDate, stopAfterItemID: nil)
 
+        // 到点停止都走 pausePlayback 而不是 engine.pause():电台要先断掉重连任务和
+        // 解析任务,并在 .loading 阶段用 stop(),否则到点后又被拉起来接着播。
         sleepTimerTask = Task { [weak self] in
             guard let self else { return }
             let fadeStart = max(0, endDate.timeIntervalSinceNow - SleepFadePolicy.fadeDuration)
@@ -89,7 +91,6 @@ extension TVStore {
             if self.currentItemIsSpokenWord {
                 self.sleepTimerPausedSongID = self.currentSongID ?? self.currentPodcastEpisodeID
             }
-            // 走 pausePlayback 而不是 engine.pause():电台要先断掉重连任务和解析任务。
             self.pausePlayback()
             self.engine.setMixVolume(1)
         }
