@@ -5803,6 +5803,7 @@
 
 
 "songs_show_column_headers" = "Показувати заголовки стовпців";
+"songs_clickable_artist_album_links" = "Клікабельні посилання на виконавця й альбом";
 "playlist_hide_network_notice" = "Приховати повідомлення про мережу";
 "playlist_show_network_notice" = "Показати повідомлення про мережу";
 "hide_lyrics_island" = "Приховати острів тексту";

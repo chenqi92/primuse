@@ -5662,6 +5662,7 @@
 
 
 "songs_show_column_headers" = "Show column headers";
+"songs_clickable_artist_album_links" = "Clickable artist and album links";
 "playlist_hide_network_notice" = "Hide network notice";
 "playlist_show_network_notice" = "Show network notice";
 "hide_lyrics_island" = "Hide Lyrics Island";

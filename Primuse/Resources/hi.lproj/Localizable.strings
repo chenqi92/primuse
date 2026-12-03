@@ -5803,6 +5803,7 @@
 
 
 "songs_show_column_headers" = "कॉलम शीर्षक दिखाएँ";
+"songs_clickable_artist_album_links" = "क्लिक करने योग्य कलाकार और एल्बम लिंक";
 "playlist_hide_network_notice" = "नेटवर्क सूचना छिपाएँ";
 "playlist_show_network_notice" = "नेटवर्क सूचना दिखाएँ";
 "hide_lyrics_island" = "लिरिक्स आइलैंड छिपाएँ";

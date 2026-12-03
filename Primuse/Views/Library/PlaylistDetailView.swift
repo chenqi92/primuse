@@ -2149,14 +2149,12 @@ struct PlaylistDetailView: View {
             MacPlaylistSongCells(
                 song: song,
                 isEmphasized: isCurrent,
+                enablesLinks: tableLayout.enablesMetadataLinks && !selection.isActive,
                 liked: library.isLiked(songID: song.id),
                 plays: playCount,
                 artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
-                sourceName: source.map {
-                    $0.name.components(separatedBy: "·").first?
-                        .trimmingCharacters(in: .whitespaces) ?? $0.name
-                },
-                sourceDotColor: source.map { macSourceDotColor(for: $0) },
+                sourceName: source.map(MacSongTableLayout.sourceDisplayName(for:)),
+                sourceDotColor: source.map(MacSongTableLayout.sourceDotColor(for:)),
                 columns: columns,
                 columnWidths: Dictionary(uniqueKeysWithValues: columns.map { ($0, tableLayout.width($0)) })
             )
@@ -2166,8 +2164,7 @@ struct PlaylistDetailView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .frame(minHeight: 44)
-        .pmRowBackground(selected: isCurrent)
-        .contentShape(Rectangle())
+        .macSongScrollingRowSurface(selected: isCurrent)
         .onTapGesture { playSong(song) }
         .accessibilityElement(children: .combine)
     }
@@ -2322,17 +2319,6 @@ struct PlaylistDetailView: View {
             }
             .frame(maxHeight: .infinity, alignment: .center)
         }
-    }
-
-    /// 用源类型 hash 出稳定彩色点 (跟 sidebar 同算法)。
-    private func macSourceDotColor(for source: MusicSource) -> Color {
-        let palette: [Color] = [
-            PMColor.flac, PMColor.dsd, PMColor.warn, PMColor.brand,
-            Color(red: 0.4, green: 0.7, blue: 0.95),
-            Color(red: 0.7, green: 0.6, blue: 0.95),
-        ]
-        let h = source.type.rawValue.utf8.reduce(0) { ($0 + Int($1)) % palette.count }
-        return palette[h]
     }
     #endif
 
@@ -2880,6 +2866,7 @@ struct PlaylistReorderSheet: View {
 private struct MacPlaylistSongCells: View, Equatable {
     let song: Song
     let isEmphasized: Bool
+    var enablesLinks = false
     let liked: Bool
     let plays: Int
     let artistName: String?
@@ -2916,24 +2903,16 @@ private struct MacPlaylistSongCells: View, Equatable {
                         .foregroundStyle(isEmphasized ? PMColor.brand : PMColor.text)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    if liked {
+                    if liked && !columns.contains(.liked) {
                         Image(systemName: "heart.fill")
                             .font(.system(size: 10))
                             .foregroundStyle(PMColor.brand)
                     }
                 }
             case .artist:
-                Text(artistName ?? "—")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                MacSongTableArtistCell(song: song, displayName: artistName, enablesLinks: enablesLinks)
             case .album:
-                Text(song.albumTitle ?? "—")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                MacSongTableAlbumCell(song: song, enablesLinks: enablesLinks)
             case .format:
                 HStack(spacing: 6) {
                     PMFormatPill.forFormat(song.codecFormat.displayName)
@@ -2943,6 +2922,8 @@ private struct MacPlaylistSongCells: View, Equatable {
                             .foregroundStyle(PMColor.textFaint)
                     }
                 }
+            case .liked:
+                MacSongTableLikeButton(songID: song.id, isLiked: liked)
             case .duration:
                 Text(song.duration.formattedDuration)
                     .font(.system(size: 11.5, design: .monospaced))

@@ -524,6 +524,7 @@ enum MacFrameCommit {
 extension Notification.Name {
     static let primuseDetailOpenAlbum = Notification.Name("primuse.detail.openAlbum")
     static let primuseDetailOpenArtist = Notification.Name("primuse.detail.openArtist")
+    static let primuseDetailOpenArtistAllSongs = Notification.Name("primuse.detail.openArtistAllSongs")
     /// 把一张歌单压进详情栈(object 是 `Playlist` 或 `SmartPlaylist`)。macOS 15 首页的点按面用它,
     /// 新系统上首页直接用 `NavigationLink`。
     static let primuseDetailOpenPlaylist = Notification.Name("primuse.detail.openPlaylist")
