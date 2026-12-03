@@ -6920,6 +6920,8 @@
 "player_full_bleed_top_softening_description" = "Wenn das Cover randlos oben im Player liegt, zeigt der Streifen hinter Statusleiste und Griff eine unscharfe Kopie des Covers, die nach unten hin scharf wird – die Uhrzeit bleibt lesbar und das Bild hat keine harte Oberkante. Gilt für Musik und Podcasts.";
 "player_always_dark_title" = "Player immer dunkel";
 "player_always_dark_footer" = "Der Player bleibt auch bei hellem System dunkel, wie bei Apple Music, auch bei Hörbüchern. Die Statusleiste wird im Player dann ausgeblendet.";
+"player_queue_follows_dark_title" = "Warteschlange folgt dunklem Player";
+"player_queue_follows_dark_footer" = "Wenn der Player dunkel ist („Player immer dunkel“ ist an oder ein kräftiger Mesh-Hintergrund wird verwendet), ist auch die Warteschlange dunkel, die du aus dem Player hochziehst. Aus: Die Warteschlange folgt dem Erscheinungsbild der App.";
 "player_progress_style_standard" = "Standard";
 "player_progress_style_wave" = "Welle";
 "player_progress_style_dot" = "Dünne Linie mit Punkt";

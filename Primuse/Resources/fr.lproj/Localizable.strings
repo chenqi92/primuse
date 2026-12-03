@@ -6920,6 +6920,8 @@
 "player_full_bleed_top_softening_description" = "Quand la pochette occupe le haut du lecteur bord à bord, la bande derrière la barre d’état et la poignée affiche une copie floutée de la pochette qui redevient nette vers le bas : l’heure reste lisible et l’image n’a plus de bord supérieur franc. Commun à la musique et aux podcasts.";
 "player_always_dark_title" = "Lecteur toujours sombre";
 "player_always_dark_footer" = "Le lecteur reste sombre même quand le système est clair, comme dans Apple Music, livres audio compris. La barre d’état est alors masquée dans le lecteur.";
+"player_queue_follows_dark_title" = "File de lecture suit le lecteur sombre";
+"player_queue_follows_dark_footer" = "Quand le lecteur est sombre (Lecteur toujours sombre activé ou fond Mesh vif), la file de lecture ouverte depuis le lecteur est sombre aussi. Désactivé, la file suit l’apparence de l’app.";
 "player_progress_style_standard" = "Par défaut";
 "player_progress_style_wave" = "Vague";
 "player_progress_style_dot" = "Ligne fine avec point";

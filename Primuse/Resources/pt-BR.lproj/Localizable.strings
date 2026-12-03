@@ -6826,6 +6826,8 @@
 "player_full_bleed_top_softening_description" = "Quando a capa ocupa o topo do player de ponta a ponta, a faixa atrás da barra de status e da alça mostra uma cópia desfocada da capa que fica nítida para baixo: a hora continua legível e a imagem não tem uma borda superior marcada. Vale para músicas e podcasts.";
 "player_always_dark_title" = "Player sempre escuro";
 "player_always_dark_footer" = "O player fica escuro mesmo com o sistema claro, como no Apple Music, inclusive com audiolivros. Nesse caso, a barra de status fica oculta no player.";
+"player_queue_follows_dark_title" = "Fila segue o player escuro";
+"player_queue_follows_dark_footer" = "Quando o player está escuro (Player sempre escuro ativado ou fundo Mesh vibrante), a fila aberta a partir do player também fica escura. Desativado, a fila segue a aparência do app.";
 "player_progress_style_standard" = "Padrão";
 "player_progress_style_wave" = "Onda";
 "player_progress_style_dot" = "Linha fina com ponto";

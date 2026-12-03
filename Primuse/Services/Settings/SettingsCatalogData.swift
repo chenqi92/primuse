@@ -175,6 +175,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "appearance.audioInfoEqualizer", titleKey: "player_audio_info_show_equalizer", iosPage: .player, macPage: nil, keywords: ["equalizer", "EQ", "preset", "badge", "audio info", "均衡器", "预设", "音效", "音频信息", "标签"], anchor: "appearance.audioInfo"),
         SettingDefinition(id: "appearance.replayGainBadge", titleKey: "rg_show_badge", iosPage: .player, macPage: .appearance, keywords: ["ReplayGain", "RG", "loudness", "响度", "标识", "回放增益"]),
         SettingDefinition(id: "appearance.playerAlwaysDark", titleKey: "player_always_dark_title", iosPage: .playerStyle, macPage: nil, keywords: ["深色", "暗色", "黑色", "浅色", "播放页", "dark", "always dark", "player"]),
+        SettingDefinition(id: "appearance.playerQueueFollowsDark", titleKey: "player_queue_follows_dark_title", iosPage: .playerStyle, macPage: nil, keywords: ["深色", "暗色", "队列", "播放队列", "接下来", "跟随", "queue", "up next", "dark", "player"]),
         SettingDefinition(id: "appearance.vividMesh", titleKey: "player_vivid_mesh", iosPage: .playerStyle, macPage: nil, keywords: ["鲜艳", "取色", "封面", "mesh", "vivid"]),
         SettingDefinition(id: "player.miniPlayerLyrics", titleKey: "mini_player_show_lyrics", iosPage: .player, macPage: nil, keywords: ["底部", "歌词", "小播放器", "mini player", "lyrics"]),
         SettingDefinition(id: "appearance.playerProgressThickness", titleKey: "player_progress_thickness", iosPage: .playerStyle, macPage: .appearance, keywords: ["粗细", "进度条", "thickness", "seek bar"]),

@@ -362,6 +362,7 @@ public enum ListeningShareSettingsPolicy {
         "playerAirPlayIconOpacity",
         "playerAirPlayBluetoothGlyph",
         "primuse.player.alwaysDark",
+        "playerQueueFollowsDarkPlayer",
         "primuse.player.artworkStyle",
         "primuse.player.artworkStyle.podcast",
         "primuse.player.artworkStyle.radio",

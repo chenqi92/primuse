@@ -135,7 +135,7 @@ Primuse/Views/Search/SearchView.swift	5663
 Primuse/Views/Settings/AISettingsView.swift	2597
 Primuse/Views/Settings/DuplicateSongsView.swift	1783
 Primuse/Views/Settings/ListeningStatsChartsView.swift	1649
-Primuse/Views/Settings/NowPlayingControlsEditorView.swift	3038
+Primuse/Views/Settings/NowPlayingControlsEditorView.swift	2966
 Primuse/Views/Settings/NowPlayingStylePreview.swift	1253
 Primuse/Views/Settings/NowPlayingStylePreviewScreens.swift	1359
 Primuse/Views/Settings/PlaylistImportView.swift	3820

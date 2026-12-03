@@ -7013,6 +7013,8 @@
 "player_full_bleed_top_softening_description" = "封面铺满时，状态栏和下拉把手那一截换成模糊的封面，往下渐渐变清楚：时间看得清，顶上也不再是一刀切的照片边。音乐和播客共用这一项。";
 "player_always_dark_title" = "播放页始终用深色";
 "player_always_dark_footer" = "系统是浅色时播放页也用深色，像 Apple Music 那样，有声书也一样。这时播放页里不显示状态栏。";
+"player_queue_follows_dark_title" = "播放队列跟随播放页深色";
+"player_queue_follows_dark_footer" = "播放页是深色时（打开了「播放页始终用深色」，或用了鲜艳 Mesh 背景），从播放页拉上来的播放队列也用深色。关着时队列跟随 App 的外观。";
 "player_progress_style_standard" = "默认";
 "player_progress_style_wave" = "波浪";
 "player_progress_style_dot" = "细线圆点";

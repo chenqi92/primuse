@@ -6921,6 +6921,8 @@
 "player_full_bleed_top_softening_description" = "アートワークを全面表示すると、ステータスバーとつまみの後ろの帯がぼかしたアートワークになり、下に向かって徐々にくっきりします。時刻が読みやすくなり、上端で写真が途切れて見えなくなります。音楽とポッドキャストで共通です。";
 "player_always_dark_title" = "プレーヤーを常にダークにする";
 "player_always_dark_footer" = "システムがライトでも、Apple Music のようにプレーヤーをダークで表示します（オーディオブックも同様）。このときプレーヤーではステータスバーを表示しません。";
+"player_queue_follows_dark_title" = "再生キューもプレーヤーのダークに合わせる";
+"player_queue_follows_dark_footer" = "プレーヤーがダークのとき（「プレーヤーを常にダークにする」がオン、または鮮やかな Mesh 背景を使用中）、プレーヤーから開く再生キューもダークになります。オフのときはアプリの外観に合わせます。";
 "player_progress_style_standard" = "デフォルト";
 "player_progress_style_wave" = "波";
 "player_progress_style_dot" = "細い線と丸";

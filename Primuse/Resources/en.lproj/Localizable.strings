@@ -6682,6 +6682,8 @@
 "player_full_bleed_top_softening_description" = "When the artwork fills the top of the player, the strip behind the status bar and the grabber shows a blurred copy of the artwork that sharpens as it goes down, so the time stays readable and the photo has no hard top edge. Shared by music and podcasts.";
 "player_always_dark_title" = "Always Dark Player";
 "player_always_dark_footer" = "Uses the dark look for the player even when the system is light, like Apple Music, audiobooks included. The status bar is hidden in the player then.";
+"player_queue_follows_dark_title" = "Queue Follows Dark Player";
+"player_queue_follows_dark_footer" = "When the player is dark (Always Dark Player is on, or a vivid Mesh background is used), the queue you pull up from the player is dark too. When off, the queue follows the app's appearance.";
 "player_progress_style_standard" = "Default";
 "player_progress_style_wave" = "Wave";
 "player_progress_style_dot" = "Thin Line with Dot";

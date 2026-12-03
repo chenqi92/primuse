@@ -6826,6 +6826,8 @@
 "player_full_bleed_top_softening_description" = "Gdy okładka wypełnia górę odtwarzacza od krawędzi do krawędzi, pas za paskiem stanu i uchwytem pokazuje rozmytą kopię okładki, która ku dołowi staje się ostra: godzina jest czytelna, a obraz nie ma ostrej górnej krawędzi. Wspólne dla muzyki i podcastów.";
 "player_always_dark_title" = "Odtwarzacz zawsze ciemny";
 "player_always_dark_footer" = "Odtwarzacz pozostaje ciemny nawet przy jasnym systemie, jak w Apple Music, także dla audiobooków. Pasek stanu jest wtedy w odtwarzaczu ukryty.";
+"player_queue_follows_dark_title" = "Kolejka jak ciemny odtwarzacz";
+"player_queue_follows_dark_footer" = "Gdy odtwarzacz jest ciemny (włączony Odtwarzacz zawsze ciemny lub wyrazite tło Mesh), kolejka otwierana z odtwarzacza też jest ciemna. Po wyłączeniu kolejka ma wygląd aplikacji.";
 "player_progress_style_standard" = "Domyślny";
 "player_progress_style_wave" = "Fala";
 "player_progress_style_dot" = "Cienka linia z kropką";

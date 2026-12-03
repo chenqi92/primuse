@@ -6826,6 +6826,8 @@
 "player_full_bleed_top_softening_description" = "Kapak oynatıcının üst kısmını kenardan kenara doldurduğunda, durum çubuğu ve tutamacın arkasındaki şerit kapağın bulanık bir kopyasını gösterir ve aşağı doğru netleşir: saat okunaklı kalır, görselin üstünde sert bir kenar olmaz. Müzik ve podcast’ler için ortaktır.";
 "player_always_dark_title" = "Oynatıcı Hep Koyu";
 "player_always_dark_footer" = "Sistem açık renkteyken de oynatıcı Apple Music'teki gibi koyu görünür, sesli kitaplar dahil. Bu durumda oynatıcıda durum çubuğu gizlenir.";
+"player_queue_follows_dark_title" = "Sıra Koyu Oynatıcıyı İzlesin";
+"player_queue_follows_dark_footer" = "Oynatıcı koyuyken (Oynatıcı Hep Koyu açıkken veya canlı Mesh arka planı kullanılırken) oynatıcıdan açtığın sıra da koyu olur. Kapalıyken sıra uygulamanın görünümünü izler.";
 "player_progress_style_standard" = "Varsayılan";
 "player_progress_style_wave" = "Dalga";
 "player_progress_style_dot" = "Noktalı ince çizgi";

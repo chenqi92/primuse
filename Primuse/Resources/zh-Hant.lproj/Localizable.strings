@@ -6897,6 +6897,8 @@
 "player_full_bleed_top_softening_description" = "封面鋪滿時，狀態列和下拉把手那一段換成模糊的封面，往下漸漸變清楚：時間看得清楚，頂端也不再是一刀切的照片邊緣。音樂和 Podcast 共用這一項。";
 "player_always_dark_title" = "播放頁始終用深色";
 "player_always_dark_footer" = "系統是淺色時播放頁也用深色，像 Apple Music 那樣，有聲書也一樣。這時播放頁裡不顯示狀態列。";
+"player_queue_follows_dark_title" = "播放佇列跟隨播放頁深色";
+"player_queue_follows_dark_footer" = "播放頁是深色時（打開了「播放頁始終用深色」，或用了鮮豔 Mesh 背景），從播放頁拉上來的播放佇列也用深色。關著時佇列跟隨 App 的外觀。";
 "player_progress_style_standard" = "預設";
 "player_progress_style_wave" = "波浪";
 "player_progress_style_dot" = "細線圓點";

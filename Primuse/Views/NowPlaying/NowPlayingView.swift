@@ -5559,12 +5559,12 @@ struct NowPlayingView: View {
 
     private var libraryPresentations: some View {
         // 这里弹出的面板都套 `playerPresentationColorScheme`:「播放页始终用深色」时弹出页整页一起深色。
-        // 专辑、书、播客节目、电台这几张资料库页面和有声内容的目录面板、音乐的播放队列套
-        // `playerLibraryPagePresentation`,照 App 的外观画。
+        // 专辑、书、播客节目、电台这几张资料库页面和有声内容的目录面板套 `playerLibraryPagePresentation`,
+        // 照 App 的外观画;音乐的播放队列默认也是,设置里打开「播放队列跟随播放页深色」时跟播放页走。
         playerObservingLyrics.sheet(isPresented: $showQueue) {
             QueueView(player: player)
                 .queueSheetPresentation()
-                .playerLibraryPagePresentation()
+                .playerQueuePresentation()
         }
         .modifier(NowPlayingSpokenWordTextPresentations(
             showChapterList: $showChapterList,
