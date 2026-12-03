@@ -125,7 +125,6 @@ Primuse/Views/NowPlaying/NowPlayingView.swift	22856
 Primuse/Views/NowPlaying/PlayerTextFont.swift	1262
 Primuse/Views/NowPlaying/ScrapeFieldReviewView.swift	1173
 Primuse/Views/NowPlaying/ScrapeWritebackProgress.swift	1057
-Primuse/Views/NowPlaying/SongCommentsView.swift	1333
 Primuse/Views/NowPlaying/SpokenWordPlayerComponents.swift	3730
 Primuse/Views/Podcast/PodcastComponents.swift	1395
 Primuse/Views/Podcast/PodcastLibraryView.swift	1928
