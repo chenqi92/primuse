@@ -464,9 +464,8 @@ private struct MediaZoomSourceModifier: ViewModifier {
                     source.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 }
             case .circle:
-                content.matchedTransitionSource(id: transitionID, in: namespace) { source in
-                    source.clipShape(RoundedRectangle(cornerRadius: 999, style: .circular))
-                }
+                // 圆角按实际边长的一半给；写成超大圆角时源视图整块不显示（见 MediaZoomCircleSource.swift）。
+                content.modifier(MediaZoomCircleSourceModifier(transitionID: transitionID, namespace: namespace))
             }
         } else {
             content
