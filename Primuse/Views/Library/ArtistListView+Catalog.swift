@@ -157,6 +157,12 @@ extension ArtistCatalogKey {
         )
     }
 
+    /// 页面此刻当目录键用的那一个:读失败的那组条件不用(页面转圈等自动重读,用完了给重试)。
+    /// 读取任务本身要按没滤过的键走,否则失败记录会被「键变成 nil」的那次重置清掉,变成不停立刻重读。
+    static func unfailed(_ desired: ArtistCatalogKey?, failed: ArtistCatalogKey?) -> ArtistCatalogKey? {
+        desired.flatMap { $0 == failed ? nil : $0 }
+    }
+
     /// 歌曲模型不在内存里时资料库里一个艺人都没有(目录数出来没有艺人、也没有专辑);还没数出来时不算。
     @MainActor
     static func libraryHasNoArtists(_ library: MusicLibrary) -> Bool {

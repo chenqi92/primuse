@@ -72,8 +72,10 @@ enum TrustedHTTPTransport {
     /// Login protocols must capture every Set-Cookie before following a
     /// redirect. The supplied session must also reject automatic redirects.
     static func dataWithoutRedirects(
-        for request: URLRequest, session: URLSession, maxBytes: Int
+        for rawRequest: URLRequest, session: URLSession, maxBytes: Int
     ) async throws -> (Data, URLResponse) {
+        // 自定义请求头按源站在这里统一规整(见 SourceCustomHeaderStore),不在会话里设。
+        let request = SourceCustomHeaderStore.shared.normalizing(rawRequest)
         let maxBytes = SpeculativeRangeRead.effectiveLimit(maxBytes)
         guard let url = request.url else { throw URLError(.badURL) }
         if requiresPlainSocket(for: url) {
@@ -147,11 +149,12 @@ enum TrustedHTTPTransport {
     /// The caller owns the complete media redirect chain, including public
     /// HTTP hops. The supplied session must reject automatic redirects.
     static func downloadWithoutRedirects(
-        for request: URLRequest, session: URLSession,
+        for rawRequest: URLRequest, session: URLSession,
         maximumRangedBodyBytes: Int? = nil,
         wholeResponsePrefixLimit: Int? = nil
     ) async throws -> (URL, URLResponse) {
         try Task.checkCancellation()
+        let request = SourceCustomHeaderStore.shared.normalizing(rawRequest)
         guard let url = request.url else { throw URLError(.badURL) }
         if requiresPlainSocket(for: url) {
             _ = try await trustedPublicHTTPHost(for: url)
@@ -190,11 +193,12 @@ enum TrustedHTTPTransport {
     }
 
     private static func data(
-        for request: URLRequest,
+        for rawRequest: URLRequest,
         session: URLSession,
         maxBytes: Int,
         redirectCount: Int
     ) async throws -> (Data, URLResponse) {
+        let request = SourceCustomHeaderStore.shared.normalizing(rawRequest)
         // A queue prefetch seed must not turn into a whole-file transfer when
         // a server or proxy ignores `Range`; see `SpeculativeRangeRead`.
         let maxBytes = SpeculativeRangeRead.effectiveLimit(maxBytes)
@@ -285,12 +289,13 @@ enum TrustedHTTPTransport {
     }
 
     private static func download(
-        for request: URLRequest,
+        for rawRequest: URLRequest,
         session: URLSession,
         redirectCount: Int,
         maximumRangedBodyBytes: Int?,
         wholeResponsePrefixLimit: Int?
     ) async throws -> (URL, URLResponse) {
+        let request = SourceCustomHeaderStore.shared.normalizing(rawRequest)
         guard let url = request.url else { throw URLError(.badURL) }
         guard requiresPlainSocket(for: url) else {
             return try await sessionDownloadWithFnConnectGateway(

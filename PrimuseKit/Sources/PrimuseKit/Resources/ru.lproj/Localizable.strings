@@ -1076,3 +1076,4 @@
 "listeningShare.error.invalidSettings" = "Включённые настройки недействительны или их нельзя передать.";
 "listeningShare.error.tooLarge" = "Размер передаваемых данных превышает допустимый предел или они содержат аудио, которое нельзя экспортировать.";
 "listeningShare.error.incompleteFile" = "Файл неполный. Передайте его ещё раз.";
+"send_to_tv_credential_custom_headers" = "пользовательские HTTP-заголовки";

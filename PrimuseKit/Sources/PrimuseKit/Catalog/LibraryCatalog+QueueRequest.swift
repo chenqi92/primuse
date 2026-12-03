@@ -56,7 +56,7 @@ extension LibraryCatalogVersionRead {
         var answers = LibraryQueueRequestAnswers()
         guard !ids.isEmpty else { return answers }
         typealias Column = LibraryCatalogSongCodec.Column
-        let (scopeSQL, scopeArguments) = try LibrarySongScope.visible.whereClause(in: db)
+        let (scopeSQL, scopeArguments) = try LibrarySongScope.visible.whereClause(in: db, filterOnly: true)
         let needsSmart = weighting?.smartSignals.hasAnySignals == true
         let weightColumns: String
         if weighting == nil {
@@ -150,7 +150,7 @@ extension LibraryCatalogVersionRead {
     ) throws -> [String: (artistName: String?, artistID: String?)] {
         guard !ids.isEmpty else { return [:] }
         typealias Column = LibraryCatalogSongCodec.Column
-        let (scopeSQL, scopeArguments) = try LibrarySongScope.visible.whereClause(in: db)
+        let (scopeSQL, scopeArguments) = try LibrarySongScope.visible.whereClause(in: db, filterOnly: true)
         let admitted = Array(Set(ids).prefix(LibraryScale.maxMaterializedRows))
         var result: [String: (artistName: String?, artistID: String?)] = [:]
         result.reserveCapacity(admitted.count)

@@ -340,6 +340,68 @@ final class PortableSnapshotPreparationStreamingTests: LibraryReleasedTwinTestCa
         XCTAssertEqual(Self.exportFiles().subtracting(filesBefore), [], "no temporary file is left")
     }
 
+    // MARK: - The head is assembled without extra copies
+
+    /// 头(带着自定义封面与缓存封面的 Base64)现在就地去掉末尾两个字节:与以前「整份编码再拷一份」的写法逐字节相同,
+    /// 下标仍从 0 起;放不下、末尾不是歌数组时仍是 nil。整理整份的字节也与以前的写法相同(各级退路在上面那条里比过)。
+    func testHeadPrefixTrimmedInPlaceEqualsTheCopyingExpression() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanUp() }
+        let encoder = PortableSnapshotPreparationRun.encoder()
+        var head = try PortableSnapshotPreparationRun.decoder().decode(MusicLibrary.Snapshot.self, from: fixture.inputs[0].data)
+        head.artworkAssets = ["custom-a": try Self.image(seed: 81), "custom-b": try Self.image(seed: 82)]
+        head.cachedArtworkAssets = ["cached-a": try Self.image(seed: 83)]
+        head.artworkCacheReferences = ["album/x.jpg": "cached-a"]
+        head.coverContentSongIDs = ["key": ["s1", "s2"]]
+        head.songs = []
+        let encodedHead = try encoder.encode(head)
+        let old = Data(encodedHead[..<(encodedHead.endIndex - 2)])
+        XCTAssertTrue(String(decoding: encodedHead.suffix(11), as: UTF8.self) == "\"songs\":[]}")
+        for songBytes in [0, 100] {
+            let prefix = try XCTUnwrap(PortableSnapshotPreparationRun.encodeHeadPrefix(
+                head, songBytesCount: songBytes, limit: encodedHead.count + songBytes, encoder: encoder
+            ))
+            XCTAssertEqual(prefix, old, "songBytes=\(songBytes)")
+            XCTAssertEqual(prefix.startIndex, 0)
+            XCTAssertEqual(prefix.count, encodedHead.count - 2)
+            XCTAssertNil(PortableSnapshotPreparationRun.encodeHeadPrefix(
+                head, songBytesCount: songBytes, limit: encodedHead.count + songBytes - 1, encoder: encoder
+            ), "one byte over the limit")
+        }
+        let whole = try await assertSame(
+            fixture.inputs[0].data, fixture.store, [Self.nas, Self.phone, Self.optedOut], [], limits: .init(), pageSizes: [3],
+            "head assembled in place"
+        )
+        XCTAssertNotNil(whole)
+    }
+
+    /// 收集器把四张封面表交给快照之后放掉:表空了,字节数与预算标记不变(收尾的 `transfer` 还要用)。
+    func testCollectorReleasesCollectedArtworkButKeepsItsCounters() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dl4-release-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MetadataAssetStore(storageDirectory: root)
+        let uploaded = try XCTUnwrap(store.storeCustomArtworkSync(try Self.image(seed: 90)))
+        let collector = PortableArtworkCollector(
+            assetStore: store, maximumRawBytes: MusicLibrary.portableArtworkBudgetBytes, maximumEncodedBytes: Int.max / 4
+        )
+        collector.includeUploadedCovers([
+            LibraryArtworkOverride(owner: .init(kind: .album, id: "a"), mode: .uploaded,
+                                   uploadedContentID: uploaded, updatedAt: Date(timeIntervalSince1970: 1)),
+        ])
+        let before = collector.collection
+        XCTAssertFalse(before.customAssets.isEmpty)
+        let usedEncoded = collector.currentUsedEncodedBytes
+        let hit = collector.didHitBudgetLimit
+        collector.releaseCollectedArtwork()
+        let after = collector.collection
+        XCTAssertTrue(after.customAssets.isEmpty && after.cachedAssets.isEmpty)
+        XCTAssertTrue(after.references.isEmpty && after.coverContentSongIDs.isEmpty)
+        XCTAssertEqual(after.rawBytes, before.rawBytes)
+        XCTAssertEqual(collector.currentUsedEncodedBytes, usedEncoded)
+        XCTAssertEqual(collector.didHitBudgetLimit, hit)
+    }
+
     // MARK: - Comparing
 
     /// 以前的写法与一页一页的写法(各个分页大小)比;返回以前那份的结果。

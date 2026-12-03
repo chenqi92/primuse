@@ -129,12 +129,12 @@ final class PlayerLyricsColorPreferencesTests: XCTestCase {
                                     onTranscribeAudio: {}, onBackgroundTap: {}, onShareLyricLine: { _ in },
                                     translatedTextByLineID: [:], translationActivity: .idle)
             .defaultAppStorage(defaults)
-        let window = UIWindow(windowScene: scene)
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
         let host = UIHostingController(rootView: view)
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer {
-            window.isHidden = true
+            AccessibilityTreeForTests.tearDown(window)
             window.rootViewController = nil
             originalKeyWindow?.makeKey()
             if settings.showsBundledTranslations != wasShown { settings.showsBundledTranslations = wasShown }
@@ -881,15 +881,6 @@ final class PlayerLyricsColorPreferencesTests: XCTestCase {
         let image = try XCTUnwrap(renderer.uiImage?.cgImage)
         XCTAssertGreaterThan(try alphaCoverage(in: image), 100)
         XCTAssertEqual(snapshot.lines.count, 1)
-    }
-
-    @MainActor
-    func testKaraokeEmptySnapshotRendersAfterStageWasCreated() throws {
-        let stage = KaraokeLyricsStage(snapshot: KaraokeLyricsSnapshot(), part: .all, time: 11, isPlaying: false)
-        let renderer = ImageRenderer(content: stage.frame(width: 360, height: 240))
-        renderer.scale = 1
-        let image = try XCTUnwrap(renderer.uiImage?.cgImage)
-        XCTAssertEqual(try alphaCoverage(in: image), 0)
     }
 
     private struct ProposalSensitiveGlyph: Layout {

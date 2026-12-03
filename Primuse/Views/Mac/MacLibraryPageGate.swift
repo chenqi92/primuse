@@ -11,8 +11,11 @@ struct MacLibraryPageGate: ViewModifier {
     func body(content: Content) -> some View {
         let readiness = kind.readiness
         Group {
-            if readiness != .always && library.upgradeMigrationState.showsProgressUI {
-                CatalogUpgradeMigrationProgressView(state: library.upgradeMigrationState)
+            if readiness != .always && library.showsCatalogProgressUI {
+                CatalogUpgradeMigrationProgressView(
+                    state: library.upgradeMigrationState,
+                    replaceState: library.snapshotReplaceState
+                )
             } else if MacPageKind.showsContent(readiness, isUsable: library.isUsable, isReady: library.isReady) {
                 content
             } else {

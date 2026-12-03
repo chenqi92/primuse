@@ -252,7 +252,7 @@ extension LibrarySnapshotSync {
         if discardedStale {
             automaticAttempt.withLock { $0.discardedKeptWork = true }
         }
-        let cooldownServed = facts.state.retryNotBefore.map { now >= $0 } ?? false
+        let cooldownServed = facts.state.retryNotBefore.map { now.timeIntervalSinceReferenceDate >= $0.timeIntervalSinceReferenceDate } ?? false
         let isOwedRetry: Bool
         switch decision {
         case .resume(let stage, let owed):
@@ -311,6 +311,9 @@ extension LibrarySnapshotSync {
             restarted: restarted, now: now, interval: facts.state.interval,
             elapsed: ContinuousClock.now - started
         )
+        // 整理与上传放掉的几十 MB 在这一轮结束时还给系统一次(成功、失败、取消都一样;不在每一页里做)。
+        // 真机 24,975 首:快照上传之后常驻内存比之前高 42.9 MB。
+        await MusicLibrary.returnFreedMemoryToSystem()
         if case .success = result { return true }
         return false
     }

@@ -1076,3 +1076,4 @@
 "listeningShare.error.invalidSettings" = "การตั้งค่าที่แนบมาไม่ถูกต้องหรือไม่สามารถแชร์ได้";
 "listeningShare.error.tooLarge" = "เนื้อหาที่แชร์มีขนาดเกินกำหนดหรือมีเสียงที่ไม่สามารถส่งออกได้";
 "listeningShare.error.incompleteFile" = "ไฟล์ไม่สมบูรณ์ โปรดแชร์อีกครั้ง";
+"send_to_tv_credential_custom_headers" = "ส่วนหัว HTTP แบบกำหนดเอง";

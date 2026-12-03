@@ -66,7 +66,7 @@ extension LibraryCatalogVersionRead {
         let requested = Array(Set(songIDs))
         guard !requested.isEmpty else { return [:] }
         let scope = LibrarySongScope(kinds: [.podcast], playableOnly: playableOnly)
-        let (scopeSQL, scopeArguments) = try scope.whereClause(in: db)
+        let (scopeSQL, scopeArguments) = try scope.whereClause(in: db, filterOnly: true)
         var placements: [String: LibraryCatalogShowPlacement] = [:]
         for chunk in LibraryCatalog.chunks(of: requested) {
             var arguments = StatementArguments(Array(chunk))

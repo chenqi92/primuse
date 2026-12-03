@@ -1259,7 +1259,7 @@ struct LibraryReadyContent<Content: View>: View {
     private var showsContent: Bool {
         switch policy {
         case .always: true
-        case .catalog, .legacy: !library.upgradeMigrationState.showsProgressUI && (library.isUsable || library.isReady)
+        case .catalog, .legacy: !library.showsCatalogProgressUI && (library.isUsable || library.isReady)
         }
     }
 
@@ -1267,8 +1267,11 @@ struct LibraryReadyContent<Content: View>: View {
         ZStack {
             if showsContent {
                 content()
-            } else if policy != .always && library.upgradeMigrationState.showsProgressUI {
-                CatalogUpgradeMigrationProgressView(state: library.upgradeMigrationState)
+            } else if policy != .always && library.showsCatalogProgressUI {
+                CatalogUpgradeMigrationProgressView(
+                    state: library.upgradeMigrationState,
+                    replaceState: library.snapshotReplaceState
+                )
             } else {
                 Group {
                     if let startupSearch, !startupSearch.matches.isEmpty {
@@ -2889,8 +2892,18 @@ private struct PlayerOverlayMount: View {
             if !allows, !isPresented { isResident = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-            if !isPresented { isResident = false }
+            releaseForMemoryRelief()
         }
+        // 退到后台和内存警告一样处理:收着的播放页在后台只是白占内存,回来第一次展开再搭。
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            releaseForMemoryRelief()
+        }
+    }
+
+    private func releaseForMemoryRelief() {
+        let survives = PlayerOverlayResidencyPolicy.survivesMemoryRelief(isPresented: isPresented)
+        if !survives { isResident = false }
+        PlayerBackdropResolver.shared.releaseDecodedFrames(keepingCurrent: survives)
     }
 }
 

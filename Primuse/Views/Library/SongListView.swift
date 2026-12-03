@@ -5824,8 +5824,8 @@ private struct LibraryFolderNodeView: View {
                 }
             }
             .onDisappear { songLocation.cancel() }
-            .navigationTitle(Text(verbatim: navigationTitle))
             #if os(iOS)
+            .navigationTitle(Text(verbatim: navigationTitle))
             .modifier(SongListAppearancePreference())
             .navigationBarTitleDisplayMode(.inline)
             .minimalNavigationDetail()

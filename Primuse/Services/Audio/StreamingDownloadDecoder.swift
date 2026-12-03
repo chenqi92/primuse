@@ -674,7 +674,7 @@ final class StreamingDownloadDecoder: Sendable {
                 forHTTPHeaderField: "User-Agent"
             )
             let startedAt = ProcessInfo.processInfo.systemUptime
-            let (bytes, response) = try await session.bytes(for: request)
+            let (bytes, response) = try await session.bytes(for: SourceCustomHeaderStore.shared.normalizing(request))
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
             // 媒体会话不自动跟随跳转; 整份下载那条路径按规则跟过去。
             if (300...399).contains(http.statusCode) {

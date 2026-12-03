@@ -1106,7 +1106,7 @@ enum StreamResolverSessionFactory {
                 delegateQueue: nil
             )
         }
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: SourceCustomHeaderRedirectDelegate(), delegateQueue: nil)
 #endif
     }
 }
@@ -1162,7 +1162,7 @@ private final class PrivateNetworkTLSDelegate: NSObject, URLSessionTaskDelegate,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         guard fnMusicRedirects else {
-            completionHandler(request)
+            completionHandler(SourceCustomHeaderStore.shared.normalizing(request, redirectedFrom: response.url))
             return
         }
         let redirectCount = Int(task.taskDescription ?? "0") ?? 0

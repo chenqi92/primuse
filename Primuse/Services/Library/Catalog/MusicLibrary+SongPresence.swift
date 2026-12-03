@@ -53,3 +53,87 @@ extension MusicLibrary {
         return .memory
     }
 }
+
+extension MusicLibrary {
+    /// 这些 id 里已经不在曲库里的(与逐首 `storedSong(id:) == nil` 同一口径):没有本机移除的歌时按批问
+    /// (`presentSongIDsOutsideTheModel`,一句几百个 id,走按 id 读专用的连接),有时按批读出存着的行、按身份筛。
+    /// 播放会话记忆在扫描剪枝之后核对整条队列与续接名单,原来逐首在主线程上查,几千首就卡十几秒(真机 d10 量到 14 s)。
+    ///
+    /// nil:目录此刻答不了(写还没确认、读失败):调用方不能当「都不在了」。
+    func absentSongIDsOutsideTheModel(_ ids: [String]) -> Set<String>? {
+        guard !ids.isEmpty else { return [] }
+        #if DEBUG
+        if Self.absentSongIDsCannotAnswerForTesting { return nil }
+        Self.absentSongIDBatchesForTesting?.append(ids.count)
+        #endif
+        if deviceLocalExcludedSongIdentities.isEmpty, deviceLocalExcludedSongsByID.isEmpty {
+            guard let present = presentSongIDsOutsideTheModel(ids) else { return nil }
+            return Set(ids.filter { !present.contains($0) })
+        }
+        // 读失败要答「答不了」:逐首 `storedSong(id:)` 分不出读失败与不在,扫描收尾读错一次就把整条队列与续接名单当成已删。
+        guard let lookup = lookupOutsideTheModel, let rows = rowsForWritingWithoutTheModel(ids, lookup: lookup) else { return nil }
+        return Set(ids.filter { rows[$0] == nil })
+    }
+
+    /// 同上,`ids` 可以很长(续接名单可以是整个曲库,在映射文件里):按 `batchSize` 一批问,批与批之间让出主线程,
+    /// 不攒成一个整库的数组。哪一批答不了就整个答不了(nil)。
+    func absentSongIDsOutsideTheModel<S: Sequence>(among ids: S, batchSize: Int = 500) async -> Set<String>?
+    where S.Element == String {
+        var absent = Set<String>()
+        var batch: [String] = []
+        batch.reserveCapacity(batchSize)
+        for id in ids {
+            batch.append(id)
+            guard batch.count >= batchSize else { continue }
+            guard let found = absentSongIDsOutsideTheModel(batch) else { return nil }
+            absent.formUnion(found)
+            batch.removeAll(keepingCapacity: true)
+            await Task.yield()
+        }
+        guard !batch.isEmpty else { return absent }
+        guard let found = absentSongIDsOutsideTheModel(batch) else { return nil }
+        return absent.union(found)
+    }
+
+    #if DEBUG
+    /// 测试:`absentSongIDsOutsideTheModel` 每一批问的 id 数。
+    nonisolated(unsafe) static var absentSongIDBatchesForTesting: [Int]?
+    /// 测试:当作目录此刻答不了。
+    nonisolated(unsafe) static var absentSongIDsCannotAnswerForTesting = false
+    #endif
+}
+
+extension MusicLibrary {
+    /// 这位艺人名下有没有 Apple Music 资料库里的歌(封面视图据此决定要不要去取 Apple Music 的艺人图)。
+    /// 能按目录直接答时只问「有没有」(`artistSourcePresence`,碰到第一首就停,按 id 读专用的连接),不把名下的歌整份
+    /// 列出来逐首解码 —— 封面视图在主线程上为每位艺人问一次,大艺人几千首,还排在连接池后面(真机 d12)。
+    func artistHasAppleMusicSongs(_ artistID: String) -> Bool {
+        if let answer = artistHasSongs(inSource: AppleMusicLibraryIdentity.sourceID, artistID: artistID) { return answer }
+        return artistSongs(artistID).contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
+    }
+
+    /// 封面加载器用:挑艺人图从哪里取。目录答得出名下有歌,就按目录答「有没有 Apple Music 的歌」,哪怕本机移除过歌、
+    /// 路上还有没确认的写(差的只是刚写进来或刚移除的那几首,挑错了也只是多试一个图源)。以前答不准就在主线程上把
+    /// 这位艺人的歌整份列出来,扫描入库期间每一格艺人封面都这样卡(真机 d14 一次 1–6 s)。只当过专辑艺人的照旧整份判。
+    func artistMayHaveAppleMusicSongs(_ artistID: String) -> Bool {
+        if let answer = artistHasSongs(inSource: AppleMusicLibraryIdentity.sourceID, artistID: artistID) { return answer }
+        if let lookup = lookupOutsideTheModel,
+           let presence = try? lookup.catalog.artistSourcePresence(artistID: artistID, sourceID: AppleMusicLibraryIdentity.sourceID),
+           presence.hasSongs {
+            observeCatalogSongs()
+            return presence.songsInSource
+        }
+        return artistHasAppleMusicSongs(artistID)
+    }
+
+    /// 只在与逐首看一定相同时给答案:没有本机移除的歌(那要按身份筛)、路上没有没确认的写(列歌时要按待写登记改过的
+    /// 样子看)、名下有歌(只当过专辑艺人的人要按署名的专辑另算)。nil:调用方照原来整份列歌判。
+    func artistHasSongs(inSource sourceID: String, artistID: String) -> Bool? {
+        guard deviceLocalExcludedSongIdentities.isEmpty, deviceLocalExcludedSongsByID.isEmpty,
+              let lookup = lookupOutsideTheModel, lookup.pendingWrites.pendingCount == 0,
+              let presence = try? lookup.catalog.artistSourcePresence(artistID: artistID, sourceID: sourceID),
+              presence.hasSongs else { return nil }
+        observeCatalogSongs()
+        return presence.songsInSource
+    }
+}

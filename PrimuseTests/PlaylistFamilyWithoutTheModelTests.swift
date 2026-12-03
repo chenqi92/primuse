@@ -14,6 +14,7 @@ final class PlaylistFamilyWithoutTheModelTests: IncomingRowsTwinTestCase {
     override func tearDown() async throws {
         MusicLibrary.placeholderMatchingCannotAnswerForTesting = false
         MusicLibrary.placeholderCandidateReadsForTesting = nil
+        MusicLibrary.placeholderCandidatePathsForTesting = nil
         MusicLibrary.BackgroundMaintenanceTimer.delayForTesting = nil
         MusicLibrary.BackgroundMaintenanceTimer.firedAfterSuspensionForTesting = nil
         MusicLibrary.launchMaintenanceEventsForTesting = nil
@@ -398,6 +399,33 @@ final class PlaylistFamilyWithoutTheModelTests: IncomingRowsTwinTestCase {
             XCTAssertEqual(picture(library), expected, "[\(index)]: the same placeholders, suggestions, likes and reviews")
         }
         try await assertEverythingEqualAfterLoading(trio, songIDs: ids, "placeholders")
+    }
+
+    /// 标题主体的键验证过之后,元数据候选从键的索引里找,不是把整库的标题现算一遍(37 万首的库里那一遍要 6 到 9 秒)。
+    func testPlaceholderCandidatesComeFromTheStoredMatchKeys() async throws {
+        let songs = Self.fixture(prefix: "pmk")
+        let nightDrive = Self.row("pmk-night", "Night Drive", album: "Roads", artist: "Kai", path: "/Music/Kai/night.flac", duration: 200)
+        let imported = PlaylistPendingEntry(title: "Night Drive", artists: ["Kai"], album: "Roads", duration: 200, origin: "import")
+        let storage = try await fixtureDirectory("pmk", songs: songs) { library in
+            _ = library.createPlaylist(name: "Imported", members: [.song(songs[1].id), .pending(imported)])
+        }
+        let trio = try await launchTrio(storage, "pmk")
+        try await waitUntilSmallStateIsWritable(trio)
+        for library in trio.outside {
+            let catalog = try XCTUnwrap(library.catalogHost?.mirror.readableCatalog)
+            XCTAssertTrue(try catalog.buildPendingSortIndexes(), "the verification pass finishes")
+            XCTAssertFalse(try catalog.hasPendingSortIndexes(), "the keys are verified")
+        }
+        MusicLibrary.placeholderCandidatePathsForTesting = []
+        for library in trio.outside {
+            await library.waitForPendingIndex()
+            library.addSongs([nightDrive], affectedSourceIDs: [Self.sourceA], notifyRemovals: false, pruneMissingSongs: false)
+            library.schedulePlaylistPendingResolution(after: .milliseconds(10))
+            await library.waitForPendingPlaylistResolution()
+        }
+        let paths = MusicLibrary.placeholderCandidatePathsForTesting ?? []
+        XCTAssertFalse(paths.isEmpty, "the candidates came from the catalog")
+        XCTAssertEqual(Set(paths), ["index"], "every metadata read used the stored keys, none walked every title")
     }
 
     // MARK: - 建歌单、导入、合并导入、亲手点亮、「我喜欢」、文件夹歌单

@@ -81,6 +81,24 @@ extension MusicLibrary {
         playlistStoredSongs(playlistID)
     }
 
+    /// 同上,按批读(一句几百个 id,不逐首点查),批与批之间让出主线程:「保持离线」每轮核对都要把几万首的歌单整份读一遍。
+    /// nil:有一批读不出来(或目录此刻答不了)—— 调用方不能拿缺了一截的成员去替换下载清单。
+    func storedSongs(forPlaylist playlistID: String, batchSize: Int) async -> [Song]? {
+        let ids = playlistMemberIDs(playlistID)
+        guard !ids.isEmpty else { return [] }
+        guard let lookup = lookupOutsideTheModel else { return nil }
+        var songs: [Song] = []
+        var start = 0
+        while start < ids.count {
+            let batch = Array(ids[start..<min(ids.count, start + batchSize)])
+            guard let rows = rowsForWritingWithoutTheModel(batch, lookup: lookup) else { return nil }
+            songs.append(contentsOf: batch.compactMap { rows[$0] })
+            start += batch.count
+            await Task.yield()
+        }
+        return songs
+    }
+
     /// 指定范围的曲目切片(库内顺序,受 `limit` 与 `LibraryScale.maxMaterializedRows` 双重约束)。
     func catalogScopedSongs(_ scope: LibrarySongScope, limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
         observeCatalogSongs()
@@ -115,6 +133,15 @@ extension MusicLibrary {
     func sourceVisibleSongs(_ sourceID: String, limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {
         guard !disabledSourceIDs.contains(sourceID) else { return [] }
         return catalogScopedSongs(.source(sourceID, includesDisabled: false), limit: limit)
+    }
+
+    /// 这个源里这些 id 的可见歌曲(按给的顺序;停用源、本机移除的不给,同上)。按 id 读,不受源内列表 5,000 行的上限,
+    /// 条数由调用方给的 id 决定。nil:目录此刻答不了 —— 不是「这个源里没有这些歌」。
+    func sourceVisibleSongs(_ sourceID: String, ids: [String]) -> [Song]? {
+        guard !disabledSourceIDs.contains(sourceID) else { return [] }
+        guard let lookup = lookupOutsideTheModel,
+              let visible = visibleSongsOutsideTheModel(ids: ids, lookup: lookup) else { return nil }
+        return visible.filter { $0.sourceID == sourceID }
     }
 
     /// 指定来源的可播放可见歌曲(库内顺序,有上限)。
@@ -286,17 +313,7 @@ extension MusicLibrary {
         guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [] }
         _ = host.revisions.genres
         _ = host.revisions.isReadable
-        guard let genres = try? catalog.genres() else { return [] }
-        let representatives = (try? catalog.genreRepresentativeSongIDs()) ?? [:]
-        return genres.map { genre in
-            LibraryGenre(
-                id: genre.id,
-                name: genre.name,
-                songCount: genre.songCount,
-                albumCount: genre.albumCount,
-                representativeSongIDs: representatives[genre.id] ?? []
-            )
-        }
+        return (try? Self.catalogGenreList(in: catalog, strict: false)) ?? []
     }
 
     func catalogMusicSongCount() -> Int {
@@ -304,6 +321,16 @@ extension MusicLibrary {
         guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return 0 }
         observeCatalogSongs()
         return (try? catalog.songCount(.visibleMusic)) ?? 0
+    }
+
+    /// 只用来按曲库量级分档(整库推算的节流间隔):计数模型算好了答它;刚启动还没算好时用每源歌数账本估(启用的源
+    /// 各类内容之和,比音乐略多,分档够用),不在主线程上把整库数一遍(真机 40 万首每次约 1 s,d14)。账本也没有才照旧数。
+    func musicSongCountForThrottling() -> Int {
+        if let count = LibraryCountsModel.musicSongCount(in: self) { return count }
+        if let ledger = ledgerSongCountsBySourceID(allowingStale: true) {
+            return ledger.reduce(0) { disabledSourceIDs.contains($1.key) ? $0 : $0 + $1.value }
+        }
+        return catalogMusicSongCount()
     }
 
     func catalogVisibleSongCount() -> Int {

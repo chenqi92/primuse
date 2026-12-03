@@ -690,7 +690,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
 
     // MARK: - 下载直链
 
-    /// 本月下载流量用完时 download_info 回的业务码(「您本月下载流量已超出10GB限制…」)。
+    /// 下载流量不足时 download_info 回的业务码(如「自用下载流量不足，请购买自用下载流量或套餐」)。
     private static let downloadQuotaExceededCode = 5113
 
     private func getDownloadURL(for fileId: String) async throws -> URL {
@@ -700,7 +700,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
         return url
     }
 
-    /// 只要下载链接、不下载内容,不占下载流量。流量额度按月、按账号类型都会变,
+    /// 只要下载链接、不下载内容,不占下载流量。流量额度与套餐规则按账号状态变化,
     /// 开放平台也查不到还剩多少,所以以服务端肯不肯发链接为准。
     private func requestDownloadURL(for fileId: String) async throws -> URL {
         let json: [String: Any]

@@ -169,10 +169,7 @@ struct TVSettingsView: View {
     private var version: String { TVSettingsAppInfo.version }
     private var build: String { TVSettingsAppInfo.build }
     private var osVersion: String { TVSettingsAppInfo.osVersion }
-    private var libraryStat: String {
-        !store.hasRealLibrary ? PMString("ext.tv.settings.notSynced") :
-            PMString("ext.tv.settings.libraryStat", TVFmt.count(store.songs.count), store.albums.count, store.artists.count)
-    }
+    private var libraryStat: String { store.libraryStatText }
     private var syncValue: String {
         if isSyncing { return PMString("ext.tv.settings.syncing") }
         if let syncMsg { return syncMsg }
@@ -1610,9 +1607,9 @@ private struct TVSettingsLibraryStats: View {
     var body: some View {
         if store.hasRealLibrary {
             HStack(spacing: 10) {
-                TVSettingsStatTile(value: store.songs.count, label: String(localized: "tab_songs"))
-                TVSettingsStatTile(value: store.albums.count, label: String(localized: "tab_albums"))
-                TVSettingsStatTile(value: store.artists.count, label: String(localized: "tab_artists"))
+                TVSettingsStatTile(value: store.libraryCounts.songs, label: String(localized: "tab_songs"))
+                TVSettingsStatTile(value: store.libraryCounts.albums, label: String(localized: "tab_albums"))
+                TVSettingsStatTile(value: store.libraryCounts.artists, label: String(localized: "tab_artists"))
                 TVSettingsStatTile(value: store.playlistCount, label: String(localized: "tab_playlists"))
             }
         } else {

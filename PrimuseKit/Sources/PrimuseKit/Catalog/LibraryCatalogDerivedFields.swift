@@ -112,7 +112,7 @@ struct LibraryCatalogDerivedFields {
             trackKey: AlbumTrackOrder.trackNumber(for: song) ?? Int.max,
             kind: LibraryCatalogContentKind.music.rawValue,
             flags: flags(for: song, duration: duration),
-            matchKey: columnText(ExternalTrackMatchPolicy.normalizedCoreTitle(song.title)),
+            matchKey: matchKey(forTitle: song.title),
             pathHash: pathHash(song.filePath),
             titleHash: albumTitleHash,
             inferenceDirectory: nil,
@@ -123,6 +123,25 @@ struct LibraryCatalogDerivedFields {
     /// 列里存的文本:与 `LibraryCatalogSongCodec` 一样把 NUL 换成 U+FFFD(GRDB 按 C 字符串绑定)。
     static func columnText(_ value: String) -> String {
         value.utf8.contains(0) ? value.replacingOccurrences(of: "\0", with: "\u{FFFD}") : value
+    }
+
+    /// 两个标题按列里存的文本(`columnText`)的 UTF-8 字节逐字节比,与 SQLite 默认的 BINARY 比较一样
+    /// (索引 `song_k_title` 的 `title` 列)。标题的读音键相同时内存里的比较器用它收尾,目录与内存给出同一个先后。
+    /// 不用 `String <`:它按规范等价比,字节不同的两种写法(组合字符 / 预组合字符)会被判成同一个。
+    static func compareBinary(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        var left = columnText(lhs)
+        var right = columnText(rhs)
+        return left.withUTF8 { leftBytes -> ComparisonResult in
+            right.withUTF8 { rightBytes -> ComparisonResult in
+                let common = min(leftBytes.count, rightBytes.count)
+                if common > 0, let leftBase = leftBytes.baseAddress, let rightBase = rightBytes.baseAddress {
+                    let order = memcmp(leftBase, rightBase, common)
+                    if order != 0 { return order < 0 ? .orderedAscending : .orderedDescending }
+                }
+                if leftBytes.count == rightBytes.count { return .orderedSame }
+                return leftBytes.count < rightBytes.count ? .orderedAscending : .orderedDescending
+            }
+        }
     }
 
     /// 稳定的 47 位哈希(FNV-1a 64 取高位):跨进程、跨版本不变,存进库里当索引键;
@@ -177,7 +196,9 @@ struct LibraryCatalogDerivedFields {
 
     static func flags(for song: Song, duration: Double) -> Int {
         var flags = 0
-        if duration > 0 || !song.filePath.isEmpty { flags |= LibraryCatalogSongFlags.playable }
+        if LibraryCatalogSongFlags.isPlayable(duration: duration, filePath: song.filePath) {
+            flags |= LibraryCatalogSongFlags.playable
+        }
         if song.hasMusicVideo { flags |= LibraryCatalogSongFlags.hasMusicVideo }
         if song.isStandaloneMusicVideo { flags |= LibraryCatalogSongFlags.standaloneMusicVideo }
         if song.isExternal == true { flags |= LibraryCatalogSongFlags.external }
@@ -193,6 +214,18 @@ struct LibraryCatalogDerivedFields {
 
 public enum LibraryCatalogSongFlags {
     public static let playable = 1 << 0
+
+    /// 「可播放」位的唯一判法:有时长或有路径。写入时(`flags(for:duration:)`)与按批增量维护按源歌数
+    /// (`MusicLibrary` 的歌数账本)都用它,两边不会各写一份。`duration` 是写入时用的那个(带播放区间的歌取区间对应的时长)。
+    public static func isPlayable(duration: Double, filePath: String) -> Bool {
+        duration > 0 || !filePath.isEmpty
+    }
+
+    /// 一首歌写进目录时它的「可播放」位(与 `LibraryCatalogDerivedFields.make` 取时长的口径相同)。
+    public static func isPlayable(_ song: Song) -> Bool {
+        isPlayable(duration: song.appliedPlaybackRange?.songDuration ?? song.duration, filePath: song.filePath)
+    }
+
     public static let hasMusicVideo = 1 << 1
     public static let standaloneMusicVideo = 1 << 2
     public static let external = 1 << 3

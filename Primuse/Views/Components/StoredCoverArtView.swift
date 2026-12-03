@@ -624,8 +624,8 @@ struct AlbumArtworkView: View {
     @State private var missingCachedAlbumIdentity: String?
     @State private var missingCachedAlbumMarkedAt: Date?
     @State private var failedFallbacks = ArtworkFallbackAttempts()
-    /// 歌曲模型不在内存里时借的那首(S3,`ArtworkSongCatalogMemo`)。
-    @State private var catalogFallbackSong: PrimuseKit.Song?
+    /// 借的那首与读不出封面后换的那首(S3,`ArtworkSongCatalogMemo`):`.task` 异步问来,`body` 里不读目录。
+    @State private var catalogSongs = ArtworkTileSongs()
 
     private var staticAlbumIdentity: String {
         "\(album.id)#\(library.artworkOverrideRevision)#\(reloadRevision)"
@@ -635,19 +635,17 @@ struct AlbumArtworkView: View {
         LibraryArtworkOwner(kind: .album, id: album.id)
     }
 
-    /// 只随这张专辑自己的首选封面变化失效; 扫描入库时别的专辑加入不影响这张卡片。
-    /// 首选那首在本机读不出封面时换专辑里另一首有封面的歌, 不让一首歌拖累整张专辑。
+    /// 只随这张专辑自己的封面令牌变化; 首选那首在本机读不出封面时换专辑里另一首有封面的歌,
+    /// 不让一首歌拖累整张专辑。两首都由 `.task` 异步问来, 这里不读曲库。
     private var fallbackSong: PrimuseKit.Song? {
-        let preferred = catalogFallbackSong ?? library.scopedPreferredArtworkSong(forAlbumID: album.id)
-        guard let preferred,
-              failedFallbacks.hasFailed(identity: fallbackArtworkIdentity(for: preferred)),
-              failedFallbacks.canTryAnother,
-              let alternate = library.scopedAlternateArtworkSong(
-                forAlbumID: album.id,
-                excludingSongIDs: failedFallbacks.songIDs,
-                excludingReferences: failedFallbacks.references
-              ) else { return preferred }
-        return alternate
+        catalogSongs.song(
+            for: .album(album.id), failures: failedFallbacks, library: library, identity: fallbackArtworkIdentity(for:))
+    }
+
+    /// 这张卡片此刻要问的(读它即观察这张专辑自己的封面令牌)。
+    private var songQuestion: ArtworkTileSongs.Question {
+        catalogSongs.question(
+            for: .album(album.id), failures: failedFallbacks, library: library, identity: fallbackArtworkIdentity(for:))
     }
 
     var body: some View {
@@ -698,8 +696,12 @@ struct AlbumArtworkView: View {
             missingCachedAlbumIdentity = nil
             missingCachedAlbumMarkedAt = nil
         }
-        .task(id: "album#\(album.id)#\(library.songModelGenerationForArtworkMemo)") {
-            catalogFallbackSong = await ArtworkSongCatalogMemo.shared.preferredSong(for: .album(album.id), library: library)
+        .task(id: songQuestion) {
+            let question = songQuestion
+            guard let songs = await ArtworkSongCatalogMemo.shared.tileSongs(
+                answering: question, keeping: catalogSongs, library: library
+            ) else { return }
+            catalogSongs = songs
         }
         .task(id: "\(uploadedContentID ?? "")#\(library.artworkOverrideRevision)#\(reloadRevision)") {
             await UploadedArtworkLoader.load(contentID: uploadedContentID) {
@@ -954,8 +956,8 @@ struct ArtistArtworkView: View {
     @State private var reloadRevision = 0
     @State private var automaticArtworkResolved: Bool?
     @State private var failedFallbacks = ArtworkFallbackAttempts()
-    /// 歌曲模型不在内存里时借的那首(S3,`ArtworkSongCatalogMemo`)。
-    @State private var catalogFallbackSong: PrimuseKit.Song?
+    /// 借的那首与读不出封面后换的那首(S3,`ArtworkSongCatalogMemo`):`.task` 异步问来,`body` 里不读目录。
+    @State private var catalogSongs = ArtworkTileSongs()
 
     /// 只随这个艺人自己的封面字段失效; `visibleArtist(id:)` 读整份艺人数组,
     /// 扫描每入库一批, 屏幕上的艺人卡片就要全部重算一遍。
@@ -964,17 +966,16 @@ struct ArtistArtworkView: View {
     }
 
     /// 没有专属头像时借的那首歌; 它的封面在本机读不出来就换这个艺人的另一首。
+    /// 两首都由 `.task` 异步问来, 这里不读曲库。
     private var fallbackSong: PrimuseKit.Song? {
-        let preferred = catalogFallbackSong ?? library.scopedPreferredArtworkSong(forArtistID: currentArtist.id)
-        guard let preferred,
-              failedFallbacks.hasFailed(identity: fallbackArtworkIdentity(for: preferred)),
-              failedFallbacks.canTryAnother,
-              let alternate = library.scopedAlternateArtworkSong(
-                forArtistID: currentArtist.id,
-                excludingSongIDs: failedFallbacks.songIDs,
-                excludingReferences: failedFallbacks.references
-              ) else { return preferred }
-        return alternate
+        catalogSongs.song(
+            for: .artist(artist.id), failures: failedFallbacks, library: library, identity: fallbackArtworkIdentity(for:))
+    }
+
+    /// 这张卡片此刻要问的(读它即观察这个艺人自己的封面令牌)。
+    private var songQuestion: ArtworkTileSongs.Question {
+        catalogSongs.question(
+            for: .artist(artist.id), failures: failedFallbacks, library: library, identity: fallbackArtworkIdentity(for:))
     }
 
     private func fallbackArtworkIdentity(for song: PrimuseKit.Song) -> String {
@@ -1018,8 +1019,12 @@ struct ArtistArtworkView: View {
                     onImageChange?(artwork?.image)
                 }
         }
-        .task(id: "artist#\(artist.id)#\(library.songModelGenerationForArtworkMemo)") {
-            catalogFallbackSong = await ArtworkSongCatalogMemo.shared.preferredSong(for: .artist(artist.id), library: library)
+        .task(id: songQuestion) {
+            let question = songQuestion
+            guard let songs = await ArtworkSongCatalogMemo.shared.tileSongs(
+                answering: question, keeping: catalogSongs, library: library
+            ) else { return }
+            catalogSongs = songs
         }
         .task(id: "\(uploadedContentID ?? "")#\(library.artworkOverrideRevision)#\(reloadRevision)") {
             await UploadedArtworkLoader.load(contentID: uploadedContentID) {
@@ -1087,7 +1092,7 @@ struct ArtistArtworkView: View {
                 artistName: currentArtist.name,
                 artworkReference: SubsonicArtistArtworkRequest.contextualReference(
                     artist: currentArtist,
-                    song: catalogFallbackSong ?? library.scopedPreferredArtworkSong(forArtistID: currentArtist.id)
+                    song: catalogSongs.preferred(for: .artist(artist.id), library: library)
                 ),
                 size: side,
                 cornerRadius: 0,

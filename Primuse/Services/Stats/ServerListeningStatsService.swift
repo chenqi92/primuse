@@ -141,13 +141,7 @@ enum ServerListeningStatsServiceError: LocalizedError, Equatable {
 final class ServerListeningStatsService {
 
     private(set) var sourceID: String?
-    private(set) var snapshot: ServerListeningStatsSnapshot? {
-        didSet { musicPayloadCache = nil }
-    }
-    @ObservationIgnored private var musicPayloadCache: (
-        revision: PlayHistoryStore.SnapshotRevision,
-        payload: ServerListeningStatsPayload
-    )?
+    private(set) var snapshot: ServerListeningStatsSnapshot?
     @ObservationIgnored private var perSourceMusicPayloadCache: [
         String: (
             snapshotID: String,
@@ -209,25 +203,6 @@ extension ServerListeningStatsService {
 
     var isStale: Bool { !staleReasons.isEmpty }
 
-    func presentation(
-        range: ServerListeningStatsRange,
-        preferredRankingBasis: ServerListeningStatsRankingBasis = .cumulative
-    ) -> ServerListeningStatsPresentation? {
-        guard let snapshot else { return nil }
-        let history = PlayHistoryStore.shared
-        let revision = history.snapshotRevision
-        if musicPayloadCache?.revision != revision {
-            musicPayloadCache = (revision, Self.musicPayload(snapshot.payload, sourceID: snapshot.sourceID,
-                                                            classification: history.classification))
-        }
-        return ServerListeningStatsPresentationBuilder.build(
-            payload: musicPayloadCache!.payload,
-            range: range,
-            preferredRankingBasis: preferredRankingBasis,
-            now: now()
-        )
-    }
-
     func state(for source: MusicSource) -> SourceSnapshotState {
         _ = snapshotsRevision
         guard var entry = sourceStatesByID[source.id] else { return SourceSnapshotState() }
@@ -238,7 +213,7 @@ extension ServerListeningStatsService {
         return entry
     }
 
-    func musicPayload(for source: MusicSource) -> ServerListeningStatsPayload? {
+    func musicPayload(for source: MusicSource) async -> ServerListeningStatsPayload? {
         let current = state(for: source)
         guard let snapshot = current.snapshot, snapshot.isValid(for: source) else { return nil }
         let history = PlayHistoryStore.shared
@@ -249,11 +224,14 @@ extension ServerListeningStatsService {
            cached.revision == revision {
             return cached.payload
         }
-        let filtered = Self.musicPayload(
-            snapshot.payload,
-            sourceID: snapshot.sourceID,
-            classification: history.classification
-        )
+        // 认「哪些是音乐」要把这个源的每首歌按路径对一遍(真机一个 34 万首的源,在主线程上 2.3 s;播放记录一变就重来一次):
+        // 在主线程外算,算完按开始算时的快照与修订号记进缓存。
+        let payload = snapshot.payload
+        let sourceID = snapshot.sourceID
+        let classification = history.classification
+        let filtered = await Task.detached(priority: .userInitiated) {
+            Self.musicPayload(payload, sourceID: sourceID, classification: classification)
+        }.value
         perSourceMusicPayloadCache[source.id] = (
             snapshotID: snapshot.id,
             fetchedAt: snapshot.fetchedAt,
@@ -432,8 +410,8 @@ extension ServerListeningStatsService {
         }
     }
 
-    static func musicPayload(_ payload: ServerListeningStatsPayload, sourceID: String,
-                             classification: PlayHistoryStore.Classification) -> ServerListeningStatsPayload {
+    nonisolated static func musicPayload(_ payload: ServerListeningStatsPayload, sourceID: String,
+                                         classification: PlayHistoryStore.Classification) -> ServerListeningStatsPayload {
         var wantedRemoteIDs = Set(payload.tracks.lazy.map(\.remoteTrackID))
         for event in payload.events { wantedRemoteIDs.insert(event.remoteTrackID) }
         for item in payload.cumulativeTracks ?? [] { wantedRemoteIDs.insert(item.remoteTrackID) }

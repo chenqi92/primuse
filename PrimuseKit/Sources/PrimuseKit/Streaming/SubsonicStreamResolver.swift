@@ -203,7 +203,7 @@ public actor SubsonicStreamResolver: StreamResolver {
         var request = URLRequest(url: url)
         request.setValue("Primuse/1.0", forHTTPHeaderField: "User-Agent")
         let executor = ServerRequestScheduler.shared.executor(baseURL: base, account: "subsonic:" + username)
-        let readRequest = request
+        let readRequest = SourceCustomHeaderStore.shared.normalizing(request)
         let (data, _) = try await executor.execute(replay: .idempotent) { [session] in
             try await StreamResolverHTTPTransport.data(for: readRequest, session: session, maximumBytes: 64 * 1_024)
         }
@@ -518,7 +518,7 @@ public struct SubsonicLyricsClient: @unchecked Sendable {
         var request = URLRequest(url: url)
         request.setValue("Primuse/1.0", forHTTPHeaderField: "User-Agent")
         let executor = ServerRequestScheduler.shared.executor(baseURL: context.baseURL, account: "subsonic:" + context.username)
-        let readRequest = request
+        let readRequest = SourceCustomHeaderStore.shared.normalizing(request)
         let (data, response) = try await executor.execute(replay: .idempotent) { [session] in
             try await StreamResolverHTTPTransport.data(for: readRequest, session: session, maximumBytes: 4 * 1_024 * 1_024)
         }

@@ -238,4 +238,10 @@ struct PlayerOverlayResidencyPolicyTests {
         #expect(!PlayerOverlayResidencyPolicy.allowsResidency(hasCurrentItem: true, isMusicVideoActive: true))
         #expect(!PlayerOverlayResidencyPolicy.allowsResidency(hasCurrentItem: false, isMusicVideoActive: true))
     }
+
+    @Test("A memory warning or the background takes a collapsed player away and keeps an open one")
+    func memoryReliefKeepsOnlyAnOpenPlayer() {
+        #expect(PlayerOverlayResidencyPolicy.survivesMemoryRelief(isPresented: true))
+        #expect(!PlayerOverlayResidencyPolicy.survivesMemoryRelief(isPresented: false))
+    }
 }

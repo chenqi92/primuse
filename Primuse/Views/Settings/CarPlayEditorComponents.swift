@@ -212,7 +212,7 @@ struct CarPlayMainMenuEditor: View {
         .accessibilityAction(named: Text("carplay_move_up")) { model.moveTab(tab.id, by: -1) }
         .accessibilityAction(named: Text("carplay_move_down")) { model.moveTab(tab.id, by: 1) }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("remove", role: .destructive) { model.removeTab(tab.id) }
+            Button("remove", role: .destructive) { model.removeTab(tab.id) } // crash-pattern: allow swipe-destructive-deferred 当场删;删不掉时按钮已禁用
                 .disabled(tab.isVisible && !canHide)
         }
         .contextMenu {
@@ -317,7 +317,7 @@ struct CarPlayModuleList: View {
         .accessibilityAction(named: Text("carplay_move_up")) { model.move(block.id, by: -1) }
         .accessibilityAction(named: Text("carplay_move_down")) { model.move(block.id, by: 1) }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("remove", role: .destructive) { model.remove(block.id) }
+            Button("remove", role: .destructive) { model.remove(block.id) } // crash-pattern: allow swipe-destructive-deferred 当场删
                 .accessibilityIdentifier("carplay.removeModule." + block.id)
         }
         .contextMenu {

@@ -210,7 +210,7 @@ extension ListeningIntentService {
         refreshSmartPlaylists(library: library)
         updateRankingIfNeeded(now: now)
         let generation = library.musicSongsRevision
-        let interval = ListeningIntentEngine.refreshInterval(songCount: library.catalogMusicSongCount())
+        let interval = ListeningIntentEngine.refreshInterval(songCount: library.musicSongCountForThrottling())
         // 停用集合与 `musicSongs` 在同一拍里换上,看到集合变了时数组已经是新的。
         let disabledSourceIDs = library.disabledSourceIDs
         let sourcesChanged = disabledSourceIDs != countedDisabledSourceIDs
@@ -258,7 +258,9 @@ extension ListeningIntentService {
                 do {
                     let fromCatalog = try await withTaskCancellationHandler {
                         try await resolvedReader.read { catalog -> LightingResult? in
-                            try Self.lighting(
+                            let job = HeavyJobLedger.begin("intents.lighting")
+                            defer { HeavyJobLedger.end(job) }
+                            return try Self.lighting(
                                 history: Self.history(entries, now: now), intents: intents, curatedIntents: curatedIntents,
                                 computesPersonal: computesPersonal, libraryGeneration: generation, isCancelled: isCancelled,
                                 profile: { try ListeningProfile.build(catalog: catalog, scope: .visibleMusic, history: $0, isCancelled: isCancelled) },
@@ -399,9 +401,10 @@ extension ListeningIntentService {
             var counted: [String: Int] = [:]
             for pinned in onCatalog {
                 guard let library, !Task.isCancelled else { return }
-                counted[pinned.intentID] = await SmartPlaylistEngine.matchedSongIDs(
+                // 算不出来(曲库读不了)时留着上次的数,不当成 0 首。
+                if let ids = await SmartPlaylistEngine.matchedSongIDsReportingFailure(
                     pinned.smart, in: library, history: .shared
-                ).count
+                ) { counted[pinned.intentID] = ids.count }
             }
             // 钉选又变了(另起了一轮)时这一轮作废。
             guard let self, !Task.isCancelled, self.smartPlaylistCountsKey == key else { return }

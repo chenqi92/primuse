@@ -100,7 +100,7 @@ public extension CueSheet {
     /// 把 `filesForScanning(sheetFileName:)` 里的一条 `FILE` 指令对到同目录的音频文件名。
     /// 优先按 `FILE` 精确匹配（不区分大小写）；外置 `.cue` 在改名或转码后 `FILE` 行常未同步更新，
     /// 按从严到宽的无歧义规则回退：单 `FILE` 的 `<音频名>.cue`、唯一同主名、`FILE`/表同主名，
-    /// 以及单 `.cue` + 单音频且扩展名兼容。`.iso` 或存在歧义时不猜。
+    /// 以及单 `.cue` + 单音频且扩展名兼容（只限多轨的整盘表）。`.iso` 或存在歧义时不猜。
     func resolveAudioFileName(
         for cueFile: CueFile,
         sheetFileName: String,
@@ -165,7 +165,13 @@ public extension CueSheet {
                     return CueAudioFileMatch(fileName: byInnerStem, usedFallback: true)
                 }
             }
-            if cueCount == 1, audioSiblings.count == 1 {
+            // 这一条两边文件名毫无关联，纯靠「目录里只剩这一个表和这一个音频」来猜。整盘镜像的表有多轨，
+            // 猜对了能拆出整张；只有一轨的表对的是一首歌，猜对了不过换个标题，猜错了却把目录里剩下的那首
+            // 无关的歌改成分轨、换掉它的身份（歌单、播放记录、收藏都跟不过去），所以单轨表不猜。
+            let audioTrackCount = cueFile.tracks.reduce(into: 0) { count, track in
+                if track.type == "AUDIO", track.startTime != nil { count += 1 }
+            }
+            if cueCount == 1, audioSiblings.count == 1, audioTrackCount >= 2 {
                 let sole = audioSiblings[0]
                 let audioExt = (sole as NSString).pathExtension.lowercased()
                 let refExt = (referencedName as NSString).pathExtension.lowercased()

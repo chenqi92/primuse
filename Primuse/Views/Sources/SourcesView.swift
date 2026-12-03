@@ -1149,8 +1149,8 @@ struct SourcesContentView: View {
                 cachePresentation: cachePresentation
             )
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) { requestDelete(source) } label: { Label("delete", systemImage: "trash") }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) { // 删除可能只弹提示、不删行:不用 destructive(#475)
+            Button { requestDelete(source) } label: { Label("delete", systemImage: "trash") }.tint(.red)
             if source.id != AppleMusicLibraryService.systemSourceID {
                 Button { editingSource = source } label: { Label("edit", systemImage: "pencil") }.tint(.orange)
                 Button { diagnosingSource = source } label: { Label("source_diagnostics_short", systemImage: "stethoscope") }.tint(.blue)

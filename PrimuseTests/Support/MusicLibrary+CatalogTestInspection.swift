@@ -310,3 +310,20 @@ extension MusicLibrary {
         return result
     }
 }
+
+@MainActor
+extension MusicLibrary {
+    /// 刮到的封面、歌词引用是攒着的补丁,窗口到了(`pendingAssetPatchFlushDelay`,0.3 秒)才一起落地:先让它们落地并写进目录,
+    /// 再等索引。只等索引(`waitForPendingIndex`)的话,机器忙时窗口还没到,读到的仍是补丁之前的那一行。
+    func waitForAssetPatchesAndPendingIndex() async {
+        await waitForCatalogMirror()
+        await waitForPendingIndex()
+    }
+
+    /// 加歌并等它们都写进目录:后台按目录遍历的流程(补标签、封面队列)要看得见全部的行。只调 `addSongs` 就去遍历,
+    /// 目录的写入还在路上时只看得到已经落地的那几批,机器一忙结果就不定(整包测试里见过 501 行只看到 76 行)。
+    func addSongsAndWaitForCatalog(_ songs: [Song]) async {
+        addSongs(songs)
+        await waitForCatalogMirror()
+    }
+}

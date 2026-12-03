@@ -445,7 +445,6 @@
 "offline_downloading" = "Загрузка";
 "tag_editor_menu" = "Редактировать теги";
 "smart_field_albumTitle" = "Альбом";
-"stats_server_heatmap_footer" = "Каждая ячейка извлекается из отдельного события истории сервера; местная история не добавляется.";
 "immersive_demo_lyric_08" = "Ночь медленно движется за окном.";
 "settings_appletv_section" = "Apple TV";
 "Fill Missing" = "Отсутствует заполнение";
@@ -508,7 +507,8 @@
 "source_cache_progress_format" = "Загружено: %@, осталось: %@";
 "local_import_reason_unsupported" = "Неподдерживаемый формат.";
 "source_diag_advice_network_message" = "Primuse не удалось связаться с источником в текущей сети.";
-"stats_source_local" = "Это устройство";
+"stats_merged_note_counts_only" = "Некоторые серверы сообщают только общее число прослушиваний: они учитываются в рейтингах за всё время, но не в графиках по дням и часам и не в диапазонах «неделя», «месяц» и «год».";
+"stats_merged_note_duration" = "У прослушиваний с серверов нет длительности, поэтому общее время учитывает только прослушивания с известной длительностью.";
 "scraper_warn_non_get_requests" = "Этот сценарий получения метаданных может отправлять запросы, отличные от GET.";
 "Play Radio Station" = "Воспроизвести радиостанцию";
 "immersive_demo_lyric_11" = "Свет мягко собирается между каждым ударом.";
@@ -778,7 +778,6 @@
 "ftp_config" = "FTP Настройки";
 "recently_deleted_playlists" = "Плейлисты";
 "Title + Artist + Cover + Progress + Lyrics" = "Название + Исполнитель + Обложка + Прогресс + Текст";
-"stats_server_last_played" = "Последнее прослушивание";
 "DoP requires a compatible USB DAC" = "Для DoP требуется совместимый USB DAC.";
 "recently_deleted_sources" = "Источники музыки";
 "album_grid_count_sort_format" = "Альбомы %1$d/%2$d · сортировка по %3$@";
@@ -830,9 +829,10 @@
 "artist_name_settings_reset" = "Сброс к настройкам по умолчанию.";
 "Play Radio" = "Слушать радио";
 "silence_skipping_desc" = "Интеллектуальные переходы автоматически анализируют границы слышимости. Эти переключатели также пропускают граничную тишину во время обычного воспроизведения. Режим High Fidelity оставляет границы звука неизменными.";
+"keep_albums_as_mastered" = "Сохранять альбомы как есть";
+"keep_albums_as_mastered_desc" = "Подряд идущие треки альбома играют без пауз и без плавного перехода.";
 "a11y_enable_music_video" = "Включить музыкальное видео";
 "theme_color_palette_footer" = "Выбранный цвет используется во всем приложении и виджетах, а обложка больше не меняет его.";
-"stats_server_unavailable_desc" = "Полный снимок сервера недоступен. Проверьте соединение и обновите.";
 "ai_path_mode_automatic" = "Автоматический";
 "Go to System Settings → Privacy to re-enable" = "Перейдите в «Настройки системы» → «Конфиденциальность», чтобы снова включить.";
 "local_import_failure_item_format" = "%1$@: %2$@";
@@ -1429,7 +1429,7 @@
 "player_blur_inactive_lyrics_description" = "Слегка размыть синхронизированные тексты, отличные от текущей строки, чтобы подчеркнуть то, что воспроизводится.";
 "player_lyrics_motion" = "Смена строки";
 "player_lyrics_motion_pulse" = "Пульсация";
-"player_lyrics_motion_description" = "Пульсация: текущая строка увеличивается, мягко пружинит и возвращается к размеру выделения. Каскад: при смене строки строки ниже догоняют одна за другой и мягко пружинят на место; чем дальше строка от текущей, тем она бледнее и размытее. Плавно: весь текст прокручивается к следующей строке целиком. При «Уменьшении движения», в режиме энергосбережения или при перегреве всегда используется «Плавно».";
+"player_lyrics_motion_description" = "Пульсация: текущая строка увеличивается, мягко пружинит и возвращается к размеру выделения. Каскад: при смене строки строки ниже догоняют одна за другой и мягко пружинят на место; чем дальше строка от текущей, тем она бледнее. Плавно: весь текст прокручивается к следующей строке целиком. При «Уменьшении движения», в режиме энергосбережения или при перегреве всегда используется «Плавно».";
 "player_lyrics_motion_standard" = "Плавно";
 "player_lyrics_motion_cascade" = "Каскад";
 "tag_editor_lyrics_server_unsupported" = "Этот медиасервер не поддерживает обратную запись текстов.";
@@ -2134,7 +2134,6 @@
 "apply_changes" = "Применить изменения";
 "search_ai_success_format" = "%@ активен — найдено разумное совпадение %d";
 "relay_share_access_code_key_footer" = "Для зашифрованного общего ресурса по-прежнему требуется полная ссылка или отдельный ключ расшифровки; короткий код сам по себе не может его расшифровать.";
-"stats_server_refresh" = "Обновить с сервера";
 "song_details_check_source" = "Проверить источник";
 "scrape_word_level_suffix" = " · синхронизировано по словам";
 "Apple Music · Authorized" = "Apple Music · Авторизовано";
@@ -2300,7 +2299,6 @@
 "lyrics_transcription_status_ready" = "Готово";
 "radio_test_playback" = "Тестовая трансляция";
 "source_info" = "Информация об источнике";
-"stats_server_authoritative" = "Данные сервера приоритетны";
 "send_to_tv_need_icloud" = "Включите синхронизацию в Настройках → iCloud Сначала синхронизировать.";
 "track_label" = "Трек";
 "lyrics_editor_paste_parsed %lld" = "Получено строк: %lld";
@@ -2327,8 +2325,6 @@
 "desktop_widget_sync_footer" = "Перенесите текущее состояние воспроизведения в виджет рабочего стола macOS, чтобы вы могли видеть, что воспроизводится, и управлять им, не переключаясь обратно на Primuse.";
 "fnmusic_access_code_hint" = "Введите его только в том случае, если включена защита кода доступа FN Connect. Он надежно хранится в связке ключей.";
 "carplay_albums_title" = "Альбомы";
-"stats_server_source" = "Источник сервера";
-"stats_server_summary" = "Краткое описание";
 "radio_stop" = "Стоп";
 "theme_color_rose" = "Роза";
 "theme_color_magenta" = "Пурпурный";
@@ -2377,7 +2373,6 @@
 "version" = "Версия";
 "local_reference_permission_missing" = "Primuse больше не может получить доступ к этому файлу или папке. Добавьте его еще раз, чтобы восстановить доступ.";
 "metadata_writeback_stage_edit" = "запись и проверка метаданных";
-"stats_server_event_boundary" = "Этот сервер предоставляет отдельные временные метки прослушиваний, поэтому диапазоны и ежедневная активность используют историю сервера. Он не раскрывает фактическую продолжительность прослушивания, поэтому общая продолжительность не отображается.";
 "family_sharing_shared_sources" = "NAS / облако / источники Apple Music";
 "ai_connection_success" = "Соединение выполнено успешно.";
 "relay_share_allow_download" = "Разрешить загрузку оригинала";
@@ -2594,7 +2589,6 @@
 "ai_audio_transcription_fallback_success_format" = "Основная услуга была недоступна, поэтому %@ завершил расшифровку. Просмотрите его перед сохранением.";
 "dual_line_lyrics" = "Двухстрочный текст";
 "playlist_import_matched_count_format" = "%d соответствует";
-"stats_server_last_updated" = "Последнее обновление";
 "radio_manage_delete_count %lld" = "Удалить станции %lld";
 "Resume the current Primuse song or radio station." = "Возобновить воспроизведение текущей песни или радиостанции Primuse.";
 "synology_auth_error_401" = "Аккаунт отключен.";
@@ -2602,7 +2596,6 @@
 "duration_label" = "Продолжительность";
 "scrobble_validate" = "Подтвердить";
 "theme_color_red" = "Красный";
-"stats_data_source" = "Источник данных";
 "renderer_friendly_name_format" = "%1$@ · %2$@";
 "Scrape Song" = "Найти метаданные песни";
 "Sync Channel" = "Канал синхронизации";
@@ -2750,12 +2743,15 @@
 "library_preparing" = "Подготовка медиатеки…";
 "library_upgrade_failed_title" = "Не удалось открыть медиатеку";
 "library_upgrade_failed_message" = "Ваша музыка, плейлисты и история прослушивания остаются на этом устройстве. Ничего не удалено. Убедитесь, что на устройстве есть свободное место, затем закройте приложение и откройте его снова.";
+"library_upgrade_rebuilding_groups" = "Упорядочивание альбомов и исполнителей…";
+"library_upgrade_keep_open_hint" = "Обновление медиатеки для новой версии. Не закрывайте приложение до завершения.";
+"library_snapshot_updating_title" = "Обновление медиатеки…";
+"library_snapshot_keep_open_hint" = "Запись данных медиатеки. Не закрывайте приложение до завершения.";
 "tag_editor_writeback_error_title" = "Невозможно записать музыкальный файл";
 "family_sharing_title" = "Семейный доступ";
 "in progress" = "в процессе";
 "source_diag_advice_path_message" = "Невозможно открыть выбранный путь.";
 "ai_authentication_style_automatic" = "Автоматический";
-"stats_server_aggregate_boundary" = "Этот сервер отображает только общее количество прослушиваний и время последнего прослушивания. Еженедельные, ежемесячные и годовые итоги, тепловые карты и продолжительность прослушивания намеренно не отображаются.";
 "Cross-Process Data Sharing" = "Межпроцессный обмен данными";
 "error_scrobble_network %@" = "Ошибка сети скробблинга: %@.";
 "apple_music_lyrics_not_available" = "Официальные синхронизированные тексты песен Apple Music не доступны сторонним приложениям. Откройте Apple Music, чтобы просмотреть их, или используйте получение метаданных в меню песни, чтобы сопоставить внешние тексты.";
@@ -3437,7 +3433,6 @@
 "send_to_tv_add_source" = "Вместо этого добавьте новый источник музыки.";
 "%@ · Current %@ · App Store %@" = "%@ · Текущий %@ · App Store %@";
 "playback_settings" = "Настройки воспроизведения";
-"stats_server_never_played" = "Никогда";
 "scrape_candidate_select_hint" = "Выберите результат из кандидатов слева.";
 "smart_field_dateAdded" = "Дата добавления";
 "ai_provider_detail_section" = "Текущая служба";
@@ -5762,11 +5757,6 @@
 "menu_bar_icon_only_with_lyrics_island" = "Показывать только значок в строке меню, когда островок текста виден";
 
 // Native server listening history
-"stats_server_recorded_plays" = "Записанные прослушивания";
-"stats_server_all_time_plays" = "Прослушивания за всё время";
-"stats_server_hourly_title" = "Прослушивания по времени суток";
-"stats_server_hourly_footer" = "Сгруппировано по часу, записанному сервером · прослушивания. Время скробблинга зависит от плеера.";
-"stats_server_navidrome_history_boundary" = "В режиме «Все» рейтинг строится по общим счётчикам playCount на сервере (включая историю без дат). Графики и периоды используют историю Navidrome с датами без вымышленных дат. Фактическая длительность прослушивания недоступна.";
 "scrape_parts_all" = "Теги, обложка и тексты";
 "scrape_parts_lyrics_only" = "Только тексты";
 "scrape_parts_cover_only" = "Только обложка";
@@ -6444,7 +6434,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Этот текст нельзя сохранить как LRC-текст";
 "lyrics_editor_source_text_unavailable_title" = "Нельзя изменить как LRC-текст";
 "lyrics_editor_source_text_unavailable_message" = "В этом тексте есть пословная синхронизация, переводы, бэк-вокал или структура TTML — в LRC-тексте всё это потеряется.";
-"lyrics_editor_source_text_unavailable_sources_message" = "В этом тексте есть пословная синхронизация, переводы, бэк-вокал или структура TTML — в LRC-тексте всё это потеряется. Исходный файл можно изменить напрямую в разделе «Источники текста».";
+"lyrics_editor_source_text_unavailable_sources_message" = "В этом тексте есть явные границы конца слов, переводы, бэк-вокал или структура TTML, которые пропадут в LRC-тексте (начальные метки слов сохраняются). Отредактируйте исходник TTML или преобразуйте в LRC-текст.";
+"lyrics_editor_edit_ttml_source" = "Изменить исходник TTML";
+"lyrics_editor_convert_lrc_source" = "Преобразовать в LRC-текст";
 "lyrics_sources_title" = "Источники текста";
 "lyrics_sources_loading" = "Поиск файлов с текстом…";
 "lyrics_sources_count %lld" = "Источники текста: %lld";
@@ -7023,12 +7015,12 @@
 "player_preview_sample_station" = "Название станции";
 "player_preview_sample_station_now" = "Сейчас в эфире";
 
-"cloud_download_quota_exceeded %@" = "%@: лимит скачивания на этот месяц исчерпан. Воспроизведение станет доступно после его сброса в следующем месяце.";
+"cloud_download_quota_exceeded %@" = "%@: недостаточно трафика для скачивания. Пополните трафик или оформите тариф в облачном хранилище, чтобы продолжить воспроизведение.";
 "source_diag_download_title" = "Скачивание";
-"source_diag_download_ok" = "Скачивание работает. Лимит на этот месяц ещё не исчерпан.";
+"source_diag_download_ok" = "Скачивание работает. Трафик для скачивания доступен.";
 "source_diag_download_no_song" = "В выбранных папках не найдено песен, поэтому скачивание не проверялось.";
-"source_diag_advice_download_quota_title" = "Лимит скачивания исчерпан";
-"source_diag_advice_download_quota_suggestion" = "Дождитесь сброса лимита в следующем месяце или оформите подписку этого облачного хранилища. Кэшированные и офлайн-песни воспроизводятся как обычно.";
+"source_diag_advice_download_quota_title" = "Недостаточно трафика для скачивания";
+"source_diag_advice_download_quota_suggestion" = "Пополните трафик для скачивания или оформите тариф в этом облачном хранилище. Кэшированные и офлайн-песни воспроизводятся как обычно.";
 
 "source_skip_countdown %@ %lld" = "%1$@ Через %2$lld с песни из этого источника будут пропущены и начнут играть песни из других источников.";
 "source_skip_now" = "Пропустить сейчас";
@@ -7639,6 +7631,19 @@
 "lyrics_timing_earlier_step" = "На 0,1 с раньше";
 "lyrics_timing_later_step" = "На 0,1 с позже";
 "lyrics_timing_reset" = "Сбросить";
+"lyrics_timing_tap_sync" = "Синхронизация касанием";
+"lyrics_timing_tap_sync_hint" = "Синхронизация касанием: нажмите кнопку в момент, когда поётся эта строка";
+"lyrics_timing_tap_sync_action" = "Сейчас";
+"lyrics_timing_tap_sync_paused" = "Синхронизация касанием: сначала запустите воспроизведение";
+"lyrics_timing_tap_sync_no_line" = "Синхронизация касанием: в этой песне больше нет строк с метками времени";
+"lyrics_timing_tap_sync_skip" = "Следующая строка";
+"lyrics_timing_auto_align" = "Автовыравнивание";
+"lyrics_timing_auto_align_hint" = "Слушает вокал и вычисляет, на сколько сдвинуть текст";
+"lyrics_timing_auto_align_running" = "Анализ вокала…";
+"lyrics_timing_auto_align_done_format" = "Выровнено: %@";
+"lyrics_timing_auto_align_unchanged" = "Текст уже совпадает с вокалом";
+"lyrics_timing_auto_align_not_cached" = "Эта песня ещё не сохранена на устройстве. Прослушайте её целиком один раз и повторите попытку или используйте синхронизацию касанием.";
+"lyrics_timing_auto_align_inconclusive" = "Не удалось определить по вокалу. Попробуйте синхронизацию касанием.";
 "batch_writeback_local_only_header_format" = "Сохранено только в Primuse, не в файле (%lld)";
 "batch_writeback_local_only_footer" = "Эти изменения сохранены в Primuse, и повторное сканирование их не отменит, но файлы в источнике по-прежнему содержат старые теги. Частые причины: источник доступен только для чтения, соединение прервалось или нет прав на запись файла. Песни, для которых возможен повтор, будут автоматически записаны ещё раз, когда соединение с источником восстановится.";
 "batch_writeback_retry" = "Повторить запись в файлы";
@@ -8240,11 +8245,6 @@
 "song_radio_building" = "Создание радио по треку…";
 "song_radio_started_format" = "Радио запущено · далее %d";
 "song_radio_no_matches" = "Похожих треков больше не найдено";
-"stats_server_rank_basis" = "Основа рейтинга";
-"stats_server_rank_cumulative" = "Общий накопительный";
-"stats_server_rank_events" = "По истории событий";
-"stats_server_rank_cumulative_footer" = "Суммируется по накопительному playCount треков на сервере (включая записи без дат), совпадая с «Всего прослушиваний».";
-"stats_server_rank_events_footer" = "Суммируется по записанным событиям с отметками времени, совпадая с «Записанные прослушивания» за выбранный период.";
 "source_disabled_empty_desc" = "Этот источник музыки отключён на этом устройстве. Включите его для просмотра и воспроизведения треков.";
 "source_state_unauthorized" = "Требуется авторизация";
 "sources_manage_action" = "Управление источниками";
@@ -8348,3 +8348,17 @@
 "server_now_playing_empty" = "Сейчас никто ничего не слушает";
 "server_now_playing_load_failed" = "Не удалось загрузить список слушателей";
 "server_now_playing_song_not_in_library" = "Этого трека пока нет в локальной медиатеке";
+"custom_headers_title" = "Пользовательские HTTP-заголовки";
+"custom_headers_footer" = "Отправляются только с запросами к этому серверу, например CF-Access-Client-Id и CF-Access-Client-Secret для Cloudflare Access. Значения хранятся так же, как пароль.";
+"custom_headers_add" = "Добавить заголовок";
+"custom_header_name_placeholder" = "Имя";
+"custom_header_value_placeholder" = "Значение";
+"custom_headers_unreadable" = "Сохранённые заголовки сейчас не удаётся прочитать. Повторите позже; они не изменены.";
+"custom_header_error_empty_name" = "Введите имя заголовка.";
+"custom_header_error_invalid_name" = "В имени допустимы только латинские буквы, цифры и - _ . ~ ! # $ % & ' * + ^ ` |.";
+"custom_header_error_name_too_long" = "Имя слишком длинное (не более 128 байт).";
+"custom_header_error_reserved_name" = "Этот заголовок задаёт само приложение, изменить его нельзя.";
+"custom_header_error_duplicate_name" = "Заголовок с таким именем уже есть.";
+"custom_header_error_invalid_value" = "Значение не может содержать переводы строки и нулевые символы.";
+"custom_header_error_value_too_long" = "Значение слишком длинное (не более 4096 байт).";
+"custom_header_error_too_many" = "Можно добавить не более 16 заголовков.";

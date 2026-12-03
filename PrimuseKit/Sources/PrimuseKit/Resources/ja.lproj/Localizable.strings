@@ -1129,3 +1129,4 @@
 "listeningShare.error.invalidSettings" = "含まれている設定は無効か、共有できません。";
 "listeningShare.error.tooLarge" = "共有する内容がサイズの上限を超えているか、書き出せない音声が含まれています。";
 "listeningShare.error.incompleteFile" = "ファイルが不完全です。もう一度共有してください。";
+"send_to_tv_credential_custom_headers" = "カスタムHTTPヘッダー";

@@ -62,6 +62,9 @@ struct ArtistAllSongsView: View {
     #if os(iOS)
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
     #endif
+    #if os(macOS)
+    @Environment(\.dismiss) private var dismiss
+    #endif
 
     let artist: Artist
     var initialLocationID: String? = nil
@@ -134,6 +137,7 @@ struct ArtistAllSongsView: View {
             if let initialLocationID { songLocation.locate(initialLocationID) }
         }
         .onDisappear { songLocation.cancel() }
+        #if os(iOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 LocateCurrentSongButton(
@@ -145,7 +149,6 @@ struct ArtistAllSongsView: View {
         }
         .navigationTitle("all_songs_section")
         .toolbarTitleDisplayMode(.inline)
-        #if os(iOS)
         .toolbar {
             SongSelectionToolbarItems(
                 selection: selection,
@@ -163,12 +166,41 @@ struct ArtistAllSongsView: View {
             )
         }
         #endif
+        #if os(macOS)
+        .navigationBarBackButtonHidden(true)
+        .safeAreaInset(edge: .top, spacing: 0) { macHeader }
+        #endif
         .songBatchActions(
             selection: selection,
             orderedIDs: { songs.map(\.id) },
             resolve: { library.song(id: $0) }
         )
     }
+
+    #if os(macOS)
+    /// Mac 的窗口工具栏不放页面内容: 页名、「定位当前歌曲」和返回都摆在页内, 和搜索结果页一样。
+    private var macHeader: some View {
+        HStack(alignment: .center, spacing: 16) {
+            Text("all_songs_section")
+                .font(.system(size: 28, weight: .bold))
+                .foregroundStyle(PMColor.text)
+                .lineLimit(1)
+            Spacer(minLength: 16)
+            LocateCurrentSongButton(
+                player: player, library: library,
+                isEditing: selection.isActive,
+                contains: { id in songs.contains { $0.id == id } }
+            ) { songID, _ in songLocation.locate(songID) }
+            MacNavigationBackButton(accessibilityIdentifier: "artistAllSongsInlineBack") {
+                selection.deactivate()
+                dismiss()
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 20)
+        .padding(.bottom, 8)
+    }
+    #endif
 
     private func playSong(_ song: Song) {
         guard let index = playableSongs.firstIndex(where: { $0.id == song.id }) else { return }

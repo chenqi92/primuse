@@ -3590,9 +3590,11 @@ extension AlwaysDownloadCoordinator {
             persistPreferences()
         }
 
-        let selectedPlaylists = library.playlists.compactMap { playlist -> (String, [Song])? in
-            guard cleanedIDs.contains(playlist.id) else { return nil }
-            return (playlist.id, library.storedSongs(forPlaylist: playlist.id).filteredPlayable())
+        var selectedPlaylists: [(String, [Song])] = []
+        for playlist in library.playlists where cleanedIDs.contains(playlist.id) {
+            // 按批读成员;有一批读不出来这一轮就不动下载清单(缺了一截的成员会让已下载的歌失去「保持离线」)。
+            guard let songs = await library.storedSongs(forPlaylist: playlist.id, batchSize: 500) else { return }
+            selectedPlaylists.append((playlist.id, songs.filteredPlayable()))
         }
         let selectedBooks = selectedBookOwners()
         let sources = sourcesStore.sources

@@ -281,6 +281,26 @@ extension ScanService {
         )
     }
 
+    /// 同 `restoringLegacyPathIndexFromCatalog`,在主线程外算:要把整个同步索引走两遍、建两个整库大小的 id 集合、
+    /// 再补一遍路径的上级目录(真机一个 34 万首的源有 54 万条,扫描到这里在主线程上卡了 5 s)。纯计算,结果与同步版相同。
+    nonisolated static func restoringLegacyPathIndexFromCatalogOffMain(
+        base: SourceSyncState?,
+        sourceID: String,
+        scopeFingerprint: String,
+        identityScopeFingerprint: String,
+        catalog: ScanExistingSongsFromCatalog,
+        directories: [String],
+        pathFilter: (@Sendable (String) -> Bool)? = nil
+    ) async -> SourceSyncState? {
+        await Task.detached(priority: .userInitiated) {
+            ScanService.restoringLegacyPathIndexFromCatalog(
+                base: base, sourceID: sourceID, scopeFingerprint: scopeFingerprint,
+                identityScopeFingerprint: identityScopeFingerprint, catalog: catalog,
+                directories: directories, pathFilter: pathFilter
+            )
+        }.value
+    }
+
     nonisolated static func restoringLegacyPathIndex(
         base: SourceSyncState?,
         sourceID: String,
@@ -431,6 +451,10 @@ extension ScanService {
             return stagedPageSongs.filter { !library.matchesStoredSong($0) }
         }
         var changed: [Song] = []
+        #if DEBUG
+        // 诊断:前几页里「有变化」的行差在哪些字段(完整扫描时每页两千首全算有变化,要知道是哪一列)。
+        let differences = Self.pagedPreviewWhyChangedPagesLeft > 0 ? PagedSongCatalogFieldDifferences() : nil
+        #endif
         for (song, stored) in zip(stagedPageSongs, storedList) {
             guard let stored else {
                 changed.append(song)
@@ -445,9 +469,53 @@ extension ScanService {
                 MusicLibrary.fillDerivedIDs(&prepared, configuration: library.artistNameConfiguration)
             }
             library.applyAutomaticArtistArtwork(to: &prepared)
-            if stored != prepared { changed.append(song) }
+            if stored != prepared {
+                changed.append(song)
+                #if DEBUG
+                // 只比前两百行:逐字段比要把两首歌各编码一次,这一段在主线程上,多了会把要测的卡顿本身拉长。
+                if changed.count <= 200 { differences?.recordPreview(existing: stored, incoming: prepared) }
+                #endif
+            }
         }
+        #if DEBUG
+        if let differences, !changed.isEmpty {
+            Self.pagedPreviewWhyChangedPagesLeft -= 1
+            plog("🔬 Paged preview why-changed page=\(stagedPageSongs.count) changed=\(changed.count) \(differences.summary())")
+        }
+        #endif
         return changed
+    }
+
+    #if DEBUG
+    /// 这个进程里还要给几页记差在哪些字段(只记开头几页,一页一行)。
+    static var pagedPreviewWhyChangedPagesLeft = 3
+    #endif
+
+    /// 分页曲库提交前等目录安定下来的耐心。
+    nonisolated static let pagedCommitCatalogPatience: Duration = .seconds(90)
+
+    /// 提交前要一份安定的目录读。目录只是一时答不了(为配置变更冻结着读取、路上的写还没被确认)时等它,
+    /// 不让整轮扫描为这一会儿报成「音乐源响应异常」:分页都已经暂存好,只差这一步,大曲库上重新分组要好几秒。
+    /// 每 250 毫秒问一次,至多等 `patience`;扫描被取消、换了代即停;目录根本没有可问的句柄时不等。
+    func settledCatalogReadForPagedCommit(
+        sourceID: String, generation: Int, library: MusicLibrary,
+        patience: Duration = ScanService.pagedCommitCatalogPatience
+    ) async -> MusicLibrary.ServerSyncReadToken? {
+        let deadline = ContinuousClock.now + patience
+        var waited = false
+        while true {
+            if let token = await library.settledAuthoritativeServerSyncRead() {
+                if waited { plog("📚 Paged commit: the catalog settled source=\(LogRedactionPolicy.digest(sourceID))") }
+                return token
+            }
+            guard scanCatalogLookup(library) != nil, ContinuousClock.now < deadline, !Task.isCancelled,
+                  isCurrentScan(sourceID, generation: generation) else { return nil }
+            if !waited {
+                waited = true
+                plog("📚 Paged commit: waiting for the catalog to settle source=\(LogRedactionPolicy.digest(sourceID))")
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
     }
 
     /// 分页服务器目录收尾的对账(`stagingStore.delta` + 层级索引 + 这个源此刻已有的 id):等中间页的写被目录确认后,
@@ -476,7 +544,7 @@ extension ScanService {
         for _ in 0..<3 {
             try Task.checkCancellation()
             guard isCurrentScan(sourceID, generation: generation) else { throw CancellationError() }
-            guard let token = await library.settledAuthoritativeServerSyncRead(),
+            guard let token = await settledCatalogReadForPagedCommit(sourceID: sourceID, generation: generation, library: library),
                   let lookup = scanCatalogLookup(library) else {
                 lastError = LibraryCatalogReaderError.unavailable
                 break

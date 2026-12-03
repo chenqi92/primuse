@@ -3806,7 +3806,6 @@ final class MusicLibrary {
     @ObservationIgnored var sourceSongRemovalPreparationDelayForTesting: Duration?
 
     @ObservationIgnored private var artworkLookupTokens: [ArtworkLookupKey: LibraryArtworkLookupToken] = [:]
-    @ObservationIgnored private var artworkLookupIdentities: [ArtworkLookupKey: String] = [:]
     @ObservationIgnored private var artworkLookupTokenRefreshScheduled = false
 
     // crash-pattern: allow song-id-collection-property 置顶排在前面后的歌单成员缓存(上限 32 张歌单)
@@ -4625,6 +4624,9 @@ extension MusicLibrary {
             let pending = deferredMutations
             deferredMutations.removeAll(keepingCapacity: false)
             for work in pending { work() }
+            // 还得等(整库导入失败在等重试、还在准备、在删源)时,重放的修改会把自己排回来:留给下一次重放。
+            // 在这里接着转就是主线程死循环 —— 真机上启动即卡死,被系统看门狗杀掉。
+            if isPreparing || sourceRemovalInProgress || catalogRequiresExternalSnapshotRetry { return }
         }
         if !queuedSongFieldEdits.isEmpty { queuedSongFieldEdits = [:] }
     }
@@ -4697,6 +4699,34 @@ extension MusicLibrary {
         loadSnapshot(preparedStartup: prepared)
     }
 
+    func publishAsync(_ prepared: PreparedStartup) async {
+        guard isPreparing else { return }
+        if let importedSongs = prepared.storage.importedSongs {
+            disabledSourceIDs = prepared.storage.disabledSourceIDs
+            artistNameConfiguration = prepared.storage.artistNameConfiguration
+            invalidateArtistDisplayNameCache()
+            visibleContentClassification = prepared.storage.spokenWordClassification ?? SpokenWordStore.shared.classificationSnapshot
+            startCatalogIfNeeded()
+            if let catalogHost {
+                catalogHost.ownerBecameReady()
+                catalogHost.revisions.setReadable(false)
+                catalogHost.mirror.updateInputs(catalogInputs())
+                let ok = await catalogHost.replaceAllAuthoritativeSongsAndWait(
+                    importedSongs,
+                    snapshotImportID: prepared.storage.externalSnapshotImportID,
+                    writer: catalogSnapshotWriter
+                )
+                guard isPreparing else { return }
+                var storage = prepared.storage
+                storage.importedSongs = nil
+                storage.asyncImportedSongsResult = ok
+                loadSnapshot(preparedStartup: PreparedStartup(storage: storage))
+                return
+            }
+        }
+        loadSnapshot(preparedStartup: prepared)
+    }
+
     func refreshContentClassification() {
         if isPreparing {
             preparingContentClassificationRefresh = true
@@ -4756,7 +4786,7 @@ extension MusicLibrary {
         LibraryGroupingReference.makePreferredArtworkSongLookup(songs: songs)
     }
 
-    private nonisolated static func artworkFallbackPrecedes(
+    nonisolated static func artworkFallbackPrecedes(
         _ lhs: Song,
         _ rhs: Song
     ) -> Bool {
@@ -6484,39 +6514,6 @@ extension MusicLibrary {
         }
     }
 
-    func refreshSourceIDsWithPlayableSongs() {
-        guard let catalog = catalogHost?.mirror.readableCatalog,
-              var counts = try? catalog.songCountsBySource(
-                  LibrarySongScope(includesDisabledSources: false, playableOnly: true)
-              ) else {
-            if !sourceIDsWithPlayableSongs.isEmpty { sourceIDsWithPlayableSongs = [] }
-            return
-        }
-        if let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel {
-            let pending = lookup.pendingWrites.pendingLookups()
-            if !pending.isEmpty {
-                let disabled = disabledSourceIDs
-                for state in pending.values {
-                    if case .present(let song) = state,
-                       song.isPlayable,
-                       !disabled.contains(song.sourceID),
-                       admittedOutsideTheModel(song) != nil {
-                        counts[song.sourceID, default: 0] = max(1, counts[song.sourceID, default: 0])
-                    }
-                }
-                if let totalBySource = try? lookup.songCountsBySource() {
-                    for (sourceID, total) in totalBySource where total <= 0 {
-                        counts.removeValue(forKey: sourceID)
-                    }
-                }
-            }
-        }
-        let next = Set(counts.compactMap { $0.value > 0 ? $0.key : nil })
-        if next != sourceIDsWithPlayableSongs {
-            sourceIDsWithPlayableSongs = next
-        }
-    }
-
     func sourceSongListState(for sourceID: String) -> LibrarySourceSongListState {
         if let existing = sourceSongListStates[sourceID] { return existing }
         let state = LibrarySourceSongListState { [weak self] in
@@ -6538,10 +6535,9 @@ extension MusicLibrary {
     }
 
     func songCountsBySourceID() -> [String: Int] {
-        if let lookup = lookupOutsideTheModel,
-           let counts = try? lookup.songCountsBySource() {
-            return counts
-        }
+        // 每源歌数账本有值就答它(入库的一批、视图每次求值都会问,不在主线程上整表读,见 `MusicLibrary+SourceCountLedger`)。
+        if let ledgerCounts = ledgerSongCountsBySourceID(allowingStale: false) { return ledgerCounts }
+        if let lookup = lookupOutsideTheModel, let counts = try? lookup.songCountsBySource() { return counts }
         if let catalog = catalogHost?.mirror.readableCatalog,
            let base = try? catalog.songCountsBySource(.everything) {
             return base
@@ -7002,7 +6998,7 @@ extension MusicLibrary {
         }.value
     }
 
-    private enum ArtworkLookupKey: Hashable {
+    enum ArtworkLookupKey: Hashable {
         case album(String)
         case artist(String)
     }
@@ -7097,7 +7093,7 @@ extension MusicLibrary {
         return best
     }
 
-    private nonisolated static func isAlternateArtworkCandidate(
+    nonisolated static func isAlternateArtworkCandidate(
         _ song: Song,
         excludingSongIDs: Set<String>,
         excludingReferences: Set<String>
@@ -7113,33 +7109,13 @@ extension MusicLibrary {
         return visibleArtistOutsideTheModel(artistID, onlyWhileUnloaded: false) ?? nil
     }
 
-    private func artworkLookupToken(for key: ArtworkLookupKey) -> LibraryArtworkLookupToken {
+    /// 一张专辑(一位艺人)自己的封面令牌。建令牌不读目录:以前在这里当场读整张专辑(整个艺人)记一份「身份」,
+    /// 卡片的 `body` 第一次读令牌就是一次主线程上的连接池读取。
+    func artworkLookupToken(for key: ArtworkLookupKey) -> LibraryArtworkLookupToken {
         if let token = artworkLookupTokens[key] { return token }
         let token = LibraryArtworkLookupToken()
         artworkLookupTokens[key] = token
-        artworkLookupIdentities[key] = artworkLookupIdentity(for: key)
         return token
-    }
-
-    private func artworkLookupIdentity(for key: ArtworkLookupKey) -> String {
-        func songIdentity(_ song: Song?) -> String {
-            guard let song else { return "" }
-            return "\(song.id)|\(song.coverArtFileName ?? "")|\(song.artistArtworkFileName ?? "")|\(song.fileSize)|\(song.lastModified?.timeIntervalSinceReferenceDate ?? 0)|\(song.revision ?? "")"
-        }
-        switch key {
-        case .album(let albumID):
-            return songIdentity(bestArtworkSong(in: unobservedSongs(forAlbum: albumID)))
-        case .artist(let artistID):
-            let artist = visibleArtistOutsideTheModel(artistID, onlyWhileUnloaded: false) ?? nil
-            let best: Song?
-            if let lookup = rangeLookupOutsideTheModel,
-               let fetched = songsOutsideTheModel(forArtist: artistID, lookup: lookup) {
-                best = bestArtworkSong(in: fetched)
-            } else {
-                best = bestArtworkSong(in: artistSongs(artistID))
-            }
-            return "\(artist?.thumbnailPath ?? "")|\(songIdentity(best))"
-        }
     }
 
     private func visibleTrackSongIDs(forArtist artistID: String) -> [String]? {
@@ -7163,14 +7139,12 @@ extension MusicLibrary {
         }
     }
 
+    /// 曲库里的歌变了:每个令牌都推进一次,读着它的卡片重新问自己借哪一首(异步,先照旧答案画,答案变了才换)。
+    /// 以前在这里为每一个建过的令牌同步读整张专辑(整个艺人)比「身份」有没有变:主线程上的连接池读取,
+    /// 令牌只增不减,扫描每入库一批就全部重读一遍。现在不读,只会多问、不会漏。
     private func refreshArtworkLookupTokens() {
         artworkLookupTokenRefreshScheduled = false
-        for (key, token) in artworkLookupTokens {
-            let identity = artworkLookupIdentity(for: key)
-            guard artworkLookupIdentities[key] != identity else { continue }
-            artworkLookupIdentities[key] = identity
-            token.revision &+= 1
-        }
+        for token in artworkLookupTokens.values { token.revision &+= 1 }
     }
 
     func artworkOverride(for owner: LibraryArtworkOwner) -> LibraryArtworkOverride? {
@@ -11673,6 +11647,7 @@ extension MusicLibrary {
 
         // crash-pattern: allow library-array-property 外部内联快照一次性导入权威目录的瞬时缓冲
         var importedSongs: [Song]?
+        var asyncImportedSongsResult: Bool?
         var externalSnapshotImportID: String?
         var persistenceBlockedByCorruption = false
         var albumArtistFolders: AlbumArtistFolderIndex?
@@ -11775,6 +11750,13 @@ extension MusicLibrary {
             }
 
             guard var snapshot = resolvedSnapshot else { return }
+            // 快照里一首歌都没有、也没有「歌另存在目录里」的记号,而目录是权威的且写过歌:记号丢了。
+            // 照内嵌快照走就是拿空表整库替换(曲库删空),再按「没有的歌」清歌单和播放记录 —— 以目录为准。
+            if snapshot.separateSongStore != true, snapshot.songs.isEmpty,
+               LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath) != nil {
+                snapshot.separateSongStore = true
+                plog("⚠️ Library snapshot has no songs and no catalog marker while the catalog holds the library; keeping the catalog")
+            }
             let separateStoreRevision = snapshot.separateSongStore == true
                 ? (authoritativeCatalogRevision ?? LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath, includeZeroRevision: true))
                 : authoritativeCatalogRevision
@@ -12102,7 +12084,7 @@ extension MusicLibrary {
             storage.loadSnapshot(preferExternalSnapshot: preferExternalSnapshot)
             return PreparedStartup(storage: storage)
         }.value
-        publish(prepared)
+        await publishAsync(prepared)
     }
 
     private func loadSnapshot(
@@ -12195,7 +12177,18 @@ extension MusicLibrary {
         catalogHost?.revisions.setReadable(true)
         catalogHost?.mirror.updateInputs(catalogInputs())
 
-        if let importedSongs = storage.importedSongs {
+        if let asyncResult = storage.asyncImportedSongsResult {
+            if asyncResult {
+                catalogRequiresExternalSnapshotRetry = false
+                unreportedExternalSnapshotFailure = false
+                pendingSnapshotImportID = nil
+            } else {
+                catalogRequiresExternalSnapshotRetry = true
+                unreportedExternalSnapshotFailure = true
+                pendingSnapshotImportID = storage.externalSnapshotImportID
+                plog("⚠️ Authoritative catalog snapshot import failed; JSON remains authoritative until retry")
+            }
+        } else if let importedSongs = storage.importedSongs {
             storage.importedSongs = nil
             if let catalogHost {
                 do {
@@ -12732,6 +12725,12 @@ extension MusicLibrary {
             if persistenceBlockedByCorruption {
                 plog("⛔ Library persistence skipped because the on-disk snapshot is corrupt")
             }
+            return nil
+        }
+        // 目录在、却暂时不是权威可读(出了错、停了、还在升级)时不写:这时写出去的快照没有歌、也没有「歌另存在
+        // 目录里」的记号,下次启动会照着它把曲库删空(真机上的坏快照就是这样来的)。等目录能答了再写。
+        if catalogHost != nil, !hasAuthoritativeCatalog {
+            deferredPortableSnapshotPersistRequested = true
             return nil
         }
         let generation = portableSnapshotMutationGeneration
@@ -13981,7 +13980,7 @@ extension MusicLibrary {
                 sourceID: groupedSongs.first?.sourceID
             ))
         }
-        albums.sort { $0.title.localizedCompare($1.title) == .orderedAscending }
+        albums = LibrarySortKey.ordered(albums) { $0.title }
         guard !cancellationCheck() else { return nil }
 
         // Artists ── every contributor participates while album grouping stays
@@ -14041,7 +14040,7 @@ extension MusicLibrary {
                 thumbnailPath: thumbnailPath
             ))
         }
-        artists.sort { $0.name.localizedCompare($1.name) == .orderedAscending }
+        artists = LibrarySortKey.ordered(artists) { $0.name }
         guard !cancellationCheck() else { return nil }
 
         // 逐首入库时只看得见自己那一行, albumID 可能停在未合并的旧值。整库
@@ -14488,10 +14487,6 @@ final class ArtworkInvalidationBatch: Sendable {
 }
 
 extension MusicLibrary {
-    func artistHasAppleMusicSongs(_ artistID: String) -> Bool {
-        artistSongs(artistID).contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
-    }
-
     func hasAppleMusicSongs(for subject: LibraryInsightSubject) -> Bool {
         if subject.kind == .album {
             return catalogAlbums().contains { album in
@@ -15613,33 +15608,7 @@ extension MusicLibrary {
         } else {
             rows = try lookup.catalog.songs(rowids: page)
         }
-        var songs: [Song] = []
-        songs.reserveCapacity(rows.count)
-        var replacedAny = false
-        for row in rows {
-            var song = row
-            if let entry = pending[row.id] {
-                switch entry {
-                case .unknown, .renamed:
-                    break
-                case .deleted:
-                    continue
-                case .present(let newer):
-                    guard stillBelongs(newer) else { continue }
-                    song = newer
-                    replacedAny = true
-                }
-            }
-            guard isVisibleOutsideTheModel(song), admittedOutsideTheModel(song) != nil else { continue }
-            // 等模型的整行替换已经排了字段改动的行:叠上,与按 id 读到的同一行一致。它还算不算这一组照目录
-            // 提交的那一份(排队的替换要等模型才重新分组);内容变了,调用方按同一规则再排一次。
-            if queuedSongFieldEdits[song.id] != nil, let edited = withQueuedFieldEdits(song) {
-                song = edited
-                replacedAny = true
-            }
-            songs.append(song)
-        }
-        return (songs, replacedAny)
+        return currentSongs(fromRows: rows, pending: pending, stillBelongs: stillBelongs)
     }
 
     /// 一张专辑的可见歌曲,按碟号、曲号、标题;同 `songs(forAlbum:)`。nil:目录这条路此刻答不了。
@@ -15814,9 +15783,7 @@ extension MusicLibrary {
             while result.count < limit, start < ids.count {
                 let chunk = Array(ids[start..<min(ids.count, start + chunkSize)])
                 start += chunk.count
-                let music = Set(try lookup.catalog.songs(
-                    ids: chunk, scope: LibrarySongScope(kinds: Self.recentlyPlayedKinds)
-                ).map(\.id))
+                let music = try lookup.catalog.songIDsAtPoint(chunk, kinds: Self.recentlyPlayedKinds)
                 let candidates = chunk.filter { music.contains($0) }
                 guard !candidates.isEmpty else { continue }
                 guard let songs = visibleSongsOutsideTheModel(ids: candidates, lookup: lookup) else { return nil }

@@ -5,11 +5,11 @@ import PrimuseKit
 
 /// 电视端在曲库目录可读时异步取回并按目录修订号缓存的小答案(计数、源歌曲数、专辑曲目、喜欢的专辑/艺人等)。
 /// 视图在 `body` 里同步读取:命中当前目录修订号直接返回,未命中时排一次后台查询并返回 nil,
-/// 查询落地后推进 `revision` 触发重绘。
+/// 查询落地后只推进这一个答案自己的令牌(`token(for:)`)触发重绘:读了别的答案的页面不跟着重算。
 @MainActor
 @Observable
 final class TVCatalogLookups {
-    /// 有新的目录答案落地就加一。
+    /// 有新的目录答案落地就加一(计数用;视图观察的是每个答案各自的令牌)。
     private(set) var revision: UInt64 = 0
 
     @ObservationIgnored private weak var library: MusicLibrary?
@@ -19,6 +19,10 @@ final class TVCatalogLookups {
     @ObservationIgnored private var failed: [Key: Request] = [:]
     /// 专辑曲目只留最近用到的这么多张(专辑页、首页主视觉、卡片菜单)。
     @ObservationIgnored private var albumRecency: [String] = []
+    /// 每个答案一个观察令牌:一个答案落地只重绘读了它的视图。
+    @ObservationIgnored private var tokens: [Key: LookupToken] = [:]
+    /// 上一版目录上的答案(只留喜欢的、最后几张专辑这类整库答案):新一版的同一个请求还在路上时先显示它。
+    @ObservationIgnored private var previous: [Key: Entry] = [:]
 
     init(library: MusicLibrary) {
         self.library = library
@@ -42,6 +46,13 @@ extension TVCatalogLookups {
         /// 同一版目录里答案还取决于别的东西时的标签(喜欢的修订号);其余为 0。
         let tag: Int
         let value: any Sendable
+    }
+
+    /// 一个答案的观察令牌,只在它落地时变。
+    @MainActor
+    @Observable
+    fileprivate final class LookupToken {
+        var revision: UInt64 = 0
     }
 
     private struct Request: Equatable {
@@ -111,9 +122,20 @@ extension TVCatalogLookups {
         })
     }
 
+    /// 这个答案在新一版目录上的请求已经在路上时,上一版的答案(没有则 nil)。请求没排出去、失败过、
+    /// 或目录不可读时给 nil,调用方照旧同步读 —— 「读不出来」不能当成「还在路上」。
+    /// `tag`:同一版目录里答案还取决于别的东西时的标签(喜欢的修订号);上一版答案的标签对不上就不给。
+    func answerWhileRefreshing<T: Sendable>(_ key: Key, tag: Int = 0) -> T? {
+        guard let host = library?.catalogHost, host.revisions.isReadable,
+              inFlight[key]?.generation == host.revisions.songs,
+              let old = entries[key] ?? previous[key], old.tag == tag else { return nil }
+        return old.value as? T
+    }
+
     /// 退到后台、内存告警:放掉所有答案(下次读时重查)。
     func removeAll() {
         entries.removeAll()
+        previous.removeAll()
         albumRecency.removeAll()
     }
 
@@ -132,7 +154,7 @@ extension TVCatalogLookups {
         tag: Int,
         makeFetch: () -> @Sendable (LibraryCatalogReader) async throws -> T
     ) -> T? {
-        _ = revision
+        _ = token(for: key).revision
         guard let host = library?.catalogHost, host.revisions.isReadable else { return nil }
         let request = Request(generation: host.revisions.songs, tag: tag)
         if let entry = entries[key], entry.generation == request.generation, entry.tag == tag,
@@ -165,11 +187,23 @@ extension TVCatalogLookups {
     }
 
     private func store(_ entry: Entry, for key: Key) {
+        for (oldKey, old) in entries where old.generation != entry.generation && oldKey.keepsPreviousAnswer {
+            previous[oldKey] = old
+        }
         entries = entries.filter { $0.value.generation == entry.generation }
         failed = failed.filter { $0.value.generation == entry.generation }
         entries[key] = entry
         if case .albumSongIDs(let albumID) = key { touchAlbum(albumID) }
         revision &+= 1
+        // 只推进这个答案的令牌。别的答案若因目录换了一版而作废,读它们的视图本来就观察着 `revisions.songs`。
+        tokens[key]?.revision &+= 1
+    }
+
+    private func token(for key: Key) -> LookupToken {
+        if let token = tokens[key] { return token }
+        let token = LookupToken()
+        tokens[key] = token
+        return token
     }
 
     private func touchAlbum(_ albumID: String) {
@@ -181,11 +215,19 @@ extension TVCatalogLookups {
         while albumRecency.count > Self.albumSongIDsCapacity {
             let evicted = albumRecency.removeFirst()
             entries.removeValue(forKey: .albumSongIDs(evicted))
+            tokens.removeValue(forKey: .albumSongIDs(evicted))
         }
     }
 }
 
 private extension TVCatalogLookups.Key {
+    var keepsPreviousAnswer: Bool {
+        switch self {
+        case .lastAlbums, .likedAlbums, .likedArtists: true
+        default: false
+        }
+    }
+
     var logName: String {
         switch self {
         case .presence: "presence"

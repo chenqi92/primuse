@@ -470,6 +470,7 @@ enum KeychainService {
             FnMusicAPIProtocol.fnConnectAccessCodeAccount(sourceID: sourceID),
             FnConnectGatewayProtocol.sourceCredentialAccount(sourceID: sourceID),
             PlexAccountAPI.accountTokenKeychainAccount(sourceID: sourceID),
+            SourceCustomHeaders.keychainAccount(sourceID: sourceID),
         ]
         for account in accounts {
             guard let secret = deviceOnlyItemSecret(for: account) else { continue }

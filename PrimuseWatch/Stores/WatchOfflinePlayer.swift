@@ -344,15 +344,16 @@ extension WatchOfflinePlayer {
         let commands = MPRemoteCommandCenter.shared()
         for command in [commands.playCommand, commands.pauseCommand, commands.togglePlayPauseCommand,
                         commands.nextTrackCommand, commands.previousTrackCommand] { command.isEnabled = true }
-        commands.playCommand.addTarget { [weak self] _ in
+        // 处理闭包都标 `@Sendable`:系统可能不在主线程上调,不能带主线程隔离(Swift 6 会断言);活儿都转回主线程做。
+        commands.playCommand.addTarget { @Sendable [weak self] _ in
             Task { @MainActor in if self?.isPlaying == false { self?.toggle() } }; return .success
         }
-        commands.pauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.pause() }; return .success }
-        commands.togglePlayPauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.toggle() }; return .success }
-        commands.nextTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.advance() }; return .success }
-        commands.previousTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.advance(backwards: true) }; return .success }
+        commands.pauseCommand.addTarget { @Sendable [weak self] _ in Task { @MainActor in self?.pause() }; return .success }
+        commands.togglePlayPauseCommand.addTarget { @Sendable [weak self] _ in Task { @MainActor in self?.toggle() }; return .success }
+        commands.nextTrackCommand.addTarget { @Sendable [weak self] _ in Task { @MainActor in self?.advance() }; return .success }
+        commands.previousTrackCommand.addTarget { @Sendable [weak self] _ in Task { @MainActor in self?.advance(backwards: true) }; return .success }
         commands.changePlaybackPositionCommand.isEnabled = true
-        commands.changePlaybackPositionCommand.addTarget { [weak self] event in
+        commands.changePlaybackPositionCommand.addTarget { @Sendable [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let position = event.positionTime
             Task { @MainActor in self?.seek(position) }; return .success

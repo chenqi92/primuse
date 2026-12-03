@@ -5402,7 +5402,7 @@ struct NowPlayingView: View {
                 // 「歌词时间」刻度尺、有声内容的「文字稿时间」:浮在底部,歌词、文字稿留在上面看得见,
                 // 挪的时候能对着声音看。
                 if showsLyricsTimingRuler, let song = player.currentSong {
-                    NowPlayingTimingPanel(song: song, appearance: appearance) {
+                    NowPlayingTimingPanel(song: song, appearance: appearance, rawLines: lyrics, rawLinesSongID: lyricsSongID) {
                         showsLyricsTimingRuler = false
                     }
                     .id(song.id)
@@ -21328,7 +21328,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
         CGFloat(LyricDepthEffectPolicy.blurRadius(
             forRow: index,
             activeRow: isSingingRow(index) ? index : currentLineIndex,
-            isEnabled: (blursInactiveLyrics || usesCascadeStyle)
+            // 只看「非当前歌词模糊」开关:换句样式不替用户打开(层叠弹性以前一律虚化,关了开关歌词还是虚的)。
+            isEnabled: blursInactiveLyrics
                 && !reduceTransparency
                 && !isManuallyBrowsingLyrics
                 && !isPinchingLyrics,

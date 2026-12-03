@@ -1126,3 +1126,4 @@
 "listeningShare.error.invalidSettings" = "附带的设置无效或不支持分享。";
 "listeningShare.error.tooLarge" = "分享内容超过大小限制，或包含无法导出的音频。";
 "listeningShare.error.incompleteFile" = "文件不完整，请重新分享。";
+"send_to_tv_credential_custom_headers" = "自定义请求头";

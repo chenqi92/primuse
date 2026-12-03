@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import PrimuseKit
 
@@ -222,6 +223,83 @@ struct LibraryCatalogQueueRequestTests {
             } else {
                 #expect(!answers.weights.isEmpty, "smart signals must adjust weights under \(preference)")
             }
+        }
+    }
+
+    private final class CapturedStatements: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [String] = []
+
+        func append(_ sql: String) { lock.withLock { seen.append(sql) } }
+        var all: [String] { lock.withLock { seen } }
+    }
+
+    @Test("Batch artist metadata and smart queue-request lookups with >= 3 ids search the id index, not a kind index")
+    func shuffleArtistMetadataAndSmartQueueRequestUseIDIndex() throws {
+        let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 93, count: 60)
+        let ids = Array(fixture.songs.prefix(12).map(\.id))
+        #expect(ids.count >= 3)
+
+        let statements = CapturedStatements()
+        SlowStatementLogTesting.install(LibraryCatalogSlowStatementLog(threshold: 0) { _, _, sql in
+            statements.append(sql)
+        })
+        defer { SlowStatementLogTesting.uninstall() }
+
+        let traced = try LibraryCatalog(path: fixture.temporary.path)
+        defer { traced.close() }
+
+        let smartSignals = SmartShuffleSignals(
+            recency: .empty,
+            isLiked: { $0 == ids.first },
+            oversizedAlbumTrackCounts: [:]
+        )
+        let weighting = LibraryQueueRequestWeighting(
+            preference: .frequentSongs,
+            counts: ShufflePlayCounts(localCounts: [:], countedSongs: []),
+            smartSignals: smartSignals
+        )
+        _ = try traced.readingOneVersion { version in
+            _ = try version.shuffleArtistMetadata(forIDs: ids)
+            _ = try version.queueRequestAnswers(ids, playableOnly: true, weighting: weighting)
+        }
+
+        let byID = Set(statements.all.filter { $0.contains("s.id IN (") })
+        let artistMetadataSQL = byID.filter {
+            $0.contains("SELECT s.id, s.artistName, s.artistID")
+        }
+        let smartQueueSQL = byID.filter {
+            $0.contains("SELECT s.id, s.flags") && $0.contains("s.albumID")
+        }
+        #expect(!artistMetadataSQL.isEmpty, "shuffleArtistMetadata(forIDs:) emitted a by-id query")
+        #expect(!smartQueueSQL.isEmpty, "queueRequestAnswers with smartSignals emitted a by-id query")
+
+        let expectedScopeSQL = try traced.pool.read { db in
+            try LibrarySongScope.visible.whereClause(in: db, filterOnly: true).sql
+        }
+
+        for sql in artistMetadataSQL.union(smartQueueSQL) {
+            #expect(
+                sql.contains(expectedScopeSQL),
+                "by-id query must use filterOnly: true scope clause: \(sql)"
+            )
+            let placeholders = sql.filter { $0 == "?" }.count
+            let arguments = StatementArguments(Array(repeating: DatabaseValue.null, count: placeholders))
+            let plan = try traced.pool.read { db in
+                try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN \(sql)", arguments: arguments).map { row -> String in
+                    row["detail"]
+                }
+            }
+            let description = plan.joined(separator: " | ")
+            #expect(!plan.contains { $0 == "SCAN s" || $0.hasPrefix("SCAN s ") }, "scans the song table: \(description)")
+            #expect(
+                !plan.contains { $0.hasPrefix("SEARCH s ") && $0.contains("(kind=?") },
+                "a kind-led index drives the lookup: \(description)"
+            )
+            #expect(
+                plan.contains { $0.contains("song_id") || $0.contains("sqlite_autoindex_song") },
+                "expected id index search plan, got: \(description)"
+            )
         }
     }
 }

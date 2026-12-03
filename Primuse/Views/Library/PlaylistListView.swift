@@ -57,8 +57,9 @@ struct PlaylistListView: View {
     )
     /// 「在本页里找」。只按名字筛三类歌单、顺序不变；管理、排序仍对整份列表。
     @State private var findText = ""
-    /// 只看包含本地离线可用曲目的歌单。
+    /// 只看包含本地离线可用曲目的歌单。顶栏菜单里的开关绑 `offlineOnlyMenuValue`(镜像 `effectiveOfflineOnly`),理由同 `listOrder`。
     @State private var showsOfflineOnly = false
+    @State private var offlineOnlyMenuValue = false
     /// 含有离线可用曲目的歌单与智能歌单 id(以歌单数为界);还没算好时为 nil(先都列出来)。
     @State private var offlinePlaylistIDs: Set<String>? = nil
 
@@ -231,6 +232,10 @@ struct PlaylistListView: View {
         }
         .onChange(of: listOrder) { _, order in
             if listOrderRawValue != order.rawValue { listOrderRawValue = order.rawValue }
+        }
+        .onChange(of: effectiveOfflineOnly, initial: true) { _, on in if offlineOnlyMenuValue != on { offlineOnlyMenuValue = on } }
+        .onChange(of: offlineOnlyMenuValue) { _, on in
+            if !sourceManager.isGlobalOfflineMode, showsOfflineOnly != on { showsOfflineOnly = on }
         }
         .task(id: offlineFilterTaskKey) {
             await refreshOfflinePlaylistIDs()
@@ -499,7 +504,10 @@ struct PlaylistListView: View {
             for smart in smarts
             where groups.groupID(for: PlaylistGrouping.reference(id: smart.id, smart: true)) == id {
                 // AI 歌单在模型不在内存里时先装回来再对;答不了就不播,不当成空歌单(U9b)。
-                guard let ids = await PlaylistListCatalog.matchedSongIDs(smart, library: library) else { return }
+                guard let ids = await PlaylistListCatalog.matchedSongIDs(smart, library: library) else {
+                    LibraryReadFailureNotice.show()
+                    return
+                }
                 smartSongIDs[smart.id] = ids
             }
             let songIDs = groups.playbackSongIDs(
@@ -584,6 +592,7 @@ struct PlaylistListView: View {
                 #endif
             }
         }
+        #if os(iOS)
         .toolbar {
             if isOrderingPlaylists {
                 ToolbarItem(placement: .cancellationAction) {
@@ -626,7 +635,6 @@ struct PlaylistListView: View {
                 }
             }
         }
-        #if os(iOS)
         .navigationBarBackButtonHidden(isOrderingPlaylists)
         // 极简模式根页没有导航栏：歌单数与上面两颗键排成页头。
         .minimalPageHeader {
@@ -784,12 +792,7 @@ struct PlaylistListView: View {
 
     @ViewBuilder
     private var playlistMoreItems: some View {
-        Toggle(
-            isOn: Binding(
-                get: { effectiveOfflineOnly },
-                set: { if !sourceManager.isGlobalOfflineMode { showsOfflineOnly = $0 } }
-            )
-        ) {
+        Toggle(isOn: $offlineOnlyMenuValue) {
             Label("filter_offline_available", systemImage: "wifi.slash")
         }
         .disabled(sourceManager.isGlobalOfflineMode)
@@ -1425,7 +1428,7 @@ struct PlaylistListView: View {
                 showNoScraperSourceAlert = true
                 return
             }
-            scraperService.scrapeMissingMetadata(songs: library.playlistSongs(playlist.id), in: library)
+            scraperService.scrapeMissingMetadata(playlistID: playlist.id, in: library)
         } label: {
             Label("scrape_missing_metadata", systemImage: "wand.and.stars")
         }

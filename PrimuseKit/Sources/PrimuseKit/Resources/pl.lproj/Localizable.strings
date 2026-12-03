@@ -1076,3 +1076,4 @@
 "listeningShare.error.invalidSettings" = "Dołączone ustawienia są nieprawidłowe lub nie można ich udostępnić.";
 "listeningShare.error.tooLarge" = "Udostępniana zawartość przekracza limit rozmiaru lub obejmuje dźwięk, którego nie można wyeksportować.";
 "listeningShare.error.incompleteFile" = "Plik jest niekompletny. Udostępnij go ponownie.";
+"send_to_tv_credential_custom_headers" = "własne nagłówki HTTP";
