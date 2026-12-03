@@ -1021,8 +1021,6 @@ private struct LibraryDisplaySettingsView: View {
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore
-    @AppStorage(LibraryReviewPreferences.enabledKey)
-    private var ratingsAndCommentsEnabled = false
     @AppStorage(LibraryFolderMarksPolicy.writeEnabledKey)
     private var marksWriteEnabled = true
     @AppStorage(LibraryFolderMarksPolicy.commentsWriteEnabledKey)
@@ -1070,14 +1068,7 @@ private struct LibraryDisplaySettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                Toggle(isOn: $ratingsAndCommentsEnabled) {
-                    SettingsInfoLabel("library_review_feature_title") {
-                        Text("library_review_feature_description")
-                    }
-                }
-                .settingsAnchor("library.ratingsAndComments")
-            }
+            LibraryReviewSettingsSection()
 
             // 评分、评论与红心写进专辑文件夹的 album.nfo(和简介同一个文件),重装后扫描时读回。
             Section {

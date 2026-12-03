@@ -53,11 +53,12 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .playback, .equalizer, .effects, .lyrics, .transcription,
              .keyboard, .siri, .carplay: .playback
         case .sources, .scraping, .artists, .duplicates, .deleted, .storage, .cacheSync: .library
+        // 评论 API 服务挂在「资料库」页「评分与评论」下面:看别人的评论和写自己的评论是同一件事。
         case .appearance, .themeColor, .player, .fullscreen, .appIcon, .home, .libraryDisplay,
-             .widgets, .playerStyle: .appearance
+             .widgets, .playerStyle, .comments: .appearance
         case .cloud, .family: .sync
         // Apple TV 与投放本就是对外连接的一种，不值得单开一个只有两项的分类。
-        case .intelligence, .appleMusic, .scrobble, .comments, .dlna, .appleTV, .relay: .integrations
+        case .intelligence, .appleMusic, .scrobble, .dlna, .appleTV, .relay: .integrations
         case .domains: .security
         case .about, .diagnostics, .licenses: .about
         }
@@ -164,14 +165,15 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         // 的锚点（版本信息、Apple TV 推送按钮都直接长在根列表里）。当成普通行
         // 渲染会推出一个空白页。
         ![.cacheSync, .transcription, .themeColor, .appIcon, .fullscreen, .playerStyle,
-          .appleTV, .about].contains(self)
+          .appleTV, .about, .comments].contains(self)
     }
 
     var available: Bool {
         #if os(macOS)
+        // 评论 API 服务在 Mac 上是「外观」页资料库那一组里的一行,点开是弹框,不单占侧栏一页。
         return [.playback, .equalizer, .effects, .lyrics, .transcription,
                 .appearance, .scraping, .artists,
-                .deleted, .storage, .cacheSync, .cloud, .intelligence, .appleMusic, .scrobble, .comments, .domains, .about, .keyboard, .widgets, .siri].contains(self)
+                .deleted, .storage, .cacheSync, .cloud, .intelligence, .appleMusic, .scrobble, .domains, .about, .keyboard, .widgets, .siri].contains(self)
         #else
         // Apple Music 的授权与同步都在音乐源那一行上完成, iOS 不再单开一页
         // 只有"授权 + 同步"两件事的设置页。macOS 那页有资料库同步、目录搜索
@@ -234,6 +236,10 @@ struct SettingDefinition: Identifiable, Hashable, Sendable {
         return isPage ? String(localized: "settings_title") : page.title
         #else
         if page == .about || page == .appleTV { return page.category.title }
+        if page == .comments {
+            let parent = page.category.title + " › " + SettingsPage.libraryDisplay.title
+            return isPage ? parent : parent + " › " + page.title
+        }
         return isPage ? page.category.title : page.category.title + " › " + page.title
         #endif
     }

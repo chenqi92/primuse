@@ -461,6 +461,13 @@ struct TVSettingsView: View {
                                 note: .app("library_review_feature_description"),
                                 isOn: $ratingsAndCommentsEnabled
                             )
+                            // 评论 API 服务挨着「评分与评论」:看别人的评论和写自己的评论是同一件事,和手机、Mac 一样放一起。
+                            settingDivider
+                            navRow("bubble.left.and.text.bubble.right", String(localized: "comments_service_title"), TVCommentSettingsView.summary,
+                                   note: .app("comments_server_privacy_footer")) {
+                                showsCommentSettings = true
+                            }
+                            .accessibilityIdentifier("tv.settings.comments")
                             settingDivider
                             // 「喜欢」画成心形还是五角星,点一下换另一种。
                             navRow(likeSymbolStyle.filled, String(localized: "like_symbol_style_title"),
@@ -502,12 +509,6 @@ struct TVSettingsView: View {
                                 showsScrobbleSettings = true
                             }
                             .accessibilityIdentifier("tv.settings.scrobble")
-                            settingDivider
-                            navRow("bubble.left.and.text.bubble.right", String(localized: "comments_service_title"), TVCommentSettingsView.summary,
-                                   note: .app("comments_server_privacy_footer")) {
-                                showsCommentSettings = true
-                            }
-                            .accessibilityIdentifier("tv.settings.comments")
                             settingDivider
                             navRow("music.note", PMString("ext.tv.settings.library"), libraryStat, kind: .library) { go(.library) }
                             settingDivider
@@ -1637,51 +1638,6 @@ private struct TVSettingsStatTile: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(TVColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-
-/// 全部可选图标排在一起,当前用的那个描边打勾。彩蛋图标只在正用着它时才列出来。
-private struct TVSettingsIconGallery: View {
-    private var service: AppIconService { .shared }
-
-    var body: some View {
-        let current = service.currentIconID
-        let options = service.options + service.hiddenOptions.filter { $0.id == current }
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4),
-            alignment: .leading,
-            spacing: 12
-        ) {
-            ForEach(options) { option in
-                TVSettingsIconThumbnail(option: option, isCurrent: option.id == current)
-            }
-        }
-    }
-}
-
-private struct TVSettingsIconThumbnail: View {
-    let option: AppIconService.IconOption
-    let isCurrent: Bool
-
-    var body: some View {
-        Image((option.id.isEmpty ? "AppIcon" : option.id) + "TVPreview")
-            .resizable()
-            .aspectRatio(5.0 / 3.0, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isCurrent ? TVColor.brand : TVColor.cardBorder, lineWidth: isCurrent ? 3 : 1)
-            }
-            .overlay(alignment: .topTrailing) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 20, weight: .bold))
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(TVColor.onBrand, TVColor.brand)
-                    .padding(4)
-                    .opacity(isCurrent ? 1 : 0)
-            }
-            .opacity(isCurrent ? 1 : 0.72)
-            .accessibilityLabel(Text(option.displayName))
     }
 }
 

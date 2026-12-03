@@ -323,16 +323,32 @@ final class SongCommentServiceTests: XCTestCase {
         XCTAssertEqual(reloaded.filter(items).count, 3)
     }
 
-    func testSettingsCatalogDiscoversCommentsUnderIntegrations() {
-        XCTAssertEqual(SettingsPage.comments.category, .integrations)
+    /// 评论 API 服务挨着「评分与评论」放在「资料库」设置页里,「服务与集成」里不再单列一行;
+    /// 那一页仍可从资料库页那一行、设置搜索和播放页评论里的「添加评论服务」打开。
+    func testSettingsCatalogPlacesCommentServicesNextToRatingsAndComments() {
+        XCTAssertEqual(SettingsPage.comments.category, .appearance)
+        XCTAssertFalse(SettingsPage.comments.isListed)
         XCTAssertTrue(SettingsPage.comments.available)
-        XCTAssertEqual(SettingsCatalog.byID["comments.servers"]?.page, .comments)
+        let listedIntegrations = SettingsPage.allCases.filter { $0.category == .integrations && $0.isListed }
+        XCTAssertFalse(listedIntegrations.contains(.comments))
+        XCTAssertEqual(SettingsCatalog.byID["comments.servers"]?.page, .libraryDisplay)
+        XCTAssertEqual(SettingsCatalog.byID["library.ratingsAndComments"]?.page, .libraryDisplay)
+        XCTAssertEqual(SettingsCatalog.byID["comments.servers"]?.anchorID, "comments.servers")
+        let libraryPath = SettingsCategory.appearance.title + " › " + SettingsPage.libraryDisplay.title
+        XCTAssertEqual(SettingsCatalog.byID[SettingsPage.comments.id]?.path, libraryPath)
+        XCTAssertEqual(SettingsCatalog.byID["comments.servers"]?.path, libraryPath)
         for keyword in ["评论", "comments"] {
             XCTAssertTrue(
                 SettingsCatalog.search(keyword).contains { $0.id == "comments.servers" },
                 "Expected SettingsCatalog.search(\(keyword)) to find comments.servers"
             )
         }
+        XCTAssertTrue(SettingsCatalog.search("评分").contains { $0.id == "library.ratingsAndComments" })
+        XCTAssertEqual(CommentAPIServerStore.enabledSummary(count: 0), String(localized: "comments_server_none"))
+        XCTAssertEqual(
+            CommentAPIServerStore.enabledSummary(count: 2),
+            String(format: String(localized: "comments_server_count_format"), 2)
+        )
     }
 
     // MARK: - iOS Zero-Footprint Editor Gate & Live SwiftUI Rendering Verification
