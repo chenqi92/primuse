@@ -305,11 +305,11 @@ final class SpotlightIndexService {
             || defaults.integer(forKey: completedSelectionVersionKey) != selectionVersion
     }
 
-    /// Coalesces rapid library mutations. If a Core Spotlight batch is already
+    /// Coalesces mutations: the pass starts once nothing changed for `settle`. If a Core Spotlight batch is already
     /// running, queue a fresh read instead of retaining another full song array.
-    func scheduleSynchronization(library: MusicLibrary) {
+    func scheduleSynchronization(library: MusicLibrary, settle: Duration = .seconds(3)) {
         guard !isSynchronizationSuspended else { return }
-        enqueueSynchronization(library: library, delay: Self.debounceDuration)
+        enqueueSynchronization(library: library, delay: settle)
     }
 
     /// Reconcile an interrupted/first-run index without turning every process
@@ -716,8 +716,7 @@ final class SpotlightIndexService {
         } else {
             reader = await library.catalogReaderCaughtUp()
         }
-        guard let reader else { return nil }
-        let base = librarySnapshot(of: library)
+        guard let reader, let base = await librarySnapshot(of: library) else { return nil }
         do {
             let withSongs = try await selectingCatalogSongs(base, reader: reader)
             #if DEBUG
@@ -791,14 +790,12 @@ final class SpotlightIndexService {
         )
     }
 
-    private static func librarySnapshot(of library: MusicLibrary) -> LibrarySnapshot {
-        let playlistSummaries = library.playlists.map { playlist in
-            PlaylistSummary(
-                id: playlist.id,
-                name: playlist.name,
-                songCount: library.songCount(forPlaylist: playlist.id)
-            )
-        }
+    /// 歌单名单与可见歌数要按 id 读目录,在主线程外读(DL9:以前在主线程上逐张数,37 万首的真机上退到后台时主线程被卡
+    /// 5.7 秒、随后进程被结束)。nil:被取消。
+    private static func librarySnapshot(of library: MusicLibrary) async -> LibrarySnapshot? {
+        guard let playlists = await library.playlistsOffTheMain(),
+              let counts = await library.songCountsOffTheMain(forPlaylists: playlists.map(\.id)) else { return nil }
+        let playlistSummaries = playlists.map { PlaylistSummary(id: $0.id, name: $0.name, songCount: counts[$0.id] ?? 0) }
         let prioritySongIDs = library.recentPlaybackSongIDsForSync
             + library.songIDs(forPlaylist: MusicLibrary.likedSongsPlaylistID)
         return LibrarySnapshot(
@@ -820,7 +817,7 @@ final class SpotlightIndexService {
         _ = catalogGroups
         guard let reader = P2cCatalogAccess.reader(for: library) else { return nil }
         do {
-            let base = librarySnapshot(of: library)
+            guard let base = await librarySnapshot(of: library) else { return nil }
             let withSongs = try await selectingCatalogSongs(base, reader: reader)
             let snapshot = try await selectingCatalogGroups(withSongs, reader: reader)
             return preparedRecordSignatures(snapshot)

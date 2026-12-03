@@ -195,14 +195,14 @@ enum MergedListeningServers {
         var gathered = Gathered()
         guard let stats else { return gathered }
         for source in sources {
-            if stats.musicPayload(for: source) == nil {
+            if await stats.musicPayload(for: source) == nil {
                 _ = await stats.loadCachedIfNeeded(for: source)
                 guard !Task.isCancelled else { return gathered }
             }
             // 刷新一次要把整份历史重新下载。首页上的「全部」是默认而不是用户的选择，只在不计流量的网络上刷，
             // 连续失败的来源按次数拉长间隔；统计页是用户主动打开的。
             if MergedListeningRefreshPolicy.allowsBackgroundRefresh(
-                choice: .all, surface: surface, isOnUnmeteredNetwork: isOnUnmeteredNetwork,
+                surface: surface, isOnUnmeteredNetwork: isOnUnmeteredNetwork,
                 consecutiveFailures: MergedListeningRefreshLedger.consecutiveFailures(source.id),
                 sinceLastAttempt: MergedListeningRefreshLedger.secondsSinceLastAttempt(source.id)
             ), stats.shouldRefreshInBackground(for: source) {
@@ -217,7 +217,7 @@ enum MergedListeningServers {
                 }
             }
             let state = stats.state(for: source)
-            let payload = stats.musicPayload(for: source)
+            let payload = await stats.musicPayload(for: source)
             gathered.statuses.append(MergedListeningSourceStatus(
                 id: source.id, name: source.name,
                 kind: MergedListeningSourceStatus.classify(
@@ -248,40 +248,5 @@ enum MergedListeningServers {
             inputs.append(MergedListeningServerInput(sourceID: source.id, payload: payload, prepared: prepared))
         }
         return inputs
-    }
-}
-
-/// 统计里出现过的曲目在曲库里对应的歌（流式遍历目录，只留认得出的，不把整库读进内存）。
-/// 首页的服务端榜原来在视图里自己做这件事，现在两处共用。
-enum ServerListeningSongLookup {
-    /// 目录读不了时返回 nil（统计里没有任何曲目时不用读，返回空）。
-    static func matchedSongs(
-        reader: LibraryCatalogReader?, payload: ServerListeningStatsPayload, sourceID: String
-    ) async -> [Song]? {
-        var wantedIDs = Set<String>()
-        var wantedRemoteIDs = Set<String>()
-        for item in payload.tracks + (payload.cumulativeTracks ?? []) {
-            if let id = item.content?.songID, !id.isEmpty { wantedIDs.insert(id) }
-            if !item.remoteTrackID.isEmpty { wantedRemoteIDs.insert(item.remoteTrackID) }
-        }
-        for event in payload.events {
-            if let id = event.content?.songID, !id.isEmpty { wantedIDs.insert(id) }
-            if !event.remoteTrackID.isEmpty { wantedRemoteIDs.insert(event.remoteTrackID) }
-        }
-        if wantedIDs.isEmpty, wantedRemoteIDs.isEmpty { return [] }
-        guard let reader else { return nil }
-        return try? await reader.read({ [wantedIDs, wantedRemoteIDs] catalog -> [Song] in
-            var found: [Song] = []
-            try catalog.forEachSong(.visible) { _, song in
-                if wantedIDs.contains(song.id) {
-                    found.append(song)
-                } else if song.sourceID == sourceID {
-                    let remoteID = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
-                    if wantedRemoteIDs.contains(remoteID) { found.append(song) }
-                }
-                return true
-            }
-            return found
-        })
     }
 }

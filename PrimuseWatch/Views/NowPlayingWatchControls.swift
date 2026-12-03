@@ -100,6 +100,7 @@ struct WatchPlayPauseButton: View {
             .frame(width: diameter, height: diameter)
         }
         .buttonStyle(WatchPressableButtonStyle())
+        .modifier(WatchPrimaryHandGestureShortcutModifier(isEnabled: isOnScreen))
         .accessibilityLabel(WatchString(accessibilityKey))
         .accessibilityValue(store.isLiveStream && isLiveConnected ? WatchString("ext.watch.radio.live") : "")
     }
@@ -135,6 +136,18 @@ struct WatchPlayPauseButton: View {
     private var accessibilityKey: String {
         if store.isLiveStream { return isLiveConnected ? "ext.watch.radio.stop" : "ext.watch.transport.play" }
         return store.isPlaying ? "ext.watch.transport.pause" : "ext.watch.transport.play"
+    }
+}
+
+private struct WatchPrimaryHandGestureShortcutModifier: ViewModifier {
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        if #available(watchOS 11.0, *) {
+            content.handGestureShortcut(.primaryAction, isEnabled: isEnabled)
+        } else {
+            content
+        }
     }
 }
 

@@ -5,11 +5,11 @@ import PrimuseKit
 
 /// 电视端在曲库目录可读时异步取回并按目录修订号缓存的小答案(计数、源歌曲数、专辑曲目、喜欢的专辑/艺人等)。
 /// 视图在 `body` 里同步读取:命中当前目录修订号直接返回,未命中时排一次后台查询并返回 nil,
-/// 查询落地后推进 `revision` 触发重绘。
+/// 查询落地后只推进这一个答案自己的令牌(`token(for:)`)触发重绘:读了别的答案的页面不跟着重算。
 @MainActor
 @Observable
 final class TVCatalogLookups {
-    /// 有新的目录答案落地就加一。
+    /// 有新的目录答案落地就加一(计数用;视图观察的是每个答案各自的令牌)。
     private(set) var revision: UInt64 = 0
 
     @ObservationIgnored private weak var library: MusicLibrary?
@@ -19,6 +19,10 @@ final class TVCatalogLookups {
     @ObservationIgnored private var failed: [Key: Request] = [:]
     /// 专辑曲目只留最近用到的这么多张(专辑页、首页主视觉、卡片菜单)。
     @ObservationIgnored private var albumRecency: [String] = []
+    /// 每个答案一个观察令牌:一个答案落地只重绘读了它的视图。
+    @ObservationIgnored private var tokens: [Key: LookupToken] = [:]
+    /// 上一版目录上的答案(只留喜欢的、最后几张专辑这类整库答案):新一版的同一个请求还在路上时先显示它。
+    @ObservationIgnored private var previous: [Key: Entry] = [:]
 
     init(library: MusicLibrary) {
         self.library = library
@@ -42,6 +46,13 @@ extension TVCatalogLookups {
         /// 同一版目录里答案还取决于别的东西时的标签(喜欢的修订号);其余为 0。
         let tag: Int
         let value: any Sendable
+    }
+
+    /// 一个答案的观察令牌,只在它落地时变。
+    @MainActor
+    @Observable
+    fileprivate final class LookupToken {
+        var revision: UInt64 = 0
     }
 
     private struct Request: Equatable {
@@ -111,9 +122,20 @@ extension TVCatalogLookups {
         })
     }
 
+    /// 这个答案在新一版目录上的请求已经在路上时,上一版的答案(没有则 nil)。请求没排出去、失败过、
+    /// 或目录不可读时给 nil,调用方照旧同步读 —— 「读不出来」不能当成「还在路上」。
+    /// `tag`:同一版目录里答案还取决于别的东西时的标签(喜欢的修订号);上一版答案的标签对不上就不给。
+    func answerWhileRefreshing<T: Sendable>(_ key: Key, tag: Int = 0) -> T? {
+        guard let host = library?.catalogHost, host.revisions.isReadable,
+              inFlight[key]?.generation == host.revisions.songs,
+              let old = entries[key] ?? previous[key], old.tag == tag else { return nil }
+        return old.value as? T
+    }
+
     /// 退到后台、内存告警:放掉所有答案(下次读时重查)。
     func removeAll() {
         entries.removeAll()
+        previous.removeAll()
         albumRecency.removeAll()
     }
 
@@ -132,7 +154,7 @@ extension TVCatalogLookups {
         tag: Int,
         makeFetch: () -> @Sendable (LibraryCatalogReader) async throws -> T
     ) -> T? {
-        _ = revision
+        _ = token(for: key).revision
         guard let host = library?.catalogHost, host.revisions.isReadable else { return nil }
         let request = Request(generation: host.revisions.songs, tag: tag)
         if let entry = entries[key], entry.generation == request.generation, entry.tag == tag,
@@ -165,11 +187,23 @@ extension TVCatalogLookups {
     }
 
     private func store(_ entry: Entry, for key: Key) {
+        for (oldKey, old) in entries where old.generation != entry.generation && oldKey.keepsPreviousAnswer {
+            previous[oldKey] = old
+        }
         entries = entries.filter { $0.value.generation == entry.generation }
         failed = failed.filter { $0.value.generation == entry.generation }
         entries[key] = entry
         if case .albumSongIDs(let albumID) = key { touchAlbum(albumID) }
         revision &+= 1
+        // 只推进这个答案的令牌。别的答案若因目录换了一版而作废,读它们的视图本来就观察着 `revisions.songs`。
+        tokens[key]?.revision &+= 1
+    }
+
+    private func token(for key: Key) -> LookupToken {
+        if let token = tokens[key] { return token }
+        let token = LookupToken()
+        tokens[key] = token
+        return token
     }
 
     private func touchAlbum(_ albumID: String) {
@@ -181,11 +215,19 @@ extension TVCatalogLookups {
         while albumRecency.count > Self.albumSongIDsCapacity {
             let evicted = albumRecency.removeFirst()
             entries.removeValue(forKey: .albumSongIDs(evicted))
+            tokens.removeValue(forKey: .albumSongIDs(evicted))
         }
     }
 }
 
 private extension TVCatalogLookups.Key {
+    var keepsPreviousAnswer: Bool {
+        switch self {
+        case .lastAlbums, .likedAlbums, .likedArtists: true
+        default: false
+        }
+    }
+
     var logName: String {
         switch self {
         case .presence: "presence"
@@ -418,6 +460,394 @@ extension TVCatalogWalls {
             guard start < end else { return nil }
             return LibraryBrowseSection(bucket: starts[index].label, range: start..<end)
         }
+    }
+}
+
+@MainActor
+private enum TVShuffleSessionFeedbackRegistry {
+    private struct WeakStore {
+        weak var value: TVStore?
+    }
+
+    private struct Entry {
+        let store: WeakStore
+        var feedback: SmartShuffleSessionFeedback
+        var arrangementTask: Task<Void, Never>?
+        var shownUpNextEndIndex: Int
+    }
+
+    private static var entries: [ObjectIdentifier: Entry] = [:]
+
+    private static func currentEntry(for store: TVStore) -> Entry? {
+        pruneReleased()
+        guard let entry = entries[ObjectIdentifier(store)], entry.store.value === store else { return nil }
+        return entry
+    }
+
+    private static func storeEntry(_ entry: Entry, for store: TVStore) {
+        let id = ObjectIdentifier(store)
+        if entries[id] == nil, entries.count >= 4, let evicted = entries.keys.first {
+            entries[evicted]?.arrangementTask?.cancel()
+            entries.removeValue(forKey: evicted)
+        }
+        entries[id] = entry
+    }
+
+    static func feedback(for store: TVStore) -> SmartShuffleSessionFeedback {
+        currentEntry(for: store)?.feedback ?? .empty
+    }
+
+    static func reset(for store: TVStore) {
+        pruneReleased()
+        let id = ObjectIdentifier(store)
+        entries[id]?.arrangementTask?.cancel()
+        entries.removeValue(forKey: id)
+    }
+
+    static func noteShownUpNextEnd(_ endIndex: Int, for store: TVStore) {
+        var entry = currentEntry(for: store) ?? Entry(
+            store: WeakStore(value: store),
+            feedback: .empty,
+            arrangementTask: nil,
+            shownUpNextEndIndex: 0
+        )
+        if endIndex > entry.shownUpNextEndIndex {
+            entry.shownUpNextEndIndex = endIndex
+            storeEntry(entry, for: store)
+        }
+    }
+
+    static func clearShownUpNext(for store: TVStore) {
+        guard var entry = currentEntry(for: store) else { return }
+        entry.shownUpNextEndIndex = 0
+        storeEntry(entry, for: store)
+    }
+
+    static func protectedUpcomingPrefixEnd(after queueIndex: Int, for store: TVStore) -> Int {
+        let base = queueIndex + 1
+        guard let entry = currentEntry(for: store) else { return base }
+        return max(base, entry.shownUpNextEndIndex)
+    }
+
+    static func setArrangementTask(_ task: Task<Void, Never>?, for store: TVStore) {
+        var entry = currentEntry(for: store) ?? Entry(
+            store: WeakStore(value: store),
+            feedback: .empty,
+            arrangementTask: nil,
+            shownUpNextEndIndex: 0
+        )
+        entry.arrangementTask?.cancel()
+        entry.arrangementTask = task
+        storeEntry(entry, for: store)
+    }
+
+    static func recordEarlySkip(
+        _ descriptor: SmartShuffleTrackDescriptor,
+        for store: TVStore
+    ) -> SmartShuffleSessionFeedback {
+        var entry = currentEntry(for: store) ?? Entry(
+            store: WeakStore(value: store),
+            feedback: .empty,
+            arrangementTask: nil,
+            shownUpNextEndIndex: 0
+        )
+        entry.feedback.recordEarlySkip(descriptor)
+        storeEntry(entry, for: store)
+        return entry.feedback
+    }
+
+    private static func pruneReleased() {
+        for (id, entry) in entries where entry.store.value == nil {
+            entry.arrangementTask?.cancel()
+            entries.removeValue(forKey: id)
+        }
+    }
+}
+
+extension TVStore {
+    func resetTVShuffleSessionFeedback() {
+        TVShuffleSessionFeedbackRegistry.reset(for: self)
+    }
+
+    func noteTVUpNextPositionShown(_ upNextOffset: Int) {
+        guard upNextOffset >= 0 else { return }
+        TVShuffleSessionFeedbackRegistry.noteShownUpNextEnd(queueIndex + 1 + upNextOffset + 1, for: self)
+    }
+
+    func clearTVShownUpNextPositions() {
+        TVShuffleSessionFeedbackRegistry.clearShownUpNext(for: self)
+    }
+
+    /// 一次批量通过目录 reader(或在无 reader 时主线程外批量目录查询)把有界随机窗口里的 id 转成 `Song`,
+    /// 绝不在主线程同步读 SQLite 或逐条按 id 查库。
+    private func batchSongsForTVShuffle(_ ids: [String]) async -> [String: Song] {
+        let maxWindow = min(SmartShufflePolicy.defaultMaxArrangedCount + 64, LibraryScale.maxMaterializedRows)
+        let unique = Array(Set(ids).prefix(maxWindow))
+        guard !unique.isEmpty else { return [:] }
+        if let reader = readableCatalogReader {
+            if let fetched = try? await reader.songs(ids: unique, visibility: .visible) {
+                return Dictionary(fetched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            }
+        }
+        if let catalog = caughtUpCatalog {
+            let fetched = await Task.detached(priority: .userInitiated) {
+                (try? catalog.readingOneVersion { try $0.queueWindowSongs(ids: unique) }.value) ?? [:]
+            }.value
+            if !fetched.isEmpty { return fetched }
+        }
+        return [:]
+    }
+
+    /// 主线程即时打乱(纯内存无 I/O); 非「完全随机」档位的加权与防扎堆随后由 `scheduleTVSmartShuffleArrangement`
+    /// 在主线程外对有界窗口异步计算并应用。
+    func smartShuffledPositions(
+        _ positions: [Int],
+        songIDs: [String],
+        leading lead: Int? = nil
+    ) -> [Int] {
+        let links = library.shuffleLinkGraph
+        if links.isEmpty {
+            var order = positions.shuffled()
+            if let lead, let position = order.firstIndex(of: lead) {
+                order.remove(at: position)
+                order.insert(lead, at: 0)
+            }
+            return order
+        }
+        return ShuffleLinkPolicy.shuffled(
+            positions,
+            graph: links,
+            id: { songIDs.indices.contains($0) ? songIDs[$0] : nil },
+            leading: lead,
+            shuffle: { $0.shuffled() }
+        )
+    }
+
+    /// 非「完全随机」档位下, 在主线程外通过 reader 一次批量读取有界窗口歌曲, 计算抽歌权重(可选)并做防扎堆与过渡重排。
+    func scheduleTVSmartShuffleArrangement(
+        preservingLeadingCount: Int,
+        previousSongID: String? = nil,
+        applyWeighting: Bool = true
+    ) {
+        let preference = Self.shufflePreference
+        guard shuffleEnabled, preference != .uniform else { return }
+        let canonicalSnapshot = canonicalQueue
+        let indicesSnapshot = queueCanonicalIndices
+        let queueIndexSnapshot = queueIndex
+        let playingSongSnapshot = queue.indices.contains(queueIndexSnapshot) ? queue[queueIndexSnapshot] : nil
+        let clampedFrozen = max(queueIndexSnapshot + 1, min(preservingLeadingCount, indicesSnapshot.count))
+        guard indicesSnapshot.count - clampedFrozen > 1 else { return }
+
+        let linkGraph = library.shuffleLinkGraph
+        let feedback = TVShuffleSessionFeedbackRegistry.feedback(for: self)
+        let neededIDs = Self.windowSongIDs(
+            positions: indicesSnapshot,
+            songIDs: canonicalSnapshot,
+            preservingLeadingCount: clampedFrozen,
+            extraID: previousSongID
+        )
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let songsByID = await self.batchSongsForTVShuffle(neededIDs)
+            guard !Task.isCancelled, !songsByID.isEmpty else { return }
+            let weighting: ShuffleWeighting?
+            if applyWeighting {
+                let catalog = self.caughtUpCatalog
+                    ?? self.library.authoritativeCatalogLookup?.catalog
+                    ?? self.library.lookupOutsideTheModel?.catalog
+                if let catalog {
+                    weighting = await ShufflePlayCountStore.shared.weightingOutsideTheModel(
+                        for: preference, library: self.library, catalog: catalog
+                    )
+                } else {
+                    weighting = nil
+                }
+            } else {
+                weighting = nil
+            }
+            guard !Task.isCancelled else { return }
+            let arranged = await Task.detached(priority: .userInitiated) {
+                Self.arrangeTVPositionsOffMain(
+                    indicesSnapshot,
+                    songIDs: canonicalSnapshot,
+                    songsByID: songsByID,
+                    preservingLeadingCount: clampedFrozen,
+                    linkGraph: linkGraph,
+                    weighting: weighting,
+                    previousSongID: previousSongID,
+                    feedback: feedback
+                )
+            }.value
+            guard !Task.isCancelled,
+                  self.shuffleEnabled,
+                  Self.shufflePreference == preference,
+                  self.canonicalQueue == canonicalSnapshot,
+                  self.queueCanonicalIndices == indicesSnapshot,
+                  self.queueIndex == queueIndexSnapshot,
+                  (playingSongSnapshot == nil || (self.queue.indices.contains(self.queueIndex) && self.queue[self.queueIndex] == playingSongSnapshot)),
+                  arranged != indicesSnapshot else { return }
+            self.queueCanonicalIndices = arranged
+            self.queue = arranged.map { canonicalSnapshot[$0] }
+            self.refreshUpNext()
+        }
+        TVShuffleSessionFeedbackRegistry.setArrangementTask(task, for: self)
+    }
+
+    /// 非「完全随机」档位下, 手动早跳后立即记下跳过反馈(避免连续早跳取消上一个任务导致反馈丢失),
+    /// 再于后台对未展示给用户的后续有界窗口重排, 应用前核对当前播放位置不变。
+    func scheduleTVManualSkipSteering(
+        skippedSongID: String,
+        listenedSeconds: Double,
+        duration: Double
+    ) {
+        let preference = Self.shufflePreference
+        guard shuffleEnabled,
+              preference != .uniform,
+              SmartShuffleSessionFeedback.isEarlySkip(listenedSeconds: listenedSeconds, duration: duration),
+              queueCanonicalIndices.indices.contains(queueIndex) else { return }
+
+        var synchronousFeedback: SmartShuffleSessionFeedback?
+        if let skippedSong = library.unobservedVisibleSong(id: skippedSongID) {
+            var resolver = ShuffleArtistKeyResolver()
+            let descriptor = SmartShuffleTrackDescriptor.make(from: skippedSong, resolver: &resolver)
+            synchronousFeedback = TVShuffleSessionFeedbackRegistry.recordEarlySkip(descriptor, for: self)
+        }
+
+        let canonicalSnapshot = canonicalQueue
+        let indicesSnapshot = queueCanonicalIndices
+        let queueIndexSnapshot = queueIndex
+        let playingSongSnapshot = queue.indices.contains(queueIndexSnapshot) ? queue[queueIndexSnapshot] : nil
+        let frozen = min(
+            indicesSnapshot.count,
+            TVShuffleSessionFeedbackRegistry.protectedUpcomingPrefixEnd(after: queueIndexSnapshot, for: self)
+        )
+        guard indicesSnapshot.count - frozen > 1 else { return }
+
+        let linkGraph = library.shuffleLinkGraph
+        let neededIDs = Self.windowSongIDs(
+            positions: indicesSnapshot,
+            songIDs: canonicalSnapshot,
+            preservingLeadingCount: frozen,
+            extraID: synchronousFeedback == nil ? skippedSongID : nil
+        )
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let songsByID = await self.batchSongsForTVShuffle(neededIDs)
+            let feedback: SmartShuffleSessionFeedback
+            if let synchronousFeedback {
+                feedback = synchronousFeedback
+            } else if let skippedSong = songsByID[skippedSongID] {
+                var resolver = ShuffleArtistKeyResolver()
+                let skippedDescriptor = SmartShuffleTrackDescriptor.make(from: skippedSong, resolver: &resolver)
+                feedback = TVShuffleSessionFeedbackRegistry.recordEarlySkip(skippedDescriptor, for: self)
+            } else {
+                return
+            }
+            guard !Task.isCancelled, !songsByID.isEmpty else { return }
+            let arranged = await Task.detached(priority: .userInitiated) {
+                Self.arrangeTVPositionsOffMain(
+                    indicesSnapshot,
+                    songIDs: canonicalSnapshot,
+                    songsByID: songsByID,
+                    preservingLeadingCount: frozen,
+                    linkGraph: linkGraph,
+                    weighting: nil,
+                    previousSongID: nil,
+                    feedback: feedback
+                )
+            }.value
+            guard !Task.isCancelled,
+                  self.shuffleEnabled,
+                  Self.shufflePreference == preference,
+                  self.canonicalQueue == canonicalSnapshot,
+                  self.queueCanonicalIndices == indicesSnapshot,
+                  self.queueIndex == queueIndexSnapshot,
+                  (playingSongSnapshot == nil || (self.queue.indices.contains(self.queueIndex) && self.queue[self.queueIndex] == playingSongSnapshot)),
+                  arranged != indicesSnapshot else { return }
+            self.queueCanonicalIndices = arranged
+            self.queue = arranged.map { canonicalSnapshot[$0] }
+            self.refreshUpNext()
+        }
+        TVShuffleSessionFeedbackRegistry.setArrangementTask(task, for: self)
+    }
+
+    private static func windowSongIDs(
+        positions: [Int],
+        songIDs: [String],
+        preservingLeadingCount: Int,
+        extraID: String?
+    ) -> [String] {
+        let start = max(0, preservingLeadingCount - SmartShufflePolicy.historySeedWindow)
+        let end = min(positions.count, preservingLeadingCount + SmartShufflePolicy.defaultMaxArrangedCount + 64)
+        var ids: [String] = []
+        ids.reserveCapacity((end - start) + (extraID == nil ? 0 : 1))
+        if let extraID { ids.append(extraID) }
+        for idx in start..<end {
+            let pos = positions[idx]
+            if songIDs.indices.contains(pos) { ids.append(songIDs[pos]) }
+        }
+        return ids
+    }
+
+    private nonisolated static func arrangeTVPositionsOffMain(
+        _ positions: [Int],
+        songIDs: [String],
+        songsByID: [String: Song],
+        preservingLeadingCount: Int,
+        linkGraph: ShuffleLinkGraph,
+        weighting: ShuffleWeighting?,
+        previousSongID: String?,
+        feedback: SmartShuffleSessionFeedback
+    ) -> [Int] {
+        var working = positions
+        let clampedFrozen = max(0, min(preservingLeadingCount, working.count))
+        if let weighting, working.count - clampedFrozen > 1 {
+            let windowEnd = min(working.count, clampedFrozen + SmartShufflePolicy.defaultMaxArrangedCount)
+            let window = Array(working[clampedFrozen..<windowEnd])
+            var weightResolver = ShuffleArtistKeyResolver()
+            let shuffleWeighted: ([Int]) -> [Int] = { heads in
+                guard heads.count > 1 else { return heads }
+                let headWeights = heads.map { pos -> Double in
+                    guard songIDs.indices.contains(pos) else { return weighting.defaultWeight }
+                    return weighting.weight(of: songsByID[songIDs[pos]], resolver: &weightResolver)
+                }
+                var rng = SystemRandomNumberGenerator()
+                return WeightedShufflePolicy.shuffled(
+                    Array(heads.indices),
+                    weight: { headWeights[$0] },
+                    using: &rng
+                ).map { heads[$0] }
+            }
+            let reweighted: [Int]
+            if linkGraph.isEmpty {
+                reweighted = shuffleWeighted(window)
+            } else {
+                reweighted = ShuffleLinkPolicy.shuffled(
+                    window,
+                    graph: linkGraph,
+                    id: { songIDs.indices.contains($0) ? songIDs[$0] : nil },
+                    shuffle: shuffleWeighted
+                )
+            }
+            working.replaceSubrange(clampedFrozen..<windowEnd, with: reweighted)
+        }
+        var resolver = ShuffleArtistKeyResolver()
+        let context = previousSongID
+            .flatMap { songsByID[$0] }
+            .map { SmartShuffleTrackDescriptor.make(from: $0, resolver: &resolver) }
+        return SmartShufflePolicy.arrange(
+            working,
+            preservingLeadingCount: clampedFrozen,
+            linkGraph: linkGraph,
+            previousContext: context,
+            feedback: feedback,
+            maxArrangedCount: SmartShufflePolicy.defaultMaxArrangedCount,
+            descriptor: { pos in
+                guard songIDs.indices.contains(pos),
+                      let song = songsByID[songIDs[pos]] else { return nil }
+                return SmartShuffleTrackDescriptor.make(from: song, resolver: &resolver)
+            }
+        )
     }
 }
 #endif

@@ -534,6 +534,8 @@ extension LibrarySnapshotSync {
             try catalog.rebuildGrouping()
         }
         _ = try? catalog.buildPendingSortIndexes()
+        // 刚建好的本地化索引先验证再信任(不一致的拆掉并隔离);验证不了留给后台空闲维护。
+        _ = try? catalog.verifyLocalizedIndexesIfNeeded()
         try catalog.markAuthoritative(
             migratedInSession: CatalogUpgradeLaunchSession.currentID,
             minimumSongsContentRevision: progress.imported > 0 ? 1 : 0

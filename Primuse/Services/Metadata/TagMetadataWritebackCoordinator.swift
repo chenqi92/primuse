@@ -58,9 +58,12 @@ struct TagMetadataWritebackReport: Sendable {
     var issueMessage: String? {
         if let localSaveNotice { return localSaveNotice }
         if mode == .embedded {
-            let failureMessages = failedFields.compactMap { result -> String? in
-                if case .failed(let message) = result.disposition { return message }
-                return nil
+            // 每一项都是同一句话(连不上、标签结构写不了)时只说一次。
+            let failureMessages = fields.compactMap { result -> String? in
+                switch result.disposition {
+                case .failed(let message), .unsupported(let message): return message
+                case .unchanged, .written, .localOnly: return nil
+                }
             }
             if let first = failureMessages.first,
                failureMessages.allSatisfy({ $0 == first }) {
@@ -141,6 +144,11 @@ enum TagMetadataWritebackCoordinator {
                 } else if MetadataWriteFailurePolicy.allowsLocalSave(error) {
                     report.setDisposition(.localOnly, for: changed)
                     report.localSaveNotice = MetadataWriteFailurePolicy.localSaveNotice
+                } else if let layout = EmbeddedTagLayoutUnsupportedError(error) {
+                    // 文件的标签结构暂不支持写回:再写也一样,按「源不收这些字段」留在 Primuse,不进补写清单。
+                    // 日志只记格式和没过的那项检查,不记路径和歌名。
+                    plog("Metadata writeback unsupported tag layout songID=\(original.id) format=\(original.fileFormat.rawValue) check=\(layout.check)")
+                    report.setDisposition(.unsupported(layout.localizedDescription), for: changed)
                 } else {
                     report.setDisposition(.failed(error.localizedDescription), for: changed)
                 }

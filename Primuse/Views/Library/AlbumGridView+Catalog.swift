@@ -365,15 +365,31 @@ final class AlbumGridFilterCache {
 extension ArtistNameSettingsStore {
     var mergesCollaborativeBinding: Binding<Bool> {
         Binding(
-            get: { self.configuration.mergesCollaborativeAlbums },
+            snapshot: configuration.mergesCollaborativeAlbums,
             set: { self.setMergesCollaborativeAlbums($0) }
         )
     }
 
     var mergesSameNamedBinding: Binding<Bool> {
         Binding(
-            get: { self.configuration.mergesSameNamedAlbums },
+            snapshot: configuration.mergesSameNamedAlbums,
             set: { self.setMergesSameNamedAlbums($0) }
+        )
+    }
+
+    /// iOS 顶栏与页头系统菜单收起回右上角按钮约 0.35s；先给快照值并等菜单收完再改配置与整库分组，
+    /// 避免收起中途重建工具栏菜单并阻塞主线程把半收起的玻璃按钮卡在右上角。
+    var menuMergesCollaborativeBinding: Binding<Bool> {
+        Binding(
+            snapshot: configuration.mergesCollaborativeAlbums,
+            set: { self.setMergesCollaborativeAlbumsAfterMenuDismissal($0) }
+        )
+    }
+
+    var menuMergesSameNamedBinding: Binding<Bool> {
+        Binding(
+            snapshot: configuration.mergesSameNamedAlbums,
+            set: { self.setMergesSameNamedAlbumsAfterMenuDismissal($0) }
         )
     }
 }

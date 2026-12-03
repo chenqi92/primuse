@@ -108,6 +108,14 @@ final class PortableArtworkCollector {
         )
     }
 
+    /// 收下来的封面已经交给快照之后放掉四张表(字节数、预算标记留着):整理收尾之后不会再存检查点或再读它们。
+    func releaseCollectedArtwork() {
+        assets = [:]
+        cachedAssets = [:]
+        references = [:]
+        coverContentSongIDs = [:]
+    }
+
     /// 第 1 步,在所有歌之前:用户上传的封面,按更新时间从新到旧。
     func includeUploadedCovers(_ artworkOverrides: [LibraryArtworkOverride]?) {
         let uploaded = (artworkOverrides ?? [])

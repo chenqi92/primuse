@@ -1624,12 +1624,11 @@ public actor SourceConnectionRuntime {
     /// Throttle failed LAN probes without making a temporary outage sticky for
     /// the lifetime of an otherwise unchanged Wi-Fi connection.
     public static let localRetryInterval: TimeInterval = 30
-    /// A probe that merely timed out is much weaker evidence than a refused
-    /// connection: a tunnel that is still coming up, or a tailnet peer waiting on
-    /// a relay, answers a moment later. Quarantining it for the full interval is
-    /// what made a Tailscale address look permanently unreachable.
-    public static let localTimeoutRetryInterval: TimeInterval = 8
+    /// The first cooldown after a timeout; consecutive ones grow (`SourceLocalTimeoutBackoff`).
+    public static let localTimeoutRetryInterval = SourceLocalTimeoutBackoff.firstInterval
     private var rejectedLocalSources: [String: Date] = [:]
+    /// Consecutive timeouts of the private route on this path; a success or a path change clears it.
+    private var localTimeoutCounts: [String: Int] = [:]
     /// Private routes that accepted TCP and then could not finish their
     /// protocol handshake on this path, with the consecutive-failure count that
     /// sizes the next cooldown (`SourceLocalHandshakeBackoff`). Shared by every
@@ -1720,6 +1719,7 @@ public actor SourceConnectionRuntime {
         activeKinds[sourceID] = kind
         if kind == .localAddress {
             rejectedLocalSources.removeValue(forKey: sourceID)
+            localTimeoutCounts.removeValue(forKey: sourceID)
             localHandshakeFailureCounts.removeValue(forKey: sourceID)
             localHandshakeBackoffUntil.removeValue(forKey: sourceID)
         }
@@ -1777,9 +1777,8 @@ public actor SourceConnectionRuntime {
         localHandshakeFailureCounts[sourceID] ?? 0
     }
 
-    /// Retires a route after a transport failure. A failed private endpoint is
-    /// given a bounded retry cooldown; a source with no remote alternative
-    /// can still select its only LAN candidate as a last resort.
+    /// Retires a route after a transport failure. A failed private endpoint gets a bounded retry cooldown
+    /// (longer with each consecutive timeout); a source with no remote alternative still uses its only LAN route.
     public func recordFailure(
         of kind: SourceConnectionCandidateKind,
         for sourceID: String,
@@ -1789,12 +1788,12 @@ public actor SourceConnectionRuntime {
         if activeKinds[sourceID] == kind {
             activeKinds.removeValue(forKey: sourceID)
         }
-        if kind == .localAddress {
-            let interval = reason == .timedOut
-                ? Self.localTimeoutRetryInterval
-                : Self.localRetryInterval
-            rejectedLocalSources[sourceID] = now.addingTimeInterval(interval)
-        }
+        guard kind == .localAddress else { return }
+        if reason == .timedOut { localTimeoutCounts[sourceID, default: 0] += 1 }
+        let interval = reason == .timedOut
+            ? SourceLocalTimeoutBackoff.interval(afterConsecutiveTimeouts: localTimeoutCounts[sourceID] ?? 1)
+            : Self.localRetryInterval
+        rejectedLocalSources[sourceID] = now.addingTimeInterval(interval)
     }
 
     /// Receives the interface preference from the same NWPath that invalidates
@@ -1808,6 +1807,7 @@ public actor SourceConnectionRuntime {
         guard pathChanged else { return }
         activeKinds.removeAll()
         rejectedLocalSources.removeAll()
+        localTimeoutCounts.removeAll()
         localHandshakeFailureCounts.removeAll()
         localHandshakeBackoffUntil.removeAll()
         generation &+= 1

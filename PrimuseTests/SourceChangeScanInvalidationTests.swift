@@ -532,6 +532,19 @@ final class ServerCatalogDeletionScanTests: XCTestCase {
         XCTAssertEqual(fixture.songIDs(), ["song-000", "song-001"])
     }
 
+    /// 提交那一步赶上目录一时答不了(为配置变更冻结着读取):等它,不把整轮扫描报成「音乐源响应异常」。
+    func testCommitWaitsOutAMomentInWhichTheCatalogCannotAnswer() async throws {
+        let fixture = try makeFixture(songCount: 3)
+        MusicLibrary.serverSyncReadsCannotAnswerForTesting = true
+        defer { MusicLibrary.serverSyncReadsCannotAnswerForTesting = false }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(800))
+            MusicLibrary.serverSyncReadsCannotAnswerForTesting = false
+        }
+        try await fixture.scanOnce()
+        XCTAssertEqual(fixture.songIDs(), ["song-000", "song-001", "song-002"])
+    }
+
     func testMassDisappearanceIsHeldThenRemovedByLaterCompleteWalks() async throws {
         let fixture = try makeFixture(songCount: 100)
         try await fixture.scanOnce()

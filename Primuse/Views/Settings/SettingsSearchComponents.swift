@@ -52,6 +52,8 @@ struct SettingsSearchNavigationDismissal: ViewModifier {
                 search.endSession()
             }
         }
+        // 第一次打字前在后台把搜索索引建好。
+        .task { SettingsCatalog.prewarmSearchIndex() }
     }
 }
 

@@ -130,6 +130,57 @@ import Testing
         ) == .publicAddress)
     }
 
+    @Test func timeoutBackoffDoublesFromTheShortFirstRetryUpToTheCeiling() {
+        let intervals = (1...8).map { SourceLocalTimeoutBackoff.interval(afterConsecutiveTimeouts: $0) }
+        #expect(intervals == [8, 16, 32, 64, 128, 256, 300, 300])
+        #expect(SourceLocalTimeoutBackoff.interval(afterConsecutiveTimeouts: 0) == 8)
+        #expect(SourceLocalTimeoutBackoff.interval(afterConsecutiveTimeouts: .max) == 300)
+        #expect(SourceConnectionRuntime.localTimeoutRetryInterval == 8)
+    }
+
+    /// 内网地址连着超时就一次比一次等得久;成功一次或换了网络从头再来。
+    @Test func consecutivePrivateRouteTimeoutsBackOffUntilSuccessOrPathChange() async {
+        let runtime = SourceConnectionRuntime()
+        let kinds: [SourceConnectionCandidateKind] = [.localAddress, .publicAddress]
+        var now = Date(timeIntervalSince1970: 1_000)
+        func preferred(after seconds: TimeInterval) async -> SourceConnectionCandidateKind? {
+            await runtime.preferredKind(for: "nas", availableKinds: kinds, prefersLocalNetwork: true,
+                                        now: now.addingTimeInterval(seconds))
+        }
+        func timeOut() async { await runtime.recordFailure(of: .localAddress, for: "nas", reason: .timedOut, now: now) }
+
+        for expected in [8.0, 16, 32, 64] {
+            await timeOut()
+            #expect(await preferred(after: expected - 1) == .publicAddress)
+            #expect(await preferred(after: expected) == .localAddress)
+            now = now.addingTimeInterval(expected)
+        }
+        // A refused attempt in between neither resets nor advances the timeout count.
+        await runtime.recordFailure(of: .localAddress, for: "nas", reason: .refused, now: now)
+        #expect(await preferred(after: SourceConnectionRuntime.localRetryInterval - 1) == .publicAddress)
+        now = now.addingTimeInterval(SourceConnectionRuntime.localRetryInterval)
+        await timeOut()
+        #expect(await preferred(after: 127) == .publicAddress)
+        #expect(await preferred(after: 128) == .localAddress)
+
+        // Another source keeps its own count.
+        await runtime.recordFailure(of: .localAddress, for: "other", reason: .timedOut, now: now)
+        #expect(await runtime.preferredKind(for: "other", availableKinds: kinds, prefersLocalNetwork: true,
+                                            now: now.addingTimeInterval(8)) == .localAddress)
+
+        // The private route worked once: the next timeout is short again.
+        await runtime.record(.localAddress, for: "nas")
+        await timeOut()
+        #expect(await preferred(after: 8) == .localAddress)
+        await timeOut()
+        #expect(await preferred(after: 15) == .publicAddress)
+
+        // A network path change starts over as well.
+        await runtime.observeNetworkPath(condition: SourceRoutePathCondition(interfaceClass: .directLocal), pathChanged: true)
+        await timeOut()
+        #expect(await preferred(after: 8) == .localAddress)
+    }
+
     @Test func observedTunnelPathPrefersThePrivateRoute() async {
         let runtime = SourceConnectionRuntime()
         await runtime.observeNetworkPath(

@@ -12,15 +12,32 @@ extension LibraryCatalog {
         _ scope: LibrarySongScope,
         _ body: (_ id: String, _ filePath: String, _ isCueTrack: Bool) throws -> Bool
     ) throws {
+        try forEachSongPathCueFlagAndAlbumID(scope, withAlbumID: false) { id, filePath, isCueTrack, _ in
+            try body(id, filePath, isCueTrack)
+        }
+    }
+
+    /// 同上,再给出这首歌此刻分在的可见专辑 id(`visibleAlbumIDs(forSongIDs:)` 的同一个连接:专辑按 `effectiveAlbumRef`,
+    /// 歌所在的源要启用;对不上或列里存不下原 id 的歌给 nil,与按 id 去问时对不上的一样)。同一条语句里连着读出来,
+    /// 调用方不必先把整个源的歌攒成数组、再按 id 分批去问。`withAlbumID` 为 false 时不连专辑,第四个参数恒为 nil。
+    public func forEachSongPathCueFlagAndAlbumID(
+        _ scope: LibrarySongScope,
+        withAlbumID: Bool,
+        _ body: (_ id: String, _ filePath: String, _ isCueTrack: Bool, _ albumID: String?) throws -> Bool
+    ) throws {
         try reader.read { db in
             let (whereSQL, arguments) = try scope.whereClause(in: db)
             typealias Column = LibraryCatalogSongCodec.Column
+            let albumColumn = withAlbumID
+                ? "(SELECT alb.id FROM album alb WHERE alb.key = s.effectiveAlbumRef AND +s.sourceKey IN (\(Self.enabledSourcesSQL)))"
+                : "NULL"
             let rows = try Row.fetchCursor(
                 db,
                 sql: """
                     SELECT s.id, s.filePath, s.flags,
                            CASE WHEN s.extra IS NOT NULL AND (instr(s.id, char(65533)) > 0
-                                    OR instr(s.filePath, char(65533)) > 0) THEN s.extra END
+                                    OR instr(s.filePath, char(65533)) > 0) THEN s.extra END,
+                           \(albumColumn)
                     FROM song s JOIN source ON source.key = s.sourceKey WHERE \(whereSQL) ORDER BY s.rowid
                     """,
                 arguments: arguments
@@ -36,7 +53,8 @@ extension LibraryCatalog {
                 guard let id = strings[Column.id] ?? (row[0] as String?),
                       let filePath = strings[Column.filePath] ?? (row[1] as String?) else { throw LibraryCatalogError.corruptRow }
                 let flags = (row[2] as Int?) ?? 0
-                guard try body(id, filePath, (flags & LibraryCatalogSongFlags.cueTrack) != 0) else { return }
+                let albumID: String? = strings[Column.id] == nil ? (row[4] as String?) : nil
+                guard try body(id, filePath, (flags & LibraryCatalogSongFlags.cueTrack) != 0, albumID) else { return }
             }
         }
     }

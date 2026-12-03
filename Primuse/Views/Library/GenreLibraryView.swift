@@ -20,7 +20,8 @@ struct GenreLibraryView: View {
 
     /// 目录读到了用目录的;还没取到时为 nil,页面转圈,不说「没有流派」(6c U6a)。
     private var sourceGenres: [LibraryGenre]? {
-        catalogGenres.readableGenres ?? (library.catalogHost == nil && library.isReady ? library.catalogGenres() : nil)
+        catalogGenres.readableGenres(host: library.catalogHost)
+            ?? (library.catalogHost == nil && library.isReady ? library.catalogGenres() : nil)
     }
 
     private var filteredGenres: [LibraryGenre] {
@@ -45,7 +46,7 @@ struct GenreLibraryView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
             #if os(macOS)
             macBody
             #else
@@ -161,6 +162,9 @@ struct GenreLibraryView: View {
         } else {
             let genres = filteredGenres
             let selectedGenre = macSelectedGenre(in: genres)
+            #if DEBUG
+            let _ = GenreLibraryRenderProbe.didRender?(genres.map(\.name), selectedGenre?.name)
+            #endif
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -384,6 +388,13 @@ private struct GenreArtworkMosaic: View {
     }
 }
 
+#if DEBUG && os(macOS)
+@MainActor
+enum GenreLibraryRenderProbe {
+    static var didRender: (([String], String?) -> Void)?
+}
+#endif
+
 #if DEBUG && os(iOS)
 /// 调试取证页（`LibraryDetailEvidenceHost`）用：流派详情页本身是这个文件私有的。
 struct DebugGenreDetailEvidencePage: View {
@@ -460,19 +471,25 @@ struct GenreDetailView: View {
         #endif
     }
 
+    private func countLine(albumCount: Int, songCount: Int) -> String {
+        "\(LibraryCountText.albums(albumCount)) · \(LibraryCountText.songs(songCount))"
+    }
+
     private var countLine: String {
-        "\(LibraryCountText.albums(albums.count)) · \(LibraryCountText.songs(songIDs.count))"
+        countLine(albumCount: albums.count, songCount: songIDs.count)
     }
 
     var body: some View {
+        let resolvedAlbums = albums
+        let resolvedSongIDs = songIDs
         Group {
             #if os(iOS)
             ImmersiveLibraryDetailScrollView { insets in
                 hero(insets: insets)
             } content: {
                 VStack(alignment: .leading, spacing: 28) {
-                    if !albums.isEmpty { albumShelf }
-                    if !songIDs.isEmpty { songSection }
+                    if !resolvedAlbums.isEmpty { albumShelf(resolvedAlbums) }
+                    if !resolvedSongIDs.isEmpty { songSection(resolvedSongIDs) }
                 }
                 .padding(.top, 20)
                 .padding(.bottom, 16)
@@ -481,24 +498,23 @@ struct GenreDetailView: View {
             #else
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    macHero
+                    macHero(albumCount: resolvedAlbums.count, songCount: resolvedSongIDs.count)
 
                     VStack(alignment: .leading, spacing: 28) {
                         LibraryReviewSection(subject: .genre(genre.id))
                             .padding(.horizontal, sectionInset)
-                        if !albums.isEmpty { albumShelf }
-                        if !songIDs.isEmpty { songSection }
+                        if !resolvedAlbums.isEmpty { albumShelf(resolvedAlbums) }
+                        if !resolvedSongIDs.isEmpty { songSection(resolvedSongIDs) }
                     }
                     .padding(.top, PMSpace.l)
                 }
                 .padding(.bottom, 64)
             }
             .background(PMColor.bg.ignoresSafeArea())
-            .navigationTitle(Text(verbatim: genre.name))
             #endif
         }
-        .toolbarTitleDisplayMode(.inline)
         #if os(iOS)
+        .toolbarTitleDisplayMode(.inline)
         .toolbar {
             SongSelectionToolbarItems(
                 selection: selection,
@@ -509,7 +525,7 @@ struct GenreDetailView: View {
         .libraryDetailTint(from: artworkTintSong)
         .minimalNavigationDetail()
         .librarySearchContext {
-            LibrarySearchScope(title: genre.name, songIDs: Set(songIDs), kind: .genre)
+            LibrarySearchScope(title: genre.name, songIDs: Set(resolvedSongIDs), kind: .genre)
         }
         #endif
         .songBatchActions(
@@ -521,16 +537,16 @@ struct GenreDetailView: View {
 
     #if os(macOS)
     /// 跟专辑、艺人页同一副头部: 代表封面虚化成底图、往下化进页面底色, 左边那张「封面」换成风格的拼贴。
-    private var macHero: some View {
+    private func macHero(albumCount: Int, songCount: Int) -> some View {
         let palette = GenreVisualStyle.palette(for: genre.id)
         return MacLibraryHeader(
             eyebrow: "genre_label",
             title: genre.name,
-            subtitle: countLine,
+            subtitle: countLine(albumCount: albumCount, songCount: songCount),
             iconSystemName: "guitars",
             accent: palette.leading,
             darkAccent: palette.trailing,
-            canPlay: !songIDs.isEmpty,
+            canPlay: songCount > 0,
             onPlay: playAll,
             onShuffle: shuffleAll,
             showsMoreButton: false,
@@ -737,7 +753,7 @@ struct GenreDetailView: View {
     }
     #endif
 
-    private var albumShelf: some View {
+    private func albumShelf(_ albums: [Album]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             detailSectionTitle("albums_section")
             ScrollView(.horizontal, showsIndicators: false) {
@@ -757,11 +773,10 @@ struct GenreDetailView: View {
         }
     }
 
-    private var songSection: some View {
+    private func songSection(_ ids: [String]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             detailSectionTitle("all_songs_section")
 
-            let ids = songIDs
             let lastID = ids.last
             LazyVStack(spacing: 0) {
                 ForEach(Array(ids.enumerated()), id: \.element) { index, songID in

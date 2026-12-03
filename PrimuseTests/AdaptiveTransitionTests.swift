@@ -569,4 +569,204 @@ final class AdaptiveTransitionTests: XCTestCase {
         XCTAssertFalse(crossing.committedCrossfade)
         XCTAssertTrue(crossing.volumes.isEmpty)
     }
+
+    // MARK: - Saved transitions (#519)
+
+    private func savedStore() throws -> SavedSongTransitionStore {
+        SavedSongTransitionStore(storeURL: try temporaryDirectory().appendingPathComponent("saved_song_transitions.json"))
+    }
+
+    func testASavedTransitionDecidesTheBoundaryInEitherModeOnlyWhileCrossfadeIsOn() throws {
+        let store = try savedStore()
+        let first = song("sa", track: 1, album: "Night Harbour")
+        let second = song("sb", track: 2, album: "Night Harbour")
+        for mode in [CrossfadeMode.smart, .fixed] {
+            let settings = try playbackSettings(mode: mode)
+            let player = AudioPlayerService(playbackSettings: settings, activateAudioSession: { _ in })
+            player.transitionBoundary.savedTransitionStoreOverride = store
+            player.setQueue([first, second])
+            player.shuffleEnabled = false
+            player.currentSong = first
+            player.duration = 200
+            let before = try XCTUnwrap(player.cachedTransitionDecision(settings: settings.snapshot()))
+            XCTAssertNotEqual(before.decision?.rule, .savedTransition)
+
+            store.save(SavedSongTransition(blendStart: 190, incomingStart: 12, blendLength: 6, curve: .linear), from: first, to: second)
+            let saved = try XCTUnwrap(player.cachedTransitionDecision(settings: settings.snapshot()))
+            XCTAssertNotEqual(saved.key, before.key, "Saving is a new revision of the boundary.")
+            let decision = try XCTUnwrap(saved.decision)
+            XCTAssertEqual(decision.rule, .savedTransition, "\(mode)")
+            XCTAssertEqual(decision.incomingStart, 12)
+            let plan = try XCTUnwrap(decision.plan)
+            XCTAssertEqual(plan.triggerTime, 190)
+            XCTAssertEqual(plan.overlap, 6)
+            XCTAssertEqual(plan.playableEndpoint, 196)
+            XCTAssertEqual(plan.curves, SavedTransitionCurve.linear.curves)
+            // It wins over "keep albums as mastered" and is what the crossfade runs.
+            XCTAssertFalse(player.nextPlaysAsMastered(second, settings: settings.snapshot()))
+            let choice = try XCTUnwrap(player.adaptiveTransitionChoice(settings: settings.snapshot(), isWindowed: false))
+            XCTAssertEqual(choice.rule, .savedTransition)
+            XCTAssertEqual(choice.incomingStart, 12)
+
+            settings.crossfadeEnabled = false
+            XCTAssertEqual(player.cachedTransitionDecision(settings: settings.snapshot())?.decision?.rule, .off)
+            XCTAssertNil(player.savedTransition(from: first, to: second, settings: settings.snapshot()))
+            settings.crossfadeEnabled = true
+
+            store.delete(from: first, to: second)
+            XCTAssertNotEqual(player.cachedTransitionDecision(settings: settings.snapshot())?.decision?.rule, .savedTransition)
+        }
+    }
+
+    func testASavedTransitionIsFittedToTheSongsWhenUsed() throws {
+        let store = try savedStore()
+        let settings = try playbackSettings(mode: .fixed)
+        let player = AudioPlayerService(playbackSettings: settings, activateAudioSession: { _ in })
+        player.transitionBoundary.savedTransitionStoreOverride = store
+        let first = song("fa", duration: 120)
+        let second = song("fb", duration: 30)
+        let unknown = song("fc", duration: 0)
+        player.setQueue([first, second])
+        player.shuffleEnabled = false
+        player.currentSong = first
+        player.duration = 120
+        // Saved for longer files: the start is past this copy's end, B's start past its end.
+        store.save(SavedSongTransition(blendStart: 400, incomingStart: 50, blendLength: 8, curve: .smooth), from: first, to: second)
+        let decision = try XCTUnwrap(player.cachedTransitionDecision(settings: settings.snapshot())?.decision)
+        XCTAssertEqual(decision.rule, .savedTransition)
+        let plan = try XCTUnwrap(decision.plan)
+        XCTAssertEqual(plan.triggerTime, 112)
+        XCTAssertEqual(plan.playableEndpoint, 120)
+        XCTAssertEqual(decision.incomingStart, 22)
+        XCTAssertTrue(decision.reason.contains("clamped"), decision.reason)
+
+        // A song of unknown length cannot hold a blend: the boundary falls to the usual rule.
+        store.save(SavedSongTransition(blendStart: 100, incomingStart: 0, blendLength: 8, curve: .smooth), from: first, to: unknown)
+        player.setQueue([first, unknown])
+        player.currentSong = first
+        XCTAssertEqual(player.cachedTransitionDecision(settings: settings.snapshot())?.decision?.rule, .fixed)
+    }
+
+    func testTheEditorPairPreviewDraftAndPreviewGate() throws {
+        let store = try savedStore()
+        let settings = try playbackSettings()
+        let player = AudioPlayerService(playbackSettings: settings, activateAudioSession: { _ in })
+        player.transitionBoundary.savedTransitionStoreOverride = store
+        let first = song("ea", duration: 180)
+        let second = song("eb", duration: 90)
+        XCTAssertNil(player.savedTransitionEditorRequest(), "Nothing playing, nothing to save.")
+        player.setQueue([first, second])
+        player.shuffleEnabled = false
+        player.repeatMode = .off
+        player.currentSong = first
+        player.duration = 180
+        let request = try XCTUnwrap(player.savedTransitionEditorRequest())
+        XCTAssertEqual(request.from.id, "ea")
+        XCTAssertEqual(request.to.id, "eb")
+        XCTAssertEqual(request.outgoing, .init(start: 0, end: 180))
+        XCTAssertEqual(request.incoming, .init(start: 0, end: 90))
+        XCTAssertTrue(player.canPreviewSavedTransition(from: first, to: second))
+        XCTAssertFalse(player.canPreviewSavedTransition(from: second, to: first))
+        player.repeatMode = .one
+        XCTAssertNil(player.savedTransitionEditorRequest(), "Repeat one has no next song.")
+        player.repeatMode = .off
+
+        // The preview draft is what the boundary uses until it is cleared; it is never stored.
+        store.save(SavedSongTransition(blendStart: 170, incomingStart: 0, blendLength: 4, curve: .smooth), from: first, to: second)
+        store.setPreview(SavedSongTransition(blendStart: 160, incomingStart: 3, blendLength: 6, curve: .fadeOutOnly), from: first, to: second)
+        XCTAssertEqual(player.cachedTransitionDecision(settings: settings.snapshot())?.decision?.plan?.triggerTime, 160)
+        XCTAssertEqual(store.listed.first?.transition?.blendStart, 170)
+        store.clearPreview()
+        XCTAssertEqual(player.cachedTransitionDecision(settings: settings.snapshot())?.decision?.plan?.triggerTime, 170)
+
+        settings.crossfadeEnabled = false
+        XCTAssertFalse(player.canPreviewSavedTransition(from: first, to: second), "Crossfade off: nothing to preview.")
+    }
+
+    func testSavedTransitionStorePersistsMatchesTwinsAndStaysBounded() throws {
+        let url = try temporaryDirectory().appendingPathComponent("saved_song_transitions.json")
+        let store = SavedSongTransitionStore(storeURL: url)
+        let a = song("ra", duration: 200)
+        let b = song("rb", duration: 180)
+        let c = song("rc", duration: 160)
+        store.save(SavedSongTransition(blendStart: 100, incomingStart: 0, blendLength: 4, curve: .smooth), from: a, to: b)
+        store.save(SavedSongTransition(blendStart: 120, incomingStart: 5, blendLength: 8, curve: .linear), from: a, to: b)
+        store.save(SavedSongTransition(blendStart: 150, incomingStart: 0, blendLength: 3, curve: .fadeInOnly), from: a, to: c)
+        XCTAssertEqual(store.transition(from: a, to: b)?.blendStart, 120, "Saving the pair again replaces it.")
+        XCTAssertNil(store.transition(from: b, to: a), "A pair is ordered.")
+        XCTAssertEqual(store.listed.count, 2, "Several transitions may leave the same song.")
+        store.saveNow()
+
+        let reloaded = SavedSongTransitionStore(storeURL: url)
+        XCTAssertEqual(reloaded.transition(from: a, to: c)?.curve, .fadeInOnly)
+        // The same two songs under another device's ids.
+        var twinA = a
+        twinA.id = "ra-elsewhere"
+        var twinB = b
+        twinB.id = "rb-elsewhere"
+        XCTAssertEqual(reloaded.transition(from: twinA, to: twinB)?.blendLength, 8)
+        twinB.duration = 120
+        XCTAssertNil(reloaded.transition(from: twinA, to: twinB), "Another length is another recording.")
+
+        reloaded.delete(from: a, to: b)
+        XCTAssertNil(reloaded.transition(from: a, to: b))
+        XCTAssertEqual(reloaded.listed.count, 1)
+
+        for index in 0..<(SavedSongTransitionPolicy.capacity + 20) {
+            reloaded.save(SavedSongTransition(blendStart: 10, incomingStart: 0, blendLength: 2, curve: .smooth),
+                          from: song("cap-\(index)"), to: song("cap-next-\(index)"))
+        }
+        XCTAssertEqual(reloaded.records.count, SavedSongTransitionPolicy.capacity)
+    }
+
+    func testTheNextSongOpensAtTheSavedOffsetOnSongTime() async throws {
+        let directory = try temporaryDirectory()
+        let url = try tone("offset", in: directory, seconds: 6)
+        let settings = try playbackSettings()
+        let player = AudioPlayerService(playbackSettings: settings, activateAudioSession: { _ in })
+        let next = standalone(url, id: "offset-b", duration: 6)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate, channels: 1))
+        let prepared = await player.decodeStream(
+            for: next, url: url, outputFormat: format, sourceStreamEpoch: 0,
+            openingSkip: player.savedTransitionOpeningSkip(2, for: next)
+        )
+        var delivered: TimeInterval = 0
+        for try await buffer in try XCTUnwrap(prepared) { delivered += Double(buffer.frameLength) / buffer.format.sampleRate }
+        XCTAssertEqual(player.transitionTimelineStart(for: next), 2, accuracy: 0.01, "The clock starts at the saved offset.")
+        XCTAssertEqual(delivered, 4, accuracy: 0.05, "Only what follows the offset is played.")
+
+        // Inside a playback range the offset counts on song time too.
+        var ranged = next
+        ranged.appliedPlaybackRange = AppliedSongPlaybackRange(start: 1, end: 6, songDuration: 6)
+        XCTAssertEqual(player.savedTransitionOpeningSkip(2, for: ranged), 1)
+        XCTAssertEqual(player.savedTransitionOpeningSkip(0.5, for: ranged), 0)
+
+        // Silence cut after the offset adds to it; a new stream starts over.
+        let ledger = TransitionLeadingTrimLedger()
+        let token = ledger.begin(songID: "s", openingSkip: 2)
+        XCTAssertEqual(ledger.duration(songID: "s"), 2)
+        ledger.record(1.5, songID: "s", token: token)
+        XCTAssertEqual(ledger.duration(songID: "s"), 3.5)
+        _ = ledger.begin(songID: "s")
+        XCTAssertEqual(ledger.duration(songID: "s"), 0)
+    }
+
+    func testASavedTransitionRunsItsOwnBlendInFixedMode() async throws {
+        let directory = try temporaryDirectory()
+        let first = standalone(try tone("v1", in: directory, seconds: 6), id: "saved-1", duration: 6)
+        let second = standalone(try tone("v2", in: directory, seconds: 8), id: "saved-2", duration: 8)
+        let store = try savedStore()
+        store.save(SavedSongTransition(blendStart: 3, incomingStart: 2, blendLength: 1.5, curve: .linear), from: first, to: second)
+        let crossing = try await cross([first, second], settings: try playbackSettings(mode: .fixed), directory: directory) { player in
+            player.transitionBoundary.savedTransitionStoreOverride = store
+        }
+        XCTAssertTrue(crossing.committedCrossfade)
+        let volumes = crossing.volumes
+        XCTAssertFalse(volumes.isEmpty, "Fixed mode ran the saved plan, not its own overlap.")
+        let startedAt = crossing.songTimeAtRampStart
+        XCTAssertGreaterThan(startedAt, 2.8)
+        XCTAssertLessThan(startedAt, 3.4)
+        // Linear: the two levels add up to one all the way through.
+        XCTAssertTrue(volumes.allSatisfy { abs($0.outgoing + $0.incoming - 1) < 0.05 })
+    }
 }

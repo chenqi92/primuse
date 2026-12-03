@@ -124,6 +124,7 @@
 "tag_editor_writeback_error_title" = "Impossible d’écrire le fichier musical";
 "tag_editor_cover_cache_failed" = "Le nouveau cache local de pochette n’a pas pu être enregistré. Analysez de nouveau la source musicale, puis réessayez.";
 "metadata_writeback_error_unsupported" = "Cette source musicale ou ce format audio ne permet pas la réécriture des métadonnées intégrées.";
+"metadata_writeback_error_unsupported_tag_layout" = "La structure des tags de ce fichier ne permet pas encore l'écriture. La modification est enregistrée uniquement dans Primuse.";
 "metadata_writeback_error_conflict" = "Le fichier source a changé pendant la modification. Analysez-le de nouveau avant de réessayer.";
 "metadata_writeback_error_invalid_state" = "La source musicale n’a pas renvoyé d’état de fichier vérifiable.";
 "metadata_writeback_error_missing_revision" = "La source musicale n’a pas fourni de révision permettant de sécuriser le remplacement.";
@@ -752,6 +753,10 @@
 "library_preparing" = "Préparation de la bibliothèque…";
 "library_upgrade_failed_title" = "Impossible d’ouvrir la bibliothèque";
 "library_upgrade_failed_message" = "Votre musique, vos playlists et votre historique d’écoute sont toujours sur cet appareil. Rien n’a été supprimé. Vérifiez qu’il reste de l’espace libre, puis quittez et rouvrez l’app.";
+"library_upgrade_rebuilding_groups" = "Organisation des albums et des artistes…";
+"library_upgrade_keep_open_hint" = "Mise à jour de la bibliothèque pour cette version. Veuillez garder l’app ouverte.";
+"library_snapshot_updating_title" = "Mise à jour de la bibliothèque…";
+"library_snapshot_keep_open_hint" = "Application de la mise à jour. Veuillez garder l’app ouverte.";
 "cache_size" = "Taille du cache";
 "clear_cache" = "Vider le cache";
 "clear_cache_confirm" = "Supprimer tous les fichiers en cache ?";
@@ -788,6 +793,26 @@
 "silence_skipping_desc" = "Les transitions intelligentes analysent automatiquement les limites audibles. Ces options ignorent aussi les silences en lecture normale. Le mode haute fidélité ne modifie pas les limites audio.";
 "keep_albums_as_mastered" = "Conserver les albums tels que masterisés";
 "keep_albums_as_mastered_desc" = "Les pistes consécutives d’un album s’enchaînent sans coupure ni fondu.";
+"saved_transition_menu" = "Enregistrer la transition vers le morceau suivant";
+"saved_transition_editor_title" = "Transition vers le morceau suivant";
+"saved_transition_blend_start" = "Début du mélange";
+"saved_transition_before_end %@" = "%@ avant la fin de ce morceau";
+"saved_transition_next_start" = "Début du morceau suivant";
+"saved_transition_length" = "Durée du mélange";
+"saved_transition_curve" = "Courbe de fondu";
+"saved_transition_curve_smooth" = "Douce";
+"saved_transition_curve_linear" = "Linéaire";
+"saved_transition_curve_fade_in_only" = "Fondu entrant seul";
+"saved_transition_curve_fade_out_only" = "Fondu sortant seul";
+"saved_transition_preview" = "Écouter";
+"saved_transition_preview_footer" = "La lecture reprend quelques secondes avant le mélange.";
+"saved_transition_preview_unavailable" = "L’écoute est possible pendant la lecture du premier morceau, si le second vient ensuite.";
+"saved_transition_delete" = "Supprimer la transition";
+"saved_transition_crossfade_off" = "Le fondu enchaîné est désactivé. Les transitions enregistrées ne servent que s’il est activé.";
+"saved_transition_seconds %@" = "%@ s";
+"saved_transitions" = "Transitions enregistrées";
+"saved_transitions_empty" = "Aucune transition enregistrée. Enregistrez-en une depuis le menu Plus de l’écran En cours de lecture.";
+"saved_transitions_footer" = "Utilisées quand le fondu enchaîné est activé, et synchronisées avec vos autres appareils via iCloud.";
 "Crossfade Mode" = "Mode de fondu";
 "Energy-aware song boundaries" = "Limites basées sur l’énergie";
 "Fixed overlap" = "Chevauchement fixe";
@@ -1869,6 +1894,13 @@
 "source_diag_advice_invalid_response" = "La source a renvoyé une réponse illisible.";
 "settings_menu_item" = "Réglages…";
 "playback_menu" = "Lecture";
+"ios_keyboard_navigation_menu" = "Navigation";
+"ios_keyboard_seek_forward" = "Avancer de 10 s";
+"ios_keyboard_seek_backward" = "Reculer de 10 s";
+"ios_keyboard_toggle_like" = "Aimer / ne plus aimer le morceau";
+"ios_keyboard_toggle_now_playing" = "Afficher / masquer À l’écoute";
+"ios_keyboard_toggle_queue" = "Afficher / masquer la file";
+"ios_keyboard_navigate_back" = "Retour";
 "play_pause" = "Lecture / Pause";
 "next_song" = "Suivant";
 "previous_song" = "Précédent";
@@ -3417,6 +3449,17 @@
 "keyboard_shortcuts_clear" = "Effacer le raccourci";
 "keyboard_shortcuts_recording_short" = "Enregistrement…";
 "keyboard_shortcuts_not_set" = "Non défini";
+"keyboard_shortcuts_navigation_section" = "Navigation et panneaux";
+"keyboard_shortcuts_builtin_hint" = "Raccourcis intégrés : ⌘1–⌘6 changent de section ; dans l’éditeur de paroles : Espace (Lecture/Pause), T (Marquer), ←/→ (Changer de ligne), ⌥←/⌥→ (Saut 3 s), [ / ] (Ajuster ±0,1 s), ⌘Z/⇧⌘Z (Annuler/Rétablir) et ⌘S (Enregistrer).";
+"keyboard_shortcut_seek_forward" = "Avancer de 10 s";
+"keyboard_shortcut_seek_backward" = "Reculer de 10 s";
+"keyboard_shortcut_toggle_mute" = "Couper / rétablir le son";
+"keyboard_shortcut_toggle_like" = "Aimer / ne plus aimer le morceau";
+"keyboard_shortcut_toggle_queue" = "Afficher / masquer la file";
+"keyboard_shortcut_toggle_now_playing" = "Afficher / masquer À l’écoute";
+"keyboard_shortcut_edit_tags" = "Modifier les métadonnées";
+"keyboard_shortcut_navigate_back" = "Page précédente";
+"keyboard_shortcut_navigate_forward" = "Page suivante";
 
 /* MARK: - Convertisseur de paroles macOS */
 "lyrics_converter_title" = "Convertisseur de paroles";
@@ -3559,7 +3602,7 @@
 "player_blur_inactive_lyrics_description" = "Floute légèrement les paroles synchronisées sauf la ligne actuelle afin de mettre en valeur ce qui est chanté.";
 "player_lyrics_motion" = "Changement de ligne";
 "player_lyrics_motion_pulse" = "Pulsation";
-"player_lyrics_motion_description" = "Pulsation : la ligne en cours grandit, rebondit doucement puis reprend sa taille de mise en évidence. Cascade : au changement de ligne, les paroles en dessous suivent l’une après l’autre et se posent avec un léger rebond ; plus une ligne est loin de la ligne en cours, plus elle est pâle et floue. Fluide : toutes les paroles défilent ensemble jusqu’à la ligne suivante. Avec « Réduire les animations », le mode économie d’énergie ou un appareil chaud, Fluide est toujours utilisé.";
+"player_lyrics_motion_description" = "Pulsation : la ligne en cours grandit, rebondit doucement puis reprend sa taille de mise en évidence. Cascade : au changement de ligne, les paroles en dessous suivent l’une après l’autre et se posent avec un léger rebond ; plus une ligne est loin de la ligne en cours, plus elle est pâle. Fluide : toutes les paroles défilent ensemble jusqu’à la ligne suivante. Avec « Réduire les animations », le mode économie d’énergie ou un appareil chaud, Fluide est toujours utilisé.";
 "player_lyrics_motion_standard" = "Fluide";
 "player_lyrics_motion_cascade" = "Cascade";
 "screen_idle_title" = "Garder l’écran allumé pendant la lecture";
@@ -3873,9 +3916,6 @@
 "lyrics_translation_ai_cached" = "Traduction intelligente restaurée depuis le cache";
 "lyrics_translation_ai_success_format" = "La traduction %@ est active";
 "lyrics_translation_unavailable" = "La traduction des paroles est indisponible";
-"stats_data_source" = "Source des données";
-"stats_source_local" = "Cet appareil";
-"stats_source_all" = "Tout";
 "stats_merged_note_counts_only" = "Certains serveurs ne fournissent que des totaux : ils comptent dans les classements sur toute la période, mais pas dans les graphiques par jour ou par heure ni dans les plages semaine, mois et année.";
 "stats_merged_note_duration" = "Les lectures des serveurs n’ont pas de durée d’écoute : le temps total ne couvre que les lectures dont la durée est connue.";
 "stats_server_error_invalid_snapshot" = "Le serveur a renvoyé un instantané de statistiques d’écoute incomplet.";
@@ -3884,23 +3924,12 @@
 "stats_server_error_unsupported" = "Cette source ne fournit pas de statistiques d’écoute serveur lisibles.";
 "stats_server_error_connector_unavailable" = "Le connecteur de statistiques serveur n’est pas disponible pour cette configuration de source.";
 "stats_server_error_invalid_payload" = "Le serveur a renvoyé un format de statistiques non pris en charge.";
-"stats_server_source" = "Source serveur";
-"stats_server_last_updated" = "Dernière mise à jour";
-"stats_server_authoritative" = "Serveur faisant autorité";
-"stats_server_summary" = "Résumé";
 "stats_server_loading" = "Chargement des statistiques du serveur…";
 "stats_server_unavailable_title" = "Statistiques serveur indisponibles";
-"stats_server_unavailable_desc" = "Aucun instantané serveur complet n’est disponible. Vérifiez la connexion et actualisez.";
-"stats_server_last_played" = "Dernière écoute";
-"stats_server_aggregate_boundary" = "Ce serveur fournit uniquement le nombre total d’écoutes et la date de dernière écoute. Les totaux hebdomadaires, mensuels et annuels, la carte d’activité et la durée d’écoute ne sont volontairement pas affichés.";
-"stats_server_event_boundary" = "Ce serveur fournit chaque date d’écoute : les périodes et l’activité quotidienne reposent donc sur son historique. La durée réellement écoutée n’est pas fournie et n’est pas affichée.";
-"stats_server_heatmap_footer" = "Chaque cellule provient d’un événement individuel de l’historique serveur ; l’historique local n’est pas ajouté.";
-"stats_server_refresh" = "Actualiser depuis le serveur";
 "stats_server_stale_expired" = "L’instantané en cache date de plus de 24 heures";
 "stats_server_stale_clock" = "L’horloge de l’appareil diffère de l’heure de l’instantané";
 "stats_server_stale_backup" = "Restauration depuis la dernière sauvegarde valide";
 "stats_server_stale_refresh" = "Échec de l’actualisation serveur ; les données en cache sont affichées";
-"stats_server_never_played" = "Jamais";
 "library_recommendations_title" = "Recommandations";
 "library_recommendations_subtitle" = "Explorer la bibliothèque par ambiance et contexte";
 "library_release_date_title" = "Date de sortie";
@@ -4482,6 +4511,10 @@
 "artist_most_played_albums" = "Albums les plus écoutés";
 "artist_releases" = "Sorties";
 "artist_appears_on" = "Apparaît sur";
+"artist_sections_title" = "Organiser les sections";
+"artist_sections_settings_label" = "Sections de la page d’artiste";
+"artist_sections_footer" = "Faites glisser pour réorganiser. Les sections désactivées sont masquées. « Tous les morceaux » reste toujours en bas.";
+"artist_section_latest_release" = "Dernière sortie";
 "ai_recommendation_stream_progress_format" = "%d recommandations reçues. Écoutez-les pendant que la suite arrive…";
 "ai_recommendation_stream_partial_format" = "%d recommandations complètes conservées. Écoutez-les ou chargez-en d’autres.";
 "ai_recommendation_stream_retained_format" = "Actualisation inachevée. Vos %d recommandations précédentes restent disponibles.";
@@ -5867,11 +5900,6 @@
 "menu_bar_icon_only_with_lyrics_island" = "Afficher uniquement l’icône dans la barre des menus lorsque l’îlot des paroles est visible";
 
 // Native server listening history
-"stats_server_recorded_plays" = "Écoutes enregistrées";
-"stats_server_all_time_plays" = "Écoutes cumulées";
-"stats_server_hourly_title" = "Écoutes par heure";
-"stats_server_hourly_footer" = "Regroupées selon l’heure enregistrée par le serveur. L’horodatage dépend du lecteur utilisé.";
-"stats_server_navidrome_history_boundary" = "Sur « Tout », le classement utilise par défaut les compteurs cumulés playCount du serveur (historique non daté inclus). Les graphiques et vues par période utilisent uniquement l’historique horodaté de Navidrome sans inventer de dates. La durée réelle d’écoute n’est pas disponible.";
 "scrape_parts_all" = "Tags, pochette et paroles";
 "scrape_parts_lyrics_only" = "Paroles uniquement";
 "scrape_parts_cover_only" = "Pochette uniquement";
@@ -6549,7 +6577,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Ces paroles ne tiennent pas dans du texte LRC";
 "lyrics_editor_source_text_unavailable_title" = "Modification en texte LRC impossible";
 "lyrics_editor_source_text_unavailable_message" = "Ces paroles contiennent un minutage mot à mot, des traductions, des chœurs ou une structure TTML que le texte LRC ferait perdre.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Ces paroles contiennent un minutage mot à mot, des traductions, des chœurs ou une structure TTML que le texte LRC ferait perdre. Vous pouvez modifier directement le fichier d’origine dans « Sources des paroles ».";
+"lyrics_editor_source_text_unavailable_sources_message" = "Ces paroles contiennent des fins de mots explicites, des traductions, des chœurs ou une structure TTML que le texte LRC supprimerait (les débuts de mots sont conservés). Modifiez la source TTML ou convertissez en texte LRC.";
+"lyrics_editor_edit_ttml_source" = "Modifier la source TTML";
+"lyrics_editor_convert_lrc_source" = "Convertir en texte LRC";
 "lyrics_sources_title" = "Sources des paroles";
 "lyrics_sources_loading" = "Recherche des fichiers de paroles…";
 "lyrics_sources_count %lld" = "Sources des paroles : %lld";
@@ -7128,12 +7158,12 @@
 "player_preview_sample_station" = "Nom de la station";
 "player_preview_sample_station_now" = "À l’antenne";
 
-"cloud_download_quota_exceeded %@" = "%@ : le quota de téléchargement de ce mois est épuisé. La lecture reprendra après sa réinitialisation le mois prochain.";
+"cloud_download_quota_exceeded %@" = "%@ : trafic de téléchargement insuffisant. Ajoutez du trafic ou souscrivez une offre sur ce stockage en ligne pour reprendre la lecture.";
 "source_diag_download_title" = "Téléchargement";
-"source_diag_download_ok" = "Le téléchargement fonctionne. Le quota de ce mois n’est pas épuisé.";
+"source_diag_download_ok" = "Le téléchargement fonctionne. Le trafic de téléchargement est disponible.";
 "source_diag_download_no_song" = "Aucun morceau trouvé dans les dossiers sélectionnés : le téléchargement n’a pas été testé.";
-"source_diag_advice_download_quota_title" = "Quota de téléchargement épuisé";
-"source_diag_advice_download_quota_suggestion" = "Attendez la réinitialisation le mois prochain ou souscrivez l’abonnement de ce stockage en ligne. Les morceaux en cache et hors ligne restent lisibles.";
+"source_diag_advice_download_quota_title" = "Trafic de téléchargement insuffisant";
+"source_diag_advice_download_quota_suggestion" = "Achetez du trafic de téléchargement ou souscrivez une offre auprès de ce stockage en ligne. Les morceaux en cache et hors ligne restent lisibles.";
 
 "source_skip_countdown %@ %lld" = "%1$@ Dans %2$lld s, les morceaux de cette source musicale seront ignorés et ceux d’autres sources seront lus.";
 "source_skip_now" = "Ignorer maintenant";
@@ -8358,11 +8388,6 @@
 "song_radio_building" = "Création de la radio du titre…";
 "song_radio_started_format" = "Radio lancée · %d titres à suivre";
 "song_radio_no_matches" = "Aucun autre titre similaire trouvé";
-"stats_server_rank_basis" = "Base du classement";
-"stats_server_rank_cumulative" = "Total cumulé";
-"stats_server_rank_events" = "Historique horodaté";
-"stats_server_rank_cumulative_footer" = "Agrégé à partir du playCount cumulé par titre (historique non daté inclus), aligné sur « Écoutes cumulées ».";
-"stats_server_rank_events_footer" = "Agrégé à partir des écoutes horodatées du serveur, aligné sur « Écoutes enregistrées » pour cette période.";
 "source_disabled_empty_desc" = "Cette source musicale est désactivée sur cet appareil. Activez-la pour parcourir et lire ses morceaux.";
 "source_state_unauthorized" = "Autorisation requise";
 "sources_manage_action" = "Gérer les sources";

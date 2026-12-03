@@ -45,19 +45,8 @@ extension ListeningStatsChartsView {
         return start
     }
 
-    /// 现在选的数据来源。`prefersLocalSource` 是从别处点进来「只看本机」时带的，压过存下来的选择。
-    var sourceChoice: ListeningStatsSourceChoice {
-        .resolve(storedValue: selectedServerSourceID, serverSourceIDs: serverSourceIDs, forcesDevice: prefersLocalSource)
-    }
-
-    /// 选择器和导航栏上显示的当前来源名。
-    var sourceLabel: String {
-        switch sourceChoice {
-        case .all: String(localized: "stats_source_all")
-        case .device: String(localized: "stats_source_local")
-        case .server: selectedServerSource?.name ?? String(localized: "stats_source_local")
-        }
-    }
+    /// 有启用的统计服务端时永远看合并结果；没有时就是本机的历史（合并结果和本机历史在这时一样）。
+    var isMerged: Bool { ListeningStatsScope.isMerged(serverSourceIDs: serverSourceIDs) }
 
     var mergedKey: MergedListeningStatsKey {
         #if os(macOS)
@@ -73,17 +62,17 @@ extension ListeningStatsChartsView {
 
     /// 「全部」算好的合并结果。还没算好、或条件刚变时是 nil，页面先用本机的历史画（和以前一样）。
     var mergedVisibleSnapshot: StatsSnapshot? {
-        sourceChoice.isMerged ? merged.visibleSnapshot(for: mergedKey) : nil
+        isMerged ? merged.visibleSnapshot(for: mergedKey) : nil
     }
 
     @ViewBuilder
     var mergedNotesView: some View {
-        if sourceChoice.isMerged { MergedListeningNotesView(notes: merged.notes) }
+        if isMerged { MergedListeningNotesView(notes: merged.notes) }
     }
 
     var mergedDriver: MergedListeningStatsDriver {
         MergedListeningStatsDriver(
-            isActive: sourceChoice.isMerged, model: merged, key: mergedKey,
+            isActive: isMerged, model: merged, key: mergedKey,
             calendar: statsCalendar, sources: serverSources
         )
     }

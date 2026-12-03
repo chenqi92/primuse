@@ -731,6 +731,12 @@
 
 "ext.tv.remote.transportButton" = "Botão reproduzir / pausar";
 "ext.tv.remote.transportShortcuts" = "Pressionar: reproduzir / pausar\nPressionar duas vezes: próxima faixa\nSegurar: avançar / retroceder com esquerda / direita";
+"ext.tv.remote.transportShortcuts.triple" = "Pressionar: reproduzir / pausar\nPressionar duas vezes: próxima faixa\nPressionar três vezes: reiniciar / faixa anterior (retroceder em áudio falado)\nSegurar: avançar / retroceder com esquerda / direita";
+"ext.tv.remote.transportShortcuts.instant" = "Pressionar: reproduzir / pausar imediatamente";
+"ext.tv.settings.remoteMultiPress" = "Múltiplos cliques e segurar para avançar/retroceder";
+"ext.tv.settings.remoteMultiPress.desc" = "Use clique duplo para próxima faixa e segure para avançar/retroceder. Desative para reproduzir/pausar instantaneamente.";
+"ext.tv.settings.remoteTriplePress" = "Clique triplo em Reproduzir / Pausar";
+"ext.tv.settings.remoteTriplePress.desc" = "Pressione três vezes para reiniciar ou ir à faixa anterior (retrocede em áudio falado). Adiciona um pequeno atraso ao clique duplo de próxima faixa.";
 
 "tv_complete_artist_artwork" = "Completar imagens de artistas";
 

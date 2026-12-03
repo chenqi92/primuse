@@ -818,8 +818,8 @@ struct HomeFolderBrowser: View {
                 )
             }
         }
-        .navigationTitle(node.map(HomeDiscoveryText.folderTitle) ?? HomeDiscoveryText.string("folders"))
         #if os(iOS)
+        .navigationTitle(node.map(HomeDiscoveryText.folderTitle) ?? HomeDiscoveryText.string("folders"))
         .navigationBarTitleDisplayMode(.inline)
         .minimalNavigationDetail(isDetail: nodeID != nil)
         .librarySearchContext {

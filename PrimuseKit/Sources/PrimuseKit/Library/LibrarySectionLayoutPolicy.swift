@@ -252,3 +252,194 @@ public enum LibraryRowNumberPreferences {
     public static let storageKey = "primuse.library.showRowNumbers"
     public static let defaultValue = true
 }
+
+/// 艺人页正文里的一块。
+///
+/// 头图、播放与随机那一行、「关于这位艺人」不算区块,固定在最上面;「全部歌曲」那一行固定在最下面,
+/// 也不参与排序。顺序与显隐按 rawValue 存盘(`ArtistPageSectionLayout`),case 名一旦发布就不能改:
+/// 读回来认不出的名字只丢那一项,不让整份配置退回默认。
+public enum ArtistPageSection: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    /// 「最新发行」:曲库里这位艺人最新的一张,一张大卡片。只有 iPhone / iPad 有。
+    case latestRelease
+    /// 「常听歌曲」:按本机与服务器的播放次数排出的前几首。
+    case popular
+    /// 「最常听的专辑」。
+    case mostPlayedAlbums
+    /// 发行的专辑按分类分成的三排:专辑、单曲与 EP、现场(`AlbumReleaseCategory`)。
+    case albums
+    case singlesAndEPs
+    case liveAlbums
+    /// 「参与作品」:署名里有他、但不是他发行的专辑。
+    case appearsOn
+
+    public var id: String { rawValue }
+
+    /// 发行分类对应的那一排。
+    public init(releaseCategory: AlbumReleaseCategory) {
+        switch releaseCategory {
+        case .album: self = .albums
+        case .singleEP: self = .singlesAndEPs
+        case .live: self = .liveAlbums
+        }
+    }
+
+    /// 三排发行对应的分类;别的块是 nil。
+    public var releaseCategory: AlbumReleaseCategory? {
+        switch self {
+        case .albums: .album
+        case .singlesAndEPs: .singleEP
+        case .liveAlbums: .live
+        case .latestRelease, .popular, .mostPlayedAlbums, .appearsOn: nil
+        }
+    }
+
+    /// 标题的本地化键,在 App 的 Localizable 表里。编辑页的行名和页面上这一块的标题是同一个词,
+    /// 三排发行沿用 `AlbumReleaseCategory.titleKey`。
+    public var titleKey: String {
+        switch self {
+        case .latestRelease: "artist_section_latest_release"
+        case .popular: "artist_popular"
+        case .mostPlayedAlbums: "artist_most_played_albums"
+        case .albums, .singlesAndEPs, .liveAlbums: releaseCategory?.titleKey ?? ""
+        case .appearsOn: "artist_appears_on"
+        }
+    }
+
+    public var icon: String {
+        switch self {
+        case .latestRelease: "sparkles"
+        case .popular: "flame"
+        case .mostPlayedAlbums: "chart.bar.fill"
+        case .albums: "square.stack"
+        case .singlesAndEPs: "opticaldisc"
+        case .liveAlbums: "music.mic"
+        case .appearsOn: "person.2"
+        }
+    }
+
+    /// 这一端的艺人页有没有这一块:「最新发行」只有 iPhone / iPad 画,Apple TV 只有几排专辑。
+    public func isAvailable(on platform: ArtistPageSectionLayout.Platform) -> Bool {
+        switch self {
+        case .latestRelease: platform == .iOS
+        case .popular, .mostPlayedAlbums: platform != .tvOS
+        case .albums, .singlesAndEPs, .liveAlbums, .appearsOn: true
+        }
+    }
+}
+
+/// 艺人页各区块的先后与显隐(#549)。整份存成一个 JSON 字符串(`storageKey`),随界面布局一起走 iCloud;
+/// 没改过(或恢复默认)时存空串,以后版本调整默认顺序,没动过的人跟着走。
+///
+/// 几端共用一份:iPhone / iPad、Mac、Apple TV 各自只摆自己有的那几块(`ArtistPageSection.isAvailable(on:)`),
+/// 这一端没有的块的位置与开关原样留着,在另一端编辑时不会被打乱。
+public struct ArtistPageSectionLayout: Equatable, Sendable {
+    public enum Platform: Sendable {
+        case iOS, macOS, tvOS
+    }
+
+    public static let storageKey = "primuse.artist.pageSections.v1"
+
+    /// 默认就是原来 iPhone 艺人页的先后,没动过的人看到的和原来一样;
+    /// Mac 和电视去掉自己没有的块之后,也正好是它们原来的先后。
+    public static let defaultOrder: [ArtistPageSection] = [
+        .latestRelease, .popular, .mostPlayedAlbums, .albums, .singlesAndEPs, .liveAlbums, .appearsOn,
+    ]
+
+    /// 全部的块,按用户排的先后(含关掉的和这一端没有的)。
+    public private(set) var order: [ArtistPageSection]
+    public private(set) var hidden: Set<ArtistPageSection>
+
+    /// 顺序去掉重复;缺的块(新版本加的)插回默认顺序里它前一个邻居的后面,默认显示。
+    public init(order: [ArtistPageSection] = Self.defaultOrder, hidden: Set<ArtistPageSection> = []) {
+        self.order = LibrarySectionLayoutPolicy.completedOrder(order, defaultOrder: Self.defaultOrder)
+        self.hidden = hidden
+    }
+
+    public var isDefault: Bool { self == Self() }
+
+    public func isVisible(_ section: ArtistPageSection) -> Bool {
+        !hidden.contains(section)
+    }
+
+    /// 编辑页列出的几块:这一端有的,按先后;关掉的也列,开关在行上。
+    public func sections(on platform: Platform) -> [ArtistPageSection] {
+        order.filter { $0.isAvailable(on: platform) }
+    }
+
+    /// 页面要画的几块,按先后,关掉的不在里面。某一块此刻有没有内容由页面自己判断。
+    public func visibleSections(on platform: Platform) -> [ArtistPageSection] {
+        sections(on: platform).filter { !hidden.contains($0) }
+    }
+
+    /// 把页面上现成的几项按这份布局摆:关掉的、这一端没有的拿掉,其余按先后;同一块里的几项保持原来的先后。
+    public func arranged<Item>(
+        _ items: [Item],
+        on platform: Platform,
+        section: (Item) -> ArtistPageSection
+    ) -> [Item] {
+        visibleSections(on: platform).flatMap { wanted in
+            items.filter { section($0) == wanted }
+        }
+    }
+
+    public mutating func setVisible(_ visible: Bool, for section: ArtistPageSection) {
+        if visible {
+            hidden.remove(section)
+        } else {
+            hidden.insert(section)
+        }
+    }
+
+    /// 编辑页里拖动(`onMove` 的两个参数)。下标相对于这一端列出来的那几块(`sections(on:)`);
+    /// 这一端没有的块原地不动,只在列出来的几块占的位置之间重排。
+    public mutating func move(fromOffsets source: IndexSet, toOffset destination: Int, on platform: Platform) {
+        let slots = order.indices.filter { order[$0].isAvailable(on: platform) }
+        var rows = slots.map { order[$0] }
+        let moving = source.filter { rows.indices.contains($0) }
+        guard !moving.isEmpty else { return }
+        let target = min(max(destination, 0), rows.count)
+        let picked = moving.map { rows[$0] }
+        let insertAt = target - moving.filter { $0 < target }.count
+        for index in moving.reversed() {
+            rows.remove(at: index)
+        }
+        rows.insert(contentsOf: picked, at: insertAt)
+        for (slot, section) in zip(slots, rows) {
+            order[slot] = section
+        }
+    }
+
+    // MARK: 存档
+
+    /// 两项都可以缺:手改过或别的版本写进来的存档少一项时,只当那一项是空的。
+    private struct Stored: Codable {
+        var order: [String]?
+        var hidden: [String]?
+    }
+
+    /// 空串或坏掉的存档按默认来。按字符串逐个解:以后删掉的块、更新的版本写进来的新块都只丢那一项。
+    public static func decode(_ rawValue: String) -> Self {
+        guard !rawValue.isEmpty,
+              let data = rawValue.data(using: .utf8),
+              let stored = try? JSONDecoder().decode(Stored.self, from: data) else {
+            return Self()
+        }
+        return Self(
+            order: (stored.order ?? []).compactMap(ArtistPageSection.init(rawValue:)),
+            hidden: Set((stored.hidden ?? []).compactMap(ArtistPageSection.init(rawValue:)))
+        )
+    }
+
+    /// 默认状态存空串:没动过的设备不往 iCloud 写一份默认值。
+    public var encoded: String {
+        guard !isDefault else { return "" }
+        let stored = Stored(
+            order: order.map(\.rawValue),
+            hidden: order.filter { hidden.contains($0) }.map(\.rawValue)
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(stored) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}

@@ -269,6 +269,11 @@ extension LibraryCatalogVersionRead {
             arguments: arguments
         )
         while let row = try countRows.next() { counts[row[0]] = row[1] }
+        return (counts, try sourcesByID(forIDs: ids))
+    }
+
+    /// 指定 id 此刻落在哪个源上(只读 `song.id` 与 `source.id` 两列);目录里没有的 id 不在结果里。
+    func sourcesByID(forIDs ids: some Collection<String>) throws -> [String: String] {
         var sourcesByID: [String: String] = [:]
         let unique = Array(Set(ids))
         for chunk in LibraryCatalog.chunks(of: unique) {
@@ -286,6 +291,6 @@ extension LibraryCatalogVersionRead {
                 sourcesByID[id] = source
             }
         }
-        return (counts, sourcesByID)
+        return sourcesByID
     }
 }

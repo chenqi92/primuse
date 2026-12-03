@@ -16,6 +16,7 @@ BASELINE_COLUMNS = {
     "file-size": ["path", "lines"],
     "observable-class-body": ["path", "class", "count"],
     "layering": ["path", "count"],
+    "mac-window-chrome": ["path", "modifier", "count"],
     "library-scale": ["rule", "path", "count"],
     "localization": ["path", "issue", "count"],
 }
@@ -438,6 +439,45 @@ def check_layering(ctx):
                     "核心包只放能脱离界面测试的逻辑：把用到 %s 的部分留在 App 模块，核心包里用平台无关的类型（CGFloat、数据、协议）" % name))
     ctx.counts["layering"] = current
     ctx.note_tighten("layering", baseline, current)
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# 5b. Mac 窗口外观：页面不改窗口标题、不往工具栏放东西
+
+MAC_CHROME_FIX = ("这些修饰符在 macOS 上会改窗口标题或往窗口工具栏塞东西，主窗口的标题栏是自己画的：把它们用 `#if os(iOS)` 围起来"
+                  "（Mac 的页名写在页面自己的页头里，返回走页内的 `onMacInlineBack`，搜索框放进页内）；"
+                  "它们确实在弹窗或独立窗口里（那里的工具栏是自己的）才记进基线，用 `--update-baseline` 收紧、不要放宽")
+
+
+@rule("mac-window-chrome", "Mac 编进的代码里，`.navigationTitle`、`.toolbarTitleDisplayMode`、`.searchable`、`.toolbar` 只许出现在 `#if os(iOS)` 里或基线里", "file")
+def check_mac_window_chrome(ctx):
+    spec = ctx.config.rule("mac-window-chrome")
+    roots = tuple(spec.get("roots", []))
+    excludes = spec.get("exclude", [])
+    baseline = ctx.baseline("mac-window-chrome")
+    current = {}
+    findings = []
+    for path in ctx.swift_files():
+        if not path.startswith(roots) or core.matches_any(path, excludes):
+            continue
+        hits = swiftscan.mac_chrome_modifiers(ctx.tree.read(path))
+        by_name = {}
+        for line, name in hits:
+            by_name.setdefault(name, []).append(line)
+        for name, found in by_name.items():
+            key = (path, name)
+            current[key] = len(found)
+            allowed = ctx.allowed(baseline, key) or 0
+            if len(found) > allowed:
+                where = "、".join("第 %d 行" % line for line in found[:6]) + ("……共 %d 处" % len(found) if len(found) > 6 else "")
+                findings.append(ctx.finding(
+                    "mac-window-chrome", path, found[0],
+                    ".%s 在 macOS 上会被编译（基线 %d 处，现在 %d 处：%s）%s" % (name, allowed, len(found), where,
+                                                                      ctx.rename_hint(baseline, key)),
+                    MAC_CHROME_FIX))
+    ctx.counts["mac-window-chrome"] = current
+    ctx.note_tighten("mac-window-chrome", baseline, current)
     return findings
 
 

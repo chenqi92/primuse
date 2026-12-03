@@ -782,6 +782,12 @@
 
 "ext.tv.remote.transportButton" = "Play / Pause button";
 "ext.tv.remote.transportShortcuts" = "Press: play / pause\nDouble-press: next track\nHold: seek with left / right";
+"ext.tv.remote.transportShortcuts.triple" = "Press: play / pause\nDouble-press: next track\nTriple-press: restart / previous track (skip back in spoken word)\nHold: seek with left / right";
+"ext.tv.remote.transportShortcuts.instant" = "Press: play / pause immediately";
+"ext.tv.settings.remoteMultiPress" = "Remote Multi-Press & Hold-to-Seek";
+"ext.tv.settings.remoteMultiPress.desc" = "Use double-press for next track and hold to seek. Turn off for instant single-press play/pause.";
+"ext.tv.settings.remoteTriplePress" = "Triple-Press Play / Pause";
+"ext.tv.settings.remoteTriplePress.desc" = "Triple-press Play / Pause to restart or go to the previous track (skips back in spoken word). Adds a short delay to double-press next track.";
 
 "tv_complete_artist_artwork" = "Complete Artist Artwork";
 

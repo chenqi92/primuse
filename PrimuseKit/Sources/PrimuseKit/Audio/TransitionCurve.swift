@@ -22,6 +22,10 @@ public enum TransitionCurve: Equatable, Sendable {
     case equalPowerOutWithin(fraction: Double)
     /// Equal-power in that is finished after the first `fraction` of the blend.
     case equalPowerInWithin(fraction: Double)
+    /// The outgoing song keeps its level and fades out only over the last
+    /// `fraction` of the blend: it still reaches silence at the end, so a blend
+    /// that ends mid-song does not cut it off at full level.
+    case equalPowerOutLate(fraction: Double)
 
     /// The factor applied to the song's own program volume, 0...1.
     public func gain(at progress: Double) -> Double {
@@ -36,6 +40,9 @@ public enum TransitionCurve: Equatable, Sendable {
             return cos(Self.compressed(p, into: fraction) * .pi / 2)
         case .equalPowerInWithin(let fraction):
             return sin(Self.compressed(p, into: fraction) * .pi / 2)
+        case .equalPowerOutLate(let fraction):
+            // 前段保持原音量,最后 `fraction` 那段按等功率收到 0(离结尾的那一截压进 `fraction`)。
+            return sin(Self.compressed(1 - p, into: fraction) * .pi / 2)
         }
     }
 

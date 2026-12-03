@@ -23,6 +23,8 @@ def sample_config(real):
     r["observable-class-body"]["baseline"] = "gate/observable.tsv"
     r["library-scale"]["baseline"] = "gate/library-scale.tsv"
     r["layering"].update({"roots": [KIT_SRC + "/"], "baseline": "gate/layering.tsv"})
+    r["mac-window-chrome"].update({"roots": [APP], "exclude": [APP + "Resources-iOS/**"],
+                                   "baseline": "gate/mac-window-chrome.tsv"})
     r["kit-layout"].update({"source_root": KIT_SRC, "test_root": KIT_TEST,
                             "allowed_root_files": [KIT_SRC + "/Constants.swift"], "test_dirs_without_source": ["Support"]})
     r["project-file"].update({"spec": "project.yml", "project": "App.xcodeproj/project.pbxproj"})
@@ -263,6 +265,57 @@ def test_layering(t):
     t.expect("layering", "App 模块可以导入", {APP + "V.swift": "import SwiftUI\n"}, 0)
     t.expect("layering", "基线内", {KIT_SRC + "/UI/View.swift": "import SwiftUI\n",
                                    "gate/layering.tsv": "# h\nKit/Sources/Kit/UI/View.swift\t1\n"}, 0)
+
+
+def test_mac_window_chrome(t):
+    rule_id = "mac-window-chrome"
+    page = "struct V: View {\n    var body: some View {\n        Text(\"a\")\n%s    }\n}\n"
+    plain = page % "            .navigationTitle(\"t\")\n"
+    t.expect(rule_id, "没有围起来的 navigationTitle", {APP + "V.swift": plain}, 1, contains=".navigationTitle")
+    t.expect(rule_id, "toolbarTitleDisplayMode、searchable 和 toolbar 也算",
+             {APP + "V.swift": page % ("            .toolbarTitleDisplayMode(.inline)\n            .searchable(text: $q)\n"
+                                       "            .toolbar { ToolbarItem { Text(\"x\") } }\n")}, 3)
+    t.expect(rule_id, "有提示怎么改", {APP + "V.swift": plain}, 1, contains="基线 0 处", severity="error")
+    ios = page % "            #if os(iOS)\n            .navigationTitle(\"t\")\n            .toolbar { }\n            #endif\n"
+    t.expect(rule_id, "围进 os(iOS)", {APP + "V.swift": ios}, 0)
+    t.expect(rule_id, "围进 os(tvOS)、!os(macOS)、canImport(UIKit)",
+             {APP + "V.swift": page % ("            #if os(tvOS)\n            .navigationTitle(\"a\")\n            #endif\n"
+                                       "            #if !os(macOS)\n            .navigationTitle(\"b\")\n            #endif\n"
+                                       "            #if canImport(UIKit)\n            .navigationTitle(\"c\")\n            #endif\n")}, 0)
+    t.expect(rule_id, "os(iOS) || os(tvOS) 与 os(iOS) && !targetEnvironment(macCatalyst)",
+             {APP + "V.swift": page % ("            #if os(iOS) || os(tvOS)\n            .navigationTitle(\"a\")\n            #endif\n"
+                                       "            #if os(iOS) && !targetEnvironment(macCatalyst)\n            .navigationTitle(\"b\")\n"
+                                       "            #endif\n")}, 0)
+    t.expect(rule_id, "#if os(macOS) 里的算", {APP + "V.swift": page % "            #if os(macOS)\n            .navigationTitle(\"t\")\n            #endif\n"}, 1)
+    t.expect(rule_id, "#else 分支：os(iOS) 的 else 是 Mac",
+             {APP + "V.swift": page % "            #if os(iOS)\n            .padding()\n            #else\n            .navigationTitle(\"t\")\n            #endif\n"}, 1)
+    t.expect(rule_id, "#else 分支：os(macOS) 的 else 不是 Mac",
+             {APP + "V.swift": page % "            #if os(macOS)\n            .padding()\n            #else\n            .navigationTitle(\"t\")\n            #endif\n"}, 0)
+    t.expect(rule_id, "#elseif os(iOS) 是围起来的",
+             {APP + "V.swift": page % ("            #if os(macOS)\n            .padding()\n            #elseif os(iOS)\n"
+                                       "            .navigationTitle(\"t\")\n            #else\n            .padding(1)\n            #endif\n")}, 0)
+    t.expect(rule_id, "嵌套：外层 os(iOS) 里的内层 #if 也围着",
+             {APP + "V.swift": page % ("            #if os(iOS)\n            #if DEBUG\n            .navigationTitle(\"t\")\n"
+                                       "            #endif\n            #endif\n")}, 0)
+    t.expect(rule_id, "嵌套：#endif 之后又回到 Mac",
+             {APP + "V.swift": page % ("            #if os(iOS)\n            .padding()\n            #endif\n"
+                                       "            .navigationTitle(\"t\")\n")}, 1)
+    t.expect(rule_id, "自定义编译标志说不准，按会编译算",
+             {APP + "V.swift": page % "            #if FEATURE_X\n            .navigationTitle(\"t\")\n            #endif\n"}, 1)
+    t.expect(rule_id, "只改可见性的 toolbar 不算",
+             {APP + "V.swift": page % ("            .toolbar(.hidden, for: .windowToolbar)\n"
+                                       "            .toolbar(removing: .title)\n")}, 0)
+    t.expect(rule_id, "字符串、注释和别的名字不算",
+             {APP + "V.swift": page % ("            // .navigationTitle(\"t\")\n            .help(\".toolbar { }\")\n"
+                                       "            .navigationSubtitle(\"s\")\n            .toolbarBackground(.hidden)\n")}, 0)
+    t.expect(rule_id, "声明同名函数不算", {APP + "V.swift": "extension View {\n    func navigationTitle(_ t: String) -> some View { self }\n}\n"}, 0)
+    t.expect(rule_id, "不在根目录里的文件不查", {"Other/V.swift": plain}, 0)
+    t.expect(rule_id, "排除的目录不查", {APP + "Resources-iOS/V.swift": plain}, 0)
+    t.expect(rule_id, "基线内", {APP + "V.swift": plain, "gate/mac-window-chrome.tsv": "# h\nApp/V.swift\tnavigationTitle\t1\n"}, 0)
+    t.expect(rule_id, "超出基线", {APP + "V.swift": page % "            .navigationTitle(\"a\")\n            .navigationTitle(\"b\")\n",
+                                   "gate/mac-window-chrome.tsv": "# h\nApp/V.swift\tnavigationTitle\t1\n"}, 1, contains="基线 1 处，现在 2 处")
+    ctx = t.expect(rule_id, "改好之后基线可以收紧", {APP + "V.swift": ios, "gate/mac-window-chrome.tsv": "# h\nApp/V.swift\tnavigationTitle\t1\n"}, 0)
+    t.check(rule_id, "收紧提示", ctx.tighten == [(rule_id, ("App/V.swift", "navigationTitle"), 1, 0)], str(ctx.tighten))
 
 
 def pbxproj(files_by_target):
@@ -555,7 +608,7 @@ def test_git_trees(t):
 def run(real_config, out):
     config = sample_config(real_config)
     runner = Runner(config, out)
-    for test in (test_file_size, test_observable, test_library_scale, test_library_scale_generic, test_kit_layout, test_layering, test_project_file,
+    for test in (test_file_size, test_observable, test_library_scale, test_library_scale_generic, test_kit_layout, test_layering, test_mac_window_chrome, test_project_file,
                  test_localization, test_baseline_integrity, test_commit_message, test_tests_with_code, test_external,
                  test_plumbing, test_git_trees):
         try:

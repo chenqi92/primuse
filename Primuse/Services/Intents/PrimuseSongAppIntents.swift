@@ -40,7 +40,9 @@ final class SiriSongSuggestionCache {
             pending?.task.cancel()
             cached = nil
             pending = (inputs, UUID(), Task.detached(priority: .utility) {
-                await selecting()
+                let job = HeavyJobLedger.begin("siri.songs")
+                defer { HeavyJobLedger.end(job) }
+                return await selecting()
             })
         }
         guard let request = pending else { return nil }

@@ -40,6 +40,12 @@
       "forbidden_imports": ["SwiftUI", "UIKit", "AppKit", "Cocoa", "WatchKit", "TVUIKit", "CarPlay"],
       "baseline": "scripts/gate/baselines/layering.tsv"
     },
+    "mac-window-chrome": {
+      "severity": "error",
+      "roots": ["Primuse/"],
+      "exclude": ["Primuse/Resources-iOS/**"],
+      "baseline": "scripts/gate/baselines/mac-window-chrome.tsv"
+    },
     "project-file": {
       "severity": "error",
       "script": "scripts/check-pbxproj.py",

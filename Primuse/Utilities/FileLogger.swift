@@ -1100,7 +1100,7 @@ final class RuntimeDiagnosticsSampler: @unchecked Sendable {
 /// 所以缓冲区先开好, 读栈用 `vm_read_overwrite` 而不是直接解引用, 符号化放在恢复之后。
 /// 只支持 arm64(真机与 Apple 芯片的 Mac); 模拟器上返回空。
 enum MainThreadStackSampler {
-    static let maximumFrames = 32
+    static let maximumFrames = 48
 
     static func capture(thread: thread_t) -> [UInt] {
         #if arch(arm64)

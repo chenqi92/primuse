@@ -619,8 +619,10 @@ struct MacHomeView: View {
                     columns: [GridItem(.adaptive(minimum: 200, maximum: 320), spacing: PMSpace.m)],
                     spacing: PMSpace.m
                 ) {
-                    ForEach(0..<6, id: \.self) { _ in
-                        skeletonCard { Color.clear.frame(height: 84) }
+                    ForEach(0..<6, id: \.self) { @Sendable _ in // 网格嵌在页面的 LazyVStack 里,异步渲染帧会在别的线程上现建格子,见 `LazyItemCell`
+                        LazyItemCell {
+                            skeletonCard { Color.clear.frame(height: 84) }
+                        }
                     }
                 }
                 .frame(height: 84 * 2 + PMSpace.m, alignment: .top)
@@ -650,13 +652,15 @@ struct MacHomeView: View {
                     alignment: .leading,
                     spacing: PMSpace.l
                 ) {
-                    ForEach(0..<12, id: \.self) { index in
-                        VStack(alignment: .leading, spacing: PMSpace.s8) {
-                            RoundedRectangle(cornerRadius: PMRadius.m, style: .continuous)
-                                .fill(PMColor.glassBtn)
-                                .aspectRatio(1, contentMode: .fit)
-                            homeSkeletonBlock(width: 96 + CGFloat((index % 3) * 14), height: 12)
-                            homeSkeletonBlock(width: 64, height: 10)
+                    ForEach(0..<12, id: \.self) { @Sendable index in // 网格嵌在页面的 LazyVStack 里,异步渲染帧会在别的线程上现建格子,见 `LazyItemCell`
+                        LazyItemCell {
+                            VStack(alignment: .leading, spacing: PMSpace.s8) {
+                                RoundedRectangle(cornerRadius: PMRadius.m, style: .continuous)
+                                    .fill(PMColor.glassBtn)
+                                    .aspectRatio(1, contentMode: .fit)
+                                homeSkeletonBlock(width: 96 + CGFloat((index % 3) * 14), height: 12)
+                                homeSkeletonBlock(width: 64, height: 10)
+                            }
                         }
                     }
                 }
@@ -670,16 +674,18 @@ struct MacHomeView: View {
                     alignment: .leading,
                     spacing: PMSpace.m
                 ) {
-                    ForEach(0..<8, id: \.self) { _ in
-                        HStack(spacing: 10) {
-                            homeSkeletonBlock(width: 40, height: 40, cornerRadius: PMRadius.s)
-                            VStack(alignment: .leading, spacing: PMSpace.s) {
-                                homeSkeletonBlock(width: 140, height: 12)
-                                homeSkeletonBlock(width: 90, height: 10)
+                    ForEach(0..<8, id: \.self) { @Sendable _ in // 网格嵌在页面的 LazyVStack 里,异步渲染帧会在别的线程上现建格子,见 `LazyItemCell`
+                        LazyItemCell {
+                            HStack(spacing: 10) {
+                                homeSkeletonBlock(width: 40, height: 40, cornerRadius: PMRadius.s)
+                                VStack(alignment: .leading, spacing: PMSpace.s) {
+                                    homeSkeletonBlock(width: 140, height: 12)
+                                    homeSkeletonBlock(width: 90, height: 10)
+                                }
+                                Spacer(minLength: 0)
                             }
-                            Spacer(minLength: 0)
+                            .frame(height: 52)
                         }
-                        .frame(height: 52)
                     }
                 }
                 .frame(height: 52 * 2 + PMSpace.m, alignment: .top)
@@ -1263,19 +1269,21 @@ struct MacHomeView: View {
                                    count: mosaicLayout.columns),
                     spacing: 8
                 ) {
-                    ForEach(Array(mosaicLayout.songs.enumerated()), id: \.element.id) { idx, song in
-                        CachedArtworkView(
-                            coverRef: song.coverArtFileName, songID: song.id,
-                            size: Self.mosaicSide / CGFloat(mosaicLayout.columns),
-                            cornerRadius: PMRadius.m,
-                            sourceID: song.sourceID, filePath: song.filePath,
-                            fileFormat: song.fileFormat,
-                            fillsProposedSize: true
-                        )
-                        .aspectRatio(1, contentMode: .fit)
-                        .shadow(color: .black.opacity(0.22), radius: 6, y: 3)
-                        .rotationEffect(.degrees(Self.mosaicTilt[idx % Self.mosaicTilt.count]))
-                        .offset(y: Self.mosaicYOffset[idx % Self.mosaicYOffset.count])
+                    ForEach(Array(mosaicLayout.songs.enumerated()), id: \.element.id) { @Sendable idx, song in // 网格嵌在页面的 LazyVStack 里,异步渲染帧会在别的线程上现建格子,见 `LazyItemCell`
+                        LazyItemCell {
+                            CachedArtworkView(
+                                coverRef: song.coverArtFileName, songID: song.id,
+                                size: Self.mosaicSide / CGFloat(mosaicLayout.columns),
+                                cornerRadius: PMRadius.m,
+                                sourceID: song.sourceID, filePath: song.filePath,
+                                fileFormat: song.fileFormat,
+                                fillsProposedSize: true
+                            )
+                            .aspectRatio(1, contentMode: .fit)
+                            .shadow(color: .black.opacity(0.22), radius: 6, y: 3)
+                            .rotationEffect(.degrees(Self.mosaicTilt[idx % Self.mosaicTilt.count]))
+                            .offset(y: Self.mosaicYOffset[idx % Self.mosaicYOffset.count])
+                        }
                     }
                 }
                 // 留点内边距, 让倾斜出界的封面角不被 hero 圆角裁掉。
@@ -1533,11 +1541,13 @@ struct MacHomeView: View {
                 alignment: .leading,
                 spacing: PMSpace.l
             ) {
-                ForEach(model.snapshot.recentlyAddedAlbums.prefix(12)) { album in
-                    MacHomeDetailLink(album: album) {
-                        MacHomeAlbumCard(album: album)
+                ForEach(model.snapshot.recentlyAddedAlbums.prefix(12)) { @Sendable album in // 网格嵌在页面的 LazyVStack 里,异步渲染帧会在别的线程上现建格子,见 `LazyItemCell`
+                    LazyItemCell {
+                        MacHomeDetailLink(album: album) {
+                            MacHomeAlbumCard(album: album)
+                        }
+                        .contextMenu { Toggle("home_show_preview_albums", isOn: $showsExternalAlbums) }
                     }
-                    .contextMenu { Toggle("home_show_preview_albums", isOn: $showsExternalAlbums) }
                 }
             }
         }

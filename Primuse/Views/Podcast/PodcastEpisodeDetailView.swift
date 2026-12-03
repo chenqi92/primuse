@@ -29,6 +29,7 @@ struct PodcastEpisodeDetailView: View {
                 ContentUnavailableView("podcast_episode_missing", systemImage: ListeningSpace.podcast.systemImage)
             }
         }
+        .podcastPushedPageChrome()
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -388,6 +389,7 @@ struct PodcastEpisodeFeedView: View {
             }
         }
         .listStyle(.plain)
+        .podcastPushedPageChrome()
         #if os(iOS)
         .navigationTitle("podcast_latest_episodes")
         .navigationBarTitleDisplayMode(.inline)

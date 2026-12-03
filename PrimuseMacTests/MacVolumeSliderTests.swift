@@ -148,4 +148,96 @@ final class MacVolumeSliderTests: XCTestCase {
         XCTAssertEqual(slider.doubleValue, volume, accuracy: 0.0001)
     }
 }
+
+@MainActor
+final class MacPlaybackBarDragHandleVisibilityTests: XCTestCase {
+    private struct HostedHandleProbe: View {
+        let onPreview: (MacPlaybackBarDrop.Preview?) -> Void
+
+        var body: some View {
+            Color.clear
+                .frame(width: 320, height: PMSize.bottomBar)
+                .overlay(alignment: .top) {
+                    HostedDragHandleRepresentable(onPreview: onPreview)
+                        .frame(width: 48, height: 12)
+                }
+        }
+    }
+
+    private struct HostedDragHandleRepresentable: NSViewRepresentable {
+        let onPreview: (MacPlaybackBarDrop.Preview?) -> Void
+
+        func makeNSView(context: Context) -> MacPlaybackBarDragHandleView {
+            MacPlaybackBarDragHandleView(frame: .zero)
+        }
+
+        func updateNSView(_ nsView: MacPlaybackBarDragHandleView, context: Context) {
+            nsView.onPreview = onPreview
+        }
+    }
+
+    func testDragHandleDrawsNoVisibleLineWhileKeepingHitTestAndDragBehavior() throws {
+        _ = NSApplication.shared
+        let placement = MacPlaybackBarPlacement.shared
+        placement.set(.docked)
+        defer { placement.set(.docked) }
+
+        var latestPreview: MacPlaybackBarDrop.Preview?
+        let host = NSHostingView(rootView: HostedHandleProbe { latestPreview = $0 })
+        let window = NSWindow(
+            contentRect: NSRect(x: 180, y: 160, width: 320, height: 420),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 420))
+        host.frame = NSRect(x: 0, y: 0, width: 320, height: PMSize.bottomBar)
+        container.addSubview(host)
+        window.contentView = container
+        host.layoutSubtreeIfNeeded()
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+
+        let hitPointInContainer = NSPoint(x: 160, y: PMSize.bottomBar - 6)
+        let hitView = container.hitTest(hitPointInContainer)
+        let handle = try XCTUnwrap(hitView as? MacPlaybackBarDragHandleView)
+        XCTAssertFalse(handle.mouseDownCanMoveWindow)
+
+        for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+            handle.appearance = NSAppearance(named: appearanceName)
+            let bitmap = try XCTUnwrap(handle.bitmapImageRepForCachingDisplay(in: handle.bounds))
+            handle.cacheDisplay(in: handle.bounds, to: bitmap)
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide {
+                    let alpha = bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0
+                    XCTAssertEqual(alpha, 0, accuracy: 0.001, "Expected no visible grip pixel at (\(x), \(y)) in \(appearanceName.rawValue)")
+                }
+            }
+        }
+
+        func mouseEvent(_ type: NSEvent.EventType, y: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type,
+                location: CGPoint(x: 160, y: y),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 1,
+                pressure: 1
+            ))
+        }
+
+        handle.mouseDown(with: try mouseEvent(.leftMouseDown, y: PMSize.bottomBar - 6))
+        handle.mouseDragged(with: try mouseEvent(.leftMouseDragged, y: PMSize.bottomBar + 40))
+        XCTAssertEqual(latestPreview?.mode, .floating)
+        handle.mouseUp(with: try mouseEvent(.leftMouseUp, y: PMSize.bottomBar + 40))
+        XCTAssertNil(latestPreview)
+        XCTAssertEqual(placement.mode, .floating)
+    }
+}
 #endif

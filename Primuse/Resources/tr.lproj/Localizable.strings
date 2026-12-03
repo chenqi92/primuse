@@ -445,7 +445,6 @@
 "offline_downloading" = "İndiriliyor";
 "tag_editor_menu" = "Etiketleri Düzenle";
 "smart_field_albumTitle" = "Albüm";
-"stats_server_heatmap_footer" = "Her hücre, ayrı bir sunucu geçmişi olayından türetilir; yerel tarih eklenmez.";
 "immersive_demo_lyric_08" = "Gece pencerenin yanında yavaşça hareket ediyor";
 "settings_appletv_section" = "Apple TV";
 "Fill Missing" = "Eksik Doldur";
@@ -508,8 +507,6 @@
 "source_cache_progress_format" = "%@ indirildi, %@ kaldı";
 "local_import_reason_unsupported" = "Desteklenmeyen format";
 "source_diag_advice_network_message" = "Primuse mevcut ağ üzerinden kaynağa ulaşamadı.";
-"stats_source_local" = "Bu Cihaz";
-"stats_source_all" = "Tümü";
 "stats_merged_note_counts_only" = "Bazı sunucular yalnızca toplam sayıları bildirir: tüm zamanların sıralamalarında sayılırlar ancak günlük veya saatlik grafiklerde ve hafta, ay, yıl aralıklarında yer almazlar.";
 "stats_merged_note_duration" = "Sunuculardaki çalmaların dinleme süresi yoktur; bu yüzden toplam süre yalnızca süresi bilinen çalmaları kapsar.";
 "scraper_warn_non_get_requests" = "Bu üst veri alma betiği, GET olmayan istekler gönderebilir.";
@@ -781,7 +778,6 @@
 "ftp_config" = "FTP Ayarlar";
 "recently_deleted_playlists" = "Çalma listeleri";
 "Title + Artist + Cover + Progress + Lyrics" = "Başlık + Sanatçı + Kapak + İlerleme + Şarkı Sözleri";
-"stats_server_last_played" = "Son Çalınma";
 "DoP requires a compatible USB DAC" = "DoP uyumlu bir USB DAC gerektirir";
 "recently_deleted_sources" = "Müzik kaynakları";
 "album_grid_count_sort_format" = "%1$d/%2$d albümleri · %3$@'ye göre sıralanmıştır";
@@ -835,9 +831,28 @@
 "silence_skipping_desc" = "Akıllı geçişler duyulabilir sınırları otomatik olarak analiz eder. Bu anahtarlar aynı zamanda sıradan oynatma sırasında sınır sessizliğini de atlar. Yüksek Doğruluk modu ses sınırlarını değiştirmeden bırakır.";
 "keep_albums_as_mastered" = "Albümleri olduğu gibi koru";
 "keep_albums_as_mastered_desc" = "Bir albümün ardışık parçaları, geçiş efekti olmadan kesintisiz çalar.";
+"saved_transition_menu" = "Sonraki Şarkıya Geçişi Kaydet";
+"saved_transition_editor_title" = "Sonraki Şarkıya Geçiş";
+"saved_transition_blend_start" = "Karışım Başlangıcı";
+"saved_transition_before_end %@" = "Bu şarkının bitmesine %@ kala";
+"saved_transition_next_start" = "Sonraki Şarkının Başlangıcı";
+"saved_transition_length" = "Karışım Süresi";
+"saved_transition_curve" = "Geçiş Eğrisi";
+"saved_transition_curve_smooth" = "Yumuşak";
+"saved_transition_curve_linear" = "Doğrusal";
+"saved_transition_curve_fade_in_only" = "Yalnızca Açılma";
+"saved_transition_curve_fade_out_only" = "Yalnızca Kısılma";
+"saved_transition_preview" = "Dinle";
+"saved_transition_preview_footer" = "Karışımdan birkaç saniye önce çalmaya başlar.";
+"saved_transition_preview_unavailable" = "İlk şarkı çalarken ve ikincisi sıradaysa dinleyebilirsiniz.";
+"saved_transition_delete" = "Geçişi Sil";
+"saved_transition_crossfade_off" = "Çapraz solma kapalı. Kaydedilen geçişler yalnızca açıkken kullanılır.";
+"saved_transition_seconds %@" = "%@ sn";
+"saved_transitions" = "Kaydedilen Geçişler";
+"saved_transitions_empty" = "Henüz kaydedilen geçiş yok. Şu an çalıyor ekranındaki Daha Fazla menüsünden kaydedebilirsiniz.";
+"saved_transitions_footer" = "Çapraz solma açıkken kullanılır ve iCloud ile diğer aygıtlarınızla eşzamanlanır.";
 "a11y_enable_music_video" = "Müzik videosunu etkinleştir";
 "theme_color_palette_footer" = "Seçilen renk, uygulamada ve widget'larda kullanılır ve kapak resmi artık onu değiştirmez.";
-"stats_server_unavailable_desc" = "Tam sunucu anlık görüntüsü mevcut değil. Bağlantıyı kontrol edin ve yenileyin.";
 "ai_path_mode_automatic" = "Otomatik";
 "Go to System Settings → Privacy to re-enable" = "Yeniden etkinleştirmek için Sistem Ayarları → Gizlilik seçeneğine gidin";
 "local_import_failure_item_format" = "%1$@: %2$@";
@@ -1440,7 +1455,7 @@
 "player_blur_inactive_lyrics_description" = "Çalınan şarkıyı vurgulamak için geçerli satır dışındaki senkronize şarkı sözlerini hafifçe bulanıklaştırın.";
 "player_lyrics_motion" = "Satır geçişi";
 "player_lyrics_motion_pulse" = "Nabız";
-"player_lyrics_motion_description" = "Nabız: geçerli satır büyür, hafifçe yaylanır ve vurgulanan boyutuna döner. Kademeli: Satır değiştiğinde alttaki sözler birbiri ardına gelir ve hafif bir yay etkisiyle yerine oturur; geçerli satırdan uzaklaştıkça daha soluk ve bulanık görünür. Akıcı: Tüm sözler birlikte sonraki satıra kayar. Hareketi Azalt veya Düşük Güç Modu açıkken ya da cihaz ısındığında her zaman Akıcı kullanılır.";
+"player_lyrics_motion_description" = "Nabız: geçerli satır büyür, hafifçe yaylanır ve vurgulanan boyutuna döner. Kademeli: Satır değiştiğinde alttaki sözler birbiri ardına gelir ve hafif bir yay etkisiyle yerine oturur; geçerli satırdan uzaklaştıkça daha soluk görünür. Akıcı: Tüm sözler birlikte sonraki satıra kayar. Hareketi Azalt veya Düşük Güç Modu açıkken ya da cihaz ısındığında her zaman Akıcı kullanılır.";
 "player_lyrics_motion_standard" = "Akıcı";
 "player_lyrics_motion_cascade" = "Kademeli";
 "tag_editor_lyrics_server_unsupported" = "Bu medya sunucusu şarkı sözlerini geri yazmayı desteklemiyor.";
@@ -1689,6 +1704,17 @@
 "back_to_options" = "Geri";
 "apple_music_library_syncing" = "Apple Music arşivi senkronize ediliyor…";
 "keyboard_shortcuts_not_set" = "Ayarlanmadı";
+"keyboard_shortcuts_navigation_section" = "Gezinme ve Paneller";
+"keyboard_shortcuts_builtin_hint" = "Yerleşik kısayollar: ⌘1–⌘6 kenar çubuğu bölümlerini değiştirir; Şarkı Sözü Düzenleyici’de: Boşluk (Oynat/Duraklat), T (Zaman damgası), ←/→ (Satır değiştir), ⌥←/⌥→ (3 sn atla), [ / ] (±0,1 sn ayarla), ⌘Z/⇧⌘Z (Geri Al/Yinele) ve ⌘S (Kaydet).";
+"keyboard_shortcut_seek_forward" = "10 sn İleri Sar";
+"keyboard_shortcut_seek_backward" = "10 sn Geri Sar";
+"keyboard_shortcut_toggle_mute" = "Sesi Kapat / Aç";
+"keyboard_shortcut_toggle_like" = "Çalan Parçayı Beğen / Kaldır";
+"keyboard_shortcut_toggle_queue" = "Sırayı Göster / Gizle";
+"keyboard_shortcut_toggle_now_playing" = "Şimdi Çalınanı Göster / Gizle";
+"keyboard_shortcut_edit_tags" = "Parça Etiketlerini Düzenle";
+"keyboard_shortcut_navigate_back" = "Geri Git";
+"keyboard_shortcut_navigate_forward" = "İleri Git";
 "local_import_copy_title" = "Primuse'ye kopyala";
 "ai_listening_context_consent" = "Asgari dinleme tercihleri ve aday şarkı bilgilerinin gönderilmesine izin ver";
 "smart_mac_match" = "Maç";
@@ -2145,7 +2171,6 @@
 "apply_changes" = "Değişiklikleri Uygula";
 "search_ai_success_format" = "%@ aktif — %d akıllı eşleşmeler bulundu";
 "relay_share_access_code_key_footer" = "Şifrelenmiş bir paylaşımın hâlâ tam bağlantıya veya ayrı şifre çözme anahtarına ihtiyacı vardır; kısa kod tek başına şifreyi çözemez.";
-"stats_server_refresh" = "Sunucudan Yenile";
 "song_details_check_source" = "Kaynağı kontrol et";
 "scrape_word_level_suffix" = " · kelime senkronizasyonu";
 "Apple Music · Authorized" = "Apple Music · Yetkili";
@@ -2311,7 +2336,6 @@
 "lyrics_transcription_status_ready" = "Hazır";
 "radio_test_playback" = "Test Yayını";
 "source_info" = "Kaynak Bilgisi";
-"stats_server_authoritative" = "Sunucu verileri esas alınır";
 "send_to_tv_need_icloud" = "Ayarlar'da senkronizasyonu etkinleştirin → iCloud Önce senkronizasyon";
 "track_label" = "Parça";
 "lyrics_editor_paste_parsed %lld" = "%lld satıra ayrıldı";
@@ -2338,8 +2362,6 @@
 "desktop_widget_sync_footer" = "Geçerli oynatma durumunu macOS masaüstü widget'ına aktarın, böylece neyin oynatıldığını görebilir ve Primuse'ye geri dönmeden onu kontrol edebilirsiniz.";
 "fnmusic_access_code_hint" = "Yalnızca FN Connect erişim kodu koruması etkinleştirildiğinde girin. Anahtarlıkta güvenli bir şekilde saklanır.";
 "carplay_albums_title" = "Albümler";
-"stats_server_source" = "Sunucu Kaynağı";
-"stats_server_summary" = "Özet";
 "radio_stop" = "Durdur";
 "theme_color_rose" = "Gül";
 "theme_color_magenta" = "Macenta";
@@ -2388,7 +2410,6 @@
 "version" = "Versiyon";
 "local_reference_permission_missing" = "Primuse artık bu dosyaya veya klasöre erişemez. Erişimi geri yüklemek için tekrar ekleyin.";
 "metadata_writeback_stage_edit" = "üst veri yazma ve doğrulama";
-"stats_server_event_boundary" = "Bu sunucu tek tek çalmaların zaman damgalarını gösterir, dolayısıyla aralıklar ve günlük etkinlikler sunucu geçmişini kullanır. Gerçek dinlenme süresini göstermez, dolayısıyla toplam süre gösterilmez.";
 "family_sharing_shared_sources" = "NAS / bulut / Apple Music kaynakları";
 "ai_connection_success" = "Bağlantı başarılı oldu";
 "relay_share_allow_download" = "Orijinal İndirmeye İzin Ver";
@@ -2605,7 +2626,6 @@
 "ai_audio_transcription_fallback_success_format" = "Birincil hizmet kullanılamadığından %@ transkripti tamamladı. Kaydetmeden önce inceleyin.";
 "dual_line_lyrics" = "İki satırlık şarkı sözleri";
 "playlist_import_matched_count_format" = "%d eşleşti";
-"stats_server_last_updated" = "Son Güncelleme";
 "radio_manage_delete_count %lld" = "%lld İstasyonlarını Sil";
 "Resume the current Primuse song or radio station." = "Geçerli Primuse şarkısını veya radyo istasyonunu sürdürün.";
 "synology_auth_error_401" = "Hesap devre dışı bırakıldı.";
@@ -2613,7 +2633,6 @@
 "duration_label" = "Süre";
 "scrobble_validate" = "Doğrula";
 "theme_color_red" = "Kırmızı";
-"stats_data_source" = "Veri Kaynağı";
 "renderer_friendly_name_format" = "%1$@ · %2$@";
 "Scrape Song" = "Şarkının üst verilerini bul";
 "Sync Channel" = "Senkronizasyon Kanalı";
@@ -2761,12 +2780,15 @@
 "library_preparing" = "Arşiv hazırlanıyor…";
 "library_upgrade_failed_title" = "Arşiv açılamadı";
 "library_upgrade_failed_message" = "Müziğiniz, çalma listeleriniz ve dinleme geçmişiniz hâlâ bu aygıtta. Hiçbir şey silinmedi. Boş alan olduğundan emin olun, ardından uygulamayı kapatıp yeniden açın.";
+"library_upgrade_rebuilding_groups" = "Albümler ve sanatçılar düzenleniyor…";
+"library_upgrade_keep_open_hint" = "Arşiv bu sürüm için güncelleniyor. Lütfen uygulamayı açık tutun.";
+"library_snapshot_updating_title" = "Arşiviniz güncelleniyor…";
+"library_snapshot_keep_open_hint" = "Arşiv güncellemesi uygulanıyor. Lütfen uygulamayı açık tutun.";
 "tag_editor_writeback_error_title" = "Müzik Dosyası Yazılamıyor";
 "family_sharing_title" = "Aile Paylaşımı";
 "in progress" = "devam ediyor";
 "source_diag_advice_path_message" = "Seçilen yol açılamıyor.";
 "ai_authentication_style_automatic" = "Otomatik";
-"stats_server_aggregate_boundary" = "Bu sunucu yalnızca tüm zamanların oynatma sayısını ve en son çalınma zamanını gösterir. Haftalık, aylık ve yıllık toplamlar, ısı haritaları ve dinleme süresi kasıtlı olarak gösterilmiyor.";
 "Cross-Process Data Sharing" = "İşlemler Arası Veri Paylaşımı";
 "error_scrobble_network %@" = "Scrobbling ağ hatası: %@";
 "apple_music_lyrics_not_available" = "Apple Music'nin resmi senkronize şarkı sözleri üçüncü taraf uygulamalara açık değildir. Bunları görüntülemek için Apple Music'yi açın veya harici şarkı sözlerini eşleştirmek için şarkı menüsündeki üst verileri almayı kullanın.";
@@ -2818,6 +2840,7 @@
 "player_empty_message" = "Arşivden birini seçin veya soldan arayın.";
 "artwork_upload_failed" = "Yapıt Güncellenemedi";
 "metadata_writeback_error_unsupported" = "Bu müzik kaynağı veya ses formatı, gömülü üst veri geri yazmayı desteklemez.";
+"metadata_writeback_error_unsupported_tag_layout" = "Bu dosyanın etiket yapısına henüz yazılamıyor. Değişiklik yalnızca Primuse'ta kaydedildi.";
 "stats_hours_minutes_format" = "%d sa %d dk";
 "ai_models_empty" = "Hizmet hiçbir model döndürmedi. Yine de manuel olarak bir tane girebilirsiniz.";
 "apple_music_library_sync_timeout" = "Apple Music senkronizasyonu zaman aşımına uğradı. Müzik izinlerini kontrol edin veya daha sonra tekrar deneyin.";
@@ -3435,6 +3458,10 @@
 "metadata_status_unreadable" = "Okunamayan Etiketler";
 "scrape_writeback_sidecar" = "Yan dosyaya geri yazma";
 "artist_appears_on" = "Yer Aldığı Albümler";
+"artist_sections_title" = "Bölümleri Düzenle";
+"artist_sections_settings_label" = "Sanatçı Sayfası Bölümleri";
+"artist_sections_footer" = "Yeniden sıralamak için sürükleyin. Kapattığınız bölümler gizlenir. “Tüm Şarkılar” her zaman en altta kalır.";
+"artist_section_latest_release" = "En Yeni Yayın";
 "lyrics_editor_add_line" = "Satır ekle";
 "Speed" = "Hız";
 "equalizer" = "Ekolayzır";
@@ -3448,7 +3475,6 @@
 "send_to_tv_add_source" = "Bunun yerine yeni bir müzik kaynağı ekleyin";
 "%@ · Current %@ · App Store %@" = "%@ · Mevcut %@ · App Store %@";
 "playback_settings" = "Oynatma Ayarları";
-"stats_server_never_played" = "Hiçbir zaman";
 "scrape_candidate_select_hint" = "Soldaki adaylardan bir sonuç seçin";
 "smart_field_dateAdded" = "Eklenme Tarihi";
 "ai_provider_detail_section" = "Güncel Hizmet";
@@ -3883,6 +3909,13 @@
 "Fruit fly hearing circuit in the Neural Resonance effect" = "Sinirsel Rezonans efektindeki meyve sineği işitme devresi";
 "lyrics_translation_overall_footer" = "Sistem veya akıllı çeviriyi kullanarak çevrilmiş metni her satırın altında gösterin.";
 "playback_menu" = "Oynatma";
+"ios_keyboard_navigation_menu" = "Gezinme";
+"ios_keyboard_seek_forward" = "10 sn İleri Sar";
+"ios_keyboard_seek_backward" = "10 sn Geri Sar";
+"ios_keyboard_toggle_like" = "Çalan Parçayı Beğen / Kaldır";
+"ios_keyboard_toggle_now_playing" = "Şimdi Çalınanı Göster / Gizle";
+"ios_keyboard_toggle_queue" = "Sırayı Göster / Gizle";
+"ios_keyboard_navigate_back" = "Geri";
 "Last 30 Days" = "Son 30 Gün";
 "songs_export_failed" = "Dışa Aktarma Başarısız";
 "Copied" = "Kopyalandı";
@@ -5773,11 +5806,6 @@
 "menu_bar_icon_only_with_lyrics_island" = "Şarkı sözü adası görünürken menü çubuğunda yalnızca simgeyi göster";
 
 // Native server listening history
-"stats_server_recorded_plays" = "Kaydedilen çalmalar";
-"stats_server_all_time_plays" = "Tüm zamanlardaki çalmalar";
-"stats_server_hourly_title" = "Günün saatine göre çalmalar";
-"stats_server_hourly_footer" = "Sunucunun kaydettiği saate göre gruplandırılır · çalmalar. Scrobble zamanı, kullanılan oynatıcıya bağlıdır.";
-"stats_server_navidrome_history_boundary" = "Tümü görünümünde sıralamalar varsayılan olarak sunucunun toplam playCount sayaçlarını (tarihsiz geçmiş dahil) kullanır. Grafikler ve dönemler, tarih uydurmadan Navidrome’un zaman damgalı geçmişini kullanır. Gerçek dinlenme süresi mevcut değildir.";
 "scrape_parts_all" = "Etiketler, kapak ve şarkı sözleri";
 "scrape_parts_lyrics_only" = "Yalnızca şarkı sözleri";
 "scrape_parts_cover_only" = "Yalnızca kapak";
@@ -6455,7 +6483,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Bu şarkı sözleri LRC metnine sığmıyor";
 "lyrics_editor_source_text_unavailable_title" = "LRC metni olarak düzenlenemez";
 "lyrics_editor_source_text_unavailable_message" = "Bu şarkı sözleri sözcük zamanlaması, çeviri, arka vokal veya TTML yapısı içeriyor; LRC metni olarak yazılırsa bunlar kaybolur.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Bu şarkı sözleri sözcük zamanlaması, çeviri, arka vokal veya TTML yapısı içeriyor; LRC metni olarak yazılırsa bunlar kaybolur. Özgün dosyayı “Şarkı Sözü Kaynakları” bölümünde doğrudan düzenleyebilirsiniz.";
+"lyrics_editor_source_text_unavailable_sources_message" = "Bu şarkı sözleri açık sözcük bitişleri, çeviri, arka vokal veya TTML yapısı içeriyor; LRC metnine dönüştürülürse bunlar kaybolur (sözcük başlangıç zamanları korunur). TTML kaynağını düzenleyin veya LRC metnine dönüştürün.";
+"lyrics_editor_edit_ttml_source" = "TTML Kaynağını Düzenle";
+"lyrics_editor_convert_lrc_source" = "LRC Metnine Dönüştür";
 "lyrics_sources_title" = "Şarkı Sözü Kaynakları";
 "lyrics_sources_loading" = "Şarkı sözü dosyaları aranıyor…";
 "lyrics_sources_count %lld" = "Şarkı sözü kaynakları: %lld";
@@ -7034,12 +7064,12 @@
 "player_preview_sample_station" = "İstasyon Adı";
 "player_preview_sample_station_now" = "Şu An Yayında";
 
-"cloud_download_quota_exceeded %@" = "%@ bu ayki indirme kotasını doldurdu. Kota gelecek ay sıfırlandığında yeniden oynatabilirsiniz.";
+"cloud_download_quota_exceeded %@" = "%@ indirme trafiği yetersiz. Oynatmaya devam etmek için bulut depolamada indirme trafiği veya paket satın alın.";
 "source_diag_download_title" = "İndirme";
-"source_diag_download_ok" = "İndirme çalışıyor. Bu ayki indirme kotası henüz dolmadı.";
+"source_diag_download_ok" = "İndirme çalışıyor. İndirme trafiği kullanılabilir.";
 "source_diag_download_no_song" = "Seçilen klasörlerde şarkı bulunamadı, bu yüzden indirme denenmedi.";
-"source_diag_advice_download_quota_title" = "İndirme kotası doldu";
-"source_diag_advice_download_quota_suggestion" = "Kotanın gelecek ay sıfırlanmasını bekleyin veya bu bulut depolamanın üyeliğine geçin. Önbellekteki ve çevrimdışı şarkılar çalmaya devam eder.";
+"source_diag_advice_download_quota_title" = "İndirme trafiği yetersiz";
+"source_diag_advice_download_quota_suggestion" = "Bu bulut depolamada indirme trafiği veya paket satın alın. Önbellekteki ve çevrimdışı şarkılar çalmaya devam eder.";
 
 "source_skip_countdown %@ %lld" = "%1$@ %2$lld sn sonra bu müzik kaynağındaki şarkılar atlanacak ve diğer kaynaklardaki şarkılar çalınacak.";
 "source_skip_now" = "Şimdi atla";
@@ -8264,11 +8294,6 @@
 "song_radio_building" = "Şarkı Radyosu oluşturuluyor…";
 "song_radio_started_format" = "Şarkı Radyosu başlatıldı · sırada %d şarkı";
 "song_radio_no_matches" = "Başka benzer şarkı bulunamadı";
-"stats_server_rank_basis" = "Sıralama Ölçütü";
-"stats_server_rank_cumulative" = "Tüm Zamanlar Toplamı";
-"stats_server_rank_events" = "Kayıtlı Geçmiş";
-"stats_server_rank_cumulative_footer" = "Sunucudaki parça başı toplam playCount değerlerinden (tarihsiz geçmiş dahil) hesaplanır; Tüm zamanlardaki çalmalar ile eşleşir.";
-"stats_server_rank_events_footer" = "Zaman damgalı sunucu çalma kayıtlarından hesaplanır; seçili aralıktaki Kaydedilen çalmalar ile eşleşir.";
 "source_disabled_empty_desc" = "Bu müzik kaynağı bu aygıtta kapalı. Şarkılarına göz atmak ve çalmak için etkinleştirin.";
 "source_state_unauthorized" = "Yetkilendirme Gerekli";
 "sources_manage_action" = "Kaynakları Yönet";

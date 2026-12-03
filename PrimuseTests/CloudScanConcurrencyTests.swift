@@ -189,6 +189,7 @@ final class BaiduSnapshotConcurrencyTests: XCTestCase {
         XCTAssertEqual(result.reconciledIndex?.count, 12)
         XCTAssertEqual(other.fixture.counts.count, 7)
         XCTAssertTrue(other.fixture.counts.values.allSatisfy { $0 == 1 })
+        await waitUntilNoListingIsActive(blocked.fixture)
         XCTAssertEqual(blocked.fixture.activeCount, 0)
     }
 
@@ -258,6 +259,7 @@ final class BaiduSnapshotConcurrencyTests: XCTestCase {
         XCTAssertEqual(checkpoint.visitedDirectories, ["/"])
         XCTAssertEqual(Set(checkpoint.pendingDirectories), Set((0..<6).map { "/\($0)" }))
         XCTAssertEqual(fixture.counts.values.reduce(0, +), 5)
+        await waitUntilNoListingIsActive(fixture)
         XCTAssertEqual(fixture.activeCount, 0)
     }
 
@@ -361,6 +363,15 @@ private struct SnapshotHarness: Sendable {
         fixture.release()
         session.invalidateAndCancel()
         SnapshotListingProtocol.fixtures.remove(id)
+    }
+}
+
+/// URLSession 把取消告诉 URLProtocol(`stopLoading`)是异步的:遍历的 Task 已经返回时,被取消的请求可能还要一会儿才停
+/// (整套测试、机器忙的时候更明显)。断言「没有遗留的请求」之前等它们停下,至多 5 秒。
+private func waitUntilNoListingIsActive(_ fixture: SnapshotListingFixture, timeout: Duration = .seconds(5)) async {
+    let deadline = ContinuousClock.now + timeout
+    while fixture.activeCount > 0, ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(20))
     }
 }
 

@@ -28,6 +28,18 @@ struct ArtistCatalogShelves: Equatable {
         )
     }
 
+    /// 货架那一轮任务的键:目录的键,加上艺人的歌读到时的键 —— 歌读到了(换成这一刻的键)要再算一次。
+    struct Request: Equatable {
+        let key: Key?
+        let songs: CatalogSongGroup.ReadKey?
+
+        @MainActor
+        init(artistID: String, displayName: String, library: MusicLibrary, songs: CatalogGroupSongs) {
+            key = ArtistCatalogShelves.key(artistID: artistID, displayName: displayName, library: library)
+            self.songs = songs.loadedKey
+        }
+    }
+
     /// 读不出来时 nil(页面先空着这两排,下一次目录变了再读)。
     @MainActor
     static func load(_ key: Key, songs: [Song], library: MusicLibrary) async -> ArtistCatalogShelves? {
@@ -62,28 +74,30 @@ struct ArtistAllSongsView: View {
     #if os(iOS)
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
     #endif
+    #if os(macOS)
+    @Environment(\.dismiss) private var dismiss
+    #endif
 
     let artist: Artist
     var initialLocationID: String? = nil
     @State private var songLocation = SongListLocation()
     @State private var selection = SongSelectionModel()
-    @State private var songsCache = ArtistSongsCache()
+    @State private var loadedSongs = CatalogGroupSongs()
 
-    private var songs: [Song] {
-        songsCache.songs(
-            for: ArtistSongsCache.key(artistID: artist.id, library: library)
-        ) { library.artistSongs(artist.id) }
-    }
+    /// 主线程外读好的那份(`CatalogGroupSongs`),body 里不读目录。
+    private var songs: [Song] { loadedSongs.songs(for: .artist(artist.id)) }
     private var playableSongs: [Song] { songs.filteredPlayable() }
 
     var body: some View {
         Group {
-            if songs.isEmpty {
+            if songs.isEmpty, loadedSongs.isLoaded(.artist(artist.id)) {
                 EmptyStateView(
                     titleKey: "no_songs",
                     descriptionKey: "no_songs_desc",
                     systemImage: "music.note"
                 )
+            } else if songs.isEmpty {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -130,10 +144,12 @@ struct ArtistAllSongsView: View {
             }
         }
         .songLocationReader(songLocation, revision: songs.map(\.id))
+        .task(id: CatalogSongGroup.artist(artist.id).readKey(library: library)) { await loadedSongs.load(.artist(artist.id), library: library) }
         .onAppear {
             if let initialLocationID { songLocation.locate(initialLocationID) }
         }
         .onDisappear { songLocation.cancel() }
+        #if os(iOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 LocateCurrentSongButton(
@@ -145,7 +161,6 @@ struct ArtistAllSongsView: View {
         }
         .navigationTitle("all_songs_section")
         .toolbarTitleDisplayMode(.inline)
-        #if os(iOS)
         .toolbar {
             SongSelectionToolbarItems(
                 selection: selection,
@@ -163,12 +178,41 @@ struct ArtistAllSongsView: View {
             )
         }
         #endif
+        #if os(macOS)
+        .navigationBarBackButtonHidden(true)
+        .safeAreaInset(edge: .top, spacing: 0) { macHeader }
+        #endif
         .songBatchActions(
             selection: selection,
             orderedIDs: { songs.map(\.id) },
             resolve: { library.song(id: $0) }
         )
     }
+
+    #if os(macOS)
+    /// Mac 的窗口工具栏不放页面内容: 页名、「定位当前歌曲」和返回都摆在页内, 和搜索结果页一样。
+    private var macHeader: some View {
+        HStack(alignment: .center, spacing: 16) {
+            Text("all_songs_section")
+                .font(.system(size: 28, weight: .bold))
+                .foregroundStyle(PMColor.text)
+                .lineLimit(1)
+            Spacer(minLength: 16)
+            LocateCurrentSongButton(
+                player: player, library: library,
+                isEditing: selection.isActive,
+                contains: { id in songs.contains { $0.id == id } }
+            ) { songID, _ in songLocation.locate(songID) }
+            MacNavigationBackButton(accessibilityIdentifier: "artistAllSongsInlineBack") {
+                selection.deactivate()
+                dismiss()
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 20)
+        .padding(.bottom, 8)
+    }
+    #endif
 
     private func playSong(_ song: Song) {
         guard let index = playableSongs.firstIndex(where: { $0.id == song.id }) else { return }

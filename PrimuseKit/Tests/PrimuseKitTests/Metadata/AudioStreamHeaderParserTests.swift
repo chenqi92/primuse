@@ -246,6 +246,35 @@ struct AudioStreamHeaderParserTests {
         #expect(info.duration == nil)
     }
 
+    @Test("坏文件头的大小与采样率给不出答案,不再溢出闪退(扫描时自动走到,续扫会在同一个文件上反复崩)")
+    func corruptHeadersDoNotTrap() {
+        // ASF:头对象里第一个子对象的大小写成 2^64-1,以前游标加上它溢出。
+        var asf = [UInt8](asfFile(formatTag: 0x0163, bits: 24))
+        asf.replaceSubrange(46..<54, with: [UInt8](repeating: 0xFF, count: 8))
+        #expect(AudioStreamHeaderParser.parse(Data(asf), container: .wma) == nil)
+
+        // CAF:desc 里的采样率是有限但转不成整数的 1e300。
+        var caf = [UInt8](cafFile(formatID: "alac", flags: 3, bits: 0))
+        caf.replaceSubrange(20..<28, with: be64(Double(1e300).bitPattern))
+        let cafInfo = AudioStreamHeaderParser.parse(Data(caf), container: .caf)
+        #expect(cafInfo?.codec == .alac)
+        #expect(cafInfo?.sampleRate == nil)
+
+        // Matroska:SamplingFrequency 1e30,Channels 是 8 个字节的 0xFF。
+        let mka = AudioStreamHeaderParser.parse(
+            matroskaFile(codecID: "A_FLAC", bitDepth: 24, rate: 1e30, channels: [UInt8](repeating: 0xFF, count: 8)),
+            container: .mka
+        )
+        #expect(mka?.sampleRate == nil)
+        #expect(mka?.channelCount == nil)
+
+        #expect(AudioStreamHeaderParser.plausibleSampleRate(44_100.4) == 44_100)
+        #expect(AudioStreamHeaderParser.plausibleSampleRate(45_158_400) == 45_158_400)
+        for bad in [Double.nan, .infinity, 0.5, 1e19, -96_000] {
+            #expect(AudioStreamHeaderParser.plausibleSampleRate(bad) == nil)
+        }
+    }
+
     // MARK: - Fixtures
 
     private func song(
@@ -330,11 +359,11 @@ struct AudioStreamHeaderParserTests {
         return id + size + payload
     }
 
-    private func matroskaFile(codecID: String, bitDepth: Int) -> Data {
+    private func matroskaFile(codecID: String, bitDepth: Int, rate: Double = 96_000, channels: [UInt8] = [0x02]) -> Data {
         let header = ebml([0x1A, 0x45, 0xDF, 0xA3], ebml([0x42, 0x82], Array("matroska".utf8)))
         let audio = ebml([0xE1],
-            ebml([0xB5], be64(Double(96_000).bitPattern))
-            + ebml([0x9F], [0x02])
+            ebml([0xB5], be64(rate.bitPattern))
+            + ebml([0x9F], channels)
             + ebml([0x62, 0x64], [UInt8(bitDepth)]))
         let videoTrack = ebml([0xAE], ebml([0x83], [0x01]) + ebml([0x86], Array("V_MJPEG".utf8)))
         let audioTrack = ebml([0xAE], ebml([0x83], [0x02]) + ebml([0x86], Array(codecID.utf8)) + audio)

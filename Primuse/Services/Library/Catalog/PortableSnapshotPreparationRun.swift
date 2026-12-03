@@ -362,19 +362,31 @@ final class PortableSnapshotPreparationRun {
             &snapshot, filteringForCloud: cloudSources != nil,
             retainedSourceIDs: retainedSourceIDs, retainedReferencedSongIDs: retainedReferencedSongIDs
         )
-        let artwork = collector.collection
-        snapshot.artworkAssets = artwork.customAssets.isEmpty ? nil : artwork.customAssets
-        snapshot.cachedArtworkAssets = artwork.cachedAssets.isEmpty ? nil : artwork.cachedAssets
-        snapshot.artworkCacheReferences = artwork.references.isEmpty ? nil : artwork.references
-        snapshot.coverContentSongIDs = artwork.coverContentSongIDs.isEmpty ? nil : artwork.coverContentSongIDs
+        // 封面的几张表交给快照之后,收集器与这里的局部量都不再拿着它们:只留字节数(`transfer` 要用),
+        // 不然整理的最后一步里同一批封面(几十 MB)会被收集器多留到这个整理对象放掉。
+        let artworkRawBytes: Int
+        do {
+            let artwork = collector.collection
+            snapshot.artworkAssets = artwork.customAssets.isEmpty ? nil : artwork.customAssets
+            snapshot.cachedArtworkAssets = artwork.cachedAssets.isEmpty ? nil : artwork.cachedAssets
+            snapshot.artworkCacheReferences = artwork.references.isEmpty ? nil : artwork.references
+            snapshot.coverContentSongIDs = artwork.coverContentSongIDs.isEmpty ? nil : artwork.coverContentSongIDs
+            artworkRawBytes = artwork.rawBytes
+        }
+        collector.releaseCollectedArtwork()
 
         // 四级退路:每一级只换前面的小状态,歌的字节不变,整份大小 = 小状态(歌为空时)+ 歌的字节。
         var outputFailed = false
-        func output(_ head: MusicLibrary.Snapshot, limit: Int) -> Data? {
+        func output(limit: Int) -> Data? {
             guard !outputFailed,
-                  let headPrefix = Self.encodeHeadPrefix(head, songBytesCount: songBytes.count, limit: limit, encoder: encoder) else {
+                  let headPrefix = Self.encodeHeadPrefix(snapshot, songBytesCount: songBytes.count, limit: limit, encoder: encoder) else {
                 return nil
             }
+            // 头的字节已经有了,后面的退路只会再去掉封面,不会再读这四张表:这里就放掉,别带着它们去拼整份。
+            snapshot.artworkAssets = nil
+            snapshot.cachedArtworkAssets = nil
+            snapshot.artworkCacheReferences = nil
+            snapshot.coverContentSongIDs = nil
             do {
                 return try assemble(head: headPrefix, songBytes: songBytes)
             } catch {
@@ -401,8 +413,8 @@ final class PortableSnapshotPreparationRun {
                 hasCloudEligibleSources: hasCloudEligibleSources
             )
         }
-        if let data = output(snapshot, limit: limits.encodedBytes) {
-            return .finished(transfer(data, artworkBytes: artwork.rawBytes, usedFallbackRung: false))
+        if let data = output(limit: limits.encodedBytes) {
+            return .finished(transfer(data, artworkBytes: artworkRawBytes, usedFallbackRung: false))
         }
 
         // 放不下时先丢封面内容表:它只是让别的设备少读几次文件,Apple TV 看得见的
@@ -410,8 +422,8 @@ final class PortableSnapshotPreparationRun {
         let coverContentSongIDs = snapshot.coverContentSongIDs
         if coverContentSongIDs != nil {
             snapshot.coverContentSongIDs = nil
-            if let data = output(snapshot, limit: limits.encodedBytes) {
-                return .finished(transfer(data, artworkBytes: artwork.rawBytes, usedFallbackRung: true))
+            if let data = output(limit: limits.encodedBytes) {
+                return .finished(transfer(data, artworkBytes: artworkRawBytes, usedFallbackRung: true))
             }
         }
 
@@ -422,12 +434,12 @@ final class PortableSnapshotPreparationRun {
         snapshot.artworkCacheReferences = nil
         if let coverContentSongIDs {
             snapshot.coverContentSongIDs = coverContentSongIDs
-            if let data = output(snapshot, limit: limits.encodedBytes) {
+            if let data = output(limit: limits.encodedBytes) {
                 return .finished(transfer(data, artworkBytes: 0, usedFallbackRung: true))
             }
             snapshot.coverContentSongIDs = nil
         }
-        guard let data = output(snapshot, limit: limits.withoutArtworkBytes) else { return .finished(nil) }
+        guard let data = output(limit: limits.withoutArtworkBytes) else { return .finished(nil) }
         return .finished(transfer(data, artworkBytes: 0, usedFallbackRung: true))
     }
 
@@ -789,7 +801,8 @@ final class PortableSnapshotPreparationRun {
     static func encodeHeadPrefix(
         _ head: MusicLibrary.Snapshot, songBytesCount: Int, limit: Int, encoder: JSONEncoder
     ) -> Data? {
-        guard let encodedHead = try? encoder.encode(head),
+        // 头带着整库的封面(Base64,几十 MB):编码的临时对象在这里放掉,末尾两个字节就地去掉,不再整份拷一遍。
+        guard var encodedHead = autoreleasepool(invoking: { try? encoder.encode(head) }),
               encodedHead.count + songBytesCount <= limit else { return nil }
         let suffix = Data("\"songs\":[]}".utf8)
         guard encodedHead.count > suffix.count, encodedHead.suffix(suffix.count).elementsEqual(suffix),
@@ -797,7 +810,8 @@ final class PortableSnapshotPreparationRun {
             plog("☁️ portable snapshot preparation: the snapshot head no longer ends with the songs array")
             return nil
         }
-        return Data(encodedHead[..<(encodedHead.endIndex - 2)])
+        encodedHead.removeLast(2)
+        return encodedHead
     }
 
     static func writeAssembledFile(head: Data, songBytes: Data, to url: URL) throws -> Data {

@@ -390,7 +390,9 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
         XCTAssertTrue(fixtureRig.scan.scanSource(server, mode: .deep, sourceManager: fixtureRig.manager, library: fixtureLib,
                                                  sourceStore: fixtureRig.store, requestsContinuedProcessing: false))
         await fixtureRig.scan.waitForActiveScansToComplete()
-        while !fixtureRig.scan.postScanMaintenance.pendingSourceIDs.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        // 待办表存在 `UserDefaults.standard` 里,整个测试进程共用:别的用例留下的源永远不会被这里处理,
+        // 等「整张表清空」在整套测试里会一直等到超时。只等这次扫描自己的源(下同)。
+        while fixtureRig.scan.postScanMaintenance.pendingSourceIDs.contains(server.id) { try await Task.sleep(for: .milliseconds(20)) }
         if var customized = fixtureLib.songs.first(where: { $0.filePath == "/songs/tr-0.flac" }) {
             customized.title = "User Custom Title"
             customized.userMetadataEditedAt = Date(timeIntervalSince1970: 1_700_850_000)
@@ -431,7 +433,7 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
                                                   sourceStore: rig.store, requestsContinuedProcessing: false))
                 await rig.scan.waitForActiveScansToComplete()
                 let deadline = ContinuousClock.now + .seconds(30)
-                while !rig.scan.postScanMaintenance.pendingSourceIDs.isEmpty, ContinuousClock.now < deadline {
+                while rig.scan.postScanMaintenance.pendingSourceIDs.contains(server.id), ContinuousClock.now < deadline {
                     try await Task.sleep(for: .milliseconds(20))
                 }
                 await library.waitForPendingIndex()
@@ -461,7 +463,7 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
             XCTAssertTrue(rig.scan.scanSource(server, mode: .deep, sourceManager: rig.manager, library: library,
                                               sourceStore: rig.store, requestsContinuedProcessing: false))
             await rig.scan.waitForActiveScansToComplete()
-            while !rig.scan.postScanMaintenance.pendingSourceIDs.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            while rig.scan.postScanMaintenance.pendingSourceIDs.contains(server.id) { try await Task.sleep(for: .milliseconds(20)) }
         }
         assertOutsideTheModel(trio, "unchanged paged rescan")
         try await assertEverythingEqualAfterLoading(trio, songIDs: [tr0ID], "paged server scan")
@@ -507,7 +509,7 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
             XCTAssertTrue(fixCombo.scan.scanSource(src, mode: .deep, sourceManager: fixCombo.manager, library: fixtureLib,
                                                    sourceStore: fixCombo.store, requestsContinuedProcessing: false))
             await fixCombo.scan.waitForActiveScansToComplete()
-            while !fixCombo.scan.postScanMaintenance.pendingSourceIDs.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            while fixCombo.scan.postScanMaintenance.pendingSourceIDs.contains(src.id) { try await Task.sleep(for: .milliseconds(20)) }
         }
         let liveIDs = fixtureLib.songs.filter { $0.sourceID == webdav.id && $0.filePath.hasPrefix("/Music/Live/") }.map(\.id)
         let nodeID = LibraryFolderNodeID(sourceID: webdav.id, kind: .folder, normalizedRelativePath: "/music/live")
@@ -543,7 +545,7 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
                                                         sourceStore: combo.store, requestsContinuedProcessing: false))
                     await combo.scan.waitForActiveScansToComplete()
                     let deadline = ContinuousClock.now + .seconds(30)
-                    while !combo.scan.postScanMaintenance.pendingSourceIDs.isEmpty, ContinuousClock.now < deadline {
+                    while combo.scan.postScanMaintenance.pendingSourceIDs.contains(src.id), ContinuousClock.now < deadline {
                         try await Task.sleep(for: .milliseconds(20))
                     }
                 }

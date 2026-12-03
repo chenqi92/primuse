@@ -1695,11 +1695,6 @@ struct MacImmersivePlayerView: View {
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
         revealChrome()
 
-        if press.key == .space {
-            player.togglePlayPause()
-            return .handled
-        }
-
         // 封面流里左右方向键是浏览唱片架（停住的那张抽出来，回车播放）；Option+方向键照旧直接换歌，
         // 左边那张就是上一首，不先回到这首开头。
         if presentationEffect == .albumFlow && !showsKaraoke && isStageReady,

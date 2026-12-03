@@ -90,16 +90,20 @@ public struct EditableLyricLine: Identifiable, Hashable, Sendable {
     }
 
     var hasProtectedSupplementalFields: Bool {
+        hasNonELRCSupplementalFields || endTimestamp != nil
+    }
+
+    var hasNonELRCSupplementalFields: Bool {
         manualTranslation != nil
             || romanization != nil
             || !alternateRomanizations.isEmpty
             || romanizationLanguageCode != nil
             || !alternateManualTranslations.isEmpty
-            || endTimestamp != nil
             || voice != .primary
             || background?.isEmpty == false
             || languageCode != nil
             || syllables?.contains(where: { $0.languageCode != nil }) == true
+            || text.contains(where: \.isNewline)
     }
 
     /// 该行占据的最早时间点。字级行的首个音节理论上不会早于行头,但坏数据
@@ -120,6 +124,64 @@ public struct EditableLyricLine: Identifiable, Hashable, Sendable {
         guard newText != text else { return }
         text = newText
         syllables = nil
+    }
+
+    /// 修改单个字词的正文，保留该行原有的逐字起止时间与附加轨道。
+    @discardableResult
+    public mutating func updateSyllableText(_ newText: String, at syllableIndex: Int) -> Bool {
+        guard var syllables, syllables.indices.contains(syllableIndex) else { return false }
+        let clean = newText
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return false }
+        let current = syllables[syllableIndex].text
+        let leading = String(current.prefix(while: \.isWhitespace))
+        let remainder = current.drop(while: \.isWhitespace)
+        let trailing = String(remainder.reversed().prefix(while: \.isWhitespace).reversed())
+        let updated = leading + clean + trailing
+        guard updated != current else { return false }
+        syllables[syllableIndex].text = updated
+        Self.trimOuterBoundaryWhitespace(&syllables)
+        self.syllables = syllables
+        self.text = syllables.map(\.text).joined()
+        return true
+    }
+
+    /// 删除单个误识别字词，将其时间跨度顺延给相邻音节并保持整行逐字同步。
+    @discardableResult
+    public mutating func removeSyllable(at syllableIndex: Int) -> Bool {
+        guard var syllables, syllables.count > 1, syllables.indices.contains(syllableIndex) else {
+            return false
+        }
+        let removed = syllables.remove(at: syllableIndex)
+        Self.trimOuterBoundaryWhitespace(&syllables)
+        let joined = syllables.map(\.text).joined()
+        guard !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if syllableIndex == 0 {
+            if timestamp == nil || timestamp == removed.start {
+                timestamp = syllables[0].start
+            }
+        } else if syllables[syllableIndex - 1].endTiming != .explicit {
+            let boundary = syllableIndex < syllables.count
+                ? syllables[syllableIndex].start
+                : removed.end
+            syllables[syllableIndex - 1].end = max(syllables[syllableIndex - 1].start, boundary)
+        }
+        self.syllables = syllables
+        self.text = joined
+        return true
+    }
+
+    private static func trimOuterBoundaryWhitespace(_ syllables: inout [LyricSyllable]) {
+        guard !syllables.isEmpty else { return }
+        syllables[0].text = String(syllables[0].text.drop(while: \.isWhitespace))
+        let lastIndex = syllables.count - 1
+        let trailingCount = syllables[lastIndex].text.reversed().prefix(while: \.isWhitespace).count
+        if trailingCount > 0 {
+            syllables[lastIndex].text.removeLast(trailingCount)
+        }
     }
 
     /// 新建译文由调用方标明是可落盘的双语 LRC，还是只能留在本地
@@ -453,23 +515,45 @@ public struct LyricsEditorDocument: Hashable, Sendable {
             && !LyricsStructuredPersistencePolicy.requiresTTML(lyricLines())
     }
 
+    /// 除标准 LRC/ELRC 外，不带译文、注音、多声部或和声的转写文稿也直接以逐字 ELRC 打开。
+    public var canOpenDirectlyAsELRCSource: Bool {
+        permitsSourceTextEditing
+            || (source?.kind == .transcript && !lines.contains(where: \.hasNonELRCSupplementalFields))
+    }
+
     public func originalOnlySerialized() -> String {
         LyricsContentParser.serialize(lyricLines(), includeManualTranslations: false)
+    }
+
+    public func editableTTMLSource() -> String {
+        LyricsContentParser.serializeTTML(lyricLines())
     }
 
     /// 应用普通 LRC/ELRC 的源码修改。带保护字段的文档不会进入源码
     /// 编辑器；这里仍作防御性检查，避免其它调用方绕过 UI 丢数据。
     public func replacingOriginalSource(with text: String) -> LyricsEditorDocument {
         guard permitsSourceTextEditing else { return self }
-        if LyricsContentParser.isTTML(text) || LyricsContentParser.isSubtitleDocument(text)
-            || LRCWordTimingCompanion.containsCompanionRows(text) {
+        return replacingSourceAllowingConversion(with: text)
+    }
+
+    /// 供用户在直接编辑 TTML 原文或确认转为 LRC/ELRC 文本后回写结构化文档。
+    public func replacingSourceAllowingConversion(with text: String) -> LyricsEditorDocument {
+        let next: LyricsEditorDocument
+        if LyricsContentParser.isTTML(text)
+            || LyricsContentParser.isSubtitleDocument(text)
+            || LRCWordTimingCompanion.containsCompanionRows(text)
+            || WordTimedLyricsParser.detect(text) != nil {
             // 逐行解析器只认 LRC/ELRC 的行头。TTML 和字幕文档要先经共享模型
             // 转成模型行，否则整份文档会变成一堆未打轴的标记文本。
             let parsed = LyricsContentParser.parse(text, options: .literal)
             guard !parsed.isEmpty else { return self }
-            return LyricsEditorDocument(lyricLines: parsed)
+            next = LyricsEditorDocument(lyricLines: parsed)
+        } else {
+            next = LyricsEditorDocument(parsing: text, options: .literal)
         }
-        return LyricsEditorDocument(parsing: text, options: .literal)
+        var result = next
+        if result.source == nil { result.source = source }
+        return result
     }
 
     public var hasCompleteManualTranslation: Bool {
@@ -743,6 +827,22 @@ public struct LyricsEditorDocument: Hashable, Sendable {
     public mutating func updateText(_ text: String, at index: Int) {
         guard lines.indices.contains(index) else { return }
         lines[index].replaceText(text)
+    }
+
+    @discardableResult
+    public mutating func updateSyllableText(
+        _ text: String,
+        at lineIndex: Int,
+        syllableIndex: Int
+    ) -> Bool {
+        guard lines.indices.contains(lineIndex) else { return false }
+        return lines[lineIndex].updateSyllableText(text, at: syllableIndex)
+    }
+
+    @discardableResult
+    public mutating func removeSyllable(at lineIndex: Int, syllableIndex: Int) -> Bool {
+        guard lines.indices.contains(lineIndex) else { return false }
+        return lines[lineIndex].removeSyllable(at: syllableIndex)
     }
 
     /// 双语 LRC 只能无损关联普通行级时间戳。当写回目标只是

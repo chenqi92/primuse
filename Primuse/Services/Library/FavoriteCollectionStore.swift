@@ -279,7 +279,17 @@ final class FavoriteCollectionStore {
 
     private func membership(library: MusicLibrary) -> Membership {
         let folders = folderRawValue
-        if library.catalogHost != nil, library.isUsable {
+        if library.catalogHost != nil {
+            guard library.isUsable else {
+                let key = MembershipKey(
+                    favoritesRevision: favorites.revision, libraryRevision: -2, albumCount: -1, artistCount: -1,
+                    folders: folders, catalogGeneration: 0
+                )
+                if let membershipCache, membershipCache.key == key { return membershipCache.value }
+                let value = makeMembership(albums: [], artists: [], folders: folders, isComplete: false)
+                membershipCache = (key, value)
+                return value
+            }
             let liked = catalogLikes.current(library: library, favorites: favorites)
             let key = MembershipKey(
                 favoritesRevision: favorites.revision, libraryRevision: -1, albumCount: -1, artistCount: -1,
@@ -291,6 +301,9 @@ final class FavoriteCollectionStore {
             )
             membershipCache = (key, value)
             return value
+        }
+        guard library.isReady else {
+            return makeMembership(albums: [], artists: [], folders: folders, isComplete: false)
         }
         let key = MembershipKey(
             favoritesRevision: favorites.revision,
@@ -753,7 +766,7 @@ final class FavoriteCollectionStore {
         }
         Task { @MainActor [weak self] in
             guard let answer = await Self.sourcesByBookOutsideTheModel(library: library) else {
-                library.onUsable(retry)
+                library.retryWhenTheCatalogMayAnswer(retry) // 不交给 `onUsable`:可用时当场又来,空转(PM-NTWKF2)
                 return
             }
             guard let self else { return }

@@ -29,10 +29,17 @@ public struct PlayerOverlayDismissalState: Equatable, Sendable {
 }
 
 /// 播放页收起后还要不要留着休眠(#322)。没有在放的东西时没什么可展开的;放着 MV 时画面挂在
-/// 视频图层上,收着也在渲染,不留。收到内存警告由调用方另外处理。
+/// 视频图层上,收着也在渲染,不留。
 public enum PlayerOverlayResidencyPolicy {
     public static func allowsResidency(hasCurrentItem: Bool, isMusicVideoActive: Bool) -> Bool {
         hasCurrentItem && !isMusicVideoActive
+    }
+
+    /// 收到内存警告或退到后台时,播放页和它的背景大图留不留。开着的留着,用户回来看到的还是那一页;
+    /// 收着的整页放掉,连同备好的背景大图(实测收起后它们多占一百多 MB),回来第一次展开照
+    /// 冷启动后的第一次那样重新搭,背景图由回到前台时的预备再备一张。
+    public static func survivesMemoryRelief(isPresented: Bool) -> Bool {
+        isPresented
     }
 }
 

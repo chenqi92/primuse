@@ -124,6 +124,7 @@
 "tag_editor_writeback_error_title" = "음악 파일에 쓸 수 없음";
 "tag_editor_cover_cache_failed" = "새 로컬 커버 캐시를 저장할 수 없습니다. 음악 소스를 다시 스캔한 후 재시도하세요.";
 "metadata_writeback_error_unsupported" = "이 음악 소스 또는 오디오 형식은 내장 메타데이터 쓰기를 지원하지 않습니다.";
+"metadata_writeback_error_unsupported_tag_layout" = "이 파일의 태그 구조는 아직 쓰기를 지원하지 않습니다. 변경 사항은 Primuse에만 저장됩니다.";
 "metadata_writeback_error_conflict" = "편집 중 원본 파일이 변경되었습니다. 다른 변경을 덮어쓰지 않도록 다시 스캔한 후 재시도하세요.";
 "metadata_writeback_error_invalid_state" = "음악 소스가 검증 가능한 파일 상태를 반환하지 않았습니다.";
 "metadata_writeback_error_missing_revision" = "음악 소스가 안전한 교체를 위한 버전 식별자를 제공하지 않았습니다.";
@@ -752,6 +753,10 @@
 "library_preparing" = "라이브러리 준비 중…";
 "library_upgrade_failed_title" = "라이브러리를 열 수 없습니다";
 "library_upgrade_failed_message" = "음악, 재생 목록, 재생 기록은 이 기기에 그대로 남아 있으며 삭제된 것은 없습니다. 저장 공간이 충분한지 확인한 다음 앱을 종료하고 다시 열어 주세요.";
+"library_upgrade_rebuilding_groups" = "앨범 및 아티스트를 정리하는 중…";
+"library_upgrade_keep_open_hint" = "새 버전에 맞게 보관함을 업데이트하는 중입니다. 완료될 때까지 앱을 닫지 마세요.";
+"library_snapshot_updating_title" = "보관함을 동기화하여 업데이트하는 중…";
+"library_snapshot_keep_open_hint" = "보관함 데이터를 기록하는 중입니다. 완료될 때까지 앱을 닫지 마세요.";
 "cache_size" = "캐시 크기";
 "clear_cache" = "캐시 지우기";
 "clear_cache_confirm" = "캐시된 파일을 모두 지우시겠습니까?";
@@ -788,6 +793,26 @@
 "silence_skipping_desc" = "스마트 전환은 들리는 경계를 자동으로 분석합니다. 이 옵션은 일반 재생에서도 앞뒤 무음을 건너뜁니다. 하이파이 모드에서는 오디오 경계를 변경하지 않습니다.";
 "keep_albums_as_mastered" = "앨범 원본 그대로 유지";
 "keep_albums_as_mastered_desc" = "앨범의 연속된 곡은 페이드 없이 끊김 없이 재생합니다.";
+"saved_transition_menu" = "다음 곡으로의 전환 저장";
+"saved_transition_editor_title" = "다음 곡으로의 전환";
+"saved_transition_blend_start" = "믹스 시작 위치";
+"saved_transition_before_end %@" = "이 곡이 끝나기 %@ 전";
+"saved_transition_next_start" = "다음 곡 시작 위치";
+"saved_transition_length" = "믹스 길이";
+"saved_transition_curve" = "페이드 방식";
+"saved_transition_curve_smooth" = "부드럽게";
+"saved_transition_curve_linear" = "선형";
+"saved_transition_curve_fade_in_only" = "페이드 인만";
+"saved_transition_curve_fade_out_only" = "페이드 아웃만";
+"saved_transition_preview" = "미리 듣기";
+"saved_transition_preview_footer" = "믹스 시작 몇 초 전부터 재생합니다.";
+"saved_transition_preview_unavailable" = "첫 번째 곡이 재생 중이고 두 번째 곡이 다음 차례일 때 미리 들을 수 있습니다.";
+"saved_transition_delete" = "전환 삭제";
+"saved_transition_crossfade_off" = "크로스페이드가 꺼져 있습니다. 저장한 전환은 켜져 있을 때만 사용됩니다.";
+"saved_transition_seconds %@" = "%@초";
+"saved_transitions" = "저장한 전환";
+"saved_transitions_empty" = "저장한 전환이 없습니다. 재생 화면의 더 보기 메뉴에서 저장할 수 있습니다.";
+"saved_transitions_footer" = "크로스페이드가 켜져 있을 때 사용되며 iCloud로 다른 기기와 동기화됩니다.";
 "Crossfade Mode" = "크로스페이드 모드";
 "Energy-aware song boundaries" = "에너지 기반 곡 경계";
 "Fixed overlap" = "고정 겹침";
@@ -1869,6 +1894,13 @@
 "source_diag_advice_invalid_response" = "소스가 읽을 수 없는 응답을 반환했습니다.";
 "settings_menu_item" = "설정…";
 "playback_menu" = "재생";
+"ios_keyboard_navigation_menu" = "탐색";
+"ios_keyboard_seek_forward" = "10초 앞으로 이동";
+"ios_keyboard_seek_backward" = "10초 뒤로 이동";
+"ios_keyboard_toggle_like" = "현재 곡 좋아요 / 취소";
+"ios_keyboard_toggle_now_playing" = "지금 재생 중 표시 / 숨기기";
+"ios_keyboard_toggle_queue" = "재생 대기열 표시 / 숨기기";
+"ios_keyboard_navigate_back" = "뒤로";
 "play_pause" = "재생 / 일시 정지";
 "next_song" = "다음";
 "previous_song" = "이전";
@@ -3417,6 +3449,17 @@
 "keyboard_shortcuts_clear" = "단축키 지우기";
 "keyboard_shortcuts_recording_short" = "기록 중…";
 "keyboard_shortcuts_not_set" = "설정 안 함";
+"keyboard_shortcuts_navigation_section" = "탐색 및 패널";
+"keyboard_shortcuts_builtin_hint" = "기본 단축키: ⌘1–⌘6 사이드바 전환; 가사 편집기에서 스페이스(재생/일시정지), T(타임스탬프), ←/→(줄 이동), ⌥←/⌥→(3초 이동), [ / ](±0.1초 미세 조정), ⌘Z/⇧⌘Z(실행 취소/다시 실행), ⌘S(저장).";
+"keyboard_shortcut_seek_forward" = "10초 앞으로 이동";
+"keyboard_shortcut_seek_backward" = "10초 뒤로 이동";
+"keyboard_shortcut_toggle_mute" = "음소거 / 음소거 해제";
+"keyboard_shortcut_toggle_like" = "현재 곡 좋아요 / 취소";
+"keyboard_shortcut_toggle_queue" = "재생 대기열 표시 / 숨기기";
+"keyboard_shortcut_toggle_now_playing" = "지금 재생 중 표시 / 숨기기";
+"keyboard_shortcut_edit_tags" = "곡 태그 편집";
+"keyboard_shortcut_navigate_back" = "뒤로 이동";
+"keyboard_shortcut_navigate_forward" = "앞으로 이동";
 
 /* MARK: - macOS 가사 형식 변환 */
 "lyrics_converter_title" = "가사 형식 변환";
@@ -3559,7 +3602,7 @@
 "player_blur_inactive_lyrics_description" = "현재 줄을 강조하도록 현재 줄 이외의 동기화된 가사를 살짝 흐리게 표시합니다.";
 "player_lyrics_motion" = "줄 전환 동작";
 "player_lyrics_motion_pulse" = "맥동";
-"player_lyrics_motion_description" = "맥동: 현재 줄이 커졌다가 부드럽게 튕기며 강조 표시 크기로 돌아옵니다. 계단식: 줄이 바뀌면 아래 가사가 한 줄씩 차례로 따라오며 스프링처럼 자리 잡습니다. 현재 줄에서 멀수록 흐리고 부드럽게 보입니다. 부드럽게: 가사 전체가 함께 다음 줄로 스크롤됩니다. 동작 줄이기, 저전력 모드 또는 기기가 뜨거울 때는 항상 부드럽게로 표시됩니다.";
+"player_lyrics_motion_description" = "맥동: 현재 줄이 커졌다가 부드럽게 튕기며 강조 표시 크기로 돌아옵니다. 계단식: 줄이 바뀌면 아래 가사가 한 줄씩 차례로 따라오며 스프링처럼 자리 잡습니다. 현재 줄에서 멀수록 옅게 보입니다. 부드럽게: 가사 전체가 함께 다음 줄로 스크롤됩니다. 동작 줄이기, 저전력 모드 또는 기기가 뜨거울 때는 항상 부드럽게로 표시됩니다.";
 "player_lyrics_motion_standard" = "부드럽게";
 "player_lyrics_motion_cascade" = "계단식";
 "screen_idle_title" = "재생 중 화면 켜짐 유지";
@@ -3873,9 +3916,6 @@
 "lyrics_translation_ai_cached" = "캐시에서 지능형 번역을 복원함";
 "lyrics_translation_ai_success_format" = "%@ 번역 활성화됨";
 "lyrics_translation_unavailable" = "가사 번역을 사용할 수 없음";
-"stats_data_source" = "데이터 소스";
-"stats_source_local" = "이 기기";
-"stats_source_all" = "전체";
 "stats_merged_note_counts_only" = "일부 서버는 누적 횟수만 제공합니다. 전체 기간 순위에는 포함되지만 일별·시간대별 차트와 주·월·연 범위에는 포함되지 않습니다.";
 "stats_merged_note_duration" = "서버의 재생 기록에는 청취 시간이 없어 총 시간은 시간을 아는 재생만 집계합니다.";
 "stats_server_error_invalid_snapshot" = "서버가 불완전한 감상 통계 스냅샷을 반환했습니다.";
@@ -3884,23 +3924,12 @@
 "stats_server_error_unsupported" = "이 소스는 읽을 수 있는 서버 감상 통계를 제공하지 않습니다.";
 "stats_server_error_connector_unavailable" = "이 소스 구성에서는 서버 통계 커넥터를 사용할 수 없습니다.";
 "stats_server_error_invalid_payload" = "서버가 지원되지 않는 통계 형식을 반환했습니다.";
-"stats_server_source" = "서버 소스";
-"stats_server_last_updated" = "마지막 업데이트";
-"stats_server_authoritative" = "서버 기준";
-"stats_server_summary" = "요약";
 "stats_server_loading" = "서버 통계 불러오는 중…";
 "stats_server_unavailable_title" = "서버 통계를 사용할 수 없음";
-"stats_server_unavailable_desc" = "완전한 서버 스냅샷이 없습니다. 연결을 확인하고 새로고침하십시오.";
-"stats_server_last_played" = "마지막 재생";
-"stats_server_aggregate_boundary" = "이 서버는 누적 재생 횟수와 마지막 재생 시각만 제공합니다. 주간·월간·연간 합계, 히트맵 및 감상 시간은 표시하지 않습니다.";
-"stats_server_event_boundary" = "이 서버는 개별 재생 시각을 제공하므로 기간과 일별 활동은 서버 기록을 기준으로 합니다. 실제 감상 시간은 제공되지 않아 표시하지 않습니다.";
-"stats_server_heatmap_footer" = "각 셀은 서버 기록의 개별 이벤트에서 생성되며 로컬 기록은 더하지 않습니다.";
-"stats_server_refresh" = "서버에서 새로고침";
 "stats_server_stale_expired" = "캐시된 스냅샷이 24시간보다 오래되었습니다";
 "stats_server_stale_clock" = "기기 시각과 스냅샷 시각이 다릅니다";
 "stats_server_stale_backup" = "마지막으로 유효한 백업에서 복원했습니다";
 "stats_server_stale_refresh" = "서버 새로고침에 실패하여 캐시 데이터를 표시합니다";
-"stats_server_never_played" = "없음";
 "library_recommendations_title" = "맞춤 추천";
 "library_recommendations_subtitle" = "기분과 상황으로 보관함 탐색";
 "library_release_date_title" = "발매일";
@@ -4482,6 +4511,10 @@
 "artist_most_played_albums" = "자주 들은 앨범";
 "artist_releases" = "발매작";
 "artist_appears_on" = "참여 앨범";
+"artist_sections_title" = "섹션 정렬";
+"artist_sections_settings_label" = "아티스트 페이지 섹션";
+"artist_sections_footer" = "드래그하여 순서를 바꿉니다. 끈 섹션은 표시되지 않으며, ‘모든 곡’은 항상 맨 아래에 있습니다.";
+"artist_section_latest_release" = "최신 발매";
 "ai_recommendation_stream_progress_format" = "추천 %d곡을 받았습니다. 나머지를 받는 동안 재생할 수 있습니다…";
 "ai_recommendation_stream_partial_format" = "완성된 추천 %d곡을 유지했습니다. 재생하거나 더 불러오세요.";
 "ai_recommendation_stream_retained_format" = "새로 고침이 완료되지 않았습니다. 이전 추천 %d곡은 계속 사용할 수 있습니다.";
@@ -5867,11 +5900,6 @@
 "menu_bar_icon_only_with_lyrics_island" = "가사 아일랜드가 표시될 때 메뉴 막대에 아이콘만 표시";
 
 // Native server listening history
-"stats_server_recorded_plays" = "기록된 재생";
-"stats_server_all_time_plays" = "누적 재생 횟수";
-"stats_server_hourly_title" = "시간대별 재생 횟수";
-"stats_server_hourly_footer" = "서버에 기록된 시간을 기준으로 집계합니다. 기록 시간은 재생 클라이언트에 따라 다릅니다.";
-"stats_server_navidrome_history_boundary" = "‘전체’에서는 서버의 곡별 누적 재생 횟수(날짜 없는 이전 기록 포함)로 종합 순위를 표시합니다. 차트와 주·월·년 통계는 Navidrome에 보관된 시간별 재생 이력만 사용하며 임의 날짜를 생성하지 않습니다. 실제 청취 시간은 제공되지 않습니다.";
 "scrape_parts_all" = "태그, 아트워크, 가사";
 "scrape_parts_lyrics_only" = "가사만";
 "scrape_parts_cover_only" = "아트워크만";
@@ -6549,7 +6577,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "이 가사는 LRC 텍스트에 담을 수 없습니다";
 "lyrics_editor_source_text_unavailable_title" = "LRC 텍스트로 편집할 수 없음";
 "lyrics_editor_source_text_unavailable_message" = "이 가사에는 글자 단위 타이밍, 번역, 백보컬 또는 TTML 구조가 포함되어 있어 LRC 텍스트로 저장하면 이 내용이 사라집니다.";
-"lyrics_editor_source_text_unavailable_sources_message" = "이 가사에는 글자 단위 타이밍, 번역, 백보컬 또는 TTML 구조가 포함되어 있어 LRC 텍스트로 저장하면 이 내용이 사라집니다. ‘가사 소스’에서 원본 파일을 직접 편집할 수 있습니다.";
+"lyrics_editor_source_text_unavailable_sources_message" = "이 가사에는 명시적 단어 끝 간격, 번역, 백보컬 또는 TTML 구조가 포함되어 있어 LRC 텍스트로 변환하면 해당 구조가 사라집니다(글자 시작 타이밍은 유지됨). TTML 원본을 직접 편집하거나 LRC 텍스트로 변환해 편집할 수 있습니다.";
+"lyrics_editor_edit_ttml_source" = "TTML 원본 편집";
+"lyrics_editor_convert_lrc_source" = "LRC 텍스트로 변환해 편집";
 "lyrics_sources_title" = "가사 소스";
 "lyrics_sources_loading" = "가사 파일을 찾는 중…";
 "lyrics_sources_count %lld" = "가사 소스: %lld";
@@ -7128,12 +7158,12 @@
 "player_preview_sample_station" = "방송국 이름";
 "player_preview_sample_station_now" = "지금 방송 중";
 
-"cloud_download_quota_exceeded %@" = "%@의 이번 달 다운로드 용량을 모두 사용했습니다. 다음 달에 초기화되면 다시 재생할 수 있습니다.";
+"cloud_download_quota_exceeded %@" = "%@의 다운로드 용량이 부족합니다. 다운로드 용량을 추가하거나 요금제에 가입하면 계속 재생할 수 있습니다.";
 "source_diag_download_title" = "다운로드";
-"source_diag_download_ok" = "다운로드할 수 있습니다. 이번 달 다운로드 용량이 남아 있습니다.";
+"source_diag_download_ok" = "다운로드할 수 있습니다. 다운로드 용량을 사용할 수 있습니다.";
 "source_diag_download_no_song" = "선택한 폴더에서 노래를 찾지 못해 다운로드를 확인하지 않았습니다.";
-"source_diag_advice_download_quota_title" = "다운로드 용량 소진";
-"source_diag_advice_download_quota_suggestion" = "다음 달 초기화를 기다리거나 이 클라우드 드라이브의 멤버십에 가입하세요. 캐시된 노래와 오프라인 노래는 계속 재생됩니다.";
+"source_diag_advice_download_quota_title" = "다운로드 용량 부족";
+"source_diag_advice_download_quota_suggestion" = "이 클라우드 드라이브에서 다운로드 용량을 구매하거나 요금제에 가입하세요. 캐시된 노래와 오프라인 노래는 계속 재생됩니다.";
 
 "source_skip_countdown %@ %lld" = "%1$@ %2$lld초 후 이 음악 소스의 노래를 건너뛰고 다른 소스의 노래를 재생합니다.";
 "source_skip_now" = "지금 건너뛰기";
@@ -8358,11 +8388,6 @@
 "song_radio_building" = "곡 라디오 생성 중…";
 "song_radio_started_format" = "곡 라디오 시작됨 · 다음 %d곡";
 "song_radio_no_matches" = "비슷한 곡을 더 찾을 수 없습니다";
-"stats_server_rank_basis" = "순위 기준";
-"stats_server_rank_cumulative" = "누적 종합 순위";
-"stats_server_rank_events" = "개별 기록 순위";
-"stats_server_rank_cumulative_footer" = "서버의 곡별 누적 playCount(날짜 없는 기록 포함)로 집계하며 ‘전체 기간 재생’과 일치합니다.";
-"stats_server_rank_events_footer" = "타임스탬프가 기록된 서버 재생 이벤트로 집계하며 현재 범위의 ‘기록된 재생’과 일치합니다.";
 "source_disabled_empty_desc" = "이 음악 소스는 이 기기에서 꺼져 있습니다. 곡을 탐색하고 재생하려면 활성화하세요.";
 "source_state_unauthorized" = "권한 필요";
 "sources_manage_action" = "소스 관리";

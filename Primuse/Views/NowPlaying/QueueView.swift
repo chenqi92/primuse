@@ -438,6 +438,11 @@ struct QueueView: View {
             restriction: player.appleMusicPlaybackRestriction(for: presentation.entry.song),
             offersStopPoint: true
         )
+        .onAppear {
+            if presentation.id.roundOffset == 0 {
+                player.noteUpNextEntryShown(presentation.entry.id)
+            }
+        }
     }
 
     private func sectionHeader(_ title: LocalizedStringKey) -> some View {
