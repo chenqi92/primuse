@@ -21,6 +21,7 @@
 "response" = "Korrekturkurve";
 "unavailablePlayback" = "Für diesen Wiedergabeweg ist keine Kalibrierung verfügbar.";
 "effectsRequired" = "Wechsle zum Ausgabemodus Effekte, um die Kalibrierung zu verwenden.";
+"dopBypassed" = "Die Audiokalibrierung wird bei der DSD-Direktwiedergabe (DoP) umgangen.";
 "unsupportedRate" = "Diese Voreinstellung enthält Frequenzen oberhalb der Grenze der aktuellen Abtastrate.";
 "applied" = "%@ angewendet";
 "selected" = "%@ ausgewählt";

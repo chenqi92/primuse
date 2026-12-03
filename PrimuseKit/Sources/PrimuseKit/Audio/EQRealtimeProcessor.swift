@@ -17,6 +17,7 @@ public final class EQRenderMailbox: @unchecked Sendable {
     private var writing = 2
     private var reading = 0
     private let resetRequested = Atomic<Bool>(false)
+    private let programGainBits = Atomic<UInt64>(Double(1.0).bitPattern)
 
     public init() {}
 
@@ -29,9 +30,22 @@ public final class EQRenderMailbox: @unchecked Sendable {
         writing = middle.exchange(writing | 4, ordering: .acquiringAndReleasing) & 3
     }
 
+    public func setProgramGain(_ gain: Double) {
+        let sanitized = gain.isFinite ? max(0, gain) : 1.0
+        programGainBits.store(sanitized.bitPattern, ordering: .releasing)
+    }
+
+    public var programGain: Double {
+        Double(bitPattern: programGainBits.load(ordering: .acquiring))
+    }
+
     public func requestReset() { resetRequested.store(true, ordering: .releasing) }
 
     fileprivate func takeReset() -> Bool { resetRequested.exchange(false, ordering: .acquiringAndReleasing) }
+
+    fileprivate func loadProgramGain() -> Double {
+        Double(bitPattern: programGainBits.load(ordering: .acquiring))
+    }
 
     fileprivate func consume(into chain: EQFilterChain, includeCurrent: Bool = false) -> Bool {
         if middle.load(ordering: .acquiring) & 4 != 0 {
@@ -95,8 +109,13 @@ public final class EQRealtimeProcessor {
     private var incoming: EQFilterChain
     private let warmupFrames: Int
     private let fadeFrames: Int
+    private let gainRampFrames: Int
     private var transitionFrame: Int?
     private var initialized = false
+    private var currentProgramGain = 1.0
+    private var programGainStart = 1.0
+    private var programGainTarget = 1.0
+    private var programGainStep = 0
     public let channels: Int
 
     public init(mailbox: EQRenderMailbox, sampleRate: Double, channels: Int) {
@@ -105,21 +124,41 @@ public final class EQRealtimeProcessor {
         incoming = EQFilterChain(channels: channels)
         warmupFrames = max(1, Int(sampleRate * 0.02))
         fadeFrames = max(1, Int(sampleRate * 0.04))
+        gainRampFrames = max(1, Int(sampleRate * 0.01))
     }
 
     public func beginBlock() {
-        if mailbox.takeReset() { active.reset(); incoming.reset() }
+        let targetGain = mailbox.loadProgramGain()
+        if mailbox.takeReset() {
+            active.reset()
+            incoming.reset()
+            currentProgramGain = targetGain
+            programGainStart = targetGain
+            programGainTarget = targetGain
+            programGainStep = 0
+        }
         if !initialized {
             _ = mailbox.consume(into: active, includeCurrent: true)
+            currentProgramGain = targetGain
+            programGainStart = targetGain
+            programGainTarget = targetGain
+            programGainStep = 0
             initialized = true
-        } else if transitionFrame == nil, mailbox.consume(into: incoming) {
-            transitionFrame = 0
+        } else {
+            if transitionFrame == nil, mailbox.consume(into: incoming) {
+                transitionFrame = 0
+            }
+            if abs(targetGain - programGainTarget) > 1e-9 {
+                programGainStart = currentProgramGain
+                programGainTarget = targetGain
+                programGainStep = 0
+            }
         }
     }
 
     /// Call for every channel in a frame, followed by endFrame exactly once.
     @inline(__always) public func process(_ input: Float, channel: Int) -> Float {
-        let x = input.isFinite ? Double(input) : 0
+        let x = (input.isFinite ? Double(input) : 0) * currentProgramGain
         let old = active.process(x, channel: channel)
         guard let frame = transitionFrame else { return Float(old) }
         let new = incoming.process(x, channel: channel)
@@ -128,6 +167,15 @@ public final class EQRealtimeProcessor {
     }
 
     @inline(__always) public func endFrame() {
+        if currentProgramGain != programGainTarget {
+            programGainStep += 1
+            if programGainStep >= gainRampFrames {
+                currentProgramGain = programGainTarget
+            } else {
+                let t = Double(programGainStep) / Double(gainRampFrames)
+                currentProgramGain = programGainStart + (programGainTarget - programGainStart) * t
+            }
+        }
         guard let frame = transitionFrame else { return }
         if frame >= warmupFrames + fadeFrames {
             swap(&active, &incoming)

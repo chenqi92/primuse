@@ -607,7 +607,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         defer { player.stop() }
         player.audioEngine.setVolume(0, persist: false)
         try AudioSessionManager.shared.requirePlaybackSession()
-        try player.audioEngine.configure(outputMode: .highFidelity, directSourceFormat: file.processingFormat)
+        try player.audioEngine.configure(outputMode: .highFidelity, directSourceFormat: file.processingFormat, isDSDCarrier: false)
         (player.audioEngine.visualizerTapNode as? AVAudioPlayerNode)?.volume = 0
         player.currentSong = Song(id: UUID().uuidString, title: "Music refill fixture", fileFormat: .wav,
                                   filePath: path, sourceID: "buffering-fixture")

@@ -21,6 +21,7 @@
 "response" = "Düzeltme eğrisi";
 "unavailablePlayback" = "Bu oynatma yolu için kalibrasyon kullanılamıyor.";
 "effectsRequired" = "Kalibrasyonu kullanmak için Efektler çıkış moduna geçin.";
+"dopBypassed" = "DSD doğrudan (DoP) oynatma sırasında ses kalibrasyonu atlanır.";
 "unsupportedRate" = "Bu ön ayar, geçerli örnekleme hızı sınırını aşan frekanslar içeriyor.";
 "applied" = "%@ uygulandı";
 "selected" = "%@ seçildi";

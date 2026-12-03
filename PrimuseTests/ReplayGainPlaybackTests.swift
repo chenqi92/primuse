@@ -81,7 +81,7 @@ final class ReplayGainPlaybackTests: XCTestCase {
         XCTAssertTrue(oldTask.isCancelled)
         XCTAssertNil(player.replayGainAnalysisIdentity)
         let url = URL(fileURLWithPath: "/not-opened.mp3")
-        let volume = await player.targetProgramVolume(for: book, url: url, allowFileRead: true)
+        let volume = await player.targetProgramVolume(for: book, url: url, allowFileRead: true, isDSDCarrier: false)
         XCTAssertEqual(volume, 1)
         XCTAssertFalse(player.replayGainPlaybackInfo.showsBadge)
         await player.applyReplayGain(for: book, url: url, mode: .track)
@@ -167,7 +167,7 @@ final class ReplayGainPlaybackTests: XCTestCase {
         let song = Song(id: UUID().uuidString, title: "Stable", duration: 3, fileFormat: .wav, filePath: url.path, sourceID: "test")
         player.currentSong = song
         player.playID = UUID()
-        let opening = await player.targetProgramVolume(for: song, url: url, allowFileRead: true)
+        let opening = await player.targetProgramVolume(for: song, url: url, allowFileRead: true, isDSDCarrier: false)
         XCTAssertEqual(opening, 1)
         XCTAssertFalse(player.replayGainPlaybackInfo.isActive)
         _ = try await ReplayGainAnalysisService.shared.analyze(song, url: url)
@@ -181,7 +181,7 @@ final class ReplayGainPlaybackTests: XCTestCase {
         let afterQueueRefill = await player.resolveReplayGainValues(for: song, url: url, mode: .album, allowFileRead: true)
         XCTAssertEqual(player.programVolume(for: afterQueueRefill), opening)
         player.retainReplayGainSnapshot(for: nil)
-        let replay = await player.targetProgramVolume(for: song, url: url, allowFileRead: true)
+        let replay = await player.targetProgramVolume(for: song, url: url, allowFileRead: true, isDSDCarrier: false)
         XCTAssertLessThan(replay, opening)
         XCTAssertTrue(player.replayGainPlaybackInfo.isActive)
         XCTAssertEqual(player.replayGainPlaybackInfo.snapshot?.origin, .analysis)
@@ -203,13 +203,13 @@ final class ReplayGainPlaybackTests: XCTestCase {
         var song = Song(id: UUID().uuidString, title: "Tagged", duration: 3, fileFormat: .flac, filePath: "tagged.flac", sourceID: "test")
         song.replayGainTrackGain = -6
         player.currentSong = song
-        _ = await player.targetProgramVolume(for: song, url: URL(fileURLWithPath: "/unused.flac"), allowFileRead: false)
+        _ = await player.targetProgramVolume(for: song, url: URL(fileURLWithPath: "/unused.flac"), allowFileRead: false, isDSDCarrier: false)
         XCTAssertEqual(player.replayGainPlaybackInfo.snapshot?.mode, .track)
         XCTAssertEqual(player.replayGainPlaybackInfo.snapshot?.origin, .tags)
         XCTAssertEqual(try XCTUnwrap(player.replayGainPlaybackInfo.appliedGainDB), -6, accuracy: 0.001)
         settings.outputMode = .highFidelity
-        XCTAssertFalse(player.replayGainPlaybackInfo.isActive)
-        XCTAssertFalse(player.replayGainPlaybackInfo.showsBadge)
+        XCTAssertTrue(player.replayGainPlaybackInfo.isActive)
+        XCTAssertTrue(player.replayGainPlaybackInfo.showsBadge)
     }
 
     @MainActor func testCueTrackWithoutLibraryGainUsesItsCueSheet() async throws {
@@ -247,7 +247,7 @@ final class ReplayGainPlaybackTests: XCTestCase {
                         cueStartTime: 1, cueEndTime: 3)
         player.currentSong = song
         player.playID = UUID()
-        let volume = await player.targetProgramVolume(for: song, url: URL(fileURLWithPath: "/unused.wav"), allowFileRead: false)
+        let volume = await player.targetProgramVolume(for: song, url: URL(fileURLWithPath: "/unused.wav"), allowFileRead: false, isDSDCarrier: false)
         XCTAssertEqual(volume, ReplayGainPolicy.linearGain(gainDB: -8, peak: nil), accuracy: 0.0001)
         XCTAssertEqual(player.replayGainPlaybackInfo.snapshot?.origin, .tags)
         XCTAssertEqual(player.replayGainPlaybackInfo.snapshot?.mode, .track)

@@ -2668,9 +2668,20 @@
 "output_mode_effects" = "Efeitos e Processamento";
 "output_mode_effects_desc" = "Usa o gráfico de processamento completo para EQ, dinâmica, reverberação, áudio espacial, ReplayGain, velocidade de reprodução, crossfade, volume do aplicativo e visualização.";
 "output_mode_high_fidelity" = "Alta fidelidade direta";
-"output_mode_high_fidelity_desc" = "Caminho de sinal mais curto: ignora equalizador, dinâmica, reverberação, áudio espacial, ReplayGain, mudanças de velocidade e crossfade, com correspondência automática da taxa de amostragem. O volume continua funcionando, exceto na saída direta DSD.";
+"output_mode_high_fidelity_desc" = "Caminho de sinal mais curto: ignora dinâmica, reverberação, áudio espacial, alterações de velocidade e crossfade, ajustando automaticamente a taxa de amostragem. O equalizador de 64 bits, o ReplayGain e o volume continuam disponíveis, exceto na saída direta DSD (DoP).";
 "output_mode_high_fidelity_confirm_title" = "Ativar Alta fidelidade direta?";
 "output_mode_high_fidelity_hardware_note" = "Este modo faz diferença principalmente com um DAC externo ou amplificador de fones. Por Bluetooth ou nos alto-falantes integrados o áudio é processado de novo de qualquer forma, então a diferença quase não é percebida.";
+"output_mode_high_fidelity_eq_rg_active_notice" = "O equalizador de 64 bits e o ReplayGain estão ativos; a saída não é mais bit-perfect.";
+"output_mode_high_fidelity_eq_active_notice" = "O equalizador de 64 bits está ativo; a saída não é mais bit-perfect.";
+"output_mode_high_fidelity_rg_active_notice" = "O ReplayGain está ativo; a saída não é mais bit-perfect.";
+"output_mode_high_fidelity_dsp_unsupported_format" = "O formato de saída atual não suporta equalizador de 64 bits ou ReplayGain; reproduzindo em modo direto bit-perfect.";
+"output_mode_dop_dsp_bypass_notice" = "Ignorado durante a reprodução DSD direta (DoP) para manter o fluxo bit-perfect.";
+"output_mode_high_fidelity_short_hint" = "Saída direta · EQ de 64 bits e ReplayGain · Taxa automática";
+"output_mode_high_fidelity_dsp_optin_notice" = "Após atualizar, o EQ de 64 bits e o ReplayGain continuam desativados na Alta fidelidade direta para manter a saída bit-perfect. Ative-os aqui quando quiser.";
+"output_mode_high_fidelity_dsp_optin_action" = "Ativar EQ de 64 bits e ReplayGain";
+"exclusive_output_effects_optin_notice" = "Após atualizar, a saída exclusiva continua limitada à Alta fidelidade direta para que o modo Efeitos não assuma o dispositivo automaticamente.";
+"exclusive_output_effects_optin_action" = "Permitir saída exclusiva no modo Efeitos";
+"now_playing_exclusive_output_active" = "Saída exclusiva ativa";
 "output_sr_matching" = "Ajustar a taxa de amostragem de saída";
 "output_sr_matching_desc" = "Muda a saída para a taxa de amostragem de cada música para evitar reamostragem. Bluetooth, AirPlay e outras saídas ignoram; o player mostra a taxa realmente usada.";
 "output_sr_matching_within_album" = "Trocar a taxa também dentro de um álbum";
@@ -6258,6 +6269,9 @@
 "eq_menu_high_fidelity_unavailable" = "Indisponível em Alta fidelidade direta";
 "eq_high_fidelity_alert_title" = "O equalizador não atua em Alta fidelidade direta";
 "eq_high_fidelity_alert_message" = "A Alta fidelidade direta envia o áudio sem alterações para o dispositivo de saída, sem passar pelo equalizador. Mude para a saída com efeitos para usar o equalizador.";
+"eq_dop_bypass_title" = "O equalizador não atua em DSD direto (DoP)";
+"eq_dop_bypass_message" = "O DSD direto (DoP) envia o fluxo de 1 bit sem alterações para o DAC, ignorando o equalizador. Mude para DSD para PCM ou saída com efeitos para usar o equalizador.";
+"eq_direct_unsupported_format_title" = "Equalizador ignorado para o formato atual";
 "eq_use_effects_output" = "Mudar para saída com efeitos";
 
 // MARK: - Listening recap (听歌回顾)

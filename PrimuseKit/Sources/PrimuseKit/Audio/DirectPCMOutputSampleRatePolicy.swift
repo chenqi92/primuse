@@ -151,7 +151,7 @@ public enum AirPlayBufferedPlaybackPolicy {
             return false
         }
         if isHighFidelityOutput {
-            return true
+            return !equalizerEnabled
         }
         return !equalizerEnabled
             && !effectsEnabled
@@ -217,5 +217,84 @@ public enum AirPlayBufferedPlaybackPolicy {
             return max(0, trackRelative + max(0, timelineOrigin))
         }
         return fallbackCurrentTime.isFinite ? max(0, fallbackCurrentTime) : 0
+    }
+}
+
+/// Defines which minimal 64-bit processing is permitted on the High-Fidelity
+/// Direct output path without materializing the full effects graph.
+public enum HighFidelityOutputPolicy {
+    /// Specific reason why 64-bit EQ / ReplayGain are bypassed on the active
+    /// output path so UI alerts and playback gain logic share one predicate.
+    public enum DirectProcessingBypassReason: Equatable, Sendable {
+        case dsdCarrier
+        case unsupportedFormat
+        case pendingHighFidelityOptIn
+    }
+
+    public static func bypassReason(
+        outputModeIsHighFidelity: Bool = false,
+        isDSDCarrier: Bool,
+        directProcessorFormatUnsupported: Bool = false,
+        highFidelityDirectDSPAllowed: Bool = true
+    ) -> DirectProcessingBypassReason? {
+        if isDSDCarrier { return .dsdCarrier }
+        if outputModeIsHighFidelity && !highFidelityDirectDSPAllowed {
+            return .pendingHighFidelityOptIn
+        }
+        if directProcessorFormatUnsupported { return .unsupportedFormat }
+        return nil
+    }
+
+    /// Whether High-Fidelity Direct mode should splice the 64-bit
+    /// `ParametricEqualizerUnit` between the primary player and output node.
+    /// DoP DSD carriers always stay strictly bit-perfect direct, and upgrading
+    /// High-Fidelity Direct installs stay bit-perfect until opted in.
+    public static func requiresDirectProcessor(
+        outputModeIsHighFidelity: Bool,
+        isDSDCarrier: Bool,
+        equalizerEnabled: Bool,
+        replayGainEnabled: Bool,
+        highFidelityDirectDSPAllowed: Bool = true
+    ) -> Bool {
+        outputModeIsHighFidelity
+            && highFidelityDirectDSPAllowed
+            && !isDSDCarrier
+            && (equalizerEnabled || replayGainEnabled)
+    }
+
+    /// Whether ReplayGain may scale the audio stream.
+    /// Active in both Effects and High-Fidelity PCM; bypassed for DoP DSD carriers,
+    /// pending High-Fidelity opt-in, or unsupported direct-processor formats.
+    public static func allowsReplayGain(
+        outputModeIsHighFidelity: Bool = false,
+        replayGainEnabled: Bool,
+        isDSDCarrier: Bool,
+        directProcessorFormatUnsupported: Bool = false,
+        highFidelityDirectDSPAllowed: Bool = true
+    ) -> Bool {
+        replayGainEnabled
+            && bypassReason(
+                outputModeIsHighFidelity: outputModeIsHighFidelity,
+                isDSDCarrier: isDSDCarrier,
+                directProcessorFormatUnsupported: directProcessorFormatUnsupported,
+                highFidelityDirectDSPAllowed: highFidelityDirectDSPAllowed
+            ) == nil
+    }
+
+    /// Whether 64-bit Parametric EQ is bypassed by the active output path.
+    /// Active in both Effects and High-Fidelity PCM; bypassed for DoP DSD carriers,
+    /// pending High-Fidelity opt-in, or unsupported direct-processor formats.
+    public static func isEqualizerBypassed(
+        outputModeIsHighFidelity: Bool = false,
+        isDSDCarrier: Bool,
+        directProcessorFormatUnsupported: Bool = false,
+        highFidelityDirectDSPAllowed: Bool = true
+    ) -> Bool {
+        bypassReason(
+            outputModeIsHighFidelity: outputModeIsHighFidelity,
+            isDSDCarrier: isDSDCarrier,
+            directProcessorFormatUnsupported: directProcessorFormatUnsupported,
+            highFidelityDirectDSPAllowed: highFidelityDirectDSPAllowed
+        ) != nil
     }
 }

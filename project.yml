@@ -395,6 +395,7 @@ targets:
       - path: PrimuseTests/LocalVolumeRecoveryTests.swift
       - path: PrimuseTests/ServerRatingSyncTests.swift
       - path: PrimuseTests/ReplayGainPlaybackTests.swift
+      - path: PrimuseTests/HighFidelityDirectProcessingTests.swift
       - path: PrimuseTests/SmartShufflePlayerTests.swift
       - path: PrimuseTests/AppleIntelligenceProviderTests.swift
       - path: PrimuseTests/SpokenChapterGeneratorTests.swift

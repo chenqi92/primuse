@@ -5818,6 +5818,7 @@ struct NowPlayingView: View {
         }
         .equalizerHighFidelityNotice(
             isPresented: $showEqualizerBypassNotice,
+            player: player,
             playbackSettings: playbackSettings
         )
         // 发起处散在电台底栏、有声的「定时」块和各个版式的更多菜单里，都打开同一个底部面板。
@@ -10912,7 +10913,7 @@ struct NowPlayingView: View {
             // Apple Music 由系统播放器出声,投放时由对方设备出声,都不经过本机均衡器。
             showsEqualizer: !player.isAppleMusicMode && player.castingRenderer == nil
                 && !menuSuppressed.contains(.equalizer) && shows(.equalizer),
-            isEqualizerBypassed: player.outputMode(for: player.currentSong) == .highFidelity,
+            equalizerBypassTitle: player.directProcessingBypassTitle,
             playbackRate: !canChangeCurrentPlaybackRate
                 ? 1
                 : (player.currentItemIsSpokenWord
@@ -11887,7 +11888,7 @@ struct NowPlayingView: View {
         if let song = player.currentSong {
             let isSpokenWord = usesSpokenWordTransport
             let eq = player.equalizerService
-            let isEQBypassed = player.outputMode(for: song) == .highFidelity || player.isAppleMusicMode
+            let isEQBypassed = player.isEqualizerBypassedByOutput || player.isAppleMusicMode
             let activeEQ = (!isSpokenWord && eq.isEnabled && !isEQBypassed) ? eq.currentPreset.localizedName : nil
             let bypassedEQ = (!isSpokenWord && eq.isEnabled && isEQBypassed) ? eq.currentPreset.localizedName : nil
             NowPlayingAudioTagRow(
@@ -11906,6 +11907,8 @@ struct NowPlayingView: View {
                 showsReplayGain: !isSpokenWord && showsReplayGainBadge,
                 activeEqualizerName: activeEQ,
                 bypassedEqualizerName: bypassedEQ,
+                highFidelitySignalNotice: isSpokenWord ? nil : player.highFidelityDirectStatusNotice,
+                isExclusiveOutputActive: player.isExclusiveOutputActiveForBadge,
                 tint: appearance.tertiary
             )
         }
@@ -12972,10 +12975,10 @@ struct NowPlayingView: View {
                     message: String(localized: "player_controls_unavailable_eq_casting")
                 )
             }
-            guard player.outputMode(for: player.currentSong) == .highFidelity else { return nil }
+            guard player.isEqualizerBypassedByOutput else { return nil }
             return NowPlayingControlNotice(
-                title: String(localized: "eq_high_fidelity_alert_title"),
-                message: String(localized: "eq_high_fidelity_alert_message"),
+                title: player.directProcessingBypassTitle ?? String(localized: "eq_high_fidelity_alert_title"),
+                message: player.directProcessingBypassNotice ?? String(localized: "eq_high_fidelity_alert_message"),
                 offersEffectsOutput: true
             )
         case .playbackSpeed:
@@ -17138,7 +17141,7 @@ private struct NowPlayingMoreMenuSnapshot: Equatable {
     let canChangePlaybackRate: Bool
     let showsEqualizer: Bool
     /// 高保真直通的图里没有均衡器。
-    let isEqualizerBypassed: Bool
+    let equalizerBypassTitle: String?
     let playbackRate: Float
     /// 播放速度旁的升降调(#332):存下的半音数与此刻能不能用。
     let pitchSemitones: Int
@@ -18265,7 +18268,7 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                 if snapshot.showsEqualizer {
                     NowPlayingEqualizerMenu(
                         eq: equalizer,
-                        isBypassed: snapshot.isEqualizerBypassed,
+                        bypassTitle: snapshot.equalizerBypassTitle,
                         onAdjust: onAdjustEqualizer,
                         onShowBypassNotice: onShowEqualizerBypassNotice
                     )
@@ -18387,67 +18390,6 @@ private struct NowPlayingMoreMenuLabel: View {
             )
         case .barColumn(let itemSize):
             NowPlayingBarColumnIcon(symbol: "ellipsis", appearance: appearance, size: itemSize)
-        }
-    }
-}
-
-/// 「更多」里的均衡器子菜单:第一项「关闭」,往下是预设(与均衡器页的卡片同序),
-/// 最后一项打开完整的均衡器页。自己读 `EqualizerService`,开关、换预设只重画这一小块,
-/// 不经过外层那份菜单快照。
-private struct NowPlayingEqualizerMenu: View {
-    let eq: EqualizerService
-    let isBypassed: Bool
-    let onAdjust: () -> Void
-    let onShowBypassNotice: () -> Void
-
-    var body: some View {
-        if isBypassed {
-            // 高保真直通不经过均衡器。系统菜单里置灰的项点不动,所以这里不置灰:
-            // 副标题写明原因,点了弹说明,可以一键切到音效输出。
-            Button(action: onShowBypassNotice) { label }
-        } else {
-            presetMenu
-        }
-    }
-
-    private var presetMenu: some View {
-        Menu {
-            Section {
-                Picker(selection: Binding(
-                    get: { eq.menuSelectionID },
-                    set: { eq.selectFromMenu($0) }
-                )) {
-                    Text("eq_menu_off")
-                        .tag(EqualizerService.menuOffID)
-                    ForEach(eq.menuPresets) { preset in
-                        Text(verbatim: preset.localizedName)
-                            .tag(preset.id)
-                    }
-                } label: {
-                    Text("equalizer")
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            }
-
-            Section {
-                Button(action: onAdjust) {
-                    Label(String(localized: "eq_menu_adjust"), systemImage: "slider.horizontal.3")
-                }
-            }
-        } label: {
-            label
-        }
-    }
-
-    private var label: some View {
-        Label {
-            Text("equalizer")
-            Text(verbatim: isBypassed
-                ? String(localized: "eq_menu_high_fidelity_unavailable")
-                : eq.menuSelectionTitle)
-        } icon: {
-            Image(systemName: "slider.vertical.3")
         }
     }
 }

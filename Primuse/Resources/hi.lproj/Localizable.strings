@@ -2668,9 +2668,20 @@
 "output_mode_effects" = "प्रभाव और प्रसंस्करण";
 "output_mode_effects_desc" = "EQ, डायनेमिक्स, रीवरब, स्थानिक ऑडियो, ReplayGain, प्लेबैक स्पीड, क्रॉसफ़ेड, ऐप वॉल्यूम और विज़ुअलाइज़ेशन के लिए पूर्ण प्रोसेसिंग ग्राफ़ का उपयोग करता है।";
 "output_mode_high_fidelity" = "हाई फिडेलिटी डायरेक्ट";
-"output_mode_high_fidelity_desc" = "सबसे छोटा सिग्नल पथ: EQ, डायनेमिक्स, रीवर्ब, स्थानिक ऑडियो, ReplayGain, गति परिवर्तन और क्रॉसफ़ेड को बायपास करता है और सैंपल-रेट अपने आप मिलाता है। वॉल्यूम फिर भी काम करता है, DSD डायरेक्ट आउटपुट को छोड़कर।";
+"output_mode_high_fidelity_desc" = "सबसे छोटा सिग्नल पथ: डायनामिक्स, रीवर्ब, स्पैशियल ऑडियो, गति परिवर्तन और क्रॉसफ़ेड को बायपास करता है और सैंपल रेट स्वतः मिलाता है। DSD डायरेक्ट (DoP) आउटपुट को छोड़कर 64-बिट EQ, ReplayGain और वॉल्यूम उपलब्ध रहते हैं।";
 "output_mode_high_fidelity_confirm_title" = "हाई फिडेलिटी डायरेक्ट चालू करें?";
 "output_mode_high_fidelity_hardware_note" = "यह मोड मुख्य रूप से बाहरी DAC या हेडफ़ोन एम्प्लिफ़ायर के साथ काम का है। Bluetooth या बिल्ट-इन स्पीकर पर ऑडियो वैसे भी दोबारा प्रोसेस होता है, इसलिए फ़र्क़ शायद ही सुनाई देता है।";
+"output_mode_high_fidelity_eq_rg_active_notice" = "64-बिट EQ और ReplayGain सक्रिय हैं; आउटपुट अब बिट-परफ़ेक्ट नहीं है।";
+"output_mode_high_fidelity_eq_active_notice" = "64-बिट EQ सक्रिय है; आउटपुट अब बिट-परफ़ेक्ट नहीं है।";
+"output_mode_high_fidelity_rg_active_notice" = "ReplayGain सक्रिय है; आउटपुट अब बिट-परफ़ेक्ट नहीं है।";
+"output_mode_high_fidelity_dsp_unsupported_format" = "वर्तमान आउटपुट फ़ॉर्मैट 64-बिट EQ या ReplayGain का समर्थन नहीं करता; बिट-परफ़ेक्ट डायरेक्ट प्लेबैक जारी है।";
+"output_mode_dop_dsp_bypass_notice" = "बिट-परफ़ेक्ट स्ट्रीम बनाए रखने के लिए DSD डायरेक्ट (DoP) प्लेबैक के दौरान बाइपास किया गया।";
+"output_mode_high_fidelity_short_hint" = "डायरेक्ट आउटपुट · 64-बिट EQ और ReplayGain · ऑटो सैंपल रेट";
+"output_mode_high_fidelity_dsp_optin_notice" = "अपडेट के बाद बिट-परफेक्ट आउटपुट बनाए रखने के लिए हाई-फ़िडेलिटी डायरेक्ट में 64-बिट EQ और ReplayGain बंद रहते हैं। चाहें तो यहाँ से चालू करें।";
+"output_mode_high_fidelity_dsp_optin_action" = "64-बिट EQ और ReplayGain चालू करें";
+"exclusive_output_effects_optin_notice" = "अपडेट के बाद एक्सक्लूसिव आउटपुट केवल हाई-फ़िडेलिटी डायरेक्ट तक सीमित रहा ताकि इफ़ेक्ट्स प्लेबैक अपने-आप आपका आउटपुट डिवाइस न ले ले।";
+"exclusive_output_effects_optin_action" = "इफ़ेक्ट्स मोड में एक्सक्लूसिव आउटपुट की अनुमति दें";
+"now_playing_exclusive_output_active" = "एक्सक्लूसिव आउटपुट सक्रिय";
 "output_sr_matching" = "मैच आउटपुट नमूना दर";
 "output_sr_matching_desc" = "हर गाने के सैंपल रेट पर आउटपुट बदलता है ताकि री-सैंपलिंग न हो। ब्लूटूथ, AirPlay और कुछ अन्य आउटपुट इसे अनदेखा करते हैं; असल में इस्तेमाल हो रहा रेट प्लेयर में दिखता है।";
 "output_sr_matching_within_album" = "एक ही एल्बम के भीतर भी सैंपल रेट बदलें";
@@ -6258,6 +6269,9 @@
 "eq_menu_high_fidelity_unavailable" = "हाई फिडेलिटी डायरेक्ट में उपलब्ध नहीं";
 "eq_high_fidelity_alert_title" = "हाई फिडेलिटी डायरेक्ट में तुल्यकारक लागू नहीं होता";
 "eq_high_fidelity_alert_message" = "हाई फिडेलिटी डायरेक्ट ऑडियो को तुल्यकारक से गुज़ारे बिना, जैसा है वैसा आउटपुट डिवाइस पर भेजता है। तुल्यकारक इस्तेमाल करने के लिए इफ़ेक्ट्स आउटपुट पर स्विच करें।";
+"eq_dop_bypass_title" = "DSD डायरेक्ट (DoP) के दौरान तुल्यकारक बंद रहता है";
+"eq_dop_bypass_message" = "DSD डायरेक्ट (DoP) 1-बिट स्ट्रीम को तुल्यकारक से गुज़ारे बिना DAC पर भेजता है। तुल्यकारक उपयोग करने के लिए DSD-से-PCM या इफ़ेक्ट्स आउटपुट पर स्विच करें।";
+"eq_direct_unsupported_format_title" = "वर्तमान फ़ॉर्मेट के लिए इक्वलाइज़र बायपास किया गया है";
 "eq_use_effects_output" = "इफ़ेक्ट्स आउटपुट पर स्विच करें";
 
 // MARK: - Listening recap (听歌回顾)

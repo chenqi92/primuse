@@ -2470,6 +2470,7 @@ struct PlaybackSettingsView: View {
     @AppStorage(PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchKey)
     private var remembersMusicPositionOnLaunch = PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchByDefault
     @Environment(PlaybackSettingsStore.self) private var playbackSettings
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var highFidelityConfirmShown = false
     /// 串烧开始前的流量提醒里选「不再提醒」写的就是这个键。
     @AppStorage(MedleyDataUsagePolicy.promptDisabledKey) private var medleyDataPromptDisabled = false
@@ -2510,32 +2511,7 @@ struct PlaybackSettingsView: View {
                     .settingsAnchor("playback.rememberPositionOnLaunch")
                     .accessibilityIdentifier("playback.rememberPositionOnLaunch")
             }
-            Section {
-                Picker("audio_output_mode", selection: outputModeSelection) {
-                    ForEach(AudioOutputMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                }
-                .settingsAnchor("playback.outputMode")
-                // 高保真直通本来就按歌曲切采样率，这时开关只显示为开着。
-                Toggle("output_sr_matching", isOn: Binding(
-                    get: { settings.outputMode == .highFidelity || settings.matchOutputSampleRate },
-                    set: { settings.matchOutputSampleRate = $0 }
-                ))
-                .settingsAnchor("playback.matchSampleRate")
-                .disabled(settings.outputMode == .highFidelity)
-                Picker("dsd_playback_mode", selection: $settings.dsdPlaybackMode) {
-                    ForEach(DSDPlaybackMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                }
-                .settingsAnchor("playback.dsdMode")
-            } header: {
-                SettingsInfoHeader("audio_output_section") {
-                    if settings.outputMode == .highFidelity {
-                        Text(verbatim: AudioOutputMode.highFidelityExplanation)
-                    } else {
-                        Text("output_mode_effects_desc")
-                        Text("output_sr_matching_desc")
-                    }
-                }
-            }
+            PlaybackAudioOutputSection(outputModeSelection: outputModeSelection)
 
             Section {
                 Picker("streaming_quality_wifi", selection: $settings.wifiStreamQuality) {
@@ -2684,8 +2660,9 @@ struct PlaybackSettingsView: View {
                             .accessibilityLabel(Text("rg_preamp"))
                     }
                 }
+            } footer: {
+                if settings.replayGainEnabled, let notice = player?.directProcessingBypassNotice { Text(verbatim: notice) }
             }
-            .disabled(settings.outputMode == .highFidelity)
 
             Section {
                 Toggle("spatial_audio", isOn: $settings.spatialAudioEnabled.pmAnimated())
@@ -2866,7 +2843,10 @@ struct PlaybackSettingsView: View {
         #endif
         .alert("output_mode_high_fidelity_confirm_title", isPresented: $highFidelityConfirmShown) {
             Button("cancel", role: .cancel) {}
-            Button("enable") { playbackSettings.outputMode = .highFidelity }
+            Button("enable") {
+                playbackSettings.outputMode = .highFidelity
+                playbackSettings.confirmHighFidelityDirectDSP()
+            }
         } message: {
             Text(verbatim: AudioOutputMode.highFidelityExplanation)
         }

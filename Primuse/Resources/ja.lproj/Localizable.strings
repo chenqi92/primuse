@@ -2755,9 +2755,20 @@
 "audio_output_mode" = "出力モード";
 "output_mode_high_fidelity" = "高音質ダイレクト";
 "output_mode_effects" = "エフェクト処理";
-"output_mode_high_fidelity_desc" = "最短の信号経路で再生し、EQ・ダイナミクス・リバーブ・空間オーディオ・ReplayGain・速度変更・クロスフェードをバイパスして、サンプルレートを自動で合わせます。音量は引き続き調整できます（DSD ダイレクト出力時を除く）。";
+"output_mode_high_fidelity_desc" = "最短の信号経路でダイナミクス、リバーブ、空間オーディオ、速度変更、クロスフェードをバイパスし、サンプルレートを自動一致させます。64ビットEQ、リプレイゲイン、音量はDSDダイレクト（DoP）出力時を除き利用できます。";
 "output_mode_high_fidelity_confirm_title" = "高音質ダイレクトをオンにしますか？";
 "output_mode_high_fidelity_hardware_note" = "このモードは主に外付け DAC やヘッドフォンアンプで効果があります。Bluetooth や内蔵スピーカーでは音声が再度処理されるため、違いはほとんど聞き取れません。";
+"output_mode_high_fidelity_eq_rg_active_notice" = "64ビットEQとReplayGainが有効なため、出力はビットパーフェクトではなくなります。";
+"output_mode_high_fidelity_eq_active_notice" = "64ビットEQが有効なため、出力はビットパーフェクトではなくなります。";
+"output_mode_high_fidelity_rg_active_notice" = "ReplayGainが有効なため、出力はビットパーフェクトではなくなります。";
+"output_mode_high_fidelity_dsp_unsupported_format" = "現在の出力フォーマットは64ビットEQとReplayGainに対応していないため、ビットパーフェクト直接出力で再生しています。";
+"output_mode_dop_dsp_bypass_notice" = "DSDダイレクト（DoP）再生中はビットパーフェクト維持のためバイパスされます。";
+"output_mode_high_fidelity_short_hint" = "ダイレクト出力 · 64ビットEQ・リプレイゲイン対応 · 自動サンプルレート";
+"output_mode_high_fidelity_dsp_optin_notice" = "アップデート後もビットパーフェクト出力を保つため、ハイファイダイレクトでは 64 ビット EQ とリプレイゲインは無効のままです。必要に応じてここから有効にしてください。";
+"output_mode_high_fidelity_dsp_optin_action" = "64 ビット EQ とリプレイゲインを有効にする";
+"exclusive_output_effects_optin_notice" = "アップデート後もエフェクト再生で出力デバイスを自動占有しないよう、排他出力はハイファイダイレクトのみに限定されています。";
+"exclusive_output_effects_optin_action" = "エフェクトモードでも排他出力を許可";
+"now_playing_exclusive_output_active" = "排他出力が有効";
 "output_mode_effects_desc" = "EQ、ダイナミクス、リバーブ、空間オーディオ、ReplayGain、速度、クロスフェード、ビジュアライザーを使用します。";
 "volume_high_fidelity_system_hint" = "高音質ダイレクトではユニティゲインを使用します。音量はシステム側で調整してください。";
 "volume_output_device_hint" = "出力デバイスの音量を調整します。ダイレクト信号はビットパーフェクトのままです。";
@@ -6353,6 +6364,9 @@
 "eq_menu_high_fidelity_unavailable" = "高音質ダイレクトでは使用できません";
 "eq_high_fidelity_alert_title" = "高音質ダイレクトではイコライザは効きません";
 "eq_high_fidelity_alert_message" = "高音質ダイレクトでは音声をイコライザに通さず、そのまま出力デバイスに送ります。イコライザを使うにはエフェクト出力に切り替えてください。";
+"eq_dop_bypass_title" = "DSD ダイレクト（DoP）中はイコライザが無効です";
+"eq_dop_bypass_message" = "DSD ダイレクト（DoP）では 1-bit ストリームをイコライザに通さず DAC にそのまま送ります。イコライザを使うには DSD から PCM への変換、またはエフェクト出力に切り替えてください。";
+"eq_direct_unsupported_format_title" = "現在の形式ではイコライザがバイパスされます";
 "eq_use_effects_output" = "エフェクト出力に切り替える";
 
 // MARK: - Listening recap (听歌回顾)

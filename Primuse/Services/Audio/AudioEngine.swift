@@ -325,6 +325,10 @@ final class AudioEngine {
     /// 直通图这一刻搬的是不是 DoP/DSD 码流。DSD 的样本里装的是 1bit 码流，
     /// 乘任何系数都会变成噪声，所以这种图不能加增益。
     private(set) var usesDSDCarrier = false
+    /// 高保真直通 PCM 图是否接入 64-bit EQ / ReplayGain 处理器。
+    private(set) var directProcessorRequested = false
+    /// 高保真直通 PCM 请求了 64-bit 处理器，但输出格式不受支持（如超过 8 声道或非交错 Float32 以外的格式）而退回纯直通。
+    private(set) var directProcessorFormatUnsupported = false
     #if os(iOS)
     /// Rates the current route has refused. iOS treats a preferred rate as a
     /// wish, so the plan for a gapless boundary asks the route's history
@@ -340,7 +344,7 @@ final class AudioEngine {
     /// 直通图上一次写应用级输出音量是否成功。
     private(set) var directOutputVolumeIsSupported = false
     private let hardwareSampleRateNegotiator = HardwareSampleRateNegotiator()
-    /// 设置里的「独占输出设备」。只在高保真直通图上生效；打开后由下一次配图去拿设备。
+    /// 设置里的「独占输出设备」。打开后由下一次配图去拿设备。
     var exclusiveOutputRequested = false {
         didSet {
             guard oldValue, !exclusiveOutputRequested else { return }
@@ -367,7 +371,7 @@ final class AudioEngine {
     }
     /// 当前图在 `AudioEngineGraphRegistry` 里的编号。
     @ObservationIgnored private var engineGraphToken: AudioEngineGraphToken?
-    private var playerNode: AVAudioPlayerNode?
+    var playerNode: AVAudioPlayerNode?
     private var crossfadePlayerNode: AVAudioPlayerNode?
     private var playerMixer: AVAudioMixerNode?  // Mixes the spatial output before EQ
     private var environmentNode: AVAudioEnvironmentNode?
@@ -439,13 +443,13 @@ final class AudioEngine {
     #endif
     // A retained manager owns a request, including the interval before Core Motion reports it active.
     @ObservationIgnored private var headphoneMotionManager: CMHeadphoneMotionManager?
-    private var transportFadeTask: Task<Void, Never>?
-    private var transportFadeRestoreVolume: Float?
+    var transportFadeTask: Task<Void, Never>?
+    var transportFadeRestoreVolume: Float?
     /// The primary node's steady-state volume: unity, or the ReplayGain volume
     /// of the song it started playing. Transport fades and crossfade ramps move
     /// the node away from it and come back to it. Gapless successors keep it
     /// and carry their own gain in their samples instead.
-    private(set) var primaryProgramVolume: Float = 1
+    var primaryProgramVolume: Float = 1
 
     private var engineIdleShutdownTask: Task<Void, Never>?
 
@@ -475,7 +479,8 @@ final class AudioEngine {
 
     @ObservationIgnored private let startGraph: (AVAudioEngine) throws -> Void
     @ObservationIgnored private let makeHeadphoneMotionManager: () -> CMHeadphoneMotionManager?
-    @ObservationIgnored private let connectDirectOutput: @MainActor (AVAudioEngine, AVAudioPlayerNode, AVAudioFormat) throws -> Void
+    @ObservationIgnored private let connectDirectOutput: @MainActor (AVAudioEngine, AVAudioNode, AVAudioFormat) throws -> Void
+    @ObservationIgnored var hardwareSupportsDoPCarrierOverride: ((AVAudioFormat) -> Bool)?
 
     init(
         volumeDefaults: UserDefaults = .standard,
@@ -486,9 +491,9 @@ final class AudioEngine {
             guard status == .authorized || status == .notDetermined else { return nil }
             return CMHeadphoneMotionManager()
         },
-        connectDirectOutput: @escaping @MainActor (AVAudioEngine, AVAudioPlayerNode, AVAudioFormat) throws -> Void = {
-            engine, player, format in
-            try AudioEngine.connect(player, to: engine.outputNode, format: format, in: engine)
+        connectDirectOutput: @escaping @MainActor (AVAudioEngine, AVAudioNode, AVAudioFormat) throws -> Void = {
+            engine, source, format in
+            try AudioEngine.connect(source, to: engine.outputNode, format: format, in: engine)
         }
     ) {
         self.volumeDefaults = volumeDefaults
@@ -736,7 +741,7 @@ extension AudioEngine {
     /// HAL 尚未处理完的设备通知竞争，独占切换时可能被拒绝或卡在读硬件格式。
     private func replaceOutputGraph(deviceID: AudioDeviceID) throws {
         guard !isSetUp || currentOutputDeviceID != deviceID else { return }
-        let shouldHoldExclusive = exclusiveOutputRequested && outputMode == .highFidelity && isPlaying
+        let shouldHoldExclusive = exclusiveOutputRequested && isPlaying
         let previousDevice = hardwareOutputDeviceID
         tearDownGraph()
         if exclusiveOutputController.heldDeviceID != deviceID {
@@ -825,7 +830,7 @@ extension AudioEngine {
     /// 开始出声前调用：要独占就拿下当前输出设备，不该独占就放掉并把位深改回去。
     private func claimExclusiveOutputIfRequested() {
         cancelExclusiveOutputIdleRelease()
-        guard exclusiveOutputRequested, outputMode == .highFidelity else {
+        guard exclusiveOutputRequested else {
             releaseExclusiveOutput(restoringFormats: true)
             return
         }
@@ -858,7 +863,7 @@ extension AudioEngine {
     /// 过一会儿照常放掉。
     func prepareExclusiveOutput(requested: Bool, graphMode: AudioOutputMode) {
         exclusiveOutputRequested = requested
-        guard requested, graphMode == .highFidelity else {
+        guard requested else {
             releaseExclusiveOutput(restoringFormats: true)
             return
         }
@@ -1057,12 +1062,14 @@ extension AudioEngine {
     func configure(
         outputMode: AudioOutputMode,
         directSourceFormat: AVAudioFormat? = nil,
-        isDSDCarrier: Bool = false,
-        preferAirPlaySampleBuffer: Bool = false
+        isDSDCarrier: Bool,
+        preferAirPlaySampleBuffer: Bool = false,
+        includeDirectProcessor: Bool = false
     ) throws {
         refreshObservedOutputSampleRate()
         let normalizedDirectFormat = outputMode == .highFidelity ? directSourceFormat : nil
         let normalizedDSDCarrier = outputMode == .highFidelity && isDSDCarrier
+        let normalizedDirectProcessor = outputMode == .highFidelity && !normalizedDSDCarrier && includeDirectProcessor
         let wantsAirPlaySampleBuffer = preferAirPlaySampleBuffer && !normalizedDSDCarrier && outputRouteIsAirPlay
         let formatChanged: Bool = {
             switch (self.directSourceFormat, normalizedDirectFormat) {
@@ -1086,6 +1093,7 @@ extension AudioEngine {
                 || outputDeviceChanged
                 || hardwareRateChanged
                 || self.usesDSDCarrier != normalizedDSDCarrier
+                || self.directProcessorRequested != normalizedDirectProcessor
                 || self.usesAirPlaySampleBufferBackend != wantsAirPlaySampleBuffer
                 || !isSetUp
                 || (outputMode == .effects && !wantsAirPlaySampleBuffer && effectsGraphExtrasNeedRebuild)
@@ -1100,6 +1108,7 @@ extension AudioEngine {
         self.outputMode = outputMode
         self.directSourceFormat = normalizedDirectFormat
         self.usesDSDCarrier = normalizedDSDCarrier
+        self.directProcessorRequested = normalizedDirectProcessor
         self.airPlaySampleBufferRequested = wantsAirPlaySampleBuffer
         #if os(macOS)
         pendingGraphOutputDeviceID = previousDevice
@@ -1199,6 +1208,7 @@ extension AudioEngine {
         configuredHardwareOutput = nil
         scheduleExclusiveOutputIdleRelease()
         #endif
+        directProcessorFormatUnsupported = false
         isSetUp = false
         isPlaying = false
         playbackClockReadsSuspended = true
@@ -1251,17 +1261,25 @@ extension AudioEngine {
         if outputMode == .highFidelity {
             eng.attach(playerA)
             eng.attach(playerB)
-
             var format = directSourceFormat ?? eng.outputNode.inputFormat(forBus: 0)
             if format.sampleRate == 0 || format.channelCount == 0 {
                 format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)!
             }
-
-            // DoP must reach the output at unity gain without a mixer or effects.
-            try connectDirectOutput(eng, playerA, format)
+            if directProcessorRequested, !usesDSDCarrier, Self.canAttachDirectProcessor(for: format) {
+                let eq = ParametricEqualizerUnit.makeNode()
+                eng.attach(eq)
+                try Self.connect(playerA, to: eq, format: format, in: eng)
+                try connectDirectOutput(eng, eq, format)
+                self.eqNode = eq
+                self.directProcessorFormatUnsupported = false
+            } else {
+                // DoP must reach the output at unity gain without a mixer or effects.
+                self.directProcessorFormatUnsupported = directProcessorRequested && !usesDSDCarrier
+                try connectDirectOutput(eng, playerA, format)
+            }
             playerA.volume = 1
             playerB.volume = 0
-
+            primaryProgramVolume = 1
             self.engine = eng
             self.playerNode = playerA
             self.crossfadePlayerNode = playerB
@@ -1787,6 +1805,7 @@ extension AudioEngine {
     }
 
     func hardwareSupportsDoPCarrier(_ format: AVAudioFormat) -> Bool {
+        if let override = hardwareSupportsDoPCarrierOverride { return override(format) }
         #if os(macOS)
         guard let deviceID = hardwareOutputDeviceID,
               exclusiveOutputController.supportsDoPCarrier(
@@ -2079,13 +2098,13 @@ extension AudioEngine {
     /// command. The node's program volume (including ReplayGain) is restored
     /// while paused and reused as the target of the next fade-in.
     func pauseWithFade() {
-        guard !usesDSDCarrier, isActuallyPlaying, let playerNode else {
+        guard supportsTransportGainFade, isActuallyPlaying, playerNode != nil else {
             pause()
             return
         }
 
-        let targetVolume = transportFadeRestoreVolume ?? playerNode.volume
-        let startVolume = playerNode.volume
+        let targetVolume = transportFadeRestoreVolume ?? primaryNodeGain
+        let startVolume = primaryNodeGain
         cancelTransportFade(restoreVolume: false)
         transportFadeRestoreVolume = targetVolume
         transportFadeTask = Task { @MainActor [weak self] in
@@ -2098,12 +2117,12 @@ extension AudioEngine {
                 }
                 guard !Task.isCancelled else { return }
                 let progress = Float(step) / Float(Self.transportFadeStepCount)
-                self.playerNode?.volume = startVolume * Self.fadeOutGain(at: progress)
+                self.applyPrimaryNodeGain(startVolume * Self.fadeOutGain(at: progress))
             }
             guard !Task.isCancelled else { return }
             self.pauseImmediately()
             // ReplayGain may have landed mid-fade and moved the target.
-            self.playerNode?.volume = self.transportFadeRestoreVolume ?? targetVolume
+            self.applyPrimaryNodeGain(self.transportFadeRestoreVolume ?? targetVolume)
             self.transportFadeRestoreVolume = nil
             self.transportFadeTask = nil
         }
@@ -2136,16 +2155,16 @@ extension AudioEngine {
     /// current level instead of producing a gain jump.
     @discardableResult
     func resumeWithFade() -> Bool {
-        if usesDSDCarrier || usesAirPlaySampleBufferBackend { return resume() }
+        if !supportsTransportGainFade { return resume() }
         let wasPlaying = isActuallyPlaying
-        let currentVolume = playerNode?.volume ?? 1
+        let currentVolume = primaryNodeGain
         let targetVolume = transportFadeRestoreVolume ?? currentVolume
         cancelTransportFade(restoreVolume: false)
         let startVolume: Float = wasPlaying ? currentVolume : 0
-        playerNode?.volume = startVolume
+        applyPrimaryNodeGain(startVolume)
 
         guard resumeImmediately() else {
-            playerNode?.volume = targetVolume
+            applyPrimaryNodeGain(targetVolume)
             return false
         }
 
@@ -2161,11 +2180,11 @@ extension AudioEngine {
                 guard !Task.isCancelled else { return }
                 let progress = Float(step) / Float(Self.transportFadeStepCount)
                 let liveTarget = self.transportFadeRestoreVolume ?? targetVolume
-                self.playerNode?.volume = startVolume
-                    + (liveTarget - startVolume) * Self.fadeInGain(at: progress)
+                self.applyPrimaryNodeGain(startVolume
+                    + (liveTarget - startVolume) * Self.fadeInGain(at: progress))
             }
             guard !Task.isCancelled else { return }
-            self.playerNode?.volume = self.transportFadeRestoreVolume ?? targetVolume
+            self.applyPrimaryNodeGain(self.transportFadeRestoreVolume ?? targetVolume)
             self.transportFadeRestoreVolume = nil
             self.transportFadeTask = nil
         }
@@ -2379,35 +2398,6 @@ extension AudioEngine {
         playerNode?.volume = programVolume
     }
 
-    // MARK: - ReplayGain
-
-    func applyProgramVolume(_ volume: Float) {
-        let linear = outputMode == .effects && volume.isFinite ? max(0, volume) : 1
-        primaryProgramVolume = linear
-        if usesAirPlaySampleBufferBackend {
-            applyVolumeToAirPlaySampleBufferBackend()
-            return
-        }
-        if transportFadeTask != nil {
-            transportFadeRestoreVolume = linear
-        } else {
-            playerNode?.volume = linear
-        }
-    }
-
-    func resetPlayerVolume() {
-        cancelTransportFade(restoreVolume: false)
-        primaryProgramVolume = 1
-        if usesAirPlaySampleBufferBackend { applyVolumeToAirPlaySampleBufferBackend() }
-        playerNode?.volume = 1.0
-    }
-
-    func restorePrimaryProgramVolume() {
-        cancelTransportFade(restoreVolume: false)
-        if usesAirPlaySampleBufferBackend { applyVolumeToAirPlaySampleBufferBackend() }
-        playerNode?.volume = primaryProgramVolume
-    }
-
     /// A paused AVAudioEngine freezes its whole render graph. The spatial
     /// environment, the EQ / compressor / reverb chain and the time-pitch node
     /// each hold the tail of whatever was playing, and restarting the engine
@@ -2416,14 +2406,15 @@ extension AudioEngine {
     /// new one starts from a paused transport. Clearing those buffers while the
     /// graph is silent is what keeps the next start clean.
     ///
-    /// The high-fidelity graph connects the player straight to the output node
-    /// with no unit in between, so it has nothing to flush — and materialising
-    /// `mainMixerNode` there would splice a mixer into that direct path.
+    /// In high-fidelity direct mode, flush `eqNode` when the 64-bit processor
+    /// is attached, and return before touching `mainMixerNode` so a mixer is
+    /// never spliced into the direct path.
     private func flushEffectChain() {
-        guard outputMode == .effects, let engine else { return }
+        guard let engine else { return }
+        eqNode?.reset()
+        guard outputMode == .effects else { return }
         environmentNode?.reset()
         playerMixer?.reset()
-        eqNode?.reset()
         compressorNode?.reset()
         reverbNode?.reset()
         reverbDryMixer?.reset()
@@ -2472,11 +2463,11 @@ extension AudioEngine {
         engineIdleShutdownTask = nil
     }
 
-    private func cancelTransportFade(restoreVolume: Bool) {
+    func cancelTransportFade(restoreVolume: Bool) {
         transportFadeTask?.cancel()
         transportFadeTask = nil
         if restoreVolume, let targetVolume = transportFadeRestoreVolume {
-            playerNode?.volume = targetVolume
+            applyPrimaryNodeGain(targetVolume)
         }
         transportFadeRestoreVolume = nil
     }
@@ -2699,7 +2690,7 @@ extension AudioEngine {
         if outputMode == .effects {
             return effectsMainMixer
         }
-        return playerNode
+        return eqNode ?? playerNode
     }
 
     /// 效果图的主混音器;高保真直通图没有混音器,返回 nil。
