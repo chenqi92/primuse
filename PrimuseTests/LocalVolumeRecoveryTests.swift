@@ -41,6 +41,19 @@ final class LocalVolumeRecoveryTests: XCTestCase {
         }
     }
 
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+
+        func increment() {
+            lock.withLock { value += 1 }
+        }
+
+        func get() -> Int {
+            lock.withLock { value }
+        }
+    }
+
     private func write(_ title: String, to file: URL) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         func frame(_ key: String, _ value: String) -> Data {
@@ -264,6 +277,91 @@ final class LocalVolumeRecoveryTests: XCTestCase {
         XCTAssertEqual(restoredItems.count, 1)
         let afterRestoreCount = await local.referenceResolutionCount
         XCTAssertEqual(afterRestoreCount, 5)
+    }
+
+    func testPreviouslyUnreachableRootReResolvesOnceWithoutVolumeEventWhenReachableAgain() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let healthyRoot = tempRoot.appendingPathComponent("HealthyRoot", isDirectory: true)
+        let unpluggedRoot = tempRoot.appendingPathComponent("UnpluggedRoot", isDirectory: true)
+        let restoredRoot = tempRoot.appendingPathComponent("RestoredRoot", isDirectory: true)
+        try write("Healthy", to: healthyRoot.appendingPathComponent("Keep.mp3"))
+        try write("External", to: unpluggedRoot.appendingPathComponent("Ext.mp3"))
+        addTeardownBlock { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let activeRoots = RootBox([
+            .init(virtualPathComponent: "HealthyRoot", url: healthyRoot, isDirectory: true),
+            .init(virtualPathComponent: "UnpluggedRoot", url: unpluggedRoot, isDirectory: true),
+        ])
+        let clock = MutableClock()
+        let sourceID = "test-unreachable-recovery-\(UUID())"
+        let recoveries = Counter()
+        let observer = NotificationCenter.default.addObserver(
+            forName: .primuseLocalReferenceDidRecover,
+            object: nil,
+            queue: nil
+        ) { note in
+            if note.userInfo?["sourceID"] as? String == sourceID {
+                recoveries.increment()
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let local = LocalFileSource(sourceID: sourceID, basePath: healthyRoot)
+        await local.setUptimeProviderForTesting { clock.now() }
+        await local.setUnavailableRetryCooldownForTesting(5_000_000_000)
+        await local.setReferenceResolverForTesting { _ in activeRoots.get() }
+        try await local.connect()
+        var count = await local.referenceResolutionCount
+        XCTAssertEqual(count, 1)
+
+        try FileManager.default.removeItem(at: unpluggedRoot)
+        _ = try await local.listFiles(at: "/HealthyRoot")
+        _ = try await local.listFiles(at: "/HealthyRoot")
+        count = await local.referenceResolutionCount
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(recoveries.get(), 0)
+
+        try write("ExternalBack", to: unpluggedRoot.appendingPathComponent("ExtBack.mp3"))
+        let samePathItems = try await local.listFiles(at: "/UnpluggedRoot")
+        XCTAssertEqual(samePathItems.map(\.name), ["ExtBack.mp3"])
+        count = await local.referenceResolutionCount
+        XCTAssertEqual(count, 3)
+        XCTAssertEqual(recoveries.get(), 1)
+
+        for _ in 0..<5 {
+            _ = try await local.listFiles(at: "/UnpluggedRoot")
+            _ = try await local.listFiles(at: "/HealthyRoot")
+            try await local.connect()
+        }
+        clock.advance(by: 10_000_000_000)
+        _ = try await local.listFiles(at: "/UnpluggedRoot")
+        count = await local.referenceResolutionCount
+        XCTAssertEqual(count, 3)
+        XCTAssertEqual(recoveries.get(), 1)
+
+        try FileManager.default.removeItem(at: unpluggedRoot)
+        _ = try await local.listFiles(at: "/HealthyRoot")
+        _ = try await local.listFiles(at: "/HealthyRoot")
+        count = await local.referenceResolutionCount
+        XCTAssertEqual(count, 4)
+
+        try write("Stale", to: unpluggedRoot.appendingPathComponent("Stale.mp3"))
+        try write("Recovered", to: restoredRoot.appendingPathComponent("Recovered.mp3"))
+        activeRoots.set([
+            .init(virtualPathComponent: "HealthyRoot", url: healthyRoot, isDirectory: true),
+            .init(virtualPathComponent: "UnpluggedRoot", url: restoredRoot, isDirectory: true),
+        ])
+        let replacedItems = try await local.listFiles(at: "/UnpluggedRoot")
+        XCTAssertEqual(replacedItems.map(\.name), ["Recovered.mp3"])
+        count = await local.referenceResolutionCount
+        XCTAssertEqual(count, 5)
+        XCTAssertEqual(recoveries.get(), 2)
+
+        _ = try await local.listFiles(at: "/UnpluggedRoot")
+        try await local.connect()
+        count = await local.referenceResolutionCount
+        XCTAssertEqual(count, 5)
+        XCTAssertEqual(recoveries.get(), 2)
     }
 
     func testLocalFileSourceRecoversAfterUnmountAndReconnectAtNewMountPath() async throws {

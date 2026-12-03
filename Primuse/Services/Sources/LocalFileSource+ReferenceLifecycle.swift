@@ -86,12 +86,11 @@ extension LocalFileSource {
             && !referenceRoots.isEmpty
             && referenceRoots.contains { !referenceRootIsReachable($0) }
 
-        if checkReachability && !rootUnreachable && !referenceRoots.isEmpty {
-            referenceState.lastUnreachableAttemptUptime = nil
-            referenceState.unreachableObservedVolumeGeneration = nil
-            referenceState.lastForcedRetryUptime = nil
-            referenceState.forcedRetryObservedVolumeGeneration = nil
-        }
+        let recoveredFromUnreachable = !referenceState.bookmarksUnavailable
+            && checkReachability
+            && !referenceRoots.isEmpty
+            && !rootUnreachable
+            && referenceState.lastUnreachableAttemptUptime != nil
 
         let shouldRetryUnreachable: Bool = {
             guard rootUnreachable else { return false }
@@ -107,7 +106,8 @@ extension LocalFileSource {
         guard !referenceState.hasResolved
                 || shouldRetryUnavailable
                 || volumeAffected
-                || shouldRetryUnreachable else { return }
+                || shouldRetryUnreachable
+                || recoveredFromUnreachable else { return }
 
         let wasUnavailable = referenceState.bookmarksUnavailable
         let previousPaths = referenceRoots.map { $0.url.standardizedFileURL.path }
@@ -168,7 +168,13 @@ extension LocalFileSource {
             basePath = referenceRoots[0].url
         }
 
-        if referenceRoots.contains(where: { !referenceRootIsReachable($0) }) {
+        let allRootsReachable = !referenceRoots.contains(where: { !referenceRootIsReachable($0) })
+        if allRootsReachable {
+            referenceState.lastUnreachableAttemptUptime = nil
+            referenceState.unreachableObservedVolumeGeneration = nil
+            referenceState.lastForcedRetryUptime = nil
+            referenceState.forcedRetryObservedVolumeGeneration = nil
+        } else {
             let afterUptime = referenceState.uptimeProvider()
             referenceState.lastUnreachableAttemptUptime = afterUptime
             referenceState.unreachableObservedVolumeGeneration = resolvedGeneration
@@ -176,15 +182,13 @@ extension LocalFileSource {
                 referenceState.lastForcedRetryUptime = afterUptime
                 referenceState.forcedRetryObservedVolumeGeneration = resolvedGeneration
             }
-        } else {
-            referenceState.lastUnreachableAttemptUptime = nil
-            referenceState.unreachableObservedVolumeGeneration = nil
-            referenceState.lastForcedRetryUptime = nil
-            referenceState.forcedRetryObservedVolumeGeneration = nil
         }
 
         let currentPaths = referenceRoots.map { $0.url.standardizedFileURL.path }
-        if wasUnavailable || (!previousPaths.isEmpty && previousPaths != currentPaths) || volumeAffected {
+        if wasUnavailable
+            || (!previousPaths.isEmpty && previousPaths != currentPaths)
+            || volumeAffected
+            || (recoveredFromUnreachable && allRootsReachable) {
             hasCheckedPendingRewrites = false
             NotificationCenter.default.post(
                 name: .primuseLocalReferenceDidRecover,
