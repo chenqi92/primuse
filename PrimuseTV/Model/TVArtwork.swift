@@ -1195,20 +1195,24 @@ struct TVArtworkView: View {
     @State private var retryRevision = 0
     @State private var animationPolicyRevision = 0
 
-    private var artworkIdentity: String {
-        let overrideSuffix = albumArtworkOverrideIdentity.map { "|override:\($0)" } ?? ""
-        let refreshSuffix = self.refreshSuffix + "|fresh:" + MetadataAssetStore.shared.artworkFreshnessToken(
-            sourceID: songID.flatMap { store.playableSong(id: $0)?.sourceID }, reference: coverRef
+    private var artworkIdentity: String { resolvedArtworkIdentity(song: sourceArtworkSong, override: albumArtworkOverride) }
+
+    private func resolvedArtworkIdentity(song: Song?, override: LibraryArtworkOverrideResolution?) -> String {
+        let resolvedSongID = requestedSongID ?? song?.id
+        let resolvedCoverRef = requestedCoverRef ?? song?.coverArtFileName
+        let overrideSuffix = albumArtworkOverrideIdentity(for: override).map { "|override:\($0)" } ?? ""
+        let refreshSuffix = self.refreshSuffix(songID: resolvedSongID) + "|fresh:" + MetadataAssetStore.shared.artworkFreshnessToken(
+            sourceID: song?.sourceID, reference: resolvedCoverRef
         ) + "|pixels:\(Int(max(size, height ?? size) * 2))"
         if !coverKey.isEmpty {
-            guard let songID, !songID.isEmpty else { return "album:\(coverKey)\(overrideSuffix)\(refreshSuffix)" }
-            return "album:\(coverKey)|song:\(songID)|\(coverRef ?? "")\(overrideSuffix)\(refreshSuffix)"
+            guard let resolvedSongID, !resolvedSongID.isEmpty else { return "album:\(coverKey)\(overrideSuffix)\(refreshSuffix)" }
+            return "album:\(coverKey)|song:\(resolvedSongID)|\(resolvedCoverRef ?? "")\(overrideSuffix)\(refreshSuffix)"
         }
-        guard let songID, !songID.isEmpty else { return "" }
-        return "song:\(songID)|\(coverRef ?? "")\(refreshSuffix)"
+        guard let resolvedSongID, !resolvedSongID.isEmpty else { return "" }
+        return "song:\(resolvedSongID)|\(resolvedCoverRef ?? "")\(refreshSuffix)"
     }
 
-    private var refreshSuffix: String {
+    private func refreshSuffix(songID: String?) -> String {
         let refresh = TVArtworkRefresh.shared
         let count = refresh.count(for: songID) &+ refresh.count(for: coverKey)
         return count == 0 ? "" : "|refresh:\(count)"
@@ -1216,92 +1220,80 @@ struct TVArtworkView: View {
 
     private var animationPlaybackPolicy: ArtworkAnimationPolicy {
         ArtworkAnimationPolicy(
-            isEnabled: animatedArtworkEnabled,
-            presentationRole: presentationRole,
-            isVisible: isAnimationVisible,
-            isSceneActive: scenePhase == .active,
-            requiresPlayback: animationRequiresPlayback,
-            isPlaying: isPlaying,
-            reduceMotion: reduceMotion,
-            playAnimatedImages: playAnimatedImages,
+            isEnabled: animatedArtworkEnabled, presentationRole: presentationRole,
+            isVisible: isAnimationVisible, isSceneActive: scenePhase == .active,
+            requiresPlayback: animationRequiresPlayback, isPlaying: isPlaying,
+            reduceMotion: reduceMotion, playAnimatedImages: playAnimatedImages,
             isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
             thermalCondition: Self.thermalCondition(ProcessInfo.processInfo.thermalState)
         )
     }
 
-    private var artworkTaskIdentity: String {
+    private var artworkTaskIdentity: String { resolvedTaskIdentity(song: sourceArtworkSong, override: albumArtworkOverride) }
+
+    private func resolvedTaskIdentity(song: Song?, override: LibraryArtworkOverrideResolution?) -> String {
+        let songKey = resolvedSongSourceAnimationDiskKey(song: song)
+        let albumKey = resolvedAlbumSourceAnimationDiskKey(override: override)
+        let preferredKey = resolvedPreferredAnimationDiskKey(song: song, override: override, songKey: songKey, albumKey: albumKey)
         var components = [
-            artworkIdentity,
-            String(store.sourcesRevision),
-            String(retryRevision),
-            presentationRole.rawValue,
-            songSourceAnimationDiskKey,
-            albumSourceAnimationDiskKey,
-            preferredAnimationDiskKey,
+            resolvedArtworkIdentity(song: song, override: override),
+            String(store.sourcesRevision), String(retryRevision), presentationRole.rawValue,
+            songKey, albumKey, preferredKey,
         ]
-        guard presentationRole == .animatedHero else {
-            return components.joined(separator: "|")
-        }
+        guard presentationRole == .animatedHero else { return components.joined(separator: "|") }
         components.append(contentsOf: [
-            String(animatedArtworkEnabled),
-            String(isAnimationVisible),
-            String(animationRequiresPlayback),
-            String(isPlaying),
-            String(scenePhase == .active),
-            String(reduceMotion),
-            String(playAnimatedImages),
+            String(animatedArtworkEnabled), String(isAnimationVisible), String(animationRequiresPlayback),
+            String(isPlaying), String(scenePhase == .active), String(reduceMotion), String(playAnimatedImages),
             String(ProcessInfo.processInfo.isLowPowerModeEnabled),
-            Self.thermalCondition(ProcessInfo.processInfo.thermalState).rawValue,
-            String(animationPolicyRevision),
+            Self.thermalCondition(ProcessInfo.processInfo.thermalState).rawValue, String(animationPolicyRevision),
         ])
         return components.joined(separator: "|")
     }
 
-    private var songSourceAnimationDiskKey: String {
-        let song = songID.flatMap { store.playableSong(id: $0) }
-        return songAnimationDiskKey(
-            songID: songID,
-            sourceID: song?.sourceID,
-            coverRef: coverRef,
-            sourceRevision: song?.revision
+    private var songSourceAnimationDiskKey: String { resolvedSongSourceAnimationDiskKey(song: sourceArtworkSong) }
+
+    private func resolvedSongSourceAnimationDiskKey(song: Song?) -> String {
+        songAnimationDiskKey(
+            songID: requestedSongID ?? song?.id, sourceID: song?.sourceID,
+            coverRef: requestedCoverRef ?? song?.coverArtFileName, sourceRevision: song?.revision
         )
     }
 
-    private var albumSourceAnimationDiskKey: String {
+    private var albumSourceAnimationDiskKey: String { resolvedAlbumSourceAnimationDiskKey(override: albumArtworkOverride) }
+
+    private func resolvedAlbumSourceAnimationDiskKey(override: LibraryArtworkOverrideResolution?) -> String {
         guard !coverKey.isEmpty else { return "" }
-        return [
-            "tv-source-v3",
-            "album",
-            coverKey,
-            albumArtworkOverrideIdentity ?? "automatic",
-        ].joined(separator: "\u{1F}")
+        return ["tv-source-v3", "album", coverKey, albumArtworkOverrideIdentity(for: override) ?? "automatic"].joined(separator: "\u{1F}")
     }
 
-    private var hasServerCoverReference: Bool {
-        SourceArtworkPolicy.cacheID(
-            sourceID: songID.flatMap { store.playableSong(id: $0)?.sourceID },
-            reference: coverRef, maximumPixels: 480
-        ) != nil
+    private var hasServerCoverReference: Bool { resolvedHasServerCoverReference(song: sourceArtworkSong) }
+
+    private func resolvedHasServerCoverReference(song: Song?) -> Bool {
+        SourceArtworkPolicy.hasReference(sourceID: song?.sourceID, reference: requestedCoverRef ?? song?.coverArtFileName)
     }
 
     private var preferredAnimationDiskKey: String {
-        if let albumArtworkOverride,
-           case .uploaded(let contentID) = albumArtworkOverride {
-            return uploadedAnimationDiskKey(contentID: contentID)
-        }
-        if let albumArtworkOverride,
-           case .selectedSong(let selectedSongID) = albumArtworkOverride,
+        let song = sourceArtworkSong
+        let override = albumArtworkOverride
+        return resolvedPreferredAnimationDiskKey(
+            song: song, override: override,
+            songKey: resolvedSongSourceAnimationDiskKey(song: song),
+            albumKey: resolvedAlbumSourceAnimationDiskKey(override: override)
+        )
+    }
+
+    private func resolvedPreferredAnimationDiskKey(
+        song: Song?, override: LibraryArtworkOverrideResolution?, songKey: String, albumKey: String
+    ) -> String {
+        if let override, case .uploaded(let contentID) = override { return uploadedAnimationDiskKey(contentID: contentID) }
+        if let override, case .selectedSong(let selectedSongID) = override,
            let selectedSong = store.library.song(id: selectedSongID) {
             return songAnimationDiskKey(for: selectedSong)
         }
-        if presentationRole != .animatedHero,
-           !albumSourceAnimationDiskKey.isEmpty,
-           !hasServerCoverReference {
-            return albumSourceAnimationDiskKey
+        if presentationRole != .animatedHero, !albumKey.isEmpty, !resolvedHasServerCoverReference(song: song) {
+            return albumKey
         }
-        return !songSourceAnimationDiskKey.isEmpty
-            ? songSourceAnimationDiskKey
-            : albumSourceAnimationDiskKey
+        return !songKey.isEmpty ? songKey : albumKey
     }
 
     private func songAnimationDiskKey(for song: Song) -> String {
@@ -1347,19 +1339,33 @@ struct TVArtworkView: View {
         ).resolution
     }
 
-    private var albumArtworkOverrideIdentity: String? {
-        guard let albumArtworkOverride else { return nil }
-        switch albumArtworkOverride {
+    private var albumArtworkOverrideIdentity: String? { albumArtworkOverrideIdentity(for: albumArtworkOverride) }
+
+    private func albumArtworkOverrideIdentity(for override: LibraryArtworkOverrideResolution?) -> String? {
+        guard let override else { return nil }
+        switch override {
         case .automatic: return "automatic:\(store.library.artworkOverrideRevision)"
         case .selectedSong(let songID): return "song:\(songID):\(store.library.artworkOverrideRevision)"
         case .uploaded(let contentID): return "upload:\(contentID):\(store.library.artworkOverrideRevision)"
         }
     }
 
+    private func hasCachedPalette(resolvedSongID: String?) -> Bool {
+        if !coverKey.isEmpty { return store.artworkPalettes[coverKey] != nil }
+        guard let resolvedSongID, !resolvedSongID.isEmpty else { return false }
+        return store.artworkColors(forSongID: resolvedSongID) != nil
+    }
+
     var body: some View {
         let h = height ?? size
         let maxPixels = min(1_536, max(1, Int((max(size, h) * 2).rounded(.up))))
-        let decodedKey = TVDecodedArtworkCache.shared.songDecodedKey(identity: artworkIdentity, songID: songID, coverRef: coverRef, coverKey: coverKey, override: albumArtworkOverride, maxPixels: maxPixels)
+        let resolvedSong = sourceArtworkSong
+        let resolvedOverride = albumArtworkOverride
+        let resolvedSongID = requestedSongID ?? resolvedSong?.id
+        let resolvedCoverRef = requestedCoverRef ?? resolvedSong?.coverArtFileName
+        let currentIdentity = resolvedArtworkIdentity(song: resolvedSong, override: resolvedOverride)
+        let currentTaskIdentity = resolvedTaskIdentity(song: resolvedSong, override: resolvedOverride)
+        let decodedKey = TVDecodedArtworkCache.shared.songDecodedKey(identity: currentIdentity, songID: resolvedSongID, coverRef: resolvedCoverRef, coverKey: coverKey, override: resolvedOverride, maxPixels: maxPixels)
         let displayed = image ?? TVDecodedArtworkCache.shared.image(forKey: decodedKey)
         ZStack {
             if let displayed, fitsWholeArtwork {
@@ -1370,7 +1376,7 @@ struct TVArtworkView: View {
                 if let animatedArtworkData, let animatedArtworkDescriptor {
                     AnimatedArtworkDataView(
                         data: animatedArtworkData, descriptor: animatedArtworkDescriptor,
-                        cacheKey: animatedArtworkContentKey ?? artworkIdentity,
+                        cacheKey: animatedArtworkContentKey ?? currentIdentity,
                         presentationRole: presentationRole, isVisible: isAnimationVisible,
                         requiresPlayback: animationRequiresPlayback, isPlaying: isPlaying,
                         maximumPixelSize: maxPixels
@@ -1385,32 +1391,37 @@ struct TVArtworkView: View {
         .frame(width: size, height: h)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(TVColor.cardBorder, lineWidth: 1) }
-        .task(id: artworkTaskIdentity) {
-            let taskIdentity = artworkTaskIdentity
-            let identity = artworkIdentity
-            let currentAnimationKey = preferredAnimationDiskKey
+        .task(id: currentTaskIdentity) {
+            let taskIdentity = currentTaskIdentity
+            let identity = currentIdentity
+            let songKey = resolvedSongSourceAnimationDiskKey(song: resolvedSong)
+            let albumKey = resolvedAlbumSourceAnimationDiskKey(override: resolvedOverride)
+            let currentAnimationKey = resolvedPreferredAnimationDiskKey(song: resolvedSong, override: resolvedOverride, songKey: songKey, albumKey: albumKey)
             if !animationPlaybackPolicy.displayMode.preservesDynamicArtwork { clearAnimatedArtworkState() }
             guard !identity.isEmpty else {
                 activeIdentity = nil; loadedIdentity = nil; paletteAppliedIdentity = nil
                 image = nil; loadedArtworkAnimationDiskKey = nil; clearAnimatedArtworkState(); onResolutionChange(false)
                 return
             }
-            if !animationPlaybackPolicy.shouldAnimate, size < 220, presentationRole == .staticFirstFrame,
+            if !animationPlaybackPolicy.shouldAnimate, presentationRole == .staticFirstFrame,
+               (size < 220 || hasCachedPalette(resolvedSongID: resolvedSongID)),
                let cached = TVDecodedArtworkCache.shared.image(forKey: decodedKey) {
-                activeIdentity = identity; loadedIdentity = identity; image = cached; onResolutionChange(true)
+                activeIdentity = identity; loadedIdentity = identity; paletteAppliedIdentity = identity
+                image = cached; onResolutionChange(true)
                 return
             }
-            if loadedIdentity == identity,
-               image != nil,
-               paletteAppliedIdentity == identity,
+            if !animationPlaybackPolicy.shouldAnimate, presentationRole == .staticFirstFrame,
+               image == nil, let remaining = TVArtworkMissMemo.remainingTTL(for: taskIdentity) {
+                activeIdentity = identity; loadedIdentity = identity; onResolutionChange(false)
+                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                guard activeIdentity == identity, artworkTaskIdentity == taskIdentity, image == nil, !Task.isCancelled else { return }
+                retryRevision &+= 1
+                return
+            }
+            if loadedIdentity == identity, image != nil, paletteAppliedIdentity == identity,
                loadedArtworkAnimationDiskKey == currentAnimationKey {
                 guard animationPlaybackPolicy.shouldAnimate else { return }
-                if await resolveAnimatedArtwork(
-                    candidateData: nil,
-                    identity: identity,
-                    taskIdentity: taskIdentity,
-                    diskKey: currentAnimationKey
-                ) {
+                if await resolveAnimatedArtwork(candidateData: nil, identity: identity, taskIdentity: taskIdentity, diskKey: currentAnimationKey) {
                     return
                 }
             }
@@ -1418,48 +1429,29 @@ struct TVArtworkView: View {
             let identityChanged = activeIdentity != identity
             activeIdentity = identity
             if identityChanged {
-                paletteAppliedIdentity = nil
-                image = nil
-                loadedArtworkAnimationDiskKey = nil
+                paletteAppliedIdentity = nil; image = nil; loadedArtworkAnimationDiskKey = nil
                 clearAnimatedArtworkState()
             }
 
-            if await acceptOriginalHeroArtwork(
-                identity: identity,
-                taskIdentity: taskIdentity,
-                diskKey: currentAnimationKey
-            ) {
+            if await acceptOriginalHeroArtwork(identity: identity, taskIdentity: taskIdentity, diskKey: currentAnimationKey) {
                 return
             }
 
-            if let albumArtworkOverride {
-                switch albumArtworkOverride {
+            if let resolvedOverride {
+                switch resolvedOverride {
                 case .uploaded(let contentID):
                     if let data = MetadataAssetStore.shared.customArtworkData(contentID: contentID),
-                       await accept(
-                        data,
-                        identity: identity,
-                        taskIdentity: taskIdentity,
-                        paletteKey: paletteKey,
-                        animationDiskKey: uploadedAnimationDiskKey(contentID: contentID),
-                        animationCandidateIsOriginal: true
-                       ) {
+                       await accept(data, identity: identity, taskIdentity: taskIdentity, paletteKey: paletteKey,
+                                    animationDiskKey: uploadedAnimationDiskKey(contentID: contentID), animationCandidateIsOriginal: true) {
                         return
                     }
                 case .selectedSong(let selectedSongID):
                     if let selectedSong = store.library.song(id: selectedSongID) {
+                        let selKey = songAnimationDiskKey(for: selectedSong)
                         if let data = await store.songArtworkData(
-                            songID: selectedSong.id,
-                            coverRef: selectedSong.coverArtFileName,
-                            animationCacheKey: songAnimationDiskKey(for: selectedSong),
-                            maximumPixels: min(1536, Int(max(size, height ?? size) * 2))
-                        ), await accept(
-                            data,
-                            identity: identity,
-                            taskIdentity: taskIdentity,
-                            paletteKey: paletteKey,
-                            animationDiskKey: songAnimationDiskKey(for: selectedSong)
-                        ) {
+                            songID: selectedSong.id, coverRef: selectedSong.coverArtFileName,
+                            animationCacheKey: selKey, maximumPixels: maxPixels
+                        ), await accept(data, identity: identity, taskIdentity: taskIdentity, paletteKey: paletteKey, animationDiskKey: selKey) {
                             return
                         }
                     }
@@ -1583,6 +1575,7 @@ struct TVArtworkView: View {
                   artworkTaskIdentity == taskIdentity,
                   !Task.isCancelled else { return }
             loadedIdentity = identity
+            TVArtworkMissMemo.recordMiss(for: taskIdentity, ttl: TVArtworkLoader.negativeCacheTTL)
             onResolutionChange(false)
             // A timeout or offline response is only a short-lived negative.
             // Keep a visible card recoverable even when its identity does not
@@ -1635,6 +1628,7 @@ struct TVArtworkView: View {
             return key
         })
         let invalidatedIdentity = artworkIdentity
+        TVArtworkMissMemo.invalidateAll()
         loadedIdentity = nil
         activeIdentity = nil
         paletteAppliedIdentity = nil

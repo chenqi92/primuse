@@ -303,6 +303,21 @@ final class CatalogServicesCleanupTests: XCTestCase {
         }
         XCTAssertEqual(updatedIDs, ["dup-a"])
         XCTAssertEqual(library.song(id: "dup-a")?.duration, 240)
+
+        // 遍历拿到的是早先的行(冻结快照或早几批),这首随后在别处改过:整行写回按 id 重读此刻的那一首再改,不把新改动盖掉。
+        let staleStream = try XCTUnwrap(backfill.makeCatalogSongStream())
+        var renamed = try XCTUnwrap(library.song(id: "dup-a"))
+        renamed.title = "Fresh title"
+        library.replaceSongs([renamed])
+        let rewritten = backfill.replaceMatchingSongsInCatalog(using: staleStream) { song in
+            guard song.id == "dup-a" else { return nil }
+            var copy = song
+            copy.duration = 300
+            return copy
+        }
+        XCTAssertEqual(rewritten, ["dup-a"])
+        XCTAssertEqual(library.song(id: "dup-a")?.title, "Fresh title", "a stale row overwrote a newer change")
+        XCTAssertEqual(library.song(id: "dup-a")?.duration, 300)
         assertNeverLoadedModel(library)
     }
 }

@@ -279,7 +279,17 @@ final class FavoriteCollectionStore {
 
     private func membership(library: MusicLibrary) -> Membership {
         let folders = folderRawValue
-        if library.catalogHost != nil, library.isUsable {
+        if library.catalogHost != nil {
+            guard library.isUsable else {
+                let key = MembershipKey(
+                    favoritesRevision: favorites.revision, libraryRevision: -2, albumCount: -1, artistCount: -1,
+                    folders: folders, catalogGeneration: 0
+                )
+                if let membershipCache, membershipCache.key == key { return membershipCache.value }
+                let value = makeMembership(albums: [], artists: [], folders: folders, isComplete: false)
+                membershipCache = (key, value)
+                return value
+            }
             let liked = catalogLikes.current(library: library, favorites: favorites)
             let key = MembershipKey(
                 favoritesRevision: favorites.revision, libraryRevision: -1, albumCount: -1, artistCount: -1,
@@ -291,6 +301,9 @@ final class FavoriteCollectionStore {
             )
             membershipCache = (key, value)
             return value
+        }
+        guard library.isReady else {
+            return makeMembership(albums: [], artists: [], folders: folders, isComplete: false)
         }
         let key = MembershipKey(
             favoritesRevision: favorites.revision,

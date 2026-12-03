@@ -183,7 +183,7 @@ private enum BackgroundScanResumeTask {
                     await services.musicLibrary.whenUsable()
                 }
                 let scans = services.scanService
-                let quickSyncIsDue = scans.nextPeriodicSyncDate(sourceStore: services.sourcesStore).map { $0 <= Date() } ?? false
+                let quickSyncIsDue = scans.nextPeriodicSyncDate(sourceStore: services.sourcesStore).map { $0.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate } ?? false
                 let hasWork = !scans.isStartupStateReady || scans.hasResumableScanWork || quickSyncIsDue
                     || services.scraperService.hasPendingBackgroundContinuation
                     || services.metadataBackfill.hasPendingWork
@@ -797,8 +797,27 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    private static func acceptsKeyboardShortcut(in window: NSWindow?) -> Bool {
+    func performMenuKeyboardShortcut(_ action: MacKeyboardShortcutAction) {
+        let window = NSApp?.currentEvent?.window ?? NSApp?.keyWindow
+        guard Self.canHandleMenuKeyEquivalent(in: window) else { return }
+        performKeyboardShortcut(action)
+    }
+
+    @MainActor
+    static func canHandleMenuKeyEquivalent(in window: NSWindow? = NSApp?.keyWindow) -> Bool {
+        guard NSApp?.currentEvent?.type == .keyDown else { return true }
+        let shortcutStore = MacKeyboardShortcutStore.shared
+        return MacKeyboardShortcutPolicy.shouldHandleEvent(
+            isEditingText: MacKeyboardShortcutStore.isEditingText(in: window),
+            isEligibleWindow: acceptsKeyboardShortcut(in: window),
+            isRecordingShortcut: shortcutStore.recordingAction != nil
+        )
+    }
+
+    @MainActor
+    static func acceptsKeyboardShortcut(in window: NSWindow?) -> Bool {
         guard let window,
+              NSApp?.modalWindow == nil,
               window.sheetParent == nil,
               window.attachedSheet == nil else {
             return false
@@ -1060,9 +1079,18 @@ final class RebuildableMemoryReliefCoordinator {
         self.player = player
         guard memoryPressureObserver == nil else { return }
         library.onUsable { [weak library] in
-            guard let library else { return }
-            plog("🧠 library counts songs=\(library.catalogTotalSongCount()) albums=\(library.catalogAlbumCount())"
-                 + " playlists=\(library.playlists.count) liked=\(library.likedSongIDSnapshot().count)")
+            // 只在诊断模式里记,歌与专辑在主线程外数:以前每次启动都在主线程上数全库歌曲、把全部专辑键读一遍,
+            // 只为这一行日志(真机 40 万首、10 万张专辑,每次启动卡 1.7–3.2 s,d14)。
+            guard let library, FileLogger.isDiagnosticModeActive, let reader = library.readableCatalogReader else { return }
+            let playlists = library.playlists.count
+            let liked = library.likedSongIDSnapshot().count
+            Task.detached(priority: .utility) {
+                let counts = try? await reader.read(qos: .utility) { catalog in
+                    (songs: try catalog.songCount(.everything), albums: try catalog.albumKeys(visibleOnly: true).keys.count)
+                }
+                plog("🧠 library counts songs=\(counts.map { String($0.songs) } ?? "?")"
+                     + " albums=\(counts.map { String($0.albums) } ?? "?") playlists=\(playlists) liked=\(liked)")
+            }
         }
         memoryPressureObserver = NotificationCenter.default.addObserver(
             forName: .primuseMemoryPressure,
@@ -2687,6 +2715,9 @@ struct PrimuseApp: App {
                 }
             }
 
+            // Playback menu —— Apple Music / Spotify 一致的桌面播放范式。
+            // 所有指令都通过 AppServices.shared 派发, 不需要 binding,
+            // .commands 是 Scene-level 拿不到 @Environment。
             MacPlaybackCommands()
         }
         #endif
@@ -2870,6 +2901,7 @@ private struct DebugLaunchAutomation: ViewModifier {
             .task { await MacFavoritesPopoverDebugSnapshot.writeIfRequested() }
             #endif
             .modifier(DebugListeningFeatureAutomation())
+            .task { await DebugScanSourceAtLaunch.runIfRequested() }
     }
 }
 

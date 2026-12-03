@@ -1479,6 +1479,7 @@ struct SearchView: View {
         }
     }
 
+    #if os(iOS)
     @ViewBuilder
     private var iosBody: some View {
         if usesMinimalNavigation {
@@ -1655,6 +1656,7 @@ struct SearchView: View {
         }
         #endif
     }
+    #endif
 
     #if os(iOS)
     private var resultTabs: some View {

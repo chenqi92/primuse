@@ -801,3 +801,170 @@ def imports(text, names=None):
                 real.append((token.line, tokens[j].text))
     real_set = set(real)
     return [candidate for candidate in candidates if candidate in real_set]
+
+
+# ---------------------------------------------------------------------------
+# 编进 Mac 版的代码里的窗口外观修饰符
+
+MAC_CHROME_MODIFIERS = ("navigationTitle", "toolbarTitleDisplayMode", "searchable", "toolbar")
+_CONDITION_OPERATOR_RE = re.compile(r"&&|\|\||!")
+
+
+def _condition_atoms(tokens):
+    """把 `#if` 条件行上的记号拆成运算符与原子：原子是 `名字(参数)` 或单个名字。"""
+    parts = []
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token.kind == "op":
+            parts.extend(_CONDITION_OPERATOR_RE.findall(token.text) or [token.text])
+        elif token.kind == "punct" and token.text in "()":
+            parts.append(token.text)
+        elif token.kind == "id" and i + 1 < len(tokens) and tokens[i + 1].text == "(" and tokens[i + 1].kind == "punct":
+            depth, j, args = 0, i + 1, []
+            while j < len(tokens):
+                if tokens[j].text == "(" and tokens[j].kind == "punct":
+                    depth += 1
+                elif tokens[j].text == ")" and tokens[j].kind == "punct":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                if depth >= 1 and j > i + 1:
+                    args.append(tokens[j].text)
+                j += 1
+            parts.append(("atom", token.text, "".join(args)))
+            i = j
+        else:
+            parts.append(("atom", token.text, ""))
+        i += 1
+    return parts
+
+
+def _atom_on_macos(name, args):
+    """原生 macOS 编译时这个原子的值：True、False，或 None（说不准）。"""
+    if name == "os":
+        return args == "macOS"
+    if name == "canImport":
+        return {"UIKit": False, "AppKit": True}.get(args)
+    if name == "targetEnvironment":
+        return False if args in ("macCatalyst", "simulator") else None
+    if name == "true":
+        return True
+    if name == "false":
+        return False
+    return None
+
+
+def _kleene_and(a, b):
+    if a is False or b is False:
+        return False
+    return True if a is True and b is True else None
+
+
+def _kleene_or(a, b):
+    if a is True or b is True:
+        return True
+    return False if a is False and b is False else None
+
+
+def condition_on_macos(tokens):
+    """`#if` 条件在原生 macOS 上的值（三值逻辑）：True、False，或 None。读不懂的写法一律是 None。"""
+    parts = _condition_atoms(tokens)
+    position = 0
+
+    def parse_or():
+        nonlocal position
+        value = parse_and()
+        while position < len(parts) and parts[position] == "||":
+            position += 1
+            value = _kleene_or(value, parse_and())
+        return value
+
+    def parse_and():
+        nonlocal position
+        value = parse_not()
+        while position < len(parts) and parts[position] == "&&":
+            position += 1
+            value = _kleene_and(value, parse_not())
+        return value
+
+    def parse_not():
+        nonlocal position
+        if position >= len(parts):
+            return None
+        part = parts[position]
+        if part == "!":
+            position += 1
+            inner = parse_not()
+            return None if inner is None else not inner
+        if part == "(":
+            position += 1
+            value = parse_or()
+            if position < len(parts) and parts[position] == ")":
+                position += 1
+            return value
+        position += 1
+        if isinstance(part, tuple):
+            return _atom_on_macos(part[1], part[2])
+        return None
+
+    value = parse_or()
+    return value if position >= len(parts) else None
+
+
+def mac_chrome_modifiers(text):
+    """[(行号, 修饰符名)]：在 macOS 上会被编译的位置（不在 `#if os(iOS)` 这类只给别的平台的块里）的
+    `.navigationTitle(`、`.toolbarTitleDisplayMode(`、`.searchable(`、`.toolbar { }`。
+
+    看得见：`#if` / `#elseif` / `#else` 的嵌套，条件里的 `os()`、`canImport(UIKit|AppKit)`、
+    `targetEnvironment(macCatalyst|simulator)`、`!`、`&&`、`||` 与括号。
+    看不见：修饰符所在的视图是不是真的出现在 Mac 的某个窗口里（弹窗、设置窗口、详情栏分不出来）；
+    条件里的自定义编译标志、`swift()`、`compiler()`、`arch()` 一律当作「说不准」，按会被编译算；
+    `.toolbar(.hidden, for:)` 这类只改可见性的写法不算；用别的名字转手的封装也看不到。"""
+    if not any(name in text for name in MAC_CHROME_MODIFIERS):
+        return []
+    tokens = tokenize(text)
+    hits = []
+    frames = []  # 每个 #if 一层：[(这一支在 macOS 上是否会被编译), 前面有没有一支肯定会被选中]
+    excluded = 0
+    n = len(tokens)
+    for index, token in enumerate(tokens):
+        if token.kind == "pound" and token.text in ("#if", "#elseif", "#else", "#endif"):
+            condition = []
+            k = index + 1
+            while token.text != "#endif" and k < n and tokens[k].line == token.line:
+                condition.append(tokens[k])
+                k += 1
+            if token.text == "#if":
+                value = condition_on_macos(condition)
+                frames.append([value is not False, value is True])
+                excluded += 0 if value is not False else 1
+            elif frames:
+                frame = frames[-1]
+                if not frame[0]:
+                    excluded -= 1
+                value = True if token.text == "#else" else condition_on_macos(condition)
+                active = (not frame[1]) and value is not False
+                frame[0] = active
+                frame[1] = frame[1] or value is True
+                excluded += 0 if active else 1
+            if token.text == "#endif" and frames:
+                if not frames.pop()[0]:
+                    excluded -= 1
+            continue
+        if excluded or token.kind != "id" or token.text not in MAC_CHROME_MODIFIERS or index == 0 or index + 1 >= n:
+            continue
+        before, after = tokens[index - 1], tokens[index + 1]
+        if before.kind != "op" or not before.text.endswith(".") or before.text.endswith(".."):
+            continue
+        if token.text == "toolbar":
+            if after.kind == "punct" and after.text == "(":
+                inner = tokens[index + 2] if index + 2 < n else None
+                if inner is None or inner.text.startswith(".") or inner.text == "removing":
+                    continue  # `.toolbar(.hidden, for:)`、`.toolbar(removing:)` 只改可见性，不放内容
+            elif not (after.kind == "punct" and after.text == "{"):
+                continue
+        elif not (after.kind == "punct" and after.text == "("):
+            continue
+        hits.append((token.line, token.text))
+    return hits

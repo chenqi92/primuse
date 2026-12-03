@@ -241,7 +241,7 @@ extension MusicSessionMemoryStore {
     }
 
     /// Sweeps songs that no longer exist in `library` after an authoritative full-scan prune.
-    func pruneStaleSongs(forSourceIDs sourceIDs: Set<String>, library: MusicLibrary) {
+    func pruneStaleSongs(forSourceIDs sourceIDs: Set<String>, library: MusicLibrary) async {
         guard !sourceIDs.isEmpty, library.isReady, let current = memory else { return }
         if current.sourceID == AppleMusicLibraryIdentity.sourceID,
            !sourceIDs.contains(AppleMusicLibraryIdentity.sourceID) {
@@ -254,19 +254,18 @@ extension MusicSessionMemoryStore {
         if !current.songID.isEmpty {
             candidates.insert(current.songID)
         }
-        func isStale(_ id: String) -> Bool {
-            guard !id.hasPrefix(RadioStation.playbackSongIDPrefix),
-                  !PodcastIdentity.isEpisodeID(id) else {
-                return false
-            }
-            return library.storedSong(id: id) == nil
+        func isCheckable(_ id: String) -> Bool {
+            !id.hasPrefix(RadioStation.playbackSongIDPrefix) && !PodcastIdentity.isEpisodeID(id)
         }
-        var stale = candidates.filter(isStale)
-        // 续接欠着的(整库请求时在映射文件里)逐条看,不先并成一个整库的集合。
+        // 按批问哪些已经不在曲库里(一句几百个 id),批与批之间让出主线程:续接名单可以是整个曲库(真机 d11 上逐批连着问
+        // 也卡了 9 s)。目录答不了就什么都不删:答不了不是「不在了」。删的只是曲库里已经没有的 id,中途记忆换了也照样对。
+        let asked = candidates
+        guard var stale = await library.absentSongIDsOutsideTheModel(among: asked.filter(isCheckable)) else { return }
+        // 续接欠着的(整库请求时在映射文件里)分批看,不先并成一个整库的集合。
         if let continuation = current.continuation {
-            for id in continuation.requestedIDList where !candidates.contains(id) && !stale.contains(id) && isStale(id) {
-                stale.insert(id)
-            }
+            let rest = continuation.requestedIDList.lazy.filter { !asked.contains($0) && isCheckable($0) }
+            guard let absent = await library.absentSongIDsOutsideTheModel(among: rest) else { return }
+            stale.formUnion(absent)
         }
         guard !stale.isEmpty else { return }
         removeSongs(withIDs: stale, resolveSong: { library.storedSong(id: $0) })

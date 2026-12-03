@@ -71,13 +71,16 @@ extension MacContentView {
     }
 
     func navigateBackFromShortcut() {
+        if routeSwitch.popDetailIfPossible() {
+            return
+        }
         guard let previous = routeSwitch.popBack(current: routeSwitch.requested) else { return }
-        applyRoute(previous, recordsHistory: false)
+        requestRoute(previous, recordsHistory: false)
     }
 
     func navigateForwardFromShortcut() {
         guard let next = routeSwitch.popForward(current: routeSwitch.requested) else { return }
-        applyRoute(next, recordsHistory: false)
+        requestRoute(next, recordsHistory: false)
     }
 
     func selectSidebarDestinationFromShortcut(index: Int) {

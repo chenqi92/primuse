@@ -38,14 +38,14 @@ struct TVHomeHeroSnapshot {
         }
         let candidate: TVAlbum? = {
             if let pick, let album = store.album(pick.albumID) { return album }
-            return store.albums.first(where: { !store.songIDs(forAlbum: $0.id).isEmpty }) ?? store.albums.first
+            return store.firstVisibleAlbum()
         }()
         let songIDs = candidate.map { store.songIDs(forAlbum: $0.id) } ?? []
-        let total = store.songs.count
+        let total = store.musicSongCount
         let content = TVHomeHeroPolicy.content(
-            totalSongCount: total, albumCount: store.albums.count, candidateAlbumSongCount: songIDs.count
+            totalSongCount: total, albumCount: store.visibleAlbumCount, candidateAlbumSongCount: songIDs.count
         )
-        let firstSong = content == .song ? store.songs.first : nil
+        let firstSong = content == .song ? store.firstVisibleMusicSong() : nil
         let hero: TVAlbum
         switch content {
         case .album:
@@ -99,7 +99,12 @@ struct TVHomeHeroSnapshot {
         facts.append(PMString("ext.tv.songsCount", displayedSongCount))
         let duration: Double
         switch content {
-        case .album: duration = candidateSongIDs.reduce(0) { $0 + (store.library.visibleSong(id: $1)?.duration ?? 0) }
+        case .album:
+            if let albumDuration = store.library.visibleAlbum(id: hero.id)?.totalDuration, albumDuration > 0 {
+                duration = albumDuration
+            } else {
+                duration = candidateSongIDs.reduce(0) { $0 + (store.library.visibleSong(id: $1)?.duration ?? 0) }
+            }
         case .song: duration = store.totalMusicDuration
         case .empty: duration = 0
         }

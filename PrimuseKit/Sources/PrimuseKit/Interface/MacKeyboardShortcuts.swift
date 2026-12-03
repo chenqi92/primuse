@@ -354,16 +354,22 @@ public enum MacKeyboardShortcutPolicy {
         if let payload = try? decoder.decode(StoragePayload.self, from: data) {
             var result: [MacKeyboardShortcutAction: MacKeyboardShortcut] = [:]
             let storedActions = Set(payload.bindings.map(\.action))
+            var invalidatedActions: Set<MacKeyboardShortcutAction> = []
             for action in MacKeyboardShortcutAction.allCases {
                 guard storedActions.contains(action.rawValue) else { continue }
                 guard let shortcut = payload.bindings.first(where: {
                     $0.action == action.rawValue
-                })?.shortcut,
-                      validate(shortcut) == .accepted else { continue }
+                })?.shortcut else { continue }
+                guard validate(shortcut) == .accepted else {
+                    invalidatedActions.insert(action)
+                    continue
+                }
                 result = assigning(shortcut, to: action, in: result)
             }
-            // New actions must not take a shortcut the user already assigned.
-            for action in MacKeyboardShortcutAction.allCases where !storedActions.contains(action.rawValue) {
+            // New actions and bindings that no longer validate fall back to their
+            // default only when that shortcut is free.
+            for action in MacKeyboardShortcutAction.allCases
+                where !storedActions.contains(action.rawValue) || invalidatedActions.contains(action) {
                 let shortcut = action.defaultShortcut
                 if conflictingAction(for: shortcut, excluding: action, in: result) == nil {
                     result[action] = shortcut
@@ -400,8 +406,6 @@ public enum MacKeyboardShortcutPolicy {
         !isRepeat
             || action == .volumeUp
             || action == .volumeDown
-            || action == .seekForward
-            || action == .seekBackward
     }
 }
 
@@ -454,19 +458,21 @@ public enum MacLyricsEditorShortcutPolicy {
         modifiers: Int,
         characters: String?,
         isTimingMode: Bool,
-        isEditingText: Bool
+        isEditingText: Bool,
+        isBlocked: Bool = false
     ) -> Action? {
+        guard !isBlocked else { return nil }
         let key = characters?.lowercased()
-        if modifiers == MacKeyboardShortcut.commandModifier, key == "s" || keyCode == 1 {
+        if modifiers == MacKeyboardShortcut.commandModifier, key == "s" {
             return .save
         }
         guard !isEditingText else { return nil }
         if isTimingMode {
-            if modifiers == MacKeyboardShortcut.commandModifier, key == "z" || keyCode == 6 {
+            if modifiers == MacKeyboardShortcut.commandModifier, key == "z" {
                 return .undoTiming
             }
             if modifiers == (MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier),
-               key == "z" || keyCode == 6 {
+               key == "z" {
                 return .redoTiming
             }
         }
@@ -482,13 +488,13 @@ public enum MacLyricsEditorShortcutPolicy {
         guard modifiers == 0 else { return nil }
         if keyCode == 49 || key == " " { return .togglePlayPause }
         guard isTimingMode else { return nil }
-        if keyCode == 36 || keyCode == 76 || key == "\r" || key == "t" || keyCode == 17 {
+        if key == "t" {
             return .stampCurrentUnit
         }
         if keyCode == 123 || key == "\u{F702}" { return .previousUnit }
         if keyCode == 124 || key == "\u{F703}" { return .nextUnit }
-        if key == "[" || keyCode == 33 { return .nudgeEarlier }
-        if key == "]" || keyCode == 30 { return .nudgeLater }
+        if key == "[" { return .nudgeEarlier }
+        if key == "]" { return .nudgeLater }
         return nil
     }
 }

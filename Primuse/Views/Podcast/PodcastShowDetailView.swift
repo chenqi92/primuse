@@ -132,6 +132,7 @@ struct PodcastShowDetailView: View {
             }
         }
         .listStyle(.plain)
+        .podcastPushedPageChrome()
         #if os(iOS)
         .navigationTitle(show.title)
         #endif
@@ -189,11 +190,13 @@ struct PodcastShowDetailView: View {
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if PodcastDownloadStore.shared.isDownloaded(episode.id) {
-                Button(role: .destructive) {
+                // 删的是下载文件,单集行一般留着:不用 destructive(#475 那种集合视图断言闪退)。
+                Button {
                     PodcastDownloadStore.shared.delete(episode.id)
                 } label: {
                     Label("podcast_remove_download", systemImage: "trash")
                 }
+                .tint(.red)
             } else {
                 Button {
                     PodcastDownloadStore.shared.download(episode)
@@ -639,5 +642,17 @@ struct PodcastShowSettingsView: View {
             get: { store.show(id: showID)?.settings[keyPath: keyPath] ?? show.settings[keyPath: keyPath] },
             set: { value in store.updateDefinition(showID) { $0.settings[keyPath: keyPath] = value } }
         )
+    }
+}
+
+extension View {
+    /// Mac 的窗口工具栏不放页面内容: 推进来的播客页自己画返回键(`PodcastInlineBackButton`), 系统的返回箭头要藏掉。
+    /// 其他平台原样返回。
+    func podcastPushedPageChrome() -> some View {
+        #if os(macOS)
+        navigationBarBackButtonHidden(true)
+        #else
+        self
+        #endif
     }
 }

@@ -11,38 +11,43 @@ final class MacKeyboardShortcutStore {
     var shortcuts: [MacKeyboardShortcutAction: MacKeyboardShortcut]
     var recordingAction: MacKeyboardShortcutAction?
     var isEditingText: Bool
+    var isEligibleWindow: Bool
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let syncsWithCloud: Bool
+    @ObservationIgnored private let acceptsWindow: @MainActor (NSWindow?) -> Bool
     @ObservationIgnored private var lastNonZeroVolume: Float
-    @ObservationIgnored nonisolated(unsafe) private var editingObservers: [NSObjectProtocol]
+    @ObservationIgnored private weak var observedKeyWindow: NSWindow?
+    @ObservationIgnored nonisolated(unsafe) private var keyWindowObservation: NSKeyValueObservation?
+    @ObservationIgnored nonisolated(unsafe) private var firstResponderObservation: NSKeyValueObservation?
+    @ObservationIgnored nonisolated(unsafe) private var windowObservers: [NSObjectProtocol]
 
     init(
         defaults: UserDefaults = .standard,
-        syncsWithCloud: Bool = true,
-        observesTextEditing: Bool = true
+        observesWindowContext: Bool = true,
+        acceptsWindow: @escaping @MainActor (NSWindow?) -> Bool = PrimuseAppDelegate.acceptsKeyboardShortcut(in:)
     ) {
         self.defaults = defaults
-        self.syncsWithCloud = syncsWithCloud
+        self.acceptsWindow = acceptsWindow
         self.shortcuts = MacKeyboardShortcutPolicy.decode(
             defaults.data(forKey: MacKeyboardShortcutPolicy.storageKey)
         )
         self.recordingAction = nil
         self.isEditingText = false
+        self.isEligibleWindow = true
         self.lastNonZeroVolume = 0.5
-        self.editingObservers = []
+        self.observedKeyWindow = nil
+        self.keyWindowObservation = nil
+        self.firstResponderObservation = nil
+        self.windowObservers = []
 
-        if syncsWithCloud {
-            CloudKVSSync.shared.register(key: MacKeyboardShortcutPolicy.storageKey) { [weak self] in
-                self?.reloadFromDefaults()
-            }
-        }
-        if observesTextEditing {
-            installEditingObservers()
+        if observesWindowContext {
+            installWindowObservers()
         }
     }
 
     deinit {
-        for observer in editingObservers {
+        keyWindowObservation?.invalidate()
+        firstResponderObservation?.invalidate()
+        for observer in windowObservers {
             NotificationCenter.default.removeObserver(observer)
         }
     }
@@ -52,7 +57,7 @@ extension MacKeyboardShortcutStore {
     static let shared = MacKeyboardShortcutStore()
 
     var suspendsMenuKeyEquivalents: Bool {
-        recordingAction != nil || isEditingText
+        recordingAction != nil || isEditingText || !isEligibleWindow
     }
 
     func shortcut(for action: MacKeyboardShortcutAction) -> MacKeyboardShortcut? {
@@ -62,6 +67,19 @@ extension MacKeyboardShortcutStore {
     func menuKeyboardShortcut(for action: MacKeyboardShortcutAction) -> KeyboardShortcut? {
         guard !suspendsMenuKeyEquivalents else { return nil }
         return shortcuts[action]?.swiftUIMenuShortcut
+    }
+
+    func menuToggleBinding(
+        get: @escaping @MainActor () -> Bool,
+        set: @escaping @MainActor (Bool) -> Void
+    ) -> Binding<Bool> {
+        Binding(
+            get: get,
+            set: { value in
+                guard PrimuseAppDelegate.canHandleMenuKeyEquivalent() else { return }
+                set(value)
+            }
+        )
     }
 
     func conflictingAction(
@@ -111,18 +129,47 @@ extension MacKeyboardShortcutStore {
         }
     }
 
-    func refreshEditingState() {
-        let editing = Self.isEditingText(in: NSApp?.keyWindow)
+    func observeKeyWindow(_ window: NSWindow?) {
+        if observedKeyWindow !== window {
+            firstResponderObservation?.invalidate()
+            firstResponderObservation = nil
+            observedKeyWindow = window
+            if let window {
+                firstResponderObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in
+                    if Thread.isMainThread {
+                        MainActor.assumeIsolated {
+                            guard let self else { return }
+                            self.refreshWindowContext(for: self.observedKeyWindow)
+                        }
+                    } else {
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self else { return }
+                            self.refreshWindowContext(for: self.observedKeyWindow)
+                        }
+                    }
+                }
+            }
+        }
+        refreshWindowContext(for: window)
+    }
+
+    func refreshWindowContext(for window: NSWindow?) {
+        let editing = Self.isEditingText(in: window)
         if isEditingText != editing {
             isEditingText = editing
+        }
+        let eligible = acceptsWindow(window)
+        if isEligibleWindow != eligible {
+            isEligibleWindow = eligible
         }
     }
 
     static func isEditingText(in window: NSWindow?) -> Bool {
-        if let textView = window?.firstResponder as? NSTextView {
-            return textView.isEditable
+        guard let responder = window?.firstResponder else { return false }
+        if let text = responder as? NSText {
+            return text.isEditable || text.isFieldEditor
         }
-        if let textField = window?.firstResponder as? NSTextField {
+        if let textField = responder as? NSTextField {
             return textField.isEditable
         }
         return false
@@ -133,28 +180,59 @@ extension MacKeyboardShortcutStore {
             MacKeyboardShortcutPolicy.encode(shortcuts),
             forKey: MacKeyboardShortcutPolicy.storageKey
         )
-        if syncsWithCloud {
-            CloudKVSSync.shared.markChanged(key: MacKeyboardShortcutPolicy.storageKey)
-        }
     }
 
-    private func installEditingObservers() {
-        let center = NotificationCenter.default
-        let names: [Notification.Name] = [
-            NSText.didBeginEditingNotification,
-            NSText.didEndEditingNotification,
-            NSWindow.didBecomeKeyNotification,
-            NSWindow.didResignKeyNotification,
-            NSApplication.didBecomeActiveNotification,
-        ]
-        editingObservers = names.map { name in
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+    private func installWindowObservers() {
+        keyWindowObservation = NSApp?.observe(\.keyWindow, options: [.new]) { [weak self] _, _ in
+            if Thread.isMainThread {
                 MainActor.assumeIsolated {
-                    self?.refreshEditingState()
+                    self?.observeKeyWindow(NSApp?.keyWindow)
+                }
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.observeKeyWindow(NSApp?.keyWindow)
                 }
             }
         }
-        refreshEditingState()
+
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didResignKeyNotification,
+            NSWindow.willBeginSheetNotification,
+            NSWindow.didEndSheetNotification,
+            NSWindow.willCloseNotification,
+            NSApplication.didBecomeActiveNotification,
+            NSApplication.didResignActiveNotification,
+        ]
+        windowObservers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let notifiedWindow = note.object as? NSWindow
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    switch name {
+                    case NSWindow.willCloseNotification:
+                        if let closing = notifiedWindow, closing === self.observedKeyWindow {
+                            let nextKey = NSApp?.keyWindow === closing ? nil : NSApp?.keyWindow
+                            self.observeKeyWindow(nextKey)
+                        }
+                    case NSWindow.willBeginSheetNotification:
+                        if let sheetHost = notifiedWindow,
+                           sheetHost === (self.observedKeyWindow ?? NSApp?.keyWindow) {
+                            self.isEligibleWindow = false
+                        }
+                    case NSWindow.didEndSheetNotification:
+                        self.observeKeyWindow(NSApp?.keyWindow)
+                        DispatchQueue.main.async { [weak self] in
+                            self?.observeKeyWindow(NSApp?.keyWindow)
+                        }
+                    default:
+                        self.observeKeyWindow(NSApp?.keyWindow)
+                    }
+                }
+            }
+        }
+        observeKeyWindow(NSApp?.keyWindow)
     }
 }
 
@@ -321,78 +399,78 @@ struct MacPlaybackCommands: Commands {
     var body: some Commands {
         CommandMenu("playback_menu") {
             Button("play_pause") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.playPause)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.playPause)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .playPause))
 
             Button("next_song") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.nextTrack)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.nextTrack)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .nextTrack))
 
             Button("previous_song") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.previousTrack)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.previousTrack)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .previousTrack))
 
             Button("keyboard_shortcut_seek_forward") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.seekForward)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.seekForward)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .seekForward))
 
             Button("keyboard_shortcut_seek_backward") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.seekBackward)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.seekBackward)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .seekBackward))
 
             Divider()
 
             Button("shuffle") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.shuffle)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.shuffle)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .shuffle))
 
             Button("repeat") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.repeatMode)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.repeatMode)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .repeatMode))
 
             Button("keyboard_shortcut_toggle_like") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.toggleLike)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.toggleLike)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleLike))
 
             Divider()
 
             Button("volume_up") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.volumeUp)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.volumeUp)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .volumeUp))
 
             Button("volume_down") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.volumeDown)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.volumeDown)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .volumeDown))
 
             Button("keyboard_shortcut_toggle_mute") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.toggleMute)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.toggleMute)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleMute))
 
             Divider()
 
             Button("equalizer") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.openEqualizer)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.openEqualizer)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .openEqualizer))
 
             Button("show_in_library") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.locateCurrentSong)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.locateCurrentSong)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .locateCurrentSong))
 
             Button("keyboard_shortcut_edit_tags") {
-                PrimuseAppDelegate.shared?.performKeyboardShortcut(.editCurrentSongTags)
+                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.editCurrentSongTags)
             }
             .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .editCurrentSongTags))
         }

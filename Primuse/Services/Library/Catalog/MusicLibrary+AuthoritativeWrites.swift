@@ -575,6 +575,7 @@ extension MusicLibrary {
         if removedArtworkCatalog { automaticArtistArtworkCatalogRevision &+= 1 }
         disabledSourceIDs.subtract(sourceIDs)
         for sourceID in sourceIDs { songCountBySourceID.removeValue(forKey: sourceID) }
+        invalidateSourceCountLedger()
         if !disabledSourceIDs.isEmpty {
             host.mirror.updateDisabledSourceIDs(disabledSourceIDs)
         }
@@ -663,42 +664,47 @@ extension MusicLibrary {
     func updateArtistNameConfigurationWithoutTheModel(_ rawValue: ArtistNameConfiguration) -> Bool {
         guard !isPreparing, catalogAttached, let host = catalogHost else { return false }
         let value = rawValue.normalized()
-        guard artistNameConfiguration != value else { return true }
+        let previous = artistNameConfiguration
+        guard previous != value else { return true }
         artistNameConfiguration = value
         invalidateArtistDisplayNameCache()
-        host.mirror.updateInputs(catalogInputs())
+        let artistParsingRulesChanged = previous.separators != value.separators
+            || previous.protectedNames != value.protectedNames
 
-        host.flushAuthoritativeWritesSync()
-        if let catalog = host.mirror.caughtUpCatalog,
-           let counts = try? catalog.songCountsBySource(.everything) {
-            let derivedIDMemo = DerivedIDMemo()
-            var artworkMemo = AutomaticArtistArtworkMemo()
-            let catalogs = automaticArtistArtworkCatalogsBySource
-            for sourceID in counts.keys.sorted() {
-                var batchChanges: [Song] = []
-                try? catalog.forEachSongBatchInSource(sourceID, batchSize: 1_000) { batch in
-                    for var song in batch {
-                        let prevArtistID = song.artistID
-                        let prevAlbumID = song.albumID
-                        let prevArtwork = song.artistArtworkFileName
-                        Self.fillDerivedIDs(&song, configuration: value, memo: derivedIDMemo)
-                        Self.applyAutomaticArtistArtwork(
-                            to: &song, catalogsBySource: catalogs,
-                            artistNameConfiguration: value, memo: &artworkMemo
-                        )
-                        if song.artistID != prevArtistID
-                            || song.albumID != prevAlbumID
-                            || song.artistArtworkFileName != prevArtwork {
-                            batchChanges.append(song)
+        if artistParsingRulesChanged {
+            host.flushAuthoritativeWritesSync()
+            if let catalog = host.mirror.caughtUpCatalog,
+               let counts = try? catalog.songCountsBySource(.everything) {
+                let derivedIDMemo = DerivedIDMemo()
+                var artworkMemo = AutomaticArtistArtworkMemo()
+                let catalogs = automaticArtistArtworkCatalogsBySource
+                for sourceID in counts.keys.sorted() {
+                    var batchChanges: [Song] = []
+                    try? catalog.forEachSongBatchInSource(sourceID, batchSize: 1_000) { batch in
+                        for var song in batch {
+                            let prevArtistID = song.artistID
+                            let prevAlbumID = song.albumID
+                            let prevArtwork = song.artistArtworkFileName
+                            Self.fillDerivedIDs(&song, configuration: value, memo: derivedIDMemo)
+                            Self.applyAutomaticArtistArtwork(
+                                to: &song, catalogsBySource: catalogs,
+                                artistNameConfiguration: value, memo: &artworkMemo
+                            )
+                            if song.artistID != prevArtistID
+                                || song.albumID != prevAlbumID
+                                || song.artistArtworkFileName != prevArtwork {
+                                batchChanges.append(song)
+                            }
                         }
+                        return true
                     }
-                    return true
-                }
-                if !batchChanges.isEmpty {
-                    persistSongChanges(upserts: batchChanges, withoutTheModel: true)
+                    if !batchChanges.isEmpty {
+                        persistSongChanges(upserts: batchChanges, withoutTheModel: true)
+                    }
                 }
             }
         }
+        host.mirror.updateInputs(catalogInputs())
         host.flushAuthoritativeWritesSync()
         catalogCollectionLookups = CatalogCollectionLookups()
         visibleAlbumsRevision &+= 1
@@ -771,7 +777,12 @@ extension MusicLibrary {
            hasAmbientContent != (ambient > 0) {
             hasAmbientContent = ambient > 0
         }
-        if let musicVideos = try? catalog.musicVideoSongCount() {
+        // MV 计数先走部分索引(按 id 读专用的连接,一页);索引还没建好时只有小库当场数,大库不在主线程上整表读一遍(真机
+        // 启动时 3.5 s):紧接着排上的目录跟随刷新(`refreshClassificationAndCountsFromTheCatalog`,在主线程外)会算这一项,
+        // 算出来之前 MV 入口照旧不显示。
+        var musicVideos = try? catalog.musicVideoSongCountIfIndexed()
+        if musicVideos == nil, isSmall { musicVideos = try? catalog.musicVideoSongCount() }
+        if let musicVideos {
             lastCatalogMusicVideoCount = musicVideos
             if hasMusicVideoContent != (musicVideos > 0) { hasMusicVideoContent = musicVideos > 0 }
         }
@@ -811,8 +822,11 @@ extension MusicLibrary {
     func catalogDidChangeWhileTheModelIsOut(_ change: LibraryCatalogChange? = nil) {
         releasedChapterTitles.removeAll(keepingCapacity: true)
         catalogCollectionLookups = CatalogCollectionLookups()
-        refreshSourceIDsWithPlayableSongs()
-        if let catalog = catalogHost?.mirror.caughtUpCatalog,
+        // 大库(账本里的总数过了物化上限)每个目录事件都在主线程上整表读两遍,扫描时两条读连接又常被占着:
+        // 请求一次主线程外的重数,也不再为判断库的大小读 `count(*)`;小库照旧同步读。
+        let isLarge = sourceCountLedgerIsLarge
+        if isLarge { requestSourceCountRecount() } else { refreshSourceIDsWithPlayableSongs() }
+        if !isLarge, let catalog = catalogHost?.mirror.caughtUpCatalog,
            catalogHost?.pendingWrites.pendingCount == 0,
            let total = try? catalog.songCount(.everything),
            total <= LibraryScale.maxMaterializedRows {
@@ -883,10 +897,7 @@ extension MusicLibrary {
             if hasMusicVideoContent != (musicVideos > 0) { hasMusicVideoContent = musicVideos > 0 }
             musicVideoContentRevision &+= 1
         }
-        if let lookup = lookupOutsideTheModel, let counts = try? lookup.songCountsBySource() {
-            songCountBySourceID = counts
-        }
-        refreshSourceIDsWithPlayableSongs()
+        refreshSourceCounts(publishing: .lookupOutsideTheModel)
         if structuralChange || classificationSetsChanged {
             PlayHistoryStore.shared.refreshClassification(library: self)
         }
@@ -961,7 +972,7 @@ extension MusicLibrary {
             if hasMusicVideoContent != (state.musicVideoCount > 0) { hasMusicVideoContent = state.musicVideoCount > 0 }
             musicVideoContentRevision &+= 1
         }
-        refreshSourceIDsWithPlayableSongs()
+        refreshPlayableSourcesFollowingTheCatalog()
         if classificationSetsChanged {
             PlayHistoryStore.shared.refreshClassification(library: self)
         }

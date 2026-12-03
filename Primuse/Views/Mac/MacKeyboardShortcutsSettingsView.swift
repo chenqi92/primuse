@@ -143,7 +143,11 @@ struct MacSTKeyboardShortcutsView: View {
         .background {
             MacShortcutRecorderBridge(
                 isRecording: store.recordingAction != nil,
-                onKeyDown: handleRecordedEvent
+                onKeyDown: handleRecordedEvent,
+                onCancelRecording: {
+                    store.recordingAction = nil
+                    recorderMessage = nil
+                }
             )
         }
     }
@@ -296,15 +300,18 @@ private struct MacSTShortcutRow: View {
 private struct MacShortcutRecorderBridge: NSViewRepresentable {
     let isRecording: Bool
     let onKeyDown: (NSEvent) -> Void
+    let onCancelRecording: () -> Void
 
     func makeNSView(context: Context) -> MacShortcutRecorderNSView {
         let view = MacShortcutRecorderNSView()
         view.onKeyDown = onKeyDown
+        view.onCancelRecording = onCancelRecording
         return view
     }
 
     func updateNSView(_ nsView: MacShortcutRecorderNSView, context: Context) {
         nsView.onKeyDown = onKeyDown
+        nsView.onCancelRecording = onCancelRecording
         nsView.isRecording = isRecording
         if isRecording, nsView.window?.firstResponder !== nsView {
             nsView.window?.makeFirstResponder(nsView)
@@ -321,14 +328,20 @@ private final class MacRecorderEventBox: @unchecked Sendable {
 
 final class MacShortcutRecorderNSView: NSView {
     var onKeyDown: ((NSEvent) -> Void)?
+    var onCancelRecording: (() -> Void)?
     var isRecording = false {
         didSet { updateRecordingMonitor() }
     }
     nonisolated(unsafe) private var recordingMonitor: Any?
+    nonisolated(unsafe) private var cancelObservers: [NSObjectProtocol] = []
+    private weak var observedWindow: NSWindow?
 
     deinit {
         if let recordingMonitor {
             NSEvent.removeMonitor(recordingMonitor)
+        }
+        for observer in cancelObservers {
+            NotificationCenter.default.removeObserver(observer)
         }
     }
 
@@ -365,9 +378,35 @@ final class MacShortcutRecorderNSView: NSView {
     }
 
     private func updateRecordingMonitor() {
-        guard isRecording, window != nil else {
+        guard isRecording, let hostWindow = window else {
             removeRecordingMonitor()
             return
+        }
+        if observedWindow !== hostWindow {
+            removeCancelObservers()
+            observedWindow = hostWindow
+            let center = NotificationCenter.default
+            let cancelHandler: @Sendable (Notification) -> Void = { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.isRecording else { return }
+                    self.isRecording = false
+                    self.onCancelRecording?()
+                }
+            }
+            cancelObservers = [
+                center.addObserver(
+                    forName: NSWindow.didResignKeyNotification,
+                    object: hostWindow,
+                    queue: .main,
+                    using: cancelHandler
+                ),
+                center.addObserver(
+                    forName: NSApplication.didResignActiveNotification,
+                    object: nil,
+                    queue: .main,
+                    using: cancelHandler
+                ),
+            ]
         }
         guard recordingMonitor == nil else { return }
         recordingMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -392,6 +431,15 @@ final class MacShortcutRecorderNSView: NSView {
             NSEvent.removeMonitor(recordingMonitor)
             self.recordingMonitor = nil
         }
+        removeCancelObservers()
+    }
+
+    private func removeCancelObservers() {
+        for observer in cancelObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        cancelObservers.removeAll()
+        observedWindow = nil
     }
 }
 #endif

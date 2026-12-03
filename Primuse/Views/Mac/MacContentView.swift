@@ -971,6 +971,10 @@ struct MacContentView: View {
     /// 以后再建, 建好了淡入。一步做完的话, 建新页这段时间整个窗口定在旧页上, 侧栏高亮也
     /// 不动, 看着像先把新页加载完才切过去。
     func requestRoute(_ route: MacRoute) {
+        requestRoute(route, recordsHistory: true)
+    }
+
+    func requestRoute(_ route: MacRoute, recordsHistory: Bool) {
         if route == .home { homeModel.diagnostics.navigationRequested() }
         #if DEBUG
         MacRouteTiming.begin(route)
@@ -985,10 +989,11 @@ struct MacContentView: View {
         // 第二步还没轮到时又点了一项: 只建最后点的那页。
         let isScheduled = routeSwitch.pending != nil
         routeSwitch.pending = route
+        routeSwitch.pendingRecordsHistory = recordsHistory
         guard !isScheduled else { return }
         MacFrameCommit.afterCurrentCommit {
             guard let route = routeSwitch.pending else { return }
-            applyRoute(route)
+            applyRoute(route, recordsHistory: routeSwitch.pendingRecordsHistory)
         }
     }
 
@@ -1034,6 +1039,7 @@ struct MacContentView: View {
             routeSwitch.recordTransition(from: routeSwitch.shown, to: route)
         }
         routeSwitch.pending = nil
+        routeSwitch.pendingRecordsHistory = true
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -1042,7 +1048,7 @@ struct MacContentView: View {
             routeSwitch.isSwitching = false
             routeSwitch.shown = route
             // 直接目标 NavigationLink 的展示状态不在 path 内，侧栏导航需重建整栈。
-            routeSwitch.navigationID = UUID()
+            routeSwitch.resetDetailNavigation()
         }
         UserDefaults.standard.set(persistenceID(for: route), forKey: Self.persistedRouteKey)
     }
@@ -1179,6 +1185,7 @@ private struct MacDetailHost: View {
             onOpenLibrarySongs: onOpenLibrarySongs,
             onOpenSources: onOpenSources
         )
+            .environment(\.macDetailBackRouter, routeSwitch)
             // 入场要挂在 `.id` 之前: `.id` 只重置它下面那棵子树, 修饰符
             // 写在后面的话 @State 留在 id 之上, 换页时不会重新入场。
             .pmPageEnter()

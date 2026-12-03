@@ -774,4 +774,58 @@ final class MusicDiscoveryCatalogTests: LibraryReleasedTwinTestCase {
         }
         assertNoLoadAndNoArrayRead(library, since: before, "continuation on the catalog table")
     }
+
+    func testRecommendationPageLoadMoreKeepsTopStatusStableAndComputesAdaptiveColumns() {
+        XCTAssertTrue(
+            AIRecommendationLibraryView.shouldShowActionableStatus(
+                feedback: .loading,
+                isPartial: false,
+                isLoadingMore: false,
+                loadMoreFailed: false,
+                hasOrderedSongs: false
+            )
+        )
+        XCTAssertFalse(
+            AIRecommendationLibraryView.shouldShowActionableStatus(
+                feedback: .loading,
+                isPartial: false,
+                isLoadingMore: true,
+                loadMoreFailed: false,
+                hasOrderedSongs: true
+            )
+        )
+        XCTAssertFalse(
+            AIRecommendationLibraryView.shouldShowActionableStatus(
+                feedback: .localFallback(providerName: nil, fallbackDepth: 0, reason: .unavailable),
+                isPartial: false,
+                isLoadingMore: false,
+                loadMoreFailed: true,
+                hasOrderedSongs: true
+            )
+        )
+        XCTAssertTrue(
+            AIRecommendationLibraryView.shouldShowActionableStatus(
+                feedback: .localFallback(providerName: nil, fallbackDepth: 0, reason: .unavailable),
+                isPartial: false,
+                isLoadingMore: false,
+                loadMoreFailed: false,
+                hasOrderedSongs: false
+            )
+        )
+        XCTAssertTrue(
+            AIRecommendationLibraryView.shouldShowActionableStatus(
+                feedback: .success(summary: "", providerName: "Test", fallbackDepth: 0, scene: .automatic, isCached: false),
+                isPartial: true,
+                isLoadingMore: false,
+                loadMoreFailed: false,
+                hasOrderedSongs: true
+            )
+        )
+
+        XCTAssertEqual(AIRecommendationLibraryView.columnCount(forWidth: 0, minimumWidth: 320, spacing: 24), 1)
+        XCTAssertEqual(AIRecommendationLibraryView.columnCount(forWidth: .nan, minimumWidth: 320, spacing: 24), 1)
+        XCTAssertEqual(AIRecommendationLibraryView.columnCount(forWidth: 353, minimumWidth: 320, spacing: 24), 1)
+        XCTAssertEqual(AIRecommendationLibraryView.columnCount(forWidth: 664, minimumWidth: 320, spacing: 24), 2)
+        XCTAssertEqual(AIRecommendationLibraryView.columnCount(forWidth: 1010, minimumWidth: 320, spacing: 24), 3)
+    }
 }

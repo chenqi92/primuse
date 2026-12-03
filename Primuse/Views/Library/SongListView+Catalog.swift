@@ -867,10 +867,8 @@ final class MacSongNativeTableNSView: NSTableView {
         case 53: // Escape
             onCancelSelection?()
         case 49: // Space
-            if isSelectionActive?() == true, let focusedRow, (0..<count).contains(focusedRow) {
+            if let focusedRow, (0..<count).contains(focusedRow) {
                 onKeyActivateRow?(focusedRow, true)
-            } else {
-                super.keyDown(with: event)
             }
         case 36, 76: // Return / Enter
             if let focusedRow, (0..<count).contains(focusedRow) {

@@ -148,6 +148,13 @@ enum CatalogAuthoritativeBootstrapPlan {
             }
         }
 
+        // 系统或语言变了:打开时只拆了本地化排序索引(一个短事务),补建在后台(`📚 catalog localized index back` 那几行)。
+        // 与「launch services … library=」的耗时、补齐时的累计毫秒对照。
+        if let drop = catalog.localizedIndexDropAtOpen {
+            log("📚 catalog localized indexes dropped count=\(drop.droppedCount) ms=\(Int(drop.milliseconds)) "
+                + "from=[\(drop.previous)] to=[\(drop.current)]; rebuilt in the background")
+        }
+
         do {
             // Case A: 目录已经是经过校验的唯一歌曲真相。
             if try catalog.isAuthoritative() {

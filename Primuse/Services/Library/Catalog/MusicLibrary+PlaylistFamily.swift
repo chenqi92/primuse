@@ -192,7 +192,9 @@ extension MusicLibrary {
                 }
             }
             if !catalogAsked.isEmpty {
-                let candidates = try lookup.catalog.songIDs(catalogAsked, inScope: LibrarySongScope(kinds: [.podcast]))
+                // 按 id 读专用的连接(与连接池里那条同一句、同一口径):主线程上算歌单成员(Siri 推荐、歌单页)时要它,
+                // 扫描收尾时池里两条读连接都被后台占着,排队要等好几秒(真机 d10 量到 8 s)。
+                let candidates = try lookup.catalog.songIDsAtPoint(catalogAsked, kinds: [.podcast])
                 if deviceLocalExcludedSongIdentities.isEmpty, preparingDisabledSourceIDs == nil {
                     ids.formUnion(candidates)
                 } else if !candidates.isEmpty {
@@ -479,15 +481,17 @@ extension MusicLibrary {
             var songs = candidates.songs.filter { !disabled.contains($0.sourceID) && admittedOutsideTheModel($0) != nil }
             let present = Set(songs.map(\.id))
             if keepsLibraryNonEmpty, songs.isEmpty,
-               candidates.songCountsBySource.contains(where: { !disabled.contains($0.key) && $0.value > 0 }) {
+               candidates.sourcesWithSongs.contains(where: { !disabled.contains($0) }) {
                 songs = [Self.placeholderMatchSentinel]
             }
             #if DEBUG
             Self.placeholderCandidateReadsForTesting?.append(present.count)
+            Self.placeholderCandidatePathsForTesting?.append(candidates.usedMatchKeyIndex ? "index" : "walk")
             #endif
             let milliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
             plog("🎵 S7c: placeholder candidates from the catalog asked=\(query.ids.count)+\(query.serverItems.count)+\(query.subjects.count) "
-                + "candidates=\(present.count) ms=\(milliseconds)")
+                + "candidates=\(present.count) ms=\(milliseconds) "
+                + "path=\(candidates.usedMatchKeyIndex ? "index" : "walk")")
             return PlaceholderCandidates(songs: songs, presentIDs: present, token: token)
         }
         return nil
@@ -496,6 +500,9 @@ extension MusicLibrary {
     #if DEBUG
     /// 测试:设成空数组之后记下每一次从目录读到的候选数(可见、本机没移除的)。
     nonisolated(unsafe) static var placeholderCandidateReadsForTesting: [Int]?
+
+    /// 测试:与 `placeholderCandidateReadsForTesting` 同步记下每一次元数据候选走的路("index":标题主体的键;"walk":整库现算)。
+    nonisolated(unsafe) static var placeholderCandidatePathsForTesting: [String]?
 
     /// 测试:等这一次带走的标记配完(同 `waitForPendingPlaylistResolution`)。
     func waitForCarriedMarksResolution() async {
@@ -506,6 +513,8 @@ extension MusicLibrary {
     // MARK: - Disabled source visibility & targeted mutation revisions
 
     func resetDisabledSourceCaches() {
+        // 停用集合变了:账本里的可播放数是按旧集合记的。
+        invalidateSourceCountLedger()
         disabledSourcePlaylistCache = nil
         playlistVisibleSummaries.removeAll(keepingCapacity: true)
         likedPodcastIDsOutsideTheModelMemo = nil
@@ -656,6 +665,8 @@ extension MusicLibrary {
         var broadcastAllSources = false
         // crash-pattern: allow song-id-collection-property 单批按源就地替换通知 id 集
         var inPlaceBySource: [String: (ids: Set<String>, invalidatesSort: Bool)] = [:]
+        /// 这一批对每源歌数的改动(账本用,见 `MusicLibrary+SourceCountLedger`)。
+        var sourceCounts = SourceCountDelta()
     }
 
     func capturePrePersistSongChangeDelta(
@@ -689,8 +700,12 @@ extension MusicLibrary {
             delta.smartPlaylists = true
             delta.broadcastAllSources = !deletingIDs.isEmpty || !renaming.isEmpty
             for song in upserts { delta.structuralSources.insert(song.sourceID) }
+            delta.sourceCounts = .unknown(upserts: upserts, disabled: disabled)
             return delta
         }
+
+        // 每源歌数账本要的:要删的行、原来的行。读不出来的是 nil(账本不当成「没有」)。
+        var removedRows: [Song]? = []
 
         if !deletingIDs.isEmpty {
             delta.structuralMembership = true
@@ -700,7 +715,9 @@ extension MusicLibrary {
             delta.releaseCategoryMembership = true
             delta.artwork = true
             delta.smartPlaylists = true
-            let deletedList = (try? lookup.songs(ids: Array(deletingIDs)))?.compactMap { $0 } ?? []
+            let fetchedDeleted = try? lookup.songs(ids: Array(deletingIDs))
+            let deletedList = fetchedDeleted?.compactMap { $0 } ?? []
+            removedRows = fetchedDeleted == nil ? nil : deletedList
             if deletedList.count < deletingIDs.count { delta.broadcastAllSources = true }
             for del in deletedList {
                 delta.structuralSources.insert(del.sourceID)
@@ -751,7 +768,8 @@ extension MusicLibrary {
             }
         }
 
-        let previousRows = upserts.isEmpty ? [] : ((try? lookup.songs(ids: upserts.map(\.id))) ?? Array(repeating: nil, count: upserts.count))
+        let fetchedPrevious: [Song?]? = upserts.isEmpty ? [] : (try? lookup.songs(ids: upserts.map(\.id)))
+        let previousRows = fetchedPrevious ?? Array(repeating: nil, count: upserts.count)
         for (song, prev) in zip(upserts, previousRows) {
             let oldKind = prev.flatMap(visibleKind)
             let newKind = visibleKind(song)
@@ -861,6 +879,10 @@ extension MusicLibrary {
                 delta.smartPlaylists = true
             }
         }
+        delta.sourceCounts = SourceCountDelta.make(
+            upserts: upserts, previousRows: fetchedPrevious, removedRows: removedRows, hasRenames: !renaming.isEmpty,
+            hasExclusions: !deviceLocalExcludedSongIdentities.isEmpty, disabled: disabled
+        )
         return delta
     }
 
@@ -929,11 +951,9 @@ extension MusicLibrary {
             }
         }
 
-        if let lookup = authoritativeCatalogLookup ?? lookupOutsideTheModel,
-           let counts = try? lookup.songCountsBySource() {
-            songCountBySourceID = counts
-        }
-        refreshSourceIDsWithPlayableSongs()
+        // 入库批次在主线程上跑:按这一批自己的改动更新每源歌数账本,不在主线程上整表聚合
+        // (账本不能信时请求一次主线程外的重数,见 `MusicLibrary+SourceCountLedger`)。
+        applySourceCountDelta(delta.sourceCounts)
         if delta.structuralMembership || classificationSetsChanged {
             PlayHistoryStore.shared.refreshClassification(library: self)
         }

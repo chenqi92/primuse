@@ -3013,7 +3013,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         XCTAssertEqual(backfill.remainingCount(forSource: sourceID), 1)
         backfill.start()
         await backfill.waitUntilIdle()
-        await library.waitForPendingIndex()
+        await library.waitForAssetPatchesAndPendingIndex()
 
         for song in songs {
             let reference = try XCTUnwrap(library.song(id: song.id)?.coverArtFileName)

@@ -342,6 +342,11 @@ HAN_LITERAL_ALLOWLIST = {
   "PrimuseKit/Sources/PrimuseKit/Library/LibraryInsightFiles.swift" => [
     /\(cd\|disc\|disk\|dvd\|碟\|光盘\|ディスク\)/
   ],
+  # Probe strings hashed into the collation fingerprint to detect OS
+  # transliteration changes; never shown as UI copy.
+  "PrimuseKit/Sources/PrimuseKit/Library/LibrarySortKey.swift" => [
+    /\A\s*"Alpha", "ÀÉÎÕÜ", "ａｂｃ", "ﬁ", "Ⅻ", "9 8 7", "_~x", "北京", "你好", "重庆", "长", "银行", "あいうえお", "かきくけこ",\s*\z/
+  ],
   # Placeholder genre/artist names the new-song taste profile skips: matching
   # vocabulary for tag values, never shown.
   "PrimuseKit/Sources/PrimuseKit/Listening/SongDiscovery.swift" => [

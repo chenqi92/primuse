@@ -3,7 +3,8 @@ import GRDB
 import SQLite3
 
 /// 歌曲列表 15 种排序 × 升降的 SQL。键的先后与 `SongListSnapshotBuilder.isOrderedBefore`
-/// 一致:本地化比较走 GRDB 内置的 `localizedCompare` / `localizedStandardCompare` 排序规则,
+/// 一致:本地化比较走 GRDB 内置的 `localizedCompare` / `localizedStandardCompare` 排序规则(标题是例外:读音键之后
+/// 只比字节,没有本地化比较),
 /// 缺值的位置与方向无关。键完全相等的行 SQL 按行号给(索引不必带上 id,倒着扫同一条索引就是降序),
 /// 读出来以后按 `ties` 认出这样的组、组内按 id 升序重排,升降序都与比较器的 id 兜底一致
 /// (`LibraryCatalogSongSort+Ties.swift`)。专辑排序例外:组内永远按碟号、曲号升序。
@@ -35,10 +36,12 @@ enum LibraryCatalogSongSort {
         func value(_ sql: String) -> LibrarySongTieColumn { LibrarySongTieColumn(sql: sql, comparison: .value) }
         switch order.criterion {
         case .title:
+            // 读音键之后只比标题的字节(二进制,与索引 `song_k_title` 的列一字不差):没有本地化比较,
+            // 键与字节都相同的行才并列(按 id 排,与 `SongListSnapshotBuilder` 一致)。
             return Plan(
-                orderBy: "s.titleKey \(direction), s.title COLLATE \(localized) \(direction), \(rowid)",
+                orderBy: "s.titleKey \(direction), s.title \(direction), \(rowid)",
                 section: .bucket(shift: 0),
-                ties: [.init(sql: "s.titleKey", comparison: .bytes), .init(sql: "s.title", comparison: .localized)]
+                ties: [.init(sql: "s.titleKey", comparison: .bytes), .init(sql: "s.title", comparison: .bytes)]
             )
         case .fileName:
             return Plan(
@@ -145,8 +148,13 @@ enum LibraryCatalogSongSort {
 
     /// 有覆盖索引的排序;其余的结果进 `LibraryCatalog` 的结果缓存。
     static let indexedCriteria: Set<LibrarySongSortCriterion> = [.title, .artist, .album, .dateAdded, .fileName]
-    /// 索引在迁移后由后台补建的那几种(`LibraryCatalogSchema.backgroundSortIndexNames`)。
-    static let backgroundIndexedCriteria: Set<LibrarySongSortCriterion> = [.artist, .album, .fileName]
+    /// 会在迁移后或系统、语言变了之后由后台补建的那几种,以及各自的覆盖索引。标题的是二进制键索引
+    /// (`LibraryCatalogSchema.keyedTitleIndexName`,不受系统与语言影响),其余是本地化索引
+    /// (`LibraryCatalogSchema.localizedIndexes`)。索引不在时这几种整表排序。
+    static let sortIndexNameByCriterion: [LibrarySongSortCriterion: String] = [
+        .title: LibraryCatalogSchema.keyedTitleIndexName, .artist: "song_sort_artist", .album: "song_sort_album",
+        .fileName: "song_sort_fileName",
+    ]
 
     /// 格式按 `displayName.compare` 的先后排名,显示名相同的同名次。
     static let formatRanks: [String: Int] = {
@@ -254,9 +262,10 @@ extension LibraryCatalog {
     ) throws -> LibraryRowList {
         // 别的排序与源名无关:都按 `name` 记缓存键,不为同一份结果存两份。
         let ranking: LibrarySongSourceRanking = order.criterion == .source ? sourceRanking : .name
-        // 有索引的排序直接扫索引,不缓存;迁移后排序索引还在后台补建时,这几种也要整表排序,先缓存。
+        // 有索引的排序直接扫索引,不缓存;迁移后、系统或语言变了之后排序索引还在后台补建时,这几种也要整表排序,先缓存。
         var indexed = LibraryCatalogSongSort.indexedCriteria.contains(order.criterion)
-        if indexed, LibraryCatalogSongSort.backgroundIndexedCriteria.contains(order.criterion), try hasPendingSortIndexes() {
+        if indexed, let indexName = LibraryCatalogSongSort.sortIndexNameByCriterion[order.criterion],
+           try !sortIndexIsAvailable(named: indexName) {
             indexed = false
         }
         guard !indexed else {

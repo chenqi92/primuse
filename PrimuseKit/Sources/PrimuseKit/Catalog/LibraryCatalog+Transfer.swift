@@ -46,7 +46,7 @@ extension LibraryCatalog {
         let requested = Array(Set(ids))
         guard !requested.isEmpty else { return [] }
         return try reader.read { db in
-            let (scopeSQL, scopeArguments) = try scope.whereClause(in: db)
+            let (scopeSQL, scopeArguments) = try scope.whereClause(in: db, filterOnly: true)
             var result = Set<String>()
             for chunk in Self.chunks(of: requested) {
                 var arguments = StatementArguments(chunk)

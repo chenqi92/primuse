@@ -473,6 +473,10 @@
 "library_preparing" = "正在准备资料库…";
 "library_upgrade_failed_title" = "资料库暂时打不开";
 "library_upgrade_failed_message" = "你的音乐、歌单和播放记录都还在这台设备上，没有被删除。请确认设备有可用空间，然后退出并重新打开 App。";
+"library_upgrade_rebuilding_groups" = "正在整理专辑与艺人索引…";
+"library_upgrade_keep_open_hint" = "版本更新正在升级资料库，完成前请勿关闭应用。";
+"library_snapshot_updating_title" = "正在同步更新资料库…";
+"library_snapshot_keep_open_hint" = "正在写入曲库数据，完成前请勿关闭应用。";
 "cache_size" = "缓存大小";
 "clear_cache_confirm" = "确定要清除所有缓存文件吗？";
 "clear" = "清除";
@@ -3518,7 +3522,7 @@
 "keyboard_shortcuts_recording_short" = "录制中…";
 "keyboard_shortcuts_not_set" = "未设置";
 "keyboard_shortcuts_navigation_section" = "导航与面板";
-"keyboard_shortcuts_builtin_hint" = "内置快捷键：⌘1–⌘6 切换侧栏分区；在歌词编辑器中使用空格（播放/暂停）、回车或 T（打轴）、←/→（切句）、⌥←/⌥→（快退/快进 3 秒）、[ / ]（微调 ±0.1 秒）、⌘Z/⇧⌘Z（撤销/重做）和 ⌘S（保存）。";
+"keyboard_shortcuts_builtin_hint" = "内置快捷键：⌘1–⌘6 切换侧栏分区；在歌词编辑器中使用空格（播放/暂停）、T（打轴）、←/→（切句）、⌥←/⌥→（快退/快进 3 秒）、[ / ]（微调 ±0.1 秒）、⌘Z/⇧⌘Z（撤销/重做）和 ⌘S（保存）。";
 "keyboard_shortcut_seek_forward" = "快进 10 秒";
 "keyboard_shortcut_seek_backward" = "快退 10 秒";
 "keyboard_shortcut_toggle_mute" = "静音 / 取消静音";
@@ -3670,7 +3674,7 @@
 "player_blur_inactive_lyrics_description" = "轻微模糊当前行以外的同步歌词，突出正在播放的歌词。";
 "player_lyrics_motion" = "换句滚动";
 "player_lyrics_motion_pulse" = "跃动缩放";
-"player_lyrics_motion_description" = "跃动缩放：当前句放大、轻轻回弹，再恢复高亮大小。层叠弹性：换句时下面的歌词一行接一行跟上来，像弹簧一样落位，离当前句越远越淡、越虚。整体平滑：整份歌词一起滚到下一句。开着「减弱动态效果」、低电量模式或机身发热时照旧整体平滑。";
+"player_lyrics_motion_description" = "跃动缩放：当前句放大、轻轻回弹，再恢复高亮大小。层叠弹性：换句时下面的歌词一行接一行跟上来，像弹簧一样落位，离当前句越远越淡。整体平滑：整份歌词一起滚到下一句。开着「减弱动态效果」、低电量模式或机身发热时照旧整体平滑。";
 "player_lyrics_motion_standard" = "整体平滑";
 "player_lyrics_motion_cascade" = "层叠弹性";
 "screen_idle_title" = "播放时屏幕常亮";
@@ -6628,7 +6632,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "这份歌词装不进 LRC 文本";
 "lyrics_editor_source_text_unavailable_title" = "不能按 LRC 文本修改";
 "lyrics_editor_source_text_unavailable_message" = "这份歌词带有逐字时间、译文、和声或 TTML 结构，写成 LRC 文本会丢掉这些内容。";
-"lyrics_editor_source_text_unavailable_sources_message" = "这份歌词带有逐字时间、译文、和声或 TTML 结构，写成 LRC 文本会丢掉这些内容。可以到「歌词来源」里直接改原文件。";
+"lyrics_editor_source_text_unavailable_sources_message" = "这份歌词带有显式词尾间隔、译文、和声或 TTML 结构，直接转为 LRC 文本会丢掉这些扩展结构（逐字起始时间仍会保留）。可直接编辑 TTML 原文，或转为 LRC 文本编辑。";
+"lyrics_editor_edit_ttml_source" = "编辑 TTML 原文";
+"lyrics_editor_convert_lrc_source" = "转为 LRC 文本编辑";
 "lyrics_sources_title" = "歌词来源";
 "lyrics_sources_loading" = "正在查找歌词文件…";
 "lyrics_sources_count %lld" = "歌词来源：%lld";

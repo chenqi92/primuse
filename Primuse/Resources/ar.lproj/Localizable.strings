@@ -1862,7 +1862,7 @@
 "keyboard_shortcuts_modifier_required" = "إضافة أمر أو خيار أو تحكم أو Shift إلى هذا المفتاح.";
 "keyboard_shortcuts_not_set" = "غير محدد";
 "keyboard_shortcuts_navigation_section" = "التنقل واللوحات";
-"keyboard_shortcuts_builtin_hint" = "اختصارات مدمجة: ⌘1–⌘6 لتبديل أقسام الشريط الجانبي؛ في محرر الكلمات: مسافة (تشغيل/إيقاف)، Return أو T (توقيت)، ←/→ (تبديل السطر)، ⌥←/⌥→ (تقديم/إرجاع 3 ثوانٍ)، [ / ] (تعديل ±0.1 ث)، ⌘Z/⇧⌘Z (تراجع/إعادة)، ⌘S (حفظ).";
+"keyboard_shortcuts_builtin_hint" = "اختصارات مدمجة: ⌘1–⌘6 لتبديل أقسام الشريط الجانبي؛ في محرر الكلمات: مسافة (تشغيل/إيقاف)، T (توقيت)، ←/→ (تبديل السطر)، ⌥←/⌥→ (تقديم/إرجاع 3 ثوانٍ)، [ / ] (تعديل ±0.1 ث)، ⌘Z/⇧⌘Z (تراجع/إعادة)، ⌘S (حفظ).";
 "keyboard_shortcut_seek_forward" = "تقديم 10 ثوانٍ";
 "keyboard_shortcut_seek_backward" = "إرجاع 10 ثوانٍ";
 "keyboard_shortcut_toggle_mute" = "كتم / إلغاء كتم الصوت";
@@ -1904,6 +1904,10 @@
 "library_preparing" = "يتم تحضير المكتبة...";
 "library_upgrade_failed_title" = "تعذّر فتح المكتبة";
 "library_upgrade_failed_message" = "الموسيقى وقوائم التشغيل وسجل الاستماع ما زالت على هذا الجهاز ولم يُحذف شيء. تأكد من وجود مساحة تخزين فارغة، ثم أغلق التطبيق وافتحه من جديد.";
+"library_upgrade_rebuilding_groups" = "جارٍ تنظيم الألبومات والفنانين...";
+"library_upgrade_keep_open_hint" = "جارٍ تحديث المكتبة لهذا الإصدار. يُرجى إبقاء التطبيق مفتوحًا.";
+"library_snapshot_updating_title" = "جارٍ تحديث المكتبة...";
+"library_snapshot_keep_open_hint" = "جارٍ تطبيق تحديث المكتبة. يُرجى إبقاء التطبيق مفتوحًا.";
 "library_add_quick_access" = "إضافة إلى المفضلة";
 "library_browse" = "تصفح المكتبة";
 "library_browse_flat" = "مسطحة";
@@ -2719,7 +2723,7 @@
 "player_blur_inactive_lyrics_description" = "قم بطمس الكلمات المتزامنة قليلاً بخلاف السطر الحالي للتأكيد على ما يتم تشغيله.";
 "player_lyrics_motion" = "حركة تغيير السطر";
 "player_lyrics_motion_pulse" = "نبض";
-"player_lyrics_motion_description" = "نبض: يكبر السطر الحالي ثم يرتد بلطف ويستقر عند حجم التمييز. متتالٍ: عند تغيّر السطر تلحق الأسطر التالية واحدًا تلو الآخر وتستقر بارتداد خفيف، وكلما ابتعد السطر عن السطر الحالي صار أبهت وأكثر ضبابية. سلس: تنتقل كلمات الأغنية كلها معًا إلى السطر التالي. عند تفعيل «تقليل الحركة» أو وضع الطاقة المنخفضة أو عند سخونة الجهاز يُستخدم «سلس» دائمًا.";
+"player_lyrics_motion_description" = "نبض: يكبر السطر الحالي ثم يرتد بلطف ويستقر عند حجم التمييز. متتالٍ: عند تغيّر السطر تلحق الأسطر التالية واحدًا تلو الآخر وتستقر بارتداد خفيف، وكلما ابتعد السطر عن السطر الحالي صار أبهت. سلس: تنتقل كلمات الأغنية كلها معًا إلى السطر التالي. عند تفعيل «تقليل الحركة» أو وضع الطاقة المنخفضة أو عند سخونة الجهاز يُستخدم «سلس» دائمًا.";
 "player_lyrics_motion_standard" = "سلس";
 "player_lyrics_motion_cascade" = "متتالٍ";
 "player_current_lyric_color" = "لون الكلمات الحالية";
@@ -6441,7 +6445,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "لا يمكن وضع هذه الكلمات في نص LRC";
 "lyrics_editor_source_text_unavailable_title" = "لا يمكن التحرير كنص LRC";
 "lyrics_editor_source_text_unavailable_message" = "تحتوي هذه الكلمات على توقيت لكل كلمة أو ترجمات أو أصوات خلفية أو بنية TTML، وستُفقد عند كتابتها كنص LRC.";
-"lyrics_editor_source_text_unavailable_sources_message" = "تحتوي هذه الكلمات على توقيت لكل كلمة أو ترجمات أو أصوات خلفية أو بنية TTML، وستُفقد عند كتابتها كنص LRC. يمكنك تحرير الملف الأصلي مباشرةً في «مصادر كلمات الأغاني».";
+"lyrics_editor_source_text_unavailable_sources_message" = "تحتوي هذه الكلمات على نهايات كلمات صريحة أو ترجمات أو أصوات خلفية أو بنية TTML ستُفقد عند التحويل إلى نص LRC (تُحفظ بدايات الكلمات). يمكنك تحرير مصدر TTML مباشرةً أو التحويل إلى نص LRC.";
+"lyrics_editor_edit_ttml_source" = "تحرير مصدر TTML";
+"lyrics_editor_convert_lrc_source" = "تحويل إلى نص LRC";
 "lyrics_sources_title" = "مصادر كلمات الأغاني";
 "lyrics_sources_loading" = "جارٍ البحث عن ملفات الكلمات…";
 "lyrics_sources_count %lld" = "مصادر كلمات الأغاني: %lld";

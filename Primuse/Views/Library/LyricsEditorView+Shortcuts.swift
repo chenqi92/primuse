@@ -21,7 +21,6 @@ extension View {
 extension LyricsEditorView {
     @MainActor
     func handleMacShortcutEvent(_ event: NSEvent) -> Bool {
-        guard !hasModalSubpanelForShortcuts else { return false }
         let shortcut = MacKeyboardShortcut.appKitShortcut(from: event)
         let isEditingText = isTextInputFocusedForShortcuts
             || MacKeyboardShortcutStore.isEditingText(in: event.window ?? NSApp?.keyWindow)
@@ -30,7 +29,8 @@ extension LyricsEditorView {
             modifiers: shortcut.modifiers,
             characters: shortcut.keyEquivalent,
             isTimingMode: mode == .timing,
-            isEditingText: isEditingText
+            isEditingText: isEditingText,
+            isBlocked: hasModalSubpanelForShortcuts
         ) else {
             return false
         }
@@ -38,21 +38,66 @@ extension LyricsEditorView {
         return true
     }
 
-    private var hasModalSubpanelForShortcuts: Bool {
+    var hasModalSubpanelForShortcuts: Bool {
+        Self.hasModalSubpanelForShortcuts(
+            showSourceEditor: showSourceEditor,
+            showShiftPanel: showShiftPanel,
+            hasPasteDraft: pasteDraft != nil,
+            hasAlignmentDraft: alignmentDraft != nil,
+            showsTranscriptionOptions: showsTranscriptionOptions,
+            isTranscribingAudio: isTranscribingAudio,
+            versionBusy: versionBusy,
+            showTimingRepair: showTimingRepair,
+            showUnstampedWarning: showUnstampedWarning,
+            showClearConfirm: showClearConfirm
+        )
+    }
+
+    var isTextInputFocusedForShortcuts: Bool {
+        Self.isTextInputFocusedForShortcuts(
+            hasFocusedLine: focusedLine != nil,
+            hasFocusedTranslationLine: focusedTranslationLine != nil,
+            hasFocusedRomanizationLine: focusedRomanizationLine != nil,
+            hasFocusedSyllable: focusedSyllable != nil,
+            liveDraftFocused: liveDraftFocused
+        )
+    }
+
+    static func hasModalSubpanelForShortcuts(
+        showSourceEditor: Bool = false,
+        showShiftPanel: Bool = false,
+        hasPasteDraft: Bool = false,
+        hasAlignmentDraft: Bool = false,
+        showsTranscriptionOptions: Bool = false,
+        isTranscribingAudio: Bool = false,
+        versionBusy: Bool = false,
+        showTimingRepair: Bool = false,
+        showUnstampedWarning: Bool = false,
+        showClearConfirm: Bool = false
+    ) -> Bool {
         showSourceEditor
             || showShiftPanel
-            || pasteDraft != nil
-            || alignmentDraft != nil
+            || hasPasteDraft
+            || hasAlignmentDraft
             || showsTranscriptionOptions
+            || isTranscribingAudio
+            || versionBusy
             || showTimingRepair
             || showUnstampedWarning
             || showClearConfirm
     }
 
-    private var isTextInputFocusedForShortcuts: Bool {
-        focusedLine != nil
-            || focusedTranslationLine != nil
-            || focusedRomanizationLine != nil
+    static func isTextInputFocusedForShortcuts(
+        hasFocusedLine: Bool = false,
+        hasFocusedTranslationLine: Bool = false,
+        hasFocusedRomanizationLine: Bool = false,
+        hasFocusedSyllable: Bool = false,
+        liveDraftFocused: Bool = false
+    ) -> Bool {
+        hasFocusedLine
+            || hasFocusedTranslationLine
+            || hasFocusedRomanizationLine
+            || hasFocusedSyllable
             || liveDraftFocused
     }
 
@@ -68,8 +113,10 @@ extension LyricsEditorView {
                 player.togglePlayPause()
             }
         case .seekBackward:
+            guard !isRepeat else { return }
             seekPlaybackForShortcut(by: -3)
         case .seekForward:
+            guard !isRepeat else { return }
             seekPlaybackForShortcut(by: 3)
         case .stampCurrentUnit:
             guard !isRepeat else { return }
