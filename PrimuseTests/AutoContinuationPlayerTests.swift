@@ -202,9 +202,86 @@ final class AutoContinuationPlayerTests: XCTestCase {
         preparingPlayer.setQueue([first], startAt: 0)
         preparingPlayer.currentSong = first
         preparingPlayer.scheduleAutoContinuationIfNeeded()
-        try await Task.sleep(for: .milliseconds(100))
+        if let pendingTask = preparingPlayer.autoContinuationTask {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while preparingPlayer.autoContinuationTask != nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            if preparingPlayer.autoContinuationTask == nil {
+                _ = await pendingTask.value
+            }
+        }
         XCTAssertEqual(preparingPlayer.queueCount, 1)
         XCTAssertNil(preparingPlayer.autoContinuationDeadEndEntryID, "a preparing library is not a dead end")
         preparingPlayer.resetAutoContinuation()
+    }
+
+    @MainActor
+    func testSmartShuffleSpreadsArtistsAndManualEarlySkipSteersUpcomingQueue() async throws {
+        let player = try await makePlayer()
+        let library = try XCTUnwrap(player.library)
+        let allSongs = self.library.compactMap { library.unobservedVisibleSong(id: $0.id) }
+        XCTAssertEqual(allSongs.count, self.library.count)
+
+        // Uniform preference must remain strictly unweighted and never steer upcoming order.
+        player.playbackSettings.shufflePreference = .uniform
+        XCTAssertNil(ShufflePlayCountStore.shared.weighting(for: .uniform, library: library))
+
+        let faye0 = try XCTUnwrap(library.unobservedVisibleSong(id: "faye0"))
+        let faye1 = try XCTUnwrap(library.unobservedVisibleSong(id: "faye1"))
+        let faye2 = try XCTUnwrap(library.unobservedVisibleSong(id: "faye2"))
+        let rock0 = try XCTUnwrap(library.unobservedVisibleSong(id: "rock0"))
+        let rock1 = try XCTUnwrap(library.unobservedVisibleSong(id: "rock1"))
+        let queue = [faye0, faye1, faye2, rock0, rock1]
+        player.shuffleEnabled = false
+        player.setQueue(queue, startAt: 0)
+        player.currentSong = faye0
+        player.shuffleEnabled = true
+        player.shuffledIndices = [0, 1, 2, 3, 4]
+        player.shufflePosition = 0
+        player.noteManualShuffleSkipIfNeeded(of: faye0, listenedSeconds: 5, duration: 200)
+        XCTAssertEqual(player.shuffledIndices, [0, 1, 2, 3, 4], "Uniform shuffle must not rearrange on skip")
+
+        // Weighted preference applies artist anti-clumping and early-skip steering.
+        player.playbackSettings.shufflePreference = .frequentSongs
+        var maxConsecutiveFaye = 0
+        for _ in 0..<5 {
+            let ordered = player.shufflePlayOrder(allSongs)
+            XCTAssertEqual(Set(ordered.map(\.id)), Set(allSongs.map(\.id)))
+            var streak = 0
+            for song in ordered {
+                if song.artistName == "Faye" {
+                    streak += 1
+                    maxConsecutiveFaye = max(maxConsecutiveFaye, streak)
+                } else {
+                    streak = 0
+                }
+            }
+        }
+        XCTAssertLessThanOrEqual(maxConsecutiveFaye, 2)
+
+        player.shuffleEnabled = false
+        player.setQueue(queue, startAt: 0)
+        player.currentSong = faye0
+        player.shuffleEnabled = true
+        player.shuffledIndices = [0, 1, 2, 3, 4]
+        player.shufflePosition = 0
+
+        // A late skip (>= 20s) is not an early rejection and leaves upcoming order intact.
+        player.noteManualShuffleSkipIfNeeded(of: faye0, listenedSeconds: 45, duration: 200)
+        XCTAssertEqual(player.shuffledIndices, [0, 1, 2, 3, 4])
+
+        // An early skip (< 20s and < 35%) steers the next track away from the skipped artist
+        // while keeping the already-played prefix (0...shufflePosition) untouched.
+        player.noteManualShuffleSkipIfNeeded(of: faye0, listenedSeconds: 5, duration: 200)
+        XCTAssertEqual(player.shuffledIndices.first, 0)
+        let steeredNext = player.queueEntries[player.shuffledIndices[1]].song
+        XCTAssertNotEqual(steeredNext.artistName, "Faye")
+        XCTAssertEqual(Set(player.shuffledIndices), Set(0..<queue.count))
+        XCTAssertFalse(player.currentShuffleSessionFeedback().isEmpty)
+
+        // Starting a new queue resets in-session skip feedback automatically.
+        player.setQueue([rock0, rock1], startAt: 0)
+        XCTAssertTrue(player.currentShuffleSessionFeedback().isEmpty)
     }
 }

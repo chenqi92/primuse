@@ -249,7 +249,7 @@ private enum BackgroundScanResumeTask {
                 guard CloudSyncChannel.isMasterEnabled() else { return }
                 let library = AppServices.shared.musicLibrary
                 let sync = LibrarySnapshotSync.shared
-                guard library.hasPendingPortableSnapshotChanges || sync.shouldAttemptAutomaticUpload() else { return }
+                if !library.hasPendingPortableSnapshotChanges, await sync.shouldAttemptAutomaticUploadOffTheMain() == false { return }
                 guard LifecycleSnapshotUploadCoordinator.songModelAllowsAutomaticUpload(library) else { return }
                 guard await LifecycleSnapshotUploadCoordinator.persistSmallStateIfNeeded(library) else { return }
                 _ = await sync.uploadAutomaticallyIfNeeded(trigger: "background-processing", budget: .unlimited)
@@ -289,15 +289,19 @@ private enum BackgroundScanResumeTask {
 
     /// 续扫/补读没排 `BGProcessing` 请求时,若还有欠着的自动整库上传(含普通退后台跑不完的超大曲库),
     /// 复用同一个已声明的系统任务标识(`ScanService.backgroundTaskIdentifier`,不加新标识或权限)排一次空闲唤醒。
+    /// 欠不欠在主线程外算(读盘、开曲库目录,DL9);算完再看一眼续扫是不是先排上了(排上了就不换掉它的请求)。
     @MainActor
     static func submitUploadWakeIfNeeded(scanService: ScanService, syncEnabled: Bool) {
-        guard syncEnabled, !scanService.hasScheduledBackgroundResume,
-              LibrarySnapshotSync.shared.shouldAttemptAutomaticUpload() else { return }
-        let request = BGProcessingTaskRequest(identifier: ScanService.backgroundTaskIdentifier)
-        request.requiresNetworkConnectivity = true
-        request.requiresExternalPower = false
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 60)
-        try? BGTaskScheduler.shared.submit(request)
+        guard syncEnabled, !scanService.hasScheduledBackgroundResume else { return }
+        Task { @MainActor in
+            guard await LibrarySnapshotSync.shared.shouldAttemptAutomaticUploadOffTheMain(),
+                  !scanService.hasScheduledBackgroundResume else { return }
+            let request = BGProcessingTaskRequest(identifier: ScanService.backgroundTaskIdentifier)
+            request.requiresNetworkConnectivity = true
+            request.requiresExternalPower = false
+            request.earliestBeginDate = Date(timeIntervalSinceNow: 60)
+            try? BGTaskScheduler.shared.submit(request)
+        }
     }
 }
 
@@ -338,144 +342,6 @@ private final class MacKeyboardEventBox: @unchecked Sendable {
 
     init(_ event: NSEvent) {
         self.event = event
-    }
-}
-
-@MainActor
-@Observable
-final class MacKeyboardShortcutStore {
-    static let shared = MacKeyboardShortcutStore()
-
-    var shortcuts: [MacKeyboardShortcutAction: MacKeyboardShortcut]
-    var recordingAction: MacKeyboardShortcutAction?
-
-    private init() {
-        shortcuts = MacKeyboardShortcutPolicy.decode(
-            UserDefaults.standard.data(forKey: MacKeyboardShortcutPolicy.storageKey)
-        )
-    }
-
-    func shortcut(for action: MacKeyboardShortcutAction) -> MacKeyboardShortcut? {
-        shortcuts[action]
-    }
-
-    func conflictingAction(
-        for shortcut: MacKeyboardShortcut,
-        excluding action: MacKeyboardShortcutAction
-    ) -> MacKeyboardShortcutAction? {
-        MacKeyboardShortcutPolicy.conflictingAction(
-            for: shortcut,
-            excluding: action,
-            in: shortcuts
-        )
-    }
-
-    func assign(_ shortcut: MacKeyboardShortcut, to action: MacKeyboardShortcutAction) {
-        shortcuts = MacKeyboardShortcutPolicy.assigning(shortcut, to: action, in: shortcuts)
-        persist()
-    }
-
-    func remove(_ action: MacKeyboardShortcutAction) {
-        shortcuts.removeValue(forKey: action)
-        persist()
-    }
-
-    func restoreDefaults() {
-        shortcuts = MacKeyboardShortcutPolicy.defaults
-        recordingAction = nil
-        persist()
-    }
-
-    private func persist() {
-        UserDefaults.standard.set(
-            MacKeyboardShortcutPolicy.encode(shortcuts),
-            forKey: MacKeyboardShortcutPolicy.storageKey
-        )
-    }
-}
-
-extension MacKeyboardShortcutAction {
-    var localizedTitle: String {
-        switch self {
-        case .playPause: return String(localized: "play_pause")
-        case .nextTrack: return String(localized: "next_song")
-        case .previousTrack: return String(localized: "previous_song")
-        case .shuffle: return String(localized: "shuffle")
-        case .repeatMode: return String(localized: "repeat")
-        case .volumeUp: return String(localized: "volume_up")
-        case .volumeDown: return String(localized: "volume_down")
-        case .focusSearch: return String(localized: "search_title")
-        case .showMiniPlayer: return String(localized: "mini_player")
-        case .showDesktopLyrics: return String(localized: "show_desktop_lyrics")
-        case .toggleDesktopLyricsLock: return String(localized: "toggle_desktop_lyrics_lock")
-        case .toggleLyricsIsland: return String(localized: "desktop_lyrics_island")
-        case .toggleMenuBarLyrics: return String(localized: "menu_bar_lyrics")
-        case .toggleFullScreenPlayer: return String(localized: "full_screen_player")
-        case .openMainWindow: return String(localized: "open_main_window")
-        }
-    }
-}
-
-extension MacKeyboardShortcut {
-    @MainActor
-    static func appKitShortcut(from event: NSEvent) -> MacKeyboardShortcut {
-        var modifiers = 0
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags.contains(.command) { modifiers |= commandModifier }
-        if flags.contains(.option) { modifiers |= optionModifier }
-        if flags.contains(.control) { modifiers |= controlModifier }
-        if flags.contains(.shift) { modifiers |= shiftModifier }
-        return MacKeyboardShortcut(
-            keyCode: event.keyCode,
-            modifiers: modifiers,
-            keyEquivalent: event.charactersIgnoringModifiers
-        )
-    }
-
-    var displayString: String {
-        var result = ""
-        if modifiers & Self.controlModifier != 0 { result += "⌃" }
-        if modifiers & Self.optionModifier != 0 { result += "⌥" }
-        if modifiers & Self.shiftModifier != 0 { result += "⇧" }
-        if modifiers & Self.commandModifier != 0 { result += "⌘" }
-        return result + Self.semanticKeyName(keyEquivalent, fallbackKeyCode: keyCode)
-    }
-
-    private static func semanticKeyName(_ key: String?, fallbackKeyCode: UInt16) -> String {
-        let names: [String: String] = [
-            " ": "Space", "\t": "⇥", "\r": "↩", "\u{7F}": "⌫",
-            "\u{F700}": "↑", "\u{F701}": "↓", "\u{F702}": "←", "\u{F703}": "→",
-            "\u{F704}": "F1", "\u{F705}": "F2", "\u{F706}": "F3", "\u{F707}": "F4",
-            "\u{F708}": "F5", "\u{F709}": "F6", "\u{F70A}": "F7", "\u{F70B}": "F8",
-            "\u{F70C}": "F9", "\u{F70D}": "F10", "\u{F70E}": "F11", "\u{F70F}": "F12",
-            "\u{F710}": "F13", "\u{F711}": "F14", "\u{F712}": "F15", "\u{F713}": "F16",
-            "\u{F714}": "F17", "\u{F715}": "F18", "\u{F716}": "F19", "\u{F717}": "F20",
-        ]
-        if let key, let name = names[key] { return name }
-        if let key, key.count == 1 { return key.uppercased() }
-        return keyName(for: fallbackKeyCode)
-    }
-
-    private static func keyName(for keyCode: UInt16) -> String {
-        let names: [UInt16: String] = [
-            0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X",
-            8: "C", 9: "V", 11: "B", 12: "Q", 13: "W", 14: "E", 15: "R",
-            16: "Y", 17: "T", 18: "1", 19: "2", 20: "3", 21: "4", 22: "6",
-            23: "5", 24: "=", 25: "9", 26: "7", 27: "−", 28: "8", 29: "0",
-            30: "]", 31: "O", 32: "U", 33: "[", 34: "I", 35: "P", 36: "↩",
-            37: "L", 38: "J", 39: "'", 40: "K", 41: ";", 42: "\\", 43: ",",
-            44: "/", 45: "N", 46: "M", 47: ".", 48: "⇥", 49: "Space",
-            50: "`", 51: "⌫", 52: "⌤", 53: "⎋", 65: ".", 67: "*", 69: "+",
-            71: "Clear", 75: "/", 76: "⌅", 78: "−", 81: "=", 82: "0", 83: "1",
-            84: "2", 85: "3", 86: "4", 87: "5", 88: "6", 89: "7", 91: "8",
-            92: "9", 96: "F5", 97: "F6", 98: "F7", 99: "F3", 100: "F8",
-            101: "F9", 103: "F11", 105: "F13", 106: "F16", 107: "F14",
-            109: "F10", 111: "F12", 113: "F15", 114: "Help", 115: "↖",
-            116: "⇞", 117: "⌦", 118: "F4", 119: "↘", 120: "F2", 121: "⇟",
-            122: "F1", 123: "←", 124: "→", 125: "↓", 126: "↑",
-            64: "F17", 79: "F18", 80: "F19", 90: "F20",
-        ]
-        return names[keyCode] ?? "Key \(keyCode)"
     }
 }
 
@@ -766,6 +632,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func installKeyboardShortcutMonitor() {
         guard keyboardShortcutMonitor == nil else { return }
+        _ = MacKeyboardShortcutStore.shared
         keyboardShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             // Local AppKit event monitors run synchronously on the main event
             // loop, but the SDK callback itself is not annotated @MainActor.
@@ -776,32 +643,51 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
                 if window?.firstResponder is MacPlaybackBarDragHandleView,
                    event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
                    [36, 49, 53].contains(event.keyCode) { return input }
+                if let songTable = window?.firstResponder as? MacSongNativeTableNSView,
+                   songTable.isSelectionActive?() == true,
+                   event.keyCode == 49,
+                   event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+                    return input
+                }
                 let shortcutStore = MacKeyboardShortcutStore.shared
                 guard MacKeyboardShortcutPolicy.shouldHandleEvent(
-                    isEditingText: Self.isEditingText(in: window),
+                    isEditingText: MacKeyboardShortcutStore.isEditingText(in: window),
                     isEligibleWindow: Self.acceptsKeyboardShortcut(in: window),
                     isRecordingShortcut: shortcutStore.recordingAction != nil
                 ) else { return input }
                 let shortcut = MacKeyboardShortcut.appKitShortcut(from: event)
-                guard let action = MacKeyboardShortcutPolicy.action(
+                if let action = MacKeyboardShortcutPolicy.action(
                     matching: shortcut,
                     in: shortcutStore.shortcuts
-                ) else { return input }
-
-                if MacKeyboardShortcutPolicy.shouldPerform(
-                    action: action,
-                    isRepeat: event.isARepeat
                 ) {
-                    self.performKeyboardShortcut(action)
+                    if MacKeyboardShortcutPolicy.shouldPerform(
+                        action: action,
+                        isRepeat: event.isARepeat
+                    ) {
+                        self.performKeyboardShortcut(action)
+                    }
+                    return nil
                 }
-                return nil
+                if let sidebarIndex = MacSidebarShortcutPolicy.destinationIndex(
+                    for: shortcut,
+                    customShortcuts: shortcutStore.shortcuts
+                ) {
+                    if !event.isARepeat {
+                        NotificationCenter.default.post(
+                            name: .primuseSelectSidebarIndex,
+                            object: sidebarIndex
+                        )
+                    }
+                    return nil
+                }
+                return input
             }
             return output?.event
         }
     }
 
     @MainActor
-    private func performKeyboardShortcut(_ action: MacKeyboardShortcutAction) {
+    func performKeyboardShortcut(_ action: MacKeyboardShortcutAction) {
         let services = AppServices.shared
         switch action {
         case .playPause:
@@ -810,6 +696,10 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
             Task { await services.playerService.next() }
         case .previousTrack:
             Task { await services.playerService.previous() }
+        case .seekForward:
+            seekCurrentTrack(by: 10)
+        case .seekBackward:
+            seekCurrentTrack(by: -10)
         case .shuffle:
             services.playerService.shuffleEnabled.toggle()
         case .repeatMode:
@@ -828,6 +718,10 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
                 0,
                 services.playerService.audioEngine.userVolume - 0.05
             ))
+        case .toggleMute:
+            MacKeyboardShortcutStore.shared.toggleMute(on: services.playerService)
+        case .toggleLike:
+            toggleLikeForCurrentSong()
         case .focusSearch:
             focusSearchFromShortcut()
         case .showMiniPlayer:
@@ -846,38 +740,88 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
             toggleFullScreenPlayer()
         case .openMainWindow:
             openMainWindow()
+        case .toggleQueuePanel:
+            postToMainWindow(.primuseToggleQueuePanel)
+        case .toggleNowPlaying:
+            postToMainWindow(.primuseToggleNowPlaying)
+        case .openEqualizer:
+            SettingsWindowController.shared.show(tab: .equalizer)
+        case .locateCurrentSong:
+            postToMainWindow(.primuseLocateCurrentSong)
+        case .editCurrentSongTags:
+            postToMainWindow(.primuseEditCurrentSongTags)
+        case .navigateBack:
+            NotificationCenter.default.post(name: .primuseNavigateBack, object: nil)
+        case .navigateForward:
+            NotificationCenter.default.post(name: .primuseNavigateForward, object: nil)
         }
     }
 
     @MainActor
-    private func focusSearchFromShortcut() {
+    private func seekCurrentTrack(by delta: TimeInterval) {
+        let player = AppServices.shared.playerService
+        guard player.duration > 0 else { return }
+        let target = min(player.duration, max(0, player.interpolatedTime() + delta))
+        player.seek(to: target)
+    }
+
+    @MainActor
+    private func toggleLikeForCurrentSong() {
+        let services = AppServices.shared
+        let player = services.playerService
+        guard let song = player.currentSong, !player.isLiveRadio else { return }
+        if PodcastPlaybackSong.isEpisode(song) {
+            player.toggleLikeForCurrentPodcastEpisode()
+            return
+        }
+        let liked = NowPlayingLibraryActions.isLiked(song, library: services.musicLibrary)
+        Task {
+            _ = await NowPlayingLibraryActions().perform(.like(!liked), song: song, library: services.musicLibrary)
+        }
+    }
+
+    @MainActor
+    private func postToMainWindow(_ name: Notification.Name) {
         if let window = mainAppWindow() {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
-            NotificationCenter.default.post(name: .primuseFocusSearch, object: nil)
+            NotificationCenter.default.post(name: name, object: nil)
             return
         }
         MainWindowOpener.openMainWindow()
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(100))
-            NotificationCenter.default.post(name: .primuseFocusSearch, object: nil)
+            NotificationCenter.default.post(name: name, object: nil)
         }
     }
 
     @MainActor
-    private static func isEditingText(in window: NSWindow?) -> Bool {
-        if let textView = window?.firstResponder as? NSTextView {
-            return textView.isEditable
-        }
-        if let textField = window?.firstResponder as? NSTextField {
-            return textField.isEditable
-        }
-        return false
+    private func focusSearchFromShortcut() {
+        postToMainWindow(.primuseFocusSearch)
     }
 
     @MainActor
-    private static func acceptsKeyboardShortcut(in window: NSWindow?) -> Bool {
+    func performMenuKeyboardShortcut(_ action: MacKeyboardShortcutAction) {
+        let window = NSApp?.currentEvent?.window ?? NSApp?.keyWindow
+        guard Self.canHandleMenuKeyEquivalent(in: window) else { return }
+        performKeyboardShortcut(action)
+    }
+
+    @MainActor
+    static func canHandleMenuKeyEquivalent(in window: NSWindow? = NSApp?.keyWindow) -> Bool {
+        guard NSApp?.currentEvent?.type == .keyDown else { return true }
+        let shortcutStore = MacKeyboardShortcutStore.shared
+        return MacKeyboardShortcutPolicy.shouldHandleEvent(
+            isEditingText: MacKeyboardShortcutStore.isEditingText(in: window),
+            isEligibleWindow: acceptsKeyboardShortcut(in: window),
+            isRecordingShortcut: shortcutStore.recordingAction != nil
+        )
+    }
+
+    @MainActor
+    static func acceptsKeyboardShortcut(in window: NSWindow?) -> Bool {
         guard let window,
+              NSApp?.modalWindow == nil,
               window.sheetParent == nil,
               window.attachedSheet == nil else {
             return false
@@ -2741,6 +2685,9 @@ struct PrimuseApp: App {
             }
         }
         #if os(iOS)
+        .commands {
+            IOSKeyboardCommands()
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             guard phase == .active else { return }
             Task { @MainActor in
@@ -2778,46 +2725,7 @@ struct PrimuseApp: App {
             // Playback menu —— Apple Music / Spotify 一致的桌面播放范式。
             // 所有指令都通过 AppServices.shared 派发, 不需要 binding,
             // .commands 是 Scene-level 拿不到 @Environment。
-            CommandMenu("playback_menu") {
-                Button("play_pause") {
-                    AppServices.shared.playerService.togglePlayPause()
-                }
-
-                Button("next_song") {
-                    Task { await AppServices.shared.playerService.next() }
-                }
-
-                Button("previous_song") {
-                    Task { await AppServices.shared.playerService.previous() }
-                }
-
-                Divider()
-
-                Button("shuffle") {
-                    AppServices.shared.playerService.shuffleEnabled.toggle()
-                }
-
-                Button("repeat") {
-                    let p = AppServices.shared.playerService
-                    switch p.repeatMode {
-                    case .off: p.repeatMode = .all
-                    case .all: p.repeatMode = .one
-                    case .one: p.repeatMode = .off
-                    }
-                }
-
-                Divider()
-
-                Button("volume_up") {
-                    let player = AppServices.shared.playerService
-                    player.setPlaybackVolume(player.audioEngine.userVolume + 0.05)
-                }
-
-                Button("volume_down") {
-                    let player = AppServices.shared.playerService
-                    player.setPlaybackVolume(player.audioEngine.userVolume - 0.05)
-                }
-            }
+            MacPlaybackCommands()
         }
         #endif
 

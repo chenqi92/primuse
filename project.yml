@@ -392,8 +392,10 @@ targets:
     platform: macOS
     sources:
       - path: PrimuseTests/LocalReferenceFileChangeTests.swift
+      - path: PrimuseTests/LocalVolumeRecoveryTests.swift
       - path: PrimuseTests/ServerRatingSyncTests.swift
       - path: PrimuseTests/ReplayGainPlaybackTests.swift
+      - path: PrimuseTests/SmartShufflePlayerTests.swift
       - path: PrimuseTests/AppleIntelligenceProviderTests.swift
       - path: PrimuseTests/SpokenChapterGeneratorTests.swift
       - path: PrimuseMacTests
@@ -403,6 +405,7 @@ targets:
       - path: PrimuseTests/ScrobbleCredentialHealthTests.swift
       - path: PrimuseTests/CloudRequestTests.swift
       - path: PrimuseTests/BaiduWriteReplayTests.swift
+      - path: PrimuseTests/MediaRemoteCommandTests.swift
       - path: PrimuseTests/SubsonicFavoriteWritebackTests.swift
       - path: PrimuseTests/RemoteMediaHTTPErrorTests.swift
       - path: PrimuseTests/PlexSignInQuotaTests.swift

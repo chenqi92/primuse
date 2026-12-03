@@ -1165,14 +1165,14 @@ final class TVStore {
 
     // 内网自动发现(Bonjour),与 iOS/macOS 同一实现。
     @ObservationIgnored let discovery = NetworkDiscoveryService()
-    private var queue: [String] = [] {    // 当前队列(真实 Song id)
+    var queue: [String] = [] {    // 当前队列(真实 Song id)
         didSet { syncTrackNavigationCommands() }
     }
-    private var queueIndex = 0 {
+    var queueIndex = 0 {
         didSet { syncTrackNavigationCommands() }
     }
-    private var canonicalQueue: [String] = []
-    private var queueCanonicalIndices: [Int] = []
+    var canonicalQueue: [String] = []
+    var queueCanonicalIndices: [Int] = []
     /// 超大请求里还没装进队列的部分(见 `TVQueueInstallation`)。
     @ObservationIgnored private var queueContinuation: QueueContinuation?
     /// 音乐队列播完后自动续上的相似歌曲(#166),队列页在它们上面加一条分隔。
@@ -7338,6 +7338,9 @@ extension TVStore {
         install(TVQueueInstallation.make(songIDs: resolved, plan: plan))
         guard let first = song(queue[queueIndex]) else { return false }
         shuffleEnabled = shuffled
+        if shuffled {
+            scheduleTVSmartShuffleArrangement(preservingLeadingCount: 1)
+        }
         startPlaying(first)
         return true
     }
@@ -7450,7 +7453,7 @@ extension TVStore {
         return playResolvedQueue(songIDs: ids, shuffled: shuffle)
     }
 
-    func next() {
+    func next(isManualSkip: Bool = true) {
         if isLiveRadio {
             switchRadioStation(by: 1)
             return
@@ -7459,6 +7462,10 @@ extension TVStore {
             skipQuotaExhaustedSource()
             return
         }
+        let skippedInfo: (id: String, listened: Double, duration: Double)? =
+            (isManualSkip && shuffleEnabled && queue.indices.contains(queueIndex))
+            ? (queue[queueIndex], PlayHistoryStore.shared.activeListenedSeconds(for: queue[queueIndex]) ?? currentTime, duration)
+            : nil
         // 手动下一首:忽略「单曲循环」;到队尾时「列表循环」则回到队首。
         guard let nextIndex = QueueTraversalPolicy.nextAvailableIndex(
             queueCount: queue.count,
@@ -7467,6 +7474,13 @@ extension TVStore {
             isAvailable: { song(queue[$0]) != nil }
         ), let nextSong = song(queue[nextIndex]) else { return }
         queueIndex = nextIndex
+        if let skippedInfo {
+            scheduleTVManualSkipSteering(
+                skippedSongID: skippedInfo.id,
+                listenedSeconds: skippedInfo.listened,
+                duration: skippedInfo.duration
+            )
+        }
         startPlaying(nextSong)
     }
 
@@ -7515,7 +7529,7 @@ extension TVStore {
                 Task { @MainActor [weak self] in
                     await task.value
                     guard let self, self.activePlaybackRequestID == requestID else { return }
-                    self.next()
+                    self.next(isManualSkip: false)
                 }
                 return
             }
@@ -7523,7 +7537,7 @@ extension TVStore {
         if repeatMode == .one, queue.indices.contains(queueIndex), let s = song(queue[queueIndex]) {
             startPlaying(s)
         } else {
-            next()
+            next(isManualSkip: false)
         }
     }
 
@@ -7663,49 +7677,23 @@ extension TVStore {
         guard tailStart < queueCanonicalIndices.count else { return }
         let tail = Array(queueCanonicalIndices[tailStart...])
         if library.shuffleLinkGraph.isEmpty {
-            queueCanonicalIndices.replaceSubrange(tailStart..., with: shuffledPositions(tail, songIDs: canonicalQueue))
+            queueCanonicalIndices.replaceSubrange(
+                tailStart..., with: smartShuffledPositions(tail, songIDs: canonicalQueue)
+            )
         } else {
             // 跟正在放的这首连着的(#335)紧跟在它后面。
             let current = queueCanonicalIndices[queueIndex]
-            let order = shuffledPositions([current] + tail, songIDs: canonicalQueue, leading: current)
+            let order = smartShuffledPositions([current] + tail, songIDs: canonicalQueue, leading: current)
             queueCanonicalIndices.replaceSubrange(tailStart..., with: order.dropFirst())
         }
+        clearTVShownUpNextPositions()
+        scheduleTVSmartShuffleArrangement(preservingLeadingCount: tailStart, applyWeighting: true)
     }
 
-    /// `positions` 是 `songIDs` 里的位置,按抽歌偏好打乱;完全随机时就是 `shuffled()`。
-    /// 随机时连着放的歌(#335)排在一起;给了 `lead` 时它打头。
-    private func shuffledPositions(_ positions: [Int], songIDs: [String], leading lead: Int? = nil) -> [Int] {
-        let weighting = ShufflePlayCountStore.shared.weighting(for: Self.shufflePreference, library: library)
-        let shuffle: ([Int]) -> [Int] = { [library] heads in
-            guard heads.count > 1, let weighting else { return heads.shuffled() }
-            return weighting.shuffled(heads, song: { position in
-                songIDs.indices.contains(position) ? library.unobservedVisibleSong(id: songIDs[position]) : nil
-            })
-        }
-        let links = library.shuffleLinkGraph
-        guard !links.isEmpty else {
-            var order = shuffle(positions)
-            if let lead, let position = order.firstIndex(of: lead) {
-                order.remove(at: position)
-                order.insert(lead, at: 0)
-            }
-            return order
-        }
-        return ShuffleLinkPolicy.shuffled(
-            positions,
-            graph: links,
-            id: { songIDs.indices.contains($0) ? songIDs[$0] : nil },
-            leading: lead,
-            shuffle: shuffle
-        )
-    }
-
-    /// 整张列表每个位置的抽歌权重;完全随机时为 nil,队列照原来的办法打乱。
+    /// 主线程建队列时不阻塞读库; 非完全随机档位的加权与防扎堆由 `scheduleTVSmartShuffleArrangement` 在后台完成。
     private func shuffleWeights(for songIDs: [String]) -> [Double]? {
-        guard songIDs.count > 1,
-              let weighting = ShufflePlayCountStore.shared.weighting(for: Self.shufflePreference, library: library)
-        else { return nil }
-        return weighting.weights(songIDs, song: { library.unobservedVisibleSong(id: $0) })
+        _ = songIDs
+        return nil
     }
 
     func cycleRepeatMode() {
@@ -8132,7 +8120,7 @@ extension TVStore {
         )
     }
 
-    private func refreshUpNext() {
+    func refreshUpNext() {
         defer { rescheduleUpcomingPrefetchIfPlaying() }
         guard queue.indices.contains(queueIndex),
               queueIndex + 1 < queue.count else {
@@ -8251,9 +8239,13 @@ extension TVStore {
             songIDs: scope
         )
         install(TVQueueInstallation.make(songIDs: scope, plan: plan))
+        if shuffleEnabled {
+            scheduleTVSmartShuffleArrangement(preservingLeadingCount: 1)
+        }
     }
 
     private func install(_ installation: TVQueueInstallation) {
+        resetTVShuffleSessionFeedback()
         resetAutoContinuation()
         canonicalQueue = installation.canonicalQueue
         queueCanonicalIndices = installation.queueCanonicalIndices
@@ -8302,7 +8294,7 @@ extension TVStore {
         guard !additions.isEmpty else { return }
         let base = canonicalQueue.count
         let order = shuffleEnabled
-            ? shuffledPositions(Array(additions.indices), songIDs: additions)
+            ? smartShuffledPositions(Array(additions.indices), songIDs: additions)
             : Array(additions.indices)
         canonicalQueue.append(contentsOf: additions)
         let links = shuffleEnabled ? library.shuffleLinkGraph : .empty
@@ -8320,6 +8312,9 @@ extension TVStore {
                 id: { canonical.indices.contains($0) ? canonical[$0] : nil }
             )
             queue = queueCanonicalIndices.map { canonical[$0] }
+        }
+        if shuffleEnabled {
+            scheduleTVSmartShuffleArrangement(preservingLeadingCount: queueIndex + 1)
         }
         refreshUpNext()
         plog("🎬 TV queue continuation appended \(additions.count) songs (queue=\(queue.count))")

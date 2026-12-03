@@ -50,6 +50,32 @@ public enum S3ErrorResponseClassifier {
             return .other
         }
     }
+
+    /// 服务端错误 XML 里的 `<Code>`(如 `SignatureDoesNotMatch`、阿里云 OSS 的 `SecondLevelDomainForbidden`)。
+    /// 只认由字母、数字、`.`、`_`、`-` 组成的短码,日志与错误描述只带它,不带正文里的其他字段。
+    public static func errorCode(in body: Data) -> String? {
+        let xml = String(decoding: body.prefix(4_096), as: UTF8.self)
+        guard let open = xml.range(of: "<Code>"),
+              let close = xml.range(of: "</Code>", range: open.upperBound..<xml.endIndex) else { return nil }
+        let code = xml[open.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+        guard (1...64).contains(code.count), code.unicodeScalars.allSatisfy({ $0.isASCII && allowed.contains($0) }) else {
+            return nil
+        }
+        return code
+    }
+
+    /// 401/403 的错误码说的是不是凭据本身(密钥错、签名不符、令牌过期、没有权限)。
+    /// 没有错误码时照旧按凭据被拒算;认得出是别的原因(地址写法、地域、时钟……)时不算。
+    public static func isCredentialRejection(code: String?) -> Bool {
+        guard let code else { return true }
+        return credentialRejectionCodes.contains(code)
+    }
+
+    private static let credentialRejectionCodes: Set<String> = [
+        "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch", "InvalidToken", "ExpiredToken",
+        "TokenRefreshRequired", "InvalidSecurity", "Unauthorized", "InvalidClientTokenId",
+    ]
 }
 
 public struct S3ListedEntry: Sendable, Equatable {

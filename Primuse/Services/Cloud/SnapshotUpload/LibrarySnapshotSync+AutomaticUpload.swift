@@ -71,6 +71,10 @@ extension LibrarySnapshotSync {
     #if DEBUG
     /// 测试:设成空数组之后按先后记下自动上传的每一步;nil 时不记。
     nonisolated(unsafe) static var automaticUploadEventsForTesting: [String]?
+    /// 测试:设成空数组之后每读一次决定用的盘上事实记一笔(哪个曲库目录、是不是在主线程上);nil 时不记。
+    static let automaticUploadFactsReadOnMainForTesting = OSAllocatedUnfairLock<[(directory: String, onMain: Bool)]?>(
+        initialState: nil
+    )
     #endif
 
     /// 一行 `☁️ automatic library upload <message>`(测试里同时记一笔)。
@@ -94,6 +98,8 @@ extension LibrarySnapshotSync {
 
     func automaticUploadFacts(forBackgroundGrant: Bool = false) -> AutomaticUploadFacts {
         #if DEBUG
+        let isMain = Thread.isMainThread, path = self.directory.path
+        Self.automaticUploadFactsReadOnMainForTesting.withLock { $0?.append((path, isMain)) }
         if ProcessInfo.processInfo.environment["PRIMUSE_RESET_UPLOAD_CADENCE"] == "1",
            Self.didResetUploadCadenceForLaunchEnv.withLock({ state in defer { state = true }; return !state }) {
             let defaults = automaticUploadDefaults
@@ -158,6 +164,75 @@ extension LibrarySnapshotSync {
     /// 留着一段对得上的(进后台时不用再等 8 秒,场景收尾跑完就接着做)。
     func hasMatchingKeptStage() -> Bool {
         automaticUploadFacts().stages.newest != nil
+    }
+
+    /// 场景切换时协调者要问的三样(DL9)。以前是三次各自读盘(`shouldAttemptAutomaticUpload()`、
+    /// `shouldAttemptAutomaticUpload(forBackgroundGrant: true)`、`hasMatchingKeptStage()`),都在主线程上:
+    /// 每次都开两回曲库目录、读源清单与留着的各段;37 万首的真机上退到后台那一拍主线程被它卡了 3.6 秒(目录正忙时
+    /// 开目录要等它的忙等超时)。现在盘上事实只读一次,三样的答案与原来那三次相同。
+    struct AutomaticUploadOutlook: Equatable, Sendable {
+        /// 有要传的(到点的导出、留着的那份),或者正在传、要 App 醒着的那次(同 `shouldAttemptAutomaticUpload()`)。
+        var isOwed: Bool
+        /// 普通退后台(二十几秒一段)也做(同 `shouldAttemptAutomaticUpload(forBackgroundGrant: true)`);
+        /// 不是为退后台问的时候与 `isOwed` 相同。
+        var isBackgroundGrantFeasible: Bool
+        /// 留着一段对得上的(同 `hasMatchingKeptStage()`)。
+        var hasKeptStage: Bool
+    }
+
+    /// 读盘、开曲库目录:不在主线程上调,协调者用 `automaticUploadOutlookOffTheMain`。
+    func automaticUploadOutlook(forBackgroundGrant: Bool, now: Date = Date()) -> AutomaticUploadOutlook {
+        let facts = automaticUploadFacts(forBackgroundGrant: forBackgroundGrant)
+        let hasKeptStage = facts.stages.newest != nil
+        if hasAutomaticUploadInFlight {
+            // 正在做的那次只在等系统那边的长时操作时,App 醒着也帮不上忙:不为它要时间(DL7)。
+            let needsTime = hasAutomaticUploadNeedingBackgroundTime
+            return AutomaticUploadOutlook(isOwed: needsTime, isBackgroundGrantFeasible: needsTime, hasKeptStage: hasKeptStage)
+        }
+        var anyTime = facts.state
+        anyTime.backgroundInfeasibleReason = nil
+        let isOwed = Self.attempts(AutomaticLibraryUploadPolicy.decide(anyTime, now: now))
+        guard forBackgroundGrant else {
+            return AutomaticUploadOutlook(isOwed: isOwed, isBackgroundGrantFeasible: isOwed, hasKeptStage: hasKeptStage)
+        }
+        let decision = AutomaticLibraryUploadPolicy.decide(facts.state, now: now)
+        if case .infeasibleInBackground(let reason) = decision {
+            noteAutomaticUploadInfeasibleOnce(reason: reason, fingerprint: facts.fingerprint, trigger: "background")
+        }
+        return AutomaticUploadOutlook(
+            isOwed: isOwed, isBackgroundGrantFeasible: Self.attempts(decision), hasKeptStage: hasKeptStage
+        )
+    }
+
+    private static func attempts(_ decision: AutomaticLibraryUploadPolicy.Decision) -> Bool {
+        switch decision {
+        case .resume, .export: return true
+        case .nothingOwed, .waitForExport, .waitForRetry, .infeasibleInBackground: return false
+        }
+    }
+
+    // MARK: Off the main thread (DL9)
+
+    /// `automaticUploadOutlook` 在全局队列上算完再回来。
+    func automaticUploadOutlookOffTheMain(forBackgroundGrant: Bool) async -> AutomaticUploadOutlook {
+        await Self.offTheMain { self.automaticUploadOutlook(forBackgroundGrant: forBackgroundGrant) }
+    }
+
+    /// `noteAutomaticUploadSkipped(trigger:)`(读盘、清掉对不上的旧段)在全局队列上做。
+    func noteAutomaticUploadSkippedOffTheMain(trigger: String) async {
+        await Self.offTheMain { self.noteAutomaticUploadSkipped(trigger: trigger) }
+    }
+
+    /// `shouldAttemptAutomaticUpload()` 在全局队列上算(场景收尾排空闲唤醒、系统空闲处理任务问它)。
+    func shouldAttemptAutomaticUploadOffTheMain() async -> Bool {
+        await Self.offTheMain { self.shouldAttemptAutomaticUpload() }
+    }
+
+    /// 读盘、开目录这类同步的活在全局队列上做(不占着协作线程池等目录的忙等超时)。
+    private static func offTheMain<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async { continuation.resume(returning: body()) }
+        }
     }
 
     /// 此刻有一次自动上传在做(还没结束)。

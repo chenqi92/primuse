@@ -3911,60 +3911,9 @@ extension MusicLibrary {
 
     /// 自动隐藏只影响显示；保留歌单和完整成员，重新启用源时即可恢复。
     /// 「不喜欢」「随机时连播」这几份歌单只是记录，不进歌单列表（见 `recordPlaylistIDs`）。
+    /// 筛法与停用源藏起哪些见 `MusicLibrary+PlaylistVisibility.swift`(后台读者用 `playlistsOffTheMain()`)。
     var playlists: [Playlist] {
-        let hidesAppleMusicMirrors = !appleMusicLibrarySyncEnabled
-            || !appleMusicSourceInstalled
-        let hiddenBySource = playlistIDsHiddenByDisabledSources()
-        return allPlaylists.filter { playlist in
-            guard !playlist.isDeleted else { return false }
-            guard !Self.recordPlaylistIDs.contains(playlist.id) else { return false }
-            guard !isMirrorPlaylistSuppressed(playlist.id) else { return false }
-            guard !hiddenBySource.contains(playlist.id) else { return false }
-            return !hidesAppleMusicMirrors
-                || !AppleMusicLibraryIdentity.isMirrorPlaylist(playlist.id)
-        }
-    }
-
-    private func playlistIDsHiddenByDisabledSources() -> Set<String> {
-        guard !disabledSourceIDs.isEmpty else { return [] }
-        let catalogGeneration = songMutationGeneration &+ UInt64(bitPattern: catalogHost?.revisions.catalogRevision ?? 0)
-        if let cached = disabledSourcePlaylistCache,
-           cached.sources == disabledSourceIDs,
-           cached.playlists == playlistCollectionRevision,
-           cached.membership == playlistMembershipRevision,
-           cached.songs == catalogGeneration {
-            return cached.ids
-        }
-        guard let lookup = lookupOutsideTheModel else { return [] }
-        var ids = Set<String>()
-        for playlist in allPlaylists where !playlist.isDeleted {
-            if let sourceID = playlist.folderBinding?.sourceID {
-                if disabledSourceIDs.contains(sourceID) { ids.insert(playlist.id) }
-                continue
-            }
-            let members = playlistSongIDs[playlist.id] ?? []
-            if members.isEmpty {
-                if let sourceID = MirrorPlaylistSuppressionPolicy.key(forPlaylistID: playlist.id)?.sourceID,
-                   disabledSourceIDs.contains(sourceID) {
-                    ids.insert(playlist.id)
-                }
-                continue
-            }
-            guard let sources = try? lookup.sourceIDs(ids: members),
-                  sources.count == members.count,
-                  let firstSourceID = sources.first ?? nil,
-                  disabledSourceIDs.contains(firstSourceID),
-                  sources.allSatisfy({ $0 == firstSourceID }) else { continue }
-            ids.insert(playlist.id)
-        }
-        disabledSourcePlaylistCache = (
-            disabledSourceIDs,
-            playlistCollectionRevision,
-            playlistMembershipRevision,
-            catalogGeneration,
-            ids
-        )
-        return ids
+        listedPlaylists(hidingBySource: playlistIDsHiddenByDisabledSources())
     }
 
     var recentlyDeletedPlaylists: [Playlist] {
@@ -7810,41 +7759,12 @@ extension MusicLibrary {
         return (summary.firstSongID.flatMap { visibleSongWhileUnloaded($0) }, summary.count)
     }
 
-    struct PlaylistVisibleSummary {
-        let membershipRevision: UInt64
-        let visibleIndexGeneration: UInt64
-        let localPodcastRevision: UInt64
-        let count: Int
-        let firstSongID: String?
-    }
-
+    /// 缓存与读目录见 `MusicLibrary+PlaylistVisibility.swift`(后台读者用 `songCountsOffTheMain(forPlaylists:)`)。
     private func playlistVisibleSummary(_ playlistID: String) -> PlaylistVisibleSummary {
         _ = mirrorSongExclusions
-        let currentGen = visibleSongIndexGeneration &+ UInt64(bitPattern: catalogHost?.revisions.catalogRevision ?? 0)
-        if let cached = playlistVisibleSummaries[playlistID],
-           cached.membershipRevision == playlistMembershipRevision,
-           cached.visibleIndexGeneration == currentGen,
-           cached.localPodcastRevision == localPodcastContentRevision {
-            return cached
-        }
-        var count = 0
-        var firstSongID: String?
-        var answered = true
-        if let visible = visibleMemberIDsOutsideTheModel(playlistMemberIDs(playlistID)) {
-            count = visible.count
-            firstSongID = visible.first
-        } else {
-            answered = false
-        }
-        let summary = PlaylistVisibleSummary(
-            membershipRevision: playlistMembershipRevision,
-            visibleIndexGeneration: currentGen,
-            localPodcastRevision: localPodcastContentRevision,
-            count: count,
-            firstSongID: firstSongID
-        )
-        if answered { playlistVisibleSummaries[playlistID] = summary }
-        return summary
+        let key = playlistVisibleSummaryKey
+        if let cached = currentPlaylistVisibleSummary(playlistID, key: key) { return cached }
+        return recordPlaylistVisibleSummary(playlistID, visible: visibleMemberIDsOutsideTheModel(playlistMemberIDs(playlistID)), key: key)
     }
 
     func playlistBrowseSummary(
@@ -7942,7 +7862,7 @@ extension MusicLibrary {
         return result
     }
 
-    private func isMirrorPlaylistSuppressed(_ playlistID: String) -> Bool {
+    func isMirrorPlaylistSuppressed(_ playlistID: String) -> Bool {
         guard let key = MirrorPlaylistSuppressionPolicy.key(forPlaylistID: playlistID) else {
             return false
         }
@@ -16130,25 +16050,6 @@ extension MusicLibrary {
         automaticArtistArtworkCatalogsBySource
     }
     #endif
-
-    fileprivate func visibleMemberIDsOutsideTheModel(_ ids: [String]) -> [String]? {
-        guard !ids.isEmpty else { return [] }
-        guard let lookup = lookupOutsideTheModel else { return nil }
-        let disabled = preparingDisabledSourceIDs ?? disabledSourceIDs
-        do {
-            let sources = try lookup.sourceIDs(ids: ids)
-            let inEnabledSources = zip(ids, sources).compactMap { id, source -> String? in
-                guard let source, !disabled.contains(source) else { return nil }
-                return id
-            }
-            guard !deviceLocalExcludedSongIdentities.isEmpty, !inEnabledSources.isEmpty else { return inEnabledSources }
-            guard let rows = storedSongsOutsideTheModel(inEnabledSources, lookup: lookup, observed: false) else { return nil }
-            return zip(inEnabledSources, rows).compactMap { id, row in row == nil ? nil : id }
-        } catch {
-            noteCatalogByIDReadFailure(error)
-            return nil
-        }
-    }
 
     fileprivate func visibleSongWhileUnloaded(_ id: String) -> Song? {
         guard let lookup = lookupOutsideTheModel,

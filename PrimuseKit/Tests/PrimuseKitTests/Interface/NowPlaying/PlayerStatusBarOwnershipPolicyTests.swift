@@ -52,4 +52,32 @@ struct PlayerStatusBarOwnershipPolicyTests {
             isPlayerShowing: true, playerHidesStatusBar: false, playerDeclaresStyle: false, hasUnderlyingContent: false
         ) == .player)
     }
+
+    @Test("Before iOS 26 a plain expand or collapse does not ask the system again")
+    func plainShowAndDormantSkipTheRefreshBeforeIOS26() {
+        // 展开、收起前后:没有藏状态栏、没有定字色,两样都还是听下层的。
+        func owners(showing: Bool, hides: Bool = false, declares: Bool = false) -> (PlayerStatusBarOwnershipPolicy.Owner, PlayerStatusBarOwnershipPolicy.Owner) {
+            (PlayerStatusBarOwnershipPolicy.visibilityOwner(isPlayerShowing: showing, playerHidesStatusBar: hides, hasUnderlyingContent: true),
+             PlayerStatusBarOwnershipPolicy.styleOwner(isPlayerShowing: showing, playerHidesStatusBar: hides,
+                                                       playerDeclaresStyle: declares, hasUnderlyingContent: true))
+        }
+        func refresh(from before: (PlayerStatusBarOwnershipPolicy.Owner, PlayerStatusBarOwnershipPolicy.Owner),
+                     to after: (PlayerStatusBarOwnershipPolicy.Owner, PlayerStatusBarOwnershipPolicy.Owner),
+                     lightChanged: Bool = false, iOS26: Bool = false) -> Bool {
+            PlayerStatusBarOwnershipPolicy.needsAppearanceRefresh(
+                lightContentChanged: lightChanged, visibilityOwnerChanged: before.0 != after.0,
+                styleOwnerChanged: before.1 != after.1, refreshesOnEveryChange: iOS26
+            )
+        }
+        #expect(refresh(from: owners(showing: false), to: owners(showing: true)) == false)
+        #expect(refresh(from: owners(showing: true), to: owners(showing: false)) == false)
+        // iOS 26 起照旧每次都问。
+        #expect(refresh(from: owners(showing: false), to: owners(showing: true), iOS26: true))
+        // 「播放页始终深色」而系统浅色:白字要换上、换回。
+        #expect(refresh(from: owners(showing: false), to: owners(showing: true, declares: true), lightChanged: true))
+        // 全屏效果、MV 要藏状态栏,或者播放页自己定了字色:归属换了就要问。
+        #expect(refresh(from: owners(showing: false, hides: true), to: owners(showing: true, hides: true)))
+        #expect(refresh(from: owners(showing: true, declares: true), to: owners(showing: false, declares: true)))
+    }
 }
+

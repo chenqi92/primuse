@@ -34,4 +34,18 @@ public enum PlayerStatusBarOwnershipPolicy {
         guard hasUnderlyingContent else { return .player }
         return isPlayerShowing && (playerHidesStatusBar || playerDeclaresStyle) ? .player : .underlyingContent
     }
+
+    /// 播放页醒来、收进休眠或换字色时,要不要让系统重新问一遍状态栏(`setNeedsStatusBarAppearanceUpdate`)。
+    ///
+    /// iOS 26 以下只在字色变了、或者藏不藏/字色改听别人的时候才问:问一次,iOS 18 灵动岛机型上的下层导航控制器
+    /// 就按状态栏底(54pt)与安全区顶(59pt)重摆一次导航栏,展开那一拍往下跳、收起又跳回来(留言 #19),
+    /// 而这两样都没变时系统问到的还是同一个答案,问了没有用。iOS 26 起照旧每次都问。
+    public static func needsAppearanceRefresh(
+        lightContentChanged: Bool,
+        visibilityOwnerChanged: Bool,
+        styleOwnerChanged: Bool,
+        refreshesOnEveryChange: Bool
+    ) -> Bool {
+        refreshesOnEveryChange || lightContentChanged || visibilityOwnerChanged || styleOwnerChanged
+    }
 }

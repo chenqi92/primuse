@@ -62,6 +62,11 @@ private struct TabletopQueueStripScroller: View {
                         forDistance: Double(distance),
                         metrics: metrics
                     ))
+                    .onAppear {
+                        if !item.isCurrent {
+                            player.noteUpNextEntryShown(item.id)
+                        }
+                    }
                 }
             }
             .scrollTargetLayout()
