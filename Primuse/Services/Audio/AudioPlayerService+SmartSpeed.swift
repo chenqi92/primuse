@@ -169,16 +169,7 @@ final class SpokenWordSmartSpeedSavings {
 
     /// 设置里显示的「已节省」:几小时几分,不到一分钟显示秒。
     var formattedTotal: String {
-        let seconds = Int64(totalSeconds.rounded(.down))
-        let style: Duration.UnitsFormatStyle
-        if seconds >= 3_600 {
-            style = .units(allowed: [.hours, .minutes], width: .abbreviated)
-        } else if seconds >= 60 {
-            style = .units(allowed: [.minutes], width: .abbreviated)
-        } else {
-            style = .units(allowed: [.seconds], width: .abbreviated, zeroValueUnits: .show(length: 1))
-        }
-        return Duration.seconds(seconds).formatted(style)
+        SpokenWordListeningStatsPolicy.formattedDuration(totalSeconds)
     }
 }
 

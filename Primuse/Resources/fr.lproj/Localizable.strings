@@ -8456,3 +8456,5 @@
 "custom_header_error_invalid_value" = "La valeur ne peut pas contenir de saut de ligne ni de caractère nul.";
 "custom_header_error_value_too_long" = "La valeur est trop longue (4 096 octets maximum).";
 "custom_header_error_too_many" = "16 en-têtes au maximum.";
+"chapter_open_link" = "Ouvrir le lien du chapitre";
+"podcast_search_episodes_prompt" = "Rechercher des épisodes";

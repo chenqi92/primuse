@@ -475,9 +475,13 @@ extension AudioPlayerService {
     }
 
     func rememberMusicSessionIfLeaving(from outgoing: Song?, to incoming: Song?) {
-        guard let outgoing, let incoming,
-              listeningSpace(of: outgoing) == .music,
-              listeningSpace(of: incoming) != .music else { return }
+        guard let outgoing, let incoming else { return }
+        let outgoingSpace = listeningSpace(of: outgoing)
+        let incomingSpace = listeningSpace(of: incoming)
+        if outgoingSpace == .podcast, incomingSpace != .podcast {
+            rememberCurrentPodcastQueue(outgoing: outgoing)
+        }
+        guard outgoingSpace == .music, incomingSpace != .music else { return }
         rememberCurrentMusicQueue(outgoing: outgoing)
         remembersMusicQueue = false
     }

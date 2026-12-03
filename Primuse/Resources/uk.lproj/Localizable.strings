@@ -8362,3 +8362,5 @@
 "custom_header_error_invalid_value" = "Значення не може містити розривів рядка чи нульових символів.";
 "custom_header_error_value_too_long" = "Значення задовге (не більше 4096 байтів).";
 "custom_header_error_too_many" = "Можна додати щонайбільше 16 заголовків.";
+"chapter_open_link" = "Відкрити посилання розділу";
+"podcast_search_episodes_prompt" = "Пошук випусків";

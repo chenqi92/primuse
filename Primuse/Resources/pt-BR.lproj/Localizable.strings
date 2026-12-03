@@ -8362,3 +8362,5 @@
 "custom_header_error_invalid_value" = "O valor não pode conter quebras de linha nem caracteres nulos.";
 "custom_header_error_value_too_long" = "O valor é longo demais (máximo de 4.096 bytes).";
 "custom_header_error_too_many" = "É possível adicionar no máximo 16 cabeçalhos.";
+"chapter_open_link" = "Abrir link do capítulo";
+"podcast_search_episodes_prompt" = "Buscar episódios";

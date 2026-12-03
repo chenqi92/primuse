@@ -20,6 +20,7 @@ struct PodcastShowDetailView: View {
     @State private var loadError: String?
     @State private var pendingInsecureHost: String?
     @State private var filter: PodcastEpisodeFilter = .all
+    @State private var searchText = ""
     @State private var expandsSummary = false
     @State private var showsSettings = false
     @State private var shareSelection: ListeningShareSelection?
@@ -91,13 +92,26 @@ struct PodcastShowDetailView: View {
     private func content(_ show: PodcastShow) -> some View {
         let all = store.episodes(forShowID: show.id)
         let ordered = PodcastEpisodeListPolicy.ordered(all, order: show.effectiveEpisodeOrder)
-        let visible = ordered.filter { filter.includes(store.state(for: $0)) }
+        let tokens = PodcastEpisodeSearchPolicy.tokens(from: searchText)
+        let visible = ordered.filter { episode in
+            filter.includes(store.state(for: episode))
+                && (tokens.isEmpty || PodcastEpisodeSearchPolicy.matches(episode, showTitle: show.title, tokens: tokens))
+        }
         let groups = PodcastEpisodeListPolicy.seasonGroups(visible, order: show.effectiveEpisodeOrder)
         return List {
             Section {
                 #if os(macOS)
-                PodcastInlineBackButton()
-                    .listRowSeparator(.hidden)
+                HStack(spacing: 12) {
+                    PodcastInlineBackButton()
+                    Spacer()
+                    MacSheetSearchField(
+                        text: $searchText,
+                        prompt: Text("podcast_search_episodes_prompt"),
+                        tint: tint
+                    )
+                    .frame(maxWidth: 260)
+                }
+                .listRowSeparator(.hidden)
                 #endif
                 header(show, episodes: all)
                     .listRowSeparator(.hidden)
@@ -135,6 +149,7 @@ struct PodcastShowDetailView: View {
         .podcastPushedPageChrome()
         #if os(iOS)
         .navigationTitle(show.title)
+        .searchable(text: $searchText, prompt: Text("podcast_search_episodes_prompt"))
         #endif
         .refreshable {
             if store.isSubscribed(show.id) { await store.refresh(showID: show.id) }

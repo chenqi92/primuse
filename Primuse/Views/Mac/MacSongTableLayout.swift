@@ -603,6 +603,8 @@ enum MacSongContextMenuBuilder {
                     actions.openPlaybackRange(latest, .playbackRange)
                 })
             }
+        }
+        if SongPlaybackRangeAvailability.supportsClipExport(latest) {
             menu.addItem(item(SongPlaybackRangeEditor.clipMenuTitle, symbol: SongPlaybackRangeEditor.clipSymbol) {
                 actions.openPlaybackRange(latest, .clip)
             })

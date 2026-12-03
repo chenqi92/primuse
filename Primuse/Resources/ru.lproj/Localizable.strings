@@ -8362,3 +8362,5 @@
 "custom_header_error_invalid_value" = "Значение не может содержать переводы строки и нулевые символы.";
 "custom_header_error_value_too_long" = "Значение слишком длинное (не более 4096 байт).";
 "custom_header_error_too_many" = "Можно добавить не более 16 заголовков.";
+"chapter_open_link" = "Открыть ссылку главы";
+"podcast_search_episodes_prompt" = "Поиск выпусков";

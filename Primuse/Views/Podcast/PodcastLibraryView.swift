@@ -364,22 +364,13 @@ struct PodcastLibraryContent: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 200)
             } else if let findQuery = LibraryFindPolicy.query(findText) {
-                let localMatches = PodcastLocalShowsSection.hasMatches(findQuery, in: library, catalogAnswer: localFindAnswer)
-                let subscriptionMatches = !PodcastShowsGrid.shows(matching: findQuery, in: store.shows).isEmpty
-                if !subscriptionMatches && !localMatches {
-                    ContentUnavailableView.search(text: findText)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 40)
-                } else {
-                    VStack(alignment: .leading, spacing: 28) {
-                        if localMatches {
-                            PodcastLocalShowsSection(navigation: navigation, findQuery: findQuery)
-                        }
-                        if subscriptionMatches {
-                            PodcastShowsGrid(navigation: navigation, findQuery: findQuery, organizes: onManageShows == nil)
-                        }
-                    }
-                }
+                PodcastLibrarySearchResults(
+                    navigation: navigation,
+                    findText: findText,
+                    findQuery: findQuery,
+                    localFindAnswer: localFindAnswer,
+                    organizes: onManageShows == nil
+                )
             } else if sections.isEmpty {
                 VStack(spacing: 20) {
                     PodcastWelcomeView(navigation: navigation)
@@ -390,6 +381,9 @@ struct PodcastLibraryContent: View {
                 // 没有喜欢的)画不出东西也照样占一份 28,挪到中间的区块下面就空出两倍。
                 // 区块只有几块,里面的节目网格自己是惰性的。
                 VStack(alignment: .leading, spacing: 28) {
+                    if onManageShows == nil {
+                        PodcastLibraryOverviewHeader()
+                    }
                     // 先后与显隐由「…›调整区块」定。
                     ForEach(sections, id: \.self) { section in
                         sectionContent(section)

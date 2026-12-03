@@ -8362,3 +8362,5 @@
 "custom_header_error_invalid_value" = "ค่าต้องไม่มีการขึ้นบรรทัดใหม่หรืออักขระ null";
 "custom_header_error_value_too_long" = "ค่ายาวเกินไป (สูงสุด 4,096 ไบต์)";
 "custom_header_error_too_many" = "เพิ่มส่วนหัวได้สูงสุด 16 รายการ";
+"chapter_open_link" = "เปิดลิงก์บท";
+"podcast_search_episodes_prompt" = "ค้นหาตอน";

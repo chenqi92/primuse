@@ -8362,3 +8362,5 @@
 "custom_header_error_invalid_value" = "El valor no puede contener saltos de línea ni caracteres nulos.";
 "custom_header_error_value_too_long" = "El valor es demasiado largo (máximo 4.096 bytes).";
 "custom_header_error_too_many" = "Se pueden agregar como máximo 16 encabezados.";
+"chapter_open_link" = "Abrir enlace del capítulo";
+"podcast_search_episodes_prompt" = "Buscar episodios";

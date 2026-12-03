@@ -266,10 +266,10 @@ extension PodcastStore {
     }
 
     func latestEpisodes(limit: Int, includeFinished: Bool = false) -> [PodcastEpisode] {
-        PodcastEpisodeListPolicy.latest(
-            episodesByShow: visibleEpisodesByShow, state: state(for:),
-            excludingFinished: !includeFinished, limit: limit
-        )
+        latestEpisodes(limit: limit, filter: includeFinished ? .all : .unplayed)
+    }
+    func latestEpisodes(limit: Int, filter: PodcastEpisodeFilter, query: String = "") -> [PodcastEpisode] {
+        PodcastEpisodeListPolicy.latest(episodesByShow: visibleEpisodesByShow, state: state(for:), filter: filter, query: query, showTitle: { self.show(id: $0)?.title }, limit: limit)
     }
 
     private var visibleEpisodesByShow: [String: [PodcastEpisode]] {

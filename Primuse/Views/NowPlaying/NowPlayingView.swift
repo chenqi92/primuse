@@ -10993,7 +10993,7 @@ struct NowPlayingView: View {
             isSavingLibrarySong: libraryActions.isBusy,
             canDislike: player.canDislikeCurrentSong && !menuSuppressed.contains(.dislike) && shows(.dislike),
             isCurrentDisliked: isCurrentDisliked,
-            playbackRangeSong: isSpokenWord || player.isAppleMusicMode || player.isLiveRadio
+            playbackRangeSong: player.isAppleMusicMode || player.isLiveRadio
                 || (!shows(.playbackRange) && !shows(.clipExport))
                 ? nil
                 : player.currentSong?.withoutAppliedPlaybackRange,

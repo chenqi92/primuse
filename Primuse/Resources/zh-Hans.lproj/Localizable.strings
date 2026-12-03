@@ -8549,3 +8549,5 @@
 "custom_header_error_invalid_value" = "值里不能包含换行或空字符。";
 "custom_header_error_value_too_long" = "值太长(最多 4,096 字节)。";
 "custom_header_error_too_many" = "最多只能添加 16 个请求头。";
+"chapter_open_link" = "打开章节链接";
+"podcast_search_episodes_prompt" = "搜索单集";

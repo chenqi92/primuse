@@ -8218,3 +8218,5 @@
 "custom_header_error_invalid_value" = "The value cannot contain line breaks or null characters.";
 "custom_header_error_value_too_long" = "The value is too long (4,096 bytes at most).";
 "custom_header_error_too_many" = "At most 16 headers can be added.";
+"chapter_open_link" = "Open Chapter Link";
+"podcast_search_episodes_prompt" = "Search episodes";

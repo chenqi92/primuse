@@ -8362,3 +8362,5 @@
 "custom_header_error_invalid_value" = "Değer satır sonu veya boş karakter içeremez.";
 "custom_header_error_value_too_long" = "Değer çok uzun (en fazla 4.096 bayt).";
 "custom_header_error_too_many" = "En fazla 16 üstbilgi eklenebilir.";
+"chapter_open_link" = "Bölüm Bağlantısını Aç";
+"podcast_search_episodes_prompt" = "Bölümlerde ara";

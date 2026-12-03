@@ -9,6 +9,7 @@ struct PodcastEpisodeDetailView: View {
     var opensShow = true
 
     @Environment(AudioPlayerService.self) private var player
+    @Environment(\.openURL) private var openURL
     @State private var pendingInsecureHost: String?
     @State private var pendingSeek: TimeInterval?
     @State private var pushedShowID: String?
@@ -92,7 +93,7 @@ struct PodcastEpisodeDetailView: View {
             guard episode.chapters.isEmpty else { return }
             // 只是翻看:在线的不为章节去要文件头,下载过的读本机文件。
             feedChapters = await PodcastChapterLoader.chapters(for: episode, readsRemoteFile: false)
-                .map { PodcastChapter(start: $0.startTime, title: $0.title) }
+                .map { PodcastChapter(start: $0.startTime, title: $0.title, url: $0.webURL, imageURL: $0.imageURL) }
         }
         .podcastInsecureHTTPAlert(host: $pendingInsecureHost, onCancel: { pendingSeek = nil }) {
             PodcastPlaybackLauncher.play(episode, continuing: continuing, from: pendingSeek, player: player) { _ in }
@@ -153,7 +154,9 @@ struct PodcastEpisodeDetailView: View {
         if !feedChapters.isEmpty { return feedChapters }
         // 正在放、从文件里读出了章节(下载好的 m4a)。
         if isCurrent, !player.spokenWordChapters.isEmpty {
-            return player.spokenWordChapters.map { PodcastChapter(start: $0.startTime, title: $0.title) }
+            return player.spokenWordChapters.map {
+                PodcastChapter(start: $0.startTime, title: $0.title, url: $0.webURL, imageURL: $0.imageURL)
+            }
         }
         return []
     }
@@ -171,33 +174,64 @@ struct PodcastEpisodeDetailView: View {
                 .padding(.bottom, 6)
             ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
                 let isActive = isCurrent && player.currentChapterIndex == index
-                Button {
-                    seek(episode, to: chapter.start, continuing: continuing)
-                } label: {
-                    HStack(spacing: 12) {
-                        Text(ChapterTimeFormatter.string(from: chapter.start))
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(isActive ? tint : .secondary)
-                            .frame(minWidth: 52, alignment: .leading)
-                        Text(chapter.title.isEmpty
-                             ? String(format: String(localized: "podcast_chapter_number_format"), index + 1)
-                             : chapter.title)
-                            .font(.subheadline.weight(isActive ? .semibold : .regular))
-                            .foregroundStyle(isActive ? tint : .primary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        Spacer(minLength: 0)
-                        if isActive {
-                            Image(systemName: "waveform")
-                                .font(.caption)
-                                .foregroundStyle(tint)
-                                .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                HStack(spacing: 10) {
+                    Button {
+                        seek(episode, to: chapter.start, continuing: continuing)
+                    } label: {
+                        HStack(spacing: 12) {
+                            if let imageURL = chapter.imageURL {
+                                AsyncImage(url: imageURL) { phase in
+                                    switch phase {
+                                    case .success(let image):
+                                        image
+                                            .resizable()
+                                            .scaledToFill()
+                                    default:
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(Color.secondary.opacity(0.14))
+                                    }
+                                }
+                                .frame(width: 34, height: 34)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                            Text(ChapterTimeFormatter.string(from: chapter.start))
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(isActive ? tint : .secondary)
+                                .frame(minWidth: 52, alignment: .leading)
+                            Text(chapter.title.isEmpty
+                                 ? String(format: String(localized: "podcast_chapter_number_format"), index + 1)
+                                 : chapter.title)
+                                .font(.subheadline.weight(isActive ? .semibold : .regular))
+                                .foregroundStyle(isActive ? tint : .primary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                            if isActive {
+                                Image(systemName: "waveform")
+                                    .font(.caption)
+                                    .foregroundStyle(tint)
+                                    .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                            }
                         }
+                        .padding(.vertical, 9)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.vertical, 9)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+
+                    if let linkURL = chapter.mediaChapter.webURL {
+                        Button {
+                            openURL(linkURL)
+                        } label: {
+                            Image(systemName: "safari")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 30, height: 30)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("chapter_open_link"))
+                    }
                 }
-                .buttonStyle(.plain)
                 if index < chapters.count - 1 {
                     Divider()
                 }
@@ -331,7 +365,9 @@ private struct PodcastEpisodeActions: View {
 
 /// 所有订阅的单集按发布时间排:主页「最新单集」的「全部」。可筛未播、听到一半、已下载。
 struct PodcastEpisodeFeedView: View {
+    @Environment(AudioPlayerService.self) private var player
     @AppStorage("primuse.podcast.feed.filter") private var filterRawValue = PodcastEpisodeFilter.unplayed.rawValue
+    @State private var searchText = ""
     @State private var pushedEpisodeID: String?
     @State private var pushedShowID: String?
 
@@ -339,14 +375,30 @@ struct PodcastEpisodeFeedView: View {
     private var filter: PodcastEpisodeFilter { PodcastEpisodeFilter(rawValue: filterRawValue) ?? .unplayed }
 
     var body: some View {
-        let episodes = store.latestEpisodes(limit: 300, includeFinished: true)
-            .filter { filter.includes(store.state(for: $0)) }
+        let episodes = store.latestEpisodes(limit: 300, filter: filter, query: searchText)
         List {
             #if os(macOS)
-            PodcastInlineBackButton()
-                .listRowSeparator(.hidden)
+            HStack(spacing: 12) {
+                PodcastInlineBackButton()
+                Spacer()
+                MacSheetSearchField(
+                    text: $searchText,
+                    prompt: Text("podcast_search_episodes_prompt"),
+                    tint: ListeningSpace.podcast.tint
+                )
+                .frame(maxWidth: 260)
+            }
+            .listRowSeparator(.hidden)
             #endif
             Section {
+                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    SpokenWordListeningStatsStrip(space: .podcast)
+                        .listRowSeparator(.hidden)
+                }
+                if player.rememberedPodcastQueueSummary != nil {
+                    PodcastRememberedQueueBanner()
+                        .listRowSeparator(.hidden)
+                }
                 Picker("podcast_filter", selection: $filterRawValue) {
                     Text("podcast_filter_unplayed").tag(PodcastEpisodeFilter.unplayed.rawValue)
                     Text("podcast_filter_in_progress").tag(PodcastEpisodeFilter.inProgress.rawValue)
@@ -393,6 +445,7 @@ struct PodcastEpisodeFeedView: View {
         #if os(iOS)
         .navigationTitle("podcast_latest_episodes")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchText, prompt: Text("podcast_search_episodes_prompt"))
         #endif
         .refreshable { await store.refreshAll() }
         .navigationDestination(item: $pushedEpisodeID) { id in

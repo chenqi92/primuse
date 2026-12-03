@@ -111,8 +111,22 @@ enum SongPlaybackRangeAvailability {
     static func supports(_ song: Song) -> Bool {
         song.sourceID != AppleMusicLibraryService.systemSourceID
             && !song.isStandaloneMusicVideo
+            && !song.id.hasPrefix(RadioStation.playbackSongIDPrefix)
             && !PodcastPlaybackSong.isEpisode(song)
             && SpokenWordStore.shared.isMusic(song)
+    }
+
+    /// 音频片段导出（铃声 / 片段分享）：除了普通音乐外，也支持本地/服务端有声书及已下载或带音频链接的播客单集。
+    @MainActor
+    static func supportsClipExport(_ song: Song) -> Bool {
+        guard song.sourceID != AppleMusicLibraryService.systemSourceID,
+              !song.isStandaloneMusicVideo,
+              !song.id.hasPrefix(RadioStation.playbackSongIDPrefix) else { return false }
+        if PodcastPlaybackSong.isEpisode(song) {
+            return PodcastDownloadStore.shared.localURL(for: song.id) != nil
+                || URL(string: song.filePath) != nil
+        }
+        return SpokenWordStore.shared.kind(for: song) != .ambient
     }
 }
 

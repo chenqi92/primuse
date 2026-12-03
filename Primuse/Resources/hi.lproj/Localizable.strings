@@ -8362,3 +8362,5 @@
 "custom_header_error_invalid_value" = "मान में लाइन ब्रेक या नल वर्ण नहीं हो सकते।";
 "custom_header_error_value_too_long" = "मान बहुत लंबा है (अधिकतम 4,096 बाइट)।";
 "custom_header_error_too_many" = "अधिकतम 16 हेडर जोड़े जा सकते हैं।";
+"chapter_open_link" = "अध्याय लिंक खोलें";
+"podcast_search_episodes_prompt" = "एपिसोड खोजें";

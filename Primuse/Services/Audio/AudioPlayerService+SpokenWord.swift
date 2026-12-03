@@ -1540,7 +1540,7 @@ extension AudioPlayerService {
         let index = spokenWordChapters.chapterIndex(at: currentTime)
         guard index != currentChapterIndex else { return }
         currentChapterIndex = index
-        if currentItemIsAudiobook { updateNowPlayingInfo() }
+        if currentItemIsSpokenWord { updateNowPlayingInfo() }
     }
 
     func seekToChapter(at index: Int) {
@@ -1557,7 +1557,7 @@ extension AudioPlayerService {
             )
         }
         rememberSpokenWordPosition(force: true)
-        if currentItemIsAudiobook { updateNowPlayingInfo() }
+        if currentItemIsSpokenWord { updateNowPlayingInfo() }
     }
 
     /// Goes back to the start of the current chapter first, like every

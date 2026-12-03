@@ -5,54 +5,6 @@ import AppKit
 import UniformTypeIdentifiers
 #endif
 
-/// 「播放时间段」在菜单里的样子:设过时间段时是一个开关(标题下面写着时间段)
-/// 加一项「编辑」,一点就能开关;没设过时只有「设置播放时间段…」。最后一项是
-/// 「铃声与导出」,打开同一个面板的另一页。播放页「更多」里两部分可以分别关掉。
-/// 读写都走 `SongPlaybackRangeStore`,不依赖环境,菜单放在单独的宿主里也能用。
-struct SongPlaybackRangeMenuItems: View {
-    let song: Song
-    var showsPlaybackRange = true
-    var showsClipExport = true
-    let onEdit: (SongPlaybackRangeEditor.Purpose) -> Void
-
-    var body: some View {
-        let store = SongPlaybackRangeStore.shared
-        if SongPlaybackRangeAvailability.supports(song) {
-            if !showsPlaybackRange {
-                EmptyView()
-            } else if let range = store.range(for: song) {
-                Toggle(isOn: Binding(
-                    get: { range.isEnabled },
-                    set: { store.setEnabled($0, for: song) }
-                )) {
-                    Label {
-                        Text("playback_range_title")
-                        Text(verbatim: SongPlaybackRangePolicy.rangeLabel(range))
-                    } icon: {
-                        Image(systemName: "selection.pin.in.out")
-                    }
-                    .labelStyle(.titleAndIcon)
-                }
-                Button { onEdit(.playbackRange) } label: {
-                    Label(String(localized: "playback_range_edit"), systemImage: "slider.horizontal.3")
-                        .labelStyle(.titleAndIcon)
-                }
-            } else {
-                Button { onEdit(.playbackRange) } label: {
-                    Label(String(localized: "playback_range_set"), systemImage: "selection.pin.in.out")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-            if showsClipExport {
-                Button { onEdit(.clip) } label: {
-                    Label(SongPlaybackRangeEditor.clipMenuTitle, systemImage: SongPlaybackRangeEditor.clipSymbol)
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-        }
-    }
-}
-
 /// 设置一首歌的播放时间段,或者选一段做成铃声、导出成音频文件,两页共用一条时间轴。
 ///
 /// 播放时间段那页:开关和时间段放在同一张卡片里,开关下面直接写着时间段与时长;拖动把手、
@@ -148,6 +100,7 @@ struct SongPlaybackRangeEditor: View {
     }
 
     private var isCurrentSong: Bool { player.currentSong?.id == song.id }
+    private var supportsPlaybackRangeEditing: Bool { SongPlaybackRangeAvailability.supports(song) }
 
     /// 曲库里记的时长;还没有时用播放器这次量到的。
     private var songDuration: TimeInterval {
@@ -162,11 +115,20 @@ struct SongPlaybackRangeEditor: View {
     var body: some View {
         editorChrome
         .onAppear {
+            if !supportsPlaybackRangeEditing {
+                purpose = .clip
+            }
             // 曲库里还没有时长、打开时才从播放器知道的那种,结束点补成整首。
             if draft.end <= 0, songDuration > 0 {
                 draft = SongPlaybackRangePolicy.initialRange(songDuration: songDuration)
             }
-            if clipDraft.end <= 0, songDuration > 0 {
+            if !supportsPlaybackRangeEditing, isCurrentSong, songDuration > 0, player.currentTime > 1,
+               let centered = AudioClipExportPolicy.centeredClipRange(
+                   around: player.currentTime,
+                   songDuration: songDuration
+               ) {
+                clipDraft = centered
+            } else if clipDraft.end <= 0, songDuration > 0 {
                 clipDraft = SongPlaybackRange(
                     start: 0,
                     end: min(songDuration, AudioClipExportPolicy.ringtoneMaximumLength),
@@ -230,10 +192,12 @@ struct SongPlaybackRangeEditor: View {
                 systemImage: purpose == .clip ? Self.clipSymbol : "timer",
                 onClose: { dismiss() }
             ) {
-                MacSheetSegmentedControl(selection: purposeBinding, segments: [
-                    .init(value: .playbackRange, title: String(localized: "playback_range_title")),
-                    .init(value: .clip, title: Self.clipTabTitle),
-                ])
+                if supportsPlaybackRangeEditing {
+                    MacSheetSegmentedControl(selection: purposeBinding, segments: [
+                        .init(value: .playbackRange, title: String(localized: "playback_range_title")),
+                        .init(value: .clip, title: Self.clipTabTitle),
+                    ])
+                }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -255,7 +219,9 @@ struct SongPlaybackRangeEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     header
-                    purposePicker
+                    if supportsPlaybackRangeEditing {
+                        purposePicker
+                    }
                     pageContent
                 }
                 .padding(20)

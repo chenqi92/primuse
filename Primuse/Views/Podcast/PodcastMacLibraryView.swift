@@ -206,6 +206,8 @@ struct MacPodcastLibraryView: View {
                         PodcastShowsGrid(navigation: navigation, findQuery: findQuery, organizes: true)
                             .padding(.horizontal, -16)
                     }
+                    PodcastEpisodeSearchResultsSection(navigation: navigation, query: search.query)
+                        .padding(.horizontal, -16)
                 }
                 MacPodcastSearchResults(search: search, openShow: openDirectoryShow) { feedPreviewURL = $0 }
             }
