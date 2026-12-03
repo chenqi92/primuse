@@ -125,6 +125,7 @@
 "tag_editor_writeback_error_title" = "音楽ファイルに書き込めません";
 "tag_editor_cover_cache_failed" = "新しいローカルカバーキャッシュを保存できませんでした。音楽ソースを再スキャンして、もう一度お試しください。";
 "metadata_writeback_error_unsupported" = "この音楽ソースまたは音声形式は埋め込みメタデータの書き戻しに対応していません。";
+"metadata_writeback_error_unsupported_tag_layout" = "このファイルのタグ構造にはまだ書き戻せません。変更は Primuse にのみ保存されます。";
 "metadata_writeback_error_conflict" = "編集中にソースファイルが変更されました。再スキャンしてからもう一度お試しください。";
 "metadata_writeback_error_invalid_state" = "音楽ソースから検証可能なファイル状態が返されませんでした。";
 "metadata_writeback_error_missing_revision" = "音楽ソースから安全な置換に必要なリビジョンが提供されませんでした。";
@@ -1894,6 +1895,13 @@
 "source_diag_advice_invalid_response" = "ソースから解析できない応答が返されました。";
 "settings_menu_item" = "設定…";
 "playback_menu" = "再生";
+"ios_keyboard_navigation_menu" = "ナビゲーション";
+"ios_keyboard_seek_forward" = "10秒早送り";
+"ios_keyboard_seek_backward" = "10秒巻き戻し";
+"ios_keyboard_toggle_like" = "再生中の曲をいいね / 解除";
+"ios_keyboard_toggle_now_playing" = "再生中画面を表示 / 非表示";
+"ios_keyboard_toggle_queue" = "キューを表示 / 非表示";
+"ios_keyboard_navigate_back" = "戻る";
 "play_pause" = "再生/一時停止";
 "next_song" = "次へ";
 "previous_song" = "前へ";
@@ -3436,6 +3444,17 @@
 "keyboard_shortcuts_clear" = "ショートカットを消去";
 "keyboard_shortcuts_recording_short" = "記録中…";
 "keyboard_shortcuts_not_set" = "未設定";
+"keyboard_shortcuts_navigation_section" = "ナビゲーションとパネル";
+"keyboard_shortcuts_builtin_hint" = "組み込みショートカット：⌘1〜⌘6 でサイドバーを切替；歌詞エディタではスペース（再生/一時停止）、T（タイムスタンプ）、←/→（行移動）、⌥←/⌥→（3秒シーク）、[ / ]（±0.1秒微調整）、⌘Z/⇧⌘Z（取り消し/やり直し）、⌘S（保存）。";
+"keyboard_shortcut_seek_forward" = "10秒早送り";
+"keyboard_shortcut_seek_backward" = "10秒巻き戻し";
+"keyboard_shortcut_toggle_mute" = "ミュート / ミュート解除";
+"keyboard_shortcut_toggle_like" = "再生中の曲をいいね / 解除";
+"keyboard_shortcut_toggle_queue" = "キューを表示 / 非表示";
+"keyboard_shortcut_toggle_now_playing" = "再生中画面を表示 / 非表示";
+"keyboard_shortcut_edit_tags" = "曲のタグを編集";
+"keyboard_shortcut_navigate_back" = "戻る";
+"keyboard_shortcut_navigate_forward" = "進む";
 
 /* MARK: - macOS 歌詞形式コンバーター */
 "lyrics_converter_title" = "歌詞形式コンバーター";

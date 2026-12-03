@@ -2,8 +2,9 @@ import Foundation
 import PrimuseKit
 import CryptoKit
 
-/// S3-compatible storage source (AWS S3 / MinIO / Cloudflare R2 / Backblaze B2)
+/// S3-compatible storage source (AWS S3 / MinIO / Cloudflare R2 / Backblaze B2 / Alibaba Cloud OSS)
 /// Uses AWS Signature V4 for authentication — pure Swift, no SDK dependency.
+/// Bucket placement and signing region follow `S3AddressingPolicy` (OSS only accepts virtual-hosted URLs).
 actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     let sourceID: String
     nonisolated let supportsSidecarWriting = true
@@ -11,6 +12,7 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     private let port: Int?
     private let region: String
     private let bucket: String
+    private let addressing: S3AddressingPolicy.Target
     private let accessKey: String
     private let secretKey: String
     private let useSsl: Bool
@@ -78,7 +80,12 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         self.sourceID = sourceID
         self.endpoint = endpoint
         self.port = port
-        self.region = region
+        let addressing = S3AddressingPolicy.target(
+            endpoint: endpoint, port: port, scheme: useSsl ? "https" : "http",
+            bucket: bucket, configuredRegion: region
+        )
+        self.addressing = addressing
+        self.region = addressing.region
         self.bucket = bucket
         self.accessKey = accessKey
         self.secretKey = secretKey
@@ -181,10 +188,11 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
                 case 200:
                     return try parseListResponse(data: data, prefix: prefix)
                 case 401, 403:
-                    throw SourceError.authenticationFailed
+                    throw Self.accessRejection(status: http.statusCode, body: data)
                 case 404:
                     throw SourceError.pathNotFound(bucket)
                 default:
+                    Self.logRejection(status: http.statusCode, body: data, request: "list")
                     throw RemoteDirectoryHTTPStatusError(
                         service: "S3",
                         statusCode: http.statusCode,
@@ -242,6 +250,7 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         let url = try objectURL(for: path)
         let (tempURL, http) = try await performDownloadRequest(url: url, method: "GET", timeout: 300)
         guard (200...299).contains(http.statusCode) else {
+            Self.logRejection(status: http.statusCode, body: (try? Data(contentsOf: tempURL)) ?? Data(), request: "download")
             try? FileManager.default.removeItem(at: tempURL)
             throw SourceError.fileNotFound(path)
         }
@@ -354,6 +363,7 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
             }
             return data
         default:
+            Self.logRejection(status: http.statusCode, body: data, request: "range")
             throw RemoteMediaHTTPError(
                 service: "S3",
                 statusCode: http.statusCode,
@@ -387,8 +397,21 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         plog("🗑️ S3 object deleted: \(path)")
     }
 
-    private func bucketURL() throws -> URL {
+    func bucketURL() throws -> URL {
         let scheme = useSsl ? "https" : "http"
+        if addressing.style == .virtualHosted {
+            // 桶在域名里:`https://bucket.oss-cn-hangzhou.aliyuncs.com/key`。
+            guard let base = NetworkURLBuilder.baseURL(host: addressing.host, scheme: scheme),
+                  var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+                throw SourceError.connectionFailed("Invalid S3 endpoint")
+            }
+            components.path = "/"
+            guard var url = components.url else { throw SourceError.connectionFailed("Invalid S3 endpoint") }
+            for component in addressing.bucketPath.split(separator: "/") {
+                url.appendPathComponent(String(component), isDirectory: false)
+            }
+            return url
+        }
         guard var url = NetworkURLBuilder.baseURL(host: endpoint, scheme: scheme, port: port) else {
             throw SourceError.connectionFailed("Invalid S3 endpoint")
         }
@@ -398,7 +421,26 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         return url
     }
 
-    private func objectURL(for path: String) throws -> URL {
+    /// 列目录被 401/403 拒绝:错误码说的是凭据(或没有错误码)时照旧报凭据被拒;
+    /// 认得出是别的原因(如阿里云 OSS 的 `SecondLevelDomainForbidden`)时把错误码写进错误描述。
+    nonisolated static func accessRejection(status: Int, body: Data) -> any Error {
+        let code = logRejection(status: status, body: body, request: "list")
+        guard let code, !S3ErrorResponseClassifier.isCredentialRejection(code: code) else {
+            return SourceError.authenticationFailed
+        }
+        return SourceError.connectionFailed("S3 HTTP \(status) \(code)")
+    }
+
+    /// 4xx 时记下服务端的错误码;只记状态与错误码,不记地址、密钥和正文。
+    @discardableResult
+    nonisolated static func logRejection(status: Int, body: Data, request: String) -> String? {
+        guard (400..<500).contains(status) else { return nil }
+        let code = S3ErrorResponseClassifier.errorCode(in: body)
+        plog("⚠️ S3 \(request) rejected: HTTP \(status) code=\(code ?? "none")")
+        return code
+    }
+
+    func objectURL(for path: String) throws -> URL {
         var url = try bucketURL()
         for component in path.split(separator: "/") where component.isEmpty == false {
             url.appendPathComponent(String(component), isDirectory: false)

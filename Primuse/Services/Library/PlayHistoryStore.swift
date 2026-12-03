@@ -288,13 +288,22 @@ extension PlayHistoryStore {
         return entriesMutation
     }
 
+    /// 正在听的那首歌截至此刻的实听秒数(不记拖动位置), 供随机切歌反馈判断早跳。
+    func activeListenedSeconds(for songID: String?) -> TimeInterval? {
+        guard let songID, currentSong?.id == songID else { return nil }
+        return currentListenedSec
+    }
+
     static func loadedSongLookup(for library: MusicLibrary) -> LibraryCatalogSongLookup? {
         library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel
     }
 
+    /// 只要按 id 查歌时用它,不必取 `classification`(那个每取一次都要现并一遍有声条目集合)。
+    var catalogSongLookup: LibraryCatalogSongLookup? { library.flatMap(Self.loadedSongLookup(for:)) }
+
     var classification: Classification {
         Classification(
-            library: library.flatMap(Self.loadedSongLookup(for:)), inputs: spokenWordStore.classificationSnapshot,
+            library: catalogSongLookup, inputs: spokenWordStore.classificationSnapshot,
             legacySpokenWordIDs: spokenWordSongIDs.union(spokenWordStore.positions.keys).union(spokenWordStore.finishedAt.keys),
             legacyAmbientIDs: ambientSongIDs
         )

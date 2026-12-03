@@ -213,58 +213,85 @@ final class AutomaticLibraryUploadTests: AutomaticLibraryUploadTestCase {
     func testTheCoordinatorHoldsBackgroundTimeOnlyWhileAnUploadIsOwedAndReleasesItAtEveryEnd() async throws {
         let fake = FakeUploadEnvironment()
         let coordinator = LifecycleSnapshotUploadCoordinator(environment: fake.environment)
-        func schedule() {
+        func schedule(after delay: Duration = .milliseconds(20)) {
             coordinator.schedule(
-                trigger: "background", after: .milliseconds(20), syncEnabled: true, hasPendingSmallState: false,
+                trigger: "background", after: delay, syncEnabled: true, hasPendingSmallState: false,
                 mayUpload: { true }, persist: { true }
             )
         }
 
-        // Nothing owed: no background time, one skip line, nothing scheduled.
+        // Nothing owed: the time held while that is worked out (off the main thread, DL9) is returned at once;
+        // one skip line, nothing scheduled.
         fake.owed = false
         coordinator.sceneWillSettleInBackground(syncEnabled: true, isPlaybackActive: false)
-        XCTAssertEqual(fake.begun, 0)
+        XCTAssertEqual(fake.begun, 1, "held while the outlook is worked out")
+        try await waitUntil("returned: nothing owed") { fake.ended == 1 }
         schedule()
-        XCTAssertEqual(fake.skipped, ["background"])
-        // Playing: the process stays awake by itself; no background time.
+        try await waitUntil("one skip line") { fake.skipped == ["background"] }
+        XCTAssertFalse(coordinator.holdsBackgroundTime)
+        // Playing (the process stays awake by itself) or sync off: no background time, nothing worked out.
         fake.owed = true
         coordinator.sceneWillSettleInBackground(syncEnabled: true, isPlaybackActive: true)
-        XCTAssertEqual(fake.begun, 0)
+        coordinator.sceneWillSettleInBackground(syncEnabled: false, isPlaybackActive: false)
+        XCTAssertEqual(fake.begun, 1)
+        XCTAssertEqual(fake.outlooks, 2)
+        // Too large for an ordinary background grant: returned as well, nothing scheduled.
+        fake.feasible = false
+        coordinator.sceneWillSettleInBackground(syncEnabled: true, isPlaybackActive: false)
+        try await waitUntil("returned: infeasible") { fake.ended == 2 }
+        schedule()
+        try await waitUntil("second skip line") { fake.skipped == ["background", "background"] }
+        fake.feasible = true
 
         // Owed: time from `.background`, through the settle and the upload, returned when it ends.
         coordinator.sceneWillSettleInBackground(syncEnabled: true, isPlaybackActive: false)
-        XCTAssertEqual(fake.begun, 1)
+        XCTAssertEqual(fake.begun, 3)
         XCTAssertTrue(coordinator.holdsBackgroundTime)
         schedule()
         try await waitUntil("the upload started") { fake.uploadsStarted == 1 }
         XCTAssertTrue(coordinator.holdsBackgroundTime, "held while the upload runs")
         fake.finishUpload()
-        try await waitUntil("the time was returned") { fake.ended == 1 }
+        try await waitUntil("the time was returned") { fake.ended == 3 }
         XCTAssertFalse(coordinator.holdsBackgroundTime)
 
         // The scene comes back before the timer: nothing starts, the upload is told why, the time is returned.
         coordinator.sceneWillSettleInBackground(syncEnabled: true, isPlaybackActive: false)
-        schedule()
+        schedule(after: .seconds(5))
+        try await waitUntil("decided to upload") { fake.outlooks == 8 }
         coordinator.cancelScheduledUpload(reason: "the scene became active")
-        XCTAssertEqual(fake.ended, 2)
+        XCTAssertEqual(fake.ended, 4)
         try await waitUntil("the cancel reached the upload") { fake.cancelReasons == ["the scene became active"] }
         try await Task.sleep(for: .milliseconds(60))
         XCTAssertEqual(fake.uploadsStarted, 1, "the cancelled timer never started an upload")
+
+        // The scene comes back while it is still being worked out: nothing starts, no skip line, returned once.
+        fake.holdsOutlook = true
+        coordinator.sceneWillSettleInBackground(syncEnabled: true, isPlaybackActive: false)
+        schedule()
+        try await waitUntil("being worked out") { fake.heldOutlookCount == 2 }
+        coordinator.cancelScheduledUpload(reason: "the scene became active")
+        XCTAssertEqual(fake.ended, 5)
+        fake.releaseOutlooks()
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(fake.uploadsStarted, 1)
+        XCTAssertEqual(fake.skipped.count, 2)
+        XCTAssertEqual(fake.ended, 5)
+        XCTAssertFalse(coordinator.holdsBackgroundTime)
 
         // The system takes the time back during the upload: returned at once, the upload is told; no second end later.
         coordinator.sceneWillSettleInBackground(syncEnabled: true, isPlaybackActive: false)
         schedule()
         try await waitUntil("the second upload started") { fake.uploadsStarted == 2 }
         fake.expire()
-        XCTAssertEqual(fake.ended, 3, "returned inside the expiry handler")
+        XCTAssertEqual(fake.ended, 6, "returned inside the expiry handler")
         try await waitUntil("the expiry reached the upload") { fake.cancelReasons.last == "background time expired" }
         fake.finishUpload()
         try await Task.sleep(for: .milliseconds(60))
-        XCTAssertEqual(fake.ended, 3, "returned only once")
+        XCTAssertEqual(fake.ended, 6, "returned only once")
 
         // Time taken but the settle never schedules (playback began meanwhile): returned after the grace.
         coordinator.sceneWillSettleInBackground(syncEnabled: true, isPlaybackActive: false)
-        XCTAssertEqual(fake.begun, 4)
-        try await waitUntil("returned after the settle grace") { fake.ended == 4 }
+        XCTAssertEqual(fake.begun, 7)
+        try await waitUntil("returned after the settle grace") { fake.ended == 7 }
     }
 }

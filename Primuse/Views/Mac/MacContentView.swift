@@ -143,11 +143,11 @@ final class MacSystemActivityRouter {
 struct MacContentView: View {
     @State private var homeModel = MacHomeView.Model()
     @State private var listeningStatsModel = ListeningStatsScreen.Model()
-    @State private var routeSwitch = MacRouteSwitch()
+    @State var routeSwitch = MacRouteSwitch()
     @State private var sidebarCollapsed: Bool = false
     @State private var savedSidebarCollapsed: Bool = false
-    @State private var nowPlayingPresented = false
-    @State private var queuePresented = false
+    @State var nowPlayingPresented = false
+    @State var queuePresented = false
     @State private var isWindowFullScreen = false
     @State private var hostWindow: NSWindow?
     @State private var searchText = ""
@@ -172,8 +172,9 @@ struct MacContentView: View {
     @State private var showNoScraperSourceAlert = false
     /// 当前打开的工具弹框 (nil = 没开)。侧栏「工具」区点击设置它, sheet 关掉清空。
     @State private var activeTool: MacTool?
-    @State private var showsRecommendationsPanel = false
+    @State var showsRecommendationsPanel = false
     @State private var showsListeningStats = false
+    @State var tagEditorSong: Song?
     /// 底栏「全屏播放」键开出来的效果面板,点哪一张就带着它进全屏播放。全屏播放页自己带一份。
     @State private var showsFullscreenEffectPicker = false
     /// 进全屏播放之前停在哪儿(播放页开没开、窗口本来是不是全屏、右侧面板)。退出时照着回去;
@@ -184,11 +185,11 @@ struct MacContentView: View {
     @State private var fullScreenPlayerEntryRequestedAt: Date?
 
     @Environment(\.openWindow) private var openWindow
-    @Environment(AudioPlayerService.self) private var player
+    @Environment(AudioPlayerService.self) var player
     @Environment(MusicScraperService.self) private var scraperService
     @Environment(ScraperSettingsStore.self) private var scraperSettings
     @Environment(SourcesStore.self) private var sourcesStore
-    @Environment(MusicLibrary.self) private var library
+    @Environment(MusicLibrary.self) var library
     @Environment(MusicIntelligenceService.self) private var intelligence
     @Environment(ThemeService.self) private var theme
     @AppStorage("primuse.hasSeenOnboarding") private var hasSeenOnboarding = false
@@ -495,6 +496,21 @@ struct MacContentView: View {
         .sheet(isPresented: $showAIPlaylistEditor) {
             AIPlaylistEditorView(existing: nil).macLibraryPage(.smartPlaylistEditor)
         }
+        .sheet(item: $tagEditorSong) { song in
+            TagEditorView(song: song) { updated in
+                player.syncSongMetadata(updated)
+                player.forceRefreshNowPlayingArtwork()
+            }
+        }
+        .modifier(MacKeyboardShortcutCommandReceiver(
+            onToggleQueue: toggleQueuePanelFromShortcut,
+            onToggleNowPlaying: toggleNowPlayingFromShortcut,
+            onLocateCurrentSong: locateCurrentSongFromShortcut,
+            onEditCurrentSongTags: editCurrentSongTagsFromShortcut,
+            onNavigateBack: navigateBackFromShortcut,
+            onNavigateForward: navigateForwardFromShortcut,
+            onSelectSidebarIndex: selectSidebarDestinationFromShortcut
+        ))
         .modifier(MacServerSyncErrorAlerts())
         .alert(String(localized: "scrape_song"),
                isPresented: Binding(
@@ -954,7 +970,11 @@ struct MacContentView: View {
     /// 点下去立刻有反应; 新页要建几十到几百毫秒(曲库大时首页更久), 等这一帧交给屏幕
     /// 以后再建, 建好了淡入。一步做完的话, 建新页这段时间整个窗口定在旧页上, 侧栏高亮也
     /// 不动, 看着像先把新页加载完才切过去。
-    private func requestRoute(_ route: MacRoute) {
+    func requestRoute(_ route: MacRoute) {
+        requestRoute(route, recordsHistory: true)
+    }
+
+    func requestRoute(_ route: MacRoute, recordsHistory: Bool) {
         if route == .home { homeModel.diagnostics.navigationRequested() }
         #if DEBUG
         MacRouteTiming.begin(route)
@@ -969,10 +989,11 @@ struct MacContentView: View {
         // 第二步还没轮到时又点了一项: 只建最后点的那页。
         let isScheduled = routeSwitch.pending != nil
         routeSwitch.pending = route
+        routeSwitch.pendingRecordsHistory = recordsHistory
         guard !isScheduled else { return }
         MacFrameCommit.afterCurrentCommit {
             guard let route = routeSwitch.pending else { return }
-            applyRoute(route)
+            applyRoute(route, recordsHistory: routeSwitch.pendingRecordsHistory)
         }
     }
 
@@ -1002,19 +1023,23 @@ struct MacContentView: View {
 
     /// 代码里换页(通知、「在资料库中显示」、恢复上次的页)。一步换完: 有的调用方在换页前
     /// 放了要交给新页的请求(定位到某首歌), 旧页多活一轮会先把它取走。
-    private func selectRoute(_ route: MacRoute) {
+    private func selectRoute(_ route: MacRoute, recordsHistory: Bool = true) {
         if route == .home { homeModel.diagnostics.navigationRequested() }
         #if DEBUG
         MacRouteTiming.begin(route)
         #endif
-        applyRoute(route)
+        applyRoute(route, recordsHistory: recordsHistory)
     }
 
-    private func applyRoute(_ route: MacRoute) {
+    func applyRoute(_ route: MacRoute, recordsHistory: Bool = true) {
         #if DEBUG
         MacRouteTiming.markAfterCommit("page committed")
         #endif
+        if recordsHistory {
+            routeSwitch.recordTransition(from: routeSwitch.shown, to: route)
+        }
         routeSwitch.pending = nil
+        routeSwitch.pendingRecordsHistory = true
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -1023,7 +1048,7 @@ struct MacContentView: View {
             routeSwitch.isSwitching = false
             routeSwitch.shown = route
             // 直接目标 NavigationLink 的展示状态不在 path 内，侧栏导航需重建整栈。
-            routeSwitch.navigationID = UUID()
+            routeSwitch.resetDetailNavigation()
         }
         UserDefaults.standard.set(persistenceID(for: route), forKey: Self.persistedRouteKey)
     }
@@ -1064,7 +1089,7 @@ struct MacContentView: View {
         }
     }
 
-    private func showSongInLibrary(_ song: Song) {
+    func showSongInLibrary(_ song: Song) {
         songLocationRequest = SongLibraryLocationRequest(songID: song.id)
         selectRoute(.section(.songs))
     }
@@ -1076,9 +1101,9 @@ struct MacContentView: View {
         let restored = UserDefaults.standard.string(forKey: Self.persistedRouteKey).flatMap(route(for:)) ?? .home
         switch restored {
         case .stats, .section(.statistics), .section(.recommendations):
-            selectRoute(.home)
+            selectRoute(.home, recordsHistory: false)
         default:
-            selectRoute(restored)
+            selectRoute(restored, recordsHistory: false)
         }
     }
 
@@ -1160,6 +1185,7 @@ private struct MacDetailHost: View {
             onOpenLibrarySongs: onOpenLibrarySongs,
             onOpenSources: onOpenSources
         )
+            .environment(\.macDetailBackRouter, routeSwitch)
             // 入场要挂在 `.id` 之前: `.id` 只重置它下面那棵子树, 修饰符
             // 写在后面的话 @State 留在 id 之上, 换页时不会重新入场。
             .pmPageEnter()

@@ -731,6 +731,12 @@
 
 "ext.tv.remote.transportButton" = "Oynat / Duraklat düğmesi";
 "ext.tv.remote.transportShortcuts" = "Basın: oynat / duraklat\nİki kez basın: sonraki parça\nBasılı tutun: sol / sağ ile sarın";
+"ext.tv.remote.transportShortcuts.triple" = "Basın: oynat / duraklat\nİki kez basın: sonraki parça\nÜç kez basın: baştan başlat / önceki parça (sesli içerikte geri sar)\nBasılı tutun: sol / sağ ile sarın";
+"ext.tv.remote.transportShortcuts.instant" = "Basın: anında oynat / duraklat";
+"ext.tv.settings.remoteMultiPress" = "Çoklu Basma ve Basılı Tutarak Sarma";
+"ext.tv.settings.remoteMultiPress.desc" = "Sonraki parça için çift basın, sarmak için basılı tutun. Anında tek basma oynat/duraklat için kapatın.";
+"ext.tv.settings.remoteTriplePress" = "Oynat / Duraklat Üçlü Basma";
+"ext.tv.settings.remoteTriplePress.desc" = "Üç kez basmak parçayı baştan başlatır veya önceki parçaya geçer (sesli içerikte geri sarar). Sonraki parça için çift basmaya kısa bir gecikme ekler.";
 
 "tv_complete_artist_artwork" = "Sanatçı görsellerini tamamla";
 

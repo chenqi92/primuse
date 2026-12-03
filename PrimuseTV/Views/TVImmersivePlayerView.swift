@@ -512,14 +512,9 @@ struct TVImmersivePlayerView: View {
                 && !showsDiscPosition && !showsKaraoke
         ) { command in
             guard presentationActivity.isRenderingActive else { return }
-            switch command {
-            case .togglePlayback:
+            if store.performCommonTransportCommand(command) {
                 revealChrome()
-                store.togglePlayPause()
-            case .nextTrack:
-                revealChrome()
-                store.transportForward()
-            case .seek:
+            } else if command == .seek {
                 guard !store.isLiveRadio, store.duration > 0 else { return }
                 showsSeekControls = true
                 revealChrome(preferScrubber: true)

@@ -88,4 +88,43 @@ final class S3ListParserTests: XCTestCase {
         XCTAssertTrue(canonical.contains("prefix=Prince%2F1.%20Studio%2F1998%20-%20Crystal%20Ball%20-The%20Truth%20%2B%20Kamasutra%2F"))
         XCTAssertTrue(canonical.contains("continuation-token=1ueGcxLPRx1Tr%2BAb%2FCd%3D%3D"))
     }
+
+    /// 阿里云 OSS 只认 virtual-hosted:桶放进域名,列目录、读文件都一样;其他 S3 兼容服务照旧 path-style。
+    func testAliyunOSSUsesVirtualHostedURLsAndOtherServicesStayPathStyle() async throws {
+        func source(_ endpoint: String, port: Int? = nil, bucket: String = "music") -> S3Source {
+            S3Source(sourceID: "s3-addressing-" + UUID().uuidString, endpoint: endpoint, port: port, region: "us-east-1",
+                     bucket: bucket, accessKey: "AK", secretKey: "secret", useSsl: true)
+        }
+        let oss = source("oss-cn-hangzhou.aliyuncs.com")
+        let ossBucket = try await oss.bucketURL()
+        let list = try XCTUnwrap(S3Source.listObjectsURL(bucketURL: ossBucket, prefix: "", continuationToken: nil))
+        XCTAssertTrue(list.absoluteString.hasPrefix("https://music.oss-cn-hangzhou.aliyuncs.com/?"), list.absoluteString)
+        let object = try await oss.objectURL(for: "/Albums/a b.flac")
+        XCTAssertEqual(object.absoluteString, "https://music.oss-cn-hangzhou.aliyuncs.com/Albums/a%20b.flac")
+        let alreadyInHost = try await source("music.oss-cn-hangzhou-internal.aliyuncs.com").objectURL(for: "a.flac")
+        XCTAssertEqual(alreadyInHost.absoluteString, "https://music.oss-cn-hangzhou-internal.aliyuncs.com/a.flac")
+
+        let b2 = try await source("s3.us-west-004.backblazeb2.com").objectURL(for: "/Albums/a b.flac")
+        XCTAssertEqual(b2.absoluteString, "https://s3.us-west-004.backblazeb2.com/music/Albums/a%20b.flac")
+        let minio = try await source("minio.local", port: 9000).bucketURL()
+        XCTAssertEqual(minio.absoluteString, "https://minio.local:9000/music")
+    }
+
+    /// 401/403 只在错误码说的是凭据(或没有错误码)时才报「凭据被拒」,否则把错误码写进错误描述。
+    func testListRejectionNamesTheServerErrorCodeUnlessItIsAboutCredentials() {
+        func body(_ code: String) -> Data {
+            Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>\(code)</Code><Message>m</Message></Error>".utf8)
+        }
+        let domain = S3Source.accessRejection(status: 403, body: body("SecondLevelDomainForbidden"))
+        guard case SourceError.connectionFailed(let detail)? = domain as? SourceError else {
+            return XCTFail("Expected a described failure, got \(domain)")
+        }
+        XCTAssertEqual(detail, "S3 HTTP 403 SecondLevelDomainForbidden")
+        for credentialBody in [body("SignatureDoesNotMatch"), body("InvalidAccessKeyId"), body("AccessDenied"), Data()] {
+            guard case SourceError.authenticationFailed? = S3Source.accessRejection(status: 403, body: credentialBody) as? SourceError else {
+                return XCTFail("Credential rejections keep their meaning")
+            }
+        }
+    }
 }
+

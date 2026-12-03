@@ -2494,7 +2494,9 @@ struct NowPlayingView: View {
     /// `i.*` ID; reading `player.currentSong` again inside the sheet could then
     /// save the chosen lyrics under a different song on each presentation.
     @State private var scrapeTargetSong: Song?
-    @State private var libraryActions = NowPlayingLibraryActions()
+    @Environment(NowPlayingLibraryActions.self) private var sharedLibraryActions: NowPlayingLibraryActions?
+    @State private var fallbackLibraryActions = NowPlayingLibraryActions()
+    private var libraryActions: NowPlayingLibraryActions { sharedLibraryActions ?? fallbackLibraryActions }
     @State private var shareSong: Song?
     /// 分享页里点了「分享歌词」。海报是播放页自己的一层 sheet，要等分享页收完再弹，
     /// 两层同时在场后一层会被系统直接丢掉。
@@ -5695,7 +5697,10 @@ struct NowPlayingView: View {
             .presentationDetents([.large])
             .playerPresentationColorScheme()
         }
-        .sheet(item: $libraryActions.playlistSong) { song in
+        .sheet(item: Binding(
+            get: { libraryActions.playlistSong },
+            set: { libraryActions.playlistSong = $0 }
+        )) { song in
             AddToPlaylistSheet(song: song)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -5718,14 +5723,7 @@ struct NowPlayingView: View {
                 .allowsHitTesting(false)
             }
         }
-        .alert(libraryActions.failureTitle, isPresented: Binding(
-            get: { libraryActions.failureMessage != nil },
-            set: { if !$0 { libraryActions.failureMessage = nil } }
-        )) {
-            Button("done", role: .cancel) {}
-        } message: {
-            Text(verbatim: libraryActions.failureMessage ?? "")
-        }
+        .nowPlayingLibraryActionAlert(fallbackLibraryActions)
         .sheet(item: $shareSong, onDismiss: { presentLyricPosterRequestedFromShare() }) { song in
             SongShareSheet(
                 song: song,

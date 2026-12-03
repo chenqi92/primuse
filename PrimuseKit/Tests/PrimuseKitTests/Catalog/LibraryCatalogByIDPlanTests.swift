@@ -34,7 +34,7 @@ struct LibraryCatalogByIDPlanTests {
         let traced = try LibraryCatalog(path: fixture.temporary.path)
         defer { traced.close() }
 
-        // 六个按 id 取歌的入口各跑一遍(结果不在这里看,看的是它们发出去的语句)。
+        // 按 id 取歌的入口各跑一遍(结果不在这里看,看的是它们发出去的语句)。
         _ = try traced.songIDs(ids, inScope: .visible)
         _ = try traced.rowids(forIDs: ids, inScope: .visibleMusic)
         _ = try traced.sourceIDs(ofSongIDs: ids, inScope: .visible)
@@ -42,11 +42,12 @@ struct LibraryCatalogByIDPlanTests {
         _ = try traced.visibleAlbumIDs(forSongIDs: ids)
         _ = try traced.readingOneVersion { version in
             _ = try version.queueRequestAnswers(ids, playableOnly: false, weighting: nil)
+            _ = try version.shuffleArtistMetadata(forIDs: ids)
             _ = try version.visiblePodcastShowPlacements(songIDs: ids)
         }
 
         let byID = Set(statements.all.filter { $0.contains("s.id IN (") })
-        #expect(byID.count >= 6, "each entry point ran its own statement")
+        #expect(byID.count >= 7, "each entry point ran its own statement")
         var searchingTheIDIndex = 0
         for sql in byID {
             let placeholders = sql.filter { $0 == "?" }.count
@@ -68,7 +69,7 @@ struct LibraryCatalogByIDPlanTests {
                 searchingTheIDIndex += 1
             }
         }
-        #expect(searchingTheIDIndex >= 5, "the song-only lookups search the id index")
+        #expect(searchingTheIDIndex >= 6, "the song-only lookups search the id index")
     }
 
     @Test("The scope as a pure filter keeps the same rows: kinds, a source, disabled sources")
