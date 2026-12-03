@@ -597,6 +597,8 @@ extension CarPlayLayoutConfiguration {
 ///
 /// 「前往专辑」「前往艺人」也放在这里:码率键一个不少地放得下时跟在码率键后面;放不下(能切码率的源
 /// 码率键已占满弹窗)就改成推一页列表 —— 正在播放页上只能再推列表,动作表单和弹窗一样只容几个键。
+/// 能切码率、弹窗却连两个码率键都放不下(车机只给一个键)时,有没有去处都推列表,码率各档在列表里选;
+/// 只有既不能切码率、又没有去处时,才是只带「好」的弹窗。
 public enum CarPlayAudioQualityPopupPolicy {
     public struct Labels: Sendable, Equatable {
         public let original: String
@@ -735,9 +737,11 @@ public enum CarPlayAudioQualityPopupPolicy {
         if navigation.hasArtist {
             destinations.append(Action(title: labels.goToArtist, kind: .goToArtist, isSelected: false, isCancelStyle: false))
         }
-        guard !destinations.isEmpty else { return Presentation(titleVariants: titles, actions: actions) }
+        // 能切码率,弹窗却连两个码率键都放不下:弹窗里只剩「好」,码率选不了,改推列表。
+        let bitrateDoesNotFit = supportsBitrateSwitching && limit < 2
+        guard !destinations.isEmpty || bitrateDoesNotFit else { return Presentation(titleVariants: titles, actions: actions) }
         // 码率键原样留着、再加上去处还放得下:仍是弹窗。只有「好」时去处排在前面,「好」压最后。
-        if actions.count + destinations.count <= limit {
+        if !bitrateDoesNotFit, actions.count + destinations.count <= limit {
             let combined = supportsBitrateSwitching && limit >= 2 ? actions + destinations : destinations + actions
             return Presentation(titleVariants: titles, actions: combined)
         }

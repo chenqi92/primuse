@@ -6,7 +6,7 @@ import XCTest
 @testable import Primuse
 
 /// 点车机正在播放页的音频信息:有专辑、有艺人时多出「前往专辑」「前往艺人」。码率键照旧放得下就仍是弹窗,
-/// 放不下(能切码率的源)就推一页列表,码率各档和去处都在。没有去处时和原来的码率弹窗一样。
+/// 放不下(能切码率的源)就推一页列表,码率各档和去处都在。车机弹窗只给一个键时,能切码率的源没有去处也推列表。
 @MainActor
 final class CarPlayAudioQualityDestinationsTests: XCTestCase {
     private let both = CarPlayAudioQualityPopupPolicy.Navigation(hasAlbum: true, hasArtist: true)
@@ -105,6 +105,14 @@ final class CarPlayAudioQualityDestinationsTests: XCTestCase {
         XCTAssertTrue(delegate.audioQualityTemplate(
             for: song, sourcesStore: sources, player: player, maximumActionCount: 3, navigation: .none
         ) is CPAlertTemplate)
+
+        // 车机弹窗只给一个键(测试宿主里就是这样):没有去处也推列表,码率各档都能选。
+        let oneKey = try XCTUnwrap(delegate.audioQualityTemplate(
+            for: song, sourcesStore: sources, player: player, maximumActionCount: 1, navigation: .none
+        ) as? CPListTemplate)
+        let oneKeyTexts = oneKey.sections.map { $0.items.compactMap { ($0 as? CPListItem)?.text } }
+        XCTAssertEqual(oneKeyTexts.count, 2)
+        XCTAssertEqual(oneKeyTexts.last, texts.dropFirst().first)
     }
 }
 #endif

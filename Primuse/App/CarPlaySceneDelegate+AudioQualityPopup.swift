@@ -111,6 +111,7 @@ extension CarPlaySceneDelegate {
         }
     }
 
+    /// 总是建弹窗那一种(测试核对弹窗本身用);车上真正出来的是哪一种见 `audioQualityTemplate`。
     func audioQualityPopupTemplate(
         for song: Song,
         sourcesStore: SourcesStore = AppServices.shared.sourcesStore,
