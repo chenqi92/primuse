@@ -16,7 +16,7 @@ private struct CarPlaySendableBox<T>: @unchecked Sendable {
 
 @MainActor
 final class CarPlaySceneDelegate: UIResponder {
-    private var interfaceController: CPInterfaceController?
+    private(set) var interfaceController: CPInterfaceController?
 
     private var homeTemplate: CPListTemplate?
     private var libraryTemplate: CPListTemplate?
@@ -2473,64 +2473,6 @@ extension CarPlaySceneDelegate {
             safePush(CPListTemplate(title: String(localized: "go_to_artist"), sections: [CPListSection(items: items)]),
                      label: "SongArtists")
         }
-    }
-
-    struct AudioQualityPopupContext: Equatable {
-        let songID: String
-    }
-
-    /// 弹窗盖着时点不到正在播放页的键：能点到却还有 `presentedTemplate`，是上一个弹窗被系统收掉后留下的，先收掉再弹。
-    private func showAudioQuality() {
-        let player = AppServices.shared.playerService
-        guard let song = player.currentSong, !player.isLiveRadio, let controller = interfaceController else { return }
-        guard let stale = controller.presentedTemplate else { return presentAudioQuality(song, on: controller) }
-        carplayLog.notice("📱 audio quality popup: dismissing leftover \(String(describing: type(of: stale)), privacy: .public)")
-        controller.dismissTemplate(animated: false) { [weak self] _, _ in
-            Task { @MainActor in self?.presentAudioQuality(song, on: controller) }
-        }
-    }
-
-    private func presentAudioQuality(_ song: Song, on controller: CPInterfaceController) {
-        guard interfaceController === controller, AppServices.shared.playerService.currentSong?.id == song.id else { return }
-        controller.presentTemplate(audioQualityPopupTemplate(for: song), animated: true) { success, error in
-            guard !success || error != nil else { return }
-            carplayLog.error("📱 audio quality popup not presented: \(error?.localizedDescription ?? "rejected", privacy: .public)")
-        }
-    }
-
-    func audioQualityPopupTemplate(
-        for song: Song,
-        sourcesStore: SourcesStore = AppServices.shared.sourcesStore,
-        sourceManager: SourceManager = AppServices.shared.sourceManager,
-        player: AudioPlayerService = AppServices.shared.playerService,
-        maximumActionCount: Int = Int(CPAlertTemplate.maximumActionCount)
-    ) -> CPAlertTemplate {
-        let presentation = audioQualityPopupPresentation(
-            for: song, sourcesStore: sourcesStore, sourceManager: sourceManager, player: player,
-            maximumActionCount: maximumActionCount
-        )
-        let context = AudioQualityPopupContext(songID: song.id)
-        let actions = presentation.actions.map { spec in
-            CPAlertAction(title: spec.title, style: spec.isCancelStyle ? .cancel : .default) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, let controller = self.interfaceController else { return }
-                    if let presented = controller.presentedTemplate {
-                        guard let alert = presented as? CPAlertTemplate,
-                              alert.userInfo as? AudioQualityPopupContext == context else { return }
-                        do { try await controller.dismissTemplate(animated: true) } catch { return }
-                    }
-                    guard case .selectQuality(let preference) = spec.kind,
-                          self.interfaceController === controller,
-                          player.currentSong?.id == song.id,
-                          !player.isLiveRadio else { return }
-                    await player.applyStreamQualityPreference(preference)
-                    self.refreshNowPlayingButtons()
-                }
-            }
-        }
-        let template = CPAlertTemplate(titleVariants: presentation.titleVariants, actions: actions)
-        template.userInfo = context
-        return template
     }
 
     private func performTopRightAction() {
