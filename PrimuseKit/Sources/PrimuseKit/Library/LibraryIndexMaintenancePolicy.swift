@@ -125,6 +125,18 @@ public enum LibraryIndexMaintenancePolicy {
     ) -> Bool {
         now - armedAt > delay + suspendedTimerLateness
     }
+
+    /// How long work waits before it looks at the catalog again when the
+    /// library is usable but its catalog cannot answer yet (an upgrade
+    /// migration, a regrouping or a reconciliation is still running). Waiting
+    /// for "usable" returns at once then, and the work used to ask again in a
+    /// tight loop on the main actor for the whole migration (PM-NTWKF2: a
+    /// launch check several times a millisecond, the log flooding the disk,
+    /// CPU exceptions). Doubles from 2 s with each wait, capped at a minute.
+    public static func catalogUnavailableRetryDelay(afterWaits waits: Int) -> Duration {
+        let doublings = min(max(waits, 1), 6) - 1
+        return .seconds(min(60, 2 << doublings))
+    }
 }
 
 /// Serial, restartable work which must not extend a catalogue scan's lifetime.

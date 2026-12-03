@@ -41,7 +41,11 @@ final class ServerRatingSyncService {
     private let library: MusicLibrary
     private let defaults: UserDefaults
     private let storageKey: String
-    private var entries: [ServerSongRatingTarget: Entry] = [:]
+    private var entries: [ServerSongRatingTarget: Entry] = [:] {
+        didSet { entriesChangeCount &+= 1 }
+    }
+    /// `entries` 每改一次加一。采纳那一轮在主线程外做完整库的比对时,靠它(和评分的修订号)看比对期间状态有没有动过。
+    private var entriesChangeCount: UInt64 = 0
     private var migratedExistingRatings: Bool
     private var tasks: [String: Task<Void, Never>] = [:]
     private var freshMutations = Set<UUID>()
@@ -141,6 +145,8 @@ final class ServerRatingSyncService {
     /// 扫描读到的服务端专辑评分(#172)。`ratedAlbums` 是打过分的专辑(服务端专辑 id → 1…5),
     /// 不在里面的按没评分算;`songAlbumIDs` 是同一次走查里歌曲所属的服务端专辑。
     /// 只处理这次走查里见到、能唯一对上一张本机专辑的服务端专辑;采纳规则与歌曲相同。
+    /// 整库那一遍(把这个源的每首歌对到本机专辑、按服务端专辑分组、逐张按采纳规则筛)在主线程外做,
+    /// 主线程只拿到「可能有动作」的那几张,按此刻的状态重算一遍再写:比对期间本机改过的评分照旧以本机为准。
     func serverAlbumRatingsObserved(
         source: MusicSource,
         ratedAlbums: [String: Int],
@@ -148,33 +154,49 @@ final class ServerRatingSyncService {
     ) async {
         guard !songAlbumIDs.isEmpty, ServerRatingWritebackPolicy.supportsAlbumRatings(source.type),
               source.isEnabled, !source.isDeleted, !library.isExternalSnapshotWriteOwned else { return }
-        // 这个源上的歌:(此刻所在的本机专辑, 服务端条目 id),库内顺序。S7c: 歌曲模型不在内存里时从目录一个完整、一致的版本里读
-        // (`serverRatedSongsOutsideTheModel`),不再要扫描末尾的 `.scan` 占用;答不了就这一次不采纳(同以前没就绪时)。
-        let sourceSongs: [(albumID: String?, itemID: String)]
+        // 本机专辑 → 它在这个源上的歌落在哪几张服务端专辑里,在目录那一遍里边走边建(与专辑数同阶,不攒整个源的歌)。
+        // S7c: 歌曲模型不在内存里时从目录一个完整、一致的版本里读(`serverAlbumGroupsOutsideTheModel`),
+        // 不再要扫描末尾的 `.scan` 占用;答不了就这一次不采纳(同以前没就绪时)。
+        let groups: AlbumGroups
         if (library.appliesSmallStateWithoutTheModel || library.isReady),
-           let found = await library.serverRatedSongsOutsideTheModel(
-               sourceID: source.id, sourceType: source.type, itemIDs: Set(songAlbumIDs.keys), withAlbumIDs: true
+           let found = await library.serverAlbumGroupsOutsideTheModel(
+               sourceID: source.id, sourceType: source.type, songAlbumIDs: songAlbumIDs
            ), !library.isExternalSnapshotWriteOwned {
-            sourceSongs = found.map { ($0.albumID, $0.itemID) }
+            groups = found
         } else {
             plog("⭐️ \(source.name): album ratings not checked now (the catalog cannot answer); the next walk sees them again")
             return
         }
-        // 本机专辑 → 它在这个源上的歌落在哪几张服务端专辑里。
-        var serverAlbumsByLocalAlbum: [String: Set<String>] = [:]
-        for song in sourceSongs {
-            guard let localAlbumID = song.albumID, !localAlbumID.isEmpty,
-                  let serverAlbumID = songAlbumIDs[song.itemID] else { continue }
-            serverAlbumsByLocalAlbum[localAlbumID, default: []].insert(serverAlbumID)
+        let sourceID = source.id
+        let accountFingerprint = MusicSourceScopeFingerprint.make(for: source, includeSourceID: true)
+        var pairs: [AlbumRatingPair] = []
+        for _ in 1...3 {
+            let stamp = ratingStateStamp()
+            let albumReviews = albumReviewsByEntityID()
+            let states = importStates(sourceID: sourceID)
+            let resolving = Set(albumTargetResolutions.keys)
+            pairs = await Task.detached(priority: .utility) {
+                ServerRatingSyncService.albumRatingPairsToApply(
+                    groups: groups, ratedAlbums: ratedAlbums,
+                    sourceID: sourceID, accountFingerprint: accountFingerprint,
+                    albumReviews: albumReviews, states: states, resolving: resolving
+                )
+            }.value
+            // 比对期间评分或条目没动过:筛出来的就是此刻该做的;动过就按新状态再筛一遍(最多三次,之后逐张重算兜底)。
+            if stamp == ratingStateStamp() { break }
+        }
+        guard !library.isExternalSnapshotWriteOwned else {
+            plog("⭐️ \(source.name): album ratings not checked now (the catalog cannot answer); the next walk sees them again")
+            return
         }
         let securityFingerprint = MusicSourceSecurityRevision.scopedFingerprint(for: source)
         var adopted = 0
         var changed = false
-        for (localAlbumID, serverAlbumIDs) in serverAlbumsByLocalAlbum {
-            // 本机一张专辑对应服务端好几张(或反过来被拆开)时说不清该听哪张的。
-            guard serverAlbumIDs.count == 1, let serverAlbumID = serverAlbumIDs.first,
-                  let target = ServerSongRatingTarget.album(serverAlbumID: serverAlbumID, source: source)
+        for pair in pairs {
+            guard let target = ServerSongRatingTarget.album(serverAlbumID: pair.serverAlbumID, source: source)
             else { continue }
+            let localAlbumID = pair.localAlbumID
+            let serverAlbumID = pair.serverAlbumID
             let subject = LibraryReviewSubject.album(localAlbumID)
             var local = library.storedLibraryReview(for: subject)
             // 已经绑在别的源 / 别的服务端专辑上的评分不抢。
@@ -204,17 +226,7 @@ final class ServerRatingSyncService {
                     local = bound
                 }
             }
-            if entries[target] != nil {
-                entries[target]?.baseline = observed
-                changed = true
-            } else if let local {
-                entries[target] = Entry(
-                    id: UUID(), target: target, version: local.ratingVersion, rating: local.rating,
-                    securityFingerprint: securityFingerprint,
-                    review: local,
-                    baseline: observed,
-                    pending: false
-                )
+            if recordImportedBaseline(target: target, observed: observed, local: local, securityFingerprint: securityFingerprint) {
                 changed = true
             }
         }
@@ -224,48 +236,71 @@ final class ServerRatingSyncService {
         }
     }
 
-    /// 扫描读到的服务端评分(条目 id → 0…5)。是否采纳见 `ServerRatingImportPolicy`;
-    /// 采纳不是本机编辑,不进上传队列,只把基线记成服务端的值(#172)。
+    /// 扫描读到的服务端评分(条目 id → 0…5;走查读到的每一首都在,没打分的是 0,不是只有打过分的)。
+    /// 是否采纳见 `ServerRatingImportPolicy`;采纳不是本机编辑,不进上传队列,只把基线记成服务端的值(#172)。
+    /// 整库那一遍(对号、建评分表、逐首按采纳规则筛)在主线程外做,主线程只拿到「可能有动作」的几首,
+    /// 按此刻的状态重算一遍再写:比对期间本机改过的评分照旧以本机为准。
     func serverRatingsObserved(source: MusicSource, ratings: [String: Int]) async {
         guard !ratings.isEmpty, ServerRatingWritebackPolicy.supports(source.type),
               source.isEnabled, !source.isDeleted, !library.isExternalSnapshotWriteOwned else { return }
         let accountFingerprint = MusicSourceScopeFingerprint.make(for: source, includeSourceID: true)
-        // 这个源上服务端打过分的那几首,库内顺序。S7c: 歌曲模型不在内存里时从目录一个完整、一致的版本里读
-        // (`serverRatedSongsOutsideTheModel`),不再要扫描末尾的 `.scan` 占用;答不了就这一次不采纳(同以前没就绪时)。
-        let rated: [(songID: String, target: ServerSongRatingTarget)]
-        if (library.appliesSmallStateWithoutTheModel || library.isReady),
-           let found = await library.serverRatedSongsOutsideTheModel(
-               sourceID: source.id, sourceType: source.type, itemIDs: Set(ratings.keys), withAlbumIDs: false
-           ), !library.isExternalSnapshotWriteOwned {
-            rated = found.map { ($0.songID, ServerSongRatingTarget(sourceID: source.id, itemID: $0.itemID, accountFingerprint: accountFingerprint)) }
-        } else {
+        // 这个源上可能有动作的那几首,库内顺序:目录那一遍里就按 `SongRatingWalkFilter` 丢掉用不上的行
+        // (走查里绝大多数歌没打分、也没有评分与条目),不先攒成整个源那么多行。S7c: 歌曲模型不在内存里时从目录一个完整、
+        // 一致的版本里读(`serverRatedSongsOutsideTheModel`),不再要扫描末尾的 `.scan` 占用;答不了就这一次不采纳(同以前没就绪时)。
+        let sourceID = source.id
+        var rows: [SongRatingRow] = []
+        for _ in 1...3 {
+            let stamp = ratingStateStamp()
+            let reviews = library.allLibraryReviews
+            let states = importStates(sourceID: sourceID)
+            let walkFilter = SongRatingWalkFilter(ratings: ratings, reviews: reviews, states: states)
+            let found: [(songID: String, itemID: String, albumID: String?)]
+            if (library.appliesSmallStateWithoutTheModel || library.isReady),
+               let walked = await library.serverRatedSongsOutsideTheModel(
+                   sourceID: sourceID, sourceType: source.type,
+                   matchingRow: { walkFilter.keeps(songID: $0, itemID: $1) }, withAlbumIDs: false
+               ), !library.isExternalSnapshotWriteOwned {
+                found = walked
+            } else {
+                plog("⭐️ \(source.name): ratings not checked now (the catalog cannot answer); the next walk sees them again")
+                return
+            }
+            rows = await Task.detached(priority: .utility) {
+                ServerRatingSyncService.songRatingRowsToApply(
+                    found: found, ratings: ratings, sourceID: sourceID, accountFingerprint: accountFingerprint,
+                    reviews: reviews, states: states
+                )
+            }.value
+            // 比对期间评分或条目没动过:筛出来的就是此刻该做的;动过就按新状态再走一遍(最多三次,之后逐首重算兜底)。
+            if stamp == ratingStateStamp() { break }
+        }
+        guard !library.isExternalSnapshotWriteOwned else {
             plog("⭐️ \(source.name): ratings not checked now (the catalog cannot answer); the next walk sees them again")
             return
         }
         // 一首一首去问 `storedLibraryReview` 是「歌数 × 评分数」;先把现有评分按绑定的
-        // 服务端条目、按歌曲各建一张表。合并规则与它相同。
+        // 服务端条目、按歌曲各建一张表。合并规则与它相同。表按此刻的状态建,只为筛出来的那几首用。
         var boundReviews: [ServerSongRatingTarget: LibraryReview] = [:]
         var unboundReviews: [String: LibraryReview] = [:]
-        for review in library.allLibraryReviews {
-            if let target = review.serverRatingTarget {
-                boundReviews[target] = boundReviews[target].map {
-                    LibraryReviewReconciliationPolicy.winner(local: $0, remote: review)
-                } ?? review
-            } else {
-                unboundReviews[review.subject.storageKey] = review
+        if !rows.isEmpty {
+            for review in library.allLibraryReviews {
+                if let target = review.serverRatingTarget {
+                    boundReviews[target] = boundReviews[target].map {
+                        LibraryReviewReconciliationPolicy.winner(local: $0, remote: review)
+                    } ?? review
+                } else {
+                    unboundReviews[review.subject.storageKey] = review
+                }
             }
         }
         let securityFingerprint = MusicSourceSecurityRevision.scopedFingerprint(for: source)
         var adopted = 0
         var changed = false
-        for (songID, target) in rated {
-            guard let observed = ratings[target.itemID] else { continue }
-            let subject = LibraryReviewSubject.song(songID)
-            var local = [boundReviews[target], unboundReviews[subject.storageKey]]
-                .compactMap { $0 }
-                .reduce(nil as LibraryReview?) { result, next in
-                    result.map { LibraryReviewReconciliationPolicy.winner(local: $0, remote: next) } ?? next
-                }
+        for row in rows {
+            let target = ServerSongRatingTarget(sourceID: sourceID, itemID: row.itemID, accountFingerprint: accountFingerprint)
+            let observed = row.observed
+            let subject = LibraryReviewSubject.song(row.songID)
+            var local = Self.combinedReview(bound: boundReviews[target], unbound: unboundReviews[subject.storageKey])
             let decision = ServerRatingImportPolicy.decision(
                 observed: observed,
                 baseline: entries[target]?.baseline,
@@ -285,17 +320,7 @@ final class ServerRatingSyncService {
             case .recordBaseline:
                 break
             }
-            if entries[target] != nil {
-                entries[target]?.baseline = observed
-                changed = true
-            } else if let local {
-                entries[target] = Entry(
-                    id: UUID(), target: target, version: local.ratingVersion, rating: local.rating,
-                    securityFingerprint: securityFingerprint,
-                    review: local,
-                    baseline: observed,
-                    pending: false
-                )
+            if recordImportedBaseline(target: target, observed: observed, local: local, securityFingerprint: securityFingerprint) {
                 changed = true
             }
         }
@@ -303,6 +328,49 @@ final class ServerRatingSyncService {
         if adopted > 0 {
             plog("⭐️ \(source.name): adopted \(adopted) rating(s) changed on the server")
         }
+    }
+
+    /// 采纳之后(或两边一致时)把服务端的值记成基线:已有条目就改基线,没有条目又有本机评分才新建一条。返回有没有改动。
+    private func recordImportedBaseline(
+        target: ServerSongRatingTarget, observed: Int, local: LibraryReview?, securityFingerprint: String
+    ) -> Bool {
+        if entries[target] != nil {
+            entries[target]?.baseline = observed
+            return true
+        }
+        guard let local else { return false }
+        entries[target] = Entry(
+            id: UUID(), target: target, version: local.ratingVersion, rating: local.rating,
+            securityFingerprint: securityFingerprint,
+            review: local,
+            baseline: observed,
+            pending: false
+        )
+        return true
+    }
+
+    /// 这个源上每个条目的基线与待上传标记:交给主线程外的筛选用的一份只读快照。
+    private func importStates(sourceID: String) -> [ServerSongRatingTarget: RatingImportState] {
+        var states: [ServerSongRatingTarget: RatingImportState] = [:]
+        for (target, entry) in entries where target.sourceID == sourceID {
+            states[target] = RatingImportState(baseline: entry.baseline, pending: entry.pending)
+        }
+        return states
+    }
+
+    private func albumReviewsByEntityID() -> [String: LibraryReview] {
+        var reviews: [String: LibraryReview] = [:]
+        for review in library.allLibraryReviews where review.subject.kind == .album {
+            reviews[review.subject.entityID] = review
+        }
+        return reviews
+    }
+
+    private func ratingStateStamp() -> RatingStateStamp {
+        RatingStateStamp(
+            reviews: library.libraryReviewRevision, entries: entriesChangeCount,
+            albumResolutions: albumTargetResolutions.count
+        )
     }
 
     /// 音乐源只换了线路（加外网地址、换 QuickConnect / FN Connect ID、改反向代理前缀）
@@ -702,5 +770,208 @@ extension ServerRatingSyncService {
         guard let answers = await library.serverRatingItemPresence(probes.compactMap { $0 }) else { return nil }
         var next = answers.makeIterator()
         return probes.map { $0 == nil ? false : (next.next() ?? false) }
+    }
+}
+
+// MARK: - 评分采纳的整库筛选(主线程外,纯函数)
+
+extension ServerRatingSyncService {
+    /// 筛出来、要交回主线程的一首:本机歌曲 id、服务端条目 id、服务端此刻的评分。
+    struct SongRatingRow: Sendable, Equatable {
+        let songID: String
+        let itemID: String
+        let observed: Int
+    }
+
+    /// 筛出来、要交回主线程的一张:本机专辑 id 与它唯一对上的服务端专辑 id。
+    struct AlbumRatingPair: Sendable, Equatable {
+        let localAlbumID: String
+        let serverAlbumID: String
+    }
+
+    /// 本机专辑 → 它的歌落在的服务端专辑:第一张,和「落在好几张」的那些本机专辑。内存与专辑数同阶。
+    struct AlbumGroups: Sendable, Equatable {
+        private(set) var firstServerAlbum: [String: String] = [:]
+        private(set) var ambiguous = Set<String>()
+
+        init() {}
+
+        mutating func add(localAlbumID: String, serverAlbumID: String) {
+            guard !localAlbumID.isEmpty else { return }
+            if let first = firstServerAlbum[localAlbumID] {
+                if first != serverAlbumID { ambiguous.insert(localAlbumID) }
+            } else {
+                firstServerAlbum[localAlbumID] = serverAlbumID
+            }
+        }
+    }
+
+    /// 目录那一遍里用的判断:一首歌能不能进 `songRatingRowsToApply` 的输入。只丢掉一定是空操作的行 ——
+    /// 这一行的采纳结果要有动作,服务端值非 0(可能 `.adopt`),或者这个条目有记录(基线要改),或者有评分绑在这个条目上、
+    /// 或者这首歌有没绑定的评分(本机评分非空,新建条目),三者都没有时本机评分为空、条目为空、服务端值为 0:
+    /// `.recordBaseline` 且无条目无评分,什么也不改(见 `importNeedsAction`)。给的是超集(不看源与账号指纹),
+    /// 精确的筛选还在后面。
+    struct SongRatingWalkFilter: Sendable {
+        let ratings: [String: Int]
+        private let entryItemIDs: Set<String>
+        private let boundItemIDs: Set<String>
+        // crash-pattern: allow song-id-collection-property 只含本机写过评分的歌,与评分条数同阶,只活在一次采纳里
+        private let reviewedSongIDs: Set<String>
+
+        init(ratings: [String: Int], reviews: [LibraryReview], states: [ServerSongRatingTarget: RatingImportState]) {
+            self.ratings = ratings
+            entryItemIDs = Set(states.keys.map(\.itemID))
+            var bound = Set<String>()
+            var songs = Set<String>()
+            for review in reviews {
+                if let target = review.serverRatingTarget {
+                    bound.insert(target.itemID)
+                } else if review.subject.kind == .song {
+                    songs.insert(review.subject.entityID)
+                }
+            }
+            boundItemIDs = bound
+            reviewedSongIDs = songs
+        }
+
+        func keeps(songID: String, itemID: String) -> Bool {
+            guard let observed = ratings[itemID] else { return false }
+            return observed != 0 || entryItemIDs.contains(itemID) || boundItemIDs.contains(itemID)
+                || reviewedSongIDs.contains(songID)
+        }
+    }
+
+    /// 条目里决定采纳规则的两个量(见 `ServerRatingImportPolicy.decision`):基线与有没有待上传的本机改动。
+    struct RatingImportState: Sendable, Equatable {
+        let baseline: Int?
+        let pending: Bool
+    }
+
+    /// 比对前后各取一次:评分、条目、专辑反查任一动过就不相等。
+    struct RatingStateStamp: Equatable {
+        let reviews: Int
+        let entries: UInt64
+        let albumResolutions: Int
+    }
+
+    /// 绑定的评分与按歌曲的评分合成「本机现在的评分」:两条都有按 `winner` 取胜者,否则取有的那条。
+    nonisolated static func combinedReview(bound: LibraryReview?, unbound: LibraryReview?) -> LibraryReview? {
+        guard let bound else { return unbound }
+        guard let unbound else { return bound }
+        return LibraryReviewReconciliationPolicy.winner(local: bound, remote: unbound)
+    }
+
+    /// 只有这两种结果会动状态,别的一律是空操作,不必交给主线程:
+    /// - `.adopt`:写回本机评分。
+    /// - `.recordBaseline`:只在已有条目(改基线)或本机有评分(新建条目、专辑还要对号)时才有动作;
+    ///   两边都没有(没打分的歌,走查里占绝大多数)什么也不做。
+    /// - `.keep`:不动。
+    nonisolated static func importNeedsAction(
+        _ decision: ServerRatingImportPolicy.Decision, hasEntry: Bool, hasLocal: Bool
+    ) -> Bool {
+        switch decision {
+        case .keep: return false
+        case .adopt: return true
+        case .recordBaseline: return hasEntry || hasLocal
+        }
+    }
+
+    /// 这个源上、走查读到评分的每首歌里,按给定的评分与条目快照算出来可能有动作的那几首,库内顺序。
+    nonisolated static func songRatingRowsToApply(
+        found: [(songID: String, itemID: String, albumID: String?)],
+        ratings: [String: Int],
+        sourceID: String,
+        accountFingerprint: String,
+        reviews: [LibraryReview],
+        states: [ServerSongRatingTarget: RatingImportState]
+    ) -> [SongRatingRow] {
+        var boundReviews: [ServerSongRatingTarget: LibraryReview] = [:]
+        var unboundSongReviews: [String: LibraryReview] = [:]
+        for review in reviews {
+            if let target = review.serverRatingTarget {
+                boundReviews[target] = boundReviews[target].map {
+                    LibraryReviewReconciliationPolicy.winner(local: $0, remote: review)
+                } ?? review
+            } else if review.subject.kind == .song {
+                unboundSongReviews[review.subject.entityID] = review
+            }
+        }
+        var rows: [SongRatingRow] = []
+        for song in found {
+            guard let observed = ratings[song.itemID] else { continue }
+            let target = ServerSongRatingTarget(sourceID: sourceID, itemID: song.itemID, accountFingerprint: accountFingerprint)
+            let state = states[target]
+            let local = combinedReview(bound: boundReviews[target], unbound: unboundSongReviews[song.songID])
+            let decision = ServerRatingImportPolicy.decision(
+                observed: observed,
+                baseline: state?.baseline,
+                local: local?.isDeleted == false ? (local?.rating ?? 0) : 0,
+                hasPendingLocalEdit: state?.pending == true
+            )
+            if importNeedsAction(decision, hasEntry: state != nil, hasLocal: local != nil) {
+                rows.append(SongRatingRow(songID: song.songID, itemID: song.itemID, observed: observed))
+            }
+        }
+        return rows
+    }
+
+    /// 把每首歌对到本机专辑、按服务端专辑分组,只留「本机专辑唯一对上一张服务端专辑」且可能有动作的,按本机专辑 id 排好。
+    /// 一张本机专辑对应服务端好几张的不要(说不清该听哪张)。
+    nonisolated static func albumRatingPairsToApply(
+        found: [(songID: String, itemID: String, albumID: String?)],
+        songAlbumIDs: [String: String],
+        ratedAlbums: [String: Int],
+        sourceID: String,
+        accountFingerprint: String,
+        albumReviews: [String: LibraryReview],
+        states: [ServerSongRatingTarget: RatingImportState],
+        resolving: Set<String>
+    ) -> [AlbumRatingPair] {
+        var groups = AlbumGroups()
+        for song in found {
+            guard let localAlbumID = song.albumID, let serverAlbumID = songAlbumIDs[song.itemID] else { continue }
+            groups.add(localAlbumID: localAlbumID, serverAlbumID: serverAlbumID)
+        }
+        return albumRatingPairsToApply(
+            groups: groups, ratedAlbums: ratedAlbums, sourceID: sourceID, accountFingerprint: accountFingerprint,
+            albumReviews: albumReviews, states: states, resolving: resolving
+        )
+    }
+
+    /// 同上,分组已经在目录那一遍里建好(`MusicLibrary.serverAlbumGroupsOutsideTheModel`)。
+    nonisolated static func albumRatingPairsToApply(
+        groups: AlbumGroups,
+        ratedAlbums: [String: Int],
+        sourceID: String,
+        accountFingerprint: String,
+        albumReviews: [String: LibraryReview],
+        states: [ServerSongRatingTarget: RatingImportState],
+        resolving: Set<String>
+    ) -> [AlbumRatingPair] {
+        let firstServerAlbum = groups.firstServerAlbum
+        let ambiguous = groups.ambiguous
+        var pairs: [AlbumRatingPair] = []
+        for (localAlbumID, serverAlbumID) in firstServerAlbum where !ambiguous.contains(localAlbumID) {
+            // 与 `ServerSongRatingTarget.album(serverAlbumID:source:)` 同一个目标;指纹在循环外算好,不逐张算 SHA256。
+            guard !serverAlbumID.isEmpty else { continue }
+            let target = ServerSongRatingTarget(
+                sourceID: sourceID, itemID: serverAlbumID, accountFingerprint: accountFingerprint, itemKind: .album
+            )
+            let local = albumReviews[localAlbumID]
+            // 已经绑在别的源 / 别的服务端专辑上的评分不抢。
+            if let bound = local?.serverRatingTarget, bound != target { continue }
+            let state = states[target]
+            let decision = ServerRatingImportPolicy.decision(
+                observed: ratedAlbums[serverAlbumID] ?? 0,
+                baseline: state?.baseline,
+                local: local?.isDeleted == false ? (local?.rating ?? 0) : 0,
+                hasPendingLocalEdit: state?.pending == true
+                    || (!resolving.isEmpty && resolving.contains(LibraryReviewSubject.album(localAlbumID).storageKey))
+            )
+            if importNeedsAction(decision, hasEntry: state != nil, hasLocal: local != nil) {
+                pairs.append(AlbumRatingPair(localAlbumID: localAlbumID, serverAlbumID: serverAlbumID))
+            }
+        }
+        return pairs.sorted { $0.localAlbumID < $1.localAlbumID }
     }
 }

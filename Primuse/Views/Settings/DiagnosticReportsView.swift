@@ -184,8 +184,9 @@ struct DiagnosticReportsView: View {
                 .contextMenu {
                     Button("delete", role: .destructive) { reportToDelete = report }
                 }
-                .swipeActions {
-                    Button("delete", role: .destructive) { reportToDelete = report }
+                // 只弹确认、不在动作里删行:不用 destructive、不全滑(#475 那种集合视图断言闪退)。
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button("delete") { reportToDelete = report }.tint(.red)
                 }
             }
         } header: {

@@ -256,10 +256,8 @@ struct TVArtist: Identifiable, Hashable {
 /// 艺人页的几排专辑(见 `TVStore.artistAlbumShelves(for:)`):发行的按分类各一排(专辑、
 /// 单曲与 EP、现场),参与的一排在最后,空的排不列。条目是曲库的专辑,卡片画到时才转成 TVAlbum。
 struct TVArtistAlbumShelves: Equatable, Sendable {
-    enum Kind: Hashable, Sendable {
-        case release(AlbumReleaseCategory)
-        case appearsOn
-    }
+    /// 一排是艺人页的哪一块;页面按 iPhone / Mac 存的「调整区块」排先后、拿掉关掉的(`ArtistPageSectionLayout`)。
+    typealias Kind = ArtistPageSection
 
     struct Shelf: Identifiable, Equatable, Sendable {
         let kind: Kind
@@ -272,7 +270,7 @@ struct TVArtistAlbumShelves: Equatable, Sendable {
     let albumCount: Int
 
     init(partition: ArtistAlbumShelfPolicy.Partition, releaseShelves: [ArtistAlbumShelfPolicy.ReleaseShelf]) {
-        var shelves = releaseShelves.map { Shelf(kind: .release($0.category), albums: $0.albums) }
+        var shelves = releaseShelves.map { Shelf(kind: ArtistPageSection(releaseCategory: $0.category), albums: $0.albums) }
         if !partition.appearsOn.isEmpty {
             shelves.append(Shelf(kind: .appearsOn, albums: partition.appearsOn))
         }
@@ -969,7 +967,7 @@ final class TVStore {
                     spokenWordClassification: initialClassification
                 )
                 let publishedAt = ProcessInfo.processInfo.systemUptime
-                target.publish(prepared)
+                await target.publishAsync(prepared)
                 plog("TV startup publish ms=\(Int((ProcessInfo.processInfo.systemUptime - publishedAt) * 1000))")
             }
         }
@@ -1259,8 +1257,6 @@ final class TVStore {
     @ObservationIgnored private var pendingArtworkPaletteInvalidationScopes:
         Set<ArtworkPaletteInvalidationScope> = []
     @ObservationIgnored private var artworkPaletteInvalidationTask: Task<Void, Never>?
-    @ObservationIgnored private var recommendationWorker: Task<[Song], Never>?
-    @ObservationIgnored private var recommendationWorkerGeneration = 0
     var libraryContentRevision = 0
     var albumArtworkPaletteRevision = 0
     @ObservationIgnored var albumBrowseLayoutCache: (
@@ -1834,7 +1830,7 @@ extension TVStore {
             defaults: defaults,
             store: .shared,
             sources: { [weak self] in self?.sourcesStore.sources ?? [] },
-            songs: { [weak self] in self?.library.sourceVisibleSongs($0) ?? [] },
+            songs: { [weak self] in self?.tingReaderChapterSongs(sourceID: $0, ids: $1) },
             fetch: { [weak self] source in
                 guard let self else { throw CancellationError() }
                 let credential = TVCredentialStore.credential(for: source, bundle: self.credentialBundle)
@@ -2099,45 +2095,6 @@ extension TVStore {
     var recommendationRevision: Int { libraryContentRevision }
     var artworkPalettePublicationRevisions: (album: Int, song: Int) {
         (albumArtworkPaletteRevision, songArtworkPaletteRevision)
-    }
-
-    func recommendationCandidates(limit: Int = 12) async -> [Song] {
-        recommendationWorkerGeneration &+= 1
-        let generation = recommendationWorkerGeneration
-        let previousWorker = recommendationWorker
-        recommendationWorker = nil
-        previousWorker?.cancel()
-        if let previousWorker {
-            _ = await previousWorker.value
-        }
-        guard !Task.isCancelled, generation == recommendationWorkerGeneration else {
-            return []
-        }
-
-        let preparedAt = ProcessInfo.processInfo.systemUptime
-        let input = MusicDiscoveryEngine.recommendationInput(in: library)
-        plog("TV recommendation input ms=\(Int((ProcessInfo.processInfo.systemUptime - preparedAt) * 1000))")
-        let worker = Task.detached(priority: .utility) {
-            MusicDiscoveryEngine.dailyRecommendations(
-                from: input,
-                limit: limit,
-                isCancelled: { Task.isCancelled }
-            ).map(\.song)
-        }
-        recommendationWorker = worker
-        let result = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-        if generation == recommendationWorkerGeneration {
-            recommendationWorker = nil
-        }
-        guard !Task.isCancelled, generation == recommendationWorkerGeneration else {
-            return []
-        }
-        let nonMusicIDs = library.nonMusicSongIDs
-        return nonMusicIDs.isEmpty ? result : result.filter { !nonMusicIDs.contains($0.id) }
     }
 
     func isLiked(_ id: String) -> Bool { library.isLiked(songID: id) }
@@ -3008,10 +2965,17 @@ extension TVStore {
             return .syncDisabled
         }
         resumePendingSourceUpload()
-        let payload = await LibrarySnapshotSync.shared.downloadTVPayload()
+        let baselineTag = hasRealLibrary ? defaults.string(forKey: Self.installedCloudSnapshotTagKey) : nil
+        let lastLANInstallAt = hasRealLibrary ? (defaults.object(forKey: Self.lastLANInstallKey) as? Date) : nil
+        let downloadOutcome = await LibrarySnapshotSync.shared.downloadTVPayloadIfNeeded(
+            installedChangeTag: baselineTag,
+            lastLANInstallAt: lastLANInstallAt
+        )
         var installed = false
-        if let payload {
-            // 云端记录没变就不重装; 局域网刚直传过更新的库, 云端那份旧的也不装。
+        var hadPayload = false
+        switch downloadOutcome {
+        case .payload(let payload):
+            hadPayload = true
             switch TVCloudSnapshotInstallPolicy.disposition(
                 cloudChangeTag: payload.cloudChangeTag,
                 installedChangeTag: defaults.string(forKey: Self.installedCloudSnapshotTagKey),
@@ -3026,6 +2990,10 @@ extension TVStore {
             case .alreadyInstalled, .olderThanLANTransfer:
                 installed = true
             }
+        case .skipped:
+            installed = true
+        case .unavailable:
+            break
         }
         // `start()` 只有第一次会真的跑 fetch + send,之后凭 `engine != nil` 直接早退。
         // 设置页的手动同步要想把 CKSyncEngine 那半边也拉一遍,只能在引擎已经起来的
@@ -3042,7 +3010,7 @@ extension TVStore {
         }
         // 下载到了却装不上,是本机这一侧的问题(sources.json 残缺 / 事务没收尾),
         // 与「云端没给出快照」是两回事。
-        if payload != nil { return .localStorageUnavailable }
+        if hadPayload { return .localStorageUnavailable }
         return unreachableSnapshotOutcome()
     }
 
@@ -3381,7 +3349,7 @@ extension TVStore {
         var holdsSnapshotWrite = true
         defer { if holdsSnapshotWrite { library.endExternalSnapshotWrite() } }
         guard let localSources = try? sourcesStore.validatedSourcesForSnapshot() else { return false }
-        let before = locallyScannedSongs()
+        guard let before = await locallyScannedSongs() else { return false } // 读不全不装,见 locallyScannedSongs
         let previousCredentialReference = try? Data(contentsOf: TVCredentialStore.pairedBundleReferenceURL)
         var staged: StagedCredentials?
         if let incoming = payload.credentials {
@@ -3395,7 +3363,14 @@ extension TVStore {
             preservingSongs: before,
             localSources: localSources, generation: generation
         )
-        let didInstall = prepared.map { LibrarySnapshotSync.shared.applyTVPayloadInstall($0.files) } ?? false
+        let didInstall: Bool
+        if let files = prepared?.files {
+            didInstall = await Task.detached(priority: .userInitiated) {
+                LibrarySnapshotSync.shared.applyTVPayloadInstall(files)
+            }.value
+        } else {
+            didInstall = false
+        }
         PrimuseSignposts.hitch.endInterval("tv.installPayload", installSignpost)
         guard didInstall, let prepared else {
             if let reference { TVCredentialStore.discardInactiveStagedBundle(reference: reference) }
@@ -3541,9 +3516,9 @@ extension TVStore {
             }
         }
         await adoptTVSongIDsForLocallyScannedFiles(before: before)
-        let tvOnly = before.filter {
-            locallyScannedSourceIDs.contains($0.sourceID) && library.storedSong(id: $0.id) == nil
-        }
+        // 按批问哪些不在了,不在主线程上逐首点读;答不了就照旧整份补回(按 id 合并,已在的原样再写一次)。
+        let absent = await library.absentSongIDsOutsideTheModel(among: before.lazy.map(\.id))
+        let tvOnly = before.filter { locallyScannedSourceIDs.contains($0.sourceID) && absent?.contains($0.id) != false }
         if !tvOnly.isEmpty {
             library.addSongs(tvOnly, affectedSourceIDs: nil, notifyRemovals: false, pruneMissingSongs: false)
             library.persistNow()
@@ -9147,7 +9122,7 @@ extension TVStore {
         } catch { plog("TV playback session restore failed: \(error.localizedDescription)") }
     }
 
-    static func scanFileIdentity(_ song: Song) -> String {
+    nonisolated static func scanFileIdentity(_ song: Song) -> String {
         [song.sourceID, song.filePath, song.cueSheetPath ?? "",
          song.cueStartTime.map { String($0) } ?? ""].joined(separator: "\u{0}")
     }
@@ -9918,7 +9893,7 @@ extension TVStore {
                 await refreshServerCatalogIfIdle(source, pending: pending)
                 continue
             }
-            let identity = MusicSourceScopeFingerprint.make(for: source)
+            let identity = serverCatalogIdentity(for: source)
             let marker = markers[source.id].flatMap { $0.identityFingerprint == identity ? $0 : nil }
             let lastAsked = [marker?.lastCheckedAt, serverCatalogLastProbeAt[source.id]]
                 .compactMap { $0 }
@@ -9941,7 +9916,7 @@ extension TVStore {
             let checkedAt = Date()
             guard let current = sourcesStore.source(id: source.id),
                   isServerCatalogCheckable(current),
-                  MusicSourceScopeFingerprint.make(for: current) == identity else { continue }
+                  serverCatalogIdentity(for: current) == identity else { continue }
             let decision = ServerCatalogRefreshPolicy.decision(
                 serverIsScanning: status.isScanning,
                 lastAppliedServerScanAt: marker?.lastAppliedServerScanAt,
@@ -9994,7 +9969,7 @@ extension TVStore {
         guard let after = sourcesStore.source(id: source.id),
               let scannedAfter = after.lastScannedAt,
               scannedAfter != scannedBefore,
-              MusicSourceScopeFingerprint.make(for: after) == pending.identityFingerprint else { return }
+              serverCatalogIdentity(for: after) == pending.identityFingerprint else { return }
         var markers = serverCatalogMarkers ?? loadServerCatalogMarkers()
         markers[source.id] = pending
         serverCatalogMarkers = markers

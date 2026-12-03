@@ -2005,7 +2005,6 @@ public enum LyricBilingualPairingPolicy {
         // 之外，译文于是留成独立一行 —— 它和原文时间戳相同又排在后面，
         // 高亮便落到译文上，原文的逐字扫光和点按都随之失效。
         guard isPairableSourceLine(source),
-              !appearsSpeakerAttributed(source.text),
               !isFullyBracketed(source.text),
               source.manualTranslation == nil,
               source.alternateManualTranslations.isEmpty else {
@@ -2018,8 +2017,9 @@ public enum LyricBilingualPairingPolicy {
         var companionTexts: [String] = []
         for companionIndex in cluster.dropFirst() {
             let companion = lines[companionIndex]
+            // 写了说话人的行只有和原文是同一个人时才可能是译文，否则是对唱的另一声部。
             guard isOrdinarySynchronizedLine(companion),
-                  !appearsSpeakerAttributed(companion.text),
+                  LyricSpeakerLabelPolicy.allowsPairing(sourceText: source.text, companionText: companion.text),
                   companion.manualTranslation == nil,
                   companion.alternateManualTranslations.isEmpty else {
                 return nil
@@ -2316,28 +2316,6 @@ public enum LyricBilingualPairingPolicy {
             }
         }
         return false
-    }
-
-    private static func appearsSpeakerAttributed(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-
-        guard let separator = trimmed.firstIndex(where: { $0 == ":" || $0 == "：" }) else {
-            return false
-        }
-        let prefix = trimmed[..<separator]
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        guard !prefix.isEmpty, prefix.count <= 16 else { return false }
-        if prefix.count == 1 { return true }
-
-        let compact = prefix.filter { $0.isLetter || $0.isNumber }
-        let speakerLabels: Set<String> = [
-            "male", "female", "man", "woman", "boy", "girl", "singer",
-            "lead", "backing", "chorus", "duet", "vocal", "voice",
-            "男", "女", "主唱", "副唱", "合唱", "和声", "独唱", "对唱",
-        ]
-        return speakerLabels.contains(compact)
     }
 
     /// 一行歌词的主体文字。

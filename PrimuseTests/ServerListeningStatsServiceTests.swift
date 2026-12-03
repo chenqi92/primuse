@@ -244,12 +244,14 @@ final class ServerListeningStatsServiceTests: XCTestCase {
             XCTAssertEqual(service.snapshot?.payload.accountFingerprint, "settings-v1")
             // Home's cached snapshot for navidrome-home remains intact and isolated.
             XCTAssertEqual(service.state(for: homeSource).snapshot, homeCached)
-            XCTAssertEqual(service.musicPayload(for: homeSource)?.tracks.first?.playCount, 3)
+            let cachedPayload = await service.musicPayload(for: homeSource)
+            XCTAssertEqual(cachedPayload?.tracks.first?.playCount, 3)
 
             // Manual refresh on Home updates disk + per-source state without hijacking Settings' active sourceID.
             await service.refreshSourceSnapshot(homeSource)
             XCTAssertEqual(service.sourceID, settingsSource.id)
-            XCTAssertEqual(service.musicPayload(for: homeSource)?.tracks.first?.playCount, 100)
+            let refreshedPayload = await service.musicPayload(for: homeSource)
+            XCTAssertEqual(refreshedPayload?.tracks.first?.playCount, 100)
         }
     }
 

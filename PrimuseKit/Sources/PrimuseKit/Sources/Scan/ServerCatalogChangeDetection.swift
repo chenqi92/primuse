@@ -189,8 +189,17 @@ public enum ServerCatalogAutoRefreshPolicy {
     /// server's catalogue to change.
     ///
     /// 1: Subsonic `replayGain`. 2: OpenSubsonic album `releaseTypes`.
+    /// 飞牛 1：CUE 分轨按整轨时间线补上起止时间（之前存下的分轨没有起点，每首都从整轨开头放）。
     public static func catalogFieldRevision(for type: MusicSourceType) -> Int {
-        type.isSubsonicFamily ? 2 : 0
+        if type.isSubsonicFamily { return 2 }
+        return type == .fnMusic ? 1 : 0
+    }
+
+    /// 自动刷新记下的源身份：源的范围指纹加上连接器的字段版本，版本升了就当身份变了，刷新一次。
+    /// 版本为 0 时原样返回范围指纹，已有的记录不受影响。
+    public static func identityFingerprint(scope: String, type: MusicSourceType) -> String {
+        let fieldRevision = catalogFieldRevision(for: type)
+        return fieldRevision > 0 ? "\(scope)|fields\(fieldRevision)" : scope
     }
 }
 

@@ -302,10 +302,12 @@ extension GroupingMaintenance {
         let artistID = LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey(identity.artistName))
         let artistRef = try refs.artistRef(artistID, in: db)
         try db.cachedStatement(sql: """
-            INSERT INTO album (id, title, titleKey, artistRef, artistID, artistName, artistKey) VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO album (id, title, titleKey, titleSortKey, artistRef, artistID, artistName, artistKey)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """).execute(arguments: [
                 albumID, identity.albumTitle,
                 LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.key(for: identity.albumTitle)),
+                LibrarySortKey.nameKey(for: identity.albumTitle),
                 artistRef, artistID, identity.artistName,
                 LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.key(for: identity.artistName)),
             ])
@@ -537,16 +539,23 @@ extension GroupingMaintenance {
         guard let id = try String.fetchOne(db.cachedStatement(sql: "SELECT id FROM artistRef WHERE ref = ?"), arguments: [ref]) else {
             throw LibraryCatalogError.corruptRow
         }
+        let sortKey = LibrarySortKey.nameKey(for: name)
         try db.cachedStatement(sql: """
-            INSERT INTO artist (key, id, name, nameKey, firstRowid, firstOrdinal, songCount, albumCount, thumbnailPath)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO artist (key, id, name, nameKey, nameSortKey, firstRowid, firstOrdinal, songCount, albumCount, thumbnailPath)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(key) DO UPDATE SET id = excluded.id, name = excluded.name, nameKey = excluded.nameKey,
+                nameSortKey = excluded.nameSortKey,
                 firstRowid = excluded.firstRowid, firstOrdinal = excluded.firstOrdinal, songCount = excluded.songCount,
                 albumCount = excluded.albumCount, thumbnailPath = excluded.thumbnailPath
             """).execute(arguments: [
                 ref, id, name, LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.key(for: name)),
+                sortKey,
                 firstRowid, firstOrdinal, songCount, albumCount, thumbnailPath,
             ])
+        // 名字换成键相同的另一种写法(全角、组合字符的两种写法……)时,`artist_k_stale` 触发器分不出「新版写了同一个键」和
+        // 「旧版只改了名字」,会把键清成 NULL(NULL 排在最前)。新版在同一个事务里立刻补回;只改键列不会再触发它。
+        try db.cachedStatement(sql: "UPDATE artist SET nameSortKey = ? WHERE key = ? AND nameSortKey IS NULL")
+            .execute(arguments: [sortKey, ref])
         work.rowsWritten += 1
     }
 

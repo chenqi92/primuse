@@ -230,6 +230,8 @@ struct TVRoot: View {
     @State private var suppressesFocusDrivenTabSelection = false
     @State private var modalFocusRecoveryGeneration = 0
     @State private var hasChildModalPresentation = false
+    @State private var isModalPresentationActive = false
+    @State private var wasModalOpenedFromTabBar = false
     @State private var certificateTrustStore = TVServerCertificateTrustStore.shared
 
     init() {
@@ -360,8 +362,7 @@ struct TVRoot: View {
             ZStack(alignment: .top) {
                 TVColor.bg.ignoresSafeArea()
 
-                // 顶栏叠在页面上面,每一页自己让出顶栏的高度(全屏播放页不让):进出播放页时
-                // 新旧两页各按自己的版面交叠过渡,不会因为顶栏收放整块上下跳。
+                // 顶栏叠在页面上方,各页自留顶栏高度(全屏播放页不留),进出播放页时各自交叠过渡不跳动。
                 TVTabContent(
                     selection: tab,
                     order: visibleTabs,
@@ -391,7 +392,7 @@ struct TVRoot: View {
                     focusRequest: tabFocusRequest,
                     allowsFocusDrivenSelection: !hidesTabBar && !suppressesFocusDrivenTabSelection && !isRoutingToScrubber,
                     onFocusChanged: tabBarFocusChanged,
-                    onSettings: { showSettings = true }
+                    onSettings: { wasModalOpenedFromTabBar = true; showSettings = true }
                 )
                 // 播放页全屏:顶栏淡出并退出焦点,上键不会再误切到别的页。
                 // 不从层级里拿掉,离开播放页时它的焦点回调还要接得住。
@@ -401,6 +402,7 @@ struct TVRoot: View {
                 .disabled(hidesTabBar)
                 .accessibilityHidden(hidesTabBar)
                 .zIndex(1)
+                TVCatalogProgressOverlay()
             }
         }
         // 第一次有了资料库里自己下载的播客:默认收着的播客页亮出来一次。这些文件原先在有声页,
@@ -883,22 +885,29 @@ struct TVRoot: View {
         ].filter { $0 }.count
     }
 
-    /// `restoresContentFocus` 为 false 时弹层关闭后不改焦点,只在收起期间压住顶栏的
-    /// 焦点换页 —— 焦点由弹出它的那一页自己放回。
+    /// `restoresContentFocus` 为 false 时弹层关闭后不改焦点,只在收起期间压住顶栏的焦点换页 —— 焦点由弹出它的那一页自己放回。
     private func modalActivityChanged(_ active: Bool, restoresContentFocus: Bool = true) {
+        if active && !isModalPresentationActive && isTabBarFocused {
+            wasModalOpenedFromTabBar = true
+        }
+        isModalPresentationActive = active
         modalFocusRecoveryGeneration &+= 1
         let generation = modalFocusRecoveryGeneration
         suppressesFocusDrivenTabSelection = true
         guard !active else { return }
+        let openedFromTabBar = wasModalOpenedFromTabBar
+        wasModalOpenedFromTabBar = false
 
         Task { @MainActor in
             await Task.yield()
             guard generation == modalFocusRecoveryGeneration else { return }
             if restoresContentFocus {
-                if TVContentFocusRoutingPolicy.target(
-                    for: focusRoutingTab(tab),
-                    nowPlayingMode: nowPlayingFocusMode
-                ) != nil {
+                if openedFromTabBar {
+                    contentFocusRouting.returnToTabs()
+                    nowPlayingFocusRequest = nil
+                    searchFocusRequest = nil
+                    if !isTabBarFocused { returnFocusToTabs() }
+                } else if TVContentFocusRoutingPolicy.target(for: focusRoutingTab(tab), nowPlayingMode: nowPlayingFocusMode) != nil {
                     requestContentFocus(from: tab)
                 } else {
                     returnFocusToTabs()
@@ -1213,64 +1222,6 @@ enum TVPlayerReturnPolicy {
     }
 }
 
-enum TVTabFocusSelectionPolicy {
-    static let highlightDuration: TimeInterval = 0.18
-
-    static func contentDestination(focused: TVRoot.Tab, active: TVRoot.Tab) -> TVRoot.Tab {
-        focused == .nowPlaying ? active : focused
-    }
-
-    static func settledSelection(_ selection: TVRoot.Tab?) async -> TVRoot.Tab? {
-        guard let selection else { return nil }
-        // 先让焦点高亮到位，再创建目标页，避免首屏布局打断横向导航。
-        do { try await Task.sleep(for: .milliseconds(220)) } catch { return nil }
-        return Task.isCancelled ? nil : selection
-    }
-
-    static func selection(
-        focused: TVRoot.Tab?,
-        active: TVRoot.Tab,
-        allowsFocusDrivenSelection: Bool
-    ) -> TVRoot.Tab? {
-        guard allowsFocusDrivenSelection,
-              let focused,
-              focused != active,
-              // 正在播放是全屏页:焦点横扫顶栏时不能把人拽进去,只有按下才进。
-              focused != .nowPlaying else {
-            return nil
-        }
-        return focused
-    }
-}
-
-enum TVTabBarFocusTarget: Hashable {
-    case tab(TVRoot.Tab)
-    case settings
-
-    var tab: TVRoot.Tab? {
-        switch self {
-        case let .tab(tab): return tab
-        case .settings: return nil
-        }
-    }
-}
-
-/// tvOS 会按几何位置选择顶部栏入口；首次进入时收束到当前 tab，栏内横移不受影响。
-enum TVTabBarEntryFocusPolicy {
-    static func correctedTarget(
-        previous: TVTabBarFocusTarget?,
-        focused: TVTabBarFocusTarget?,
-        active: TVRoot.Tab
-    ) -> TVTabBarFocusTarget? {
-        guard previous == nil,
-              let focused,
-              focused != .tab(active) else {
-            return nil
-        }
-        return .tab(active)
-    }
-}
-
 // MARK: - 顶部 tab bar
 
 extension TVTabBarItem {
@@ -1327,12 +1278,11 @@ struct TVTabBar: View {
     @FocusState private var focusedTarget: TVTabBarFocusTarget?
     @State private var pendingProgrammaticFocusTarget: TVTabBarFocusTarget?
     @State private var selectionIntentRevision = 0
+    @State private var suppressedSelectionSnapshot: (active: TVRoot.Tab, focused: TVTabBarFocusTarget?)?
 
     private var pendingSelection: TVRoot.Tab? {
         TVTabFocusSelectionPolicy.selection(
-            focused: focusedTarget?.tab,
-            active: active,
-            allowsFocusDrivenSelection: allowsFocusDrivenSelection
+            focused: focusedTarget?.tab, active: active, allowsFocusDrivenSelection: allowsFocusDrivenSelection
         )
     }
 
@@ -1430,9 +1380,17 @@ struct TVTabBar: View {
         }
         .onChange(of: allowsFocusDrivenSelection) { _, allowsSelection in
             selectionIntentRevision &+= 1
-            // 弹层或播放页收起时留下的顶栏焦点只用于恢复，不能重放成一次换页。
-            if allowsSelection, focusedTarget != nil {
-                focusedTarget = .tab(active)
+            if !allowsSelection {
+                suppressedSelectionSnapshot = (active, focusedTarget)
+                return
+            }
+            let snapshot = suppressedSelectionSnapshot
+            suppressedSelectionSnapshot = nil
+            if let restored = TVTabFocusSelectionPolicy.restoredFocusAfterSuppression(
+                active: active, focused: focusedTarget,
+                suppressedActive: snapshot?.active, suppressedFocused: snapshot?.focused
+            ) {
+                focusedTarget = restored
             }
         }
         .onChange(of: focusRequest) {

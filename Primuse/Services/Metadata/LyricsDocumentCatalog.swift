@@ -437,10 +437,7 @@ enum LyricsDocumentCatalog {
     // MARK: - Reading
 
     private static func shouldReadEmbedded(_ song: Song, type: MusicSourceType?) -> Bool {
-        guard !song.isCueTrack, !song.isStreamDescriptor,
-              song.sourceID != AppleMusicLibraryIdentity.sourceID, !PodcastPlaybackSong.isEpisode(song),
-              let type else { return false }
-        return type == .local || type.supportsEmbeddedMetadataBackfill
+        EmbeddedLyricsProbePolicy.readsFile(for: song, sourceType: type)
     }
 
     private static func legacyFields(in record: EmbeddedLyricsAlternatives) -> [EmbeddedLyricField] {
@@ -456,7 +453,8 @@ enum LyricsDocumentCatalog {
         return fields
     }
 
-    private static func embeddedMetadata(for song: Song, archiveBytes: Data?, sourceManager: SourceManager) async throws -> FileMetadataReader.Metadata {
+    /// 播放时的内嵌歌词兜底（`EmbeddedLyricsProbe`）也读这一份，两边看到的内嵌歌词一样。
+    static func embeddedMetadata(for song: Song, archiveBytes: Data?, sourceManager: SourceManager) async throws -> FileMetadataReader.Metadata {
         let ext = song.fileFormat.rawValue
         if let bytes = archiveBytes, song.fileFormat == .flac {
             return await FileMetadataReader.RangeReadSession().read(from: bytes, fileExtension: ext)
@@ -663,11 +661,11 @@ enum LyricsDocumentCatalog {
         case "TTML":
             document = LyricsContentParser.serializeTTML(lines)
             keepLocalCopy = translated && !EmbeddedLyricsPrecedencePolicy.sameDocument(LyricsParser.parse(document), lines)
-        case "LRC", "ELRC":
-            keepLocalCopy = rich || (translated && !LyricManualTranslationPolicy.canPersistAsBilingualLRC(lines))
-            document = keepLocalCopy ? LyricsContentParser.serializeTTML(lines) : text
         case "TXT" where LyricsTimingLevel(lines: lines) == .plain && !rich && !translated:
             document = lines.map(\.text).joined(separator: "\n")
+        case "LRC", "ELRC", "TXT" where entry.isEmbedded && !["SYLT", "SLT"].contains(entry.name):
+            keepLocalCopy = rich || (translated && !LyricManualTranslationPolicy.canPersistAsBilingualLRC(lines))
+            document = keepLocalCopy ? LyricsContentParser.serializeTTML(lines) : text
         default:
             document = LyricsContentParser.serializeTTML(lines)
             keepLocalCopy = true

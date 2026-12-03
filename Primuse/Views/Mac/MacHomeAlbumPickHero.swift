@@ -201,6 +201,8 @@ struct MacHomeResumeSection: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(RadioStationsStore.self) private var radioStationsStore
     @State private var rowWidth: CGFloat = 0
+    /// 最近一次听的播客,在后台算好放这里(`podcastResumeRefresh`);第一个答案回来之前没有播客卡。
+    @State private var podcastResume: [PodcastResumeItem] = []
 
     private enum Card: Identifiable {
         case music(MusicSessionMemoryStore.Memory)
@@ -222,22 +224,25 @@ struct MacHomeResumeSection: View {
 
     var body: some View {
         let cards = resumeCards
-        if !cards.isEmpty {
-            VStack(alignment: .leading, spacing: PMSpace.m) {
-                Text("home_continue_spaces_title")
-                    .font(PMFont.sectionTitle)
-                    .tracking(-0.3)
-                    .foregroundStyle(PMColor.text)
+        Group {
+            if !cards.isEmpty {
+                VStack(alignment: .leading, spacing: PMSpace.m) {
+                    Text("home_continue_spaces_title")
+                        .font(PMFont.sectionTitle)
+                        .tracking(-0.3)
+                        .foregroundStyle(PMColor.text)
 
-                cardsLayout(cards)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                        guard abs(rowWidth - width) > 0.5 else { return }
-                        rowWidth = width
-                    }
+                    cardsLayout(cards)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                            guard abs(rowWidth - width) > 0.5 else { return }
+                            rowWidth = width
+                        }
+                }
+                .pmAppearFade(.contentAppear)
             }
-            .pmAppearFade(.contentAppear)
         }
+        .podcastResumeRefresh($podcastResume, limit: 1, library: library)
     }
 
     @ViewBuilder
@@ -304,7 +309,7 @@ struct MacHomeResumeSection: View {
             cardsBySpace[.spokenWord] = .book(entry.book, songs: entry.songs)
         }
 
-        if let recent = PodcastResumeItem.recent(in: library, limit: 1).first {
+        if let recent = podcastResume.first {
             candidates.append(ListeningResumeCandidate(space: .podcast, lastListenedAt: recent.position.updatedAt))
             cardsBySpace[.podcast] = .podcast(recent)
         }

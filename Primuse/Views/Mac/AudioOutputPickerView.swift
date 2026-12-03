@@ -399,10 +399,8 @@ struct MacSingAlongPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle(isOn: Binding(
-                get: { singAlong.isEnabled },
-                set: { singAlong.setEnabled($0) }
-            )) {
+            // 快照绑定:macOS 辅助功能会在后台线程读开关、滑块、选择器的绑定(见 `Binding(snapshot:set:)`)。
+            Toggle(isOn: Binding(snapshot: singAlong.isEnabled) { [singAlong] in singAlong.setEnabled($0) }) {
                 Text("sing_along_title")
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(PMColor.text)
@@ -700,10 +698,9 @@ struct MacVarispeedPanel: View {
                         .foregroundStyle(PMColor.textMuted)
                 }
                 Slider(
-                    value: Binding(
-                        get: { VarispeedPolicy.percentChange(forRate: rate) },
-                        set: { settings.setVarispeed(percentChange: $0) }
-                    ),
+                    value: Binding(snapshot: VarispeedPolicy.percentChange(forRate: rate)) { [settings] in
+                        settings.setVarispeed(percentChange: $0)
+                    },
                     in: VarispeedPolicy.percentChangeRange,
                     step: 0.5
                 )
@@ -727,10 +724,7 @@ struct MacVarispeedPanel: View {
                 Spacer()
                 Picker(
                     "",
-                    selection: Binding(
-                        get: { selectedSemitone },
-                        set: { settings.setVarispeed(semitones: $0) }
-                    )
+                    selection: Binding(snapshot: selectedSemitone) { [settings] in settings.setVarispeed(semitones: $0) }
                 ) {
                     ForEach(VarispeedPolicy.pitchPresets) { preset in
                         Text(verbatim: VarispeedText.semitoneWithPercentLabel(preset)).tag(preset.semitones)

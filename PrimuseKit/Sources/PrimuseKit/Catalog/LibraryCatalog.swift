@@ -34,6 +34,8 @@ public final class LibraryCatalog: @unchecked Sendable {
     /// `bulkInsert` 跨批复用的整数引用与艺人解析结果(写事务串行,不会并发用)。
     let bulkLoadRefs = CatalogRefCache()
     let bulkLoadMemo = GroupingMaintenance.RowValueMemo()
+    /// 打开时给每个连接追加的设置(只有测试给);之后另开的连接(索引验证用的那条)照样要执行。
+    let connectionExtraPrepare: (@Sendable (Database) throws -> Void)?
     /// 按 id 读一行专用的只读连接,第一次用到时才打开(见 `pointRead`)。
     private let pointReaderLock = NSLock()
     private var pointReader: DatabaseQueue?
@@ -112,11 +114,20 @@ public final class LibraryCatalog: @unchecked Sendable {
 
     /// 打开(不存在就新建)目录。打开只做迁移检查与 meta 读取,与曲库大小无关;
     /// 系统语言或系统版本与建索引时不同时拆掉本地化排序索引、记成待建(后台补建,打开不等它)。
-    public init(
+    public convenience init(
         path: String, locale: Locale = .current,
         systemVersion: String = ProcessInfo.processInfo.operatingSystemVersionString
     ) throws {
+        try self.init(path: path, locale: locale, systemVersion: systemVersion, extraPrepare: nil)
+    }
+
+    /// `extraPrepare`:只给测试用,在每个连接上排在 GRDB 自带设置之后执行(例如换掉本地化比较,造出内部不一致的索引)。
+    init(
+        path: String, locale: Locale, systemVersion: String,
+        extraPrepare: (@Sendable (Database) throws -> Void)?
+    ) throws {
         self.path = path
+        connectionExtraPrepare = extraPrepare
         var configuration = Configuration()
         configuration.label = "Primuse library catalog"
         configuration.busyMode = .timeout(5)
@@ -129,7 +140,9 @@ public final class LibraryCatalog: @unchecked Sendable {
                 PRAGMA threads = \(LibraryCatalogSchema.sorterThreads);
                 PRAGMA journal_size_limit = \(SQLiteDiskReclaim.walLimitBytes);
                 """)
+            Self.traceSlowStatements(on: db, connection: "pool")
         }
+        if let extraPrepare { configuration.prepareDatabase(extraPrepare) }
         pool = try DatabasePool(path: path, configuration: configuration)
         reader = pool
         frozenFrom = nil
@@ -152,6 +165,9 @@ public final class LibraryCatalog: @unchecked Sendable {
             if stored == nil {
                 try Self.setMeta(MetaKey.collationLocale, identifier, in: db)
                 try Self.setMeta(MetaKey.collationSystem, systemVersion, in: db)
+                // 新建的空目录没有可验证的:直接记成这个身份下已验证,不必为它排一次后台验证。
+                try Self.markLocalizedIndexesVerifiedIfEmpty(in: db)
+                try Self.markMatchKeysVerifiedIfEmpty(in: db)
             } else if stored != identifier || storedSystem != systemVersion {
                 // GRDB 的本地化比较跟随当前语言,也跟随系统自带的排序数据:换了语言、升级了系统(或者这份目录是
                 // 还没记系统版本的旧版建的),索引里的先后都要重排。不重排,之后往这些索引里增删行会报
@@ -163,6 +179,8 @@ public final class LibraryCatalog: @unchecked Sendable {
                 // 没补齐之前依赖这些索引的查询照样给出正确的先后,只是整表排序(见 `sortIndexIsAvailable`)。
                 let startedAt = ProcessInfo.processInfo.systemUptime
                 let count = try Self.dropLocalizedIndexes(in: db)
+                // 隔离名单和「已验证」记号都是按旧身份记的:新身份下这些索引重新有一次机会(补建之后再验证一遍)。
+                try Self.clearIndexQuarantine(in: db)
                 try Self.setMeta(MetaKey.sortIndexesPending, "1", in: db)
                 try Self.setMeta(MetaKey.collationLocale, identifier, in: db)
                 try Self.setMeta(MetaKey.collationSystem, systemVersion, in: db)
@@ -183,12 +201,18 @@ public final class LibraryCatalog: @unchecked Sendable {
                 try Self.setMeta(MetaKey.sortIndexesDeferred, "0", in: db)
                 try Self.notePendingSortIndexes(in: db)
             }
+            // 标题排序的二进制键索引:缺的记成待建(后台补建),旧的 `song_sort_title` 在新的已经在时拆掉。
+            try Self.dropLegacyTitleIndexIfSuperseded(in: db)
+            try Self.noteKeyedTitleIndexPendingIfMissing(in: db)
+            // 专辑墙、艺人列表的键列:缺的补上(几乎不花时间),空表当场切换,有数据的留给后台补键。
+            try Self.ensureNameSortKeys(in: db)
             return dropped
         }
     }
 
     private init(frozenFrom base: LibraryCatalog, snapshot: DatabaseSnapshotPool) {
         path = base.path
+        connectionExtraPrepare = base.connectionExtraPrepare
         pool = base.pool
         reader = snapshot
         frozenFrom = base
@@ -249,6 +273,7 @@ public final class LibraryCatalog: @unchecked Sendable {
                     PRAGMA cache_size = -\(LibraryScale.pointReaderCacheKiB);
                     PRAGMA mmap_size = \(LibraryScale.mmapSize);
                     """)
+                Self.traceSlowStatements(on: db, connection: "by-id")
             }
             let opened = try DatabaseQueue(path: base.path, configuration: configuration)
             base.pointReader = opened
@@ -300,6 +325,10 @@ public final class LibraryCatalog: @unchecked Sendable {
             try db.execute(sql: "DROP INDEX IF EXISTS \(index.name)")
             dropped += 1
         }
+        // 旧版的标题索引已不在登记表里,但旧版建的目录里还有它:同样按旧排序建的,一并拆。
+        if try dropLegacyTitleIndex(in: db) { dropped += 1 }
+        // 专辑墙、艺人列表的旧索引(`album_title`、`artist_name`)同理:不再补建,切换之后墙走键的索引。
+        dropped += try dropLegacyNameIndexes(in: db)
         let definitions = try String.fetchAll(
             db, sql: "SELECT sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"
         )
@@ -342,6 +371,8 @@ public final class LibraryCatalog: @unchecked Sendable {
         let previous = try revision(in: db)
         let next = previous &+ 1
         try setMeta(MetaKey.revision, String(next), in: db)
+        // 标题主体的键随修订号接力(见 `LibraryCatalog+MatchKeys.swift`):旧版的写不做这一步,记号就对不上。
+        try advanceMatchKeyChain(previous: previous, next: next, in: db)
         try noteDiscoveryRevision(previous: previous, next: next, relevant: discoveryRelevant, in: db)
         return next
     }

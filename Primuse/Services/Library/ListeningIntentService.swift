@@ -210,7 +210,7 @@ extension ListeningIntentService {
         refreshSmartPlaylists(library: library)
         updateRankingIfNeeded(now: now)
         let generation = library.musicSongsRevision
-        let interval = ListeningIntentEngine.refreshInterval(songCount: library.catalogMusicSongCount())
+        let interval = ListeningIntentEngine.refreshInterval(songCount: library.musicSongCountForThrottling())
         // 停用集合与 `musicSongs` 在同一拍里换上,看到集合变了时数组已经是新的。
         let disabledSourceIDs = library.disabledSourceIDs
         let sourcesChanged = disabledSourceIDs != countedDisabledSourceIDs
@@ -258,7 +258,9 @@ extension ListeningIntentService {
                 do {
                     let fromCatalog = try await withTaskCancellationHandler {
                         try await resolvedReader.read { catalog -> LightingResult? in
-                            try Self.lighting(
+                            let job = HeavyJobLedger.begin("intents.lighting")
+                            defer { HeavyJobLedger.end(job) }
+                            return try Self.lighting(
                                 history: Self.history(entries, now: now), intents: intents, curatedIntents: curatedIntents,
                                 computesPersonal: computesPersonal, libraryGeneration: generation, isCancelled: isCancelled,
                                 profile: { try ListeningProfile.build(catalog: catalog, scope: .visibleMusic, history: $0, isCancelled: isCancelled) },

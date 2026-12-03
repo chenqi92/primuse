@@ -617,6 +617,21 @@ public enum SourceArtworkPolicy {
             || SynologyAudioStationCoverReference(rawValue: reference) != nil
     }
 
+    public static func hasReference(sourceID: String?, reference: String?) -> Bool {
+        guard let reference, !reference.isEmpty else { return false }
+        if isOpaqueCoverReference(reference) {
+            return sourceID?.isEmpty == false
+        }
+        guard reference.contains("/") else { return false }
+        if SubsonicArtworkPolicy.coverArtID(reference: reference) != nil {
+            return sourceID?.isEmpty == false
+        }
+        if let url = URLComponents(string: reference), let scheme = url.scheme?.lowercased() {
+            return scheme == "https" || scheme == "http"
+        }
+        return sourceID?.isEmpty == false
+    }
+
     public static func cacheID(sourceID: String?, reference: String?, maximumPixels: Int) -> String? {
         guard let reference, !reference.isEmpty else { return nil }
         let isOpaque = isOpaqueCoverReference(reference)

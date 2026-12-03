@@ -1197,7 +1197,7 @@ final class ListeningFeaturesTests: XCTestCase {
         var finishedRounds = 0
         var requests = 0
         let sync = TingReaderProgressSyncCoordinator(
-            defaults: try makeDefaults(), store: store, sources: { [source] }, songs: { _ in songs },
+            defaults: try makeDefaults(), store: store, sources: { [source] }, songs: { _, _ in songs },
             fetch: { _ in requests += 1; return records }, protectedSongID: { "playing" },
             didAdopt: { adopted.append($0.id) },
             didFinishAdopting: { finishedRounds += 1 }
@@ -1467,11 +1467,11 @@ final class ListeningFeaturesTests: XCTestCase {
             throw URLError(.notConnectedToInternet)
         }
         let sync = TingReaderProgressSyncCoordinator(defaults: defaults, store: store,
-            sources: { [source] }, songs: { _ in [] }, fetch: fetch, protectedSongID: { nil })
+            sources: { [source] }, songs: { _, _ in [] }, fetch: fetch, protectedSongID: { nil })
         XCTAssertTrue(sync.isEnabled(for: source.id))
         sync.setEnabled(false, for: source.id)
         let reloaded = TingReaderProgressSyncCoordinator(defaults: defaults, store: store,
-            sources: { [source] }, songs: { _ in [] }, fetch: fetch, protectedSongID: { nil })
+            sources: { [source] }, songs: { _, _ in [] }, fetch: fetch, protectedSongID: { nil })
         XCTAssertFalse(reloaded.isEnabled(for: source.id))
         await reloaded.refresh()
         XCTAssertEqual(requests, 0)
@@ -1493,7 +1493,7 @@ final class ListeningFeaturesTests: XCTestCase {
         var loaded = false
         var requests = 0
         let sync = TingReaderProgressSyncCoordinator(defaults: try makeDefaults(), store: store,
-            sources: { [source] }, songs: { _ in loaded ? [chapter] : nil }, fetch: { _ in
+            sources: { [source] }, songs: { _, _ in loaded ? [chapter] : nil }, fetch: { _ in
                 requests += 1
                 return records
             }, protectedSongID: { nil })
@@ -1514,7 +1514,7 @@ final class ListeningFeaturesTests: XCTestCase {
         let records = try [tingProgress(chapter: "chapter", position: 500, at: Date())]
         var response: CheckedContinuation<[TingReaderListeningProgress], Error>?
         let sync = TingReaderProgressSyncCoordinator(defaults: try makeDefaults(), store: store,
-            sources: { [source] }, songs: { _ in [chapter] }, fetch: { _ in
+            sources: { [source] }, songs: { _, _ in [chapter] }, fetch: { _ in
                 try await withCheckedThrowingContinuation { response = $0 }
             }, protectedSongID: { nil })
         for changesAccount in [true, false] {

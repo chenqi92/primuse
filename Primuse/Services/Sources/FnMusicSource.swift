@@ -272,6 +272,10 @@ actor FnMusicSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
                         page += 1
                     }
                     let cueCatalog = try await cueGroups.resolvedCatalog(using: self.libraryClient)
+                    if let unlocated = FnMusicCueTrackGroups.unlocatedSummary(cueCatalog.tracks) {
+                        // 这些分轨没有起点，播放时从整轨开头放；记下数量和卡住的原因，方便对照反馈。
+                        plog("source=\(LogRedactionPolicy.digest(self.sourceID)) FN cue tracks without start \(unlocated)")
+                    }
                     let cueAlbumArtists = await self.albumArtistNames(for: cueCatalog.tracks)
                     for track in cueCatalog.tracks {
                         try Task.checkCancellation()

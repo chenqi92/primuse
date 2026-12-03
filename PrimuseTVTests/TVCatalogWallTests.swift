@@ -725,4 +725,26 @@ extension TVCatalogWallTests {
         XCTAssertNil(answer, "nothing was answered yet: the caller keeps its synchronous read")
         await fixture.library.stopCatalogMirror()
     }
+
+    func testAlbumWallAndRecommendationsShortCircuitWhenCatalogUnchanged() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let store = fixture.store
+
+        await store.prepareAlbumBrowseLayout(.artist)
+        let settledRevision = store.browseLayoutRevision
+        await store.prepareAlbumBrowseLayout(.artist)
+        XCTAssertEqual(store.browseLayoutRevision, settledRevision, "unchanged catalog must not rebuild album wall on tab return")
+
+        TVRecommendationCandidatesCache.shared.clear()
+        let first = await store.recommendationCandidates(limit: 8)
+        XCTAssertFalse(first.isEmpty)
+        let second = await store.recommendationCandidates(limit: 8)
+        XCTAssertEqual(second.map(\.id), first.map(\.id))
+
+        let homeAdded = store.recentlyAddedAlbumsForHome(includingExternalSongs: false)
+        XCTAssertEqual(homeAdded.map(\.id), store.recentlyAddedAlbums(includingExternalSongs: false).map(\.id))
+
+        await fixture.library.stopCatalogMirror()
+    }
 }
