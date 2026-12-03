@@ -109,6 +109,7 @@ struct ArtistDetailView: View {
     @State private var albumShelvesCache = ArtistAlbumShelvesCache()
     /// 歌曲模型不在内存里时从曲库目录取的两排专辑(`ArtistCatalogShelves`)。
     @State private var catalogShelves: ArtistCatalogShelves?
+    @State private var similarArtists: [Artist] = []
     @State private var songsCache = ArtistSongsCache()
     @State private var loadedSongs = CatalogGroupSongs()
     #if os(macOS)
@@ -341,12 +342,9 @@ struct ArtistDetailView: View {
                   !Task.isCancelled else { return }
             catalogShelves = loaded
         }
-        .onChange(of: library.visibleSongCollectionRevision) { _, _ in
-            refreshListeningSnapshot()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseListeningStatsDidChange)) { _ in
-            refreshListeningSnapshot()
-        }
+        .artistSimilarArtistsLoader(artist: artist, similarArtists: $similarArtists)
+        .onChange(of: library.visibleSongCollectionRevision) { _, _ in refreshListeningSnapshot() }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseListeningStatsDidChange)) { _ in refreshListeningSnapshot() }
         .navigationDestination(isPresented: $showsAllSongs) {
             ArtistAllSongsView(artist: artist, initialLocationID: allSongsLocationID)
         }
@@ -505,9 +503,8 @@ struct ArtistDetailView: View {
                             }
                         }
                     }
-                    if !songs.isEmpty {
-                        allSongsLink.padding(.horizontal, 20)
-                    }
+                    if !similarArtists.isEmpty { ArtistSimilarArtistsSectionView(similarArtists: similarArtists) }
+                    if !songs.isEmpty { allSongsLink.padding(.horizontal, 20) }
                 }
             }
             .padding(.top, heightClass.isCompact ? 26 : 14)
@@ -841,6 +838,7 @@ struct ArtistDetailView: View {
                                 }
                             }
                         }
+                        if !similarArtists.isEmpty { ArtistSimilarArtistsSectionView(similarArtists: similarArtists) }
                         if !songs.isEmpty { allSongsLink }
                     }
                 }

@@ -8585,3 +8585,6 @@
 "custom_header_error_invalid_value" = "值里不能包含换行或空字符。";
 "custom_header_error_value_too_long" = "值太长(最多 4,096 字节)。";
 "custom_header_error_too_many" = "最多只能添加 16 个请求头。";
+"artist_similar_artists" = "曲库中的相似艺人";
+"artist_similar_artists_setting" = "在艺人页显示相似艺人";
+"artist_similar_artists_setting_footer" = "开启后，会将当前艺人名称发送到 Last.fm，以查找曲库中已有的相似艺人。会遵循离线、低数据模式和仅 Wi-Fi 设置。";

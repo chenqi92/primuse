@@ -8254,3 +8254,6 @@
 "custom_header_error_invalid_value" = "The value cannot contain line breaks or null characters.";
 "custom_header_error_value_too_long" = "The value is too long (4,096 bytes at most).";
 "custom_header_error_too_many" = "At most 16 headers can be added.";
+"artist_similar_artists" = "Similar Artists in Library";
+"artist_similar_artists_setting" = "Show Similar Artists in Library";
+"artist_similar_artists_setting_footer" = "When enabled, sends the current artist name to Last.fm to find similar artists already in your library. Respects offline, Low Data Mode, and Wi-Fi-only settings.";

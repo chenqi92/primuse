@@ -4244,12 +4244,10 @@ private struct MacSTScrapingView: View {
         MacSTSection(String(localized: "scraper_options")) {
             MacSTGroup {
                 MacSTRow(Lz("Auto-Fetch Online Lyrics"), hint: Lz("When a song has no lyrics locally or in its source, ask the enabled lyrics sources once")) {
-                    MacSTToggle(isOn: Binding(
-                        snapshot: scraperSettings.autoFetchOnlineLyrics,
-                        set: { scraperSettings.autoFetchOnlineLyrics = $0 }
-                    ))
+                    MacSTToggle(isOn: Binding(snapshot: scraperSettings.autoFetchOnlineLyrics, set: { scraperSettings.autoFetchOnlineLyrics = $0 }))
                 }
                 .settingsAnchor("scraping.autoOnlineLyrics")
+                SimilarArtistsSettingsRow()
                 MacSTRow(Lz("Enabled Sources")) {
                     MacSTInfoText(text: "\(scraperSettings.enabledSources.count) / \(scraperSettings.sources.count)")
                     MacSTButton(title: Lz("Restore Defaults"), destructive: true) {

@@ -8398,3 +8398,6 @@
 "custom_header_error_invalid_value" = "ค่าต้องไม่มีการขึ้นบรรทัดใหม่หรืออักขระ null";
 "custom_header_error_value_too_long" = "ค่ายาวเกินไป (สูงสุด 4,096 ไบต์)";
 "custom_header_error_too_many" = "เพิ่มส่วนหัวได้สูงสุด 16 รายการ";
+"artist_similar_artists" = "ศิลปินที่คล้ายกันในคลังเพลง";
+"artist_similar_artists_setting" = "แสดงศิลปินที่คล้ายกันในหน้าศิลปิน";
+"artist_similar_artists_setting_footer" = "เมื่อเปิดใช้งาน จะส่งชื่อศิลปินปัจจุบันไปยัง Last.fm เพื่อค้นหาศิลปินที่คล้ายกันที่มีอยู่แล้วในคลังเพลงของคุณ โดยปฏิบัติตามการตั้งค่าออฟไลน์ โหมดประหยัดข้อมูล และ Wi-Fi เท่านั้น";

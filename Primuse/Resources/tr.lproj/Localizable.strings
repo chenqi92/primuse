@@ -8398,3 +8398,6 @@
 "custom_header_error_invalid_value" = "Değer satır sonu veya boş karakter içeremez.";
 "custom_header_error_value_too_long" = "Değer çok uzun (en fazla 4.096 bayt).";
 "custom_header_error_too_many" = "En fazla 16 üstbilgi eklenebilir.";
+"artist_similar_artists" = "Arşivdeki Benzer Sanatçılar";
+"artist_similar_artists_setting" = "Sanatçı sayfalarında benzer sanatçıları göster";
+"artist_similar_artists_setting_footer" = "Etkinleştirildiğinde, arşivinizde zaten bulunan benzer sanatçıları bulmak için geçerli sanatçı adını Last.fm'e gönderir. Çevrimdışı, Düşük Veri Modu ve yalnızca Wi-Fi ayarlarına uyar.";

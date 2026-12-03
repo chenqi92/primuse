@@ -8398,3 +8398,6 @@
 "custom_header_error_invalid_value" = "O valor não pode conter quebras de linha nem caracteres nulos.";
 "custom_header_error_value_too_long" = "O valor é longo demais (máximo de 4.096 bytes).";
 "custom_header_error_too_many" = "É possível adicionar no máximo 16 cabeçalhos.";
+"artist_similar_artists" = "Artistas semelhantes na biblioteca";
+"artist_similar_artists_setting" = "Mostrar artistas semelhantes nas páginas de artistas";
+"artist_similar_artists_setting_footer" = "Quando ativada, envia o nome do artista atual para a Last.fm para encontrar artistas semelhantes que já estão na sua biblioteca. Respeita as configurações offline, de Modo de Economia de Dados e somente Wi-Fi.";

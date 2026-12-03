@@ -8469,3 +8469,6 @@
 "custom_header_error_invalid_value" = "值裡不能包含換行或空字元。";
 "custom_header_error_value_too_long" = "值太長(最多 4,096 位元組)。";
 "custom_header_error_too_many" = "最多只能新增 16 個請求標頭。";
+"artist_similar_artists" = "資料庫中的相似藝人";
+"artist_similar_artists_setting" = "在藝人頁面顯示相似藝人";
+"artist_similar_artists_setting_footer" = "開啟後，會將目前藝人名稱傳送到 Last.fm，以尋找資料庫中已有的相似藝人。會遵循離線、低數據模式和僅 Wi-Fi 設定。";

@@ -8398,3 +8398,6 @@
 "custom_header_error_invalid_value" = "मान में लाइन ब्रेक या नल वर्ण नहीं हो सकते।";
 "custom_header_error_value_too_long" = "मान बहुत लंबा है (अधिकतम 4,096 बाइट)।";
 "custom_header_error_too_many" = "अधिकतम 16 हेडर जोड़े जा सकते हैं।";
+"artist_similar_artists" = "लाइब्रेरी में समान कलाकार";
+"artist_similar_artists_setting" = "कलाकार पृष्ठों पर समान कलाकार दिखाएँ";
+"artist_similar_artists_setting_footer" = "चालू करने पर, वर्तमान कलाकार का नाम Last.fm पर भेजा जाता है ताकि आपकी लाइब्रेरी में मौजूद समान कलाकार मिल सकें। यह ऑफ़लाइन, लो डेटा मोड और केवल Wi-Fi सेटिंग्स का पालन करता है।";

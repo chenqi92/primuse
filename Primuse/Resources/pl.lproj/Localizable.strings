@@ -8398,3 +8398,6 @@
 "custom_header_error_invalid_value" = "Wartość nie może zawierać podziałów wiersza ani znaków null.";
 "custom_header_error_value_too_long" = "Wartość jest za długa (maksymalnie 4096 bajtów).";
 "custom_header_error_too_many" = "Można dodać co najwyżej 16 nagłówków.";
+"artist_similar_artists" = "Podobni wykonawcy w bibliotece";
+"artist_similar_artists_setting" = "Pokaż podobnych wykonawców na stronach wykonawców";
+"artist_similar_artists_setting_footer" = "Po włączeniu wysyła nazwę bieżącego wykonawcy do Last.fm, aby znaleźć podobnych wykonawców już obecnych w Twojej bibliotece. Respektuje tryb offline, tryb niskiego transferu danych i ustawienia tylko Wi-Fi.";

@@ -8398,3 +8398,6 @@
 "custom_header_error_invalid_value" = "لا يمكن أن تحتوي القيمة على فواصل أسطر أو أحرف فارغة.";
 "custom_header_error_value_too_long" = "القيمة طويلة جدًا (4096 بايت كحد أقصى).";
 "custom_header_error_too_many" = "يمكن إضافة 16 رأسًا كحد أقصى.";
+"artist_similar_artists" = "فنانون مشابهون في المكتبة";
+"artist_similar_artists_setting" = "إظهار الفنانين المشابهين في صفحات الفنانين";
+"artist_similar_artists_setting_footer" = "عند التفعيل، يتم إرسال اسم الفنان الحالي إلى Last.fm للعثور على فنانين مشابهين موجودين بالفعل في مكتبتك. يحترم إعدادات عدم الاتصال ونمط البيانات المنخفضة وWi-Fi فقط.";

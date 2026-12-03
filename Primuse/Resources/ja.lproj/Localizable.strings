@@ -8493,3 +8493,6 @@
 "custom_header_error_invalid_value" = "値に改行や NUL 文字は使えません。";
 "custom_header_error_value_too_long" = "値が長すぎます(最大4,096バイト)。";
 "custom_header_error_too_many" = "ヘッダーは最大16個まで追加できます。";
+"artist_similar_artists" = "ライブラリ内の似ているアーティスト";
+"artist_similar_artists_setting" = "アーティストページに似ているアーティストを表示";
+"artist_similar_artists_setting_footer" = "オンにすると、表示中のアーティスト名を Last.fm に送信して、ライブラリ内にある似ているアーティストを探します。オフライン、省データモード、Wi-Fi のみ設定に従います。";

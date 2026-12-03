@@ -8398,3 +8398,6 @@
 "custom_header_error_invalid_value" = "El valor no puede contener saltos de línea ni caracteres nulos.";
 "custom_header_error_value_too_long" = "El valor es demasiado largo (máximo 4.096 bytes).";
 "custom_header_error_too_many" = "Se pueden agregar como máximo 16 encabezados.";
+"artist_similar_artists" = "Artistas similares en la biblioteca";
+"artist_similar_artists_setting" = "Mostrar artistas similares en páginas de artistas";
+"artist_similar_artists_setting_footer" = "Cuando está activada, envía el nombre del artista actual a Last.fm para buscar artistas similares que ya estén en tu biblioteca. Respeta el modo sin conexión, el modo de ahorro de datos y la opción Solo Wi-Fi.";
