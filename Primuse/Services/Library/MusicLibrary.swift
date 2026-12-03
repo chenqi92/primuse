@@ -3391,6 +3391,8 @@ final class MusicLibrary {
     private(set) var pendingPlaylistIdentities: [String: [PendingSongIdentity]] = [:]
     private var pendingHistoryIdentities: [PendingSongIdentity] = []
     @ObservationIgnored private var pendingIdentityFlushTask: Task<Void, Never>?
+    /// 上一次读遍目录一个也没认领到时的样子;身份和目录都没变,下一次后台重试不再整库读(见 `flushPendingIdentitiesOutsideTheModel`)。
+    @ObservationIgnored var pendingIdentityCatalogMiss: PendingIdentityCatalogMiss?
     private(set) var playlistPendingEntries: [String: PlaylistPendingEntry] = [:] {
         didSet { playlistPendingRevision &+= 1 }
     }

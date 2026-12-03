@@ -238,7 +238,7 @@ final class SearchExperienceUITests: XCTestCase {
     }
 
     func testArtistAlbumsExpandInlineAndStayExpandedAfterOpeningAlbum() {
-        assertArtistAlbumsExpandInline(collection: "releases")
+        assertArtistAlbumsExpandInline(collection: "albums")
     }
 
     func testArtistAppearsOnAlbumsExpandInlineAndStayExpandedAfterOpeningAlbum() {
@@ -279,7 +279,7 @@ final class SearchExperienceUITests: XCTestCase {
         for _ in 0..<4 where !firstAlbum.isHittable { app.swipeUp() }
         XCTAssertTrue(firstAlbum.isHittable)
         XCTAssertLessThan(firstAlbum.frame.width, 150, "Expanded album cards should remain compact")
-        if collection == "releases" {
+        if collection == "albums" {
             let thirdAlbum = albums.element(boundBy: 2)
             XCTAssertTrue(thirdAlbum.exists)
             XCTAssertEqual(firstAlbum.frame.minY, thirdAlbum.frame.minY, accuracy: 1,

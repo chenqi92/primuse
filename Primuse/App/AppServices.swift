@@ -2450,8 +2450,8 @@ final class AppServices {
             guard existing.isEnabled, !existing.isDeleted, LocalImportService.isManagedSource(existing) else { return }
             if !hasPendingScan && !hasPendingCheckpoint {
                 guard let incomplete = await Self.sourceHasIncompleteDurations(sourceID, library: musicLibrary) else {
-                    // 模型不在、目录也答不了:等装好再来(与以前相同)。
-                    musicLibrary.onReady { [weak self] in self?.resumePendingLocalImportScanIfNeeded() }
+                    // 目录答不了:隔一段再来(曲库已可用时交给 `onReady` 会当场又来、空转,PM-NTWKF2)。
+                    musicLibrary.retryWhenTheCatalogMayAnswer { [weak self] in self?.resumePendingLocalImportScanIfNeeded() }
                     return
                 }
                 guard incomplete else { return }

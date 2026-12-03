@@ -1369,6 +1369,8 @@ struct TVArtistDetailView: View {
     /// 歌曲行与专辑卡片共用:歌曲行的值是歌曲 id,专辑卡片见 `albumFocusID`。
     @FocusState private var focusedSongID: String?
     @State private var albumShelves: TVArtistAlbumShelves?
+    /// 几排专辑的先后与显隐,跟着 iPhone / Mac 艺人页的「调整区块」(经 iCloud 同步到这里)。
+    @AppStorage(ArtistPageSectionLayout.storageKey) private var sectionLayoutRawValue = ""
     /// 在这一页上打开的专辑页。
     @State private var selectedAlbum: TVAlbum?
     /// 打开专辑页的那张卡片:专辑页按 Menu 关掉时焦点回到它,在专辑页里开播时记下它。
@@ -1446,7 +1448,8 @@ struct TVArtistDetailView: View {
                         LazyVStack(alignment: .leading, spacing: 10) {
                             TVLibraryInsightBlock(subject: insightIdentity, details: insightDetails)
                             if let albumShelves {
-                                ForEach(albumShelves.shelves) { shelf in
+                                let layout = ArtistPageSectionLayout.decode(sectionLayoutRawValue)
+                                ForEach(layout.arranged(albumShelves.shelves, on: .tvOS, section: { $0.kind })) { shelf in
                                     albumShelf(shelf)
                                 }
                             }
@@ -1505,7 +1508,7 @@ struct TVArtistDetailView: View {
     /// 每排自成焦点区:从上一排靠右的卡片往下按,这一排卡片少、正下方没有卡片时也能进来。
     private func albumShelf(_ shelf: TVArtistAlbumShelves.Shelf) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            TVEyebrow(text: Self.shelfTitle(shelf.kind))
+            TVEyebrow(text: NSLocalizedString(shelf.kind.titleKey, comment: ""))
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 18) {
                     ForEach(shelf.albums) { album in
@@ -1541,19 +1544,9 @@ struct TVArtistDetailView: View {
         }
     }
 
-    private static func shelfTitle(_ kind: TVArtistAlbumShelves.Kind) -> String {
-        switch kind {
-        case let .release(category): return NSLocalizedString(category.titleKey, comment: "")
-        case .appearsOn: return String(localized: "artist_appears_on")
-        }
-    }
-
     /// 同一张专辑可以同时在「专辑」和「现场」两排里,焦点 id 带上排。
     private static func albumFocusID(_ kind: TVArtistAlbumShelves.Kind, albumID: String) -> String {
-        switch kind {
-        case let .release(category): return "artistAlbum:\(category.rawValue):\(albumID)"
-        case .appearsOn: return "artistAlbum:appearsOn:\(albumID)"
-        }
+        "artistAlbum:\(kind.rawValue):\(albumID)"
     }
 
     /// 发行的写年份(没写年份时写首数,同 iPhone);参与的是别人署名的,先写是谁的再写年份。
@@ -1563,13 +1556,11 @@ struct TVArtistDetailView: View {
         in kind: TVArtistAlbumShelves.Kind
     ) -> String {
         let year = album.year.flatMap { $0 > 0 ? String($0) : nil }
-        switch kind {
-        case .release:
-            return year ?? PMString("ext.tv.songsCount", album.songCount)
-        case .appearsOn:
+        if kind == .appearsOn {
             let parts: [String?] = [card.artist, year]
             return parts.compactMap { $0 }.joined(separator: " · ")
         }
+        return year ?? PMString("ext.tv.songsCount", album.songCount)
     }
 
     /// 「12 首 · 4 张专辑」;专辑数同 Mac 艺人页的口径(发行与参与合计)。

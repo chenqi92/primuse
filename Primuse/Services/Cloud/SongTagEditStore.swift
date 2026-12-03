@@ -59,6 +59,11 @@ final class SongTagEditStore {
     /// 曲库可用时起的启动那一轮(测试等它做完)。
     private(set) var launchPass: Task<LaunchPass, Never>?
     private static let writeQueue = DispatchQueue(label: "primuse.songTagEdits.write", qos: .utility)
+    #if DEBUG
+    /// 测试:启动检查问了几次目录;设成真时当目录答不了。
+    static var launchChecksForTesting = 0
+    static var launchCheckCatalogUnavailableForTesting = false
+    #endif
 
     private weak var library: MusicLibrary?
     private let fileURL: URL?
@@ -316,7 +321,8 @@ final class SongTagEditStore {
     func runLaunchPass() async -> LaunchPass {
         guard let library else { return .deferred }
         guard let work = await launchPassWorkOutsideTheModel(library) else {
-            library.onUsable { [weak self] in
+            // 曲库可用而目录答不了时不能交给 `onUsable`(当场又来一遍,迁移期间主线程空转,PM-NTWKF2)。
+            library.retryWhenTheCatalogMayAnswer { [weak self] in
                 guard let self else { return }
                 self.launchPass = Task { @MainActor [weak self] in await self?.runLaunchPass() ?? .deferred }
             }
@@ -333,6 +339,10 @@ final class SongTagEditStore {
 
     /// 从曲库目录判断启动那一轮有没有活(外层 nil:目录答不了;内层 nil:无事可做;非空或空数组:需补记的 id 列表并执行对账)。
     private func launchPassWorkOutsideTheModel(_ library: MusicLibrary) async -> [String]?? {
+        #if DEBUG
+        Self.launchChecksForTesting += 1
+        if Self.launchCheckCatalogUnavailableForTesting { return nil }
+        #endif
         guard let reader = await library.catalogReaderCaughtUp() else { return nil }
         let edited: Set<String>
         let present: Set<String>

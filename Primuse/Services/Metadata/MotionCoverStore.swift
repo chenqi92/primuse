@@ -146,7 +146,7 @@ extension MotionCoverStore {
         let library = AppServices.shared.musicLibrary
         Task { @MainActor [weak self] in
             guard let orphaned = await Self.orphanedAlbums(among: candidateAlbums, library: library) else {
-                library.onUsable { [weak self] in self?.removeBindings(ofOrphanedAlbumsAmong: candidateAlbums) }
+                library.retryWhenTheCatalogMayAnswer { [weak self] in self?.removeBindings(ofOrphanedAlbumsAmong: candidateAlbums) }
                 return
             }
             self?.removeBindings(ofOrphanedAlbums: orphaned)

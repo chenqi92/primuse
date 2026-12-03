@@ -42,6 +42,7 @@ struct AlbumDetailView: View {
     @State private var songLocation = SongListLocation()
     /// 资料库里只收了几首的 Apple Music 专辑,按目录补全后的整张(见 `completeAlbum`)。
     @State private var appleMusicCompletion: AppleMusicAlbumCompletion?
+    @State private var loadedSongs = CatalogGroupSongs()
     /// 目录现拼的专辑取曲目这一趟走完了(没取到时显示说明,而不是一直转圈)。
     @State private var catalogAlbumLoadFinished = false
     #if os(macOS)
@@ -85,7 +86,7 @@ struct AlbumDetailView: View {
         .padding(.top, 12)
     }
 
-    private var songs: [Song] { library.albumSongs(album.id) }
+    private var songs: [Song] { loadedSongs.songs(for: .album(album.id)) } // 主线程外读好的那份,body 里不读目录
 
     private var albumArtists: [Artist] { library.linkedArtists(for: album) }
 
@@ -164,10 +165,6 @@ struct AlbumDetailView: View {
         AppleMusicCatalogAlbumIdentity.isCatalogAlbum(album.id)
     }
 
-    private var albumSongCount: Int {
-        albumSongs.count
-    }
-
     private var albumDuration: TimeInterval {
         albumSongs.reduce(0) { $0 + $1.duration.sanitizedDuration }
     }
@@ -232,7 +229,7 @@ struct AlbumDetailView: View {
     #if os(iOS)
     /// 整页底色取自这张专辑的封面 —— 跟封面视图挑的是同一首歌(优先用曲库目录记忆的首选封面歌)。
     private var artworkTintSong: Song? {
-        catalogArtworkSong ?? library.preferredArtworkSong(forAlbumID: album.id) ?? songs.first ?? albumSongs.first
+        catalogArtworkSong ?? MusicLibrary.preferredArtworkSong(among: songs) ?? albumSongs.first
     }
 
     private var tint: LibraryDetailTintStyle {
@@ -316,6 +313,7 @@ struct AlbumDetailView: View {
         .sheet(item: $serverMediaShareTarget) { target in
             ServerMediaShareSheet(target: target)
         }
+        .task(id: CatalogSongGroup.album(album.id).readKey(library: library)) { await loadedSongs.load(.album(album.id), library: library) }
         .task(id: songs.map(\.id)) {
             await loadAppleMusicCompletion()
         }
@@ -446,7 +444,7 @@ struct AlbumDetailView: View {
             iosHero(insets: insets)
         } content: {
             Group {
-                if isCatalogAlbum, discs.isEmpty {
+                if discs.isEmpty, isCatalogAlbum || !loadedSongs.isLoaded(.album(album.id)) {
                     catalogAlbumPlaceholder
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 40)
@@ -840,8 +838,8 @@ struct AlbumDetailView: View {
         var parts: [String] = []
         if let year = album.year { parts.append(String(year)) }
         // 目录现拼的专辑取到曲目之前不写「0 首」。
-        if albumSongCount > 0 {
-            parts.append(LibraryCountText.songs(albumSongCount))
+        if !albumSongs.isEmpty {
+            parts.append(LibraryCountText.songs(albumSongs.count))
             parts.append(formatDuration(albumDuration))
         }
         return parts.joined(separator: " \u{00B7} ")
@@ -1014,7 +1012,7 @@ struct AlbumDetailView: View {
                     }
                     macToolbar
 
-                    if albumSongs.isEmpty, isCatalogAlbum {
+                    if albumSongs.isEmpty, isCatalogAlbum || !loadedSongs.isLoaded(.album(album.id)) {
                         catalogAlbumPlaceholder
                             .frame(maxWidth: .infinity)
                             .padding(.top, 48)
@@ -1185,8 +1183,8 @@ struct AlbumDetailView: View {
         if let year = album.year {
             parts.append("\(year)")
         }
-        if albumSongCount > 0 {
-            parts.append(LibraryCountText.songs(albumSongCount))
+        if !albumSongs.isEmpty {
+            parts.append(LibraryCountText.songs(albumSongs.count))
             parts.append(formatDuration(albumDuration))
         }
         return parts.joined(separator: " · ")
@@ -1450,10 +1448,10 @@ struct AlbumDetailView: View {
     }
     #endif
 
-    /// 目录现拼的专辑还在取曲目,或者没取到。
+    /// 目录现拼的专辑还在取曲目,或者没取到;曲库里的专辑还在读。
     @ViewBuilder
     private var catalogAlbumPlaceholder: some View {
-        if catalogAlbumLoadFinished {
+        if isCatalogAlbum, catalogAlbumLoadFinished {
             EmptyStateView(
                 titleKey: "no_songs",
                 descriptionKey: "apple_music_catalog_album_unavailable",

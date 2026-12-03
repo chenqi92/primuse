@@ -106,7 +106,7 @@ Primuse/Views/Settings/LyricsTranslationSettingsView.swift	LyricsTranscriptionSe
 Primuse/Views/Settings/SettingsSearchComponents.swift	SettingsNavigation	3
 Primuse/Views/Settings/SettingsSearchComponents.swift	SettingsSearchHistory	4
 Primuse/Views/Settings/SettingsSearchComponents.swift	SettingsSearchState	4
-Primuse/Views/Settings/SettingsView.swift	CompanionAssetDownloadFlow	11
+Primuse/Views/Settings/SettingsView.swift	CompanionAssetDownloadFlow	10
 Primuse/Views/Sources/AddSourceView.swift	AddSourceDraftRestoration	4
 Primuse/Views/Sources/PlexAccountSignIn.swift	PlexAccountSignInModel	15
 Primuse/Views/Sources/SourceAddressForm.swift	SourceAddressProbeController	7
