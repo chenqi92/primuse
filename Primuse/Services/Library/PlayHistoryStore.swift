@@ -288,6 +288,12 @@ extension PlayHistoryStore {
         return entriesMutation
     }
 
+    /// 正在听的那首歌截至此刻的实听秒数(不记拖动位置), 供随机切歌反馈判断早跳。
+    func activeListenedSeconds(for songID: String?) -> TimeInterval? {
+        guard let songID, currentSong?.id == songID else { return nil }
+        return currentListenedSec
+    }
+
     static func loadedSongLookup(for library: MusicLibrary) -> LibraryCatalogSongLookup? {
         library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel
     }
