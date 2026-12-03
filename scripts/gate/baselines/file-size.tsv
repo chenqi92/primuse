@@ -3,7 +3,7 @@ CarPlayEditorUITests/CarPlayEditorUITests.swift	1199
 CarPlayEditorUITests/HomeTopSwitchingUITests.swift	1217
 CarPlayEditorUITests/SearchExperienceUITests.swift	1220
 Primuse/App/AppServices.swift	3424
-Primuse/App/CarPlaySceneDelegate.swift	3045
+Primuse/App/CarPlaySceneDelegate.swift	3040
 Primuse/App/PlayMediaIntentHandler.swift	1579
 Primuse/App/PrimuseApp.swift	3649
 Primuse/Services/AI/MusicIntelligenceService.swift	4942
@@ -95,7 +95,7 @@ Primuse/Views/Library/LibraryInsightCard.swift	1054
 Primuse/Views/Library/LibraryView.swift	2432
 Primuse/Views/Library/LyricsEditorView.swift	3952
 Primuse/Views/Library/LyricsSourcesView.swift	1070
-Primuse/Views/Library/PlaylistDetailView.swift	3367
+Primuse/Views/Library/PlaylistDetailView.swift	3359
 Primuse/Views/Library/PlaylistListView.swift	1822
 Primuse/Views/Library/SmartPlaylistDetailView.swift	1157
 Primuse/Views/Library/SmartPlaylistEditorView.swift	1344

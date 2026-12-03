@@ -933,9 +933,7 @@ extension CarPlaySceneDelegate {
                 presentPlayFailureAlert(songTitle: item.title)
                 return
             }
-            if directly {
-                playCollection(library.playlistSongs(id), title: playlist.name, donating: .playlist(id: id))
-            }
+            if directly { playPlaylist(id, title: playlist.name) }
             else { pushPlaylistDetail(playlist) }
         case .album(let id, let directly):
             guard let album = library.visibleAlbum(id: id) else {
@@ -1000,16 +998,11 @@ extension CarPlaySceneDelegate {
                                artwork: .playlist(playlist), enabled: count > 0 || !alwaysPlay) { [weak self] in
             guard let self else { return }
             if alwaysPlay || (!browseOnly && self.layout.playsCollectionsDirectly) {
-                let library = AppServices.shared.musicLibrary
-                guard library.playlists.contains(where: { $0.id == playlist.id }) else {
+                guard AppServices.shared.musicLibrary.playlists.contains(where: { $0.id == playlist.id }) else {
                     self.presentPlayFailureAlert(songTitle: playlist.name)
                     return
                 }
-                self.playCollection(
-                    library.playlistSongs(playlist.id),
-                    title: playlist.name,
-                    donating: .playlist(id: playlist.id)
-                )
+                self.playPlaylist(playlist.id, title: playlist.name)
             } else {
                 self.pushPlaylistDetail(playlist)
             }
@@ -1547,20 +1540,22 @@ extension CarPlaySceneDelegate {
     private func pushPlaylistDetail(_ playlist: Playlist) {
         let template = CPListTemplate(
             title: playlist.name,
-            sections: [playlistDetailSection(playlistID: playlist.id)]
+            sections: playlistDetailSections(playlistID: playlist.id)
         )
         template.userInfo = DetailContext.playlist(playlist.id)
         template.emptyViewTitleVariants = [String(localized: "carplay_empty_playlist_title")]
         safePush(template, label: "PlaylistDetail")
     }
 
-    private func playlistDetailSection(playlistID: String) -> CPListSection {
-        // playlistSongIDs 已经按用户排序保留, 不需要再 sort。
-        let songs = AppServices.shared.musicLibrary.playlistSongs(playlistID)
+    /// 照手机歌单页选的排序列(「我喜欢」默认最近加的在前),在主线程外读;还没读好时摆「正在准备」。
+    private func playlistDetailSections(playlistID: String) -> [CPListSection] {
+        guard let songs = CarPlayCatalogLists.shared.playlistSongs(playlistID, in: AppServices.shared.musicLibrary) else {
+            return CarPlayArtistLists.preparingSections
+        }
         let items = songs.prefix(max(0, CPListTemplate.maximumItemCount - 2)).enumerated().map { idx, song in
             songItem(song, ordinal: idx + 1, queueProvider: { (songs, idx) }, loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: idx))
         }
-        return CPListSection(items: collectionPlaybackItems(songs, donating: .playlist(id: playlistID)) + items)
+        return [CPListSection(items: collectionPlaybackItems(songs, donating: .playlist(id: playlistID)) + items)]
     }
 
     private func albumDetailSection(albumID: String) -> CPListSection {
@@ -1628,7 +1623,7 @@ extension CarPlaySceneDelegate {
         switch context {
         case .album(let id): listTemplate.updateSections([albumDetailSection(albumID: id)])
         case .artist(let id): listTemplate.updateSections([artistDetailSection(artistID: id)])
-        case .playlist(let id): listTemplate.updateSections([playlistDetailSection(playlistID: id)])
+        case .playlist(let id): listTemplate.updateSections(playlistDetailSections(playlistID: id))
         case .browse(let context): listTemplate.updateSections(browseSections(context))
         case .folder(let id): updateFolderTemplate(listTemplate, nodeID: id)
         case .homeBlock(let id): listTemplate.updateSections(homeBlockMoreSections(id: id))
@@ -3029,7 +3024,7 @@ extension CarPlaySceneDelegate {
         case .collection:
             guard let content = tab.content else { return }
             switch content.kind {
-            case .playlist: template.updateSections([playlistDetailSection(playlistID: content.targetID)])
+            case .playlist: template.updateSections(playlistDetailSections(playlistID: content.targetID))
             case .album: template.updateSections([albumDetailSection(albumID: content.targetID)])
             case .folder:
                 if case .folder(let id) = template.userInfo as? DetailContext { updateFolderTemplate(template, nodeID: id) }

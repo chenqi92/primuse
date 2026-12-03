@@ -165,6 +165,60 @@ extension MusicLibrary {
         return resolved
     }
 
+    /// 歌单页「排序」里记着的那一项落成的先后(`PlaylistDisplayOrder`;「我喜欢」没选过时最近加的在前)。
+    func playlistDisplayOrder(_ playlistID: String, defaults: UserDefaults = .standard) -> PlaylistDisplayOrder {
+        let saved = PlaylistSongSortOrderPreference.load(
+            forPlaylistID: playlistID, isLikedSongs: playlistID == Self.likedSongsPlaylistID, from: defaults
+        )
+        return PlaylistDisplayOrder(saved, isFolderBound: playlist(id: playlistID)?.folderBinding != nil)
+    }
+
+    /// 一张歌单的可见歌曲,按 `order` 排(同歌单页上看到的先后,置顶在前),至多 `limit` 首;行在主线程外按 id 分批读,
+    /// 读够就停,不把整张歌单取成数组。只看成员先后的排法先按 id 排好整张再读:最新加的在前时读的是最后加进来的那些,
+    /// 不是前 `limit` 首倒过来。按歌曲的值排时同歌单页,排的是按歌单顺序读出的前 `limit` 首,排序也在主线程外。
+    /// nil:目录此刻答不了(不是「歌单里没有歌」)。
+    func playlistSongsOffTheMain(
+        _ playlistID: String, order: PlaylistDisplayOrder, limit: Int = LibraryScale.maxMaterializedRows
+    ) async -> [Song]? {
+        guard limit > 0 else { return [] }
+        let members = playlistMemberIDs(playlistID)
+        guard !members.isEmpty else { return [] }
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        let pinned = pinnedSongIDs(forPlaylist: playlistID)
+        let disabled = disabledPlaybackSourceIDs
+        do {
+            let rows = try await Self.readOffTheMain {
+                try Self.firstVisibleRows(order.memberIDs(members, pinned: pinned) ?? members,
+                                          limit: limit, disabled: disabled, lookup: lookup)
+            }
+            let songs = admittingStoredSongs(rows).compactMap { $0.flatMap { isVisibleOutsideTheModel($0) ? $0 : nil } }
+            guard let sortOrder = order.songSortOrder else { return songs }
+            let values = sortOrder.criterion == .playCount
+                ? SongListSortValues(playCountsBySongID: PlayHistoryStore.shared.playCountsBySongID) : .empty
+            return try await Self.readOffTheMain { order.arranged(songs, pinned: pinned, sortValues: values) }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
+    /// 按 `ids` 的先后读出不在停用源里的行,读够 `limit` 行就停;一批至多 `limit` 个 id(不少于 128 个)。
+    private nonisolated static func firstVisibleRows(
+        _ ids: [String], limit: Int, disabled: Set<String>, lookup: LibraryCatalogSongLookup
+    ) throws -> [Song?] {
+        var rows: [Song?] = []
+        var start = 0
+        while start < ids.count, rows.count < limit {
+            let end = start + min(max(128, limit - rows.count), ids.count - start)
+            for case let song? in try lookup.songs(ids: Array(ids[start..<end])) where !disabled.contains(song.sourceID) {
+                rows.append(song)
+                if rows.count == limit { break }
+            }
+            start = end
+        }
+        return rows
+    }
+
     /// 一张歌单的全部已存成员歌曲(含停用源,按歌单成员顺序)。
     func playlistStoredSongs(_ playlistID: String) -> [Song] {
         let ids = playlistMemberIDs(playlistID)
