@@ -5,6 +5,7 @@ import SwiftUI
 
 struct MacSTGlobalHotKeysSection: View {
     @State private var controller = MacGlobalHotKeyController.shared
+    @State private var inAppShortcutStore = MacKeyboardShortcutStore.shared
     @State private var pendingAssignment: PendingGlobalHotKeyAssignment?
     @State private var recorderMessage: String?
 
@@ -40,11 +41,14 @@ struct MacSTGlobalHotKeysSection: View {
                             action: action,
                             shortcut: controller.shortcut(for: action),
                             isRecording: controller.recordingAction == action,
-                            hasRegistrationConflict: controller.failedActions.contains(action),
+                            hasRegistrationFailure: controller.failedActions.contains(action),
+                            matchingInAppAction: controller.matchingInAppAction(
+                                for: action,
+                                in: inAppShortcutStore.shortcuts
+                            ),
                             divider: index != 0,
                             onRecord: {
-                                MacKeyboardShortcutStore.shared.recordingAction = nil
-                                controller.recordingAction = action
+                                controller.beginRecording(action)
                                 recorderMessage = nil
                             },
                             onClear: {
@@ -61,12 +65,13 @@ struct MacSTGlobalHotKeysSection: View {
                 HStack {
                     Spacer()
                     MacSTButton(
-                        title: String(localized: "global_hotkeys_restore_defaults"),
+                        title: String(localized: "global_hotkeys_clear_all"),
                         systemImage: "arrow.counterclockwise"
                     ) {
                         controller.restoreDefaults()
                         recorderMessage = nil
                     }
+                    .disabled(controller.bindings.isEmpty)
                 }
                 .padding(.top, 8)
             }
@@ -85,6 +90,11 @@ struct MacSTGlobalHotKeysSection: View {
                 },
                 secondaryButton: .cancel()
             )
+        }
+        .onChange(of: controller.recordingAction) { _, newAction in
+            if newAction == nil {
+                recorderMessage = nil
+            }
         }
         .onDisappear {
             controller.recordingAction = nil
@@ -181,6 +191,8 @@ struct MacSTGlobalHotKeysSection: View {
             recorderMessage = String(localized: "keyboard_shortcuts_reserved_key")
         case .modifierRequired:
             recorderMessage = String(localized: "global_hotkeys_modifier_required")
+        case .optionOnlyNotAllowed:
+            recorderMessage = String(localized: "global_hotkeys_option_only_unsupported")
         case .accepted:
             controller.recordingAction = nil
             if let conflict = controller.conflictingAction(for: shortcut, excluding: action) {
@@ -208,7 +220,8 @@ private struct MacSTGlobalHotKeyRow: View {
     let action: MacGlobalHotKeyAction
     let shortcut: MacKeyboardShortcut?
     let isRecording: Bool
-    let hasRegistrationConflict: Bool
+    let hasRegistrationFailure: Bool
+    let matchingInAppAction: MacKeyboardShortcutAction?
     let divider: Bool
     let onRecord: () -> Void
     let onClear: () -> Void
@@ -223,10 +236,18 @@ private struct MacSTGlobalHotKeyRow: View {
                     Text(verbatim: action.localizedTitle)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(PMColor.text)
-                    if hasRegistrationConflict {
-                        Text(String(localized: "global_hotkeys_registration_conflict"))
+                    if hasRegistrationFailure {
+                        Text(String(localized: "global_hotkeys_registration_failed"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(PMColor.warn)
+                    }
+                    if let matchingInAppAction {
+                        Text(verbatim: String(
+                            format: String(localized: "global_hotkeys_in_app_conflict_format"),
+                            matchingInAppAction.localizedTitle
+                        ))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(PMColor.warn)
                     }
                 }
                 Spacer(minLength: 12)
@@ -268,6 +289,7 @@ private struct MacSTGlobalHotKeyRow: View {
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 14)
+            .padding(.vertical, 6)
             .frame(minHeight: 43)
         }
     }

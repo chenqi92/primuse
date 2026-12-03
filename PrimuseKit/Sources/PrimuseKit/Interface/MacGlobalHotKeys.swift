@@ -40,39 +40,27 @@ public enum MacGlobalHotKeyAction: String, Codable, CaseIterable, Sendable {
         allCases.first { $0.hotKeyIdentifier == hotKeyIdentifier }
     }
 
-    /// Conservative Control+Option defaults used only after the user explicitly enables global
-    /// hotkeys. Nil entries remain unassigned until recorded by the user.
-    public var defaultShortcut: MacKeyboardShortcut? {
-        let ctrlOpt = MacKeyboardShortcut.controlModifier | MacKeyboardShortcut.optionModifier
+    /// Matching in-app shortcut action when one exists, so global and in-app triggers share the
+    /// same performer without duplicating dispatch logic.
+    public var keyboardShortcutAction: MacKeyboardShortcutAction? {
         switch self {
-        case .playPause:
-            return MacKeyboardShortcut(keyCode: 49, modifiers: ctrlOpt, keyEquivalent: " ")
-        case .nextTrack:
-            return MacKeyboardShortcut(keyCode: 124, modifiers: ctrlOpt, keyEquivalent: "\u{F703}")
-        case .previousTrack:
-            return MacKeyboardShortcut(keyCode: 123, modifiers: ctrlOpt, keyEquivalent: "\u{F702}")
-        case .volumeUp:
-            return MacKeyboardShortcut(keyCode: 126, modifiers: ctrlOpt, keyEquivalent: "\u{F700}")
-        case .volumeDown:
-            return MacKeyboardShortcut(keyCode: 125, modifiers: ctrlOpt, keyEquivalent: "\u{F701}")
-        case .toggleLike:
-            return MacKeyboardShortcut(keyCode: 4, modifiers: ctrlOpt, keyEquivalent: "h")
-        case .showDesktopLyrics:
-            return MacKeyboardShortcut(keyCode: 37, modifiers: ctrlOpt, keyEquivalent: "l")
-        case .toggleDesktopLyricsLock:
-            return MacKeyboardShortcut(
-                keyCode: 37,
-                modifiers: ctrlOpt | MacKeyboardShortcut.shiftModifier,
-                keyEquivalent: "l"
-            )
-        case .showMiniPlayer:
-            return MacKeyboardShortcut(keyCode: 46, modifiers: ctrlOpt, keyEquivalent: "m")
-        case .openMainWindow:
-            return MacKeyboardShortcut(keyCode: 29, modifiers: ctrlOpt, keyEquivalent: "0")
-        case .toggleMute, .toggleLyricsIsland, .toggleMenuBarLyrics:
-            return nil
+        case .playPause: return .playPause
+        case .nextTrack: return .nextTrack
+        case .previousTrack: return .previousTrack
+        case .volumeUp: return .volumeUp
+        case .volumeDown: return .volumeDown
+        case .showDesktopLyrics: return .showDesktopLyrics
+        case .toggleDesktopLyricsLock: return .toggleDesktopLyricsLock
+        case .toggleLyricsIsland: return .toggleLyricsIsland
+        case .toggleMenuBarLyrics: return .toggleMenuBarLyrics
+        case .showMiniPlayer: return .showMiniPlayer
+        case .openMainWindow: return .openMainWindow
+        case .toggleMute, .toggleLike: return nil
         }
     }
+
+    /// Every global action ships unassigned so users explicitly choose their own shortcuts.
+    public var defaultShortcut: MacKeyboardShortcut? { nil }
 }
 
 public struct MacGlobalHotKeyConfiguration: Equatable, Sendable {
@@ -92,6 +80,7 @@ public enum MacGlobalHotKeyValidation: Equatable, Sendable {
     case accepted
     case reserved
     case modifierRequired
+    case optionOnlyNotAllowed
 }
 
 public enum MacGlobalHotKeyPolicy {
@@ -107,9 +96,10 @@ public enum MacGlobalHotKeyPolicy {
 
     private static let modifierOnlyKeyCodes: Set<UInt16> = [54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
     private static let reservedKeyCodes: Set<UInt16> = [53, 71]
-    private static let primaryModifierMask = MacKeyboardShortcut.commandModifier
-        | MacKeyboardShortcut.optionModifier
+    private static let commandOrControlMask = MacKeyboardShortcut.commandModifier
         | MacKeyboardShortcut.controlModifier
+    private static let primaryModifierMask = commandOrControlMask
+        | MacKeyboardShortcut.optionModifier
 
     private static let reservedShortcuts: [MacKeyboardShortcut] = [
         MacKeyboardShortcut(keyCode: 12, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "q"),
@@ -160,13 +150,7 @@ public enum MacGlobalHotKeyPolicy {
     }
 
     public static var defaultBindings: [MacGlobalHotKeyAction: MacKeyboardShortcut] {
-        var result: [MacGlobalHotKeyAction: MacKeyboardShortcut] = [:]
-        for action in MacGlobalHotKeyAction.allCases {
-            if let shortcut = action.defaultShortcut {
-                result[action] = shortcut
-            }
-        }
-        return result
+        [:]
     }
 
     public static var defaultConfiguration: MacGlobalHotKeyConfiguration {
@@ -179,9 +163,12 @@ public enum MacGlobalHotKeyPolicy {
             || reservedShortcuts.contains(where: { MacKeyboardShortcutPolicy.shortcutsMatch($0, shortcut) }) {
             return .reserved
         }
-        // Global hotkeys must include Command, Option, or Control so typing in other apps is never intercepted.
-        if shortcut.modifiers & primaryModifierMask == 0 {
+        let modifiers = shortcut.modifiers & MacKeyboardShortcut.shortcutModifierMask
+        if modifiers & primaryModifierMask == 0 {
             return .modifierRequired
+        }
+        if modifiers & commandOrControlMask == 0 {
+            return .optionOnlyNotAllowed
         }
         return .accepted
     }
@@ -203,6 +190,28 @@ public enum MacGlobalHotKeyPolicy {
         MacGlobalHotKeyAction.allCases.first {
             $0 != action && bindings[$0].map { MacKeyboardShortcutPolicy.shortcutsMatch($0, shortcut) } == true
         }
+    }
+
+    public static func matchingInAppAction(
+        for shortcut: MacKeyboardShortcut,
+        in inAppShortcuts: [MacKeyboardShortcutAction: MacKeyboardShortcut]
+    ) -> MacKeyboardShortcutAction? {
+        MacKeyboardShortcutPolicy.action(matching: shortcut, in: inAppShortcuts)
+    }
+
+    public static func inAppConflicts(
+        for bindings: [MacGlobalHotKeyAction: MacKeyboardShortcut],
+        inAppShortcuts: [MacKeyboardShortcutAction: MacKeyboardShortcut]
+    ) -> [MacGlobalHotKeyAction: MacKeyboardShortcutAction] {
+        var conflicts: [MacGlobalHotKeyAction: MacKeyboardShortcutAction] = [:]
+        for action in MacGlobalHotKeyAction.allCases {
+            guard let shortcut = bindings[action],
+                  let inAppAction = matchingInAppAction(for: shortcut, in: inAppShortcuts) else {
+                continue
+            }
+            conflicts[action] = inAppAction
+        }
+        return conflicts
     }
 
     public static func assigning(
@@ -241,12 +250,6 @@ public enum MacGlobalHotKeyPolicy {
             guard let shortcut = payload.bindings.first(where: { $0.action == action.rawValue })?.shortcut,
                   validate(shortcut) == .accepted else { continue }
             bindings = assigning(shortcut, to: action, in: bindings)
-        }
-        for action in MacGlobalHotKeyAction.allCases where !storedActions.contains(action.rawValue) {
-            guard let shortcut = action.defaultShortcut else { continue }
-            if conflictingAction(for: shortcut, excluding: action, in: bindings) == nil {
-                bindings[action] = shortcut
-            }
         }
         return MacGlobalHotKeyConfiguration(isEnabled: payload.enabled, bindings: bindings)
     }

@@ -4,13 +4,13 @@ import Testing
 
 @Suite("Mac global hotkeys")
 struct MacGlobalHotKeyPolicyTests {
-    @Test("Global hotkeys default to disabled with unique valid bindings")
-    func defaultsAreDisabledAndValid() {
+    @Test("Global hotkeys default to disabled with every action unassigned")
+    func defaultsAreDisabledAndUnassigned() {
         let config = MacGlobalHotKeyPolicy.defaultConfiguration
         #expect(!config.isEnabled)
-        #expect(!config.bindings.isEmpty)
-        #expect(Set(config.bindings.values).count == config.bindings.count)
-        #expect(config.bindings.values.allSatisfy { MacGlobalHotKeyPolicy.validate($0) == .accepted })
+        #expect(config.bindings.isEmpty)
+        #expect(MacGlobalHotKeyPolicy.defaultBindings.isEmpty)
+        #expect(MacGlobalHotKeyAction.allCases.allSatisfy { $0.defaultShortcut == nil })
 
         let ids = Set(MacGlobalHotKeyAction.allCases.map(\.hotKeyIdentifier))
         #expect(ids.count == MacGlobalHotKeyAction.allCases.count)
@@ -19,15 +19,44 @@ struct MacGlobalHotKeyPolicyTests {
         }
     }
 
-    @Test("Global hotkeys require Command, Option, or Control and reject system combos")
+    @Test("Global actions map cleanly to shared in-app shortcut actions where overlapping")
+    func mapsToSharedKeyboardShortcutActions() {
+        #expect(MacGlobalHotKeyAction.playPause.keyboardShortcutAction == .playPause)
+        #expect(MacGlobalHotKeyAction.nextTrack.keyboardShortcutAction == .nextTrack)
+        #expect(MacGlobalHotKeyAction.previousTrack.keyboardShortcutAction == .previousTrack)
+        #expect(MacGlobalHotKeyAction.volumeUp.keyboardShortcutAction == .volumeUp)
+        #expect(MacGlobalHotKeyAction.volumeDown.keyboardShortcutAction == .volumeDown)
+        #expect(MacGlobalHotKeyAction.showDesktopLyrics.keyboardShortcutAction == .showDesktopLyrics)
+        #expect(MacGlobalHotKeyAction.toggleDesktopLyricsLock.keyboardShortcutAction == .toggleDesktopLyricsLock)
+        #expect(MacGlobalHotKeyAction.toggleLyricsIsland.keyboardShortcutAction == .toggleLyricsIsland)
+        #expect(MacGlobalHotKeyAction.toggleMenuBarLyrics.keyboardShortcutAction == .toggleMenuBarLyrics)
+        #expect(MacGlobalHotKeyAction.showMiniPlayer.keyboardShortcutAction == .showMiniPlayer)
+        #expect(MacGlobalHotKeyAction.openMainWindow.keyboardShortcutAction == .openMainWindow)
+        #expect(MacGlobalHotKeyAction.toggleMute.keyboardShortcutAction == nil)
+        #expect(MacGlobalHotKeyAction.toggleLike.keyboardShortcutAction == nil)
+    }
+
+    @Test("Global hotkeys reject bare, Shift-only, Option-only, Option-Shift, and reserved combos")
     func validatesGlobalHotKeys() {
-        // Bare Space and Shift-only letters must be rejected globally.
+        // Bare keys and Shift-only keys require a primary modifier.
         #expect(MacGlobalHotKeyPolicy.validate(
             MacKeyboardShortcut(keyCode: 49, modifiers: 0, keyEquivalent: " ")
         ) == .modifierRequired)
         #expect(MacGlobalHotKeyPolicy.validate(
             MacKeyboardShortcut(keyCode: 0, modifiers: MacKeyboardShortcut.shiftModifier, keyEquivalent: "a")
         ) == .modifierRequired)
+
+        // Option-only and Option-Shift combos are rejected explicitly with their own error.
+        #expect(MacGlobalHotKeyPolicy.validate(
+            MacKeyboardShortcut(keyCode: 35, modifiers: MacKeyboardShortcut.optionModifier, keyEquivalent: "p")
+        ) == .optionOnlyNotAllowed)
+        #expect(MacGlobalHotKeyPolicy.validate(
+            MacKeyboardShortcut(
+                keyCode: 35,
+                modifiers: MacKeyboardShortcut.optionModifier | MacKeyboardShortcut.shiftModifier,
+                keyEquivalent: "p"
+            )
+        ) == .optionOnlyNotAllowed)
 
         // System-wide reserved shortcuts must be rejected.
         #expect(MacGlobalHotKeyPolicy.validate(
@@ -47,11 +76,24 @@ struct MacGlobalHotKeyPolicyTests {
             MacKeyboardShortcut(keyCode: 53, modifiers: MacKeyboardShortcut.optionModifier)
         ) == .reserved)
 
-        // Control+Option+P is accepted.
+        // Command, Control, and Control+Option combinations are accepted.
+        #expect(MacGlobalHotKeyPolicy.validate(
+            MacKeyboardShortcut(keyCode: 35, modifiers: MacKeyboardShortcut.commandModifier, keyEquivalent: "p")
+        ) == .accepted)
+        #expect(MacGlobalHotKeyPolicy.validate(
+            MacKeyboardShortcut(keyCode: 35, modifiers: MacKeyboardShortcut.controlModifier, keyEquivalent: "p")
+        ) == .accepted)
         #expect(MacGlobalHotKeyPolicy.validate(
             MacKeyboardShortcut(
                 keyCode: 35,
                 modifiers: MacKeyboardShortcut.controlModifier | MacKeyboardShortcut.optionModifier,
+                keyEquivalent: "p"
+            )
+        ) == .accepted)
+        #expect(MacGlobalHotKeyPolicy.validate(
+            MacKeyboardShortcut(
+                keyCode: 35,
+                modifiers: MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.optionModifier,
                 keyEquivalent: "p"
             )
         ) == .accepted)
@@ -71,34 +113,62 @@ struct MacGlobalHotKeyPolicyTests {
         #expect(MacGlobalHotKeyPolicy.carbonModifiers(from: 0) == 0)
     }
 
-    @Test("Configuration storage round trip keeps enabled state, custom bindings, and cleared entries")
+    @Test("Configuration storage round trip preserves bindings and filters unsupported Option-only entries")
     func storageRoundTrip() throws {
         let custom = MacKeyboardShortcut(
             keyCode: 35,
             modifiers: MacKeyboardShortcut.controlModifier | MacKeyboardShortcut.optionModifier,
             keyEquivalent: "p"
         )
+        let optionOnly = MacKeyboardShortcut(
+            keyCode: 45,
+            modifiers: MacKeyboardShortcut.optionModifier,
+            keyEquivalent: "n"
+        )
         var config = MacGlobalHotKeyPolicy.defaultConfiguration
         config.isEnabled = true
         config.bindings = MacGlobalHotKeyPolicy.assigning(custom, to: .playPause, in: config.bindings)
-        config.bindings.removeValue(forKey: .nextTrack)
+        config.bindings[.nextTrack] = optionOnly
 
         let data = try #require(MacGlobalHotKeyPolicy.encode(config))
         let restored = MacGlobalHotKeyPolicy.decode(data)
         #expect(restored.isEnabled)
         #expect(restored.bindings[.playPause] == custom)
         #expect(restored.bindings[.nextTrack] == nil)
+        #expect(restored.bindings.count == 1)
     }
 
-    @Test("Assigning a duplicate global shortcut clears the conflicting action")
+    @Test("Assigning a duplicate global shortcut clears the conflicting global action")
     func conflictResolution() {
-        let existing = MacGlobalHotKeyAction.nextTrack.defaultShortcut!
-        let updated = MacGlobalHotKeyPolicy.assigning(
-            existing,
-            to: .playPause,
-            in: MacGlobalHotKeyPolicy.defaultBindings
+        let shortcut = MacKeyboardShortcut(
+            keyCode: 45,
+            modifiers: MacKeyboardShortcut.controlModifier | MacKeyboardShortcut.optionModifier,
+            keyEquivalent: "n"
         )
-        #expect(updated[.playPause] == existing)
+        let initial: [MacGlobalHotKeyAction: MacKeyboardShortcut] = [.nextTrack: shortcut]
+        let updated = MacGlobalHotKeyPolicy.assigning(shortcut, to: .playPause, in: initial)
+        #expect(updated[.playPause] == shortcut)
         #expect(updated[.nextTrack] == nil)
+    }
+
+    @Test("Global bindings equal to an in-app shortcut are flagged")
+    func flagsInAppShortcutConflicts() {
+        let inAppDefaults = MacKeyboardShortcutPolicy.defaults
+        let matchingNext = MacKeyboardShortcutAction.nextTrack.defaultShortcut
+        let nonMatching = MacKeyboardShortcut(
+            keyCode: 35,
+            modifiers: MacKeyboardShortcut.controlModifier | MacKeyboardShortcut.optionModifier,
+            keyEquivalent: "p"
+        )
+        let globalBindings: [MacGlobalHotKeyAction: MacKeyboardShortcut] = [
+            .playPause: matchingNext,
+            .nextTrack: nonMatching,
+        ]
+
+        #expect(MacGlobalHotKeyPolicy.matchingInAppAction(for: matchingNext, in: inAppDefaults) == .nextTrack)
+        #expect(MacGlobalHotKeyPolicy.matchingInAppAction(for: nonMatching, in: inAppDefaults) == nil)
+        #expect(MacGlobalHotKeyPolicy.inAppConflicts(for: globalBindings, inAppShortcuts: inAppDefaults) == [
+            .playPause: .nextTrack,
+        ])
     }
 }

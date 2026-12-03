@@ -3412,15 +3412,17 @@
 "keyboard_shortcuts_recording_short" = "Aufnahme…";
 "keyboard_shortcuts_not_set" = "Nicht festgelegt";
 "global_hotkeys_section_title" = "Globale Kurzbefehle";
-"global_hotkeys_section_hint" = "Steuere Wiedergabe und Desktop-Liedtexte auch im Hintergrund. Nutzt native macOS-Hotkeys ohne Bedienungshilfen-Berechtigung.";
+"global_hotkeys_section_hint" = "Steuere Wiedergabe und Desktop-Liedtexte auch im Hintergrund. Nutzt native macOS-Hotkeys ohne Bedienungshilfen-Berechtigung. Von macOS oder anderen Apps reservierte Kombinationen werden möglicherweise nicht ausgelöst.";
 "global_hotkeys_enable_title" = "Globale Kurzbefehle aktivieren";
 "global_hotkeys_enable_subtitle" = "Auf die Kurzbefehle unten aus jeder App reagieren";
-"global_hotkeys_restore_defaults" = "Globale Standards wiederherstellen";
+"global_hotkeys_clear_all" = "Alle globalen Kurzbefehle löschen";
 "global_hotkeys_recorder_idle" = "Bereit für globalen Kurzbefehl";
-"global_hotkeys_recorder_idle_hint" = "Wähle unten einen globalen Kurzbefehl zum Aufzeichnen aus.";
-"global_hotkeys_press_combination" = "Drücke eine Kombination mit Command, Option oder Control.";
-"global_hotkeys_modifier_required" = "Globale Kurzbefehle erfordern Command, Option oder Control.";
-"global_hotkeys_registration_conflict" = "Nicht verfügbar — bereits von macOS oder einer anderen App belegt.";
+"global_hotkeys_recorder_idle_hint" = "Wähle unten eine Aktion aus, um eine Tastenkombination zuzuweisen. Standardmäßig sind keine Kurzbefehle belegt.";
+"global_hotkeys_press_combination" = "Drücke eine Kombination mit Command oder Control.";
+"global_hotkeys_modifier_required" = "Globale Kurzbefehle erfordern Command oder Control.";
+"global_hotkeys_option_only_unsupported" = "Option oder Option-Shift allein kann nicht als globaler Kurzbefehl verwendet werden. Füge Command oder Control hinzu.";
+"global_hotkeys_registration_failed" = "Kurzbefehl konnte nicht bei macOS registriert werden.";
+"global_hotkeys_in_app_conflict_format" = "Entspricht dem App-Kurzbefehl „%@“. Der globale Kurzbefehl hat Vorrang.";
 "global_hotkeys_toggle_mute" = "Stumm / Ton an";
 "global_hotkeys_toggle_like" = "Aktuellen Titel favorisieren / entfernen";
 

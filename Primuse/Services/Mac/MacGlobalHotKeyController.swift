@@ -121,53 +121,63 @@ final class MacGlobalHotKeyController {
     var isEnabled: Bool
     var bindings: [MacGlobalHotKeyAction: MacKeyboardShortcut]
     var recordingAction: MacGlobalHotKeyAction? {
-        didSet { synchronizeRegistrations() }
+        didSet { handleRecordingSuspensionChanged() }
     }
     var failedActions: Set<MacGlobalHotKeyAction>
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let syncsWithCloud: Bool
+    @ObservationIgnored private let notificationCenter: NotificationCenter
     @ObservationIgnored private let registrar: any MacGlobalHotKeyRegistrar
     @ObservationIgnored private let performAction: @MainActor (MacGlobalHotKeyAction) -> Void
+    @ObservationIgnored private let cancelInAppRecording: @MainActor () -> Void
     @ObservationIgnored private var isStarted: Bool
-    @ObservationIgnored private var lastNonZeroVolume: Float
+    @ObservationIgnored private var isSuspendedForInAppRecording: Bool
+    @ObservationIgnored nonisolated(unsafe) private var focusObservers: [NSObjectProtocol]
 
     init(
         defaults: UserDefaults = .standard,
-        syncsWithCloud: Bool = true,
+        notificationCenter: NotificationCenter = .default,
         registrar: (any MacGlobalHotKeyRegistrar)? = nil,
-        performAction: (@MainActor (MacGlobalHotKeyAction) -> Void)? = nil
+        performAction: (@MainActor (MacGlobalHotKeyAction) -> Void)? = nil,
+        cancelInAppRecording: (@MainActor () -> Void)? = nil
     ) {
         let initial = MacGlobalHotKeyPolicy.decode(
             defaults.data(forKey: MacGlobalHotKeyPolicy.storageKey)
         )
         self.defaults = defaults
-        self.syncsWithCloud = syncsWithCloud
+        self.notificationCenter = notificationCenter
         self.registrar = registrar ?? CarbonGlobalHotKeyRegistrar()
         self.performAction = performAction ?? { action in
             MacGlobalHotKeyController.defaultPerform(action)
+        }
+        self.cancelInAppRecording = cancelInAppRecording ?? {
+            MacKeyboardShortcutStore.shared.recordingAction = nil
         }
         self.isEnabled = initial.isEnabled
         self.bindings = initial.bindings
         self.recordingAction = nil
         self.failedActions = []
         self.isStarted = false
-        self.lastNonZeroVolume = 0.5
+        self.isSuspendedForInAppRecording = false
+        self.focusObservers = []
 
         self.registrar.onHotKeyPressed = { [weak self] identifier in
             self?.handlePressed(identifier: identifier)
         }
-        if syncsWithCloud {
-            CloudKVSSync.shared.register(key: MacGlobalHotKeyPolicy.storageKey) { [weak self] in
-                self?.reloadFromDefaults()
-            }
-        }
     }
 
-    deinit {}
+    deinit {
+        for observer in focusObservers {
+            notificationCenter.removeObserver(observer)
+        }
+    }
 }
 
 extension MacGlobalHotKeyController {
     static let shared = MacGlobalHotKeyController()
+
+    var isRecordingSuspended: Bool {
+        recordingAction != nil || isSuspendedForInAppRecording
+    }
 
     func start() {
         isStarted = true
@@ -176,6 +186,8 @@ extension MacGlobalHotKeyController {
 
     func stop() {
         isStarted = false
+        cancelRecording()
+        removeFocusObservers()
         failedActions.removeAll()
         registrar.tearDown()
     }
@@ -205,6 +217,57 @@ extension MacGlobalHotKeyController {
         )
     }
 
+    func matchingInAppAction(
+        for action: MacGlobalHotKeyAction,
+        in inAppShortcuts: [MacKeyboardShortcutAction: MacKeyboardShortcut]
+    ) -> MacKeyboardShortcutAction? {
+        guard let shortcut = bindings[action] else { return nil }
+        return MacGlobalHotKeyPolicy.matchingInAppAction(for: shortcut, in: inAppShortcuts)
+    }
+
+    func beginRecording(_ action: MacGlobalHotKeyAction) {
+        let hadInAppRecording = isSuspendedForInAppRecording
+        if hadInAppRecording {
+            isSuspendedForInAppRecording = false
+        }
+        recordingAction = action
+        if hadInAppRecording {
+            cancelInAppRecording()
+        }
+    }
+
+    func setInAppRecordingSuspended(_ suspended: Bool) {
+        if suspended {
+            let hadGlobalRecording = recordingAction != nil
+            guard !isSuspendedForInAppRecording || hadGlobalRecording else { return }
+            isSuspendedForInAppRecording = true
+            if hadGlobalRecording {
+                recordingAction = nil
+            } else {
+                handleRecordingSuspensionChanged()
+            }
+        } else {
+            guard isSuspendedForInAppRecording else { return }
+            isSuspendedForInAppRecording = false
+            handleRecordingSuspensionChanged()
+        }
+    }
+
+    func cancelRecording() {
+        let hadInAppRecording = isSuspendedForInAppRecording
+        let hadGlobalRecording = recordingAction != nil
+        guard hadInAppRecording || hadGlobalRecording else { return }
+        isSuspendedForInAppRecording = false
+        if hadGlobalRecording {
+            recordingAction = nil
+        } else {
+            handleRecordingSuspensionChanged()
+        }
+        if hadInAppRecording {
+            cancelInAppRecording()
+        }
+    }
+
     func assign(_ shortcut: MacKeyboardShortcut, to action: MacGlobalHotKeyAction) {
         bindings = MacGlobalHotKeyPolicy.assigning(shortcut, to: action, in: bindings)
         persist()
@@ -224,22 +287,10 @@ extension MacGlobalHotKeyController {
         synchronizeRegistrations()
     }
 
-    func reloadFromDefaults() {
-        let decoded = MacGlobalHotKeyPolicy.decode(
-            defaults.data(forKey: MacGlobalHotKeyPolicy.storageKey)
-        )
-        let changed = isEnabled != decoded.isEnabled || bindings != decoded.bindings
-        if changed {
-            isEnabled = decoded.isEnabled
-            bindings = decoded.bindings
-            synchronizeRegistrations()
-        }
-    }
-
     func synchronizeRegistrations() {
         registrar.unregisterAll()
         var failures: Set<MacGlobalHotKeyAction> = []
-        guard isStarted, isEnabled, recordingAction == nil else {
+        guard isStarted, isEnabled, !isRecordingSuspended else {
             if failedActions != failures { failedActions = failures }
             return
         }
@@ -260,8 +311,42 @@ extension MacGlobalHotKeyController {
         }
     }
 
+    private func handleRecordingSuspensionChanged() {
+        updateFocusObservers()
+        synchronizeRegistrations()
+    }
+
+    private func updateFocusObservers() {
+        if isRecordingSuspended {
+            guard focusObservers.isEmpty else { return }
+            let names: [Notification.Name] = [
+                NSApplication.didResignActiveNotification,
+                NSWindow.didResignKeyNotification,
+            ]
+            focusObservers = names.map { name in
+                notificationCenter.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                    if Thread.isMainThread {
+                        MainActor.assumeIsolated { self?.cancelRecording() }
+                    } else {
+                        Task { @MainActor [weak self] in self?.cancelRecording() }
+                    }
+                }
+            }
+        } else {
+            removeFocusObservers()
+        }
+    }
+
+    private func removeFocusObservers() {
+        guard !focusObservers.isEmpty else { return }
+        for observer in focusObservers {
+            notificationCenter.removeObserver(observer)
+        }
+        focusObservers.removeAll()
+    }
+
     private func handlePressed(identifier: UInt32) {
-        guard isEnabled, recordingAction == nil,
+        guard isEnabled, !isRecordingSuspended,
               let action = MacGlobalHotKeyAction.from(hotKeyIdentifier: identifier) else { return }
         performAction(action)
     }
@@ -272,72 +357,21 @@ extension MacGlobalHotKeyController {
             MacGlobalHotKeyPolicy.encode(configuration),
             forKey: MacGlobalHotKeyPolicy.storageKey
         )
-        if syncsWithCloud {
-            CloudKVSSync.shared.markChanged(key: MacGlobalHotKeyPolicy.storageKey)
-        }
-    }
-
-    private func toggleMute(on player: AudioPlayerService) {
-        let current = player.audioEngine.userVolume
-        if current > 0.0001 {
-            lastNonZeroVolume = current
-            player.setPlaybackVolume(0)
-        } else {
-            let restored = lastNonZeroVolume > 0.0001 ? lastNonZeroVolume : 0.5
-            player.setPlaybackVolume(restored)
-        }
     }
 
     private static func defaultPerform(_ action: MacGlobalHotKeyAction) {
-        let services = AppServices.shared
+        guard let delegate = PrimuseAppDelegate.shared else { return }
+        if let shortcutAction = action.keyboardShortcutAction {
+            delegate.performKeyboardShortcut(shortcutAction)
+            return
+        }
         switch action {
-        case .playPause:
-            services.playerService.togglePlayPause()
-        case .nextTrack:
-            Task { await services.playerService.next() }
-        case .previousTrack:
-            Task { await services.playerService.previous() }
-        case .volumeUp:
-            services.playerService.setPlaybackVolume(min(
-                1,
-                services.playerService.audioEngine.userVolume + 0.05
-            ))
-        case .volumeDown:
-            services.playerService.setPlaybackVolume(max(
-                0,
-                services.playerService.audioEngine.userVolume - 0.05
-            ))
         case .toggleMute:
-            shared.toggleMute(on: services.playerService)
+            delegate.performToggleMute()
         case .toggleLike:
-            guard let song = services.playerService.currentSong,
-                  !services.playerService.isLiveRadio else { return }
-            if PodcastPlaybackSong.isEpisode(song) {
-                services.playerService.toggleLikeForCurrentPodcastEpisode()
-            } else {
-                let liked = NowPlayingLibraryActions.isLiked(song, library: services.musicLibrary)
-                Task {
-                    _ = await NowPlayingLibraryActions().perform(
-                        .like(!liked),
-                        song: song,
-                        library: services.musicLibrary
-                    )
-                }
-            }
-        case .showDesktopLyrics:
-            PrimuseAppDelegate.shared?.toggleDesktopLyrics()
-        case .toggleDesktopLyricsLock:
-            let key = "desktopLyricsLocked"
-            UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: key), forKey: key)
-        case .toggleLyricsIsland:
-            PrimuseAppDelegate.shared?.toggleDesktopLyricsIsland()
-        case .toggleMenuBarLyrics:
-            let key = MacMenuBarController.lyricsEnabledKey
-            UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: key), forKey: key)
-        case .showMiniPlayer:
-            PrimuseAppDelegate.shared?.toggleMiniPlayer()
-        case .openMainWindow:
-            PrimuseAppDelegate.shared?.openMainWindow()
+            delegate.performToggleLike()
+        default:
+            break
         }
     }
 }

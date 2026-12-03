@@ -347,7 +347,14 @@ final class MacKeyboardShortcutStore {
     static let shared = MacKeyboardShortcutStore()
 
     var shortcuts: [MacKeyboardShortcutAction: MacKeyboardShortcut]
-    var recordingAction: MacKeyboardShortcutAction?
+    var recordingAction: MacKeyboardShortcutAction? {
+        didSet {
+            onRecordingStateChanged?(recordingAction != nil)
+        }
+    }
+    @ObservationIgnored var onRecordingStateChanged: (@MainActor (Bool) -> Void)? = { isRecording in
+        MacGlobalHotKeyController.shared.setInAppRecordingSuspended(isRecording)
+    }
 
     private init() {
         shortcuts = MacKeyboardShortcutPolicy.decode(
@@ -618,6 +625,8 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     @MainActor private(set) var desktopLyrics: DesktopLyricsWindowController?
     @MainActor private var miniPlayer: MiniPlayerWindowController?
     @MainActor private var keyboardShortcutMonitor: Any?
+    @MainActor private var lastNonZeroVolume: Float = 0.5
+    @MainActor private var nowPlayingLibraryActions: NowPlayingLibraryActions?
 
     func application(_ application: NSApplication,
                      userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
@@ -804,7 +813,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    private func performKeyboardShortcut(_ action: MacKeyboardShortcutAction) {
+    func performKeyboardShortcut(_ action: MacKeyboardShortcutAction) {
         let services = AppServices.shared
         switch action {
         case .playPause:
@@ -849,6 +858,39 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
             toggleFullScreenPlayer()
         case .openMainWindow:
             openMainWindow()
+        }
+    }
+
+    @MainActor
+    func performToggleMute() {
+        let player = AppServices.shared.playerService
+        let current = player.audioEngine.userVolume
+        if current > 0.0001 {
+            lastNonZeroVolume = current
+            player.setPlaybackVolume(0)
+        } else {
+            let restored = lastNonZeroVolume > 0.0001 ? lastNonZeroVolume : 0.5
+            player.setPlaybackVolume(restored)
+        }
+    }
+
+    @MainActor
+    func performToggleLike() {
+        let services = AppServices.shared
+        guard let song = services.playerService.currentSong,
+              !services.playerService.isLiveRadio else { return }
+        if PodcastPlaybackSong.isEpisode(song) {
+            services.playerService.toggleLikeForCurrentPodcastEpisode()
+            return
+        }
+        let actions = nowPlayingLibraryActions ?? {
+            let created = NowPlayingLibraryActions()
+            nowPlayingLibraryActions = created
+            return created
+        }()
+        let liked = NowPlayingLibraryActions.isLiked(song, library: services.musicLibrary)
+        Task {
+            _ = await actions.perform(.like(!liked), song: song, library: services.musicLibrary)
         }
     }
 

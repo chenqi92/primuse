@@ -3412,15 +3412,17 @@
 "keyboard_shortcuts_recording_short" = "기록 중…";
 "keyboard_shortcuts_not_set" = "설정 안 함";
 "global_hotkeys_section_title" = "전역 단축키";
-"global_hotkeys_section_hint" = "Primuse가 백그라운드에 있어도 재생 및 데스크톱 가사를 제어할 수 있습니다. macOS 기본 단축키를 사용하며 손쉬운 사용 권한이 필요하지 않습니다.";
+"global_hotkeys_section_hint" = "Primuse가 백그라운드에 있어도 재생 및 데스크톱 가사를 제어할 수 있습니다. macOS 기본 단축키를 사용하며 손쉬운 사용 권한이 필요하지 않습니다. macOS나 다른 앱에서 예약한 조합은 작동하지 않을 수 있습니다.";
 "global_hotkeys_enable_title" = "전역 단축키 활성화";
 "global_hotkeys_enable_subtitle" = "어느 앱에서나 아래 단축키에 응답";
-"global_hotkeys_restore_defaults" = "전역 기본값 복원";
+"global_hotkeys_clear_all" = "모든 전역 단축키 지우기";
 "global_hotkeys_recorder_idle" = "전역 단축키 기록 준비됨";
-"global_hotkeys_recorder_idle_hint" = "아래에서 전역 단축키 항목을 선택해 키 조합을 지정하세요.";
-"global_hotkeys_press_combination" = "Command, Option 또는 Control이 포함된 조합을 누르세요.";
-"global_hotkeys_modifier_required" = "전역 단축키에는 Command, Option 또는 Control 키가 필요합니다.";
-"global_hotkeys_registration_conflict" = "사용할 수 없음 — macOS 또는 다른 앱에서 이미 사용 중입니다.";
+"global_hotkeys_recorder_idle_hint" = "아래에서 동작을 선택해 키 조합을 지정하세요. 기본 상태에서는 모두 비어 있습니다.";
+"global_hotkeys_press_combination" = "Command 또는 Control이 포함된 조합을 누르세요.";
+"global_hotkeys_modifier_required" = "전역 단축키에는 Command 또는 Control 키가 필요합니다.";
+"global_hotkeys_option_only_unsupported" = "Option 또는 Option-Shift만으로는 전역 단축키를 설정할 수 없습니다. Command 또는 Control을 함께 포함하세요.";
+"global_hotkeys_registration_failed" = "이 단축키를 macOS에 등록할 수 없습니다.";
+"global_hotkeys_in_app_conflict_format" = "앱 내 단축키 “%@”와(과) 같습니다. 전역 단축키가 우선 적용됩니다.";
 "global_hotkeys_toggle_mute" = "음소거 / 음소거 해제";
 "global_hotkeys_toggle_like" = "현재 곡 좋아요 / 취소";
 

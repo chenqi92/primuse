@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import PrimuseKit
 import XCTest
@@ -16,6 +17,7 @@ private final class FakeGlobalHotKeyRegistrar: MacGlobalHotKeyRegistrar {
     var tornDown = false
     var registered: [UInt32: Entry] = [:]
     var failingIdentifiers: Set<UInt32> = []
+    var registerCallCount = 0
 
     func installHandlerIfNeeded() {
         installedHandler = true
@@ -23,6 +25,7 @@ private final class FakeGlobalHotKeyRegistrar: MacGlobalHotKeyRegistrar {
 
     func register(keyCode: UInt32, carbonModifiers: UInt32, identifier: UInt32) -> OSStatus {
         installHandlerIfNeeded()
+        registerCallCount += 1
         if failingIdentifiers.contains(identifier) {
             return OSStatus(eventHotKeyExistsErr)
         }
@@ -50,7 +53,18 @@ private final class FakeGlobalHotKeyRegistrar: MacGlobalHotKeyRegistrar {
 
 @MainActor
 final class MacGlobalHotKeyTests: XCTestCase {
-    func testDisabledByDefaultRegistersZeroHotKeysUntilEnabled() {
+    private let ctrlOptP = MacKeyboardShortcut(
+        keyCode: 35,
+        modifiers: MacKeyboardShortcut.controlModifier | MacKeyboardShortcut.optionModifier,
+        keyEquivalent: "p"
+    )
+    private let ctrlOptN = MacKeyboardShortcut(
+        keyCode: 45,
+        modifiers: MacKeyboardShortcut.controlModifier | MacKeyboardShortcut.optionModifier,
+        keyEquivalent: "n"
+    )
+
+    func testDisabledAndUnassignedByDefaultPersistsLocallyInUserDefaults() {
         let suiteName = "primuse.tests.globalHotKeys.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -59,41 +73,51 @@ final class MacGlobalHotKeyTests: XCTestCase {
         var triggered: [MacGlobalHotKeyAction] = []
         let controller = MacGlobalHotKeyController(
             defaults: defaults,
-            syncsWithCloud: false,
+            notificationCenter: NotificationCenter(),
             registrar: registrar,
-            performAction: { triggered.append($0) }
+            performAction: { triggered.append($0) },
+            cancelInAppRecording: {}
         )
 
         controller.start()
         XCTAssertFalse(controller.isEnabled)
+        XCTAssertTrue(controller.bindings.isEmpty)
         XCTAssertTrue(registrar.registered.isEmpty)
 
-        // Enabling registers all default bindings and dispatches presses cleanly.
+        // Enabling with all actions unassigned registers zero hotkeys until user records one.
         controller.setEnabled(true)
-        XCTAssertEqual(registrar.registered.count, MacGlobalHotKeyPolicy.defaultBindings.count)
+        XCTAssertTrue(registrar.registered.isEmpty)
+
+        // Assigning registers the hotkey and dispatches presses cleanly.
+        controller.assign(ctrlOptP, to: .playPause)
+        XCTAssertEqual(registrar.registered.count, 1)
         let playID = MacGlobalHotKeyAction.playPause.hotKeyIdentifier
         registrar.simulatePress(identifier: playID)
         XCTAssertEqual(triggered, [.playPause])
 
-        // Entering recording mode suspends Carbon registrations so existing combos can be re-recorded.
-        controller.recordingAction = .playPause
+        // Device-local UserDefaults restores state into a fresh controller without CloudKVSSync.
+        let reloaded = MacGlobalHotKeyController(
+            defaults: defaults,
+            notificationCenter: NotificationCenter(),
+            registrar: FakeGlobalHotKeyRegistrar(),
+            performAction: { _ in },
+            cancelInAppRecording: {}
+        )
+        XCTAssertTrue(reloaded.isEnabled)
+        XCTAssertEqual(reloaded.bindings, [.playPause: ctrlOptP])
+
+        // Resetting to defaults clears all bindings and unregisters cleanly.
+        controller.restoreDefaults()
+        XCTAssertTrue(controller.bindings.isEmpty)
         XCTAssertTrue(registrar.registered.isEmpty)
-        registrar.simulatePress(identifier: playID)
-        XCTAssertEqual(triggered, [.playPause])
 
-        controller.recordingAction = nil
-        XCTAssertEqual(registrar.registered.count, MacGlobalHotKeyPolicy.defaultBindings.count)
-
-        // Disabling unregisters everything cleanly.
         controller.setEnabled(false)
-        XCTAssertTrue(registrar.registered.isEmpty)
-
         controller.stop()
         XCTAssertTrue(registrar.tornDown)
     }
 
-    func testConflictErrorIsRecordedInFailedActionsAndClearedAfterRebinding() {
-        let suiteName = "primuse.tests.globalHotKeysConflict.\(UUID().uuidString)"
+    func testRegistrationFailureIsRecordedInFailedActionsAndClearedAfterRebinding() {
+        let suiteName = "primuse.tests.globalHotKeysFailure.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -102,26 +126,152 @@ final class MacGlobalHotKeyTests: XCTestCase {
 
         let controller = MacGlobalHotKeyController(
             defaults: defaults,
-            syncsWithCloud: false,
+            notificationCenter: NotificationCenter(),
             registrar: registrar,
-            performAction: { _ in }
+            performAction: { _ in },
+            cancelInAppRecording: {}
         )
         controller.start()
         controller.setEnabled(true)
+        controller.assign(ctrlOptP, to: .nextTrack)
 
         XCTAssertEqual(controller.failedActions, [.nextTrack])
 
         registrar.failingIdentifiers.removeAll()
-        let custom = MacKeyboardShortcut(
-            keyCode: 45,
-            modifiers: MacKeyboardShortcut.controlModifier | MacKeyboardShortcut.optionModifier,
-            keyEquivalent: "n"
-        )
-        controller.assign(custom, to: .nextTrack)
+        controller.assign(ctrlOptN, to: .nextTrack)
         XCTAssertTrue(controller.failedActions.isEmpty)
         XCTAssertEqual(
             registrar.registered[MacGlobalHotKeyAction.nextTrack.hotKeyIdentifier]?.keyCode,
             45
         )
+    }
+
+    func testGlobalRecordingCancelsAndReRegistersOnResignActiveAndResignKey() {
+        let suiteName = "primuse.tests.globalHotKeysResign.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let center = NotificationCenter()
+        let registrar = FakeGlobalHotKeyRegistrar()
+        var triggered: [MacGlobalHotKeyAction] = []
+        let controller = MacGlobalHotKeyController(
+            defaults: defaults,
+            notificationCenter: center,
+            registrar: registrar,
+            performAction: { triggered.append($0) },
+            cancelInAppRecording: {}
+        )
+        controller.start()
+        controller.setEnabled(true)
+        controller.assign(ctrlOptP, to: .playPause)
+        XCTAssertEqual(registrar.registered.count, 1)
+
+        // Switching apps mid-recording cancels recording and re-registers global hotkeys.
+        controller.beginRecording(.playPause)
+        XCTAssertEqual(controller.recordingAction, .playPause)
+        XCTAssertTrue(controller.isRecordingSuspended)
+        XCTAssertTrue(registrar.registered.isEmpty)
+        registrar.simulatePress(identifier: MacGlobalHotKeyAction.playPause.hotKeyIdentifier)
+        XCTAssertTrue(triggered.isEmpty)
+
+        center.post(name: NSApplication.didResignActiveNotification, object: nil)
+        XCTAssertNil(controller.recordingAction)
+        XCTAssertFalse(controller.isRecordingSuspended)
+        XCTAssertEqual(registrar.registered.count, 1)
+
+        // Switching windows mid-recording also cancels recording and re-registers global hotkeys.
+        controller.beginRecording(.nextTrack)
+        XCTAssertTrue(registrar.registered.isEmpty)
+        center.post(name: NSWindow.didResignKeyNotification, object: nil)
+        XCTAssertNil(controller.recordingAction)
+        XCTAssertFalse(controller.isRecordingSuspended)
+        XCTAssertEqual(registrar.registered.count, 1)
+    }
+
+    func testInAppShortcutRecordingSuspendsGlobalHotKeysAndResumesOnFinishOrResign() {
+        let suiteName = "primuse.tests.globalHotKeysInApp.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let center = NotificationCenter()
+        let registrar = FakeGlobalHotKeyRegistrar()
+        let store = MacKeyboardShortcutStore.shared
+        let previousCallback = store.onRecordingStateChanged
+        let previousRecording = store.recordingAction
+        defer {
+            store.onRecordingStateChanged = previousCallback
+            store.recordingAction = previousRecording
+        }
+
+        let controller = MacGlobalHotKeyController(
+            defaults: defaults,
+            notificationCenter: center,
+            registrar: registrar,
+            performAction: { _ in },
+            cancelInAppRecording: { store.recordingAction = nil }
+        )
+        store.onRecordingStateChanged = { isRecording in
+            controller.setInAppRecordingSuspended(isRecording)
+        }
+
+        controller.start()
+        controller.setEnabled(true)
+        controller.assign(ctrlOptP, to: .playPause)
+        XCTAssertEqual(registrar.registered.count, 1)
+
+        // Starting in-app shortcut recording suspends global hotkeys.
+        store.recordingAction = .nextTrack
+        XCTAssertTrue(controller.isRecordingSuspended)
+        XCTAssertTrue(registrar.registered.isEmpty)
+
+        // Finishing in-app shortcut recording resumes global hotkeys.
+        store.recordingAction = nil
+        XCTAssertFalse(controller.isRecordingSuspended)
+        XCTAssertEqual(registrar.registered.count, 1)
+
+        // Resigning active during in-app recording cancels in-app recording and resumes global hotkeys.
+        store.recordingAction = .playPause
+        XCTAssertTrue(registrar.registered.isEmpty)
+        center.post(name: NSApplication.didResignActiveNotification, object: nil)
+        XCTAssertNil(store.recordingAction)
+        XCTAssertFalse(controller.isRecordingSuspended)
+        XCTAssertEqual(registrar.registered.count, 1)
+
+        // Switching directly from in-app recording to global recording keeps hotkeys continuously suspended.
+        store.recordingAction = .playPause
+        let registerCountBeforeSwitch = registrar.registerCallCount
+        controller.beginRecording(.playPause)
+        XCTAssertNil(store.recordingAction)
+        XCTAssertEqual(controller.recordingAction, .playPause)
+        XCTAssertTrue(registrar.registered.isEmpty)
+        XCTAssertEqual(registrar.registerCallCount, registerCountBeforeSwitch)
+
+        // Resigning key clears global recording and resumes global hotkeys.
+        center.post(name: NSWindow.didResignKeyNotification, object: nil)
+        XCTAssertNil(controller.recordingAction)
+        XCTAssertEqual(registrar.registered.count, 1)
+    }
+
+    func testMatchingInAppActionFlagsGlobalBindingEqualToInAppShortcut() {
+        let suiteName = "primuse.tests.globalHotKeysConflictFlag.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let controller = MacGlobalHotKeyController(
+            defaults: defaults,
+            notificationCenter: NotificationCenter(),
+            registrar: FakeGlobalHotKeyRegistrar(),
+            performAction: { _ in },
+            cancelInAppRecording: {}
+        )
+        let inAppShortcuts = MacKeyboardShortcutPolicy.defaults
+        controller.assign(MacKeyboardShortcutAction.nextTrack.defaultShortcut, to: .playPause)
+        controller.assign(ctrlOptP, to: .nextTrack)
+
+        XCTAssertEqual(
+            controller.matchingInAppAction(for: .playPause, in: inAppShortcuts),
+            .nextTrack
+        )
+        XCTAssertNil(controller.matchingInAppAction(for: .nextTrack, in: inAppShortcuts))
     }
 }

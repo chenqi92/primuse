@@ -3529,6 +3529,9 @@ private struct MacSTKeyboardShortcutsView: View {
                 secondaryButton: .cancel()
             )
         }
+        .onChange(of: store.recordingAction) { _, newAction in
+            if newAction == nil { recorderMessage = nil }
+        }
         .onDisappear {
             store.recordingAction = nil
             pendingAssignment = nil
