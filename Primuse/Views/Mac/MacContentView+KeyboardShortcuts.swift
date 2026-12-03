@@ -39,7 +39,131 @@ struct MacKeyboardShortcutCommandReceiver: ViewModifier {
     }
 }
 
+@MainActor
+enum MacMainWindowNavigation {
+    struct OverlayState: Equatable {
+        let isNowPlayingPresented: Bool
+        let isWindowFullScreen: Bool
+        let showsFullscreenEffectPicker: Bool
+
+        var isFullScreenNowPlaying: Bool {
+            isWindowFullScreen && isNowPlayingPresented
+        }
+    }
+
+    static func canGoBack(routeSwitch: MacRouteSwitch, overlay: OverlayState) -> Bool {
+        if overlay.showsFullscreenEffectPicker || overlay.isFullScreenNowPlaying {
+            return false
+        }
+        if overlay.isNowPlayingPresented {
+            return true
+        }
+        return routeSwitch.canPopDetail || routeSwitch.canGoBack
+    }
+
+    static func canGoForward(routeSwitch: MacRouteSwitch, overlay: OverlayState) -> Bool {
+        if overlay.showsFullscreenEffectPicker || overlay.isNowPlayingPresented {
+            return false
+        }
+        return routeSwitch.canGoForward
+    }
+
+    @discardableResult
+    static func performBack(
+        routeSwitch: MacRouteSwitch,
+        overlay: OverlayState,
+        closeNowPlaying: () -> Void,
+        navigateToRoute: (MacRoute) -> Void
+    ) -> Bool {
+        if overlay.showsFullscreenEffectPicker || overlay.isFullScreenNowPlaying {
+            return false
+        }
+        if overlay.isNowPlayingPresented {
+            closeNowPlaying()
+            return true
+        }
+        if routeSwitch.popDetailIfPossible() {
+            return true
+        }
+        guard let previous = routeSwitch.popBack(current: routeSwitch.requested) else {
+            return false
+        }
+        navigateToRoute(previous)
+        return true
+    }
+
+    @discardableResult
+    static func performForward(
+        routeSwitch: MacRouteSwitch,
+        overlay: OverlayState,
+        navigateToRoute: (MacRoute) -> Void
+    ) -> Bool {
+        if overlay.showsFullscreenEffectPicker || overlay.isNowPlayingPresented {
+            return false
+        }
+        guard let next = routeSwitch.popForward(current: routeSwitch.requested) else {
+            return false
+        }
+        navigateToRoute(next)
+        return true
+    }
+
+    static func makeHandler(
+        routeSwitch: MacRouteSwitch,
+        overlay: @escaping @MainActor () -> OverlayState,
+        closeNowPlaying: @escaping @MainActor () -> Void,
+        navigateToRoute: @escaping @MainActor (MacRoute) -> Void
+    ) -> MacSwipeNavigationHandler {
+        MacSwipeNavigationHandler(
+            canGoBack: {
+                canGoBack(routeSwitch: routeSwitch, overlay: overlay())
+            },
+            canGoForward: {
+                canGoForward(routeSwitch: routeSwitch, overlay: overlay())
+            },
+            performBack: {
+                performBack(
+                    routeSwitch: routeSwitch,
+                    overlay: overlay(),
+                    closeNowPlaying: closeNowPlaying,
+                    navigateToRoute: navigateToRoute
+                )
+            },
+            performForward: {
+                performForward(
+                    routeSwitch: routeSwitch,
+                    overlay: overlay(),
+                    navigateToRoute: navigateToRoute
+                )
+            }
+        )
+    }
+}
+
 extension MacContentView {
+    var mainWindowNavigationOverlayState: MacMainWindowNavigation.OverlayState {
+        MacMainWindowNavigation.OverlayState(
+            isNowPlayingPresented: nowPlayingPresented,
+            isWindowFullScreen: isWindowFullScreen,
+            showsFullscreenEffectPicker: showsFullscreenEffectPicker
+        )
+    }
+
+    var mainWindowNavigationHandler: MacSwipeNavigationHandler {
+        MacMainWindowNavigation.makeHandler(
+            routeSwitch: routeSwitch,
+            overlay: { mainWindowNavigationOverlayState },
+            closeNowPlaying: {
+                pmWithAnimation(.panel) {
+                    nowPlayingPresented = false
+                }
+            },
+            navigateToRoute: { route in
+                requestRoute(route, recordsHistory: false)
+            }
+        )
+    }
+
     func toggleQueuePanelFromShortcut() {
         pmWithAnimation(.panel) {
             queuePresented.toggle()
@@ -70,17 +194,39 @@ extension MacContentView {
         tagEditorSong = target
     }
 
+    @discardableResult
+    func navigateBackInMainWindow() -> Bool {
+        MacMainWindowNavigation.performBack(
+            routeSwitch: routeSwitch,
+            overlay: mainWindowNavigationOverlayState,
+            closeNowPlaying: {
+                pmWithAnimation(.panel) {
+                    nowPlayingPresented = false
+                }
+            },
+            navigateToRoute: { previous in
+                requestRoute(previous, recordsHistory: false)
+            }
+        )
+    }
+
+    @discardableResult
+    func navigateForwardInMainWindow() -> Bool {
+        MacMainWindowNavigation.performForward(
+            routeSwitch: routeSwitch,
+            overlay: mainWindowNavigationOverlayState,
+            navigateToRoute: { next in
+                requestRoute(next, recordsHistory: false)
+            }
+        )
+    }
+
     func navigateBackFromShortcut() {
-        if routeSwitch.popDetailIfPossible() {
-            return
-        }
-        guard let previous = routeSwitch.popBack(current: routeSwitch.requested) else { return }
-        requestRoute(previous, recordsHistory: false)
+        _ = navigateBackInMainWindow()
     }
 
     func navigateForwardFromShortcut() {
-        guard let next = routeSwitch.popForward(current: routeSwitch.requested) else { return }
-        requestRoute(next, recordsHistory: false)
+        _ = navigateForwardInMainWindow()
     }
 
     func selectSidebarDestinationFromShortcut(index: Int) {

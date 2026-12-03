@@ -148,7 +148,7 @@ struct MacContentView: View {
     @State private var savedSidebarCollapsed: Bool = false
     @State var nowPlayingPresented = false
     @State var queuePresented = false
-    @State private var isWindowFullScreen = false
+    @State var isWindowFullScreen = false
     @State private var hostWindow: NSWindow?
     @State private var searchText = ""
     @State private var songLocationRequest: SongLibraryLocationRequest?
@@ -176,7 +176,7 @@ struct MacContentView: View {
     @State private var showsListeningStats = false
     @State var tagEditorSong: Song?
     /// 底栏「全屏播放」键开出来的效果面板,点哪一张就带着它进全屏播放。全屏播放页自己带一份。
-    @State private var showsFullscreenEffectPicker = false
+    @State var showsFullscreenEffectPicker = false
     /// 进全屏播放之前停在哪儿(播放页开没开、窗口本来是不是全屏、右侧面板)。退出时照着回去;
     /// 不是从「全屏播放」进的全屏(绿灯、系统菜单)没有这一份。只在事件里读写,body 不读。
     @State private var fullScreenPlayerReturnPoint: MacFullScreenPlayerPolicy.ReturnPoint?
@@ -369,6 +369,7 @@ struct MacContentView: View {
                     .zIndex(2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .macSwipeNavigationSurface(handler: mainWindowNavigationHandler)
                 .modifier(MacPanelCommandReceiver(
                     onOpenTool: { activeTool = $0 },
                     onToggleRecommendations: toggleRecommendationsPanel,
