@@ -3465,6 +3465,18 @@
 "keyboard_shortcut_edit_tags" = "Titel-Tags bearbeiten";
 "keyboard_shortcut_navigate_back" = "Zurück navigieren";
 "keyboard_shortcut_navigate_forward" = "Vorwärts navigieren";
+"global_hotkeys_section_title" = "Globale Kurzbefehle";
+"global_hotkeys_section_hint" = "Steuere Wiedergabe und Desktop-Liedtexte auch im Hintergrund. Nutzt native macOS-Hotkeys ohne Bedienungshilfen-Berechtigung. Von macOS oder anderen Apps reservierte Kombinationen werden möglicherweise nicht ausgelöst.";
+"global_hotkeys_enable_title" = "Globale Kurzbefehle aktivieren";
+"global_hotkeys_enable_subtitle" = "Auf die Kurzbefehle unten aus jeder App reagieren";
+"global_hotkeys_clear_all" = "Alle globalen Kurzbefehle löschen";
+"global_hotkeys_recorder_idle" = "Bereit für globalen Kurzbefehl";
+"global_hotkeys_recorder_idle_hint" = "Wähle unten eine Aktion aus, um eine Tastenkombination zuzuweisen. Standardmäßig sind keine Kurzbefehle belegt.";
+"global_hotkeys_press_combination" = "Drücke eine Kombination mit Command oder Control.";
+"global_hotkeys_modifier_required" = "Globale Kurzbefehle erfordern Command oder Control.";
+"global_hotkeys_option_only_unsupported" = "Option oder Option-Shift allein kann nicht als globaler Kurzbefehl verwendet werden. Füge Command oder Control hinzu.";
+"global_hotkeys_registration_failed" = "Kurzbefehl konnte nicht bei macOS registriert werden.";
+"global_hotkeys_in_app_conflict_format" = "Entspricht dem App-Kurzbefehl „%@“. Der globale Kurzbefehl hat Vorrang.";
 
 /* MARK: - macOS Liedtextkonverter */
 "lyrics_converter_title" = "Liedtextkonverter";
@@ -6910,6 +6922,12 @@
 "player_radio_artwork_style_title" = "Logo-Stil";
 "player_artwork_style_radio_footer" = "Randlos füllt den oberen Teil des Players mit dem Senderlogo, das nach unten in den Hintergrund ausblendet. Gilt für den iPhone-Player im Hochformat.";
 "player_full_bleed_middle_softening" = "Mittleren Bereich weichzeichnen";
+"player_artwork_card_look_title" = "Kartenstil";
+"player_artwork_card_look_soft" = "Weiches Leuchten";
+"player_artwork_card_look_classic" = "Klassisch";
+"player_artwork_card_look_description" = "Weiches Leuchten ersetzt den schwarzen Schlagschatten durch einen weichen Schein in den Farben des Covers, fügt einen feinen, oben helleren Rand hinzu und lässt die Kanten leicht auslaufen, sodass das Cover über dem Hintergrund zu schweben scheint. Klassisch behält die ursprüngliche Karte mit Schatten. Betrifft nur das Cover als Karte; randlose Cover, das kleine Cover auf der Songtextseite und Hörbuch-Cover bleiben unverändert.";
+"player_artwork_card_float" = "Schwebendes Cover";
+"player_artwork_card_float_description" = "Während der Wiedergabe bewegt sich das Cover ganz langsam auf und ab und kommt beim Pausieren zur Ruhe. Nur mit „Weiches Leuchten“; bei aktivierter Option „Bewegung reduzieren“ bleibt es still.";
 "player_full_bleed_top_softening" = "Oberen Rand weichzeichnen";
 "player_full_bleed_top_softening_description" = "Wenn das Cover randlos oben im Player liegt, zeigt der Streifen hinter Statusleiste und Griff eine unscharfe Kopie des Covers, die nach unten hin scharf wird – die Uhrzeit bleibt lesbar und das Bild hat keine harte Oberkante. Gilt für Musik und Podcasts.";
 "player_always_dark_title" = "Player immer dunkel";
