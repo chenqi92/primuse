@@ -28,6 +28,24 @@ enum SongCommentsEntry {
     }
 }
 
+/// 评论入口那颗按钮、那一行(Mac 播放页、「更多」菜单):配了评论服务或开着「评分与评论」,而且这一首能看评论时
+/// 才显示。自己读 `@AppStorage`,在设置窗口里一打开「评分与评论」,播放页上的入口当场出现。
+struct SongCommentsEntryGate<Content: View>: View {
+    let isEligible: Bool
+    @ViewBuilder let content: () -> Content
+
+    @State private var serverStore = CommentAPIServerStore.shared
+    @AppStorage(LibraryReviewPreferences.enabledKey) private var ownCommentsEnabled = false
+
+    var body: some View {
+        if isEligible, SongCommentsPresentationPolicy.offersComments(
+            hasEnabledServers: serverStore.hasEnabledServers, ownCommentsEnabled: ownCommentsEnabled
+        ) {
+            content()
+        }
+    }
+}
+
 /// 评论页最上面的「我的评论」(开着「评分与评论」时):这首歌自己写的评论,添加、编辑用资料库详情页同一个
 /// 编辑框;写过歌词评论时还有一行条数,点开是歌词评论列表。
 ///

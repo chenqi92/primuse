@@ -107,10 +107,10 @@ Primuse/Views/Mac/MacContentView.swift	1671
 Primuse/Views/Mac/MacHomeView.swift	2640
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2365
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
-Primuse/Views/Mac/MacNowPlayingView.swift	3498
+Primuse/Views/Mac/MacNowPlayingView.swift	3497
 Primuse/Views/Mac/MacSettingsView.swift	10999
 Primuse/Views/Mac/MacSourcesView.swift	1481
-Primuse/Views/Mac/PlayerMoreMenu.swift	2281
+Primuse/Views/Mac/PlayerMoreMenu.swift	2280
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2390
 Primuse/Views/NowPlaying/ImmersiveKineticShaderSource.swift	1378
 Primuse/Views/NowPlaying/ImmersivePlayerView.swift	2182

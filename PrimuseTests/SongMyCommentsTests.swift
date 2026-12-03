@@ -1,6 +1,10 @@
 import Foundation
 import PrimuseKit
+import SwiftUI
 import XCTest
+#if os(iOS)
+import UIKit
+#endif
 @testable import Primuse
 
 /// 评论页里的「我的评论」:读自己的评论不碰曲库目录,入口跟着评论服务或「评分与评论」走。
@@ -60,4 +64,34 @@ final class SongMyCommentsTests: XCTestCase {
         XCTAssertNotNil(SettingsCatalog.byID[SongCommentsEntry.serviceSettingID])
         #endif
     }
+
+    #if os(iOS)
+    /// Mac 播放页和「更多」菜单里评论入口外面那一层:只开「评分与评论」也露出来;两样都关、或这一首不能看评论
+    /// (有声内容、电台)时整块不占地方。
+    func testEntryGateShowsTheEntryForOwnCommentsAlone() {
+        let defaults = UserDefaults.standard
+        let key = LibraryReviewPreferences.enabledKey
+        let original = defaults.object(forKey: key)
+        let sharedStore = CommentAPIServerStore.shared
+        let originalServers = sharedStore.servers
+        defer {
+            sharedStore.servers = originalServers
+            if let original { defaults.set(original, forKey: key) } else { defaults.removeObject(forKey: key) }
+        }
+        sharedStore.servers = []
+
+        func fittingHeight(eligible: Bool) -> CGFloat {
+            let host = UIHostingController(rootView: SongCommentsEntryGate(isEligible: eligible) {
+                Color.red.frame(width: 44, height: 44)
+            })
+            return host.sizeThatFits(in: CGSize(width: 200, height: 200)).height
+        }
+
+        defaults.set(false, forKey: key)
+        XCTAssertEqual(fittingHeight(eligible: true), 0)
+        defaults.set(true, forKey: key)
+        XCTAssertEqual(fittingHeight(eligible: true), 44)
+        XCTAssertEqual(fittingHeight(eligible: false), 0)
+    }
+    #endif
 }

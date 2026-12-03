@@ -129,7 +129,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     @State private var lyricsEditorTargetSong: Song?
     /// 「生成文稿」(#314):打开给哪一集的面板;这一集现在有没有文稿(读缓存得出)。
     @State private var transcriptGenerationSong: Song?
-    @State private var commentServerStore = CommentAPIServerStore.shared
     @State private var showComments = false
     @State private var showSleepTimer = false
     @State private var showChapterList = false
@@ -506,7 +505,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                 Task { await libraryActions.perform(.addToPlaylist, song: song, library: library) }
             }
         }
-        if commentServerStore.hasEnabledServers, !isSpokenWord, !player.isLiveRadio, player.currentSong != nil {
+        SongCommentsEntryGate(isEligible: !isSpokenWord && !player.isLiveRadio && player.currentSong != nil) {
             menuRow(title: "comments_view_action", symbol: "bubble.left.and.text.bubble.right") {
                 showComments = true
             }

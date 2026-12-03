@@ -123,7 +123,6 @@ struct MacNowPlayingView: View {
     @State private var preferences = MacUIPreferences.shared
     @State private var libraryActions = NowPlayingLibraryActions()
     @State private var showsAudioDetails = false
-    @State private var commentServerStore = CommentAPIServerStore.shared
     @State private var showComments = false
     @AppStorage(FullscreenPlayerEffect.storageKey)
     private var fullscreenPlayerEffectRawValue = FullscreenPlayerEffect.defaultValue.rawValue
@@ -2073,8 +2072,8 @@ struct MacNowPlayingView: View {
                 .disabled(player.isLoading)
             }
 
-            // 评论入口：仅在配置并启用评论 API 服务且当前为音乐时展示。
-            if commentServerStore.hasEnabledServers, !isSpokenWord, !player.isLiveRadio, player.currentSong != nil {
+            // 评论入口：配了评论 API 服务或开着「评分与评论」、而且当前为音乐时展示。
+            SongCommentsEntryGate(isEligible: !isSpokenWord && !player.isLiveRadio && player.currentSong != nil) {
                 Button {
                     showComments = true
                 } label: {
