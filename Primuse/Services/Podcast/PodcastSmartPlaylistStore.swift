@@ -18,8 +18,15 @@ struct PodcastSmartPlaylistResolvedEntry: Identifiable, Equatable, Sendable {
     var id: String { episode.id }
 }
 
-/// Podcast smart playlist store with local persistence, compact tombstone CloudKVS merge sync,
-/// and precomputed summaries updated off SwiftUI `body`.
+struct PodcastSmartPlaylistLibrarySnapshot: Sendable {
+    let shows: [PodcastShow]
+    let episodesByShow: [String: [PodcastEpisode]]
+    let finishedIDs: Set<String>
+    let positions: [String: TimeInterval]
+    let downloadedIDs: Set<String>
+}
+
+/// Persists smart playlists and publishes cached summaries for the library and CarPlay.
 @MainActor
 @Observable
 final class PodcastSmartPlaylistStore {
@@ -32,13 +39,12 @@ final class PodcastSmartPlaylistStore {
     @ObservationIgnored private let cloudByteBudget: Int
     @ObservationIgnored private let observesLiveStores: Bool
     @ObservationIgnored private let clock: @Sendable () -> Date
-    @ObservationIgnored private var cachedEpisodesByPlaylistID: [String: [PodcastEpisode]] = [:]
-    @ObservationIgnored private var cachedFinishedIDs: Set<String> = []
-    @ObservationIgnored private var cachedInProgressIDs: Set<String> = []
-    @ObservationIgnored private var cachedDownloadedIDs: Set<String> = []
-    @ObservationIgnored private var cachedActivePositions: [String: TimeInterval] = [:]
-    @ObservationIgnored private var summariesPrimed = false
-    @ObservationIgnored private(set) var membershipEvaluationCount = 0
+    @ObservationIgnored private let notificationCenter: NotificationCenter
+    @ObservationIgnored private let readLibrary: @MainActor () -> PodcastSmartPlaylistLibrarySnapshot?
+    @ObservationIgnored private var summaryCache = PodcastSmartPlaylistSummaryCache()
+    @ObservationIgnored private var summaryRevision = 0
+    @ObservationIgnored private var summaryRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingFullRefresh: Bool?
     @ObservationIgnored private(set) var summaryPublishCount = 0
     @ObservationIgnored nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
@@ -48,9 +54,13 @@ final class PodcastSmartPlaylistStore {
         syncsWithCloud: Bool? = nil,
         observesLiveStores: Bool? = nil,
         cloudByteBudget: Int = PodcastSmartPlaylistDocument.cloudByteBudget,
-        clock: @escaping @Sendable () -> Date = Date.init
+        clock: @escaping @Sendable () -> Date = Date.init,
+        notificationCenter: NotificationCenter = .default,
+        readLibrary: (@MainActor () -> PodcastSmartPlaylistLibrarySnapshot?)? = nil
     ) {
         self.defaults = defaults
+        self.notificationCenter = notificationCenter
+        self.readLibrary = readLibrary ?? Self.liveLibrarySnapshot
         let shouldSync = syncsWithCloud ?? (cloud != nil || defaults === UserDefaults.standard)
         let resolvedCloud = shouldSync ? (cloud ?? CloudKVSSync.shared) : nil
         self.cloud = resolvedCloud
@@ -84,15 +94,13 @@ final class PodcastSmartPlaylistStore {
         }
         if self.observesLiveStores {
             attachLiveStoreObservers()
-            if PodcastStore.shared.isLoaded {
-                refreshSummaries(forceFullRecompute: true)
-            }
+            scheduleSummaryRefresh(forceFullRecompute: true)
         }
     }
 
     deinit {
         for observer in observers {
-            NotificationCenter.default.removeObserver(observer)
+            notificationCenter.removeObserver(observer)
         }
     }
 }
@@ -117,9 +125,11 @@ extension PodcastSmartPlaylistStore {
         resolvedEntriesByPlaylistID[playlistID] ?? []
     }
 
+    var membershipEvaluationCount: Int { summaryCache.membershipEvaluationCount }
+
     func resolvedEpisodes(for playlistID: String) -> [PodcastEpisode] {
-        if let cached = cachedEpisodesByPlaylistID[playlistID] {
-            return cached
+        if let cached = resolvedEntriesByPlaylistID[playlistID] {
+            return cached.map(\.episode)
         }
         if observesLiveStores, let playlist = playlist(id: playlistID) {
             return episodes(for: playlist)
@@ -144,10 +154,7 @@ extension PodcastSmartPlaylistStore {
             document.items.append(next)
         }
         document = document.retained(now: currentNow)
-        persistAndNotify(now: currentNow)
-        if observesLiveStores {
-            refreshSummaries(forceFullRecompute: true)
-        }
+        persistPlaylistEdit(now: currentNow)
     }
 
     func delete(id: String, now: Date? = nil) {
@@ -158,10 +165,7 @@ extension PodcastSmartPlaylistStore {
         document.items.remove(at: index)
         document.tombstones[id] = deletedAt
         document = document.retained(now: currentNow)
-        persistAndNotify(now: currentNow)
-        if observesLiveStores {
-            refreshSummaries(forceFullRecompute: true)
-        }
+        persistPlaylistEdit(now: currentNow)
     }
 
     func episodes(
@@ -196,35 +200,9 @@ extension PodcastSmartPlaylistStore {
         )
     }
 
-    func refreshSummariesIfNeeded(
-        from podcastStore: PodcastStore = .shared,
-        spokenWord: SpokenWordStore = .shared,
-        downloads: PodcastDownloadStore = .shared
-    ) {
-        guard !summariesPrimed else { return }
-        guard podcastStore.isLoaded || !podcastStore.shows.isEmpty else { return }
-        refreshSummaries(
-            from: podcastStore,
-            spokenWord: spokenWord,
-            downloads: downloads,
-            forceFullRecompute: true
-        )
-    }
-
-    func refreshSummaries(
-        from podcastStore: PodcastStore = .shared,
-        spokenWord: SpokenWordStore = .shared,
-        downloads: PodcastDownloadStore = .shared,
-        forceFullRecompute: Bool = false
-    ) {
-        refreshSummaries(
-            shows: podcastStore.shows,
-            episodesByShow: podcastStore.episodesByShow,
-            finishedIDs: Self.podcastFinishedIDs(from: spokenWord),
-            positions: Self.podcastPositions(from: spokenWord),
-            downloadedIDs: Set(downloads.records.keys),
-            forceFullRecompute: forceFullRecompute
-        )
+    func refreshSummariesIfNeeded() {
+        guard !summaryCache.isPrimed else { return }
+        refreshAfterPlaylistEdit(notify: true)
     }
 
     func refreshSummaries(
@@ -235,140 +213,70 @@ extension PodcastSmartPlaylistStore {
         downloadedIDs: Set<String>,
         forceFullRecompute: Bool = false
     ) {
-        let activePlaylists = playlists
-        let inProgressIDs = Set(positions.compactMap { id, position -> String? in
-            guard position > 0, !finishedIDs.contains(id) else { return nil }
-            return id
-        })
+        let input = PodcastSmartPlaylistLibrarySnapshot(
+            shows: shows, episodesByShow: episodesByShow, finishedIDs: finishedIDs,
+            positions: positions, downloadedIDs: downloadedIDs
+        )
+        let next = summaryCache.evaluating(playlists, using: input, forceFullRecompute: forceFullRecompute)
+        publish(next)
+    }
 
+    private func refreshAfterPlaylistEdit(notify: Bool = false) {
+        let activePlaylists = playlists
         guard !activePlaylists.isEmpty else {
-            cachedEpisodesByPlaylistID.removeAll()
-            cachedActivePositions.removeAll()
-            cachedFinishedIDs = finishedIDs
-            cachedInProgressIDs = inProgressIDs
-            cachedDownloadedIDs = downloadedIDs
-            summariesPrimed = true
-            if !summaries.isEmpty {
-                summaries = [:]
-                summaryPublishCount += 1
-            }
-            if !resolvedEntriesByPlaylistID.isEmpty {
-                resolvedEntriesByPlaylistID = [:]
-            }
+            publish(summaryCache.emptied(), notify: notify)
             return
         }
+        guard let input = readLibrary() else { return }
+        let next = summaryCache.evaluating(activePlaylists, using: input, forceFullRecompute: true)
+        publish(next, notify: notify)
+    }
 
-        let showsByID = Dictionary(shows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let stateFor = PodcastSmartPlaylistPolicy.stateLookup(
-            showsByID: showsByID,
-            finishedIDs: finishedIDs,
-            positions: positions,
-            downloadedIDs: downloadedIDs
-        )
-
-        let needsAllFull = forceFullRecompute
-            || !summariesPrimed
-            || finishedIDs != cachedFinishedIDs
-            || downloadedIDs != cachedDownloadedIDs
-        let inProgressChanged = inProgressIDs != cachedInProgressIDs
-
-        var playlistsNeedingFull = Set<String>()
-        if needsAllFull {
-            playlistsNeedingFull = Set(activePlaylists.map(\.id))
-        } else {
-            for playlist in activePlaylists {
-                if cachedEpisodesByPlaylistID[playlist.id] == nil
-                    || (inProgressChanged && playlist.filter == .inProgress) {
-                    playlistsNeedingFull.insert(playlist.id)
+    private func scheduleSummaryRefresh(forceFullRecompute: Bool) {
+        guard !document.items.isEmpty else { return }
+        pendingFullRefresh = (pendingFullRefresh ?? false) || forceFullRecompute
+        guard summaryRefreshTask == nil else { return }
+        summaryRefreshTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard let self, !Task.isCancelled else { return }
+                guard let forceFullRecompute = self.pendingFullRefresh else {
+                    self.summaryRefreshTask = nil
+                    return
+                }
+                self.pendingFullRefresh = nil
+                await self.refreshLiveSummaries(forceFullRecompute: forceFullRecompute)
+                if self.pendingFullRefresh == nil {
+                    self.summaryRefreshTask = nil
+                    return
                 }
             }
         }
+    }
 
-        let allEpisodes: [PodcastEpisode]
-        if playlistsNeedingFull.isEmpty {
-            allEpisodes = []
-        } else {
-            var flattened: [PodcastEpisode] = []
-            for show in shows {
-                if let showEpisodes = episodesByShow[show.id] {
-                    flattened.append(contentsOf: showEpisodes)
-                }
-            }
-            allEpisodes = flattened
+    private func refreshLiveSummaries(forceFullRecompute: Bool) async {
+        let activePlaylists = playlists
+        guard !activePlaylists.isEmpty, let input = readLibrary() else { return }
+        let cache = summaryCache
+        let revision = summaryRevision
+        let next = await Task.detached(priority: .utility) {
+            cache.evaluating(activePlaylists, using: input, forceFullRecompute: forceFullRecompute)
+        }.value
+        // An edit or a first-load refresh may have already published a newer snapshot.
+        guard summaryRevision == revision else { return }
+        publish(next)
+    }
+
+    private func publish(_ next: PodcastSmartPlaylistSummaryCache, notify: Bool = true) {
+        summaryCache = next
+        summaryRevision += 1
+        if next.entries != resolvedEntriesByPlaylistID {
+            resolvedEntriesByPlaylistID = next.entries
         }
-
-        var nextEpisodesByPlaylist: [String: [PodcastEpisode]] = [:]
-        var nextSummaries: [String: PodcastSmartPlaylistSummary] = [:]
-        var nextEntries: [String: [PodcastSmartPlaylistResolvedEntry]] = [:]
-
-        for playlist in activePlaylists {
-            if playlistsNeedingFull.contains(playlist.id) {
-                membershipEvaluationCount += 1
-                let evaluation = PodcastSmartPlaylistPolicy.evaluate(
-                    playlist: playlist,
-                    from: allEpisodes,
-                    showsByID: showsByID,
-                    state: stateFor
-                )
-                nextEpisodesByPlaylist[playlist.id] = evaluation.episodes
-                nextSummaries[playlist.id] = evaluation.summary
-                nextEntries[playlist.id] = evaluation.episodes.map { episode in
-                    PodcastSmartPlaylistResolvedEntry(
-                        episode: episode,
-                        show: showsByID[episode.showID],
-                        isFinished: stateFor(episode).isFinished
-                    )
-                }
-            } else {
-                let cachedEpisodes = cachedEpisodesByPlaylistID[playlist.id] ?? []
-                let existingSummary = summaries[playlist.id] ?? .empty
-                nextEpisodesByPlaylist[playlist.id] = cachedEpisodes
-                nextEntries[playlist.id] = resolvedEntriesByPlaylistID[playlist.id] ?? []
-
-                let anyPositionChanged = cachedEpisodes.contains { episode in
-                    let previous = cachedActivePositions[episode.id] ?? 0
-                    let current = positions[episode.id] ?? 0
-                    return previous != current
-                }
-                if anyPositionChanged {
-                    let updated = PodcastSmartPlaylistPolicy.summaryUpdatingRemaining(
-                        for: existingSummary,
-                        episodes: cachedEpisodes,
-                        state: stateFor
-                    )
-                    if updated.displayedRemainingMinutes != existingSummary.displayedRemainingMinutes {
-                        nextSummaries[playlist.id] = updated
-                    } else {
-                        nextSummaries[playlist.id] = existingSummary
-                    }
-                } else {
-                    nextSummaries[playlist.id] = existingSummary
-                }
-            }
-        }
-
-        var nextActivePositions: [String: TimeInterval] = [:]
-        for episodes in nextEpisodesByPlaylist.values {
-            for episode in episodes {
-                if let position = positions[episode.id], position > 0 {
-                    nextActivePositions[episode.id] = position
-                }
-            }
-        }
-
-        cachedEpisodesByPlaylistID = nextEpisodesByPlaylist
-        cachedFinishedIDs = finishedIDs
-        cachedInProgressIDs = inProgressIDs
-        cachedDownloadedIDs = downloadedIDs
-        cachedActivePositions = nextActivePositions
-        summariesPrimed = true
-
-        if nextSummaries != summaries {
-            summaries = nextSummaries
+        if next.summaries != summaries {
+            summaries = next.summaries
             summaryPublishCount += 1
-        }
-        if nextEntries != resolvedEntriesByPlaylistID {
-            resolvedEntriesByPlaylistID = nextEntries
+            if notify { notifyChanged() }
         }
     }
 
@@ -384,9 +292,7 @@ extension PodcastSmartPlaylistStore {
             if let encoded = merged.encoded() {
                 defaults.set(encoded, forKey: Self.localStorageKey)
             }
-            if observesLiveStores {
-                refreshSummaries(forceFullRecompute: true)
-            }
+            if observesLiveStores { refreshAfterPlaylistEdit() }
         }
         if let upload = merged.cloudUpload(over: remote, now: currentNow, byteBudget: cloudByteBudget) {
             defaults.set(upload.encoded, forKey: CloudKVSKey.podcastSmartPlaylists)
@@ -394,12 +300,10 @@ extension PodcastSmartPlaylistStore {
         } else if merged.fittingCloudBudget(cloudByteBudget, now: currentNow) == nil {
             plog("⚠️ Podcast smart playlists exceed KVS budget (\(cloudByteBudget) bytes); skipping cloud push")
         }
-        if localChanged {
-            NotificationCenter.default.post(name: .primusePodcastSmartPlaylistsDidChange, object: nil)
-        }
+        if localChanged { notifyChanged() }
     }
 
-    private func persistAndNotify(now: Date) {
+    private func persistPlaylistEdit(now: Date) {
         if let encoded = document.encoded() {
             defaults.set(encoded, forKey: Self.localStorageKey)
         }
@@ -409,39 +313,44 @@ extension PodcastSmartPlaylistStore {
         } else {
             plog("⚠️ Podcast smart playlists exceed KVS budget (\(cloudByteBudget) bytes); skipping cloud push")
         }
-        NotificationCenter.default.post(name: .primusePodcastSmartPlaylistsDidChange, object: nil)
+        if observesLiveStores { refreshAfterPlaylistEdit() }
+        notifyChanged()
+    }
+
+    private func notifyChanged() {
+        notificationCenter.post(name: .primusePodcastSmartPlaylistsDidChange, object: self)
     }
 
     private func attachLiveStoreObservers() {
-        let podcastsObserver = NotificationCenter.default.addObserver(
-            forName: .primusePodcastsDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.refreshSummaries(forceFullRecompute: true)
+        observers = [
+            observeSummaryChanges(.primusePodcastsDidChange, forceFullRecompute: true),
+            observeSummaryChanges(.primusePodcastDownloadsDidChange, forceFullRecompute: false),
+            observeSummaryChanges(.primuseSpokenWordDidChange, forceFullRecompute: false),
+        ]
+    }
+
+    private func observeSummaryChanges(
+        _ name: Notification.Name,
+        forceFullRecompute: Bool
+    ) -> NSObjectProtocol {
+        notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.scheduleSummaryRefresh(forceFullRecompute: forceFullRecompute)
             }
         }
-        let downloadsObserver = NotificationCenter.default.addObserver(
-            forName: .primusePodcastDownloadsDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.refreshSummaries(forceFullRecompute: true)
-            }
-        }
-        let spokenWordObserver = NotificationCenter.default.addObserver(
-            forName: .primuseSpokenWordDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, !self.playlists.isEmpty else { return }
-                self.refreshSummaries(forceFullRecompute: false)
-            }
-        }
-        observers = [podcastsObserver, downloadsObserver, spokenWordObserver]
+    }
+
+    private static func liveLibrarySnapshot() -> PodcastSmartPlaylistLibrarySnapshot? {
+        let store = PodcastStore.shared
+        guard store.isLoaded || !store.shows.isEmpty else { return nil }
+        let spokenWord = SpokenWordStore.shared
+        return PodcastSmartPlaylistLibrarySnapshot(
+            shows: store.shows,
+            episodesByShow: store.episodesByShow,
+            finishedIDs: podcastFinishedIDs(from: spokenWord),
+            positions: podcastPositions(from: spokenWord),
+            downloadedIDs: Set(PodcastDownloadStore.shared.records.keys)
+        )
     }
 
     private static func podcastFinishedIDs(from spokenWord: SpokenWordStore) -> Set<String> {
@@ -456,6 +365,100 @@ extension PodcastSmartPlaylistStore {
         var result: [String: TimeInterval] = [:]
         for (key, stored) in spokenWord.positions where PodcastIdentity.isEpisodeID(key) {
             result[key] = stored.position
+        }
+        return result
+    }
+}
+
+private struct PodcastSmartPlaylistSummaryCache: Sendable {
+    var summaries: [String: PodcastSmartPlaylistSummary] = [:]
+    var entries: [String: [PodcastSmartPlaylistResolvedEntry]] = [:]
+    var isPrimed = false
+    var membershipEvaluationCount = 0
+    private var activePositions: [String: TimeInterval] = [:]
+    private var finishedIDs: Set<String> = []
+    private var inProgressIDs: Set<String> = []
+    private var downloadedIDs: Set<String> = []
+
+    func emptied() -> Self {
+        var result = Self()
+        result.membershipEvaluationCount = membershipEvaluationCount
+        return result
+    }
+
+    func evaluating(
+        _ playlists: [PodcastSmartPlaylist],
+        using input: PodcastSmartPlaylistLibrarySnapshot,
+        forceFullRecompute: Bool
+    ) -> Self {
+        guard !playlists.isEmpty else { return emptied() }
+
+        let inProgress = Set(input.positions.compactMap { id, position in
+            position > 0 && !input.finishedIDs.contains(id) ? id : nil
+        })
+        let refreshAll = forceFullRecompute || !isPrimed || input.finishedIDs != finishedIDs
+        let changedDownloads = input.downloadedIDs != downloadedIDs
+        let changedProgress = inProgress != inProgressIDs
+        let idsNeedingEvaluation = Set(playlists.compactMap { playlist in
+            if refreshAll || entries[playlist.id] == nil
+                || (changedDownloads && playlist.filter == .downloaded)
+                || (changedProgress && playlist.filter == .inProgress) {
+                return playlist.id
+            }
+            return nil
+        })
+        let allEpisodes = idsNeedingEvaluation.isEmpty ? [] : input.shows.flatMap {
+            input.episodesByShow[$0.id] ?? []
+        }
+        let showsByID = Dictionary(input.shows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let stateFor = PodcastSmartPlaylistPolicy.stateLookup(
+            showsByID: showsByID,
+            finishedIDs: input.finishedIDs,
+            positions: input.positions,
+            downloadedIDs: input.downloadedIDs
+        )
+
+        var result = Self()
+        result.isPrimed = true
+        result.membershipEvaluationCount = membershipEvaluationCount + idsNeedingEvaluation.count
+        result.finishedIDs = input.finishedIDs
+        result.inProgressIDs = inProgress
+        result.downloadedIDs = input.downloadedIDs
+
+        for playlist in playlists {
+            let resolved: [PodcastSmartPlaylistResolvedEntry]
+            if idsNeedingEvaluation.contains(playlist.id) {
+                let evaluation = PodcastSmartPlaylistPolicy.evaluate(
+                    playlist: playlist, from: allEpisodes, showsByID: showsByID, state: stateFor
+                )
+                result.summaries[playlist.id] = evaluation.summary
+                resolved = evaluation.episodes.map { episode in
+                    PodcastSmartPlaylistResolvedEntry(
+                        episode: episode, show: showsByID[episode.showID], isFinished: stateFor(episode).isFinished
+                    )
+                }
+            } else {
+                resolved = entries[playlist.id] ?? []
+                let previous = summaries[playlist.id] ?? .empty
+                let positionChanged = resolved.contains { entry in
+                    (activePositions[entry.id] ?? 0) != (input.positions[entry.id] ?? 0)
+                }
+                if positionChanged {
+                    let updated = PodcastSmartPlaylistPolicy.summaryUpdatingRemaining(
+                        for: previous, episodes: resolved.map(\.episode), state: stateFor
+                    )
+                    result.summaries[playlist.id] = updated.displayedRemainingMinutes == previous.displayedRemainingMinutes
+                        ? previous : updated
+                } else {
+                    result.summaries[playlist.id] = previous
+                }
+            }
+            result.entries[playlist.id] = resolved
+            for entry in resolved {
+                if let position = input.positions[entry.id], position > 0 {
+                    result.activePositions[entry.id] = position
+                }
+            }
         }
         return result
     }

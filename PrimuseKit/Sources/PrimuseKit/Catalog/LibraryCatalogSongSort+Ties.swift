@@ -6,7 +6,8 @@ import SQLite3
 //
 // SQL 仍按 (键, 行号) 给行:排序索引不带 id(带上 64 字节的 id 五条索引在 50 万首时要多 160 MB),降序照旧
 // 倒着扫同一条索引。读的时候顺手比一比相邻两行的键列(都在覆盖索引里,不回表),连着相等的几行就是一组;
-// 读完再把每组按 id 的 Swift 先后重排(升降序都是 id 升序,与 `SongListSnapshotBuilder.isOrderedBefore` 一致)。
+// 读完再把每组按 id 的 Swift 先后重排(升序按 id 升序、降序按 id 降序,与 `SongListSnapshotBuilder.isOrderedBefore` 一致;
+// 专辑排序例外,组内永远按 id 升序)。
 // 整份行号一次给全,分页就是在这份列表上切片,组跨页也不会重复或漏行。
 
 /// 一列键怎样判「相等」:与 ORDER BY 里那一项的比较口径一致。
@@ -216,12 +217,13 @@ enum LibrarySongTieOrder {
     /// 点查时一次在内存里放的 id 至多这么多个(按组凑批,一组超过这个数时那一组单独一批)。
     static let pointReadBatch = 2_048
 
-    /// `codes` 里第 7 位连着为 1 的行与它前一行是一组;每组按 id 的 Swift 先后重排,`codes` 的分节位跟着行走。
-    /// 返回后第 7 位全清掉。在调用方的读事务里执行(组内的行与 id 索引出自同一个版本)。
+    /// `codes` 里第 7 位连着为 1 的行与它前一行是一组;每组按 id 的 Swift 先后重排(`idsDescending` 时倒过来),
+    /// `codes` 的分节位跟着行走。返回后第 7 位全清掉。在调用方的读事务里执行(组内的行与 id 索引出自同一个版本)。
     static func apply(
         rowids: inout ContiguousArray<Int32>,
         codes: inout ContiguousArray<UInt8>,
         strategy: Strategy,
+        idsDescending: Bool = false,
         in db: Database
     ) throws -> Statistics {
         var starts = ContiguousArray<Int32>()
@@ -260,6 +262,13 @@ enum LibrarySongTieOrder {
             )
         } else {
             try sortByPointReads(rowids: &rowids, codes: &codes, groups: Array(zip(starts, ends)), in: db)
+        }
+        if idsDescending {
+            // 两种取法都先排成 id 升序;降序列表里每组整体倒过来(组内键都相同,分节位一样)。
+            for (start, end) in zip(starts, ends) {
+                rowids[Int(start)..<Int(end)].reverse()
+                codes[Int(start)..<Int(end)].reverse()
+            }
         }
         return statistics
     }

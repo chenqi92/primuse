@@ -469,19 +469,6 @@ public enum PodcastSmartPlaylistPolicy {
         )
     }
 
-    public static func carPlaySectionCounts(
-        inProgressCount: Int,
-        smartPlaylistCount: Int,
-        totalBudget: Int,
-        inProgressLimit: Int = 6
-    ) -> (continueListening: Int, smartPlaylists: Int, remaining: Int) {
-        let clampedBudget = max(0, totalBudget)
-        let continueCount = min(max(0, inProgressCount), max(0, inProgressLimit), clampedBudget)
-        let afterContinue = clampedBudget - continueCount
-        let smartCount = min(max(0, smartPlaylistCount), afterContinue)
-        return (continueCount, smartCount, afterContinue - smartCount)
-    }
-
     public static func episodes(
         for playlist: PodcastSmartPlaylist,
         from episodes: [PodcastEpisode],

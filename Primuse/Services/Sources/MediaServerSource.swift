@@ -244,9 +244,11 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
             ) else { return }
             // The network changed under a live session: prove this route with
             // one small request before the router trusts it again.
+            try await Self.verifyServerIdentity(sourceID: sourceID, kind: kind, baseURL: baseURL, loader: requestDataLoader)
             try await verifyRoute()
             try checkTransportGeneration(generation)
             verifiedRouteGeneration = routeGeneration
+            await Self.noteServerIdentityAuthenticated(sourceID: sourceID, kind: kind, baseURL: baseURL)
             return
         }
         if let loginTask {
@@ -266,6 +268,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         try await task.value
         try checkTransportGeneration(generation)
         verifiedRouteGeneration = routeGeneration
+        await Self.noteServerIdentityAuthenticated(sourceID: sourceID, kind: kind, baseURL: baseURL)
     }
 
     private func verifyRoute() async throws {
@@ -278,6 +281,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
 
     private func establishConnection() async throws {
         try Task.checkCancellation()
+        try await Self.verifyServerIdentity(sourceID: sourceID, kind: kind, baseURL: baseURL, loader: requestDataLoader)
 
         if kind == .plex {
             guard secret.isEmpty == false else {
@@ -4703,7 +4707,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
             .joined()
     }
 
-    private static func makeBaseURL(
+    static func makeBaseURL(
         host: String,
         port: Int?,
         useSsl: Bool,
@@ -4752,21 +4756,6 @@ private final class MediaServerMediaSessionDelegate: NSObject, URLSessionTaskDel
         // The same explicit redirect loop also handles raw 302 responses from
         // the public HTTP socket transport, including each subsequent hop.
         completionHandler(nil)
-    }
-}
-
-extension MediaServerSource.Kind {
-    init?(sourceType: MusicSourceType) {
-        switch sourceType {
-        case .jellyfin:
-            self = .jellyfin
-        case .emby:
-            self = .emby
-        case .plex:
-            self = .plex
-        default:
-            return nil
-        }
     }
 }
 

@@ -1138,7 +1138,7 @@ final class AppServices {
     let serverCatalogAutoRefresh: ServerCatalogAutoRefreshCoordinator
     let plexServerLinks: PlexServerLinkRefresher
     let serverMirrorRefresh: ServerMirrorRefreshCoordinator
-    let tingReaderProgressSync: TingReaderProgressSyncCoordinator
+    let tingReaderProgressSync: ServerSpokenWordProgressSyncCoordinator
     let alwaysDownload: AlwaysDownloadCoordinator
     #if os(iOS) || os(macOS)
     let localReferenceRefresh: LocalReferenceRefreshService
@@ -1518,9 +1518,9 @@ final class AppServices {
             scraperService: scraper,
             player: player
         )
-        self.tingReaderProgressSync = TingReaderProgressSyncCoordinator(
+        self.tingReaderProgressSync = ServerSpokenWordProgressSyncCoordinator(
             sources: { [weak store] in store?.sources ?? [] },
-            songs: { [weak library] in library?.isUsable == true ? library?.sourceVisibleSongs($0, ids: $1) : nil },
+            songs: { [weak library] in await library?.isUsable == true ? library?.sourceVisibleSongsOffTheMain($0, ids: $1) : nil },
             fetch: { [weak manager] source in
                 guard let manager else { throw CancellationError() }
                 return try await manager.fetchRecentTingReaderProgress(for: source)

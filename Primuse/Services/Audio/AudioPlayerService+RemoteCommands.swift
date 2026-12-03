@@ -453,13 +453,15 @@ extension AudioPlayerService {
         }
     }
 
+    /// 摇一摇的传感器只在定时的最后几分钟、正在播放时开;定时、开关或播放状态变了都来这里重新判。
     func syncSleepTimerShakeExtender() {
         SleepTimerShakeExtender.shared.sync(
             activeEndDate: sleepTimerEndDate,
-            enabled: sleepTimerShakeToExtend
-        ) { [weak self] in
-            self?.handleSleepTimerShakeExtension()
-        }
+            enabled: sleepTimerShakeToExtend,
+            isPlaying: isPlaying,
+            resync: { [weak self] in self?.syncSleepTimerShakeExtender() },
+            onExtend: { [weak self] in self?.handleSleepTimerShakeExtension() }
+        )
     }
 
     @discardableResult

@@ -949,7 +949,7 @@ struct ArtistDetailView: View {
                         )
                         .contextMenu {
                             // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
-                            MacDeferredSongMenu { macTopSongContextMenu(for: song) }
+                            SongSelectionAwareContextMenu(selection: selection, songID: song.id) { macTopSongContextMenu(for: song) }
                         }
                     }
                 }

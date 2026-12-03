@@ -355,6 +355,72 @@ final class PodcastSmartPlaylistStoreTests: XCTestCase {
         XCTAssertEqual(store.summary(for: "pl-inprogress").episodeIDs, ["ep-2"])
     }
 
+    func testDownloadChangesReevaluateOnlyDownloadedPlaylists() throws {
+        let store = PodcastSmartPlaylistStore(defaults: try makeDefaults(), syncsWithCloud: false)
+        store.save(PodcastSmartPlaylist(id: "all", name: "All", filter: .unplayed))
+        store.save(PodcastSmartPlaylist(id: "offline", name: "Offline", filter: .downloaded))
+        let show = makeShow(id: "show", title: "Show")
+        let episode = makeEpisode(id: "episode", showID: show.id, publishedAt: Date(), duration: 120)
+
+        store.refreshSummaries(
+            shows: [show], episodesByShow: [show.id: [episode]],
+            finishedIDs: [], positions: [:], downloadedIDs: []
+        )
+        XCTAssertEqual(store.membershipEvaluationCount, 2)
+        XCTAssertEqual(store.summary(for: "offline").episodeCount, 0)
+
+        store.refreshSummaries(
+            shows: [show], episodesByShow: [show.id: [episode]],
+            finishedIDs: [], positions: [:], downloadedIDs: [episode.id]
+        )
+        XCTAssertEqual(store.membershipEvaluationCount, 3)
+        XCTAssertEqual(store.summary(for: "offline").episodeIDs, [episode.id])
+        XCTAssertEqual(store.summary(for: "all").episodeIDs, [episode.id])
+    }
+
+    func testLiveChangesCoalesceAndPublishUpdatedCounts() async throws {
+        let notifications = NotificationCenter()
+        let show = makeShow(id: "show", title: "Show")
+        let episode = makeEpisode(id: "episode", showID: show.id, publishedAt: Date(), duration: 120)
+        var downloadedIDs: Set<String> = []
+        var snapshotReads = 0
+        let store = PodcastSmartPlaylistStore(
+            defaults: try makeDefaults(),
+            syncsWithCloud: false,
+            observesLiveStores: true,
+            notificationCenter: notifications,
+            readLibrary: {
+                snapshotReads += 1
+                return PodcastSmartPlaylistLibrarySnapshot(
+                    shows: [show], episodesByShow: [show.id: [episode]],
+                    finishedIDs: [], positions: [:], downloadedIDs: downloadedIDs
+                )
+            }
+        )
+        XCTAssertEqual(snapshotReads, 0)
+        store.save(PodcastSmartPlaylist(id: "all", name: "All", filter: .unplayed))
+        store.save(PodcastSmartPlaylist(id: "offline", name: "Offline", filter: .downloaded))
+        let previousReads = snapshotReads
+        let previousEvaluations = store.membershipEvaluationCount
+        let changed = XCTNSNotificationExpectation(
+            name: .primusePodcastSmartPlaylistsDidChange,
+            object: store,
+            notificationCenter: notifications
+        )
+
+        downloadedIDs.insert(episode.id)
+        for _ in 0..<10 {
+            notifications.post(name: .primusePodcastDownloadsDidChange, object: nil)
+            notifications.post(name: .primusePodcastsDidChange, object: nil)
+        }
+        XCTAssertEqual(snapshotReads, previousReads)
+        let result = await XCTWaiter.fulfillment(of: [changed], timeout: 3)
+        XCTAssertEqual(result, .completed)
+        XCTAssertEqual(snapshotReads, previousReads + 1)
+        XCTAssertEqual(store.membershipEvaluationCount, previousEvaluations + 2)
+        XCTAssertEqual(store.summary(for: "offline").episodeIDs, [episode.id])
+    }
+
     func testSmartPlaylistIntentQueryMatchesAndResolvesIsolatedStore() async throws {
         let defaults = try makeDefaults()
         let isolatedStore = PodcastSmartPlaylistStore(

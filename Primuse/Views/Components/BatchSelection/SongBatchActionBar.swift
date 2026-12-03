@@ -262,6 +262,8 @@ private struct SongBatchActionsModifier: ViewModifier {
     let onMoveToTop: (([String]) -> Void)?
 
     @State private var showAddToPlaylist = false
+    @State private var preparedPlaylistSongs: BatchSongSelection? // 选中的多时在主线程外读好的歌,关页就放掉
+    @State private var batchCommandToken = UUID() // 登记给选择模型的批量动作(Mac 右键菜单)
     @State private var pendingDeletion: PendingDeletion?
     /// 从音乐服务器删歌的第二次确认。
     @State private var serverDeletionRequest: ServerSongDeletionRequest?
@@ -298,8 +300,8 @@ private struct SongBatchActionsModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         actionPresentation(content)
-            .sheet(isPresented: $showAddToPlaylist) {
-                BatchAddToPlaylistSheet(songs: selectedSongs()) {
+            .sheet(isPresented: $showAddToPlaylist, onDismiss: { preparedPlaylistSongs = nil }) {
+                BatchAddToPlaylistSheet(songs: preparedPlaylistSongs?.songs ?? selectedSongs()) {
                     selection.deactivate()
                 }
                 #if !os(macOS)
@@ -363,9 +365,12 @@ private struct SongBatchActionsModifier: ViewModifier {
                 ))
             }
             .scraperSourceRequiredAlert(isPresented: $showNoScraperSourceAlert)
+            .onAppear(perform: registerBatchCommands)
+            .onChange(of: selection.isActive) { _, _ in registerBatchCommands() }
             .onDisappear {
                 queueFeedbackTask?.cancel()
                 queueFeedbackTask = nil
+                selection.unregisterBatchCommands(token: batchCommandToken)
             }
     }
 
@@ -390,7 +395,7 @@ private struct SongBatchActionsModifier: ViewModifier {
                         IOSBatchActionToolbarContent(
                             selection: selection,
                             queueFeedback: queueFeedback,
-                            onAddToPlaylist: { showAddToPlaylist = true },
+                            onAddToPlaylist: presentAddToPlaylist,
                             onAddToQueue: appendSelectionToQueue
                         ) {
                             moreActions(includesAddToQueue: false)
@@ -402,7 +407,11 @@ private struct SongBatchActionsModifier: ViewModifier {
         content
             .safeAreaInset(edge: .top, spacing: 0) {
                 SongBatchActionBarPresentation(selection: selection) {
-                    macActionBar
+                    MacSongBatchActionBar(
+                        selection: selection, queueFeedback: queueFeedback, orderedIDs: orderedIDs,
+                        onAddToPlaylist: presentAddToPlaylist, onInsertNext: insertSelectionNext,
+                        onAddToQueue: appendSelectionToQueue
+                    ) { moreActions(includesAddToQueue: true) }
                 }
             }
             .onExitCommand {
@@ -410,126 +419,22 @@ private struct SongBatchActionsModifier: ViewModifier {
                     selection.deactivate()
                 }
             }
+            .modifier(MacSongSelectAllShortcut(selection: selection, orderedIDs: orderedIDs))
         #endif
     }
 
-    #if os(macOS)
-    private var macActionBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                selection.deactivate()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 24, height: 24)
-                    .background(PMColor.glassBtn, in: .circle)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("done"))
-
-            Text(verbatim: String(
-                format: String(localized: "batch_selected_count_format"),
-                selection.count
-            ))
-            .font(.subheadline.weight(.semibold))
-            .monospacedDigit()
-            .lineLimit(1)
-            .contentTransition(.numericText(value: Double(selection.count)))
-            .pmAnimation(.control, value: selection.count)
-
-            Button("batch_select_all") {
-                selection.selectAll(orderedIDs())
-            }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
-
-            if !selection.isEmpty {
-                Button("batch_deselect_all") {
-                    selection.clear()
-                }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-            }
-
-            Divider()
-                .frame(height: 20)
-
-            Button {
-                showAddToPlaylist = true
-            } label: {
-                Label("add_to_playlist", systemImage: "text.badge.plus")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(selection.isEmpty)
-            .accessibilityIdentifier("batchAction.addToPlaylist")
-
-            Button {
-                insertSelectionNext()
-            } label: {
-                Label("insert_next", systemImage: "text.line.first.and.arrowtriangle.forward")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(selection.isEmpty)
-            .accessibilityIdentifier("batchAction.insertNext")
-
-            Button {
-                appendSelectionToQueue()
-            } label: {
-                Label {
-                    queueFeedback.map { Text(verbatim: $0) } ?? Text("add_to_queue")
-                } icon: {
-                    Image(systemName: queueFeedback == nil
-                          ? "text.line.last.and.arrowtriangle.forward"
-                          : "checkmark")
-                }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(selection.isEmpty)
-            .accessibilityIdentifier("batchAction.addToQueue")
-
-            Menu {
-                moreActions(includesAddToQueue: true)
-            } label: {
-                Label("more", systemImage: "ellipsis")
-            }
-            .menuStyle(.button)
-            .controlSize(.small)
-            .disabled(selection.isEmpty)
-            .accessibilityLabel(Text("a11y_more_actions"))
-
-            Spacer(minLength: 0)
-
-            Text("Esc")
-                .font(.system(size: 10, weight: .medium, design: .rounded))
-                .foregroundStyle(PMColor.textFaint)
-                .padding(.horizontal, 6)
-                .frame(height: 20)
-                .background(PMColor.glassBtn, in: .rect(cornerRadius: 4))
-                .accessibilityHidden(true)
-        }
-        .font(.system(size: 12, weight: .medium))
-        .padding(.horizontal, 14)
-        .frame(height: 44)
-        .background(.regularMaterial)
-        .overlay(alignment: .bottom) {
-            Divider()
-        }
-    }
-    #endif
 
     @ViewBuilder
     private func moreActions(includesAddToQueue: Bool) -> some View {
         // 三个判断各要遍历一遍选中项，先算好再往下传，别让菜单里的每一项
         // 重新数一次。
         let removesFromPlaylist = context.playlistID != nil && context.allowsRemoveFromPlaylist
-        let songs = selectedSongs()
+        // 选中的多时建菜单不逐首读目录:几项先都给,点下去在主线程外读好再按歌筛(`prepareDeletion`)。
+        let large = SongBatchSelectionResolver.isLarge(selection)
+        let songs = large ? [] : selectedSongs()
         let removesFromDevice = context.allowsLibraryRemoval && !songs.contains { $0.sourceID == AppleMusicLibraryIdentity.sourceID }
         let removesFromLibrary = removesFromDevice && !songs.contains(where: SourceFileDeletionPolicy.isFileSegment)
-        let deletesSourceFiles = context.allowsSourceFileDeletion && hasDeletableSourceSelection(songs)
+        let deletesSourceFiles = context.allowsSourceFileDeletion && (large || hasDeletableSourceSelection(songs))
         // 「从资料库移除」和「从本机移除」是两项。
         let removalCount = (removesFromPlaylist ? 1 : 0)
             + (removesFromLibrary ? 1 : 0) + (removesFromDevice ? 1 : 0)
@@ -558,20 +463,18 @@ private struct SongBatchActionsModifier: ViewModifier {
 
             // 写不进源的歌(Apple Music 资料库、只读源)也照样改,改动存在 Primuse。
             Button {
-                let songs = selectedSongs()
-                if !songs.isEmpty { batchEditSelection = BatchSongSelection(songs: songs) }
+                withSelectedSongs { batchEditSelection = BatchSongSelection(songs: $0) }
             } label: {
                 Label("batch_edit_title", systemImage: "square.and.pencil")
             }
-            .disabled(songs.isEmpty)
+            .disabled(songs.isEmpty && !large)
 
             Button {
-                let songs = selectedSongs()
-                if !songs.isEmpty { tagTidySelection = BatchSongSelection(songs: songs) }
+                withSelectedSongs { tagTidySelection = BatchSongSelection(songs: $0) }
             } label: {
                 Label("tag_tidy_title", systemImage: "wand.and.sparkles")
             }
-            .disabled(songs.isEmpty)
+            .disabled(songs.isEmpty && !large)
 
             spokenWordMoveButton
         }
@@ -591,20 +494,21 @@ private struct SongBatchActionsModifier: ViewModifier {
                 Label("insert_next", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
 
-            let downloads = sourcesStore.downloadableSongs(in: selectedSongs())
-            if !downloads.isEmpty {
+            if large || !sourcesStore.downloadableSongs(in: songs).isEmpty {
                 Button {
-                    sourceManager.downloadForOffline(songs: downloads)
+                    withSelectedSongs { songs in
+                        let downloads = sourcesStore.downloadableSongs(in: songs)
+                        if !downloads.isEmpty { sourceManager.downloadForOffline(songs: downloads) }
+                    }
                 } label: {
                     Label("offline_download", systemImage: "arrow.down.circle")
                 }
             }
 
             Button("album_metadata_search", systemImage: "square.stack") {
-                let songs = selectedSongs()
-                if !songs.isEmpty { albumMetadataSelection = BatchSongSelection(songs: songs) }
+                withSelectedSongs { albumMetadataSelection = BatchSongSelection(songs: $0) }
             }
-            .disabled(songs.isEmpty)
+            .disabled(songs.isEmpty && !large)
 
             Menu {
                 Button("scrape_parts_all", systemImage: "wand.and.stars") { startScrape(parts: .all) }
@@ -615,7 +519,7 @@ private struct SongBatchActionsModifier: ViewModifier {
             }
             .disabled(scraperService.isScraping)
 
-            if let target = selectedServerMediaShareTarget {
+            if !large, let target = selectedServerMediaShareTarget {
                 Button {
                     serverMediaShareTarget = target
                 } label: {
@@ -667,12 +571,7 @@ private struct SongBatchActionsModifier: ViewModifier {
     ) -> some View {
         if removesFromPlaylist, let playlistID = context.playlistID {
             Button(role: .destructive) {
-                if let onRemoveFromPlaylist {
-                    onRemoveFromPlaylist(selection.selectedIDs.compactMap(resolve))
-                } else {
-                    library.remove(songIDs: Array(selection.selectedIDs), fromPlaylist: playlistID)
-                }
-                selection.deactivate()
+                removeSelection(fromPlaylist: playlistID)
             } label: {
                 Label("remove_from_playlist", systemImage: "minus.circle")
             }
@@ -715,6 +614,35 @@ private struct SongBatchActionsModifier: ViewModifier {
         selection.orderedSongs(in: orderedIDs(), resolve: resolve)
     }
 
+    private func withSelectedSongs(_ body: @escaping @MainActor ([Song]) -> Void) {
+        SongBatchSelectionResolver.withSongs(selection: selection, orderedIDs: orderedIDs, resolve: resolve, library: library, body)
+    }
+
+    private func presentAddToPlaylist() {
+        guard SongBatchSelectionResolver.isLarge(selection) else { return showAddToPlaylist = true }
+        withSelectedSongs { preparedPlaylistSongs = BatchSongSelection(songs: $0); showAddToPlaylist = true }
+    }
+
+    private func removeSelection(fromPlaylist playlistID: String) {
+        if let onRemoveFromPlaylist {
+            withSelectedSongs { onRemoveFromPlaylist($0) }
+        } else {
+            library.remove(songIDs: selection.orderedSelectedIDs(in: orderedIDs()), fromPlaylist: playlistID)
+        }
+        selection.deactivate()
+    }
+
+    private func registerBatchCommands() {
+        let removal: (() -> Void)? = context.playlistID.flatMap { id in
+            context.allowsRemoveFromPlaylist ? { removeSelection(fromPlaylist: id) } : nil
+        }
+        selection.registerBatchCommands(SongBatchCommandRouting(
+            selection: selection, orderedIDs: orderedIDs, library: library, player: player,
+            insertNext: insertSelectionNext, addToQueue: appendSelectionToQueue,
+            addToPlaylist: presentAddToPlaylist, removeFromPlaylist: removal
+        ).handler(token: batchCommandToken))
+    }
+
     private func playableSelection() -> [Song] {
         selectedSongs().filteredPlayable()
     }
@@ -738,21 +666,25 @@ private struct SongBatchActionsModifier: ViewModifier {
         ListeningKindMoveButtons(
             current: ListeningKindMoveButtons.sharedKind(of: selection.selectedIDs, in: library)
         ) { kind in
-            SpokenWordStore.shared.move(selectedSongs(), to: kind)
-            library.refreshContentClassification()
-            // 搬走的歌会离开当前列表,选择随之结束。
-            selection.deactivate()
+            withSelectedSongs { songs in
+                SpokenWordStore.shared.move(songs, to: kind)
+                library.refreshContentClassification()
+                // 搬走的歌会离开当前列表,选择随之结束。
+                selection.deactivate()
+            }
         }
         .disabled(selection.isEmpty)
     }
 
     private func startMedley() {
-        let songs = playableSelection()
-        guard songs.count >= 2 else { return }
-        if player.medleyNeedsDataUsageConfirmation(for: songs) {
-            pendingMedleySongs = songs
-        } else {
-            playMedley(songs)
+        withSelectedSongs { selected in
+            let songs = selected.filteredPlayable()
+            guard songs.count >= 2 else { return }
+            if player.medleyNeedsDataUsageConfirmation(for: songs) {
+                pendingMedleySongs = songs
+            } else {
+                playMedley(songs)
+            }
         }
     }
 
@@ -765,6 +697,10 @@ private struct SongBatchActionsModifier: ViewModifier {
     }
 
     private func appendSelectionToQueue() {
+        if let ids = SongBatchSelectionResolver.largeSelectionIDs(selection, orderedIDs: orderedIDs) {
+            Task { await player.appendToQueue(queueIDs: ids) }
+            return presentQueueFeedback(songCount: ids.count, action: String(localized: "add_to_queue"))
+        }
         let songs = playableSelection()
         guard !songs.isEmpty else { return }
         player.appendToQueue(songs)
@@ -775,6 +711,10 @@ private struct SongBatchActionsModifier: ViewModifier {
     }
 
     private func insertSelectionNext() {
+        if let ids = SongBatchSelectionResolver.largeSelectionIDs(selection, orderedIDs: orderedIDs) {
+            Task { await player.insertNextInQueue(queueIDs: ids) }
+            return presentQueueFeedback(songCount: ids.count, action: String(localized: "insert_next"))
+        }
         let songs = playableSelection()
         guard !songs.isEmpty else { return }
         player.insertNextInQueue(songs)
@@ -817,24 +757,29 @@ private struct SongBatchActionsModifier: ViewModifier {
     }
 
     private func startScrape(parts: ScrapeParts) {
-        let songs = selectedSongs()
-        guard !songs.isEmpty else { return }
         guard scraperSettings.hasEnabledSource(for: parts) else {
             showNoScraperSourceAlert = true
             return
         }
-        scraperService.scrapeMissingMetadata(songs: songs, in: library, parts: parts)
-        selection.deactivate()
+        withSelectedSongs { songs in
+            scraperService.scrapeMissingMetadata(songs: songs, in: library, parts: parts)
+            selection.deactivate()
+        }
     }
 
     private func prepareDeletion(mode: SongBatchRemovalService.Mode) {
         guard !removal.isBusy else { return }
-        let songs = selectedSongs()
-        guard !songs.isEmpty else { return }
+        withSelectedSongs { prepareDeletion(mode: mode, songs: $0) }
+    }
+
+    private func prepareDeletion(mode: SongBatchRemovalService.Mode, songs selected: [Song]) {
+        // 选中的多时菜单没按歌筛过(见 `moreActions`):这里补上同样的条件,不合条件的算跳过。
+        let songs = SongBatchSelectionResolver.eligibleForRemoval(selected, mode: mode)
+        guard !removal.isBusy, !songs.isEmpty else { return }
 
         switch mode {
         case .libraryOnly, .deviceLocal:
-            pendingDeletion = PendingDeletion(mode: mode, songs: songs, skipped: 0)
+            pendingDeletion = PendingDeletion(mode: mode, songs: songs, skipped: selected.count - songs.count)
         case .sourceFiles:
             let typesByID = Dictionary(
                 sourcesStore.allSources.map { ($0.id, $0.type) },

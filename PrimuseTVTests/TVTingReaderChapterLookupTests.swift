@@ -32,7 +32,7 @@ final class TVTingReaderChapterLookupTests: XCTestCase {
                             sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
 
         XCTAssertEqual(library.sourceVisibleSongs(ting.id, ids: [longID("c1")])?.count, 0, "the long id alone misses the TV's row")
-        let found = store.tingReaderChapterSongs(sourceID: ting.id, ids: ["c1", "c2", "missing"].map(longID))
+        let found = await store.tingReaderChapterSongs(sourceID: ting.id, ids: ["c1", "c2", "missing"].map(longID))
         XCTAssertEqual(found.map { Set($0.compactMap { TingReaderAPIProtocol.trackReference(from: $0.filePath)?.chapterID }) },
                        ["c1", "c2"])
     }
@@ -56,7 +56,7 @@ final class TVTingReaderChapterLookupTests: XCTestCase {
         let store = TVStore(sourcesStore: sources, library: library, defaults: defaults,
                             sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
 
-        let found = store.tingReaderChapterSongs(sourceID: abs.id, ids: [longID])
+        let found = await store.tingReaderChapterSongs(sourceID: abs.id, ids: [longID])
         XCTAssertEqual(found?.map(\.filePath), [path])
         XCTAssertTrue(store.tingReaderProgressSync.hasSources)
 

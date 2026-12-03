@@ -55,6 +55,8 @@ struct SmartPlaylistDetailView: View {
     @State private var macSongAction: SongRowActionRequest?
     /// 歌曲表手工分窗：页面滚到的首行（按 `SongListScrollWindow.rowStride` 取整）和表格行在滚动内容里的起点。
     @State private var macTableFirstVisibleRow = 0
+    /// Mac 表格的多选(⌘ 点、⇧ 点、⌘A),批量操作同普通歌单。
+    @State private var selection = SongSelectionModel()
     @State private var macTableRowsTop: CGFloat = 0
 
     private static let macScrollContentSpace = "smartPlaylistMacScrollContent"
@@ -176,6 +178,7 @@ struct SmartPlaylistDetailView: View {
         #if os(macOS)
         let rows = shownRows(matched)
         return AnyView(macBody(matched, rows: rows)
+            .songBatchActions(selection: selection, orderedIDs: { rows.map(\.id) }, resolve: { library.song(id: $0) })
             .task(id: matchTaskID) { await loadCatalogMatch() }
             .onDisappear { songLocation.cancel() }
             .playlistRemovalAlert($pendingRemoval) { _ in
@@ -888,9 +891,15 @@ struct SmartPlaylistDetailView: View {
                 ForEach(Array(rows[window].enumerated()), id: \.element.id) { offset, row in
                     macSongRow(row.song, index: window.lowerBound + offset, ordinalWidth: ordinalWidth)
                         .songLocationRow(row.song.id)
+                        .songSelectable(
+                            songID: row.song.id, selection: selection, orderedIDs: { rows.map(\.id) },
+                            defaultAction: { playSong(row.song) }
+                        )
                         .contextMenu {
-                            // 菜单里读曲库、离线状态：放进小视图，建行时不读。
-                            MacDeferredSongMenu { macSmartSongContextMenu(for: row.song) }
+                            // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
+                            SongSelectionAwareContextMenu(selection: selection, songID: row.song.id) {
+                                macSmartSongContextMenu(for: row.song)
+                            }
                         }
                         .frame(height: Self.macSongRowHeight)
                         .padding(.bottom, Self.macRowSpacing)

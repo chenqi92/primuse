@@ -10,7 +10,7 @@ extension LibraryCatalog {
     /// 「播放次数」排序:范围内的行按 (次数, id) 排,与 `SongListSnapshotBuilder` 的比较器逐行一致。
     ///
     /// 次数来自本机播放记录(不在目录里),由调用方给;没有的按 0。次数不同按次数(方向随排序),
-    /// 次数相同(包括都没播过)按 id 升序,降序时也是 id 升序。所以列表是「范围内按 id 排好的行,
+    /// 次数相同(包括都没播过)按 id,方向随排序(降序正好是升序倒过来)。所以列表是「范围内按 id 排好的行,
     /// 把有次数的那些按 (次数, id) 挪到前面(降序)或后面(升序)」:有次数的只有播放记录那么多,
     /// 按 id 逐个点查;其余的走 id 索引。不分节。
     public func songRowList(
@@ -32,10 +32,12 @@ extension LibraryCatalog {
             }
             counted.sort { lhs, rhs in
                 if lhs.count != rhs.count { return ascending ? lhs.count < rhs.count : lhs.count > rhs.count }
-                return lhs.id < rhs.id
+                return ascending ? lhs.id < rhs.id : rhs.id < lhs.id
             }
             let countedRowids = Set(counted.map(\.rowid))
-            let uncounted = try Self.rowidsInIDOrder(whereSQL: whereSQL, arguments: arguments, skipping: countedRowids, in: db)
+            var uncounted = try Self.rowidsInIDOrder(whereSQL: whereSQL, arguments: arguments, skipping: countedRowids, in: db)
+            // 次数相同的按 id 兜底,兜底跟着方向(与比较器一致):降序时没播过的那一大段也倒过来。
+            if !ascending { uncounted.reverse() }
 
             // 次数为 0 的一组夹在负数与正数之间(播放记录折出来的只有正数,这里照比较器的口径写全)。
             var rowids = ContiguousArray<Int32>()

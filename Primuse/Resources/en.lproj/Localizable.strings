@@ -235,6 +235,8 @@
 "queue_empty_desc" = "Add songs to the queue";
 "queue_empty_mac_hint_format" = "Play a song, album or playlist and what's coming up appears here. You can also right-click a song and choose “%@”.";
 "queue_clear_played" = "Clear Played";
+"queue_keep_order" = "Keep Queue Order";
+"queue_keep_order_footer" = "When on, the queue stays in its original order with the playing song highlighted, and songs don’t move as they play. With shuffle on, it follows the shuffled order.";
 "up_next" = "Up Next";
 
 // MARK: - Search
@@ -8281,6 +8283,27 @@
 "custom_header_error_too_many" = "At most 16 headers can be added.";
 "sleep_timer_shake_to_extend" = "Shake to Extend";
 "sleep_timer_shake_to_extend_desc" = "During the final 5 minutes or fade-out, gently shake your iPhone to add 15 minutes.";
+"smart_speed_level_title" = "Pause Shortening Level";
+"smart_speed_level_off" = "Off";
+"smart_speed_level_mild" = "Gentle";
+"smart_speed_level_standard" = "Standard";
+"smart_speed_level_strong" = "Strong";
+"audio_effects_scope_all" = "All";
+"audio_effects_scope_this_show" = "This Show";
+"audio_effects_scope_this_book" = "This Book";
+"audio_effects_reset_custom" = "Reset";
+"audio_effects_effective_rate_format" = "≈ %@ effective";
+"intent_toggle_voice_boost_title" = "Toggle Enhance Voices";
+"intent_toggle_voice_boost_description" = "Turns Enhance Voices on or off for the current podcast or audiobook.";
+"intent_listening_nothing_playing" = "Nothing is playing right now.";
+"intent_voice_boost_unavailable" = "Enhance Voices is only available while playing a podcast or audiobook.";
+"intent_voice_boost_enabled" = "Enhance Voices turned on.";
+"intent_voice_boost_disabled" = "Enhance Voices turned off.";
+"intent_cycle_smart_speed_title" = "Cycle Shorten Pauses";
+"intent_cycle_smart_speed_description" = "Cycles pause-shortening intensity for the current podcast or audiobook.";
+"intent_smart_speed_unavailable" = "Shorten Pauses is only available while playing a podcast or audiobook.";
+"intent_smart_speed_set_format" = "Shorten Pauses set to %@.";
+"ai_recommendation_saved_playlist_format" = "Saved as playlist “%1$@” (%2$d songs)";
 "podcast_smart_playlists_title" = "Smart Playlists";
 "podcast_smart_playlist_new" = "New Smart Playlist";
 "podcast_smart_playlist_edit" = "Edit Smart Playlist";

@@ -409,24 +409,4 @@ struct PodcastSmartPlaylistTests {
         #expect(updated.displayedRemainingMinutes == 35)
     }
 
-    @Test("CarPlay allocates Continue Listening budget before Podcast Smart Playlists")
-    func carPlayOrderingBudgetAfterContinueListening() {
-        let tight = PodcastSmartPlaylistPolicy.carPlaySectionCounts(
-            inProgressCount: 5,
-            smartPlaylistCount: 4,
-            totalBudget: 7
-        )
-        #expect(tight.continueListening == 5)
-        #expect(tight.smartPlaylists == 2)
-        #expect(tight.remaining == 0)
-
-        let exhaustedByContinue = PodcastSmartPlaylistPolicy.carPlaySectionCounts(
-            inProgressCount: 6,
-            smartPlaylistCount: 3,
-            totalBudget: 6
-        )
-        #expect(exhaustedByContinue.continueListening == 6)
-        #expect(exhaustedByContinue.smartPlaylists == 0)
-        #expect(exhaustedByContinue.remaining == 0)
-    }
 }

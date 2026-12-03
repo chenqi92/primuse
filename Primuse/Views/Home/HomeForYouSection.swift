@@ -265,7 +265,7 @@ struct HomeForYouSection: View {
             feed: feed
         )
         VStack(alignment: .leading, spacing: 10) {
-            header(isIntelligent: presentation.isIntelligent)
+            header(presentation)
                 .padding(.horizontal, 20)
 
             if style == .list {
@@ -316,19 +316,19 @@ struct HomeForYouSection: View {
         }
     }
 
-    private func header(isIntelligent: Bool) -> some View {
+    private func header(_ presentation: HomeForYouPresentation) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("home_for_you_title")
-                .font(.title3)
-                .fontWeight(.bold)
-            if isIntelligent {
-                HomeIntelligenceBadge()
-                    .transition(.opacity)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("home_for_you_title").font(.title3).fontWeight(.bold)
+                if presentation.isIntelligent { HomeIntelligenceBadge().transition(.opacity) }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("home.forYou.title")
+            Spacer(minLength: 8) // 末尾:这一排推荐存成歌单或加进已有歌单。
+            AIRecommendationPlaylistMenu(groupTitle: String(localized: "home_for_you_title"), style: .sectionHeader) { presentation.songs.map(\.song) }
+                .disabled(editorMode || presentation.songs.isEmpty)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("home.forYou.title")
     }
 
     // MARK: Entries
@@ -877,13 +877,11 @@ struct MacHomeForYouSection: View {
         )
         VStack(alignment: .leading, spacing: PMSpace.m) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("ai_recommendation_home_title")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(PMColor.text)
-                if presentation.isIntelligent {
-                    HomeIntelligenceBadge()
-                        .transition(.opacity)
-                }
+                Text("ai_recommendation_home_title").font(.system(size: 17, weight: .bold)).foregroundStyle(PMColor.text)
+                if presentation.isIntelligent { HomeIntelligenceBadge().transition(.opacity) }
+                Spacer(minLength: 8)
+                AIRecommendationPlaylistMenu(groupTitle: String(localized: "ai_recommendation_home_title"), style: .sectionHeader) { presentation.songs.map(\.song) }
+                    .disabled(presentation.songs.isEmpty)
             }
 
             ScrollView(.horizontal, showsIndicators: false) {

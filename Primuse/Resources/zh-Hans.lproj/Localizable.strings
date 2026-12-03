@@ -236,6 +236,8 @@
 "queue_empty_desc" = "添加歌曲到队列";
 "queue_empty_mac_hint_format" = "播放一首歌、一张专辑或一个歌单，接下来要播的歌会排在这里。也可以在歌曲上右键选「%@」。";
 "queue_clear_played" = "清除已播放";
+"queue_keep_order" = "播放列表保持";
+"queue_keep_order_footer" = "打开后播放列表按原来的顺序显示，正在播放的那首高亮，歌不随播放挪位置；随机播放时按随机排好的顺序。";
 "up_next" = "接下来播放";
 
 // MARK: - 搜索
@@ -8612,6 +8614,27 @@
 "custom_header_error_too_many" = "最多只能添加 16 个请求头。";
 "sleep_timer_shake_to_extend" = "摇一摇延长定时";
 "sleep_timer_shake_to_extend_desc" = "在倒计时最后 5 分钟或渐弱期间轻摇手机，自动延长 15 分钟。";
+"smart_speed_level_title" = "停顿缩短强度";
+"smart_speed_level_off" = "关闭";
+"smart_speed_level_mild" = "轻柔";
+"smart_speed_level_standard" = "标准";
+"smart_speed_level_strong" = "强力";
+"audio_effects_scope_all" = "全部";
+"audio_effects_scope_this_show" = "当前节目";
+"audio_effects_scope_this_book" = "当前书籍";
+"audio_effects_reset_custom" = "恢复默认";
+"audio_effects_effective_rate_format" = "等效约 %@";
+"intent_toggle_voice_boost_title" = "切换语音增强";
+"intent_toggle_voice_boost_description" = "开启或关闭当前播客或有声书的语音增强。";
+"intent_listening_nothing_playing" = "当前没有正在播放的内容。";
+"intent_voice_boost_unavailable" = "仅在播放播客或有声书时可开启语音增强。";
+"intent_voice_boost_enabled" = "已开启语音增强。";
+"intent_voice_boost_disabled" = "已关闭语音增强。";
+"intent_cycle_smart_speed_title" = "切换停顿缩短强度";
+"intent_cycle_smart_speed_description" = "在关闭、轻柔、标准、强力之间循环切换当前播客或有声书的停顿缩短强度。";
+"intent_smart_speed_unavailable" = "仅在播放播客或有声书时可调整停顿缩短。";
+"intent_smart_speed_set_format" = "停顿缩短已设为%@。";
+"ai_recommendation_saved_playlist_format" = "已存为歌单「%1$@」，共 %2$d 首";
 "podcast_smart_playlists_title" = "智能列表";
 "podcast_smart_playlist_new" = "新建智能列表";
 "podcast_smart_playlist_edit" = "编辑智能列表";

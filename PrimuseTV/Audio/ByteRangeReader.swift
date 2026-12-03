@@ -76,14 +76,11 @@ enum TVSourceConnectionFailoverPolicy {
         endpoint: SourceConnectionEndpoint?,
         probe: SourceNetworkFailurePolicy.EndpointProbe = SourceConnectionPreflight.check
     ) async -> Bool {
+        // 不是之前那台服务器：凭据没有发出去，这条线路按走不通处理，换下一条。
+        if error is ServerIdentityMismatchError, !Task.isCancelled { return true }
         guard allowsRetry(after: error) else { return false }
         return await SourceNetworkFailurePolicy.endpointIsUnreachable(endpoint, probe: probe)
     }
-}
-
-enum TVRoutedByteRangeReaderError: Error {
-    case noConnection
-    case contentLengthMismatch
 }
 
 /// A protocol reader that keeps one logical file path while moving between

@@ -3336,7 +3336,7 @@ final class MusicLibrary {
     @ObservationIgnored var songMutationGeneration: UInt64 = 0
     var artistNameConfiguration: ArtistNameConfiguration
     @ObservationIgnored var albumArtistFolders: AlbumArtistFolderIndex = .empty
-    private var artistDisplayNameCache: [ArtistDisplayNameCacheKey: ArtistDisplayNameCacheEntry] = [:]
+    @ObservationIgnored private var artistDisplayNameCache: [ArtistDisplayNameCacheKey: ArtistDisplayNameCacheEntry] = [:]
     var allPlaylists: [Playlist] = [] {
         didSet { pinnedSongIDsByPlaylist = Self.pinnedSongIndex(allPlaylists) }
     }
@@ -7463,13 +7463,16 @@ extension MusicLibrary {
         )
     }
 
+    /// 缓存在读的时候写,所以不被观察:视图 body 里读到没缓存的歌就会写它,写被观察的属性会让 SwiftUI
+    /// 在更新途中断言崩溃。显示名只取决于这两个字段和设置,先读一次设置,视图照样跟着设置刷新。
     func artistDisplayName(for song: Song) -> String? {
+        let configuration = artistNameConfiguration
         let key = ArtistDisplayNameCacheKey(
             rawName: song.artistName,
             sourceNames: song.sourceArtistNames
         )
         if let cached = artistDisplayNameCache[key] { return cached.value }
-        let value = song.displayArtistName(configuration: artistNameConfiguration)
+        let value = song.displayArtistName(configuration: configuration)
         // 不同的原始字段远少于歌曲数 (同一艺术家成百上千首),这个上限只防极端库
         // 把内存吃满;真到了就整个清掉重来,不做 LRU。
         if artistDisplayNameCache.count >= Self.artistDisplayNameCacheLimit {
@@ -7481,17 +7484,6 @@ extension MusicLibrary {
 
     func invalidateArtistDisplayNameCache() {
         artistDisplayNameCache.removeAll(keepingCapacity: true)
-    }
-
-    private struct ArtistDisplayNameCacheKey: Hashable {
-        let rawName: String?
-        let sourceNames: [String]?
-    }
-
-    /// 字典值要能装下 `nil`(字段为空时显示名就是 nil),裸 `String?` 当值会让赋 nil
-    /// 变成删键,下次照样重算。
-    private struct ArtistDisplayNameCacheEntry {
-        let value: String?
     }
 
     func artistIDs(for song: Song) -> [String] {

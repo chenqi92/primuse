@@ -135,4 +135,29 @@ public enum SleepTimerShakeExtendPolicy {
         }
         return true
     }
+
+    /// 摇一摇的传感器此刻该不该开。只在摇了能算数的那一段(`shouldExtend` 的窗口,到点前的渐弱也在里面)开:
+    /// 60 分钟的定时不必让陀螺仪和加速度计开满 60 分钟。暂停着不开,继续播放时再判一次。
+    public static func listening(
+        isEnabled: Bool,
+        endDate: Date?,
+        isPlaying: Bool,
+        now: Date
+    ) -> SleepTimerShakeListening {
+        guard isEnabled, isPlaying, let endDate else { return .off }
+        let remaining = endDate.timeIntervalSince(now)
+        guard remaining.isFinite, remaining > 0 else { return .off }
+        guard remaining > activeWindowBeforeEnd else { return .listening }
+        return .waiting(remaining - activeWindowBeforeEnd)
+    }
+}
+
+/// `SleepTimerShakeExtendPolicy.listening` 的答案。
+public enum SleepTimerShakeListening: Equatable, Sendable {
+    /// 不开,也不用等:开关关着、没在倒数、已经到点,或者暂停着。
+    case off
+    /// 在最后几分钟里:开着传感器。
+    case listening
+    /// 还没进最后几分钟:先不开,过这么多秒再判一次。
+    case waiting(TimeInterval)
 }

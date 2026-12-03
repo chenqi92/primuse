@@ -784,7 +784,7 @@ actor TVServerFeedbackHTTPClient: TVServerFeedbackClient {
         for candidate in candidates.dropLast() {
             do {
                 return try await operation(source.applyingConnectionCandidate(candidate))
-            } catch where SourceNetworkFailurePolicy.isNetworkFailure(error) {
+            } catch where SourceNetworkFailurePolicy.isNetworkFailure(error) || error is ServerIdentityMismatchError {
                 try Task.checkCancellation()
                 continue
             }
