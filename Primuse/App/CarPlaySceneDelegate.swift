@@ -2157,6 +2157,8 @@ extension CarPlaySceneDelegate {
         let repeatMode: RepeatMode
         let liked: Bool
         let rate: Float
+        let voiceBoostEnabled: Bool
+        let smartSpeedLevel: SmartSpeedLevel
         let skipBackward: Int
         let skipForward: Int
         let qualityDetails: String?
@@ -2195,6 +2197,8 @@ extension CarPlaySceneDelegate {
             repeatMode: player.repeatMode,
             liked: isCurrentSongLiked(song),
             rate: player.currentSpokenWordRate,
+            voiceBoostEnabled: player.currentEffectiveVoiceBoostEnabled,
+            smartSpeedLevel: player.currentEffectiveSmartSpeedLevel,
             skipBackward: player.spokenWordSkipBackwardSeconds,
             skipForward: player.spokenWordSkipForwardSeconds,
             qualityDetails: song.map { CarPlayAudioQualityText(song: $0, transcodePlan: player.activeTranscodePlan).details },
@@ -2607,7 +2611,7 @@ extension CarPlaySceneDelegate {
             }
             return item
         }
-        return [CPListSection(items: items)]
+        return [CPListSection(items: items)] + nowPlayingSpokenWordEffectsSections()
     }
 
     /// Resolves an SF Symbol name to a `UIImage`, returning a 1x1 blank
@@ -2914,6 +2918,10 @@ extension CarPlaySceneDelegate {
             if player.currentItemIsSpokenWord {
                 _ = player.playbackSettings.spokenWordPlaybackRate
                 _ = SpokenWordStore.shared.bookRates
+                _ = SpokenWordAudioEffectsPreferences.shared.revision
+                _ = player.playbackSettings.spokenWordVoiceBoostEnabled
+                _ = player.playbackSettings.spokenWordSmartSpeedEnabled
+                _ = player.playbackSettings.spokenWordSmartSpeedLevel
             }
             _ = player.spokenWordSkipForwardSeconds
             _ = player.spokenWordSkipBackwardSeconds

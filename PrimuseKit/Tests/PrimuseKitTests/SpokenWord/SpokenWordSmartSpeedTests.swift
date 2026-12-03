@@ -158,6 +158,49 @@ struct SpokenWordSmartSpeedTests {
         #expect(result.output == input)
     }
 
+    @Test func pauseShorteningLevelsTrimProgressivelyFromMildToStrong() {
+        let input = concat([speech(0.8), silence(2.5, levelDB: -55), speech(0.8)])
+        let mildRemoved = run(input, policy: .mild).cuts.reduce(0) { $0 + $1.removedFrames }
+        let standardRemoved = run(input, policy: .standard).cuts.reduce(0) { $0 + $1.removedFrames }
+        let strongRemoved = run(input, policy: .strong).cuts.reduce(0) { $0 + $1.removedFrames }
+        #expect(mildRemoved > 0)
+        #expect(mildRemoved < standardRemoved)
+        #expect(standardRemoved < strongRemoved)
+
+        let noisyPause = concat([speech(0.8), silence(2.0, levelDB: -40), speech(0.8)])
+        #expect(run(noisyPause, policy: .mild).cuts.isEmpty)
+        #expect(run(noisyPause, policy: .standard).cuts.isEmpty)
+        #expect(!run(noisyPause, policy: .strong).cuts.isEmpty)
+    }
+
+    @Test func pauseShorteningLevelCycleAndTitleKeys() {
+        #expect(SmartSpeedLevel.off.nextCycled == .mild)
+        #expect(SmartSpeedLevel.mild.nextCycled == .standard)
+        #expect(SmartSpeedLevel.standard.nextCycled == .strong)
+        #expect(SmartSpeedLevel.strong.nextCycled == .off)
+        #expect(SmartSpeedLevel.allCases.allSatisfy { $0.titleKey.hasPrefix("smart_speed_level_") })
+    }
+
+    @Test func effectiveRateEstimatorReportsAcceleratedSpeedAndGuardsEdgeCases() {
+        #expect(SmartSpeedEffectiveRateEstimator.effectiveRate(baseRate: 1.5, elapsedSourceSeconds: 5, skippedSourceSeconds: 1) == nil)
+        #expect(SmartSpeedEffectiveRateEstimator.effectiveRate(baseRate: 1.5, elapsedSourceSeconds: 60, skippedSourceSeconds: 0.1) == nil)
+        #expect(SmartSpeedEffectiveRateEstimator.effectiveRate(baseRate: 1.5, elapsedSourceSeconds: 60, skippedSourceSeconds: 60) == nil)
+
+        let effective = SmartSpeedEffectiveRateEstimator.effectiveRate(
+            baseRate: 1.5,
+            elapsedSourceSeconds: 100,
+            skippedSourceSeconds: 15
+        )
+        #expect(effective == 1.76)
+
+        let capped = SmartSpeedEffectiveRateEstimator.effectiveRate(
+            baseRate: 2.0,
+            elapsedSourceSeconds: 100,
+            skippedSourceSeconds: 90
+        )
+        #expect(capped == 3.2)
+    }
+
     @Test func nonFiniteSamplesCountAsAudible() {
         var noisy = silence(2)
         noisy[0][1_000] = .nan

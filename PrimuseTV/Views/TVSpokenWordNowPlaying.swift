@@ -60,14 +60,18 @@ enum TVSpokenWordText {
     /// 「本章还剩约 18 分钟」,按这本书的语速折算。
     static func partRemaining(_ store: TVStore) -> String? {
         guard let content = store.spokenWordPartRemaining else { return nil }
-        let remaining = SpokenWordNowPlayingPolicy.listeningTime(
-            forContent: content,
-            rate: store.currentSpokenWordRate
-        )
         // 没有章节的播客单集只有它自己,说「剩余」,不说「本章」。
-        let key: String.LocalizationValue = store.currentItemIsPodcast && store.spokenWordChapters.isEmpty
-            ? "podcast_remaining_format" : "spoken_word_part_remaining_format"
-        return String(format: String(localized: key), approximateDuration(remaining))
+        let isWholeEpisode = store.currentItemIsPodcast && store.spokenWordChapters.isEmpty
+        switch SpokenWordNowPlayingPolicy.remainingTimeDisplay(forContent: content, rate: store.currentSpokenWordRate) {
+        case .underAMinute:
+            let key: String.LocalizationValue = isWholeEpisode
+                ? "podcast_remaining_under_minute" : "spoken_word_part_remaining_under_minute"
+            return String(localized: key)
+        case .roundedMinutes(let rounded):
+            let key: String.LocalizationValue = isWholeEpisode
+                ? "podcast_remaining_format" : "spoken_word_part_remaining_format"
+            return String(format: String(localized: key), TVSpokenWordBooks.duration(rounded))
+        }
     }
 
     static func sleepLabel(_ store: TVStore) -> String {
