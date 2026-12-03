@@ -1453,6 +1453,13 @@ struct TVArtistDetailView: View {
                                     albumShelf(shelf)
                                 }
                             }
+                            if store.scraperSettings.artistProfilesEnabled,
+                               ArtistMetadataStore.isEligibleArtist(artist.name) {
+                                TVArtistMetadataSectionView(
+                                    artist: artist,
+                                    albumTitles: albumShelves.map { $0.shelves.flatMap(\.albums).map(\.title) }
+                                )
+                            }
                             TVEyebrow(text: PMString("ext.tv.search.songs"))
                                 .padding(.bottom, 6)
                             if artistSongIDs.isEmpty {

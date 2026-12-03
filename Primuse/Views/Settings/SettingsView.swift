@@ -1797,15 +1797,11 @@ struct MetadataScrapingView: View {
 
             Section {
                 Toggle(isOn: $settings.autoFetchOnlineLyrics) {
-                    SettingsInfoLabel("auto_online_lyrics") {
-                        Text("auto_online_lyrics_footer")
-                    }
+                    SettingsInfoLabel("auto_online_lyrics") { Text("auto_online_lyrics_footer") }
                 }
                 .settingsAnchor("scraping.autoOnlineLyrics")
-
-                Button("reset_scraper_defaults") {
-                    scraperSettings.resetToDefaults()
-                }
+                ArtistProfilesSettingsRow(settings: scraperSettings)
+                Button("reset_scraper_defaults") { scraperSettings.resetToDefaults() }
                 .settingsAnchor("scraping.reset")
                 .foregroundStyle(.red)
             } header: {

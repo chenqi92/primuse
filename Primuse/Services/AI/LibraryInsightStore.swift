@@ -430,22 +430,35 @@ extension LibraryInsightStore {
 actor WikipediaInsightClient {
     static let shared = WikipediaInsightClient()
 
+    typealias RequestLoader = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
     enum LookupError: Error {
         case badResponse
         /// 连不上维基百科或 Wikidata(超时、连接被断开、域名解析不了)。
         case unreachable
     }
 
-    private let session: URLSession
-    private var lastMusicBrainzRequest: ContinuousClock.Instant?
+    private let loader: RequestLoader
+    private let quotaRegistry: RequestQuotaRegistry
 
-    init() {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 12
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.httpAdditionalHeaders = ["User-Agent": WikipediaInsightPolicy.userAgent]
-        session = URLSession(configuration: configuration)
+    init(
+        loader: RequestLoader? = nil,
+        quotaRegistry: RequestQuotaRegistry = .shared
+    ) {
+        self.quotaRegistry = quotaRegistry
+        if let loader {
+            self.loader = loader
+        } else {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 12
+            configuration.httpCookieStorage = nil
+            configuration.httpShouldSetCookies = false
+            configuration.httpAdditionalHeaders = ["User-Agent": WikipediaInsightPolicy.userAgent]
+            let session = URLSession(configuration: configuration)
+            self.loader = { request in
+                try await session.data(for: request)
+            }
+        }
     }
 
     func draft(for subject: LibraryInsightSubject, languageCode: String) async throws -> LibraryInsightImportedDraft? {
@@ -494,14 +507,23 @@ actor WikipediaInsightClient {
         return host.hasSuffix(".wikipedia.org") || host.hasSuffix(".wikidata.org")
     }
 
-    /// MusicBrainz 的请求排着队走,前后隔开规定的间隔。
+    /// MusicBrainz 的请求走全应用统一的配额执行器，和刮削、艺人档案共用 1 req/s 节奏与 503 退避。
     private func musicBrainz(_ url: URL) async throws -> Data {
-        if let last = lastMusicBrainzRequest {
-            let wait = last + .seconds(WikipediaInsightPolicy.musicBrainzSpacing) - ContinuousClock.now
-            if wait > .zero { try await Task.sleep(for: wait) }
+        var request = URLRequest(url: url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let immutableRequest = request
+        let loader = self.loader
+        let quota = RequestQuota.musicBrainz(for: url)
+            ?? RequestQuota(service: .musicBrainz, url: url)!
+        do {
+            return try await quotaRegistry.execute(for: quota, replay: .idempotent) {
+                try await loader(immutableRequest)
+            }.data
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw LookupError.badResponse
         }
-        lastMusicBrainzRequest = .now
-        return try await get(url)
     }
 
     private func get(_ url: URL) async throws -> Data {
@@ -514,7 +536,7 @@ actor WikipediaInsightClient {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await loader(request)
         } catch let error as URLError where Self.isWikimediaHost(request.url) && Self.unreachableCodes.contains(error.code) {
             throw LookupError.unreachable
         }

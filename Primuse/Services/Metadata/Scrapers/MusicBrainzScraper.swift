@@ -5,16 +5,20 @@ actor MusicBrainzScraper: AlbumMusicScraper {
     let type = MusicScraperType.musicBrainz
 
     private let session: URLSession
-    // All factory instances and manual/background callers share this service budget.
-    private static let serviceRequests = RequestExecutor(
-        policy: .init(minimumInterval: 1, maximumConcurrentRequests: 1)
-    )
-    private let requestExecutor: RequestExecutor
+    static let servicePolicy = RequestQuota.Service.musicBrainz.policy
+    private static let quota = RequestQuota.musicBrainz(for: URL(string: "https://musicbrainz.org/ws/2/")!)!
+    private let requestExecutor: RequestExecutor?
+    private let quotaRegistry: RequestQuotaRegistry
     private var aliasesByArtist: [String: [String]] = [:]
     private var aliasesByRecording: [String: [String]] = [:]
 
-    init(session: URLSession? = nil, requestExecutor: RequestExecutor? = nil) {
-        self.requestExecutor = requestExecutor ?? Self.serviceRequests
+    init(
+        session: URLSession? = nil,
+        requestExecutor: RequestExecutor? = nil,
+        quotaRegistry: RequestQuotaRegistry = .shared
+    ) {
+        self.requestExecutor = requestExecutor
+        self.quotaRegistry = quotaRegistry
         if let session { self.session = session; return }
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 10
@@ -23,15 +27,18 @@ actor MusicBrainzScraper: AlbumMusicScraper {
     }
 
     func isCoolingDown() async -> Bool {
-        if await requestExecutor.isCoolingDown { return true }
+        if let requestExecutor {
+            if await requestExecutor.isCoolingDown { return true }
+        } else if await quotaRegistry.isCoolingDown(for: Self.quota) { return true }
         return await ScraperRequestPool.shared.isCoolingDown(for: .resource(type.rawValue))
     }
 
     // MARK: - MusicScraper
 
     func cooldownRemaining() async -> TimeInterval {
-        max(await requestExecutor.cooldownRemaining,
-            await ScraperRequestPool.shared.cooldownRemaining(for: .resource(type.rawValue)))
+        let api = if let requestExecutor { await requestExecutor.cooldownRemaining }
+            else { await quotaRegistry.cooldownRemaining(for: Self.quota) }
+        return max(api, await ScraperRequestPool.shared.cooldownRemaining(for: .resource(type.rawValue)))
     }
 
     func search(query: String, artist: String?, album: String?, limit: Int) async throws -> ScraperSearchResult {
@@ -265,10 +272,15 @@ actor MusicBrainzScraper: AlbumMusicScraper {
     // MARK: - Rate Limiting
 
     private func throttledRequest(url: URL) async throws -> Data {
+        let send: @Sendable () async throws -> (Data, URLResponse) = { [session] in
+            try await session.data(from: url)
+        }
         do {
-            return try await requestExecutor.execute(replay: .idempotent) { [session] in
-                try await session.data(from: url)
-            }.data
+            if let requestExecutor {
+                return try await requestExecutor.execute(replay: .idempotent, send).data
+            }
+            let quota = RequestQuota.musicBrainz(for: url) ?? Self.quota
+            return try await quotaRegistry.execute(for: quota, replay: .idempotent, send).data
         } catch let failure as HTTPResponseFailure where failure.statusCode == 429 || failure.statusCode == 503 {
             // Preserve the scheduler's existing deferral signal. The executor
             // independently enforces long server cooldowns across all callers.
