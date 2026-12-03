@@ -31,7 +31,6 @@ extension TVStore {
                   let self,
                   self.isLiveRadio,
                   self.currentRadioStationID == station.id else { return }
-            self.radioReconnectTask = nil
             do {
                 let url = try await self.coordinator.resolveRadioStream(
                     for: station,
@@ -42,6 +41,7 @@ extension TVStore {
                     requestID,
                     isCancelled: Task.isCancelled
                 ), self.currentRadioStationID == station.id else { return }
+                self.radioReconnectTask = nil
                 self.playbackIssue = nil
                 self.engine.loadLiveRadio(
                     url: url.url,
@@ -54,13 +54,13 @@ extension TVStore {
                     streamFormat: station.streamFormat,
                     isSourceBacked: station.requiresSourceStreamResolution
                 )
-            } catch is CancellationError {
-                return
             } catch {
                 guard self.isCurrentPlaybackRequest(
                     requestID,
                     isCancelled: Task.isCancelled
                 ), self.currentRadioStationID == station.id else { return }
+                self.radioReconnectTask = nil
+                guard !(error is CancellationError) else { return }
                 self.playbackIssue = self.coordinator.radioPlaybackIssue(
                     for: error,
                     station: station
