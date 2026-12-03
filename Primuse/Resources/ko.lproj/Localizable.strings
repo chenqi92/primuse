@@ -1894,6 +1894,13 @@
 "source_diag_advice_invalid_response" = "소스가 읽을 수 없는 응답을 반환했습니다.";
 "settings_menu_item" = "설정…";
 "playback_menu" = "재생";
+"ios_keyboard_navigation_menu" = "탐색";
+"ios_keyboard_seek_forward" = "10초 앞으로 이동";
+"ios_keyboard_seek_backward" = "10초 뒤로 이동";
+"ios_keyboard_toggle_like" = "현재 곡 좋아요 / 취소";
+"ios_keyboard_toggle_now_playing" = "지금 재생 중 표시 / 숨기기";
+"ios_keyboard_toggle_queue" = "재생 대기열 표시 / 숨기기";
+"ios_keyboard_navigate_back" = "뒤로";
 "play_pause" = "재생 / 일시 정지";
 "next_song" = "다음";
 "previous_song" = "이전";

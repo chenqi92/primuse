@@ -5,7 +5,7 @@ CarPlayEditorUITests/SearchExperienceUITests.swift	1220
 Primuse/App/AppServices.swift	3426
 Primuse/App/CarPlaySceneDelegate.swift	3060
 Primuse/App/PlayMediaIntentHandler.swift	1579
-Primuse/App/PrimuseApp.swift	3777
+Primuse/App/PrimuseApp.swift	3649
 Primuse/Services/AI/MusicIntelligenceService.swift	4942
 Primuse/Services/AI/OpenAICompatibleProvider.swift	2486
 Primuse/Services/AI/PrimuseAIRelayClient.swift	2767
@@ -30,8 +30,8 @@ Primuse/Services/Cloud/LibrarySnapshotSync.swift	2173
 Primuse/Services/DLNA/DLNARendererService.swift	3544
 Primuse/Services/FullscreenPlayerEffectSettings.swift	2101
 Primuse/Services/Library/LocalImportService.swift	1383
-Primuse/Services/Library/MetadataBackfillService.swift	9046
-Primuse/Services/Library/MusicLibrary.swift	16283
+Primuse/Services/Library/MetadataBackfillService.swift	9025
+Primuse/Services/Library/MusicLibrary.swift	16137
 Primuse/Services/Library/ScanService.swift	6833
 Primuse/Services/Library/SpokenWordStore.swift	1431
 Primuse/Services/Library/SpotlightIndexService.swift	1955

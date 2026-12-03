@@ -2716,6 +2716,13 @@
 "playback_history_note" = "उन प्ले की गणना करता है जिनकी प्लेबैक प्रगति नवीनतम %2$d बनाए गए रिकॉर्ड से %1$d सेकंड तक पहुंच गई।";
 "playback_info" = "प्लेबैक";
 "playback_menu" = "प्लेबैक";
+"ios_keyboard_navigation_menu" = "नेविगेशन";
+"ios_keyboard_seek_forward" = "10 सेकंड आगे बढ़ाएँ";
+"ios_keyboard_seek_backward" = "10 सेकंड पीछे ले जाएँ";
+"ios_keyboard_toggle_like" = "वर्तमान गीत पसंद / नापसंद करें";
+"ios_keyboard_toggle_now_playing" = "अभी चल रहा है दिखाएँ / छिपाएँ";
+"ios_keyboard_toggle_queue" = "कतार दिखाएँ / छिपाएँ";
+"ios_keyboard_navigate_back" = "पीछे";
 "playback_rate" = "प्लेबैक स्पीड";
 "playback_rate_desc" = "0.5×–2.0×। पिच संरक्षित है - पॉडकास्ट या ध्यान से सुनने के लिए उपयोगी।";
 "playback_rate_normal" = "सामान्य";

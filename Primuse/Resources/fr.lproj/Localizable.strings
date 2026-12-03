@@ -1894,6 +1894,13 @@
 "source_diag_advice_invalid_response" = "La source a renvoyé une réponse illisible.";
 "settings_menu_item" = "Réglages…";
 "playback_menu" = "Lecture";
+"ios_keyboard_navigation_menu" = "Navigation";
+"ios_keyboard_seek_forward" = "Avancer de 10 s";
+"ios_keyboard_seek_backward" = "Reculer de 10 s";
+"ios_keyboard_toggle_like" = "Aimer / ne plus aimer le morceau";
+"ios_keyboard_toggle_now_playing" = "Afficher / masquer À l’écoute";
+"ios_keyboard_toggle_queue" = "Afficher / masquer la file";
+"ios_keyboard_navigate_back" = "Retour";
 "play_pause" = "Lecture / Pause";
 "next_song" = "Suivant";
 "previous_song" = "Précédent";

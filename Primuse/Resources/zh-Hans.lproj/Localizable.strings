@@ -1924,6 +1924,13 @@
 // MARK: - macOS Playback menu
 "settings_menu_item" = "设置…";
 "playback_menu" = "播放";
+"ios_keyboard_navigation_menu" = "导航";
+"ios_keyboard_seek_forward" = "快进 10 秒";
+"ios_keyboard_seek_backward" = "快退 10 秒";
+"ios_keyboard_toggle_like" = "喜欢 / 取消喜欢当前歌曲";
+"ios_keyboard_toggle_now_playing" = "展开 / 收起正在播放";
+"ios_keyboard_toggle_queue" = "显示 / 隐藏播放队列";
+"ios_keyboard_navigate_back" = "返回";
 "play_pause" = "播放/暂停";
 "next_song" = "下一首";
 "previous_song" = "上一首";
