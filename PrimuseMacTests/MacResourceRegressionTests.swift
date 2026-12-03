@@ -263,7 +263,7 @@ final class SpokenWordResumeSyncTests: XCTestCase {
         let record = try progress(at: stamp)
         let source = MusicSource(id: "ting", name: "Ting", type: .tingReader)
         var reconsiderations = 0
-        let sync = TingReaderProgressSyncCoordinator(
+        let sync = ServerSpokenWordProgressSyncCoordinator(
             defaults: defaults, store: restored, sources: { [source] }, songs: { _, _ in [self.chapter(100)] },
             fetch: { _ in [record] }, protectedSongID: { nil },
             didAdopt: { _ in XCTFail("Already persisted progress must not be written again") },
@@ -318,7 +318,7 @@ final class SpokenWordResumeSyncTests: XCTestCase {
         let record = try progress(at: stamp.addingTimeInterval(-30))
         let source = MusicSource(id: "ting", name: "Ting", type: .tingReader)
         var reconsiderations = 0
-        let sync = TingReaderProgressSyncCoordinator(
+        let sync = ServerSpokenWordProgressSyncCoordinator(
             defaults: defaults, store: restored, sources: { [source] }, songs: { _, _ in [self.chapter(100)] },
             fetch: { _ in [record] }, protectedSongID: { nil },
             didAdopt: { _ in XCTFail("The older server snapshot must not replace iCloud progress") },
@@ -361,7 +361,7 @@ final class SpokenWordResumeSyncTests: XCTestCase {
         XCTAssertNil(store.remoteListeningChange(forSongID: "book-100"))
         let source = MusicSource(id: "ting", name: "Ting", type: .tingReader)
         let record = try progress(at: stamp.addingTimeInterval(60))
-        let sync = TingReaderProgressSyncCoordinator(
+        let sync = ServerSpokenWordProgressSyncCoordinator(
             defaults: defaults, store: store, sources: { [source] }, songs: { _, _ in [self.chapter(100)] },
             fetch: { _ in [record] }, protectedSongID: { "book-100" },
             didAdopt: { _ in XCTFail("A playing chapter is protected") },

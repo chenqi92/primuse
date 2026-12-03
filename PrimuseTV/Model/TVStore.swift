@@ -1313,7 +1313,7 @@ final class TVStore {
     @ObservationIgnored private var lastSpokenWordPositionSave: Double = 0
     /// 上一次报给服务端(Audiobookshelf、Ting Reader)的位置;本机 15 秒存一次,服务端 30 秒报一次。
     @ObservationIgnored private var lastServerSpokenWordPositionPush: Double = 0
-    @ObservationIgnored private var cachedTingReaderProgressSync: TingReaderProgressSyncCoordinator?
+    @ObservationIgnored private var cachedTingReaderProgressSync: ServerSpokenWordProgressSyncCoordinator?
     @ObservationIgnored private var serverSpokenWordStateRequestID: UUID?
     /// 换条目时去服务端取这一条位置的那一次。
     @ObservationIgnored private var serverSpokenWordStateTask: Task<Void, Never>?
@@ -1825,9 +1825,9 @@ extension TVStore {
         sleepTimerMinutes > 0 || sleepStopAfterItemID != nil || sleepStopAfterBookID != nil
             || sleepStopAfterChapter != nil || selectedChapterSleep != nil
     }
-    var tingReaderProgressSync: TingReaderProgressSyncCoordinator {
+    var tingReaderProgressSync: ServerSpokenWordProgressSyncCoordinator {
         if let cachedTingReaderProgressSync { return cachedTingReaderProgressSync }
-        let sync = TingReaderProgressSyncCoordinator(
+        let sync = ServerSpokenWordProgressSyncCoordinator(
             defaults: defaults,
             store: .shared,
             sources: { [weak self] in self?.sourcesStore.sources ?? [] },

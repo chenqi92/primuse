@@ -229,7 +229,7 @@ final class PodcastReliabilityTests: XCTestCase {
         var finishCount = 0
         let stamp = Date(timeIntervalSince1970: 1_730_000_000)
 
-        let coordinator = TingReaderProgressSyncCoordinator(
+        let coordinator = ServerSpokenWordProgressSyncCoordinator(
             defaults: defaults,
             store: store,
             sources: { [absSource] },
@@ -281,7 +281,7 @@ final class PodcastReliabilityTests: XCTestCase {
         var fetchCount = 0
         let stamp = Date(timeIntervalSince1970: 1_730_000_000)
 
-        let coordinator = TingReaderProgressSyncCoordinator(
+        let coordinator = ServerSpokenWordProgressSyncCoordinator(
             defaults: defaults,
             store: store,
             sources: { [absSource] },

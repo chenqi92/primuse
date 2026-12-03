@@ -72,7 +72,7 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
 
         // 以前的取法:整个源的前 5,000 行里没有这一章,进度丢掉。
         var adoptedFromTheList: [String] = []
-        let fromTheList = TingReaderProgressSyncCoordinator(
+        let fromTheList = ServerSpokenWordProgressSyncCoordinator(
             defaults: defaults, store: store, sources: { [source] },
             songs: { sourceID, _ in library.sourceVisibleSongs(sourceID) },
             fetch: { _ in records }, protectedSongID: { nil },
@@ -84,7 +84,7 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
 
         var requested: [[String]] = []
         var adopted: [String] = []
-        let sync = TingReaderProgressSyncCoordinator(
+        let sync = ServerSpokenWordProgressSyncCoordinator(
             defaults: defaults, store: store, sources: { [source] },
             songs: { sourceID, ids in
                 requested.append(ids)
@@ -120,7 +120,7 @@ final class TingReaderProgressResolutionTests: LibraryReleasedTwinTestCase {
         var answersEveryBatch = false
         var requests = 0
         var adopted: [String] = []
-        let sync = TingReaderProgressSyncCoordinator(
+        let sync = ServerSpokenWordProgressSyncCoordinator(
             defaults: try makeDefaults(), store: store, sources: { [source] },
             songs: { _, ids in
                 batches.append(ids.count)

@@ -29,7 +29,6 @@ Primuse/Services/Library/HomeHeroRecommendationModel.swift	HomeHeroRecommendatio
 Primuse/Services/Library/LocalImportService.swift	ExistingLocalImportCoordinator	5
 Primuse/Services/Library/LyricsTextBackfillService.swift	LyricsTextBackfillService	9
 Primuse/Services/Library/PlayHistoryStore.swift	RecentPlaybackStore	3
-Primuse/Services/Library/SpokenWordStore.swift	TingReaderProgressSyncCoordinator	7
 Primuse/Services/Library/SpokenWordTranscriptOffsetStore.swift	SpokenWordTranscriptOffsetStore	19
 Primuse/Services/Library/SpotlightIndexService.swift	SpotlightIndexStatus	7
 Primuse/Services/Lyrics/BaiduTranslateService.swift	BaiduTranslateAccount	15

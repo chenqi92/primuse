@@ -2,7 +2,7 @@
 CarPlayEditorUITests/CarPlayEditorUITests.swift	1199
 CarPlayEditorUITests/HomeTopSwitchingUITests.swift	1217
 CarPlayEditorUITests/SearchExperienceUITests.swift	1220
-Primuse/App/AppServices.swift	3426
+Primuse/App/AppServices.swift	3424
 Primuse/App/CarPlaySceneDelegate.swift	3060
 Primuse/App/PlayMediaIntentHandler.swift	1579
 Primuse/App/PrimuseApp.swift	3649
@@ -214,7 +214,7 @@ PrimuseTV/Audio/TVAudioEngine.swift	3011
 PrimuseTV/Audio/TVPlaybackCoordinator.swift	3751
 PrimuseTV/Model/TVArtwork.swift	2077
 PrimuseTV/Model/TVServerFeedbackService.swift	1199
-PrimuseTV/Model/TVStore.swift	10374
+PrimuseTV/Model/TVStore.swift	10359
 PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1062
 PrimuseTV/Services/Protocol/TVSourceScanner.swift	3572
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035
@@ -247,7 +247,7 @@ PrimuseTests/LibraryDisplayConfigurationTests.swift	4323
 PrimuseTests/LibraryPortableArtworkTests.swift	3457
 PrimuseTests/LibraryPreviewSessionTests.swift	1626
 PrimuseTests/LifecycleRegressionTests.swift	1222
-PrimuseTests/ListeningFeaturesTests.swift	3270
+PrimuseTests/ListeningFeaturesTests.swift	3199
 PrimuseTests/LyricsDocumentSourcesResolutionTests.swift	1666
 PrimuseTests/MediaServerSTRMRedirectTests.swift	1858
 PrimuseTests/MotionArtworkEndpointClientTests.swift	1420

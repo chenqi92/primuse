@@ -6,7 +6,7 @@ import PrimuseKit
 /// 同时承接 Ting Reader 与 Audiobookshelf 的有声进度同步，复用冷却、安全指纹校验、分批按 ID 查询与播放中保护。
 @MainActor
 @Observable
-final class TingReaderProgressSyncCoordinator {
+final class ServerSpokenWordProgressSyncCoordinator {
     private let defaults: UserDefaults
     private let store: SpokenWordStore
     private let sources: () -> [MusicSource]
@@ -47,7 +47,7 @@ final class TingReaderProgressSyncCoordinator {
     }
 }
 
-extension TingReaderProgressSyncCoordinator {
+extension ServerSpokenWordProgressSyncCoordinator {
     private static let defaultsKey = "primuse.ting-reader-progress-auto-sync.disabled.v1"
     static let cooldown: TimeInterval = 30
 
