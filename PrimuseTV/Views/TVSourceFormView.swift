@@ -7,17 +7,6 @@ import SwiftUI
 // TVConnectSourceArtboard(协议选择)/ TVConnectFormArtboard(凭据表单)/ TVTwoFactorArtboard(OTP)。
 // 文案中文优先(TODO localize)。
 
-/// 表单的 Identifiable 载体:editing == nil 为新增(可带内网发现预填的 host/port/name)。
-struct TVSourceForm: Identifiable {
-    let id = UUID()
-    var editing: MusicSource?
-    var type: MusicSourceType
-    var prefillHost: String? = nil
-    var prefillPort: Int? = nil
-    var prefillName: String? = nil
-    var prefillUseSsl: Bool? = nil
-}
-
 enum TVSourceEditPolicy {
     /// TV can safely edit address-backed sources represented by this form.
     /// OAuth/cookie providers have provider-specific auth state not represented here.
@@ -235,6 +224,7 @@ struct TVSourceFormView: View {
     @State private var addressRows: [TVSourceAddressRow] = [TVSourceAddressRow()]
     @State private var selectedAddressRowID: UUID?
     @State private var resolvedConfiguration: SourceConnectionConfiguration?
+    @State private var palveniConnectBinding: PalveniConnectBinding?
     /// 打开编辑页时回显出来的那一份。地址、手填端口、手选协议都没动过就不探测:
     /// 遥控器上改个名字、换个密码不该因为服务器此刻不在线而失败。
     @State private var addressBaseline: [SourceAddressFormPolicy.AddressDraft]?
@@ -742,6 +732,7 @@ struct TVSourceFormView: View {
             connectionHintText(note)
         }
         connectionHint("source_address_section_footer")
+        TVPalveniConnectSourceField.row(binding: $palveniConnectBinding, sourceType: type)
     }
 
     /// 地址块下面那一排次要动作:添加备用地址、探测进行中(可取消)、探测不通时
@@ -920,6 +911,7 @@ struct TVSourceFormView: View {
             username = e.username ?? ""
             authType = e.authType
             plexServerIdentifier = e.plexServerIdentifier
+            palveniConnectBinding = e.palveniConnect
             syncsViaICloud = store.sourceSyncsViaICloud(e.id)
             if supportsAdaptiveConnections {
                 let configuration = e.effectiveConnectionConfiguration
@@ -1337,6 +1329,7 @@ struct TVSourceFormView: View {
             src.synologyConnectionMode = type.usesSynologyConnectionMode ? synologyConnectionMode : nil
             src.fnMusicConnectionMode = type == .fnMusic ? fnMusicConnectionMode : nil
             src = src.projectingPreferredConnectionForLegacy()
+            src = src.applyingPalveniConnectEdit(palveniConnectBinding, original: editing)
         } else if type.requiresHost {
             if type.usesSynologyConnectionMode, synologyConnectionMode == .quickConnect {
                 src.host = SynologyQuickConnectResolver.quickConnectID(from: trimmedHost)

@@ -645,6 +645,7 @@
 "source_connection_remote_optional" = "외부 접속(선택)";
 "source_connection_remote_method" = "외부 연결 방식";
 "source_connection_public_direct" = "공인 주소";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "공인 주소 또는 리버스 프록시 URL";
 "source_connection_public_port" = "공인 포트";
 "source_connection_public_hint" = "공인 주소와 리버스 프록시는 같은 직접 연결 방식이며, 별도 포트와 선택적 경로 접두사를 사용할 수 있습니다.";

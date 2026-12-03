@@ -53,6 +53,10 @@ public enum SourceCardPresentationPolicy {
             break
         }
         if let route = displayedRoute {
+            // 这条线路没有自己的地址,写节点和服务,不能退回到源的其他地址上。
+            if route.kind == .palveniConnect, let binding = source.palveniConnect {
+                return binding.displayDescription
+            }
             if let endpoint = route.endpoint {
                 return compactEndpointDescription(endpoint)
             }

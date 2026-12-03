@@ -12,12 +12,6 @@ enum FamilyShareInvitationHandler {
     }
 }
 
-/// `primuse://pair` 扫码端点的 Identifiable 包装,供 `.sheet(item:)` 驱动「直传到 Apple TV」。
-struct PairTarget: Identifiable {
-    let id = UUID()
-    let link: LANPairLink
-}
-
 #if os(iOS)
 import BackgroundTasks
 import CarPlay
@@ -2300,6 +2294,7 @@ struct PrimuseApp: App {
                         sourcesStore.flushCoalescedPersist()
                         radioStationsStore.flushPendingPersist()
                         RadioTitleHistoryStore.shared.flush()
+                        AppServices.shared.palveniConnectSceneDidEnterBackground()
                         #if os(iOS)
                         AppServices.shared.holdBackgroundTimeUntilCatalogWritesCommit()
                         // 主屏幕快捷菜单按现在的状态重新登记(「继续播放」写着这首歌)。
@@ -2470,6 +2465,7 @@ struct PrimuseApp: App {
 
                     case .active:
                         AppServices.shared.peerScanSeeds.sceneDidBecomeActive()
+                        PalveniConnectService.shared.sceneDidBecomeActive()
                         #if os(iOS)
                         sourcesStore.setSceneBackgrounded(false)
                         musicLibrary.endSceneTransitionQuiescence()

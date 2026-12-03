@@ -642,6 +642,7 @@
 "source_connection_remote_optional" = "外網存取（選填）";
 "source_connection_remote_method" = "外網方式";
 "source_connection_public_direct" = "公網直連";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "公網位址或反向代理 URL";
 "source_connection_public_port" = "公網連接埠";
 "source_connection_public_hint" = "公網位址與反向代理屬於同一種直連方式，可使用獨立連接埠和路徑前綴。";

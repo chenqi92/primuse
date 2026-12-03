@@ -114,6 +114,9 @@ private actor TVRoutedDirectoryLister: TVDirectoryLister {
                     for: sourceID
                 )
                 return entries
+            } catch where PalveniConnectRouteError.isRouteUnavailable(error) {
+                // 没登录 Palveni Connect:当作没有这条线路。
+                continue
             } catch {
                 lastError = error
                 if TVSourceConnectionFailoverPolicy.abandonsStalledPrivateRoute(
@@ -1046,15 +1049,6 @@ private enum TVScanBatchKind {
     case metadata
 }
 
-enum TVScanCompletion: Sendable, Equatable {
-    case completed
-    case completedWithMetadataFailures(Int)
-    case enumerationFailed(String)
-    case skeletonDeliveryFailed(String)
-    case metadataDeliveryFailed(String)
-    case cancelled
-}
-
 struct TVScanResult: Sendable {
     // crash-pattern: allow library-array-property 单个源一轮走查交回的结果行(剪枝提交后即放掉)
     let songs: [Song]
@@ -1258,8 +1252,12 @@ extension TVSourceScanner {
 
     /// 构造源对应的目录列举器。飞牛音乐没有目录树，lister 只校验真实音乐服务。
     func makeLister(source: MusicSource, credential: SourceCredential?) -> TVDirectoryLister? {
-        if source.connectionConfiguration != nil {
+        if source.usesConnectionRoutes {
             let candidates = source.connectionCandidates.compactMap { candidate -> TVRoutedDirectoryListerCandidate? in
+                if candidate.kind == .palveniConnect {
+                    guard let lister = palveniConnectLister(candidate, source: source, credential: credential) else { return nil }
+                    return TVRoutedDirectoryListerCandidate(kind: candidate.kind, endpoint: nil, lister: lister)
+                }
                 let routedSource = source.applyingConnectionCandidate(candidate)
                 guard let lister = makeSingleLister(source: routedSource, credential: credential) else {
                     return nil
@@ -1272,7 +1270,7 @@ extension TVSourceScanner {
         return makeSingleLister(source: source, credential: credential)
     }
 
-    private func makeSingleLister(
+    func makeSingleLister(
         source: MusicSource,
         credential: SourceCredential?
     ) -> TVDirectoryLister? {
@@ -2568,7 +2566,7 @@ extension TVSourceScanner {
         _ source: MusicSource,
         operation: (MusicSource) async throws -> T
     ) async throws -> T {
-        guard source.connectionConfiguration != nil else {
+        guard source.usesConnectionRoutes else {
             return try await operation(source)
         }
         let candidates = await SourceConnectionRuntime.shared.connectionAttemptCandidates(for: source)
@@ -2576,8 +2574,9 @@ extension TVSourceScanner {
 
         var lastError: Error = TVScanError.connectFailed
         for candidate in candidates {
+            guard let routedSource = await source.reachableConnectionSource(for: candidate) else { continue }
             do {
-                let value = try await operation(source.applyingConnectionCandidate(candidate))
+                let value = try await operation(routedSource)
                 await SourceConnectionRuntime.shared.record(candidate.kind, for: source.id)
                 return value
             } catch {

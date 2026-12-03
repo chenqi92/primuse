@@ -1,0 +1,284 @@
+#if os(tvOS)
+import PalveniConnect
+import PrimuseKit
+import SwiftUI
+
+/// Apple TV 的「Palveni Connect」设置页。Apple TV 自己登录、自己注册成一台设备:控制端地址、登录(内置 AI
+/// 能用时一键用 primuse-ai 账号,否则账号密码)、账号与数据中转额度、节点列表、加节点和这台设备的名字。
+struct TVPalveniConnectSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(MusicIntelligenceService.self) private var intelligence
+
+    @State private var serverText = ""
+    @State private var serverError: String?
+    @State private var username = ""
+    @State private var password = ""
+    @State private var nodeCode = ""
+    @State private var deviceNameText = ""
+    @State private var confirmsSignOut = false
+
+    private var service: PalveniConnectService { .shared }
+
+    static var summary: String {
+        let service = PalveniConnectService.shared
+        if let name = service.username { return name }
+        return String(localized: service.isConfigured ? "palveni_connect_signed_out" : "palveni_connect_not_configured")
+    }
+
+    var body: some View {
+        ZStack {
+            TVColor.bg.ignoresSafeArea()
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    HStack(alignment: .top, spacing: 40) {
+                        VStack(alignment: .leading, spacing: 24) {
+                            serverSection
+                            if service.isConfigured {
+                                accountSection
+                                if service.isSignedIn {
+                                    nodesSection
+                                    addNodeSection
+                                }
+                                deviceSection
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        sideNotes
+                            .frame(width: 440, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, 80)
+                .padding(.vertical, 48)
+            }
+        }
+        .foregroundStyle(TVColor.text)
+        .onExitCommand { dismiss() }
+        .task {
+            serverText = service.serverOverride
+            deviceNameText = service.deviceName
+            service.start()
+            if service.isSignedIn { await service.refreshAccount() }
+        }
+        .confirmationDialog(
+            String(localized: "palveni_connect_sign_out_confirm"),
+            isPresented: $confirmsSignOut,
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "palveni_connect_sign_out"), role: .destructive) {
+                Task { await service.signOut() }
+            }
+            Button(String(localized: "cancel"), role: .cancel) {}
+        }
+        .accessibilityIdentifier("tv.palveniConnect.settings")
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 24) {
+            Text(String(localized: "palveni_connect_title")).tvFont(.pageTitle)
+            Spacer(minLength: 0)
+            TVPillButton(title: String(localized: "done"), systemImage: "xmark") { dismiss() }
+        }
+        .focusSection()
+        .padding(.bottom, 28)
+    }
+
+    private var serverSection: some View {
+        TVAISection(title: String(localized: "palveni_connect_server_section")) {
+            VStack(alignment: .leading, spacing: 16) {
+                TVTextFieldBox {
+                    TextField(PalveniConnectService.bundledControlURL ?? "connect.example.com", text: $serverText)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                HStack(spacing: 18) {
+                    TVPillButton(title: String(localized: "palveni_connect_server_save"), systemImage: "checkmark") {
+                        let text = serverText
+                        Task {
+                            serverError = await service.setServerAddress(text)
+                            if serverError == nil { serverText = service.serverOverride }
+                        }
+                    }
+                    .disabled(serverText.trimmingCharacters(in: .whitespacesAndNewlines) == service.serverOverride)
+                    if let serverError {
+                        Text(verbatim: serverError).tvFont(.meta, weight: .medium).foregroundStyle(TVColor.bad)
+                    }
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 20)
+        }
+    }
+
+    @ViewBuilder
+    private var accountSection: some View {
+        TVAISection(title: String(localized: "palveni_connect_account_section")) {
+            if let name = service.username {
+                TVAINoteRow(icon: "person.crop.circle", tint: TVColor.text, text: name)
+                TVAIDivider()
+                TVAINoteRow(icon: "arrow.triangle.branch", tint: TVColor.textMuted, text: dataRelayText)
+                TVAIDivider()
+                TVAIActionRow(
+                    icon: "rectangle.portrait.and.arrow.right",
+                    title: String(localized: "palveni_connect_sign_out"),
+                    tint: TVColor.bad,
+                    isEnabled: !service.isBusy
+                ) { confirmsSignOut = true }
+            } else {
+                if PalveniConnectService.canSignInWithPrimuseAI(intelligence) {
+                    TVAIActionRow(
+                        icon: "sparkles",
+                        title: String(localized: "palveni_connect_sign_in_primuse_ai"),
+                        subtitle: String(localized: "palveni_connect_sign_in_primuse_ai_footer"),
+                        isEnabled: !service.isBusy
+                    ) {
+                        let relay = intelligence.primuseRelayClient
+                        Task { _ = await service.signInWithPrimuseAI(using: relay) }
+                    }
+                    TVAIDivider()
+                }
+                VStack(alignment: .leading, spacing: 16) {
+                    TVTextFieldBox {
+                        TextField(String(localized: "palveni_connect_username"), text: $username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    TVTextFieldBox {
+                        SecureField(String(localized: "palveni_connect_password"), text: $password)
+                    }
+                    TVPillButton(title: String(localized: "palveni_connect_sign_in"), systemImage: "person.badge.key") {
+                        let name = username
+                        let secret = password
+                        Task {
+                            if await service.signIn(username: name, password: secret) { password = "" }
+                        }
+                    }
+                    .disabled(service.isBusy || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 20)
+            }
+            if let error = service.lastError {
+                TVAIDivider()
+                TVAINoteRow(icon: "exclamationmark.triangle", tint: TVColor.warn, text: error)
+            }
+        }
+    }
+
+    private var nodesSection: some View {
+        TVAISection(title: String(localized: "palveni_connect_nodes_section")) {
+            if service.nodes.isEmpty {
+                TVAINoteRow(
+                    icon: "externaldrive.badge.questionmark",
+                    tint: TVColor.textMuted,
+                    text: String(localized: service.isLoadingNodes ? "palveni_connect_nodes_loading" : "palveni_connect_nodes_empty")
+                )
+            }
+            ForEach(Array(service.nodes.enumerated()), id: \.element.id) { index, node in
+                if index > 0 { TVAIDivider() }
+                TVAINoteRow(
+                    icon: node.online ? "checkmark.circle.fill" : "moon.zzz",
+                    tint: node.online ? TVColor.ok : TVColor.textMuted,
+                    text: nodeLine(node)
+                )
+            }
+            TVAIDivider()
+            TVAIActionRow(
+                icon: "arrow.clockwise",
+                title: String(localized: "palveni_connect_nodes_refresh"),
+                isEnabled: !service.isLoadingNodes
+            ) { Task { await service.refreshNodes() } }
+        }
+    }
+
+    private var addNodeSection: some View {
+        TVAISection(title: String(localized: "palveni_connect_add_node_section")) {
+            VStack(alignment: .leading, spacing: 16) {
+                TVTextFieldBox(mono: true) {
+                    TextField(String(localized: "palveni_connect_add_node_code"), text: $nodeCode)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                }
+                HStack(spacing: 18) {
+                    TVPillButton(title: String(localized: "palveni_connect_add_node_action"), systemImage: "plus") {
+                        let code = nodeCode
+                        Task { if await service.approveNode(code: code) { nodeCode = "" } }
+                    }
+                    .disabled(service.isBusy || nodeCode.trimmingCharacters(in: .whitespaces).isEmpty)
+                    TVPillButton(title: String(localized: "palveni_connect_enroll_key_create"), systemImage: "key") {
+                        Task { await service.createEnrollKey() }
+                    }
+                    .disabled(service.isBusy)
+                }
+                if let key = service.enrollKey {
+                    Text(verbatim: key.key).tvFont(.cardTitle, weight: .bold).monospaced()
+                    Text(verbatim: expiryText(key)).tvFont(.meta).foregroundStyle(TVColor.textFaint)
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 20)
+        }
+    }
+
+    private var deviceSection: some View {
+        TVAISection(title: String(localized: "palveni_connect_device_section")) {
+            VStack(alignment: .leading, spacing: 16) {
+                TVTextFieldBox {
+                    TextField(String(localized: "palveni_connect_device_name"), text: $deviceNameText)
+                        .onSubmit { Task { await service.setDeviceName(deviceNameText) } }
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 20)
+        }
+    }
+
+    private var sideNotes: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(String(localized: "palveni_connect_mac_subtitle"))
+                .tvFont(.meta)
+                .foregroundStyle(TVColor.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(String(localized: "palveni_connect_add_node_footer"))
+                .tvFont(.meta)
+                .foregroundStyle(TVColor.textFaint)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(String(localized: "palveni_connect_device_footer"))
+                .tvFont(.meta)
+                .foregroundStyle(TVColor.textFaint)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(24)
+        .background(TVColor.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private var dataRelayText: String {
+        switch service.dataRelay {
+        case true?: String(localized: "palveni_connect_data_relay_available")
+        case false?: String(localized: "palveni_connect_data_relay_unavailable")
+        case nil: String(localized: "palveni_connect_data_relay_unknown")
+        }
+    }
+
+    private func nodeLine(_ node: ConnectNode) -> String {
+        var parts = [node.name]
+        parts.append(String(localized: node.online ? "palveni_connect_node_online" : "palveni_connect_node_offline"))
+        if node.shared {
+            parts.append(String(format: String(localized: "palveni_connect_node_shared_by_format"), node.ownerName))
+        }
+        let services = node.services.map { $0.name.isEmpty ? $0.id : $0.name }
+        if !services.isEmpty { parts.append(services.joined(separator: ", ")) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func expiryText(_ key: ConnectEnrollKey) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(key.expiresAt))
+        return String(
+            format: String(localized: "palveni_connect_enroll_key_expires_format"),
+            date.formatted(date: .abbreviated, time: .shortened)
+        )
+    }
+}
+#endif

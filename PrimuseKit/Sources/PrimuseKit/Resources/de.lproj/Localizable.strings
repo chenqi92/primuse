@@ -645,6 +645,7 @@
 "source_connection_remote_optional" = "Externer Zugriff (optional)";
 "source_connection_remote_method" = "Externe Methode";
 "source_connection_public_direct" = "Öffentliche Adresse";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "Öffentliche Adresse oder Reverse-Proxy-URL";
 "source_connection_public_port" = "Öffentlicher Port";
 "source_connection_public_hint" = "Öffentliche Adresse und Reverse Proxy sind dieselbe direkte Methode, mit eigenem Port und optionalem Pfadpräfix.";

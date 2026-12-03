@@ -643,6 +643,7 @@
 "source_connection_remote_optional" = "Remote Access (Optional)";
 "source_connection_remote_method" = "Remote Method";
 "source_connection_public_direct" = "Public Address";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "Public Address or Reverse Proxy URL";
 "source_connection_public_port" = "Public Port";
 "source_connection_public_hint" = "A public address and reverse proxy are the same direct method, with their own port and optional path prefix.";

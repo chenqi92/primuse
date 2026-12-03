@@ -176,6 +176,7 @@ struct SourceConnectionRouteStrip: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(3)
                 .truncationMode(.middle)
+            PalveniConnectPathLabel.route(candidate, in: source, isActive: isActive)
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
@@ -196,7 +197,7 @@ struct SourceConnectionRouteStrip: View {
     }
 
     private func address(for candidate: SourceConnectionCandidate) -> String {
-        SourceConnectionRouteText.address(for: candidate, sourceType: source.type)
+        SourceConnectionRouteText.address(for: candidate, in: source)
     }
 }
 
@@ -282,6 +283,8 @@ enum SourceConnectionRouteText {
             sourceType.usesSynologyConnectionMode
                 ? "synology_connection_quickconnect"
                 : "fnmusic_connection_fnconnect"
+        case .palveniConnect:
+            "palveni_connect_title"
         }
     }
 
@@ -290,6 +293,7 @@ enum SourceConnectionRouteText {
         case .localAddress: "wifi"
         case .publicAddress, .alternative: "globe"
         case .vendorRemote: "point.3.connected.trianglepath.dotted"
+        case .palveniConnect: "point.3.filled.connected.trianglepath.dotted"
         }
     }
 
@@ -344,14 +348,6 @@ private struct SourceCacheProgressState {
             fraction = nil
         }
     }
-}
-
-/// Snapshot of the scan scope when a directory picker is opened. Both source
-/// screens use it to trigger one scan after the picker closes instead of
-/// starting a scan for every checkbox tap.
-struct SourceDirectorySelectionSession {
-    let sourceID: String
-    let previousDirectories: [String]
 }
 
 /// 桌面端不提供这个选择 —— 见 `MetadataReadingMode.offersUserSelection`。

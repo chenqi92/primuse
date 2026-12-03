@@ -665,6 +665,7 @@
 "source_connection_path_prefix" = "بادئة المسار (اختياري)";
 "source_connection_public_address" = "العنوان العام أو الوكيل العكسي URL";
 "source_connection_public_direct" = "العنوان العام";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_hint" = "العنوان العام والوكيل العكسي هما نفس الطريقة المباشرة، مع المنفذ الخاص بهما وبادئة المسار الاختيارية.";
 "source_connection_public_port" = "المنفذ العام";
 "source_connection_remote_method" = "الطريقة عن بعد";

@@ -1,5 +1,4 @@
 {
-  "originHash" : "f6d70ab02d3ad856dfc0e168c550322490fab332413c1a171696c34e5e6c6a22",
   "pins" : [
     {
       "identity" : "amsmb2",
@@ -181,6 +180,15 @@
       }
     },
     {
+      "identity" : "palveni-connect",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/chenqi92/palveni-connect",
+      "state" : {
+        "revision" : "732495a14b211368548c138dbe730cddb81ce048",
+        "version" : "0.2.0"
+      }
+    },
+    {
       "identity" : "sfbaudioengine",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/sbooth/SFBAudioEngine.git",
@@ -307,5 +315,5 @@
       }
     }
   ],
-  "version" : 3
+  "version" : 2
 }

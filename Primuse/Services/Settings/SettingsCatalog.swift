@@ -42,7 +42,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
     case themeColor, fullscreen, appIcon, playerStyle
     case sources, scraping, artists, duplicates, deleted, storage
     case cacheSync, cloud, family, appleTV, relay, dlna
-    case intelligence, appleMusic, scrobble, comments, siri, carplay
+    case intelligence, appleMusic, scrobble, comments, palveniConnect, siri, carplay
     case domains, about, diagnostics, licenses, keyboard, widgets
 
     var id: String { "page." + rawValue }
@@ -58,7 +58,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
              .widgets, .playerStyle, .comments: .appearance
         case .cloud, .family: .sync
         // Apple TV 与投放本就是对外连接的一种，不值得单开一个只有两项的分类。
-        case .intelligence, .appleMusic, .scrobble, .dlna, .appleTV, .relay: .integrations
+        case .intelligence, .appleMusic, .scrobble, .palveniConnect, .dlna, .appleTV, .relay: .integrations
         case .domains: .security
         case .about, .diagnostics, .licenses: .about
         }
@@ -94,6 +94,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .appleMusic: "settings_apple_music_section"
         case .scrobble: "scrobble_title"
         case .comments: "comments_service_title"
+        case .palveniConnect: "palveni_connect_title"
         case .siri: "Siri & Shortcuts"
         case .carplay: "CarPlay"
         case .domains: "trusted_domains"
@@ -138,6 +139,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .appleMusic: "applelogo"
         case .scrobble: "music.note.list"
         case .comments: "bubble.left.and.text.bubble.right"
+        case .palveniConnect: "point.3.filled.connected.trianglepath.dotted"
         case .siri: "waveform"
         case .carplay: "car"
         case .domains: "lock.shield"
@@ -173,7 +175,8 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         // 评论 API 服务在 Mac 上是「外观」页资料库那一组里的一行,点开是弹框,不单占侧栏一页。
         return [.playback, .equalizer, .effects, .lyrics, .transcription,
                 .appearance, .scraping, .artists,
-                .deleted, .storage, .cacheSync, .cloud, .intelligence, .appleMusic, .scrobble, .domains, .about, .keyboard, .widgets, .siri].contains(self)
+                .deleted, .storage, .cacheSync, .cloud, .intelligence, .appleMusic, .scrobble,
+                .palveniConnect, .domains, .about, .keyboard, .widgets, .siri].contains(self)
         #else
         // Apple Music 的授权与同步都在音乐源那一行上完成, iOS 不再单开一页
         // 只有"授权 + 同步"两件事的设置页。macOS 那页有资料库同步、目录搜索

@@ -282,6 +282,7 @@
 "ext.tv.sources.hint.smb" = "NAS · TrueNAS · Общие папки";
 "eq.preset.jazz" = "Джаз";
 "source_connection_public_direct" = "Публичный адрес";
+"source_connection_palveni_connect" = "Palveni Connect";
 "send_to_tv_error_credential_conflict" = "Запись учетных данных CloudKit по-прежнему находится в конфликте после повторной попытки.";
 "src.subtitle.local.tv" = "Хранилище Apple TV";
 "ext.widget.lyrics.empty.title" = "Нет текста песни";

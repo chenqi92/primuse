@@ -665,6 +665,7 @@
 "source_connection_path_prefix" = "Prefixo do caminho (opcional)";
 "source_connection_public_address" = "Endereço público ou URL de proxy reverso";
 "source_connection_public_direct" = "Endereço Público";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_hint" = "Um endereço público e um proxy reverso são o mesmo método direto, com sua própria porta e prefixo de caminho opcional.";
 "source_connection_public_port" = "Porta pública";
 "source_connection_remote_method" = "Método Remoto";

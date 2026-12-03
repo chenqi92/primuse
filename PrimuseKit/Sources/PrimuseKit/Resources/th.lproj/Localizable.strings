@@ -665,6 +665,7 @@
 "source_connection_path_prefix" = "คำนำหน้าเส้นทาง (ไม่บังคับ)";
 "source_connection_public_address" = "ที่อยู่สาธารณะหรือ Reverse Proxy URL";
 "source_connection_public_direct" = "ที่อยู่สาธารณะ";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_hint" = "ที่อยู่สาธารณะและพร็อกซีย้อนกลับเป็นวิธีการโดยตรงเดียวกัน โดยมีพอร์ตของตัวเองและคำนำหน้าเส้นทางที่เป็นทางเลือก";
 "source_connection_public_port" = "พอร์ตสาธารณะ";
 "source_connection_remote_method" = "วิธีระยะไกล";

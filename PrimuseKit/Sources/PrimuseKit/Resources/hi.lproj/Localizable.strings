@@ -665,6 +665,7 @@
 "source_connection_path_prefix" = "पथ उपसर्ग (वैकल्पिक)";
 "source_connection_public_address" = "सार्वजनिक पता या रिवर्स प्रॉक्सी URL";
 "source_connection_public_direct" = "सार्वजनिक पता";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_hint" = "एक सार्वजनिक पता और रिवर्स प्रॉक्सी अपने स्वयं के पोर्ट और वैकल्पिक पथ उपसर्ग के साथ एक ही प्रत्यक्ष विधि हैं।";
 "source_connection_public_port" = "सार्वजनिक पोर्ट";
 "source_connection_remote_method" = "रिमोट विधि";

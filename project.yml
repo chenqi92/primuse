@@ -47,6 +47,12 @@ packages:
   # libnfs 8.0.0 的源码随仓库(scripts/update-libnfs.sh 导入),由 Xcode 直接编译。
   LibNFS:
     path: Vendor/LibNFS
+  # Palveni Connect(到用户家里节点的隧道):Rust 核心是同版本 GitHub 发布里附带的 XCFramework,
+  # 包清单里写着下载地址和校验和。接口随版本变,只认确切版本。
+  # 只给 iOS、macOS、tvOS 三个 App 目标链接,PrimuseKit、扩展、小组件、Top Shelf 和手表都不链接。
+  PalveniConnect:
+    url: https://github.com/chenqi92/palveni-connect
+    exactVersion: "0.2.0"
   # 0.x 的小版本之间接口和行为都会变（0.14 起解码器在解码线程里打开），只跟进补丁版本。
   SFBAudioEngine:
     url: https://github.com/sbooth/SFBAudioEngine.git
@@ -187,6 +193,8 @@ targets:
         product: NIOCore
       - package: LibNFS
         product: LibNFS
+      - package: PalveniConnect
+        product: PalveniConnect
       - package: SFBAudioEngine
         product: SFBAudioEngine
       # SwiftDraw 栅格化 SVG 台标。0.29 起 tvOS 也能编，iOS / macOS / tvOS 三端都链接它。
@@ -289,6 +297,8 @@ targets:
         PrimuseLastFmAPIKey: "$(LASTFM_API_KEY)"
         PrimuseLastFmAPISecret: "$(LASTFM_API_SECRET)"
         PrimuseFanartProjectKey: "$(FANART_PROJECT_KEY)"
+        # Palveni Connect 控制端的默认地址;空着表示没配置,用户可在设置里自己填。
+        PrimusePalveniConnectURL: "$(PALVENI_CONNECT_URL)"
         UILaunchScreen: {}
         # 让 ProMotion iPhone 上的动画能到 120 帧；全屏效果「跟随屏幕」档靠它（iPad 不需要）。
         CADisableMinimumFrameDurationOnPhone: true
@@ -649,6 +659,8 @@ targets:
         product: NIOCore
       - package: LibNFS
         product: LibNFS
+      - package: PalveniConnect
+        product: PalveniConnect
       - package: SFBAudioEngine
         product: SFBAudioEngine
       # SwiftDraw 栅格化 SVG 台标。0.29 起 tvOS 也能编，iOS / macOS / tvOS 三端都链接它。
@@ -812,6 +824,8 @@ targets:
         PrimuseLastFmAPIKey: "$(LASTFM_API_KEY)"
         PrimuseLastFmAPISecret: "$(LASTFM_API_SECRET)"
         PrimuseFanartProjectKey: "$(FANART_PROJECT_KEY)"
+        # Palveni Connect 控制端的默认地址;空着表示没配置,用户可在设置里自己填。
+        PrimusePalveniConnectURL: "$(PALVENI_CONNECT_URL)"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: "Primuse needs local network access to discover and connect to your NAS, media servers, music sources, and nearby Primuse devices."
@@ -955,6 +969,7 @@ targets:
       - path: Primuse/Services/Scrobble/AppSecrets.swift
       - path: Primuse/Services/Library/ArtistNameSettingsStore.swift
       - path: Primuse/Services/Sources/SourcesStore.swift
+      - path: Primuse/Services/Sources/RemoteSourceArrivalLedger.swift
       - path: Primuse/Services/Sources/SourceCloudSyncOptOutRegistry.swift
       # 云盘托管的本机源登记表:SourcesStore 读它决定「下载」按钮,电视端编的是同一份 SourcesStore。
       - path: Primuse/Services/Sources/CloudBackedLocalSourceRegistry.swift
@@ -983,6 +998,10 @@ targets:
       - path: Primuse/Services/AI/OpenAICompatibleProvider.swift
       - path: Primuse/Services/AI/AppleIntelligenceProvider.swift
       - path: Primuse/Services/AI/PrimuseAIRelayClient.swift
+      # Palveni Connect 一键登录要的 primuse-ai 票据。
+      - path: Primuse/Services/AI/PrimuseAIRelayClient+ConnectTicket.swift
+      # Palveni Connect 的账号、端点池与各路由器共用的小工具,与 iOS / macOS 同一份。
+      - path: Primuse/Services/PalveniConnect
       # 诊断报告打包与上传:电视的「诊断报告」页走同一套上传(Palveni,或没带密钥时的中转),不发邮件。
       - path: Primuse/Services/DiagnosticReportMailer.swift
       - path: Primuse/Services/PalveniDiagnosticsClient.swift
@@ -1098,6 +1117,8 @@ targets:
         embed: true
       - package: LibNFS
         product: LibNFS
+      - package: PalveniConnect
+        product: PalveniConnect
       # SFTP 直连:与 iOS / macOS 用同一套 Citadel + NIOSSH 客户端。
       - package: Citadel
         product: Citadel
@@ -1195,6 +1216,8 @@ targets:
         PrimuseLastFmAPIKey: "$(LASTFM_API_KEY)"
         PrimuseLastFmAPISecret: "$(LASTFM_API_SECRET)"
         PrimuseFanartProjectKey: "$(FANART_PROJECT_KEY)"
+        # Palveni Connect 控制端的默认地址;空着表示没配置,用户可在设置里自己填。
+        PrimusePalveniConnectURL: "$(PALVENI_CONNECT_URL)"
         NSSiriUsageDescription: "用 Siri 语音点播、控制 Primuse 播放。"
         INIntentsSupported:
           - INPlayMediaIntent

@@ -113,6 +113,7 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func sceneDidBecomeActive() {
+        PalveniConnectService.shared.sceneDidBecomeActive()
         Task { await AppIconService.shared.restorePrimaryIconIfNeeded() }
         playMediaHandler.refreshRadioVocabulary()
         store.applicationDidBecomeActive()
@@ -130,6 +131,7 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func sceneDidEnterBackground() {
+        PalveniConnectService.shared.sceneDidEnterBackground { [store] in store.isPlaying || store.isLoading }
         Task { await store.persistForLifecycle() }
         PodcastStore.shared.flush()
         scheduleBackgroundMemoryTrim()
@@ -375,6 +377,7 @@ struct PrimuseTVApp: App {
                     _ = LyricsAPIServerStore.shared
                     _ = CommentAPIServerStore.shared
                     musicIntelligence.start()
+                    PalveniConnectService.shared.start()
                     // 歌词选了智能翻译时交给它;没有它时电视只用离线翻译包。
                     TVLyricsTranslationController.shared.intelligence = musicIntelligence
                     // 罗马音选了「智能功能」生成时也交给它。

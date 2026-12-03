@@ -186,6 +186,8 @@
 	<string>$(ONEDRIVE_CLIENT_ID)</string>
 	<key>PrimusePCloudClientID</key>
 	<string>$(PCLOUD_CLIENT_ID)</string>
+	<key>PrimusePalveniConnectURL</key>
+	<string>$(PALVENI_CONNECT_URL)</string>
 	<key>PrimusePalveniUploadKey</key>
 	<string>$(PALVENI_UPLOAD_KEY)</string>
 	<key>PrimusePan123ClientID</key>

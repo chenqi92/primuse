@@ -12,54 +12,6 @@ extension Notification.Name {
     )
 }
 
-struct TVTrackNavigationAvailability: Equatable, Sendable {
-    let canGoPrevious: Bool
-    let canGoNext: Bool
-
-    static let unavailable = TVTrackNavigationAvailability(
-        canGoPrevious: false,
-        canGoNext: false
-    )
-}
-
-enum TVTrackNavigationAvailabilityPolicy {
-    static func availability(
-        hasNowPlaying: Bool,
-        isLiveRadio: Bool,
-        hasCurrentRadioStation: Bool,
-        radioStationCount: Int,
-        queueCount: Int,
-        currentIndex: Int,
-        wrapsNext: Bool,
-        isQueueItemAvailable: (Int) -> Bool
-    ) -> TVTrackNavigationAvailability {
-        guard hasNowPlaying else { return .unavailable }
-        if isLiveRadio {
-            let canChangeStation = hasCurrentRadioStation && radioStationCount > 1
-            return TVTrackNavigationAvailability(
-                canGoPrevious: canChangeStation,
-                canGoNext: canChangeStation
-            )
-        }
-
-        guard queueCount > 0, (0..<queueCount).contains(currentIndex) else {
-            return .unavailable
-        }
-        let nextIndex = QueueTraversalPolicy.nextAvailableIndex(
-            queueCount: queueCount,
-            after: currentIndex,
-            wraps: wrapsNext,
-            isAvailable: isQueueItemAvailable
-        )
-        // Previous remains actionable at the first item because it restarts
-        // the current track, matching TVStore.previous().
-        return TVTrackNavigationAvailability(
-            canGoPrevious: true,
-            canGoNext: nextIndex != nil
-        )
-    }
-}
-
 /// 点选单曲进入播放时的队列排布(纯函数,便于单测):
 /// - 未开随机:保持列表原顺序,停在被点选的位置;
 /// - 已开随机:被点选的那首排到队首,其余打乱跟随,避免它前面的歌被当成已播过;
@@ -975,6 +927,8 @@ final class TVStore {
             Task { [weak self] in _ = await self?.retryPendingSnapshotImport() }
         }
         Task { [weak self] in
+            // Palveni Connect 线路的本机端口从端点池要(没登录时这条线路跳过)。
+            await StreamResolverRegistry.shared.setPalveniConnectPorts(PalveniConnectEndpointPool.shared)
             await StreamResolverRegistry.shared.setCloudCredentialRefreshHandler { [weak self] sourceID, refresh in
                 await self?.persistRefreshedCloudCredential(sourceID: sourceID, refresh: refresh)
             }
@@ -2900,6 +2854,7 @@ extension TVStore {
             // Draft credentials must not reuse or replace the playback
             // registry's cached session for the saved source.
             let isolatedRegistry = StreamResolverRegistry()
+            await isolatedRegistry.setPalveniConnectPorts(PalveniConnectEndpointPool.shared)
             let resolved = try await isolatedRegistry.resolve(for: song, source: source, credential: cred)
             return PMString("ext.tv.test.connectedPrefix") + (resolved.url.host ?? PMString("ext.tv.test.resolved"))
         } catch let e as StreamResolveError {

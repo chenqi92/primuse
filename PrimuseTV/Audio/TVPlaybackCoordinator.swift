@@ -22,11 +22,6 @@ enum TVPlaybackIssue: Equatable {
     }
 }
 
-struct TVResolvedRadioStream: Equatable, Sendable {
-    let url: URL
-    let headers: [String: String]
-}
-
 /// 电台的 `.pls` / `.m3u` 包装地址只有公网明文 http 这一条路、而用户没有允许(拒绝或没回答)时抛出,
 /// 好给出专门的提示,不再笼统地说「无法构造播放地址」。
 private enum TVRadioPlaylistError: Error, Equatable {
@@ -2651,8 +2646,13 @@ final class TVPlaybackCoordinator {
     nonisolated static func makeDirectReader(
         source: MusicSource, filePath: String, credential: SourceCredential?, knownLength: Int64? = nil
     ) -> ByteRangeReader? {
-        if source.connectionConfiguration != nil {
+        if source.usesConnectionRoutes {
             let candidates = source.connectionCandidates.compactMap { candidate -> TVRoutedByteRangeReaderCandidate? in
+                if candidate.kind == .palveniConnect {
+                    return palveniConnectReaderCandidate(
+                        candidate, source: source, filePath: filePath, credential: credential, knownLength: knownLength
+                    )
+                }
                 let routedSource = source.applyingConnectionCandidate(candidate)
                 guard let reader = makeSingleDirectReader(
                     source: routedSource, filePath: filePath, credential: credential, knownLength: knownLength
@@ -2665,7 +2665,7 @@ final class TVPlaybackCoordinator {
         return makeSingleDirectReader(source: source, filePath: filePath, credential: credential, knownLength: knownLength)
     }
 
-    private nonisolated static func makeSingleDirectReader(
+    nonisolated static func makeSingleDirectReader(
         source: MusicSource, filePath: String, credential: SourceCredential?, knownLength: Int64? = nil
     ) -> ByteRangeReader? {
         switch source.type {
@@ -3459,7 +3459,7 @@ final class TVPlaybackCoordinator {
 
         for candidate in candidates {
             guard !Task.isCancelled else { return .unavailable }
-            let routedSource = source.applyingConnectionCandidate(candidate)
+            guard let routedSource = await source.reachableConnectionSource(for: candidate) else { continue }
             let result = await SubsonicLyricsClient(session: Self.lyricsSession).readLyrics(
                 forSongPath: path,
                 source: routedSource,

@@ -127,6 +127,8 @@ enum SourceRouteNaming {
             return String(localized: source.type.usesSynologyConnectionMode
                 ? "synology_connection_quickconnect"
                 : "fnmusic_connection_fnconnect")
+        case .palveniConnect:
+            return String(localized: "palveni_connect_title")
         case .localAddress, .publicAddress, .alternative:
             let position = (source.configuredConnectionCandidates.firstIndex { $0.kind == candidate.kind } ?? 0) + 1
             return String(format: String(localized: "source_route_numbered_format"), position)
@@ -135,7 +137,11 @@ enum SourceRouteNaming {
 
     static func tint(for candidate: SourceConnectionCandidate, in source: MusicSource) -> Color {
         if let label = label(for: candidate, in: source) { return label.tint }
-        return candidate.kind == .vendorRemote ? .teal : .gray
+        switch candidate.kind {
+        case .vendorRemote: return .teal
+        case .palveniConnect: return .indigo
+        case .localAddress, .publicAddress, .alternative: return .gray
+        }
     }
 
     static func systemImage(for candidate: SourceConnectionCandidate, in source: MusicSource) -> String {
@@ -151,7 +157,9 @@ enum SourceRouteNaming {
         sourceManager: SourceManager,
         scanService: ScanService
     ) {
-        guard let current = sourceStore.source(id: sourceID),
+        // Palveni Connect 不能固定成唯一线路(见 `SourceConnectionCandidateKind.isPersistable`)。
+        guard kind?.isPersistable != false,
+              let current = sourceStore.source(id: sourceID),
               let configuration = current.connectionConfiguration,
               configuration.effectiveSelectedRoute != kind,
               kind == nil || current.configuredConnectionCandidates.contains(where: { $0.kind == kind }) else { return }
@@ -280,6 +288,7 @@ struct SourceRouteChip: View {
             PMHaptics.playbackModeToggled()
             kind = next
         case .select:
+            guard route.kind.isPersistable else { return }
             kind = route.kind
         }
         SourceRouteNaming.select(

@@ -340,7 +340,7 @@ actor PrimuseAIRelayClient {
     private let baseURL: URL
     private let session: URLSession
     private let attestor: any PrimuseAppAttesting
-    private let storeKitEnrollmentProvider: any PrimuseStoreKitEnrollmentProviding
+    let storeKitEnrollmentProvider: any PrimuseStoreKitEnrollmentProviding
     private let credentialStore: any PrimuseAIRelayCredentialStoring
     private let transientRetryDelay: Duration
     private let encoder: JSONEncoder
@@ -1565,7 +1565,7 @@ actor PrimuseAIRelayClient {
         }
     }
 
-    private func performFeature<Input: Encodable & Sendable, Output: Decodable & Sendable>(
+    func performFeature<Input: Encodable & Sendable, Output: Decodable & Sendable>(
         path: String,
         purpose: String,
         input: Input,

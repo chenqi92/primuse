@@ -665,6 +665,7 @@
 "source_connection_path_prefix" = "Prefiks ścieżki (opcjonalnie)";
 "source_connection_public_address" = "Adres publiczny lub adres URL zwrotnego serwera proxy";
 "source_connection_public_direct" = "Adres publiczny";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_hint" = "Adres publiczny i odwrotne proxy to ta sama metoda bezpośrednia, z własnym portem i opcjonalnym prefiksem ścieżki.";
 "source_connection_public_port" = "Port publiczny";
 "source_connection_remote_method" = "Metoda zdalna";

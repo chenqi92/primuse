@@ -645,6 +645,7 @@
 "source_connection_remote_optional" = "Accès distant (facultatif)";
 "source_connection_remote_method" = "Méthode distante";
 "source_connection_public_direct" = "Adresse publique";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "Adresse publique ou URL de proxy inverse";
 "source_connection_public_port" = "Port public";
 "source_connection_public_hint" = "Une adresse publique et un proxy inverse utilisent la même méthode directe, avec leur propre port et un préfixe de chemin facultatif.";

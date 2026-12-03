@@ -282,6 +282,7 @@
 "ext.tv.sources.hint.smb" = "NAS · TrueNAS · Paylaşılan klasörler";
 "eq.preset.jazz" = "Caz";
 "source_connection_public_direct" = "İnternet adresi";
+"source_connection_palveni_connect" = "Palveni Connect";
 "send_to_tv_error_credential_conflict" = "CloudKit kimlik bilgisi kaydı yeniden denemeden sonra hâlâ çakışıyor.";
 "src.subtitle.local.tv" = "Apple TV Depolama";
 "ext.widget.lyrics.empty.title" = "Şarkı sözü yok";
