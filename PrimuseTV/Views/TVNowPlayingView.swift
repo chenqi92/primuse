@@ -1334,7 +1334,7 @@ struct TVNowPlayingView: View {
             }
             // 喜欢是最常按的一颗,放在传输键这一行,不再藏在「更多」里。
             if let likedSongID {
-                TVRoundBtn(icon: liked ? "heart.fill" : "heart", size: 56, active: liked,
+                TVRoundBtn(icon: LikeSymbolStyle.current.symbol(isLiked: liked), size: 56, active: liked,
                            immersiveDark: immersiveDark,
                            accessibilityLabel: PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
                            focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.like.rawValue,
@@ -1342,7 +1342,7 @@ struct TVNowPlayingView: View {
             } else if let target = store.appleMusicNowPlayingLikeTarget {
                 // 搜索或 Apple Music 专辑里点播的歌:标在 iPhone 同步来的那一行上,还没有就先加进资料库。
                 let amLiked = store.isAppleMusicLiked(target)
-                TVRoundBtn(icon: amLiked ? "heart.fill" : "heart", size: 56, active: amLiked,
+                TVRoundBtn(icon: LikeSymbolStyle.current.symbol(isLiked: amLiked), size: 56, active: amLiked,
                            immersiveDark: immersiveDark,
                            accessibilityLabel: PMString(amLiked ? "ext.tv.options.loved" : "ext.tv.options.love"),
                            focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.like.rawValue,
@@ -2502,7 +2502,7 @@ private struct TVNowPlayingArtworkButton: View, @MainActor Equatable {
             let liked = store.isLiked(songID)
             Button(
                 PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
-                systemImage: liked ? "heart.fill" : "heart"
+                systemImage: LikeSymbolStyle.current.symbol(isLiked: liked)
             ) {
                 store.toggleLiked(songID)
             }
@@ -2527,7 +2527,7 @@ private struct TVNowPlayingArtworkButton: View, @MainActor Equatable {
             let liked = store.isAppleMusicLiked(target)
             Button(
                 PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
-                systemImage: liked ? "heart.fill" : "heart"
+                systemImage: LikeSymbolStyle.current.symbol(isLiked: liked)
             ) {
                 store.toggleAppleMusicLike(target)
             }

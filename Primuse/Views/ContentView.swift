@@ -1121,7 +1121,7 @@ enum SidebarItem: String, Hashable, Identifiable, CaseIterable {
         case .home: return "house.fill"
         case .library: return "books.vertical"
         case .libraryRecommendations: return "sparkles"
-        case .libraryFavorites: return "heart.fill"
+        case .libraryFavorites: return LikeSymbolStyle.current.filled
         case .libraryFolders: return "folder.fill"
         case .libraryStatistics: return "chart.bar.fill"
         case .librarySongs: return "music.note"

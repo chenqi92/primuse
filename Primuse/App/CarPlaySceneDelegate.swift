@@ -784,12 +784,12 @@ extension CarPlaySceneDelegate {
         let favorites = LibraryFavoritesStore.shared
         var liked: [CollectionEntry] = []
         if favorites.hasLikedAlbums {
-            liked.append(CollectionEntry(title: String(localized: "library_liked_albums_title"), symbol: "heart.square") { [weak self] in
+            liked.append(CollectionEntry(title: String(localized: "library_liked_albums_title"), symbol: LikeSymbolStyle.current.square) { [weak self] in
                 self?.pushBrowse(.likedAlbums, title: String(localized: "library_liked_albums_title"))
             })
         }
         if favorites.hasLikedArtists {
-            liked.append(CollectionEntry(title: String(localized: "library_liked_artists_title"), symbol: "heart.circle") { [weak self] in
+            liked.append(CollectionEntry(title: String(localized: "library_liked_artists_title"), symbol: LikeSymbolStyle.current.circle) { [weak self] in
                 self?.pushBrowse(.likedArtists, title: String(localized: "library_liked_artists_title"))
             })
         }
@@ -998,7 +998,7 @@ extension CarPlaySceneDelegate {
     private func playlistEntry(_ playlist: Playlist, browseOnly: Bool = false, alwaysPlay: Bool = false) -> CollectionEntry {
         let count = AppServices.shared.musicLibrary.songSummary(forPlaylist: playlist.id).count
         return CollectionEntry(title: playlist.name, subtitle: songCountText(count),
-                               symbol: playlist.id == MusicLibrary.likedSongsPlaylistID ? "heart.fill" : "music.note.list",
+                               symbol: playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled : "music.note.list",
                                artwork: .playlist(playlist), enabled: count > 0 || !alwaysPlay) { [weak self] in
             guard let self else { return }
             if alwaysPlay || (!browseOnly && self.layout.playsCollectionsDirectly) {
@@ -2151,7 +2151,7 @@ extension CarPlaySceneDelegate {
             isSpokenWord: player.currentItemIsSpokenWord,
             shuffle: player.shuffleEnabled,
             repeatMode: player.repeatMode,
-            liked: isCurrentSongLiked(song),
+            liked: isCurrentSongLiked(song), likeStyle: LikeSymbolStyle.current,
             rate: player.currentSpokenWordRate,
             voiceBoostEnabled: player.currentEffectiveVoiceBoostEnabled,
             smartSpeedLevel: player.currentEffectiveSmartSpeedLevel,
@@ -2218,7 +2218,7 @@ extension CarPlaySceneDelegate {
             case .all: return "repeat.circle.fill"
             case .one: return "repeat.1.circle.fill"
             }
-        case .like: return isCurrentSongLiked(player.currentSong) ? "heart.fill" : "heart"
+        case .like: return LikeSymbolStyle.current.symbol(isLiked: isCurrentSongLiked(player.currentSong))
         case .skipBackward: return player.spokenWordSkipBackwardSymbol
         case .skipForward: return player.spokenWordSkipForwardSymbol
         default: return action.symbol

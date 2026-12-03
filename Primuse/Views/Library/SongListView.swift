@@ -2573,7 +2573,7 @@ struct SongListView: View {
             return MacSongNativeLocateRequest(requestID: request.requestID, songID: songID, rowIndex: offset)
         }()
         var visualHasher = Hasher()
-        visualHasher.combine(library.playlistMembershipRevision)
+        visualHasher.combine(library.playlistMembershipRevision); visualHasher.combine(LikeSymbolStyle.current)
         visualHasher.combine(library.songReplacementToken)
         visualHasher.combine(library.visibleSongCollectionRevision)
         visualHasher.combine(PlayHistoryStore.shared.revision)
@@ -7080,7 +7080,7 @@ private struct LibraryFolderNormalToolbarMenu: View {
             PMMenuQuickActionButton(
                 short: HomeDiscoveryText.string(pinned ? "unpin_folder_short" : "pin_folder_short"),
                 full: HomeDiscoveryText.string(pinned ? "unpin_folder" : "pin_folder"),
-                systemImage: pinned ? "heart.slash" : "heart"
+                systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: pinned)
             ) {
                 PMHaptics.likeToggled(isLiked: !pinned)
                 FavoriteCollectionStore.shared.setCollected(!pinned, .folder(nodeID), library: library)

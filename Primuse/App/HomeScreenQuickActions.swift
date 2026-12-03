@@ -117,7 +117,7 @@ final class HomeScreenQuickActionCenter {
                 type: HomeScreenQuickAction.shuffleLiked.rawValue,
                 localizedTitle: HomeScreenQuickAction.shuffleLiked.localizedTitle(),
                 localizedSubtitle: String(localized: "shuffle"),
-                icon: UIApplicationShortcutIcon(systemImageName: "heart.fill")
+                icon: UIApplicationShortcutIcon(systemImageName: LikeSymbolStyle.current.filled)
             ))
         }
         items.append(UIApplicationShortcutItem(

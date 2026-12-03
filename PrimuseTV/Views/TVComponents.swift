@@ -979,7 +979,7 @@ struct TVFavoriteIconButton: View {
 
     var body: some View {
         TVFocusButton(radius: 14, scale: 1.04, lift: 6, action: action) { focused in
-            Image(systemName: isLiked ? "heart.fill" : "heart")
+            Image(systemName: LikeSymbolStyle.current.symbol(isLiked: isLiked))
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(isLiked ? TVColor.brand : (focused ? TVColor.onFocusFill : TVColor.text))
                 .frame(width: 36, height: 36)

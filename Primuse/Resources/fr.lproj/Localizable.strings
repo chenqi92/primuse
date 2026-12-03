@@ -8566,3 +8566,9 @@
 "intent_podcast_smart_playlist_title" = "Lire une liste intelligente de podcasts";
 "intent_podcast_smart_playlist_description" = "Lit une liste intelligente selon ses émissions prioritaires, filtres et tri.";
 "intent_podcast_smart_playlist_playing_format" = "Lecture de la liste intelligente %@.";
+
+/* Like icon style (heart / star) */
+"like_symbol_style_title" = "Icône « J’aime »";
+"like_symbol_style_description" = "La façon dont les morceaux, albums, artistes et favoris aimés sont marqués dans toute l’app. Les notes en étoiles ne changent pas.";
+"like_symbol_style_heart" = "Cœur";
+"like_symbol_style_star" = "Étoile";

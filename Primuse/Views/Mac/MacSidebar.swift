@@ -254,7 +254,7 @@ struct MacSidebar: View {
 
             // 「我喜欢」就是系统歌单, 像 Apple Music 的「喜爱的歌曲」一样钉在歌单最上面;
             // 下面列歌单时把它滤掉, 不出现两次。
-            item(route: .liked, icon: "heart.fill",
+            item(route: .liked, icon: LikeSymbolStyle.current.filled,
                  title: "sidebar_liked_songs",
                  trailing: countLabel(library.songCount(forPlaylist: MusicLibrary.likedSongsPlaylistID)))
 

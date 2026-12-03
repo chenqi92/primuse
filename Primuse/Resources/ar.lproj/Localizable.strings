@@ -8472,3 +8472,9 @@
 "intent_podcast_smart_playlist_title" = "تشغيل قائمة بودكاست ذكية";
 "intent_podcast_smart_playlist_description" = "يشغّل قائمة بودكاست ذكية وفق الأولوية والتصفية والترتيب.";
 "intent_podcast_smart_playlist_playing_format" = "جارٍ تشغيل القائمة الذكية %@.";
+
+/* Like icon style (heart / star) */
+"like_symbol_style_title" = "أيقونة الإعجاب";
+"like_symbol_style_description" = "الرمز الذي يميّز الأغاني والألبومات والفنانين والمفضلة التي أعجبتك في كل التطبيق. لا يتغير التقييم بالنجوم.";
+"like_symbol_style_heart" = "قلب";
+"like_symbol_style_star" = "نجمة";

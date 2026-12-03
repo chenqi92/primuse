@@ -1013,7 +1013,7 @@ private struct TVAppleMusicSearchRow: View {
             let liked = store.isAppleMusicLiked(target)
             Button(
                 PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
-                systemImage: liked ? "heart.fill" : "heart"
+                systemImage: LikeSymbolStyle.current.symbol(isLiked: liked)
             ) {
                 store.toggleAppleMusicLike(target)
             }

@@ -7799,7 +7799,7 @@ struct NowPlayingView: View {
             if usesSpokenWordTransport {
                 if offersLikeAction, spokenControls.headerShowsLike {
                     NowPlayingGlassActionButton(
-                        symbol: isCurrentLiked ? "heart.fill" : "heart",
+                        symbol: LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked),
                         label: isCurrentLiked ? "a11y_unlike" : "a11y_like",
                         appearance: appearance,
                         tint: isCurrentLiked ? likedHeartTint : appearance.primary,
@@ -8123,7 +8123,7 @@ struct NowPlayingView: View {
                     } else if offersLikeAction, spokenWordControlLayout.showsLike {
                         Button { toggleLikedCurrent() } label: {
                             nowPlayingActionIcon(
-                                symbol: isCurrentLiked ? "heart.fill" : "heart",
+                                symbol: LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked),
                                 tint: isCurrentLiked ? likedHeartTint : appearance.secondary,
                                 isSelected: isCurrentLiked
                             )
@@ -9642,7 +9642,7 @@ struct NowPlayingView: View {
                         }
                     } else if offersLikeAction, spokenWordControlLayout.showsLike {
                         NowPlayingGlassActionButton(
-                            symbol: isCurrentLiked ? "heart.fill" : "heart",
+                            symbol: LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked),
                             label: isCurrentLiked ? "a11y_unlike" : "a11y_like",
                             appearance: appearance,
                             tint: isCurrentLiked ? likedHeartTint : appearance.primary,
@@ -11396,7 +11396,7 @@ struct NowPlayingView: View {
         if offersLikeAction, shows {
             Button { toggleLikedCurrent() } label: {
                 nowPlayingActionIcon(
-                    symbol: isCurrentLiked ? "heart.fill" : "heart",
+                    symbol: LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked),
                     tint: isCurrentLiked ? likedHeartTint : (idleTint ?? appearance.secondary),
                     isSelected: isCurrentLiked
                 )
@@ -11555,7 +11555,7 @@ struct NowPlayingView: View {
         case .like:
             Button { toggleLikedCurrent() } label: {
                 spokenWordSlotIcon(
-                    isCurrentLiked ? "heart.fill" : "heart",
+                    LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked),
                     font: font,
                     tint: isCurrentLiked ? likedHeartTint : tint,
                     height: height
@@ -11620,7 +11620,7 @@ struct NowPlayingView: View {
                 return AnyView(
                     Button { toggleLikedCurrent() } label: {
                         SpokenWordTileFace(layout: layout, tileHeight: tileHeight, labelStyle: labelStyle, palette: palette) {
-                            Image(systemName: isCurrentLiked ? "heart.fill" : "heart")
+                            Image(systemName: LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked))
                                 .font(iconFont)
                                 .foregroundStyle(isCurrentLiked ? likedHeartTint : palette.primary)
                                 .contentTransition(.symbolEffect(.replace))
@@ -12800,7 +12800,7 @@ struct NowPlayingView: View {
         switch action {
         case .like:
             return NowPlayingControlFace(
-                symbol: isCurrentLiked ? "heart.fill" : "heart",
+                symbol: LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked),
                 label: isCurrentLiked ? String(localized: "a11y_unlike") : String(localized: "a11y_like"),
                 isActive: isCurrentLiked,
                 activeTint: likedHeartTint,
@@ -17643,9 +17643,9 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
         case .like:
             Button(action: onToggleLike) {
                 if snapshot.isCurrentLiked {
-                    Label(String(localized: "a11y_unlike"), systemImage: "heart.fill")
+                    Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.filled)
                 } else {
-                    Label(String(localized: "a11y_like"), systemImage: "heart")
+                    Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
                 }
             }
             .disabled(!snapshot.hasSong || snapshot.isSavingLibrarySong)
@@ -17890,9 +17890,9 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                     if snapshot.columnOverflow.like {
                         Button(action: onToggleLike) {
                             if snapshot.isCurrentLiked {
-                                Label(String(localized: "a11y_unlike"), systemImage: "heart.fill")
+                                Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.filled)
                             } else {
-                                Label(String(localized: "a11y_like"), systemImage: "heart")
+                                Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
                             }
                         }
                         .disabled(!snapshot.hasSong)

@@ -399,7 +399,7 @@ extension CarPlayEditorCatalog {
             let count = (input.memberships[$0.id] ?? []).reduce(0) { $0 + (valid.contains($1) ? 1 : 0) }
             return CarPlayHomeItem(id: $0.id, title: $0.name,
                 subtitle: String(format: String(localized: "carplay_playlist_song_count_format"), count),
-                symbol: $0.id == MusicLibrary.likedSongsPlaylistID ? "heart.fill" : "music.note.list",
+                symbol: $0.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled : "music.note.list",
                 artwork: .playlist($0), enabled: count > 0, target: .playlist($0.id, directly: true))
         }
         result.entries[.radio] = input.stations

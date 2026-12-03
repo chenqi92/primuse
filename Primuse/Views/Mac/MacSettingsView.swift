@@ -7631,7 +7631,6 @@ private struct MacSTThemeView: View {
         }
         themeService.reloadCustomBackdrop()
     }
-    @AppStorage(QuickAccessCoverStyle.storageKey) private var quickAccessCoverStyle = QuickAccessCoverStyle.automatic
     @AppStorage(LibraryRowNumberPreferences.storageKey)
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @AppStorage(WidgetColorStyle.storageKey) private var widgetColorStyle = WidgetColorStyle.defaultValue
@@ -8439,14 +8438,7 @@ private struct MacSTThemeView: View {
                         .disabled(!marksWriteEnabled)
                 }
                 .settingsAnchor("library.marksComments")
-                MacSTRow(String(localized: "library_quick_access_cover_style")) {
-                    MacSTPicker(
-                        selection: $quickAccessCoverStyle,
-                        options: QuickAccessCoverStyle.allCases.map { ($0, $0.localizedTitle) }
-                    )
-                    .accessibilityHint(Text("library_quick_access_cover_description"))
-                }
-                .settingsAnchor("library.quickAccessCoverStyle")
+                MacLibraryIconSettingsRows()
                 MacSTRow(
                     String(localized: "library_default_flat_view")
                 ) {

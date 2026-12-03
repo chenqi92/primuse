@@ -4605,7 +4605,7 @@ struct SearchView: View {
                 Button {
                     likeAppleMusicSong(song)
                 } label: {
-                    Label(String(localized: "a11y_like"), systemImage: "heart")
+                    Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
                 }
                 Button {
                     addAppleMusicSongToLibrary(song)
@@ -5469,7 +5469,7 @@ struct SearchView: View {
                 library.likeSongs(songs.map(\.id))
             } label: {
                 Label(String(format: String(localized: allLiked ? "search_all_songs_liked_format" : "search_like_all_songs_format"), songs.count),
-                      systemImage: allLiked ? "heart.fill" : "heart")
+                      systemImage: LikeSymbolStyle.current.symbol(isLiked: allLiked))
             }
             .disabled(allLiked)
             Button {

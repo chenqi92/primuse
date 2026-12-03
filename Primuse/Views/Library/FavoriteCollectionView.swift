@@ -227,7 +227,7 @@ struct FavoriteLikedSongsArtwork: View {
                         endPoint: .bottomTrailing
                     )
                 )
-            Image(systemName: "heart.fill")
+            Image(systemName: LikeSymbolStyle.current.filled)
                 .font(.system(size: size * 0.33, weight: .semibold))
                 .foregroundStyle(.white)
         }
@@ -249,7 +249,7 @@ struct FavoriteCollectionMenuItems: View {
                 PMHaptics.likeToggled(isLiked: false)
                 FavoriteCollectionStore.shared.uncollect(entry.pin, library: library)
             } label: {
-                Label("library_favorite_unlike", systemImage: "heart.slash")
+                Label("library_favorite_unlike", systemImage: LikeSymbolStyle.current.slash)
             }
             Divider()
             Button {
@@ -500,7 +500,7 @@ struct FavoriteCollectionView: View {
 
     private var emptyState: some View {
         ContentUnavailableView {
-            Label("library_quick_access_selected_empty", systemImage: "heart")
+            Label("library_quick_access_selected_empty", systemImage: LikeSymbolStyle.current.outline)
         } description: {
             Text("favorites_empty_description")
         } actions: {
@@ -674,7 +674,7 @@ struct FavoriteCollectionEditor: View {
                 if searchText.isEmpty || rows.contains(where: \.matchesQuery) {
                     Section {
                         if pins.isEmpty {
-                            Label("library_quick_access_selected_empty", systemImage: "heart")
+                            Label("library_quick_access_selected_empty", systemImage: LikeSymbolStyle.current.outline)
                                 .foregroundStyle(.secondary)
                         } else if searchText.isEmpty {
                             ForEach(rows) { row in
@@ -755,7 +755,7 @@ struct FavoriteCollectionEditor: View {
                     .padding(.vertical, 10)
                     .background(PMColor.bg)
             }
-            .macFormSheet(title: Text("library_edit_quick_access"), systemImage: "heart") {
+            .macFormSheet(title: Text("library_edit_quick_access"), systemImage: LikeSymbolStyle.current.outline) {
                 Button("done") { dismiss() }
                     .buttonStyle(.macSheetPrimary)
                     .keyboardShortcut(.defaultAction)

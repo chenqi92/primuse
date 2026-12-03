@@ -789,7 +789,7 @@ enum CarPlayHomeContent {
     private static func playlist(_ playlist: Playlist, directly: Bool) -> CarPlayHomeItem {
         let summary = AppServices.shared.musicLibrary.songSummary(forPlaylist: playlist.id)
         return CarPlayHomeItem(id: playlist.id, title: playlist.name, subtitle: count(summary.count),
-                               symbol: playlist.id == MusicLibrary.likedSongsPlaylistID ? "heart.fill" : "music.note.list",
+                               symbol: playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled : "music.note.list",
                                artwork: .playlist(playlist), enabled: summary.count > 0 || !directly,
                                target: .playlist(playlist.id, directly: directly))
     }

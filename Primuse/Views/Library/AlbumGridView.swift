@@ -1068,7 +1068,7 @@ private struct AlbumGridDisplayMenu: View {
                 .disabled(isGlobalOfflineMode)
                 if offersLikedFilter {
                     Toggle(isOn: $showsLikedOnly) {
-                        Label("library_favorite_filter", systemImage: "heart")
+                        Label("library_favorite_filter", systemImage: LikeSymbolStyle.current.outline)
                     }
                 }
                 Toggle(isOn: $hidesSingleSongAlbums) {

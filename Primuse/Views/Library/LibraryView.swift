@@ -37,7 +37,7 @@ enum LibrarySection: String, CaseIterable, Codable, Hashable, Identifiable, Send
     var icon: String {
         switch self {
         case .recommendations: return "sparkles"
-        case .favorites: return "heart.fill"
+        case .favorites: return LikeSymbolStyle.current.filled
         case .folders: return "folder.fill"
         case .statistics: return "chart.bar.fill"
         case .playlists: return "music.note.list"
@@ -1469,7 +1469,7 @@ struct LibraryView: View {
                         endPoint: .bottomTrailing
                     )
                 )
-            Image(systemName: "heart.fill")
+            Image(systemName: LikeSymbolStyle.current.filled)
                 .font(.system(size: size * 0.33, weight: .semibold))
                 .foregroundStyle(.white)
         }

@@ -664,7 +664,7 @@ struct MacNowPlayingLikeButton: View {
                     Task { await actions.perform(.like(!liked), song: song, library: library) }
                 }
             } label: {
-                Image(systemName: liked ? "heart.fill" : "heart")
+                Image(systemName: LikeSymbolStyle.current.symbol(isLiked: liked))
                     .font(.system(size: symbolSize, weight: symbolWeight))
                     .foregroundStyle(liked ? likedTint : idleTint)
                     .pmLikeBurst(isLiked: liked, identity: song.id, tint: likedTint)

@@ -1037,7 +1037,6 @@ private struct LibraryDisplaySettingsView: View {
     @AppStorage(CollectionCoverWall.preferenceKey) private var usesPlaylistCoverWall = CollectionCoverWall.defaultEnabled
     @AppStorage(PlaylistDetailDisplayPreferences.coverTintKey)
     private var tintsPlaylistFromCover = PlaylistDetailDisplayPreferences.coverTintByDefault
-    @AppStorage(LibraryIconStyle.storageKey) private var libraryIconStyle = LibraryIconStyle.colorful
     @AppStorage(ArtistAppearancePreferences.colorStyleKey)
     private var artistColorStyle = ArtistAppearancePreferences.defaultColorStyle
     @AppStorage(ArtistAppearancePreferences.softensEdgesKey)
@@ -1159,20 +1158,8 @@ private struct LibraryDisplaySettingsView: View {
             #endif
 
             #if os(iOS)
-            // 分类图标的方块只画在 iPhone / iPad 的资料库总览上; Mac 侧栏本来就是单色图标。
-            Section {
-                Picker(selection: $libraryIconStyle) {
-                    ForEach(LibraryIconStyle.allCases) { style in
-                        Text(verbatim: style.localizedTitle).tag(style)
-                    }
-                } label: {
-                    SettingsInfoLabel("library_icon_style_title") {
-                        Text("library_icon_style_description")
-                    }
-                }
-                .pickerStyle(.menu)
-                .settingsAnchor("library.iconStyle")
-            }
+            // 资料库分类图标的样式,和「喜欢」画成心形还是五角星。
+            LibraryIconSettingsSections()
             #endif
 
             // 和资料库分类放在一起:关掉后「环境音」这一类整个不存在,里面的声音回到音乐。

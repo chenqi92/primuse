@@ -83,7 +83,7 @@ struct PMTitleBar: View {
                 onSelectRoute(.sources)
             }
             PMRoundBtn(
-                icon: favoritesShown ? "heart.fill" : "heart",
+                icon: LikeSymbolStyle.current.symbol(isLiked: favoritesShown),
                 iconSize: 13, style: .glass, isActive: favoritesShown,
                 help: "library_quick_access"
             ) {

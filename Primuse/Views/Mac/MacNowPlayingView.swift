@@ -2025,7 +2025,7 @@ struct MacNowPlayingView: View {
             // Heart —— 有声书的每个文件也能加进「我喜欢」;播客单集记在播客自己的喜欢里。
             if player.currentSong != nil {
                 Button { toggleLikedCurrent() } label: {
-                    circleIcon(isCurrentLiked ? "heart.fill" : "heart",
+                    circleIcon(LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked),
                                tint: isCurrentLiked ? theme.onAccent : nil,
                                fill: isCurrentLiked ? theme.accentColor : nil)
                         .contentTransition(.symbolEffect(.replace))

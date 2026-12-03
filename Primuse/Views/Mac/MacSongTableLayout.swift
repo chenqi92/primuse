@@ -685,7 +685,7 @@ enum MacSongContextMenuBuilder {
         let isLiked = library.isLiked(songID: song.id)
         menu.addItem(item(
             String(localized: isLiked ? "a11y_unlike" : "a11y_like"),
-            symbol: isLiked ? "heart.fill" : "heart"
+            symbol: LikeSymbolStyle.current.symbol(isLiked: isLiked)
         ) {
             PMHaptics.likeToggled(isLiked: !isLiked)
             library.toggleLiked(songID: song.id)

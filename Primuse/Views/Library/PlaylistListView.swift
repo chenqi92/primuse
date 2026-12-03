@@ -1491,7 +1491,7 @@ struct PlaylistListView: View {
         } label: {
             Label(
                 isCollected ? "library_favorite_unlike" : "library_favorite_like",
-                systemImage: isCollected ? "heart.slash" : "heart"
+                systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: isCollected)
             )
         }
     }

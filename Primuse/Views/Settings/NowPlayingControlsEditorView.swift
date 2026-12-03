@@ -1788,7 +1788,7 @@ private struct SpokenWordControlsSections: View {
                 get: { layout.showsLike },
                 set: { storage = layout.settingShowsLike($0).encoded() }
             )) {
-                Label("player_controls_action_like", systemImage: "heart")
+                Label("player_controls_action_like", systemImage: LikeSymbolStyle.current.outline)
             }
             // 右上角那颗投放;挪进了功能块那一排时那一块另有开关,两样都关才整个不要。
             Toggle(isOn: Binding(
@@ -2153,7 +2153,7 @@ extension NowPlayingMenuItem {
     /// 和「更多」菜单里那一项同一个图标。
     var editorSymbol: String {
         switch self {
-        case .like: "heart"
+        case .like: LikeSymbolStyle.current.outline
         case .fullScreen: "viewfinder.rectangular"
         case .share: "square.and.arrow.up"
         case .addToPlaylist: "text.badge.plus"
@@ -2504,7 +2504,7 @@ extension NowPlayingControlAction {
     /// 编辑页里的图标,不随播放状态变。
     var editorSymbol: String {
         switch self {
-        case .like: "heart"
+        case .like: LikeSymbolStyle.current.outline
         case .dislike: "hand.thumbsdown"
         case .lyrics: "quote.bubble"
         case .airPlay: "airplayaudio"
@@ -2575,7 +2575,7 @@ extension SpokenWordControlTile {
         case .upNext: "list.bullet"
         case .airPlay: "airplayaudio"
         case .transcript: "text.bubble"
-        case .like: "heart"
+        case .like: LikeSymbolStyle.current.outline
         case .more: "ellipsis"
         case .repeatChapter: "repeat.1"
         }
@@ -2623,7 +2623,7 @@ extension SpokenWordSlotAction {
         case .speed: "gauge.with.dots.needle.50percent"
         case .sleepTimer: "moon.zzz"
         case .upNext: "list.bullet"
-        case .like: "heart"
+        case .like: LikeSymbolStyle.current.outline
         case .more: "ellipsis"
         case .repeatChapter: "repeat.1"
         }

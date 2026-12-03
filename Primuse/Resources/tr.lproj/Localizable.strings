@@ -8472,3 +8472,9 @@
 "intent_podcast_smart_playlist_title" = "Akıllı Podcast Listesini Çal";
 "intent_podcast_smart_playlist_description" = "Öncelik, filtre ve sıralama kurallarına göre akıllı podcast listesini çalar.";
 "intent_podcast_smart_playlist_playing_format" = "%@ akıllı podcast listesi çalınıyor.";
+
+/* Like icon style (heart / star) */
+"like_symbol_style_title" = "Beğeni Simgesi";
+"like_symbol_style_description" = "Beğenilen şarkıların, albümlerin, sanatçıların ve favorilerin uygulama genelinde nasıl işaretleneceği. Yıldızlı puanlar değişmez.";
+"like_symbol_style_heart" = "Kalp";
+"like_symbol_style_star" = "Yıldız";

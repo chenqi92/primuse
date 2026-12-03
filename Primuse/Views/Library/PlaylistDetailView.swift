@@ -488,7 +488,7 @@ struct PlaylistDetailView: View {
 
     /// 空态占位图标 ── Liked 用 heart, 其它歌单用列表图标。
     private var coverPlaceholderIcon: String {
-        playlist.id == MusicLibrary.likedSongsPlaylistID ? "heart.fill" : "music.note.list"
+        playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled : "music.note.list"
     }
 
     /// 手机横屏 (纵向紧凑) 才把头部换成矮横带。Mac 没有纵向尺寸等级, 恒为 false。
@@ -1294,7 +1294,7 @@ struct PlaylistDetailView: View {
                 PMHaptics.likeToggled(isLiked: !isFavorite)
                 FavoriteCollectionStore.shared.setCollected(!isFavorite, favoritePin, library: library)
             } label: {
-                Image(systemName: isFavorite ? "heart.fill" : "heart")
+                Image(systemName: LikeSymbolStyle.current.symbol(isLiked: isFavorite))
                     .font(.headline)
                     .frame(width: 24, height: 24)
                     .contentTransition(.symbolEffect(.replace))
@@ -1704,7 +1704,7 @@ struct PlaylistDetailView: View {
             EmptyStateView(
                 titleKey: "liked_songs_empty_title",
                 descriptionKey: "liked_songs_empty_desc",
-                systemImage: "heart"
+                systemImage: LikeSymbolStyle.current.outline
             )
         } else {
             EmptyStateView(
@@ -2917,7 +2917,7 @@ private struct MacPlaylistSongCells: View, Equatable {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if liked {
-                        Image(systemName: "heart.fill")
+                        Image(systemName: LikeSymbolStyle.current.filled)
                             .font(.system(size: 10))
                             .foregroundStyle(PMColor.brand)
                     }

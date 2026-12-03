@@ -8472,3 +8472,9 @@
 "intent_podcast_smart_playlist_title" = "Включить умный плейлист подкастов";
 "intent_podcast_smart_playlist_description" = "Воспроизводит умный плейлист подкастов с учётом приоритета, фильтра и сортировки.";
 "intent_podcast_smart_playlist_playing_format" = "Воспроизводится умный плейлист «%@».";
+
+/* Like icon style (heart / star) */
+"like_symbol_style_title" = "Значок «Нравится»";
+"like_symbol_style_description" = "Каким значком отмечаются понравившиеся песни, альбомы, исполнители и избранное во всём приложении. Оценки звёздами не меняются.";
+"like_symbol_style_heart" = "Сердце";
+"like_symbol_style_star" = "Звезда";

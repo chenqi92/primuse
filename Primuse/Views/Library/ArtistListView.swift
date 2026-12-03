@@ -947,7 +947,7 @@ private struct ArtistDisplayMenu: View {
             if offersLikedFilter {
                 Section {
                     Toggle(isOn: $showsLikedOnly) {
-                        Label("library_favorite_filter", systemImage: "heart")
+                        Label("library_favorite_filter", systemImage: LikeSymbolStyle.current.outline)
                     }
                 }
             }

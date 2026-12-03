@@ -8328,3 +8328,9 @@
 "intent_podcast_smart_playlist_title" = "Play Podcast Smart Playlist";
 "intent_podcast_smart_playlist_description" = "Plays a custom podcast smart playlist using its priority shows, filter, and sort order.";
 "intent_podcast_smart_playlist_playing_format" = "Playing podcast smart playlist %@.";
+
+/* Like icon style (heart / star) */
+"like_symbol_style_title" = "Like Icon";
+"like_symbol_style_description" = "How liked songs, albums, artists and favorites are marked throughout the app. Star ratings are not affected.";
+"like_symbol_style_heart" = "Heart";
+"like_symbol_style_star" = "Star";

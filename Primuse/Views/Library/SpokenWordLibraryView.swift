@@ -1116,7 +1116,7 @@ struct SpokenWordShelfContent: View {
         } label: {
             Label(
                 isFavorite ? "library_favorite_unlike" : "library_favorite_like",
-                systemImage: isFavorite ? "heart.slash" : "heart"
+                systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: isFavorite)
             )
         }
         Button {

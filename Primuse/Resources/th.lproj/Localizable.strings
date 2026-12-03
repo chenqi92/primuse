@@ -8472,3 +8472,9 @@
 "intent_podcast_smart_playlist_title" = "เล่นเพลย์ลิสต์อัจฉริยะของพอดแคสต์";
 "intent_podcast_smart_playlist_description" = "เล่นเพลย์ลิสต์อัจฉริยะตามลำดับความสำคัญ ตัวกรอง และการเรียงลำดับ";
 "intent_podcast_smart_playlist_playing_format" = "กำลังเล่นเพลย์ลิสต์อัจฉริยะ %@";
+
+/* Like icon style (heart / star) */
+"like_symbol_style_title" = "ไอคอนถูกใจ";
+"like_symbol_style_description" = "ไอคอนที่ใช้ทำเครื่องหมายเพลง อัลบั้ม ศิลปิน และรายการโปรดที่ถูกใจทั่วทั้งแอป ไม่มีผลกับการให้คะแนนแบบดาว";
+"like_symbol_style_heart" = "หัวใจ";
+"like_symbol_style_star" = "ดาว";

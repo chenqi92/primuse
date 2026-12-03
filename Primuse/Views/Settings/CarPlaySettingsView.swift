@@ -416,7 +416,7 @@ struct CarPlayNowPlayingButtonsEditor: View {
             }
             .pickerStyle(.segmented)
             ForEach(actions) { action in
-                Label(LocalizedStringKey(action.titleKey), systemImage: action.symbol)
+                Label(LocalizedStringKey(action.titleKey), systemImage: action == .like ? LikeSymbolStyle.current.outline : action.symbol)
                     .accessibilityIdentifier("carplay.button.\(action.rawValue)")
             }
             .onDelete { offsets in
@@ -435,7 +435,7 @@ struct CarPlayNowPlayingButtonsEditor: View {
                         !actions.contains($0) && ($0 != .queue || model.configuration.topRightAction != .queue)
                     }) { action in
                         Button { update(actions + [action]) } label: {
-                            Label(LocalizedStringKey(action.titleKey), systemImage: action.symbol)
+                            Label(LocalizedStringKey(action.titleKey), systemImage: action == .like ? LikeSymbolStyle.current.outline : action.symbol)
                         }
                     }
                 } label: {

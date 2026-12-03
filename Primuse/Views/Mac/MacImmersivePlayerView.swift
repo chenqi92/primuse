@@ -941,7 +941,7 @@ struct MacImmersivePlayerView: View {
                     Task { await libraryActions.perform(.like(!liked), song: song, library: library) }
                 }
             } label: {
-                Image(systemName: liked ? "heart.fill" : "heart")
+                Image(systemName: LikeSymbolStyle.current.symbol(isLiked: liked))
                     .font(.system(size: diameter * 14 / 36, weight: .medium))
                     .foregroundStyle(liked ? artworkPalette.primary : chromeInk.opacity(0.88))
                     .contentTransition(.symbolEffect(.replace))

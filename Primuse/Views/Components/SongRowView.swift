@@ -2679,10 +2679,10 @@ struct SongFeedbackMenuButtons: View {
             library.toggleLiked(songID: songID)
         } label: {
             if isLiked {
-                Label(String(localized: "a11y_unlike"), systemImage: "heart.fill")
+                Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.filled)
                     .labelStyle(.titleAndIcon)
             } else {
-                Label(String(localized: "a11y_like"), systemImage: "heart")
+                Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
                     .labelStyle(.titleAndIcon)
             }
         }

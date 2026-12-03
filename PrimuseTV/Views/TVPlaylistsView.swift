@@ -306,7 +306,7 @@ struct TVPlaylistCard: View {
                     if playlist.kind == .liked {
                         LinearGradient(colors: [TVColor.brand.opacity(0.8), .clear],
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
-                        Image(systemName: "heart.fill").font(.system(size: 64))
+                        Image(systemName: LikeSymbolStyle.current.filled).font(.system(size: 64))
                             .foregroundStyle(.white.opacity(0.92))
                     }
                 }

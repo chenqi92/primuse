@@ -392,7 +392,7 @@ private struct HomeFolderRow: View {
             } label: {
                 Label(
                     HomeDiscoveryText.string(collected ? "unpin_folder" : "pin_folder"),
-                    systemImage: collected ? "heart.slash" : "heart"
+                    systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: collected)
                 )
                 .labelStyle(.titleAndIcon)
             }
@@ -901,7 +901,7 @@ struct HomeFolderBrowser: View {
                         .foregroundStyle(PMColor.textMuted)
                         .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
                         .contextMenu {
-                            Button(HomeDiscoveryText.string("unpin_folder"), systemImage: "heart.slash") { togglePin(id) }
+                            Button(HomeDiscoveryText.string("unpin_folder"), systemImage: LikeSymbolStyle.current.slash) { togglePin(id) }
                         }
                 }
             }
@@ -964,7 +964,7 @@ struct HomeFolderBrowser: View {
         }
         .disabled(pins.last == folder.id)
         Button { togglePin(folder.id) } label: {
-            Label(HomeDiscoveryText.string("unpin_folder"), systemImage: "heart.slash")
+            Label(HomeDiscoveryText.string("unpin_folder"), systemImage: LikeSymbolStyle.current.slash)
                 .labelStyle(.titleAndIcon)
         }
     }
@@ -1300,7 +1300,7 @@ struct HomeFolderBrowser: View {
             } label: {
                 Label(
                     HomeDiscoveryText.string(pinned ? "unpin_folder" : "pin_folder"),
-                    systemImage: pinned ? "heart.slash" : "heart"
+                    systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: pinned)
                 )
                 .labelStyle(.titleAndIcon)
             }
@@ -1460,14 +1460,14 @@ struct HomeFolderBrowser: View {
             Button {
                 togglePin(id)
             } label: {
-                PMToolbarItemLabel(verbatim: title, systemImage: pinned ? "heart.fill" : "heart", titled: true)
+                PMToolbarItemLabel(verbatim: title, systemImage: LikeSymbolStyle.current.symbol(isLiked: pinned), titled: true)
             }
             .accessibilityLabel(title)
         } else {
             #if os(macOS)
             // Mac 上跟目录页头那一排的玻璃键一样; 收藏着是开关的淡品牌色底(Mac 的 accentColor 是系统蓝)。
             MacControlIconButton(
-                systemImage: pinned ? "heart.fill" : "heart",
+                systemImage: LikeSymbolStyle.current.symbol(isLiked: pinned),
                 help: Text(verbatim: title),
                 style: pinned ? .selected : .glass
             ) {
@@ -1477,7 +1477,7 @@ struct HomeFolderBrowser: View {
             Button {
                 togglePin(id)
             } label: {
-                Image(systemName: pinned ? "heart.fill" : "heart")
+                Image(systemName: LikeSymbolStyle.current.symbol(isLiked: pinned))
                     .frame(width: 44, height: 44)
                     .foregroundStyle(pinned ? Color.accentColor : Color.secondary)
             }

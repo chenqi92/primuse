@@ -673,7 +673,7 @@ struct AudiobookPreviewScreen: View {
                 headerIcon("airplayaudio", width: 40)
             }
             if controls.headerShowsLike {
-                headerIcon("heart", width: 40)
+                headerIcon(LikeSymbolStyle.current.outline, width: 40)
             }
             if controls.headerShowsMore {
                 headerIcon("ellipsis", width: 44)
@@ -1057,7 +1057,7 @@ struct PodcastPreviewScreen: View {
                         headerIcon("airplayaudio", width: 40)
                     }
                     if controls.headerShowsLike {
-                        headerIcon("heart", width: 40)
+                        headerIcon(LikeSymbolStyle.current.outline, width: 40)
                     }
                     if controls.headerShowsMore {
                         headerIcon("ellipsis", width: 44)

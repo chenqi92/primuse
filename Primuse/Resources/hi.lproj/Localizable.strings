@@ -8472,3 +8472,9 @@
 "intent_podcast_smart_playlist_title" = "पॉडकास्ट स्मार्ट प्लेलिस्ट चलाएँ";
 "intent_podcast_smart_playlist_description" = "प्राथमिकता, फ़िल्टर और क्रम के अनुसार कस्टम पॉडकास्ट स्मार्ट प्लेलिस्ट चलाता है।";
 "intent_podcast_smart_playlist_playing_format" = "स्मार्ट प्लेलिस्ट %@ चल रही है।";
+
+/* Like icon style (heart / star) */
+"like_symbol_style_title" = "पसंद का आइकन";
+"like_symbol_style_description" = "पूरे ऐप में पसंद किए गए गाने, एल्बम, कलाकार और पसंदीदा किस आइकन से दिखें। स्टार रेटिंग पर असर नहीं पड़ता।";
+"like_symbol_style_heart" = "दिल";
+"like_symbol_style_star" = "तारा";

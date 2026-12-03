@@ -5229,7 +5229,7 @@ struct HomeView: View {
                         endPoint: .bottomTrailing
                     )
                 )
-            Image(systemName: "heart.fill")
+            Image(systemName: LikeSymbolStyle.current.filled)
                 .font(.system(size: size * 0.32, weight: .semibold))
                 .foregroundStyle(.white)
         }

@@ -116,6 +116,7 @@ struct TVSettingsView: View {
     @AppStorage(TVHomeSceneRow.nightSleepTimerKey) private var nightSceneSleepTimer = true
     @AppStorage(LibraryReviewPreferences.enabledKey)
     private var ratingsAndCommentsEnabled = false
+    @AppStorage(LikeSymbolStyle.storageKey) private var likeSymbolStyle = LikeSymbolStyle.defaultValue
     @AppStorage(ServerSearchFeatureSettings.enabledKey)
     private var serverSearchEnabled = false
     @State private var showsEffectPicker = tvDebugShowsEffectPicker
@@ -460,6 +461,14 @@ struct TVSettingsView: View {
                                 note: .app("library_review_feature_description"),
                                 isOn: $ratingsAndCommentsEnabled
                             )
+                            settingDivider
+                            // 「喜欢」画成心形还是五角星,点一下换另一种。
+                            navRow(likeSymbolStyle.filled, String(localized: "like_symbol_style_title"),
+                                   String(localized: String.LocalizationValue(likeSymbolStyle.titleKey)),
+                                   trailing: "arrow.triangle.2.circlepath", note: .app("like_symbol_style_description")) {
+                                likeSymbolStyle = Self.next(after: likeSymbolStyle, in: LikeSymbolStyle.allCases)
+                            }
+                            .accessibilityIdentifier("tv.settings.likeSymbolStyle")
                             if ServerSearchAvailabilityPolicy.hasSearchableSource(in: store.sourcesStore.sources) {
                                 settingDivider
                                 toggleRow(
@@ -3084,7 +3093,7 @@ struct TVHomeSectionsSettingsView: View {
         case .homeScenes: "sofa.fill"
         case .recommendations: "sparkles"
         case .recentlyPlayed: "clock.arrow.circlepath"
-        case .likedAlbums: "heart.fill"
+        case .likedAlbums: LikeSymbolStyle.current.filled
         case .recentlyAdded: "clock.badge.checkmark"
         case .radio: "radio.fill"
         }

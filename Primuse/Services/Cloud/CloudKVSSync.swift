@@ -705,7 +705,7 @@ enum CloudKVSKey {
 final class InterfaceLayoutSync {
     static let shared = InterfaceLayoutSync()
 
-    static let keys: [String] = layoutKeys + appearanceColorKeys + NowPlayingArtworkCardLook.preferenceKeys
+    static let keys: [String] = layoutKeys + appearanceColorKeys + NowPlayingArtworkCardLook.preferenceKeys + LikeSymbolStyle.preferenceKeys
 
     private static let layoutKeys: [String] = [
         // iPhone / iPad 首页

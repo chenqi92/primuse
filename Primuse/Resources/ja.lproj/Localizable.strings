@@ -8567,3 +8567,9 @@
 "intent_podcast_smart_playlist_title" = "ポッドキャストのスマートプレイリストを再生";
 "intent_podcast_smart_playlist_description" = "優先番組やルールに従ってカスタムスマートプレイリストを再生します。";
 "intent_podcast_smart_playlist_playing_format" = "スマートプレイリスト「%@」を再生します。";
+
+/* Like icon style (heart / star) */
+"like_symbol_style_title" = "「好き」のアイコン";
+"like_symbol_style_description" = "好きな曲、アルバム、アーティスト、お気に入りをアプリ全体でどのアイコンで示すかを選びます。星の評価は変わりません。";
+"like_symbol_style_heart" = "ハート";
+"like_symbol_style_star" = "星";

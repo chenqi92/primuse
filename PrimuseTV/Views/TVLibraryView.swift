@@ -82,7 +82,7 @@ extension LibraryAlbumBrowseOrder {
         case .title: return "abc"
         case .year: return "calendar"
         case .recentlyAdded: return "clock"
-        case .liked: return "heart"
+        case .liked: return LikeSymbolStyle.current.outline
         }
     }
 }
@@ -741,7 +741,7 @@ struct TVLibraryView: View {
         return stripMenu(
             .artistBrowse,
             title: chipTitle,
-            systemImage: showsLikedArtistsOnly ? "heart.fill" : "line.3.horizontal.decrease"
+            systemImage: showsLikedArtistsOnly ? LikeSymbolStyle.current.filled : "line.3.horizontal.decrease"
         ) {
             Section(String(localized: "artist_browse_mode")) {
                 ForEach(ArtistBrowseMode.allCases, id: \.self) { mode in
@@ -769,7 +769,7 @@ struct TVLibraryView: View {
                             resetLetterIndex()
                         }
                     )) {
-                        Label(String(localized: "library_favorite_filter"), systemImage: "heart")
+                        Label(String(localized: "library_favorite_filter"), systemImage: LikeSymbolStyle.current.outline)
                     }
                 }
             }
@@ -2346,7 +2346,7 @@ struct TVAlbumDetailView: View {
                         .accessibilityLabel(Text("shuffle_link_joined_a11y"))
                 }
                 if store.isLiked(song.id) {
-                    Image(systemName: "heart.fill").font(.system(size: 22))
+                    Image(systemName: LikeSymbolStyle.current.filled).font(.system(size: 22))
                         .foregroundStyle(TVColor.brand)
                 }
                 Text(TVFmt.time(song.duration))
@@ -2510,7 +2510,7 @@ struct TVSongRow: View {
                 }
                 Spacer(minLength: 0)
                 if store.isLiked(song.id) {
-                    Image(systemName: "heart.fill").font(.system(size: 22)).foregroundStyle(TVColor.brand).accessibilityLabel(Text("liked_songs"))
+                    Image(systemName: LikeSymbolStyle.current.filled).font(.system(size: 22)).foregroundStyle(TVColor.brand).accessibilityLabel(Text("liked_songs"))
                 }
                 Text(song.format).tvFont(.meta, weight: .semibold).foregroundStyle(TVColor.textGhost)
                 Text(TVFmt.time(song.duration)).tvFont(.caption, design: .monospaced).foregroundStyle(TVColor.textFaint)
@@ -2541,7 +2541,7 @@ struct TVSongLikeMenuItem: View {
         let liked = store.isLiked(songID)
         Button(
             PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
-            systemImage: liked ? "heart.fill" : "heart"
+            systemImage: LikeSymbolStyle.current.symbol(isLiked: liked)
         ) {
             store.toggleLiked(songID)
         }

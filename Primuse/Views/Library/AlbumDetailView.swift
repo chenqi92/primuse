@@ -1584,7 +1584,7 @@ private struct AlbumHeroActionRow: View {
             if let favorite {
                 LibraryDetailActionButton(
                     title: favorite.isLiked ? "library_favorite_unlike" : "library_favorite_like",
-                    systemImage: favorite.isLiked ? "heart.fill" : "heart", form: .circle,
+                    systemImage: LikeSymbolStyle.current.symbol(isLiked: favorite.isLiked), form: .circle,
                     disabled: false
                 ) {
                     PMHaptics.likeToggled(isLiked: !favorite.isLiked)

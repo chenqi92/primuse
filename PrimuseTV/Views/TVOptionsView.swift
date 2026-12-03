@@ -70,7 +70,7 @@ struct TVOptionsView: View {
             ?? appleMusicTarget.map(store.isAppleMusicLiked)
             ?? (store.currentSongID.map(store.isLiked) ?? false)
         var song: [Action] = []
-        song.append(.init(id: "love", icon: liked ? "heart.fill" : "heart",
+        song.append(.init(id: "love", icon: LikeSymbolStyle.current.symbol(isLiked: liked),
                           label: liked ? PMString("ext.tv.options.loved") : PMString("ext.tv.options.love"), on: liked,
                           run: {
                               if let podcastEpisodeID {
