@@ -8428,7 +8428,10 @@
 "comments_server_test_empty" = "连接成功，但该歌曲暂无评论";
 "comments_server_test_failed_format" = "请求失败：%@";
 "comments_player_placement_header" = "播放页入口";
-"comments_player_placement_footer" = "你可以将「查看评论」添加到播放页底栏、按钮槽位或转轮切换面；未启用评论服务时所有入口都会自动隐藏。";
+"comments_player_placement_footer" = "你可以将「查看评论」添加到播放页底栏、按钮槽位或转轮切换面；没启用评论服务、也没开「评分与评论」时所有入口都会自动隐藏。";
+"comments_mine_title" = "我的评论";
+"comments_mine_empty" = "还没写过这首歌的评论。";
+"comments_service_hint" = "添加评论 API 服务后，这里还能看到别人对这首歌的评论。";
 "comments_moderation_section" = "本机内容过滤";
 "comments_moderation_hidden_comments" = "已隐藏的评论";
 "comments_moderation_blocked_authors" = "已屏蔽的作者";

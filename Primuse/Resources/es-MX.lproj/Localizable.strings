@@ -8241,7 +8241,10 @@
 "comments_server_test_empty" = "Conectado, pero sin comentarios para esta canción";
 "comments_server_test_failed_format" = "Error en la solicitud: %@";
 "comments_player_placement_header" = "Accesos del reproductor";
-"comments_player_placement_footer" = "Puedes añadir Comentarios a los botones del reproductor, la barra inferior o el carrusel. Se ocultarán automáticamente si no hay servicios activos.";
+"comments_player_placement_footer" = "Puedes añadir Comentarios a los botones del reproductor, la barra inferior o el carrusel. Se ocultarán automáticamente si no hay servicios activos y «Calificaciones y comentarios» está desactivado.";
+"comments_mine_title" = "Mis comentarios";
+"comments_mine_empty" = "Aún no has comentado esta canción.";
+"comments_service_hint" = "Agrega un servicio de API de comentarios para ver aquí también lo que otros dicen de esta canción.";
 "comments_moderation_section" = "Filtros locales";
 "comments_moderation_hidden_comments" = "Comentarios ocultos";
 "comments_moderation_blocked_authors" = "Autores bloqueados";

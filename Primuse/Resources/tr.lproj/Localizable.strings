@@ -8241,7 +8241,10 @@
 "comments_server_test_empty" = "Bağlandı ancak bu parça için yorum bulunamadı";
 "comments_server_test_failed_format" = "İstek başarısız: %@";
 "comments_player_placement_header" = "Oynatıcı Girişleri";
-"comments_player_placement_footer" = "Yorumları oynatıcı düğmelerine, alt çubuğa veya döngü sayfalarına ekleyebilirsiniz. Etkin hizmet yoksa otomatik gizlenir.";
+"comments_player_placement_footer" = "Yorumları oynatıcı düğmelerine, alt çubuğa veya döngü sayfalarına ekleyebilirsiniz. Etkin hizmet yoksa ve \"Puanlar ve yorumlar\" kapalıysa otomatik gizlenir.";
+"comments_mine_title" = "Yorumlarım";
+"comments_mine_empty" = "Bu şarkıya henüz yorum yapmadınız.";
+"comments_service_hint" = "Bu şarkı hakkında başkalarının yorumlarını da burada görmek için bir yorum API hizmeti ekleyin.";
 "comments_moderation_section" = "Yerel İçerik Filtreleri";
 "comments_moderation_hidden_comments" = "Gizlenen Yorumlar";
 "comments_moderation_blocked_authors" = "Engellenen Yazarlar";

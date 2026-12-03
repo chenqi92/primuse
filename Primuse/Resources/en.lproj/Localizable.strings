@@ -8097,7 +8097,10 @@
 "comments_server_test_empty" = "Connected, but no comments returned for this song";
 "comments_server_test_failed_format" = "Request failed: %@";
 "comments_player_placement_header" = "Player Entry Points";
-"comments_player_placement_footer" = "You can add Comments to the Now Playing buttons, bottom bar, or Carousel faces. Entries automatically hide when no comment service is enabled.";
+"comments_player_placement_footer" = "You can add Comments to the Now Playing buttons, bottom bar, or Carousel faces. Entries automatically hide when no comment service is enabled and Ratings & Comments is off.";
+"comments_mine_title" = "My Comments";
+"comments_mine_empty" = "You haven't commented on this song yet.";
+"comments_service_hint" = "Add a comment API service to also see what others say about this song here.";
 "comments_moderation_section" = "Local Content Filters";
 "comments_moderation_hidden_comments" = "Hidden Comments";
 "comments_moderation_blocked_authors" = "Blocked Authors";

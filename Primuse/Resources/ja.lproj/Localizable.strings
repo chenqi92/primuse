@@ -8336,7 +8336,10 @@
 "comments_server_test_empty" = "接続できましたが、この曲のコメントはありません";
 "comments_server_test_failed_format" = "リクエスト失敗：%@";
 "comments_player_placement_header" = "再生画面の配置";
-"comments_player_placement_footer" = "「コメントを見る」を再生画面のボタンやボトムバー、カルーセル面に追加できます。有効なサービスがない場合は自動的に非表示になります。";
+"comments_player_placement_footer" = "「コメントを見る」を再生画面のボタンやボトムバー、カルーセル面に追加できます。有効なサービスがなく「評価とコメント」もオフの場合は自動的に非表示になります。";
+"comments_mine_title" = "自分のコメント";
+"comments_mine_empty" = "この曲へのコメントはまだありません。";
+"comments_service_hint" = "コメント API サービスを追加すると、ほかの人のこの曲へのコメントもここに表示されます。";
 "comments_moderation_section" = "ローカルフィルタ";
 "comments_moderation_hidden_comments" = "非表示のコメント";
 "comments_moderation_blocked_authors" = "ブロック済みの投稿者";

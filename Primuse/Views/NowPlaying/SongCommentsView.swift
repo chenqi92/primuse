@@ -246,6 +246,8 @@ struct SongCommentsSheet: View {
     @State private var session: SongCommentsSession
     @State private var serverStore: CommentAPIServerStore
     @State private var moderationStore: SongCommentModerationStore
+    @AppStorage(LibraryReviewPreferences.enabledKey) private var ownCommentsEnabled = false
+    @State private var pendingSettingID: String?
 
     init(
         song: Song?,
@@ -279,34 +281,12 @@ struct SongCommentsSheet: View {
                 .padding(.top, 18)
                 .padding(.bottom, 12)
 
-            SongCommentsToolbarBar(
-                session: session,
-                servers: serverStore.enabledServers,
-                appearance: nil,
-                onSelectSort: { sort in
-                    session.sort = sort
-                    session.load(query: query, store: serverStore)
-                },
-                onSelectServer: { serverID in
-                    session.selectedServerID = serverID
-                    session.load(query: query, store: serverStore, forceRefresh: true)
-                }
-            )
-            .padding(.horizontal, 18)
-            .padding(.bottom, 10)
+            toolbar
 
             Divider()
                 .opacity(0.45)
 
-            SongCommentsStreamBody(
-                song: song,
-                query: query,
-                session: session,
-                serverStore: serverStore,
-                moderationStore: moderationStore,
-                appearance: nil,
-                isCarousel: false
-            )
+            streamBody
         }
         .overlay(alignment: .bottom) {
             if let toast = session.toastMessage {
@@ -318,7 +298,7 @@ struct SongCommentsSheet: View {
         .task(id: loadTaskKey) {
             session.load(query: query, store: serverStore)
         }
-        .onDisappear { session.cancel() }
+        .onDisappear(perform: disappear)
     }
 
     private var sheetSongHeader: some View {
@@ -413,18 +393,20 @@ struct SongCommentsSheet: View {
                     }
                 }
                 Spacer(minLength: 8)
-                Button {
-                    session.load(query: query, store: serverStore, forceRefresh: true)
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(PMColor.textMuted)
-                        .frame(width: 28, height: 28)
-                        .background(PMColor.bgElev, in: Circle())
+                if serverStore.hasEnabledServers {
+                    Button {
+                        session.load(query: query, store: serverStore, forceRefresh: true)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(PMColor.textMuted)
+                            .frame(width: 28, height: 28)
+                            .background(PMColor.bgElev, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(Text("comments_refresh"))
+                    .disabled(session.phase == .loading)
                 }
-                .buttonStyle(.plain)
-                .help(Text("comments_refresh"))
-                .disabled(session.phase == .loading)
 
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
@@ -441,6 +423,32 @@ struct SongCommentsSheet: View {
             .padding(.top, 16)
             .padding(.bottom, 12)
 
+            toolbar
+
+            Rectangle().fill(PMColor.divider).frame(height: 0.5)
+
+            streamBody
+        }
+        .overlay(alignment: .bottom) {
+            if let toast = session.toastMessage {
+                SongCommentsToastPill(message: toast)
+                    .padding(.bottom, 18)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .frame(minWidth: 460, idealWidth: 520, minHeight: 540, idealHeight: 640)
+        .background(PMColor.bg)
+        .task(id: loadTaskKey) {
+            session.load(query: query, store: serverStore)
+        }
+        .onDisappear(perform: disappear)
+    }
+    #endif
+
+    /// 排序与多源切换。没配评论服务、只看自己的评论时不显示。
+    @ViewBuilder
+    private var toolbar: some View {
+        if serverStore.hasEnabledServers {
             SongCommentsToolbarBar(
                 session: session,
                 servers: serverStore.enabledServers,
@@ -456,34 +464,33 @@ struct SongCommentsSheet: View {
             )
             .padding(.horizontal, 18)
             .padding(.bottom, 10)
-
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-
-            SongCommentsStreamBody(
-                song: song,
-                query: query,
-                session: session,
-                serverStore: serverStore,
-                moderationStore: moderationStore,
-                appearance: nil,
-                isCarousel: false
-            )
         }
-        .overlay(alignment: .bottom) {
-            if let toast = session.toastMessage {
-                SongCommentsToastPill(message: toast)
-                    .padding(.bottom, 18)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .frame(minWidth: 460, idealWidth: 520, minHeight: 540, idealHeight: 640)
-        .background(PMColor.bg)
-        .task(id: loadTaskKey) {
-            session.load(query: query, store: serverStore)
-        }
-        .onDisappear { session.cancel() }
     }
-    #endif
+
+    private var streamBody: some View {
+        SongCommentsStreamBody(
+            song: song,
+            query: query,
+            session: session,
+            serverStore: serverStore,
+            moderationStore: moderationStore,
+            appearance: nil,
+            isCarousel: false,
+            showsMine: ownCommentsEnabled,
+            onOpenServiceSettings: {
+                pendingSettingID = SongCommentsEntry.serviceSettingID
+                dismiss()
+            }
+        )
+    }
+
+    private func disappear() {
+        session.cancel()
+        // 「添加评论服务」:弹框收起之后再跳设置,不然设置页被弹框挡在后面。
+        guard let id = pendingSettingID else { return }
+        pendingSettingID = nil
+        SettingsNavigation.shared.open(id)
+    }
 
     private var loadTaskKey: String {
         "\(song?.id ?? "")|\(serverStore.revision)"
@@ -516,6 +523,7 @@ struct NowPlayingCarouselCommentsFace: View {
     @State private var session: SongCommentsSession
     @State private var serverStore: CommentAPIServerStore
     @State private var moderationStore: SongCommentModerationStore
+    @AppStorage(LibraryReviewPreferences.enabledKey) private var ownCommentsEnabled = false
 
     init(
         context: NowPlayingCarouselFaceContext,
@@ -547,33 +555,9 @@ struct NowPlayingCarouselCommentsFace: View {
             .frame(maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    SongCommentsToolbarBar(
-                        session: session,
-                        servers: serverStore.enabledServers,
-                        appearance: appearance,
-                        onSelectSort: { sort in
-                            session.sort = sort
-                            session.load(query: query, store: serverStore)
-                        },
-                        onSelectServer: { serverID in
-                            session.selectedServerID = serverID
-                            session.load(query: query, store: serverStore, forceRefresh: true)
-                        }
-                    )
-
-                    if let total = session.totalCount, total > 0 {
-                        Text(verbatim: CommentAPIServerPolicy.compactLikeCount(total))
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(appearance.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(appearance.primary.opacity(0.10), in: Capsule())
-                    }
+                if serverStore.hasEnabledServers {
+                    toolbar
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
-
                 SongCommentsStreamBody(
                     song: currentSong,
                     query: query,
@@ -581,7 +565,9 @@ struct NowPlayingCarouselCommentsFace: View {
                     serverStore: serverStore,
                     moderationStore: moderationStore,
                     appearance: appearance,
-                    isCarousel: true
+                    isCarousel: true,
+                    showsMine: ownCommentsEnabled,
+                    onOpenServiceSettings: { SettingsNavigation.shared.open(SongCommentsEntry.serviceSettingID) }
                 )
             }
             .overlay(alignment: .bottom) {
@@ -597,6 +583,36 @@ struct NowPlayingCarouselCommentsFace: View {
             }
             .onDisappear { session.cancel() }
         }
+    }
+
+    /// 排序、多源切换和条数。
+    private var toolbar: some View {
+        HStack(spacing: 10) {
+            SongCommentsToolbarBar(
+                session: session,
+                servers: serverStore.enabledServers,
+                appearance: appearance,
+                onSelectSort: { sort in
+                    session.sort = sort
+                    session.load(query: query, store: serverStore)
+                },
+                onSelectServer: { serverID in
+                    session.selectedServerID = serverID
+                    session.load(query: query, store: serverStore, forceRefresh: true)
+                }
+            )
+
+            if let total = session.totalCount, total > 0 {
+                Text(verbatim: CommentAPIServerPolicy.compactLikeCount(total))
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(appearance.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(appearance.primary.opacity(0.10), in: Capsule())
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
     }
 }
 #endif

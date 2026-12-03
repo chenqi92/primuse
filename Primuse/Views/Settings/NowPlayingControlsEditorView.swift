@@ -2201,12 +2201,12 @@ extension NowPlayingMenuItem {
         }
     }
 
-    /// 这台设备的编辑页里列不列出来:横竖屏切换只在手机上列;评论仅在配置了评论源时列。
+    /// 这台设备的编辑页里列不列出来:横竖屏切换只在手机上列;评论在配了评论源或开着「评分与评论」时列。
     @MainActor
     var isOfferedInEditor: Bool {
         switch self {
         case .orientation: NowPlayingControlsEditorView.offersOrientationControl
-        case .comments: CommentAPIServerStore.shared.hasEnabledServers
+        case .comments: SongCommentsEntry.isOffered()
         default: true
         }
     }
@@ -2482,12 +2482,12 @@ private struct NowPlayingSlotChoicePicker: View {
 // MARK: - 名字与图标(播放页按钮的图标与名字在 `NowPlayingControlAction+Editor.swift`)
 
 extension NowPlayingControlAction {
-    /// 这台设备的编辑页里列不列出来:横竖屏切换只在手机上列;评论仅在配置了评论源时列。
+    /// 这台设备的编辑页里列不列出来:横竖屏切换只在手机上列;评论在配了评论源或开着「评分与评论」时列。
     @MainActor
     var isOfferedInEditor: Bool {
         switch self {
         case .orientation: NowPlayingControlsEditorView.offersOrientationControl
-        case .comments: CommentAPIServerStore.shared.hasEnabledServers
+        case .comments: SongCommentsEntry.isOffered()
         default: true
         }
     }

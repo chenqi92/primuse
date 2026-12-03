@@ -1220,7 +1220,7 @@ struct LibraryReviewRatingPicker: View {
     }
 }
 
-private struct LibraryReviewCommentEditor: View {
+struct LibraryReviewCommentEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(MusicLibrary.self) private var library
 

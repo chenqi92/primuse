@@ -355,15 +355,28 @@ final class SongCommentServiceTests: XCTestCase {
 
     #if os(iOS)
     func testZeroFootprintEditorGateAndLiveSwiftUIRendering() async throws {
-        // 1. Verify NowPlayingControlAction & NowPlayingMenuItem gate follows CommentAPIServerStore.shared.
+        // 1. Verify NowPlayingControlAction & NowPlayingMenuItem gate follows CommentAPIServerStore.shared
+        //    or the 「评分与评论」 switch (own comments open the comments page without a server).
         let sharedStore = CommentAPIServerStore.shared
         let originalServers = sharedStore.servers
+        let ownCommentsKey = LibraryReviewPreferences.enabledKey
+        let originalOwnComments = UserDefaults.standard.object(forKey: ownCommentsKey)
         defer {
             sharedStore.servers = originalServers
+            if let originalOwnComments {
+                UserDefaults.standard.set(originalOwnComments, forKey: ownCommentsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: ownCommentsKey)
+            }
         }
         sharedStore.servers = []
+        UserDefaults.standard.set(false, forKey: ownCommentsKey)
         XCTAssertFalse(NowPlayingControlAction.comments.isOfferedInEditor)
         XCTAssertFalse(NowPlayingMenuItem.comments.isOfferedInEditor)
+        UserDefaults.standard.set(true, forKey: ownCommentsKey)
+        XCTAssertTrue(NowPlayingControlAction.comments.isOfferedInEditor)
+        XCTAssertTrue(NowPlayingMenuItem.comments.isOfferedInEditor)
+        UserDefaults.standard.set(false, forKey: ownCommentsKey)
 
         XCTAssertTrue(sharedStore.add(name: "GateCheck", address: "https://gate.example.com/comments", authorization: nil))
         XCTAssertTrue(NowPlayingControlAction.comments.isOfferedInEditor)
@@ -441,12 +454,22 @@ final class SongCommentServiceTests: XCTestCase {
         let song = sampleSong()
         let previewDir = ProcessInfo.processInfo.environment["PRIMUSE_COMMENT_PREVIEW_DIR"]
 
-        // Dark Bottom Sheet
+        // Dark Bottom Sheet with 「我的评论」 above the service comments
+        UserDefaults.standard.set(true, forKey: ownCommentsKey)
         let darkSheet = SongCommentsSheet(song: song, service: service, serverStore: uiStore, moderationStore: modStore)
             .preferredColorScheme(.dark)
             .background(Color(uiColor: .systemBackground))
         let darkSheetImage = try await renderView(darkSheet, size: CGSize(width: 402, height: 760), style: .dark)
         XCTAssertEqual(Int(darkSheetImage.size.width), 402)
+
+        // Own comments only: no comment server, the sheet shows 「我的评论」 and the hint to add a service
+        let ownOnlyStore = CommentAPIServerStore(defaults: makeDefaults(), registersCloudSync: false)
+        let ownOnlySheet = SongCommentsSheet(song: song, service: service, serverStore: ownOnlyStore, moderationStore: modStore)
+            .preferredColorScheme(.light)
+            .background(Color(uiColor: .systemBackground))
+        let ownOnlyImage = try await renderView(ownOnlySheet, size: CGSize(width: 402, height: 760), style: .light)
+        XCTAssertEqual(Int(ownOnlyImage.size.width), 402)
+        UserDefaults.standard.set(false, forKey: ownCommentsKey)
 
         // Light Bottom Sheet
         let lightSheet = SongCommentsSheet(song: song, service: service, serverStore: uiStore, moderationStore: modStore)
@@ -490,6 +513,7 @@ final class SongCommentServiceTests: XCTestCase {
             try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
             try darkSheetImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-sheet-dark.png"))
             try lightSheetImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-sheet-light.png"))
+            try ownOnlyImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-sheet-own-only.png"))
             try carouselImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-carousel-dark.png"))
             try settingsImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-settings-dark.png"))
         }

@@ -8241,7 +8241,10 @@
 "comments_server_test_empty" = "Підключено, але для цього треку коментарів немає";
 "comments_server_test_failed_format" = "Помилка запиту: %@";
 "comments_player_placement_header" = "Кнопки в плеєрі";
-"comments_player_placement_footer" = "Ви можете додати коментарі до кнопок плеєра, нижньої панелі або каруселі. Без активних сервісів кнопки приховуються.";
+"comments_player_placement_footer" = "Ви можете додати коментарі до кнопок плеєра, нижньої панелі або каруселі. Якщо немає активних сервісів і вимкнено «Оцінки та коментарі», кнопки приховуються.";
+"comments_mine_title" = "Мої коментарі";
+"comments_mine_empty" = "Ви ще не коментували цю пісню.";
+"comments_service_hint" = "Додайте сервіс API коментарів, щоб бачити тут і чужі коментарі до цієї пісні.";
 "comments_moderation_section" = "Локальні фільтри";
 "comments_moderation_hidden_comments" = "Приховані коментарі";
 "comments_moderation_blocked_authors" = "Заблоковані автори";

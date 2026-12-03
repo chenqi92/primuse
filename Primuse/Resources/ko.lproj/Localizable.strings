@@ -8335,7 +8335,10 @@
 "comments_server_test_empty" = "연결되었지만 이 곡의 댓글이 없습니다";
 "comments_server_test_failed_format" = "요청 실패: %@";
 "comments_player_placement_header" = "재생 화면 배치";
-"comments_player_placement_footer" = "재생 화면 버튼, 하단 바 또는 캐러셀 면에 댓글 보기를 추가할 수 있습니다. 활성화된 댓글 서비스가 없으면 자동으로 숨겨집니다.";
+"comments_player_placement_footer" = "재생 화면 버튼, 하단 바 또는 캐러셀 면에 댓글 보기를 추가할 수 있습니다. 활성화된 댓글 서비스가 없고 평점 및 댓글도 꺼져 있으면 자동으로 숨겨집니다.";
+"comments_mine_title" = "내 댓글";
+"comments_mine_empty" = "이 곡에 남긴 댓글이 아직 없습니다.";
+"comments_service_hint" = "댓글 API 서비스를 추가하면 이 곡에 대한 다른 사람들의 댓글도 여기에서 볼 수 있습니다.";
 "comments_moderation_section" = "로컬 콘텐츠 필터";
 "comments_moderation_hidden_comments" = "숨긴 댓글";
 "comments_moderation_blocked_authors" = "차단한 작성자";

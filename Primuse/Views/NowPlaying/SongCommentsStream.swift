@@ -127,6 +127,10 @@ struct SongCommentsStreamBody: View {
     let moderationStore: SongCommentModerationStore
     let appearance: NowPlayingAppearance?
     let isCarousel: Bool
+    /// 开着「评分与评论」时,最上面先放「我的评论」。
+    var showsMine = false
+    /// 没配评论服务、只有自己那一块时,提示里「添加评论服务」的去处(弹框要先收起自己再跳)。
+    var onOpenServiceSettings: () -> Void = {}
 
     @Environment(\.nowPlayingCarouselTapGuard) private var tapGuard
 
@@ -135,14 +139,37 @@ struct SongCommentsStreamBody: View {
     private var tertiaryColor: Color { appearance?.tertiary ?? Color.secondary.opacity(0.72) }
 
     var body: some View {
+        Group {
+            if serverStore.hasEnabledServers {
+                serviceComments
+            } else {
+                ScrollView(.vertical) {
+                    VStack(spacing: 8) {
+                        mine(inList: false)
+                        SongCommentsServiceHint(appearance: appearance, onOpenSettings: onOpenServiceSettings)
+                    }
+                    .padding(.bottom, 28)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 评论服务返回的评论:加载、失败、没有评论时各有一个状态页,「我的评论」照样在最上面。
+    @ViewBuilder
+    private var serviceComments: some View {
         let sections = session.visibleSections(using: moderationStore)
         let hasVisibleItems = !sections.hot.isEmpty || !sections.regular.isEmpty
 
-        Group {
-            switch session.phase {
-            case .idle where !hasVisibleItems, .loading where !hasVisibleItems:
+        switch session.phase {
+        case .idle where !hasVisibleItems, .loading where !hasVisibleItems:
+            VStack(spacing: 0) {
+                mine(inList: false)
                 SongCommentSkeletonList(appearance: appearance, isCarousel: isCarousel)
-            case .failed(let message) where !hasVisibleItems:
+            }
+        case .failed(let message) where !hasVisibleItems:
+            VStack(spacing: 0) {
+                mine(inList: false)
                 stateView(
                     symbol: "exclamationmark.bubble",
                     title: LocalizedStringKey("comments_load_failed"),
@@ -151,7 +178,10 @@ struct SongCommentsStreamBody: View {
                 ) {
                     session.load(query: query, store: serverStore, forceRefresh: true)
                 }
-            case .empty where !hasVisibleItems, .loaded where !hasVisibleItems:
+            }
+        case .empty where !hasVisibleItems, .loaded where !hasVisibleItems:
+            VStack(spacing: 0) {
+                mine(inList: false)
                 stateView(
                     symbol: "bubble.left.and.text.bubble.right",
                     title: LocalizedStringKey("comments_empty_title"),
@@ -160,53 +190,64 @@ struct SongCommentsStreamBody: View {
                 ) {
                     session.load(query: query, store: serverStore, forceRefresh: true)
                 }
-            default:
-                ScrollView(.vertical) {
-                    LazyVStack(alignment: .leading, spacing: isCarousel ? 10 : 0) {
+            }
+        default:
+            ScrollView(.vertical) {
+                LazyVStack(alignment: .leading, spacing: isCarousel ? 10 : 0) {
+                    mine(inList: true)
+                    if !sections.hot.isEmpty {
+                        sectionHeader(
+                            title: LocalizedStringKey("comments_section_hot"),
+                            symbol: "flame.fill",
+                            accent: Color.orange
+                        )
+                        ForEach(sections.hot) { item in
+                            commentRow(item, showsDivider: !isCarousel)
+                        }
+                    }
+
+                    if !sections.regular.isEmpty {
                         if !sections.hot.isEmpty {
                             sectionHeader(
-                                title: LocalizedStringKey("comments_section_hot"),
-                                symbol: "flame.fill",
-                                accent: Color.orange
+                                title: LocalizedStringKey("comments_section_all"),
+                                symbol: "text.bubble",
+                                accent: secondaryColor
                             )
-                            ForEach(sections.hot) { item in
-                                commentRow(item, showsDivider: !isCarousel)
-                            }
+                            .padding(.top, isCarousel ? 8 : 6)
                         }
-
-                        if !sections.regular.isEmpty {
-                            if !sections.hot.isEmpty {
-                                sectionHeader(
-                                    title: LocalizedStringKey("comments_section_all"),
-                                    symbol: "text.bubble",
-                                    accent: secondaryColor
-                                )
-                                .padding(.top, isCarousel ? 8 : 6)
-                            }
-                            ForEach(Array(sections.regular.enumerated()), id: \.element.id) { index, item in
-                                commentRow(item, showsDivider: !isCarousel && index < sections.regular.count - 1)
-                                    .onAppear {
-                                        if index >= sections.regular.count - 3 {
-                                            session.loadMore(query: query)
-                                        }
+                        ForEach(Array(sections.regular.enumerated()), id: \.element.id) { index, item in
+                            commentRow(item, showsDivider: !isCarousel && index < sections.regular.count - 1)
+                                .onAppear {
+                                    if index >= sections.regular.count - 3 {
+                                        session.loadMore(query: query)
                                     }
-                            }
+                                }
                         }
-
-                        paginationFooter
                     }
-                    .padding(.horizontal, isCarousel ? 14 : 0)
-                    .padding(.top, isCarousel ? 2 : 4)
-                    .padding(.bottom, 28)
+
+                    paginationFooter
                 }
-                #if os(iOS)
-                .refreshable {
-                    session.load(query: query, store: serverStore, forceRefresh: true)
-                }
-                #endif
+                .padding(.horizontal, isCarousel ? 14 : 0)
+                .padding(.top, isCarousel ? 2 : 4)
+                .padding(.bottom, 28)
             }
+            #if os(iOS)
+            .refreshable {
+                session.load(query: query, store: serverStore, forceRefresh: true)
+            }
+            #endif
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 「我的评论」。弹框里左右留 18,和下面的评论卡片对齐;转轮里列表外面那层已经留了 14,列表外的要自己留。
+    @ViewBuilder
+    private func mine(inList: Bool) -> some View {
+        if showsMine, let song {
+            SongMyCommentsSection(song: song, appearance: appearance, isCarousel: isCarousel)
+                .padding(.horizontal, isCarousel ? (inList ? 0 : 14) : 18)
+                .padding(.top, isCarousel ? 2 : 10)
+                .padding(.bottom, isCarousel ? 4 : 6)
+        }
     }
 
     private func sectionHeader(title: LocalizedStringKey, symbol: String, accent: Color) -> some View {

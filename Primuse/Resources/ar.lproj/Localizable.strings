@@ -8241,7 +8241,10 @@
 "comments_server_test_empty" = "تم الاتصال، ولكن لا توجد تعليقات لهذه الأغنية";
 "comments_server_test_failed_format" = "فشل الطلب: %@";
 "comments_player_placement_header" = "مواضع المشغّل";
-"comments_player_placement_footer" = "يمكنك إضافة التعليقات إلى أزرار المشغّل أو الشريط السفلي أو صفحات التدوير. تختفي تلقائياً عند عدم تفعيل أي خدمة.";
+"comments_player_placement_footer" = "يمكنك إضافة التعليقات إلى أزرار المشغّل أو الشريط السفلي أو صفحات التدوير. تختفي تلقائياً عند عدم تفعيل أي خدمة وإيقاف «التقييمات والتعليقات».";
+"comments_mine_title" = "تعليقاتي";
+"comments_mine_empty" = "لم تعلّق على هذه الأغنية بعد.";
+"comments_service_hint" = "أضف خدمة API للتعليقات لترى هنا أيضاً ما يقوله الآخرون عن هذه الأغنية.";
 "comments_moderation_section" = "عوامل التصفية المحلية";
 "comments_moderation_hidden_comments" = "التعليقات المخفية";
 "comments_moderation_blocked_authors" = "الكتّاب المحظورون";

@@ -8241,7 +8241,10 @@
 "comments_server_test_empty" = "Połączono, ale brak komentarzy dla tego utworu";
 "comments_server_test_failed_format" = "Żądanie nie powiodło się: %@";
 "comments_player_placement_header" = "Miejsca w odtwarzaczu";
-"comments_player_placement_footer" = "Możesz dodać Komentarze do przycisków odtwarzacza, dolnego paska lub karuzeli. Gdy brak aktywnej usługi, wpisy są automatycznie ukrywane.";
+"comments_player_placement_footer" = "Możesz dodać Komentarze do przycisków odtwarzacza, dolnego paska lub karuzeli. Gdy brak aktywnej usługi i wyłączone są „Oceny i komentarze”, wpisy są automatycznie ukrywane.";
+"comments_mine_title" = "Moje komentarze";
+"comments_mine_empty" = "Nie skomentowano jeszcze tego utworu.";
+"comments_service_hint" = "Dodaj usługę API komentarzy, aby widzieć tu także komentarze innych osób do tego utworu.";
 "comments_moderation_section" = "Lokalne filtry treści";
 "comments_moderation_hidden_comments" = "Ukryte komentarze";
 "comments_moderation_blocked_authors" = "Zablokowani autorzy";

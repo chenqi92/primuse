@@ -8312,7 +8312,10 @@
 "comments_server_test_empty" = "連線成功，但這首歌尚無評論";
 "comments_server_test_failed_format" = "請求失敗：%@";
 "comments_player_placement_header" = "播放頁入口";
-"comments_player_placement_footer" = "你可將「檢視評論」加入播放頁底列、按鈕欄位或轉輪切換面；未啟用評論服務時所有入口均會自動隱藏。";
+"comments_player_placement_footer" = "你可將「檢視評論」加入播放頁底列、按鈕欄位或轉輪切換面；沒啟用評論服務、也沒開「評分與評論」時所有入口均會自動隱藏。";
+"comments_mine_title" = "我的評論";
+"comments_mine_empty" = "還沒寫過這首歌的評論。";
+"comments_service_hint" = "新增評論 API 服務後，這裡還能看到別人對這首歌的評論。";
 "comments_moderation_section" = "本機內容過濾";
 "comments_moderation_hidden_comments" = "已隱藏的評論";
 "comments_moderation_blocked_authors" = "已封鎖的作者";

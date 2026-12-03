@@ -8241,7 +8241,10 @@
 "comments_server_test_empty" = "Подключено, но комментариев к этому треку нет";
 "comments_server_test_failed_format" = "Ошибка запроса: %@";
 "comments_player_placement_header" = "Кнопки в плеере";
-"comments_player_placement_footer" = "Вы можете добавить комментарии в кнопки плеера, нижнюю панель или карусель. Без активных сервисов кнопки скрыты.";
+"comments_player_placement_footer" = "Вы можете добавить комментарии в кнопки плеера, нижнюю панель или карусель. Если нет активных сервисов и выключены «Оценки и комментарии», кнопки скрыты.";
+"comments_mine_title" = "Мои комментарии";
+"comments_mine_empty" = "Вы ещё не комментировали эту песню.";
+"comments_service_hint" = "Добавьте сервис API комментариев, чтобы видеть здесь и чужие комментарии к этой песне.";
 "comments_moderation_section" = "Локальные фильтры";
 "comments_moderation_hidden_comments" = "Скрытые комментарии";
 "comments_moderation_blocked_authors" = "Заблокированные авторы";

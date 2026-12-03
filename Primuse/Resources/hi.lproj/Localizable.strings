@@ -8241,7 +8241,10 @@
 "comments_server_test_empty" = "कनेक्ट हुआ, लेकिन इस गीत के लिए कोई टिप्पणी नहीं";
 "comments_server_test_failed_format" = "अनुरोध विफल: %@";
 "comments_player_placement_header" = "प्लेयर प्रवेश बिंदु";
-"comments_player_placement_footer" = "आप टिप्पणियाँ बटन को प्लेयर बार या कैरोसेल में जोड़ सकते हैं। कोई सेवा सक्रिय न होने पर यह स्वतः छिप जाता है।";
+"comments_player_placement_footer" = "आप टिप्पणियाँ बटन को प्लेयर बार या कैरोसेल में जोड़ सकते हैं। कोई सेवा सक्रिय न होने और \"रेटिंग और टिप्पणियाँ\" बंद होने पर यह स्वतः छिप जाता है।";
+"comments_mine_title" = "मेरी टिप्पणियाँ";
+"comments_mine_empty" = "आपने अभी तक इस गाने पर टिप्पणी नहीं की है।";
+"comments_service_hint" = "टिप्पणी API सेवा जोड़ें, ताकि यहाँ इस गाने पर दूसरों की टिप्पणियाँ भी दिखें।";
 "comments_moderation_section" = "स्थानीय सामग्री फ़िल्टर";
 "comments_moderation_hidden_comments" = "छिपी हुई टिप्पणियाँ";
 "comments_moderation_blocked_authors" = "ब्लॉक किए गए लेखक";

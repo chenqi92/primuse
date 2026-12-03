@@ -8241,7 +8241,10 @@
 "comments_server_test_empty" = "เชื่อมต่อสำเร็จ แต่ไม่มีความคิดเห็นสำหรับเพลงนี้";
 "comments_server_test_failed_format" = "คำขอล้มเหลว: %@";
 "comments_player_placement_header" = "ตำแหน่งในหน้าเล่นเพลง";
-"comments_player_placement_footer" = "คุณสามารถเพิ่มปุ่มความคิดเห็นในแถบด้านล่างหรือหน้าหมุนของเครื่องเล่นได้ และจะซ่อนอัตโนมัติเมื่อไม่มีบริการที่เปิดอยู่";
+"comments_player_placement_footer" = "คุณสามารถเพิ่มปุ่มความคิดเห็นในแถบด้านล่างหรือหน้าหมุนของเครื่องเล่นได้ และจะซ่อนอัตโนมัติเมื่อไม่มีบริการที่เปิดอยู่และปิด \"คะแนนและความคิดเห็น\" ไว้";
+"comments_mine_title" = "ความคิดเห็นของฉัน";
+"comments_mine_empty" = "คุณยังไม่ได้แสดงความคิดเห็นเกี่ยวกับเพลงนี้";
+"comments_service_hint" = "เพิ่มบริการ API ความคิดเห็นเพื่อดูความคิดเห็นของคนอื่นเกี่ยวกับเพลงนี้ที่นี่ด้วย";
 "comments_moderation_section" = "ตัวกรองเนื้อหาในเครื่อง";
 "comments_moderation_hidden_comments" = "ความคิดเห็นที่ซ่อน";
 "comments_moderation_blocked_authors" = "ผู้เขียนที่ถูกบล็อก";

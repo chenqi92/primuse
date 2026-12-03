@@ -8335,7 +8335,10 @@
 "comments_server_test_empty" = "Connecté, aucun commentaire pour ce morceau";
 "comments_server_test_failed_format" = "Échec de la requête : %@";
 "comments_player_placement_header" = "Emplacements du lecteur";
-"comments_player_placement_footer" = "Ajoutez Commentaires aux boutons du lecteur, à la barre inférieure ou au carrousel. Les entrées disparaissent lorsqu'aucun service n'est actif.";
+"comments_player_placement_footer" = "Ajoutez Commentaires aux boutons du lecteur, à la barre inférieure ou au carrousel. Les entrées disparaissent lorsqu'aucun service n'est actif et que « Notes et commentaires » est désactivé.";
+"comments_mine_title" = "Mes commentaires";
+"comments_mine_empty" = "Vous n'avez pas encore commenté ce morceau.";
+"comments_service_hint" = "Ajoutez un service d'API de commentaires pour voir aussi ici ce que les autres disent de ce morceau.";
 "comments_moderation_section" = "Filtres locaux";
 "comments_moderation_hidden_comments" = "Commentaires masqués";
 "comments_moderation_blocked_authors" = "Auteurs bloqués";

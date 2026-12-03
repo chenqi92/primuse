@@ -8241,7 +8241,10 @@
 "comments_server_test_empty" = "Conectado, mas sem comentários para esta música";
 "comments_server_test_failed_format" = "Falha na solicitação: %@";
 "comments_player_placement_header" = "Atalhos do player";
-"comments_player_placement_footer" = "Você pode adicionar Comentários aos botões do player, barra inferior ou carrossel. As opções somem quando nenhum serviço está ativo.";
+"comments_player_placement_footer" = "Você pode adicionar Comentários aos botões do player, barra inferior ou carrossel. As opções somem quando nenhum serviço está ativo e “Avaliações e comentários” está desativado.";
+"comments_mine_title" = "Meus comentários";
+"comments_mine_empty" = "Você ainda não comentou esta música.";
+"comments_service_hint" = "Adicione um serviço de API de comentários para ver aqui também o que outras pessoas dizem sobre esta música.";
 "comments_moderation_section" = "Filtros locais";
 "comments_moderation_hidden_comments" = "Comentários ocultos";
 "comments_moderation_blocked_authors" = "Autores bloqueados";

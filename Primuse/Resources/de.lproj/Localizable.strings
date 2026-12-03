@@ -8335,7 +8335,10 @@
 "comments_server_test_empty" = "Verbunden, aber keine Kommentare für diesen Titel";
 "comments_server_test_failed_format" = "Anfrage fehlgeschlagen: %@";
 "comments_player_placement_header" = "Player-Einstiegspunkte";
-"comments_player_placement_footer" = "Sie können Kommentare zu den Player-Tasten, der unteren Leiste oder dem Karussell hinzufügen. Ohne aktiven Dienst werden alle Einträge ausgeblendet.";
+"comments_player_placement_footer" = "Sie können Kommentare zu den Player-Tasten, der unteren Leiste oder dem Karussell hinzufügen. Ohne aktiven Dienst und ohne „Bewertungen & Kommentare“ werden alle Einträge ausgeblendet.";
+"comments_mine_title" = "Meine Kommentare";
+"comments_mine_empty" = "Sie haben diesen Titel noch nicht kommentiert.";
+"comments_service_hint" = "Fügen Sie einen Kommentar-API-Dienst hinzu, um hier auch die Kommentare anderer zu diesem Titel zu sehen.";
 "comments_moderation_section" = "Lokale Inhaltsfilter";
 "comments_moderation_hidden_comments" = "Ausgeblendete Kommentare";
 "comments_moderation_blocked_authors" = "Blockierte Autoren";

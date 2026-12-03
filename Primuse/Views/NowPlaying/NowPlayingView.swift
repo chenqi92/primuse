@@ -2359,6 +2359,8 @@ struct NowPlayingView: View {
     @State private var controlNotice: NowPlayingControlNotice?
     @State private var showQueue = false
     @State private var commentServerStore = CommentAPIServerStore.shared
+    /// 「评分与评论」开着时,评论页最上面是自己的评论;没配评论服务也照样有评论入口。
+    @AppStorage(LibraryReviewPreferences.enabledKey) private var ownCommentsEnabled = false
     @State private var showComments = false
     @State private var lyrics: [LyricLine] = []
     /// 歌词面板、全屏舞台、海报和机翻用的那份：关掉「显示歌词自带的译文」时去掉文件带的
@@ -4705,7 +4707,8 @@ struct NowPlayingView: View {
         NowPlayingCarouselCardContext(
             isAppleMusic: player.isAppleMusicMode,
             isCasting: player.castingRenderer != nil,
-            hasCommentServers: commentServerStore.hasEnabledServers
+            offersComments: SongCommentsPresentationPolicy.offersComments(
+                hasEnabledServers: commentServerStore.hasEnabledServers, ownCommentsEnabled: ownCommentsEnabled)
         )
     }
 
@@ -7672,9 +7675,11 @@ struct NowPlayingView: View {
         #endif
     }
 
-    /// 是否可展示歌曲评论入口：仅在用户配置并启用评论 API 服务，且当前为音乐（非有声/电台）时可用。
+    /// 是否可展示歌曲评论入口：配了评论 API 服务或开着「评分与评论」，且当前为音乐（非有声/电台）时可用。
     private var commentControlAvailable: Bool {
-        commentServerStore.hasEnabledServers && !usesSpokenWordTransport && !player.isLiveRadio
+        SongCommentsPresentationPolicy.isAvailable(
+            hasEnabledServers: commentServerStore.hasEnabledServers, ownCommentsEnabled: ownCommentsEnabled,
+            isSpokenWord: usesSpokenWordTransport, isLiveRadio: player.isLiveRadio)
     }
 
     /// 全屏效果页那几格。不能手动横竖屏的画布上，横竖屏切换那一格当作空着；未配置评论源时评论键同样空着。

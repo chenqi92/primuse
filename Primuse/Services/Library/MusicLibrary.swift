@@ -6527,17 +6527,17 @@ extension MusicLibrary {
         ).albumResults
     }
 
-    func libraryReview(for subject: LibraryReviewSubject) -> LibraryReview? {
+    /// `song`:调用方手上就是这一首(评论页拿着正在播的歌)时给它,不再按 id 去曲库目录找这首歌。
+    func libraryReview(for subject: LibraryReviewSubject, song: Song? = nil) -> LibraryReview? {
         _ = libraryReviewRevision
-        let review = storedLibraryReview(for: subject)
+        let review = storedLibraryReview(for: subject, song: song)
         return review?.isDeleted == false ? review : nil
     }
 
-    func storedLibraryReview(for subject: LibraryReviewSubject) -> LibraryReview? {
+    func storedLibraryReview(for subject: LibraryReviewSubject, song: Song? = nil) -> LibraryReview? {
         let exact = libraryReviewsBySubject[subject.storageKey]
-        guard subject.kind == .song,
-              let target = (songForSynchronization(id: subject.entityID).map { serverRatingTargetProvider?($0) }
-                  ?? (serverRatingTargetProvider == nil ? nil : exact?.serverRatingTarget)) else { return exact }
+        guard subject.kind == .song, let target = ((song?.id == subject.entityID ? song : nil) ?? songForSynchronization(id: subject.entityID))
+                  .map({ serverRatingTargetProvider?($0) }) ?? (serverRatingTargetProvider == nil ? nil : exact?.serverRatingTarget) else { return exact }
         let candidates = libraryReviewsBySubject.values.filter {
             $0.serverRatingTarget == target || ($0.subject == subject && $0.serverRatingTarget == nil)
         }
