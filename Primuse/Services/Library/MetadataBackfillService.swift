@@ -1087,26 +1087,16 @@ extension MetadataBackfillService {
     /// 「答不出来」不是「没有要保护的」: 拿空集去做容量驱逐, 这些封面就全成了可以删的。
     func evictionProtectedCoverRefs() -> Set<String>? {
         let directIDs = directFileSourceIDs()
-        guard let stream = makeCatalogSongStream(extraSourceIDs: directIDs) else { return nil }
-        var refs: Set<String> = []
-        do {
-            try stream.forEachSong { song in
-                guard directIDs.contains(song.sourceID) || song.isCueTrack || song.isStreamDescriptor,
-                      let ref = song.coverArtFileName, !ref.isEmpty,
-                      !ref.contains("/"), !ref.contains("://") else { return true }
-                refs.insert(ref)
-                return true
-            }
-            return refs
-        } catch {
-            return nil
-        }
+        return makeCatalogSongStream(extraSourceIDs: directIDs).flatMap { Self.evictionProtectedCoverRefs(in: $0, directIDs: directIDs) }
     }
 
     /// 定期清理里封面库的那一步(去重迁移、孤儿回收、容量驱逐)。曲库答不出哪些封面不许驱逐时整步不做,
-    /// 返回 false: 调用方不把这一轮记成做完, 下一次到点再来。
+    /// 返回 false: 调用方不把这一轮记成做完, 下一次到点再来。整库走的那一遍在主线程外(DL9)。
     func performScheduledArtworkMaintenance(maximumArtworkBytes: Int64? = nil) async -> Bool {
-        guard let protectedCoverRefs = evictionProtectedCoverRefs() else {
+        let directIDs = directFileSourceIDs()
+        guard let protectedCoverRefs = await Self.evictionProtectedCoverRefsOffTheMain(
+            makeCatalogSongStream(extraSourceIDs: directIDs), directIDs: directIDs
+        ) else {
             plog("ScheduledFileMaintenance: artwork maintenance skipped, the library is not loaded")
             return false
         }

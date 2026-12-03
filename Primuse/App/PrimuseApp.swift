@@ -249,7 +249,7 @@ private enum BackgroundScanResumeTask {
                 guard CloudSyncChannel.isMasterEnabled() else { return }
                 let library = AppServices.shared.musicLibrary
                 let sync = LibrarySnapshotSync.shared
-                guard library.hasPendingPortableSnapshotChanges || sync.shouldAttemptAutomaticUpload() else { return }
+                if !library.hasPendingPortableSnapshotChanges, await sync.shouldAttemptAutomaticUploadOffTheMain() == false { return }
                 guard LifecycleSnapshotUploadCoordinator.songModelAllowsAutomaticUpload(library) else { return }
                 guard await LifecycleSnapshotUploadCoordinator.persistSmallStateIfNeeded(library) else { return }
                 _ = await sync.uploadAutomaticallyIfNeeded(trigger: "background-processing", budget: .unlimited)
@@ -289,15 +289,19 @@ private enum BackgroundScanResumeTask {
 
     /// 续扫/补读没排 `BGProcessing` 请求时,若还有欠着的自动整库上传(含普通退后台跑不完的超大曲库),
     /// 复用同一个已声明的系统任务标识(`ScanService.backgroundTaskIdentifier`,不加新标识或权限)排一次空闲唤醒。
+    /// 欠不欠在主线程外算(读盘、开曲库目录,DL9);算完再看一眼续扫是不是先排上了(排上了就不换掉它的请求)。
     @MainActor
     static func submitUploadWakeIfNeeded(scanService: ScanService, syncEnabled: Bool) {
-        guard syncEnabled, !scanService.hasScheduledBackgroundResume,
-              LibrarySnapshotSync.shared.shouldAttemptAutomaticUpload() else { return }
-        let request = BGProcessingTaskRequest(identifier: ScanService.backgroundTaskIdentifier)
-        request.requiresNetworkConnectivity = true
-        request.requiresExternalPower = false
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 60)
-        try? BGTaskScheduler.shared.submit(request)
+        guard syncEnabled, !scanService.hasScheduledBackgroundResume else { return }
+        Task { @MainActor in
+            guard await LibrarySnapshotSync.shared.shouldAttemptAutomaticUploadOffTheMain(),
+                  !scanService.hasScheduledBackgroundResume else { return }
+            let request = BGProcessingTaskRequest(identifier: ScanService.backgroundTaskIdentifier)
+            request.requiresNetworkConnectivity = true
+            request.requiresExternalPower = false
+            request.earliestBeginDate = Date(timeIntervalSinceNow: 60)
+            try? BGTaskScheduler.shared.submit(request)
+        }
     }
 }
 
