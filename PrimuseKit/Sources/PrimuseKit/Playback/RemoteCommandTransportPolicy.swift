@@ -44,13 +44,15 @@ public enum RemoteCommandTransportPolicy {
         isLiveRadio: Bool,
         isAppleMusicMode: Bool,
         isCastingMode: Bool,
-        isSpokenWord: Bool,
-        outputAllowsRateAdjustment: Bool
+        isSystemAudioPlaybackActive: Bool,
+        isSpokenWord: Bool
     ) -> Bool {
-        guard hasCurrentItem, !isLiveRadio, !isAppleMusicMode, !isCastingMode else {
-            return false
-        }
-        return isSpokenWord || outputAllowsRateAdjustment
+        hasCurrentItem
+            && !isLiveRadio
+            && !isAppleMusicMode
+            && !isCastingMode
+            && !isSystemAudioPlaybackActive
+            && isSpokenWord
     }
 
     public static func remoteShuffleType(shuffleEnabled: Bool) -> RemoteShuffleType {
@@ -77,13 +79,8 @@ public enum RemoteCommandTransportPolicy {
         }
     }
 
-    public static func sanitizedPlaybackRate(
-        _ rate: Float,
-        isSpokenWord: Bool
-    ) -> Float? {
+    public static func sanitizedPlaybackRate(_ rate: Float) -> Float? {
         guard rate.isFinite, rate > 0 else { return nil }
-        return isSpokenWord
-            ? SpokenWordPlaybackRatePolicy.clamped(rate)
-            : VarispeedPolicy.clampedRate(rate)
+        return SpokenWordPlaybackRatePolicy.clamped(rate)
     }
 }

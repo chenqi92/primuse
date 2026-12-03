@@ -67,8 +67,8 @@ struct LibraryCatalogPlaylistMatchingTests {
         #expect(!candidates.songs.contains { $0.id == "m-trad-other" }, "same core title, another artist and length: not a hit")
         #expect(candidates.songs.contains { $0.id == "m0100" }, "a row of a disabled source is a candidate; the caller filters")
         #expect(candidates.songs.filter { $0.sourceID == "nav" }.map(\.id) == ["m-server-1", "m-server-1b"], "every row of the item, in order")
-        #expect(candidates.songCountsBySource == ["a": current.filter { $0.sourceID == "a" }.count,
-                                                  "b": current.filter { $0.sourceID == "b" }.count, "nav": 3])
+        #expect(candidates.sourcesWithSongs == Set(current.map(\.sourceID)), "every source that has a song, disabled ones included")
+        #expect(candidates.usedMatchKeyIndex, "a catalog written through the API has verified keys")
         let capped = try catalog.readingOneVersion { version in
             try version.playlistMatchCandidates(query, serverItemID: Self.serverItem, coreTitle: ExternalTrackMatchPolicy.normalizedCoreTitle, limit: 5)
         }.value

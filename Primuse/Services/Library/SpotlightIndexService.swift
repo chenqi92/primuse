@@ -305,11 +305,11 @@ final class SpotlightIndexService {
             || defaults.integer(forKey: completedSelectionVersionKey) != selectionVersion
     }
 
-    /// Coalesces rapid library mutations. If a Core Spotlight batch is already
+    /// Coalesces mutations: the pass starts once nothing changed for `settle`. If a Core Spotlight batch is already
     /// running, queue a fresh read instead of retaining another full song array.
-    func scheduleSynchronization(library: MusicLibrary) {
+    func scheduleSynchronization(library: MusicLibrary, settle: Duration = .seconds(3)) {
         guard !isSynchronizationSuspended else { return }
-        enqueueSynchronization(library: library, delay: Self.debounceDuration)
+        enqueueSynchronization(library: library, delay: settle)
     }
 
     /// Reconcile an interrupted/first-run index without turning every process

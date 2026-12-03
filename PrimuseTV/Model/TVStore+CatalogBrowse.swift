@@ -307,29 +307,26 @@ extension TVStore {
     private func prepareCatalogAlbumWall(_ order: LibraryAlbumBrowseOrder) async -> Bool {
         guard let host = library.catalogHost,
               let catalog = host.mirror.caughtUpCatalog ?? host.mirror.readableCatalog else { return false }
+        let cachedRev = catalogAlbumWall?.order == order ? catalogAlbumWall?.wall.catalogRevision : nil
         let unknownArtistName = String(localized: "unknown_artist")
         let currentYear = Calendar.current.component(.year, from: Date())
         let startedAt = ProcessInfo.processInfo.systemUptime
         let browse: LibraryCatalogBrowseKeys
         do {
-            let fetched = try await host.reader.read { dbCatalog -> LibraryCatalogBrowseKeys? in
-                if order == .recentlyAdded {
-                    return try dbCatalog.recentlyAddedAlbumBrowseKeys()
-                }
-                return try dbCatalog.albumBrowseKeys(
-                    order: order, unknownArtistName: unknownArtistName, currentYear: currentYear
-                )
+            let fetched = try await host.reader.read { dbCatalog -> LibraryCatalogBrowseKeys?? in
+                if let cachedRev, (try? dbCatalog.currentRevision()) == cachedRev { return .some(nil) }
+                if order == .recentlyAdded { return .some(try dbCatalog.recentlyAddedAlbumBrowseKeys()) }
+                return .some(try dbCatalog.albumBrowseKeys(order: order, unknownArtistName: unknownArtistName, currentYear: currentYear))
             }
-            guard let fetched else { return false }
-            browse = fetched
+            guard let unwrapped = fetched else { return false }
+            guard let resolved = unwrapped else { return true }
+            browse = resolved
         } catch {
             plog("TV album layout catalog read failed (\(error))")
             return false
         }
         guard !Task.isCancelled else { return true }
-        if let cached = catalogAlbumWall, cached.order == order, cached.wall.catalogRevision == browse.revision {
-            return true
-        }
+        if let cached = catalogAlbumWall, cached.order == order, cached.wall.catalogRevision == browse.revision { return true }
         catalogAlbumWall = (order, TVCatalogWall(
             catalogRevision: browse.revision,
             rows: TVCatalogWalls.albumRows(browse.keys, catalog: catalog),
@@ -508,14 +505,13 @@ extension TVStore {
         do {
             switch mode {
             case .allArtists:
-                let browse = try await host.reader.read {
-                    try $0.artistBrowseKeys(unknownArtistName: unknownArtistName)
-                }
+                let cachedRev = catalogArtistWall?.mode == .allArtists ? catalogArtistWall?.wall.catalogRevision : nil
+                guard let browse = try await host.reader.read({ dbCatalog -> LibraryCatalogBrowseKeys? in
+                    if let cachedRev, (try? dbCatalog.currentRevision()) == cachedRev { return nil }
+                    return try dbCatalog.artistBrowseKeys(unknownArtistName: unknownArtistName)
+                }) else { return true }
                 guard !Task.isCancelled else { return true }
-                if let cached = catalogArtistWall, cached.mode == .allArtists,
-                   cached.wall.catalogRevision == browse.revision {
-                    return true
-                }
+                if let cached = catalogArtistWall, cached.mode == .allArtists, cached.wall.catalogRevision == browse.revision { return true }
                 catalogArtistWall = (
                     mode: .allArtists,
                     hidesSingleOnly: false,
@@ -530,27 +526,25 @@ extension TVStore {
                 plog("TV artist layout mode=allArtists artists=\(browse.keys.count) sections=\(browse.sections.count) catalog=yes ms=\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))")
                 return true
             case .albumArtists:
-                let browse = try await host.reader.read { dbCatalog -> LibraryAlbumArtistBrowse? in
+                let cachedRev = (catalogArtistWall?.mode == .albumArtists && catalogArtistWall?.hidesSingleOnly == hidesSingleOnly)
+                    ? catalogArtistWall?.wall.catalogRevision : nil
+                let fetched = try await host.reader.read { dbCatalog -> LibraryAlbumArtistBrowse?? in
+                    if let cachedRev, let dbRev = try? dbCatalog.currentRevision(), (dbRev &* 31 &+ choicesRev) == cachedRev {
+                        return .some(nil)
+                    }
                     var keeping: Set<String>?
                     if let choicesSnapshot {
-                        guard let overrides = LibraryCatalogHost.releaseCategoryOverrides(
-                            choicesSnapshot, catalog: dbCatalog
-                        ) else { return nil }
+                        guard let overrides = LibraryCatalogHost.releaseCategoryOverrides(choicesSnapshot, catalog: dbCatalog) else { return nil }
                         keeping = try LibraryFullReleaseArtistFilter(overrides: overrides).artistIDs(catalog: dbCatalog)
                     }
-                    return try dbCatalog.albumArtistBrowse(
-                        order: .reading(unknownArtistName: unknownArtistName),
-                        keeping: keeping
-                    )
+                    return .some(try dbCatalog.albumArtistBrowse(order: .reading(unknownArtistName: unknownArtistName), keeping: keeping))
                 }
-                guard let browse else { return false }
+                guard let unwrapped = fetched else { return false }
+                guard let browse = unwrapped else { return true }
                 guard !Task.isCancelled else { return true }
                 let combinedRev = browse.revision &* 31 &+ choicesRev
-                if let cached = catalogArtistWall, cached.mode == .albumArtists,
-                   cached.hidesSingleOnly == hidesSingleOnly,
-                   cached.wall.catalogRevision == combinedRev {
-                    return true
-                }
+                if let cached = catalogArtistWall, cached.mode == .albumArtists, cached.hidesSingleOnly == hidesSingleOnly,
+                   cached.wall.catalogRevision == combinedRev { return true }
                 catalogArtistWall = (
                     mode: .albumArtists,
                     hidesSingleOnly: hidesSingleOnly,
@@ -588,10 +582,15 @@ extension TVStore {
     private func prepareCatalogSongPage() async -> Bool {
         guard let host = library.catalogHost,
               let catalog = host.mirror.caughtUpCatalog ?? host.mirror.readableCatalog else { return false }
+        let cachedRev = catalogSongPage?.catalogRevision
         let startedAt = ProcessInfo.processInfo.systemUptime
         let list: LibraryRowList
         do {
-            list = try await host.reader.read { try $0.songRowList(order: .title, scope: .visibleMusic) }
+            guard let fetched = try await host.reader.read({ dbCatalog -> LibraryRowList? in
+                if let cachedRev, (try? dbCatalog.currentRevision()) == cachedRev { return nil }
+                return try dbCatalog.songRowList(order: .title, scope: .visibleMusic)
+            }) else { return true }
+            list = fetched
         } catch {
             guard let fallback = try? catalog.songRowList(order: .title, scope: .visibleMusic) else {
                 plog("TV song layout catalog read failed (\(error))")

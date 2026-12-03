@@ -332,7 +332,7 @@ final class TVLibraryStateTests: XCTestCase {
         await fixture.library.waitForPendingIndex()
         track.year = 1986
         fixture.library.replaceSongs([track], maintenance: .deferred)
-
+        await fixture.library.waitForCatalogMirror() // 年份墙读目录:等改动落进目录(界面上由专辑版本号变化再准备一次)
         let store = fixture.store()
         await store.prepareAlbumBrowseLayout(.year)
         XCTAssertEqual(store.albumBrowseLayout(.year)?.items.first?.year, 1986)

@@ -473,6 +473,10 @@
 "library_preparing" = "Preparing your library…";
 "library_upgrade_failed_title" = "Library Couldn’t Be Opened";
 "library_upgrade_failed_message" = "Your music, playlists and listening history are still on this device. Nothing was deleted. Make sure there is free storage, then quit and reopen the app.";
+"library_upgrade_rebuilding_groups" = "Organizing albums and artists…";
+"library_upgrade_keep_open_hint" = "Updating library for this version. Please keep the app open.";
+"library_snapshot_updating_title" = "Updating your library…";
+"library_snapshot_keep_open_hint" = "Applying library update. Please keep the app open.";
 "cache_size" = "Cache Size";
 "clear_cache_confirm" = "Clear all cached files?";
 "clear" = "Clear";
@@ -3329,7 +3333,7 @@
 "player_blur_inactive_lyrics_description" = "Slightly blur synchronized lyrics other than the current line to emphasize what is playing.";
 "player_lyrics_motion" = "Line Change Motion";
 "player_lyrics_motion_pulse" = "Pulse";
-"player_lyrics_motion_description" = "Pulse: the current line grows, gently rebounds, then settles at its highlighted size. Cascade: when the line changes, the lyrics below follow one line after another and settle with a gentle spring; lines farther from the current one are dimmer and softer. Smooth: all lyrics scroll to the next line together. Reduce Motion, Low Power Mode, or a hot device always use Smooth.";
+"player_lyrics_motion_description" = "Pulse: the current line grows, gently rebounds, then settles at its highlighted size. Cascade: when the line changes, the lyrics below follow one line after another and settle with a gentle spring; lines farther from the current one are dimmer. Smooth: all lyrics scroll to the next line together. Reduce Motion, Low Power Mode, or a hot device always use Smooth.";
 "player_lyrics_motion_standard" = "Smooth";
 "player_lyrics_motion_cascade" = "Cascade";
 "screen_idle_title" = "Keep Screen On While Playing";
@@ -6286,7 +6290,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "These lyrics don't fit in LRC text";
 "lyrics_editor_source_text_unavailable_title" = "Can't Edit as LRC Text";
 "lyrics_editor_source_text_unavailable_message" = "These lyrics carry word timing, translations, background vocals or TTML structure that LRC text would lose.";
-"lyrics_editor_source_text_unavailable_sources_message" = "These lyrics carry word timing, translations, background vocals or TTML structure that LRC text would lose. You can edit the original file directly in Lyrics Sources.";
+"lyrics_editor_source_text_unavailable_sources_message" = "These lyrics carry explicit word-end gaps, translations, background vocals or TTML structure that LRC text would drop (word start timestamps are kept). Edit the TTML source directly, or convert to LRC text.";
+"lyrics_editor_edit_ttml_source" = "Edit TTML Source";
+"lyrics_editor_convert_lrc_source" = "Convert to LRC Text";
 "lyrics_sources_title" = "Lyrics Sources";
 "lyrics_sources_loading" = "Looking for lyrics files…";
 "lyrics_sources_count %lld" = "Lyrics sources: %lld";

@@ -2,6 +2,29 @@
 import SwiftUI
 import PrimuseKit
 
+/// 首页的返回位置与跨换页复用的推荐状态。首页随顶栏换页移出视图树时保留推荐候选与 AI 推荐模型,
+/// 切回首页当帧即展示既有内容,避免重新查库与布局二次跳变。
+@MainActor
+final class TVHomeBrowseMemory {
+    var cardID: String?
+    var albumDetailID: String?
+    var albumDetailSongID: String?
+    var restoresAfterPlayer = false
+    let aiRecommendation = AIRecommendationViewModel()
+    var recommendationCandidateKey: String?
+    // crash-pattern: allow library-array-property 首页推荐候选缓存,上界 12 首
+    var recommendationCandidates: [Song] = []
+
+    var hasReturnTarget: Bool { cardID != nil || albumDetailID != nil }
+
+    func forget() {
+        cardID = nil
+        albumDetailID = nil
+        albumDetailSongID = nil
+        restoresAfterPlayer = false
+    }
+}
+
 /// tvOS 首页 — Top Shelf hero + 三行横向 shelf(对应 tvos.jsx 的 TVHomeArtboard)。
 struct TVHomeView: View {
     @Environment(TVStore.self) private var store
@@ -16,8 +39,7 @@ struct TVHomeView: View {
     @AppStorage(TVHomeSectionConfiguration.storageKey) private var homeSectionsRawValue = ""
     @AppStorage(RecentlyAddedAlbumPolicy.showsExternalAlbumsKey) private var showsExternalAlbums = false
     // crash-pattern: allow library-array-property 首页推荐候选池(调用 store.recommendationCandidates(limit: 12),上界 12 首)
-    @State private var recommendationCandidates: [Song] = []
-    @State private var aiRecommendation = AIRecommendationViewModel()
+    @State private var recommendationCandidates: [Song]
     @State private var recommendationHistoryRevision = 0
     @State private var recommendationClockRevision = 0
     @State private var showsRadioAdd = false
@@ -32,7 +54,8 @@ struct TVHomeView: View {
     /// 从播放页回来重开专辑页时,焦点要落到的那一首。
     @State private var reopenedAlbumSongID: String?
     /// 从播放页按 Menu 回来时放回哪张卡片,由 TVRoot 持有(首页会整页移出视图树)。
-    var browseMemory = TVHomeBrowseMemory()
+    let browseMemory: TVHomeBrowseMemory
+    private var aiRecommendation: AIRecommendationViewModel { browseMemory.aiRecommendation }
     /// 记住的卡片已经不在了:焦点照旧回顶栏。
     var onReturnToTabs: () -> Void = {}
     var openPlayer: () -> Void = {}
@@ -41,6 +64,21 @@ struct TVHomeView: View {
     /// 电台的添加 / 重命名 / 删除确认弹层。只报弹层在不在,关闭后的焦点由这里和系统负责,
     /// TVRoot 不改焦点(它的关闭处理会把首页的焦点送回顶栏)。
     var onModalPresentationChanged: (Bool) -> Void = { _ in }
+
+    init(
+        browseMemory: TVHomeBrowseMemory = TVHomeBrowseMemory(),
+        onReturnToTabs: @escaping () -> Void = {},
+        openPlayer: @escaping () -> Void = {},
+        openRadioLibrary: @escaping () -> Void = {},
+        onModalPresentationChanged: @escaping (Bool) -> Void = { _ in }
+    ) {
+        self.browseMemory = browseMemory
+        self.onReturnToTabs = onReturnToTabs
+        self.openPlayer = openPlayer
+        self.openRadioLibrary = openRadioLibrary
+        self.onModalPresentationChanged = onModalPresentationChanged
+        _recommendationCandidates = State(initialValue: browseMemory.recommendationCandidates)
+    }
 
     /// 首页电台那一排最多放几个台。台多的时候(音乐源镜像动辄上千个)整排一次性构造
     /// 会很卡,其余的去「电台」页看,那里是懒加载的网格。
@@ -164,13 +202,23 @@ struct TVHomeView: View {
             ListeningIntentService.shared.refresh(library: store.library)
         }
         .task(id: recommendationCandidateRefreshKey) {
+            let key = recommendationCandidateRefreshKey
             // 首页关掉了推荐那一排就不必再挑候选。
             guard intelligence.settingsStore.recommendationsEnabled,
                   homeSections.isShown(.recommendations) else {
                 recommendationCandidates = []
+                browseMemory.recommendationCandidates = []
+                browseMemory.recommendationCandidateKey = nil
                 return
             }
-            recommendationCandidates = await store.recommendationCandidates(limit: 12)
+            if browseMemory.recommendationCandidateKey == key, !recommendationCandidates.isEmpty {
+                return
+            }
+            let loaded = await store.recommendationCandidates(limit: 12)
+            guard !Task.isCancelled else { return }
+            recommendationCandidates = loaded
+            browseMemory.recommendationCandidates = loaded
+            browseMemory.recommendationCandidateKey = key
         }
         .onReceive(NotificationCenter.default.publisher(for: .primusePlaybackHistoryDidChange)) { _ in
             recommendationHistoryRevision &+= 1
@@ -228,7 +276,7 @@ struct TVHomeView: View {
                     }
                 } else if snap.heroAlbum == nil {
                     TVRow(label: PMString("ext.tv.nav.library"), rule: true) {
-                        ForEach(Array(store.songs.prefix(15).enumerated()), id: \.element.id) { index, song in
+                        ForEach(Array(store.leadingVisibleSongs(limit: 15).enumerated()), id: \.element.id) { index, song in
                             TVSongCard(song: song, ordinal: index + 1, action: playerOpener(cardID("songs", song.id)))
                                 .focused($focusedCardID, equals: cardID("songs", song.id))
                         }
@@ -247,7 +295,7 @@ struct TVHomeView: View {
                 }
             }
         case .recentlyAdded:
-            if !store.albums.isEmpty {
+            if store.visibleAlbumCount > 0 {
                 TVRow(label: PMString("ext.tv.home.recentlyAdded"), rule: true,
                       showsExternalAlbums: $showsExternalAlbums) {
                     recentlyAddedPlayCard
@@ -446,12 +494,12 @@ struct TVHomeView: View {
     }
 
     /// 按下进专辑页(与首页其它专辑卡一致),整张播放在专辑页里按原曲序进行。
-    private func recommendedAlbumCard(_ album: TVAlbum) -> some View {
+    private func recommendedAlbumCard(_ album: TVAlbum, reason: String? = nil) -> some View {
         let id = cardID("aiAlbum", album.id)
-        let reason = recommendedAlbumReason(album.id)
+        let resolvedReason = reason ?? recommendedAlbumReason(album.id)
         return TVAlbumCard(
             album: album,
-            subtitleOverride: reason.isEmpty ? nil : reason,
+            subtitleOverride: resolvedReason.isEmpty ? nil : resolvedReason,
             action: playerOpener(id),
             onOpen: {
                 browseMemory.cardID = id
@@ -488,7 +536,20 @@ struct TVHomeView: View {
     }
 
     private var intelligentRecommendationSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let albumPool = recommendationAlbumPool
+        let albumsByID = Dictionary(
+            albumPool.compactMap { candidate in store.album(candidate.albumID).map { (candidate.albumID, $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let songs = displayedRecommendationSongs
+        let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let entries = AIRecommendationFeedComposer.compose(
+            unit: recommendationUnit,
+            intelligentAlbumKeys: aiRecommendation.isStreaming ? [] : aiRecommendation.orderedAlbumKeys,
+            localAlbumKeys: albumPool.map(\.albumID),
+            songIDs: songs.map(\.id)
+        )
+        return VStack(alignment: .leading, spacing: 14) {
             // 和其它排一样一个栏目一道细线,线压在情景按钮上面。
             Rectangle()
                 .fill(TVColor.text.opacity(0.18))
@@ -511,7 +572,7 @@ struct TVHomeView: View {
                     .lineLimit(2)
                     .padding(.horizontal, 20)
             }
-            let songOrdinals = Dictionary(recommendationEntries.compactMap { entry -> String? in
+            let songOrdinals = Dictionary(entries.compactMap { entry -> String? in
                 if case .song(let id) = entry { return id }
                 return nil
             }.enumerated().map { ($0.element, $0.offset + 1) }, uniquingKeysWith: { first, _ in first })
@@ -519,14 +580,16 @@ struct TVHomeView: View {
                 label: PMString("ai_recommendation_home_title"),
                 sub: aiRecommendation.statusText
             ) {
-                ForEach(recommendationEntries) { entry in
+                ForEach(entries) { entry in
                     switch entry {
                     case .album(let albumID):
-                        if let album = store.album(albumID) {
-                            recommendedAlbumCard(album)
+                        if let album = albumsByID[albumID] {
+                            let reason = aiRecommendation.albumReason(for: albumID).flatMap { $0.isEmpty ? nil : $0 }
+                                ?? albumPool.first { $0.albumID == albumID }?.reason.text ?? ""
+                            recommendedAlbumCard(album, reason: reason)
                         }
                     case .song(let songID):
-                        if let song = store.song(songID) {
+                        if let song = songsByID[songID] {
                             TVSongCard(
                                 song: song,
                                 ordinal: songOrdinals[songID],
@@ -540,9 +603,9 @@ struct TVHomeView: View {
             }
         }
         #if DEBUG
-        .task(id: recommendationEntries.first?.id) {
+        .task(id: entries.first?.id) {
             // 截图钩子 TV_SCREEN=homeAI:焦点放到智能推荐这一排的第一张,首页滚到这一排。
-            guard TVDebugLaunch.screen == "homeAI", let first = recommendationEntries.first else { return }
+            guard TVDebugLaunch.screen == "homeAI", let first = entries.first else { return }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             switch first {
             case .album(let albumID): focusedCardID = cardID("aiAlbum", albumID)

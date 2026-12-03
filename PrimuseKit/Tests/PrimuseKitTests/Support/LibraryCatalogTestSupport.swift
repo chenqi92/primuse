@@ -172,3 +172,26 @@ final class TemporaryCatalog {
         try? FileManager.default.removeItem(at: directory)
     }
 }
+
+/// 进程里共用的慢语句日志在测试里的装卸。Swift Testing 的 `.serialized` 只管一个套件之内,不同套件照样并行:
+/// 一个套件卸掉(或换掉)日志时,另一个套件正在开目录抓语句,抓到的就是空的。抓语句的测试都经这里装卸,装上时拿锁、
+/// 卸掉时放锁,彼此串行。
+enum SlowStatementLogTesting {
+    private static let gate = DispatchSemaphore(value: 1)
+
+    /// 拿锁并装上日志,与 `uninstall()` 成对用(写在 `defer` 里)。
+    static func install(_ log: LibraryCatalogSlowStatementLog) {
+        gate.wait()
+        LibraryCatalog.setSlowStatementLog(log)
+    }
+
+    /// 卸掉日志并放锁。
+    static func uninstall() {
+        LibraryCatalog.setSlowStatementLog(nil)
+        gate.signal()
+    }
+
+    /// 只拿锁、自己装卸的测试(例如测「没装时什么也不记」)用,与 `release()` 成对。
+    static func hold() { gate.wait() }
+    static func release() { gate.signal() }
+}

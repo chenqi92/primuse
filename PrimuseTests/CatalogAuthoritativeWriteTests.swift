@@ -350,6 +350,8 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         ))
         XCTAssertEqual(nextLaunch.upgradeMigrationState, .ready)
         await nextLaunch.waitForCatalogMirror()
+        // The cleanup is queued on the mirror's work queue at launch; `waitForCatalogMirror` does not wait for it.
+        nextLaunch.catalogHost?.mirror.workQueue.sync {}
 
         for retired in [
             "library-songs.sqlite",
@@ -455,5 +457,101 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         XCTAssertEqual(LibraryCountsModel.visibleSongCount(in: library), 6)
         XCTAssertEqual(LibraryCountsModel.musicSongCount(in: library), 3)
         XCTAssertTrue(LibraryCountsModel.hasLocalPodcastEpisodes(in: library))
+    }
+
+    func testDeferredAlbumMergeMenuSettingsWaitForDismissalAndCoalesceCatalogUpdate() async throws {
+        let suiteName = "primuse.albumMergeMenu.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = ArtistNameSettingsStore(defaults: defaults, syncsThroughICloud: false)
+        var notifications: [ArtistNameConfiguration] = []
+        let token = NotificationCenter.default.addObserver(
+            forName: .primuseArtistNameConfigurationDidChange,
+            object: nil,
+            queue: .main
+        ) { note in
+            if let value = note.object as? ArtistNameConfiguration {
+                MainActor.assumeIsolated { notifications.append(value) }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        store.setMergesCollaborativeAlbumsAfterMenuDismissal(false, delay: .milliseconds(70))
+        store.setMergesSameNamedAlbumsAfterMenuDismissal(true, delay: .milliseconds(70))
+
+        XCTAssertTrue(store.configuration.mergesCollaborativeAlbums)
+        XCTAssertFalse(store.configuration.mergesSameNamedAlbums)
+        XCTAssertTrue(notifications.isEmpty)
+
+        try await Task.sleep(for: .milliseconds(130))
+
+        XCTAssertFalse(store.configuration.mergesCollaborativeAlbums)
+        XCTAssertTrue(store.configuration.mergesSameNamedAlbums)
+        XCTAssertEqual(notifications.count, 1)
+
+        // Direct changes (e.g. from Settings) cancel any pending deferred menu mutation.
+        store.setMergesSameNamedAlbumsAfterMenuDismissal(false, delay: .milliseconds(80))
+        store.setMergesCollaborativeAlbums(true)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertTrue(store.configuration.mergesCollaborativeAlbums)
+        XCTAssertTrue(store.configuration.mergesSameNamedAlbums)
+
+        let dir = try makeSubdirectory("deferred-merge")
+        var initialConfig = ArtistNameConfiguration.defaultValue
+        initialConfig.separators = ["&"]
+        let library = track(MusicLibrary(storageDirectory: dir, artistNameConfiguration: initialConfig))
+        await library.whenUsable()
+        library.addSongs(
+            [
+                Self.makeSong(
+                    id: "collab-1", title: "Duet A", album: "Shared",
+                    artist: "Alice & Bob", albumArtist: nil, track: 1,
+                    path: "/folder/0/01.flac", source: "source-a"
+                ),
+                Self.makeSong(
+                    id: "collab-2", title: "Duet B", album: "Shared",
+                    artist: "Alice & Carol", albumArtist: nil, track: 2,
+                    path: "/folder/1/02.flac", source: "source-b"
+                ),
+                Self.makeSong(
+                    id: "same-1", title: "Solo A", album: "Greatest Hits",
+                    artist: "Delta", albumArtist: "Delta", track: 1,
+                    path: "/folder/2/01.flac", source: "source-a"
+                ),
+                Self.makeSong(
+                    id: "same-2", title: "Solo B", album: "Greatest Hits",
+                    artist: "Echo", albumArtist: "Echo", track: 1,
+                    path: "/folder/3/01.flac", source: "source-b"
+                ),
+            ],
+            affectedSourceIDs: ["source-a", "source-b"],
+            pruneMissingSongs: false
+        )
+        await library.waitForCatalogMirror()
+        let countsModel = try XCTUnwrap(LibraryCountsModel.shared(for: library))
+        await countsModel.refreshNow()
+        XCTAssertEqual(library.albums.count, 3)
+        XCTAssertEqual(LibraryCountsModel.visibleAlbumCount(in: library), 3)
+
+        var unmergedCollabMergedSame = initialConfig
+        unmergedCollabMergedSame.mergesCollaborativeAlbums = false
+        unmergedCollabMergedSame.mergesSameNamedAlbums = true
+        library.updateArtistNameConfiguration(unmergedCollabMergedSame)
+        await library.waitForCatalogMirror()
+        await countsModel.refreshNow()
+        // Same-named merges both "Shared" and "Greatest Hits" into 1 album each -> 2 total.
+        XCTAssertEqual(library.albums.count, 2)
+        XCTAssertEqual(LibraryCountsModel.visibleAlbumCount(in: library), 2)
+
+        var unmergedBoth = initialConfig
+        unmergedBoth.mergesCollaborativeAlbums = false
+        unmergedBoth.mergesSameNamedAlbums = false
+        library.updateArtistNameConfiguration(unmergedBoth)
+        await library.waitForCatalogMirror()
+        await countsModel.refreshNow()
+        XCTAssertEqual(library.albums.count, 4)
+        XCTAssertEqual(LibraryCountsModel.visibleAlbumCount(in: library), 4)
+        await library.stopCatalogMirror()
     }
 }

@@ -752,6 +752,10 @@
 "library_preparing" = "라이브러리 준비 중…";
 "library_upgrade_failed_title" = "라이브러리를 열 수 없습니다";
 "library_upgrade_failed_message" = "음악, 재생 목록, 재생 기록은 이 기기에 그대로 남아 있으며 삭제된 것은 없습니다. 저장 공간이 충분한지 확인한 다음 앱을 종료하고 다시 열어 주세요.";
+"library_upgrade_rebuilding_groups" = "앨범 및 아티스트를 정리하는 중…";
+"library_upgrade_keep_open_hint" = "새 버전에 맞게 보관함을 업데이트하는 중입니다. 완료될 때까지 앱을 닫지 마세요.";
+"library_snapshot_updating_title" = "보관함을 동기화하여 업데이트하는 중…";
+"library_snapshot_keep_open_hint" = "보관함 데이터를 기록하는 중입니다. 완료될 때까지 앱을 닫지 마세요.";
 "cache_size" = "캐시 크기";
 "clear_cache" = "캐시 지우기";
 "clear_cache_confirm" = "캐시된 파일을 모두 지우시겠습니까?";
@@ -3553,7 +3557,7 @@
 "player_blur_inactive_lyrics_description" = "현재 줄을 강조하도록 현재 줄 이외의 동기화된 가사를 살짝 흐리게 표시합니다.";
 "player_lyrics_motion" = "줄 전환 동작";
 "player_lyrics_motion_pulse" = "맥동";
-"player_lyrics_motion_description" = "맥동: 현재 줄이 커졌다가 부드럽게 튕기며 강조 표시 크기로 돌아옵니다. 계단식: 줄이 바뀌면 아래 가사가 한 줄씩 차례로 따라오며 스프링처럼 자리 잡습니다. 현재 줄에서 멀수록 흐리고 부드럽게 보입니다. 부드럽게: 가사 전체가 함께 다음 줄로 스크롤됩니다. 동작 줄이기, 저전력 모드 또는 기기가 뜨거울 때는 항상 부드럽게로 표시됩니다.";
+"player_lyrics_motion_description" = "맥동: 현재 줄이 커졌다가 부드럽게 튕기며 강조 표시 크기로 돌아옵니다. 계단식: 줄이 바뀌면 아래 가사가 한 줄씩 차례로 따라오며 스프링처럼 자리 잡습니다. 현재 줄에서 멀수록 옅게 보입니다. 부드럽게: 가사 전체가 함께 다음 줄로 스크롤됩니다. 동작 줄이기, 저전력 모드 또는 기기가 뜨거울 때는 항상 부드럽게로 표시됩니다.";
 "player_lyrics_motion_standard" = "부드럽게";
 "player_lyrics_motion_cascade" = "계단식";
 "screen_idle_title" = "재생 중 화면 켜짐 유지";
@@ -6524,7 +6528,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "이 가사는 LRC 텍스트에 담을 수 없습니다";
 "lyrics_editor_source_text_unavailable_title" = "LRC 텍스트로 편집할 수 없음";
 "lyrics_editor_source_text_unavailable_message" = "이 가사에는 글자 단위 타이밍, 번역, 백보컬 또는 TTML 구조가 포함되어 있어 LRC 텍스트로 저장하면 이 내용이 사라집니다.";
-"lyrics_editor_source_text_unavailable_sources_message" = "이 가사에는 글자 단위 타이밍, 번역, 백보컬 또는 TTML 구조가 포함되어 있어 LRC 텍스트로 저장하면 이 내용이 사라집니다. ‘가사 소스’에서 원본 파일을 직접 편집할 수 있습니다.";
+"lyrics_editor_source_text_unavailable_sources_message" = "이 가사에는 명시적 단어 끝 간격, 번역, 백보컬 또는 TTML 구조가 포함되어 있어 LRC 텍스트로 변환하면 해당 구조가 사라집니다(글자 시작 타이밍은 유지됨). TTML 원본을 직접 편집하거나 LRC 텍스트로 변환해 편집할 수 있습니다.";
+"lyrics_editor_edit_ttml_source" = "TTML 원본 편집";
+"lyrics_editor_convert_lrc_source" = "LRC 텍스트로 변환해 편집";
 "lyrics_sources_title" = "가사 소스";
 "lyrics_sources_loading" = "가사 파일을 찾는 중…";
 "lyrics_sources_count %lld" = "가사 소스: %lld";

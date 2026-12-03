@@ -413,6 +413,70 @@ final class TVListeningReturnRenderingTests: XCTestCase {
         XCTAssertFalse(memory.restoresAfterPlayer)
     }
 
+    func testSettingsModalDismissalKeepsSettingsAndLeftwardSweepToNowPlaying() {
+        // 关闭设置弹层时,若焦点仍在设置按钮上,不应被重设为当前 tab。
+        XCTAssertNil(
+            TVTabFocusSelectionPolicy.restoredFocusAfterSuppression(
+                active: .search,
+                focused: .settings,
+                suppressedActive: .search,
+                suppressedFocused: .settings
+            )
+        )
+        // 弹层恢复期间用户向左连按到中间项或「正在播放」时,保留用户横移落点,不拉回旧 tab。
+        for destination in [TVRoot.Tab.sources, .playlists, .nowPlaying] {
+            XCTAssertNil(
+                TVTabFocusSelectionPolicy.restoredFocusAfterSuppression(
+                    active: .search,
+                    focused: .tab(destination),
+                    suppressedActive: .search,
+                    suppressedFocused: .settings
+                ),
+                "Leftward sweep onto \(destination.rawValue) must not be yanked back"
+            )
+        }
+        // 从全屏播放页退回原模块时(active 已变),仍收束掉顶栏旧焦点。
+        XCTAssertEqual(
+            TVTabFocusSelectionPolicy.restoredFocusAfterSuppression(
+                active: .library,
+                focused: .tab(.home),
+                suppressedActive: .home,
+                suppressedFocused: .tab(.home)
+            ),
+            .tab(.library)
+        )
+        // 弹层期间焦点未动且停在非当前 tab 时,仍回到当前 tab。
+        XCTAssertEqual(
+            TVTabFocusSelectionPolicy.restoredFocusAfterSuppression(
+                active: .home,
+                focused: .tab(.library),
+                suppressedActive: .home,
+                suppressedFocused: .tab(.library)
+            ),
+            .tab(.home)
+        )
+    }
+
+    func testHomeBrowseMemoryPreservesRecommendationsAcrossTabSwitches() {
+        let memory = TVHomeBrowseMemory()
+        let song = Song(id: "rec-1", title: "Track", fileFormat: .mp3, filePath: "/a.mp3", sourceID: "s1")
+        memory.cardID = "added:album-1"
+        memory.albumDetailID = "album-1"
+        memory.albumDetailSongID = "rec-1"
+        memory.restoresAfterPlayer = true
+        memory.recommendationCandidateKey = "1#0#true#true"
+        memory.recommendationCandidates = [song]
+
+        memory.forget()
+
+        XCTAssertNil(memory.cardID)
+        XCTAssertNil(memory.albumDetailID)
+        XCTAssertNil(memory.albumDetailSongID)
+        XCTAssertFalse(memory.restoresAfterPlayer)
+        XCTAssertEqual(memory.recommendationCandidateKey, "1#0#true#true")
+        XCTAssertEqual(memory.recommendationCandidates.map(\.id), ["rec-1"])
+    }
+
     private func verticalScroll(in view: UIView) -> UIScrollView? {
         if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height { return scroll }
         return view.subviews.lazy.compactMap { self.verticalScroll(in: $0) }.first

@@ -295,7 +295,7 @@ struct LibraryCatalogSortParityTests {
             let catalog = try LibraryCatalog(path: path, locale: locale, systemVersion: "Version 2 (Build B)")
             #expect(try catalog.collationSystemVersion() == "Version 2 (Build B)")
             #expect(try catalog.collationLocaleIdentifier() == locale.identifier)
-            // 打开只拆索引、记成待建(不在打开里 `REINDEX`):六条本地化索引都不在了。
+            // 打开只拆索引、记成待建(不在打开里 `REINDEX`):五条本地化索引都不在了(标题的二进制键索引不在其中,没动)。
             #expect(catalog.localizedIndexDropAtOpen?.droppedCount == LibraryCatalogSchema.localizedIndexes.count)
             #expect(try catalog.hasPendingSortIndexes())
             // 旧版建的目录没有这一项:抹掉它,下一次打开当成「系统变过」处理。
@@ -319,7 +319,7 @@ struct LibraryCatalogSortParityTests {
         let temporary = try TemporaryCatalog()
         let catalog = temporary.catalog
         let expectations: [(LibrarySongSortOrder, String)] = [
-            (.title, "song_sort_title"), (.titleDescending, "song_sort_title"),
+            (.title, "song_k_title"), (.titleDescending, "song_k_title"),
             (.artist, "song_sort_artist"), (.artistDescending, "song_sort_artist"), (.album, "song_sort_album"),
             (.dateAdded, "song_sort_dateAdded"), (.dateAddedOldest, "song_sort_dateAdded"),
             (.fileName, "song_sort_fileName"), (.fileNameDescending, "song_sort_fileName"),

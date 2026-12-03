@@ -557,7 +557,7 @@ final class DirectoryScanCooldownTests: XCTestCase {
             return song
         }
         songs.append(Song(id: "unread", title: "New", fileFormat: .mp3, filePath: "/Music/new.mp3", sourceID: "baidu"))
-        library.addSongs(songs)
+        await library.addSongsAndWaitForCatalog(songs)
         let state = root.appendingPathComponent("state")
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         try JSONEncoder().encode(ids).write(to: state.appendingPathComponent("backfill-title-checked.json"))

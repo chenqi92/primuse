@@ -252,7 +252,7 @@ extension LibrarySnapshotSync {
         if discardedStale {
             automaticAttempt.withLock { $0.discardedKeptWork = true }
         }
-        let cooldownServed = facts.state.retryNotBefore.map { now >= $0 } ?? false
+        let cooldownServed = facts.state.retryNotBefore.map { now.timeIntervalSinceReferenceDate >= $0.timeIntervalSinceReferenceDate } ?? false
         let isOwedRetry: Bool
         switch decision {
         case .resume(let stage, let owed):

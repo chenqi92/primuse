@@ -333,10 +333,12 @@ struct RecentlyDeletedView: View {
             #endif
         }
         #if os(iOS)
+        // 「来源」一节的彻底删除是异步的、不在动作里删行:不用 destructive(#475 那种集合视图断言闪退)。
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) { purge() } label: {
+            Button { purge() } label: {
                 Label("delete_permanently", systemImage: "trash.fill")
             }
+            .tint(.red)
             .disabled(isBusy)
             Button { restore() } label: {
                 Label("restore", systemImage: "arrow.uturn.backward")

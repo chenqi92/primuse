@@ -129,12 +129,15 @@ struct OfflineDownloadsView: View {
                             .tag(item.id)
                             .accessibilityIdentifier("offline.download.\(item.id)")
                             #if os(iOS)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
+                            // 属于「始终离线」歌单的只弹确认、不在动作里删行:不用 destructive、不全滑,
+                            // 否则 UIKit 按已删行提交动画,集合视图断言闪退(#475 同一形状)。
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button {
                                     requestRemoval([item], confirmsPlainRemoval: false)
                                 } label: {
                                     Label("offline_downloads_remove", systemImage: "trash")
                                 }
+                                .tint(.red)
                             }
                             #endif
                             .contextMenu {

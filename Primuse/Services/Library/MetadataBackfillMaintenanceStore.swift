@@ -121,6 +121,11 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
         var migrating = false
         var migrationClear: Flags = []
         var migrationOverlay: [String: Delta] = [:]
+        /// 进行中的整库遍历各自开始时的落库序号;遍历期间落库的改动按序号留着,读得早的底行叠账前按序重放(见 `Walk`)。
+        var walkStarts: [UInt64] = []
+        var commitSerial: UInt64 = 0
+        var walkReplay: [String: [(serial: UInt64, delta: Delta)]] = [:]
+        var walkClears: [(serial: UInt64, flags: Flags)] = []
         var catalog: LibraryCatalog?
         var reader: LibraryCatalogMaintenanceReader?
         var pending: [String: Delta] = [:]
@@ -164,6 +169,36 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
     }
 
     var isMigrating: Bool { lock.withLock { state.migrating } }
+
+    /// 一趟整库遍历(读一批目录行、逐行 `overlaid(_:for:in:)` 叠账)。底行可能是早几批读的:那之后刷写把在途改动落了库、
+    /// 从待写里清掉,再叠就两头都没有,标记丢掉(剩余计数多算、按没变的修订号缓存一整个会话,选批重读已核过的歌)。所以开始时
+    /// 记下落库序号,之后落库的改动留到遍历走完,叠账前按序重放(改动只是置位、清位、赋值,重放到已含它的行上结果不变)。
+    /// 迁进目录换存法也等进行中的遍历走完:遍历读的可能是迁移提交之前的目录(还没有记账行),换完内存那一份就放掉了
+    /// (整包测试里偶发 500 行只认出 389 行)。
+    struct Walk: Sendable { fileprivate let start: UInt64 }
+
+    func beginWalk() -> Walk {
+        lock.withLock {
+            state.walkStarts.append(state.commitSerial)
+            return Walk(start: state.commitSerial)
+        }
+    }
+
+    func endWalk(_ walk: Walk) {
+        lock.withLock {
+            if let index = state.walkStarts.firstIndex(of: walk.start) { state.walkStarts.remove(at: index) }
+            guard let oldest = state.walkStarts.min() else {
+                state.walkReplay = [:]
+                state.walkClears = []
+                return
+            }
+            state.walkClears.removeAll { $0.serial <= oldest }
+            state.walkReplay = state.walkReplay.compactMapValues { entries in
+                let kept = entries.filter { $0.serial > oldest }
+                return kept.isEmpty ? nil : kept
+            }
+        }
+    }
 
     /// 每改一次加一(对账结果的缓存按它判断记账变没变)。
     var revision: UInt64 { lock.withLock { state.revision } }
@@ -260,11 +295,30 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
         return zip(ids, resolved).map { overlay($0.0).applied(to: sanitizedBase($0.1)) }
     }
 
-    /// 从目录里连着歌一起读出的那一行,叠上还没落库的改动(`.catalog` 存法的整库对账用)。
-    func overlaid(_ row: LibraryCatalogMaintenanceRow, for id: String) -> LibraryCatalogMaintenanceRow {
+    /// 遍历从目录里连着歌一起读出的那一行,叠上遍历开始后落库的改动与还没落库的改动(`.catalog` 存法的整库对账用,见 `Walk`)。
+    func overlaid(_ row: LibraryCatalogMaintenanceRow, for id: String, in walk: Walk) -> LibraryCatalogMaintenanceRow {
         lock.withLock {
-            state.storage == .catalog ? overlay(id).applied(to: sanitizedBase(row)) : legacyRow(id)
+            guard state.storage == .catalog else { return legacyRow(id) }
+            var base = sanitizedBase(row)
+            if !state.walkClears.isEmpty || state.walkReplay[id] != nil { base = replayed(base, id, after: walk.start) }
+            return overlay(id).applied(to: base)
         }
+    }
+
+    /// 锁内调用:把 `start` 之后落库的清位与这首的改动按落库先后重放到 `row` 上(同一次落库先清位后改动,与 `applyMaintenance` 一致)。
+    private func replayed(_ row: LibraryCatalogMaintenanceRow, _ id: String, after start: UInt64) -> LibraryCatalogMaintenanceRow {
+        var row = row
+        let entries = state.walkReplay[id]?.filter { $0.serial > start } ?? []
+        var next = 0
+        for clear in state.walkClears where clear.serial > start {
+            while next < entries.count, entries[next].serial < clear.serial {
+                row = entries[next].delta.applied(to: row)
+                next += 1
+            }
+            row = Delta(clearFlags: clear.flags).applied(to: row)
+        }
+        for entry in entries[next...] { row = entry.delta.applied(to: row) }
+        return row
     }
 
     func contains(_ id: String, _ flag: Flags) -> Bool {
@@ -510,6 +564,13 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
                 return row
             }
             state.cacheGeneration &+= 1
+            state.commitSerial &+= 1
+            if !state.walkStarts.isEmpty {
+                // 进行中的遍历可能早读了这些行,留着给它们重放(见 `Walk`)。
+                let serial = state.commitSerial
+                if !appliedClear.isEmpty { state.walkClears.append((serial, appliedClear)) }
+                for id in committedIDs { if let delta = inFlight[id] { state.walkReplay[id, default: []].append((serial, delta)) } }
+            }
             if failure != nil {
                 let laterClear = state.pendingClear
                 var restored: [String: Delta] = [:]
@@ -629,26 +690,33 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
                 try catalog.setMaintenanceValues([Self.migratedMetaKey: "1"])
                 return ids.count
             }
-            lock.withLock {
-                // 迁移期间的改动:目录里已经是迁移开始时那一份,改动原样作为待写落上去(整套清空的先清)。
-                state.pendingClear = state.migrationClear
-                state.pending = state.migrationOverlay
-                var sessionFlags: Flags = []
-                for flag in [Flags.sessionGivenUp, .sessionNetworkParked, .sessionStallParked]
-                where !state.legacy.ids(flag).isEmpty || state.migrationOverlay.values.contains(where: { $0.setFlags.contains(flag) }) {
-                    sessionFlags.insert(flag)
+            // 换存法等进行中的整库遍历走完(见 `Walk`);它们叠的仍是内存那一份。等满半分钟就照换(最坏那一趟少认几行)。
+            for attempt in 0... {
+                let switched = lock.withLock { () -> Bool in
+                    guard state.walkStarts.isEmpty || attempt >= 600 else { return false }
+                    // 迁移期间的改动:目录里已经是迁移开始时那一份,改动原样作为待写落上去(整套清空的先清)。
+                    state.pendingClear = state.migrationClear
+                    state.pending = state.migrationOverlay
+                    var sessionFlags: Flags = []
+                    for flag in [Flags.sessionGivenUp, .sessionNetworkParked, .sessionStallParked]
+                    where !state.legacy.ids(flag).isEmpty || state.migrationOverlay.values.contains(where: { $0.setFlags.contains(flag) }) {
+                        sessionFlags.insert(flag)
+                    }
+                    state.sessionFlagsSet = sessionFlags
+                    state.migrating = false
+                    state.migrationClear = []
+                    state.migrationOverlay = [:]
+                    state.legacy = LegacyState()
+                    state.storage = .catalog
+                    state.catalog = catalog
+                    state.reader = reader
+                    state.cache.removeAll()
+                    state.cacheGeneration &+= 1
+                    state.revision &+= 1
+                    return true
                 }
-                state.sessionFlagsSet = sessionFlags
-                state.migrating = false
-                state.migrationClear = []
-                state.migrationOverlay = [:]
-                state.legacy = LegacyState()
-                state.storage = .catalog
-                state.catalog = catalog
-                state.reader = reader
-                state.cache.removeAll()
-                state.cacheGeneration &+= 1
-                state.revision &+= 1
+                if switched { break }
+                try? await Task.sleep(for: .milliseconds(50))
             }
             await flushNow()
             log(String(

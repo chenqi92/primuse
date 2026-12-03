@@ -5,13 +5,123 @@ import XCTest
 @testable import Primuse
 
 @MainActor
+private final class TestMediaRemoteClient: MediaRemoteControlling {
+    var nowPlayingInfo: [String: Any]? {
+        didSet {
+            if nowPlayingInfo != nil {
+                nowPlayingInfoPublishCount += 1
+            }
+        }
+    }
+    var playbackState: MPNowPlayingPlaybackState = .unknown
+    private(set) var nowPlayingInfoPublishCount = 0
+    private(set) var availability: AudioPlayerService.RemoteCommandAvailability?
+    private(set) var availabilityApplyCount = 0
+    private(set) var supportedPlaybackRates: [Float] = []
+    private(set) var skipForwardInterval: Int?
+    private(set) var skipBackwardInterval: Int?
+    private(set) var skipForwardEnabled = false
+    private(set) var skipBackwardEnabled = false
+    private(set) var registeredTargetCount = 0
+    private(set) var removeAllTargetsCallCount = 0
+
+    var shuffleHandler: (@MainActor (MPShuffleType) -> MPRemoteCommandHandlerStatus)?
+    var repeatHandler: (@MainActor (MPRepeatType) -> MPRemoteCommandHandlerStatus)?
+    var playbackRateHandler: (@MainActor (Float) -> MPRemoteCommandHandlerStatus)?
+    var likeHandler: (@MainActor (Bool) -> MPRemoteCommandHandlerStatus)?
+
+    func setSupportedPlaybackRates(_ rates: [Float]) {
+        supportedPlaybackRates = rates
+    }
+
+    func setSkipIntervals(forward: Int, backward: Int) {
+        skipForwardInterval = forward
+        skipBackwardInterval = backward
+    }
+
+    func setSkipCommandsEnabled(forward: Bool, backward: Bool) {
+        skipForwardEnabled = forward
+        skipBackwardEnabled = backward
+    }
+
+    func applyCommandAvailability(_ availability: AudioPlayerService.RemoteCommandAvailability) {
+        self.availability = availability
+        availabilityApplyCount += 1
+        if availability.changePlaybackRate, supportedPlaybackRates.isEmpty {
+            supportedPlaybackRates = RemoteCommandTransportPolicy.supportedPlaybackRates
+        }
+    }
+
+    func registerPlayTarget(_ handler: @escaping @MainActor () -> MPRemoteCommandHandlerStatus) {
+        registeredTargetCount += 1
+    }
+
+    func registerPauseTarget(_ handler: @escaping @MainActor () -> MPRemoteCommandHandlerStatus) {
+        registeredTargetCount += 1
+    }
+
+    func registerTogglePlayPauseTarget(_ handler: @escaping @MainActor () -> MPRemoteCommandHandlerStatus) {
+        registeredTargetCount += 1
+    }
+
+    func registerNextTrackTarget(_ handler: @escaping @MainActor () -> MPRemoteCommandHandlerStatus) {
+        registeredTargetCount += 1
+    }
+
+    func registerPreviousTrackTarget(_ handler: @escaping @MainActor () -> MPRemoteCommandHandlerStatus) {
+        registeredTargetCount += 1
+    }
+
+    func registerChangePlaybackPositionTarget(_ handler: @escaping @MainActor (TimeInterval) -> MPRemoteCommandHandlerStatus) {
+        registeredTargetCount += 1
+    }
+
+    func registerLikeTarget(_ handler: @escaping @MainActor (Bool) -> MPRemoteCommandHandlerStatus) {
+        likeHandler = handler
+        registeredTargetCount += 1
+    }
+
+    func registerChangeShuffleModeTarget(_ handler: @escaping @MainActor (MPShuffleType) -> MPRemoteCommandHandlerStatus) {
+        shuffleHandler = handler
+        registeredTargetCount += 1
+    }
+
+    func registerChangeRepeatModeTarget(_ handler: @escaping @MainActor (MPRepeatType) -> MPRemoteCommandHandlerStatus) {
+        repeatHandler = handler
+        registeredTargetCount += 1
+    }
+
+    func registerChangePlaybackRateTarget(_ handler: @escaping @MainActor (Float) -> MPRemoteCommandHandlerStatus) {
+        playbackRateHandler = handler
+        registeredTargetCount += 1
+    }
+
+    func registerSkipForwardTarget(_ handler: @escaping @MainActor (TimeInterval?) -> MPRemoteCommandHandlerStatus) {
+        registeredTargetCount += 1
+    }
+
+    func registerSkipBackwardTarget(_ handler: @escaping @MainActor (TimeInterval?) -> MPRemoteCommandHandlerStatus) {
+        registeredTargetCount += 1
+    }
+
+    func removeAllTargets() {
+        removeAllTargetsCallCount += 1
+        registeredTargetCount = 0
+        shuffleHandler = nil
+        repeatHandler = nil
+        playbackRateHandler = nil
+        likeHandler = nil
+    }
+}
+
+@MainActor
 final class MediaRemoteCommandTests: XCTestCase {
     private var cleanups: [() -> Void] = []
 
-    override func tearDown() {
+    override func tearDown() async throws {
         for cleanup in cleanups.reversed() { cleanup() }
         cleanups.removeAll()
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeDefaults() throws -> UserDefaults {
@@ -29,17 +139,21 @@ final class MediaRemoteCommandTests: XCTestCase {
         return directory
     }
 
-    private func makePlayer(library: MusicLibrary? = nil) throws -> AudioPlayerService {
+    private func makePlayer(
+        library: MusicLibrary? = nil
+    ) throws -> (player: AudioPlayerService, mediaRemote: TestMediaRemoteClient) {
         let directory = makeDirectory()
         let defaults = try makeDefaults()
         let settings = PlaybackSettingsStore(
             defaults: defaults,
             cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
         )
+        let mediaRemote = TestMediaRemoteClient()
         let player = AudioPlayerService(
             library: library,
             playbackSettings: settings,
             playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            mediaRemote: mediaRemote,
             activateAudioSession: { _ in XCTFail("MediaRemote tests must not activate audio") }
         )
         let modes = ListeningPlayModeStore.shared.ledger
@@ -47,11 +161,12 @@ final class MediaRemoteCommandTests: XCTestCase {
         cleanups.append {
             player.currentSong = nil
             player.stop()
+            player.mediaRemote.removeAllTargets()
             player.persistPlaybackSession(flushImmediately: true)
             XCTAssertNil(persistence.drain().failureDescription)
             ListeningPlayModeStore.shared.update { $0 = modes }
         }
-        return player
+        return (player, mediaRemote)
     }
 
     private func makeSong(_ id: String = UUID().uuidString, genre: String? = nil) -> Song {
@@ -68,64 +183,114 @@ final class MediaRemoteCommandTests: XCTestCase {
         )
     }
 
-    func testShuffleAndRepeatCommandsSyncWithMediaRemoteCenter() throws {
-        let player = try makePlayer()
+    func testShuffleAndRepeatCommandsSyncAvailabilityWithoutRepublishingNowPlayingInfo() async throws {
+        let (player, mediaRemote) = try makePlayer()
+        try await Task.sleep(for: .milliseconds(30))
         let tracks = [makeSong("a"), makeSong("b")]
         player.setQueue(tracks, startAt: 0)
         player.currentSong = tracks[0]
         player.currentItemIsSpokenWord = false
         player.updateNowPlayingInfo()
 
-        let center = MPRemoteCommandCenter.shared()
-        XCTAssertTrue(center.changeShuffleModeCommand.isEnabled)
-        XCTAssertTrue(center.changeRepeatModeCommand.isEnabled)
+        XCTAssertEqual(mediaRemote.availability?.changeShuffleMode, true)
+        XCTAssertEqual(mediaRemote.availability?.changeRepeatMode, true)
+        let publishCountBefore = mediaRemote.nowPlayingInfoPublishCount
 
         XCTAssertEqual(player.handleRemoteChangeShuffleModeCommand(.items), .success)
         XCTAssertTrue(player.shuffleEnabled)
-        XCTAssertEqual(center.changeShuffleModeCommand.currentShuffleType, .items)
+        XCTAssertEqual(mediaRemote.availability?.shuffleType, .items)
 
         XCTAssertEqual(player.handleRemoteChangeShuffleModeCommand(.off), .success)
         XCTAssertFalse(player.shuffleEnabled)
-        XCTAssertEqual(center.changeShuffleModeCommand.currentShuffleType, .off)
+        XCTAssertEqual(mediaRemote.availability?.shuffleType, .off)
 
         XCTAssertEqual(player.handleRemoteChangeRepeatModeCommand(.one), .success)
         XCTAssertEqual(player.repeatMode, .one)
-        XCTAssertEqual(center.changeRepeatModeCommand.currentRepeatType, .one)
+        XCTAssertEqual(mediaRemote.availability?.repeatType, .one)
 
         XCTAssertEqual(player.handleRemoteChangeRepeatModeCommand(.all), .success)
         XCTAssertEqual(player.repeatMode, .all)
-        XCTAssertEqual(center.changeRepeatModeCommand.currentRepeatType, .all)
+        XCTAssertEqual(mediaRemote.availability?.repeatType, .all)
 
         XCTAssertEqual(player.handleRemoteChangeRepeatModeCommand(.off), .success)
         XCTAssertEqual(player.repeatMode, .off)
-        XCTAssertEqual(center.changeRepeatModeCommand.currentRepeatType, .off)
+        XCTAssertEqual(mediaRemote.availability?.repeatType, .off)
+
+        XCTAssertEqual(mediaRemote.nowPlayingInfoPublishCount, publishCountBefore)
     }
 
-    func testPlaybackRateCommandRespectsOutputModeAndSpokenWord() throws {
-        let player = try makePlayer()
+    func testSetQueueModeSwitchUpdatesAvailabilityWithoutPublishingStaleSongAndIndex() async throws {
+        let (player, mediaRemote) = try makePlayer()
+        try await Task.sleep(for: .milliseconds(30))
+        let music = makeSong("music-old")
+        player.setQueue([music], startAt: 0)
+        player.currentSong = music
+        player.shuffleEnabled = true
+        player.updateNowPlayingInfo()
+
+        XCTAssertEqual(mediaRemote.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, music.title)
+        XCTAssertEqual(mediaRemote.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackQueueIndex] as? Int, 0)
+        let publishCountBefore = mediaRemote.nowPlayingInfoPublishCount
+
+        let chapter1 = makeSong("book-1", genre: "Audiobook")
+        let chapter2 = makeSong("book-2", genre: "Audiobook")
+        player.setQueue([chapter1, chapter2], startAt: 1)
+
+        XCTAssertFalse(player.shuffleEnabled)
+        XCTAssertEqual(mediaRemote.availability?.shuffleType, .off)
+        XCTAssertEqual(mediaRemote.nowPlayingInfoPublishCount, publishCountBefore)
+        XCTAssertEqual(mediaRemote.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackQueueIndex] as? Int, 0)
+    }
+
+    func testNoOpRemoteShuffleAndRepeatLeaveEachTrackStopAndLedgerUntouched() async throws {
+        let (player, mediaRemote) = try makePlayer()
+        try await Task.sleep(for: .milliseconds(30))
+        let tracks = [makeSong("car-a"), makeSong("car-b")]
+        player.setQueue(tracks, startAt: 0)
+        player.currentSong = tracks[0]
+        player.shuffleEnabled = false
+        player.repeatMode = .off
+        player.eachTrackStop = .stay
+        player.updateNowPlayingInfo()
+
+        let ledgerBefore = ListeningPlayModeStore.shared.ledger
+        let publishCountBefore = mediaRemote.nowPlayingInfoPublishCount
+
+        XCTAssertEqual(player.handleRemoteChangeShuffleModeCommand(.off), .success)
+        XCTAssertEqual(player.eachTrackStop, .stay)
+        XCTAssertEqual(ListeningPlayModeStore.shared.ledger, ledgerBefore)
+        XCTAssertEqual(mediaRemote.nowPlayingInfoPublishCount, publishCountBefore)
+
+        XCTAssertEqual(player.handleRemoteChangeRepeatModeCommand(.off), .success)
+        XCTAssertEqual(player.eachTrackStop, .stay)
+        XCTAssertEqual(ListeningPlayModeStore.shared.ledger, ledgerBefore)
+        XCTAssertEqual(mediaRemote.nowPlayingInfoPublishCount, publishCountBefore)
+
+        XCTAssertEqual(player.handleRemoteChangeRepeatModeCommand(.all), .success)
+        XCTAssertNil(player.eachTrackStop)
+        XCTAssertEqual(player.repeatMode, .all)
+        XCTAssertEqual(mediaRemote.availability?.repeatType, .all)
+    }
+
+    func testPlaybackRateCommandIsSpokenWordOnlyAndExcludesSystemAudio() async throws {
+        let (player, mediaRemote) = try makePlayer()
+        try await Task.sleep(for: .milliseconds(30))
         let song = makeSong("rate-music")
         player.setQueue([song], startAt: 0)
         player.currentSong = song
         player.currentItemIsSpokenWord = false
 
-        player.playbackSettings.outputMode = .highFidelity
-        player.updateNowPlayingInfo()
-        let center = MPRemoteCommandCenter.shared()
-        XCTAssertFalse(center.changePlaybackRateCommand.isEnabled)
-        XCTAssertEqual(player.handleRemoteChangePlaybackRateCommand(1.25), .commandFailed)
-
         player.playbackSettings.outputMode = .effects
         player.updateNowPlayingInfo()
-        XCTAssertTrue(center.changePlaybackRateCommand.isEnabled)
-        XCTAssertEqual(
-            center.changePlaybackRateCommand.supportedPlaybackRates.map(\.floatValue),
-            RemoteCommandTransportPolicy.supportedPlaybackRates
-        )
-        XCTAssertEqual(player.handleRemoteChangePlaybackRateCommand(1.25), .success)
-        XCTAssertEqual(player.playbackSettings.playbackRate, 1.25, accuracy: 0.001)
-        XCTAssertEqual(player.handleRemoteChangePlaybackRateCommand(0), .commandFailed)
+        XCTAssertEqual(mediaRemote.availability?.changePlaybackRate, false)
+        XCTAssertEqual(player.handleRemoteChangePlaybackRateCommand(1.25), .commandFailed)
+        XCTAssertEqual(player.playbackSettings.playbackRate, 1.0, accuracy: 0.001)
 
-        // Spoken word allows rate adjustments regardless of music output mode and disables shuffle.
+        player.playbackSettings.outputMode = .highFidelity
+        player.updateNowPlayingInfo()
+        XCTAssertEqual(mediaRemote.availability?.changePlaybackRate, false)
+        XCTAssertEqual(player.handleRemoteChangePlaybackRateCommand(1.25), .commandFailed)
+
         let chapter = makeSong("rate-book", genre: "Audiobook")
         player.setQueue([chapter], startAt: 0)
         player.currentSong = chapter
@@ -134,41 +299,122 @@ final class MediaRemoteCommandTests: XCTestCase {
             cleanups.append { SpokenWordStore.shared.setPlaybackRate(nil, forBookID: bookID) }
         }
         player.playbackSettings.outputMode = .highFidelity
+        player.isSystemAudioPlaybackActive = false
         player.updateNowPlayingInfo()
-        XCTAssertTrue(center.changePlaybackRateCommand.isEnabled)
-        XCTAssertFalse(center.changeShuffleModeCommand.isEnabled)
+        XCTAssertEqual(mediaRemote.availability?.changePlaybackRate, true)
+        XCTAssertEqual(mediaRemote.supportedPlaybackRates, RemoteCommandTransportPolicy.supportedPlaybackRates)
+        XCTAssertEqual(mediaRemote.availability?.changeShuffleMode, false)
         XCTAssertEqual(player.handleRemoteChangeShuffleModeCommand(.items), .commandFailed)
+        XCTAssertEqual(player.handleRemoteChangePlaybackRateCommand(0), .commandFailed)
         XCTAssertEqual(player.handleRemoteChangePlaybackRateCommand(1.5), .success)
+        XCTAssertEqual(player.currentSpokenWordRate, 1.5, accuracy: 0.001)
+
+        player.isSystemAudioPlaybackActive = true
+        player.updateNowPlayingInfo()
+        XCTAssertEqual(mediaRemote.availability?.changePlaybackRate, false)
+        XCTAssertEqual(player.handleRemoteChangePlaybackRateCommand(1.25), .commandFailed)
         XCTAssertEqual(player.currentSpokenWordRate, 1.5, accuracy: 0.001)
     }
 
-    func testLikeCommandWorksCrossPlatformIncludingMacOS() async throws {
+    func testRemotePlaybackRateAppliesOnceWithoutDoublePublish() async throws {
+        let (player, mediaRemote) = try makePlayer()
+        try await Task.sleep(for: .milliseconds(30))
+        let chapter = makeSong("rate-once-book", genre: "Audiobook")
+        player.setQueue([chapter], startAt: 0)
+        player.currentSong = chapter
+        player.currentItemIsSpokenWord = true
+        if let bookID = player.currentBookID {
+            cleanups.append { SpokenWordStore.shared.setPlaybackRate(nil, forBookID: bookID) }
+        }
+        player.updateNowPlayingInfo()
+        try await Task.sleep(for: .milliseconds(30))
+
+        var rateChangeEventCount = 0
+        player.audioEngine.onMusicHapticsLifecycleEvent = { event in
+            if case .rateChanged = event { rateChangeEventCount += 1 }
+        }
+        let publishCountBefore = mediaRemote.nowPlayingInfoPublishCount
+
+        XCTAssertEqual(player.handleRemoteChangePlaybackRateCommand(1.5), .success)
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(player.audioEngine.playbackRate, 1.5, accuracy: 0.001)
+        XCTAssertEqual(rateChangeEventCount, 1)
+        XCTAssertEqual(mediaRemote.nowPlayingInfoPublishCount, publishCountBefore + 1)
+    }
+
+    func testLikeCommandIndependenceOnMacOSAndLiveSyncFromLibrary() async throws {
         let libraryDir = makeDirectory()
         let library = MusicLibrary(storageDirectory: libraryDir)
         await library.whenReady()
         let track = makeSong("like-track")
         library.addSongs([track])
 
-        let player = try makePlayer(library: library)
+        let (player, mediaRemote) = try makePlayer(library: library)
+        try await Task.sleep(for: .milliseconds(30))
         player.setQueue([track], startAt: 0)
         player.currentSong = track
         player.playbackSettings.lockScreenShowsLike = true
         player.updateNowPlayingInfo()
 
-        let center = MPRemoteCommandCenter.shared()
-        XCTAssertTrue(center.likeCommand.isEnabled)
-        XCTAssertFalse(center.likeCommand.isActive)
+        XCTAssertEqual(mediaRemote.availability?.like, true)
+        XCTAssertEqual(mediaRemote.availability?.likeIsActive, false)
 
         XCTAssertEqual(player.handleRemoteLikeCommand(isNegative: false), .success)
         XCTAssertTrue(library.isLiked(songID: track.id))
-        XCTAssertTrue(center.likeCommand.isActive)
+        XCTAssertEqual(mediaRemote.availability?.likeIsActive, true)
 
         XCTAssertEqual(player.handleRemoteLikeCommand(isNegative: true), .success)
         XCTAssertFalse(library.isLiked(songID: track.id))
-        XCTAssertFalse(center.likeCommand.isActive)
+        XCTAssertEqual(mediaRemote.availability?.likeIsActive, false)
+
+        library.toggleLiked(songID: track.id)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(library.isLiked(songID: track.id))
+        XCTAssertEqual(mediaRemote.availability?.likeIsActive, true)
+
+        library.toggleLiked(songID: track.id)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(library.isLiked(songID: track.id))
+        XCTAssertEqual(mediaRemote.availability?.likeIsActive, false)
 
         player.playbackSettings.lockScreenShowsLike = false
         player.updateNowPlayingInfo()
-        XCTAssertFalse(center.likeCommand.isEnabled)
+        #if os(macOS)
+        XCTAssertEqual(mediaRemote.availability?.like, true)
+        #else
+        XCTAssertEqual(mediaRemote.availability?.like, false)
+        #endif
+    }
+
+    func testSetupRemoteCommandsReplacesTargetsWithoutLeaking() async throws {
+        let (player, mediaRemote) = try makePlayer()
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(mediaRemote.registeredTargetCount, 12)
+        XCTAssertNotNil(mediaRemote.shuffleHandler)
+        XCTAssertNotNil(mediaRemote.repeatHandler)
+        XCTAssertNotNil(mediaRemote.playbackRateHandler)
+        XCTAssertNotNil(mediaRemote.likeHandler)
+        let removesBefore = mediaRemote.removeAllTargetsCallCount
+
+        player.setupRemoteCommands()
+        XCTAssertEqual(mediaRemote.removeAllTargetsCallCount, removesBefore + 1)
+        XCTAssertEqual(mediaRemote.registeredTargetCount, 12)
+
+        let track = makeSong("wired-track")
+        player.setQueue([track], startAt: 0)
+        player.currentSong = track
+        XCTAssertEqual(mediaRemote.shuffleHandler?(.items), .success)
+        XCTAssertTrue(player.shuffleEnabled)
+        XCTAssertEqual(mediaRemote.repeatHandler?(.one), .success)
+        XCTAssertEqual(player.repeatMode, .one)
+        XCTAssertEqual(mediaRemote.playbackRateHandler?(1.5), .commandFailed)
+
+        mediaRemote.removeAllTargets()
+        XCTAssertEqual(mediaRemote.registeredTargetCount, 0)
+        XCTAssertNil(mediaRemote.shuffleHandler)
+        XCTAssertNil(mediaRemote.repeatHandler)
+        XCTAssertNil(mediaRemote.playbackRateHandler)
+        XCTAssertNil(mediaRemote.likeHandler)
     }
 }

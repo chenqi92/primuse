@@ -1893,6 +1893,10 @@
 "library_preparing" = "Preparando sua biblioteca…";
 "library_upgrade_failed_title" = "Não foi possível abrir a biblioteca";
 "library_upgrade_failed_message" = "Suas músicas, playlists e histórico de reprodução continuam neste dispositivo. Nada foi apagado. Verifique se há espaço livre e depois feche e abra o app novamente.";
+"library_upgrade_rebuilding_groups" = "Organizando álbuns e artistas…";
+"library_upgrade_keep_open_hint" = "Atualizando a biblioteca para esta versão. Mantenha o app aberto.";
+"library_snapshot_updating_title" = "Atualizando sua biblioteca…";
+"library_snapshot_keep_open_hint" = "Aplicando atualização da biblioteca. Mantenha o app aberto.";
 "library_add_quick_access" = "Adicionar aos favoritos";
 "library_browse" = "Navegar na Biblioteca";
 "library_browse_flat" = "Plana";
@@ -2708,7 +2712,7 @@
 "player_blur_inactive_lyrics_description" = "Desfoque levemente as letras sincronizadas além da linha atual para enfatizar o que está tocando.";
 "player_lyrics_motion" = "Troca de linha";
 "player_lyrics_motion_pulse" = "Pulsação";
-"player_lyrics_motion_description" = "Pulsação: a linha atual aumenta, oscila suavemente e volta ao tamanho de destaque. Cascata: ao trocar de linha, a letra abaixo acompanha uma linha após a outra e se acomoda com um leve efeito de mola; quanto mais longe da linha atual, mais apagada e desfocada. Suave: toda a letra rola junta até a próxima linha. Com Reduzir Movimento, Modo de Pouca Energia ou o aparelho quente, sempre é usado Suave.";
+"player_lyrics_motion_description" = "Pulsação: a linha atual aumenta, oscila suavemente e volta ao tamanho de destaque. Cascata: ao trocar de linha, a letra abaixo acompanha uma linha após a outra e se acomoda com um leve efeito de mola; quanto mais longe da linha atual, mais apagada. Suave: toda a letra rola junta até a próxima linha. Com Reduzir Movimento, Modo de Pouca Energia ou o aparelho quente, sempre é usado Suave.";
 "player_lyrics_motion_standard" = "Suave";
 "player_lyrics_motion_cascade" = "Cascata";
 "player_current_lyric_color" = "Cor da linha atual";
@@ -6430,7 +6434,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Esta letra não cabe em texto LRC";
 "lyrics_editor_source_text_unavailable_title" = "Não é possível editar como texto LRC";
 "lyrics_editor_source_text_unavailable_message" = "Esta letra tem tempos por palavra, traduções, vocais de apoio ou estrutura TTML que seriam perdidos em texto LRC.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Esta letra tem tempos por palavra, traduções, vocais de apoio ou estrutura TTML que seriam perdidos em texto LRC. Você pode editar o arquivo original diretamente em “Origens das letras”.";
+"lyrics_editor_source_text_unavailable_sources_message" = "Esta letra tem finais explícitos por palavra, traduções, vocais de apoio ou estrutura TTML que seriam perdidos em texto LRC (os inícios por palavra são mantidos). Edite a origem TTML ou converta para texto LRC.";
+"lyrics_editor_edit_ttml_source" = "Editar código TTML";
+"lyrics_editor_convert_lrc_source" = "Converter para texto LRC";
 "lyrics_sources_title" = "Origens das letras";
 "lyrics_sources_loading" = "Procurando arquivos de letras…";
 "lyrics_sources_count %lld" = "Fontes de letras: %lld";

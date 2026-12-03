@@ -1259,7 +1259,7 @@ struct LibraryReadyContent<Content: View>: View {
     private var showsContent: Bool {
         switch policy {
         case .always: true
-        case .catalog, .legacy: !library.upgradeMigrationState.showsProgressUI && (library.isUsable || library.isReady)
+        case .catalog, .legacy: !library.showsCatalogProgressUI && (library.isUsable || library.isReady)
         }
     }
 
@@ -1267,8 +1267,11 @@ struct LibraryReadyContent<Content: View>: View {
         ZStack {
             if showsContent {
                 content()
-            } else if policy != .always && library.upgradeMigrationState.showsProgressUI {
-                CatalogUpgradeMigrationProgressView(state: library.upgradeMigrationState)
+            } else if policy != .always && library.showsCatalogProgressUI {
+                CatalogUpgradeMigrationProgressView(
+                    state: library.upgradeMigrationState,
+                    replaceState: library.snapshotReplaceState
+                )
             } else {
                 Group {
                     if let startupSearch, !startupSearch.matches.isEmpty {

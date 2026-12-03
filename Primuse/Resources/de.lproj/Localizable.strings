@@ -752,6 +752,10 @@
 "library_preparing" = "Mediathek wird vorbereitet …";
 "library_upgrade_failed_title" = "Mediathek konnte nicht geöffnet werden";
 "library_upgrade_failed_message" = "Deine Musik, Playlists und dein Hörverlauf befinden sich weiterhin auf diesem Gerät. Es wurde nichts gelöscht. Stelle sicher, dass genügend Speicherplatz frei ist, und beende und öffne die App dann erneut.";
+"library_upgrade_rebuilding_groups" = "Alben und Künstler werden geordnet …";
+"library_upgrade_keep_open_hint" = "Mediathek wird für diese Version aktualisiert. Bitte die App geöffnet lassen.";
+"library_snapshot_updating_title" = "Mediathek wird aktualisiert …";
+"library_snapshot_keep_open_hint" = "Mediatheksdaten werden übernommen. Bitte die App geöffnet lassen.";
 "cache_size" = "Cachegröße";
 "clear_cache" = "Cache leeren";
 "clear_cache_confirm" = "Alle zwischengespeicherten Dateien löschen?";
@@ -3553,7 +3557,7 @@
 "player_blur_inactive_lyrics_description" = "Synchronisierte Liedtexte außer der aktuellen Zeile werden leicht weichgezeichnet, damit die aktuelle Zeile hervorsticht.";
 "player_lyrics_motion" = "Zeilenwechsel";
 "player_lyrics_motion_pulse" = "Pulsieren";
-"player_lyrics_motion_description" = "Pulsieren: Die aktuelle Zeile wird größer, federt sanft zurück und nimmt ihre hervorgehobene Größe an. Kaskade: Beim Zeilenwechsel folgen die Zeilen darunter nacheinander und federn sanft ein; je weiter eine Zeile von der aktuellen entfernt ist, desto blasser und unschärfer. Fließend: Der ganze Text scrollt gemeinsam zur nächsten Zeile. Bei „Bewegung reduzieren“, im Stromsparmodus oder bei heißem Gerät immer Fließend.";
+"player_lyrics_motion_description" = "Pulsieren: Die aktuelle Zeile wird größer, federt sanft zurück und nimmt ihre hervorgehobene Größe an. Kaskade: Beim Zeilenwechsel folgen die Zeilen darunter nacheinander und federn sanft ein; je weiter eine Zeile von der aktuellen entfernt ist, desto blasser. Fließend: Der ganze Text scrollt gemeinsam zur nächsten Zeile. Bei „Bewegung reduzieren“, im Stromsparmodus oder bei heißem Gerät immer Fließend.";
 "player_lyrics_motion_standard" = "Fließend";
 "player_lyrics_motion_cascade" = "Kaskade";
 "screen_idle_title" = "Bildschirm beim Abspielen anlassen";
@@ -6524,7 +6528,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Dieser Songtext passt nicht in LRC-Text";
 "lyrics_editor_source_text_unavailable_title" = "Nicht als LRC-Text bearbeitbar";
 "lyrics_editor_source_text_unavailable_message" = "Dieser Songtext enthält wortgenaue Zeiten, Übersetzungen, Hintergrundgesang oder TTML-Struktur, die als LRC-Text verloren gingen.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Dieser Songtext enthält wortgenaue Zeiten, Übersetzungen, Hintergrundgesang oder TTML-Struktur, die als LRC-Text verloren gingen. Unter „Songtextquellen“ kannst du die Originaldatei direkt bearbeiten.";
+"lyrics_editor_source_text_unavailable_sources_message" = "Dieser Songtext enthält explizite Wortenden, Übersetzungen, Hintergrundgesang oder TTML-Struktur, die als LRC-Text entfallen (Wort-Startzeiten bleiben erhalten). Bearbeite direkt den TTML-Quelltext oder wandle ihn in LRC-Text um.";
+"lyrics_editor_edit_ttml_source" = "TTML-Quelltext bearbeiten";
+"lyrics_editor_convert_lrc_source" = "Als LRC-Text bearbeiten";
 "lyrics_sources_title" = "Songtextquellen";
 "lyrics_sources_loading" = "Songtextdateien werden gesucht …";
 "lyrics_sources_count %lld" = "Liedtextquellen: %lld";

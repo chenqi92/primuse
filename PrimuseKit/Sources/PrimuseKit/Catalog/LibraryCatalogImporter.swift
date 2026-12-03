@@ -337,7 +337,9 @@ extension LibraryCatalog {
     /// 不算待建:它们不再补建,不然每一轮空闲都会重建一遍又验证失败。
     static func notePendingSortIndexes(in db: Database) throws {
         let existing = try Set(String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
+        // 标题的二进制键索引与普通的后台索引不会被隔离:缺了就是待建。
         let wanted = try LibraryCatalogSchema.localizedIndexNames.subtracting(quarantinedIndexNames(in: db))
+            .union([LibraryCatalogSchema.keyedTitleIndexName]).union(LibraryCatalogSchema.plainBackgroundIndexNames)
         if wanted.isSubset(of: existing) {
             try removeMeta(MetaKey.sortIndexesPending, in: db)
         } else {
@@ -347,7 +349,10 @@ extension LibraryCatalog {
 
     /// 还有没建的本地化排序索引(迁移后的艺人、专辑、文件名;系统或语言变了之后拆掉的全部)。
     public func hasPendingSortIndexes() throws -> Bool {
-        try pool.read { db in try Self.metaValue(MetaKey.sortIndexesPending, in: db) == "1" }
+        if try pool.read({ db in try Self.metaValue(MetaKey.sortIndexesPending, in: db) == "1" }) { return true }
+        // 专辑墙、艺人列表的键还没补齐(或旧版写进来的行没补、系统升级后要重算)也算:同一条空闲维护去做。
+        // 标题主体的键还没验证过(`LibraryCatalog+MatchKeys.swift`)也算。
+        return try hasPendingNameSortKeyWork() || hasPendingMatchKeyWork()
     }
 
     /// 这一条排序的覆盖索引此刻能不能用。待建记号没立,都在;立着,看那一条本身在不在:缺的那几种排序
@@ -355,6 +360,8 @@ extension LibraryCatalog {
     /// 隔离中的索引任何时候都不可用(已拆掉,也不会补建)。
     func sortIndexIsAvailable(named name: String) throws -> Bool {
         try pool.read { db in
+            // 标题的二进制键索引不受隔离与待建记号管:在不在就是看它在不在(建索引是一个事务,在就是建好了)。
+            if name == LibraryCatalogSchema.keyedTitleIndexName { return try Self.indexExists(name, in: db) }
             if try Self.quarantinedIndexNames(in: db).contains(name) { return false }
             guard try Self.metaValue(MetaKey.sortIndexesPending, in: db) == "1" else { return true }
             return try Bool.fetchOne(
@@ -382,12 +389,21 @@ extension LibraryCatalog {
     @discardableResult
     public func buildPendingSortIndexes(
         isCancelled: () -> Bool = { false },
-        onIndexBuilt: (LocalizedIndexBuild) throws -> Void = { _ in }
+        onIndexBuilt: (LocalizedIndexBuild) throws -> Void = { _ in },
+        onNameKeysSwitched: (NameSortKeySwitch) throws -> Void = { _ in },
+        onMatchKeysVerified: (MatchKeyVerification) throws -> Void = { _ in }
     ) throws -> Bool {
+        // 专辑墙、艺人列表的键先补(行数比歌曲表少一个量级,墙的整表排序最先恢复),让路了就下一轮接着做。
+        guard try runNameSortKeyWork(isCancelled: isCancelled, onSwitched: onNameKeysSwitched) else { return false }
         let missing = try pool.read { db -> [(name: String, sql: String)] in
             let existing = try Set(String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
             let quarantined = try Self.quarantinedIndexNames(in: db)
-            return LibraryCatalogSchema.localizedIndexes.filter { !existing.contains($0.name) && !quarantined.contains($0.name) }
+            // 标题的二进制键索引排在最前(建它不调比较器,最快);它不进隔离名单,旧的 `song_sort_title` 被隔离也不挡它。
+            let keyed = LibraryCatalogSchema.sortIndexes.filter { $0.name == LibraryCatalogSchema.keyedTitleIndexName }
+            // 普通的后台索引(MV、每源计数)紧随其后(一遍整表扫,不调比较器);它们同样不进隔离名单。
+            return (keyed + LibraryCatalogSchema.plainBackgroundIndexes + LibraryCatalogSchema.localizedIndexes).filter {
+                !existing.contains($0.name) && !quarantined.contains($0.name)
+            }
         }
         for (position, index) in missing.enumerated() {
             if isCancelled() { return false }
@@ -397,11 +413,17 @@ extension LibraryCatalog {
                       try Self.metaValue(MetaKey.sortIndexesDeferred, in: db) != "1" else { return false }
                 // 读到「缺」到写进来之间被隔离了(验证或写入失败):这一条不建,接着下一条。
                 if try Self.quarantinedIndexNames(in: db).contains(index.name) { return nil }
-                // 新建的索引还没验证过:去掉「已验证」记号,与建索引同一个事务(被杀就一起回滚)。
-                try Self.removeMeta(MetaKey.indexVerifiedIdentity, in: db)
+                let isKeyedTitle = index.name == LibraryCatalogSchema.keyedTitleIndexName
+                // 新建的本地化索引还没验证过:去掉「已验证」记号,与建索引同一个事务(被杀就一起回滚)。
+                // 标题的二进制键索引与普通的后台索引没有可验证的(没有本地化比较),不动这个记号(也不碰隔离与重验)。
+                if !isKeyedTitle, !LibraryCatalogSchema.plainBackgroundIndexNames.contains(index.name) {
+                    try Self.removeMeta(MetaKey.indexVerifiedIdentity, in: db)
+                }
                 // 用连接平常的页缓存建(见 `createIndexesProfiled`:页缓存大了内存峰值随曲库变大)。
                 // IF NOT EXISTS:别的打开方已经补上了就什么也不做。
                 try LibraryCatalogImportProfile.measure("sortIndexes.\(index.name)") { try db.execute(sql: index.sql) }
+                // 切换:新索引建好的同一个事务里拆旧的标题索引,要么都发生要么都没发生。
+                if isKeyedTitle { try Self.dropLegacyTitleIndex(in: db) }
                 return true
             }
             guard let built else { continue }
@@ -417,7 +439,8 @@ extension LibraryCatalog {
             ))
         }
         try pool.write { db in try Self.notePendingSortIndexes(in: db) }
-        return true
+        // 索引都回来之后,歌单占位按标题主体找歌用的键验证一遍(每批一个写事务,让路了下一轮接着做)。
+        return try runMatchKeyWork(isCancelled: isCancelled, onVerified: onMatchKeysVerified)
     }
 
     /// 从 v3 升上来、专辑的发行类别还欠补算(`backfillReleaseCategories`)。

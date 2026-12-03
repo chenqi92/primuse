@@ -154,7 +154,28 @@ public enum ServerCatalogDeletionConfirmationPolicy {
         authority: CatalogDeletionAuthority = .confirmationRequired,
         removalMode: ServerCatalogRemovalMode = .confirmFirst
     ) -> Plan {
-        let missing = existingSongIDs.subtracting(authoritativeSongIDs)
+        plan(
+            missing: existingSongIDs.subtracting(authoritativeSongIDs),
+            existingCount: existingSongIDs.count,
+            previousMissingCounts: previousMissingCounts,
+            previousEvidenceRevision: previousEvidenceRevision,
+            currentRevision: currentRevision,
+            authority: authority,
+            removalMode: removalMode
+        )
+    }
+
+    /// 同上，但调用方只交「这一轮缺席的 id」和「库里这个源现有多少行」：几十万首的源不必为了求差集
+    /// 同时握着两份整源的 id 集合（分批提交时缺席的 id 是流式比出来的，见 `ScanService+PagedCommitBatches`）。
+    public static func plan(
+        missing: Set<String>,
+        existingCount: Int,
+        previousMissingCounts: [String: Int],
+        previousEvidenceRevision: String?,
+        currentRevision: String?,
+        authority: CatalogDeletionAuthority = .confirmationRequired,
+        removalMode: ServerCatalogRemovalMode = .confirmFirst
+    ) -> Plan {
         guard !missing.isEmpty else {
             // Nothing is absent, so no evidence is carried forward. Rows that
             // came back clear their history along with it.
@@ -167,7 +188,7 @@ public enum ServerCatalogDeletionConfirmationPolicy {
             && currentRevision == previousEvidenceRevision
 
         let isMassDisappearance = missing.count >= massDisappearanceFloor
-            && Double(missing.count) >= Double(existingSongIDs.count) * massDisappearanceRatio
+            && Double(missing.count) >= Double(existingCount) * massDisappearanceRatio
         let witnessBar = requiredWitnesses(
             for: authority,
             isMassDisappearance: isMassDisappearance,

@@ -436,9 +436,8 @@ public enum LibraryGroupingReference {
                 sourceID: first.sourceID
             ))
         }
-        albums.sort { lhs, rhs in
-            autoreleasepool { lhs.title.localizedCompare(rhs.title) == .orderedAscending }
-        }
+        // 专辑墙的先后:名字的二进制排序键(`LibrarySortKey`),键相同保持首次出现的先后;与目录的 `ORDER BY titleSortKey, firstRowid` 一致。
+        albums = LibrarySortKey.ordered(albums) { $0.title }
         guard !cancellationCheck() else { return nil }
 
         // Artists ── every contributor participates while album grouping stays
@@ -515,9 +514,7 @@ public enum LibraryGroupingReference {
             ))
         }
         artistEntries = []
-        artists.sort { lhs, rhs in
-            autoreleasepool { lhs.name.localizedCompare(rhs.name) == .orderedAscending }
-        }
+        artists = LibrarySortKey.ordered(artists) { $0.name }
         guard !cancellationCheck() else { return nil }
 
         // 逐首入库时只看得见自己那一行, albumID 可能停在未合并的旧值。整库
