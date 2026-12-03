@@ -82,28 +82,16 @@ extension AudioPlayerService {
         #if os(iOS)
         publishLyricsActivityProbe()
         #endif
-        let actualPlaybackIsActive = isPlaybackActuallyActive
+        let (projection, actualPlaybackIsActive) = currentNowPlayingProjection()
         lastPublishedPlaybackWasActive = actualPlaybackIsActive
-        // 原生播客流由 AVPlayer 自己变速(`applyPlaybackRate`),照实发布;其余系统播放器
-        // 只放 1×,要变速会先退回 PCM 引擎。
-        let preferredRate = !isSystemAudioPlaybackActive || systemAudioUsesNativePodcastStream
-            ? Double(requestedPlaybackRate)
-            : 1
-        let projection = NowPlayingPlaybackProjectionPolicy.projection(
-            hasCurrentItem: currentSong != nil,
-            isPlaying: actualPlaybackIsActive,
-            isLoading: isLoading,
-            preferredPlaybackRate: preferredRate
-        )
         synchronizeRemoteCommandAvailability(projection)
 
         guard let song = currentSong else {
             clearNowPlayingInfo()
             return
         }
-        let nowPlayingCenter = MPNowPlayingInfoCenter.default()
         defer {
-            synchronizeSystemPlaybackState(projection.playbackRate > 0 ? .playing : .paused, with: nowPlayingCenter)
+            synchronizeSystemPlaybackState(projection.playbackRate > 0 ? .playing : .paused)
         }
 
         #if os(iOS)
@@ -131,7 +119,7 @@ extension AudioPlayerService {
             info[MPMediaItemPropertyArtist] = lyricsPresentation.artist
             info[MPNowPlayingInfoPropertyPlaybackRate] = projection.playbackRate
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsedTime
-            nowPlayingCenter.nowPlayingInfo = info
+            mediaRemote.nowPlayingInfo = info
             logCarPlayNowPlayingSnapshot(info, event: "publish.lyrics")
             cachedNowPlayingInfo = info
             lastPublishedLockScreenLyricsPresentation = lyricsPresentation
@@ -186,7 +174,7 @@ extension AudioPlayerService {
         } else if NowPlayingArtworkPublicationPolicy.shouldReuseArtwork(
             ownedBy: publishedArtworkSongID,
             for: currentSong?.id
-        ), let existingArtwork = cachedNowPlayingArtwork ?? (nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork) {
+        ), let existingArtwork = cachedNowPlayingArtwork ?? (mediaRemote.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork) {
             info[MPMediaItemPropertyArtwork] = existingArtwork
         } else if let songID = currentSong?.id,
                   let cachedArtwork = nowPlayingArtworkCache.object(forKey: Self.systemArtworkCacheKey(for: currentSong) as NSString) {
@@ -203,7 +191,7 @@ extension AudioPlayerService {
             nowPlayingArtworkRevision &+= 1
         }
         lockScreenMotionArtworkPublisher.decorate(&info, song: song, player: self)
-        nowPlayingCenter.nowPlayingInfo = info
+        mediaRemote.nowPlayingInfo = info
         logCarPlayNowPlayingSnapshot(info, event: "publish.full")
         logNowPlayingPublishIfNeeded(info, songID: song.id, songTitle: song.title)
         cachedNowPlayingInfo = info
@@ -259,15 +247,15 @@ extension AudioPlayerService {
         return resolution
     }
 
-    private func synchronizeSystemPlaybackState(_ state: MPNowPlayingPlaybackState, with center: MPNowPlayingInfoCenter) {
+    private func synchronizeSystemPlaybackState(_ state: MPNowPlayingPlaybackState) {
         #if os(iOS) && targetEnvironment(simulator)
         // Duo 模拟器的 Core Audio 输出运行时，MediaRemote 仍可能把播放会话记为暂停。
         guard #available(iOS 27, *) else { return }
         let mixesWithOthers = AVAudioSession.sharedInstance().categoryOptions.contains(.mixWithOthers)
         let desired: MPNowPlayingPlaybackState = mixesWithOthers ? .stopped : state
-        if center.playbackState != desired { center.playbackState = desired }
+        if mediaRemote.playbackState != desired { mediaRemote.playbackState = desired }
         #elseif os(macOS)
-        center.playbackState = state
+        mediaRemote.playbackState = state
         #endif
     }
 
@@ -315,10 +303,9 @@ extension AudioPlayerService {
         NowPlayingTimelineRegistry.states[ObjectIdentifier(self)] = nil
         invalidateCachedNowPlayingInfo()
         lockScreenMotionArtworkPublisher.reset()
-        let nowPlayingCenter = MPNowPlayingInfoCenter.default()
-        nowPlayingCenter.nowPlayingInfo = nil
+        mediaRemote.nowPlayingInfo = nil
         logCarPlayNowPlayingSnapshot(nil, event: "publish.clear")
-        synchronizeSystemPlaybackState(.stopped, with: nowPlayingCenter)
+        synchronizeSystemPlaybackState(.stopped)
     }
 
     /// 远程控制中心各命令的可用性投影。每个属性写入都是一次 MediaRemote
@@ -337,15 +324,43 @@ extension AudioPlayerService {
         let skipBackward: Bool
         let like: Bool
         let likeIsActive: Bool
+        let changeShuffleMode: Bool
+        let shuffleType: RemoteShuffleType
+        let changeRepeatMode: Bool
+        let repeatType: RemoteRepeatType
+        let changePlaybackRate: Bool
+    }
+
+    private func currentNowPlayingProjection() -> (
+        projection: NowPlayingPlaybackProjection,
+        actualPlaybackIsActive: Bool
+    ) {
+        let actualPlaybackIsActive = isPlaybackActuallyActive
+        // 原生播客流由 AVPlayer 自己变速(`applyPlaybackRate`),照实发布;其余系统播放器
+        // 只放 1×,要变速会先退回 PCM 引擎。
+        let preferredRate = !isSystemAudioPlaybackActive || systemAudioUsesNativePodcastStream
+            ? Double(requestedPlaybackRate)
+            : 1
+        let projection = NowPlayingPlaybackProjectionPolicy.projection(
+            hasCurrentItem: currentSong != nil,
+            isPlaying: actualPlaybackIsActive,
+            isLoading: isLoading,
+            preferredPlaybackRate: preferredRate
+        )
+        return (projection, actualPlaybackIsActive)
+    }
+
+    func syncRemoteTransportModesIfNeeded() {
+        let (projection, _) = currentNowPlayingProjection()
+        synchronizeRemoteCommandAvailability(projection)
     }
 
     private func synchronizeRemoteCommandAvailability(
         _ projection: NowPlayingPlaybackProjection
     ) {
-        #if os(iOS)
         // 播客单集不在曲库里,喜欢记在播客自己那份。
         let isPodcastEpisode = PodcastPlaybackSong.isEpisode(currentSong)
-        // 搜索里点播的 Apple Music 歌按它同步进曲库的那一行算;还没加进资料库时锁屏不给喜欢。
+        // 搜索里点播的 Apple Music 歌按它同步进曲库的那一行算;还没加进资料库时不给喜欢。
         let likeRowID = library.flatMap { library in
             currentSong.flatMap { NowPlayingLibraryActions.libraryRowID(for: $0, library: library) }
         }
@@ -356,10 +371,6 @@ extension AudioPlayerService {
                     ? PodcastStore.shared.isLiked(episodeID: $0.id)
                     : likeRowID.map { library?.isLiked(songID: $0) ?? false } ?? false
             } ?? false)
-        #else
-        let canLikeCurrentSong = false
-        let likeIsActive = false
-        #endif
         let skipContent: NowPlayingSkipControlsPolicy.Content = isLiveRadio ? .liveRadio
             : currentListeningSpace == .podcast ? .podcast
             : currentItemIsAudiobook ? .audiobook
@@ -368,8 +379,10 @@ extension AudioPlayerService {
         #if os(iOS)
         // 设置随 iCloud 同步，Mac 的媒体键不跟着手机的锁屏选择变。
         let musicUsesSkip = playbackSettings.musicLockScreenUsesSkip
+        let likeVisible = playbackSettings.lockScreenShowsLike
         #else
         let musicUsesSkip = false
+        let likeVisible = true
         #endif
         let offersSkipIntervals = NowPlayingSkipControlsPolicy.offersSkipIntervals(
             content: skipContent,
@@ -389,28 +402,27 @@ extension AudioPlayerService {
             skipBackward: offersSkipIntervals,
             like: NowPlayingSkipControlsPolicy.showsLike(
                 canLike: canLikeCurrentSong,
-                likeVisible: playbackSettings.lockScreenShowsLike
+                likeVisible: likeVisible
             ),
-            likeIsActive: likeIsActive
+            likeIsActive: likeIsActive,
+            changeShuffleMode: RemoteCommandTransportPolicy.canChangeShuffleMode(
+                hasCurrentItem: currentSong != nil,
+                isLiveRadio: isLiveRadio,
+                isSpokenWord: currentItemIsSpokenWord
+            ),
+            shuffleType: RemoteCommandTransportPolicy.remoteShuffleType(shuffleEnabled: shuffleEnabled),
+            changeRepeatMode: RemoteCommandTransportPolicy.canChangeRepeatMode(
+                hasCurrentItem: currentSong != nil,
+                isLiveRadio: isLiveRadio
+            ),
+            repeatType: RemoteCommandTransportPolicy.remoteRepeatType(for: repeatMode),
+            changePlaybackRate: canChangeRemotePlaybackRate
         )
         // 本进程是这些属性的唯一写者, 缓存值因此就是系统当前状态。切歌、
         // 队列变化、喜欢状态变化都会让投影变化并立刻写下去。
         guard availability != lastWrittenRemoteCommandAvailability else { return }
         lastWrittenRemoteCommandAvailability = availability
-
-        let center = MPRemoteCommandCenter.shared()
-        center.playCommand.isEnabled = availability.play
-        center.pauseCommand.isEnabled = availability.pause
-        center.togglePlayPauseCommand.isEnabled = availability.togglePlayPause
-        center.changePlaybackPositionCommand.isEnabled = availability.changePlaybackPosition
-        center.nextTrackCommand.isEnabled = availability.nextTrack
-        center.previousTrackCommand.isEnabled = availability.previousTrack
-        center.skipForwardCommand.isEnabled = availability.skipForward
-        center.skipBackwardCommand.isEnabled = availability.skipBackward
-        #if os(iOS)
-        center.likeCommand.isEnabled = availability.like
-        center.likeCommand.isActive = availability.likeIsActive
-        #endif
+        mediaRemote.applyCommandAvailability(availability)
     }
 
     /// Loads cover art for a track transition or an explicit same-track refresh.
@@ -463,10 +475,10 @@ extension AudioPlayerService {
         // otherwise sample the temporary nil and ignore the later same-track
         // artwork update.
         if shouldClearArtwork {
-            var nowInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+            var nowInfo = mediaRemote.nowPlayingInfo ?? [:]
             nowInfo[MPMediaItemPropertyArtwork] = nil
             LockScreenMotionArtworkPublisher.removeEntries(from: &nowInfo)
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = nowInfo
+            mediaRemote.nowPlayingInfo = nowInfo
             logCarPlayNowPlayingSnapshot(nowInfo, event: "publish.artworkRemoval")
             invalidateCachedNowPlayingInfo()
         }

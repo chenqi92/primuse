@@ -15,8 +15,8 @@ final class TingReaderProgressSyncCoordinator {
     private let defaults: UserDefaults
     private let store: SpokenWordStore
     private let sources: () -> [MusicSource]
-    /// 这个源的歌。nil:此刻答不了(歌曲模型不在内存里),不是「一首都没有」。
-    private let songs: (String) -> [Song]?
+    /// 这个源里这些 id 的歌(id 由进度记录的章节算出)。nil:此刻答不了(曲库读不了),不是「一首都没有」。
+    private let songs: (_ sourceID: String, _ songIDs: [String]) -> [Song]?
     private let fetch: @MainActor (MusicSource) async throws -> [TingReaderListeningProgress]
     private let protectedSongID: () -> String?
     private let didAdopt: (Song) -> Void
@@ -32,7 +32,7 @@ final class TingReaderProgressSyncCoordinator {
         defaults: UserDefaults = .standard,
         store: SpokenWordStore = .shared,
         sources: @escaping () -> [MusicSource],
-        songs: @escaping (String) -> [Song]?,
+        songs: @escaping (_ sourceID: String, _ songIDs: [String]) -> [Song]?,
         fetch: @escaping @MainActor (MusicSource) async throws -> [TingReaderListeningProgress],
         protectedSongID: @escaping () -> String?,
         didAdopt: @escaping (Song) -> Void = { _ in },
@@ -83,10 +83,20 @@ final class TingReaderProgressSyncCoordinator {
                       manual || (isEnabled(for: source.id) && preferenceRevision[source.id, default: 0] == revision),
                       let current = sources().first(where: { $0.id == source.id }), Self.supports(current),
                       MusicSourceSecurityRevision.scopedFingerprint(for: current) == fingerprint else { continue }
-                // 曲库答不了这个源有哪些章节:这一轮什么也不对,也不算试过(不进冷却),曲库装好后的下一次照常对。
-                guard let sourceSongs = songs(source.id) else {
+                // 按记录的章节算出歌曲 id(只跟源和章节走),每批至多 5,000 个向曲库要:源内列表只给前 5,000 行,后面的章节对不上。
+                // 有一批答不了:这一轮什么也不对,也不算试过(不进冷却),曲库装好后的下一次照常对。
+                var seen = Set<String>()
+                let ids = records.map { TingReaderCatalogBook.songID(sourceID: source.id, chapterID: $0.chapterID) }
+                    .filter { seen.insert($0).inserted }
+                var resolved: [Song]? = []
+                for start in stride(from: 0, to: ids.count, by: LibraryScale.maxMaterializedRows) {
+                    let end = min(ids.count, start + LibraryScale.maxMaterializedRows)
+                    guard let batch = songs(source.id, Array(ids[start..<end])) else { resolved = nil; break }
+                    resolved?.append(contentsOf: batch)
+                }
+                guard let sourceSongs = resolved else {
                     lastAttempt[source.id] = nil
-                    plog("Ting Reader progress refresh skipped: the library cannot list the source's chapters now")
+                    plog("Ting Reader progress refresh skipped: the library cannot read the reported chapters now")
                     continue
                 }
                 let byChapter = Dictionary(

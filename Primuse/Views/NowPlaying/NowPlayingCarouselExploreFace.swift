@@ -113,8 +113,13 @@ private struct NowPlayingCarouselAlbumCard: View {
         let album = song.flatMap {
             library.linkedAlbum(for: $0) ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: $0)
         }
-        let tracks = album.map { library.albumSongs($0.id) } ?? []
+        // 曲目在主线程外读(`CatalogSongsReader`):正在播放页常开着,body 里同步读会在主线程上排目录的读连接。
+        CatalogSongsReader(group: album.map { .album($0.id) }) { tracks in
+            card(song: song, album: album, tracks: tracks)
+        }
+    }
 
+    private func card(song: Song?, album: Album?, tracks: [Song]) -> some View {
         NowPlayingCarouselCardContainer(card: .album, appearance: appearance, contentPadding: false) {
             if let album {
                 VStack(alignment: .leading, spacing: 10) {
@@ -261,10 +266,15 @@ private struct NowPlayingCarouselArtistCard: View {
     var body: some View {
         let song = player.currentSong
         let artist = song.flatMap { library.linkedArtists(for: $0).first }
+        CatalogSongsReader(group: artist.map { .artist($0.id) }) { songs in
+            card(song: song, artist: artist, songs: songs)
+        }
+    }
 
+    private func card(song: Song?, artist: Artist?, songs: [Song]) -> some View {
         NowPlayingCarouselCardContainer(card: .artist, appearance: appearance, contentPadding: false) {
             if let artist, let song {
-                let catalog = Self.catalog(of: artist, excluding: song, in: library)
+                let catalog = Self.catalog(of: artist, excluding: song, songs: songs, in: library)
                 VStack(alignment: .leading, spacing: 12) {
                     header(artist, catalog: catalog)
                         .padding(.horizontal, 16)
@@ -370,8 +380,8 @@ private struct NowPlayingCarouselArtistCard: View {
         var albumCount: Int
     }
 
-    private static func catalog(of artist: Artist, excluding song: Song, in library: MusicLibrary) -> Catalog {
-        let songs = library.artistSongs(artist.id)
+    /// `songs`:这位艺人的歌(主线程外读好的)。
+    private static func catalog(of artist: Artist, excluding song: Song, songs: [Song], in library: MusicLibrary) -> Catalog {
         var albumIDs: [String] = []
         var seenAlbumIDs = Set<String>()
         for track in songs {

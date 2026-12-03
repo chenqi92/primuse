@@ -445,7 +445,6 @@
 "offline_downloading" = "Завантаження";
 "tag_editor_menu" = "Редагувати теги";
 "smart_field_albumTitle" = "Альбом";
-"stats_server_heatmap_footer" = "Кожна клітинка походить від окремої події історії сервера; краєзнавство не додається.";
 "immersive_demo_lyric_08" = "За вікном повільно спливає ніч";
 "settings_appletv_section" = "Apple TV";
 "Fill Missing" = "Відсутня заливка";
@@ -508,8 +507,6 @@
 "source_cache_progress_format" = "Завантажено: %@, залишилося: %@";
 "local_import_reason_unsupported" = "Формат не підтримується";
 "source_diag_advice_network_message" = "Primuse не вдалося зв’язатися з джерелом через поточну мережу.";
-"stats_source_local" = "Цей пристрій";
-"stats_source_all" = "Усі";
 "stats_merged_note_counts_only" = "Деякі сервери повідомляють лише загальну кількість: вони враховуються в рейтингах за весь час, але не в графіках за днями й годинами та не в діапазонах «тиждень», «місяць» і «рік».";
 "stats_merged_note_duration" = "Прослуховування із серверів не мають тривалості, тому загальний час враховує лише прослуховування з відомою тривалістю.";
 "scraper_warn_non_get_requests" = "Цей сценарій отримання метаданих може надсилати запити, відмінні від GET.";
@@ -781,7 +778,6 @@
 "ftp_config" = "FTP";
 "recently_deleted_playlists" = "Плейлісти";
 "Title + Artist + Cover + Progress + Lyrics" = "Назва + Виконавець + Обкладинка + Прогрес + Слова";
-"stats_server_last_played" = "Останнє прослуховування";
 "DoP requires a compatible USB DAC" = "Для DoP потрібен сумісний USB DAC";
 "recently_deleted_sources" = "Джерела музики";
 "album_grid_count_sort_format" = "%1$d/%2$d альбоми · відсортовано за %3$@";
@@ -835,9 +831,28 @@
 "silence_skipping_desc" = "Розумні переходи автоматично аналізують звукові межі. Ці перемикачі також пропускають граничну тишу під час звичайного відтворення. Режим High Fidelity залишає межі звуку незмінними.";
 "keep_albums_as_mastered" = "Зберігати альбоми як є";
 "keep_albums_as_mastered_desc" = "Послідовні треки альбому грають без пауз і без плавного переходу.";
+"saved_transition_menu" = "Зберегти перехід до наступної пісні";
+"saved_transition_editor_title" = "Перехід до наступної пісні";
+"saved_transition_blend_start" = "Початок зведення";
+"saved_transition_before_end %@" = "За %@ до кінця цієї пісні";
+"saved_transition_next_start" = "Наступна пісня починається з";
+"saved_transition_length" = "Тривалість зведення";
+"saved_transition_curve" = "Крива згасання";
+"saved_transition_curve_smooth" = "Плавна";
+"saved_transition_curve_linear" = "Лінійна";
+"saved_transition_curve_fade_in_only" = "Лише наростання";
+"saved_transition_curve_fade_out_only" = "Лише згасання";
+"saved_transition_preview" = "Прослухати";
+"saved_transition_preview_footer" = "Відтворення почнеться за кілька секунд до зведення.";
+"saved_transition_preview_unavailable" = "Прослухати можна, поки грає перша пісня, а друга стоїть наступною.";
+"saved_transition_delete" = "Видалити перехід";
+"saved_transition_crossfade_off" = "Кроссфейд вимкнено. Збережені переходи працюють лише з увімкненим кроссфейдом.";
+"saved_transition_seconds %@" = "%@ с";
+"saved_transitions" = "Збережені переходи";
+"saved_transitions_empty" = "Збережених переходів ще немає. Збережіть перехід у меню «Більше» на екрані «Зараз грає».";
+"saved_transitions_footer" = "Використовуються з увімкненим кроссфейдом і синхронізуються з іншими вашими пристроями через iCloud.";
 "a11y_enable_music_video" = "Увімкнути музичне відео";
 "theme_color_palette_footer" = "Вибраний колір використовується в програмі та у віджетах, а обкладинка більше не змінює його.";
-"stats_server_unavailable_desc" = "Немає повного знімка сервера. Перевірте підключення та оновіть.";
 "ai_path_mode_automatic" = "Автоматично";
 "Go to System Settings → Privacy to re-enable" = "Перейдіть до Системних налаштувань → Конфіденційність, щоб повторно ввімкнути";
 "local_import_failure_item_format" = "%1$@: %2$@";
@@ -1445,7 +1460,7 @@
 "player_blur_inactive_lyrics_description" = "Злегка розмийте синхронізовані тексти, окрім поточного рядка, щоб підкреслити те, що відтворюється.";
 "player_lyrics_motion" = "Зміна рядка";
 "player_lyrics_motion_pulse" = "Пульсація";
-"player_lyrics_motion_description" = "Пульсація: поточний рядок збільшується, м’яко пружинить і повертається до розміру виділення. Каскад: під час зміни рядка рядки нижче наздоганяють один за одним і м’яко пружинять на місце; що далі рядок від поточного, то він блідіший і розмитіший. Плавно: увесь текст прокручується до наступного рядка разом. Зі «Зменшенням руху», у режимі енергозбереження або коли пристрій гарячий завжди використовується «Плавно».";
+"player_lyrics_motion_description" = "Пульсація: поточний рядок збільшується, м’яко пружинить і повертається до розміру виділення. Каскад: під час зміни рядка рядки нижче наздоганяють один за одним і м’яко пружинять на місце; що далі рядок від поточного, то він блідіший. Плавно: увесь текст прокручується до наступного рядка разом. Зі «Зменшенням руху», у режимі енергозбереження або коли пристрій гарячий завжди використовується «Плавно».";
 "player_lyrics_motion_standard" = "Плавно";
 "player_lyrics_motion_cascade" = "Каскад";
 "tag_editor_lyrics_server_unsupported" = "Цей медіасервер не підтримує запис текстів пісень у джерело.";
@@ -1694,6 +1709,17 @@
 "back_to_options" = "Назад";
 "apple_music_library_syncing" = "Синхронізація медіатеки Apple Music…";
 "keyboard_shortcuts_not_set" = "Не встановлено";
+"keyboard_shortcuts_navigation_section" = "Навігація та панелі";
+"keyboard_shortcuts_builtin_hint" = "Вбудовані скорочення: ⌘1–⌘6 перемикають розділи бічної панелі; у редакторі тексту: Пробіл (Пуск/Пауза), T (Мітка), ←/→ (Зміна рядка), ⌥←/⌥→ (Перемотка 3 с), [ / ] (Зсув ±0,1 с), ⌘Z/⇧⌘Z (Скасувати/Повторити), ⌘S (Зберегти).";
+"keyboard_shortcut_seek_forward" = "Перемотати вперед на 10 с";
+"keyboard_shortcut_seek_backward" = "Перемотати назад на 10 с";
+"keyboard_shortcut_toggle_mute" = "Вимкнути / увімкнути звук";
+"keyboard_shortcut_toggle_like" = "Вподобати / прибрати поточний трек";
+"keyboard_shortcut_toggle_queue" = "Показати / приховати чергу";
+"keyboard_shortcut_toggle_now_playing" = "Показати / приховати «Зараз грає»";
+"keyboard_shortcut_edit_tags" = "Редагувати теги треку";
+"keyboard_shortcut_navigate_back" = "Назад";
+"keyboard_shortcut_navigate_forward" = "Вперед";
 "local_import_copy_title" = "Копіювати до Primuse";
 "ai_listening_context_consent" = "Дозволити надсилання мінімальних відомостей про музичні вподобання та пісні-кандидати";
 "smart_mac_match" = "Збіг";
@@ -2150,7 +2176,6 @@
 "apply_changes" = "Застосувати зміни";
 "search_ai_success_format" = "%@ активний — %d знайдено інтелектуальні збіги";
 "relay_share_access_code_key_footer" = "Для зашифрованого спільного доступу все ще потрібне повне посилання або його окремий ключ розшифровки; лише короткий код не може його розшифрувати.";
-"stats_server_refresh" = "Оновити з сервера";
 "song_details_check_source" = "Перевірте джерело";
 "scrape_word_level_suffix" = " · слово синхронізовано";
 "Apple Music · Authorized" = "Apple Music · Авторизовано";
@@ -2316,7 +2341,6 @@
 "lyrics_transcription_status_ready" = "Готово";
 "radio_test_playback" = "Тестовий потік";
 "source_info" = "Джерело інформації";
-"stats_server_authoritative" = "Дані сервера пріоритетні";
 "send_to_tv_need_icloud" = "Увімкнути синхронізацію в налаштуваннях → iCloud Спочатку синхронізувати";
 "track_label" = "Трек";
 "lyrics_editor_paste_parsed %lld" = "Отримано рядків: %lld";
@@ -2343,8 +2367,6 @@
 "desktop_widget_sync_footer" = "Перемістіть поточний стан відтворення у віджет робочого столу macOS, щоб ви могли бачити, що відтворюється, і керувати ним, не повертаючись до Primuse.";
 "fnmusic_access_code_hint" = "Введіть його лише тоді, коли захист кодом доступу FN Connect увімкнено. Він надійно зберігається в брелоку.";
 "carplay_albums_title" = "Альбоми";
-"stats_server_source" = "Джерело сервера";
-"stats_server_summary" = "Підсумок";
 "radio_stop" = "Стоп";
 "theme_color_rose" = "Роза";
 "theme_color_magenta" = "Пурпуровий";
@@ -2393,7 +2415,6 @@
 "version" = "Версія";
 "local_reference_permission_missing" = "Primuse більше не може отримати доступ до цього файлу чи папки. Додайте його знову, щоб відновити доступ.";
 "metadata_writeback_stage_edit" = "запис і перевірка метаданих";
-"stats_server_event_boundary" = "Цей сервер надає індивідуальні мітки часу прослуховувань, тому діапазони та щоденна активність використовують історію сервера. Він не показує фактичну тривалість прослуховування, тому загальна тривалість не відображається.";
 "family_sharing_shared_sources" = "NAS / хмара / Apple Music джерела";
 "ai_connection_success" = "Підключення вдалось";
 "relay_share_allow_download" = "Дозволити оригінальне завантаження";
@@ -2610,7 +2631,6 @@
 "ai_audio_transcription_fallback_success_format" = "Основна служба була недоступна, тому %@ завершив стенограму. Перегляньте його перед збереженням.";
 "dual_line_lyrics" = "Дворядковий текст";
 "playlist_import_matched_count_format" = "%d збігається";
-"stats_server_last_updated" = "Останнє оновлення";
 "radio_manage_delete_count %lld" = "Видалити станції %lld";
 "Resume the current Primuse song or radio station." = "Відновити поточну пісню Primuse або радіостанцію.";
 "synology_auth_error_401" = "Обліковий запис вимкнено.";
@@ -2618,7 +2638,6 @@
 "duration_label" = "Тривалість";
 "scrobble_validate" = "Підтвердити";
 "theme_color_red" = "Червоний";
-"stats_data_source" = "Джерело даних";
 "renderer_friendly_name_format" = "%1$@ · %2$@";
 "Scrape Song" = "Знайти метадані пісні";
 "Sync Channel" = "Канал синхронізації";
@@ -2766,12 +2785,15 @@
 "library_preparing" = "Підготовка медіатеки…";
 "library_upgrade_failed_title" = "Не вдалося відкрити медіатеку";
 "library_upgrade_failed_message" = "Ваша музика, плейлисти та історія прослуховування залишаються на цьому пристрої. Нічого не видалено. Переконайтеся, що на пристрої є вільне місце, потім закрийте застосунок і відкрийте його знову.";
+"library_upgrade_rebuilding_groups" = "Упорядкування альбомів і виконавців…";
+"library_upgrade_keep_open_hint" = "Оновлення медіатеки для нової версії. Не закривайте застосунок до завершення.";
+"library_snapshot_updating_title" = "Оновлення медіатеки…";
+"library_snapshot_keep_open_hint" = "Запис даних медіатеки. Не закривайте застосунок до завершення.";
 "tag_editor_writeback_error_title" = "Неможливо записати музичний файл";
 "family_sharing_title" = "Сімейний доступ";
 "in progress" = "в процесі";
 "source_diag_advice_path_message" = "Вибраний шлях неможливо відкрити.";
 "ai_authentication_style_automatic" = "Автоматично";
-"stats_server_aggregate_boundary" = "Цей сервер показує лише кількість відтворень за весь час і час останнього прослуховування. Щотижневі, місячні та річні підсумки, теплові карти та тривалість прослуховування навмисно не відображаються.";
 "Cross-Process Data Sharing" = "Спільне використання даних між процесами";
 "error_scrobble_network %@" = "Помилка скроблування мережі: %@";
 "apple_music_lyrics_not_available" = "Офіційні синхронізовані тексти пісень Apple Music не доступні стороннім програмам. Відкрийте Apple Music, щоб переглянути їх, або скористайтеся отриманням метаданих у меню пісні, щоб відповідати зовнішнім текстам.";
@@ -2823,6 +2845,7 @@
 "player_empty_message" = "Виберіть один із медіатеки або здійсніть пошук ліворуч.";
 "artwork_upload_failed" = "Ілюстрацію не вдалося оновити";
 "metadata_writeback_error_unsupported" = "Це музичне джерело чи аудіоформат не підтримує зворотний запис вбудованих метаданих.";
+"metadata_writeback_error_unsupported_tag_layout" = "У структуру тегів цього файлу поки що не можна записати зміни. Зміну збережено лише в Primuse.";
 "stats_hours_minutes_format" = "%d год %d хв";
 "ai_models_empty" = "Сервіс не повернув жодної моделі. Ви все ще можете ввести його вручну.";
 "apple_music_library_sync_timeout" = "Час очікування синхронізації Apple Music минув. Перевірте дозволи для Музики або повторіть спробу пізніше.";
@@ -3440,6 +3463,10 @@
 "metadata_status_unreadable" = "Нечитабельні теги";
 "scrape_writeback_sidecar" = "Запис у супровідні файли";
 "artist_appears_on" = "З’являється на";
+"artist_sections_title" = "Порядок розділів";
+"artist_sections_settings_label" = "Розділи сторінки виконавця";
+"artist_sections_footer" = "Перетягніть, щоб змінити порядок. Вимкнені розділи приховуються. «Усі пісні» завжди залишаються внизу.";
+"artist_section_latest_release" = "Останній реліз";
 "lyrics_editor_add_line" = "Додати рядок";
 "Speed" = "Швидкість";
 "equalizer" = "Еквалайзер";
@@ -3453,7 +3480,6 @@
 "send_to_tv_add_source" = "Натомість додайте нове джерело музики";
 "%@ · Current %@ · App Store %@" = "%@ · Поточний %@ · App Store %@";
 "playback_settings" = "Налаштування відтворення";
-"stats_server_never_played" = "Ніколи";
 "scrape_candidate_select_hint" = "Виберіть результат із кандидатів ліворуч";
 "smart_field_dateAdded" = "Дата додавання";
 "ai_provider_detail_section" = "Поточна служба";
@@ -3888,6 +3914,13 @@
 "Fruit fly hearing circuit in the Neural Resonance effect" = "Слуховий ланцюг мушки для ефекту «Нейронний резонанс»";
 "lyrics_translation_overall_footer" = "Показувати перекладений текст під кожним рядком за допомогою системного або інтелектуального перекладу.";
 "playback_menu" = "Відтворення";
+"ios_keyboard_navigation_menu" = "Навігація";
+"ios_keyboard_seek_forward" = "Перемотати вперед на 10 с";
+"ios_keyboard_seek_backward" = "Перемотати назад на 10 с";
+"ios_keyboard_toggle_like" = "Вподобати / прибрати поточний трек";
+"ios_keyboard_toggle_now_playing" = "Показати / приховати «Зараз грає»";
+"ios_keyboard_toggle_queue" = "Показати / приховати чергу";
+"ios_keyboard_navigate_back" = "Назад";
 "Last 30 Days" = "Останні 30 днів";
 "songs_export_failed" = "Помилка експорту";
 "Copied" = "Скопійовано";
@@ -5778,11 +5811,6 @@
 "menu_bar_icon_only_with_lyrics_island" = "Показувати лише значок у смузі меню, коли острівець тексту видимий";
 
 // Native server listening history
-"stats_server_recorded_plays" = "Записані прослуховування";
-"stats_server_all_time_plays" = "Прослуховування за весь час";
-"stats_server_hourly_title" = "Прослуховування за часом доби";
-"stats_server_hourly_footer" = "Згруповано за годиною, записаною сервером · прослуховування. Час скроблінгу залежить від програвача.";
-"stats_server_navidrome_history_boundary" = "У режимі «Усі» рейтинг за замовчуванням будується за сукупними playCount сервера (включно з історією без дат). Графіки та періоди використовують історію Navidrome з датами без вигаданих дат. Фактична тривалість прослуховування недоступна.";
 "scrape_parts_all" = "Теги, обкладинка й тексти";
 "scrape_parts_lyrics_only" = "Лише тексти";
 "scrape_parts_cover_only" = "Лише обкладинка";
@@ -6463,7 +6491,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "Цей текст не можна зберегти як LRC-текст";
 "lyrics_editor_source_text_unavailable_title" = "Не можна редагувати як LRC-текст";
 "lyrics_editor_source_text_unavailable_message" = "Цей текст містить синхронізацію за словами, переклади, бек-вокал або структуру TTML — у LRC-тексті все це буде втрачено.";
-"lyrics_editor_source_text_unavailable_sources_message" = "Цей текст містить синхронізацію за словами, переклади, бек-вокал або структуру TTML — у LRC-тексті все це буде втрачено. Вихідний файл можна редагувати безпосередньо в розділі «Джерела тексту».";
+"lyrics_editor_source_text_unavailable_sources_message" = "Цей текст містить явні межі кінця слів, переклади, бек-вокал або структуру TTML, які зникнуть у LRC-тексті (початкові мітки слів зберігаються). Редагуйте вихідний TTML або перетворіть на LRC-текст.";
+"lyrics_editor_edit_ttml_source" = "Редагувати TTML";
+"lyrics_editor_convert_lrc_source" = "Перетворити на LRC-текст";
 "lyrics_sources_title" = "Джерела тексту";
 "lyrics_sources_loading" = "Пошук файлів із текстом…";
 "lyrics_sources_count %lld" = "Джерела тексту: %lld";
@@ -7042,12 +7072,12 @@
 "player_preview_sample_station" = "Назва станції";
 "player_preview_sample_station_now" = "Зараз в ефірі";
 
-"cloud_download_quota_exceeded %@" = "%@: ліміт завантаження на цей місяць вичерпано. Відтворення стане доступним після його скидання наступного місяця.";
+"cloud_download_quota_exceeded %@" = "%@: недостатньо трафіку для завантаження. Поповніть трафік або оформіть тариф у хмарному сховищі, щоб продовжити відтворення.";
 "source_diag_download_title" = "Завантаження";
-"source_diag_download_ok" = "Завантаження працює. Ліміт на цей місяць ще не вичерпано.";
+"source_diag_download_ok" = "Завантаження працює. Трафік для завантаження доступний.";
 "source_diag_download_no_song" = "У вибраних папках не знайдено пісень, тож завантаження не перевірялося.";
-"source_diag_advice_download_quota_title" = "Ліміт завантаження вичерпано";
-"source_diag_advice_download_quota_suggestion" = "Дочекайтеся скидання ліміту наступного місяця або оформіть підписку цього хмарного сховища. Кешовані та офлайн-пісні відтворюються як звичайно.";
+"source_diag_advice_download_quota_title" = "Недостатньо трафіку для завантаження";
+"source_diag_advice_download_quota_suggestion" = "Поповніть трафік для завантаження або оформіть тариф у цьому хмарному сховищі. Кешовані та офлайн-пісні відтворюються як звичайно.";
 
 "source_skip_countdown %@ %lld" = "%1$@ Через %2$lld с пісні з цього джерела буде пропущено й почнуть грати пісні з інших джерел.";
 "source_skip_now" = "Пропустити зараз";
@@ -8272,11 +8302,6 @@
 "song_radio_building" = "Створення радіо за треком…";
 "song_radio_started_format" = "Радіо запущено · далі %d";
 "song_radio_no_matches" = "Більше схожих треків не знайдено";
-"stats_server_rank_basis" = "Основа рейтингу";
-"stats_server_rank_cumulative" = "Сукупний загальний";
-"stats_server_rank_events" = "За історією подій";
-"stats_server_rank_cumulative_footer" = "Підсумовано за сукупним playCount треків на сервері (включно із записами без дат), відповідає «Прослуховувань за весь час».";
-"stats_server_rank_events_footer" = "Підсумовано за подіями відтворення з часовими мітками, відповідає «Записані відтворення» за вибраний період.";
 "source_disabled_empty_desc" = "Це джерело музики вимкнено на цьому пристрої. Увімкніть його, щоб переглядати й відтворювати треки.";
 "source_state_unauthorized" = "Потрібна авторизація";
 "sources_manage_action" = "Керувати джерелами";

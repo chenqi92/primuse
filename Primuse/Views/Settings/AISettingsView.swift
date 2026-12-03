@@ -2216,7 +2216,7 @@ struct AISettingsView: View {
                         }
                     }
                     .swipeActions(edge: .trailing) {
-                        Button("ai_model_remove", systemImage: "trash", role: .destructive) {
+                        Button("ai_model_remove", systemImage: "trash", role: .destructive) { // crash-pattern: allow swipe-destructive-deferred 当场从草稿里删
                             editor.removeAdditionalModel(model)
                         }
                     }

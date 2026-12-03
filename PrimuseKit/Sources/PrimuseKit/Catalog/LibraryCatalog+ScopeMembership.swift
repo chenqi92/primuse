@@ -10,7 +10,7 @@ extension LibraryCatalog {
         guard !requested.isEmpty else { return [] }
         var result = Set<String>()
         try reader.read { db in
-            let (scopeSQL, scopeArguments) = try scope.whereClause(in: db)
+            let (scopeSQL, scopeArguments) = try scope.whereClause(in: db, filterOnly: true)
             for chunk in Self.chunks(of: requested) {
                 var arguments = StatementArguments(chunk)
                 arguments += scopeArguments
@@ -36,7 +36,7 @@ extension LibraryCatalog {
         guard !requested.isEmpty else { return [] }
         var byID: [String: Int32] = [:]
         try reader.read { db in
-            let (scopeSQL, scopeArguments) = try scope.whereClause(in: db)
+            let (scopeSQL, scopeArguments) = try scope.whereClause(in: db, filterOnly: true)
             for chunk in Self.chunks(of: Array(Set(requested))) {
                 var arguments = StatementArguments(chunk)
                 arguments += scopeArguments

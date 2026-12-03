@@ -8,13 +8,10 @@ import Charts
 /// - 摘要数字 (播放次数 / 总时长 / 活跃天数 / 不重复曲目)
 /// - 日历活跃度、时长趋势与播放时段
 /// - Top 排行 (歌曲 / 艺术家 / 专辑 三个 tab)
-/// - 服务器源（Navidrome、Emby……）自己记下的播放，在数据来源里切换
+/// - 有启用的服务器源（Navidrome、Emby……）时，它们自己记下的播放和本机的历史合在一起看，没有数据来源的选择
 ///
 struct ListeningStatsChartsView: View {
-    private let usesInlineSourcePicker: Bool
     @Environment(SourcesStore.self) private var sourcesStore
-    @AppStorage("stats.selectedServerSourceID")
-    var selectedServerSourceID = ""
     @AppStorage(ArtistNameConfiguration.storageKey) private var artistNameConfigurationData: Data?
     var artistNameConfiguration: ArtistNameConfiguration {
         guard let data = artistNameConfigurationData,
@@ -32,7 +29,6 @@ struct ListeningStatsChartsView: View {
     @Environment(\.pmHeightClass) private var heightClass
     #endif
     @State var statsCalendar = ListeningCalendar.current
-    @State var prefersLocalSource: Bool
     @State var heatmapYear: Int?
     @State var merged = MergedListeningStatsModel()
     @State private var rankTab: RankTab = .songs
@@ -42,24 +38,14 @@ struct ListeningStatsChartsView: View {
     #if os(macOS)
     init(
         initialRange: PlayHistoryStore.Range? = nil,
-        initiallyShowsLocalHistory: Bool = false,
-        usesInlineSourcePicker: Bool = false,
         model: Model = Model()
     ) {
-        self.usesInlineSourcePicker = usesInlineSourcePicker
         _range = State(initialValue: initialRange ?? .year)
-        _prefersLocalSource = State(initialValue: initiallyShowsLocalHistory)
         _model = State(initialValue: model)
     }
     #else
-    init(
-        initialRange: PlayHistoryStore.Range? = nil,
-        initiallyShowsLocalHistory: Bool = false,
-        usesInlineSourcePicker: Bool = false
-    ) {
-        self.usesInlineSourcePicker = usesInlineSourcePicker
+    init(initialRange: PlayHistoryStore.Range? = nil) {
         _range = State(initialValue: initialRange ?? .month)
-        _prefersLocalSource = State(initialValue: initiallyShowsLocalHistory)
     }
     #endif
 
@@ -75,61 +61,18 @@ struct ListeningStatsChartsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            #if os(macOS)
-            if !serverSources.isEmpty {
-                statsSourcePicker
-                Divider()
-            }
+        localBody
+            #if os(iOS)
+            .navigationTitle("stats_title")
+            .navigationBarTitleDisplayMode(.inline)
             #endif
-
-            if let source = selectedServerSource {
-                ServerListeningStatsView(
-                    source: source,
-                    sourceSelection: showsInlineSourcePicker ? AnyView(inlineSourcePicker) : nil
-                )
-            } else {
-                localBody
+            .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in
+                statsCalendar = ListeningCalendar.current
             }
-        }
-        .navigationTitle("stats_title")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if !serverSources.isEmpty, !usesInlineSourcePicker {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        sourcePicker
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(sourceLabel)
-                                .lineLimit(1)
-                                .frame(maxWidth: 110)
-                            Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        .font(.subheadline)
-                    }
-                    .accessibilityLabel("stats_data_source")
-                    .accessibilityValue(sourceLabel)
-                }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                statsCalendar = ListeningCalendar.current
             }
-        }
-        #endif
-        .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in
-            statsCalendar = ListeningCalendar.current
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
-            statsCalendar = ListeningCalendar.current
-        }
-        .modifier(mergedDriver)
-        .onChange(of: serverSourceIDs, initial: true) { _, validIDs in
-            if !selectedServerSourceID.isEmpty,
-               selectedServerSourceID != ListeningStatsSourceChoice.deviceStorageValue,
-               !validIDs.contains(selectedServerSourceID) {
-                selectedServerSourceID = ""
-            }
-        }
+            .modifier(mergedDriver)
     }
 
     @ViewBuilder
@@ -140,9 +83,6 @@ struct ListeningStatsChartsView: View {
         let snapshot = mergedVisibleSnapshot ?? makeStatsSnapshot(rankLimit: 20)
         Form {
             Section {
-                if showsInlineSourcePicker {
-                    inlineSourcePicker
-                }
                 Picker("stats_range", selection: $range) {
                     ForEach(PlayHistoryStore.Range.allCases) { r in
                         Text(LocalizedStringKey(r.localizationKey)).tag(r)
@@ -187,51 +127,6 @@ struct ListeningStatsChartsView: View {
         serverSources.map(\.id)
     }
 
-    var selectedServerSource: MusicSource? {
-        prefersLocalSource ? nil : serverSources.first { $0.id == selectedServerSourceID }
-    }
-
-    private var showsInlineSourcePicker: Bool {
-        usesInlineSourcePicker && !serverSources.isEmpty
-    }
-
-    private var inlineSourcePicker: some View {
-        sourcePicker
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("minimal.statistics.source")
-    }
-
-    private var statsSourcePicker: some View {
-        HStack(spacing: 12) {
-            Label("stats_data_source", systemImage: "server.rack")
-                .font(.subheadline.weight(.medium))
-            Spacer()
-            sourcePicker
-            .labelsHidden()
-            .pickerStyle(.menu)
-        }
-        .padding(.horizontal, 20)
-        .frame(minHeight: 48)
-        #if os(macOS)
-        .background(PMColor.bgElev.opacity(0.72))
-        #else
-        .background(.regularMaterial)
-        #endif
-    }
-
-    private var sourcePicker: some View {
-        Picker("stats_data_source", selection: Binding(
-            get: { sourceChoice.storageValue },
-            set: { selectedServerSourceID = $0; prefersLocalSource = false }
-        )) {
-            Text("stats_source_all").tag("")
-            Text("stats_source_local").tag(ListeningStatsSourceChoice.deviceStorageValue)
-            ForEach(serverSources) { source in
-                Text(source.name).tag(source.id)
-            }
-        }
-    }
-
     #if os(macOS)
     private var macBody: some View {
         let snapshot = visibleMacSnapshot
@@ -262,7 +157,6 @@ struct ListeningStatsChartsView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(PMColor.bg.ignoresSafeArea())
-        .navigationTitle("stats_title")
         .task(id: macRefreshTrigger) {
             await refreshMacSnapshot(trigger: macRefreshTrigger)
         }

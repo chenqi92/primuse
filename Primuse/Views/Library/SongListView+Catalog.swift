@@ -739,6 +739,7 @@ final class MacSongNativeTableNSView: NSTableView {
     var onClickRow: (@MainActor (Int, NSEvent.ModifierFlags, Int) -> Void)?
     var onKeyNavigateRow: (@MainActor (_ previousRow: Int?, _ nextRow: Int, _ modifiers: NSEvent.ModifierFlags) -> Void)?
     var onKeyActivateRow: (@MainActor (_ row: Int, _ isSpace: Bool) -> Void)?
+    var isSelectionActive: (@MainActor () -> Bool)?
     var onSelectAllRows: (@MainActor () -> Void)?
     var onCancelSelection: (@MainActor () -> Void)?
     var onHoverRowChanged: (@MainActor (Int?) -> Void)?

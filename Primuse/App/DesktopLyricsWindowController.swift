@@ -714,13 +714,7 @@ final class MacPlaybackBarDragHandleView: NSView {
     required init?(coder: NSCoder) { nil }
 
     override var acceptsFirstResponder: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        let grip = NSRect(x: bounds.midX - 14, y: bounds.midY - 1.5, width: 28, height: 3)
-        NSColor.tertiaryLabelColor.setFill()
-        NSBezierPath(roundedRect: grip, xRadius: 1.5, yRadius: 1.5).fill()
-    }
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .openHand)

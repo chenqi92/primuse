@@ -1,3 +1,4 @@
+import PrimuseKit
 import SwiftUI
 
 /// 单行文字:放得下时照常显示;放不下时停一会儿再慢慢往左滚,首尾接上循环
@@ -21,8 +22,21 @@ struct MarqueeText: View {
     @State private var containerWidth: CGFloat = 0
     @State private var offset: CGFloat = 0
     @State private var isScrolling = false
+    /// 这一份已经接上节拍在滚（`scrollLoop` 开始后）。
+    @State private var joined = false
 
     private var scrolls: Bool { !reduceMotion && !isPaused && textWidth > containerWidth + 1 && containerWidth > 0 }
+
+    private var clockKey: MarqueeClock.Key { MarqueeClock.Key(text: text, font: font) }
+
+    /// 长按菜单托起预览时系统会把这一行另建一份，刚建出来还没量到宽度。同一行字正有一份在滚，
+    /// 就先照它此刻的位置画，免得先闪一下省略号、再从开头起滚。
+    private var borrowed: (offset: CGFloat, isScrolling: Bool)? {
+        guard !joined, !reduceMotion, !isPaused, let beat = MarqueeClock.activeBeat(clockKey) else { return nil }
+        let phase = MarqueePhase.at(elapsed: MarqueeClock.seconds(since: beat.epoch), pause: MarqueeClock.seconds(pause),
+                                    duration: Double(beat.distance / max(speed, 1)))
+        return (-beat.distance * phase.progress, phase.isScrolling)
+    }
 
     private struct ScrollKey: Equatable {
         var text: String
@@ -48,7 +62,8 @@ struct MarqueeText: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { textWidth = $0 }
             }
             .overlay(alignment: .leading) {
-                if scrolls {
+                let shared = borrowed
+                if scrolls || shared != nil {
                     HStack(spacing: gap) {
                         Text(verbatim: text)
                         Text(verbatim: text)
@@ -56,9 +71,10 @@ struct MarqueeText: View {
                     .marqueeFont(font)
                     .lineLimit(1)
                     .fixedSize()
-                    .offset(x: offset)
-                    .frame(width: containerWidth, alignment: .leading)
-                    .mask(edgeFade)
+                    .offset(x: shared?.offset ?? offset)
+                    // 占位那一行多宽这里就多宽；刚建出来时 `containerWidth` 还是 0，不能拿它定宽。
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .mask(edgeFade(isScrolling: shared?.isScrolling ?? isScrolling))
                 } else {
                     Text(verbatim: text)
                         .marqueeFont(font)
@@ -75,7 +91,7 @@ struct MarqueeText: View {
     }
 
     /// 末尾一直淡出;开始滚了开头也淡出,停着时第一个字不被压淡。
-    private var edgeFade: some View {
+    private func edgeFade(isScrolling: Bool) -> some View {
         HStack(spacing: 0) {
             LinearGradient(colors: [.black.opacity(isScrolling ? 0 : 1), .black], startPoint: .leading, endPoint: .trailing)
                 .frame(width: 12)
@@ -85,27 +101,104 @@ struct MarqueeText: View {
         }
     }
 
+    /// 同一行字的几份（长按菜单的预览）共用一个起点：每一轮都按起点算这时该在哪儿，接着滚，不各滚各的。
     private func scrollLoop() async {
         var reset = Transaction()
         reset.disablesAnimations = true
-        withTransaction(reset) {
-            offset = 0
-            isScrolling = false
+        guard scrolls else {
+            withTransaction(reset) {
+                offset = 0
+                isScrolling = false
+                joined = false
+            }
+            return
         }
-        guard scrolls else { return }
         let distance = textWidth + gap
         let duration = Double(distance / max(speed, 1))
+        let pauseSeconds = MarqueeClock.seconds(pause)
+        let key = clockKey
+        let epoch = MarqueeClock.join(key, distance: distance)
+        defer { MarqueeClock.leave(key) }
+        var first = true
         while !Task.isCancelled {
-            try? await Task.sleep(for: pause)
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.25)) { isScrolling = true }
-            withAnimation(.linear(duration: duration)) { offset = -distance }
-            try? await Task.sleep(for: .seconds(duration))
-            guard !Task.isCancelled else { return }
-            // 滚完一整段时第二份正好停在开头,无动画地放回去看不出接缝。
-            withTransaction(reset) { offset = 0 }
-            withAnimation(.easeOut(duration: 0.25)) { isScrolling = false }
+            let phase = MarqueePhase.at(elapsed: MarqueeClock.seconds(since: epoch), pause: pauseSeconds, duration: duration)
+            if phase.isScrolling {
+                withTransaction(reset) {
+                    offset = -distance * phase.progress
+                    isScrolling = true
+                    joined = true
+                }
+                withAnimation(.linear(duration: phase.remaining)) { offset = -distance }
+                try? await Task.sleep(for: .seconds(phase.remaining))
+                guard !Task.isCancelled else { return }
+                // 滚完一整段时第二份正好停在开头,无动画地放回去看不出接缝。
+                withTransaction(reset) { offset = 0 }
+                withAnimation(.easeOut(duration: 0.25)) { isScrolling = false }
+            } else {
+                if first {
+                    withTransaction(reset) {
+                        offset = 0
+                        isScrolling = false
+                        joined = true
+                    }
+                }
+                try? await Task.sleep(for: .seconds(phase.remaining))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.25)) { isScrolling = true }
+            }
+            first = false
         }
+    }
+}
+
+/// 同一行字（同样的文字、同样的字体）正在滚的节拍，几份共用一个起点。只放此刻有份在滚的那几行，
+/// 没份在滚了就不再当真（下次从头停一会儿再滚），条目不随曲库变大。
+@MainActor
+enum MarqueeClock {
+    struct Key: Hashable {
+        var text: String
+        var font: Font?
+    }
+
+    struct Beat {
+        var epoch: ContinuousClock.Instant
+        var distance: CGFloat
+        var users: Int
+    }
+
+    private static var beats: [Key: Beat] = [:]
+
+    /// 此刻有份在滚的那一拍；没有就是 nil。
+    static func activeBeat(_ key: Key) -> Beat? {
+        beats[key].flatMap { $0.users > 0 ? $0 : nil }
+    }
+
+    /// 这一份开始滚：同一行字已有份在滚、距离相同，就沿用它的起点；不然从现在起算。
+    static func join(_ key: Key, distance: CGFloat) -> ContinuousClock.Instant {
+        if var beat = beats[key], beat.users > 0, abs(beat.distance - distance) < 0.5 {
+            beat.users += 1
+            beats[key] = beat
+            return beat.epoch
+        }
+        let now = ContinuousClock.now
+        beats[key] = Beat(epoch: now, distance: distance, users: 1)
+        if beats.count > 32 { beats = beats.filter { $0.value.users > 0 } }
+        return now
+    }
+
+    static func leave(_ key: Key) {
+        guard var beat = beats[key] else { return }
+        beat.users = max(0, beat.users - 1)
+        beats[key] = beat
+    }
+
+    static func seconds(since instant: ContinuousClock.Instant) -> Double {
+        seconds(ContinuousClock.now - instant)
+    }
+
+    static func seconds(_ duration: Duration) -> Double {
+        let parts = duration.components
+        return Double(parts.seconds) + Double(parts.attoseconds) * 1e-18
     }
 }
 

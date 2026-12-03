@@ -98,11 +98,13 @@ struct ServerUsersPage: View {
                             ServerUserRow(user: user, isCurrent: user.id == access.userID, libraries: libraries)
                         }
                         .buttonStyle(.plain)
+                        // 只弹确认、等服务器答复再删行:不用 destructive(#475 那种集合视图断言闪退)。
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             if user.id != access.userID {
-                                Button(role: .destructive) { pendingDelete = user } label: {
+                                Button { pendingDelete = user } label: {
                                     Label("delete", systemImage: "trash")
                                 }
+                                .tint(.red)
                             }
                         }
                         .contextMenu {

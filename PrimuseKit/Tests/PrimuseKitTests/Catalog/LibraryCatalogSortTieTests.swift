@@ -81,7 +81,7 @@ struct LibraryCatalogSortTieTests {
         let temporary = try TemporaryCatalog()
         let catalog = temporary.catalog
         let expectations: [(LibrarySongSortOrder, String)] = [
-            (.title, "song_sort_title"), (.titleDescending, "song_sort_title"),
+            (.title, "song_k_title"), (.titleDescending, "song_k_title"),
             (.artist, "song_sort_artist"), (.artistDescending, "song_sort_artist"),
             (.album, "song_sort_album"), (.albumDescending, "song_sort_album"),
             (.dateAdded, "song_sort_dateAdded"), (.dateAddedOldest, "song_sort_dateAdded"),

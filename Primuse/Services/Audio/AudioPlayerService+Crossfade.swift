@@ -491,7 +491,8 @@ extension AudioPlayerService {
                     ? max(3, fadeStartTime - currentTime + effectiveDuration / 2)
                     : TimeInterval(AudioPlayerService.firstBufferTimeoutSeconds),
                 notBefore: fadeStartTime > currentTime ? fadeStartTime : nil,
-                adaptiveCurves: adaptive?.plan.curves
+                adaptiveCurves: adaptive?.plan.curves,
+                incomingStart: adaptive?.incomingStart ?? 0
             )
             if lastFailedCrossfadeAttemptID == attemptID {
                 lastFailedAutomaticCrossfade = (
@@ -519,7 +520,9 @@ extension AudioPlayerService {
         successorRule: CrossfadeSuccessorRule = .automatic,
         preparationTimeout: TimeInterval = TimeInterval(AudioPlayerService.firstBufferTimeoutSeconds),
         notBefore fadeStartTime: TimeInterval? = nil,
-        adaptiveCurves: TransitionCurvePair? = nil
+        adaptiveCurves: TransitionCurvePair? = nil,
+        // 存的过渡:下一首从这里放起(歌曲时间),0 是从头。
+        incomingStart: TimeInterval = 0
     ) async {
         // In a medley a next slice that fails to open (an error, not merely a
         // slow start) is dropped here while the current slice still plays, and
@@ -632,7 +635,8 @@ extension AudioPlayerService {
                 for: nextSong,
                 url: nextURL,
                 outputFormat: outputFormat,
-                sourceStreamEpoch: sourceStreamEpoch
+                sourceStreamEpoch: sourceStreamEpoch,
+                openingSkip: savedTransitionOpeningSkip(incomingStart, for: nextSong)
             ) else {
                 failAndSkipMedleySlice()
                 return

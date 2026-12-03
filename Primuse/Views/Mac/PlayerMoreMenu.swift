@@ -123,6 +123,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     @State private var showSongInfo = false
     /// 播放时间段编辑面板的目标(整首)与页签;打开时冻结,自然切歌后仍改这一首。
     @State private var playbackRangeEditorRequest: SongPlaybackRangeEditor.Request?
+    @State private var savedTransitionRequest: SavedTransitionEditorRequest?
     @State private var shareSong: Song?
     @State private var showTagEditor = false
     @State private var lyricsEditorTargetSong: Song?
@@ -221,9 +222,8 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                 SongInfoSheet(song: song)
             }
         }
-        .sheet(item: $playbackRangeEditorRequest) { request in
-            SongPlaybackRangeEditor(song: request.song, purpose: request.purpose)
-        }
+        .sheet(item: $playbackRangeEditorRequest) { SongPlaybackRangeEditor(song: $0.song, purpose: $0.purpose) }
+        .sheet(item: $savedTransitionRequest) { SavedTransitionEditor(request: $0) }
         .sheet(isPresented: $showChapterList) {
             SpokenWordContentsView()
                 .frame(minWidth: 380, minHeight: 440)
@@ -902,17 +902,17 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             menuRow(title: "clip_export_menu_mac", symbol: SongPlaybackRangeEditor.clipSymbol) {
                 playbackRangeEditorRequest = .init(song: rangeSong, purpose: .clip)
             }
+            // 把到下一首的过渡存下来(#519):有下一首、两首都是音乐时才有。
+            if let request = player.savedTransitionEditorRequest() {
+                menuRow(title: "saved_transition_menu", symbol: SavedTransitionEditor.symbol) { savedTransitionRequest = request }
+            }
             divider()
         }
         if !isPodcastEpisode {
-            menuRow(title: "tag_editor_menu",
-                    symbol: "tag",
-                    disabled: tagEditorSong == nil) {
+            menuRow(title: "tag_editor_menu", symbol: "tag", disabled: tagEditorSong == nil) {
                 showTagEditor = true
             }
-            menuRow(title: "lyrics_editor_menu",
-                    symbol: "quote.bubble",
-                    disabled: player.currentSong == nil) {
+            menuRow(title: "lyrics_editor_menu", symbol: "quote.bubble", disabled: player.currentSong == nil) {
                 lyricsEditorTargetSong = player.currentSong
             }
         }

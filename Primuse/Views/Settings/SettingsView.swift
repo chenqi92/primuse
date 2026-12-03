@@ -1030,6 +1030,7 @@ private struct LibraryDisplaySettingsView: View {
     @State private var backupFlow = LibraryBackupFlow()
     @State private var showsBackupImporter = false
     @State private var confirmsDiscardingWaitingMarks = false
+    @State private var showsArtistSections = false
     @AppStorage(QuickAccessCoverStyle.storageKey) private var quickAccessCoverStyle = QuickAccessCoverStyle.automatic
     #if os(iOS)
     @AppStorage(SongRowSwipePolicy.enabledKey) private var songRowSwipesEnabled = true
@@ -1211,6 +1212,15 @@ private struct LibraryDisplaySettingsView: View {
                 .settingsAnchor("library.restoreOrder")
             }
 
+            // 艺人页区块的先后与显隐,和艺人页「⋯ › 调整区块」打开的是同一张表。
+            Section {
+                Button { showsArtistSections = true } label: {
+                    Label("artist_sections_settings_label", systemImage: "music.mic")
+                }
+                .accessibilityIdentifier("library.artistSections")
+                .settingsAnchor("library.artistSections")
+            }
+
             Section {
                 Toggle("library_default_flat_view", isOn: defaultFlatBrowseBinding)
                 .settingsAnchor("library.flatBrowse")
@@ -1240,6 +1250,8 @@ private struct LibraryDisplaySettingsView: View {
             showsImporter: $showsBackupImporter,
             confirmsDiscardingWaitingMarks: $confirmsDiscardingWaitingMarks
         )
+        // 挂在页面上而不是那一节上: Form 的节是懒加载的。
+        .sheet(isPresented: $showsArtistSections) { ArtistPageSectionsEditor() }
         .task { library.loadCarriedSongMarksIfNeeded() }
     }
 
@@ -1470,7 +1482,7 @@ private struct StandaloneArtworkSources: View {
         ForEach(endpoints) { endpoint in
             row(endpoint)
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive) {
+                    Button(role: .destructive) { // crash-pattern: allow swipe-destructive-deferred 当场删
                         MotionArtworkSourceStyle.update { $0.remove(id: endpoint.id) }
                     } label: { Image(systemName: "trash") }
                 }
@@ -1713,7 +1725,7 @@ struct MetadataScrapingView: View {
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if !source.type.isBuiltIn {
-                            Button(role: .destructive) {
+                            Button(role: .destructive) { // crash-pattern: allow swipe-destructive-deferred 当场删
                                 scraperSettings.removeCustomSource(id: source.id)
                             } label: {
                                 Image(systemName: "trash")
@@ -2532,35 +2544,7 @@ struct PlaybackSettingsView: View {
                     .settingsAnchor("playback.rememberPositionOnLaunch")
                     .accessibilityIdentifier("playback.rememberPositionOnLaunch")
             }
-            Section {
-                Picker("audio_output_mode", selection: outputModeSelection) {
-                    ForEach(AudioOutputMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                }.settingsAnchor("playback.outputMode")
-                // 高保真直通本来就按歌曲切采样率，这时开关只显示为开着。
-                Toggle("output_sr_matching", isOn: Binding(
-                    get: { settings.outputMode == .highFidelity || settings.matchOutputSampleRate },
-                    set: { settings.matchOutputSampleRate = $0 }
-                )).settingsAnchor("playback.matchSampleRate").disabled(settings.outputMode == .highFidelity)
-                Picker("dsd_playback_mode", selection: $settings.dsdPlaybackMode) {
-                    ForEach(DSDPlaybackMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                }.settingsAnchor("playback.dsdMode")
-                if player?.needsHighFidelityDirectDSPOptIn == true {
-                    Button("output_mode_high_fidelity_dsp_optin_action") {
-                        playbackSettings.confirmHighFidelityDirectDSP()
-                    }
-                }
-            } header: {
-                SettingsInfoHeader("audio_output_section") {
-                    if settings.outputMode == .highFidelity {
-                        Text(verbatim: AudioOutputMode.highFidelityExplanation)
-                    } else {
-                        Text("output_mode_effects_desc")
-                        Text("output_sr_matching_desc")
-                    }
-                }
-            } footer: {
-                if let notice = player?.highFidelityDirectStatusNotice { Text(verbatim: notice) }
-            }
+            PlaybackAudioOutputSection(outputModeSelection: outputModeSelection)
 
             Section {
                 Picker("streaming_quality_wifi", selection: $settings.wifiStreamQuality) {
@@ -2670,12 +2654,12 @@ struct PlaybackSettingsView: View {
                             )
                         }
                         Text("\(settings.crossfadeDuration.finiteInt()) \(String(localized: "seconds"))")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.caption2).foregroundStyle(.secondary)
                     }
                     .pmFadeTransition()
                     KeepAlbumsAsMasteredRow(settings: settings)
                 }
+                SavedTransitionsSettingsRow(settings: settings)
             }
             .disabled(settings.outputMode == .highFidelity)
 

@@ -48,6 +48,10 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         /// 专辑的发行类别在目录里算齐了没有;nil:还没看过。齐了不会再变回去(之后写的专辑都连同发行类别一起写)。
         var releaseCategoriesComplete: Bool?
         var maintenanceRetryScheduled = false
+        /// 日志维护(`runWriteAheadLogMaintenance`)最早的下一次时刻;冻结视图放掉时清零,让它在解冻后马上补上。
+        var walMaintenanceNotBefore = Date.distantPast
+        /// 本地化索引的验证正在自己的后台队列上跑(`scheduleLocalizedIndexVerification`),同一时间只跑一个。
+        var indexVerificationRunning = false
     }
 
     /// 只在工作队列上读写(供首次升级追平 Case C2 使用)。
@@ -307,6 +311,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
             return wasFrozen
         }
         if wasFrozen { environment.log("📚 catalog reads thawed (\(reason))") }
+        if wasFrozen { frozenViewReleasedForWriteAheadLogMaintenance() }
     }
 
     func setReadable(_ readable: Bool) {
@@ -372,9 +377,36 @@ final class LibraryCatalogMirror: @unchecked Sendable {
     func runPendingSortIndexes(catalog: LibraryCatalog) throws -> Bool {
         let startedAt = ProcessInfo.processInfo.systemUptime
         environment.log("📚 catalog sortIndexes stage=begin")
+        // 每条本地化索引补回来记一行;最后一条回来时多记累计毫秒(跨几次让路,杀掉重开的不算),与打开时拆索引那行对照。
+        var lastBuilt: LibraryCatalog.LocalizedIndexBuild?
         let done = try catalog.buildPendingSortIndexes(isCancelled: { [self] in
             bulkWorkShouldYield()
+        }, onIndexBuilt: { [self] built in
+            lastBuilt = built
+            environment.log(String(
+                format: "📚 catalog localized index back name=%@ ms=%.0f remaining=%d",
+                built.name, built.milliseconds, built.remaining
+            ))
+        }, onNameKeysSwitched: { [self] switched in
+            // 专辑墙或艺人列表的排序键补齐、索引换成了键的索引(旧的本地化索引已拆)。墙的先后变了:读者重读。
+            environment.log(String(
+                format: "📚 catalog name sort keys switched table=%@ ms=%.0f", switched.table, switched.milliseconds
+            ))
+            events(.invalidatedAll(reason: "name sort keys"))
+        }, onMatchKeysVerified: { [self] verified in
+            environment.log(String(
+                format: "🎵 S7c: match keys verified rows=%d rewritten=%d ms=%.0f",
+                verified.rows, verified.rewritten, verified.milliseconds
+            ))
         })
+        if done, let lastBuilt {
+            environment.log(String(
+                format: "📚 catalog localized indexes all back total ms=%.0f", lastBuilt.cumulativeMilliseconds
+            ))
+        }
+        // 补建完(或本来就不缺)再验证:按系统比较建的索引可能内部不一致,验证不过的拆掉并隔离,不会再用也不再补建。
+        // 验证不在这条工作队列上做(见 `scheduleLocalizedIndexVerification`)。
+        if done { scheduleLocalizedIndexVerification(catalog: catalog) }
         environment.log(String(
             format: "📚 catalog sortIndexes stage=%@ ms=%.0f", done ? "done" : "deferred",
             (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000

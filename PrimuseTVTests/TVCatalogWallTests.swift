@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 import PrimuseKit
 import SwiftUI
 import UIKit
@@ -15,7 +17,7 @@ final class TVCatalogWallTests: XCTestCase {
         let cleanup: () -> Void
     }
 
-    private func makeFixture(distinctCollections: Bool = false) async throws -> Fixture {
+    private func makeFixture(distinctCollections: Bool = false, withDisabledSource: Bool = false) async throws -> Fixture {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TVCatalogWallTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -24,7 +26,10 @@ final class TVCatalogWallTests: XCTestCase {
         let sources = SourcesStore(storageDirectoryURL: directory)
         let source = MusicSource(id: "tv-wall-source", name: "Fixture", type: .local)
         try sources.addDurably(source)
+        let disabled = MusicSource(id: "tv-wall-disabled", name: "Disabled", type: .local)
+        if withDisabledSource { try sources.addDurably(disabled) }
         let library = MusicLibrary(
+            disabledSourceIDs: withDisabledSource ? [disabled.id] : [],
             storageDirectory: directory,
             artistNameConfiguration: .defaultValue,
             deferredMaintenanceAllowed: { true },
@@ -44,10 +49,19 @@ final class TVCatalogWallTests: XCTestCase {
                 artistName: artist.isEmpty ? nil : artist, albumArtistName: artist.isEmpty ? nil : artist,
                 trackNumber: index % 12 + 1, duration: 180, fileFormat: .flac,
                 filePath: "/Music/\(artist)/\(album)/\(index).flac", sourceID: source.id,
+                genre: ["Rock", "Pop", "Jazz; Blues", nil][index % 4],
                 year: [nil, 1987, 2005, 2027, 87][index % 5]
             ))
         }
         library.addSongs(songs, affectedSourceIDs: [source.id])
+        if withDisabledSource {
+            let hidden = (0..<12).map { index in
+                Song(id: "tv-wall-disabled-\(index)", title: "Hidden \(index)", albumTitle: "Hidden album",
+                     artistName: "Hidden artist", albumArtistName: "Hidden artist", trackNumber: index + 1,
+                     duration: 90, fileFormat: .flac, filePath: "/Hidden/\(index).flac", sourceID: disabled.id)
+            }
+            library.addSongs(hidden, affectedSourceIDs: [disabled.id])
+        }
         await library.waitForPendingIndex()
         await library.waitForCatalogMirror()
         XCTAssertEqual(library.catalogHost?.revisions.isReadable, true)
@@ -469,5 +483,268 @@ final class TVCatalogWallTests: XCTestCase {
             Notification(name: .primuseArtworkDidCache, object: nil, userInfo: ["songIDs": ["unrelated"]]),
             artistID: "art-1", reference: nil, fallbackSongID: "fallback-1", resolution: .automatic
         ))
+    }
+
+    /// 一张专辑卡、一张艺人卡的 `body` 会把「借哪一首歌的封面」读很多遍(歌曲 id、封面引用、身份串、任务键……)。
+    /// 以前每读一次就从目录取整张专辑(整个艺人)再比一遍,按读 `songID` / `coverRef` 的次数数,
+    /// 一次求值约 20 次;现在同一个封面令牌下只取一次,热了以后是 0 次;挑出来的歌与不缓存的比较结果一样。
+    func testArtworkSongIsResolvedOncePerTokenForAlbumAndArtistCards() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let library = fixture.library
+        let albumID = try XCTUnwrap(library.visibleAlbums.first?.id)
+        let artistID = try XCTUnwrap(library.visibleArtists.first?.id)
+        let memo = ArtworkSongResolutionMemo.shared
+        let evaluationsPerBody = 20
+
+        #if DEBUG
+        let before = memo.resolutionCount
+        #endif
+        let albumReads = (0..<evaluationsPerBody).map { _ in library.memoizedScopedPreferredArtworkSong(forAlbumID: albumID) }
+        let artistReads = (0..<evaluationsPerBody).map { _ in library.memoizedScopedPreferredArtworkSong(forArtistID: artistID) }
+        #if DEBUG
+        XCTAssertLessThanOrEqual(memo.resolutionCount - before, 2, "one resolution per card per invalidation token")
+        let warm = memo.resolutionCount
+        _ = library.memoizedScopedPreferredArtworkSong(forAlbumID: albumID)
+        _ = library.memoizedScopedPreferredArtworkSong(forArtistID: artistID)
+        XCTAssertEqual(memo.resolutionCount, warm, "a warm memo resolves nothing")
+        #endif
+
+        let expectedAlbum = library.scopedPreferredArtworkSong(forAlbumID: albumID)
+        let expectedArtist = library.scopedPreferredArtworkSong(forArtistID: artistID)
+        XCTAssertNotNil(expectedAlbum)
+        XCTAssertTrue(albumReads.allSatisfy { $0?.id == expectedAlbum?.id && $0?.coverArtFileName == expectedAlbum?.coverArtFileName })
+        XCTAssertTrue(artistReads.allSatisfy { $0?.id == expectedArtist?.id && $0?.coverArtFileName == expectedArtist?.coverArtFileName })
+        await library.stopCatalogMirror()
+    }
+
+    /// 备忘只在封面令牌变了、歌曲模型换代、换了曲库时重算,有上限。
+    func testArtworkSongMemoInvalidatesOnTokenGenerationAndLibrary() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let library = fixture.library
+        let memo = ArtworkSongResolutionMemo()
+        let key = MusicLibrary.ArtworkLookupKey.album("memo-album")
+        var resolutions = 0
+        func read(revision: Int, generation: UInt64) {
+            _ = memo.song(for: key, revision: revision, generation: generation, library: library) {
+                resolutions += 1
+                return nil
+            }
+        }
+        read(revision: 1, generation: 1)
+        read(revision: 1, generation: 1)
+        XCTAssertEqual(resolutions, 1, "same token, same answer, even when the answer is nil")
+        read(revision: 2, generation: 1)
+        XCTAssertEqual(resolutions, 2, "the album's own token changed")
+        read(revision: 2, generation: 2)
+        XCTAssertEqual(resolutions, 3, "the song model was released or reloaded")
+        for index in 0..<(ArtworkSongResolutionMemo.capacity + 10) {
+            _ = memo.song(for: .album("bulk-\(index)"), revision: 0, generation: 2, library: library) { nil }
+        }
+        XCTAssertLessThanOrEqual(memo.entryCount, ArtworkSongResolutionMemo.capacity)
+        await library.stopCatalogMirror()
+    }
+
+    /// 一个目录答案落地,只重绘读了它的视图:别的答案的读者不被牵动(以前所有读者共用一个修订号)。
+    func testCatalogLookupFillOnlyInvalidatesItsOwnReaders() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let lookups = fixture.store.catalogLookups
+        func settle<T>(_ read: () -> T?) async throws {
+            for _ in 0..<250 {
+                if read() != nil { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTFail("the lookup never landed")
+        }
+        // 夹具建好之后目录还可能落几笔维护提交(分组、索引),每一笔都让所有答案换代,那种重画是该有的。
+        // 等目录安静下来,再看「别的答案落地」这一件事。
+        let host = try XCTUnwrap(fixture.library.catalogHost)
+        var generation = host.revisions.songs
+        var quietSince = ContinuousClock.now
+        let giveUp = ContinuousClock.now + .seconds(15)
+        while ContinuousClock.now - quietSince < .milliseconds(400), ContinuousClock.now < giveUp {
+            try await Task.sleep(for: .milliseconds(40))
+            if host.revisions.songs != generation {
+                generation = host.revisions.songs
+                quietSince = ContinuousClock.now
+            }
+        }
+        try await settle { lookups.presence() }
+        let presenceReaderInvalidated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = lookups.presence()
+        } onChange: {
+            presenceReaderInvalidated.withLock { $0 = true }
+        }
+        try await settle { lookups.totalMusicDuration() }
+        try XCTSkipIf(host.revisions.songs != generation, "the catalog moved during the check; every answer is refreshed then")
+        XCTAssertFalse(
+            presenceReaderInvalidated.withLock { $0 }, "filling another answer must not re-evaluate this reader"
+        )
+        await fixture.library.stopCatalogMirror()
+    }
+}
+
+// MARK: - 换页首帧不在主线程做目录读(T3)
+
+extension TVCatalogWallTests {
+    func testBrowseListsKeyPolicySeparatesTokenAndDatabaseRevisions() {
+        var reads = 0
+        let token = TVCatalogBrowseListsKey.key(usesToken: true, songsToken: 7, databaseRevision: { reads += 1; return 3 })
+        XCTAssertEqual(reads, 0, "the token path does not touch the database")
+        XCTAssertLessThan(token, -1, "a token key never equals a database revision (>= 0) or the failure marker (-1)")
+        XCTAssertNotEqual(token, TVCatalogBrowseListsKey.key(usesToken: true, songsToken: 8, databaseRevision: { nil }))
+        XCTAssertEqual(TVCatalogBrowseListsKey.key(usesToken: false, songsToken: 7, databaseRevision: { 3 }), 3)
+        XCTAssertEqual(TVCatalogBrowseListsKey.key(usesToken: false, songsToken: 7, databaseRevision: { nil }), -1)
+    }
+
+    /// 令牌路径下,目录每次提交之后整库列表都跟着变(同旧的逐次读修订号)。
+    func testBrowseListsFollowCatalogCommitsThroughTheToken() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let library = fixture.library
+        let store = fixture.store
+        let host = try XCTUnwrap(library.catalogHost)
+        XCTAssertTrue(host.revisions.isReadable && host.isAuthoritativeReady, "this fixture uses the token path")
+        let before = (songs: store.songs.count, albums: store.albums.count, artists: store.artists.count)
+        XCTAssertEqual(before.songs, 300)
+        let token = host.revisions.songs
+
+        let added = (0..<6).map { index in
+            Song(id: "tv-wall-extra-\(index)", title: "Extra \(index)", albumTitle: "Extra album \(index)",
+                 artistName: "Extra artist \(index)", albumArtistName: "Extra artist \(index)",
+                 trackNumber: 1, duration: 100, fileFormat: .flac, filePath: "/Extra/\(index).flac",
+                 sourceID: "tv-wall-source")
+        }
+        // 只是添几首:不按「这个源的完整结果」剪掉原有的三百首。
+        library.addSongs(added, affectedSourceIDs: ["tv-wall-source"], pruneMissingSongs: false)
+        await library.waitForPendingIndex()
+        await library.waitForCatalogMirror()
+        XCTAssertNotEqual(host.revisions.songs, token, "a commit moves the token")
+        XCTAssertEqual(store.songs.count, before.songs + 6)
+        XCTAssertEqual(store.albums.count, before.albums + 6)
+        XCTAssertEqual(store.artists.count, before.artists + 6)
+        XCTAssertEqual(store.catalogBrowseListsRevision(for: try XCTUnwrap(store.caughtUpCatalog)), -2 - Int64(host.revisions.songs))
+        await library.stopCatalogMirror()
+    }
+
+    /// 设置页的三个数:目录可读时用计数,和整库列表的长度一样(含一个停用源的歌)。
+    func testSettingsLibraryCountsEqualTheListLengths() async throws {
+        let fixture = try await makeFixture(withDisabledSource: true)
+        defer { fixture.cleanup() }
+        let store = fixture.store
+        XCTAssertNotNil(store.caughtUpCatalog)
+        let counts = store.libraryCounts
+        XCTAssertEqual(counts.songs, store.songs.count)
+        XCTAssertEqual(counts.albums, store.albums.count)
+        XCTAssertEqual(counts.artists, store.artists.count)
+        XCTAssertEqual(counts.songs, 300, "the disabled source's songs are not counted")
+        await fixture.library.stopCatalogMirror()
+    }
+
+    /// 流派:主线程外读到的列表与同步版逐字段相同(含代表歌曲);读失败保持上一次的内容。
+    func testGenreLoadMatchesTheSynchronousListAndKeepsTheLastAnswerOnFailure() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let library = fixture.library
+        let expected = library.catalogGenres()
+        XCTAssertGreaterThanOrEqual(expected.count, 3)
+        XCTAssertTrue(expected.contains { !$0.representativeSongIDs.isEmpty })
+        let loaded = try await library.loadCatalogGenres()
+        XCTAssertEqual(loaded, expected)
+        XCTAssertEqual(loaded.map(\.representativeSongIDs), expected.map(\.representativeSongIDs))
+
+        let cache = TVGenreShelfCache()
+        let store = fixture.store
+        let firstLoaded = await cache.refresh(load: { try await library.loadCatalogGenres() }, preview: { store.song($0) })
+        XCTAssertTrue(firstLoaded)
+        let first = try XCTUnwrap(cache.last)
+        XCTAssertEqual(first.genres, expected)
+        XCTAssertTrue(first.previews.values.contains { !$0.isEmpty })
+        XCTAssertTrue(first.previews.values.allSatisfy { $0.count <= 3 })
+
+        struct Unreadable: Error {}
+        let failedLoad = await cache.refresh(load: { throw Unreadable() }, preview: { store.song($0) })
+        XCTAssertFalse(failedLoad, "a failed load reports it, so the page asks again instead of waiting forever")
+        XCTAssertEqual(cache.last?.genres, expected, "a failed load keeps the last good answer")
+        let emptyLoaded = await cache.refresh(load: { [] }, preview: { _ in nil })
+        XCTAssertTrue(emptyLoaded)
+        XCTAssertEqual(cache.last?.genres.count, 0, "a successful empty answer is an answer")
+        await library.stopCatalogMirror()
+    }
+
+    /// 封面故事一次算出的值与旧的逐属性规则一致。
+    func testHeroSnapshotMatchesThePerPropertyRules() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let store = fixture.store
+        let snap = TVHomeHeroSnapshot.make(store: store)
+        XCTAssertEqual(snap.content, .album)
+        let candidate = try XCTUnwrap(snap.candidateAlbum)
+        XCTAssertEqual(snap.heroAlbum?.id, candidate.id)
+        XCTAssertEqual(snap.hero.id, candidate.id)
+        XCTAssertNil(snap.heroSong)
+        XCTAssertEqual(snap.candidateSongIDs, store.songIDs(forAlbum: candidate.id))
+        XCTAssertFalse(snap.candidateSongIDs.isEmpty)
+        XCTAssertEqual(snap.totalSongCount, store.songs.count)
+        let facts = snap.facts(store: store)
+        XCTAssertTrue(facts.contains(PMString("ext.tv.songsCount", snap.candidateSongIDs.count)))
+        await fixture.library.stopCatalogMirror()
+    }
+
+    /// 「最近添加」:第一次同步读,之后异步读到的 id 与同步读一样、按令牌记下。
+    func testRecentlyAddedAsyncAnswerMatchesTheSynchronousRead() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let library = fixture.library
+        let cache = TVRecentlyAddedAlbums()
+        let synchronous = library.recentlyAddedAlbums(limit: 12, includingExternalSongs: false).map(\.id)
+        XCTAssertFalse(synchronous.isEmpty)
+        XCTAssertEqual(cache.ids(library: library, includingExternalSongs: false), synchronous, "cold start: the synchronous read")
+
+        let added = Song(id: "tv-wall-newest", title: "Newest", albumTitle: "Newest album", artistName: "New",
+                         albumArtistName: "New", trackNumber: 1, duration: 100, fileFormat: .flac,
+                         filePath: "/New/1.flac", sourceID: "tv-wall-source", dateAdded: Date().addingTimeInterval(86_400))
+        library.addSongs([added], affectedSourceIDs: ["tv-wall-source"])
+        await library.waitForPendingIndex()
+        await library.waitForCatalogMirror()
+        let fresh = library.recentlyAddedAlbums(limit: 12, includingExternalSongs: false).map(\.id)
+        XCTAssertNotEqual(fresh, synchronous)
+        XCTAssertEqual(cache.ids(library: library, includingExternalSongs: false), synchronous, "the last answer until the new one lands")
+        await cache.refresh(library: library, includingExternalSongs: false)
+        XCTAssertEqual(cache.ids(library: library, includingExternalSongs: false), fresh)
+        await library.stopCatalogMirror()
+    }
+
+    func testLookupsGiveNoPreviousAnswerOnAColdStart() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let answer: [Album]? = fixture.store.catalogLookups.answerWhileRefreshing(.lastAlbums(6))
+        XCTAssertNil(answer, "nothing was answered yet: the caller keeps its synchronous read")
+        await fixture.library.stopCatalogMirror()
+    }
+
+    func testAlbumWallAndRecommendationsShortCircuitWhenCatalogUnchanged() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanup() }
+        let store = fixture.store
+
+        await store.prepareAlbumBrowseLayout(.artist)
+        let settledRevision = store.browseLayoutRevision
+        await store.prepareAlbumBrowseLayout(.artist)
+        XCTAssertEqual(store.browseLayoutRevision, settledRevision, "unchanged catalog must not rebuild album wall on tab return")
+
+        TVRecommendationCandidatesCache.shared.clear()
+        let first = await store.recommendationCandidates(limit: 8)
+        XCTAssertFalse(first.isEmpty)
+        let second = await store.recommendationCandidates(limit: 8)
+        XCTAssertEqual(second.map(\.id), first.map(\.id))
+
+        let homeAdded = store.recentlyAddedAlbumsForHome(includingExternalSongs: false)
+        XCTAssertEqual(homeAdded.map(\.id), store.recentlyAddedAlbums(includingExternalSongs: false).map(\.id))
+
+        await fixture.library.stopCatalogMirror()
     }
 }

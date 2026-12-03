@@ -1087,26 +1087,16 @@ extension MetadataBackfillService {
     /// 「答不出来」不是「没有要保护的」: 拿空集去做容量驱逐, 这些封面就全成了可以删的。
     func evictionProtectedCoverRefs() -> Set<String>? {
         let directIDs = directFileSourceIDs()
-        guard let stream = makeCatalogSongStream(extraSourceIDs: directIDs) else { return nil }
-        var refs: Set<String> = []
-        do {
-            try stream.forEachSong { song in
-                guard directIDs.contains(song.sourceID) || song.isCueTrack || song.isStreamDescriptor,
-                      let ref = song.coverArtFileName, !ref.isEmpty,
-                      !ref.contains("/"), !ref.contains("://") else { return true }
-                refs.insert(ref)
-                return true
-            }
-            return refs
-        } catch {
-            return nil
-        }
+        return makeCatalogSongStream(extraSourceIDs: directIDs).flatMap { Self.evictionProtectedCoverRefs(in: $0, directIDs: directIDs) }
     }
 
     /// 定期清理里封面库的那一步(去重迁移、孤儿回收、容量驱逐)。曲库答不出哪些封面不许驱逐时整步不做,
-    /// 返回 false: 调用方不把这一轮记成做完, 下一次到点再来。
+    /// 返回 false: 调用方不把这一轮记成做完, 下一次到点再来。整库走的那一遍在主线程外(DL9)。
     func performScheduledArtworkMaintenance(maximumArtworkBytes: Int64? = nil) async -> Bool {
-        guard let protectedCoverRefs = evictionProtectedCoverRefs() else {
+        let directIDs = directFileSourceIDs()
+        guard let protectedCoverRefs = await Self.evictionProtectedCoverRefsOffTheMain(
+            makeCatalogSongStream(extraSourceIDs: directIDs), directIDs: directIDs
+        ) else {
             plog("ScheduledFileMaintenance: artwork maintenance skipped, the library is not loaded")
             return false
         }
@@ -1877,22 +1867,15 @@ extension MetadataBackfillService {
         let peerCovers = peerCoverKeyBySongID
         let workReasons = makeRowWorkReasons()
         inspectedArtworkDeferralTask = Task { [weak self] in
-            let scan = Task.detached(priority: .utility) {
-                var ids = Set<String>()
-                try? stream.forEachSongWithMaintenance(store: store) { song, row in
-                    guard readable.contains(song.sourceID), !song.isCueTrack, !song.isStreamDescriptor,
-                          peerCovers[song.id] == nil else { return true }
-                    if row.flags.contains(.titleChecked), workReasons(song, row) == .artwork { ids.insert(song.id) }
-                    return true
+            // 遍历出错就再走一趟,不拿半截当整份(见 `artworkOnlyCandidates`)。
+            var candidates: Set<String>?
+            for _ in 0..<3 where candidates == nil && !Task.isCancelled {
+                let scan = Task.detached(priority: .utility) {
+                    Self.artworkOnlyCandidates(stream, store: store, readable: readable, peerCovers: peerCovers, workReasons)
                 }
-                return Task.isCancelled ? Set<String>() : ids
+                candidates = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
             }
-            let candidates = await withTaskCancellationHandler {
-                await scan.value
-            } onCancel: {
-                scan.cancel()
-            }
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let candidates, let self else { return }
             self.inspectedArtworkDeferralTask = nil
             // 筛选期间可能换源、补好标签或收到同伴封面, 只应用仍满足条件的结果。
             let currentSources = self.backfillableSourceIDs().intersection(self.manuallyReadableSourceIDs())

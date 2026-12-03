@@ -780,11 +780,16 @@ extension AudioPlayerService {
         // too, so a real press is told apart by `isAutomaticAdvance`: by then
         // the outgoing node has nothing left to blend out of.
         let isManualSkip = !isAutomaticAdvance && context == .userInitiated
+        let skippedSong = isManualSkip ? currentSong : nil
+        let skippedListenedSeconds = isManualSkip
+            ? (PlayHistoryStore.shared.activeListenedSeconds(for: skippedSong?.id) ?? currentTime)
+            : 0
+        let skippedDuration = duration
         if isManualSkip {
             SmartNudgeCenter.shared.noteManualSkip(
-                of: currentSong,
+                of: skippedSong,
                 listened: currentTime,
-                duration: duration
+                duration: skippedDuration
             )
         }
         // An earlier skip is still preparing its short crossfade and has not
@@ -795,6 +800,13 @@ extension AudioPlayerService {
         if let pendingTarget = takePendingManualSkipCrossfade(), isManualSkip {
             applyQueueTraversalTarget(pendingTarget)
             countedPendingSkip = true
+        }
+        if isManualSkip {
+            noteManualShuffleSkipIfNeeded(
+                of: skippedSong,
+                listenedSeconds: skippedListenedSeconds,
+                duration: skippedDuration
+            )
         }
         if queueEntries.count == 1, shuffleEnabled, repeatMode == .off {
             // 歌曲模型不在内存里时要等它装回来才续得上;这一会儿里换过歌,这一次「下一首」就作废。
@@ -2409,6 +2421,7 @@ extension AudioPlayerService {
            autoContinuationEntryIDs.isDisjoint(with: movedEntryIDs),
            continuation == queueContinuation,
            !isAppleMusicMode || isPrimuseManagingAppleMusicQueue {
+            noteHandQueuedEntries(inserted.map(\.id))
             return insertionIndex
         }
 
@@ -2429,6 +2442,7 @@ extension AudioPlayerService {
             shuffledIndices = traversal
             shufflePosition = anchor
         }
+        noteHandQueuedEntries(inserted.map(\.id))
         persistPlaybackSession()
         if isPlaybackActuallyActive { prefetchNextSong() }
         else { synchronizeAppleMusicQueue() }
@@ -2525,33 +2539,33 @@ extension AudioPlayerService {
     /// after an authoritative full scan completes pruning.
     func reconcileQueueAfterSourcePrune(sourceIDs: Set<String>) async {
         guard !sourceIDs.isEmpty, let library, library.isReady else { return }
-        musicSessionMemoryStore.pruneStaleSongs(forSourceIDs: sourceIDs, library: library)
+        await musicSessionMemoryStore.pruneStaleSongs(forSourceIDs: sourceIDs, library: library)
         guard !isLiveRadio else { return }
 
-        func isStaleInPrunedSource(_ song: Song) -> Bool {
-            guard sourceIDs.contains(song.sourceID),
-                  !PodcastPlaybackSong.isEpisode(song),
-                  !isRadioPlaybackSong(song),
-                  !(song.sourceID == AppleMusicLibraryIdentity.sourceID
-                    && AppleMusicLibraryService.isCatalogItemID(song.filePath)) else {
-                return false
-            }
-            return library.storedSong(id: song.id) == nil
+        func isCandidateInPrunedSource(_ song: Song) -> Bool {
+            sourceIDs.contains(song.sourceID)
+                && !PodcastPlaybackSong.isEpisode(song)
+                && !isRadioPlaybackSong(song)
+                && !(song.sourceID == AppleMusicLibraryIdentity.sourceID
+                     && AppleMusicLibraryService.isCatalogItemID(song.filePath))
         }
 
-        var staleIDs = Set(queueEntries.map(\.song).filter(isStaleInPrunedSource).map(\.id))
-        if let currentSong, isStaleInPrunedSource(currentSong) {
-            staleIDs.insert(currentSong.id)
+        // 哪些已经不在曲库里按批问,批与批之间让出主线程(续接名单可以是整个曲库,原来逐首在主线程上查);
+        // 目录答不了就什么都不删:答不了不是「不在了」。
+        var window = queueEntries.map(\.song).filter(isCandidateInPrunedSource).map(\.id)
+        if let currentSong, isCandidateInPrunedSource(currentSong) {
+            window.append(currentSong.id)
         }
+        guard var staleIDs = await library.absentSongIDsOutsideTheModel(among: window) else { return }
         if let continuation = queueContinuation,
            currentSong.map(PodcastPlaybackSong.isEpisode) != true,
            queueEntries.first.map({ PodcastPlaybackSong.isEpisode($0.song) }) != true,
            continuation.musicSourceIDs == nil || !continuation.musicSourceIDs!.isDisjoint(with: sourceIDs) {
-            for id in continuation.requestedIDList where !id.hasPrefix(RadioStation.playbackSongIDPrefix)
-                && !PodcastIdentity.isEpisodeID(id)
-                && library.storedSong(id: id) == nil {
-                staleIDs.insert(id)
+            let rest = continuation.requestedIDList.lazy.filter {
+                !$0.hasPrefix(RadioStation.playbackSongIDPrefix) && !PodcastIdentity.isEpisodeID($0)
             }
+            guard let absent = await library.absentSongIDsOutsideTheModel(among: rest) else { return }
+            staleIDs.formUnion(absent)
         }
         guard !staleIDs.isEmpty else { return }
         await prepareQueueForRemovingSongs(withIDs: staleIDs)
@@ -2764,6 +2778,9 @@ extension AudioPlayerService {
                 guard actualCurrentRoundIDs == currentRoundIDs,
                       currentRawIndices.count == reorderedRawIndices.count else { return false }
                 shuffledIndices.replaceSubrange(start..<shuffledIndices.count, with: reorderedRawIndices)
+                if let draggedPosition = reorderedRoundIDs.firstIndex(of: dragged.queueEntryID) {
+                    noteHandQueuedEntries(Array(reorderedRoundIDs.prefix(through: draggedPosition)))
+                }
             case 1:
                 guard repeatMode == .all else { return false }
                 let pending = preparedNextShuffleRound()

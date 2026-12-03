@@ -880,11 +880,11 @@ struct SongRowView: View {
             }
         }
 
-        if !offersRowSwipe, canQueueSong {
-            Button {
+        // 横滑里也有「加入队列」，但很多人不知道能横滑（#525），菜单里一直留着这一项。
+        if canQueueSong {
+            Button(String(localized: "add_to_queue"), systemImage: "text.append") {
                 player.appendToQueue([song])
-            } label: {
-                Label(String(localized: "add_to_queue"), systemImage: "text.append")
+                QueueReceipt.announce(.last, systemImage: "text.line.last.and.arrowtriangle.forward")
             }
         }
 

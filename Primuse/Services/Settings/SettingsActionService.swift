@@ -49,7 +49,7 @@ struct SettingsActionService {
     private static let effectsOnly: Set<String> = [
         "playback.matchSampleRate", "playback.matchSampleRateWithinAlbum", "playback.crossfade",
         "playback.crossfadeMode", "playback.crossfadeDuration", "playback.skipLeadingSilence",
-        "playback.skipTrailingSilence", "playback.keepAlbums",
+        "playback.skipTrailingSilence", "playback.keepAlbums", "playback.savedTransitions",
         "playback.spatialAudio", "playback.headTracking", "playback.speed", "playback.resetSpeed",
         "playback.pitch", "playback.varispeedMode", "playback.musicHaptics"
     ]

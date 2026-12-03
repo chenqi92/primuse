@@ -32,52 +32,6 @@ struct PodcastResumeItem {
         }
     }
 
-    static func recent(
-        in library: MusicLibrary, limit: Int,
-        progress: SpokenWordStore = .shared,
-        subscription: @MainActor (String) -> (episode: PodcastEpisode, show: PodcastShow)? = { id in
-            let store = PodcastStore.shared
-            guard let found = store.episode(id: id), !store.state(for: found.episode).isFinished else { return nil }
-            return found
-        }
-    ) -> [Self] {
-        guard limit > 0 else { return [] }
-        _ = library.localPodcastContentRevision
-        var showIDs: [String: String] = [:]
-        var showTitles: [String: String] = [:]
-        if let catalog = library.catalogHost?.mirror.readableCatalog,
-           let placements = try? catalog.podcastShowPlacements(songIDs: progress.positions.keys) {
-            for (songID, placement) in placements {
-                showIDs[songID] = placement.showID
-                if let title = placement.title { showTitles[songID] = title }
-            }
-        }
-        // 只按听过的播客排序，资料库里的所有单集无需重新分组。
-        let positions = progress.positions.filter { showIDs[$0.key] != nil || PodcastIdentity.isEpisodeID($0.key) }
-            .sorted {
-                if $0.value.updatedAt != $1.value.updatedAt { return $0.value.updatedAt > $1.value.updatedAt }
-                let lhsIsFeed = PodcastIdentity.isEpisodeID($0.key)
-                if lhsIsFeed != PodcastIdentity.isEpisodeID($1.key) { return lhsIsFeed }
-                return $0.key < $1.key
-            }
-        var items: [Self] = []
-        for (id, stored) in positions {
-            guard !progress.isFinished(songID: id) else { continue }
-            if let showID = showIDs[id] {
-                guard !progress.isArchived(bookID: showID),
-                      let song = library.unobservedVisibleSong(id: id), song.isPlayable else { continue }
-                let title = showTitles[id] ?? library.localPodcastShowTitle(forSongID: id) ?? song.albumTitle ?? song.title
-                items.append(Self(source: .library(song, showID: showID, showTitle: title), position: stored))
-            } else if let (episode, show) = subscription(id) {
-                var position = stored
-                position.duration = episode.duration ?? stored.duration
-                items.append(Self(source: .subscription(episode, show), position: position))
-            }
-            if items.count == limit { break }
-        }
-        return items
-    }
-
     @ViewBuilder
     func artwork(size: CGFloat, cornerRadius: CGFloat) -> some View {
         switch source {
@@ -117,6 +71,8 @@ struct HomeContinueSpacesRow: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(RadioStationsStore.self) private var radioStore
     @Environment(\.homeCoverCardWidth) private var cardWidth
+    /// 最近一次听的播客,在后台算好放这里(`podcastResumeRefresh`);第一个答案回来之前没有播客卡。
+    @State private var podcastResume: [PodcastResumeItem] = []
 
     private struct Card: Identifiable {
         enum Content {
@@ -132,22 +88,25 @@ struct HomeContinueSpacesRow: View {
 
     var body: some View {
         let cards = makeCards()
-        if !cards.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("home_continue_spaces_title")
-                    .font(.title3.weight(.bold))
-                    .padding(.horizontal, 20)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(cards) { card in
-                            cardButton(card)
+        Group {
+            if !cards.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("home_continue_spaces_title")
+                        .font(.title3.weight(.bold))
+                        .padding(.horizontal, 20)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 12) {
+                            ForEach(cards) { card in
+                                cardButton(card)
+                            }
                         }
+                        .padding(.horizontal, 20)
                     }
-                    .padding(.horizontal, 20)
+                    .pmStopsAtVerticalBar()
                 }
-                .pmStopsAtVerticalBar()
             }
         }
+        .podcastResumeRefresh($podcastResume, limit: 1, library: library)
     }
 
     private func makeCards() -> [Card] {
@@ -171,7 +130,7 @@ struct HomeContinueSpacesRow: View {
             candidates.append(.init(space: .spokenWord, lastListenedAt: listenedAt))
             contents[.spokenWord] = .book(book, songs)
         }
-        if let recent = PodcastResumeItem.recent(in: library, limit: 1).first {
+        if let recent = podcastResume.first {
             candidates.append(.init(space: .podcast, lastListenedAt: recent.position.updatedAt))
             contents[.podcast] = .podcast(recent)
         }
@@ -1320,11 +1279,13 @@ struct QueueBookmarksSection: View {
                 Task { await player.removeQueueBookmark(bookmark.id) }
             }
         }
-        .swipeActions {
-            Button("queue_bookmark_remove", role: .destructive) {
+        // 异步删、不在动作里同步删行:不用 destructive、不全滑(#475 那种集合视图断言闪退)。
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("queue_bookmark_remove") {
                 if player.queueBookmarkStore.bookmarks.count == 1 { showsAll = false }
                 Task { await player.removeQueueBookmark(bookmark.id) }
             }
+            .tint(.red)
         }
     }
 }
@@ -1435,6 +1396,7 @@ struct RecentPlaybackSection: View {
         // 跟着首页一起滚动:macOS 15 上不能用系统按钮和 NavigationLink,原因见 `PMScrollingButton`。
         case .song(let song):
             PMScrollingButton { Task { await player.play(queue: [song]) } } label: { label(tile.content) }
+                .contextMenu { songMenu(song) }
         case .album(let album):
             #if os(macOS)
             MacHomeDetailLink(album: album) { label(tile.content) }
@@ -1459,6 +1421,26 @@ struct RecentPlaybackSection: View {
             #else
             NavigationLink(value: artist) { label(tile.content) }.buttonStyle(.plain)
             #endif
+        }
+    }
+
+    /// 点一下只放这一首；长按还能排到下一首或加到队尾，不打断正在放的（#524）。
+    @ViewBuilder
+    private func songMenu(_ song: Song) -> some View {
+        Button { Task { await player.play(queue: [song]) } } label: {
+            Label("play", systemImage: "play.fill")
+        }
+        Button {
+            guard player.insertNextInQueue([song]) != nil else { return }
+            QueueReceipt.announce(.next, systemImage: "text.line.first.and.arrowtriangle.forward")
+        } label: {
+            Label("insert_next", systemImage: "text.line.first.and.arrowtriangle.forward")
+        }
+        Button {
+            player.appendToQueue([song])
+            QueueReceipt.announce(.last, systemImage: "text.line.last.and.arrowtriangle.forward")
+        } label: {
+            Label("add_to_queue", systemImage: "text.line.last.and.arrowtriangle.forward")
         }
     }
 

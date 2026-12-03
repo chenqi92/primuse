@@ -52,6 +52,7 @@ final class PlayerBackdropResolver {
     private(set) var rotation = PlayerBackdropRotationState()
 
     @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var previousFrameReleaseTask: Task<Void, Never>?
     @ObservationIgnored private var loadingKey: String? {
         didSet {
             guard loadingKey != oldValue else { return }
@@ -265,6 +266,7 @@ final class PlayerBackdropResolver {
         guard next?.id != frame?.id else { return }
         previousFrame = next == nil ? nil : frame
         frame = next
+        schedulePreviousFrameRelease()
     }
 
     private func cancelLoading() {
@@ -322,5 +324,35 @@ final class PlayerBackdropResolver {
             return nil
         }
         return []
+    }
+}
+
+// MARK: - Releasing decoded frames
+
+extension PlayerBackdropResolver {
+    private static let previousFrameLifetime: Duration = .milliseconds(1500)
+
+    /// 垫底的上一张只在新图淡入那半秒有用(`PMMotion.ambient`);留得比淡入长一点再放,
+    /// 不然每换一次图就一直多占一张全屏解码图。
+    private func schedulePreviousFrameRelease() {
+        previousFrameReleaseTask?.cancel()
+        previousFrameReleaseTask = nil
+        guard previousFrame != nil, let id = frame?.id else { return }
+        previousFrameReleaseTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.previousFrameLifetime)
+            guard !Task.isCancelled, let self, self.frame?.id == id else { return }
+            self.previousFrame = nil
+        }
+    }
+
+    /// 内存吃紧或退到后台:垫底的那张一律放掉;播放页收着时(`keepingCurrent` 为假)当前这张也放掉,
+    /// 回到前台时的预备、或者下一次展开,会照原来的路径再备一张。
+    func releaseDecodedFrames(keepingCurrent: Bool) {
+        previousFrameReleaseTask?.cancel()
+        previousFrameReleaseTask = nil
+        previousFrame = nil
+        guard !keepingCurrent, frame != nil else { return }
+        cancelLoading()
+        frame = nil
     }
 }

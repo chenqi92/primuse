@@ -473,6 +473,10 @@
 "library_preparing" = "正在准备资料库…";
 "library_upgrade_failed_title" = "资料库暂时打不开";
 "library_upgrade_failed_message" = "你的音乐、歌单和播放记录都还在这台设备上，没有被删除。请确认设备有可用空间，然后退出并重新打开 App。";
+"library_upgrade_rebuilding_groups" = "正在整理专辑与艺人索引…";
+"library_upgrade_keep_open_hint" = "版本更新正在升级资料库，完成前请勿关闭应用。";
+"library_snapshot_updating_title" = "正在同步更新资料库…";
+"library_snapshot_keep_open_hint" = "正在写入曲库数据，完成前请勿关闭应用。";
 "cache_size" = "缓存大小";
 "clear_cache_confirm" = "确定要清除所有缓存文件吗？";
 "clear" = "清除";
@@ -508,6 +512,26 @@
 "silence_skipping_desc" = "智能转场会自动分析可听边界；这些开关也会在普通播放时跳过首尾静音。高保真模式不会修改音频边界。";
 "keep_albums_as_mastered" = "按原样保留专辑";
 "keep_albums_as_mastered_desc" = "专辑里相邻的曲目无缝衔接，不做淡入淡出。";
+"saved_transition_menu" = "保存到下一首的过渡";
+"saved_transition_editor_title" = "到下一首的过渡";
+"saved_transition_blend_start" = "从这里开始混合";
+"saved_transition_before_end %@" = "距这首结束还有 %@";
+"saved_transition_next_start" = "下一首从这里开始";
+"saved_transition_length" = "混合时长";
+"saved_transition_curve" = "淡变方式";
+"saved_transition_curve_smooth" = "平滑";
+"saved_transition_curve_linear" = "线性";
+"saved_transition_curve_fade_in_only" = "只淡入";
+"saved_transition_curve_fade_out_only" = "只淡出";
+"saved_transition_preview" = "试听";
+"saved_transition_preview_footer" = "从混合点前几秒开始播放。";
+"saved_transition_preview_unavailable" = "第一首正在播放、第二首排在下一首时才能试听。";
+"saved_transition_delete" = "删除过渡";
+"saved_transition_crossfade_off" = "淡入淡出已关闭，打开后才会用保存的过渡。";
+"saved_transition_seconds %@" = "%@ 秒";
+"saved_transitions" = "保存的过渡";
+"saved_transitions_empty" = "还没有保存的过渡。可以在播放页的「更多」里保存。";
+"saved_transitions_footer" = "淡入淡出打开时使用，并通过 iCloud 同步到你的其他设备。";
 "Crossfade Mode" = "转场模式";
 "Energy-aware song boundaries" = "感知歌曲能量边界";
 "Fixed overlap" = "固定重叠时长";
@@ -1510,6 +1534,7 @@
 "tag_editor_writeback_error_title" = "无法写回音乐文件";
 "tag_editor_cover_cache_failed" = "无法保存新的本地封面缓存。请重新扫描音乐源后再试。";
 "metadata_writeback_error_unsupported" = "此音乐源或音频格式不支持内嵌标签写回。";
+"metadata_writeback_error_unsupported_tag_layout" = "这个文件的标签结构暂不支持写回，修改只保存在 Primuse 里。";
 "metadata_writeback_error_conflict" = "源文件在编辑期间已发生变化。为避免覆盖其他修改，请重新扫描后再试。";
 "metadata_writeback_error_invalid_state" = "音乐源没有返回可验证的文件状态。";
 "metadata_writeback_error_missing_revision" = "音乐源没有提供可用于安全覆盖的版本标识。";
@@ -1899,6 +1924,13 @@
 // MARK: - macOS Playback menu
 "settings_menu_item" = "设置…";
 "playback_menu" = "播放";
+"ios_keyboard_navigation_menu" = "导航";
+"ios_keyboard_seek_forward" = "快进 10 秒";
+"ios_keyboard_seek_backward" = "快退 10 秒";
+"ios_keyboard_toggle_like" = "喜欢 / 取消喜欢当前歌曲";
+"ios_keyboard_toggle_now_playing" = "展开 / 收起正在播放";
+"ios_keyboard_toggle_queue" = "显示 / 隐藏播放队列";
+"ios_keyboard_navigate_back" = "返回";
 "play_pause" = "播放/暂停";
 "next_song" = "下一首";
 "previous_song" = "上一首";
@@ -3528,6 +3560,17 @@
 "keyboard_shortcuts_clear" = "清除快捷键";
 "keyboard_shortcuts_recording_short" = "录制中…";
 "keyboard_shortcuts_not_set" = "未设置";
+"keyboard_shortcuts_navigation_section" = "导航与面板";
+"keyboard_shortcuts_builtin_hint" = "内置快捷键：⌘1–⌘6 切换侧栏分区；在歌词编辑器中使用空格（播放/暂停）、T（打轴）、←/→（切句）、⌥←/⌥→（快退/快进 3 秒）、[ / ]（微调 ±0.1 秒）、⌘Z/⇧⌘Z（撤销/重做）和 ⌘S（保存）。";
+"keyboard_shortcut_seek_forward" = "快进 10 秒";
+"keyboard_shortcut_seek_backward" = "快退 10 秒";
+"keyboard_shortcut_toggle_mute" = "静音 / 取消静音";
+"keyboard_shortcut_toggle_like" = "喜欢 / 取消喜欢当前歌曲";
+"keyboard_shortcut_toggle_queue" = "显示 / 隐藏播放队列";
+"keyboard_shortcut_toggle_now_playing" = "展开 / 收起正在播放";
+"keyboard_shortcut_edit_tags" = "编辑当前歌曲标签";
+"keyboard_shortcut_navigate_back" = "返回上一页";
+"keyboard_shortcut_navigate_forward" = "前进下一页";
 
 /* MARK: - macOS 歌词格式转换 */
 "lyrics_converter_title" = "歌词格式转换";
@@ -3670,7 +3713,7 @@
 "player_blur_inactive_lyrics_description" = "轻微模糊当前行以外的同步歌词，突出正在播放的歌词。";
 "player_lyrics_motion" = "换句滚动";
 "player_lyrics_motion_pulse" = "跃动缩放";
-"player_lyrics_motion_description" = "跃动缩放：当前句放大、轻轻回弹，再恢复高亮大小。层叠弹性：换句时下面的歌词一行接一行跟上来，像弹簧一样落位，离当前句越远越淡、越虚。整体平滑：整份歌词一起滚到下一句。开着「减弱动态效果」、低电量模式或机身发热时照旧整体平滑。";
+"player_lyrics_motion_description" = "跃动缩放：当前句放大、轻轻回弹，再恢复高亮大小。层叠弹性：换句时下面的歌词一行接一行跟上来，像弹簧一样落位，离当前句越远越淡。整体平滑：整份歌词一起滚到下一句。开着「减弱动态效果」、低电量模式或机身发热时照旧整体平滑。";
 "player_lyrics_motion_standard" = "整体平滑";
 "player_lyrics_motion_cascade" = "层叠弹性";
 "screen_idle_title" = "播放时屏幕常亮";
@@ -3984,9 +4027,6 @@
 "lyrics_translation_ai_cached" = "已恢复缓存的智能翻译";
 "lyrics_translation_ai_success_format" = "%@ 翻译已生效";
 "lyrics_translation_unavailable" = "歌词翻译不可用";
-"stats_data_source" = "数据来源";
-"stats_source_local" = "本机";
-"stats_source_all" = "全部";
 "stats_merged_note_counts_only" = "部分服务端只提供累计次数：它们会计入「全部」时间的排行，但不出现在按日、按小时的图表以及周、月、年范围里。";
 "stats_merged_note_duration" = "服务端的播放没有听歌时长，总时长只统计有时长的播放。";
 "stats_server_error_invalid_snapshot" = "服务端返回了不完整的听歌统计快照。";
@@ -3995,23 +4035,12 @@
 "stats_server_error_unsupported" = "此来源没有可读取的服务端听歌统计。";
 "stats_server_error_connector_unavailable" = "当前来源配置无法使用服务端统计连接器。";
 "stats_server_error_invalid_payload" = "服务端返回了不受支持的统计数据。";
-"stats_server_source" = "服务端来源";
-"stats_server_last_updated" = "最近更新";
-"stats_server_authoritative" = "以服务端为准";
-"stats_server_summary" = "概览";
 "stats_server_loading" = "正在读取服务端统计…";
 "stats_server_unavailable_title" = "服务端统计不可用";
-"stats_server_unavailable_desc" = "暂无完整的服务端快照，请检查连接后刷新。";
-"stats_server_last_played" = "最近播放";
-"stats_server_aggregate_boundary" = "此服务端只提供累计播放次数和最近播放时间，因此不会显示周、月、年统计、热力图或听歌时长。";
-"stats_server_event_boundary" = "此服务端提供逐次播放时间，时间范围和每日活动均来自服务端历史；因没有实际听歌时长，故不显示总时长。";
-"stats_server_heatmap_footer" = "每个格子均来自一条服务端播放历史，不会叠加本机记录。";
-"stats_server_refresh" = "从服务端刷新";
 "stats_server_stale_expired" = "缓存快照已超过 24 小时";
 "stats_server_stale_clock" = "设备时间与快照时间不一致";
 "stats_server_stale_backup" = "已从最近有效备份恢复";
 "stats_server_stale_refresh" = "服务端刷新失败，当前显示缓存数据";
-"stats_server_never_played" = "从未播放";
 "library_recommendations_title" = "智能推荐";
 "library_recommendations_subtitle" = "按场景与感受探索资料库";
 "library_release_date_title" = "发行日期";
@@ -4593,6 +4622,10 @@
 "artist_most_played_albums" = "常听专辑";
 "artist_releases" = "发行作品";
 "artist_appears_on" = "参与作品";
+"artist_sections_title" = "调整区块";
+"artist_sections_settings_label" = "艺人页区块";
+"artist_sections_footer" = "拖动调整顺序，关掉的区块不再显示。「所有歌曲」始终在最下面。";
+"artist_section_latest_release" = "最新发行";
 "ai_recommendation_stream_progress_format" = "已收到 %d 首推荐，可以开始播放，更多歌曲正在到达…";
 "ai_recommendation_stream_partial_format" = "已保留 %d 首完整推荐，可先播放或加载更多。";
 "ai_recommendation_stream_retained_format" = "刷新未完成，已保留之前的 %d 首推荐。";
@@ -5965,11 +5998,6 @@
 "menu_bar_icon_only_with_lyrics_island" = "歌词岛显示时仅保留菜单栏图标";
 
 // Native server listening history
-"stats_server_recorded_plays" = "已记录播放";
-"stats_server_all_time_plays" = "累计播放次数";
-"stats_server_hourly_title" = "各时段播放次数";
-"stats_server_hourly_footer" = "按服务端记录时间的小时分组；记录时间取决于播放客户端。";
-"stats_server_navidrome_history_boundary" = "「全部」默认按服务端累计播放次数生成总榜（含无具体日期的迁入记录）；热力图、时段分布及周/月/年排行来自 Navidrome 保留的逐次播放历史，不虚构旧记录日期。服务端未提供实际听歌时长。";
 "scrape_parts_all" = "标签、封面和歌词";
 "scrape_parts_lyrics_only" = "只补歌词";
 "scrape_parts_cover_only" = "只补封面";
@@ -6390,7 +6418,7 @@
 "a11y_minimize_player" = "收起播放页";
 "spoken_word_player_chapter_eyebrow" = "Chapter";
 "spoken_word_player_current_part" = "当前章节";
-"spoken_word_player_progress_eyebrow" = "全书进度";
+"spoken_word_player_progress_eyebrow" = "整体进度";
 "spoken_word_player_now_listening" = "正在收听";
 "spoken_word_part_remaining_under_minute" = "本章还剩不到 1 分钟";
 "podcast_remaining_under_minute" = "剩余不到 1 分钟";
@@ -6650,7 +6678,9 @@
 "lyrics_editor_source_text_unavailable_hint" = "这份歌词装不进 LRC 文本";
 "lyrics_editor_source_text_unavailable_title" = "不能按 LRC 文本修改";
 "lyrics_editor_source_text_unavailable_message" = "这份歌词带有逐字时间、译文、和声或 TTML 结构，写成 LRC 文本会丢掉这些内容。";
-"lyrics_editor_source_text_unavailable_sources_message" = "这份歌词带有逐字时间、译文、和声或 TTML 结构，写成 LRC 文本会丢掉这些内容。可以到「歌词来源」里直接改原文件。";
+"lyrics_editor_source_text_unavailable_sources_message" = "这份歌词带有显式词尾间隔、译文、和声或 TTML 结构，直接转为 LRC 文本会丢掉这些扩展结构（逐字起始时间仍会保留）。可直接编辑 TTML 原文，或转为 LRC 文本编辑。";
+"lyrics_editor_edit_ttml_source" = "编辑 TTML 原文";
+"lyrics_editor_convert_lrc_source" = "转为 LRC 文本编辑";
 "lyrics_sources_title" = "歌词来源";
 "lyrics_sources_loading" = "正在查找歌词文件…";
 "lyrics_sources_count %lld" = "歌词来源：%lld";
@@ -7229,12 +7259,12 @@
 "player_preview_sample_station" = "电台名称";
 "player_preview_sample_station_now" = "正在播出的节目";
 
-"cloud_download_quota_exceeded %@" = "%@本月的下载流量已用完，要等下月重置后才能继续播放。";
+"cloud_download_quota_exceeded %@" = "%@下载流量不足，补充下载流量或开通套餐后可继续播放。";
 "source_diag_download_title" = "下载";
-"source_diag_download_ok" = "可以正常下载，本月下载流量还没用完。";
+"source_diag_download_ok" = "可以正常下载，下载流量可用。";
 "source_diag_download_no_song" = "所选目录里没有找到歌曲，没有试下载。";
-"source_diag_advice_download_quota_title" = "下载流量已用完";
-"source_diag_advice_download_quota_suggestion" = "等下月流量重置，或开通这个云盘的会员；已缓存和离线下载的歌曲照常播放。";
+"source_diag_advice_download_quota_title" = "下载流量不足";
+"source_diag_advice_download_quota_suggestion" = "前往这个云盘购买下载流量或开通套餐；已缓存和离线下载的歌曲照常播放。";
 
 "source_skip_countdown %@ %lld" = "%1$@%2$lld 秒后跳过这个音乐源的歌，接着播放其他音乐源的歌曲。";
 "source_skip_now" = "立即跳过";
@@ -8459,11 +8489,6 @@
 "song_radio_building" = "正在生成歌曲电台…";
 "song_radio_started_format" = "已启动歌曲电台 · 接下来 %d 首";
 "song_radio_no_matches" = "暂时没有找到更多相似歌曲";
-"stats_server_rank_basis" = "排行口径";
-"stats_server_rank_cumulative" = "累计总榜";
-"stats_server_rank_events" = "逐次历史排行";
-"stats_server_rank_cumulative_footer" = "按服务端单曲累计播放次数汇总（包含无具体日期的历史记录），与「累计播放次数」一致。";
-"stats_server_rank_events_footer" = "按服务端保留时间戳的逐次播放记录汇总，与当前范围的「已记录播放」一致。";
 "source_disabled_empty_desc" = "此音乐源已在本设备关闭。启用后即可浏览和播放其中的歌曲。";
 "source_state_unauthorized" = "需要授权";
 "sources_manage_action" = "管理音乐源";

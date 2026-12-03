@@ -932,9 +932,7 @@ final class AudioPlayerService {
                 ListeningPlayModeStore.shared.update { $0.shuffleChanged() }
             }
             defer {
-                if !isRestoringPlaybackSession {
-                    persistPlaybackSession()
-                }
+                if !isRestoringPlaybackSession { persistPlaybackSession(); syncRemoteTransportModesIfNeeded() }
             }
             // mirror task 同步 Apple Music shuffle 时跳过 — 不要再写回 AM
             // 触发 polling 抖动。本地播放时正常重建 shuffle order。
@@ -957,9 +955,7 @@ final class AudioPlayerService {
                 ListeningPlayModeStore.shared.update { $0.repeatChanged() }
             }
             defer {
-                if !isRestoringPlaybackSession {
-                    updatePlaybackState()
-                }
+                if !isRestoringPlaybackSession { updatePlaybackState(); syncRemoteTransportModesIfNeeded() }
             }
             if isMirroringFromAppleMusic { return }
             if isAppleMusicMode && !isPrimuseManagingAppleMusicQueue {
@@ -1424,6 +1420,7 @@ final class AudioPlayerService {
     @ObservationIgnored private var undecodableCacheRefetches = UndecodableCachedAudioRefetchLedger()
 
     let playbackSettings: PlaybackSettingsStore
+    @ObservationIgnored let mediaRemote: any MediaRemoteControlling
     @ObservationIgnored private let activateAudioSession: @MainActor (Bool) throws -> Void
     @ObservationIgnored nonisolated(unsafe) var libraryRemovalObservers: [NSObjectProtocol] = []
     @ObservationIgnored var pendingLibraryRemovalIDs: Set<String> = []
@@ -1445,6 +1442,7 @@ final class AudioPlayerService {
         musicSessionMemoryStore: MusicSessionMemoryStore = .shared,
         queueBookmarkStore: QueueBookmarkStore = .shared,
         audioEngine: AudioEngine = AudioEngine(),
+        mediaRemote: any MediaRemoteControlling = SystemMediaRemoteClient(),
         activateAudioSession: @escaping @MainActor (Bool) throws -> Void = {
             try AudioSessionManager.shared.requirePlaybackSession(reacquiringLocalRouteFocus: $0)
         }
@@ -1454,6 +1452,7 @@ final class AudioPlayerService {
         artistNameConfiguration = library?.artistNameConfiguration
             ?? ArtistNameConfiguration.load(from: .standard)
         self.playbackSettings = playbackSettings
+        self.mediaRemote = mediaRemote
         self.playbackSessionStore = playbackSessionStore
         self.musicSessionMemoryStore = musicSessionMemoryStore
         musicSessionMemoryStore.bindStartupLibrary(library)
@@ -1525,9 +1524,9 @@ final class AudioPlayerService {
         observeApplicationVolumeSetting()
         observeLockScreenLyricsSetting()
         observeLockScreenLyricsChanges()
-        observeLikedSongChanges()
         observeWidgetLyricsDemand()
         #endif
+        observeLikedSongChanges()
 
         // 服务端曲库源(Subsonic/Navidrome、Jellyfin/Emby/Plex 等)回报回调 —— 把
         // ScrobbleService 的播放事件按源路由到对应 connector。非服务端源 no-op。
@@ -2264,20 +2263,6 @@ final class AudioPlayerService {
         WidgetCenter.shared.reloadTimelines(ofKind: "LyricsWidget")
         WidgetCenter.shared.reloadTimelines(ofKind: "NowPlayingWidget")
         WidgetCenter.shared.reloadTimelines(ofKind: "NowPlayingClassicWidget")
-    }
-
-    private func observeLikedSongChanges() {
-        NotificationCenter.default.addObserver(
-            forName: .primusePlaylistsDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            let ids = notification.userInfo?["ids"] as? [String]
-            guard ids?.contains(MusicLibrary.likedSongsPlaylistID) ?? true else { return }
-            Task { @MainActor [weak self] in
-                self?.republishNowPlayingSurfaces()
-            }
-        }
     }
     #endif
 
@@ -8303,7 +8288,7 @@ extension AudioPlayerService {
         for song: Song,
         url: URL,
         outputFormat: AVAudioFormat,
-        sourceStreamEpoch: UInt64
+        sourceStreamEpoch: UInt64, openingSkip: TimeInterval = 0
     ) async -> AudioBufferStream? {
         if url.scheme == SourceManager.cloudStreamingScheme
             || url.scheme == "http"
@@ -8314,8 +8299,8 @@ extension AudioPlayerService {
             ) else { return nil }
         }
         let onResolveLength = makeResolveLengthCallback(for: song)
-        // The next CUE track or medley slice opens at its start, not the file top.
-        let sliceStart = decoderStartTime(for: song)
+        // The next CUE track or medley slice opens at its start, not the file top; 存的过渡再往后跳 openingSkip。
+        let sliceStart = decoderStartTime(for: song) + openingSkip
         let startingAt: TimeInterval? = sliceStart > 0 ? sliceStart : nil
 
         let rawStream: AudioBufferStream?

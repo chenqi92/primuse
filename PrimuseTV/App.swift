@@ -367,6 +367,8 @@ struct PrimuseTVApp: App {
                     for key in PlayerLyricsColors.keys {
                         CloudKVSSync.shared.register(key: key) { }
                     }
+                    // 艺人页几排专辑的先后与显隐跟着 iPhone / Mac 的「调整区块」走(那两端由 InterfaceLayoutSync 登记同一个键)。
+                    CloudKVSSync.shared.register(key: ArtistPageSectionLayout.storageKey) { }
                     _ = ArtistNameSettingsStore.shared
                     // 歌词 API 服务的地址列表要有 store 登记才会跟 iCloud 键值同步,扫码直传来的
                     // 也靠它重新载入;电视上以前从没建过它,地址列表一直到不了。

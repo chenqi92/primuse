@@ -52,3 +52,29 @@ import Testing
     #expect(S3ErrorResponseClassifier.classifyMutationFailure(statusCode: 404, body: noSuchKey) == .missingObject)
     #expect(S3ErrorResponseClassifier.classifyMutationFailure(statusCode: 404, body: noSuchBucket) == .missingBucket)
 }
+
+@Test func s3ErrorCodeIsReadFromTheErrorBodyAndOnlyCredentialCodesCountAsRejectedCredentials() {
+    let oss = Data("""
+    <?xml version="1.0" encoding="UTF-8"?>
+    <Error>
+      <Code>SecondLevelDomainForbidden</Code>
+      <Message>Please use virtual hosted style to access.</Message>
+      <RequestId>5F1E</RequestId>
+      <HostId>oss-cn-hangzhou.aliyuncs.com</HostId>
+    </Error>
+    """.utf8)
+    #expect(S3ErrorResponseClassifier.errorCode(in: oss) == "SecondLevelDomainForbidden")
+    let aws = Data("<Error><Code> SignatureDoesNotMatch </Code><StringToSign>x</StringToSign></Error>".utf8)
+    #expect(S3ErrorResponseClassifier.errorCode(in: aws) == "SignatureDoesNotMatch")
+    #expect(S3ErrorResponseClassifier.errorCode(in: Data()) == nil)
+    #expect(S3ErrorResponseClassifier.errorCode(in: Data("<html>Forbidden</html>".utf8)) == nil)
+    #expect(S3ErrorResponseClassifier.errorCode(in: Data("<Error><Code>bad code <x></Code></Error>".utf8)) == nil)
+    #expect(S3ErrorResponseClassifier.errorCode(in: Data("<Error><Code>Unclosed".utf8)) == nil)
+
+    for code in ["AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch", "ExpiredToken"] {
+        #expect(S3ErrorResponseClassifier.isCredentialRejection(code: code))
+    }
+    #expect(S3ErrorResponseClassifier.isCredentialRejection(code: nil))
+    #expect(S3ErrorResponseClassifier.isCredentialRejection(code: "SecondLevelDomainForbidden") == false)
+    #expect(S3ErrorResponseClassifier.isCredentialRejection(code: "RequestTimeTooSkewed") == false)
+}

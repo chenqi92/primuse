@@ -101,6 +101,9 @@ struct TVQueueView: View {
                                         )
                                     }
                                 )
+                                .onAppear {
+                                    store.noteTVUpNextPositionShown(row.slot.position)
+                                }
                             }
                         }
                         // 留出边距,否则选中行的左右描边会被竖向 ScrollView 的横向裁切切掉。

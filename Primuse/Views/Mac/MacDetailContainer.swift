@@ -17,7 +17,9 @@ struct MacDetailContainer: View {
     var onOpenSources: (() -> Void)? = nil
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore
+    @Environment(\.macDetailBackRouter) private var backRouter
     @State private var path = NavigationPath()
+    @State private var registeredNavigationID: UUID?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -84,7 +86,24 @@ struct MacDetailContainer: View {
         .environment(\.macFolderShowInLibrary) { song in
             onShowSongInLibrary(song)
         }
-        .onAppear { consumeSpokenWordBookRequest() }
+        .onAppear {
+            if let backRouter {
+                let navID = backRouter.navigationID
+                registeredNavigationID = navID
+                backRouter.setDetailPathHandler(
+                    navigationID: navID,
+                    depth: { path.count },
+                    pop: { popDetailIfNeeded() }
+                )
+            }
+            consumeSpokenWordBookRequest()
+        }
+        .onDisappear {
+            if let navID = registeredNavigationID {
+                backRouter?.clearDetailPathHandler(navigationID: navID)
+                registeredNavigationID = nil
+            }
+        }
         .onChange(of: spokenWordBookRequest) { _, _ in consumeSpokenWordBookRequest() }
         .onReceive(NotificationCenter.default.publisher(for: .primuseRevealSearchResults)) { _ in
             // 标题栏里接着搜: 从结果点进去的专辑 / 艺人 / 歌单还压着时退回结果页。
@@ -209,8 +228,13 @@ struct MacDetailContainer: View {
     }
 
     private func popDetail() {
-        guard !path.isEmpty else { return }
+        _ = popDetailIfNeeded()
+    }
+
+    private func popDetailIfNeeded() -> Bool {
+        guard !path.isEmpty else { return false }
         path.removeLast()
+        return true
     }
 
     /// 播放页「转到这本书」: 只在「有声」一栏取走请求, 书压在书架上面。

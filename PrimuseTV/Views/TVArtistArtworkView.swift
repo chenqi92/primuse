@@ -187,7 +187,7 @@ struct TVArtistArtworkView: View {
     }
     /// 没有专属头像、或头像读不到时用这首歌的封面,与 iPhone、Mac 的艺人卡片一致。
     /// 只当专辑艺人出现的艺人(群星这类)也由它兜底。
-    private var fallbackSong: Song? { store.library.scopedPreferredArtworkSong(forArtistID: artist.id) }
+    private var fallbackSong: Song? { store.library.memoizedScopedPreferredArtworkSong(forArtistID: artist.id) }
     private var maxPixelSize: Int { max(256, Int((size * 2).rounded(.up))) }
     private var cacheVersionTag: String {
         var songIDs: [String] = []

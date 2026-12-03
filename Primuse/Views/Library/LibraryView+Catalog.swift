@@ -105,13 +105,30 @@ final class GenreCatalogList {
     @ObservationIgnored private var lastRefreshAt: ContinuousClock.Instant?
     @ObservationIgnored private var dirty = false
 
+    init() {}
+}
+
+extension GenreCatalogList {
+    var isSubscribed: Bool { listenerID != nil }
+
     /// 目录可读且已经读到时的流派;否则 nil(调用方照旧读内存模型)。
     var readableGenres: [LibraryGenre]? {
-        guard let host, host.revisions.isReadable else { return nil }
-        return genres
+        readableGenres(host: host)
+    }
+
+    /// 先登记对 `genres` 与 `host.revisions.isReadable` 的观察,避免首次 `body` 求值早于 `onAppear` 时因 `self.host` 为空漏掉观察订阅。
+    func readableGenres(host: LibraryCatalogHost?) -> [LibraryGenre]? {
+        let loaded = genres
+        guard let activeHost = host ?? self.host, activeHost.revisions.isReadable else { return nil }
+        return loaded
     }
 
     func activate(host: LibraryCatalogHost) {
+        if self.host !== host {
+            deactivate()
+            genres = nil
+            lastRefreshAt = nil
+        }
         guard listenerID == nil else { return }
         self.host = host
         listenerID = host.revisions.addListener { [weak self] change in
@@ -143,10 +160,12 @@ final class GenreCatalogList {
         task = Task { [weak self] in
             if delay > .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled else { return }
-            await self?.refresh()
+            let didRead = await self?.refresh() ?? false
             guard let self, !Task.isCancelled else { return }
             self.task = nil
-            self.lastRefreshAt = .now
+            if didRead {
+                self.lastRefreshAt = .now
+            }
             if self.dirty {
                 self.dirty = false
                 self.catalogDidChange()
@@ -154,8 +173,8 @@ final class GenreCatalogList {
         }
     }
 
-    private func refresh() async {
-        guard let host, host.revisions.isReadable else { return }
+    private func refresh() async -> Bool {
+        guard let host, host.revisions.isReadable else { return false }
         do {
             let next = try await host.reader.read { catalog -> [LibraryGenre] in
                 let representatives = try catalog.genreRepresentativeSongIDs()
@@ -170,6 +189,7 @@ final class GenreCatalogList {
         } catch {
             plog("🏷️ catalog genres failed: \(error)")
         }
+        return true
     }
 }
 

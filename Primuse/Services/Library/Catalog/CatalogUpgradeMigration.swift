@@ -35,6 +35,18 @@ enum CatalogUpgradeMigrationState: Equatable, Sendable {
     }
 }
 
+enum CatalogSnapshotReplaceState: Equatable, Sendable {
+    case idle
+    case replacing(imported: Int, total: Int, phase: CatalogUpgradeMigrationPhase)
+
+    static let progressThreshold = 5_000
+
+    var showsProgressUI: Bool {
+        if case .replacing(_, let total, _) = self { return total >= Self.progressThreshold }
+        return false
+    }
+}
+
 enum CatalogUpgradeLaunchSession {
     private static let processSessionID = UUID().uuidString
     #if DEBUG
@@ -53,6 +65,7 @@ enum CatalogUpgradeLaunchSession {
 @Observable
 final class CatalogUpgradeMigrationTracker {
     private(set) var state: CatalogUpgradeMigrationState
+    private(set) var snapshotReplaceState: CatalogSnapshotReplaceState = .idle
 
     init(initialState: CatalogUpgradeMigrationState = .idle) {
         self.state = initialState
@@ -63,6 +76,11 @@ extension CatalogUpgradeMigrationTracker {
     func update(_ next: CatalogUpgradeMigrationState) {
         guard state != next else { return }
         state = next
+    }
+
+    func updateSnapshotReplace(_ next: CatalogSnapshotReplaceState) {
+        guard snapshotReplaceState != next else { return }
+        snapshotReplaceState = next
     }
 }
 
@@ -322,7 +340,8 @@ extension LibraryCatalogMirror {
         snapshotImportID: String? = nil,
         pendingWrites: LibraryPendingSongWrites,
         replacedThrough: UInt64,
-        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil
+        writer: (@Sendable (LibraryCatalog, [Song], String?) throws -> Void)? = nil,
+        onProgress: (@Sendable (Int, Int, CatalogUpgradeMigrationPhase) -> Void)? = nil
     ) throws {
         let catalog: LibraryCatalog
         if let existing = lock.withLock({ state.catalog }) {
@@ -335,7 +354,10 @@ extension LibraryCatalogMirror {
         if let writer {
             try writer(catalog, songs, snapshotImportID)
         } else {
-            try Self.defaultReplaceAll(in: catalog, songs: songs, snapshotImportID: snapshotImportID, chunkSize: environment.applyChunkSize)
+            try Self.defaultReplaceAll(
+                in: catalog, songs: songs, snapshotImportID: snapshotImportID,
+                chunkSize: environment.applyChunkSize, onProgress: onProgress
+            )
         }
         let rev = (try? catalog.songsContentRevision()) ?? 0
         lock.withLock {
@@ -350,15 +372,29 @@ extension LibraryCatalogMirror {
         pendingWrites.acknowledge(throughSequence: replacedThrough)
     }
 
-    static func defaultReplaceAll(in catalog: LibraryCatalog, songs: [Song], snapshotImportID: String?, chunkSize: Int) throws {
+    static func defaultReplaceAll(
+        in catalog: LibraryCatalog,
+        songs: [Song],
+        snapshotImportID: String?,
+        chunkSize: Int,
+        onProgress: (@Sendable (Int, Int, CatalogUpgradeMigrationPhase) -> Void)? = nil
+    ) throws {
         let existingIDs = try catalog.readingOneVersion { try $0.songIDSet(.everything) }.value
         let stale = existingIDs.subtracting(songs.map(\.id))
         if !stale.isEmpty { _ = try catalog.apply(upserts: [], deletingIDs: stale) }
         let step = max(1, chunkSize)
-        for start in stride(from: 0, to: songs.count, by: step) {
-            _ = try catalog.apply(upserts: Array(songs[start..<min(songs.count, start + step)]))
+        let total = songs.count
+        for start in stride(from: 0, to: total, by: step) {
+            let end = min(total, start + step)
+            try autoreleasepool {
+                _ = try catalog.apply(upserts: Array(songs[start..<end]))
+            }
+            onProgress?(end, total, .importingSongs)
         }
-        if try catalog.groupingNeedsRebuild { try catalog.rebuildGrouping() }
+        if try catalog.groupingNeedsRebuild {
+            onProgress?(total, total, .rebuildingGroups)
+            try catalog.rebuildGrouping()
+        }
         try catalog.markAuthoritative(minimumSongsContentRevision: songs.isEmpty ? 0 : 1)
         if let snapshotImportID { try catalog.setMirrorMetadata(["snapshot.lastImportID": snapshotImportID]) }
     }
@@ -371,6 +407,10 @@ extension LibraryCatalogMirror {
     ) {
         let pendingWrites = pendingWrites ?? defaultPendingWrites
         let syncFlushInvocation = isSyncFlush
+        // 这一圈写入失败后已经自愈重试过几次(成功落下一笔写入之后清零)。至多两次:有一条「已建、未验证」的索引时
+        // 第一次只拆它(嫌疑),元凶若是另一条,第二次才拆掉其余的;第三次还失败就按持久错误处理。
+        var corruptionHeals = 0
+        let maximumCorruptionHeals = 2
         while true {
             guard let catalog = lock.withLock({
                 state.authoritative && !state.stopped && !state.poisoned ? state.catalog : nil
@@ -431,6 +471,7 @@ extension LibraryCatalogMirror {
                     lock.withLock { state.songCount = updatedCount }
                 }
                 lock.withLock { state.transientWriteFailures = 0 }
+                corruptionHeals = 0
 
                 var needsDeferredMaintenanceRetry = false
                 if !skipIdleMaintenance, !isFlushingSync.isSet,
@@ -438,12 +479,13 @@ extension LibraryCatalogMirror {
                     if lock.withLock({ state.releaseCategoriesComplete == nil }) {
                         noteReleaseCategoryState(catalog)
                     }
-                    let hasPendingSorts = (try? catalog.hasPendingSortIndexes()) == true
+                    // 补建本地化索引,和补建/现有目录的一次性验证(`verifyLocalizedIndexesIfNeeded`)。
+                    let hasPendingSorts = (try? catalog.hasPendingIndexMaintenance()) == true
                     if hasPendingSorts {
                         if interaction.isSet {
                             needsDeferredMaintenanceRetry = true
                         } else if (try? runPendingSortIndexes(catalog: catalog)) != true {
-                            needsDeferredMaintenanceRetry = (try? catalog.hasPendingSortIndexes()) == true
+                            needsDeferredMaintenanceRetry = (try? catalog.hasPendingIndexMaintenance()) == true
                         }
                     }
                     if lock.withLock({ state.directOperations.isEmpty }),
@@ -454,6 +496,9 @@ extension LibraryCatalogMirror {
                             needsDeferredMaintenanceRetry = (try? catalog.hasPendingReleaseCategoryBackfill()) == true
                         }
                     }
+                }
+                if !skipIdleMaintenance, !isFlushingSync.isSet, !interaction.isSet {
+                    runWriteAheadLogMaintenance(catalog: catalog)
                 }
                 if needsDeferredMaintenanceRetry {
                     scheduleDeferredMaintenanceRetry()
@@ -466,6 +511,14 @@ extension LibraryCatalogMirror {
                 if LibraryCatalogWriteFailure.isTransient(error),
                    deferTransientWriteFailure(error, restoring: takenOperations, pendingWrites: pendingWrites) {
                     return
+                }
+                // 索引损坏(`SQLITE_CORRUPT`):多半是按系统本地化比较建的索引内部不一致,不是文件坏了。拆掉并隔离那些索引,
+                // 把取出的写入放回队首,同一笔写入最多自愈重试 `maximumCorruptionHeals` 次;自愈没动任何索引、或次数用完
+                // 还失败,才按下面的持久错误处理。
+                if corruptionHeals < maximumCorruptionHeals,
+                   healLocalizedIndexesForRetry(error, catalog: catalog, restoring: takenOperations) {
+                    corruptionHeals += 1
+                    continue
                 }
                 environment.log("⛔ catalog authoritative write failed: \(error.localizedDescription)")
                 lock.withLock { state.statistics.failures += 1 }
@@ -528,6 +581,22 @@ extension LibraryCatalogMirror {
         }
     }
 
+    /// 目录写入因 `SQLITE_CORRUPT` 失败:拆掉并隔离本地化索引(`LibraryCatalog.healLocalizedIndexesAfterCorruptWrite`),
+    /// 取出的写入按原顺序放回队首,返回 true 让调用方再试一次。不是这类错误、或自愈本身失败,返回 false(照原来的失败处理)。
+    func healLocalizedIndexesForRetry(_ error: Error, catalog: LibraryCatalog, restoring taken: [DirectOperation]) -> Bool {
+        guard (try? catalog.healLocalizedIndexesAfterCorruptWrite(error, onQuarantined: logQuarantine)) == true else { return false }
+        lock.withLock {
+            state.directOperations = taken + state.directOperations
+            state.idle = false
+        }
+        environment.log("📚 catalog write retried after quarantining the localized indexes")
+        return true
+    }
+
+    func logQuarantine(_ quarantine: LibraryCatalog.LocalizedIndexQuarantine) {
+        environment.log("📚 catalog localized index quarantined name=\(quarantine.name) reason=\(quarantine.reason.rawValue) detail=\(quarantine.detail)")
+    }
+
     /// 一时的写入错误:把取出的写入按原顺序放回队首并安排一次退避后的重试。返回 false 表示试到次数用完,调用方照持久错误处理。
     /// 重试期间 `directDrainScheduled` 一直占着,别的路不会再起一圈空转;读继续可用,覆盖层也继续回答排队中的行。
     func deferTransientWriteFailure(
@@ -582,7 +651,7 @@ extension LibraryCatalogMirror {
         excludingSong: (@Sendable (Song) -> Bool)?,
         pendingWrites: LibraryPendingSongWrites,
         tracker: CatalogUpgradeMigrationTracker,
-        onCompleted: @escaping @MainActor @Sendable (_ needsSonglessRewrite: Bool) -> Void
+        onCompleted: @escaping @MainActor @Sendable (_ needsSonglessRewrite: Bool, _ mayBeMissingSongsSince: Date?) -> Void
     ) {
         lock.withLock { state.inputs = initialInputs }
         let sessionID = CatalogUpgradeLaunchSession.currentID
@@ -610,6 +679,7 @@ extension LibraryCatalogMirror {
                 var finalTotal = (try? catalog.songCount(.everything)) ?? 0
                 // 导完与旧库对不上的地方:照样把目录标成真相(App 要能用),但记下来,旧文件不再自动清。
                 var discrepancy: String?
+                var importedFromFallbackFile = false
 
                 if isCatchUpOnly {
                     if case .incrementalStore(let storeURL, let storeCount, let storeRev, _) = legacy {
@@ -658,12 +728,13 @@ extension LibraryCatalogMirror {
                             finalTotal = (try? catalog.songCount(.everything)) ?? finalTotal
                         }
                         minimumContentRevision = max(storeRev, finalTotal > 0 ? 1 : 0)
-                    case .inlineJSONSnapshot(let jsonURL, _, _):
+                    case .inlineJSONSnapshot(let jsonURL, _, let isFallbackFile):
                         finalTotal = try self.runUpgradeInlineJSONImport(
                             jsonURL: jsonURL, artistNames: artistNames, excludingSong: excludingSong,
                             catalog: catalog, tracker: tracker
                         )
                         minimumContentRevision = finalTotal > 0 ? 1 : 0
+                        importedFromFallbackFile = isFallbackFile
                     case .none, .unreadable:
                         minimumContentRevision = finalTotal > 0 ? 1 : 0
                     }
@@ -684,11 +755,25 @@ extension LibraryCatalogMirror {
                 if let discrepancy {
                     self.environment.log("⚠️ catalog upgrade does not match the legacy store (\(discrepancy)); legacy files are kept")
                 }
+                if importedFromFallbackFile {
+                    // 兜底文件按天刷新,最近一天加的歌可能不在里面,又没有旧库可对:与对不上一样等扫描补齐。
+                    // 先记号再标真相,中途被杀也不会留下没有记号的真相目录。
+                    self.environment.log("⚠️ catalog upgrade imported the fallback song file; playlist cleanup waits for a rescan")
+                    try catalog.markRebuiltAfterCorruption()
+                }
                 try catalog.markAuthoritative(
                     migratedInSession: sessionID,
                     minimumSongsContentRevision: minimumContentRevision,
                     upgradeDiscrepancy: discrepancy
                 )
+                // 目录可能缺歌的记号(对不上、从兜底文件导入时上面记下的)交给主线程:目录这边初始化时读过一次,
+                // 在迁移之前;同一次启动里升级做完那一遍歌单清理要照新的跳过。读不出来时按记过算。
+                let mayBeMissingSongsSince: Date?
+                if let recorded = try? catalog.rebuiltAfterCorruptionAt() {
+                    mayBeMissingSongsSince = recorded
+                } else {
+                    mayBeMissingSongsSince = (discrepancy != nil || importedFromFallbackFile) ? Date() : nil
+                }
                 let rev = (try? catalog.songsContentRevision()) ?? minimumContentRevision
                 try? catalog.setMirrorMetadata([MetaKey.storeRevision: String(rev)])
 
@@ -708,7 +793,7 @@ extension LibraryCatalogMirror {
                 let needsRewrite = legacy.isInlineSnapshot
                 let completion = Task { @MainActor in
                     tracker.update(.ready)
-                    onCompleted(needsRewrite)
+                    onCompleted(needsRewrite, mayBeMissingSongsSince)
                 }
                 self.lock.withLock { self.state.upgradeCompletionTask = completion }
                 self.drainAuthoritativeWorkOnWorkQueue(pendingWrites: pendingWrites, skipIdleMaintenance: false)
@@ -810,6 +895,14 @@ extension LibraryCatalogMirror {
 extension MusicLibrary {
     var upgradeMigrationState: CatalogUpgradeMigrationState {
         catalogHost?.upgradeMigrationState ?? .ready
+    }
+
+    var snapshotReplaceState: CatalogSnapshotReplaceState {
+        catalogHost?.migrationTracker.snapshotReplaceState ?? .idle
+    }
+
+    var showsCatalogProgressUI: Bool {
+        upgradeMigrationState.showsProgressUI || snapshotReplaceState.showsProgressUI
     }
 
     nonisolated static func repairLegacySongForUpgrade(_ song: inout Song, configuration: ArtistNameConfiguration) {

@@ -91,8 +91,56 @@ struct TVGenreBrowser: View {
 
     static func focusID(_ genreID: String) -> String { "genre:" + genreID }
 
+    /// 流派在主线程外取(两条整库聚合查询),取到之前显示上一次的内容;没有上一次时是进度条,不是「没有流派」。
+    @State private var shelf = TVGenreShelfCache.shared.last
+
+    private struct LoadKey: Hashable {
+        let genres: UInt64
+        let readable: Bool
+    }
+
+    private var loadKey: LoadKey {
+        let revisions = store.library.catalogHost?.revisions
+        return LoadKey(genres: revisions?.genres ?? 0, readable: revisions?.isReadable ?? false)
+    }
+
     var body: some View {
-        let genres = store.library.catalogGenres()
+        Group {
+            if let shelf {
+                content(shelf)
+            } else if store.library.catalogHost?.mirror.caughtUpCatalog == nil {
+                TVEmptyState(icon: "guitars", title: String(localized: "tab_genres"))
+                    .frame(minHeight: 400)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 400)
+            }
+        }
+        .task(id: loadKey) {
+            let library = store.library
+            // 目录此刻答不了(还有没落盘的写入、读失败)时过一会儿再问,间隔逐次加倍到 4 秒;
+            // 页面消失任务取消即停。只在第一次失败时记日志。
+            var delay = Duration.milliseconds(500)
+            var attempt = 0
+            while !Task.isCancelled {
+                let loaded = await TVGenreShelfCache.shared.refresh(
+                    load: { try await library.loadCatalogGenres() },
+                    preview: { store.song($0) },
+                    logsFailure: attempt == 0
+                )
+                if loaded {
+                    if let last = TVGenreShelfCache.shared.last { shelf = last }
+                    break
+                }
+                attempt += 1
+                try? await Task.sleep(for: delay)
+                delay = min(delay * 2, .seconds(4))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ shelf: TVGenreShelf) -> some View {
+        let genres = shelf.genres
         if genres.isEmpty {
             TVEmptyState(icon: "guitars", title: String(localized: "tab_genres"))
                 .frame(minHeight: 400)
@@ -104,7 +152,7 @@ struct TVGenreBrowser: View {
                 spacing: 26,
                 revealing: revealingGenreID.flatMap { id in genres.firstIndex { $0.id == id } }
             ) { _, genre, focusChanged in
-                let previewSongs = genre.representativeSongIDs.prefix(3).compactMap { store.song($0) }
+                let previewSongs = shelf.previews[genre.id] ?? []
                 TVFocusButton(radius: 18, scale: 1.03, lift: 0, action: {
                     let ids = store.library.genreSongs(genre.id).map(\.id)
                     onOpen(TVBrowseDestination(id: genre.id, title: genre.name, songIDs: ids))

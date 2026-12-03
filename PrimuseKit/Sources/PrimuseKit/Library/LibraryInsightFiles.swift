@@ -444,7 +444,7 @@ public enum LibraryFolderMarksPolicy {
         ) -> (Value?, Date?) {
             switch (fileDate, localDate) {
             case let (fileDate?, localDate?):
-                return localDate >= fileDate ? (localValue, localDate) : (fileValue, fileDate)
+                return localDate.timeIntervalSinceReferenceDate >= fileDate.timeIntervalSinceReferenceDate ? (localValue, localDate) : (fileValue, fileDate)
             case (nil, .some): return (localValue, localDate)
             case (.some, nil): return localValue != nil && fileValue == nil ? (localValue, nil) : (fileValue, fileDate)
             case (nil, nil): return (localValue ?? fileValue, nil)

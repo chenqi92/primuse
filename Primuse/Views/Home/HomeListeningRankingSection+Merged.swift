@@ -68,26 +68,3 @@ enum HomeListeningMergedRanking {
         return Output(ranks: result.ranks, notes: notes)
     }
 }
-
-extension HomeListeningRankingSection {
-    var sourceChoice: ListeningStatsSourceChoice {
-        .resolve(storedValue: selectedSourceID, serverSourceIDs: eligibleServerSources.map(\.id))
-    }
-
-    /// 排行卡上当前来源的名字和图标。
-    var sourceLabel: String {
-        switch sourceChoice {
-        case .all: String(localized: "stats_source_all")
-        case .device: HomeDiscoveryText.string("ranking_source_primuse")
-        case .server: selectedServerSource?.name ?? HomeDiscoveryText.string("ranking_source_primuse")
-        }
-    }
-
-    var sourceIcon: String {
-        switch sourceChoice {
-        case .all: "square.stack.3d.up"
-        case .device: "iphone"
-        case .server: "server.rack"
-        }
-    }
-}
