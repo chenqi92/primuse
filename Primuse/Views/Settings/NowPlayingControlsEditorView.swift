@@ -752,6 +752,7 @@ private struct MusicArtworkStyleSections: View {
                 FullBleedMiddleSofteningToggle()
             } else {
                 ArtworkCardSizeSlider(key: NowPlayingArtworkCardSize.musicKey)
+                ArtworkCardLookRows()
             }
             Toggle(isOn: $showsArtworkLyrics) {
                 SettingsInfoLabel("player_artwork_lyrics") {
@@ -1716,7 +1717,8 @@ private struct SpokenWordControlsSections: View {
                 scaleKey: NowPlayingArtworkCardSize.podcastKey,
                 title: "player_artwork_style_title",
                 footer: "player_artwork_style_podcast_footer",
-                offersTopSoftening: true
+                offersTopSoftening: true,
+                offersCardLook: true
             )
         }
 
@@ -2016,105 +2018,6 @@ private struct RadioControlsSections: View {
                 storage = ""
             }
             .disabled(layout.isDefault)
-        }
-    }
-}
-
-/// 铺满时顶部柔化的开关(#338),音乐与播客共用一个键,哪一页选了铺满就在哪一页出现。
-private struct FullBleedTopSofteningToggle: View {
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            SettingsInfoLabel("player_full_bleed_top_softening") {
-                Text("player_full_bleed_top_softening_description")
-            }
-        }
-        .settingsAnchor("appearance.fullBleedTopSoftening")
-    }
-}
-
-private struct FullBleedMiddleSofteningToggle: View {
-    @AppStorage(PlayerAppearancePreferences.fullBleedMiddleSofteningKey)
-    private var isOn = PlayerAppearancePreferences.fullBleedMiddleSofteningByDefault
-
-    var body: some View {
-        Toggle("player_full_bleed_middle_softening", isOn: $isOn)
-            .settingsAnchor("appearance.fullBleedMiddleSoftening")
-    }
-}
-
-private struct ArtworkCardSizeSlider: View {
-    @AppStorage private var storedScale: Double
-
-    init(key: String) {
-        _storedScale = AppStorage(wrappedValue: NowPlayingArtworkCardSize.defaultScale, key)
-    }
-
-    var body: some View {
-        let scale = Binding(
-            get: { NowPlayingArtworkCardSize.scale(storedScale) },
-            set: { storedScale = $0 }
-        )
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("home_cover_size_title")
-                Spacer()
-                Text(scale.wrappedValue, format: .percent.precision(.fractionLength(0)))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            Slider(value: scale, in: NowPlayingArtworkCardSize.range, step: 0.01) {
-                Text("home_cover_size_title")
-            }
-            .accessibilityValue(Text(scale.wrappedValue, format: .percent.precision(.fractionLength(0))))
-        }
-    }
-}
-
-/// 播客、电台那一页的封面(台标)样式:卡片或铺满,各存各的键;音乐的在 `MusicArtworkStyleSections`。
-private struct PlayerArtworkStyleSection: View {
-    @AppStorage private var rawValue: String
-    @AppStorage(PlayerAppearancePreferences.fullBleedTopSofteningKey)
-    private var fullBleedTopSoftening = PlayerAppearancePreferences.fullBleedTopSofteningByDefault
-    let title: LocalizedStringKey
-    let footer: LocalizedStringKey
-    /// 播客的单集封面铺满时也做顶部柔化;电台台标不做。
-    let offersTopSoftening: Bool
-    let scaleKey: String
-
-    init(key: String, scaleKey: String, title: LocalizedStringKey, footer: LocalizedStringKey, offersTopSoftening: Bool = false) {
-        _rawValue = AppStorage(wrappedValue: NowPlayingArtworkStyle.card.rawValue, key)
-        self.scaleKey = scaleKey
-        self.title = title
-        self.footer = footer
-        self.offersTopSoftening = offersTopSoftening
-    }
-
-    var body: some View {
-        Section {
-            Picker(selection: Binding(
-                get: { PlayerAppearancePreferences.artworkStyle(rawValue: rawValue) },
-                set: { rawValue = $0.rawValue }
-            )) {
-                ForEach(NowPlayingArtworkStyle.allCases, id: \.self) { style in
-                    Text(LocalizedStringKey(style.titleKey)).tag(style)
-                }
-            } label: {
-                Text(title)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            if PlayerAppearancePreferences.artworkStyle(rawValue: rawValue) == .card {
-                ArtworkCardSizeSlider(key: scaleKey)
-            } else if offersTopSoftening {
-                FullBleedTopSofteningToggle(isOn: $fullBleedTopSoftening)
-                FullBleedMiddleSofteningToggle()
-            }
-        } header: {
-            SettingsInfoHeader(title) {
-                Text(footer)
-            }
         }
     }
 }

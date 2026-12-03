@@ -3911,60 +3911,9 @@ extension MusicLibrary {
 
     /// 自动隐藏只影响显示；保留歌单和完整成员，重新启用源时即可恢复。
     /// 「不喜欢」「随机时连播」这几份歌单只是记录，不进歌单列表（见 `recordPlaylistIDs`）。
+    /// 筛法与停用源藏起哪些见 `MusicLibrary+PlaylistVisibility.swift`(后台读者用 `playlistsOffTheMain()`)。
     var playlists: [Playlist] {
-        let hidesAppleMusicMirrors = !appleMusicLibrarySyncEnabled
-            || !appleMusicSourceInstalled
-        let hiddenBySource = playlistIDsHiddenByDisabledSources()
-        return allPlaylists.filter { playlist in
-            guard !playlist.isDeleted else { return false }
-            guard !Self.recordPlaylistIDs.contains(playlist.id) else { return false }
-            guard !isMirrorPlaylistSuppressed(playlist.id) else { return false }
-            guard !hiddenBySource.contains(playlist.id) else { return false }
-            return !hidesAppleMusicMirrors
-                || !AppleMusicLibraryIdentity.isMirrorPlaylist(playlist.id)
-        }
-    }
-
-    private func playlistIDsHiddenByDisabledSources() -> Set<String> {
-        guard !disabledSourceIDs.isEmpty else { return [] }
-        let catalogGeneration = songMutationGeneration &+ UInt64(bitPattern: catalogHost?.revisions.catalogRevision ?? 0)
-        if let cached = disabledSourcePlaylistCache,
-           cached.sources == disabledSourceIDs,
-           cached.playlists == playlistCollectionRevision,
-           cached.membership == playlistMembershipRevision,
-           cached.songs == catalogGeneration {
-            return cached.ids
-        }
-        guard let lookup = lookupOutsideTheModel else { return [] }
-        var ids = Set<String>()
-        for playlist in allPlaylists where !playlist.isDeleted {
-            if let sourceID = playlist.folderBinding?.sourceID {
-                if disabledSourceIDs.contains(sourceID) { ids.insert(playlist.id) }
-                continue
-            }
-            let members = playlistSongIDs[playlist.id] ?? []
-            if members.isEmpty {
-                if let sourceID = MirrorPlaylistSuppressionPolicy.key(forPlaylistID: playlist.id)?.sourceID,
-                   disabledSourceIDs.contains(sourceID) {
-                    ids.insert(playlist.id)
-                }
-                continue
-            }
-            guard let sources = try? lookup.sourceIDs(ids: members),
-                  sources.count == members.count,
-                  let firstSourceID = sources.first ?? nil,
-                  disabledSourceIDs.contains(firstSourceID),
-                  sources.allSatisfy({ $0 == firstSourceID }) else { continue }
-            ids.insert(playlist.id)
-        }
-        disabledSourcePlaylistCache = (
-            disabledSourceIDs,
-            playlistCollectionRevision,
-            playlistMembershipRevision,
-            catalogGeneration,
-            ids
-        )
-        return ids
+        listedPlaylists(hidingBySource: playlistIDsHiddenByDisabledSources())
     }
 
     var recentlyDeletedPlaylists: [Playlist] {
@@ -7810,41 +7759,12 @@ extension MusicLibrary {
         return (summary.firstSongID.flatMap { visibleSongWhileUnloaded($0) }, summary.count)
     }
 
-    struct PlaylistVisibleSummary {
-        let membershipRevision: UInt64
-        let visibleIndexGeneration: UInt64
-        let localPodcastRevision: UInt64
-        let count: Int
-        let firstSongID: String?
-    }
-
+    /// 缓存与读目录见 `MusicLibrary+PlaylistVisibility.swift`(后台读者用 `songCountsOffTheMain(forPlaylists:)`)。
     private func playlistVisibleSummary(_ playlistID: String) -> PlaylistVisibleSummary {
         _ = mirrorSongExclusions
-        let currentGen = visibleSongIndexGeneration &+ UInt64(bitPattern: catalogHost?.revisions.catalogRevision ?? 0)
-        if let cached = playlistVisibleSummaries[playlistID],
-           cached.membershipRevision == playlistMembershipRevision,
-           cached.visibleIndexGeneration == currentGen,
-           cached.localPodcastRevision == localPodcastContentRevision {
-            return cached
-        }
-        var count = 0
-        var firstSongID: String?
-        var answered = true
-        if let visible = visibleMemberIDsOutsideTheModel(playlistMemberIDs(playlistID)) {
-            count = visible.count
-            firstSongID = visible.first
-        } else {
-            answered = false
-        }
-        let summary = PlaylistVisibleSummary(
-            membershipRevision: playlistMembershipRevision,
-            visibleIndexGeneration: currentGen,
-            localPodcastRevision: localPodcastContentRevision,
-            count: count,
-            firstSongID: firstSongID
-        )
-        if answered { playlistVisibleSummaries[playlistID] = summary }
-        return summary
+        let key = playlistVisibleSummaryKey
+        if let cached = currentPlaylistVisibleSummary(playlistID, key: key) { return cached }
+        return recordPlaylistVisibleSummary(playlistID, visible: visibleMemberIDsOutsideTheModel(playlistMemberIDs(playlistID)), key: key)
     }
 
     func playlistBrowseSummary(
@@ -7942,7 +7862,7 @@ extension MusicLibrary {
         return result
     }
 
-    private func isMirrorPlaylistSuppressed(_ playlistID: String) -> Bool {
+    func isMirrorPlaylistSuppressed(_ playlistID: String) -> Bool {
         guard let key = MirrorPlaylistSuppressionPolicy.key(forPlaylistID: playlistID) else {
             return false
         }
@@ -12810,17 +12730,25 @@ extension MusicLibrary {
     }
 
     private func retainedSongsForSnapshotOutsideTheModel() -> [Song]? {
-        let candidates = deviceLocalExcludedSongsByID.values.filter {
-            !deletedSongIdentities.contains(identityKey(for: $0))
-        }.sorted { $0.id < $1.id }
+        let candidates = retainedSnapshotCandidates()
         guard !candidates.isEmpty else { return [] }
         guard catalogHost != nil else { return candidates }
         guard let lookup = lookupOutsideTheModel,
               let stored = storedSongsOutsideTheModel(candidates.map(\.id), lookup: lookup, observed: false) else { return nil }
-        return zip(candidates, stored).compactMap { candidate, row in row == nil ? candidate : nil }
+        return Self.songsStillRetained(candidates, stored: stored)
     }
 
-    private func makeSnapshot(songs: [Song], separateSongStore: Bool) -> Snapshot {
+    /// 本机移除过、还留着整首、还没被删掉的歌,按 id 排。只看内存。
+    func retainedSnapshotCandidates() -> [Song] {
+        deviceLocalExcludedSongsByID.values.filter { !deletedSongIdentities.contains(identityKey(for: $0)) }.sorted { $0.id < $1.id }
+    }
+
+    /// 目录里(按本机移除表筛过之后)没有的那几首才由快照带着。
+    nonisolated static func songsStillRetained(_ candidates: [Song], stored: [Song?]) -> [Song] {
+        zip(candidates, stored).compactMap { candidate, row in row == nil ? candidate : nil }
+    }
+
+    func makeSnapshot(songs: [Song], separateSongStore: Bool) -> Snapshot {
         var snapshot = Snapshot(
             songs: songs,
             playlists: allPlaylists,
@@ -12848,17 +12776,6 @@ extension MusicLibrary {
         )
         if separateSongStore { snapshot.separateSongStore = true }
         return snapshot
-    }
-
-    enum PortableSnapshotExport: Sendable {
-        case snapshot(Data)
-        case tooLarge(songCount: Int)
-        case unavailable
-    }
-
-    func portableSnapshotIncludingSongs(byteLimit: Int) async -> PortableSnapshotExport {
-        guard !persistenceBlockedByCorruption else { return .unavailable }
-        return await portableSnapshotFromTheCatalog(byteLimit: byteLimit)
     }
 
     func spokenWordBookAssignments(sourceID: String) -> [(filePath: String, bookID: String)]? {
@@ -12891,170 +12808,6 @@ extension MusicLibrary {
     var exportsWithoutTheSongModel: Bool {
         isReady && !persistenceBlockedByCorruption && !catalogRequiresExternalSnapshotRetry
             && catalogAttached && lookupOutsideTheModel != nil && !hasQueuedMutations && queuedSongFieldEdits.isEmpty
-    }
-
-    private func portableSnapshotFromTheCatalog(byteLimit: Int) async -> PortableSnapshotExport {
-        let started = ContinuousClock.now
-        for attempt in 1...3 {
-            guard exportsWithoutTheSongModel, let lookup = lookupOutsideTheModel else { return .unavailable }
-            let writes = lookup.pendingWrites
-            if writes.pendingCount > 0 || !writes.answersLikeMemory {
-                guard await writes.waitUntilAcknowledged(through: writes.lastSequence, timeout: .seconds(5)) else {
-                    plog("☁️ whole-library export from the catalog unavailable: catalog writes not acknowledged within 5 s")
-                    return .unavailable
-                }
-            }
-            guard exportsWithoutTheSongModel, writes.pendingCount == 0, writes.answersLikeMemory,
-                  let retained = retainedSongsForSnapshotOutsideTheModel(),
-                  let revisionAtStart = try? lookup.catalog.revision() else { return .unavailable }
-            let head = makeSnapshot(songs: [], separateSongStore: false)
-            let exclusions = deviceLocalExcludedSongIdentities
-            var prefixes: [String: String] = [:]
-            if !exclusions.isEmpty, let counts = try? lookup.catalog.songCountsBySource(.everything) {
-                for sourceID in counts.keys { prefixes[sourceID] = sourceIdentityResolver?(sourceID) }
-            }
-            let catalog = lookup.catalog
-            let isExcluded = Self.deviceExclusionCheck(exclusions: exclusions, prefixes: prefixes)
-            #if DEBUG
-            let pageHook = catalogExportPageDidEncodeForTesting
-            #else
-            let pageHook: (@Sendable (Int) -> Void)? = nil
-            #endif
-            let outcome = await Task.detached(priority: .userInitiated) {
-                Self.exportFromTheCatalog(
-                    head: head, catalog: catalog, retained: retained, byteLimit: byteLimit, isExcluded: isExcluded,
-                    pageHook: pageHook
-                )
-            }.value
-            guard let outcome else { return .unavailable }
-            guard outcome.revision == revisionAtStart else {
-                plog("☁️ whole-library export from the catalog started over: the catalog moved from revision "
-                     + "\(revisionAtStart) to \(outcome.revision) before it was read attempt=\(attempt)")
-                continue
-            }
-            let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
-            let attempts = attempt > 1 ? " attempts=\(attempt)" : ""
-            switch outcome.export {
-            case .snapshot(let data):
-                plog("☁️ whole-library snapshot exported from the catalog bytes=\(data.count) revision=\(outcome.revision) ms=\(elapsed)\(attempts)")
-            case .tooLarge(let count):
-                plog("☁️ whole-library snapshot from the catalog too large songs=\(count) ms=\(elapsed)\(attempts)")
-            case .unavailable: break
-            }
-            return outcome.export
-        }
-        plog("☁️ whole-library export from the catalog unavailable: the catalog kept changing (3 attempts)")
-        return .unavailable
-    }
-
-    private enum CatalogExportError: Error { case rowsChanged, unexpectedHead, excludedRow }
-
-    nonisolated static func deviceExclusionCheck(
-        exclusions: Set<String>, prefixes: [String: String]
-    ) -> (@Sendable (Song) -> Bool)? {
-        guard !exclusions.isEmpty else { return nil }
-        return { @Sendable song in
-            let verdict = LibrarySongAdmissionPolicy.verdict(
-                for: song, prefix: prefixes[song.sourceID], tombstones: [], deviceExclusions: exclusions
-            )
-            return verdict == .blockedByDeviceExclusion
-        }
-    }
-
-    /// 在目录的一个版本里编完(`readingOneVersion`),连同那个版本的修订号;读失败为 nil。
-    private nonisolated static func exportFromTheCatalog(
-        head: Snapshot, catalog: LibraryCatalog, retained: [Song], byteLimit: Int, isExcluded: (@Sendable (Song) -> Bool)?,
-        pageHook: (@Sendable (Int) -> Void)?
-    ) -> (export: PortableSnapshotExport, revision: Int64)? {
-        // 第 0 页:读事务开始之前(测试在这里插一笔先于读事务落进目录的写)。
-        pageHook?(0)
-        do {
-            let (export, revision) = try catalog.readingOneVersion { read in
-                try encodePortableSnapshotFromTheCatalog(
-                    head: head, read: read, retained: retained, byteLimit: byteLimit, isExcluded: isExcluded,
-                    pageHook: pageHook
-                )
-            }
-            return (export, revision)
-        } catch {
-            plog("☁️ export from the catalog failed: \(error)")
-            return nil
-        }
-    }
-
-    /// 同 `encodePortableSnapshot`(抽样估大小,再 `encodeSnapshotForDisk` 的「最后一个键接数组」),只是歌不在一个
-    /// 数组里:按目录(同一个版本)的行号列表一页一页取。抽样的下标与装好时相同(歌的总数相同、同一个步长)。
-    private nonisolated static func encodePortableSnapshotFromTheCatalog(
-        head: Snapshot,
-        read: LibraryCatalogVersionRead,
-        retained: [Song],
-        byteLimit: Int,
-        isExcluded: (@Sendable (Song) -> Bool)?,
-        pageHook: (@Sendable (Int) -> Void)?,
-        pageSize: Int = 1_000
-    ) throws -> PortableSnapshotExport {
-        let rowids = try read.rowids(.everything)
-        let count = rowids.count + retained.count
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        func rows(_ page: some Collection<Int32>) throws -> [Song] {
-            let fetched = try read.songs(rowids: page)
-            guard fetched.count == page.count else { throw CatalogExportError.rowsChanged }
-            if let isExcluded, fetched.contains(where: isExcluded) { throw CatalogExportError.excludedRow }
-            return fetched
-        }
-        if count > 0 {
-            let step = max(1, count / 512)
-            let sampled = Array(stride(from: 0, to: count, by: step))
-            let catalogPositions = sampled.filter { $0 < rowids.count }
-            let sampledRowids = catalogPositions.map { rowids[$0] }
-            let sampledSongs = try rows(sampledRowids)
-            var sampledRows: [Int32: Song] = [:]
-            for (rowid, song) in zip(sampledRowids, sampledSongs) { sampledRows[rowid] = song }
-            var sampledBytes = 0
-            for index in sampled {
-                let song = index < rowids.count ? sampledRows[rowids[index]] : retained[index - rowids.count]
-                guard let song else { throw CatalogExportError.rowsChanged }
-                sampledBytes += try encoder.encode(song).count + 1
-            }
-            let estimatedBytes = Double(sampledBytes) / Double(sampled.count) * Double(count)
-            if estimatedBytes > Double(byteLimit) * 1.1 { return .tooLarge(songCount: count) }
-        }
-        let emptyArrayObject = try encoder.encode(head)
-        let suffix = Data("\"songs\":[]}".utf8)
-        guard emptyArrayObject.count > suffix.count, emptyArrayObject.suffix(suffix.count).elementsEqual(suffix),
-              [UInt8(ascii: "{"), UInt8(ascii: ",")].contains(emptyArrayObject[emptyArrayObject.endIndex - suffix.count - 1])
-        else { throw CatalogExportError.unexpectedHead }
-        let output = LibraryCatalogExportOutput(head: Data(emptyArrayObject[..<(emptyArrayObject.endIndex - 2)]))
-        var isFirst = true
-        func append(_ songs: [Song]) throws -> Bool {
-            guard !songs.isEmpty else { return true }
-            let batch = try encoder.encode(songs)
-            if !isFirst { output.append(UInt8(ascii: ",")) }
-            output.append(batch[(batch.startIndex + 1)..<(batch.endIndex - 1)])
-            isFirst = false
-            return output.count <= byteLimit
-        }
-        var start = 0
-        var page = 0
-        while start < rowids.count {
-            let end = min(start + pageSize, rowids.count)
-            guard try autoreleasepool(invoking: { try append(rows(rowids[start..<end])) }) else {
-                return .tooLarge(songCount: count)
-            }
-            page += 1
-            pageHook?(page)
-            start = end
-        }
-        var retainedStart = 0
-        while retainedStart < retained.count {
-            let end = min(retainedStart + pageSize, retained.count)
-            guard try append(Array(retained[retainedStart..<end])) else { return .tooLarge(songCount: count) }
-            retainedStart = end
-        }
-        output.append(contentsOf: Array("]}".utf8))
-        return output.count <= byteLimit ? .snapshot(try output.finish()) : .tooLarge(songCount: count)
     }
 
     nonisolated static func snapshotKeepsSongsSeparately(_ data: Data) -> Bool {
@@ -14868,7 +14621,7 @@ extension MusicLibrary {
         let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
         plog(
             "☁️ CK-b: identities from the catalog identities=\(identities.count) stored=\(read.stored.count) "
-                + "candidates=\(read.rows.count) ms=\(elapsed)"
+                + "candidates=\(read.rows.count) indexed=\(read.usedIndexes) ms=\(elapsed)"
         )
         return CatalogIdentityResolution(
             pendingWrites: ObjectIdentifier(writes), sequence: sequence, exclusionRevision: exclusionRevision,
@@ -14990,6 +14743,8 @@ extension MusicLibrary {
         /// 标题或路径对得上的歌(含停用源),库内顺序。
         // crash-pattern: allow library-array-property 不超过物化上限(`identityCandidates` 的 limit)
         let rows: [Song]
+        /// 候选是按索引找的(不是把整库的标题与路径读一遍);给日志。
+        let usedIndexes: Bool
 
         /// `candidatesForStoredIDs`:目录里在的那几首也读候选(本机移除过歌时,它们可能被判成不在)。
         /// 候选多到取不全时抛 `unavailable`。
@@ -15001,13 +14756,14 @@ extension MusicLibrary {
             let unresolved = identities.filter { candidatesForStoredIDs || stored[$0.songID] == nil }
             let titles = Set(unresolved.compactMap { $0.title.isEmpty ? nil : $0.title })
             let paths = Set(unresolved.compactMap { $0.filePath.isEmpty ? nil : $0.filePath })
-            guard let rows = try lookup.identityCandidates(titles: titles, paths: paths) else {
+            guard let candidates = try lookup.identityCandidates(titles: titles, paths: paths) else {
                 throw LibraryCatalogReaderError.unavailable
             }
             self.stored = stored
             self.titles = titles
             self.paths = paths
-            self.rows = rows
+            self.rows = candidates.songs
+            self.usedIndexes = candidates.usedIndexes
         }
     }
 
@@ -15577,13 +15333,17 @@ extension MusicLibrary {
     ) -> [Song?]? {
         if observed { observeCatalogSongs() }
         do {
-            let songs = try lookup.songs(ids: ids)
-            guard !deviceLocalExcludedSongIdentities.isEmpty || !queuedSongFieldEdits.isEmpty else { return songs }
-            return songs.map { withQueuedFieldEdits(admittedOutsideTheModel($0)) }
+            return admittingStoredSongs(try lookup.songs(ids: ids))
         } catch {
             noteCatalogByIDReadFailure(error)
             return nil
         }
+    }
+
+    /// 按 id 从目录读出的行按本机移除表与排队的字段改动换成此刻的样子(主线程上;读可以在主线程外先做)。
+    func admittingStoredSongs(_ songs: [Song?]) -> [Song?] {
+        guard !deviceLocalExcludedSongIdentities.isEmpty || !queuedSongFieldEdits.isEmpty else { return songs }
+        return songs.map { withQueuedFieldEdits(admittedOutsideTheModel($0)) }
     }
 
     /// 这些 id 里可见的歌,按给的顺序(歌单成员)。
@@ -16130,25 +15890,6 @@ extension MusicLibrary {
         automaticArtistArtworkCatalogsBySource
     }
     #endif
-
-    fileprivate func visibleMemberIDsOutsideTheModel(_ ids: [String]) -> [String]? {
-        guard !ids.isEmpty else { return [] }
-        guard let lookup = lookupOutsideTheModel else { return nil }
-        let disabled = preparingDisabledSourceIDs ?? disabledSourceIDs
-        do {
-            let sources = try lookup.sourceIDs(ids: ids)
-            let inEnabledSources = zip(ids, sources).compactMap { id, source -> String? in
-                guard let source, !disabled.contains(source) else { return nil }
-                return id
-            }
-            guard !deviceLocalExcludedSongIdentities.isEmpty, !inEnabledSources.isEmpty else { return inEnabledSources }
-            guard let rows = storedSongsOutsideTheModel(inEnabledSources, lookup: lookup, observed: false) else { return nil }
-            return zip(inEnabledSources, rows).compactMap { id, row in row == nil ? nil : id }
-        } catch {
-            noteCatalogByIDReadFailure(error)
-            return nil
-        }
-    }
 
     fileprivate func visibleSongWhileUnloaded(_ id: String) -> Song? {
         guard let lookup = lookupOutsideTheModel,

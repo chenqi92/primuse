@@ -2950,8 +2950,8 @@ extension TVSourceScanner {
         guard !items.isEmpty, let progress = try? await client.mediaProgress(), !progress.isEmpty else { return }
         var entries: [(songID: String, position: TimeInterval, duration: TimeInterval, isFinished: Bool, updatedAt: Date)] = []
         for record in progress {
-            guard let item = items[record.libraryItemID] else { continue }
-            let stamp = record.lastUpdate ?? Date()
+            guard let stamp = record.lastUpdate,
+                  let item = items[record.libraryItemID] else { continue }
             for track in item.trackProgress(from: record) {
                 let path = AudiobookshelfAPIProtocol.trackPath(itemID: item.id, kind: track.kind, fileExtension: track.fileExtension)
                 guard let songID = songIDsByPath[path] else { continue }

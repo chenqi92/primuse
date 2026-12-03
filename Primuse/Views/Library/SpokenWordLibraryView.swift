@@ -1055,11 +1055,9 @@ struct SpokenWordShelfContent: View {
             }
         }
         if book.items.count > 1 {
-            SpokenWordBookLink(bookID: book.id) {
-                cell
-            }
-            .buttonStyle(.pmPressable)
-            .accessibilityIdentifier("spokenWord.book." + book.id)
+            SpokenWordBookLink(bookID: book.id) { cell }
+                .buttonStyle(.pmPressable)
+                .accessibilityIdentifier("spokenWord.book." + book.id)
         } else {
             Button {
                 SpokenWordBookSupport.play(book, songs: songs, from: nil, player: player)
@@ -1345,6 +1343,7 @@ private struct SpokenWordNowListeningCard: View {
         let content = HStack(alignment: .top, spacing: 14) {
             SpokenWordBookCover(song: coverSong ?? songs.first, width: coverWidth, cornerRadius: 10)
                 .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+                .if(book.items.count > 1) { $0.mediaZoomSource(.spokenWordBook, id: book.id, shape: .roundedRect(10)) }
 
             VStack(alignment: .leading, spacing: 5) {
                 #if os(macOS)
@@ -1393,12 +1392,10 @@ private struct SpokenWordNowListeningCard: View {
         .contentShape(Rectangle())
 
         if book.items.count > 1 {
-            SpokenWordBookLink(bookID: book.id) {
-                content
-            }
-            .buttonStyle(.plain)
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .combine)
+            SpokenWordBookLink(bookID: book.id) { content }
+                .buttonStyle(.plain)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .combine)
         } else {
             content
                 .accessibilityElement(children: .combine)
@@ -1434,7 +1431,7 @@ struct SpokenWordBookLink<Label: View>: View {
         NavigationLink(value: MacSpokenWordBookDestination(bookID: bookID), label: label)
         #else
         NavigationLink {
-            SpokenWordBookDetailView(bookID: bookID)
+            SpokenWordBookDetailView(bookID: bookID).mediaZoomDestination(.spokenWordBook, id: bookID)
         } label: {
             label()
         }
@@ -2227,6 +2224,7 @@ private struct SpokenWordBookListRow: View {
     var body: some View {
         HStack(spacing: 12) {
             SpokenWordBookCover(song: coverSong, width: 54, cornerRadius: 6, decodeSize: 160)
+                .if(book.items.count > 1) { $0.mediaZoomSource(.spokenWordBook, id: book.id, shape: .roundedRect(6)) }
             VStack(alignment: .leading, spacing: 5) {
                 Text(book.title)
                     .font(.body.weight(.medium))
@@ -2431,6 +2429,7 @@ private struct SpokenWordBookCoverCell: View {
                         .allowsHitTesting(false)
                     }
                 }
+                .if(book.items.count > 1) { $0.mediaZoomSource(.spokenWordBook, id: book.id, shape: .roundedRect(10)) }
 
             // Always laid out so covers line up whether a book is started or
             // not; only drawn once there is progress to show.

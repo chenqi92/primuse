@@ -425,17 +425,20 @@ final class AutomaticLibraryUploadStagesTests: AutomaticLibraryUploadTestCase {
     func testTheCoordinatorSkipsTheWaitWithAKeptStagePassesTheDeadlineAndReattachesOnReturn() async throws {
         let fake = FakeUploadEnvironment()
         let coordinator = LifecycleSnapshotUploadCoordinator(environment: fake.environment)
-        XCTAssertEqual(coordinator.backgroundStartDelay(syncEnabled: true), .seconds(8))
-        fake.hasKeptStage = true
-        XCTAssertEqual(coordinator.backgroundStartDelay(syncEnabled: true), .zero)
-        XCTAssertEqual(coordinator.backgroundStartDelay(syncEnabled: false), .seconds(8))
+        XCTAssertEqual(LifecycleSnapshotUploadCoordinator.startDelay(.seconds(8), skipsWaitWithKeptStage: true, hasKeptStage: false), .seconds(8))
+        XCTAssertEqual(LifecycleSnapshotUploadCoordinator.startDelay(.seconds(8), skipsWaitWithKeptStage: true, hasKeptStage: true), .zero)
+        XCTAssertEqual(LifecycleSnapshotUploadCoordinator.startDelay(.seconds(20), skipsWaitWithKeptStage: false, hasKeptStage: true), .seconds(20))
 
+        // The kept stage is known only once the outlook is worked out (off the main thread, DL9): the 8 seconds are still skipped.
+        fake.hasKeptStage = true
         fake.remaining = 27.5
         coordinator.sceneWillSettleInBackground(syncEnabled: true, isPlaybackActive: false)
         XCTAssertTrue(coordinator.holdsBackgroundTime)
-        coordinator.schedule(trigger: "background", after: .zero, syncEnabled: true, hasPendingSmallState: false,
-                             mayUpload: { true }, persist: { true })
+        let scheduledAt = ContinuousClock.now
+        coordinator.schedule(trigger: "background", after: .seconds(8), skipsWaitWithKeptStage: true, syncEnabled: true,
+                             hasPendingSmallState: false, mayUpload: { true }, persist: { true })
         try await waitUntil("the upload started") { fake.uploadsStarted == 1 }
+        XCTAssertLessThan(ContinuousClock.now - scheduledAt, .seconds(4), "did not wait the 8 seconds")
         let left = try XCTUnwrap(fake.budgets.last ?? nil, "a deadline while background time is held")
         XCTAssertEqual(Double(left), 22_500, accuracy: 300)
         fake.finishUpload()

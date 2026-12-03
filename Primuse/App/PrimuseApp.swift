@@ -249,7 +249,7 @@ private enum BackgroundScanResumeTask {
                 guard CloudSyncChannel.isMasterEnabled() else { return }
                 let library = AppServices.shared.musicLibrary
                 let sync = LibrarySnapshotSync.shared
-                guard library.hasPendingPortableSnapshotChanges || sync.shouldAttemptAutomaticUpload() else { return }
+                if !library.hasPendingPortableSnapshotChanges, await sync.shouldAttemptAutomaticUploadOffTheMain() == false { return }
                 guard LifecycleSnapshotUploadCoordinator.songModelAllowsAutomaticUpload(library) else { return }
                 guard await LifecycleSnapshotUploadCoordinator.persistSmallStateIfNeeded(library) else { return }
                 _ = await sync.uploadAutomaticallyIfNeeded(trigger: "background-processing", budget: .unlimited)
@@ -289,15 +289,19 @@ private enum BackgroundScanResumeTask {
 
     /// 续扫/补读没排 `BGProcessing` 请求时,若还有欠着的自动整库上传(含普通退后台跑不完的超大曲库),
     /// 复用同一个已声明的系统任务标识(`ScanService.backgroundTaskIdentifier`,不加新标识或权限)排一次空闲唤醒。
+    /// 欠不欠在主线程外算(读盘、开曲库目录,DL9);算完再看一眼续扫是不是先排上了(排上了就不换掉它的请求)。
     @MainActor
     static func submitUploadWakeIfNeeded(scanService: ScanService, syncEnabled: Bool) {
-        guard syncEnabled, !scanService.hasScheduledBackgroundResume,
-              LibrarySnapshotSync.shared.shouldAttemptAutomaticUpload() else { return }
-        let request = BGProcessingTaskRequest(identifier: ScanService.backgroundTaskIdentifier)
-        request.requiresNetworkConnectivity = true
-        request.requiresExternalPower = false
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 60)
-        try? BGTaskScheduler.shared.submit(request)
+        guard syncEnabled, !scanService.hasScheduledBackgroundResume else { return }
+        Task { @MainActor in
+            guard await LibrarySnapshotSync.shared.shouldAttemptAutomaticUploadOffTheMain(),
+                  !scanService.hasScheduledBackgroundResume else { return }
+            let request = BGProcessingTaskRequest(identifier: ScanService.backgroundTaskIdentifier)
+            request.requiresNetworkConnectivity = true
+            request.requiresExternalPower = false
+            request.earliestBeginDate = Date(timeIntervalSinceNow: 60)
+            try? BGTaskScheduler.shared.submit(request)
+        }
     }
 }
 
@@ -503,6 +507,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     /// 有声书听到哪里要在这里写掉。
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
+            MacGlobalHotKeyController.shared.stop()
             AppServices.shared.playerService.flushSpokenWordPosition()
             // 排在后台队列里还没落盘的目录写入, 退出前同步做完。
             AppServices.shared.musicLibrary.commitQueuedCatalogWritesBeforeExit()
@@ -530,6 +535,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
             self.menuBar = bar
 
             self.installKeyboardShortcutMonitor()
+            MacGlobalHotKeyController.shared.start()
 
             let lyrics = DesktopLyricsWindowController()
             self.desktopLyrics = lyrics
@@ -650,6 +656,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
                     isEditingText: MacKeyboardShortcutStore.isEditingText(in: window),
                     isEligibleWindow: Self.acceptsKeyboardShortcut(in: window),
                     isRecordingShortcut: shortcutStore.recordingAction != nil
+                        || MacGlobalHotKeyController.shared.recordingAction != nil
                 ) else { return input }
                 let shortcut = MacKeyboardShortcut.appKitShortcut(from: event)
                 if let action = MacKeyboardShortcutPolicy.action(
@@ -811,6 +818,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
             isEditingText: MacKeyboardShortcutStore.isEditingText(in: window),
             isEligibleWindow: acceptsKeyboardShortcut(in: window),
             isRecordingShortcut: shortcutStore.recordingAction != nil
+                || MacGlobalHotKeyController.shared.recordingAction != nil
         )
     }
 
@@ -2681,6 +2689,9 @@ struct PrimuseApp: App {
             }
         }
         #if os(iOS)
+        .commands {
+            IOSKeyboardCommands()
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             guard phase == .active else { return }
             Task { @MainActor in

@@ -378,7 +378,7 @@ struct SourceOverviewPage: View {
                 }
             }
 
-            if source.type == .tingReader {
+            if source.type == .tingReader || source.type == .audiobookshelf {
                 Section {
                     TingReaderProgressSyncControls(source: source)
                 }

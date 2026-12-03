@@ -188,10 +188,10 @@ extension PodcastStore {
     private func registerWithCloud() {
         guard !isRegisteredWithCloud, defaults === UserDefaults.standard else { return }
         isRegisteredWithCloud = true
-        CloudKVSSync.shared.register(key: CloudKVSKey.podcastSubscriptions) { [weak self] in
+        CloudKVSSync.shared.registerMerging(key: CloudKVSKey.podcastSubscriptions) { [weak self] in
             Task { @MainActor [weak self] in self?.mergeCloudCopy() }
         }
-        CloudKVSSync.shared.register(key: CloudKVSKey.podcastLikedEpisodes) { [weak self] in
+        CloudKVSSync.shared.registerMerging(key: CloudKVSKey.podcastLikedEpisodes) { [weak self] in
             Task { @MainActor [weak self] in self?.mergeCloudLikes() }
         }
     }
@@ -671,12 +671,10 @@ extension PodcastStore {
             show.feedURL = upgradedURL
         }
         let feedMoved = show.feedURL != current.feedURL
+        if feedMoved { show.definitionModifiedAt = max(Date(), current.definitionModifiedAt.addingTimeInterval(1)) }
         let episodesChanged = episodesByShow[show.id] != merged.episodes
         subscribedShows[index] = show
-        if episodesChanged {
-            episodesByShow[show.id] = merged.episodes
-            rebuildIndex()
-        }
+        if episodesChanged { episodesByShow[show.id] = merged.episodes; rebuildIndex() }
         let added = Set(merged.addedEpisodeIDs)
         var autoDownloadTargets = added
         if show.settings.keepOnlyLatestEpisode, !added.isEmpty || episodesChanged {
