@@ -446,6 +446,38 @@ final class PodcastSmartPlaylistStoreTests: XCTestCase {
         let suggested = try await query.suggestedEntities()
         XCTAssertEqual(suggested.map(\.id), [playlistID])
     }
+
+    /// 第一次用到条数(播客页、车机)时不在主线程上同步整算:当场什么都不发布,后台算好后再发布。
+    func testFirstSummaryRefreshIsComputedOffTheCallingTurn() async throws {
+        let defaults = try makeDefaults()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let show = makeShow(id: "show-1", title: "Daily News")
+        let episode = makeEpisode(id: "ep-1", showID: "show-1", publishedAt: now)
+        let store = PodcastSmartPlaylistStore(
+            defaults: defaults,
+            syncsWithCloud: false,
+            observesLiveStores: false,
+            clock: { now },
+            readLibrary: {
+                PodcastSmartPlaylistLibrarySnapshot(
+                    shows: [show], episodesByShow: ["show-1": [episode]],
+                    finishedIDs: [], positions: [:], downloadedIDs: []
+                )
+            }
+        )
+        store.save(PodcastSmartPlaylist(id: "pl-unplayed", name: "Unplayed", filter: .unplayed), now: now)
+        XCTAssertEqual(store.summaryPublishCount, 0)
+
+        store.refreshSummariesIfNeeded()
+        XCTAssertEqual(store.summaryPublishCount, 0)
+
+        let deadline = Date().addingTimeInterval(5)
+        while store.summaryPublishCount == 0, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(store.summaryPublishCount, 1)
+        XCTAssertEqual(store.summary(for: "pl-unplayed").episodeIDs, ["ep-1"])
+    }
 }
 
 private final class InMemorySmartPlaylistKVS: CloudKeyValueStore {
