@@ -367,11 +367,18 @@ final class FakeUploadDatabase: LibrarySnapshotLongLivedUploadDatabase, @uncheck
     }
 }
 
-/// 协调者的假环境:有没有要传的、留着的一段、上传停在半路等测试放行、取消的理由、要来 / 还回去的后台时间、剩余时间、接上的次数。
+/// 协调者的假环境:有没有要传的、普通退后台做不做得完、留着的一段、算的那一步与上传停在半路等测试放行、取消的理由、
+/// 要来 / 还回去的后台时间、剩余时间、接上的次数。
 @MainActor
 final class FakeUploadEnvironment {
     var owed = true
+    var feasible = true
     var hasKeptStage = false
+    /// 算了几次要不要传;`holdsOutlook` 时每次都停在那里,等 `releaseOutlooks()`。
+    var outlooks = 0
+    var holdsOutlook = false
+    private var heldOutlooks: [CheckedContinuation<Void, Never>] = []
+    var heldOutlookCount: Int { heldOutlooks.count }
     var remaining: TimeInterval?
     var skipped: [String] = []
     var cancelReasons: [String] = []
@@ -385,7 +392,13 @@ final class FakeUploadEnvironment {
 
     var environment: LifecycleSnapshotUploadCoordinator.Environment {
         LifecycleSnapshotUploadCoordinator.Environment(
-            isUploadOwed: { [unowned self] in owed },
+            outlook: { [unowned self] forBackgroundGrant in
+                outlooks += 1
+                if holdsOutlook { await withCheckedContinuation { heldOutlooks.append($0) } }
+                return .init(
+                    isOwed: owed, isBackgroundGrantFeasible: owed && (feasible || !forBackgroundGrant), hasKeptStage: hasKeptStage
+                )
+            },
             noteSkipped: { [unowned self] trigger in skipped.append(trigger) },
             upload: { [unowned self] _, budget in
                 uploadsStarted += 1
@@ -399,7 +412,6 @@ final class FakeUploadEnvironment {
                 return LifecycleSnapshotUploadCoordinator.BackgroundTime { [unowned self] in ended += 1 }
             },
             backgroundTimeRemaining: { [unowned self] in remaining },
-            hasKeptStage: { [unowned self] in hasKeptStage },
             reattachTransfer: { [unowned self] in reattached += 1 },
             settleGrace: .milliseconds(40)
         )
@@ -412,5 +424,12 @@ final class FakeUploadEnvironment {
 
     func expire() {
         expiry?()
+    }
+
+    func releaseOutlooks() {
+        holdsOutlook = false
+        let held = heldOutlooks
+        heldOutlooks = []
+        for continuation in held { continuation.resume() }
     }
 }

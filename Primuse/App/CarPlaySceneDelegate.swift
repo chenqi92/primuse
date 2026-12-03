@@ -307,18 +307,7 @@ extension CarPlaySceneDelegate: CPNowPlayingTemplateObserver {
 
     nonisolated func nowPlayingTemplateAlbumArtistButtonTapped(_ nowPlayingTemplate: CPNowPlayingTemplate) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            let player = AppServices.shared.playerService
-            guard !player.isLiveRadio, let song = player.currentSong else { return }
-            let library = AppServices.shared.musicLibrary
-            // Prefer the album view; fall back to artist if the song has no album.
-            if let albumID = song.albumID,
-               let album = library.visibleAlbum(id: albumID) {
-                self.pushAlbumDetail(album)
-            } else if let artistID = song.artistID,
-                      let artist = library.visibleArtist(id: artistID) {
-                self.pushArtistDetail(artist)
-            }
+            await self?.openCurrentSong(artistsOnly: false)
         }
     }
 }
@@ -2194,7 +2183,7 @@ extension CarPlaySceneDelegate {
             skipForward: player.spokenWordSkipForwardSeconds,
             qualityDetails: song.map { CarPlayAudioQualityText(song: $0, transcodePlan: player.activeTranscodePlan).details },
             hasAlbum: nav.hasAlbum,
-            hasArtist: nav.hasArtist,
+            hasArtist: nav.hasLinkedArtists,
             hasLinkedArtists: actions.contains(.artist) || openNowPlayingMoreTemplate != nil ? nav.hasLinkedArtists : false,
             scale: artworkScale
         )
@@ -2273,7 +2262,7 @@ extension CarPlaySceneDelegate {
                 to: player.currentSpokenWordRate, faster: action == .fasterPlaybackRate
             ) != nil
         case .album:
-            return nav.hasAlbum || nav.hasArtist
+            return nav.hasAlbum || nav.hasLinkedArtists
         default: return true
         }
     }
@@ -2388,7 +2377,7 @@ extension CarPlaySceneDelegate {
         case .audioQuality, .audioBadge, .audioFormat, .audioBitRate, .audioResolution: showAudioQuality()
         case .queue: pushQueueTemplate()
         case .album: nowPlayingTemplateAlbumArtistButtonTapped(.shared)
-        case .artist: showCurrentSongArtists()
+        case .artist: Task { await openCurrentSong(artistsOnly: true) }
         case .songActions:
             guard !player.currentItemIsSpokenWord, let controller = interfaceController,
                   controller.presentedTemplate == nil else { return }
@@ -2491,23 +2480,20 @@ extension CarPlaySceneDelegate {
         }
     }
 
-    private var currentSongArtists: [Artist] {
-        guard let song = AppServices.shared.playerService.currentSong else { return [] }
-        let library = AppServices.shared.musicLibrary
-        let artists = library.linkedArtists(for: song)
-        if artists.isEmpty, let id = song.artistID, let artist = library.visibleArtist(id: id) {
-            return [artist]
-        }
-        return artists
-    }
-
-    private func showCurrentSongArtists() {
-        let artists = currentSongArtists
-        guard let first = artists.first else { return }
-        if artists.count == 1 {
-            pushArtistDetail(first)
-        } else {
-            let items = artists.prefix(CPListTemplate.maximumItemCount).map(artistItem)
+    /// 「前往专辑」（系统的专辑 / 艺人键）先专辑、没有再艺人；「前往艺人」只看艺人，几位就先列出来。
+    /// 和按钮亮不亮读的是同一处（`CarPlayNowPlayingNavigationCache.targets`），读完歌已经换了就不推。
+    fileprivate func openCurrentSong(artistsOnly: Bool) async {
+        let player = AppServices.shared.playerService
+        guard !player.isLiveRadio, let song = player.currentSong else { return }
+        let targets = await CarPlayNowPlayingNavigationCache.targets(for: song, in: AppServices.shared.musicLibrary)
+        guard player.currentSong?.id == song.id, interfaceController != nil else { return }
+        carplayLog.notice("📱 go to \(artistsOnly ? "artist" : "album", privacy: .public): album=\(targets.album != nil, privacy: .public) artists=\(targets.artists.count, privacy: .public)")
+        if !artistsOnly, let album = targets.album {
+            pushAlbumDetail(album)
+        } else if targets.artists.count == 1 || (!artistsOnly && !targets.artists.isEmpty) {
+            pushArtistDetail(targets.artists[0])
+        } else if !targets.artists.isEmpty {
+            let items = targets.artists.prefix(CPListTemplate.maximumItemCount).map(artistItem)
             safePush(CPListTemplate(title: String(localized: "go_to_artist"), sections: [CPListSection(items: items)]),
                      label: "SongArtists")
         }
@@ -2517,13 +2503,23 @@ extension CarPlaySceneDelegate {
         let songID: String
     }
 
+    /// 弹窗盖着时点不到正在播放页的键：能点到却还有 `presentedTemplate`，是上一个弹窗被系统收掉后留下的，先收掉再弹。
     private func showAudioQuality() {
         let player = AppServices.shared.playerService
-        guard let song = player.currentSong,
-              !player.isLiveRadio,
-              let controller = interfaceController,
-              controller.presentedTemplate == nil else { return }
-        controller.presentTemplate(audioQualityPopupTemplate(for: song), animated: true, completion: nil)
+        guard let song = player.currentSong, !player.isLiveRadio, let controller = interfaceController else { return }
+        guard let stale = controller.presentedTemplate else { return presentAudioQuality(song, on: controller) }
+        carplayLog.notice("📱 audio quality popup: dismissing leftover \(String(describing: type(of: stale)), privacy: .public)")
+        controller.dismissTemplate(animated: false) { [weak self] _, _ in
+            Task { @MainActor in self?.presentAudioQuality(song, on: controller) }
+        }
+    }
+
+    private func presentAudioQuality(_ song: Song, on controller: CPInterfaceController) {
+        guard interfaceController === controller, AppServices.shared.playerService.currentSong?.id == song.id else { return }
+        controller.presentTemplate(audioQualityPopupTemplate(for: song), animated: true) { success, error in
+            guard !success || error != nil else { return }
+            carplayLog.error("📱 audio quality popup not presented: \(error?.localizedDescription ?? "rejected", privacy: .public)")
+        }
     }
 
     func audioQualityPopupTemplate(

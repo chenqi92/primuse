@@ -26,7 +26,7 @@ struct LyricsEditorView: View {
     let onStageVersions: (([String: LyricsVersionDraft]) -> Void)?
     let onVersionsChanged: ((Set<String>) async -> Void)?
 
-    @Environment(AudioPlayerService.self) private var player
+    @Environment(AudioPlayerService.self) var player
     @Environment(MusicLibrary.self) private var library
     @Environment(MusicIntelligenceService.self) private var intelligence
     @Environment(SourceManager.self) private var sourceManager
@@ -37,12 +37,12 @@ struct LyricsEditorView: View {
 
     @State private var document: LyricsEditorDocument
     @State private var originalDocument: LyricsEditorDocument
-    @State private var mode: Mode = .text
+    @State var mode: Mode = .text
     @State private var sourceText: String
     @State private var sourceBaselineText = ""
     @State private var sourceEditorFormat: SourceEditorFormat = .lrc
     @State private var sourceEditorErrorMessage: String?
-    @State private var showSourceEditor = false
+    @State var showSourceEditor = false
     /// 点了「LRC 文本」但这份歌词装不进 LRC：提供编辑 TTML 原文、转为 LRC 文本或去歌词来源的路径。
     @State private var showSourceTextUnavailable = false
     @State private var playbackTime: TimeInterval = 0
@@ -56,9 +56,9 @@ struct LyricsEditorView: View {
     /// 打轴页进入时跟随当前播放句；用户手动前后切换或打点后暂停跟随，避免游标
     /// 在手指操作期间被播放进度抢走。
     @State private var timingFollowsPlayback = false
-    @State private var showShiftPanel = false
-    @State private var showUnstampedWarning = false
-    @State private var showTimingRepair = false
+    @State var showShiftPanel = false
+    @State var showUnstampedWarning = false
+    @State var showTimingRepair = false
     @State private var adjustsWholeTimeline = true
     @State private var timelineWasComplete: Bool
     /// 整体偏移用"基线 + 待定量"模型:每次都从基线重算,而不是在当前值上累加。
@@ -69,23 +69,23 @@ struct LyricsEditorView: View {
     /// 打轴模式下强制展开,否则看不见自己打到哪了。
     @State private var showTimestamps = true
     /// 粘贴后的拆句预览。非 nil 时占满整屏,让用户先确认拆得对不对再落库。
-    @State private var pasteDraft: LyricsTextTools.SplitResult?
+    @State var pasteDraft: LyricsTextTools.SplitResult?
     /// 边听边写。歌在放,打字 + 回车即记时间戳。
     @State private var isLiveWriting = false
     @State private var liveDraft = ""
-    @State private var showClearConfirm = false
-    @State private var alignmentDraft: LyricAlignmentDraft?
-    @State private var isTranscribingAudio = false
+    @State var showClearConfirm = false
+    @State var alignmentDraft: LyricAlignmentDraft?
+    @State var isTranscribingAudio = false
     @State private var audioTranscriptionTask: Task<Void, Never>?
     @State private var didAutoStartAudioTranscription = false
-    @State private var showsTranscriptionOptions = false
+    @State var showsTranscriptionOptions = false
     @State private var transcriptionMessage: String?
     @State private var versionEntries: [LyricsDocumentCatalog.Entry] = []
     @State private var versionDrafts: [String: LyricsVersionDraft]
     @State private var openedVersion: LyricsVersionDraft?
     @State private var keepsPreviousVersions = false
     @State private var canChangePlaybackVersion = false
-    @State private var versionBusy = false
+    @State var versionBusy = false
     @State private var versionError: String?
     @State private var removal: VersionRemoval?
     @State private var versionLabels: [String: String] = [:]
@@ -94,16 +94,16 @@ struct LyricsEditorView: View {
     @State private var showsOtherLyricsSources = false
     @State private var changedFromSources = false
 
-    @FocusState private var focusedLine: UUID?
-    @FocusState private var focusedTranslationLine: UUID?
-    @FocusState private var focusedRomanizationLine: UUID?
-    @FocusState private var focusedSyllable: SyllableSelection?
-    @FocusState private var liveDraftFocused: Bool
+    @FocusState var focusedLine: UUID?
+    @FocusState var focusedTranslationLine: UUID?
+    @FocusState var focusedRomanizationLine: UUID?
+    @FocusState var focusedSyllable: SyllableSelection?
+    @FocusState var liveDraftFocused: Bool
 
     enum Mode { case timing, text }
     private enum SourceEditorFormat { case lrc, ttml }
 
-    private struct SyllableSelection: Hashable {
+    struct SyllableSelection: Hashable {
         let lineID: UUID
         let index: Int
     }
@@ -156,7 +156,7 @@ struct LyricsEditorView: View {
     }
 
     var body: some View {
-        content
+        content.macLyricsEditorShortcuts(self)
             .task(id: song.id) { await loadVersions(preservesInitialChanges: true) }
             .sheet(isPresented: $showsOtherLyricsSources, onDismiss: reloadEditedSources) {
                 LyricsSourcesView(song: library.song(id: song.id) ?? song, editorHasUnsavedChanges: false) { _ in
@@ -1884,7 +1884,7 @@ struct LyricsEditorView: View {
 
     // MARK: - 播放联动
 
-    private var isLinkedToPlayback: Bool { player.currentSong?.id == song.id }
+    var isLinkedToPlayback: Bool { player.currentSong?.id == song.id }
 
     private var transportBar: some View {
         HStack(spacing: 12) {
@@ -3269,7 +3269,7 @@ struct LyricsEditorView: View {
         timingFollowsPlayback = playbackIndex != nil
     }
 
-    private func stampTimingUnit() {
+    func stampTimingUnit() {
         guard isLinkedToPlayback else { return }
         let now = player.interpolatedTime()
         let linked = linkedTimingIndices
@@ -3302,7 +3302,7 @@ struct LyricsEditorView: View {
         #endif
     }
 
-    private func selectPreviousTimingUnit() {
+    func selectPreviousTimingUnit() {
         timingFollowsPlayback = false
         if let context = timingWordContext, context.syllableIndex > 0 {
             timingSyllableIndex = context.syllableIndex - 1
@@ -3313,7 +3313,7 @@ struct LyricsEditorView: View {
         updateTimingSyllableSelection(for: previousTimingIndex, preferLast: true)
     }
 
-    private func selectNextTimingUnit() {
+    func selectNextTimingUnit() {
         timingFollowsPlayback = false
         if let context = timingWordContext,
            context.syllableIndex + 1 < context.syllables.count {
@@ -3333,7 +3333,7 @@ struct LyricsEditorView: View {
         updateTimingSyllableSelection(for: playbackTimingIndex, at: liveTime)
     }
 
-    private func undoTimingChange() {
+    func undoTimingChange() {
         timingFollowsPlayback = false
         guard let restoredLine = timingSession.undo(document: &document) else { return }
         if let syllableIndex = timingSession.affectedSyllableIndex {
@@ -3343,7 +3343,7 @@ struct LyricsEditorView: View {
         }
     }
 
-    private func redoTimingChange() {
+    func redoTimingChange() {
         timingFollowsPlayback = false
         guard let redone = timingSession.redo(document: &document) else { return }
         if let syllableIndex = timingSession.affectedSyllableIndex {
@@ -3356,7 +3356,7 @@ struct LyricsEditorView: View {
         }
     }
 
-    private func nudgeTimingUnit(by delta: TimeInterval) {
+    func nudgeTimingUnit(by delta: TimeInterval) {
         timingFollowsPlayback = false
         let linked = linkedTimingIndices
         let didNudge: Bool
@@ -3463,7 +3463,7 @@ struct LyricsEditorView: View {
     }
 
     /// 「完成」：保存时替换当前版本，被替换的那份不再留在歌词来源里。
-    private func requestReplacingCommit() {
+    func requestReplacingCommit() {
         keepsPreviousVersions = false
         requestCommit()
     }
@@ -3763,7 +3763,7 @@ private struct LyricsWordTimingFlowLayout: Layout {
 }
 
 
-private struct LyricAlignmentDraft: Identifiable {
+struct LyricAlignmentDraft: Identifiable {
     let id = UUID()
     let document: LyricsEditorDocument
 }

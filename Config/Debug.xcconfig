@@ -20,6 +20,9 @@ GUANGYA_SIGN_SECRET =
 PCLOUD_CLIENT_ID =
 LASTFM_API_KEY =
 LASTFM_API_SECRET =
+// Fanart.tv 的项目 Key（认 App 的那一个，fanart.tv/get-an-api-key 申请）。真实值只放 Secrets.local.xcconfig；
+// 空着时用户要在设置里自己填项目 Key；有它时用户填的那栏作个人 Key（client-key）发。
+FANART_PROJECT_KEY =
 // Palveni 后台「诊断上传 → 接入密钥」给 Primuse 建的上传密钥(pvk_primuse_…)。留空时诊断报告仍传到 primuse-ai。
 PALVENI_UPLOAD_KEY =
 PRIMUSE_IOS_APP_STORE_ID = 6761675450

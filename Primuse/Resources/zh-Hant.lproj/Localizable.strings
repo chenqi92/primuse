@@ -500,6 +500,26 @@
 "silence_skipping_desc" = "智慧轉場會自動分析可聽邊界；這些開關也會在一般播放時略過首尾靜音。高傳真模式不會修改音訊邊界。";
 "keep_albums_as_mastered" = "按原樣保留專輯";
 "keep_albums_as_mastered_desc" = "專輯裡相鄰的曲目無縫銜接，不做淡入淡出。";
+"saved_transition_menu" = "儲存到下一首的過渡";
+"saved_transition_editor_title" = "到下一首的過渡";
+"saved_transition_blend_start" = "從這裡開始混合";
+"saved_transition_before_end %@" = "距這首結束還有 %@";
+"saved_transition_next_start" = "下一首從這裡開始";
+"saved_transition_length" = "混合時長";
+"saved_transition_curve" = "淡變方式";
+"saved_transition_curve_smooth" = "平滑";
+"saved_transition_curve_linear" = "線性";
+"saved_transition_curve_fade_in_only" = "只淡入";
+"saved_transition_curve_fade_out_only" = "只淡出";
+"saved_transition_preview" = "試聽";
+"saved_transition_preview_footer" = "從混合點前幾秒開始播放。";
+"saved_transition_preview_unavailable" = "第一首正在播放、第二首排在下一首時才能試聽。";
+"saved_transition_delete" = "刪除過渡";
+"saved_transition_crossfade_off" = "淡入淡出已關閉，開啟後才會使用儲存的過渡。";
+"saved_transition_seconds %@" = "%@ 秒";
+"saved_transitions" = "儲存的過渡";
+"saved_transitions_empty" = "還沒有儲存的過渡。可以在播放頁的「更多」裡儲存。";
+"saved_transitions_footer" = "淡入淡出開啟時使用，並透過 iCloud 同步到你的其他裝置。";
 "Crossfade Mode" = "轉場模式";
 "Energy-aware song boundaries" = "感知歌曲能量邊界";
 "Fixed overlap" = "固定重疊時長";
@@ -1433,6 +1453,7 @@
 "tag_editor_writeback_error_title" = "無法寫回音樂檔案";
 "tag_editor_cover_cache_failed" = "無法儲存新的本機封面快取。請重新掃描音樂來源後再試。";
 "metadata_writeback_error_unsupported" = "此音樂來源或音訊格式不支援內嵌標籤寫回。";
+"metadata_writeback_error_unsupported_tag_layout" = "這個檔案的標籤結構暫不支援寫回，修改只儲存在 Primuse 裡。";
 "metadata_writeback_error_conflict" = "來源檔案在編輯期間已發生變更。為避免覆蓋其他修改，請重新掃描後再試。";
 "metadata_writeback_error_invalid_state" = "音樂來源沒有傳回可驗證的檔案狀態。";
 "metadata_writeback_error_missing_revision" = "音樂來源沒有提供可用於安全覆寫的版本識別。";
@@ -1820,6 +1841,13 @@
 "source_diag_advice_invalid_response" = "音樂源回傳了無法解析的回應。";
 "settings_menu_item" = "設定…";
 "playback_menu" = "播放";
+"ios_keyboard_navigation_menu" = "導覽";
+"ios_keyboard_seek_forward" = "快轉 10 秒";
+"ios_keyboard_seek_backward" = "倒退 10 秒";
+"ios_keyboard_toggle_like" = "喜歡 / 取消喜歡目前歌曲";
+"ios_keyboard_toggle_now_playing" = "展開 / 收合正在播放";
+"ios_keyboard_toggle_queue" = "顯示 / 隱藏播放佇列";
+"ios_keyboard_navigate_back" = "返回";
 "play_pause" = "播放/暫停";
 "next_song" = "下一首";
 "previous_song" = "上一首";
@@ -3405,6 +3433,17 @@
 "keyboard_shortcuts_clear" = "清除快速鍵";
 "keyboard_shortcuts_recording_short" = "錄製中…";
 "keyboard_shortcuts_not_set" = "未設定";
+"keyboard_shortcuts_navigation_section" = "導覽與面板";
+"keyboard_shortcuts_builtin_hint" = "內建快捷鍵：⌘1–⌘6 切換側欄分區；在歌詞編輯器中使用空白鍵（播放/暫停）、T（打軸）、←/→（換句）、⌥←/⌥→（倒退/快轉 3 秒）、[ / ]（微調 ±0.1 秒）、⌘Z/⇧⌘Z（還原/重做）與 ⌘S（儲存）。";
+"keyboard_shortcut_seek_forward" = "快轉 10 秒";
+"keyboard_shortcut_seek_backward" = "倒退 10 秒";
+"keyboard_shortcut_toggle_mute" = "靜音 / 取消靜音";
+"keyboard_shortcut_toggle_like" = "喜歡 / 取消喜歡目前歌曲";
+"keyboard_shortcut_toggle_queue" = "顯示 / 隱藏播放佇列";
+"keyboard_shortcut_toggle_now_playing" = "展開 / 收合正在播放";
+"keyboard_shortcut_edit_tags" = "編輯目前歌曲標籤";
+"keyboard_shortcut_navigate_back" = "返回上一頁";
+"keyboard_shortcut_navigate_forward" = "前進下一頁";
 
 /* MARK: - macOS 歌詞格式轉換 */
 "lyrics_converter_title" = "歌詞格式轉換";
@@ -4456,6 +4495,10 @@
 "artist_most_played_albums" = "常聽專輯";
 "artist_releases" = "發行作品";
 "artist_appears_on" = "參與作品";
+"artist_sections_title" = "調整區塊";
+"artist_sections_settings_label" = "藝人頁區塊";
+"artist_sections_footer" = "拖移以調整順序，關閉的區塊不再顯示。「所有歌曲」始終在最下方。";
+"artist_section_latest_release" = "最新發行";
 "ai_recommendation_stream_progress_format" = "已收到 %d 首推薦，可以開始播放，更多歌曲正在抵達…";
 "ai_recommendation_stream_partial_format" = "已保留 %d 首完整推薦，可先播放或載入更多。";
 "ai_recommendation_stream_retained_format" = "重新整理未完成，已保留先前的 %d 首推薦。";

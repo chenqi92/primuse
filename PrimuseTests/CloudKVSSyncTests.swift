@@ -112,6 +112,7 @@ final class CloudKVSSyncTests: XCTestCase {
         XCTAssertTrue(keys.contains(PlaylistGrouping.storageKey))
         XCTAssertTrue(keys.contains("primuse.home.showHero"))
         XCTAssertTrue(keys.contains(PodcastLibrarySectionLayout.storageKey))
+        XCTAssertTrue(keys.contains(ArtistPageSectionLayout.storageKey))
         for rewritten in [
             HomeSpotlightSelection.booksStorageKey,
             HomeSpotlightSelection.radioStorageKey,

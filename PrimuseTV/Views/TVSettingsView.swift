@@ -59,6 +59,10 @@ struct TVSettingsView: View {
     @State private var replayGain = TVReplayGainSettings.shared
     @AppStorage(PlayerAppearancePreferences.showsReplayGainBadgeKey)
     private var showsReplayGainBadge = PlayerAppearancePreferences.showsReplayGainBadgeByDefault
+    @AppStorage(TVRemoteShortcutPreferences.multiPressEnabledKey)
+    private var remoteMultiPressShortcutsEnabled = TVRemoteShortcutPreferences.multiPressEnabledDefault
+    @AppStorage(TVRemoteShortcutPreferences.triplePressEnabledKey)
+    private var remoteTriplePressShortcutEnabled = TVRemoteShortcutPreferences.triplePressEnabledDefault
     @AppStorage(LibraryRowNumberPreferences.storageKey)
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @AppStorage(WordLyricsDiscoveryPreferences.enabledKey)
@@ -418,6 +422,22 @@ struct TVSettingsView: View {
                                 detail: String(localized: "tv_output_sr_matching_desc"),
                                 isOn: $matchSongSampleRate
                             )
+                            settingDivider
+                            toggleRow(
+                                "playpause.fill",
+                                PMString("ext.tv.settings.remoteMultiPress"),
+                                detail: PMString("ext.tv.settings.remoteMultiPress.desc"),
+                                isOn: $remoteMultiPressShortcutsEnabled
+                            )
+                            if remoteMultiPressShortcutsEnabled {
+                                settingDivider
+                                toggleRow(
+                                    "backward.end.fill",
+                                    PMString("ext.tv.settings.remoteTriplePress"),
+                                    detail: PMString("ext.tv.settings.remoteTriplePress.desc"),
+                                    isOn: $remoteTriplePressShortcutEnabled
+                                )
+                            }
                             settingDivider
                             appleMusicRow
                             settingDivider
@@ -1279,7 +1299,7 @@ struct TVSettingsView: View {
 // MARK: - 右栏:遥控提示 + 焦点所在这一项
 
 /// 设置主页两栏的尺寸。左栏滚动,右栏固定在屏幕上。
-private enum TVSettingsLayout {
+enum TVSettingsLayout {
     static let outerInset: CGFloat = 80
     static let columnGap: CGFloat = 40
     static let verticalInset: CGFloat = 48
@@ -1428,36 +1448,6 @@ private struct TVSettingsSidePanel: View {
             TVSettingsContextCard(context: context)
         }
         .frame(maxHeight: .infinity, alignment: .top)
-    }
-}
-
-private struct TVSettingsRemoteTips: View {
-    var body: some View {
-        let scale = TVSettingsLayout.remoteScale
-        VStack(alignment: .leading, spacing: 14) {
-            Text(PMString("ext.tv.settings.remoteTips"))
-                .tvFont(.rowTitle, weight: .bold)
-                .foregroundStyle(TVColor.text)
-            HStack(alignment: .top, spacing: 18) {
-                // 缩小后只占左边一窄条,提示文字排在旁边。
-                TVSiriRemote()
-                    .scaleEffect(scale, anchor: .topLeading)
-                    .frame(
-                        width: TVSiriRemote.size.width * scale,
-                        height: TVSiriRemote.size.height * scale,
-                        alignment: .topLeading
-                    )
-                VStack(alignment: .leading, spacing: 12) {
-                    TVRemoteHint(PMString("ext.tv.settings.tip.touch.title"), PMString("ext.tv.settings.tip.touch.body"))
-                    TVRemoteHint(PMString("ext.tv.remote.transportButton"), PMString("ext.tv.remote.transportShortcuts"))
-                    TVRemoteHint(PMString("ext.tv.settings.tip.menu.title"), PMString("ext.tv.settings.tip.menu.body"))
-                    TVRemoteHint(PMString("ext.tv.settings.tip.search.title"), PMString("ext.tv.settings.tip.search.body"))
-                }
-            }
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .tvPanel(radius: 20)
     }
 }
 
@@ -2626,7 +2616,7 @@ private struct TVThemeColorPicker: View {
     }
 }
 
-private struct TVRemoteHint: View {
+struct TVRemoteHint: View {
     let binding: String
     let label: String
     init(_ binding: String, _ label: String) { self.binding = binding; self.label = label }
@@ -2641,7 +2631,7 @@ private struct TVRemoteHint: View {
     }
 }
 
-private struct TVSiriRemote: View {
+struct TVSiriRemote: View {
     /// 画出来的原始尺寸;右栏按比例缩小后摆放。
     static let size = CGSize(width: 108, height: 416)
     private let buttonColor = Color(white: 0.12)

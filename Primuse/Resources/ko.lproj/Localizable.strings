@@ -124,6 +124,7 @@
 "tag_editor_writeback_error_title" = "음악 파일에 쓸 수 없음";
 "tag_editor_cover_cache_failed" = "새 로컬 커버 캐시를 저장할 수 없습니다. 음악 소스를 다시 스캔한 후 재시도하세요.";
 "metadata_writeback_error_unsupported" = "이 음악 소스 또는 오디오 형식은 내장 메타데이터 쓰기를 지원하지 않습니다.";
+"metadata_writeback_error_unsupported_tag_layout" = "이 파일의 태그 구조는 아직 쓰기를 지원하지 않습니다. 변경 사항은 Primuse에만 저장됩니다.";
 "metadata_writeback_error_conflict" = "편집 중 원본 파일이 변경되었습니다. 다른 변경을 덮어쓰지 않도록 다시 스캔한 후 재시도하세요.";
 "metadata_writeback_error_invalid_state" = "음악 소스가 검증 가능한 파일 상태를 반환하지 않았습니다.";
 "metadata_writeback_error_missing_revision" = "음악 소스가 안전한 교체를 위한 버전 식별자를 제공하지 않았습니다.";
@@ -792,6 +793,26 @@
 "silence_skipping_desc" = "스마트 전환은 들리는 경계를 자동으로 분석합니다. 이 옵션은 일반 재생에서도 앞뒤 무음을 건너뜁니다. 하이파이 모드에서는 오디오 경계를 변경하지 않습니다.";
 "keep_albums_as_mastered" = "앨범 원본 그대로 유지";
 "keep_albums_as_mastered_desc" = "앨범의 연속된 곡은 페이드 없이 끊김 없이 재생합니다.";
+"saved_transition_menu" = "다음 곡으로의 전환 저장";
+"saved_transition_editor_title" = "다음 곡으로의 전환";
+"saved_transition_blend_start" = "믹스 시작 위치";
+"saved_transition_before_end %@" = "이 곡이 끝나기 %@ 전";
+"saved_transition_next_start" = "다음 곡 시작 위치";
+"saved_transition_length" = "믹스 길이";
+"saved_transition_curve" = "페이드 방식";
+"saved_transition_curve_smooth" = "부드럽게";
+"saved_transition_curve_linear" = "선형";
+"saved_transition_curve_fade_in_only" = "페이드 인만";
+"saved_transition_curve_fade_out_only" = "페이드 아웃만";
+"saved_transition_preview" = "미리 듣기";
+"saved_transition_preview_footer" = "믹스 시작 몇 초 전부터 재생합니다.";
+"saved_transition_preview_unavailable" = "첫 번째 곡이 재생 중이고 두 번째 곡이 다음 차례일 때 미리 들을 수 있습니다.";
+"saved_transition_delete" = "전환 삭제";
+"saved_transition_crossfade_off" = "크로스페이드가 꺼져 있습니다. 저장한 전환은 켜져 있을 때만 사용됩니다.";
+"saved_transition_seconds %@" = "%@초";
+"saved_transitions" = "저장한 전환";
+"saved_transitions_empty" = "저장한 전환이 없습니다. 재생 화면의 더 보기 메뉴에서 저장할 수 있습니다.";
+"saved_transitions_footer" = "크로스페이드가 켜져 있을 때 사용되며 iCloud로 다른 기기와 동기화됩니다.";
 "Crossfade Mode" = "크로스페이드 모드";
 "Energy-aware song boundaries" = "에너지 기반 곡 경계";
 "Fixed overlap" = "고정 겹침";
@@ -1873,6 +1894,13 @@
 "source_diag_advice_invalid_response" = "소스가 읽을 수 없는 응답을 반환했습니다.";
 "settings_menu_item" = "설정…";
 "playback_menu" = "재생";
+"ios_keyboard_navigation_menu" = "탐색";
+"ios_keyboard_seek_forward" = "10초 앞으로 이동";
+"ios_keyboard_seek_backward" = "10초 뒤로 이동";
+"ios_keyboard_toggle_like" = "현재 곡 좋아요 / 취소";
+"ios_keyboard_toggle_now_playing" = "지금 재생 중 표시 / 숨기기";
+"ios_keyboard_toggle_queue" = "재생 대기열 표시 / 숨기기";
+"ios_keyboard_navigate_back" = "뒤로";
 "play_pause" = "재생 / 일시 정지";
 "next_song" = "다음";
 "previous_song" = "이전";
@@ -3415,6 +3443,17 @@
 "keyboard_shortcuts_clear" = "단축키 지우기";
 "keyboard_shortcuts_recording_short" = "기록 중…";
 "keyboard_shortcuts_not_set" = "설정 안 함";
+"keyboard_shortcuts_navigation_section" = "탐색 및 패널";
+"keyboard_shortcuts_builtin_hint" = "기본 단축키: ⌘1–⌘6 사이드바 전환; 가사 편집기에서 스페이스(재생/일시정지), T(타임스탬프), ←/→(줄 이동), ⌥←/⌥→(3초 이동), [ / ](±0.1초 미세 조정), ⌘Z/⇧⌘Z(실행 취소/다시 실행), ⌘S(저장).";
+"keyboard_shortcut_seek_forward" = "10초 앞으로 이동";
+"keyboard_shortcut_seek_backward" = "10초 뒤로 이동";
+"keyboard_shortcut_toggle_mute" = "음소거 / 음소거 해제";
+"keyboard_shortcut_toggle_like" = "현재 곡 좋아요 / 취소";
+"keyboard_shortcut_toggle_queue" = "재생 대기열 표시 / 숨기기";
+"keyboard_shortcut_toggle_now_playing" = "지금 재생 중 표시 / 숨기기";
+"keyboard_shortcut_edit_tags" = "곡 태그 편집";
+"keyboard_shortcut_navigate_back" = "뒤로 이동";
+"keyboard_shortcut_navigate_forward" = "앞으로 이동";
 
 /* MARK: - macOS 가사 형식 변환 */
 "lyrics_converter_title" = "가사 형식 변환";
@@ -4466,6 +4505,10 @@
 "artist_most_played_albums" = "자주 들은 앨범";
 "artist_releases" = "발매작";
 "artist_appears_on" = "참여 앨범";
+"artist_sections_title" = "섹션 정렬";
+"artist_sections_settings_label" = "아티스트 페이지 섹션";
+"artist_sections_footer" = "드래그하여 순서를 바꿉니다. 끈 섹션은 표시되지 않으며, ‘모든 곡’은 항상 맨 아래에 있습니다.";
+"artist_section_latest_release" = "최신 발매";
 "ai_recommendation_stream_progress_format" = "추천 %d곡을 받았습니다. 나머지를 받는 동안 재생할 수 있습니다…";
 "ai_recommendation_stream_partial_format" = "완성된 추천 %d곡을 유지했습니다. 재생하거나 더 불러오세요.";
 "ai_recommendation_stream_retained_format" = "새로 고침이 완료되지 않았습니다. 이전 추천 %d곡은 계속 사용할 수 있습니다.";

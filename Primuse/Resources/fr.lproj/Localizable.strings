@@ -124,6 +124,7 @@
 "tag_editor_writeback_error_title" = "Impossible d’écrire le fichier musical";
 "tag_editor_cover_cache_failed" = "Le nouveau cache local de pochette n’a pas pu être enregistré. Analysez de nouveau la source musicale, puis réessayez.";
 "metadata_writeback_error_unsupported" = "Cette source musicale ou ce format audio ne permet pas la réécriture des métadonnées intégrées.";
+"metadata_writeback_error_unsupported_tag_layout" = "La structure des tags de ce fichier ne permet pas encore l'écriture. La modification est enregistrée uniquement dans Primuse.";
 "metadata_writeback_error_conflict" = "Le fichier source a changé pendant la modification. Analysez-le de nouveau avant de réessayer.";
 "metadata_writeback_error_invalid_state" = "La source musicale n’a pas renvoyé d’état de fichier vérifiable.";
 "metadata_writeback_error_missing_revision" = "La source musicale n’a pas fourni de révision permettant de sécuriser le remplacement.";
@@ -792,6 +793,26 @@
 "silence_skipping_desc" = "Les transitions intelligentes analysent automatiquement les limites audibles. Ces options ignorent aussi les silences en lecture normale. Le mode haute fidélité ne modifie pas les limites audio.";
 "keep_albums_as_mastered" = "Conserver les albums tels que masterisés";
 "keep_albums_as_mastered_desc" = "Les pistes consécutives d’un album s’enchaînent sans coupure ni fondu.";
+"saved_transition_menu" = "Enregistrer la transition vers le morceau suivant";
+"saved_transition_editor_title" = "Transition vers le morceau suivant";
+"saved_transition_blend_start" = "Début du mélange";
+"saved_transition_before_end %@" = "%@ avant la fin de ce morceau";
+"saved_transition_next_start" = "Début du morceau suivant";
+"saved_transition_length" = "Durée du mélange";
+"saved_transition_curve" = "Courbe de fondu";
+"saved_transition_curve_smooth" = "Douce";
+"saved_transition_curve_linear" = "Linéaire";
+"saved_transition_curve_fade_in_only" = "Fondu entrant seul";
+"saved_transition_curve_fade_out_only" = "Fondu sortant seul";
+"saved_transition_preview" = "Écouter";
+"saved_transition_preview_footer" = "La lecture reprend quelques secondes avant le mélange.";
+"saved_transition_preview_unavailable" = "L’écoute est possible pendant la lecture du premier morceau, si le second vient ensuite.";
+"saved_transition_delete" = "Supprimer la transition";
+"saved_transition_crossfade_off" = "Le fondu enchaîné est désactivé. Les transitions enregistrées ne servent que s’il est activé.";
+"saved_transition_seconds %@" = "%@ s";
+"saved_transitions" = "Transitions enregistrées";
+"saved_transitions_empty" = "Aucune transition enregistrée. Enregistrez-en une depuis le menu Plus de l’écran En cours de lecture.";
+"saved_transitions_footer" = "Utilisées quand le fondu enchaîné est activé, et synchronisées avec vos autres appareils via iCloud.";
 "Crossfade Mode" = "Mode de fondu";
 "Energy-aware song boundaries" = "Limites basées sur l’énergie";
 "Fixed overlap" = "Chevauchement fixe";
@@ -1873,6 +1894,13 @@
 "source_diag_advice_invalid_response" = "La source a renvoyé une réponse illisible.";
 "settings_menu_item" = "Réglages…";
 "playback_menu" = "Lecture";
+"ios_keyboard_navigation_menu" = "Navigation";
+"ios_keyboard_seek_forward" = "Avancer de 10 s";
+"ios_keyboard_seek_backward" = "Reculer de 10 s";
+"ios_keyboard_toggle_like" = "Aimer / ne plus aimer le morceau";
+"ios_keyboard_toggle_now_playing" = "Afficher / masquer À l’écoute";
+"ios_keyboard_toggle_queue" = "Afficher / masquer la file";
+"ios_keyboard_navigate_back" = "Retour";
 "play_pause" = "Lecture / Pause";
 "next_song" = "Suivant";
 "previous_song" = "Précédent";
@@ -3415,6 +3443,17 @@
 "keyboard_shortcuts_clear" = "Effacer le raccourci";
 "keyboard_shortcuts_recording_short" = "Enregistrement…";
 "keyboard_shortcuts_not_set" = "Non défini";
+"keyboard_shortcuts_navigation_section" = "Navigation et panneaux";
+"keyboard_shortcuts_builtin_hint" = "Raccourcis intégrés : ⌘1–⌘6 changent de section ; dans l’éditeur de paroles : Espace (Lecture/Pause), T (Marquer), ←/→ (Changer de ligne), ⌥←/⌥→ (Saut 3 s), [ / ] (Ajuster ±0,1 s), ⌘Z/⇧⌘Z (Annuler/Rétablir) et ⌘S (Enregistrer).";
+"keyboard_shortcut_seek_forward" = "Avancer de 10 s";
+"keyboard_shortcut_seek_backward" = "Reculer de 10 s";
+"keyboard_shortcut_toggle_mute" = "Couper / rétablir le son";
+"keyboard_shortcut_toggle_like" = "Aimer / ne plus aimer le morceau";
+"keyboard_shortcut_toggle_queue" = "Afficher / masquer la file";
+"keyboard_shortcut_toggle_now_playing" = "Afficher / masquer À l’écoute";
+"keyboard_shortcut_edit_tags" = "Modifier les métadonnées";
+"keyboard_shortcut_navigate_back" = "Page précédente";
+"keyboard_shortcut_navigate_forward" = "Page suivante";
 
 /* MARK: - Convertisseur de paroles macOS */
 "lyrics_converter_title" = "Convertisseur de paroles";
@@ -4466,6 +4505,10 @@
 "artist_most_played_albums" = "Albums les plus écoutés";
 "artist_releases" = "Sorties";
 "artist_appears_on" = "Apparaît sur";
+"artist_sections_title" = "Organiser les sections";
+"artist_sections_settings_label" = "Sections de la page d’artiste";
+"artist_sections_footer" = "Faites glisser pour réorganiser. Les sections désactivées sont masquées. « Tous les morceaux » reste toujours en bas.";
+"artist_section_latest_release" = "Dernière sortie";
 "ai_recommendation_stream_progress_format" = "%d recommandations reçues. Écoutez-les pendant que la suite arrive…";
 "ai_recommendation_stream_partial_format" = "%d recommandations complètes conservées. Écoutez-les ou chargez-en d’autres.";
 "ai_recommendation_stream_retained_format" = "Actualisation inachevée. Vos %d recommandations précédentes restent disponibles.";

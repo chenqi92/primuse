@@ -310,16 +310,37 @@ struct TransitionBoundaryPolicyTests {
         #expect(Policy.decide(medley).rule != .masteredGapless)
     }
 
-    @Test("A saved transition would win over everything; nothing produces one yet")
+    @Test("A saved transition wins over every rule while crossfade is on, and carries where the next song starts")
     func savedTransitionPrecedence() {
         let plan = Policy.AdaptivePlan(
             triggerTime: 10, overlap: 2, playableEndpoint: 12, curves: .equalPower, minimumRamp: 0.5
         )
         var request = input(current: song("1", track: 3), next: song("2", track: 4))
-        request.savedTransition = .init(plan: plan, reason: "saved")
+        request.savedTransition = .init(plan: plan, reason: "saved", incomingStart: 7)
         #expect(Policy.decide(request).rule == .savedTransition)
         #expect(Policy.decide(request).plan == plan)
+        #expect(Policy.decide(request).incomingStart == 7)
         #expect(Policy.decide(input(current: song("1"), next: song("2"))).rule != .savedTransition)
+        #expect(Policy.decide(input(current: song("1"), next: song("2"))).incomingStart == 0)
+        // Fixed mode too.
+        var fixed = input(current: song("1"), next: song("2"), smart: false)
+        fixed.savedTransition = request.savedTransition
+        #expect(Policy.decide(fixed).rule == .savedTransition)
+    }
+
+    @Test("Crossfade off, or a medley, leaves a saved transition unused")
+    func savedTransitionNeedsCrossfade() {
+        let plan = Policy.AdaptivePlan(
+            triggerTime: 10, overlap: 2, playableEndpoint: 12, curves: .equalPower, minimumRamp: 0.5
+        )
+        var off = input(current: song("1"), next: song("2"), crossfade: false)
+        off.savedTransition = .init(plan: plan, reason: "saved", incomingStart: 7)
+        #expect(Policy.decide(off).rule == .off)
+        #expect(Policy.decide(off).incomingStart == 0)
+        var medley = input(current: song("1"), next: song("2"))
+        medley.savedTransition = off.savedTransition
+        medley.isMedley = true
+        #expect(Policy.decide(medley).rule != .savedTransition)
     }
 
     // MARK: Adaptive

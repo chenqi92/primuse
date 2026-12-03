@@ -19,45 +19,56 @@ extension AudioPlayerService {
     // MARK: - Remote Commands
 
     func setupRemoteCommands() {
-        let center = MPRemoteCommandCenter.shared()
-        center.playCommand.addTarget { [weak self] _ in
+        mediaRemote.removeAllTargets()
+        mediaRemote.registerPlayTarget { [weak self] in
             guard let self else { return .noActionableNowPlayingItem }
             let status = self.handleRemotePlayCommand()
             self.scheduleNowPlayingTransportRepublish(command: "play", status: status)
             return status
         }
-        center.pauseCommand.addTarget { [weak self] _ in
+        mediaRemote.registerPauseTarget { [weak self] in
             guard let self else { return .noActionableNowPlayingItem }
             let status = self.handleRemotePauseCommand()
             self.scheduleNowPlayingTransportRepublish(command: "pause", status: status)
             return status
         }
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+        mediaRemote.registerTogglePlayPauseTarget { [weak self] in
             guard let self else { return .noActionableNowPlayingItem }
             let status = self.handleRemoteToggleCommand()
             self.scheduleNowPlayingTransportRepublish(command: "toggle", status: status)
             return status
         }
-        center.nextTrackCommand.addTarget { [weak self] _ in
+        mediaRemote.registerNextTrackTarget { [weak self] in
             self?.handleRemoteNextTrackCommand() ?? .noActionableNowPlayingItem
         }
-        center.previousTrackCommand.addTarget { [weak self] _ in
+        mediaRemote.registerPreviousTrackTarget { [weak self] in
             self?.handleRemotePreviousTrackCommand() ?? .noActionableNowPlayingItem
         }
-        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+        mediaRemote.registerChangePlaybackPositionTarget { [weak self] positionTime in
             guard let self else { return .noActionableNowPlayingItem }
-            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            let status = self.handleRemoteChangePlaybackPositionCommand(event.positionTime)
+            let status = self.handleRemoteChangePlaybackPositionCommand(positionTime)
             self.scheduleNowPlayingTransportRepublish(command: "changePlaybackPosition", status: status)
             return status
         }
-        #if os(iOS)
-        center.likeCommand.addTarget { [weak self] event in
+        mediaRemote.registerLikeTarget { [weak self] isNegative in
             guard let self else { return .noActionableNowPlayingItem }
-            return self.handleRemoteLikeCommand(event)
+            return self.handleRemoteLikeCommand(isNegative: isNegative)
         }
-        #endif
+        mediaRemote.registerChangeShuffleModeTarget { [weak self] shuffleType in
+            guard let self else { return .noActionableNowPlayingItem }
+            return self.handleRemoteChangeShuffleModeCommand(shuffleType)
+        }
+        mediaRemote.registerChangeRepeatModeTarget { [weak self] repeatType in
+            guard let self else { return .noActionableNowPlayingItem }
+            return self.handleRemoteChangeRepeatModeCommand(repeatType)
+        }
+        mediaRemote.setSupportedPlaybackRates(RemoteCommandTransportPolicy.supportedPlaybackRates)
+        mediaRemote.registerChangePlaybackRateTarget { [weak self] playbackRate in
+            guard let self else { return .noActionableNowPlayingItem }
+            return self.handleRemoteChangePlaybackRateCommand(playbackRate)
+        }
         setupSpokenWordRemoteCommands()
+        lastWrittenRemoteCommandAvailability = nil
         updateNowPlayingInfo()
     }
 
@@ -107,18 +118,18 @@ extension AudioPlayerService {
         case .rejectAndRepublishCurrentProgress:
             updateNowPlayingInfo()
             logCarPlayNowPlayingSnapshot(
-                MPNowPlayingInfoCenter.default().nowPlayingInfo,
+                mediaRemote.nowPlayingInfo,
                 event: "seek.rejected"
             )
             return .commandFailed
         case .acceptSeek(let targetTime):
             logCarPlayNowPlayingSnapshot(
-                MPNowPlayingInfoCenter.default().nowPlayingInfo,
+                mediaRemote.nowPlayingInfo,
                 event: "seek.received"
             )
             seek(to: targetTime)
             logCarPlayNowPlayingSnapshot(
-                MPNowPlayingInfoCenter.default().nowPlayingInfo,
+                mediaRemote.nowPlayingInfo,
                 event: "seek.returned"
             )
             return .success
@@ -151,22 +162,34 @@ extension AudioPlayerService {
         plog("🎛️ MediaRemote \(name) fired \(fields.joined(separator: " "))")
     }
 
-    #if os(iOS)
-    private func handleRemoteLikeCommand(
-        _ event: MPRemoteCommandEvent
-    ) -> MPRemoteCommandHandlerStatus {
-        guard let feedbackEvent = event as? MPFeedbackCommandEvent,
-              !isLiveRadio,
+    func observeLikedSongChanges() {
+        let observer = NotificationCenter.default.addObserver(
+            forName: .primusePlaylistsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let ids = notification.userInfo?["ids"] as? [String]
+            guard ids?.contains(MusicLibrary.likedSongsPlaylistID) ?? true else { return }
+            Task { @MainActor [weak self] in
+                self?.republishNowPlayingSurfaces()
+            }
+        }
+        libraryRemovalObservers.append(observer)
+    }
+
+    func handleRemoteLikeCommand(isNegative: Bool) -> MPRemoteCommandHandlerStatus {
+        guard !isLiveRadio,
               let songID = currentSong?.id else {
             return .noActionableNowPlayingItem
         }
+        logRemoteCommand("likeCommand", detail: "liked=\(!isNegative)")
         if PodcastPlaybackSong.isEpisode(currentSong) {
             let store = PodcastStore.shared
             guard let episode = store.episode(id: songID)?.episode
                 ?? store.likedEpisodes().first(where: { $0.episode.id == songID })?.episode else {
                 return .noActionableNowPlayingItem
             }
-            store.setLiked(!feedbackEvent.isNegative, episode: episode)
+            store.setLiked(!isNegative, episode: episode)
             republishNowPlayingSurfaces()
             return .success
         }
@@ -177,13 +200,105 @@ extension AudioPlayerService {
 
         library.setLiked(
             songID: rowID,
-            isLiked: !feedbackEvent.isNegative,
+            isLiked: !isNegative,
             propagatesServerMutation: true
         )
         republishNowPlayingSurfaces()
         return .success
     }
-    #endif
+
+    func handleRemoteChangeShuffleModeCommand(
+        _ shuffleType: MPShuffleType
+    ) -> MPRemoteCommandHandlerStatus {
+        guard currentSong != nil else { return .noActionableNowPlayingItem }
+        guard RemoteCommandTransportPolicy.canChangeShuffleMode(
+            hasCurrentItem: true,
+            isLiveRadio: isLiveRadio,
+            isSpokenWord: currentItemIsSpokenWord
+        ) else {
+            return .commandFailed
+        }
+        let target = RemoteCommandTransportPolicy.shuffleEnabled(for: Self.remoteShuffleType(from: shuffleType))
+        guard target != shuffleEnabled else { return .success }
+        logRemoteCommand("changeShuffleModeCommand", detail: "shuffle=\(target)")
+        shuffleEnabled = target
+        return .success
+    }
+
+    func handleRemoteChangeRepeatModeCommand(
+        _ repeatType: MPRepeatType
+    ) -> MPRemoteCommandHandlerStatus {
+        guard currentSong != nil else { return .noActionableNowPlayingItem }
+        guard RemoteCommandTransportPolicy.canChangeRepeatMode(
+            hasCurrentItem: true,
+            isLiveRadio: isLiveRadio
+        ) else {
+            return .commandFailed
+        }
+        let target = RemoteCommandTransportPolicy.repeatMode(for: Self.remoteRepeatType(from: repeatType))
+        guard target != repeatMode else { return .success }
+        logRemoteCommand("changeRepeatModeCommand", detail: "repeat=\(target.rawValue)")
+        repeatMode = target
+        return .success
+    }
+
+    var canChangeRemotePlaybackRate: Bool {
+        RemoteCommandTransportPolicy.canChangePlaybackRate(
+            hasCurrentItem: currentSong != nil,
+            isLiveRadio: isLiveRadio,
+            isAppleMusicMode: isAppleMusicMode,
+            isCastingMode: isCastingMode,
+            isSystemAudioPlaybackActive: isSystemAudioPlaybackActive,
+            isSpokenWord: currentItemIsSpokenWord
+        )
+    }
+
+    func handleRemoteChangePlaybackRateCommand(
+        _ playbackRate: Float
+    ) -> MPRemoteCommandHandlerStatus {
+        guard currentSong != nil else { return .noActionableNowPlayingItem }
+        guard canChangeRemotePlaybackRate,
+              let sanitized = RemoteCommandTransportPolicy.sanitizedPlaybackRate(playbackRate) else {
+            return .commandFailed
+        }
+        logRemoteCommand("changePlaybackRateCommand", detail: "rate=\(String(format: "%.2f", sanitized))")
+        setSpokenWordRateForCurrentBook(sanitized)
+        return .success
+    }
+
+    static func remoteShuffleType(from shuffleType: MPShuffleType) -> RemoteShuffleType {
+        switch shuffleType {
+        case .off: return .off
+        case .items: return .items
+        case .collections: return .collections
+        @unknown default: return .off
+        }
+    }
+
+    static func mediaPlayerShuffleType(from shuffleType: RemoteShuffleType) -> MPShuffleType {
+        switch shuffleType {
+        case .off: return .off
+        case .items: return .items
+        case .collections: return .collections
+        }
+    }
+
+    static func remoteRepeatType(from repeatType: MPRepeatType) -> RemoteRepeatType {
+        switch repeatType {
+        case .off: return .off
+        case .one: return .one
+        case .all: return .all
+        @unknown default: return .off
+        }
+    }
+
+    static func mediaPlayerRepeatType(from repeatType: RemoteRepeatType) -> MPRepeatType {
+        switch repeatType {
+        case .off: return .off
+        case .one: return .one
+        case .all: return .all
+        }
+    }
 
     /// 正在放的这首能不能标「不喜欢」(#193): 得是曲库里的音乐。电台、播客单集不在曲库里,
     /// 有声书的章节本来就不会被随机或推荐挑中。
@@ -226,7 +341,7 @@ extension AudioPlayerService {
                   self.currentSong?.id == songID else { return }
             self.updateNowPlayingInfo()
             let publishedRate = (
-                MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate]
+                self.mediaRemote.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate]
                     as? NSNumber
             )?.doubleValue
             plog(

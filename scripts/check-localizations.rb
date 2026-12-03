@@ -439,7 +439,7 @@ HAN_LITERAL_ALLOWLIST = {
   "PrimuseKit/Sources/PrimuseKit/Lyrics/LyricsTextTools.swift" => [
     /作词|作曲|编曲|填词|制作人|混音|母带|和声|吉他|贝斯|鼓|键盘|弦乐|录音|出品|发行|策划|统筹|演唱|原唱|翻唱/
   ],
-  "PrimuseKit/Sources/PrimuseKit/Lyrics/LyricTranslationGroupingPolicy.swift" => [
+  "PrimuseKit/Sources/PrimuseKit/Lyrics/LyricSpeakerLabelPolicy.swift" => [
     /"男", "女", "主唱", "副唱", "合唱", "和声", "独唱", "对唱"/
   ],
   # Keywords in lyrics, release tags and sound titles used to classify media.
