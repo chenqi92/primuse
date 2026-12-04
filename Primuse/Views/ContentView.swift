@@ -1736,7 +1736,7 @@ struct ContentView: View {
         // Hidden destinations are hosted by the sheet, so only one instance consumes navigation requests.
         if tabConfiguration.isVisible(tab) {
             tabPage(tab)
-                .toolbar(systemTabBarVisibility, for: .tabBar)
+                .systemTabBarChrome(systemTabBarVisibility)
                 .legacyMiniPlayerClearance(legacyMiniPlayerInset)
         }
     }

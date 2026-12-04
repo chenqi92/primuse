@@ -2488,6 +2488,7 @@
 		A804BC21946C9373429FE1E7 /* ListeningYearReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4973196C2DE3C2A2367324B5 /* ListeningYearReport.swift */; };
 		A8157A1377D28EC3FCFF2B4C /* ImmersiveStageRenderers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 183552F57FE08FA9E466F722 /* ImmersiveStageRenderers.swift */; };
 		A81CAB815CAEF7AA50690D02 /* PrimuseApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE13E2DA7798D1EB66AAB221 /* PrimuseApp.swift */; };
+		A81F0B5F68D198915F4FA3A1 /* SystemTabBarChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = F41176C5484C70CA860364AC /* SystemTabBarChrome.swift */; };
 		A83AA0E19D0865C469A20980 /* OfflineBatchBackgroundRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4862132DE39D7B896189310 /* OfflineBatchBackgroundRun.swift */; };
 		A842C196894DDFA498758E07 /* TVShortcutPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08BD5FBB65A4F678D0290ED0 /* TVShortcutPolicy.swift */; };
 		A8539792D315E46370C4EC10 /* PreparedPlaybackStartPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C3C0FA4A8EC0CB687804DDD /* PreparedPlaybackStartPolicy.swift */; };
@@ -3621,6 +3622,7 @@
 		F53D839C28B95844222C1E6D /* PlaybackOwnershipLease.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6810F751E058CA84001CC5AF /* PlaybackOwnershipLease.swift */; };
 		F541FEEE24E4E7AA015EF638 /* MusicVideoStreamingLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11600D843C3681F87A75F59B /* MusicVideoStreamingLoader.swift */; };
 		F5711071F105A36045392DE7 /* LibrarySnapshotSync+KeptStages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89FF14DBB3310207F68760C3 /* LibrarySnapshotSync+KeptStages.swift */; };
+		F57A4DFD559F7AF18BEE7C01 /* SystemTabBarChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = F41176C5484C70CA860364AC /* SystemTabBarChrome.swift */; };
 		F57A6D9667AEB83972602936 /* TVPlaybackPrefetchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A944810E880B72247F1901F /* TVPlaybackPrefetchTests.swift */; };
 		F585DAA481FBA1BAD692B11A /* QueueContinuationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AB6E0E962FCDB1AF324E90E /* QueueContinuationPolicy.swift */; };
 		F5D4AE33F3F172EAF01D910B /* KaraokeSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14A06F63118CCCC80BB1B7B5 /* KaraokeSession.swift */; };
@@ -6559,6 +6561,7 @@
 		F3E4A5D595F567E33E7F8EA7 /* MinimalShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MinimalShell.swift; sourceTree = "<group>"; };
 		F4042F49AED5BCE61C2BD19C /* ServerRatingImportPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerRatingImportPolicy.swift; sourceTree = "<group>"; };
 		F40F5CE9382F37C345E04D5B /* BaiduPanSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BaiduPanSource.swift; sourceTree = "<group>"; };
+		F41176C5484C70CA860364AC /* SystemTabBarChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemTabBarChrome.swift; sourceTree = "<group>"; };
 		F4324489CFAF380249864F70 /* AudioPlayerService+DecodedBufferHealth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AudioPlayerService+DecodedBufferHealth.swift"; sourceTree = "<group>"; };
 		F43F62A95E4EA9A8F53D69C2 /* LocalTranslationModelControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalTranslationModelControls.swift; sourceTree = "<group>"; };
 		F44E04BAF67DF37C98C9FDAF /* AnimatedArtworkDataView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnimatedArtworkDataView.swift; sourceTree = "<group>"; };
@@ -9426,6 +9429,7 @@
 				1424E7F042F598B858110FDB /* SongRowView.swift */,
 				811D43996EDFF1738D72950E /* SongRowView+Released.swift */,
 				F9B1688ED9374813585EC4C6 /* StoredCoverArtView.swift */,
+				F41176C5484C70CA860364AC /* SystemTabBarChrome.swift */,
 				42699882559C0482CBB88C13 /* UncroppedArtwork.swift */,
 				A3D345F689CCCB0088F635F7 /* WordAlignmentModelControls.swift */,
 			);
@@ -13094,6 +13098,7 @@
 				8B207EA5E70EC2EF2B683667 /* SynologyAudioStationSource.swift in Sources */,
 				A46EDBA046E094FC1E93056F /* SynologyScanner.swift in Sources */,
 				2258673CDC1F146D06F403A0 /* SynologySource.swift in Sources */,
+				A81F0B5F68D198915F4FA3A1 /* SystemTabBarChrome.swift in Sources */,
 				9979267D96DDD94E79B457EA /* TCPRangeFetcher.swift in Sources */,
 				E45399E15A25AC0C8457ED60 /* TVCloudAuthorizationSheet.swift in Sources */,
 				296B9FF5E908688F68A8EEB3 /* TabBarStartupAccessory.swift in Sources */,
@@ -14461,6 +14466,7 @@
 				43B1CEF837ED3D434C15D422 /* SynologyAudioStationSource.swift in Sources */,
 				BF1658CCB669A554E8DF831D /* SynologyScanner.swift in Sources */,
 				996C1B4150BF531114D218FD /* SynologySource.swift in Sources */,
+				F57A4DFD559F7AF18BEE7C01 /* SystemTabBarChrome.swift in Sources */,
 				CD4B2426744C5766BA0882BC /* TCPRangeFetcher.swift in Sources */,
 				DB47AF073B3D2A24557D72ED /* TVCloudAuthorizationSheet.swift in Sources */,
 				0518BCC06C8415A45E4571B1 /* TabBarStartupAccessory.swift in Sources */,
