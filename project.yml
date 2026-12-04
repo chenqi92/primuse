@@ -952,6 +952,8 @@ targets:
       - path: Primuse/Services/Sources/SongloftSource.swift
       - path: Primuse/Services/Sources/MediaServerSource.swift
       - path: Primuse/Services/Sources/MediaServerSource+Kind.swift
+      # 服务器收藏按收藏先后交给「我喜欢」时读的时间(Plex、Subsonic 两个连接器用)。
+      - path: Primuse/Services/Sources/ServerFavoriteStamps.swift
       # 内网地址上的服务器身份核对:连接器的核对与记忆、提示状态,和提示文案(卡片电视另写)。
       - path: Primuse/Services/Sources/ServerIdentity
       - path: Primuse/Views/Sources/ServerIdentityNoticeView.swift

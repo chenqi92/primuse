@@ -214,6 +214,38 @@ final class WholeCollectionActionsTests: LibraryReleasedTwinTestCase {
         while let batch = albumArtistPager.next() { albumArtistIDs.formUnion(batch.map(\.id)) }
         XCTAssertEqual(albumArtistIDs, Set(library.catalogAlbumArtists().map(\.id)))
     }
+
+    /// 语音点名放「我喜欢」照歌单页选的排序,同车机:没选过时最近喜欢的在前、置顶的在最前;选了歌单顺序照存的先后;
+    /// 按标题排时放排好的那一份。
+    func testSpokenLikedSongsFollowThePlaylistPageOrder() async throws {
+        let prefix = "spk-liked"
+        let (library, _) = try makeTwin("whole-collection-spoken-liked", songs: Self.fixture(prefix: prefix))
+        await library.waitForCatalogMirror()
+        let liked = ["comp-2", "blue-3", "comp-1"].map { "\(prefix)-\($0)" }
+        for id in liked { library.setLiked(songID: id, isLiked: true, propagatesServerMutation: false) }
+        let likedID = MusicLibrary.likedSongsPlaylistID
+        XCTAssertEqual(library.playlistMemberIDs(likedID), liked, "a new like goes to the end")
+        let suite = "spoken-liked-order-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = PlaylistSongSortOrderPreference.storageKey(for: likedID, isLikedSongs: true)
+        func spoken() async -> [String]? { await library.playbackMemberIDs(ofPlaylistOrSmart: likedID, defaults: defaults) }
+
+        let unset = await spoken()
+        XCTAssertEqual(unset, Array(liked.reversed()), "unset: the newest likes first")
+        defaults.set("", forKey: key)
+        let playlistOrder = await spoken()
+        XCTAssertEqual(playlistOrder, liked, "playlist order")
+        defaults.set(LibrarySongSortOrder.title.rawValue, forKey: key)
+        let byTitle = await spoken()
+        XCTAssertEqual(byTitle, [liked[1], liked[2], liked[0]], "by title: Blue 3, Comp 1, Comp 2")
+        XCTAssertTrue(library.pinSongs([liked[0]], inPlaylist: likedID))
+        let pinnedByTitle = await spoken()
+        XCTAssertEqual(pinnedByTitle, [liked[0], liked[1], liked[2]], "the pinned song on top, the rest by title")
+        defaults.removeObject(forKey: key)
+        let pinned = await spoken()
+        XCTAssertEqual(pinned, [liked[0], liked[2], liked[1]], "the pinned song on top, the rest newest first")
+    }
 }
 
 /// 对一整张歌单做的「会跑很久」的动作(批量刮削缺的元数据、下载离线):歌单比一批大时手里只有 id,歌一批一批读,

@@ -2336,7 +2336,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             songs[child.id] = buildSong(from: child)
         }
         return ServerFavoriteSnapshot(
-            itemIDs: starred.starred2?.songIDs ?? [],
+            itemIDs: starred.starred2.map { SubsonicStarredStamp.oldestFirst($0.songIDs, stamps: $0.stamps) } ?? [],
             isComplete: (starred.starred2?.unreadableSongCount ?? 0) == 0,
             playableSongs: playableSongs
         )
@@ -3905,6 +3905,7 @@ private struct Starred2: Decodable {
     let tracks: [ExternalPlaylistTrack]
     /// 完整读出的曲目也用于补入尚未扫描到的服务器收藏。
     let song: [SubsonicChild]
+    let stamps: [SubsonicStarredStamp]
     let album: [AlbumSummary]
     let artist: [SubsonicArtistID3]
     let unreadableSongCount: Int
@@ -3915,14 +3916,13 @@ private struct Starred2: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let songRefs = (try? container.decodeIfPresent(SubsonicLenientList<PlaylistEntryRef>.self, forKey: .song))?.elements ?? []
-        songIDs = songRefs.compactMap { $0?.id }
-        tracks = songRefs.compactMap { $0?.playlistTrack }
+        (songIDs, tracks) = (songRefs.compactMap { $0?.id }, songRefs.compactMap { $0?.playlistTrack })
         unreadableSongCount = songRefs.count - songIDs.count
         song = (try? container.decodeIfPresent(SubsonicLenientList<SubsonicChild>.self, forKey: .song))?.elements.compactMap { $0 } ?? []
+        stamps = (try? container.decodeIfPresent(SubsonicLenientList<SubsonicStarredStamp>.self, forKey: .song))?.elements.compactMap { $0 } ?? []
         let albums = (try? container.decodeIfPresent(SubsonicLenientList<AlbumSummary>.self, forKey: .album))?.elements ?? []
         let artists = (try? container.decodeIfPresent(SubsonicLenientList<SubsonicArtistID3>.self, forKey: .artist))?.elements ?? []
-        album = albums.compactMap { $0 }
-        artist = artists.compactMap { $0 }
+        (album, artist) = (albums.compactMap { $0 }, artists.compactMap { $0 })
         unreadableCollectionCount = albums.count - album.count + artists.count - artist.count
     }
 }
