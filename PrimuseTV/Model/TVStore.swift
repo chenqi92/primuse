@@ -173,6 +173,10 @@ struct TVAlbum: Identifiable, Hashable {
     var tint: Color
     var tint2: Color
     let glyph: String
+    /// 专辑版本(豪华版、黑胶版……);界面上的专辑名用 `displayTitle`。
+    var version: String? = nil
+
+    var displayTitle: String { AlbumVersionPolicy.displayTitle(title, version: version) }
 }
 
 struct TVSong: Identifiable, Hashable {
@@ -390,7 +394,7 @@ struct TVAlbumMapper: TVLibraryMapper {
                        year: a.year ?? 0,
                        tint: palette.map { TVLibraryTint.color($0.primary) } ?? fallback.0,
                        tint2: palette.map { TVLibraryTint.color($0.secondary) } ?? fallback.1,
-                       glyph: TVLibraryTint.glyph(a.title))
+                       glyph: TVLibraryTint.glyph(a.title), version: a.version)
     }
 }
 
@@ -628,6 +632,16 @@ struct TVNowPlaying {
     var bitrate: Int
     var sampleRate: Double
     var sourcePath: String
+    /// 专辑版本。`album` 是原名(评论、上报、歌词按它查),界面上的专辑行用 `albumDisplayTitle`。
+    var albumVersion: String? = nil
+
+    var albumDisplayTitle: String { AlbumVersionPolicy.displayTitle(album, version: albumVersion) }
+
+    /// 换专辑名时连版本一起换,不留上一首的版本。
+    mutating func setAlbum(_ title: String, version: String?) {
+        album = title
+        albumVersion = version
+    }
 }
 
 /// 一次 Apple TV 同步引导的结果。失败原因必须能落到设置页上的一句话:无账号、
@@ -1464,7 +1478,7 @@ extension TVStore {
             format: song.format,
             bitrate: max(0, song.bitrate),
             sampleRate: max(0, song.sampleRate),
-            sourcePath: "")
+            sourcePath: "", albumVersion: usesImmersiveEvidence ? nil : rawSong.albumVersion)
         updateAutomaticThemePalette(albumPalette ?? songPalette)
         hasNowPlaying = true
         queueUpNextIDs = songs.lazy
@@ -8382,7 +8396,8 @@ extension TVStore {
             tint2: albumPalette?.secondary.color ?? songPalette?.secondary.color
                 ?? a?.tint2 ?? fallback.1,
             glyph: a?.glyph ?? "♪", duration: song.duration, currentTime: startTime,
-            format: song.format, bitrate: song.bitrate, sampleRate: song.sampleRate, sourcePath: "")
+            format: song.format, bitrate: song.bitrate, sampleRate: song.sampleRate, sourcePath: "",
+            albumVersion: rawSong?.albumVersion)
         updateAutomaticThemePalette(albumPalette ?? songPalette)
         hasNowPlaying = true
         lyrics = []

@@ -795,7 +795,7 @@ enum CarPlayHomeContent {
     }
 
     private static func album(_ album: Album, directly: Bool) -> CarPlayHomeItem {
-        CarPlayHomeItem(id: album.id, title: album.title, subtitle: album.artistName, symbol: "square.stack",
+        CarPlayHomeItem(id: album.id, title: album.displayTitle, subtitle: album.artistName, symbol: "square.stack",
                         artwork: .album(album), target: .album(album.id, directly: directly))
     }
 

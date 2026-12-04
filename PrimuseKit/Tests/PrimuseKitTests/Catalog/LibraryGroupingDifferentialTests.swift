@@ -431,6 +431,8 @@ struct LibraryGroupingDifferentialTests {
         )
         if rng.chance(15) { song.sourceArtistNames = [rng.pick(artistPool), rng.pick(artistPool)] }
         if rng.chance(25) { song.contentMetadata = SongContentMetadata(releaseType: rng.pick(releaseTypes)) }
+        // 专辑版本按序号给(不动随机序列,已有种子走的步子不变):几种只差大小写与空白的写法混着来。
+        if serial % 6 == 0 { song.albumVersion = ["Deluxe", " deluxe", "Vinyl"][serial / 6 % 3] }
         fill(&song, configuration: configuration)
         return song
     }
@@ -800,6 +802,24 @@ struct LibraryGroupingDifferentialTests {
             Self.song("9", source: "nas", path: "/music/box/CD1/01.flac", album: "Box Set", artist: "Artist 1", track: 1),
             Self.song("10", source: "nas", path: "/music/box/CD2/01.flac", album: "Box Set", artist: "Artist 2", track: 1),
         ], label: "server-and-discs")
+    }
+
+    @Test("#35: album versions split same-named albums; case and whitespace variants fold")
+    func albumVersions() throws {
+        func versioned(_ song: Song, _ version: String?) -> Song {
+            var copy = song
+            copy.albumVersion = version
+            return copy
+        }
+        try Self.scenario([
+            Self.song("1", path: "/music/hits/1.flac", album: "Hits", artist: "A", albumArtist: "A", track: 1),
+            versioned(Self.song("2", path: "/music/hits/2.flac", album: "Hits", artist: "A", albumArtist: "A", track: 2), "Deluxe"),
+            versioned(Self.song("3", path: "/music/hits+/3.flac", album: "Hits", artist: "A", albumArtist: "A", track: 1), " deluxe "),
+            versioned(Self.song("4", source: "server", path: "/songs/4", album: "Hits", artist: "A", track: 1,
+                                server: .init(id: "al-9", taggedArtist: nil)), "Vinyl"),
+            versioned(Self.song("5", source: "server", path: "/songs/5", album: "Hits", artist: "B feat. A", track: 2,
+                                server: .init(id: "al-9", taggedArtist: nil)), "VINYL"),
+        ], label: "album-versions")
     }
 
     @Test("Merge toggles: collaborative and same-named albums across sources and folders")

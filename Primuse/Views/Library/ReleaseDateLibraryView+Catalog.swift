@@ -96,7 +96,7 @@ struct ReleaseDateCatalogQuery: LibraryListQuery {
 
     /// 与内存那一页的「在本页里找」同一组字段。
     static func matches(_ find: LibraryFindPolicy.Query, _ album: Album) -> Bool {
-        LibraryFindPolicy.matches(find, fields: [album.title, album.artistName, album.year.map(String.init)])
+        LibraryFindPolicy.matches(find, fields: [album.displayTitle, album.artistName, album.year.map(String.init)])
     }
 
     func materialize(_ ids: [Int32], catalog: LibraryCatalog, rowCache: LibraryRowCache) throws -> [Int32: Album] {

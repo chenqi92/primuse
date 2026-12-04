@@ -96,7 +96,7 @@ enum FavoriteCollectionResolver {
 
     static func title(_ entry: FavoriteCollectionEntry) -> String {
         switch entry {
-        case .album(let album): album.title
+        case .album(let album): album.displayTitle
         case .artist(let artist): artist.name
         case .playlist(let playlist):
             playlist.id == MusicLibrary.likedSongsPlaylistID
@@ -863,7 +863,7 @@ struct FavoriteCollectionEditor: View {
         pinButton(QuickAccessPinReference(kind: .album, itemID: album.id)) {
             AlbumArtworkView(album: album, size: 42, cornerRadius: 7)
         } title: {
-            Text(album.title)
+            Text(album.displayTitle)
         } subtitle: {
             Text(album.artistName ?? String(localized: "unknown_artist"))
         }

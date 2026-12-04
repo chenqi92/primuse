@@ -374,7 +374,7 @@ struct TVAlbumScrapeView: View {
         let songs = store.library.albumSongs(albumID)
         trackCount = songs.count
         if let album = store.album(albumID) {
-            albumTitle = album.title
+            albumTitle = album.displayTitle
             albumArtist = album.artist
         } else {
             albumTitle = songs.first?.albumTitle ?? ""

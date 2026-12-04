@@ -569,7 +569,7 @@ extension CarPlaySceneDelegate {
         return Self.sectionedByIndexLetter(albums, titleKey: \.title) { album, displayIndex in
             let loadsArtwork = CarPlayArtworkLoadPolicy.shouldLoad(index: displayIndex)
             let cached = loadsArtwork ? self.initialArtwork(.album(album), pixelSize: pixelSize) : nil
-            let item = CPListItem(text: album.title, detailText: album.artistName,
+            let item = CPListItem(text: album.displayTitle, detailText: album.artistName,
                                   image: cached ?? CarPlayTemplateImages.placeholder("square.stack"))
             if loadsArtwork {
                 self.loadArtwork(for: album, into: item, skipInitialLoad: cached != nil)
@@ -592,7 +592,7 @@ extension CarPlaySceneDelegate {
         let items = albums.prefix(CPListTemplate.maximumItemCount).enumerated().map { index, album in
             let loadsArtwork = CarPlayArtworkLoadPolicy.shouldLoad(index: index)
             let cached = loadsArtwork ? self.initialArtwork(.album(album), pixelSize: pixelSize) : nil
-            let item = CPListItem(text: album.title, detailText: album.artistName,
+            let item = CPListItem(text: album.displayTitle, detailText: album.artistName,
                                   image: cached ?? CarPlayTemplateImages.placeholder("square.stack"))
             if loadsArtwork {
                 self.loadArtwork(for: album, into: item, skipInitialLoad: cached != nil)
@@ -1014,7 +1014,7 @@ extension CarPlaySceneDelegate {
     }
 
     private func albumEntry(_ album: Album) -> CollectionEntry {
-        CollectionEntry(title: album.title, subtitle: album.artistName, symbol: "square.stack", artwork: .album(album)) { [weak self] in
+        CollectionEntry(title: album.displayTitle, subtitle: album.artistName, symbol: "square.stack", artwork: .album(album)) { [weak self] in
             guard let self else { return }
             if self.layout.playsCollectionsDirectly {
                 let songs = AppServices.shared.musicLibrary.albumSongs(album.id)
@@ -1530,7 +1530,7 @@ extension CarPlaySceneDelegate {
     }
 
     private func pushAlbumDetail(_ album: Album) {
-        let template = CPListTemplate(title: album.title, sections: [albumDetailSection(albumID: album.id)])
+        let template = CPListTemplate(title: album.displayTitle, sections: [albumDetailSection(albumID: album.id)])
         template.userInfo = DetailContext.album(album.id)
         safePush(template, label: "AlbumDetail")
     }

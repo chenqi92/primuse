@@ -775,7 +775,7 @@ struct ArtistDetailView: View {
                 .shadow(color: .black.opacity(0.16), radius: 9, y: 4)
                 .mediaZoomSource(.album, id: album.id, shape: .roundedRect(14))
 
-            Text(verbatim: album.title)
+            Text(verbatim: album.displayTitle)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
@@ -1136,7 +1136,7 @@ struct ArtistDetailView: View {
                 .aspectRatio(1, contentMode: .fit)
                 .shadow(color: .black.opacity(0.20), radius: 8, y: 4)
 
-            Text(verbatim: album.title)
+            Text(verbatim: album.displayTitle)
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(PMColor.text)
                 .lineLimit(1)

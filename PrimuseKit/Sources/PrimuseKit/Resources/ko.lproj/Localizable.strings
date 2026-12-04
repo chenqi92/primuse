@@ -1148,3 +1148,4 @@
 "server_identity_diag_first_use" = "이 주소에 처음 연결합니다. 로그인에 성공하면 Primuse가 이 서버를 기억합니다.";
 "server_identity_diag_match" = "이전과 같은 서버입니다.";
 "server_identity_diag_mismatch_suggestion" = "서버를 교체했거나 다시 설치했다면 소스에서 ‘이 서버 신뢰’를 선택하세요. 그렇지 않다면 내 네트워크에서 연결하거나 공용 주소를 사용하세요.";
+"album_title_with_version" = "%1$@ (%2$@)";

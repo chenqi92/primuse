@@ -1095,3 +1095,4 @@
 "server_identity_diag_first_use" = "Primera conexión a esta dirección. Primuse recordará este servidor después de iniciar sesión.";
 "server_identity_diag_match" = "Es el mismo servidor que antes.";
 "server_identity_diag_mismatch_suggestion" = "Si reemplazaste o reinstalaste el servidor, elige «Confiar en este servidor» en la fuente. Si no, conéctate desde tu propia red o usa la dirección pública.";
+"album_title_with_version" = "%1$@ (%2$@)";

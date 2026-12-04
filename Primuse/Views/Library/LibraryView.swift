@@ -1536,7 +1536,7 @@ struct LibraryView: View {
             if let album = library.visibleAlbum(id: pin.itemID) {
                 NavigationLink(value: album) {
                     quickAccessLabel(
-                        title: album.title,
+                        title: album.displayTitle,
                         subtitle: album.artistName ?? String(localized: "unknown_artist")
                     ) { size in
                         QuickAccessArtworkView(item: .album(album), size: size, cornerRadius: 16, usesZoomSource: true) {

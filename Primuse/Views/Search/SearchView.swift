@@ -2347,7 +2347,7 @@ struct SearchView: View {
             subtitle = "\(LibraryCountText.albums(artist.albumCount)) · \(LibraryCountText.songs(artist.songCount))"
             kind = "search_top_match_kind_artist"
         case .album(let album):
-            title = album.title
+            title = album.displayTitle
             subtitle = [album.artistName, album.year.map(String.init)]
                 .compactMap { $0 }
                 .filter { !$0.isEmpty }
@@ -2444,7 +2444,7 @@ struct SearchView: View {
             case .album(let album):
                 NavigationLink(value: album) {
                     macTopCard(
-                        title: album.title,
+                        title: album.displayTitle,
                         subtitle: [album.artistName ?? "", String(localized: "tab_albums")]
                             .filter { !$0.isEmpty }
                             .joined(separator: " · "),
@@ -3201,7 +3201,7 @@ struct SearchView: View {
                     AlbumArtworkView(album: album, cornerRadius: 10)
                         .aspectRatio(1, contentMode: .fit)
                         .searchRecommendationOverlay(isRecommended: intelligentAlbumIDs.contains(album.id))
-                    Text(album.title)
+                    Text(album.displayTitle)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(PMColor.text)
                         .lineLimit(1)

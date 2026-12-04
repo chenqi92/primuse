@@ -852,7 +852,7 @@ extension MusicLibrary {
                 || prev.albumID != song.albumID || prev.artistID != song.artistID || prevVisible != nowVisible {
                 delta.artwork = true
             }
-            if prev.albumID != song.albumID || prev.albumTitle != song.albumTitle
+            if prev.albumID != song.albumID || prev.albumTitle != song.albumTitle || prev.albumVersion != song.albumVersion
                 || prev.artistID != song.artistID || prev.artistName != song.artistName
                 || prev.albumArtistName != song.albumArtistName || prev.sourceArtistNames != song.sourceArtistNames
                 || prev.year != song.year || prev.genre != song.genre || prev.coverArtFileName != song.coverArtFileName

@@ -993,6 +993,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         }
         var summary = album
         if albumWithSongs.releaseTypes?.value != nil { summary.releaseTypes = albumWithSongs.releaseTypes }
+        if albumWithSongs.version?.value != nil { summary.version = albumWithSongs.version }
         if let artists = albumWithSongs.artists, !artists.isEmpty { summary.artists = artists }
         return LegacyAlbumResult(index: index, album: summary, songs: songs)
     }
@@ -1388,7 +1389,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
                 artists: artistNames.count > 1 ? artistNames : nil,
                 created: album.created.flatMap(Self.parseCatalogDate),
                 libraryID: scope.isEmpty ? libraryScope?.soleLibraryID : scope,
-                releaseType: album.releaseTypes?.value
+                releaseType: album.releaseTypes?.value, version: album.version?.value
             )
         }
     }
@@ -2614,6 +2615,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         let catalogAlbum = (child.albumId ?? album?.id).flatMap { catalogAlbums[$0] }
         let albumCreated = album?.created.flatMap(Self.parseCatalogDate) ?? catalogAlbum?.created
         let releaseType = album?.releaseTypes?.value ?? catalogAlbum?.releaseType
+        let albumVersion = album?.version?.value ?? catalogAlbum?.version ?? child.version?.value
 
         // 单曲艺术家常缺标签 → Subsonic 返回 "[Unknown Artist]" 占位; 回退到
         // 专辑艺术家。真正全空的归一成 nil, 让 Primuse 走自己的"未知"处理,
@@ -2708,7 +2710,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             ),
             serverDateAdded: added,
             serverAlbumDateAdded: albumCreated,
-            contentMetadata: releaseType.map { SongContentMetadata(releaseType: $0) },
+            contentMetadata: SongContentMetadata.filling(releaseType: releaseType, albumVersion: albumVersion, into: nil),
             serverCatalogAlbum: (child.albumId ?? album?.id).map { ServerCatalogAlbumReference(id: $0, taggedArtist: taggedAlbumArtist) },
             isExternal: child.isExternal,
             serverFilePath: child.path,
@@ -3584,6 +3586,7 @@ private struct SubsonicReleaseTypes: Decodable, Sendable {
 
 private struct AlbumSummary: Decodable, Sendable {
     var releaseTypes: SubsonicReleaseTypes?
+    var version: OpenSubsonicAlbumVersion?
     let id: String
     let name: String?
     let artist: String?
@@ -3680,6 +3683,7 @@ private struct ArtistContainer: SubsonicResponseContainer {
 
 private struct AlbumWithSongs: Decodable, Sendable {
     let releaseTypes: SubsonicReleaseTypes?
+    let version: OpenSubsonicAlbumVersion?
     let id: String?
     let songCount: Int?
     let song: [SubsonicChild]?
@@ -3697,6 +3701,7 @@ private struct LegacyAlbumResult: Sendable {
 /// Subsonic "Child" 元素(歌曲)。字段名遵循 Subsonic/OpenSubsonic 规范。
 private struct SubsonicChild: Decodable, Sendable {
     let id: String
+    let version: OpenSubsonicAlbumVersion?
     let isExternal: Bool?
     let title: String?
     let album: String?

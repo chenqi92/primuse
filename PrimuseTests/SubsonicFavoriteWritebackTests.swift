@@ -44,7 +44,7 @@ final class SubsonicFavoriteWritebackTests: XCTestCase {
         }
         XCTAssertEqual(songs.map(\.filePath), ["/songs/track.a-42.flac"])
         XCTAssertEqual(songs.first?.title, "纸灯")
-        XCTAssertEqual(songs.first?.albumTitle, "夜航")
+        XCTAssertEqual(songs.first.map { "\($0.albumTitle ?? "")|\($0.albumVersion ?? "")" }, "夜航|豪华版")
         let playlists = try await source.fetchServerPlaylists()
         XCTAssertTrue(playlists.failedPlaylistIDs.isEmpty)
         XCTAssertEqual(playlists.playlists.first?.trackIDs, ["track.a-42"])
@@ -642,7 +642,7 @@ private final class SubsonicFavoriteURLProtocol: URLProtocol, @unchecked Sendabl
                 ? #"{"subsonic-response":{"status":"ok","albumList2":{"album":[{"id":"album-42","name":"夜航","artist":"微光"}]}}}"#
                 : #"{"subsonic-response":{"status":"ok","albumList2":{}}}"#)
         case "/rest/getAlbum.view":
-            respond(json: #"{"subsonic-response":{"status":"ok","album":{"id":"album-42","name":"夜航","song":[{"id":"track.a-42","title":"纸灯","album":"夜航","artist":"微光","suffix":"flac","duration":180,"size":100,"coverArt":"cover-42"}]}}}"#)
+            respond(json: #"{"subsonic-response":{"status":"ok","album":{"id":"album-42","name":"夜航","version":"豪华版","song":[{"id":"track.a-42","title":"纸灯","album":"夜航","artist":"微光","suffix":"flac","duration":180,"size":100,"coverArt":"cover-42"}]}}}"#)
         case "/rest/getPlaylists.view":
             respond(json: #"{"subsonic-response":{"status":"ok","playlists":{"playlist":[{"id":"list-42","name":"夜航歌单","owner":"qa-user","songCount":1}]}}}"#)
         case "/rest/getPlaylist.view":

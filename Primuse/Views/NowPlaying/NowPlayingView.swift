@@ -12092,7 +12092,7 @@ struct NowPlayingView: View {
         let artistName = currentArtistDisplayName
         // 音乐可以只写艺人(#338、#101),专辑仍在点开的菜单里;有声书、播客这一行写的是书名、节目名,照旧。
         let albumTitle = showsAlbumInSubtitle || usesSpokenWordTransport
-            ? player.currentSong?.albumTitle ?? ""
+            ? player.currentSong?.albumDisplayTitle ?? ""
             : ""
         let metadata = [artistName, albumTitle].filter { !$0.isEmpty }.joined(separator: " · ")
         let label = Group {
@@ -16198,7 +16198,7 @@ struct SongInfoSheet: View {
                     infoRow(String(localized: "artist_label"), artist)
                         .textSelection(.enabled)
                 }
-                if let album = song.albumTitle {
+                if let album = song.albumDisplayTitle {
                     infoRow(String(localized: "album_label"), album)
                         .textSelection(.enabled)
                 }
@@ -16328,7 +16328,7 @@ struct SongInfoSheet: View {
                         .foregroundStyle(PMColor.textMuted)
                         .lineLimit(1)
                         .textSelection(.enabled)
-                    Text(current.albumTitle ?? "—")
+                    Text(current.albumDisplayTitle ?? "—")
                         .font(.system(size: 12.5))
                         .foregroundStyle(PMColor.textMuted)
                         .lineLimit(1)
@@ -16446,7 +16446,7 @@ struct SongInfoSheet: View {
         if let artist = library.artistDisplayName(for: current) {
             rows.append(.init(id: "artist", label: String(localized: "artist_label"), value: artist, monospace: false))
         }
-        if let album = current.albumTitle { rows.append(.init(id: "album", label: String(localized: "album_label"), value: album, monospace: false)) }
+        if let album = current.albumDisplayTitle { rows.append(.init(id: "album", label: String(localized: "album_label"), value: album, monospace: false)) }
         if let genre = current.genre { rows.append(.init(id: "genre", label: String(localized: "genre_label"), value: genre, monospace: false)) }
         if let year = current.year { rows.append(.init(id: "year", label: String(localized: "year_label"), value: "\(year)", monospace: false)) }
         if let disc = current.discNumber { rows.append(.init(id: "disc", label: String(localized: "disc_label"), value: "\(disc)", monospace: false)) }

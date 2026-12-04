@@ -1975,7 +1975,7 @@ struct TVAlbumDetailView: View {
                 TVArtworkView(album: album, size: Self.coverSize, radius: 14, presentationRole: .animatedHero)
                     .modifier(TVArtworkGentleFloat())
             }
-            Text(album.title)
+            Text(album.displayTitle)
                 .tvFont(.pageTitle)
                 .foregroundStyle(TVColor.text)
                 .lineLimit(2)
@@ -2696,7 +2696,7 @@ struct TVAlbumCoverPicker: View {
                     .tvFont(.pageTitle)
                     .foregroundStyle(TVColor.text)
                 if let album = store.album(albumID) {
-                    Text(verbatim: [album.title, album.artist].filter { !$0.isEmpty }.joined(separator: " · "))
+                    Text(verbatim: [album.displayTitle, album.artist].filter { !$0.isEmpty }.joined(separator: " · "))
                         .tvFont(.cardTitle)
                         .foregroundStyle(TVColor.textMuted)
                         .lineLimit(1)

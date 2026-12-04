@@ -34,6 +34,8 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
     public var language: String?
     public var composer: String?
     public var bpm: Int?
+    /// 专辑版本(`AlbumVersionPolicy.tagKeys`)。
+    public var albumVersion: String?
 
     public init(
         title: String? = nil, artist: String? = nil, artists: [String]? = nil,
@@ -46,7 +48,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
         replayGainTrackGain: Double? = nil, replayGainTrackPeak: Double? = nil,
         replayGainAlbumGain: Double? = nil, replayGainAlbumPeak: Double? = nil,
         comment: String? = nil, mood: String? = nil, language: String? = nil,
-        composer: String? = nil, bpm: Int? = nil
+        composer: String? = nil, bpm: Int? = nil, albumVersion: String? = nil
     ) {
         self.title = title; self.artist = artist; self.artists = artists
         self.albumTitle = albumTitle; self.releaseType = releaseType; self.albumArtist = albumArtist
@@ -59,7 +61,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
         self.replayGainTrackGain = replayGainTrackGain; self.replayGainTrackPeak = replayGainTrackPeak
         self.replayGainAlbumGain = replayGainAlbumGain; self.replayGainAlbumPeak = replayGainAlbumPeak
         self.comment = comment; self.mood = mood; self.language = language
-        self.composer = composer; self.bpm = bpm
+        self.composer = composer; self.bpm = bpm; self.albumVersion = albumVersion
     }
 
     public var isEmpty: Bool {
@@ -69,7 +71,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
             && languageTaggedLyrics.isEmpty && languageTaggedTranslations.isEmpty && lyricFields.isEmpty
             && coverArtData == nil && replayGainTrackGain == nil && replayGainTrackPeak == nil
             && replayGainAlbumGain == nil && replayGainAlbumPeak == nil
-            && comment == nil && mood == nil && language == nil && composer == nil && bpm == nil
+            && comment == nil && mood == nil && language == nil && composer == nil && bpm == nil && albumVersion == nil
     }
 
     mutating func fillMissing(from fallback: EmbeddedTagMetadata) {
@@ -88,6 +90,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
         language = language ?? fallback.language
         composer = composer ?? fallback.composer
         bpm = bpm ?? fallback.bpm
+        albumVersion = albumVersion ?? fallback.albumVersion
         EmbeddedLyricField.merge(fallback.lyricFields, into: &lyricFields)
         if lyrics == nil {
             lyrics = fallback.lyrics
@@ -1661,7 +1664,8 @@ public enum EmbeddedTagMetadataParser {
                       let pair = splitID3DescribedText(Data(payload.dropFirst()), encoding: payload[0]),
                       !isIgnoredCommentDescriptor(pair.desc) else { continue }
                 let key = normalizedKey(pair.desc)
-                if ["MOOD", "LANGUAGE", "COMPOSER", "BPM", "TEMPO", "COMMENT", "DESCRIPTION"].contains(key) {
+                if ["MOOD", "LANGUAGE", "COMPOSER", "BPM", "TEMPO", "COMMENT", "DESCRIPTION"].contains(key)
+                    || AlbumVersionPolicy.tagKeys.contains(key) {
                     customValues[key, default: []].append(contentsOf: pair.values)
                 }
             default: break
@@ -1673,7 +1677,7 @@ public enum EmbeddedTagMetadataParser {
             mood: moods.isEmpty ? custom.mood : moods.joined(separator: "; "),
             language: languages.isEmpty ? custom.language : languages.joined(separator: "; "),
             composer: composers.isEmpty ? custom.composer : composers.joined(separator: "; "),
-            bpm: bpm ?? custom.bpm
+            bpm: bpm ?? custom.bpm, albumVersion: custom.albumVersion
         )
         return result.isEmpty ? nil : result
     }
@@ -1770,7 +1774,8 @@ public enum EmbeddedTagMetadataParser {
             mood: all("MOOD", "WM/MOOD")?.joined(separator: "; "),
             language: all("LANGUAGE", "TLAN", "WM/LANGUAGE", "ILNG")?.joined(separator: "; "),
             composer: all("COMPOSER", "TCOM", "WM/COMPOSER", "IMUS")?.joined(separator: "; "),
-            bpm: first("BPM", "TEMPO", "TBPM", "WM/BEATSPERMINUTE").flatMap(parsedBPM)
+            bpm: first("BPM", "TEMPO", "TBPM", "WM/BEATSPERMINUTE").flatMap(parsedBPM),
+            albumVersion: AlbumVersionPolicy.value(inUppercasedTags: values)
         )
         result.lyricFields = fields
         if let encoded = first("METADATA_BLOCK_PICTURE"),

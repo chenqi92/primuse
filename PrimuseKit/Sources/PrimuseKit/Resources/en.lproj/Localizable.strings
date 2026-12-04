@@ -1146,3 +1146,4 @@
 "server_identity_diag_first_use" = "First connection at this address. Primuse will remember this server after signing in.";
 "server_identity_diag_match" = "This is the same server as before.";
 "server_identity_diag_mismatch_suggestion" = "If you replaced or reinstalled the server, choose Trust This Server on the source. Otherwise, connect from your own network or through the public address.";
+"album_title_with_version" = "%1$@ (%2$@)";

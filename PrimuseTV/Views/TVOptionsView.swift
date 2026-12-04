@@ -302,7 +302,7 @@ struct TVOptionsView: View {
                             .lineLimit(1)
                             .padding(.top, 6)
                         if !np.album.isEmpty {
-                            Text(np.album).tvFont(.meta).foregroundStyle(TVColor.textFaint)
+                            Text(np.albumDisplayTitle).tvFont(.meta).foregroundStyle(TVColor.textFaint)
                                 .lineLimit(1)
                                 .padding(.top, 4)
                         }

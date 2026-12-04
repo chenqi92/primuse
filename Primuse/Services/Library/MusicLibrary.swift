@@ -357,7 +357,7 @@ enum LibrarySearchWorker {
         for album in albums {
             guard !Task.isCancelled else { break }
             var best = 0
-            if let score = matcher.score(candidate: album.title)?.score {
+            if let score = matcher.score(candidate: album.displayTitle)?.score {
                 best = max(best, score + 20)
             }
             if let artist = album.artistName,
@@ -11162,7 +11162,7 @@ extension MusicLibrary {
         where move.targets.count == 1 && move.count == albumTotals[oldID] {
             guard let album = oldAlbums[oldID],
                   let identity = AlbumGroupingPolicy.identity(
-                    albumTitle: move.sample.albumTitle,
+                    albumTitle: move.sample.albumTitle, albumVersion: move.sample.albumVersion,
                     albumArtistName: move.sample.albumArtistName,
                     trackArtistName: move.sample.artistName,
                     unknownArtistName: unknownArtist
@@ -13694,7 +13694,7 @@ extension MusicLibrary {
         var albumIDMemo: [AlbumGroupingIdentity: String] = [:]
         func albumID(for identity: AlbumGroupingIdentity) -> String {
             if let cached = albumIDMemo[identity] { return cached }
-            let id = hashID("\(identity.artistName):\(identity.albumTitle)")
+            let id = identity.albumID
             albumIDMemo[identity] = id
             return id
         }
@@ -13706,7 +13706,7 @@ extension MusicLibrary {
         for (offset, song) in songs.enumerated() {
             if offset.isMultiple(of: 64), cancellationCheck() { return nil }
             guard let identity = AlbumGroupingPolicy.identity(
-                albumTitle: song.albumTitle,
+                albumTitle: song.albumTitle, albumVersion: song.albumVersion,
                 albumArtistName: inferredAlbumArtists[song.id] ?? song.albumArtistName,
                 trackArtistName: song.artistName,
                 unknownArtistName: unknownArtist
@@ -13734,7 +13734,7 @@ extension MusicLibrary {
                 genre: groupedSongs.first?.genre,
                 songCount: groupedSongs.count,
                 totalDuration: totalDuration,
-                sourceID: groupedSongs.first?.sourceID
+                sourceID: groupedSongs.first?.sourceID, version: groupedSongs.first?.albumVersion
             ))
         }
         albums = LibrarySortKey.ordered(albums) { $0.title }
@@ -13764,7 +13764,7 @@ extension MusicLibrary {
                 if songOffset.isMultiple(of: 64), cancellationCheck() { return nil }
                 let song = artistEntry.song
                 if let identity = AlbumGroupingPolicy.identity(
-                    albumTitle: song.albumTitle,
+                    albumTitle: song.albumTitle, albumVersion: song.albumVersion,
                     albumArtistName: inferredAlbumArtists[song.id] ?? song.albumArtistName,
                     trackArtistName: song.artistName,
                     unknownArtistName: unknownArtist
@@ -13806,7 +13806,7 @@ extension MusicLibrary {
         for (offset, song) in songs.enumerated() {
             if offset.isMultiple(of: 64), cancellationCheck() { return nil }
             guard let identity = AlbumGroupingPolicy.identity(
-                albumTitle: song.albumTitle,
+                albumTitle: song.albumTitle, albumVersion: song.albumVersion,
                 albumArtistName: inferredAlbumArtists[song.id] ?? song.albumArtistName,
                 trackArtistName: song.artistName,
                 unknownArtistName: unknownArtist

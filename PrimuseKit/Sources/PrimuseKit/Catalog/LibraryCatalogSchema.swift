@@ -39,6 +39,15 @@ enum LibraryCatalogSchema {
         }
     }
 
+    /// 专辑显示的版本(`album.version`,#35;取自歌曲的 `contentMetadata.albumVersion`)。与专辑墙的键列一样在打开时补,
+    /// 放在迁移器之外(旧版打开这个文件时没有它不认识的迁移记录):只加一列,已有的行为 NULL,不读也不改别的行。
+    /// 升级前读的标签里没有版本,已有专辑本来就没有;歌曲重读标签后由分组维护写上。旧版写的专辑行不带这一列,同样是 NULL。
+    static func ensureAlbumVersionColumn(in db: Database) throws {
+        if try !db.columns(in: "album").contains(where: { $0.name == "version" }) {
+            try db.execute(sql: "ALTER TABLE album ADD COLUMN version TEXT")
+        }
+    }
+
     /// v4:专辑的发行类别。只加两列(不读也不改已有的行,与曲库大小无关,不拖慢打开);已经有专辑的目录记下
     /// 「待补算」,由镜像在空闲时分批补(可续、可中断,补完才算齐 —— 齐之前读它的界面照旧用内存模型)。
     /// 新建的空目录没有要补的,当场算齐。

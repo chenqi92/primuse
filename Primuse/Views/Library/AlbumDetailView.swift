@@ -246,7 +246,7 @@ struct AlbumDetailView: View {
         .modifier(AlbumScrollEdgeEffectModifier())
         .librarySearchContext {
             LibrarySearchScope(
-                title: album.title,
+                title: album.displayTitle,
                 songIDs: Set(songs.map(\.id)),
                 kind: .album,
                 detail: album.artistName
@@ -803,7 +803,7 @@ struct AlbumDetailView: View {
 
     private func heroIdentityText(centered: Bool) -> some View {
         VStack(alignment: centered ? .center : .leading, spacing: 6) {
-            Text(album.title)
+            Text(album.displayTitle)
                 .font(.title2.weight(.bold))
                 .foregroundStyle(.white)
                 .lineLimit(heightClass.isCompact ? 2 : 3)
@@ -969,7 +969,7 @@ struct AlbumDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 MacLibraryHeader(
                     eyebrow: "album_label",
-                    title: album.title,
+                    title: album.displayTitle,
                     subtitle: albumSubtitle,
                     iconSystemName: "square.stack.fill",
                     coverSong: isCatalogAlbum ? albumSongs.first : nil,

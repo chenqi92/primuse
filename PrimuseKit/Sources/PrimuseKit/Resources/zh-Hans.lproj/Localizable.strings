@@ -1145,3 +1145,4 @@
 "server_identity_diag_first_use" = "第一次连接这个地址，登录成功后 Primuse 会记住这台服务器。";
 "server_identity_diag_match" = "和之前连接的是同一台服务器。";
 "server_identity_diag_mismatch_suggestion" = "如果换过或重装过服务器，请在音乐源上选择「信任这台服务器」；否则请回到自己的网络，或改用公网地址。";
+"album_title_with_version" = "%1$@（%2$@）";

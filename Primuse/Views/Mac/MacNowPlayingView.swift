@@ -3121,7 +3121,7 @@ private struct MacNowPlayingMetadata: View {
                 }
                 .font(artistFont)
             }
-            if showsAlbumLine, let title = trimmed(song.albumTitle) {
+            if showsAlbumLine, let title = trimmed(song.albumDisplayTitle) {
                 albumLine(title)
                     .font(albumFont)
             }

@@ -609,7 +609,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                     .accessibilityIdentifier("nowPlaying.showInLibrary")
                 }
                 if let album = matchingAlbum(for: song) {
-                    menuRow(titleText: "\(goToAlbumTitle) · \(album.title)",
+                    menuRow(titleText: "\(goToAlbumTitle) · \(album.displayTitle)",
                             symbol: "rectangle.stack.fill") {
                         NotificationCenter.default.post(name: .primuseDetailOpenAlbum, object: album)
                     }

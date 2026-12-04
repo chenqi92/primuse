@@ -371,7 +371,7 @@ extension CarPlayEditorCatalog {
         }
         var recentCollections: [(item: CarPlayHomeItem, date: Date)] = albums.compactMap { album in
             guard let date = albumDates[album.id] else { return nil }
-            return (CarPlayHomeItem(id: "recent.album:" + album.id, title: album.title, subtitle: album.artistName,
+            return (CarPlayHomeItem(id: "recent.album:" + album.id, title: album.displayTitle, subtitle: album.artistName,
                 symbol: "square.stack", artwork: .album(album), target: .album(album.id, directly: true)), date)
         }
         singles.sort {

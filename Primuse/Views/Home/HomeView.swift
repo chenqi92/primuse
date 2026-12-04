@@ -5161,7 +5161,7 @@ struct HomeView: View {
             .buttonStyle(.pmPressable)
         case .album(let album):
             NavigationLink(value: album) {
-                quickAccessDockLabel(title: album.title) {
+                quickAccessDockLabel(title: album.displayTitle) {
                     QuickAccessArtworkView(item: .album(album), size: 52, cornerRadius: 9, usesZoomSource: true) {
                         AlbumArtworkView(album: album, size: 52, cornerRadius: 9)
                     }
@@ -5592,7 +5592,7 @@ struct HomeView: View {
                 .mediaZoomSource(.album, id: album.id, shape: .roundedRect(9))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(album.title)
+                Text(album.displayTitle)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)

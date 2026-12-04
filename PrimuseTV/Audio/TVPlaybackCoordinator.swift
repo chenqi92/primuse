@@ -1219,7 +1219,7 @@ final class TVPlaybackCoordinator {
                 || store.nowPlaying.coverRef != song.artworkURL {
                 store.nowPlaying.title = song.title
                 store.nowPlaying.artist = song.artist
-                store.nowPlaying.album = song.album
+                store.nowPlaying.setAlbum(song.album, version: nil)
                 store.nowPlaying.coverRef = song.artworkURL
                 store.nowPlaying.sourcePath = song.id
                 if let duration = song.duration, duration > 0 {
@@ -1562,7 +1562,7 @@ final class TVPlaybackCoordinator {
         store.nowPlaying.coverRef = song.coverArtFileName
         store.nowPlaying.title = song.title
         store.nowPlaying.artist = artist
-        store.nowPlaying.album = song.albumTitle ?? ""
+        store.nowPlaying.setAlbum(song.albumTitle ?? "", version: song.albumVersion)
         store.nowPlaying.albumID = song.albumID ?? ""
         store.nowPlaying.duration = song.duration
         store.nowPlaying.format = song.codecFormat.displayName

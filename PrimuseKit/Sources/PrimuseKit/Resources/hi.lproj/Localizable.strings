@@ -1095,3 +1095,4 @@
 "server_identity_diag_first_use" = "इस पते पर पहला कनेक्शन। साइन इन के बाद Primuse इस सर्वर को याद रखेगा।";
 "server_identity_diag_match" = "यह पहले वाला ही सर्वर है।";
 "server_identity_diag_mismatch_suggestion" = "अगर आपने सर्वर बदला है या दोबारा इंस्टॉल किया है, तो स्रोत पर “इस सर्वर पर भरोसा करें” चुनें। नहीं तो अपने नेटवर्क से या सार्वजनिक पते से कनेक्ट करें।";
+"album_title_with_version" = "%1$@ (%2$@)";
