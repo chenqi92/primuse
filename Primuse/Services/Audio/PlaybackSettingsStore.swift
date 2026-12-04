@@ -75,6 +75,8 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
     var spokenWordSmartSpeedLevel: SmartSpeedLevel = .standard
     /// 语音增强(REQ-174): 有声内容时均衡与压缩换成说话用的设定, 小声的节目拉起来、各期响度差不多。默认关。
     var spokenWordVoiceBoostEnabled: Bool = false
+    /// 有声内容音量增益(dB, `SpokenWordGainPolicy.levels`): 播客与有声书再放大几 dB, 经压缩器防削波。默认 0(关)。
+    var spokenWordGainDB: Int = SpokenWordGainPolicy.defaultGainDB
     /// 串烧每首截取的秒数（`medleyAutomaticLength` 关着时才用）。
     var medleySegmentSeconds: Int = MedleySegmentPolicy.defaultSegmentLength
     /// 串烧每首按它的高潮段本身的长短播，而不是固定秒数。
@@ -189,6 +191,8 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         let decodedLevel = (try? c.decodeIfPresent(SmartSpeedLevel.self, forKey: .spokenWordSmartSpeedLevel)) ?? .standard
         spokenWordSmartSpeedLevel = decodedLevel == .off ? .standard : decodedLevel
         spokenWordVoiceBoostEnabled = try c.decodeIfPresent(Bool.self, forKey: .spokenWordVoiceBoostEnabled) ?? false
+        spokenWordGainDB = SpokenWordGainPolicy.sanitized((try? c.decodeIfPresent(Int.self, forKey: .spokenWordGainDB))
+            ?? SpokenWordGainPolicy.defaultGainDB)
         medleySegmentSeconds = try c.decodeIfPresent(Int.self, forKey: .medleySegmentSeconds)
             ?? MedleySegmentPolicy.defaultSegmentLength
         medleyAutomaticLength = try c.decodeIfPresent(Bool.self, forKey: .medleyAutomaticLength) ?? true
@@ -260,6 +264,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         spokenWordSmartSpeedEnabled: Bool = false,
         spokenWordSmartSpeedLevel: SmartSpeedLevel = .standard,
         spokenWordVoiceBoostEnabled: Bool = false,
+        spokenWordGainDB: Int = SpokenWordGainPolicy.defaultGainDB,
         medleySegmentSeconds: Int = MedleySegmentPolicy.defaultSegmentLength,
         medleyAutomaticLength: Bool = true,
         medleyPrefersPlaybackRange: Bool = false,
@@ -327,6 +332,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         self.spokenWordSmartSpeedEnabled = spokenWordSmartSpeedEnabled
         self.spokenWordSmartSpeedLevel = spokenWordSmartSpeedLevel == .off ? .standard : spokenWordSmartSpeedLevel
         self.spokenWordVoiceBoostEnabled = spokenWordVoiceBoostEnabled
+        self.spokenWordGainDB = SpokenWordGainPolicy.sanitized(spokenWordGainDB)
         self.medleySegmentSeconds = medleySegmentSeconds
         self.medleyAutomaticLength = medleyAutomaticLength
         self.medleyPrefersPlaybackRange = medleyPrefersPlaybackRange
@@ -569,6 +575,16 @@ final class PlaybackSettingsStore {
     var spokenWordSmartSpeedEnabled: Bool { didSet { persist() } }
     var spokenWordSmartSpeedLevel: SmartSpeedLevel { didSet { persist() } }
     var spokenWordVoiceBoostEnabled: Bool { didSet { persist() } }
+    var spokenWordGainDB: Int {
+        didSet {
+            let sanitized = SpokenWordGainPolicy.sanitized(spokenWordGainDB)
+            if sanitized != spokenWordGainDB {
+                spokenWordGainDB = sanitized
+                return
+            }
+            persist()
+        }
+    }
     var spokenWordSmartRewindLimitSeconds: Int {
         didSet {
             let clamped = SpokenWordSmartRewindPolicy.clampedLimit(spokenWordSmartRewindLimitSeconds)
@@ -672,6 +688,7 @@ final class PlaybackSettingsStore {
         self.spokenWordSmartSpeedEnabled = s.spokenWordSmartSpeedEnabled
         self.spokenWordSmartSpeedLevel = s.spokenWordSmartSpeedLevel == .off ? .standard : s.spokenWordSmartSpeedLevel
         self.spokenWordVoiceBoostEnabled = s.spokenWordVoiceBoostEnabled
+        self.spokenWordGainDB = SpokenWordGainPolicy.sanitized(s.spokenWordGainDB)
         self.medleySegmentSeconds = MedleySegmentPolicy.clampedSegmentLength(s.medleySegmentSeconds)
         self.medleyAutomaticLength = s.medleyAutomaticLength
         self.medleyPrefersPlaybackRange = s.medleyPrefersPlaybackRange
@@ -806,6 +823,7 @@ extension PlaybackSettingsStore {
         spokenWordSmartSpeedEnabled = s.spokenWordSmartSpeedEnabled
         spokenWordSmartSpeedLevel = s.spokenWordSmartSpeedLevel == .off ? .standard : s.spokenWordSmartSpeedLevel
         spokenWordVoiceBoostEnabled = s.spokenWordVoiceBoostEnabled
+        spokenWordGainDB = SpokenWordGainPolicy.sanitized(s.spokenWordGainDB)
         medleySegmentSeconds = MedleySegmentPolicy.clampedSegmentLength(s.medleySegmentSeconds)
         medleyAutomaticLength = s.medleyAutomaticLength
         medleyPrefersPlaybackRange = s.medleyPrefersPlaybackRange
@@ -884,6 +902,7 @@ extension PlaybackSettingsStore {
             spokenWordSmartSpeedEnabled: spokenWordSmartSpeedEnabled,
             spokenWordSmartSpeedLevel: spokenWordSmartSpeedLevel,
             spokenWordVoiceBoostEnabled: spokenWordVoiceBoostEnabled,
+            spokenWordGainDB: spokenWordGainDB,
             medleySegmentSeconds: medleySegmentSeconds,
             medleyAutomaticLength: medleyAutomaticLength,
             medleyPrefersPlaybackRange: medleyPrefersPlaybackRange,

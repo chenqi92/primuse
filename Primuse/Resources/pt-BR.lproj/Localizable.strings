@@ -8052,6 +8052,16 @@
 "spoken_word_smart_speed_saved" = "Tempo economizado";
 "spoken_word_voice_boost" = "Realce de voz";
 "spoken_word_voice_boost_desc" = "Destaca a voz em audiolivros e podcasts: programas baixos ficam mais altos, o volume fica parecido entre episódios e os diálogos ficam mais claros, sem estouros nos trechos altos. A música não muda. Não vale para podcasts em vídeo nem ao transmitir para outro dispositivo.";
+"spoken_word_gain" = "Aumento de volume";
+"spoken_word_gain_desc" = "Deixa audiolivros e podcasts mais altos sem mudar o som; os trechos altos são contidos para nada estourar. Junto com o realce de voz, o aumento total é de no máximo 18 dB. A música e o rádio não mudam. Não vale para podcasts em vídeo nem ao transmitir para outro dispositivo.";
+"spoken_word_gain_off" = "Desativado";
+"spoken_word_gain_level_format" = "+%lld dB";
+"spoken_word_gain_unavailable_title" = "Aumento de volume indisponível";
+"spoken_word_gain_unavailable_casting" = "Você está transmitindo para outro dispositivo: é ele que toca o som, então o aumento de volume deste dispositivo não se aplica. Volte a tocar neste dispositivo para usá-lo.";
+"spoken_word_gain_unavailable_system" = "Este episódio é tocado pelo player do sistema (podcast em vídeo ou faixa multicanal), que não passa pelo processamento de áudio do app, então o aumento de volume não se aplica. Os outros episódios são aumentados normalmente.";
+"spoken_word_gain_unavailable_casting_short" = "Não se aplica ao transmitir";
+"spoken_word_gain_unavailable_system_short" = "Não se aplica a este episódio";
+"spoken_word_gain_play_here" = "Tocar neste dispositivo";
 "home_section_recently_added_songs" = "Músicas adicionadas recentemente";
 "lyrics_font_language_with_font_format" = "%1$@ (%2$@)";
 "lyrics_font_language_overrides_format" = "As fontes escolhidas para %@ não mudam com a fonte padrão.";

@@ -8239,6 +8239,16 @@
 "spoken_word_smart_speed_saved" = "已节省";
 "spoken_word_voice_boost" = "语音增强";
 "spoken_word_voice_boost_desc" = "播放有声书和播客时突出人声：小声的节目会被拉起来，各期节目音量更一致，对白更清楚，大声处也不会爆音。音乐不受影响。视频播客、投放到其他设备时不生效。";
+"spoken_word_gain" = "音量增益";
+"spoken_word_gain_desc" = "播放有声书和播客时再放大一些，只调响度、不改音色；大声处会被压住，不会爆音。和语音增强一起开时合计最多加 18 dB。音乐和电台不受影响。视频播客、投放到其他设备时不生效。";
+"spoken_word_gain_off" = "关闭";
+"spoken_word_gain_level_format" = "+%lld dB";
+"spoken_word_gain_unavailable_title" = "现在用不了音量增益";
+"spoken_word_gain_unavailable_casting" = "正在投放到其他设备，声音由那台设备播放，用不上本机的音量增益。改回在本机播放就会生效。";
+"spoken_word_gain_unavailable_system" = "这一集由系统播放器播放（视频播客或多声道音轨），不经过本机的音效处理，用不上音量增益。换到别的单集会照常生效。";
+"spoken_word_gain_unavailable_casting_short" = "投放时不生效";
+"spoken_word_gain_unavailable_system_short" = "这一集不生效";
+"spoken_word_gain_play_here" = "改在本机播放";
 "home_section_recently_added_songs" = "最近添加的歌曲";
 "lyrics_font_language_with_font_format" = "%1$@（%2$@）";
 "lyrics_font_language_overrides_format" = "%@单独选了字体，不跟默认字体走。";

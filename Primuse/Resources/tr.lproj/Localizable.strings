@@ -8052,6 +8052,16 @@
 "spoken_word_smart_speed_saved" = "Kazanılan süre";
 "spoken_word_voice_boost" = "Ses Güçlendirme";
 "spoken_word_voice_boost_desc" = "Sesli kitap ve podcast’lerde sesi öne çıkarır: kısık yayınlar yükseltilir, bölümler arasındaki ses düzeyi dengelenir ve diyaloglar netleşir; yüksek yerler aniden patlamaz. Müzik etkilenmez. Video podcast’lerde ve başka bir cihaza yayın yaparken çalışmaz.";
+"spoken_word_gain" = "Ses Yükseltme";
+"spoken_word_gain_desc" = "Sesli kitapları ve podcast’leri sesin karakterini değiştirmeden daha yüksek çalar; yüksek yerler bastırılır, böylece ses bozulmaz. Ses Güçlendirme ile birlikte açıkken toplam yükseltme en fazla 18 dB olur. Müzik ve radyo etkilenmez. Video podcast’lerde ve başka bir cihaza yayın yaparken çalışmaz.";
+"spoken_word_gain_off" = "Kapalı";
+"spoken_word_gain_level_format" = "+%lld dB";
+"spoken_word_gain_unavailable_title" = "Ses Yükseltme Kullanılamıyor";
+"spoken_word_gain_unavailable_casting" = "Başka bir cihaza yayın yapıyorsunuz: sesi o cihaz çalıyor, bu yüzden bu cihazın ses yükseltmesi uygulanamaz. Kullanmak için yeniden bu cihazda çalın.";
+"spoken_word_gain_unavailable_system" = "Bu bölüm sistem oynatıcısıyla çalınıyor (video podcast ya da çok kanallı parça) ve uygulamanın ses işlemesinden geçmiyor, bu yüzden ses yükseltme uygulanamaz. Diğer bölümler her zamanki gibi yükseltilir.";
+"spoken_word_gain_unavailable_casting_short" = "Yayın sırasında uygulanmaz";
+"spoken_word_gain_unavailable_system_short" = "Bu bölüme uygulanmaz";
+"spoken_word_gain_play_here" = "Bu Cihazda Çal";
 "home_section_recently_added_songs" = "Son Eklenen Şarkılar";
 "lyrics_font_language_with_font_format" = "%1$@ (%2$@)";
 "lyrics_font_language_overrides_format" = "%@ için seçilen yazı tipleri varsayılan yazı tipiyle birlikte değişmez.";

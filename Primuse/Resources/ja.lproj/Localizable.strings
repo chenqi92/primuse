@@ -8147,6 +8147,16 @@
 "spoken_word_smart_speed_saved" = "節約した時間";
 "spoken_word_voice_boost" = "音声を強調";
 "spoken_word_voice_boost_desc" = "オーディオブックやポッドキャストで声を聞き取りやすくします。音量の小さい番組を持ち上げ、エピソードごとの音量差をそろえ、会話をはっきりさせます。大きな音で急に音が割れることもありません。音楽には影響しません。ビデオポッドキャストや他のデバイスへのキャスト中は使えません。";
+"spoken_word_gain" = "音量ブースト";
+"spoken_word_gain_desc" = "オーディオブックやポッドキャストの音量を、音質を変えずに上げます。大きな音は抑えられるので音割れしません。「音声を強調」と同時に使うときは合計で最大 18 dB までです。音楽とラジオには影響しません。ビデオポッドキャストや他のデバイスへの送信中は適用されません。";
+"spoken_word_gain_off" = "オフ";
+"spoken_word_gain_level_format" = "+%lld dB";
+"spoken_word_gain_unavailable_title" = "音量ブーストを使用できません";
+"spoken_word_gain_unavailable_casting" = "他のデバイスに送信中のため、音はそのデバイスで再生されます。このデバイスの音量ブーストは適用されません。このデバイスで再生し直すと使えます。";
+"spoken_word_gain_unavailable_system" = "このエピソードはシステムのプレーヤーで再生されています（ビデオポッドキャストまたはマルチチャンネルの音声）。アプリの音声処理を通らないため、音量ブーストは適用されません。ほかのエピソードには通常どおり適用されます。";
+"spoken_word_gain_unavailable_casting_short" = "送信中は適用されません";
+"spoken_word_gain_unavailable_system_short" = "このエピソードには適用されません";
+"spoken_word_gain_play_here" = "このデバイスで再生";
 "home_section_recently_added_songs" = "最近追加した曲";
 "lyrics_font_language_with_font_format" = "%1$@（%2$@）";
 "lyrics_font_language_overrides_format" = "%@は個別にフォントを選んでいるため、デフォルトのフォントを変えても変わりません。";

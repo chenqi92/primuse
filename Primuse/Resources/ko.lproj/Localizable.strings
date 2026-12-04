@@ -8146,6 +8146,16 @@
 "spoken_word_smart_speed_saved" = "절약한 시간";
 "spoken_word_voice_boost" = "음성 강화";
 "spoken_word_voice_boost_desc" = "오디오북과 팟캐스트에서 목소리를 또렷하게 해 줍니다. 소리가 작은 방송은 키우고, 에피소드마다 음량을 고르게 맞추며, 큰 소리도 갑자기 터지지 않게 합니다. 음악에는 영향을 주지 않습니다. 비디오 팟캐스트나 다른 기기로 전송할 때는 적용되지 않습니다.";
+"spoken_word_gain" = "볼륨 부스트";
+"spoken_word_gain_desc" = "오디오북과 팟캐스트의 소리를 음색은 그대로 두고 더 크게 키웁니다. 큰 소리는 눌러 주어 찢어지지 않습니다. 음성 강화와 함께 켜면 합계 최대 18dB까지만 올립니다. 음악과 라디오에는 영향을 주지 않습니다. 비디오 팟캐스트나 다른 기기로 전송할 때는 적용되지 않습니다.";
+"spoken_word_gain_off" = "끔";
+"spoken_word_gain_level_format" = "+%lld dB";
+"spoken_word_gain_unavailable_title" = "볼륨 부스트를 사용할 수 없음";
+"spoken_word_gain_unavailable_casting" = "다른 기기로 전송 중이라 그 기기에서 소리가 재생되므로 이 기기의 볼륨 부스트가 적용되지 않습니다. 이 기기에서 다시 재생하면 사용할 수 있습니다.";
+"spoken_word_gain_unavailable_system" = "이 에피소드는 시스템 플레이어로 재생되고 있어(비디오 팟캐스트 또는 멀티채널 트랙) 앱의 오디오 처리를 거치지 않으므로 볼륨 부스트가 적용되지 않습니다. 다른 에피소드에는 평소처럼 적용됩니다.";
+"spoken_word_gain_unavailable_casting_short" = "전송 중에는 적용 안 됨";
+"spoken_word_gain_unavailable_system_short" = "이 에피소드에는 적용 안 됨";
+"spoken_word_gain_play_here" = "이 기기에서 재생";
 "home_section_recently_added_songs" = "최근 추가한 노래";
 "lyrics_font_language_with_font_format" = "%1$@(%2$@)";
 "lyrics_font_language_overrides_format" = "%@에는 따로 고른 글꼴이 있어 기본 글꼴을 바꿔도 바뀌지 않습니다.";

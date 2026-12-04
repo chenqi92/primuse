@@ -7908,6 +7908,16 @@
 "spoken_word_smart_speed_saved" = "Time Saved";
 "spoken_word_voice_boost" = "Enhance Voices";
 "spoken_word_voice_boost_desc" = "Brings voices forward in audiobooks and podcasts: quiet shows are lifted, loudness evens out from episode to episode, and dialogue is clearer without loud moments blasting. Music isn't affected. Doesn't apply to video podcasts or when casting to another device.";
+"spoken_word_gain" = "Volume Boost";
+"spoken_word_gain_desc" = "Makes audiobooks and podcasts louder without changing how they sound; loud moments are held back so nothing distorts. Together with Enhance Voices, the total boost is capped at 18 dB. Music and radio aren't affected. Doesn't apply to video podcasts or when casting to another device.";
+"spoken_word_gain_off" = "Off";
+"spoken_word_gain_level_format" = "+%lld dB";
+"spoken_word_gain_unavailable_title" = "Volume Boost Unavailable";
+"spoken_word_gain_unavailable_casting" = "You're casting to another device, so that device plays the sound and this device's Volume Boost can't reach it. Play on this device again to use it.";
+"spoken_word_gain_unavailable_system" = "This episode is played by the system player (a video podcast or a multichannel track), which bypasses this app's audio processing, so Volume Boost can't apply. Other episodes are boosted as usual.";
+"spoken_word_gain_unavailable_casting_short" = "Not applied while casting";
+"spoken_word_gain_unavailable_system_short" = "Not applied to this episode";
+"spoken_word_gain_play_here" = "Play on This Device";
 "home_section_recently_added_songs" = "Recently Added Songs";
 "lyrics_font_language_with_font_format" = "%1$@ (%2$@)";
 "lyrics_font_language_overrides_format" = "Fonts chosen for %@ don’t change with the default font.";

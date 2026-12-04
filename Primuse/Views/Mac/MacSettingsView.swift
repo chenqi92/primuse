@@ -2971,7 +2971,7 @@ private struct MacSTInfoText: View {
 
 // MARK: - ST-01 Playback
 
-/// 有声内容里的智能速度、语音增强(REQ-174),另起一个视图,不加深播放设置页的类型。
+/// 有声内容里的智能速度、语音增强(REQ-174)与音量增益,另起一个视图,不加深播放设置页的类型。
 private struct MacSpokenWordListeningAidRows: View {
     @Environment(PlaybackSettingsStore.self) private var store
 
@@ -2993,6 +2993,7 @@ private struct MacSpokenWordListeningAidRows: View {
             MacSTToggle(isOn: $s.spokenWordVoiceBoostEnabled)
         }
         .settingsAnchor("playback.spokenWordVoiceBoost")
+        MacSpokenWordGainSettingsRow()
     }
 }
 

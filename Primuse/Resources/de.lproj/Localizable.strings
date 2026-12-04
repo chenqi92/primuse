@@ -8146,6 +8146,16 @@
 "spoken_word_smart_speed_saved" = "Gesparte Zeit";
 "spoken_word_voice_boost" = "Stimmverstärkung";
 "spoken_word_voice_boost_desc" = "Hebt bei Hörbüchern und Podcasts die Stimme hervor: Leise Folgen werden angehoben, die Lautstärke wird zwischen Folgen ausgeglichen und Dialoge werden klarer, ohne dass laute Stellen übersteuern. Musik bleibt unverändert. Gilt nicht für Video-Podcasts und beim Streamen auf andere Geräte.";
+"spoken_word_gain" = "Lautstärke-Boost";
+"spoken_word_gain_desc" = "Macht Hörbücher und Podcasts lauter, ohne den Klang zu verändern; laute Stellen werden abgefangen, damit nichts verzerrt. Zusammen mit der Stimmverstärkung beträgt die Anhebung höchstens 18 dB. Musik und Radio bleiben unverändert. Gilt nicht für Video-Podcasts und beim Streamen auf andere Geräte.";
+"spoken_word_gain_off" = "Aus";
+"spoken_word_gain_level_format" = "+%lld dB";
+"spoken_word_gain_unavailable_title" = "Lautstärke-Boost nicht verfügbar";
+"spoken_word_gain_unavailable_casting" = "Du streamst auf ein anderes Gerät. Dort wird der Ton wiedergegeben, deshalb wirkt der Lautstärke-Boost dieses Geräts nicht. Spiele wieder auf diesem Gerät ab, um ihn zu nutzen.";
+"spoken_word_gain_unavailable_system" = "Diese Folge wird vom System-Player wiedergegeben (Video-Podcast oder Mehrkanalspur) und umgeht die Audiobearbeitung der App, daher wirkt der Lautstärke-Boost nicht. Andere Folgen werden wie gewohnt angehoben.";
+"spoken_word_gain_unavailable_casting_short" = "Beim Streamen nicht aktiv";
+"spoken_word_gain_unavailable_system_short" = "Bei dieser Folge nicht aktiv";
+"spoken_word_gain_play_here" = "Auf diesem Gerät abspielen";
 "home_section_recently_added_songs" = "Zuletzt hinzugefügte Titel";
 "lyrics_font_language_with_font_format" = "%1$@ (%2$@)";
 "lyrics_font_language_overrides_format" = "Die Schriften für %@ ändern sich nicht mit der Standardschrift.";
