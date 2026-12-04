@@ -422,7 +422,11 @@ public enum ServerSongCatalogMergePolicy {
         let revisionChanged: Bool = {
             guard let incomingRevision = incoming.revision,
                   let existingRevision = existing.revision else { return false }
-            return incomingRevision != existingRevision
+            if incomingRevision == existingRevision { return false }
+            return !LocalFileAddedDatePolicy.isUnchangedRevisionStampUpgrade(
+                existing: existing,
+                incoming: incoming
+            )
         }()
         let cueChanged = existing.cueSheetPath != incoming.cueSheetPath
             || existing.cueStartTime != incoming.cueStartTime
