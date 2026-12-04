@@ -1265,6 +1265,9 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SWIFT_EMIT_LOC_STRINGS: YES
+        # Palveni Connect 的 tvOS 模拟器库只有 arm64(Rust 没有 x86_64 tvOS 模拟器的预编译标准库),
+        # 模拟器上只编 arm64;真机本来就只有 arm64。宿主测试跟着一起。
+        "EXCLUDED_ARCHS[sdk=appletvsimulator*]": x86_64
 
   PrimuseTVTests:
     type: bundle.unit-test
@@ -1289,6 +1292,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.yuanyin.tvtests
         GENERATE_INFOPLIST_FILE: YES
+        "EXCLUDED_ARCHS[sdk=appletvsimulator*]": x86_64
 
   # Apple TV「顶部内容展示」扩展:独立进程,经 App Group 读主 app 预取的曲库数据 + 封面
   PrimuseTopShelf:
