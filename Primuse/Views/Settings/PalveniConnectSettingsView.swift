@@ -135,7 +135,8 @@ struct PalveniConnectSettingsView: View {
 
     /// 登录着时要不要显示「Primuse AI」那一行:能用 Primuse AI,或者已经关联(关掉内置 AI 也能取消关联)。
     private var showsPrimuseAILink: Bool {
-        canSignInWithPrimuseAI || service.primuseAILinked == true
+        // 只有默认控制端认 Primuse AI 的票据,自建控制端上关联不了,也就不显示。
+        service.usesDefaultServer && (canSignInWithPrimuseAI || service.primuseAILinked == true)
     }
 
     private var primuseAILinkText: LocalizedStringKey {

@@ -223,7 +223,10 @@ struct TVPalveniConnectSettingsView: View {
     /// 登录着时关联 Primuse AI:能用 Primuse AI 或者已经关联时才出现,和 iPhone、Mac 一样。
     @ViewBuilder
     private var primuseAILinkRows: some View {
-        if service.primuseAILinked == true {
+        // 只有默认控制端认 Primuse AI 的票据,自建控制端上不显示。
+        if !service.usesDefaultServer {
+            EmptyView()
+        } else if service.primuseAILinked == true {
             TVAIActionRow(
                 icon: "link",
                 title: String(localized: "palveni_connect_unlink_primuse_ai"),
