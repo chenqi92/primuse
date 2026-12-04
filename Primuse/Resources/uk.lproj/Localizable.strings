@@ -5357,6 +5357,8 @@
 "karaoke_ai_failed_format" = "Не вдалося відокремити вокал: %@";
 "karaoke_ai_download_dev_build" = "Збірки для розробки не можуть завантажити модель з App Store. Використовуйте версію з TestFlight або App Store.";
 "karaoke_ai_download_failed_format" = "Не вдалося завантажити: %@";
+"asset_pack_download_not_started" = "Система так і не почала завантаження. Перевірте підключення до мережі й повторіть спробу.";
+"asset_pack_download_stalled" = "Завантаження довго не просувається. Перевірте підключення до мережі й повторіть спробу.";
 "karaoke_ai_preparing" = "Підготовка…";
 "karaoke_ai_clear_cache_format" = "Очистити розділені пісні (%@)";
 "karaoke_ai_remove_model" = "Видалити модель ШІ";

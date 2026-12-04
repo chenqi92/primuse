@@ -5452,6 +5452,8 @@
 "karaoke_ai_failed_format" = "分離に失敗：%@";
 "karaoke_ai_download_dev_build" = "開発ビルドでは App Store からモデルをダウンロードできません。TestFlight 版または App Store 版をご利用ください。";
 "karaoke_ai_download_failed_format" = "ダウンロードに失敗しました：%@";
+"asset_pack_download_not_started" = "システムがダウンロードを開始しませんでした。ネットワーク接続を確認してもう一度お試しください。";
+"asset_pack_download_stalled" = "ダウンロードが長い間進んでいません。ネットワーク接続を確認してもう一度お試しください。";
 "karaoke_ai_preparing" = "準備中…";
 "karaoke_ai_clear_cache_format" = "分離済みの曲を削除（%@）";
 "karaoke_ai_remove_model" = "AIモデルを削除";

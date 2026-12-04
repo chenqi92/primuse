@@ -6088,7 +6088,7 @@ private struct MacSTLyricsView: View {
                     .settingsAnchor("lyrics.syllableGlow")
                     if LyricsAlignmentModel.isSystemSupported,
                        simulatesWordLyrics || WordLyricsAlignmentService.shared.modelState != .notDownloaded {
-                        MacSTRow(String(localized: "word_alignment_model_title")) {
+                        MacSTRow(String(localized: "word_alignment_model_title"), hint: WordLyricsAlignmentService.shared.modelState == .failed ? WordLyricsAlignmentService.shared.modelFailureReason : nil) {
                             wordAlignmentModelControl
                         }
                         .task { await WordLyricsAlignmentService.shared.refreshAvailability() }

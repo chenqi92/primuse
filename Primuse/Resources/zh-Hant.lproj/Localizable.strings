@@ -5428,6 +5428,8 @@
 "karaoke_ai_failed_format" = "分離失敗：%@";
 "karaoke_ai_download_dev_build" = "開發版本無法從 App Store 下載模型，請使用 TestFlight 或 App Store 版本。";
 "karaoke_ai_download_failed_format" = "下載失敗：%@";
+"asset_pack_download_not_started" = "系統一直沒有開始下載，請確認網路連線後重試。";
+"asset_pack_download_stalled" = "下載長時間沒有進展，請確認網路連線後重試。";
 "karaoke_ai_preparing" = "準備中…";
 "karaoke_ai_clear_cache_format" = "清除 AI 分離快取（%@）";
 "karaoke_ai_remove_model" = "刪除 AI 模型";

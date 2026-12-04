@@ -5357,6 +5357,8 @@
 "karaoke_ai_failed_format" = "Separacja nie powiodła się: %@";
 "karaoke_ai_download_dev_build" = "Wersje deweloperskie nie mogą pobrać modelu z App Store. Użyj wersji z TestFlight lub App Store.";
 "karaoke_ai_download_failed_format" = "Pobieranie nie powiodło się: %@";
+"asset_pack_download_not_started" = "System nie rozpoczął pobierania. Sprawdź połączenie z siecią i spróbuj ponownie.";
+"asset_pack_download_stalled" = "Pobieranie od dłuższego czasu nie postępuje. Sprawdź połączenie z siecią i spróbuj ponownie.";
 "karaoke_ai_preparing" = "Przygotowywanie…";
 "karaoke_ai_clear_cache_format" = "Wyczyść rozdzielone utwory (%@)";
 "karaoke_ai_remove_model" = "Usuń model AI";

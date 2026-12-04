@@ -5357,6 +5357,8 @@
 "karaoke_ai_failed_format" = "Ayırma başarısız: %@";
 "karaoke_ai_download_dev_build" = "Geliştirme sürümleri modeli App Store'dan indiremez. TestFlight veya App Store sürümünü kullanın.";
 "karaoke_ai_download_failed_format" = "İndirme başarısız: %@";
+"asset_pack_download_not_started" = "Sistem indirmeyi başlatmadı. Ağ bağlantınızı kontrol edip yeniden deneyin.";
+"asset_pack_download_stalled" = "İndirme uzun süredir ilerlemiyor. Ağ bağlantınızı kontrol edip yeniden deneyin.";
 "karaoke_ai_preparing" = "Hazırlanıyor…";
 "karaoke_ai_clear_cache_format" = "Ayrılmış şarkıları temizle (%@)";
 "karaoke_ai_remove_model" = "Yapay zekâ modelini kaldır";

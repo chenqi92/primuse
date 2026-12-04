@@ -94,16 +94,7 @@ enum LyricsAlignmentModel {
         if let located = locate() { return located }
         #if canImport(BackgroundAssets)
         if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            let pack = try await AppleHostedAssetPackResolver.assetPack(withID: assetPackID, manager: manager)
-            let watcher = Task {
-                for await update in manager.statusUpdates(forAssetPackWithID: assetPackID) {
-                    if case .downloading(_, let fraction) = update {
-                        progress(fraction.fractionCompleted)
-                    }
-                }
-            }
-            defer { watcher.cancel() }
-            try await manager.ensureLocalAvailability(of: pack, requireLatestVersion: false)
+            try await AppleHostedAssetPackResolver.ensureLocalAvailability(ofAssetPackWithID: assetPackID, manager: manager, progress: progress)
             if let located = locate() { return located }
         }
         #endif
@@ -795,11 +786,16 @@ extension WordLyricsAlignmentService {
             } catch is CancellationError {
                 self.modelState = .notDownloaded
             } catch {
-                self.modelFailureReason = error.localizedDescription
+                let nsError = error as NSError
+                plog("⚠️ WordAlign: model download failed channel=\(Bundle.main.distributionChannel.rawValue) domain=\(nsError.domain) code=\(nsError.code): \(String(describing: error))")
+                self.modelFailureReason = AssetPackDownloadFailureText.reason(for: error)
                 self.modelState = .failed
             }
         }
     }
+
+    /// 不再等这次下载,回到没下载的状态(系统那边要是还在下,下完了再点一次就是现成的)。
+    func cancelDownload() { downloadTask?.cancel() }
 
     func removeModel() async {
         downloadTask?.cancel()

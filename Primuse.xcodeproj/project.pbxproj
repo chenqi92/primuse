@@ -594,6 +594,7 @@
 		287112ACD7B473C32EF89924 /* PlatformShims.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AE10B90CF85FD450338F498 /* PlatformShims.swift */; };
 		2884064E4D5F393C6BEAC90D /* LibNFSSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C398182E0EA26C9CA640A99 /* LibNFSSession.swift */; };
 		288F5BD3EBB2A4FC33A36598 /* SongCommentService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C5D6431B58D2FF9990F9ECF /* SongCommentService.swift */; };
+		28AC578D21425F5AE22E87E2 /* AssetPackDownloadWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8867A0F302CCCE3D85C447EA /* AssetPackDownloadWatch.swift */; };
 		28E1B2A67479842A55E70EEC /* DetailPagesCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62142525A0636EE88FFFA8EB /* DetailPagesCatalogTests.swift */; };
 		28F4B34022CC7F173A4DE8A9 /* LyricPosterMotionPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3880989AB3DC0D23E77E1C60 /* LyricPosterMotionPolicy.swift */; };
 		2909C090AE7676CE1E7903A9 /* ArtistCatalogPagesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 432CBD1FDBCD7D8E8FD7916B /* ArtistCatalogPagesTests.swift */; };
@@ -5511,6 +5512,7 @@
 		884F5FB4C89A890CB031CFF1 /* PlaylistFamilyScaleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistFamilyScaleTests.swift; sourceTree = "<group>"; };
 		8852D31137149A5761C1F503 /* ar */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ar; path = ar.lproj/AudioCalibration.strings; sourceTree = "<group>"; };
 		885382639E1142410683CDD6 /* SavedSongTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedSongTransition.swift; sourceTree = "<group>"; };
+		8867A0F302CCCE3D85C447EA /* AssetPackDownloadWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssetPackDownloadWatch.swift; sourceTree = "<group>"; };
 		8870A7469BD84B6A7C0E46A9 /* ArtworkSongCatalogMemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkSongCatalogMemo.swift; sourceTree = "<group>"; };
 		8870ADF04E3AF4E4821C07B9 /* MainThreadStackSampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainThreadStackSampler.swift; sourceTree = "<group>"; };
 		88896440C49C8952BEB64BF8 /* AppleMusicLibraryAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMusicLibraryAccess.swift; sourceTree = "<group>"; };
@@ -8474,6 +8476,7 @@
 			children = (
 				91A56AD75750A4AF97CDC97C /* AppleHostedAssetPackResolver.swift */,
 				55C72EC90E87FD084CEDF0E0 /* AppReviewPromptPolicy.swift */,
+				8867A0F302CCCE3D85C447EA /* AssetPackDownloadWatch.swift */,
 				E39B66F7AEC39AA3425233A1 /* CarPlayArtworkCacheKey.swift */,
 				F283BF35B0456B6B5287D9FF /* CarPlayLayoutBlock.swift */,
 				7ACD9DC54A424067F7526592 /* CarPlayLayoutConfiguration.swift */,
@@ -11214,6 +11217,7 @@
 				01B2E02385C7BEF4B492E22D /* ArtworkImageNormalizationPolicy.swift in Sources */,
 				8AC0C216C24C515E83D0EF34 /* ArtworkStoreLimitPolicy.swift in Sources */,
 				04CBBDDBB0F09061B952DA2C /* ArtworkSwapPolicy.swift in Sources */,
+				28AC578D21425F5AE22E87E2 /* AssetPackDownloadWatch.swift in Sources */,
 				3C3DC1B627CED07AA80A0E78 /* AsyncOperationTimeout.swift in Sources */,
 				22168EDE85BBA7DC19AF0494 /* AsyncSlotGate.swift in Sources */,
 				1B9B1554521D744F3E328FBB /* AtomicBackupFileWriter.swift in Sources */,

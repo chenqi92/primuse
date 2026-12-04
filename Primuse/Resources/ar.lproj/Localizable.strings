@@ -5357,6 +5357,8 @@
 "karaoke_ai_failed_format" = "فشل فصل الصوت: %@";
 "karaoke_ai_download_dev_build" = "لا يمكن لإصدارات التطوير تنزيل النموذج من App Store. استخدم إصدار TestFlight أو App Store.";
 "karaoke_ai_download_failed_format" = "تعذّر التنزيل: %@";
+"asset_pack_download_not_started" = "لم يبدأ النظام التنزيل. تحقّق من الاتصال بالشبكة ثم أعد المحاولة.";
+"asset_pack_download_stalled" = "لم يتقدّم التنزيل لفترة طويلة. تحقّق من الاتصال بالشبكة ثم أعد المحاولة.";
 "karaoke_ai_preparing" = "جارٍ التحضير…";
 "karaoke_ai_clear_cache_format" = "مسح الأغاني المفصولة (%@)";
 "karaoke_ai_remove_model" = "إزالة نموذج الذكاء الاصطناعي";

@@ -91,16 +91,7 @@ enum KaraokeVocalModel {
         if isAvailableLocally() { return }
         #if canImport(BackgroundAssets)
         if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            let pack = try await AppleHostedAssetPackResolver.assetPack(withID: assetPackID, manager: manager)
-            let watcher = Task {
-                for await update in manager.statusUpdates(forAssetPackWithID: assetPackID) {
-                    if case .downloading(_, let fraction) = update {
-                        progress(fraction.fractionCompleted)
-                    }
-                }
-            }
-            defer { watcher.cancel() }
-            try await manager.ensureLocalAvailability(of: pack, requireLatestVersion: false)
+            try await AppleHostedAssetPackResolver.ensureLocalAvailability(ofAssetPackWithID: assetPackID, manager: manager, progress: progress)
             if isAvailableLocally() { return }
         }
         #endif
@@ -398,11 +389,7 @@ extension KaraokeSeparationService {
                 let nsError = error as NSError
                 let channel = Bundle.main.distributionChannel
                 plog("⚠️ Karaoke: vocal model download failed channel=\(channel.rawValue) domain=\(nsError.domain) code=\(nsError.code): \(String(describing: error))")
-                // App Store 托管的资源包只有 TestFlight 与 App Store 版本能下，Xcode 装的包
-                // 必然失败；直接说明，免得对着「重试」一遍遍点。
-                self.modelFailureReason = channel == .development
-                    ? String(localized: "karaoke_ai_download_dev_build")
-                    : String(format: String(localized: "karaoke_ai_download_failed_format"), error.localizedDescription)
+                self.modelFailureReason = AssetPackDownloadFailureText.reason(for: error)
                 self.modelState = .failed
             }
             self.downloadTask = nil

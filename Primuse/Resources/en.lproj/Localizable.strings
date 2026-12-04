@@ -5216,6 +5216,8 @@
 "karaoke_ai_failed_format" = "Separation failed: %@";
 "karaoke_ai_download_dev_build" = "Development builds can't download the model from the App Store. Use the TestFlight or App Store version.";
 "karaoke_ai_download_failed_format" = "Download failed: %@";
+"asset_pack_download_not_started" = "The system never started the download. Check your connection and try again.";
+"asset_pack_download_stalled" = "The download made no progress for a long time. Check your connection and try again.";
 "karaoke_ai_preparing" = "Preparing…";
 "karaoke_ai_clear_cache_format" = "Clear Separated Songs (%@)";
 "karaoke_ai_remove_model" = "Remove AI Model";

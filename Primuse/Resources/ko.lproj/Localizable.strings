@@ -5451,6 +5451,8 @@
 "karaoke_ai_failed_format" = "분리 실패: %@";
 "karaoke_ai_download_dev_build" = "개발 빌드에서는 App Store에서 모델을 다운로드할 수 없습니다. TestFlight 또는 App Store 버전을 사용하세요.";
 "karaoke_ai_download_failed_format" = "다운로드 실패: %@";
+"asset_pack_download_not_started" = "시스템이 다운로드를 시작하지 않았습니다. 네트워크 연결을 확인한 후 다시 시도하세요.";
+"asset_pack_download_stalled" = "다운로드가 오랫동안 진행되지 않았습니다. 네트워크 연결을 확인한 후 다시 시도하세요.";
 "karaoke_ai_preparing" = "준비 중…";
 "karaoke_ai_clear_cache_format" = "분리된 곡 삭제(%@)";
 "karaoke_ai_remove_model" = "AI 모델 삭제";

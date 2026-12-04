@@ -5451,6 +5451,8 @@
 "karaoke_ai_failed_format" = "Trennung fehlgeschlagen: %@";
 "karaoke_ai_download_dev_build" = "Entwicklungs-Builds können das Modell nicht aus dem App Store laden. Verwende die TestFlight- oder App-Store-Version.";
 "karaoke_ai_download_failed_format" = "Download fehlgeschlagen: %@";
+"asset_pack_download_not_started" = "Das System hat den Download nicht gestartet. Prüfe die Netzwerkverbindung und versuche es erneut.";
+"asset_pack_download_stalled" = "Der Download kommt seit Langem nicht voran. Prüfe die Netzwerkverbindung und versuche es erneut.";
 "karaoke_ai_preparing" = "Wird vorbereitet …";
 "karaoke_ai_clear_cache_format" = "Getrennte Titel löschen (%@)";
 "karaoke_ai_remove_model" = "KI-Modell entfernen";

@@ -5357,6 +5357,8 @@
 "karaoke_ai_failed_format" = "Не удалось отделить вокал: %@";
 "karaoke_ai_download_dev_build" = "Сборки для разработки не могут загрузить модель из App Store. Используйте версию из TestFlight или App Store.";
 "karaoke_ai_download_failed_format" = "Не удалось загрузить: %@";
+"asset_pack_download_not_started" = "Система так и не начала загрузку. Проверьте подключение к сети и повторите попытку.";
+"asset_pack_download_stalled" = "Загрузка долго не продвигается. Проверьте подключение к сети и повторите попытку.";
 "karaoke_ai_preparing" = "Подготовка…";
 "karaoke_ai_clear_cache_format" = "Очистить разделённые песни (%@)";
 "karaoke_ai_remove_model" = "Удалить модель ИИ";

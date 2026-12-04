@@ -138,16 +138,7 @@ enum LocalLyricsTranslationModel {
         if let located = locate(modelPack) { return located }
         #if canImport(BackgroundAssets)
         if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            let pack = try await AppleHostedAssetPackResolver.assetPack(withID: modelPack.assetPackID, manager: manager)
-            let watcher = Task {
-                for await update in manager.statusUpdates(forAssetPackWithID: modelPack.assetPackID) {
-                    if case .downloading(_, let fraction) = update {
-                        progress(fraction.fractionCompleted)
-                    }
-                }
-            }
-            defer { watcher.cancel() }
-            try await manager.ensureLocalAvailability(of: pack, requireLatestVersion: false)
+            try await AppleHostedAssetPackResolver.ensureLocalAvailability(ofAssetPackWithID: modelPack.assetPackID, manager: manager, progress: progress)
             if let located = locate(modelPack) { return located }
         }
         #endif
@@ -160,6 +151,18 @@ enum LocalLyricsTranslationModel {
             try? await manager.remove(assetPackWithID: pack.assetPackID)
         }
         #endif
+    }
+}
+
+/// 托管资源包(卡拉OK人声模型、离线翻译模型、逐字对齐模型)下载失败时给用户看的一句话。
+enum AssetPackDownloadFailureText {
+    static func reason(for error: any Error) -> String {
+        // App Store 托管的资源包只有 TestFlight 与 App Store 版本能下，Xcode 装的包必然失败；直接说明，免得对着「重试」一遍遍点。
+        if Bundle.main.distributionChannel == .development { return String(localized: "karaoke_ai_download_dev_build") }
+        let detail = (error as? AssetPackDownloadStalledError).map {
+            $0.didBegin ? String(localized: "asset_pack_download_stalled") : String(localized: "asset_pack_download_not_started")
+        } ?? error.localizedDescription
+        return String(format: String(localized: "karaoke_ai_download_failed_format"), detail)
     }
 }
 
@@ -436,9 +439,7 @@ extension LocalLyricsTranslationService {
                 let nsError = error as NSError
                 let channel = Bundle.main.distributionChannel
                 plog("⚠️ LocalTranslation: model download failed channel=\(channel.rawValue) domain=\(nsError.domain) code=\(nsError.code): \(String(describing: error))")
-                self.failureReasons[pack] = channel == .development
-                    ? String(localized: "karaoke_ai_download_dev_build")
-                    : String(format: String(localized: "karaoke_ai_download_failed_format"), error.localizedDescription)
+                self.failureReasons[pack] = AssetPackDownloadFailureText.reason(for: error)
                 self.states[pack] = .failed
             }
             self.downloadTasks[pack] = nil
