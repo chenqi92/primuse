@@ -40,20 +40,23 @@ extension ScraperManager {
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let requests = requests ?? ScrapeRequestMemo()
         var candidates: [ManualLyricsCandidate] = []
-        for config in settings.enabledSources where config.type.supportsManualLyricsCandidates {
+        let sources = settings.enabledSources.filter { $0.type.supportsManualLyricsCandidates }
+        for config in sources {
             guard !Task.isCancelled else { return [] }
+            let scope = requests.scope(.lyricsCandidates, config, title: title, artist: artist)
+            defer { scope.log() }
+            await prefetchLyricsCandidates(sources, from: config, title: title, artist: artist, album: album,
+                                           duration: duration, requests)
             if await isBackingOff(config) || isCircuitOpen(config) { continue }
             let scraper = getScraper(for: config)
             do {
                 if config.type == .amll || config.type == .lrclib {
-                    let search = try await requests.search(
-                        scraper, source: config, query: title, artist: artist, album: album,
-                        limit: config.type == .lrclib ? 20 : AMLLLyricsLookupPolicy.maximumLyricsFetches
-                    )
+                    let search = try await requests.search(scraper, scope, query: title, artist: artist, album: album,
+                                                           limit: Self.manualCandidateLimit(for: config.type))
                     registerSuccess(config)
                     for item in search.items {
                         try Task.checkCancellation()
-                        let fetched = try await scraper.getLyrics(externalId: item.externalId)
+                        let fetched = try await requests.lyrics(scraper, scope, id: item.externalId)
                         registerSuccess(config)
                         guard let fetched, let lines = parseLyrics(fetched), !lines.isEmpty,
                               (config.type == .lrclib || AMLLLyricsLookupPolicy.lyricsFit(
@@ -66,7 +69,7 @@ extension ScraperManager {
                     }
                 } else if let directScraper = scraper as? any DirectLyricsLookup {
                     let fetched = try await requests.directLyrics(
-                        directScraper, source: config, title: Self.cleanTitle(title), artist: artist, album: album, duration: duration
+                        directScraper, scope, title: Self.cleanTitle(title), artist: artist, album: album, duration: duration
                     )
                     registerSuccess(config)
                     guard let fetched, fetched.hasLyrics,
