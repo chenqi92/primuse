@@ -498,10 +498,11 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// ⌘Q 退出时窗口不一定先失去焦点(失焦才会走 `handleAppWillResignActive`),
-    /// 有声书听到哪里要在这里写掉。
+    /// 有声书听到哪里、播放会话(队列、位置、随机与循环)都要在这里写掉;会话平时在后台写,退出时等不到。
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppServices.shared.playerService.flushSpokenWordPosition()
+            AppServices.shared.playerService.persistPlaybackSession(flushImmediately: true)
             // 排在后台队列里还没落盘的目录写入, 退出前同步做完。
             AppServices.shared.musicLibrary.commitQueuedCatalogWritesBeforeExit()
             // 独占的设备和改过的位深在退出时还回去。
