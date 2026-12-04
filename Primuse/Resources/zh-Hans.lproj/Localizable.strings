@@ -7452,6 +7452,7 @@
 "diagnostics_crash_reports" = "崩溃与卡顿报告";
 "diagnostics_metric_reports" = "运行指标报告";
 "diagnostics_category_empty" = "暂无报告";
+"diagnostics_metric_summary_format" = "运行指标 %lld 份 · 系统每天自动记录，发送给作者时随诊断报告一起附上，保留 7 天";
 "diagnostics_logs_clear" = "清空日志";
 "diagnostics_logs_clear_confirm" = "确定要删除当前及历史日志吗？";
 "diagnostics_delete_report_confirm" = "确定要删除这份报告吗？";

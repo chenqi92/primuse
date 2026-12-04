@@ -7265,6 +7265,7 @@
 "diagnostics_crash_reports" = "Raporty awarii i zawieszeń";
 "diagnostics_metric_reports" = "Metryki działania";
 "diagnostics_category_empty" = "Brak raportów";
+"diagnostics_metric_summary_format" = "Metryki działania: %lld · System zapisuje je codziennie; są dołączane do raportów wysyłanych do autora i przechowywane przez 7 dni";
 "diagnostics_logs_clear" = "Wyczyść dzienniki";
 "diagnostics_logs_clear_confirm" = "Usunąć wszystkie bieżące i archiwalne dzienniki?";
 "diagnostics_delete_report_confirm" = "Usunąć ten raport?";

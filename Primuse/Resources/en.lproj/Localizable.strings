@@ -7121,6 +7121,7 @@
 "diagnostics_crash_reports" = "Crash and Hang Reports";
 "diagnostics_metric_reports" = "Runtime Metrics";
 "diagnostics_category_empty" = "No reports";
+"diagnostics_metric_summary_format" = "Runtime metrics: %lld · Recorded daily by the system, included with your reports when you send them to the author, kept for 7 days";
 "diagnostics_logs_clear" = "Clear Logs";
 "diagnostics_logs_clear_confirm" = "Delete all current and archived logs?";
 "diagnostics_delete_report_confirm" = "Delete this report?";

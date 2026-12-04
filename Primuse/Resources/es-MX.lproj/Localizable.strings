@@ -7265,6 +7265,7 @@
 "diagnostics_crash_reports" = "Informes de fallos y bloqueos";
 "diagnostics_metric_reports" = "Métricas de funcionamiento";
 "diagnostics_category_empty" = "No hay informes";
+"diagnostics_metric_summary_format" = "Métricas de funcionamiento: %lld · El sistema las registra cada día, se incluyen con los informes al enviarlos al autor y se conservan 7 días";
 "diagnostics_logs_clear" = "Borrar registros";
 "diagnostics_logs_clear_confirm" = "¿Eliminar todos los registros actuales y archivados?";
 "diagnostics_delete_report_confirm" = "¿Eliminar este informe?";

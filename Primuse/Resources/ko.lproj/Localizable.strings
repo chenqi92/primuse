@@ -7359,6 +7359,7 @@
 "diagnostics_crash_reports" = "충돌 및 멈춤 보고서";
 "diagnostics_metric_reports" = "실행 지표 보고서";
 "diagnostics_category_empty" = "보고서 없음";
+"diagnostics_metric_summary_format" = "실행 지표 %lld개 · 시스템이 매일 자동으로 기록하며, 개발자에게 보낼 때 진단 리포트와 함께 첨부되고 7일간 보관됩니다";
 "diagnostics_logs_clear" = "로그 지우기";
 "diagnostics_logs_clear_confirm" = "현재 및 보관된 로그를 모두 삭제할까요?";
 "diagnostics_delete_report_confirm" = "이 보고서를 삭제할까요?";

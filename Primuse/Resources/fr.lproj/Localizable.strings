@@ -7359,6 +7359,7 @@
 "diagnostics_crash_reports" = "Rapports de plantage et de blocage";
 "diagnostics_metric_reports" = "Mesures de fonctionnement";
 "diagnostics_category_empty" = "Aucun rapport";
+"diagnostics_metric_summary_format" = "Mesures de fonctionnement : %lld · Enregistrées chaque jour par le système, jointes aux rapports envoyés à l’auteur, conservées 7 jours";
 "diagnostics_logs_clear" = "Effacer les journaux";
 "diagnostics_logs_clear_confirm" = "Supprimer tous les journaux actuels et archivés ?";
 "diagnostics_delete_report_confirm" = "Supprimer ce rapport ?";

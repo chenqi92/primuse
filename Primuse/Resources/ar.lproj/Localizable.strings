@@ -7265,6 +7265,7 @@
 "diagnostics_crash_reports" = "تقارير الأعطال والتوقف";
 "diagnostics_metric_reports" = "مقاييس التشغيل";
 "diagnostics_category_empty" = "لا توجد تقارير";
+"diagnostics_metric_summary_format" = "مقاييس التشغيل: %lld · يسجّلها النظام تلقائيًا كل يوم، وتُرفق مع التقارير عند الإرسال إلى المطوّر، وتُحفظ 7 أيام";
 "diagnostics_logs_clear" = "مسح السجلات";
 "diagnostics_logs_clear_confirm" = "هل تريد حذف جميع السجلات الحالية والمؤرشفة؟";
 "diagnostics_delete_report_confirm" = "هل تريد حذف هذا التقرير؟";

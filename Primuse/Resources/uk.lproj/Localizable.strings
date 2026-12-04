@@ -7265,6 +7265,7 @@
 "diagnostics_crash_reports" = "Звіти про збої та зависання";
 "diagnostics_metric_reports" = "Показники роботи";
 "diagnostics_category_empty" = "Немає звітів";
+"diagnostics_metric_summary_format" = "Показники роботи: %lld · Система записує їх щодня; вони додаються до звітів під час надсилання автору й зберігаються 7 днів";
 "diagnostics_logs_clear" = "Очистити журнали";
 "diagnostics_logs_clear_confirm" = "Видалити всі поточні та архівні журнали?";
 "diagnostics_delete_report_confirm" = "Видалити цей звіт?";

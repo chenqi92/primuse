@@ -7265,6 +7265,7 @@
 "diagnostics_crash_reports" = "รายงานการขัดข้องและค้าง";
 "diagnostics_metric_reports" = "ตัวชี้วัดการทำงาน";
 "diagnostics_category_empty" = "ไม่มีรายงาน";
+"diagnostics_metric_summary_format" = "ตัวชี้วัดการทำงาน: %lld · ระบบบันทึกให้อัตโนมัติทุกวัน แนบไปพร้อมรายงานเมื่อส่งถึงผู้พัฒนา และเก็บไว้ 7 วัน";
 "diagnostics_logs_clear" = "ล้างบันทึก";
 "diagnostics_logs_clear_confirm" = "ลบบันทึกปัจจุบันและบันทึกเก่าทั้งหมดหรือไม่?";
 "diagnostics_delete_report_confirm" = "ลบรายงานนี้หรือไม่?";

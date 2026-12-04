@@ -7265,6 +7265,7 @@
 "diagnostics_crash_reports" = "क्रैश और हैंग रिपोर्ट";
 "diagnostics_metric_reports" = "रनटाइम मेट्रिक्स";
 "diagnostics_category_empty" = "कोई रिपोर्ट नहीं";
+"diagnostics_metric_summary_format" = "रनटाइम मेट्रिक्स: %lld · सिस्टम इन्हें हर दिन अपने आप दर्ज करता है, लेखक को भेजते समय रिपोर्टों के साथ जोड़ता है और 7 दिन तक रखता है";
 "diagnostics_logs_clear" = "लॉग मिटाएँ";
 "diagnostics_logs_clear_confirm" = "क्या सभी मौजूदा और पुराने लॉग मिटाना चाहते हैं?";
 "diagnostics_delete_report_confirm" = "क्या यह रिपोर्ट मिटाना चाहते हैं?";

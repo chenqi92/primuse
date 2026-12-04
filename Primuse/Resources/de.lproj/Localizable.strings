@@ -7359,6 +7359,7 @@
 "diagnostics_crash_reports" = "Absturz- und Hängerberichte";
 "diagnostics_metric_reports" = "Laufzeitmetriken";
 "diagnostics_category_empty" = "Keine Berichte";
+"diagnostics_metric_summary_format" = "Laufzeitmetriken: %lld · Täglich vom System aufgezeichnet, beim Senden an den Autor mit den Berichten mitgeschickt, 7 Tage aufbewahrt";
 "diagnostics_logs_clear" = "Protokolle löschen";
 "diagnostics_logs_clear_confirm" = "Alle aktuellen und archivierten Protokolle löschen?";
 "diagnostics_delete_report_confirm" = "Diesen Bericht löschen?";

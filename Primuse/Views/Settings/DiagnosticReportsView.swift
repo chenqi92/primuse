@@ -4,8 +4,8 @@ import PrimuseKit
 import PhotosUI
 #endif
 
-/// Settings → 关于 → 诊断报告。分类显示系统诊断与运行指标报告
-/// 列表,点击可以分享 (邮件 / AirDrop / 复制) 给开发者排查。报告全部本地
+/// Settings → 关于 → 诊断报告。列出系统的崩溃与卡顿报告,点击可以分享
+/// (邮件 / AirDrop / 复制) 给开发者排查;运行指标只显示一行份数。报告全部本地
 /// 存放,不会自动外发 —— 顶部的「发送给作者」按钮打开反馈页,由用户勾选内容后
 /// 亲手点发送、填好系统邮件草稿,或交给系统分享面板。
 struct DiagnosticReportsView: View {
@@ -86,7 +86,9 @@ struct DiagnosticReportsView: View {
         List {
             if service.collectsSystemReports {
                 reportSection(reports, title: String(localized: "diagnostics_crash_reports"))
-                reportSection(metricReports, title: String(localized: "diagnostics_metric_reports"))
+                if !metricReports.isEmpty {
+                    metricSummarySection
+                }
             }
             if !reports.isEmpty || !metricReports.isEmpty {
                 Section {
@@ -193,6 +195,19 @@ struct DiagnosticReportsView: View {
             Text(verbatim: "\(title) · \(items.count.formatted())")
         } footer: {
             if !items.isEmpty { Text("diagnostics_footer") }
+        }
+    }
+
+    /// 运行指标是系统每天投递的载荷,逐份列出来只有日期和大小,用户看不懂还越积越多;
+    /// 这里只留一行不可点的份数和去向。发给作者时照旧随诊断报告附上,「清空」也连它一起删。
+    private var metricSummarySection: some View {
+        Section {
+            Text(String(
+                format: String(localized: "diagnostics_metric_summary_format"),
+                metricReports.count
+            ))
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
         }
     }
 

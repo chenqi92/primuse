@@ -7265,6 +7265,7 @@
 "diagnostics_crash_reports" = "Relatórios de falhas e travamentos";
 "diagnostics_metric_reports" = "Métricas de execução";
 "diagnostics_category_empty" = "Nenhum relatório";
+"diagnostics_metric_summary_format" = "Métricas de execução: %lld · Registradas diariamente pelo sistema, incluídas com os relatórios ao enviar ao autor e mantidas por 7 dias";
 "diagnostics_logs_clear" = "Limpar logs";
 "diagnostics_logs_clear_confirm" = "Excluir todos os logs atuais e arquivados?";
 "diagnostics_delete_report_confirm" = "Excluir este relatório?";

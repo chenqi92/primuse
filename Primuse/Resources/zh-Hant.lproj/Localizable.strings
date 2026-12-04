@@ -7336,6 +7336,7 @@
 "diagnostics_crash_reports" = "當機與卡頓報告";
 "diagnostics_metric_reports" = "執行指標報告";
 "diagnostics_category_empty" = "暫無報告";
+"diagnostics_metric_summary_format" = "執行指標 %lld 份 · 系統每天自動記錄，傳送給作者時隨診斷報告一起附上，保留 7 天";
 "diagnostics_logs_clear" = "清除日誌";
 "diagnostics_logs_clear_confirm" = "確定要刪除目前及歷史日誌嗎？";
 "diagnostics_delete_report_confirm" = "確定要刪除這份報告嗎？";

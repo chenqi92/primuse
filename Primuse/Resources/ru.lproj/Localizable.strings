@@ -7265,6 +7265,7 @@
 "diagnostics_crash_reports" = "Отчёты о сбоях и зависаниях";
 "diagnostics_metric_reports" = "Показатели работы";
 "diagnostics_category_empty" = "Нет отчётов";
+"diagnostics_metric_summary_format" = "Показатели работы: %lld · Система записывает их ежедневно; они прикладываются к отчётам при отправке автору и хранятся 7 дней";
 "diagnostics_logs_clear" = "Очистить журналы";
 "diagnostics_logs_clear_confirm" = "Удалить все текущие и архивные журналы?";
 "diagnostics_delete_report_confirm" = "Удалить этот отчёт?";

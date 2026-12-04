@@ -7265,6 +7265,7 @@
 "diagnostics_crash_reports" = "Çökme ve Donma Raporları";
 "diagnostics_metric_reports" = "Çalışma Ölçümleri";
 "diagnostics_category_empty" = "Rapor yok";
+"diagnostics_metric_summary_format" = "Çalışma ölçümleri: %lld · Sistem her gün otomatik kaydeder; raporlar geliştiriciye gönderilirken eklenir ve 7 gün saklanır";
 "diagnostics_logs_clear" = "Günlükleri Temizle";
 "diagnostics_logs_clear_confirm" = "Mevcut ve arşivlenmiş tüm günlükler silinsin mi?";
 "diagnostics_delete_report_confirm" = "Bu rapor silinsin mi?";
