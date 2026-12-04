@@ -8660,7 +8660,12 @@
 "palveni_connect_sign_in" = "로그인";
 "palveni_connect_account_section" = "계정";
 "palveni_connect_data_relay_footer" = "데이터 릴레이 할당량이 없으면 음악은 노드와의 직접 연결로만 전송됩니다.";
-"palveni_connect_sign_in_primuse_ai_footer" = "Apple 계정에 연결된 Primuse AI 계정을 사용합니다. 처음 로그인할 때 Palveni Connect 계정이 만들어집니다.";
+"palveni_connect_sign_in_primuse_ai_footer" = "이것만 하면 되며 별도 계정은 필요 없습니다. Primuse AI로 처음 로그인할 때 Palveni Connect 계정이 만들어집니다.";
+"palveni_connect_sign_in_password_choice" = "사용자 이름과 암호로 로그인";
+"palveni_connect_sign_in_password_choice_hint" = "Palveni Connect 계정이 있나요?";
+"palveni_connect_sign_in_primuse_ai_needs_ai" = "Primuse AI로 로그인하려면 '지능형 기능' 설정에서 내장 AI를 켜세요.";
+"palveni_connect_sign_in_primuse_ai_unavailable" = "이 기기나 지역에서는 Primuse AI로 로그인할 수 없습니다.";
+"palveni_connect_sign_in_operator_footer" = "이 서버의 계정은 운영자가 만듭니다. 운영자에게 받은 사용자 이름과 암호로 로그인하세요.";
 "palveni_connect_primuse_ai_title" = "Primuse AI 계정";
 "palveni_connect_primuse_ai_linked" = "연결됨";
 "palveni_connect_primuse_ai_not_linked" = "연결 안 됨";

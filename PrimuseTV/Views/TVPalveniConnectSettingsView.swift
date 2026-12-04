@@ -3,8 +3,8 @@ import PalveniConnect
 import PrimuseKit
 import SwiftUI
 
-/// Apple TV 的「Palveni Connect」设置页。Apple TV 自己登录、自己注册成一台设备:控制端地址、登录(内置 AI
-/// 能用时一键用 primuse-ai 账号,否则账号密码)、账号与数据中转额度、节点列表、加节点和这台设备的名字。
+/// Apple TV 的「Palveni Connect」设置页。Apple TV 自己登录、自己注册成一台设备:控制端地址、登录(默认控制端上
+/// Primuse AI 和账号密码二选一,自建控制端只有账号密码)、账号与数据中转额度、节点列表、加节点和这台设备的名字。
 struct TVPalveniConnectSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(MusicIntelligenceService.self) private var intelligence
@@ -13,6 +13,7 @@ struct TVPalveniConnectSettingsView: View {
     @State private var serverError: String?
     @State private var username = ""
     @State private var password = ""
+    @State private var showsPasswordSignIn = false
     @State private var nodeCode = ""
     @State private var deviceNameText = ""
     @State private var confirmsSignOut = false
@@ -139,44 +140,84 @@ struct TVPalveniConnectSettingsView: View {
                     isEnabled: !service.isBusy
                 ) { confirmsSignOut = true }
             } else {
-                if PalveniConnectService.canSignInWithPrimuseAI(intelligence) {
-                    TVAIActionRow(
-                        icon: "sparkles",
-                        title: String(localized: "palveni_connect_sign_in_primuse_ai"),
-                        subtitle: String(localized: "palveni_connect_sign_in_primuse_ai_footer"),
-                        isEnabled: !service.isBusy
-                    ) {
-                        let relay = intelligence.primuseRelayClient
-                        Task { _ = await service.signInWithPrimuseAI(using: relay) }
-                    }
-                    TVAIDivider()
-                }
-                VStack(alignment: .leading, spacing: 16) {
-                    TVTextFieldBox {
-                        TextField(String(localized: "palveni_connect_username"), text: $username)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    }
-                    TVTextFieldBox {
-                        SecureField(String(localized: "palveni_connect_password"), text: $password)
-                    }
-                    TVPillButton(title: String(localized: "palveni_connect_sign_in"), systemImage: "person.badge.key") {
-                        let name = username
-                        let secret = password
-                        Task {
-                            if await service.signIn(username: name, password: secret) { password = "" }
-                        }
-                    }
-                    .disabled(service.isBusy || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
-                }
-                .padding(.horizontal, 22)
-                .padding(.vertical, 20)
+                signInRows
             }
             if let error = service.lastError {
                 TVAIDivider()
                 TVAINoteRow(icon: "exclamationmark.triangle", tint: TVColor.warn, text: error)
             }
         }
+    }
+
+    /// 没登录时的登录表单,规则和 iPhone、Mac 一样(见 `PalveniConnectSignInOptions`):能用 Primuse AI 时它是
+    /// 主按钮,账号密码收在下面一行里按一下才展开;否则直接是账号密码,上面写为什么没有 Primuse AI 或者账号找谁要。
+    @ViewBuilder
+    private var signInRows: some View {
+        let options = PalveniConnectSignInOptions(
+            isDefaultServer: service.usesDefaultServer,
+            primuseAI: .init(
+                canSignIn: PalveniConnectService.canSignInWithPrimuseAI(intelligence),
+                builtInAI: intelligence.builtInQuotaAccess
+            )
+        )
+        let note = String(localized: String.LocalizationValue(options.note.localizationKey))
+        if options.offersPrimuseAI {
+            VStack(alignment: .leading, spacing: 14) {
+                TVPillButton(
+                    title: String(localized: "palveni_connect_sign_in_primuse_ai"),
+                    systemImage: "sparkles",
+                    style: .solid
+                ) {
+                    let relay = intelligence.primuseRelayClient
+                    Task { _ = await service.signInWithPrimuseAI(using: relay) }
+                }
+                .disabled(service.isBusy)
+                Text(note)
+                    .tvFont(.meta)
+                    .foregroundStyle(TVColor.textFaint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 20)
+        } else {
+            TVAINoteRow(icon: "info.circle", tint: TVColor.textMuted, text: note)
+        }
+        TVAIDivider()
+        if options.collapsesPassword {
+            TVAIActionRow(
+                icon: "person.badge.key",
+                title: String(localized: "palveni_connect_sign_in_password_choice"),
+                subtitle: String(localized: "palveni_connect_sign_in_password_choice_hint"),
+                trailing: showsPasswordSignIn ? "chevron.up" : "chevron.down"
+            ) { showsPasswordSignIn.toggle() }
+        }
+        if !options.collapsesPassword || showsPasswordSignIn {
+            if options.collapsesPassword { TVAIDivider() }
+            passwordSignInFields
+        }
+    }
+
+    private var passwordSignInFields: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            TVTextFieldBox {
+                TextField(String(localized: "palveni_connect_username"), text: $username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            TVTextFieldBox {
+                SecureField(String(localized: "palveni_connect_password"), text: $password)
+            }
+            TVPillButton(title: String(localized: "palveni_connect_sign_in"), systemImage: "person.badge.key") {
+                let name = username
+                let secret = password
+                Task {
+                    if await service.signIn(username: name, password: secret) { password = "" }
+                }
+            }
+            .disabled(service.isBusy || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 20)
     }
 
     /// 登录着时关联 Primuse AI:能用 Primuse AI 或者已经关联时才出现,和 iPhone、Mac 一样。

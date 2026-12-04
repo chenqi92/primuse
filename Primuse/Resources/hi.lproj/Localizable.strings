@@ -8566,7 +8566,12 @@
 "palveni_connect_sign_in" = "साइन इन करें";
 "palveni_connect_account_section" = "खाता";
 "palveni_connect_data_relay_footer" = "डेटा रिले कोटा न होने पर संगीत सिर्फ़ आपके नोड से सीधे कनेक्शन के ज़रिए आता है।";
-"palveni_connect_sign_in_primuse_ai_footer" = "आपके Apple खाते से जुड़ा Primuse AI खाता इस्तेमाल होता है। पहली बार में Palveni Connect खाता बन जाता है।";
+"palveni_connect_sign_in_primuse_ai_footer" = "बस इतना ही करना है, अलग खाते की ज़रूरत नहीं। Primuse AI से पहली बार साइन इन करने पर आपका Palveni Connect खाता बन जाता है।";
+"palveni_connect_sign_in_password_choice" = "उपयोगकर्ता नाम और पासवर्ड से साइन इन करें";
+"palveni_connect_sign_in_password_choice_hint" = "क्या आपके पास Palveni Connect खाता है?";
+"palveni_connect_sign_in_primuse_ai_needs_ai" = "Primuse AI से साइन इन करने के लिए इंटेलिजेंस सेटिंग में अंतर्निहित एआई चालू करें।";
+"palveni_connect_sign_in_primuse_ai_unavailable" = "इस डिवाइस या इस क्षेत्र में Primuse AI से साइन इन उपलब्ध नहीं है।";
+"palveni_connect_sign_in_operator_footer" = "इस सर्वर पर खाते उसका संचालक बनाता है। उनसे मिले उपयोगकर्ता नाम और पासवर्ड से साइन इन करें।";
 "palveni_connect_primuse_ai_title" = "Primuse AI खाता";
 "palveni_connect_primuse_ai_linked" = "जुड़ा हुआ";
 "palveni_connect_primuse_ai_not_linked" = "नहीं जुड़ा";

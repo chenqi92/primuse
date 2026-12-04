@@ -115,6 +115,10 @@ extension PalveniConnectService {
     var isConfigured: Bool { controlURL != nil }
     var isSignedIn: Bool { username != nil }
     var isBusy: Bool { activity != nil }
+    /// 用的是 App 带的默认控制端。只有它认 Primuse AI 的登录票据,自建的控制端不给这个选项。
+    var usesDefaultServer: Bool {
+        PalveniConnectSignInOptions.isDefaultServer(controlURL, bundled: Self.bundledControlURL)
+    }
 
     /// 内置 AI 开着、同意过、这台设备和所在地区都能用:可以用 primuse-ai 一键登录。
     static func canSignInWithPrimuseAI(_ intelligence: MusicIntelligenceService) -> Bool {

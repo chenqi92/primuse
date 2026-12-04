@@ -8422,7 +8422,12 @@
 "palveni_connect_sign_in" = "Sign In";
 "palveni_connect_account_section" = "Account";
 "palveni_connect_data_relay_footer" = "Without a data relay allowance, music only travels over a direct connection to your node.";
-"palveni_connect_sign_in_primuse_ai_footer" = "Uses the Primuse AI account linked to your Apple Account. A Palveni Connect account is created the first time.";
+"palveni_connect_sign_in_primuse_ai_footer" = "That’s all you need: no separate account. Your Palveni Connect account is set up the first time you sign in with Primuse AI.";
+"palveni_connect_sign_in_password_choice" = "Sign In with Username and Password";
+"palveni_connect_sign_in_password_choice_hint" = "Have a Palveni Connect account?";
+"palveni_connect_sign_in_primuse_ai_needs_ai" = "Signing in with Primuse AI needs built-in AI turned on in Intelligence settings.";
+"palveni_connect_sign_in_primuse_ai_unavailable" = "Signing in with Primuse AI isn’t available on this device or in this region.";
+"palveni_connect_sign_in_operator_footer" = "Accounts on this server are created by its operator. Sign in with the username and password they gave you.";
 "palveni_connect_primuse_ai_title" = "Primuse AI Account";
 "palveni_connect_primuse_ai_linked" = "Linked";
 "palveni_connect_primuse_ai_not_linked" = "Not Linked";

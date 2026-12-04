@@ -8566,7 +8566,12 @@
 "palveni_connect_sign_in" = "Увійти";
 "palveni_connect_account_section" = "Обліковий запис";
 "palveni_connect_data_relay_footer" = "Без квоти на ретрансляцію даних музика передається лише прямим з’єднанням із вашим вузлом.";
-"palveni_connect_sign_in_primuse_ai_footer" = "Використовується обліковий запис Primuse AI, пов’язаний з вашим обліковим записом Apple. Під час першого входу створюється обліковий запис Palveni Connect.";
+"palveni_connect_sign_in_primuse_ai_footer" = "Більше нічого не потрібно, окремий обліковий запис не потрібен. Обліковий запис Palveni Connect створюється під час першого входу через Primuse AI.";
+"palveni_connect_sign_in_password_choice" = "Увійти з ім’ям користувача та паролем";
+"palveni_connect_sign_in_password_choice_hint" = "Маєте обліковий запис Palveni Connect?";
+"palveni_connect_sign_in_primuse_ai_needs_ai" = "Щоб входити через Primuse AI, увімкніть вбудований ШІ в налаштуваннях «Інтелект».";
+"palveni_connect_sign_in_primuse_ai_unavailable" = "Вхід через Primuse AI недоступний на цьому пристрої або в цьому регіоні.";
+"palveni_connect_sign_in_operator_footer" = "Облікові записи на цьому сервері створює його власник. Увійдіть з ім’ям користувача та паролем, які він вам надав.";
 "palveni_connect_primuse_ai_title" = "Обліковий запис Primuse AI";
 "palveni_connect_primuse_ai_linked" = "Пов’язано";
 "palveni_connect_primuse_ai_not_linked" = "Не пов’язано";
