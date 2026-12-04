@@ -8563,6 +8563,15 @@
 "palveni_connect_account_section" = "Hesap";
 "palveni_connect_data_relay_footer" = "Veri aktarım kotası olmadan müzik yalnızca düğümünüzle doğrudan bağlantı üzerinden gelir.";
 "palveni_connect_sign_in_primuse_ai_footer" = "Apple hesabınıza bağlı Primuse AI hesabını kullanır. İlk seferde bir Palveni Connect hesabı oluşturulur.";
+"palveni_connect_primuse_ai_title" = "Primuse AI Hesabı";
+"palveni_connect_primuse_ai_linked" = "Bağlı";
+"palveni_connect_primuse_ai_not_linked" = "Bağlı Değil";
+"palveni_connect_link_primuse_ai" = "Primuse AI Hesabını Bağla";
+"palveni_connect_unlink_primuse_ai" = "Primuse AI Bağlantısını Kaldır";
+"palveni_connect_unlink_primuse_ai_confirm" = "Bağlantı kaldırıldıktan sonra Primuse AI ile giriş bu hesabı artık açmaz.";
+"palveni_connect_link_primuse_ai_footer" = "Primuse AI hesabınız bağlandığında, herhangi bir cihazda Primuse AI ile giriş yapmak bu hesabı düğümleri ve paylaşımlarıyla birlikte açar.";
+"palveni_connect_link_conflict" = "Bu Primuse AI hesabı zaten başka bir Palveni Connect hesabına giriş için kullanılıyor, bu yüzden buraya bağlanamaz.";
+"palveni_connect_unlink_only_way" = "Bu, bu hesaba girişin tek yolu olduğu için bağlantı kaldırılamaz.";
 "palveni_connect_node_shared_by_format" = "Paylaşan: %@";
 "palveni_connect_nodes_refresh" = "Yenile";
 "palveni_connect_nodes_section" = "Düğümler";

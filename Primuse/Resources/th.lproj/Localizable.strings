@@ -8563,6 +8563,15 @@
 "palveni_connect_account_section" = "บัญชี";
 "palveni_connect_data_relay_footer" = "หากไม่มีโควตารีเลย์ข้อมูล เพลงจะส่งผ่านการเชื่อมต่อโดยตรงกับโหนดของคุณเท่านั้น";
 "palveni_connect_sign_in_primuse_ai_footer" = "ใช้บัญชี Primuse AI ที่เชื่อมกับบัญชี Apple ของคุณ ระบบจะสร้างบัญชี Palveni Connect ให้ในครั้งแรก";
+"palveni_connect_primuse_ai_title" = "บัญชี Primuse AI";
+"palveni_connect_primuse_ai_linked" = "เชื่อมแล้ว";
+"palveni_connect_primuse_ai_not_linked" = "ยังไม่ได้เชื่อม";
+"palveni_connect_link_primuse_ai" = "เชื่อมบัญชี Primuse AI";
+"palveni_connect_unlink_primuse_ai" = "เลิกเชื่อม Primuse AI";
+"palveni_connect_unlink_primuse_ai_confirm" = "หลังเลิกเชื่อม การลงชื่อเข้าด้วย Primuse AI จะไม่เปิดบัญชีนี้อีก";
+"palveni_connect_link_primuse_ai_footer" = "เมื่อเชื่อมบัญชี Primuse AI แล้ว การลงชื่อเข้าด้วย Primuse AI บนอุปกรณ์ใดก็ตามจะเปิดบัญชีนี้ พร้อมโหนดและการแชร์ทั้งหมด";
+"palveni_connect_link_conflict" = "บัญชี Primuse AI นี้ใช้ลงชื่อเข้าบัญชี Palveni Connect อื่นอยู่แล้ว จึงเชื่อมที่นี่ไม่ได้";
+"palveni_connect_unlink_only_way" = "นี่เป็นวิธีเดียวที่ใช้ลงชื่อเข้าบัญชีนี้ จึงเลิกเชื่อมไม่ได้";
 "palveni_connect_node_shared_by_format" = "แชร์โดย %@";
 "palveni_connect_nodes_refresh" = "รีเฟรช";
 "palveni_connect_nodes_section" = "โหนด";

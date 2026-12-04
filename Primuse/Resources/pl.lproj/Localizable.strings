@@ -8563,6 +8563,15 @@
 "palveni_connect_account_section" = "Konto";
 "palveni_connect_data_relay_footer" = "Bez limitu przekaźnika danych muzyka płynie tylko przez bezpośrednie połączenie z Twoim węzłem.";
 "palveni_connect_sign_in_primuse_ai_footer" = "Używa konta Primuse AI powiązanego z Twoim kontem Apple. Przy pierwszym logowaniu tworzone jest konto Palveni Connect.";
+"palveni_connect_primuse_ai_title" = "Konto Primuse AI";
+"palveni_connect_primuse_ai_linked" = "Powiązane";
+"palveni_connect_primuse_ai_not_linked" = "Niepowiązane";
+"palveni_connect_link_primuse_ai" = "Powiąż konto Primuse AI";
+"palveni_connect_unlink_primuse_ai" = "Odłącz Primuse AI";
+"palveni_connect_unlink_primuse_ai_confirm" = "Po odłączeniu logowanie przez Primuse AI nie będzie już otwierać tego konta.";
+"palveni_connect_link_primuse_ai_footer" = "Po powiązaniu konta Primuse AI logowanie przez Primuse AI na dowolnym urządzeniu otwiera to konto razem z jego węzłami i udostępnieniami.";
+"palveni_connect_link_conflict" = "To konto Primuse AI służy już do logowania na inne konto Palveni Connect, więc nie można go tu powiązać.";
+"palveni_connect_unlink_only_way" = "To jedyny sposób logowania na to konto, więc nie można go odłączyć.";
 "palveni_connect_node_shared_by_format" = "Udostępnione przez: %@";
 "palveni_connect_nodes_refresh" = "Odśwież";
 "palveni_connect_nodes_section" = "Węzły";

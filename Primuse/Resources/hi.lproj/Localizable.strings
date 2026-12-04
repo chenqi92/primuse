@@ -8563,6 +8563,15 @@
 "palveni_connect_account_section" = "खाता";
 "palveni_connect_data_relay_footer" = "डेटा रिले कोटा न होने पर संगीत सिर्फ़ आपके नोड से सीधे कनेक्शन के ज़रिए आता है।";
 "palveni_connect_sign_in_primuse_ai_footer" = "आपके Apple खाते से जुड़ा Primuse AI खाता इस्तेमाल होता है। पहली बार में Palveni Connect खाता बन जाता है।";
+"palveni_connect_primuse_ai_title" = "Primuse AI खाता";
+"palveni_connect_primuse_ai_linked" = "जुड़ा हुआ";
+"palveni_connect_primuse_ai_not_linked" = "नहीं जुड़ा";
+"palveni_connect_link_primuse_ai" = "Primuse AI खाता जोड़ें";
+"palveni_connect_unlink_primuse_ai" = "Primuse AI को अलग करें";
+"palveni_connect_unlink_primuse_ai_confirm" = "अलग करने के बाद Primuse AI से साइन इन करने पर यह खाता नहीं खुलेगा।";
+"palveni_connect_link_primuse_ai_footer" = "Primuse AI खाता जुड़ने पर किसी भी डिवाइस पर Primuse AI से साइन इन करने से यही खाता खुलता है, इसके नोड और शेयर के साथ।";
+"palveni_connect_link_conflict" = "यह Primuse AI खाता पहले से किसी दूसरे Palveni Connect खाते में साइन इन के लिए इस्तेमाल हो रहा है, इसलिए इसे यहाँ नहीं जोड़ा जा सकता।";
+"palveni_connect_unlink_only_way" = "इस खाते में साइन इन करने का यही एकमात्र तरीका है, इसलिए इसे अलग नहीं किया जा सकता।";
 "palveni_connect_node_shared_by_format" = "%@ ने शेयर किया";
 "palveni_connect_nodes_refresh" = "रीफ़्रेश करें";
 "palveni_connect_nodes_section" = "नोड";

@@ -8658,6 +8658,15 @@
 "palveni_connect_account_section" = "アカウント";
 "palveni_connect_data_relay_footer" = "データリレーの割り当てがない場合、音楽はノードとの直接接続でのみ転送されます。";
 "palveni_connect_sign_in_primuse_ai_footer" = "Apple アカウントに関連付けられた Primuse AI アカウントを使用します。初回に Palveni Connect アカウントが作成されます。";
+"palveni_connect_primuse_ai_title" = "Primuse AI アカウント";
+"palveni_connect_primuse_ai_linked" = "関連付け済み";
+"palveni_connect_primuse_ai_not_linked" = "未関連付け";
+"palveni_connect_link_primuse_ai" = "Primuse AI アカウントを関連付ける";
+"palveni_connect_unlink_primuse_ai" = "Primuse AI の関連付けを解除";
+"palveni_connect_unlink_primuse_ai_confirm" = "関連付けを解除すると、Primuse AI でサインインしてもこのアカウントには入らなくなります。";
+"palveni_connect_link_primuse_ai_footer" = "Primuse AI アカウントを関連付けると、どのデバイスで Primuse AI でサインインしてもこのアカウントに入り、ノードや共有もそのまま使えます。";
+"palveni_connect_link_conflict" = "この Primuse AI アカウントはすでに別の Palveni Connect アカウントのサインイン方法になっているため、ここには関連付けられません。";
+"palveni_connect_unlink_only_way" = "これはこのアカウントの唯一のサインイン方法のため、関連付けを解除できません。";
 "palveni_connect_node_shared_by_format" = "%@ が共有";
 "palveni_connect_nodes_refresh" = "更新";
 "palveni_connect_nodes_section" = "ノード";

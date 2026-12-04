@@ -8657,6 +8657,15 @@
 "palveni_connect_account_section" = "계정";
 "palveni_connect_data_relay_footer" = "데이터 릴레이 할당량이 없으면 음악은 노드와의 직접 연결로만 전송됩니다.";
 "palveni_connect_sign_in_primuse_ai_footer" = "Apple 계정에 연결된 Primuse AI 계정을 사용합니다. 처음 로그인할 때 Palveni Connect 계정이 만들어집니다.";
+"palveni_connect_primuse_ai_title" = "Primuse AI 계정";
+"palveni_connect_primuse_ai_linked" = "연결됨";
+"palveni_connect_primuse_ai_not_linked" = "연결 안 됨";
+"palveni_connect_link_primuse_ai" = "Primuse AI 계정 연결";
+"palveni_connect_unlink_primuse_ai" = "Primuse AI 연결 해제";
+"palveni_connect_unlink_primuse_ai_confirm" = "연결을 해제하면 Primuse AI로 로그인해도 더 이상 이 계정으로 들어오지 않습니다.";
+"palveni_connect_link_primuse_ai_footer" = "Primuse AI 계정을 연결하면 어느 기기에서든 Primuse AI로 로그인할 때 이 계정으로 들어오며, 노드와 공유도 그대로입니다.";
+"palveni_connect_link_conflict" = "이 Primuse AI 계정은 이미 다른 Palveni Connect 계정의 로그인 방법이라 여기에 연결할 수 없습니다.";
+"palveni_connect_unlink_only_way" = "이 계정의 유일한 로그인 방법이라 연결을 해제할 수 없습니다.";
 "palveni_connect_node_shared_by_format" = "%@ 님이 공유함";
 "palveni_connect_nodes_refresh" = "새로 고침";
 "palveni_connect_nodes_section" = "노드";

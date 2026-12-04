@@ -24,6 +24,8 @@ final class PalveniConnectService {
     private(set) var username: String?
     /// 账号有没有数据中转额度;还没问到时为 nil。
     private(set) var dataRelay: Bool?
+    /// Primuse AI 账号关联到这个账号没有(关联后在别的设备上用 Primuse AI 登录也进这个账号);还没问到时为 nil。
+    private(set) var primuseAILinked: Bool?
     private(set) var activity: Activity?
     private(set) var isLoadingNodes = false
     private(set) var nodes: [ConnectNode] = []
@@ -67,6 +69,7 @@ extension PalveniConnectService {
         case approvingNode
         case creatingEnrollKey
         case renamingDevice
+        case linkingIdentity
     }
 
     static let shared = PalveniConnectService()
@@ -162,6 +165,7 @@ extension PalveniConnectService {
         do {
             let user = try await client.me()
             remember(user)
+            await refreshIdentities()
             await refreshNodes()
         } catch ConnectError.Unauthorized {
             await sessionExpired()
@@ -222,6 +226,7 @@ extension PalveniConnectService {
                 keychain: keychain
             )
             await adopt(client, user: session.user)
+            await refreshIdentities()
             await refreshNodes()
             return true
         } catch {
@@ -246,12 +251,68 @@ extension PalveniConnectService {
             let device = try await client.registerDevice(name: deviceName, platform: Self.platform)
             try keychain.setDeviceId(device.id)
             await adopt(client, user: session.user)
+            primuseAILinked = true
             await refreshNodes()
             return true
         } catch {
             lastError = Self.ticketSignInMessage(for: error)
             plog("🔗 Palveni Connect primuse-ai sign-in failed: \(error.localizedDescription)")
             return false
+        }
+    }
+
+    /// 把 Primuse AI 账号关联到现在登录的账号:以后在任何设备上用 Primuse AI 登录,进的都是这个账号,
+    /// 节点和共享都在。
+    func linkPrimuseAI(using relay: PrimuseAIRelayClient) async -> Bool {
+        guard let client, activity == nil else { return false }
+        activity = .linkingIdentity
+        lastError = nil
+        defer { activity = nil }
+        do {
+            let ticket = try await relay.connectTicket()
+            try await client.linkIdentity(provider: Self.primuseAIProvider, ticket: ticket.ticket)
+            primuseAILinked = true
+            return true
+        } catch ConnectError.Unauthorized {
+            await sessionExpired()
+        } catch ConnectError.Server(let status, _) where status == 409 {
+            // 这个 Primuse AI 账号已经是另一个 Palveni Connect 账号的登录方式(例如之前直接用它登录过)。
+            lastError = String(localized: "palveni_connect_link_conflict")
+        } catch {
+            lastError = Self.ticketSignInMessage(for: error)
+            plog("🔗 Palveni Connect primuse-ai link failed: \(error.localizedDescription)")
+        }
+        return false
+    }
+
+    /// 不再让 Primuse AI 登录进这个账号。账号没有密码、Primuse AI 又是唯一的登录方式时控制端会拒绝。
+    func unlinkPrimuseAI() async -> Bool {
+        guard let client, activity == nil else { return false }
+        activity = .linkingIdentity
+        lastError = nil
+        defer { activity = nil }
+        do {
+            try await client.unlinkIdentity(provider: Self.primuseAIProvider)
+            primuseAILinked = false
+            return true
+        } catch ConnectError.Unauthorized {
+            await sessionExpired()
+        } catch ConnectError.Server(let status, _) where status == 400 {
+            lastError = String(localized: "palveni_connect_unlink_only_way")
+        } catch {
+            lastError = PalveniConnectEndpointPool.message(for: error)
+        }
+        return false
+    }
+
+    /// 问一遍这个账号关联了哪些外部账号;问不到(断网、旧控制端)时保持原样。
+    func refreshIdentities() async {
+        guard let client else { return }
+        do {
+            let identities = try await client.identities()
+            primuseAILinked = identities.contains { $0.provider == Self.primuseAIProvider }
+        } catch {
+            plog("🔗 Palveni Connect: identity list failed: \(error.localizedDescription)")
         }
     }
 
@@ -368,6 +429,7 @@ extension PalveniConnectService {
     private func forgetAccount() {
         username = nil
         dataRelay = nil
+        primuseAILinked = nil
         nodes = []
         nodesLoadedAt = nil
         enrollKey = nil

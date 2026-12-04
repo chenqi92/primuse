@@ -16,6 +16,7 @@ struct TVPalveniConnectSettingsView: View {
     @State private var nodeCode = ""
     @State private var deviceNameText = ""
     @State private var confirmsSignOut = false
+    @State private var confirmsUnlink = false
 
     private var service: PalveniConnectService { .shared }
 
@@ -71,6 +72,16 @@ struct TVPalveniConnectSettingsView: View {
             }
             Button(String(localized: "cancel"), role: .cancel) {}
         }
+        .confirmationDialog(
+            String(localized: "palveni_connect_unlink_primuse_ai_confirm"),
+            isPresented: $confirmsUnlink,
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "palveni_connect_unlink_primuse_ai"), role: .destructive) {
+                Task { _ = await service.unlinkPrimuseAI() }
+            }
+            Button(String(localized: "cancel"), role: .cancel) {}
+        }
         .accessibilityIdentifier("tv.palveniConnect.settings")
     }
 
@@ -120,6 +131,7 @@ struct TVPalveniConnectSettingsView: View {
                 TVAIDivider()
                 TVAINoteRow(icon: "arrow.triangle.branch", tint: TVColor.textMuted, text: dataRelayText)
                 TVAIDivider()
+                primuseAILinkRows
                 TVAIActionRow(
                     icon: "rectangle.portrait.and.arrow.right",
                     title: String(localized: "palveni_connect_sign_out"),
@@ -164,6 +176,33 @@ struct TVPalveniConnectSettingsView: View {
                 TVAIDivider()
                 TVAINoteRow(icon: "exclamationmark.triangle", tint: TVColor.warn, text: error)
             }
+        }
+    }
+
+    /// 登录着时关联 Primuse AI:能用 Primuse AI 或者已经关联时才出现,和 iPhone、Mac 一样。
+    @ViewBuilder
+    private var primuseAILinkRows: some View {
+        if service.primuseAILinked == true {
+            TVAIActionRow(
+                icon: "link",
+                title: String(localized: "palveni_connect_unlink_primuse_ai"),
+                subtitle: String(localized: "palveni_connect_primuse_ai_title") + " · "
+                    + String(localized: "palveni_connect_primuse_ai_linked"),
+                tint: TVColor.bad,
+                isEnabled: !service.isBusy
+            ) { confirmsUnlink = true }
+            TVAIDivider()
+        } else if PalveniConnectService.canSignInWithPrimuseAI(intelligence) {
+            TVAIActionRow(
+                icon: "link",
+                title: String(localized: "palveni_connect_link_primuse_ai"),
+                subtitle: String(localized: "palveni_connect_link_primuse_ai_footer"),
+                isEnabled: !service.isBusy
+            ) {
+                let relay = intelligence.primuseRelayClient
+                Task { _ = await service.linkPrimuseAI(using: relay) }
+            }
+            TVAIDivider()
         }
     }
 

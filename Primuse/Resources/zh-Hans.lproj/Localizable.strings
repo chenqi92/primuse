@@ -8750,6 +8750,15 @@
 "palveni_connect_account_section" = "账号";
 "palveni_connect_data_relay_footer" = "没有数据中转额度时,音乐只经直连从节点传过来。";
 "palveni_connect_sign_in_primuse_ai_footer" = "使用关联你 Apple 账户的 Primuse AI 账号,第一次登录时自动创建 Palveni Connect 账号。";
+"palveni_connect_primuse_ai_title" = "Primuse AI 账号";
+"palveni_connect_primuse_ai_linked" = "已关联";
+"palveni_connect_primuse_ai_not_linked" = "未关联";
+"palveni_connect_link_primuse_ai" = "关联 Primuse AI 账号";
+"palveni_connect_unlink_primuse_ai" = "取消关联 Primuse AI";
+"palveni_connect_unlink_primuse_ai_confirm" = "取消关联后,用 Primuse AI 登录不会再进入这个账号。";
+"palveni_connect_link_primuse_ai_footer" = "关联 Primuse AI 账号后,在任何设备上用 Primuse AI 登录都会进入这个账号,节点和共享都在。";
+"palveni_connect_link_conflict" = "这个 Primuse AI 账号已经是另一个 Palveni Connect 账号的登录方式,不能再关联到这里。";
+"palveni_connect_unlink_only_way" = "这是这个账号唯一的登录方式,不能取消关联。";
 "palveni_connect_node_shared_by_format" = "由 %@ 共享";
 "palveni_connect_nodes_refresh" = "刷新";
 "palveni_connect_nodes_section" = "节点";

@@ -8563,6 +8563,15 @@
 "palveni_connect_account_section" = "Учетная запись";
 "palveni_connect_data_relay_footer" = "Без квоты на ретрансляцию данных музыка передается только по прямому соединению с вашим узлом.";
 "palveni_connect_sign_in_primuse_ai_footer" = "Используется учетная запись Primuse AI, связанная с вашим Аккаунтом Apple. При первом входе создается учетная запись Palveni Connect.";
+"palveni_connect_primuse_ai_title" = "Учетная запись Primuse AI";
+"palveni_connect_primuse_ai_linked" = "Связана";
+"palveni_connect_primuse_ai_not_linked" = "Не связана";
+"palveni_connect_link_primuse_ai" = "Связать учетную запись Primuse AI";
+"palveni_connect_unlink_primuse_ai" = "Отвязать Primuse AI";
+"palveni_connect_unlink_primuse_ai_confirm" = "После отвязки вход через Primuse AI больше не будет открывать эту учетную запись.";
+"palveni_connect_link_primuse_ai_footer" = "Если учетная запись Primuse AI связана, вход через Primuse AI на любом устройстве открывает эту учетную запись со всеми узлами и общим доступом.";
+"palveni_connect_link_conflict" = "Эта учетная запись Primuse AI уже используется для входа в другую учетную запись Palveni Connect, поэтому связать ее здесь нельзя.";
+"palveni_connect_unlink_only_way" = "Это единственный способ входа в эту учетную запись, поэтому отвязать его нельзя.";
 "palveni_connect_node_shared_by_format" = "Доступ открыл: %@";
 "palveni_connect_nodes_refresh" = "Обновить";
 "palveni_connect_nodes_section" = "Узлы";

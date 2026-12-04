@@ -20,6 +20,7 @@ struct PalveniConnectSettingsView: View {
     @State private var deviceNameText = ""
     @State private var nodeCode = ""
     @State private var confirmsSignOut = false
+    @State private var confirmsUnlink = false
     @State private var copiedKey = false
 
     private var service: PalveniConnectService { .shared }
@@ -39,6 +40,16 @@ struct PalveniConnectSettingsView: View {
             ) {
                 Button(String(localized: "palveni_connect_sign_out"), role: .destructive) {
                     Task { await service.signOut() }
+                }
+                Button(String(localized: "cancel"), role: .cancel) {}
+            }
+            .confirmationDialog(
+                String(localized: "palveni_connect_unlink_primuse_ai_confirm"),
+                isPresented: $confirmsUnlink,
+                titleVisibility: .visible
+            ) {
+                Button(String(localized: "palveni_connect_unlink_primuse_ai"), role: .destructive) {
+                    Task { _ = await service.unlinkPrimuseAI() }
                 }
                 Button(String(localized: "cancel"), role: .cancel) {}
             }
@@ -97,6 +108,27 @@ struct PalveniConnectSettingsView: View {
     private func signInWithPrimuseAI() {
         let relay = intelligence.primuseRelayClient
         Task { _ = await service.signInWithPrimuseAI(using: relay) }
+    }
+
+    private func linkPrimuseAI() {
+        let relay = intelligence.primuseRelayClient
+        Task { _ = await service.linkPrimuseAI(using: relay) }
+    }
+
+    /// 登录着时要不要显示「Primuse AI」那一行:能用 Primuse AI,或者已经关联(关掉内置 AI 也能取消关联)。
+    private var showsPrimuseAILink: Bool {
+        canSignInWithPrimuseAI || service.primuseAILinked == true
+    }
+
+    private var primuseAILinkText: LocalizedStringKey {
+        service.primuseAILinked == true ? "palveni_connect_primuse_ai_linked" : "palveni_connect_primuse_ai_not_linked"
+    }
+
+    /// 登录着时账号一栏下面的说明:数据中转,再加上关联 Primuse AI 的用处。
+    private var signedInAccountFooter: String {
+        let relay = String(localized: "palveni_connect_data_relay_footer")
+        guard showsPrimuseAILink else { return relay }
+        return relay + " " + String(localized: "palveni_connect_link_primuse_ai_footer")
     }
 
     private func approveNode() {
@@ -195,6 +227,20 @@ struct PalveniConnectSettingsView: View {
                 LabeledContent("palveni_connect_data_relay") {
                     Text(dataRelayText).foregroundStyle(.secondary)
                 }
+                if showsPrimuseAILink {
+                    LabeledContent("palveni_connect_primuse_ai_title") {
+                        Text(primuseAILinkText).foregroundStyle(.secondary)
+                    }
+                    if service.primuseAILinked == true {
+                        Button("palveni_connect_unlink_primuse_ai", role: .destructive) { confirmsUnlink = true }
+                            .disabled(service.isBusy)
+                    } else {
+                        Button(action: linkPrimuseAI) {
+                            Label("palveni_connect_link_primuse_ai", systemImage: "link")
+                        }
+                        .disabled(service.isBusy)
+                    }
+                }
                 Button("palveni_connect_sign_out", role: .destructive) { confirmsSignOut = true }
                     .disabled(service.isBusy)
             } else {
@@ -213,7 +259,8 @@ struct PalveniConnectSettingsView: View {
                 Button("palveni_connect_sign_in", action: signIn)
                     .disabled(service.isBusy || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
             }
-            if service.activity == .signingIn || service.activity == .restoring {
+            if service.activity == .signingIn || service.activity == .restoring
+                || service.activity == .linkingIdentity {
                 ProgressView().frame(maxWidth: .infinity)
             }
             if let error = service.lastError {
@@ -223,7 +270,7 @@ struct PalveniConnectSettingsView: View {
             Text("palveni_connect_account_section")
         } footer: {
             if service.isSignedIn {
-                Text("palveni_connect_data_relay_footer")
+                Text(verbatim: signedInAccountFooter)
             } else if canSignInWithPrimuseAI {
                 Text("palveni_connect_sign_in_primuse_ai_footer")
             }
@@ -380,7 +427,7 @@ struct PalveniConnectSettingsView: View {
         MacSTSection(
             String(localized: "palveni_connect_account_section"),
             hint: service.isSignedIn
-                ? String(localized: "palveni_connect_data_relay_footer")
+                ? signedInAccountFooter
                 : (canSignInWithPrimuseAI ? String(localized: "palveni_connect_sign_in_primuse_ai_footer") : nil)
         ) {
             MacSTGroup {
@@ -390,6 +437,21 @@ struct PalveniConnectSettingsView: View {
                     }
                     MacSTRow(String(localized: "palveni_connect_data_relay")) {
                         Text(dataRelayText).foregroundStyle(PMColor.textMuted)
+                    }
+                    if showsPrimuseAILink {
+                        MacSTRow(String(localized: "palveni_connect_primuse_ai_title")) {
+                            HStack(spacing: 8) {
+                                if service.activity == .linkingIdentity { ProgressView().controlSize(.small) }
+                                Text(primuseAILinkText).foregroundStyle(PMColor.textMuted)
+                                if service.primuseAILinked == true {
+                                    Button("palveni_connect_unlink_primuse_ai", role: .destructive) { confirmsUnlink = true }
+                                        .disabled(service.isBusy)
+                                } else {
+                                    Button("palveni_connect_link_primuse_ai", action: linkPrimuseAI)
+                                        .disabled(service.isBusy)
+                                }
+                            }
+                        }
                     }
                     MacSTRow("") {
                         Button("palveni_connect_sign_out", role: .destructive) { confirmsSignOut = true }
