@@ -689,19 +689,17 @@ actor ConnectorScanner {
                                         // a remote replacement (refresh). Decide on size
                                         // first since lastModified isn't always populated.
                                         if !songContentChanged(existing: existing, incoming: scannedSong.song) {
-                                            if pendingRootRepairs.contains(existing.id) {
-                                                recordRow(existing, for: existing.id)
+                                            let repaired = pendingRootRepairs.contains(existing.id)
+                                            if let refreshed = reconciledExistingAwareSong(existing: existing, incoming: scannedSong.song, pendingRootRepair: repaired) {
+                                                if let idx = allSongs.index(ofID: scannedSong.song.id) { allSongs[idx] = refreshed }
+                                                recordRow(refreshed, for: scannedSong.song.id)
                                             } else if connector is any RefreshingMetadataSongConnector {
-                                                let refreshed = refreshServerMetadata(
-                                                    existing: existing,
-                                                    incoming: scannedSong.song
-                                                )
-                                                if refreshed != existing,
-                                                   let idx = allSongs.index(ofID: scannedSong.song.id) {
-                                                    allSongs[idx] = refreshed
+                                                let refreshed = refreshServerMetadata(existing: existing, incoming: scannedSong.song)
+                                                if refreshed != existing || repaired {
+                                                    if let idx = allSongs.index(ofID: scannedSong.song.id) { allSongs[idx] = refreshed }
                                                     recordRow(refreshed, for: scannedSong.song.id)
                                                 }
-                                            }
+                                            } else if repaired { recordRow(existing, for: existing.id) }
                                             continue
                                         }
                                         // Replaced — overwrite the entry already in
@@ -1784,7 +1782,7 @@ actor ConnectorScanner {
         )
         let revisionChanged: Bool = {
             guard let a = incoming.revision, let b = existing.revision else { return false }
-            return a != b
+            return a != b && !LocalFileAddedDatePolicy.isUnchangedRevisionStampUpgrade(existing: existing, incoming: incoming)
         }()
         // First-time fingerprint/mtime backfill — not a content change,
         // but still needs to flow through addSongs so the merge path

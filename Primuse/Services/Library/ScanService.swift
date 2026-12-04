@@ -5533,7 +5533,7 @@ extension ScanService {
                         song.comment = old.comment; song.mood = old.mood; song.language = old.language
                         song.composer = old.composer; song.bpm = old.bpm
                     }
-                    song.dateAdded = old.dateAdded
+                    song.dateAdded = min(old.dateAdded, song.dateAdded)
                 }
                 visited.append(song); visitedIDs.insert(song.id)
                 if old != song { upserts.append(song) }
