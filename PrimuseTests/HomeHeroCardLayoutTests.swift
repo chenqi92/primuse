@@ -27,6 +27,28 @@ final class HomeHeroCardLayoutTests: XCTestCase {
         }
     }
 
+    /// 歌曲集合卡「自动」铺四格;「首曲封面」只铺这一组第一首的封面;推荐专辑卡只有选了四格拼贴才拼。
+    func testFirstSongCoverShowsOnlyTheFirstSongsArtwork() throws {
+        XCTAssertEqual(HomeHeroCoverStyle.automatic.artworkCount(isSongCollection: true), 4)
+        XCTAssertEqual(HomeHeroCoverStyle.firstSong.artworkCount(isSongCollection: true), 1)
+        XCTAssertEqual(HomeHeroCoverStyle.collage.artworkCount(isSongCollection: true), 4)
+        XCTAssertEqual(HomeHeroCoverStyle.automatic.artworkCount(isSongCollection: false), 1)
+        XCTAssertEqual(HomeHeroCoverStyle.firstSong.artworkCount(isSongCollection: false), 1)
+        XCTAssertEqual(HomeHeroCoverStyle.collage.artworkCount(isSongCollection: false), 4)
+        XCTAssertEqual(HomeHeroCoverStyle.allCases, [.automatic, .firstSong, .collage, .photo, .hidden])
+
+        // 已经存下的选项照旧读得回来,新选项存得住。
+        for raw in ["automatic", "collage", "photo", "hidden"] {
+            XCTAssertEqual(HomeHeroCoverStyle(rawValue: raw)?.rawValue, raw)
+        }
+        var appearances = HomeHeroCardAppearances()
+        appearances.medium.cover = .firstSong
+        let data = try PropertyListEncoder().encode(appearances)
+        let restored = try PropertyListDecoder().decode(HomeHeroCardAppearances.self, from: data)
+        XCTAssertEqual(restored.medium.cover, .firstSong)
+        XCTAssertEqual(restored.large.cover, .automatic)
+    }
+
     /// 和封面墙同样的结构:比卡片宽的斜封面层套在卡片外框里,左右再留 20 点。
     private func card(_ metrics: HomeHeroCoverWallMetrics) -> some View {
         Rectangle()

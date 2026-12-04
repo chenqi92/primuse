@@ -7325,6 +7325,7 @@
 "home_hero_album_picks" = "चुनिंदा ऐल्बम";
 "home_hero_theme_playlists" = "थीम पर आधारित प्लेलिस्ट";
 "home_hero_cover_collage" = "चार कवर का कोलाज";
+"home_hero_cover_first_song" = "पहले गाने का कवर";
 "home_hero_cover_hidden" = "बिना कवर";
 "home_hero_static_gradient" = "स्थिर ग्रेडिएंट";
 "home_hero_soft_glow" = "हल्की चमक";

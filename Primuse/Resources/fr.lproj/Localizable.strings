@@ -7419,6 +7419,7 @@
 "home_hero_album_picks" = "Sélection d’albums";
 "home_hero_theme_playlists" = "Mix thématiques";
 "home_hero_cover_collage" = "Mosaïque de quatre pochettes";
+"home_hero_cover_first_song" = "Pochette du premier titre";
 "home_hero_cover_hidden" = "Sans pochette";
 "home_hero_static_gradient" = "Dégradé fixe";
 "home_hero_soft_glow" = "Lueur douce";

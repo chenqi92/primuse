@@ -7419,6 +7419,7 @@
 "home_hero_album_picks" = "추천 앨범";
 "home_hero_theme_playlists" = "테마별 플레이리스트";
 "home_hero_cover_collage" = "커버 네 장 콜라주";
+"home_hero_cover_first_song" = "첫 곡 커버";
 "home_hero_cover_hidden" = "커버 없음";
 "home_hero_static_gradient" = "고정 그라데이션";
 "home_hero_soft_glow" = "은은한 빛";

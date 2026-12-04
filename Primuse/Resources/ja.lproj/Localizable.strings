@@ -7420,6 +7420,7 @@
 "home_hero_album_picks" = "おすすめのアルバム";
 "home_hero_theme_playlists" = "テーマ別プレイリスト";
 "home_hero_cover_collage" = "4枚のコラージュ";
+"home_hero_cover_first_song" = "1曲目のカバー";
 "home_hero_cover_hidden" = "カバーなし";
 "home_hero_static_gradient" = "静止グラデーション";
 "home_hero_soft_glow" = "やわらかな光";

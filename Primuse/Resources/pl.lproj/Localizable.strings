@@ -7325,6 +7325,7 @@
 "home_hero_album_picks" = "Wybrane albumy";
 "home_hero_theme_playlists" = "Miksy tematyczne";
 "home_hero_cover_collage" = "Kolaż czterech okładek";
+"home_hero_cover_first_song" = "Okładka pierwszego utworu";
 "home_hero_cover_hidden" = "Bez okładki";
 "home_hero_static_gradient" = "Statyczny gradient";
 "home_hero_soft_glow" = "Delikatna poświata";

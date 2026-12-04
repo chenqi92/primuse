@@ -7512,6 +7512,7 @@
 "home_hero_album_picks" = "专辑之选";
 "home_hero_theme_playlists" = "主题歌单";
 "home_hero_cover_collage" = "四格拼贴";
+"home_hero_cover_first_song" = "首曲封面";
 "home_hero_cover_hidden" = "无封面";
 "home_hero_static_gradient" = "静态渐变";
 "home_hero_soft_glow" = "柔光";

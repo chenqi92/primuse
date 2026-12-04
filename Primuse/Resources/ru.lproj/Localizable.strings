@@ -7325,6 +7325,7 @@
 "home_hero_album_picks" = "Подборка альбомов";
 "home_hero_theme_playlists" = "Тематические плейлисты";
 "home_hero_cover_collage" = "Коллаж из четырёх обложек";
+"home_hero_cover_first_song" = "Обложка первой песни";
 "home_hero_cover_hidden" = "Без обложки";
 "home_hero_static_gradient" = "Статичный градиент";
 "home_hero_soft_glow" = "Мягкое свечение";

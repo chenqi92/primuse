@@ -7325,6 +7325,7 @@
 "home_hero_album_picks" = "Álbumes destacados";
 "home_hero_theme_playlists" = "Mezclas temáticas";
 "home_hero_cover_collage" = "Mosaico de cuatro portadas";
+"home_hero_cover_first_song" = "Portada de la primera canción";
 "home_hero_cover_hidden" = "Sin portada";
 "home_hero_static_gradient" = "Degradado estático";
 "home_hero_soft_glow" = "Brillo suave";

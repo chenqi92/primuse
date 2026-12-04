@@ -7181,6 +7181,7 @@
 "home_hero_album_picks" = "Album Picks";
 "home_hero_theme_playlists" = "Themed Mixes";
 "home_hero_cover_collage" = "Four-cover collage";
+"home_hero_cover_first_song" = "First song's cover";
 "home_hero_cover_hidden" = "No cover";
 "home_hero_static_gradient" = "Static gradient";
 "home_hero_soft_glow" = "Soft glow";

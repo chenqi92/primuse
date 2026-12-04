@@ -7419,6 +7419,7 @@
 "home_hero_album_picks" = "Albumtipps";
 "home_hero_theme_playlists" = "Themenmixes";
 "home_hero_cover_collage" = "Vierer-Collage";
+"home_hero_cover_first_song" = "Cover des ersten Songs";
 "home_hero_cover_hidden" = "Kein Cover";
 "home_hero_static_gradient" = "Statischer Farbverlauf";
 "home_hero_soft_glow" = "Sanftes Leuchten";

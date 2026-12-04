@@ -7325,6 +7325,7 @@
 "home_hero_album_picks" = "อัลบั้มคัดสรร";
 "home_hero_theme_playlists" = "เพลย์ลิสต์ตามธีม";
 "home_hero_cover_collage" = "ภาพปกสี่ช่อง";
+"home_hero_cover_first_song" = "ปกเพลงแรก";
 "home_hero_cover_hidden" = "ไม่แสดงปก";
 "home_hero_static_gradient" = "ไล่สีแบบนิ่ง";
 "home_hero_soft_glow" = "แสงนวล";

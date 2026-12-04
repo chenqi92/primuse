@@ -7325,6 +7325,7 @@
 "home_hero_album_picks" = "ألبومات مختارة";
 "home_hero_theme_playlists" = "قوائم حسب الموضوع";
 "home_hero_cover_collage" = "أربعة أغلفة";
+"home_hero_cover_first_song" = "غلاف الأغنية الأولى";
 "home_hero_cover_hidden" = "بدون غلاف";
 "home_hero_static_gradient" = "تدرج ثابت";
 "home_hero_soft_glow" = "توهج خافت";
