@@ -268,6 +268,20 @@ struct SourceConnectionTerminalError: Error, LocalizedError, Sendable {
     var errorDescription: String? { message }
 }
 
+/// 连接是好的，是这个位置读不了：SMB 答了一个空回执、换一个新会话再问还是空回执（见 `SMBLocationFailurePolicy`）。
+/// 扫描遇到它跳过这个文件夹接着往下走，不当成连接断了、也不当成文件夹没了去删东西。
+struct RemoteLocationUnreadableError: Error, LocalizedError, Sendable {
+    let path: String
+    let operation: String
+
+    var errorDescription: String? {
+        String(
+            format: String(localized: "error_connection_failed %@"),
+            "SMB: \(String(localized: "source_diag_advice_invalid_response"))"
+        )
+    }
+}
+
 /// Text for a source failure shown to the listener. A `URLError` built in code
 /// (a timeout race, for example) carries no localized description, and
 /// Foundation then renders it as "NSURLErrorDomain error -1001".

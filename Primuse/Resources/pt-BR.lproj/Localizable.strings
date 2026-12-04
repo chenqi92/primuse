@@ -6624,6 +6624,7 @@
 /* Server catalogue: songs deleted on the server (#155) */
 "catalog_prune_held_format" = "O catálogo do servidor não lista mais %1$d músicas que tinha antes. Elas são mantidas por precaução e serão removidas se mais %2$d varreduras completas também não as encontrarem. Para não mantê-las, mude “Músicas apagadas no servidor” para “Remover imediatamente”.";
 "scan_prune_held_format" = "Esta varredura encontrou %1$d músicas a menos que da última vez; talvez um disco ou uma pasta compartilhada não esteja montado agora. Elas são mantidas por precaução e serão removidas se mais %2$d varreduras completas não as encontrarem.";
+"scan_skipped_unreadable_folders_format" = "Varredura concluída. %d pastas não puderam ser lidas e foram ignoradas; as músicas delas que já estavam na biblioteca são mantidas.";
 "catalog_prune_mode_title" = "Músicas apagadas no servidor";
 "catalog_prune_mode_confirm" = "Remover após confirmar";
 "catalog_prune_mode_immediate" = "Remover imediatamente";

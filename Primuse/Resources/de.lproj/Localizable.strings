@@ -6718,6 +6718,7 @@
 /* Server catalogue: songs deleted on the server (#155) */
 "catalog_prune_held_format" = "Im Serverkatalog fehlen %1$d Titel, die zuvor gelistet waren. Sie bleiben vorsichtshalber erhalten und werden entfernt, wenn %2$d weitere vollständige Scans sie ebenfalls nicht finden. Wenn du sie nicht behalten möchtest, stelle „Auf dem Server gelöschte Titel“ auf „Sofort entfernen“.";
 "scan_prune_held_format" = "Bei diesem Scan wurden %1$d Titel weniger gefunden als beim letzten Mal; möglicherweise ist ein Laufwerk oder freigegebener Ordner gerade nicht eingebunden. Sie bleiben vorsichtshalber erhalten und werden entfernt, wenn %2$d weitere vollständige Scans sie ebenfalls nicht finden.";
+"scan_skipped_unreadable_folders_format" = "Scan abgeschlossen. %d Ordner konnten nicht gelesen werden und wurden übersprungen; Titel daraus, die schon in der Mediathek sind, bleiben erhalten.";
 "catalog_prune_mode_title" = "Auf dem Server gelöschte Titel";
 "catalog_prune_mode_confirm" = "Nach Bestätigung entfernen";
 "catalog_prune_mode_immediate" = "Sofort entfernen";

@@ -20,6 +20,8 @@ actor ConnectorScanner {
     private var completedSyncIndex = SourceSyncIndex()
     private var completedReconciliation: SourceSyncReconciliation?
     private var completedMissingStableKeys: [String: Int] = [:]
+    /// 这一轮跳过的、读不了的子文件夹数（见 `ScanUnreadableDirectoryPolicy`）。
+    private(set) var skippedUnreadableDirectoryCount = 0
     /// IDs returned by server-catalog scanners whose API already supplied the
     /// title and other useful metadata. ScanService drains this alongside scan
     /// snapshots so MetadataBackfillService does not repeat the same inspection
@@ -502,6 +504,7 @@ actor ConnectorScanner {
         completedSyncIndex = SourceSyncIndex()
         completedReconciliation = nil
         completedMissingStableKeys = [:]
+        skippedUnreadableDirectoryCount = 0
         pendingMetadataInspectedSongIDs.removeAll(keepingCapacity: true)
         pendingChangedSongs.removeAll(keepingCapacity: true)
         downloadQuotaExhausted = false
@@ -930,7 +933,7 @@ actor ConnectorScanner {
                                     )
                                 }
                                 for child in siblings
-                                    .filter(\.isDirectory)
+                                    .filter({ $0.isDirectory && !Self.skipsLoopingDirectory($0.path) })
                                     .map(\.path)
                                     .sorted()
                                     .reversed()
@@ -1225,7 +1228,9 @@ actor ConnectorScanner {
                             } catch is CancellationError {
                                 throw CancellationError()
                             } catch {
-                                let disposition = ScanDirectoryFailurePolicy.disposition(
+                                let skipsUnreadable = ScanUnreadableDirectoryPolicy.skips(
+                                    isUnreadable: error is RemoteLocationUnreadableError, isSelectedRoot: selectedRoots.contains(directory))
+                                let disposition = skipsUnreadable ? ScanDirectoryFailureDisposition.discardMissingChild : ScanDirectoryFailurePolicy.disposition(
                                     isMissingPath: Self.isMissingPathError(error),
                                     isSelectedRoot: selectedRoots.contains(directory)
                                 )
@@ -1262,7 +1267,10 @@ actor ConnectorScanner {
                                         Self.immediateChildPath(descendant: $0, of: directory) != nil
                                     }
                                     for id in preservedIDs { walk.insertSongID(id) }
-                                    plog("↷ Dropped stale child directory from scan checkpoint: \(directory)")
+                                    // 读不了的文件夹跳过、记下数：它下面已经在曲库里的照旧留着，这一轮接着往下扫，能扫完。
+                                    if skipsUnreadable { skippedUnreadableDirectoryCount += 1 }
+                                    plog(skipsUnreadable ? "↷ Skipped unreadable directory [\(RemoteLocationFingerprint.describe(directory))]"
+                                         : "↷ Dropped stale child directory from scan checkpoint: \(directory)")
                                     continuation.yield(
                                         ScanUpdate(
                                             scannedCount: scannedCount,
@@ -1409,17 +1417,6 @@ actor ConnectorScanner {
         index: SidecarHintResolver.DirectoryIndex
     ) -> RemoteFileItem? {
         autoreleasepool { SidecarHintResolver.scannableItem(item, index: index) }
-    }
-
-    private nonisolated static func isMissingPathError(_ error: Error) -> Bool {
-        switch error {
-        case CloudDriveError.fileNotFound,
-             SourceError.pathNotFound,
-             SourceError.fileNotFound:
-            return true
-        default:
-            return false
-        }
     }
 
     /// `rootPath` 这个目录本身与它之下的所有条目。先只沿目录条目一层层找出子树里的

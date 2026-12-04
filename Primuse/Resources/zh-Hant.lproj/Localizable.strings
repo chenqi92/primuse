@@ -6695,6 +6695,7 @@
 /* Server catalogue: songs deleted on the server (#155) */
 "catalog_prune_held_format" = "伺服器目錄裡少了之前列出的 %1$d 首歌。為防誤刪先保留，再全量掃描 %2$d 次仍然不在才會移除；不需要保留的話，可以把「伺服器刪掉的歌」改成「立即移除」。";
 "scan_prune_held_format" = "這次掃描比上次少了 %1$d 首歌，可能是硬碟或共享資料夾暫時沒掛上。為防誤刪先保留，再全量掃描 %2$d 次仍然不在才會移除。";
+"scan_skipped_unreadable_folders_format" = "掃描完成，有 %d 個資料夾讀不出來，已略過；裡面原有的歌曲照舊保留。";
 "catalog_prune_mode_title" = "伺服器刪掉的歌";
 "catalog_prune_mode_confirm" = "確認後移除";
 "catalog_prune_mode_immediate" = "立即移除";
