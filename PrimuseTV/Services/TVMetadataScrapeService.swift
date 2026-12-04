@@ -105,8 +105,8 @@ final class TVMetadataScrapeService {
         return query
     }
 
-    func fieldReview(for song: Song, query: String, settings: ScraperSettings) async -> ScrapeReviewCatalog {
-        await scraperManager.review(for: song, query: query, settings: settings, parts: .all)
+    func fieldReview(for song: Song, query: String, settings: ScraperSettings, partial: ScrapeReviewProgress? = nil) async -> ScrapeReviewCatalog {
+        await scraperManager.review(for: song, query: query, settings: settings, parts: .all, partial: partial)
     }
 
     /// 把预览里勾选的部分写进本机:封面、歌词进缓存,勾选的标签改曲库里这一行并打上用户

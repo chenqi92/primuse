@@ -183,7 +183,7 @@ actor ScraperManager {
         collectingReview: Bool = false,
         searchLimit: Int = 15,
         lyricsProgress: (@Sendable (String, Int, Int) async -> Void)? = nil,
-        requests: ScrapeRequestMemo? = nil
+        requests: ScrapeRequestMemo? = nil, reviewProgress: ScrapeReviewProgress? = nil
     ) async -> ScrapeResult {
         var result = ScrapeResult(errors: [])
         let ownsRequests = requests == nil
@@ -394,6 +394,7 @@ actor ScraperManager {
                     }
                     if let best = result.detail { result.review.recommended[field] = field.text(in: best.reviewTags) }
                 }
+                await reviewProgress?(result.review)
             }
             if let detail = result.detail, detail.source.isBuiltIn {
                 cleanedTitle = Self.cleanTitle(detail.title)
@@ -433,6 +434,7 @@ actor ScraperManager {
                         }
                         try await collectReviewCovers(from: items, detailedIDs: Set(details.map(\.externalId)), lookup: stageLookup(),
                                                       album: coverAlbum, scope: scope, requests: requests, result: &result)
+                        await reviewProgress?(result.review)
                         continue
                     }
                     if let detail = result.detail, detail.source == config.type, let url = detail.coverUrl,
@@ -578,8 +580,9 @@ actor ScraperManager {
                 if pick.lyrics != nil, pick.wantsNextSource {
                     plog("🎤 Lyrics are not word-timed yet — the next lyrics source may be asked (\(pick.extraSourcesAsked)/\(OnlineLyricsTimingPick<[LyricLine]>.extraSourceLimit) extra)")
                 }
+                if collectingReview, let lines = result.lyrics { result.review.recommended[.lyrics] = LyricsDocumentFingerprint(lines: lines).rawValue }
+                await reviewProgress?(result.review)
             }
-            if collectingReview, let lines = result.lyrics { result.review.recommended[.lyrics] = LyricsDocumentFingerprint(lines: lines).rawValue }
             if result.lyrics == nil, let level = pick.level {
                 plog("Lyrics for '\(cleanedTitle)': only \(level)-timed lyrics found, not used because word timing is required")
             } else if result.lyrics == nil {
@@ -615,7 +618,9 @@ actor ScraperManager {
         return result
     }
 
-    func review(for song: Song, query: String, settings: ScraperSettings, parts: ScrapeParts, searchLimit: Int = 20) async -> ScrapeReviewCatalog {
+    /// `partial` 收到边搜边出的结果（每份都是到那时为止的全部，最后返回的才是搜完的整份）。
+    func review(for song: Song, query: String, settings: ScraperSettings, parts: ScrapeParts, searchLimit: Int = 20,
+                partial: ScrapeReviewProgress? = nil) async -> ScrapeReviewCatalog {
         let seed = Self.searchTitleArtist(song.title, artist: song.artistName, preservingVersionMarkers: true)
         let identity = Self.lyricsLookupIdentity(query: query, title: seed.title, artist: seed.artist)
         let sameRecording = ScraperIdentity.titleMatches(seed.title, identity.title)
@@ -634,7 +639,8 @@ actor ScraperManager {
         var result = await scrapeMetadata(title: identity.title, artist: identity.artist, album: sameRecording ? song.albumTitle : nil,
             duration: sameRecording ? songDuration : nil,
             needs: .init(metadata: !tags.isEmpty, cover: fields.contains(.cover), lyrics: fields.contains(.lyrics), metadataFields: tags),
-            settings: settings, collectingReview: true, searchLimit: min(100, max(1, searchLimit)), requests: requests)
+            settings: settings, collectingReview: true, searchLimit: min(100, max(1, searchLimit)), requests: requests,
+            reviewProgress: partial)
         let lyricsCandidates = await manualLyrics
         let lyricsBefore = result.review.options[.lyrics]?.count ?? 0
         for candidate in lyricsCandidates where !Task.isCancelled {

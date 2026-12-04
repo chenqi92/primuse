@@ -443,8 +443,9 @@ actor MetadataService {
         return scrapeResult.lyrics
     }
 
-    func fieldReview(for song: Song, query: String, parts: ScrapeParts, searchLimit: Int) async -> ScrapeReviewCatalog {
-        await scraperManager.review(for: song, query: query, settings: .load(), parts: parts, searchLimit: searchLimit)
+    func fieldReview(for song: Song, query: String, parts: ScrapeParts, searchLimit: Int,
+                     partial: ScrapeReviewProgress? = nil) async -> ScrapeReviewCatalog {
+        await scraperManager.review(for: song, query: query, settings: .load(), parts: parts, searchLimit: searchLimit, partial: partial)
     }
 
     func manualLyricsCandidates(
