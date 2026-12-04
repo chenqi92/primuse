@@ -21,28 +21,43 @@ enum PalveniConnectSourcesEntry {
     }
 }
 
-/// iOS 音乐源列表最下面的一段。`SourcesView` 两端共用,Mac 上不画(Mac 的音乐源页有自己的卡片)。
+/// iOS 音乐源列表最上面的一段,紧跟在「离线模式」下面,样子也和它一样:左边一块圆角图标,右边标题和一行状态。
+/// `SourcesView` 两端共用,Mac 上不画(Mac 的音乐源页有自己的卡片)。
 struct PalveniConnectSourcesSection: View {
     let sources: [MusicSource]
 
     var body: some View {
         #if os(iOS)
         if PalveniConnectSourcesEntry.isRelevant(for: sources) {
+            let isSignedIn = PalveniConnectService.shared.isSignedIn
             Section {
                 NavigationLink {
                     PalveniConnectSettingsView()
                 } label: {
-                    LabeledContent {
-                        Text(verbatim: PalveniConnectSourcesEntry.status)
-                    } label: {
-                        Label("palveni_connect_title", systemImage: PalveniConnectSourcesEntry.systemImage)
+                    HStack(spacing: 10) {
+                        Image(systemName: PalveniConnectSourcesEntry.systemImage)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(isSignedIn ? .white : .secondary)
+                            .frame(width: 30, height: 30)
+                            .background(
+                                isSignedIn ? Color.teal.gradient : Color.primary.opacity(0.07).gradient,
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("palveni_connect_sources_header")
+                                .font(.body.weight(.medium))
+                            Text(verbatim: String(localized: "palveni_connect_title") + " · " + PalveniConnectSourcesEntry.status)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                    .accessibilityElement(children: .combine)
                 }
+                .accessibilityIdentifier("sources.palveniConnect")
                 Link(destination: PalveniConnectSourcesEntry.repositoryURL) {
                     Label("palveni_connect_open_source", systemImage: "chevron.left.forwardslash.chevron.right")
                 }
-            } header: {
-                Text("palveni_connect_sources_header")
             } footer: {
                 Text("palveni_connect_sources_footer")
             }
@@ -52,7 +67,7 @@ struct PalveniConnectSourcesSection: View {
 }
 
 #if os(macOS)
-/// Mac 音乐源页最下面的卡片:说明 Palveni Connect 是什么,点「管理」在弹出的窗口里登录和管理节点。
+/// Mac 音乐源页最上面的卡片:说明 Palveni Connect 是什么,点「管理」在弹出的窗口里登录和管理节点。
 struct MacPalveniConnectSourcesCard: View {
     let sources: [MusicSource]
     @Environment(MusicIntelligenceService.self) private var intelligence

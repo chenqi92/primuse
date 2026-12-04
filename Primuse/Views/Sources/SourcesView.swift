@@ -981,6 +981,7 @@ struct SourcesContentView: View {
                     globalOfflineModeRow
                 }
             }
+            PalveniConnectSourcesSection(sources: sources)
             ForEach(groupedSources, id: \.0) { category, items in
                 ForEach(items) { source in
                     Section {
@@ -996,7 +997,6 @@ struct SourcesContentView: View {
                     }
                 }
             }
-            PalveniConnectSourcesSection(sources: sources)
         }
         #if os(iOS)
         .listSectionSpacing(14)
