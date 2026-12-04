@@ -8595,8 +8595,11 @@
 "palveni_connect_account_section" = "Учетная запись";
 "palveni_connect_data_relay_footer" = "Без квоты на ретрансляцию данных музыка передается только по прямому соединению с вашим узлом.";
 "palveni_connect_sign_in_primuse_ai_footer" = "Больше ничего не нужно, отдельная учетная запись не требуется. Учетная запись Palveni Connect создается при первом входе через Primuse AI.";
-"palveni_connect_sign_in_password_choice" = "Войти с именем пользователя и паролем";
+"palveni_connect_sign_in_password_choice" = "Войти с учетной записью и паролем";
 "palveni_connect_sign_in_password_choice_hint" = "Есть учетная запись Palveni Connect?";
+"palveni_connect_sign_in_password_footer" = "Используйте этот способ, если у вас уже есть имя пользователя и пароль Palveni Connect, например учетная запись, созданная для вас оператором сервера.";
+"palveni_connect_signing_in" = "Вход…";
+"palveni_connect_linking" = "Связывание…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Чтобы входить через Primuse AI, включите встроенный ИИ в настройках «Интеллект».";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "Вход через Primuse AI недоступен на этом устройстве или в этом регионе.";
 "palveni_connect_sign_in_operator_footer" = "Учетные записи на этом сервере создает его владелец. Войдите с именем пользователя и паролем, которые он вам выдал.";

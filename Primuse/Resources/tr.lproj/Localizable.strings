@@ -8595,8 +8595,11 @@
 "palveni_connect_account_section" = "Hesap";
 "palveni_connect_data_relay_footer" = "Veri aktarım kotası olmadan müzik yalnızca düğümünüzle doğrudan bağlantı üzerinden gelir.";
 "palveni_connect_sign_in_primuse_ai_footer" = "Tek gereken bu, ayrı bir hesap gerekmez. Palveni Connect hesabınız Primuse AI ile ilk girişinizde oluşturulur.";
-"palveni_connect_sign_in_password_choice" = "Kullanıcı Adı ve Parolayla Giriş Yap";
+"palveni_connect_sign_in_password_choice" = "Hesap ve Parolayla Giriş Yap";
 "palveni_connect_sign_in_password_choice_hint" = "Palveni Connect hesabınız var mı?";
+"palveni_connect_sign_in_password_footer" = "Sunucunun yöneticisinin sizin için oluşturduğu hesap gibi bir Palveni Connect kullanıcı adınız ve parolanız varsa bunu kullanın.";
+"palveni_connect_signing_in" = "Giriş yapılıyor…";
+"palveni_connect_linking" = "Bağlanıyor…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Primuse AI ile giriş yapmak için Zeka ayarlarında yerleşik yapay zekayı açın.";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "Primuse AI ile giriş bu aygıtta veya bu bölgede kullanılamıyor.";
 "palveni_connect_sign_in_operator_footer" = "Bu sunucudaki hesapları sunucuyu işleten kişi oluşturur. Size verilen kullanıcı adı ve parolayla giriş yapın.";

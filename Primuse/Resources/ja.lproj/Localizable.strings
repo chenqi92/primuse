@@ -8690,8 +8690,11 @@
 "palveni_connect_account_section" = "アカウント";
 "palveni_connect_data_relay_footer" = "データリレーの割り当てがない場合、音楽はノードとの直接接続でのみ転送されます。";
 "palveni_connect_sign_in_primuse_ai_footer" = "必要なのはこれだけで、別のアカウントは要りません。初めて Primuse AI でサインインしたときに Palveni Connect アカウントが用意されます。";
-"palveni_connect_sign_in_password_choice" = "ユーザ名とパスワードでサインイン";
+"palveni_connect_sign_in_password_choice" = "アカウントとパスワードでサインイン";
 "palveni_connect_sign_in_password_choice_hint" = "Palveni Connect アカウントをお持ちですか?";
+"palveni_connect_sign_in_password_footer" = "Palveni Connect のユーザ名とパスワード（サーバの管理者が作成したアカウントなど）をお持ちの場合はこちらを使います。";
+"palveni_connect_signing_in" = "サインイン中…";
+"palveni_connect_linking" = "関連付け中…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Primuse AI でサインインするには、「インテリジェンス」設定で内蔵 AI をオンにしてください。";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "このデバイスまたは地域では Primuse AI でサインインできません。";
 "palveni_connect_sign_in_operator_footer" = "このサーバのアカウントは運営者が作成します。運営者から受け取ったユーザ名とパスワードでサインインしてください。";

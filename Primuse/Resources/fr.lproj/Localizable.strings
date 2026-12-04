@@ -8689,8 +8689,11 @@
 "palveni_connect_account_section" = "Compte";
 "palveni_connect_data_relay_footer" = "Sans quota de relais de données, la musique ne passe que par une connexion directe avec votre nœud.";
 "palveni_connect_sign_in_primuse_ai_footer" = "C’est tout ce qu’il faut, sans compte séparé. Votre compte Palveni Connect est créé lors de votre première connexion avec Primuse AI.";
-"palveni_connect_sign_in_password_choice" = "Se connecter avec un nom d’utilisateur et un mot de passe";
+"palveni_connect_sign_in_password_choice" = "Se connecter avec un compte et un mot de passe";
 "palveni_connect_sign_in_password_choice_hint" = "Vous avez un compte Palveni Connect ?";
+"palveni_connect_sign_in_password_footer" = "Utilisez cette option si vous avez déjà un nom d’utilisateur et un mot de passe Palveni Connect, par exemple un compte créé pour vous par l’exploitant du serveur.";
+"palveni_connect_signing_in" = "Connexion…";
+"palveni_connect_linking" = "Association…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Pour vous connecter avec Primuse AI, activez l’IA intégrée dans les réglages « Fonctions intelligentes ».";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "La connexion avec Primuse AI n’est pas disponible sur cet appareil ou dans cette région.";
 "palveni_connect_sign_in_operator_footer" = "Les comptes de ce serveur sont créés par son administrateur. Connectez-vous avec le nom d’utilisateur et le mot de passe qu’il vous a fournis.";

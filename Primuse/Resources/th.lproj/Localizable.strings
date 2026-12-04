@@ -8595,8 +8595,11 @@
 "palveni_connect_account_section" = "บัญชี";
 "palveni_connect_data_relay_footer" = "หากไม่มีโควตารีเลย์ข้อมูล เพลงจะส่งผ่านการเชื่อมต่อโดยตรงกับโหนดของคุณเท่านั้น";
 "palveni_connect_sign_in_primuse_ai_footer" = "เท่านี้ก็พอ ไม่ต้องมีบัญชีแยก ระบบจะสร้างบัญชี Palveni Connect ให้เมื่อคุณลงชื่อเข้าด้วย Primuse AI ครั้งแรก";
-"palveni_connect_sign_in_password_choice" = "ลงชื่อเข้าด้วยชื่อผู้ใช้และรหัสผ่าน";
+"palveni_connect_sign_in_password_choice" = "ลงชื่อเข้าด้วยบัญชีและรหัสผ่าน";
 "palveni_connect_sign_in_password_choice_hint" = "มีบัญชี Palveni Connect อยู่แล้วใช่ไหม";
+"palveni_connect_sign_in_password_footer" = "ใช้วิธีนี้หากคุณมีชื่อผู้ใช้และรหัสผ่าน Palveni Connect อยู่แล้ว เช่น บัญชีที่ผู้ดูแลเซิร์ฟเวอร์สร้างให้";
+"palveni_connect_signing_in" = "กำลังลงชื่อเข้า…";
+"palveni_connect_linking" = "กำลังเชื่อม…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "หากต้องการลงชื่อเข้าด้วย Primuse AI ให้เปิด AI ในตัวในการตั้งค่าความฉลาด";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "ลงชื่อเข้าด้วย Primuse AI ในอุปกรณ์หรือภูมิภาคนี้ไม่ได้";
 "palveni_connect_sign_in_operator_footer" = "ผู้ดูแลเซิร์ฟเวอร์นี้เป็นผู้สร้างบัญชี ลงชื่อเข้าด้วยชื่อผู้ใช้และรหัสผ่านที่ได้รับจากผู้ดูแล";

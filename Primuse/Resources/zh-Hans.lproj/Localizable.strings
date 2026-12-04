@@ -8782,8 +8782,11 @@
 "palveni_connect_account_section" = "账号";
 "palveni_connect_data_relay_footer" = "没有数据中转额度时,音乐只经直连从节点传过来。";
 "palveni_connect_sign_in_primuse_ai_footer" = "只需这一步，不用另外注册账号。第一次用 Primuse AI 登录时会自动建好 Palveni Connect 账号。";
-"palveni_connect_sign_in_password_choice" = "用用户名和密码登录";
+"palveni_connect_sign_in_password_choice" = "用账号和密码登录";
 "palveni_connect_sign_in_password_choice_hint" = "已有 Palveni Connect 账号？";
+"palveni_connect_sign_in_password_footer" = "已经有 Palveni Connect 的用户名和密码（例如服务器管理员给你建的账号）时用这一种。";
+"palveni_connect_signing_in" = "正在登录…";
+"palveni_connect_linking" = "正在关联…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "要用 Primuse AI 登录，请先在「智能功能」设置里打开内置 AI。";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "这台设备或所在地区不能用 Primuse AI 登录。";
 "palveni_connect_sign_in_operator_footer" = "这个服务器的账号由它的管理者创建，请用对方给你的用户名和密码登录。";

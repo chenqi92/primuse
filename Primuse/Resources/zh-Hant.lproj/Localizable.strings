@@ -8666,8 +8666,11 @@
 "palveni_connect_account_section" = "帳號";
 "palveni_connect_data_relay_footer" = "沒有資料中繼額度時,音樂只會經由直接連線從節點傳來。";
 "palveni_connect_sign_in_primuse_ai_footer" = "只需這一步，不用另外註冊帳號。第一次用 Primuse AI 登入時會自動建立 Palveni Connect 帳號。";
-"palveni_connect_sign_in_password_choice" = "用使用者名稱和密碼登入";
+"palveni_connect_sign_in_password_choice" = "用帳號和密碼登入";
 "palveni_connect_sign_in_password_choice_hint" = "已有 Palveni Connect 帳號？";
+"palveni_connect_sign_in_password_footer" = "已經有 Palveni Connect 的使用者名稱和密碼（例如伺服器管理員替你建立的帳號）時使用這個方式。";
+"palveni_connect_signing_in" = "正在登入…";
+"palveni_connect_linking" = "正在關聯…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "要用 Primuse AI 登入，請先在「智慧功能」設定裡開啟內建 AI。";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "這部裝置或所在地區無法用 Primuse AI 登入。";
 "palveni_connect_sign_in_operator_footer" = "這台伺服器的帳號由它的管理者建立，請用對方給你的使用者名稱和密碼登入。";

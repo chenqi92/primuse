@@ -61,15 +61,17 @@ final class PalveniConnectService {
 }
 
 extension PalveniConnectService {
-    /// 正在做的事;设置页据此禁用按钮、显示进度。
+    /// 正在做的事;设置页据此禁用按钮,并让对应的那个按钮转圈。
     enum Activity: Equatable, Sendable {
         case restoring
-        case signingIn
+        /// 正在用这种方式登录(登录成功后读账号、节点的那一小段也算)。
+        case signingIn(PalveniConnectSignInOptions.Method)
         case signingOut
         case approvingNode
         case creatingEnrollKey
         case renamingDevice
-        case linkingIdentity
+        /// 正在关联或取消关联这个身份提供方(`primuse-ai`、`palveni`)。
+        case linkingIdentity(provider: String)
     }
 
     static let shared = PalveniConnectService()
@@ -126,6 +128,20 @@ extension PalveniConnectService {
     var isConfigured: Bool { controlURL != nil }
     var isSignedIn: Bool { username != nil }
     var isBusy: Bool { activity != nil }
+
+    func isSigningIn(with method: PalveniConnectSignInOptions.Method) -> Bool {
+        activity == .signingIn(method)
+    }
+
+    /// 刚登录或正在恢复上次的会话,账号还在核对:账号那一行转圈。
+    var isSettlingSession: Bool {
+        if case .signingIn = activity { return true }
+        return activity == .restoring
+    }
+
+    func isLinking(_ provider: String) -> Bool {
+        activity == .linkingIdentity(provider: provider)
+    }
     /// 用的是 App 带的默认控制端。只有它认 Primuse AI 的登录票据,自建的控制端不给这个选项。
     var usesDefaultServer: Bool {
         PalveniConnectSignInOptions.isDefaultServer(controlURL, bundled: Self.bundledControlURL)
@@ -229,7 +245,7 @@ extension PalveniConnectService {
     func signIn(username: String, password: String) async -> Bool {
         let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let controlURL, !name.isEmpty, !password.isEmpty, activity == nil else { return false }
-        activity = .signingIn
+        activity = .signingIn(.password)
         lastError = nil
         defer { activity = nil }
         do {
@@ -255,7 +271,7 @@ extension PalveniConnectService {
     /// 用 primuse-ai 账号一键登录:向中转领一张票据,换成 Palveni Connect 的会话,再注册这台设备。
     func signInWithPrimuseAI(using relay: PrimuseAIRelayClient) async -> Bool {
         guard let controlURL, activity == nil else { return false }
-        activity = .signingIn
+        activity = .signingIn(.primuseAI)
         lastError = nil
         defer { activity = nil }
         do {
@@ -281,7 +297,7 @@ extension PalveniConnectService {
     /// 节点和共享都在。
     func linkPrimuseAI(using relay: PrimuseAIRelayClient) async -> Bool {
         guard let client, activity == nil else { return false }
-        activity = .linkingIdentity
+        activity = .linkingIdentity(provider: Self.primuseAIProvider)
         lastError = nil
         defer { activity = nil }
         do {
@@ -304,7 +320,7 @@ extension PalveniConnectService {
     /// 不再让 Primuse AI 登录进这个账号。账号没有密码、Primuse AI 又是唯一的登录方式时控制端会拒绝。
     func unlinkPrimuseAI() async -> Bool {
         guard let client, activity == nil else { return false }
-        activity = .linkingIdentity
+        activity = .linkingIdentity(provider: Self.primuseAIProvider)
         lastError = nil
         defer { activity = nil }
         do {

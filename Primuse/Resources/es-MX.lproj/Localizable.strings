@@ -8595,8 +8595,11 @@
 "palveni_connect_account_section" = "Cuenta";
 "palveni_connect_data_relay_footer" = "Sin cuota de relé de datos, la música solo viaja por una conexión directa con tu nodo.";
 "palveni_connect_sign_in_primuse_ai_footer" = "Es todo lo que necesitas, sin una cuenta aparte. Tu cuenta de Palveni Connect se crea la primera vez que inicias sesión con Primuse AI.";
-"palveni_connect_sign_in_password_choice" = "Iniciar sesión con nombre de usuario y contraseña";
+"palveni_connect_sign_in_password_choice" = "Iniciar sesión con cuenta y contraseña";
 "palveni_connect_sign_in_password_choice_hint" = "¿Tienes una cuenta de Palveni Connect?";
+"palveni_connect_sign_in_password_footer" = "Usa esta opción si ya tienes un nombre de usuario y una contraseña de Palveni Connect, como una cuenta que creó para ti el operador del servidor.";
+"palveni_connect_signing_in" = "Iniciando sesión…";
+"palveni_connect_linking" = "Vinculando…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Para iniciar sesión con Primuse AI, activa la IA integrada en la configuración de Inteligencia.";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "Iniciar sesión con Primuse AI no está disponible en este dispositivo o en esta región.";
 "palveni_connect_sign_in_operator_footer" = "Las cuentas de este servidor las crea quien lo administra. Inicia sesión con el nombre de usuario y la contraseña que te dio.";

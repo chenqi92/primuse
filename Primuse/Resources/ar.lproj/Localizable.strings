@@ -8595,8 +8595,11 @@
 "palveni_connect_account_section" = "الحساب";
 "palveni_connect_data_relay_footer" = "من دون حصة لترحيل البيانات، تنتقل الموسيقى عبر اتصال مباشر بعقدتك فقط.";
 "palveni_connect_sign_in_primuse_ai_footer" = "هذا كل ما تحتاجه، دون حساب منفصل. يُنشأ حساب Palveni Connect عند أول تسجيل دخول باستخدام Primuse AI.";
-"palveni_connect_sign_in_password_choice" = "تسجيل الدخول باسم المستخدم وكلمة السر";
+"palveni_connect_sign_in_password_choice" = "تسجيل الدخول بالحساب وكلمة السر";
 "palveni_connect_sign_in_password_choice_hint" = "هل لديك حساب Palveni Connect؟";
+"palveni_connect_sign_in_password_footer" = "استخدم هذا الخيار إذا كان لديك اسم مستخدم وكلمة سر لـ Palveni Connect، مثل حساب أنشأه لك مشغّل الخادم.";
+"palveni_connect_signing_in" = "جارٍ تسجيل الدخول…";
+"palveni_connect_linking" = "جارٍ الربط…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "لتسجيل الدخول باستخدام Primuse AI، شغّل الذكاء الاصطناعي المدمج في إعدادات الميزات الذكية.";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "تسجيل الدخول باستخدام Primuse AI غير متاح على هذا الجهاز أو في هذه المنطقة.";
 "palveni_connect_sign_in_operator_footer" = "ينشئ مشغّل هذا الخادم الحسابات عليه. سجّل الدخول باسم المستخدم وكلمة السر اللذين حصلت عليهما منه.";

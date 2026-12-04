@@ -7,8 +7,8 @@ import AppKit
 import UIKit
 #endif
 
-/// 「Palveni Connect」设置页:控制端地址、登录(默认控制端上 Primuse AI 和账号密码二选一,自建控制端只有账号密码,
-/// 见 `PalveniConnectSignInOptions`)、账号与数据中转额度、这台设备的名字、节点列表,以及加节点(输入节点上显示的
+/// 「Palveni Connect」设置页:控制端地址、登录(表单在 `PalveniConnectSignInForm.swift`,给哪几种方式见
+/// `PalveniConnectSignInOptions`)、账号与数据中转额度、这台设备的名字、节点列表,以及加节点(输入节点上显示的
 /// 代码,或生成一次性加入密钥)。
 struct PalveniConnectSettingsView: View {
     @Environment(MusicIntelligenceService.self) private var intelligence
@@ -16,9 +16,6 @@ struct PalveniConnectSettingsView: View {
     @State private var serverText = ""
     @State private var serverError: String?
     @State private var confirmsServerChange = false
-    @State private var username = ""
-    @State private var password = ""
-    @State private var showsPasswordSignIn = false
     @State private var deviceNameText = ""
     @State private var nodeCode = ""
     @State private var confirmsSignOut = false
@@ -85,10 +82,6 @@ struct PalveniConnectSettingsView: View {
         String(localized: String.LocalizationValue(signInOptions.note.localizationKey))
     }
 
-    private var canSubmitPassword: Bool {
-        !service.isBusy && !username.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty
-    }
-
     private var serverTextChanged: Bool {
         serverText.trimmingCharacters(in: .whitespacesAndNewlines) != service.serverOverride
     }
@@ -113,21 +106,6 @@ struct PalveniConnectSettingsView: View {
         }
     }
 
-    private func signIn() {
-        let name = username
-        let secret = password
-        Task {
-            if await service.signIn(username: name, password: secret) {
-                password = ""
-            }
-        }
-    }
-
-    private func signInWithPrimuseAI() {
-        let relay = intelligence.primuseRelayClient
-        Task { _ = await service.signInWithPrimuseAI(using: relay) }
-    }
-
     private func linkPrimuseAI() {
         let relay = intelligence.primuseRelayClient
         Task { _ = await service.linkPrimuseAI(using: relay) }
@@ -142,6 +120,8 @@ struct PalveniConnectSettingsView: View {
     private var primuseAILinkText: LocalizedStringKey {
         service.primuseAILinked == true ? "palveni_connect_primuse_ai_linked" : "palveni_connect_primuse_ai_not_linked"
     }
+
+    private var isLinkingPrimuseAI: Bool { service.isLinking(PalveniConnectService.primuseAIProvider) }
 
     /// 登录着时账号一栏下面的说明:数据中转,再加上关联 Primuse AI 的用处。
     private var signedInAccountFooter: String {
@@ -228,7 +208,7 @@ struct PalveniConnectSettingsView: View {
                 if service.isSignedIn {
                     accountSection
                 } else {
-                    signInSections
+                    PalveniConnectSignInSections(options: signInOptions, note: signInNote)
                 }
                 if service.isSignedIn {
                     nodesSection
@@ -246,30 +226,38 @@ struct PalveniConnectSettingsView: View {
     private var accountSection: some View {
         Section {
             if let name = service.username {
-                LabeledContent("palveni_connect_account", value: name)
+                // 刚登录、正在恢复上次的会话时在账号这一行转圈,不另插一行进度。
+                LabeledContent("palveni_connect_account") {
+                    HStack(spacing: 6) {
+                        if service.isSettlingSession { ProgressView().controlSize(.small) }
+                        Text(verbatim: name)
+                    }
+                }
                 LabeledContent("palveni_connect_data_relay") {
                     Text(dataRelayText).foregroundStyle(.secondary)
                 }
                 if showsPrimuseAILink {
                     LabeledContent("palveni_connect_primuse_ai_title") {
-                        Text(primuseAILinkText).foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            if isLinkingPrimuseAI { ProgressView().controlSize(.small) }
+                            Text(primuseAILinkText).foregroundStyle(.secondary)
+                        }
                     }
                     if service.primuseAILinked == true {
                         Button("palveni_connect_unlink_primuse_ai", role: .destructive) { confirmsUnlink = true }
                             .disabled(service.isBusy)
                     } else {
                         Button(action: linkPrimuseAI) {
-                            Label("palveni_connect_link_primuse_ai", systemImage: "link")
+                            Label(
+                                isLinkingPrimuseAI ? "palveni_connect_linking" : "palveni_connect_link_primuse_ai",
+                                systemImage: "link"
+                            )
                         }
                         .disabled(service.isBusy)
                     }
                 }
                 Button("palveni_connect_sign_out", role: .destructive) { confirmsSignOut = true }
                     .disabled(service.isBusy)
-            }
-            if service.activity == .signingIn || service.activity == .restoring
-                || service.activity == .linkingIdentity {
-                ProgressView().frame(maxWidth: .infinity)
             }
             if let error = service.lastError {
                 Text(verbatim: error).font(.footnote).foregroundStyle(.red)
@@ -280,74 +268,6 @@ struct PalveniConnectSettingsView: View {
             if service.isSignedIn {
                 Text(verbatim: signedInAccountFooter)
             }
-        }
-    }
-
-    /// 没登录时的登录表单。两种方式二选一:能用 Primuse AI 时它在前,账号密码收在下面一组里点开才显示;
-    /// 否则直接是账号密码,下面写为什么没有 Primuse AI,或者自建控制端的账号找谁要。
-    @ViewBuilder
-    private var signInSections: some View {
-        let options = signInOptions
-        if options.offersPrimuseAI {
-            Section {
-                Button(action: signInWithPrimuseAI) {
-                    Label("palveni_connect_sign_in_primuse_ai", systemImage: "sparkles")
-                        .fontWeight(.semibold)
-                }
-                .disabled(service.isBusy)
-                if !showsPasswordSignIn { signInStatusRows }
-            } header: {
-                Text("palveni_connect_account_section")
-            } footer: {
-                Text(verbatim: signInNote)
-            }
-        }
-        if options.collapsesPassword {
-            Section {
-                DisclosureGroup(isExpanded: $showsPasswordSignIn) {
-                    passwordSignInRows
-                    signInStatusRows
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("palveni_connect_sign_in_password_choice_hint")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        Text("palveni_connect_sign_in_password_choice")
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-        } else {
-            Section {
-                passwordSignInRows
-                signInStatusRows
-            } header: {
-                Text("palveni_connect_account_section")
-            } footer: {
-                Text(verbatim: signInNote)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var passwordSignInRows: some View {
-        TextField("palveni_connect_username", text: $username)
-            .textContentType(.username)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-        RevealableSecureField(title: "palveni_connect_password", text: $password)
-            .onSubmit(signIn)
-        Button("palveni_connect_sign_in", action: signIn)
-            .disabled(!canSubmitPassword)
-    }
-
-    @ViewBuilder
-    private var signInStatusRows: some View {
-        if service.activity == .signingIn || service.activity == .restoring {
-            ProgressView().frame(maxWidth: .infinity)
-        }
-        if let error = service.lastError {
-            Text(verbatim: error).font(.footnote).foregroundStyle(.red)
         }
     }
 
@@ -477,7 +397,7 @@ struct PalveniConnectSettingsView: View {
                 if service.isSignedIn {
                     macAccountSection
                 } else {
-                    macSignInSections
+                    MacPalveniConnectSignInSections(options: signInOptions, note: signInNote)
                 }
                 if service.isSignedIn {
                     macNodesSection
@@ -506,7 +426,10 @@ struct PalveniConnectSettingsView: View {
             MacSTGroup {
                 if let name = service.username {
                     MacSTRow(String(localized: "palveni_connect_account"), divider: false) {
-                        Text(verbatim: name).foregroundStyle(PMColor.textMuted)
+                        HStack(spacing: 6) {
+                            if service.isSettlingSession { ProgressView().controlSize(.mini) }
+                            Text(verbatim: name).foregroundStyle(PMColor.textMuted)
+                        }
                     }
                     MacSTRow(String(localized: "palveni_connect_data_relay")) {
                         Text(dataRelayText).foregroundStyle(PMColor.textMuted)
@@ -514,7 +437,7 @@ struct PalveniConnectSettingsView: View {
                     if showsPrimuseAILink {
                         MacSTRow(String(localized: "palveni_connect_primuse_ai_title")) {
                             HStack(spacing: 8) {
-                                if service.activity == .linkingIdentity { ProgressView().controlSize(.small) }
+                                if isLinkingPrimuseAI { ProgressView().controlSize(.mini) }
                                 Text(primuseAILinkText).foregroundStyle(PMColor.textMuted)
                                 if service.primuseAILinked == true {
                                     Button("palveni_connect_unlink_primuse_ai", role: .destructive) { confirmsUnlink = true }
@@ -535,76 +458,6 @@ struct PalveniConnectSettingsView: View {
                     macNote(error, tint: .red)
                 }
             }
-        }
-    }
-
-    /// 没登录时的登录表单,规则和 iOS 一样:能用 Primuse AI 时它在前,账号密码收在下面一组里点开才显示。
-    @ViewBuilder
-    private var macSignInSections: some View {
-        let options = signInOptions
-        let showsPasswordRows = !options.collapsesPassword || showsPasswordSignIn
-        MacSTSection(String(localized: "palveni_connect_account_section"), hint: signInNote) {
-            MacSTGroup {
-                if options.offersPrimuseAI {
-                    MacSTRow(String(localized: "palveni_connect_primuse_ai_title"), divider: false) {
-                        HStack(spacing: 8) {
-                            if !showsPasswordRows, service.activity == .signingIn { ProgressView().controlSize(.small) }
-                            Button(action: signInWithPrimuseAI) {
-                                Label("palveni_connect_sign_in_primuse_ai", systemImage: "sparkles")
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(service.isBusy)
-                        }
-                    }
-                    if !showsPasswordRows, let error = service.lastError {
-                        macNote(error, tint: .red)
-                    }
-                } else {
-                    macPasswordSignInRows(divider: false)
-                }
-            }
-        }
-        if options.collapsesPassword {
-            MacSTSection {
-                MacSTGroup {
-                    MacSTRow(String(localized: "palveni_connect_sign_in_password_choice_hint"), divider: false) {
-                        Button { showsPasswordSignIn.toggle() } label: {
-                            Label(
-                                "palveni_connect_sign_in_password_choice",
-                                systemImage: showsPasswordSignIn ? "chevron.up" : "chevron.down"
-                            )
-                        }
-                    }
-                    if showsPasswordSignIn { macPasswordSignInRows(divider: true) }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func macPasswordSignInRows(divider: Bool) -> some View {
-        MacSTRow(String(localized: "palveni_connect_username"), divider: divider) {
-            TextField("", text: $username)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
-        }
-        MacSTRow(String(localized: "palveni_connect_password")) {
-            SecureField("", text: $password)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
-                .onSubmit(signIn)
-        }
-        MacSTRow("") {
-            HStack(spacing: 8) {
-                if service.activity == .signingIn || service.activity == .restoring {
-                    ProgressView().controlSize(.small)
-                }
-                Button("palveni_connect_sign_in", action: signIn)
-                    .disabled(!canSubmitPassword)
-            }
-        }
-        if let error = service.lastError {
-            macNote(error, tint: .red)
         }
     }
 
