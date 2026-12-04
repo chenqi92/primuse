@@ -8768,3 +8768,5 @@
 "playlist_server_link_unlink" = "Verknüpfung lösen";
 "playlist_server_link_linked_suffix" = "Verknüpft. Ab jetzt wird automatisch abgeglichen.";
 "playlist_server_link_source_unavailable" = "Diese Musikquelle ist deaktiviert oder nimmt keine Änderungen an Wiedergabelisten an.";
+"playlist_export_csv" = "CSV-Tabelle";
+"playlist_export_formats_message" = "M3U8 funktioniert in anderen Playern. Primuse JSON stellt die Wiedergabeliste in Primuse auf einem anderen Gerät genau wieder her. Eine CSV-Tabelle öffnet sich in Tabellen-Apps und lässt sich in Tools zum Übertragen von Wiedergabelisten importieren, um sie zu anderen Musikdiensten zu bringen.";

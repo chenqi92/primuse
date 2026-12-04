@@ -8674,3 +8674,5 @@
 "playlist_server_link_unlink" = "إلغاء الربط";
 "playlist_server_link_linked_suffix" = "تم الربط. ستبقى متزامنة من الآن.";
 "playlist_server_link_source_unavailable" = "مصدر الموسيقى هذا متوقف أو لا يقبل تعديل قوائم التشغيل.";
+"playlist_export_csv" = "جدول CSV";
+"playlist_export_formats_message" = "يعمل M3U8 في المشغلات الأخرى. يستعيد Primuse JSON القائمة كما هي في Primuse على جهاز آخر. يُفتح جدول CSV في تطبيقات الجداول ويمكن استيراده في أدوات نقل قوائم التشغيل لنقلها إلى خدمات موسيقى أخرى.";

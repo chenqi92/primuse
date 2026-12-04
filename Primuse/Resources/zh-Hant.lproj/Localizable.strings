@@ -8745,3 +8745,5 @@
 "playlist_server_link_unlink" = "解除關聯";
 "playlist_server_link_linked_suffix" = "已關聯，之後會自動保持同步。";
 "playlist_server_link_source_unavailable" = "這個音樂來源已停用，或者不能改歌單。";
+"playlist_export_csv" = "CSV 表格";
+"playlist_export_formats_message" = "M3U8 給其他播放器用；Primuse JSON 能在另一台裝置的 Primuse 裡原樣還原；CSV 表格可以用試算表軟體打開，也能匯入歌單遷移工具，再轉到其他音樂平台。";

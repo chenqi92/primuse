@@ -8674,3 +8674,5 @@
 "playlist_server_link_unlink" = "Desvincular";
 "playlist_server_link_linked_suffix" = "Vinculada. A partir de ahora se mantendrá sincronizada.";
 "playlist_server_link_source_unavailable" = "Esta fuente de música está desactivada o no acepta cambios en las listas.";
+"playlist_export_csv" = "Hoja de cálculo CSV";
+"playlist_export_formats_message" = "M3U8 funciona en otros reproductores. Primuse JSON restaura la lista tal cual en Primuse en otro dispositivo. Una hoja de cálculo CSV se abre en apps de hojas de cálculo y se puede importar en herramientas para transferir listas a otros servicios de música.";

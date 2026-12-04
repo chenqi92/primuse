@@ -8674,3 +8674,5 @@
 "playlist_server_link_unlink" = "เลิกเชื่อมโยง";
 "playlist_server_link_linked_suffix" = "เชื่อมโยงแล้ว ต่อจากนี้จะซิงค์อัตโนมัติ";
 "playlist_server_link_source_unavailable" = "แหล่งเพลงนี้ปิดอยู่ หรือรับการแก้ไขเพลย์ลิสต์ไม่ได้";
+"playlist_export_csv" = "สเปรดชีต CSV";
+"playlist_export_formats_message" = "M3U8 ใช้กับเครื่องเล่นอื่นได้ Primuse JSON กู้คืนเพลย์ลิสต์ใน Primuse บนอุปกรณ์อื่นได้ตรงทุกอย่าง ส่วนสเปรดชีต CSV เปิดด้วยแอปสเปรดชีตได้ และนำเข้าเครื่องมือย้ายเพลย์ลิสต์เพื่อย้ายไปบริการเพลงอื่นได้";

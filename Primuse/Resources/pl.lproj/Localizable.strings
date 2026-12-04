@@ -8674,3 +8674,5 @@
 "playlist_server_link_unlink" = "Odłącz";
 "playlist_server_link_linked_suffix" = "Połączono. Od teraz będzie synchronizowana.";
 "playlist_server_link_source_unavailable" = "To źródło muzyki jest wyłączone lub nie przyjmuje zmian w playlistach.";
+"playlist_export_csv" = "Arkusz CSV";
+"playlist_export_formats_message" = "M3U8 działa w innych odtwarzaczach. Primuse JSON odtwarza playlistę w Primuse na innym urządzeniu dokładnie tak samo. Arkusz CSV otworzysz w aplikacjach arkuszy kalkulacyjnych i zaimportujesz do narzędzi przenoszenia playlist, by przenieść ją do innych serwisów muzycznych.";

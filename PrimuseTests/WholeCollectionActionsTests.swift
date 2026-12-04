@@ -160,7 +160,7 @@ final class WholeCollectionActionsTests: LibraryReleasedTwinTestCase {
         let sources = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("export-sources"))
         let songs = Self.fixture(prefix: "exp")
         let playlist = Playlist(name: "Export Check")
-        for format in [PlaylistExporter.Format.m3u8, .json] {
+        for format in [PlaylistExporter.Format.m3u8, .json, .csv] {
             let whole = try PlaylistExporter.export(playlist: playlist, songs: songs, format: format, sourcesStore: sources)
             let wholeData = try Data(contentsOf: whole)
             try FileManager.default.removeItem(at: whole)

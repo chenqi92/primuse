@@ -8674,3 +8674,5 @@
 "playlist_server_link_unlink" = "Bağlantıyı kaldır";
 "playlist_server_link_linked_suffix" = "Bağlandı. Bundan sonra eşzamanlı kalacak.";
 "playlist_server_link_source_unavailable" = "Bu müzik kaynağı kapalı ya da çalma listesi değişikliklerini kabul etmiyor.";
+"playlist_export_csv" = "CSV tablosu";
+"playlist_export_formats_message" = "M3U8 başka oynatıcılarda çalışır. Primuse JSON, listeyi başka bir cihazdaki Primuse'da aynen geri getirir. CSV tablosu tablo uygulamalarında açılır ve başka müzik hizmetlerine taşımak için çalma listesi aktarım araçlarına içe aktarılabilir.";

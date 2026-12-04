@@ -238,7 +238,7 @@ struct PlaylistDetailView: View {
 
     /// 整张歌单的行: 歌单顺序下置灰的占位留在原位; 选了别的排序时它们没有可比的
     /// 值, 统一排到最后。按加入先后排时占位也有自己的先后, 跟着整张一起倒, 置顶的仍在最上面。
-    private var orderedEntries: [MusicLibrary.PlaylistEntry] {
+    var orderedEntries: [MusicLibrary.PlaylistEntry] {
         guard displaySortOrder != nil else { return library.entries(forPlaylist: playlist.id) }
         if let newestFirst = addedOrderNewestFirst {
             let entries = library.entries(forPlaylist: playlist.id)
@@ -548,6 +548,8 @@ struct PlaylistDetailView: View {
             titleVisibility: .visible
         ) {
             exportFormatActions
+        } message: {
+            Text("playlist_export_formats_message")
         }
         .confirmationDialog(
             String(localized: "playlist_remove_offline_confirm_title"),
@@ -886,6 +888,8 @@ struct PlaylistDetailView: View {
             titleVisibility: .visible
         ) {
             exportFormatActions
+        } message: {
+            Text("playlist_export_formats_message")
         }
         .confirmationDialog(
             String(localized: "playlist_remove_offline_confirm_title"),
@@ -908,6 +912,7 @@ struct PlaylistDetailView: View {
     private var exportFormatActions: some View {
         Button { export(format: .m3u8) } label: { Text(verbatim: "M3U8") }
         Button { export(format: .json) } label: { Text(verbatim: "Primuse JSON") }
+        Button { export(format: .csv) } label: { Text("playlist_export_csv") }
         Button("cancel", role: .cancel) {}
     }
 
@@ -1754,7 +1759,7 @@ struct PlaylistDetailView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("tab_playlists")
                         .font(.system(size: 12.5, weight: .semibold))
-                    Text(verbatim: "\(LibraryCountText.songs(songs.count)) · \(String(localized: "playlist_reorder")) / M3U8 / JSON")
+                    Text(verbatim: "\(LibraryCountText.songs(songs.count)) · \(String(localized: "playlist_reorder")) / M3U8 / JSON / CSV")
                         .font(.system(size: 12))
                         .foregroundStyle(PMColor.textMuted)
                         .lineLimit(1)

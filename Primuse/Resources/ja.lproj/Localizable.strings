@@ -8769,3 +8769,5 @@
 "playlist_server_link_unlink" = "関連付けを解除";
 "playlist_server_link_linked_suffix" = "関連付けました。今後は自動で同期します。";
 "playlist_server_link_source_unavailable" = "この音楽ソースはオフになっているか、プレイリストの変更を受け付けません。";
+"playlist_export_csv" = "CSV（表計算）";
+"playlist_export_formats_message" = "M3U8 は他のプレーヤーで使えます。Primuse JSON は別のデバイスの Primuse でプレイリストをそのまま復元できます。CSV は表計算アプリで開けるほか、プレイリスト移行ツールに読み込んで他の音楽サービスへ移せます。";

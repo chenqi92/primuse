@@ -8768,3 +8768,5 @@
 "playlist_server_link_unlink" = "연결 해제";
 "playlist_server_link_linked_suffix" = "연결했습니다. 이제부터 자동으로 동기화합니다.";
 "playlist_server_link_source_unavailable" = "이 음악 소스가 꺼져 있거나 재생 목록 변경을 받을 수 없습니다.";
+"playlist_export_csv" = "CSV 스프레드시트";
+"playlist_export_formats_message" = "M3U8은 다른 플레이어에서 쓸 수 있습니다. Primuse JSON은 다른 기기의 Primuse에서 재생 목록을 그대로 복원합니다. CSV 스프레드시트는 스프레드시트 앱에서 열 수 있고, 재생 목록 이전 도구로 가져와 다른 음악 서비스로 옮길 수 있습니다.";
