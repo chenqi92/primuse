@@ -8748,3 +8748,4 @@
 "disliked_playlist_show_in_list" = "In Wiedergabelisten anzeigen";
 "disliked_playlist_show_in_list_footer" = "„Abgelehnte Titel“ erscheint als integrierte Wiedergabeliste neben deinen Lieblingstiteln, sobald Titel darin sind. Aus der Mediathek entfernte Titel bleiben ausgegraut darin, bis sie zurückkommen.";
 "disliked_playlist_open_in_playlists" = "Als Wiedergabeliste öffnen";
+"playlist_pending_status_deleted" = "Aus der Mediathek gelöscht";

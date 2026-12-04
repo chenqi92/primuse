@@ -8748,3 +8748,4 @@
 "disliked_playlist_show_in_list" = "재생 목록에 표시";
 "disliked_playlist_show_in_list_footer" = "‘싫어요 표시한 곡’은 곡이 있을 때 좋아하는 곡 옆에 기본 재생 목록으로 표시됩니다. 보관함에서 빠진 곡도 다시 돌아올 때까지 흐리게 남아 있습니다.";
 "disliked_playlist_open_in_playlists" = "재생 목록으로 열기";
+"playlist_pending_status_deleted" = "보관함에서 삭제됨";

@@ -8725,3 +8725,4 @@
 "disliked_playlist_show_in_list" = "在播放清單列表顯示";
 "disliked_playlist_show_in_list_footer" = "有歌時，「不喜歡的歌曲」作為系統歌單和「我喜歡」排在一起。歌被移出曲庫後仍留在裡面，以灰色顯示，等曲庫裡再出現同一首時自動亮起。";
 "disliked_playlist_open_in_playlists" = "在歌單裡打開";
+"playlist_pending_status_deleted" = "已從曲庫刪除";

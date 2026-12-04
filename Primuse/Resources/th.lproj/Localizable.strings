@@ -8654,3 +8654,4 @@
 "disliked_playlist_show_in_list" = "แสดงในรายการเพลย์ลิสต์";
 "disliked_playlist_show_in_list_footer" = "เมื่อมีเพลง “เพลงที่ไม่ชอบ” จะแสดงเป็นเพลย์ลิสต์ในตัวข้างเพลงที่ชอบ เพลงที่ถูกนำออกจากคลังจะยังอยู่ในนี้เป็นสีเทาจนกว่าจะกลับมา";
 "disliked_playlist_open_in_playlists" = "เปิดเป็นเพลย์ลิสต์";
+"playlist_pending_status_deleted" = "ลบออกจากคลังแล้ว";

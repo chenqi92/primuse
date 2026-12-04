@@ -8749,3 +8749,4 @@
 "disliked_playlist_show_in_list" = "プレイリスト一覧に表示";
 "disliked_playlist_show_in_list_footer" = "「好みではない曲」は曲があるときに、好きな曲の隣に組み込みのプレイリストとして表示されます。ライブラリから外れた曲も、戻ってくるまでグレー表示で残ります。";
 "disliked_playlist_open_in_playlists" = "プレイリストで開く";
+"playlist_pending_status_deleted" = "ライブラリから削除済み";

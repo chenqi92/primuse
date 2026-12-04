@@ -3319,8 +3319,11 @@ extension CloudKitSyncService {
             makeIdentities(forSongIDs: songIDs),
             pending: library.pendingSongIdentities(forPlaylist: playlistID)
         )
+        // 「不喜欢」带上成员标记时的元数据快照; 旧版本解码时忽略这个键。
+        let snapshots = playlistID == MusicLibrary.dislikedSongsPlaylistID
+            ? library.dislikedSnapshotsForSync(memberIDs: songIDs) : nil
         if let data = try? JSONEncoder().encode(
-            PlaylistCloudSyncEnvelope(playlist: playlist, songIdentities: identities)
+            PlaylistCloudSyncEnvelope(playlist: playlist, songIdentities: identities, memberSnapshots: snapshots)
         ) {
             if data.count > Self.playlistEnvelopeInlineLimit {
                 // 两千首以上的歌单, 身份信封本身就超过一条记录 1MB 的字段上限,
@@ -3386,11 +3389,13 @@ extension CloudKitSyncService {
         // Hand the raw payload to the library; it owns the 3-tier resolver
         // and stashes anything that doesn't match yet as pending so a later
         // scan can fill it in.
-        return library.applyRemotePlaylist(
+        let applied = library.applyRemotePlaylist(
             payload.playlist,
             songIDs: songIDs,
             identities: payload.identities
         )
+        if id == MusicLibrary.dislikedSongsPlaylistID { library.mergeRemoteDislikedSnapshots(payload.snapshots) }
+        return applied
     }
 
     nonisolated static func writeSongCoverAsset(
@@ -3581,7 +3586,7 @@ extension CloudKitSyncService {
 
     func decodePlaylistPayload(
         _ record: CKRecord
-    ) -> (playlist: Playlist, identities: [SongIdentity]?)? {
+    ) -> (playlist: Playlist, identities: [SongIdentity]?, snapshots: [String: DislikedSongSnapshot]?)? {
         guard let id = parseLocalID(from: record.recordID, recordType: RecordType.playlist),
               Self.songCoverAssetContentID(id) == nil,
               !MotionCoverCloudRecordID.isMotionCover(id) else {
@@ -3593,7 +3598,7 @@ extension CloudKitSyncService {
         if let data = envelopeData,
            let envelope = try? JSONDecoder().decode(PlaylistCloudSyncEnvelope.self, from: data),
            envelope.playlist.id == id {
-            return (envelope.playlist, envelope.songIdentities)
+            return (envelope.playlist, envelope.songIdentities, envelope.memberSnapshots)
         }
         guard let name = record["name"] as? String,
               let createdAt = record["createdAt"] as? Date,
@@ -3606,7 +3611,8 @@ extension CloudKitSyncService {
                 updatedAt: record.modificationDate ?? updatedAt,
                 coverArtPath: record["coverArtPath"] as? String
             ),
-            decodeIdentities(record[Self.songIdentitiesField] as? Data)
+            decodeIdentities(record[Self.songIdentitiesField] as? Data),
+            nil
         )
     }
 

@@ -8654,3 +8654,4 @@
 "disliked_playlist_show_in_list" = "Mostrar en las listas de reproducción";
 "disliked_playlist_show_in_list_footer" = "«Canciones que no me gustan» aparece junto a tus favoritas como lista integrada cuando tiene canciones. Las canciones que salen de tu biblioteca se quedan en gris hasta que regresen.";
 "disliked_playlist_open_in_playlists" = "Abrir como lista de reproducción";
+"playlist_pending_status_deleted" = "Eliminada de tu biblioteca";

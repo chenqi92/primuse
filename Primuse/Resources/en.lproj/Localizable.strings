@@ -8510,3 +8510,4 @@
 "disliked_playlist_show_in_list" = "Show in Playlists";
 "disliked_playlist_show_in_list_footer" = "Disliked Songs appears next to your liked songs as a built-in playlist whenever it has songs. Songs removed from your library stay in it, grayed out, until they come back.";
 "disliked_playlist_open_in_playlists" = "Open as Playlist";
+"playlist_pending_status_deleted" = "Deleted from your library";

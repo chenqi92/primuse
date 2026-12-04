@@ -8654,3 +8654,4 @@
 "disliked_playlist_show_in_list" = "Mostrar nas playlists";
 "disliked_playlist_show_in_list_footer" = "“Músicas que não curti” aparece ao lado das curtidas como playlist integrada sempre que tiver músicas. Músicas removidas da biblioteca continuam nela, em cinza, até voltarem.";
 "disliked_playlist_open_in_playlists" = "Abrir como playlist";
+"playlist_pending_status_deleted" = "Removida da biblioteca";

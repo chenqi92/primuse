@@ -8654,3 +8654,4 @@
 "disliked_playlist_show_in_list" = "إظهار في قوائم التشغيل";
 "disliked_playlist_show_in_list_footer" = "تظهر «الأغاني التي لا تعجبني» كقائمة تشغيل مدمجة بجانب الأغاني التي تعجبك متى كانت فيها أغانٍ. تبقى الأغاني التي أُزيلت من مكتبتك فيها باللون الرمادي حتى تعود.";
 "disliked_playlist_open_in_playlists" = "فتح كقائمة تشغيل";
+"playlist_pending_status_deleted" = "حُذفت من مكتبتك";

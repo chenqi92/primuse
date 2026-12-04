@@ -27,6 +27,11 @@ public struct PlaylistPendingEntry: Codable, Hashable, Sendable, Identifiable {
     /// 音乐源被移除、文件从源里消失时留下的占位：原来那首的 `Song.id`。同一个 id 回到曲库
     /// （从回收站恢复源、改回原来的连接参数）时直接原位点亮，不必再按元数据对。
     public var formerSongID: String?
+    /// 「不喜欢」里的歌离开曲库时从标记那一刻的快照带过来的标识(`DislikedSongSnapshot`),有才有。
+    /// 旧版本不认识这几个键,解码时照常忽略;它写回时会丢掉它们,占位本身不受影响。
+    public var isrc: String?
+    public var musicBrainzRecordingID: String?
+    public var appleMusicCatalogID: String?
 
     public init(
         id: String = PlaylistPendingEntry.makeID(),
@@ -39,7 +44,10 @@ public struct PlaylistPendingEntry: Codable, Hashable, Sendable, Identifiable {
         serverSourceID: String? = nil,
         createdAt: Date = Date(),
         suggestedSongID: String? = nil,
-        formerSongID: String? = nil
+        formerSongID: String? = nil,
+        isrc: String? = nil,
+        musicBrainzRecordingID: String? = nil,
+        appleMusicCatalogID: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -52,6 +60,9 @@ public struct PlaylistPendingEntry: Codable, Hashable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.suggestedSongID = suggestedSongID
         self.formerSongID = formerSongID
+        self.isrc = isrc
+        self.musicBrainzRecordingID = musicBrainzRecordingID
+        self.appleMusicCatalogID = appleMusicCatalogID
     }
 
     public static func makeID() -> String {

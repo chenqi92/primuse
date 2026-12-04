@@ -8654,3 +8654,4 @@
 "disliked_playlist_show_in_list" = "Çalma listelerinde göster";
 "disliked_playlist_show_in_list_footer" = "İçinde şarkı olduğunda “Beğenilmeyen Şarkılar”, beğendiklerinin yanında yerleşik bir çalma listesi olarak görünür. Kitaplıktan çıkan şarkılar geri gelene kadar gri olarak listede kalır.";
 "disliked_playlist_open_in_playlists" = "Çalma listesi olarak aç";
+"playlist_pending_status_deleted" = "Kitaplığından silindi";

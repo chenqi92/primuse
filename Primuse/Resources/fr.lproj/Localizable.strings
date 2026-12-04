@@ -8748,3 +8748,4 @@
 "disliked_playlist_show_in_list" = "Afficher dans les listes de lecture";
 "disliked_playlist_show_in_list_footer" = "« Morceaux écartés » apparaît à côté de vos morceaux aimés comme liste de lecture intégrée dès qu’elle contient des morceaux. Les morceaux retirés de la bibliothèque y restent grisés jusqu’à leur retour.";
 "disliked_playlist_open_in_playlists" = "Ouvrir comme liste de lecture";
+"playlist_pending_status_deleted" = "Supprimé de votre bibliothèque";

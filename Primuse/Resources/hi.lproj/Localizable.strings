@@ -8654,3 +8654,4 @@
 "disliked_playlist_show_in_list" = "प्लेलिस्ट सूची में दिखाएं";
 "disliked_playlist_show_in_list_footer" = "जब इसमें गाने हों, तो “नापसंद गाने” पसंदीदा गानों के पास एक बिल्ट-इन प्लेलिस्ट के रूप में दिखती है। लाइब्रेरी से हटाए गए गाने लौटने तक इसमें धूसर रूप में बने रहते हैं।";
 "disliked_playlist_open_in_playlists" = "प्लेलिस्ट के रूप में खोलें";
+"playlist_pending_status_deleted" = "आपकी लाइब्रेरी से हटाया गया";

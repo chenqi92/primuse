@@ -8654,3 +8654,4 @@
 "disliked_playlist_show_in_list" = "Pokazuj na liście playlist";
 "disliked_playlist_show_in_list_footer" = "Gdy zawiera utwory, „Odrzucone utwory” pojawiają się obok polubionych jako wbudowana playlista. Utwory usunięte z biblioteki zostają w niej wyszarzone, dopóki nie wrócą.";
 "disliked_playlist_open_in_playlists" = "Otwórz jako playlistę";
+"playlist_pending_status_deleted" = "Usunięto z biblioteki";

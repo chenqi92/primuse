@@ -3825,6 +3825,7 @@ final class MusicLibrary {
     @ObservationIgnored var playlistVisibleSummaries: [String: PlaylistVisibleSummary] = [:]
 
     @ObservationIgnored private var carriedSongMarksStorage: [String: CarriedSongMarks]?
+    @ObservationIgnored var dislikedSongSnapshotsStorage: [String: DislikedSongSnapshot]?
     private(set) var carriedSongMarksCount = 0
     @ObservationIgnored var carriedSongMarksResolutionTask: Task<Void, Never>?
     @ObservationIgnored var carriedSongMarksResolutionGeneration: UInt64 = 0
@@ -9119,12 +9120,14 @@ extension MusicLibrary {
                 toPlaylist: Self.dislikedSongsPlaylistID,
                 propagatesLikedMutation: false
             )
+            if let song = storedLibrarySong(songID, access) ?? storedSong(id: songID) { recordDislikedSnapshot(of: song) }
         } else {
             remove(
                 songIDs: [songID],
                 fromPlaylist: Self.dislikedSongsPlaylistID,
                 propagatesLikedMutation: false
             )
+            forgetDislikedSnapshot(songID: songID)
         }
     }
 
@@ -9710,7 +9713,8 @@ extension MusicLibrary {
     /// 引用了被删歌曲的手动歌单里: 别的源还有同一首就原位换过去; 没有时,
     /// `leavingPlaceholders` 为真(音乐源被移除、文件从源里消失)留下置灰占位,
     /// 以后有了再点亮; 为假(用户亲手删歌)照旧从歌单里去掉。「我喜欢」不留占位 ——
-    /// 它和服务端收藏双向同步, 占位在那边没有对应物。
+    /// 它和服务端收藏双向同步, 占位在那边没有对应物。「不喜欢」用户亲手删歌也留占位:
+    /// 标记不能因为歌暂时不在曲库里就悄悄没了, 别处再扫到同一首时点亮, 点亮后照样算不喜欢。
     func reassignPlaylistMembers(
         ofRemoved removed: [Song], leavingPlaceholders: Bool,
         preparedReplacements: [String: String]? = nil
@@ -9738,7 +9742,8 @@ extension MusicLibrary {
         var changed = false
         for playlistID in affectedPlaylistIDs {
             guard let members = playlistSongIDs[playlistID] else { continue }
-            let allowsPlaceholder = leavingPlaceholders && playlistID != Self.likedSongsPlaylistID
+            let allowsPlaceholder = (leavingPlaceholders || playlistID == Self.dislikedSongsPlaylistID)
+                && playlistID != Self.likedSongsPlaylistID
             var present = Set(members.filter { removedByID[$0] == nil && !PlaylistPendingEntry.isPendingID($0) })
             var next: [String] = []
             next.reserveCapacity(members.count)
@@ -9751,13 +9756,8 @@ extension MusicLibrary {
                     if present.insert(sibling).inserted { next.append(sibling) }
                 } else if allowsPlaceholder, !song.title.isEmpty {
                     // 同一首歌在几个歌单里共用一条占位, 点亮时一起亮。
-                    let entry = placeholders[id] ?? PlaylistPendingEntry(
-                        title: song.title,
-                        artists: PlaylistEntryMatcher.artists(of: song),
-                        album: song.albumTitle,
-                        duration: song.duration > 0 ? song.duration : nil,
-                        origin: "removed-source",
-                        formerSongID: song.id
+                    let entry = placeholders[id] ?? placeholderForRemovedSong(
+                        song, origin: leavingPlaceholders ? "removed-source" : DislikedSongSnapshotPolicy.deletedSongOrigin
                     )
                     placeholders[id] = entry
                     playlistPendingEntries[entry.id] = entry
