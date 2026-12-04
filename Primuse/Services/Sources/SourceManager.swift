@@ -16859,10 +16859,16 @@ extension SourceManager {
             else { throw SourceError.fileNotFound(song.filePath) }
             return itemID
         }
+        return try await removeItems(Set(itemIDs), fromServerPlaylist: id, source: source)
+    }
+
+    /// 按服务器上的歌曲 id 从服务端歌单里删(「保持同步」删服务器上多出来的歌, 那些歌不一定在本机曲库里)。
+    func removeItems(_ itemIDs: Set<String>, fromServerPlaylist id: String, source: MusicSource) async throws -> ServerPlaylistRemovalResult {
+        guard ServerPlaylistWritebackPolicy.supportsRemoving(source.type), !itemIDs.isEmpty else { throw CancellationError() }
         let scope = Self.audioCacheScopeSignature(for: source)
         guard await sourceScopeIsCurrent(sourceID: source.id, expectedScope: scope),
               let provider = connector(for: source) as? any ServerPlaylistRemovingConnector else { throw CancellationError() }
-        let result = try await provider.removeFromServerPlaylist(id: id, itemIDs: Set(itemIDs))
+        let result = try await provider.removeFromServerPlaylist(id: id, itemIDs: itemIDs)
         try Task.checkCancellation()
         guard await sourceScopeIsCurrent(sourceID: source.id, expectedScope: scope) else { throw CancellationError() }
         return result

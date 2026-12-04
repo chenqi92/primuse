@@ -335,6 +335,8 @@ struct ServerPlaylistCopyPlan: Identifiable, Sendable {
 }
 
 struct ServerPlaylistCopyResult: Sendable {
+    /// 写进去的那个服务端歌单(「保持同步」按它建关联)。
+    let serverPlaylistID: String
     let serverPlaylistName: String
     /// 写完后服务端歌单里一共多少首。
     let trackCount: Int
@@ -395,6 +397,15 @@ enum ServerPlaylistCopyService {
         target: MusicSource,
         library: MusicLibrary
     ) async -> [ServerPlaylistCopyPlan] {
+        await plansIfReadable(for: playlistIDs, target: target, library: library) ?? []
+    }
+
+    /// 同 `plans`;曲库此刻读不了时为 nil(「保持同步」据此跳过这一轮, 不把读不到当成歌单空了)。
+    static func plansIfReadable(
+        for playlistIDs: [String],
+        target: MusicSource,
+        library: MusicLibrary
+    ) async -> [ServerPlaylistCopyPlan]? {
         let inputs = playlistIDs.compactMap { id -> Input? in
             guard let playlist = library.playlist(id: id), canCopy(playlistID: id, to: target) else { return nil }
             let rows = library.entries(forPlaylist: id).map { entry -> Row in
@@ -403,7 +414,10 @@ enum ServerPlaylistCopyService {
                 case .pending(let pending): .pending(pending)
                 }
             }
-            return Input(playlistID: id, name: playlist.name, rows: rows)
+            // 「不喜欢」写到服务器上时用自己的默认名(「不喜欢 · Primuse」), 同名的已有歌单照样优先。
+            let name = id == MusicLibrary.dislikedSongsPlaylistID
+                ? String(localized: "disliked_server_playlist_default_name") : playlist.name
+            return Input(playlistID: id, name: name, rows: rows)
         }
         let targetID = target.id
         let keyCache = library.playlistEntryMatchKeyCache
@@ -417,7 +431,7 @@ enum ServerPlaylistCopyService {
         if let reader {
             candidates = await Self.catalogTargetCandidates(inputs, targetID: targetID, reader: reader)
         }
-        guard let targetSongs = candidates else { return [] }
+        guard let targetSongs = candidates else { return nil }
         return await Task.detached(priority: .userInitiated) {
             Self.makePlans(inputs, targetID: targetID, targetSongs: targetSongs, keyCache: keyCache)
         }.value
@@ -524,6 +538,7 @@ enum ServerPlaylistCopyService {
         ServerPlaylistMirror.applyAppended(refreshed, source: target, library: library)
         plog("Server playlists source=\(LogRedactionPolicy.digest(target.id)) playlist=\(LogRedactionPolicy.digest(refreshed.id)) stage=copy result=complete created=\(created) tracks=\(songs.count - skippedCount) skipped=\(skippedCount) missing=\(plan.missingCount)")
         return ServerPlaylistCopyResult(
+            serverPlaylistID: serverPlaylistID,
             serverPlaylistName: refreshed.name.isEmpty ? name : refreshed.name,
             trackCount: refreshed.trackIDs.count,
             skippedCount: skippedCount,

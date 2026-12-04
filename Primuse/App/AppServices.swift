@@ -2240,6 +2240,8 @@ final class AppServices {
         serverCatalogAutoRefresh.startColdLaunchRefresh()
         // 服务器上新建的歌单不该等到用户想起来去手动扫一次曲库才出现(#142)。
         serverMirrorRefresh.startColdLaunchRefresh()
+        // 「保持同步」的歌单:成员一变、回到前台、启动完成后都按差异对齐服务端歌单。
+        PlaylistServerLinkSync.shared.start(library: musicLibrary, sourcesStore: sourcesStore, sourceManager: sourceManager)
         Task {
             // 只等「可用」,不为它装歌曲模型;模型不在内存里时这一轮对不了,不进冷却(见 `refresh`)。
             await musicLibrary.whenUsable()
