@@ -8692,6 +8692,7 @@
 "palveni_connect_linking" = "正在關聯…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "要用 Primuse AI 登入，請先在「智慧功能」設定裡開啟內建 AI。";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "這部裝置或所在地區無法用 Primuse AI 登入。";
+"palveni_connect_sign_in_primuse_ai_missing_receipt" = "這個版本的 App 沒有可用的 App Store 購買憑證，上次用 Primuse AI 登入沒有成功，再試大概也不行。";
 "palveni_connect_sign_in_operator_footer" = "這台伺服器的帳號由它的管理者建立，請用對方給你的使用者名稱和密碼登入。";
 "palveni_connect_primuse_ai_title" = "Primuse AI 帳號";
 "palveni_connect_primuse_ai_linked" = "已關聯";

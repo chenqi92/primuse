@@ -149,54 +149,69 @@ struct TVPalveniConnectSettingsView: View {
         }
     }
 
-    /// 没登录时的登录表单,规则和 iPhone、Mac 一样(见 `PalveniConnectSignInOptions`):能用 Primuse AI 时它是
-    /// 主按钮,账号密码收在下面一行里按一下才展开;否则直接是账号密码,上面写为什么没有 Primuse AI 或者账号找谁要。
+    /// 没登录时的登录表单,规则和 iPhone、Mac 一样(见 `PalveniConnectSignInOptions`),只是电视上没有网页登录窗口,
+    /// 不给 Palveni 账号:能用 Primuse AI 时它是主按钮,账号密码收在下面一行里按一下才展开;否则直接是账号密码,
+    /// 上面写为什么没有 Primuse AI 或者账号找谁要。这个版本拿不出购买凭证时,账号密码在前,Primuse AI 退到后面并说明。
     @ViewBuilder
     private var signInRows: some View {
         let options = PalveniConnectSignInOptions(
             isDefaultServer: service.usesDefaultServer,
             primuseAI: .init(
                 canSignIn: PalveniConnectService.canSignInWithPrimuseAI(intelligence),
-                builtInAI: intelligence.builtInQuotaAccess
+                builtInAI: intelligence.builtInQuotaAccess,
+                storeReceiptMissing: service.primuseAIStoreReceiptMissing
             ),
             // tvOS 没有网页登录窗口,不提供 Palveni 账号登录。
             offersPalveniAccount: false
         )
         let note = String(localized: String.LocalizationValue(options.note.localizationKey))
-        if options.offersPrimuseAI {
-            VStack(alignment: .leading, spacing: 14) {
-                TVPillButton(
-                    title: String(localized: "palveni_connect_sign_in_primuse_ai"),
-                    systemImage: "sparkles",
-                    style: .solid
-                ) {
-                    let relay = intelligence.primuseRelayClient
-                    Task { _ = await service.signInWithPrimuseAI(using: relay) }
-                }
-                .disabled(service.isBusy)
-                Text(note)
-                    .tvFont(.meta)
-                    .foregroundStyle(TVColor.textFaint)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 20)
-        } else {
+        if options.primary == .primuseAI {
+            primuseAIRow(solid: true, caption: note)
+        } else if !options.offersPrimuseAI {
             TVAINoteRow(icon: "info.circle", tint: TVColor.textMuted, text: note)
         }
-        TVAIDivider()
-        if options.collapsesPassword {
-            TVAIActionRow(
-                icon: "person.badge.key",
-                title: String(localized: "palveni_connect_sign_in_password_choice"),
-                subtitle: String(localized: "palveni_connect_sign_in_password_choice_hint"),
-                trailing: showsPasswordSignIn ? "chevron.up" : "chevron.down"
-            ) { showsPasswordSignIn.toggle() }
-        }
-        if !options.collapsesPassword || showsPasswordSignIn {
-            if options.collapsesPassword { TVAIDivider() }
+        if options.offersPrimuseAI, options.primary != .primuseAI {
             passwordSignInFields
+            TVAIDivider()
+            primuseAIRow(
+                solid: false,
+                caption: options.primuseAICaveat.map { String(localized: String.LocalizationValue($0.localizationKey)) } ?? note
+            )
+        } else {
+            TVAIDivider()
+            if options.collapsesPassword {
+                TVAIActionRow(
+                    icon: "person.badge.key",
+                    title: String(localized: "palveni_connect_sign_in_password_choice"),
+                    subtitle: String(localized: "palveni_connect_sign_in_password_choice_hint"),
+                    trailing: showsPasswordSignIn ? "chevron.up" : "chevron.down"
+                ) { showsPasswordSignIn.toggle() }
+            }
+            if !options.collapsesPassword || showsPasswordSignIn {
+                if options.collapsesPassword { TVAIDivider() }
+                passwordSignInFields
+            }
         }
+    }
+
+    private func primuseAIRow(solid: Bool, caption: String) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            TVPillButton(
+                title: String(localized: "palveni_connect_sign_in_primuse_ai"),
+                systemImage: "sparkles",
+                style: solid ? .solid : .glass
+            ) {
+                let relay = intelligence.primuseRelayClient
+                Task { _ = await service.signInWithPrimuseAI(using: relay) }
+            }
+            .disabled(service.isBusy)
+            Text(caption)
+                .tvFont(.meta)
+                .foregroundStyle(TVColor.textFaint)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 20)
     }
 
     private var passwordSignInFields: some View {

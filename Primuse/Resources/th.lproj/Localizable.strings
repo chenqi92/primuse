@@ -8621,6 +8621,7 @@
 "palveni_connect_linking" = "กำลังเชื่อม…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "หากต้องการลงชื่อเข้าด้วย Primuse AI ให้เปิด AI ในตัวในการตั้งค่าความฉลาด";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "ลงชื่อเข้าด้วย Primuse AI ในอุปกรณ์หรือภูมิภาคนี้ไม่ได้";
+"palveni_connect_sign_in_primuse_ai_missing_receipt" = "แอปเวอร์ชันนี้ไม่มีหลักฐานการซื้อจาก App Store ที่ Primuse AI ยอมรับ การลงชื่อเข้าด้วย Primuse AI ครั้งก่อนจึงไม่สำเร็จ และครั้งนี้ก็น่าจะไม่สำเร็จเช่นกัน";
 "palveni_connect_sign_in_operator_footer" = "ผู้ดูแลเซิร์ฟเวอร์นี้เป็นผู้สร้างบัญชี ลงชื่อเข้าด้วยชื่อผู้ใช้และรหัสผ่านที่ได้รับจากผู้ดูแล";
 "palveni_connect_primuse_ai_title" = "บัญชี Primuse AI";
 "palveni_connect_primuse_ai_linked" = "เชื่อมแล้ว";

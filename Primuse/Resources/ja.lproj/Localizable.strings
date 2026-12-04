@@ -8716,6 +8716,7 @@
 "palveni_connect_linking" = "関連付け中…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Primuse AI でサインインするには、「インテリジェンス」設定で内蔵 AI をオンにしてください。";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "このデバイスまたは地域では Primuse AI でサインインできません。";
+"palveni_connect_sign_in_primuse_ai_missing_receipt" = "このバージョンの App には Primuse AI が受け付ける App Store 購入記録がないため、前回 Primuse AI でサインインできませんでした。もう一度試しても同じになる可能性が高いです。";
 "palveni_connect_sign_in_operator_footer" = "このサーバのアカウントは運営者が作成します。運営者から受け取ったユーザ名とパスワードでサインインしてください。";
 "palveni_connect_primuse_ai_title" = "Primuse AI アカウント";
 "palveni_connect_primuse_ai_linked" = "関連付け済み";

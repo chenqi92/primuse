@@ -8621,6 +8621,7 @@
 "palveni_connect_linking" = "जोड़ा जा रहा है…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Primuse AI से साइन इन करने के लिए इंटेलिजेंस सेटिंग में अंतर्निहित एआई चालू करें।";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "इस डिवाइस या इस क्षेत्र में Primuse AI से साइन इन उपलब्ध नहीं है।";
+"palveni_connect_sign_in_primuse_ai_missing_receipt" = "ऐप के इस संस्करण में ऐसा App Store खरीद रिकॉर्ड नहीं है जिसे Primuse AI स्वीकार करे, इसलिए पिछली बार Primuse AI से साइन इन नहीं हो सका और शायद अब भी नहीं होगा।";
 "palveni_connect_sign_in_operator_footer" = "इस सर्वर पर खाते उसका संचालक बनाता है। उनसे मिले उपयोगकर्ता नाम और पासवर्ड से साइन इन करें।";
 "palveni_connect_primuse_ai_title" = "Primuse AI खाता";
 "palveni_connect_primuse_ai_linked" = "जुड़ा हुआ";

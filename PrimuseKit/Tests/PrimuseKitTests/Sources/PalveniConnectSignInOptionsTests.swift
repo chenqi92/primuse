@@ -54,7 +54,7 @@ struct PalveniConnectSignInOptionsTests {
     }
 
     @Test func aSelfHostedServerOnlyTakesUsernameAndPassword() {
-        for access: Options.PrimuseAIAccess in [.usable, .needsBuiltInAI, .unavailable] {
+        for access: Options.PrimuseAIAccess in [.usable, .missingStoreReceipt, .needsBuiltInAI, .unavailable] {
             for web in [true, false] {
                 let options = Options(isDefaultServer: false, primuseAI: access, offersPalveniAccount: web)
                 #expect(options.methods == [.password])
@@ -66,6 +66,35 @@ struct PalveniConnectSignInOptionsTests {
                 #expect(options.note == .accountsFromOperator)
             }
         }
+    }
+
+    @Test func aBuildWithoutAStoreReceiptKeepsPrimuseAIButExplainsIt() {
+        // iPhone、Mac:Palveni 账号照旧在前,Primuse AI 还在,旁边说明。
+        let web = Options(isDefaultServer: true, primuseAI: .missingStoreReceipt, offersPalveniAccount: true)
+        #expect(web.methods == [.palveniAccount, .primuseAI, .password])
+        #expect(web.primuseAICaveat == .missingStoreReceipt)
+        #expect(web.collapsesPassword)
+        // Apple TV:账号密码提到前面展开,Primuse AI 退到后面。
+        let tv = Options(isDefaultServer: true, primuseAI: .missingStoreReceipt, offersPalveniAccount: false)
+        #expect(tv.methods == [.password, .primuseAI])
+        #expect(tv.primary == .password)
+        #expect(!tv.collapsesPassword)
+        #expect(tv.primuseAICaveat == .missingStoreReceipt)
+        // 能正常用时没有说明;自建控制端上不给 Primuse AI,也就没有说明。
+        #expect(Options(isDefaultServer: true, primuseAI: .usable, offersPalveniAccount: true).primuseAICaveat == nil)
+        #expect(Options(isDefaultServer: false, primuseAI: .missingStoreReceipt, offersPalveniAccount: true).primuseAICaveat == nil)
+        #expect(Options(isDefaultServer: true, primuseAI: .needsBuiltInAI, offersPalveniAccount: true).primuseAICaveat == nil)
+    }
+
+    @Test func theMissingReceiptOnlyCountsForTheSameBuildAndOnlyWhenPrimuseAIIsOtherwiseUsable() {
+        typealias Access = Options.PrimuseAIAccess
+        #expect(Access.storeReceiptMissing(recordedBuild: "1.20.0(140)", currentBuild: "1.20.0(140)"))
+        #expect(!Access.storeReceiptMissing(recordedBuild: "1.20.0(140)", currentBuild: "1.20.0(141)"))
+        #expect(!Access.storeReceiptMissing(recordedBuild: nil, currentBuild: "1.20.0(140)"))
+        #expect(!Access.storeReceiptMissing(recordedBuild: "", currentBuild: ""))
+        #expect(Access(canSignIn: true, builtInAI: .ready, storeReceiptMissing: true) == .missingStoreReceipt)
+        #expect(Access(canSignIn: false, builtInAI: .disabled, storeReceiptMissing: true) == .needsBuiltInAI)
+        #expect(Access(canSignIn: false, builtInAI: .ready, storeReceiptMissing: true) == .unavailable)
     }
 
     @Test func theReasonPrimuseAIIsMissingFollowsTheBuiltInAISwitch() {

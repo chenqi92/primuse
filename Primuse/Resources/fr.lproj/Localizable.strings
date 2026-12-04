@@ -8715,6 +8715,7 @@
 "palveni_connect_linking" = "Association…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Pour vous connecter avec Primuse AI, activez l’IA intégrée dans les réglages « Fonctions intelligentes ».";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "La connexion avec Primuse AI n’est pas disponible sur cet appareil ou dans cette région.";
+"palveni_connect_sign_in_primuse_ai_missing_receipt" = "Cette version de l’app n’a pas de preuve d’achat de l’App Store acceptée par Primuse AI : la connexion avec Primuse AI a échoué la dernière fois et échouera probablement encore.";
 "palveni_connect_sign_in_operator_footer" = "Les comptes de ce serveur sont créés par son administrateur. Connectez-vous avec le nom d’utilisateur et le mot de passe qu’il vous a fournis.";
 "palveni_connect_primuse_ai_title" = "Compte Primuse AI";
 "palveni_connect_primuse_ai_linked" = "Associé";

@@ -18,6 +18,9 @@ public struct PalveniConnectSignInOptions: Equatable, Sendable {
     /// 这台设备能不能用 Primuse AI 登录。
     public enum PrimuseAIAccess: Equatable, Sendable {
         case usable
+        /// 内置 AI 能用,但这个版本的 App 上次用 Primuse AI 登录时拿不出被认可的 App Store 购买凭证
+        /// (从 Xcode 装的开发版、Primuse AI 不认的测试版),同一个版本再试也一样:按钮还在,但先说明。
+        case missingStoreReceipt
         /// 内置 AI 没打开或还没同意:去「智能功能」里打开就能用。
         case needsBuiltInAI
         /// 这台设备或所在地区用不了内置 AI。
@@ -26,9 +29,10 @@ public struct PalveniConnectSignInOptions: Equatable, Sendable {
         /// - Parameters:
         ///   - canSignIn: 内置 AI 开着、同意过、设备和地区都能用(`PalveniConnectService.canSignInWithPrimuseAI`)。
         ///   - builtInAI: 内置 AI 的开关与同意状态,用来说明为什么不能用。
-        public init(canSignIn: Bool, builtInAI: BuiltInAIQuotaAccess) {
+        ///   - storeReceiptMissing: 这个版本上次因为购买凭证登录失败过(`storeReceiptMissing(recordedBuild:currentBuild:)`)。
+        public init(canSignIn: Bool, builtInAI: BuiltInAIQuotaAccess, storeReceiptMissing: Bool = false) {
             if canSignIn {
-                self = .usable
+                self = storeReceiptMissing ? .missingStoreReceipt : .usable
             } else {
                 switch builtInAI {
                 case .disabled, .needsConsent: self = .needsBuiltInAI
@@ -37,6 +41,21 @@ public struct PalveniConnectSignInOptions: Equatable, Sendable {
                 }
             }
         }
+
+        /// 记下的「这个版本拿不出购买凭证」是不是说的就是现在这个版本:换了版本(装了 App Store 或
+        /// TestFlight 的包)就不再算。版本号写成「短版本(构建号)」。
+        public static func storeReceiptMissing(recordedBuild: String?, currentBuild: String) -> Bool {
+            guard let recordedBuild, !recordedBuild.isEmpty, !currentBuild.isEmpty else { return false }
+            return recordedBuild == currentBuild
+        }
+    }
+
+    /// Primuse AI 按钮旁边的说明。
+    public enum PrimuseAICaveat: Equatable, Sendable {
+        /// 这个版本上次因为没有被认可的 App Store 购买凭证登录失败。
+        case missingStoreReceipt
+
+        public var localizationKey: String { "palveni_connect_sign_in_primuse_ai_missing_receipt" }
     }
 
     /// 表单下面那句说明。
@@ -68,6 +87,8 @@ public struct PalveniConnectSignInOptions: Equatable, Sendable {
     /// 用户名和密码先收起来,点一下才展开。
     public let collapsesPassword: Bool
     public let note: Note
+    /// Primuse AI 按钮旁边要说明的事;没有时为 nil。
+    public let primuseAICaveat: PrimuseAICaveat?
 
     /// - Parameter offersPalveniAccount: 这个平台能开网页登录窗口(iPhone、iPad、Mac 能,Apple TV 不能)。
     public init(isDefaultServer: Bool, primuseAI: PrimuseAIAccess, offersPalveniAccount: Bool) {
@@ -76,14 +97,32 @@ public struct PalveniConnectSignInOptions: Equatable, Sendable {
             return
         }
         if offersPalveniAccount {
-            // Palveni 账号是各个 App 通用的主入口;Primuse AI 能用时作为快捷方式排在它下面。
-            let methods: [Method] = primuseAI == .usable ? [.palveniAccount, .primuseAI, .password] : [.palveniAccount, .password]
-            self.init(methods: methods, collapsesPassword: true, note: .palveniAccount)
+            // Palveni 账号是各个 App 通用的主入口;Primuse AI 作为快捷方式排在它下面,这个版本拿不出购买凭证时
+            // 按钮旁边说明一句(按钮还能点,点了照样说清原因)。
+            switch primuseAI {
+            case .usable, .missingStoreReceipt:
+                self.init(
+                    methods: [.palveniAccount, .primuseAI, .password],
+                    collapsesPassword: true,
+                    note: .palveniAccount,
+                    primuseAICaveat: primuseAI == .missingStoreReceipt ? .missingStoreReceipt : nil
+                )
+            case .needsBuiltInAI, .unavailable:
+                self.init(methods: [.palveniAccount, .password], collapsesPassword: true, note: .palveniAccount)
+            }
             return
         }
         switch primuseAI {
         case .usable:
             self.init(methods: [.primuseAI, .password], collapsesPassword: true, note: .primuseAIIsEnough)
+        case .missingStoreReceipt:
+            // 没有网页登录(Apple TV):账号密码提到前面展开,Primuse AI 退到后面并说明。
+            self.init(
+                methods: [.password, .primuseAI],
+                collapsesPassword: false,
+                note: .primuseAIIsEnough,
+                primuseAICaveat: .missingStoreReceipt
+            )
         case .needsBuiltInAI:
             self.init(methods: [.password], collapsesPassword: false, note: .primuseAINeedsBuiltInAI)
         case .unavailable:
@@ -91,10 +130,11 @@ public struct PalveniConnectSignInOptions: Equatable, Sendable {
         }
     }
 
-    private init(methods: [Method], collapsesPassword: Bool, note: Note) {
+    private init(methods: [Method], collapsesPassword: Bool, note: Note, primuseAICaveat: PrimuseAICaveat? = nil) {
         self.methods = methods
         self.collapsesPassword = collapsesPassword
         self.note = note
+        self.primuseAICaveat = primuseAICaveat
     }
 
     public var primary: Method { methods.first ?? .password }

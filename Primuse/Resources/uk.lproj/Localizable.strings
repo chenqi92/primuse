@@ -8621,6 +8621,7 @@
 "palveni_connect_linking" = "Пов’язування…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Щоб входити через Primuse AI, увімкніть вбудований ШІ в налаштуваннях «Інтелект».";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "Вхід через Primuse AI недоступний на цьому пристрої або в цьому регіоні.";
+"palveni_connect_sign_in_primuse_ai_missing_receipt" = "Ця версія застосунку не має підтвердження покупки з App Store, яке приймає Primuse AI, тому вхід через Primuse AI минулого разу не вдався й, найімовірніше, не вдасться й зараз.";
 "palveni_connect_sign_in_operator_footer" = "Облікові записи на цьому сервері створює його власник. Увійдіть з ім’ям користувача та паролем, які він вам надав.";
 "palveni_connect_primuse_ai_title" = "Обліковий запис Primuse AI";
 "palveni_connect_primuse_ai_linked" = "Пов’язано";

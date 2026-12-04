@@ -8477,6 +8477,7 @@
 "palveni_connect_linking" = "Linking…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Signing in with Primuse AI needs built-in AI turned on in Intelligence settings.";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "Signing in with Primuse AI isn’t available on this device or in this region.";
+"palveni_connect_sign_in_primuse_ai_missing_receipt" = "This version of the app has no App Store purchase record that Primuse AI accepts, so signing in with Primuse AI didn’t work last time and likely won’t now.";
 "palveni_connect_sign_in_operator_footer" = "Accounts on this server are created by its operator. Sign in with the username and password they gave you.";
 "palveni_connect_primuse_ai_title" = "Primuse AI Account";
 "palveni_connect_primuse_ai_linked" = "Linked";

@@ -86,7 +86,11 @@ struct PalveniConnectSettingsView: View {
     private var signInOptions: PalveniConnectSignInOptions {
         PalveniConnectSignInOptions(
             isDefaultServer: service.usesDefaultServer,
-            primuseAI: .init(canSignIn: canSignInWithPrimuseAI, builtInAI: intelligence.builtInQuotaAccess),
+            primuseAI: .init(
+                canSignIn: canSignInWithPrimuseAI,
+                builtInAI: intelligence.builtInQuotaAccess,
+                storeReceiptMissing: service.primuseAIStoreReceiptMissing
+            ),
             offersPalveniAccount: true
         )
     }

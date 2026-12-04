@@ -67,6 +67,11 @@ private extension PalveniConnectSignInOptions {
     var primuseAIProminence: PalveniConnectSignInButton.Prominence {
         primary == .primuseAI ? .primary : .secondary
     }
+
+    /// Primuse AI 按钮旁边的说明(这个版本拿不出购买凭证时)。
+    var primuseAICaveatText: String? {
+        primuseAICaveat.map { String(localized: String.LocalizationValue($0.localizationKey)) }
+    }
 }
 
 /// 打开 palveni.com 授权页的那一步(iPhone、iPad 是网页登录窗口,Mac 是系统浏览器)。
@@ -116,6 +121,14 @@ struct PalveniConnectSignInSections: View {
                         action: signInWithPrimuseAI
                     )
                     .signInFormButtonRow(top: options.offersPalveniAccount ? 10 : 0)
+                    if let caveat = options.primuseAICaveatText {
+                        Text(verbatim: caveat)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 4, bottom: 0, trailing: 4))
+                            .listRowSeparator(.hidden)
+                    }
                 }
                 if !errorBelowPassword { errorRow }
             } header: {
@@ -236,7 +249,12 @@ struct MacPalveniConnectSignInSections: View {
                 if options.offersOneTapSignIn {
                     if options.offersPalveniAccount { palveniAccountRows }
                     if options.offersPrimuseAI {
-                        MacSTRow(String(localized: "palveni_connect_primuse_ai_title"), divider: options.offersPalveniAccount) {
+                        MacSTRow(
+                            String(localized: "palveni_connect_primuse_ai_title"),
+                            hint: options.primuseAICaveatText,
+                            hintLineLimit: 3,
+                            divider: options.offersPalveniAccount
+                        ) {
                             PalveniConnectSignInButton(
                                 title: "palveni_connect_sign_in_primuse_ai",
                                 systemImage: "sparkles",

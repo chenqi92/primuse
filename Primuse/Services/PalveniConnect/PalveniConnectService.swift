@@ -28,6 +28,8 @@ final class PalveniConnectService {
     private(set) var primuseAILinked: Bool?
     /// Palveni 账号(palveni.com)关联到这个账号没有;还没问到时为 nil。
     var palveniLinked: Bool?
+    /// 这个版本的 App 上次用 Primuse AI 登录时拿不出被认可的 App Store 购买凭证(开发版等):登录页先说明。
+    var primuseAIStoreReceiptMissing: Bool
     /// 只由这个类和它的扩展(`+PalveniAccount` 等)改;界面只读。
     var activity: Activity?
     private(set) var isLoadingNodes = false
@@ -60,6 +62,10 @@ final class PalveniConnectService {
         controlURL = Self.effectiveControlURL(override: override)
         username = defaults.string(forKey: Self.usernameKey)
         deviceName = defaults.string(forKey: Self.deviceNameKey) ?? Self.defaultDeviceName
+        primuseAIStoreReceiptMissing = PalveniConnectSignInOptions.PrimuseAIAccess.storeReceiptMissing(
+            recordedBuild: defaults.string(forKey: Self.storeReceiptMissingBuildKey),
+            currentBuild: Self.currentBuild
+        )
     }
 }
 
@@ -287,9 +293,11 @@ extension PalveniConnectService {
             try keychain.setDeviceId(device.id)
             await adopt(client, user: session.user)
             primuseAILinked = true
+            rememberStoreReceiptOutcome(of: nil)
             await refreshNodes()
             return true
         } catch {
+            rememberStoreReceiptOutcome(of: error)
             lastError = Self.ticketSignInMessage(for: error)
             plog("🔗 Palveni Connect primuse-ai sign-in failed: \(Self.logDescription(for: error))")
             return false
@@ -307,6 +315,7 @@ extension PalveniConnectService {
             let ticket = try await relay.connectTicket()
             try await client.linkIdentity(provider: Self.primuseAIProvider, ticket: ticket.ticket)
             primuseAILinked = true
+            rememberStoreReceiptOutcome(of: nil)
             return true
         } catch ConnectError.Unauthorized {
             await sessionExpired()
@@ -314,6 +323,7 @@ extension PalveniConnectService {
             // 这个 Primuse AI 账号已经是另一个 Palveni Connect 账号的登录方式(例如之前直接用它登录过)。
             lastError = String(localized: "palveni_connect_link_conflict")
         } catch {
+            rememberStoreReceiptOutcome(of: error)
             lastError = Self.ticketSignInMessage(for: error)
             plog("🔗 Palveni Connect primuse-ai link failed: \(Self.logDescription(for: error))")
         }

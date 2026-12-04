@@ -110,6 +110,12 @@ public enum PalveniConnectSignInFailure: Equatable, Sendable {
         }
     }
 
+    /// 这一次失败说明这个版本的 App 拿不出被认可的 App Store 购买凭证,同一个版本再试也一样:记下来,登录页先说明
+    /// (`PalveniConnectSignInOptions.PrimuseAIAccess.missingStoreReceipt`)。「这次没拿到」不算。
+    public var meansBuildHasNoUsableStoreReceipt: Bool {
+        self == .appleAccountLink(.noStoreReceipt) || self == .appleAccountLink(.receiptRejected)
+    }
+
     /// 到 palveni.com 换票据时网站回的错误。
     public static func palveniToken(_ failure: PalveniAccountAuthorization.TokenFailure) -> Self {
         switch failure {

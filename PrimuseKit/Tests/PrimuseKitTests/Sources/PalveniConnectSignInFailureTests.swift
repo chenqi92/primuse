@@ -63,6 +63,13 @@ struct PalveniConnectSignInFailureTests {
         }
     }
 
+    @Test func onlyABuildWithoutAnAcceptedReceiptIsRememberedAsSuch() {
+        let remembered: [Failure] = [.appleAccountLink(.noStoreReceipt), .appleAccountLink(.receiptRejected)]
+        for failure in Self.all {
+            #expect(failure.meansBuildHasNoUsableStoreReceipt == remembered.contains(failure), "\(failure)")
+        }
+    }
+
     @Test func detailsCarryStatusAndCodeOnlyWhereTheSentenceHasAPlaceholder() {
         #expect(Failure.primuseAIServer(status: 500, code: "internal_error").detail == "HTTP 500 · internal_error")
         #expect(Failure.primuseAIServer(status: 502, code: "").detail == "HTTP 502")

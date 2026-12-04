@@ -8621,6 +8621,7 @@
 "palveni_connect_linking" = "Vinculando…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Para iniciar sessão com o Primuse AI, ative a IA integrada nos ajustes de Inteligência.";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "Iniciar sessão com o Primuse AI não está disponível neste dispositivo ou nesta região.";
+"palveni_connect_sign_in_primuse_ai_missing_receipt" = "Esta versão do app não tem um comprovante de compra da App Store aceito pelo Primuse AI, então entrar com o Primuse AI não funcionou da última vez e provavelmente não vai funcionar agora.";
 "palveni_connect_sign_in_operator_footer" = "As contas deste servidor são criadas por quem o administra. Inicie sessão com o nome de usuário e a senha que essa pessoa forneceu.";
 "palveni_connect_primuse_ai_title" = "Conta do Primuse AI";
 "palveni_connect_primuse_ai_linked" = "Vinculada";

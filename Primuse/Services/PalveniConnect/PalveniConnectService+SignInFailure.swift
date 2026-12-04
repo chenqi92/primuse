@@ -88,6 +88,27 @@ extension PalveniConnectService {
         }
     }
 
+    /// 记下的「拿不出购买凭证」那个版本(`palveniConnect.storeReceiptMissingBuild`)。
+    static let storeReceiptMissingBuildKey = "palveniConnect.storeReceiptMissingBuild"
+
+    /// 「短版本(构建号)」:换了版本,之前记下的就不算了。
+    nonisolated static var currentBuild: String {
+        "\(Bundle.main.appVersion)(\(Bundle.main.appBuildNumber))"
+    }
+
+    /// 用 Primuse AI 登录或关联之后:这个版本拿不出被认可的购买凭证就记下来,登录页先说明;成功了就忘掉。
+    /// 别的失败(网络、服务端)不改记录。
+    func rememberStoreReceiptOutcome(of error: (any Error)?) {
+        if let error {
+            guard Self.ticketSignInFailure(for: error)?.meansBuildHasNoUsableStoreReceipt == true else { return }
+            defaults.set(Self.currentBuild, forKey: Self.storeReceiptMissingBuildKey)
+            primuseAIStoreReceiptMissing = true
+        } else if primuseAIStoreReceiptMissing || defaults.object(forKey: Self.storeReceiptMissingBuildKey) != nil {
+            defaults.removeObject(forKey: Self.storeReceiptMissingBuildKey)
+            primuseAIStoreReceiptMissing = false
+        }
+    }
+
     /// 日志里的一行:哪一步、错误的 case 名、HTTP 状态和错误码,以及 App 的分发渠道。不含票据和凭据。
     nonisolated static func logDescription(for error: any Error) -> String {
         "\(errorDescription(for: error)) channel=\(Bundle.main.distributionChannel.rawValue)"

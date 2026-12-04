@@ -8715,6 +8715,7 @@
 "palveni_connect_linking" = "연결 중…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Primuse AI로 로그인하려면 '지능형 기능' 설정에서 내장 AI를 켜세요.";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "이 기기나 지역에서는 Primuse AI로 로그인할 수 없습니다.";
+"palveni_connect_sign_in_primuse_ai_missing_receipt" = "이 버전의 앱에는 Primuse AI가 받아들이는 App Store 구매 기록이 없어 지난번 Primuse AI 로그인이 실패했으며, 다시 시도해도 실패할 가능성이 높습니다.";
 "palveni_connect_sign_in_operator_footer" = "이 서버의 계정은 운영자가 만듭니다. 운영자에게 받은 사용자 이름과 암호로 로그인하세요.";
 "palveni_connect_primuse_ai_title" = "Primuse AI 계정";
 "palveni_connect_primuse_ai_linked" = "연결됨";

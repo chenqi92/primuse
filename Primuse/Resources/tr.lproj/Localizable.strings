@@ -8621,6 +8621,7 @@
 "palveni_connect_linking" = "Bağlanıyor…";
 "palveni_connect_sign_in_primuse_ai_needs_ai" = "Primuse AI ile giriş yapmak için Zeka ayarlarında yerleşik yapay zekayı açın.";
 "palveni_connect_sign_in_primuse_ai_unavailable" = "Primuse AI ile giriş bu aygıtta veya bu bölgede kullanılamıyor.";
+"palveni_connect_sign_in_primuse_ai_missing_receipt" = "Uygulamanın bu sürümünde Primuse AI’ın kabul ettiği bir App Store satın alma kaydı yok; bu yüzden Primuse AI ile giriş geçen sefer başarısız oldu ve büyük olasılıkla şimdi de olmaz.";
 "palveni_connect_sign_in_operator_footer" = "Bu sunucudaki hesapları sunucuyu işleten kişi oluşturur. Size verilen kullanıcı adı ve parolayla giriş yapın.";
 "palveni_connect_primuse_ai_title" = "Primuse AI Hesabı";
 "palveni_connect_primuse_ai_linked" = "Bağlı";
