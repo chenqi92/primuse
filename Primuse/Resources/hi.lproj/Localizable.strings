@@ -8173,6 +8173,8 @@
 "tv_settings_context_not_connected" = "कनेक्ट नहीं है";
 "player_hides_grabber" = "ऊपर का हैंडल छिपाएँ";
 "player_hides_grabber_description" = "प्लेयर के सबसे ऊपर वाली छोटी पट्टी अब नहीं दिखेगी। नीचे स्वाइप करने से प्लेयर पहले की तरह बंद हो जाता है।";
+"player_bar_tool_column" = "बटन साइड बार में";
+"player_bar_tool_column_description" = "छोटा करें, बोल, कतार, पसंद, AirPlay और प्लेयर के बाकी बटन सिस्टम की साइड बार में रहते हैं। इसे बंद करने पर बटन प्लेयर में लौट आते हैं, दूसरे iPhone की तरह। नीचे स्वाइप करने से प्लेयर अब भी बंद होता है; खोज और सेटिंग्स के शॉर्टकट नहीं दिखते।";
 "home_hero_style_wall" = "कवर दीवार";
 "immersive_flow_hint_tap_play" = "चलाने के लिए टैप करें";
 "immersive_flow_hint_swipe_up_next" = "अगला चलाने के लिए ऊपर स्वाइप करें";

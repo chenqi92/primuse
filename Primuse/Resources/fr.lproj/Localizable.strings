@@ -8267,6 +8267,8 @@
 "tv_settings_context_not_connected" = "Non connecté";
 "player_hides_grabber" = "Masquer la poignée du haut";
 "player_hides_grabber_description" = "La petite barre en haut du lecteur n’est plus affichée. Balayer vers le bas ferme toujours le lecteur.";
+"player_bar_tool_column" = "Boutons dans la barre latérale";
+"player_bar_tool_column_description" = "Réduire, paroles, file d’attente, j’aime, AirPlay et les autres boutons du lecteur se placent dans la barre latérale du système. Désactivé, ils reviennent dans le lecteur, disposés comme sur les autres iPhone. Balayer vers le bas ferme toujours le lecteur ; les raccourcis Recherche et Réglages ne sont plus affichés.";
 "home_hero_style_wall" = "Mur de pochettes";
 "immersive_flow_hint_tap_play" = "Touchez pour lire";
 "immersive_flow_hint_swipe_up_next" = "Balayez vers le haut pour lire ensuite";

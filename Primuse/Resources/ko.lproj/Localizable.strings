@@ -8267,6 +8267,8 @@
 "tv_settings_context_not_connected" = "연결 안 됨";
 "player_hides_grabber" = "상단 손잡이 숨기기";
 "player_hides_grabber_description" = "재생 화면 맨 위의 작은 막대를 표시하지 않습니다. 아래로 쓸어내리면 그대로 닫힙니다.";
+"player_bar_tool_column" = "버튼을 사이드바에 배치";
+"player_bar_tool_column_description" = "재생 화면의 접기, 가사, 대기열, 좋아요, AirPlay 등 버튼을 시스템 사이드바에 놓습니다. 끄면 버튼이 재생 화면으로 돌아와 다른 iPhone과 같은 배치가 됩니다. 아래로 쓸어내리면 그대로 닫히며, 검색과 설정 바로가기는 표시되지 않습니다.";
 "home_hero_style_wall" = "커버 월";
 "immersive_flow_hint_tap_play" = "탭하여 재생";
 "immersive_flow_hint_swipe_up_next" = "위로 쓸어 올려 다음에 재생";

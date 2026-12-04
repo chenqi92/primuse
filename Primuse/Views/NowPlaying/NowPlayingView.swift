@@ -382,29 +382,6 @@ private struct NowPlayingGlassActionButton: View {
     }
 }
 
-/// iPhone Duo 竖栏那一列里的一颗：只有图标，玻璃底是整组共用的胶囊（和系统竖栏一样）；
-/// 选中时图标换成强调色，下面垫一个淡淡的圆。
-private struct NowPlayingBarColumnIcon: View {
-    var symbol: String
-    var appearance: NowPlayingAppearance
-    var size: CGFloat
-    var tint: Color? = nil
-    var isSelected = false
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.4, weight: .semibold))
-            .foregroundStyle(isSelected ? (tint ?? appearance.primary) : appearance.primary.opacity(0.86))
-            .frame(width: size, height: size)
-            .background {
-                if isSelected {
-                    Circle().fill(appearance.primary.opacity(appearance.isLight ? 0.1 : 0.16))
-                }
-            }
-            .contentShape(Circle())
-    }
-}
-
 /// 播放页背景:封面取色的色场(或流动色彩)、声音律动、明暗两种遮罩,以及铺在最上面的背景图
 /// (封面模糊 / 专辑封底 / 自选图片)。播放页和设置里「播放页样式与按钮」那张预览共用,
 /// 预览里看到的就是播放页的背景。
@@ -2208,6 +2185,9 @@ struct NowPlayingView: View {
     @State private var sidePaneHidden = false
     /// 这块画布能左右分栏(内屏横握):队列键与歌词键改为开合右栏,右栏收着也一样。
     @State private var isPlayerSplit = false
+    /// 「按钮放在侧边竖栏」(iPhone Duo);这副构图本来能排那一列时记下竖栏在哪侧,「更多」里才给那个快捷开关。
+    @AppStorage(NowPlayingBarToolColumnPolicy.storageKey) private var barToolColumnEnabled = NowPlayingBarToolColumnPolicy.enabledByDefault
+    @State private var barToolColumnOfferedSide: HorizontalEdge?
     /// 分栏右栏选着「评论」页;实际显示哪一页看 `sidePaneTab`(换到没有评论的内容时退回接下来播放)。
     @State private var sidePaneShowsComments = false
     @Environment(\.openURL) private var openURL
@@ -3569,8 +3549,8 @@ struct NowPlayingView: View {
         occlusions: [OcclusionAvoidancePolicy.Region],
         keepsClearOf toolColumnEdge: HorizontalEdge? = nil
     ) -> NowPlayingPortraitInsets {
-        // 竖栏里排着播放页自己那一列按钮时,竖栏那一条不再空着:播放器按安全区排在另一侧,
-        // 和标签页里内容与系统竖栏的关系一样。
+        // 竖栏里排着播放页自己那一列按钮(或那一列关掉了)时:播放器按安全区排在另一侧,
+        // 和标签页里内容与系统竖栏的关系一样;关掉时竖栏那一条只铺着封面,按钮回到播放器里。
         guard centersOnFullScreen, toolColumnEdge == nil else {
             return NowPlayingPortraitInsets(
                 containerLeading: safeInsets.leading,
@@ -3911,36 +3891,29 @@ struct NowPlayingView: View {
         return PMReservedRegions.activeOcclusions(in: geo)
     }
 
-    /// 播放页这副构图要不要把次要操作排进系统竖栏那一列(iPhone Duo 外屏竖握 / 横握、内屏横握),
-    /// 要的话在哪一侧。全屏歌词、全屏效果、MV 横屏、电台、桌面半折各有自己的控件,不排;
-    /// 没有竖栏(普通 iPhone、iPad、Xcode 27.0 构建)时恒为 nil。
-    private func barToolColumnEdge(
+    /// 播放页这副构图要不要把次要操作排进系统竖栏那一列(iPhone Duo 外屏竖握 / 横握、内屏横握),要的话在哪一侧;
+    /// 「按钮放在侧边竖栏」关掉时不排,播放器本体照旧让开那一侧。判定见 `NowPlayingBarToolColumnPolicy`;
+    /// 没有竖栏(普通 iPhone、iPad、Xcode 27.0 构建)时两样都是 nil。
+    private func barToolColumnLayout(
         arrangement: NowPlayingArrangement?,
         usesSkeleton: Bool,
         landscapeMode: NowPlayingLandscapeMode,
         layoutMode: NowPlayingPlayerLayoutMode
-    ) -> HorizontalEdge? {
+    ) -> NowPlayingBarToolColumnLayout {
         #if os(iOS)
-        guard let verticalBarEdge,
-              !player.isLiveRadio,
-              !isFullscreenPlayerPresented,
-              !(isLyricsImmersive && showLyrics)
-        else { return nil }
-        if let arrangement {
-            if case .split = arrangement { return verticalBarEdge }
-            return nil
-        }
-        if usesSkeleton { return verticalBarEdge }
-        switch landscapeMode {
-        case .none:
-            return layoutMode == .portrait ? verticalBarEdge : nil
-        case .musicVideo:
-            return player.musicVideoPlayer == nil ? verticalBarEdge : nil
-        case .immersiveLyrics, .standardLyrics:
-            return nil
-        }
+        NowPlayingBarToolColumnLayout(NowPlayingBarToolColumnPolicy.placement(in: .init(
+            verticalBar: verticalBarEdge.map(NowPlayingBarToolColumnPolicy.Side.init),
+            isLiveRadio: player.isLiveRadio,
+            isFullscreenPlayerPresented: isFullscreenPlayerPresented,
+            showsImmersiveLyrics: isLyricsImmersive && showLyrics,
+            arrangement: arrangement?.barToolColumnArrangement,
+            usesLandscapeSkeleton: usesSkeleton,
+            landscapeMode: landscapeMode,
+            layoutMode: layoutMode,
+            showsMusicVideoPicture: player.musicVideoPlayer != nil
+        ), isEnabled: barToolColumnEnabled))
         #else
-        return nil
+        .unplaced
         #endif
     }
 
@@ -4478,7 +4451,7 @@ struct NowPlayingView: View {
         usesCompactLandscapeSkeleton: Bool,
         artSize: CGFloat,
         portraitLayoutInsets: NowPlayingPortraitInsets,
-        toolColumnEdge: HorizontalEdge?
+        barLayout: NowPlayingBarToolColumnLayout
     ) -> some View {
         // 每套布局都经 NowPlayingDeferredContent 推迟构造，别直接内联回来：
         // Debug 构建下这里会把主线程的栈吃满（见那个类型的说明）。
@@ -4518,7 +4491,7 @@ struct NowPlayingView: View {
                     geo: geo,
                     arrangement: arrangement,
                     safeInsets: safeInsets,
-                    usesToolColumn: toolColumnEdge != nil
+                    usesToolColumn: barLayout.column != nil
                 )
             }
             .transition(PMLayoutSwitchTransition())
@@ -4528,7 +4501,7 @@ struct NowPlayingView: View {
                     geo: geo,
                     safeInsets: safeInsets,
                     occlusions: occlusions,
-                    toolColumnEdge: toolColumnEdge
+                    barLayout: barLayout
                 )
             }
             .transition(PMLayoutSwitchTransition())
@@ -4545,7 +4518,7 @@ struct NowPlayingView: View {
                             geo: geo,
                             artSize: artSize,
                             insets: portraitLayoutInsets,
-                            usesToolColumn: toolColumnEdge != nil
+                            usesToolColumn: barLayout.column != nil
                         )
                     }
                 }
@@ -4566,7 +4539,7 @@ struct NowPlayingView: View {
                             geo: geo,
                             artSize: artSize,
                             insets: portraitLayoutInsets,
-                            usesToolColumn: toolColumnEdge != nil
+                            usesToolColumn: barLayout.column != nil
                         )
                     }
                     .transition(PMLayoutSwitchTransition())
@@ -4576,7 +4549,7 @@ struct NowPlayingView: View {
                             geo: geo,
                             safeInsets: safeInsets,
                             occlusions: occlusions,
-                            toolColumnEdge: toolColumnEdge
+                            barLayout: barLayout
                         )
                     }
                     .transition(PMLayoutSwitchTransition())
@@ -5016,7 +4989,7 @@ struct NowPlayingView: View {
             let arrangement = player.isLiveRadio ? nil : playerArrangement(geo: geo, landscapeMode: landscapeMode)
             let canSplit = playerCanSplit(geo: geo, landscapeMode: landscapeMode)
             // iPhone Duo 竖栏:播放页的次要操作排进竖栏那一列,播放器留在另一侧(见 `barToolColumn`)。
-            let toolColumnEdge = barToolColumnEdge(
+            let barLayout = barToolColumnLayout(
                 arrangement: arrangement,
                 usesSkeleton: usesCompactLandscapeSkeleton,
                 landscapeMode: landscapeMode,
@@ -5026,7 +4999,7 @@ struct NowPlayingView: View {
                 geo: geo,
                 safeInsets: safeInsets,
                 occlusions: occlusions,
-                keepsClearOf: toolColumnEdge
+                keepsClearOf: barLayout.keepsClearOf
             )
             let artSize = portraitLayoutInsets.artworkSize
             // 按尺寸选的是哪一副构图。它变了(开合、转屏)就让封面等主元素滑到新位置、其余淡入。
@@ -5170,7 +5143,7 @@ struct NowPlayingView: View {
                                     landscapeMode: landscapeMode,
                                     arrangement: arrangement,
                                     usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
-                                    toolColumnEdge: toolColumnEdge
+                                    toolColumnEdge: barLayout.keepsClearOf
                                 ),
                                 lyricsPresentation: lyricsPresentation,
                                 configuration: carouselConfiguration,
@@ -5196,7 +5169,7 @@ struct NowPlayingView: View {
                                         usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
                                         artSize: artSize,
                                         portraitLayoutInsets: portraitLayoutInsets,
-                                        toolColumnEdge: toolColumnEdge
+                                        barLayout: barLayout
                                     )
                                 }
                                 // 常驻歌词先挂、大封面后挂:封面⇄歌词切换途中飞行的封面要盖住正在淡入淡出的歌词。
@@ -5209,7 +5182,7 @@ struct NowPlayingView: View {
                                         occlusions: occlusions,
                                         arrangement: arrangement,
                                         usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
-                                        toolColumnEdge: toolColumnEdge
+                                        toolColumnEdge: barLayout.column
                                     )
                                 }
                             }
@@ -5224,7 +5197,7 @@ struct NowPlayingView: View {
                                 usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
                                 artSize: artSize,
                                 portraitLayoutInsets: portraitLayoutInsets,
-                                toolColumnEdge: toolColumnEdge
+                                barLayout: barLayout
                             )
                         }
                         #else
@@ -5238,7 +5211,7 @@ struct NowPlayingView: View {
                             usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
                             artSize: artSize,
                             portraitLayoutInsets: portraitLayoutInsets,
-                            toolColumnEdge: toolColumnEdge
+                            barLayout: barLayout
                         )
                         #endif
                     }
@@ -5255,12 +5228,15 @@ struct NowPlayingView: View {
                                 occlusions: occlusions,
                                 arrangement: arrangement,
                                 usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton,
-                                toolColumnEdge: toolColumnEdge
+                                toolColumnEdge: barLayout.column
                             )
                         }
                     }
                     .onChange(of: canSplit, initial: true) { _, split in
                         isPlayerSplit = split
+                    }
+                    .onChange(of: barLayout.keepsClearOf, initial: true) { _, side in
+                        barToolColumnOfferedSide = side
                     }
                     // 开合、转屏换构图(竖版 / 横屏骨架 / iPad 双栏 / Duo 内屏分栏与半折)时，封面、歌名、
                     // 进度条与传输键从旧位置滑到新位置，其余元素淡入；播放页进场途中不算。
@@ -6714,15 +6690,15 @@ struct NowPlayingView: View {
         geo: GeometryProxy,
         safeInsets windowInsets: EdgeInsets,
         occlusions: [OcclusionAvoidancePolicy.Region] = [],
-        toolColumnEdge: HorizontalEdge? = nil
+        barLayout: NowPlayingBarToolColumnLayout = .unplaced
     ) -> some View {
         // 系统竖栏的设备(iPhone Duo 外屏横握)上两栏整屏居中:两侧只留固定内边距,顶部圆钮排
         // 与歌词栏顶端单独让开遮挡区;封面落进遮挡区时策略会退回按安全区让位。其它设备原样。
         // 竖栏里排着播放页那一列按钮时,顶部这一排圆钮都在那一列里,两栏排在另一侧;内屏(收起右栏之后)
-        // 宽度富余,两栏整屏居中、两侧都让出竖栏那么宽,封面不贴另一侧的屏幕边。
-        let usesToolColumn = toolColumnEdge != nil
+        // 宽度富余,两栏整屏居中、两侧都让出竖栏那么宽,封面不贴另一侧的屏幕边。那一列关掉时两栏照样排,圆钮排回到顶上。
+        let usesToolColumn = barLayout.column != nil
         let columnSide = max(windowInsets.leading, windowInsets.trailing)
-        let safeInsets = usesToolColumn
+        let safeInsets = barLayout.keepsClearOf != nil
             ? (usesExpandedLandscapeCanvas
                 ? EdgeInsets(top: windowInsets.top, leading: columnSide, bottom: windowInsets.bottom, trailing: columnSide)
                 : windowInsets)
@@ -10850,6 +10826,8 @@ struct NowPlayingView: View {
         let orientationFallback: [NowPlayingMenuItem] = isSpokenWord && orientationControlAvailable && shows(.orientation)
             ? [.orientation] : []
         var columnOverflow = columnOverflow
+        // 竖栏那一列关掉以后,原来排在那一列里的全屏效果挪进这里(喜欢、锁、投放在播放页本体里都有)。
+        columnOverflow.effect = columnOverflow.effect || (barToolColumnOfferedSide != nil && !barToolColumnEnabled && !isSpokenWord)
         columnOverflow.like = columnOverflow.like && shows(.like)
         columnOverflow.effect = columnOverflow.effect && shows(.fullScreenEffect)
         columnOverflow.lock = columnOverflow.lock && shows(.lockControls)
@@ -10958,6 +10936,7 @@ struct NowPlayingView: View {
             colorScheme: colorScheme,
             colorSchemeContrast: colorSchemeContrast,
             columnOverflow: columnOverflow,
+            barToolColumnSide: barToolColumnOfferedSide,
             isCurrentLiked: isCurrentLiked,
             isSavingLibrarySong: libraryActions.isBusy,
             canDislike: player.canDislikeCurrentSong && !menuSuppressed.contains(.dislike) && shows(.dislike),
@@ -10988,6 +10967,7 @@ struct NowPlayingView: View {
 
         return NowPlayingMoreMenuItems(
             snapshot: snapshot,
+            barToolColumn: $barToolColumnEnabled.pmAnimated(.panel),
             lyricsFontScale: $lyricsFontScale,
             lyricsTranslationFontScale: Binding(
                 get: { lyricsTranslationFontScale },
@@ -17141,8 +17121,9 @@ private struct NowPlayingMoreMenuSnapshot: Equatable {
     let medleyPlayQueueTitle: String
     let colorScheme: ColorScheme
     let colorSchemeContrast: ColorSchemeContrast
-    /// iPhone Duo 竖栏那一列放不下时收进这里的按钮。
+    /// iPhone Duo 竖栏那一列放不下(或关掉了)时收进这里的按钮;「按钮放在侧边竖栏」那个快捷开关在哪一侧(不给时 nil)。
     let columnOverflow: NowPlayingBarColumnOverflow
+    let barToolColumnSide: HorizontalEdge?
     let isCurrentLiked: Bool
     let isSavingLibrarySong: Bool
     /// 曲库里的音乐才能标「不喜欢」(#193)。
@@ -17370,20 +17351,12 @@ private enum NowPlayingControlLayoutCache {
     }
 }
 
-/// iPhone Duo 竖栏那一列按钮放不下时收进「更多」的几颗(按收走的先后:锁、全屏效果、喜欢)。
-struct NowPlayingBarColumnOverflow: Equatable {
-    var lock = false
-    var effect = false
-    var like = false
-
-    var isEmpty: Bool { !lock && !effect && !like }
-}
-
 /// Keeps the existing SwiftUI `Menu` interaction and visual design, while using
 /// an equatable update boundary to stop unrelated parent updates from rebuilding
 /// the menu hierarchy and resetting its internal scroll position.
 private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
     let snapshot: NowPlayingMoreMenuSnapshot
+    @Binding var barToolColumn: Bool
     @Binding var lyricsFontScale: Double
     @Binding var lyricsTranslationFontScale: Double
     @Binding var playbackRate: Float
@@ -17791,8 +17764,8 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                 }
             }
 
-            if !snapshot.columnOverflow.isEmpty {
-                // iPhone Duo 竖栏那一列放不下时收进来的按钮。
+            if !snapshot.columnOverflow.isEmpty || snapshot.barToolColumnSide != nil {
+                // iPhone Duo 竖栏那一列放不下(或关掉了)时收进来的按钮,和把它收起、排回竖栏的开关。
                 Section {
                     if snapshot.columnOverflow.like {
                         Button(action: onToggleLike) {
@@ -17813,6 +17786,9 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                         Button(action: onLockControls) {
                             Label(String(localized: "immersive_lock_controls"), systemImage: "lock")
                         }
+                    }
+                    if let side = snapshot.barToolColumnSide {
+                        NowPlayingBarToolColumnMenuToggle(isOn: $barToolColumn, side: side)
                     }
                 }
             }
@@ -22386,38 +22362,6 @@ private extension View {
         } else {
             self
         }
-    }
-}
-
-/// 竖屏播放页的左右让位(见 `NowPlayingView.portraitInsets`)。普通设备只有两侧安全区,
-/// 系统竖栏的设备(iPhone Duo)整屏居中,只让开遮挡区。
-struct NowPlayingPortraitInsets: Equatable {
-    /// 整列两侧。
-    var containerLeading: CGFloat
-    var containerTrailing: CGFloat
-    /// 方形封面边长。
-    var artworkSize: CGFloat
-    /// MV 画面的宽度上限(整屏居中时不碰遮挡区)。
-    var mediaWidthLimit: CGFloat
-    /// 封面下面几行两边各多让的(灵动岛长到这段高度时)。
-    var rows: CGFloat
-    /// 歌词模式里歌词与顶栏在遮挡那一侧让的。
-    var lyricsLeading: CGFloat
-    var lyricsTrailing: CGFloat
-    /// 沉浸歌词:歌词区从遮挡区下沿以下才开始(整屏居中,不为整条竖栏让位),顶上那排圆钮在遮挡那侧让开。
-    var immersiveContentTop: CGFloat = 0
-    var immersiveTopRowLeading: CGFloat = 0
-    var immersiveTopRowTrailing: CGFloat = 0
-    /// 铺满封面在这块画布两侧之外还要伸出去多宽:iPhone Duo 内屏分栏时左栏外面让出的那条竖栏,
-    /// 封面要一直画到屏幕边。别处都是 0(这块画布本来就到屏幕边)。
-    var artworkOuterLeading: CGFloat = 0
-    var artworkOuterTrailing: CGFloat = 0
-
-    func extendingArtwork(leading: CGFloat, trailing: CGFloat) -> NowPlayingPortraitInsets {
-        var insets = self
-        insets.artworkOuterLeading = leading
-        insets.artworkOuterTrailing = trailing
-        return insets
     }
 }
 

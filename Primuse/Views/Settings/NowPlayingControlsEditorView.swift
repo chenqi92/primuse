@@ -94,11 +94,6 @@ struct NowPlayingControlsEditorView: View {
     private var headerButtonStyleRawValue = NowPlayingHeaderButtonStyle.plain.rawValue
     @AppStorage(PlayerAppearancePreferences.showsAlbumInSubtitleKey)
     private var showsAlbumInSubtitle = PlayerAppearancePreferences.showsAlbumInSubtitleByDefault
-    @AppStorage(PlayerAppearancePreferences.followsDeviceOrientationKey)
-    private var followsDeviceOrientation = PlayerAppearancePreferences.followsDeviceOrientationByDefault
-    @AppStorage(InterfaceOrientationPreference.storageKey)
-    private var interfaceOrientationRawValue = InterfaceOrientationPreference.automatic.rawValue
-    @State private var showsFixedOrientationNote = false
     @AppStorage(PlayerAppearancePreferences.airPlayShowsOutputDeviceKey)
     private var airPlayShowsOutputDevice = PlayerAppearancePreferences.airPlayShowsOutputDeviceByDefault
     @AppStorage(PlayerAppearancePreferences.airPlayIconOpacityKey)
@@ -173,7 +168,7 @@ struct NowPlayingControlsEditorView: View {
 
     /// 设置搜索跳过来的几项在全局那一页,先切过去再定位。
     private static let globalAnchors: Set<String> = [
-        "appearance.playerFollowsDeviceOrientation", "appearance.playerAirPlayDeviceIcon",
+        "appearance.playerFollowsDeviceOrientation", "appearance.playerBarToolColumn", "appearance.playerAirPlayDeviceIcon",
         "appearance.playerProgressStyle", "appearance.playerProgressThickness", "appearance.playerProgressOpacity", "appearance.playerProgressGlow",
         "appearance.playerProgressArtworkColors", "appearance.playerProgressMotion",
         "appearance.volumeBar", "appearance.playerVolumeStyle", "appearance.playerVolumeThickness", "appearance.playerVolumeOpacity",
@@ -430,46 +425,9 @@ struct NowPlayingControlsEditorView: View {
                 .listRowBackground(Color.clear)
         }
 
-        // 横竖屏(只有手机有横屏播放页):跟不跟着手机方向转。切换键是「播放页按钮」里的一颗,在各种播放页里摆。
-        if Self.offersOrientationControl {
-            Section {
-                let fixedOrientation = InterfaceOrientationPreference(storedValue: interfaceOrientationRawValue)
-                if fixedOrientation == .automatic {
-                    Toggle(isOn: $followsDeviceOrientation) {
-                        SettingsInfoLabel("player_follows_device_orientation_title") {
-                            Text("player_follows_device_orientation_description")
-                        }
-                    }
-                    .settingsAnchor("appearance.playerFollowsDeviceOrientation")
-                } else {
-                    // 「屏幕方向」固定了竖屏或横屏时这一项不起作用:照样点得到,点了说为什么,并给一键改回自动。
-                    Button {
-                        showsFixedOrientationNote = true
-                    } label: {
-                        LabeledContent {
-                            Text(fixedOrientation.titleKey)
-                        } label: {
-                            Text("player_follows_device_orientation_title")
-                                .foregroundStyle(.secondary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .settingsAnchor("appearance.playerFollowsDeviceOrientation")
-                }
-            } header: {
-                Text("player_orientation_section_title")
-            }
-            .alert(Text("player_follows_device_orientation_title"), isPresented: $showsFixedOrientationNote) {
-                Button("interface_orientation_use_automatic") {
-                    interfaceOrientationRawValue = InterfaceOrientationPreference.automatic.rawValue
-                    PlayerOrientationControl.preferenceChanged(.automatic)
-                }
-                Button("cancel", role: .cancel) {}
-            } message: {
-                Text("player_follows_device_orientation_fixed_message")
-            }
-        }
+        // 横竖屏与系统竖栏里的那一列按钮(只在手机、有竖栏的设备上列出来)。
+        PlayerOrientationSettingsSection()
+        PlayerBarToolColumnSettingsSection()
 
         // 隔空播放键在各种播放页上都有:要不要换成此刻出声的那台设备的图标。
         Section {
@@ -696,7 +654,7 @@ struct NowPlayingControlsEditorView: View {
 
 extension NowPlayingControlsEditorView {
     /// 横竖屏切换只有手机上有(平板、Mac 不能手动转屏),别的设备上编辑页不列出来。
-    fileprivate static var offersOrientationControl: Bool {
+    static var offersOrientationControl: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
     }
 

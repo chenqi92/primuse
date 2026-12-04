@@ -8244,6 +8244,8 @@
 "tv_settings_context_not_connected" = "未連接";
 "player_hides_grabber" = "隱藏頂部把手";
 "player_hides_grabber_description" = "播放頁最上面那根小橫條不再顯示，往下拉照樣能收起播放頁。";
+"player_bar_tool_column" = "按鈕放在側邊直欄";
+"player_bar_tool_column_description" = "播放頁的收起、歌詞、佇列、喜歡、投放等按鈕排進系統的側邊直欄。關掉後這些按鈕回到播放頁裡，和一般 iPhone 一樣，往下拉照樣能收起播放頁；搜尋、設定這兩個捷徑不再顯示。";
 "home_hero_style_wall" = "封面牆";
 "immersive_flow_hint_tap_play" = "輕點播放";
 "immersive_flow_hint_swipe_up_next" = "上拉排到下一首";

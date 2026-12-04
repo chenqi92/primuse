@@ -8268,6 +8268,8 @@
 "tv_settings_context_not_connected" = "未接続";
 "player_hides_grabber" = "上部のつまみを隠す";
 "player_hides_grabber_description" = "再生画面の一番上にある小さなバーを表示しません。下にスワイプすれば今まで通り閉じられます。";
+"player_bar_tool_column" = "ボタンをサイドバーに置く";
+"player_bar_tool_column_description" = "再生画面の折りたたみ・歌詞・キュー・お気に入り・AirPlay などのボタンをシステムのサイドバーに並べます。オフにするとボタンは再生画面に戻り、ほかの iPhone と同じ配置になります。下にスワイプすれば今まで通り閉じられます。検索と設定のショートカットは表示されなくなります。";
 "home_hero_style_wall" = "ジャケットウォール";
 "immersive_flow_hint_tap_play" = "タップで再生";
 "immersive_flow_hint_swipe_up_next" = "上にスワイプで次に再生";

@@ -89,6 +89,7 @@ enum OfflineSettingsCatalog {
         "playerAudioInfoShowsEqualizer",
         "playerAudioInfoShowsSymbol",
         "playerAudioInfoTagStyle",
+        "playerBarToolColumn",
         "playerHeaderButtonStyle",
         "playerLyricsSyllableGlow",
         "playerLyricsWeight",

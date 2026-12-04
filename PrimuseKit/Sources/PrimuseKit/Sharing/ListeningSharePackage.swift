@@ -371,6 +371,7 @@ public enum ListeningShareSettingsPolicy {
         NowPlayingArtworkCardSize.radioKey,
         NowPlayingArtworkCardLook.storageKey,
         NowPlayingArtworkCardLook.floatsStorageKey,
+        NowPlayingBarToolColumnPolicy.storageKey,
         LikeSymbolStyle.storageKey,
         "primuse.player.fullBleedTopSoftening",
         "primuse.player.fullBleedMiddleSoftening",
