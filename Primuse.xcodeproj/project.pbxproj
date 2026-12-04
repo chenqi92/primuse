@@ -292,6 +292,7 @@
 		152D4F76DC785ACF53D9B854 /* AudioVisualizerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEEDF841710389644E89A3A1 /* AudioVisualizerService.swift */; };
 		152DFA942664994F94C09FD8 /* AppleMusicQueueSnapshotCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33BBC4FED3A5D79334004E14 /* AppleMusicQueueSnapshotCache.swift */; };
 		152F250B8175810AFE8BB4F1 /* ImmersiveWatercolorStoryScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = E05171EB0923D0E307F59ADB /* ImmersiveWatercolorStoryScene.swift */; };
+		152FC68A29279F07F67A10A3 /* PalveniAccountWebAuthorizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 667B123B0C5EF04F0C084649 /* PalveniAccountWebAuthorizer.swift */; };
 		1552420887FF239CF13F9507 /* MusicLibrary+SongIDBatches.swift in Sources */ = {isa = PBXBuildFile; fileRef = 639AEDCECBBB5BEB319C47E4 /* MusicLibrary+SongIDBatches.swift */; };
 		1577AE3DDCA5E24E6C433DFA /* CloudAccountMigrationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767EFEC3E3EDDF4D07DBB168 /* CloudAccountMigrationService.swift */; };
 		158CF30AF4AE93F9E5ACDD40 /* MergedListeningHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DD794230AEA7E56FF0C4348 /* MergedListeningHistory.swift */; };
@@ -1096,6 +1097,7 @@
 		4961BB898320CDDA25B01FFA /* SourceSyncIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 676882203084E2A631CC04EF /* SourceSyncIndex.swift */; };
 		497C342581181E6909B0CFD1 /* EmbeddedWriteBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EEB54732E059902F70EAA8B /* EmbeddedWriteBackup.swift */; };
 		4986086D0955A4FC7A7181B3 /* PlayByIDsWhileReleasedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC12577F48B25F91C79FB43D /* PlayByIDsWhileReleasedTests.swift */; };
+		498A25B5F59A37A99A27EA66 /* PalveniConnectService+PalveniAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEA54364E1CEEB5BBE1B35C0 /* PalveniConnectService+PalveniAccount.swift */; };
 		49A5B455D71D7C8E0FE0E628 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F652918A8A39CEF7841384ED /* OnboardingView.swift */; };
 		49AF49AABA0DC66704D5B10B /* LibraryBackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA681C96B015F3FD2422BB5 /* LibraryBackupService.swift */; };
 		49C04C8ECE526F33E1822F24 /* SearchExperienceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 502D5EFB720F730676C38919 /* SearchExperienceTests.swift */; };
@@ -2048,6 +2050,7 @@
 		875A1E16519836CD035752B2 /* LibraryHubPinsReleasedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B319B70EA9F7219F66336F2D /* LibraryHubPinsReleasedTests.swift */; };
 		8772DC5A90139AAE1CACA38E /* SourceFailureClassifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 267EBEAC3B772A83F945F08E /* SourceFailureClassifier.swift */; };
 		8779E45AB9BF819848C98FC6 /* MacLibraryIconSettingsRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 391352695CE9F4240F52043F /* MacLibraryIconSettingsRows.swift */; };
+		877A3CFDDEBD1A53B307A788 /* PalveniAccountWebAuthorizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 667B123B0C5EF04F0C084649 /* PalveniAccountWebAuthorizer.swift */; };
 		877B951850645E221CC4929D /* RemoteSourceArrivalLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FD761B3607831E3364460A3 /* RemoteSourceArrivalLedger.swift */; };
 		878478B3EF597FD950C48064 /* MiniPlayerWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F8BE745FB20EDEA78E90EEF /* MiniPlayerWindowController.swift */; };
 		8792892E9BCDADAF76BE3E87 /* LastFmAuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9428B24AB2EAE7BA15C6C5CA /* LastFmAuthService.swift */; };
@@ -2084,6 +2087,7 @@
 		893714FB75A3FE50E24EF79F /* TVPalveniConnectSourceField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7140F02C3E3C7447A702837E /* TVPalveniConnectSourceField.swift */; };
 		89496169865ADB2ACCEDDB90 /* SourceRouteLabels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8131E4D8716C5CAFFA78C66C /* SourceRouteLabels.swift */; };
 		8949E74E16C2EC34BD5A27FD /* WholeResourceMetadataRangePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33995E0090CC043C20AECBD5 /* WholeResourceMetadataRangePolicy.swift */; };
+		8961E304866275AAB089F819 /* PalveniAccountAuthorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF633654B3B1D1EFAFBD0E1B /* PalveniAccountAuthorization.swift */; };
 		898E556BFBCB36F120D8468A /* LibraryFavoritesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C1C17D74E6EAC6D172793C /* LibraryFavoritesStore.swift */; };
 		89C4F7E5EDD32F7D32E500E2 /* AppleMusicLibraryAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12380942BB52BE0C400C2885 /* AppleMusicLibraryAPI.swift */; };
 		89C77AF6F6E3A2AE2578085C /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A41F54083A82815533AA0C36 /* SwiftUI.framework */; };
@@ -3153,6 +3157,7 @@
 		D44C804D29B918B9E036F646 /* SongBatchRemovalFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 263A86C2200AD024B88E6E9A /* SongBatchRemovalFeedback.swift */; };
 		D46BCCD2290D04C05699D96C /* TVEmbeddedLyricsProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A86AF0DA85DC1E5CE599AFC /* TVEmbeddedLyricsProbe.swift */; };
 		D48784CE3569728FA79A4ADD /* LocalLyricsTranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E592DD1CCF41B16100DA36 /* LocalLyricsTranslationService.swift */; };
+		D49A0EAE0260F12EE39829D2 /* PalveniConnectService+PalveniAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEA54364E1CEEB5BBE1B35C0 /* PalveniConnectService+PalveniAccount.swift */; };
 		D49A69585083A36B4261ED1D /* PlayerLyricsColorPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DF4C2C2431FCAFEEBF27ABE /* PlayerLyricsColorPreferencesTests.swift */; };
 		D4AF22D9DAAB2C704DB5E6A4 /* PodcastVideoHTTPFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2351BFCB3D26C7D492CA6FC5 /* PodcastVideoHTTPFixture.swift */; };
 		D4BA7D2927A0037D9895C527 /* SynologyQuickConnectResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09CE2F3FC6DBC83E5C139F8D /* SynologyQuickConnectResolver.swift */; };
@@ -3360,6 +3365,7 @@
 		E2DB0A3D774ACE1B22746828 /* BatchScrapeTally.swift in Sources */ = {isa = PBXBuildFile; fileRef = 269DCA2DAC1EE7E09355F1D9 /* BatchScrapeTally.swift */; };
 		E3098BD3F314946276F80D07 /* DebugAccessibilityScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ECFDEED1E57CE52C2B071B5 /* DebugAccessibilityScript.swift */; };
 		E36B48332A45BC06F4722959 /* LANSettingsTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6F6EF272DE4FC33E0D41998 /* LANSettingsTransfer.swift */; };
+		E376CA5349F509B9A8DC77B9 /* PalveniConnectService+PalveniAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEA54364E1CEEB5BBE1B35C0 /* PalveniConnectService+PalveniAccount.swift */; };
 		E37A105F9E1C79DD738DAF5E /* MacHomeAlbumPickHero.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9311EB17888867F8F602D640 /* MacHomeAlbumPickHero.swift */; };
 		E3827C74776512E06FC6DFEF /* PlaybackSettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80BF155F8BD6EBFBBAA9B83A /* PlaybackSettingsStore.swift */; };
 		E3900CCC1A7A9AEC7FAB20FE /* PMTitleBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC94F5ED881A05601F6B7D65 /* PMTitleBar.swift */; };
@@ -5181,6 +5187,7 @@
 		66190DBA8D3523EDE74EED81 /* MacKeyboardShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacKeyboardShortcuts.swift; sourceTree = "<group>"; };
 		6646CA24C332F2C6E48B1C7C /* DiagnosticUploadRegressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticUploadRegressionTests.swift; sourceTree = "<group>"; };
 		665AD2E66F0C5533E6152E7A /* th */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = th; path = th.lproj/SettingsSearch.strings; sourceTree = "<group>"; };
+		667B123B0C5EF04F0C084649 /* PalveniAccountWebAuthorizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PalveniAccountWebAuthorizer.swift; sourceTree = "<group>"; };
 		66E318920726E7F38DF8F9F4 /* ArtworkCardSoftLookTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkCardSoftLookTests.swift; sourceTree = "<group>"; };
 		671222B26F2FA5820EF39E75 /* ScrapeStageConcurrencyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrapeStageConcurrencyTests.swift; sourceTree = "<group>"; };
 		6713EDF673930B16CFC98E84 /* AliyunSpeechTranscriptionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AliyunSpeechTranscriptionService.swift; sourceTree = "<group>"; };
@@ -6387,6 +6394,7 @@
 		DE673868B8B58BAE9107B415 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DE89A32EE7780F8C29A627A4 /* LibraryDerivedRefreshPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryDerivedRefreshPolicy.swift; sourceTree = "<group>"; };
 		DE93C100D879B2996CB013F6 /* EncodingFixPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EncodingFixPicker.swift; sourceTree = "<group>"; };
+		DEA54364E1CEEB5BBE1B35C0 /* PalveniConnectService+PalveniAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PalveniConnectService+PalveniAccount.swift"; sourceTree = "<group>"; };
 		DEDB221148662EB8D4E7918D /* FullscreenPlayerEffectSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FullscreenPlayerEffectSettingsView.swift; sourceTree = "<group>"; };
 		DEE3739303B07A05E5F18F69 /* MetadataBackfillExecutionPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataBackfillExecutionPolicy.swift; sourceTree = "<group>"; };
 		DEE7661AE48B4F146B9C203F /* NowPlayingCarousel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingCarousel.swift; sourceTree = "<group>"; };
@@ -6396,6 +6404,7 @@
 		DF4AF56D5AEC6013B1D00D67 /* EmbeddedLyricsFieldWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedLyricsFieldWriter.swift; sourceTree = "<group>"; };
 		DF500B78E7A0AC89906F524C /* LyricPosterNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricPosterNote.swift; sourceTree = "<group>"; };
 		DF62F5046D29F993786AE489 /* AudioDecoderProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDecoderProtocol.swift; sourceTree = "<group>"; };
+		DF633654B3B1D1EFAFBD0E1B /* PalveniAccountAuthorization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PalveniAccountAuthorization.swift; sourceTree = "<group>"; };
 		DF77F518E5DA068594805CF2 /* StreamResolverRegistry+ServerIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StreamResolverRegistry+ServerIdentity.swift"; sourceTree = "<group>"; };
 		DF83CE305219EDE25101007A /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
 		DF89DBF15CAE0CE173C2E2F0 /* MediaImportText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaImportText.swift; sourceTree = "<group>"; };
@@ -8114,6 +8123,7 @@
 				D93AE5188C6309FF8F86DC80 /* DirectoryBrowserNavigationState.swift */,
 				FA67E7D080AC5D4F0D290C29 /* MusicSource+PalveniConnect.swift */,
 				40B7281A7B2A3E741299560F /* MusicSourceSecurityScopeFingerprint.swift */,
+				DF633654B3B1D1EFAFBD0E1B /* PalveniAccountAuthorization.swift */,
 				52D6FF9D4D485DE99B388F6A /* PalveniConnectAccountPolicy.swift */,
 				B0D03A0928CFCB6BDD0F252D /* PalveniConnectBinding.swift */,
 				53BF1C5F1F6CAE3DDB6212D4 /* PalveniConnectBindingSync.swift */,
@@ -8515,6 +8525,7 @@
 				4813A49FCC5F533D6FF99D52 /* PalveniConnectRouting.swift */,
 				94701599F64A444432087365 /* PalveniConnectService.swift */,
 				ED6CE751DC75EF67CBDA89DD /* PalveniConnectService+Lifecycle.swift */,
+				DEA54364E1CEEB5BBE1B35C0 /* PalveniConnectService+PalveniAccount.swift */,
 				4FE5433F0A15EEA112DEF6AC /* PalveniConnectService+SignInFailure.swift */,
 			);
 			path = PalveniConnect;
@@ -10075,6 +10086,7 @@
 				F27A05589D788FC47B4394B1 /* NowPlayingStylePreviewScreens.swift */,
 				45F7D7864AC3482010B8CC79 /* OfflineDownloadsView.swift */,
 				5031CB32978742F3D720F01E /* OfflineSettingsBackupView.swift */,
+				667B123B0C5EF04F0C084649 /* PalveniAccountWebAuthorizer.swift */,
 				79C830CC95FC4139409C7F13 /* PalveniConnectSettingsView.swift */,
 				98F44F1CE5A36A33CBC8AFEC /* PalveniConnectSignInForm.swift */,
 				7833BE773F91A51E57545766 /* PlaybackQueueSettingsRows.swift */,
@@ -11775,6 +11787,7 @@
 				83C773FF4FD8385103F16AEA /* PCloudAPIProtocol.swift in Sources */,
 				5D27D26A5C49F635D98AC862 /* PagedSongCatalogStagingStore+Batches.swift in Sources */,
 				697B079D6432CB4AC9A55B7C /* PagedSongCatalogStagingStore+DiskReclaim.swift in Sources */,
+				8961E304866275AAB089F819 /* PalveniAccountAuthorization.swift in Sources */,
 				CCEB49AEA094F59CBEBBF772 /* PalveniConnectAccountPolicy.swift in Sources */,
 				7F17F2224199DC40E52C04CE /* PalveniConnectBinding.swift in Sources */,
 				7232B0EAD0DF43E2B6F91AB8 /* PalveniConnectBindingSync.swift in Sources */,
@@ -12864,9 +12877,11 @@
 				3B018D03458A817D3F3400BA /* PMVerticalBarChrome.swift in Sources */,
 				BEB291FBADAB1813D2379B09 /* PMVolumeSlider.swift in Sources */,
 				78C61F5DA63A25C56D57ECCA /* PairTarget.swift in Sources */,
+				877A3CFDDEBD1A53B307A788 /* PalveniAccountWebAuthorizer.swift in Sources */,
 				9813793F6C357329BF1D41DF /* PalveniConnectEndpointPool.swift in Sources */,
 				9360C72FFB1EA9FDEC4870CD /* PalveniConnectRouting.swift in Sources */,
 				5609C8B5B0BFE65DB5C33BAF /* PalveniConnectService+Lifecycle.swift in Sources */,
+				E376CA5349F509B9A8DC77B9 /* PalveniConnectService+PalveniAccount.swift in Sources */,
 				D634E561083A39AF06413D47 /* PalveniConnectService+SignInFailure.swift in Sources */,
 				45132FD21C96DE7F7F46E33B /* PalveniConnectService.swift in Sources */,
 				47B346105F10779ED36AD49F /* PalveniConnectSettingsView.swift in Sources */,
@@ -13402,6 +13417,7 @@
 				0924CD454CD8C2677AEE6629 /* PalveniConnectEndpointPool.swift in Sources */,
 				5E8BBE8650B0ADC68C44ED52 /* PalveniConnectRouting.swift in Sources */,
 				9EA090C35129FE8FF74DA8DB /* PalveniConnectService+Lifecycle.swift in Sources */,
+				498A25B5F59A37A99A27EA66 /* PalveniConnectService+PalveniAccount.swift in Sources */,
 				BC42C8703612F1FAAB7B9D13 /* PalveniConnectService+SignInFailure.swift in Sources */,
 				F1D22C97C1A9D9DA4462202E /* PalveniConnectService.swift in Sources */,
 				1C28C5904066A135C415BDCE /* PalveniDiagnosticsClient.swift in Sources */,
@@ -14237,9 +14253,11 @@
 				ACDB0068D3CF83756F697E4C /* PMVerticalBarChrome.swift in Sources */,
 				B4EBAC636CB88193ED9429FC /* PMVolumeSlider.swift in Sources */,
 				4B6E351F5B794F15AF2F1DAF /* PairTarget.swift in Sources */,
+				152FC68A29279F07F67A10A3 /* PalveniAccountWebAuthorizer.swift in Sources */,
 				D855B79787E75E6F4BB084CA /* PalveniConnectEndpointPool.swift in Sources */,
 				548375B73DD0E01D9407C2B1 /* PalveniConnectRouting.swift in Sources */,
 				D4F2AF505C9D12A7DA2131D1 /* PalveniConnectService+Lifecycle.swift in Sources */,
+				D49A0EAE0260F12EE39829D2 /* PalveniConnectService+PalveniAccount.swift in Sources */,
 				051C2E382E6AE95B146E7474 /* PalveniConnectService+SignInFailure.swift in Sources */,
 				7E27FC022D39EEF2DAB747E3 /* PalveniConnectService.swift in Sources */,
 				E7BE12147F25A1A9234CEFE7 /* PalveniConnectSettingsView.swift in Sources */,

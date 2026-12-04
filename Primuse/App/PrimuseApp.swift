@@ -2228,7 +2228,7 @@ struct PrimuseApp: App {
                         plog("🔗 onOpenURL handled by MacOAuthBridge")
                         return
                     }
-                    plog("⚠️ Unhandled openURL: \(url.absoluteString)")
+                    plog("⚠️ Unhandled openURL: scheme=\(url.scheme ?? "?") host=\(url.host ?? "?") path=\(url.path)")
                     #endif
                 }
                 #if os(iOS)

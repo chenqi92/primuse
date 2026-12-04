@@ -2,12 +2,15 @@ import Foundation
 
 /// Palveni Connect 没登录时,登录表单给哪几种方式、哪一种在前、用户名和密码要不要先收起来,下面写哪句说明。
 ///
-/// 两种方式是二选一,用哪一种都能直接登录(换一种登录会顶掉之前的会话),不是先后两步:
-/// - Primuse AI:只有默认控制端认 primuse-ai 的票据,自建的控制端不给这个选项;这台设备还要能用内置 AI。
+/// 几种方式任选一种,用哪一种都能直接登录(换一种登录会顶掉之前的会话),不是先后几步:
+/// - Palveni 账号:palveni.com 的账号(可以用 Apple、Google、GitHub 登录网站),各个 App 通用。只有默认控制端
+///   认网站签的票据;要开网页登录窗口,Apple TV 上没有,所以电视不给这个选项。
+/// - Primuse AI:Primuse 里的快捷方式。也只有默认控制端认;这台设备还要能用内置 AI。有 Palveni 账号时排在它后面。
 /// - 用户名和密码:哪个控制端都认,但账号由控制端的运营方建(默认控制端不开放注册),
-///   所以能用 Primuse AI 时收在下面,点开才显示。
+///   所以有一键登录的方式时收在下面,点开才显示。
 public struct PalveniConnectSignInOptions: Equatable, Sendable {
     public enum Method: Equatable, Sendable {
+        case palveniAccount
         case primuseAI
         case password
     }
@@ -38,6 +41,8 @@ public struct PalveniConnectSignInOptions: Equatable, Sendable {
 
     /// 表单下面那句说明。
     public enum Note: Equatable, Sendable {
+        /// 用 Palveni 账号登录:palveni.com 的账号,第一次登录时自动建好 Palveni Connect 账号。
+        case palveniAccount
         /// 用 Primuse AI 登录这一步就够了,不用另外的账号。
         case primuseAIIsEnough
         /// 默认控制端,内置 AI 没打开:说明打开后就能用 Primuse AI 登录。
@@ -49,6 +54,7 @@ public struct PalveniConnectSignInOptions: Equatable, Sendable {
 
         public var localizationKey: String {
             switch self {
+            case .palveniAccount: "palveni_connect_sign_in_palveni_footer"
             case .primuseAIIsEnough: "palveni_connect_sign_in_primuse_ai_footer"
             case .primuseAINeedsBuiltInAI: "palveni_connect_sign_in_primuse_ai_needs_ai"
             case .primuseAIUnavailable: "palveni_connect_sign_in_primuse_ai_unavailable"
@@ -63,9 +69,16 @@ public struct PalveniConnectSignInOptions: Equatable, Sendable {
     public let collapsesPassword: Bool
     public let note: Note
 
-    public init(isDefaultServer: Bool, primuseAI: PrimuseAIAccess) {
+    /// - Parameter offersPalveniAccount: 这个平台能开网页登录窗口(iPhone、iPad、Mac 能,Apple TV 不能)。
+    public init(isDefaultServer: Bool, primuseAI: PrimuseAIAccess, offersPalveniAccount: Bool) {
         guard isDefaultServer else {
             self.init(methods: [.password], collapsesPassword: false, note: .accountsFromOperator)
+            return
+        }
+        if offersPalveniAccount {
+            // Palveni 账号是各个 App 通用的主入口;Primuse AI 能用时作为快捷方式排在它下面。
+            let methods: [Method] = primuseAI == .usable ? [.palveniAccount, .primuseAI, .password] : [.palveniAccount, .password]
+            self.init(methods: methods, collapsesPassword: true, note: .palveniAccount)
             return
         }
         switch primuseAI {
@@ -85,7 +98,10 @@ public struct PalveniConnectSignInOptions: Equatable, Sendable {
     }
 
     public var primary: Method { methods.first ?? .password }
+    public var offersPalveniAccount: Bool { methods.contains(.palveniAccount) }
     public var offersPrimuseAI: Bool { methods.contains(.primuseAI) }
+    /// 有不用输账号密码的一键登录方式(Palveni 账号或 Primuse AI)。
+    public var offersOneTapSignIn: Bool { methods.contains { $0 != .password } }
 
     /// 现在用的控制端就是 App 带的默认控制端(自己填了同一个地址也算)。没带默认值、没配置时都不算。
     public static func isDefaultServer(_ controlURL: String?, bundled: String?) -> Bool {

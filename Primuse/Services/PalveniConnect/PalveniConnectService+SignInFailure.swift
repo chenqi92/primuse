@@ -3,7 +3,7 @@ import Foundation
 import PalveniConnect
 import PrimuseKit
 
-/// 一键登录失败时说清是哪一步、因为什么:把中转、StoreKit、App Attest 和 `ConnectError` 的错误对应到
+/// 一键登录失败时说清是哪一步、因为什么:把网站、中转、StoreKit、App Attest 和 `ConnectError` 的错误对应到
 /// `PalveniConnectSignInFailure`,日志里写全错误码和 HTTP 状态(不写票据和凭据)。
 extension PalveniConnectService {
     /// 用 Primuse AI 登录或关联失败时给用户看的一句话。
@@ -15,9 +15,15 @@ extension PalveniConnectService {
     }
 
     nonisolated static func signInMessage(for failure: PalveniConnectSignInFailure) -> String {
-        let text = String(localized: String.LocalizationValue(failure.messageKey))
-        guard let detail = failure.detail else { return text }
-        return String(format: text, detail)
+        let key = String.LocalizationValue(failure.messageKey)
+        let text = failure.detail.map { String(format: String(localized: key), $0) } ?? String(localized: key)
+        guard failure.suggestsAnotherWay else { return text }
+        // 这个版本用不了 Primuse AI 登录:接着说能改用哪几种(电视上没有 Palveni 账号登录)。
+        #if os(tvOS)
+        return text + String(localized: "palveni_connect_sign_in_other_way_password")
+        #else
+        return text + String(localized: "palveni_connect_sign_in_other_way_palveni")
+        #endif
     }
 
     /// 认不出的错误(例如钥匙串写不进去)为 nil,照旧用它自己的说明。
@@ -99,6 +105,12 @@ extension PalveniConnectService {
         }
         if let urlError = error as? URLError {
             return "URLError code=\(urlError.code.rawValue)"
+        }
+        if let token = error as? PalveniAccountAuthorization.TokenFailure {
+            return "PalveniAccountAuthorization.TokenFailure.\(token)"
+        }
+        if let signIn = error as? PalveniAccountSignInError {
+            return "PalveniAccountSignInError.\(signIn)"
         }
         if let connectError = error as? ConnectError {
             return "ConnectError.\(connectError)"

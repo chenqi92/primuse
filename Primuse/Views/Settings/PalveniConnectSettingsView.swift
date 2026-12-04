@@ -20,6 +20,7 @@ struct PalveniConnectSettingsView: View {
     @State private var nodeCode = ""
     @State private var confirmsSignOut = false
     @State private var confirmsUnlink = false
+    @State private var confirmsUnlinkPalveni = false
     @State private var copiedKey = false
 
     private var service: PalveniConnectService { .shared }
@@ -53,6 +54,16 @@ struct PalveniConnectSettingsView: View {
                 Button(String(localized: "cancel"), role: .cancel) {}
             }
             .confirmationDialog(
+                String(localized: "palveni_connect_unlink_palveni_confirm"),
+                isPresented: $confirmsUnlinkPalveni,
+                titleVisibility: .visible
+            ) {
+                Button(String(localized: "palveni_connect_unlink_palveni"), role: .destructive) {
+                    Task { _ = await service.unlinkPalveniAccount() }
+                }
+                Button(String(localized: "cancel"), role: .cancel) {}
+            }
+            .confirmationDialog(
                 String(localized: "palveni_connect_server_change_confirm"),
                 isPresented: $confirmsServerChange,
                 titleVisibility: .visible
@@ -74,7 +85,8 @@ struct PalveniConnectSettingsView: View {
     private var signInOptions: PalveniConnectSignInOptions {
         PalveniConnectSignInOptions(
             isDefaultServer: service.usesDefaultServer,
-            primuseAI: .init(canSignIn: canSignInWithPrimuseAI, builtInAI: intelligence.builtInQuotaAccess)
+            primuseAI: .init(canSignIn: canSignInWithPrimuseAI, builtInAI: intelligence.builtInQuotaAccess),
+            offersPalveniAccount: true
         )
     }
 
@@ -123,11 +135,29 @@ struct PalveniConnectSettingsView: View {
 
     private var isLinkingPrimuseAI: Bool { service.isLinking(PalveniConnectService.primuseAIProvider) }
 
-    /// 登录着时账号一栏下面的说明:数据中转,再加上关联 Primuse AI 的用处。
+    /// 登录着时要不要显示「Palveni 账号」那一行:只有默认控制端认 palveni.com 签的票据。
+    private var showsPalveniLink: Bool { service.usesDefaultServer }
+
+    private var palveniLinkText: LocalizedStringKey {
+        service.palveniLinked == true ? "palveni_connect_primuse_ai_linked" : "palveni_connect_primuse_ai_not_linked"
+    }
+
+    private var isLinkingPalveni: Bool { service.isLinking(PalveniAccountAuthorization.provider) }
+
+    private func linkPalveniAccount() {
+        Task {
+            _ = await service.linkPalveniAccount { url in
+                try await PalveniAccountWebAuthorizer.shared.open(url)
+            }
+        }
+    }
+
+    /// 登录着时账号一栏下面的说明:数据中转,再加上关联 Palveni 账号、Primuse AI 的用处。
     private var signedInAccountFooter: String {
-        let relay = String(localized: "palveni_connect_data_relay_footer")
-        guard showsPrimuseAILink else { return relay }
-        return relay + " " + String(localized: "palveni_connect_link_primuse_ai_footer")
+        var parts = [String(localized: "palveni_connect_data_relay_footer")]
+        if showsPalveniLink { parts.append(String(localized: "palveni_connect_link_palveni_footer")) }
+        if showsPrimuseAILink { parts.append(String(localized: "palveni_connect_link_primuse_ai_footer")) }
+        return parts.joined(separator: " ")
     }
 
     private func approveNode() {
@@ -235,6 +265,26 @@ struct PalveniConnectSettingsView: View {
                 }
                 LabeledContent("palveni_connect_data_relay") {
                     Text(dataRelayText).foregroundStyle(.secondary)
+                }
+                if showsPalveniLink {
+                    LabeledContent("palveni_connect_palveni_title") {
+                        HStack(spacing: 6) {
+                            if isLinkingPalveni { ProgressView().controlSize(.small) }
+                            Text(palveniLinkText).foregroundStyle(.secondary)
+                        }
+                    }
+                    if service.palveniLinked == true {
+                        Button("palveni_connect_unlink_palveni", role: .destructive) { confirmsUnlinkPalveni = true }
+                            .disabled(service.isBusy)
+                    } else {
+                        Button(action: linkPalveniAccount) {
+                            Label(
+                                isLinkingPalveni ? "palveni_connect_linking" : "palveni_connect_link_palveni",
+                                systemImage: "link"
+                            )
+                        }
+                        .disabled(service.isBusy)
+                    }
                 }
                 if showsPrimuseAILink {
                     LabeledContent("palveni_connect_primuse_ai_title") {
@@ -433,6 +483,25 @@ struct PalveniConnectSettingsView: View {
                     }
                     MacSTRow(String(localized: "palveni_connect_data_relay")) {
                         Text(dataRelayText).foregroundStyle(PMColor.textMuted)
+                    }
+                    if showsPalveniLink {
+                        MacSTRow(String(localized: "palveni_connect_palveni_title")) {
+                            HStack(spacing: 8) {
+                                if isLinkingPalveni {
+                                    // 在系统浏览器里批准;浏览器那边没回来时可以不等了。
+                                    ProgressView().controlSize(.mini)
+                                    Button("cancel") { PalveniAccountWebAuthorizer.shared.cancel() }
+                                }
+                                Text(palveniLinkText).foregroundStyle(PMColor.textMuted)
+                                if service.palveniLinked == true {
+                                    Button("palveni_connect_unlink_palveni", role: .destructive) { confirmsUnlinkPalveni = true }
+                                        .disabled(service.isBusy)
+                                } else {
+                                    Button("palveni_connect_link_palveni", action: linkPalveniAccount)
+                                        .disabled(service.isBusy)
+                                }
+                            }
+                        }
                     }
                     if showsPrimuseAILink {
                         MacSTRow(String(localized: "palveni_connect_primuse_ai_title")) {

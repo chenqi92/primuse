@@ -60,12 +60,24 @@ struct PalveniConnectSignInButton: View {
 private extension PalveniConnectSignInOptions {
     /// 出错时说明跟在哪一组下面:点的是账号密码,或者只有账号密码一种方式时,跟在账号密码下面。
     func showsErrorBelowPassword(lastMethod: Method?) -> Bool {
-        lastMethod == .password || !offersPrimuseAI
+        lastMethod == .password || !offersOneTapSignIn
+    }
+
+    /// Primuse AI 的按钮:排在 Palveni 账号后面时是次要的描边按钮。
+    var primuseAIProminence: PalveniConnectSignInButton.Prominence {
+        primary == .primuseAI ? .primary : .secondary
     }
 }
 
+/// 打开 palveni.com 授权页的那一步(iPhone、iPad 是网页登录窗口,Mac 是系统浏览器)。
+@MainActor
+private func openPalveniAuthorizationPage(_ url: URL) async throws -> URL {
+    try await PalveniAccountWebAuthorizer.shared.open(url)
+}
+
 #if os(iOS)
-/// iPhone、iPad 的登录表单:一键登录的按钮在「账号」段里,账号密码在下面一组(能一键登录时收起,点开才显示)。
+/// iPhone、iPad 的登录表单:一键登录的按钮(Palveni 账号在前,Primuse AI 在后)在「账号」段里,账号密码在下面
+/// 一组(有一键登录时收起,点开才显示)。
 struct PalveniConnectSignInSections: View {
     let options: PalveniConnectSignInOptions
     /// 「账号」段的脚注。
@@ -82,16 +94,29 @@ struct PalveniConnectSignInSections: View {
 
     var body: some View {
         let errorBelowPassword = options.showsErrorBelowPassword(lastMethod: lastMethod)
-        if options.offersPrimuseAI {
+        if options.offersOneTapSignIn {
             Section {
-                PalveniConnectSignInButton(
-                    title: "palveni_connect_sign_in_primuse_ai",
-                    systemImage: "sparkles",
-                    isSigningIn: service.isSigningIn(with: .primuseAI),
-                    isEnabled: !service.isBusy,
-                    action: signInWithPrimuseAI
-                )
-                .signInFormButtonRow()
+                if options.offersPalveniAccount {
+                    PalveniConnectSignInButton(
+                        title: "palveni_connect_sign_in_palveni",
+                        systemImage: "person.crop.circle",
+                        isSigningIn: service.isSigningIn(with: .palveniAccount),
+                        isEnabled: !service.isBusy,
+                        action: signInWithPalveniAccount
+                    )
+                    .signInFormButtonRow()
+                }
+                if options.offersPrimuseAI {
+                    PalveniConnectSignInButton(
+                        title: "palveni_connect_sign_in_primuse_ai",
+                        systemImage: "sparkles",
+                        prominence: options.primuseAIProminence,
+                        isSigningIn: service.isSigningIn(with: .primuseAI),
+                        isEnabled: !service.isBusy,
+                        action: signInWithPrimuseAI
+                    )
+                    .signInFormButtonRow(top: options.offersPalveniAccount ? 10 : 0)
+                }
                 if !errorBelowPassword { errorRow }
             } header: {
                 Text("palveni_connect_account_section")
@@ -171,6 +196,11 @@ struct PalveniConnectSignInSections: View {
         let relay = intelligence.primuseRelayClient
         Task { _ = await service.signInWithPrimuseAI(using: relay) }
     }
+
+    private func signInWithPalveniAccount() {
+        lastMethod = .palveniAccount
+        Task { _ = await service.signInWithPalveniAccount(openAuthorizationPage: openPalveniAuthorizationPage) }
+    }
 }
 
 private extension View {
@@ -184,7 +214,8 @@ private extension View {
 #endif
 
 #if os(macOS)
-/// Mac 的登录表单,规则和 iPhone 一样:一键登录在「账号」组里,账号密码在下面一组,能一键登录时收起。
+/// Mac 的登录表单,规则和 iPhone 一样:一键登录在「账号」组里,账号密码在下面一组,有一键登录时收起。
+/// Palveni 账号在系统浏览器里登录,等浏览器回来的时候旁边有「取消」。
 struct MacPalveniConnectSignInSections: View {
     let options: PalveniConnectSignInOptions
     /// 「账号」组下面的说明。
@@ -202,15 +233,19 @@ struct MacPalveniConnectSignInSections: View {
         let errorBelowPassword = options.showsErrorBelowPassword(lastMethod: lastMethod)
         MacSTSection(String(localized: "palveni_connect_account_section"), hint: note) {
             MacSTGroup {
-                if options.offersPrimuseAI {
-                    MacSTRow(String(localized: "palveni_connect_primuse_ai_title"), divider: false) {
-                        PalveniConnectSignInButton(
-                            title: "palveni_connect_sign_in_primuse_ai",
-                            systemImage: "sparkles",
-                            isSigningIn: service.isSigningIn(with: .primuseAI),
-                            isEnabled: !service.isBusy,
-                            action: signInWithPrimuseAI
-                        )
+                if options.offersOneTapSignIn {
+                    if options.offersPalveniAccount { palveniAccountRows }
+                    if options.offersPrimuseAI {
+                        MacSTRow(String(localized: "palveni_connect_primuse_ai_title"), divider: options.offersPalveniAccount) {
+                            PalveniConnectSignInButton(
+                                title: "palveni_connect_sign_in_primuse_ai",
+                                systemImage: "sparkles",
+                                prominence: options.primuseAIProminence,
+                                isSigningIn: service.isSigningIn(with: .primuseAI),
+                                isEnabled: !service.isBusy,
+                                action: signInWithPrimuseAI
+                            )
+                        }
                     }
                     if !errorBelowPassword { errorNote }
                 } else {
@@ -234,6 +269,34 @@ struct MacPalveniConnectSignInSections: View {
                     if showsPasswordSignIn { passwordRows(divider: true, showsError: errorBelowPassword) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var palveniAccountRows: some View {
+        let waiting = service.isSigningIn(with: .palveniAccount)
+        MacSTRow(String(localized: "palveni_connect_palveni_title"), divider: false) {
+            HStack(spacing: 8) {
+                if waiting {
+                    Button("cancel") { PalveniAccountWebAuthorizer.shared.cancel() }
+                }
+                PalveniConnectSignInButton(
+                    title: "palveni_connect_sign_in_palveni",
+                    systemImage: "person.crop.circle",
+                    isSigningIn: waiting,
+                    isEnabled: !service.isBusy,
+                    action: signInWithPalveniAccount
+                )
+            }
+        }
+        if waiting {
+            Text("palveni_connect_palveni_waiting_browser")
+                .font(.system(size: 11.5))
+                .foregroundStyle(PMColor.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
         }
     }
 
@@ -293,6 +356,11 @@ struct MacPalveniConnectSignInSections: View {
         lastMethod = .primuseAI
         let relay = intelligence.primuseRelayClient
         Task { _ = await service.signInWithPrimuseAI(using: relay) }
+    }
+
+    private func signInWithPalveniAccount() {
+        lastMethod = .palveniAccount
+        Task { _ = await service.signInWithPalveniAccount(openAuthorizationPage: openPalveniAuthorizationPage) }
     }
 }
 #endif

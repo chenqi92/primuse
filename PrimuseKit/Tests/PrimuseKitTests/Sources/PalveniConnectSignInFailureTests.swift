@@ -43,6 +43,26 @@ struct PalveniConnectSignInFailureTests {
         #expect(Failure.storeReceiptMissing(channel: .appStore) == .appleAccountLink(.storeReceiptUnavailable))
     }
 
+    @Test func palveniTokenErrorsSayWhetherTheSiteRefusedOrIsUnavailable() {
+        #expect(Failure.palveniToken(.invalidGrant) == .palveniDenied)
+        #expect(Failure.palveniToken(.invalidRequest) == .palveniDenied)
+        #expect(Failure.palveniToken(.invalidClient) == .palveniDenied)
+        #expect(Failure.palveniToken(.accountUnavailable) == .palveniAccountUnavailable)
+        #expect(Failure.palveniToken(.rateLimited) == .rateLimited)
+        #expect(Failure.palveniToken(.unavailable) == .palveniUnavailable(status: 503, code: "connect_unavailable"))
+        #expect(Failure.palveniToken(.server(status: 502, code: "")) == .palveniUnavailable(status: 502, code: ""))
+        #expect(Failure.palveniUnavailable(status: 502, code: "").detail == "HTTP 502")
+    }
+
+    @Test func onlyStoreReceiptProblemsSuggestAnotherWayToSignIn() {
+        let suggesting: [Failure] = [
+            .appleAccountLink(.noStoreReceipt), .appleAccountLink(.receiptRejected), .appleAccountLink(.storeReceiptUnavailable),
+        ]
+        for failure in Self.all {
+            #expect(failure.suggestsAnotherWay == suggesting.contains(failure), "\(failure)")
+        }
+    }
+
     @Test func detailsCarryStatusAndCodeOnlyWhereTheSentenceHasAPlaceholder() {
         #expect(Failure.primuseAIServer(status: 500, code: "internal_error").detail == "HTTP 500 · internal_error")
         #expect(Failure.primuseAIServer(status: 502, code: "").detail == "HTTP 502")
@@ -68,6 +88,8 @@ struct PalveniConnectSignInFailureTests {
         .rateLimited, .primuseAIAccountBlocked, .primuseAIServer(status: 500, code: "c"), .primuseAIInvalidTicket,
         .appleAccountLink(.noStoreReceipt), .appleAccountLink(.receiptRejected),
         .appleAccountLink(.storeReceiptUnavailable), .appleAccountLink(.cancelled),
-        .appleAccountLink(.failed(code: "c")), .exchangeRefused, .exchangeSignupClosed, .connect(.network),
+        .appleAccountLink(.failed(code: "c")), .palveniNetwork, .palveniWebSignInUnavailable, .palveniDenied,
+        .palveniAccountUnavailable, .palveniUnavailable(status: 503, code: "c"),
+        .exchangeRefused, .exchangeSignupClosed, .connect(.network),
     ]
 }

@@ -158,7 +158,9 @@ struct TVPalveniConnectSettingsView: View {
             primuseAI: .init(
                 canSignIn: PalveniConnectService.canSignInWithPrimuseAI(intelligence),
                 builtInAI: intelligence.builtInQuotaAccess
-            )
+            ),
+            // tvOS 没有网页登录窗口,不提供 Palveni 账号登录。
+            offersPalveniAccount: false
         )
         let note = String(localized: String.LocalizationValue(options.note.localizationKey))
         if options.offersPrimuseAI {

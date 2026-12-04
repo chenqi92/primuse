@@ -26,13 +26,16 @@ final class PalveniConnectService {
     private(set) var dataRelay: Bool?
     /// Primuse AI 账号关联到这个账号没有(关联后在别的设备上用 Primuse AI 登录也进这个账号);还没问到时为 nil。
     private(set) var primuseAILinked: Bool?
-    private(set) var activity: Activity?
+    /// Palveni 账号(palveni.com)关联到这个账号没有;还没问到时为 nil。
+    var palveniLinked: Bool?
+    /// 只由这个类和它的扩展(`+PalveniAccount` 等)改;界面只读。
+    var activity: Activity?
     private(set) var isLoadingNodes = false
     private(set) var nodes: [ConnectNode] = []
     private(set) var nodesLoadedAt: Date?
     private(set) var enrollKey: ConnectEnrollKey?
-    /// 最近一次操作失败的说明;下一次操作开始时清掉。
-    private(set) var lastError: String?
+    /// 最近一次操作失败的说明;下一次操作开始时清掉。只由这个类和它的扩展改。
+    var lastError: String?
     /// 这台设备在账号里的名字。
     private(set) var deviceName: String
     @ObservationIgnored let keychain: DeviceKeychain
@@ -343,6 +346,7 @@ extension PalveniConnectService {
         do {
             let identities = try await client.identities()
             primuseAILinked = identities.contains { $0.provider == Self.primuseAIProvider }
+            palveniLinked = identities.contains { $0.provider == PalveniAccountAuthorization.provider }
         } catch {
             plog("🔗 Palveni Connect: identity list failed: \(error.localizedDescription)")
         }
@@ -431,7 +435,7 @@ extension PalveniConnectService {
 
     // MARK: - 内部
 
-    private func makeClient(controlURL: String) async throws -> ConnectClient {
+    func makeClient(controlURL: String) async throws -> ConnectClient {
         let keychain = keychain
         let alternateURLs = Self.alternateURLs(for: controlURL)
         return try await Task.detached(priority: .userInitiated) {
@@ -439,7 +443,7 @@ extension PalveniConnectService {
         }.value
     }
 
-    private func adopt(_ client: ConnectClient, user: ConnectUser?) async {
+    func adopt(_ client: ConnectClient, user: ConnectUser?) async {
         self.client = client
         if let user { remember(user) }
         await endpoints.attach(client: client, controlURL: controlURL) { [weak self] in
@@ -463,6 +467,7 @@ extension PalveniConnectService {
         username = nil
         dataRelay = nil
         primuseAILinked = nil
+        palveniLinked = nil
         nodes = []
         nodesLoadedAt = nil
         enrollKey = nil

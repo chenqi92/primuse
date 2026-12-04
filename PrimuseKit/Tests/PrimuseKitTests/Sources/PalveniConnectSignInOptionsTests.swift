@@ -3,37 +3,68 @@ import Testing
 @testable import PrimuseKit
 
 struct PalveniConnectSignInOptionsTests {
-    @Test func theDefaultServerLeadsWithPrimuseAIAndTucksPasswordAway() {
-        let options = PalveniConnectSignInOptions(isDefaultServer: true, primuseAI: .usable)
+    typealias Options = PalveniConnectSignInOptions
+
+    @Test func theDefaultServerLeadsWithThePalveniAccountAndKeepsPrimuseAIAsAShortcut() {
+        let options = Options(isDefaultServer: true, primuseAI: .usable, offersPalveniAccount: true)
+        #expect(options.methods == [.palveniAccount, .primuseAI, .password])
+        #expect(options.primary == .palveniAccount)
+        #expect(options.offersPalveniAccount)
+        #expect(options.offersPrimuseAI)
+        #expect(options.offersOneTapSignIn)
+        #expect(options.collapsesPassword)
+        #expect(options.note == .palveniAccount)
+    }
+
+    @Test func withoutPrimuseAIThePalveniAccountStillLeadsAndPasswordStaysTucked() {
+        for access: Options.PrimuseAIAccess in [.needsBuiltInAI, .unavailable] {
+            let options = Options(isDefaultServer: true, primuseAI: access, offersPalveniAccount: true)
+            #expect(options.methods == [.palveniAccount, .password])
+            #expect(options.primary == .palveniAccount)
+            #expect(!options.offersPrimuseAI)
+            #expect(options.collapsesPassword)
+            #expect(options.note == .palveniAccount)
+        }
+    }
+
+    /// Apple TV 开不了网页登录窗口:照旧是 Primuse AI 在前、账号密码收起。
+    @Test func withoutAWebSignInTheDefaultServerLeadsWithPrimuseAI() {
+        let options = Options(isDefaultServer: true, primuseAI: .usable, offersPalveniAccount: false)
         #expect(options.methods == [.primuseAI, .password])
         #expect(options.primary == .primuseAI)
+        #expect(!options.offersPalveniAccount)
         #expect(options.offersPrimuseAI)
         #expect(options.collapsesPassword)
         #expect(options.note == .primuseAIIsEnough)
     }
 
-    @Test func withoutPrimuseAIThePasswordFormShowsWithTheReason() {
-        let off = PalveniConnectSignInOptions(isDefaultServer: true, primuseAI: .needsBuiltInAI)
+    @Test func withNeitherOneTapWayThePasswordFormShowsWithTheReason() {
+        let off = Options(isDefaultServer: true, primuseAI: .needsBuiltInAI, offersPalveniAccount: false)
         #expect(off.methods == [.password])
         #expect(off.primary == .password)
         #expect(!off.offersPrimuseAI)
+        #expect(!off.offersOneTapSignIn)
         #expect(!off.collapsesPassword)
         #expect(off.note == .primuseAINeedsBuiltInAI)
 
-        let unavailable = PalveniConnectSignInOptions(isDefaultServer: true, primuseAI: .unavailable)
+        let unavailable = Options(isDefaultServer: true, primuseAI: .unavailable, offersPalveniAccount: false)
         #expect(unavailable.methods == [.password])
         #expect(!unavailable.collapsesPassword)
         #expect(unavailable.note == .primuseAIUnavailable)
     }
 
-    @Test func aSelfHostedServerNeverOffersPrimuseAI() {
-        for access: PalveniConnectSignInOptions.PrimuseAIAccess in [.usable, .needsBuiltInAI, .unavailable] {
-            let options = PalveniConnectSignInOptions(isDefaultServer: false, primuseAI: access)
-            #expect(options.methods == [.password])
-            #expect(options.primary == .password)
-            #expect(!options.offersPrimuseAI)
-            #expect(!options.collapsesPassword)
-            #expect(options.note == .accountsFromOperator)
+    @Test func aSelfHostedServerOnlyTakesUsernameAndPassword() {
+        for access: Options.PrimuseAIAccess in [.usable, .needsBuiltInAI, .unavailable] {
+            for web in [true, false] {
+                let options = Options(isDefaultServer: false, primuseAI: access, offersPalveniAccount: web)
+                #expect(options.methods == [.password])
+                #expect(options.primary == .password)
+                #expect(!options.offersPalveniAccount)
+                #expect(!options.offersPrimuseAI)
+                #expect(!options.offersOneTapSignIn)
+                #expect(!options.collapsesPassword)
+                #expect(options.note == .accountsFromOperator)
+            }
         }
     }
 
@@ -49,7 +80,7 @@ struct PalveniConnectSignInOptionsTests {
 
     @Test func everyNoteHasItsOwnString() {
         let notes: [PalveniConnectSignInOptions.Note] = [
-            .primuseAIIsEnough, .primuseAINeedsBuiltInAI, .primuseAIUnavailable, .accountsFromOperator,
+            .palveniAccount, .primuseAIIsEnough, .primuseAINeedsBuiltInAI, .primuseAIUnavailable, .accountsFromOperator,
         ]
         let keys = notes.map(\.localizationKey)
         #expect(Set(keys).count == notes.count)
