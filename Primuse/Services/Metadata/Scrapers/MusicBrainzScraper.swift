@@ -12,6 +12,8 @@ actor MusicBrainzScraper: AlbumMusicScraper {
     private let requestExecutor: RequestExecutor
     private var aliasesByArtist: [String: [String]] = [:]
     private var aliasesByRecording: [String: [String]] = [:]
+    /// 取详情和取封面都按同一个地址查录音，一分钟内只查一次。
+    private let recordings = ScraperResponseCache()
 
     init(session: URLSession? = nil, requestExecutor: RequestExecutor? = nil) {
         self.requestExecutor = requestExecutor ?? Self.serviceRequests
@@ -126,11 +128,8 @@ actor MusicBrainzScraper: AlbumMusicScraper {
     }
 
     func getDetail(externalId: String) async throws -> ScraperDetail? {
-        guard let url = URL(string: "https://musicbrainz.org/ws/2/recording/\(externalId)?inc=artist-credits+releases+tags&fmt=json") else {
-            return nil
-        }
-
-        let data = try await throttledRequest(url: url)
+        guard let url = Self.recordingURL(externalId) else { return nil }
+        let data = try await throttledRequest(url: url, cache: recordings)
         let rec = try JSONDecoder().decode(MBRecording.self, from: data)
 
         return ScraperDetail(
@@ -146,12 +145,9 @@ actor MusicBrainzScraper: AlbumMusicScraper {
     }
 
     func getCoverArt(externalId: String) async throws -> [ScraperCoverResult] {
-        // First get recording to find release ID
-        guard let url = URL(string: "https://musicbrainz.org/ws/2/recording/\(externalId)?inc=releases&fmt=json") else {
-            return []
-        }
-
-        let data = try await throttledRequest(url: url)
+        // 先取录音找到发行 ID。和取详情查同一个地址，刚取过详情就不再发请求。
+        guard let url = Self.recordingURL(externalId) else { return [] }
+        let data = try await throttledRequest(url: url, cache: recordings)
         let rec = try JSONDecoder().decode(MBRecording.self, from: data)
 
         guard let releaseID = rec.releases?.first?.id else { return [] }
@@ -264,10 +260,15 @@ actor MusicBrainzScraper: AlbumMusicScraper {
 
     // MARK: - Rate Limiting
 
-    private func throttledRequest(url: URL) async throws -> Data {
+    private static func recordingURL(_ id: String) -> URL? {
+        URL(string: "https://musicbrainz.org/ws/2/recording/\(id)?inc=artist-credits+releases+tags&fmt=json")
+    }
+
+    private func throttledRequest(url: URL, cache: ScraperResponseCache? = nil) async throws -> Data {
+        if let cached = cache?.data(for: url) { return cached }
         do {
             return try await requestExecutor.execute(replay: .idempotent) { [session] in
-                try await session.data(from: url)
+                try await ScraperResponseCache.send(url, session: session, cache: cache)
             }.data
         } catch let failure as HTTPResponseFailure where failure.statusCode == 429 || failure.statusCode == 503 {
             // Preserve the scheduler's existing deferral signal. The executor

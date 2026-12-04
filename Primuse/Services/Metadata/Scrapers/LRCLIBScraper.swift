@@ -9,6 +9,8 @@ actor LRCLIBScraper: MusicScraper, DirectLyricsLookup {
         policy: .init(minimumInterval: 0.2, maximumConcurrentRequests: 1)
     )
     private let requestExecutor: RequestExecutor
+    /// 结果页的手动歌词候选和自动取词常发同样的请求，成功的应答一分钟内复用。
+    private let responses = ScraperResponseCache()
 
     init(session: URLSession? = nil, requestExecutor: RequestExecutor? = nil) {
         self.requestExecutor = requestExecutor ?? Self.serviceRequests
@@ -133,10 +135,11 @@ actor LRCLIBScraper: MusicScraper, DirectLyricsLookup {
     // MARK: - Rate Limiting
 
     private func throttledRequest(url: URL) async throws -> Data {
+        if let cached = responses.data(for: url) { return cached }
         do {
             // Keep one attempt per lookup; later songs share the same cooldown.
-            return try await requestExecutor.execute { [session] in
-                try await session.data(from: url)
+            return try await requestExecutor.execute { [session, responses] in
+                try await ScraperResponseCache.send(url, session: session, cache: responses)
             }.data
         } catch let failure as HTTPResponseFailure {
             switch failure.statusCode {
