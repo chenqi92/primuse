@@ -9,14 +9,24 @@ struct PrimuseAIConnectTicket: Sendable, Equatable {
     let audience: String
 }
 
+/// 领票据前关联 Apple 账号那一步失败了;原来的错误挂在下面。设置页据此说「关联没成」,而不是「票据没领到」。
+struct PrimuseAIConnectTicketAccountLinkError: Error {
+    let underlying: any Error
+}
+
 extension PrimuseAIRelayClient {
     /// 领一张票据。签名方式与别的设备请求相同(挑战用途 connect),这台设备还没注册过时先注册;设备还没
-    /// 关联 Apple 账号时(409 `account_link_required`)用 App Store 签名交易关联一次再领。
+    /// 关联 Apple 账号时(409 `account_link_required`)用 App Store 签名交易关联一次再领。关联那一步的错误
+    /// 包成 `PrimuseAIConnectTicketAccountLinkError` 抛出。
     func connectTicket() async throws -> PrimuseAIConnectTicket {
         do {
             return try await requestConnectTicket()
         } catch PrimuseAIRelayError.requestFailed(409, "account_link_required", _) {
-            try await linkAppleAccountForConnectTicket()
+            do {
+                try await linkAppleAccountForConnectTicket()
+            } catch {
+                throw PrimuseAIConnectTicketAccountLinkError(underlying: error)
+            }
             return try await requestConnectTicket()
         }
     }

@@ -272,7 +272,7 @@ extension PalveniConnectService {
             return true
         } catch {
             lastError = Self.ticketSignInMessage(for: error)
-            plog("🔗 Palveni Connect primuse-ai sign-in failed: \(error.localizedDescription)")
+            plog("🔗 Palveni Connect primuse-ai sign-in failed: \(Self.logDescription(for: error))")
             return false
         }
     }
@@ -296,7 +296,7 @@ extension PalveniConnectService {
             lastError = String(localized: "palveni_connect_link_conflict")
         } catch {
             lastError = Self.ticketSignInMessage(for: error)
-            plog("🔗 Palveni Connect primuse-ai link failed: \(error.localizedDescription)")
+            plog("🔗 Palveni Connect primuse-ai link failed: \(Self.logDescription(for: error))")
         }
         return false
     }
@@ -460,19 +460,5 @@ extension PalveniConnectService {
         case .invalid: String(localized: "palveni_connect_server_invalid")
         case .insecure: String(localized: "palveni_connect_server_insecure")
         }
-    }
-
-    private static func ticketSignInMessage(for error: any Error) -> String {
-        if case PrimuseAIRelayError.requestFailed(_, let code, _) = error {
-            switch code {
-            case "account_link_required": return String(localized: "palveni_connect_ticket_link_required")
-            case "connect_tickets_not_configured": return String(localized: "palveni_connect_ticket_not_configured")
-            default: return String(localized: "palveni_connect_ticket_failed")
-            }
-        }
-        if error is PrimuseAIRelayError {
-            return String(localized: "palveni_connect_ticket_failed")
-        }
-        return PalveniConnectEndpointPool.message(for: error)
     }
 }
