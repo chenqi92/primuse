@@ -8744,3 +8744,7 @@
 "palveni_connect_mac_subtitle" = "Palveni Connect를 사용하면 어디서든 자신의 노드를 통해 집에 있는 음악 서버에 연결할 수 있습니다. 소스는 자체 주소 다음에 이를 사용합니다.";
 "palveni_connect_signed_out" = "로그인 안 됨";
 "palveni_connect_not_configured" = "설정 안 됨";
+"disliked_playlist_hide_from_list" = "재생 목록에서 숨기기";
+"disliked_playlist_show_in_list" = "재생 목록에 표시";
+"disliked_playlist_show_in_list_footer" = "‘싫어요 표시한 곡’은 곡이 있을 때 좋아하는 곡 옆에 기본 재생 목록으로 표시됩니다. 보관함에서 빠진 곡도 다시 돌아올 때까지 흐리게 남아 있습니다.";
+"disliked_playlist_open_in_playlists" = "재생 목록으로 열기";

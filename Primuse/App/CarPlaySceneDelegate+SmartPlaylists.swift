@@ -10,8 +10,13 @@ extension CarPlaySceneDelegate {
     /// 两组合计不超过车机的条数上限(`CarPlayPlaylistListPolicy`)。
     func playlistsSections(browseOnly: Bool = false) -> [CPListSection] {
         let library = AppServices.shared.musicLibrary
+        // 「不喜欢的歌」和「我喜欢」一样混在歌单里按最近改过的排;有歌、没在设置里藏起来时才列。
+        let disliked = library.listedDislikedPlaylist(
+            showsInPlaylistList: DislikedSongsPlaylistPolicy.showsInPlaylistList(in: .standard)
+        )
         let list = CarPlayPlaylistListPolicy.arrange(
-            playlists: library.playlists, smartPlaylists: library.smartPlaylists, limit: CPListTemplate.maximumItemCount
+            playlists: library.playlists + (disliked.map { [$0] } ?? []), smartPlaylists: library.smartPlaylists,
+            limit: CPListTemplate.maximumItemCount
         )
         let playlists = list.playlists.map { playlistEntry($0, browseOnly: browseOnly) }
         let smart = list.smartPlaylists.map { smartPlaylistEntry($0, browseOnly: browseOnly) }

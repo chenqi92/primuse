@@ -8650,3 +8650,7 @@
 "palveni_connect_mac_subtitle" = "Palveni Connect позволяет подключаться к домашним музыкальным серверам через ваш узел, где бы вы ни были. Источники используют его после собственных адресов.";
 "palveni_connect_signed_out" = "Вход не выполнен";
 "palveni_connect_not_configured" = "Не настроено";
+"disliked_playlist_hide_from_list" = "Скрыть из списка плейлистов";
+"disliked_playlist_show_in_list" = "Показывать в списке плейлистов";
+"disliked_playlist_show_in_list_footer" = "Когда в нём есть треки, плейлист «Непонравившиеся треки» показывается рядом с понравившимися как встроенный. Треки, удалённые из медиатеки, остаются в нём серыми, пока не вернутся.";
+"disliked_playlist_open_in_playlists" = "Открыть как плейлист";

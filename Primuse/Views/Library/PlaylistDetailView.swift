@@ -130,6 +130,8 @@ struct PlaylistDetailView: View {
     }
 
     private func removeSongs(_ songs: [Song]) {
+        // 在「不喜欢」里移掉 = 取消不喜欢,和歌曲菜单里的那一项走同一条路。
+        if playlist.id == MusicLibrary.dislikedSongsPlaylistID { return library.undislike(songIDs: songs.map(\.id)) }
         if allowsManualMembership {
             library.remove(songIDs: songs.map(\.id), fromPlaylist: playlist.id)
             return
@@ -488,7 +490,8 @@ struct PlaylistDetailView: View {
 
     /// 空态占位图标 ── Liked 用 heart, 其它歌单用列表图标。
     private var coverPlaceholderIcon: String {
-        playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled : "music.note.list"
+        if playlist.id == MusicLibrary.dislikedSongsPlaylistID { return "hand.thumbsdown" }
+        return playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled : "music.note.list"
     }
 
     /// 手机横屏 (纵向紧凑) 才把头部换成矮横带。Mac 没有纵向尺寸等级, 恒为 false。
@@ -1706,6 +1709,8 @@ struct PlaylistDetailView: View {
                 descriptionKey: "liked_songs_empty_desc",
                 systemImage: LikeSymbolStyle.current.outline
             )
+        } else if playlist.id == MusicLibrary.dislikedSongsPlaylistID {
+            EmptyStateView(titleKey: "disliked_songs_empty", descriptionKey: "disliked_songs_footer", systemImage: "hand.thumbsdown")
         } else {
             EmptyStateView(
                 titleKey: "no_songs",
@@ -2375,7 +2380,7 @@ struct PlaylistDetailView: View {
     }
 
     private func canDeletePlaylist(_ playlistID: String) -> Bool {
-        playlistID != MusicLibrary.likedSongsPlaylistID
+        !MusicLibrary.isSystemPlaylist(playlistID)
     }
 
     private func startPlaylistScrape() {

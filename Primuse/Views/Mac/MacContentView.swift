@@ -585,6 +585,9 @@ struct MacContentView: View {
             // 回到首页, 而不是再跳那个不稳定的总览页。
             selectRoute(.home)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseSelectPlaylistRoute)) { note in
+            if let playlist = note.object as? Playlist { selectRoute(.playlist(playlist)) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .primuseSelectRadio)) { _ in
             selectRoute(.section(.radio))
         }
@@ -1137,6 +1140,9 @@ struct MacContentView: View {
             return .section(section)
         }
         if let playlistID = identifier(in: persistedID, after: "playlist:") {
+            if playlistID == MusicLibrary.dislikedSongsPlaylistID, library.dislikedPlaylistEntryCount > 0 {
+                return .playlist(library.dislikedPlaylistForDisplay)
+            }
             guard let playlist = library.playlists.first(where: { $0.id == playlistID }) else {
                 return .section(.playlists)
             }

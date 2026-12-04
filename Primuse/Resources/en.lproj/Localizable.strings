@@ -8506,3 +8506,7 @@
 "palveni_connect_mac_subtitle" = "Palveni Connect reaches the music servers at home through your own node, wherever you are. Sources use it after their own addresses.";
 "palveni_connect_signed_out" = "Not signed in";
 "palveni_connect_not_configured" = "Not set up";
+"disliked_playlist_hide_from_list" = "Hide from Playlists";
+"disliked_playlist_show_in_list" = "Show in Playlists";
+"disliked_playlist_show_in_list_footer" = "Disliked Songs appears next to your liked songs as a built-in playlist whenever it has songs. Songs removed from your library stay in it, grayed out, until they come back.";
+"disliked_playlist_open_in_playlists" = "Open as Playlist";

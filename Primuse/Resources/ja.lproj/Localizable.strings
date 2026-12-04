@@ -8745,3 +8745,7 @@
 "palveni_connect_mac_subtitle" = "Palveni Connect を使うと、どこにいても自分のノード経由で自宅の音楽サーバに接続できます。ソースは自身のアドレスの後にこれを使います。";
 "palveni_connect_signed_out" = "サインインしていません";
 "palveni_connect_not_configured" = "未設定";
+"disliked_playlist_hide_from_list" = "プレイリスト一覧に表示しない";
+"disliked_playlist_show_in_list" = "プレイリスト一覧に表示";
+"disliked_playlist_show_in_list_footer" = "「好みではない曲」は曲があるときに、好きな曲の隣に組み込みのプレイリストとして表示されます。ライブラリから外れた曲も、戻ってくるまでグレー表示で残ります。";
+"disliked_playlist_open_in_playlists" = "プレイリストで開く";

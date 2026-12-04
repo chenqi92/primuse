@@ -8650,3 +8650,7 @@
 "palveni_connect_mac_subtitle" = "Palveni Connect te permite llegar a los servidores de música de tu casa a través de tu propio nodo, estés donde estés. Las fuentes lo usan después de sus propias direcciones.";
 "palveni_connect_signed_out" = "Sin sesión iniciada";
 "palveni_connect_not_configured" = "Sin configurar";
+"disliked_playlist_hide_from_list" = "Ocultar en las listas de reproducción";
+"disliked_playlist_show_in_list" = "Mostrar en las listas de reproducción";
+"disliked_playlist_show_in_list_footer" = "«Canciones que no me gustan» aparece junto a tus favoritas como lista integrada cuando tiene canciones. Las canciones que salen de tu biblioteca se quedan en gris hasta que regresen.";
+"disliked_playlist_open_in_playlists" = "Abrir como lista de reproducción";

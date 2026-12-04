@@ -8650,3 +8650,7 @@
 "palveni_connect_mac_subtitle" = "Com o Palveni Connect, você acessa os servidores de música da sua casa pelo seu próprio nó, onde quer que esteja. As fontes o usam depois dos próprios endereços.";
 "palveni_connect_signed_out" = "Sem sessão";
 "palveni_connect_not_configured" = "Não configurado";
+"disliked_playlist_hide_from_list" = "Ocultar das playlists";
+"disliked_playlist_show_in_list" = "Mostrar nas playlists";
+"disliked_playlist_show_in_list_footer" = "“Músicas que não curti” aparece ao lado das curtidas como playlist integrada sempre que tiver músicas. Músicas removidas da biblioteca continuam nela, em cinza, até voltarem.";
+"disliked_playlist_open_in_playlists" = "Abrir como playlist";

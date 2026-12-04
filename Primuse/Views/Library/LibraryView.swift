@@ -2400,6 +2400,8 @@ struct LibraryView: View {
                 path.append(playlist)
             } else if itemID == MusicLibrary.likedSongsPlaylistID {
                 path.append(likedPlaylist)
+            } else if itemID == MusicLibrary.dislikedSongsPlaylistID, library.dislikedPlaylistEntryCount > 0 {
+                path.append(library.dislikedPlaylistForDisplay)
             } else {
                 persistedPageID = ""
                 return

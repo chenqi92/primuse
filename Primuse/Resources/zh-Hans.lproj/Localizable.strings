@@ -8837,3 +8837,7 @@
 "palveni_connect_mac_subtitle" = "Palveni Connect 让你在哪里都能经自己的节点连到家里的音乐服务器。音乐源先走自己的地址,再走它。";
 "palveni_connect_signed_out" = "未登录";
 "palveni_connect_not_configured" = "未设置";
+"disliked_playlist_hide_from_list" = "不在歌单列表显示";
+"disliked_playlist_show_in_list" = "在歌单列表显示";
+"disliked_playlist_show_in_list_footer" = "有歌时，「不喜欢的歌曲」作为系统歌单和「我喜欢」排在一起。歌被移出曲库后仍留在里面，置灰显示，等曲库里再出现同一首时自动点亮。";
+"disliked_playlist_open_in_playlists" = "在歌单里打开";

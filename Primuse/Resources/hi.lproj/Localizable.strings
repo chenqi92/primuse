@@ -8650,3 +8650,7 @@
 "palveni_connect_mac_subtitle" = "Palveni Connect से आप कहीं भी हों, अपने नोड के ज़रिए घर के म्यूज़िक सर्वर तक पहुँच सकते हैं। सोर्स इसे अपने पतों के बाद इस्तेमाल करते हैं।";
 "palveni_connect_signed_out" = "साइन इन नहीं है";
 "palveni_connect_not_configured" = "सेट अप नहीं है";
+"disliked_playlist_hide_from_list" = "प्लेलिस्ट सूची में न दिखाएं";
+"disliked_playlist_show_in_list" = "प्लेलिस्ट सूची में दिखाएं";
+"disliked_playlist_show_in_list_footer" = "जब इसमें गाने हों, तो “नापसंद गाने” पसंदीदा गानों के पास एक बिल्ट-इन प्लेलिस्ट के रूप में दिखती है। लाइब्रेरी से हटाए गए गाने लौटने तक इसमें धूसर रूप में बने रहते हैं।";
+"disliked_playlist_open_in_playlists" = "प्लेलिस्ट के रूप में खोलें";

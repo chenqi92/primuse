@@ -50,6 +50,8 @@ struct PlaylistListView: View {
     @State private var serverMediaShareTarget: ServerMediaShareTarget?
     @State private var shareTargets = PlaylistShareTargets()
     @AppStorage(LibraryPinStorage.defaultsKey) private var favoritesRawValue = ""
+    @AppStorage(DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
+    private var showsDislikedPlaylist = DislikedSongsPlaylistPolicy.showsInPlaylistListByDefault
     @AppStorage(PlaylistListOrder.storageKey) private var listOrderRawValue = PlaylistListOrder.custom.rawValue
     /// 顶栏排序菜单绑定到稳定 `@State` 存储，避免闭包 `Binding` 在 iOS 18 导航栏反复失效触发主线程卡死。
     @State private var listOrder: PlaylistListOrder = .resolved(
@@ -82,7 +84,8 @@ struct PlaylistListView: View {
         let localSourceIDs = SourceManager.localDeviceSourceIDs(in: sourcesStore.sources)
         var matched = Set<String>()
         // 模型不在内存里时歌在主线程外从曲库目录分段取;答不了的照样列出来,不当成没有离线的歌(6c 单元 4 U9b)。
-        for playlist in playlists {
+        let disliked = library.listedDislikedPlaylist(showsInPlaylistList: showsDislikedPlaylist)
+        for playlist in playlists + (disliked.map { [$0] } ?? []) {
             let songs = await PlaylistListCatalog.offlineProbeSongs(playlist: playlist, library: library)
             if await PlaylistListCatalog.mayPlayOffline(songs, sourceManager: sourceManager, localSourceIDs: localSourceIDs) {
                 matched.insert(playlist.id)
@@ -114,6 +117,12 @@ struct PlaylistListView: View {
         library.playlists.filter { $0.id != MusicLibrary.likedSongsPlaylistID }
     }
     private var smartPlaylists: [SmartPlaylist] { library.smartPlaylists }
+    /// 系统歌单「不喜欢的歌」:列在最上面,有歌、没藏起来时才有;排序、多选时不出现。
+    private var listedDislikedPlaylist: Playlist? {
+        guard !isOrderingPlaylists, !isManagingPlaylists,
+              let disliked = library.listedDislikedPlaylist(showsInPlaylistList: showsDislikedPlaylist) else { return nil }
+        return shown([disliked], name: \.name).first(where: playlistHasOfflineSongs)
+    }
     private var selectedPlaylistIDs: Set<String> {
         playlistSelection.intersection(playlists.map(\.id))
     }
@@ -349,6 +358,15 @@ struct PlaylistListView: View {
 
     @ViewBuilder
     private func playlistSections(_ sections: PageSections) -> some View {
+        if let disliked = listedDislikedPlaylist {
+            Section {
+                NavigationLink(value: disliked) { playlistRow(disliked, usesZoomSource: true) }
+                    .contextMenu {
+                        copyToServerButton(for: disliked)
+                        DislikedPlaylistHideButton()
+                    }
+            }
+        }
         ForEach(sections.groups) { section in
             Section {
                 if visibleExpandedGroupID == section.id {
@@ -566,7 +584,7 @@ struct PlaylistListView: View {
     @ViewBuilder
     private var iosBody: some View {
         Group {
-            if playlists.isEmpty && smartPlaylists.isEmpty && grouping.groups.isEmpty {
+            if playlists.isEmpty && smartPlaylists.isEmpty && grouping.groups.isEmpty && listedDislikedPlaylist == nil {
                 EmptyStateView(
                     titleKey: "no_playlists",
                     descriptionKey: "no_playlists_desc",
@@ -1008,18 +1026,26 @@ struct PlaylistListView: View {
             VStack(alignment: .leading, spacing: 18) {
                 macPlaylistsHeader
 
-                if playlists.isEmpty && smartPlaylists.isEmpty && grouping.groups.isEmpty {
+                if playlists.isEmpty && smartPlaylists.isEmpty && grouping.groups.isEmpty && listedDislikedPlaylist == nil {
                     ContentUnavailableView(
                         "no_playlists",
                         systemImage: "music.note.list",
                         description: Text("no_playlists_desc")
                     )
                     .frame(maxWidth: .infinity, minHeight: 320)
-                } else if findQuery != nil && sections.isEmpty {
+                } else if findQuery != nil && sections.isEmpty && listedDislikedPlaylist == nil {
                     ContentUnavailableView.search(text: findText)
                         .frame(maxWidth: .infinity, minHeight: 320)
                 } else {
                     playlistOverview
+                    if let disliked = listedDislikedPlaylist {
+                        LazyVGrid(columns: macPlaylistGridColumns, alignment: .leading, spacing: 12) {
+                            NavigationLink(value: disliked) { playlistCard(disliked) }
+                                .buttonStyle(.plain)
+                                .contextMenu { macDislikedPlaylistContextMenu(disliked) }
+                                .pmHoverLift()
+                        }
+                    }
                     macGroupedPlaylists(sections.groups)
 
                     if !sections.ungroupedAISmartPlaylists.isEmpty {
@@ -1391,6 +1417,19 @@ struct PlaylistListView: View {
         }
     }
 
+    /// 「不喜欢的歌」的右键菜单:能播、能同步到服务器、能藏起来;不能改名、删除、移进分组。
+    @ViewBuilder
+    private func macDislikedPlaylistContextMenu(_ playlist: Playlist) -> some View {
+        let isEmpty = library.songCount(forPlaylist: playlist.id) == 0
+        Button { playPlaylist(playlist) } label: { Label("play_all", systemImage: "play.fill") }
+            .disabled(isEmpty)
+        Button { playPlaylist(playlist, shuffled: true) } label: { Label("shuffle", systemImage: "shuffle") }
+            .disabled(isEmpty)
+        copyToServerButton(for: playlist)
+        Divider()
+        DislikedPlaylistHideButton()
+    }
+
     @ViewBuilder
     private func playlistContextMenu(for playlist: Playlist) -> some View {
         // 菜单跟着每张卡片一起求值, 这里只数个数; 歌在点下去时才取。
@@ -1459,7 +1498,7 @@ struct PlaylistListView: View {
 
     @ViewBuilder
     private func playlistRemovalButtons(for playlist: Playlist) -> some View {
-        if playlist.id != MusicLibrary.likedSongsPlaylistID {
+        if !MusicLibrary.isSystemPlaylist(playlist.id) {
             Divider()
             Button(role: .destructive) {
                 pendingRemoval = PlaylistRemovalRequest(playlists: [playlist])
@@ -1770,7 +1809,7 @@ struct PlaylistRemovalRequest {
     let mirrorCount: Int
 
     init(playlists: [Playlist] = [], smartPlaylistIDs: Set<String> = []) {
-        let ids = Set(playlists.map(\.id)).subtracting([MusicLibrary.likedSongsPlaylistID])
+        let ids = Set(playlists.map(\.id).filter { !MusicLibrary.isSystemPlaylist($0) })
         self.playlistIDs = ids
         self.smartPlaylistIDs = smartPlaylistIDs
         self.mirrorCount = ids.filter(MirrorPlaylistIdentity.isMirrorPlaylist).count

@@ -438,7 +438,8 @@ enum TVLibraryTint {
 }
 
 /// `rated` 是按星级自动聚合的五星、四星、三星(看板 PRIM-36),不是存下来的歌单。
-enum TVPlaylistKind { case normal, smart, liked, rated }
+/// `disliked` 是系统歌单「不喜欢的歌」,排在「我喜欢」后面;藏不藏由歌单页按设置决定。
+enum TVPlaylistKind { case normal, smart, liked, rated, disliked }
 
 struct TVPlaylistArtworkCandidate: Identifiable, Hashable {
     let id: String
@@ -1966,7 +1967,7 @@ extension TVStore {
         let sorted = order.sorted(library.playlists.filter { byID[$0.id]?.kind == .normal }) {
             byID[$0]?.count ?? 0
         }
-        return normal.filter { $0.kind == .liked } + sorted.compactMap { byID[$0.id] } + smartPlaylists
+        return normal.filter { $0.kind == .liked || $0.kind == .disliked } + sorted.compactMap { byID[$0.id] } + smartPlaylists
     }
     /// 与 `playlists.count` 相同(两份缓存都是逐条映射),但不触发智能歌单的整库匹配:
     /// 设置页只显示个数,却会随每次播放记录变化重绘。
@@ -2441,7 +2442,9 @@ extension TVStore {
             )
         }
         let liked = normal.filter { $0.kind == .liked }
-        cachedNormalPlaylists = liked + normal.filter { $0.kind != .liked }
+        let disliked = library.dislikedPlaylistEntryCount > 0
+            ? [mapPlaylist(library.dislikedPlaylistForDisplay, kind: .disliked)] : []
+        cachedNormalPlaylists = liked + disliked + normal.filter { $0.kind != .liked }
         normalPlaylistCacheRevision = libraryContentRevision
         normalPlaylistCollectionRevision = playlistRevision
     }

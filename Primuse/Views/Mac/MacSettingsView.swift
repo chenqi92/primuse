@@ -10908,35 +10908,6 @@ private struct MacSmartNudgeSettings: View {
     }
 }
 
-/// 不喜欢的歌曲(#193):几首、点「管理」弹出清单撤销。和 iPhone「设置 › 播放」里那一项对应。
-private struct MacDislikedSongsSettings: View {
-    @Environment(MusicLibrary.self) private var library
-    @State private var showsList = false
-
-    var body: some View {
-        MacSTSection {
-            MacSTGroup {
-                MacSTRow(
-                    String(localized: "playlist_disliked_name"),
-                    hint: String(localized: "disliked_songs_footer"),
-                    hintLineLimit: 3,
-                    divider: false
-                ) {
-                    Text(verbatim: "\(library.dislikedSongs.count)")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    MacSTButton(title: String(localized: "disliked_songs_manage")) {
-                        showsList = true
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showsList) {
-            DislikedSongsView(showsDoneButton: true)
-        }
-    }
-}
-
 #if DEBUG
 /// `PRIMUSE_DEBUG_SETTINGS_SNAPSHOT=<目录>`：启动后把「外观」设置页离屏渲染成浅色、深色两张 PNG。
 /// 编译机常年锁屏, 截不到窗口; 改这一页的排版时用它看效果。拖动手柄是 AppKit 视图, 图里是空的。

@@ -8650,3 +8650,7 @@
 "palveni_connect_mac_subtitle" = "Palveni Connect ile nerede olursanız olun kendi düğümünüz üzerinden evdeki müzik sunucularına ulaşırsınız. Kaynaklar onu kendi adreslerinden sonra kullanır.";
 "palveni_connect_signed_out" = "Giriş yapılmadı";
 "palveni_connect_not_configured" = "Ayarlanmadı";
+"disliked_playlist_hide_from_list" = "Çalma listelerinde gösterme";
+"disliked_playlist_show_in_list" = "Çalma listelerinde göster";
+"disliked_playlist_show_in_list_footer" = "İçinde şarkı olduğunda “Beğenilmeyen Şarkılar”, beğendiklerinin yanında yerleşik bir çalma listesi olarak görünür. Kitaplıktan çıkan şarkılar geri gelene kadar gri olarak listede kalır.";
+"disliked_playlist_open_in_playlists" = "Çalma listesi olarak aç";

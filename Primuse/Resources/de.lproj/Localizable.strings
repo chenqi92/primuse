@@ -8744,3 +8744,7 @@
 "palveni_connect_mac_subtitle" = "Mit Palveni Connect erreichst du die Musikserver zu Hause über deinen eigenen Knoten, wo immer du bist. Quellen verwenden es nach ihren eigenen Adressen.";
 "palveni_connect_signed_out" = "Nicht angemeldet";
 "palveni_connect_not_configured" = "Nicht eingerichtet";
+"disliked_playlist_hide_from_list" = "In Wiedergabelisten ausblenden";
+"disliked_playlist_show_in_list" = "In Wiedergabelisten anzeigen";
+"disliked_playlist_show_in_list_footer" = "„Abgelehnte Titel“ erscheint als integrierte Wiedergabeliste neben deinen Lieblingstiteln, sobald Titel darin sind. Aus der Mediathek entfernte Titel bleiben ausgegraut darin, bis sie zurückkommen.";
+"disliked_playlist_open_in_playlists" = "Als Wiedergabeliste öffnen";

@@ -8744,3 +8744,7 @@
 "palveni_connect_mac_subtitle" = "Palveni Connect vous permet d’atteindre les serveurs de musique de chez vous via votre propre nœud, où que vous soyez. Les sources l’utilisent après leurs propres adresses.";
 "palveni_connect_signed_out" = "Non connecté";
 "palveni_connect_not_configured" = "Non configuré";
+"disliked_playlist_hide_from_list" = "Masquer dans les listes de lecture";
+"disliked_playlist_show_in_list" = "Afficher dans les listes de lecture";
+"disliked_playlist_show_in_list_footer" = "« Morceaux écartés » apparaît à côté de vos morceaux aimés comme liste de lecture intégrée dès qu’elle contient des morceaux. Les morceaux retirés de la bibliothèque y restent grisés jusqu’à leur retour.";
+"disliked_playlist_open_in_playlists" = "Ouvrir comme liste de lecture";

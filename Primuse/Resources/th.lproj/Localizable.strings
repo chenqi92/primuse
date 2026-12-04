@@ -8650,3 +8650,7 @@
 "palveni_connect_mac_subtitle" = "Palveni Connect ช่วยให้คุณเข้าถึงเซิร์ฟเวอร์เพลงที่บ้านผ่านโหนดของคุณเองได้ไม่ว่าจะอยู่ที่ไหน แหล่งต่างๆ จะใช้หลังจากที่อยู่ของตัวเอง";
 "palveni_connect_signed_out" = "ยังไม่ได้ลงชื่อเข้า";
 "palveni_connect_not_configured" = "ยังไม่ได้ตั้งค่า";
+"disliked_playlist_hide_from_list" = "ไม่แสดงในรายการเพลย์ลิสต์";
+"disliked_playlist_show_in_list" = "แสดงในรายการเพลย์ลิสต์";
+"disliked_playlist_show_in_list_footer" = "เมื่อมีเพลง “เพลงที่ไม่ชอบ” จะแสดงเป็นเพลย์ลิสต์ในตัวข้างเพลงที่ชอบ เพลงที่ถูกนำออกจากคลังจะยังอยู่ในนี้เป็นสีเทาจนกว่าจะกลับมา";
+"disliked_playlist_open_in_playlists" = "เปิดเป็นเพลย์ลิสต์";

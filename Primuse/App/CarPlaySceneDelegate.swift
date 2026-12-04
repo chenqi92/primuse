@@ -993,11 +993,13 @@ extension CarPlaySceneDelegate {
     func playlistEntry(_ playlist: Playlist, browseOnly: Bool = false, alwaysPlay: Bool = false) -> CollectionEntry {
         let count = AppServices.shared.musicLibrary.songSummary(forPlaylist: playlist.id).count
         return CollectionEntry(title: playlist.name, subtitle: songCountText(count),
-                               symbol: playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled : "music.note.list",
+                               symbol: playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled
+                                   : playlist.id == MusicLibrary.dislikedSongsPlaylistID ? "hand.thumbsdown" : "music.note.list",
                                artwork: .playlist(playlist), enabled: count > 0 || !alwaysPlay) { [weak self] in
             guard let self else { return }
             if alwaysPlay || (!browseOnly && self.layout.playsCollectionsDirectly) {
-                guard AppServices.shared.musicLibrary.playlists.contains(where: { $0.id == playlist.id }) else {
+                guard AppServices.shared.musicLibrary.playlists.contains(where: { $0.id == playlist.id })
+                        || playlist.id == MusicLibrary.dislikedSongsPlaylistID else {
                     self.presentPlayFailureAlert(songTitle: playlist.name)
                     return
                 }

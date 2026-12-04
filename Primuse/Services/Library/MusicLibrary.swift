@@ -8465,7 +8465,7 @@ extension MusicLibrary {
     }
 
     func removePlaylistsFromLibrary(ids: Set<String>) {
-        deletePlaylists(ids: ids.subtracting([Self.likedSongsPlaylistID]), hideMirrors: true)
+        deletePlaylists(ids: ids.filter { !Self.isSystemPlaylist($0) }, hideMirrors: true)
     }
 
     private func deletePlaylists(ids: Set<String>, hideMirrors: Bool) {
