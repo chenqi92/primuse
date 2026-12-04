@@ -488,12 +488,6 @@ struct PlaylistDetailView: View {
         }
     }
 
-    /// 空态占位图标 ── Liked 用 heart, 其它歌单用列表图标。
-    private var coverPlaceholderIcon: String {
-        if playlist.id == MusicLibrary.dislikedSongsPlaylistID { return "hand.thumbsdown" }
-        return playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled : "music.note.list"
-    }
-
     /// 手机横屏 (纵向紧凑) 才把头部换成矮横带。Mac 没有纵向尺寸等级, 恒为 false。
     private var usesCompactHeaderLayout: Bool {
         #if os(iOS)
@@ -1704,27 +1698,6 @@ struct PlaylistDetailView: View {
                isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
             Button("ok", role: .cancel) {}
         } message: { Text(exportError ?? "") }
-    }
-
-    @ViewBuilder
-    private var playlistEmptyState: some View {
-        if playlist.id == MusicLibrary.likedSongsPlaylistID {
-            EmptyStateView(
-                titleKey: "liked_songs_empty_title",
-                descriptionKey: "liked_songs_empty_desc",
-                systemImage: LikeSymbolStyle.current.outline
-            )
-        } else if playlist.id == MusicLibrary.dislikedSongsPlaylistID {
-            EmptyStateView(titleKey: "disliked_songs_empty", descriptionKey: "disliked_songs_footer", systemImage: "hand.thumbsdown")
-        } else {
-            EmptyStateView(
-                titleKey: "no_songs",
-                descriptionKey: PlaybackSurfaceCountsModel.musicSongCount(in: library) != 0
-                    ? "playlist_empty_desc"
-                    : "no_songs_desc",
-                systemImage: "music.note.list"
-            )
-        }
     }
 
     private var playlistSubtitle: String {
