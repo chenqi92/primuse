@@ -8512,6 +8512,7 @@
 "palveni_connect_error_refused" = "O nó recusou a conexão.";
 "palveni_connect_error_network" = "Não foi possível alcançar o nó pelo Palveni Connect.";
 "palveni_connect_error_timeout" = "O nó não respondeu a tempo.";
+"palveni_connect_error_direct_unavailable" = "Não é possível alcançar o nó diretamente nesta rede, e sua conta não tem cota de retransmissão de dados. Uma nova tentativa será feita quando a rede mudar.";
 "palveni_connect_error_invalid" = "Os ajustes do Palveni Connect desta fonte estão incompletos.";
 "palveni_connect_error_server" = "O servidor do Palveni Connect informou um erro. Tente novamente mais tarde.";
 "palveni_connect_server_not_configured" = "Digite o endereço de um servidor.";

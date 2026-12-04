@@ -8512,6 +8512,7 @@
 "palveni_connect_error_refused" = "El nodo rechazó la conexión.";
 "palveni_connect_error_network" = "No se pudo llegar al nodo mediante Palveni Connect.";
 "palveni_connect_error_timeout" = "El nodo no respondió a tiempo.";
+"palveni_connect_error_direct_unavailable" = "No se puede llegar directamente al nodo en esta red y tu cuenta no tiene cuota de relé de datos. Se volverá a intentar cuando cambie la red.";
 "palveni_connect_error_invalid" = "La configuración de Palveni Connect de esta fuente está incompleta.";
 "palveni_connect_error_server" = "El servidor de Palveni Connect reportó un error. Inténtalo más tarde.";
 "palveni_connect_server_not_configured" = "Ingresa la dirección de un servidor.";

@@ -8583,6 +8583,7 @@
 "palveni_connect_error_refused" = "節點拒絕了連線。";
 "palveni_connect_error_network" = "無法經 Palveni Connect 連到節點。";
 "palveni_connect_error_timeout" = "節點沒有及時回應。";
+"palveni_connect_error_direct_unavailable" = "這個網路下無法直接連線到節點,你的帳號也沒有資料中繼額度。換了網路會自動再試。";
 "palveni_connect_error_invalid" = "這個來源的 Palveni Connect 設定不完整。";
 "palveni_connect_error_server" = "Palveni Connect 伺服器發生錯誤,請稍後再試。";
 "palveni_connect_server_not_configured" = "請輸入伺服器位址。";

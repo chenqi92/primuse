@@ -15,7 +15,8 @@ struct PalveniConnectTunnelPolicyTests {
         let status = PalveniConnectPathStatus.resolve(tunnelOpen: true, isRelay: true, relayAllowed: false)
         #expect(status == .waitingForDirect)
         #expect(status?.localizationKey == "palveni_connect_path_waiting_direct")
-        #expect(PalveniConnectFailure.refused(code: "direct_path_required").messageKey == status?.localizationKey)
+        #expect(PalveniConnectFailure.refused(code: "direct_path_required").messageKey
+                == "palveni_connect_error_direct_unavailable")
     }
 
     @Test func tunnelFailuresLookLikeNetworkFailuresToTheRouters() {

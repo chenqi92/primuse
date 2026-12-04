@@ -8606,6 +8606,7 @@
 "palveni_connect_error_refused" = "Le nœud a refusé la connexion.";
 "palveni_connect_error_network" = "Impossible d’atteindre le nœud via Palveni Connect.";
 "palveni_connect_error_timeout" = "Le nœud n’a pas répondu à temps.";
+"palveni_connect_error_direct_unavailable" = "Impossible de joindre directement le nœud sur ce réseau, et votre compte n’a pas de quota de relais de données. Une nouvelle tentative aura lieu quand le réseau changera.";
 "palveni_connect_error_invalid" = "Les réglages Palveni Connect de cette source sont incomplets.";
 "palveni_connect_error_server" = "Le serveur Palveni Connect a signalé une erreur. Réessayez plus tard.";
 "palveni_connect_server_not_configured" = "Saisissez l’adresse d’un serveur.";

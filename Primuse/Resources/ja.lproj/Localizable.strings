@@ -8607,6 +8607,7 @@
 "palveni_connect_error_refused" = "ノードが接続を拒否しました。";
 "palveni_connect_error_network" = "Palveni Connect 経由でノードに接続できませんでした。";
 "palveni_connect_error_timeout" = "ノードが時間内に応答しませんでした。";
+"palveni_connect_error_direct_unavailable" = "このネットワークではノードに直接接続できず、アカウントにデータリレーの割り当てもありません。ネットワークが変わると自動的に再試行します。";
 "palveni_connect_error_invalid" = "このソースの Palveni Connect 設定が不完全です。";
 "palveni_connect_error_server" = "Palveni Connect サーバでエラーが発生しました。しばらくしてからもう一度お試しください。";
 "palveni_connect_server_not_configured" = "サーバアドレスを入力してください。";

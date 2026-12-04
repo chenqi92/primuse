@@ -8606,6 +8606,7 @@
 "palveni_connect_error_refused" = "Der Knoten hat die Verbindung abgelehnt.";
 "palveni_connect_error_network" = "Der Knoten ist über Palveni Connect nicht erreichbar.";
 "palveni_connect_error_timeout" = "Der Knoten hat nicht rechtzeitig geantwortet.";
+"palveni_connect_error_direct_unavailable" = "In diesem Netzwerk ist keine direkte Verbindung zum Knoten möglich, und dein Konto hat kein Daten-Relay-Kontingent. Nach einem Netzwerkwechsel wird es erneut versucht.";
 "palveni_connect_error_invalid" = "Die Palveni-Connect-Einstellungen dieser Quelle sind unvollständig.";
 "palveni_connect_error_server" = "Der Palveni-Connect-Server hat einen Fehler gemeldet. Versuche es später erneut.";
 "palveni_connect_server_not_configured" = "Gib eine Serveradresse ein.";

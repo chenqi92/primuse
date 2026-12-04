@@ -67,7 +67,8 @@ actor PalveniConnectDiagnosticTunnel {
             )
         }
         do {
-            let port = try await PalveniConnectEndpointPool.shared.loopbackPort(for: binding)
+            // 用户自己点的检查:之前记过这个网络下直连不通也真去连一次。
+            let port = try await PalveniConnectEndpointPool.shared.loopbackPort(for: binding, retryingDirectPath: true)
             candidate = SourceConnectionCandidate(
                 kind: .palveniConnect,
                 endpoint: SourceConnectionEndpoint(

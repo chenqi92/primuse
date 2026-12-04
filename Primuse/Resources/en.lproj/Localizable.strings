@@ -8368,6 +8368,7 @@
 "palveni_connect_error_refused" = "The node refused the connection.";
 "palveni_connect_error_network" = "Couldn’t reach the node through Palveni Connect.";
 "palveni_connect_error_timeout" = "The node didn’t respond in time.";
+"palveni_connect_error_direct_unavailable" = "Can’t reach the node directly on this network, and your account has no data relay allowance. It tries again when the network changes.";
 "palveni_connect_error_invalid" = "The Palveni Connect settings for this source are incomplete.";
 "palveni_connect_error_server" = "The Palveni Connect server reported an error. Try again later.";
 "palveni_connect_server_not_configured" = "Enter a server address.";

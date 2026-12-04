@@ -75,7 +75,8 @@ public enum PalveniConnectFailure: Equatable, Sendable {
         case .forbidden: "palveni_connect_error_forbidden"
         case .refused(let code):
             switch code {
-            case Self.directPathRequiredCode: "palveni_connect_path_waiting_direct"
+            // 等过直连还是没打通才会报到这里(正在等的那一段是线路状态 `waitingForDirect`)。
+            case Self.directPathRequiredCode: "palveni_connect_error_direct_unavailable"
             case "service_not_granted": "palveni_connect_error_service_not_granted"
             case "not_certified": "palveni_connect_error_not_certified"
             default: "palveni_connect_error_refused"

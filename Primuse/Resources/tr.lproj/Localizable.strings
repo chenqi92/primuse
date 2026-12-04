@@ -8512,6 +8512,7 @@
 "palveni_connect_error_refused" = "Düğüm bağlantıyı reddetti.";
 "palveni_connect_error_network" = "Palveni Connect üzerinden düğüme ulaşılamadı.";
 "palveni_connect_error_timeout" = "Düğüm zamanında yanıt vermedi.";
+"palveni_connect_error_direct_unavailable" = "Bu ağda düğüme doğrudan bağlanılamıyor ve hesabınızın veri aktarım kotası yok. Ağ değiştiğinde yeniden denenecek.";
 "palveni_connect_error_invalid" = "Bu kaynağın Palveni Connect ayarları eksik.";
 "palveni_connect_error_server" = "Palveni Connect sunucusu bir hata bildirdi. Daha sonra yeniden deneyin.";
 "palveni_connect_server_not_configured" = "Bir sunucu adresi girin.";

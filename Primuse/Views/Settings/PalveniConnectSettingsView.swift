@@ -265,7 +265,7 @@ struct PalveniConnectSettingsView: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            Button("palveni_connect_nodes_refresh") { Task { await service.refreshNodes() } }
+            Button("palveni_connect_nodes_refresh") { Task { await service.refreshNodesRetryingDirectPaths() } }
                 .disabled(service.isLoadingNodes)
         } header: {
             Text("palveni_connect_nodes_section")
@@ -459,7 +459,7 @@ struct PalveniConnectSettingsView: View {
                     }
                 }
                 MacSTRow("", divider: !service.nodes.isEmpty) {
-                    Button("palveni_connect_nodes_refresh") { Task { await service.refreshNodes() } }
+                    Button("palveni_connect_nodes_refresh") { Task { await service.refreshNodesRetryingDirectPaths() } }
                         .disabled(service.isLoadingNodes)
                 }
             }

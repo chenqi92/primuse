@@ -8606,6 +8606,7 @@
 "palveni_connect_error_refused" = "노드가 연결을 거부했습니다.";
 "palveni_connect_error_network" = "Palveni Connect를 통해 노드에 연결할 수 없습니다.";
 "palveni_connect_error_timeout" = "노드가 제때 응답하지 않았습니다.";
+"palveni_connect_error_direct_unavailable" = "이 네트워크에서는 노드에 직접 연결할 수 없고, 계정에 데이터 릴레이 할당량도 없습니다. 네트워크가 바뀌면 자동으로 다시 시도합니다.";
 "palveni_connect_error_invalid" = "이 소스의 Palveni Connect 설정이 완전하지 않습니다.";
 "palveni_connect_error_server" = "Palveni Connect 서버에서 오류가 발생했습니다. 나중에 다시 시도하십시오.";
 "palveni_connect_server_not_configured" = "서버 주소를 입력하십시오.";

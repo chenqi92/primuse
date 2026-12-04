@@ -8512,6 +8512,7 @@
 "palveni_connect_error_refused" = "Вузол відхилив підключення.";
 "palveni_connect_error_network" = "Не вдалося підключитися до вузла через Palveni Connect.";
 "palveni_connect_error_timeout" = "Вузол не відповів вчасно.";
+"palveni_connect_error_direct_unavailable" = "У цій мережі не вдається напряму підключитися до вузла, а ваш обліковий запис не має квоти на ретрансляцію даних. Спроба повториться після зміни мережі.";
 "palveni_connect_error_invalid" = "Налаштування Palveni Connect для цього джерела неповні.";
 "palveni_connect_error_server" = "Сервер Palveni Connect повідомив про помилку. Спробуйте пізніше.";
 "palveni_connect_server_not_configured" = "Введіть адресу сервера.";

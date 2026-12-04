@@ -8512,6 +8512,7 @@
 "palveni_connect_error_refused" = "नोड ने कनेक्शन अस्वीकार कर दिया।";
 "palveni_connect_error_network" = "Palveni Connect के ज़रिए नोड तक नहीं पहुँचा जा सका।";
 "palveni_connect_error_timeout" = "नोड ने समय पर जवाब नहीं दिया।";
+"palveni_connect_error_direct_unavailable" = "इस नेटवर्क पर नोड से सीधे कनेक्ट नहीं हो पा रहा, और आपके खाते में डेटा रिले कोटा भी नहीं है। नेटवर्क बदलने पर फिर से कोशिश होगी।";
 "palveni_connect_error_invalid" = "इस सोर्स की Palveni Connect सेटिंग्स अधूरी हैं।";
 "palveni_connect_error_server" = "Palveni Connect सर्वर ने एक त्रुटि बताई। बाद में फिर से कोशिश करें।";
 "palveni_connect_server_not_configured" = "सर्वर का पता डालें।";

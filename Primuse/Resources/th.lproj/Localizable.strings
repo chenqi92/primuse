@@ -8512,6 +8512,7 @@
 "palveni_connect_error_refused" = "โหนดปฏิเสธการเชื่อมต่อ";
 "palveni_connect_error_network" = "ไม่สามารถเข้าถึงโหนดผ่าน Palveni Connect ได้";
 "palveni_connect_error_timeout" = "โหนดไม่ตอบสนองภายในเวลาที่กำหนด";
+"palveni_connect_error_direct_unavailable" = "เชื่อมต่อกับโหนดโดยตรงบนเครือข่ายนี้ไม่ได้ และบัญชีของคุณไม่มีโควตารีเลย์ข้อมูล จะลองใหม่เมื่อเครือข่ายเปลี่ยน";
 "palveni_connect_error_invalid" = "การตั้งค่า Palveni Connect ของแหล่งนี้ไม่ครบถ้วน";
 "palveni_connect_error_server" = "เซิร์ฟเวอร์ Palveni Connect แจ้งข้อผิดพลาด โปรดลองอีกครั้งในภายหลัง";
 "palveni_connect_server_not_configured" = "ป้อนที่อยู่เซิร์ฟเวอร์";

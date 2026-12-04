@@ -184,8 +184,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/chenqi92/palveni-connect",
       "state" : {
-        "revision" : "732495a14b211368548c138dbe730cddb81ce048",
-        "version" : "0.2.0"
+        "revision" : "4dcb342da8fb6c9acb3fa6c6aa6717a928a17dd9",
+        "version" : "0.2.1"
       }
     },
     {

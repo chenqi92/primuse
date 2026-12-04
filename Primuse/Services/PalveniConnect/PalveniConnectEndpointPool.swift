@@ -8,6 +8,9 @@ import PrimuseKit
 /// 每个「节点 + 服务」一个 `ServiceEndpoint`:第一次要端口时 `serve`,接着 `warmUp()` 确认隧道通、服务答话,
 /// 之后一直复用,端口在进程里不变。退到后台久了隧道会被关掉(`closeTunnels()`),端点还在,下一次连接自己
 /// 重开隧道。登出、换控制端时整池作废,端点全部停掉。端口只给本进程用,不写盘。
+///
+/// 账号没有数据中转额度、这个网络下又打不通直连时,记下来(`PalveniConnectDirectPathMemo`):同一个网络里
+/// 一段时间内不再为这个节点开隧道,路由器直接换下一条线路,不用每次都等。
 actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
     static let shared = PalveniConnectEndpointPool()
 
@@ -33,6 +36,8 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
     /// 登录着时看网络换没换(Wi-Fi ↔ 蜂窝、换了网络):换了就告诉 SDK,让开着的隧道重新找路。
     private var pathMonitor: NWPathMonitor?
     private var lastPathSignature: String?
+    /// 哪些节点在当前网络下打不通直连。
+    private var directPaths = PalveniConnectDirectPathMemo()
 
     /// 换上(或拿掉)登录好的客户端。旧的端点都停掉,正在开的作废。
     func attach(client: ConnectClient?, controlURL: String?, onUnauthorized: (@Sendable () -> Void)?) {
@@ -44,6 +49,7 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
         warming = [:]
         endpoints = [:]
         warmedUp = []
+        directPaths = PalveniConnectDirectPathMemo()
         self.client = client
         self.controlURL = controlURL
         self.onUnauthorized = onUnauthorized
@@ -68,11 +74,22 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
     }
 
     func loopbackPort(for binding: PalveniConnectBinding) async throws -> UInt16 {
+        try await loopbackPort(for: binding, retryingDirectPath: false)
+    }
+
+    /// - Parameter retryingDirectPath: 用户自己发起的连接检查传 true:之前记过「这个网络下直连不通」也真去连一次。
+    func loopbackPort(for binding: PalveniConnectBinding, retryingDirectPath: Bool) async throws -> UInt16 {
         guard let client, let controlURL,
               PalveniConnectServerAddress.isSameServer(binding.controlURL, controlURL) else {
             throw PalveniConnectRouteError.notSignedIn
         }
         let key = Key(binding)
+        if !retryingDirectPath,
+           directPaths.shouldSkip(nodeID: key.nodeID, network: lastPathSignature, now: Date()) {
+            // 还开着的隧道后来自己打通了直连,就照常用。
+            guard await pathStatus(for: binding) == .direct else { throw Self.directPathUnavailable() }
+            directPaths.forget(nodeID: key.nodeID)
+        }
         let currentGeneration = self.generation
         let endpoint = try await openEndpoint(for: key, client: client, generation: currentGeneration)
         if !warmedUp.contains(key) {
@@ -95,6 +112,11 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
         case .unknown?, nil: isRelay = nil
         }
         return PalveniConnectPathStatus.resolve(tunnelOpen: path != nil, isRelay: isRelay, relayAllowed: relayAllowed)
+    }
+
+    /// 忘掉「这个网络下直连不通」的记录(用户在设置里点了刷新),下一次连接马上再试。
+    func forgetDirectPathFailures() {
+        directPaths.forgetAll()
     }
 
     /// 关掉所有隧道;端点留着,下一次连接自己重开。
@@ -140,7 +162,12 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
         do {
             try await task.value
         } catch {
-            if self.generation == generation { warming[key] = nil }
+            if self.generation == generation {
+                warming[key] = nil
+                if Self.isDirectPathRefusal(error) {
+                    directPaths.recordFailure(nodeID: key.nodeID, network: lastPathSignature, now: Date())
+                }
+            }
             throw translated(error)
         }
         guard self.generation == generation else { throw PalveniConnectRouteError.notSignedIn }
@@ -151,13 +178,16 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
     private func pathDidChange(_ signature: String) async {
         let previous = lastPathSignature
         lastPathSignature = signature
+        directPaths.networkChanged(to: signature)
         guard let previous, previous != signature else { return }
         await networkChanged()
     }
 
+    /// 网络的标识:状态、接口和网关。换了 Wi-Fi(网关变了)也算换了网络。
     private nonisolated static func signature(of path: NWPath) -> String {
         let interfaces = path.availableInterfaces.map { "\($0.type)-\($0.name)" }.joined(separator: ",")
-        return "\(path.status)|\(interfaces)"
+        let gateways = path.gateways.map { "\($0)" }.sorted().joined(separator: ",")
+        return "\(path.status)|\(interfaces)|\(gateways)"
     }
 
     private func translated(_ error: any Error) -> any Error {
@@ -171,6 +201,20 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
 }
 
 extension PalveniConnectEndpointPool {
+    /// 节点不肯经中转传数据、等了一会儿也没打通直连。
+    nonisolated static func isDirectPathRefusal(_ error: any Error) -> Bool {
+        guard let connectError = error as? ConnectError, case .Refused(let code, _) = connectError else { return false }
+        return code == PalveniConnectFailure.directPathRequiredCode
+    }
+
+    /// 这个网络下之前打不通直连、这次直接跳过时给路由器的错误,和真去连失败时一样。
+    nonisolated static func directPathUnavailable() -> URLError {
+        let failure = PalveniConnectFailure.refused(code: PalveniConnectFailure.directPathRequiredCode)
+        return URLError(failure.urlErrorCode, userInfo: [
+            NSLocalizedDescriptionKey: String(localized: String.LocalizationValue(failure.messageKey)),
+        ])
+    }
+
     nonisolated static func failure(for error: ConnectError) -> PalveniConnectFailure {
         switch error {
         case .Unauthorized: .signedOut

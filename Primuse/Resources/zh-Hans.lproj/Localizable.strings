@@ -8699,6 +8699,7 @@
 "palveni_connect_error_refused" = "节点拒绝了连接。";
 "palveni_connect_error_network" = "无法经 Palveni Connect 连到节点。";
 "palveni_connect_error_timeout" = "节点没有及时响应。";
+"palveni_connect_error_direct_unavailable" = "这个网络下打不通到节点的直连,你的账号也没有数据中转额度。换了网络会自动再试。";
 "palveni_connect_error_invalid" = "这个源的 Palveni Connect 设置不完整。";
 "palveni_connect_error_server" = "Palveni Connect 服务器出错,请稍后再试。";
 "palveni_connect_server_not_configured" = "请填写服务器地址。";

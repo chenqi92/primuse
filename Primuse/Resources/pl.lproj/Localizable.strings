@@ -8512,6 +8512,7 @@
 "palveni_connect_error_refused" = "Węzeł odrzucił połączenie.";
 "palveni_connect_error_network" = "Nie udało się połączyć z węzłem przez Palveni Connect.";
 "palveni_connect_error_timeout" = "Węzeł nie odpowiedział na czas.";
+"palveni_connect_error_direct_unavailable" = "W tej sieci nie da się połączyć bezpośrednio z węzłem, a Twoje konto nie ma limitu przekaźnika danych. Ponowna próba nastąpi po zmianie sieci.";
 "palveni_connect_error_invalid" = "Ustawienia Palveni Connect tego źródła są niekompletne.";
 "palveni_connect_error_server" = "Serwer Palveni Connect zgłosił błąd. Spróbuj ponownie później.";
 "palveni_connect_server_not_configured" = "Wpisz adres serwera.";

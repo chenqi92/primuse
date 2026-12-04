@@ -189,7 +189,7 @@ struct TVPalveniConnectSettingsView: View {
                 icon: "arrow.clockwise",
                 title: String(localized: "palveni_connect_nodes_refresh"),
                 isEnabled: !service.isLoadingNodes
-            ) { Task { await service.refreshNodes() } }
+            ) { Task { await service.refreshNodesRetryingDirectPaths() } }
         }
     }
 

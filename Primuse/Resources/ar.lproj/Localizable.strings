@@ -8512,6 +8512,7 @@
 "palveni_connect_error_refused" = "رفضت العقدة الاتصال.";
 "palveni_connect_error_network" = "تعذّر الوصول إلى العقدة عبر Palveni Connect.";
 "palveni_connect_error_timeout" = "لم تستجب العقدة في الوقت المناسب.";
+"palveni_connect_error_direct_unavailable" = "تعذّر الاتصال المباشر بالعقدة على هذه الشبكة، وليست لدى حسابك حصة لترحيل البيانات. ستتم إعادة المحاولة عند تغيّر الشبكة.";
 "palveni_connect_error_invalid" = "إعدادات Palveni Connect لهذا المصدر غير مكتملة.";
 "palveni_connect_error_server" = "أبلغ خادم Palveni Connect عن خطأ. حاول مرة أخرى لاحقًا.";
 "palveni_connect_server_not_configured" = "أدخل عنوان خادم.";

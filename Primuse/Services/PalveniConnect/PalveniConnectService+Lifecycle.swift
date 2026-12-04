@@ -4,6 +4,15 @@ import PrimuseKit
 import UIKit
 #endif
 
+extension PalveniConnectService {
+    /// 设置里的「刷新」:重读节点,也忘掉「这个网络下直连不通」的记录,下一次连接马上再试
+    /// (例如刚在后台给账号开了数据中转)。
+    func refreshNodesRetryingDirectPaths() async {
+        await endpoints.forgetDirectPathFailures()
+        await refreshNodes()
+    }
+}
+
 /// 退到后台久了关掉隧道(`PalveniConnectTunnelIdlePolicy`)。放着歌、扫描着的时候不关;端点留着,
 /// 回到前台后下一次连接自己重开隧道。
 extension PalveniConnectService {
