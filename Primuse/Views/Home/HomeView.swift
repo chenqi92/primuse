@@ -2874,7 +2874,7 @@ struct HomeView: View {
                     )
             }
             .opacity(visible ? 1 : 0.55)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, HomeEditorBlockMetrics.horizontalInset)
     }
 
     #if os(iOS)
@@ -4247,7 +4247,7 @@ struct HomeView: View {
     }
 
     private var heroCoverWallMetrics: HomeHeroCoverWallMetrics {
-        HomeHeroCoverWallMetrics(viewportWidth: homeCanvas.width, compactCanvasHeight: heroCompactCanvasHeight)
+        HomeHeroCoverWallMetrics(viewportWidth: HomeEditorBlockMetrics.contentWidth(canvasWidth: homeCanvas.width, editorMode: editorMode), compactCanvasHeight: heroCompactCanvasHeight)
     }
     #endif
 

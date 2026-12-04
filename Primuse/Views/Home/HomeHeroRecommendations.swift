@@ -658,12 +658,12 @@ struct HomeHeroCoverWallSection: View {
             }
             .frame(width: metrics.contentWidth, height: metrics.contentHeight, alignment: .topLeading)
             .rotationEffect(.degrees(-HomeHeroCoverWallMetrics.tiltDegrees))
-            .frame(width: metrics.cardWidth, height: metrics.cardHeight)
+            .homeHeroCoverWallCardFrame(metrics)
             .accessibilityHidden(true)
             HomeHeroCoverWallVignette(metrics: metrics)
             titleBlock(count: count)
         }
-        .frame(width: metrics.cardWidth, height: metrics.cardHeight)
+        .homeHeroCoverWallCardFrame(metrics)
         .background(Color.black)
         .clipShape(shape)
         // 斜出卡片外面、被裁掉的那些封面不接点按,点不到下面别的区块。

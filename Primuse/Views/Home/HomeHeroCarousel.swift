@@ -145,7 +145,7 @@ struct HomeHeroCoverWallSkeleton: View {
     var body: some View {
         RoundedRectangle(cornerRadius: HomeHeroCoverWallMetrics.cornerRadius, style: .continuous)
             .fill(HomeHeroCarouselSkeletonCards.fill)
-            .frame(width: metrics.cardWidth, height: metrics.cardHeight)
+            .homeHeroCoverWallCardFrame(metrics)
             .padding(.horizontal, 20)
             .accessibilityHidden(true)
     }
