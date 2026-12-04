@@ -8568,6 +8568,9 @@
 "palveni_connect_node_offline" = "Offline";
 "palveni_connect_nodes_loading" = "Carregando nós…";
 "palveni_connect_nodes_empty" = "Ainda não há nós.";
+"palveni_connect_nodes_empty_guide" = "Depois de instalar um nó no seu NAS, adicione-o a esta conta de uma destas formas.";
+"palveni_connect_add_node_enter_code" = "Digitar o código exibido pelo nó";
+"palveni_connect_sign_in_add_node_hint" = " Depois de entrar, você pode adicionar o nó da sua casa.";
 "palveni_connect_source_no_matching_services" = "Este nó não tem serviços de um tipo compatível.";
 "palveni_connect_source_show_all" = "Mostrar Todos os Serviços";
 "palveni_connect_source_use_https" = "Usar HTTPS pelo Túnel";
@@ -8637,7 +8640,7 @@
 "palveni_connect_enroll_key_copy" = "Copiar Chave";
 "palveni_connect_enroll_key_create" = "Criar Chave de Inscrição";
 "palveni_connect_add_node_section" = "Adicionar um Nó";
-"palveni_connect_add_node_footer" = "Digite o código exibido pelo seu nó para adicioná-lo à sua conta. Para um nó sem tela, como um contêiner, crie uma chave de inscrição de uso único e entregue-a ao nó.";
+"palveni_connect_add_node_footer" = "Quando um nó executa palveni-node enroll, ele exibe um código no terminal ou no log do contêiner (por exemplo, KX7M-4QPD); digite-o para adicionar o nó à sua conta. Para um nó sem tela, como um contêiner Docker, crie uma chave de inscrição de uso único (começa com pck_) e passe-a como PALVENI_NODE_ENROLL_KEY na primeira vez que o nó iniciar.";
 "palveni_connect_device_name" = "Nome do Dispositivo";
 "palveni_connect_device_section" = "Este Dispositivo";
 "palveni_connect_device_footer" = "Como este dispositivo aparece na sua conta do Palveni Connect. A identidade dele fica neste dispositivo e nunca é sincronizada.";

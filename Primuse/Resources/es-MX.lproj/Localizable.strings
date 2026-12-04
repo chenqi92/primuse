@@ -8568,6 +8568,9 @@
 "palveni_connect_node_offline" = "Sin conexión";
 "palveni_connect_nodes_loading" = "Cargando nodos…";
 "palveni_connect_nodes_empty" = "Aún no hay nodos.";
+"palveni_connect_nodes_empty_guide" = "Después de instalar un nodo en tu NAS, agrégalo a esta cuenta de cualquiera de estas formas.";
+"palveni_connect_add_node_enter_code" = "Ingresar el código que muestra el nodo";
+"palveni_connect_sign_in_add_node_hint" = " Después de iniciar sesión, puedes agregar tu nodo de casa.";
 "palveni_connect_source_no_matching_services" = "Este nodo no tiene servicios de un tipo compatible.";
 "palveni_connect_source_show_all" = "Mostrar todos los servicios";
 "palveni_connect_source_use_https" = "Usar HTTPS a través del túnel";
@@ -8637,7 +8640,7 @@
 "palveni_connect_enroll_key_copy" = "Copiar clave";
 "palveni_connect_enroll_key_create" = "Crear clave de registro";
 "palveni_connect_add_node_section" = "Agregar un nodo";
-"palveni_connect_add_node_footer" = "Ingresa el código que muestra tu nodo para agregarlo a tu cuenta. Para un nodo sin pantalla, como un contenedor, crea una clave de registro de un solo uso y dásela al nodo.";
+"palveni_connect_add_node_footer" = "Cuando un nodo ejecuta palveni-node enroll, muestra un código en la terminal o en el registro del contenedor (por ejemplo, KX7M-4QPD); ingrésalo para agregar el nodo a tu cuenta. Para un nodo sin pantalla, como un contenedor de Docker, crea una clave de registro de un solo uso (empieza con pck_) y pásala como PALVENI_NODE_ENROLL_KEY la primera vez que inicie el nodo.";
 "palveni_connect_device_name" = "Nombre del dispositivo";
 "palveni_connect_device_section" = "Este dispositivo";
 "palveni_connect_device_footer" = "Cómo aparece este dispositivo en tu cuenta de Palveni Connect. Su identidad se queda en este dispositivo y nunca se sincroniza.";

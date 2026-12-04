@@ -8639,6 +8639,9 @@
 "palveni_connect_node_offline" = "離線";
 "palveni_connect_nodes_loading" = "正在讀取節點…";
 "palveni_connect_nodes_empty" = "還沒有節點。";
+"palveni_connect_nodes_empty_guide" = "在 NAS 上裝好節點後，用下面任一種方法把它加入這個帳號。";
+"palveni_connect_add_node_enter_code" = "輸入節點上顯示的代碼";
+"palveni_connect_sign_in_add_node_hint" = "登入後就能加入家裡的節點。";
 "palveni_connect_source_no_matching_services" = "這個節點上沒有類型相符的服務。";
 "palveni_connect_source_show_all" = "顯示所有服務";
 "palveni_connect_source_use_https" = "經通道使用 HTTPS";
@@ -8708,7 +8711,7 @@
 "palveni_connect_enroll_key_copy" = "拷貝金鑰";
 "palveni_connect_enroll_key_create" = "產生加入金鑰";
 "palveni_connect_add_node_section" = "加入節點";
-"palveni_connect_add_node_footer" = "輸入節點上顯示的代碼,把它加入你的帳號。沒有螢幕的節點(例如容器)可以產生一次性加入金鑰交給它。";
+"palveni_connect_add_node_footer" = "節點執行 palveni-node enroll 時，會在終端機或容器記錄裡顯示一串代碼（例如 KX7M-4QPD），輸入這串代碼就能把它加入你的帳號。沒有螢幕的節點（例如 Docker 容器）可以產生一次性加入金鑰（以 pck_ 開頭），在節點第一次啟動時作為 PALVENI_NODE_ENROLL_KEY 交給它。";
 "palveni_connect_device_name" = "裝置名稱";
 "palveni_connect_device_section" = "這部裝置";
 "palveni_connect_device_footer" = "這部裝置在 Palveni Connect 帳號中顯示的名稱。裝置身分只存在這部裝置上,不會同步。";

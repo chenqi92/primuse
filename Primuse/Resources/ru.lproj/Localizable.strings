@@ -8568,6 +8568,9 @@
 "palveni_connect_node_offline" = "Не в сети";
 "palveni_connect_nodes_loading" = "Загрузка узлов…";
 "palveni_connect_nodes_empty" = "Узлов пока нет.";
+"palveni_connect_nodes_empty_guide" = "Установив узел на NAS, добавьте его в эту учетную запись одним из этих способов.";
+"palveni_connect_add_node_enter_code" = "Ввести код с узла";
+"palveni_connect_sign_in_add_node_hint" = " После входа можно добавить домашний узел.";
 "palveni_connect_source_no_matching_services" = "На этом узле нет сервисов подходящего типа.";
 "palveni_connect_source_show_all" = "Показать все сервисы";
 "palveni_connect_source_use_https" = "Использовать HTTPS через туннель";
@@ -8637,7 +8640,7 @@
 "palveni_connect_enroll_key_copy" = "Скопировать ключ";
 "palveni_connect_enroll_key_create" = "Создать ключ регистрации";
 "palveni_connect_add_node_section" = "Добавить узел";
-"palveni_connect_add_node_footer" = "Введите код, который показывает узел, чтобы добавить его в учетную запись. Для узла без экрана, например контейнера, создайте одноразовый ключ регистрации и передайте его узлу.";
+"palveni_connect_add_node_footer" = "Когда на узле выполняется palveni-node enroll, он показывает код в терминале или журнале контейнера (например, KX7M-4QPD); введите его, чтобы добавить узел в учетную запись. Для узла без экрана, например контейнера Docker, создайте одноразовый ключ регистрации (начинается с pck_) и передайте его как PALVENI_NODE_ENROLL_KEY при первом запуске узла.";
 "palveni_connect_device_name" = "Имя устройства";
 "palveni_connect_device_section" = "Это устройство";
 "palveni_connect_device_footer" = "Так это устройство отображается в учетной записи Palveni Connect. Его идентификационные данные хранятся только на этом устройстве и не синхронизируются.";

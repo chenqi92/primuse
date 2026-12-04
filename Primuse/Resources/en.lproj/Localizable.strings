@@ -8424,6 +8424,9 @@
 "palveni_connect_node_offline" = "Offline";
 "palveni_connect_nodes_loading" = "Loading nodes…";
 "palveni_connect_nodes_empty" = "No nodes yet.";
+"palveni_connect_nodes_empty_guide" = "After you install a node on your NAS, add it to this account in either of these ways.";
+"palveni_connect_add_node_enter_code" = "Enter the Code Shown on the Node";
+"palveni_connect_sign_in_add_node_hint" = " Once you’re signed in, you can add your node at home.";
 "palveni_connect_source_no_matching_services" = "This node has no services of a matching type.";
 "palveni_connect_source_show_all" = "Show All Services";
 "palveni_connect_source_use_https" = "Use HTTPS Through the Tunnel";
@@ -8493,7 +8496,7 @@
 "palveni_connect_enroll_key_copy" = "Copy Key";
 "palveni_connect_enroll_key_create" = "Create Enrollment Key";
 "palveni_connect_add_node_section" = "Add a Node";
-"palveni_connect_add_node_footer" = "Enter the code your node shows to add it to your account. For a node without a screen, such as a container, create a one-time enrollment key and give it to the node.";
+"palveni_connect_add_node_footer" = "When a node runs palveni-node enroll, it shows a code in the terminal or container log (such as KX7M-4QPD); enter it to add the node to your account. For a node without a screen, such as a Docker container, create a one-time enrollment key (starting with pck_) and pass it as PALVENI_NODE_ENROLL_KEY when the node first starts.";
 "palveni_connect_device_name" = "Device Name";
 "palveni_connect_device_section" = "This Device";
 "palveni_connect_device_footer" = "How this device appears in your Palveni Connect account. Its identity stays on this device and is never synced.";

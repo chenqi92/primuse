@@ -8755,6 +8755,9 @@
 "palveni_connect_node_offline" = "离线";
 "palveni_connect_nodes_loading" = "正在读取节点…";
 "palveni_connect_nodes_empty" = "还没有节点。";
+"palveni_connect_nodes_empty_guide" = "在 NAS 上装好节点后，用下面任一种方法把它加进这个账号。";
+"palveni_connect_add_node_enter_code" = "输入节点上显示的代码";
+"palveni_connect_sign_in_add_node_hint" = "登录后就能添加家里的节点。";
 "palveni_connect_source_no_matching_services" = "这个节点上没有类型对得上的服务。";
 "palveni_connect_source_show_all" = "显示全部服务";
 "palveni_connect_source_use_https" = "经隧道使用 HTTPS";
@@ -8824,7 +8827,7 @@
 "palveni_connect_enroll_key_copy" = "拷贝密钥";
 "palveni_connect_enroll_key_create" = "生成加入密钥";
 "palveni_connect_add_node_section" = "添加节点";
-"palveni_connect_add_node_footer" = "输入节点上显示的代码,把它加进你的账号。没有屏幕的节点(例如容器)可以生成一次性加入密钥交给它。";
+"palveni_connect_add_node_footer" = "节点运行 palveni-node enroll 时，会在终端或容器日志里显示一串代码（例如 KX7M-4QPD），输入这串代码就能把它加进你的账号。没有屏幕的节点（例如 Docker 容器）可以生成一次性加入密钥（以 pck_ 开头），在节点第一次启动时作为 PALVENI_NODE_ENROLL_KEY 传给它。";
 "palveni_connect_device_name" = "设备名称";
 "palveni_connect_device_section" = "这台设备";
 "palveni_connect_device_footer" = "这台设备在 Palveni Connect 账号里显示的名字。设备身份只存在这台设备上,不会同步。";

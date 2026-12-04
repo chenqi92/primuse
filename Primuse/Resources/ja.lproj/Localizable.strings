@@ -8663,6 +8663,9 @@
 "palveni_connect_node_offline" = "オフライン";
 "palveni_connect_nodes_loading" = "ノードを読み込み中…";
 "palveni_connect_nodes_empty" = "まだノードがありません。";
+"palveni_connect_nodes_empty_guide" = "NAS にノードをインストールしたら、次のいずれかの方法でこのアカウントに追加します。";
+"palveni_connect_add_node_enter_code" = "ノードに表示されたコードを入力";
+"palveni_connect_sign_in_add_node_hint" = "サインインすると、自宅のノードを追加できます。";
 "palveni_connect_source_no_matching_services" = "このノードには種類が一致するサービスがありません。";
 "palveni_connect_source_show_all" = "すべてのサービスを表示";
 "palveni_connect_source_use_https" = "トンネル経由で HTTPS を使用";
@@ -8732,7 +8735,7 @@
 "palveni_connect_enroll_key_copy" = "キーをコピー";
 "palveni_connect_enroll_key_create" = "登録キーを作成";
 "palveni_connect_add_node_section" = "ノードを追加";
-"palveni_connect_add_node_footer" = "ノードに表示されたコードを入力すると、アカウントに追加されます。コンテナなど画面のないノードには、1 回限りの登録キーを作成して渡してください。";
+"palveni_connect_add_node_footer" = "ノードで palveni-node enroll を実行すると、ターミナルまたはコンテナのログにコード（例：KX7M-4QPD）が表示されます。このコードを入力すると、ノードがアカウントに追加されます。Docker コンテナなど画面のないノードには、1 回限りの登録キー（pck_ で始まる）を作成し、ノードの初回起動時に PALVENI_NODE_ENROLL_KEY として渡してください。";
 "palveni_connect_device_name" = "デバイス名";
 "palveni_connect_device_section" = "このデバイス";
 "palveni_connect_device_footer" = "Palveni Connect アカウントでのこのデバイスの表示名です。デバイスの識別情報はこのデバイスにのみ保存され、同期されません。";

@@ -8568,6 +8568,9 @@
 "palveni_connect_node_offline" = "غير متصلة";
 "palveni_connect_nodes_loading" = "جارٍ تحميل العقد…";
 "palveni_connect_nodes_empty" = "لا توجد عقد بعد.";
+"palveni_connect_nodes_empty_guide" = "بعد تثبيت عقدة على NAS، أضفها إلى هذا الحساب بإحدى هاتين الطريقتين.";
+"palveni_connect_add_node_enter_code" = "أدخل الرمز الذي تعرضه العقدة";
+"palveni_connect_sign_in_add_node_hint" = " بعد تسجيل الدخول، يمكنك إضافة عقدتك المنزلية.";
 "palveni_connect_source_no_matching_services" = "لا توجد على هذه العقدة خدمات من نوع مطابق.";
 "palveni_connect_source_show_all" = "عرض جميع الخدمات";
 "palveni_connect_source_use_https" = "استخدام HTTPS عبر النفق";
@@ -8637,7 +8640,7 @@
 "palveni_connect_enroll_key_copy" = "نسخ المفتاح";
 "palveni_connect_enroll_key_create" = "إنشاء مفتاح تسجيل";
 "palveni_connect_add_node_section" = "إضافة عقدة";
-"palveni_connect_add_node_footer" = "أدخل الرمز الذي تعرضه عقدتك لإضافتها إلى حسابك. بالنسبة لعقدة بلا شاشة، مثل الحاوية، أنشئ مفتاح تسجيل لمرة واحدة وأعطه للعقدة.";
+"palveni_connect_add_node_footer" = "عندما تشغّل العقدة palveni-node enroll، تعرض رمزًا في الطرفية أو في سجل الحاوية (مثل KX7M-4QPD)؛ أدخله لإضافة العقدة إلى حسابك. بالنسبة لعقدة بلا شاشة، مثل حاوية Docker، أنشئ مفتاح تسجيل لمرة واحدة (يبدأ بـ pck_) ومرّره كـ PALVENI_NODE_ENROLL_KEY عند أول تشغيل للعقدة.";
 "palveni_connect_device_name" = "اسم الجهاز";
 "palveni_connect_device_section" = "هذا الجهاز";
 "palveni_connect_device_footer" = "الاسم الذي يظهر به هذا الجهاز في حساب Palveni Connect. تبقى هوية الجهاز على هذا الجهاز ولا تتم مزامنتها أبدًا.";

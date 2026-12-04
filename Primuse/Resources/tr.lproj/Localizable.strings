@@ -8568,6 +8568,9 @@
 "palveni_connect_node_offline" = "Çevrimdışı";
 "palveni_connect_nodes_loading" = "Düğümler yükleniyor…";
 "palveni_connect_nodes_empty" = "Henüz düğüm yok.";
+"palveni_connect_nodes_empty_guide" = "NAS’ınıza bir düğüm kurduktan sonra onu şu yollardan biriyle bu hesaba ekleyin.";
+"palveni_connect_add_node_enter_code" = "Düğümün Gösterdiği Kodu Gir";
+"palveni_connect_sign_in_add_node_hint" = " Giriş yaptıktan sonra evdeki düğümünüzü ekleyebilirsiniz.";
 "palveni_connect_source_no_matching_services" = "Bu düğümde uygun türde hizmet yok.";
 "palveni_connect_source_show_all" = "Tüm Hizmetleri Göster";
 "palveni_connect_source_use_https" = "Tünel Üzerinden HTTPS Kullan";
@@ -8637,7 +8640,7 @@
 "palveni_connect_enroll_key_copy" = "Anahtarı Kopyala";
 "palveni_connect_enroll_key_create" = "Kayıt Anahtarı Oluştur";
 "palveni_connect_add_node_section" = "Düğüm Ekle";
-"palveni_connect_add_node_footer" = "Düğümünüzü hesabınıza eklemek için düğümün gösterdiği kodu girin. Kapsayıcı gibi ekranı olmayan bir düğüm için tek kullanımlık bir kayıt anahtarı oluşturup düğüme verin.";
+"palveni_connect_add_node_footer" = "Bir düğüm palveni-node enroll çalıştırdığında terminalde veya kapsayıcı günlüğünde bir kod gösterir (ör. KX7M-4QPD); düğümü hesabınıza eklemek için bu kodu girin. Docker kapsayıcısı gibi ekranı olmayan bir düğüm için tek kullanımlık bir kayıt anahtarı (pck_ ile başlar) oluşturup düğüm ilk kez başlarken PALVENI_NODE_ENROLL_KEY olarak verin.";
 "palveni_connect_device_name" = "Aygıt Adı";
 "palveni_connect_device_section" = "Bu Aygıt";
 "palveni_connect_device_footer" = "Bu aygıtın Palveni Connect hesabınızda görünen adı. Kimliği bu aygıtta kalır ve hiçbir zaman eşzamanlanmaz.";

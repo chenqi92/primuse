@@ -18,6 +18,7 @@ struct PalveniConnectSettingsView: View {
     @State private var confirmsServerChange = false
     @State private var deviceNameText = ""
     @State private var nodeCode = ""
+    @FocusState private var nodeCodeFocused: Bool
     @State private var confirmsSignOut = false
     @State private var confirmsUnlink = false
     @State private var confirmsUnlinkPalveni = false
@@ -90,8 +91,18 @@ struct PalveniConnectSettingsView: View {
         )
     }
 
+    /// 登录段的说明,再提一句登录以后才能加节点(部署好节点的人常常在找从哪里配对)。
     private var signInNote: String {
         String(localized: String.LocalizationValue(signInOptions.note.localizationKey))
+            + String(localized: "palveni_connect_sign_in_add_node_hint")
+    }
+
+    /// 节点列表空着(而且不是正在读)时,列表里直接说明两种加法并给按钮。
+    private var showsAddNodeGuide: Bool { service.nodes.isEmpty && !service.isLoadingNodes }
+
+    private func createEnrollKey() {
+        copiedKey = false
+        Task { await service.createEnrollKey() }
     }
 
     private var serverTextChanged: Bool {
@@ -323,12 +334,23 @@ struct PalveniConnectSettingsView: View {
 
     private var nodesSection: some View {
         Section {
-            if service.nodes.isEmpty {
-                if service.isLoadingNodes {
-                    Text("palveni_connect_nodes_loading").foregroundStyle(.secondary)
-                } else {
-                    Text("palveni_connect_nodes_empty").foregroundStyle(.secondary)
+            if service.nodes.isEmpty, service.isLoadingNodes {
+                Text("palveni_connect_nodes_loading").foregroundStyle(.secondary)
+            } else if showsAddNodeGuide {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("palveni_connect_nodes_empty").font(.subheadline.weight(.semibold))
+                    Text("palveni_connect_nodes_empty_guide")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
+                .accessibilityElement(children: .combine)
+                Button { nodeCodeFocused = true } label: {
+                    Label("palveni_connect_add_node_enter_code", systemImage: "character.cursor.ibeam")
+                }
+                Button(action: createEnrollKey) {
+                    Label("palveni_connect_enroll_key_create", systemImage: "key")
+                }
+                .disabled(service.isBusy)
             }
             ForEach(service.nodes, id: \.id) { node in
                 VStack(alignment: .leading, spacing: 3) {
@@ -368,6 +390,7 @@ struct PalveniConnectSettingsView: View {
             TextField("palveni_connect_add_node_code", text: $nodeCode)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
+                .focused($nodeCodeFocused)
                 .onSubmit(approveNode)
             Button("palveni_connect_add_node_action", action: approveNode)
                 .disabled(service.isBusy || nodeCode.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -382,11 +405,11 @@ struct PalveniConnectSettingsView: View {
                 }
                 Button { copyEnrollKey(key.key) } label: { copyLabel }
             }
-            Button("palveni_connect_enroll_key_create") {
-                copiedKey = false
-                Task { await service.createEnrollKey() }
+            // 空列表上面已经有这一颗按钮了。
+            if !showsAddNodeGuide {
+                Button("palveni_connect_enroll_key_create", action: createEnrollKey)
+                    .disabled(service.isBusy)
             }
-            .disabled(service.isBusy)
         } header: {
             Text("palveni_connect_add_node_section")
         } footer: {
@@ -533,11 +556,21 @@ struct PalveniConnectSettingsView: View {
     private var macNodesSection: some View {
         MacSTSection(String(localized: "palveni_connect_nodes_section")) {
             MacSTGroup {
-                if service.nodes.isEmpty {
-                    if service.isLoadingNodes {
-                        macNote(String(localized: "palveni_connect_nodes_loading"), tint: PMColor.textMuted)
-                    } else {
-                        macNote(String(localized: "palveni_connect_nodes_empty"), tint: PMColor.textMuted)
+                if service.nodes.isEmpty, service.isLoadingNodes {
+                    macNote(String(localized: "palveni_connect_nodes_loading"), tint: PMColor.textMuted)
+                } else if showsAddNodeGuide {
+                    MacSTRow(
+                        String(localized: "palveni_connect_nodes_empty"),
+                        hint: String(localized: "palveni_connect_nodes_empty_guide"),
+                        hintLineLimit: 3,
+                        divider: false,
+                        block: true
+                    ) {
+                        HStack(spacing: 8) {
+                            Button("palveni_connect_add_node_enter_code") { nodeCodeFocused = true }
+                            Button("palveni_connect_enroll_key_create", action: createEnrollKey)
+                                .disabled(service.isBusy)
+                        }
                     }
                 }
                 ForEach(Array(service.nodes.enumerated()), id: \.element.id) { index, node in
@@ -557,7 +590,7 @@ struct PalveniConnectSettingsView: View {
                         }
                     }
                 }
-                MacSTRow("", divider: !service.nodes.isEmpty) {
+                MacSTRow("", divider: !service.nodes.isEmpty || showsAddNodeGuide) {
                     Button("palveni_connect_nodes_refresh") { Task { await service.refreshNodesRetryingDirectPaths() } }
                         .disabled(service.isLoadingNodes)
                 }
@@ -576,17 +609,18 @@ struct PalveniConnectSettingsView: View {
                         TextField("", text: $nodeCode)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 180)
+                            .focused($nodeCodeFocused)
                             .onSubmit(approveNode)
                         Button("palveni_connect_add_node_action", action: approveNode)
                             .disabled(service.isBusy || nodeCode.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
-                MacSTRow(String(localized: "palveni_connect_enroll_key_create")) {
-                    Button("palveni_connect_enroll_key_create") {
-                        copiedKey = false
-                        Task { await service.createEnrollKey() }
+                // 空列表上面已经有这一颗按钮了。
+                if !showsAddNodeGuide {
+                    MacSTRow(String(localized: "palveni_connect_enroll_key_create")) {
+                        Button("palveni_connect_enroll_key_create", action: createEnrollKey)
+                            .disabled(service.isBusy)
                     }
-                    .disabled(service.isBusy)
                 }
                 if let key = service.enrollKey {
                     MacSTRow(expiryText(key), block: true) {

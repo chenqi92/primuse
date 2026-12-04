@@ -8568,6 +8568,9 @@
 "palveni_connect_node_offline" = "ऑफ़लाइन";
 "palveni_connect_nodes_loading" = "नोड लोड हो रहे हैं…";
 "palveni_connect_nodes_empty" = "अभी कोई नोड नहीं है।";
+"palveni_connect_nodes_empty_guide" = "अपने NAS पर नोड इंस्टॉल करने के बाद इनमें से किसी एक तरीके से उसे इस खाते में जोड़ें।";
+"palveni_connect_add_node_enter_code" = "नोड पर दिखा कोड डालें";
+"palveni_connect_sign_in_add_node_hint" = " साइन इन करने के बाद आप घर का नोड जोड़ सकते हैं।";
 "palveni_connect_source_no_matching_services" = "इस नोड पर मेल खाने वाले प्रकार की कोई सेवा नहीं है।";
 "palveni_connect_source_show_all" = "सभी सेवाएँ दिखाएँ";
 "palveni_connect_source_use_https" = "टनल के ज़रिए HTTPS इस्तेमाल करें";
@@ -8637,7 +8640,7 @@
 "palveni_connect_enroll_key_copy" = "कुंजी कॉपी करें";
 "palveni_connect_enroll_key_create" = "नामांकन कुंजी बनाएँ";
 "palveni_connect_add_node_section" = "नोड जोड़ें";
-"palveni_connect_add_node_footer" = "अपने खाते में नोड जोड़ने के लिए उस पर दिखाया गया कोड डालें। बिना स्क्रीन वाले नोड, जैसे कंटेनर, के लिए एक बार इस्तेमाल होने वाली नामांकन कुंजी बनाकर नोड को दें।";
+"palveni_connect_add_node_footer" = "जब नोड palveni-node enroll चलाता है, तो वह टर्मिनल या कंटेनर लॉग में एक कोड दिखाता है (जैसे KX7M-4QPD); नोड को अपने खाते में जोड़ने के लिए यह कोड डालें। बिना स्क्रीन वाले नोड, जैसे Docker कंटेनर, के लिए एक बार इस्तेमाल होने वाली नामांकन कुंजी (pck_ से शुरू) बनाएँ और नोड के पहली बार शुरू होने पर उसे PALVENI_NODE_ENROLL_KEY के रूप में दें।";
 "palveni_connect_device_name" = "डिवाइस का नाम";
 "palveni_connect_device_section" = "यह डिवाइस";
 "palveni_connect_device_footer" = "आपके Palveni Connect खाते में यह डिवाइस इसी नाम से दिखता है। इसकी पहचान इसी डिवाइस पर रहती है और कभी सिंक नहीं होती।";

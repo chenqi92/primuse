@@ -8568,6 +8568,9 @@
 "palveni_connect_node_offline" = "ออฟไลน์";
 "palveni_connect_nodes_loading" = "กำลังโหลดโหนด…";
 "palveni_connect_nodes_empty" = "ยังไม่มีโหนด";
+"palveni_connect_nodes_empty_guide" = "หลังติดตั้งโหนดบน NAS แล้ว ให้เพิ่มโหนดลงในบัญชีนี้ด้วยวิธีใดวิธีหนึ่งต่อไปนี้";
+"palveni_connect_add_node_enter_code" = "ป้อนรหัสที่โหนดแสดง";
+"palveni_connect_sign_in_add_node_hint" = " เมื่อลงชื่อเข้าแล้ว คุณเพิ่มโหนดที่บ้านได้";
 "palveni_connect_source_no_matching_services" = "โหนดนี้ไม่มีบริการประเภทที่ตรงกัน";
 "palveni_connect_source_show_all" = "แสดงบริการทั้งหมด";
 "palveni_connect_source_use_https" = "ใช้ HTTPS ผ่านอุโมงค์";
@@ -8637,7 +8640,7 @@
 "palveni_connect_enroll_key_copy" = "คัดลอกคีย์";
 "palveni_connect_enroll_key_create" = "สร้างคีย์ลงทะเบียน";
 "palveni_connect_add_node_section" = "เพิ่มโหนด";
-"palveni_connect_add_node_footer" = "ป้อนรหัสที่โหนดแสดงเพื่อเพิ่มโหนดลงในบัญชีของคุณ สำหรับโหนดที่ไม่มีหน้าจอ เช่น คอนเทนเนอร์ ให้สร้างคีย์ลงทะเบียนแบบใช้ครั้งเดียวแล้วมอบให้โหนด";
+"palveni_connect_add_node_footer" = "เมื่อโหนดรัน palveni-node enroll จะแสดงรหัสในเทอร์มินัลหรือบันทึกของคอนเทนเนอร์ (เช่น KX7M-4QPD) ให้ป้อนรหัสนี้เพื่อเพิ่มโหนดลงในบัญชีของคุณ สำหรับโหนดที่ไม่มีหน้าจอ เช่น คอนเทนเนอร์ Docker ให้สร้างคีย์ลงทะเบียนแบบใช้ครั้งเดียว (ขึ้นต้นด้วย pck_) แล้วส่งให้โหนดเป็น PALVENI_NODE_ENROLL_KEY เมื่อเริ่มโหนดครั้งแรก";
 "palveni_connect_device_name" = "ชื่ออุปกรณ์";
 "palveni_connect_device_section" = "อุปกรณ์นี้";
 "palveni_connect_device_footer" = "ชื่อที่อุปกรณ์นี้แสดงในบัญชี Palveni Connect ข้อมูลระบุตัวตนของอุปกรณ์จะอยู่บนอุปกรณ์นี้เท่านั้นและไม่มีการซิงค์";

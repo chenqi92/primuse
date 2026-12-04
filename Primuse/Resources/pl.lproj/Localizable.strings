@@ -8568,6 +8568,9 @@
 "palveni_connect_node_offline" = "Offline";
 "palveni_connect_nodes_loading" = "Wczytywanie węzłów…";
 "palveni_connect_nodes_empty" = "Nie ma jeszcze węzłów.";
+"palveni_connect_nodes_empty_guide" = "Po zainstalowaniu węzła na serwerze NAS dodaj go do tego konta w jeden z tych sposobów.";
+"palveni_connect_add_node_enter_code" = "Wpisz kod wyświetlany przez węzeł";
+"palveni_connect_sign_in_add_node_hint" = " Po zalogowaniu możesz dodać węzeł z domu.";
 "palveni_connect_source_no_matching_services" = "Ten węzeł nie ma usług pasującego typu.";
 "palveni_connect_source_show_all" = "Pokaż wszystkie usługi";
 "palveni_connect_source_use_https" = "Używaj HTTPS przez tunel";
@@ -8637,7 +8640,7 @@
 "palveni_connect_enroll_key_copy" = "Kopiuj klucz";
 "palveni_connect_enroll_key_create" = "Utwórz klucz rejestracji";
 "palveni_connect_add_node_section" = "Dodaj węzeł";
-"palveni_connect_add_node_footer" = "Wpisz kod wyświetlany przez węzeł, aby dodać go do konta. W przypadku węzła bez ekranu, np. kontenera, utwórz jednorazowy klucz rejestracji i przekaż go węzłowi.";
+"palveni_connect_add_node_footer" = "Gdy węzeł uruchamia palveni-node enroll, wyświetla kod w terminalu lub dzienniku kontenera (np. KX7M-4QPD); wpisz go, aby dodać węzeł do konta. W przypadku węzła bez ekranu, np. kontenera Docker, utwórz jednorazowy klucz rejestracji (zaczyna się od pck_) i przekaż go jako PALVENI_NODE_ENROLL_KEY przy pierwszym uruchomieniu węzła.";
 "palveni_connect_device_name" = "Nazwa urządzenia";
 "palveni_connect_device_section" = "To urządzenie";
 "palveni_connect_device_footer" = "Tak to urządzenie jest widoczne na Twoim koncie Palveni Connect. Jego tożsamość pozostaje na tym urządzeniu i nigdy nie jest synchronizowana.";
