@@ -2972,6 +2972,7 @@
 		C8116501D7FF01A414C08EEF /* MediaServerSource+Kind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B2886D58152EE3A9F21F7F6 /* MediaServerSource+Kind.swift */; };
 		C811BCAE0786787BCC38E064 /* MacHomeForYouCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76060473044B926EAD12501E /* MacHomeForYouCatalog.swift */; };
 		C83D3E3D402A2494B21343D9 /* PrimuseWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = FC0B19BA1149E4C3F22F6BF9 /* PrimuseWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C845A4F46C27D0B70DBE1AEA /* PalveniConnectPrewarmLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E4B4EB4F480F7FA6FC3B207 /* PalveniConnectPrewarmLedger.swift */; };
 		C84BC51222952649AD3EDF4E /* ScanStartIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13B255F182B7FEB507A9A436 /* ScanStartIndex.swift */; };
 		C84EADA92A5BCDEC20A57AD9 /* MusicLibrary+SourceCountLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC9765EFA44346853F9C6B0A /* MusicLibrary+SourceCountLedger.swift */; };
 		C87A6A4DE1FD7B3D1C4CA8CB /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E8868307C8B45B391847C2B /* SettingsView.swift */; };
@@ -5558,6 +5559,7 @@
 		8DD794230AEA7E56FF0C4348 /* MergedListeningHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MergedListeningHistory.swift; sourceTree = "<group>"; };
 		8DFB5AEB2960B8723D2E4E8E /* LANSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LANSync.swift; sourceTree = "<group>"; };
 		8E235EE9368769D3D11DEB69 /* RemoteGatewayBackoffPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteGatewayBackoffPolicy.swift; sourceTree = "<group>"; };
+		8E4B4EB4F480F7FA6FC3B207 /* PalveniConnectPrewarmLedger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PalveniConnectPrewarmLedger.swift; sourceTree = "<group>"; };
 		8E8FE90B3241939ADD3F1BE7 /* AudioCalibrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCalibrationTests.swift; sourceTree = "<group>"; };
 		8E9331C4FF0398A26F758BA0 /* tr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = tr; path = tr.lproj/CacheSync.strings; sourceTree = "<group>"; };
 		8ECFDEED1E57CE52C2B071B5 /* DebugAccessibilityScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugAccessibilityScript.swift; sourceTree = "<group>"; };
@@ -8038,6 +8040,7 @@
 				B0D03A0928CFCB6BDD0F252D /* PalveniConnectBinding.swift */,
 				53BF1C5F1F6CAE3DDB6212D4 /* PalveniConnectBindingSync.swift */,
 				53688E9110EDBC477257BD2F /* PalveniConnectDirectPathMemo.swift */,
+				8E4B4EB4F480F7FA6FC3B207 /* PalveniConnectPrewarmLedger.swift */,
 				732302E37606E95F583E4907 /* PalveniConnectTunnelPolicy.swift */,
 				510C25A1AF4874946D067E2F /* SimulatorCredentialFallbackPolicy.swift */,
 				1B4C57BB0DD4CAECF458933D /* SourceAddressFormPolicy.swift */,
@@ -11670,6 +11673,7 @@
 				7F17F2224199DC40E52C04CE /* PalveniConnectBinding.swift in Sources */,
 				7232B0EAD0DF43E2B6F91AB8 /* PalveniConnectBindingSync.swift in Sources */,
 				946D4E03635B91AF1D4A71AE /* PalveniConnectDirectPathMemo.swift in Sources */,
+				C845A4F46C27D0B70DBE1AEA /* PalveniConnectPrewarmLedger.swift in Sources */,
 				B385D867A5735C5EFFE7DB99 /* PalveniConnectTunnelPolicy.swift in Sources */,
 				1420C4E7F307E1847F77D511 /* PalveniDiagnosticUpload.swift in Sources */,
 				C5C340052089A1FB2312132B /* Pan115FileUpload.swift in Sources */,

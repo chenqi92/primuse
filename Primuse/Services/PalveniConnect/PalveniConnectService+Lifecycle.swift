@@ -30,6 +30,8 @@ extension PalveniConnectService {
         cancelIdleClose()
         let backgroundedAt = Date()
         self.backgroundedAt = backgroundedAt
+        let endpoints = endpoints
+        Task { await endpoints.setActive(false) }
         guard client != nil else { return }
         let grace = Self.tunnelIdleGrace
         let assertion = PalveniConnectBackgroundAssertion.begin { [weak self] in
@@ -57,9 +59,11 @@ extension PalveniConnectService {
     func sceneDidBecomeActive() {
         backgroundedAt = nil
         cancelIdleClose()
+        let endpoints = endpoints
+        // 在外面用过隧道的网络里,先把最近用过的隧道建好(还没登录好时等登录)。
+        Task { await endpoints.setActive(true) }
         // 在后台期间网络可能换过:让开着的隧道重新找路。
         guard client != nil else { return }
-        let endpoints = endpoints
         Task { await endpoints.networkChanged() }
     }
 

@@ -11,6 +11,9 @@ import PrimuseKit
 ///
 /// 账号没有数据中转额度、这个网络下又打不通直连时,记下来(`PalveniConnectDirectPathMemo`):同一个网络里
 /// 一段时间内不再为这个节点开隧道,路由器直接换下一条线路,不用每次都等。
+///
+/// 在外面真正用到过隧道的网络记下来(`PalveniConnectPrewarmLedger`):App 回到前台、或者在前台时换到这样的
+/// 网络,先在后台把最近用过的隧道建好,点播放时不用再等连接。
 actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
     static let shared = PalveniConnectEndpointPool()
 
@@ -38,6 +41,15 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
     private var lastPathSignature: String?
     /// 哪些节点在当前网络下打不通直连。
     private var directPaths = PalveniConnectDirectPathMemo()
+    /// 在哪些网络里用到过隧道;存在 UserDefaults 里,冷启动也能预热。
+    private var prewarmLedger = PalveniConnectEndpointPool.loadPrewarmLedger()
+    /// 同一个服务在同一个网络里一分钟内只记一次,免得每个连接都写盘。
+    private var lastRecordedUse: [String: Date] = [:]
+    /// App 在前台:只在前台预热。
+    private var isActive = false
+    /// 想预热但还没登录好、或者还不知道在哪个网络:等登录、等第一次网络回报。
+    private var prewarmPending = false
+    private var prewarmTask: Task<Void, Never>?
 
     /// 换上(或拿掉)登录好的客户端。旧的端点都停掉,正在开的作废。
     func attach(client: ConnectClient?, controlURL: String?, onUnauthorized: (@Sendable () -> Void)?) {
@@ -45,6 +57,15 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
         for task in opening.values { task.cancel() }
         for task in warming.values { task.cancel() }
         let retired = Array(endpoints.values)
+        prewarmTask?.cancel()
+        prewarmTask = nil
+        prewarmPending = isActive && client != nil
+        if client == nil {
+            // 退出登录、换了控制端:之前账号的节点服务不再预热。
+            prewarmLedger.forgetAll()
+            lastRecordedUse = [:]
+            savePrewarmLedger()
+        }
         opening = [:]
         warming = [:]
         endpoints = [:]
@@ -97,7 +118,22 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
         }
         let port = endpoint.port()
         guard port > 0 else { throw PalveniConnectRouteError.invalidPort }
+        if !retryingDirectPath, let network = lastPathSignature {
+            recordTunnelUse(binding, network: network)
+        }
         return port
+    }
+
+    /// App 到了前台(传 true)或者退到后台(传 false)。到前台时,这个网络之前用到过隧道就先预热。
+    func setActive(_ active: Bool) {
+        isActive = active
+        if active {
+            prewarmIfUseful()
+        } else {
+            prewarmTask?.cancel()
+            prewarmTask = nil
+            prewarmPending = false
+        }
     }
 
     /// 端点开着时隧道走的是哪条路;还没开过端点或隧道没开时为 nil。
@@ -179,8 +215,79 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
         let previous = lastPathSignature
         lastPathSignature = signature
         directPaths.networkChanged(to: signature)
+        if prewarmPending || (previous != nil && previous != signature) { prewarmIfUseful() }
         guard let previous, previous != signature else { return }
         await networkChanged()
+    }
+
+    // MARK: - 预热
+
+    private static let prewarmLedgerKey = "palveniConnect.prewarmLedger"
+
+    private func recordTunnelUse(_ binding: PalveniConnectBinding, network: String) {
+        let key = Key(binding)
+        let marker = "\(key.nodeID)|\(key.serviceID)|\(network)"
+        let now = Date()
+        if let last = lastRecordedUse[marker], now.timeIntervalSince(last) < 60 { return }
+        lastRecordedUse[marker] = now
+        prewarmLedger.recordUse(of: binding, network: network, now: now)
+        savePrewarmLedger()
+    }
+
+    /// 前台、登录着、知道在哪个网络时,把这个网络里最近用过的隧道建好;不满足就等。
+    private func prewarmIfUseful() {
+        guard isActive, prewarmTask == nil else { return }
+        guard client != nil, let controlURL, let network = lastPathSignature else {
+            prewarmPending = isActive
+            return
+        }
+        prewarmPending = false
+        let now = Date()
+        let bindings = prewarmLedger.bindings(toPrewarmOn: network, now: now).filter { binding in
+            PalveniConnectServerAddress.isSameServer(binding.controlURL, controlURL)
+                && !directPaths.shouldSkip(nodeID: Key(binding).nodeID, network: network, now: now)
+        }
+        guard !bindings.isEmpty else { return }
+        let generation = self.generation
+        prewarmTask = Task { [weak self] in
+            for binding in bindings {
+                guard !Task.isCancelled else { break }
+                await self?.prewarm(binding, generation: generation)
+            }
+            await self?.prewarmFinished(generation: generation)
+        }
+    }
+
+    private func prewarm(_ binding: PalveniConnectBinding, generation: UInt64) async {
+        guard let client, self.generation == generation else { return }
+        let key = Key(binding)
+        do {
+            let endpoint = try await openEndpoint(for: key, client: client, generation: generation)
+            try await warmUp(endpoint, key: key, generation: generation)
+            plog("🔗 Palveni Connect: prewarmed a tunnel for \(binding.nodeName) / \(binding.serviceName)")
+        } catch {
+            // 预热失败不打扰:真要连的时候,路由器照常处理这条线路。
+        }
+    }
+
+    private func prewarmFinished(generation: UInt64) {
+        if self.generation == generation { prewarmTask = nil }
+    }
+
+    private nonisolated static func loadPrewarmLedger() -> PalveniConnectPrewarmLedger {
+        guard let data = UserDefaults.standard.data(forKey: prewarmLedgerKey),
+              let ledger = try? JSONDecoder().decode(PalveniConnectPrewarmLedger.self, from: data) else {
+            return PalveniConnectPrewarmLedger()
+        }
+        return ledger
+    }
+
+    private func savePrewarmLedger() {
+        guard !prewarmLedger.isEmpty, let data = try? JSONEncoder().encode(prewarmLedger) else {
+            UserDefaults.standard.removeObject(forKey: Self.prewarmLedgerKey)
+            return
+        }
+        UserDefaults.standard.set(data, forKey: Self.prewarmLedgerKey)
     }
 
     /// 网络的标识:状态、接口和网关。换了 Wi-Fi(网关变了)也算换了网络。
