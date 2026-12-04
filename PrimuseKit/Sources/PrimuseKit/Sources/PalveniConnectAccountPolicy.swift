@@ -53,6 +53,21 @@ public enum PalveniConnectServerAddress {
         guard let lhs = normalizedOrNil(lhs), let rhs = normalizedOrNil(rhs) else { return false }
         return lhs == rhs
     }
+
+    /// 同一个控制端的备用入口:主地址连不上时客户端按顺序换用。`raw` 是空格或逗号隔开的一串地址
+    /// (xcconfig 里的写法同主地址),逐个规范;不能用的、和主地址相同的、重复的都去掉。
+    public static func alternates(_ raw: String?, primary: String) -> [String] {
+        guard let raw else { return [] }
+        let primary = normalizedOrNil(primary)
+        var result: [String] = []
+        for part in raw.split(whereSeparator: { $0 == "," || $0.isWhitespace }) {
+            guard let address = normalizedOrNil(String(part)),
+                  address != primary,
+                  !result.contains(address) else { continue }
+            result.append(address)
+        }
+        return result
+    }
 }
 
 /// 节点上的服务配给哪种音乐源。节点给每个服务带一个类型提示(`ConnectService.kind`:http、https、smb、

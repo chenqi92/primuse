@@ -2,8 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CKSharingSupported</key>
-	<true/>
 	<key>BAAppGroupID</key>
 	<string>group.com.welape.yuanyin</string>
 	<key>BAHasManagedAssetPacks</key>
@@ -79,6 +77,8 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>CKSharingSupported</key>
+	<true/>
 	<key>CoreSpotlightContinuation</key>
 	<true/>
 	<key>INAlternativeAppNames</key>
@@ -186,6 +186,8 @@
 	<string>$(ONEDRIVE_CLIENT_ID)</string>
 	<key>PrimusePCloudClientID</key>
 	<string>$(PCLOUD_CLIENT_ID)</string>
+	<key>PrimusePalveniConnectAlternateURLs</key>
+	<string>$(PALVENI_CONNECT_ALTERNATE_URLS)</string>
 	<key>PrimusePalveniConnectURL</key>
 	<string>$(PALVENI_CONNECT_URL)</string>
 	<key>PrimusePalveniUploadKey</key>

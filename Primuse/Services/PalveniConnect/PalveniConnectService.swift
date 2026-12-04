@@ -88,6 +88,17 @@ extension PalveniConnectService {
         )
     }
 
+    /// 默认控制端的备用入口(xcconfig 的 `PALVENI_CONNECT_ALTERNATE_URLS`):主地址连不上时客户端自动换用。
+    /// 只配给默认控制端,用户自己填的控制端没有备用入口。
+    static func alternateURLs(for controlURL: String) -> [String] {
+        guard let bundled = bundledControlURL,
+              PalveniConnectServerAddress.isSameServer(controlURL, bundled) else { return [] }
+        return PalveniConnectServerAddress.alternates(
+            Bundle.main.object(forInfoDictionaryKey: "PrimusePalveniConnectAlternateURLs") as? String,
+            primary: bundled
+        )
+    }
+
     static func effectiveControlURL(override: String) -> String? {
         let trimmed = override.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? bundledControlURL : PalveniConnectServerAddress.normalizedOrNil(trimmed)
@@ -148,9 +159,10 @@ extension PalveniConnectService {
         activity = .restoring
         defer { if activity == .restoring { activity = nil } }
         let keychain = keychain
+        let alternateURLs = Self.alternateURLs(for: controlURL)
         let restored = await Task.detached(priority: .utility) { () -> ConnectClient? in
             guard (try? keychain.sessionToken()) != nil else { return nil }
-            return try? ConnectClient.restore(controlURL: controlURL, keychain: keychain)
+            return try? ConnectClient.restore(controlURL: controlURL, alternateURLs: alternateURLs, keychain: keychain)
         }.value
         guard self.controlURL == controlURL else { return }
         guard let restored else {
@@ -405,8 +417,9 @@ extension PalveniConnectService {
 
     private func makeClient(controlURL: String) async throws -> ConnectClient {
         let keychain = keychain
+        let alternateURLs = Self.alternateURLs(for: controlURL)
         return try await Task.detached(priority: .userInitiated) {
-            try ConnectClient.restore(controlURL: controlURL, keychain: keychain)
+            try ConnectClient.restore(controlURL: controlURL, alternateURLs: alternateURLs, keychain: keychain)
         }.value
     }
 

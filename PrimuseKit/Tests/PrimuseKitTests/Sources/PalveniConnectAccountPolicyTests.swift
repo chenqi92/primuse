@@ -37,6 +37,20 @@ struct PalveniConnectAccountPolicyTests {
         #expect(!PalveniConnectServerAddress.isSameServer("http://connect.example.com", "http://connect.example.com"))
     }
 
+    @Test func alternateEntriesAreNormalisedAndDeduplicated() {
+        #expect(PalveniConnectServerAddress.alternates(
+            "entry-b.example.com, https://Entry-C.example.com/  entry-b.example.com",
+            primary: "https://connect.example.com"
+        ) == ["https://entry-b.example.com", "https://entry-c.example.com"])
+        // 和主地址相同的、不能用的都不算备用入口。
+        #expect(PalveniConnectServerAddress.alternates(
+            "Connect.example.com http://entry-b.example.com ftp://entry-c.example.com",
+            primary: "connect.example.com"
+        ).isEmpty)
+        #expect(PalveniConnectServerAddress.alternates(nil, primary: "connect.example.com").isEmpty)
+        #expect(PalveniConnectServerAddress.alternates("  ", primary: "connect.example.com").isEmpty)
+    }
+
     // MARK: - 服务配给源
 
     @Test func servicesAreOfferedByKind() {
