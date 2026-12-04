@@ -202,6 +202,23 @@ extension MusicLibrary {
         }
     }
 
+    /// `ids` 里前 `limit` 首可见的歌,先后不变、不在的跳过;行在主线程外按 id 分批读,读够就停(车机的智能歌单页:
+    /// 命中的 id 可以是整个曲库,歌只取列得出来的这一截)。nil:目录此刻答不了(不是「一首都没有」)。
+    func visibleSongsOffTheMain(ids: [String], limit: Int = LibraryScale.maxMaterializedRows) async -> [Song]? {
+        guard limit > 0, !ids.isEmpty else { return [] }
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        let disabled = disabledPlaybackSourceIDs
+        do {
+            let rows = try await Self.readOffTheMain {
+                try Self.firstVisibleRows(ids, limit: min(limit, LibraryScale.maxMaterializedRows), disabled: disabled, lookup: lookup)
+            }
+            return admittingStoredSongs(rows).compactMap { $0.flatMap { isVisibleOutsideTheModel($0) ? $0 : nil } }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
     /// 按 `ids` 的先后读出不在停用源里的行,读够 `limit` 行就停;一批至多 `limit` 个 id(不少于 128 个)。
     private nonisolated static func firstVisibleRows(
         _ ids: [String], limit: Int, disabled: Set<String>, lookup: LibraryCatalogSongLookup

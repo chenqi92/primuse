@@ -77,6 +77,7 @@ enum CarPlayCatalogList: Hashable, Sendable {
     case spokenWord(SpokenWordCollection)
     case folderSongs(LibraryFolderNodeID)
     case playlistSongs(String)
+    case smartPlaylistSongs(String)
 }
 
 extension CarPlayCatalogLists {
@@ -194,6 +195,32 @@ extension CarPlayCatalogLists {
         }
     }
 
+    /// 一张智能歌单命中的歌,照它自己的排序与条数上限(随机排序时每算一次洗一次牌),至多 5,000 首:命中的 id 在目录上
+    /// 匹配(`SmartPlaylistEngine`,主线程外),歌按 id 只取前 5,000 首(`visibleSongsOffTheMain`)。规则、曲库、可见范围
+    /// 变了重算;规则读歌单成员、播放历史或相对日期的,那些变了也重算。
+    func smartPlaylistSongs(
+        _ smartID: String, in library: MusicLibrary, history: PlayHistoryStore = .shared
+    ) -> [Song]? {
+        let smart = library.smartPlaylists.first { $0.id == smartID }
+        var inputs = Hasher()
+        inputs.combine(smart)
+        inputs.combine(library.disabledPlaybackSourceIDs)
+        if smart?.readsPlaylistMembership == true { inputs.combine(library.playlistMembershipRevision) }
+        if smart?.readsPlayStatistics == true { inputs.combine(history.playCountsVersion) }
+        if smart?.usesRelativeDates == true { inputs.combine(Int(Date().timeIntervalSince1970 / 60)) }
+        let smartKey = [UInt64(truncatingIfNeeded: library.visibleSongCollectionRevision),
+                        UInt64(truncatingIfNeeded: inputs.finalize())]
+        return songs(.smartPlaylistSongs(smartID), in: library,
+                     revisions: { [$0.songs, $0.membership, $0.everything] + smartKey }) { _ in
+            guard let smart else { return .songs([]) }
+            guard let ids = await SmartPlaylistEngine.matchedSongIDsReportingFailure(smart, in: library, history: history),
+                  let songs = await library.visibleSongsOffTheMain(ids: ids) else {
+                throw LibraryCatalogReaderError.unavailable
+            }
+            return .songs(songs)
+        }
+    }
+
     // MARK: Engine
 
     private func albums(
@@ -269,7 +296,8 @@ extension CarPlayCatalogLists {
     private func rememberRecent(_ list: CarPlayCatalogList) {
         switch list {
         case .folderSongs: folderLists = recent(folderLists, adding: list, keeping: Self.rememberedFolderLevels)
-        case .playlistSongs: playlistLists = recent(playlistLists, adding: list, keeping: Self.rememberedPlaylists)
+        case .playlistSongs, .smartPlaylistSongs:
+            playlistLists = recent(playlistLists, adding: list, keeping: Self.rememberedPlaylists)
         default: break
         }
     }

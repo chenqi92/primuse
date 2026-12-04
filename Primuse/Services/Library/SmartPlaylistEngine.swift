@@ -39,21 +39,16 @@ enum SmartPlaylistEngine {
         #else
         let includesAppleMusicLibrary = AppleMusicFeatureSettings.autoAddToSmartPlaylistsEnabled
         #endif
-        let rules = smart.allRules
-        let usesRelativeDates = rules.contains { $0.value.hasPrefix("days:") }
-        let usesPlaylists = rules.contains { $0.field == .isInPlaylist || $0.field == .isFavorite }
-        let usesPlayStats = rules.contains { $0.field == .playCount || $0.field == .lastPlayedAt }
-            || smart.sortField == .playCount || smart.sortField == .lastPlayedAt
         return MatchInputs(
             smart: smart,
             visibleVersion: library.visibleSongsVersion,
             librarySongs: library.songMutationGenerationForMaintenance,
-            playlists: usesPlaylists ? library.playlistContentVersion : nil,
+            playlists: smart.readsPlaylistMembership ? library.playlistContentVersion : nil,
             artistNameConfiguration: library.artistNameConfiguration,
             history: ObjectIdentifier(history),
-            historyVersion: usesPlayStats ? history.playCountsVersion : nil,
+            historyVersion: smart.readsPlayStatistics ? history.playCountsVersion : nil,
             includesAppleMusicLibrary: includesAppleMusicLibrary,
-            minute: usesRelativeDates ? Int(Date().timeIntervalSince1970 / 60) : nil,
+            minute: smart.usesRelativeDates ? Int(Date().timeIntervalSince1970 / 60) : nil,
             pendingSequence: library.catalogHost?.pendingWrites.lastSequence ?? 0,
             catalogRevision: library.catalogHost?.revisions.catalogRevision ?? 0
         )
@@ -201,10 +196,7 @@ enum SmartPlaylistEngine {
         history: PlayHistoryStore
     ) -> EvaluationPlan {
         let allRules = smart.allRules
-        let usesPlayStats = smart.sortField == .playCount
-            || smart.sortField == .lastPlayedAt
-            || allRules.contains { $0.field == .playCount || $0.field == .lastPlayedAt }
-        let stats = usesPlayStats ? PlayStats(history: history) : nil
+        let stats = smart.readsPlayStatistics ? PlayStats(history: history) : nil
 
         var playlistMembersByID: [String: Set<String>] = [:]
         for rule in allRules where rule.field == .isInPlaylist && playlistMembersByID[rule.value] == nil {
