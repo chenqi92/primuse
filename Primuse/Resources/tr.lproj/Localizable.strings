@@ -8525,7 +8525,7 @@
 "palveni_connect_ticket_link_required" = "Primuse AI ile giriş yapmak için bu aygıtın Apple hesabınıza bağlı olması gerekir. App Store’a giriş yaptığınızdan emin olup yeniden deneyin.";
 "palveni_connect_ticket_not_configured" = "Şu anda Primuse AI ile giriş yapılamıyor.";
 "palveni_connect_ticket_failed" = "Primuse AI’dan giriş bileti alınamadı. Daha sonra yeniden deneyin.";
-"palveni_connect_diag_tunnel_suggestion" = "Ayarlar › Palveni Connect bölümünde bu aygıtın giriş yaptığını ve düğümün çevrimiçi olduğunu kontrol edin.";
+"palveni_connect_diag_tunnel_suggestion" = "Kaynaklar › Palveni Connect bölümünde bu aygıtın giriş yaptığını ve düğümün çevrimiçi olduğunu kontrol edin.";
 "palveni_connect_diag_tunnel_ok_format" = "%1$@ tüneli açık (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "%@ tüneli açık.";
 "source_diag_palveni_tunnel_title" = "Tünel";
@@ -8533,7 +8533,11 @@
 "palveni_connect_source_remove" = "Palveni Connect’i Kullanmayı Bırak";
 "palveni_connect_source_none" = "Kullanılmıyor";
 "palveni_connect_source_choose" = "Bir Düğüm Hizmeti Seç…";
-"palveni_connect_source_sign_in_hint" = "Bu kaynağa her yerden evdeki düğümünüz üzerinden ulaşmak için Ayarlar’da Palveni Connect’e giriş yapın.";
+"palveni_connect_source_sign_in_hint" = "Bu kaynağa her yerden evdeki düğümünüz üzerinden ulaşmak için Kaynaklar sayfasında Palveni Connect’e giriş yapın.";
+"palveni_connect_sources_header" = "Uzaktan Erişim";
+"palveni_connect_sources_footer" = "Dışarıdayken de bu kaynaklara evdeki kendi düğümünüz üzerinden ulaşın. Düğüm NAS’ınızda çalışır, yalnızca belirttiğiniz hizmetleri iletir ve bağlantılar uçtan uca şifrelenir. Kaynaklar önce kendi adreslerini dener, yalnızca onlar başarısız olursa bunu kullanır. Sunucu ve düğüm açık kaynaktır: varsayılan hizmeti kullanın ya da kendinizinkini çalıştırın.";
+"palveni_connect_open_source" = "Kaynak Kodu ve Kurulum Kılavuzu";
+"palveni_connect_manage" = "Yönet…";
 "palveni_connect_source_footer" = "Palveni Connect, bu kaynağın kendi adreslerinden sonra denenir; evdeyken kaynak yerel adresini kullanmaya devam eder.";
 "palveni_connect_source_footer_nfs" = "Palveni Connect, bu kaynağın kendi adreslerinden sonra denenir. Palveni Connect üzerinden NFS her zaman NFSv4 kullanır.";
 "palveni_connect_node_online" = "Çevrimiçi";

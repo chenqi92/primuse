@@ -331,7 +331,6 @@ private struct SettingsPageContent: View {
         case .appleMusic: EmptyView()
         case .scrobble: ScrobbleSettingsView()
         case .comments: CommentAPIServersView()
-        case .palveniConnect: PalveniConnectSettingsView()
         case .domains: TrustedDomainsView()
         case .diagnostics: DiagnosticReportsView(service: AppServices.shared.crashDiagnostics)
         case .licenses: LicensesView()

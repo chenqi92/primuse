@@ -8381,7 +8381,7 @@
 "palveni_connect_ticket_link_required" = "Signing in with Primuse AI needs this device linked to your Apple Account. Make sure you’re signed in to the App Store, then try again.";
 "palveni_connect_ticket_not_configured" = "Signing in with Primuse AI isn’t available right now.";
 "palveni_connect_ticket_failed" = "Couldn’t get a sign-in ticket from Primuse AI. Try again later.";
-"palveni_connect_diag_tunnel_suggestion" = "In Settings › Palveni Connect, check that this device is signed in and the node is online.";
+"palveni_connect_diag_tunnel_suggestion" = "In Sources › Palveni Connect, check that this device is signed in and the node is online.";
 "palveni_connect_diag_tunnel_ok_format" = "The tunnel to %1$@ is open (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "The tunnel to %@ is open.";
 "source_diag_palveni_tunnel_title" = "Tunnel";
@@ -8389,7 +8389,11 @@
 "palveni_connect_source_remove" = "Stop Using Palveni Connect";
 "palveni_connect_source_none" = "Not in use";
 "palveni_connect_source_choose" = "Choose a Node Service…";
-"palveni_connect_source_sign_in_hint" = "Sign in to Palveni Connect in Settings to reach this source through your home node from anywhere.";
+"palveni_connect_source_sign_in_hint" = "Sign in to Palveni Connect on the Sources page to reach this source through your home node from anywhere.";
+"palveni_connect_sources_header" = "Remote Access";
+"palveni_connect_sources_footer" = "Reach these sources through your own node at home when you are out. The node runs on your NAS, forwards only the services you list, and connections are end-to-end encrypted. Sources try their own addresses first and use it only when those fail. The server and the node are open source: use the default service or run your own.";
+"palveni_connect_open_source" = "Source Code & Setup Guide";
+"palveni_connect_manage" = "Manage…";
 "palveni_connect_source_footer" = "Palveni Connect is tried after this source’s own addresses, so at home the source keeps using its local address.";
 "palveni_connect_source_footer_nfs" = "Palveni Connect is tried after this source’s own addresses. NFS through Palveni Connect always uses NFSv4.";
 "palveni_connect_node_online" = "Online";

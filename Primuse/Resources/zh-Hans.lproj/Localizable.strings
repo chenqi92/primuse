@@ -8712,7 +8712,7 @@
 "palveni_connect_ticket_link_required" = "用 Primuse AI 登录需要这台设备关联你的 Apple 账户。请确认已登录 App Store 后再试。";
 "palveni_connect_ticket_not_configured" = "暂时不能用 Primuse AI 登录。";
 "palveni_connect_ticket_failed" = "没能从 Primuse AI 取得登录票据,请稍后再试。";
-"palveni_connect_diag_tunnel_suggestion" = "在「设置 › Palveni Connect」里确认这台设备已登录、节点在线。";
+"palveni_connect_diag_tunnel_suggestion" = "在「音乐源 › Palveni Connect」里确认这台设备已登录、节点在线。";
 "palveni_connect_diag_tunnel_ok_format" = "到 %1$@ 的隧道已打开(%2$@)。";
 "palveni_connect_diag_tunnel_open_format" = "到 %@ 的隧道已打开。";
 "source_diag_palveni_tunnel_title" = "隧道";
@@ -8720,7 +8720,11 @@
 "palveni_connect_source_remove" = "不再使用 Palveni Connect";
 "palveni_connect_source_none" = "未使用";
 "palveni_connect_source_choose" = "选择节点上的服务…";
-"palveni_connect_source_sign_in_hint" = "在设置里登录 Palveni Connect 后,在外面也能经家里的节点连到这个源。";
+"palveni_connect_source_sign_in_hint" = "在「音乐源」页的 Palveni Connect 里登录后,在外面也能经家里的节点连到这个源。";
+"palveni_connect_sources_header" = "远程访问";
+"palveni_connect_sources_footer" = "在外面也能经家里的节点连到这些音乐源:节点装在家里的 NAS 上,只转发你列出的服务,连接端到端加密。源先走自己的地址,连不上时才走它。服务端和节点都开源,可以用默认服务,也可以自己部署。";
+"palveni_connect_open_source" = "开源仓库与部署说明";
+"palveni_connect_manage" = "管理…";
 "palveni_connect_source_footer" = "Palveni Connect 排在这个源自己的地址之后,在家时照旧走内网地址。";
 "palveni_connect_source_footer_nfs" = "Palveni Connect 排在这个源自己的地址之后。经 Palveni Connect 访问 NFS 时固定使用 NFSv4。";
 "palveni_connect_node_online" = "在线";

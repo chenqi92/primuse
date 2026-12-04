@@ -8525,7 +8525,7 @@
 "palveni_connect_ticket_link_required" = "Para iniciar sessão com o Primuse AI, este dispositivo precisa estar vinculado à sua Conta Apple. Verifique se você iniciou sessão na App Store e tente novamente.";
 "palveni_connect_ticket_not_configured" = "Iniciar sessão com o Primuse AI não está disponível no momento.";
 "palveni_connect_ticket_failed" = "Não foi possível obter um tíquete de início de sessão do Primuse AI. Tente novamente mais tarde.";
-"palveni_connect_diag_tunnel_suggestion" = "Em Ajustes › Palveni Connect, verifique se este dispositivo tem sessão iniciada e se o nó está online.";
+"palveni_connect_diag_tunnel_suggestion" = "Em Origens › Palveni Connect, verifique se este dispositivo tem sessão iniciada e se o nó está online.";
 "palveni_connect_diag_tunnel_ok_format" = "O túnel para %1$@ está aberto (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "O túnel para %@ está aberto.";
 "source_diag_palveni_tunnel_title" = "Túnel";
@@ -8533,7 +8533,11 @@
 "palveni_connect_source_remove" = "Deixar de Usar o Palveni Connect";
 "palveni_connect_source_none" = "Não usado";
 "palveni_connect_source_choose" = "Escolher um Serviço de um Nó…";
-"palveni_connect_source_sign_in_hint" = "Inicie sessão no Palveni Connect em Ajustes para acessar esta fonte de qualquer lugar pelo nó da sua casa.";
+"palveni_connect_source_sign_in_hint" = "Inicie sessão no Palveni Connect na página Origens para acessar esta fonte de qualquer lugar pelo nó da sua casa.";
+"palveni_connect_sources_header" = "Acesso remoto";
+"palveni_connect_sources_footer" = "Acesse estas fontes fora de casa pelo seu próprio nó. O nó roda no seu NAS, encaminha apenas os serviços que você listar e as conexões são criptografadas de ponta a ponta. As fontes tentam primeiro os próprios endereços e só o usam quando eles falham. O servidor e o nó são de código aberto: use o serviço padrão ou rode o seu.";
+"palveni_connect_open_source" = "Código-fonte e guia de instalação";
+"palveni_connect_manage" = "Gerenciar…";
 "palveni_connect_source_footer" = "O Palveni Connect é tentado depois dos endereços desta fonte; em casa, a fonte continua usando o endereço local.";
 "palveni_connect_source_footer_nfs" = "O Palveni Connect é tentado depois dos endereços desta fonte. O NFS pelo Palveni Connect sempre usa NFSv4.";
 "palveni_connect_node_online" = "Online";

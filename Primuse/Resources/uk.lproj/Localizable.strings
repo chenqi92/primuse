@@ -8525,7 +8525,7 @@
 "palveni_connect_ticket_link_required" = "Для входу через Primuse AI цей пристрій має бути пов’язаний з вашим обліковим записом Apple. Переконайтеся, що ви ввійшли в App Store, і спробуйте ще раз.";
 "palveni_connect_ticket_not_configured" = "Вхід через Primuse AI зараз недоступний.";
 "palveni_connect_ticket_failed" = "Не вдалося отримати квиток для входу від Primuse AI. Спробуйте пізніше.";
-"palveni_connect_diag_tunnel_suggestion" = "У розділі «Параметри › Palveni Connect» перевірте, що на цьому пристрої виконано вхід, а вузол у мережі.";
+"palveni_connect_diag_tunnel_suggestion" = "У розділі «Джерела › Palveni Connect» перевірте, що на цьому пристрої виконано вхід, а вузол у мережі.";
 "palveni_connect_diag_tunnel_ok_format" = "Тунель до %1$@ відкрито (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "Тунель до %@ відкрито.";
 "source_diag_palveni_tunnel_title" = "Тунель";
@@ -8533,7 +8533,11 @@
 "palveni_connect_source_remove" = "Не використовувати Palveni Connect";
 "palveni_connect_source_none" = "Не використовується";
 "palveni_connect_source_choose" = "Вибрати сервіс вузла…";
-"palveni_connect_source_sign_in_hint" = "Увійдіть у Palveni Connect у параметрах, щоб підключатися до цього джерела через домашній вузол звідусіль.";
+"palveni_connect_source_sign_in_hint" = "Увійдіть у Palveni Connect на сторінці «Джерела», щоб підключатися до цього джерела через домашній вузол звідусіль.";
+"palveni_connect_sources_header" = "Віддалений доступ";
+"palveni_connect_sources_footer" = "Підключайтеся до цих джерел поза домом через свій домашній вузол. Вузол працює на вашому NAS, пересилає лише вказані служби, а з’єднання наскрізно зашифровані. Джерела спершу пробують власні адреси й використовують його, лише коли ті недоступні. Сервер і вузол відкриті: користуйтеся стандартною службою або розгорніть власну.";
+"palveni_connect_open_source" = "Вихідний код і інструкція з установлення";
+"palveni_connect_manage" = "Керувати…";
 "palveni_connect_source_footer" = "Palveni Connect використовується після власних адрес цього джерела, тож удома джерело й надалі працює через локальну адресу.";
 "palveni_connect_source_footer_nfs" = "Palveni Connect використовується після власних адрес цього джерела. NFS через Palveni Connect завжди використовує NFSv4.";
 "palveni_connect_node_online" = "У мережі";

@@ -8525,7 +8525,7 @@
 "palveni_connect_ticket_link_required" = "Primuse AI से साइन इन करने के लिए इस डिवाइस का आपके Apple खाते से जुड़ा होना ज़रूरी है। पक्का करें कि आप App Store में साइन इन हैं, फिर दोबारा कोशिश करें।";
 "palveni_connect_ticket_not_configured" = "अभी Primuse AI से साइन इन उपलब्ध नहीं है।";
 "palveni_connect_ticket_failed" = "Primuse AI से साइन-इन टिकट नहीं मिल सका। बाद में फिर से कोशिश करें।";
-"palveni_connect_diag_tunnel_suggestion" = "सेटिंग्स › Palveni Connect में देखें कि यह डिवाइस साइन इन है और नोड ऑनलाइन है।";
+"palveni_connect_diag_tunnel_suggestion" = "स्रोत › Palveni Connect में देखें कि यह डिवाइस साइन इन है और नोड ऑनलाइन है।";
 "palveni_connect_diag_tunnel_ok_format" = "%1$@ तक टनल खुली है (%2$@)।";
 "palveni_connect_diag_tunnel_open_format" = "%@ तक टनल खुली है।";
 "source_diag_palveni_tunnel_title" = "टनल";
@@ -8533,7 +8533,11 @@
 "palveni_connect_source_remove" = "Palveni Connect का इस्तेमाल बंद करें";
 "palveni_connect_source_none" = "इस्तेमाल में नहीं";
 "palveni_connect_source_choose" = "किसी नोड की सेवा चुनें…";
-"palveni_connect_source_sign_in_hint" = "सेटिंग्स में Palveni Connect में साइन इन करें, ताकि आप कहीं से भी अपने घर के नोड के ज़रिए इस सोर्स तक पहुँच सकें।";
+"palveni_connect_source_sign_in_hint" = "स्रोत पेज पर Palveni Connect में साइन इन करें, ताकि आप कहीं से भी अपने घर के नोड के ज़रिए इस सोर्स तक पहुँच सकें।";
+"palveni_connect_sources_header" = "रिमोट एक्सेस";
+"palveni_connect_sources_footer" = "बाहर होने पर भी अपने घर के नोड के ज़रिए इन स्रोतों तक पहुँचें। नोड आपके NAS पर चलता है, सिर्फ़ आपकी बताई सेवाएँ आगे भेजता है, और कनेक्शन एंड-टू-एंड एन्क्रिप्टेड होते हैं। स्रोत पहले अपने पते आज़माते हैं और उनके न चलने पर ही इसका इस्तेमाल करते हैं। सर्वर और नोड ओपन सोर्स हैं: डिफ़ॉल्ट सेवा इस्तेमाल करें या अपनी चलाएँ।";
+"palveni_connect_open_source" = "सोर्स कोड और सेटअप गाइड";
+"palveni_connect_manage" = "प्रबंधित करें…";
 "palveni_connect_source_footer" = "Palveni Connect को इस सोर्स के अपने पतों के बाद आज़माया जाता है, इसलिए घर पर सोर्स अपना लोकल पता ही इस्तेमाल करता रहता है।";
 "palveni_connect_source_footer_nfs" = "Palveni Connect को इस सोर्स के अपने पतों के बाद आज़माया जाता है। Palveni Connect के ज़रिए NFS हमेशा NFSv4 इस्तेमाल करता है।";
 "palveni_connect_node_online" = "ऑनलाइन";

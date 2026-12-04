@@ -265,6 +265,7 @@ struct MacSourcesView: View {
                                 .accessibilityElement(children: .contain)
                         }
                     }
+                    MacPalveniConnectSourcesCard(sources: sources)
                 }
                 .padding(.horizontal, PMSpace.xxxl)
                 .padding(.vertical, PMSpace.l)

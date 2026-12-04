@@ -996,6 +996,7 @@ struct SourcesContentView: View {
                     }
                 }
             }
+            PalveniConnectSourcesSection(sources: sources)
         }
         #if os(iOS)
         .listSectionSpacing(14)

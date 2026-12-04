@@ -8596,7 +8596,7 @@
 "palveni_connect_ticket_link_required" = "用 Primuse AI 登入需要這部裝置關聯你的 Apple 帳號。請確認已登入 App Store 後再試一次。";
 "palveni_connect_ticket_not_configured" = "暫時無法用 Primuse AI 登入。";
 "palveni_connect_ticket_failed" = "無法從 Primuse AI 取得登入票證,請稍後再試。";
-"palveni_connect_diag_tunnel_suggestion" = "請在「設定 › Palveni Connect」確認這部裝置已登入、節點在線上。";
+"palveni_connect_diag_tunnel_suggestion" = "請在「音樂來源 › Palveni Connect」確認這部裝置已登入、節點在線上。";
 "palveni_connect_diag_tunnel_ok_format" = "到 %1$@ 的通道已開啟(%2$@)。";
 "palveni_connect_diag_tunnel_open_format" = "到 %@ 的通道已開啟。";
 "source_diag_palveni_tunnel_title" = "通道";
@@ -8604,7 +8604,11 @@
 "palveni_connect_source_remove" = "不再使用 Palveni Connect";
 "palveni_connect_source_none" = "未使用";
 "palveni_connect_source_choose" = "選擇節點上的服務…";
-"palveni_connect_source_sign_in_hint" = "在設定中登入 Palveni Connect 後,在外面也能經家裡的節點連到這個來源。";
+"palveni_connect_source_sign_in_hint" = "在「音樂來源」頁的 Palveni Connect 登入後,在外面也能經家裡的節點連到這個來源。";
+"palveni_connect_sources_header" = "遠端存取";
+"palveni_connect_sources_footer" = "在外面也能經家裡的節點連到這些音樂來源:節點裝在家裡的 NAS 上,只轉送你列出的服務,連線端對端加密。來源會先走自己的位址,連不上時才走它。伺服器和節點都是開源的,可以使用預設服務,也可以自行架設。";
+"palveni_connect_open_source" = "開源程式碼與架設說明";
+"palveni_connect_manage" = "管理…";
 "palveni_connect_source_footer" = "Palveni Connect 排在這個來源自己的位址之後,在家時照樣使用區域網路位址。";
 "palveni_connect_source_footer_nfs" = "Palveni Connect 排在這個來源自己的位址之後。經 Palveni Connect 存取 NFS 時一律使用 NFSv4。";
 "palveni_connect_node_online" = "在線上";

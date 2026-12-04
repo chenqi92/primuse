@@ -135,7 +135,6 @@ struct TVSettingsView: View {
     @State private var showsScraperSettings = tvDebugShowsScraperSettings
     @State private var showsScrobbleSettings = tvDebugShowsScrobbleSettings
     @State private var showsCommentSettings = false
-    @State private var showsPalveniConnectSettings = false
     @State private var showsMedleySettings = false
     @State private var showsTabBarSettings = false
     @State private var showsHomeSectionsSettings = false
@@ -511,12 +510,6 @@ struct TVSettingsView: View {
                             }
                             .accessibilityIdentifier("tv.settings.scrobble")
                             settingDivider
-                            navRow("point.3.filled.connected.trianglepath.dotted", String(localized: "palveni_connect_title"),
-                                   TVPalveniConnectSettingsView.summary, note: .app("palveni_connect_mac_subtitle")) {
-                                showsPalveniConnectSettings = true
-                            }
-                            .accessibilityIdentifier("tv.settings.palveniConnect")
-                            settingDivider
                             navRow("music.note", PMString("ext.tv.settings.library"), libraryStat, kind: .library) { go(.library) }
                             settingDivider
                             infoRow(
@@ -667,9 +660,6 @@ struct TVSettingsView: View {
         }
         .tvFullScreenCover(isPresented: $showsScrobbleSettings) { TVScrobbleSettingsView() }
         .tvFullScreenCover(isPresented: $showsCommentSettings) { TVCommentSettingsView() }
-        .tvFullScreenCover(isPresented: $showsPalveniConnectSettings) {
-            TVPalveniConnectSettingsView().environment(intelligence)
-        }
         .preferredColorScheme(appearance.colorScheme)
         .confirmationDialog(PMString("default_artwork_title"), isPresented: $showsDefaultArtworkPicker, titleVisibility: .visible) {
             ForEach(MissingArtworkStyle.allCases, id: \.self) { style in

@@ -8525,7 +8525,7 @@
 "palveni_connect_ticket_link_required" = "يتطلب تسجيل الدخول باستخدام Primuse AI ربط هذا الجهاز بحساب Apple الخاص بك. تأكد من تسجيل الدخول إلى App Store ثم حاول مرة أخرى.";
 "palveni_connect_ticket_not_configured" = "تسجيل الدخول باستخدام Primuse AI غير متاح حاليًا.";
 "palveni_connect_ticket_failed" = "تعذّر الحصول على تذكرة تسجيل الدخول من Primuse AI. حاول مرة أخرى لاحقًا.";
-"palveni_connect_diag_tunnel_suggestion" = "في الإعدادات › Palveni Connect، تحقق من تسجيل الدخول على هذا الجهاز ومن أن العقدة متصلة.";
+"palveni_connect_diag_tunnel_suggestion" = "في المصادر › Palveni Connect، تحقق من تسجيل الدخول على هذا الجهاز ومن أن العقدة متصلة.";
 "palveni_connect_diag_tunnel_ok_format" = "النفق إلى %1$@ مفتوح (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "النفق إلى %@ مفتوح.";
 "source_diag_palveni_tunnel_title" = "النفق";
@@ -8533,7 +8533,11 @@
 "palveni_connect_source_remove" = "إيقاف استخدام Palveni Connect";
 "palveni_connect_source_none" = "غير مستخدم";
 "palveni_connect_source_choose" = "اختيار خدمة من عقدة…";
-"palveni_connect_source_sign_in_hint" = "سجّل الدخول إلى Palveni Connect في الإعدادات للوصول إلى هذا المصدر عبر عقدتك المنزلية من أي مكان.";
+"palveni_connect_source_sign_in_hint" = "سجّل الدخول إلى Palveni Connect في صفحة المصادر للوصول إلى هذا المصدر عبر عقدتك المنزلية من أي مكان.";
+"palveni_connect_sources_header" = "الوصول عن بُعد";
+"palveni_connect_sources_footer" = "صِل إلى هذه المصادر وأنت خارج المنزل عبر عقدتك المنزلية. تعمل العقدة على جهاز NAS لديك، ولا تمرّر إلا الخدمات التي تحددها، والاتصالات مشفّرة من طرف إلى طرف. تجرّب المصادر عناوينها الخاصة أولًا، ولا تستخدمها إلا عند تعذّر ذلك. الخادم والعقدة مفتوحا المصدر: استخدم الخدمة الافتراضية أو شغّل خدمتك الخاصة.";
+"palveni_connect_open_source" = "الشيفرة المصدرية ودليل الإعداد";
+"palveni_connect_manage" = "إدارة…";
 "palveni_connect_source_footer" = "تتم تجربة Palveni Connect بعد العناوين الخاصة بهذا المصدر، لذا يستمر المصدر في المنزل باستخدام عنوانه المحلي.";
 "palveni_connect_source_footer_nfs" = "تتم تجربة Palveni Connect بعد العناوين الخاصة بهذا المصدر. يستخدم NFS عبر Palveni Connect دائمًا NFSv4.";
 "palveni_connect_node_online" = "متصلة";

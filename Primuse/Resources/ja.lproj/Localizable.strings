@@ -8620,7 +8620,7 @@
 "palveni_connect_ticket_link_required" = "Primuse AI でサインインするには、このデバイスを Apple アカウントに関連付ける必要があります。App Store にサインインしていることを確認してから、もう一度お試しください。";
 "palveni_connect_ticket_not_configured" = "現在、Primuse AI でサインインすることはできません。";
 "palveni_connect_ticket_failed" = "Primuse AI からサインインチケットを取得できませんでした。しばらくしてからもう一度お試しください。";
-"palveni_connect_diag_tunnel_suggestion" = "「設定 › Palveni Connect」で、このデバイスがサインインしていてノードがオンラインであることを確認してください。";
+"palveni_connect_diag_tunnel_suggestion" = "「ソース › Palveni Connect」で、このデバイスがサインインしていてノードがオンラインであることを確認してください。";
 "palveni_connect_diag_tunnel_ok_format" = "%1$@ へのトンネルが開いています(%2$@)。";
 "palveni_connect_diag_tunnel_open_format" = "%@ へのトンネルが開いています。";
 "source_diag_palveni_tunnel_title" = "トンネル";
@@ -8628,7 +8628,11 @@
 "palveni_connect_source_remove" = "Palveni Connect の使用をやめる";
 "palveni_connect_source_none" = "未使用";
 "palveni_connect_source_choose" = "ノードのサービスを選択…";
-"palveni_connect_source_sign_in_hint" = "設定で Palveni Connect にサインインすると、どこからでも自宅のノード経由でこのソースに接続できます。";
+"palveni_connect_source_sign_in_hint" = "「ソース」ページの Palveni Connect にサインインすると、どこからでも自宅のノード経由でこのソースに接続できます。";
+"palveni_connect_sources_header" = "リモートアクセス";
+"palveni_connect_sources_footer" = "外出先でも自宅のノード経由でこれらのソースに接続できます。ノードは自宅の NAS で動き、指定したサービスだけを転送し、接続はエンドツーエンドで暗号化されます。ソースはまず自身のアドレスを使い、つながらないときだけこれを使います。サーバとノードはオープンソースで、標準のサービスを使うことも自分で運用することもできます。";
+"palveni_connect_open_source" = "ソースコードとセットアップガイド";
+"palveni_connect_manage" = "管理…";
 "palveni_connect_source_footer" = "Palveni Connect はこのソース自身のアドレスの後に試されるため、自宅では引き続きローカルアドレスが使われます。";
 "palveni_connect_source_footer_nfs" = "Palveni Connect はこのソース自身のアドレスの後に試されます。Palveni Connect 経由の NFS は常に NFSv4 を使用します。";
 "palveni_connect_node_online" = "オンライン";
