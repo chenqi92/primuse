@@ -8359,11 +8359,12 @@
 "player_header_button_style_glass_circle" = "Glaskreis";
 "player_progress_opacity" = "Deckkraft der Fortschrittsleiste";
 "player_volume_opacity" = "Deckkraft des Lautstärkereglers";
-"player_airplay_bluetooth_glyph_title" = "Bluetooth-Kopfhörersymbol";
-"player_airplay_bluetooth_glyph_footer" = "Automatisch unterscheidet gängige In-Ears und Kopfhörer anhand des Namens, oder wähle ein Standardsymbol für generische Bluetooth-Kopfhörer.";
+"player_airplay_bluetooth_glyph_title" = "Bluetooth-Gerätesymbol";
+"player_airplay_bluetooth_glyph_footer" = "Automatisch unterscheidet gängige In-Ears, Kopfhörer und Lautsprecher anhand des Namens, oder wähle ein Standardsymbol für generische Bluetooth-Geräte.";
 "player_airplay_bluetooth_glyph_auto" = "Automatisch";
 "player_airplay_bluetooth_glyph_earbuds" = "Ohrhörer";
 "player_airplay_bluetooth_glyph_headphones" = "Kopfhörer";
+"player_airplay_bluetooth_glyph_speaker" = "Lautsprecher";
 "player_airplay_icon_opacity" = "AirPlay-Symbol-Deckkraft";
 "player_audio_info_style_title" = "Plakettenstil";
 "player_audio_info_style_outlined" = "Kontur";

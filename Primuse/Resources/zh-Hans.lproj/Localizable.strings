@@ -8452,11 +8452,12 @@
 "player_header_button_style_glass_circle" = "玻璃圆底";
 "player_progress_opacity" = "进度条不透明度";
 "player_volume_opacity" = "音量条不透明度";
-"player_airplay_bluetooth_glyph_title" = "蓝牙耳机图标";
-"player_airplay_bluetooth_glyph_footer" = "自动模式会按设备名区分常见入耳式耳机与头戴式耳机；也可手动指定普通蓝牙耳机的默认图标。";
+"player_airplay_bluetooth_glyph_title" = "蓝牙设备图标";
+"player_airplay_bluetooth_glyph_footer" = "自动模式会按设备名区分常见入耳式耳机、头戴式耳机与音箱；也可手动指定普通蓝牙设备的默认图标。";
 "player_airplay_bluetooth_glyph_auto" = "自动";
 "player_airplay_bluetooth_glyph_earbuds" = "入耳式";
 "player_airplay_bluetooth_glyph_headphones" = "头戴式";
+"player_airplay_bluetooth_glyph_speaker" = "音箱";
 "player_airplay_icon_opacity" = "AirPlay 图标不透明度";
 "player_audio_info_style_title" = "标签样式";
 "player_audio_info_style_outlined" = "细描边";

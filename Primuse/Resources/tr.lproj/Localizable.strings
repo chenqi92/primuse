@@ -8265,11 +8265,12 @@
 "player_header_button_style_glass_circle" = "Cam Daire";
 "player_progress_opacity" = "İlerleme Çubuğu Opaklığı";
 "player_volume_opacity" = "Ses Çubuğu Opaklığı";
-"player_airplay_bluetooth_glyph_title" = "Bluetooth Kulaklık Simgesi";
-"player_airplay_bluetooth_glyph_footer" = "Otomatik mod, kulak içi ve kafa üstü kulaklıkları adına göre ayırt eder; genel Bluetooth kulaklıklar için varsayılan simge de seçebilirsiniz.";
+"player_airplay_bluetooth_glyph_title" = "Bluetooth Cihaz Simgesi";
+"player_airplay_bluetooth_glyph_footer" = "Otomatik mod, kulak içi ve kafa üstü kulaklıkları ve hoparlörleri adına göre ayırt eder; genel Bluetooth cihazlar için varsayılan simge de seçebilirsiniz.";
 "player_airplay_bluetooth_glyph_auto" = "Otomatik";
 "player_airplay_bluetooth_glyph_earbuds" = "Kulak İçi";
 "player_airplay_bluetooth_glyph_headphones" = "Kafa Üstü";
+"player_airplay_bluetooth_glyph_speaker" = "Hoparlör";
 "player_airplay_icon_opacity" = "AirPlay Simgesi Opaklığı";
 "player_audio_info_style_title" = "Etiket Stili";
 "player_audio_info_style_outlined" = "Çerçeveli";

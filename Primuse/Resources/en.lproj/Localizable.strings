@@ -8121,11 +8121,12 @@
 "player_header_button_style_glass_circle" = "Glass Circle";
 "player_progress_opacity" = "Progress Bar Opacity";
 "player_volume_opacity" = "Volume Bar Opacity";
-"player_airplay_bluetooth_glyph_title" = "Bluetooth Headphone Icon";
-"player_airplay_bluetooth_glyph_footer" = "Automatic distinguishes common earbuds and over-ear headphones by name, or choose a default icon for generic Bluetooth headphones.";
+"player_airplay_bluetooth_glyph_title" = "Bluetooth Device Icon";
+"player_airplay_bluetooth_glyph_footer" = "Automatic distinguishes common earbuds, over-ear headphones and speakers by name, or choose a default icon for generic Bluetooth devices.";
 "player_airplay_bluetooth_glyph_auto" = "Automatic";
 "player_airplay_bluetooth_glyph_earbuds" = "Earbuds";
 "player_airplay_bluetooth_glyph_headphones" = "Headphones";
+"player_airplay_bluetooth_glyph_speaker" = "Speaker";
 "player_airplay_icon_opacity" = "AirPlay Icon Opacity";
 "player_audio_info_style_title" = "Badge Style";
 "player_audio_info_style_outlined" = "Outlined";

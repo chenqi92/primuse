@@ -8359,11 +8359,12 @@
 "player_header_button_style_glass_circle" = "유리 원형";
 "player_progress_opacity" = "진행 막대 불투명도";
 "player_volume_opacity" = "음량 막대 불투명도";
-"player_airplay_bluetooth_glyph_title" = "Bluetooth 헤드폰 아이콘";
-"player_airplay_bluetooth_glyph_footer" = "자동은 기기 이름으로 이어버드와 헤드폰을 구분하며, 일반 Bluetooth 헤드폰의 기본 아이콘을 직접 지정할 수도 있습니다.";
+"player_airplay_bluetooth_glyph_title" = "Bluetooth 기기 아이콘";
+"player_airplay_bluetooth_glyph_footer" = "자동은 기기 이름으로 이어버드, 헤드폰, 스피커를 구분하며, 일반 Bluetooth 기기의 기본 아이콘을 직접 지정할 수도 있습니다.";
 "player_airplay_bluetooth_glyph_auto" = "자동";
 "player_airplay_bluetooth_glyph_earbuds" = "이어버드";
 "player_airplay_bluetooth_glyph_headphones" = "헤드폰";
+"player_airplay_bluetooth_glyph_speaker" = "스피커";
 "player_airplay_icon_opacity" = "AirPlay 아이콘 불투명도";
 "player_audio_info_style_title" = "배지 스타일";
 "player_audio_info_style_outlined" = "테두리";

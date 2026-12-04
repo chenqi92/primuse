@@ -8265,11 +8265,12 @@
 "player_header_button_style_glass_circle" = "دائرة زجاجية";
 "player_progress_opacity" = "شفافية شريط التقدم";
 "player_volume_opacity" = "شفافية شريط الصوت";
-"player_airplay_bluetooth_glyph_title" = "أيقونة سماعات Bluetooth";
-"player_airplay_bluetooth_glyph_footer" = "يميز الوضع التلقائي بين السماعات داخل الأذن وسماعات الرأس حسب الاسم، أو اختر أيقونة افتراضية لسماعات Bluetooth العامة.";
+"player_airplay_bluetooth_glyph_title" = "أيقونة جهاز Bluetooth";
+"player_airplay_bluetooth_glyph_footer" = "يميز الوضع التلقائي بين السماعات داخل الأذن وسماعات الرأس ومكبرات الصوت حسب الاسم، أو اختر أيقونة افتراضية لأجهزة Bluetooth العامة.";
 "player_airplay_bluetooth_glyph_auto" = "تلقائي";
 "player_airplay_bluetooth_glyph_earbuds" = "داخل الأذن";
 "player_airplay_bluetooth_glyph_headphones" = "سماعة رأس";
+"player_airplay_bluetooth_glyph_speaker" = "مكبّر صوت";
 "player_airplay_icon_opacity" = "شفافية أيقونة AirPlay";
 "player_audio_info_style_title" = "نمط الشارة";
 "player_audio_info_style_outlined" = "بإطار";

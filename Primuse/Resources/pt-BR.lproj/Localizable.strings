@@ -8265,11 +8265,12 @@
 "player_header_button_style_glass_circle" = "Círculo vidro";
 "player_progress_opacity" = "Opacidade da barra de progresso";
 "player_volume_opacity" = "Opacidade da barra de volume";
-"player_airplay_bluetooth_glyph_title" = "Ícone de fones Bluetooth";
-"player_airplay_bluetooth_glyph_footer" = "Automático diferencia fones intra-auriculares e headsets pelo nome, ou escolha um ícone padrão para fones Bluetooth genéricos.";
+"player_airplay_bluetooth_glyph_title" = "Ícone do dispositivo Bluetooth";
+"player_airplay_bluetooth_glyph_footer" = "Automático diferencia fones intra-auriculares, headsets e caixas de som pelo nome, ou escolha um ícone padrão para dispositivos Bluetooth genéricos.";
 "player_airplay_bluetooth_glyph_auto" = "Automático";
 "player_airplay_bluetooth_glyph_earbuds" = "Intra-auriculares";
 "player_airplay_bluetooth_glyph_headphones" = "Headset";
+"player_airplay_bluetooth_glyph_speaker" = "Caixa de som";
 "player_airplay_icon_opacity" = "Opacidade do ícone AirPlay";
 "player_audio_info_style_title" = "Estilo do selo";
 "player_audio_info_style_outlined" = "Contorno";

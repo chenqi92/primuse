@@ -8359,11 +8359,12 @@
 "player_header_button_style_glass_circle" = "Cercle verre";
 "player_progress_opacity" = "Opacité de la barre de progression";
 "player_volume_opacity" = "Opacité de la barre de volume";
-"player_airplay_bluetooth_glyph_title" = "Icône des écouteurs Bluetooth";
-"player_airplay_bluetooth_glyph_footer" = "Automatique distingue écouteurs et casques courants d’après leur nom, ou choisissez une icône par défaut pour les appareils Bluetooth génériques.";
+"player_airplay_bluetooth_glyph_title" = "Icône de l’appareil Bluetooth";
+"player_airplay_bluetooth_glyph_footer" = "Automatique distingue écouteurs, casques et enceintes courants d’après leur nom, ou choisissez une icône par défaut pour les appareils Bluetooth génériques.";
 "player_airplay_bluetooth_glyph_auto" = "Automatique";
 "player_airplay_bluetooth_glyph_earbuds" = "Écouteurs";
 "player_airplay_bluetooth_glyph_headphones" = "Casque";
+"player_airplay_bluetooth_glyph_speaker" = "Enceinte";
 "player_airplay_icon_opacity" = "Opacité de l’icône AirPlay";
 "player_audio_info_style_title" = "Style du badge";
 "player_audio_info_style_outlined" = "Contour";

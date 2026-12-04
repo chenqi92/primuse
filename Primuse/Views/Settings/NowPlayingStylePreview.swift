@@ -989,9 +989,7 @@ private struct MusicPortraitPreviewScreen: View {
             coverLayout.showsStatusItem($0) && ($0 != .activity || showsActivity)
         }
         let hidesOutputSymbol = airPlayShowsOutputDevice && coverLayout.bar.contains(.airPlay)
-        let previewOutputSymbol = PlayerAppearancePreferences.airPlayBluetoothGlyph(rawValue: airPlayBluetoothGlyphRawValue) == .earbuds
-            ? "earbuds"
-            : "headphones"
+        let previewOutputSymbol = PlayerAppearancePreferences.airPlayBluetoothGlyph(rawValue: airPlayBluetoothGlyphRawValue).previewSymbolName
         return PlayerStatusItemsRow(items: shown) { item in
             if item == .activity {
                 PlayerActivityStatusView(status: .init(
@@ -1043,9 +1041,7 @@ private struct MusicPortraitPreviewScreen: View {
                 let tint = style == .header ? appearance.secondary : appearance.tertiary
                 if action == .airPlay {
                     let bluetoothPref = PlayerAppearancePreferences.airPlayBluetoothGlyph(rawValue: airPlayBluetoothGlyphRawValue)
-                    let symbol = airPlayShowsOutputDevice
-                        ? (bluetoothPref == .earbuds ? "earbuds" : "headphones")
-                        : "airplayaudio"
+                    let symbol = airPlayShowsOutputDevice ? bluetoothPref.previewSymbolName : "airplayaudio"
                     let resolvedOpacity = PlayerTrackOpacityPolicy.airPlayOpacity(
                         stored: airPlayIconOpacity,
                         usesIncreasedContrast: colorSchemeContrast == .increased

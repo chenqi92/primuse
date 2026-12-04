@@ -8265,11 +8265,12 @@
 "player_header_button_style_glass_circle" = "Скляне коло";
 "player_progress_opacity" = "Непрозорість смуги прогресу";
 "player_volume_opacity" = "Непрозорість смуги гучності";
-"player_airplay_bluetooth_glyph_title" = "Значок Bluetooth-навушників";
-"player_airplay_bluetooth_glyph_footer" = "Автоматично розрізняє вкладки й накладні навушники за назвою, або оберіть типовий значок для звичайних Bluetooth-навушників.";
+"player_airplay_bluetooth_glyph_title" = "Значок Bluetooth-пристрою";
+"player_airplay_bluetooth_glyph_footer" = "Автоматично розрізняє вкладки, накладні навушники й колонки за назвою, або оберіть типовий значок для звичайних Bluetooth-пристроїв.";
 "player_airplay_bluetooth_glyph_auto" = "Автоматично";
 "player_airplay_bluetooth_glyph_earbuds" = "Вкладки";
 "player_airplay_bluetooth_glyph_headphones" = "Накладні";
+"player_airplay_bluetooth_glyph_speaker" = "Колонка";
 "player_airplay_icon_opacity" = "Непрозорість значка AirPlay";
 "player_audio_info_style_title" = "Стиль мітки";
 "player_audio_info_style_outlined" = "Контур";
