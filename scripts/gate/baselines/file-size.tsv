@@ -25,7 +25,7 @@ Primuse/Services/Audio/KaraokeSession.swift	2075
 Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1464
 Primuse/Services/Audio/StreamingDownloadDecoder.swift	1315
 Primuse/Services/Cloud/CloudKitSyncService.swift	4924
-Primuse/Services/Cloud/LibrarySnapshotSync.swift	2173
+Primuse/Services/Cloud/LibrarySnapshotSync.swift	2056
 Primuse/Services/DLNA/DLNARendererService.swift	3544
 Primuse/Services/FullscreenPlayerEffectSettings.swift	2101
 Primuse/Services/Library/LocalImportService.swift	1383
@@ -209,10 +209,10 @@ PrimuseKit/Tests/PrimuseKitTests/Streaming/StreamResolverTests.swift	1521
 PrimuseKit/Tests/PrimuseKitTests/Streaming/SynologyAudioStationTests.swift	1237
 PrimuseMacTests/MacResourceRegressionTests.swift	2097
 PrimuseTV/Audio/TVAudioEngine.swift	3011
-PrimuseTV/Audio/TVPlaybackCoordinator.swift	3751
+PrimuseTV/Audio/TVPlaybackCoordinator.swift	3735
 PrimuseTV/Model/TVArtwork.swift	2077
 PrimuseTV/Model/TVServerFeedbackService.swift	1199
-PrimuseTV/Model/TVStore.swift	10359
+PrimuseTV/Model/TVStore.swift	10279
 PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1062
 PrimuseTV/Services/Protocol/TVSourceScanner.swift	3572
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035
@@ -225,11 +225,11 @@ PrimuseTV/Views/TVNowPlayingView.swift	2749
 PrimuseTV/Views/TVOptionsView.swift	1801
 PrimuseTV/Views/TVPodcastsView.swift	1818
 PrimuseTV/Views/TVRadioManagement.swift	1073
-PrimuseTV/Views/TVRoot.swift	1604
+PrimuseTV/Views/TVRoot.swift	1563
 PrimuseTV/Views/TVSearchView.swift	1106
 PrimuseTV/Views/TVSettingsView.swift	3089
-PrimuseTV/Views/TVSourceFormView.swift	2324
-PrimuseTV/Views/TVSourcesView.swift	1744
+PrimuseTV/Views/TVSourceFormView.swift	2259
+PrimuseTV/Views/TVSourcesView.swift	1688
 PrimuseTVTests/TVLibraryStateTests.swift	2476
 PrimuseTVTests/TVMetadataParityTests.swift	1342
 PrimuseTVTests/TVPlaybackInteractionPolicyTests.swift	2769

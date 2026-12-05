@@ -23,6 +23,16 @@ extension TVStore {
         await clearRecentlyDeletedSources(ids: deletedSources.map(\.id), automatic: false)
     }
 
+    /// 别的设备删掉、同步过来、删除已满 30 天的,和 iPhone、Mac 的最近删除同一个期限,启动引导时清一次。
+    func clearExpiredRecentlyDeletedSources(now: Date = Date()) async {
+        let tombstones = sourcesStore.allSources.filter(\.isDeleted).map { (sourceID: $0.id, deletedAt: $0.deletedAt) }
+        let expired = RecentlyDeletedSourceClearPolicy.expiredDeletedElsewhere(
+            tombstones, marks: recentlyDeletedClearMarks, now: now
+        )
+        guard !expired.isEmpty else { return }
+        await clearRecentlyDeletedSources(ids: expired, automatic: true)
+    }
+
     @discardableResult
     private func clearRecentlyDeletedSources(ids: [String], automatic: Bool) async -> (cleared: Int, failed: Int) {
         guard canMutateLibrary, !ids.isEmpty else { return (0, ids.count) }

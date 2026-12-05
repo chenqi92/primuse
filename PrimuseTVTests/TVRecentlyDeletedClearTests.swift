@@ -86,5 +86,27 @@ final class TVRecentlyDeletedClearTests: XCTestCase {
         // 换一个实例(下次启动)照样不出现。
         XCTAssertTrue(fixture.store().deletedSources.isEmpty)
     }
+
+    func testOnlyTombstonesOlderThanTheRetentionWindowAreClearedAutomatically() async throws {
+        let removedHere = MusicSource(id: "removed-here", name: "Removed", type: .smb, host: "nas2.invalid")
+        let fixture = try await makeFixture(
+            sources: [
+                removedHere,
+                tombstone("old", deletedDaysAgo: Double(RecoverableDeletionPolicy.retentionDays) + 10),
+                tombstone("recent", deletedDaysAgo: 3),
+            ],
+            removedHere: ["removed-here"]
+        )
+        defer { fixture.cleanup() }
+        let store = fixture.store()
+        await fixture.library.whenReady()
+
+        await store.clearExpiredRecentlyDeletedSources()
+        XCTAssertEqual(Set(store.deletedSources.map(\.id)), ["removed-here", "recent"])
+        _ = await fixture.library.persistNowAndWait()
+        await fixture.library.waitForCatalogMirror()
+        XCTAssertNil(fixture.library.storedSong(id: "song-old"))
+        XCTAssertNotNil(fixture.library.storedSong(id: "song-recent"))
+    }
 }
 #endif

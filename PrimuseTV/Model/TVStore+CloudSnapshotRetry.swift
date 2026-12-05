@@ -31,6 +31,9 @@ extension TVStore {
         injectDebugCredential()   // 先注入,避免与自动播放钩子竞态(CloudKit await 期间)
         #endif
         await prepareLocalLibrary()
+        // 别的设备删掉满 30 天的音乐源,和 iPhone、Mac 的最近删除一样自动清掉(只动这台电视)。
+        // 不挡引导;装快照期间它自己会跳过,下次引导再清。
+        Task { await clearExpiredRecentlyDeletedSources() }
         // 总开关关掉后就不该再向 iCloud 要东西 —— 整库快照不属于任何一个
         // channel,`downloadTVPayload()` 自己不看这个开关,只能在这里挡。
         // 局域网扫码直传走 `applyLANPayload`,不经过这里,不受影响。

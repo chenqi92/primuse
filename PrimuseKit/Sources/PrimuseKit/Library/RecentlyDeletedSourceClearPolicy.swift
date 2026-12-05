@@ -29,4 +29,19 @@ public enum RecentlyDeletedSourceClearPolicy {
         guard let markedDeletion = mark.deletedAt, let deletedAt else { return true }
         return deletedAt <= markedDeletion
     }
+
+    /// 自动清除:只管别的设备删掉、同步过来的那一类,删除满 `RecoverableDeletionPolicy.retentionDays` 天
+    /// (和 iPhone、Mac 的最近删除同一个期限);没有删除时间的不清,只在这台电视上移除的不清。
+    public static func expiredDeletedElsewhere(
+        _ tombstones: [(sourceID: String, deletedAt: Date?)],
+        marks: [String: ClearedSourceMark],
+        now: Date = Date()
+    ) -> [String] {
+        let threshold = RecoverableDeletionPolicy.pruneThreshold(now: now)
+        return tombstones.compactMap { item in
+            guard let deletedAt = item.deletedAt, deletedAt < threshold,
+                  !isCleared(sourceID: item.sourceID, deletedAt: deletedAt, marks: marks) else { return nil }
+            return item.sourceID
+        }
+    }
 }
