@@ -269,6 +269,15 @@ final class LibraryCatalogHost {
         return ok
     }
 
+    /// 主线程上的 async 调用方读目录之前用,代替 `flushAuthoritativeWritesSync()`:等目录确认到此刻交来的最后一批
+    /// 歌曲写入,不占着主线程。同步冲洗要在调用方线程上等工作队列把手头那批连同积压的写全做完,大曲库一轮扫描
+    /// 交来几十万首新歌时要等几分钟,退到后台被系统结束时也结束不了(0x8BADF00D)。
+    /// false:等到上限还有没写进目录的(此刻读到的缺最近交来的歌);目录不跟写(停下、出错)时没有要等的,给 true。
+    func catchUpWithQueuedWrites() async -> Bool {
+        if await waitUntilAuthoritativeWritesCommitted(throughSequence: pendingWrites.lastSequence) { return true }
+        return pendingWrites.pendingCount == 0
+    }
+
     func replaceAllAuthoritativeSongsSync(
         _ songs: [Song],
         snapshotImportID: String? = nil,

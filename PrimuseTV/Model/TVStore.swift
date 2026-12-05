@@ -5705,8 +5705,8 @@ extension TVStore {
             ) else { return }
             applier.finish()
             guard applyFence() else { return }
-            _ = ServerPlaylistMirror.apply(snapshot: snapshot, source: source, library: library,
-                                           readRevision: applier.readRevision)
+            _ = await ServerPlaylistMirror.applyOffMain(snapshot: snapshot, source: source, library: library,
+                                                        readRevision: applier.readRevision, fence: applyFence)
         } catch {
             if OperationCancellationPolicy.isCancellation(error) { return }
             // 歌单镜像是扫描的附加步骤,失败不能把已经成功的扫描算作失败。
@@ -5759,12 +5759,12 @@ extension TVStore {
                 plog("\(context) stage=apply result=skipped reason=stale-scan")
                 return
             }
-            _ = ServerPlaylistMirror.apply(
+            _ = await ServerPlaylistMirror.applyOffMain(
                 snapshot: ServerPlaylistSnapshot(
                     playlists: snapshot.playlists.map { Self.serverPlaylist($0, sourceID: source.id) },
                     failedPlaylistIDs: snapshot.failedPlaylistIDs,
                     isIndexComplete: snapshot.isIndexComplete
-                ), source: source, library: library
+                ), source: source, library: library, fence: applyFence
             )
         } catch {
             if OperationCancellationPolicy.isCancellation(error) {
