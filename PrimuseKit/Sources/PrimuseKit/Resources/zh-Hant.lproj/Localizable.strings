@@ -256,7 +256,7 @@
 "ext.tv.sources.removeTitle"               = "移除音樂來源?";
 "ext.tv.sources.remove"                    = "移除";
 "ext.tv.sources.cancel"                    = "取消";
-"ext.tv.sources.removeBody"                = "「%@」會從這台 Apple TV 上移除，放進回收筒，隨時可以復原；iPhone 和 Mac 上的這個音樂來源不受影響。";
+"ext.tv.sources.removeBody"                = "「%@」會從這台 Apple TV 上移除，放進「最近刪除」，隨時可以復原；iPhone 和 Mac 上的這個音樂來源不受影響。";
 "ext.tv.sources.testConnection"            = "測試連線";
 "ext.tv.sources.ok"                        = "好";
 "ext.tv.sources.scanTitle"                 = "從 iPhone 傳入資料庫";
@@ -314,7 +314,7 @@
 "ext.tv.topShelf.library"                  = "資料庫";
 "ext.tv.test.resultBody"                   = "「%1$@」\n%2$@";
 "ext.tv.sources.addOnTV"                  = "在 Apple TV 上手動加入";
-"ext.tv.sources.recycleBin"               = "回收筒";
+"ext.tv.sources.recycleBin"               = "最近刪除";
 "ext.tv.sources.confirmCode"              = "確認碼";
 "ext.tv.sources.confirmCodeHint"          = "請確認手機上顯示相同短碼後再傳送。";
 "ext.tv.sources.editConnection"           = "編輯連線";
@@ -565,6 +565,9 @@
 "ext.tv.sources.recycleTitle" = "最近刪除";
 "ext.tv.sources.recycleEmpty" = "沒有最近刪除的音樂來源。";
 "ext.tv.sources.restore" = "復原";
+"ext.tv.sources.recycleExplanation" = "在這台 Apple TV 上移除的音樂來源，和在其他裝置上刪除後同步過來的音樂來源，都會先放在這裡。按一下就能復原。";
+"ext.tv.sources.recycleRemovedHere" = "在這台 Apple TV 上移除";
+"ext.tv.sources.recycleDeletedElsewhere" = "在其他裝置上刪除";
 "ext.tv.search.clear" = "清除";
 "ext.tv.scan.fullLibrary" = "%@ · 完整曲庫";
 "ext.tv.scan.serverCatalogTitle" = "掃描伺服器音樂曲庫";

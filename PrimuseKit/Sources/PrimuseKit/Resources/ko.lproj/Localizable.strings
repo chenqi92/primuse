@@ -259,7 +259,7 @@
 "ext.tv.sources.removeTitle"               = "소스를 제거하시겠습니까?";
 "ext.tv.sources.remove"                    = "제거";
 "ext.tv.sources.cancel"                    = "취소";
-"ext.tv.sources.removeBody"                = "「%@」이(가) 이 Apple TV에서 제거되어 휴지통으로 이동합니다. 언제든지 복원할 수 있으며, iPhone과 Mac의 이 소스에는 영향을 주지 않습니다.";
+"ext.tv.sources.removeBody"                = "「%@」이(가) 이 Apple TV에서 제거되어 '최근 삭제된 항목'으로 이동합니다. 언제든지 복원할 수 있으며, iPhone과 Mac의 이 소스에는 영향을 주지 않습니다.";
 "ext.tv.sources.testConnection"            = "연결 테스트";
 "ext.tv.sources.ok"                        = "확인";
 "ext.tv.sources.scanTitle"                 = "iPhone에서 보관함 전송";
@@ -317,7 +317,7 @@
 "ext.tv.topShelf.library"                  = "보관함";
 "ext.tv.test.resultBody"                   = "「%1$@」\n%2$@";
 "ext.tv.sources.addOnTV"                  = "Apple TV에서 추가";
-"ext.tv.sources.recycleBin"               = "휴지통";
+"ext.tv.sources.recycleBin"               = "최근 삭제된 항목";
 "ext.tv.sources.confirmCode"              = "확인 코드";
 "ext.tv.sources.confirmCodeHint"          = "전송하기 전에 휴대전화에 같은 짧은 코드가 표시되는지 확인하세요.";
 "ext.tv.sources.editConnection"           = "연결 편집";
@@ -568,6 +568,9 @@
 "ext.tv.sources.recycleTitle" = "최근 삭제됨";
 "ext.tv.sources.recycleEmpty" = "최근 삭제된 음악 소스가 없습니다.";
 "ext.tv.sources.restore" = "복원";
+"ext.tv.sources.recycleExplanation" = "이 Apple TV에서 제거한 소스와 다른 기기에서 삭제된 소스가 여기에 보관됩니다. 선택하면 복원됩니다.";
+"ext.tv.sources.recycleRemovedHere" = "이 Apple TV에서 제거됨";
+"ext.tv.sources.recycleDeletedElsewhere" = "다른 기기에서 삭제됨";
 "ext.tv.search.clear" = "지우기";
 "ext.tv.scan.fullLibrary" = "%@ · 전체 보관함";
 "ext.tv.scan.serverCatalogTitle" = "서버 음악 보관함 스캔";

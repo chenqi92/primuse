@@ -2238,62 +2238,6 @@ enum TVOneTimeCodePolicy {
     }
 }
 
-// MARK: - 回收站
-
-struct TVRecycleBinView: View {
-    @Environment(TVStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ZStack {
-            TVAmbientBackdrop(tint: TVColor.brand, tint2: TVColor.brandSecondary, strength: 0.35)
-            TVColor.bg.opacity(0.38).ignoresSafeArea()
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    TVEyebrow(text: PMString("ext.tv.sources.recycleBin"))
-                    Text(PMString("ext.tv.sources.recycleTitle"))
-                        .tvFont(.pageTitle)
-                        .foregroundStyle(TVColor.text)
-                        .padding(.bottom, 8)
-                    let deleted = store.deletedSources
-                    if deleted.isEmpty {
-                        TVEmptyState(
-                            icon: "trash",
-                            title: PMString("ext.tv.sources.recycleEmpty"),
-                            subtitle: ""
-                        )
-                        .frame(minHeight: 520)
-                    } else {
-                        ForEach(deleted) { s in
-                            TVFocusButton(radius: TVRadius.card, scale: 1.0, lift: 0,
-                                          action: { store.restoreSource(s.id) }) { focused in
-                                HStack(spacing: 18) {
-                                    Image(systemName: s.iconName).font(.system(size: 22, weight: .semibold))
-                                        .foregroundStyle(.white).frame(width: 46, height: 46)
-                                        .background(s.color, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(s.name).tvFont(.rowTitle).foregroundStyle(TVColor.text)
-                                        Text(s.type.uppercased()).tvFont(.meta, design: .monospaced).foregroundStyle(TVColor.textFaint)
-                                    }
-                                    Spacer(minLength: 0)
-                                    Label(PMString("ext.tv.sources.restore"), systemImage: "arrow.uturn.backward")
-                                        .tvFont(.caption, weight: .semibold)
-                                        .foregroundStyle(focused ? TVColor.ok : TVColor.textFaint)
-                                }
-                                .padding(.horizontal, 22).padding(.vertical, 16).frame(maxWidth: .infinity)
-                                .background(focused ? TVColor.surfaceStrong : TVColor.card)
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: 900, alignment: .leading)
-                .padding(.horizontal, 120).padding(.vertical, 80)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-        }
-    }
-}
-
 /// 编辑页里的「通过 iCloud 同步」开关,下面一行说明关掉之后会怎样。
 private struct TVSourceICloudSyncSwitch: View {
     @Binding var isOn: Bool

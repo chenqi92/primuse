@@ -29,7 +29,7 @@ struct TVSourcesView: View {
     @State private var pendingSourceForm: TVSourceForm?
     @State private var pendingScanAfterSave: MusicSource?
     @State private var rereadSource: MusicSource?
-    @State private var recycleBin = false           // 回收站
+    @State private var recycleBin = false           // 最近删除(以前叫回收站)
     @State private var showTransfer = false
     @State private var showsMetadata = false
     @State private var showsPalveniConnect = false
@@ -1103,28 +1103,35 @@ private struct TVLocalRemovalsView: View {
     var body: some View {
         // 只数个数,排除表本身是被观察的:扫描发现同一路径换了新文件时会撤掉记录,据此重算分组。
         let ledgerCount = store.library.locallyRemovedCount(forSourceID: source.id)
-        ZStack {
-            TVAmbientBackdrop(tint: source.color, tint2: TVColor.brandSecondary, strength: 0.4)
-            TVColor.bg.opacity(0.5).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 24) {
-                header
-                Rectangle().fill(TVColor.divider).frame(height: 1)
-                if items.isEmpty {
-                    if hasLoaded {
-                        Text("local_removals_empty")
-                            .tvFont(.rowTitle)
-                            .foregroundStyle(TVColor.textMuted)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-                } else {
-                    list
-                }
+        TVRecoveryPanel(
+            tint: source.color,
+            title: String(localized: "local_removals_title"),
+            subtitle: "\(source.name) · \(String(format: String(localized: "local_removals_source_row_format"), loadedCount))",
+            explanation: String(localized: "tv_local_removals_explanation")
+        ) {
+            TVPillButton(
+                title: String(localized: "local_removals_restore_all"),
+                systemImage: "arrow.uturn.backward.circle.fill",
+                style: .solid,
+                focusBinding: $focusedID,
+                focusID: Self.restoreAllFocusID
+            ) { confirmsRestoreAll = true }
+            .disabled(loadedCount == 0)
+            TVPillButton(
+                title: String(localized: "done"),
+                systemImage: "xmark",
+                focusBinding: $focusedID,
+                focusID: Self.doneFocusID
+            ) { dismiss() }
+        } content: {
+            if !items.isEmpty {
+                list
+            } else if hasLoaded {
+                TVRecoveryEmptyState(
+                    icon: "arrow.uturn.backward.circle",
+                    title: String(localized: "local_removals_empty")
+                )
             }
-            .padding(44)
-            .frame(width: 1640, height: 900)
-            .tvPanel(radius: 26)
         }
         .onChange(of: ledgerCount, initial: true) { _, count in
             guard !hasLoaded || count != loadedCount else { return }
@@ -1152,45 +1159,6 @@ private struct TVLocalRemovalsView: View {
             Button("done", role: .cancel) {}
         } message: {
             Text(PMString("ext.tv.persistence.failed"))
-        }
-        .onExitCommand { dismiss() }
-    }
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: 32) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("local_removals_title")
-                    .tvFont(size: 36, weight: .bold, relativeTo: .title2)
-                    .foregroundStyle(TVColor.text)
-                Text(verbatim: "\(source.name) · \(String(format: String(localized: "local_removals_source_row_format"), loadedCount))")
-                    .tvFont(.caption, weight: .semibold)
-                    .foregroundStyle(TVColor.textMuted)
-                    .lineLimit(1)
-                Text("tv_local_removals_explanation")
-                    .tvFont(.caption)
-                    .foregroundStyle(TVColor.textFaint)
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 16) {
-                TVPillButton(
-                    title: String(localized: "local_removals_restore_all"),
-                    systemImage: "arrow.uturn.backward.circle.fill",
-                    style: .solid,
-                    focusBinding: $focusedID,
-                    focusID: Self.restoreAllFocusID
-                ) { confirmsRestoreAll = true }
-                .disabled(loadedCount == 0)
-                TVPillButton(
-                    title: String(localized: "done"),
-                    systemImage: "xmark",
-                    focusBinding: $focusedID,
-                    focusID: Self.doneFocusID
-                ) { dismiss() }
-            }
-            .fixedSize()
-            .focusSection()
         }
     }
 
@@ -1246,35 +1214,23 @@ private struct TVLocalRemovalsView: View {
         .padding(.horizontal, 6)
     }
 
-    /// 整行是一颗按钮(不缩放,全宽行缩放会被 ScrollView 横向裁掉描边);右侧「恢复」常驻,只按焦点换色。
     private func songRow(_ row: TVLocalRemovalSongRow, focusID: String) -> some View {
         TVFocusButton(
             radius: TVRadius.card, scale: 1, lift: 0,
             action: { restore([row.songID], from: focusID) },
             focusBinding: $focusedID, focusID: focusID
         ) { focused in
-            HStack(spacing: 20) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        TVSongOrdinal(number: row.ordinal, largestNumber: loadedCount)
-                        Text(verbatim: row.title)
-                            .tvFont(.rowTitle)
-                            .foregroundStyle(TVColor.text)
-                            .lineLimit(1)
-                    }
-                    Text(verbatim: row.detail)
-                        .tvFont(.caption)
-                        .foregroundStyle(TVColor.textFaint)
+            TVRecoveryRowLabel(detail: row.detail, actionTitle: String(localized: "restore"), focused: focused) {
+                EmptyView()
+            } title: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    TVSongOrdinal(number: row.ordinal, largestNumber: loadedCount)
+                    Text(verbatim: row.title)
+                        .tvFont(.rowTitle)
+                        .foregroundStyle(TVColor.text)
                         .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Label("restore", systemImage: "arrow.uturn.backward")
-                    .tvFont(.caption, weight: .semibold)
-                    .foregroundStyle(focused ? TVColor.ok : TVColor.textFaint)
-                    .fixedSize()
             }
-            .padding(.horizontal, 22).padding(.vertical, 14)
-            .background(focused ? TVColor.surfaceStrong : TVColor.surfaceSubtle)
         }
     }
 

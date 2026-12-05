@@ -378,6 +378,7 @@
 		19134E97212AA714E85CDF83 /* SourceStorageSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FC0534F2C1C492DC4468271 /* SourceStorageSection.swift */; };
 		1915525554F289A98B5B20DC /* KaraokeStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A193969AEB37D85A2C3D824B /* KaraokeStageView.swift */; };
 		192109CD511789F121D672F5 /* LibraryHubAlbumFallback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 635FA5CB2748326EA95CB4A0 /* LibraryHubAlbumFallback.swift */; };
+		1921FF9A236664A065CCB256 /* TVRecycleBinView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5CA2A070E25368A65DEFA0 /* TVRecycleBinView.swift */; };
 		193463D65D5D8855FB50984D /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 449E8C72C7990DCAAE0C289F /* Localizable.strings */; };
 		19472EC52FE191F45AF1BE2F /* HomeReleasedLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0656312048145CDB3CD825 /* HomeReleasedLibraryTests.swift */; };
 		195625F2567DFD42CB036420 /* AppleMusicNowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCADF5909EF82CB7F02FB896 /* AppleMusicNowPlayingView.swift */; };
@@ -5538,6 +5539,7 @@
 		7D12FD2DACE3A31914320EC5 /* SourceManager+ServerIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SourceManager+ServerIdentity.swift"; sourceTree = "<group>"; };
 		7D1EF4097E9AFF19841BC7A0 /* ar */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ar; path = ar.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		7D408560A0B01E5F3239221C /* ImmersiveKineticRhythmChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveKineticRhythmChart.swift; sourceTree = "<group>"; };
+		7D5CA2A070E25368A65DEFA0 /* TVRecycleBinView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVRecycleBinView.swift; sourceTree = "<group>"; };
 		7D86538AD37BA59C267F1B20 /* QnapAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QnapAPI.swift; sourceTree = "<group>"; };
 		7DC4B1408C0A919858A4CDE3 /* pl */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = pl; path = pl.lproj/AudioCalibration.strings; sourceTree = "<group>"; };
 		7DE821E9CA0447CBC1A82006 /* MetadataBackfillNetworkPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataBackfillNetworkPolicy.swift; sourceTree = "<group>"; };
@@ -10115,6 +10117,7 @@
 				17619205E3E09E1E57C7277F /* TVQRCode.swift */,
 				01A3E8F6656778B940F633F3 /* TVQueueView.swift */,
 				86720E1856342283BB38E8AF /* TVRadioManagement.swift */,
+				7D5CA2A070E25368A65DEFA0 /* TVRecycleBinView.swift */,
 				AB04F078E614C4A9BB6BE3BE /* TVRemoteAndKeyboardShortcuts.swift */,
 				A838C1C1D523CAD6E766726A /* TVRoot.swift */,
 				80464460F8B6E1ACA91B21E2 /* TVScanFlowView.swift */,
@@ -13754,6 +13757,7 @@
 				A2E01FF23E1E76B17C9EB312 /* TVQRCode.swift in Sources */,
 				7556EAFB8DAAC196BE324DA8 /* TVQueueView.swift in Sources */,
 				4096C8114147AC6D0928A6E6 /* TVRadioManagement.swift in Sources */,
+				1921FF9A236664A065CCB256 /* TVRecycleBinView.swift in Sources */,
 				CA5F259C3193C4977BF1B199 /* TVRemoteAndKeyboardShortcuts.swift in Sources */,
 				1141061BF586FC2205B66528 /* TVReplayGain.swift in Sources */,
 				40A1DD6DAA895456631BCB43 /* TVResolvedRadioStream.swift in Sources */,

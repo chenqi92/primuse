@@ -259,7 +259,7 @@
 "ext.tv.sources.removeTitle"               = "Quelle entfernen?";
 "ext.tv.sources.remove"                    = "Entfernen";
 "ext.tv.sources.cancel"                    = "Abbrechen";
-"ext.tv.sources.removeBody"                = "„%@“ wird von diesem Apple TV entfernt und in den Papierkorb verschoben, aus dem du sie jederzeit wiederherstellen kannst. Die Quelle auf iPhone und Mac bleibt unverändert.";
+"ext.tv.sources.removeBody"                = "„%@“ wird von diesem Apple TV entfernt und nach „Zuletzt gelöscht“ verschoben, wo du sie jederzeit wiederherstellen kannst. Die Quelle auf iPhone und Mac bleibt unverändert.";
 "ext.tv.sources.testConnection"            = "Verbindung testen";
 "ext.tv.sources.ok"                        = "OK";
 "ext.tv.sources.scanTitle"                 = "Mediathek vom iPhone übertragen";
@@ -317,7 +317,7 @@
 "ext.tv.topShelf.library"                  = "Mediathek";
 "ext.tv.test.resultBody"                   = "„%1$@“\n%2$@";
 "ext.tv.sources.addOnTV"                  = "Auf Apple TV hinzufügen";
-"ext.tv.sources.recycleBin"               = "Papierkorb";
+"ext.tv.sources.recycleBin"               = "Zuletzt gelöscht";
 "ext.tv.sources.confirmCode"              = "Bestätigungscode";
 "ext.tv.sources.confirmCodeHint"          = "Vergewissere dich vor dem Senden, dass auf dem iPhone derselbe Kurzcode angezeigt wird.";
 "ext.tv.sources.editConnection"           = "Verbindung bearbeiten";
@@ -568,6 +568,9 @@
 "ext.tv.sources.recycleTitle" = "Zuletzt gelöscht";
 "ext.tv.sources.recycleEmpty" = "Es gibt keine zuletzt gelöschten Musikquellen.";
 "ext.tv.sources.restore" = "Wiederherstellen";
+"ext.tv.sources.recycleExplanation" = "Hier landen Quellen, die du von diesem Apple TV entfernt hast, und Quellen, die auf deinen anderen Geräten gelöscht wurden. Wähle eine aus, um sie wiederherzustellen.";
+"ext.tv.sources.recycleRemovedHere" = "Von diesem Apple TV entfernt";
+"ext.tv.sources.recycleDeletedElsewhere" = "Auf einem anderen Gerät gelöscht";
 "ext.tv.search.clear" = "Löschen";
 "ext.tv.scan.fullLibrary" = "%@ · Gesamte Mediathek";
 "ext.tv.scan.serverCatalogTitle" = "Musikmediathek des Servers scannen";

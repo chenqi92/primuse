@@ -259,7 +259,7 @@
 "ext.tv.sources.removeTitle"               = "Supprimer la source ?";
 "ext.tv.sources.remove"                    = "Supprimer";
 "ext.tv.sources.cancel"                    = "Annuler";
-"ext.tv.sources.removeBody"                = "« %@ » sera retirée de cette Apple TV et placée dans la corbeille, d’où vous pourrez la restaurer à tout moment. La source sur l’iPhone et le Mac n’est pas modifiée.";
+"ext.tv.sources.removeBody"                = "« %@ » sera retirée de cette Apple TV et placée dans Supprimés récemment, d’où vous pourrez la restaurer à tout moment. La source sur l’iPhone et le Mac n’est pas modifiée.";
 "ext.tv.sources.testConnection"            = "Tester la connexion";
 "ext.tv.sources.ok"                        = "OK";
 "ext.tv.sources.scanTitle"                 = "Transférer la bibliothèque depuis l’iPhone";
@@ -317,7 +317,7 @@
 "ext.tv.topShelf.library"                  = "Bibliothèque";
 "ext.tv.test.resultBody"                   = "« %1$@ »\n%2$@";
 "ext.tv.sources.addOnTV"                  = "Ajouter sur l’Apple TV";
-"ext.tv.sources.recycleBin"               = "Corbeille";
+"ext.tv.sources.recycleBin"               = "Supprimés récemment";
 "ext.tv.sources.confirmCode"              = "Code de confirmation";
 "ext.tv.sources.confirmCodeHint"          = "Vérifiez que le même code court s’affiche sur votre téléphone avant l’envoi.";
 "ext.tv.sources.editConnection"           = "Modifier la connexion";
@@ -568,6 +568,9 @@
 "ext.tv.sources.recycleTitle" = "Suppressions récentes";
 "ext.tv.sources.recycleEmpty" = "Aucune source musicale n’a été supprimée récemment.";
 "ext.tv.sources.restore" = "Restaurer";
+"ext.tv.sources.recycleExplanation" = "Les sources retirées de cette Apple TV et celles supprimées sur vos autres appareils sont conservées ici. Sélectionnez-en une pour la restaurer.";
+"ext.tv.sources.recycleRemovedHere" = "Retirée de cette Apple TV";
+"ext.tv.sources.recycleDeletedElsewhere" = "Supprimée sur un autre appareil";
 "ext.tv.search.clear" = "Effacer";
 "ext.tv.scan.fullLibrary" = "%@ · Bibliothèque complète";
 "ext.tv.scan.serverCatalogTitle" = "Analyser la bibliothèque musicale du serveur";

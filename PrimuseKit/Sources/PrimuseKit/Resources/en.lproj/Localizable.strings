@@ -257,7 +257,7 @@
 "ext.tv.sources.removeTitle"               = "Remove Source?";
 "ext.tv.sources.remove"                    = "Remove";
 "ext.tv.sources.cancel"                    = "Cancel";
-"ext.tv.sources.removeBody"                = "“%@” will be removed from this Apple TV and moved to the Recycle Bin, where you can restore it anytime. The source on your iPhone and Mac is not affected.";
+"ext.tv.sources.removeBody"                = "“%@” will be removed from this Apple TV and moved to Recently Deleted, where you can restore it anytime. The source on your iPhone and Mac is not affected.";
 "ext.tv.sources.testConnection"            = "Test Connection";
 "ext.tv.sources.ok"                        = "OK";
 "ext.tv.sources.scanTitle"                 = "Transfer Library from iPhone";
@@ -315,7 +315,7 @@
 "ext.tv.topShelf.library"                  = "Library";
 "ext.tv.test.resultBody"                   = "“%1$@”\n%2$@";
 "ext.tv.sources.addOnTV"                  = "Add on Apple TV";
-"ext.tv.sources.recycleBin"               = "Recycle Bin";
+"ext.tv.sources.recycleBin"               = "Recently Deleted";
 "ext.tv.sources.confirmCode"              = "Confirmation Code";
 "ext.tv.sources.confirmCodeHint"          = "Confirm that the same short code appears on your phone before sending.";
 "ext.tv.sources.editConnection"           = "Edit Connection";
@@ -566,6 +566,9 @@
 "ext.tv.sources.recycleTitle" = "Recently Deleted";
 "ext.tv.sources.recycleEmpty" = "There are no recently deleted music sources.";
 "ext.tv.sources.restore" = "Restore";
+"ext.tv.sources.recycleExplanation" = "Sources removed from this Apple TV, and sources deleted on your other devices, are kept here. Select one to restore it.";
+"ext.tv.sources.recycleRemovedHere" = "Removed from this Apple TV";
+"ext.tv.sources.recycleDeletedElsewhere" = "Deleted on another device";
 "ext.tv.search.clear" = "Clear";
 "ext.tv.scan.fullLibrary" = "%@ · Full Library";
 "ext.tv.scan.serverCatalogTitle" = "Scan the Server Music Library";

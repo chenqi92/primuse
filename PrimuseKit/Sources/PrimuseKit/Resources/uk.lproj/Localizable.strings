@@ -217,7 +217,7 @@
 "ext.tv.scan.serverCatalogTitle" = "Проскануйте музичну медіатеку сервера";
 "error.catalog.mediaEndpointMessage" = "Кінцева точка медіа: %@";
 "send_to_tv_credential_app_credentials" = "OAuth облікові дані програми";
-"ext.tv.sources.removeBody" = "«%@» буде прибрано з цього Apple TV і переміщено до Кошика, звідки його можна будь-коли відновити. Джерело на iPhone і Mac не змінюється.";
+"ext.tv.sources.removeBody" = "«%@» буде прибрано з цього Apple TV і переміщено до «Нещодавно видалені», звідки його можна будь-коли відновити. Джерело на iPhone і Mac не змінюється.";
 "src.displayName.fnMusic" = "Feiniu Music";
 "send_to_tv_error_no_detail" = "Додаткові відомості про помилку не повернуто.";
 "fnmusic_account_hint" = "Використовуйте обліковий запис, який може входити в Feiniu Music і має доступ до медіатеки.";
@@ -555,7 +555,7 @@
 "ext.tv.settings.remoteTips" = "Дистанційні поради";
 "ext.widget.stats.topThisMonth" = "Топ цього місяця";
 "ai_recommendation_intent_catalogRewind_detail" = "Надає пріоритет старішим випускам у вашій бібліотеці";
-"ext.tv.sources.recycleBin" = "Кошик";
+"ext.tv.sources.recycleBin" = "Нещодавно видалені";
 "ext.tv.sources.addSource" = "Додайте джерело";
 "ext.tv.playback.httpError" = "Сервер повернув HTTP %d";
 "ext.tv.sources.addOnTV" = "Додати на Apple TV";
@@ -687,6 +687,9 @@
 "theme_color_forest" = "Ліс";
 "ext.tv.settings.tip.menu.title" = "Меню / Назад";
 "ext.tv.sources.restore" = "Відновити";
+"ext.tv.sources.recycleExplanation" = "Тут зберігаються джерела, прибрані з цього Apple TV, і джерела, видалені на інших ваших пристроях. Виберіть джерело, щоб відновити його.";
+"ext.tv.sources.recycleRemovedHere" = "Прибрано з цього Apple TV";
+"ext.tv.sources.recycleDeletedElsewhere" = "Видалено на іншому пристрої";
 "error.fnConnect.invalidResponse" = "FN Connect повернув нерозпізнані дані.";
 "error.fnConnect.discoveryUnavailable" = "FN Connect наразі не може отримати адреси підключення для цього пристрою.";
 "error.fnConnect.musicServiceUnavailable" = "Адреса FN Connect відповіла, але перевірка сервісу Feiniu Music завершилася помилкою.";

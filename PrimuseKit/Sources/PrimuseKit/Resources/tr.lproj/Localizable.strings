@@ -217,7 +217,7 @@
 "ext.tv.scan.serverCatalogTitle" = "Sunucu Müzik Arşivini Tarayın";
 "error.catalog.mediaEndpointMessage" = "Medya uç noktası: %@";
 "send_to_tv_credential_app_credentials" = "OAuth uygulama kimlik bilgileri";
-"ext.tv.sources.removeBody" = "“%@” bu Apple TV’den kaldırılıp Geri Dönüşüm Kutusu’na taşınacak; istediğiniz zaman geri yükleyebilirsiniz. iPhone ve Mac’teki bu kaynak etkilenmez.";
+"ext.tv.sources.removeBody" = "“%@” bu Apple TV’den kaldırılıp Son silinenler’e taşınacak; istediğiniz zaman geri yükleyebilirsiniz. iPhone ve Mac’teki bu kaynak etkilenmez.";
 "src.displayName.fnMusic" = "Feiniu Music";
 "send_to_tv_error_no_detail" = "Hiçbir ek hata ayrıntısı döndürülmedi.";
 "fnmusic_account_hint" = "Feiniu Music'te oturum açabilen ve arşiv erişimi olan bir hesap kullanın.";
@@ -555,7 +555,7 @@
 "ext.tv.settings.remoteTips" = "Uzaktan İpuçları";
 "ext.widget.stats.topThisMonth" = "Bu ayın en iyileri";
 "ai_recommendation_intent_catalogRewind_detail" = "Arşivinizdeki eski yayınlara öncelik verir";
-"ext.tv.sources.recycleBin" = "Geri Dönüşüm Kutusu";
+"ext.tv.sources.recycleBin" = "Son silinenler";
 "ext.tv.sources.addSource" = "Kaynak Ekle";
 "ext.tv.playback.httpError" = "Sunucu HTTP %d'yi döndürdü";
 "ext.tv.sources.addOnTV" = "Apple TV'ye ekleyin";
@@ -687,6 +687,9 @@
 "theme_color_forest" = "Orman";
 "ext.tv.settings.tip.menu.title" = "Menü / Geri";
 "ext.tv.sources.restore" = "Geri yükle";
+"ext.tv.sources.recycleExplanation" = "Bu Apple TV’den kaldırdığınız kaynaklar ve diğer aygıtlarınızda silinen kaynaklar burada tutulur. Geri yüklemek için birini seçin.";
+"ext.tv.sources.recycleRemovedHere" = "Bu Apple TV’den kaldırıldı";
+"ext.tv.sources.recycleDeletedElsewhere" = "Başka bir aygıtta silindi";
 "error.fnConnect.invalidResponse" = "FN Connect tanınmayan verileri döndürdü.";
 "error.fnConnect.discoveryUnavailable" = "FN Connect şu anda bu cihazın bağlantı adreslerini alamıyor.";
 "error.fnConnect.musicServiceUnavailable" = "FN Connect adresi yanıt verdi ancak Feiniu Music hizmeti denetimi başarısız oldu.";
