@@ -103,7 +103,7 @@ extension PalveniConnectSignInOptions {
     /// 标识和这个 App 的 App Store 下载记录发给 Primuse 的服务和 Palveni Connect 服务器,用来把账号关联到
     /// 用户的 Apple 账户。和内置 AI 的同意分开存、分开撤回;撤回只是不再一键开启,不会让已登录的设备退出。
     public enum RemoteAccessConsent {
-        /// 本机 UserDefaults 里的键,跟着 iCloud 键值同步(和内置 AI 的同意一样,一个账号的设备一起生效)。
+        /// 本机 UserDefaults 里的键。每台设备各自同意,不经 iCloud 同步:同意页说的是「这台设备的标识」。
         public static let storageKey = "palveniConnect.remoteAccessConsent.v1"
         /// 同意页说明的内容有实质变化(多发了一类数据、换了用途)时加一,所有人重新确认一次。
         public static let currentVersion = 1

@@ -8701,7 +8701,6 @@
 "palveni_connect_data_relay_self_host" = "需要資料中繼時，可以自己部署 Palveni Connect 伺服器，在那裡開啟資料中繼。";
 "palveni_connect_remote_access_title" = "遠端存取";
 "palveni_connect_consent_withdraw" = "撤回同意";
-"palveni_connect_consent_sync_note" = "這個選擇會同步到登入同一 iCloud 帳號的其他裝置。";
 "palveni_connect_sign_in_operator_footer" = "這台伺服器的帳號由它的管理者建立，請用對方給你的使用者名稱和密碼登入。";
 "palveni_connect_link_conflict" = "你的 Apple 帳號已經有自己的遠端存取帳號，無法再關聯到這裡。";
 "palveni_connect_node_shared_by_format" = "由 %@ 分享";

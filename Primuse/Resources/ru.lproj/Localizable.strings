@@ -8630,7 +8630,6 @@
 "palveni_connect_data_relay_self_host" = "Если нужна ретрансляция данных, можно развернуть собственный сервер Palveni Connect и включить ее там.";
 "palveni_connect_remote_access_title" = "Удаленный доступ";
 "palveni_connect_consent_withdraw" = "Отозвать согласие";
-"palveni_connect_consent_sync_note" = "Этот выбор синхронизируется с другими вашими устройствами, где выполнен вход в ту же учётную запись iCloud.";
 "palveni_connect_sign_in_operator_footer" = "Учетные записи на этом сервере создает его владелец. Войдите с именем пользователя и паролем, которые он вам выдал.";
 "palveni_connect_link_conflict" = "У этого Аккаунта Apple уже есть своя учетная запись удаленного доступа, поэтому связать его здесь нельзя.";
 "palveni_connect_node_shared_by_format" = "Доступ открыл: %@";

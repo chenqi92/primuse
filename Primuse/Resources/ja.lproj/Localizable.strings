@@ -8725,7 +8725,6 @@
 "palveni_connect_data_relay_self_host" = "データリレーが必要な場合は、自分で Palveni Connect サーバを運用し、そこでオンにできます。";
 "palveni_connect_remote_access_title" = "リモートアクセス";
 "palveni_connect_consent_withdraw" = "同意を取り消す";
-"palveni_connect_consent_sync_note" = "この選択は、同じ iCloud アカウントでサインインしているほかのデバイスにも同期されます。";
 "palveni_connect_sign_in_operator_footer" = "このサーバのアカウントは運営者が作成します。運営者から受け取ったユーザ名とパスワードでサインインしてください。";
 "palveni_connect_link_conflict" = "この Apple アカウントにはすでに別のリモートアクセス用アカウントがあるため、ここには関連付けられません。";
 "palveni_connect_node_shared_by_format" = "%@ が共有";

@@ -8486,7 +8486,6 @@
 "palveni_connect_data_relay_self_host" = "If you need data relay, you can run your own Palveni Connect server and turn it on there.";
 "palveni_connect_remote_access_title" = "Remote Access";
 "palveni_connect_consent_withdraw" = "Withdraw Consent";
-"palveni_connect_consent_sync_note" = "This choice syncs to your other devices signed in to the same iCloud account.";
 "palveni_connect_sign_in_operator_footer" = "Accounts on this server are created by its operator. Sign in with the username and password they gave you.";
 "palveni_connect_link_conflict" = "Your Apple Account already has its own remote access account, so it can’t be linked here.";
 "palveni_connect_node_shared_by_format" = "Shared by %@";

@@ -8630,7 +8630,6 @@
 "palveni_connect_data_relay_self_host" = "Veri aktarımına ihtiyacınız varsa kendi Palveni Connect sunucunuzu kurup orada açabilirsiniz.";
 "palveni_connect_remote_access_title" = "Uzaktan Erişim";
 "palveni_connect_consent_withdraw" = "Onayı geri çek";
-"palveni_connect_consent_sync_note" = "Bu seçim, aynı iCloud hesabıyla oturum açtığınız diğer cihazlarınızla senkronize edilir.";
 "palveni_connect_sign_in_operator_footer" = "Bu sunucudaki hesapları sunucuyu işleten kişi oluşturur. Size verilen kullanıcı adı ve parolayla giriş yapın.";
 "palveni_connect_link_conflict" = "Apple hesabınızın zaten kendi uzaktan erişim hesabı var, bu yüzden buraya bağlanamaz.";
 "palveni_connect_node_shared_by_format" = "Paylaşan: %@";

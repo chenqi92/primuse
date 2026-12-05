@@ -8817,7 +8817,6 @@
 "palveni_connect_data_relay_self_host" = "需要数据中转时，可以自己部署 Palveni Connect 服务器，在那里打开数据中转。";
 "palveni_connect_remote_access_title" = "远程访问";
 "palveni_connect_consent_withdraw" = "撤回同意";
-"palveni_connect_consent_sync_note" = "这个选择会同步到登录同一 iCloud 账号的其他设备。";
 "palveni_connect_sign_in_operator_footer" = "这个服务器的账号由它的管理者创建，请用对方给你的用户名和密码登录。";
 "palveni_connect_link_conflict" = "你的 Apple 账户已经有自己的远程访问账号，不能再关联到这里。";
 "palveni_connect_node_shared_by_format" = "由 %@ 共享";

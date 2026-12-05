@@ -8630,7 +8630,6 @@
 "palveni_connect_data_relay_self_host" = "Jeśli potrzebujesz przekaźnika danych, możesz uruchomić własny serwer Palveni Connect i włączyć go tam.";
 "palveni_connect_remote_access_title" = "Dostęp zdalny";
 "palveni_connect_consent_withdraw" = "Wycofaj zgodę";
-"palveni_connect_consent_sync_note" = "Ten wybór synchronizuje się z Twoimi innymi urządzeniami zalogowanymi na to samo konto iCloud.";
 "palveni_connect_sign_in_operator_footer" = "Konta na tym serwerze zakłada jego administrator. Zaloguj się nazwą użytkownika i hasłem, które od niego otrzymasz.";
 "palveni_connect_link_conflict" = "Twoje konto Apple ma już własne konto dostępu zdalnego, więc nie można go tu powiązać.";
 "palveni_connect_node_shared_by_format" = "Udostępnione przez: %@";

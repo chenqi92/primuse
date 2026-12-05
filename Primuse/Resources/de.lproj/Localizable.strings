@@ -8724,7 +8724,6 @@
 "palveni_connect_data_relay_self_host" = "Wenn du ein Daten-Relay brauchst, kannst du einen eigenen Palveni-Connect-Server betreiben und es dort aktivieren.";
 "palveni_connect_remote_access_title" = "Fernzugriff";
 "palveni_connect_consent_withdraw" = "Zustimmung widerrufen";
-"palveni_connect_consent_sync_note" = "Diese Wahl wird mit deinen anderen Geräten synchronisiert, die mit demselben iCloud-Account angemeldet sind.";
 "palveni_connect_sign_in_operator_footer" = "Konten auf diesem Server legt sein Betreiber an. Melde dich mit dem Benutzernamen und Passwort an, die du von ihm bekommen hast.";
 "palveni_connect_link_conflict" = "Dein Apple Account hat bereits ein eigenes Konto für den Fernzugriff, daher kann er hier nicht verknüpft werden.";
 "palveni_connect_node_shared_by_format" = "Geteilt von %@";

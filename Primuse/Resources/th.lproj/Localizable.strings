@@ -8630,7 +8630,6 @@
 "palveni_connect_data_relay_self_host" = "หากต้องการรีเลย์ข้อมูล คุณติดตั้งเซิร์ฟเวอร์ Palveni Connect ของคุณเองแล้วเปิดใช้ที่นั่นได้";
 "palveni_connect_remote_access_title" = "การเข้าถึงระยะไกล";
 "palveni_connect_consent_withdraw" = "ถอนความยินยอม";
-"palveni_connect_consent_sync_note" = "ตัวเลือกนี้จะซิงค์ไปยังอุปกรณ์อื่นของคุณที่ลงชื่อเข้าใช้บัญชี iCloud เดียวกัน";
 "palveni_connect_sign_in_operator_footer" = "ผู้ดูแลเซิร์ฟเวอร์นี้เป็นผู้สร้างบัญชี ลงชื่อเข้าด้วยชื่อผู้ใช้และรหัสผ่านที่ได้รับจากผู้ดูแล";
 "palveni_connect_link_conflict" = "บัญชี Apple ของคุณมีบัญชีการเข้าถึงระยะไกลของตัวเองอยู่แล้ว จึงเชื่อมที่นี่ไม่ได้";
 "palveni_connect_node_shared_by_format" = "แชร์โดย %@";

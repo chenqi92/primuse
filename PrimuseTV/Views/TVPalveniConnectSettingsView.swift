@@ -505,9 +505,6 @@ struct TVPalveniConnectConsentScreen: View {
                     }
                 }
                 .focusSection()
-                Text(String(localized: "palveni_connect_consent_sync_note"))
-                    .tvFont(.meta)
-                    .foregroundStyle(TVColor.textFaint)
             }
             .frame(width: 960, alignment: .leading)
             .padding(48)

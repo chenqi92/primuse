@@ -12,7 +12,8 @@ import UIKit
 ///
 /// iPhone、iPad、Mac、Apple TV 各自登录、各自注册成一台设备。设备私钥、会话令牌和设备 id 只存在本机的
 /// 设备专属钥匙串里(`DeviceKeychain`),不进同步钥匙串;控制端地址、设备名和上次见到的用户名存在本机
-/// UserDefaults。一键开启远程访问的同意也存在 UserDefaults,跟着 iCloud 键值同步(见 `RemoteAccessConsent`)。
+/// UserDefaults。一键开启远程访问的同意也存在本机 UserDefaults,每台设备各自同意,不经 iCloud 同步
+/// (同意页说的是「这台设备的标识」;见 `RemoteAccessConsent`)。
 @MainActor
 @Observable
 final class PalveniConnectService {
@@ -68,11 +69,6 @@ final class PalveniConnectService {
             currentBuild: Self.currentBuild
         )
         remoteAccessConsentVersion = defaults.integer(forKey: RemoteAccessConsent.storageKey)
-        if defaults === UserDefaults.standard {
-            CloudKVSSync.shared.register(key: RemoteAccessConsent.storageKey) { [weak self] in
-                self?.reloadRemoteAccessConsent()
-            }
-        }
     }
 }
 
@@ -542,16 +538,6 @@ extension PalveniConnectService {
     private func setRemoteAccessConsentVersion(_ version: Int) {
         guard remoteAccessConsentVersion != version else { return }
         defaults.set(version, forKey: RemoteAccessConsent.storageKey)
-        remoteAccessConsentVersion = version
-        if defaults === UserDefaults.standard {
-            CloudKVSSync.shared.markChanged(key: RemoteAccessConsent.storageKey)
-        }
-    }
-
-    /// 别的设备改了同意(经 iCloud 键值同步):照着本机 UserDefaults 里新的值。
-    private func reloadRemoteAccessConsent() {
-        let version = defaults.integer(forKey: RemoteAccessConsent.storageKey)
-        guard version != remoteAccessConsentVersion else { return }
         remoteAccessConsentVersion = version
     }
 }

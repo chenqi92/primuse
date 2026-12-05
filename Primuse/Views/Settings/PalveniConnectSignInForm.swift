@@ -123,12 +123,6 @@ struct PalveniConnectConsentSheet: View {
             VStack(spacing: 22) {
                 header
                 pointsCard
-                Text("palveni_connect_consent_sync_note")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, 22)
             .padding(.top, 28)

@@ -8630,7 +8630,6 @@
 "palveni_connect_data_relay_self_host" = "अगर आपको डेटा रिले चाहिए, तो आप अपना Palveni Connect सर्वर चलाकर वहाँ इसे चालू कर सकते हैं।";
 "palveni_connect_remote_access_title" = "रिमोट एक्सेस";
 "palveni_connect_consent_withdraw" = "सहमति वापस लें";
-"palveni_connect_consent_sync_note" = "यह विकल्प उसी iCloud खाते में साइन इन किए गए आपके दूसरे डिवाइसों पर सिंक होता है।";
 "palveni_connect_sign_in_operator_footer" = "इस सर्वर पर खाते उसका संचालक बनाता है। उनसे मिले उपयोगकर्ता नाम और पासवर्ड से साइन इन करें।";
 "palveni_connect_link_conflict" = "आपके Apple खाते का पहले से अपना रिमोट एक्सेस खाता है, इसलिए इसे यहाँ नहीं जोड़ा जा सकता।";
 "palveni_connect_node_shared_by_format" = "%@ ने शेयर किया";

@@ -8630,7 +8630,6 @@
 "palveni_connect_data_relay_self_host" = "إذا كنت تحتاج إلى ترحيل البيانات، يمكنك تشغيل خادم Palveni Connect خاص بك وتفعيله هناك.";
 "palveni_connect_remote_access_title" = "الوصول عن بُعد";
 "palveni_connect_consent_withdraw" = "سحب الموافقة";
-"palveni_connect_consent_sync_note" = "يُزامَن هذا الاختيار مع أجهزتك الأخرى التي سجّلت الدخول إليها بحساب iCloud نفسه.";
 "palveni_connect_sign_in_operator_footer" = "ينشئ مشغّل هذا الخادم الحسابات عليه. سجّل الدخول باسم المستخدم وكلمة السر اللذين حصلت عليهما منه.";
 "palveni_connect_link_conflict" = "لدى حساب Apple الخاص بك حساب وصول عن بُعد بالفعل، لذا لا يمكن ربطه هنا.";
 "palveni_connect_node_shared_by_format" = "تمت المشاركة بواسطة %@";

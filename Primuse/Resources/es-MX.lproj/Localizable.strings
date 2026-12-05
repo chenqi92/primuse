@@ -8630,7 +8630,6 @@
 "palveni_connect_data_relay_self_host" = "Si necesitas el relé de datos, puedes implementar tu propio servidor de Palveni Connect y activarlo ahí.";
 "palveni_connect_remote_access_title" = "Acceso remoto";
 "palveni_connect_consent_withdraw" = "Retirar consentimiento";
-"palveni_connect_consent_sync_note" = "Esta elección se sincroniza con tus otros dispositivos conectados a la misma cuenta iCloud.";
 "palveni_connect_sign_in_operator_footer" = "Las cuentas de este servidor las crea quien lo administra. Inicia sesión con el nombre de usuario y la contraseña que te dio.";
 "palveni_connect_link_conflict" = "Tu cuenta de Apple ya tiene su propia cuenta de acceso remoto, así que no se puede vincular aquí.";
 "palveni_connect_node_shared_by_format" = "Compartido por %@";

@@ -8724,7 +8724,6 @@
 "palveni_connect_data_relay_self_host" = "데이터 릴레이가 필요하면 직접 Palveni Connect 서버를 운영하고 그곳에서 켤 수 있습니다.";
 "palveni_connect_remote_access_title" = "원격 접속";
 "palveni_connect_consent_withdraw" = "동의 철회";
-"palveni_connect_consent_sync_note" = "이 선택은 같은 iCloud 계정으로 로그인한 다른 기기에도 동기화됩니다.";
 "palveni_connect_sign_in_operator_footer" = "이 서버의 계정은 운영자가 만듭니다. 운영자에게 받은 사용자 이름과 암호로 로그인하세요.";
 "palveni_connect_link_conflict" = "이 Apple 계정에는 이미 다른 원격 접속 계정이 있어 여기에 연결할 수 없습니다.";
 "palveni_connect_node_shared_by_format" = "%@ 님이 공유함";
