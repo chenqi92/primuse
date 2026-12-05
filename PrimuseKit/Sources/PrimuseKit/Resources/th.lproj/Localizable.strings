@@ -204,13 +204,13 @@
 "ext.tv.otp.title" = "การยืนยันแบบสองขั้นตอน · %@";
 "ext.tv.otp.verifying" = "กำลังตรวจสอบ...";
 "ext.tv.persistence.failed" = "ไม่สามารถบันทึกการเปลี่ยนแปลงได้ ตรวจสอบพื้นที่เก็บข้อมูลที่มีอยู่แล้วลองอีกครั้ง";
-"ext.tv.playback.authFailed" = "การตรวจสอบสิทธิ์ล้มเหลว — ลงชื่อเข้าใช้แหล่งที่มานี้อีกครั้งบนโทรศัพท์ของคุณ";
+"ext.tv.playback.authFailed" = "การลงชื่อเข้าใช้หมดอายุ — ในหน้าแหล่งที่มา กดค้างที่แหล่งที่มานี้เพื่อลงชื่อเข้าใช้อีกครั้งหรือแก้ไขการเชื่อมต่อ";
 "ext.tv.playback.cannotBuildURL" = "ไม่สามารถสร้างการเล่น URL";
 "ext.tv.playback.failed" = "การเล่นล้มเหลว";
 "ext.tv.playback.noConnection" = "ไม่สามารถเชื่อมต่อกับแหล่งสัญญาณได้";
 "ext.tv.playback.tooSlow" = "เครือข่ายช้าเกินไปจนโหลดเสียงไม่ได้";
 "ext.tv.playback.httpError" = "เซิร์ฟเวอร์ส่งคืน HTTP %d";
-"ext.tv.playback.missingCredential" = "ข้อมูลประจำตัวหายไปสำหรับ “%@” — ลงชื่อเข้าใช้บนโทรศัพท์ของคุณโดยเปิดพวงกุญแจ iCloud";
+"ext.tv.playback.missingCredential" = "ไม่มีข้อมูลการลงชื่อเข้าใช้ของ “%@” — กดค้างในหน้าแหล่งที่มาเพื่อลงชื่อเข้าใช้ หรือส่งมาจาก iPhone ด้วยการสแกนโค้ด";
 "ext.tv.playback.relayUnavailable" = "แหล่งที่มานี้ต้องการรีเลย์ iPhone — เปิด Primuse ไว้บนโทรศัพท์ของคุณ บน Wi-Fi เดียวกันกับ Apple TV";
 "ext.tv.playback.songNotFound" = "ไม่พบเพลงในคลังเพลง";
 "ext.tv.playback.unsupported" = "“%@” ไม่สามารถเล่นโดยตรงบน Apple TV ได้ (โทรศัพท์ / คอมพิวเตอร์เท่านั้น)";
@@ -390,6 +390,8 @@
 "ext.tv.sources.emptyTitle" = "ยังไม่มีแหล่งที่มาของเพลง";
 "ext.tv.sources.enable" = "เปิดใช้งาน";
 "ext.tv.sources.enterCredentials" = "ป้อนข้อมูลรับรอง";
+"ext.tv.sources.signInAgain" = "ลงชื่อเข้าใช้อีกครั้ง";
+"ext.tv.sources.signInAgainBody" = "Apple TV เครื่องนี้จะใช้การลงชื่อเข้าใช้ใหม่กับคลาวด์ไดรฟ์นี้แยกต่างหาก คลังเพลง โฟลเดอร์ที่สแกน และประวัติการเล่นยังอยู่เหมือนเดิม และไม่กระทบการลงชื่อเข้าใช้บน iPhone และ Mac";
 "ext.tv.sources.eyebrow" = "แหล่งเพลง";
 "ext.tv.sources.form.add" = "เพิ่ม";
 "ext.tv.sources.form.basePath" = "เส้นทางฐาน (ไม่บังคับ)";

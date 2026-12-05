@@ -373,7 +373,7 @@
 "ext.tv.sources.scanBody2" = "Aktarmadan da olur: NAS, medya sunucuları ve bulut sürücüleri doğrudan bu Apple TV’de eklenebilir; çoğu bulut sürücüsünde telefonla kod tarayarak oturum açılır.";
 "ext.tv.sources.form.passwordKeep" = "Şifre (Saklamak İçin Boş Bırakın)";
 "nfs.version.auto" = "Otomatik";
-"ext.tv.playback.missingCredential" = "“%@” için eksik kimlik bilgileri — telefonunuzda iCloud Anahtar Zinciri açıkken oturum açın";
+"ext.tv.playback.missingCredential" = "“%@” için oturum bilgisi yok — oturum açmak için Kaynaklar sayfasında basılı tutun ya da kodu tarayarak iPhone’dan gönderin";
 "ext.tv.settings.syncing" = "iCloud'den senkronize ediliyor…";
 "send_to_tv_error_cloud_conflict" = "CloudKit arşiv kaydı başka bir cihazda değişti ve yeniden denemeden sonra hâlâ çakışıyor.";
 "src.subtitle.plex" = "Plex medya sunucusu";
@@ -416,6 +416,8 @@
 "ext.tv.sources.eyebrow" = "Müzik kaynakları";
 "ext.tv.settings.tip.tv.body" = "Apple TV Ana Sayfaya Dönüş";
 "ext.tv.sources.enterCredentials" = "Kimlik Bilgilerini Girin";
+"ext.tv.sources.signInAgain" = "Yeniden oturum aç";
+"ext.tv.sources.signInAgainBody" = "Bu Apple TV, bu bulut sürücüsü için yeni oturumu kendi başına kullanacak. Arşiviniz, taranan klasörler ve çalma geçmişi olduğu gibi kalır; iPhone ve Mac’teki oturum etkilenmez.";
 "ext.tv.test.failedPrefix" = "Bağlantı başarısız oldu · ";
 "ext.widget.stats.displayName" = "Dinleme İstatistikleri";
 "ext.widget.wrapped.empty.subtitle" = "İncelemedeki yılınızın kilidini açmak için daha fazla şarkı dinleyin";
@@ -524,7 +526,7 @@
 "ext.tv.scan.completedSource" = "Tarama Tamamlandı · %@";
 "ext.widget.like" = "Beğenilen Şarkılara Ekle";
 "error.catalog.invalidTotal" = "Parça toplamı geçersiz.";
-"ext.tv.playback.authFailed" = "Kimlik doğrulama başarısız oldu — telefonunuzda bu kaynakta yeniden oturum açın";
+"ext.tv.playback.authFailed" = "Oturumun süresi doldu — Kaynaklar sayfasında bu kaynağı basılı tutarak yeniden oturum açın veya bağlantıyı düzenleyin";
 "drime_token_hint" = "Drime Ayarları → Geliştirici'de bir jeton oluşturun ve buraya yapıştırın. Jeton, Anahtarlık'ta güvenli bir şekilde saklanır.";
 "ext.widget.recent.eyebrow" = "Son çalınanlar";
 "error.json.unsupportedType" = "%@ türünün desteklenmeyen JSON değeri";

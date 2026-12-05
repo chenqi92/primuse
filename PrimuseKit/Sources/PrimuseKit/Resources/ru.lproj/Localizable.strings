@@ -373,7 +373,7 @@
 "ext.tv.sources.scanBody2" = "Можно и без переноса: NAS, медиасерверы и облачные диски добавляются прямо на этом Apple TV, а в большинство облачных дисков вход выполняется сканированием кода телефоном.";
 "ext.tv.sources.form.passwordKeep" = "Пароль (оставьте пустым, чтобы сохранить)";
 "nfs.version.auto" = "Автоматический";
-"ext.tv.playback.missingCredential" = "Отсутствуют учетные данные для «%@» — войдите в систему на своем телефоне с включенной связкой ключей iCloud.";
+"ext.tv.playback.missingCredential" = "Нет входа для «%@» — нажмите и удерживайте его на странице «Источники», чтобы войти, или отправьте с iPhone, отсканировав код";
 "ext.tv.settings.syncing" = "Синхронизация с iCloud…";
 "send_to_tv_error_cloud_conflict" = "Запись медиатеки CloudKit изменилась на другом устройстве, но после повторной попытки по-прежнему конфликтует.";
 "src.subtitle.plex" = "Медиа-сервер Plex";
@@ -416,6 +416,8 @@
 "ext.tv.sources.eyebrow" = "Источники музыки";
 "ext.tv.settings.tip.tv.body" = "Вернуться на главную страницу Apple TV";
 "ext.tv.sources.enterCredentials" = "Введите учетные данные";
+"ext.tv.sources.signInAgain" = "Войти снова";
+"ext.tv.sources.signInAgainBody" = "Этот Apple TV будет отдельно использовать новый вход в этот облачный диск. Медиатека, просканированные папки и история воспроизведения сохранятся, а вход на iPhone и Mac не затрагивается.";
 "ext.tv.test.failedPrefix" = "Не удалось подключиться · ";
 "ext.widget.stats.displayName" = "Статистика прослушивания";
 "ext.widget.wrapped.empty.subtitle" = "Слушайте больше песен, чтобы открыть обзор своего года.";
@@ -524,7 +526,7 @@
 "ext.tv.scan.completedSource" = "Сканирование завершено · %@";
 "ext.widget.like" = "Добавить в избранные песни";
 "error.catalog.invalidTotal" = "Неверное общее количество треков.";
-"ext.tv.playback.authFailed" = "Ошибка аутентификации — повторно войдите в этот источник на своем телефоне.";
+"ext.tv.playback.authFailed" = "Срок входа истек — на странице «Источники» нажмите и удерживайте этот источник, чтобы войти снова или изменить подключение";
 "drime_token_hint" = "Создайте токен в Drime Settings → Developer, затем вставьте его сюда. Токен надежно хранится в Keychain.";
 "ext.widget.recent.eyebrow" = "Недавно прослушанные";
 "error.json.unsupportedType" = "Неподдерживаемое значение JSON типа %@.";

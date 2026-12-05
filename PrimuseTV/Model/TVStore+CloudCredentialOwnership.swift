@@ -29,6 +29,22 @@ extension TVStore {
         return CloudTokenManager.SyncedTokens(accessToken: entry.token, refreshToken: entry.refreshToken)
     }
 
+    /// 「重新登录」成功之后:清掉这个源的授权失败标记,作废解析器里的旧会话,源页跟着刷新。
+    /// Google Drive 的访问方式变了才改源里那一项(那一步照常回传音乐源快照)。
+    func didSignInAgainOnThisTV(sourceID: String, googleDriveAccessMode: GoogleDrivePickerPolicy.AccessMode?) {
+        sourceAuthenticationFailures.remove(sourceID)
+        if let googleDriveAccessMode, var source = sourcesStore.source(id: sourceID),
+           source.googleDriveAccessMode != googleDriveAccessMode {
+            source.googleDriveAccessMode = googleDriveAccessMode
+            _ = updateSource(source, password: nil)
+        }
+        if let source = sourcesStore.source(id: sourceID) {
+            plog("☁️ TV signed in again type=\(source.type.rawValue) source=\(sourceID.prefix(8))… owned=\(CloudCredentialOwnership.ownsChain(sourceID: sourceID))")
+            Task { await StreamResolverRegistry.shared.invalidateSession(for: source) }
+        }
+        sourcesRevision &+= 1
+    }
+
     /// 连接器刷新出的新一对已经在钥匙串里:共用链再把凭据包副本和 iCloud 凭据包跟上;自有链到此为止。
     func connectorRefreshedCloudTokens(sourceID: String, tokens: CloudTokenManager.Tokens) {
         guard !CloudCredentialOwnership.ownsChain(sourceID: sourceID) else { return }

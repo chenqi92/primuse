@@ -204,13 +204,13 @@
 "ext.tv.otp.title" = "Verificación en dos pasos · %@";
 "ext.tv.otp.verifying" = "Verificando…";
 "ext.tv.persistence.failed" = "No se pudieron guardar los cambios. Verifique el almacenamiento disponible e inténtelo nuevamente.";
-"ext.tv.playback.authFailed" = "Error de autenticación: vuelva a iniciar sesión en esta fuente en su teléfono";
+"ext.tv.playback.authFailed" = "El inicio de sesión caducó: en la página Orígenes, mantén presionada esta fuente para volver a iniciar sesión o editar la conexión";
 "ext.tv.playback.cannotBuildURL" = "No se pudo crear una URL de reproducción";
 "ext.tv.playback.failed" = "Falló la reproducción";
 "ext.tv.playback.noConnection" = "No se puede conectar a la fuente";
 "ext.tv.playback.tooSlow" = "La red es demasiado lenta para cargar el audio";
 "ext.tv.playback.httpError" = "Servidor devuelto HTTP %d";
-"ext.tv.playback.missingCredential" = "Faltan credenciales para “%@”: inicie sesión en su teléfono con iCloud Keychain encendido";
+"ext.tv.playback.missingCredential" = "Falta el inicio de sesión de “%@”: mantenla presionada en la página Orígenes para iniciar sesión o envíala desde el iPhone escaneando el código";
 "ext.tv.playback.relayUnavailable" = "Esta fuente necesita el relé iPhone: mantenga abierto el Primuse en su teléfono, en el mismo Wi-Fi que el Apple TV.";
 "ext.tv.playback.songNotFound" = "Canción no encontrada en la biblioteca";
 "ext.tv.playback.unsupported" = "“%@” aún no se puede reproducir directamente en Apple TV (solo teléfono/computadora)";
@@ -390,6 +390,8 @@
 "ext.tv.sources.emptyTitle" = "Aún no hay fuentes de música";
 "ext.tv.sources.enable" = "Habilitar";
 "ext.tv.sources.enterCredentials" = "Ingresar credenciales";
+"ext.tv.sources.signInAgain" = "Volver a iniciar sesión";
+"ext.tv.sources.signInAgainBody" = "Este Apple TV usará el nuevo inicio de sesión para esta nube por su cuenta. Tu biblioteca, las carpetas escaneadas y el historial de reproducción se conservan, y el inicio de sesión en tu iPhone y Mac no se ve afectado.";
 "ext.tv.sources.eyebrow" = "Orígenes de música";
 "ext.tv.sources.form.add" = "Agregar";
 "ext.tv.sources.form.basePath" = "Ruta base (opcional)";

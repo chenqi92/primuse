@@ -269,6 +269,8 @@
 "ext.tv.sources.enable"                    = "Aktivieren";
 "ext.tv.sources.disable"                   = "Deaktivieren";
 "ext.tv.sources.enterCredentials"          = "Anmeldedaten eingeben";
+"ext.tv.sources.signInAgain" = "Erneut anmelden";
+"ext.tv.sources.signInAgainBody" = "Dieses Apple TV verwendet die neue Anmeldung für diesen Cloud-Speicher eigenständig. Mediathek, gescannte Ordner und Wiedergabeverlauf bleiben erhalten, und die Anmeldung auf iPhone und Mac bleibt unverändert.";
 "ext.tv.sources.removeFromTV"              = "Von Apple TV entfernen";
 "ext.tv.sources.tag.noCredentials"         = "Keine Anmeldedaten";
 "ext.tv.sources.tag.needsRelay"            = "iPhone-Relay nötig";
@@ -291,9 +293,9 @@
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "„%@“ kann noch nicht direkt auf Apple TV abgespielt werden (nur Handy / Computer)";
-"ext.tv.playback.missingCredential"        = "Anmeldedaten für „%@“ fehlen – melde dich am Handy mit aktiviertem iCloud-Schlüsselbund an";
+"ext.tv.playback.missingCredential"        = "Für „%@“ fehlt die Anmeldung – halte die Quelle auf der Seite „Quellen“ gedrückt, um dich anzumelden, oder übertrage sie per Code-Scan vom iPhone";
 "ext.tv.playback.songNotFound"             = "Titel in der Mediathek nicht gefunden";
-"ext.tv.playback.authFailed"               = "Anmeldung fehlgeschlagen – melde dich am Handy erneut bei dieser Quelle an";
+"ext.tv.playback.authFailed"               = "Anmeldung abgelaufen – halte diese Quelle auf der Seite „Quellen“ gedrückt, um dich erneut anzumelden oder die Verbindung zu bearbeiten";
 "ext.tv.playback.httpError"                = "Server lieferte HTTP %d";
 "ext.tv.playback.cannotBuildURL"           = "Wiedergabe-URL konnte nicht erstellt werden";
 "ext.tv.playback.relayUnavailable"         = "Diese Quelle benötigt iPhone-Relay – halte Primuse am Handy geöffnet, im selben WLAN wie das Apple TV";

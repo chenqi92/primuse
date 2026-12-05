@@ -204,13 +204,13 @@
 "ext.tv.otp.title" = "दो-चरणीय सत्यापन · %@";
 "ext.tv.otp.verifying" = "सत्यापन किया जा रहा है...";
 "ext.tv.persistence.failed" = "परिवर्तन सहेजे नहीं जा सके। उपलब्ध संग्रहण की जाँच करें और पुनः प्रयास करें।";
-"ext.tv.playback.authFailed" = "प्रमाणीकरण विफल - अपने फ़ोन पर इस स्रोत पर पुनः साइन इन करें";
+"ext.tv.playback.authFailed" = "साइन-इन की अवधि समाप्त — स्रोत पेज पर इस स्रोत को दबाकर रखें और फिर से साइन इन करें या कनेक्शन बदलें";
 "ext.tv.playback.cannotBuildURL" = "प्लेबैक नहीं बनाया जा सका URL";
 "ext.tv.playback.failed" = "प्लेबैक विफल रहा";
 "ext.tv.playback.noConnection" = "स्रोत से कनेक्ट नहीं हो सकता";
 "ext.tv.playback.tooSlow" = "ऑडियो लोड करने के लिए नेटवर्क बहुत धीमा है";
 "ext.tv.playback.httpError" = "सर्वर लौटा HTTP %d";
-"ext.tv.playback.missingCredential" = "\"%@\" के लिए क्रेडेंशियल गुम हैं - अपने फ़ोन पर iCloud कीचेन चालू करके साइन इन करें";
+"ext.tv.playback.missingCredential" = "\"%@\" के लिए साइन-इन नहीं है — स्रोत पेज पर इसे दबाकर रखें और साइन इन करें, या कोड स्कैन करके iPhone से भेजें";
 "ext.tv.playback.relayUnavailable" = "इस स्रोत को iPhone रिले की आवश्यकता है - अपने फोन पर Primuse को Apple TV के समान Wi-Fi पर खुला रखें।";
 "ext.tv.playback.songNotFound" = "गाना लाइब्रेरी में नहीं मिला";
 "ext.tv.playback.unsupported" = "\"%@\" अभी तक सीधे Apple TV पर नहीं चल सकता (केवल फोन/कंप्यूटर पर)";
@@ -390,6 +390,8 @@
 "ext.tv.sources.emptyTitle" = "अभी तक कोई संगीत स्रोत नहीं है";
 "ext.tv.sources.enable" = "सक्षम करें";
 "ext.tv.sources.enterCredentials" = "क्रेडेंशियल दर्ज करें";
+"ext.tv.sources.signInAgain" = "फिर से साइन इन करें";
+"ext.tv.sources.signInAgainBody" = "यह Apple TV इस क्लाउड ड्राइव के लिए नई साइन-इन जानकारी अलग से इस्तेमाल करेगा। आपकी लाइब्रेरी, स्कैन किए गए फ़ोल्डर और प्ले हिस्ट्री वैसे ही रहेंगे, और iPhone व Mac पर साइन-इन प्रभावित नहीं होगा।";
 "ext.tv.sources.eyebrow" = "संगीत स्रोत";
 "ext.tv.sources.form.add" = "जोड़ें";
 "ext.tv.sources.form.basePath" = "आधार पथ (वैकल्पिक)";

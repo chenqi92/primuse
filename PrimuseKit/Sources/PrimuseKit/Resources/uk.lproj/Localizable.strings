@@ -373,7 +373,7 @@
 "ext.tv.sources.scanBody2" = "Можна й без перенесення: NAS, медіасервери та хмарні диски додаються просто на цьому Apple TV, а в більшість хмарних дисків вхід виконується скануванням коду телефоном.";
 "ext.tv.sources.form.passwordKeep" = "Пароль (залиште порожнім, щоб зберегти)";
 "nfs.version.auto" = "Автоматично";
-"ext.tv.playback.missingCredential" = "Відсутні облікові дані для «%@» — увійдіть на своєму телефоні, ввімкнувши брелок iCloud";
+"ext.tv.playback.missingCredential" = "Немає входу для «%@» — натисніть і утримуйте його на сторінці «Джерела», щоб увійти, або надішліть з iPhone, відсканувавши код";
 "ext.tv.settings.syncing" = "Синхронізація з iCloud…";
 "send_to_tv_error_cloud_conflict" = "Запис медіатеки CloudKit змінено на іншому пристрої та все ще конфліктує після повторної спроби.";
 "src.subtitle.plex" = "Медіасервер Plex";
@@ -416,6 +416,8 @@
 "ext.tv.sources.eyebrow" = "Джерела музики";
 "ext.tv.settings.tip.tv.body" = "Повернутися на головну сторінку Apple TV";
 "ext.tv.sources.enterCredentials" = "Введіть облікові дані";
+"ext.tv.sources.signInAgain" = "Увійти знову";
+"ext.tv.sources.signInAgainBody" = "Цей Apple TV окремо використовуватиме новий вхід у цей хмарний диск. Медіатека, проскановані папки й історія відтворення збережуться, а вхід на iPhone і Mac не зміниться.";
 "ext.tv.test.failedPrefix" = "Помилка підключення · ";
 "ext.widget.stats.displayName" = "Статистика прослуховування";
 "ext.widget.wrapped.empty.subtitle" = "Слухайте більше пісень, щоб розблокувати огляд свого року";
@@ -524,7 +526,7 @@
 "ext.tv.scan.completedSource" = "Сканування завершено · %@";
 "ext.widget.like" = "Додати до пісень, які сподобалися";
 "error.catalog.invalidTotal" = "Загальна кількість треків недійсна.";
-"ext.tv.playback.authFailed" = "Помилка автентифікації — повторно увійдіть у це джерело на своєму телефоні";
+"ext.tv.playback.authFailed" = "Термін входу минув — на сторінці «Джерела» натисніть і утримуйте це джерело, щоб увійти знову або змінити підключення";
 "drime_token_hint" = "Створіть маркер у Drime Settings → Developer, потім вставте його сюди. Токен надійно зберігається в Keychain.";
 "ext.widget.recent.eyebrow" = "Нещодавно прослухані";
 "error.json.unsupportedType" = "Непідтримуване значення JSON типу %@";

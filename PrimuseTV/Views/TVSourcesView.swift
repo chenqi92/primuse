@@ -16,6 +16,7 @@ struct TVSourcesView: View {
     @Environment(TVStore.self) private var store
     @State private var pendingDelete: TVSource?
     @State private var credentialEditor: TVSource?
+    @State private var signInAgainSource: MusicSource?    // 网盘源重新登录
     @State private var hiddenPlaylistSource: TVSource?
     /// 「从本机移除」的恢复页:只在这个源确实有记录时才能从长按菜单打开。
     @State private var localRemovalsSource: TVSource?
@@ -51,6 +52,7 @@ struct TVSourcesView: View {
         [
             pendingDelete != nil,
             credentialEditor != nil,
+            signInAgainSource != nil,
             hiddenPlaylistSource != nil,
             localRemovalsSource != nil,
             testResult != nil,
@@ -118,6 +120,9 @@ struct TVSourcesView: View {
                                                     !TVSourceScanner.serverCatalogTypes.contains($0.type)
                                                         && !$0.usesGoogleDrivePickedFiles
                                                 } ?? false,
+                                                canSignInAgain: store.source(id: s.id).map {
+                                                    TVCloudSignInAgainView.isOffered(for: $0.type)
+                                                } ?? false,
                                                 hiddenPlaylistCount: store.library.hiddenMirrorPlaylists(forSourceID: s.id).count,
                                                 localRemovalCount: localRemovalCounts[s.id] ?? 0,
                                                 catalogRemovalMode: store.supportsCatalogRemovalModeChoice(sourceID: s.id)
@@ -144,6 +149,7 @@ struct TVSourcesView: View {
                                                 },
                                                 onDelete: { pendingDelete = s },
                                                 onEnterCredential: { credentialEditor = s },
+                                                onSignInAgain: { signInAgainSource = store.source(id: s.id) },
                                                 onTestConnection: { runTest(s) },
                                                 onEdit: {
                                                     if let src = store.source(id: s.id) {
@@ -269,6 +275,9 @@ struct TVSourcesView: View {
         // 不用 .sheet:tvOS 的 sheet 自带一层系统卡片底,和弹框自己的面板叠成双层背景。
         .tvFullScreenCover(item: $credentialEditor, onDismiss: restorePrimaryFocus) { src in
             TVCredentialEditorView(source: src).environment(store)
+        }
+        .tvFullScreenCover(item: $signInAgainSource, onDismiss: restorePrimaryFocus) { source in
+            TVCloudSignInAgainView(source: source).environment(store)
         }
         .tvFullScreenCover(item: $hiddenPlaylistSource, onDismiss: restorePrimaryFocus) { source in
             TVHiddenSourcePlaylistsView(source: source).environment(store)
@@ -435,7 +444,7 @@ struct TVSourcesView: View {
             showsGoogleDriveAccessChange = true
         case "cloudCompanionAuth":
             debugCompanionAuthSource = MusicSource(name: "Google Drive", type: .googleDrive)
-        case "credentials", "otp", "scan", "localRemovals":
+        case "credentials", "otp", "scan", "localRemovals", "signInAgain":
             // 本机移除的排除表随曲库一起载入,要等它到了才知道哪个源有记录。
             let needsRemovals = TVDebugLaunch.screen == "localRemovals"
             var tries = 0
@@ -448,6 +457,9 @@ struct TVSourcesView: View {
             let sources = store.sources
             switch TVDebugLaunch.screen {
             case "credentials": credentialEditor = sources.first(where: \.canEnterCredential)
+            case "signInAgain":
+                signInAgainSource = sources.lazy.compactMap { store.source(id: $0.id) }
+                    .first { TVCloudSignInAgainView.isOffered(for: $0.type) }
             case "otp": otpSource = sources.first(where: \.supports2FA)
             case "scan":
                 if let source = sources.first(where: \.canScan) {
@@ -784,6 +796,7 @@ private struct TVSourceRow: View {
     var testing: Bool = false
     var canEdit = false
     var canIncrementalScan = false
+    var canSignInAgain = false
     var hiddenPlaylistCount = 0
     var localRemovalCount = 0                // 这台 Apple TV 上「从本机移除」的歌数
     var catalogRemovalMode: ServerCatalogRemovalMode?   // 「服务端删掉的歌」;nil 表示这个源不给选
@@ -792,6 +805,7 @@ private struct TVSourceRow: View {
     var onToggle: () -> Void = {}            // 长按菜单:启用 / 停用切换
     var onDelete: () -> Void = {}            // 长按菜单:从 Apple TV 移除
     var onEnterCredential: () -> Void = {}   // 长按菜单:输入登录凭据
+    var onSignInAgain: () -> Void = {}       // 长按菜单:网盘重新登录(这台电视自己的一条令牌链)
     var onTestConnection: () -> Void = {}    // 长按菜单:测试连接
     var onEdit: () -> Void = {}              // 长按菜单:编辑连接参数
     var onScan: () -> Void = {}              // 长按菜单:选目录 + 扫描(SMB)
@@ -904,6 +918,11 @@ private struct TVSourceRow: View {
             } else if source.canEnterCredential {
                 Button { onEnterCredential() } label: {
                     Label(PMString("ext.tv.sources.enterCredentials"), systemImage: "key")
+                }
+            }
+            if canSignInAgain {
+                Button { onSignInAgain() } label: {
+                    Label(PMString("ext.tv.sources.signInAgain"), systemImage: "person.badge.key")
                 }
             }
             if source.canScan {

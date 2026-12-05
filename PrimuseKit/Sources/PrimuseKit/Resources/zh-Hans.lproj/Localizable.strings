@@ -266,6 +266,8 @@
 "ext.tv.sources.enable"                    = "启用";
 "ext.tv.sources.disable"                   = "停用";
 "ext.tv.sources.enterCredentials"          = "输入登录凭据";
+"ext.tv.sources.signInAgain" = "重新登录";
+"ext.tv.sources.signInAgainBody" = "这台 Apple TV 会用新的登录信息单独连这个网盘，曲库、扫描目录和播放记录都保留，iPhone 和 Mac 上的登录不受影响。";
 "ext.tv.sources.removeFromTV"              = "从 Apple TV 移除";
 "ext.tv.sources.tag.noCredentials"         = "缺凭据";
 "ext.tv.sources.tag.needsRelay"            = "需 iPhone 中继";
@@ -288,9 +290,9 @@
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "「%@」类型暂不支持在 Apple TV 直接播放(仅手机 / 电脑)";
-"ext.tv.playback.missingCredential"        = "缺少「%@」的登录凭据 —— 请确认手机已登录且开启 iCloud 钥匙串";
+"ext.tv.playback.missingCredential"        = "缺少「%@」的登录信息：在「音乐源」页长按它重新登录，或用 iPhone 扫码直传";
 "ext.tv.playback.songNotFound"             = "曲库中找不到这首歌";
-"ext.tv.playback.authFailed"               = "鉴权失败,请在手机上重新登录该音乐源";
+"ext.tv.playback.authFailed"               = "登录已失效：在「音乐源」页长按这个音乐源，重新登录或编辑连接";
 "ext.tv.playback.httpError"                = "服务器返回 HTTP %d";
 "ext.tv.playback.cannotBuildURL"           = "无法构造播放地址";
 "ext.tv.playback.relayUnavailable"         = "此来源需经 iPhone 中继播放——请在手机上保持 Primuse 打开、与 Apple TV 同一局域网";

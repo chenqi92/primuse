@@ -204,13 +204,13 @@
 "ext.tv.otp.title" = "التحقق بخطوتين · %@";
 "ext.tv.otp.verifying" = "التحقق…";
 "ext.tv.persistence.failed" = "لا يمكن حفظ التغييرات. تحقق من مساحة التخزين المتاحة وحاول مرة أخرى.";
-"ext.tv.playback.authFailed" = "فشلت المصادقة — قم بإعادة تسجيل الدخول إلى هذا المصدر على هاتفك";
+"ext.tv.playback.authFailed" = "انتهت صلاحية تسجيل الدخول — في صفحة المصادر، اضغط مطولًا على هذا المصدر لتسجيل الدخول مجددًا أو تعديل الاتصال";
 "ext.tv.playback.cannotBuildURL" = "تعذر بناء التشغيل URL";
 "ext.tv.playback.failed" = "فشل التشغيل";
 "ext.tv.playback.noConnection" = "لا يمكن الاتصال بالمصدر";
 "ext.tv.playback.tooSlow" = "الشبكة بطيئة جدًا لتحميل الصوت";
 "ext.tv.playback.httpError" = "عاد السيرفر HTTP %d";
-"ext.tv.playback.missingCredential" = "بيانات الاعتماد المفقودة لـ \"%@\" - قم بتسجيل الدخول على هاتفك باستخدام iCloud Keychain قيد التشغيل";
+"ext.tv.playback.missingCredential" = "لا توجد بيانات تسجيل دخول لـ \"%@\" — اضغط عليه مطولًا في صفحة المصادر لتسجيل الدخول، أو أرسله من iPhone بمسح الرمز";
 "ext.tv.playback.relayUnavailable" = "يحتاج هذا المصدر إلى iPhone تتابع - احتفظ بـ Primuse مفتوحًا على هاتفك، على نفس Wi-Fi مثل Apple TV";
 "ext.tv.playback.songNotFound" = "الأغنية غير موجودة في المكتبة";
 "ext.tv.playback.unsupported" = "لا يمكن تشغيل \"%@\" مباشرة على Apple TV بعد (الهاتف / الكمبيوتر فقط)";
@@ -390,6 +390,8 @@
 "ext.tv.sources.emptyTitle" = "لا توجد مصادر موسيقى حتى الآن";
 "ext.tv.sources.enable" = "تمكين";
 "ext.tv.sources.enterCredentials" = "أدخل بيانات الاعتماد";
+"ext.tv.sources.signInAgain" = "تسجيل الدخول مجددًا";
+"ext.tv.sources.signInAgainBody" = "سيستخدم Apple TV هذا بيانات تسجيل الدخول الجديدة لهذا التخزين السحابي بمفرده. تبقى مكتبتك والمجلدات الممسوحة وسجل التشغيل كما هي، ولا يتأثر تسجيل الدخول على iPhone وMac.";
 "ext.tv.sources.eyebrow" = "مصادر الموسيقى";
 "ext.tv.sources.form.add" = "أضف";
 "ext.tv.sources.form.basePath" = "المسار الأساسي (اختياري)";

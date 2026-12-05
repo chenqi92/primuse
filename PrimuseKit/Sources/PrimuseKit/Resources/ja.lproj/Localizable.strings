@@ -269,6 +269,8 @@
 "ext.tv.sources.enable"                    = "有効にする";
 "ext.tv.sources.disable"                   = "無効にする";
 "ext.tv.sources.enterCredentials"          = "ログイン情報を入力";
+"ext.tv.sources.signInAgain" = "もう一度サインイン";
+"ext.tv.sources.signInAgainBody" = "この Apple TV は、このクラウドドライブに新しいサインイン情報を単独で使います。ライブラリ、スキャン済みのフォルダ、再生履歴はそのまま残り、iPhone と Mac のサインインには影響しません。";
 "ext.tv.sources.removeFromTV"              = "Apple TVから削除";
 "ext.tv.sources.tag.noCredentials"         = "認証情報なし";
 "ext.tv.sources.tag.needsRelay"            = "iPhone中継が必要";
@@ -291,9 +293,9 @@
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "「%@」はまだApple TVで直接再生できません（スマートフォン / パソコンのみ）";
-"ext.tv.playback.missingCredential"        = "「%@」のログイン情報がありません — スマートフォンでiCloudキーチェーンをオンにしてログインしてください";
+"ext.tv.playback.missingCredential"        = "「%@」のサインイン情報がありません。ソースページで長押ししてサインインするか、コードをスキャンして iPhone から送ってください";
 "ext.tv.playback.songNotFound"             = "ライブラリにこの曲が見つかりません";
-"ext.tv.playback.authFailed"               = "認証に失敗しました。スマートフォンでこの音楽ソースに再ログインしてください";
+"ext.tv.playback.authFailed"               = "サインインの有効期限が切れました。ソースページでこのソースを長押しし、もう一度サインインするか接続を編集してください";
 "ext.tv.playback.httpError"                = "サーバーがHTTP %dを返しました";
 "ext.tv.playback.cannotBuildURL"           = "再生用のURLを作成できませんでした";
 "ext.tv.playback.relayUnavailable"         = "このソースはiPhone中継が必要です — スマートフォンでPrimuseを開いたまま、Apple TVと同じWi-Fiに接続してください";

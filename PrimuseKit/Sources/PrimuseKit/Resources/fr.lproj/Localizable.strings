@@ -269,6 +269,8 @@
 "ext.tv.sources.enable"                    = "Activer";
 "ext.tv.sources.disable"                   = "Désactiver";
 "ext.tv.sources.enterCredentials"          = "Saisir les identifiants";
+"ext.tv.sources.signInAgain" = "Se reconnecter";
+"ext.tv.sources.signInAgainBody" = "Cette Apple TV utilisera seule la nouvelle connexion pour ce stockage cloud. Votre bibliothèque, les dossiers analysés et l’historique d’écoute sont conservés, et la connexion sur l’iPhone et le Mac n’est pas modifiée.";
 "ext.tv.sources.removeFromTV"              = "Retirer de l’Apple TV";
 "ext.tv.sources.tag.noCredentials"         = "Sans identifiants";
 "ext.tv.sources.tag.needsRelay"            = "Relais iPhone requis";
@@ -291,9 +293,9 @@
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "« %@ » ne peut pas encore être lu directement sur l’Apple TV (téléphone / ordinateur uniquement)";
-"ext.tv.playback.missingCredential"        = "Identifiants manquants pour « %@ » — connectez-vous sur votre téléphone avec le trousseau iCloud activé";
+"ext.tv.playback.missingCredential"        = "Aucune connexion pour « %@ » — maintenez-la enfoncée dans la page Sources pour vous connecter, ou envoyez-la depuis l’iPhone en scannant le code";
 "ext.tv.playback.songNotFound"             = "Titre introuvable dans la bibliothèque";
-"ext.tv.playback.authFailed"               = "Échec d’authentification — reconnectez-vous à cette source sur votre téléphone";
+"ext.tv.playback.authFailed"               = "Connexion expirée — dans la page Sources, maintenez cette source enfoncée pour vous reconnecter ou modifier la connexion";
 "ext.tv.playback.httpError"                = "Le serveur a renvoyé HTTP %d";
 "ext.tv.playback.cannotBuildURL"           = "Impossible de créer une URL de lecture";
 "ext.tv.playback.relayUnavailable"         = "Cette source nécessite le relais iPhone — gardez Primuse ouvert sur votre téléphone, sur le même Wi-Fi que l’Apple TV";

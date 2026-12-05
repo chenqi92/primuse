@@ -267,6 +267,8 @@
 "ext.tv.sources.enable"                    = "Enable";
 "ext.tv.sources.disable"                   = "Disable";
 "ext.tv.sources.enterCredentials"          = "Enter Credentials";
+"ext.tv.sources.signInAgain" = "Sign In Again";
+"ext.tv.sources.signInAgainBody" = "This Apple TV will use the new sign-in for this cloud drive on its own. Your library, scanned folders, and play history stay as they are, and the sign-in on your iPhone and Mac is not affected.";
 "ext.tv.sources.removeFromTV"              = "Remove from Apple TV";
 "ext.tv.sources.tag.noCredentials"         = "No Credentials";
 "ext.tv.sources.tag.needsRelay"            = "Needs iPhone Relay";
@@ -289,9 +291,9 @@
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "“%@” can’t play directly on Apple TV yet (phone / computer only)";
-"ext.tv.playback.missingCredential"        = "Missing credentials for “%@” — sign in on your phone with iCloud Keychain on";
+"ext.tv.playback.missingCredential"        = "No sign-in for “%@” — press and hold it on the Sources page to sign in, or send it from iPhone by scanning the code";
 "ext.tv.playback.songNotFound"             = "Song not found in the library";
-"ext.tv.playback.authFailed"               = "Authentication failed — re-sign in to this source on your phone";
+"ext.tv.playback.authFailed"               = "Sign-in expired — on the Sources page, press and hold this source to sign in again or edit the connection";
 "ext.tv.playback.httpError"                = "Server returned HTTP %d";
 "ext.tv.playback.cannotBuildURL"           = "Couldn’t build a playback URL";
 "ext.tv.playback.relayUnavailable"         = "This source needs iPhone relay — keep Primuse open on your phone, on the same Wi-Fi as the Apple TV";

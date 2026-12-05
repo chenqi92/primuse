@@ -1137,7 +1137,7 @@ final class TVStore {
     /// 在电视上点了喜欢、已经加进 Apple Music 资料库,还在等 iPhone / Mac 同步进曲库的目录歌(按目录 ID)。
     private(set) var pendingAppleMusicLikes: [String: PendingAppleMusicLike] = [:]
     @ObservationIgnored var appleMusicIdentityIndexCache: (revision: Int, index: AppleMusicTrackIdentityIndex)?
-    private var sourceAuthenticationFailures: Set<String> = []
+    var sourceAuthenticationFailures: Set<String> = []
 
     // 内网自动发现(Bonjour),与 iOS/macOS 同一实现。
     @ObservationIgnored let discovery = NetworkDiscoveryService()
@@ -1396,7 +1396,7 @@ extension TVStore {
     private static let manualCredentialTypes: Set<MusicSourceType> = [
         .subsonic, .navidrome, .airsonic, .gonic, .zspace, .fnMusic, .daoliyu, .songloft, .audiobookshelf, .tingReader,
         .synology, .synologyAudioStation, .qnap, .ugreen,
-        .jellyfin, .emby, .plex,
+        .jellyfin, .emby, .plex, .infiniCloud,
     ]
 
     /// 判断一个源能否在 Apple TV 上播放(注册表支持类型 + 凭据/中继可用性)。

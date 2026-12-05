@@ -204,13 +204,13 @@
 "ext.tv.otp.title" = "Verificação em duas etapas · %@";
 "ext.tv.otp.verifying" = "Verificando…";
 "ext.tv.persistence.failed" = "Não foi possível salvar as alterações. Verifique o armazenamento disponível e tente novamente.";
-"ext.tv.playback.authFailed" = "Falha na autenticação — faça login novamente nesta fonte em seu telefone";
+"ext.tv.playback.authFailed" = "O login expirou — na página Origens, mantenha esta fonte pressionada para entrar novamente ou editar a conexão";
 "ext.tv.playback.cannotBuildURL" = "Não foi possível criar um URL de reprodução";
 "ext.tv.playback.failed" = "Falha na reprodução";
 "ext.tv.playback.noConnection" = "Não é possível conectar à fonte";
 "ext.tv.playback.tooSlow" = "A rede está lenta demais para carregar o áudio";
 "ext.tv.playback.httpError" = "Servidor retornou HTTP %d";
-"ext.tv.playback.missingCredential" = "Credenciais ausentes para “%@” — faça login em seu telefone com iCloud Keychain ativado";
+"ext.tv.playback.missingCredential" = "Sem login para “%@” — mantenha-a pressionada na página Origens para entrar ou envie do iPhone escaneando o código";
 "ext.tv.playback.relayUnavailable" = "Esta fonte precisa do relé iPhone — mantenha o Primuse aberto no seu telefone, no mesmo Wi-Fi que o Apple TV";
 "ext.tv.playback.songNotFound" = "Música não encontrada na biblioteca";
 "ext.tv.playback.unsupported" = "“%@” ainda não pode ser reproduzido diretamente no Apple TV (somente telefone/computador)";
@@ -390,6 +390,8 @@
 "ext.tv.sources.emptyTitle" = "Ainda não há fontes musicais";
 "ext.tv.sources.enable" = "Habilitar";
 "ext.tv.sources.enterCredentials" = "Insira credenciais";
+"ext.tv.sources.signInAgain" = "Entrar novamente";
+"ext.tv.sources.signInAgainBody" = "Esta Apple TV vai usar o novo login nesta nuvem por conta própria. Sua biblioteca, as pastas escaneadas e o histórico de reprodução continuam como estão, e o login no iPhone e no Mac não é afetado.";
 "ext.tv.sources.eyebrow" = "Origens de música";
 "ext.tv.sources.form.add" = "Adicionar";
 "ext.tv.sources.form.basePath" = "Caminho Base (Opcional)";
