@@ -1960,7 +1960,7 @@ struct HomeView: View {
                                 .transition(homeFaceTransition)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .homeCanvasContentFrame()
                 }
                 .padding(.bottom, bottomChromeClearance)
                 .pmAnimation(.contentAppear, value: model.isPrepared)
