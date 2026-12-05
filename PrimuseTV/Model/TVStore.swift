@@ -6273,7 +6273,7 @@ extension TVStore {
         pendingServerSpokenWordResume = nil
         sleepTimerPausedSongID = nil
         let isSpokenWord = library.spokenWordSongIDs.contains(song.id)
-            || (library.catalogHost?.mirror.readableCatalog.flatMap { try? $0.bookPlacement(songID: song.id) } != nil)
+            || (library.catalogHost?.mirror.readableCatalog.flatMap { try? $0.bookPlacementAtPoint(songID: song.id) } != nil)
         currentItemIsSpokenWord = isSpokenWord
         spokenWordPositionArmed = false
         pendingSpokenWordResume = nil

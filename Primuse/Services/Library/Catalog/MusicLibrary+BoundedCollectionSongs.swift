@@ -402,17 +402,12 @@ extension MusicLibrary {
         guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [:] }
         _ = host.revisions.books
         _ = host.revisions.isReadable
-        guard let ids = try? catalog.firstSongIDs(LibrarySongScope(kinds: [.spokenWord]), limit: LibraryScale.maxMaterializedRows) else {
+        // 归书按 id 一批批问按 id 读的连接(五千首十来句),不在主线程上逐首排在连接池后面。
+        guard let ids = try? catalog.firstSongIDs(LibrarySongScope(kinds: [.spokenWord]), limit: LibraryScale.maxMaterializedRows),
+              let placements = try? catalog.bookPlacementsAtPoint(songIDs: ids) else {
             return [:]
         }
-        var result: [String: String] = [:]
-        result.reserveCapacity(ids.count)
-        for id in ids {
-            if let placement = try? catalog.bookPlacement(songID: id), placement.kind == .spokenWord {
-                result[id] = placement.bookID
-            }
-        }
-        return result
+        return placements.compactMapValues { $0.kind == .spokenWord ? $0.bookID : nil }
     }
 
     func catalogMusicVideoSongs(limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {

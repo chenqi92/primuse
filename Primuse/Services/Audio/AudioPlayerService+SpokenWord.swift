@@ -1168,7 +1168,7 @@ extension AudioPlayerService {
         spokenWordCatalogBooks.reset(unlessAt: host.revisions.catalogRevision)
         if let known = spokenWordCatalogBooks.placements[song.id] { return known }
         do {
-            let placement = try catalog.bookPlacement(songID: song.id).map {
+            let placement = try catalog.bookPlacementAtPoint(songID: song.id).map {
                 SpokenWordCatalogBooks.Placement(bookID: $0.bookID, kind: $0.kind)
             }
             spokenWordCatalogBooks.remember(placement, forSongID: song.id)

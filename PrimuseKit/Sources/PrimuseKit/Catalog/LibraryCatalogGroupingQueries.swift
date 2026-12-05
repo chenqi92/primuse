@@ -599,7 +599,8 @@ extension LibraryCatalog {
     public func bookPlacement(songID: String) throws -> (bookID: String, kind: LibraryCatalogContentKind, displayTitle: String?)? {
         try reader.read { db in
             guard let row = try Row.fetchOne(db, sql: """
-                SELECT b.bookID, b.kind, b.displayTitle FROM songBook b JOIN song s ON s.rowid = b.songRowid WHERE s.id = ?
+                SELECT b.bookID, b.kind, b.displayTitle FROM songBook b JOIN song s ON s.rowid = b.songRowid
+                WHERE s.id = ? AND b.bookID IS NOT NULL
                 """, arguments: [songID]) else { return nil }
             return (row[0], LibraryCatalogContentKind(rawValue: row[1]) ?? .spokenWord, row[2])
         }
