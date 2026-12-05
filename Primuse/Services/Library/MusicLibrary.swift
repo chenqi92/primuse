@@ -3356,6 +3356,7 @@ final class MusicLibrary {
     var libraryReviewRevision: Int = 0
     private(set) var libraryInsightRevision: Int = 0
     var mirrorPlaylistSuppressions: [String: MirrorPlaylistSuppression] = [:]
+    @ObservationIgnored var playlistListingMemo = PlaylistListingMemo()
     // crash-pattern: allow song-id-collection-property 停用源隐藏的歌单 id 缓存(规模为歌单数)
     @ObservationIgnored var disabledSourcePlaylistCache: (
         sources: Set<String>,
@@ -3909,13 +3910,6 @@ extension MusicLibrary {
     }
     var allLibraryInsightRecords: [LibraryInsightRecord] {
         libraryInsightRecordsByID.values.sorted { $0.id < $1.id }
-    }
-
-    /// 自动隐藏只影响显示；保留歌单和完整成员，重新启用源时即可恢复。
-    /// 「不喜欢」「随机时连播」这几份歌单只是记录，不进歌单列表（见 `recordPlaylistIDs`）。
-    /// 筛法与停用源藏起哪些见 `MusicLibrary+PlaylistVisibility.swift`(后台读者用 `playlistsOffTheMain()`)。
-    var playlists: [Playlist] {
-        listedPlaylists(hidingBySource: playlistIDsHiddenByDisabledSources())
     }
 
     var recentlyDeletedPlaylists: [Playlist] {
