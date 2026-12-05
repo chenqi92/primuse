@@ -430,6 +430,7 @@
 "ext.tv.sources.recycleExplanation" = "Tutaj trafiają źródła usunięte z tego Apple TV oraz źródła usunięte na innych urządzeniach. Wybierz źródło, aby je przywrócić.";
 "ext.tv.sources.recycleRemovedHere" = "Usunięte z tego Apple TV";
 "ext.tv.sources.recycleDeletedElsewhere" = "Usunięte na innym urządzeniu";
+"ext.tv.sources.clearAllMessage" = "Spowoduje to trwałe usunięcie z tego Apple TV źródeł (%d) wraz z ich utworami i danymi logowania na tym Apple TV. Tej operacji nie można cofnąć. Oryginalne multimedia w źródłach nie są usuwane, a iPhone i Mac pozostają bez zmian.";
 "ext.tv.sources.saveFailed" = "Nie można zapisać źródła";
 "ext.tv.sources.saveFailedBody" = "Nie można całkowicie zapisać źródła lub jego danych uwierzytelniających. Spróbuj ponownie.";
 "ext.tv.sources.scanBody1" = "Zeskanuj ten kod za pomocą iPhone, aby bezpiecznie wysłać bieżącą bibliotekę Primuse, źródła i wymagane dane uwierzytelniające do tego Apple TV przez sieć lokalną.";

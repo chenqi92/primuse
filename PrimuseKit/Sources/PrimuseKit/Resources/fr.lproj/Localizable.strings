@@ -573,6 +573,7 @@
 "ext.tv.sources.recycleExplanation" = "Les sources retirées de cette Apple TV et celles supprimées sur vos autres appareils sont conservées ici. Sélectionnez-en une pour la restaurer.";
 "ext.tv.sources.recycleRemovedHere" = "Retirée de cette Apple TV";
 "ext.tv.sources.recycleDeletedElsewhere" = "Supprimée sur un autre appareil";
+"ext.tv.sources.clearAllMessage" = "Cela retire définitivement %d sources de cette Apple TV, ainsi que leurs morceaux et identifiants sur cette Apple TV. Cette action est irréversible. Les médias d’origine dans les sources ne sont pas supprimés, et l’iPhone et le Mac ne sont pas modifiés.";
 "ext.tv.search.clear" = "Effacer";
 "ext.tv.scan.fullLibrary" = "%@ · Bibliothèque complète";
 "ext.tv.scan.serverCatalogTitle" = "Analyser la bibliothèque musicale du serveur";

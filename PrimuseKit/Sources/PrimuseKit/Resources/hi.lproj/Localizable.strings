@@ -430,6 +430,7 @@
 "ext.tv.sources.recycleExplanation" = "इस Apple TV से हटाए गए स्रोत और आपके दूसरे डिवाइस पर डिलीट किए गए स्रोत यहाँ रखे जाते हैं। किसी को बहाल करने के लिए उसे चुनें।";
 "ext.tv.sources.recycleRemovedHere" = "इस Apple TV से हटाया गया";
 "ext.tv.sources.recycleDeletedElsewhere" = "किसी दूसरे डिवाइस पर डिलीट किया गया";
+"ext.tv.sources.clearAllMessage" = "इस Apple TV से %d स्रोत और इस Apple TV पर उनके गाने व साइन-इन जानकारी स्थायी रूप से हटा दी जाएगी। इसे पूर्ववत नहीं किया जा सकता। स्रोतों में मौजूद मूल मीडिया डिलीट नहीं होता, और iPhone व Mac प्रभावित नहीं होते।";
 "ext.tv.sources.saveFailed" = "स्रोत सहेजा नहीं जा सका";
 "ext.tv.sources.saveFailedBody" = "स्रोत या उसके क्रेडेंशियल्स को पूरी तरह से सहेजा नहीं जा सका। पुनः प्रयास करें।";
 "ext.tv.sources.scanBody1" = "स्थानीय नेटवर्क पर इस Apple TV पर Primuse की वर्तमान लाइब्रेरी, स्रोत और आवश्यक क्रेडेंशियल सुरक्षित रूप से भेजने के लिए इस कोड को iPhone से स्कैन करें।";

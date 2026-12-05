@@ -573,6 +573,7 @@
 "ext.tv.sources.recycleExplanation" = "Hier landen Quellen, die du von diesem Apple TV entfernt hast, und Quellen, die auf deinen anderen Geräten gelöscht wurden. Wähle eine aus, um sie wiederherzustellen.";
 "ext.tv.sources.recycleRemovedHere" = "Von diesem Apple TV entfernt";
 "ext.tv.sources.recycleDeletedElsewhere" = "Auf einem anderen Gerät gelöscht";
+"ext.tv.sources.clearAllMessage" = "%d Musikquellen werden samt ihren Titeln und Anmeldedaten endgültig von diesem Apple TV entfernt. Das lässt sich nicht widerrufen. Die Originalmedien in den Quellen werden nicht gelöscht, iPhone und Mac bleiben unverändert.";
 "ext.tv.search.clear" = "Löschen";
 "ext.tv.scan.fullLibrary" = "%@ · Gesamte Mediathek";
 "ext.tv.scan.serverCatalogTitle" = "Musikmediathek des Servers scannen";

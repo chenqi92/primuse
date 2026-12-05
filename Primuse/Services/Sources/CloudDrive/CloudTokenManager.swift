@@ -375,6 +375,26 @@ actor CloudTokenManager {
         return tokensDeleted && appCredentialsDeleted
     }
 
+    /// 只删本机(非同步)那一份令牌和 client 凭据,可同步项不动。电视在「最近删除」里清除一个别的设备上
+    /// 还在用的源时用它:开着 iCloud 钥匙串的设备上删可同步项会连别的设备那份一起删。
+    nonisolated static func deleteDeviceLocalCredentials(for sourceID: String) -> Bool {
+        [
+            CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID),
+            CloudCredentialStorageKeyPolicy.appCredentialsKey(sourceID: sourceID),
+        ].allSatisfy { key in
+            var query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrAccount as String: key,
+                kSecAttrService as String: Self.serviceName,
+            ]
+            if Self.supportsSynchronizableKeychainAttributes {
+                query[kSecAttrSynchronizable as String] = kCFBooleanFalse as Any
+            }
+            let status = CredentialKeychain.delete(query)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+    }
+
     // MARK: - Keychain helpers
 
     /// 这台电视自己登录的那条令牌链(`CloudCredentialOwnership`)只放在本机(非同步)项里:读只看它,

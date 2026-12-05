@@ -692,6 +692,7 @@
 "ext.tv.sources.recycleExplanation" = "Bu Apple TV’den kaldırdığınız kaynaklar ve diğer aygıtlarınızda silinen kaynaklar burada tutulur. Geri yüklemek için birini seçin.";
 "ext.tv.sources.recycleRemovedHere" = "Bu Apple TV’den kaldırıldı";
 "ext.tv.sources.recycleDeletedElsewhere" = "Başka bir aygıtta silindi";
+"ext.tv.sources.clearAllMessage" = "Bu işlem bu Apple TV’den %d kaynağı, bu Apple TV’deki şarkıları ve oturum bilgileriyle birlikte kalıcı olarak kaldırır. Geri alınamaz. Kaynaklardaki özgün ortamlar silinmez; iPhone ve Mac etkilenmez.";
 "error.fnConnect.invalidResponse" = "FN Connect tanınmayan verileri döndürdü.";
 "error.fnConnect.discoveryUnavailable" = "FN Connect şu anda bu cihazın bağlantı adreslerini alamıyor.";
 "error.fnConnect.musicServiceUnavailable" = "FN Connect adresi yanıt verdi ancak Feiniu Music hizmeti denetimi başarısız oldu.";

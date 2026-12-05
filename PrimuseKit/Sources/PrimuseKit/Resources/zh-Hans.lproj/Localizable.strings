@@ -570,6 +570,7 @@
 "ext.tv.sources.recycleExplanation" = "在这台 Apple TV 上移除的音乐源，和在其他设备上删除后同步过来的音乐源，都会先放在这里。按一下就能恢复。";
 "ext.tv.sources.recycleRemovedHere" = "在这台 Apple TV 上移除";
 "ext.tv.sources.recycleDeletedElsewhere" = "在其他设备上删除";
+"ext.tv.sources.clearAllMessage" = "将从这台 Apple TV 永久清除 %d 个音乐源及其在这台 Apple TV 上的歌曲和登录信息，此操作无法撤销。不会删除来源里的原始媒体，也不影响 iPhone 和 Mac。";
 "ext.tv.search.clear" = "清除";
 "ext.tv.scan.fullLibrary" = "%@ · 完整曲库";
 "ext.tv.scan.serverCatalogTitle" = "扫描服务器音乐曲库";

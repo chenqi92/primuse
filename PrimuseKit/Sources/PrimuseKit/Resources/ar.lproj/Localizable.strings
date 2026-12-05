@@ -430,6 +430,7 @@
 "ext.tv.sources.recycleExplanation" = "تُحفظ هنا المصادر التي أزلتها من Apple TV هذا والمصادر المحذوفة على أجهزتك الأخرى. اختر مصدرًا لاستعادته.";
 "ext.tv.sources.recycleRemovedHere" = "أُزيل من Apple TV هذا";
 "ext.tv.sources.recycleDeletedElsewhere" = "حُذف على جهاز آخر";
+"ext.tv.sources.clearAllMessage" = "سيتم حذف %d من مصادر الموسيقى نهائيًا من Apple TV هذا مع أغانيها وبيانات تسجيل الدخول على Apple TV هذا. لا يمكن التراجع عن ذلك. لا يتم حذف الوسائط الأصلية في المصادر، ولا يتأثر iPhone وMac.";
 "ext.tv.sources.saveFailed" = "تعذر حفظ المصدر";
 "ext.tv.sources.saveFailedBody" = "لا يمكن حفظ المصدر أو بيانات اعتماده بالكامل. حاول ثانية.";
 "ext.tv.sources.scanBody1" = "امسح هذا الرمز ضوئيًا باستخدام iPhone لإرسال مكتبة Primuse الحالية ومصادرها وبيانات الاعتماد المطلوبة بشكل آمن إلى Apple TV عبر الشبكة المحلية.";

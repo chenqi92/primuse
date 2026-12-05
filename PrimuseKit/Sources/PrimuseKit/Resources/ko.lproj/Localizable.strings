@@ -573,6 +573,7 @@
 "ext.tv.sources.recycleExplanation" = "이 Apple TV에서 제거한 소스와 다른 기기에서 삭제된 소스가 여기에 보관됩니다. 선택하면 복원됩니다.";
 "ext.tv.sources.recycleRemovedHere" = "이 Apple TV에서 제거됨";
 "ext.tv.sources.recycleDeletedElsewhere" = "다른 기기에서 삭제됨";
+"ext.tv.sources.clearAllMessage" = "이 Apple TV에서 소스 %d개와 이 Apple TV에 있는 해당 노래 및 로그인 정보를 영구적으로 삭제합니다. 이 작업은 취소할 수 없습니다. 소스에 있는 원본 미디어는 삭제되지 않으며 iPhone과 Mac에는 영향을 주지 않습니다.";
 "ext.tv.search.clear" = "지우기";
 "ext.tv.scan.fullLibrary" = "%@ · 전체 보관함";
 "ext.tv.scan.serverCatalogTitle" = "서버 음악 보관함 스캔";

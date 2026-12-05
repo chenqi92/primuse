@@ -573,6 +573,7 @@
 "ext.tv.sources.recycleExplanation" = "この Apple TV から取り除いたソースと、ほかのデバイスで削除されたソースはここに保管されます。選択すると復元します。";
 "ext.tv.sources.recycleRemovedHere" = "この Apple TV から取り除きました";
 "ext.tv.sources.recycleDeletedElsewhere" = "ほかのデバイスで削除";
+"ext.tv.sources.clearAllMessage" = "この Apple TV から %d 個のソースと、この Apple TV 上のその曲とサインイン情報を完全に削除します。この操作は取り消せません。ソースにある元のメディアは削除されず、iPhone と Mac にも影響しません。";
 "ext.tv.search.clear" = "消去";
 "ext.tv.scan.fullLibrary" = "%@ · ライブラリ全体";
 "ext.tv.scan.serverCatalogTitle" = "サーバーの音楽ライブラリをスキャン";

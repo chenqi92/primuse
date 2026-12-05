@@ -112,8 +112,12 @@ struct TVRecycleBinView: View {
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedID: String?
+    @State private var confirmsClearAll = false
+    @State private var clearing = false
+    @State private var clearFailureCount = 0
 
     private static let doneFocusID = "done"
+    private static let clearAllFocusID = "clearAll"
 
     var body: some View {
         let deleted = store.deletedSources
@@ -123,6 +127,15 @@ struct TVRecycleBinView: View {
             subtitle: deleted.isEmpty ? "" : PMString("ext.tv.sources.title", deleted.count),
             explanation: PMString("ext.tv.sources.recycleExplanation")
         ) {
+            if !deleted.isEmpty {
+                TVPillButton(
+                    title: String(localized: "clear_all"),
+                    systemImage: "trash",
+                    focusBinding: $focusedID,
+                    focusID: Self.clearAllFocusID
+                ) { confirmsClearAll = true }
+                .disabled(clearing)
+            }
             TVPillButton(
                 title: String(localized: "done"),
                 systemImage: "xmark",
@@ -151,8 +164,44 @@ struct TVRecycleBinView: View {
                 await Task.yield()
                 focusedID = first
             }
+            #if DEBUG
+            // 截图与真机核对用:打开就弹出「清除全部」的确认框(只看,不替用户确认)。
+            if ProcessInfo.processInfo.environment["TV_RECENTLY_DELETED_CONFIRM"] == "1", !deleted.isEmpty {
+                confirmsClearAll = true
+            }
+            #endif
+        }
+        // 语义和 iPhone、Mac 的「最近删除 → 清除全部」一致,范围只在这台 Apple TV 上。
+        .confirmationDialog(
+            String(localized: "recently_deleted_clear_all_confirm_title"),
+            isPresented: $confirmsClearAll,
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "clear_all"), role: .destructive) { clearAll() }
+            Button(PMString("ext.tv.sources.cancel"), role: .cancel) {}
+        } message: {
+            Text(PMString("ext.tv.sources.clearAllMessage", deleted.count))
+        }
+        .alert(
+            String(localized: "recently_deleted_clear_all_failed_title"),
+            isPresented: Binding(get: { clearFailureCount > 0 }, set: { if !$0 { clearFailureCount = 0 } })
+        ) {
+            Button(PMString("ext.tv.sources.ok"), role: .cancel) {}
+        } message: {
+            Text(String(format: String(localized: "recently_deleted_clear_all_failed_format"), clearFailureCount))
         }
         .accessibilityIdentifier("tv.sources.recycleBin.page")
+    }
+
+    private func clearAll() {
+        clearing = true
+        Task { @MainActor in
+            let result = await store.clearRecentlyDeletedSources()
+            clearing = false
+            clearFailureCount = result.failed
+            await Task.yield()
+            focusedID = store.deletedSources.first?.id ?? Self.doneFocusID
+        }
     }
 
     private func row(_ source: TVSource) -> some View {

@@ -692,6 +692,7 @@
 "ext.tv.sources.recycleExplanation" = "Тут зберігаються джерела, прибрані з цього Apple TV, і джерела, видалені на інших ваших пристроях. Виберіть джерело, щоб відновити його.";
 "ext.tv.sources.recycleRemovedHere" = "Прибрано з цього Apple TV";
 "ext.tv.sources.recycleDeletedElsewhere" = "Видалено на іншому пристрої";
+"ext.tv.sources.clearAllMessage" = "Буде остаточно прибрано з цього Apple TV джерел: %d, разом із їхніми піснями й даними для входу на цьому Apple TV. Це не можна скасувати. Оригінальні медіа в джерелах не видаляються, а iPhone і Mac не змінюються.";
 "error.fnConnect.invalidResponse" = "FN Connect повернув нерозпізнані дані.";
 "error.fnConnect.discoveryUnavailable" = "FN Connect наразі не може отримати адреси підключення для цього пристрою.";
 "error.fnConnect.musicServiceUnavailable" = "Адреса FN Connect відповіла, але перевірка сервісу Feiniu Music завершилася помилкою.";

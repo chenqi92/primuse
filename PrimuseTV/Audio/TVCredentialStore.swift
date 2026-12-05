@@ -451,6 +451,18 @@ enum TVCredentialStore {
         keychainPassword(account: PlexAccountAPI.accountTokenKeychainAccount(sourceID: sourceID))
     }
 
+    /// 「最近删除」里清除这个源时删掉电视本机存的 Plex 账号 token(本机项,不同步)。
+    static func clearPlexAccountToken(sourceID: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: PrimuseConstants.keychainServiceName,
+            kSecAttrAccount as String: PlexAccountAPI.accountTokenKeychainAccount(sourceID: sourceID),
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+
     /// 电视上登录得到的账号 token 只存本机。
     @discardableResult
     static func savePlexAccountToken(_ token: String, sourceID: String) -> Bool {

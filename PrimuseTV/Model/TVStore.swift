@@ -1744,7 +1744,7 @@ extension TVStore {
         let roots: [String]
         let missingCounts: [String: Int]
     }
-    private var canMutateLibrary: Bool {
+    var canMutateLibrary: Bool {
         library.isReady && !isApplyingSnapshot && !hasPendingSnapshotRecovery && sourcesStore.hasCompleteSnapshot
     }
     /// 过滤掉打印机 / 路由器等噪声(_http/_https 猜成 webdav 的),但保留所有正常文件/NAS 源。
@@ -4458,12 +4458,20 @@ extension TVStore {
     /// 取底层 MusicSource(供编辑表单预填)。
     func source(id: String) -> MusicSource? { sourcesStore.source(id: id) }
 
-    /// 「最近删除」的源(回收站),供恢复。
+    /// 「最近删除」的源,供恢复;在这台电视上清除过的不再列出(`RecentlyDeletedSourceClearPolicy`)。
     var deletedSources: [TVSource] {
         _ = sourcesRevision
-        return sourcesStore.allSources.filter { $0.isDeleted || locallyRemovedSourceIDs.contains($0.id) }
-            .map { self.map($0) }
+        let cleared = recentlyDeletedClearMarks
+        return sourcesStore.allSources.filter {
+            ($0.isDeleted || locallyRemovedSourceIDs.contains($0.id))
+                && !RecentlyDeletedSourceClearPolicy.isCleared(
+                    sourceID: $0.id, deletedAt: $0.isDeleted ? $0.deletedAt : nil, marks: cleared
+                )
+        }.map { self.map($0) }
     }
+
+    /// 这个源是不是只在这台电视上移除的(别的设备上还在用)。
+    func isRemovedOnThisTVOnly(_ id: String) -> Bool { locallyRemovedSourceIDs.contains(id) }
 
     nonisolated static func canBuildLibraryOnTV(_ type: MusicSourceType) -> Bool {
         TVSourceLocalLibraryPolicy.capability(for: type) == .directScan
@@ -5491,7 +5499,7 @@ extension TVStore {
         Task { _ = await runServerCatalogScan(source: source) }
     }
 
-    private func setCatalogDeletionHold(_ hold: TVCatalogDeletionHold?, for sourceID: String) {
+    func setCatalogDeletionHold(_ hold: TVCatalogDeletionHold?, for sourceID: String) {
         guard catalogDeletionHolds[sourceID] != hold else { return }
         catalogDeletionHolds[sourceID] = hold
         defaults.set(try? JSONEncoder().encode(catalogDeletionHolds), forKey: Self.catalogDeletionHoldsKey)
