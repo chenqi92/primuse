@@ -1521,8 +1521,16 @@ struct MacHomeView: View {
     // MARK: - Recommendations
 
     /// macOS 首页与 iOS 一样以本地每日推荐为底;智能推荐可用时由它重排并写理由。
+    /// 全局离线模式下只显示能离线播放的歌(同 iOS 首页)。
     private var recommendationSection: some View {
-        MacHomeForYouSection(results: model.snapshot.recommendationResults)
+        let results = model.snapshot.recommendationResults
+        return HomeOfflinePlayable(results, song: { $0.song }) { shown in
+            if !shown.isEmpty {
+                MacHomeForYouSection(
+                    results: results, shownSongIDs: OfflinePresenceFilter.shownIDs(shown.map(\.song.id), totalCount: results.count)
+                )
+            }
+        }
     }
 
     // MARK: - Recently added (6-col 140pt grid)

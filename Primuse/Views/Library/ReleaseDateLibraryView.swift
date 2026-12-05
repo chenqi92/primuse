@@ -52,7 +52,7 @@ struct ReleaseDateLibraryView: View {
         let layout = findQuery.map { query in
             fullLayout.filtered { album in
                 LibraryFindPolicy.matches(query, fields: [
-                    album.title, album.artistName, album.year.map(String.init),
+                    album.displayTitle, album.artistName, album.year.map(String.init),
                 ])
             }
         } ?? fullLayout

@@ -1146,3 +1146,6 @@
 "server_identity_diag_first_use" = "First connection at this address. Primuse will remember this server after signing in.";
 "server_identity_diag_match" = "This is the same server as before.";
 "server_identity_diag_mismatch_suggestion" = "If you replaced or reinstalled the server, choose Trust This Server on the source. Otherwise, connect from your own network or through the public address.";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Your library isn’t in iCloud yet. Open Primuse on your iPhone or Mac to finish uploading it, and Apple TV will pick it up automatically.";
+"ext.tv.settings.snapshotMissing" = "No library in iCloud yet — open Primuse on iPhone or Mac to upload it";

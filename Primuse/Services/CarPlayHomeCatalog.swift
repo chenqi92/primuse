@@ -174,7 +174,7 @@ extension CarPlayHomeCatalog {
         let queue = parts.recent.map(\.id)
         result.recent = parts.recent.map { songItem($0, names: names, queue: queue) }
         var recentCollections: [(item: CarPlayHomeItem, date: Date)] = parts.recentAlbums.map { album, date in
-            (CarPlayHomeItem(id: "recent.album:" + album.id, title: album.title, subtitle: album.artistName,
+            (CarPlayHomeItem(id: "recent.album:" + album.id, title: album.displayTitle, subtitle: album.artistName,
                 symbol: "square.stack", artwork: .album(album), target: .album(album.id, directly: true)), date)
         }
         let singleQueue = parts.singles.prefix(recentSongLimit).map { $0.song.id }
@@ -236,7 +236,7 @@ extension CarPlayHomeCatalog {
     }
 
     nonisolated static func albumItem(_ album: Album) -> CarPlayHomeItem {
-        CarPlayHomeItem(id: album.id, title: album.title, subtitle: album.artistName, symbol: "square.stack",
+        CarPlayHomeItem(id: album.id, title: album.displayTitle, subtitle: album.artistName, symbol: "square.stack",
                         artwork: .album(album), target: .album(album.id, directly: true))
     }
 }

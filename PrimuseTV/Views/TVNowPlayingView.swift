@@ -1282,7 +1282,7 @@ struct TVNowPlayingView: View {
         if !np.format.isEmpty { encoding.append(np.format) }
         if np.bitrate > 0 { encoding.append("\(np.bitrate) kbps") }
         // 「歌名下显示专辑名」关掉时音乐不写专辑;播客这一栏是节目名,照旧。
-        let album = showsAlbumInSubtitle || store.currentItemIsSpokenWord ? np.album : ""
+        let album = showsAlbumInSubtitle || store.currentItemIsSpokenWord ? np.albumDisplayTitle : ""
         var parts = [album, encoding.joined(separator: " ")]
         _ = outputRouteRevision
         // 输出被重采样(电视 / 功放接口跑在别的采样率)时写成「44.1 → 48 kHz」。

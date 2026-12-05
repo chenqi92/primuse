@@ -585,6 +585,9 @@ struct MacContentView: View {
             // 回到首页, 而不是再跳那个不稳定的总览页。
             selectRoute(.home)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseSelectPlaylistRoute)) { note in
+            if let playlist = note.object as? Playlist { selectRoute(.playlist(playlist)) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .primuseSelectRadio)) { _ in
             selectRoute(.section(.radio))
         }
@@ -1005,7 +1008,7 @@ struct MacContentView: View {
             // 目录可读时由目录确认这首还在可见曲库里、整库那一段(全部可见内容)也在目录里拼;
             // 否则照旧查内存模型。
             let request = CatalogLibraryQueueRequest(
-                leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true
+                leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true, startsAtChosenSong: true
             )
             Task {
                 _ = await player.playLibraryFromCatalog(request, caller: "Spotlight")
@@ -1137,6 +1140,9 @@ struct MacContentView: View {
             return .section(section)
         }
         if let playlistID = identifier(in: persistedID, after: "playlist:") {
+            if playlistID == MusicLibrary.dislikedSongsPlaylistID, library.dislikedPlaylistEntryCount > 0 {
+                return .playlist(library.dislikedPlaylistForDisplay)
+            }
             guard let playlist = library.playlists.first(where: { $0.id == playlistID }) else {
                 return .section(.playlists)
             }

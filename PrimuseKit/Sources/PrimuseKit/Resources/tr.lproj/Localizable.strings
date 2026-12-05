@@ -1095,3 +1095,6 @@
 "server_identity_diag_first_use" = "Bu adrese ilk bağlantı. Primuse giriş yaptıktan sonra bu sunucuyu hatırlar.";
 "server_identity_diag_match" = "Bu, önceki sunucunun aynısı.";
 "server_identity_diag_mismatch_suggestion" = "Sunucuyu değiştirdiyseniz veya yeniden kurduysanız kaynakta “Bu Sunucuya Güven” seçeneğini seçin. Aksi halde kendi ağınızdan ya da genel adres üzerinden bağlanın.";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Arşiviniz henüz iCloud’da değil. Yüklemeyi tamamlamak için iPhone veya Mac’te Primuse’u açın; Apple TV arşivi otomatik olarak alacaktır.";
+"ext.tv.settings.snapshotMissing" = "iCloud’da henüz arşiv yok — yüklemek için iPhone veya Mac’te Primuse’u açın";

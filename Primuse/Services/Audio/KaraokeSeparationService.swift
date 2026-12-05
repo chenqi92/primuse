@@ -740,9 +740,10 @@ extension KaraokeSeparationService {
     /// 伴唱一直开着时每首歌都留一份人声轨,缓存会越攒越多:超过上限就从最久没用过的删起
     /// (装进播放图时会更新修改时间),`keeping` 里的(正在放、接下来要放的)不删。
     func trimCache(maximumBytes: Int64, keeping: [Song]) async {
-        let directory = Self.cacheDirectory
-        let kept = Set(keeping.map { Self.stemURL(for: $0).lastPathComponent })
         let removed = await Task.detached(priority: .utility) { () -> Int in
+            // 缓存目录与要留的文件名也在这里取:取目录要查文件系统,启动时磁盘忙,在主线程上卡过两百毫秒。
+            let directory = Self.cacheDirectory
+            let kept = Set(keeping.map { Self.stemURL(for: $0).lastPathComponent })
             let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
             guard let files = try? FileManager.default.contentsOfDirectory(
                 at: directory,

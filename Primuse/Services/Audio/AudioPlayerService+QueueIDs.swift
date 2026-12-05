@@ -27,12 +27,15 @@ extension AudioPlayerService {
         startingAt index: Int = 0,
         order: LargeQueueRequestOrder = .asGiven,
         playableOnly: Bool = true,
+        startsAtChosenSong: Bool = false,
         recentItem: RecentPlaybackItem? = nil,
         caller: String = #fileID,
         callerLine: Int = #line
     ) async {
         guard !ids.isEmpty, library != nil else { return }
-        switch await prepareQueue(ids: ids, startingAt: index, order: order, playableOnly: playableOnly) {
+        switch await prepareQueue(
+            ids: ids, startingAt: index, order: order, playableOnly: playableOnly, keepsRequestedStart: startsAtChosenSong
+        ) {
         case .superseded:
             plog("🎶 Queue request of \(ids.count) ids superseded while preparing")
         case .nothing:
@@ -48,7 +51,10 @@ extension AudioPlayerService {
                 return
             }
             #endif
-            await play(prepared: prepared, recentItem: recentItem, caller: caller, callerLine: callerLine)
+            await play(
+                prepared: prepared, startsAtChosenSong: startsAtChosenSong,
+                recentItem: recentItem, caller: caller, callerLine: callerLine
+            )
         }
     }
 
@@ -250,7 +256,8 @@ extension AudioPlayerService {
 
     /// `play(queueIDs:)` 的准备:过滤、旋转或打乱、截窗口,只把这一窗物化。新请求一来,旧的作废。
     func prepareQueue(
-        ids: [String], startingAt index: Int, order: LargeQueueRequestOrder, playableOnly: Bool
+        ids: [String], startingAt index: Int, order: LargeQueueRequestOrder, playableOnly: Bool,
+        keepsRequestedStart: Bool = false
     ) async -> QueueIDsPreparation {
         guard let library else { return .nothing }
         queueRequestToken &+= 1
@@ -260,8 +267,8 @@ extension AudioPlayerService {
             guard queueRequestToken == token else { return .superseded }
         }
         if let answer = await prepareQueueFromTheCatalog(
-            ids: ids, startingAt: index, order: order,
-            playableOnly: playableOnly, library: library, token: token
+            ids: ids, startingAt: index, order: order, playableOnly: playableOnly,
+            keepsRequestedStart: keepsRequestedStart, library: library, token: token
         ) {
             return answer
         }
@@ -271,7 +278,7 @@ extension AudioPlayerService {
     /// 在曲库目录的一个版本上排(`QueueIDsCatalogPlanner`)。nil:目录此刻答不了。
     private func prepareQueueFromTheCatalog(
         ids: [String], startingAt index: Int, order: LargeQueueRequestOrder, playableOnly: Bool,
-        library: MusicLibrary, token: UInt64
+        keepsRequestedStart: Bool, library: MusicLibrary, token: UInt64
     ) async -> QueueIDsPreparation? {
         #if DEBUG
         if Self.queueRequestCatalogRefusesForTesting { return nil }
@@ -289,7 +296,8 @@ extension AudioPlayerService {
         let neighborIDs = linkGraph.isEmpty ? [] : Self.shuffleLinkNeighborIDs(in: library, graph: linkGraph)
         let request = QueueIDsCatalogPlanner.Request(
             ids: ids, startIndex: index, order: order, playableOnly: playableOnly,
-            weighting: weighting, linkGraph: linkGraph, linkNeighborIDs: neighborIDs
+            weighting: weighting, linkGraph: linkGraph, linkNeighborIDs: neighborIDs,
+            keepsRequestedStart: keepsRequestedStart
         )
         let startedAt = ProcessInfo.processInfo.systemUptime
         let planned = await Task.detached(priority: .userInitiated) {
@@ -324,6 +332,8 @@ enum QueueIDsCatalogPlanner {
         var weighting: ShuffleWeighting?
         var linkGraph: ShuffleLinkGraph
         var linkNeighborIDs: [String]
+        /// 起点是点的那一首:它排不进或取不到时一首也不排(`LargeQueueRequestPlanner` 同名参数)。
+        var keepsRequestedStart = false
     }
 
     /// nil:一首能排进队列的都没有。读失败时抛出。
@@ -352,6 +362,7 @@ enum QueueIDsCatalogPlanner {
                 includes: { id in neighborVerdicts[id] ?? !excluded.contains(id) },
                 resolve: { id -> String? in id },
                 linkGraph: request.linkGraph,
+                keepsRequestedStart: request.keepsRequestedStart,
                 shuffleInPlace: { list in
                     if let weighting = request.weighting {
                         list = weighting.shuffled(ids: list, sparseWeights: weights, using: &random)
@@ -367,7 +378,10 @@ enum QueueIDsCatalogPlanner {
             songs.reserveCapacity(window.count)
             var selected: Int?
             for (offset, id) in window.enumerated() {
-                guard let song = resolved[id] else { continue }
+                guard let song = resolved[id] else {
+                    if request.keepsRequestedStart, request.order != .shuffled, offset == planned.selectedIndex { return nil }
+                    continue
+                }
                 if selected == nil, offset >= planned.selectedIndex { selected = songs.count }
                 songs.append(song)
             }

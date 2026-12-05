@@ -240,7 +240,8 @@ enum LibraryCatalogSongCodec {
             mood: value.mood,
             language: value.language,
             composer: value.composer,
-            bpm: value.bpm
+            bpm: value.bpm,
+            albumVersion: value.albumVersion
         )
         let auxData = auxTags.hasTagValues ? (try? jsonEncoder.encode(auxTags)) : nil
         if auxData != nil { presence |= 64 }
@@ -446,6 +447,8 @@ enum LibraryCatalogSongCodec {
         let genre: String?
         /// 发行类型标签(`contentMetadata.releaseType`),专辑的发行类别按它算。
         let releaseType: String?
+        /// 专辑版本(`contentMetadata.albumVersion`),进专辑的分组身份。
+        let albumVersion: String?
 
         /// `AlbumArtistInferencePolicy.Track(song:directory:)` 的同一套取值;id 用行号。
         func track(sourceID: String, directory: String?) -> AlbumArtistInferencePolicy.Track {
@@ -519,7 +522,8 @@ enum LibraryCatalogSongCodec {
                 titleHash: row[14],
                 effectiveAlbumRef: row[15],
                 genre: row[16],
-                releaseType: nil
+                releaseType: nil,
+                albumVersion: nil
             )
         }
         var strings: [Int: String] = [:]
@@ -547,7 +551,8 @@ enum LibraryCatalogSongCodec {
             titleHash: row[14],
             effectiveAlbumRef: row[15],
             genre: strings[Column.genre] ?? row[16],
-            releaseType: rare.contentMetadata?.releaseType
+            releaseType: rare.contentMetadata?.releaseType,
+            albumVersion: rare.contentMetadata?.albumVersion
         )
     }
 
@@ -570,6 +575,7 @@ enum LibraryCatalogSongCodec {
             value.language = aux.language
             value.composer = aux.composer
             value.bpm = aux.bpm
+            value.albumVersion = aux.albumVersion
         }
         return value
     }
@@ -761,6 +767,8 @@ public struct SongAuxiliaryTags: Codable, Hashable, Sendable {
     public var language: String?
     public var composer: String?
     public var bpm: Int?
+    /// 专辑版本(`AlbumVersionPolicy`)。专辑级的值,和别的少用标签一起装在这个盒子里,不另占少用字段盒的位置。
+    public var albumVersion: String?
 
     public init(
         embeddedMediaTracks: EmbeddedMediaTrackInventory? = nil,
@@ -768,7 +776,8 @@ public struct SongAuxiliaryTags: Codable, Hashable, Sendable {
         mood: String? = nil,
         language: String? = nil,
         composer: String? = nil,
-        bpm: Int? = nil
+        bpm: Int? = nil,
+        albumVersion: String? = nil
     ) {
         self.embeddedMediaTracks = embeddedMediaTracks
         self.comment = Self.clean(comment)
@@ -776,10 +785,11 @@ public struct SongAuxiliaryTags: Codable, Hashable, Sendable {
         self.language = Self.clean(language)
         self.composer = Self.clean(composer)
         self.bpm = bpm.flatMap { $0 > 0 ? $0 : nil }
+        self.albumVersion = AlbumVersionPolicy.normalized(albumVersion)
     }
 
     public var hasTagValues: Bool {
-        comment != nil || mood != nil || language != nil || composer != nil || bpm != nil
+        comment != nil || mood != nil || language != nil || composer != nil || bpm != nil || albumVersion != nil
     }
     public var isEmpty: Bool { embeddedMediaTracks == nil && !hasTagValues }
 
@@ -820,7 +830,7 @@ extension SongContentMetadata {
              embeddedMediaTracks: embeddedMediaTracks ?? fallback?.embeddedMediaTracks,
              comment: comment ?? fallback?.comment, mood: mood ?? fallback?.mood,
              language: language ?? fallback?.language, composer: composer ?? fallback?.composer,
-             bpm: bpm ?? fallback?.bpm)
+             bpm: bpm ?? fallback?.bpm, albumVersion: albumVersion ?? fallback?.albumVersion)
     }
 
     public static func merging(previous: Self?, incoming: Self?) -> Self? {

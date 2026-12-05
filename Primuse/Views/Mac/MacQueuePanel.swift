@@ -119,10 +119,9 @@ struct MacQueuePanel: View {
                 }
                 // 「已播放」排在最上面, 听了一阵再打开面板, 看到的是一屏旧歌。
                 // 打开时直接停在正在播放这一段, 往上翻才是历史, 和 Apple Music 一样; 保持时正在播放停在中间。
-                // 只在出现时和换排法时定位, 面板开着时切歌不去抢用户正在看的位置。
+                // 只在打开时(停稳之前, 见 `QueueRevealSettling`)和换排法时定位, 面板开着时切歌不去抢用户正在看的位置。
                 // 已播放只画最近一段, 惰性列表找定位目标时不会把整库的旧歌逐格建一遍。
-                .onAppear {
-                    guard revealsCurrent else { return }
+                .revealsCurrentQueueEntryOnAppear(revealsCurrent) {
                     revealCurrent(proxy, order: order)
                 }
                 .onChange(of: order) { _, newOrder in

@@ -134,6 +134,18 @@ extension ListeningIntentService {
         var provider: String
         var curatedAt: Date
         var intents: [ListeningIntent]
+        /// 标题用的界面语言;老版本没记,当时按系统首选语言写。
+        var languageCode: String?
+    }
+
+    /// 用当前界面语言整理的那份;换了界面语言就先用本机规则,再按需重新整理。
+    var curatedForCurrentLanguage: CuratedIntents? {
+        guard let curated, AIOutputLanguage.cachedResultMatches(
+            storedLanguage: curated.languageCode,
+            legacyLanguage: Locale.preferredLanguages.first,
+            current: AIOutputLanguage.current
+        ) else { return nil }
+        return curated
     }
 
     func releaseRebuildableCaches() {
@@ -240,7 +252,7 @@ extension ListeningIntentService {
         let catalogReader = Self.catalogHost(for: library)?.reader
         let entries = PlayHistoryStore.shared.musicEntries
         let intents = countedIntents
-        let curatedIntents = isAICurationEnabled ? curated?.intents ?? [] : []
+        let curatedIntents = isAICurationEnabled ? curatedForCurrentLanguage?.intents ?? [] : []
         let computesPersonal = Self.computesPersonalIntents
         let releaseGeneration = profileReleaseGeneration
         let startedAt = ProcessInfo.processInfo.systemUptime
@@ -544,14 +556,15 @@ extension ListeningIntentService {
         guard curationTask == nil else { return }
         let fingerprint = profile.fingerprint
         if !force {
-            if let curated, curated.fingerprint == fingerprint,
+            if let curated = curatedForCurrentLanguage, curated.fingerprint == fingerprint,
                now.timeIntervalSince(curated.curatedAt) < Self.curationFreshness { return }
             if let last = defaults.object(forKey: Self.curationAttemptKey) as? Date,
                now.timeIntervalSince(last) < Self.curationRetryInterval { return }
         }
+        let languageCode = AIOutputLanguage.current
         let prepared = ListeningIntentAIExchange.prepare(
             profile: profile,
-            languageCode: Locale.preferredLanguages.first ?? "en",
+            languageCode: languageCode,
             includesListening: intelligence.allowsListeningContextForCuration
         )
         guard ListeningIntentAIExchange.isWorthAsking(prepared.request) else { return }
@@ -578,7 +591,8 @@ extension ListeningIntentService {
                     fingerprint: fingerprint,
                     provider: execution.providerName,
                     curatedAt: Date(),
-                    intents: intents
+                    intents: intents,
+                    languageCode: languageCode
                 )
                 self.curated = result
                 if let data = try? JSONEncoder().encode(result) {

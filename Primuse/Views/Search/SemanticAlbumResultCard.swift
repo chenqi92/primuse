@@ -19,7 +19,7 @@ struct SemanticAlbumResultCard: View {
                         .aspectRatio(1, contentMode: .fit)
                         .mediaZoomSource(.album, id: album.id, shape: .roundedRect(10))
                         .padding(.bottom, 2)
-                    Text(album.title)
+                    Text(album.displayTitle)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)

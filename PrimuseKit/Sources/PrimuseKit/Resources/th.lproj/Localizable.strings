@@ -1095,3 +1095,6 @@
 "server_identity_diag_first_use" = "เชื่อมต่อที่อยู่นี้เป็นครั้งแรก Primuse จะจำเซิร์ฟเวอร์นี้หลังจากลงชื่อเข้าใช้";
 "server_identity_diag_match" = "เป็นเซิร์ฟเวอร์เครื่องเดิม";
 "server_identity_diag_mismatch_suggestion" = "หากคุณเปลี่ยนหรือติดตั้งเซิร์ฟเวอร์ใหม่ ให้เลือก “เชื่อถือเซิร์ฟเวอร์นี้” ที่แหล่งนี้ มิฉะนั้นให้เชื่อมต่อจากเครือข่ายของคุณเองหรือใช้ที่อยู่สาธารณะ";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "ยังไม่มีคลังเพลงใน iCloud เปิด Primuse บน iPhone หรือ Mac เพื่ออัปโหลดคลังเพลงให้เสร็จ แล้ว Apple TV จะรับไปโดยอัตโนมัติ";
+"ext.tv.settings.snapshotMissing" = "ยังไม่มีคลังเพลงใน iCloud — เปิด Primuse บน iPhone หรือ Mac เพื่ออัปโหลด";

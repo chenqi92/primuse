@@ -188,7 +188,7 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
                 case 200:
                     return try parseListResponse(data: data, prefix: prefix)
                 case 401, 403:
-                    throw Self.accessRejection(status: http.statusCode, body: data)
+                    throw Self.accessRejection(status: http.statusCode, body: data, prefix: prefix)
                 case 404:
                     throw SourceError.pathNotFound(bucket)
                 default:
@@ -423,8 +423,12 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
 
     /// 列目录被 401/403 拒绝:错误码说的是凭据(或没有错误码)时照旧报凭据被拒;
     /// 认得出是别的原因(如阿里云 OSS 的 `SecondLevelDomainForbidden`)时把错误码写进错误描述。
-    nonisolated static func accessRejection(status: Int, body: Data) -> any Error {
+    /// 桶根以外的前缀回 403 `AccessDenied` 是访问策略不让列这个文件夹,扫描跳过它(见 `S3ErrorResponseClassifier.deniesOnlyPrefix`)。
+    nonisolated static func accessRejection(status: Int, body: Data, prefix: String = "") -> any Error {
         let code = logRejection(status: status, body: body, request: "list")
+        if S3ErrorResponseClassifier.deniesOnlyPrefix(statusCode: status, code: code, prefix: prefix) {
+            return RemoteLocationUnreadableError.accessDenied(prefix)
+        }
         guard let code, !S3ErrorResponseClassifier.isCredentialRejection(code: code) else {
             return SourceError.authenticationFailed
         }

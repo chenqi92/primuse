@@ -1659,11 +1659,9 @@ enum FileMetadataReader {
     }
 
     private static func apply(_ parsed: EmbeddedTagMetadata, to metadata: inout Metadata, preferringIncomingLyricOrder: Bool = true) {
-        if let type = parsed.releaseType {
-            var content = metadata.contentMetadata ?? SongContentMetadata()
-            content.releaseType = content.releaseType ?? type
-            metadata.contentMetadata = content
-        }
+        metadata.contentMetadata = SongContentMetadata.filling(
+            releaseType: parsed.releaseType, albumVersion: parsed.albumVersion, into: metadata.contentMetadata
+        )
         metadata.title = preferredMetadataText(current: metadata.title, rawID3: parsed.title)
         if let artists = parsed.artists, !artists.isEmpty {
             metadata.sourceArtistNames = artists.count > 1 ? artists : nil
@@ -1760,11 +1758,9 @@ enum FileMetadataReader {
         metadata.genre = GenreTagValues.names(in: text?.genre).count > GenreTagValues.names(in: metadata.genre).count
             ? text?.genre
             : (metadata.genre ?? text?.genre)
-        if let type = text?.releaseType {
-            var content = metadata.contentMetadata ?? SongContentMetadata()
-            content.releaseType = content.releaseType ?? type
-            metadata.contentMetadata = content
-        }
+        metadata.contentMetadata = SongContentMetadata.filling(
+            releaseType: text?.releaseType, albumVersion: text?.albumVersion, into: metadata.contentMetadata
+        )
         if let copyright = text?.copyright {
             var content = metadata.contentMetadata ?? SongContentMetadata()
             content.copyright = content.copyright ?? copyright
@@ -2267,11 +2263,9 @@ enum FileMetadataReader {
         }
         metadata.albumTitle = metadata.albumTitle ?? flac.albumTitle
         metadata.albumArtist = metadata.albumArtist ?? flac.albumArtist
-        if let type = flac.releaseType {
-            var content = metadata.contentMetadata ?? SongContentMetadata()
-            content.releaseType = content.releaseType ?? type
-            metadata.contentMetadata = content
-        }
+        metadata.contentMetadata = SongContentMetadata.filling(
+            releaseType: flac.releaseType, albumVersion: flac.albumVersion, into: metadata.contentMetadata
+        )
         metadata.trackNumber = metadata.trackNumber ?? flac.trackNumber
         metadata.discNumber = metadata.discNumber ?? flac.discNumber
         metadata.year = metadata.year ?? flac.year
@@ -2395,6 +2389,7 @@ enum FileMetadataReader {
 
     private struct FLACNativeMetadata {
         var releaseType: String?
+        var albumVersion: String?
         var title: String?
         var artist: String?
         var sourceArtistNames: [String]?
@@ -2550,7 +2545,7 @@ enum FileMetadataReader {
             orderedComments.append((field.key, repairLegacyChineseMojibake(value)))
         }
         let tagMetadata = EmbeddedTagMetadataParser.metadata(fromOrderedTagValues: orderedComments)
-        result.releaseType = tagMetadata.releaseType
+        (result.releaseType, result.albumVersion) = (tagMetadata.releaseType, tagMetadata.albumVersion)
 
         func first(_ keys: String...) -> String? {
             for key in keys {

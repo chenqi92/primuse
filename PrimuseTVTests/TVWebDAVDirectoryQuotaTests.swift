@@ -278,9 +278,16 @@ final class TVWebDAVDirectoryQuotaTests: XCTestCase {
             let lister = try makeLister(fixture)
             do { _ = try await lister.list("/missing"); XCTFail("HTTP errors must fail the directory") }
             catch SourceError.pathNotFound(let path) { XCTAssertEqual(status, 404); XCTAssertEqual(path, "/missing") }
-            catch SourceError.authenticationFailed { XCTAssertTrue([401, 403].contains(status)) }
+            catch SourceError.authenticationFailed { XCTAssertEqual(status, 401) }
+            // 根以下的文件夹回 403:只有它不让读,扫描跳过它(和手机端一样)。
+            catch let error as RemoteLocationUnreadableError { XCTAssertEqual(status, 403); XCTAssertEqual(error.reason, .accessDenied) }
             XCTAssertEqual(fixture.requests.count, 1)
         }
+        // 根就回 403:照旧是认证失败。
+        let rootDenied = TVDirectoryQuotaFixture { _ in (403, [:], Data()) }
+        defer { rootDenied.close() }
+        do { _ = try await makeLister(rootDenied).list("/"); XCTFail("A rejected root stays an authentication failure") }
+        catch SourceError.authenticationFailed { }
     }
 
     func testListingRetainsUnicodeRootPropertiesVisibilityAndCredentials() async throws {
@@ -436,6 +443,33 @@ final class TVWebDAVDirectoryQuotaTests: XCTestCase {
         }
     }
 
+    /// 同手机端:列过目录之后某个目录回 401,隔 1 秒再试就列出来;一直 401 再试两次(1 秒、3 秒)才报认证失败。
+    func testUnauthorizedListingAfterAListingIsRetried() async throws {
+        let flakyAttempts = TVDirectoryAttemptCounter()
+        let fixture = TVDirectoryQuotaFixture { request in
+            let path = request.url!.path
+            if path.contains("/locked") { return (401, [:], Data()) }
+            if path.contains("/flaky"), flakyAttempts.next() == 1 { return (401, [:], Data()) }
+            return TVDirectoryQuotaFixture.listing(request)
+        }
+        defer { fixture.close() }
+        let lister = try makeLister(fixture)
+        _ = try await lister.list("/")
+        let flaky = Task { try await lister.list("/flaky") }
+        try await fixture.clock.waitForSleep(at: 1)
+        fixture.clock.advance(to: 1)
+        _ = try await flaky.value
+        XCTAssertEqual(flakyAttempts.count, 2)
+        let locked = Task { try await lister.list("/locked") }
+        try await fixture.clock.waitForSleep(at: 2)
+        fixture.clock.advance(to: 2)
+        try await fixture.clock.waitForSleep(at: 5)
+        fixture.clock.advance(to: 5)
+        do { _ = try await locked.value; XCTFail("Persistent 401 stays an authentication failure") }
+        catch SourceError.authenticationFailed { }
+        XCTAssertEqual(fixture.requests.filter { $0.url!.path.contains("/locked") }.count, 3)
+    }
+
     private func makeLister(_ fixture: TVDirectoryQuotaFixture, host: String = UUID().uuidString + ".invalid",
                             port: Int? = nil, username: String = "reader", password: String = "fixture",
                             basePath: String = "/Music", useSSL: Bool = true,
@@ -447,6 +481,13 @@ final class TVWebDAVDirectoryQuotaTests: XCTestCase {
             sessionConfiguration: { fixture.configuration() }, quotaRegistry: fixture.registry, timing: fixture.clock.timing))
     }
 
+}
+
+private final class TVDirectoryAttemptCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+    func next() -> Int { lock.withLock { value += 1; return value } }
 }
 
 private final class TVDirectoryQuotaFixture: @unchecked Sendable {

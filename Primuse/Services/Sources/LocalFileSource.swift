@@ -433,14 +433,12 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     private func readUpdatedSong(_ existing: Song, item: RemoteFileItem, url: URL,
-                                 observation: LocalAudioObservation, reconciledDateAdded: Date? = nil) async throws -> Song? {
-        let targetDateAdded = reconciledDateAdded ?? existing.dateAdded
+                                 observation: LocalAudioObservation) async throws -> Song? {
         guard observation.isReadable, observation.size == item.size, observation.modified == item.modifiedDate,
               let baseRevision = item.revision?.components(separatedBy: "|").first,
               Self.stampedRevision(baseRevision, changed: observation.changed) == item.revision,
-              var base = buildBareScannedSong(from: item, dateAdded: targetDateAdded)?.song else { return nil }
+              var base = buildBareScannedSong(from: item, dateAdded: existing.dateAdded)?.song else { return nil }
         base.id = existing.id
-        base.dateAdded = targetDateAdded
         base.lyricsText = existing.lyricsText
         base.artistArtworkFileName = existing.artistArtworkFileName
         let previousLyrics = await MetadataAssetStore.shared.cachedLyrics(forSongID: existing.id)
@@ -741,7 +739,6 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         let inventory = try await Self.buildScanInventory(
             sourceID: sourceID, startURLs: scanStartURLs(for: path), paths: pathResolver()
         )
-        let scanFallbackDate = Date()
         return AsyncThrowingStream { continuation in
             Task {
                 for item in inventory.items { continuation.yield(item) }
@@ -754,7 +751,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         try await scanSongs(from: path, existingSongs: [])
     }
 
-    func scanSongs(from path: String, existingCatalog: ScanExistingSongsFromCatalog) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+    func scanSongs(from path: String, existingCatalog: ScanExistingSongsFromCatalog, scanStartedAt: Date = Date()) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
         let start = existingCatalog.start
         var idsByPath: [String: String] = [:]
         var pathsByID: [String: String] = [:]
@@ -769,13 +766,13 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             }
         }
         return try await scanSongsCore(
-            from: path, existingIDsByPath: idsByPath, existingPathsByID: pathsByID,
+            from: path, scanStartedAt: scanStartedAt, existingIDsByPath: idsByPath, existingPathsByID: pathsByID,
             hasExisting: { start.contains($0) }, existingSong: { existingCatalog.startSong($0) },
             cueTracksAtPath: { [cuePositionsByPath] in (cuePositionsByPath[$0] ?? []).compactMap { existingCatalog.startSong(start.ids[$0]) } }
         )
     }
 
-    func scanSongs(from path: String, existingSongs: [Song]) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+    func scanSongs(from path: String, existingSongs: [Song], scanStartedAt: Date = Date()) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
         let existingByID = Dictionary(existingSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let existingIDsByPath = Dictionary(existingSongs.filter { !$0.isCueTrack }.map { ($0.filePath, $0.id) }, uniquingKeysWith: { first, _ in first })
         var cueOffsets: [String: [Int]] = [:]
@@ -783,21 +780,20 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             cueOffsets[existingSongs[offset].filePath, default: []].append(offset)
         }
         return try await scanSongsCore(
-            from: path, existingIDsByPath: existingIDsByPath, existingPathsByID: existingByID.mapValues(\.filePath),
+            from: path, scanStartedAt: scanStartedAt, existingIDsByPath: existingIDsByPath, existingPathsByID: existingByID.mapValues(\.filePath),
             hasExisting: { existingByID[$0] != nil }, existingSong: { existingByID[$0] },
             cueTracksAtPath: { [cueOffsets] in (cueOffsets[$0] ?? []).map { existingSongs[$0] } }
         )
     }
 
     private func scanSongsCore(
-        from path: String, existingIDsByPath: [String: String], existingPathsByID: [String: String],
+        from path: String, scanStartedAt: Date, existingIDsByPath: [String: String], existingPathsByID: [String: String],
         hasExisting: @escaping @Sendable (String) -> Bool, existingSong: @escaping @Sendable (String) -> Song?,
         cueTracksAtPath: @escaping @Sendable (String) -> [Song]
     ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
         let inventory = try await Self.buildScanInventory(
             sourceID: sourceID, startURLs: scanStartURLs(for: path), paths: pathResolver()
         )
-        let scanFallbackDate = Date()
         let cueTracksByAudioPath = try await loadCueTracks(from: inventory.cueURLs)
         var cueImageCountByDirectory: [String: Int] = [:]
         for audioPath in cueTracksByAudioPath.keys {
@@ -826,27 +822,20 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                         try Task.checkCancellation()
                         let ext = (item.name as NSString).pathExtension.lowercased()
                         let physicalID = songIDsByPath[item.path]!
-                        let creationDate = inventory.creationDates[item.path]
-                        let newDateAdded = LocalFileAddedDatePolicy.dateAddedForNewFile(creationDate: creationDate, modifiedDate: item.modifiedDate, scanFallbackDate: scanFallbackDate)
-                        let reconciledDate: (Date) -> Date = { LocalFileAddedDatePolicy.reconciledDateAdded(existing: $0, creationDate: creationDate, modifiedDate: item.modifiedDate, referenceNow: scanFallbackDate) }
-                        let reconcile: (inout Song, String?) -> Void = { LocalFileAddedDatePolicy.reconcile(&$0, creationDate: creationDate, modifiedDate: item.modifiedDate, referenceNow: scanFallbackDate, stampedRevision: $1) }
 
                         if PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext) {
-                            if let existing = existingSong(physicalID),
-                               STRMRevision.wrapperMatches(
-                                   songRevision: existing.revision, wrapperRevision: item.revision,
-                                   wrapperSize: item.size, wrapperModifiedDate: item.modifiedDate
-                               ) {
+                            let existing = existingSong(physicalID)
+                            if let existing, STRMRevision.wrapperMatches(
+                                songRevision: existing.revision, wrapperRevision: item.revision,
+                                wrapperSize: item.size, wrapperModifiedDate: item.modifiedDate
+                            ) {
                                 var refreshed = existing
                                 refreshed.lastModified = item.modifiedDate ?? existing.lastModified
-                                reconcile(&refreshed, nil)
                                 refreshed.coverArtFileName = item.sidecarHints?.coverPath ?? existing.coverArtFileName
                                 refreshed.lyricsFileName = item.sidecarHints?.lyricsPath ?? existing.lyricsFileName
                                 refreshed.mvPath = item.sidecarHints?.mvPath ?? existing.referencedMusicVideoPath
                                 continuation.yield(ConnectorScannedSong(song: refreshed, displayName: item.name, titleMetadataInspected: false))
-                            } else if let scanned = try await self.buildSTRMSong(
-                                from: item, dateAdded: existingSong(physicalID).map { reconciledDate($0.dateAdded) } ?? newDateAdded
-                            ) {
+                            } else if let scanned = try await self.buildSTRMSong(from: item, songID: physicalID, dateAdded: existing?.dateAdded ?? scanStartedAt) {
                                 continuation.yield(scanned)
                             }
                             continue
@@ -872,18 +861,17 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                                 )
                                 for var track in existingTracks {
                                     if let descriptor = descriptorsByID[track.id] { track.applyReplayGain(from: descriptor.track) }
-                                    reconcile(&track, nil)
                                     continuation.yield(ConnectorScannedSong(song: track, displayName: track.title, titleMetadataInspected: false))
                                 }
                                 continue
                             }
-                            let tracks = try await self.buildCueSongs(from: item, descriptors: descriptors, trackLyrics: trackLyrics, combinedRevision: expectedRevision, dateAdded: newDateAdded)
+                            let tracks = try await self.buildCueSongs(from: item, descriptors: descriptors, trackLyrics: trackLyrics, combinedRevision: expectedRevision, dateAdded: scanStartedAt)
                             let priorByID = Dictionary(existingTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                             for track in tracks {
                                 var song = track.song
                                 if let existing = priorByID[song.id] {
                                     song = SongUserMetadataPolicy.preservingUserEdits(from: existing, in: song)
-                                    song.dateAdded = reconciledDate(existing.dateAdded)
+                                    song.dateAdded = existing.dateAdded
                                 }
                                 continuation.yield(ConnectorScannedSong(song: song, displayName: song.title, titleMetadataInspected: track.titleMetadataInspected))
                             }
@@ -898,30 +886,32 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                                 currentTitle: existing.title, filePath: item.name,
                                 userEdited: existing.userMetadataEditedAt != nil, isCueTrack: existing.isCueTrack
                                ) {
-                                var titleExisting = existing
-                                reconcile(&titleExisting, item.revision)
-                                continuation.yield(try await self.buildTitleRefreshedSong(from: item, existing: titleExisting))
+                                continuation.yield(try await self.buildTitleRefreshedSong(from: item, existing: existing))
                                 continue
                             }
                             var refreshed = existing
                             if refreshed.revision == nil { refreshed.revision = item.revision }
                             if refreshed.lastModified == nil { refreshed.lastModified = item.modifiedDate }
-                            reconcile(&refreshed, item.revision)
                             continuation.yield(ConnectorScannedSong(song: refreshed, displayName: item.name, titleMetadataInspected: false))
                             continue
                         }
                         if let existing = existingSong(physicalID) {
                             let url = try self.resolvedURL(for: item.path, allowRoot: false)
                             if let observation = try? LocalAudioObservation(url),
-                               let updated = try? await self.readUpdatedSong(existing, item: item, url: url, observation: observation, reconciledDateAdded: reconciledDate(existing.dateAdded)) {
+                               let updated = try? await self.readUpdatedSong(existing, item: item, url: url, observation: observation) {
                                 continuation.yield(ConnectorScannedSong(song: updated, displayName: item.name, titleMetadataInspected: true))
                             } else {
                                 try Task.checkCancellation()
                                 continuation.yield(ConnectorScannedSong(song: existing, displayName: item.name, titleMetadataInspected: false))
                             }
-                        } else if let scanned = self.buildBareScannedSong(from: item, dateAdded: newDateAdded) {
+                        } else if let scanned = self.buildBareScannedSong(from: item, dateAdded: scanStartedAt) {
                             continuation.yield(scanned.carryingSongIdentity(physicalID))
                         }
+                    }
+                    // 没进去的文件夹(系统文件夹、读不了的、中途被删的):它下面以前扫进来的歌照旧交回去,不被当成删了。
+                    for (id, songPath) in inventory.skippedDirectories.isEmpty ? [:] : existingPathsByID
+                    where inventory.skippedDirectories.contains(where: { songPath == $0 || songPath.hasPrefix($0 + "/") }) {
+                        if let kept = existingSong(id) { continuation.yield(ConnectorScannedSong(song: kept, displayName: kept.title, titleMetadataInspected: false)) }
                     }
                     if shouldRepairFileNameTitles {
                         UserDefaults.standard.set(true, forKey: titleRepairKey)
@@ -940,10 +930,11 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     private struct LocalScanInventory: Sendable {
         var items: [RemoteFileItem]
         var cueURLs: [URL]
-        var creationDates: [String: Date] = [:]
         /// Sibling indexes of the directories that hold a CUE sheet, keyed by
         /// the source-relative directory, for per-track lyric lookup.
         var cueDirectoryIndexes: [String: SidecarHintResolver.DirectoryIndex] = [:]
+        /// 没进去的文件夹(系统文件夹、没有读权限的、扫描中途被删的),源里的路径:它下面以前扫进来的歌照旧交回去。
+        var skippedDirectories: [String] = []
     }
 
     private func scanStartURLs(for path: String) throws -> [URL] {
@@ -965,12 +956,12 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     ) async throws -> LocalScanInventory {
         let keys: Set<URLResourceKey> = [
             .isDirectoryKey, .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
-            .creationDateKey, .isSymbolicLinkKey, .attributeModificationDateKey,
+            .isSymbolicLinkKey, .attributeModificationDateKey,
         ]
         var filesByParent: [String: [RemoteFileItem]] = [:]
         var attributeDates: [String: Date] = [:]
-        var creationDates: [String: Date] = [:]
         var cueURLsByPath: [String: URL] = [:]
+        var skippedDirectories: [String] = []
         // Directories whose listed path is already canonical. The walk starts
         // at a canonical root and reaches a directory before its contents, so
         // a non-symlink directory inside a member is one too.
@@ -995,7 +986,6 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             )
             filesByParent[parentPath, default: []].append(item)
             attributeDates[item.path] = values.attributeModificationDate
-            creationDates[item.path] = values.creationDate
             if PrimuseConstants.supportedVirtualTrackExtensions.contains(url.pathExtension.lowercased()) {
                 cueURLsByPath[item.path] = url
             }
@@ -1020,9 +1010,12 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                 at: enumerationRoot,
                 includingPropertiesForKeys: Array(keys),
                 options: [.skipsHiddenFiles],
-                errorHandler: { _, error in
-                    enumerationError = error
-                    return false
+                errorHandler: { url, error in
+                    // 根下的文件夹没有读权限、扫描中途被删:跳过它接着往下走(根本身读不了照旧失败)。
+                    let skips = url.standardizedFileURL.path != enumerationRoot.standardizedFileURL.path
+                        && RemoteLocationUnreadableError.listingFailure(error, path: url.path) != nil
+                    if skips { skippedDirectories.append(paths.relativePath(for: url)) } else { enumerationError = error }
+                    return skips
                 }
             ) else {
                 throw SourceError.connectionFailed(
@@ -1031,6 +1024,11 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             }
             while let url = enumerator.nextObject() as? URL {
                 let entryValues = try? url.resourceValues(forKeys: keys)
+                if entryValues?.isDirectory == true, ScanSystemFolderPolicy.skips(folderName: url.lastPathComponent) {
+                    enumerator.skipDescendants()
+                    skippedDirectories.append(paths.relativePath(for: url))
+                    continue
+                }
                 if entryValues?.isDirectory == true,
                    entryValues?.isSymbolicLink == false,
                    canonicalDirectories.contains(
@@ -1076,8 +1074,8 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         return LocalScanInventory(
             items: scannable,
             cueURLs: cueURLsByPath.values.sorted { $0.path < $1.path },
-            creationDates: creationDates,
-            cueDirectoryIndexes: cueDirectoryIndexes
+            cueDirectoryIndexes: cueDirectoryIndexes,
+            skippedDirectories: skippedDirectories
         )
     }
 
@@ -1130,7 +1128,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         return ConnectorScannedSong(song: refreshed, displayName: item.name, titleMetadataInspected: true)
     }
 
-    private func buildSTRMSong(from item: RemoteFileItem, dateAdded: Date) async throws -> ConnectorScannedSong? {
+    private func buildSTRMSong(from item: RemoteFileItem, songID: String, dateAdded: Date) async throws -> ConnectorScannedSong? {
         let descriptorURL = try await localURL(for: item.path)
         guard item.size <= Int64(STRMDescriptorParser.maximumByteCount) else {
             plog("⚠️ Local STRM descriptor is too large: \(item.name)")
@@ -1144,7 +1142,6 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             plog("⚠️ Local STRM descriptor skipped: \(item.name) (\(error.localizedDescription))")
             return nil
         }
-        let songID = Self.generateID(sourceID: sourceID, path: item.path)
         let baseName = (item.name as NSString).deletingPathExtension
         let song = Song(
             id: songID,

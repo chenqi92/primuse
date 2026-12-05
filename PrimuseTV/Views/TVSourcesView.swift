@@ -178,6 +178,11 @@ struct TVSourcesView: View {
                 // 内边距留给按钮聚焦时放大的那一圈。
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 18) {
+                        Button { showsPalveniConnect = true } label: {
+                            TVPalveniConnectSourcesLabel(isFocused: focusedPrimaryAction == .palveniConnect)
+                        }
+                        .buttonStyle(TVBareButtonStyle()).focused($focusedPrimaryAction, equals: .palveniConnect)
+                        .focusEffectDisabled().accessibilityIdentifier("tv.sources.palveniConnect")
                         Text(PMString("ext.tv.sources.addSource"))
                             .tvFont(.caption, weight: .medium).foregroundStyle(TVColor.textMuted)
                         TVSourcesInfoCard()
@@ -220,11 +225,6 @@ struct TVSourcesView: View {
                         .accessibilityLabel(PMString("ext.tv.sources.addOnTV"))
                         .accessibilityHint(PMString("ext.tv.sources.chooseTypeBody"))
                         .accessibilityIdentifier("tv.sources.addOnTV")
-                        Button { showsPalveniConnect = true } label: {
-                            TVPalveniConnectSourcesLabel(isFocused: focusedPrimaryAction == .palveniConnect)
-                        }
-                        .buttonStyle(TVBareButtonStyle()).focused($focusedPrimaryAction, equals: .palveniConnect)
-                        .focusEffectDisabled().accessibilityIdentifier("tv.sources.palveniConnect")
 
                         Button { recycleBin = true } label: {
                             Label(PMString("ext.tv.sources.recycleBin"), systemImage: "trash.circle")

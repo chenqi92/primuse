@@ -16,6 +16,9 @@ struct TVPlaylistsView: View {
     @AppStorage(PlaylistListOrder.storageKey) private var orderRawValue = PlaylistListOrder.custom.rawValue
     /// 设置里的「评分与评论」:关着时电视上不显示星级,按星级聚合的卡片也不出。
     @AppStorage(LibraryReviewPreferences.enabledKey) private var ratingsEnabled = false
+    /// 「不喜欢的歌」在歌单页列不列(长按卡片可以藏,设置里再打开)。
+    @AppStorage(DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
+    private var showsDislikedPlaylist = DislikedSongsPlaylistPolicy.showsInPlaylistListByDefault
     @FocusState private var focusedFilter: Int?
     @FocusState private var isOrderMenuFocused: Bool
     @FocusState private var isCreateFocused: Bool
@@ -26,10 +29,11 @@ struct TVPlaylistsView: View {
     var body: some View {
         let stored = store.playlists(ordered: order)
             .filter { filter == 0 || (filter == 2 ? $0.kind == .smart : $0.kind != .smart) }
+            .filter { $0.kind != .disliked || showsDislikedPlaylist }
         // 「5 星」「4 星以上」「3 星以上」排在「我喜欢」后面(看板 PRIM-36);它们是自动聚合的,
         // 和智能歌单归在一起,只看普通歌单时不出现。
         let rated = ratingsEnabled && filter != 1 ? store.ratingPlaylists : []
-        let likedCount = stored.prefix { $0.kind == .liked }.count
+        let likedCount = stored.prefix { $0.kind == .liked || $0.kind == .disliked }.count
         let playlists = Array(stored.prefix(likedCount)) + rated + Array(stored.dropFirst(likedCount))
         ZStack {
             TVColor.bg.ignoresSafeArea()
@@ -308,6 +312,11 @@ struct TVPlaylistCard: View {
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
                         Image(systemName: LikeSymbolStyle.current.filled).font(.system(size: 64))
                             .foregroundStyle(.white.opacity(0.92))
+                    } else if playlist.kind == .disliked {
+                        LinearGradient(colors: [Color.gray.opacity(0.75), .clear],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                        Image(systemName: "hand.thumbsdown.fill").font(.system(size: 64))
+                            .foregroundStyle(.white.opacity(0.92))
                     }
                 }
                 .frame(width: width, height: h)
@@ -333,6 +342,11 @@ struct TVPlaylistCard: View {
                     || !(store.library.playlist(id: playlist.id)?.descriptionText ?? "").isEmpty {
                     Button("library_insight_editor_summary", systemImage: "text.alignleft") {
                         showsDescription = true
+                    }
+                }
+                if playlist.kind == .disliked {
+                    Button("disliked_playlist_hide_from_list", systemImage: "eye.slash") {
+                        UserDefaults.standard.set(false, forKey: DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
                     }
                 }
                 if store.canRename(playlist) {

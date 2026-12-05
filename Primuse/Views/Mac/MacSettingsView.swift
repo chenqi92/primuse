@@ -2971,7 +2971,7 @@ private struct MacSTInfoText: View {
 
 // MARK: - ST-01 Playback
 
-/// 有声内容里的智能速度、语音增强(REQ-174),另起一个视图,不加深播放设置页的类型。
+/// 有声内容里的智能速度、语音增强(REQ-174)与音量增益,另起一个视图,不加深播放设置页的类型。
 private struct MacSpokenWordListeningAidRows: View {
     @Environment(PlaybackSettingsStore.self) private var store
 
@@ -2993,6 +2993,7 @@ private struct MacSpokenWordListeningAidRows: View {
             MacSTToggle(isOn: $s.spokenWordVoiceBoostEnabled)
         }
         .settingsAnchor("playback.spokenWordVoiceBoost")
+        MacSpokenWordGainSettingsRow()
     }
 }
 
@@ -10903,35 +10904,6 @@ private struct MacSmartNudgeSettings: View {
                     }
                 }
             }
-        }
-    }
-}
-
-/// 不喜欢的歌曲(#193):几首、点「管理」弹出清单撤销。和 iPhone「设置 › 播放」里那一项对应。
-private struct MacDislikedSongsSettings: View {
-    @Environment(MusicLibrary.self) private var library
-    @State private var showsList = false
-
-    var body: some View {
-        MacSTSection {
-            MacSTGroup {
-                MacSTRow(
-                    String(localized: "playlist_disliked_name"),
-                    hint: String(localized: "disliked_songs_footer"),
-                    hintLineLimit: 3,
-                    divider: false
-                ) {
-                    Text(verbatim: "\(library.dislikedSongs.count)")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    MacSTButton(title: String(localized: "disliked_songs_manage")) {
-                        showsList = true
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showsList) {
-            DislikedSongsView(showsDoneButton: true)
         }
     }
 }

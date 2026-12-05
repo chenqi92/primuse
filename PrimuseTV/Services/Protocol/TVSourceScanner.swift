@@ -457,6 +457,7 @@ actor TVS3Lister: TVDirectoryLister {
                 } catch {
                     throw TVScanError.connectFailed
                 }
+            case 403 where S3ErrorResponseClassifier.deniesOnlyPrefix(statusCode: 403, code: S3ErrorResponseClassifier.errorCode(in: data), prefix: prefix): throw RemoteLocationUnreadableError.accessDenied(prefix)
             case 401, 403:
                 throw StreamResolveError.authFailed
             case 404:
@@ -530,7 +531,7 @@ actor TVNFSLister: TVDirectoryLister {
             entries = try await session.listDirectory(relative)
         } catch {
             await resetAfterFailure(error)
-            throw error
+            throw RemoteLocationUnreadableError.listingFailure(error, path: (export as NSString).appendingPathComponent(relative)) ?? error
         }
         return entries.map { entry in
             TVDirEntry(
@@ -940,7 +941,7 @@ actor TVSMBLister: TVDirectoryLister {
             return try await listWhileConnected(path, on: m)
         } catch {
             retireManagerIfRequestAbandoned(m, after: error)
-            throw error
+            throw RemoteLocationUnreadableError.listingFailure(error, path: path) ?? error
         }
     }
 
@@ -1360,6 +1361,7 @@ extension TVSourceScanner {
         existingSongs: [Song],
         rereadMetadata: Bool = false,
         defersMetadata: Bool = false,
+        scanStartedAt: Date = Date(),
         resumeState: SourceScanResumeState? = nil,
         onCheckpoint: TVScanCheckpointHandler? = nil,
         onSkeletonBatch: @escaping TVScanBatchHandler,
@@ -1387,6 +1389,7 @@ extension TVSourceScanner {
             existingSongs: existingSongs,
             rereadMetadata: rereadMetadata,
             defersMetadata: defersMetadata && !rereadMetadata,
+            localImportDate: source.type == .local ? scanStartedAt : nil,
             resumeState: rereadMetadata ? nil : resumeState,
             onCheckpoint: onCheckpoint,
             onSkeletonBatch: onSkeletonBatch,
@@ -1690,6 +1693,7 @@ extension TVSourceScanner {
         existingSongs: [Song],
         rereadMetadata: Bool,
         defersMetadata: Bool,
+        localImportDate: Date?,
         resumeState suppliedResumeState: SourceScanResumeState?,
         onCheckpoint: TVScanCheckpointHandler?,
         onSkeletonBatch: @escaping TVScanBatchHandler,
@@ -1709,9 +1713,7 @@ extension TVSourceScanner {
         if isResuming, let suppliedResumeState {
             state = Self.reconciledResumeState(suppliedResumeState)
         } else {
-            state = SourceScanResumeState(
-                pendingDirectories: TVScanPipelinePolicy.normalizedScanRoots(dirs)
-            )
+            state = SourceScanResumeState(pendingDirectories: TVScanPipelinePolicy.normalizedScanRoots(dirs))
         }
 
         var queue = state.pendingDirectories.map { DirectoryWork(path: $0, depth: 0) }
@@ -1729,6 +1731,8 @@ extension TVSourceScanner {
         var discoveredIDs = state.encounteredSongIDs
         var pendingSkeletonBatch: [Song] = []
         var skippedMissingDirectory = false
+        // 以前扫进来、落在系统文件夹(@eaDir、#recycle……)里的歌按文件夹分好:不进那些文件夹,走到时照旧留着(记在它的索引项上)。
+        let systemFolderSongs = ScanSystemFolderPolicy.songsBySystemFolder(existingSongs, folders: TVNFSPathPolicy.systemFolders(enclosing:))
         let selectedRoots = Set(TVScanPipelinePolicy.normalizedScanRoots(dirs))
         var songsSinceCheckpoint = 0
         var lastCheckpointAt = Date()
@@ -1760,6 +1764,7 @@ extension TVSourceScanner {
         }
 
         do {
+            if localImportDate != nil { try await emitCheckpoint(state, to: onCheckpoint) }
             while let work = queue.first {
                 try Task.checkCancellation()
                 guard work.depth <= Self.maximumScanDepth else {
@@ -1773,15 +1778,16 @@ extension TVSourceScanner {
                 do {
                     entries = try await lister.list(work.path)
                 } catch {
-                    // 断点里还记着、网盘上已经删掉或挪走的子文件夹(和 iPhone、Mac 同一规则):
+                    // 断点里还记着、网盘上已经删掉或挪走的子文件夹,账号没有读权限的子文件夹(和 iPhone、Mac 同一规则):
                     // 跳过它接着走完,不再整次扫描失败、下次从断点续扫又卡在同一处。它底下的歌
                     // 这次没列到也不当作删了 —— 这次不清理,下次完整扫描列到上级目录时再对上。
-                    guard !(error is CancellationError),
-                          ScanDirectoryFailurePolicy.disposition(
-                            isMissingPath: Self.isMissingPathError(error),
+                    guard !(error is CancellationError), ScanUnreadableDirectoryPolicy.skips(
+                            isUnreadable: ScanDirectoryFailureKind.isUnreadable(error), isSelectedRoot: selectedRoots.contains(work.path))
+                          || ScanDirectoryFailurePolicy.disposition(
+                            isMissingPath: ScanDirectoryFailureKind.isMissingPath(error),
                             isSelectedRoot: selectedRoots.contains(work.path)
                           ) == .discardMissingChild else { throw error }
-                    plog("↷ TV scan dropped missing directory depth=\(work.depth)")
+                    plog("↷ TV scan skipped \(ScanDirectoryFailureKind.isUnreadable(error) ? "unreadable" : "missing") directory depth=\(work.depth)")
                     skippedMissingDirectory = true
                     queue.removeFirst()
                     state.pendingDirectories = TVScanPipelinePolicy.normalizedScanRoots(
@@ -1824,6 +1830,14 @@ extension TVSourceScanner {
                 }
 
                 for entry in entries where entry.isDir {
+                    if ScanSystemFolderPolicy.skips(folderName: entry.name) {
+                        let kept = ScanSystemFolderPolicy.songsToKeep(
+                            systemFolderSongs[entry.path] ?? [], seen: &discoveredIDs, canonicalID: TVScanPipelinePolicy.canonicalSongID)
+                        for song in kept { songsByID[song.id] = song }
+                        songOrder += kept.map(\.id)
+                        Self.recordIndexedItem(entry, parentPath: work.path, songIDs: kept.map(\.id), sidecarFingerprint: nil, seenEpoch: 1, in: &state.index)
+                        continue
+                    }
                     Self.recordIndexedItem(
                         entry,
                         parentPath: work.path,
@@ -1946,10 +1960,8 @@ extension TVSourceScanner {
                                 pass: &coverRevisions
                             )
                         }
-                        let song = TVScanPipelinePolicy.reconciledSkeleton(
-                            existing: existing,
-                            candidate: candidate
-                        )
+                        var song = TVScanPipelinePolicy.reconciledSkeleton(existing: existing, candidate: candidate)
+                        if existing == nil, let localImportDate { song.dateAdded = localImportDate }
                         if !defersMetadata {
                             items.append(ScanItem(
                             song: song,
@@ -3370,17 +3382,6 @@ extension TVSourceScanner {
             }
         }
         return (result, failureMessage, failedISOPaths)
-    }
-
-    private nonisolated static func isMissingPathError(_ error: Error) -> Bool {
-        switch error {
-        case CloudDriveError.fileNotFound,
-             SourceError.pathNotFound,
-             SourceError.fileNotFound:
-            return true
-        default:
-            return false
-        }
     }
 
     private func flush(

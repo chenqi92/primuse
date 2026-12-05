@@ -142,7 +142,7 @@ struct ServerCatalogAutoRefreshPolicyTests {
 
     @Test func subsonicLibrariesWithOnlyReplayGainRefreshForReleaseTypes() {
         for type in MusicSourceType.allCases {
-            let expected = type.isSubsonicFamily ? 2 : (type == .fnMusic ? 1 : 0)
+            let expected = type.isSubsonicFamily ? 2 : (type == .fnMusic || type == .audiobookshelf ? 1 : 0)
             #expect(ServerCatalogAutoRefreshPolicy.catalogFieldRevision(for: type) == expected)
         }
     }
@@ -157,6 +157,8 @@ struct ServerCatalogAutoRefreshPolicyTests {
             #expect(ServerCatalogAutoRefreshPolicy.identityFingerprint(scope: scope, type: type) == scope)
         }
         #expect(ServerCatalogAutoRefreshPolicy.identityFingerprint(scope: scope, type: .fnMusic) != scope)
+        // Audiobookshelf 改按服务端音轨顺序记曲号后，已有曲库同样刷新一次，书里各章不再乱序。
+        #expect(ServerCatalogAutoRefreshPolicy.identityFingerprint(scope: scope, type: .audiobookshelf) == "scope-digest|fields1")
     }
 
     @Test func nativeCursorSourcesKeepTheirOwnPeriodicPath() {

@@ -287,7 +287,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
                         """)
                     for (index, album) in nextAlbums.enumerated() {
                         guard !isCancelled() else { throw CancellationError() }
-                        let title = try autoreleasepool { try memo.prepared(album.title, includesPinyin: includesPinyin) }
+                        let title = try autoreleasepool { try memo.prepared(album.displayTitle, includesPinyin: includesPinyin) }
                         let artist = try autoreleasepool {
                             try memo.prepared(album.artistName ?? "", includesPinyin: includesPinyin)
                         }

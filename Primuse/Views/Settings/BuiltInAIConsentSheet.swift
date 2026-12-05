@@ -561,7 +561,8 @@ struct BuiltInAIConsentSheet: View {
 }
 
 #if !os(tvOS)
-private extension View {
+/// 同意页的底栏和两种按钮;远程访问的同意页(`PalveniConnectConsentSheet`)也用这一套。
+extension View {
     /// 底部按钮那一栏。iOS 26 起放进 `safeAreaBar`:不再垫一条实底,内容滚到按钮下面时
     /// 边缘柔化,和系统自己的面板一样;更早的系统与 Mac 照旧 `safeAreaInset` 加 `.bar`。
     @ViewBuilder

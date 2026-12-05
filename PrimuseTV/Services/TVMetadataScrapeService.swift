@@ -1009,7 +1009,7 @@ extension TVStore {
         guard currentSongID == song.id, nowPlaying.songID == song.id else { return }
         nowPlaying.title = song.title
         nowPlaying.artist = library.artistDisplayName(for: song) ?? PMString("ext.tv.unknownArtist")
-        nowPlaying.album = song.albumTitle ?? ""
+        nowPlaying.setAlbum(song.albumTitle ?? "", version: song.albumVersion)
         nowPlaying.albumID = song.albumID ?? ""
         nowPlaying.coverRef = song.coverArtFileName
         engine.updateCatalogMetadata(

@@ -569,7 +569,7 @@ extension CarPlaySceneDelegate {
         return Self.sectionedByIndexLetter(albums, titleKey: \.title) { album, displayIndex in
             let loadsArtwork = CarPlayArtworkLoadPolicy.shouldLoad(index: displayIndex)
             let cached = loadsArtwork ? self.initialArtwork(.album(album), pixelSize: pixelSize) : nil
-            let item = CPListItem(text: album.title, detailText: album.artistName,
+            let item = CPListItem(text: album.displayTitle, detailText: album.artistName,
                                   image: cached ?? CarPlayTemplateImages.placeholder("square.stack"))
             if loadsArtwork {
                 self.loadArtwork(for: album, into: item, skipInitialLoad: cached != nil)
@@ -592,7 +592,7 @@ extension CarPlaySceneDelegate {
         let items = albums.prefix(CPListTemplate.maximumItemCount).enumerated().map { index, album in
             let loadsArtwork = CarPlayArtworkLoadPolicy.shouldLoad(index: index)
             let cached = loadsArtwork ? self.initialArtwork(.album(album), pixelSize: pixelSize) : nil
-            let item = CPListItem(text: album.title, detailText: album.artistName,
+            let item = CPListItem(text: album.displayTitle, detailText: album.artistName,
                                   image: cached ?? CarPlayTemplateImages.placeholder("square.stack"))
             if loadsArtwork {
                 self.loadArtwork(for: album, into: item, skipInitialLoad: cached != nil)
@@ -654,17 +654,12 @@ extension CarPlaySceneDelegate {
             )
         }
     }
-
-    private func playlistsSections(browseOnly: Bool = false) -> [CPListSection] {
-        let playlists = AppServices.shared.musicLibrary.playlists.sorted { $0.updatedAt > $1.updatedAt }
-        return collectionSections(Array(playlists.prefix(CPListTemplate.maximumItemCount)).map { playlistEntry($0, browseOnly: browseOnly) })
-    }
 }
 
 // MARK: - Adaptive home and collection layouts
 
 extension CarPlaySceneDelegate {
-    fileprivate enum BrowseContext: Sendable {
+    enum BrowseContext: Sendable {
         case songs, albums, artists, playlists, radio, spokenWord, likedAlbums, likedArtists, ambient
     }
 
@@ -995,14 +990,16 @@ extension CarPlaySceneDelegate {
         }
     }
 
-    private func playlistEntry(_ playlist: Playlist, browseOnly: Bool = false, alwaysPlay: Bool = false) -> CollectionEntry {
+    func playlistEntry(_ playlist: Playlist, browseOnly: Bool = false, alwaysPlay: Bool = false) -> CollectionEntry {
         let count = AppServices.shared.musicLibrary.songSummary(forPlaylist: playlist.id).count
         return CollectionEntry(title: playlist.name, subtitle: songCountText(count),
-                               symbol: playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled : "music.note.list",
+                               symbol: playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled
+                                   : playlist.id == MusicLibrary.dislikedSongsPlaylistID ? "hand.thumbsdown" : "music.note.list",
                                artwork: .playlist(playlist), enabled: count > 0 || !alwaysPlay) { [weak self] in
             guard let self else { return }
             if alwaysPlay || (!browseOnly && self.layout.playsCollectionsDirectly) {
-                guard AppServices.shared.musicLibrary.playlists.contains(where: { $0.id == playlist.id }) else {
+                guard AppServices.shared.musicLibrary.playlists.contains(where: { $0.id == playlist.id })
+                        || playlist.id == MusicLibrary.dislikedSongsPlaylistID else {
                     self.presentPlayFailureAlert(songTitle: playlist.name)
                     return
                 }
@@ -1014,7 +1011,7 @@ extension CarPlaySceneDelegate {
     }
 
     private func albumEntry(_ album: Album) -> CollectionEntry {
-        CollectionEntry(title: album.title, subtitle: album.artistName, symbol: "square.stack", artwork: .album(album)) { [weak self] in
+        CollectionEntry(title: album.displayTitle, subtitle: album.artistName, symbol: "square.stack", artwork: .album(album)) { [weak self] in
             guard let self else { return }
             if self.layout.playsCollectionsDirectly {
                 let songs = AppServices.shared.musicLibrary.albumSongs(album.id)
@@ -1025,14 +1022,14 @@ extension CarPlaySceneDelegate {
         }
     }
 
-    private func songCountText(_ count: Int) -> String {
+    func songCountText(_ count: Int) -> String {
         String(format: String(localized: "carplay_playlist_song_count_format"), count)
     }
 
-    private func collectionSections(_ entries: [CollectionEntry], title: String? = nil,
-                                    style: CarPlayBrowseStyle? = nil,
-                                    artworkBudget: Int = CarPlayArtworkLoadPolicy.maximumEagerArtworkCount,
-                                    seeAll: (@MainActor @Sendable () -> Void)? = nil) -> [CPListSection] {
+    func collectionSections(_ entries: [CollectionEntry], title: String? = nil,
+                            style: CarPlayBrowseStyle? = nil,
+                            artworkBudget: Int = CarPlayArtworkLoadPolicy.maximumEagerArtworkCount,
+                            seeAll: (@MainActor @Sendable () -> Void)? = nil) -> [CPListSection] {
         guard !entries.isEmpty else { return [] }
         let entries = Array(entries.prefix(CPListTemplate.maximumItemCount))
         let style = style ?? layout.browseStyle
@@ -1485,10 +1482,11 @@ extension CarPlaySceneDelegate {
     /// Tag attached to pushed detail templates via `userInfo`. Lets the
     /// library-change handler walk the interface controller's nav stack
     /// and refresh whichever drill-downs are still on screen.
-    fileprivate enum DetailContext: Sendable {
+    enum DetailContext: Sendable {
         case album(String)   // album.id
         case artist(String)  // artist.id
         case playlist(String) // playlist.id
+        case smartPlaylist(String) // smartPlaylist.id
         case browse(BrowseContext)
         case folder(LibraryFolderNodeID?)
         /// 首页一块的「查看全部」(block.id)。
@@ -1530,7 +1528,7 @@ extension CarPlaySceneDelegate {
     }
 
     private func pushAlbumDetail(_ album: Album) {
-        let template = CPListTemplate(title: album.title, sections: [albumDetailSection(albumID: album.id)])
+        let template = CPListTemplate(title: album.displayTitle, sections: [albumDetailSection(albumID: album.id)])
         template.userInfo = DetailContext.album(album.id)
         safePush(template, label: "AlbumDetail")
     }
@@ -1584,7 +1582,7 @@ extension CarPlaySceneDelegate {
         return CPListSection(items: collectionPlaybackItems(songs) + items)
     }
 
-    private func collectionPlaybackItems(
+    func collectionPlaybackItems(
         _ songs: [Song],
         donating donation: SiriMediaDonationContainer? = nil
     ) -> [CPListItem] {
@@ -1628,6 +1626,7 @@ extension CarPlaySceneDelegate {
         case .album(let id): listTemplate.updateSections([albumDetailSection(albumID: id)])
         case .artist(let id): listTemplate.updateSections([artistDetailSection(artistID: id)])
         case .playlist(let id): listTemplate.updateSections(playlistDetailSections(playlistID: id))
+        case .smartPlaylist(let id): listTemplate.updateSections(smartPlaylistDetailSections(smartID: id))
         case .browse(let context): listTemplate.updateSections(browseSections(context))
         case .folder(let id): updateFolderTemplate(listTemplate, nodeID: id)
         case .homeBlock(let id): listTemplate.updateSections(homeBlockMoreSections(id: id))
@@ -1902,7 +1901,7 @@ extension CarPlaySceneDelegate {
 // MARK: - Item factory + playback
 
 extension CarPlaySceneDelegate {
-    private func songItem(
+    func songItem(
         _ song: Song,
         ordinal: Int,
         queueProvider: @escaping () -> ([Song], Int),
@@ -1952,7 +1951,7 @@ extension CarPlaySceneDelegate {
         }
         let song = filtered[newIndex]
         presentPlayback(failureTitle: song.title) { player in
-            await player.play(queue: filtered, startingAt: newIndex)
+            await player.play(queue: filtered, startingAt: newIndex, startsAtChosenSong: true)
         }
     }
 
@@ -2745,6 +2744,7 @@ extension CarPlaySceneDelegate {
                 _ = (revisions.isReadable, revisions.membership, revisions.everything)
             }
             _ = library.allPlaylists  // 包含已删除的 — 影响 playlists 计算
+            _ = library.allSmartPlaylists  // 智能歌单也列在「歌单」里;整份装回来时不改修订号
             _ = library.playlistCollectionRevision
             _ = library.artworkOverrideRevision
             _ = radioStore.stations

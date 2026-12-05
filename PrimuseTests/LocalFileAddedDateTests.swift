@@ -5,279 +5,227 @@ import XCTest
 
 @MainActor
 final class LocalFileAddedDateTests: XCTestCase {
-    private func writeMP3(
-        title: String,
-        album: String,
-        to file: URL,
-        creationDate: Date,
-        modificationDate: Date? = nil,
-        atomically: Bool = false
-    ) throws {
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    private let oldFileDate = Date(timeIntervalSince1970: 1_420_070_400) // 2015-01-01
+    private let firstScan = Date(timeIntervalSince1970: 1_800_000_000.25)
+    private let secondScan = Date(timeIntervalSince1970: 1_800_000_000.75)
+
+    private func writeMP3(_ title: String, to url: URL, fileDate: Date) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         func frame(_ key: String, _ value: String) -> Data {
             let text = Data([0]) + Data(value.utf8)
             return Data(key.utf8) + Data([0, 0, 0, UInt8(text.count), 0, 0]) + text
         }
-        var tags = frame("TIT2", title)
-        tags.append(frame("TALB", album))
-        tags.append(Data(repeating: 0, count: max(0, 128 - tags.count)))
+        var tags = frame("TIT2", title) + frame("TALB", url.deletingLastPathComponent().lastPathComponent)
+        tags.append(Data(repeating: 0, count: 128 - tags.count))
         var bytes = Data([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 1, 0]) + tags
         let audio = Data([0xFF, 0xFB, 0x90, 0x64]) + Data(repeating: 0, count: 413)
         for _ in 0..<40 { bytes.append(audio) }
-        try bytes.write(to: file, options: atomically ? .atomic : [])
-        try FileManager.default.setAttributes([
-            .creationDate: creationDate,
-            .modificationDate: modificationDate ?? creationDate,
-        ], ofItemAtPath: file.path)
+        try bytes.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.creationDate: fileDate, .modificationDate: fileDate], ofItemAtPath: url.path)
     }
 
-    private func scanViaConnector(
-        _ local: LocalFileSource,
-        existing: [Song] = []
-    ) async throws -> (all: [Song], changed: [Song]) {
-        let sourceID = await local.sourceID
-        let scanner = ConnectorScanner(connector: local, sourceID: sourceID)
-        var finalSongs: [Song] = []
-        var changed: [Song] = []
-        for try await update in await scanner.scan(directories: ["/"], existingSongs: existing) {
-            changed.append(contentsOf: await scanner.takePendingChangedSongs())
-            if update.carriesFullSnapshot {
-                finalSongs = update.songs
-            }
+    private func scan(
+        _ local: LocalFileSource, at date: Date, directories: [String] = ["/"],
+        existing: [Song] = [], catalog: ScanExistingSongsFromCatalog? = nil
+    ) async throws -> (songs: [Song], changed: [Song]) {
+        let scanner = ConnectorScanner(connector: local, sourceID: await local.sourceID)
+        var songs: [Song] = []
+        for try await update in await scanner.scan(directories: directories, existingSongs: existing, existingCatalog: catalog, scanStartedAt: date) {
+            if update.carriesFullSnapshot { songs = update.songs }
         }
-        changed.append(contentsOf: await scanner.takePendingChangedSongs())
-        return (finalSongs, changed)
+        return (songs, await scanner.takePendingChangedSongs())
     }
 
-    func testScanOrdersLocalAlbumsByFileCreationDateDescendingAcrossPersistence() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+    func testFirstScanAndLaterCopyUseTheirOwnBatchDatesAcrossRootsAndRestarts() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let music = temp.appendingPathComponent("Music")
+        defer { try? FileManager.default.removeItem(at: music) }
+        let local = LocalFileSource(sourceID: UUID().uuidString, basePath: music)
+        try writeMP3("One", to: music.appendingPathComponent("Zebra/One.mp3"), fileDate: oldFileDate)
+        try writeMP3("Two", to: music.appendingPathComponent("Alpha/Two.mp3"), fileDate: oldFileDate.addingTimeInterval(86_400))
+        let initial = try await scan(local, at: firstScan, directories: ["/Zebra", "/Alpha"]).songs
+        XCTAssertEqual(initial.count, 2)
+        XCTAssertEqual(Set(initial.map(\.dateAdded)), [firstScan])
 
-        // Ascending path order (Album-A, Album-B, Album-C) is intentionally NOT reverse of creation dates:
-        // Album-A is newest, Album-C is middle, and Album-B is oldest even after a newer in-place mtime edit.
-        let now = Date()
-        let newest = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) - 60)
-        let middle = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) - 3_600)
-        let oldest = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) - 86_400)
-        let recentEditMtime = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) - 5)
-
-        try writeMP3(
-            title: "Alpha", album: "Album A",
-            to: root.appendingPathComponent("Album-A/01.mp3"),
-            creationDate: newest
-        )
-        try writeMP3(
-            title: "Beta", album: "Album B",
-            to: root.appendingPathComponent("Album-B/01.mp3"),
-            creationDate: oldest, modificationDate: recentEditMtime
-        )
-        try writeMP3(
-            title: "Gamma", album: "Album C",
-            to: root.appendingPathComponent("Album-C/01.mp3"),
-            creationDate: middle
-        )
-
-        let sourceID = UUID().uuidString
-        let local = LocalFileSource(sourceID: sourceID, basePath: root)
-        let scanned = try await scanViaConnector(local).all
-        XCTAssertEqual(scanned.count, 3)
-
-        let byPath = Dictionary(uniqueKeysWithValues: scanned.map { ($0.filePath, $0) })
-        let songA = try XCTUnwrap(byPath["/Album-A/01.mp3"])
-        let songB = try XCTUnwrap(byPath["/Album-B/01.mp3"])
-        let songC = try XCTUnwrap(byPath["/Album-C/01.mp3"])
-
-        XCTAssertEqual(songA.dateAdded, newest)
-        XCTAssertEqual(songB.dateAdded, oldest)
-        XCTAssertEqual(songC.dateAdded, middle)
-
-        var enriched = [songA, songB, songC]
-        enriched[0].albumID = "album-a"; enriched[0].albumTitle = "Album A"
-        enriched[1].albumID = "album-b"; enriched[1].albumTitle = "Album B"
-        enriched[2].albumID = "album-c"; enriched[2].albumTitle = "Album C"
-
-        let albums = [
-            Album(id: "album-a", title: "Album A", songCount: 1),
-            Album(id: "album-b", title: "Album B", songCount: 1),
-            Album(id: "album-c", title: "Album C", songCount: 1),
-        ]
-        let orderedBefore = RecentlyAddedAlbumPolicy.sorted(albums: albums, songs: enriched).map(\.id)
-        XCTAssertEqual(orderedBefore, ["album-a", "album-c", "album-b"])
-
+        let original = temp.appendingPathComponent("Copy.mp3")
+        defer { try? FileManager.default.removeItem(at: original) }
+        try writeMP3("Copy", to: original, fileDate: oldFileDate)
+        let newAlbum = music.appendingPathComponent("Later")
+        try FileManager.default.createDirectory(at: newAlbum, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: original, to: newAlbum.appendingPathComponent("Copy.mp3"))
+        let rows = try await scan(local, at: secondScan, existing: initial).songs
+        XCTAssertEqual(rows.count, 3)
+        var enriched: [Song] = []
+        for var song in rows {
+            let album = URL(fileURLWithPath: song.filePath).deletingLastPathComponent().lastPathComponent
+            XCTAssertEqual(song.dateAdded, album == "Later" ? secondScan : firstScan, song.filePath)
+            song.albumTitle = album
+            song.albumID = album
+            enriched.append(song)
+        }
+        let albums = try enriched.map { song in Album(id: try XCTUnwrap(song.albumID), title: try XCTUnwrap(song.albumTitle)) }
+        func ordered(_ songs: [Song]) -> [String] {
+            RecentlyAddedAlbumPolicy.sorted(albums: albums, songs: songs).map(\.title)
+        }
+        XCTAssertEqual(ordered(enriched), ["Later", "Alpha", "Zebra"])
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let roundTripped = try decoder.decode([Song].self, from: encoder.encode(enriched))
-        XCTAssertEqual(roundTripped.map(\.dateAdded), enriched.map(\.dateAdded))
-        let orderedAfter = RecentlyAddedAlbumPolicy.sorted(albums: albums, songs: roundTripped).map(\.id)
-        XCTAssertEqual(orderedAfter, orderedBefore)
+        let restored = try decoder.decode([Song].self, from: encoder.encode(enriched))
+        XCTAssertEqual(restored.map(\.dateAdded), enriched.map(\.dateAdded))
+        XCTAssertEqual(ordered(restored), ordered(enriched))
 
-        let libraryDir = root.appendingPathComponent("Library", isDirectory: true)
-        let library = MusicLibrary(storageDirectory: libraryDir)
+        let storage = temp.appendingPathComponent("Library")
+        let library = MusicLibrary(storageDirectory: storage)
         library.addSongs(enriched, pruneMissingSongs: false)
         try await library.persistNowAndWait().get()
-
-        let catalog = try LibraryCatalog(path: libraryDir.appendingPathComponent("library-catalog.sqlite").path)
-        let policyKeys = try catalog.recentlyAddedAlbumBrowseKeys(scope: .visible, dateRule: .policy).keys
-        let songDateKeys = try catalog.recentlyAddedAlbumBrowseKeys(scope: .visible, dateRule: .songDateAdded).keys
-        let policyOrder = try catalog.albums(keys: policyKeys).map(\.title)
-        let songDateOrder = try catalog.albums(keys: songDateKeys).map(\.title)
-        XCTAssertEqual(policyOrder, ["Album A", "Album C", "Album B"])
-        XCTAssertEqual(songDateOrder, ["Album A", "Album C", "Album B"])
-    }
-
-    func testCueAndStrmTracksUseFileCreationDate() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let now = Date()
-        let cueDate = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) - 7_200)
-        let strmDate = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) - 1_800)
-
-        let imageURL = root.appendingPathComponent("CueAlbum/Disc.mp3")
-        try writeMP3(title: "Disc", album: "Cue Album", to: imageURL, creationDate: cueDate)
-        let cueURL = root.appendingPathComponent("CueAlbum/Disc.cue")
-        try Data("""
-            FILE "Disc.mp3" MP3
-              TRACK 01 AUDIO
-                TITLE "Track One"
-                INDEX 01 00:00:00
-              TRACK 02 AUDIO
-                TITLE "Track Two"
-                INDEX 01 00:00:30
-            """.utf8).write(to: cueURL)
-
-        let strmURL = root.appendingPathComponent("StreamAlbum/Live.strm")
-        try FileManager.default.createDirectory(at: strmURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("https://example.com/live.flac\n".utf8).write(to: strmURL)
-        try FileManager.default.setAttributes([
-            .creationDate: strmDate,
-            .modificationDate: strmDate,
-        ], ofItemAtPath: strmURL.path)
-
-        let local = LocalFileSource(sourceID: UUID().uuidString, basePath: root)
-        let scanned = try await scanViaConnector(local).all
-        let cueTracks = scanned.filter(\.isCueTrack)
-        let strmTrack = try XCTUnwrap(scanned.first(where: \.isStreamDescriptor))
-
-        XCTAssertEqual(cueTracks.count, 2)
-        XCTAssertEqual(cueTracks.map(\.dateAdded), [cueDate, cueDate])
-        XCTAssertEqual(strmTrack.dateAdded, strmDate)
-    }
-
-    func testRescanPreservesDateAddedOnAtomicEditAndBackfillsLegacyRowsWithoutContentInvalidation() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let now = Date()
-        let originalCreated = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) - 86_400)
-        let file = root.appendingPathComponent("Album/Track.mp3")
-        try writeMP3(title: "Original", album: "Album", to: file, creationDate: originalCreated)
-
-        let sourceID = UUID().uuidString
-        let local = LocalFileSource(sourceID: sourceID, basePath: root)
-
-        // Part A: Simulate a legacy v1.13.1 row (unstamped local:<digest> revision, later scan-time dateAdded).
-        let initialScan = try await scanViaConnector(local).all
-        let read = try await local.refreshedLocalSong(try XCTUnwrap(initialScan.first), notified: true)
-        var legacy = try XCTUnwrap(read)
-        let unstampedRevision = try XCTUnwrap(legacy.revision?.components(separatedBy: "|").first)
-        let legacyScanTime = Date().addingTimeInterval(5)
-        legacy.revision = unstampedRevision
-        legacy.dateAdded = legacyScanTime
-
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("Library", isDirectory: true))
-        library.addSongs([legacy], pruneMissingSongs: false)
-
-        var contentChangedNotifications = 0
-        let token = NotificationCenter.default.addObserver(
-            forName: .primuseSongContentChanged,
-            object: nil,
-            queue: nil
-        ) { _ in
-            contentChangedNotifications += 1
+        let catalog = try LibraryCatalog(path: storage.appendingPathComponent("library-catalog.sqlite").path)
+        for rule in [LibraryRecentlyAddedDateRule.policy, .songDateAdded] {
+            let keys = try catalog.recentlyAddedAlbumBrowseKeys(dateRule: rule).keys
+            let result = try catalog.albums(keys: keys)
+            XCTAssertEqual(result.first?.title, "Later")
+            XCTAssertEqual(Set(result.dropFirst().map(\.title)), ["Alpha", "Zebra"])
+            XCTAssertEqual(result.dropFirst().map(\.id), result.dropFirst().map(\.id).sorted())
         }
-        defer { NotificationCenter.default.removeObserver(token) }
+    }
 
-        let rescan = try await scanViaConnector(local, existing: [legacy])
-        let upgraded = try XCTUnwrap(rescan.all.first)
-        XCTAssertEqual(upgraded.dateAdded, originalCreated)
-        XCTAssertTrue(upgraded.revision?.contains("|") == true)
-        XCTAssertEqual(rescan.changed.count, 1)
+    func testCatalogRescanAndAtomicRetagKeepAnExistingImportDate() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let music = temp.appendingPathComponent("Music")
+        defer { try? FileManager.default.removeItem(at: music) }
+        let file = music.appendingPathComponent("Album/Track.mp3")
+        try writeMP3("Original", to: file, fileDate: oldFileDate)
+        let sourceID = UUID().uuidString
+        let local = LocalFileSource(sourceID: sourceID, basePath: music)
+        let scanned = try await scan(local, at: firstScan).songs
+        let bare = try XCTUnwrap(scanned.first)
+        let tagged = try await local.refreshedLocalSong(bare, notified: true)
+        var prior = try XCTUnwrap(tagged)
+        XCTAssertEqual(prior.title, "Original")
+        prior.dateAdded = Date(timeIntervalSince1970: 1_672_531_200) // Existing 2023 import
+        let storage = temp.appendingPathComponent("Library")
+        let library = MusicLibrary(storageDirectory: storage)
+        library.addSongs([prior], pruneMissingSongs: false)
+        try await library.persistNowAndWait().get()
+        let catalog = try LibraryCatalog(path: storage.appendingPathComponent("library-catalog.sqlite").path)
+        var start = ScanStartIndex(sourceID: sourceID, matchesOriginalPaths: false)
+        start.append(id: prior.id, filePath: prior.filePath, isCueTrack: false, isDiscImageTrack: false, isLibraryRow: true)
+        func rescan() async throws -> [Song] {
+            let existing = ScanExistingSongsFromCatalog(start: start, overrides: [], catalog: catalog, pendingWrites: LibraryPendingSongWrites())
+            return try await scan(local, at: secondScan, catalog: existing).changed
+        }
+        let unchanged = try await rescan()
+        XCTAssertTrue(unchanged.isEmpty)
+        try writeMP3("Retagged", to: file, fileDate: oldFileDate.addingTimeInterval(86_400))
+        let changed = try await rescan()
+        XCTAssertEqual(changed.map(\.title), ["Retagged"])
+        XCTAssertEqual(changed.map(\.dateAdded), [prior.dateAdded])
+        library.addSongs(changed, pruneMissingSongs: false)
+        try await library.persistNowAndWait().get()
+        XCTAssertEqual(try catalog.song(id: prior.id)?.dateAdded, prior.dateAdded)
+    }
 
-        library.addSongs(rescan.changed, pruneMissingSongs: false)
-        XCTAssertEqual(contentChangedNotifications, 0)
-        XCTAssertEqual(library.storedSong(id: legacy.id)?.dateAdded, originalCreated)
-        XCTAssertEqual(library.storedSong(id: legacy.id)?.revision, upgraded.revision)
+    func testFolderRescanDatesNewFilesTogetherAndKeepsPriorImports() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let music = temp.appendingPathComponent("Music")
+        defer { try? FileManager.default.removeItem(at: music) }
+        let album = music.appendingPathComponent("Album")
+        try writeMP3("First", to: album.appendingPathComponent("First.mp3"), fileDate: oldFileDate)
+        let source = MusicSource(id: UUID().uuidString, name: "Music", type: .local, basePath: music.path)
+        let connector = LocalFileSource(sourceID: source.id, basePath: music)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let library = MusicLibrary(storageDirectory: temp.appendingPathComponent("Library"))
+        let store = SourcesStore(storageDirectoryURL: temp.appendingPathComponent("Sources"))
+        store.add(source)
+        let service = ScanService(fileManager: ScanFileManager(root: temp), connectorProvider: { _ in connector },
+                                  diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) })
+        XCTAssertTrue(service.scanSource(source, sourceManager: manager, library: library, sourceStore: store))
+        await service.waitForActiveScansToComplete()
+        let first = try XCTUnwrap(library.songs.first)
+        try writeMP3("Second", to: album.appendingPathComponent("Second.mp3"), fileDate: oldFileDate)
+        try writeMP3("Third", to: album.appendingPathComponent("Disc/Third.mp3"), fileDate: oldFileDate)
+        let before = Date()
+        XCTAssertTrue(service.rescanFolder(of: source, request: .init(directoryCandidates: ["/Album"]),
+                                          sourceManager: manager, library: library, sourceStore: store))
+        await service.waitForActiveScansToComplete()
+        XCTAssertNil(service.scanStates[source.id]?.failureMessage)
+        let added = library.songs.filter { $0.id != first.id }
+        XCTAssertEqual(added.count, 2)
+        let date = try XCTUnwrap(added.first?.dateAdded)
+        XCTAssertEqual(Set(added.map(\.dateAdded)), [date])
+        XCTAssertGreaterThanOrEqual(date, before)
+        XCTAssertLessThanOrEqual(date, Date())
+        XCTAssertEqual(library.storedSong(id: first.id)?.dateAdded, first.dateAdded)
+    }
 
-        let writebackState = try await local.metadataWritebackState(for: upgraded.filePath)
-        XCTAssertTrue(writebackState.matchesScannedSong(upgraded))
-
-        // Steady-state rescan must be a no-op.
-        let steady = try await scanViaConnector(local, existing: [upgraded])
-        XCTAssertTrue(steady.changed.isEmpty)
-
-        // Part B: Atomic rewrite (newer creationDate on disk) must NEVER advance dateAdded.
-        let newerAtomicDate = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) - 10)
-        try writeMP3(
-            title: "Retagged", album: "Album",
-            to: file,
-            creationDate: newerAtomicDate,
-            modificationDate: newerAtomicDate,
-            atomically: true
+    func testRelaunchResumesTheSameLocalImportBatch() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let music = temp.appendingPathComponent("Music")
+        defer { try? FileManager.default.removeItem(at: music) }
+        try writeMP3("Already stored", to: music.appendingPathComponent("A.mp3"), fileDate: oldFileDate)
+        let source = MusicSource(id: UUID().uuidString, name: "Music", type: .local, basePath: music.path)
+        let local = LocalFileSource(sourceID: source.id, basePath: music)
+        let prior = try await scan(local, at: firstScan).songs
+        let library = MusicLibrary(storageDirectory: temp.appendingPathComponent("Library"))
+        library.addSongs(prior, pruneMissingSongs: false)
+        try await library.persistNowAndWait().get()
+        try writeMP3("Still to scan", to: music.appendingPathComponent("B.mp3"), fileDate: oldFileDate)
+        var checkpoint = ScanCheckpointPreparationPolicy.preparingCheckpoint(
+            existing: nil, directories: ["/"], mode: .deep,
+            scopeFingerprint: ScanService.scopeFingerprint(for: source, directories: ["/"]), localImportDate: firstScan
         )
-        let afterAtomicEdit = try await scanViaConnector(local, existing: [upgraded])
-        let edited = try XCTUnwrap(afterAtomicEdit.all.first)
-        XCTAssertEqual(edited.title, "Retagged")
-        XCTAssertEqual(edited.dateAdded, originalCreated)
+        checkpoint.phase = .scanning
+        checkpoint.scannedSongCount = 1
+        checkpoint.updatedAt = secondScan
+        let storage = temp.appendingPathComponent("Primuse")
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode([source.id: checkpoint]).write(to: storage.appendingPathComponent("scan-checkpoints.json"))
+        let store = SourcesStore(storageDirectoryURL: temp.appendingPathComponent("Sources"))
+        store.add(source)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in local })
+        let service = ScanService(fileManager: ScanFileManager(root: temp), connectorProvider: { _ in local },
+                                  diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) })
+        await service.whenStartupStateReady()
+        XCTAssertEqual(service.scanStates[source.id]?.canResume, true)
+        XCTAssertTrue(service.scanSource(source, sourceManager: manager, library: library, sourceStore: store))
+        await service.waitForActiveScansToComplete()
+        XCTAssertNil(service.scanStates[source.id]?.failureMessage)
+        XCTAssertEqual(Set(library.songs.map(\.filePath)), ["/A.mp3", "/B.mp3"])
+        XCTAssertEqual(Set(library.songs.map(\.dateAdded)), [firstScan])
     }
 
-    func testCatalogBackedScanReconcilesEarlierCreationDateAndKeepsNoOpAfterward() async throws {
+    private final class ScanFileManager: FileManager, @unchecked Sendable {
+        let root: URL
+        init(root: URL) { self.root = root; super.init() }
+        override func urls(for directory: SearchPathDirectory, in domainMask: SearchPathDomainMask) -> [URL] { [root] }
+    }
+
+    func testEditedStreamDescriptorAndExtendedCueSheetPreserveEachExistingTrackDate() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-
-        let now = Date()
-        let created = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) - 43_200)
-        let file = root.appendingPathComponent("Album/Track.mp3")
-        try writeMP3(title: "Catalog Track", album: "Album", to: file, creationDate: created)
-
-        let sourceID = UUID().uuidString
-        let local = LocalFileSource(sourceID: sourceID, basePath: root)
-        let initial = try await scanViaConnector(local).all
-        var stale = try XCTUnwrap(initial.first)
-        stale.dateAdded = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) + 10)
-
-        let libraryDir = root.appendingPathComponent("Library", isDirectory: true)
-        let library = MusicLibrary(storageDirectory: libraryDir)
-        library.addSongs([stale], pruneMissingSongs: false)
-        try await library.persistNowAndWait().get()
-
-        let catalog = try LibraryCatalog(path: libraryDir.appendingPathComponent("library-catalog.sqlite").path)
-        func runCatalogScan() async throws -> [Song] {
-            var start = ScanStartIndex(sourceID: sourceID, matchesOriginalPaths: false)
-            start.append(id: stale.id, filePath: stale.filePath, isCueTrack: false, isDiscImageTrack: false, isLibraryRow: true)
-            let pending = LibraryPendingSongWrites()
-            let existingCatalog = ScanExistingSongsFromCatalog(
-                start: start, overrides: [], catalog: catalog, pendingWrites: pending
-            )
-            let scanner = ConnectorScanner(connector: local, sourceID: sourceID)
-            var changed: [Song] = []
-            for try await _ in await scanner.scan(directories: ["/"], existingCatalog: existingCatalog) {
-                changed.append(contentsOf: await scanner.takePendingChangedSongs())
-            }
-            changed.append(contentsOf: await scanner.takePendingChangedSongs())
-            return changed
-        }
-
-        let firstChanged = try await runCatalogScan()
-        XCTAssertEqual(firstChanged.count, 1)
-        XCTAssertEqual(firstChanged.first?.dateAdded, created)
-
-        library.addSongs(firstChanged, pruneMissingSongs: false)
-        try await library.persistNowAndWait().get()
-
-        let secondChanged = try await runCatalogScan()
-        XCTAssertTrue(secondChanged.isEmpty)
+        try writeMP3("Disc", to: root.appendingPathComponent("Disc.mp3"), fileDate: oldFileDate)
+        let sheet = root.appendingPathComponent("Disc.cue")
+        let cue = "FILE \"Disc.mp3\" MP3\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n"
+        try Data(cue.utf8).write(to: sheet)
+        let descriptor = root.appendingPathComponent("Radio.strm")
+        try Data("https://example.invalid/one.flac\n".utf8).write(to: descriptor)
+        let local = LocalFileSource(sourceID: UUID().uuidString, basePath: root)
+        let initial = try await scan(local, at: firstScan).songs
+        XCTAssertEqual(initial.count, 2)
+        XCTAssertEqual(Set(initial.map(\.dateAdded)), [firstScan])
+        try Data((cue + "  TRACK 02 AUDIO\n    TITLE \"Two\"\n    INDEX 01 00:00:30\n").utf8).write(to: sheet, options: .atomic)
+        try Data("https://example.invalid/replacement.flac\n".utf8).write(to: descriptor, options: .atomic)
+        let updated = try await scan(local, at: secondScan, existing: initial).songs
+        XCTAssertEqual(updated.count, 3)
+        XCTAssertEqual(updated.filter { $0.isCueTrack && $0.trackNumber == 1 }.map(\.dateAdded), [firstScan])
+        XCTAssertEqual(updated.filter { $0.isCueTrack && $0.trackNumber == 2 }.map(\.dateAdded), [secondScan])
+        let originalStream = try XCTUnwrap(initial.first(where: \.isStreamDescriptor))
+        let editedStream = try XCTUnwrap(updated.first(where: \.isStreamDescriptor))
+        XCTAssertEqual(editedStream.id, originalStream.id)
+        XCTAssertNotEqual(editedStream.revision, originalStream.revision)
+        XCTAssertEqual(editedStream.dateAdded, firstScan)
     }
 }

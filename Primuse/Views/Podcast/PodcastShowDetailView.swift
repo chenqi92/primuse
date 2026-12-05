@@ -671,6 +671,12 @@ struct PodcastShowSettingsView: View {
         if voiceBoost {
             parts.append(String(localized: "spoken_word_voice_boost"))
         }
+        let gainDB = SpokenWordGainPolicy.effectiveGainDB(
+            space: .podcast, override: override, globalGainDB: player.playbackSettings.spokenWordGainDB
+        )
+        if gainDB > 0 {
+            parts.append(SpokenWordGainPolicy.title(forGainDB: gainDB))
+        }
         return parts.joined(separator: " · ")
     }
 

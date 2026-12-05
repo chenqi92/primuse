@@ -68,7 +68,7 @@ extension AppServices {
         bridge.resumeSpokenWordBook = { [self] bookID in
             await awaitLibraryForIntent()
             guard let start = await spokenWordBookStartAnswering(bookID: bookID) else { return false }
-            await player.play(queue: start.songs, startingAt: start.index)
+            await player.play(queue: start.songs, startingAt: start.index, startsAtChosenSong: true)
             return true
         }
         func togglePlaybackOfCurrent(_ isCurrent: Bool) -> Bool {

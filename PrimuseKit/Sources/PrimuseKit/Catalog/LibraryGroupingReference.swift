@@ -142,6 +142,7 @@ public enum LibraryGroupingReference {
         }
         if let identity = AlbumGroupingPolicy.identity(
             albumTitle: song.albumTitle,
+            albumVersion: song.albumVersion,
             albumArtistName: correctedInference ?? song.albumArtistName,
             trackArtistName: song.artistName,
             unknownArtistName: unknownArtist
@@ -149,7 +150,7 @@ public enum LibraryGroupingReference {
             if let cached = memo?.albumIDs[identity] {
                 song.albumID = cached
             } else {
-                let albumID = hashID("\(identity.artistName):\(identity.albumTitle)")
+                let albumID = identity.albumID
                 song.albumID = albumID
                 memo?.albumIDs[identity] = albumID
             }
@@ -284,10 +285,11 @@ public enum LibraryGroupingReference {
         return songs.map { song in
             AlbumGroupingPolicy.identity(
                 albumTitle: song.albumTitle,
+                albumVersion: song.albumVersion,
                 albumArtistName: inferred[song.id] ?? song.albumArtistName,
                 trackArtistName: song.artistName,
                 unknownArtistName: unknownArtist
-            ).map { hashID("\($0.artistName):\($0.albumTitle)") }
+            )?.albumID
         }
     }
 
@@ -376,6 +378,7 @@ public enum LibraryGroupingReference {
             if offset.isMultiple(of: 256), cancellationCheck() { return nil }
             guard let identity = AlbumGroupingPolicy.identity(
                 albumTitle: song.albumTitle,
+                albumVersion: song.albumVersion,
                 albumArtistName: inferredAlbumArtists[song.id] ?? song.albumArtistName,
                 trackArtistName: song.artistName,
                 unknownArtistName: unknownArtist
@@ -418,7 +421,7 @@ public enum LibraryGroupingReference {
         albums.reserveCapacity(albumIdentities.count)
         for (slot, identity) in albumIdentities.enumerated() {
             if slot.isMultiple(of: 64), cancellationCheck() { return nil }
-            let albumID = hashID("\(identity.artistName):\(identity.albumTitle)")
+            let albumID = identity.albumID
             let albumArtistID = artistID(named: identity.artistName)
             albumIDBySlot.append(albumID)
             albumArtistIDBySlot.append(albumArtistID)
@@ -433,7 +436,8 @@ public enum LibraryGroupingReference {
                 genre: first.genre,
                 songCount: albumSongCount[slot],
                 totalDuration: albumDuration[slot],
-                sourceID: first.sourceID
+                sourceID: first.sourceID,
+                version: first.albumVersion
             ))
         }
         // 专辑墙的先后:名字的二进制排序键(`LibrarySortKey`),键相同保持首次出现的先后;与目录的 `ORDER BY titleSortKey, firstRowid` 一致。

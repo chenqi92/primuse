@@ -1095,3 +1095,6 @@
 "server_identity_diag_first_use" = "أول اتصال بهذا العنوان. سيتذكر Primuse هذا الخادم بعد تسجيل الدخول.";
 "server_identity_diag_match" = "هذا هو الخادم نفسه كما في السابق.";
 "server_identity_diag_mismatch_suggestion" = "إذا استبدلت الخادم أو أعدت تثبيته، فاختر «الوثوق بهذا الخادم» في المصدر. وإلا فاتصل من شبكتك الخاصة أو عبر العنوان العام.";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "مكتبتك ليست في iCloud بعد. افتح Primuse على iPhone أو Mac لإكمال رفعها، وسيستلمها Apple TV تلقائيًا.";
+"ext.tv.settings.snapshotMissing" = "لا توجد مكتبة في iCloud بعد — افتح Primuse على iPhone أو Mac لرفعها";

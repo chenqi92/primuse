@@ -1219,7 +1219,7 @@ final class TVPlaybackCoordinator {
                 || store.nowPlaying.coverRef != song.artworkURL {
                 store.nowPlaying.title = song.title
                 store.nowPlaying.artist = song.artist
-                store.nowPlaying.album = song.album
+                store.nowPlaying.setAlbum(song.album, version: nil)
                 store.nowPlaying.coverRef = song.artworkURL
                 store.nowPlaying.sourcePath = song.id
                 if let duration = song.duration, duration > 0 {
@@ -1562,7 +1562,7 @@ final class TVPlaybackCoordinator {
         store.nowPlaying.coverRef = song.coverArtFileName
         store.nowPlaying.title = song.title
         store.nowPlaying.artist = artist
-        store.nowPlaying.album = song.albumTitle ?? ""
+        store.nowPlaying.setAlbum(song.albumTitle ?? "", version: song.albumVersion)
         store.nowPlaying.albumID = song.albumID ?? ""
         store.nowPlaying.duration = song.duration
         store.nowPlaying.format = song.codecFormat.displayName
@@ -2680,10 +2680,9 @@ final class TVPlaybackCoordinator {
         }
     }
 
-    /// 会话过期(.authFailed)时清掉会话并重试一次;百度网盘缺凭据(刚局域网导入尚未拉完钥匙串/云端凭据包)时拉取一次后重试。
-    private func resolveStream(song: Song, source: MusicSource,
-                              credential: SourceCredential?, requestID: UUID,
-                              retried: Bool) async throws -> ResolvedStream {
+    /// 会话过期(.authFailed)时清掉会话并重试一次;OAuth 云盘源在解析器内已尝试过刷新,外层先拉取同步凭据包,只在拿到新凭据时重试。
+    private func resolveStream(song: Song, source: MusicSource, credential: SourceCredential?,
+                              requestID: UUID, retried: Bool) async throws -> ResolvedStream {
         guard let store else { throw CancellationError() }
         do {
             let resolved = try await BaiduPanStreamResolver.$diagnosticLogger.withValue({ plog($0) }) {
@@ -2691,37 +2690,37 @@ final class TVPlaybackCoordinator {
             }
             try ensureCurrent(requestID, store: store)
             return resolved
-        } catch StreamResolveError.missingCredential where !retried && source.type == .baiduPan {
+        } catch let error as StreamResolveError where !retried {
             try ensureCurrent(requestID, store: store)
-            plog("🔄 TV play: Baidu Pan missing credential for source=\(source.id.prefix(8)), pulling synced credentials and retrying once")
-            let refreshed = await pullSyncedCredentialForRetry(source: source, store: store)
-            try ensureCurrent(requestID, store: store)
+            if CloudPlaybackCredentialRecoveryPolicy.shouldPullSyncedCredentials(for: error, sourceType: source.type) {
+                let refreshed = await pullSyncedCredentialForRetry(source: source, store: store)
+                try ensureCurrent(requestID, store: store)
+                guard CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+                    for: error, previous: credential, refreshed: refreshed
+                ) else { throw error }
+                await registry.invalidateSession(for: source)
+                try ensureCurrent(requestID, store: store)
+                return try await resolveStream(song: song, source: source, credential: refreshed, requestID: requestID, retried: true)
+            }
+            guard error == .authFailed else { throw error }
             await registry.invalidateSession(for: source)
             try ensureCurrent(requestID, store: store)
-            let resolved = try await resolveStream(song: song, source: source, credential: refreshed, requestID: requestID, retried: true)
-            try ensureCurrent(requestID, store: store)
-            return resolved
-        } catch StreamResolveError.authFailed where !retried {
-            try ensureCurrent(requestID, store: store)
-            await registry.invalidateSession(for: source)
-            try ensureCurrent(requestID, store: store)
-            let resolved = try await resolveStream(song: song, source: source, credential: credential, requestID: requestID, retried: true)
-            try ensureCurrent(requestID, store: store)
-            return resolved
+            return try await resolveStream(song: song, source: source, credential: credential, requestID: requestID, retried: true)
         }
     }
 
     private func pullSyncedCredentialForRetry(source: MusicSource, store: TVStore) async -> SourceCredential {
-        if CloudSyncChannel.isMasterEnabled(), let incoming = await LibrarySnapshotSync.shared.downloadCredentials() {
+        if CloudSyncChannel.isEnabled(.credentials), let incoming = await LibrarySnapshotSync.shared.downloadCredentials() {
             let activeIDs = Set(store.sourcesStore.sources.filter { !$0.isDeleted }.map(\.id))
             let baseline = store.credentialBundle ?? TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
-            store.credentialBundle = CredentialBundlePolicy.merging(current: baseline, incoming: incoming, activeSourceIDs: activeIDs)
+            let merged = CredentialBundlePolicy.merging(current: baseline, incoming: incoming, activeSourceIDs: activeIDs)
+            store.credentialBundle = merged
+            _ = TVCredentialStore.savePairedBundle(merged)
         } else if store.credentialBundle == nil {
             store.credentialBundle = TVCredentialStore.loadPairedBundle()
         }
         let refreshed = TVCredentialStore.credential(for: source, bundle: store.credentialBundle)
-        let hasToken = refreshed.token?.isEmpty == false || (refreshed.refreshToken?.isEmpty == false && refreshed.clientID?.isEmpty == false)
-        plog("🔄 TV play: Baidu Pan credential sync pull finished source=\(source.id.prefix(8)) recovered=\(hasToken)")
+        plog("🔄 TV play: synced credential pull source=\(source.id.prefix(8)) type=\(source.type.rawValue) hasToken=\(refreshed.token?.isEmpty == false) hasRefresh=\(refreshed.refreshToken?.isEmpty == false)")
         return refreshed
     }
 

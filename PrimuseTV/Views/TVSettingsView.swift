@@ -116,6 +116,8 @@ struct TVSettingsView: View {
     @AppStorage(TVHomeSceneRow.nightSleepTimerKey) private var nightSceneSleepTimer = true
     @AppStorage(LibraryReviewPreferences.enabledKey)
     private var ratingsAndCommentsEnabled = false
+    @AppStorage(DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
+    private var showsDislikedPlaylist = DislikedSongsPlaylistPolicy.showsInPlaylistListByDefault
     @AppStorage(LikeSymbolStyle.storageKey) private var likeSymbolStyle = LikeSymbolStyle.defaultValue
     @AppStorage(ServerSearchFeatureSettings.enabledKey)
     private var serverSearchEnabled = false
@@ -540,6 +542,9 @@ struct TVSettingsView: View {
                             settingDivider
                             navRow("music.note.list", PMString("ext.tv.settings.playlists"),
                                    PMString("ext.tv.countOnly", store.playlistCount), kind: .library) { go(.playlists) }
+                            settingDivider
+                            toggleRow("hand.thumbsdown", String(localized: "disliked_playlist_show_in_list"),
+                                      detail: String(localized: "disliked_playlist_show_in_list_footer"), isOn: $showsDislikedPlaylist)
                             settingDivider
                             navRow("server.rack", PMString("ext.tv.settings.sources"),
                                    PMString("ext.tv.countOnly", store.sourceCount),
@@ -1003,7 +1008,7 @@ struct TVSettingsView: View {
         case .cloudUnreachable:
             return PMString("ext.tv.settings.syncUnreachable")
         case .noSnapshot:
-            return PMString("ext.tv.settings.noSnapshot")
+            return store.cloudSnapshotNeedsUpload ? PMString("ext.tv.settings.snapshotMissing") : PMString("ext.tv.settings.noSnapshot")
         case .localStorageUnavailable:
             return PMString("ext.tv.persistence.failed")
         case .syncDisabled:
@@ -1613,7 +1618,7 @@ private struct TVSettingsLibraryStats: View {
                 TVSettingsStatTile(value: store.playlistCount, label: String(localized: "tab_playlists"))
             }
         } else {
-            TVSettingsContextLine(icon: "icloud.slash", title: PMString("ext.tv.settings.notSynced"))
+            TVSettingsContextLine(icon: "icloud.slash", title: store.cloudSnapshotNeedsUpload ? PMString("ext.tv.settings.snapshotMissing") : PMString("ext.tv.settings.notSynced"))
         }
     }
 }

@@ -119,7 +119,7 @@ extension LibraryCatalog {
                        (SELECT total(songCount) FROM albumSourceStat st
                            WHERE st.albumKey = a.key AND st.sourceKey IN (\(Self.enabledSourcesSQL))),
                        (SELECT total(duration) FROM albumSourceStat st
-                           WHERE st.albumKey = a.key AND st.sourceKey IN (\(Self.enabledSourcesSQL)))
+                           WHERE st.albumKey = a.key AND st.sourceKey IN (\(Self.enabledSourcesSQL))), a.version
                 FROM album a WHERE a.key IN (\(Self.placeholders(chunk.count)))
                 """, arguments: StatementArguments(chunk.map(Int64.init)))
             for row in rows {
@@ -132,7 +132,7 @@ extension LibraryCatalog {
                     year: row[5], genre: row[6],
                     songCount: splits ? Int(visibleCount) : row[7],
                     totalDuration: splits ? visibleDuration : row[8],
-                    sourceID: row[9]
+                    sourceID: row[9], version: row[13]
                 )
             }
         }

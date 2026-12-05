@@ -7,7 +7,8 @@ import PrimuseKit
 struct TVPalveniConnectSourcesLabel: View {
     let isFocused: Bool
 
-    private static let repository = "github.com/chenqi92/palveni-connect"
+    /// 服务端和节点的开源仓库(部署说明也在那里);设置页里没有数据中转额度时的说明也写它。
+    static let repository = "github.com/chenqi92/palveni-connect"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

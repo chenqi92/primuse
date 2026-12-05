@@ -130,6 +130,8 @@ struct PlaylistDetailView: View {
     }
 
     private func removeSongs(_ songs: [Song]) {
+        // 在「不喜欢」里移掉 = 取消不喜欢,和歌曲菜单里的那一项走同一条路。
+        if playlist.id == MusicLibrary.dislikedSongsPlaylistID { return library.undislike(songIDs: songs.map(\.id)) }
         if allowsManualMembership {
             library.remove(songIDs: songs.map(\.id), fromPlaylist: playlist.id)
             return
@@ -236,7 +238,7 @@ struct PlaylistDetailView: View {
 
     /// 整张歌单的行: 歌单顺序下置灰的占位留在原位; 选了别的排序时它们没有可比的
     /// 值, 统一排到最后。按加入先后排时占位也有自己的先后, 跟着整张一起倒, 置顶的仍在最上面。
-    private var orderedEntries: [MusicLibrary.PlaylistEntry] {
+    var orderedEntries: [MusicLibrary.PlaylistEntry] {
         guard displaySortOrder != nil else { return library.entries(forPlaylist: playlist.id) }
         if let newestFirst = addedOrderNewestFirst {
             let entries = library.entries(forPlaylist: playlist.id)
@@ -486,11 +488,6 @@ struct PlaylistDetailView: View {
         }
     }
 
-    /// 空态占位图标 ── Liked 用 heart, 其它歌单用列表图标。
-    private var coverPlaceholderIcon: String {
-        playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled : "music.note.list"
-    }
-
     /// 手机横屏 (纵向紧凑) 才把头部换成矮横带。Mac 没有纵向尺寸等级, 恒为 false。
     private var usesCompactHeaderLayout: Bool {
         #if os(iOS)
@@ -545,6 +542,8 @@ struct PlaylistDetailView: View {
             titleVisibility: .visible
         ) {
             exportFormatActions
+        } message: {
+            Text("playlist_export_formats_message")
         }
         .confirmationDialog(
             String(localized: "playlist_remove_offline_confirm_title"),
@@ -883,6 +882,8 @@ struct PlaylistDetailView: View {
             titleVisibility: .visible
         ) {
             exportFormatActions
+        } message: {
+            Text("playlist_export_formats_message")
         }
         .confirmationDialog(
             String(localized: "playlist_remove_offline_confirm_title"),
@@ -905,6 +906,7 @@ struct PlaylistDetailView: View {
     private var exportFormatActions: some View {
         Button { export(format: .m3u8) } label: { Text(verbatim: "M3U8") }
         Button { export(format: .json) } label: { Text(verbatim: "Primuse JSON") }
+        Button { export(format: .csv) } label: { Text("playlist_export_csv") }
         Button("cancel", role: .cancel) {}
     }
 
@@ -1698,25 +1700,6 @@ struct PlaylistDetailView: View {
         } message: { Text(exportError ?? "") }
     }
 
-    @ViewBuilder
-    private var playlistEmptyState: some View {
-        if playlist.id == MusicLibrary.likedSongsPlaylistID {
-            EmptyStateView(
-                titleKey: "liked_songs_empty_title",
-                descriptionKey: "liked_songs_empty_desc",
-                systemImage: LikeSymbolStyle.current.outline
-            )
-        } else {
-            EmptyStateView(
-                titleKey: "no_songs",
-                descriptionKey: PlaybackSurfaceCountsModel.musicSongCount(in: library) != 0
-                    ? "playlist_empty_desc"
-                    : "no_songs_desc",
-                systemImage: "music.note.list"
-            )
-        }
-    }
-
     private var playlistSubtitle: String {
         // 总时长与显示顺序无关, 按歌单内容缓存; 不然后台每发布一批, 几万首都要再加一遍。
         let duration = sortedSongsCache.totalDuration(
@@ -1749,7 +1732,7 @@ struct PlaylistDetailView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("tab_playlists")
                         .font(.system(size: 12.5, weight: .semibold))
-                    Text(verbatim: "\(LibraryCountText.songs(songs.count)) · \(String(localized: "playlist_reorder")) / M3U8 / JSON")
+                    Text(verbatim: "\(LibraryCountText.songs(songs.count)) · \(String(localized: "playlist_reorder")) / M3U8 / JSON / CSV")
                         .font(.system(size: 12))
                         .foregroundStyle(PMColor.textMuted)
                         .lineLimit(1)
@@ -2375,7 +2358,7 @@ struct PlaylistDetailView: View {
     }
 
     private func canDeletePlaylist(_ playlistID: String) -> Bool {
-        playlistID != MusicLibrary.likedSongsPlaylistID
+        !MusicLibrary.isSystemPlaylist(playlistID)
     }
 
     private func startPlaylistScrape() {

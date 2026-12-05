@@ -85,4 +85,51 @@ struct NowPlayingBarToolColumnPolicyTests {
         #expect(Policy.preferenceKeys == [Policy.storageKey])
         #expect(!Policy.storageKey.contains("."))
     }
+
+
+    // MARK: 那一列排在哪儿
+
+    @Test("外屏竖握:对准摄像头中线,从竖排状态栏下面往下排到底部安全区之上")
+    func columnFrameOuterPortrait() {
+        let occlusions: [OcclusionAvoidancePolicy.Region] = [
+            .init(x: 382, y: 0, width: 84, height: 170),
+            .init(x: 399.7, y: 29.3, width: 37, height: 37),
+        ]
+        let frame = Policy.columnFrame(
+            isRight: true, barWidth: 84, width: 466, height: 678,
+            occlusions: occlusions, topInset: 0, bottomInset: 20
+        )
+        #expect(abs(frame.centerX - 418.2) < 0.001)
+        #expect(frame.segment.minY == 182)
+        #expect(frame.segment.maxY == 646)
+        #expect(!frame.segment.alignsToBottom)
+    }
+
+    @Test("外屏横握摄像头在右下角的那个方向:贴着遮挡区往上排;没有遮挡区时在竖栏正中")
+    func columnFrameBottomOcclusionAndFallback() {
+        let bottom = Policy.columnFrame(
+            isRight: true, barWidth: 84, width: 678, height: 466,
+            occlusions: [.init(x: 594, y: 384, width: 84, height: 82), .init(x: 617.5, y: 405, width: 37, height: 37)],
+            topInset: 0, bottomInset: 0
+        )
+        #expect(bottom.segment.alignsToBottom)
+        #expect(bottom.segment.maxY == 372)
+        let none = Policy.columnFrame(
+            isRight: false, barWidth: 84, width: 678, height: 466, occlusions: [], topInset: 0, bottomInset: 20
+        )
+        #expect(none.centerX == 42)
+        #expect(none.segment.minY == 12)
+        // 竖栏比 60 还窄时按 60 算那一条。
+        #expect(Policy.columnFrame(isRight: true, barWidth: 0, width: 400, height: 800, occlusions: [],
+                                   topInset: 0, bottomInset: 0).centerX == 370)
+    }
+
+    @Test("音乐中间那一组最多几颗:整列按 34 排,扣掉上下两组")
+    func musicMiddleLimit() {
+        // (450 - 24 - 24) / 34 = 11 颗,上面三颗、下面投放 + 更多两颗。
+        #expect(Policy.musicMiddleLimit(segmentLength: 450, navigationCount: 3, showsAirPlay: true) == 6)
+        #expect(Policy.musicMiddleLimit(segmentLength: 450, navigationCount: 1, showsAirPlay: false) == 9)
+        #expect(Policy.musicMiddleLimit(segmentLength: 60, navigationCount: 3, showsAirPlay: true) == 0)
+        #expect(Policy.musicMiddleLimit(segmentLength: .infinity, navigationCount: 3, showsAirPlay: true) == 0)
+    }
 }

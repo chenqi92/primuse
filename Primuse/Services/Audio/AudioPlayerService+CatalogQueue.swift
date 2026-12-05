@@ -106,7 +106,7 @@ extension AudioPlayerService {
         case .prepared(let prepared, let requestedCount):
             plog("🎶 Catalog queue request ids=\(requestedCount) order=\(request.order) installed=\(prepared.items.count) continuation=\(prepared.continuation?.requestedCount ?? 0) prepare=\(prepareMS)ms")
             willInstall()
-            await play(prepared: prepared, caller: caller, callerLine: callerLine)
+            await play(prepared: prepared, startsAtChosenSong: request.startsAtChosenSong, caller: caller, callerLine: callerLine)
             return .installed
         }
     }

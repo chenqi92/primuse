@@ -282,8 +282,6 @@ final class LocalReferenceFileChangeTests: XCTestCase {
         let read = try await local.refreshedLocalSong(XCTUnwrap(initial.first), notified: true)
         var legacy = try XCTUnwrap(read)
         legacy.revision = legacy.revision?.components(separatedBy: "|").first
-        // Pre-stamp legacy rows stored scan wall-clock time (after the file existed, before later writes).
-        legacy.dateAdded = Date()
         XCTAssertEqual(legacy.artistName, "River Room")
         let originalState = try await local.metadataWritebackState(for: legacy.filePath)
         XCTAssertTrue(originalState.matchesScannedSong(legacy))

@@ -78,3 +78,12 @@ import Testing
     #expect(S3ErrorResponseClassifier.isCredentialRejection(code: "SecondLevelDomainForbidden") == false)
     #expect(S3ErrorResponseClassifier.isCredentialRejection(code: "RequestTimeTooSkewed") == false)
 }
+
+@Test func s3AccessDeniedOnOnePrefixIsAFolderTheScanSkipsNotARejectedKey() {
+    #expect(S3ErrorResponseClassifier.deniesOnlyPrefix(statusCode: 403, code: "AccessDenied", prefix: "Music/Private/"))
+    // 桶根被拒、401、没有错误码、错误码说的是密钥或签名：照旧算凭据被拒。
+    #expect(!S3ErrorResponseClassifier.deniesOnlyPrefix(statusCode: 403, code: "AccessDenied", prefix: ""))
+    #expect(!S3ErrorResponseClassifier.deniesOnlyPrefix(statusCode: 401, code: "AccessDenied", prefix: "Music/"))
+    #expect(!S3ErrorResponseClassifier.deniesOnlyPrefix(statusCode: 403, code: nil, prefix: "Music/"))
+    #expect(!S3ErrorResponseClassifier.deniesOnlyPrefix(statusCode: 403, code: "SignatureDoesNotMatch", prefix: "Music/"))
+}

@@ -32,6 +32,12 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
     public var totalCount: Int
     public var currentFile: String
     public var updatedAt: Date
+    /// A local scan can commit rows before a pause. Keep the batch date at full precision in ISO 8601 checkpoints.
+    private var localImportReferenceTime: TimeInterval?
+    public var localImportDate: Date? {
+        get { localImportReferenceTime.map(Date.init(timeIntervalSinceReferenceDate:)) }
+        set { localImportReferenceTime = newValue?.timeIntervalSinceReferenceDate }
+    }
     /// Account/provider/root scope that produced this progress. Older
     /// checkpoints decode as nil and are restarted before network I/O rather
     /// than being resumed against a possibly different cloud account.
@@ -72,6 +78,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
         totalCount: Int,
         currentFile: String,
         updatedAt: Date,
+        localImportDate: Date? = nil,
         scopeFingerprint: String? = nil,
         resolvedDirectories: [String]? = nil,
         directoryState: SourceScanResumeState? = nil,
@@ -92,6 +99,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
         self.totalCount = totalCount
         self.currentFile = currentFile
         self.updatedAt = updatedAt
+        self.localImportReferenceTime = localImportDate?.timeIntervalSinceReferenceDate
         self.scopeFingerprint = scopeFingerprint
         self.resolvedDirectories = resolvedDirectories
         self.directoryState = directoryState
@@ -199,7 +207,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
         case scannedSongCount
         case totalCount
         case currentFile
-        case updatedAt
+        case updatedAt, localImportReferenceTime
         case scopeFingerprint
         case resolvedDirectories
         case directoryState
@@ -233,6 +241,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
         totalCount = try container.decode(Int.self, forKey: .totalCount)
         currentFile = try container.decode(String.self, forKey: .currentFile)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        localImportReferenceTime = try container.decodeIfPresent(TimeInterval.self, forKey: .localImportReferenceTime)
         scopeFingerprint = try container.decodeIfPresent(
             String.self,
             forKey: .scopeFingerprint
@@ -270,46 +279,6 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
             forKey: .automaticResumeAfter
         )
         isPausedByUser = try container.decodeIfPresent(Bool.self, forKey: .isPausedByUser) ?? false
-    }
-}
-
-public enum ScanCheckpointPreparationPolicy {
-    /// Preserves real progress for the same directory scope. Otherwise creates
-    /// a restartable intent whose root queue is known before network I/O.
-    public static func preparingCheckpoint(
-        existing: ScanCheckpoint?,
-        directories: [String],
-        mode: SourceSyncMode,
-        scopeFingerprint: String? = nil,
-        now: Date = Date()
-    ) -> ScanCheckpoint {
-        if let existing,
-           existing.isUsable,
-           existing.directories == directories,
-           scopeFingerprint == nil || existing.scopeFingerprint == scopeFingerprint {
-            return existing
-        }
-
-        let intent: ScanCheckpointIntent
-        switch mode {
-        case .automatic:
-            intent = .automatic
-        case .quick:
-            intent = .quickOnly
-        case .deep:
-            intent = .fullScan
-        }
-        return ScanCheckpoint(
-            phase: .initial,
-            intent: intent,
-            directories: directories,
-            songs: [],
-            totalCount: 0,
-            currentFile: "",
-            updatedAt: now,
-            scopeFingerprint: scopeFingerprint,
-            directoryState: SourceScanResumeState(pendingDirectories: directories)
-        )
     }
 }
 

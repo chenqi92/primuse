@@ -60,6 +60,21 @@ struct SongStorageGoldenTests {
         #expect(exact == song)
     }
 
+    @Test("ISO 8601 snapshots retain import precision and older readers can read their date")
+    func localImportDatePrecision() throws {
+        struct LegacyDate: Decodable { let dateAdded: Date }
+        var song = SongGoldenFixtures.minimal()
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        for seconds in [-0.125, 723_456_789.25, Double(723_456_790).nextDown] {
+            song.dateAdded = Date(timeIntervalSinceReferenceDate: seconds)
+            let data = try SongGoldenFixtures.storeEncoder().encode(song)
+            #expect(try decoder.decode(Song.self, from: data).dateAdded == song.dateAdded)
+            #expect(try decoder.decode(LegacyDate.self, from: data).dateAdded == Date(timeIntervalSinceReferenceDate: floor(seconds)))
+            #expect(try JSONDecoder().decode(Song.self, from: SongGoldenFixtures.exactEncoder().encode(song)).dateAdded == song.dateAdded)
+        }
+    }
+
     @Test("Field values read back exactly")
     func valuesReadBack() {
         let song = SongGoldenFixtures.subsonic()

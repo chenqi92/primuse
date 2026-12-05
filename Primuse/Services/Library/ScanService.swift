@@ -224,6 +224,8 @@ private protocol ScanBackgroundContinuation: AnyObject {
     var isGranted: Bool { get }
     func update(scannedCount: Int, totalCount: Int)
     func updateAuxiliaryProgress(_ count: Int)
+    /// 又走完了一个文件夹（里面不一定有新歌）：扫描确实在往前走。
+    func noteActivity()
     func finish(scanCompleted: Bool)
 }
 
@@ -324,6 +326,8 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
         if task != nil { restartProgressWatchdog() }
         publishProgress(force: false)
     }
+
+    func noteActivity() { if !finished, task != nil { restartProgressWatchdog() } }
 
     private func publishProgress(force: Bool) {
         guard let task else { return }
@@ -1611,7 +1615,8 @@ extension ScanService {
                 existing: checkpoint,
                 directories: normalizedDirs,
                 mode: mode,
-                scopeFingerprint: checkpointScopeFingerprint
+                scopeFingerprint: checkpointScopeFingerprint,
+                localImportDate: source.type == .local ? ConnectorScanner.dateAddedForNewRow() : nil
             )
             checkpoints[source.id]?.isPausedByUser = false
             initialCheckpointWrite = persistCheckpoints(force: true)
@@ -3707,7 +3712,8 @@ extension ScanService {
             scanEpoch: nextScanEpoch,
             existingLookupShadow: nil,
             existingCatalog: catalogStart,
-            fileWalkCarriesSnapshot: false
+            fileWalkCarriesSnapshot: false,
+            scanStartedAt: checkpoints[source.id]?.localImportDate ?? ConnectorScanner.dateAddedForNewRow()
         )
 
         var lastObservedSyncIndex = SourceScanWalkLog()
@@ -3745,6 +3751,7 @@ extension ScanService {
             var publishedIntermediateRows = false
             var changedCatalogSongIDs: Set<String> = []
             var commitHeldForScrollSince: Date?
+            var walkedEntryCount = 0
             for try await update in stream {
                 if Self.requiresAutomaticServerCatalogResourceGate(source.type),
                    Self.shouldDeferAutomaticServerCatalogWork(
@@ -3797,6 +3804,13 @@ extension ScanService {
                 }
 
                 if let directoryState = update.resumeState {
+                    // 走完一个文件夹（哪怕里面没有新歌）也是进度：系统任务的看门狗不该把慢慢列目录的扫描判成停滞。
+                    if directoryState.walkLog.indexCount > walkedEntryCount {
+                        walkedEntryCount = directoryState.walkLog.indexCount
+                        #if os(iOS)
+                        continuedScanSessions[source.id]?.noteActivity()
+                        #endif
+                    }
                     lastObservedSyncIndex = directoryState.walkLog
                     lastObservedPendingDirectories = directoryState.pendingDirectories
                     if let outcome = update.fileWalkOutcome {
@@ -4078,6 +4092,10 @@ extension ScanService {
                 syncState: allowsAuthoritativeCatalogPrune ? candidateState : nil,
                 source: source
             )
+            if isCurrentScan(source.id, generation: generation),
+               let noted = await (scanStates[source.id] ?? ScanState()).notingFinishedScan(of: scanner, source: source) {
+                scanStates[source.id] = noted
+            }
         } catch let error where OperationCancellationPolicy.isCancellation(error) {
             // Scan was cancelled (e.g. source deleted) — clean up silently.
             // Skip the write if a newer scan already took over this source,
@@ -4088,7 +4106,7 @@ extension ScanService {
         } catch {
             guard scanFenceIsValid() else { return }
             commitReadRowsBeforeExit()
-            if Self.isMissingConnectorRootError(error) {
+            if ConnectorScanner.isMissingPathError(error) {
                 // ConnectorScanner only lets a missing-path error escape for
                 // a selected root. Clear its durable resume intent so the UI
                 // cannot loop forever on "Continue Scan" with that stale root.
@@ -5402,7 +5420,7 @@ extension ScanService {
         if let local {
             // 本地整源扫描使用组合版本和本地 CUE/ISO 分轨 ID，子目录沿用同一个读取器。
             (upserts, removedIDs, index) = try await Self.scanLocalSubtree(
-                local, roots: roots, existingCatalog: existingCatalog, state: state, epoch: nextScanEpoch
+                local, roots: roots, existingCatalog: existingCatalog, state: state, epoch: nextScanEpoch, scanStartedAt: startedAt
             )
             frontier = []
         } else {
@@ -5496,7 +5514,7 @@ extension ScanService {
 
     @concurrent
     private nonisolated static func scanLocalSubtree(
-        _ local: LocalFileSource, roots: Set<String>, existingCatalog: ScanExistingSongsFromCatalog, state: SourceSyncState, epoch: Int64
+        _ local: LocalFileSource, roots: Set<String>, existingCatalog: ScanExistingSongsFromCatalog, state: SourceSyncState, epoch: Int64, scanStartedAt: Date
     ) async throws -> (upserts: [Song], removedIDs: Set<String>, index: SourceSyncIndex) {
         func isInScope(_ path: String) -> Bool {
             roots.contains { SourceDirectorySelectionPolicy.covers($0, path, for: .local) }
@@ -5512,7 +5530,7 @@ extension ScanService {
         var visitedIDs: Set<String> = []
         var upserts: [Song] = []
         for root in roots.sorted() {
-            let stream = try await local.scanSongs(from: root, existingCatalog: existingCatalog)
+            let stream = try await local.scanSongs(from: root, existingCatalog: existingCatalog, scanStartedAt: scanStartedAt)
             for try await row in stream {
                 try Task.checkCancellation()
                 var song = row.song
@@ -5533,7 +5551,7 @@ extension ScanService {
                         song.comment = old.comment; song.mood = old.mood; song.language = old.language
                         song.composer = old.composer; song.bpm = old.bpm
                     }
-                    song.dateAdded = min(old.dateAdded, song.dateAdded)
+                    song.dateAdded = old.dateAdded
                 }
                 visited.append(song); visitedIDs.insert(song.id)
                 if old != song { upserts.append(song) }
@@ -6535,6 +6553,7 @@ extension ScanService {
             totalCount: totalCount,
             currentFile: currentFile,
             updatedAt: Date(),
+            localImportDate: existing?.localImportDate,
             scopeFingerprint: existing?.scopeFingerprint,
             resolvedDirectories: resolvedDirectories ?? existing?.resolvedDirectories,
             directoryState: directoryState ?? existing?.directoryState,
@@ -6787,13 +6806,6 @@ extension ScanService {
             try checkSourceScope(
                 sourceID: sourceID, directories: expectedScopeDirectories, scopeFingerprint: expectedScopeFingerprint, sourceStore: sourceStore
             )
-        }
-    }
-
-    private nonisolated static func isMissingConnectorRootError(_ error: Error) -> Bool {
-        switch error {
-        case CloudDriveError.fileNotFound, SourceError.pathNotFound, SourceError.fileNotFound: return true
-        default: return false
         }
     }
 

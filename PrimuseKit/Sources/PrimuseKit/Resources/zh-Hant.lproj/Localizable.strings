@@ -1145,3 +1145,6 @@
 "server_identity_diag_first_use" = "第一次連線這個位址，登入成功後 Primuse 會記住這台伺服器。";
 "server_identity_diag_match" = "和之前連線的是同一台伺服器。";
 "server_identity_diag_mismatch_suggestion" = "如果更換或重新安裝過伺服器，請在音樂來源上選擇「信任這台伺服器」；否則請回到自己的網路，或改用公開位址。";
+"album_title_with_version" = "%1$@（%2$@）";
+"ext.tv.home.snapshotMissing" = "iCloud 裡還沒有曲庫。請先在 iPhone 或 Mac 上打開 Primuse 完成曲庫上傳，Apple TV 會自動接收。";
+"ext.tv.settings.snapshotMissing" = "iCloud 裡還沒有曲庫，請先在 iPhone 或 Mac 上打開 Primuse 上傳";

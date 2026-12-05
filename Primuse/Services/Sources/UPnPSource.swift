@@ -8,28 +8,27 @@ actor UPnPSource: SongScanningConnector {
 
     let sourceID: String
 
+    /// 每条会话的基础配置；测试换成带假协议的配置。
+    private let sessionConfiguration: @Sendable () -> URLSessionConfiguration
     private var mediaSession: URLSession?
+    /// 只给 Browse 用。只有 Browse 自己失败或 `disconnect()` 才会重置它。
     private var catalogSession: URLSession?
     private let cacheDirectory: URL
     private var discoveredServers: [String: UPnPMediaServer] = [:]
     private var lastDiscoveryAt: Date?
+    /// 最近一次确认服务器连得上的时间：发现到服务器，或者 Browse 成功。
+    private var lastContactAt: Date?
     /// Set by `scanSongs` when a container moved while it was being paged.
     private var catalogDriftInLastWalk = false
 
-    init(sourceID: String) {
+    init(
+        sourceID: String,
+        sessionConfiguration: @escaping @Sendable () -> URLSessionConfiguration = { .default }
+    ) {
         self.sourceID = sourceID
-
-        let configuration = Self.makeSessionConfiguration()
-        self.mediaSession = URLSession(
-            configuration: configuration,
-            delegate: SmartSSLDelegate(),
-            delegateQueue: nil
-        )
-        self.catalogSession = URLSession(
-            configuration: Self.makeSessionConfiguration(),
-            delegate: SmartSSLDelegate(),
-            delegateQueue: nil
-        )
+        self.sessionConfiguration = sessionConfiguration
+        self.mediaSession = Self.makeSession(sessionConfiguration)
+        self.catalogSession = Self.makeSession(sessionConfiguration)
 
         let cacheDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("primuse_upnp_cache")
@@ -40,58 +39,64 @@ actor UPnPSource: SongScanningConnector {
     }
 
     func connect() async throws {
-        // SSDP cache is presentation state, not a liveness signal. Connection
-        // preflight must rediscover the server after sleep/network changes.
+        // 扫描、播放、补信息、歌词共用这一个连接器，各自都先 connect()。服务器已知、刚联系过
+        // 就不再重新发现（一轮 SSDP 要 3 秒，还要去拉局域网里每台设备的描述）；第一次连接、
+        // 睡眠或换网之后隔得久了，照旧重新发现。
+        if discoveredServers.isEmpty == false, let lastContactAt,
+           Date().timeIntervalSince(lastContactAt) < Self.contactFreshness {
+            return
+        }
         _ = try await discoverServers(forceRefresh: true)
     }
 
     func disconnect() async {
         discoveredServers.removeAll()
         lastDiscoveryAt = nil
+        lastContactAt = nil
         mediaSession?.invalidateAndCancel()
         mediaSession = nil
         catalogSession?.invalidateAndCancel()
         catalogSession = nil
     }
 
-    private static func makeSessionConfiguration() -> URLSessionConfiguration {
-        let configuration = URLSessionConfiguration.default
+    /// 测试用：不走 SSDP，当作刚发现了这一台服务器。
+    func registerServerForTesting(id: String, controlURL: URL) {
+        discoveredServers[id] = UPnPMediaServer(id: id, name: id, baseURL: controlURL, controlURL: controlURL)
+        lastDiscoveryAt = Date()
+        lastContactAt = lastDiscoveryAt
+    }
+
+    private static let contactFreshness: TimeInterval = 120
+
+    private static func makeSession(_ base: @Sendable () -> URLSessionConfiguration) -> URLSession {
+        let configuration = base()
         // Browse walks the whole container tree over this one session, so the
         // budget has to cover a full catalogue enumeration rather than a single
         // LAN request. Matches Subsonic / WebDAV / MediaServer.
         configuration.timeoutIntervalForRequest = 60
         configuration.timeoutIntervalForResource = 600
         configuration.httpAdditionalHeaders = ["User-Agent": "Primuse/1.0"]
-        return configuration
+        return URLSession(configuration: configuration, delegate: SmartSSLDelegate(), delegateQueue: nil)
     }
 
-    private func resetCatalogSession() {
-        catalogSession?.invalidateAndCancel()
-        catalogSession = URLSession(
-            configuration: Self.makeSessionConfiguration(),
-            delegate: SmartSSLDelegate(),
-            delegateQueue: nil
-        )
+    /// 只在出错的那次 Browse 用的还是当前会话时才换新的：别的 Browse 已经换过了，
+    /// 再换一次会把它正在重试的请求也取消掉。
+    private func resetCatalogSession(ifCurrent session: URLSession?) {
+        guard let session, catalogSession === session else { return }
+        session.invalidateAndCancel()
+        catalogSession = Self.makeSession(sessionConfiguration)
     }
 
     private func activeMediaSession() -> URLSession {
         if let mediaSession { return mediaSession }
-        let session = URLSession(
-            configuration: Self.makeSessionConfiguration(),
-            delegate: SmartSSLDelegate(),
-            delegateQueue: nil
-        )
+        let session = Self.makeSession(sessionConfiguration)
         mediaSession = session
         return session
     }
 
     private func activeCatalogSession() -> URLSession {
         if let catalogSession { return catalogSession }
-        let session = URLSession(
-            configuration: Self.makeSessionConfiguration(),
-            delegate: SmartSSLDelegate(),
-            delegateQueue: nil
-        )
+        let session = Self.makeSession(sessionConfiguration)
         catalogSession = session
         return session
     }
@@ -373,12 +378,21 @@ actor UPnPSource: SongScanningConnector {
 
         while true {
             try Task.checkCancellation()
-            let page = try await browseChildren(
-                serverID: serverID,
-                objectID: objectID,
-                startIndex: startIndex,
-                requestedCount: pageSize
-            )
+            let page: BrowsePage
+            do {
+                page = try await browseChildren(
+                    serverID: serverID,
+                    objectID: objectID,
+                    startIndex: startIndex,
+                    requestedCount: pageSize
+                )
+            } catch let unreadable as UPnPUnreadableBrowseResponse where !folderComponents.isEmpty {
+                // 服务器答了、换新会话再取还是解析不了：跳过这个子目录接着往下扫，这一轮按目录漂移处理（只增不删，
+                // 见 CatalogDriftReportingConnector），里面已入库的歌照旧留着。选中的根读不了照旧算这次扫描失败。
+                catalogDriftInLastWalk = true
+                plog("⚠️ UPnP skipped an unreadable container depth=\(folderComponents.count) start=\(startIndex) parser=\(unreadable.parser)")
+                return
+            }
 
             if try validateCatalogPage(
                 page,
@@ -403,35 +417,21 @@ actor UPnPSource: SongScanningConnector {
                     guard let song = buildSong(serverID: serverID, node: node) else {
                         continue
                     }
-                    let observed = state.consider(
-                        resourceURL: song.filePath,
-                        candidate: UPnPScanCandidate(
-                            scannedSong: ConnectorScannedSong(
-                                song: song,
-                                displayName: song.title,
-                                titleMetadataInspected: false,
-                                folderLocation: ConnectorLibraryFolderLocation(
-                                    rootStableID: rootLocation.rootStableID,
-                                    rootDisplayName: rootLocation.rootDisplayName,
-                                    components: folderComponents
-                                )
-                            ),
-                            folderComponents: folderComponents
+                    let scannedSong = ConnectorScannedSong(
+                        song: song,
+                        displayName: song.title,
+                        titleMetadataInspected: false,
+                        folderLocation: ConnectorLibraryFolderLocation(
+                            rootStableID: rootLocation.rootStableID,
+                            rootDisplayName: rootLocation.rootDisplayName,
+                            components: folderComponents
                         )
                     )
-                    if observed {
-                        onObservation(
-                            ConnectorScannedSong(
-                                song: song,
-                                displayName: song.title,
-                                titleMetadataInspected: false,
-                                folderLocation: ConnectorLibraryFolderLocation(
-                                    rootStableID: rootLocation.rootStableID,
-                                    rootDisplayName: rootLocation.rootDisplayName,
-                                    components: folderComponents
-                                )
-                            )
-                        )
+                    if state.consider(
+                        resourceURL: song.filePath,
+                        candidate: UPnPScanCandidate(scannedSong: scannedSong, folderComponents: folderComponents)
+                    ) {
+                        onObservation(scannedSong)
                     }
                 }
             }
@@ -531,6 +531,7 @@ actor UPnPSource: SongScanningConnector {
     ) async throws -> BrowsePage {
         var completedRetryAttempts = 0
         while true {
+            var attemptSession: URLSession?
             do {
                 let server = try await server(for: serverID)
                 let request = makeBrowseRequest(
@@ -540,28 +541,32 @@ actor UPnPSource: SongScanningConnector {
                     requestedCount: requestedCount
                 )
 
-                let (data, response) = try await TrustedHTTPTransport.data(
-                    for: request,
-                    session: activeCatalogSession()
-                )
+                let session = activeCatalogSession()
+                attemptSession = session
+                let (data, response) = try await TrustedHTTPTransport.data(for: request, session: session)
                 try validateDirectoryResponse(response)
-                let soapResult = try SOAPBrowseResponseParser.parse(data: data)
-                let nodes = try DIDLParser.parse(
-                    xmlString: soapResult.resultXML,
-                    baseURL: server.baseURL
-                )
-
-                return BrowsePage(
-                    nodes: nodes,
-                    numberReturned: soapResult.numberReturned,
-                    totalMatches: soapResult.totalMatches
-                )
+                let page: BrowsePage
+                do {
+                    let soapResult = try SOAPBrowseResponseParser.parse(data: data)
+                    let nodes = try DIDLParser.parse(xmlString: soapResult.resultXML, baseURL: server.baseURL)
+                    page = BrowsePage(nodes: nodes, numberReturned: soapResult.numberReturned, totalMatches: soapResult.totalMatches)
+                } catch let unreadable as UPnPUnreadableBrowseResponse {
+                    let underlying = unreadable.underlying as NSError
+                    plog("⚠️ UPnP browse response unreadable parser=\(unreadable.parser) object=\(LogRedactionPolicy.digest(objectID)) start=\(startIndex) bytes=\(data.count) line=\(unreadable.line) column=\(unreadable.column) error=\(underlying.domain) \(underlying.code)")
+                    throw unreadable
+                }
+                lastContactAt = Date()
+                return page
             } catch {
                 if OperationCancellationPolicy.isCancellation(error) {
                     throw CancellationError()
                 }
-                let outcome: RemoteDirectoryListingOutcome = RemoteDirectoryTransportErrorPolicy
-                    .isRetryable(error) ? .retryableFailure : .permanentFailure
+                // 本任务没被取消却收到 -999：用的会话被别处作废了，换新会话再取。回包解析
+                // 不了（半截、夹了非法字符）也再取一次。都占同一份重试额度。
+                let retryable = RemoteDirectoryTransportErrorPolicy.isRetryable(error)
+                    || (error as? URLError)?.code == .cancelled
+                    || error is UPnPUnreadableBrowseResponse
+                let outcome: RemoteDirectoryListingOutcome = retryable ? .retryableFailure : .permanentFailure
                 switch RemoteDirectoryRecoveryPolicy.decision(
                     outcome: outcome,
                     completedRetryAttempts: completedRetryAttempts,
@@ -569,13 +574,14 @@ actor UPnPSource: SongScanningConnector {
                 ) {
                 case .retryFreshConnection:
                     completedRetryAttempts += 1
-                    resetCatalogSession()
+                    resetCatalogSession(ifCurrent: attemptSession)
                 case .accept:
                     assertionFailure("A browse error cannot be accepted")
                     throw error
                 case .fail:
                     if outcome == .retryableFailure {
-                        resetCatalogSession()
+                        resetCatalogSession(ifCurrent: attemptSession)
+                        lastContactAt = nil
                     }
                     throw error
                 }
@@ -693,19 +699,23 @@ actor UPnPSource: SongScanningConnector {
             throw SourceError.connectionFailed("No UPnP media servers found")
         }
 
-        discoveredServers = servers
+        // 合并而不是整表替换：正在扫的服务器错过一轮 SSDP 应答，不该从表里掉出去，
+        // 让下一页 Browse 又去重新发现。同一台（UDN 相同）换了地址的，用新发现的那份。
+        discoveredServers.merge(servers) { _, rediscovered in rediscovered }
         lastDiscoveryAt = Date()
+        lastContactAt = lastDiscoveryAt
         return servers.values.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
     }
 
     private func fetchServer(at location: URL) async throws -> UPnPMediaServer {
         var completedRetryAttempts = 0
         while true {
+            // 设备描述每次都用自己的会话：局域网里哪台设备慢或连不上，作废的只是这一个，
+            // 不会把正在跑的 Browse（扫描）一起取消掉。
+            let session = Self.makeSession(sessionConfiguration)
+            defer { session.finishTasksAndInvalidate() }
             do {
-                let (data, response) = try await TrustedHTTPTransport.data(
-                    from: location,
-                    session: activeCatalogSession()
-                )
+                let (data, response) = try await TrustedHTTPTransport.data(from: location, session: session)
                 try validateDirectoryResponse(response)
 
                 let description = try UPnPDeviceDescriptionParser.parse(data: data, location: location)
@@ -741,14 +751,10 @@ actor UPnPSource: SongScanningConnector {
                 ) {
                 case .retryFreshConnection:
                     completedRetryAttempts += 1
-                    resetCatalogSession()
                 case .accept:
                     assertionFailure("A device-description error cannot be accepted")
                     throw error
                 case .fail:
-                    if outcome == .retryableFailure {
-                        resetCatalogSession()
-                    }
                     throw error
                 }
             }
@@ -939,14 +945,10 @@ actor UPnPSource: SongScanningConnector {
     }
 
     private func parseDuration(_ value: String?) -> TimeInterval {
-        guard let value, value.isEmpty == false else {
-            return 0
-        }
+        guard let value, value.isEmpty == false else { return 0 }
 
         let parts = value.split(separator: ":")
-        guard parts.count >= 2 else {
-            return 0
-        }
+        guard parts.count >= 2 else { return 0 }
 
         var multiplier: Double = 1
         var total: Double = 0
@@ -958,18 +960,14 @@ actor UPnPSource: SongScanningConnector {
     }
 
     private func parseYear(_ value: String?) -> Int? {
-        guard let value else {
-            return nil
-        }
+        guard let value else { return nil }
 
         let yearPrefix = value.prefix(4)
         return Int(String(yearPrefix))
     }
 
     private func parseDate(_ value: String?) -> Date? {
-        guard let value, value.isEmpty == false else {
-            return nil
-        }
+        guard let value, value.isEmpty == false else { return nil }
 
         let isoParser = ISO8601DateFormatter()
         if let date = isoParser.date(from: value) {
@@ -1222,23 +1220,22 @@ private let ssdpDiscoveryQueue = DispatchQueue(
     qos: .utility
 )
 
+private func resolveUPnPURL(_ value: String, relativeTo baseURL: URL) -> URL? {
+    guard value.isEmpty == false else { return nil }
+    if let absolute = URL(string: value), absolute.scheme != nil { return absolute }
+    return URL(string: value, relativeTo: baseURL)?.absoluteURL
+}
+
 private func audioFormat(for url: URL, protocolInfo: String?) -> AudioFormat? {
     let ext = url.pathExtension.lowercased()
     return AudioFormat.from(fileExtension: ext) ?? audioFormat(fromProtocolInfo: protocolInfo)
 }
 
 private func audioFormat(fromProtocolInfo protocolInfo: String?) -> AudioFormat? {
-    guard let protocolInfo, protocolInfo.isEmpty == false else {
-        return nil
-    }
+    guard let protocolInfo, protocolInfo.isEmpty == false else { return nil }
 
-    let mimeCandidate: String
     let parts = protocolInfo.split(separator: ":", omittingEmptySubsequences: false)
-    if parts.count >= 3 {
-        mimeCandidate = String(parts[2])
-    } else {
-        mimeCandidate = protocolInfo
-    }
+    let mimeCandidate = parts.count >= 3 ? String(parts[2]) : protocolInfo
 
     let mimeType = mimeCandidate
         .split(separator: ";", maxSplits: 1)
@@ -1248,36 +1245,21 @@ private func audioFormat(fromProtocolInfo protocolInfo: String?) -> AudioFormat?
         .lowercased()
 
     switch mimeType {
-    case "audio/flac", "audio/x-flac", "application/flac":
-        return .flac
-    case "audio/alac", "audio/x-alac":
-        return .alac
-    case "audio/x-wav", "audio/wav", "audio/wave", "audio/vnd.wave":
-        return .wav
-    case "audio/aiff", "audio/x-aiff":
-        return .aiff
-    case "audio/aac", "audio/aacp", "audio/mp4a-latm":
-        return .aac
-    case "audio/mp4", "audio/x-m4a", "audio/m4a":
-        return .m4a
-    case "audio/ogg", "application/ogg":
-        return .ogg
-    case "audio/opus":
-        return .opus
-    case "audio/x-ms-wma":
-        return .wma
-    case "audio/mpeg", "audio/mp3", "audio/x-mpeg", "audio/mpeg3":
-        return .mp3
-    case "audio/x-ape", "audio/ape", "audio/x-monkeys-audio":
-        return .ape
-    case "audio/x-wavpack", "audio/wavpack":
-        return .wv
-    case "audio/x-dsf", "audio/dsf":
-        return .dsf
-    case "audio/x-dff", "audio/dff":
-        return .dff
-    default:
-        return nil
+    case "audio/flac", "audio/x-flac", "application/flac": return .flac
+    case "audio/alac", "audio/x-alac": return .alac
+    case "audio/x-wav", "audio/wav", "audio/wave", "audio/vnd.wave": return .wav
+    case "audio/aiff", "audio/x-aiff": return .aiff
+    case "audio/aac", "audio/aacp", "audio/mp4a-latm": return .aac
+    case "audio/mp4", "audio/x-m4a", "audio/m4a": return .m4a
+    case "audio/ogg", "application/ogg": return .ogg
+    case "audio/opus": return .opus
+    case "audio/x-ms-wma": return .wma
+    case "audio/mpeg", "audio/mp3", "audio/x-mpeg", "audio/mpeg3": return .mp3
+    case "audio/x-ape", "audio/ape", "audio/x-monkeys-audio": return .ape
+    case "audio/x-wavpack", "audio/wavpack": return .wv
+    case "audio/x-dsf", "audio/dsf": return .dsf
+    case "audio/x-dff", "audio/dff": return .dff
+    default: return nil
     }
 }
 
@@ -1430,7 +1412,10 @@ private enum SOAPBrowseResponseParser {
         parser.delegate = parserDelegate
 
         guard parser.parse(), parserDelegate.hasCompleteBrowseEnvelope else {
-            throw parser.parserError ?? SourceError.connectionFailed("Invalid UPnP browse response")
+            throw parserDelegate.firstError ?? UPnPUnreadableBrowseResponse(
+                "SOAP", at: parser,
+                underlying: parser.parserError ?? SourceError.connectionFailed("Invalid UPnP browse response")
+            )
         }
 
         return (
@@ -1441,13 +1426,33 @@ private enum SOAPBrowseResponseParser {
     }
 }
 
+/// 服务器答了，但这一页 Browse 回包解析不了。记下哪个解析器、停在第几行第几列，以及它报的
+/// 第一个错：libxml2 先报真正的错，NSXMLParser 随后补一个 111（用户中止）把它盖住。
+private struct UPnPUnreadableBrowseResponse: LocalizedError {
+    let parser: String
+    let line: Int
+    let column: Int
+    let underlying: any Error
+
+    init(_ parser: String, at xmlParser: XMLParser, underlying: any Error) {
+        self.parser = parser
+        self.line = xmlParser.lineNumber
+        self.column = xmlParser.columnNumber
+        self.underlying = underlying
+    }
+
+    var errorDescription: String? {
+        String(format: String(localized: "error_connection_failed %@"), "UPnP: \(String(localized: "source_diag_advice_invalid_response"))")
+    }
+}
+
 private final class SOAPBrowseResponseParserDelegate: NSObject, XMLParserDelegate {
-    private var currentElement = ""
     private var currentText = ""
 
     var resultXML = ""
     var numberReturned = 0
     var totalMatches = 0
+    private(set) var firstError: UPnPUnreadableBrowseResponse?
     private var sawResult = false
     private var sawNumberReturned = false
     private var sawTotalMatches = false
@@ -1466,12 +1471,22 @@ private final class SOAPBrowseResponseParserDelegate: NSObject, XMLParserDelegat
         qualifiedName qName: String?,
         attributes attributeDict: [String: String] = [:]
     ) {
-        currentElement = elementName
         currentText = ""
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
         currentText += string
+    }
+
+    // 有的服务器把 <Result> 里的 DIDL-Lite 包在 CDATA 里而不是转义。
+    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+        currentText += String(decoding: CDATABlock, as: UTF8.self)
+    }
+
+    func parser(_ parser: XMLParser, parseErrorOccurred parseError: any Error) {
+        if firstError == nil {
+            firstError = UPnPUnreadableBrowseResponse("SOAP", at: parser, underlying: parseError)
+        }
     }
 
     func parser(
@@ -1508,17 +1523,16 @@ private final class SOAPBrowseResponseParserDelegate: NSObject, XMLParserDelegat
 
 private enum DIDLParser {
     static func parse(xmlString: String, baseURL: URL) throws -> [UPnPNode] {
-        guard let data = xmlString.data(using: .utf8) else {
-            throw SourceError.connectionFailed("Invalid DIDL-Lite response")
-        }
-
         let delegate = DIDLParserDelegate(baseURL: baseURL)
-        let parser = XMLParser(data: data)
+        let parser = XMLParser(data: Data(xmlString.utf8))
         parser.shouldProcessNamespaces = true
         parser.delegate = delegate
 
         guard parser.parse(), delegate.sawDIDLLiteRoot else {
-            throw parser.parserError ?? SourceError.connectionFailed("Invalid DIDL-Lite response")
+            throw delegate.firstError ?? UPnPUnreadableBrowseResponse(
+                "DIDL", at: parser,
+                underlying: parser.parserError ?? SourceError.connectionFailed("Invalid DIDL-Lite response")
+            )
         }
 
         return delegate.nodes
@@ -1551,7 +1565,6 @@ private final class DIDLParserDelegate: NSObject, XMLParserDelegate {
     }
 
     private let baseURL: URL
-    private var currentElement = ""
     private var currentText = ""
     private var currentNode: Builder?
     private var currentResource: ResourceBuilder?
@@ -1560,6 +1573,7 @@ private final class DIDLParserDelegate: NSObject, XMLParserDelegate {
 
     private(set) var nodes: [UPnPNode] = []
     private(set) var sawDIDLLiteRoot = false
+    private(set) var firstError: UPnPUnreadableBrowseResponse?
 
     init(baseURL: URL) {
         self.baseURL = baseURL
@@ -1576,7 +1590,6 @@ private final class DIDLParserDelegate: NSObject, XMLParserDelegate {
             sawDIDLLiteRoot = true
         }
         depth += 1
-        currentElement = elementName
         currentText = ""
 
         switch elementName {
@@ -1608,6 +1621,16 @@ private final class DIDLParserDelegate: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
         currentText += string
+    }
+
+    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+        currentText += String(decoding: CDATABlock, as: UTF8.self)
+    }
+
+    func parser(_ parser: XMLParser, parseErrorOccurred parseError: any Error) {
+        if firstError == nil {
+            firstError = UPnPUnreadableBrowseResponse("DIDL", at: parser, underlying: parseError)
+        }
     }
 
     func parser(
@@ -1653,7 +1676,7 @@ private final class DIDLParserDelegate: NSObject, XMLParserDelegate {
         case "album":
             node.album = text
         case "albumArtURI":
-            if node.albumArtURL == nil, let url = resolveURL(text, baseURL: baseURL) {
+            if node.albumArtURL == nil, let url = resolveUPnPURL(text, relativeTo: baseURL) {
                 node.albumArtURL = url
             }
         case "originalTrackNumber":
@@ -1661,7 +1684,7 @@ private final class DIDLParserDelegate: NSObject, XMLParserDelegate {
         case "date":
             node.dateString = text
         case "res":
-            if let currentResource, let url = resolveURL(text, baseURL: baseURL) {
+            if let currentResource, let url = resolveUPnPURL(text, relativeTo: baseURL) {
                 node.resources.append(
                     UPnPResource(
                         url: url,
@@ -1714,18 +1737,6 @@ private final class DIDLParserDelegate: NSObject, XMLParserDelegate {
         currentText = ""
     }
 
-    private func resolveURL(_ value: String, baseURL: URL) -> URL? {
-        guard value.isEmpty == false else {
-            return nil
-        }
-
-        if let absolute = URL(string: value), absolute.scheme != nil {
-            return absolute
-        }
-
-        return URL(string: value, relativeTo: baseURL)?.absoluteURL
-    }
-
     private func selectBestResource(from resources: [UPnPResource]) -> UPnPResource? {
         let playableResources = resources.filter {
             audioFormat(for: $0.url, protocolInfo: $0.protocolInfo) != nil
@@ -1766,7 +1777,6 @@ private final class UPnPDeviceDescriptionParserDelegate: NSObject, XMLParserDele
     }
 
     private let location: URL
-    private var currentElement = ""
     private var currentText = ""
     private var currentService: ServiceBuilder?
 
@@ -1786,7 +1796,6 @@ private final class UPnPDeviceDescriptionParserDelegate: NSObject, XMLParserDele
         qualifiedName qName: String?,
         attributes attributeDict: [String: String] = [:]
     ) {
-        currentElement = elementName
         currentText = ""
         if elementName == "service" {
             currentService = ServiceBuilder()
@@ -1823,7 +1832,10 @@ private final class UPnPDeviceDescriptionParserDelegate: NSObject, XMLParserDele
             currentService?.controlURL = text
         case "service":
             if let service = currentService,
-               let controlURL = resolveURL(service.controlURL) {
+               let controlURL = resolveUPnPURL(
+                   service.controlURL,
+                   relativeTo: baseURL ?? location.deletingLastPathComponent()
+               ) {
                 services.append(
                     UPnPDeviceDescription.Service(
                         serviceType: service.serviceType,
@@ -1836,19 +1848,6 @@ private final class UPnPDeviceDescriptionParserDelegate: NSObject, XMLParserDele
             break
         }
         currentText = ""
-    }
-
-    private func resolveURL(_ value: String) -> URL? {
-        guard value.isEmpty == false else {
-            return nil
-        }
-
-        if let absolute = URL(string: value), absolute.scheme != nil {
-            return absolute
-        }
-
-        let baseURL = baseURL ?? location.deletingLastPathComponent()
-        return URL(string: value, relativeTo: baseURL)?.absoluteURL
     }
 }
 

@@ -1960,7 +1960,7 @@ struct HomeView: View {
                                 .transition(homeFaceTransition)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .homeCanvasContentFrame()
                 }
                 .padding(.bottom, bottomChromeClearance)
                 .pmAnimation(.contentAppear, value: model.isPrepared)
@@ -4753,17 +4753,15 @@ struct HomeView: View {
                 isInteractive: !editorMode,
                 catalog: heroRecommendations
             )
-        } else if model.snapshot.heroCoverSongs.count >= HomeHeroCarouselSelection.minimumCardCount {
-            HomeHeroCarousel(
+        } else {
+            HomeOfflineHeroCarousel(
                 songs: model.snapshot.heroCoverSongs,
                 compactCanvasHeight: heroCompactCanvasHeight,
                 isInteractive: !editorMode,
                 playFromSong: playLibraryShuffled(startingWith:),
                 shuffleAll: { playLibrary(shuffled: true) },
                 playAll: { playLibrary(shuffled: false) }
-            )
-        } else {
-            libraryMixHeroFallback
+            ) { libraryMixHeroFallback }
         }
         #else
         libraryMixHeroFallback
@@ -5161,7 +5159,7 @@ struct HomeView: View {
             .buttonStyle(.pmPressable)
         case .album(let album):
             NavigationLink(value: album) {
-                quickAccessDockLabel(title: album.title) {
+                quickAccessDockLabel(title: album.displayTitle) {
                     QuickAccessArtworkView(item: .album(album), size: 52, cornerRadius: 9, usesZoomSource: true) {
                         AlbumArtworkView(album: album, size: 52, cornerRadius: 9)
                     }
@@ -5377,7 +5375,7 @@ struct HomeView: View {
     private var forYouPicks: [Song] { displayedForYouResults.map(\.song) }
 
     private func forYouSection(_ style: HomeSectionLayoutStyle) -> some View {
-        HomeForYouSection(
+        HomeOfflineForYouSection(
             results: displayedForYouResults,
             style: style,
             listLimit: sectionItemCount(.forYou, usesPadMetrics ? 8 : 5),
@@ -5538,14 +5536,12 @@ struct HomeView: View {
     /// 「最近添加的歌曲」:摆出来几首按排布给默认值(列表六首、横排两行十二首、网格三列三行),
     /// 界面编辑里调过就照调的;播放键与点歌排进队列的是整份(最多 30 首)。
     private func recentlyAddedSongsSection(_ style: HomeSectionLayoutStyle) -> some View {
-        let pool = model.snapshot.recentlyAddedSongs
         let fallback = HomeRecentlyAddedSongsMetrics.defaultItemCount(for: style, usesPadMetrics: usesPadMetrics)
-        let shown = Array(pool.prefix(sectionItemCount(.recentlyAddedSongs, fallback)))
-        return HomeRecentlyAddedSongsSection(
-            songs: shown,
-            queue: pool,
+        return HomeOfflineRecentlyAddedSongs(
+            pool: model.snapshot.recentlyAddedSongs,
+            limit: sectionItemCount(.recentlyAddedSongs, fallback),
             style: style,
-            rows: carouselRowCount(.recentlyAddedSongs, itemCount: shown.count),
+            rows: { carouselRowCount(.recentlyAddedSongs, itemCount: $0) },
             usesPadMetrics: usesPadMetrics,
             isCompactHeight: heightClass.isCompact,
             isInteractive: !editorMode
@@ -5592,7 +5588,7 @@ struct HomeView: View {
                 .mediaZoomSource(.album, id: album.id, shape: .roundedRect(9))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(album.title)
+                Text(album.displayTitle)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -5801,7 +5797,7 @@ struct HomeView: View {
             player.shuffleEnabled = false
             SiriMediaInteractionDonor.donate(song: song)
             let request = CatalogLibraryQueueRequest(
-                leadingIDs: leading, startIndex: startIndex, kinds: [.music], excludedIDs: existingIDs
+                leadingIDs: leading, startIndex: startIndex, kinds: [.music], excludedIDs: existingIDs, startsAtChosenSong: true
             )
             Task {
                 _ = await player.playLibraryFromCatalog(request)
@@ -5824,7 +5820,7 @@ struct HomeView: View {
         let resolved = queueSongs[startIndex]
         plog("🏠 calling player.play(song: '\(resolved.title)')")
         SiriMediaInteractionDonor.donate(song: resolved)
-        Task { await player.play(queue: queueSongs, startingAt: startIndex) }
+        Task { await player.play(queue: queueSongs, startingAt: startIndex, startsAtChosenSong: true) }
     }
 
     /// 先放这一首,其余音乐随机接在后面(顶部封面轮播)。同 `playLibrary`,只把 id 交出去,
@@ -5838,9 +5834,7 @@ struct HomeView: View {
         }
         // 点的这一首照放; 后面整库接上的不含不喜欢的歌(#193)。
         // 目录可读时整库那一段在目录里拼;关随机、捐交互放在确定有歌可放之后(同原来的空库判断)。
-        let request = CatalogLibraryQueueRequest(
-            leadingIDs: [song.id], order: .shuffledAfterStart, kinds: [.music], excludedIDs: library.dislikedSongIDs
-        )
+        let request = CatalogLibraryQueueRequest.chosenSongThenShuffledMusic(song.id, excludedIDs: library.dislikedSongIDs)
         Task {
             _ = await player.playLibraryFromCatalog(request) {
                 player.shuffleEnabled = false

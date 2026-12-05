@@ -131,7 +131,7 @@ struct AlbumGridAlbumPredicate: Sendable {
             kind: .album, albumTitle: album.title, artistName: album.artistName ?? "",
             unknownArtistName: unknownArtistName
         )) { return false }
-        if !query.isEmpty && !album.title.localizedCaseInsensitiveContains(query)
+        if !query.isEmpty && !album.displayTitle.localizedCaseInsensitiveContains(query)
             && !(album.artistName?.localizedCaseInsensitiveContains(query) ?? false)
             && !(album.year.map(String.init)?.contains(query) ?? false) { return false }
         return true

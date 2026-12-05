@@ -138,6 +138,7 @@ IDENTICAL_VALUE_KEYS = %w[
 ].freeze
 
 IDENTICAL_VALUE_GLOBAL_ALLOWLIST = %w[
+  carplay_option_example
   fnmusic_fnid
   fnmusic_connection_fnconnect
   drime_token_section
@@ -297,7 +298,7 @@ PMSTRING_SOURCE_ROOTS = %w[
 HAN_LITERAL_ALLOWLIST = {
   "Primuse/Services/AppIconService.swift" => [/displayName: "咸鱼吃Sushi"/],
   # Song version markers, access-denied page titles, and provider error messages.
-  "Primuse/Services/Metadata/ScraperManager.swift" => [
+  "Primuse/Services/Metadata/Scrapers/ScraperManager+LyricsCandidates.swift" => [
     /\A\s*return words\.allSatisfy \{ versionNoteWords\.contains\(\$0\) \|\| \$0\.hasSuffix\("版"\) \}\s*\z/,
     /\A\s*"伴奏", "现场", "現場", "混音", "翻唱", "纯音乐", "純音樂", "小样", "小樣", "不插电", "不插電",\s*\z/
   ],

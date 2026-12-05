@@ -3081,7 +3081,7 @@ enum SpokenWordBookSupport {
         player: AudioPlayerService
     ) {
         guard let index = prepareStart(of: book, songs: songs, from: itemID) else { return }
-        Task { await player.play(queue: songs, startingAt: index) }
+        Task { await player.play(queue: songs, startingAt: index, startsAtChosenSong: true) }
     }
 
     /// The queue index playing `book` starts at: `itemID`, or where the

@@ -401,7 +401,7 @@ extension AppServices {
     func startSpokenWordBookForIntent(_ book: SpokenWordBook, from itemID: String? = nil) -> Bool {
         guard let start = spokenWordBookStart(bookID: book.id, from: itemID) else { return false }
         Task { @MainActor [playerService] in
-            await playerService.play(queue: start.songs, startingAt: start.index)
+            await playerService.play(queue: start.songs, startingAt: start.index, startsAtChosenSong: true)
         }
         return true
     }
@@ -410,7 +410,7 @@ extension AppServices {
     func startSpokenWordBookForIntentAnswering(_ book: SpokenWordBook, from itemID: String? = nil) async -> Bool {
         guard let start = await spokenWordBookStartAnswering(bookID: book.id, from: itemID) else { return false }
         Task { @MainActor [playerService] in
-            await playerService.play(queue: start.songs, startingAt: start.index)
+            await playerService.play(queue: start.songs, startingAt: start.index, startsAtChosenSong: true)
         }
         return true
     }
@@ -599,7 +599,9 @@ extension AppServices {
             }
         }
         if songs.isEmpty {
-            songs = syncCatalogKindSongs(.spokenWord, in: library).filter { library.spokenWordBookIDs[$0.id] == bookID }
+            // 书的归属整份读一次(每读一次要逐首查目录),不在筛每一首时重读。
+            let placements = library.spokenWordBookIDs
+            songs = syncCatalogKindSongs(.spokenWord, in: library).filter { placements[$0.id] == bookID }
         }
         guard !songs.isEmpty else { return nil }
         let store = SpokenWordStore.shared

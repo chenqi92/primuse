@@ -26,18 +26,6 @@ extension ConnectorScanner {
         return Date()
     }
 
-    func reconciledExistingAwareSong(existing: Song, incoming: Song, pendingRootRepair: Bool) -> Song? {
-        guard connector is any ExistingSongAwareScanningConnector else { return nil }
-        var refreshed = existing
-        if incoming.dateAdded < refreshed.dateAdded {
-            refreshed.dateAdded = incoming.dateAdded
-        }
-        if LocalFileAddedDatePolicy.isUnchangedRevisionStampUpgrade(existing: existing, incoming: incoming) {
-            refreshed.revision = incoming.revision
-        }
-        return (pendingRootRepair || refreshed != existing) ? refreshed : nil
-    }
-
     /// 歌曲模型在内存里时(`catalog` 为 nil)照原来的做法:交来的歌先做旧根目录修正,再建按 id 问的表与累积表。
     /// 不在时(S7f/S7g)由曲库目录作答:文件走查与不向连接器传整库数组的服务器走查共用开始索引与累积表;
     /// 要向连接器直接传已有歌曲数组的(`ExistingSongAwareScanningConnector`)照旧按数组。

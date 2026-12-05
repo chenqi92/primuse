@@ -353,11 +353,11 @@ extension LibraryCatalog {
                 guard let aggregate = AlbumAggregate(members: members[albumKey] ?? []), let first = firstFields[albumKey] else { continue }
                 try grouping.writeAlbumAggregate(
                     key: albumKey, aggregate: aggregate, genre: first.genre, sourceID: sources[first.sourceKey]?.id ?? "",
-                    title: albumIdentitiesByKey[albumKey]?.albumTitle ?? ""
+                    title: albumIdentitiesByKey[albumKey]?.albumTitle ?? "", version: first.albumVersion
                 )
                 if let sourceArtistNames = aggregate.sourceArtistNames,
                    let identity = albumIdentitiesByKey[albumKey] {
-                    let albumID = LibraryGroupingReference.hashID("\(identity.artistName):\(identity.albumTitle)")
+                    let albumID = identity.albumID
                     let artistID = LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey(identity.artistName))
                     let album = Album(
                         id: albumID,
@@ -445,9 +445,11 @@ extension LibraryCatalog {
 private struct AlbumIdentityBytes: Hashable {
     let albumTitle: Data
     let artistName: Data
+    let albumVersionKey: Data?
 
     init(_ identity: AlbumGroupingIdentity) {
         albumTitle = Data(identity.albumTitle.utf8)
         artistName = Data(identity.artistName.utf8)
+        albumVersionKey = identity.albumVersionKey.map { Data($0.utf8) }
     }
 }
