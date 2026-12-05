@@ -16,6 +16,7 @@ final class ReleaseCategoryCloudSync {
     private let cloud = CloudKVSSync.shared
     private let defaults = UserDefaults.standard
     private var pushTask: Task<Void, Never>?
+    private var settleTask: Task<Void, Never>?
     private var isStarted = false
     /// 第一次读到云端之前不推,免得把一份旧的镜像当成云端那份。
     private var isAwaitingCloudRead = true
@@ -44,17 +45,24 @@ final class ReleaseCategoryCloudSync {
         }
     }
 
+    /// 云端那份有几千项时解码要几百毫秒(启动时真机 358 ms):在主线程外解;合并与推送照旧在主线程上,上一次做完再做下一次。
     private func settle() {
         guard CloudSyncChannel.isEnabled(.settings, defaults: defaults) else { return }
-        let remote = AlbumReleaseCategoryStore.SyncDocument.decode(defaults.data(forKey: CloudKVSKey.releaseCategories))
-        let result = store.merge(remote ?? AlbumReleaseCategoryStore.SyncDocument())
-        if result.changed {
-            plog("☁️ Album categories merged from iCloud entries=\(remote?.items.count ?? 0)")
+        let previous = settleTask
+        settleTask = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self else { return }
+            let stored = defaults.data(forKey: CloudKVSKey.releaseCategories)
+            let remote = await Task.detached(priority: .utility) { AlbumReleaseCategoryStore.SyncDocument.decode(stored) }.value
+            let result = store.merge(remote ?? AlbumReleaseCategoryStore.SyncDocument())
+            if result.changed {
+                plog("☁️ Album categories merged from iCloud entries=\(remote?.items.count ?? 0)")
+            }
+            guard !isAwaitingCloudRead, result.needsPush,
+                  let data = store.syncDocument.encoded() else { return }
+            defaults.set(data, forKey: CloudKVSKey.releaseCategories)
+            cloud.markChanged(key: CloudKVSKey.releaseCategories)
         }
-        guard !isAwaitingCloudRead, result.needsPush,
-              let data = store.syncDocument.encoded() else { return }
-        defaults.set(data, forKey: CloudKVSKey.releaseCategories)
-        cloud.markChanged(key: CloudKVSKey.releaseCategories)
     }
 }
 #endif
