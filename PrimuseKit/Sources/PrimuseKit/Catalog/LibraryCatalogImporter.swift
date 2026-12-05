@@ -275,7 +275,7 @@ extension LibraryCatalog {
         try pool.write { db in
             var context = try SongWriteContext(db: db)
             context.recordsChanges = false
-            var orderKey = (try Int64.fetchOne(db, sql: "SELECT max(orderKey) FROM song") ?? -1) + 1
+            var orderKey = try SongWriteContext.nextOrderKey(in: db)
             var grouping = GroupingMaintenance(db: db, configuration: configuration, refs: bulkLoadRefs)
             grouping.tracksDirty = false
             for prepared in try context.prepare(songs.map(\.withoutAppliedPlaybackRange), configuration: configuration, memo: bulkLoadMemo) {
