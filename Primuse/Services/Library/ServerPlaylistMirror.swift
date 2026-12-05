@@ -88,7 +88,7 @@ enum ServerPlaylistMirror {
     ) async -> PreparedSnapshot {
         let sourceID = source.id
         let sourceType = source.type
-        library.catalogHost?.flushAuthoritativeWritesSync()
+        _ = await library.catalogHost?.waitUntilAuthoritativeWritesCommitted()
         if let reader = P2cCatalogAccess.reader(for: library) {
             do {
                 return try await prepareFromCatalog(
@@ -569,7 +569,7 @@ enum ServerPlaylistMirror {
     ) async -> [String] {
         let sourceID = source.id
         let sourceType = source.type
-        library.catalogHost?.flushAuthoritativeWritesSync()
+        _ = await library.catalogHost?.waitUntilAuthoritativeWritesCommitted()
         if let reader = P2cCatalogAccess.reader(for: library) {
             do {
                 let index = try await reader.serverItemIndex(
@@ -601,7 +601,7 @@ enum ServerPlaylistMirror {
 
     /// 整源对照(`ProgressiveApplier` 用)从曲库目录建:只读这个源的身份投影,不拍整库。
     fileprivate static func catalogServerItemIndex(sourceID: String, library: MusicLibrary) async -> [String: String]? {
-        library.catalogHost?.flushAuthoritativeWritesSync()
+        _ = await library.catalogHost?.waitUntilAuthoritativeWritesCommitted()
         guard let reader = P2cCatalogAccess.reader(for: library) else { return nil }
         do {
             return try await reader.serverItemIndex(sourceID: sourceID, wanting: nil)

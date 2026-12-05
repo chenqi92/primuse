@@ -780,7 +780,7 @@ extension LibraryCatalog {
     public func firstSongIDs(_ scope: LibrarySongScope, limit: Int) throws -> [String] {
         guard limit > 0 else { return [] }
         return try reader.read { db in
-            let (sql, arguments) = try scope.whereClause(in: db)
+            let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
             return try String.fetchAll(
                 db, sql: "SELECT s.id FROM song s WHERE \(sql) ORDER BY s.rowid LIMIT \(limit)", arguments: arguments
             )

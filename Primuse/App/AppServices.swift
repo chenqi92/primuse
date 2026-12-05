@@ -1178,9 +1178,9 @@ final class AppServices {
     /// 正在后台交给曲库的停用集合(见 `reconcileDisabledSourceIDs`)。落地之前曲库的
     /// `disabledSourceIDs` 还是旧值,按它比会把同一次停用再处理一遍。
     private var pendingDisabledSourceIDs: Set<String>?
-    /// 交给 Siri 的书单(按「接着听」排好的前 50 本)和分它时的输入:曲库里有声内容与
-    /// 有声内容那份账都没变就沿用,不再整库分组。
-    private var siriCatalogBooks: (inputs: SiriCatalogBookInputs, books: [SpokenWordBook])?
+    /// 交给 Siri 的书单(按「接着听」排好的前 50 本,只留 id 与标题,不留整本书成百上千章)和分它时的输入:
+    /// 曲库里有声内容与有声内容那份账都没变就沿用,不再整库分组。
+    private var siriCatalogBooks: (inputs: SiriCatalogBookInputs, books: [(id: String, title: String)])?
     /// 歌曲模型在内存里时算出的 Siri 播客清单(前 50 档)和本机播客节目数:这两样读的是整库数组与分节目的表,
     /// 模型不在内存里时沿用,不拿空数组重算。
     var siriCatalogPodcastShowsWhileLoaded: [SiriPodcastShow]?
@@ -1334,6 +1334,7 @@ final class AppServices {
         // 应用外部变更，所以启动时就把 store 建出来完成登记，别等用户打开设置页。
         _ = LyricsAPIServerStore.shared
         _ = CommentAPIServerStore.shared
+        _ = OpenSubsonicScraperStore.shared
         let scanService = ScanService(defersSyncStateLoading: true)
         manager.prepareFileRenameHandler = { [weak scanService] sourceID in
             guard let scanService else { throw CancellationError() }
@@ -2851,8 +2852,8 @@ final class AppServices {
     }
     #endif
 
-    /// 按「接着听」排好的前 50 本书;任务取消时返回 nil。
-    private func siriCatalogBookList() async -> [SpokenWordBook]? {
+    /// 按「接着听」排好的前 50 本书(只留 id 与标题);任务取消时返回 nil。
+    private func siriCatalogBookList() async -> [(id: String, title: String)]? {
         let store = SpokenWordStore.shared
         let inputs = SiriCatalogBookInputs(
             libraryRevision: musicLibrary.spokenWordContentRevision,
@@ -2863,7 +2864,7 @@ final class AppServices {
         guard let songs = chapters, !Task.isCancelled else { return siriCatalogBooks?.books }
         let positions = store.positions
         let finishedAt = store.finishedAt
-        let worker = Task.detached(priority: .utility) { () throws -> [SpokenWordBook] in
+        let worker = Task.detached(priority: .utility) { () throws -> [(id: String, title: String)] in
             let items = try songs.map { song in
                 try Task.checkCancellation()
                 let stored = positions[song.id]
@@ -2875,7 +2876,7 @@ final class AppServices {
                     finishedAt: finishedAt[song.id]
                 )
             }
-            return Array(SpokenWordBookGrouping.books(from: items).prefix(50))
+            return SpokenWordBookGrouping.books(from: items).prefix(50).map { (id: $0.id, title: $0.title) }
         }
         let books = await withTaskCancellationHandler {
             try? await worker.value
@@ -2931,6 +2932,23 @@ final class AppServices {
                 queue: .main
             ) { _ in
                 Task { @MainActor in refresh() }
+            }
+        )
+        sourceLifecycleObserverTokens.append(
+            center.addObserver(
+                forName: .primuseMemoryPressure,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.siriCatalogBooks = nil
+                    self.siriCatalogRefreshTask?.cancel()
+                    if self.metadataBackfill.executionMode == .background
+                        || self.metadataBackfill.executionMode == .backgroundDuringPlayback {
+                        self.metadataBackfill.stop()
+                    }
+                }
             }
         )
         refresh()

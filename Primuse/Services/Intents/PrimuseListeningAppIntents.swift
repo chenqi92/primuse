@@ -353,6 +353,7 @@ extension AppServices {
             return try await reader.read { catalog in
                 var songs: [Song] = []
                 try catalog.forEachSong(LibrarySongScope(kinds: [kind])) { _, song in
+                    guard !Task.isCancelled else { throw CancellationError() }
                     songs.append(song)
                     return true
                 }
