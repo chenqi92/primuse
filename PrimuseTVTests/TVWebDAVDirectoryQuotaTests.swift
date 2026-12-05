@@ -436,6 +436,33 @@ final class TVWebDAVDirectoryQuotaTests: XCTestCase {
         }
     }
 
+    /// 同手机端:列过目录之后某个目录回 401,隔 1 秒再试就列出来;一直 401 再试两次(1 秒、3 秒)才报认证失败。
+    func testUnauthorizedListingAfterAListingIsRetried() async throws {
+        let flakyAttempts = TVDirectoryAttemptCounter()
+        let fixture = TVDirectoryQuotaFixture { request in
+            let path = request.url!.path
+            if path.contains("/locked") { return (401, [:], Data()) }
+            if path.contains("/flaky"), flakyAttempts.next() == 1 { return (401, [:], Data()) }
+            return TVDirectoryQuotaFixture.listing(request)
+        }
+        defer { fixture.close() }
+        let lister = try makeLister(fixture)
+        _ = try await lister.list("/")
+        let flaky = Task { try await lister.list("/flaky") }
+        try await fixture.clock.waitForSleep(at: 1)
+        fixture.clock.advance(to: 1)
+        _ = try await flaky.value
+        XCTAssertEqual(flakyAttempts.count, 2)
+        let locked = Task { try await lister.list("/locked") }
+        try await fixture.clock.waitForSleep(at: 2)
+        fixture.clock.advance(to: 2)
+        try await fixture.clock.waitForSleep(at: 5)
+        fixture.clock.advance(to: 5)
+        do { _ = try await locked.value; XCTFail("Persistent 401 stays an authentication failure") }
+        catch SourceError.authenticationFailed { }
+        XCTAssertEqual(fixture.requests.filter { $0.url!.path.contains("/locked") }.count, 3)
+    }
+
     private func makeLister(_ fixture: TVDirectoryQuotaFixture, host: String = UUID().uuidString + ".invalid",
                             port: Int? = nil, username: String = "reader", password: String = "fixture",
                             basePath: String = "/Music", useSSL: Bool = true,
@@ -447,6 +474,13 @@ final class TVWebDAVDirectoryQuotaTests: XCTestCase {
             sessionConfiguration: { fixture.configuration() }, quotaRegistry: fixture.registry, timing: fixture.clock.timing))
     }
 
+}
+
+private final class TVDirectoryAttemptCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+    func next() -> Int { lock.withLock { value += 1; return value } }
 }
 
 private final class TVDirectoryQuotaFixture: @unchecked Sendable {
