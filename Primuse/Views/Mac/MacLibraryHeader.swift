@@ -664,6 +664,7 @@ struct MacHeaderMoreMenu: View {
 
     /// 每个内层数组是一个分组, 组与组之间画一条细分割线。空组自动跳过。
     let sections: [[Item]]
+    var additionalItems: AnyView?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -681,6 +682,7 @@ struct MacHeaderMoreMenu: View {
                     row(item)
                 }
             }
+            additionalItems
         }
         .padding(.vertical, 6)
         .frame(width: 240)
