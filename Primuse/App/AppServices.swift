@@ -1334,7 +1334,6 @@ final class AppServices {
         // 应用外部变更，所以启动时就把 store 建出来完成登记，别等用户打开设置页。
         _ = LyricsAPIServerStore.shared
         _ = CommentAPIServerStore.shared
-        _ = OpenSubsonicScraperStore.shared
         let scanService = ScanService(defersSyncStateLoading: true)
         manager.prepareFileRenameHandler = { [weak scanService] sourceID in
             guard let scanService else { throw CancellationError() }
