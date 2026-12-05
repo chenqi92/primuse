@@ -10,14 +10,23 @@ actor CloudTokenManager {
     static let serviceName = "com.welape.primuse.cloud"
     private var volatileTokens: Tokens?
     private let onRefreshedTokensPersisted: @Sendable (String, Tokens) async -> Void
+    private let syncedTokensProvider: @Sendable (String) async -> SyncedTokens?
 
     init(
         sourceID: String,
-        onRefreshedTokensPersisted: @escaping @Sendable (String, Tokens) async -> Void = CloudTokenManager.propagateRefreshedTokensToCloudBundle
+        onRefreshedTokensPersisted: @escaping @Sendable (String, Tokens) async -> Void = CloudTokenManager.propagateRefreshedTokensToCloudBundle,
+        syncedTokensProvider: @escaping @Sendable (String) async -> SyncedTokens? = CloudTokenManager.loadSyncedTokens
     ) {
         self.sourceID = sourceID
         self.refreshCoordinator = CloudTokenRefreshCoordinators.shared.coordinator(for: sourceID)
         self.onRefreshedTokensPersisted = onRefreshedTokensPersisted
+        self.syncedTokensProvider = syncedTokensProvider
+    }
+
+    /// 「同步来的那一份」里这个源的令牌(见 `CloudTokenSyncHooks`)。
+    struct SyncedTokens: Sendable, Equatable {
+        var accessToken: String?
+        var refreshToken: String?
     }
 
     struct Tokens: Codable, Sendable {
@@ -191,14 +200,19 @@ actor CloudTokenManager {
                 } catch CloudDriveError.tokenRefreshFailed(let reason) {
                     // 轮换型 refresh_token 被别的设备先用掉时,服务端会说它无效;那台设备拿到的新一对
                     // 经 iCloud 钥匙串同步过来就在钥匙串里。宣布失效之前重读一次:换过了就改用新的。
-                    guard let self,
-                          let rotated = await self.tokensRotatedElsewhere(since: refreshInput) else {
+                    guard let self else { throw CloudDriveError.tokenRefreshFailed(reason) }
+                    if let rotated = await self.tokensRotatedElsewhere(since: refreshInput) {
+                        if !rotated.isExpired, rotated.accessToken != refreshInput.accessToken {
+                            return rotated
+                        }
+                        return try await refresh(rotated)
+                    }
+                    // 钥匙串里也没有:再看一次同步来的那一份(iCloud 凭据包,电视上是本机副本)。
+                    // 这段跑在按源去重的共享任务里,一次失败最多读一次。
+                    guard let adopted = try await self.adoptSyncedTokens(rejected: refreshInput, refresh: refresh) else {
                         throw CloudDriveError.tokenRefreshFailed(reason)
                     }
-                    if !rotated.isExpired, rotated.accessToken != refreshInput.accessToken {
-                        return rotated
-                    }
-                    return try await refresh(rotated)
+                    return adopted
                 }
             },
             persist: { [weak self] refreshed in
@@ -215,9 +229,12 @@ actor CloudTokenManager {
     }
 
     /// iOS/macOS 轮换 OAuth token 后窄化更新 CloudKit 凭据包,使未同步到 iCloud 钥匙串的 Apple TV
-    /// 下次读取凭据包也能拿到最新 refresh_token。tvOS 播放路径由 TVStore 统一回写。
+    /// 下次读取凭据包也能拿到最新 refresh_token。tvOS 交给 TVStore 按这台电视的令牌归属回写
+    /// (扫描刷新和播放刷新走同一个入口)。
     private nonisolated static func propagateRefreshedTokensToCloudBundle(sourceID: String, tokens: Tokens) async {
-        #if !os(tvOS)
+        #if os(tvOS)
+        await CloudTokenSyncHooks.current?.refreshedTokensPersisted(sourceID, tokens)
+        #else
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
               CloudSyncChannel.isEnabled(.credentials),
               !SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID) else { return }
@@ -230,6 +247,52 @@ actor CloudTokenManager {
             _ = await LibrarySnapshotSync.shared.updateRefreshedCredential(credential, forSourceID: sourceID)
         }
         #endif
+    }
+
+    /// 同步来的那一对和被拒的不同(见 `CloudTokenSyncedFallbackPolicy`)就改用它:access token 不同直接用,
+    /// 只有 refresh_token 不同就拿它再换一次。用上之后告诉平台(电视据此把这个源改回共用的那条链)。
+    private func adoptSyncedTokens(
+        rejected: Tokens,
+        refresh: @escaping @Sendable (Tokens) async throws -> Tokens
+    ) async throws -> Tokens? {
+        guard let synced = await syncedTokensProvider(sourceID) else { return nil }
+        let action = CloudTokenSyncedFallbackPolicy.action(
+            rejectedAccessToken: rejected.accessToken,
+            rejectedRefreshToken: rejected.refreshToken,
+            syncedAccessToken: synced.accessToken,
+            syncedRefreshToken: synced.refreshToken
+        )
+        let candidate = Tokens(
+            accessToken: synced.accessToken ?? "",
+            refreshToken: synced.refreshToken,
+            expiresAt: nil,
+            tokenType: rejected.tokenType,
+            extra: rejected.extra
+        )
+        let adopted: Tokens
+        switch action {
+        case .none: return nil
+        case .adopt: adopted = candidate
+        case .refresh: adopted = try await refresh(candidate)
+        }
+        plog("☁️ Cloud refresh token rejected; adopted synced tokens sourceID=\(sourceID.prefix(8))… refreshed=\(action == .refresh)")
+        await Self.syncedTokensAdopted(sourceID: sourceID)
+        return adopted
+    }
+
+    private nonisolated static func loadSyncedTokens(sourceID: String) async -> SyncedTokens? {
+        #if os(tvOS)
+        return await CloudTokenSyncHooks.current?.syncedTokens(sourceID)
+        #else
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+              CloudSyncChannel.isEnabled(.credentials),
+              !SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID) else { return nil }
+        return await CloudTokenSyncHooks.downloadSyncedTokens(sourceID: sourceID)
+        #endif
+    }
+
+    private nonisolated static func syncedTokensAdopted(sourceID: String) async {
+        await CloudTokenSyncHooks.current?.syncedTokensAdopted(sourceID)
     }
 
     /// 绕过内存里待写的那份,直接读钥匙串:refresh_token 和这次拿去刷新的不一样,说明别的设备
