@@ -385,14 +385,20 @@ final class MacSongTitleCellView: NSTableCellView {
 
     private static let explicitSymbol = NSImage(systemSymbolName: "e.square.fill", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
-    private static let heartSymbol = NSImage(systemSymbolName: "heart.fill", accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 9.5, weight: .regular))
+    /// 喜欢的歌标题后面那颗,按「喜欢的图标」画心形或五角星;两种都只做一次。
+    private static let likeSymbols: [LikeSymbolStyle: NSImage] = {
+        var symbols: [LikeSymbolStyle: NSImage] = [:]
+        for style in LikeSymbolStyle.allCases {
+            symbols[style] = NSImage(systemSymbolName: style.filled, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 9.5, weight: .regular))
+        }
+        return symbols
+    }()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         explicitIcon.image = Self.explicitSymbol
         explicitIcon.contentTintColor = .secondaryLabelColor
-        heartIcon.image = Self.heartSymbol
         addSubview(titleLabel)
         addSubview(explicitIcon)
         addSubview(heartIcon)
@@ -409,7 +415,10 @@ final class MacSongTitleCellView: NSTableCellView {
         showsHeart = isLiked
         explicitIcon.isHidden = !showsExplicit
         heartIcon.isHidden = !showsHeart
-        if showsHeart { heartIcon.contentTintColor = NSColor(PMColor.brand) }
+        if showsHeart {
+            heartIcon.image = Self.likeSymbols[LikeSymbolStyle.current]
+            heartIcon.contentTintColor = NSColor(PMColor.brand)
+        }
         needsLayout = true
     }
 

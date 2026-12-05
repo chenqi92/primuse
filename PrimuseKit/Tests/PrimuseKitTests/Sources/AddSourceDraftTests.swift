@@ -98,6 +98,33 @@ struct AddSourceDraftTests {
         #expect(AddSourceDraftPolicy.restorableDraft(from: newer, now: savedAt) == nil)
     }
 
+    @Test func thePalveniConnectChoiceRoundTripsAndNeverBreaksTheDraft() throws {
+        let binding = PalveniConnectBinding(
+            controlURL: "https://connect.example.com", nodeID: "node-1", nodeName: "Home NAS",
+            serviceID: "webdav", serviceName: "WebDAV", scheme: "https"
+        )
+        var picked = draft()
+        picked.palveniConnect = .init(binding: binding)
+        var removed = draft()
+        removed.palveniConnect = .init(binding: nil)
+        for original in [picked, removed] {
+            #expect(try JSONDecoder().decode(AddSourceDraft.self, from: JSONEncoder().encode(original)) == original)
+        }
+        #expect(AddSourceDraftPolicy.shouldPersist(
+            current: picked, currentSecrets: .init(), pristine: draft(), pristineSecrets: .init()
+        ))
+
+        // 更早的版本存的草稿没有这一项;以后的版本改了绑定的形状时只丢掉绑定,草稿照样恢复。
+        var object = try #require(
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(draft())) as? [String: Any]
+        )
+        #expect(object["palveniConnect"] == nil)
+        object["palveniConnect"] = ["binding": ["nodeID": 7]]
+        let damaged = try JSONDecoder().decode(AddSourceDraft.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(damaged.palveniConnect == .init(binding: nil))
+        #expect(damaged.name == draft().name)
+    }
+
     @Test func secretsAreNeverPartOfTheStoredRecord() throws {
         let data = try #require(AddSourceDraftPolicy.encode(
             draft(username: "me"),

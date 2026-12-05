@@ -1297,7 +1297,7 @@ struct RecentPlaybackSection: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(AudioPlayerService.self) private var player
 
-    private enum Content {
+    enum Content {
         case song(Song), album(Album), playlist(Playlist), smartPlaylist(SmartPlaylist), artist(Artist)
 
         var title: String {
@@ -1319,12 +1319,12 @@ struct RecentPlaybackSection: View {
         }
     }
 
-    private struct Tile: Identifiable {
+    struct Tile: Identifiable {
         let id: String
         let content: Content
     }
 
-    private var tiles: [Tile] {
+    var tiles: [Tile] {
         if !library.isUsable { // 下面都按 id 取,模型不在内存里时由曲库目录作答;启动时还不可用才摆启动那一份
             return startupSongs.prefix(limit).filter {
                 $0.isPlayable && !library.disabledSourceIDs.contains($0.sourceID)
@@ -1359,32 +1359,30 @@ struct RecentPlaybackSection: View {
         }.prefix(limit))
     }
 
-    var body: some View {
-        let tiles = tiles
-        if !tiles.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("recently_played").font(.title3.weight(.bold))
-                switch style {
-                case .carousel:
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHGrid(rows: Array(repeating: GridItem(.fixed(60), spacing: 10),
-                                              count: max(1, min(rows, tiles.count))), spacing: 10) {
-                            ForEach(tiles) { tile in link(tile).frame(width: 250, height: 60) }
-                        }
-                    }
-                    .pmStopsAtVerticalBar()
-                case .grid:
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
-                        ForEach(tiles) { tile in link(tile) }
-                    }
-                case .list:
-                    LazyVStack(spacing: 8) {
-                        ForEach(tiles) { tile in link(tile) }
+    /// 这些卡片排成一块(`body` 在 HomeOfflinePlayable.swift:离线模式下先滤掉放不了的单曲)。
+    func section(_ tiles: [Tile]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("recently_played").font(.title3.weight(.bold))
+            switch style {
+            case .carousel:
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHGrid(rows: Array(repeating: GridItem(.fixed(60), spacing: 10),
+                                          count: max(1, min(rows, tiles.count))), spacing: 10) {
+                        ForEach(tiles) { tile in link(tile).frame(width: 250, height: 60) }
                     }
                 }
+                .pmStopsAtVerticalBar()
+            case .grid:
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
+                    ForEach(tiles) { tile in link(tile) }
+                }
+            case .list:
+                LazyVStack(spacing: 8) {
+                    ForEach(tiles) { tile in link(tile) }
+                }
             }
-            .padding(.horizontal, horizontalInset)
         }
+        .padding(.horizontal, horizontalInset)
     }
 
     @ViewBuilder

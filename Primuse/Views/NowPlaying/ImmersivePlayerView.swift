@@ -1301,7 +1301,7 @@ struct ImmersivePlayerView: View {
 
     private func albumFlowSubtitle(for song: Song) -> String {
         let artist = library.artistDisplayName(for: song)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let album = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let album = song.albumDisplayTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return [
             isPlaceholderMetadata(artist, localizedKey: "unknown_artist") ? "" : artist,
             isPlaceholderMetadata(album, localizedKey: "unknown_album") ? "" : album,
@@ -1571,7 +1571,7 @@ struct ImmersivePlayerView: View {
     }
 
     private var albumName: String {
-        let value = player.currentSong?.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let value = player.currentSong?.albumDisplayTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return isPlaceholderMetadata(value, localizedKey: "unknown_album") ? "" : value
     }
 

@@ -645,6 +645,7 @@
 "source_connection_remote_optional" = "リモートアクセス（任意）";
 "source_connection_remote_method" = "リモート方式";
 "source_connection_public_direct" = "公開アドレス";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "公開アドレスまたはリバースプロキシ URL";
 "source_connection_public_port" = "公開ポート";
 "source_connection_public_hint" = "公開アドレスとリバースプロキシは同じ直接接続方式で、個別のポートと任意のパス接頭辞を使用できます。";
@@ -1147,3 +1148,6 @@
 "server_identity_diag_first_use" = "このアドレスへの初めての接続です。サインインに成功すると、Primuse はこのサーバーを記憶します。";
 "server_identity_diag_match" = "以前と同じサーバーです。";
 "server_identity_diag_mismatch_suggestion" = "サーバーを交換または再インストールした場合は、ソースで「このサーバーを信頼」を選んでください。それ以外の場合は、自分のネットワークから接続するか、公開アドレスを使ってください。";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "iCloudにまだライブラリがありません。iPhoneまたはMacでPrimuseを開いてライブラリのアップロードを完了すると、Apple TVが自動的に受け取ります。";
+"ext.tv.settings.snapshotMissing" = "iCloudにライブラリがありません。iPhoneかMacでPrimuseを開いてアップロードしてください";

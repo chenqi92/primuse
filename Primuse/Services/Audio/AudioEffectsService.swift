@@ -146,6 +146,14 @@ final class AudioEffectsService {
             scheduleNodeUpdate()
         }
     }
+    /// 有声内容音量增益(dB):有声内容在放时由播放服务按当前条目设,其余时候是 0。落在压缩器的总增益上,
+    /// 压缩器同时防削波(`SpokenWordGainPolicy`);和语音增强一样不存盘,切换一小步一小步走。
+    var spokenWordGainDB = 0 {
+        didSet {
+            guard spokenWordGainDB != oldValue else { return }
+            scheduleNodeUpdate()
+        }
+    }
 
     // MARK: - Reverb State
 
@@ -294,7 +302,9 @@ extension AudioEffectsService {
     }
 
     private var compressorTarget: CompressorTransitionPolicy.Parameters {
-        if voiceBoostActive { return SpokenWordVoiceBoostPolicy.compressorTarget }
+        if let spoken = SpokenWordGainPolicy.compressorTarget(gainDB: spokenWordGainDB, voiceBoost: voiceBoostActive) {
+            return spoken
+        }
         return CompressorTransitionPolicy.target(
             enabled: compressorIsActive,
             threshold: compressorThreshold,
@@ -303,12 +313,15 @@ extension AudioEffectsService {
         )
     }
 
+    /// 语音增强或有声内容增益接管着压缩器。
+    private var spokenWordOwnsCompressor: Bool { voiceBoostActive || spokenWordGainDB > 0 }
+
     private var targetAttackTime: Float {
-        voiceBoostActive ? SpokenWordVoiceBoostPolicy.attackTime : compressorAttackTime
+        spokenWordOwnsCompressor ? SpokenWordGainPolicy.attackTime : compressorAttackTime
     }
 
     private var targetReleaseTime: Float {
-        voiceBoostActive ? SpokenWordVoiceBoostPolicy.releaseTime : compressorReleaseTime
+        spokenWordOwnsCompressor ? SpokenWordGainPolicy.releaseTime : compressorReleaseTime
     }
 
     private var reverbTargetHeadroomDB: Float {

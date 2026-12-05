@@ -509,7 +509,7 @@ struct PodcastEpisodeMenu: View {
             PMHaptics.likeToggled(isLiked: !isLiked)
             store.setLiked(!isLiked, episode: episode)
         } label: {
-            Label(isLiked ? "a11y_unlike" : "a11y_like", systemImage: isLiked ? "heart.slash" : "heart")
+            Label(isLiked ? "a11y_unlike" : "a11y_like", systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: isLiked))
         }
         Button {
             store.setPlayed(!state.isFinished, episode: episode)
@@ -1012,7 +1012,7 @@ struct LikedLocalPodcastEpisodeRow: View {
             PMHaptics.likeToggled(isLiked: false)
             library.toggleLiked(songID: song.id)
         } label: {
-            Label("a11y_unlike", systemImage: "heart.slash")
+            Label("a11y_unlike", systemImage: LikeSymbolStyle.current.slash)
         }
         Button {
             SpokenWordStore.shared.markFinished(!item.isFinished, songIDs: [song.id])

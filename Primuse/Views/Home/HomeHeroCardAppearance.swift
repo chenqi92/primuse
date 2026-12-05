@@ -3,16 +3,24 @@ import PhotosUI
 import PrimuseKit
 import SwiftUI
 
+/// 原始值存在卡片外观的文件里,改名会让已经选好的设置失效;新的选项只往后加原始值。
 enum HomeHeroCoverStyle: String, Codable, CaseIterable {
-    case automatic, collage, photo, hidden
+    /// `firstSong` 只铺这一组第一首歌的封面:歌曲集合卡「自动」现在铺四格,想要一张大封面的选它。
+    case automatic, firstSong, collage, photo, hidden
 
     var title: LocalizedStringKey {
         switch self {
         case .automatic: "artwork_mode_automatic"
+        case .firstSong: "home_hero_cover_first_song"
         case .collage: "home_hero_cover_collage"
         case .photo: "player_backdrop_custom_images"
         case .hidden: "home_hero_cover_hidden"
         }
+    }
+
+    /// 卡上最多铺几张封面:选了四格拼贴,或者歌曲集合卡「自动」时铺四张(凑得齐才拼成 2×2);其余只铺第一张。
+    func artworkCount(isSongCollection: Bool) -> Int {
+        self == .collage || (self == .automatic && isSongCollection) ? 4 : 1
     }
 }
 

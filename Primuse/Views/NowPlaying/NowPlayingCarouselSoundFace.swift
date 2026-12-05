@@ -760,6 +760,9 @@ private struct NowPlayingCarouselOutputCard: View {
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.nowPlayingCarouselTapGuard) private var tapGuard
+    /// 普通蓝牙设备画成什么(入耳式、头戴式、音箱),和隔空播放键、底部状态行同一项设置。
+    @AppStorage(PlayerAppearancePreferences.airPlayBluetoothGlyphKey)
+    private var bluetoothGlyphRawValue = EQOutputDevice.BluetoothGlyphPreference.automatic.rawValue
 
     var body: some View {
         NowPlayingCarouselCardContainer(card: .outputAndQuality, appearance: appearance) {
@@ -774,8 +777,9 @@ private struct NowPlayingCarouselOutputCard: View {
     private var outputRow: some View {
         let device = player.equalizerService.currentOutputDevice
         let castingName = player.castingRenderer?.friendlyName
+        let bluetoothPreference = PlayerAppearancePreferences.airPlayBluetoothGlyph(rawValue: bluetoothGlyphRawValue)
         return HStack(spacing: 12) {
-            Image(systemName: castingName != nil ? "hifispeaker.fill" : (device?.playerSymbolName ?? "speaker.wave.2"))
+            Image(systemName: castingName != nil ? "hifispeaker.fill" : (device?.playerSymbolName(bluetoothPreference: bluetoothPreference) ?? "speaker.wave.2"))
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(NowPlayingCarouselPanel.sound.tint)
                 .frame(width: 36, height: 36)

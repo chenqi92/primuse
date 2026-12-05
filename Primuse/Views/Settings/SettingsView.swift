@@ -1021,8 +1021,6 @@ private struct LibraryDisplaySettingsView: View {
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore
-    @AppStorage(LibraryReviewPreferences.enabledKey)
-    private var ratingsAndCommentsEnabled = false
     @AppStorage(LibraryFolderMarksPolicy.writeEnabledKey)
     private var marksWriteEnabled = true
     @AppStorage(LibraryFolderMarksPolicy.commentsWriteEnabledKey)
@@ -1037,7 +1035,6 @@ private struct LibraryDisplaySettingsView: View {
     @AppStorage(CollectionCoverWall.preferenceKey) private var usesPlaylistCoverWall = CollectionCoverWall.defaultEnabled
     @AppStorage(PlaylistDetailDisplayPreferences.coverTintKey)
     private var tintsPlaylistFromCover = PlaylistDetailDisplayPreferences.coverTintByDefault
-    @AppStorage(LibraryIconStyle.storageKey) private var libraryIconStyle = LibraryIconStyle.colorful
     @AppStorage(ArtistAppearancePreferences.colorStyleKey)
     private var artistColorStyle = ArtistAppearancePreferences.defaultColorStyle
     @AppStorage(ArtistAppearancePreferences.softensEdgesKey)
@@ -1071,14 +1068,7 @@ private struct LibraryDisplaySettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                Toggle(isOn: $ratingsAndCommentsEnabled) {
-                    SettingsInfoLabel("library_review_feature_title") {
-                        Text("library_review_feature_description")
-                    }
-                }
-                .settingsAnchor("library.ratingsAndComments")
-            }
+            LibraryReviewSettingsSection()
 
             // 评分、评论与红心写进专辑文件夹的 album.nfo(和简介同一个文件),重装后扫描时读回。
             Section {
@@ -1159,20 +1149,8 @@ private struct LibraryDisplaySettingsView: View {
             #endif
 
             #if os(iOS)
-            // 分类图标的方块只画在 iPhone / iPad 的资料库总览上; Mac 侧栏本来就是单色图标。
-            Section {
-                Picker(selection: $libraryIconStyle) {
-                    ForEach(LibraryIconStyle.allCases) { style in
-                        Text(verbatim: style.localizedTitle).tag(style)
-                    }
-                } label: {
-                    SettingsInfoLabel("library_icon_style_title") {
-                        Text("library_icon_style_description")
-                    }
-                }
-                .pickerStyle(.menu)
-                .settingsAnchor("library.iconStyle")
-            }
+            // 资料库分类图标的样式,和「喜欢」画成心形还是五角星。
+            LibraryIconSettingsSections()
             #endif
 
             // 和资料库分类放在一起:关掉后「环境音」这一类整个不存在,里面的声音回到音乐。
@@ -4456,9 +4434,4 @@ struct CompanionAssetDownloadAlerts: ViewModifier {
                 CompanionAssetDownloadFlow.limitLabel(flow.suggestedLimit)
             )
     }
-}
-
-extension EnvironmentValues {
-    /// 这份设置页只是启动后预先建出来又拆掉的副本，不是用户看到的那一份。
-    @Entry var isSettingsPrewarm = false
 }

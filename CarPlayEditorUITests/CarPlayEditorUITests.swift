@@ -342,7 +342,7 @@ final class CarPlayEditorUITests: XCTestCase {
         choose("carplay.lyricsPosition", "主标题")
         XCTAssertTrue(app.staticTexts["晨光铺满了前方的路"].firstMatch.exists)
         choose("carplay.topAction", "音频信息")
-        XCTAssertTrue(app.staticTexts["carplay.previewTopAction"].label.contains("FLAC"))
+        XCTAssertTrue(app.staticTexts["carplay.previewTopAction"].label.contains("24/96"))
         attach(app, "CarPlay-lyrics-title-and-live-specs")
         choose("carplay.lyricsPosition", "副标题")
         choose("carplay.topAction", "隐藏")

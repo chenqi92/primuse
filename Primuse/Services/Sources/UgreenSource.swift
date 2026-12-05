@@ -80,8 +80,10 @@ actor UgreenSource: MusicSourceConnector {
             let r = await api.login(account: username, password: password)
             guard r.success else {
                 let msg = r.errorMessage ?? "Ugreen login failed"
-                await MainActor.run {
-                    SourceAuthAlert.report(sourceID: sourceID, message: msg)
+                if r.underlyingError == nil, !r.needs2FA {
+                    await MainActor.run {
+                        SourceAuthAlert.report(sourceID: sourceID, message: msg)
+                    }
                 }
                 if let underlyingError = r.underlyingError {
                     throw underlyingError

@@ -573,7 +573,7 @@ private struct TransferLibraryWindow: View {
             }
         case .album(let group):
             if let album = model.indices[group.sourceID]?.albumsByID[group] {
-                let title = group.album?.albumTitle ?? WiFiTransferText.string("libraryUngrouped")
+                let title = group.album.map { AlbumVersionPolicy.displayTitle($0) } ?? WiFiTransferText.string("libraryUngrouped")
                 HStack(spacing: 6) {
                     disclosure(expanded: model.albumExpanded(group), title: title) { model.toggleAlbum(group) }
                     TransferTreeCheckbox(state: .init(selectedCount: model.selectedCounts[group, default: 0], songCount: album.eligibleCount),

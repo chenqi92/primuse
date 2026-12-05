@@ -73,6 +73,12 @@ public enum SpokenChapterGeneration {
     Never invent timestamps, content, quotes, IDs or facts. Chapter titles must be nonempty and at most 100 characters.
     """
 
+    /// 提示词结尾写明标题和摘要用哪种语言(语言名加代码)。
+    public static func localizedInstructions(for request: Request) -> String {
+        AIOutputLanguage.instructions(instructions, languageCode: request.language,
+                                      fields: "the summary and every chapter title")
+    }
+
     public static func lines(from transcript: [LyricLine], duration: TimeInterval) throws -> [Line] {
         let timed = transcript.filter { $0.isSynchronized && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !timed.isEmpty else { throw Failure.missingTimedTranscript }

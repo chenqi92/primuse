@@ -153,6 +153,7 @@ final class CloudKVSSyncTests: XCTestCase {
             PlayerAppearancePreferences.radioArtworkStyleKey,
             PlayerAppearancePreferences.fullBleedTopSofteningKey,
             PlayerAppearancePreferences.fullBleedMiddleSofteningKey,
+            NowPlayingBarToolColumnPolicy.storageKey,
             PlayerAppearancePreferences.animatedArtworkEnabledKey,
             PlayerAppearancePreferences.motionArtworkServiceEnabledKey,
             PlayerAppearancePreferences.motionArtworkEndpointsKey,

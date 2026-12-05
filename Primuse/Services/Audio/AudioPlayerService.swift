@@ -893,6 +893,10 @@ final class AudioPlayerService {
         url: URL,
         streamEpoch: UInt64
     )?
+    /// 系统音乐库里这首自己导入的歌正由 Primuse 的 AVPlayer 直接播放文件, 不经 MusicKit。
+    var appleMusicImportedFilePlaybackSongID: String?
+    /// 这首导入的歌文件打不开过, 改回 MusicKit 播放。
+    @ObservationIgnored var appleMusicImportedFileRejectedSongID: String?
 
     /// Stored backing for the queue. Each entry pairs a Song with a
     /// stable UUID — see `QueueEntry`. Mutate via `setQueue`,
@@ -2498,12 +2502,14 @@ extension AudioPlayerService {
         }
     }
 
-    /// 当前 currentSong 是不是 Apple Music 来源 ── 一切跨 player 路由 (next /
-    /// previous / seek / togglePlayPause / 进度 / queue / repeat / shuffle) 都
-    /// 通过这个 flag 走系统侧 ApplicationMusicPlayer, 让 NowPlayingView 一份
-    /// 实现两套播放器通吃。
+    /// 当前 currentSong 是不是由 MusicKit 播放的 Apple Music 来源 ── 一切跨 player
+    /// 路由 (next / previous / seek / togglePlayPause / 进度 / queue / repeat / shuffle)
+    /// 都通过这个 flag 走系统侧 ApplicationMusicPlayer, 让 NowPlayingView 一份
+    /// 实现两套播放器通吃。Primuse 自己播放的导入文件不算。
     var isAppleMusicMode: Bool {
-        currentSong?.sourceID == AppleMusicLibraryService.systemSourceID
+        guard let song = currentSong else { return false }
+        return song.sourceID == AppleMusicLibraryService.systemSourceID
+            && song.id != appleMusicImportedFilePlaybackSongID
     }
 
     var isCastingMode: Bool { castingRenderer != nil }
@@ -4543,7 +4549,7 @@ extension AudioPlayerService {
         if !isAlreadyCurrent, !isMusicVideoModeEnabled {
             isMusicVideoModeEnabled = true
         }
-        await play(queueIDs: ids, startingAt: index, order: order, playableOnly: false, caller: caller, callerLine: callerLine)
+        await play(queueIDs: ids, startingAt: index, order: order, playableOnly: false, startsAtChosenSong: true, caller: caller, callerLine: callerLine)
         if isAlreadyCurrent, !isMusicVideoModeEnabled {
             await setMusicVideoModeEnabled(true)
         }
@@ -4827,15 +4833,20 @@ extension AudioPlayerService {
         for song: Song,
         url: URL,
         playID id: UUID,
-        sourceStreamEpoch: UInt64
+        sourceStreamEpoch: UInt64,
+        playsImportedLibraryFile: Bool = false,
+        openingPosition requestedOpeningPosition: TimeInterval? = nil
     ) async -> Bool {
         let requestedPlaybackRate = self.requestedPlaybackRate(for: song)
-        let nativePodcastAudio = prefersNativePodcastAudioPlayback(for: song, url: url)
-        guard nativePodcastAudio || abs(requestedPlaybackRate - 1) < 0.001 else { return false }
-        guard requestedPitchSemitones(for: song) == 0 else { return false }
-        guard !isKaraokeSessionActive else { return false }
+        let nativePodcastAudio = !playsImportedLibraryFile
+            && prefersNativePodcastAudioPlayback(for: song, url: url)
+        if !playsImportedLibraryFile {
+            guard nativePodcastAudio || abs(requestedPlaybackRate - 1) < 0.001 else { return false }
+            guard requestedPitchSemitones(for: song) == 0 else { return false }
+            guard !isKaraokeSessionActive else { return false }
+        }
         let profile: ISOBaseMediaAudioProfile?
-        if nativePodcastAudio {
+        if nativePodcastAudio || playsImportedLibraryFile {
             profile = nil
         } else {
             guard let preferred = await preferredSystemAudioProfile(for: song, url: url) else { return false }
@@ -4845,7 +4856,7 @@ extension AudioPlayerService {
               isLocalTransportStartAuthorized(
                 playID: id,
                 itemID: song.id,
-                trigger: "system-multichannel-audio-start"
+                trigger: playsImportedLibraryFile ? "apple-music-imported-file-start" : "system-multichannel-audio-start"
               ) else { return false }
 
         var loader: SystemAudioStreamingLoader?
@@ -4906,7 +4917,7 @@ extension AudioPlayerService {
         player.automaticallyWaitsToMinimizeStalling = true
         player.volume = audioEngine.userVolume
         player.defaultRate = requestedPlaybackRate
-        let openingPosition = nativePodcastAudio ? spokenWordOpeningPosition(for: song) : nil
+        let openingPosition = nativePodcastAudio ? spokenWordOpeningPosition(for: song) : requestedOpeningPosition
         if nativePodcastAudio { item.audioTimePitchAlgorithm = .timeDomain }
         if let openingPosition { Self.seekBeforeStart(player, to: openingPosition) }
         systemAudioPlayer = player
@@ -4926,6 +4937,8 @@ extension AudioPlayerService {
         configureMusicVideoObservers(for: player, playID: id)
         if let profile {
             plog("System multichannel audio: codec=\(profile.codecFourCC) channels=\(profile.channelCount) transport=AVPlayer")
+        } else if playsImportedLibraryFile {
+            plog("Apple Music imported file: transport=AVPlayer")
         } else {
             plog("Podcast video audio: transport=AVPlayer direct-stream")
         }
@@ -5005,6 +5018,16 @@ extension AudioPlayerService {
         if systemAudioUsesNativePodcastStream, let error {
             suspendPlaybackPreservingSelection(reason: "podcast-audio-stream-unavailable", resumeTime: resumeTime)
             showPlaybackError(error.localizedDescription, automaticallyDismiss: false)
+            return
+        }
+        if appleMusicImportedFilePlaybackSongID == fallback.song.id {
+            await handAppleMusicImportedFileToMusicKit(
+                fallback.song,
+                playID: id,
+                resumeTime: resumeTime,
+                shouldResume: shouldResume,
+                error: error
+            )
             return
         }
         plog(
@@ -5813,6 +5836,9 @@ extension AudioPlayerService {
                 expectedTicket: transportTicket
             ) else { return }
             stopMusicVideoPlayback(clearPlayer: true)
+            if await playAppleMusicImportedFileIfAvailable(song, playID: id, transportTicket: transportTicket) {
+                return
+            }
             await playAppleMusicSong(song, playID: id, transportTicket: transportTicket)
             return
         }
@@ -6021,6 +6047,99 @@ extension AudioPlayerService {
         }
     }
 
+    /// 系统音乐库里这首歌交给 MusicKit 播放。用户自己导入的文件由 Primuse 播放,
+    /// 投屏时或这首的文件刚打不开过除外。
+    func playsThroughMusicKit(_ song: Song) -> Bool {
+        guard song.sourceID == AppleMusicLibraryService.systemSourceID else { return false }
+        return castingController != nil
+            || appleMusicImportedFileRejectedSongID == song.id
+            || AppServices.shared.appleMusicLibrary.loadedImportedFilePlaybackURL(for: song) == nil
+    }
+
+    /// 用户自己导入「音乐」资料库、不在云端也没有 DRM 的歌, 用 AVPlayer 直接播放文件。
+    /// 交给 MusicKit 时声音出自系统播放服务, 系统录屏录不到。返回 false 时交给 MusicKit。
+    private func playAppleMusicImportedFileIfAvailable(
+        _ song: Song,
+        playID id: UUID,
+        transportTicket: PlaybackAdvanceTicket
+    ) async -> Bool {
+        guard castingController == nil,
+              appleMusicImportedFileRejectedSongID != song.id,
+              let url = await AppServices.shared.appleMusicLibrary.importedFilePlaybackURL(for: song) else {
+            return false
+        }
+        guard isPendingTransportStartAuthorized(
+            playID: id,
+            itemID: song.id,
+            trigger: "apple-music-imported-file-handoff",
+            expectedTicket: transportTicket
+        ) else { return true }
+        if isAppleMusicMode
+            || activeAppleMusicRequestID != nil
+            || AppServices.shared.appleMusic.activePlaybackRequestID != nil {
+            appleMusicPlaybackTask?.cancel()
+            appleMusicPlaybackTask = nil
+            appleMusicTimeoutTask?.cancel()
+            appleMusicTimeoutTask = nil
+            activeAppleMusicRequestID = nil
+            stopAppleMusicMirror()
+            AppServices.shared.appleMusic.stopAppleMusic()
+        }
+        isPrimuseManagingAppleMusicQueue = false
+        decodingTask?.cancel(); decodingTask = nil
+        cancelGaplessTasks()
+        cancelCrossfadeAttempt()
+        audioEngine.stopPlayback()
+        hasPreparedLocalPlayback = false
+        stopTimeUpdater()
+        appleMusicImportedFilePlaybackSongID = song.id
+        stageTrackPlaybackStart(song)
+        var openingPosition: TimeInterval?
+        if let restored = pendingAppleMusicRestoredPosition, restored.songID == song.id {
+            openingPosition = restored.time
+            pendingAppleMusicRestoredPosition = nil
+        }
+        if await startSystemAudioPlaybackIfPreferred(
+            for: song,
+            url: url,
+            playID: id,
+            sourceStreamEpoch: 0,
+            playsImportedLibraryFile: true,
+            openingPosition: openingPosition
+        ) {
+            return true
+        }
+        guard playID == id else { return true }
+        appleMusicImportedFilePlaybackSongID = nil
+        if let openingPosition { pendingAppleMusicRestoredPosition = (song.id, openingPosition) }
+        return false
+    }
+
+    /// 导入的文件打不开时这首改回 MusicKit 播放, 从刚才的位置接着放。
+    private func handAppleMusicImportedFileToMusicKit(
+        _ song: Song,
+        playID id: UUID,
+        resumeTime: TimeInterval,
+        shouldResume: Bool,
+        error: Error?
+    ) async {
+        plog(
+            "Apple Music imported file unavailable; using MusicKit at "
+                + "\(String(format: "%.2f", resumeTime))s: \(error?.localizedDescription ?? "-")"
+        )
+        stopMusicVideoPlayback(clearPlayer: true)
+        appleMusicImportedFileRejectedSongID = song.id
+        appleMusicImportedFilePlaybackSongID = nil
+        if resumeTime > 0 { pendingAppleMusicRestoredPosition = (song.id, resumeTime) }
+        currentTime = resumeTime
+        isLoading = false
+        isPlaying = false
+        updateNowPlayingInfo()
+        updatePlaybackState()
+        guard shouldResume, playID == id, currentSong?.id == song.id else { return }
+        await play(song: song, caller: "AppleMusicImportedFileFallback")
+    }
+
     /// Apple Music 歌路由 — 把 Primuse 自家播放器停掉, 让 AppleMusicLibraryService
     /// 通过 ApplicationMusicPlayer 接手 DRM 流播放。currentSong **保留**为这首
     /// Apple Music 歌, 让 NowPlayingView / MiniPlayer 复用同一份实现; mirror
@@ -6038,6 +6157,7 @@ extension AudioPlayerService {
         hasPreparedLocalPlayback = false
         stopTimeUpdater()
         stopMusicVideoPlayback(clearPlayer: true)
+        appleMusicImportedFilePlaybackSongID = nil
         let appleMusic = AppServices.shared.appleMusic
         appleMusicPlaybackTask?.cancel()
         appleMusicPlaybackTask = nil
@@ -6092,7 +6212,7 @@ extension AudioPlayerService {
         // Capture before starting the mirror: its immediate first sync may
         // still contain the previous MusicKit queue.
         let managedQueue = isPrimuseManagingAppleMusicQueue ? appleMusicQueueProjection() : nil
-        let queueContext = queue.filter { $0.sourceID == AppleMusicLibraryService.systemSourceID }
+        let queueContext = queue.filter { playsThroughMusicKit($0) }
         startAppleMusicMirror(requestID: id)
         let appleMusicLibrary = AppServices.shared.appleMusicLibrary
 
@@ -6175,7 +6295,7 @@ extension AudioPlayerService {
         let traversal = (usesManagedShuffleOrder ? shuffledIndices : Array(queueEntries.indices))
             .filter { queueEntries.indices.contains($0) && isSongAvailableForNewPlayback(queueEntries[$0].song) }
         var indices = PlaybackQueueSegmentPolicy.indices(traversal: traversal, currentIndex: currentIndex) {
-            queueEntries[$0].song.sourceID == AppleMusicLibraryService.systemSourceID
+            playsThroughMusicKit(queueEntries[$0].song)
         }
         guard let startIndex = indices.firstIndex(of: currentIndex) else { return nil }
         var nativeRepeat = repeatMode == .all && indices.count != traversal.count ? .off : repeatMode
@@ -6236,7 +6356,7 @@ extension AudioPlayerService {
         // AppleMusicService 再核对一遍。镜像还没收养系统自己换的歌时当前条对不上, 也交给重装。
         guard currentEntry.song.id == currentSong?.id,
               appleMusic.nowPlayingQueueEntryID == currentEntry.id,
-              targetEntry.song.sourceID == AppleMusicLibraryService.systemSourceID,
+              playsThroughMusicKit(targetEntry.song),
               let projection = appleMusicQueueProjection(),
               AppleMusicManagedSkipPolicy.canSkipNatively(
                 entryIDs: projection.entries.map { Optional($0.id) },

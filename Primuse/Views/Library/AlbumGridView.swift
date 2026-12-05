@@ -722,11 +722,11 @@ struct AlbumGridView: View {
             AlbumArtworkView(album: album, size: artworkSize, cornerRadius: PMRadius.m)
             .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
 
-            Text(album.title)
+            Text(album.displayTitle)
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(PMColor.text)
                 .lineLimit(2, reservesSpace: true)
-                .help(album.title)
+                .help(album.displayTitle)
                 .padding(.top, 10)
 
             if let artist = album.artistName, !artist.isEmpty {
@@ -750,7 +750,7 @@ struct AlbumGridView: View {
         return HStack(spacing: 12) {
             AlbumArtworkView(album: album, size: 44, cornerRadius: 6)
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.title)
+                Text(album.displayTitle)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(PMColor.text)
                     .lineLimit(1)
@@ -1068,7 +1068,7 @@ private struct AlbumGridDisplayMenu: View {
                 .disabled(isGlobalOfflineMode)
                 if offersLikedFilter {
                     Toggle(isOn: $showsLikedOnly) {
-                        Label("library_favorite_filter", systemImage: "heart")
+                        Label("library_favorite_filter", systemImage: LikeSymbolStyle.current.outline)
                     }
                 }
                 Toggle(isOn: $hidesSingleSongAlbums) {

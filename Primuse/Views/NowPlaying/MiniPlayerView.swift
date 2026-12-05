@@ -421,9 +421,9 @@ private struct MiniPlayerMenuItems: View {
                 if !player.isLiveRadio {
                     Button { toggleLike(song) } label: {
                         if isLiked(song) {
-                            Label(String(localized: "a11y_unlike"), systemImage: "heart.fill")
+                            Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.filled)
                         } else {
-                            Label(String(localized: "a11y_like"), systemImage: "heart")
+                            Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
                         }
                     }
                     .disabled(libraryActions.isBusy)

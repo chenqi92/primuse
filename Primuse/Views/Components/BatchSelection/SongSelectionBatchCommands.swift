@@ -49,7 +49,7 @@ enum SongBatchCommand: Hashable, CaseIterable, Sendable {
         case .insertNext: "text.line.first.and.arrowtriangle.forward"
         case .addToQueue: "text.line.last.and.arrowtriangle.forward"
         case .addToPlaylist: "text.badge.plus"
-        case .like: "heart"
+        case .like: LikeSymbolStyle.current.outline
         case .removeFromPlaylist: "minus.circle"
         case .deselectAll: "circle.dashed"
         }

@@ -941,7 +941,7 @@ private struct TVSearchSongRow: View {
                             .foregroundStyle(TVColor.brand.opacity(0.9))
                             .lineLimit(1)
                     } else {
-                        Text([song.artist, album?.title ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                        Text([song.artist, album?.displayTitle ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                             .tvFont(.caption).foregroundStyle(TVColor.textFaint).lineLimit(1)
                     }
                     if let path = song.displayPath {
@@ -1013,7 +1013,7 @@ private struct TVAppleMusicSearchRow: View {
             let liked = store.isAppleMusicLiked(target)
             Button(
                 PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
-                systemImage: liked ? "heart.fill" : "heart"
+                systemImage: LikeSymbolStyle.current.symbol(isLiked: liked)
             ) {
                 store.toggleAppleMusicLike(target)
             }

@@ -213,6 +213,23 @@ final class SettingsDiscoveryTests: XCTestCase {
         }
     }
 
+    /// 「按钮放在侧边竖栏」：「播放页样式与按钮」里搜得到；随 iCloud、设置备份与扫码直传一起走。
+    @MainActor
+    func testPlayerBarToolColumnToggleIsDiscoverableAndTravelsWithSettings() {
+        let id = "appearance.playerBarToolColumn"
+        #if os(iOS)
+        XCTAssertEqual(SettingsCatalog.byID[id]?.page, .playerStyle)
+        for query in ["竖栏", "侧边", "sidebar"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
+        }
+        #endif
+        for key in NowPlayingBarToolColumnPolicy.preferenceKeys {
+            XCTAssertTrue(InterfaceLayoutSync.keys.contains(key), key)
+            XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key), key)
+            XCTAssertTrue(ListeningShareSettingsPolicy.allowedKeys.contains(key), key)
+        }
+    }
+
     /// 「隐藏顶部把手」：「播放器」设置里搜得到，按名字切换两种状态都存得住；默认不隐藏。
     @MainActor
     func testPlayerGrabberHidingIsDiscoverableAndPersistsBothStates() throws {

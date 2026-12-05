@@ -282,6 +282,7 @@
 "ext.tv.sources.hint.smb" = "NAS · TrueNAS · Общие папки";
 "eq.preset.jazz" = "Джаз";
 "source_connection_public_direct" = "Публичный адрес";
+"source_connection_palveni_connect" = "Palveni Connect";
 "send_to_tv_error_credential_conflict" = "Запись учетных данных CloudKit по-прежнему находится в конфликте после повторной попытки.";
 "src.subtitle.local.tv" = "Хранилище Apple TV";
 "ext.widget.lyrics.empty.title" = "Нет текста песни";
@@ -1094,3 +1095,6 @@
 "server_identity_diag_first_use" = "Первое подключение по этому адресу. После входа Primuse запомнит этот сервер.";
 "server_identity_diag_match" = "Это тот же сервер, что и раньше.";
 "server_identity_diag_mismatch_suggestion" = "Если вы заменили или переустановили сервер, выберите «Доверять этому серверу» в источнике. Иначе подключитесь из своей сети или через публичный адрес.";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Медиатеки ещё нет в iCloud. Откройте Primuse на iPhone или Mac, чтобы завершить загрузку, — Apple TV получит её автоматически.";
+"ext.tv.settings.snapshotMissing" = "В iCloud ещё нет медиатеки — откройте Primuse на iPhone или Mac для загрузки";

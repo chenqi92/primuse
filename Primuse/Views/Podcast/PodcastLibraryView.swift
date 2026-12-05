@@ -419,7 +419,7 @@ extension PodcastLibrarySection {
         case .continueListening: "play.circle"
         case .smartPlaylists: "sparkles.rectangle.stack"
         case .latestEpisodes: "clock"
-        case .likedEpisodes: "heart"
+        case .likedEpisodes: LikeSymbolStyle.current.outline
         case .localShows: "internaldrive"
         case .listeningStats: "chart.bar"
         }

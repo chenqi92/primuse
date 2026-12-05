@@ -1107,7 +1107,7 @@ struct SpokenWordShelfContent: View {
         } label: {
             Label(
                 isFavorite ? "library_favorite_unlike" : "library_favorite_like",
-                systemImage: isFavorite ? "heart.slash" : "heart"
+                systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: isFavorite)
             )
         }
         Button {
@@ -3029,7 +3029,7 @@ enum SpokenWordBookSupport {
         if let position {
             player.pendingSpokenWordSeekOverride = (target.id, max(0, position))
         }
-        Task { await player.play(queue: songs, startingAt: index) }
+        Task { await player.play(queue: songs, startingAt: index, startsAtChosenSong: true) }
     }
 
     /// The queue index playing `book` starts at: `itemID`, or where the

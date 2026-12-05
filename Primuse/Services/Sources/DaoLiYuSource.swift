@@ -87,15 +87,12 @@ actor DaoLiYuSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
             connected = true
             await MainActor.run { SourceAuthAlert.clear(sourceID: sourceID) }
         } catch {
-            let message: String
             if let serviceError = error as? DaoLiYuServiceError,
                serviceError == .authenticationFailed || serviceError == .missingCredential {
-                message = PMString("error.daoliyu.authenticationFailed")
-            } else {
-                message = error.localizedDescription
-            }
-            await MainActor.run {
-                SourceAuthAlert.report(sourceID: sourceID, message: message)
+                let message = PMString("error.daoliyu.authenticationFailed")
+                await MainActor.run {
+                    SourceAuthAlert.report(sourceID: sourceID, message: message)
+                }
             }
             throw error
         }

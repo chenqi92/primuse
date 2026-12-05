@@ -248,6 +248,7 @@ struct MacSourcesView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: PMSpace.m14) {
+                    MacPalveniConnectSourcesCard(sources: sources)
                     ScanStateScope {
                         if !attentionSources.isEmpty {
                             attentionBanner

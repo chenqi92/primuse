@@ -195,7 +195,8 @@ actor NFSSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter,
             // fresh-client recovery used by scans.
             _ = try await listDirectory(
                 exportPath: configuredExportPath,
-                relativePath: "/"
+                relativePath: "/",
+                mapsFolderFailures: false
             )
         } else {
             // Cached export names are likewise not proof that rpcbind/NFS is
@@ -828,9 +829,11 @@ actor NFSSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter,
         return try await resolveSelectionPath(for: path)
     }
 
+    /// `mapsFolderFailures`：列的是扫描、浏览要的那个文件夹（连接前的探测不算），没有权限、不在时换成扫描认得的说法。
     private func listDirectory(
         exportPath: String,
-        relativePath: String
+        relativePath: String,
+        mapsFolderFailures: Bool = true
     ) async throws -> [RemoteFileItem] {
         var completedRetryAttempts = 0
 
@@ -888,10 +891,18 @@ actor NFSSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter,
                         await invalidateActiveClient()
                         throw error
                     }
-                    throw error
+                    guard mapsFolderFailures else { throw error }
+                    throw Self.listingError(error, exportPath: exportPath, relativePath: relativePath)
                 }
             }
         }
+    }
+
+    /// 列目录时服务器答「没有权限」（ext4 导出里的 `lost+found` 这类）是这一个文件夹读不了，答「没有这个文件」是扫描中途
+    /// 被删了：换成扫描认得的说法（跳过它、留着它下面已有的歌 / 照常丢掉）。别的原样报出去。
+    nonisolated static func listingError(_ error: Error, exportPath: String, relativePath: String) -> Error {
+        let path = (exportPath as NSString).appendingPathComponent(relativePath)
+        return RemoteLocationUnreadableError.listingFailure(error, path: path) ?? error
     }
 
     private func remoteState(

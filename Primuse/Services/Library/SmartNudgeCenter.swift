@@ -317,9 +317,9 @@ extension SmartNudgeKind {
 
     var systemImage: String {
         switch self {
-        case .addToFavorites: "heart"
+        case .addToFavorites: LikeSymbolStyle.current.outline
         case .playSimilar: "sparkles"
-        case .removeFromFavorites: "heart.slash"
+        case .removeFromFavorites: LikeSymbolStyle.current.slash
         case .continueWithRecommendations: "text.line.last.and.arrowtriangle.forward"
         case .sleepTimer: "moon.zzz"
         case .backToMusic: "music.note"

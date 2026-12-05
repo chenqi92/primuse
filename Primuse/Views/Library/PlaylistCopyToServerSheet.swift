@@ -5,7 +5,8 @@ import PrimuseKit
 ///
 /// 先选服务器(和要传的歌单), 每首歌对到那台服务器的曲库上, 给人看服务器上有几首、没有哪些,
 /// 确认后才写。只复制一个歌单时可以选写进哪个服务端歌单、改新歌单的名字; 好几个时按同名
-/// 自动决定。写入只往里加, 服务器上没有的歌不写。
+/// 自动决定。写入只往里加, 服务器上没有的歌不写。只复制一个本地歌单(或「不喜欢」)时还能打开
+/// 「保持同步」: 记下这条关联, 之后由 `PlaylistServerLinkSync` 按差异对齐。
 struct PlaylistCopyToServerSheet: View {
     /// 预选的歌单。为空时先让人勾选: 从歌单页进来要能一次挑好几个, 包括 Apple Music 的。
     let playlistIDs: [String]
@@ -17,6 +18,8 @@ struct PlaylistCopyToServerSheet: View {
         self.onFinish = onFinish
         _selectedIDs = State(initialValue: playlistIDs)
         _isChoosing = State(initialValue: playlistIDs.isEmpty)
+        // 「不喜欢」同步到服务器, 多半就是要它以后一直跟着变。
+        _keepsInSync = State(initialValue: playlistIDs == [MusicLibrary.dislikedSongsPlaylistID])
     }
 
     @Environment(MusicLibrary.self) private var library
@@ -37,6 +40,9 @@ struct PlaylistCopyToServerSheet: View {
     @State private var isCopying = false
     @State private var copiedCount = 0
     @State private var outcomes: [Outcome]?
+    @State private var keepsInSync: Bool
+    /// 关联服务器上已有的歌单、能删歌时, 先问「保持一致」还是「只追加」。
+    @State private var asksLinkMode = false
 
     private struct Outcome: Identifiable {
         let id = UUID()
@@ -70,6 +76,55 @@ struct PlaylistCopyToServerSheet: View {
                 await rebuildPlans()
             }
             .interactiveDismissDisabled(isCopying)
+            .confirmationDialog("playlist_server_link_mirror_confirm_title", isPresented: $asksLinkMode, titleVisibility: .visible) {
+                Button("playlist_server_link_mode_mirror") { startCopy(linkMode: .mirror) }
+                Button("playlist_server_link_mode_append") { startCopy(linkMode: .appendOnly) }
+                Button("cancel", role: .cancel) {}
+            } message: {
+                Text("playlist_server_link_mirror_confirm_message")
+            }
+    }
+
+    // MARK: - Keep in sync
+
+    /// 能「保持同步」的那一个歌单(只复制一个、是本地歌单或「不喜欢」);别的情况为 nil。
+    private var linkablePlaylistID: String? {
+        guard isSingle, let id = selectedIDs.first, let playlist = library.playlist(id: id),
+              PlaylistServerLinkPolicy.isEligible(
+                playlistID: id, allowsManualSongMembership: playlist.allowsManualSongMembership,
+                likedPlaylistID: MusicLibrary.likedSongsPlaylistID, dislikedPlaylistID: MusicLibrary.dislikedSongsPlaylistID
+              ) else { return nil }
+        return id
+    }
+
+    /// 这张歌单和这台服务器还没关联、关联还没满时才给开关。
+    private var offersKeepInSync: Bool {
+        guard let id = linkablePlaylistID, let target else { return false }
+        let store = PlaylistServerLinkStore.shared
+        return store.canAddLink && !store.links(forPlaylist: id).contains { $0.sourceID == target.id }
+    }
+
+    private var targetSupportsRemoving: Bool {
+        target.map { ServerPlaylistWritebackPolicy.supportsRemoving($0.type) } ?? false
+    }
+
+    private var keepInSyncFooter: LocalizedStringKey {
+        if !targetSupportsRemoving { return "playlist_server_link_keep_in_sync_footer_append_only" }
+        return plans.first.map(destination(for:)) == .create
+            ? "playlist_server_link_keep_in_sync_footer_mirror"
+            : "playlist_server_link_keep_in_sync_footer_ask"
+    }
+
+    /// 写完之后记下关联, 马上对一次(关联到已有歌单、选了镜像时把服务器上多的删掉)。
+    private func link(_ result: ServerPlaylistCopyResult, playlistID: String, target: MusicSource,
+                      mode: PlaylistServerLink.Mode) -> Bool {
+        let link = PlaylistServerLink(
+            playlistID: playlistID, sourceID: target.id, serverPlaylistID: result.serverPlaylistID,
+            serverPlaylistName: result.serverPlaylistName, mode: mode, createdByPrimuse: result.created
+        )
+        guard PlaylistServerLinkStore.shared.add(link) else { return false }
+        PlaylistServerLinkSync.shared.reconcileSoon(linkID: link.id)
+        return true
     }
 
     // MARK: - State
@@ -205,6 +260,14 @@ struct PlaylistCopyToServerSheet: View {
     private func primaryAction() {
         if isChoosing {
             finishChoosing()
+        } else if keepsInSync, offersKeepInSync, let plan = plans.first {
+            if let mode = PlaylistServerLinkPolicy.defaultMode(
+                createdNewPlaylist: destination(for: plan) == .create, supportsRemoving: targetSupportsRemoving
+            ) {
+                startCopy(linkMode: mode)
+            } else {
+                asksLinkMode = true
+            }
         } else {
             startCopy()
         }
@@ -236,8 +299,9 @@ struct PlaylistCopyToServerSheet: View {
 
     // MARK: - Copy
 
-    private func startCopy() {
+    private func startCopy(linkMode: PlaylistServerLink.Mode? = nil) {
         guard canStartCopy, let target, let sourceManager else { return }
+        let linkPlaylistID = linkMode == nil ? nil : linkablePlaylistID
         let jobs = copyablePlans.map { (plan: $0, name: name(for: $0), destination: destination(for: $0)) }
         let skipped = plans.compactMap { plan -> Outcome? in
             guard let reason = skipReason(for: plan) else { return nil }
@@ -264,7 +328,12 @@ struct PlaylistCopyToServerSheet: View {
                         library: library,
                         sourceManager: sourceManager
                     ) {
-                        results.append(Outcome(playlistName: job.plan.name, message: message(for: result), isFailure: false))
+                        var text = message(for: result)
+                        if let linkMode, linkPlaylistID == job.plan.playlistID,
+                           link(result, playlistID: job.plan.playlistID, target: target, mode: linkMode) {
+                            text += "\n" + String(localized: "playlist_server_link_linked_suffix")
+                        }
+                        results.append(Outcome(playlistName: job.plan.name, message: text, isFailure: false))
                     }
                 } catch is CancellationError {
                     results.append(Outcome(
@@ -312,6 +381,9 @@ struct PlaylistCopyToServerSheet: View {
                     .foregroundStyle(.secondary)
             }
         } else if let outcomes {
+            if let id = linkablePlaylistID, let sourcesStore {
+                PlaylistServerLinksSection(playlistID: id, sources: sourcesStore.sources)
+            }
             Section {
                 ForEach(outcomes) { outcome in
                     VStack(alignment: .leading, spacing: 3) {
@@ -331,6 +403,9 @@ struct PlaylistCopyToServerSheet: View {
             chooserSections
         } else {
             serverSection
+            if let id = linkablePlaylistID, let sourcesStore {
+                PlaylistServerLinksSection(playlistID: id, sources: sourcesStore.sources)
+            }
             if isMatching {
                 Section {
                     HStack(spacing: 10) {
@@ -455,9 +530,18 @@ struct PlaylistCopyToServerSheet: View {
                 TextField("playlist_name", text: $newPlaylistName)
                     .disabled(isCopying)
             }
+            if offersKeepInSync {
+                Toggle("playlist_server_link_keep_in_sync", isOn: $keepsInSync)
+                    .disabled(isCopying)
+            }
         } footer: {
-            if let reason = skipReason(for: plan) {
-                Text(verbatim: reason)
+            VStack(alignment: .leading, spacing: 4) {
+                if let reason = skipReason(for: plan) {
+                    Text(verbatim: reason)
+                }
+                if offersKeepInSync, keepsInSync {
+                    Text(keepInSyncFooter)
+                }
             }
         }
 

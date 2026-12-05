@@ -241,6 +241,28 @@ extension AudioPlayerService {
         return effectiveVoiceBoostActive(for: currentSong)
     }
 
+    /// 这一条要加的有声内容音量增益(dB):节目或书单独设过的用它,否则用全局设置;音乐、电台、环境音为 0。
+    func effectiveSpokenWordGainDB(for song: Song?) -> Int {
+        guard let song else { return 0 }
+        let scopeID = audioEffectsScopeID(for: song)
+        let override = scopeID.flatMap { SpokenWordAudioEffectsPreferences.shared.override(forScopeID: $0) }
+        return SpokenWordGainPolicy.effectiveGainDB(
+            space: listeningSpace(of: song),
+            override: override,
+            globalGainDB: playbackSettings.spokenWordGainDB
+        )
+    }
+
+    var currentEffectiveSpokenWordGainDB: Int {
+        _ = SpokenWordAudioEffectsPreferences.shared.revision
+        return effectiveSpokenWordGainDB(for: currentSong)
+    }
+
+    /// 本机的效果链此刻放不放得出有声内容增益(投放、系统播放器播的时候放不出)。
+    var spokenWordGainAvailability: SpokenWordGainPolicy.Availability {
+        SpokenWordGainPolicy.availability(isCasting: isCastingMode, isSystemMediaPlayback: isSystemMediaPlaybackActive)
+    }
+
     func toggleVoiceBoostForCurrentItem() {
         guard let song = currentSong, currentItemIsSpokenWord, !isLiveRadio else { return }
         let target = !effectiveVoiceBoostActive(for: song)
@@ -325,10 +347,12 @@ extension AudioPlayerService {
 
     // MARK: - Voice boost
 
-    /// 有声内容在放、语音增强打开时,均衡和压缩器换成说话用的设定;其余时候照用户自己的设置。
+    /// 有声内容在放、语音增强打开时,均衡和压缩器换成说话用的设定;开着音量增益时压缩器再加上这几 dB。
+    /// 其余时候照用户自己的设置。
     func applySpokenWordVoiceBoost() {
         let active = effectiveVoiceBoostActive(for: currentSong)
         audioEffectsService.voiceBoostActive = active
+        audioEffectsService.spokenWordGainDB = effectiveSpokenWordGainDB(for: currentSong)
         equalizerService.voiceBoostActive = active
     }
 
@@ -342,6 +366,7 @@ extension AudioPlayerService {
             _ = playbackSettings.spokenWordSmartSpeedEnabled
             _ = playbackSettings.spokenWordSmartSpeedLevel
             _ = playbackSettings.spokenWordVoiceBoostEnabled
+            _ = playbackSettings.spokenWordGainDB
             _ = SpokenWordAudioEffectsPreferences.shared.revision
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in

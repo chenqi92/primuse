@@ -206,6 +206,8 @@ public final class LibraryCatalog: @unchecked Sendable {
             try Self.noteKeyedTitleIndexPendingIfMissing(in: db)
             // 专辑墙、艺人列表的键列:缺的补上(几乎不花时间),空表当场切换,有数据的留给后台补键。
             try Self.ensureNameSortKeys(in: db)
+            // 专辑版本列:同样在迁移器之外补(见 `LibraryCatalogSchema.ensureAlbumVersionColumn`)。
+            try LibraryCatalogSchema.ensureAlbumVersionColumn(in: db)
             return dropped
         }
     }

@@ -94,6 +94,8 @@ public actor CloudDriveStreamResolver: StreamResolver {
     private var accessTokens: [String: String] = [:]   // sourceID → 当前 access token
     private var accessTokenTasks: [String: (id: UUID, forceRefresh: Bool, task: Task<String, Error>)] = [:]
     private var refreshedCredentials: [String: SourceCredential] = [:]
+    private var rejectedAccessTokens: [String: String] = [:]
+    private var rejectedRefreshTokens: [String: String] = [:]
     private var credentialRefreshHandler: CloudCredentialRefreshHandler?
     private var tokenRefreshProviders: [MusicSourceType: CloudTokenRefreshProvider] = [:]
     private let session: URLSession
@@ -227,6 +229,9 @@ public actor CloudDriveStreamResolver: StreamResolver {
     }
 
     private func renew(account: CloudResolverRequests.Account, rejectedToken: String?) async throws {
+        if let rejected = rejectedToken?.trimmingCharacters(in: .whitespacesAndNewlines), !rejected.isEmpty {
+            rejectedAccessTokens[account.source.id] = rejected
+        }
         if let cached = accessTokens[account.source.id], let rejectedToken, cached != rejectedToken { return }
         _ = try await accessToken(for: account.source, cred: account.credential, forceRefresh: true)
     }
@@ -324,21 +329,15 @@ public actor CloudDriveStreamResolver: StreamResolver {
                let shared = try await provider(source.id, forceRefresh ? cred.token : nil, cred) {
                 return try await adoptSharedRefresh(shared, sourceID: source.id, cred: cred)
             }
-            if !forceRefresh, let token = cred.token, !token.isEmpty { return token }
-            return try await refreshOAuthToken(
-                sourceID: source.id,
-                type: source.type,
-                cred: cred
-            )
+            if !forceRefresh, let token = cred.token, !token.isEmpty, rejectedAccessTokens[source.id] != token {
+                return token
+            }
+            return try await refreshOAuthToken(sourceID: source.id, type: source.type, cred: cred)
         }
     }
 
     /// 共用刷新路径给的 token:记下来给后面的请求用;和手里的那份不同时照常回写(凭据包里那份旧的也换掉)。
-    private func adoptSharedRefresh(
-        _ shared: CloudCredentialRefresh,
-        sourceID: String,
-        cred: SourceCredential
-    ) async throws -> String {
+    private func adoptSharedRefresh(_ shared: CloudCredentialRefresh, sourceID: String, cred: SourceCredential) async throws -> String {
         guard let accessToken = shared.credential.token?.trimmingCharacters(in: .whitespacesAndNewlines),
               !accessToken.isEmpty else { throw StreamResolveError.authFailed }
         var refreshed = cred
@@ -347,6 +346,8 @@ public actor CloudDriveStreamResolver: StreamResolver {
            !rotated.isEmpty {
             refreshed.refreshToken = rotated
         }
+        rejectedAccessTokens[sourceID] = nil
+        if refreshed.refreshToken != rejectedRefreshTokens[sourceID] { rejectedRefreshTokens[sourceID] = nil }
         refreshedCredentials[sourceID] = refreshed
         if refreshed != cred, let credentialRefreshHandler {
             await credentialRefreshHandler(
@@ -561,12 +562,11 @@ public actor CloudDriveStreamResolver: StreamResolver {
         return token
     }
 
-    private func refreshOAuthToken(
-        sourceID: String,
-        type: MusicSourceType,
-        cred: SourceCredential
-    ) async throws -> String {
-        guard let rt = cred.refreshToken, !rt.isEmpty else { throw StreamResolveError.missingCredential }
+    private func refreshOAuthToken(sourceID: String, type: MusicSourceType, cred: SourceCredential) async throws -> String {
+        guard let rt = cred.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines), !rt.isEmpty else {
+            throw StreamResolveError.missingCredential
+        }
+        if rejectedRefreshTokens[sourceID] == rt { throw StreamResolveError.authFailed }
         let tokenResponse: CloudOAuthTokenResponse
         if type == .pan115 {
             // 115:passportapi 刷新,只需 refresh_token(无 client_secret)。115 的 refresh_token 是轮换型的:
@@ -578,14 +578,13 @@ public actor CloudDriveStreamResolver: StreamResolver {
             switch Pan115APIProtocol.refreshOutcome(data) {
             case .refreshed(let grant):
                 tokenResponse = CloudOAuthTokenResponse(
-                    accessToken: grant.accessToken,
-                    refreshToken: grant.refreshToken,
-                    expiresIn: grant.expiresIn,
-                    tokenType: grant.tokenType
+                    accessToken: grant.accessToken, refreshToken: grant.refreshToken,
+                    expiresIn: grant.expiresIn, tokenType: grant.tokenType
                 )
             case .rateLimited:
                 throw HTTPResponseFailure(statusCode: 429, isRateLimited: true)
             case .invalidRefreshToken:
+                rejectedRefreshTokens[sourceID] = rt
                 throw StreamResolveError.authFailed
             case .temporaryFailure(let code, _):
                 throw StreamResolveError.badServerResponse(code ?? 503)
@@ -599,16 +598,14 @@ public actor CloudDriveStreamResolver: StreamResolver {
            !rotated.isEmpty {
             refreshed.refreshToken = rotated
         }
+        rejectedAccessTokens[sourceID] = nil
+        if refreshed.refreshToken != rejectedRefreshTokens[sourceID] { rejectedRefreshTokens[sourceID] = nil }
         refreshedCredentials[sourceID] = refreshed
         let expiresAt = tokenResponse.expiresIn.map { Date().addingTimeInterval($0) }
         if let credentialRefreshHandler {
             await credentialRefreshHandler(
                 sourceID,
-                CloudCredentialRefresh(
-                    credential: refreshed,
-                    expiresAt: expiresAt,
-                    tokenType: tokenResponse.tokenType
-                )
+                CloudCredentialRefresh(credential: refreshed, expiresAt: expiresAt, tokenType: tokenResponse.tokenType)
             )
         }
         return tokenResponse.accessToken

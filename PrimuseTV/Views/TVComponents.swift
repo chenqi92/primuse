@@ -501,7 +501,7 @@ struct TVAlbumCard: View {
                         }
                     }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(titleOverride ?? album.title)
+                    Text(titleOverride ?? album.displayTitle)
                         .tvFont(.cardTitle)
                         .foregroundStyle(TVColor.text).lineLimit(2, reservesSpace: true)
                     Text(subtitleOverride ?? album.artist)
@@ -529,17 +529,17 @@ struct TVAlbumCard: View {
                 Button("medley_play_selection", systemImage: "shuffle") { pendingMedleyIDs = store.songIDs(forAlbum: album.id) }
                     .disabled(!store.canPlayMedley(songIDs: store.songIDs(forAlbum: album.id)))
                 Button("add_to_playlist", systemImage: "text.badge.plus") {
-                    pendingPlaylistAdd = TVAddToPlaylistRequest(title: titleOverride ?? album.title, songIDs: store.songIDs(forAlbum: album.id))
+                    pendingPlaylistAdd = TVAddToPlaylistRequest(title: titleOverride ?? album.displayTitle, songIDs: store.songIDs(forAlbum: album.id))
                 }
                 Button("song_remove_from_device", systemImage: "minus.circle", role: .destructive) {
-                    pendingRemoval = TVLibraryRemovalRequest(title: titleOverride ?? album.title, songIDs: store.songIDs(forAlbum: album.id))
+                    pendingRemoval = TVLibraryRemovalRequest(title: titleOverride ?? album.displayTitle, songIDs: store.songIDs(forAlbum: album.id))
                 }
             }
         }
         .modifier(TVAddToPlaylistDialog(request: $pendingPlaylistAdd))
         .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedleyIDs, onStarted: action))
         .modifier(TVLibraryRemovalConfirmation(request: $pendingRemoval))
-        .accessibilityLabel(Text(titleOverride ?? album.title))
+        .accessibilityLabel(Text(titleOverride ?? album.displayTitle))
         .accessibilityValue(Text(subtitleOverride ?? album.artist))
         // 掀开的盖子会伸到左边那张卡片上面。
         .zIndex(casePhase == .closed ? 0 : 2)
@@ -979,7 +979,7 @@ struct TVFavoriteIconButton: View {
 
     var body: some View {
         TVFocusButton(radius: 14, scale: 1.04, lift: 6, action: action) { focused in
-            Image(systemName: isLiked ? "heart.fill" : "heart")
+            Image(systemName: LikeSymbolStyle.current.symbol(isLiked: isLiked))
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(isLiked ? TVColor.brand : (focused ? TVColor.onFocusFill : TVColor.text))
                 .frame(width: 36, height: 36)

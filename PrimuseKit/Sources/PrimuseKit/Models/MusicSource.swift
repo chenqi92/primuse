@@ -1416,7 +1416,8 @@ public struct SourceConnectionConfiguration: Codable, Hashable, Sendable {
     public var remoteAccessMode: SourceRemoteAccessMode
     public var vendorIdentifier: String?
     public var additionalEndpoints: [SourceConnectionAlternative]
-    public var selectedRoute: SourceConnectionCandidateKind?
+    /// 存盘的手动线路;读写都经 `selectedRoute`(`MusicSource+PalveniConnect.swift`),Palveni Connect 记成自动。
+    var persistedSelectedRoute: SourceConnectionCandidateKind?
     public private(set) var legacyRouteRestriction: LegacyRouteRestriction?
 
     public var effectiveSelectedRoute: SourceConnectionCandidateKind? {
@@ -1446,7 +1447,7 @@ public struct SourceConnectionConfiguration: Codable, Hashable, Sendable {
         self.remoteAccessMode = remoteAccessMode
         self.vendorIdentifier = vendorIdentifier
         self.additionalEndpoints = additionalEndpoints
-        self.selectedRoute = selectedRoute
+        self.persistedSelectedRoute = selectedRoute?.persistableRoute
         self.legacyRouteRestriction = nil
     }
 
@@ -1465,7 +1466,7 @@ public struct SourceConnectionConfiguration: Codable, Hashable, Sendable {
         ) ?? .direct
         vendorIdentifier = try c.decodeIfPresent(String.self, forKey: .vendorIdentifier)
         additionalEndpoints = try c.decodeIfPresent([SourceConnectionAlternative].self, forKey: .additionalEndpoints) ?? []
-        selectedRoute = try c.decodeIfPresent(SourceConnectionCandidateKind.self, forKey: .selectedRoute)
+        persistedSelectedRoute = try c.decodeIfPresent(SourceConnectionCandidateKind.self, forKey: .selectedRoute)?.persistableRoute
         // Decoded as a raw String rather than an enum so an unrecognized value
         // means "no restriction" instead of failing the whole decode.
         switch try c.decodeIfPresent(String.self, forKey: .preference) {
@@ -1484,7 +1485,7 @@ public struct SourceConnectionConfiguration: Codable, Hashable, Sendable {
         if !additionalEndpoints.isEmpty {
             try c.encode(additionalEndpoints, forKey: .additionalEndpoints)
         }
-        try c.encodeIfPresent(selectedRoute, forKey: .selectedRoute)
+        try c.encodeIfPresent(selectedRoute?.persistableRoute, forKey: .selectedRoute)
         switch legacyRouteRestriction {
         case .localOnly: try c.encode("localOnly", forKey: .preference)
         case .remoteOnly: try c.encode("remoteOnly", forKey: .preference)
@@ -1502,6 +1503,8 @@ public enum SourceConnectionCandidateKind: RawRepresentable, Codable, Hashable, 
     case publicAddress
     case vendorRemote
     case alternative(UUID)
+    /// 只在运行时出现,不写进任何持久化字段(见 `MusicSource+PalveniConnect.swift`)。
+    case palveniConnect
 
     public var isAlternative: Bool {
         if case .alternative = self { return true }
@@ -1514,6 +1517,7 @@ public enum SourceConnectionCandidateKind: RawRepresentable, Codable, Hashable, 
         case .publicAddress: return "publicAddress"
         case .vendorRemote: return "vendorRemote"
         case let .alternative(id): return "alternative:" + id.uuidString
+        case .palveniConnect: return "palveniConnect"
         }
     }
 
@@ -1522,6 +1526,7 @@ public enum SourceConnectionCandidateKind: RawRepresentable, Codable, Hashable, 
         case "localAddress": self = .localAddress
         case "publicAddress": self = .publicAddress
         case "vendorRemote": self = .vendorRemote
+        case "palveniConnect": self = .palveniConnect
         default:
             let prefix = "alternative:"
             guard rawValue.hasPrefix(prefix),
@@ -1544,8 +1549,8 @@ public enum SourceConnectionHandshakePolicy {
     /// connection and then stalled: a router without NAT hairpinning, or a proxy
     /// waiting on a dead upstream.
     public static let remoteFallbackTimeout: TimeInterval = 20
-    /// Vendor relays (QuickConnect, FN Connect) negotiate the relay itself
-    /// before the service handshake can even start.
+    /// Vendor relays (QuickConnect, FN Connect) and the Palveni Connect tunnel
+    /// negotiate the relay itself before the service handshake can even start.
     public static let vendorFallbackTimeout: TimeInterval = 25
     /// A source with no alternative route has nothing to fall back to, so this is
     /// not a fallback budget but a hang breaker. Without any deadline a peer that
@@ -1571,7 +1576,7 @@ public enum SourceConnectionHandshakePolicy {
         switch candidate {
         case .localAddress: return localFallbackTimeout
         case .publicAddress, .alternative: return remoteFallbackTimeout
-        case .vendorRemote: return vendorFallbackTimeout
+        case .vendorRemote, .palveniConnect: return vendorFallbackTimeout
         }
     }
 }
@@ -1919,6 +1924,10 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
     /// Optional FN Connect gateway authentication binding for third-party HTTP
     /// services accessed through fnOS remote relay domains (`*.<fnID>.fnos.net`).
     public var fnConnectGateway: FnConnectGatewayBinding?
+    /// 经 Palveni Connect 访问的额外线路;端口只在运行时有(见 `MusicSource+PalveniConnect.swift`)。
+    /// 改了它这份源就算认识绑定(合并规则见 `PalveniConnectBindingSync.swift`)。
+    public var palveniConnect: PalveniConnectBinding? { didSet { palveniConnectWriter.knowsBinding = true } }
+    public var palveniConnectWriter = PalveniConnectWriterMark()
     public var username: String?
     // Password stored in Keychain
     public var basePath: String?
@@ -1980,6 +1989,7 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
         fnMusicConnectionMode: FnMusicConnectionMode? = nil,
         connectionConfiguration: SourceConnectionConfiguration? = nil,
         fnConnectGateway: FnConnectGatewayBinding? = nil,
+        palveniConnect: PalveniConnectBinding? = nil,
         username: String? = nil,
         basePath: String? = nil,
         shareName: String? = nil,
@@ -2016,6 +2026,7 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
         self.fnMusicConnectionMode = fnMusicConnectionMode
         self.connectionConfiguration = connectionConfiguration
         self.fnConnectGateway = fnConnectGateway
+        self.palveniConnect = palveniConnect
         self.username = username
         self.basePath = basePath
         self.shareName = shareName
@@ -2070,6 +2081,8 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
             FnConnectGatewayBinding.self,
             forKey: .fnConnectGateway
         )) ?? nil
+        self.palveniConnect = (try? c.decodeIfPresent(PalveniConnectBinding.self, forKey: .palveniConnect)) ?? nil
+        self.palveniConnectWriter = PalveniConnectWriterMark(decodedFrom: decoder)
         self.username = try c.decodeIfPresent(String.self, forKey: .username)
         self.basePath = try c.decodeIfPresent(String.self, forKey: .basePath)
         self.shareName = try c.decodeIfPresent(String.self, forKey: .shareName)
@@ -2375,27 +2388,6 @@ public enum MusicSourceSyncRejoinPolicy {
     }
 }
 
-/// Keeps best-effort file maintenance from turning every scene transition
-/// into a directory walk. Callers persist `lastCompletedAt` only after the
-/// entire maintenance pass finishes successfully.
-public enum AutomaticMaintenanceCadencePolicy {
-    public static func isDue(
-        lastCompletedAt: Date?,
-        now: Date = Date(),
-        minimumInterval: TimeInterval
-    ) -> Bool {
-        guard minimumInterval > 0 else { return true }
-        guard let lastCompletedAt else { return true }
-
-        let elapsed = now.timeIntervalSince(lastCompletedAt)
-        if elapsed < 0 {
-            // A large clock rollback should not park cleanup indefinitely.
-            return abs(elapsed) >= minimumInterval
-        }
-        return elapsed >= minimumInterval
-    }
-}
-
 /// Durable evidence that a source identifier was deleted. The optional full
 /// tombstone lets CloudKit and snapshot sync continue publishing the deletion
 /// after the user-facing row has been permanently removed.
@@ -2608,7 +2600,7 @@ public extension MusicSource {
             switch candidate.kind {
             case .vendorRemote: return vendorMode
             case .publicAddress: return !vendorMode
-            case .localAddress, .alternative: return true
+            case .localAddress, .alternative, .palveniConnect: return true
             }
         }
     }
@@ -2630,6 +2622,7 @@ public extension MusicSource {
         for route in configuration.additionalEndpoints {
             appendEndpoint(route.endpoint, kind: .alternative(route.id))
         }
+        if let tunnel = palveniConnectCandidate { candidates.append(tunnel) }
         return candidates
     }
 
@@ -2659,6 +2652,7 @@ public extension MusicSource {
             }
             if type.usesSynologyConnectionMode { projected.synologyConnectionMode = .address }
             if type == .fnMusic { projected.fnMusicConnectionMode = .address }
+        case .palveniConnect: return projectingPalveniConnect(candidate)
         case .vendorRemote:
             guard let identifier = candidate.vendorIdentifier else { return projected }
             projected.host = identifier
@@ -2685,6 +2679,7 @@ public extension MusicSource {
     /// This is intentionally unavailable for vendor relay mode, cleartext
     /// endpoints, public-to-public pairs, and legacy single-route records. The
     /// transport must still pass normal system trust for this exact hostname.
+    /// A copy resolved onto the Palveni Connect loopback uses the binding's `originalHost`.
     var alternateTLSValidationHostname: String? {
         guard useSsl,
               let configuration = connectionConfiguration,
@@ -2702,15 +2697,15 @@ public extension MusicSource {
               let remoteHost = InsecureHTTPHostPolicy.normalizedHost(remote.host),
               currentHost == localHost,
               (port ?? type.defaultPort(useSsl: useSsl)) == local.port else {
-            return nil
+            return palveniConnectTLSValidationHostname
         }
         return remoteHost
     }
 
-    /// Keeps legacy consumers functional by mirroring the first enabled route
-    /// into host/port/useSsl while retaining every configured route.
+    /// Keeps legacy consumers functional by mirroring the first enabled stored
+    /// route (never Palveni Connect) into host/port/useSsl, keeping every route.
     func projectingPreferredConnectionForLegacy() -> MusicSource {
-        guard let candidate = connectionCandidates.first else { return self }
+        guard let candidate = connectionCandidates.first(where: \.kind.isPersistable) else { return self }
         return applyingConnectionCandidate(candidate)
     }
 
@@ -2750,6 +2745,7 @@ public extension MusicSource {
                     ? PMString("synology_connection_quickconnect")
                     : PMString("fnmusic_connection_fnconnect")
                 return "\(label) \(identifier)"
+            case .palveniConnect: return palveniConnectSummary
             }
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")

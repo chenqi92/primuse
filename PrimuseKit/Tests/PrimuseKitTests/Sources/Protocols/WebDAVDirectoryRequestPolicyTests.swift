@@ -61,3 +61,57 @@ struct WebDAVDirectoryRequestPolicyTests {
         #expect(try await registry.execute(for: media, operation: { 2 }) == 2)
     }
 }
+
+@Suite("WebDAV directory rejections")
+struct WebDAVDirectoryRejectionPolicyTests {
+    @Test func onlyRetriesAfterTheConnectionHasListedAndStopsAfterTheLadder() {
+        #expect(WebDAVDirectoryRejectionPolicy.retryDelay(credentialsAcceptedOnThisConnection: false, completedRetries: 0) == nil)
+        #expect(WebDAVDirectoryRejectionPolicy.retryDelay(credentialsAcceptedOnThisConnection: true, completedRetries: 0) == 1)
+        #expect(WebDAVDirectoryRejectionPolicy.retryDelay(credentialsAcceptedOnThisConnection: true, completedRetries: 1) == 3)
+        #expect(WebDAVDirectoryRejectionPolicy.retryDelay(credentialsAcceptedOnThisConnection: true, completedRetries: 2) == nil)
+        #expect(WebDAVDirectoryRejectionPolicy.retryDelay(credentialsAcceptedOnThisConnection: true, completedRetries: -1) == nil)
+    }
+
+    @Test func turnsAdmitOneAtATimeInOrderAndCancelWaiters() async throws {
+        let turns = WebDAVDirectoryListingTurns()
+        try await turns.acquire()
+        let order = TurnOrder()
+        let second = Task { try await turns.acquire(); await order.append(2) }
+        try await Task.sleep(for: .milliseconds(20))
+        let third = Task { try await turns.acquire(); await order.append(3) }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await order.values.isEmpty, "the turn is held")
+        await turns.release()
+        try await second.value
+        #expect(await order.values == [2])
+        await turns.release()
+        try await third.value
+        #expect(await order.values == [2, 3])
+
+        let cancelled = Task { try await turns.acquire() }
+        try await Task.sleep(for: .milliseconds(20))
+        cancelled.cancel()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        let disconnected = Task { try await turns.acquire() }
+        try await Task.sleep(for: .milliseconds(20))
+        await turns.cancelAll()
+        await #expect(throws: CancellationError.self) { try await disconnected.value }
+        await turns.release()
+        try await turns.acquire()
+    }
+
+    @Test func movedVisibilityAndConfirmationRulesKeepTheirBehavior() {
+        #expect(!WebDAVDirectoryVisibilityPolicy.includes(path: "/Music/#recycle", isDirectory: true))
+        #expect(!WebDAVDirectoryVisibilityPolicy.includes(path: "/Music/#Recycle/a.flac", isDirectory: false))
+        #expect(WebDAVDirectoryVisibilityPolicy.includes(path: "/Music/#recycle.flac", isDirectory: false))
+        let missing = WebDAVDirectoryListingConfirmationPolicy.missingPaths(previouslyObserved: ["/A/Song.flac", "/A/b.flac"], listed: ["/a/song.flac"])
+        #expect(missing == ["/a/b.flac"])
+        #expect(WebDAVDirectoryListingConfirmationPolicy.acceptsIndependentConfirmation(firstMissing: missing, secondMissing: missing))
+        #expect(!WebDAVDirectoryListingConfirmationPolicy.acceptsIndependentConfirmation(firstMissing: missing, secondMissing: ["/a/c.flac"]))
+    }
+}
+
+private actor TurnOrder {
+    private(set) var values: [Int] = []
+    func append(_ value: Int) { values.append(value) }
+}

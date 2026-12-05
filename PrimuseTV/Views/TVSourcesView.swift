@@ -10,6 +10,7 @@ struct TVSourcesView: View {
         case recycleBin
         case receive
         case metadata
+        case palveniConnect
     }
 
     @Environment(TVStore.self) private var store
@@ -31,6 +32,8 @@ struct TVSourcesView: View {
     @State private var recycleBin = false           // 回收站
     @State private var showTransfer = false
     @State private var showsMetadata = false
+    @State private var showsPalveniConnect = false
+    @Environment(MusicIntelligenceService.self) private var intelligence
     @State private var otpSource: TVSource?         // 两步验证(OTP)输入
     @State private var scanSource: MusicSource?     // 选目录 + 扫描流程
     @State private var incrementalScanSource: MusicSource?
@@ -58,6 +61,7 @@ struct TVSourcesView: View {
             recycleBin,
             showTransfer,
             showsMetadata,
+            showsPalveniConnect,
             otpSource != nil,
             scanSource != nil,
             incrementalScanSource != nil,
@@ -174,6 +178,11 @@ struct TVSourcesView: View {
                 // 内边距留给按钮聚焦时放大的那一圈。
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 18) {
+                        Button { showsPalveniConnect = true } label: {
+                            TVPalveniConnectSourcesLabel(isFocused: focusedPrimaryAction == .palveniConnect)
+                        }
+                        .buttonStyle(TVBareButtonStyle()).focused($focusedPrimaryAction, equals: .palveniConnect)
+                        .focusEffectDisabled().accessibilityIdentifier("tv.sources.palveniConnect")
                         Text(PMString("ext.tv.sources.addSource"))
                             .tvFont(.caption, weight: .medium).foregroundStyle(TVColor.textMuted)
                         TVSourcesInfoCard()
@@ -297,6 +306,9 @@ struct TVSourcesView: View {
         }
         .tvFullScreenCover(isPresented: $showsMetadata, onDismiss: restorePrimaryFocus) {
             TVMetadataMaintenanceView().environment(store)
+        }
+        .tvFullScreenCover(isPresented: $showsPalveniConnect, onDismiss: restorePrimaryFocus) {
+            TVPalveniConnectSettingsView().environment(intelligence)
         }
         // 不用 .sheet:tvOS 的 sheet 自带一层系统卡片底,和弹框自己的面板叠成双层背景。
         .tvFullScreenCover(item: $credentialEditor, onDismiss: restorePrimaryFocus) { src in

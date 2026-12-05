@@ -224,6 +224,8 @@ private protocol ScanBackgroundContinuation: AnyObject {
     var isGranted: Bool { get }
     func update(scannedCount: Int, totalCount: Int)
     func updateAuxiliaryProgress(_ count: Int)
+    /// 又走完了一个文件夹（里面不一定有新歌）：扫描确实在往前走。
+    func noteActivity()
     func finish(scanCompleted: Bool)
 }
 
@@ -324,6 +326,8 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
         if task != nil { restartProgressWatchdog() }
         publishProgress(force: false)
     }
+
+    func noteActivity() { if !finished, task != nil { restartProgressWatchdog() } }
 
     private func publishProgress(force: Bool) {
         guard let task else { return }
@@ -3745,6 +3749,7 @@ extension ScanService {
             var publishedIntermediateRows = false
             var changedCatalogSongIDs: Set<String> = []
             var commitHeldForScrollSince: Date?
+            var walkedEntryCount = 0
             for try await update in stream {
                 if Self.requiresAutomaticServerCatalogResourceGate(source.type),
                    Self.shouldDeferAutomaticServerCatalogWork(
@@ -3797,6 +3802,13 @@ extension ScanService {
                 }
 
                 if let directoryState = update.resumeState {
+                    // 走完一个文件夹（哪怕里面没有新歌）也是进度：系统任务的看门狗不该把慢慢列目录的扫描判成停滞。
+                    if directoryState.walkLog.indexCount > walkedEntryCount {
+                        walkedEntryCount = directoryState.walkLog.indexCount
+                        #if os(iOS)
+                        continuedScanSessions[source.id]?.noteActivity()
+                        #endif
+                    }
                     lastObservedSyncIndex = directoryState.walkLog
                     lastObservedPendingDirectories = directoryState.pendingDirectories
                     if let outcome = update.fileWalkOutcome {
@@ -4078,6 +4090,10 @@ extension ScanService {
                 syncState: allowsAuthoritativeCatalogPrune ? candidateState : nil,
                 source: source
             )
+            if isCurrentScan(source.id, generation: generation),
+               let noted = await (scanStates[source.id] ?? ScanState()).notingFinishedScan(of: scanner, source: source) {
+                scanStates[source.id] = noted
+            }
         } catch let error where OperationCancellationPolicy.isCancellation(error) {
             // Scan was cancelled (e.g. source deleted) — clean up silently.
             // Skip the write if a newer scan already took over this source,
@@ -4088,7 +4104,7 @@ extension ScanService {
         } catch {
             guard scanFenceIsValid() else { return }
             commitReadRowsBeforeExit()
-            if Self.isMissingConnectorRootError(error) {
+            if ConnectorScanner.isMissingPathError(error) {
                 // ConnectorScanner only lets a missing-path error escape for
                 // a selected root. Clear its durable resume intent so the UI
                 // cannot loop forever on "Continue Scan" with that stale root.
@@ -6787,13 +6803,6 @@ extension ScanService {
             try checkSourceScope(
                 sourceID: sourceID, directories: expectedScopeDirectories, scopeFingerprint: expectedScopeFingerprint, sourceStore: sourceStore
             )
-        }
-    }
-
-    private nonisolated static func isMissingConnectorRootError(_ error: Error) -> Bool {
-        switch error {
-        case CloudDriveError.fileNotFound, SourceError.pathNotFound, SourceError.fileNotFound: return true
-        default: return false
         }
     }
 

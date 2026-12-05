@@ -665,6 +665,7 @@
 "source_connection_path_prefix" = "पथ उपसर्ग (वैकल्पिक)";
 "source_connection_public_address" = "सार्वजनिक पता या रिवर्स प्रॉक्सी URL";
 "source_connection_public_direct" = "सार्वजनिक पता";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_hint" = "एक सार्वजनिक पता और रिवर्स प्रॉक्सी अपने स्वयं के पोर्ट और वैकल्पिक पथ उपसर्ग के साथ एक ही प्रत्यक्ष विधि हैं।";
 "source_connection_public_port" = "सार्वजनिक पोर्ट";
 "source_connection_remote_method" = "रिमोट विधि";
@@ -1094,3 +1095,6 @@
 "server_identity_diag_first_use" = "इस पते पर पहला कनेक्शन। साइन इन के बाद Primuse इस सर्वर को याद रखेगा।";
 "server_identity_diag_match" = "यह पहले वाला ही सर्वर है।";
 "server_identity_diag_mismatch_suggestion" = "अगर आपने सर्वर बदला है या दोबारा इंस्टॉल किया है, तो स्रोत पर “इस सर्वर पर भरोसा करें” चुनें। नहीं तो अपने नेटवर्क से या सार्वजनिक पते से कनेक्ट करें।";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "आपकी लाइब्रेरी अभी iCloud में नहीं है। अपलोड पूरा करने के लिए iPhone या Mac पर Primuse खोलें, Apple TV इसे अपने-आप ले लेगा।";
+"ext.tv.settings.snapshotMissing" = "iCloud में अभी कोई लाइब्रेरी नहीं — अपलोड करने के लिए iPhone या Mac पर Primuse खोलें";

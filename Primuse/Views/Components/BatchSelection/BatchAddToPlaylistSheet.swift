@@ -225,7 +225,7 @@ struct BatchAddToPlaylistSheet: View {
     private func iosPlaylistRow(_ playlist: Playlist) -> some View {
         HStack(spacing: 12) {
             Image(systemName: playlist.id == MusicLibrary.likedSongsPlaylistID
-                ? "heart.fill"
+                ? LikeSymbolStyle.current.filled
                 : "music.note.list")
                 .font(.title3)
                 .foregroundStyle(.tint)

@@ -464,9 +464,8 @@ private struct MediaZoomSourceModifier: ViewModifier {
                     source.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 }
             case .circle:
-                content.matchedTransitionSource(id: transitionID, in: namespace) { source in
-                    source.clipShape(RoundedRectangle(cornerRadius: 999, style: .circular))
-                }
+                // 圆角按实际边长的一半给；写成超大圆角时源视图整块不显示（见 MediaZoomCircleSource.swift）。
+                content.modifier(MediaZoomCircleSourceModifier(transitionID: transitionID, namespace: namespace))
             }
         } else {
             content
@@ -1122,7 +1121,7 @@ enum SidebarItem: String, Hashable, Identifiable, CaseIterable {
         case .home: return "house.fill"
         case .library: return "books.vertical"
         case .libraryRecommendations: return "sparkles"
-        case .libraryFavorites: return "heart.fill"
+        case .libraryFavorites: return LikeSymbolStyle.current.filled
         case .libraryFolders: return "folder.fill"
         case .libraryStatistics: return "chart.bar.fill"
         case .librarySongs: return "music.note"
@@ -1737,7 +1736,7 @@ struct ContentView: View {
         // Hidden destinations are hosted by the sheet, so only one instance consumes navigation requests.
         if tabConfiguration.isVisible(tab) {
             tabPage(tab)
-                .toolbar(systemTabBarVisibility, for: .tabBar)
+                .systemTabBarChrome(systemTabBarVisibility)
                 .legacyMiniPlayerClearance(legacyMiniPlayerInset)
         }
     }

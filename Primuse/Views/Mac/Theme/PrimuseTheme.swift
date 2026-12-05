@@ -1072,7 +1072,7 @@ private final class PMWindowDragRegionView: NSView {
         // sent both clicks straight into dragging.  Restore the native
         // double-click behaviour explicitly.
         if event.clickCount == 2 {
-            PMWindowZoomController.toggle(window)
+            PMWindowZoomController.performTitleBarDoubleClick(on: window)
         } else {
             window.performDrag(with: event)
         }
@@ -1129,7 +1129,7 @@ final class PMWindowMoveSuppressionView: NSView {
 /// regular frame per live window and toggle against the screen's visible frame
 /// directly instead.
 @MainActor
-private enum PMWindowZoomController {
+enum PMWindowZoomController {
     private static let regularFrames = NSMapTable<NSWindow, NSValue>.weakToStrongObjects()
 
     static func toggle(_ window: NSWindow) {

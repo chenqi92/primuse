@@ -239,6 +239,38 @@ final class PodcastChaptersClipsQueueStatsTests: XCTestCase {
         XCTAssertEqual(player.pendingSpokenWordSeekOverride?.position ?? -1, 1_800, accuracy: 0.1)
     }
 
+    func testTappingAnUnavailableBookChapterKeepsTheOtherChapterOutOfPlayback() async throws {
+        let suite = "book-chapter-selection-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
+        let offline = MusicSource(id: suite, name: "Offline book source", type: .navidrome, host: "offline.invalid")
+        let local = MusicSource(id: UUID().uuidString, name: "Books", type: .local, basePath: directory.path)
+        let manager = SourceManager(sourcesProvider: { [offline, local] })
+        manager.syncOfflineModeSources([offline, local])
+        manager.setSourceManuallyOffline(true, sourceID: offline.id)
+        defer { manager.setSourceManuallyOffline(false, sourceID: offline.id) }
+        let player = AudioPlayerService(sourceManager: manager, playbackSettings: PlaybackSettingsStore(defaults: defaults),
+                                        playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+                                        activateAudioSession: { _ in XCTFail("An unavailable selection must not start audio") })
+        defer { player.stop() }
+        let songs = [offline, local].enumerated().map { offset, source in
+            Song(id: "\(suite)-\(offset)", title: "Chapter \(offset + 1)", albumTitle: "One Book", albumArtistName: "Reader",
+                 trackNumber: offset + 1, duration: 120, fileFormat: .m4a, filePath: "/Book/\(offset).m4b", sourceID: source.id)
+        }
+        let book = try XCTUnwrap(SpokenWordBookGrouping.books(from: songs.map { SpokenWordBookItem(song: $0) }).first)
+        XCTAssertEqual(book.items.map(\.id), songs.map(\.id))
+        SpokenWordBookSupport.play(book, songs: songs, from: songs[0].id, player: player)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while player.lastPlaybackError == nil, player.queue.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(player.lastPlaybackError?.contains(offline.name), true)
+        XCTAssertTrue(player.queue.isEmpty)
+        XCTAssertNil(player.currentSong)
+    }
+
     func testPodcastEpisodeSearchEngineReusesCachedIndexAcrossQueriesAndIncrementalRefresh() async {
         let engine = PodcastEpisodeSearchEngine()
         let base = Date(timeIntervalSince1970: 1_730_000_000)

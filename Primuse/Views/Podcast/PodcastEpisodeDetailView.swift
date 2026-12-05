@@ -300,7 +300,7 @@ private struct PodcastEpisodeActions: View {
                     store.setLiked(!isLiked, episode: episode)
                 } label: {
                     PodcastCircleKey(
-                        systemName: isLiked ? "heart.fill" : "heart",
+                        systemName: LikeSymbolStyle.current.symbol(isLiked: isLiked),
                         foreground: isLiked ? .red : nil
                     )
                 }

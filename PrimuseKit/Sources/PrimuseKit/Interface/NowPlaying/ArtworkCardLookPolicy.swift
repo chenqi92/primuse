@@ -1,7 +1,7 @@
 import Foundation
 
 /// 播放页卡片式封面(非铺满)的样子。柔光:去掉黑色投影,封面垫在用它自己颜色模糊成的光晕上,
-/// 边缘一圈上亮下暗的微光、轻轻羽化,播放时极慢地上下浮动;经典:原来的圆角卡片加黑色投影。
+/// 播放时边缘有一道流光缓缓滑过、封面极慢地上下浮动;经典:原来的圆角卡片加黑色投影。
 public enum NowPlayingArtworkCardLook: String, CaseIterable, Sendable {
     case soft
     case classic
@@ -29,10 +29,13 @@ public enum NowPlayingArtworkCardLook: String, CaseIterable, Sendable {
     }
 }
 
-/// 柔光卡片的各项取值。长度按卡片边长的比例给(光晕、羽化),或按屏幕上的点给(描边、浮动);
+/// 柔光卡片的各项取值。长度按卡片边长的比例给(光晕),或按屏幕上的点给(边缘那一圈、浮动);
 /// 绘制层把比例乘上当时的边长,飞行途中跟着封面一起缩放,不逐帧重做模糊。
+///
+/// 封面边缘不做半透明羽化:边缘一透明,底下的光晕(封面颜色糊开后比深色边框亮)或浅色背景就透上来,
+/// 在深色边框、深色封面上读成一圈发白的轮廓(按光晕算法建模:浅色外观里黑封面边缘 L* 抬高约 40)。
 public struct ArtworkCardSoftLookSpec: Equatable, Sendable {
-    /// 描边一端的颜色:白或黑(`white` 为 1 或 0)乘不透明度。
+    /// 边缘一端的颜色:白或黑(`white` 为 1 或 0)乘不透明度。
     public struct RimStop: Equatable, Sendable {
         public var white: Double
         public var opacity: Double
@@ -50,14 +53,14 @@ public struct ArtworkCardSoftLookSpec: Equatable, Sendable {
     public var glowExtent: Double
     /// 光晕往下挪卡片边长的多少,像封面离背景有一点高度。
     public var glowOffsetY: Double
-    /// 描边宽度,屏幕上的点。
+    /// 边缘那一圈的宽度(静止时的下沿与流光共用),屏幕上的点。
     public var rimWidth: Double
+    /// 静止时边缘那一圈上下两端的颜色。深色外观两端都透明(静止时没有亮边);浅色外观只在下沿留一道淡淡的暗边,
+    /// 白封面在浅色背景上也分得开。
     public var rimTop: RimStop
     public var rimBottom: RimStop
-    /// 羽化那一圈的宽度占卡片边长的比例。
-    public var featherWidthFraction: Double
-    /// 羽化最外沿还留多少不透明度:羽化很轻,和描边一起用时轮廓不会被抹掉。
-    public var featherEdgeAlpha: Double
+    /// 播放时沿边缘滑过的流光。
+    public var sheen: ArtworkCardSheenSpec
     /// 浮动幅度(往上抬多少点再落回原位)与一个来回的时长。
     public var floatAmplitude: Double
     public var floatPeriod: Double
@@ -69,8 +72,7 @@ public struct ArtworkCardSoftLookSpec: Equatable, Sendable {
         rimWidth: Double,
         rimTop: RimStop,
         rimBottom: RimStop,
-        featherWidthFraction: Double,
-        featherEdgeAlpha: Double,
+        sheen: ArtworkCardSheenSpec,
         floatAmplitude: Double,
         floatPeriod: Double
     ) {
@@ -80,35 +82,46 @@ public struct ArtworkCardSoftLookSpec: Equatable, Sendable {
         self.rimWidth = rimWidth
         self.rimTop = rimTop
         self.rimBottom = rimBottom
-        self.featherWidthFraction = featherWidthFraction
-        self.featherEdgeAlpha = featherEdgeAlpha
+        self.sheen = sheen
         self.floatAmplitude = floatAmplitude
         self.floatPeriod = floatPeriod
     }
 
-    /// 深浅外观各一套。深色背景上光晕更亮一些、描边下沿用淡白;浅色背景上光晕淡一点,
-    /// 描边上沿是白的高光、下沿换成淡淡的黑,白封面在浅色背景上也有一道下沿。
+    /// 深浅外观各一套。深色背景上光晕更亮一些、静止时边缘什么都不画;浅色背景上光晕淡一点,
+    /// 静止时只有一道淡淡的暗下沿。流光在浅色外观里亮一点,浅色背景上才看得出。
     public static func spec(isLight: Bool) -> ArtworkCardSoftLookSpec {
         ArtworkCardSoftLookSpec(
             glowOpacity: isLight ? 0.55 : 0.78,
             glowExtent: ArtworkCardGlowRenderer.canvasToCoverRatio * 1.08,
             glowOffsetY: 0.035,
-            rimWidth: 1,
-            rimTop: isLight ? RimStop(white: 1, opacity: 0.5) : RimStop(white: 1, opacity: 0.32),
-            rimBottom: isLight ? RimStop(white: 0, opacity: 0.12) : RimStop(white: 1, opacity: 0.05),
-            featherWidthFraction: 0.018,
-            featherEdgeAlpha: 0.45,
+            rimWidth: 1.5,
+            rimTop: isLight ? RimStop(white: 0, opacity: 0) : RimStop(white: 1, opacity: 0),
+            rimBottom: isLight ? RimStop(white: 0, opacity: 0.1) : RimStop(white: 1, opacity: 0),
+            sheen: ArtworkCardSheenSpec(peakOpacity: isLight ? 0.7 : 0.5),
             floatAmplitude: 2,
             floatPeriod: 6.4
         )
     }
 }
 
-/// 卡片封面用哪种样子、此刻该不该浮动。纯判断,三端的绘制层(UIKit 宿主、SwiftUI 飞行修饰、Mac 播放页)共用。
+/// 停在卡片位时封面该不该浮动、边缘的流光该不该滑动。
+public struct ArtworkCardMotion: Equatable, Sendable {
+    public var floats: Bool
+    public var sweeps: Bool
+
+    public init(floats: Bool, sweeps: Bool) {
+        self.floats = floats
+        self.sweeps = sweeps
+    }
+
+    public static let still = ArtworkCardMotion(floats: false, sweeps: false)
+}
+
+/// 卡片封面用哪种样子、此刻该不该浮动、流光该不该滑动。纯判断,三端的绘制层(UIKit 宿主、SwiftUI 飞行修饰、Mac 播放页)共用。
 public enum ArtworkCardLookPolicy {
     /// 这个封面位要不要画柔光(1)还是照经典画(0)。只有卡片封面位才画:铺满、歌词小封面、
     /// 全屏歌词与沉浸效果里的封面、MV、有声书的书封都不画。飞向歌词小封面时这个值从 1 插值到 0,
-    /// 光晕、描边、羽化跟着一起收掉。
+    /// 光晕、边缘那一圈跟着一起收掉。
     public static func emphasis(
         look: NowPlayingArtworkCardLook,
         isCardSlot: Bool,
@@ -139,6 +152,34 @@ public enum ArtworkCardLookPolicy {
         reduceMotion: Bool
     ) -> Bool {
         look == .soft && floatsEnabled && emphasis >= 1 && isPlaying && isSurfaceAwake && !reduceMotion
+    }
+
+    /// 流光和浮动一样只在停在卡片位、正在播放、播放页醒着且露在前台、没打开减弱动态效果时跑;
+    /// 它是柔光样式本身的一部分,不看「封面悬浮」开关。条件一不满足就淡出。
+    public static func sweeps(
+        look: NowPlayingArtworkCardLook,
+        emphasis: Double,
+        isPlaying: Bool,
+        isSurfaceAwake: Bool,
+        reduceMotion: Bool
+    ) -> Bool {
+        look == .soft && emphasis >= 1 && isPlaying && isSurfaceAwake && !reduceMotion
+    }
+
+    /// 停在卡片位时该有的动态(浮动、流光)。飞行途中、不在卡片位时由绘制层按此刻的柔光程度再收掉。
+    public static func motion(
+        look: NowPlayingArtworkCardLook,
+        floatsEnabled: Bool,
+        isPlaying: Bool,
+        isSurfaceAwake: Bool,
+        reduceMotion: Bool
+    ) -> ArtworkCardMotion {
+        ArtworkCardMotion(
+            floats: floats(look: look, floatsEnabled: floatsEnabled, emphasis: 1, isPlaying: isPlaying,
+                           isSurfaceAwake: isSurfaceAwake, reduceMotion: reduceMotion),
+            sweeps: sweeps(look: look, emphasis: 1, isPlaying: isPlaying,
+                           isSurfaceAwake: isSurfaceAwake, reduceMotion: reduceMotion)
+        )
     }
 
     /// 光晕位图按什么记:同一首歌换了封面(刮削、改标签)版本号会变,换成新的一张。

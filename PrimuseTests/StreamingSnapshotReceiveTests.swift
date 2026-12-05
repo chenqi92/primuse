@@ -1,3 +1,4 @@
+import CloudKit
 import Foundation
 import PrimuseKit
 import UIKit
@@ -305,5 +306,19 @@ final class StreamingSnapshotReceiveTests: XCTestCase {
         XCTAssertTrue(rewritten.songs.isEmpty, "rewritten snapshot stores songs exclusively in LibraryCatalog")
         XCTAssertEqual(rewritten.separateSongStore, true)
         XCTAssertEqual(rewritten.playlists.map(\.id), ["p1"])
+    }
+
+    /// Apple TV 拉快照失败的归类决定之后重不重试、要不要请用户去手机上传(REQ-242)。
+    func testTVSnapshotFetchFailureClassification() {
+        typealias Sync = LibrarySnapshotSync
+        XCTAssertEqual(Sync.tvSnapshotFetchFailure(for: CKError(.unknownItem)), .snapshotMissing)
+        XCTAssertEqual(Sync.tvSnapshotFetchFailure(for: CKError(.notAuthenticated)), .accountUnavailable)
+        XCTAssertEqual(Sync.tvSnapshotFetchFailure(for: CKError(.networkUnavailable)), .transient(retryAfter: nil))
+        XCTAssertEqual(Sync.tvSnapshotFetchFailure(for: CKError(.serviceUnavailable)), .transient(retryAfter: nil))
+        let limited = CKError(.requestRateLimited, userInfo: [CKErrorRetryAfterKey: 30.0])
+        XCTAssertEqual(Sync.tvSnapshotFetchFailure(for: limited), .transient(retryAfter: 30))
+        XCTAssertEqual(Sync.tvSnapshotFetchFailure(for: URLError(.notConnectedToInternet)), .transient(retryAfter: nil))
+        XCTAssertEqual(Sync.tvSnapshotFetchFailure(for: CancellationError()), .transient(retryAfter: nil))
+        XCTAssertEqual(Sync.tvSnapshotFetchFailure(for: CocoaError(.coderReadCorrupt)), .unusable)
     }
 }

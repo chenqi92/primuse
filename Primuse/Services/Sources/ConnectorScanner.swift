@@ -20,6 +20,8 @@ actor ConnectorScanner {
     private var completedSyncIndex = SourceSyncIndex()
     private var completedReconciliation: SourceSyncReconciliation?
     private var completedMissingStableKeys: [String: Int] = [:]
+    /// 这一轮跳过的、读不了的子文件夹数（见 `ScanUnreadableDirectoryPolicy`）。
+    private(set) var skippedUnreadableDirectoryCount = 0
     /// IDs returned by server-catalog scanners whose API already supplied the
     /// title and other useful metadata. ScanService drains this alongside scan
     /// snapshots so MetadataBackfillService does not repeat the same inspection
@@ -52,8 +54,8 @@ actor ConnectorScanner {
     private static let pendingQuotaCueFingerprint = "quota-pending-cue"
     /// 分碟子文件夹 → 上一层专辑文件夹的封面图(没有封面也记下,不再重复列目录)。
     private var discFolderParentCovers: [String: RemoteFileItem?] = [:]
-    /// 本轮扫描一旦确认云盘下载流量不足,后续未缓存的 CUE/ISO/STRM 不再逐个请求下载直链。
-    private var downloadQuotaExhausted = false
+    /// 本轮扫描一旦确认云盘下载流量不足,后续未缓存的 CUE/ISO/STRM 不再逐个请求下载直链;扫完源卡片据此说明。
+    private(set) var downloadQuotaExhausted = false
 
     init(
         connector: any MusicSourceConnector,
@@ -502,6 +504,7 @@ actor ConnectorScanner {
         completedSyncIndex = SourceSyncIndex()
         completedReconciliation = nil
         completedMissingStableKeys = [:]
+        skippedUnreadableDirectoryCount = 0
         pendingMetadataInspectedSongIDs.removeAll(keepingCapacity: true)
         pendingChangedSongs.removeAll(keepingCapacity: true)
         downloadQuotaExhausted = false
@@ -592,6 +595,11 @@ actor ConnectorScanner {
                     func walkResumeState(_ pendingDirectories: [String]) -> SourceScanResumeState {
                         walk.seal()
                         return SourceScanResumeState(pendingDirectories: pendingDirectories, walkLog: walk)
+                    }
+                    var systemFoldersHoldingSongs: Set<String>?
+                    func skipsSystemFolder(_ folder: RemoteFileItem) -> Bool {
+                        Self.skipsSystemFolder(folder, holding: &systemFoldersHoldingSongs, baseline: identityBaseline,
+                                               existing: existingByID, in: &walk)
                     }
                     var preferredProviderHierarchies: [String: [SourceSyncIndexedItem]] = [:]
                     var lastProgressYieldAt = Date()
@@ -838,8 +846,8 @@ actor ConnectorScanner {
                     }
                     var visitedDirectories: Set<String> = []
                     var failedDirectories: [String] = []
-                    // 等过 Retry-After 仍被限流时停下这一轮: 再往下列只会把剩下的目录全撞成失败。
-                    var rateLimitStopError: Error?
+                    // 等过 Retry-After 仍被限流、登录失效这类整个源的问题时停下这一轮: 再往下列只会把剩下的目录全撞成失败。
+                    var sourceStopError: Error?
 
                     continuation.yield(
                         ScanUpdate(
@@ -930,7 +938,7 @@ actor ConnectorScanner {
                                     )
                                 }
                                 for child in siblings
-                                    .filter(\.isDirectory)
+                                    .filter({ $0.isDirectory && !skipsSystemFolder($0) && !Self.skipsLoopingDirectory($0.path) })
                                     .map(\.path)
                                     .sorted()
                                     .reversed()
@@ -1225,7 +1233,9 @@ actor ConnectorScanner {
                             } catch is CancellationError {
                                 throw CancellationError()
                             } catch {
-                                let disposition = ScanDirectoryFailurePolicy.disposition(
+                                let skipsUnreadable = ScanUnreadableDirectoryPolicy.skips(
+                                    isUnreadable: ScanDirectoryFailureKind.isUnreadable(error), isSelectedRoot: selectedRoots.contains(directory))
+                                let disposition = skipsUnreadable ? ScanDirectoryFailureDisposition.discardMissingChild : ScanDirectoryFailurePolicy.disposition(
                                     isMissingPath: Self.isMissingPathError(error),
                                     isSelectedRoot: selectedRoots.contains(directory)
                                 )
@@ -1247,22 +1257,11 @@ actor ConnectorScanner {
                                     // authoritative enough to delete user library
                                     // rows. A later parent listing/change feed can
                                     // reconcile a real move or deletion safely.
-                                    let preserved = Self.indexedSubtree(
-                                        rootedAt: directory,
-                                        in: identityBaseline
-                                    )
-                                    for (key, entry) in preserved {
-                                        walk.updateValue(entry, forKey: key)
-                                        walk.insertSongIDs(entry.songIDs)
-                                    }
-                                    // Source edits and older libraries can leave
-                                    // the identity index empty or incomplete.
-                                    // Those rows still need the same protection.
-                                    let preservedIDs = existingByID.songIDs(under: directory) {
-                                        Self.immediateChildPath(descendant: $0, of: directory) != nil
-                                    }
-                                    for id in preservedIDs { walk.insertSongID(id) }
-                                    plog("↷ Dropped stale child directory from scan checkpoint: \(directory)")
+                                    Self.keepIndexedSubtree(of: directory, baseline: identityBaseline, existing: existingByID, in: &walk)
+                                    // 读不了的文件夹跳过、记下数：它下面已经在曲库里的照旧留着，这一轮接着往下扫，能扫完。
+                                    if skipsUnreadable { skippedUnreadableDirectoryCount += 1 }
+                                    plog(skipsUnreadable ? "↷ Skipped unreadable directory [\(RemoteLocationFingerprint.describe(directory))]"
+                                         : "↷ Dropped stale child directory from scan checkpoint: \(directory)")
                                     continuation.yield(
                                         ScanUpdate(
                                             scannedCount: scannedCount,
@@ -1299,13 +1298,10 @@ actor ConnectorScanner {
                                         resumeState: walkResumeState(pendingDirectories + failedDirectories)
                                     )
                                 )
-                                let sharedCooldown = (error as? HTTPResponseFailure).map {
-                                    $0.isRateLimited || $0.statusCode == 429 ||
-                                        ($0.retryAfter.map { $0.isFinite && $0 >= 0 } ?? false)
-                                } ?? false
-                                if (error as? RemoteDirectoryHTTPStatusError)?.isRateLimited == true || sharedCooldown {
-                                    rateLimitStopError = error
-                                    plog("⏸ Directory listings remain rate limited; stopping with \(pendingDirectories.count + failedDirectories.count) directories left for Continue Scan")
+                                // 限流、登录失效、凭据读不出这类整个源都一样的问题：停下这一轮，没走到的留给继续扫描，已有的歌不动。
+                                if let failure = Self.stopsWalk(error) {
+                                    sourceStopError = error
+                                    plog("⏸ Source-wide failure (\(failure)); stopping with \(pendingDirectories.count + failedDirectories.count) directories left for Continue Scan")
                                     break directoryWalk
                                 }
                             }
@@ -1313,7 +1309,7 @@ actor ConnectorScanner {
 
                     }
 
-                    if successfulDirectoryCount == 0, let stopError = rateLimitStopError ?? firstDirectoryError {
+                    if successfulDirectoryCount == 0, let stopError = sourceStopError ?? firstDirectoryError {
                         throw stopError
                     }
 
@@ -1378,7 +1374,7 @@ actor ConnectorScanner {
                             fileWalkOutcome: hadDirectoryFailure ? .incomplete : .complete
                         )
                     )
-                    if let stopError = rateLimitStopError ?? firstDirectoryError {
+                    if let stopError = sourceStopError ?? firstDirectoryError {
                         continuation.finish(throwing: stopError)
                     } else {
                         continuation.finish()
@@ -1409,44 +1405,6 @@ actor ConnectorScanner {
         index: SidecarHintResolver.DirectoryIndex
     ) -> RemoteFileItem? {
         autoreleasepool { SidecarHintResolver.scannableItem(item, index: index) }
-    }
-
-    private nonisolated static func isMissingPathError(_ error: Error) -> Bool {
-        switch error {
-        case CloudDriveError.fileNotFound,
-             SourceError.pathNotFound,
-             SourceError.fileNotFound:
-            return true
-        default:
-            return false
-        }
-    }
-
-    /// `rootPath` 这个目录本身与它之下的所有条目。先只沿目录条目一层层找出子树里的
-    /// 目录路径,再扫一遍收下父目录落在其中的条目——与反复整份扫描直到不再变化的结果相同。
-    private nonisolated static func indexedSubtree<Index: SourceSyncIndexReading>(
-        rootedAt rootPath: String,
-        in index: Index
-    ) -> [String: SourceSyncIndexedItem] {
-        var knownPaths: Set<String> = [rootPath]
-        var directories: [SourceSyncIndexedItem] = []
-        index.forEachDirectoryItem { directories.append($0) }
-        var madeProgress = true
-        while madeProgress {
-            madeProgress = false
-            for entry in directories where !knownPaths.contains(entry.path) {
-                guard entry.path == rootPath
-                        || entry.parentPath.map(knownPaths.contains) == true else { continue }
-                knownPaths.insert(entry.path)
-                madeProgress = true
-            }
-        }
-        var result: [String: SourceSyncIndexedItem] = [:]
-        for (key, entry) in index
-        where entry.path == rootPath || entry.parentPath.map(knownPaths.contains) == true {
-            result[key] = entry
-        }
-        return result
     }
 
     private struct CueTrackDescriptor: Sendable {
@@ -1490,11 +1448,6 @@ actor ConnectorScanner {
         }
     }
 
-    private nonisolated static func isDownloadQuotaError(_ error: Error) -> Bool {
-        if case CloudDriveError.downloadQuotaExceeded = error { return true }
-        return false
-    }
-
     private func fetchScanRange(path: String, offset: Int64, length: Int64) async throws -> Data {
         if downloadQuotaExhausted {
             throw CloudDriveError.downloadQuotaExceeded(service: "", detail: "")
@@ -1502,7 +1455,7 @@ actor ConnectorScanner {
         do {
             return try await connector.fetchMetadataRange(path: path, offset: offset, length: length)
         } catch {
-            if Self.isDownloadQuotaError(error) {
+            if Self.stopsRemoteReads(error) {
                 downloadQuotaExhausted = true
                 plog("⏸ Scan skipped remote file reads after download quota exhausted for source \(sourceID.prefix(8))")
             }
@@ -1544,7 +1497,7 @@ actor ConnectorScanner {
                     result.invalidDiscPaths.insert(cueItem.path)
                     plog("Skipping ISO track scan for \(cueItem.path): \(error)")
                     continue
-                } catch where Self.isDownloadQuotaError(error) {
+                } catch where Self.stopsRemoteReads(error) {
                     result.invalidDiscPaths.insert(cueItem.path)
                     result.skippedQuotaCueSheet = true
                     continue
@@ -1553,7 +1506,7 @@ actor ConnectorScanner {
                 let data: Data
                 do {
                     data = try await cueSheetData(for: cueItem)
-                } catch where Self.isDownloadQuotaError(error) {
+                } catch where Self.stopsRemoteReads(error) {
                     result.skippedQuotaCueSheet = true
                     continue
                 }
@@ -2189,7 +2142,7 @@ actor ConnectorScanner {
                 )
             )
         } catch {
-            if Self.isDownloadQuotaError(error) {
+            if Self.stopsRemoteReads(error) {
                 downloadQuotaExhausted = true
                 plog("⏸ Scan skipped remote file reads after download quota exhausted for source \(sourceID.prefix(8))")
             } else {
@@ -2350,26 +2303,6 @@ actor ConnectorScanner {
             guard let opaque = opaqueChildren[directory] else { return pathChildren }
             return pathChildren.union(opaque)
         }
-    }
-
-    private nonisolated static func immediateChildPath(
-        descendant: String,
-        of directory: String
-    ) -> String? {
-        var base = directory
-        while base.count > 1, base.hasSuffix("/") {
-            base.removeLast()
-        }
-        if base.isEmpty { base = "/" }
-        let prefix = base == "/" ? "/" : "\(base)/"
-        let candidate = descendant.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard candidate.count > prefix.count,
-              candidate.lowercased().hasPrefix(prefix.lowercased()) else { return nil }
-        let suffix = candidate.dropFirst(prefix.count)
-        guard let component = suffix.split(separator: "/", omittingEmptySubsequences: true).first else {
-            return nil
-        }
-        return prefix + component
     }
 
     private func generatedSongID(for item: RemoteFileItem, existingPath: (String) -> String?) -> String {

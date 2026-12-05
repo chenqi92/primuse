@@ -337,19 +337,13 @@ struct QueueView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, edgePadding + heightClass.value(28, compact: 12))
                 }
-                // 半屏队列(iPhone Duo 竖栏)里的行和拖动把手停在竖栏左侧;嵌在播放页右栏时竖栏那一条归播放页自己用。
-                .modifier(QueueVerticalBarFill(isEnabled: !isEmbedded))
                 // 打开时停在正在播放这一段,已播放留在上面、往上翻才看到;保持时正在播放那一行停在中间。
-                // 只在出现时和换排法时定位,开着时切歌不去抢正在看的位置。播放页「接下来」那一面另见 `QueueParkingReposition`。
-                .onAppear {
-                    if revealsCurrent { scrollToCurrent(proxy, anchor: revealAnchor) }
-                }
-                .task {
-                    // 弹出页刚出现时第一下可能还没排好,下一轮再定一次;已经在那儿就不会动。
-                    guard revealsCurrent else { return }
-                    await Task.yield()
+                // 只在打开时(停稳之前)和换排法时定位,开着时切歌不去抢正在看的位置。播放页「接下来」那一面另见 `QueueParkingReposition`。
+                .revealsCurrentQueueEntryOnAppear(revealsCurrent) {
                     scrollToCurrent(proxy, anchor: revealAnchor)
                 }
+                // 半屏队列(iPhone Duo 竖栏)里的行和拖动把手停在竖栏左侧;嵌在播放页右栏时竖栏那一条归播放页自己用。
+                .modifier(QueueVerticalBarFill(isEnabled: !isEmbedded))
                 .onChange(of: order) { _, newOrder in
                     scrollToCurrent(proxy, anchor: newOrder.centersCurrentOnReveal ? .center : .top)
                 }
@@ -857,6 +851,52 @@ struct QueueSectionStack<Header: View, Rows: View>: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+extension View {
+    /// 挂在队列的 ScrollView 上:出现时定位到正在播放(`reveal`),下一轮再定一次,之后到停稳为止
+    /// (`QueueRevealSettling`:用户拖之前、打开后的一小段里)列表的几何每变一次就再定一次。
+    /// `isActive` 为 false(上面没有已播放)时什么也不做,列表本来就停在顶上。
+    func revealsCurrentQueueEntryOnAppear(_ isActive: Bool, reveal: @escaping () -> Void) -> some View {
+        modifier(QueueRevealOnAppear(isActive: isActive, reveal: reveal))
+    }
+}
+
+/// 状态放在这个修饰符自己身上:停稳期间几何变化只让它重算,整张队列不跟着重算。
+private struct QueueRevealOnAppear: ViewModifier {
+    let isActive: Bool
+    let reveal: () -> Void
+
+    @State private var settling = QueueRevealSettling(revealsOnAppear: false)
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: QueueRevealSettling.Geometry.self) { geometry in
+                QueueRevealSettling.Geometry(
+                    containerHeight: Double(geometry.containerSize.height),
+                    contentHeight: Double(geometry.contentSize.height),
+                    topInset: Double(geometry.contentInsets.top),
+                    offset: Double(geometry.contentOffset.y)
+                )
+            } action: { _, geometry in
+                if settling.geometryChanged(to: geometry) { reveal() }
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting { settling.userBeganScrolling() }
+            }
+            .onAppear {
+                settling = QueueRevealSettling(revealsOnAppear: isActive)
+                if isActive { reveal() }
+            }
+            .task {
+                guard isActive else { return }
+                // 弹出页刚出现时第一下可能还没排好,下一轮再定一次;已经在那儿就不会动。
+                await Task.yield()
+                reveal()
+                try? await Task.sleep(for: QueueRevealSettling.window)
+                settling.windowElapsed()
+            }
     }
 }
 

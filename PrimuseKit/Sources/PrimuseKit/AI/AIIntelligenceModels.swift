@@ -1086,7 +1086,7 @@ public struct AIRecommendationPlan: Codable, Hashable, Sendable {
                 .replacingOccurrences(of: "\n", with: " ")
                 .replacingOccurrences(of: "\r", with: " ")
             guard !reason.isEmpty else { continue }
-            let boundedReason = String(reason.prefix(120))
+            let boundedReason = AIOutputLanguage.filtered(String(reason.prefix(120)), languageCode: request.languageCode)
             switch selection.kind {
             case .song:
                 guard songCount < request.maximumResults else { continue }
@@ -1109,9 +1109,9 @@ public struct AIRecommendationPlan: Codable, Hashable, Sendable {
         // that predates albums answers with songs only.
         let tooFewSongs = request.unit.includesSongs && songCount < request.minimumResults
         return AIRecommendationPlan(
-            summary: String(
+            summary: AIOutputLanguage.filtered(String(
                 summary.trimmingCharacters(in: .whitespacesAndNewlines).prefix(180)
-            ),
+            ), languageCode: request.languageCode),
             selections: limitedSelections,
             isPartial: isPartial || tooFewSongs
         )

@@ -141,6 +141,29 @@ public enum CarPlayTopRightAudioInfoStyle: String, Codable, CaseIterable, Identi
     }
 }
 
+extension CarPlayTopRightAudioInfoStyle {
+    /// 设置里给每种样式配的示例:一首 24bit/96kHz 的 FLAC 在车上右上角会写成什么。
+    public var example: String {
+        CarPlayAudioQualityText(song: CarPlayAudioInfoExample.song, transcodePlan: .original).topRightTitle(style: self)
+    }
+}
+
+extension CarPlayNowPlayingAction {
+    /// 音频信息类按钮在车上写什么的示例(同一首 24bit/96kHz 的 FLAC);别的按钮没有。
+    public var audioInfoExample: String? {
+        guard isAudioInfo else { return nil }
+        let quality = CarPlayAudioQualityText(song: CarPlayAudioInfoExample.song, transcodePlan: .original)
+        if self == .audioBadge { return quality.tierLabel }
+        return quality.lines(for: self).joined(separator: " ")
+    }
+}
+
+/// 设置里音频信息类选项的示例用的那首歌。
+enum CarPlayAudioInfoExample {
+    static let song = Song(id: "carplay-audio-info-example", title: "", fileFormat: .flac, filePath: "example.flac",
+                           sourceID: "example", bitRate: 2_304, sampleRate: 96_000, bitDepth: 24)
+}
+
 public enum CarPlayNowPlayingAction: String, Codable, CaseIterable, Identifiable, Sendable {
     case shuffle, repeatMode, like, audioQuality, queue, album, playbackRate, skipBackward, skipForward
     case audioBadge, audioFormat, audioBitRate, audioResolution, songActions, artist
@@ -227,7 +250,9 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
     public var minimalNowPlaying = false
     public var lyricsPosition: CarPlayLyricsPosition = .followPhone
     public var topRightAction: CarPlayTopRightAction = .queue
-    public var topRightAudioInfoStyle: CarPlayTopRightAudioInfoStyle = .specs
+    /// 右上角选了「音频信息」时写什么。默认「音质与规格」(Hi-Res · 24/96、无损 · 16/44.1、MP3 · 320k),
+    /// 和手机播放页进度条下那枚音质标签一样;存在 `topRightAudioInfoDisplay` 键下,旧键见 `init(from:)`。
+    public var topRightAudioInfoStyle: CarPlayTopRightAudioInfoStyle = .badgeAndSpecs
     public var customNowPlayingButtons: [CarPlayNowPlayingAction]?
     public var customSpokenWordButtons: [CarPlayNowPlayingAction]?
     public var pinnedPlaylistIDs: [String] = []
@@ -454,8 +479,14 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
         case browseStyle, sectionOrder, hiddenSections, playsCollectionsDirectly
         case opensNowPlayingOnConnect, opensNowPlayingAfterSelection, minimalNowPlaying
         case customNowPlayingButtons, customSpokenWordButtons
-        case lyricsPosition, topRightAction, topRightAudioInfoStyle
+        case lyricsPosition, topRightAction
+        case topRightAudioInfoStyle = "topRightAudioInfoDisplay"
         case pinnedPlaylistIDs, pinnedFolders, customBlocks, visualStyle, customTabs, siriPresentation
+    }
+
+    /// 11-30 到 12-03 的测试版把右上角样式存在这个键下。
+    private enum LegacyCodingKeys: String, CodingKey {
+        case topRightAudioInfoStyle
     }
 
     public init(from decoder: Decoder) throws {
@@ -483,7 +514,14 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
         minimalNowPlaying = (try? values.decode(Bool.self, forKey: .minimalNowPlaying)) ?? minimalNowPlaying
         lyricsPosition = (try? values.decode(CarPlayLyricsPosition.self, forKey: .lyricsPosition)) ?? lyricsPosition
         topRightAction = (try? values.decode(CarPlayTopRightAction.self, forKey: .topRightAction)) ?? topRightAction
-        topRightAudioInfoStyle = (try? values.decode(CarPlayTopRightAudioInfoStyle.self, forKey: .topRightAudioInfoStyle)) ?? topRightAudioInfoStyle
+        if let style = try? values.decode(CarPlayTopRightAudioInfoStyle.self, forKey: .topRightAudioInfoStyle) {
+            topRightAudioInfoStyle = style
+        } else if let legacy = try? decoder.container(keyedBy: LegacyCodingKeys.self)
+            .decode(CarPlayTopRightAudioInfoStyle.self, forKey: .topRightAudioInfoStyle), legacy != .specs {
+            // 旧键里的「规格摘要」是当时预选的默认值(每次存设置都会写进去),分不出是不是自己选的,
+            // 按新的默认显示音质标识;另外两种只能是自己挑的,照旧。
+            topRightAudioInfoStyle = legacy
+        }
         if let actions = try? values.decode([String].self, forKey: .customNowPlayingButtons) {
             customNowPlayingButtons = actions.compactMap(CarPlayNowPlayingAction.init(rawValue:))
         }
@@ -513,8 +551,54 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - 手机上改「最下面那一排」
+
+extension CarPlayLayoutConfiguration {
+    /// 编辑器里列的那一排:存下的(没存过就是默认那五个);右上角已经是「即将播放」时不列队列键,车上也不摆它。
+    public func editableNowPlayingButtons(isSpokenWord: Bool) -> [CarPlayNowPlayingAction] {
+        nowPlayingButtons(isSpokenWord: isSpokenWord).filter { $0 != .queue || topRightAction != .queue }
+    }
+
+    /// 还能放进这一排的:同一份可选清单里没摆上的,右上角占着的队列键除外。
+    public func addableNowPlayingButtons(isSpokenWord: Bool) -> [CarPlayNowPlayingAction] {
+        let current = editableNowPlayingButtons(isSpokenWord: isSpokenWord)
+        return CarPlayNowPlayingAction.available(isSpokenWord: isSpokenWord).filter {
+            !current.contains($0) && ($0 != .queue || topRightAction != .queue)
+        }
+    }
+
+    /// 点一颗键时列出的选择:它自己在最前(打勾),后面是还能放进来的。五颗都摆满时也能直接换,不必先删一颗。
+    public func nowPlayingButtonReplacements(for action: CarPlayNowPlayingAction, isSpokenWord: Bool) -> [CarPlayNowPlayingAction] {
+        [action] + addableNowPlayingButtons(isSpokenWord: isSpokenWord)
+    }
+
+    /// 把一颗键原地换成另一颗,位置不变;新键已经在这一排里时两颗对调。换不了(同一颗、不在这一排、
+    /// 这份清单里没有、或是右上角占着的队列键)返回 false,什么也不改。
+    @discardableResult
+    public mutating func replaceNowPlayingButton(
+        _ action: CarPlayNowPlayingAction, with replacement: CarPlayNowPlayingAction, isSpokenWord: Bool
+    ) -> Bool {
+        var buttons = editableNowPlayingButtons(isSpokenWord: isSpokenWord)
+        guard action != replacement, let index = buttons.firstIndex(of: action),
+              CarPlayNowPlayingAction.available(isSpokenWord: isSpokenWord).contains(replacement),
+              replacement != .queue || topRightAction != .queue else { return false }
+        if let other = buttons.firstIndex(of: replacement) {
+            buttons.swapAt(index, other)
+        } else {
+            buttons[index] = replacement
+        }
+        setNowPlayingButtons(buttons, isSpokenWord: isSpokenWord)
+        return true
+    }
+}
+
 /// Pure presentation and bitrate-selection policy for the CarPlay Now Playing
 /// audio-quality modal popup (`CPAlertTemplate`).
+///
+/// 「前往专辑」「前往艺人」也放在这里:码率键一个不少地放得下时跟在码率键后面;放不下(能切码率的源
+/// 码率键已占满弹窗)就改成推一页列表 —— 正在播放页上只能再推列表,动作表单和弹窗一样只容几个键。
+/// 能切码率、弹窗却连两个码率键都放不下(车机只给一个键)时,有没有去处都推列表,码率各档在列表里选;
+/// 只有既不能切码率、又没有去处时,才是只带「好」的弹窗。
 public enum CarPlayAudioQualityPopupPolicy {
     public struct Labels: Sendable, Equatable {
         public let original: String
@@ -526,6 +610,8 @@ public enum CarPlayAudioQualityPopupPolicy {
         public let originalFilePrefix: String
         public let outputPrefix: String
         public let fallbackTitle: String
+        public let goToAlbum: String
+        public let goToArtist: String
 
         public init(
             original: String,
@@ -536,7 +622,9 @@ public enum CarPlayAudioQualityPopupPolicy {
             ok: String,
             originalFilePrefix: String,
             outputPrefix: String,
-            fallbackTitle: String
+            fallbackTitle: String,
+            goToAlbum: String,
+            goToArtist: String
         ) {
             self.original = original
             self.kbps320 = kbps320
@@ -547,6 +635,8 @@ public enum CarPlayAudioQualityPopupPolicy {
             self.originalFilePrefix = originalFilePrefix
             self.outputPrefix = outputPrefix
             self.fallbackTitle = fallbackTitle
+            self.goToAlbum = goToAlbum
+            self.goToArtist = goToArtist
         }
 
         public func title(for preference: StreamQualityPreference) -> String {
@@ -563,6 +653,27 @@ public enum CarPlayAudioQualityPopupPolicy {
     public enum ActionKind: Sendable, Equatable {
         case selectQuality(StreamQualityPreference)
         case dismiss
+        case goToAlbum
+        case goToArtist
+    }
+
+    /// 弹窗(`CPAlertTemplate`)还是推一页列表。
+    public enum Layout: Sendable, Equatable {
+        case alert
+        case list
+    }
+
+    /// 当前这首能去哪儿:和点下去走的是同一次读取(车机那边是 `CarPlayNowPlayingNavigationCache.targets`)。
+    public struct Navigation: Sendable, Equatable {
+        public let hasAlbum: Bool
+        public let hasArtist: Bool
+
+        public init(hasAlbum: Bool, hasArtist: Bool) {
+            self.hasAlbum = hasAlbum
+            self.hasArtist = hasArtist
+        }
+
+        public static let none = Self(hasAlbum: false, hasArtist: false)
     }
 
     public struct Action: Sendable, Equatable {
@@ -581,7 +692,9 @@ public enum CarPlayAudioQualityPopupPolicy {
 
     public struct Presentation: Sendable, Equatable {
         public let titleVariants: [String]
+        /// 弹窗时是弹窗上的键;列表时是列表里的行(规格那一行除外,它由 `titleVariants` 给)。
         public let actions: [Action]
+        public var layout: Layout = .alert
     }
 
     public static func presentation(
@@ -590,6 +703,7 @@ public enum CarPlayAudioQualityPopupPolicy {
         supportsBitrateSwitching: Bool,
         activePreference: StreamQualityPreference,
         maximumActionCount: Int,
+        navigation: Navigation = .none,
         labels: Labels
     ) -> Presentation {
         let titles = titleVariants(
@@ -598,25 +712,42 @@ public enum CarPlayAudioQualityPopupPolicy {
             labels: labels
         )
         let limit = max(1, maximumActionCount)
+        func qualityAction(_ preset: StreamQualityPreference) -> Action {
+            let selected = preset == activePreference
+            let baseTitle = labels.title(for: preset)
+            return Action(
+                title: selected ? "✓ \(baseTitle)" : baseTitle,
+                kind: selected ? .dismiss : .selectQuality(preset),
+                isSelected: selected,
+                isCancelStyle: selected
+            )
+        }
         let actions: [Action]
         if supportsBitrateSwitching, limit >= 2 {
-            let presets = horizontalPresets(activePreference: activePreference, limit: limit)
-            actions = presets.map { preset in
-                let selected = preset == activePreference
-                let baseTitle = labels.title(for: preset)
-                return Action(
-                    title: selected ? "✓ \(baseTitle)" : baseTitle,
-                    kind: selected ? .dismiss : .selectQuality(preset),
-                    isSelected: selected,
-                    isCancelStyle: selected
-                )
-            }
+            actions = horizontalPresets(activePreference: activePreference, limit: limit).map(qualityAction)
         } else {
             actions = [
                 Action(title: labels.ok, kind: .dismiss, isSelected: false, isCancelStyle: true)
             ]
         }
-        return Presentation(titleVariants: titles, actions: actions)
+        var destinations: [Action] = []
+        if navigation.hasAlbum {
+            destinations.append(Action(title: labels.goToAlbum, kind: .goToAlbum, isSelected: false, isCancelStyle: false))
+        }
+        if navigation.hasArtist {
+            destinations.append(Action(title: labels.goToArtist, kind: .goToArtist, isSelected: false, isCancelStyle: false))
+        }
+        // 能切码率,弹窗却连两个码率键都放不下:弹窗里只剩「好」,码率选不了,改推列表。
+        let bitrateDoesNotFit = supportsBitrateSwitching && limit < 2
+        guard !destinations.isEmpty || bitrateDoesNotFit else { return Presentation(titleVariants: titles, actions: actions) }
+        // 码率键原样留着、再加上去处还放得下:仍是弹窗。只有「好」时去处排在前面,「好」压最后。
+        if !bitrateDoesNotFit, actions.count + destinations.count <= limit {
+            let combined = supportsBitrateSwitching && limit >= 2 ? actions + destinations : destinations + actions
+            return Presentation(titleVariants: titles, actions: combined)
+        }
+        // 放不下:推一页列表。列表没有弹窗那样的个数限制,码率各档全列出来(当前那档打勾,点了只是返回)。
+        let rows = (supportsBitrateSwitching ? StreamQualityPreference.allCases.map(qualityAction) : []) + destinations
+        return Presentation(titleVariants: titles, actions: rows, layout: .list)
     }
 
     public static func horizontalPresets(

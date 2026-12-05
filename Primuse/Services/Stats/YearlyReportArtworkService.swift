@@ -85,8 +85,7 @@ enum YearlyReportArtworkPack {
         if let local = locateDirectory() { return local }
         #if canImport(BackgroundAssets)
         if #available(iOS 26.4, macOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            let pack = try await AppleHostedAssetPackResolver.assetPack(withID: assetPackID, manager: manager)
-            try await manager.ensureLocalAvailability(of: pack, requireLatestVersion: false)
+            try await AppleHostedAssetPackResolver.ensureLocalAvailability(ofAssetPackWithID: assetPackID, manager: manager, progress: { _ in })
             if let local = locateDirectory() { return local }
         }
         #endif

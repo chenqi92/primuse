@@ -200,9 +200,11 @@ extension PodcastSmartPlaylistStore {
         )
     }
 
+    /// 第一次用到条数时(播客页、车机)排一次后台整算,不在主线程上同步算;算好后照常通知。
     func refreshSummariesIfNeeded() {
         guard !summaryCache.isPrimed else { return }
-        refreshAfterPlaylistEdit(notify: true)
+        guard !playlists.isEmpty else { return publish(summaryCache.emptied()) }
+        scheduleSummaryRefresh(forceFullRecompute: true)
     }
 
     func refreshSummaries(

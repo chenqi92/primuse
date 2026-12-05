@@ -642,10 +642,15 @@ final class WebDAVDirectoryQuotaTests: XCTestCase {
         XCTAssertEqual(fixture.requests.filter { $0.url?.path == "/Music/empty" || $0.url?.path == "/Music/empty/" }.count, 2)
         do { _ = try await source.listFiles(at: "/missing"); XCTFail("Missing directory must retain its path error") }
         catch SourceError.pathNotFound(let path) { XCTAssertEqual(path, "/missing") }
+        // 连接时列过根、账号是好的:某个文件夹回 403 是只有它不让读,扫描跳过它,不当成认证失败。
         do { _ = try await source.listFiles(at: "/denied"); XCTFail("Permission failure must not become a quota") }
-        catch SourceError.authenticationFailed { }
+        catch let error as RemoteLocationUnreadableError { XCTAssertEqual(error.reason, .accessDenied); XCTAssertEqual(error.path, "/denied") }
         _ = try await source.listFiles(at: "/healthy")
         XCTAssertEqual(fixture.requests.count, 6)
+        // 连接时根就回 403:照旧是认证失败。
+        let rootDenied = makeSource(DirectoryQuotaFixture { _ in (403, [:], Data()) }, host: UUID().uuidString + ".invalid")
+        do { try await rootDenied.connect(); XCTFail("A rejected connection stays an authentication failure") }
+        catch SourceError.authenticationFailed { }
         XCTAssertTrue(fixture.requests.allSatisfy { $0.httpMethod == "PROPFIND" && $0.value(forHTTPHeaderField: "Depth") == "1" })
     }
 
@@ -688,6 +693,52 @@ final class WebDAVDirectoryQuotaTests: XCTestCase {
         XCTAssertEqual(files.first?.name, "Track & Song")
         XCTAssertEqual(files.first?.size, 123)
         XCTAssertEqual(files.first?.revision, "fixture")
+    }
+
+    /// 连接时(还没列过)回 401 当场是认证失败;连上以后某个目录回 401:一次列一个、隔 1 秒再试,列出来就行;
+    /// 一直 401 再试两次(1 秒、3 秒)才报认证失败。之后这个连接的列目录同一时间只有一个在服务器上。
+    func testUnauthorizedListingAfterAcceptedCredentialsIsRetriedOneAtATime() async throws {
+        let refused = makeSource(DirectoryQuotaFixture { _ in (401, [:], Data()) }, host: UUID().uuidString + ".invalid")
+        do { try await refused.connect(); XCTFail("Wrong credentials fail at once") } catch SourceError.authenticationFailed { }
+
+        let flakyAttempts = DirectoryAttemptCounter()
+        let fixture = DirectoryQuotaFixture { request in
+            let path = request.url!.path
+            if path.contains("/held") { return nil }
+            if path.contains("/locked") { return (401, [:], Data()) }
+            if path.contains("/flaky"), flakyAttempts.next() == 1 { return (401, [:], Data()) }
+            return DirectoryQuotaFixture.listing(request)
+        }
+        let source = makeSource(fixture, host: UUID().uuidString + ".invalid")
+        try await source.connect()
+        let flaky = Task { try await source.listFiles(at: "/flaky") }
+        try await fixture.clock.waitForSleep(at: 1)
+        fixture.clock.advance(to: 1)
+        let flakyFiles = try await flaky.value
+        XCTAssertTrue(flakyFiles.isEmpty)
+        XCTAssertEqual(flakyAttempts.count, 2)
+
+        let locked = Task { try await source.listFiles(at: "/locked") }
+        try await fixture.clock.waitForSleep(at: 2)
+        fixture.clock.advance(to: 2)
+        try await fixture.clock.waitForSleep(at: 5)
+        fixture.clock.advance(to: 5)
+        do { _ = try await locked.value; XCTFail("Persistent 401 stays an authentication failure") } catch SourceError.authenticationFailed { }
+        XCTAssertEqual(fixture.requests.filter { $0.url!.path.contains("/locked") }.count, 3)
+
+        let before = fixture.requests.count
+        let first = Task { try await source.listFiles(at: "/held-a") }
+        let second = Task { try await source.listFiles(at: "/held-b") }
+        defer { first.cancel(); second.cancel() }
+        try await fixture.waitForRequests(before + 1)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(fixture.requests.count, before + 1, "One directory at a time after a rejection")
+        let admitted = fixture.requests.last!.url!.path.contains("held-a") ? "/Music/held-a" : "/Music/held-b"
+        fixture.releaseHeld(path: admitted)
+        try await fixture.waitForRequests(before + 2)
+        fixture.releaseHeld(path: admitted == "/Music/held-a" ? "/Music/held-b" : "/Music/held-a")
+        _ = try await first.value
+        _ = try await second.value
     }
 
     private func makeSource(_ fixture: DirectoryQuotaFixture, host: String, port: Int? = nil,
@@ -757,6 +808,13 @@ private final class DirectoryQuotaFixture: @unchecked Sendable {
         <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>
         """.utf8))
     }
+}
+
+private final class DirectoryAttemptCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+    func next() -> Int { lock.withLock { value += 1; return value } }
 }
 
 private final class DirectoryQuotaProtocol: URLProtocol, @unchecked Sendable {

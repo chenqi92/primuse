@@ -43,6 +43,8 @@ struct MacSidebar: View {
     private var hiddenLibrarySectionsRawValue = ""
     @AppStorage(PlaylistListOrder.storageKey)
     private var playlistListOrderRawValue = PlaylistListOrder.custom.rawValue
+    @AppStorage(DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
+    private var showsDislikedPlaylist = DislikedSongsPlaylistPolicy.showsInPlaylistListByDefault
     @State private var copyToServerPlaylist: Playlist?
     /// 右键「重命名」的那一个歌单。
     @State private var renamingPlaylist: Playlist?
@@ -254,9 +256,16 @@ struct MacSidebar: View {
 
             // 「我喜欢」就是系统歌单, 像 Apple Music 的「喜爱的歌曲」一样钉在歌单最上面;
             // 下面列歌单时把它滤掉, 不出现两次。
-            item(route: .liked, icon: "heart.fill",
+            item(route: .liked, icon: LikeSymbolStyle.current.filled,
                  title: "sidebar_liked_songs",
                  trailing: countLabel(library.songCount(forPlaylist: MusicLibrary.likedSongsPlaylistID)))
+
+            // 「不喜欢的歌」也是系统歌单, 紧跟在「我喜欢」后面; 有歌、没藏起来时才列。
+            if let disliked = library.listedDislikedPlaylist(showsInPlaylistList: showsDislikedPlaylist) {
+                item(route: .playlist(disliked), icon: "hand.thumbsdown", title: "playlist_disliked_name",
+                     trailing: countLabel(library.dislikedPlaylistEntryCount))
+                .contextMenu { dislikedPlaylistContextMenu(disliked) }
+            }
 
             // 智能歌单排在普通歌单上面 (跟歌单总览页的分区顺序一致)。侧栏只列前
             // 几个保持节奏, 全部歌单从末尾「查看全部」进总览页。
@@ -611,6 +620,24 @@ struct MacSidebar: View {
         }
     }
 
+    /// 「不喜欢的歌」: 能打开、播放、同步到服务器、从侧栏藏起来; 不能改名、删除。
+    @ViewBuilder
+    private func dislikedPlaylistContextMenu(_ playlist: Playlist) -> some View {
+        let isEmpty = library.songCount(forPlaylist: playlist.id) == 0
+        Button { select(.playlist(playlist)) } label: { Label("open", systemImage: "arrow.right.circle") }
+        Button { playPlaylist(playlist) } label: { Label("play_all", systemImage: "play.fill") }
+            .disabled(isEmpty)
+        Button { playPlaylist(playlist, shuffled: true) } label: { Label("shuffle", systemImage: "shuffle") }
+            .disabled(isEmpty)
+        if ServerPlaylistCopyService.hasTarget(for: playlist.id, sourcesStore: sourcesStore) {
+            Button { copyToServerPlaylist = playlist } label: {
+                Label("server_playlist_copy_action", systemImage: "server.rack")
+            }
+        }
+        Divider()
+        DislikedPlaylistHideButton()
+    }
+
     @ViewBuilder
     private func smartPlaylistContextMenu(for smart: SmartPlaylist) -> some View {
         // 右键菜单在侧栏建行时就整个构造: 只看有没有能播的(目录可读时用后台在目录上算好的那份,
@@ -711,7 +738,7 @@ struct MacSidebar: View {
     }
 
     private func canDeletePlaylist(_ playlistID: String) -> Bool {
-        playlistID != MusicLibrary.likedSongsPlaylistID
+        !MusicLibrary.isSystemPlaylist(playlistID)
     }
 
     private func deletePlaylist(_ playlist: Playlist) {

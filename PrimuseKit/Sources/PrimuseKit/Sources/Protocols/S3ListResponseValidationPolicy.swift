@@ -72,6 +72,12 @@ public enum S3ErrorResponseClassifier {
         return credentialRejectionCodes.contains(code)
     }
 
+    /// 列目录回 403 `AccessDenied`、列的又不是桶根：密钥是好的（桶根列得出来），只是访问策略不让列这个前缀。
+    /// 扫描跳过这个文件夹；桶根被拒、没有错误码、错误码说的是密钥或签名的，照旧算凭据被拒。
+    public static func deniesOnlyPrefix(statusCode: Int, code: String?, prefix: String) -> Bool {
+        statusCode == 403 && code == "AccessDenied" && !prefix.isEmpty
+    }
+
     private static let credentialRejectionCodes: Set<String> = [
         "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch", "InvalidToken", "ExpiredToken",
         "TokenRefreshRequired", "InvalidSecurity", "Unauthorized", "InvalidClientTokenId",

@@ -11,6 +11,10 @@ actor TVWebDAVDirectoryLister: TVDirectoryLister {
     private let quota: RequestQuota
     private let registry: RequestQuotaRegistry
     private let timing: RequestExecutor.Timing
+    /// 这个列表器已经用这套账号密码成功列过目录(之后的 401 先当成服务器一时拒绝,见 `WebDAVDirectoryRejectionPolicy`)。
+    private var hasListed = false
+    /// 服务器无故回过 401 之后一次只列一个目录;nil = 照常并发。
+    private var turns: WebDAVDirectoryListingTurns?
 
     init?(source: MusicSource, credential: SourceCredential?,
           sessionConfiguration: @Sendable () -> URLSessionConfiguration = { .ephemeral },
@@ -67,7 +71,7 @@ actor TVWebDAVDirectoryLister: TVDirectoryLister {
         <D:propfind xmlns:D="DAV:"><D:prop><D:displayname/><D:resourcetype/>
         <D:getcontentlength/><D:getlastmodified/><D:getetag/></D:prop></D:propfind>
         """.utf8)
-        let data = try await directoryData(for: request, path: path)
+        let data = try await admittedDirectoryData(for: request, path: path)
         try Task.checkCancellation()
         let policy = WebDAVPathPolicy(basePath: baseURL.path)
         let entries = try WebDAVMultistatusParser.parse(data).compactMap { entry -> (WebDAVMultistatusEntry, String)? in
@@ -88,6 +92,35 @@ actor TVWebDAVDirectoryLister: TVDirectoryLister {
         }.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
     }
 
+    /// 同手机端 `WebDAVSource.listFiles`:列过目录之后某个目录回 401,改成一次列一个、隔一会儿再试,试满仍是 401 才算认证失败。
+    private func admittedDirectoryData(for request: URLRequest, path: String) async throws -> Data {
+        var rejections = 0
+        while true {
+            let current = turns
+            try await current?.acquire()
+            do {
+                let data = try await directoryData(for: request, path: path)
+                await current?.release()
+                hasListed = true
+                return data
+            } catch is TVWebDAVUnauthorized {
+                await current?.release()
+                guard let delay = WebDAVDirectoryRejectionPolicy.retryDelay(
+                    credentialsAcceptedOnThisConnection: hasListed, completedRetries: rejections
+                ) else { throw SourceError.authenticationFailed }
+                rejections += 1
+                if turns == nil {
+                    turns = WebDAVDirectoryListingTurns()
+                    plog("⚠️ TV WebDAV answered 401 to a directory listing after listing with the same credentials; listing one directory at a time and retrying")
+                }
+                try await timing.sleep(delay)
+            } catch {
+                await current?.release()
+                throw error
+            }
+        }
+    }
+
     private func directoryData(for request: URLRequest, path: String) async throws -> Data {
         let deadline = timing.now() + quota.service.policy.timeout
         var completedWaits = 0
@@ -106,7 +139,12 @@ actor TVWebDAVDirectoryLister: TVDirectoryLister {
                         for: request, session: session, maximumBytes: 16 * 1024 * 1024
                     )
                     guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-                    if http.statusCode == 401 || http.statusCode == 403 { throw SourceError.authenticationFailed }
+                    if http.statusCode == 401 { throw TVWebDAVUnauthorized() }
+                    // 根以下的文件夹回 403:账号是好的,只是这个文件夹不让读,扫描跳过它(和 iPhone、Mac 一样);根被拒照旧算认证失败。
+                    if http.statusCode == 403, !path.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")).isEmpty {
+                        throw RemoteLocationUnreadableError.accessDenied(path)
+                    }
+                    if http.statusCode == 403 { throw SourceError.authenticationFailed }
                     if http.statusCode == 404 { throw SourceError.pathNotFound(path) }
                     guard (200...299).contains(http.statusCode) else {
                         throw WebDAVDirectoryRequestPolicy.failure(
@@ -132,6 +170,9 @@ actor TVWebDAVDirectoryLister: TVDirectoryLister {
         }
     }
 }
+
+/// 列目录回 401:`admittedDirectoryData` 据此决定再不再试。
+private struct TVWebDAVUnauthorized: Error {}
 
 private final class TVWebDAVSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let baseURL: URL

@@ -941,7 +941,7 @@ struct MacImmersivePlayerView: View {
                     Task { await libraryActions.perform(.like(!liked), song: song, library: library) }
                 }
             } label: {
-                Image(systemName: liked ? "heart.fill" : "heart")
+                Image(systemName: LikeSymbolStyle.current.symbol(isLiked: liked))
                     .font(.system(size: diameter * 14 / 36, weight: .medium))
                     .foregroundStyle(liked ? artworkPalette.primary : chromeInk.opacity(0.88))
                     .contentTransition(.symbolEffect(.replace))
@@ -1399,7 +1399,7 @@ struct MacImmersivePlayerView: View {
 
     private func albumFlowSubtitle(for song: Song) -> String {
         let artist = library.artistDisplayName(for: song)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let album = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let album = song.albumDisplayTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return [
             isPlaceholderMetadata(artist, localizedKey: "unknown_artist") ? "" : artist,
             isPlaceholderMetadata(album, localizedKey: "unknown_album") ? "" : album,
@@ -1660,7 +1660,7 @@ struct MacImmersivePlayerView: View {
         #if DEBUG
         if usesDemoEvidenceContent { return ImmersiveDemoContent.album }
         #endif
-        let value = player.currentSong?.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let value = player.currentSong?.albumDisplayTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return isPlaceholderMetadata(value, localizedKey: "unknown_album") ? "" : value
     }
 

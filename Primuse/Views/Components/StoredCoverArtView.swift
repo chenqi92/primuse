@@ -135,7 +135,7 @@ private struct QuickAccessCustomArtworkView: View {
         case .playlist(let playlist):
             PlaylistArtworkView(
                 playlist: playlist, size: size, cornerRadius: 0,
-                placeholderIcon: playlist.id == MusicLibrary.likedSongsPlaylistID ? "heart.fill" : "music.note.list"
+                placeholderIcon: playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled : "music.note.list"
             )
         }
     }

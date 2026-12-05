@@ -665,6 +665,7 @@
 "source_connection_path_prefix" = "Prefiks ścieżki (opcjonalnie)";
 "source_connection_public_address" = "Adres publiczny lub adres URL zwrotnego serwera proxy";
 "source_connection_public_direct" = "Adres publiczny";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_hint" = "Adres publiczny i odwrotne proxy to ta sama metoda bezpośrednia, z własnym portem i opcjonalnym prefiksem ścieżki.";
 "source_connection_public_port" = "Port publiczny";
 "source_connection_remote_method" = "Metoda zdalna";
@@ -1094,3 +1095,6 @@
 "server_identity_diag_first_use" = "Pierwsze połączenie z tym adresem. Po zalogowaniu Primuse zapamięta ten serwer.";
 "server_identity_diag_match" = "To ten sam serwer co wcześniej.";
 "server_identity_diag_mismatch_suggestion" = "Jeśli serwer został wymieniony lub ponownie zainstalowany, wybierz „Ufaj temu serwerowi” w źródle. W przeciwnym razie połącz się z własnej sieci lub przez adres publiczny.";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Twojej biblioteki nie ma jeszcze w iCloud. Otwórz Primuse na iPhonie lub Macu, aby dokończyć wysyłanie — Apple TV pobierze ją automatycznie.";
+"ext.tv.settings.snapshotMissing" = "Brak biblioteki w iCloud — otwórz Primuse na iPhonie lub Macu, aby ją wysłać";

@@ -19,6 +19,19 @@ struct CatalogLibraryQueueRequest: Sendable {
     var playableOnly: Bool = true
     /// `leadingIDs` 的第一首必须还在可见曲库里,不在就什么也不放(Spotlight / 快捷操作点歌)。
     var requiresFirstLeadingSong = false
+    /// 起点是用户点的那一首:它排不进队列、或此刻放不了时不改放别的歌(`play(queue:startsAtChosenSong:)`)。
+    var startsAtChosenSong = false
+}
+
+extension CatalogLibraryQueueRequest {
+    /// 点的这一首先放,其余音乐(去掉 `excludedIDs`)随机接在后面(首页顶部封面轮播)。
+    /// 点的那首已经不在可见曲库里、或此刻放不了时什么也不放,不从整库里随机放起别的歌。
+    static func chosenSongThenShuffledMusic(_ songID: String, excludedIDs: Set<String>) -> CatalogLibraryQueueRequest {
+        CatalogLibraryQueueRequest(
+            leadingIDs: [songID], order: .shuffledAfterStart, kinds: [.music], excludedIDs: excludedIDs,
+            requiresFirstLeadingSong: true, startsAtChosenSong: true
+        )
+    }
 }
 
 /// `planLibraryQueue` 的结果。
@@ -165,6 +178,7 @@ extension LibraryCatalogReader {
             },
             resolve: { id -> String? in id },
             linkGraph: linkGraph,
+            keepsRequestedStart: request.startsAtChosenSong,
             shuffleInPlace: { list in
                 if let weighting {
                     list = weighting.shuffled(ids: list, sparseWeights: weights)
@@ -184,7 +198,12 @@ extension LibraryCatalogReader {
         songs.reserveCapacity(window.count)
         var selected: Int?
         for (offset, id) in window.enumerated() {
-            guard let song = resolved[id] else { continue }
+            guard let song = resolved[id] else {
+                if request.startsAtChosenSong, request.order != .shuffled, offset == planned.selectedIndex {
+                    return .missingFirstLeadingSong
+                }
+                continue
+            }
             if selected == nil, offset >= planned.selectedIndex { selected = songs.count }
             songs.append(song)
         }

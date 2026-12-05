@@ -2347,7 +2347,7 @@ struct SearchView: View {
             subtitle = "\(LibraryCountText.albums(artist.albumCount)) · \(LibraryCountText.songs(artist.songCount))"
             kind = "search_top_match_kind_artist"
         case .album(let album):
-            title = album.title
+            title = album.displayTitle
             subtitle = [album.artistName, album.year.map(String.init)]
                 .compactMap { $0 }
                 .filter { !$0.isEmpty }
@@ -2444,7 +2444,7 @@ struct SearchView: View {
             case .album(let album):
                 NavigationLink(value: album) {
                     macTopCard(
-                        title: album.title,
+                        title: album.displayTitle,
                         subtitle: [album.artistName ?? "", String(localized: "tab_albums")]
                             .filter { !$0.isEmpty }
                             .joined(separator: " · "),
@@ -3201,7 +3201,7 @@ struct SearchView: View {
                     AlbumArtworkView(album: album, cornerRadius: 10)
                         .aspectRatio(1, contentMode: .fit)
                         .searchRecommendationOverlay(isRecommended: intelligentAlbumIDs.contains(album.id))
-                    Text(album.title)
+                    Text(album.displayTitle)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(PMColor.text)
                         .lineLimit(1)
@@ -4041,10 +4041,10 @@ struct SearchView: View {
     }
 
     private func playServerSearchHit(_ hit: ServerSearchHit) {
-        let queue = visibleServerSearchHits.map(\.song)
-        let index = visibleServerSearchHits.firstIndex(where: { $0.id == hit.id }) ?? 0
+        let index = visibleServerSearchHits.firstIndex(where: { $0.id == hit.id })
+        let queue = index == nil ? [hit.song] : visibleServerSearchHits.map(\.song)
         addRecentSearch(searchText)
-        Task { await player.play(queue: queue.isEmpty ? [hit.song] : queue, startingAt: index) }
+        Task { await player.play(queue: queue, startingAt: index ?? 0, startsAtChosenSong: true) }
     }
 
     private func insertServerSearchHitNext(_ hit: ServerSearchHit) {
@@ -4605,7 +4605,7 @@ struct SearchView: View {
                 Button {
                     likeAppleMusicSong(song)
                 } label: {
-                    Label(String(localized: "a11y_like"), systemImage: "heart")
+                    Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
                 }
                 Button {
                     addAppleMusicSongToLibrary(song)
@@ -5469,7 +5469,7 @@ struct SearchView: View {
                 library.likeSongs(songs.map(\.id))
             } label: {
                 Label(String(format: String(localized: allLiked ? "search_all_songs_liked_format" : "search_like_all_songs_format"), songs.count),
-                      systemImage: allLiked ? "heart.fill" : "heart")
+                      systemImage: LikeSymbolStyle.current.symbol(isLiked: allLiked))
             }
             .disabled(allLiked)
             Button {

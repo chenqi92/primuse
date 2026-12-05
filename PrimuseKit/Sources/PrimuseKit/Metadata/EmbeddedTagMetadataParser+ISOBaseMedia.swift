@@ -1,6 +1,6 @@
 import Foundation
 
-// MP4 / ISO base media (`moov` > `udta`/`meta` > `ilst`) comment, mood, language, composer and BPM items.
+// MP4 / ISO base media (`moov` > `udta`/`meta` > `ilst`) comment, mood, language, composer, BPM and album version items.
 extension EmbeddedTagMetadataParser {
     static func parseISOBaseMediaTags(head: Data, tail: Data?) -> EmbeddedTagMetadata? {
         var out = EmbeddedTagMetadata()
@@ -63,6 +63,8 @@ extension EmbeddedTagMetadataParser {
         case "COMMENT", "DESCRIPTION":
             if let c = cleanComment(texts[0]) { out.comment = out.comment ?? c }
         case "BPM", "TEMPO": out.bpm = out.bpm ?? parsedBPM(texts[0])
+        case let key where AlbumVersionPolicy.tagKeys.contains(key):
+            out.albumVersion = out.albumVersion ?? AlbumVersionPolicy.normalized(texts[0])
         default: break
         }
     }

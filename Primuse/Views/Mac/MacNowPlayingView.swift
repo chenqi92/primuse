@@ -123,7 +123,6 @@ struct MacNowPlayingView: View {
     @State private var preferences = MacUIPreferences.shared
     @State private var libraryActions = NowPlayingLibraryActions()
     @State private var showsAudioDetails = false
-    @State private var commentServerStore = CommentAPIServerStore.shared
     @State private var showComments = false
     @AppStorage(FullscreenPlayerEffect.storageKey)
     private var fullscreenPlayerEffectRawValue = FullscreenPlayerEffect.defaultValue.rawValue
@@ -2025,7 +2024,7 @@ struct MacNowPlayingView: View {
             // Heart —— 有声书的每个文件也能加进「我喜欢」;播客单集记在播客自己的喜欢里。
             if player.currentSong != nil {
                 Button { toggleLikedCurrent() } label: {
-                    circleIcon(isCurrentLiked ? "heart.fill" : "heart",
+                    circleIcon(LikeSymbolStyle.current.symbol(isLiked: isCurrentLiked),
                                tint: isCurrentLiked ? theme.onAccent : nil,
                                fill: isCurrentLiked ? theme.accentColor : nil)
                         .contentTransition(.symbolEffect(.replace))
@@ -2073,8 +2072,8 @@ struct MacNowPlayingView: View {
                 .disabled(player.isLoading)
             }
 
-            // 评论入口：仅在配置并启用评论 API 服务且当前为音乐时展示。
-            if commentServerStore.hasEnabledServers, !isSpokenWord, !player.isLiveRadio, player.currentSong != nil {
+            // 评论入口：配了评论 API 服务或开着「评分与评论」、而且当前为音乐时展示。
+            SongCommentsEntryGate(isEligible: !isSpokenWord && !player.isLiveRadio && player.currentSong != nil) {
                 Button {
                     showComments = true
                 } label: {
@@ -3122,7 +3121,7 @@ private struct MacNowPlayingMetadata: View {
                 }
                 .font(artistFont)
             }
-            if showsAlbumLine, let title = trimmed(song.albumTitle) {
+            if showsAlbumLine, let title = trimmed(song.albumDisplayTitle) {
                 albumLine(title)
                     .font(albumFont)
             }

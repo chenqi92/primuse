@@ -1323,6 +1323,19 @@ extension AppleMusicLibraryService {
         return lines
     }
 
+    /// 用户自己导入、不在云端也没有 DRM 的歌在本机的文件。Primuse 直接播放它:
+    /// 交给 MusicKit 时声音出自系统播放服务, 系统录屏录不到。
+    func importedFilePlaybackURL(for song: PrimuseKit.Song) async -> URL? {
+        await ensureLocalFileProvenanceLoaded()
+        return loadedImportedFilePlaybackURL(for: song)
+    }
+
+    /// 同上, 只查已经读进来的媒体库, 不触发读取。
+    func loadedImportedFilePlaybackURL(for song: PrimuseKit.Song) -> URL? {
+        guard song.sourceID == Self.systemSourceID else { return nil }
+        return localFile(for: song)?.assetURL
+    }
+
     /// 先读导入封面缓存，再查系统媒体条目及已匹配的音频文件。能使用 ArtworkImage
     /// 的调用方在 MusicKit 已提供封面时跳过后两步。
     func importedArtworkData(songID: String, amID: String, skipIfMusicKitArtworkExists: Bool = true) async -> Data? {

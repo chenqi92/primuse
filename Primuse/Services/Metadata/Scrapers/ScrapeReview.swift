@@ -174,6 +174,19 @@ struct ScrapeReviewCatalog: Sendable {
         }
     }
 
+    /// 边搜边显示时并进同一次搜索后来的一份（每份都是到那时为止的全部）：新值照 `merge` 加进来，
+    /// 同一张图后来下载好了就换成带图的那份，推荐跟着新的一份走。
+    mutating func absorb(_ snapshot: ScrapeReviewCatalog) {
+        merge(snapshot)
+        for option in snapshot.options[.cover] ?? [] {
+            guard case .cover(let cover) = option.value, cover.data != nil,
+                  let index = options[.cover]?.firstIndex(where: { $0.id == option.id }),
+                  case .cover(let existing)? = options[.cover]?[index].value, existing.data == nil else { continue }
+            options[.cover]?[index].value = option.value
+        }
+        recommended.merge(snapshot.recommended) { _, latest in latest }
+    }
+
     mutating func includeLocalResults(original: Song, updated: Song, fields: Set<ScrapeField>, cover: Data?, lyrics: [LyricLine]?) {
         for field in fields.intersection(ScrapeField.tags) {
             guard recommended[field] == nil, let value = field.text(in: updated.scrapeFields),
@@ -242,24 +255,45 @@ struct ScrapeReviewDraft: Sendable {
     private(set) var catalog: ScrapeReviewCatalog
     private(set) var fields: [ScrapeField]
     private(set) var selected: [ScrapeField: String]
-    private let initial: [ScrapeField: String]
+    private var initial: [ScrapeField: String]
     private let requested: Set<ScrapeField>
+    /// 刮削规则允许预选的字段，默认勾选只在这些字段里出。
+    private let preselectable: Set<ScrapeField>
 
     init(song: Song, catalog: ScrapeReviewCatalog, request: ScrapeFieldRequest, defaults: ScrapeFieldRequest) {
         original = song
         self.catalog = catalog
         requested = request.fields
+        preselectable = defaults.fields
         fields = ScrapeField.reviewOrder.filter { request.fields.contains($0) && catalog.options[$0]?.isEmpty == false }
         var picks: [ScrapeField: String] = [:]
-        for field in fields where defaults.fields.contains(field) {
-            if field == .cover && song.isCueTrack { continue }
-            guard let id = catalog.recommended[field],
-                  catalog.options[field]?.contains(where: { $0.id == id }) == true,
-                  field.text(in: song.scrapeFields) != id else { continue }
-            picks[field] = id
+        for field in fields {
+            picks[field] = Self.defaultPick(for: field, song: song, catalog: catalog, preselectable: defaults.fields)
         }
         selected = picks
         initial = picks
+    }
+
+    /// 默认勾选推荐的那一项：规则允许预选、选项里有它、和这首歌现在的不一样（CUE 分轨不预选封面）。
+    private static func defaultPick(for field: ScrapeField, song: Song, catalog: ScrapeReviewCatalog,
+                                    preselectable: Set<ScrapeField>) -> String? {
+        guard preselectable.contains(field), !(field == .cover && song.isCueTrack),
+              let id = catalog.recommended[field], catalog.options[field]?.contains(where: { $0.id == id }) == true,
+              field.text(in: song.scrapeFields) != id else { return nil }
+        return id
+    }
+
+    /// 边搜边显示：并进同一次搜索后来、更全的一份（最后一份就是搜完的结果）。选项只加不删，推荐跟着新的一份；
+    /// 用户没改过的字段，默认勾选跟着推荐走，用户改过的一律不动。不是这次搜索的不并。
+    mutating func absorb(_ snapshot: ScrapeReviewCatalog) {
+        guard let session = snapshot.session, catalog.session?.id == session.id else { return }
+        catalog.absorb(snapshot)
+        fields = ScrapeField.reviewOrder.filter { requested.contains($0) && catalog.options[$0]?.isEmpty == false }
+        for field in fields where !isEdited(field) {
+            let pick = Self.defaultPick(for: field, song: original, catalog: catalog, preselectable: preselectable)
+            selected[field] = pick
+            initial[field] = pick
+        }
     }
 
     var isEdited: Bool { selected != initial }

@@ -434,7 +434,7 @@ enum AmbientSoundPlayback {
         let songs = queue.contains(where: { $0.id == song.id }) ? queue : [song]
         let index = songs.firstIndex(where: { $0.id == song.id }) ?? 0
         Task {
-            await player.play(queue: songs, startingAt: index)
+            await player.play(queue: songs, startingAt: index, startsAtChosenSong: true)
             if let timerMinutes, timerMinutes > 0 {
                 player.scheduleSleep(minutes: timerMinutes)
             }

@@ -518,7 +518,7 @@ actor OpenAICompatibleProvider: AISemanticSearchProviding, AIEmbeddingProviding,
             return []
         }
         let output = try await generateText(
-            instructions: TagCleanupAIExchange.instructions,
+            instructions: AIOutputLanguage.instructions(TagCleanupAIExchange.instructions, languageCode: languageCode, fields: "every reason"),
             input: payload.json,
             maximumTokens: 4_000
         )
@@ -539,7 +539,7 @@ actor OpenAICompatibleProvider: AISemanticSearchProviding, AIEmbeddingProviding,
     ) async throws -> [SongDiscoverySuggestion] {
         guard let payload = SongDiscoveryAIExchange.payloadJSON(request) else { return [] }
         let output = try await generateText(
-            instructions: SongDiscoveryAIExchange.instructions,
+            instructions: AIOutputLanguage.instructions(SongDiscoveryAIExchange.instructions, languageCode: request.languageCode, fields: "every reason"),
             input: payload,
             maximumTokens: 3_000
         )
@@ -559,7 +559,7 @@ actor OpenAICompatibleProvider: AISemanticSearchProviding, AIEmbeddingProviding,
     ) async throws -> [ListeningIntentAIExchange.Draft] {
         guard let payload = ListeningIntentAIExchange.payloadJSON(request) else { return [] }
         let output = try await generateText(
-            instructions: ListeningIntentAIExchange.instructions,
+            instructions: AIOutputLanguage.instructions(ListeningIntentAIExchange.instructions, languageCode: request.language, fields: "every title"),
             input: payload,
             maximumTokens: 1_500
         )
@@ -577,7 +577,7 @@ actor OpenAICompatibleProvider: AISemanticSearchProviding, AIEmbeddingProviding,
             throw OpenAICompatibleProviderError.invalidResponse
         }
         let output = try await generateText(
-            instructions: LibraryInsightAIExchange.instructions,
+            instructions: AIOutputLanguage.instructions(LibraryInsightAIExchange.instructions, languageCode: request.languageCode, fields: "the summary and every tag"),
             input: payload,
             maximumTokens: 900
         )
@@ -597,7 +597,7 @@ actor OpenAICompatibleProvider: AISemanticSearchProviding, AIEmbeddingProviding,
                         answer = try await generate(backend, request)
                     } else {
                         let input = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
-                        let output = try await appleIntelligence.generate(backend, SpokenChapterGeneration.instructions, input, 4_000)
+                        let output = try await appleIntelligence.generate(backend, SpokenChapterGeneration.localizedInstructions(for: request), input, 4_000)
                         answer = try SpokenChapterGeneration.decode(output, for: request)
                     }
                     return try SpokenChapterGeneration.validate(answer, for: request)
@@ -612,7 +612,7 @@ actor OpenAICompatibleProvider: AISemanticSearchProviding, AIEmbeddingProviding,
         }
         let input = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
         let output = try await generateText(
-            instructions: SpokenChapterGeneration.instructions, input: input, maximumTokens: 4_000
+            instructions: SpokenChapterGeneration.localizedInstructions(for: request), input: input, maximumTokens: 4_000
         )
         return try SpokenChapterGeneration.decode(output, for: request)
     }
@@ -624,7 +624,7 @@ actor OpenAICompatibleProvider: AISemanticSearchProviding, AIEmbeddingProviding,
             throw OpenAICompatibleProviderError.invalidResponse
         }
         let output = try await generateText(
-            instructions: ListeningMoodAIExchange.instructions,
+            instructions: AIOutputLanguage.instructions(ListeningMoodAIExchange.instructions, languageCode: request.languageCode, fields: "the title, the summary and every keyword"),
             input: payload,
             maximumTokens: 700
         )
@@ -771,7 +771,7 @@ actor OpenAICompatibleProvider: AISemanticSearchProviding, AIEmbeddingProviding,
         // 每条带一句推荐语;AI 歌单一次要 25 首时 1200 不够写完。
         let selectionCount = request.maximumResults + request.maximumAlbumResults
         let output = try await generatedText(
-            instructions: instructions,
+            instructions: AIOutputLanguage.instructions(instructions, languageCode: request.languageCode, fields: "the summary and every reason"),
             input: input,
             maximumTokens: min(2_400, max(1_200, 300 + selectionCount * 60)),
             streamingArrayKeys: onSelection == nil ? nil : streamingKeys
@@ -1780,12 +1780,7 @@ actor OpenAICompatibleProvider: AISemanticSearchProviding, AIEmbeddingProviding,
     possible and never fewer than minimum_results. Return only one JSON object shaped as
     {"summary":"...","recommendations":[{"id":"c0","reason":"..."}]}.
     Preserve candidate ids exactly, never invent an id, and keep each reason
-    concise. Write the summary and every reason only in the language given by
-    the language field, a BCP 47 tag whose script is binding: zh-Hans means
-    Simplified Chinese and zh-Hant means Traditional Chinese. Never switch to
-    the language or script of song titles, artists, genres, or lyrics; keep
-    names as they are written. Do not mention private data,
-    scoring, files, prompts, or the model.
+    concise. Do not mention private data, scoring, files, prompts, or the model.
     """
 
     private static let albumRecommendationInstructions = """

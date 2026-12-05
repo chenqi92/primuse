@@ -148,7 +148,7 @@ struct MacContentView: View {
     @State private var savedSidebarCollapsed: Bool = false
     @State var nowPlayingPresented = false
     @State var queuePresented = false
-    @State private var isWindowFullScreen = false
+    @State var isWindowFullScreen = false
     @State private var hostWindow: NSWindow?
     @State private var searchText = ""
     @State private var songLocationRequest: SongLibraryLocationRequest?
@@ -176,7 +176,7 @@ struct MacContentView: View {
     @State private var showsListeningStats = false
     @State var tagEditorSong: Song?
     /// 底栏「全屏播放」键开出来的效果面板,点哪一张就带着它进全屏播放。全屏播放页自己带一份。
-    @State private var showsFullscreenEffectPicker = false
+    @State var showsFullscreenEffectPicker = false
     /// 进全屏播放之前停在哪儿(播放页开没开、窗口本来是不是全屏、右侧面板)。退出时照着回去;
     /// 不是从「全屏播放」进的全屏(绿灯、系统菜单)没有这一份。只在事件里读写,body 不读。
     @State private var fullScreenPlayerReturnPoint: MacFullScreenPlayerPolicy.ReturnPoint?
@@ -369,6 +369,7 @@ struct MacContentView: View {
                     .zIndex(2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .macSwipeNavigationSurface(handler: mainWindowNavigationHandler)
                 .modifier(MacPanelCommandReceiver(
                     onOpenTool: { activeTool = $0 },
                     onToggleRecommendations: toggleRecommendationsPanel,
@@ -583,6 +584,9 @@ struct MacContentView: View {
             // 歌单总览页已移除 (侧栏已直接列出全部歌单 + 智能歌单)。删除当前歌单后
             // 回到首页, 而不是再跳那个不稳定的总览页。
             selectRoute(.home)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseSelectPlaylistRoute)) { note in
+            if let playlist = note.object as? Playlist { selectRoute(.playlist(playlist)) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseSelectRadio)) { _ in
             selectRoute(.section(.radio))
@@ -1004,7 +1008,7 @@ struct MacContentView: View {
             // 目录可读时由目录确认这首还在可见曲库里、整库那一段(全部可见内容)也在目录里拼;
             // 否则照旧查内存模型。
             let request = CatalogLibraryQueueRequest(
-                leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true
+                leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true, startsAtChosenSong: true
             )
             Task {
                 _ = await player.playLibraryFromCatalog(request, caller: "Spotlight")
@@ -1136,6 +1140,9 @@ struct MacContentView: View {
             return .section(section)
         }
         if let playlistID = identifier(in: persistedID, after: "playlist:") {
+            if playlistID == MusicLibrary.dislikedSongsPlaylistID, library.dislikedPlaylistEntryCount > 0 {
+                return .playlist(library.dislikedPlaylistForDisplay)
+            }
             guard let playlist = library.playlists.first(where: { $0.id == playlistID }) else {
                 return .section(.playlists)
             }

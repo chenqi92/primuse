@@ -12,12 +12,38 @@ extension PlaylistDetailView {
     /// 导出歌单文件:没超过上限时就是眼前这一列(按看到的顺序);超过时分批读全部可见成员(歌单顺序)逐批写进文件,
     /// 不把整张歌单装进数组。读不出来时导出失败并提示,不会导出一份缺了后半的文件。
     func exportedFile(of target: Playlist, format: PlaylistExporter.Format) throws -> URL {
+        if format == .csv { return try exportedCSV(of: target) }
         guard exceedsMaterializationLimit else {
             return try PlaylistExporter.export(playlist: target, songs: songs, format: format, sourcesStore: sourcesStore)
         }
         let playlistID = playlist.id
         let library = library
         return try PlaylistExporter.export(playlist: target, format: format, sourcesStore: sourcesStore) { visit in
+            library.forEachPlaylistSongBatch(playlistID, visit)
+        }
+    }
+
+    /// CSV 连同置灰的占位一起写,先后同眼前这一列;ISRC 有才写(「不喜欢」里标记时记下的快照、占位带着的)。
+    /// 歌单超过一批的上限时歌按歌单先后分批写,占位接在最后。
+    private func exportedCSV(of target: Playlist) throws -> URL {
+        let library = library
+        let isrc: (String) -> String? = { library.dislikedSongSnapshot(songID: $0)?.isrc }
+        guard exceedsMaterializationLimit else {
+            let rows = orderedEntries.map { entry -> PlaylistCSVExport.Row in
+                switch entry {
+                case .song(let song): PlaylistExporter.csvRow(for: song, isrc: isrc(song.id))
+                case .pending(let pending): PlaylistExporter.csvRow(for: pending)
+                }
+            }
+            return try PlaylistExporter.exportCSV(playlist: target, rows: rows)
+        }
+        let playlistID = playlist.id
+        let pending = library.rawSongIDs(forPlaylist: playlistID)
+            .filter(PlaylistPendingEntry.isPendingID)
+            .compactMap { library.pendingEntry(id: $0).map(PlaylistExporter.csvRow(for:)) }
+        return try PlaylistExporter.export(
+            playlist: target, format: .csv, sourcesStore: sourcesStore, csvISRC: isrc, csvTrailingRows: pending
+        ) { visit in
             library.forEachPlaylistSongBatch(playlistID, visit)
         }
     }
@@ -69,6 +95,6 @@ extension PlaylistDetailView {
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         // 从歌单里点一首也是在放这个歌单, 捐歌单而不是这一首。
         SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: false)
-        Task { await player.play(queue: queue, startingAt: index, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
     }
 }

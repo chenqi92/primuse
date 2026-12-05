@@ -2826,7 +2826,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
 
     private func fetchEmbyFavoriteSnapshot() async throws -> ServerFavoriteSnapshot {
         guard let userID else { throw SourceError.authenticationFailed }
-        // 只要 Id，逐条读：一首收藏的别的字段写怪了不该让整份收藏读不出来。
+        // 只要 Id，逐条读：一首收藏的别的字段写怪了不该让整份收藏读不出来。不记收藏时间，按入库先后、早的在前（`ServerFavoriteOrderPolicy`）。
         let response = try await fetchAllJellyfinOrEmbyPages(
             path: "/Users/\(userID)/Items",
             baseQueryItems: [
@@ -2834,7 +2834,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                 URLQueryItem(name: "IncludeItemTypes", value: "Audio"),
                 URLQueryItem(name: "Recursive", value: "true"),
                 URLQueryItem(name: "EnableUserData", value: "true"),
-                URLQueryItem(name: "SortBy", value: "SortName"),
+                URLQueryItem(name: "SortBy", value: "DateCreated,SortName"),
                 URLQueryItem(name: "SortOrder", value: "Ascending")
             ],
             maximumCount: Self.maximumCatalogTracks,
@@ -2865,7 +2865,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
     }
 
     private func fetchPlexFavoriteSnapshot() async throws -> ServerFavoriteSnapshot {
-        var itemIDs: [String] = []
+        var entries: [ServerFavoriteOrderPolicy.Entry] = []
         var seen = Set<String>()
         var unreadable = 0
         for sectionID in try await plexMusicSectionIDs() {
@@ -2907,7 +2907,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                         unreadable += 1
                         continue
                     }
-                    if seen.insert(ratingKey).inserted { itemIDs.append(ratingKey) }
+                    if seen.insert(ratingKey).inserted { entries.append(item.entry(id: ratingKey)) }
                 }
                 startIndex += items.count
                 if let expectedTotal, startIndex >= expectedTotal { break }
@@ -2915,7 +2915,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
             }
         }
         if unreadable > 0 { plog("⚠️ Plex favorites skipped \(unreadable) unreadable item(s)") }
-        return ServerFavoriteSnapshot(itemIDs: itemIDs, isComplete: unreadable == 0)
+        return ServerFavoriteSnapshot(itemIDs: ServerFavoriteOrderPolicy.oldestFirst(entries), isComplete: unreadable == 0)
     }
 
     private func setPlexFavorite(
@@ -5716,7 +5716,7 @@ private struct PlexFavoriteTrackResponse: Decodable {
     }
 
     struct Container: Decodable {
-        let metadata: [PlexPlaylistTrack]
+        let metadata: [PlexFavoriteTrack]
         let totalSize: Int?
 
         enum CodingKeys: String, CodingKey {
@@ -5727,12 +5727,12 @@ private struct PlexFavoriteTrackResponse: Decodable {
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             // 越过末尾的空页 Plex 不给 `Metadata`。
-            metadata = try container.decodeIfPresent([PlexPlaylistTrack].self, forKey: .metadata) ?? []
+            metadata = try container.decodeIfPresent([PlexFavoriteTrack].self, forKey: .metadata) ?? []
             totalSize = try container.decodeIfPresent(Int.self, forKey: .totalSize)
         }
     }
 
-    var items: [PlexPlaylistTrack] { mediaContainer.metadata }
+    var items: [PlexFavoriteTrack] { mediaContainer.metadata }
     var totalCount: Int? { mediaContainer.totalSize }
 }
 

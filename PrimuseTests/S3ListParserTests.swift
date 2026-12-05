@@ -126,5 +126,23 @@ final class S3ListParserTests: XCTestCase {
             }
         }
     }
+
+    /// 桶根列得出来、某个前缀回 403 `AccessDenied`:是访问策略不让列这个文件夹,扫描跳过它;密钥、签名不对照旧是凭据被拒。
+    func testAccessDeniedOnOnePrefixIsAFolderTheScanSkips() {
+        func body(_ code: String) -> Data {
+            Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>\(code)</Code><Message>m</Message></Error>".utf8)
+        }
+        let denied = S3Source.accessRejection(status: 403, body: body("AccessDenied"), prefix: "Music/Private/")
+        guard let unreadable = denied as? RemoteLocationUnreadableError else {
+            return XCTFail("Expected a folder the scan skips, got \(denied)")
+        }
+        XCTAssertEqual(unreadable.reason, .accessDenied)
+        XCTAssertEqual(unreadable.path, "Music/Private/")
+        for (status, rejected) in [(403, body("SignatureDoesNotMatch")), (401, body("AccessDenied")), (403, Data())] {
+            guard case SourceError.authenticationFailed? = S3Source.accessRejection(status: status, body: rejected, prefix: "Music/") as? SourceError else {
+                return XCTFail("Credential rejections on a prefix keep their meaning")
+            }
+        }
+    }
 }
 

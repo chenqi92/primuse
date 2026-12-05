@@ -1207,7 +1207,7 @@ struct TVImmersivePlayerView: View {
         return ImmersiveStageTrack(
             title: title.isEmpty ? ImmersiveDemoContent.title : title,
             artist: meaningful(np.artist, fallback: ""),
-            album: meaningful(np.album, fallback: ""),
+            album: meaningful(np.albumDisplayTitle, fallback: ""),
             format: Self.formatLine(np, store: store),
             isPlaying: store.isPlaying,
             progress: 0,

@@ -950,10 +950,26 @@ public enum SourceOwnedArtworkReference {
 public struct AlbumGroupingIdentity: Hashable, Sendable {
     public let albumTitle: String
     public let artistName: String
+    /// 专辑版本(规范化后的写法,显示用);没有版本为 nil,专辑 id 与原来逐字节相同。比较与哈希只看
+    /// `albumVersionKey`:版本只差大小写的是同一张专辑。
+    public let albumVersion: String?
 
-    public init(albumTitle: String, artistName: String) {
+    public init(albumTitle: String, artistName: String, albumVersion: String? = nil) {
         self.albumTitle = albumTitle
         self.artistName = artistName
+        self.albumVersion = AlbumVersionPolicy.normalized(albumVersion)
+    }
+
+    public var albumVersionKey: String? { albumVersion?.lowercased() }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.albumTitle == rhs.albumTitle && lhs.artistName == rhs.artistName && lhs.albumVersionKey == rhs.albumVersionKey
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(albumTitle)
+        hasher.combine(artistName)
+        hasher.combine(albumVersionKey)
     }
 }
 
@@ -1021,8 +1037,10 @@ public enum AlbumGroupingPolicy {
         return server
     }
 
+    /// `albumVersion`:专辑版本(`Song.albumVersion`)。有值时同名同艺人的不同版本是不同的专辑(#35)。
     public static func identity(
         albumTitle: String?,
+        albumVersion: String?,
         albumArtistName: String?,
         trackArtistName: String?,
         unknownArtistName: String
@@ -1032,7 +1050,7 @@ public enum AlbumGroupingPolicy {
             albumArtistName: albumArtistName,
             trackArtistName: trackArtistName
         ) ?? unknownArtistName
-        return AlbumGroupingIdentity(albumTitle: albumTitle, artistName: artistName)
+        return AlbumGroupingIdentity(albumTitle: albumTitle, artistName: artistName, albumVersion: albumVersion)
     }
 
     /// Older persisted songs predate albumArtistName. Callers must provide an
@@ -1527,6 +1545,7 @@ public enum SongUserMetadataPolicy {
         result.albumID = existing.albumID
         result.artistID = existing.artistID
         result.albumTitle = existing.albumTitle
+        result.albumVersion = existing.albumVersion
         result.artistName = existing.artistName
         result.sourceArtistNames = existing.sourceArtistNames
         if let albumArtist = existing.albumArtistName {
@@ -1566,7 +1585,7 @@ public enum SongUserMetadataPolicy {
             || original.sourceArtistNames != updated.sourceArtistNames
             || original.albumArtistName != updated.albumArtistName
             || original.sourceAlbumArtistNames != updated.sourceAlbumArtistNames
-            || original.albumTitle != updated.albumTitle
+            || original.albumTitle != updated.albumTitle || original.albumVersion != updated.albumVersion
             || original.trackNumber != updated.trackNumber
             || original.discNumber != updated.discNumber
             || original.genre != updated.genre
@@ -1703,7 +1722,7 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         case releaseType, iTunesAdvisory, copyright, isFileInspectionComplete
         case embeddedChapterCount = "chapters"
         case embeddedMediaTracks = "mediaTracks"
-        case comment, mood, language, composer, bpm
+        case comment, mood, language, composer, bpm, albumVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -1720,7 +1739,8 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
             mood: try container.decodeIfPresent(String.self, forKey: .mood),
             language: try container.decodeIfPresent(String.self, forKey: .language),
             composer: try container.decodeIfPresent(String.self, forKey: .composer),
-            bpm: try container.decodeIfPresent(Int.self, forKey: .bpm)
+            bpm: try container.decodeIfPresent(Int.self, forKey: .bpm),
+            albumVersion: try container.decodeIfPresent(String.self, forKey: .albumVersion)
         )
         auxiliaryTags = aux
     }
@@ -1738,6 +1758,7 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         try container.encodeIfPresent(language, forKey: .language)
         try container.encodeIfPresent(composer, forKey: .composer)
         try container.encodeIfPresent(bpm, forKey: .bpm)
+        try container.encodeIfPresent(albumVersion, forKey: .albumVersion)
     }
 
     public init(
@@ -1751,7 +1772,8 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         mood: String? = nil,
         language: String? = nil,
         composer: String? = nil,
-        bpm: Int? = nil
+        bpm: Int? = nil,
+        albumVersion: String? = nil
     ) {
         self.releaseType = releaseType
         self.isFileInspectionComplete = isFileInspectionComplete
@@ -1761,7 +1783,7 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         self.embeddedChapterCount = embeddedChapterCount.map { max(0, $0) }
         self.auxiliaryTags = SongAuxiliaryTags(
             embeddedMediaTracks: embeddedMediaTracks, comment: comment, mood: mood,
-            language: language, composer: composer, bpm: bpm
+            language: language, composer: composer, bpm: bpm, albumVersion: albumVersion
         )
     }
 

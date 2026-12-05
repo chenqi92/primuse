@@ -46,7 +46,8 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
         secret: String,
         authType: SourceAuthType,
         alternateTLSValidationHostname: String? = nil,
-        excludedLibraryIDs: Set<String> = []
+        excludedLibraryIDs: Set<String> = [],
+        transport: AudiobookshelfRequestTransport? = nil
     ) {
         self.sourceID = sourceID
         self.excludedLibraryIDs = excludedLibraryIDs
@@ -85,7 +86,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
             username: username,
             secret: secret,
             authType: authType,
-            transport: AudiobookshelfRequestTransport(
+            transport: transport ?? AudiobookshelfRequestTransport(
                 data: { try await TrustedHTTPTransport.data(for: $0, session: session) },
                 download: { try await TrustedHTTPTransport.download(for: $0, session: session) }
             )
@@ -109,15 +110,12 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
             connected = true
             await MainActor.run { SourceAuthAlert.clear(sourceID: sourceID) }
         } catch {
-            let message: String
             if let serviceError = error as? AudiobookshelfServiceError,
                serviceError == .authenticationFailed || serviceError == .missingCredential {
-                message = PMString("error.audiobookshelf.authenticationFailed")
-            } else {
-                message = error.localizedDescription
-            }
-            await MainActor.run {
-                SourceAuthAlert.report(sourceID: sourceID, message: message)
+                let message = PMString("error.audiobookshelf.authenticationFailed")
+                await MainActor.run {
+                    SourceAuthAlert.report(sourceID: sourceID, message: message)
+                }
             }
             throw error
         }

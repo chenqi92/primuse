@@ -1350,6 +1350,8 @@ struct RoutedConnectorCandidate: Sendable {
     let kind: SourceConnectionCandidateKind
     let endpoint: SourceConnectionEndpoint?
     let connector: any MusicSourceConnector
+    /// Palveni Connect:握手前才拿到本机回环端口、建出真正的连接器;`connector` 只是占位。
+    var resolve: (@Sendable () async throws -> any MusicSourceConnector)? = nil
 }
 
 /// Owns route selection for one source. Read operations may move to the next
@@ -1366,7 +1368,7 @@ actor SourceConnectionRouter {
 
     private let sourceID: String
     private let runtime: SourceConnectionRuntime
-    private let candidates: [RoutedConnectorCandidate]
+    let candidates: [RoutedConnectorCandidate]
     private let endpointProbe: SourceNetworkFailurePolicy.EndpointProbe
     private let handshakeTimeout: @Sendable (SourceConnectionCandidateKind, [SourceConnectionCandidateKind]) -> TimeInterval?
     private let routeDidChange: @MainActor @Sendable (SourceConnectionCandidateKind?) -> Void
@@ -1378,6 +1380,8 @@ actor SourceConnectionRouter {
     /// The candidate the concurrent probe just proved reachable, so the
     /// handshake does not repeat that probe.
     private var probeVerifiedIndex: Int?
+    /// 按需建出的连接器(`RoutedConnectorCandidate.resolve`),每次重新连这条线路时换新的。
+    var resolvedConnectors: [Int: any MusicSourceConnector] = [:]
 
     /// Head start for the preferred candidate before the alternatives are
     /// probed — RFC 8305's connection attempt delay. A LAN handshake is a few
@@ -1413,8 +1417,8 @@ actor SourceConnectionRouter {
         activeIndex = nil
         probeVerifiedIndex = nil
         await routeDidChange(nil)
-        for candidate in candidates {
-            await candidate.connector.disconnect()
+        for index in candidates.indices {
+            await connector(at: index).disconnect()
         }
     }
 
@@ -1442,7 +1446,7 @@ actor SourceConnectionRouter {
     ) async throws -> (value: T, routeIndex: Int) {
         let initialIndex = try await connectedIndex()
         do {
-            return (try await operation(candidates[initialIndex].connector), initialIndex)
+            return (try await operation(connector(at: initialIndex)), initialIndex)
         } catch {
             guard await canLeaveRoute(after: error, at: initialIndex) else { throw error }
             await retireFailedRoute(at: initialIndex, error: error)
@@ -1458,15 +1462,15 @@ actor SourceConnectionRouter {
     /// may have moved since. Ask every candidate: each one clears its own flag,
     /// and a flag left behind would only cost the next scan its removals.
     func endCatalogEnrichment(scanID: UUID) async {
-        for candidate in candidates {
-            await (candidate.connector as? any ServerCatalogEnrichingConnector)?.endCatalogEnrichment(scanID: scanID)
+        for index in candidates.indices {
+            await (connector(at: index) as? any ServerCatalogEnrichingConnector)?.endCatalogEnrichment(scanID: scanID)
         }
     }
 
     func takeCatalogDriftObservation() async -> Bool {
         var observed = false
-        for candidate in candidates {
-            guard let reporter = candidate.connector as? any CatalogDriftReportingConnector else {
+        for index in candidates.indices {
+            guard let reporter = connector(at: index) as? any CatalogDriftReportingConnector else {
                 continue
             }
             if await reporter.takeCatalogDriftObservation() { observed = true }
@@ -1477,8 +1481,8 @@ actor SourceConnectionRouter {
     /// 走查读到的服务端评分同样留在当时走的那条线路上;每条都取一遍、合在一起。
     func takeObservedServerRatings() async -> [String: Int] {
         var ratings: [String: Int] = [:]
-        for candidate in candidates {
-            guard let observer = candidate.connector as? any ServerRatingObservingConnector else { continue }
+        for index in candidates.indices {
+            guard let observer = connector(at: index) as? any ServerRatingObservingConnector else { continue }
             ratings.merge(await observer.takeObservedServerRatings()) { _, latest in latest }
         }
         return ratings
@@ -1487,8 +1491,8 @@ actor SourceConnectionRouter {
     /// 同上,歌曲所属的服务端专辑。
     func takeObservedSongAlbumIDs() async -> [String: String] {
         var albums: [String: String] = [:]
-        for candidate in candidates {
-            guard let observer = candidate.connector as? any ServerRatingObservingConnector else { continue }
+        for index in candidates.indices {
+            guard let observer = connector(at: index) as? any ServerRatingObservingConnector else { continue }
             albums.merge(await observer.takeObservedSongAlbumIDs()) { _, latest in latest }
         }
         return albums
@@ -1497,8 +1501,8 @@ actor SourceConnectionRouter {
     /// 走查读过的库留在当时走的那条线路上;哪条有就取哪条。
     func takeObservedServerLibraries() async -> [ServerLibraryDescriptor]? {
         var observed: [ServerLibraryDescriptor]?
-        for candidate in candidates {
-            guard let lister = candidate.connector as? any ServerLibraryListingConnector else { continue }
+        for index in candidates.indices {
+            guard let lister = connector(at: index) as? any ServerLibraryListingConnector else { continue }
             if let libraries = await lister.takeObservedServerLibraries() { observed = libraries }
         }
         return observed
@@ -1509,7 +1513,7 @@ actor SourceConnectionRouter {
     ) async throws -> T {
         let index = try await connectedIndex()
         do {
-            return try await operation(candidates[index].connector)
+            return try await operation(connector(at: index))
         } catch {
             // A mutation is never replayed; a failed route is only retired so
             // the caller's next operation uses the alternative.
@@ -1571,6 +1575,8 @@ actor SourceConnectionRouter {
                     )
                     await routeDidChange(preferredKind)
                     return preferredIndex
+                } catch where PalveniConnectRouteError.isRouteUnavailable(error) {
+                    // 隧道此刻走不了(没登录):留在现在这条线路上。
                 } catch {
                     try await prepareConnectionFallback(after: error, at: preferredIndex)
                     await runtime.record(
@@ -1604,6 +1610,9 @@ actor SourceConnectionRouter {
                 )
                 await routeDidChange(kind)
                 return index
+            } catch where PalveniConnectRouteError.isRouteUnavailable(error) {
+                // 没登录 Palveni Connect:当作没有这条线路,前面线路的错误照旧。
+                continue
             } catch {
                 lastError = error is HandshakeDeadlineExceeded
                     ? SourceError.timeout : (error as? EndpointProbeFailure)?.underlying ?? error
@@ -1736,7 +1745,7 @@ actor SourceConnectionRouter {
         if let timeout = handshakeTimeout(candidate.kind, candidates.map(\.kind)) {
             do {
                 try await Self.withHandshakeTimeout(seconds: timeout) {
-                    try await candidate.connector.connect()
+                    try await self.establish(at: index)
                 }
             } catch is HandshakeDeadlineExceeded {
                 // Record the cooldown before tearing the login down: another
@@ -1746,12 +1755,12 @@ actor SourceConnectionRouter {
                     let interval = await runtime.recordLocalHandshakeFailure(for: sourceID)
                     plog("Source local handshake failed; using alternative route source=\(sourceID.prefix(8)) reason=deadline backoff=\(Int(interval))s")
                 }
-                await candidate.connector.disconnect()
+                await connector(at: index).disconnect()
                 plog("Source route handshake deadline source=\(sourceID.prefix(8)) kind=\(candidate.kind.rawValue)")
                 throw HandshakeDeadlineExceeded()
             } catch {
                 if let sourceError = error as? SourceError, case .timeout = sourceError {
-                    await candidate.connector.disconnect()
+                    await connector(at: index).disconnect()
                     plog(
                         "⏱️ Source route handshake timed out source="
                             + "\(sourceID.prefix(8))… kind=\(candidate.kind.rawValue)"
@@ -1760,7 +1769,7 @@ actor SourceConnectionRouter {
                 throw error
             }
         } else {
-            try await candidate.connector.connect()
+            try await establish(at: index)
         }
         try Task.checkCancellation()
     }
@@ -1790,7 +1799,7 @@ actor SourceConnectionRouter {
                 guard await canFailOver(after: underlying, at: index) else { throw underlying }
             }
             try Task.checkCancellation()
-            await candidate.connector.disconnect()
+            await connector(at: index).disconnect()
             await recordNetworkFailure(of: candidate.kind, error: underlying)
             return
         }
@@ -1810,7 +1819,7 @@ actor SourceConnectionRouter {
         }
         guard isTransportFailure(error) else { throw error }
         try Task.checkCancellation()
-        await candidate.connector.disconnect()
+        await connector(at: index).disconnect()
         if hasAlternative {
             let failure = error as NSError
             plog("Source route handshake failed; trying next route source=\(sourceID.prefix(8)) kind=\(candidate.kind.rawValue) error=\(failure.domain)/\(failure.code)")
@@ -1826,7 +1835,7 @@ actor SourceConnectionRouter {
 
     private func noteLocalHandshakeStall(at index: Int, error: Error) async {
         let interval = await runtime.recordLocalHandshakeFailure(for: sourceID)
-        await candidates[index].connector.disconnect()
+        await connector(at: index).disconnect()
         let failure = error as NSError
         let reason = "\(failure.domain)/\(failure.code)"
         plog("Source local handshake failed; using alternative route source=\(sourceID.prefix(8)) reason=\(reason) backoff=\(Int(interval))s")
@@ -1905,7 +1914,7 @@ actor SourceConnectionRouter {
             }
 
             do {
-                return (try await operation(candidates[index].connector), index)
+                return (try await operation(connector(at: index)), index)
             } catch {
                 lastError = error
                 guard await canLeaveRoute(after: error, at: index) else { throw error }
@@ -1922,7 +1931,7 @@ actor SourceConnectionRouter {
             activeIndex = nil
             await routeDidChange(nil)
         }
-        await candidates[index].connector.disconnect()
+        await connector(at: index).disconnect()
         await recordNetworkFailure(of: kind, error: error)
     }
 
@@ -1969,6 +1978,8 @@ actor SourceConnectionRouter {
 
     private func canFailOver(after error: Error, at index: Int) async -> Bool {
         guard isTransportFailure(error) else { return false }
+        // 隧道的连接都落在本机回环上,没有能单独探测的地址:传输出错就离开,下次重开隧道。
+        if candidates[index].kind == .palveniConnect { return true }
         let revision = selectionRevision
         let generation = await runtime.routeGeneration()
         let unreachable = await SourceNetworkFailurePolicy.endpointIsUnreachable(
@@ -4301,7 +4312,7 @@ extension SourceManager {
 
     private func routedConnector(for source: MusicSource) -> RoutedConnectorBuild {
         guard source.type.supportsAdaptiveConnections,
-              source.connectionConfiguration != nil else {
+              source.usesConnectionRoutes else {
             return RoutedConnectorBuild(
                 connector: directConnector(for: source),
                 routeOwner: nil
@@ -4320,10 +4331,12 @@ extension SourceManager {
             RoutedConnectorCandidate(
                 kind: candidate.kind,
                 endpoint: candidate.endpoint,
-                connector: directConnector(for: source.applyingConnectionCandidate(candidate))
+                connector: directConnector(for: source.applyingConnectionCandidate(candidate)),
+                resolve: palveniConnectConnectorResolver(for: source, candidate: candidate)
             )
         }
-        guard routedCandidates.count > 1 else {
+        // 只剩隧道一条时也要经路由器:它的连接器要等拿到端口才建得出来。
+        guard routedCandidates.count > 1 || routedCandidates[0].resolve != nil else {
             return RoutedConnectorBuild(
                 connector: routedCandidates[0].connector,
                 routeOwner: nil
@@ -4429,7 +4442,7 @@ extension SourceManager {
         return RoutedConnectorBuild(connector: connector, routeOwner: routeOwner)
     }
 
-    private func directConnector(for source: MusicSource) -> any MusicSourceConnector {
+    func directConnector(for source: MusicSource) -> any MusicSourceConnector {
         if let connectorFactory { return connectorFactory(source) }
         let connector: any MusicSourceConnector
         switch source.type {
@@ -4722,7 +4735,7 @@ extension SourceManager {
         let roots = source.type.scansEntireLibrary ? ["/"] : diagnosticProbeRoots(for: source, explicitDirectories: nil)
         let probesDownload = Self.diagnosticDownloadProbeTypes.contains(source.type)
         var progress = SourceDiagnosticProgress(totalChecks: configuration.count + candidates.reduce(0) {
-            $0 + ($1?.endpoint == nil ? 0 : 1) + ($1?.kind == .vendorRemote ? 1 : 0) + 1 + roots.count
+            $0 + ($1?.endpoint == nil ? 0 : 1) + Self.diagnosticRelayStages($1?.kind) + 1 + roots.count
                 + (probesDownload ? 1 : 0) + Self.serverIdentityDiagnosticStepCount(source: source, candidate: $1)
         })
         var connections: [SourceDiagnosticConnectionResult] = []
@@ -4796,6 +4809,7 @@ extension SourceManager {
                     routeTitle = candidate?.endpoint?.displayDescription ?? String(localized: "source_connection_route")
                 case .vendorRemote:
                     routeTitle = source.type == .fnMusic ? "FN Connect" : "QuickConnect"
+                case .palveniConnect: routeTitle = PMString("source_connection_palveni_connect")
                 case nil: routeTitle = source.type.displayName
                 }
             }
@@ -4827,10 +4841,13 @@ extension SourceManager {
                 }
             }
 
+            let connectCandidate = await palveniConnectDiagnosticCandidate(
+                for: candidate, source: source, available: &available, title: title, perform: perform, skip: skip
+            )
             let loginTitle = title(String(localized: "source_diag_login_title"))
             let connector: (any MusicSourceConnector)?
             if available {
-                let temporary = self.connector(for: source, cache: false, diagnosticCandidate: candidate)
+                let temporary = self.connector(for: source, cache: false, diagnosticCandidate: connectCandidate)
                 connector = temporary
                 let timeout: TimeInterval
                 switch source.type {
@@ -5534,6 +5551,8 @@ extension SourceManager {
         if let status = error as? RemoteDirectoryHTTPStatusError, status.isRateLimited {
             return Self.advice(for: CloudDriveError.rateLimited, source: source)
         }
+        // 登录是好的，只是选的这个文件夹没有读权限：说是路径的事（重新选文件夹或给账号读权限），不让人去重输密码。
+        if let unreadable = error as? RemoteLocationUnreadableError, unreadable.reason == .accessDenied { return pathAdvice(path: unreadable.path) }
 
         if let sourceError = error as? SourceError {
             switch sourceError {
@@ -15887,7 +15906,7 @@ extension SourceManager {
 
         let preferredKind = activeConnectionRoutes[source.id]
             ?? (NetworkMonitor.shared.prefersLocalConnections ? .localAddress : .publicAddress)
-        let candidates = source.connectionCandidates.sorted { lhs, rhs in
+        let candidates = availabilityCandidates(for: source).sorted { lhs, rhs in
             lhs.kind == preferredKind && rhs.kind != preferredKind
         }
         // A private address whose handshake keeps failing on this path does
@@ -16163,7 +16182,7 @@ extension SourceManager {
             .isLocalRouteBackedOff(for: source.id)
         return await SourceNetworkFailurePolicy.allEndpointsAreUnreachable(
             SourceNetworkFailurePolicy.availabilityEndpoints(
-                source.connectionCandidates,
+                availabilityCandidates(for: source),
                 localRouteBackedOff: localRouteBackedOff
             ),
             probe: SourceConnectionPreflight.availabilityCheck
@@ -16446,8 +16465,7 @@ extension SourceManager {
         // URL would permanently bind the player to whichever route produced
         // it, so it is used only for single-route configurations (or the
         // transcoded/unknown-size cases filtered by the caller).
-        if source.connectionConfiguration != nil,
-           source.connectionCandidates.count > 1 {
+        if source.routesThroughConnector {
             return false
         }
         if source.type.isMediaServer {
@@ -16509,8 +16527,7 @@ extension SourceManager {
         }
 
         let projectedSource: MusicSource
-        if source.connectionConfiguration != nil,
-           source.connectionCandidates.count > 1 {
+        if source.routesThroughConnector {
             guard let activeKind = activeConnectionRoutes[source.id],
                   activeKind == .publicAddress || activeKind.isAlternative,
                   let activeCandidate = source.connectionCandidates.first(where: {
@@ -16544,8 +16561,7 @@ extension SourceManager {
         return ConfiguredSourceDirectURLPolicy.permitsDirectURL(
             requiresCompleteLocalFile: (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.fileFormat)),
             usesServerTranscodedStream: usesServerTranscodedStream,
-            hasMultipleConnectionRoutes: source.connectionConfiguration != nil
-                && source.connectionCandidates.count > 1,
+            hasMultipleConnectionRoutes: source.routesThroughConnector,
             usesAlternateTLSIdentity: source.alternateTLSValidationHostname != nil
         )
     }
@@ -16560,11 +16576,10 @@ extension SourceManager {
     ) -> Bool {
         guard source.type.isSubsonicFamily,
               connector is any NetworkAdaptiveTranscodingConnector,
-              source.connectionConfiguration != nil,
-              source.connectionCandidates.count > 1 else { return false }
+              source.routesThroughConnector else { return false }
         let activeRouteUsesAlternateTLSIdentity: Bool? = activeConnectionRoutes[source.id]
             .flatMap { kind in source.connectionCandidates.first { $0.kind == kind } }
-            .map { source.applyingConnectionCandidate($0).alternateTLSValidationHostname != nil }
+            .map { source.routeUsesAlternateTLSIdentity($0) }
         return ConfiguredSourceDirectURLPolicy.permitsRoutedTranscodedStream(
             usesServerTranscodedStream: usesServerTranscodedStream(source: source, song: song, plan: plan),
             activeRouteUsesAlternateTLSIdentity: activeRouteUsesAlternateTLSIdentity
@@ -16572,8 +16587,7 @@ extension SourceManager {
     }
 
     private func requiresConnectorBackedHTTPTransport(for source: MusicSource) -> Bool {
-        if source.connectionConfiguration != nil,
-           source.connectionCandidates.count > 1 {
+        if source.routesThroughConnector {
             return true
         }
         if source.alternateTLSValidationHostname != nil {
@@ -16847,10 +16861,16 @@ extension SourceManager {
             else { throw SourceError.fileNotFound(song.filePath) }
             return itemID
         }
+        return try await removeItems(Set(itemIDs), fromServerPlaylist: id, source: source)
+    }
+
+    /// 按服务器上的歌曲 id 从服务端歌单里删(「保持同步」删服务器上多出来的歌, 那些歌不一定在本机曲库里)。
+    func removeItems(_ itemIDs: Set<String>, fromServerPlaylist id: String, source: MusicSource) async throws -> ServerPlaylistRemovalResult {
+        guard ServerPlaylistWritebackPolicy.supportsRemoving(source.type), !itemIDs.isEmpty else { throw CancellationError() }
         let scope = Self.audioCacheScopeSignature(for: source)
         guard await sourceScopeIsCurrent(sourceID: source.id, expectedScope: scope),
               let provider = connector(for: source) as? any ServerPlaylistRemovingConnector else { throw CancellationError() }
-        let result = try await provider.removeFromServerPlaylist(id: id, itemIDs: Set(itemIDs))
+        let result = try await provider.removeFromServerPlaylist(id: id, itemIDs: itemIDs)
         try Task.checkCancellation()
         guard await sourceScopeIsCurrent(sourceID: source.id, expectedScope: scope) else { throw CancellationError() }
         return result
@@ -18383,32 +18403,6 @@ extension Notification.Name {
     /// 一个音乐源遇到需要用户更新凭据的认证失败。
     /// userInfo: ["sourceID": String, "message": String]
     static let primuseSourceAuthFailed = Notification.Name("primuse.sourceAuthFailed")
-}
-
-/// 节流后台 connect() 的失败上报 — 多个并发预取/解码同时挂时, 不要让用户
-/// 收到 N 个相同弹窗。每个 sourceID 默认 60s 内只发一次。
-@MainActor
-enum SourceAuthAlert {
-    private static var lastReport: [String: Date] = [:]
-    private static let throttle: TimeInterval = 60
-
-    static func report(sourceID: String, message: String) {
-        let now = Date()
-        if let last = lastReport[sourceID], now.timeIntervalSince(last) < throttle {
-            return
-        }
-        lastReport[sourceID] = now
-        NotificationCenter.default.post(
-            name: .primuseSourceAuthFailed,
-            object: nil,
-            userInfo: ["sourceID": sourceID, "message": message]
-        )
-    }
-
-    /// 用户成功重连后调用,解除节流让下次失败立刻能弹。
-    static func clear(sourceID: String) {
-        lastReport[sourceID] = nil
-    }
 }
 
 // MARK: - 没送到的「已播放」

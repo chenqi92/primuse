@@ -18,6 +18,8 @@ public struct ID3TextMetadata: Equatable, Sendable {
     public var genre: String?
     /// TCOP。AVFoundation 读出来记进内容信息的版权; 不开 AVFoundation 时由这里补。
     public var copyright: String?
+    /// `TXXX:ALBUMVERSION` 一类(`AlbumVersionPolicy.tagKeys`,描述不分大小写)。
+    public var albumVersion: String?
 
     public init(
         title: String? = nil,
@@ -31,7 +33,8 @@ public struct ID3TextMetadata: Equatable, Sendable {
         discNumber: Int? = nil,
         year: Int? = nil,
         genre: String? = nil,
-        copyright: String? = nil
+        copyright: String? = nil,
+        albumVersion: String? = nil
     ) {
         self.title = title
         self.artist = artist
@@ -45,6 +48,7 @@ public struct ID3TextMetadata: Equatable, Sendable {
         self.year = year
         self.genre = genre
         self.copyright = copyright
+        self.albumVersion = albumVersion
     }
 
     public var isEmpty: Bool {
@@ -58,6 +62,7 @@ public struct ID3TextMetadata: Equatable, Sendable {
             && year == nil
             && genre == nil
             && copyright == nil
+            && albumVersion == nil
     }
 }
 
@@ -165,6 +170,7 @@ public enum ID3TextMetadataParser {
             let custom = EmbeddedTagMetadataParser.metadata(fromTagValues: userTextValues)
             result.albumArtist = result.albumArtist ?? custom.albumArtist
             result.releaseType = custom.releaseType
+            result.albumVersion = custom.albumVersion
         }
         if let trailingMetadata {
             fillMissing(in: &result, from: trailingMetadata)
@@ -418,7 +424,8 @@ public enum ID3TextMetadataParser {
         let normalizedKey = key.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard ["ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST",
                "RELEASETYPE", "RELEASE TYPE", "MUSICBRAINZ_ALBUMTYPE",
-               "MUSICBRAINZ ALBUM TYPE", "ALBUMTYPE"].contains(normalizedKey) else {
+               "MUSICBRAINZ ALBUM TYPE", "ALBUMTYPE"].contains(normalizedKey)
+                || AlbumVersionPolicy.tagKeys.contains(normalizedKey) else {
             return nil
         }
         var valueData = payload.subdata(in: valueStart..<payload.count)

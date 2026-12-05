@@ -113,6 +113,7 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func sceneDidBecomeActive() {
+        PalveniConnectService.shared.sceneDidBecomeActive()
         Task { await AppIconService.shared.restorePrimaryIconIfNeeded() }
         playMediaHandler.refreshRadioVocabulary()
         store.applicationDidBecomeActive()
@@ -130,6 +131,7 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func sceneDidEnterBackground() {
+        PalveniConnectService.shared.sceneDidEnterBackground { [store] in store.isPlaying || store.isLoading }
         Task { await store.persistForLifecycle() }
         PodcastStore.shared.flush()
         scheduleBackgroundMemoryTrim()
@@ -375,6 +377,7 @@ struct PrimuseTVApp: App {
                     _ = LyricsAPIServerStore.shared
                     _ = CommentAPIServerStore.shared
                     musicIntelligence.start()
+                    PalveniConnectService.shared.start()
                     // 歌词选了智能翻译时交给它;没有它时电视只用离线翻译包。
                     TVLyricsTranslationController.shared.intelligence = musicIntelligence
                     // 罗马音选了「智能功能」生成时也交给它。
@@ -409,7 +412,8 @@ struct PrimuseTVApp: App {
                 }
                 // 注意:不在回到前台时自动重新拉快照。否则会用手机端的权威状态覆盖
                 // Apple TV 上的本地改动(如本地启用某个源)。仅在启动时拉一次 + 设置页
-                // 手动刷新;手机端发送即是「主动触发」,下次启动 TV app 会拉到。
+                // 手动刷新;只有那次没拉成(云端还没有快照、连不上)时才按退避重试,
+                // 见 TVStore+CloudSnapshotRetry.swift。
         }
         .onChange(of: scenePhase, initial: true) { previousPhase, phase in
             plog("🎬 TV scenePhase \(String(describing: previousPhase))→\(String(describing: phase))"

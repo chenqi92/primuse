@@ -323,31 +323,60 @@ final class SongCommentServiceTests: XCTestCase {
         XCTAssertEqual(reloaded.filter(items).count, 3)
     }
 
-    func testSettingsCatalogDiscoversCommentsUnderIntegrations() {
-        XCTAssertEqual(SettingsPage.comments.category, .integrations)
+    /// 评论 API 服务挨着「评分与评论」放在「资料库」设置页里,「服务与集成」里不再单列一行;
+    /// 那一页仍可从资料库页那一行、设置搜索和播放页评论里的「添加评论服务」打开。
+    func testSettingsCatalogPlacesCommentServicesNextToRatingsAndComments() {
+        XCTAssertEqual(SettingsPage.comments.category, .appearance)
+        XCTAssertFalse(SettingsPage.comments.isListed)
         XCTAssertTrue(SettingsPage.comments.available)
-        XCTAssertEqual(SettingsCatalog.byID["comments.servers"]?.page, .comments)
+        let listedIntegrations = SettingsPage.allCases.filter { $0.category == .integrations && $0.isListed }
+        XCTAssertFalse(listedIntegrations.contains(.comments))
+        XCTAssertEqual(SettingsCatalog.byID["comments.servers"]?.page, .libraryDisplay)
+        XCTAssertEqual(SettingsCatalog.byID["library.ratingsAndComments"]?.page, .libraryDisplay)
+        XCTAssertEqual(SettingsCatalog.byID["comments.servers"]?.anchorID, "comments.servers")
+        let libraryPath = SettingsCategory.appearance.title + " › " + SettingsPage.libraryDisplay.title
+        XCTAssertEqual(SettingsCatalog.byID[SettingsPage.comments.id]?.path, libraryPath)
+        XCTAssertEqual(SettingsCatalog.byID["comments.servers"]?.path, libraryPath)
         for keyword in ["评论", "comments"] {
             XCTAssertTrue(
                 SettingsCatalog.search(keyword).contains { $0.id == "comments.servers" },
                 "Expected SettingsCatalog.search(\(keyword)) to find comments.servers"
             )
         }
+        XCTAssertTrue(SettingsCatalog.search("评分").contains { $0.id == "library.ratingsAndComments" })
+        XCTAssertEqual(CommentAPIServerStore.enabledSummary(count: 0), String(localized: "comments_server_none"))
+        XCTAssertEqual(
+            CommentAPIServerStore.enabledSummary(count: 2),
+            String(format: String(localized: "comments_server_count_format"), 2)
+        )
     }
 
     // MARK: - iOS Zero-Footprint Editor Gate & Live SwiftUI Rendering Verification
 
     #if os(iOS)
     func testZeroFootprintEditorGateAndLiveSwiftUIRendering() async throws {
-        // 1. Verify NowPlayingControlAction & NowPlayingMenuItem gate follows CommentAPIServerStore.shared.
+        // 1. Verify NowPlayingControlAction & NowPlayingMenuItem gate follows CommentAPIServerStore.shared
+        //    or the 「评分与评论」 switch (own comments open the comments page without a server).
         let sharedStore = CommentAPIServerStore.shared
         let originalServers = sharedStore.servers
+        let ownCommentsKey = LibraryReviewPreferences.enabledKey
+        let originalOwnComments = UserDefaults.standard.object(forKey: ownCommentsKey)
         defer {
             sharedStore.servers = originalServers
+            if let originalOwnComments {
+                UserDefaults.standard.set(originalOwnComments, forKey: ownCommentsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: ownCommentsKey)
+            }
         }
         sharedStore.servers = []
+        UserDefaults.standard.set(false, forKey: ownCommentsKey)
         XCTAssertFalse(NowPlayingControlAction.comments.isOfferedInEditor)
         XCTAssertFalse(NowPlayingMenuItem.comments.isOfferedInEditor)
+        UserDefaults.standard.set(true, forKey: ownCommentsKey)
+        XCTAssertTrue(NowPlayingControlAction.comments.isOfferedInEditor)
+        XCTAssertTrue(NowPlayingMenuItem.comments.isOfferedInEditor)
+        UserDefaults.standard.set(false, forKey: ownCommentsKey)
 
         XCTAssertTrue(sharedStore.add(name: "GateCheck", address: "https://gate.example.com/comments", authorization: nil))
         XCTAssertTrue(NowPlayingControlAction.comments.isOfferedInEditor)
@@ -425,12 +454,29 @@ final class SongCommentServiceTests: XCTestCase {
         let song = sampleSong()
         let previewDir = ProcessInfo.processInfo.environment["PRIMUSE_COMMENT_PREVIEW_DIR"]
 
-        // Dark Bottom Sheet
+        // Dark Bottom Sheet with 「我的评论」 above the service comments
+        UserDefaults.standard.set(true, forKey: ownCommentsKey)
         let darkSheet = SongCommentsSheet(song: song, service: service, serverStore: uiStore, moderationStore: modStore)
             .preferredColorScheme(.dark)
             .background(Color(uiColor: .systemBackground))
         let darkSheetImage = try await renderView(darkSheet, size: CGSize(width: 402, height: 760), style: .dark)
         XCTAssertEqual(Int(darkSheetImage.size.width), 402)
+
+        // iPhone Duo inner screen / iPad page sheet: two columns (song, 我的评论, 热评 | 全部评论)
+        let wideSheet = SongCommentsSheet(song: song, service: service, serverStore: uiStore, moderationStore: modStore)
+            .preferredColorScheme(.dark)
+            .background(Color(uiColor: .systemBackground))
+        let wideSheetImage = try await renderView(wideSheet, size: CGSize(width: 890, height: 626), style: .dark)
+        XCTAssertEqual(Int(wideSheetImage.size.width), 890)
+
+        // Own comments only: no comment server, the sheet shows 「我的评论」 and the hint to add a service
+        let ownOnlyStore = CommentAPIServerStore(defaults: makeDefaults(), registersCloudSync: false)
+        let ownOnlySheet = SongCommentsSheet(song: song, service: service, serverStore: ownOnlyStore, moderationStore: modStore)
+            .preferredColorScheme(.light)
+            .background(Color(uiColor: .systemBackground))
+        let ownOnlyImage = try await renderView(ownOnlySheet, size: CGSize(width: 402, height: 760), style: .light)
+        XCTAssertEqual(Int(ownOnlyImage.size.width), 402)
+        UserDefaults.standard.set(false, forKey: ownCommentsKey)
 
         // Light Bottom Sheet
         let lightSheet = SongCommentsSheet(song: song, service: service, serverStore: uiStore, moderationStore: modStore)
@@ -474,6 +520,8 @@ final class SongCommentServiceTests: XCTestCase {
             try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
             try darkSheetImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-sheet-dark.png"))
             try lightSheetImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-sheet-light.png"))
+            try ownOnlyImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-sheet-own-only.png"))
+            try wideSheetImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-sheet-wide.png"))
             try carouselImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-carousel-dark.png"))
             try settingsImage.pngData()?.write(to: dirURL.appendingPathComponent("comments-settings-dark.png"))
         }

@@ -12,12 +12,6 @@ enum FamilyShareInvitationHandler {
     }
 }
 
-/// `primuse://pair` 扫码端点的 Identifiable 包装,供 `.sheet(item:)` 驱动「直传到 Apple TV」。
-struct PairTarget: Identifiable {
-    let id = UUID()
-    let link: LANPairLink
-}
-
 #if os(iOS)
 import BackgroundTasks
 import CarPlay
@@ -504,10 +498,11 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// ⌘Q 退出时窗口不一定先失去焦点(失焦才会走 `handleAppWillResignActive`),
-    /// 有声书听到哪里要在这里写掉。
+    /// 有声书听到哪里、播放会话(队列、位置、随机与循环)都要在这里写掉;会话平时在后台写,退出时等不到。
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppServices.shared.playerService.flushSpokenWordPosition()
+            AppServices.shared.playerService.persistPlaybackSession(flushImmediately: true)
             // 排在后台队列里还没落盘的目录写入, 退出前同步做完。
             AppServices.shared.musicLibrary.commitQueuedCatalogWritesBeforeExit()
             // 独占的设备和改过的位深在退出时还回去。
@@ -2233,7 +2228,7 @@ struct PrimuseApp: App {
                         plog("🔗 onOpenURL handled by MacOAuthBridge")
                         return
                     }
-                    plog("⚠️ Unhandled openURL: \(url.absoluteString)")
+                    plog("⚠️ Unhandled openURL: scheme=\(url.scheme ?? "?") host=\(url.host ?? "?") path=\(url.path)")
                     #endif
                 }
                 #if os(iOS)
@@ -2300,6 +2295,7 @@ struct PrimuseApp: App {
                         sourcesStore.flushCoalescedPersist()
                         radioStationsStore.flushPendingPersist()
                         RadioTitleHistoryStore.shared.flush()
+                        AppServices.shared.palveniConnectSceneDidEnterBackground()
                         #if os(iOS)
                         AppServices.shared.holdBackgroundTimeUntilCatalogWritesCommit()
                         // 主屏幕快捷菜单按现在的状态重新登记(「继续播放」写着这首歌)。
@@ -2470,6 +2466,7 @@ struct PrimuseApp: App {
 
                     case .active:
                         AppServices.shared.peerScanSeeds.sceneDidBecomeActive()
+                        PalveniConnectService.shared.sceneDidBecomeActive()
                         #if os(iOS)
                         sourcesStore.setSceneBackgrounded(false)
                         musicLibrary.endSceneTransitionQuiescence()

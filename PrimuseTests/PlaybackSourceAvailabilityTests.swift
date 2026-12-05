@@ -174,6 +174,59 @@ final class PlaybackSourceAvailabilityTests: XCTestCase {
     }
 
     @MainActor
+    func testBookChapterAndBookmarkPlayAtTheirSelectedPositions() async throws {
+        let suite = "chapter-offset-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let url = try OfflineAudioFixture.writeWAV(to: directory.appendingPathComponent("book.wav"),
+                                                   seconds: 90, sampleRate: 22_050, channels: 1)
+        let source = MusicSource(id: suite, name: "Local book", type: .local)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in
+            LocalFileSource(sourceID: source.id, basePath: directory)
+        })
+        let song = Song(id: suite, title: "Book", duration: 90, fileFormat: .wav,
+                        filePath: url.lastPathComponent, sourceID: source.id, genre: "Audiobook")
+        let book = try XCTUnwrap(SpokenWordBookGrouping.books(from: [SpokenWordBookItem(song: song)]).first)
+        let settings = PlaybackSettingsStore(defaults: defaults, cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil))
+        settings.prewarmQueueCount = 0
+        let player = AudioPlayerService(sourceManager: manager, playbackSettings: settings,
+                                        playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
+        player.audioEngine.setVolume(0, persist: false)
+        let historyWasSuspended = PlayHistoryStore.shared.isRecordingSuspended
+        let scrobbleWasSuspended = ScrobbleService.shared.isSuspended
+        PlayHistoryStore.shared.isRecordingSuspended = true
+        ScrobbleService.shared.isSuspended = true
+        let playModes = ListeningPlayModeStore.shared.ledger
+        defer {
+            player.stop()
+            SpokenWordStore.shared.clearPosition(forSongID: song.id)
+            ListeningPlayModeStore.shared.update { $0 = playModes }
+            PlayHistoryStore.shared.isRecordingSuspended = historyWasSuspended
+            ScrobbleService.shared.isSuspended = scrobbleWasSuspended
+        }
+        SpokenWordBookSupport.play(book, songs: [song], from: song.id, at: 25, player: player)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while (!player.audioEngine.isActuallyPlaying || player.currentTime < 25.1), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertEqual(player.currentSong?.id, song.id)
+        XCTAssertEqual(player.currentTime, 25, accuracy: 0.75)
+
+        player.pause()
+        SpokenWordBookSupport.play(book, songs: [song], from: song.id, at: 45, player: player)
+        await player.seekTask?.value
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertEqual(player.currentTime, 45, accuracy: 0.75)
+        XCTAssertEqual(SpokenWordStore.shared.position(forSongID: song.id)?.position ?? -1, 45, accuracy: 0.75)
+    }
+
+    @MainActor
     func testShuffleQuickActionInstallsEveryPlayableCandidateAndAnchorsTheSelectedEntry() throws {
         let suite = "shuffle-quick-action-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -483,5 +536,46 @@ final class PlaybackSourceAvailabilityTests: XCTestCase {
         )
         XCTAssertFalse(unavailable)
         XCTAssertFalse(manager.isSourceKnownUnavailableForPlayback(source.id))
+    }
+
+    /// 点了一首离线源里没下载的歌:不改放队列里别的歌,说明是哪个源、队列不动;
+    /// 「播放全部」那样没点具体哪一首的,照旧从后面第一首能放的开始。
+    @MainActor
+    func testChosenSongOnAnOfflineSourceIsRefusedInsteadOfReplacedByAnotherSong() async throws {
+        let suite = "chosen-offline-start-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let offline = MusicSource(id: "offline-\(UUID().uuidString)", name: "Offline NAS", type: .navidrome, host: "offline.invalid")
+        let online = MusicSource(id: "online-\(UUID().uuidString)", name: "Online NAS", type: .navidrome, host: "online.invalid")
+        let manager = SourceManager(sourcesProvider: { [offline, online] })
+        manager.syncOfflineModeSources([offline, online])
+        manager.setSourceManuallyOffline(true, sourceID: offline.id)
+        defer { manager.setSourceManuallyOffline(false, sourceID: offline.id) }
+        let player = AudioPlayerService(
+            sourceManager: manager,
+            playbackSettings: PlaybackSettingsStore(defaults: defaults),
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            activateAudioSession: { _ in XCTFail("A refused start must not activate audio") }
+        )
+        func song(_ id: String, _ source: MusicSource) -> Song {
+            Song(id: id, title: id, duration: 180, fileFormat: .mp3, filePath: "/\(id).mp3", sourceID: source.id)
+        }
+        let songs = [song("picked", offline), song("other", online), song("later", offline)]
+
+        await player.play(queue: songs, startingAt: 0, startsAtChosenSong: true)
+        XCTAssertTrue(player.queue.isEmpty, "The tapped song cannot play; no other song may start in its place")
+        XCTAssertNil(player.currentSong)
+        XCTAssertEqual(player.lastPlaybackError.map { $0.contains(offline.name) }, true)
+
+        await player.play(queue: [songs[2]], startingAt: 0)
+        XCTAssertTrue(player.queue.isEmpty, "A one-song queue is always the chosen song")
+
+        let chosen = await player.resolveQueueStart(in: songs, requestedIndex: 0, startsAtChosenSong: true)
+        XCTAssertNil(chosen)
+        let playAll = await player.resolveQueueStart(in: songs, requestedIndex: 0, startsAtChosenSong: false)
+        XCTAssertEqual(playAll?.index, 1)
+        XCTAssertEqual(playAll?.skippedSourceID, offline.id)
     }
 }

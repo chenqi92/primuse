@@ -909,6 +909,11 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                             continuation.yield(scanned.carryingSongIdentity(physicalID))
                         }
                     }
+                    // 没进去的文件夹(系统文件夹、读不了的、中途被删的):它下面以前扫进来的歌照旧交回去,不被当成删了。
+                    for (id, songPath) in inventory.skippedDirectories.isEmpty ? [:] : existingPathsByID
+                    where inventory.skippedDirectories.contains(where: { songPath == $0 || songPath.hasPrefix($0 + "/") }) {
+                        if let kept = existingSong(id) { continuation.yield(ConnectorScannedSong(song: kept, displayName: kept.title, titleMetadataInspected: false)) }
+                    }
                     if shouldRepairFileNameTitles {
                         UserDefaults.standard.set(true, forKey: titleRepairKey)
                     }
@@ -929,6 +934,8 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         /// Sibling indexes of the directories that hold a CUE sheet, keyed by
         /// the source-relative directory, for per-track lyric lookup.
         var cueDirectoryIndexes: [String: SidecarHintResolver.DirectoryIndex] = [:]
+        /// 没进去的文件夹(系统文件夹、没有读权限的、扫描中途被删的),源里的路径:它下面以前扫进来的歌照旧交回去。
+        var skippedDirectories: [String] = []
     }
 
     private func scanStartURLs(for path: String) throws -> [URL] {
@@ -955,6 +962,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         var filesByParent: [String: [RemoteFileItem]] = [:]
         var attributeDates: [String: Date] = [:]
         var cueURLsByPath: [String: URL] = [:]
+        var skippedDirectories: [String] = []
         // Directories whose listed path is already canonical. The walk starts
         // at a canonical root and reaches a directory before its contents, so
         // a non-symlink directory inside a member is one too.
@@ -1003,9 +1011,12 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                 at: enumerationRoot,
                 includingPropertiesForKeys: Array(keys),
                 options: [.skipsHiddenFiles],
-                errorHandler: { _, error in
-                    enumerationError = error
-                    return false
+                errorHandler: { url, error in
+                    // 根下的文件夹没有读权限、扫描中途被删:跳过它接着往下走(根本身读不了照旧失败)。
+                    let skips = url.standardizedFileURL.path != enumerationRoot.standardizedFileURL.path
+                        && RemoteLocationUnreadableError.listingFailure(error, path: url.path) != nil
+                    if skips { skippedDirectories.append(paths.relativePath(for: url)) } else { enumerationError = error }
+                    return skips
                 }
             ) else {
                 throw SourceError.connectionFailed(
@@ -1014,6 +1025,11 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             }
             while let url = enumerator.nextObject() as? URL {
                 let entryValues = try? url.resourceValues(forKeys: keys)
+                if entryValues?.isDirectory == true, ScanSystemFolderPolicy.skips(folderName: url.lastPathComponent) {
+                    enumerator.skipDescendants()
+                    skippedDirectories.append(paths.relativePath(for: url))
+                    continue
+                }
                 if entryValues?.isDirectory == true,
                    entryValues?.isSymbolicLink == false,
                    canonicalDirectories.contains(
@@ -1059,7 +1075,8 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         return LocalScanInventory(
             items: scannable,
             cueURLs: cueURLsByPath.values.sorted { $0.path < $1.path },
-            cueDirectoryIndexes: cueDirectoryIndexes
+            cueDirectoryIndexes: cueDirectoryIndexes,
+            skippedDirectories: skippedDirectories
         )
     }
 

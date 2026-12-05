@@ -645,6 +645,7 @@
 "source_connection_remote_optional" = "Externer Zugriff (optional)";
 "source_connection_remote_method" = "Externe Methode";
 "source_connection_public_direct" = "Öffentliche Adresse";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "Öffentliche Adresse oder Reverse-Proxy-URL";
 "source_connection_public_port" = "Öffentlicher Port";
 "source_connection_public_hint" = "Öffentliche Adresse und Reverse Proxy sind dieselbe direkte Methode, mit eigenem Port und optionalem Pfadpräfix.";
@@ -1147,3 +1148,6 @@
 "server_identity_diag_first_use" = "Erste Verbindung zu dieser Adresse. Nach der Anmeldung merkt sich Primuse diesen Server.";
 "server_identity_diag_match" = "Das ist derselbe Server wie zuvor.";
 "server_identity_diag_mismatch_suggestion" = "Wenn du den Server ersetzt oder neu installiert hast, wähle bei der Quelle „Diesem Server vertrauen“. Andernfalls verbinde dich aus deinem eigenen Netzwerk oder über die öffentliche Adresse.";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Deine Mediathek ist noch nicht in iCloud. Öffne Primuse auf iPhone oder Mac, um den Upload abzuschließen – Apple TV übernimmt sie dann automatisch.";
+"ext.tv.settings.snapshotMissing" = "Noch keine Mediathek in iCloud – öffne Primuse auf iPhone oder Mac zum Hochladen";

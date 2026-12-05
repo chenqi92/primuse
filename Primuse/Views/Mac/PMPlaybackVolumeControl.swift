@@ -106,6 +106,7 @@ struct PMPlaybackVolumeSlider: View {
             trackThicknessScale: PlayerTrackThickness.resolved(thicknessRawValue).scale,
             fillColor: tint ?? PMColor.brand,
             accessibilityHelp: state.accessibilityHelp,
+            allowsScrollWheelAdjustment: true,
             onEditingChanged: { editing in
                 isEditing = editing
                 // 拖动过程中不落盘，指针抬起时提交最终值。

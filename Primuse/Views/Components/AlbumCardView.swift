@@ -18,7 +18,7 @@ struct AlbumCardView: View {
                 }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.title)
+                Text(album.displayTitle)
                     .font(.caption)
                     .fontWeight(.medium)
                     .lineLimit(1)

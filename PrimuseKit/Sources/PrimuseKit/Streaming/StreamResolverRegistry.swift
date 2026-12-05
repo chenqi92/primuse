@@ -33,6 +33,8 @@ public actor StreamResolverRegistry {
     private var routeResets: [String: UInt64] = [:]
     private var externalInvalidations: [String: UInt64] = [:]
     private let uptime: @Sendable () -> TimeInterval
+    /// Palveni Connect 线路的本机回环端口从这里要;没接上时这条线路跳过。
+    private var palveniConnectPorts: (any PalveniConnectPortProvider)?
 
     /// 提前解析的流(下一首在当前这首播放时就解析好),连同解析时所在的网络代次与会话代次。
     /// 起播前用 `routeGeneration()` 与 `sessionEpoch(for:)` 核对,都没变才用。
@@ -105,6 +107,10 @@ public actor StreamResolverRegistry {
 
     public func register(_ resolver: StreamResolver, for types: [MusicSourceType]) {
         for type in types { resolvers[type] = resolver }
+    }
+
+    public func setPalveniConnectPorts(_ ports: (any PalveniConnectPortProvider)?) {
+        palveniConnectPorts = ports
     }
 
     public func resolver(for type: MusicSourceType) -> StreamResolver? { resolvers[type] }
@@ -354,20 +360,42 @@ public actor StreamResolverRegistry {
         var lastError: Error = StreamResolveError.cannotBuildURL
         for candidate in order.candidates {
             try Task.checkCancellation()
-            let routedSource = source.applyingConnectionCandidate(candidate)
+            let routedSource: MusicSource
+            if candidate.kind == .palveniConnect {
+                // 先拿到本机回环端口再建副本。没接上端口来源、没登录时当作没有这条线路,不拿它的错误
+                // 盖掉前面线路的;隧道开不了(节点不在线)算这条线路连不上。
+                guard let ports = palveniConnectPorts else { continue }
+                do {
+                    routedSource = try await source.routedSource(for: candidate, palveniConnectPorts: ports)
+                } catch where PalveniConnectRouteError.isRouteUnavailable(error) {
+                    continue
+                } catch {
+                    try Task.checkCancellation()
+                    lastError = error
+                    continue
+                }
+            } else {
+                routedSource = source.applyingConnectionCandidate(candidate)
+            }
+            // 隧道的会话跟着本机端口走:重新登录后端口换了,旧端口上的会话要清掉。
+            let stateCandidate = candidate.kind == .palveniConnect
+                ? SourceConnectionCandidate(kind: .palveniConnect, endpoint: SourceConnectionEndpoint(
+                    host: routedSource.host ?? "", port: routedSource.port ?? 0, useSsl: routedSource.useSsl
+                ))
+                : candidate
             let currentState = routedResolverStates[source.id]
-            if currentState?.candidate != candidate
+            if currentState?.candidate != stateCandidate
                 || currentState?.routeGeneration != routeGeneration {
                 await resetResolverSession(sourceID: source.id, resolver: resolver)
                 routedResolverStates[source.id] = RoutedResolverState(
-                    candidate: candidate,
+                    candidate: stateCandidate,
                     routeGeneration: routeGeneration
                 )
             }
 
             var failedProbeGeneration: UInt64?
             do {
-                if Self.requiresReachabilityProbe(source.type), candidate.kind != .vendorRemote {
+                if Self.requiresReachabilityProbe(source.type), !candidate.kind.skipsTCPReachabilityProbe {
                     guard let endpoint = candidate.endpoint else { throw URLError(.badURL) }
                     let generation = await runtime.routeGeneration()
                     if !hasRouteEvidence(sourceID: source.id, candidate: candidate, routeGeneration: generation) {
