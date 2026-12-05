@@ -4753,17 +4753,15 @@ struct HomeView: View {
                 isInteractive: !editorMode,
                 catalog: heroRecommendations
             )
-        } else if model.snapshot.heroCoverSongs.count >= HomeHeroCarouselSelection.minimumCardCount {
-            HomeHeroCarousel(
+        } else {
+            HomeOfflineHeroCarousel(
                 songs: model.snapshot.heroCoverSongs,
                 compactCanvasHeight: heroCompactCanvasHeight,
                 isInteractive: !editorMode,
                 playFromSong: playLibraryShuffled(startingWith:),
                 shuffleAll: { playLibrary(shuffled: true) },
                 playAll: { playLibrary(shuffled: false) }
-            )
-        } else {
-            libraryMixHeroFallback
+            ) { libraryMixHeroFallback }
         }
         #else
         libraryMixHeroFallback
@@ -5377,7 +5375,7 @@ struct HomeView: View {
     private var forYouPicks: [Song] { displayedForYouResults.map(\.song) }
 
     private func forYouSection(_ style: HomeSectionLayoutStyle) -> some View {
-        HomeForYouSection(
+        HomeOfflineForYouSection(
             results: displayedForYouResults,
             style: style,
             listLimit: sectionItemCount(.forYou, usesPadMetrics ? 8 : 5),
@@ -5538,14 +5536,12 @@ struct HomeView: View {
     /// 「最近添加的歌曲」:摆出来几首按排布给默认值(列表六首、横排两行十二首、网格三列三行),
     /// 界面编辑里调过就照调的;播放键与点歌排进队列的是整份(最多 30 首)。
     private func recentlyAddedSongsSection(_ style: HomeSectionLayoutStyle) -> some View {
-        let pool = model.snapshot.recentlyAddedSongs
         let fallback = HomeRecentlyAddedSongsMetrics.defaultItemCount(for: style, usesPadMetrics: usesPadMetrics)
-        let shown = Array(pool.prefix(sectionItemCount(.recentlyAddedSongs, fallback)))
-        return HomeRecentlyAddedSongsSection(
-            songs: shown,
-            queue: pool,
+        return HomeOfflineRecentlyAddedSongs(
+            pool: model.snapshot.recentlyAddedSongs,
+            limit: sectionItemCount(.recentlyAddedSongs, fallback),
             style: style,
-            rows: carouselRowCount(.recentlyAddedSongs, itemCount: shown.count),
+            rows: { carouselRowCount(.recentlyAddedSongs, itemCount: $0) },
             usesPadMetrics: usesPadMetrics,
             isCompactHeight: heightClass.isCompact,
             isInteractive: !editorMode
