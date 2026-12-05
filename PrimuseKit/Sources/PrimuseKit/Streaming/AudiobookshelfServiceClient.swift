@@ -302,7 +302,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
         self.hasCover = absNonemptyString(media["coverPath"]) != nil
         self.duration = absDouble(media["duration"]) ?? 0
         let files = (media["audioFiles"] as? [[String: Any]])?.compactMap(AudiobookshelfAudioFile.init(json:)) ?? []
-        self.audioFiles = files.filter { !$0.excluded }.sorted { $0.index < $1.index }
+        self.audioFiles = AudiobookshelfTrackOrder.ordered(files.filter { !$0.excluded })
         self.chapters = (media["chapters"] as? [[String: Any]])?
             .compactMap(AudiobookshelfChapter.init(json:))
             .sorted { $0.start < $1.start } ?? []
@@ -534,7 +534,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
     private var genreValue: String? { GenreTagValues.joined(genres) }
 
     private func bookSongs(sourceID: String) -> [Song] {
-        let files = audioFiles
+        let files = audioFiles, numbers = AudiobookshelfTrackOrder.numbers(for: audioFiles)
         let coverReference = hasCover
             ? AudiobookshelfAPIProtocol.coverReference(itemID: id, updatedAt: updatedAt)
             : nil
@@ -555,8 +555,8 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
                 albumTitle: self.title,
                 artistName: narratorName ?? authorName,
                 albumArtistName: authorName,
-                trackNumber: file.trackNumber ?? position + 1,
-                discNumber: file.discNumber,
+                trackNumber: numbers[position].track,
+                discNumber: numbers[position].disc,
                 duration: file.duration,
                 fileFormat: AudioFormat.from(fileExtension: file.fileExtension) ?? .mp3,
                 filePath: AudiobookshelfAPIProtocol.trackPath(itemID: id, kind: .file(ino: file.ino), fileExtension: file.fileExtension),
