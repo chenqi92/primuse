@@ -109,7 +109,7 @@ actor CloudTokenManager {
         let persisted: Bool
         if primary.safe {
             persisted = true
-        } else if !primary.targetStored {
+        } else if !primary.targetStored, !usesDeviceOwnedTokenItem {
             // Fallback: try writing as a local-only (non-synchronizable) item.
             // Sandboxed macOS apps without an explicit keychain-access-group
             // can fail on synchronizable adds with errSecMissingEntitlement.
@@ -377,8 +377,17 @@ actor CloudTokenManager {
 
     // MARK: - Keychain helpers
 
+    /// 这台电视自己登录的那条令牌链(`CloudCredentialOwnership`)只放在本机(非同步)项里:读只看它,
+    /// 写只写它,可同步项原样不动。client 凭据不是轮换链,照常读写。
+    private var usesDeviceOwnedTokenItem: Bool {
+        Self.supportsSynchronizableKeychainAttributes && CloudCredentialOwnership.ownsChain(sourceID: sourceID)
+    }
+
     private func keychainRead(key: String) -> LookupResult<Data> {
         guard Self.supportsSynchronizableKeychainAttributes else {
+            return keychainRead(key: key, synchronizable: false)
+        }
+        if key == tokenKey, usesDeviceOwnedTokenItem {
             return keychainRead(key: key, synchronizable: false)
         }
 
@@ -475,6 +484,11 @@ actor CloudTokenManager {
     }
 
     private func keychainWrite(key: String, data: Data) -> KeychainWriteOutcome {
+        if key == tokenKey, usesDeviceOwnedTokenItem {
+            // 不删也不改可同步项:在开着 iCloud 钥匙串的设备上删它会连别的设备那份一起删。
+            let stored = Self.upsertKeychainItem(key: key, data: data, synchronizable: false)
+            return KeychainWriteOutcome(targetStored: stored, safe: stored)
+        }
         let synchronizable = CloudSyncChannel.usesSynchronizableKeychain()
             && Self.supportsSynchronizableKeychainAttributes
         let success = Self.upsertKeychainItem(key: key, data: data, synchronizable: synchronizable)

@@ -2693,7 +2693,7 @@ final class TVPlaybackCoordinator {
         } catch let error as StreamResolveError where !retried {
             try ensureCurrent(requestID, store: store)
             if CloudPlaybackCredentialRecoveryPolicy.shouldPullSyncedCredentials(for: error, sourceType: source.type) {
-                let refreshed = await pullSyncedCredentialForRetry(source: source, store: store)
+                let refreshed = await TVCloudCredentialRecovery.credentialForRetry(source: source, store: store)
                 try ensureCurrent(requestID, store: store)
                 guard CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
                     for: error, previous: credential, refreshed: refreshed
@@ -2707,21 +2707,6 @@ final class TVPlaybackCoordinator {
             try ensureCurrent(requestID, store: store)
             return try await resolveStream(song: song, source: source, credential: credential, requestID: requestID, retried: true)
         }
-    }
-
-    private func pullSyncedCredentialForRetry(source: MusicSource, store: TVStore) async -> SourceCredential {
-        if CloudSyncChannel.isEnabled(.credentials), let incoming = await LibrarySnapshotSync.shared.downloadCredentials() {
-            let activeIDs = Set(store.sourcesStore.sources.filter { !$0.isDeleted }.map(\.id))
-            let baseline = store.credentialBundle ?? TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
-            let merged = CredentialBundlePolicy.merging(current: baseline, incoming: incoming, activeSourceIDs: activeIDs)
-            store.credentialBundle = merged
-            _ = TVCredentialStore.savePairedBundle(merged)
-        } else if store.credentialBundle == nil {
-            store.credentialBundle = TVCredentialStore.loadPairedBundle()
-        }
-        let refreshed = TVCredentialStore.credential(for: source, bundle: store.credentialBundle)
-        plog("🔄 TV play: synced credential pull source=\(source.id.prefix(8)) type=\(source.type.rawValue) hasToken=\(refreshed.token?.isEmpty == false) hasRefresh=\(refreshed.refreshToken?.isEmpty == false)")
-        return refreshed
     }
 
     // MARK: 歌词

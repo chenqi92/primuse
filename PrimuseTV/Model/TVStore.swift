@@ -947,6 +947,7 @@ final class TVStore {
             await StreamResolverRegistry.shared.setCloudCredentialRefreshHandler { [weak self] sourceID, refresh in
                 await self?.persistRefreshedCloudCredential(sourceID: sourceID, refresh: refresh)
             }
+            self?.installCloudTokenSyncHooks()
             // 115 的 refresh_token 单次有效:播放解析器和建库的 U115Source 走同一个刷新任务、同一份钥匙串。
             await StreamResolverRegistry.shared.setCloudTokenRefreshProvider({ sourceID, rejected, synced in
                 try await U115Source.sharedTokenRefresh(sourceID: sourceID, rejectedAccessToken: rejected, synced: synced)
@@ -3871,6 +3872,14 @@ extension TVStore {
         sourceID: String,
         refresh: CloudCredentialRefresh
     ) {
+        // 这台电视自己登录的那条链:新的一对只存本机(非同步)项,不进凭据包、不上传。
+        if CloudCredentialOwnership.ownsChain(sourceID: sourceID) {
+            if !TVCredentialStore.saveOAuthRefresh(sourceID: sourceID, refresh: refresh, synchronizable: false) {
+                plog("TVStore: refreshed device-owned OAuth credential not persisted source=\(sourceID.prefix(8))…")
+            }
+            sourcesRevision &+= 1
+            return
+        }
         let shouldUseSynchronizableKeychain = cloudCredentialSourceIDs.contains(sourceID)
             || TVCredentialStore.hasSynchronizableOAuthCredential(sourceID: sourceID)
         let keychainPersisted = TVCredentialStore.saveOAuthRefresh(
@@ -3878,14 +3887,19 @@ extension TVStore {
             refresh: refresh,
             synchronizable: shouldUseSynchronizableKeychain
         )
+        recordSharedCloudRefresh(sourceID: sourceID, credential: refresh.credential, keychainPersisted: keychainPersisted)
+    }
 
+    /// 共用那条链刷新之后:电视本机的凭据包副本跟着换,再窄更新 iCloud 凭据包,手机下一次被拒时读得到。
+    /// 连接器(扫描)刷新换来的一对已经在钥匙串里,只走这一半(`connectorRefreshedCloudTokens`)。
+    func recordSharedCloudRefresh(sourceID: String, credential: SourceCredential, keychainPersisted: Bool = true) {
         let current = credentialBundle
             ?? TVCredentialStore.loadPairedBundle()
             ?? CredentialBundle()
         let updated = CredentialBundlePolicy.pruning(
             CredentialBundlePolicy.refreshingOAuthCredential(
                 sourceID: sourceID,
-                credential: refresh.credential,
+                credential: credential,
                 in: current
             ),
             activeSourceIDs: activeCredentialSourceIDs
@@ -3896,8 +3910,6 @@ extension TVStore {
             plog("TVStore: refreshed OAuth credential kept in memory; durable persistence incomplete source=\(sourceID.prefix(8))…")
         }
         sourcesRevision &+= 1
-
-        let credential = refresh.credential
         Task {
             await LibrarySnapshotSync.shared.updateRefreshedCredential(
                 credential,
