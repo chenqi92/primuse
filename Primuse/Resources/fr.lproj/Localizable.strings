@@ -8736,7 +8736,9 @@
 "palveni_connect_enroll_key_copy" = "Copier la clé";
 "palveni_connect_enroll_key_create" = "Créer une clé d’inscription";
 "palveni_connect_add_node_section" = "Ajouter un nœud";
-"palveni_connect_add_node_footer" = "Quand un nœud exécute palveni-node enroll, il affiche un code dans le terminal ou le journal du conteneur (par exemple KX7M-4QPD) ; saisissez-le pour ajouter le nœud à votre compte. Pour un nœud sans écran, comme un conteneur Docker, créez une clé d’inscription à usage unique (commençant par pck_) et transmettez-la comme PALVENI_NODE_ENROLL_KEY au premier démarrage du nœud.";
+"palveni_connect_add_node_footer" = "Nous recommandons une clé d’inscription à usage unique (commençant par pck_) : transmettez-la comme PALVENI_NODE_ENROLL_KEY au premier démarrage du nœud, qui rejoint alors directement ce compte. Vous pouvez aussi saisir le code affiché dans le journal du nœud : sur le même réseau que le nœud, les 8 premiers caractères suffisent (par exemple KX7M-4QPD) ; ailleurs, saisissez les 16 (par exemple KX7M-4QPD-8RTV-N2HW).";
+"palveni_connect_add_node_different_network" = "Cet appareil n’est pas sur le même réseau que le nœud : les 8 premiers caractères ne suffisent pas. Saisissez le code complet de 16 caractères affiché dans le journal du nœud, ou utilisez une clé d’inscription.";
+"palveni_connect_add_node_code_used" = "Ce code a déjà servi à ajouter le nœud à un autre compte. Si ce n’était pas vous, supprimez node.key et node.json sur le nœud, puis inscrivez-le de nouveau.";
 "palveni_connect_device_name" = "Nom de l’appareil";
 "palveni_connect_device_section" = "Cet appareil";
 "palveni_connect_device_footer" = "Nom de cet appareil dans votre compte Palveni Connect. Son identité reste sur cet appareil et n’est jamais synchronisée.";

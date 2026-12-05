@@ -8642,7 +8642,9 @@
 "palveni_connect_enroll_key_copy" = "Copiar clave";
 "palveni_connect_enroll_key_create" = "Crear clave de registro";
 "palveni_connect_add_node_section" = "Agregar un nodo";
-"palveni_connect_add_node_footer" = "Cuando un nodo ejecuta palveni-node enroll, muestra un código en la terminal o en el registro del contenedor (por ejemplo, KX7M-4QPD); ingrésalo para agregar el nodo a tu cuenta. Para un nodo sin pantalla, como un contenedor de Docker, crea una clave de registro de un solo uso (empieza con pck_) y pásala como PALVENI_NODE_ENROLL_KEY la primera vez que inicie el nodo.";
+"palveni_connect_add_node_footer" = "Te recomendamos una clave de registro de un solo uso (empieza con pck_): pásala como PALVENI_NODE_ENROLL_KEY la primera vez que inicie el nodo y este se unirá directamente a esta cuenta. También puedes ingresar el código que aparece en el registro del nodo: en la misma red que el nodo bastan los primeros 8 caracteres (por ejemplo, KX7M-4QPD); desde cualquier otro lugar, ingresa los 16 (por ejemplo, KX7M-4QPD-8RTV-N2HW).";
+"palveni_connect_add_node_different_network" = "Este dispositivo no está en la misma red que el nodo, así que los primeros 8 caracteres no bastan. Ingresa el código completo de 16 caracteres del registro del nodo o usa una clave de registro.";
+"palveni_connect_add_node_code_used" = "Este código ya se usó para agregar el nodo a otra cuenta. Si no fuiste tú, borra node.key y node.json en el nodo y vuelve a registrarlo.";
 "palveni_connect_device_name" = "Nombre del dispositivo";
 "palveni_connect_device_section" = "Este dispositivo";
 "palveni_connect_device_footer" = "Cómo aparece este dispositivo en tu cuenta de Palveni Connect. Su identidad se queda en este dispositivo y nunca se sincroniza.";

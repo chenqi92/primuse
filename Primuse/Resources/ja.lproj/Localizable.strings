@@ -8737,7 +8737,9 @@
 "palveni_connect_enroll_key_copy" = "キーをコピー";
 "palveni_connect_enroll_key_create" = "登録キーを作成";
 "palveni_connect_add_node_section" = "ノードを追加";
-"palveni_connect_add_node_footer" = "ノードで palveni-node enroll を実行すると、ターミナルまたはコンテナのログにコード（例：KX7M-4QPD）が表示されます。このコードを入力すると、ノードがアカウントに追加されます。Docker コンテナなど画面のないノードには、1 回限りの登録キー（pck_ で始まる）を作成し、ノードの初回起動時に PALVENI_NODE_ENROLL_KEY として渡してください。";
+"palveni_connect_add_node_footer" = "1 回限りの登録キー（pck_ で始まる）がおすすめです。ノードの初回起動時に PALVENI_NODE_ENROLL_KEY として渡すと、ノードがそのままこのアカウントに追加されます。ノードのログに表示されるコードを入力することもできます。ノードと同じネットワークでは先頭 8 文字（例：KX7M-4QPD）で足り、それ以外の場所では 16 文字すべて（例：KX7M-4QPD-8RTV-N2HW）を入力してください。";
+"palveni_connect_add_node_different_network" = "このデバイスはノードと同じネットワークにないため、先頭 8 文字だけでは追加できません。ノードのログにある 16 文字のコードをすべて入力するか、登録キーを使ってください。";
+"palveni_connect_add_node_code_used" = "このコードはすでにノードを別のアカウントに追加するのに使われています。心当たりがない場合は、ノードで node.key と node.json を削除してから登録し直してください。";
 "palveni_connect_device_name" = "デバイス名";
 "palveni_connect_device_section" = "このデバイス";
 "palveni_connect_device_footer" = "Palveni Connect アカウントでのこのデバイスの表示名です。デバイスの識別情報はこのデバイスにのみ保存され、同期されません。";

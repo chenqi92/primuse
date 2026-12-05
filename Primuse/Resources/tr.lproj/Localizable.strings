@@ -8642,7 +8642,9 @@
 "palveni_connect_enroll_key_copy" = "Anahtarı Kopyala";
 "palveni_connect_enroll_key_create" = "Kayıt Anahtarı Oluştur";
 "palveni_connect_add_node_section" = "Düğüm Ekle";
-"palveni_connect_add_node_footer" = "Bir düğüm palveni-node enroll çalıştırdığında terminalde veya kapsayıcı günlüğünde bir kod gösterir (ör. KX7M-4QPD); düğümü hesabınıza eklemek için bu kodu girin. Docker kapsayıcısı gibi ekranı olmayan bir düğüm için tek kullanımlık bir kayıt anahtarı (pck_ ile başlar) oluşturup düğüm ilk kez başlarken PALVENI_NODE_ENROLL_KEY olarak verin.";
+"palveni_connect_add_node_footer" = "Tek kullanımlık bir kayıt anahtarı (pck_ ile başlar) öneririz: düğüm ilk kez başlarken PALVENI_NODE_ENROLL_KEY olarak verin, düğüm doğrudan bu hesaba katılır. Düğümün günlüğünde görünen kodu da girebilirsiniz: düğümle aynı ağdayken ilk 8 karakter yeterlidir (ör. KX7M-4QPD), başka bir yerdeyken 16 karakterin tamamını girin (ör. KX7M-4QPD-8RTV-N2HW).";
+"palveni_connect_add_node_different_network" = "Bu aygıt düğümle aynı ağda değil, bu yüzden ilk 8 karakter yetmez. Düğümün günlüğündeki 16 karakterlik kodun tamamını girin veya bir kayıt anahtarı kullanın.";
+"palveni_connect_add_node_code_used" = "Bu kod, düğümü başka bir hesaba eklemek için zaten kullanıldı. Bunu siz yapmadıysanız düğümde node.key ve node.json dosyalarını silip yeniden kaydedin.";
 "palveni_connect_device_name" = "Aygıt Adı";
 "palveni_connect_device_section" = "Bu Aygıt";
 "palveni_connect_device_footer" = "Bu aygıtın Palveni Connect hesabınızda görünen adı. Kimliği bu aygıtta kalır ve hiçbir zaman eşzamanlanmaz.";

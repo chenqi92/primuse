@@ -298,13 +298,14 @@ struct PalveniConnectSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
-                Button { nodeCodeFocused = true } label: {
-                    Label("palveni_connect_add_node_enter_code", systemImage: "character.cursor.ibeam")
-                }
+                // 加入密钥在前:它只属于这个账号,猜不到;代码在同一网络之外要输完整的 16 位。
                 Button(action: createEnrollKey) {
                     Label("palveni_connect_enroll_key_create", systemImage: "key")
                 }
                 .disabled(service.isBusy)
+                Button { nodeCodeFocused = true } label: {
+                    Label("palveni_connect_add_node_enter_code", systemImage: "character.cursor.ibeam")
+                }
             }
             ForEach(service.nodes, id: \.id) { node in
                 VStack(alignment: .leading, spacing: 3) {
@@ -341,13 +342,11 @@ struct PalveniConnectSettingsView: View {
 
     private var addNodeSection: some View {
         Section {
-            TextField("palveni_connect_add_node_code", text: $nodeCode)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                .focused($nodeCodeFocused)
-                .onSubmit(approveNode)
-            Button("palveni_connect_add_node_action", action: approveNode)
-                .disabled(service.isBusy || nodeCode.trimmingCharacters(in: .whitespaces).isEmpty)
+            // 加入密钥在前(推荐),代码在后。空列表上面已经有生成密钥这一颗按钮了。
+            if !showsAddNodeGuide {
+                Button("palveni_connect_enroll_key_create", action: createEnrollKey)
+                    .disabled(service.isBusy)
+            }
             if let key = service.enrollKey {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: key.key)
@@ -359,11 +358,13 @@ struct PalveniConnectSettingsView: View {
                 }
                 Button { copyEnrollKey(key.key) } label: { copyLabel }
             }
-            // 空列表上面已经有这一颗按钮了。
-            if !showsAddNodeGuide {
-                Button("palveni_connect_enroll_key_create", action: createEnrollKey)
-                    .disabled(service.isBusy)
-            }
+            TextField("palveni_connect_add_node_code", text: $nodeCode)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .focused($nodeCodeFocused)
+                .onSubmit(approveNode)
+            Button("palveni_connect_add_node_action", action: approveNode)
+                .disabled(service.isBusy || nodeCode.trimmingCharacters(in: .whitespaces).isEmpty)
         } header: {
             Text("palveni_connect_add_node_section")
         } footer: {
@@ -533,9 +534,9 @@ struct PalveniConnectSettingsView: View {
                         block: true
                     ) {
                         HStack(spacing: 8) {
-                            Button("palveni_connect_add_node_enter_code") { nodeCodeFocused = true }
                             Button("palveni_connect_enroll_key_create", action: createEnrollKey)
                                 .disabled(service.isBusy)
+                            Button("palveni_connect_add_node_enter_code") { nodeCodeFocused = true }
                         }
                     }
                 }
@@ -570,26 +571,15 @@ struct PalveniConnectSettingsView: View {
             hint: String(localized: "palveni_connect_add_node_footer")
         ) {
             MacSTGroup {
-                MacSTRow(String(localized: "palveni_connect_add_node_code"), divider: false) {
-                    HStack(spacing: 8) {
-                        TextField("", text: $nodeCode)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 180)
-                            .focused($nodeCodeFocused)
-                            .onSubmit(approveNode)
-                        Button("palveni_connect_add_node_action", action: approveNode)
-                            .disabled(service.isBusy || nodeCode.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                }
-                // 空列表上面已经有这一颗按钮了。
+                // 加入密钥在前(推荐),代码在后。空列表上面已经有生成密钥这一颗按钮了。
                 if !showsAddNodeGuide {
-                    MacSTRow(String(localized: "palveni_connect_enroll_key_create")) {
+                    MacSTRow(String(localized: "palveni_connect_enroll_key_create"), divider: false) {
                         Button("palveni_connect_enroll_key_create", action: createEnrollKey)
                             .disabled(service.isBusy)
                     }
                 }
                 if let key = service.enrollKey {
-                    MacSTRow(expiryText(key), block: true) {
+                    MacSTRow(expiryText(key), divider: !showsAddNodeGuide, block: true) {
                         HStack(spacing: 8) {
                             Text(verbatim: key.key)
                                 .font(.system(size: 12, design: .monospaced))
@@ -598,6 +588,21 @@ struct PalveniConnectSettingsView: View {
                             Spacer(minLength: 8)
                             Button { copyEnrollKey(key.key) } label: { copyLabel }
                         }
+                    }
+                }
+                MacSTRow(
+                    String(localized: "palveni_connect_add_node_code"),
+                    divider: !showsAddNodeGuide || service.enrollKey != nil
+                ) {
+                    HStack(spacing: 8) {
+                        // 完整代码有 16 位(XXXX-XXXX-XXXX-XXXX),输入框放得下整串。
+                        TextField("", text: $nodeCode)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 220)
+                            .focused($nodeCodeFocused)
+                            .onSubmit(approveNode)
+                        Button("palveni_connect_add_node_action", action: approveNode)
+                            .disabled(service.isBusy || nodeCode.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
             }

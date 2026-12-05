@@ -8829,7 +8829,9 @@
 "palveni_connect_enroll_key_copy" = "拷贝密钥";
 "palveni_connect_enroll_key_create" = "生成加入密钥";
 "palveni_connect_add_node_section" = "添加节点";
-"palveni_connect_add_node_footer" = "节点运行 palveni-node enroll 时，会在终端或容器日志里显示一串代码（例如 KX7M-4QPD），输入这串代码就能把它加进你的账号。没有屏幕的节点（例如 Docker 容器）可以生成一次性加入密钥（以 pck_ 开头），在节点第一次启动时作为 PALVENI_NODE_ENROLL_KEY 传给它。";
+"palveni_connect_add_node_footer" = "推荐生成一次性加入密钥（以 pck_ 开头），在节点第一次启动时作为 PALVENI_NODE_ENROLL_KEY 传给它，节点直接加进这个账号。也可以输入节点日志里显示的代码：和节点在同一网络时输前 8 位（例如 KX7M-4QPD）就行，在别处要输完整的 16 位（例如 KX7M-4QPD-8RTV-N2HW）。";
+"palveni_connect_add_node_different_network" = "手机和节点不在同一个网络，只输前 8 位不能添加。请输入节点日志里完整的 16 位代码，或者改用加入密钥。";
+"palveni_connect_add_node_code_used" = "这个代码已经被用来把节点加进了别的账号。如果不是你本人操作，请在节点上删掉 node.key 和 node.json 后重新加入。";
 "palveni_connect_device_name" = "设备名称";
 "palveni_connect_device_section" = "这台设备";
 "palveni_connect_device_footer" = "这台设备在 Palveni Connect 账号里显示的名字。设备身份只存在这台设备上,不会同步。";

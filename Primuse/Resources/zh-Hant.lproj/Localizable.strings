@@ -8713,7 +8713,9 @@
 "palveni_connect_enroll_key_copy" = "拷貝金鑰";
 "palveni_connect_enroll_key_create" = "產生加入金鑰";
 "palveni_connect_add_node_section" = "加入節點";
-"palveni_connect_add_node_footer" = "節點執行 palveni-node enroll 時，會在終端機或容器記錄裡顯示一串代碼（例如 KX7M-4QPD），輸入這串代碼就能把它加入你的帳號。沒有螢幕的節點（例如 Docker 容器）可以產生一次性加入金鑰（以 pck_ 開頭），在節點第一次啟動時作為 PALVENI_NODE_ENROLL_KEY 交給它。";
+"palveni_connect_add_node_footer" = "建議產生一次性加入金鑰（以 pck_ 開頭），在節點第一次啟動時作為 PALVENI_NODE_ENROLL_KEY 交給它，節點會直接加入這個帳號。也可以輸入節點記錄裡顯示的代碼：和節點在同一個網路時輸入前 8 碼（例如 KX7M-4QPD）即可，在其他地方要輸入完整的 16 碼（例如 KX7M-4QPD-8RTV-N2HW）。";
+"palveni_connect_add_node_different_network" = "這部裝置和節點不在同一個網路，只輸入前 8 碼無法加入。請輸入節點記錄裡完整的 16 碼代碼，或改用加入金鑰。";
+"palveni_connect_add_node_code_used" = "這個代碼已經被用來把節點加入其他帳號。如果不是你本人操作，請在節點上刪除 node.key 和 node.json 後重新加入。";
 "palveni_connect_device_name" = "裝置名稱";
 "palveni_connect_device_section" = "這部裝置";
 "palveni_connect_device_footer" = "這部裝置在 Palveni Connect 帳號中顯示的名稱。裝置身分只存在這部裝置上,不會同步。";

@@ -8736,7 +8736,9 @@
 "palveni_connect_enroll_key_copy" = "Schlüssel kopieren";
 "palveni_connect_enroll_key_create" = "Beitrittsschlüssel erstellen";
 "palveni_connect_add_node_section" = "Knoten hinzufügen";
-"palveni_connect_add_node_footer" = "Führt ein Knoten palveni-node enroll aus, zeigt er im Terminal oder im Container-Log einen Code an (etwa KX7M-4QPD). Gib ihn ein, um den Knoten deinem Konto hinzuzufügen. Für einen Knoten ohne Bildschirm, etwa einen Docker-Container, erstelle einen einmaligen Beitrittsschlüssel (beginnt mit pck_) und übergib ihn beim ersten Start als PALVENI_NODE_ENROLL_KEY.";
+"palveni_connect_add_node_footer" = "Empfohlen ist ein einmaliger Beitrittsschlüssel (beginnt mit pck_): Übergib ihn beim ersten Start des Knotens als PALVENI_NODE_ENROLL_KEY, dann tritt der Knoten direkt diesem Konto bei. Du kannst auch den Code aus dem Log des Knotens eingeben: Im selben Netzwerk wie der Knoten reichen die ersten 8 Zeichen (etwa KX7M-4QPD), anderswo gib alle 16 ein (etwa KX7M-4QPD-8RTV-N2HW).";
+"palveni_connect_add_node_different_network" = "Dieses Gerät ist nicht im selben Netzwerk wie der Knoten, daher reichen die ersten 8 Zeichen nicht. Gib den vollständigen 16-stelligen Code aus dem Log des Knotens ein oder verwende einen Beitrittsschlüssel.";
+"palveni_connect_add_node_code_used" = "Mit diesem Code wurde der Knoten bereits einem anderen Konto hinzugefügt. Falls du das nicht warst, lösche node.key und node.json auf dem Knoten und lass ihn erneut beitreten.";
 "palveni_connect_device_name" = "Gerätename";
 "palveni_connect_device_section" = "Dieses Gerät";
 "palveni_connect_device_footer" = "So erscheint dieses Gerät in deinem Palveni-Connect-Konto. Seine Identität bleibt auf diesem Gerät und wird nie synchronisiert.";

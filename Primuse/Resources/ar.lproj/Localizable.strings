@@ -8642,7 +8642,9 @@
 "palveni_connect_enroll_key_copy" = "نسخ المفتاح";
 "palveni_connect_enroll_key_create" = "إنشاء مفتاح تسجيل";
 "palveni_connect_add_node_section" = "إضافة عقدة";
-"palveni_connect_add_node_footer" = "عندما تشغّل العقدة palveni-node enroll، تعرض رمزًا في الطرفية أو في سجل الحاوية (مثل KX7M-4QPD)؛ أدخله لإضافة العقدة إلى حسابك. بالنسبة لعقدة بلا شاشة، مثل حاوية Docker، أنشئ مفتاح تسجيل لمرة واحدة (يبدأ بـ pck_) ومرّره كـ PALVENI_NODE_ENROLL_KEY عند أول تشغيل للعقدة.";
+"palveni_connect_add_node_footer" = "ننصح بمفتاح تسجيل لمرة واحدة (يبدأ بـ pck_): مرّره كـ PALVENI_NODE_ENROLL_KEY عند أول تشغيل للعقدة فتنضم مباشرة إلى هذا الحساب. يمكنك أيضًا إدخال الرمز الظاهر في سجل العقدة: على نفس شبكة العقدة تكفي أول 8 خانات (مثل KX7M-4QPD)، ومن أي مكان آخر أدخل الخانات الـ 16 كلها (مثل KX7M-4QPD-8RTV-N2HW).";
+"palveni_connect_add_node_different_network" = "هذا الجهاز ليس على نفس شبكة العقدة، لذا لا تكفي أول 8 خانات. أدخل الرمز الكامل المكوّن من 16 خانة من سجل العقدة، أو استخدم مفتاح تسجيل بدلًا منه.";
+"palveni_connect_add_node_code_used" = "استُخدم هذا الرمز بالفعل لإضافة العقدة إلى حساب آخر. إن لم تكن أنت من فعل ذلك، فاحذف node.key وnode.json على العقدة ثم سجّلها من جديد.";
 "palveni_connect_device_name" = "اسم الجهاز";
 "palveni_connect_device_section" = "هذا الجهاز";
 "palveni_connect_device_footer" = "الاسم الذي يظهر به هذا الجهاز في حساب Palveni Connect. تبقى هوية الجهاز على هذا الجهاز ولا تتم مزامنتها أبدًا.";

@@ -330,27 +330,26 @@ struct TVPalveniConnectSettingsView: View {
 
     private var addNodeSection: some View {
         TVAISection(title: String(localized: "palveni_connect_add_node_section")) {
+            // 加入密钥在前(推荐):它只属于这个账号,猜不到;代码在同一网络之外要输完整的 16 位。
             VStack(alignment: .leading, spacing: 16) {
+                TVPillButton(title: String(localized: "palveni_connect_enroll_key_create"), systemImage: "key") {
+                    Task { await service.createEnrollKey() }
+                }
+                .disabled(service.isBusy)
+                if let key = service.enrollKey {
+                    Text(verbatim: key.key).tvFont(.cardTitle, weight: .bold).monospaced()
+                    Text(verbatim: expiryText(key)).tvFont(.meta).foregroundStyle(TVColor.textFaint)
+                }
                 TVTextFieldBox(mono: true) {
                     TextField(String(localized: "palveni_connect_add_node_code"), text: $nodeCode)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                 }
-                HStack(spacing: 18) {
-                    TVPillButton(title: String(localized: "palveni_connect_add_node_action"), systemImage: "plus") {
-                        let code = nodeCode
-                        Task { if await service.approveNode(code: code) { nodeCode = "" } }
-                    }
-                    .disabled(service.isBusy || nodeCode.trimmingCharacters(in: .whitespaces).isEmpty)
-                    TVPillButton(title: String(localized: "palveni_connect_enroll_key_create"), systemImage: "key") {
-                        Task { await service.createEnrollKey() }
-                    }
-                    .disabled(service.isBusy)
+                TVPillButton(title: String(localized: "palveni_connect_add_node_action"), systemImage: "plus") {
+                    let code = nodeCode
+                    Task { if await service.approveNode(code: code) { nodeCode = "" } }
                 }
-                if let key = service.enrollKey {
-                    Text(verbatim: key.key).tvFont(.cardTitle, weight: .bold).monospaced()
-                    Text(verbatim: expiryText(key)).tvFont(.meta).foregroundStyle(TVColor.textFaint)
-                }
+                .disabled(service.isBusy || nodeCode.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 20)

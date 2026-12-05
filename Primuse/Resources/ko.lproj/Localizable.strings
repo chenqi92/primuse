@@ -8736,7 +8736,9 @@
 "palveni_connect_enroll_key_copy" = "키 복사";
 "palveni_connect_enroll_key_create" = "등록 키 만들기";
 "palveni_connect_add_node_section" = "노드 추가";
-"palveni_connect_add_node_footer" = "노드에서 palveni-node enroll을 실행하면 터미널이나 컨테이너 로그에 코드(예: KX7M-4QPD)가 표시됩니다. 이 코드를 입력하면 노드가 계정에 추가됩니다. Docker 컨테이너처럼 화면이 없는 노드에는 일회용 등록 키(pck_로 시작)를 만들어 노드를 처음 시작할 때 PALVENI_NODE_ENROLL_KEY로 전달하십시오.";
+"palveni_connect_add_node_footer" = "일회용 등록 키(pck_로 시작)를 권장합니다. 노드를 처음 시작할 때 PALVENI_NODE_ENROLL_KEY로 전달하면 노드가 이 계정에 바로 추가됩니다. 노드 로그에 표시된 코드를 입력할 수도 있습니다. 노드와 같은 네트워크에서는 앞 8자리(예: KX7M-4QPD)만 입력하면 되고, 다른 곳에서는 16자리 전체(예: KX7M-4QPD-8RTV-N2HW)를 입력해야 합니다.";
+"palveni_connect_add_node_different_network" = "이 기기가 노드와 같은 네트워크에 있지 않아 앞 8자리만으로는 추가할 수 없습니다. 노드 로그에 있는 16자리 코드 전체를 입력하거나 등록 키를 사용하십시오.";
+"palveni_connect_add_node_code_used" = "이 코드는 이미 노드를 다른 계정에 추가하는 데 사용되었습니다. 본인이 한 것이 아니라면 노드에서 node.key와 node.json을 삭제한 뒤 다시 등록하십시오.";
 "palveni_connect_device_name" = "기기 이름";
 "palveni_connect_device_section" = "이 기기";
 "palveni_connect_device_footer" = "Palveni Connect 계정에서 이 기기가 표시되는 이름입니다. 기기 신원은 이 기기에만 저장되며 동기화되지 않습니다.";

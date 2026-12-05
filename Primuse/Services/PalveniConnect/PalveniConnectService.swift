@@ -415,6 +415,14 @@ extension PalveniConnectService {
         defer { activity = nil }
         do {
             _ = try await client.approveNode(code: trimmed)
+        } catch ConnectError.DifferentNetwork {
+            // 只输了前 8 位,而这台设备和节点不在同一个网络:要输完整的 16 位,或者改用加入密钥。
+            lastError = String(localized: "palveni_connect_add_node_different_network")
+            return false
+        } catch ConnectError.CodeUsed {
+            // 这个代码已经把节点加进了别的账号:提醒主人在节点上重置身份。
+            lastError = String(localized: "palveni_connect_add_node_code_used")
+            return false
         } catch {
             lastError = PalveniConnectEndpointPool.message(for: error)
             return false
