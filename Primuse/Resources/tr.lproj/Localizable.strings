@@ -8601,6 +8601,9 @@
 "palveni_connect_link_palveni" = "Palveni Hesabını Bağla";
 "palveni_connect_unlink_palveni" = "Palveni Hesabının Bağlantısını Kaldır";
 "palveni_connect_unlink_palveni_confirm" = "Bağlantı kaldırıldıktan sonra Palveni Hesabıyla giriş bu hesabı artık açmaz.";
+"palveni_connect_delete_account" = "Hesabı Sil";
+"palveni_connect_delete_account_confirm_title" = "Bu Palveni Connect hesabı silinsin mi?";
+"palveni_connect_delete_account_confirm_message" = "Hesap ve hesaba ait cihazlar, düğümler ve paylaşımlar sunucudan silinir ve geri alınamaz. Müzik kaynaklarınızın kullandığı düğümler çalışmaz hale gelir; NAS’ınızdaki düğümleri yeniden eklemeniz gerekir. palveni.com hesabınız etkilenmez.";
 "palveni_connect_link_palveni_footer" = "Palveni Hesabınız bağlandığında, herhangi bir cihazda veya uygulamada onunla giriş yapmak bu hesabı düğümleri ve paylaşımlarıyla birlikte açar.";
 "palveni_connect_link_palveni_conflict" = "Bu Palveni Hesabı zaten başka bir Palveni Connect hesabına giriş için kullanılıyor, bu yüzden buraya bağlanamaz.";
 "palveni_connect_palveni_network" = "palveni.com’a ulaşılamadı. Bağlantınızı denetleyip yeniden deneyin.";

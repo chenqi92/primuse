@@ -17,6 +17,7 @@ struct TVPalveniConnectSettingsView: View {
     @State private var nodeCode = ""
     @State private var deviceNameText = ""
     @State private var confirmsSignOut = false
+    @State private var confirmsDeleteAccount = false
     @State private var confirmsUnlink = false
 
     private var service: PalveniConnectService { .shared }
@@ -83,6 +84,18 @@ struct TVPalveniConnectSettingsView: View {
             }
             Button(String(localized: "cancel"), role: .cancel) {}
         }
+        .confirmationDialog(
+            String(localized: "palveni_connect_delete_account_confirm_title"),
+            isPresented: $confirmsDeleteAccount,
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "palveni_connect_delete_account"), role: .destructive) {
+                Task { _ = await service.deleteAccount() }
+            }
+            Button(String(localized: "cancel"), role: .cancel) {}
+        } message: {
+            Text(String(localized: "palveni_connect_delete_account_confirm_message"))
+        }
         .accessibilityIdentifier("tv.palveniConnect.settings")
     }
 
@@ -139,6 +152,13 @@ struct TVPalveniConnectSettingsView: View {
                     tint: TVColor.bad,
                     isEnabled: !service.isBusy
                 ) { confirmsSignOut = true }
+                TVAIDivider()
+                TVAIActionRow(
+                    icon: "trash",
+                    title: String(localized: "palveni_connect_delete_account"),
+                    tint: TVColor.bad,
+                    isEnabled: !service.isBusy
+                ) { confirmsDeleteAccount = true }
             } else {
                 signInRows
             }

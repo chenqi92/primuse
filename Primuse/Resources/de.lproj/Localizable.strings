@@ -8695,6 +8695,9 @@
 "palveni_connect_link_palveni" = "Palveni-Konto verknüpfen";
 "palveni_connect_unlink_palveni" = "Palveni-Konto trennen";
 "palveni_connect_unlink_palveni_confirm" = "Nach dem Trennen führt die Anmeldung mit deinem Palveni-Konto nicht mehr zu diesem Konto.";
+"palveni_connect_delete_account" = "Konto löschen";
+"palveni_connect_delete_account_confirm_title" = "Dieses Palveni Connect-Konto löschen?";
+"palveni_connect_delete_account_confirm_message" = "Das Konto mit seinen Geräten, Knoten und Freigaben wird vom Server gelöscht und kann nicht wiederhergestellt werden. Knoten, die deine Musikquellen nutzen, funktionieren nicht mehr, und Knoten auf deinem NAS musst du erneut hinzufügen. Dein palveni.com-Konto bleibt unberührt.";
 "palveni_connect_link_palveni_footer" = "Ist dein Palveni-Konto verknüpft, öffnet die Anmeldung damit auf jedem Gerät und in jeder App dieses Konto – mit seinen Knoten und Freigaben.";
 "palveni_connect_link_palveni_conflict" = "Mit diesem Palveni-Konto meldet man sich bereits bei einem anderen Palveni-Connect-Konto an, daher kann es hier nicht verknüpft werden.";
 "palveni_connect_palveni_network" = "palveni.com ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.";

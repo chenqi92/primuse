@@ -8788,6 +8788,9 @@
 "palveni_connect_link_palveni" = "关联 Palveni 账号";
 "palveni_connect_unlink_palveni" = "取消关联 Palveni 账号";
 "palveni_connect_unlink_palveni_confirm" = "取消关联后，用 Palveni 账号登录不会再进入这个账号。";
+"palveni_connect_delete_account" = "删除账号";
+"palveni_connect_delete_account_confirm_title" = "删除这个 Palveni Connect 账号？";
+"palveni_connect_delete_account_confirm_message" = "账号和它的设备、节点、共享都会从服务器上删除，不能恢复。音乐源里用到的节点会失效，NAS 上的节点要重新加入。palveni.com 的账号不受影响。";
 "palveni_connect_link_palveni_footer" = "关联 Palveni 账号后，在任何设备、任何 App 上用 Palveni 账号登录都会进入这个账号，节点和共享都在。";
 "palveni_connect_link_palveni_conflict" = "这个 Palveni 账号已经是另一个 Palveni Connect 账号的登录方式，不能再关联到这里。";
 "palveni_connect_palveni_network" = "连不上 palveni.com，请检查网络后再试。";

@@ -8601,6 +8601,9 @@
 "palveni_connect_link_palveni" = "เชื่อมบัญชี Palveni";
 "palveni_connect_unlink_palveni" = "เลิกเชื่อมบัญชี Palveni";
 "palveni_connect_unlink_palveni_confirm" = "หลังเลิกเชื่อม การลงชื่อเข้าด้วยบัญชี Palveni จะไม่เปิดบัญชีนี้อีก";
+"palveni_connect_delete_account" = "ลบบัญชี";
+"palveni_connect_delete_account_confirm_title" = "ลบบัญชี Palveni Connect นี้ไหม";
+"palveni_connect_delete_account_confirm_message" = "บัญชีพร้อมอุปกรณ์ โหนด และการแชร์ทั้งหมดจะถูกลบออกจากเซิร์ฟเวอร์และกู้คืนไม่ได้ โหนดที่แหล่งเพลงของคุณใช้จะใช้งานไม่ได้ และต้องเพิ่มโหนดบน NAS ใหม่ บัญชี palveni.com ของคุณไม่ได้รับผลกระทบ";
 "palveni_connect_link_palveni_footer" = "เมื่อเชื่อมบัญชี Palveni แล้ว การลงชื่อเข้าด้วยบัญชีนี้บนอุปกรณ์หรือแอปใดก็ตามจะเปิดบัญชีนี้ พร้อมโหนดและการแชร์ทั้งหมด";
 "palveni_connect_link_palveni_conflict" = "บัญชี Palveni นี้ใช้ลงชื่อเข้าบัญชี Palveni Connect อื่นอยู่แล้ว จึงเชื่อมที่นี่ไม่ได้";
 "palveni_connect_palveni_network" = "ไม่สามารถเชื่อมต่อ palveni.com ได้ โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง";

@@ -8457,6 +8457,9 @@
 "palveni_connect_link_palveni" = "Link Palveni Account";
 "palveni_connect_unlink_palveni" = "Unlink Palveni Account";
 "palveni_connect_unlink_palveni_confirm" = "After unlinking, signing in with your Palveni Account no longer opens this account.";
+"palveni_connect_delete_account" = "Delete Account";
+"palveni_connect_delete_account_confirm_title" = "Delete this Palveni Connect account?";
+"palveni_connect_delete_account_confirm_message" = "The account and its devices, nodes and shares are deleted from the server and can’t be recovered. Nodes your music sources use stop working, and nodes on your NAS need to be added again. Your palveni.com account is not affected.";
 "palveni_connect_link_palveni_footer" = "With your Palveni Account linked, signing in with it on any device or in any app opens this account, with its nodes and shares.";
 "palveni_connect_link_palveni_conflict" = "This Palveni Account already signs in to another Palveni Connect account, so it can’t be linked here.";
 "palveni_connect_palveni_network" = "Couldn’t reach palveni.com. Check your connection and try again.";

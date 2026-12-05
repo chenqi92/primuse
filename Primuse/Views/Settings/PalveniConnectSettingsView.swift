@@ -22,6 +22,7 @@ struct PalveniConnectSettingsView: View {
     @State private var confirmsSignOut = false
     @State private var confirmsUnlink = false
     @State private var confirmsUnlinkPalveni = false
+    @State private var confirmsDeleteAccount = false
     @State private var copiedKey = false
 
     private var service: PalveniConnectService { .shared }
@@ -63,6 +64,18 @@ struct PalveniConnectSettingsView: View {
                     Task { _ = await service.unlinkPalveniAccount() }
                 }
                 Button(String(localized: "cancel"), role: .cancel) {}
+            }
+            .confirmationDialog(
+                String(localized: "palveni_connect_delete_account_confirm_title"),
+                isPresented: $confirmsDeleteAccount,
+                titleVisibility: .visible
+            ) {
+                Button(String(localized: "palveni_connect_delete_account"), role: .destructive) {
+                    Task { _ = await service.deleteAccount() }
+                }
+                Button(String(localized: "cancel"), role: .cancel) {}
+            } message: {
+                Text("palveni_connect_delete_account_confirm_message")
             }
             .confirmationDialog(
                 String(localized: "palveni_connect_server_change_confirm"),
@@ -323,6 +336,13 @@ struct PalveniConnectSettingsView: View {
                 }
                 Button("palveni_connect_sign_out", role: .destructive) { confirmsSignOut = true }
                     .disabled(service.isBusy)
+                Button(role: .destructive) { confirmsDeleteAccount = true } label: {
+                    HStack(spacing: 6) {
+                        Text("palveni_connect_delete_account")
+                        if service.activity == .deletingAccount { ProgressView().controlSize(.small) }
+                    }
+                }
+                .disabled(service.isBusy)
             }
             if let error = service.lastError {
                 Text(verbatim: error).font(.footnote).foregroundStyle(.red)
@@ -546,8 +566,13 @@ struct PalveniConnectSettingsView: View {
                         }
                     }
                     MacSTRow("") {
-                        Button("palveni_connect_sign_out", role: .destructive) { confirmsSignOut = true }
-                            .disabled(service.isBusy)
+                        HStack(spacing: 8) {
+                            if service.activity == .deletingAccount { ProgressView().controlSize(.mini) }
+                            Button("palveni_connect_delete_account", role: .destructive) { confirmsDeleteAccount = true }
+                                .disabled(service.isBusy)
+                            Button("palveni_connect_sign_out", role: .destructive) { confirmsSignOut = true }
+                                .disabled(service.isBusy)
+                        }
                     }
                 }
                 if let error = service.lastError {

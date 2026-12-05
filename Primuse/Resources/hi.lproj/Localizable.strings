@@ -8601,6 +8601,9 @@
 "palveni_connect_link_palveni" = "Palveni खाता जोड़ें";
 "palveni_connect_unlink_palveni" = "Palveni खाते को अलग करें";
 "palveni_connect_unlink_palveni_confirm" = "अलग करने के बाद Palveni खाते से साइन इन करने पर यह खाता नहीं खुलेगा।";
+"palveni_connect_delete_account" = "खाता हटाएँ";
+"palveni_connect_delete_account_confirm_title" = "यह Palveni Connect खाता हटाएँ?";
+"palveni_connect_delete_account_confirm_message" = "खाता और उसके डिवाइस, नोड और शेयर सर्वर से हटा दिए जाएँगे और वापस नहीं लाए जा सकते। आपके संगीत स्रोत जिन नोड का उपयोग करते हैं वे काम करना बंद कर देंगे, और NAS पर मौजूद नोड फिर से जोड़ने होंगे। आपके palveni.com खाते पर कोई असर नहीं पड़ता।";
 "palveni_connect_link_palveni_footer" = "Palveni खाता जुड़ने पर किसी भी डिवाइस या ऐप में उससे साइन इन करने से यही खाता खुलता है, इसके नोड और शेयर के साथ।";
 "palveni_connect_link_palveni_conflict" = "यह Palveni खाता पहले से किसी दूसरे Palveni Connect खाते में साइन इन के लिए इस्तेमाल हो रहा है, इसलिए इसे यहाँ नहीं जोड़ा जा सकता।";
 "palveni_connect_palveni_network" = "palveni.com तक नहीं पहुँच सके। अपना कनेक्शन जाँचें और फिर से कोशिश करें।";

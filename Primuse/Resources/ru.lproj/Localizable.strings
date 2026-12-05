@@ -8601,6 +8601,9 @@
 "palveni_connect_link_palveni" = "Связать учетную запись Palveni";
 "palveni_connect_unlink_palveni" = "Отвязать учетную запись Palveni";
 "palveni_connect_unlink_palveni_confirm" = "После отвязки вход с учетной записью Palveni больше не будет открывать эту учетную запись.";
+"palveni_connect_delete_account" = "Удалить учетную запись";
+"palveni_connect_delete_account_confirm_title" = "Удалить эту учетную запись Palveni Connect?";
+"palveni_connect_delete_account_confirm_message" = "Учетная запись вместе с ее устройствами, узлами и общим доступом будет удалена с сервера без возможности восстановления. Узлы, которые используют ваши источники музыки, перестанут работать, а узлы на NAS придется добавить заново. Учетная запись palveni.com не затрагивается.";
 "palveni_connect_link_palveni_footer" = "Если учетная запись Palveni связана, вход с ней на любом устройстве и в любом приложении открывает эту учетную запись со всеми узлами и общим доступом.";
 "palveni_connect_link_palveni_conflict" = "Эта учетная запись Palveni уже используется для входа в другую учетную запись Palveni Connect, поэтому связать ее здесь нельзя.";
 "palveni_connect_palveni_network" = "Не удается связаться с palveni.com. Проверьте подключение к сети и повторите попытку.";

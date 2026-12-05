@@ -8672,6 +8672,9 @@
 "palveni_connect_link_palveni" = "關聯 Palveni 帳號";
 "palveni_connect_unlink_palveni" = "取消關聯 Palveni 帳號";
 "palveni_connect_unlink_palveni_confirm" = "取消關聯後，使用 Palveni 帳號登入不會再進入這個帳號。";
+"palveni_connect_delete_account" = "刪除帳號";
+"palveni_connect_delete_account_confirm_title" = "刪除這個 Palveni Connect 帳號？";
+"palveni_connect_delete_account_confirm_message" = "帳號和它的裝置、節點、共享都會從伺服器上刪除，無法復原。音樂來源用到的節點會失效，NAS 上的節點需要重新加入。palveni.com 的帳號不受影響。";
 "palveni_connect_link_palveni_footer" = "關聯 Palveni 帳號後，在任何裝置、任何 App 上使用 Palveni 帳號登入都會進入這個帳號，節點和分享都在。";
 "palveni_connect_link_palveni_conflict" = "這個 Palveni 帳號已經是另一個 Palveni Connect 帳號的登入方式，無法再關聯到這裡。";
 "palveni_connect_palveni_network" = "連不上 palveni.com，請檢查網路後再試一次。";

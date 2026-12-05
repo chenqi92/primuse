@@ -16055,7 +16055,7 @@
 			repositoryURL = "https://github.com/chenqi92/palveni-connect";
 			requirement = {
 				kind = exactVersion;
-				version = 0.2.4;
+				version = 0.2.5;
 			};
 		};
 		466EF0BB12C1115075D5668A /* XCRemoteSwiftPackageReference "Citadel" */ = {

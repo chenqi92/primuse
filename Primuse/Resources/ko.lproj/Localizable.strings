@@ -8695,6 +8695,9 @@
 "palveni_connect_link_palveni" = "Palveni 계정 연결";
 "palveni_connect_unlink_palveni" = "Palveni 계정 연결 해제";
 "palveni_connect_unlink_palveni_confirm" = "연결을 해제하면 Palveni 계정으로 로그인해도 더 이상 이 계정으로 들어오지 않습니다.";
+"palveni_connect_delete_account" = "계정 삭제";
+"palveni_connect_delete_account_confirm_title" = "이 Palveni Connect 계정을 삭제할까요?";
+"palveni_connect_delete_account_confirm_message" = "계정과 해당 기기, 노드, 공유가 서버에서 삭제되며 복구할 수 없습니다. 음악 소스에서 사용하는 노드는 작동하지 않게 되고, NAS의 노드는 다시 추가해야 합니다. palveni.com 계정에는 영향이 없습니다.";
 "palveni_connect_link_palveni_footer" = "Palveni 계정을 연결하면 어느 기기나 앱에서든 Palveni 계정으로 로그인할 때 이 계정으로 들어오며, 노드와 공유도 그대로입니다.";
 "palveni_connect_link_palveni_conflict" = "이 Palveni 계정은 이미 다른 Palveni Connect 계정의 로그인 방법이라 여기에 연결할 수 없습니다.";
 "palveni_connect_palveni_network" = "palveni.com에 연결할 수 없습니다. 네트워크를 확인한 후 다시 시도하십시오.";

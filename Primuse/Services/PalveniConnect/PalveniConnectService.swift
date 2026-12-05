@@ -81,6 +81,7 @@ extension PalveniConnectService {
         case renamingDevice
         /// 正在关联或取消关联这个身份提供方(`primuse-ai`、`palveni`)。
         case linkingIdentity(provider: String)
+        case deletingAccount
     }
 
     static let shared = PalveniConnectService()
@@ -374,6 +375,29 @@ extension PalveniConnectService {
         }
         forgetAccount()
         await detachClient()
+    }
+
+    /// 删除这个 Palveni Connect 账号:控制端删掉账号和它的设备、节点、共享与关联的登录方式,本机随之登出。
+    /// palveni.com 的账号不在这里删;之后再用同一种方式登录会建一个新的空账号。
+    func deleteAccount() async -> Bool {
+        guard let client, activity == nil else { return false }
+        activity = .deletingAccount
+        lastError = nil
+        defer { activity = nil }
+        do {
+            try await client.deleteAccount(keychain: keychain)
+        } catch ConnectError.Unauthorized {
+            await sessionExpired()
+            return false
+        } catch {
+            lastError = PalveniConnectEndpointPool.message(for: error)
+            plog("🔗 Palveni Connect account deletion failed: \(Self.logDescription(for: error))")
+            return false
+        }
+        plog("🔗 Palveni Connect account deleted")
+        forgetAccount()
+        await detachClient()
+        return true
     }
 
     /// 控制端说会话失效了(在别处登出、过期):本机也登出,钥匙串里的会话清掉,设备私钥留着。

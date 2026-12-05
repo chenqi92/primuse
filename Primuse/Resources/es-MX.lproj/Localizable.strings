@@ -8601,6 +8601,9 @@
 "palveni_connect_link_palveni" = "Vincular cuenta de Palveni";
 "palveni_connect_unlink_palveni" = "Desvincular cuenta de Palveni";
 "palveni_connect_unlink_palveni_confirm" = "Al desvincularla, iniciar sesión con tu cuenta de Palveni ya no abrirá esta cuenta.";
+"palveni_connect_delete_account" = "Eliminar cuenta";
+"palveni_connect_delete_account_confirm_title" = "¿Eliminar esta cuenta de Palveni Connect?";
+"palveni_connect_delete_account_confirm_message" = "La cuenta y sus dispositivos, nodos y elementos compartidos se eliminan del servidor y no se pueden recuperar. Los nodos que usan tus fuentes de música dejarán de funcionar y tendrás que volver a agregar los nodos de tu NAS. Tu cuenta de palveni.com no se ve afectada.";
 "palveni_connect_link_palveni_footer" = "Con tu cuenta de Palveni vinculada, iniciar sesión con ella en cualquier dispositivo o app abre esta cuenta, con sus nodos y elementos compartidos.";
 "palveni_connect_link_palveni_conflict" = "Esta cuenta de Palveni ya sirve para iniciar sesión en otra cuenta de Palveni Connect, así que no se puede vincular aquí.";
 "palveni_connect_palveni_network" = "No se pudo conectar con palveni.com. Revisa tu conexión y vuelve a intentarlo.";

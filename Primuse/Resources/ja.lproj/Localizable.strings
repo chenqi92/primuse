@@ -8696,6 +8696,9 @@
 "palveni_connect_link_palveni" = "Palveni アカウントを関連付ける";
 "palveni_connect_unlink_palveni" = "Palveni アカウントの関連付けを解除";
 "palveni_connect_unlink_palveni_confirm" = "関連付けを解除すると、Palveni アカウントでサインインしてもこのアカウントには入らなくなります。";
+"palveni_connect_delete_account" = "アカウントを削除";
+"palveni_connect_delete_account_confirm_title" = "この Palveni Connect アカウントを削除しますか？";
+"palveni_connect_delete_account_confirm_message" = "アカウントとそのデバイス、ノード、共有はサーバーから削除され、元に戻せません。ミュージックソースで使っているノードは使えなくなり、NAS 上のノードは追加し直す必要があります。palveni.com のアカウントには影響しません。";
 "palveni_connect_link_palveni_footer" = "Palveni アカウントを関連付けると、どのデバイスやどの App で Palveni アカウントでサインインしてもこのアカウントに入り、ノードや共有もそのまま使えます。";
 "palveni_connect_link_palveni_conflict" = "この Palveni アカウントはすでに別の Palveni Connect アカウントのサインイン方法になっているため、ここには関連付けられません。";
 "palveni_connect_palveni_network" = "palveni.com に接続できません。ネットワークを確認してから、もう一度お試しください。";
