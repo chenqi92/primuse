@@ -9,6 +9,43 @@ extension ConnectorScanner {
         return true
     }
 
+    /// 扫描遇到的错误是不是整个源都一样（见 `ScanSourceWideFailurePolicy`）；只关这个文件夹、这个文件的答 nil。
+    /// 单个文件夹没有读权限已经由各协议换成 `RemoteLocationUnreadableError`，不在这里。
+    nonisolated static func sourceWideFailure(_ error: Error) -> ScanSourceWideFailure? {
+        if let failure = error as? HTTPResponseFailure {
+            if failure.isRateLimitFailure { return .rateLimited }
+            return failure.statusCode == 401 ? .signInRejected : nil
+        }
+        if let status = error as? RemoteDirectoryHTTPStatusError { return status.isRateLimited ? .rateLimited : nil }
+        if error is SourceConnectionTerminalError { return .signInRejected }
+        switch error {
+        case SourceError.authenticationFailed, SynologyError.notLoggedIn, CloudDriveError.notAuthenticated,
+             CloudDriveError.tokenExpired, CloudDriveError.tokenRefreshFailed:
+            return .signInRejected
+        case SourceError.credentialUnavailable, CloudDriveError.credentialTemporarilyUnavailable,
+             CloudDriveError.credentialReadFailed:
+            return .credentialUnavailable
+        case CloudDriveError.permissionDenied(.accountAccess): return .accountAccessDenied
+        case CloudDriveError.rateLimited: return .rateLimited
+        case CloudDriveError.downloadQuotaExceeded: return .downloadQuotaExhausted
+        case CloudDriveError.apiError(let code, _):
+            return code == 401 ? .signInRejected : code == 429 ? .rateLimited : nil
+        default: return nil
+        }
+    }
+
+    /// 列一个文件夹失败之后要不要停下整次走查。
+    nonisolated static func stopsWalk(_ error: Error) -> ScanSourceWideFailure? {
+        guard let failure = sourceWideFailure(error),
+              ScanSourceWideFailurePolicy.action(for: failure, during: .listing) == .stopWalk else { return nil }
+        return failure
+    }
+
+    /// 读文件内容失败之后，这一轮剩下的读文件内容的请求还发不发。
+    nonisolated static func stopsRemoteReads(_ error: Error) -> Bool {
+        ScanSourceWideFailurePolicy.action(for: sourceWideFailure(error), during: .fileRead) == .stopRemoteReads
+    }
+
     nonisolated static func isMissingPathError(_ error: Error) -> Bool {
         ScanDirectoryFailureKind.isMissingPath(error)
     }

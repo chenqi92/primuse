@@ -152,6 +152,8 @@ actor SynologyScanner {
                             if firstDirectoryError == nil { firstDirectoryError = error }
                             if !failedDirectories.contains(directory) { failedDirectories.append(directory) }
                             plog("⚠️ Failed to scan directory \(directory): \(error.localizedDescription)")
+                            // 登录失效这类整个源都一样的问题：没走到的文件夹一并留给继续扫描，不再逐个去撞；已有的歌不动。
+                            if ConnectorScanner.stopsWalk(error) != nil { failedDirectories += pendingDirectories.reversed(); pendingDirectories.removeAll() }
                             continuation.yield(
                                 ScanUpdate(
                                     scannedCount: count, mutationCount: mutationCount, totalCount: totalCount,

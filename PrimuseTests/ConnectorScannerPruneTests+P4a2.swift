@@ -16,6 +16,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
         private var failing: Set<String> = []
         private var missing: Set<String> = []
         private var denied: Set<String> = []
+        private var signedOut: Set<String> = []
         private var contents: [String: Data] = [:]
         private var quotaExhausted = false
         private(set) var readAttempts = 0
@@ -28,6 +29,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
             if failing.contains(path) { throw HTTPResponseFailure(statusCode: 500) }
             if missing.contains(path) { throw SourceError.pathNotFound(path) }
             if denied.contains(path) { throw RemoteLocationUnreadableError.accessDenied(path) }
+            if signedOut.contains(path) { throw SourceError.authenticationFailed }
             return listings[path] ?? []
         }
 
@@ -44,6 +46,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
         func fail(_ path: String) { failing.insert(path) }
         func remove(_ path: String) { missing.insert(path) }
         func deny(_ path: String) { denied.insert(path) }
+        func signOut(_ paths: [String]) { signedOut.formUnion(paths); listed.removeAll() }
         func write(_ path: String, _ data: Data) { contents[path] = data }
         func setQuotaExhausted(_ value: Bool) { quotaExhausted = value; readAttempts = 0 }
     }
@@ -242,6 +245,25 @@ final class ConnectorScannerPruneTests: XCTestCase {
     }
 
     /// 子文件夹在扫描中途被删(SFTP、NFS、本地文件夹答「没有这个文件」也换成路径不在):丢掉它接着扫完,不整次失败。
+    func testSignInRejectedMidScanStopsTheWalkAndKeepsEverySong() async throws {
+        let tree = Tree([
+            "/": [Self.file("/a.flac"), Self.directory("/s1"), Self.directory("/s2"), Self.directory("/s3")],
+            "/s1": [Self.file("/s1/x.flac")], "/s2": [Self.file("/s2/y.flac")], "/s3": [Self.file("/s3/z.flac")],
+        ])
+        let sourceID = "prune-signin-\(UUID().uuidString)"
+        let initial = await scan(tree, sourceID: sourceID)
+        XCTAssertFalse(initial.failed)
+        XCTAssertEqual(initial.songs.count, 4)
+
+        await tree.signOut(["/s1", "/s2", "/s3"])
+        let stopped = await scan(tree, sourceID: sourceID, existing: initial.songs, identityIndex: initial.index)
+        XCTAssertTrue(stopped.failed)
+        XCTAssertEqual(Set(stopped.songs.map(\.id)), Set(initial.songs.map(\.id)), "an aborted scan keeps every song")
+        // scan() 跑快照与非快照两遍；每遍列完根、碰到第一个登录被拒的子文件夹就停，不再逐个去撞。
+        let listedChildren = await tree.listed.filter { $0 != "/" }
+        XCTAssertEqual(listedChildren.count, 2)
+    }
+
     func testChildRemovedDuringTheScanIsDroppedAndTheScanFinishes() async throws {
         let tree = makeTree()
         let sourceID = "prune-\(UUID().uuidString)"
@@ -474,6 +496,28 @@ final class ScanFolderFailureMappingTests: XCTestCase {
         guard case SourceError.authenticationFailed? = error as? SourceError else {
             return XCTFail("expected an authentication failure, got \(error)", file: file, line: line)
         }
+    }
+
+    func testSourceWideFailuresAreRecognizedAcrossConnectors() {
+        let quota = CloudDriveError.downloadQuotaExceeded(service: "123 云盘", detail: "")
+        XCTAssertEqual(ConnectorScanner.sourceWideFailure(SourceError.authenticationFailed), .signInRejected)
+        XCTAssertEqual(ConnectorScanner.sourceWideFailure(SynologyError.notLoggedIn), .signInRejected)
+        XCTAssertEqual(ConnectorScanner.sourceWideFailure(CloudDriveError.tokenRefreshFailed("revoked")), .signInRejected)
+        XCTAssertEqual(ConnectorScanner.sourceWideFailure(CloudDriveError.apiError(401, "")), .signInRejected)
+        XCTAssertEqual(ConnectorScanner.sourceWideFailure(HTTPResponseFailure(statusCode: 401)), .signInRejected)
+        XCTAssertEqual(ConnectorScanner.sourceWideFailure(CloudDriveError.credentialTemporarilyUnavailable(-25308)), .credentialUnavailable)
+        XCTAssertEqual(ConnectorScanner.sourceWideFailure(CloudDriveError.permissionDenied(.accountAccess)), .accountAccessDenied)
+        XCTAssertEqual(ConnectorScanner.sourceWideFailure(HTTPResponseFailure(statusCode: 429)), .rateLimited)
+        XCTAssertEqual(ConnectorScanner.sourceWideFailure(CloudDriveError.rateLimited), .rateLimited)
+        XCTAssertEqual(ConnectorScanner.sourceWideFailure(quota), .downloadQuotaExhausted)
+        XCTAssertTrue(ConnectorScanner.stopsRemoteReads(quota))
+        XCTAssertEqual(ConnectorScanner.stopsWalk(quota), .downloadQuotaExhausted, "a listing refused for quota stops the walk")
+        XCTAssertFalse(ConnectorScanner.stopsRemoteReads(SourceError.authenticationFailed))
+        // 只关一个文件夹、一个文件的照旧接着扫。
+        XCTAssertNil(ConnectorScanner.sourceWideFailure(CloudDriveError.permissionDenied(.fileRead)))
+        XCTAssertNil(ConnectorScanner.stopsWalk(RemoteLocationUnreadableError.accessDenied("/Music/Private")))
+        XCTAssertNil(ConnectorScanner.stopsWalk(SourceError.pathNotFound("/Music/Gone")))
+        XCTAssertNil(ConnectorScanner.stopsWalk(HTTPResponseFailure(statusCode: 500)))
     }
 
     func testSMBListingRefusalSkipsTheFolderButOtherRefusalsStayAuthenticationFailures() {

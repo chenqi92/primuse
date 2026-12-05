@@ -846,8 +846,8 @@ actor ConnectorScanner {
                     }
                     var visitedDirectories: Set<String> = []
                     var failedDirectories: [String] = []
-                    // 等过 Retry-After 仍被限流时停下这一轮: 再往下列只会把剩下的目录全撞成失败。
-                    var rateLimitStopError: Error?
+                    // 等过 Retry-After 仍被限流、登录失效这类整个源的问题时停下这一轮: 再往下列只会把剩下的目录全撞成失败。
+                    var sourceStopError: Error?
 
                     continuation.yield(
                         ScanUpdate(
@@ -1298,13 +1298,10 @@ actor ConnectorScanner {
                                         resumeState: walkResumeState(pendingDirectories + failedDirectories)
                                     )
                                 )
-                                let sharedCooldown = (error as? HTTPResponseFailure).map {
-                                    $0.isRateLimited || $0.statusCode == 429 ||
-                                        ($0.retryAfter.map { $0.isFinite && $0 >= 0 } ?? false)
-                                } ?? false
-                                if (error as? RemoteDirectoryHTTPStatusError)?.isRateLimited == true || sharedCooldown {
-                                    rateLimitStopError = error
-                                    plog("⏸ Directory listings remain rate limited; stopping with \(pendingDirectories.count + failedDirectories.count) directories left for Continue Scan")
+                                // 限流、登录失效、凭据读不出这类整个源都一样的问题：停下这一轮，没走到的留给继续扫描，已有的歌不动。
+                                if let failure = Self.stopsWalk(error) {
+                                    sourceStopError = error
+                                    plog("⏸ Source-wide failure (\(failure)); stopping with \(pendingDirectories.count + failedDirectories.count) directories left for Continue Scan")
                                     break directoryWalk
                                 }
                             }
@@ -1312,7 +1309,7 @@ actor ConnectorScanner {
 
                     }
 
-                    if successfulDirectoryCount == 0, let stopError = rateLimitStopError ?? firstDirectoryError {
+                    if successfulDirectoryCount == 0, let stopError = sourceStopError ?? firstDirectoryError {
                         throw stopError
                     }
 
@@ -1377,7 +1374,7 @@ actor ConnectorScanner {
                             fileWalkOutcome: hadDirectoryFailure ? .incomplete : .complete
                         )
                     )
-                    if let stopError = rateLimitStopError ?? firstDirectoryError {
+                    if let stopError = sourceStopError ?? firstDirectoryError {
                         continuation.finish(throwing: stopError)
                     } else {
                         continuation.finish()
@@ -1451,11 +1448,6 @@ actor ConnectorScanner {
         }
     }
 
-    private nonisolated static func isDownloadQuotaError(_ error: Error) -> Bool {
-        if case CloudDriveError.downloadQuotaExceeded = error { return true }
-        return false
-    }
-
     private func fetchScanRange(path: String, offset: Int64, length: Int64) async throws -> Data {
         if downloadQuotaExhausted {
             throw CloudDriveError.downloadQuotaExceeded(service: "", detail: "")
@@ -1463,7 +1455,7 @@ actor ConnectorScanner {
         do {
             return try await connector.fetchMetadataRange(path: path, offset: offset, length: length)
         } catch {
-            if Self.isDownloadQuotaError(error) {
+            if Self.stopsRemoteReads(error) {
                 downloadQuotaExhausted = true
                 plog("⏸ Scan skipped remote file reads after download quota exhausted for source \(sourceID.prefix(8))")
             }
@@ -1505,7 +1497,7 @@ actor ConnectorScanner {
                     result.invalidDiscPaths.insert(cueItem.path)
                     plog("Skipping ISO track scan for \(cueItem.path): \(error)")
                     continue
-                } catch where Self.isDownloadQuotaError(error) {
+                } catch where Self.stopsRemoteReads(error) {
                     result.invalidDiscPaths.insert(cueItem.path)
                     result.skippedQuotaCueSheet = true
                     continue
@@ -1514,7 +1506,7 @@ actor ConnectorScanner {
                 let data: Data
                 do {
                     data = try await cueSheetData(for: cueItem)
-                } catch where Self.isDownloadQuotaError(error) {
+                } catch where Self.stopsRemoteReads(error) {
                     result.skippedQuotaCueSheet = true
                     continue
                 }
@@ -2150,7 +2142,7 @@ actor ConnectorScanner {
                 )
             )
         } catch {
-            if Self.isDownloadQuotaError(error) {
+            if Self.stopsRemoteReads(error) {
                 downloadQuotaExhausted = true
                 plog("⏸ Scan skipped remote file reads after download quota exhausted for source \(sourceID.prefix(8))")
             } else {
