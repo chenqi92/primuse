@@ -110,6 +110,10 @@ struct NowPlayingControlsEditorView: View {
     /// 浮动预览放在哪儿、多大(记在本机,下次进来还在原处)。
     @AppStorage(FloatingPreviewWindowMetrics.positionKey) private var previewPosition = ""
     @AppStorage(FloatingPreviewWindowMetrics.widthKey) private var previewWidth = 0.0
+    @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
+    @Environment(\.layoutDirection) private var layoutDirection
+    /// 开合、转屏、分屏、半折时量到的窗口(预览跟着重新取画布)。
+    @State private var windowProbe = NowPlayingPreviewWindowProbe()
 
     #if DEBUG
     /// 取证用:`PRIMUSE_DEBUG_PLAYER_CONTROLS=music|audiobook|podcast|radio`(音乐可以接界面,
@@ -177,7 +181,7 @@ struct NowPlayingControlsEditorView: View {
     ]
 
     var body: some View {
-        let canvas = NowPlayingPreviewCanvas.current()
+        let canvas = previewCanvas
         GeometryReader { geometry in
             let window = FloatingPreviewWindowMetrics.frame(
                 position: previewPosition,
@@ -216,6 +220,7 @@ struct NowPlayingControlsEditorView: View {
                     }
                 }
         }
+        .nowPlayingPreviewWindowProbe($windowProbe)
         .navigationTitle("player_style_editor_title")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -302,9 +307,15 @@ struct NowPlayingControlsEditorView: View {
 
     // MARK: 封面
 
-    /// 这台设备竖屏时最下面那一排放得下几颗(有声书、播客那排功能块也按这个数)。
-    fileprivate static var barCapacity: Int {
-        NowPlayingBarMetrics.capacity(forWidth: Double(NowPlayingPreviewCanvas.current().size.width))
+    /// 此刻打开播放页时那块画布(普通 iPhone 按竖屏,iPhone Duo、iPad 按窗口此刻的样子)。
+    private var previewCanvas: NowPlayingPreviewCanvas {
+        NowPlayingPreviewCanvas.current(verticalBar: verticalBarEdge, layoutDirection: layoutDirection, probe: windowProbe)
+    }
+
+    /// 最下面那一排放得下几颗(有声书、播客那排功能块也按这个数):普通 iPhone 按竖屏的屏宽,
+    /// iPhone Duo 扣掉竖栏,内屏分栏按左栏。
+    fileprivate static func barCapacity(verticalBar: HorizontalEdge?) -> Int {
+        NowPlayingPreviewCanvas.current(verticalBar: verticalBar).barCapacity
     }
 
     @ViewBuilder
@@ -348,7 +359,7 @@ struct NowPlayingControlsEditorView: View {
 
             NowPlayingBarSection(
                 bar: layout.bar,
-                capacity: Self.barCapacity,
+                capacity: previewCanvas.barCapacity,
                 select: { editing = .cover($0) },
                 move: { storage = layout.movingBar(fromOffsets: $0, toOffset: $1).encoded() },
                 remove: { storage = layout.placing(nil, at: .bar($0)).encoded() }
@@ -552,7 +563,7 @@ struct NowPlayingControlsEditorView: View {
 
         NowPlayingBarSection(
             bar: lyricsLayout.bar,
-            capacity: Self.barCapacity,
+            capacity: previewCanvas.barCapacity,
             isEnabled: controls.usesOwnButtons,
             select: { editing = .lyrics($0) },
             move: { lyricsStorage = controls.movingOwnBar(fromOffsets: $0, toOffset: $1).encoded() },
@@ -1285,79 +1296,6 @@ private struct NowPlayingBarSection: View {
     }
 }
 
-/// 浮动预览的位置与大小。位置存的是可移动范围里的比例(0…1),换了大小、转了屏也落在同一个相对位置。
-enum FloatingPreviewWindowMetrics {
-    static let positionKey = "primuse.settings.playerStylePreviewPosition"
-    static let widthKey = "primuse.settings.playerStylePreviewWidth"
-    static let stripHeight: CGFloat = 36
-    static let stripMinimumWidth: CGFloat = 156
-    static let spacing: CGFloat = 6
-    static let margin: CGFloat = 10
-    static let minimumWidth: CGFloat = 96
-
-    /// 预览本身的宽:没调过时按形状给的默认宽;双指缩放后记住,夹在放得下的范围里。
-    static func width(stored: Double, shape: FloatingPreviewShape, in area: CGSize) -> CGFloat {
-        let maximum = max(
-            minimumWidth,
-            min(area.width - margin * 2, (area.height - margin * 2 - stripHeight - spacing) * shape.aspect, shape.maximumWidth)
-        )
-        let base = stored > 0 ? CGFloat(stored) : shape.defaultWidth(area)
-        return min(max(base, minimumWidth), maximum)
-    }
-
-    /// 连同下面那排切换键的整块大小。
-    static func size(width: CGFloat, shape: FloatingPreviewShape) -> CGSize {
-        CGSize(
-            width: max(width, stripMinimumWidth),
-            height: width / shape.aspect + spacing + stripHeight
-        )
-    }
-
-    static func fraction(_ stored: String) -> CGPoint {
-        let parts = stored.split(separator: ",").compactMap { Double($0) }
-        guard parts.count == 2 else { return CGPoint(x: 1, y: 1) }
-        return CGPoint(x: min(max(parts[0], 0), 1), y: min(max(parts[1], 0), 1))
-    }
-
-    static func center(fraction: CGPoint, size: CGSize, in area: CGSize) -> CGPoint {
-        let rangeX = max(0, area.width - size.width - margin * 2)
-        let rangeY = max(0, area.height - size.height - margin * 2)
-        return CGPoint(
-            x: margin + size.width / 2 + rangeX * fraction.x,
-            y: margin + size.height / 2 + rangeY * fraction.y
-        )
-    }
-
-    static func storedPosition(center: CGPoint, size: CGSize, in area: CGSize) -> String {
-        let rangeX = max(0, area.width - size.width - margin * 2)
-        let rangeY = max(0, area.height - size.height - margin * 2)
-        let x = rangeX > 0 ? (center.x - margin - size.width / 2) / rangeX : 1
-        let y = rangeY > 0 ? (center.y - margin - size.height / 2) / rangeY : 1
-        return String(format: "%.4f,%.4f", Double(min(max(x, 0), 1)), Double(min(max(y, 0), 1)))
-    }
-
-    static func frame(
-        position: String,
-        storedWidth: Double,
-        shape: FloatingPreviewShape,
-        in area: CGSize
-    ) -> CGRect {
-        let size = size(width: width(stored: storedWidth, shape: shape, in: area), shape: shape)
-        let center = center(fraction: fraction(position), size: size, in: area)
-        return CGRect(
-            x: center.x - size.width / 2,
-            y: center.y - size.height / 2,
-            width: size.width,
-            height: size.height
-        )
-    }
-
-    /// 预览在下半屏时,列表底下多留出一截,最后几行能滚到它上面。
-    static func bottomContentMargin(for window: CGRect, in area: CGSize) -> CGFloat {
-        window.midY > area.height / 2 ? area.height - window.minY + 8 : 0
-    }
-}
-
 /// 像画中画一样浮在设置列表上的那张实时预览:按住拖到哪儿就停在哪儿,双指捏合调大小,下面一排切换键。
 /// 拖动、捏合中只改位移和缩放,不重画里面的预览;松手才记下新位置。
 /// 预览里面自己能滚、能拖的(CarPlay 画布)用 `movesByStripOnly`:只有按住下面那一排才挪窗口,双指捏合照样调大小。
@@ -1519,9 +1457,16 @@ private struct NowPlayingActualSizePreview: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editsSlots = false
     @State private var editingSlot: NowPlayingPreviewSlot?
+    @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var windowProbe = NowPlayingPreviewWindowProbe()
 
     var body: some View {
-        let canvas = NowPlayingPreviewCanvas.current()
+        let canvas = NowPlayingPreviewCanvas.current(
+            verticalBar: verticalBarEdge,
+            layoutDirection: layoutDirection,
+            probe: windowProbe
+        )
         ZStack(alignment: .top) {
             // 预览这一层铺到安全区外,和播放页一样从屏幕顶端画到底;上面那排键留在安全区里。
             Group {
@@ -1557,6 +1502,7 @@ private struct NowPlayingActualSizePreview: View {
             .padding(.top, 4)
         }
         .background(Color.black.ignoresSafeArea())
+        .nowPlayingPreviewWindowProbe($windowProbe)
         .sheet(item: $editingSlot) { target in
             NowPlayingSlotPickerSheet(target: target) { editingSlot = nil }
                 .presentationDetents([.medium, .large])
@@ -1631,6 +1577,7 @@ private struct SpokenWordControlsSections: View {
     @Binding var storage: String
     @Binding var collapsesOnScroll: Bool
     @Binding var editing: NowPlayingPreviewSlot?
+    @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
 
     private var layout: SpokenWordControlLayout { .decode(storage, kind: kind) }
 
@@ -1686,7 +1633,7 @@ private struct SpokenWordControlsSections: View {
         }
 
         // 这台设备一排放得下几块(和音乐底栏同一个上限):开满了,关着的那几块先不能开。
-        let capacity = NowPlayingControlsEditorView.barCapacity
+        let capacity = NowPlayingControlsEditorView.barCapacity(verticalBar: verticalBarEdge)
         let isFull = layout.visibleTiles().count >= capacity
         Section {
             ForEach(layout.order) { tile in

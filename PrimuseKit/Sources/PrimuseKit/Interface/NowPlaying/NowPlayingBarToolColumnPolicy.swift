@@ -110,4 +110,62 @@ public enum NowPlayingBarToolColumnPolicy {
         let side = eligibleSide(in: context)
         return Placement(column: isEnabled ? side : nil, keepsClearOf: side)
     }
+
+    // MARK: - 那一列排在哪儿
+
+    /// 那一列里两组玻璃胶囊之间的距离、胶囊的内边距。
+    public static let groupSpacing = 12.0
+    public static let capsulePadding = 4.0
+    /// 整列一起缩时每颗最小多大(`OcclusionAvoidancePolicy.columnFit` 的下限)。
+    public static let minimumItemSize = 34.0
+
+    public struct ColumnFrame: Equatable, Sendable {
+        /// 那一列的中线(横向,屏幕坐标)。
+        public var centerX: Double
+        /// 那一列能占的一段高度。
+        public var segment: OcclusionAvoidancePolicy.ColumnSegment
+
+        public init(centerX: Double, segment: OcclusionAvoidancePolicy.ColumnSegment) {
+            self.centerX = centerX
+            self.segment = segment
+        }
+    }
+
+    /// 那一列排在哪儿:横向对准竖栏里的前置摄像头(那一条里最小的一块遮挡区)的中线,系统竖栏的按钮也对着它;
+    /// 没有遮挡区时在竖栏正中。纵向按遮挡区实际在哪排(`OcclusionAvoidancePolicy.columnSegment`):在竖栏顶上时
+    /// 从它下面往下排,在底下时到它上面为止。`isRight` 是那一列在屏幕右边(已按书写方向换算),`barWidth` 是
+    /// 那一侧的安全区宽度。
+    public static func columnFrame(
+        isRight: Bool,
+        barWidth: Double,
+        width: Double,
+        height: Double,
+        occlusions: [OcclusionAvoidancePolicy.Region],
+        topInset: Double,
+        bottomInset: Double
+    ) -> ColumnFrame {
+        let side = max(barWidth, 60)
+        let band = isRight ? (width - side)...width : 0...side
+        let barRegions = occlusions.filter { $0.maxX > band.lowerBound && $0.minX < band.upperBound }
+        let camera = barRegions.min { $0.width * $0.height < $1.width * $1.height }
+        let centerX = camera.map { $0.minX + $0.width / 2 } ?? (isRight ? width - side / 2 : side / 2)
+        let segment = OcclusionAvoidancePolicy.columnSegment(
+            regions: barRegions,
+            bandMinX: band.lowerBound,
+            bandMaxX: band.upperBound,
+            height: height,
+            topInset: topInset,
+            bottomInset: bottomInset,
+            margin: 12
+        )
+        return ColumnFrame(centerX: centerX, segment: segment)
+    }
+
+    /// 音乐时中间那一组(「播放页按钮」底栏那一串)最多摆几颗:整列按最小的键也排不下时只摆前几颗,其余进「更多」。
+    /// 上面一组是收起(与搜索、设置,共 `navigationCount` 颗),下面一组至少留投放(摆着时)与更多。
+    public static func musicMiddleLimit(segmentLength: Double, navigationCount: Int, showsAirPlay: Bool) -> Int {
+        let fits = ((segmentLength - groupSpacing * 2 - capsulePadding * 6) / minimumItemSize).rounded(.down)
+        guard fits.isFinite else { return 0 }
+        return max(0, Int(fits) - navigationCount - (showsAirPlay ? 2 : 1))
+    }
 }

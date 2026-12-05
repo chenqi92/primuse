@@ -3930,29 +3930,23 @@ struct NowPlayingView: View {
         occlusions: [OcclusionAvoidancePolicy.Region],
         offersLock: Bool
     ) -> some View {
-        let width = Double(geo.size.width)
-        let isRight = (edge == .trailing) == (layoutDirection == .leftToRight)
-        let barWidth = Double(edge == .trailing ? safeInsets.trailing : safeInsets.leading)
-        let band = isRight ? (width - max(barWidth, 60))...width : 0...max(barWidth, 60)
-        let barRegions = occlusions.filter { $0.maxX > band.lowerBound && $0.minX < band.upperBound }
-        // 摄像头是这一条里最小的那块遮挡区;系统竖栏的按钮就对着它的中线。
-        let camera = barRegions.min { $0.width * $0.height < $1.width * $1.height }
-        let centerX = camera.map { $0.minX + $0.width / 2 }
-            ?? (isRight ? width - max(barWidth, 60) / 2 : max(barWidth, 60) / 2)
-        let segment = OcclusionAvoidancePolicy.columnSegment(
-            regions: barRegions,
-            bandMinX: band.lowerBound,
-            bandMaxX: band.upperBound,
+        // 对准摄像头中线、按遮挡区实际在哪排(「播放页样式与按钮」的预览用同一份)。
+        let columnFrame = NowPlayingBarToolColumnPolicy.columnFrame(
+            isRight: (edge == .trailing) == (layoutDirection == .leftToRight),
+            barWidth: Double(edge == .trailing ? safeInsets.trailing : safeInsets.leading),
+            width: Double(geo.size.width),
             height: Double(geo.size.height),
+            occlusions: occlusions,
             topInset: Double(topSafeArea),
-            bottomInset: Double(bottomSafeArea),
-            margin: 12
+            bottomInset: Double(bottomSafeArea)
         )
+        let centerX = columnFrame.centerX
+        let segment = columnFrame.segment
         let music = !usesSpokenWordTransport
         // 有声内容没有文字稿(或在「播放页按钮」里关了文字稿键)时不给文字键,这一组只剩目录。
         let showsTextToggle = spokenWordHasText && spokenWordControlLayout.showsTranscriptToggle
-        let spacing = 12.0
-        let capsulePadding = 4.0
+        let spacing = NowPlayingBarToolColumnPolicy.groupSpacing
+        let capsulePadding = NowPlayingBarToolColumnPolicy.capsulePadding
         let navigationCount = openAppPage == nil ? 1 : 3
         // 下面一组的投放:音乐看「播放页按钮」里摆没摆 AirPlay,有声内容看右上角那颗或功能块里开没开。
         let showsColumnAirPlay = music
@@ -3962,8 +3956,11 @@ struct NowPlayingView: View {
         // 那一串长到整列按最小的键(34,同 `columnFit`)也排不下时只摆前几颗,其余进「更多」:
         // 上面一组是收起、搜索与设置,下面一组至少留投放(摆着时)与更多。
         let middleLimit = music
-            ? max(0, Int(((segment.length - spacing * 2 - capsulePadding * 6) / 34).rounded(.down))
-                - navigationCount - (showsColumnAirPlay ? 2 : 1))
+            ? NowPlayingBarToolColumnPolicy.musicMiddleLimit(
+                segmentLength: segment.length,
+                navigationCount: navigationCount,
+                showsAirPlay: showsColumnAirPlay
+            )
             : Int.max
         let columnGroups = musicControlLayout.toolColumnGroups(middleLimit: middleLimit)
         let middleCount = music ? columnGroups.middle.count : (showsTextToggle ? 2 : 1)

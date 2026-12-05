@@ -542,7 +542,7 @@ enum CarPlayPreviewWindow {
             // 画布自己按 14 的圆角裁,垫底的阴影跟着它。
             cornerRadius: { _ in 14 },
             defaultWidth: { min($0.width * 0.7, 320) },
-            maximumWidth: 720
+            maximumWidth: { _ in 720 }
         )
     }
 }
