@@ -16,8 +16,11 @@ struct PrimuseAIConnectTicketAccountLinkError: Error {
 
 extension PrimuseAIRelayClient {
     /// 领一张票据。签名方式与别的设备请求相同(挑战用途 connect),这台设备还没注册过时先注册;设备还没
-    /// 关联 Apple 账号时(409 `account_link_required`)用 App Store 签名交易关联一次再领。关联那一步的错误
+    /// 关联 Apple 账号时(409 `account_link_required`)用 App Store 签名交易关联一次再领(用途 account)。关联那一步的错误
     /// 包成 `PrimuseAIConnectTicketAccountLinkError` 抛出。
+    ///
+    /// 这里不看内置 AI 的开关和同意:远程访问是单独的功能,只由 `PalveniConnectService` 在调用前核对它自己的同意
+    /// (`hasRemoteAccessConsent`,同意页上写明了会发这台设备的标识和 App Store 下载记录)。别处不要调它。
     func connectTicket() async throws -> PrimuseAIConnectTicket {
         do {
             return try await requestConnectTicket()

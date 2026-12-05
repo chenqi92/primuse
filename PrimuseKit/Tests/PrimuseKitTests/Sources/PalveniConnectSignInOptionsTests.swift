@@ -4,113 +4,61 @@ import Testing
 
 struct PalveniConnectSignInOptionsTests {
     typealias Options = PalveniConnectSignInOptions
+    typealias Consent = PalveniConnectSignInOptions.RemoteAccessConsent
 
-    @Test func theDefaultServerLeadsWithThePalveniAccountAndKeepsPrimuseAIAsAShortcut() {
-        let options = Options(isDefaultServer: true, primuseAI: .usable, offersPalveniAccount: true)
-        #expect(options.methods == [.palveniAccount, .primuseAI, .password])
-        #expect(options.primary == .palveniAccount)
-        #expect(options.offersPalveniAccount)
+    @Test func theDefaultServerLeadsWithOneTapRemoteAccessAndTucksThePasswordAway() {
+        let options = Options(isDefaultServer: true, primuseAI: .usable)
+        #expect(options.methods == [.primuseAI, .password])
+        #expect(options.primary == .primuseAI)
         #expect(options.offersPrimuseAI)
         #expect(options.offersOneTapSignIn)
         #expect(options.collapsesPassword)
-        #expect(options.note == .palveniAccount)
+        #expect(options.note == .remoteAccess)
+        #expect(options.primuseAICaveat == nil)
     }
 
-    @Test func withoutPrimuseAIThePalveniAccountStillLeadsAndPasswordStaysTucked() {
-        for access: Options.PrimuseAIAccess in [.needsBuiltInAI, .unavailable] {
-            let options = Options(isDefaultServer: true, primuseAI: access, offersPalveniAccount: true)
-            #expect(options.methods == [.palveniAccount, .password])
-            #expect(options.primary == .palveniAccount)
-            #expect(!options.offersPrimuseAI)
-            #expect(options.collapsesPassword)
-            #expect(options.note == .palveniAccount)
-        }
-    }
-
-    /// Apple TV 开不了网页登录窗口:照旧是 Primuse AI 在前、账号密码收起。
-    @Test func withoutAWebSignInTheDefaultServerLeadsWithPrimuseAI() {
-        let options = Options(isDefaultServer: true, primuseAI: .usable, offersPalveniAccount: false)
-        #expect(options.methods == [.primuseAI, .password])
-        #expect(options.primary == .primuseAI)
-        #expect(!options.offersPalveniAccount)
-        #expect(options.offersPrimuseAI)
-        #expect(options.collapsesPassword)
-        #expect(options.note == .primuseAIIsEnough)
-    }
-
-    @Test func withNeitherOneTapWayThePasswordFormShowsWithTheReason() {
-        let off = Options(isDefaultServer: true, primuseAI: .needsBuiltInAI, offersPalveniAccount: false)
-        #expect(off.methods == [.password])
-        #expect(off.primary == .password)
-        #expect(!off.offersPrimuseAI)
-        #expect(!off.offersOneTapSignIn)
-        #expect(!off.collapsesPassword)
-        #expect(off.note == .primuseAINeedsBuiltInAI)
-
-        let unavailable = Options(isDefaultServer: true, primuseAI: .unavailable, offersPalveniAccount: false)
-        #expect(unavailable.methods == [.password])
-        #expect(!unavailable.collapsesPassword)
-        #expect(unavailable.note == .primuseAIUnavailable)
+    /// 以前内置 AI 没打开、没同意或者地区不给时只剩账号密码;现在一键开启和内置 AI 无关,这些情况都一样。
+    @Test func oneTapRemoteAccessNoLongerDependsOnBuiltInAI() {
+        let usable = Options(isDefaultServer: true, primuseAI: .init(storeReceiptMissing: false))
+        #expect(usable == Options(isDefaultServer: true, primuseAI: .usable))
+        #expect(usable.methods == [.primuseAI, .password])
     }
 
     @Test func aSelfHostedServerOnlyTakesUsernameAndPassword() {
-        for access: Options.PrimuseAIAccess in [.usable, .missingStoreReceipt, .needsBuiltInAI, .unavailable] {
-            for web in [true, false] {
-                let options = Options(isDefaultServer: false, primuseAI: access, offersPalveniAccount: web)
-                #expect(options.methods == [.password])
-                #expect(options.primary == .password)
-                #expect(!options.offersPalveniAccount)
-                #expect(!options.offersPrimuseAI)
-                #expect(!options.offersOneTapSignIn)
-                #expect(!options.collapsesPassword)
-                #expect(options.note == .accountsFromOperator)
-            }
+        for access: Options.PrimuseAIAccess in [.usable, .missingStoreReceipt] {
+            let options = Options(isDefaultServer: false, primuseAI: access)
+            #expect(options.methods == [.password])
+            #expect(options.primary == .password)
+            #expect(!options.offersPrimuseAI)
+            #expect(!options.offersOneTapSignIn)
+            #expect(!options.collapsesPassword)
+            #expect(options.note == .accountsFromOperator)
+            #expect(options.primuseAICaveat == nil)
         }
     }
 
-    @Test func aBuildWithoutAStoreReceiptKeepsPrimuseAIButExplainsIt() {
-        // iPhone、Mac:Palveni 账号照旧在前,Primuse AI 还在,旁边说明。
-        let web = Options(isDefaultServer: true, primuseAI: .missingStoreReceipt, offersPalveniAccount: true)
-        #expect(web.methods == [.palveniAccount, .primuseAI, .password])
-        #expect(web.primuseAICaveat == .missingStoreReceipt)
-        #expect(web.collapsesPassword)
-        // Apple TV:账号密码提到前面展开,Primuse AI 退到后面。
-        let tv = Options(isDefaultServer: true, primuseAI: .missingStoreReceipt, offersPalveniAccount: false)
-        #expect(tv.methods == [.password, .primuseAI])
-        #expect(tv.primary == .password)
-        #expect(!tv.collapsesPassword)
-        #expect(tv.primuseAICaveat == .missingStoreReceipt)
-        // 能正常用时没有说明;自建控制端上不给 Primuse AI,也就没有说明。
-        #expect(Options(isDefaultServer: true, primuseAI: .usable, offersPalveniAccount: true).primuseAICaveat == nil)
-        #expect(Options(isDefaultServer: false, primuseAI: .missingStoreReceipt, offersPalveniAccount: true).primuseAICaveat == nil)
-        #expect(Options(isDefaultServer: true, primuseAI: .needsBuiltInAI, offersPalveniAccount: true).primuseAICaveat == nil)
+    /// 拿不出购买凭证的版本:一键开启照旧在前、账号密码照旧收着,按钮旁边说明一句。
+    @Test func aBuildWithoutAStoreReceiptKeepsOneTapFirstButExplainsIt() {
+        let options = Options(isDefaultServer: true, primuseAI: .missingStoreReceipt)
+        #expect(options.methods == [.primuseAI, .password])
+        #expect(options.primary == .primuseAI)
+        #expect(options.collapsesPassword)
+        #expect(options.primuseAICaveat == .missingStoreReceipt)
+        #expect(options.note == .remoteAccess)
     }
 
-    @Test func theMissingReceiptOnlyCountsForTheSameBuildAndOnlyWhenPrimuseAIIsOtherwiseUsable() {
+    @Test func theMissingReceiptOnlyCountsForTheSameBuild() {
         typealias Access = Options.PrimuseAIAccess
         #expect(Access.storeReceiptMissing(recordedBuild: "1.20.0(140)", currentBuild: "1.20.0(140)"))
         #expect(!Access.storeReceiptMissing(recordedBuild: "1.20.0(140)", currentBuild: "1.20.0(141)"))
         #expect(!Access.storeReceiptMissing(recordedBuild: nil, currentBuild: "1.20.0(140)"))
         #expect(!Access.storeReceiptMissing(recordedBuild: "", currentBuild: ""))
-        #expect(Access(canSignIn: true, builtInAI: .ready, storeReceiptMissing: true) == .missingStoreReceipt)
-        #expect(Access(canSignIn: false, builtInAI: .disabled, storeReceiptMissing: true) == .needsBuiltInAI)
-        #expect(Access(canSignIn: false, builtInAI: .ready, storeReceiptMissing: true) == .unavailable)
-    }
-
-    @Test func theReasonPrimuseAIIsMissingFollowsTheBuiltInAISwitch() {
-        typealias Access = PalveniConnectSignInOptions.PrimuseAIAccess
-        #expect(Access(canSignIn: true, builtInAI: .ready) == .usable)
-        #expect(Access(canSignIn: false, builtInAI: .disabled) == .needsBuiltInAI)
-        #expect(Access(canSignIn: false, builtInAI: .needsConsent) == .needsBuiltInAI)
-        #expect(Access(canSignIn: false, builtInAI: .unsupported) == .unavailable)
-        // 开着也同意了还不能用:地区不给。
-        #expect(Access(canSignIn: false, builtInAI: .ready) == .unavailable)
+        #expect(Access(storeReceiptMissing: true) == .missingStoreReceipt)
+        #expect(Access(storeReceiptMissing: false) == .usable)
     }
 
     @Test func everyNoteHasItsOwnString() {
-        let notes: [PalveniConnectSignInOptions.Note] = [
-            .palveniAccount, .primuseAIIsEnough, .primuseAINeedsBuiltInAI, .primuseAIUnavailable, .accountsFromOperator,
-        ]
+        let notes: [Options.Note] = [.remoteAccess, .accountsFromOperator]
         let keys = notes.map(\.localizationKey)
         #expect(Set(keys).count == notes.count)
         #expect(keys.allSatisfy { $0.hasPrefix("palveni_connect_sign_in_") })
@@ -118,12 +66,40 @@ struct PalveniConnectSignInOptionsTests {
 
     @Test func theDefaultServerIsRecognisedHoweverItWasTyped() {
         let bundled = "https://connect.example.com"
-        #expect(PalveniConnectSignInOptions.isDefaultServer("https://connect.example.com", bundled: bundled))
-        #expect(PalveniConnectSignInOptions.isDefaultServer("Connect.Example.com/", bundled: bundled))
-        #expect(!PalveniConnectSignInOptions.isDefaultServer("https://connect.example.com:3341", bundled: bundled))
-        #expect(!PalveniConnectSignInOptions.isDefaultServer("https://my-connect.example.org", bundled: bundled))
-        // 没配置,或者 App 没带默认控制端:都按自建的算,不给 Primuse AI。
-        #expect(!PalveniConnectSignInOptions.isDefaultServer(nil, bundled: bundled))
-        #expect(!PalveniConnectSignInOptions.isDefaultServer("https://connect.example.com", bundled: nil))
+        #expect(Options.isDefaultServer("https://connect.example.com", bundled: bundled))
+        #expect(Options.isDefaultServer("Connect.Example.com/", bundled: bundled))
+        #expect(!Options.isDefaultServer("https://connect.example.com:3341", bundled: bundled))
+        #expect(!Options.isDefaultServer("https://my-connect.example.org", bundled: bundled))
+        // 没配置,或者 App 没带默认控制端:都按自建的算,不给一键开启。
+        #expect(!Options.isDefaultServer(nil, bundled: bundled))
+        #expect(!Options.isDefaultServer("https://connect.example.com", bundled: nil))
+    }
+
+    // MARK: - 一键开启的同意
+
+    @Test func theConsentCountsOnlyForTheCurrentVersionOrNewer() {
+        #expect(!Consent.isGiven(storedVersion: 0))
+        #expect(!Consent.isGiven(storedVersion: -1))
+        #expect(!Consent.isGiven(storedVersion: Consent.currentVersion - 1))
+        #expect(Consent.isGiven(storedVersion: Consent.currentVersion))
+        // 别的设备装了更新的 App,同步过来的是更高的版本:也算同意了。
+        #expect(Consent.isGiven(storedVersion: Consent.currentVersion + 1))
+    }
+
+    /// 和内置 AI 的同意分开存:撤回内置 AI 不影响远程访问,反过来也一样。
+    @Test func theConsentHasItsOwnVersionedKey() {
+        #expect(Consent.storageKey.hasPrefix("palveniConnect."))
+        #expect(Consent.storageKey.hasSuffix(".v1"))
+        #expect(Consent.storageKey != "ai.builtIn.consent.v1")
+    }
+
+    @Test func everyConsentPointHasItsOwnStrings() {
+        let points = Consent.points
+        #expect(!points.isEmpty)
+        #expect(Set(points.map(\.id)).count == points.count)
+        let keys = points.flatMap { [$0.titleKey, $0.detailKey] }
+        #expect(Set(keys).count == keys.count)
+        #expect(keys.allSatisfy { $0.hasPrefix("palveni_connect_consent_") })
+        #expect(points.allSatisfy { !$0.systemImage.isEmpty })
     }
 }

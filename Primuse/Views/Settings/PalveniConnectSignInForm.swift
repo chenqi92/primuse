@@ -2,7 +2,7 @@ import PrimuseKit
 import SwiftUI
 
 /// 「Palveni Connect」设置页没登录时的登录表单,iPhone、iPad 和 Mac 各一份(给哪几种方式、哪种在前、账号密码
-/// 收不收起来见 `PalveniConnectSignInOptions`)。
+/// 收不收起来见 `PalveniConnectSignInOptions`),以及一键开启远程访问之前的同意页。
 ///
 /// 每种方式一颗一眼认得出的按钮:主要的实底、次要的描边,停用时也还是按钮的样子。正在用哪种方式登录,就在那颗
 /// 按钮里转圈、写「正在登录…」,其余按钮一起停用,不在列表里另插一行进度。
@@ -63,30 +63,196 @@ private extension PalveniConnectSignInOptions {
         lastMethod == .password || !offersOneTapSignIn
     }
 
-    /// Primuse AI 的按钮:排在 Palveni 账号后面时是次要的描边按钮。
-    var primuseAIProminence: PalveniConnectSignInButton.Prominence {
-        primary == .primuseAI ? .primary : .secondary
-    }
-
-    /// Primuse AI 按钮旁边的说明(这个版本拿不出购买凭证时)。
+    /// 「开启远程访问」按钮旁边的说明(这个版本拿不出购买凭证时)。
     var primuseAICaveatText: String? {
         primuseAICaveat.map { String(localized: String.LocalizationValue($0.localizationKey)) }
     }
 }
 
-/// 打开 palveni.com 授权页的那一步(iPhone、iPad 是网页登录窗口,Mac 是系统浏览器)。
-@MainActor
-private func openPalveniAuthorizationPage(_ url: URL) async throws -> URL {
-    try await PalveniAccountWebAuthorizer.shared.open(url)
+// MARK: - 一键开启的同意
+
+/// 一次「先问过再一键开启远程访问」:同意后接着做 `onAgree`(把刚才点的开启或关联做完)。
+/// 已经同意过时弹出来的是说明页,可以撤回。Apple TV 有自己的一份(`TVPalveniConnectSettingsView`)。
+struct PalveniConnectConsentRequest: Identifiable {
+    let id = UUID()
+    let onAgree: @MainActor () -> Void
+
+    init(onAgree: @escaping @MainActor () -> Void = {}) {
+        self.onAgree = onAgree
+    }
+
+    /// 一键开启、关联之前:同意过就当场做 `action`,返回 nil;没同意过返回要弹的同意页,点了同意再做。
+    @MainActor
+    static func afterConsent(_ action: @escaping @MainActor () -> Void) -> PalveniConnectConsentRequest? {
+        guard !PalveniConnectService.shared.hasRemoteAccessConsent else {
+            action()
+            return nil
+        }
+        return PalveniConnectConsentRequest(onAgree: action)
+    }
 }
 
+extension View {
+    /// 挂在设置页上:`request` 有值时弹出一键开启远程访问的同意页。
+    func palveniConnectConsentSheet(_ request: Binding<PalveniConnectConsentRequest?>) -> some View {
+        sheet(item: request) { request in
+            PalveniConnectConsentSheet(request: request)
+        }
+    }
+}
+
+/// 一键开启远程访问的同意页。还没同意时是「同意并开启 / 暂不开启」;已经同意过再打开是说明页,可以撤回
+/// (撤回只是不再一键开启,已登录的设备不退出)。和内置 AI 的同意分开:内置 AI 关着、没同意也能开启。
+/// 语气平实:先说为什么要问,再说发什么、做什么用、音乐走哪里、怎么删。
+struct PalveniConnectConsentSheet: View {
+    let request: PalveniConnectConsentRequest
+
+    @Environment(\.dismiss) private var dismiss
+    /// 打开时就定下来:点同意之后不要在关掉的动画里变成说明页。
+    @State private var reviewing: Bool
+
+    private var service: PalveniConnectService { .shared }
+
+    init(request: PalveniConnectConsentRequest) {
+        self.request = request
+        _reviewing = State(initialValue: PalveniConnectService.shared.hasRemoteAccessConsent)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                header
+                pointsCard
+                Text("palveni_connect_consent_sync_note")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 28)
+            .padding(.bottom, 12)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .builtInAIConsentActionsBar { actions }
+        #if os(macOS)
+        .frame(width: 480, height: 600)
+        #else
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        #endif
+        .accessibilityIdentifier("palveniConnect.consent")
+    }
+
+    private var header: some View {
+        VStack(spacing: 12) {
+            Image(systemName: reviewing ? "checkmark.shield" : PalveniConnectSourcesEntry.systemImage)
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(.tint)
+                .frame(width: 64, height: 64)
+                .background(Color.accentColor.opacity(0.14), in: Circle())
+                .accessibilityHidden(true)
+            Text("palveni_connect_consent_title")
+                .font(.title2.weight(.bold))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("palveni_connect_consent_lead")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var pointsCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(PalveniConnectSignInOptions.RemoteAccessConsent.points) { point in
+                HStack(alignment: .top, spacing: 14) {
+                    Image(systemName: point.systemImage)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .frame(width: 26)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(LocalizedStringKey(point.titleKey))
+                            .font(.subheadline.weight(.semibold))
+                        Text(LocalizedStringKey(point.detailKey))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(16)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var actions: some View {
+        VStack(spacing: 10) {
+            if reviewing {
+                Button {
+                    dismiss()
+                } label: {
+                    Text("done").frame(maxWidth: .infinity)
+                }
+                .builtInAIConsentPrimaryButton()
+                .keyboardShortcut(.defaultAction)
+                Button(role: .destructive, action: withdraw) {
+                    Text("palveni_connect_consent_withdraw").frame(maxWidth: .infinity)
+                }
+                .builtInAIConsentSecondaryButton()
+                .accessibilityIdentifier("palveniConnect.consent.withdraw")
+            } else {
+                Button(action: agree) {
+                    Text("palveni_connect_consent_agree").frame(maxWidth: .infinity)
+                }
+                .builtInAIConsentPrimaryButton()
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("palveniConnect.consent.agree")
+                Button {
+                    dismiss()
+                } label: {
+                    Text("palveni_connect_consent_decline").frame(maxWidth: .infinity)
+                }
+                .builtInAIConsentSecondaryButton()
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("palveniConnect.consent.decline")
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 12)
+        .padding(.bottom, 16)
+    }
+
+    private func agree() {
+        service.recordRemoteAccessConsent()
+        let onAgree = request.onAgree
+        dismiss()
+        onAgree()
+    }
+
+    private func withdraw() {
+        service.withdrawRemoteAccessConsent()
+        dismiss()
+    }
+}
+
+// MARK: - iPhone、iPad
+
 #if os(iOS)
-/// iPhone、iPad 的登录表单:一键登录的按钮(Palveni 账号在前,Primuse AI 在后)在「账号」段里,账号密码在下面
-/// 一组(有一键登录时收起,点开才显示)。
+/// iPhone、iPad 的登录表单。默认控制端:「开启远程访问」一颗主按钮在「账号」段里,下面一小行「已有账号?用账号和
+/// 密码登录」,点开才显示输入框。自建控制端:只有账号密码。
 struct PalveniConnectSignInSections: View {
     let options: PalveniConnectSignInOptions
     /// 「账号」段的脚注。
     let note: String
+    /// 设置页上挂着的同意页(第一次一键开启时弹)。
+    @Binding var consentRequest: PalveniConnectConsentRequest?
 
     @Environment(MusicIntelligenceService.self) private var intelligence
     @State private var username = ""
@@ -101,34 +267,21 @@ struct PalveniConnectSignInSections: View {
         let errorBelowPassword = options.showsErrorBelowPassword(lastMethod: lastMethod)
         if options.offersOneTapSignIn {
             Section {
-                if options.offersPalveniAccount {
-                    PalveniConnectSignInButton(
-                        title: "palveni_connect_sign_in_palveni",
-                        systemImage: "person.crop.circle",
-                        isSigningIn: service.isSigningIn(with: .palveniAccount),
-                        isEnabled: !service.isBusy,
-                        action: signInWithPalveniAccount
-                    )
-                    .signInFormButtonRow()
-                }
-                if options.offersPrimuseAI {
-                    PalveniConnectSignInButton(
-                        title: "palveni_connect_sign_in_primuse_ai",
-                        systemImage: "sparkles",
-                        prominence: options.primuseAIProminence,
-                        isSigningIn: service.isSigningIn(with: .primuseAI),
-                        isEnabled: !service.isBusy,
-                        action: signInWithPrimuseAI
-                    )
-                    .signInFormButtonRow(top: options.offersPalveniAccount ? 10 : 0)
-                    if let caveat = options.primuseAICaveatText {
-                        Text(verbatim: caveat)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 4, bottom: 0, trailing: 4))
-                            .listRowSeparator(.hidden)
-                    }
+                PalveniConnectSignInButton(
+                    title: "palveni_connect_enable_remote_access",
+                    systemImage: PalveniConnectSourcesEntry.systemImage,
+                    isSigningIn: service.isSigningIn(with: .primuseAI),
+                    isEnabled: !service.isBusy,
+                    action: enableRemoteAccess
+                )
+                .signInFormButtonRow()
+                if let caveat = options.primuseAICaveatText {
+                    Text(verbatim: caveat)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 4, bottom: 0, trailing: 4))
+                        .listRowSeparator(.hidden)
                 }
                 if !errorBelowPassword { errorRow }
             } header: {
@@ -142,10 +295,14 @@ struct PalveniConnectSignInSections: View {
                 DisclosureGroup(isExpanded: $showsPasswordSignIn) {
                     passwordRows(showsError: errorBelowPassword)
                 } label: {
-                    Text("palveni_connect_sign_in_password_choice")
+                    Text("palveni_connect_sign_in_password_existing")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
             } footer: {
-                Text("palveni_connect_sign_in_password_footer")
+                if showsPasswordSignIn {
+                    Text("palveni_connect_sign_in_password_footer")
+                }
             }
         } else {
             Section {
@@ -204,15 +361,13 @@ struct PalveniConnectSignInSections: View {
         }
     }
 
-    private func signInWithPrimuseAI() {
+    /// 第一次点(或撤回同意之后)先弹同意页,同意了再开启。
+    private func enableRemoteAccess() {
         lastMethod = .primuseAI
         let relay = intelligence.primuseRelayClient
-        Task { _ = await service.signInWithPrimuseAI(using: relay) }
-    }
-
-    private func signInWithPalveniAccount() {
-        lastMethod = .palveniAccount
-        Task { _ = await service.signInWithPalveniAccount(openAuthorizationPage: openPalveniAuthorizationPage) }
+        consentRequest = PalveniConnectConsentRequest.afterConsent {
+            Task { _ = await PalveniConnectService.shared.signInWithPrimuseAI(using: relay) }
+        }
     }
 }
 
@@ -226,13 +381,17 @@ private extension View {
 }
 #endif
 
+// MARK: - Mac
+
 #if os(macOS)
-/// Mac 的登录表单,规则和 iPhone 一样:一键登录在「账号」组里,账号密码在下面一组,有一键登录时收起。
-/// Palveni 账号在系统浏览器里登录,等浏览器回来的时候旁边有「取消」。
+/// Mac 的登录表单,规则和 iPhone 一样:「开启远程访问」在「账号」组里,账号密码在下面一小行里,点开才显示;
+/// 自建控制端只有账号密码。
 struct MacPalveniConnectSignInSections: View {
     let options: PalveniConnectSignInOptions
     /// 「账号」组下面的说明。
     let note: String
+    /// 设置页上挂着的同意页(第一次一键开启时弹)。
+    @Binding var consentRequest: PalveniConnectConsentRequest?
 
     @Environment(MusicIntelligenceService.self) private var intelligence
     @State private var username = ""
@@ -247,23 +406,19 @@ struct MacPalveniConnectSignInSections: View {
         MacSTSection(String(localized: "palveni_connect_account_section"), hint: note) {
             MacSTGroup {
                 if options.offersOneTapSignIn {
-                    if options.offersPalveniAccount { palveniAccountRows }
-                    if options.offersPrimuseAI {
-                        MacSTRow(
-                            String(localized: "palveni_connect_primuse_ai_title"),
-                            hint: options.primuseAICaveatText,
-                            hintLineLimit: 3,
-                            divider: options.offersPalveniAccount
-                        ) {
-                            PalveniConnectSignInButton(
-                                title: "palveni_connect_sign_in_primuse_ai",
-                                systemImage: "sparkles",
-                                prominence: options.primuseAIProminence,
-                                isSigningIn: service.isSigningIn(with: .primuseAI),
-                                isEnabled: !service.isBusy,
-                                action: signInWithPrimuseAI
-                            )
-                        }
+                    MacSTRow(
+                        String(localized: "palveni_connect_remote_access_title"),
+                        hint: options.primuseAICaveatText,
+                        hintLineLimit: 3,
+                        divider: false
+                    ) {
+                        PalveniConnectSignInButton(
+                            title: "palveni_connect_enable_remote_access",
+                            systemImage: PalveniConnectSourcesEntry.systemImage,
+                            isSigningIn: service.isSigningIn(with: .primuseAI),
+                            isEnabled: !service.isBusy,
+                            action: enableRemoteAccess
+                        )
                     }
                     if !errorBelowPassword { errorNote }
                 } else {
@@ -272,12 +427,12 @@ struct MacPalveniConnectSignInSections: View {
             }
         }
         if options.collapsesPassword {
-            MacSTSection(hint: String(localized: "palveni_connect_sign_in_password_footer")) {
+            MacSTSection(hint: showsPasswordSignIn ? String(localized: "palveni_connect_sign_in_password_footer") : nil) {
                 MacSTGroup {
                     Button {
                         showsPasswordSignIn.toggle()
                     } label: {
-                        MacSTRow(String(localized: "palveni_connect_sign_in_password_choice"), divider: false) {
+                        MacSTRow(String(localized: "palveni_connect_sign_in_password_existing"), divider: false) {
                             Image(systemName: showsPasswordSignIn ? "chevron.up" : "chevron.down")
                                 .foregroundStyle(PMColor.textMuted)
                         }
@@ -287,34 +442,6 @@ struct MacPalveniConnectSignInSections: View {
                     if showsPasswordSignIn { passwordRows(divider: true, showsError: errorBelowPassword) }
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private var palveniAccountRows: some View {
-        let waiting = service.isSigningIn(with: .palveniAccount)
-        MacSTRow(String(localized: "palveni_connect_palveni_title"), divider: false) {
-            HStack(spacing: 8) {
-                if waiting {
-                    Button("cancel") { PalveniAccountWebAuthorizer.shared.cancel() }
-                }
-                PalveniConnectSignInButton(
-                    title: "palveni_connect_sign_in_palveni",
-                    systemImage: "person.crop.circle",
-                    isSigningIn: waiting,
-                    isEnabled: !service.isBusy,
-                    action: signInWithPalveniAccount
-                )
-            }
-        }
-        if waiting {
-            Text("palveni_connect_palveni_waiting_browser")
-                .font(.system(size: 11.5))
-                .foregroundStyle(PMColor.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 8)
         }
     }
 
@@ -370,15 +497,13 @@ struct MacPalveniConnectSignInSections: View {
         }
     }
 
-    private func signInWithPrimuseAI() {
+    /// 第一次点(或撤回同意之后)先弹同意页,同意了再开启。
+    private func enableRemoteAccess() {
         lastMethod = .primuseAI
         let relay = intelligence.primuseRelayClient
-        Task { _ = await service.signInWithPrimuseAI(using: relay) }
-    }
-
-    private func signInWithPalveniAccount() {
-        lastMethod = .palveniAccount
-        Task { _ = await service.signInWithPalveniAccount(openAuthorizationPage: openPalveniAuthorizationPage) }
+        consentRequest = PalveniConnectConsentRequest.afterConsent {
+            Task { _ = await PalveniConnectService.shared.signInWithPrimuseAI(using: relay) }
+        }
     }
 }
 #endif

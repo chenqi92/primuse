@@ -4,7 +4,8 @@ import PrimuseKit
 import SwiftUI
 
 /// Apple TV 的「Palveni Connect」设置页。Apple TV 自己登录、自己注册成一台设备:控制端地址、登录(默认控制端上
-/// Primuse AI 和账号密码二选一,自建控制端只有账号密码)、账号与数据中转额度、节点列表、加节点和这台设备的名字。
+/// 是「开启远程访问」,账号密码收在下面一行里;自建控制端只有账号密码)、账号与数据中转额度、节点列表、加节点、
+/// 这台设备的名字,以及一键开启的同意(第一次开启前弹出,同意过之后可以查看、撤回)。
 struct TVPalveniConnectSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(MusicIntelligenceService.self) private var intelligence
@@ -18,7 +19,8 @@ struct TVPalveniConnectSettingsView: View {
     @State private var deviceNameText = ""
     @State private var confirmsSignOut = false
     @State private var confirmsDeleteAccount = false
-    @State private var confirmsUnlink = false
+    /// 一键开启、关联之前的同意页;同意过之后点开是说明页,可以撤回。
+    @State private var consentRequest: TVPalveniConnectConsentRequest?
 
     private var service: PalveniConnectService { .shared }
 
@@ -44,6 +46,9 @@ struct TVPalveniConnectSettingsView: View {
                                     addNodeSection
                                 }
                                 deviceSection
+                                if service.usesDefaultServer, service.hasRemoteAccessConsent {
+                                    consentSection
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -75,16 +80,6 @@ struct TVPalveniConnectSettingsView: View {
             Button(String(localized: "cancel"), role: .cancel) {}
         }
         .confirmationDialog(
-            String(localized: "palveni_connect_unlink_primuse_ai_confirm"),
-            isPresented: $confirmsUnlink,
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "palveni_connect_unlink_primuse_ai"), role: .destructive) {
-                Task { _ = await service.unlinkPrimuseAI() }
-            }
-            Button(String(localized: "cancel"), role: .cancel) {}
-        }
-        .confirmationDialog(
             String(localized: "palveni_connect_delete_account_confirm_title"),
             isPresented: $confirmsDeleteAccount,
             titleVisibility: .visible
@@ -95,6 +90,9 @@ struct TVPalveniConnectSettingsView: View {
             Button(String(localized: "cancel"), role: .cancel) {}
         } message: {
             Text(String(localized: "palveni_connect_delete_account_confirm_message"))
+        }
+        .fullScreenCover(item: $consentRequest) { request in
+            TVPalveniConnectConsentScreen(request: request)
         }
         .accessibilityIdentifier("tv.palveniConnect.settings")
     }
@@ -145,7 +143,17 @@ struct TVPalveniConnectSettingsView: View {
                 TVAIDivider()
                 TVAINoteRow(icon: "arrow.triangle.branch", tint: TVColor.textMuted, text: dataRelayText)
                 TVAIDivider()
-                primuseAILinkRows
+                if service.dataRelay == false {
+                    // 电视打不开网页:和音乐源页的入口一样,开源仓库的地址直接写在说明下面。
+                    TVAINoteRow(
+                        icon: "server.rack",
+                        tint: TVColor.textMuted,
+                        text: String(localized: "palveni_connect_data_relay_self_host")
+                            + "\n" + TVPalveniConnectSourcesLabel.repository
+                    )
+                    TVAIDivider()
+                }
+                oneTapLinkRow
                 TVAIActionRow(
                     icon: "rectangle.portrait.and.arrow.right",
                     title: String(localized: "palveni_connect_sign_out"),
@@ -169,69 +177,70 @@ struct TVPalveniConnectSettingsView: View {
         }
     }
 
-    /// 没登录时的登录表单,规则和 iPhone、Mac 一样(见 `PalveniConnectSignInOptions`),只是电视上没有网页登录窗口,
-    /// 不给 Palveni 账号:能用 Primuse AI 时它是主按钮,账号密码收在下面一行里按一下才展开;否则直接是账号密码,
-    /// 上面写为什么没有 Primuse AI 或者账号找谁要。这个版本拿不出购买凭证时,账号密码在前,Primuse AI 退到后面并说明。
+    /// 没登录时的登录表单,规则和 iPhone、Mac 一样(见 `PalveniConnectSignInOptions`):默认控制端上「开启远程访问」
+    /// 是主按钮,账号密码收在下面一行里按一下才展开;自建控制端直接是账号密码,上面写账号找谁要。
     @ViewBuilder
     private var signInRows: some View {
-        let options = PalveniConnectSignInOptions(
-            isDefaultServer: service.usesDefaultServer,
-            primuseAI: .init(
-                canSignIn: PalveniConnectService.canSignInWithPrimuseAI(intelligence),
-                builtInAI: intelligence.builtInQuotaAccess,
-                storeReceiptMissing: service.primuseAIStoreReceiptMissing
-            ),
-            // tvOS 没有网页登录窗口,不提供 Palveni 账号登录。
-            offersPalveniAccount: false
-        )
+        let options = service.signInOptions
         let note = String(localized: String.LocalizationValue(options.note.localizationKey))
-        if options.primary == .primuseAI {
-            primuseAIRow(solid: true, caption: note)
-        } else if !options.offersPrimuseAI {
-            TVAINoteRow(icon: "info.circle", tint: TVColor.textMuted, text: note)
-        }
-        if options.offersPrimuseAI, options.primary != .primuseAI {
-            passwordSignInFields
-            TVAIDivider()
-            primuseAIRow(
-                solid: false,
-                caption: options.primuseAICaveat.map { String(localized: String.LocalizationValue($0.localizationKey)) } ?? note
+        if options.offersPrimuseAI {
+            remoteAccessRow(
+                caption: note,
+                caveat: options.primuseAICaveat.map { String(localized: String.LocalizationValue($0.localizationKey)) }
             )
         } else {
-            TVAIDivider()
-            if options.collapsesPassword {
-                TVAIActionRow(
-                    icon: "person.badge.key",
-                    title: String(localized: "palveni_connect_sign_in_password_choice"),
-                    subtitle: String(localized: "palveni_connect_sign_in_password_choice_hint"),
-                    trailing: showsPasswordSignIn ? "chevron.up" : "chevron.down"
-                ) { showsPasswordSignIn.toggle() }
-            }
-            if !options.collapsesPassword || showsPasswordSignIn {
-                if options.collapsesPassword { TVAIDivider() }
+            TVAINoteRow(icon: "info.circle", tint: TVColor.textMuted, text: note)
+        }
+        TVAIDivider()
+        if options.collapsesPassword {
+            TVAIActionRow(
+                icon: "person.badge.key",
+                title: String(localized: "palveni_connect_sign_in_password_existing"),
+                trailing: showsPasswordSignIn ? "chevron.up" : "chevron.down"
+            ) { showsPasswordSignIn.toggle() }
+            if showsPasswordSignIn {
+                TVAIDivider()
                 passwordSignInFields
             }
+        } else {
+            passwordSignInFields
         }
     }
 
-    private func primuseAIRow(solid: Bool, caption: String) -> some View {
+    /// 「开启远程访问」:第一次按(或撤回同意之后)先弹同意页,同意了再开启。
+    private func remoteAccessRow(caption: String, caveat: String?) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             TVPillButton(
-                title: String(localized: "palveni_connect_sign_in_primuse_ai"),
-                systemImage: "sparkles",
-                style: solid ? .solid : .glass
+                title: String(localized: "palveni_connect_enable_remote_access"),
+                systemImage: TVPalveniConnectConsentScreen.systemImage,
+                style: .solid
             ) {
                 let relay = intelligence.primuseRelayClient
-                Task { _ = await service.signInWithPrimuseAI(using: relay) }
+                afterConsent { Task { _ = await PalveniConnectService.shared.signInWithPrimuseAI(using: relay) } }
             }
             .disabled(service.isBusy)
             Text(caption)
                 .tvFont(.meta)
                 .foregroundStyle(TVColor.textFaint)
                 .fixedSize(horizontal: false, vertical: true)
+            if let caveat {
+                Text(caveat)
+                    .tvFont(.meta)
+                    .foregroundStyle(TVColor.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 20)
+    }
+
+    /// 同意过就当场做 `action`;没同意过先弹同意页,点了同意再做。
+    private func afterConsent(_ action: @escaping @MainActor () -> Void) {
+        if service.hasRemoteAccessConsent {
+            action()
+        } else {
+            consentRequest = TVPalveniConnectConsentRequest(onAgree: action)
+        }
     }
 
     private var passwordSignInFields: some View {
@@ -257,33 +266,39 @@ struct TVPalveniConnectSettingsView: View {
         .padding(.vertical, 20)
     }
 
-    /// 登录着时关联 Primuse AI:能用 Primuse AI 或者已经关联时才出现,和 iPhone、Mac 一样。
+    /// 登录着时「让一键开启也进入这个账号」:只给默认控制端上还没关联的账号(用账号密码或以前用 palveni.com 账号
+    /// 登录的),和 iPhone、Mac 一样;一键开启建的账号本来就是它,不显示。
     @ViewBuilder
-    private var primuseAILinkRows: some View {
-        // 只有默认控制端认 Primuse AI 的票据,自建控制端上不显示。
-        if !service.usesDefaultServer {
-            EmptyView()
-        } else if service.primuseAILinked == true {
+    private var oneTapLinkRow: some View {
+        if service.offersOneTapLink {
             TVAIActionRow(
                 icon: "link",
-                title: String(localized: "palveni_connect_unlink_primuse_ai"),
-                subtitle: String(localized: "palveni_connect_primuse_ai_title") + " · "
-                    + String(localized: "palveni_connect_primuse_ai_linked"),
-                tint: TVColor.bad,
-                isEnabled: !service.isBusy
-            ) { confirmsUnlink = true }
-            TVAIDivider()
-        } else if PalveniConnectService.canSignInWithPrimuseAI(intelligence) {
-            TVAIActionRow(
-                icon: "link",
-                title: String(localized: "palveni_connect_link_primuse_ai"),
-                subtitle: String(localized: "palveni_connect_link_primuse_ai_footer"),
+                title: String(localized: service.isLinking(PalveniConnectService.primuseAIProvider)
+                    ? "palveni_connect_linking" : "palveni_connect_link_remote_access"),
+                subtitle: String(localized: "palveni_connect_link_remote_access_footer"),
                 isEnabled: !service.isBusy
             ) {
                 let relay = intelligence.primuseRelayClient
-                Task { _ = await service.linkPrimuseAI(using: relay) }
+                afterConsent { Task { _ = await PalveniConnectService.shared.linkPrimuseAI(using: relay) } }
             }
             TVAIDivider()
+        }
+    }
+
+    /// 一键开启的同意:按一下是说明页,可以撤回。撤回只是不再一键开启,不退出登录。
+    private var consentSection: some View {
+        TVAISection(title: String(localized: "palveni_connect_consent_row")) {
+            TVAIActionRow(
+                icon: "checkmark.shield",
+                title: String(localized: "palveni_connect_consent_review"),
+                value: String(localized: "palveni_connect_consent_given")
+            ) { consentRequest = TVPalveniConnectConsentRequest() }
+            TVAIDivider()
+            TVAINoteRow(
+                icon: "info.circle",
+                tint: TVColor.textMuted,
+                text: String(localized: "palveni_connect_consent_row_footer")
+            )
         }
     }
 
@@ -399,6 +414,120 @@ struct TVPalveniConnectSettingsView: View {
             format: String(localized: "palveni_connect_enroll_key_expires_format"),
             date.formatted(date: .abbreviated, time: .shortened)
         )
+    }
+}
+
+/// 一次「先问过再一键开启远程访问」:同意后接着做 `onAgree`。已经同意过时弹出来的是说明页,可以撤回。
+/// iPhone、iPad、Mac 的那一份是 `PalveniConnectConsentRequest`。
+struct TVPalveniConnectConsentRequest: Identifiable {
+    let id = UUID()
+    let onAgree: @MainActor () -> Void
+
+    init(onAgree: @escaping @MainActor () -> Void = {}) {
+        self.onAgree = onAgree
+    }
+}
+
+/// Apple TV 上一键开启远程访问的同意页,内容和 iPhone、Mac 的同意页(`PalveniConnectConsentSheet`)一样:
+/// 还没同意时是「同意并开启 / 暂不开启」,已经同意过再打开是说明页,可以撤回(撤回不退出登录)。
+struct TVPalveniConnectConsentScreen: View {
+    static let systemImage = "point.3.filled.connected.trianglepath.dotted"
+
+    let request: TVPalveniConnectConsentRequest
+
+    @Environment(\.dismiss) private var dismiss
+    /// 打开时就定下来:点同意之后不要在关掉的动画里变成说明页。
+    @State private var reviewing: Bool
+
+    init(request: TVPalveniConnectConsentRequest) {
+        self.request = request
+        _reviewing = State(initialValue: PalveniConnectService.shared.hasRemoteAccessConsent)
+    }
+
+    var body: some View {
+        ZStack {
+            TVAmbientBackdrop(tint: TVColor.brand, tint2: TVColor.brandSecondary, strength: 0.35)
+            TVColor.bg.opacity(0.5).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 26) {
+                HStack(spacing: 22) {
+                    Image(systemName: reviewing ? "checkmark.shield" : Self.systemImage)
+                        .font(.system(size: 32, weight: .semibold))
+                        .foregroundStyle(TVColor.onBrand)
+                        .frame(width: 76, height: 76)
+                        .background(TVColor.brand, in: Circle())
+                    Text(String(localized: "palveni_connect_consent_title"))
+                        .tvFont(.sectionTitle)
+                        .foregroundStyle(TVColor.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(String(localized: "palveni_connect_consent_lead"))
+                    .tvFont(.caption)
+                    .foregroundStyle(TVColor.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 20) {
+                    ForEach(PalveniConnectSignInOptions.RemoteAccessConsent.points) { point in
+                        HStack(alignment: .top, spacing: 18) {
+                            Image(systemName: point.systemImage)
+                                .font(.system(size: 24, weight: .semibold))
+                                .foregroundStyle(TVColor.brand)
+                                .frame(width: 36)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(String(localized: String.LocalizationValue(point.titleKey)))
+                                    .tvFont(.rowTitle, weight: .semibold)
+                                    .foregroundStyle(TVColor.text)
+                                Text(String(localized: String.LocalizationValue(point.detailKey)))
+                                    .tvFont(.meta)
+                                    .foregroundStyle(TVColor.textMuted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+                HStack(spacing: 18) {
+                    if reviewing {
+                        TVPillButton(title: String(localized: "done"), systemImage: "checkmark", style: .solid) {
+                            dismiss()
+                        }
+                        TVPillButton(
+                            title: String(localized: "palveni_connect_consent_withdraw"),
+                            systemImage: "arrow.uturn.backward",
+                            action: withdraw
+                        )
+                    } else {
+                        TVPillButton(
+                            title: String(localized: "palveni_connect_consent_agree"),
+                            systemImage: "checkmark",
+                            style: .solid,
+                            action: agree
+                        )
+                        TVPillButton(title: String(localized: "palveni_connect_consent_decline"), systemImage: "xmark") {
+                            dismiss()
+                        }
+                    }
+                }
+                .focusSection()
+                Text(String(localized: "palveni_connect_consent_sync_note"))
+                    .tvFont(.meta)
+                    .foregroundStyle(TVColor.textFaint)
+            }
+            .frame(width: 960, alignment: .leading)
+            .padding(48)
+            .tvPanel(radius: 26)
+        }
+        .onExitCommand { dismiss() }
+        .accessibilityIdentifier("tv.palveniConnect.consent")
+    }
+
+    private func agree() {
+        PalveniConnectService.shared.recordRemoteAccessConsent()
+        let onAgree = request.onAgree
+        dismiss()
+        onAgree()
+    }
+
+    private func withdraw() {
+        PalveniConnectService.shared.withdrawRemoteAccessConsent()
+        dismiss()
     }
 }
 #endif

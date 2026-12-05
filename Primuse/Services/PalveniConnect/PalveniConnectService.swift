@@ -12,7 +12,7 @@ import UIKit
 ///
 /// iPhone、iPad、Mac、Apple TV 各自登录、各自注册成一台设备。设备私钥、会话令牌和设备 id 只存在本机的
 /// 设备专属钥匙串里(`DeviceKeychain`),不进同步钥匙串;控制端地址、设备名和上次见到的用户名存在本机
-/// UserDefaults。
+/// UserDefaults。一键开启远程访问的同意也存在 UserDefaults,跟着 iCloud 键值同步(见 `RemoteAccessConsent`)。
 @MainActor
 @Observable
 final class PalveniConnectService {
@@ -24,13 +24,14 @@ final class PalveniConnectService {
     private(set) var username: String?
     /// 账号有没有数据中转额度;还没问到时为 nil。
     private(set) var dataRelay: Bool?
-    /// Primuse AI 账号关联到这个账号没有(关联后在别的设备上用 Primuse AI 登录也进这个账号);还没问到时为 nil。
+    /// 一键开启的身份(primuse-ai)关联到这个账号没有:关联后在别的设备上点「开启远程访问」也进这个账号;
+    /// 还没问到时为 nil。一键开启建的账号本来就是它。
     private(set) var primuseAILinked: Bool?
-    /// Palveni 账号(palveni.com)关联到这个账号没有;还没问到时为 nil。
-    var palveniLinked: Bool?
-    /// 这个版本的 App 上次用 Primuse AI 登录时拿不出被认可的 App Store 购买凭证(开发版等):登录页先说明。
+    /// 这个版本的 App 上次一键开启时拿不出被认可的 App Store 购买凭证(开发版等):登录页先说明。
     var primuseAIStoreReceiptMissing: Bool
-    /// 只由这个类和它的扩展(`+PalveniAccount` 等)改;界面只读。
+    /// 一键开启远程访问的同意记下的版本;没同意过或撤回了是 0。只由这个类改。
+    private(set) var remoteAccessConsentVersion: Int
+    /// 只由这个类和它的扩展改;界面只读。
     var activity: Activity?
     private(set) var isLoadingNodes = false
     private(set) var nodes: [ConnectNode] = []
@@ -66,6 +67,12 @@ final class PalveniConnectService {
             recordedBuild: defaults.string(forKey: Self.storeReceiptMissingBuildKey),
             currentBuild: Self.currentBuild
         )
+        remoteAccessConsentVersion = defaults.integer(forKey: RemoteAccessConsent.storageKey)
+        if defaults === UserDefaults.standard {
+            CloudKVSSync.shared.register(key: RemoteAccessConsent.storageKey) { [weak self] in
+                self?.reloadRemoteAccessConsent()
+            }
+        }
     }
 }
 
@@ -79,10 +86,12 @@ extension PalveniConnectService {
         case approvingNode
         case creatingEnrollKey
         case renamingDevice
-        /// 正在关联或取消关联这个身份提供方(`primuse-ai`、`palveni`)。
+        /// 正在把这个身份提供方(`primuse-ai`)关联到现在的账号。
         case linkingIdentity(provider: String)
         case deletingAccount
     }
+
+    typealias RemoteAccessConsent = PalveniConnectSignInOptions.RemoteAccessConsent
 
     static let shared = PalveniConnectService()
     static let keychainService = "com.welape.primuse.palveni-connect"
@@ -152,18 +161,24 @@ extension PalveniConnectService {
     func isLinking(_ provider: String) -> Bool {
         activity == .linkingIdentity(provider: provider)
     }
-    /// 用的是 App 带的默认控制端。只有它认 Primuse AI 的登录票据,自建的控制端不给这个选项。
+    /// 用的是 App 带的默认控制端。只有它认一键开启(primuse-ai)的登录票据,自建的控制端不给这个选项。
     var usesDefaultServer: Bool {
         PalveniConnectSignInOptions.isDefaultServer(controlURL, bundled: Self.bundledControlURL)
     }
 
-    /// 内置 AI 开着、同意过、这台设备和所在地区都能用:可以用 primuse-ai 一键登录。
-    static func canSignInWithPrimuseAI(_ intelligence: MusicIntelligenceService) -> Bool {
-        intelligence.canRefreshBuiltInQuota
-            && AIAvailabilityPolicy.decision(
-                for: .bundledRemote,
-                regionContext: intelligence.regionAvailability.context
-            ).isAllowed
+    /// 没登录时给哪几种登录方式。一键开启只看是不是默认控制端,和内置 AI 开没开、同没同意、地区给不给用无关;
+    /// 点之前要先同意的是它自己的同意(`hasRemoteAccessConsent`)。
+    var signInOptions: PalveniConnectSignInOptions {
+        PalveniConnectSignInOptions(
+            isDefaultServer: usesDefaultServer,
+            primuseAI: .init(storeReceiptMissing: primuseAIStoreReceiptMissing)
+        )
+    }
+
+    /// 登录着时给不给「让一键开启也进入这个账号」:只在默认控制端、而且问到了这个账号还没关联一键开启的身份时
+    /// (用账号密码登录的、以前用 palveni.com 账号登录的)。一键开启建的账号本来就是它,不显示;不再提供取消关联。
+    var offersOneTapLink: Bool {
+        usesDefaultServer && primuseAILinked == false
     }
 
     /// 启动时调一次:有存着的会话就恢复客户端,接上端点池,在后台核对一遍账号。
@@ -278,9 +293,11 @@ extension PalveniConnectService {
         }
     }
 
-    /// 用 primuse-ai 账号一键登录:向中转领一张票据,换成 Palveni Connect 的会话,再注册这台设备。
+    /// 一键开启远程访问:向 Primuse 的服务领一张票据(这台设备还没关联 Apple 账户时先关联),换成 Palveni Connect
+    /// 的会话,再注册这台设备。领票据要发这台设备的标识和 App Store 下载记录,所以没同意过
+    /// (`hasRemoteAccessConsent`)时一个请求都不发;内置 AI 的开关和同意不管这里。
     func signInWithPrimuseAI(using relay: PrimuseAIRelayClient) async -> Bool {
-        guard let controlURL, activity == nil else { return false }
+        guard let controlURL, usesDefaultServer, hasRemoteAccessConsent, activity == nil else { return false }
         activity = .signingIn(.primuseAI)
         lastError = nil
         defer { activity = nil }
@@ -305,10 +322,10 @@ extension PalveniConnectService {
         }
     }
 
-    /// 把 Primuse AI 账号关联到现在登录的账号:以后在任何设备上用 Primuse AI 登录,进的都是这个账号,
-    /// 节点和共享都在。
+    /// 把一键开启的身份关联到现在登录的账号(用账号密码登录的、以前用 palveni.com 账号登录的):以后在任何设备上
+    /// 点「开启远程访问」,进的都是这个账号,节点和共享都在。和一键开启一样要领票据,同样先要同意过。
     func linkPrimuseAI(using relay: PrimuseAIRelayClient) async -> Bool {
-        guard let client, activity == nil else { return false }
+        guard let client, usesDefaultServer, hasRemoteAccessConsent, activity == nil else { return false }
         activity = .linkingIdentity(provider: Self.primuseAIProvider)
         lastError = nil
         defer { activity = nil }
@@ -321,7 +338,7 @@ extension PalveniConnectService {
         } catch ConnectError.Unauthorized {
             await sessionExpired()
         } catch ConnectError.Server(let status, _) where status == 409 {
-            // 这个 Primuse AI 账号已经是另一个 Palveni Connect 账号的登录方式(例如之前直接用它登录过)。
+            // 这个 Apple 账户已经有一个一键开启建的账号(例如之前在别的设备上直接开启过)。
             lastError = String(localized: "palveni_connect_link_conflict")
         } catch {
             rememberStoreReceiptOutcome(of: error)
@@ -331,33 +348,12 @@ extension PalveniConnectService {
         return false
     }
 
-    /// 不再让 Primuse AI 登录进这个账号。账号没有密码、Primuse AI 又是唯一的登录方式时控制端会拒绝。
-    func unlinkPrimuseAI() async -> Bool {
-        guard let client, activity == nil else { return false }
-        activity = .linkingIdentity(provider: Self.primuseAIProvider)
-        lastError = nil
-        defer { activity = nil }
-        do {
-            try await client.unlinkIdentity(provider: Self.primuseAIProvider)
-            primuseAILinked = false
-            return true
-        } catch ConnectError.Unauthorized {
-            await sessionExpired()
-        } catch ConnectError.Server(let status, _) where status == 400 {
-            lastError = String(localized: "palveni_connect_unlink_only_way")
-        } catch {
-            lastError = PalveniConnectEndpointPool.message(for: error)
-        }
-        return false
-    }
-
-    /// 问一遍这个账号关联了哪些外部账号;问不到(断网、旧控制端)时保持原样。
+    /// 问一遍这个账号关联了一键开启的身份没有;问不到(断网、旧控制端)时保持原样。
     func refreshIdentities() async {
         guard let client else { return }
         do {
             let identities = try await client.identities()
             primuseAILinked = identities.contains { $0.provider == Self.primuseAIProvider }
-            palveniLinked = identities.contains { $0.provider == PalveniAccountAuthorization.provider }
         } catch {
             plog("🔗 Palveni Connect: identity list failed: \(error.localizedDescription)")
         }
@@ -378,7 +374,7 @@ extension PalveniConnectService {
     }
 
     /// 删除这个 Palveni Connect 账号:控制端删掉账号和它的设备、节点、共享与关联的登录方式,本机随之登出。
-    /// palveni.com 的账号不在这里删;之后再用同一种方式登录会建一个新的空账号。
+    /// 之后再一键开启会建一个新的空账号。一键开启的同意不跟着撤回(撤回在设置页里单独做)。
     func deleteAccount() async -> Bool {
         guard let client, activity == nil else { return false }
         activity = .deletingAccount
@@ -501,7 +497,6 @@ extension PalveniConnectService {
         username = nil
         dataRelay = nil
         primuseAILinked = nil
-        palveniLinked = nil
         nodes = []
         nodesLoadedAt = nil
         enrollKey = nil
@@ -515,5 +510,40 @@ extension PalveniConnectService {
         case .invalid: String(localized: "palveni_connect_server_invalid")
         case .insecure: String(localized: "palveni_connect_server_insecure")
         }
+    }
+}
+
+// MARK: - 一键开启远程访问的同意
+
+extension PalveniConnectService {
+    /// 当前这一版同意页点过同意。没有它,一键开启和关联都不领票据(不发设备标识和下载记录)。
+    var hasRemoteAccessConsent: Bool {
+        RemoteAccessConsent.isGiven(storedVersion: remoteAccessConsentVersion)
+    }
+
+    /// 同意页上点了同意。
+    func recordRemoteAccessConsent() {
+        setRemoteAccessConsentVersion(RemoteAccessConsent.currentVersion)
+    }
+
+    /// 撤回同意:以后不再一键开启、不再关联;已经登录的账号不退出,账号也不删。
+    func withdrawRemoteAccessConsent() {
+        setRemoteAccessConsentVersion(0)
+    }
+
+    private func setRemoteAccessConsentVersion(_ version: Int) {
+        guard remoteAccessConsentVersion != version else { return }
+        defaults.set(version, forKey: RemoteAccessConsent.storageKey)
+        remoteAccessConsentVersion = version
+        if defaults === UserDefaults.standard {
+            CloudKVSSync.shared.markChanged(key: RemoteAccessConsent.storageKey)
+        }
+    }
+
+    /// 别的设备改了同意(经 iCloud 键值同步):照着本机 UserDefaults 里新的值。
+    private func reloadRemoteAccessConsent() {
+        let version = defaults.integer(forKey: RemoteAccessConsent.storageKey)
+        guard version != remoteAccessConsentVersion else { return }
+        remoteAccessConsentVersion = version
     }
 }

@@ -7,9 +7,9 @@ import AppKit
 import UIKit
 #endif
 
-/// 「Palveni Connect」设置页:控制端地址、登录(表单在 `PalveniConnectSignInForm.swift`,给哪几种方式见
-/// `PalveniConnectSignInOptions`)、账号与数据中转额度、这台设备的名字、节点列表,以及加节点(输入节点上显示的
-/// 代码,或生成一次性加入密钥)。
+/// 「Palveni Connect」设置页:控制端地址、登录(表单和一键开启的同意页在 `PalveniConnectSignInForm.swift`,
+/// 给哪几种方式见 `PalveniConnectSignInOptions`)、账号与数据中转额度、这台设备的名字、节点列表,以及加节点
+/// (输入节点上显示的代码,或生成一次性加入密钥)。默认控制端上同意过一键开启时,页底可以查看或撤回这份同意。
 struct PalveniConnectSettingsView: View {
     @Environment(MusicIntelligenceService.self) private var intelligence
 
@@ -20,10 +20,10 @@ struct PalveniConnectSettingsView: View {
     @State private var nodeCode = ""
     @FocusState private var nodeCodeFocused: Bool
     @State private var confirmsSignOut = false
-    @State private var confirmsUnlink = false
-    @State private var confirmsUnlinkPalveni = false
     @State private var confirmsDeleteAccount = false
     @State private var copiedKey = false
+    /// 一键开启、关联之前的同意页;同意过之后在页底点开是说明页,可以撤回。
+    @State private var consentRequest: PalveniConnectConsentRequest?
 
     private var service: PalveniConnectService { .shared }
 
@@ -42,26 +42,6 @@ struct PalveniConnectSettingsView: View {
             ) {
                 Button(String(localized: "palveni_connect_sign_out"), role: .destructive) {
                     Task { await service.signOut() }
-                }
-                Button(String(localized: "cancel"), role: .cancel) {}
-            }
-            .confirmationDialog(
-                String(localized: "palveni_connect_unlink_primuse_ai_confirm"),
-                isPresented: $confirmsUnlink,
-                titleVisibility: .visible
-            ) {
-                Button(String(localized: "palveni_connect_unlink_primuse_ai"), role: .destructive) {
-                    Task { _ = await service.unlinkPrimuseAI() }
-                }
-                Button(String(localized: "cancel"), role: .cancel) {}
-            }
-            .confirmationDialog(
-                String(localized: "palveni_connect_unlink_palveni_confirm"),
-                isPresented: $confirmsUnlinkPalveni,
-                titleVisibility: .visible
-            ) {
-                Button(String(localized: "palveni_connect_unlink_palveni"), role: .destructive) {
-                    Task { _ = await service.unlinkPalveniAccount() }
                 }
                 Button(String(localized: "cancel"), role: .cancel) {}
             }
@@ -87,31 +67,25 @@ struct PalveniConnectSettingsView: View {
                 }
                 Button(String(localized: "cancel"), role: .cancel) {}
             }
+            .palveniConnectConsentSheet($consentRequest)
     }
 
     // MARK: - 动作
 
-    private var canSignInWithPrimuseAI: Bool {
-        PalveniConnectService.canSignInWithPrimuseAI(intelligence)
-    }
-
     /// 没登录时给哪几种登录方式、哪一种在前、账号密码要不要先收起来。
-    private var signInOptions: PalveniConnectSignInOptions {
-        PalveniConnectSignInOptions(
-            isDefaultServer: service.usesDefaultServer,
-            primuseAI: .init(
-                canSignIn: canSignInWithPrimuseAI,
-                builtInAI: intelligence.builtInQuotaAccess,
-                storeReceiptMissing: service.primuseAIStoreReceiptMissing
-            ),
-            offersPalveniAccount: true
-        )
-    }
+    private var signInOptions: PalveniConnectSignInOptions { service.signInOptions }
 
     /// 登录段的说明,再提一句登录以后才能加节点(部署好节点的人常常在找从哪里配对)。
     private var signInNote: String {
         String(localized: String.LocalizationValue(signInOptions.note.localizationKey))
             + String(localized: "palveni_connect_sign_in_add_node_hint")
+    }
+
+    /// 页底「一键开启的同意」那一段:默认控制端上、同意过时才有,登录没登录都在。
+    private var showsConsentReview: Bool { service.usesDefaultServer && service.hasRemoteAccessConsent }
+
+    private func reviewConsent() {
+        consentRequest = PalveniConnectConsentRequest()
     }
 
     /// 节点列表空着(而且不是正在读)时,列表里直接说明两种加法并给按钮。
@@ -146,45 +120,29 @@ struct PalveniConnectSettingsView: View {
         }
     }
 
-    private func linkPrimuseAI() {
+    /// 让一键开启也进入这个账号(用账号密码或以前用 palveni.com 账号登录的):和一键开启一样,没同意过先弹同意页。
+    private func linkOneTap() {
         let relay = intelligence.primuseRelayClient
-        Task { _ = await service.linkPrimuseAI(using: relay) }
-    }
-
-    /// 登录着时要不要显示「Primuse AI」那一行:能用 Primuse AI,或者已经关联(关掉内置 AI 也能取消关联)。
-    private var showsPrimuseAILink: Bool {
-        // 只有默认控制端认 Primuse AI 的票据,自建控制端上关联不了,也就不显示。
-        service.usesDefaultServer && (canSignInWithPrimuseAI || service.primuseAILinked == true)
-    }
-
-    private var primuseAILinkText: LocalizedStringKey {
-        service.primuseAILinked == true ? "palveni_connect_primuse_ai_linked" : "palveni_connect_primuse_ai_not_linked"
-    }
-
-    private var isLinkingPrimuseAI: Bool { service.isLinking(PalveniConnectService.primuseAIProvider) }
-
-    /// 登录着时要不要显示「Palveni 账号」那一行:只有默认控制端认 palveni.com 签的票据。
-    private var showsPalveniLink: Bool { service.usesDefaultServer }
-
-    private var palveniLinkText: LocalizedStringKey {
-        service.palveniLinked == true ? "palveni_connect_primuse_ai_linked" : "palveni_connect_primuse_ai_not_linked"
-    }
-
-    private var isLinkingPalveni: Bool { service.isLinking(PalveniAccountAuthorization.provider) }
-
-    private func linkPalveniAccount() {
-        Task {
-            _ = await service.linkPalveniAccount { url in
-                try await PalveniAccountWebAuthorizer.shared.open(url)
-            }
+        consentRequest = PalveniConnectConsentRequest.afterConsent {
+            Task { _ = await PalveniConnectService.shared.linkPrimuseAI(using: relay) }
         }
     }
 
-    /// 登录着时账号一栏下面的说明:数据中转,再加上关联 Palveni 账号、Primuse AI 的用处。
+    private var isLinkingOneTap: Bool { service.isLinking(PalveniConnectService.primuseAIProvider) }
+
+    /// 写成 `LocalizedStringKey`:两个字面量放在三元式里直接交给 `Label` 会被推断成不做本地化的字符串。
+    private var linkOneTapTitle: LocalizedStringKey {
+        isLinkingOneTap ? "palveni_connect_linking" : "palveni_connect_link_remote_access"
+    }
+
+    /// 账号没有数据中转额度:说明可以自己部署控制端并打开数据中转,旁边给开源仓库的链接。
+    private var lacksDataRelay: Bool { service.dataRelay == false }
+
+    /// 登录着时账号一栏下面的说明:数据中转(没有额度时提一句自己部署),再加上关联一键开启的用处。
     private var signedInAccountFooter: String {
         var parts = [String(localized: "palveni_connect_data_relay_footer")]
-        if showsPalveniLink { parts.append(String(localized: "palveni_connect_link_palveni_footer")) }
-        if showsPrimuseAILink { parts.append(String(localized: "palveni_connect_link_primuse_ai_footer")) }
+        if lacksDataRelay { parts.append(String(localized: "palveni_connect_data_relay_self_host")) }
+        if service.offersOneTapLink { parts.append(String(localized: "palveni_connect_link_remote_access_footer")) }
         return parts.joined(separator: " ")
     }
 
@@ -266,13 +224,14 @@ struct PalveniConnectSettingsView: View {
                 if service.isSignedIn {
                     accountSection
                 } else {
-                    PalveniConnectSignInSections(options: signInOptions, note: signInNote)
+                    PalveniConnectSignInSections(options: signInOptions, note: signInNote, consentRequest: $consentRequest)
                 }
                 if service.isSignedIn {
                     nodesSection
                     addNodeSection
                 }
                 deviceSection
+                if showsConsentReview { consentSection }
             }
         }
         .navigationTitle(Text("palveni_connect_title"))
@@ -294,45 +253,16 @@ struct PalveniConnectSettingsView: View {
                 LabeledContent("palveni_connect_data_relay") {
                     Text(dataRelayText).foregroundStyle(.secondary)
                 }
-                if showsPalveniLink {
-                    LabeledContent("palveni_connect_palveni_title") {
-                        HStack(spacing: 6) {
-                            if isLinkingPalveni { ProgressView().controlSize(.small) }
-                            Text(palveniLinkText).foregroundStyle(.secondary)
-                        }
-                    }
-                    if service.palveniLinked == true {
-                        Button("palveni_connect_unlink_palveni", role: .destructive) { confirmsUnlinkPalveni = true }
-                            .disabled(service.isBusy)
-                    } else {
-                        Button(action: linkPalveniAccount) {
-                            Label(
-                                isLinkingPalveni ? "palveni_connect_linking" : "palveni_connect_link_palveni",
-                                systemImage: "link"
-                            )
-                        }
-                        .disabled(service.isBusy)
+                if lacksDataRelay {
+                    Link(destination: PalveniConnectSourcesEntry.repositoryURL) {
+                        Label("palveni_connect_open_source", systemImage: "chevron.left.forwardslash.chevron.right")
                     }
                 }
-                if showsPrimuseAILink {
-                    LabeledContent("palveni_connect_primuse_ai_title") {
-                        HStack(spacing: 6) {
-                            if isLinkingPrimuseAI { ProgressView().controlSize(.small) }
-                            Text(primuseAILinkText).foregroundStyle(.secondary)
-                        }
+                if service.offersOneTapLink {
+                    Button(action: linkOneTap) {
+                        Label(linkOneTapTitle, systemImage: "link")
                     }
-                    if service.primuseAILinked == true {
-                        Button("palveni_connect_unlink_primuse_ai", role: .destructive) { confirmsUnlink = true }
-                            .disabled(service.isBusy)
-                    } else {
-                        Button(action: linkPrimuseAI) {
-                            Label(
-                                isLinkingPrimuseAI ? "palveni_connect_linking" : "palveni_connect_link_primuse_ai",
-                                systemImage: "link"
-                            )
-                        }
-                        .disabled(service.isBusy)
-                    }
+                    .disabled(service.isBusy)
                 }
                 Button("palveni_connect_sign_out", role: .destructive) { confirmsSignOut = true }
                     .disabled(service.isBusy)
@@ -452,6 +382,21 @@ struct PalveniConnectSettingsView: View {
             Text("palveni_connect_device_footer")
         }
     }
+
+    /// 一键开启的同意:点开是说明页,可以撤回。撤回只是不再一键开启,不退出登录。
+    private var consentSection: some View {
+        Section {
+            Button(action: reviewConsent) {
+                LabeledContent("palveni_connect_consent_row") {
+                    Text("palveni_connect_consent_given").foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } footer: {
+            Text("palveni_connect_consent_row_footer")
+        }
+    }
     #endif
 
     // MARK: - macOS
@@ -494,7 +439,7 @@ struct PalveniConnectSettingsView: View {
                 if service.isSignedIn {
                     macAccountSection
                 } else {
-                    MacPalveniConnectSignInSections(options: signInOptions, note: signInNote)
+                    MacPalveniConnectSignInSections(options: signInOptions, note: signInNote, consentRequest: $consentRequest)
                 }
                 if service.isSignedIn {
                     macNodesSection
@@ -510,6 +455,18 @@ struct PalveniConnectSettingsView: View {
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 220)
                                 .onSubmit { Task { await service.setDeviceName(deviceNameText) } }
+                        }
+                    }
+                }
+                if showsConsentReview {
+                    MacSTSection(hint: String(localized: "palveni_connect_consent_row_footer")) {
+                        MacSTGroup {
+                            MacSTRow(String(localized: "palveni_connect_consent_row"), divider: false) {
+                                HStack(spacing: 8) {
+                                    Text("palveni_connect_consent_given").foregroundStyle(PMColor.textMuted)
+                                    Button("palveni_connect_consent_review", action: reviewConsent)
+                                }
+                            }
                         }
                     }
                 }
@@ -529,39 +486,19 @@ struct PalveniConnectSettingsView: View {
                         }
                     }
                     MacSTRow(String(localized: "palveni_connect_data_relay")) {
-                        Text(dataRelayText).foregroundStyle(PMColor.textMuted)
-                    }
-                    if showsPalveniLink {
-                        MacSTRow(String(localized: "palveni_connect_palveni_title")) {
-                            HStack(spacing: 8) {
-                                if isLinkingPalveni {
-                                    // 在系统浏览器里批准;浏览器那边没回来时可以不等了。
-                                    ProgressView().controlSize(.mini)
-                                    Button("cancel") { PalveniAccountWebAuthorizer.shared.cancel() }
-                                }
-                                Text(palveniLinkText).foregroundStyle(PMColor.textMuted)
-                                if service.palveniLinked == true {
-                                    Button("palveni_connect_unlink_palveni", role: .destructive) { confirmsUnlinkPalveni = true }
-                                        .disabled(service.isBusy)
-                                } else {
-                                    Button("palveni_connect_link_palveni", action: linkPalveniAccount)
-                                        .disabled(service.isBusy)
-                                }
+                        HStack(spacing: 8) {
+                            Text(dataRelayText).foregroundStyle(PMColor.textMuted)
+                            if lacksDataRelay {
+                                Link("palveni_connect_open_source", destination: PalveniConnectSourcesEntry.repositoryURL)
                             }
                         }
                     }
-                    if showsPrimuseAILink {
-                        MacSTRow(String(localized: "palveni_connect_primuse_ai_title")) {
+                    if service.offersOneTapLink {
+                        MacSTRow(String(localized: "palveni_connect_remote_access_title")) {
                             HStack(spacing: 8) {
-                                if isLinkingPrimuseAI { ProgressView().controlSize(.mini) }
-                                Text(primuseAILinkText).foregroundStyle(PMColor.textMuted)
-                                if service.primuseAILinked == true {
-                                    Button("palveni_connect_unlink_primuse_ai", role: .destructive) { confirmsUnlink = true }
-                                        .disabled(service.isBusy)
-                                } else {
-                                    Button("palveni_connect_link_primuse_ai", action: linkPrimuseAI)
-                                        .disabled(service.isBusy)
-                                }
+                                if isLinkingOneTap { ProgressView().controlSize(.mini) }
+                                Button("palveni_connect_link_remote_access", action: linkOneTap)
+                                    .disabled(service.isBusy)
                             }
                         }
                     }

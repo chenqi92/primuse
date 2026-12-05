@@ -3,10 +3,10 @@ import Foundation
 import PalveniConnect
 import PrimuseKit
 
-/// 一键登录失败时说清是哪一步、因为什么:把网站、中转、StoreKit、App Attest 和 `ConnectError` 的错误对应到
+/// 一键开启远程访问失败时说清是哪一步、因为什么:把中转、StoreKit、App Attest 和 `ConnectError` 的错误对应到
 /// `PalveniConnectSignInFailure`,日志里写全错误码和 HTTP 状态(不写票据和凭据)。
 extension PalveniConnectService {
-    /// 用 Primuse AI 登录或关联失败时给用户看的一句话。
+    /// 一键开启或关联失败时给用户看的一句话。
     nonisolated static func ticketSignInMessage(for error: any Error) -> String {
         guard let failure = ticketSignInFailure(for: error) else {
             return PalveniConnectEndpointPool.message(for: error)
@@ -18,12 +18,8 @@ extension PalveniConnectService {
         let key = String.LocalizationValue(failure.messageKey)
         let text = failure.detail.map { String(format: String(localized: key), $0) } ?? String(localized: key)
         guard failure.suggestsAnotherWay else { return text }
-        // 这个版本用不了 Primuse AI 登录:接着说能改用哪几种(电视上没有 Palveni 账号登录)。
-        #if os(tvOS)
+        // 这个版本一键开启不了:接着说已有账号时可以改用账号和密码。
         return text + String(localized: "palveni_connect_sign_in_other_way_password")
-        #else
-        return text + String(localized: "palveni_connect_sign_in_other_way_palveni")
-        #endif
     }
 
     /// 认不出的错误(例如钥匙串写不进去)为 nil,照旧用它自己的说明。
@@ -96,7 +92,7 @@ extension PalveniConnectService {
         "\(Bundle.main.appVersion)(\(Bundle.main.appBuildNumber))"
     }
 
-    /// 用 Primuse AI 登录或关联之后:这个版本拿不出被认可的购买凭证就记下来,登录页先说明;成功了就忘掉。
+    /// 一键开启或关联之后:这个版本拿不出被认可的购买凭证就记下来,登录页先说明;成功了就忘掉。
     /// 别的失败(网络、服务端)不改记录。
     func rememberStoreReceiptOutcome(of error: (any Error)?) {
         if let error {
@@ -126,12 +122,6 @@ extension PalveniConnectService {
         }
         if let urlError = error as? URLError {
             return "URLError code=\(urlError.code.rawValue)"
-        }
-        if let token = error as? PalveniAccountAuthorization.TokenFailure {
-            return "PalveniAccountAuthorization.TokenFailure.\(token)"
-        }
-        if let signIn = error as? PalveniAccountSignInError {
-            return "PalveniAccountSignInError.\(signIn)"
         }
         if let connectError = error as? ConnectError {
             return "ConnectError.\(connectError)"
