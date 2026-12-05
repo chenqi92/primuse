@@ -204,7 +204,9 @@ struct HomeHeroCarousel: View {
         self.playFromSong = playFromSong
         self.shuffleAll = shuffleAll
         self.playAll = playAll
-        _centeredIndex = State(initialValue: Self.initialIndex(in: songs))
+        // 首页顶部切到别的类再切回来时轮播是重建的:同一组歌就停在上次居中的那张、直接亮出来,不再从骨架淡入。
+        _centeredIndex = State(initialValue: Self.startIndex(in: songs))
+        _isRevealed = State(initialValue: HomeHeroCarouselMemory.wasRevealed(songs))
     }
 
     var body: some View {
@@ -235,6 +237,7 @@ struct HomeHeroCarousel: View {
             viewportWidth = width
         }
         .task(id: nearbySongs.map(\.id)) {
+            HomeHeroCarouselMemory.note(songs, centeredIndex: centeredIndex, revealed: isRevealed)
             // 只给居中和左右各两张取色;一圈几十张一次全取,第一圈光晕要等最后一张。
             // 甩一下连着滑过很多张时,停稳了才取,路过的不取。刚出现那一次不等,光晕和封面一起亮。
             if hasPreparedTints {
@@ -268,6 +271,11 @@ struct HomeHeroCarousel: View {
     private func reveal() {
         guard !isRevealed else { return }
         pmWithAnimation(.trackChange) { isRevealed = true }
+        HomeHeroCarouselMemory.note(songs, centeredIndex: centeredIndex, revealed: true)
+    }
+
+    private static func startIndex(in songs: [Song]) -> Int {
+        HomeHeroCarouselMemory.centeredIndex(for: songs) ?? initialIndex(in: songs)
     }
 
     private static func initialIndex(in songs: [Song]) -> Int {
@@ -292,7 +300,7 @@ struct HomeHeroCarousel: View {
 
     private func carousel(_ metrics: HomeHeroCarouselMetrics) -> some View {
         HomeHeroRecyclingCarousel(
-            songIDs: songs.map(\.id), initialIndex: Self.initialIndex(in: songs), metrics: metrics,
+            songIDs: songs.map(\.id), initialIndex: Self.startIndex(in: songs), metrics: metrics,
             onSelection: { centeredIndex = $0 },
             onPositioned: {
                 isPositioned = true
