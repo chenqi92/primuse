@@ -8563,6 +8563,7 @@
 "palveni_connect_source_sign_in_hint" = "Inicia sesión en Palveni Connect en la página Orígenes para llegar a esta fuente desde cualquier lugar a través de tu nodo en casa.";
 "palveni_connect_sources_header" = "Acceso remoto";
 "palveni_connect_sources_footer" = "Llega a estas fuentes fuera de casa a través de tu propio nodo. El nodo se ejecuta en tu NAS, solo reenvía los servicios que indiques y las conexiones están cifradas de extremo a extremo. Las fuentes prueban primero sus propias direcciones y solo lo usan cuando fallan. El servidor y el nodo son de código abierto: usa el servicio predeterminado o ejecuta el tuyo.";
+"palveni_connect_sources_tv_summary" = "Llega a estas fuentes desde cualquier lugar a través de tu nodo de Palveni Connect en casa.";
 "palveni_connect_open_source" = "Código fuente y guía de instalación";
 "palveni_connect_manage" = "Administrar…";
 "palveni_connect_source_footer" = "Palveni Connect se intenta después de las direcciones propias de esta fuente, así que en casa la fuente sigue usando su dirección local.";

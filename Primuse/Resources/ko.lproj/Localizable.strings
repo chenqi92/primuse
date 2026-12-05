@@ -8657,6 +8657,7 @@
 "palveni_connect_source_sign_in_hint" = "소스 페이지의 Palveni Connect에 로그인하면 어디서든 집에 있는 노드를 통해 이 소스에 연결할 수 있습니다.";
 "palveni_connect_sources_header" = "원격 접속";
 "palveni_connect_sources_footer" = "밖에서도 집에 있는 노드를 통해 이 소스들에 연결할 수 있습니다. 노드는 집의 NAS에서 실행되고 지정한 서비스만 전달하며, 연결은 종단 간 암호화됩니다. 소스는 먼저 자체 주소를 사용하고, 연결되지 않을 때만 이를 사용합니다. 서버와 노드는 오픈 소스이며, 기본 서비스를 쓰거나 직접 운영할 수 있습니다.";
+"palveni_connect_sources_tv_summary" = "밖에서도 집에 있는 Palveni Connect 노드를 통해 이 소스들에 연결할 수 있습니다.";
 "palveni_connect_open_source" = "소스 코드 및 설치 안내";
 "palveni_connect_manage" = "관리…";
 "palveni_connect_source_footer" = "Palveni Connect는 이 소스 자체의 주소 다음에 시도되므로, 집에서는 계속 로컬 주소를 사용합니다.";

@@ -8563,6 +8563,7 @@
 "palveni_connect_source_sign_in_hint" = "Zaloguj się do Palveni Connect na stronie Źródła, aby łączyć się z tym źródłem z dowolnego miejsca przez domowy węzeł.";
 "palveni_connect_sources_header" = "Dostęp zdalny";
 "palveni_connect_sources_footer" = "Łącz się z tymi źródłami poza domem przez własny domowy węzeł. Węzeł działa na Twoim NAS-ie, przekazuje tylko wskazane usługi, a połączenia są szyfrowane end-to-end. Źródła najpierw próbują własnych adresów i korzystają z niego tylko wtedy, gdy te zawiodą. Serwer i węzeł są open source: korzystaj z domyślnej usługi albo uruchom własną.";
+"palveni_connect_sources_tv_summary" = "Łącz się z tymi źródłami z dowolnego miejsca przez domowy węzeł Palveni Connect.";
 "palveni_connect_open_source" = "Kod źródłowy i instrukcja instalacji";
 "palveni_connect_manage" = "Zarządzaj…";
 "palveni_connect_source_footer" = "Palveni Connect jest próbowany po własnych adresach tego źródła, więc w domu źródło nadal używa adresu lokalnego.";

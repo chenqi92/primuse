@@ -8750,6 +8750,7 @@
 "palveni_connect_source_sign_in_hint" = "在「音乐源」页的 Palveni Connect 里登录后,在外面也能经家里的节点连到这个源。";
 "palveni_connect_sources_header" = "远程访问";
 "palveni_connect_sources_footer" = "在外面也能经家里的节点连到这些音乐源:节点装在家里的 NAS 上,只转发你列出的服务,连接端到端加密。源先走自己的地址,连不上时才走它。服务端和节点都开源,可以用默认服务,也可以自己部署。";
+"palveni_connect_sources_tv_summary" = "在外面经家里的 Palveni Connect 节点连到这些源。";
 "palveni_connect_open_source" = "开源仓库与部署说明";
 "palveni_connect_manage" = "管理…";
 "palveni_connect_source_footer" = "Palveni Connect 排在这个源自己的地址之后,在家时照旧走内网地址。";

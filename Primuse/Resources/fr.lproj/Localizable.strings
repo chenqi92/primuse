@@ -8657,6 +8657,7 @@
 "palveni_connect_source_sign_in_hint" = "Connectez-vous à Palveni Connect dans la page Sources pour accéder à cette source de partout via votre nœud à domicile.";
 "palveni_connect_sources_header" = "Accès à distance";
 "palveni_connect_sources_footer" = "Accédez à ces sources en déplacement via votre propre nœud à domicile. Le nœud tourne sur votre NAS, ne relaie que les services indiqués, et les connexions sont chiffrées de bout en bout. Les sources essaient d’abord leurs propres adresses et ne l’utilisent qu’en cas d’échec. Le serveur et le nœud sont open source : utilisez le service par défaut ou hébergez le vôtre.";
+"palveni_connect_sources_tv_summary" = "Accédez à ces sources de partout via votre nœud Palveni Connect à domicile.";
 "palveni_connect_open_source" = "Code source et guide d’installation";
 "palveni_connect_manage" = "Gérer…";
 "palveni_connect_source_footer" = "Palveni Connect est essayé après les adresses propres à cette source : chez vous, la source continue d’utiliser son adresse locale.";

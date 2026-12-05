@@ -8563,6 +8563,7 @@
 "palveni_connect_source_sign_in_hint" = "Bu kaynağa her yerden evdeki düğümünüz üzerinden ulaşmak için Kaynaklar sayfasında Palveni Connect’e giriş yapın.";
 "palveni_connect_sources_header" = "Uzaktan Erişim";
 "palveni_connect_sources_footer" = "Dışarıdayken de bu kaynaklara evdeki kendi düğümünüz üzerinden ulaşın. Düğüm NAS’ınızda çalışır, yalnızca belirttiğiniz hizmetleri iletir ve bağlantılar uçtan uca şifrelenir. Kaynaklar önce kendi adreslerini dener, yalnızca onlar başarısız olursa bunu kullanır. Sunucu ve düğüm açık kaynaktır: varsayılan hizmeti kullanın ya da kendinizinkini çalıştırın.";
+"palveni_connect_sources_tv_summary" = "Bu kaynaklara her yerden evdeki Palveni Connect düğümünüz üzerinden ulaşın.";
 "palveni_connect_open_source" = "Kaynak Kodu ve Kurulum Kılavuzu";
 "palveni_connect_manage" = "Yönet…";
 "palveni_connect_source_footer" = "Palveni Connect, bu kaynağın kendi adreslerinden sonra denenir; evdeyken kaynak yerel adresini kullanmaya devam eder.";

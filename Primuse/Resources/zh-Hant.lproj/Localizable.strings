@@ -8634,6 +8634,7 @@
 "palveni_connect_source_sign_in_hint" = "在「音樂來源」頁的 Palveni Connect 登入後,在外面也能經家裡的節點連到這個來源。";
 "palveni_connect_sources_header" = "遠端存取";
 "palveni_connect_sources_footer" = "在外面也能經家裡的節點連到這些音樂來源:節點裝在家裡的 NAS 上,只轉送你列出的服務,連線端對端加密。來源會先走自己的位址,連不上時才走它。伺服器和節點都是開源的,可以使用預設服務,也可以自行架設。";
+"palveni_connect_sources_tv_summary" = "在外經家裡的 Palveni Connect 節點連到這些來源。";
 "palveni_connect_open_source" = "開源程式碼與架設說明";
 "palveni_connect_manage" = "管理…";
 "palveni_connect_source_footer" = "Palveni Connect 排在這個來源自己的位址之後,在家時照樣使用區域網路位址。";

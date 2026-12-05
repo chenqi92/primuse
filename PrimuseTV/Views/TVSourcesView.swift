@@ -174,76 +174,32 @@ struct TVSourcesView: View {
                 .focusSection()
 
                 // 右侧操作栏撑满高度,从左列任意一行往右都能到达(焦点区 frame 满高)。
-                // 扫码说明按语言可能比一屏高,整栏可以滚动,说明文字不再被截成省略号;
+                // 1080p 下第一屏要看得到「在 Apple TV 上添加」和扫码直传的二维码:远程访问只占两行,
+                // 不常用的接收文件、重读标签和回收站排在二维码下面。长语言放不下时整栏可以滚动。
                 // 内边距留给按钮聚焦时放大的那一圈。
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 16) {
                         Button { showsPalveniConnect = true } label: {
                             TVPalveniConnectSourcesLabel(isFocused: focusedPrimaryAction == .palveniConnect)
                         }
                         .buttonStyle(TVBareButtonStyle()).focused($focusedPrimaryAction, equals: .palveniConnect)
                         .focusEffectDisabled().accessibilityIdentifier("tv.sources.palveniConnect")
-                        Text(PMString("ext.tv.sources.addSource"))
-                            .tvFont(.caption, weight: .medium).foregroundStyle(TVColor.textMuted)
+                        primaryActionButton(.addSource, title: PMString("ext.tv.sources.addOnTV"),
+                                            systemImage: "plus.circle.fill") { typePicker = true }
+                            .accessibilityHint(PMString("ext.tv.sources.chooseTypeBody"))
+                            .accessibilityIdentifier("tv.sources.addOnTV")
                         TVSourcesInfoCard()
+                        primaryActionButton(.receive, title: TVTransferText.string("receive"),
+                                            systemImage: "arrow.down.circle") { showTransfer = true }
+                            .accessibilityIdentifier("tv.sources.receive")
                         // 直接对全部可扫描的源重读,不再先让用户挑源;单个源重读在该源的长按菜单里。
                         // 重读进度每首都在变,放进独立子视图,不让它带着整页(连同源列表)重绘。
                         TVSourcesRereadAllButton(action: toggleRereadAllTags)
-                        .focused($focusedPrimaryAction, equals: .metadata)
-                        .accessibilityIdentifier("tv.sources.metadata")
-                        Button { showTransfer = true } label: {
-                            Label(TVTransferText.string("receive"), systemImage: "arrow.down.circle")
-                                .tvFont(.meta, weight: .semibold)
-                                .foregroundStyle(focusedPrimaryAction == .receive ? TVColor.onBrand : TVColor.text)
-                                .padding(.horizontal, 24).padding(.vertical, 16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(focusedPrimaryAction == .receive ? TVColor.brand : TVColor.surface,
-                                            in: RoundedRectangle(cornerRadius: 16))
-                                .tvFocusRing(focusedPrimaryAction == .receive, radius: 16, accent: TVColor.brand, scale: 1.02, lift: 0)
-                        }
-                        .buttonStyle(TVBareButtonStyle()).focused($focusedPrimaryAction, equals: .receive)
-                        .focusEffectDisabled().accessibilityIdentifier("tv.sources.receive")
-                        Button { typePicker = true } label: {
-                            Label(PMString("ext.tv.sources.addOnTV"), systemImage: "plus.circle.fill")
-                                .tvFont(.meta, weight: .semibold)
-                                .foregroundStyle(focusedPrimaryAction == .addSource ? TVColor.onBrand : TVColor.text)
-                                .padding(.horizontal, 24).padding(.vertical, 16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(focusedPrimaryAction == .addSource ? TVColor.brand : TVColor.surface,
-                                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .tvFocusRing(
-                                    focusedPrimaryAction == .addSource,
-                                    radius: 16,
-                                    accent: TVColor.brand,
-                                    scale: 1.02,
-                                    lift: 0
-                                )
-                        }
-                        .buttonStyle(TVBareButtonStyle())
-                        .focused($focusedPrimaryAction, equals: .addSource)
-                        .focusEffectDisabled()
-                        .accessibilityLabel(PMString("ext.tv.sources.addOnTV"))
-                        .accessibilityHint(PMString("ext.tv.sources.chooseTypeBody"))
-                        .accessibilityIdentifier("tv.sources.addOnTV")
-
-                        Button { recycleBin = true } label: {
-                            Label(PMString("ext.tv.sources.recycleBin"), systemImage: "trash.circle")
-                                .tvFont(.meta, weight: .semibold).foregroundStyle(TVColor.text)
-                                .padding(.horizontal, 24).padding(.vertical, 16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(focusedPrimaryAction == .recycleBin ? TVColor.surfaceStrong : TVColor.surfaceSubtle,
-                                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .tvFocusRing(
-                                    focusedPrimaryAction == .recycleBin,
-                                    radius: 16,
-                                    scale: 1.02,
-                                    lift: 0
-                                )
-                        }
-                        .buttonStyle(TVBareButtonStyle())
-                        .focused($focusedPrimaryAction, equals: .recycleBin)
-                        .focusEffectDisabled()
-                        .accessibilityIdentifier("tv.sources.recycleBin")
+                            .focused($focusedPrimaryAction, equals: .metadata)
+                            .accessibilityIdentifier("tv.sources.metadata")
+                        primaryActionButton(.recycleBin, title: PMString("ext.tv.sources.recycleBin"),
+                                            systemImage: "trash.circle") { recycleBin = true }
+                            .accessibilityIdentifier("tv.sources.recycleBin")
                     }
                     .padding(.horizontal, 10)
                     .padding(.top, 6)
@@ -441,6 +397,26 @@ struct TVSourcesView: View {
         }
     }
 
+    /// 右栏的一颗操作按钮,聚焦时整颗换成主题色。
+    private func primaryActionButton(
+        _ action: PrimaryAction, title: String, systemImage: String, perform: @escaping () -> Void
+    ) -> some View {
+        let focused = focusedPrimaryAction == action
+        return Button(action: perform) {
+            Label(title, systemImage: systemImage)
+                .tvFont(.meta, weight: .semibold)
+                .foregroundStyle(focused ? TVColor.onBrand : TVColor.text)
+                .padding(.horizontal, 24).padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(focused ? TVColor.brand : TVColor.surface,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .tvFocusRing(focused, radius: 16, accent: TVColor.brand, scale: 1.02, lift: 0)
+        }
+        .buttonStyle(TVBareButtonStyle())
+        .focused($focusedPrimaryAction, equals: action)
+        .focusEffectDisabled()
+    }
+
     #if DEBUG
     private func openDebugScreenIfNeeded() async {
         switch TVDebugLaunch.screen {
@@ -453,6 +429,8 @@ struct TVSourcesView: View {
             sourceForm = TVSourceForm(editing: nil, type: type)
         case "recycleBin":
             recycleBin = true
+        case "palveniConnect":
+            showsPalveniConnect = true
         case "googleDriveAccessChange":
             showsGoogleDriveAccessChange = true
         case "cloudCompanionAuth":
@@ -648,15 +626,16 @@ private struct TVTestResult: Identifiable {
 private struct TVSourcesInfoCard: View {
     @Environment(TVStore.self) private var store
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Image(systemName: "qrcode").font(.system(size: 28)).foregroundStyle(TVColor.brand)
                 Text(PMString("ext.tv.sources.scanTitle")).tvFont(.rowTitle, weight: .bold).foregroundStyle(TVColor.text)
             }
             // 二维码旁边只放确认码 / 传输进度,两段说明在下面占满整张卡片的宽度:
             // 挤在二维码旁边的窄列里时,长一点的语言放不下就被截掉了。
+            // 二维码在 1080p 电视上 170pt 已足够手机隔着几米对准;缩一点让整张卡片和「添加」按钮一起留在第一屏。
             HStack(alignment: .top, spacing: 22) {
-                TVQRCode(content: store.pairingQRContent, size: 190)
+                TVQRCode(content: store.pairingQRContent, size: 170)
                 VStack(alignment: .leading, spacing: 12) {
                     if let transfer = store.pairingTransfer {
                         TVPairingTransferStatusView(status: transfer, settings: store.pairingSettingsCategories)
@@ -683,7 +662,7 @@ private struct TVSourcesInfoCard: View {
                 .tvFont(.meta).foregroundStyle(TVColor.textGhost).lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(28).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(24).frame(maxWidth: .infinity, alignment: .leading)
         .background(TVColor.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onAppear { store.startPairingServer() }
         .onDisappear { store.stopPairingServer() }

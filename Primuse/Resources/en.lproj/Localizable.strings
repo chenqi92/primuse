@@ -8419,6 +8419,7 @@
 "palveni_connect_source_sign_in_hint" = "Sign in to Palveni Connect on the Sources page to reach this source through your home node from anywhere.";
 "palveni_connect_sources_header" = "Remote Access";
 "palveni_connect_sources_footer" = "Reach these sources through your own node at home when you are out. The node runs on your NAS, forwards only the services you list, and connections are end-to-end encrypted. Sources try their own addresses first and use it only when those fail. The server and the node are open source: use the default service or run your own.";
+"palveni_connect_sources_tv_summary" = "Reach these sources from anywhere through your Palveni Connect node at home.";
 "palveni_connect_open_source" = "Source Code & Setup Guide";
 "palveni_connect_manage" = "Manage…";
 "palveni_connect_source_footer" = "Palveni Connect is tried after this source’s own addresses, so at home the source keeps using its local address.";

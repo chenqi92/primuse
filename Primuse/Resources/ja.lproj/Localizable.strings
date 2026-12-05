@@ -8658,6 +8658,7 @@
 "palveni_connect_source_sign_in_hint" = "「ソース」ページの Palveni Connect にサインインすると、どこからでも自宅のノード経由でこのソースに接続できます。";
 "palveni_connect_sources_header" = "リモートアクセス";
 "palveni_connect_sources_footer" = "外出先でも自宅のノード経由でこれらのソースに接続できます。ノードは自宅の NAS で動き、指定したサービスだけを転送し、接続はエンドツーエンドで暗号化されます。ソースはまず自身のアドレスを使い、つながらないときだけこれを使います。サーバとノードはオープンソースで、標準のサービスを使うことも自分で運用することもできます。";
+"palveni_connect_sources_tv_summary" = "外出先でも自宅の Palveni Connect ノード経由でこれらのソースに接続できます。";
 "palveni_connect_open_source" = "ソースコードとセットアップガイド";
 "palveni_connect_manage" = "管理…";
 "palveni_connect_source_footer" = "Palveni Connect はこのソース自身のアドレスの後に試されるため、自宅では引き続きローカルアドレスが使われます。";

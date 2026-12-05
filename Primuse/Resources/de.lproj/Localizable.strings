@@ -8657,6 +8657,7 @@
 "palveni_connect_source_sign_in_hint" = "Melde dich auf der Seite „Quellen“ bei Palveni Connect an, um diese Quelle von überall über deinen Knoten zu Hause zu erreichen.";
 "palveni_connect_sources_header" = "Fernzugriff";
 "palveni_connect_sources_footer" = "Erreiche diese Quellen unterwegs über deinen eigenen Knoten zu Hause. Der Knoten läuft auf deinem NAS, leitet nur die angegebenen Dienste weiter, und die Verbindungen sind Ende-zu-Ende-verschlüsselt. Quellen versuchen zuerst ihre eigenen Adressen und nutzen dies nur, wenn diese scheitern. Server und Knoten sind Open Source: Nutze den Standarddienst oder betreibe deinen eigenen.";
+"palveni_connect_sources_tv_summary" = "Erreiche diese Quellen unterwegs über deinen Palveni Connect-Knoten zu Hause.";
 "palveni_connect_open_source" = "Quellcode & Einrichtungsanleitung";
 "palveni_connect_manage" = "Verwalten …";
 "palveni_connect_source_footer" = "Palveni Connect wird nach den eigenen Adressen dieser Quelle versucht. Zu Hause verwendet die Quelle weiterhin ihre lokale Adresse.";
