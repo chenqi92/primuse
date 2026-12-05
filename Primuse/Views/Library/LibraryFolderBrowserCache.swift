@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PrimuseKit
+import SwiftUI
 
 /// 歌曲页「目录」版式的文件夹索引与每个文件夹的歌。原来在 SongListView.swift 里;6c 单元 4 U9b 给它加了曲库目录那条路,
 /// 移到这里(原有部分逐行不变,只是方法挪进扩展、去掉 `private`)。
@@ -18,6 +19,9 @@ final class LibraryFolderBrowserCache {
     /// false = 曲目顺序(默认): 一个文件夹通常就是一张专辑, 按碟号/曲号读;
     /// true = 跟随歌曲列表当前的排序。
     var followsListSort = false
+    /// 目录版式当前使用的排序。放在共享缓存上, 深层文件夹页在根 `SongListView` 离开窗口后切换排序或升降序也能立即生效。
+    var sortOrder: SongListView.SongSortOrder
+    @ObservationIgnored var onSortSelectionChanged: ((SongListView.SongSortOrder, Bool) -> Void)?
 
     /// 目录的读法与页面的排序;nil 时照内存的做法。
     @ObservationIgnored private(set) var catalog: CatalogContext?
@@ -42,7 +46,15 @@ final class LibraryFolderBrowserCache {
     @ObservationIgnored private var catalogTrackActionIDs: [CatalogKey: [String]] = [:]
     @ObservationIgnored private var catalogRowModels: [String: SongListRowModel] = [:]
 
-    init() {}
+    init(
+        sortOrder: SongListView.SongSortOrder = SongListView.SongSortOrder(
+            libraryOrder: LibrarySongSortOrderPreference.load()
+        ),
+        followsListSort: Bool = false
+    ) {
+        self.sortOrder = sortOrder
+        self.followsListSort = followsListSort
+    }
 }
 
 extension LibraryFolderBrowserCache {
@@ -95,6 +107,48 @@ extension LibraryFolderBrowserCache {
 
     func rootNodes(sourceID: String?, listOrder: LibrarySongSortOrder) -> [LibraryFolderNode] {
         LibrarySongListFolderOrder.childNodes(rootNodes(sourceID: sourceID), listOrder: followsListSort ? listOrder : nil)
+    }
+
+    func setFollowsListSort(_ follows: Bool, persist: Bool = true) {
+        let changed = followsListSort != follows
+        if changed {
+            followsListSort = follows
+        }
+        if persist {
+            UserDefaults.standard.set(follows, forKey: LibraryFolderSongOrderPreference.followsListSortKey)
+        }
+        if !Self.catalogServes(followsListSort: follows, order: sortOrder.libraryOrder) {
+            if catalog != nil { setCatalog(nil) }
+        } else if catalog != nil {
+            if !follows, catalogNeedsModel { catalogNeedsModel = false }
+            if changed { catalogRevision &+= 1 }
+        }
+        if changed {
+            onSortSelectionChanged?(sortOrder, follows)
+        }
+    }
+
+    func setSortOrder(_ newOrder: SongListView.SongSortOrder, persist: Bool = true) {
+        let changed = sortOrder != newOrder
+        if changed {
+            sortOrder = newOrder
+        }
+        if persist {
+            LibrarySongSortOrderPreference.save(newOrder.libraryOrder)
+        }
+        if !Self.catalogServes(followsListSort: followsListSort, order: newOrder.libraryOrder) {
+            if catalog != nil { setCatalog(nil) }
+        } else if let current = catalog, current.listOrder != newOrder.libraryOrder {
+            setCatalog(CatalogContext(
+                host: current.host,
+                listOrder: newOrder.libraryOrder,
+                sortValues: current.sortValues,
+                sortRevision: current.sortRevision
+            ))
+        }
+        if changed {
+            onSortSelectionChanged?(newOrder, followsListSort)
+        }
     }
 
     func orderedSongIDs(
@@ -304,7 +358,10 @@ extension LibraryFolderBrowserCache {
         catalogPageReadRevision = catalogRevision
         touch(slot)
         let current = catalogAnswers[slot]
-        if current?.key == key, let current { return current.ids }
+        if current?.key == key, let current {
+            cancelOtherTasks(for: slot, keeping: key)
+            return current.ids
+        }
         scheduleCatalogAnswer(key, index: index, context: context, replacing: current?.key)
         // 排好之前:同一个位置的上一份照旧给(换排序、索引、目录内容时不闪空);第一次打开时文件夹自己的歌先空着(页面转圈),
         // 整个文件夹那一份先给曲目顺序的 id(成员相同:全选、修剪多选用的是成员)。
@@ -352,11 +409,7 @@ extension LibraryFolderBrowserCache {
         _ key: CatalogKey, index: LibraryFolderIndex, context: CatalogContext, replacing previous: CatalogKey?
     ) {
         guard catalogTasks[key] == nil, !catalogNeedsModel else { return }
-        // 一个位置同时只排一份:换了排法、索引或目录内容时,还在排的旧的那份不要了。
-        for (other, task) in catalogTasks where other.nodeID == key.nodeID && other.scope == key.scope {
-            task.cancel()
-            catalogTasks[other] = nil
-        }
+        cancelOtherTasks(for: CatalogSlot(nodeID: key.nodeID, scope: key.scope), keeping: key)
         let debounce = previous.map {
             $0.folderRevision == key.folderRevision && $0.listOrder == key.listOrder && $0.sortRevision == key.sortRevision
         } ?? false
@@ -391,6 +444,10 @@ extension LibraryFolderBrowserCache {
                 return
             }
             let slot = CatalogSlot(nodeID: key.nodeID, scope: key.scope)
+            guard let liveContext = self.catalog, self.catalogKey(for: slot, context: liveContext) == key else {
+                self.catalogTasks[key] = nil
+                return
+            }
             if let current = self.catalogAnswers[slot], current.ids == answer.ids {
                 // 与眼前的相同(同样的歌、同样的先后,行号也就相同):只换键,行照旧。
                 self.catalogTasks[key] = nil
@@ -409,11 +466,18 @@ extension LibraryFolderBrowserCache {
                 rows = list
             }
             self.catalogTasks[key] = nil
-            guard self.catalog != nil else {
+            guard let finalContext = self.catalog, self.catalogKey(for: slot, context: finalContext) == key else {
                 rows?.deactivate()
                 return
             }
             self.store(CatalogAnswer(key: key, ids: answer.ids, rows: rows), in: slot, keepingRows: false)
+        }
+    }
+
+    private func cancelOtherTasks(for slot: CatalogSlot, keeping key: CatalogKey?) {
+        for (other, task) in catalogTasks where other.nodeID == slot.nodeID && other.scope == slot.scope && other != key {
+            task.cancel()
+            catalogTasks[other] = nil
         }
     }
 
@@ -435,5 +499,66 @@ extension LibraryFolderBrowserCache {
             catalogAnswers.removeValue(forKey: evicted)?.rows?.deactivate()
         }
         catalogRevision &+= 1
+    }
+}
+
+/// 文件夹详情页工具栏里的排序子菜单。只持有稳定的 `folderCache` 引用, 不跨工具栏传闭包 `Binding`,
+/// 也不依赖已离开窗口的根 `SongListView` 刷新。
+struct LibraryFolderSortSubmenu: View {
+    let folderCache: LibraryFolderBrowserCache
+
+    var body: some View {
+        Menu {
+            Section {
+                Picker("sort_by", selection: criterionBinding) {
+                    Text("sort_track_order")
+                        .tag(LibrarySongSortCriterion?.none)
+                    ForEach(LibrarySongSortCriterion.menuCases, id: \.self) { criterion in
+                        Text(verbatim: criterion.label)
+                            .tag(Optional(criterion))
+                    }
+                }
+                .pickerStyle(.inline)
+            }
+
+            if folderCache.followsListSort {
+                Section {
+                    Picker("smart_sort_direction", selection: ascendingBinding) {
+                        Label("smart_sort_ascending", systemImage: "arrow.up")
+                            .tag(true)
+                        Label("smart_sort_descending", systemImage: "arrow.down")
+                            .tag(false)
+                    }
+                    .pickerStyle(.inline)
+                }
+            }
+        } label: {
+            Label("sort_by", systemImage: "arrow.up.arrow.down")
+        }
+    }
+
+    private var criterionBinding: Binding<LibrarySongSortCriterion?> {
+        Binding(
+            get: { folderCache.followsListSort ? folderCache.sortOrder.criterion : nil },
+            set: { newCriterion in
+                guard let newCriterion else {
+                    folderCache.setFollowsListSort(false)
+                    return
+                }
+                folderCache.setFollowsListSort(true)
+                guard newCriterion != folderCache.sortOrder.criterion else { return }
+                folderCache.setSortOrder(folderCache.sortOrder.selecting(newCriterion))
+            }
+        )
+    }
+
+    private var ascendingBinding: Binding<Bool> {
+        Binding(
+            get: { folderCache.sortOrder.isAscending },
+            set: { newValue in
+                guard newValue != folderCache.sortOrder.isAscending else { return }
+                folderCache.setSortOrder(folderCache.sortOrder.selecting(folderCache.sortOrder.criterion))
+            }
+        )
     }
 }

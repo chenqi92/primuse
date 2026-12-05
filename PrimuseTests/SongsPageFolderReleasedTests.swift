@@ -287,6 +287,77 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
         assertNoLoadAndNoArrayRead(library, since: before, "a deep folder stack while released")
     }
 
+    func testDeepFolderSortOrderChangesDirectlyOnCacheWhenRootPageIsOffScreen() async throws {
+        let prefix = "u9b-offscreen-sort"
+        let previousFollows = UserDefaults.standard.object(forKey: LibraryFolderSongOrderPreference.followsListSortKey)
+        let previousOrder = UserDefaults.standard.object(forKey: LibrarySongSortOrderPreference.storageKey)
+        defer {
+            UserDefaults.standard.set(previousFollows, forKey: LibraryFolderSongOrderPreference.followsListSortKey)
+            UserDefaults.standard.set(previousOrder, forKey: LibrarySongSortOrderPreference.storageKey)
+        }
+
+        var extraSongs = Self.extra(prefix: prefix)
+        extraSongs.append(Song(
+            id: "\(prefix)-mix-alpha-sub", title: "AlphaSubSong", albumTitle: "Mix", artistName: "Ada", trackNumber: 1,
+            fileFormat: .flac, filePath: "/Music/Mix/AlphaSub/alpha.flac", sourceID: Self.sourceA
+        ))
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: extraSongs)
+        await assertShadowMatches(library, "fixture")
+        let before = try await releaseForReal(library)
+        let index = try await catalogIndex(library)
+        let host = try XCTUnwrap(library.catalogHost)
+        let leaf = try XCTUnwrap(index.nodeID(containingSongID: "\(prefix)-mix-0"))
+
+        let cache = LibraryFolderBrowserCache(sortOrder: .title, followsListSort: false)
+        defer { cache.setCatalog(nil) }
+        cache.publish(index)
+        cache.setCatalog(LibraryFolderBrowserCache.CatalogContext(
+            host: host, listOrder: .title, sortValues: .empty, sortRevision: nil
+        ))
+        var observedSelections: [(SongListView.SongSortOrder, Bool)] = []
+        cache.onSortSelectionChanged = { order, follows in
+            observedSelections.append((order, follows))
+        }
+        let listCache = SongListCache()
+
+        // 曲目顺序 -> 跟随列表标题升序 -> 降序 -> 再切回升序: 全程不经过根页面 .onChange 手工重设 CatalogContext。
+        _ = cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
+        try await waitUntil("track order answered") { cache.hasCatalogAnswer(in: leaf, scope: .visible) }
+        let trackIDs = cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
+
+        cache.setFollowsListSort(true)
+        _ = cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
+        try await waitUntil("title ascending answered") { cache.hasCatalogAnswer(in: leaf, scope: .visible) }
+        let ascIDs = cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
+        let ascChildren = cache.children(of: leaf, listOrder: cache.sortOrder.libraryOrder).map(\.id)
+        XCTAssertNotEqual(ascIDs, trackIDs)
+
+        cache.setSortOrder(.titleDescending)
+        XCTAssertEqual(LibrarySongSortOrderPreference.load(), .titleDescending)
+        XCTAssertEqual(cache.catalog?.listOrder, .titleDescending)
+        let descChildren = cache.children(of: leaf, listOrder: cache.sortOrder.libraryOrder).map(\.id)
+        XCTAssertEqual(ascChildren.count, 2)
+        XCTAssertEqual(descChildren, Array(ascChildren.reversed()))
+        _ = cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
+        try await waitUntil("title descending answered") { cache.hasCatalogAnswer(in: leaf, scope: .visible) }
+        let descIDs = cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
+        XCTAssertEqual(descIDs, Array(ascIDs.reversed()))
+
+        // 快速连切 .title -> .titleDescending -> .title: 在途旧任务被取消, 最终稳定停在升序。
+        cache.setSortOrder(.title)
+        _ = cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
+        cache.setSortOrder(.titleDescending)
+        _ = cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
+        cache.setSortOrder(.title)
+        _ = cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
+        try await waitUntil("rapid toggle settles on ascending") { cache.hasCatalogAnswer(in: leaf, scope: .visible) }
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache), ascIDs)
+        XCTAssertEqual(LibrarySongSortOrderPreference.load(), .title)
+        XCTAssertFalse(observedSelections.isEmpty)
+        assertNoLoadAndNoArrayRead(library, since: before, "direct folder cache sort toggle while released")
+    }
+
     func testFolderSongsAnswerFromTheCatalogAfterALaunchThatNeverLoadedTheModel() async throws {
         let name = "u9b-launch"
         let (source, library) = try await launchWithoutTheSongModel(name)
