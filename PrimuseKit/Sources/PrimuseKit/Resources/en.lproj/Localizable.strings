@@ -252,17 +252,17 @@
 "ext.tv.sources.eyebrow"                   = "Music Sources";
 "ext.tv.sources.title"                     = "Music Sources · %d";
 "ext.tv.sources.emptyTitle"                = "No Music Sources Yet";
-"ext.tv.sources.emptyBody"                 = "Scan the QR code to securely transfer a complete library from iPhone over the local network. SMB, Feiniu Music, and DaoLiYu can also be added and scanned directly on Apple TV.";
+"ext.tv.sources.emptyBody"                 = "Add a NAS, media server, or cloud drive right on this Apple TV—most cloud drives sign in by scanning a code with your phone. Or scan the QR code on the right with iPhone to bring over its library, sources, and sign-ins in one go.";
 "ext.tv.sources.addSource"                 = "Add a Source";
 "ext.tv.sources.removeTitle"               = "Remove Source?";
 "ext.tv.sources.remove"                    = "Remove";
 "ext.tv.sources.cancel"                    = "Cancel";
-"ext.tv.sources.removeBody"                = "“%@” will be removed from Apple TV. It remains authoritative on iPhone / Mac — delete it there to remove it completely.";
+"ext.tv.sources.removeBody"                = "“%@” will be removed from this Apple TV and moved to the Recycle Bin, where you can restore it anytime. The source on your iPhone and Mac is not affected.";
 "ext.tv.sources.testConnection"            = "Test Connection";
 "ext.tv.sources.ok"                        = "OK";
 "ext.tv.sources.scanTitle"                 = "Transfer Library from iPhone";
 "ext.tv.sources.scanBody1"                 = "Scan this code with iPhone to securely send Primuse’s current library, sources, and required credentials to this Apple TV over the local network.";
-"ext.tv.sources.scanBody2"                 = "For sources Apple TV cannot scan itself—including cloud drives and most media servers—add and scan them on iPhone or Mac first, then transfer or sync the completed library.";
+"ext.tv.sources.scanBody2"                 = "No transfer needed: NAS, media servers, and cloud drives can also be added right on this Apple TV, and most cloud drives sign in by scanning a code with your phone.";
 "ext.tv.sources.typeSongs"                 = "%1$@ · %2$@ songs";
 "ext.tv.sources.enable"                    = "Enable";
 "ext.tv.sources.disable"                   = "Disable";
@@ -285,7 +285,7 @@
 "ext.tv.sources.cred.clearLocal"           = "Clear Local Credentials";
 
 // tvOS — Components
-"ext.tv.components.emptySubtitle"          = "Sync your library from iPhone or Mac to see your music here";
+"ext.tv.components.emptySubtitle"          = "Add a source on the Sources page, or sync your library from iPhone or Mac, to see your music here";
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "“%@” can’t play directly on Apple TV yet (phone / computer only)";
@@ -470,7 +470,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "This station is no longer in your list.";
 "ext.tv.radio.stationCount.one" = "1 station";
 "ext.tv.radio.playlistCleartext" = "This station's playlist link uses plain HTTP and wasn't allowed, so Apple TV didn't fetch it. Play the station again to allow it, or use the direct stream address or an https link.";
-"ext.tv.home.emptyWithRadio" = "Sync your library from iPhone or Mac to see your music here, or add internet radio stations directly.";
+"ext.tv.home.emptyWithRadio" = "Add a source on the Sources page, or sync your library from iPhone or Mac, to see your music here. You can also add internet radio stations directly.";
 
 // MARK: - Source labels and localized runtime errors
 "src.category.protocol" = "Protocol";
@@ -538,10 +538,10 @@
 "ext.tv.error.fnMusicRange" = "The Feiniu Music range response is invalid: %@";
 "ext.tv.sources.add.step1" = "Add Source · Step 1";
 "ext.tv.sources.chooseType" = "Choose a Service Type";
-"ext.tv.sources.chooseTypeBody" = "Apple TV can build a library directly from SMB, Feiniu Music, and DaoLiYu · other providers must be added and scanned on iPhone or Mac first";
+"ext.tv.sources.chooseTypeBody" = "NAS, media servers, and cloud drives can all be added and scanned right on Apple TV. Cloud drives sign in by scanning a code with your phone or entering a token, as prompted.";
 "ext.tv.sources.discovered" = "Discovered on the Local Network";
 "ext.tv.sources.allTypes" = "All Types";
-"ext.tv.sources.chooseTypeFooter" = "◯ Menu to go back · Only sources Apple TV can scan locally are selectable here";
+"ext.tv.sources.chooseTypeFooter" = "◯ Menu to go back";
 "ext.tv.sources.form.share" = "Share Name";
 "ext.tv.sources.form.exportPath" = "Export Path";
 "ext.tv.sources.form.basePath" = "Base Path (Optional)";

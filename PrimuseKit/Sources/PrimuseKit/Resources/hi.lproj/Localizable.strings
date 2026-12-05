@@ -126,7 +126,7 @@
 "ext.tv.certificate.message" = "%1$@ के लिए HTTPS प्रमाणपत्र सत्यापित नहीं किया जा सका। केवल तभी जारी रखें जब यह आपका सर्वर हो। यदि प्रमाणपत्र बदलता है तो आपसे दोबारा पूछा जाएगा।";
 "ext.tv.certificate.title" = "सर्वर प्रमाणपत्र के लिए पुष्टि की आवश्यकता है";
 "ext.tv.certificate.trust" = "भरोसा करें और जारी रखें";
-"ext.tv.components.emptySubtitle" = "यहां अपना संगीत देखने के लिए अपनी लाइब्रेरी को iPhone या Mac से सिंक करें";
+"ext.tv.components.emptySubtitle" = "यहाँ अपना संगीत देखने के लिए स्रोत पेज पर कोई स्रोत जोड़ें, या iPhone या Mac से अपनी लाइब्रेरी सिंक करें";
 "ext.tv.countOnly" = "%d";
 "ext.tv.demo.lyric1" = "प्रकाश खिड़की पर स्थिर हो जाता है";
 "ext.tv.demo.lyric2" = "रात शहर को दूर कर देती है";
@@ -255,7 +255,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "यह स्टेशन अब आपकी सूची में नहीं है।";
 "ext.tv.radio.stationCount.one" = "1 स्टेशन";
 "ext.tv.radio.playlistCleartext" = "इस स्टेशन का प्लेलिस्ट लिंक बिना एन्क्रिप्शन वाले HTTP का उपयोग करता है और इसकी अनुमति नहीं दी गई, इसलिए Apple TV ने इसे नहीं लाया। अनुमति देने के लिए स्टेशन फिर से चलाएँ, या सीधा स्ट्रीम पता या https लिंक इस्तेमाल करें।";
-"ext.tv.home.emptyWithRadio" = "अपना संगीत यहाँ देखने के लिए iPhone या Mac से लाइब्रेरी सिंक करें, या सीधे इंटरनेट रेडियो स्टेशन जोड़ें।";
+"ext.tv.home.emptyWithRadio" = "यहाँ अपना संगीत देखने के लिए स्रोत पेज पर कोई स्रोत जोड़ें, या iPhone या Mac से लाइब्रेरी सिंक करें। आप सीधे इंटरनेट रेडियो स्टेशन भी जोड़ सकते हैं।";
 "ext.tv.radio.stationCount" = "%d स्टेशन";
 "ext.tv.radio.stop" = "बंद करें";
 "ext.tv.radio.title" = "रेडियो";
@@ -368,8 +368,8 @@
 "ext.tv.sources.apiPending" = "API लंबित";
 "ext.tv.sources.cancel" = "रद्द करें";
 "ext.tv.sources.chooseType" = "एक सेवा प्रकार चुनें";
-"ext.tv.sources.chooseTypeBody" = "Apple TV सीधे SMB, फेइनिउ म्यूजिक और दाओलीयू से एक लाइब्रेरी बना सकते हैं · अन्य प्रदाताओं को पहले जोड़ा जाना चाहिए और iPhone या Mac पर स्कैन किया जाना चाहिए";
-"ext.tv.sources.chooseTypeFooter" = "◯ वापस जाने के लिए मेनू · केवल स्रोत Apple TV स्थानीय रूप से स्कैन कर सकते हैं, यहां चयन योग्य हैं";
+"ext.tv.sources.chooseTypeBody" = "NAS, मीडिया सर्वर और क्लाउड ड्राइव — सभी सीधे Apple TV पर जोड़े और स्कैन किए जा सकते हैं। क्लाउड ड्राइव में निर्देश के अनुसार फ़ोन से कोड स्कैन करके या टोकन डालकर साइन इन करें।";
+"ext.tv.sources.chooseTypeFooter" = "◯ वापस जाने के लिए Menu दबाएँ";
 "ext.tv.sources.confirmCode" = "पुष्टिकरण कोड";
 "ext.tv.sources.confirmCodeHint" = "पुष्टि करें कि भेजने से पहले वही शॉर्ट कोड आपके फोन पर दिखाई दे।";
 "ext.tv.sources.connectionTitle" = "%@ · कनेक्शन विवरण";
@@ -386,7 +386,7 @@
 "ext.tv.sources.disable" = "अक्षम करें";
 "ext.tv.sources.discovered" = "स्थानीय नेटवर्क पर खोजा गया";
 "ext.tv.sources.editConnection" = "कनेक्शन संपादित करें";
-"ext.tv.sources.emptyBody" = "iPhone से संपूर्ण लाइब्रेरी को स्थानीय नेटवर्क पर सुरक्षित रूप से स्थानांतरित करने के लिए क्यूआर कोड को स्कैन करें। SMB, Feiniu Music, और DaoLiYu को भी Apple TV पर सीधे जोड़ा और स्कैन किया जा सकता है।";
+"ext.tv.sources.emptyBody" = "NAS, मीडिया सर्वर या क्लाउड ड्राइव सीधे इसी Apple TV पर जोड़ें — ज़्यादातर क्लाउड ड्राइव में फ़ोन से कोड स्कैन करके साइन इन होता है। या iPhone से दाईं ओर का QR कोड स्कैन करके लाइब्रेरी, स्रोत और साइन-इन जानकारी एक साथ ले आएँ।";
 "ext.tv.sources.emptyTitle" = "अभी तक कोई संगीत स्रोत नहीं है";
 "ext.tv.sources.enable" = "सक्षम करें";
 "ext.tv.sources.enterCredentials" = "क्रेडेंशियल दर्ज करें";
@@ -421,14 +421,14 @@
 "ext.tv.sources.recycleEmpty" = "हाल ही में हटाया गया कोई संगीत स्रोत नहीं है।";
 "ext.tv.sources.recycleTitle" = "हाल ही में हटाए गए";
 "ext.tv.sources.remove" = "हटाएँ";
-"ext.tv.sources.removeBody" = "\"%@\" को Apple TV से हटा दिया जाएगा। यह iPhone / Mac पर आधिकारिक रहता है - इसे पूरी तरह से हटाने के लिए इसे वहां हटा दें।";
+"ext.tv.sources.removeBody" = "\"%@\" को इस Apple TV से हटाकर रीसायकल बिन में रखा जाएगा, जहाँ से आप इसे कभी भी बहाल कर सकते हैं। iPhone और Mac पर यह स्रोत प्रभावित नहीं होता।";
 "ext.tv.sources.removeFromTV" = "Apple TV से हटाएँ";
 "ext.tv.sources.removeTitle" = "स्रोत हटाएं?";
 "ext.tv.sources.restore" = "बहाल करें";
 "ext.tv.sources.saveFailed" = "स्रोत सहेजा नहीं जा सका";
 "ext.tv.sources.saveFailedBody" = "स्रोत या उसके क्रेडेंशियल्स को पूरी तरह से सहेजा नहीं जा सका। पुनः प्रयास करें।";
 "ext.tv.sources.scanBody1" = "स्थानीय नेटवर्क पर इस Apple TV पर Primuse की वर्तमान लाइब्रेरी, स्रोत और आवश्यक क्रेडेंशियल सुरक्षित रूप से भेजने के लिए इस कोड को iPhone से स्कैन करें।";
-"ext.tv.sources.scanBody2" = "जिन स्रोतों के लिए Apple TV स्वयं को स्कैन नहीं कर सकता है - जिसमें क्लाउड ड्राइव और अधिकांश मीडिया सर्वर शामिल हैं - उन्हें पहले iPhone या Mac पर जोड़ें और स्कैन करें, फिर पूर्ण लाइब्रेरी को स्थानांतरित या सिंक करें।";
+"ext.tv.sources.scanBody2" = "ट्रांसफ़र के बिना भी: NAS, मीडिया सर्वर और क्लाउड ड्राइव सीधे इसी Apple TV पर जोड़े जा सकते हैं, और ज़्यादातर क्लाउड ड्राइव में फ़ोन से कोड स्कैन करके साइन इन होता है।";
 "ext.tv.sources.scanFolders" = "स्कैन करने के लिए फ़ोल्डर चुनें";
 "ext.tv.sources.scanTitle" = "iPhone से लाइब्रेरी ट्रांसफर करें";
 "ext.tv.sources.status.authFailed" = "प्रमाणीकरण विफल";

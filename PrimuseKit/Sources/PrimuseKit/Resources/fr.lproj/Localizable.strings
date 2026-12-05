@@ -254,17 +254,17 @@
 "ext.tv.sources.eyebrow"                   = "Sources musicales";
 "ext.tv.sources.title"                     = "Sources musicales · %d";
 "ext.tv.sources.emptyTitle"                = "Aucune source musicale";
-"ext.tv.sources.emptyBody"                 = "Scannez le QR code pour transférer en toute sécurité une bibliothèque complète depuis l’iPhone sur le réseau local. SMB, Feiniu Music et DaoLiYu peuvent aussi être ajoutés et analysés directement sur l’Apple TV.";
+"ext.tv.sources.emptyBody"                 = "Ajoutez un NAS, un serveur multimédia ou un stockage cloud directement sur cette Apple TV ; la plupart des stockages cloud se connectent en scannant un code avec votre téléphone. Vous pouvez aussi scanner le code QR à droite avec l’iPhone pour transférer en une fois la bibliothèque, les sources et les identifiants.";
 "ext.tv.sources.addSource"                 = "Ajouter une source";
 "ext.tv.sources.removeTitle"               = "Supprimer la source ?";
 "ext.tv.sources.remove"                    = "Supprimer";
 "ext.tv.sources.cancel"                    = "Annuler";
-"ext.tv.sources.removeBody"                = "« %@ » sera retirée de l’Apple TV. Elle reste la référence sur iPhone / Mac — supprimez-la là pour l’effacer complètement.";
+"ext.tv.sources.removeBody"                = "« %@ » sera retirée de cette Apple TV et placée dans la corbeille, d’où vous pourrez la restaurer à tout moment. La source sur l’iPhone et le Mac n’est pas modifiée.";
 "ext.tv.sources.testConnection"            = "Tester la connexion";
 "ext.tv.sources.ok"                        = "OK";
 "ext.tv.sources.scanTitle"                 = "Transférer la bibliothèque depuis l’iPhone";
 "ext.tv.sources.scanBody1"                 = "Scannez ce code avec l’iPhone pour envoyer de façon chiffrée la bibliothèque, les sources et les identifiants requis de Primuse vers cette Apple TV sur le réseau local.";
-"ext.tv.sources.scanBody2"                 = "Pour les sources que l’Apple TV ne peut pas analyser, notamment les stockages cloud et la plupart des serveurs multimédias, effectuez d’abord l’ajout et l’analyse sur iPhone ou Mac.";
+"ext.tv.sources.scanBody2"                 = "Sans transfert aussi : les NAS, serveurs multimédias et stockages cloud s’ajoutent directement sur cette Apple TV, et la plupart des stockages cloud se connectent en scannant un code avec votre téléphone.";
 "ext.tv.sources.typeSongs"                 = "%1$@ · %2$@ titres";
 "ext.tv.sources.enable"                    = "Activer";
 "ext.tv.sources.disable"                   = "Désactiver";
@@ -287,7 +287,7 @@
 "ext.tv.sources.cred.clearLocal"           = "Effacer les identifiants locaux";
 
 // tvOS — Components
-"ext.tv.components.emptySubtitle"          = "Synchronisez votre bibliothèque depuis l’iPhone ou le Mac pour voir votre musique ici";
+"ext.tv.components.emptySubtitle"          = "Ajoutez une source dans la page Sources ou synchronisez votre bibliothèque depuis l’iPhone ou le Mac pour voir votre musique ici";
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "« %@ » ne peut pas encore être lu directement sur l’Apple TV (téléphone / ordinateur uniquement)";
@@ -472,7 +472,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "Cette station ne figure plus dans votre liste.";
 "ext.tv.radio.stationCount.one" = "1 station";
 "ext.tv.radio.playlistCleartext" = "Le lien de playlist de cette station utilise HTTP non chiffré et n’a pas été autorisé : Apple TV ne l’a donc pas récupéré. Relancez la station pour l’autoriser, ou utilisez l’adresse directe du flux ou un lien https.";
-"ext.tv.home.emptyWithRadio" = "Synchronisez votre bibliothèque depuis l’iPhone ou le Mac pour voir votre musique ici, ou ajoutez directement des radios internet.";
+"ext.tv.home.emptyWithRadio" = "Ajoutez une source dans la page Sources ou synchronisez votre bibliothèque depuis l’iPhone ou le Mac pour voir votre musique ici. Vous pouvez aussi ajouter directement des radios internet.";
 
 // MARK: - Libellés des sources et erreurs d’exécution localisées
 "src.category.protocol" = "Protocole";
@@ -540,10 +540,10 @@
 "ext.tv.error.fnMusicRange" = "La réponse Range de Feiniu Music n’est pas valide : %@";
 "ext.tv.sources.add.step1" = "Ajouter une source · Étape 1";
 "ext.tv.sources.chooseType" = "Choisir un type de service";
-"ext.tv.sources.chooseTypeBody" = "L’Apple TV peut créer directement une bibliothèque depuis SMB, Feiniu Music et DaoLiYu · ajoutez et analysez d’abord les autres services sur iPhone ou Mac";
+"ext.tv.sources.chooseTypeBody" = "Les NAS, serveurs multimédias et stockages cloud s’ajoutent et s’analysent tous directement sur l’Apple TV. Pour un stockage cloud, connectez-vous en scannant un code avec votre téléphone ou en saisissant un jeton, selon les indications.";
 "ext.tv.sources.discovered" = "Détectés sur le réseau local";
 "ext.tv.sources.allTypes" = "Tous les types";
-"ext.tv.sources.chooseTypeFooter" = "◯ Menu pour revenir · Seules les sources analysables localement sont sélectionnables ici";
+"ext.tv.sources.chooseTypeFooter" = "◯ Menu pour revenir";
 "ext.tv.sources.form.share" = "Nom du partage";
 "ext.tv.sources.form.exportPath" = "Chemin d’exportation";
 "ext.tv.sources.form.basePath" = "Chemin de base (facultatif)";

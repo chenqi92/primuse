@@ -126,7 +126,7 @@
 "ext.tv.certificate.message" = "ไม่สามารถตรวจสอบใบรับรอง HTTPS สำหรับ %1$@ ได้ ดำเนินการต่อหากนี่คือเซิร์ฟเวอร์ของคุณเท่านั้น คุณจะถูกถามอีกครั้งว่าใบรับรองมีการเปลี่ยนแปลงหรือไม่";
 "ext.tv.certificate.title" = "ใบรับรองเซิร์ฟเวอร์ต้องมีการยืนยัน";
 "ext.tv.certificate.trust" = "ไว้วางใจและดำเนินการต่อ";
-"ext.tv.components.emptySubtitle" = "ซิงค์คลังเพลงของคุณจาก iPhone หรือ Mac เพื่อดูเพลงของคุณที่นี่";
+"ext.tv.components.emptySubtitle" = "เพิ่มแหล่งที่มาในหน้าแหล่งที่มา หรือซิงค์คลังเพลงจาก iPhone หรือ Mac เพื่อดูเพลงของคุณที่นี่";
 "ext.tv.countOnly" = "%d";
 "ext.tv.demo.lyric1" = "แสงสว่างตกกระทบขอบหน้าต่าง";
 "ext.tv.demo.lyric2" = "กลางคืนพับเมืองออกไป";
@@ -255,7 +255,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "สถานีนี้ไม่อยู่ในรายการของคุณแล้ว";
 "ext.tv.radio.stationCount.one" = "1 สถานี";
 "ext.tv.radio.playlistCleartext" = "ลิงก์เพลย์ลิสต์ของสถานีนี้ใช้ HTTP ที่ไม่เข้ารหัสและไม่ได้รับอนุญาต Apple TV จึงไม่ได้ดึงข้อมูล เล่นสถานีอีกครั้งเพื่ออนุญาต หรือใช้ที่อยู่สตรีมโดยตรงหรือลิงก์ https";
-"ext.tv.home.emptyWithRadio" = "ซิงค์คลังเพลงจาก iPhone หรือ Mac เพื่อดูเพลงของคุณที่นี่ หรือเพิ่มสถานีวิทยุอินเทอร์เน็ตได้โดยตรง";
+"ext.tv.home.emptyWithRadio" = "เพิ่มแหล่งที่มาในหน้าแหล่งที่มา หรือซิงค์คลังเพลงจาก iPhone หรือ Mac เพื่อดูเพลงของคุณที่นี่ หรือเพิ่มสถานีวิทยุอินเทอร์เน็ตได้โดยตรง";
 "ext.tv.radio.stationCount" = "%d สถานี";
 "ext.tv.radio.stop" = "หยุด";
 "ext.tv.radio.title" = "วิทยุ";
@@ -368,8 +368,8 @@
 "ext.tv.sources.apiPending" = "API รอดำเนินการ";
 "ext.tv.sources.cancel" = "ยกเลิก";
 "ext.tv.sources.chooseType" = "เลือกประเภทบริการ";
-"ext.tv.sources.chooseTypeBody" = "Apple TV สามารถสร้างคลังเพลงได้โดยตรงจาก SMB, Feiniu Music และ DaoLiYu · ต้องเพิ่มและสแกนผู้ให้บริการรายอื่นใน iPhone หรือ Mac ก่อน";
-"ext.tv.sources.chooseTypeFooter" = "◯ เมนูที่จะย้อนกลับ · เลือกได้เฉพาะแหล่งที่มา Apple TV เท่านั้นที่สามารถสแกนในเครื่องได้ที่นี่";
+"ext.tv.sources.chooseTypeBody" = "เพิ่มและสแกน NAS เซิร์ฟเวอร์สื่อ และคลาวด์ไดรฟ์บน Apple TV ได้โดยตรงทั้งหมด คลาวด์ไดรฟ์ลงชื่อเข้าใช้ตามคำแนะนำด้วยการสแกนโค้ดด้วยโทรศัพท์หรือป้อนโทเค็น";
+"ext.tv.sources.chooseTypeFooter" = "◯ กด Menu เพื่อย้อนกลับ";
 "ext.tv.sources.confirmCode" = "รหัสยืนยัน";
 "ext.tv.sources.confirmCodeHint" = "ยืนยันว่ารหัสสั้นเดียวกันนั้นปรากฏบนโทรศัพท์ของคุณก่อนที่จะส่ง";
 "ext.tv.sources.connectionTitle" = "%@ · รายละเอียดการเชื่อมต่อ";
@@ -386,7 +386,7 @@
 "ext.tv.sources.disable" = "ปิดการใช้งาน";
 "ext.tv.sources.discovered" = "ค้นพบบนเครือข่ายท้องถิ่น";
 "ext.tv.sources.editConnection" = "แก้ไขการเชื่อมต่อ";
-"ext.tv.sources.emptyBody" = "สแกนโค้ด QR เพื่อถ่ายโอนคลังเพลงทั้งหมดอย่างปลอดภัยจาก iPhone ผ่านเครือข่ายท้องถิ่น SMB, Feiniu Music และ DaoLiYu สามารถเพิ่มและสแกนได้โดยตรงบน Apple TV";
+"ext.tv.sources.emptyBody" = "เพิ่ม NAS เซิร์ฟเวอร์สื่อ หรือคลาวด์ไดรฟ์บน Apple TV เครื่องนี้ได้โดยตรง คลาวด์ไดรฟ์ส่วนใหญ่ลงชื่อเข้าใช้ด้วยการสแกนโค้ดด้วยโทรศัพท์ หรือใช้ iPhone สแกนคิวอาร์โค้ดทางขวาเพื่อนำคลังเพลง แหล่งที่มา และข้อมูลการลงชื่อเข้าใช้มาในครั้งเดียว";
 "ext.tv.sources.emptyTitle" = "ยังไม่มีแหล่งที่มาของเพลง";
 "ext.tv.sources.enable" = "เปิดใช้งาน";
 "ext.tv.sources.enterCredentials" = "ป้อนข้อมูลรับรอง";
@@ -421,14 +421,14 @@
 "ext.tv.sources.recycleEmpty" = "ไม่มีแหล่งเพลงที่ถูกลบเมื่อเร็วๆ นี้";
 "ext.tv.sources.recycleTitle" = "ที่ลบล่าสุด";
 "ext.tv.sources.remove" = "นำออก";
-"ext.tv.sources.removeBody" = "“%@” จะถูกลบออกจาก Apple TV ยังคงเชื่อถือได้ใน iPhone / Mac — ลบออกที่นั่นเพื่อลบออกทั้งหมด";
+"ext.tv.sources.removeBody" = "“%@” จะถูกนำออกจาก Apple TV เครื่องนี้และย้ายไปที่ถังขยะรีไซเคิล ซึ่งคุณกู้คืนได้ทุกเมื่อ แหล่งที่มานี้บน iPhone และ Mac จะไม่ได้รับผลกระทบ";
 "ext.tv.sources.removeFromTV" = "ลบออกจาก Apple TV";
 "ext.tv.sources.removeTitle" = "ลบแหล่งที่มาใช่ไหม";
 "ext.tv.sources.restore" = "กู้คืน";
 "ext.tv.sources.saveFailed" = "ไม่สามารถบันทึกแหล่งที่มาได้";
 "ext.tv.sources.saveFailedBody" = "ไม่สามารถบันทึกแหล่งที่มาหรือข้อมูลรับรองได้อย่างสมบูรณ์ ลองอีกครั้ง";
 "ext.tv.sources.scanBody1" = "สแกนโค้ดนี้ด้วย iPhone เพื่อส่งคลังเพลงปัจจุบัน แหล่งที่มา และข้อมูลประจำตัวที่จำเป็นของ Primuse ไปยัง Apple TV นี้อย่างปลอดภัยผ่านเครือข่ายท้องถิ่น";
-"ext.tv.sources.scanBody2" = "สำหรับแหล่งที่มา Apple TV ไม่สามารถสแกนตัวเองได้ รวมถึงคลาวด์ไดรฟ์และเซิร์ฟเวอร์สื่อส่วนใหญ่ ให้เพิ่มและสแกนบน iPhone หรือ Mac ก่อน จากนั้นจึงโอนหรือซิงค์คลังเพลงที่เสร็จสมบูรณ์";
+"ext.tv.sources.scanBody2" = "ไม่ต้องโอนก็ได้: เพิ่ม NAS เซิร์ฟเวอร์สื่อ และคลาวด์ไดรฟ์บน Apple TV เครื่องนี้ได้โดยตรง และคลาวด์ไดรฟ์ส่วนใหญ่ลงชื่อเข้าใช้ด้วยการสแกนโค้ดด้วยโทรศัพท์";
 "ext.tv.sources.scanFolders" = "เลือกโฟลเดอร์ที่จะสแกน";
 "ext.tv.sources.scanTitle" = "ถ่ายโอนคลังเพลงจาก iPhone";
 "ext.tv.sources.status.authFailed" = "การรับรองความถูกต้องล้มเหลว";

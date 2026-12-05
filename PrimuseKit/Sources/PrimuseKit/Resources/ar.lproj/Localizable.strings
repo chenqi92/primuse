@@ -126,7 +126,7 @@
 "ext.tv.certificate.message" = "لا يمكن التحقق من شهادة HTTPS لـ %1$@. تابع فقط إذا كان هذا هو الخادم الخاص بك. سيتم سؤالك مرة أخرى إذا تغيرت الشهادة.";
 "ext.tv.certificate.title" = "شهادة الخادم تتطلب تأكيدًا";
 "ext.tv.certificate.trust" = "الثقة والمتابعة";
-"ext.tv.components.emptySubtitle" = "قم بمزامنة مكتبتك من iPhone أو Mac لمشاهدة الموسيقى الخاصة بك هنا";
+"ext.tv.components.emptySubtitle" = "أضف مصدرًا في صفحة المصادر، أو زامن مكتبتك من iPhone أو Mac، لعرض موسيقاك هنا";
 "ext.tv.countOnly" = "%d";
 "ext.tv.demo.lyric1" = "يستقر الضوء على حافة النافذة";
 "ext.tv.demo.lyric2" = "الليل يطوي المدينة";
@@ -255,7 +255,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "لم تعد هذه المحطة في قائمتك.";
 "ext.tv.radio.stationCount.one" = "محطة واحدة";
 "ext.tv.radio.playlistCleartext" = "يستخدم رابط قائمة تشغيل هذه المحطة HTTP غير مشفّر ولم يُسمح به، لذلك لم يجلبه Apple TV. شغّل المحطة مرة أخرى للسماح به، أو استخدم عنوان البث المباشر أو رابط https.";
-"ext.tv.home.emptyWithRadio" = "زامن مكتبتك من iPhone أو Mac لعرض موسيقاك هنا، أو أضف محطات راديو الإنترنت مباشرة.";
+"ext.tv.home.emptyWithRadio" = "أضف مصدرًا في صفحة المصادر، أو زامن مكتبتك من iPhone أو Mac، لعرض موسيقاك هنا. ويمكنك أيضًا إضافة محطات راديو الإنترنت مباشرة.";
 "ext.tv.radio.stationCount" = "%d محطة";
 "ext.tv.radio.stop" = "إيقاف";
 "ext.tv.radio.title" = "الإذاعة";
@@ -368,8 +368,8 @@
 "ext.tv.sources.apiPending" = "API معلق";
 "ext.tv.sources.cancel" = "إلغاء";
 "ext.tv.sources.chooseType" = "اختر نوع الخدمة";
-"ext.tv.sources.chooseTypeBody" = "Apple TV يمكنه إنشاء مكتبة مباشرة من SMB وFeiniu Music وDaoLiYu · يجب إضافة موفري الخدمة الآخرين ومسحهم ضوئيًا على iPhone أو Mac أولاً";
-"ext.tv.sources.chooseTypeFooter" = "◯ قائمة العودة · فقط المصادر Apple TV التي يمكنها المسح محليًا يمكن تحديدها هنا";
+"ext.tv.sources.chooseTypeBody" = "يمكن إضافة أجهزة NAS وخوادم الوسائط وخدمات التخزين السحابي ومسحها مباشرةً على Apple TV. ويُسجَّل الدخول إلى التخزين السحابي حسب التعليمات بمسح رمز بالهاتف أو بإدخال رمز مميز.";
+"ext.tv.sources.chooseTypeFooter" = "◯ اضغط Menu للرجوع";
 "ext.tv.sources.confirmCode" = "رمز التأكيد";
 "ext.tv.sources.confirmCodeHint" = "تأكد من ظهور نفس الرمز القصير على هاتفك قبل الإرسال.";
 "ext.tv.sources.connectionTitle" = "%@ · تفاصيل الإتصال";
@@ -386,7 +386,7 @@
 "ext.tv.sources.disable" = "تعطيل";
 "ext.tv.sources.discovered" = "تم اكتشافه على الشبكة المحلية";
 "ext.tv.sources.editConnection" = "تعديل الاتصال";
-"ext.tv.sources.emptyBody" = "امسح رمز الاستجابة السريعة لنقل مكتبة كاملة بشكل آمن من iPhone عبر الشبكة المحلية. يمكن أيضًا إضافة SMB وFeiniu Music وDaoLiYu ومسحها ضوئيًا مباشرةً على Apple TV.";
+"ext.tv.sources.emptyBody" = "أضف جهاز NAS أو خادم وسائط أو تخزينًا سحابيًا مباشرةً على Apple TV هذا، ويُسجَّل الدخول إلى معظم خدمات التخزين السحابي بمسح رمز بالهاتف. أو امسح رمز QR باستخدام iPhone لنقل المكتبة والمصادر وبيانات تسجيل الدخول دفعة واحدة.";
 "ext.tv.sources.emptyTitle" = "لا توجد مصادر موسيقى حتى الآن";
 "ext.tv.sources.enable" = "تمكين";
 "ext.tv.sources.enterCredentials" = "أدخل بيانات الاعتماد";
@@ -421,14 +421,14 @@
 "ext.tv.sources.recycleEmpty" = "لا توجد مصادر موسيقى محذوفة مؤخرًا.";
 "ext.tv.sources.recycleTitle" = "المحذوفة مؤخرًا";
 "ext.tv.sources.remove" = "إزالة";
-"ext.tv.sources.removeBody" = "ستتم إزالة \"%@\" من Apple TV. ويظل موثوقًا على iPhone / Mac — احذفه هناك لإزالته بالكامل.";
+"ext.tv.sources.removeBody" = "ستتم إزالة \"%@\" من Apple TV هذا ونقله إلى سلة المحذوفات، ويمكنك استعادته في أي وقت. لا يتأثر هذا المصدر على iPhone وMac.";
 "ext.tv.sources.removeFromTV" = "إزالة من Apple TV";
 "ext.tv.sources.removeTitle" = "إزالة المصدر؟";
 "ext.tv.sources.restore" = "استعادة";
 "ext.tv.sources.saveFailed" = "تعذر حفظ المصدر";
 "ext.tv.sources.saveFailedBody" = "لا يمكن حفظ المصدر أو بيانات اعتماده بالكامل. حاول ثانية.";
 "ext.tv.sources.scanBody1" = "امسح هذا الرمز ضوئيًا باستخدام iPhone لإرسال مكتبة Primuse الحالية ومصادرها وبيانات الاعتماد المطلوبة بشكل آمن إلى Apple TV عبر الشبكة المحلية.";
-"ext.tv.sources.scanBody2" = "بالنسبة للمصادر Apple TV لا يمكنها فحص نفسها - بما في ذلك محركات الأقراص السحابية ومعظم خوادم الوسائط - قم بإضافتها ومسحها ضوئيًا على iPhone أو Mac أولاً، ثم قم بنقل المكتبة المكتملة أو مزامنتها.";
+"ext.tv.sources.scanBody2" = "ويمكنك أيضًا الاستغناء عن النقل: يمكن إضافة أجهزة NAS وخوادم الوسائط وخدمات التخزين السحابي مباشرةً على Apple TV هذا، ويُسجَّل الدخول إلى معظم خدمات التخزين السحابي بمسح رمز بالهاتف.";
 "ext.tv.sources.scanFolders" = "اختيار المجلدات المراد مسحها";
 "ext.tv.sources.scanTitle" = "نقل المكتبة من iPhone";
 "ext.tv.sources.status.authFailed" = "فشل المصادقة";
