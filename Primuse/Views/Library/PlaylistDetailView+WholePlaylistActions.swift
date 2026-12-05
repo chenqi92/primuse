@@ -95,6 +95,6 @@ extension PlaylistDetailView {
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         // 从歌单里点一首也是在放这个歌单, 捐歌单而不是这一首。
         SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: false)
-        Task { await player.play(queue: queue, startingAt: index, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true, recentItem: .init(kind: .playlist, entityID: playlist.id)) }
     }
 }

@@ -4626,7 +4626,7 @@ struct SongListView: View {
                 guard let index = ids.firstIndex(of: song.id) else { return }
                 plog("🎶 SongList setQueue visible=\(ids.count) start='\(song.title)' catalog")
                 SiriMediaInteractionDonor.donate(song: song)
-                Task { await player.play(queueIDs: ids, startingAt: index, order: .rotatedToStart, playableOnly: false) }
+                Task { await player.play(queueIDs: ids, startingAt: index, order: .rotatedToStart, playableOnly: false, startsAtChosenSong: true) }
             }
             return
         }
@@ -4634,7 +4634,7 @@ struct SongListView: View {
         guard let index = ids.firstIndex(of: song.id) else { return }
         plog("🎶 SongList setQueue visible=\(ids.count) start='\(song.title)'")
         SiriMediaInteractionDonor.donate(song: song)
-        Task { await player.play(queueIDs: ids, startingAt: index, order: .rotatedToStart, playableOnly: false) }
+        Task { await player.play(queueIDs: ids, startingAt: index, order: .rotatedToStart, playableOnly: false, startsAtChosenSong: true) }
     }
 
     /// 把眼前这份列表直接打乱播放。专辑、歌单、艺人详情页早就各有一个随机
@@ -5413,7 +5413,7 @@ private struct MacLibraryFolderInlineContent: View {
         let ids = visibleSongIDs
         guard let index = ids.firstIndex(of: song.id) else { return }
         SiriMediaInteractionDonor.donate(song: song)
-        Task { await player.play(queueIDs: ids, startingAt: index) }
+        Task { await player.play(queueIDs: ids, startingAt: index, startsAtChosenSong: true) }
     }
 }
 #endif
@@ -6170,7 +6170,7 @@ private struct LibraryFolderNodeView: View {
         PlayerUIUpdateDiagnostics.begin("play")
         #endif
         SiriMediaInteractionDonor.donate(song: song)
-        Task { await player.play(queueIDs: ids, startingAt: index) }
+        Task { await player.play(queueIDs: ids, startingAt: index, startsAtChosenSong: true) }
     }
 
     private func pruneSelection() {

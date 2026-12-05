@@ -671,7 +671,7 @@ struct HomeForYouSection: View {
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         player.shuffleEnabled = false
         SiriMediaInteractionDonor.donate(song: queue[index])
-        Task { await player.play(queue: queue, startingAt: index) }
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true) }
     }
 
     /// 整张播放:按碟号、轨号(CUE 分轨按 CUE 里的轨号)的原曲序排队,随机先关掉。
@@ -1070,7 +1070,7 @@ struct MacHomeForYouSection: View {
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         player.shuffleEnabled = false
         SiriMediaInteractionDonor.donate(song: queue[index])
-        Task { await player.play(queue: queue, startingAt: index) }
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true) }
     }
 
     /// 整张播放:按碟号、轨号(CUE 分轨按 CUE 里的轨号)的原曲序排队,随机先关掉。

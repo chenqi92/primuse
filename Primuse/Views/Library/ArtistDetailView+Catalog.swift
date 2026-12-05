@@ -217,7 +217,7 @@ struct ArtistAllSongsView: View {
     private func playSong(_ song: Song) {
         guard let index = playableSongs.firstIndex(where: { $0.id == song.id }) else { return }
         SiriMediaInteractionDonor.donate(song: song)
-        Task { await player.play(queue: playableSongs, startingAt: index) }
+        Task { await player.play(queue: playableSongs, startingAt: index, startsAtChosenSong: true) }
     }
 }
 

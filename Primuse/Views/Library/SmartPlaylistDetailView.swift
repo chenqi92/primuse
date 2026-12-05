@@ -1080,7 +1080,7 @@ struct SmartPlaylistDetailView: View {
         let queue = matched.filteredPlayable()
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         SiriMediaInteractionDonor.donate(.playlist(id: smartPlaylistID), shuffled: false)
-        Task { await player.play(queue: queue, startingAt: index, recentItem: .init(kind: .playlist, entityID: smartPlaylistID)) }
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true, recentItem: .init(kind: .playlist, entityID: smartPlaylistID)) }
     }
 
     // MARK: - Definition summary

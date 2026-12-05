@@ -1951,7 +1951,7 @@ extension CarPlaySceneDelegate {
         }
         let song = filtered[newIndex]
         presentPlayback(failureTitle: song.title) { player in
-            await player.play(queue: filtered, startingAt: newIndex)
+            await player.play(queue: filtered, startingAt: newIndex, startsAtChosenSong: true)
         }
     }
 

@@ -5801,7 +5801,7 @@ struct HomeView: View {
             player.shuffleEnabled = false
             SiriMediaInteractionDonor.donate(song: song)
             let request = CatalogLibraryQueueRequest(
-                leadingIDs: leading, startIndex: startIndex, kinds: [.music], excludedIDs: existingIDs
+                leadingIDs: leading, startIndex: startIndex, kinds: [.music], excludedIDs: existingIDs, startsAtChosenSong: true
             )
             Task {
                 _ = await player.playLibraryFromCatalog(request)
@@ -5824,7 +5824,7 @@ struct HomeView: View {
         let resolved = queueSongs[startIndex]
         plog("🏠 calling player.play(song: '\(resolved.title)')")
         SiriMediaInteractionDonor.donate(song: resolved)
-        Task { await player.play(queue: queueSongs, startingAt: startIndex) }
+        Task { await player.play(queue: queueSongs, startingAt: startIndex, startsAtChosenSong: true) }
     }
 
     /// 先放这一首,其余音乐随机接在后面(顶部封面轮播)。同 `playLibrary`,只把 id 交出去,
@@ -5838,9 +5838,7 @@ struct HomeView: View {
         }
         // 点的这一首照放; 后面整库接上的不含不喜欢的歌(#193)。
         // 目录可读时整库那一段在目录里拼;关随机、捐交互放在确定有歌可放之后(同原来的空库判断)。
-        let request = CatalogLibraryQueueRequest(
-            leadingIDs: [song.id], order: .shuffledAfterStart, kinds: [.music], excludedIDs: library.dislikedSongIDs
-        )
+        let request = CatalogLibraryQueueRequest.chosenSongThenShuffledMusic(song.id, excludedIDs: library.dislikedSongIDs)
         Task {
             _ = await player.playLibraryFromCatalog(request) {
                 player.shuffleEnabled = false

@@ -844,7 +844,7 @@ private struct HomeHeroCoverWallRow: View, Equatable {
         guard queue.indices.contains(index) else { return }
         let songs = queue
         player.shuffleEnabled = false
-        Task { await player.play(queue: songs, startingAt: index) }
+        Task { await player.play(queue: songs, startingAt: index, startsAtChosenSong: true) }
     }
 }
 
@@ -1082,7 +1082,7 @@ struct HomeHeroRecommendationDetail: View {
     private func play(_ songs: [Song], startingAt index: Int) {
         guard songs.indices.contains(index) else { return }
         player.shuffleEnabled = false
-        Task { await player.play(queue: songs, startingAt: index) }
+        Task { await player.play(queue: songs, startingAt: index, startsAtChosenSong: true) }
     }
 }
 #endif

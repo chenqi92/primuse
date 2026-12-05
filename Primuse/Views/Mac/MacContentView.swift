@@ -1008,7 +1008,7 @@ struct MacContentView: View {
             // 目录可读时由目录确认这首还在可见曲库里、整库那一段(全部可见内容)也在目录里拼;
             // 否则照旧查内存模型。
             let request = CatalogLibraryQueueRequest(
-                leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true
+                leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true, startsAtChosenSong: true
             )
             Task {
                 _ = await player.playLibraryFromCatalog(request, caller: "Spotlight")

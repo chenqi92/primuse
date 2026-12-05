@@ -1291,7 +1291,7 @@ struct AIRecommendationLibraryView: View {
         )
         let selected = queue[index]
         SiriMediaInteractionDonor.donate(song: selected)
-        Task { await player.play(queue: queue, startingAt: index) }
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true) }
     }
 
     private func playAll() {

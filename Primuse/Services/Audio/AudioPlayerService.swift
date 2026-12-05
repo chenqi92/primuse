@@ -4549,7 +4549,7 @@ extension AudioPlayerService {
         if !isAlreadyCurrent, !isMusicVideoModeEnabled {
             isMusicVideoModeEnabled = true
         }
-        await play(queueIDs: ids, startingAt: index, order: order, playableOnly: false, caller: caller, callerLine: callerLine)
+        await play(queueIDs: ids, startingAt: index, order: order, playableOnly: false, startsAtChosenSong: true, caller: caller, callerLine: callerLine)
         if isAlreadyCurrent, !isMusicVideoModeEnabled {
             await setMusicVideoModeEnabled(true)
         }

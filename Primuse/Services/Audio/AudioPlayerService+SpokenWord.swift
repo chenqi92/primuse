@@ -239,7 +239,7 @@ extension AudioPlayerService {
                     // 刚续上的这一条不再存位置:它的位置暂停时存过,现在存会把它变成这本书最新的一条。
                     PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID = songID
                     if self.isPlaying || self.isLoading {
-                        await self.play(queue: target.songs, startingAt: target.index)
+                        await self.play(queue: target.songs, startingAt: target.index, startsAtChosenSong: true)
                     } else {
                         self.followSpokenWordBookIfPaused()
                     }

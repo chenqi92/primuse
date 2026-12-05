@@ -4041,10 +4041,10 @@ struct SearchView: View {
     }
 
     private func playServerSearchHit(_ hit: ServerSearchHit) {
-        let queue = visibleServerSearchHits.map(\.song)
-        let index = visibleServerSearchHits.firstIndex(where: { $0.id == hit.id }) ?? 0
+        let index = visibleServerSearchHits.firstIndex(where: { $0.id == hit.id })
+        let queue = index == nil ? [hit.song] : visibleServerSearchHits.map(\.song)
         addRecentSearch(searchText)
-        Task { await player.play(queue: queue.isEmpty ? [hit.song] : queue, startingAt: index) }
+        Task { await player.play(queue: queue, startingAt: index ?? 0, startsAtChosenSong: true) }
     }
 
     private func insertServerSearchHitNext(_ hit: ServerSearchHit) {

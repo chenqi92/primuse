@@ -241,10 +241,10 @@ private struct NowPlayingCarouselAlbumCard: View {
     }
 
     private func play(_ songs: [Song], startingAt song: Song) {
+        // 按身份找点的那首;它被滤掉了就不放,不从第一首放起。
         let queue = songs.filteredPlayable()
-        guard !queue.isEmpty else { return }
-        let index = queue.firstIndex { $0.id == song.id } ?? 0
-        Task { await player.play(queue: queue, startingAt: index) }
+        guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true) }
     }
 }
 
@@ -411,10 +411,10 @@ private struct NowPlayingCarouselArtistCard: View {
     }
 
     private func play(_ songs: [Song], startingAt song: Song) {
+        // 按身份找点的那首;它被滤掉了就不放,不从第一首放起。
         let queue = songs.filteredPlayable()
-        guard !queue.isEmpty else { return }
-        let index = queue.firstIndex { $0.id == song.id } ?? 0
-        Task { await player.play(queue: queue, startingAt: index) }
+        guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true) }
     }
 }
 

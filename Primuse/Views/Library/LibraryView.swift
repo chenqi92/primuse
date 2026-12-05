@@ -313,7 +313,7 @@ final class LibraryStartupPlaybackCoordinator {
                 guard !ids.isEmpty else { return }
                 let order: LargeQueueRequestOrder = shuffled ? .shuffled : .asGiven
                 player.shuffleEnabled = false
-                await player.play(queueIDs: ids, order: firstID != nil ? .shuffledAfterStart : order)
+                await player.play(queueIDs: ids, order: firstID != nil ? .shuffledAfterStart : order, startsAtChosenSong: firstID != nil)
             }
         }
     }

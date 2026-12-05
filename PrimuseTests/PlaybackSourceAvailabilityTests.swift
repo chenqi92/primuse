@@ -484,4 +484,45 @@ final class PlaybackSourceAvailabilityTests: XCTestCase {
         XCTAssertFalse(unavailable)
         XCTAssertFalse(manager.isSourceKnownUnavailableForPlayback(source.id))
     }
+
+    /// 点了一首离线源里没下载的歌:不改放队列里别的歌,说明是哪个源、队列不动;
+    /// 「播放全部」那样没点具体哪一首的,照旧从后面第一首能放的开始。
+    @MainActor
+    func testChosenSongOnAnOfflineSourceIsRefusedInsteadOfReplacedByAnotherSong() async throws {
+        let suite = "chosen-offline-start-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let offline = MusicSource(id: "offline-\(UUID().uuidString)", name: "Offline NAS", type: .navidrome, host: "offline.invalid")
+        let online = MusicSource(id: "online-\(UUID().uuidString)", name: "Online NAS", type: .navidrome, host: "online.invalid")
+        let manager = SourceManager(sourcesProvider: { [offline, online] })
+        manager.syncOfflineModeSources([offline, online])
+        manager.setSourceManuallyOffline(true, sourceID: offline.id)
+        defer { manager.setSourceManuallyOffline(false, sourceID: offline.id) }
+        let player = AudioPlayerService(
+            sourceManager: manager,
+            playbackSettings: PlaybackSettingsStore(defaults: defaults),
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            activateAudioSession: { _ in XCTFail("A refused start must not activate audio") }
+        )
+        func song(_ id: String, _ source: MusicSource) -> Song {
+            Song(id: id, title: id, duration: 180, fileFormat: .mp3, filePath: "/\(id).mp3", sourceID: source.id)
+        }
+        let songs = [song("picked", offline), song("other", online), song("later", offline)]
+
+        await player.play(queue: songs, startingAt: 0, startsAtChosenSong: true)
+        XCTAssertTrue(player.queue.isEmpty, "The tapped song cannot play; no other song may start in its place")
+        XCTAssertNil(player.currentSong)
+        XCTAssertEqual(player.lastPlaybackError.map { $0.contains(offline.name) }, true)
+
+        await player.play(queue: [songs[2]], startingAt: 0)
+        XCTAssertTrue(player.queue.isEmpty, "A one-song queue is always the chosen song")
+
+        let chosen = await player.resolveQueueStart(in: songs, requestedIndex: 0, startsAtChosenSong: true)
+        XCTAssertNil(chosen)
+        let playAll = await player.resolveQueueStart(in: songs, requestedIndex: 0, startsAtChosenSong: false)
+        XCTAssertEqual(playAll?.index, 1)
+        XCTAssertEqual(playAll?.skippedSourceID, offline.id)
+    }
 }

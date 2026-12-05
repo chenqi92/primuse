@@ -2240,7 +2240,7 @@ enum HomeDiscoveryPlayback {
             guard let index = ids.firstIndex(of: selectedID) else { return }
             position = index
         }
-        Task { await player.play(queueIDs: ids, startingAt: position) }
+        Task { await player.play(queueIDs: ids, startingAt: position, startsAtChosenSong: selectedID != nil) }
     }
 
     /// Every song under a folder. Shuffling needs no order at all; playing in

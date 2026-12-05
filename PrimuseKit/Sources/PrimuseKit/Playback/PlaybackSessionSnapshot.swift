@@ -632,7 +632,7 @@ public enum LargeQueueRequestPlanner {
     /// - Parameters:
     ///   - ids: The list in display order.
     ///   - startIndex: The requested song. When `includes` rejects it, the
-    ///     next kept song after it starts instead.
+    ///     next kept song after it starts instead, unless `keepsRequestedStart` (then nil).
     ///   - includes: Whether an ID still names a song that may be queued.
     ///   - resolve: Materializes one queued song.
     ///   - linkGraph: 随机时连着放的歌(#335)。随机的请求里连着的歌排在一起, 列表里缺的那一首
@@ -641,17 +641,18 @@ public enum LargeQueueRequestPlanner {
     public static func plan<Item: Sendable>(
         ids: [String], startIndex: Int, order: LargeQueueRequestOrder,
         includes: (String) -> Bool, resolve: (String) -> Item?,
-        linkGraph: ShuffleLinkGraph = .empty, shuffle: ([String]) -> [String]
+        linkGraph: ShuffleLinkGraph = .empty, keepsRequestedStart: Bool = false, shuffle: ([String]) -> [String]
     ) -> PreparedQueueRequest<Item>? {
         plan(ids: ids, startIndex: startIndex, order: order, includes: includes, resolve: resolve,
-             linkGraph: linkGraph, shuffleInPlace: { $0 = shuffle($0) })
+             linkGraph: linkGraph, keepsRequestedStart: keepsRequestedStart, shuffleInPlace: { $0 = shuffle($0) })
     }
 
     public static func plan<Item: Sendable>(
         ids: [String], startIndex: Int, order: LargeQueueRequestOrder,
         includes: (String) -> Bool, resolve: (String) -> Item?,
-        linkGraph: ShuffleLinkGraph = .empty, shuffleInPlace: (inout [String]) -> Void = { $0.shuffle() }
+        linkGraph: ShuffleLinkGraph = .empty, keepsRequestedStart: Bool = false, shuffleInPlace: (inout [String]) -> Void = { $0.shuffle() }
     ) -> PreparedQueueRequest<Item>? {
+        let keepsStart = keepsRequestedStart && order != .shuffled // 点的那一首排不进、取不到:nil,不从别的歌放起。
         var sequence: [String] = []
         sequence.reserveCapacity(ids.count)
         var startPosition: Int?
@@ -661,7 +662,7 @@ public enum LargeQueueRequestPlanner {
             if index == startIndex { requestedStartID = id }
             sequence.append(id)
         }
-        guard !sequence.isEmpty else { return nil }
+        guard !sequence.isEmpty, !keepsStart || requestedStartID != nil else { return nil }
 
         let selected: Int
         switch order {
@@ -699,7 +700,7 @@ public enum LargeQueueRequestPlanner {
         items.reserveCapacity(range.count)
         var itemSelected: Int?
         for position in range {
-            guard let item = resolve(sequence[position]) else { continue }
+            guard let item = resolve(sequence[position]) else { if keepsStart, position == selected { return nil }; continue }
             if itemSelected == nil, position >= selected { itemSelected = items.count }
             items.append(item)
         }

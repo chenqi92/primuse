@@ -401,7 +401,7 @@ extension AppServices {
     func startSpokenWordBookForIntent(_ book: SpokenWordBook, from itemID: String? = nil) -> Bool {
         guard let start = spokenWordBookStart(bookID: book.id, from: itemID) else { return false }
         Task { @MainActor [playerService] in
-            await playerService.play(queue: start.songs, startingAt: start.index)
+            await playerService.play(queue: start.songs, startingAt: start.index, startsAtChosenSong: true)
         }
         return true
     }
@@ -410,7 +410,7 @@ extension AppServices {
     func startSpokenWordBookForIntentAnswering(_ book: SpokenWordBook, from itemID: String? = nil) async -> Bool {
         guard let start = await spokenWordBookStartAnswering(bookID: book.id, from: itemID) else { return false }
         Task { @MainActor [playerService] in
-            await playerService.play(queue: start.songs, startingAt: start.index)
+            await playerService.play(queue: start.songs, startingAt: start.index, startsAtChosenSong: true)
         }
         return true
     }
