@@ -629,3 +629,50 @@ private final class BaiduWriteProtocol: URLProtocol, @unchecked Sendable {
     }
     override func stopLoading() {}
 }
+
+final class CloudTokenManagerRefreshPropagationTests: XCTestCase {
+    private actor PropagationRecorder {
+        private(set) var events: [(String, String, String?)] = []
+        func record(_ sourceID: String, _ accessToken: String, _ refreshToken: String?) {
+            events.append((sourceID, accessToken, refreshToken))
+        }
+    }
+
+    func testRefreshDedupedNotifiesCloudBundlePropagationOnlyWhenTokensChange() async throws {
+        let sourceID = "propagation-" + UUID().uuidString
+        defer { _ = CloudTokenManager.deleteStoredCredentials(for: sourceID) }
+        let recorder = PropagationRecorder()
+        let manager = CloudTokenManager(sourceID: sourceID) { id, tokens in
+            await recorder.record(id, tokens.accessToken, tokens.refreshToken)
+        }
+
+        let unexpired = CloudTokenManager.Tokens(
+            accessToken: "valid",
+            refreshToken: "r1",
+            expiresAt: Date().addingTimeInterval(3600)
+        )
+        let saved = await manager.saveTokens(unexpired)
+        XCTAssertTrue(saved)
+        let kept = try await manager.refreshDeduped(.ifExpired) { _ in
+            XCTFail("Unexpired token should not refresh")
+            return unexpired
+        }
+        XCTAssertEqual(kept.accessToken, "valid")
+        let idleEvents = await recorder.events
+        XCTAssertTrue(idleEvents.isEmpty)
+
+        let rotated = try await manager.refreshDeduped(.force) { _ in
+            CloudTokenManager.Tokens(
+                accessToken: "fresh",
+                refreshToken: "r2",
+                expiresAt: Date().addingTimeInterval(7200)
+            )
+        }
+        XCTAssertEqual(rotated.refreshToken, "r2")
+        let events = await recorder.events
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.0, sourceID)
+        XCTAssertEqual(events.first?.1, "fresh")
+        XCTAssertEqual(events.first?.2, "r2")
+    }
+}

@@ -9,10 +9,15 @@ actor CloudTokenManager {
     private let sourceID: String
     static let serviceName = "com.welape.primuse.cloud"
     private var volatileTokens: Tokens?
+    private let onRefreshedTokensPersisted: @Sendable (String, Tokens) async -> Void
 
-    init(sourceID: String) {
+    init(
+        sourceID: String,
+        onRefreshedTokensPersisted: @escaping @Sendable (String, Tokens) async -> Void = CloudTokenManager.propagateRefreshedTokensToCloudBundle
+    ) {
         self.sourceID = sourceID
         self.refreshCoordinator = CloudTokenRefreshCoordinators.shared.coordinator(for: sourceID)
+        self.onRefreshedTokensPersisted = onRefreshedTokensPersisted
     }
 
     struct Tokens: Codable, Sendable {
@@ -202,8 +207,29 @@ actor CloudTokenManager {
                     // requests do not fall back to the now-invalid old token.
                     throw CloudDriveError.tokenPersistenceFailed
                 }
+                if refreshed.accessToken != refreshInput.accessToken || refreshed.refreshToken != refreshInput.refreshToken {
+                    await self.onRefreshedTokensPersisted(self.sourceID, refreshed)
+                }
             }
         )
+    }
+
+    /// iOS/macOS 轮换 OAuth token 后窄化更新 CloudKit 凭据包,使未同步到 iCloud 钥匙串的 Apple TV
+    /// 下次读取凭据包也能拿到最新 refresh_token。tvOS 播放路径由 TVStore 统一回写。
+    private nonisolated static func propagateRefreshedTokensToCloudBundle(sourceID: String, tokens: Tokens) async {
+        #if !os(tvOS)
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+              CloudSyncChannel.isEnabled(.credentials),
+              !SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID) else { return }
+        let credential = SourceCredential(
+            token: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
+            extra: tokens.extra ?? [:]
+        )
+        Task.detached(priority: .utility) {
+            _ = await LibrarySnapshotSync.shared.updateRefreshedCredential(credential, forSourceID: sourceID)
+        }
+        #endif
     }
 
     /// 绕过内存里待写的那份,直接读钥匙串:refresh_token 和这次拿去刷新的不一样,说明别的设备

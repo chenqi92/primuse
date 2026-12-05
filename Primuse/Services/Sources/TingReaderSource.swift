@@ -121,15 +121,12 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
             connected = true
             await MainActor.run { SourceAuthAlert.clear(sourceID: sourceID) }
         } catch {
-            let message: String
             if let serviceError = error as? TingReaderServiceError,
                serviceError == .authenticationFailed || serviceError == .missingCredential {
-                message = PMString("error.tingReader.authenticationFailed")
-            } else {
-                message = error.localizedDescription
-            }
-            await MainActor.run {
-                SourceAuthAlert.report(sourceID: sourceID, message: message)
+                let message = PMString("error.tingReader.authenticationFailed")
+                await MainActor.run {
+                    SourceAuthAlert.report(sourceID: sourceID, message: message)
+                }
             }
             throw error
         }

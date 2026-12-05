@@ -1401,15 +1401,9 @@ final class LibrarySnapshotSync: Sendable {
     /// 因此不会把 LAN 配对凭据意外写进另一 Apple ID，也不会复活已被手机删除的凭据。
     /// 冲突时在服务器胜出包上重放同一个 source 的刷新，保留其它设备并发写入的条目。
     @discardableResult
-    func updateRefreshedCredential(
-        _ credential: SourceCredential,
-        forSourceID sourceID: String
-    ) async -> Bool {
+    func updateRefreshedCredential(_ credential: SourceCredential, forSourceID sourceID: String) async -> Bool {
         await withCloudMutationLock { [self] in
-            await performUpdateRefreshedCredential(
-                credential,
-                forSourceID: sourceID
-            )
+            await performUpdateRefreshedCredential(credential, forSourceID: sourceID)
         }
     }
 
@@ -1417,6 +1411,8 @@ final class LibrarySnapshotSync: Sendable {
         _ credential: SourceCredential,
         forSourceID sourceID: String
     ) async -> Bool {
+        guard CloudSyncChannel.isEnabled(.credentials),
+              !SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID) else { return false }
         guard let database else {
             plog("LibrarySnapshotSync: CloudKit unavailable, keep refreshed credential local source=\(sourceID.prefix(8))…")
             return false

@@ -844,3 +844,137 @@ private final class MediaCompatibilityProtocol: URLProtocol, @unchecked Sendable
     }
     override func stopLoading() { }
 }
+
+@MainActor
+final class SourceAuthAlertRegressionTests: XCTestCase {
+    private func recordAuthAlerts(for sourceIDs: Set<String>, body: () async throws -> Void) async rethrows -> [(String, String)] {
+        for id in sourceIDs { SourceAuthAlert.clear(sourceID: id) }
+        var alerts: [(String, String)] = []
+        let token = NotificationCenter.default.addObserver(
+            forName: .primuseSourceAuthFailed,
+            object: nil,
+            queue: .main
+        ) { note in
+            guard let id = note.userInfo?["sourceID"] as? String,
+                  sourceIDs.contains(id) else { return }
+            let message = note.userInfo?["message"] as? String ?? ""
+            alerts.append((id, message))
+        }
+        defer {
+            NotificationCenter.default.removeObserver(token)
+            for id in sourceIDs { SourceAuthAlert.clear(sourceID: id) }
+        }
+        try await body()
+        return alerts
+    }
+
+    func testCancellationAndTransientFailuresNeverTriggerPasswordPrompt() async throws {
+        let ids: Set<String> = ["tr-cancel", "tr-502", "abs-cancel", "dly-cancel", "qnap-net", "ugreen-net"]
+        let alerts = try await recordAuthAlerts(for: ids) {
+            let tingCancelled = TingReaderSource(
+                sourceID: "tr-cancel", host: "ting.invalid", port: 3000, useSSL: true, basePath: nil,
+                username: "reader", password: "secret",
+                transport: TingReaderRequestTransport(
+                    data: { _ in throw CancellationError() },
+                    download: { _ in throw CancellationError() }
+                )
+            )
+            do {
+                try await tingCancelled.connect()
+                XCTFail("Expected CancellationError")
+            } catch is CancellationError {}
+
+            let tingBadGateway = TingReaderSource(
+                sourceID: "tr-502", host: "ting.invalid", port: 3000, useSSL: true, basePath: nil,
+                username: "reader", password: "secret",
+                transport: TingReaderRequestTransport(
+                    data: { req in (Data(), HTTPURLResponse(url: req.url!, statusCode: 502, httpVersion: nil, headerFields: nil)!) },
+                    download: { _ in throw URLError(.badServerResponse) }
+                )
+            )
+            do {
+                try await tingBadGateway.connect()
+                XCTFail("Expected badServerResponse")
+            } catch {}
+
+            let absCancelled = AudiobookshelfSource(
+                sourceID: "abs-cancel", host: "abs.invalid", port: 13378, useSSL: true, basePath: nil,
+                username: "reader", secret: "secret", authType: .password,
+                transport: AudiobookshelfRequestTransport(
+                    data: { _ in throw CancellationError() },
+                    download: { _ in throw CancellationError() }
+                )
+            )
+            do {
+                try await absCancelled.connect()
+                XCTFail("Expected CancellationError")
+            } catch is CancellationError {}
+
+            let dlyCancelled = DaoLiYuSource(
+                sourceID: "dly-cancel", host: "dly.invalid", port: 443, useSSL: true, basePath: nil,
+                username: "reader", password: "secret",
+                transport: DaoLiYuRequestTransport(
+                    data: { _ in throw CancellationError() },
+                    download: { _ in throw CancellationError() }
+                )
+            )
+            do {
+                try await dlyCancelled.connect()
+                XCTFail("Expected CancellationError")
+            } catch is CancellationError {}
+
+            let qnapNet = QnapSource(
+                sourceID: "qnap-net", host: "127.0.0.1", port: 1, useSsl: false,
+                username: "admin", password: "secret"
+            )
+            do {
+                try await qnapNet.connect()
+                XCTFail("Expected transport error")
+            } catch {}
+
+            let ugreenNet = UgreenSource(
+                sourceID: "ugreen-net", host: "127.0.0.1", port: 1, useSsl: false,
+                username: "admin", password: "secret"
+            )
+            do {
+                try await ugreenNet.connect()
+                XCTFail("Expected transport error")
+            } catch {}
+        }
+        XCTAssertEqual(alerts.count, 0, "Non-authentication failures must not prompt to re-enter password: \(alerts)")
+    }
+
+    func testCredentialRejectionStillTriggersLocalizedAuthAlert() async throws {
+        let ids: Set<String> = ["tr-401", "abs-401", "dly-401"]
+        let alerts = try await recordAuthAlerts(for: ids) {
+            let unauthorized: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { req in
+                (Data(), HTTPURLResponse(url: req.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!)
+            }
+            let ting = TingReaderSource(
+                sourceID: "tr-401", host: "ting.invalid", port: 3000, useSSL: true, basePath: nil,
+                username: "reader", password: "wrong",
+                transport: TingReaderRequestTransport(data: unauthorized, download: { _ in throw URLError(.userAuthenticationRequired) })
+            )
+            try? await ting.connect()
+
+            let abs = AudiobookshelfSource(
+                sourceID: "abs-401", host: "abs.invalid", port: 13378, useSSL: true, basePath: nil,
+                username: "reader", secret: "wrong", authType: .password,
+                transport: AudiobookshelfRequestTransport(data: unauthorized, download: { _ in throw URLError(.userAuthenticationRequired) })
+            )
+            try? await abs.connect()
+
+            let dly = DaoLiYuSource(
+                sourceID: "dly-401", host: "dly.invalid", port: 443, useSSL: true, basePath: nil,
+                username: "reader", password: "wrong",
+                transport: DaoLiYuRequestTransport(data: unauthorized, download: { _ in throw URLError(.userAuthenticationRequired) })
+            )
+            try? await dly.connect()
+        }
+        XCTAssertEqual(alerts.map(\.0), ["tr-401", "abs-401", "dly-401"])
+        for (_, message) in alerts {
+            XCTAssertFalse(message.isEmpty)
+            XCTAssertFalse(message.contains("CancellationError"))
+        }
+    }
+}

@@ -250,3 +250,42 @@ struct TVCloudSnapshotInstallPolicyTests {
         #expect(Policy.disposition(cloudChangeTag: "t2", installedChangeTag: "t1", cloudModifiedAt: later, lastLANInstallAt: earlier) == .install)
     }
 }
+
+@Suite("Apple TV OAuth playback credential recovery")
+struct CloudPlaybackCredentialRecoveryPolicyTests {
+    @Test("Only OAuth sources pull synced credentials on authFailed or missingCredential")
+    func pullEligibilityBySourceTypeAndError() {
+        for type in [MusicSourceType.pan115, .oneDrive, .baiduPan, .aliyunDrive] {
+            #expect(CloudPlaybackCredentialRecoveryPolicy.shouldPullSyncedCredentials(for: .authFailed, sourceType: type))
+            #expect(CloudPlaybackCredentialRecoveryPolicy.shouldPullSyncedCredentials(for: .missingCredential, sourceType: type))
+            #expect(!CloudPlaybackCredentialRecoveryPolicy.shouldPullSyncedCredentials(for: .badServerResponse(500), sourceType: type))
+        }
+        for type in [MusicSourceType.synology, .subsonic, .webdav, .smb] {
+            #expect(!CloudPlaybackCredentialRecoveryPolicy.shouldPullSyncedCredentials(for: .authFailed, sourceType: type))
+            #expect(!CloudPlaybackCredentialRecoveryPolicy.shouldPullSyncedCredentials(for: .missingCredential, sourceType: type))
+        }
+    }
+
+    @Test("Auth failure retries only when the pulled bundle brings a newer token or refresh token")
+    func retryRequiresRotatedOrPopulatedOAuthMaterial() {
+        let stale = SourceCredential(token: "old-at", refreshToken: "old-rt")
+        #expect(!CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+            for: .authFailed, previous: stale, refreshed: stale
+        ))
+        #expect(!CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+            for: .authFailed, previous: stale, refreshed: SourceCredential()
+        ))
+        #expect(CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+            for: .authFailed, previous: stale, refreshed: SourceCredential(token: "old-at", refreshToken: "new-rt")
+        ))
+        #expect(CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+            for: .authFailed, previous: stale, refreshed: SourceCredential(token: "new-at", refreshToken: "old-rt")
+        ))
+        #expect(CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+            for: .missingCredential, previous: nil, refreshed: SourceCredential(refreshToken: "115-rt-only")
+        ))
+        #expect(!CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+            for: .missingCredential, previous: nil, refreshed: SourceCredential()
+        ))
+    }
+}
