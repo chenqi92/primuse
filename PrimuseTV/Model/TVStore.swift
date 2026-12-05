@@ -4121,8 +4121,11 @@ extension TVStore {
                          playbackProgress: fraction(stored, duration: entry.episode.duration), lastListenedAt: stored?.updatedAt,
                          playURL: link.string ?? Self.topShelfLink(host: "podcast", key: "id", entry.episode.id))
         }
+        // 节目归属整份读一次(每读一次要查一遍目录),不在判断每个有进度的单集时重读。
+        var podcastShows: [String: String]?
         func canResumeLibraryEpisode(_ id: String) -> Bool {
-            guard let showID = library.localPodcastBookIDs[id], !progress.isArchived(bookID: showID),
+            if podcastShows == nil { podcastShows = library.localPodcastBookIDs }
+            guard let showID = podcastShows?[id], !progress.isArchived(bookID: showID),
                   progress.finishedDate(forSongID: id) == nil else { return false }
             return library.unobservedVisibleSong(id: id)?.isPlayable == true
         }
