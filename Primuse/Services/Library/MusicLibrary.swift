@@ -7236,8 +7236,7 @@ extension MusicLibrary {
         fileprivate struct Key: Hashable {
             let sourceID: String
             let directory: String
-            let artistName: String?
-            let sourceArtistNames: [String]?
+            let artists: DerivedIDMemo.ArtistNames
         }
         fileprivate var references: [Key: String?] = [:]
     }
@@ -7265,8 +7264,7 @@ extension MusicLibrary {
         let key = AutomaticArtistArtworkMemo.Key(
             sourceID: catalog.sourceID,
             directory: directory,
-            artistName: song.artistName,
-            sourceArtistNames: song.sourceArtistNames
+            artists: DerivedIDMemo.ArtistNames(song)
         )
         if let cached = memo.references[key] {
             song.artistArtworkFileName = cached
@@ -11239,6 +11237,7 @@ extension MusicLibrary {
             && previous.artistName == updated.artistName
             && previous.albumArtistName == updated.albumArtistName
             && previous.sourceArtistNames == updated.sourceArtistNames
+            && (previous.contentMetadata?.artistCredits ?? []) == (updated.contentMetadata?.artistCredits ?? [])
         guard sameNames else { return false }
         let sameMeta = previous.cueSheetPath == updated.cueSheetPath
             && previous.userMetadataEditedAt == updated.userMetadataEditedAt
@@ -13672,7 +13671,7 @@ extension MusicLibrary {
         let unknownArtist = String(localized: "unknown_artist")
         var resolvedNamesMemo: [DerivedIDMemo.ArtistNames: [String]] = [:]
         func artistNames(for song: Song) -> [String] {
-            let key = DerivedIDMemo.ArtistNames(artistName: song.artistName, sourceArtistNames: song.sourceArtistNames)
+            let key = DerivedIDMemo.ArtistNames(song)
             if let cached = resolvedNamesMemo[key] { return cached }
             let names = resolvedArtistNames(for: song, configuration: configuration)
             resolvedNamesMemo[key] = names

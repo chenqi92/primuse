@@ -1694,6 +1694,7 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
     private var mediaTracksStorage: MediaTracksStorage?
     public var iTunesAdvisory: Int?
     public var isFileInspectionComplete: Bool
+    var artistCreditsInspected = false
     /// 文件里内嵌的章节数(m4b/m4a 的章节轨或 Nero 章节表、长 MP3 的 CHAP 帧),读标签时顺手数的。
     /// nil 是还没数过;读完整个 moov 没找到章节记 0。资料库「有声书」那一行的章数按它算,
     /// 见 `SpokenWordChapterTally`。
@@ -1722,7 +1723,7 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         case releaseType, iTunesAdvisory, copyright, isFileInspectionComplete
         case embeddedChapterCount = "chapters"
         case embeddedMediaTracks = "mediaTracks"
-        case comment, mood, language, composer, bpm, albumVersion
+        case comment, mood, language, composer, bpm, albumVersion, artistCredits
     }
 
     public init(from decoder: Decoder) throws {
@@ -1733,6 +1734,7 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         isFileInspectionComplete = try container.decode(Bool.self, forKey: .isFileInspectionComplete)
         embeddedChapterCount = try container.decodeIfPresent(Int.self, forKey: .embeddedChapterCount)
         let tracks = try container.decodeIfPresent(EmbeddedMediaTrackInventory.self, forKey: .embeddedMediaTracks)
+        let artistCredits = try container.decodeIfPresent([TrackArtistCredit].self, forKey: .artistCredits)
         let aux = SongAuxiliaryTags(
             embeddedMediaTracks: tracks,
             comment: try container.decodeIfPresent(String.self, forKey: .comment),
@@ -1740,9 +1742,11 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
             language: try container.decodeIfPresent(String.self, forKey: .language),
             composer: try container.decodeIfPresent(String.self, forKey: .composer),
             bpm: try container.decodeIfPresent(Int.self, forKey: .bpm),
-            albumVersion: try container.decodeIfPresent(String.self, forKey: .albumVersion)
+            albumVersion: try container.decodeIfPresent(String.self, forKey: .albumVersion),
+            artistCredits: artistCredits
         )
         auxiliaryTags = aux
+        artistCreditsInspected = artistCredits != nil
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1759,6 +1763,7 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         try container.encodeIfPresent(composer, forKey: .composer)
         try container.encodeIfPresent(bpm, forKey: .bpm)
         try container.encodeIfPresent(albumVersion, forKey: .albumVersion)
+        try container.encodeIfPresent(artistCredits, forKey: .artistCredits)
     }
 
     public init(
@@ -1773,7 +1778,8 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         language: String? = nil,
         composer: String? = nil,
         bpm: Int? = nil,
-        albumVersion: String? = nil
+        albumVersion: String? = nil,
+        artistCredits: [TrackArtistCredit]? = nil
     ) {
         self.releaseType = releaseType
         self.isFileInspectionComplete = isFileInspectionComplete
@@ -1781,9 +1787,10 @@ public struct SongContentMetadata: Codable, Hashable, Sendable {
         let text = copyright?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.copyright = text?.isEmpty == false ? text : nil
         self.embeddedChapterCount = embeddedChapterCount.map { max(0, $0) }
+        self.artistCreditsInspected = artistCredits != nil
         self.auxiliaryTags = SongAuxiliaryTags(
             embeddedMediaTracks: embeddedMediaTracks, comment: comment, mood: mood,
-            language: language, composer: composer, bpm: bpm, albumVersion: albumVersion
+            language: language, composer: composer, bpm: bpm, albumVersion: albumVersion, artistCredits: artistCredits
         )
     }
 

@@ -729,7 +729,7 @@ final class ServerListeningStatsConnectorTests: XCTestCase {
             case "/Users/user-1/Items":
                 return try Self.response(
                     request,
-                    json: #"{"Items":[{"Id":"track-1","Name":"First","Album":"Compilation","AlbumId":"album-1","AlbumArtist":"Various Artists","AlbumArtists":[{"Name":"Conflicting Catalog Artist"}],"ArtistItems":[{"Name":"Singer One","Id":"artist-1"}],"Artists":["Singer One"],"Path":"/outside/library/First.flac","MediaStreams":[{"Type":"Audio","Codec":"flac"}]},{"Id":"track-2","Name":"Second","Album":"Compilation","AlbumId":"album-1","AlbumArtist":"Various Artists","AlbumArtists":[{"Name":"Conflicting Catalog Artist"}],"ArtistItems":[{"Name":"Singer Two","Id":"artist-2"}],"Artists":["Singer Two"],"Path":"/outside/library/Second.flac","MediaStreams":[{"Type":"Audio","Codec":"flac"}]}],"TotalRecordCount":2}"#
+                    json: #"{"Items":[{"Id":"track-1","Name":"First","Album":"Compilation","AlbumId":"album-1","AlbumArtist":"Various Artists","AlbumArtists":[{"Name":"Conflicting Catalog Artist"}],"ArtistItems":[{"Name":"Singer One","Id":"artist-1"},{"Name":"Guest","Id":"artist-3"}],"Artists":["Singer One with Guest"],"Path":"/outside/library/First.flac","MediaStreams":[{"Type":"Audio","Codec":"flac"}]},{"Id":"track-2","Name":"Second","Album":"Compilation","AlbumId":"album-1","AlbumArtist":"Various Artists","AlbumArtists":[{"Name":"Conflicting Catalog Artist"}],"ArtistItems":[{"Name":"Singer Two","Id":"artist-2"}],"Artists":["Singer Two"],"Path":"/outside/library/Second.flac","MediaStreams":[{"Type":"Audio","Codec":"flac"}]}],"TotalRecordCount":2}"#
                 )
             default:
                 throw FixtureError.invalidRequest
@@ -743,7 +743,11 @@ final class ServerListeningStatsConnectorTests: XCTestCase {
         }
 
         XCTAssertEqual(songs.count, 2)
-        let firstDirectories = try XCTUnwrap(songs.first).providerHierarchyItems.filter(\.isDirectory)
+        let first = try XCTUnwrap(songs.first)
+        XCTAssertEqual(first.song.displayArtistName(), "Singer One with Guest")
+        XCTAssertEqual(first.song.sourceArtistNames, ["Singer One", "Guest"])
+        XCTAssertEqual(first.song.contentMetadata?.artistCredits?.compactMap(\.sourceArtistID), ["artist-1", "artist-3"])
+        let firstDirectories = first.providerHierarchyItems.filter(\.isDirectory)
         let secondDirectories = try XCTUnwrap(songs.last).providerHierarchyItems.filter(\.isDirectory)
         XCTAssertEqual(firstDirectories.compactMap(\.displayName), ["Music", "Various Artists", "Compilation"])
         XCTAssertEqual(secondDirectories.compactMap(\.displayName), ["Music", "Various Artists", "Compilation"])

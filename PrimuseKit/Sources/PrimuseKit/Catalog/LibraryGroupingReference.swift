@@ -28,8 +28,15 @@ public enum LibraryGroupingReference {
         configuration: ArtistNameConfiguration = .defaultValue,
         unknownArtist: @autoclosure () -> String
     ) -> [String] {
-        let names = song.effectiveArtistNames(configuration: configuration)
-        return names.isEmpty ? [unknownArtist()] : names
+        var names = song.effectiveArtistNames(configuration: configuration)
+        if names.isEmpty { names = [unknownArtist()] }
+        if let credits = song.contentMetadata?.artistCredits, !credits.isEmpty {
+            var keys = Set(names.map(ArtistIdentityPolicy.groupingKey))
+            for credit in credits where credit.sourceArtistID == nil && keys.insert(ArtistIdentityPolicy.groupingKey(credit.name)).inserted {
+                names.append(credit.name)
+            }
+        }
+        return names
     }
 
     /// `resolvedArtistIDs` 读到的全部歌曲字段; 配置在一趟遍历里不变。
@@ -37,11 +44,13 @@ public enum LibraryGroupingReference {
         public let artistID: String?
         public let artistName: String?
         public let sourceArtistNames: [String]?
+        public let artistCredits: [TrackArtistCredit]?
 
         public init(_ song: Song) {
             artistID = song.artistID
             artistName = song.artistName
             sourceArtistNames = song.sourceArtistNames
+            artistCredits = song.contentMetadata?.artistCredits
         }
     }
 
@@ -50,20 +59,9 @@ public enum LibraryGroupingReference {
         configuration: ArtistNameConfiguration,
         unknownArtist: @autoclosure () -> String
     ) -> [String] {
-        if let primaryID = song.artistID, !primaryID.isEmpty {
-            var firstNativeName: String?
-            var nativeNameCount = 0
-            for value in song.sourceArtistNames ?? [] {
-                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { continue }
-                if firstNativeName == nil { firstNativeName = trimmed }
-                nativeNameCount += 1
-                if nativeNameCount == 2 { break }
-            }
-            let rawName = song.artistName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let candidate = rawName.flatMap { $0.isEmpty ? nil : $0 }
-                ?? firstNativeName
-                ?? ""
+        let hasExplicitArtists = song.sourceArtistNames?.isEmpty == false || song.contentMetadata?.artistCredits?.isEmpty == false
+        if !hasExplicitArtists, let primaryID = song.artistID, !primaryID.isEmpty {
+            let candidate = song.artistName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let containsConfiguredSeparator = configuration.separators.contains { separator in
                 guard !separator.isEmpty else { return false }
                 return candidate.range(
@@ -72,16 +70,20 @@ public enum LibraryGroupingReference {
                     locale: Locale(identifier: "en_US_POSIX")
                 ) != nil
             }
-            if nativeNameCount <= 1, !containsConfiguredSeparator {
+            if !containsConfiguredSeparator {
                 return [primaryID]
             }
         }
 
         var seen = Set<String>()
-        return resolvedArtistNames(for: song, configuration: configuration, unknownArtist: unknownArtist()).compactMap { name in
+        var ids = resolvedArtistNames(for: song, configuration: configuration, unknownArtist: unknownArtist()).compactMap { name in
             let id = hashID(ArtistIdentityPolicy.groupingKey(name))
             return seen.insert(id).inserted ? id : nil
         }
+        if hasExplicitArtists, let sourceID = song.artistID, !sourceID.isEmpty, seen.insert(sourceID).inserted {
+            ids.append(sourceID)
+        }
+        return ids
     }
 
     /// 整库一遍重算 id 时记住已经算过的：同样的艺人名只解析、哈希一次，同一张专辑的
@@ -91,10 +93,17 @@ public enum LibraryGroupingReference {
         public struct ArtistNames: Hashable {
             public let artistName: String?
             public let sourceArtistNames: [String]?
+            public let artistCredits: [TrackArtistCredit]?
 
-            public init(artistName: String?, sourceArtistNames: [String]?) {
+            public init(artistName: String?, sourceArtistNames: [String]?, artistCredits: [TrackArtistCredit]? = nil) {
                 self.artistName = artistName
                 self.sourceArtistNames = sourceArtistNames
+                self.artistCredits = artistCredits
+            }
+
+            public init(_ song: Song) {
+                self.init(artistName: song.artistName, sourceArtistNames: song.sourceArtistNames,
+                          artistCredits: song.contentMetadata?.artistCredits)
             }
         }
 
@@ -124,10 +133,7 @@ public enum LibraryGroupingReference {
         let correctedInference = inferredAlbumArtist == previousAlbumArtist
             ? song.albumArtistName : inferredAlbumArtist
         let unknownArtist = memo?.unknownArtist ?? fallbackUnknownArtist()
-        let artistNames = DerivedIDMemo.ArtistNames(
-            artistName: song.artistName,
-            sourceArtistNames: song.sourceArtistNames
-        )
+        let artistNames = DerivedIDMemo.ArtistNames(song)
         if let cached = memo?.artistIDs[artistNames] {
             song.artistID = cached
         } else {
@@ -331,11 +337,6 @@ public enum LibraryGroupingReference {
         )
     }
 
-    private struct ArtistNameKey: Hashable {
-        let artistName: String?
-        let sourceArtistNames: [String]?
-    }
-
     /// One pass per question instead of one per song: each album identity,
     /// album ID, artist name list and artist ID is worked out once and looked
     /// up by position afterwards. Songs are referred to by index, never copied
@@ -447,9 +448,9 @@ public enum LibraryGroupingReference {
         // Artists ── every contributor participates while album grouping stays
         // tied to albumArtistName above. This lets a guest artist own the song
         // without incorrectly gaining the host album.
-        var namesByKey: [ArtistNameKey: [String]] = [:]
+        var namesByKey: [DerivedIDMemo.ArtistNames: [String]] = [:]
         func artistNames(for song: Song) -> [String] {
-            let key = ArtistNameKey(artistName: song.artistName, sourceArtistNames: song.sourceArtistNames)
+            let key = DerivedIDMemo.ArtistNames(song)
             if let names = namesByKey[key] { return names }
             let names = resolvedArtistNames(for: song, configuration: configuration, unknownArtist: unknownArtist)
             namesByKey[key] = names

@@ -132,7 +132,7 @@ public struct ArtistNameConfiguration: Codable, Hashable, Sendable {
             .map { "\($0.utf8.count):\($0)" }
             .joined(separator: "|")
         // Matching semantics are part of the cache key even when saved rules have not changed.
-        var signature = rules + "|separatorWidth:1|albumGrouping:2"
+        var signature = rules + "|separatorWidth:1|albumGrouping:2|structuredArtists:1"
         if value.mergesCollaborativeAlbums { signature += "|mergeCollaborativeAlbums:1" }
         if value.mergesSameNamedAlbums { signature += "|mergeSameNamedAlbums:1" }
         return signature
@@ -189,10 +189,7 @@ public struct ArtistNameConfiguration: Codable, Hashable, Sendable {
 
 public enum ArtistNameParser {
     /// Returns the distinct contributors represented by a track artist field.
-    /// A native array with multiple entries is authoritative: symbols inside
-    /// those names are never reinterpreted as text separators. A single native
-    /// value may still contain a legacy joined tag, so it follows the same text
-    /// parsing path as `rawName`.
+    /// Source-provided artist values have explicit boundaries, including a single name containing punctuation.
     public static func names(
         rawName: String?,
         sourceNames: [String]? = nil,
@@ -215,12 +212,11 @@ public enum ArtistNameParser {
         normalizedConfiguration configuration: ArtistNameConfiguration
     ) -> [String] {
         let nativeNames = distinctNormalizedNames(sourceNames ?? [])
-        if nativeNames.count > 1 {
+        if !nativeNames.isEmpty {
             return nativeNames
         }
 
-        let candidate = normalizedName(rawName) ?? nativeNames.first
-        guard let candidate else { return [] }
+        guard let candidate = normalizedName(rawName) else { return [] }
 
         guard !configuration.separators.isEmpty else { return [candidate] }
 
@@ -364,10 +360,18 @@ public enum ArtistNameParser {
 }
 
 public extension Song {
+    /// Early catalogs sometimes stored joined text as the sole fallback for a missing display artist.
+    private var legacyJoinedArtist: String? {
+        guard artistName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+              contentMetadata?.artistCredits == nil, let names = sourceArtistNames, names.count == 1 else { return nil }
+        return names.first
+    }
+
     func effectiveArtistNames(
         configuration: ArtistNameConfiguration = .defaultValue
     ) -> [String] {
-        ArtistNameParser.names(
+        if let legacyJoinedArtist { return ArtistNameParser.names(rawName: legacyJoinedArtist, configuration: configuration) }
+        return ArtistNameParser.names(
             rawName: artistName,
             sourceNames: sourceArtistNames,
             configuration: configuration
@@ -377,7 +381,12 @@ public extension Song {
     func displayArtistName(
         configuration: ArtistNameConfiguration = .defaultValue
     ) -> String? {
-        ArtistNameParser.displayName(
+        if let legacyJoinedArtist { return ArtistNameParser.displayName(rawName: legacyJoinedArtist, configuration: configuration) }
+        if contentMetadata?.artistCredits?.contains(where: { $0.sourceArtistID != nil }) == true,
+           let raw = artistName, !raw.isEmpty, let names = sourceArtistNames, raw != names.joined(separator: "; ") {
+            return raw
+        }
+        return ArtistNameParser.displayName(
             rawName: artistName,
             sourceNames: sourceArtistNames,
             configuration: configuration

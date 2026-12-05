@@ -2117,6 +2117,7 @@
 		88DEFB7912EB3E5E91619DD8 /* HomeSpaceFilterBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D912476C9E5410EBD7E8E619 /* HomeSpaceFilterBar.swift */; };
 		88E192D6400C9D88A5806365 /* EmbeddedMediaLyricReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31E340A369223442876610BD /* EmbeddedMediaLyricReader.swift */; };
 		88E766F19A439F92D77B946D /* LibraryOrganizationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A95B6F1B2B4C285B9B2C9A7 /* LibraryOrganizationViews.swift */; };
+		88E85A149233AC6B07AA83FC /* TrackArtistCredit.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0853306126E7D8C1FF02BF5 /* TrackArtistCredit.swift */; };
 		88F833138060B315C288133D /* SourceDirectorySelectionSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23CD659559BCF962F2B0BB0F /* SourceDirectorySelectionSession.swift */; };
 		89072781A9BD6098D66B57AC /* WatchFileTransferService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1949B8417ED490628653C570 /* WatchFileTransferService.swift */; };
 		8919334DF2678AB26C871666 /* CTCForcedAligner.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7AD3ADAFF5AFBF170E63FB1 /* CTCForcedAligner.swift */; };
@@ -6201,6 +6202,7 @@
 		C0694D97EA79F60A0D050B42 /* pl */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = pl; path = pl.lproj/WidgetConfiguration.strings; sourceTree = "<group>"; };
 		C071122841653E54A0C33448 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		C07C8B0ADA2EED1691D8C139 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
+		C0853306126E7D8C1FF02BF5 /* TrackArtistCredit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackArtistCredit.swift; sourceTree = "<group>"; };
 		C0B9F9084479F01F1DDB9FCC /* ScanService+SkippedFolders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ScanService+SkippedFolders.swift"; sourceTree = "<group>"; };
 		C0EA70A3586C3DBE1A6F2EF7 /* uk */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = uk; path = uk.lproj/CacheSync.strings; sourceTree = "<group>"; };
 		C0EA7BA7A7253BAF60EDCCD5 /* ListeningDeskWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningDeskWidget.swift; sourceTree = "<group>"; };
@@ -8203,6 +8205,7 @@
 				C1A1765941615E09CBA248B3 /* SourceScanWalkLog.swift */,
 				676882203084E2A631CC04EF /* SourceSyncIndex.swift */,
 				EB6C29267E2B82E79D4DC038 /* SourceSyncState.swift */,
+				C0853306126E7D8C1FF02BF5 /* TrackArtistCredit.swift */,
 				10EA195119C963A2DA62FC69 /* WidgetSnapshots.swift */,
 			);
 			path = Models;
@@ -12287,6 +12290,7 @@
 				275551628DB7CC980BB76063 /* ToastSchedule.swift in Sources */,
 				FB2E8167BB9468C61EE44BAA /* TopLevelJSONArrayReader.swift in Sources */,
 				4E64E573D19CAC351BD640C6 /* TopShelfShared.swift in Sources */,
+				88E85A149233AC6B07AA83FC /* TrackArtistCredit.swift in Sources */,
 				4AD4C094602D8D48C45EC33B /* TrackSwitchTransitionPolicy.swift in Sources */,
 				3DC4144B0C674CB678BD3FBE /* TrailingArrayJSONEncoding.swift in Sources */,
 				DDB2DB5EA506C4388AA4F132 /* TransitionBoundaryPolicy.swift in Sources */,

@@ -1453,10 +1453,13 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         XCTAssertEqual(tagged.albumArtistName, "Bonez MC • RAF Camora")
         XCTAssertEqual(tagged.sourceAlbumArtistNames, ["Bonez MC", "RAF Camora"])
         XCTAssertEqual(tagged.sourceArtistNames, ["Bonez MC", "RAF Camora"])
+        XCTAssertEqual(tagged.contentMetadata?.artistCredits?.compactMap(\.sourceArtistID), ["ar-bonez", "ar-raf"])
+        XCTAssertEqual(tagged.displayArtistName(), "Bonez MC • RAF Camora")
 
         let enrichment = try await source.finishCatalogEnrichment(scanID: id, progress: nil)
         let enrichedTagged = try XCTUnwrap(enrichment?.applying(to: tagged))
         let enrichedUntagged = try XCTUnwrap(enrichment?.applying(to: untagged))
+        XCTAssertEqual(enrichedTagged.contentMetadata?.artistCredits, tagged.contentMetadata?.artistCredits)
         XCTAssertEqual(enrichedTagged.sourceAlbumArtistNames, ["Bonez MC", "RAF Camora"])
         XCTAssertEqual(enrichedUntagged.albumArtistName, "Bonez MC • RAF Camora")
         XCTAssertEqual(enrichedUntagged.sourceAlbumArtistNames, ["Bonez MC", "RAF Camora"])

@@ -88,8 +88,17 @@ extension SongContentMetadata {
     }
 
     /// 同上,连同发行类型一起补(都是专辑级、读文件标签的几路各自读到的)。
-    public static func filling(releaseType: String?, albumVersion: String?, into content: Self?) -> Self? {
+    public static func filling(
+        releaseType: String?, albumVersion: String?, artistCredits: [TrackArtistCredit]? = nil, into content: Self?
+    ) -> Self? {
         var result = content
+        if let artistCredits {
+            var next = result ?? Self()
+            var credits = next.artistCredits ?? []
+            for credit in artistCredits where !credits.contains(credit) { credits.append(credit) }
+            next.artistCredits = credits
+            result = next
+        }
         if let releaseType {
             var next = result ?? Self()
             next.releaseType = next.releaseType ?? releaseType

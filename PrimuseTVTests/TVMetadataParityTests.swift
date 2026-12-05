@@ -424,7 +424,7 @@ final class TVMetadataParityTests: XCTestCase {
         }
     }
 
-    func testLegacyInspectionsRetryMissingDSFDurationAndFLACYearOnce() async throws {
+    func testLegacyInspectionsRetryMissingDurationYearAndTrackCreditsOnce() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         let dsf = Song(id: "dsf", title: "Track", fileFormat: .dsf, filePath: "/one.dsf",
@@ -434,23 +434,33 @@ final class TVMetadataParityTests: XCTestCase {
         var dated = flac
         dated.id = "dated"
         dated.year = 1986
+        let unaffected = Song(id: "au", title: "Track", duration: 42, fileFormat: .au,
+                              filePath: "/four.au", sourceID: "source", dateAdded: .distantPast)
+        let songs = [dsf, flac, dated, unaffected]
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         var legacy: [String: [String: String]] = [:]
-        for song in [dsf, flac, dated] {
+        for song in songs {
             let key = TVScanPipelinePolicy.hash32(song.sourceID + "\u{0}" + song.id)
             legacy[key] = ["metadata": TVScanPipelinePolicy.hash32("1:" + (try encoder.encode(song)).base64EncodedString())]
         }
         try encoder.encode(legacy).write(to: url)
         let inspections = TVMetadataInspectionStore(url: url)
-        for song in [dsf, flac, dated] {
+        for song in songs {
             let current = await inspections.isCurrent(song)
-            XCTAssertEqual(current, song.id == dated.id)
+            XCTAssertEqual(current, song.id == unaffected.id)
         }
+        var metadata = FileMetadataReader.Metadata()
+        metadata.contentMetadata = .init(artistCredits: [.init(name: "Singer", role: "Vocals")])
+        let credited = TVMetadataEnricher.applying(metadata, to: dated, duration: dated.duration)
+        XCTAssertEqual(credited.contentMetadata?.artistCredits, metadata.contentMetadata?.artistCredits)
+        await inspections.record(credited, complete: true)
         await inspections.record(flac, complete: true)
         await inspections.flush()
         let reopened = TVMetadataInspectionStore(url: url)
         let missingTagAlreadyChecked = await reopened.isCurrent(flac)
+        let recordedCreditIsCurrent = await reopened.isCurrent(credited)
+        XCTAssertTrue(recordedCreditIsCurrent)
         XCTAssertTrue(missingTagAlreadyChecked)
         flac.fileSize += 1
         let changedFile = await reopened.isCurrent(flac)

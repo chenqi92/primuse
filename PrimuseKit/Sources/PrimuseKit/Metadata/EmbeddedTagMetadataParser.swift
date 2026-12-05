@@ -36,6 +36,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
     public var bpm: Int?
     /// 专辑版本(`AlbumVersionPolicy.tagKeys`)。
     public var albumVersion: String?
+    public var artistCredits: [TrackArtistCredit] = []
 
     public init(
         title: String? = nil, artist: String? = nil, artists: [String]? = nil,
@@ -71,7 +72,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
             && languageTaggedLyrics.isEmpty && languageTaggedTranslations.isEmpty && lyricFields.isEmpty
             && coverArtData == nil && replayGainTrackGain == nil && replayGainTrackPeak == nil
             && replayGainAlbumGain == nil && replayGainAlbumPeak == nil
-            && comment == nil && mood == nil && language == nil && composer == nil && bpm == nil && albumVersion == nil
+            && comment == nil && mood == nil && language == nil && composer == nil && bpm == nil && albumVersion == nil && artistCredits.isEmpty
     }
 
     mutating func fillMissing(from fallback: EmbeddedTagMetadata) {
@@ -91,6 +92,7 @@ public struct EmbeddedTagMetadata: Equatable, Sendable {
         composer = composer ?? fallback.composer
         bpm = bpm ?? fallback.bpm
         albumVersion = albumVersion ?? fallback.albumVersion
+        for credit in fallback.artistCredits where !artistCredits.contains(credit) { artistCredits.append(credit) }
         EmbeddedLyricField.merge(fallback.lyricFields, into: &lyricFields)
         if lyrics == nil {
             lyrics = fallback.lyrics
@@ -136,16 +138,18 @@ public enum EmbeddedTagMetadataParser {
     public static func metadata(fromOrderedTagValues fields: [(key: String, value: String)]) -> EmbeddedTagMetadata {
         var values: [String: [String]] = [:]
         var lyricFields: [EmbeddedLyricField] = []
+        var credits: [TrackArtistCredit] = []
         for field in fields {
             let key = normalizedKey(field.key)
             let value = field.value.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !key.isEmpty, !value.isEmpty else { continue }
             values[key, default: []].append(value)
+            if let credit = TrackArtistCredit(tag: key, value: value), !credits.contains(credit) { credits.append(credit) }
             if let role = ISOBaseMediaLyricsParser.lyricFieldRole(field.key, text: value) {
                 lyricFields.append(role.field(name: field.key, text: value))
             }
         }
-        return metadata(from: values, orderedFields: lyricFields)
+        return metadata(from: values, orderedFields: lyricFields, orderedCredits: credits)
     }
 
     public static func metadata(fromLyricFields fields: [EmbeddedLyricField]) -> EmbeddedTagMetadata {
@@ -1664,7 +1668,7 @@ public enum EmbeddedTagMetadataParser {
                       let pair = splitID3DescribedText(Data(payload.dropFirst()), encoding: payload[0]),
                       !isIgnoredCommentDescriptor(pair.desc) else { continue }
                 let key = normalizedKey(pair.desc)
-                if ["MOOD", "LANGUAGE", "COMPOSER", "BPM", "TEMPO", "COMMENT", "DESCRIPTION"].contains(key)
+                if ["MOOD", "LANGUAGE", "COMPOSER", "BPM", "TEMPO", "COMMENT", "DESCRIPTION", "FEATURING", "PERSONNEL"].contains(key)
                     || AlbumVersionPolicy.tagKeys.contains(key) {
                     customValues[key, default: []].append(contentsOf: pair.values)
                 }
@@ -1672,13 +1676,14 @@ public enum EmbeddedTagMetadataParser {
             }
         }
         let custom = customValues.isEmpty ? EmbeddedTagMetadata() : metadata(from: customValues)
-        let result = EmbeddedTagMetadata(
+        var result = EmbeddedTagMetadata(
             comment: emptyDescComment ?? namedDescComment ?? custom.comment,
             mood: moods.isEmpty ? custom.mood : moods.joined(separator: "; "),
             language: languages.isEmpty ? custom.language : languages.joined(separator: "; "),
             composer: composers.isEmpty ? custom.composer : composers.joined(separator: "; "),
             bpm: bpm ?? custom.bpm, albumVersion: custom.albumVersion
         )
+        result.artistCredits = custom.artistCredits
         return result.isEmpty ? nil : result
     }
 
@@ -1718,7 +1723,8 @@ public enum EmbeddedTagMetadataParser {
 
     // MARK: - Shared field mapping
 
-    private static func metadata(from values: [String: [String]], orderedFields: [EmbeddedLyricField]? = nil) -> EmbeddedTagMetadata {
+    private static func metadata(from values: [String: [String]], orderedFields: [EmbeddedLyricField]? = nil,
+                                 orderedCredits: [TrackArtistCredit]? = nil) -> EmbeddedTagMetadata {
         func first(_ keys: String...) -> String? {
             for key in keys {
                 if let value = values[normalizedKey(key)]?.first, !value.isEmpty { return value }
@@ -1777,6 +1783,17 @@ public enum EmbeddedTagMetadataParser {
             bpm: first("BPM", "TEMPO", "TBPM", "WM/BEATSPERMINUTE").flatMap(parsedBPM),
             albumVersion: AlbumVersionPolicy.value(inUppercasedTags: values)
         )
+        if let orderedCredits {
+            result.artistCredits = orderedCredits
+        } else {
+            for key in ["FEATURING", "PERSONNEL"] {
+                for value in values[key] ?? [] {
+                    if let credit = TrackArtistCredit(tag: key, value: value), !result.artistCredits.contains(credit) {
+                        result.artistCredits.append(credit)
+                    }
+                }
+            }
+        }
         result.lyricFields = fields
         if let encoded = first("METADATA_BLOCK_PICTURE"),
            let picture = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters) {
