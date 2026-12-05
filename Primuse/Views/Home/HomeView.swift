@@ -1763,7 +1763,7 @@ struct HomeView: View {
     @State private var pendingInsecureHomeStation: RadioStation?
     /// 顶上筛选胶囊选中的那一类,空串是「全部」。记在本机:听书的人退出再进来仍停在有声,
     /// 电台、播客同理。不进 iCloud 同步的首页布局 —— 各台设备各听各的。
-    @AppStorage("primuse.home.filter") private var storedHomeFilter = ""
+    @AppStorage(HomeFaceStaging.storedFilterKey) private var storedHomeFilter = ""
 
     private var homeFilter: ListeningSpace? {
         get { ListeningSpace(rawValue: storedHomeFilter) }
@@ -1962,7 +1962,7 @@ struct HomeView: View {
                     }
                     .homeCanvasContentFrame()
                 }
-                .padding(.bottom, bottomChromeClearance)
+                .modifier(HomeScrollContentSpace(bottomPadding: bottomChromeClearance))
                 .pmAnimation(.contentAppear, value: model.isPrepared)
             }
             // 下拉就去问一遍各服务器源有没有新歌,有就在后台同步;编辑版面时不接这个手势。
@@ -2570,20 +2570,23 @@ struct HomeView: View {
         let layout = twoColumns
             ? AnyLayout(HomeTwoColumnSectionsLayout(spacing: 24))
             : AnyLayout(HomeSingleColumnSectionsLayout(spacing: editorMode ? 12 : 24))
-        return layout {
-            ForEach(editorMode ? editableHomeSections : sectionOrder) { section in
-                homeSectionRow(section, books: books)
-                    // 每块的封面大小各调各的:接着听、书、播客、电台、文件夹几块从环境里读边长。
-                    .environment(\.homeCoverCardWidth, coverCardWidth(for: section, in: sectionLayout))
-                    // 冷启动第一次出来时自上而下错峰入场(顶上的主视觉算第 0 块);编辑版面时不放。
-                    .pmEntrance(
-                        delay: HomeColdStartEntrance.delay(
-                            forStep: (sectionOrder.firstIndex(of: section) ?? 0) + 1
-                        ),
-                        rise: HomeColdStartEntrance.rise,
-                        isActive: revealsEntrance
-                    )
-            }
+        // 换到这一面时首屏以下的区块先占位、停稳后再补建,见 `HomeFaceStaging`。
+        let face = activeHomeFilter?.rawValue ?? "overview"
+        return HomeStagedSections(layout: layout, sections: editorMode ? editableHomeSections : sectionOrder, staging: .init(
+            face: face, scrollOffset: homeScrollMemory.offsets[face] ?? 0, viewportHeight: homeCanvasSize.height,
+            canvasWidth: homeCanvas.width, isEnabled: !editorMode
+        )) { section in
+            homeSectionRow(section, books: books)
+                // 每块的封面大小各调各的:接着听、书、播客、电台、文件夹几块从环境里读边长。
+                .environment(\.homeCoverCardWidth, coverCardWidth(for: section, in: sectionLayout))
+                // 冷启动第一次出来时自上而下错峰入场(顶上的主视觉算第 0 块);编辑版面时不放。
+                .pmEntrance(
+                    delay: HomeColdStartEntrance.delay(
+                        forStep: (sectionOrder.firstIndex(of: section) ?? 0) + 1
+                    ),
+                    rise: HomeColdStartEntrance.rise,
+                    isActive: revealsEntrance
+                )
         }
         .environment(\.horizontalSizeClass, twoColumns ? .compact : sizeClass)
         // 两栏时左栏的网格不贴着竖栏,铺过去会压到右栏上:两栏都不铺,封面网格停在竖栏左侧。
