@@ -6625,6 +6625,7 @@
 "catalog_prune_held_format" = "Katalog serwera nie zawiera już utworów, które wcześniej w nim były: %1$d. Na wszelki wypadek pozostają zachowane; pozostałe pełne skanowania przed usunięciem: %2$d. Jeśli nie chcesz ich zachowywać, ustaw „Utwory usunięte na serwerze” na „Usuń od razu”.";
 "scan_prune_held_format" = "To skanowanie znalazło o %1$d utworów mniej niż poprzednio; dysk lub folder udostępniony może być teraz niezamontowany. Na wszelki wypadek zostają zachowane i zostaną usunięte, jeśli kolejne pełne skanowania (%2$d) również ich nie znajdą.";
 "scan_skipped_unreadable_folders_format" = "Skanowanie zakończone. Nie udało się odczytać folderów: %d — pominięto je; utwory z nich, które są już w bibliotece, zostają.";
+"scan_download_quota_deferred_reads_format" = "Skanowanie zakończone. %@: niewystarczający transfer pobierania, więc tym razem pliki CUE i obrazy płyt nie zostały podzielone na utwory; utwory już w bibliotece zostają. Dokup transfer lub pakiet, a potem zeskanuj ponownie, aby to dokończyć.";
 "catalog_prune_mode_title" = "Utwory usunięte na serwerze";
 "catalog_prune_mode_confirm" = "Usuń po potwierdzeniu";
 "catalog_prune_mode_immediate" = "Usuń od razu";

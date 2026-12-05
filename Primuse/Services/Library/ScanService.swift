@@ -4090,10 +4090,9 @@ extension ScanService {
                 syncState: allowsAuthoritativeCatalogPrune ? candidateState : nil,
                 source: source
             )
-            let skippedFolders = await scanner.skippedUnreadableDirectoryCount
-            if skippedFolders > 0, isCurrentScan(source.id, generation: generation) {
-                plog("📂 \(source.name): scan finished with \(skippedFolders) unreadable folder(s) skipped")
-                scanStates[source.id] = (scanStates[source.id] ?? ScanState()).notingSkippedUnreadableFolders(skippedFolders)
+            if isCurrentScan(source.id, generation: generation),
+               let noted = await (scanStates[source.id] ?? ScanState()).notingFinishedScan(of: scanner, source: source) {
+                scanStates[source.id] = noted
             }
         } catch let error where OperationCancellationPolicy.isCancellation(error) {
             // Scan was cancelled (e.g. source deleted) — clean up silently.

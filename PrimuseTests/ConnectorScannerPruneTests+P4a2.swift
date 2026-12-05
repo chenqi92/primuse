@@ -520,6 +520,18 @@ final class ScanFolderFailureMappingTests: XCTestCase {
         XCTAssertNil(ConnectorScanner.stopsWalk(HTTPResponseFailure(statusCode: 500)))
     }
 
+    @MainActor
+    func testDeferredQuotaNoticeNamesTheDriveAndKeepsAnEarlierNotice() {
+        let noted = ScanService.ScanState().notingDeferredDownloadQuotaReads(service: "123 云盘")
+        XCTAssertEqual(
+            noted.reconciliationMessage,
+            String(format: String(localized: "scan_download_quota_deferred_reads_format"), "123 云盘")
+        )
+        var earlier = ScanService.ScanState()
+        earlier.reconciliationMessage = "pending removal"
+        XCTAssertEqual(earlier.notingDeferredDownloadQuotaReads(service: "123 云盘").reconciliationMessage, "pending removal")
+    }
+
     func testSMBListingRefusalSkipsTheFolderButOtherRefusalsStayAuthenticationFailures() {
         assertDenied(SMBSource.mapSMBError(POSIXError(.EACCES), listingPath: "/Share/System Volume Information"),
                      "/Share/System Volume Information")

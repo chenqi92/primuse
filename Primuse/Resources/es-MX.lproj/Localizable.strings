@@ -6625,6 +6625,7 @@
 "catalog_prune_held_format" = "El catálogo del servidor ya no incluye %1$d canciones que antes tenía. Se conservan por precaución y se quitarán si %2$d análisis completos más tampoco las encuentran. Si no quieres conservarlas, cambia “Canciones borradas en el servidor” a “Quitar de inmediato”.";
 "scan_prune_held_format" = "Este escaneo encontró %1$d canciones menos que la vez anterior; puede que un disco o una carpeta compartida no esté montado en este momento. Se conservan por precaución y se quitarán si %2$d escaneos completos más tampoco las encuentran.";
 "scan_skipped_unreadable_folders_format" = "Escaneo terminado. No se pudieron leer %d carpetas y se omitieron; las canciones de ellas que ya estaban en la biblioteca se conservan.";
+"scan_download_quota_deferred_reads_format" = "Escaneo terminado. %@ no tiene tráfico de descarga suficiente, así que esta vez no se dividieron en pistas las hojas CUE ni las imágenes de disco; las canciones que ya estaban en la biblioteca se conservan. Compra tráfico de descarga o un plan y vuelve a escanear para completarlas.";
 "catalog_prune_mode_title" = "Canciones borradas en el servidor";
 "catalog_prune_mode_confirm" = "Quitar tras confirmar";
 "catalog_prune_mode_immediate" = "Quitar de inmediato";

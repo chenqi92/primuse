@@ -6625,6 +6625,7 @@
 "catalog_prune_held_format" = "Sunucu kataloğu daha önce listelediği %1$d parçayı artık içermiyor. Geçici bir sorun ihtimaline karşı korunuyorlar; %2$d tam tarama daha onları bulamazsa kaldırılacaklar. Korunmalarını istemiyorsanız “Sunucuda silinen parçalar” ayarını “Hemen kaldır” yapın.";
 "scan_prune_held_format" = "Bu tarama öncekine göre %1$d şarkı daha az buldu; bir sürücü veya paylaşılan klasör şu anda bağlı olmayabilir. Önlem olarak tutuluyorlar ve %2$d tam tarama daha onları bulamazsa kaldırılacaklar.";
 "scan_skipped_unreadable_folders_format" = "Tarama tamamlandı. Okunamayan %d klasör atlandı; bunlardan arşivde zaten olan şarkılar korunuyor.";
+"scan_download_quota_deferred_reads_format" = "Tarama tamamlandı. %@ indirme trafiği yetersiz olduğu için CUE dosyaları ve disk görüntüleri bu kez parçalara ayrılmadı; arşivdeki şarkılar korunuyor. İndirme trafiği veya paket satın alın, ardından tamamlamak için yeniden tarayın.";
 "catalog_prune_mode_title" = "Sunucuda silinen parçalar";
 "catalog_prune_mode_confirm" = "Doğrulandıktan sonra kaldır";
 "catalog_prune_mode_immediate" = "Hemen kaldır";

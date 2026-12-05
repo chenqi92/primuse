@@ -54,8 +54,8 @@ actor ConnectorScanner {
     private static let pendingQuotaCueFingerprint = "quota-pending-cue"
     /// 分碟子文件夹 → 上一层专辑文件夹的封面图(没有封面也记下,不再重复列目录)。
     private var discFolderParentCovers: [String: RemoteFileItem?] = [:]
-    /// 本轮扫描一旦确认云盘下载流量不足,后续未缓存的 CUE/ISO/STRM 不再逐个请求下载直链。
-    private var downloadQuotaExhausted = false
+    /// 本轮扫描一旦确认云盘下载流量不足,后续未缓存的 CUE/ISO/STRM 不再逐个请求下载直链;扫完源卡片据此说明。
+    private(set) var downloadQuotaExhausted = false
 
     init(
         connector: any MusicSourceConnector,

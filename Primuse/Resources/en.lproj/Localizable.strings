@@ -6481,6 +6481,7 @@
 "catalog_prune_held_format" = "The server catalogue no longer lists %1$d songs it had before. They are kept in case this is a temporary glitch, and removed if %2$d more full scans still don’t find them. To stop keeping them, set “Songs Deleted on the Server” to “Remove Immediately”.";
 "scan_prune_held_format" = "This scan found %1$d fewer songs than last time; a drive or shared folder may not be mounted right now. They are kept in case, and removed if %2$d more full scans still don’t find them.";
 "scan_skipped_unreadable_folders_format" = "Scan finished. %d folders couldn’t be read and were skipped; songs already in the library from them are kept.";
+"scan_download_quota_deferred_reads_format" = "Scan finished. %@ is out of download traffic, so CUE sheets and disc images weren’t split into tracks this time; songs already in the library are kept. Add download traffic or a plan, then scan again to finish them.";
 "catalog_prune_mode_title" = "Songs Deleted on the Server";
 "catalog_prune_mode_confirm" = "Remove After Confirming";
 "catalog_prune_mode_immediate" = "Remove Immediately";
