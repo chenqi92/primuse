@@ -864,6 +864,7 @@ extension AudioPlayerService {
             + "|\(SpokenWordStore.shared.nonProgressRevision)|\(library?.spokenWordContentRevision ?? 0)"
             + "|\(catalogBookRevisionKey)"
         if let cache = currentBookItemIDsCache, cache.key == key { return cache.ids }
+        prefetchCatalogBookPlacements(of: queueEntries.lazy.map(\.song))
         let ids = queueEntries.compactMap { entry -> String? in
             let song = entry.song
             // 先看是不是有声内容(不查曲库),再问它属于哪本书。
@@ -1156,22 +1157,26 @@ extension AudioPlayerService {
 
     // MARK: - Books from the catalog
 
+    /// 正在放的这本书从目录读的归书、章节与分书跟着哪些变化重来:只看正在放的这一首所在的源(以及不知道源、
+    /// 整库失效的变化,见 `LibraryCatalogRevisions.token(forSourceID:)`)。别的源扫描入库时一两秒提交一批,
+    /// 按整库修订号每批都要在主线程上重问归书、重读章节;真机上那几次读排在整库遍历后面,被看门狗结束。
     var catalogBookRevisionKey: String {
         guard let library, let revisions = library.catalogHost?.revisions else { return "m" }
-        return "c\(revisions.books)\(revisions.isReadable ? "r" : "u")"
+        let token = currentSong.map { revisions.token(forSourceID: $0.sourceID) } ?? revisions.books
+        return "c\(token)\(revisions.isReadable ? "r" : "u")"
     }
 
     func catalogBookPlacement(of song: Song) -> SpokenWordCatalogBooks.Placement? {
         guard let library, let host = library.catalogHost,
               let catalog = host.mirror.readableCatalog ?? host.mirror.caughtUpCatalog,
               !library.disabledPlaybackSourceIDs.contains(song.sourceID) else { return nil }
-        spokenWordCatalogBooks.reset(unlessAt: host.revisions.catalogRevision)
-        if let known = spokenWordCatalogBooks.placements[song.id] { return known }
+        let token = host.revisions.token(forSourceID: song.sourceID)
+        if let known = spokenWordCatalogBooks.placement(forSongID: song.id, sourceToken: token) { return known }
         do {
             let placement = try catalog.bookPlacementAtPoint(songID: song.id).map {
                 SpokenWordCatalogBooks.Placement(bookID: $0.bookID, kind: $0.kind)
             }
-            spokenWordCatalogBooks.remember(placement, forSongID: song.id)
+            spokenWordCatalogBooks.remember(placement, forSongID: song.id, sourceToken: token)
             return placement
         } catch {
             plog("📖 Book placement catalog read failed (\(error))")
@@ -1848,30 +1853,4 @@ extension AudioPlayerService {
 struct SpokenWordChapterSleepLock: Equatable {
     let songID: String
     let chapterIndex: Int
-}
-
-/// 歌曲模型不在内存里时,播放器从曲库目录按 id 问来的归书。只记问过的条目(正在放的、队列里的),
-/// 目录每提交一次就整份作废,条数另有上限。
-struct SpokenWordCatalogBooks {
-    struct Placement: Equatable, Sendable {
-        let bookID: String
-        let kind: LibraryCatalogContentKind
-    }
-
-    static let placementLimit = 2_000
-
-    private(set) var catalogRevision: Int64 = -1
-    /// 值为 nil:目录里没有这一首的归书(不是有声内容,或不在可见曲库里)。
-    private(set) var placements: [String: Placement?] = [:]
-
-    mutating func reset(unlessAt revision: Int64) {
-        guard revision != catalogRevision else { return }
-        catalogRevision = revision
-        placements.removeAll(keepingCapacity: true)
-    }
-
-    mutating func remember(_ placement: Placement?, forSongID songID: String) {
-        if placements.count >= Self.placementLimit { placements.removeAll(keepingCapacity: true) }
-        placements.updateValue(placement, forKey: songID)
-    }
 }
