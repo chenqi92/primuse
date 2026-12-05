@@ -97,7 +97,10 @@ public enum DislikedSongSnapshotPolicy {
     ) -> [String: DislikedSongSnapshot] {
         var merged = local
         for (id, snapshot) in incoming {
-            if let existing = merged[id], existing.markedAt >= snapshot.markedAt { continue }
+            if let existing = merged[id],
+               existing.markedAt.timeIntervalSinceReferenceDate >= snapshot.markedAt.timeIntervalSinceReferenceDate {
+                continue
+            }
             merged[id] = snapshot
         }
         return capped(merged)
