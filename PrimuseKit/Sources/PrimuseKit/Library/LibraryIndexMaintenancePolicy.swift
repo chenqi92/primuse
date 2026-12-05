@@ -718,9 +718,7 @@ public final class ScanExistingSongsCatalogShadow: @unchecked Sendable {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = .sortedKeys
-        var legacy = song
-        legacy.dateAdded = Date(timeIntervalSinceReferenceDate: floor(song.dateAdded.timeIntervalSinceReferenceDate))
-        return try? encoder.encode(legacy)
+        return try? encoder.encode(song)
     }
 
     /// 两份不同的地方:有一边没有时说哪边没有,否则列出(按旧库的精度)编码后不同的字段名。

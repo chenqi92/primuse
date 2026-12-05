@@ -6,8 +6,8 @@ import XCTest
 @MainActor
 final class LocalFileAddedDateTests: XCTestCase {
     private let oldFileDate = Date(timeIntervalSince1970: 1_420_070_400) // 2015-01-01
-    private let firstScan = Date(timeIntervalSince1970: 1_800_000_000.25)
-    private let secondScan = Date(timeIntervalSince1970: 1_800_000_000.75)
+    private let firstScan = Date(timeIntervalSince1970: 1_700_000_000)
+    private let secondScan = Date(timeIntervalSince1970: 1_700_000_001)
     private let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var testLibrary: MusicLibrary?
 
@@ -70,17 +70,21 @@ final class LocalFileAddedDateTests: XCTestCase {
         let local = LocalFileSource(sourceID: UUID().uuidString, basePath: music)
         try writeMP3("One", to: music.appendingPathComponent("Zebra/One.mp3"), fileDate: oldFileDate)
         try writeMP3("Two", to: music.appendingPathComponent("Alpha/Two.mp3"), fileDate: oldFileDate.addingTimeInterval(86_400))
-        let initial = try await scan(local, at: firstScan, directories: ["/Zebra", "/Alpha"]).songs
+        let initial = try await scan(local, at: firstScan.addingTimeInterval(0.25), directories: ["/Zebra", "/Alpha"]).songs
         XCTAssertEqual(initial.count, 2)
         XCTAssertEqual(Set(initial.map(\.dateAdded)), [firstScan])
+        try writeMP3("Three", to: music.appendingPathComponent("Middle/Three.mp3"), fileDate: oldFileDate)
+        let sameSecond = try await scan(local, at: firstScan.addingTimeInterval(0.75), existing: initial).songs
+        XCTAssertEqual(sameSecond.count, 3)
+        XCTAssertEqual(Set(sameSecond.map(\.dateAdded)), [firstScan])
 
         let original = temp.appendingPathComponent("Copy.mp3")
         try writeMP3("Copy", to: original, fileDate: oldFileDate)
         let newAlbum = music.appendingPathComponent("Later")
         try FileManager.default.createDirectory(at: newAlbum, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: original, to: newAlbum.appendingPathComponent("Copy.mp3"))
-        let rows = try await scan(local, at: secondScan, existing: initial).songs
-        XCTAssertEqual(rows.count, 3)
+        let rows = try await scan(local, at: secondScan.addingTimeInterval(0.25), existing: sameSecond).songs
+        XCTAssertEqual(rows.count, 4)
         var enriched: [Song] = []
         for var song in rows {
             let album = URL(fileURLWithPath: song.filePath).deletingLastPathComponent().lastPathComponent
@@ -93,7 +97,7 @@ final class LocalFileAddedDateTests: XCTestCase {
         func ordered(_ songs: [Song]) -> [String] {
             RecentlyAddedAlbumPolicy.sorted(albums: albums, songs: songs).map(\.title)
         }
-        XCTAssertEqual(ordered(enriched), ["Later", "Alpha", "Zebra"])
+        XCTAssertEqual(ordered(enriched), ["Later", "Alpha", "Middle", "Zebra"])
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let decoder = JSONDecoder()
@@ -112,7 +116,7 @@ final class LocalFileAddedDateTests: XCTestCase {
             let keys = try catalog.recentlyAddedAlbumBrowseKeys(dateRule: rule).keys
             let result = try catalog.albums(keys: keys)
             XCTAssertEqual(result.first?.title, "Later")
-            XCTAssertEqual(Set(result.dropFirst().map(\.title)), ["Alpha", "Zebra"])
+            XCTAssertEqual(Set(result.dropFirst().map(\.title)), ["Alpha", "Middle", "Zebra"])
             XCTAssertEqual(result.dropFirst().map(\.id), result.dropFirst().map(\.id).sorted())
         }
     }
@@ -128,7 +132,7 @@ final class LocalFileAddedDateTests: XCTestCase {
         let tagged = try await local.refreshedLocalSong(bare, notified: true)
         var prior = try XCTUnwrap(tagged)
         XCTAssertEqual(prior.title, "Original")
-        prior.dateAdded = Date(timeIntervalSince1970: 1_672_531_200) // Existing 2023 import
+        prior.dateAdded = Date(timeIntervalSince1970: 1_672_531_200.375) // Existing 2023 SQLite import
         let storage = temp.appendingPathComponent("Library")
         let library = openLibrary()
         library.addSongs([prior], pruneMissingSongs: false)
@@ -178,12 +182,21 @@ final class LocalFileAddedDateTests: XCTestCase {
         XCTAssertEqual(added.count, 2)
         let date = try XCTUnwrap(added.first?.dateAdded)
         XCTAssertEqual(Set(added.map(\.dateAdded)), [date])
-        XCTAssertGreaterThanOrEqual(date, before)
+        XCTAssertEqual(date.timeIntervalSince1970, floor(date.timeIntervalSince1970))
+        XCTAssertGreaterThanOrEqual(date.timeIntervalSince1970, floor(before.timeIntervalSince1970))
         XCTAssertLessThanOrEqual(date, Date())
         XCTAssertEqual(library.storedSong(id: first.id)?.dateAdded, first.dateAdded)
     }
 
     func testRelaunchResumesTheSameLocalImportBatch() async throws {
+        try await assertLocalResume(checkpointAge: 300, expectsNewBatch: false)
+    }
+
+    func testRelaunchAfterTwoDaysDatesOnlyNewTracksAtResume() async throws {
+        try await assertLocalResume(checkpointAge: 2 * 86_400, expectsNewBatch: true)
+    }
+
+    private func assertLocalResume(checkpointAge: TimeInterval, expectsNewBatch: Bool) async throws {
         let music = temp.appendingPathComponent("Music")
         try writeMP3("Already stored", to: music.appendingPathComponent("A.mp3"), fileDate: oldFileDate)
         let store = SourcesStore(storageDirectoryURL: temp.appendingPathComponent("Sources"))
@@ -202,7 +215,8 @@ final class LocalFileAddedDateTests: XCTestCase {
         )
         checkpoint.phase = .scanning
         checkpoint.scannedSongCount = 1
-        checkpoint.updatedAt = secondScan
+        let before = Date()
+        checkpoint.updatedAt = before.addingTimeInterval(-checkpointAge)
         let storage = temp.appendingPathComponent("Primuse")
         try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
@@ -216,8 +230,17 @@ final class LocalFileAddedDateTests: XCTestCase {
         XCTAssertTrue(service.scanSource(source, sourceManager: manager, library: library, sourceStore: store))
         await service.waitForActiveScansToComplete()
         XCTAssertNil(service.scanStates[source.id]?.failureMessage)
-        XCTAssertEqual(Set(library.songs.map(\.filePath)), ["/A.mp3", "/B.mp3"])
-        XCTAssertEqual(Set(library.songs.map(\.dateAdded)), [firstScan])
+        let songs = Dictionary(uniqueKeysWithValues: library.songs.map { ($0.filePath, $0.dateAdded) })
+        XCTAssertEqual(Set(songs.keys), ["/A.mp3", "/B.mp3"])
+        XCTAssertEqual(songs["/A.mp3"], firstScan)
+        let added = try XCTUnwrap(songs["/B.mp3"])
+        if expectsNewBatch {
+            XCTAssertGreaterThanOrEqual(added.timeIntervalSince1970, floor(before.timeIntervalSince1970))
+            XCTAssertLessThanOrEqual(added, Date())
+            XCTAssertEqual(added.timeIntervalSince1970, floor(added.timeIntervalSince1970))
+        } else {
+            XCTAssertEqual(added, firstScan)
+        }
     }
 
     private final class ScanFileManager: FileManager, @unchecked Sendable {

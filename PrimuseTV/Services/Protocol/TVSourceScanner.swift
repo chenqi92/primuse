@@ -1389,7 +1389,7 @@ extension TVSourceScanner {
             existingSongs: existingSongs,
             rereadMetadata: rereadMetadata,
             defersMetadata: defersMetadata && !rereadMetadata,
-            localImportDate: source.type == .local ? scanStartedAt : nil,
+            localImportDate: source.type == .local ? ServerSongCatalogMergePolicy.normalizedAddedDate(scanStartedAt) : nil,
             resumeState: rereadMetadata ? nil : resumeState,
             onCheckpoint: onCheckpoint,
             onSkeletonBatch: onSkeletonBatch,

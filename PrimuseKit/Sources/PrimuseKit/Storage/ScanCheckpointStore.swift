@@ -32,12 +32,8 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
     public var totalCount: Int
     public var currentFile: String
     public var updatedAt: Date
-    /// A local scan can commit rows before a pause. Keep the batch date at full precision in ISO 8601 checkpoints.
-    private var localImportReferenceTime: TimeInterval?
-    public var localImportDate: Date? {
-        get { localImportReferenceTime.map(Date.init(timeIntervalSinceReferenceDate:)) }
-        set { localImportReferenceTime = newValue?.timeIntervalSinceReferenceDate }
-    }
+    /// Date assigned to new local tracks in this import batch, at portable snapshot precision.
+    public var localImportDate: Date?
     /// Account/provider/root scope that produced this progress. Older
     /// checkpoints decode as nil and are restarted before network I/O rather
     /// than being resumed against a possibly different cloud account.
@@ -99,7 +95,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
         self.totalCount = totalCount
         self.currentFile = currentFile
         self.updatedAt = updatedAt
-        self.localImportReferenceTime = localImportDate?.timeIntervalSinceReferenceDate
+        self.localImportDate = localImportDate
         self.scopeFingerprint = scopeFingerprint
         self.resolvedDirectories = resolvedDirectories
         self.directoryState = directoryState
@@ -207,7 +203,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
         case scannedSongCount
         case totalCount
         case currentFile
-        case updatedAt, localImportReferenceTime
+        case updatedAt, localImportDate
         case scopeFingerprint
         case resolvedDirectories
         case directoryState
@@ -241,7 +237,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
         totalCount = try container.decode(Int.self, forKey: .totalCount)
         currentFile = try container.decode(String.self, forKey: .currentFile)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
-        localImportReferenceTime = try container.decodeIfPresent(TimeInterval.self, forKey: .localImportReferenceTime)
+        localImportDate = try container.decodeIfPresent(Date.self, forKey: .localImportDate)
         scopeFingerprint = try container.decodeIfPresent(
             String.self,
             forKey: .scopeFingerprint

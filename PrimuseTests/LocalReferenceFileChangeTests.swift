@@ -280,10 +280,14 @@ final class LocalReferenceFileChangeTests: XCTestCase {
         try write("Amber", to: file, artist: "River Room")
         let initial = try await scanned(local)
         let read = try await local.refreshedLocalSong(XCTUnwrap(initial.first), notified: true)
-        var legacy = try XCTUnwrap(read)
+        let tagged = try XCTUnwrap(read)
+        XCTAssertEqual(tagged.artistName, "River Room")
+        let originalState = try await local.metadataWritebackState(for: tagged.filePath)
+        XCTAssertTrue(originalState.matchesScannedSong(tagged))
+        // The legacy scanner took a per-file timestamp after reading the original file.
+        var legacy = tagged
+        legacy.dateAdded = Date()
         legacy.revision = legacy.revision?.components(separatedBy: "|").first
-        XCTAssertEqual(legacy.artistName, "River Room")
-        let originalState = try await local.metadataWritebackState(for: legacy.filePath)
         XCTAssertTrue(originalState.matchesScannedSong(legacy))
         let remoteState = EmbeddedMetadataRemoteFileState(fileSize: originalState.fileSize, modifiedDate: originalState.modifiedDate,
                                                          revision: originalState.revision)

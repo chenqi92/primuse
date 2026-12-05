@@ -791,6 +791,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         hasExisting: @escaping @Sendable (String) -> Bool, existingSong: @escaping @Sendable (String) -> Song?,
         cueTracksAtPath: @escaping @Sendable (String) -> [Song]
     ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
+        let dateAdded = ServerSongCatalogMergePolicy.normalizedAddedDate(scanStartedAt)
         let inventory = try await Self.buildScanInventory(
             sourceID: sourceID, startURLs: scanStartURLs(for: path), paths: pathResolver()
         )
@@ -835,7 +836,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                                 refreshed.lyricsFileName = item.sidecarHints?.lyricsPath ?? existing.lyricsFileName
                                 refreshed.mvPath = item.sidecarHints?.mvPath ?? existing.referencedMusicVideoPath
                                 continuation.yield(ConnectorScannedSong(song: refreshed, displayName: item.name, titleMetadataInspected: false))
-                            } else if let scanned = try await self.buildSTRMSong(from: item, songID: physicalID, dateAdded: existing?.dateAdded ?? scanStartedAt) {
+                            } else if let scanned = try await self.buildSTRMSong(from: item, songID: physicalID, dateAdded: existing?.dateAdded ?? dateAdded) {
                                 continuation.yield(scanned)
                             }
                             continue
@@ -865,7 +866,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                                 }
                                 continue
                             }
-                            let tracks = try await self.buildCueSongs(from: item, descriptors: descriptors, trackLyrics: trackLyrics, combinedRevision: expectedRevision, dateAdded: scanStartedAt)
+                            let tracks = try await self.buildCueSongs(from: item, descriptors: descriptors, trackLyrics: trackLyrics, combinedRevision: expectedRevision, dateAdded: dateAdded)
                             let priorByID = Dictionary(existingTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                             for track in tracks {
                                 var song = track.song
@@ -904,7 +905,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                                 try Task.checkCancellation()
                                 continuation.yield(ConnectorScannedSong(song: existing, displayName: item.name, titleMetadataInspected: false))
                             }
-                        } else if let scanned = self.buildBareScannedSong(from: item, dateAdded: scanStartedAt) {
+                        } else if let scanned = self.buildBareScannedSong(from: item, dateAdded: dateAdded) {
                             continuation.yield(scanned.carryingSongIdentity(physicalID))
                         }
                     }
@@ -917,8 +918,6 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                         UserDefaults.standard.set(true, forKey: titleRepairKey)
                     }
                     continuation.finish()
-                } catch is CancellationError {
-                    continuation.finish(throwing: CancellationError())
                 } catch {
                     continuation.finish(throwing: error)
                 }

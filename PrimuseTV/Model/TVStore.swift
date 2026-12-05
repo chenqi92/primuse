@@ -5262,10 +5262,12 @@ extension TVStore {
         }
         let resumeDirectories = Self.canResumeScanCheckpoint(lastScannedAt: source.lastScannedAt,
                                                              checkpointModifiedAt: checkpointModifiedAt)
-        // An ambiguous directory queue must be walked again. Its in-progress local import still has an exact start time.
-        let scanStartedAt = checkpoint?.localImportDate.flatMap { started in
-            resumeDirectories || started > (source.lastScannedAt ?? .distantPast) ? started : nil
-        } ?? Date()
+        // An unfinished local batch can share its second with the previous completion. Rewalk ambiguous roots.
+        let lastCompleted = source.lastScannedAt.map(ServerSongCatalogMergePolicy.normalizedAddedDate) ?? .distantPast
+        let previousBatch = checkpoint?.localImportDate.flatMap { resumeDirectories || $0 >= lastCompleted ? $0 : nil }
+        let scanStartedAt = ScanCheckpointPreparationPolicy.localImportDate(
+            startingAt: Date(), resuming: previousBatch, lastCheckpointAt: checkpointModifiedAt
+        )
         let saveCheckpoint: TVScanCheckpointHandler = { state in
             guard self.pendingScanSongs.isEmpty || state.pendingDirectories.isEmpty else { return }
             try await self.flushScanBatch(sourceID: source.id)

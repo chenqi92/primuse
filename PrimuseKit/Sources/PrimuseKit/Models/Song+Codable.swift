@@ -4,7 +4,7 @@ extension Song {
     private enum CodingKeys: String, CodingKey {
         case id, title, albumID, artistID, albumTitle, artistName, sourceArtistNames, albumArtistName, sourceAlbumArtistNames
         case trackNumber, discNumber, duration, fileFormat, filePath, serverFilePath, sourceID, fileSize
-        case bitRate, sampleRate, bitDepth, genre, year, lastModified, dateAdded, dateAddedSubsecond, serverPlayCount
+        case bitRate, sampleRate, bitDepth, genre, year, lastModified, dateAdded, serverPlayCount
         case coverArtFileName, artistArtworkFileName, lyricsFileName, mvPath
         case replayGainTrackGain, replayGainTrackPeak, replayGainAlbumGain, replayGainAlbumPeak
         case cueSheetPath, cueStartTime, cueEndTime, sacdTrackNumber, isoAudioTrack, revision, titlePinyin, artistPinyin, albumPinyin
@@ -15,11 +15,6 @@ extension Song {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        var dateAdded = try container.decode(Date.self, forKey: .dateAdded)
-        if let fraction = try container.decodeIfPresent(TimeInterval.self, forKey: .dateAddedSubsecond),
-           (0..<1).contains(fraction) {
-            dateAdded = Date(timeIntervalSinceReferenceDate: floor(dateAdded.timeIntervalSinceReferenceDate) + fraction)
-        }
         self.init(
             id: try container.decode(String.self, forKey: .id),
             title: try container.decode(String.self, forKey: .title),
@@ -42,7 +37,7 @@ extension Song {
             genre: try container.decodeIfPresent(String.self, forKey: .genre),
             year: try container.decodeIfPresent(Int.self, forKey: .year),
             lastModified: try container.decodeIfPresent(Date.self, forKey: .lastModified),
-            dateAdded: dateAdded,
+            dateAdded: try container.decode(Date.self, forKey: .dateAdded),
             serverPlayCount: try container.decodeIfPresent(Int.self, forKey: .serverPlayCount),
             coverArtFileName: try container.decodeIfPresent(String.self, forKey: .coverArtFileName),
             artistArtworkFileName: try container.decodeIfPresent(String.self, forKey: .artistArtworkFileName),
@@ -104,12 +99,6 @@ extension Song {
         try container.encodeIfPresent(year, forKey: .year)
         try container.encodeIfPresent(lastModified, forKey: .lastModified)
         try container.encode(dateAdded, forKey: .dateAdded)
-        // Legacy ISO 8601 snapshots keep whole seconds. Preserve local import order within a second.
-        if serverDateAdded == nil {
-            let seconds = dateAdded.timeIntervalSinceReferenceDate
-            let fraction = seconds - floor(seconds)
-            if fraction > 0 { try container.encode(fraction, forKey: .dateAddedSubsecond) }
-        }
         try container.encodeIfPresent(serverDateAdded, forKey: .serverDateAdded)
         try container.encodeIfPresent(serverAlbumDateAdded, forKey: .serverAlbumDateAdded)
         try container.encodeIfPresent(serverCatalogAlbum, forKey: .serverCatalogAlbum)

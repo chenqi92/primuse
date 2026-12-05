@@ -55,7 +55,7 @@ Primuse/Services/Sources/CloudDrive/U115Source.swift	1133
 Primuse/Services/Sources/ConnectorScanner.swift	2449
 Primuse/Services/Sources/FnMusicAPI.swift	1159
 Primuse/Services/Sources/LocalBookmarkStore.swift	1295
-Primuse/Services/Sources/LocalFileSource.swift	2303
+Primuse/Services/Sources/LocalFileSource.swift	2302
 Primuse/Services/Sources/MediaServerSource.swift	6356
 Primuse/Services/Sources/MusicSourceProtocol.swift	3108
 Primuse/Services/Sources/NFSSource.swift	1080
@@ -180,7 +180,7 @@ PrimuseKit/Sources/PrimuseKit/Podcast/PodcastFeedParser.swift	1089
 PrimuseKit/Sources/PrimuseKit/Sources/Servers/SubsonicCatalogPagingPolicy.swift	1041
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordBookGroupingRules.swift	1215
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordContentPolicy.swift	1082
-PrimuseKit/Sources/PrimuseKit/Storage/ScanCheckpointStore.swift	1021
+PrimuseKit/Sources/PrimuseKit/Storage/ScanCheckpointStore.swift	1017
 PrimuseKit/Sources/PrimuseKit/Streaming/AudiobookshelfServiceClient.swift	1607
 PrimuseKit/Sources/PrimuseKit/Streaming/CloudDriveStreamResolver.swift	1123
 PrimuseKit/Sources/PrimuseKit/Streaming/FTPClient.swift	1386
