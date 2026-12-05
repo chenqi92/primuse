@@ -6,8 +6,8 @@ Primuse/App/AppServices.swift	3424
 Primuse/App/CarPlaySceneDelegate.swift	2978
 Primuse/App/PlayMediaIntentHandler.swift	1579
 Primuse/App/PrimuseApp.swift	3649
-Primuse/Services/AI/MusicIntelligenceService.swift	4942
-Primuse/Services/AI/OpenAICompatibleProvider.swift	2486
+Primuse/Services/AI/MusicIntelligenceService.swift	4940
+Primuse/Services/AI/OpenAICompatibleProvider.swift	2481
 Primuse/Services/AI/PrimuseAIRelayClient.swift	2767
 Primuse/Services/AppleMusic/AppleMusicLibraryService.swift	2869
 Primuse/Services/AppleMusic/AppleMusicService.swift	1708

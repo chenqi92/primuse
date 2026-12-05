@@ -3623,12 +3623,9 @@ enum AIRecommendationFeedback: Equatable {
 enum AIRecommendationContextBuilder {
 
     /// 推荐语跟界面语言走，并且带上字形：只给 `zh` 时模型会跟着候选歌曲的
-    /// 语言写，粤语歌一多整段推荐语就变成繁体（#161）。
-    static var recommendationLanguageCode: String {
-        LyricTranslationGroupingPolicy.languageIdentity(
-            Bundle.main.preferredLocalizations.first ?? Locale.current.identifier
-        )
-    }
+    /// 语言写，粤语歌一多整段推荐语就变成繁体（#161）。提示词里写明语言名见
+    /// `AIOutputLanguage`；别的文字系统写回来的推荐语不显示。
+    static var recommendationLanguageCode: String { AIOutputLanguage.current }
 
     @MainActor
     static func request(
@@ -3943,12 +3940,12 @@ final class AIRecommendationViewModel {
                             guard let albumKey = selection.albumKey,
                                   !self.orderedAlbumKeys.contains(albumKey) else { return }
                             self.orderedAlbumKeys.append(albumKey)
-                            self.reasonsByAlbumKey[albumKey] = selection.reason
+                            self.reasonsByAlbumKey[albumKey] = AIOutputLanguage.filtered(selection.reason, languageCode: request.languageCode)
                             return
                         }
                         guard !self.orderedSongIDs.contains(selection.songID) else { return }
                         self.orderedSongIDs.append(selection.songID)
-                        self.reasonsBySongID[selection.songID] = selection.reason
+                        self.reasonsBySongID[selection.songID] = AIOutputLanguage.filtered(selection.reason, languageCode: request.languageCode)
                         self.streamedSongCount += 1
                     case .completed:
                         break
@@ -4102,12 +4099,13 @@ final class AIRecommendationViewModel {
         return orderedSongIDs.compactMap { byID[$0] }
     }
 
+    /// 对不上界面语言、被滤成空串的推荐语当作没有。
     func reason(for songID: String) -> String? {
-        reasonsBySongID[songID]
+        reasonsBySongID[songID].flatMap { $0.isEmpty ? nil : $0 }
     }
 
     func albumReason(for albumKey: String) -> String? {
-        reasonsByAlbumKey[albumKey]
+        reasonsByAlbumKey[albumKey].flatMap { $0.isEmpty ? nil : $0 }
     }
 
     private func clearAlbums() {
