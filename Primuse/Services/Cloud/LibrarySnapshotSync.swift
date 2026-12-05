@@ -100,7 +100,7 @@ final class LibrarySnapshotSync: Sendable {
 
     let recordType = "LibrarySnapshot"
     private let recordName = "library-snapshot"
-    private let credRecordType = "CredentialSnapshot"
+    let credRecordType = "CredentialSnapshot"
     private let credRecordName = "credential-snapshot"
     private let fullUploadSingleFlight = SnapshotUploadSingleFlight()
     private let cloudMutationLock = SnapshotMutationLock()
@@ -120,7 +120,7 @@ final class LibrarySnapshotSync: Sendable {
         CloudKitRuntime.makeContainer()?.privateCloudDatabase
     }
     var recordID: CKRecord.ID { CKRecord.ID(recordName: recordName) }
-    private var credRecordID: CKRecord.ID { CKRecord.ID(recordName: credRecordName) }
+    var credRecordID: CKRecord.ID { CKRecord.ID(recordName: credRecordName) }
 
     /// 本机在账号里的曲库记录 id: 每台上传过曲库的设备各一条, 见 `LibrarySnapshotDeviceManifestPolicy`。
     private static let deviceIDKey = "primuse.librarySnapshot.deviceID"
@@ -700,7 +700,7 @@ final class LibrarySnapshotSync: Sendable {
         return (cloudError as NSError).userInfo[CKRecordChangedErrorServerRecordKey] as? CKRecord
     }
 
-    private func withCloudMutationLock<Result: Sendable>(
+    func withCloudMutationLock<Result: Sendable>(
         _ operation: @escaping @Sendable () async -> Result
     ) async -> Result {
         await cloudMutationLock.acquire()

@@ -18196,7 +18196,7 @@ extension SourceManager {
         }
         try MusicSourceSecurityRevision.commitChange(for: sourceID)
         credentialChangesInProgress.remove(sourceID)
-        FnConnectGatewayCredentialStore.invalidateSession(forSourceID: sourceID)
+        SourceCredentialCommitEffects.didCommit(sourceID: sourceID)
         audioCacheSourceConfigurationsDidChange([sourceID])
     }
 
