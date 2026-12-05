@@ -3022,8 +3022,7 @@ enum SpokenWordBookSupport {
         guard let index = prepareStart(of: book, songs: songs, from: itemID) else { return }
         let target = songs[index]
         if let position, player.currentSong?.id == target.id {
-            player.seek(to: max(0, position), startPlaying: true)
-            player.rememberSpokenWordPosition(force: true)
+            player.seekToTappedLine(at: max(0, position))
             return
         }
         if let position {

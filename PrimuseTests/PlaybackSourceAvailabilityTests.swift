@@ -218,9 +218,11 @@ final class PlaybackSourceAvailabilityTests: XCTestCase {
         XCTAssertEqual(player.currentSong?.id, song.id)
         XCTAssertEqual(player.currentTime, 25, accuracy: 0.75)
 
+        let originalEntry = try XCTUnwrap(player.queueEntries.first?.id)
         player.pause()
         SpokenWordBookSupport.play(book, songs: [song], from: song.id, at: 45, player: player)
         await player.seekTask?.value
+        XCTAssertEqual(player.queueEntries.first?.id, originalEntry)
         XCTAssertTrue(player.audioEngine.isActuallyPlaying)
         XCTAssertEqual(player.currentTime, 45, accuracy: 0.75)
         XCTAssertEqual(SpokenWordStore.shared.position(forSongID: song.id)?.position ?? -1, 45, accuracy: 0.75)
