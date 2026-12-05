@@ -1805,7 +1805,7 @@ struct HomeView: View {
         #if os(iOS)
         guard appNavigationMode != .minimal else { return [] }
         #endif
-        return HomeFilterBarConfiguration.decode(homeFilterBarRawValue).visibleSpaces(
+        return HomeConfigurationDecodeCache.filterBar(homeFilterBarRawValue).visibleSpaces(
             sectionShown: isFilterSectionShown,
             isAvailable: isFilterSpaceAvailable
         )
@@ -2525,7 +2525,7 @@ struct HomeView: View {
     }
 
     private var homeSectionOrder: [HomeSectionKind] {
-        HomeSectionConfiguration.decode(homeSectionOrderRawValue)
+        HomeConfigurationDecodeCache.sectionOrder(homeSectionOrderRawValue)
     }
 
     private var likedPlaylist: Playlist {
@@ -2711,7 +2711,7 @@ struct HomeView: View {
     /// 操作，而首页是高频界面，把按钮常驻在这里只会挡路；但编辑时看到的必须是
     /// 真实首页，所以那个入口把这张页面原样嵌进去，只多套一层操作条。
     private var homeLayout: HomeSectionLayoutConfiguration {
-        HomeSectionLayoutConfiguration.decode(homeSectionLayoutRawValue)
+        HomeConfigurationDecodeCache.sectionLayout(homeSectionLayoutRawValue)
     }
 
     /// 快照的取数上限。必须不小于设置里能调到的最大值,否则用户调大了也不会
@@ -3322,7 +3322,7 @@ struct HomeView: View {
     }
 
     private var homeFilterConfiguration: HomeFilterBarConfiguration {
-        .decode(homeFilterBarRawValue)
+        HomeConfigurationDecodeCache.filterBar(homeFilterBarRawValue)
     }
 
     private var subtabPresentation: HomeSubtabPresentation {

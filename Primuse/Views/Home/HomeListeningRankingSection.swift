@@ -24,7 +24,7 @@ struct HomeListeningRankingSection: View {
     @AppStorage(HomeSectionLayoutConfiguration.storageKey) private var layoutRawValue = ""
 
     private var layout: HomeSectionLayoutConfiguration {
-        HomeSectionLayoutConfiguration.decode(layoutRawValue)
+        HomeConfigurationDecodeCache.sectionLayout(layoutRawValue)
     }
 
     /// 列表：展开后列到第几名，调到 5 及以下就不再提供展开（展开反而比收起还少，
