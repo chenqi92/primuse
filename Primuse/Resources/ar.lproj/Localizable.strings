@@ -5872,6 +5872,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "المكتبات";
 "server_libraries_footer" = "اختر ما تحتويه كل مكتبة على الخادم. تذهب مكتبات الكتب الصوتية إلى الرف وتستخدم مشغّل الكتب؛ أما المكتبات غير المتزامنة فتُستبعد من الفحص التالي.";
+"source_content_type_automatic" = "تلقائي";
+"source_content_type_follow_source" = "مثل المصدر";
+"source_content_type_footer_automatic" = "تلقائي: حسب النوع الموسيقي وصيغة الملف. الملفات ذات نوع من فئة الكتب الصوتية أو بصيغة .m4b تذهب إلى الكتب الصوتية.";
+"source_content_type_footer_forced" = "عند اختيار الموسيقى أو الكتب الصوتية أو البودكاست يُصنَّف كل محتوى هذا المصدر كذلك مهما كان النوع. الأغاني أو المجلدات أو المكتبات التي حددتها على حدة تبقى على إعدادها. تتم المزامنة مع أجهزتك الأخرى.";
 "server_libraries_loading" = "جارٍ تحميل المكتبات…";
 "server_libraries_unavailable" = "تعذّر تحميل المكتبات. تحقق من الاتصال ثم افتح هذه الصفحة مجددًا.";
 "server_libraries_empty" = "لم يُعثر على مكتبات موسيقى أو كتب صوتية على هذا الخادم.";

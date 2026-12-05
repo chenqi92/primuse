@@ -5943,6 +5943,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "資料庫";
 "server_libraries_footer" = "選擇伺服器上每個資料庫裝的是什麼。有聲書庫會進書架、用聽書播放頁；不同步的庫下次掃描就不再讀取。";
+"source_content_type_automatic" = "自動識別";
+"source_content_type_follow_source" = "跟隨來源";
+"source_content_type_footer_automatic" = "自動識別：依風格和檔案格式判斷，風格寫著有聲書一類或 .m4b 格式的會進有聲書。";
+"source_content_type_footer_forced" = "選了音樂、有聲書或播客，這個來源的全部內容都照此歸類，不再看風格。單獨標過的歌曲、資料夾或資料庫仍照那次標的算。會同步到你的其他裝置。";
 "server_libraries_loading" = "正在讀取資料庫…";
 "server_libraries_unavailable" = "讀不到資料庫列表，請檢查連線後重新開啟這一頁。";
 "server_libraries_empty" = "這台伺服器上沒有找到音樂或有聲書資料庫。";

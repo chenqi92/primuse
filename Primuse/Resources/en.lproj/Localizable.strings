@@ -5731,6 +5731,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "Libraries";
 "server_libraries_footer" = "Choose what each library on the server holds. Audiobook libraries go to the shelf and use the book player; libraries you don't sync are left out of the next scan.";
+"source_content_type_automatic" = "Automatic";
+"source_content_type_follow_source" = "Same as Source";
+"source_content_type_footer_automatic" = "Automatic: sorted by genre and file format. Files with an audiobook-type genre or in .m4b format go to Audiobooks.";
+"source_content_type_footer_forced" = "Choose Music, Audiobooks or Podcasts and everything in this source is filed that way, whatever the genre. Songs, folders or libraries you marked separately keep their own setting. Syncs to your other devices.";
 "server_libraries_loading" = "Loading libraries…";
 "server_libraries_unavailable" = "Couldn't load the libraries. Check the connection and open this page again.";
 "server_libraries_empty" = "No music or audiobook libraries were found on this server.";

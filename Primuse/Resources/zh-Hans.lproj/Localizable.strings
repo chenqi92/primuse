@@ -6059,6 +6059,10 @@
 // 服务器资料库的归属(音乐 / 有声 / 不同步)与整源有声开关
 "server_libraries_section" = "资料库";
 "server_libraries_footer" = "选择服务器上每个资料库装的是什么。有声书库会进书架、用听书播放页；不同步的库下次扫描就不再读。";
+"source_content_type_automatic" = "自动识别";
+"source_content_type_follow_source" = "跟随来源";
+"source_content_type_footer_automatic" = "自动识别：按风格和文件格式判断，风格写着有声书一类或 .m4b 格式的会进有声书。";
+"source_content_type_footer_forced" = "选了音乐、有声书或播客，这个来源的全部内容都按此归类，不再看风格。单独标过的歌曲、文件夹或资料库仍按那次标的算。会同步到你的其他设备。";
 "server_libraries_loading" = "正在读取资料库…";
 "server_libraries_unavailable" = "读不到资料库列表，请检查连接后重新打开这一页。";
 "server_libraries_empty" = "这台服务器上没有找到音乐或有声书资料库。";

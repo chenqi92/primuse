@@ -5966,6 +5966,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "Bibliotheken";
 "server_libraries_footer" = "Lege fest, was jede Bibliothek auf dem Server enthält. Hörbuch-Bibliotheken landen im Regal und nutzen den Hörbuch-Player; nicht synchronisierte Bibliotheken werden beim nächsten Scan ausgelassen.";
+"source_content_type_automatic" = "Automatisch";
+"source_content_type_follow_source" = "Wie Quelle";
+"source_content_type_footer_automatic" = "Automatisch: nach Genre und Dateiformat. Dateien mit einem Hörbuch-Genre oder im Format .m4b landen bei den Hörbüchern.";
+"source_content_type_footer_forced" = "Wählst du Musik, Hörbücher oder Podcasts, wird alles aus dieser Quelle so eingeordnet, egal welches Genre. Einzeln markierte Titel, Ordner oder Bibliotheken behalten ihre Einstellung. Wird mit deinen anderen Geräten synchronisiert.";
 "server_libraries_loading" = "Bibliotheken werden geladen …";
 "server_libraries_unavailable" = "Die Bibliotheken konnten nicht geladen werden. Prüfe die Verbindung und öffne diese Seite erneut.";
 "server_libraries_empty" = "Auf diesem Server wurden keine Musik- oder Hörbuch-Bibliotheken gefunden.";

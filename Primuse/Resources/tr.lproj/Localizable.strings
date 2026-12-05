@@ -5872,6 +5872,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "Kitaplıklar";
 "server_libraries_footer" = "Sunucudaki her kitaplığın ne içerdiğini seçin. Sesli kitap kitaplıkları rafa gider ve kitap oynatıcıyı kullanır; eşitlenmeyen kitaplıklar sonraki taramada dışarıda bırakılır.";
+"source_content_type_automatic" = "Otomatik";
+"source_content_type_follow_source" = "Kaynakla aynı";
+"source_content_type_footer_automatic" = "Otomatik: türe ve dosya biçimine göre belirlenir. Sesli kitap türündeki ya da .m4b biçimindeki dosyalar sesli kitaplara gider.";
+"source_content_type_footer_forced" = "Müzik, sesli kitap ya da podcast seçersen bu kaynaktaki her şey türü ne olursa olsun öyle sınıflanır. Ayrıca işaretlediğin şarkılar, klasörler ya da kitaplıklar kendi ayarını korur. Diğer aygıtlarınla eşzamanlanır.";
 "server_libraries_loading" = "Kitaplıklar yükleniyor…";
 "server_libraries_unavailable" = "Kitaplıklar yüklenemedi. Bağlantıyı kontrol edip bu sayfayı yeniden açın.";
 "server_libraries_empty" = "Bu sunucuda müzik veya sesli kitap kitaplığı bulunamadı.";

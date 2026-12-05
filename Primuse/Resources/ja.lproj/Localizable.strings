@@ -5967,6 +5967,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "ライブラリ";
 "server_libraries_footer" = "サーバー上の各ライブラリの内容を選びます。オーディオブックのライブラリは本棚に入り、聴書プレーヤーで再生されます。同期しないライブラリは次回のスキャンから除外されます。";
+"source_content_type_automatic" = "自動判別";
+"source_content_type_follow_source" = "ソースに合わせる";
+"source_content_type_footer_automatic" = "自動判別：ジャンルとファイル形式で判断します。オーディオブック系のジャンルや .m4b 形式のファイルはオーディオブックに入ります。";
+"source_content_type_footer_forced" = "ミュージック、オーディオブック、ポッドキャストを選ぶと、ジャンルに関係なくこのソースの内容はすべてその種類になります。個別に設定した曲、フォルダ、ライブラリはその設定のままです。ほかのデバイスにも同期されます。";
 "server_libraries_loading" = "ライブラリを読み込み中…";
 "server_libraries_unavailable" = "ライブラリ一覧を読み込めませんでした。接続を確認してからこのページを開き直してください。";
 "server_libraries_empty" = "このサーバーには音楽またはオーディオブックのライブラリが見つかりませんでした。";

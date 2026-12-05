@@ -5966,6 +5966,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "라이브러리";
 "server_libraries_footer" = "서버의 각 라이브러리에 무엇이 들어 있는지 선택합니다. 오디오북 라이브러리는 책장에 들어가고 듣기 플레이어로 재생되며, 동기화하지 않는 라이브러리는 다음 스캔에서 제외됩니다.";
+"source_content_type_automatic" = "자동 인식";
+"source_content_type_follow_source" = "소스와 같게";
+"source_content_type_footer_automatic" = "자동 인식: 장르와 파일 형식으로 판단합니다. 오디오북 계열 장르이거나 .m4b 형식인 파일은 오디오북으로 들어갑니다.";
+"source_content_type_footer_forced" = "음악, 오디오북, 팟캐스트 중 하나를 고르면 장르와 상관없이 이 소스의 모든 콘텐츠가 그 유형으로 분류됩니다. 따로 지정한 노래, 폴더, 라이브러리는 그 설정을 따릅니다. 다른 기기에도 동기화됩니다.";
 "server_libraries_loading" = "라이브러리 불러오는 중…";
 "server_libraries_unavailable" = "라이브러리 목록을 불러오지 못했습니다. 연결을 확인한 뒤 이 페이지를 다시 여세요.";
 "server_libraries_empty" = "이 서버에서 음악 또는 오디오북 라이브러리를 찾지 못했습니다.";

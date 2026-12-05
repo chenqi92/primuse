@@ -5872,6 +5872,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "लाइब्रेरी";
 "server_libraries_footer" = "चुनें कि सर्वर की हर लाइब्रेरी में क्या है। ऑडियोबुक लाइब्रेरी शेल्फ़ में जाती हैं और बुक प्लेयर में चलती हैं; जिन्हें सिंक नहीं किया जाता वे अगले स्कैन से बाहर रहती हैं।";
+"source_content_type_automatic" = "अपने-आप पहचानें";
+"source_content_type_follow_source" = "स्रोत के अनुसार";
+"source_content_type_footer_automatic" = "अपने-आप पहचानें: शैली और फ़ाइल फ़ॉर्मैट से तय होता है। ऑडियोबुक जैसी शैली वाली या .m4b फ़ॉर्मैट की फ़ाइलें ऑडियोबुक में जाती हैं।";
+"source_content_type_footer_forced" = "संगीत, ऑडियोबुक या पॉडकास्ट चुनने पर इस स्रोत की सारी सामग्री शैली देखे बिना उसी में रखी जाती है। अलग से चिह्नित गाने, फ़ोल्डर या लाइब्रेरी अपनी सेटिंग पर रहते हैं। आपके दूसरे डिवाइस पर सिंक होता है।";
 "server_libraries_loading" = "लाइब्रेरी लोड हो रही हैं…";
 "server_libraries_unavailable" = "लाइब्रेरी लोड नहीं हो सकीं। कनेक्शन जाँचें और यह पेज फिर से खोलें।";
 "server_libraries_empty" = "इस सर्वर पर कोई संगीत या ऑडियोबुक लाइब्रेरी नहीं मिली।";
