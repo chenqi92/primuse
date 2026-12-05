@@ -580,7 +580,8 @@ final class ScanService {
         fileManager: FileManager = .default,
         defersSyncStateLoading: Bool = false,
         connectorProvider: ((MusicSource) -> any MusicSourceConnector)? = nil,
-        diagnosticProvider: ((MusicSource, [String]) async -> SourceDiagnosticReport)? = nil
+        diagnosticProvider: ((MusicSource, [String]) async -> SourceDiagnosticReport)? = nil,
+        reclaimDiscardedStages: @escaping @Sendable ([String], PagedSongCatalogStagingStore) -> Void = ScanService.noteDiscardedStagesAndReclaim
     ) {
         self.connectorProvider = connectorProvider
         self.diagnosticProvider = diagnosticProvider
@@ -639,7 +640,7 @@ final class ScanService {
                         keepingStageSessionIDs: resumableStageSessions,
                         afterBatch: Self.waitForCatalogCleanupWindow
                     )
-                    Self.noteDiscardedStagesAndReclaim(discarded, store: pagedCatalogStore)
+                    reclaimDiscardedStages(discarded, pagedCatalogStore)
                 } catch {
                     plog("⚠️ Catalogue stage cleanup failed: \(error.localizedDescription)")
                 }

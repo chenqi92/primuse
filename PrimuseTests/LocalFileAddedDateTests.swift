@@ -8,6 +8,35 @@ final class LocalFileAddedDateTests: XCTestCase {
     private let oldFileDate = Date(timeIntervalSince1970: 1_420_070_400) // 2015-01-01
     private let firstScan = Date(timeIntervalSince1970: 1_800_000_000.25)
     private let secondScan = Date(timeIntervalSince1970: 1_800_000_000.75)
+    private let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var testLibrary: MusicLibrary?
+
+    override func tearDown() async throws {
+        await testLibrary?.waitForCatalogMirror()
+        await testLibrary?.stopCatalogMirror()
+        testLibrary?.catalogHost?.mirror.caughtUpCatalog?.close()
+        testLibrary = nil
+        await withCheckedContinuation { finished in
+            SourceCacheReclamationQueue.enqueue { finished.resume() }
+        }
+        try? FileManager.default.removeItem(at: temp)
+    }
+
+    private func scanService(for local: LocalFileSource) -> ScanService {
+        ScanService(
+            fileManager: ScanFileManager(root: temp),
+            connectorProvider: { _ in local },
+            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) },
+            // Complete startup housekeeping before removing the temporary SQLite files.
+            reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }
+        )
+    }
+
+    private func openLibrary() -> MusicLibrary {
+        let library = MusicLibrary(storageDirectory: temp.appendingPathComponent("Library"))
+        testLibrary = library
+        return library
+    }
 
     private func writeMP3(_ title: String, to url: URL, fileDate: Date) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -37,9 +66,7 @@ final class LocalFileAddedDateTests: XCTestCase {
     }
 
     func testFirstScanAndLaterCopyUseTheirOwnBatchDatesAcrossRootsAndRestarts() async throws {
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let music = temp.appendingPathComponent("Music")
-        defer { try? FileManager.default.removeItem(at: music) }
         let local = LocalFileSource(sourceID: UUID().uuidString, basePath: music)
         try writeMP3("One", to: music.appendingPathComponent("Zebra/One.mp3"), fileDate: oldFileDate)
         try writeMP3("Two", to: music.appendingPathComponent("Alpha/Two.mp3"), fileDate: oldFileDate.addingTimeInterval(86_400))
@@ -48,7 +75,6 @@ final class LocalFileAddedDateTests: XCTestCase {
         XCTAssertEqual(Set(initial.map(\.dateAdded)), [firstScan])
 
         let original = temp.appendingPathComponent("Copy.mp3")
-        defer { try? FileManager.default.removeItem(at: original) }
         try writeMP3("Copy", to: original, fileDate: oldFileDate)
         let newAlbum = music.appendingPathComponent("Later")
         try FileManager.default.createDirectory(at: newAlbum, withIntermediateDirectories: true)
@@ -77,10 +103,11 @@ final class LocalFileAddedDateTests: XCTestCase {
         XCTAssertEqual(ordered(restored), ordered(enriched))
 
         let storage = temp.appendingPathComponent("Library")
-        let library = MusicLibrary(storageDirectory: storage)
+        let library = openLibrary()
         library.addSongs(enriched, pruneMissingSongs: false)
         try await library.persistNowAndWait().get()
         let catalog = try LibraryCatalog(path: storage.appendingPathComponent("library-catalog.sqlite").path)
+        defer { catalog.close() }
         for rule in [LibraryRecentlyAddedDateRule.policy, .songDateAdded] {
             let keys = try catalog.recentlyAddedAlbumBrowseKeys(dateRule: rule).keys
             let result = try catalog.albums(keys: keys)
@@ -91,9 +118,7 @@ final class LocalFileAddedDateTests: XCTestCase {
     }
 
     func testCatalogRescanAndAtomicRetagKeepAnExistingImportDate() async throws {
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let music = temp.appendingPathComponent("Music")
-        defer { try? FileManager.default.removeItem(at: music) }
         let file = music.appendingPathComponent("Album/Track.mp3")
         try writeMP3("Original", to: file, fileDate: oldFileDate)
         let sourceID = UUID().uuidString
@@ -105,10 +130,11 @@ final class LocalFileAddedDateTests: XCTestCase {
         XCTAssertEqual(prior.title, "Original")
         prior.dateAdded = Date(timeIntervalSince1970: 1_672_531_200) // Existing 2023 import
         let storage = temp.appendingPathComponent("Library")
-        let library = MusicLibrary(storageDirectory: storage)
+        let library = openLibrary()
         library.addSongs([prior], pruneMissingSongs: false)
         try await library.persistNowAndWait().get()
         let catalog = try LibraryCatalog(path: storage.appendingPathComponent("library-catalog.sqlite").path)
+        defer { catalog.close() }
         var start = ScanStartIndex(sourceID: sourceID, matchesOriginalPaths: false)
         start.append(id: prior.id, filePath: prior.filePath, isCueTrack: false, isDiscImageTrack: false, isLibraryRow: true)
         func rescan() async throws -> [Song] {
@@ -127,19 +153,17 @@ final class LocalFileAddedDateTests: XCTestCase {
     }
 
     func testFolderRescanDatesNewFilesTogetherAndKeepsPriorImports() async throws {
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let music = temp.appendingPathComponent("Music")
-        defer { try? FileManager.default.removeItem(at: music) }
         let album = music.appendingPathComponent("Album")
         try writeMP3("First", to: album.appendingPathComponent("First.mp3"), fileDate: oldFileDate)
         let source = MusicSource(id: UUID().uuidString, name: "Music", type: .local, basePath: music.path)
         let connector = LocalFileSource(sourceID: source.id, basePath: music)
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
-        let library = MusicLibrary(storageDirectory: temp.appendingPathComponent("Library"))
+        let library = openLibrary()
         let store = SourcesStore(storageDirectoryURL: temp.appendingPathComponent("Sources"))
         store.add(source)
-        let service = ScanService(fileManager: ScanFileManager(root: temp), connectorProvider: { _ in connector },
-                                  diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) })
+        let service = scanService(for: connector)
+        defer { service.postScanMaintenance.discard(sourceID: source.id) }
         XCTAssertTrue(service.scanSource(source, sourceManager: manager, library: library, sourceStore: store))
         await service.waitForActiveScansToComplete()
         let first = try XCTUnwrap(library.songs.first)
@@ -160,14 +184,15 @@ final class LocalFileAddedDateTests: XCTestCase {
     }
 
     func testRelaunchResumesTheSameLocalImportBatch() async throws {
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let music = temp.appendingPathComponent("Music")
-        defer { try? FileManager.default.removeItem(at: music) }
         try writeMP3("Already stored", to: music.appendingPathComponent("A.mp3"), fileDate: oldFileDate)
-        let source = MusicSource(id: UUID().uuidString, name: "Music", type: .local, basePath: music.path)
+        let store = SourcesStore(storageDirectoryURL: temp.appendingPathComponent("Sources"))
+        let draft = MusicSource(id: UUID().uuidString, name: "Music", type: .local, basePath: music.path)
+        try store.addDurably(draft)
+        let source = try XCTUnwrap(store.source(id: draft.id))
         let local = LocalFileSource(sourceID: source.id, basePath: music)
         let prior = try await scan(local, at: firstScan).songs
-        let library = MusicLibrary(storageDirectory: temp.appendingPathComponent("Library"))
+        let library = openLibrary()
         library.addSongs(prior, pruneMissingSongs: false)
         try await library.persistNowAndWait().get()
         try writeMP3("Still to scan", to: music.appendingPathComponent("B.mp3"), fileDate: oldFileDate)
@@ -183,11 +208,9 @@ final class LocalFileAddedDateTests: XCTestCase {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode([source.id: checkpoint]).write(to: storage.appendingPathComponent("scan-checkpoints.json"))
-        let store = SourcesStore(storageDirectoryURL: temp.appendingPathComponent("Sources"))
-        store.add(source)
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in local })
-        let service = ScanService(fileManager: ScanFileManager(root: temp), connectorProvider: { _ in local },
-                                  diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) })
+        let service = scanService(for: local)
+        defer { service.postScanMaintenance.discard(sourceID: source.id) }
         await service.whenStartupStateReady()
         XCTAssertEqual(service.scanStates[source.id]?.canResume, true)
         XCTAssertTrue(service.scanSource(source, sourceManager: manager, library: library, sourceStore: store))
@@ -204,8 +227,7 @@ final class LocalFileAddedDateTests: XCTestCase {
     }
 
     func testEditedStreamDescriptorAndExtendedCueSheetPreserveEachExistingTrackDate() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = temp
         try writeMP3("Disc", to: root.appendingPathComponent("Disc.mp3"), fileDate: oldFileDate)
         let sheet = root.appendingPathComponent("Disc.cue")
         let cue = "FILE \"Disc.mp3\" MP3\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n"
