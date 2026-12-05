@@ -26,4 +26,31 @@ struct ScanDirectorySkipPolicyTests {
         #expect(!ScanUnreadableDirectoryPolicy.skips(isUnreadable: true, isSelectedRoot: true))
         #expect(!ScanUnreadableDirectoryPolicy.skips(isUnreadable: false, isSelectedRoot: false))
     }
+
+    @Test("NAS and Windows system folders are not walked, whatever their case")
+    func systemFolders() {
+        for name in ["@eaDir", "#recycle", "#RECYCLE", "$RECYCLE.BIN", "System Volume Information", "lost+found", "#snapshot"] {
+            #expect(ScanSystemFolderPolicy.skips(folderName: name))
+        }
+        for name in ["Music", "recycle", "eaDir", "Lost", "System", "#recycle collection"] {
+            #expect(!ScanSystemFolderPolicy.skips(folderName: name))
+        }
+    }
+
+    @Test("Songs indexed inside a system folder are found by that folder's own path")
+    func enclosingSystemFolders() {
+        #expect(ScanSystemFolderPolicy.enclosingSystemFolders(ofPath: "/Music/#recycle/Old/a.flac") == ["/Music/#recycle"])
+        #expect(ScanSystemFolderPolicy.enclosingSystemFolders(ofPath: "/Share/#recycle/@eaDir/b.mp3")
+            == ["/Share/#recycle", "/Share/#recycle/@eaDir"])
+        #expect(ScanSystemFolderPolicy.enclosingSystemFolders(ofPath: "/Music/Album/lost+found").isEmpty)
+        #expect(ScanSystemFolderPolicy.enclosingSystemFolders(ofPath: "/Music/Album/a.flac").isEmpty)
+
+        let kept = Song(id: "kept", title: "a", fileFormat: .flac, filePath: "/Music/#recycle/a.flac", sourceID: "s")
+        let other = Song(id: "other", title: "b", fileFormat: .flac, filePath: "/Music/Album/b.flac", sourceID: "s")
+        let grouped = ScanSystemFolderPolicy.songsBySystemFolder([kept, other]) {
+            ScanSystemFolderPolicy.enclosingSystemFolders(ofPath: $0)
+        }
+        #expect(grouped.keys.sorted() == ["/Music/#recycle"])
+        #expect(grouped["/Music/#recycle"]?.map(\.id) == ["kept"])
+    }
 }

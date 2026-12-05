@@ -262,7 +262,7 @@ actor SFTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFi
                     if outcome == .retryableFailure {
                         await closeCurrentConnection()
                     }
-                    throw Self.connectionError(error)
+                    throw Self.listingError(error, path: path)
                 }
             }
         }
@@ -288,6 +288,16 @@ actor SFTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFi
         if let staleClient {
             try? await staleClient.close()
         }
+    }
+
+    /// 列目录时服务器答「没有权限」（`lost+found` 这类）是这一个文件夹读不了，答「没有这个文件」是扫描中途被删了：
+    /// 换成扫描认得的说法（跳过它、留着它下面已有的歌 / 照常丢掉）。别的照连接错误处理。
+    nonisolated static func listingError(_ error: Error, path: String) -> Error {
+        if let status = error as? SFTPMessage.Status {
+            if status.errorCode == .permissionDenied { return RemoteLocationUnreadableError.accessDenied(path) }
+            if status.errorCode == .noSuchFile { return SourceError.pathNotFound(path) }
+        }
+        return connectionError(error)
     }
 
     private nonisolated static func isPermanentDirectoryError(_ error: Error) -> Bool {

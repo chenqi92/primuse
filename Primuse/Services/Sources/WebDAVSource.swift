@@ -191,7 +191,6 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         }
     }
 
-
     func disconnect() async {
         connectionGeneration = UUID()
         isConnected = false
@@ -1692,6 +1691,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
                     throw SourceError.connectionFailed("Invalid WebDAV directory response")
                 }
                 if http.statusCode == 401, separatesUnauthorized { throw WebDAVDirectoryUnauthorized() }
+                if http.statusCode == 403, separatesUnauthorized { throw RemoteLocationUnreadableError.accessDenied(path) } // 只是这个文件夹不让读
                 if http.statusCode == 401 || http.statusCode == 403 { throw SourceError.authenticationFailed }
                 if http.statusCode == 404 { throw SourceError.pathNotFound(path) }
                 guard (200...299).contains(http.statusCode) else {

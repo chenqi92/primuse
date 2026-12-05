@@ -27,3 +27,47 @@ public enum ScanDirectoryLoopPolicy {
         return false
     }
 }
+
+/// NAS 与 Windows 共享里的系统文件夹（群晖的 `@eaDir`、`#recycle`、`#snapshot`，Windows 的 `$RECYCLE.BIN`、
+/// `System Volume Information`，`lost+found`……，名单与文件页藏起来的是同一份，见 `SourceFileBrowserPolicy.isSystemFolderName`）。
+/// 扫描不列、也不往下走：里面没有要找的歌，账号多半也没有读权限，列它只会让整次扫描失败。
+/// 选中的根本身就是这样的文件夹时照常扫（用户自己选的）；以前扫进曲库、落在里面的歌照旧留着。
+public enum ScanSystemFolderPolicy {
+    public static func skips(folderName: String) -> Bool {
+        SourceFileBrowserPolicy.isSystemFolderName(folderName)
+    }
+
+    /// 系统文件夹名的头一个字符（不分大小写）。整库逐条看路径时先比它，省得每一段都转小写。
+    private static let leadingCharacters: Set<Character> = ["@", "#", "$", "s", "S", "l", "L"]
+
+    /// 这条路径经过的系统文件夹（不算最后一段本身），各自的路径按原样截出来，从外到里。没有时为空。
+    public static func enclosingSystemFolders(ofPath path: String) -> [String] {
+        var folders: [String] = []
+        for component in path.split(separator: "/", omittingEmptySubsequences: true).dropLast()
+        where component.first.map(leadingCharacters.contains) == true && skips(folderName: String(component)) {
+            folders.append(String(path[..<component.endIndex]))
+        }
+        return folders
+    }
+
+    /// 以前扫进曲库、落在系统文件夹里的歌，按那一层系统文件夹的路径分好（多半一首也没有）。
+    /// `folders` 给出一首歌经过的系统文件夹，写法要和列目录时那个文件夹的路径一致。
+    public static func songsBySystemFolder(_ songs: [Song], folders: (String) -> [String]) -> [String: [Song]] {
+        var grouped: [String: [Song]] = [:]
+        for song in songs {
+            for folder in folders(song.filePath) { grouped[folder, default: []].append(song) }
+        }
+        return grouped
+    }
+
+    /// 跳过一个系统文件夹时照旧留着的歌：`songs` 里这一轮还没见过的，id 按 `canonicalID` 写好、记进 `seen`。
+    public static func songsToKeep(
+        _ songs: [Song], seen: inout Set<String>, canonicalID: (String) -> String = { $0 }
+    ) -> [Song] {
+        songs.compactMap { song in
+            var kept = song
+            kept.id = canonicalID(song.id)
+            return seen.insert(kept.id).inserted ? kept : nil
+        }
+    }
+}

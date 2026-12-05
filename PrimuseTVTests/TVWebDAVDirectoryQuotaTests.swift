@@ -278,9 +278,16 @@ final class TVWebDAVDirectoryQuotaTests: XCTestCase {
             let lister = try makeLister(fixture)
             do { _ = try await lister.list("/missing"); XCTFail("HTTP errors must fail the directory") }
             catch SourceError.pathNotFound(let path) { XCTAssertEqual(status, 404); XCTAssertEqual(path, "/missing") }
-            catch SourceError.authenticationFailed { XCTAssertTrue([401, 403].contains(status)) }
+            catch SourceError.authenticationFailed { XCTAssertEqual(status, 401) }
+            // 根以下的文件夹回 403:只有它不让读,扫描跳过它(和手机端一样)。
+            catch let error as RemoteLocationUnreadableError { XCTAssertEqual(status, 403); XCTAssertEqual(error.reason, .accessDenied) }
             XCTAssertEqual(fixture.requests.count, 1)
         }
+        // 根就回 403:照旧是认证失败。
+        let rootDenied = TVDirectoryQuotaFixture { _ in (403, [:], Data()) }
+        defer { rootDenied.close() }
+        do { _ = try await makeLister(rootDenied).list("/"); XCTFail("A rejected root stays an authentication failure") }
+        catch SourceError.authenticationFailed { }
     }
 
     func testListingRetainsUnicodeRootPropertiesVisibilityAndCredentials() async throws {

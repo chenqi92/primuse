@@ -642,10 +642,15 @@ final class WebDAVDirectoryQuotaTests: XCTestCase {
         XCTAssertEqual(fixture.requests.filter { $0.url?.path == "/Music/empty" || $0.url?.path == "/Music/empty/" }.count, 2)
         do { _ = try await source.listFiles(at: "/missing"); XCTFail("Missing directory must retain its path error") }
         catch SourceError.pathNotFound(let path) { XCTAssertEqual(path, "/missing") }
+        // 连接时列过根、账号是好的:某个文件夹回 403 是只有它不让读,扫描跳过它,不当成认证失败。
         do { _ = try await source.listFiles(at: "/denied"); XCTFail("Permission failure must not become a quota") }
-        catch SourceError.authenticationFailed { }
+        catch let error as RemoteLocationUnreadableError { XCTAssertEqual(error.reason, .accessDenied); XCTAssertEqual(error.path, "/denied") }
         _ = try await source.listFiles(at: "/healthy")
         XCTAssertEqual(fixture.requests.count, 6)
+        // 连接时根就回 403:照旧是认证失败。
+        let rootDenied = makeSource(DirectoryQuotaFixture { _ in (403, [:], Data()) }, host: UUID().uuidString + ".invalid")
+        do { try await rootDenied.connect(); XCTFail("A rejected connection stays an authentication failure") }
+        catch SourceError.authenticationFailed { }
         XCTAssertTrue(fixture.requests.allSatisfy { $0.httpMethod == "PROPFIND" && $0.value(forHTTPHeaderField: "Depth") == "1" })
     }
 

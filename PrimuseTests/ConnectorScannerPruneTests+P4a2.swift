@@ -1,6 +1,7 @@
 import Foundation
 import PrimuseKit
 import XCTest
+@testable import Citadel
 @testable import Primuse
 
 /// 扫描的累积表改成与已有的歌共用一份数组(`ScanSongAccumulator`)之后,终态快照必须与原来逐项一样。
@@ -14,15 +15,19 @@ final class ConnectorScannerPruneTests: XCTestCase {
         private var listings: [String: [RemoteFileItem]]
         private var failing: Set<String> = []
         private var missing: Set<String> = []
+        private var denied: Set<String> = []
         private var contents: [String: Data] = [:]
         private var quotaExhausted = false
         private(set) var readAttempts = 0
+        private(set) var listed: [String] = []
 
         init(_ listings: [String: [RemoteFileItem]]) { self.listings = listings }
 
         func list(_ path: String) throws -> [RemoteFileItem] {
+            listed.append(path)
             if failing.contains(path) { throw HTTPResponseFailure(statusCode: 500) }
             if missing.contains(path) { throw SourceError.pathNotFound(path) }
+            if denied.contains(path) { throw RemoteLocationUnreadableError.accessDenied(path) }
             return listings[path] ?? []
         }
 
@@ -38,6 +43,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
         func set(_ path: String, _ items: [RemoteFileItem]) { listings[path] = items }
         func fail(_ path: String) { failing.insert(path) }
         func remove(_ path: String) { missing.insert(path) }
+        func deny(_ path: String) { denied.insert(path) }
         func write(_ path: String, _ data: Data) { contents[path] = data }
         func setQuotaExhausted(_ value: Bool) { quotaExhausted = value; readAttempts = 0 }
     }
@@ -207,6 +213,72 @@ final class ConnectorScannerPruneTests: XCTestCase {
         XCTAssertEqual(Set(rescan.songs.map(\.id)), Set(initial.songs.map(\.id)))
     }
 
+    /// 账号没有某个子文件夹的读权限:跳过它、扫描扫完,别处的新歌照常进库,它下面以前扫进来的歌留着(身份索引在不在都一样)。
+    func testDeniedChildFolderIsSkippedAndItsSongsAreKept() async throws {
+        let tree = makeTree()
+        let sourceID = "prune-\(UUID().uuidString)"
+        let initial = await scan(tree, sourceID: sourceID)
+        await tree.set("/", [Self.file("/a.flac"), Self.file("/e.flac"), Self.directory("/sub")])
+        await tree.deny("/sub")
+        for index in [SourceSyncIndex(), initial.index] {
+            let rescan = await scan(tree, sourceID: sourceID, existing: initial.songs, identityIndex: index)
+            XCTAssertFalse(rescan.failed, "one folder the account may not read must not fail the scan")
+            XCTAssertEqual(Set(rescan.songs.map(\.filePath)), ["/a.flac", "/e.flac", "/sub/c.flac", "/sub/d.flac"])
+        }
+        let scanner = ConnectorScanner(connector: TreeConnector(tree: tree, sourceID: sourceID), sourceID: sourceID)
+        for try await _ in await scanner.scan(directories: ["/"], existingSongs: initial.songs) {}
+        let skipped = await scanner.skippedUnreadableDirectoryCount
+        XCTAssertEqual(skipped, 1, "the source card says a folder was skipped")
+    }
+
+    func testDeniedSelectedRootStillFailsAndKeepsEverySong() async throws {
+        let tree = makeTree()
+        let sourceID = "prune-\(UUID().uuidString)"
+        let initial = await scan(tree, sourceID: sourceID)
+        await tree.deny("/")
+        let rescan = await scan(tree, sourceID: sourceID, existing: initial.songs)
+        XCTAssertTrue(rescan.failed, "the user has to fix the permission of the folder they picked")
+        XCTAssertEqual(Set(rescan.songs.map(\.id)), Set(initial.songs.map(\.id)))
+    }
+
+    /// 子文件夹在扫描中途被删(SFTP、NFS、本地文件夹答「没有这个文件」也换成路径不在):丢掉它接着扫完,不整次失败。
+    func testChildRemovedDuringTheScanIsDroppedAndTheScanFinishes() async throws {
+        let tree = makeTree()
+        let sourceID = "prune-\(UUID().uuidString)"
+        let initial = await scan(tree, sourceID: sourceID)
+        await tree.set("/", [Self.file("/a.flac"), Self.file("/b.flac"), Self.file("/e.flac"), Self.directory("/sub")])
+        await tree.remove("/sub")
+        let rescan = await scan(tree, sourceID: sourceID, existing: initial.songs, identityIndex: initial.index)
+        XCTAssertFalse(rescan.failed)
+        XCTAssertTrue(rescan.songs.contains { $0.filePath == "/e.flac" })
+    }
+
+    /// 群晖的 @eaDir、#recycle,Windows 的 $RECYCLE.BIN、System Volume Information 不列也不往下走;
+    /// 以前的版本扫进曲库、落在里面的歌照旧留着,别处删掉的歌照常去掉。
+    func testSystemFoldersAreNotListedAndSongsIndexedInsideThemAreKept() async throws {
+        let tree = Tree([
+            "/": [Self.file("/a.flac"), Self.file("/b.flac"), Self.directory("/@eaDir"), Self.directory("/#recycle"),
+                  Self.directory("/$RECYCLE.BIN"), Self.directory("/System Volume Information"), Self.directory("/sub")],
+            "/sub": [Self.file("/sub/c.flac"), Self.directory("/sub/@eaDir")],
+            "/#recycle": [Self.file("/#recycle/old.flac")],
+        ])
+        await tree.deny("/$RECYCLE.BIN")
+        await tree.deny("/System Volume Information")
+        let sourceID = "prune-\(UUID().uuidString)"
+        let olderScan = Song(id: "older-recycled", title: "Old", fileFormat: .flac, filePath: "/#recycle/old.flac",
+                             sourceID: sourceID)
+        let initial = await scan(tree, sourceID: sourceID, existing: [olderScan])
+        XCTAssertFalse(initial.failed)
+        XCTAssertEqual(Set(initial.songs.map(\.filePath)), ["/a.flac", "/b.flac", "/sub/c.flac", "/#recycle/old.flac"])
+        let listed = await tree.listed
+        XCTAssertEqual(Set(listed), ["/", "/sub"], "system folders are never listed")
+
+        await tree.set("/", [Self.file("/a.flac"), Self.directory("/#recycle"), Self.directory("/sub")])
+        let rescan = await scan(tree, sourceID: sourceID, existing: initial.songs, identityIndex: initial.index)
+        XCTAssertFalse(rescan.failed)
+        XCTAssertEqual(Set(rescan.songs.map(\.filePath)), ["/a.flac", "/sub/c.flac", "/#recycle/old.flac"])
+    }
+
     func testChangedFileIsReplacedInPlace() async throws {
         let tree = makeTree()
         let sourceID = "prune-\(UUID().uuidString)"
@@ -372,5 +444,129 @@ final class ConnectorScannerPruneTests: XCTestCase {
         XCTAssertFalse(quotaError.localizedDescription.contains("next month"))
         XCTAssertEqual(d2Tracks.map(\.title), ["North Ridge", "Silver Tide"])
         XCTAssertEqual(d3Tracks.map(\.title), ["Quiet Valley", "Lantern Step"])
+    }
+}
+
+/// 列一个文件夹时各协议答的「没有权限」「没有这个文件夹」都换成扫描认得的说法(跳过它 / 照常丢掉);
+/// 账号层面的登录被拒、连不上照旧是原来的错误。
+final class ScanFolderFailureMappingTests: XCTestCase {
+    private func assertDenied(_ error: Error, _ path: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard let unreadable = error as? RemoteLocationUnreadableError else {
+            return XCTFail("expected a folder the scan skips, got \(error)", file: file, line: line)
+        }
+        XCTAssertEqual(unreadable.reason, .accessDenied, file: file, line: line)
+        XCTAssertEqual(unreadable.path, path, file: file, line: line)
+        XCTAssertTrue(ScanDirectoryFailureKind.isUnreadable(error), file: file, line: line)
+        XCTAssertFalse(RemoteDirectoryTransportErrorPolicy.isRetryable(error), "a refusal is not retried", file: file, line: line)
+        XCTAssertEqual(MetadataWriteFailurePolicy.denial(error), .permissionDenied, file: file, line: line)
+        XCTAssertEqual(error.localizedDescription, String(localized: "auth_permission_denied"), file: file, line: line)
+    }
+
+    private func assertMissing(_ error: Error, _ path: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard case SourceError.pathNotFound(let missing)? = error as? SourceError else {
+            return XCTFail("expected a missing folder, got \(error)", file: file, line: line)
+        }
+        XCTAssertEqual(missing, path, file: file, line: line)
+        XCTAssertTrue(ScanDirectoryFailureKind.isMissingPath(error), file: file, line: line)
+    }
+
+    private func assertAuthenticationFailed(_ error: Error, file: StaticString = #filePath, line: UInt = #line) {
+        guard case SourceError.authenticationFailed? = error as? SourceError else {
+            return XCTFail("expected an authentication failure, got \(error)", file: file, line: line)
+        }
+    }
+
+    func testSMBListingRefusalSkipsTheFolderButOtherRefusalsStayAuthenticationFailures() {
+        assertDenied(SMBSource.mapSMBError(POSIXError(.EACCES), listingPath: "/Share/System Volume Information"),
+                     "/Share/System Volume Information")
+        assertDenied(SMBSource.mapSMBError(POSIXError(.EPERM), listingPath: "/Share/Private"), "/Share/Private")
+        assertMissing(SMBSource.mapSMBError(POSIXError(.ENOENT), listingPath: "/Share/Gone"), "/Share/Gone")
+        // 连接(登录、连共享)和读文件时的「没有权限」照旧是认证失败。
+        assertAuthenticationFailed(SMBSource.mapSMBError(POSIXError(.EACCES)))
+        let emptyReply = RemoteLocationUnreadableError(path: "/Share/A", operation: "list")
+        XCTAssertEqual(emptyReply.reason, .emptyReply)
+        XCTAssertNil(MetadataWriteFailurePolicy.denial(emptyReply))
+    }
+
+    func testSFTPListingStatusesBecomeASkippedOrMissingFolder() {
+        let denied = SFTPMessage.Status(requestId: 1, errorCode: .permissionDenied, message: "Permission denied", languageTag: "en")
+        let missing = SFTPMessage.Status(requestId: 2, errorCode: .noSuchFile, message: "No such file", languageTag: "en")
+        assertDenied(SFTPSource.listingError(denied, path: "/srv/music/lost+found"), "/srv/music/lost+found")
+        assertMissing(SFTPSource.listingError(missing, path: "/srv/music/Gone"), "/srv/music/Gone")
+        assertAuthenticationFailed(SFTPSource.listingError(SSHClientError.allAuthenticationOptionsFailed, path: "/"))
+    }
+
+    /// FTP 数据连接一时没建起来(超时、425)再试一次;登录被拒(530)、路径不在(550)再试也一样,不重来。
+    func testFTPRetriesADataConnectionFailureOnceButNotARefusal() {
+        for failure in [FTPClientError.dataConnectionFailed("10.0.0.2:50000 refused"), .timedOut("data connection"),
+                        .replyFailure(command: "LIST", code: 425, message: "Can't open data connection")] {
+            let mapped = FTPSource.sourceError(for: failure, path: "/Music/A", isDirectory: true)
+            XCTAssertFalse(FTPSource.isPermanentDirectoryError(mapped), "\(failure)")
+        }
+        let missing = FTPSource.sourceError(for: FTPClientError.replyFailure(command: "LIST", code: 550, message: "No such directory"),
+                                            path: "/Music/Gone", isDirectory: true)
+        assertMissing(missing, "/Music/Gone")
+        XCTAssertTrue(FTPSource.isPermanentDirectoryError(missing))
+        let login = FTPSource.sourceError(for: FTPClientError.replyFailure(command: "PASS", code: 530, message: "Login incorrect"),
+                                          path: "/", isDirectory: true)
+        assertAuthenticationFailed(login)
+        XCTAssertTrue(FTPSource.isPermanentDirectoryError(login))
+    }
+
+    func testNFSListingErrorsBecomeASkippedOrMissingFolder() {
+        let denied = NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES), userInfo: [NSLocalizedDescriptionKey: "NFSv3 opendir failed (-13)"])
+        assertDenied(NFSSource.listingError(denied, exportPath: "/volume1/music", relativePath: "/lost+found"),
+                     "/volume1/music/lost+found")
+        let missing = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT))
+        assertMissing(NFSSource.listingError(missing, exportPath: "/volume1/music", relativePath: "/Gone"), "/volume1/music/Gone")
+        let stalled = NSError(domain: NSPOSIXErrorDomain, code: Int(ETIMEDOUT))
+        XCTAssertEqual((NFSSource.listingError(stalled, exportPath: "/volume1/music", relativePath: "/A") as NSError).code, Int(ETIMEDOUT))
+    }
+
+    func testLocalFolderListingErrorsBecomeASkippedOrMissingFolder() throws {
+        assertDenied(try XCTUnwrap(RemoteLocationUnreadableError.listingFailure(CocoaError(.fileReadNoPermission), path: "/Private")),
+                     "/Private")
+        let gone = FileManager.default.temporaryDirectory.appendingPathComponent("primuse-gone-\(UUID().uuidString)")
+        do {
+            _ = try FileManager.default.contentsOfDirectory(at: gone, includingPropertiesForKeys: nil)
+            XCTFail("a folder that does not exist cannot be listed")
+        } catch {
+            assertMissing(try XCTUnwrap(RemoteLocationUnreadableError.listingFailure(error, path: "/Gone")), "/Gone")
+        }
+        XCTAssertNil(RemoteLocationUnreadableError.listingFailure(URLError(.timedOut), path: "/A"))
+        XCTAssertNil(RemoteLocationUnreadableError.listingFailure(SourceError.timeout, path: "/A"))
+    }
+
+    /// 本地文件夹的扫描走自己的整树遍历:根下没有读权限的文件夹跳过、系统文件夹不进去,它们下面以前扫进来的歌照旧交回去。
+    func testLocalFolderScanSkipsUnreadableAndSystemFoldersAndKeepsTheirSongs() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("primuse-local-skip-\(UUID().uuidString)")
+        let fm = FileManager.default
+        for folder in ["Album", "Private", "#recycle"] {
+            try fm.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        let audio = Data(repeating: 0x41, count: 64 * 1024)
+        try audio.write(to: root.appendingPathComponent("Album/a.mp3"))
+        try audio.write(to: root.appendingPathComponent("Private/p.mp3"))
+        try audio.write(to: root.appendingPathComponent("#recycle/r.mp3"))
+        let locked = root.appendingPathComponent("Private")
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        if (try? fm.contentsOfDirectory(atPath: locked.path)) != nil {
+            throw XCTSkip("this process can read a folder without permissions")
+        }
+        let sourceID = "local-skip-\(UUID().uuidString)"
+        let source = LocalFileSource(sourceID: sourceID, basePath: root)
+        let keptPrivate = Song(id: "kept-private", title: "P", fileFormat: .mp3, filePath: "/Private/p.mp3", sourceID: sourceID)
+        let keptRecycled = Song(id: "kept-recycled", title: "R", fileFormat: .mp3, filePath: "/#recycle/r.mp3", sourceID: sourceID)
+        var paths: [String: String] = [:]
+        for try await scanned in try await source.scanSongs(from: "/", existingSongs: [keptPrivate, keptRecycled]) {
+            paths[scanned.song.id] = scanned.song.filePath
+        }
+        XCTAssertEqual(Set(paths.values), ["/Album/a.mp3", "/Private/p.mp3", "/#recycle/r.mp3"])
+        XCTAssertEqual(paths["kept-private"], "/Private/p.mp3")
+        XCTAssertEqual(paths["kept-recycled"], "/#recycle/r.mp3")
     }
 }

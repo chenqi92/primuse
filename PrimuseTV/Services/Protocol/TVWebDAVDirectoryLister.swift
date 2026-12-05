@@ -140,6 +140,10 @@ actor TVWebDAVDirectoryLister: TVDirectoryLister {
                     )
                     guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
                     if http.statusCode == 401 { throw TVWebDAVUnauthorized() }
+                    // 根以下的文件夹回 403:账号是好的,只是这个文件夹不让读,扫描跳过它(和 iPhone、Mac 一样);根被拒照旧算认证失败。
+                    if http.statusCode == 403, !path.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")).isEmpty {
+                        throw RemoteLocationUnreadableError.accessDenied(path)
+                    }
                     if http.statusCode == 403 { throw SourceError.authenticationFailed }
                     if http.statusCode == 404 { throw SourceError.pathNotFound(path) }
                     guard (200...299).contains(http.statusCode) else {

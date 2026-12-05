@@ -1232,7 +1232,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
                     case .failUnreadable:
                         throw RemoteLocationUnreadableError(path: place, operation: operation)
                     case .reconnectAndRetry, .fail:
-                        throw mapSMBError(error, missingPath: operation == "list" ? place : nil)
+                        throw Self.mapSMBError(error, listingPath: operation == "list" ? place : nil)
                     }
                 }
                 let outcome = SMBLocationFailurePolicy.retryFailure(
@@ -1243,7 +1243,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
                 if outcome.recordsCooldown, keysByLocation { failureLedger.recordUnreadable(operation: operation, location: place) }
                 if outcome.invalidatesConnection { await invalidate(lane) }
                 if outcome.isUnreadableLocation, keysByLocation { throw RemoteLocationUnreadableError(path: place, operation: operation) }
-                throw mapSMBError(error, missingPath: operation == "list" ? place : nil)
+                throw Self.mapSMBError(error, listingPath: operation == "list" ? place : nil)
             }
         }
     }
@@ -1308,21 +1308,24 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
         }
     }
 
-    private nonisolated func mapSMBError(_ error: Error, missingPath: String? = nil) -> Error {
+    /// `listingPath`：列这个文件夹时出的错。「没有这个文件夹」和其他连接器一样报成路径不在（扫描据此丢掉没了的子文件夹，
+    /// 而不是一直留着重来）；「没有权限」是登录好了、只是这一个文件夹不让读（扫描跳过它），不再报成认证失败。
+    nonisolated static func mapSMBError(_ error: Error, listingPath: String? = nil) -> Error {
         if error is CancellationError || SourceNetworkFailurePolicy.isNetworkFailure(error) {
             return error
         }
         if error is SourceError { return error }
         if error is SourceFileMutationError { return error }
         if error is EmbeddedMetadataWritebackSourceError { return error }
+        if let listingPath, let failure = RemoteLocationUnreadableError.listingFailure(error, path: listingPath) {
+            return failure
+        }
         let ns = error as NSError
         if ns.domain == NSPOSIXErrorDomain {
             switch ns.code {
             case Int(EACCES), Int(EPERM):
                 return SourceError.authenticationFailed
             case Int(ENOENT):
-                // 列目录时「没有这个文件夹」和其他连接器一样报成路径不在（扫描据此丢掉没了的子文件夹，而不是一直留着重来）。
-                if let missingPath { return SourceError.pathNotFound(missingPath) }
                 return SourceError.connectionFailed(String(localized: "smb_error_not_found"))
             case Int(ENODATA):
                 return SourceError.connectionFailed(

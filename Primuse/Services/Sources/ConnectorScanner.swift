@@ -596,6 +596,11 @@ actor ConnectorScanner {
                         walk.seal()
                         return SourceScanResumeState(pendingDirectories: pendingDirectories, walkLog: walk)
                     }
+                    var systemFoldersHoldingSongs: Set<String>?
+                    func skipsSystemFolder(_ folder: RemoteFileItem) -> Bool {
+                        Self.skipsSystemFolder(folder, holding: &systemFoldersHoldingSongs, baseline: identityBaseline,
+                                               existing: existingByID, in: &walk)
+                    }
                     var preferredProviderHierarchies: [String: [SourceSyncIndexedItem]] = [:]
                     var lastProgressYieldAt = Date()
                     let songIDsByServerSongID: [String: String] = carriesServerSongIdentities
@@ -933,7 +938,7 @@ actor ConnectorScanner {
                                     )
                                 }
                                 for child in siblings
-                                    .filter({ $0.isDirectory && !Self.skipsLoopingDirectory($0.path) })
+                                    .filter({ $0.isDirectory && !skipsSystemFolder($0) && !Self.skipsLoopingDirectory($0.path) })
                                     .map(\.path)
                                     .sorted()
                                     .reversed()
@@ -1229,7 +1234,7 @@ actor ConnectorScanner {
                                 throw CancellationError()
                             } catch {
                                 let skipsUnreadable = ScanUnreadableDirectoryPolicy.skips(
-                                    isUnreadable: error is RemoteLocationUnreadableError, isSelectedRoot: selectedRoots.contains(directory))
+                                    isUnreadable: ScanDirectoryFailureKind.isUnreadable(error), isSelectedRoot: selectedRoots.contains(directory))
                                 let disposition = skipsUnreadable ? ScanDirectoryFailureDisposition.discardMissingChild : ScanDirectoryFailurePolicy.disposition(
                                     isMissingPath: Self.isMissingPathError(error),
                                     isSelectedRoot: selectedRoots.contains(directory)
@@ -1252,21 +1257,7 @@ actor ConnectorScanner {
                                     // authoritative enough to delete user library
                                     // rows. A later parent listing/change feed can
                                     // reconcile a real move or deletion safely.
-                                    let preserved = Self.indexedSubtree(
-                                        rootedAt: directory,
-                                        in: identityBaseline
-                                    )
-                                    for (key, entry) in preserved {
-                                        walk.updateValue(entry, forKey: key)
-                                        walk.insertSongIDs(entry.songIDs)
-                                    }
-                                    // Source edits and older libraries can leave
-                                    // the identity index empty or incomplete.
-                                    // Those rows still need the same protection.
-                                    let preservedIDs = existingByID.songIDs(under: directory) {
-                                        Self.immediateChildPath(descendant: $0, of: directory) != nil
-                                    }
-                                    for id in preservedIDs { walk.insertSongID(id) }
+                                    Self.keepIndexedSubtree(of: directory, baseline: identityBaseline, existing: existingByID, in: &walk)
                                     // 读不了的文件夹跳过、记下数：它下面已经在曲库里的照旧留着，这一轮接着往下扫，能扫完。
                                     if skipsUnreadable { skippedUnreadableDirectoryCount += 1 }
                                     plog(skipsUnreadable ? "↷ Skipped unreadable directory [\(RemoteLocationFingerprint.describe(directory))]"
@@ -1417,33 +1408,6 @@ actor ConnectorScanner {
         index: SidecarHintResolver.DirectoryIndex
     ) -> RemoteFileItem? {
         autoreleasepool { SidecarHintResolver.scannableItem(item, index: index) }
-    }
-
-    /// `rootPath` 这个目录本身与它之下的所有条目。先只沿目录条目一层层找出子树里的
-    /// 目录路径,再扫一遍收下父目录落在其中的条目——与反复整份扫描直到不再变化的结果相同。
-    private nonisolated static func indexedSubtree<Index: SourceSyncIndexReading>(
-        rootedAt rootPath: String,
-        in index: Index
-    ) -> [String: SourceSyncIndexedItem] {
-        var knownPaths: Set<String> = [rootPath]
-        var directories: [SourceSyncIndexedItem] = []
-        index.forEachDirectoryItem { directories.append($0) }
-        var madeProgress = true
-        while madeProgress {
-            madeProgress = false
-            for entry in directories where !knownPaths.contains(entry.path) {
-                guard entry.path == rootPath
-                        || entry.parentPath.map(knownPaths.contains) == true else { continue }
-                knownPaths.insert(entry.path)
-                madeProgress = true
-            }
-        }
-        var result: [String: SourceSyncIndexedItem] = [:]
-        for (key, entry) in index
-        where entry.path == rootPath || entry.parentPath.map(knownPaths.contains) == true {
-            result[key] = entry
-        }
-        return result
     }
 
     private struct CueTrackDescriptor: Sendable {
@@ -2347,26 +2311,6 @@ actor ConnectorScanner {
             guard let opaque = opaqueChildren[directory] else { return pathChildren }
             return pathChildren.union(opaque)
         }
-    }
-
-    private nonisolated static func immediateChildPath(
-        descendant: String,
-        of directory: String
-    ) -> String? {
-        var base = directory
-        while base.count > 1, base.hasSuffix("/") {
-            base.removeLast()
-        }
-        if base.isEmpty { base = "/" }
-        let prefix = base == "/" ? "/" : "\(base)/"
-        let candidate = descendant.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard candidate.count > prefix.count,
-              candidate.lowercased().hasPrefix(prefix.lowercased()) else { return nil }
-        let suffix = candidate.dropFirst(prefix.count)
-        guard let component = suffix.split(separator: "/", omittingEmptySubsequences: true).first else {
-            return nil
-        }
-        return prefix + component
     }
 
     private func generatedSongID(for item: RemoteFileItem, existingPath: (String) -> String?) -> String {

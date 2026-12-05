@@ -5551,6 +5551,8 @@ extension SourceManager {
         if let status = error as? RemoteDirectoryHTTPStatusError, status.isRateLimited {
             return Self.advice(for: CloudDriveError.rateLimited, source: source)
         }
+        // 登录是好的，只是选的这个文件夹没有读权限：说是路径的事（重新选文件夹或给账号读权限），不让人去重输密码。
+        if let unreadable = error as? RemoteLocationUnreadableError, unreadable.reason == .accessDenied { return pathAdvice(path: unreadable.path) }
 
         if let sourceError = error as? SourceError {
             switch sourceError {
