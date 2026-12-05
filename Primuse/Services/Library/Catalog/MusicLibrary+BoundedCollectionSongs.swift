@@ -75,6 +75,23 @@ extension MusicLibrary {
         }
     }
 
+    /// `visibleAlbum(id:)`,但缓存里没有时在主线程外读(视图 body 里不同步按 id 读,理由同 `albumSongsOffTheMain`)。
+    /// nil:没有这张专辑,或目录此刻答不了。
+    func visibleAlbumOffTheMain(_ id: String) async -> Album? {
+        guard let host = catalogHost, host.pendingWrites.answersLikeMemory,
+              let catalog = host.mirror.caughtUpCatalog else { return nil }
+        let revision = catalogCollectionAlbumRevision(host)
+        if let cached = catalogCollectionLookups.album(id, revision: revision) { return cached }
+        do {
+            let album = try await Self.readOffTheMain { try catalog.visibleAlbum(id: id) }
+            if catalogCollectionAlbumRevision(host) == revision { catalogCollectionLookups.remember(album: album, id: id) }
+            return album
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
     /// 几张专辑各自的歌(同 `albumSongsOffTheMain`,一次在主线程外读完);键是专辑 id。nil 的意思同上。
     func albumSongsOffTheMain(_ albumIDs: [String]) async -> [String: [Song]]? {
         guard catalogHost != nil else { return [:] }

@@ -416,17 +416,7 @@ struct HomeHeroCarousel: View {
         .padding(.horizontal, metrics.isCompactHeight ? 0 : 32)
         .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
 
-        if isInteractive, let albumID = song?.albumID, let album = library.visibleAlbum(id: albumID) {
-            NavigationLink(value: album) {
-                label.contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            // 和首页其它专辑入口一样,专辑页从这里放大展开、返回时缩回来。
-            .mediaZoomSource(.album, id: album.id)
-            .accessibilityHint(Text("go_to_album"))
-        } else {
-            label
-        }
+        HomeHeroCaptionAlbumLink(albumID: isInteractive ? song?.albumID : nil) { label }
     }
 
     private func buttons(_ metrics: HomeHeroCarouselMetrics) -> some View {
