@@ -21,7 +21,7 @@ extension EnvironmentValues {
 /// `@State` made every debounce cancellation/replacement invalidate HomeView,
 /// defeating the debounce while background metadata batches were arriving.
 @MainActor
-private final class HomeRefreshCoordinator {
+final class HomeRefreshCoordinator {
     var debounceTask: Task<Void, Never>?
     /// 歌单变化的刷新。和资料库版本的去抖分开: 那边每次都会取消重来。
     var playlistRefreshTask: Task<Void, Never>?
@@ -2074,7 +2074,7 @@ struct HomeView: View {
         .onChange(of: startupSourceIDs) { _, _ in startupPlayback.cancel() }
         .onChange(of: activeHomeFilter) { _, _ in
             startupPlayback.cancel()
-            refreshCoordinator.cancelAll()
+            refreshCoordinator.cancelPendingRefreshes()
             if showsMusicHomeSnapshot {
                 Task { await refreshHomeSnapshotAfterPresentationIfNeeded() }
             }
