@@ -5327,13 +5327,13 @@ private struct MacLibraryFolderInlineContent: View {
                     .background(theme.uiAccentColor, in: Capsule())
             }
             .buttonStyle(.plain)
-            // 跟着列表排序而目录在排时,排好之前先不能点(那时给的是曲目顺序,U9b)。
-            .disabled(actionSongIDs.isEmpty || selection.isActive || !folderCache.actionIDsReady(in: node.id))
+            // 只看成员;跟着列表排序而目录在排时,点下去再按眼前的排法排整棵子树(`playAll`,U9b)。
+            .disabled(memberSongIDs.isEmpty || selection.isActive)
 
             if let actions = LibraryFolderMaintenanceActions.make(
                 nodeID: node.id,
                 index: folderCache.index,
-                songIDs: actionSongIDs,
+                songIDs: memberSongIDs,
                 model: maintenance,
                 scanService: scanService,
                 sourceManager: sourceManager,
@@ -5386,13 +5386,9 @@ private struct MacLibraryFolderInlineContent: View {
         )
     }
 
-    private var actionSongIDs: [String] {
+    private var memberSongIDs: [String] {
         guard let nodeID = folderPath.last else { return [] }
-        return folderCache.orderedSongIDs(
-            in: nodeID,
-            scope: .action,
-            listCache: listCache
-        )
+        return folderCache.memberSongIDs(in: nodeID, listCache: listCache)
     }
 
     private func sectionHeader(_ key: LocalizedStringKey) -> some View {
@@ -5406,11 +5402,8 @@ private struct MacLibraryFolderInlineContent: View {
     }
 
     private func playAllSongsInFolder() {
-        guard let nodeID = folderPath.last, folderCache.actionIDsReady(in: nodeID) else { return }
-        let ids = actionSongIDs
-        guard let first = ids.lazy.compactMap({ library.unobservedVisibleSong(id: $0) }).first else { return }
-        SiriMediaInteractionDonor.donate(song: first)
-        Task { await player.play(queueIDs: ids) }
+        guard let nodeID = folderPath.last else { return }
+        folderCache.playAll(in: nodeID, listCache: listCache, library: library, player: player)
     }
 
     private func playSong(_ song: Song) {
@@ -5602,12 +5595,9 @@ private struct LibraryFolderNodeBranch: View {
     }
     #endif
 
+    /// 只看成员(全选、专辑元数据那张表自己排):不为长按的这一行在后台排整棵子树。
     private func actionSongIDs() -> [String] {
-        folderCache.orderedSongIDs(
-            in: nodeID,
-            scope: .action,
-            listCache: listCache
-        )
+        folderCache.memberSongIDs(in: nodeID, listCache: listCache)
     }
 }
 
@@ -5792,10 +5782,11 @@ private struct LibraryFolderNodeView: View {
     @State private var maintenance = LibraryFolderMaintenanceModel()
 
     private var maintenanceActions: LibraryFolderMaintenanceActions? {
+        // 只看成员(重新读取标签与先后无关):不为每一层开着的页面各排一份整棵子树。
         LibraryFolderMaintenanceActions.make(
             nodeID: nodeID,
             index: folderCache.index,
-            songIDs: actionSongIDs,
+            songIDs: folderCache.memberSongIDs(in: nodeID, listCache: listCache),
             model: maintenance,
             scanService: scanService,
             sourceManager: sourceManager,
@@ -6111,7 +6102,7 @@ private struct LibraryFolderNodeView: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             LibraryFolderPlayAllToolbarItem(
                 selection: selection,
-                isEnabled: !actionSongIDs.isEmpty && folderCache.actionIDsReady(in: nodeID),
+                isEnabled: !folderCache.memberSongIDs(in: nodeID, listCache: listCache).isEmpty,
                 titled: true,
                 action: playAllSongsInFolder
             )
@@ -6146,7 +6137,7 @@ private struct LibraryFolderNodeView: View {
         ToolbarItem(placement: .topBarTrailing) {
             LibraryFolderPlayAllToolbarItem(
                 selection: selection,
-                isEnabled: !actionSongIDs.isEmpty && folderCache.actionIDsReady(in: nodeID),
+                isEnabled: !folderCache.memberSongIDs(in: nodeID, listCache: listCache).isEmpty,
                 action: playAllSongsInFolder
             )
         }
@@ -6174,11 +6165,7 @@ private struct LibraryFolderNodeView: View {
     #endif
 
     private func playAllSongsInFolder() {
-        guard folderCache.actionIDsReady(in: nodeID) else { return }
-        let ids = actionSongIDs
-        guard let first = ids.lazy.compactMap({ library.unobservedVisibleSong(id: $0) }).first else { return }
-        SiriMediaInteractionDonor.donate(song: first)
-        Task { await player.play(queueIDs: ids) }
+        folderCache.playAll(in: nodeID, listCache: listCache, library: library, player: player)
     }
 
     private func playSong(_ song: Song) {
@@ -6193,7 +6180,7 @@ private struct LibraryFolderNodeView: View {
 
     private func pruneSelection() {
         guard selection.isActive, !selection.isEmpty else { return }
-        selection.prune(to: Set(actionSongIDs))
+        selection.prune(to: Set(folderCache.memberSongIDs(in: nodeID, listCache: listCache)))
     }
 }
 

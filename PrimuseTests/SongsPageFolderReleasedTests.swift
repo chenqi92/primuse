@@ -221,6 +221,72 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
         assertNoLoadAndNoArrayRead(library, since: before, "the cache itself never loads the model")
     }
 
+    /// 一层层推进去的文件夹页比留答案的上限多、跟着列表按标题排:每次变化后每一页都重画、读自己的歌与成员。
+    /// 开着的页面不互相挤掉、反复重排(原来永远排不齐);换成倒序后眼前这层正好倒过来;成员不排整棵子树,
+    /// 「播放全部」点下去才按倒序排整棵子树,与照原来排好等它的那一份相同。
+    func testADeepFolderStackSettlesAndFollowsADirectionChange() async throws {
+        let prefix = "u9b-deep"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: Self.extra(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let before = try await releaseForReal(library)
+        let index = try await catalogIndex(library)
+        let host = try XCTUnwrap(library.catalogHost)
+        let leaf = try XCTUnwrap(index.nodeID(containingSongID: "\(prefix)-mix-0"))
+        var pages: [LibraryFolderNodeID] = []
+        var queue = [try XCTUnwrap(index.sourceNode(for: Self.sourceA)?.id)]
+        while let next = queue.first, pages.count < 7 || !pages.contains(leaf) {
+            queue.removeFirst()
+            pages.append(next)
+            queue += index.children(of: next).filter { $0.kind == .scanRoot || $0.kind == .folder }.map(\.id)
+        }
+        let slotLimit = LibraryFolderBrowserCache.catalogSlotLimit
+        LibraryFolderBrowserCache.catalogSlotLimit = 3
+        defer { LibraryFolderBrowserCache.catalogSlotLimit = slotLimit }
+        XCTAssertTrue(pages.contains(leaf))
+        XCTAssertGreaterThan(pages.count, LibraryFolderBrowserCache.catalogSlotLimit, "more open pages than kept answers")
+
+        let cache = LibraryFolderBrowserCache()
+        cache.publish(index)
+        cache.followsListSort = true
+        let listCache = SongListCache()
+        func show(_ order: LibrarySongSortOrder) async throws -> [String] {
+            cache.setCatalog(LibraryFolderBrowserCache.CatalogContext(host: host, listOrder: order, sortValues: .empty, sortRevision: nil))
+            for _ in 0..<200 {
+                let revision = cache.catalogRevision
+                for page in pages {
+                    _ = cache.orderedSongIDs(in: page, scope: .visible, listCache: listCache)
+                    _ = cache.memberSongIDs(in: page, listCache: listCache)
+                }
+                if pages.allSatisfy({ cache.hasCatalogAnswer(in: $0, scope: .visible) }) { break }
+                try await waitUntil("\(order.rawValue): next answer") { cache.catalogRevision != revision }
+            }
+            XCTAssertTrue(pages.allSatisfy { cache.hasCatalogAnswer(in: $0, scope: .visible) }, "\(order.rawValue): every open page answered")
+            let settled = cache.catalogRevision
+            try await Task.sleep(for: .milliseconds(300))
+            for page in pages { _ = cache.orderedSongIDs(in: page, scope: .visible, listCache: listCache) }
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(cache.catalogRevision, settled, "\(order.rawValue): no re-sorting once every open page has its answer")
+            XCTAssertFalse(pages.contains { cache.hasCatalogAnswer(in: $0, scope: .action) }, "members never sort a subtree")
+            return cache.orderedSongIDs(in: leaf, scope: .visible, listCache: listCache)
+        }
+        let ascending = try await show(.title)
+        let descending = try await show(.titleDescending)
+        XCTAssertEqual(ascending.count, 9)
+        XCTAssertEqual(descending, Array(ascending.reversed()))
+
+        let playAll = await cache.orderedActionSongIDs(in: leaf, listCache: listCache)
+        let reference = LibraryFolderBrowserCache()
+        reference.publish(index)
+        reference.followsListSort = true
+        reference.setCatalog(LibraryFolderBrowserCache.CatalogContext(host: host, listOrder: .titleDescending, sortValues: .empty, sortRevision: nil))
+        _ = reference.orderedSongIDs(in: leaf, scope: .action, listCache: listCache)
+        try await waitUntil("reference subtree answered") { reference.hasCatalogAnswer(in: leaf, scope: .action) }
+        XCTAssertEqual(playAll, reference.orderedSongIDs(in: leaf, scope: .action, listCache: listCache))
+        XCTAssertEqual(Set(playAll), Set(cache.memberSongIDs(in: leaf, listCache: listCache)))
+        XCTAssertTrue(playAll.contains("\(prefix)-mix-nested"), "the whole subtree")
+        assertNoLoadAndNoArrayRead(library, since: before, "a deep folder stack while released")
+    }
+
     func testFolderSongsAnswerFromTheCatalogAfterALaunchThatNeverLoadedTheModel() async throws {
         let name = "u9b-launch"
         let (source, library) = try await launchWithoutTheSongModel(name)

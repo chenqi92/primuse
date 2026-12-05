@@ -29,6 +29,13 @@ final class LibraryFolderBrowserCache {
     @ObservationIgnored private var catalogAnswers: [CatalogSlot: CatalogAnswer] = [:]
     /// 最近用过的在后面,超过 `catalogSlotLimit` 时从前面丢。
     @ObservationIgnored private var catalogSlotOrder: [CatalogSlot] = []
+    /// 每个位置最后一次被读到(或排好存下)时的 `catalogRevision`。页面最后一次重画时还在读的(开着的页面在用)不挤掉:
+    /// 推入的页面比上限多时,挤掉的那一页一重画又排回来、再挤掉下一页,没完没了。
+    @ObservationIgnored private var catalogSlotReadRevision: [CatalogSlot: Int] = [:]
+    /// 页面最后一次读文件夹的歌时的 `catalogRevision`。
+    @ObservationIgnored private var catalogPageReadRevision = 0
+    /// 「播放全部」在排的那一次;连点只播最后一次。
+    @ObservationIgnored private var playAllTask: Task<Void, Never>?
     @ObservationIgnored private var catalogTasks: [CatalogKey: Task<Void, Never>] = [:]
     /// 整个文件夹按曲目顺序的 id(同原来按目录建的索引直接读出的),按键记一份,不在每次重画时再读。
     /// 跟着列表排序时排好之前也先给它(成员相同)。
@@ -177,17 +184,37 @@ extension LibraryFolderBrowserCache {
         let rows: LibraryListModel<LibrarySongListQuery>?
     }
 
-    /// 同时留着几个文件夹的答案(推入的几层页面、Mac 眼前那一层,各自的歌与整棵子树)。
-    static let catalogSlotLimit = 12
+    /// 同时留着几个文件夹的答案(推入的几层页面、Mac 眼前那一层,各自的歌与整棵子树)。开着的页面还在读的不算在内
+    /// (`catalogSlotReadRevision`),页面更多时暂时多留几份。测试里改小。
+    static var catalogSlotLimit = 12
 
     /// 要整首歌才能排的顺序在目录上一次至多排多少首,超过就占用模型照内存排(测试里改小)。
     static var catalogSongLimit = LibraryScale.maxMaterializedRows
 
-    /// 「播放全部」能不能按这个文件夹整棵子树的先后播了:不在目录那条路上时总能;跟着列表排序时要等排好
-    /// (排好之前给的是曲目顺序的那份,成员对、先后不对)。
-    func actionIDsReady(in nodeID: LibraryFolderNodeID) -> Bool {
-        _ = catalogRevision
-        return catalog == nil || hasCatalogAnswer(in: nodeID, scope: .action)
+    /// 整个文件夹(连同子文件夹)按眼前排法的先后,给「播放全部」。跟着列表排序而目录在排时,点下去才排这一份、等它排好:
+    /// 页面重画时不为每一层页面各排一份整棵子树(源的根就是这个源的全部歌),那会占着读连接,眼前这层换了排序迟迟换不上。
+    /// 排不出时(要整首歌而太大、读失败、排法又变了)照 `orderedSongIDs` 给的那一份;不在目录那条路上时照原来。
+    func orderedActionSongIDs(in nodeID: LibraryFolderNodeID, listCache: SongListCache) async -> [String] {
+        if let context = catalog, let index = indexReference {
+            let slot = CatalogSlot(nodeID: nodeID, scope: .action)
+            let key = catalogKey(for: slot, context: context)
+            if key.listOrder != nil, catalogAnswers[slot]?.key != key {
+                scheduleCatalogAnswer(key, index: index, context: context, replacing: catalogAnswers[slot]?.key)
+                await catalogTasks[key]?.value
+            }
+        }
+        return orderedSongIDs(in: nodeID, scope: .action, listCache: listCache)
+    }
+
+    /// 「播放全部」:按眼前的排法取整个文件夹的先后再播(`orderedActionSongIDs`)。
+    func playAll(in nodeID: LibraryFolderNodeID, listCache: SongListCache, library: MusicLibrary, player: AudioPlayerService) {
+        playAllTask?.cancel()
+        playAllTask = Task { [weak self] in
+            guard let ids = await self?.orderedActionSongIDs(in: nodeID, listCache: listCache), !Task.isCancelled,
+                  let first = ids.lazy.compactMap({ library.unobservedVisibleSong(id: $0) }).first else { return }
+            SiriMediaInteractionDonor.donate(song: first)
+            await player.play(queueIDs: ids)
+        }
     }
 
     /// 这个位置有没有照眼前这种排法排好的答案(排好之前给的是上一份或曲目顺序的那份)。
@@ -225,6 +252,7 @@ extension LibraryFolderBrowserCache {
             for answer in catalogAnswers.values { answer.rows?.deactivate() }
             catalogAnswers.removeAll()
             catalogSlotOrder.removeAll()
+            catalogSlotReadRevision.removeAll()
             catalogRowModels.removeAll()
         }
         catalogRevision &+= 1
@@ -273,6 +301,7 @@ extension LibraryFolderBrowserCache {
         let slot = CatalogSlot(nodeID: nodeID, scope: scope)
         let key = catalogKey(for: slot, context: context)
         if scope == .action, key.listOrder == nil { return trackActionIDs(in: nodeID, index: index) }
+        catalogPageReadRevision = catalogRevision
         touch(slot)
         let current = catalogAnswers[slot]
         if current?.key == key, let current { return current.ids }
@@ -307,10 +336,14 @@ extension LibraryFolderBrowserCache {
     }
 
     private func touch(_ slot: CatalogSlot) {
+        catalogSlotReadRevision[slot] = catalogRevision
         if catalogSlotOrder.last == slot { return }
         let trimsUnanswered = catalogSlotOrder.count > 64
         catalogSlotOrder.removeAll { $0 == slot || (trimsUnanswered && catalogAnswers[$0] == nil) }
         catalogSlotOrder.append(slot)
+        if trimsUnanswered {
+            catalogSlotReadRevision = catalogSlotReadRevision.filter { catalogSlotOrder.contains($0.key) }
+        }
     }
 
     /// 在主线程外排这个文件夹(`LibrarySongListFolderOrder`);自己的歌另外建按页物化的行。排好换上、旧的那份放掉。
@@ -388,12 +421,17 @@ extension LibraryFolderBrowserCache {
         if !keepingRows, let old = catalogAnswers[slot]?.rows, old !== answer.rows { old.deactivate() }
         catalogAnswers[slot] = answer
         touch(slot)
-        // 自己的歌留最近的几份;整棵子树那份(只在跟着列表排序时、只为打开着的文件夹页排,源的根就是这个源的全部 id)
-        // 留四份(推入的几层页面各一份)。只在同一种里丢。
+        // 自己的歌留最近的几份;整棵子树那份(只在跟着列表排序时、点「播放全部」等动作时排,源的根就是这个源的全部 id)
+        // 留四份。只在同一种里丢;页面最后一次重画时还在读的不丢(开着的页面在用,丢了一重画又排回来),
+        // 上限因此可以暂时超出,超出的只有开着的页面那么多。
         let limit = slot.scope == .visible ? Self.catalogSlotLimit : Self.catalogSlotLimit / 3
         while catalogSlotOrder.filter({ $0.scope == slot.scope && catalogAnswers[$0] != nil }).count > limit,
-              let evicted = catalogSlotOrder.first(where: { $0.scope == slot.scope && catalogAnswers[$0] != nil }) {
+              let evicted = catalogSlotOrder.first(where: {
+                  $0.scope == slot.scope && catalogAnswers[$0] != nil
+                      && (catalogSlotReadRevision[$0] ?? .min) < catalogPageReadRevision
+              }) {
             catalogSlotOrder.removeAll { $0 == evicted }
+            catalogSlotReadRevision[evicted] = nil
             catalogAnswers.removeValue(forKey: evicted)?.rows?.deactivate()
         }
         catalogRevision &+= 1
