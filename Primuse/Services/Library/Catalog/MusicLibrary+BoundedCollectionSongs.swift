@@ -352,25 +352,24 @@ extension MusicLibrary {
         catalogScopedSongs(LibrarySongScope(kinds: [.podcast]), limit: limit)
     }
 
-    var localPodcastPreviewSongs: [Song] {
-        guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [] }
-        _ = host.revisions.books
-        _ = host.revisions.isReadable
-        guard let ids = try? catalog.firstSongIDs(LibrarySongScope(kinds: [.podcast]), limit: LibraryScale.maxMaterializedRows),
-              !ids.isEmpty,
-              let placements = try? catalog.visiblePodcastShowPlacements(songIDs: ids) else { return [] }
-        var seenShows = Set<String>()
-        var previewIDs: [String] = []
-        previewIDs.reserveCapacity(3)
-        for id in ids {
-            guard let showID = placements[id]?.showID, seenShows.insert(showID).inserted else { continue }
-            previewIDs.append(id)
-            if previewIDs.count >= 3 { break }
+    /// 资料库入口「播客」那一行的本机单集小封面:库内顺序里每档节目的第一集,至多 3 集(可见的)。读目录在全局队列上做,
+    /// 结果留在 `LibraryHubPodcastPreview` 里,视图求值时不读目录。nil:此刻答不了(目录还没跟上、读不出),调用方留着上一份。
+    func localPodcastPreviewSongsOffTheMain() async -> [Song]? {
+        guard let catalog = catalogHost?.mirror.caughtUpCatalog,
+              let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        do {
+            let stored = try await Self.readOffTheMain { () -> [Song?] in
+                let ids = try catalog.firstSongIDs(LibrarySongScope(kinds: [.podcast]), limit: LibraryScale.maxMaterializedRows)
+                guard !ids.isEmpty else { return [] }
+                let placements = try catalog.visiblePodcastShowPlacements(songIDs: ids)
+                let previewIDs = LocalPodcastPreviewPolicy.previewIDs(ids, showID: { placements[$0]?.showID })
+                return previewIDs.isEmpty ? [] : try lookup.songs(ids: previewIDs)
+            }
+            return admittingStoredSongs(stored).compactMap { song in song.flatMap { isVisibleOutsideTheModel($0) ? $0 : nil } }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
         }
-        guard !previewIDs.isEmpty,
-              let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,
-              let songs = visibleSongsOutsideTheModel(ids: previewIDs, lookup: lookup) else { return [] }
-        return songs
     }
 
     var localPodcastBookIDs: [String: String] {

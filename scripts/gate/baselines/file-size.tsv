@@ -246,7 +246,7 @@ PrimuseTests/LibraryDisplayConfigurationTests.swift	4323
 PrimuseTests/LibraryPortableArtworkTests.swift	3457
 PrimuseTests/LibraryPreviewSessionTests.swift	1626
 PrimuseTests/LifecycleRegressionTests.swift	1222
-PrimuseTests/ListeningFeaturesTests.swift	3199
+PrimuseTests/ListeningFeaturesTests.swift	3198
 PrimuseTests/LyricsDocumentSourcesResolutionTests.swift	1666
 PrimuseTests/MediaServerSTRMRedirectTests.swift	1858
 PrimuseTests/MotionArtworkEndpointClientTests.swift	1420

@@ -1825,7 +1825,7 @@ struct LibraryView: View {
     }
 
     private var podcastCovers: [LibraryPodcastCover] {
-        let episodes = library.localPodcastPreviewSongs
+        let episodes = LibraryHubPodcastPreview.shared(for: library).currentEpisodes
         let subscriptions = PodcastStore.shared.shows.prefix(episodes.isEmpty ? 3 : 2)
         return subscriptions.map(LibraryPodcastCover.subscription)
             + episodes.prefix(3 - subscriptions.count).map(LibraryPodcastCover.libraryEpisode)
@@ -2201,7 +2201,9 @@ struct LibraryView: View {
         case .radio:
             return countText(radioStationsStore.stations.count, unitKey: "radio_stations_count")
         case .podcasts:
-            let localShows = catalogHubCounts?.podcastShows ?? library.localPodcastShowCount
+            // 目录计数还没读到时用曲库记着的那个数,不在这里现数(主线程上读目录)。
+            let localShows = catalogHubCounts?.podcastShows
+                ?? (library.catalogHost == nil ? library.localPodcastShowCount : library.cachedLocalPodcastShowCount)
             return countText(PodcastStore.shared.shows.count + localShows, unitKey: "podcast_shows_count")
         case .ambient:
             return count(ambientCount, unitKey: "ambient_sounds_count")
