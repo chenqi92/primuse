@@ -33,7 +33,9 @@ struct TVLibraryInsightBlock: View {
     var body: some View {
         let insight = store.record(for: subject, in: tvStore.library)
         let showsSynopsis = insight?.hasContent == true
-        if LibraryInsightStore.isIntroducible(subject) {
+        let hasStatus = store.isGenerating(subject) || store.importFailure(for: subject) != nil
+            || store.failure(for: subject) != nil || insight?.aiKnown == false
+        if LibraryInsightStore.isIntroducible(subject), showsSynopsis || hasStatus {
             VStack(alignment: .leading, spacing: 14) {
                 if !showsSynopsis {
                     TVEyebrow(text: (subject.kind == .album ? String(localized: "library_insight_album_title") : String(localized: "library_insight_artist_title")))
@@ -127,34 +129,18 @@ struct TVLibraryInsightBlock: View {
                         }
                     }
                 }
-                if !showsSynopsis, canAskAI {
-                    TVPillButton(title: String(localized: "library_insight_edit"), systemImage: "pencil") {
-                        showsEditor = true
-                    }
-                    .disabled(store.isGenerating(subject))
-                }
-                if !showsSynopsis {
-                    if subject.kind == .artist {
-                        TVPillButton(title: String(localized: "library_insight_apple_music_fetch"), systemImage: "applelogo") {
-                            fetchAppleMusic()
-                        }
-                        .disabled(store.isGenerating(subject))
-                    }
-                    TVPillButton(title: String(localized: "library_insight_lastfm_fetch"), systemImage: "arrow.down.circle") {
-                        fetchLastFm()
-                    }
-                    .disabled(store.isGenerating(subject))
-                    TVPillButton(title: String(localized: "library_insight_wikipedia_fetch"), systemImage: "book.closed") {
-                        fetchWikipedia()
-                    }
-                    .disabled(store.isGenerating(subject))
-                }
             }
             .padding(.bottom, fillsHeight ? 0 : 18)
             #if DEBUG
             .task { await debugSeedIfRequested() }
             #endif
         }
+        #if DEBUG
+        if !showsSynopsis, !hasStatus, LibraryInsightStore.isIntroducible(subject),
+           ProcessInfo.processInfo.environment["TV_INSIGHT_DEBUG"] != nil {
+            Color.clear.frame(height: 0).task { await debugSeedIfRequested() }
+        }
+        #endif
     }
 
     /// 摘录平时垫一层半透明的页面底色,压在封面取色的底图上也看得清;「生成简介」这类卡片平时
@@ -243,16 +229,6 @@ struct TVLibraryInsightBlock: View {
                         .tvFont(.caption, weight: .semibold)
                         .foregroundStyle(TVColor.text)
                 }
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                Text((subject.kind == .album ? String(localized: "library_insight_prompt_album") : String(localized: "library_insight_prompt_artist")))
-                    .tvFont(.body)
-                    .foregroundStyle(TVColor.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-                Label(String(localized: "library_insight_generate"), systemImage: "sparkles")
-                    .tvFont(.caption, weight: .semibold)
-                    .foregroundStyle(TVColor.text)
             }
         }
     }

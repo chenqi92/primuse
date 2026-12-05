@@ -27,6 +27,7 @@ struct AlbumDetailView: View {
     #endif
     let album: Album
     private let onMacInlineBack: (() -> Void)?
+    private var introAddition = LibraryInsightAddition()
 
     @AppStorage("album.showsTrackArtwork") private var showsTrackArtwork = true
 
@@ -289,6 +290,11 @@ struct AlbumDetailView: View {
         } message: {
             Text("restore_file_tags_message")
         }
+        .background {
+            if !isCatalogAlbum {
+                introAddition.presentation(for: insightIdentity, details: insightDetails, songs: { songs })
+            }
+        }
         .sheet(isPresented: $showsBatchTagEditor) {
             BatchTagEditorView(songs: songs)
         }
@@ -356,6 +362,10 @@ struct AlbumDetailView: View {
     /// 「关于这张专辑」的身份:只看专辑名和专辑艺人。
     private var insightIdentity: LibraryInsightSubject {
         .album(title: album.title, artist: insightArtistName, year: album.year, genres: [], tracks: [])
+    }
+
+    private var addIntroMenu: LibraryInsightAddMenu {
+        introAddition.menu(for: insightIdentity, details: insightDetails, songs: { songs })
     }
 
     private var insightArtistName: String {
@@ -548,6 +558,7 @@ struct AlbumDetailView: View {
 
         if !isCatalogAlbum {
             Section {
+                addIntroMenu
                 if let target = albumServerMediaShareTarget {
                     Button {
                         serverMediaShareTarget = target
@@ -1136,7 +1147,7 @@ struct AlbumDetailView: View {
             ],
             playItems,
             second,
-        ]))
+        ], additionalItems: AnyView(addIntroMenu)))
     }
 
     private var macGoToArtistMenuItems: [MacHeaderMoreMenu.Item] {

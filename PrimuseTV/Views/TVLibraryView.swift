@@ -1349,6 +1349,20 @@ struct TVLibraryView: View {
     }
 }
 
+private struct TVDetailMoreMenuLabel: View {
+    let focused: Bool
+
+    var body: some View {
+        Image(systemName: "ellipsis")
+            .font(.system(size: 22, weight: .semibold))
+            .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.text)
+            .frame(width: 36, height: 36)
+            .padding(18)
+            .background(focused ? TVColor.focusFill : TVColor.surfaceStrong)
+            .tvFocusRing(focused, radius: 14, scale: 1.04, lift: 6)
+    }
+}
+
 /// TV artist destination shared by Library and Search. It keeps the artist's
 /// queue scope explicit instead of treating an artist card as a player shortcut.
 ///
@@ -1356,6 +1370,8 @@ struct TVLibraryView: View {
 /// 「现场」「参与作品」各一排横排,新的在前。按下专辑先进专辑页(叠在这一页上面),长按是整张播放、
 /// 随机播放;在专辑页里开播和在这一页开播一样去播放页。
 struct TVArtistDetailView: View {
+    private var introAddition = LibraryInsightAddition()
+    @FocusState private var moreFocused: Bool
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
@@ -1435,6 +1451,16 @@ struct TVArtistDetailView: View {
                             action: { LibraryFavoritesStore.shared.toggle(artistNamed: artist.name) }
                         )
                         TVMedleyButton(songIDs: artistSongIDs) { finishPlayback() }
+                        let addIntro = introAddition.menu(for: insightIdentity, details: insightDetails)
+                        if !addIntro.items.isEmpty {
+                            Menu { addIntro } label: { TVDetailMoreMenuLabel(focused: moreFocused) }
+                                .menuStyle(.button)
+                                .buttonStyle(TVBareButtonStyle())
+                                .focused($moreFocused)
+                                .focusEffectDisabled()
+                                .accessibilityLabel(Text("more"))
+                                .accessibilityIdentifier("tv.artist.more")
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -1501,6 +1527,7 @@ struct TVArtistDetailView: View {
             guard let shelves = await store.artistAlbumShelves(for: artist), !Task.isCancelled else { return }
             if shelves != albumShelves { albumShelves = shelves }
         }
+        .background { introAddition.presentation(for: insightIdentity, details: insightDetails) }
         .accessibilityIdentifier("tv.artist.detail")
     }
 
@@ -1711,6 +1738,7 @@ private struct TVArtworkGentleFloat: ViewModifier {
 /// (长了自己慢慢滚,按下看全文);右栏是曲目;专辑文件夹里有封底图时铺成整页背景。
 /// 串烧、补全专辑信息、恢复文件标签收在「更多」里。
 struct TVAlbumDetailView: View {
+    private var introAddition = LibraryInsightAddition()
     @AppStorage(LibraryRowNumberPreferences.storageKey)
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @Environment(TVStore.self) private var store
@@ -1965,6 +1993,11 @@ struct TVAlbumDetailView: View {
         .task(id: songIDs) { await loadAppleMusicRemainder(album: album, songIDs: songIDs) }
         .task(id: albumID) { await loadBackCover() }
         .task(id: discFaceSongID) { await loadDiscFace() }
+        .background {
+            introAddition.presentation(for: Self.insightSubject(album: album, songs: []), details: {
+                Self.insightSubject(album: album, songs: songs, library: store.library)
+            })
+        }
         .accessibilityIdentifier("tv.album.detail")
     }
 
@@ -2009,7 +2042,10 @@ struct TVAlbumDetailView: View {
                         action: { LibraryFavoritesStore.shared.toggle(libraryAlbum) }
                     )
                 }
-                moreMenu(songIDs, hasEditedSongs: hasEditedSongs)
+                moreMenu(songIDs, hasEditedSongs: hasEditedSongs, addIntro: introAddition.menu(
+                    for: Self.insightSubject(album: album, songs: []),
+                    details: { Self.insightSubject(album: album, songs: songs, library: store.library) }
+                ))
             }
             .disabled(songIDs.isEmpty)
             .padding(.top, 26)
@@ -2041,7 +2077,7 @@ struct TVAlbumDetailView: View {
 
     /// 「更多」:串烧、补全专辑信息、恢复文件标签。外观同旁边的「喜欢」。选完菜单先收起、
     /// 焦点回到这颗按钮上,再弹确认框或打开补全页(见 `TVModalHandoff`)。
-    private func moreMenu(_ songIDs: [String], hasEditedSongs: Bool) -> some View {
+    private func moreMenu(_ songIDs: [String], hasEditedSongs: Bool, addIntro: LibraryInsightAddMenu) -> some View {
         let focused = focusedRestoreControl == RestoreFocus.more
         return Menu {
             Button(String(localized: "medley_play_selection"), systemImage: "rectangle.stack.badge.play") {
@@ -2057,6 +2093,7 @@ struct TVAlbumDetailView: View {
             Button(String(localized: "artwork_edit"), systemImage: "photo.on.rectangle") {
                 TVModalHandoff.afterFocusSettles { showsCoverPicker = true }
             }
+            addIntro
             // 有手动编辑或刮削改过、不再跟随文件标签的歌时才有。
             if hasEditedSongs {
                 Button(String(localized: "restore_file_tags"), systemImage: "arrow.uturn.backward") {
@@ -2071,13 +2108,7 @@ struct TVAlbumDetailView: View {
                 .disabled(restoreProgress?.isFinished == false)
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.text)
-                .frame(width: 36, height: 36)
-                .padding(18)
-                .background(focused ? TVColor.focusFill : TVColor.surfaceStrong)
-                .tvFocusRing(focused, radius: 14, scale: 1.04, lift: 6)
+            TVDetailMoreMenuLabel(focused: focused)
         }
         .menuStyle(.button)
         .buttonStyle(TVBareButtonStyle())
