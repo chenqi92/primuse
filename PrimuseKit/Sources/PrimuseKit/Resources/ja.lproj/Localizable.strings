@@ -1149,3 +1149,5 @@
 "server_identity_diag_match" = "以前と同じサーバーです。";
 "server_identity_diag_mismatch_suggestion" = "サーバーを交換または再インストールした場合は、ソースで「このサーバーを信頼」を選んでください。それ以外の場合は、自分のネットワークから接続するか、公開アドレスを使ってください。";
 "album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "iCloudにまだライブラリがありません。iPhoneまたはMacでPrimuseを開いてライブラリのアップロードを完了すると、Apple TVが自動的に受け取ります。";
+"ext.tv.settings.snapshotMissing" = "iCloudにライブラリがありません。iPhoneかMacでPrimuseを開いてアップロードしてください";

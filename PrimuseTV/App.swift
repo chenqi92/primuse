@@ -412,7 +412,8 @@ struct PrimuseTVApp: App {
                 }
                 // 注意:不在回到前台时自动重新拉快照。否则会用手机端的权威状态覆盖
                 // Apple TV 上的本地改动(如本地启用某个源)。仅在启动时拉一次 + 设置页
-                // 手动刷新;手机端发送即是「主动触发」,下次启动 TV app 会拉到。
+                // 手动刷新;只有那次没拉成(云端还没有快照、连不上)时才按退避重试,
+                // 见 TVStore+CloudSnapshotRetry.swift。
         }
         .onChange(of: scenePhase, initial: true) { previousPhase, phase in
             plog("🎬 TV scenePhase \(String(describing: previousPhase))→\(String(describing: phase))"

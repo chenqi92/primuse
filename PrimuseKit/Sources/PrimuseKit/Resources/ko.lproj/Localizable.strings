@@ -1149,3 +1149,5 @@
 "server_identity_diag_match" = "이전과 같은 서버입니다.";
 "server_identity_diag_mismatch_suggestion" = "서버를 교체했거나 다시 설치했다면 소스에서 ‘이 서버 신뢰’를 선택하세요. 그렇지 않다면 내 네트워크에서 연결하거나 공용 주소를 사용하세요.";
 "album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "iCloud에 아직 보관함이 없습니다. iPhone 또는 Mac에서 Primuse를 열어 보관함 업로드를 완료하면 Apple TV가 자동으로 받아옵니다.";
+"ext.tv.settings.snapshotMissing" = "iCloud에 보관함이 없습니다. iPhone 또는 Mac에서 Primuse를 열어 업로드하세요";

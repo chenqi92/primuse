@@ -1008,7 +1008,7 @@ struct TVSettingsView: View {
         case .cloudUnreachable:
             return PMString("ext.tv.settings.syncUnreachable")
         case .noSnapshot:
-            return PMString("ext.tv.settings.noSnapshot")
+            return store.cloudSnapshotNeedsUpload ? PMString("ext.tv.settings.snapshotMissing") : PMString("ext.tv.settings.noSnapshot")
         case .localStorageUnavailable:
             return PMString("ext.tv.persistence.failed")
         case .syncDisabled:
@@ -1618,7 +1618,7 @@ private struct TVSettingsLibraryStats: View {
                 TVSettingsStatTile(value: store.playlistCount, label: String(localized: "tab_playlists"))
             }
         } else {
-            TVSettingsContextLine(icon: "icloud.slash", title: PMString("ext.tv.settings.notSynced"))
+            TVSettingsContextLine(icon: "icloud.slash", title: store.cloudSnapshotNeedsUpload ? PMString("ext.tv.settings.snapshotMissing") : PMString("ext.tv.settings.notSynced"))
         }
     }
 }

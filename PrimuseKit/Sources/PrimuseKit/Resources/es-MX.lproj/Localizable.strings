@@ -1096,3 +1096,5 @@
 "server_identity_diag_match" = "Es el mismo servidor que antes.";
 "server_identity_diag_mismatch_suggestion" = "Si reemplazaste o reinstalaste el servidor, elige «Confiar en este servidor» en la fuente. Si no, conéctate desde tu propia red o usa la dirección pública.";
 "album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Tu biblioteca aún no está en iCloud. Abre Primuse en el iPhone o la Mac para terminar de subirla y el Apple TV la recibirá automáticamente.";
+"ext.tv.settings.snapshotMissing" = "Aún no hay biblioteca en iCloud: abre Primuse en el iPhone o la Mac para subirla";

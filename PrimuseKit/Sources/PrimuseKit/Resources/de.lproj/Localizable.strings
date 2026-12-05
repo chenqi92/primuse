@@ -1149,3 +1149,5 @@
 "server_identity_diag_match" = "Das ist derselbe Server wie zuvor.";
 "server_identity_diag_mismatch_suggestion" = "Wenn du den Server ersetzt oder neu installiert hast, wähle bei der Quelle „Diesem Server vertrauen“. Andernfalls verbinde dich aus deinem eigenen Netzwerk oder über die öffentliche Adresse.";
 "album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Deine Mediathek ist noch nicht in iCloud. Öffne Primuse auf iPhone oder Mac, um den Upload abzuschließen – Apple TV übernimmt sie dann automatisch.";
+"ext.tv.settings.snapshotMissing" = "Noch keine Mediathek in iCloud – öffne Primuse auf iPhone oder Mac zum Hochladen";

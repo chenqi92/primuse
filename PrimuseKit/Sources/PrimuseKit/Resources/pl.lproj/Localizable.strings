@@ -1096,3 +1096,5 @@
 "server_identity_diag_match" = "To ten sam serwer co wcześniej.";
 "server_identity_diag_mismatch_suggestion" = "Jeśli serwer został wymieniony lub ponownie zainstalowany, wybierz „Ufaj temu serwerowi” w źródle. W przeciwnym razie połącz się z własnej sieci lub przez adres publiczny.";
 "album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Twojej biblioteki nie ma jeszcze w iCloud. Otwórz Primuse na iPhonie lub Macu, aby dokończyć wysyłanie — Apple TV pobierze ją automatycznie.";
+"ext.tv.settings.snapshotMissing" = "Brak biblioteki w iCloud — otwórz Primuse na iPhonie lub Macu, aby ją wysłać";

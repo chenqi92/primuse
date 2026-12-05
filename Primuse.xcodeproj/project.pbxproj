@@ -1851,6 +1851,7 @@
 		7931CACE25467FD752C91376 /* MusicLibrary+SourceCounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A930ADF5581E01E27D291CD /* MusicLibrary+SourceCounts.swift */; };
 		793F0162538E170399EC9B60 /* MediaRemoteCommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE9AE0D787F3D3541490D2E7 /* MediaRemoteCommandTests.swift */; };
 		794B45F35248F4F4E56AD7AB /* LyricsExportPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1432E40DB9535E7AC769CA5 /* LyricsExportPolicy.swift */; };
+		79692A75CB1924FAA951A681 /* TVCloudSnapshotRetryPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 706E2653AA07DEF3F81B3FA5 /* TVCloudSnapshotRetryPolicy.swift */; };
 		7976CBDAB2328A587854D7A6 /* AppleMusicCatalogRelations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E49E3DB1E9C3BF1AB162635 /* AppleMusicCatalogRelations.swift */; };
 		7988B5D0B6D4F2BADBD7E6CF /* LibraryCatalogReader+P2a.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E8F7068AAFCD16926E2E91 /* LibraryCatalogReader+P2a.swift */; };
 		79904ED2013B55FFFD1A531E /* PlayerBackdropResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8C877D68222688CEEBA5183 /* PlayerBackdropResolver.swift */; };
@@ -3004,6 +3005,7 @@
 		C5017C7E189A5C943BF203B0 /* DesktopLyricsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A682DE882BF7C18268F9428 /* DesktopLyricsWindowController.swift */; };
 		C50DFAF285078C89CB860BEC /* WiFiTransferHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67EDF7DB74CD3E0D6F725125 /* WiFiTransferHTTP.swift */; };
 		C515D75B29B8C527965D883B /* SmartPlaylistMatchedCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F468B9E87707192F7A62AC6 /* SmartPlaylistMatchedCache.swift */; };
+		C519C580B10DE35CC04D54F4 /* TVStore+CloudSnapshotRetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7465C6F4D245EC8685425BD /* TVStore+CloudSnapshotRetry.swift */; };
 		C5346EB09C77601D2DB0A929 /* ContentView+SubpaneReadiness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B0634AF2F559B1F3066DA3D /* ContentView+SubpaneReadiness.swift */; };
 		C53A1E3453386BE9FE04E505 /* WordAlignmentModelControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D345F689CCCB0088F635F7 /* WordAlignmentModelControls.swift */; };
 		C54050CFA31A717EC562EAE8 /* WiFiTransferLibraryIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = F61F79346F04B370CFC43F13 /* WiFiTransferLibraryIndex.swift */; };
@@ -5378,6 +5380,7 @@
 		704D629527CC26A59E4AA639 /* ListeningWidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningWidgetSnapshot.swift; sourceTree = "<group>"; };
 		7055A57791FBA3BEF55F6221 /* LibraryIconSettingsSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryIconSettingsSections.swift; sourceTree = "<group>"; };
 		706956FFD4F6B3E0F21B65E2 /* SourceConnectionRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceConnectionRouterTests.swift; sourceTree = "<group>"; };
+		706E2653AA07DEF3F81B3FA5 /* TVCloudSnapshotRetryPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVCloudSnapshotRetryPolicy.swift; sourceTree = "<group>"; };
 		70995769C2339FBC71FD4F36 /* LibrarySearchIndex+CatalogPreparation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibrarySearchIndex+CatalogPreparation.swift"; sourceTree = "<group>"; };
 		70AF95E5E81784D9E3FB8D36 /* ListeningStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningStatsView.swift; sourceTree = "<group>"; };
 		70CEE47ECC2F61C3EB617AF3 /* pl */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = pl; path = pl.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -6734,6 +6737,7 @@
 		F7207854EB90E9D14B6CA1F3 /* LibrarySnapshotSync+StreamingReceive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibrarySnapshotSync+StreamingReceive.swift"; sourceTree = "<group>"; };
 		F73C1C0218EC776BDE0ED4B1 /* MusicLibrary+PortableSnapshotPreparation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MusicLibrary+PortableSnapshotPreparation.swift"; sourceTree = "<group>"; };
 		F743ACD774A60BB5A5DF1BE3 /* ScrobbleCredentialAvailabilityPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrobbleCredentialAvailabilityPolicy.swift; sourceTree = "<group>"; };
+		F7465C6F4D245EC8685425BD /* TVStore+CloudSnapshotRetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TVStore+CloudSnapshotRetry.swift"; sourceTree = "<group>"; };
 		F754A142263E60B3A764A992 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		F754C598756C8765EEDF0B93 /* ImmersiveEffectEntryPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveEffectEntryPolicy.swift; sourceTree = "<group>"; };
 		F79D31F8D7A9471678BFE366 /* CarPlaySettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySettingsStore.swift; sourceTree = "<group>"; };
@@ -7856,6 +7860,7 @@
 				EFF9D89E539676A1A4427003 /* TVStore+CatalogBrowse.swift */,
 				0B983800E91B0D34B21697A3 /* TVStore+CatalogBrowseRevision.swift */,
 				38876E4619D96AB7D86233BC /* TVStore+CatalogMaintenance.swift */,
+				F7465C6F4D245EC8685425BD /* TVStore+CloudSnapshotRetry.swift */,
 				F8E29CBD10FEC7A67B8DAAA1 /* TVStore+CustomHeaders.swift */,
 				84DC4057DB3739DC78270429 /* TVStore+RecentlyAddedAlbums.swift */,
 				8D6DFB2A327EAB97BC58ADC8 /* TVStore+SleepTimer.swift */,
@@ -10329,6 +10334,7 @@
 				7741BD8606B3341D75EC2031 /* TingReaderFavoriteReconciliation.swift */,
 				5D70535C9AFFD59F478AD5D9 /* TingReaderServiceClient.swift */,
 				D80848CC36941949E56DD1C1 /* TingReaderStreamResolver.swift */,
+				706E2653AA07DEF3F81B3FA5 /* TVCloudSnapshotRetryPolicy.swift */,
 				7C7AA7CCA81AD3F717DE3423 /* TVSnapshotRowSelection.swift */,
 				D7FD80E79A00801D898E32CA /* UgreenStreamResolver.swift */,
 			);
@@ -12239,6 +12245,7 @@
 				D4BA7D2927A0037D9895C527 /* SynologyQuickConnectResolver.swift in Sources */,
 				548B2F51A1FD55FC79DE5C9B /* SynologyStreamResolver.swift in Sources */,
 				5142B5F7E5DF6D6B6154A8F6 /* TTMLLyricsSerializer.swift in Sources */,
+				79692A75CB1924FAA951A681 /* TVCloudSnapshotRetryPolicy.swift in Sources */,
 				15B66F653860A0FEEBCB83BC /* TVDecodedTemporaryFilePolicy.swift in Sources */,
 				8A7433BC2DEDD3AF738B3C17 /* TVHomeHeroPolicy.swift in Sources */,
 				B367AEA8A17E78499F2F52F5 /* TVHomeSectionConfiguration.swift in Sources */,
@@ -13762,6 +13769,7 @@
 				6C6FADAB0A8B78495785A6D5 /* TVStore+CatalogBrowse.swift in Sources */,
 				560529A49EE7EB5FB4A8DC0D /* TVStore+CatalogBrowseRevision.swift in Sources */,
 				CFCA59302DB22ECC209325C0 /* TVStore+CatalogMaintenance.swift in Sources */,
+				C519C580B10DE35CC04D54F4 /* TVStore+CloudSnapshotRetry.swift in Sources */,
 				BCEDEAAFD3B6BF5B7780BBCC /* TVStore+CustomHeaders.swift in Sources */,
 				FF7250D994D365404F2BE383 /* TVStore+RecentlyAddedAlbums.swift in Sources */,
 				7CCBBAC5687F575024E99733 /* TVStore+SleepTimer.swift in Sources */,

@@ -1096,3 +1096,5 @@
 "server_identity_diag_match" = "Це той самий сервер, що й раніше.";
 "server_identity_diag_mismatch_suggestion" = "Якщо ви замінили або перевстановили сервер, виберіть «Довіряти цьому серверу» в джерелі. Інакше підключіться зі своєї мережі або через публічну адресу.";
 "album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Медіатеки ще немає в iCloud. Відкрийте Primuse на iPhone або Mac, щоб завершити вивантаження, — Apple TV отримає її автоматично.";
+"ext.tv.settings.snapshotMissing" = "В iCloud ще немає медіатеки — відкрийте Primuse на iPhone або Mac для вивантаження";
