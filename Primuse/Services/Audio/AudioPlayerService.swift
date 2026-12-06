@@ -1447,6 +1447,7 @@ final class AudioPlayerService {
         musicSessionMemoryStore: MusicSessionMemoryStore = .shared,
         queueBookmarkStore: QueueBookmarkStore = .shared,
         mediaRemote: any MediaRemoteControlling = SystemMediaRemoteClient(),
+        audioEngine: AudioEngine = AudioEngine(),
         activateAudioSession: @escaping @MainActor (Bool) throws -> Void = {
             try AudioSessionManager.shared.requirePlaybackSession(reacquiringLocalRouteFocus: $0)
         }
@@ -1465,7 +1466,7 @@ final class AudioPlayerService {
             store: playbackSessionStore
         )
         self.activateAudioSession = activateAudioSession
-        audioEngine = AudioEngine()
+        self.audioEngine = audioEngine
         equalizerService = EqualizerService(audioEngine: audioEngine, outputMode: playbackSettings.outputMode)
         audioEffectsService = AudioEffectsService(audioEngine: audioEngine, settingsStore: playbackSettings)
         musicHapticsEngine = MusicHapticsEngine()
@@ -6949,7 +6950,7 @@ extension AudioPlayerService {
                 throw AudioDecoderError.decodingFailed("Audio engine not ready")
             }
 
-            try audioEngine.start()
+            try startOutputEngine(dsdMode: activeDSDMode)
 
             // Reset volume immediately; apply ReplayGain asynchronously after playback starts
             audioEngine.resetPlayerVolume()
@@ -7627,10 +7628,8 @@ extension AudioPlayerService {
                 error: error
             ) == .preserveCurrentItem {
                 plog("⏸️ Playback preparation unavailable; keeping '\(song.title)': \(error)")
-                suspendPlaybackPreservingSelection(
-                    reason: "playback-preparation-unavailable",
-                    resumeTime: currentTime
-                )
+                suspendPlaybackPreservingSelection(reason: "playback-preparation-unavailable", resumeTime: currentTime)
+                if error is PlaybackAudioSessionFailure { showAudioOutputUnavailable() }
                 return
             }
             plog("⚠️ Playback error for '\(song.title)': \(error.localizedDescription)")

@@ -1338,7 +1338,7 @@ extension AudioPlayerService {
                     republishNowPlayingSurfaces()
                     return
                 }
-                try audioEngine.start()
+                try startOutputEngine(dsdMode: activeDSDPlaybackMode)
 
                 let settings = playbackSettings.snapshot()
                 if shouldApplyReplayGain(settings) {
@@ -1844,10 +1844,8 @@ extension AudioPlayerService {
                 plog("Seek error: \(error)")
                 guard !Task.isCancelled, playID == id else { return }
                 if error is PlaybackAudioSessionFailure {
-                    suspendPlaybackPreservingSelection(
-                        reason: "audio-session-unavailable-during-seek",
-                        resumeTime: targetTime
-                    )
+                    suspendPlaybackPreservingSelection(reason: "audio-session-unavailable-during-seek", resumeTime: targetTime)
+                    showAudioOutputUnavailable()
                     return
                 }
                 let remoteFailure = (error as? PlaybackConnectivityFailure)?.failure

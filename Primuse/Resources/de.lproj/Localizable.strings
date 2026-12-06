@@ -1173,6 +1173,7 @@
 "playlist_unreachable_notice" = "Einige Titel stammen aus einer Quelle, die im aktuellen Netzwerk nicht erreichbar ist. Nicht auf dieses Gerät geladene Titel lassen sich vorerst nicht abspielen.";
 "playlist_unreachable_offline_hint_format" = "Aktiviere „%@“, dann werden die Titel automatisch geladen, sobald die Quelle erreichbar ist, und lassen sich in jedem Netzwerk abspielen.";
 "playback_error_decode" = "Dieser Titel kann nicht wiedergegeben werden";
+"playback_error_audio_output" = "Die Audioausgabe kann gerade nicht starten. Vielleicht wird sie von einem Anruf oder einer anderen App genutzt, oder die Kopfhörer sind nicht richtig verbunden. Verbinde die Kopfhörer neu oder versuche es in Kürze erneut.";
 "playback_error_format" = "Nicht unterstütztes Audioformat";
 "playback_error_apple_music_generic" = "Apple Music kann die Wiedergabe gerade nicht starten. Versuche es in Kürze erneut. Falls das Problem weiterhin besteht, prüfe, ob der Titel in der Musik-App abgespielt werden kann.";
 "playback_error_apple_music_authentication" = "Die Apple Music-Wiedergabesitzung konnte nicht authentifiziert werden. Prüfe, ob dein Account in der Musik-App Musik abspielen kann, und beende und öffne Primuse dann vollständig neu.";

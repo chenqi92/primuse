@@ -1173,6 +1173,7 @@
 "playlist_unreachable_notice" = "Certains morceaux proviennent d’une source injoignable sur le réseau actuel. Ceux qui ne sont pas téléchargés sur cet appareil ne peuvent pas être lus pour le moment.";
 "playlist_unreachable_offline_hint_format" = "Activez « %@ » : les morceaux seront téléchargés automatiquement dès que la source sera joignable et pourront être lus sur n’importe quel réseau.";
 "playback_error_decode" = "Lecture de ce morceau impossible";
+"playback_error_audio_output" = "La sortie audio ne peut pas démarrer pour le moment. Un appel ou une autre app l’utilise peut-être, ou votre casque est mal connecté. Reconnectez votre casque ou réessayez dans un instant.";
 "playback_error_format" = "Format audio non pris en charge";
 "playback_error_apple_music_generic" = "Apple Music ne peut pas lancer la lecture pour le moment. Réessayez dans un instant. Si le problème persiste, vérifiez que le morceau peut être lu dans l’app Musique.";
 "playback_error_apple_music_authentication" = "Apple Music n’a pas pu authentifier la session de lecture. Vérifiez que votre compte peut lire de la musique dans l’app Musique, puis fermez complètement Primuse et rouvrez-la.";

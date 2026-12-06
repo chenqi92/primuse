@@ -2703,6 +2703,7 @@
 "playback_icloud_error_offline" = "เพลงนี้ยังอยู่ใน iCloud และดาวน์โหลดไม่ได้เมื่อไม่มีการเชื่อมต่อเครือข่าย";
 "playback_icloud_error_download" = "ดาวน์โหลดเพลงนี้จาก iCloud ไม่ได้ ลองอีกครั้งภายหลัง หรือดาวน์โหลดจาก iCloud Drive ก่อน";
 "playback_error_decode" = "ไม่สามารถเล่นแทร็กนี้ได้";
+"playback_error_audio_output" = "ไม่สามารถเริ่มเอาต์พุตเสียงได้ในขณะนี้ อาจมีการโทรหรือแอปอื่นใช้งานอยู่ หรือหูฟังเชื่อมต่อไม่ถูกต้อง โปรดเชื่อมต่อหูฟังใหม่หรือลองอีกครั้งในอีกสักครู่";
 "playback_error_format" = "รูปแบบเสียงที่ไม่รองรับ";
 "playback_error_source_disabled" = "แหล่งเพลงนี้ถูกปิดใช้งาน";
 "playback_error_source_unreachable_format" = "ไม่สามารถเชื่อมต่อ “%@” บนเครือข่ายนี้ได้";

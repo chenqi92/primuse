@@ -908,6 +908,7 @@
 "playlist_unreachable_notice" = "Some songs come from a source that can’t be reached on the current network. Those not downloaded to this device can’t play for now.";
 "playlist_unreachable_offline_hint_format" = "Turn on “%@” and the songs download automatically once the source is reachable, so they play on any network.";
 "playback_error_decode" = "Cannot play this track";
+"playback_error_audio_output" = "Audio output can't start right now. A call or another app may be using it, or your headphones may not be connected properly. Reconnect your headphones or try again shortly.";
 "playback_error_format" = "Unsupported audio format";
 "playback_error_apple_music_generic" = "Apple Music couldn't start playback right now. Try again shortly. If the problem persists, check that the song plays in the Music app.";
 "playback_error_apple_music_authentication" = "Apple Music could not authenticate the playback session. Confirm that your account can play music in the Music app, then fully close and reopen Primuse.";

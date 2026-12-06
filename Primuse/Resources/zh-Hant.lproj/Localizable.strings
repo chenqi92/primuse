@@ -887,6 +887,7 @@
 "playlist_unreachable_notice" = "部分歌曲來自目前網路無法連線的音樂來源，沒有下載到本機的暫時無法播放。";
 "playlist_unreachable_offline_hint_format" = "開啟「%@」，連上之後會自動下載，以後在任何網路都能播放。";
 "playback_error_decode" = "無法播放此曲目";
+"playback_error_audio_output" = "音訊輸出暫時無法啟動，可能正被通話或其他 App 佔用，或耳機連接異常。請重新連接耳機或稍後再試。";
 "playback_error_format" = "不支援的音訊格式";
 "playback_error_apple_music_generic" = "Apple Music 暫時無法播放，請稍後再試。若問題持續，請在「音樂」App 中確認該歌曲可以播放。";
 "playback_error_apple_music_authentication" = "Apple Music 播放工作階段驗證失敗。請在「音樂」App 中確認帳號能正常播放，然後完全結束並重新開啟 Primuse。";

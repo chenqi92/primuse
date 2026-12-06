@@ -2144,6 +2144,7 @@
 "initial_path" = "İlk Yol";
 "directory_cover_count_format" = "%d kapakları";
 "playback_error_decode" = "Bu parça çalınamıyor";
+"playback_error_audio_output" = "Ses çıkışı şu anda başlatılamıyor. Bir arama veya başka bir uygulama kullanıyor olabilir ya da kulaklık düzgün bağlı olmayabilir. Kulaklığı yeniden bağlayın veya kısa bir süre sonra tekrar deneyin.";
 "Click to switch · Drag the slider below to make it custom" = "Geçiş yapmak için tıklayın · Özelleştirmek için aşağıdaki kaydırıcıyı sürükleyin";
 "yearly_wrapped_brand" = "Primuse Sarılmış";
 "relay_import_ready" = "Orijinal ses bu cihazdaki Yerel Müzik'e eklenecektir.";

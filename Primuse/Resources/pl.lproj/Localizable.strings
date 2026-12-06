@@ -2703,6 +2703,7 @@
 "playback_icloud_error_offline" = "Ten utwór jest jeszcze w iCloud i nie można go pobrać bez połączenia z siecią.";
 "playback_icloud_error_download" = "Nie udało się pobrać tego utworu z iCloud. Spróbuj ponownie później lub najpierw pobierz go z iCloud Drive.";
 "playback_error_decode" = "Nie można odtworzyć tego utworu";
+"playback_error_audio_output" = "Nie można teraz uruchomić wyjścia audio. Może korzysta z niego połączenie lub inna aplikacja albo słuchawki są źle podłączone. Podłącz słuchawki ponownie lub spróbuj za chwilę.";
 "playback_error_format" = "Nieobsługiwany format audio";
 "playback_error_source_disabled" = "To źródło muzyki jest wyłączone";
 "playback_error_source_unreachable_format" = "Nie można połączyć się z „%@” w tej sieci";

@@ -923,6 +923,7 @@
 "playlist_unreachable_notice" = "部分歌曲来自当前网络连不上的音乐源，没有下载到本机的暂时无法播放。";
 "playlist_unreachable_offline_hint_format" = "打开「%@」，连上之后会自动下载，以后在任何网络都能播放。";
 "playback_error_decode" = "无法播放此曲目";
+"playback_error_audio_output" = "音频输出暂时无法启动，可能正被通话或其他 App 占用，或耳机连接异常。请重新连接耳机或稍后再试。";
 "playback_error_format" = "不支持的音频格式";
 "playback_error_apple_music_generic" = "Apple Music 暂时无法播放，请稍后重试。若问题持续，请在“音乐”App 中确认该歌曲可以播放。";
 "playback_error_apple_music_authentication" = "Apple Music 播放会话认证失败。请在“音乐”App 中确认账号能正常播放，然后完全退出并重新打开 Primuse。";

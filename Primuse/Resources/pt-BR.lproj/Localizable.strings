@@ -2703,6 +2703,7 @@
 "playback_icloud_error_offline" = "Esta música ainda está no iCloud e não pode ser baixada sem conexão de rede.";
 "playback_icloud_error_download" = "Não foi possível baixar esta música do iCloud. Tente novamente mais tarde ou baixe-a primeiro pelo iCloud Drive.";
 "playback_error_decode" = "Não é possível reproduzir esta faixa";
+"playback_error_audio_output" = "A saída de áudio não pode ser iniciada agora. Uma ligação ou outro app pode estar usando-a, ou os fones podem não estar bem conectados. Reconecte os fones ou tente novamente em instantes.";
 "playback_error_format" = "Formato de áudio não suportado";
 "playback_error_source_disabled" = "Esta fonte de música está desativada";
 "playback_error_source_unreachable_format" = "Não é possível acessar “%@” nesta rede";
