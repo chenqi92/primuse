@@ -402,9 +402,12 @@ struct MiniPlayerSwipeContent: View {
 final class MiniPlayerSwipeFeedback {
     private(set) var offset: CGFloat = 0
     private(set) var hint: MiniPlayerSwipeAction?
-    @ObservationIgnored private var tracker = MiniPlayerSwipeTracker()
+    @ObservationIgnored private var tracker: MiniPlayerSwipeTracker
 
-    init() {}
+    /// 播放页封面横滑切歌也用它(`NowPlayingArtworkSwipe`),只是门槛不同。
+    init(metrics: TrackSwipeMetrics = .miniPlayer) {
+        tracker = MiniPlayerSwipeTracker(metrics: metrics)
+    }
 }
 
 extension MiniPlayerSwipeFeedback {

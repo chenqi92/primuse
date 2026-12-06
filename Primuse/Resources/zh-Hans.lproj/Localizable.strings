@@ -7742,7 +7742,7 @@
 "player_carousel_title" = "转轮切换";
 "player_carousel_subtitle" = "左右滑动播放页，转到调音、发现、接下来、舞台几个面";
 "player_carousel_enabled" = "启用转轮切换";
-"player_carousel_footer" = "打开后，在音乐播放页的封面区域左右滑动，即可转到两侧的面。每一面右上角的展开键或双指张开会进入这一面自己的全屏；打开了「横屏时进入全屏」时，转横屏也一样。仅在 iPhone 与 iPad 竖屏的音乐播放页可用。";
+"player_carousel_footer" = "打开后，在音乐播放页的封面区域左右滑动，即可转到两侧的面。每一面右上角的展开键或双指张开会进入这一面自己的全屏；打开了「横屏时进入全屏」时，转横屏也一样。仅在 iPhone 与 iPad 竖屏的音乐播放页可用。关闭时，在封面区域左右滑动切换下一首或上一首。";
 "player_carousel_leading" = "左侧（向右滑动）";
 "player_carousel_trailing" = "右侧（向左滑动）";
 "player_carousel_order_hint %lld" = "离播放器最近的排在最上面，每侧最多 %lld 个界面。";

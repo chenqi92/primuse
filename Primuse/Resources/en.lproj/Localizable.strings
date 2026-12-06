@@ -7411,7 +7411,7 @@
 "player_carousel_title" = "Player Carousel";
 "player_carousel_subtitle" = "Swipe the player sideways to reach Sound, Explore, Up Next and Stage";
 "player_carousel_enabled" = "Swipe Between Player Pages";
-"player_carousel_footer" = "When on, swipe left or right over the artwork in the music player to turn to the faces on either side. The expand button at the top right of each face, or a pinch outward, opens that face’s own full screen; with Full screen in landscape on, turning the phone sideways does the same. Available in the portrait music player on iPhone and iPad.";
+"player_carousel_footer" = "When on, swipe left or right over the artwork in the music player to turn to the faces on either side. The expand button at the top right of each face, or a pinch outward, opens that face’s own full screen; with Full screen in landscape on, turning the phone sideways does the same. Available in the portrait music player on iPhone and iPad. When off, swiping left or right over the artwork skips to the next or previous song.";
 "player_carousel_leading" = "Left Side (Swipe Right)";
 "player_carousel_trailing" = "Right Side (Swipe Left)";
 "player_carousel_order_hint %lld" = "The page nearest the player is listed first. Up to %lld pages on each side.";

@@ -120,6 +120,34 @@ struct MiniPlayerSwipePolicyTests {
         #expect(!changed10)
     }
 
+    @Test("The player artwork needs the immersive player's longer swipe and gives more follow")
+    func playerArtworkMetrics() {
+        let artwork = TrackSwipeMetrics.playerArtwork
+        #expect(MiniPlayerSwipePolicy.action(for: sample(x: -60)) == .next)
+        #expect(MiniPlayerSwipePolicy.action(for: sample(x: -60), metrics: artwork) == nil)
+        #expect(MiniPlayerSwipePolicy.action(for: sample(x: -72), metrics: artwork) == .next)
+        #expect(MiniPlayerSwipePolicy.action(for: sample(x: 72), metrics: artwork) == .previous)
+        #expect(MiniPlayerSwipePolicy.action(for: sample(x: -24, velocityX: -900), metrics: artwork) == nil)
+        #expect(MiniPlayerSwipePolicy.action(for: sample(x: -30, velocityX: -900), metrics: artwork) == .next)
+        #expect(MiniPlayerSwipePolicy.action(for: sample(x: -90, y: 80), metrics: artwork) == nil)
+        #expect(MiniPlayerSwipePolicy.action(for: sample(x: 90, startX: 10), metrics: artwork) == nil)
+        #expect(MiniPlayerSwipePolicy.feedbackOffset(for: sample(x: -400), reduceMotion: false, metrics: artwork) == -28)
+        #expect(MiniPlayerSwipePolicy.feedbackOffset(for: sample(x: -400), reduceMotion: true, metrics: artwork) == 0)
+    }
+
+    @Test("A tracker keeps its metrics across drags")
+    func trackerKeepsMetrics() {
+        var tracker = MiniPlayerSwipeTracker(metrics: .playerArtwork)
+        tracker.track(sample(x: -400), reduceMotion: false, allowsSwipe: { true })
+        #expect(tracker.offset == -28)
+        #expect(tracker.finish(sample(x: -60), allowsSwipe: { true }) == nil)
+        #expect(tracker == MiniPlayerSwipeTracker(metrics: .playerArtwork))
+        tracker.track(sample(x: -400), reduceMotion: false, allowsSwipe: { true })
+        tracker.reset()
+        #expect(tracker.metrics == .playerArtwork)
+        #expect(MiniPlayerSwipeTracker().metrics == .miniPlayer)
+    }
+
     private func sample(
         x: Double,
         y: Double = 0,

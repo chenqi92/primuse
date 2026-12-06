@@ -7555,7 +7555,7 @@
 "player_carousel_title" = "Carrusel del reproductor";
 "player_carousel_subtitle" = "Desliza el reproductor hacia los lados para ir a Sonido, Explorar, A continuación y Escenario";
 "player_carousel_enabled" = "Deslizar entre páginas del reproductor";
-"player_carousel_footer" = "Al activarlo, desliza a la izquierda o a la derecha sobre la portada en el reproductor de música para pasar a las caras de cada lado. El botón de ampliar arriba a la derecha de cada cara, o separar dos dedos, abre la pantalla completa propia de esa cara; si “Pantalla completa en horizontal” está activado, girar el dispositivo hace lo mismo. Disponible en el reproductor de música en vertical en iPhone y iPad.";
+"player_carousel_footer" = "Al activarlo, desliza a la izquierda o a la derecha sobre la portada en el reproductor de música para pasar a las caras de cada lado. El botón de ampliar arriba a la derecha de cada cara, o separar dos dedos, abre la pantalla completa propia de esa cara; si “Pantalla completa en horizontal” está activado, girar el dispositivo hace lo mismo. Disponible en el reproductor de música en vertical en iPhone y iPad. Si está desactivado, desliza a la izquierda o a la derecha sobre la portada para pasar a la canción siguiente o anterior.";
 "player_carousel_leading" = "Lado izquierdo (desliza a la derecha)";
 "player_carousel_trailing" = "Lado derecho (desliza a la izquierda)";
 "player_carousel_order_hint %lld" = "La página más cercana al reproductor aparece primero. Hasta %lld páginas por lado.";

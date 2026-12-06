@@ -7555,7 +7555,7 @@
 "player_carousel_title" = "Oynatıcı Atlıkarıncası";
 "player_carousel_subtitle" = "Ses, Keşfet, Sıradaki ve Sahne için oynatıcıyı yana kaydırın";
 "player_carousel_enabled" = "Oynatıcı sayfaları arasında kaydır";
-"player_carousel_footer" = "Açıkken, müzik oynatıcıda kapak görselinin üzerinde sola veya sağa kaydırarak iki yandaki yüzlere geçin. Her yüzün sağ üstündeki büyüt düğmesi ya da iki parmakla açma, o yüzün kendi tam ekranını açar; “Yatayda tam ekran” açıksa cihazı yan çevirmek de aynısını yapar. iPhone ve iPad’de dikey müzik oynatıcıda kullanılabilir.";
+"player_carousel_footer" = "Açıkken, müzik oynatıcıda kapak görselinin üzerinde sola veya sağa kaydırarak iki yandaki yüzlere geçin. Her yüzün sağ üstündeki büyüt düğmesi ya da iki parmakla açma, o yüzün kendi tam ekranını açar; “Yatayda tam ekran” açıksa cihazı yan çevirmek de aynısını yapar. iPhone ve iPad’de dikey müzik oynatıcıda kullanılabilir. Kapalıyken kapak üzerinde sola veya sağa kaydırmak sonraki ya da önceki şarkıya geçer.";
 "player_carousel_leading" = "Sol taraf (sağa kaydırın)";
 "player_carousel_trailing" = "Sağ taraf (sola kaydırın)";
 "player_carousel_order_hint %lld" = "Oynatıcıya en yakın sayfa en üstte listelenir. Her tarafta en fazla %lld sayfa.";

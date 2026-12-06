@@ -5207,6 +5207,17 @@ struct NowPlayingView: View {
                             )
                         }
                     }
+                    #if os(iOS)
+                    // 转轮关着时封面那一块横滑切歌:和转轮同一块起手区域、同样的生效条件,开着时那一下归转面。
+                    .modifier(NowPlayingArtworkSwipe(
+                        isEnabled: !usesPlayerCarousel, containerWidth: geo.size.width,
+                        region: carouselPlayerSwipeRegion(geo: geo, artSize: artSize)
+                    ) { [lyricsPresentation] in
+                        carouselIsActive(playerLayoutMode: playerLayoutMode, landscapeMode: landscapeMode, arrangement: arrangement,
+                                         usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton, toolColumnEdge: barLayout.keepsClearOf)
+                            && !lyricsPresentation.isVisible
+                    })
+                    #endif
                     .onChange(of: canSplit, initial: true) { _, split in
                         isPlayerSplit = split
                     }

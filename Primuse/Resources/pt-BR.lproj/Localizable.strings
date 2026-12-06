@@ -7555,7 +7555,7 @@
 "player_carousel_title" = "Carrossel do player";
 "player_carousel_subtitle" = "Deslize o player para os lados para acessar Som, Explorar, A seguir e Palco";
 "player_carousel_enabled" = "Deslizar entre páginas do player";
-"player_carousel_footer" = "Quando ativado, deslize para a esquerda ou para a direita sobre a capa no player de música para ir às faces de cada lado. O botão de ampliar no canto superior direito de cada face, ou afastar dois dedos, abre a tela cheia própria daquela face; com “Tela cheia na horizontal” ativado, girar o aparelho faz o mesmo. Disponível no player de música na vertical no iPhone e iPad.";
+"player_carousel_footer" = "Quando ativado, deslize para a esquerda ou para a direita sobre a capa no player de música para ir às faces de cada lado. O botão de ampliar no canto superior direito de cada face, ou afastar dois dedos, abre a tela cheia própria daquela face; com “Tela cheia na horizontal” ativado, girar o aparelho faz o mesmo. Disponível no player de música na vertical no iPhone e iPad. Quando desativado, deslizar para a esquerda ou para a direita sobre a capa passa para a música seguinte ou anterior.";
 "player_carousel_leading" = "Lado esquerdo (deslize para a direita)";
 "player_carousel_trailing" = "Lado direito (deslize para a esquerda)";
 "player_carousel_order_hint %lld" = "A página mais próxima do player aparece primeiro. Até %lld páginas de cada lado.";

@@ -7649,7 +7649,7 @@
 "player_carousel_title" = "Player-Karussell";
 "player_carousel_subtitle" = "Im Player seitlich wischen, um Klang, Entdecken, Als Nächstes und Bühne zu öffnen";
 "player_carousel_enabled" = "Zwischen Player-Seiten wischen";
-"player_carousel_footer" = "Wenn aktiviert, wischst du im Musik-Player über dem Cover nach links oder rechts, um zu den Seiten daneben zu wechseln. Die Erweitern-Taste oben rechts auf jeder Seite oder ein Aufziehen mit zwei Fingern öffnet das eigene Vollbild dieser Seite; ist „Im Querformat Vollbild“ aktiv, gilt das auch beim Drehen. Verfügbar im Musik-Player im Hochformat auf iPhone und iPad.";
+"player_carousel_footer" = "Wenn aktiviert, wischst du im Musik-Player über dem Cover nach links oder rechts, um zu den Seiten daneben zu wechseln. Die Erweitern-Taste oben rechts auf jeder Seite oder ein Aufziehen mit zwei Fingern öffnet das eigene Vollbild dieser Seite; ist „Im Querformat Vollbild“ aktiv, gilt das auch beim Drehen. Verfügbar im Musik-Player im Hochformat auf iPhone und iPad. Ist es aus, wechselt ein Wischen nach links oder rechts über das Cover zum nächsten oder vorherigen Titel.";
 "player_carousel_leading" = "Linke Seite (nach rechts wischen)";
 "player_carousel_trailing" = "Rechte Seite (nach links wischen)";
 "player_carousel_order_hint %lld" = "Die Seite direkt neben dem Player steht oben. Bis zu %lld Seiten je Richtung.";

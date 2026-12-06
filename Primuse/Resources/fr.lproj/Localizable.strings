@@ -7649,7 +7649,7 @@
 "player_carousel_title" = "Carrousel du lecteur";
 "player_carousel_subtitle" = "Balayez le lecteur sur le côté pour accéder à Son, Découvrir, À suivre et Scène";
 "player_carousel_enabled" = "Balayer entre les pages du lecteur";
-"player_carousel_footer" = "Lorsque cette option est activée, balayez vers la gauche ou la droite sur la pochette du lecteur de musique pour passer aux faces de chaque côté. Le bouton d’agrandissement en haut à droite de chaque face, ou un écartement à deux doigts, ouvre le plein écran propre à cette face ; si « Plein écran en paysage » est activé, tourner l’appareil fait de même. Disponible dans le lecteur de musique en mode portrait sur iPhone et iPad.";
+"player_carousel_footer" = "Lorsque cette option est activée, balayez vers la gauche ou la droite sur la pochette du lecteur de musique pour passer aux faces de chaque côté. Le bouton d’agrandissement en haut à droite de chaque face, ou un écartement à deux doigts, ouvre le plein écran propre à cette face ; si « Plein écran en paysage » est activé, tourner l’appareil fait de même. Disponible dans le lecteur de musique en mode portrait sur iPhone et iPad. Désactivé, un balayage vers la gauche ou la droite sur la pochette passe au morceau suivant ou précédent.";
 "player_carousel_leading" = "Côté gauche (balayer vers la droite)";
 "player_carousel_trailing" = "Côté droit (balayer vers la gauche)";
 "player_carousel_order_hint %lld" = "La page la plus proche du lecteur est en premier. Jusqu’à %lld pages de chaque côté.";

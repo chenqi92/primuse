@@ -7555,7 +7555,7 @@
 "player_carousel_title" = "Karuzela odtwarzacza";
 "player_carousel_subtitle" = "Przesuń odtwarzacz w bok, aby przejść do Dźwięku, Odkrywania, Dalej i Sceny";
 "player_carousel_enabled" = "Przesuwanie między stronami odtwarzacza";
-"player_carousel_footer" = "Po włączeniu przesuń w lewo lub w prawo nad okładką w odtwarzaczu muzyki, aby przejść do ścian po obu stronach. Przycisk powiększenia w prawym górnym rogu każdej ściany lub rozsunięcie dwóch palców otwiera jej własny pełny ekran; gdy włączone jest „Pełny ekran w poziomie”, to samo dzieje się po obróceniu. Dostępne w odtwarzaczu muzyki w orientacji pionowej na iPhonie i iPadzie.";
+"player_carousel_footer" = "Po włączeniu przesuń w lewo lub w prawo nad okładką w odtwarzaczu muzyki, aby przejść do ścian po obu stronach. Przycisk powiększenia w prawym górnym rogu każdej ściany lub rozsunięcie dwóch palców otwiera jej własny pełny ekran; gdy włączone jest „Pełny ekran w poziomie”, to samo dzieje się po obróceniu. Dostępne w odtwarzaczu muzyki w orientacji pionowej na iPhonie i iPadzie. Gdy jest wyłączone, przesunięcie w lewo lub w prawo po okładce przełącza na następny lub poprzedni utwór.";
 "player_carousel_leading" = "Lewa strona (przesuń w prawo)";
 "player_carousel_trailing" = "Prawa strona (przesuń w lewo)";
 "player_carousel_order_hint %lld" = "Strona najbliżej odtwarzacza jest na górze. Maksymalnie %lld stron z każdej strony.";
