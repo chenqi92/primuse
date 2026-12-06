@@ -88,6 +88,8 @@ struct CachedArtworkView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.reportsArtworkImage) private var reportsArtworkImage
     @Environment(\.motionCoverLookupEnabled) private var motionCoverLookupEnabled
+    @Environment(\.tracksArtworkScrollVisibility) private var environmentTracksScrollVisibility
+    private var effectiveTracksScrollVisibility: Bool { tracksScrollVisibility && environmentTracksScrollVisibility }
     // 不用 @AppStorage: 每张封面四个偏好观察者, 一屏几十张, 任何一处写偏好都要全部醒来一遍。
     // 见 `AnimatedArtworkPreferences`。
     private var animatedArtworkEnabled: Bool { AnimatedArtworkPreferences.shared.animatedArtworkEnabled }
@@ -439,7 +441,7 @@ struct CachedArtworkView: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             if artistID != nil { artistAuthorization = MusicAuthorization.currentStatus == .authorized }
-            if !tracksScrollVisibility, displayedImage == nil, !hasNoArtworkSource { cacheInvalidationRevision &+= 1 }
+            if !effectiveTracksScrollVisibility, displayedImage == nil, !hasNoArtworkSource { cacheInvalidationRevision &+= 1 }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate)) { note in
             guard shouldReload(after: note) else { return }
@@ -482,13 +484,9 @@ struct CachedArtworkView: View {
         }
         .onAppear { isArtworkVisible = true }
         #if os(macOS)
-        .if(tracksScrollVisibility) { view in
+        .if(effectiveTracksScrollVisibility) { view in
             view.onScrollVisibilityChange(threshold: 0.01) { visible in
-                if visible {
-                    isArtworkVisible = true
-                } else {
-                    releaseStaticArtwork()
-                }
+                if visible { isArtworkVisible = true } else { releaseStaticArtwork() }
             }
         }
         #endif
@@ -549,13 +547,13 @@ struct CachedArtworkView: View {
                 appleMusicArtworkView(artwork)
             }
         } else if let image = displayedImage {
-            if tracksScrollVisibility {
+            if effectiveTracksScrollVisibility {
                 decodedArtwork(image).id(artworkGeneration).pmFadeTransition()
             } else {
                 decodedArtwork(image)
             }
         } else if showsPlaceholder && (placeholderRevealed || hasNoArtworkSource) {
-            if tracksScrollVisibility { placeholderView.pmFadeTransition() } else { placeholderView }
+            if effectiveTracksScrollVisibility { placeholderView.pmFadeTransition() } else { placeholderView }
         } else {
             Color.clear
         }
@@ -1715,7 +1713,7 @@ struct CachedArtworkView: View {
     private func loadImage(for identity: String, taskIdentity: String) async {
         guard isArtworkVisible, !Task.isCancelled else { return }
         let key = cacheKey
-        if !tracksScrollVisibility, !crossfadesArtwork, !holdsPreviousArtwork, !placeholderRevealed,
+        if !effectiveTracksScrollVisibility, !crossfadesArtwork, !holdsPreviousArtwork, !placeholderRevealed,
            decodedArtworkState.image == nil, !key.isEmpty, !hasNoArtworkSource, appleMusicArtwork == nil,
            let cached = Self.memoryCache.object(forKey: key as NSString) {
             decodedArtworkState.image = cached; decodedArtworkState.cachedIdentity = artworkContentIdentity
