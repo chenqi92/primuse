@@ -510,6 +510,10 @@ struct SongCommentsSheet: View {
                 onSelectServer: { serverID in
                     session.selectedServerID = serverID
                     session.load(query: query, store: serverStore, forceRefresh: true)
+                },
+                onManageServers: {
+                    pendingSettingID = SongCommentsEntry.serviceSettingID
+                    dismiss()
                 }
             )
             .padding(.horizontal, 18)
@@ -666,7 +670,8 @@ struct NowPlayingCarouselCommentsFace: View {
                 onSelectServer: { serverID in
                     session.selectedServerID = serverID
                     session.load(query: query, store: serverStore, forceRefresh: true)
-                }
+                },
+                onManageServers: { SettingsNavigation.shared.open(SongCommentsEntry.serviceSettingID) }
             )
 
             if let total = session.totalCount, total > 0 {
