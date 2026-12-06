@@ -8622,7 +8622,7 @@ extension TVStore {
     /// 换到一集时找它的章节:feed 里直接写的立刻有,JSON 和音频文件里的取回来再换上。
     private func loadPodcastChapters(for episode: PodcastEpisode) {
         sourceChapterTask?.cancel()
-        sourceChapters = episode.chapters.map { MediaChapter(startTime: $0.start, title: $0.title) }
+        sourceChapters = episode.chapters.map(\.mediaChapter)
         guard sourceChapters.isEmpty else { return }
         let episodeID = episode.id
         sourceChapterTask = Task { @MainActor [weak self] in

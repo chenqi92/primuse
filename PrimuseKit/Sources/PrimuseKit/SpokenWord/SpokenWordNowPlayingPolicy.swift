@@ -231,6 +231,9 @@ public struct SpokenWordContentsRow: Identifiable, Equatable, Sendable {
     public var state: State
     /// Drawn indented under its item.
     public var isNested: Bool
+    /// Optional external chapter link and artwork URL (Podlove / Podcasting 2.0).
+    public var url: URL?
+    public var imageURL: URL?
 
     public var id: String {
         switch kind {
@@ -251,7 +254,9 @@ public struct SpokenWordContentsRow: Identifiable, Equatable, Sendable {
         title: String,
         duration: TimeInterval?,
         state: State,
-        isNested: Bool
+        isNested: Bool,
+        url: URL? = nil,
+        imageURL: URL? = nil
     ) {
         self.kind = kind
         self.itemID = itemID
@@ -260,6 +265,8 @@ public struct SpokenWordContentsRow: Identifiable, Equatable, Sendable {
         self.duration = duration
         self.state = state
         self.isNested = isNested
+        self.url = url
+        self.imageURL = imageURL
     }
 }
 
@@ -374,7 +381,9 @@ public enum SpokenWordContentsPolicy {
                 title: chapter.title,
                 duration: length,
                 state: state,
-                isNested: nested
+                isNested: nested,
+                url: chapter.webURL,
+                imageURL: chapter.imageURL
             )
         }
     }

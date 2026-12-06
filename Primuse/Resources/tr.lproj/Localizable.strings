@@ -8506,6 +8506,10 @@
 "intent_podcast_smart_playlist_title" = "Akıllı Podcast Listesini Çal";
 "intent_podcast_smart_playlist_description" = "Öncelik, filtre ve sıralama kurallarına göre akıllı podcast listesini çalar.";
 "intent_podcast_smart_playlist_playing_format" = "%@ akıllı podcast listesi çalınıyor.";
+"chapter_open_link" = "Bölüm Bağlantısını Aç";
+"podcast_search_episodes_prompt" = "Bölümlerde ara";
+"podcast_section_remembered_queue" = "Kaydedilen Sıra";
+"podcast_section_listening_stats" = "Dinleme İstatistikleri";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "Beğeni Simgesi";

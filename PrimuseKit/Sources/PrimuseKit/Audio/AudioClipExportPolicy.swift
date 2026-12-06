@@ -77,6 +77,27 @@ public enum AudioClipExportPolicy {
         return SongPlaybackRange(start: start, end: end, isEnabled: true)
     }
 
+    /// Centers a spoken-word share clip window (default 30s) around `playhead`,
+    /// clamped cleanly inside `0...songDuration` so listeners immediately clip what
+    /// they just heard.
+    public static func centeredClipRange(
+        around playhead: TimeInterval,
+        songDuration: TimeInterval,
+        windowLength: TimeInterval = ringtoneMaximumLength
+    ) -> SongPlaybackRange? {
+        guard playhead.isFinite, songDuration.isFinite, songDuration >= minimumLength,
+              windowLength.isFinite, windowLength >= minimumLength else { return nil }
+        let span = min(songDuration, min(windowLength, clipMaximumLength))
+        let clampedPlayhead = min(max(0, playhead), songDuration)
+        var start = max(0, clampedPlayhead - span / 2)
+        var end = start + span
+        if end > songDuration {
+            end = songDuration
+            start = max(0, end - span)
+        }
+        return SongPlaybackRange(start: start.rounded(.down), end: end.rounded(.down), isEnabled: true)
+    }
+
     // MARK: - Fades
 
     public struct Fades: Equatable, Sendable {

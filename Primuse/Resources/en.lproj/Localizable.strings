@@ -8362,6 +8362,10 @@
 "intent_podcast_smart_playlist_title" = "Play Podcast Smart Playlist";
 "intent_podcast_smart_playlist_description" = "Plays a custom podcast smart playlist using its priority shows, filter, and sort order.";
 "intent_podcast_smart_playlist_playing_format" = "Playing podcast smart playlist %@.";
+"chapter_open_link" = "Open Chapter Link";
+"podcast_search_episodes_prompt" = "Search episodes";
+"podcast_section_remembered_queue" = "Saved Queue";
+"podcast_section_listening_stats" = "Listening Stats";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "Like Icon";

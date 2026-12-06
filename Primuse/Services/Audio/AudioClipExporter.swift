@@ -41,6 +41,11 @@ enum AudioClipExporter {
     /// 其次是离线精简副本)。不下载、不拿播放租约。
     @MainActor
     static func onDeviceFile(for song: Song, sourceManager: SourceManager) async -> URL? {
+        if PodcastPlaybackSong.isEpisode(song),
+           let local = PodcastDownloadStore.shared.localURL(for: song.id),
+           FileManager.default.isReadableFile(atPath: local.path) {
+            return local
+        }
         if let local = await sourceManager.directLocalFileURL(for: song),
            FileManager.default.isReadableFile(atPath: local.path) {
             return local
@@ -49,19 +54,29 @@ enum AudioClipExporter {
         return sourceManager.cachedPlaybackURL(for: song)
     }
 
-    /// 整首歌的一份文件:在这台设备上的直接用,否则经音乐源取一份(和听歌识词同一条路)。
+    /// 整首歌的一份文件:在这台设备上的直接用,否则经音乐源或播客音频地址取一份(和听歌识词同一条路)。
     @MainActor
     static func wholeFile(for song: Song, sourceManager: SourceManager) async throws -> WholeFile {
         if let onDevice = await onDeviceFile(for: song, sourceManager: sourceManager) {
             return WholeFile(url: onDevice, isTemporary: false)
         }
         let resolved: URL
-        do {
-            resolved = try await sourceManager.resolveFullDownloadSourceURL(for: song)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw Failure.audioUnavailable
+        if PodcastPlaybackSong.isEpisode(song) {
+            if let probed = PodcastEnclosureProbeCache.shared.probe(forEpisodeID: song.id)?.finalURL {
+                resolved = probed
+            } else if let direct = URL(string: song.filePath) {
+                resolved = direct
+            } else {
+                throw Failure.audioUnavailable
+            }
+        } else {
+            do {
+                resolved = try await sourceManager.resolveFullDownloadSourceURL(for: song)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw Failure.audioUnavailable
+            }
         }
         if resolved.isFileURL {
             guard FileManager.default.isReadableFile(atPath: resolved.path) else { throw Failure.audioUnavailable }

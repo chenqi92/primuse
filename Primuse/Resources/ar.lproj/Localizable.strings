@@ -8506,6 +8506,10 @@
 "intent_podcast_smart_playlist_title" = "تشغيل قائمة بودكاست ذكية";
 "intent_podcast_smart_playlist_description" = "يشغّل قائمة بودكاست ذكية وفق الأولوية والتصفية والترتيب.";
 "intent_podcast_smart_playlist_playing_format" = "جارٍ تشغيل القائمة الذكية %@.";
+"chapter_open_link" = "فتح رابط الفصل";
+"podcast_search_episodes_prompt" = "البحث في الحلقات";
+"podcast_section_remembered_queue" = "قائمة الانتظار المحفوظة";
+"podcast_section_listening_stats" = "إحصائيات الاستماع";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "أيقونة الإعجاب";

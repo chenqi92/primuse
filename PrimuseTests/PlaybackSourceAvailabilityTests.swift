@@ -174,6 +174,61 @@ final class PlaybackSourceAvailabilityTests: XCTestCase {
     }
 
     @MainActor
+    func testBookChapterAndBookmarkPlayAtTheirSelectedPositions() async throws {
+        let suite = "chapter-offset-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let url = try OfflineAudioFixture.writeWAV(to: directory.appendingPathComponent("book.wav"),
+                                                   seconds: 90, sampleRate: 22_050, channels: 1)
+        let source = MusicSource(id: suite, name: "Local book", type: .local)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in
+            LocalFileSource(sourceID: source.id, basePath: directory)
+        })
+        let song = Song(id: suite, title: "Book", duration: 90, fileFormat: .wav,
+                        filePath: url.lastPathComponent, sourceID: source.id, genre: "Audiobook")
+        let book = try XCTUnwrap(SpokenWordBookGrouping.books(from: [SpokenWordBookItem(song: song)]).first)
+        let settings = PlaybackSettingsStore(defaults: defaults, cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil))
+        settings.prewarmQueueCount = 0
+        let player = AudioPlayerService(sourceManager: manager, playbackSettings: settings,
+                                        playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
+        player.audioEngine.setVolume(0, persist: false)
+        let historyWasSuspended = PlayHistoryStore.shared.isRecordingSuspended
+        let scrobbleWasSuspended = ScrobbleService.shared.isSuspended
+        PlayHistoryStore.shared.isRecordingSuspended = true
+        ScrobbleService.shared.isSuspended = true
+        let playModes = ListeningPlayModeStore.shared.ledger
+        defer {
+            player.stop()
+            SpokenWordStore.shared.clearPosition(forSongID: song.id)
+            ListeningPlayModeStore.shared.update { $0 = playModes }
+            PlayHistoryStore.shared.isRecordingSuspended = historyWasSuspended
+            ScrobbleService.shared.isSuspended = scrobbleWasSuspended
+        }
+        SpokenWordBookSupport.play(book, songs: [song], from: song.id, at: 25, player: player)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while (!player.audioEngine.isActuallyPlaying || player.currentTime < 25.1), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertEqual(player.currentSong?.id, song.id)
+        XCTAssertEqual(player.currentTime, 25, accuracy: 0.75)
+
+        let originalEntry = try XCTUnwrap(player.queueEntries.first?.id)
+        player.pause()
+        SpokenWordBookSupport.play(book, songs: [song], from: song.id, at: 45, player: player)
+        await player.seekTask?.value
+        XCTAssertEqual(player.queueEntries.first?.id, originalEntry)
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertEqual(player.currentTime, 45, accuracy: 0.75)
+        XCTAssertEqual(SpokenWordStore.shared.position(forSongID: song.id)?.position ?? -1, 45, accuracy: 0.75)
+    }
+
+    @MainActor
     func testShuffleQuickActionInstallsEveryPlayableCandidateAndAnchorsTheSelectedEntry() throws {
         let suite = "shuffle-quick-action-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

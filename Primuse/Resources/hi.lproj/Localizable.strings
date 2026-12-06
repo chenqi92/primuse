@@ -8506,6 +8506,10 @@
 "intent_podcast_smart_playlist_title" = "पॉडकास्ट स्मार्ट प्लेलिस्ट चलाएँ";
 "intent_podcast_smart_playlist_description" = "प्राथमिकता, फ़िल्टर और क्रम के अनुसार कस्टम पॉडकास्ट स्मार्ट प्लेलिस्ट चलाता है।";
 "intent_podcast_smart_playlist_playing_format" = "स्मार्ट प्लेलिस्ट %@ चल रही है।";
+"chapter_open_link" = "अध्याय लिंक खोलें";
+"podcast_search_episodes_prompt" = "एपिसोड खोजें";
+"podcast_section_remembered_queue" = "सहेजी गई कतार";
+"podcast_section_listening_stats" = "सुनने के आँकड़े";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "पसंद का आइकन";

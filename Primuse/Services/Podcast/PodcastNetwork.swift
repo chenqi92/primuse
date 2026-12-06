@@ -278,12 +278,12 @@ enum PodcastChapterLoader {
     /// 下载过的单集照样读本机文件。
     static func chapters(for episode: PodcastEpisode, readsRemoteFile: Bool = true) async -> [MediaChapter] {
         if !episode.chapters.isEmpty {
-            return episode.chapters.map { MediaChapter(startTime: $0.start, title: $0.title) }
+            return episode.chapters.map(\.mediaChapter)
         }
         if let found = known[episode.id] { return found }
         if let chaptersURL = episode.chaptersURL {
             let listed = await PodcastNetwork.chapters(from: chaptersURL)
-                .map { MediaChapter(startTime: $0.start, title: $0.title) }
+                .map(\.mediaChapter)
             if !listed.isEmpty {
                 remember(listed, for: episode.id)
                 return listed
@@ -292,27 +292,39 @@ enum PodcastChapterLoader {
         let embedded: [MediaChapter]?
         if let local = PodcastDownloadStore.shared.localURL(for: episode.id) {
             embedded = await Task.detached(priority: .utility) {
-                ID3ChapterParser.chapters(fileURL: local)
+                MediaChapter.embeddedChapters(inLocalFile: local)
             }.value
         } else if readsRemoteFile {
             // 和起播共用一次探测(起播正在探就等它):文件头直接向跳转后的地址要,不再自己把统计跳转链再跟两遍。
             // 探过、明确不认 Range 的地址,要文件头就等于把整集下下来。
             let probe = await PodcastEnclosureProbeCache.shared
                 .resolve(episodeID: episode.id, enclosure: episode.enclosureURL).value
-            guard probe?.supportsRange != false else { return [] }
-            embedded = await PodcastNetwork.embeddedChapters(from: probe?.finalURL ?? episode.enclosureURL)
+            if probe?.supportsRange == false {
+                embedded = []
+            } else {
+                embedded = await PodcastNetwork.embeddedChapters(from: probe?.finalURL ?? episode.enclosureURL)
+            }
         } else {
-            return []
+            embedded = nil
         }
-        guard let embedded else { return [] }
-        // feed 指了 JSON 却拿回空的,可能只是这次没取到:文件里也没有时不记,下次两样都再试。
-        if !embedded.isEmpty || episode.chaptersURL == nil {
+        if let embedded, !embedded.isEmpty {
             remember(embedded, for: episode.id)
-        }
-        if !embedded.isEmpty {
             plog("🎙️ Chapters: \(embedded.count) marks in the audio file of '\(episode.title)'")
+            return embedded
         }
-        return embedded
+        let synthesized = PodcastShowNotes.chapters(from: episode.showNotes, duration: episode.duration)
+        if !synthesized.isEmpty {
+            if embedded != nil && episode.chaptersURL == nil {
+                remember(synthesized, for: episode.id)
+            }
+            plog("🎙️ Chapters: \(synthesized.count) synthesized from show notes of '\(episode.title)'")
+            return synthesized
+        }
+        // feed 指了 JSON 却拿回空的,可能只是这次没取到:文件里也没有时不记,下次两样都再试。
+        if embedded != nil, episode.chaptersURL == nil {
+            remember([], for: episode.id)
+        }
+        return []
     }
 
     private static func remember(_ chapters: [MediaChapter], for episodeID: String) {

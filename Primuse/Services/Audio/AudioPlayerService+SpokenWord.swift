@@ -649,7 +649,7 @@ extension AudioPlayerService {
         rememberSpokenWordPosition(force: true)
     }
 
-    /// 点了歌词或文字稿里的一行(全屏文稿里的一段、搜到的一处同样走这里)。
+    /// 点了歌词、文字稿、章节或书签里带时间的一行。
     ///
     /// 有声内容暂停着时从这一句开始播:点字幕就是想从这儿听,只跳过去不出声还得再去按播放。
     /// 音乐歌词照旧,只跳不改播放状态。
@@ -1527,7 +1527,7 @@ extension AudioPlayerService {
         let index = spokenWordChapters.chapterIndex(at: currentTime)
         guard index != currentChapterIndex else { return }
         currentChapterIndex = index
-        if currentItemIsAudiobook { updateNowPlayingInfo() }
+        if currentItemIsSpokenWord { updateNowPlayingInfo() }
     }
 
     func seekToChapter(at index: Int) {
@@ -1544,7 +1544,7 @@ extension AudioPlayerService {
             )
         }
         rememberSpokenWordPosition(force: true)
-        if currentItemIsAudiobook { updateNowPlayingInfo() }
+        if currentItemIsSpokenWord { updateNowPlayingInfo() }
     }
 
     /// Goes back to the start of the current chapter first, like every

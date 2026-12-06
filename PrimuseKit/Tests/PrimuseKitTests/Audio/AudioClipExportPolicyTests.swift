@@ -113,4 +113,20 @@ import Testing
         let long = AudioClipExportPolicy.fileName(title: String(repeating: "a", count: 200), artist: "b")
         #expect(long.count == 80 + 4)
     }
+
+    @Test func centeredClipRangeClampsAtEdges() throws {
+        let middle = try #require(AudioClipExportPolicy.centeredClipRange(around: 600, songDuration: 3600))
+        #expect(middle.start == 585)
+        #expect(middle.end == 615)
+
+        let nearStart = try #require(AudioClipExportPolicy.centeredClipRange(around: 5, songDuration: 3600))
+        #expect(nearStart.start == 0)
+        #expect(nearStart.end == 30)
+
+        let nearEnd = try #require(AudioClipExportPolicy.centeredClipRange(around: 3595, songDuration: 3600))
+        #expect(nearEnd.start == 3570)
+        #expect(nearEnd.end == 3600)
+
+        #expect(AudioClipExportPolicy.centeredClipRange(around: 10, songDuration: 0.5) == nil)
+    }
 }

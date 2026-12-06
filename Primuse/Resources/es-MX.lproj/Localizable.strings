@@ -8506,6 +8506,10 @@
 "intent_podcast_smart_playlist_title" = "Reproducir lista inteligente de podcasts";
 "intent_podcast_smart_playlist_description" = "Reproduce una lista inteligente de podcasts según prioridad, filtro y orden.";
 "intent_podcast_smart_playlist_playing_format" = "Reproduciendo la lista inteligente %@.";
+"chapter_open_link" = "Abrir enlace del capítulo";
+"podcast_search_episodes_prompt" = "Buscar episodios";
+"podcast_section_remembered_queue" = "Cola guardada";
+"podcast_section_listening_stats" = "Estadísticas de escucha";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "Ícono de Me gusta";

@@ -22,7 +22,7 @@ final class PlayHistoryStore {
     private(set) var entries: [Entry] = [] {
         didSet { entriesMutation &+= 1 }
     }
-    @ObservationIgnored private var entriesMutation: UInt64 = 0
+    @ObservationIgnored private(set) var entriesMutation: UInt64 = 0
     @ObservationIgnored private var playCountsCache: (mutation: UInt64, counts: [String: Int])?
     /// Legacy override sets retained for unit tests and pre-content history entries.
     // crash-pattern: allow song-id-collection-property legacy spoken-word override IDs for pre-content history entries and tests
@@ -31,6 +31,11 @@ final class PlayHistoryStore {
     var ambientSongIDs: Set<String> = []
     private(set) var classificationRevision = 0
     private(set) var resolutionRevision = 0
+    var podcastListeningTotals: SpokenWordListeningTotals = .zero
+    @ObservationIgnored var podcastListeningTotalsCache: PodcastListeningTotalsCache?
+    @ObservationIgnored var podcastStatsObservers: Set<UUID> = []
+    @ObservationIgnored var podcastStatsRefresh: Task<Void, Never>?
+    @ObservationIgnored var podcastStatsScanCount = 0
     @ObservationIgnored private weak var library: MusicLibrary?
     @ObservationIgnored private var classificationInputs: SpokenWordClassificationInputs?
     @ObservationIgnored private var classificationLegacyIDs: Set<String> = []
@@ -309,16 +314,6 @@ extension PlayHistoryStore {
         )
     }
 
-    struct SnapshotRevision: Equatable {
-        let history: Int
-        let classification: Int
-    }
-
-    var snapshotRevision: SnapshotRevision {
-        _ = entries
-        return SnapshotRevision(history: revision, classification: classificationRevision)
-    }
-
     func expandingResolvedSongIDs(_ ids: [String]) -> [String] {
         _ = resolutionRevision
         return ListeningSongIdentity.expandingCandidateIDs(ids, candidates: resolvedSongIDsByHistoryID)
@@ -365,7 +360,7 @@ extension PlayHistoryStore {
         }
         let enriched = entries.map(context.enriching)
         if enriched != entries {
-            entries = enriched
+            replaceEntries(enriched)
             scheduleSave()
             notifyChanged()
         }
@@ -397,7 +392,7 @@ extension PlayHistoryStore {
                 originals[entry.id] == entry ? resolved.enriching(entry) : entry
             }
             guard enriched != entries else { return }
-            entries = enriched
+            replaceEntries(enriched)
             scheduleSave()
             notifyChanged()
         }
@@ -475,14 +470,22 @@ extension PlayHistoryStore {
         return entries.filter { context.space(for: $0) == .music }
     }
 
-    /// Seconds spent on spoken word in `range` (calendar windows, like the
-    /// stats page).
-    func spokenWordListeningSeconds(in range: Range, now: Date = Date(), calendar: Calendar = ListeningCalendar.current) -> TimeInterval {
+    /// Seconds spent in `space` during `range` (calendar windows, like the
+    /// stats page and spoken-word/podcast shelf strips).
+    func listeningSeconds(for space: ListeningSpace, in range: Range, now: Date = Date(), calendar: Calendar = ListeningCalendar.current) -> TimeInterval {
         let context = classification
         let cutoff = range.statisticsStartDate(now: now, calendar: calendar)
         return Self.listenedSeconds(entries.filter {
-            $0.playedAt.timeIntervalSinceReferenceDate >= cutoff.timeIntervalSinceReferenceDate && $0.playedAt.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate && context.space(for: $0) == .spokenWord
+            $0.playedAt.timeIntervalSinceReferenceDate >= cutoff.timeIntervalSinceReferenceDate
+                && $0.playedAt.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate
+                && context.space(for: $0) == space
         })
+    }
+
+    /// Seconds spent on spoken word in `range` (calendar windows, like the
+    /// stats page).
+    func spokenWordListeningSeconds(in range: Range, now: Date = Date(), calendar: Calendar = ListeningCalendar.current) -> TimeInterval {
+        listeningSeconds(for: .spokenWord, in: range, now: now, calendar: calendar)
     }
 
     nonisolated static func listenedSeconds(_ entries: [Entry]) -> TimeInterval {
@@ -559,10 +562,11 @@ extension PlayHistoryStore {
         entry.content = Content(kind: identity != .music ? identity : ListeningHistorySpacePolicy.space(of: kind),
                                 filePath: song.filePath, genre: song.genre, serverLibraryID: song.serverLibraryID,
                                 sourceID: song.sourceID, duration: songDuration)
+        let overflow = max(0, entries.count + 1 - Self.maxRetainedEntries)
+        let evicted = Array(entries.suffix(overflow))
         entries.insert(entry, at: 0)
-        if entries.count > Self.maxRetainedEntries {
-            entries.removeLast(entries.count - Self.maxRetainedEntries)
-        }
+        if overflow > 0 { entries.removeLast(overflow) }
+        updatePodcastListeningTotals(afterRecording: entry, evicted: evicted)
         scheduleSave()
         notifyChanged()
         scheduleMissingSongResolution()
@@ -570,7 +574,7 @@ extension PlayHistoryStore {
     private static let clearedAtDefaultsKey = "primuse.listeningStats.clearedAt"
 
     func clearAll() {
-        entries.removeAll()
+        replaceEntries([])
         clearSongResolutionCache()
         try? FileManager.default.removeItem(at: storeURL)
         clearedAt = Date()
@@ -608,8 +612,9 @@ extension PlayHistoryStore {
             mergedByID[entry.id] = entry
         }
         let merged = mergedByID.values.sorted { $0.playedAt > $1.playedAt }
-        entries = Array(merged.prefix(Self.maxRetainedEntries))
-        guard entries != previous else { return }
+        let window = Array(merged.prefix(Self.maxRetainedEntries))
+        guard window != previous else { return }
+        replaceEntries(window)
         scheduleSave()
         notifyChanged(origin: "remote")
         scheduleLegacyClassificationRecovery(context)
@@ -618,7 +623,7 @@ extension PlayHistoryStore {
 
     func clearFromRemote() {
         guard !entries.isEmpty else { return }
-        entries.removeAll()
+        replaceEntries([])
         clearSongResolutionCache()
         try? FileManager.default.removeItem(at: storeURL)
         notifyChanged(origin: "remote")
@@ -872,15 +877,20 @@ extension PlayHistoryStore {
 
     func remapSongIDs(_ replacements: [String: String]) {
         guard entries.contains(where: { replacements[$0.songID] != nil }) else { return }
-        entries = entries.map { entry in
+        replaceEntries(entries.map { entry in
             Entry(songID: replacements[entry.songID] ?? entry.songID,
                   songTitle: entry.songTitle, artistName: entry.artistName,
                   albumTitle: entry.albumTitle, playedAt: entry.playedAt,
                   listenedSec: entry.listenedSec, sourceID: entry.sourceID, content: entry.content)
-        }
+        })
         flush()
         notifyChanged()
         scheduleMissingSongResolution()
+    }
+
+    private func replaceEntries(_ replacement: [Entry]) {
+        entries = replacement
+        invalidatePodcastListeningTotals()
     }
 
     private func load() {
