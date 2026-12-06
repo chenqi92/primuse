@@ -224,4 +224,57 @@ struct NeuralLyricAlignerFrontendTests {
         let expectedVocalEnd = first.start + trueShift + first.duration
         #expect(lastEnd < expectedVocalEnd + 0.30, "Failed to trim trailing silence: \(lastEnd) vs \(expectedVocalEnd)")
     }
+
+    @Test("Streaming prefix alignment covers buffered lines with neural timing and leaves unbuffered lines to tightened prosody")
+    func streamingPrefixAlignmentCoversBufferedLinesCleanly() throws {
+        let totalFrames = 800 // 8.0 s buffered prefix of a 20.0 s track
+        var onsetProbs = [Float](repeating: 0.02, count: totalFrames)
+        var vocalProbs = [Float](repeating: 0.03, count: totalFrames)
+        // Line 0 sung at 1.00, 1.25, 1.50, 1.80 -> vocal ends at 2.30 (before 6.00 next line!)
+        for f in 100..<230 { vocalProbs[f] = 0.95 }
+        for of in [100, 125, 150, 180] {
+            onsetProbs[of - 1] = 0.45
+            onsetProbs[of] = 0.90
+            onsetProbs[of + 1] = 0.45
+        }
+        // Line 1 sung at 6.10, 6.45 -> vocal ends at 7.10
+        for f in 610..<710 { vocalProbs[f] = 0.92 }
+        for of in [610, 645] {
+            onsetProbs[of - 1] = 0.45
+            onsetProbs[of] = 0.88
+            onsetProbs[of + 1] = 0.45
+        }
+
+        let profile = NeuralLyricAlignerFrontend.makeVocalProfile(
+            from: .init(onsetProbabilities: onsetProbs, vocalActivityProbabilities: vocalProbs)
+        )
+        let lines = [
+            LyricLine(id: "b0", timestamp: 1.0, text: "纸船靠岸", isSynchronized: true),
+            LyricLine(id: "b1", timestamp: 6.0, text: "微风", isSynchronized: true),
+            LyricLine(id: "u2", timestamp: 12.0, text: "海雾散开以后", isSynchronized: true),
+            LyricLine(id: "u3", timestamp: 18.0, text: "灯塔亮起", isSynchronized: true),
+        ]
+
+        let partial = NeuralLyricAlignerFrontend.alignBufferedLines(
+            lines: lines,
+            profile: profile,
+            tier: .audioDSP,
+            coveredDuration: 8.0,
+            isTruncatedPrefix: true
+        )
+        #expect(partial.isPartial)
+        #expect(partial.syllablesByLineID["b0"] != nil)
+        #expect(partial.syllablesByLineID["b1"] != nil)
+        // Unbuffered future lines must not be stretched across empty profile frames.
+        #expect(partial.syllablesByLineID["u2"] == nil)
+        #expect(partial.syllablesByLineID["u3"] == nil)
+
+        let b0LastEnd = try #require(partial.syllablesByLineID["b0"]?.last?.end)
+        #expect(b0LastEnd < 2.60)
+
+        // Presentation combines neural timing on buffered lines with tightened prosody (< 3.2 s span) on unbuffered 6-char line.
+        let presented = SimulatedWordLyricsPolicy.presentation(of: lines, enabled: true, overlay: partial)
+        let unbufferedEnd = try #require(presented.lines[2].syllables?.last?.end)
+        #expect(unbufferedEnd - 12.0 < 3.2, "6-char unbuffered line should not lag across 5+ seconds: \(unbufferedEnd - 12.0)")
+    }
 }

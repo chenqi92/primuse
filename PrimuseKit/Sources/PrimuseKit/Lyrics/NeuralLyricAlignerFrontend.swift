@@ -477,6 +477,52 @@ public enum NeuralLyricAlignerFrontend {
         )
     }
 
+    /// Aligns lyric lines against a full or streaming-prefix `VocalAcousticProfile`.
+    /// When `isTruncatedPrefix` is true, only lines whose start falls safely inside
+    /// `coveredDuration` receive acoustic alignment; unbuffered future lines are omitted so
+    /// presentation falls back cleanly to `ProsodySweepAligner` until more audio arrives.
+    public static func alignBufferedLines(
+        lines: [LyricLine],
+        profile: VocalAcousticProfile,
+        tier: WordTimingTier = .audioDSP,
+        coveredDuration: TimeInterval? = nil,
+        isTruncatedPrefix: Bool = false
+    ) -> WordLyricsTimingOverlay {
+        guard isTruncatedPrefix else {
+            return AudioWordTimingAligner.align(lines: lines, profile: profile, tier: tier)
+        }
+        let rawCovered = coveredDuration ?? (Double(profile.frameCount) * profile.frameDuration)
+        let safeLimit = max(0, rawCovered - 0.12)
+        let windows = KaraokeLineWindowPolicy.windows(in: lines)
+        var byID: [String: [LyricSyllable]] = [:]
+        byID.reserveCapacity(windows.count)
+
+        for window in windows {
+            let line = lines[window.lineIndex]
+            guard line.syllables?.isEmpty ?? true else { continue }
+            guard window.start + 0.30 <= safeLimit else { continue }
+            let clampedWindow = window.end > safeLimit
+                ? KaraokeLineWindow(
+                    lineIndex: window.lineIndex,
+                    lineID: window.lineID,
+                    voice: window.voice,
+                    start: window.start,
+                    end: safeLimit,
+                    hasExplicitEnd: false
+                )
+                : window
+            if let timed = AudioWordTimingAligner.alignLine(line, window: clampedWindow, profile: profile)?.syllables {
+                byID[line.id] = timed
+            }
+        }
+        return WordLyricsTimingOverlay(
+            tier: tier,
+            lyricsFingerprint: WordLyricsTimingOverlay.fingerprint(for: lines),
+            syllablesByLineID: byID,
+            isPartial: true
+        )
+    }
+
     // MARK: - Cached Static Filterbank & Window
 
     struct SparseMelFilter: Sendable {

@@ -19,14 +19,14 @@ Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1166
 Primuse/Services/Audio/AudioPlayerService+SharedPlaybackState.swift	1102
 Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1856
 Primuse/Services/Audio/AudioPlayerService.swift	9879
-Primuse/Services/Audio/CloudPlaybackSource.swift	3327
+Primuse/Services/Audio/CloudPlaybackSource.swift	3325
 Primuse/Services/Audio/KaraokeSeparationService.swift	1054
 Primuse/Services/Audio/KaraokeSession.swift	2071
 Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1464
 Primuse/Services/Audio/StreamingDownloadDecoder.swift	1289
 Primuse/Services/Cloud/CloudKitSyncService.swift	4806
 Primuse/Services/Cloud/LibrarySnapshotSync.swift	2056
-Primuse/Services/DLNA/DLNARendererService.swift	3520
+Primuse/Services/DLNA/DLNARendererService.swift	3241
 Primuse/Services/FullscreenPlayerEffectSettings.swift	2100
 Primuse/Services/Library/LocalImportService.swift	1383
 Primuse/Services/Library/MetadataBackfillService.swift	9025
@@ -34,7 +34,7 @@ Primuse/Services/Library/MusicLibrary.swift	15963
 Primuse/Services/Library/ScanService.swift	6832
 Primuse/Services/Library/SpokenWordStore.swift	1311
 Primuse/Services/Library/SpotlightIndexService.swift	1955
-Primuse/Services/Lyrics/WordLyricsAlignmentService.swift	1117
+Primuse/Services/Lyrics/WordLyricsAlignmentService.swift	1116
 Primuse/Services/Metadata/BatchTagEditService.swift	1217
 Primuse/Services/Metadata/FileMetadataReader.swift	2930
 Primuse/Services/Metadata/LyricsDocumentCatalog.swift	1182
@@ -61,7 +61,7 @@ Primuse/Services/Sources/MusicSourceProtocol.swift	3108
 Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SMBSource.swift	1448
 Primuse/Services/Sources/SSLTrustStore.swift	1497
-Primuse/Services/Sources/SourceManager.swift	18557
+Primuse/Services/Sources/SourceManager.swift	18556
 Primuse/Services/Sources/SourcesStore.swift	1814
 Primuse/Services/Sources/SubsonicSource.swift	4447
 Primuse/Services/Sources/SynologyScanner.swift	1343
@@ -71,7 +71,7 @@ Primuse/Services/ThemeService.swift	1134
 Primuse/Utilities/FileLogger.swift	1096
 Primuse/Views/Components/BatchSelection/BatchTagEditorView.swift	1482
 Primuse/Views/Components/BatchSelection/SongBatchActionBar.swift	1034
-Primuse/Views/Components/CachedArtworkView.swift	2936
+Primuse/Views/Components/CachedArtworkView.swift	2935
 Primuse/Views/Components/MediaDetailActionBar.swift	1628
 Primuse/Views/Components/MinimalShell.swift	1253
 Primuse/Views/Components/SongPlaybackRangeEditor.swift	1113
@@ -100,7 +100,7 @@ Primuse/Views/Library/SongListView.swift	7322
 Primuse/Views/Library/SpokenWordLibraryView.swift	3199
 Primuse/Views/Library/TagEditorView.swift	2730
 Primuse/Views/Mac/DesktopLyricsIslandView.swift	1159
-Primuse/Views/Mac/MacContentView.swift	1670
+Primuse/Views/Mac/MacContentView.swift	1640
 Primuse/Views/Mac/MacHomeView.swift	2474
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2359
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
@@ -118,7 +118,7 @@ Primuse/Views/NowPlaying/ImmersiveWatercolorStoryScene.swift	1480
 Primuse/Views/NowPlaying/KaraokeStageView.swift	2104
 Primuse/Views/NowPlaying/LyricsTranslationTask.swift	1053
 Primuse/Views/NowPlaying/NowPlayingCarousel.swift	1784
-Primuse/Views/NowPlaying/NowPlayingView.swift	22693
+Primuse/Views/NowPlaying/NowPlayingView.swift	22690
 Primuse/Views/NowPlaying/PlayerTextFont.swift	1262
 Primuse/Views/NowPlaying/ScrapeFieldReviewView.swift	1173
 Primuse/Views/NowPlaying/ScrapeWritebackProgress.swift	1057
@@ -132,7 +132,7 @@ Primuse/Views/Settings/AISettingsView.swift	2597
 Primuse/Views/Settings/DuplicateSongsView.swift	1783
 Primuse/Views/Settings/ListeningStatsChartsView.swift	1268
 Primuse/Views/Settings/NowPlayingControlsEditorView.swift	2871
-Primuse/Views/Settings/NowPlayingStylePreview.swift	1241
+Primuse/Views/Settings/NowPlayingStylePreview.swift	1234
 Primuse/Views/Settings/NowPlayingStylePreviewScreens.swift	1207
 Primuse/Views/Settings/PlaylistImportView.swift	3820
 Primuse/Views/Settings/ScrobbleSettingsView.swift	1173
@@ -208,7 +208,7 @@ PrimuseTV/Audio/TVAudioEngine.swift	2996
 PrimuseTV/Audio/TVPlaybackCoordinator.swift	3674
 PrimuseTV/Model/TVArtwork.swift	2074
 PrimuseTV/Model/TVServerFeedbackService.swift	1193
-PrimuseTV/Model/TVStore.swift	10265
+PrimuseTV/Model/TVStore.swift	10212
 PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1062
 PrimuseTV/Services/Protocol/TVSourceScanner.swift	3503
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035
@@ -224,7 +224,7 @@ PrimuseTV/Views/TVRadioManagement.swift	1073
 PrimuseTV/Views/TVRoot.swift	1563
 PrimuseTV/Views/TVSearchView.swift	1061
 PrimuseTV/Views/TVSettingsView.swift	3054
-PrimuseTV/Views/TVSourceFormView.swift	2259
+PrimuseTV/Views/TVSourceFormView.swift	2146
 PrimuseTV/Views/TVSourcesView.swift	1688
 PrimuseTVTests/TVLibraryStateTests.swift	2476
 PrimuseTVTests/TVMetadataParityTests.swift	1342

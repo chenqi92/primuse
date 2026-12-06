@@ -1,6 +1,11 @@
+@preconcurrency import AVFoundation
 import CoreML
 import Foundation
 import PrimuseKit
+
+extension Notification.Name {
+    static let cloudPlaybackBufferedAudioDidAdvance = Notification.Name("primuse.audio.cloudPlaybackBufferedAudioDidAdvance")
+}
 
 /// Runs the bundled `PrimuseLyricAligner` Core ML model (4.68 MB, iOS 18 / macOS 15 / tvOS 17+)
 /// to produce calibrated singing-voice onsets and frame-level vocal activity without requiring
@@ -311,3 +316,190 @@ actor BundledLyricAlignerService {
         }
     }
 }
+
+// MARK: - Streaming Prefix Snapshot & Progress Relay
+
+enum StreamingLyricsPrefixNaming {
+    static let prefixMarker = "primuse-align-prefix-"
+    static let cappedPrefixMarker = "primuse-align-prefix-cap"
+
+    static func parse(url: URL) -> (isTruncatedPrefix: Bool, maxDurationCap: TimeInterval?) {
+        let name = url.deletingPathExtension().lastPathComponent
+        guard name.hasPrefix(prefixMarker) || name.hasPrefix(cappedPrefixMarker) else {
+            return (false, nil)
+        }
+        if name.hasPrefix(cappedPrefixMarker) {
+            let suffix = name.dropFirst(cappedPrefixMarker.count)
+            if let dash = suffix.firstIndex(of: "-"),
+               let millis = Int(suffix[..<dash]), millis > 0 {
+                return (true, Double(millis) / 1_000.0)
+            }
+        }
+        return (true, nil)
+    }
+}
+
+@MainActor
+final class StreamingLyricsProgressRelay {
+    static let shared = StreamingLyricsProgressRelay()
+
+    private var isObserving = false
+    private var debounceTask: Task<Void, Never>?
+
+    private init() {}
+
+    func ensureObserving() {
+        guard !isObserving else { return }
+        isObserving = true
+        NotificationCenter.default.addObserver(
+            forName: .cloudPlaybackBufferedAudioDidAdvance,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.scheduleRefresh()
+            }
+        }
+    }
+
+    private func scheduleRefresh() {
+        guard debounceTask == nil else { return }
+        debounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(750))
+            self?.debounceTask = nil
+            WordLyricsAlignmentService.shared.handleBufferedAudioProgress()
+        }
+    }
+}
+
+#if !os(tvOS)
+enum StreamingLyricsAudioSnapshot {
+    static let minimumPrefixBytes: Int64 = 262_144
+    static let maximumSnapshotBytes: Int64 = 32 * 1024 * 1024
+    private static let copyChunkBytes: Int = 262_144
+
+    /// Snapshots contiguous leading bytes (`0 ..< prefixEnd`) already fetched by `CloudPlaybackSource`
+    /// into an isolated temporary file for `WordLyricsAudioLoader`, never triggering network I/O.
+    static func makeAudioFile(for song: Song) async -> KaraokeAudioFile? {
+        if song.isCueTrack, (song.cueStartTime ?? 0) > 0.05 { return nil }
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let targetURL = SourceManager.audioCacheTargetURL(for: song)
+        let partialPaths = [
+            targetURL.path + ".partial",
+            tempDir.appendingPathComponent("primuse-stream-\(song.id)").path + ".partial",
+            tempDir.appendingPathComponent("primuse-http-\(song.id)").path + ".partial",
+        ]
+        guard let snapshot = await CloudPlaybackSource.cachedAudioRanges(
+            partialPaths: partialPaths,
+            sourceID: song.sourceID,
+            fileSize: song.fileSize
+        ) else {
+            return nil
+        }
+        defer { try? snapshot.handle.close() }
+
+        guard let first = snapshot.ranges.first,
+              first.lowerBound == 0,
+              first.upperBound >= minimumPrefixBytes else {
+            return nil
+        }
+
+        let rawExt = targetURL.pathExtension
+        let ext = rawExt.isEmpty ? "mp3" : rawExt
+        let totalLen = max(song.fileSize, snapshot.totalLength)
+        let isWholeFile = totalLen > 0 && first.upperBound >= totalLen
+        let copyBytes = isWholeFile ? first.upperBound : min(first.upperBound, maximumSnapshotBytes)
+
+        let baseName = isWholeFile
+            ? "primuse-align-full-\(UUID().uuidString).\(ext)"
+            : "\(StreamingLyricsPrefixNaming.prefixMarker)\(UUID().uuidString).\(ext)"
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(baseName)
+        guard copyRange(from: snapshot.handle, offset: 0, length: copyBytes, to: tempURL, create: true) else {
+            try? FileManager.default.removeItem(at: tempURL)
+            return nil
+        }
+
+        // ISO BMFF (`.m4a`/`.mp4`) files with a trailing `moov` atom need the already-cached tail range
+        // placed at its original file offset plus a conservative duration cap before the sparse hole.
+        if !isWholeFile,
+           ["m4a", "mp4", "m4b"].contains(ext.lowercased()),
+           (try? AVAudioFile(forReading: tempURL)) == nil {
+            guard snapshot.ranges.count >= 2,
+                  let tail = snapshot.ranges.last,
+                  totalLen > copyBytes,
+                  tail.upperBound == totalLen,
+                  tail.lowerBound >= copyBytes,
+                  (tail.upperBound - tail.lowerBound) <= 4 * 1024 * 1024,
+                  song.duration > 2.0 else {
+                try? FileManager.default.removeItem(at: tempURL)
+                return nil
+            }
+            let ratio = Double(copyBytes) / Double(totalLen)
+            let capMillis = max(1_500, Int((song.duration * ratio * 0.90 * 1_000.0).rounded()))
+            let cappedName = "\(StreamingLyricsPrefixNaming.cappedPrefixMarker)\(capMillis)-\(UUID().uuidString).\(ext)"
+            let cappedURL = FileManager.default.temporaryDirectory.appendingPathComponent(cappedName)
+            do {
+                try FileManager.default.moveItem(at: tempURL, to: cappedURL)
+                let writer = try FileHandle(forWritingTo: cappedURL)
+                defer { try? writer.close() }
+                try writer.truncate(atOffset: UInt64(totalLen))
+                guard appendRange(
+                    from: snapshot.handle,
+                    sourceOffset: tail.lowerBound,
+                    length: tail.upperBound - tail.lowerBound,
+                    into: writer,
+                    destOffset: tail.lowerBound
+                ) else {
+                    try? FileManager.default.removeItem(at: cappedURL)
+                    return nil
+                }
+                return KaraokeAudioFile(url: cappedURL, removeAfterDecoding: true)
+            } catch {
+                try? FileManager.default.removeItem(at: tempURL)
+                try? FileManager.default.removeItem(at: cappedURL)
+                return nil
+            }
+        }
+
+        return KaraokeAudioFile(url: tempURL, removeAfterDecoding: true)
+    }
+
+    private static func copyRange(
+        from source: FileHandle,
+        offset: Int64,
+        length: Int64,
+        to destinationURL: URL,
+        create: Bool
+    ) -> Bool {
+        if create {
+            FileManager.default.createFile(atPath: destinationURL.path, contents: nil)
+        }
+        guard let writer = try? FileHandle(forWritingTo: destinationURL) else { return false }
+        defer { try? writer.close() }
+        return appendRange(from: source, sourceOffset: offset, length: length, into: writer, destOffset: 0)
+    }
+
+    private static func appendRange(
+        from source: FileHandle,
+        sourceOffset: Int64,
+        length: Int64,
+        into writer: FileHandle,
+        destOffset: Int64
+    ) -> Bool {
+        do {
+            try source.seek(toOffset: UInt64(sourceOffset))
+            try writer.seek(toOffset: UInt64(destOffset))
+            var remaining = length
+            while remaining > 0 {
+                let ask = Int(min(Int64(copyChunkBytes), remaining))
+                guard let chunk = try source.read(upToCount: ask), !chunk.isEmpty else { return false }
+                try writer.write(contentsOf: chunk)
+                remaining -= Int64(chunk.count)
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+#endif
