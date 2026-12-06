@@ -8903,3 +8903,8 @@
 "artist_entity_character" = "虚拟角色";
 "artist_entity_other" = "艺人";
 "artist_link_official_website" = "官方网站";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "只看歌曲";
+"home_recent_all_kinds" = "全部类型";
+"home_recent_songs_only_setting" = "最近播放只显示歌曲";

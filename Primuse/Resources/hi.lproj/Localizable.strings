@@ -8716,3 +8716,8 @@
 "artist_entity_character" = "पात्र";
 "artist_entity_other" = "कलाकार";
 "artist_link_official_website" = "आधिकारिक वेबसाइट";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "केवल गाने";
+"home_recent_all_kinds" = "सभी प्रकार";
+"home_recent_songs_only_setting" = "हाल ही में सुने गए में केवल गाने दिखाएँ";

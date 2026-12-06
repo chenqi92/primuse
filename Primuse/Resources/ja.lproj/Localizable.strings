@@ -8811,3 +8811,8 @@
 "artist_entity_character" = "キャラクター";
 "artist_entity_other" = "アーティスト";
 "artist_link_official_website" = "公式サイト";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "曲のみ";
+"home_recent_all_kinds" = "すべての種類";
+"home_recent_songs_only_setting" = "「最近再生した項目」に曲のみ表示";

@@ -8716,3 +8716,8 @@
 "artist_entity_character" = "شخصية";
 "artist_entity_other" = "فنان";
 "artist_link_official_website" = "الموقع الرسمي";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "الأغاني فقط";
+"home_recent_all_kinds" = "كل الأنواع";
+"home_recent_songs_only_setting" = "عرض الأغاني فقط في «المشغّلة مؤخرًا»";

@@ -8810,3 +8810,8 @@
 "artist_entity_character" = "Personnage";
 "artist_entity_other" = "Artiste";
 "artist_link_official_website" = "Site officiel";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "Morceaux uniquement";
+"home_recent_all_kinds" = "Tous les types";
+"home_recent_songs_only_setting" = "N’afficher que les morceaux dans Écoutés récemment";

@@ -8414,6 +8414,7 @@ private struct MacSTThemeView: View {
                 }
                 .pmAppearFade(.contentAppear)
             }
+            if showContinueListeningOnHome { MacHomeRecentlyPlayedFilterGroup() }
         }
 
         MacSTSection(String(localized: "library_display_settings_title")) {
@@ -8435,8 +8436,7 @@ private struct MacSTThemeView: View {
                 }
                 .settingsAnchor("library.marksWriteback")
                 MacSTRow(String(localized: "library_marks_write_comments")) {
-                    MacSTToggle(isOn: $marksCommentsWriteEnabled)
-                        .disabled(!marksWriteEnabled)
+                    MacSTToggle(isOn: $marksCommentsWriteEnabled).disabled(!marksWriteEnabled)
                 }
                 .settingsAnchor("library.marksComments")
                 MacLibraryIconSettingsRows()

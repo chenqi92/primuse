@@ -8810,3 +8810,8 @@
 "artist_entity_character" = "캐릭터";
 "artist_entity_other" = "아티스트";
 "artist_link_official_website" = "공식 웹사이트";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "노래만";
+"home_recent_all_kinds" = "모든 종류";
+"home_recent_songs_only_setting" = "최근 재생됨에 노래만 표시";

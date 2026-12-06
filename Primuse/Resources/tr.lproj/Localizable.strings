@@ -8716,3 +8716,8 @@
 "artist_entity_character" = "Karakter";
 "artist_entity_other" = "Sanatçı";
 "artist_link_official_website" = "Resmi Web Sitesi";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "Yalnızca şarkılar";
+"home_recent_all_kinds" = "Tüm türler";
+"home_recent_songs_only_setting" = "Son çalınanlar’da yalnızca şarkıları göster";

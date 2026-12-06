@@ -8716,3 +8716,8 @@
 "artist_entity_character" = "ตัวละคร";
 "artist_entity_other" = "ศิลปิน";
 "artist_link_official_website" = "เว็บไซต์ทางการ";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "เฉพาะเพลง";
+"home_recent_all_kinds" = "ทุกประเภท";
+"home_recent_songs_only_setting" = "แสดงเฉพาะเพลงในเล่นล่าสุด";

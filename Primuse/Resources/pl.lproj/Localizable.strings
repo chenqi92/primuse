@@ -8716,3 +8716,8 @@
 "artist_entity_character" = "Postać";
 "artist_entity_other" = "Wykonawca";
 "artist_link_official_website" = "Oficjalna strona";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "Tylko utwory";
+"home_recent_all_kinds" = "Wszystkie typy";
+"home_recent_songs_only_setting" = "Pokazuj tylko utwory w Ostatnio odtwarzanych";

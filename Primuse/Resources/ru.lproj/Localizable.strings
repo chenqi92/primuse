@@ -8716,3 +8716,8 @@
 "artist_entity_character" = "Персонаж";
 "artist_entity_other" = "Исполнитель";
 "artist_link_official_website" = "Официальный сайт";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "Только песни";
+"home_recent_all_kinds" = "Все типы";
+"home_recent_songs_only_setting" = "Показывать только песни в «Недавно прослушанных»";

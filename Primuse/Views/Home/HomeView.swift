@@ -3177,9 +3177,7 @@ struct HomeView: View {
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityIdentifier("home.edit.layout.booksInProgress")
             } else if HomeSectionLayoutPolicy.isConfigurable(section) {
                 Button {
@@ -3195,11 +3193,11 @@ struct HomeView: View {
                             .font(.caption.weight(.semibold))
                     }
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityIdentifier("home.edit.layout." + section.rawValue)
             }
+
+            if section == .continueListening { HomeRecentlyPlayedFilterButton() }
 
             if HomeSectionLayoutPolicy.rowsRange(for: section, style: style) != nil {
                 Button {
@@ -3214,9 +3212,7 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityIdentifier("home.edit.rows." + section.rawValue)
             }
 
@@ -3234,9 +3230,7 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityIdentifier("home.edit.columns." + section.rawValue)
             }
 
@@ -3253,9 +3247,7 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityLabel(Text("home_cover_size_title"))
                 .accessibilityValue(Text(size.shortLabelKey))
                 .accessibilityIdentifier("home.edit.coverSize." + section.rawValue)
