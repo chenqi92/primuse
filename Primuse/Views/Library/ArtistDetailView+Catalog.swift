@@ -531,6 +531,8 @@ struct ArtistAllSongsView: View {
 
         var visualHasher = Hasher()
         visualHasher.combine(library.playlistMembershipRevision)
+        visualHasher.combine(LikeSymbolStyle.current)
+        visualHasher.combine(PMColor.brand)
         visualHasher.combine(library.songReplacementToken)
         visualHasher.combine(library.visibleSongCollectionRevision)
         visualHasher.combine(loadedSongsKey?.catalog)

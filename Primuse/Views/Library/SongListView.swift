@@ -2481,12 +2481,8 @@ struct SongListView: View {
             }
         }
         let scrollResetKey = [
-            scope.snapshotCacheKey,
-            songFilter.rawValue,
-            searchText,
-            browseMode.rawValue,
-            macViewMode.rawValue,
-            tableLayout.rowDensity.rawValue,
+            scope.snapshotCacheKey, selectedSourceID ?? "", songFilter.rawValue,
+            searchText, browseMode.rawValue, macViewMode.rawValue, tableLayout.rowDensity.rawValue,
         ].joined(separator: "\u{1F}")
         let request = MacSongLocationScrollRequest(
             requestID: songLocation.request?.id,
@@ -2564,7 +2560,7 @@ struct SongListView: View {
         }()
         var visualHasher = Hasher()
         visualHasher.combine(library.playlistMembershipRevision); visualHasher.combine(LikeSymbolStyle.current)
-        visualHasher.combine(library.songReplacementToken)
+        visualHasher.combine(PMColor.brand); visualHasher.combine(library.songReplacementToken)
         visualHasher.combine(library.visibleSongCollectionRevision)
         visualHasher.combine(PlayHistoryStore.shared.revision)
         visualHasher.combine(sourceManager.offlineAudioSnapshotRevision)
@@ -2664,7 +2660,7 @@ struct SongListView: View {
         if macViewMode == .list || macViewMode == .compact {
             let config = macNativeTableConfig(
                 rowCount: rowCount, rowRevision: catalogList.rowRevision,
-                loadedGeneration: catalogList.materializedRevision, request: request,
+                loadedGeneration: catalogList.loadedRevision, request: request,
                 downloadedIDs: catalogDownloadedSongIDs, downloadedRevision: catalogDownloadedSongIDsRevision,
                 songAt: { catalogList.song(at: $0) }, cachedSongAt: { catalogList.cachedSong(at: $0) },
                 orderedSongIDs: { selectableOrderedSongIDs },

@@ -175,6 +175,8 @@ final class LibraryListModel<Query: LibraryListQuery> {
     private(set) var listGeneration: UInt64 = 0
     /// 有新的一页物化好了就加一。
     private(set) var loadedGeneration: UInt64 = 0
+    /// 任意分页写入 `loaded` 时加一（供按物化窗口派生的探针订阅，不触发已渲染行重绘）。
+    private(set) var materializedGeneration: UInt64 = 0
     private(set) var lastError: String?
 
     @ObservationIgnored private let reader: LibraryCatalogReader
@@ -399,6 +401,9 @@ extension LibraryListModel {
                 return
             }
             for (rowid, item) in items { self.loaded[rowid] = item }
+            if !items.isEmpty {
+                self.materializedGeneration &+= 1
+            }
             if self.missedPages.remove(page) != nil {
                 self.loadedGeneration &+= 1
             }
