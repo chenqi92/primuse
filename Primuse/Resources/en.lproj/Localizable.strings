@@ -943,7 +943,7 @@
 "music_video_cache" = "Music Video Cache";
 "music_video_cache_footer" = "Music Video Cache holds music videos you have played and copies converted to a playable format. They are downloaded again the next time you play them.";
 "audio_cache_quarantine" = "Previous Account Cache";
-"audio_cache_quarantine_footer" = "Previous Account Cache is audio a music source cached before you changed its account or music folder. It is no longer used for playback and can be cleared.";
+"audio_cache_quarantine_footer" = "Previous Account Cache is audio a music source cached before you changed its account or music folder. It is no longer used for playback. It clears automatically after 7 days, or you can clear it now.";
 "cache_clear_done_format" = "Cleared %@";
 "cache_clear_partial_format" = "Cleared %@, but %d file(s) in use couldn't be removed. Pause playback and try again.";
 "metadata_clear_footer" = "Cover art and lyrics are stored persistently. Clearing will require re-scanning or re-fetching from your music sources.";

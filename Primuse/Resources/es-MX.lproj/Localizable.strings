@@ -1009,7 +1009,7 @@
 "music_video_cache" = "Caché de videos musicales";
 "music_video_cache_footer" = "La caché de videos musicales guarda los videos que reprodujiste y las copias convertidas a un formato reproducible. Se vuelven a descargar la próxima vez que los reproduzcas.";
 "audio_cache_quarantine" = "Caché de la cuenta anterior";
-"audio_cache_quarantine_footer" = "La caché de la cuenta anterior es el audio que un origen de música guardó antes de cambiar su cuenta o su carpeta de música. Ya no se usa para reproducir y se puede borrar.";
+"audio_cache_quarantine_footer" = "La caché de la cuenta anterior es el audio que un origen de música guardó antes de cambiar su cuenta o su carpeta de música. Ya no se usa para reproducir; se borra automáticamente después de 7 días o puedes borrarla ahora.";
 "cache_partial" = "Parciales incompletos";
 "cache_pinned" = "Fijado sin conexión";
 "cache_prewarm_seed" = "Semilla precalentada (cabeza+cola)";

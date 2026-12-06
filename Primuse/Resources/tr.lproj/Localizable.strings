@@ -3902,7 +3902,7 @@
 "music_video_cache" = "Müzik Videosu Önbelleği";
 "music_video_cache_footer" = "Müzik videosu önbelleği, oynattığınız müzik videolarını ve oynatılabilir biçime dönüştürülmüş kopyaları tutar. Bir sonraki oynatmada yeniden indirilir.";
 "audio_cache_quarantine" = "Önceki Hesabın Önbelleği";
-"audio_cache_quarantine_footer" = "Önceki hesabın önbelleği, bir müzik kaynağının hesabı veya müzik klasörü değiştirilmeden önce önbelleğe aldığı sestir. Artık çalmak için kullanılmaz ve temizlenebilir.";
+"audio_cache_quarantine_footer" = "Önceki hesabın önbelleği, bir müzik kaynağının hesabı veya müzik klasörü değiştirilmeden önce önbelleğe aldığı sestir. Artık çalmak için kullanılmaz; 7 gün sonra otomatik temizlenir veya şimdi temizlenebilir.";
 "metadata_status_list_count_format" = "%d etkilenen şarkılar";
 "server_share_kind_artist" = "Sanatçı";
 "smart_limit_footer" = "Sınırsız için boş bırakın. Daha fazla şarkı eşleştiğinde liste sıralama düzenine göre kısaltılır.";

@@ -2,7 +2,7 @@
 CarPlayEditorUITests/CarPlayEditorUITests.swift	1199
 CarPlayEditorUITests/HomeTopSwitchingUITests.swift	1217
 CarPlayEditorUITests/SearchExperienceUITests.swift	1220
-Primuse/App/AppServices.swift	3421
+Primuse/App/AppServices.swift	3370
 Primuse/App/CarPlaySceneDelegate.swift	2963
 Primuse/App/PlayMediaIntentHandler.swift	1547
 Primuse/App/PrimuseApp.swift	3646
@@ -61,7 +61,7 @@ Primuse/Services/Sources/MusicSourceProtocol.swift	3108
 Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SMBSource.swift	1448
 Primuse/Services/Sources/SSLTrustStore.swift	1497
-Primuse/Services/Sources/SourceManager.swift	18579
+Primuse/Services/Sources/SourceManager.swift	18557
 Primuse/Services/Sources/SourcesStore.swift	1814
 Primuse/Services/Sources/SubsonicSource.swift	4447
 Primuse/Services/Sources/SynologyScanner.swift	1343

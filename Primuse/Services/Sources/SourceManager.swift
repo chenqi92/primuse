@@ -3776,6 +3776,7 @@ final class SourceManager {
     /// so it never has to list a directory or scan the library twice.
     @ObservationIgnored private var legacyAudioCachePresenceBySourceID: [String: Bool] = [:]
     @ObservationIgnored private var adoptableLegacyAudioCacheBySourceID: [String: [String: Bool]] = [:]
+    @ObservationIgnored var lastQuarantinedAudioCachePruneAt: Date?
     /// 路径迁移的串行链: 相继两次位置变更通知必须按顺序落盘。
     @ObservationIgnored private var pathKeyedReconcileTask: Task<Void, Never>?
     /// 当前迁移批次占用的目标相对路径。迁移会连带删掉目标旁边的
@@ -7774,6 +7775,7 @@ extension SourceManager {
                 currentSignature: currentSignature
             )
             guard quarantined else { return .retry }
+            scheduleQuarantinedAudioCachePrune(priority: .utility)
             guard (audioCacheScopeGenerationBySourceID[sourceID] ?? 0) == generation else {
                 return .finishedBlocked
             }
@@ -13672,30 +13674,6 @@ extension SourceManager {
             failedCount: originals.failedCount + converted.failedCount
         )
         plog("🧹 clearMusicVideoCache: freed \(result.freedBytes / 1024 / 1024)MB, failed=\(result.failedCount)")
-        return result
-    }
-
-    /// 音乐源换了账号或音乐目录后, 原来那份音频缓存整体搬进隔离区留着
-    /// (`AudioCacheManager.quarantineSourceCacheDirectoryIfReady`), 之后不再读取。
-    func quarantinedAudioCacheSize() async -> Int64 {
-        let root = AudioCacheManager.quarantineDirectoryURL
-        return await Task.detached(priority: .utility) {
-            Self.allocatedFileBytes(under: root)
-        }.value
-    }
-
-    @discardableResult
-    func clearQuarantinedAudioCache() async -> (freedBytes: Int64, failedCount: Int) {
-        let root = AudioCacheManager.quarantineDirectoryURL
-        let result = await Task.detached(priority: .utility) {
-            let removed = Self.removeFiles(under: root, protectedPaths: [])
-            // 隔离记录是一组组的目录(metadata.json + payload), 没有别人往里写, 整个删掉。
-            if removed.failedCount == 0 {
-                try? FileManager.default.removeItem(at: root)
-            }
-            return removed
-        }.value
-        plog("🧹 clearQuarantinedAudioCache: freed \(result.freedBytes / 1024 / 1024)MB, failed=\(result.failedCount)")
         return result
     }
 

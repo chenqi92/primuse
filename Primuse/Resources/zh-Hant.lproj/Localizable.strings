@@ -918,7 +918,7 @@
 "music_video_cache" = "音樂影片快取";
 "music_video_cache_footer" = "「音樂影片快取」是播放過的音樂影片，以及轉換成可播放格式的副本。清除後再次播放時會重新下載。";
 "audio_cache_quarantine" = "舊帳號的快取";
-"audio_cache_quarantine_footer" = "「舊帳號的快取」是音樂來源更換帳號或音樂資料夾之前快取的音訊，已不再用於播放，可以清除。";
+"audio_cache_quarantine_footer" = "「舊帳號的快取」是音樂來源更換帳號或音樂資料夾之前快取的音訊，已不再用於播放，7 天後會自動清除，也可隨時手動清除。";
 "cache_clear_done_format" = "已清理 %@";
 "cache_clear_partial_format" = "已清理 %@，但有 %d 個檔案正在使用未能刪除，暫停播放後再試。";
 "metadata_clear_footer" = "封面與歌詞為持久化儲存。清除後需要重新掃描或從音樂來源重新取得。";

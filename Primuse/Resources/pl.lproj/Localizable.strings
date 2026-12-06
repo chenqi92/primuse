@@ -1009,7 +1009,7 @@
 "music_video_cache" = "Pamięć podręczna teledysków";
 "music_video_cache_footer" = "Pamięć podręczna teledysków przechowuje odtworzone teledyski i kopie przekonwertowane do formatu, który da się odtworzyć. Przy następnym odtworzeniu są pobierane ponownie.";
 "audio_cache_quarantine" = "Pamięć podręczna poprzedniego konta";
-"audio_cache_quarantine_footer" = "Pamięć podręczna poprzedniego konta to dźwięk zapisany przez źródło muzyki przed zmianą jego konta lub folderu z muzyką. Nie jest już używana do odtwarzania i można ją wyczyścić.";
+"audio_cache_quarantine_footer" = "Pamięć podręczna poprzedniego konta to dźwięk zapisany przez źródło muzyki przed zmianą jego konta lub folderu z muzyką. Nie jest już używana do odtwarzania, usuwa się automatycznie po 7 dniach i można ją wyczyścić ręcznie.";
 "cache_partial" = "Niekompletne części";
 "cache_pinned" = "Przypięte offline";
 "cache_prewarm_seed" = "Podgrzanie nasion (głowa+ogon)";

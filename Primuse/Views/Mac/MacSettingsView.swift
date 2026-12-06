@@ -528,7 +528,7 @@ private struct MacSTStorageView: View {
                         MacSTRow(
                             String(localized: "audio_cache_quarantine"),
                             hint: String(localized: "audio_cache_quarantine_footer"),
-                            hintLineLimit: 3
+                            hintLineLimit: 4
                         ) {
                             cacheSizeLabel(quarantinedCacheBytes)
                             MacSTButton(title: String(localized: "clear_cache")) {
