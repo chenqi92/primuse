@@ -112,10 +112,21 @@ final class MacSongLikedCellView: NSTableCellView {
     private var isCellHovered = false
     private var hoverTrackingArea: NSTrackingArea?
 
-    private static let filledHeart = NSImage(systemSymbolName: "heart.fill", accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 12.5, weight: .semibold))
-    private static let outlineHeart = NSImage(systemSymbolName: "heart", accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 12.5, weight: .regular))
+    /// 按设置里的「喜欢」图标(心形或五角星)各备一份,换了样式下次配置单元格就用新的。
+    private static var likeImages: [LikeSymbolStyle: (filled: NSImage?, outline: NSImage?)] = [:]
+
+    private static func likeImage(filled: Bool) -> NSImage? {
+        let style = LikeSymbolStyle.current
+        if let cached = likeImages[style] { return filled ? cached.filled : cached.outline }
+        let images = (
+            filled: NSImage(systemSymbolName: style.filled, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 12.5, weight: .semibold)),
+            outline: NSImage(systemSymbolName: style.outline, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 12.5, weight: .regular))
+        )
+        likeImages[style] = images
+        return filled ? images.filled : images.outline
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -162,10 +173,10 @@ final class MacSongLikedCellView: NSTableCellView {
 
     private func applyVisualState() {
         if isLiked {
-            button.image = Self.filledHeart
+            button.image = Self.likeImage(filled: true)
             button.contentTintColor = NSColor(PMColor.brand)
         } else if isInteractive && (isRowHovered || isCellHovered) {
-            button.image = Self.outlineHeart
+            button.image = Self.likeImage(filled: false)
             button.contentTintColor = NSColor(isCellHovered ? PMColor.text : PMColor.textFaint)
         } else {
             button.image = nil
@@ -509,7 +520,7 @@ struct MacSongTableRowCells: View, Equatable {
                     .truncationMode(.tail)
                 SongContentRatingBadge(song: song)
                 if liked && !columns.contains(.liked) {
-                    Image(systemName: "heart.fill")
+                    Image(systemName: LikeSymbolStyle.current.filled)
                         .font(.system(size: 9.5))
                         .foregroundStyle(PMColor.brand)
                 }
@@ -782,7 +793,7 @@ struct MacSongTableLikeButton: View {
             PMHaptics.likeToggled(isLiked: !isLiked)
             library.toggleLiked(songID: songID)
         } label: {
-            Image(systemName: isLiked ? "heart.fill" : "heart")
+            Image(systemName: LikeSymbolStyle.current.symbol(isLiked: isLiked))
                 .font(.system(size: 12.5, weight: isLiked ? .semibold : .regular))
                 .foregroundStyle(isLiked ? PMColor.brand : (isHovered ? PMColor.text : PMColor.textFaint))
                 .opacity(isLiked || showsOutline ? 1 : 0)
