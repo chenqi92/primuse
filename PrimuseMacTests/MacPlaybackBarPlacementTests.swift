@@ -1,4 +1,5 @@
 import AppKit
+import PrimuseKit
 import SwiftUI
 import XCTest
 @testable import Primuse
@@ -90,6 +91,36 @@ final class MacPlaybackBarPlacementTests: XCTestCase {
         XCTAssertFalse(placement.mode.isInWindow)
         placement.set(.docked)
         XCTAssertTrue(placement.mode.isInWindow)
+    }
+
+    func testNowPlayingControlsVisibilityFollowsPlaybackBarMode() {
+        let docked = MacNowPlayingControlsPolicy.visibility(
+            isWindowFullScreen: false,
+            isPlaybackBarInWindow: MacPlaybackBarMode.docked.isInWindow,
+            isLiveRadio: false,
+            showsVolumeBarPreference: true,
+            isCasting: false
+        )
+        XCTAssertFalse(docked.showsCoverTransport)
+        XCTAssertFalse(docked.showsFloatingQueue)
+        XCTAssertFalse(docked.showsFloatingFullScreenEntry)
+        XCTAssertFalse(docked.showsVolumePill)
+
+        for detachedMode in [MacPlaybackBarMode.desktopLyrics, .hidden] {
+            let detached = MacNowPlayingControlsPolicy.visibility(
+                isWindowFullScreen: false,
+                isPlaybackBarInWindow: detachedMode.isInWindow,
+                isLiveRadio: false,
+                showsVolumeBarPreference: true,
+                isCasting: false
+            )
+            XCTAssertTrue(detached.showsCoverTransport)
+            XCTAssertTrue(detached.showsFloatingQueue)
+            XCTAssertTrue(detached.showsFloatingFullScreenEntry)
+            XCTAssertTrue(detached.showsVolumePill)
+            XCTAssertFalse(detached.showsFloatingSearch)
+            XCTAssertFalse(detached.showsFloatingLyricsToggle)
+        }
     }
 }
 

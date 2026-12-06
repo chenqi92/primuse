@@ -306,22 +306,21 @@ struct MacContentView: View {
 
                     MacStateSlot(value: $nowPlayingPresented) { isPresented in
                         if isPresented {
-                            MacNowPlayingView(showsSidebar: !sidebarCollapsed, onClose: {
-                                pmWithAnimation(.panel) {
-                                    nowPlayingPresented = false
-                                }
-                            }, isScrapingCurrentSong: isScrapingCurrentSong,
-                               canTranscribeAudio: canTranscribeCurrentSongAudio,
-                               onScrapeCurrentSong: startCurrentSongLyricsScrape,
-                               onTranscribeAudio: openCurrentSongAudioTranscriptionEditor,
-                               onToggleQueue: {
-                                   pmWithAnimation(.panel) {
-                                       queuePresented.toggle()
-                                       if queuePresented { showsRecommendationsPanel = false }
-                                   }
-                               },
-                               hostIsFullScreen: isWindowFullScreen,
-                               onExitFullScreen: { exitFullScreenPlayer(in: nil) })
+                            MacNowPlayingView(showsSidebar: !sidebarCollapsed,
+                                onClose: { pmWithAnimation(.panel) { nowPlayingPresented = false } },
+                                isScrapingCurrentSong: isScrapingCurrentSong,
+                                canTranscribeAudio: canTranscribeCurrentSongAudio,
+                                onScrapeCurrentSong: startCurrentSongLyricsScrape,
+                                onTranscribeAudio: openCurrentSongAudioTranscriptionEditor,
+                                isQueueShown: queuePresented, onToggleQueue: {
+                                    pmWithAnimation(.panel) {
+                                        queuePresented.toggle()
+                                        if queuePresented { showsRecommendationsPanel = false }
+                                    }
+                                },
+                                hostIsFullScreen: isWindowFullScreen,
+                                onEnterFullScreen: { enterFullScreenPlayer(in: nil, with: $0) },
+                                onExitFullScreen: { exitFullScreenPlayer(in: nil) })
                             // 播放页铺满全屏窗口(全屏效果、原生全屏双栏、全屏 MV)才算沉浸画面,播放时屏幕常亮
                             // 只在这时起作用;点绿灯进的资料库全屏没有播放页,不算。
                             .screenIdleImmersiveSurface(isWindowFullScreen)

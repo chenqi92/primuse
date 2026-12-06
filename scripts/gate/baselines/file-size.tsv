@@ -100,11 +100,11 @@ Primuse/Views/Library/SongListView.swift	7322
 Primuse/Views/Library/SpokenWordLibraryView.swift	3199
 Primuse/Views/Library/TagEditorView.swift	2730
 Primuse/Views/Mac/DesktopLyricsIslandView.swift	1159
-Primuse/Views/Mac/MacContentView.swift	1671
+Primuse/Views/Mac/MacContentView.swift	1670
 Primuse/Views/Mac/MacHomeView.swift	2474
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2360
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
-Primuse/Views/Mac/MacNowPlayingView.swift	3496
+Primuse/Views/Mac/MacNowPlayingView.swift	2937
 Primuse/Views/Mac/MacSettingsView.swift	10956
 Primuse/Views/Mac/MacSourcesView.swift	1481
 Primuse/Views/Mac/PlayerMoreMenu.swift	2279
