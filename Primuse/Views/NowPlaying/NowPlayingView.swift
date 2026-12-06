@@ -199,83 +199,91 @@ private enum NowPlayingChromeGlass: Equatable {
     case barColumn(itemSize: CGFloat)
 }
 
-/// 原生全屏底部播放条的玻璃底:浮在内容上时垫一块,不浮时原样。
+/// 原生全屏底部播放条的玻璃底：浮在内容上时垫一块高透玻璃，不浮时原样。
 private struct NowPlayingDockPlate: ViewModifier {
     let isFloating: Bool
     let strokeTint: Color
+    @Environment(\.colorScheme) private var colorScheme
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if isFloating {
-            content
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(strokeTint, lineWidth: 0.5)
-                }
+            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+            if #available(iOS 26.0, macOS 26.0, *) {
+                let fill: Color = colorScheme == .light ? .white.opacity(0.12) : .black.opacity(0.16)
+                content.padding(.horizontal, 18).padding(.vertical, 12)
+                    .glassEffect(.clear.tint(fill), in: shape)
+            } else {
+                content.padding(.horizontal, 18).padding(.vertical, 12)
+                    .background(.ultraThinMaterial, in: shape)
+                    .overlay { shape.strokeBorder(strokeTint, lineWidth: 0.5) }
+            }
         } else {
             content
         }
     }
 }
 
-/// 跟随明暗外观的玻璃底。
+/// 跟随明暗外观的高透玻璃底。
 ///
-/// 浅色外观下在材质上再叠一层白色提亮、描边用极淡的深色；深色外观下的取值与
-/// `ImmersiveGlassActionLabel` 对齐，从普通模式切到沉浸歌词时圆钮的观感不跳。
-/// 材质本身不再强制 colorScheme —— 它跟着环境走，正好等于 `appearance` 的明暗。
+/// iOS 26 / macOS 26 起采用面向媒体背景的 `.clear` Liquid Glass，仅叠极淡明暗护底，避免浅色下泛成死白圆饼；
+/// 更早系统退回 `.ultraThinMaterial` 加轻透护底与细描边。
 private struct NowPlayingAdaptiveGlass<S: InsettableShape>: ViewModifier {
     let shape: S
     let appearance: NowPlayingAppearance
     let tint: Color
     var isSelected = false
+    var isInteractive = true
 
     func body(content: Content) -> some View {
-        content
-            .background {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(plateTint)
-            }
-            .overlay {
-                shape.strokeBorder(strokeTint, lineWidth: strokeWidth)
-            }
-            .contentShape(shape)
-    }
-
-    private var plateTint: Color {
-        if isSelected {
-            return tint.opacity(appearance.isLight ? 0.16 : 0.18)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            content
+                .glassEffect(.clear.tint(liquidTint).interactive(isInteractive), in: shape)
+                .overlay {
+                    if isSelected {
+                        shape.strokeBorder(selectedStrokeTint, lineWidth: 1.0)
+                    }
+                }
+                .contentShape(shape)
+        } else {
+            content
+                .background {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(legacyPlateTint)
+                }
+                .overlay { shape.strokeBorder(legacyStrokeTint, lineWidth: isSelected ? 1.1 : 0.8) }
+                .contentShape(shape)
         }
-        return appearance.isLight ? .white.opacity(0.42) : .black.opacity(0.16)
     }
 
-    private var strokeTint: Color {
-        if isSelected {
-            return tint.opacity(appearance.isLight ? 0.48 : 0.62)
-        }
-        return appearance.isLight ? .black.opacity(0.07) : .white.opacity(0.20)
+    private var liquidTint: Color {
+        if isSelected { return tint.opacity(appearance.isLight ? 0.16 : 0.20) }
+        return appearance.isLight ? .white.opacity(0.12) : .black.opacity(0.14)
     }
 
-    private var strokeWidth: CGFloat { isSelected ? 1.1 : 0.8 }
+    private var selectedStrokeTint: Color {
+        tint.opacity(appearance.isLight ? 0.48 : 0.62)
+    }
+
+    private var legacyPlateTint: Color {
+        if isSelected { return tint.opacity(appearance.isLight ? 0.16 : 0.18) }
+        return appearance.isLight ? .white.opacity(0.08) : .black.opacity(0.16)
+    }
+
+    private var legacyStrokeTint: Color {
+        isSelected ? selectedStrokeTint : (appearance.isLight ? .black.opacity(0.08) : .white.opacity(0.20))
+    }
 }
 
 extension View {
-    fileprivate func nowPlayingAdaptiveGlass<S: InsettableShape>(
+    func nowPlayingAdaptiveGlass<S: InsettableShape>(
         _ shape: S,
         appearance: NowPlayingAppearance,
         tint: Color,
-        isSelected: Bool = false
+        isSelected: Bool = false,
+        isInteractive: Bool = true
     ) -> some View {
-        modifier(
-            NowPlayingAdaptiveGlass(
-                shape: shape,
-                appearance: appearance,
-                tint: tint,
-                isSelected: isSelected
-            )
-        )
+        modifier(NowPlayingAdaptiveGlass(shape: shape, appearance: appearance, tint: tint, isSelected: isSelected, isInteractive: isInteractive))
     }
 }
 
@@ -4080,7 +4088,7 @@ struct NowPlayingView: View {
         if #available(iOS 26.0, *) {
             stack.glassEffect(.regular.interactive(), in: Capsule())
         } else {
-            stack.nowPlayingAdaptiveGlass(Capsule(), appearance: appearance, tint: appearance.primary)
+            stack.nowPlayingAdaptiveGlass(Capsule(), appearance: appearance, tint: appearance.primary, isInteractive: false)
         }
     }
     #endif
@@ -7834,7 +7842,8 @@ struct NowPlayingView: View {
             .nowPlayingAdaptiveGlass(
                 Circle(),
                 appearance: appearance,
-                tint: appearance.primary
+                tint: appearance.primary,
+                isInteractive: false
             )
     }
 
@@ -8089,7 +8098,7 @@ struct NowPlayingView: View {
                         }
                         .foregroundStyle(appearance.primary)
                         .padding(.trailing, 14)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .nowPlayingAdaptiveGlass(Capsule(), appearance: appearance, tint: appearance.primary)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text("a11y_close_lyrics"))
@@ -12377,15 +12386,11 @@ struct NowPlayingView: View {
             AirPlayButton(glyphFont: style == .edge ? .body : nil)
                 .frame(width: 36, height: 36)
                 .frame(width: 44, height: 44)
-        case .effectGlass:
+        case .effectGlass(let ink):
             AirPlayButton(glyphFont: .system(size: 44 * 0.34, weight: .semibold))
                 .frame(width: 26, height: 26)
                 .frame(width: 44, height: 44)
-                .background {
-                    Circle()
-                        .fill(.ultraThinMaterial)
-                        .environment(\.colorScheme, .dark)
-                }
+                .immersiveGlassCircle(tint: ink, isInteractive: false)
         case .effectPill:
             AirPlayButton(glyphFont: .system(size: 17, weight: .medium))
                 .frame(width: 26, height: 26)
@@ -18231,19 +18236,11 @@ private struct NowPlayingMoreMenuLabel: View {
     private var chromeMenuLabel: some View {
         switch chromeGlass {
         case .immersive:
-            Image(systemName: "ellipsis")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(appearance.primary.opacity(0.88))
-                .frame(width: 44, height: 44)
-                .background {
-                    Circle()
-                        .fill(.ultraThinMaterial)
-                        .environment(\.colorScheme, .dark)
-                    Circle().fill(.black.opacity(0.16))
-                }
-                .overlay {
-                    Circle().strokeBorder(.white.opacity(0.20), lineWidth: 0.8)
-                }
+            ImmersiveGlassActionLabel(
+                symbol: "ellipsis",
+                tint: appearance.primary,
+                diameter: 44
+            )
         case .adaptive:
             NowPlayingGlassActionLabel(
                 symbol: "ellipsis",

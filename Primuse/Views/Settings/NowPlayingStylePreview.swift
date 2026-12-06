@@ -413,7 +413,7 @@ struct PreviewVolumeRow: View {
     }
 }
 
-/// 播放页的圆形玻璃键(全屏歌词顶上那一排):随明暗外观的玻璃底与描边。
+/// 播放页的圆形玻璃键(横屏与全屏歌词顶上那一排):复用播放页同一套自适应高透玻璃。
 struct PreviewGlassCircle: View {
     let symbol: String?
     var diameter: CGFloat = 44
@@ -425,21 +425,14 @@ struct PreviewGlassCircle: View {
     var body: some View {
         let appearance = NowPlayingAppearance(colorScheme: colorScheme, contrast: colorSchemeContrast)
         ZStack {
-            Circle().fill(.ultraThinMaterial)
-            Circle().fill(appearance.isLight ? Color.white.opacity(0.42) : Color.black.opacity(0.16))
             if let symbol {
                 Image(systemName: symbol)
                     .font(.system(size: diameter * 0.34, weight: .semibold))
-                    .foregroundStyle(appearance.primary.opacity(0.88))
+                    .foregroundStyle(isSelected ? appearance.primary : appearance.primary.opacity(0.88))
             }
         }
-        .overlay {
-            Circle().strokeBorder(
-                appearance.isLight ? Color.black.opacity(0.07) : Color.white.opacity(0.2),
-                lineWidth: 0.8
-            )
-        }
         .frame(width: diameter, height: diameter)
+        .nowPlayingAdaptiveGlass(Circle(), appearance: appearance, tint: appearance.primary, isSelected: isSelected, isInteractive: false)
     }
 }
 
