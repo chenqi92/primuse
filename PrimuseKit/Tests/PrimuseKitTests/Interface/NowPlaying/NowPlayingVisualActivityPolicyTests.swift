@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import PrimuseKit
 
@@ -128,14 +129,34 @@ struct NowPlayingVisualActivityPolicyTests {
         #expect(ambientPolicy(active, isAmbientVisible: false).motionAmplitude == 0)
     }
 
-    @Test("Ambient motion honors accessibility, power, and thermal limits")
+    @Test("Ambient motion honors accessibility and thermal limits")
     func artworkAmbientMotionResourceLimits() {
         let active = ambientPolicy()
 
         #expect(!ambientPolicy(active, reduceMotion: true).shouldAnimate)
-        #expect(!ambientPolicy(active, isLowPowerModeEnabled: true).shouldAnimate)
         #expect(!ambientPolicy(active, thermalCondition: .serious).shouldAnimate)
         #expect(!ambientPolicy(active, thermalCondition: .critical).shouldAnimate)
+    }
+
+    @Test("Low Power Mode slows the ambient field down instead of stopping it")
+    func artworkAmbientMotionLowPowerTier() {
+        let lowPower = ambientPolicy(ambientPolicy(), isLowPowerModeEnabled: true)
+
+        #expect(lowPower.shouldAnimate)
+        #expect(lowPower.minimumInterval == 1.0 / 8.0)
+        #expect(!ambientPolicy(lowPower, thermalCondition: .serious).shouldAnimate)
+        #expect(!ambientPolicy(lowPower, reduceMotion: true).shouldAnimate)
+    }
+
+    @Test("Backdrop power tier: Low Power Mode counts as warm, hotter states win")
+    func backdropPowerTier() {
+        #expect(PlayerBackdropPowerPolicy.condition(thermal: .nominal, isLowPowerModeEnabled: false) == .nominal)
+        #expect(PlayerBackdropPowerPolicy.condition(thermal: .nominal, isLowPowerModeEnabled: true) == .fair)
+        #expect(PlayerBackdropPowerPolicy.condition(thermal: .fair, isLowPowerModeEnabled: true) == .fair)
+        #expect(PlayerBackdropPowerPolicy.condition(thermal: .serious, isLowPowerModeEnabled: true) == .serious)
+        #expect(PlayerBackdropPowerPolicy.condition(thermal: .critical, isLowPowerModeEnabled: false) == .critical)
+        #expect(ArtworkThermalCondition(ProcessInfo.ThermalState.fair) == .fair)
+        #expect(ArtworkThermalCondition(ProcessInfo.ThermalState.serious) == .serious)
     }
 
     @Test("Fair thermal conditions lower ambient update frequency without shifting the field")
