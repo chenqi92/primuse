@@ -211,7 +211,7 @@ PrimuseTV/Audio/TVAudioEngine.swift	3011
 PrimuseTV/Audio/TVPlaybackCoordinator.swift	3735
 PrimuseTV/Model/TVArtwork.swift	2077
 PrimuseTV/Model/TVServerFeedbackService.swift	1199
-PrimuseTV/Model/TVStore.swift	10279
+PrimuseTV/Model/TVStore.swift	10277
 PrimuseTV/Services/Protocol/TVMetadataEnricher.swift	1062
 PrimuseTV/Services/Protocol/TVSourceScanner.swift	3572
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035

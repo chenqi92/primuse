@@ -57,6 +57,9 @@ extension AudioPlayerService {
 
     /// 起播前的准备(`play(song:)` 里、取地址之前调)。探到的长度写回 `currentSong`
     /// 和队列里的那一项,拖动进度、断流恢复都按它来。
+    ///
+    /// 最多等探测 `PodcastEnclosureProbePolicy.startupWait`:统计跳转链很长的节目在慢网下探不完,
+    /// 就先按没有长度的路子起播,探测在后台跟完;跟到时这次起播还没出声,就换成分段播放重新起播。
     func preparePodcastEpisodeForPlayback(_ song: Song) async -> Song {
         guard PodcastPlaybackSong.isEpisode(song) else { return song }
         let song = withPodcastVideoReference(song)
@@ -65,11 +68,31 @@ extension AudioPlayerService {
             let size = (try? FileManager.default.attributesOfItem(atPath: local.path)[.size] as? Int64) ?? song.fileSize
             return replacingPodcastFileSize(song, with: size)
         }
+        guard let enclosure = URL(string: song.filePath) else { return song }
+        // 视频单集(画面或只放声音)交给系统播放器,它自己跟跳转、自己做分段:不为它先探一遍。
+        if PodcastPlaybackSong.isVideoEpisode(song), !PodcastPlaybackSong.hasSeparateVideo(song),
+           usesVideoPipeline(for: song) || prefersNativePodcastAudioPlayback(for: song, url: enclosure) {
+            return song
+        }
         let cache = PodcastEnclosureProbeCache.shared
-        var probe = cache.probe(forEpisodeID: song.id)
-        if probe == nil, let enclosure = URL(string: song.filePath) {
-            probe = await PodcastNetwork.probeEnclosure(enclosure)
-            if let probe { cache.store(probe, forEpisodeID: song.id) }
+        let probe: PodcastNetwork.EnclosureProbe?
+        if let known = cache.probe(forEpisodeID: song.id) {
+            probe = known
+        } else {
+            let task = cache.resolve(episodeID: song.id, enclosure: enclosure)
+            let wait = await IntentResponseDeadline.race(
+                within: .seconds(PodcastEnclosureProbePolicy.startupWait),
+                { PodcastProbeWait.finished(await task.value) },
+                onTimeout: { PodcastProbeWait.stillRunning }
+            )
+            switch wait {
+            case .finished(let result):
+                probe = result
+            case .stillRunning:
+                plog("🎙️ '\(song.title)': enclosure probe still running after \(Int(PodcastEnclosureProbePolicy.startupWait))s, starting without ranges")
+                adoptPodcastProbeWhenReady(task, songID: song.id, startPlayID: playID)
+                return replacingPodcastFileSize(song, with: 0)
+            }
         }
         guard let probe else {
             // 探不到(服务器不认、超时):长度当未知,走渐进解码,别按 feed 里可能不准的长度分段读。
@@ -78,6 +101,29 @@ extension AudioPlayerService {
         }
         plog("🎙️ '\(song.title)': range=\(probe.supportsRange) size=\(probe.totalLength / 1024)KB host=\(probe.finalURL.host ?? "?")")
         return replacingPodcastFileSize(song, with: probe.supportsRange ? probe.totalLength : 0)
+    }
+
+    /// 起播没等到的探测在后台跟完:这次起播还没出声就换成分段播放重新起播;已经在放就不打断,
+    /// 结果留在缓存里给之后的拖动和重播。
+    private func adoptPodcastProbeWhenReady(
+        _ task: Task<PodcastNetwork.EnclosureProbe?, Never>,
+        songID: String,
+        startPlayID: UUID?
+    ) {
+        Task { @MainActor [weak self] in
+            guard let probe = await task.value, let self,
+                  let song = self.currentSong, song.id == songID, song.fileSize == 0,
+                  PodcastEnclosureProbePolicy.restartsWithLateProbe(
+                      supportsRange: probe.supportsRange,
+                      totalLength: probe.totalLength,
+                      startIsCurrent: self.playID == startPlayID,
+                      isPlaying: self.isPlaying,
+                      playbackIntended: self.interruptionResumePolicy.playbackIsIntended,
+                      awaitingInterruptionEnd: self.interruptionResumePolicy.isAwaitingInterruptionEnd
+                  ) else { return }
+            plog("🎙️ Enclosure probe finished after startup; restarting '\(song.title)' with ranges")
+            await self.play(song: self.replacingPodcastFileSize(song, with: probe.totalLength))
+        }
     }
 
     private func replacingPodcastFileSize(_ song: Song, with size: Int64) -> Song {
@@ -89,21 +135,29 @@ extension AudioPlayerService {
 
     /// A failed progressive start may have outlived a Wi-Fi/cellular transition.
     /// Once a fresh Range probe succeeds, the nonzero size prevents another retry.
+    /// Without an injected probe this joins the episode's shared probe (the one
+    /// startup may still be waiting on) instead of walking the redirect chain again.
     func retryPodcastRangeAfterStartupFailure(
-        probeEnclosure: (URL) async -> PodcastNetwork.EnclosureProbe? = { await PodcastNetwork.probeEnclosure($0) }
+        probeEnclosure: ((URL) async -> PodcastNetwork.EnclosureProbe?)? = nil
     ) async -> Bool {
+        let cache = PodcastEnclosureProbeCache.shared
         guard let song = currentSong, PodcastPlaybackSong.isEpisode(song), song.fileSize == 0,
               !isPlaying, interruptionResumePolicy.playbackIsIntended, !Task.isCancelled,
-              PodcastEnclosureProbeCache.shared.probe(forEpisodeID: song.id) == nil,
+              cache.probe(forEpisodeID: song.id)?.supportsRange != false,
               let enclosure = URL(string: song.filePath) else { return false }
         guard !interruptionResumePolicy.isAwaitingInterruptionEnd else { return true }
         let failedPlayID = playID
-        let probe = await probeEnclosure(enclosure)
+        let probe: PodcastNetwork.EnclosureProbe?
+        if let probeEnclosure {
+            probe = await probeEnclosure(enclosure)
+        } else {
+            probe = await cache.resolve(episodeID: song.id, enclosure: enclosure).value
+        }
         guard playID == failedPlayID, currentSong?.id == song.id,
               !Task.isCancelled, interruptionResumePolicy.playbackIsIntended,
               !interruptionResumePolicy.isAwaitingInterruptionEnd else { return true }
         guard let probe, probe.supportsRange, probe.totalLength > 0 else { return false }
-        PodcastEnclosureProbeCache.shared.store(probe, forEpisodeID: song.id)
+        cache.store(probe, forEpisodeID: song.id)
         let updated = replacingPodcastFileSize(song, with: probe.totalLength)
         plog("🎙️ Podcast startup recovered Range support; retrying current episode")
         await play(song: updated)
@@ -133,7 +187,13 @@ extension AudioPlayerService {
     func resolvedPodcastURL(for song: Song) -> URL? {
         guard PodcastPlaybackSong.isEpisode(song) else { return nil }
         if let local = PodcastDownloadStore.shared.localURL(for: song.id) { return local }
-        if let probe = PodcastEnclosureProbeCache.shared.probe(forEpisodeID: song.id) { return probe.finalURL }
+        // 起播时探到的地址(拖动、断流恢复也接着用它),不退回要再跟一遍统计跳转的原地址。
+        if let probe = PodcastEnclosureProbeCache.shared.probe(forEpisodeID: song.id)
+            ?? PodcastEnclosureProbeCache.shared.lastProbe(forEpisodeID: song.id).flatMap({
+                $0.supportsRange && $0.totalLength == song.fileSize ? $0 : nil
+            }) {
+            return probe.finalURL
+        }
         return URL(string: song.filePath)
     }
 
@@ -156,19 +216,13 @@ extension AudioPlayerService {
         return url.isFileURL || ["https", "http"].contains(url.scheme?.lowercased() ?? "")
     }
 
-    /// 下一集提前探好,换集时少等一个来回。
+    /// 下一集提前探好,换集时少等一个来回。和起播、章节共用同一次探测。
     func prefetchUpcomingPodcastEpisode() {
         guard let next = nextQueueEntryInQueue()?.song,
               PodcastPlaybackSong.isEpisode(next),
               PodcastDownloadStore.shared.localURL(for: next.id) == nil,
-              PodcastEnclosureProbeCache.shared.probe(forEpisodeID: next.id) == nil,
               let enclosure = URL(string: next.filePath) else { return }
-        let id = next.id
-        Task { @MainActor in
-            if let probe = await PodcastNetwork.probeEnclosure(enclosure) {
-                PodcastEnclosureProbeCache.shared.store(probe, forEpisodeID: id)
-            }
-        }
+        _ = PodcastEnclosureProbeCache.shared.resolve(episodeID: next.id, enclosure: enclosure)
     }
 
     // MARK: - Player page
@@ -287,6 +341,12 @@ extension AudioPlayerService {
             await self.handleTrackEnd(advanceTicket: ticket, trigger: trigger, transportIsActive: self.isPlaying)
         }
     }
+}
+
+/// 起播等探测的结果:等到了(可能是探不到),或者到时限还在探。
+private enum PodcastProbeWait {
+    case finished(PodcastNetwork.EnclosureProbe?)
+    case stillRunning
 }
 
 /// 播放相关的全局开关。
