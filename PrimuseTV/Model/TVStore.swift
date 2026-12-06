@@ -3263,7 +3263,7 @@ extension TVStore {
         let prepared = await preparedSnapshotFiles(
             payload, credentialReference: reference, fromCloud: fromCloud,
             preservingSongs: before,
-            localSources: localSources, generation: generation
+            localSources: localSources, excluding: clearedSourceIDsExcludedFromSnapshots, generation: generation
         )
         let didInstall: Bool
         if let files = prepared?.files {
@@ -3315,7 +3315,7 @@ extension TVStore {
 
     private func preparedSnapshotFiles(
         _ payload: LANSyncPayload, credentialReference: Data?, fromCloud: Bool,
-        preservingSongs: [Song], localSources: [MusicSource], generation: Int
+        preservingSongs: [Song], localSources: [MusicSource], excluding excludedSourceIDs: Set<String>, generation: Int
     ) async -> LibrarySnapshotSync.TVPayloadInstallPlan? {
         let sync = LibrarySnapshotSync.shared
         for attempt in 0..<2 {
@@ -3327,7 +3327,7 @@ extension TVStore {
                     return nil
                 }
                 guard let plan = sync.prepareTVPayloadInstall(
-                    payload, credentialReference: credentialReference, fromCloud: fromCloud,
+                    payload, credentialReference: credentialReference, fromCloud: fromCloud, excludedSourceIDs: excludedSourceIDs,
                     preservingSongs: preservingSongs, localSources: localSources,
                     existingLibraryData: baseline.existingLibraryData,
                     existingSourcesData: baseline.existingSourcesData,

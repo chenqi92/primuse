@@ -17,6 +17,17 @@ extension TVStore {
         return Dictionary(marks.map { ($0.sourceID, $0) }, uniquingKeysWith: { _, newer in newer })
     }
 
+    /// 清除过、仍在「本机移除」或「别处删除」里的源:装快照时不收它们的歌。歌已经从这台电视上删掉了,
+    /// 不该随整库快照回来、藏着占空间;源恢复(移出最近删除)以后就不在这里,歌照常装回来。
+    var clearedSourceIDsExcludedFromSnapshots: Set<String> {
+        let marks = recentlyDeletedClearMarks
+        guard !marks.isEmpty else { return [] }
+        return Set(sourcesStore.allSources.filter {
+            ($0.isDeleted || isRemovedOnThisTVOnly($0.id))
+                && RecentlyDeletedSourceClearPolicy.isCleared(sourceID: $0.id, deletedAt: $0.isDeleted ? $0.deletedAt : nil, marks: marks)
+        }.map(\.id))
+    }
+
     /// 清除列表里现在这些音乐源。返回清掉的和没清掉的个数;没清掉的留在原处。
     @discardableResult
     func clearRecentlyDeletedSources() async -> (cleared: Int, failed: Int) {
