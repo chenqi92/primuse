@@ -1105,3 +1105,7 @@
 "ext.tv.home.snapshotMissing" = "مكتبتك ليست في iCloud بعد. افتح Primuse على iPhone أو Mac لإكمال رفعها، وسيستلمها Apple TV تلقائيًا.";
 "ext.tv.settings.snapshotMissing" = "لا توجد مكتبة في iCloud بعد — افتح Primuse على iPhone أو Mac لرفعها";
 "search_enable_server_search" = "البحث في خوادم الوسائط";
+"immersive_flow_style_menu" = "نمط عرض الغلاف";
+"immersive_flow_style_tilt" = "تدفق زجاجي مائل";
+"immersive_flow_style_rack" = "رف كريستالي";
+"immersive_flow_style_fan" = "طبقات متدرجة";

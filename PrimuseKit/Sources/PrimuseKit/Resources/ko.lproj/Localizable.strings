@@ -1158,3 +1158,7 @@
 "ext.tv.home.snapshotMissing" = "iCloud에 아직 보관함이 없습니다. iPhone 또는 Mac에서 Primuse를 열어 보관함 업로드를 완료하면 Apple TV가 자동으로 받아옵니다.";
 "ext.tv.settings.snapshotMissing" = "iCloud에 보관함이 없습니다. iPhone 또는 Mac에서 Primuse를 열어 업로드하세요";
 "search_enable_server_search" = "미디어 서버 함께 검색";
+"immersive_flow_style_menu" = "커버 플로우 진열 스타일";
+"immersive_flow_style_tilt" = "글래스 틸트";
+"immersive_flow_style_rack" = "크리스탈 책등";
+"immersive_flow_style_fan" = "레이어드 스택";

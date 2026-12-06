@@ -1155,3 +1155,7 @@
 "ext.tv.home.snapshotMissing" = "iCloud 裡還沒有曲庫。請先在 iPhone 或 Mac 上打開 Primuse 完成曲庫上傳，Apple TV 會自動接收。";
 "ext.tv.settings.snapshotMissing" = "iCloud 裡還沒有曲庫，請先在 iPhone 或 Mac 上打開 Primuse 上傳";
 "search_enable_server_search" = "同時搜尋媒體伺服器";
+"immersive_flow_style_menu" = "封面流陳列樣式";
+"immersive_flow_style_tilt" = "晶透斜立";
+"immersive_flow_style_rack" = "水晶書脊";
+"immersive_flow_style_fan" = "錯落疊影";

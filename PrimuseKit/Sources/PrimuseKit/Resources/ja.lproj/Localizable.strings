@@ -1158,3 +1158,7 @@
 "ext.tv.home.snapshotMissing" = "iCloudにまだライブラリがありません。iPhoneまたはMacでPrimuseを開いてライブラリのアップロードを完了すると、Apple TVが自動的に受け取ります。";
 "ext.tv.settings.snapshotMissing" = "iCloudにライブラリがありません。iPhoneかMacでPrimuseを開いてアップロードしてください";
 "search_enable_server_search" = "メディアサーバーも検索";
+"immersive_flow_style_menu" = "カバーフロースタイル";
+"immersive_flow_style_tilt" = "ガラスチルト";
+"immersive_flow_style_rack" = "クリスタルラック";
+"immersive_flow_style_fan" = "レイヤードファン";

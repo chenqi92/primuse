@@ -102,7 +102,7 @@ Primuse/Views/Library/TagEditorView.swift	2730
 Primuse/Views/Mac/DesktopLyricsIslandView.swift	1159
 Primuse/Views/Mac/MacContentView.swift	1670
 Primuse/Views/Mac/MacHomeView.swift	2474
-Primuse/Views/Mac/MacImmersivePlayerView.swift	2360
+Primuse/Views/Mac/MacImmersivePlayerView.swift	2359
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
 Primuse/Views/Mac/MacNowPlayingView.swift	2937
 Primuse/Views/Mac/MacSettingsView.swift	10956
@@ -110,10 +110,10 @@ Primuse/Views/Mac/MacSourcesView.swift	1481
 Primuse/Views/Mac/PlayerMoreMenu.swift	2279
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2390
 Primuse/Views/NowPlaying/ImmersiveKineticShaderSource.swift	1378
-Primuse/Views/NowPlaying/ImmersivePlayerView.swift	2182
+Primuse/Views/NowPlaying/ImmersivePlayerView.swift	2172
 Primuse/Views/NowPlaying/ImmersiveStageRenderers.swift	1136
 Primuse/Views/NowPlaying/ImmersiveStageScenery.swift	2274
-Primuse/Views/NowPlaying/ImmersiveStageView.swift	3228
+Primuse/Views/NowPlaying/ImmersiveStageView.swift	3099
 Primuse/Views/NowPlaying/ImmersiveWatercolorStoryScene.swift	1480
 Primuse/Views/NowPlaying/KaraokeStageView.swift	2104
 Primuse/Views/NowPlaying/LyricsTranslationTask.swift	1053
@@ -215,7 +215,7 @@ PrimuseTV/Services/TVMetadataScrapeService.swift	1035
 PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1202
 PrimuseTV/Views/TVAISettingsView.swift	1254
 PrimuseTV/Views/TVComponents.swift	1275
-PrimuseTV/Views/TVImmersivePlayerView.swift	2072
+PrimuseTV/Views/TVImmersivePlayerView.swift	2062
 PrimuseTV/Views/TVLibraryView.swift	2910
 PrimuseTV/Views/TVNowPlayingView.swift	2748
 PrimuseTV/Views/TVOptionsView.swift	1801

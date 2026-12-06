@@ -1,78 +1,125 @@
 import Foundation
 
-/// 全屏「封面流」(#191)的唱片架：几何、浏览拖动与点按判定。
+/// 全屏「封面流」(#191)的三种陈列样式：共用同一套浏览、吸附与选中播放规则，只换唱片在舞台上的排法。
+public enum AlbumFlowStyle: String, CaseIterable, Identifiable, Sendable {
+    /// 晶透斜立：两侧唱片朝中间透视斜立叠开，露出大半幅真实封面与台面倒影。
+    case coverFlow
+    /// 水晶书脊：两侧唱片收进半透明亚克力盒，侧露真实封面切片与磨砂竖排歌名。
+    case crystalRack
+    /// 错落叠影：两侧唱片正面微倾平行层叠，像黑胶画廊一样逐层透出封面局部与折光描边。
+    case layeredFan
+
+    public static let storageKey = "primuse.immersiveAlbumFlowStyle"
+    public static let defaultValue = Self.coverFlow
+
+    public var id: String { rawValue }
+
+    public var titleKey: String {
+        switch self {
+        case .coverFlow: "immersive_flow_style_tilt"
+        case .crystalRack: "immersive_flow_style_rack"
+        case .layeredFan: "immersive_flow_style_fan"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .coverFlow: "square.stack.3d.forward.dottedline"
+        case .crystalRack: "books.vertical"
+        case .layeredFan: "rectangle.stack"
+        }
+    }
+
+    /// 沿顺序切到下一种或上一种样式，首尾相接。
+    public func advanced(by steps: Int = 1) -> Self {
+        let all = Self.allCases
+        guard !all.isEmpty, let current = all.firstIndex(of: self) else { return .defaultValue }
+        let next = ((current + steps) % all.count + all.count) % all.count
+        return all[next]
+    }
+}
+
+/// 全屏「封面流」(#191)的几何、浏览拖动、点按判定与封面局部切片规则。
 ///
-/// 选中的那张（没在浏览时就是正在播的这首）从架子里抽出来，正对着人、抬高一截；播放队列里刚放过的
-/// 竖插在左边、接下来的竖插在右边，只露出窄窄的书脊，越远越小、越暗。左右拨动只是浏览：拖动时架子
-/// 合拢、书脊跟着手走，路过中间的那张只稍稍抽出一点又插回去；停住时架子让开，停住的那张整个抽出来。
-/// 舞台画面、全屏页的拖动与点按判定用同一份几何，免得画的和点的对不上。
+/// 选中的那张（没在浏览时就是正在播的这首）居中正对、微微抬起；刚放过的排在左边，接下来的排在右边。
+/// 三种陈列样式（晶透斜立 / 水晶书脊 / 错落叠影）共用同一套连续坐标：左右拨动只是浏览，拖动时阵型收拢、
+/// 唱片跟着手走，停住时两侧让开、停住的那张完整展开。舞台画面与各端手势共用同一份几何，画在哪就点在哪。
 public enum AlbumFlowLayoutPolicy {
     public struct Layout: Equatable, Sendable {
-        /// 抽出来的那张的边长与左上角（画布坐标）。
+        public var style: AlbumFlowStyle
+        /// 选中封面的边长与左上角（画布坐标）。
         public var centerSide: Double
         public var centerOriginX: Double
         public var centerOriginY: Double
-        /// 插在架子里的唱片多高（离选中那张最近的一张；再往外逐张缩小）。
+        /// 紧邻选中卡片的第一张邻居有多高（再往外逐张递减）。
         public var rackSide: Double
-        /// 最近那张书脊露出多宽。
+        /// 水晶书脊样式里单张透明盒露出的宽度；其余样式表示单步露出的封面侧宽参考值。
         public var spineWidth: Double
-        /// 架子合拢时相邻两张书脊中心的间距。
+        /// 阵型合拢或往外排开时相邻两张中心的基准间距。
         public var spinePitch: Double
-        /// 架子为抽出的那张让开位置时，第一张书脊的中心离中间多远。
+        /// 选中卡片完全展开时，第一张邻居中心离画布中线的距离。
         public var firstSpineOffset: Double
-        /// 抽出的那张底边比架子台面高出多少。
+        /// 选中卡片底边比玻璃台面高出多少。
         public var liftHeight: Double
-        /// 台面以下给架子底板留多高，歌词排在它下面。
+        /// 台面以下留给玻璃折光与倒影过渡的高度，歌词排在它下面。
         public var shelfDepth: Double
-        /// 歌名一块的上沿与高度：在抽出那张的上面。
+        /// 两侧卡片绕竖轴朝向中心转动的角度（度）；水晶书脊为 0。
+        public var tiltDegrees: Double
+        /// 错落叠影样式里两侧卡片绕平面轻轻扇开的基准角（度）；其余样式为 0。
+        public var fanCantDegrees: Double
+        /// 歌名区块的上沿与高度：位于选中封面之上。
         public var titleOriginY: Double
         public var titleHeight: Double
-        /// 歌词一块的上沿与高度：在架子底板下面。没给歌词留位置时高度为 0。
+        /// 歌词区块的上沿与高度：位于台面折光带之下；不显示歌词时高度为 0。
         public var lyricOriginY: Double
         public var lyricHeight: Double
 
         public var centerMidX: Double { centerOriginX + centerSide / 2 }
         public var centerMidY: Double { centerOriginY + centerSide / 2 }
-        /// 唱片架的台面：书脊都立在这条线上。
+        /// 玻璃台面上沿：未抬起的邻居唱片都立在这条线上，倒影从这里往下映出。
         public var baseline: Double { centerOriginY + centerSide + liftHeight }
-        /// 每张都按抽出来的边长画好再缩放，书脊在这张牌面上占多宽（比例）。
+        /// 每张都按选中边长画好再整体缩放；水晶书脊在牌面坐标里占的宽度比例。
         public var spineFaceShare: Double { spineWidth / max(rackSide, 1) }
 
-        /// 离浏览中心 `position` 格的那一张画在哪、多大、抽出多少；负数在左，拖动途中是小数。
-        ///
-        /// `settle` 是架子张开的程度：1 是停住（中间那张整个抽出来、两侧让开），0 是拖动中（架子合拢、
-        /// 路过中间的那张只抽出 `passingPull`）。两头之间连续变化，带动画时一帧帧插值。
+        /// 离浏览中心 `position` 格的那一张画在哪、多大、转多少度；负数在左，拖动途中是小数。
         public func placement(at position: Double, settle: Double = 1) -> Placement {
             let openness = min(max(settle, 0), 1)
             let distance = abs(position)
             let direction: Double = position < 0 ? -1 : 1
-            let opening = spinePitch + (firstSpineOffset - spinePitch) * openness
+            let closedFirst = style == .crystalRack ? spinePitch : max(spinePitch * 1.15, firstSpineOffset * 0.62)
+            let opening = closedFirst + (firstSpineOffset - closedFirst) * openness
+            let shrink = AlbumFlowLayoutPolicy.depthShrink(for: style)
             let reach = distance <= 1
                 ? distance * opening
-                : opening + AlbumFlowLayoutPolicy.spineRun(distance - 1) * spinePitch
+                : opening + AlbumFlowLayoutPolicy.spineRun(distance - 1, shrink: shrink) * spinePitch
             let closeness = distance >= 1 ? 0 : 1 - AlbumFlowLayoutPolicy.smoothstep(distance)
             let passing = AlbumFlowLayoutPolicy.passingPull
             let pull = closeness * (passing + (1 - passing) * openness)
-            let rackScale = rackSide / max(centerSide, 1) * AlbumFlowLayoutPolicy.depthScale(distance)
-            // 刚抽出一点时只往上抬，过了这一段才放大、转成正面。
-            let grow = AlbumFlowLayoutPolicy.smoothstep((pull - 0.25) / 0.75)
+            let rackScale = rackSide / max(centerSide, 1) * AlbumFlowLayoutPolicy.depthScale(distance, shrink: shrink)
+            let grow = AlbumFlowLayoutPolicy.smoothstep((pull - 0.22) / 0.78)
             let steps = max(distance - 1, 0)
             let shade = min(
                 AlbumFlowLayoutPolicy.rackShade + AlbumFlowLayoutPolicy.depthShade * steps,
                 AlbumFlowLayoutPolicy.maximumShade
             ) * (1 - pull)
             let fade = max(distance - AlbumFlowLayoutPolicy.fadeStart, 0) * AlbumFlowLayoutPolicy.fadeRate
+            let turnFactor = distance == 0 ? 0 : (1 - grow)
+            let tilt = -direction * tiltDegrees * turnFactor
+            let cant = direction * min(fanCantDegrees * (1 + min(steps, 4) * 0.28), 8.5) * turnFactor
             return Placement(
+                style: style,
                 midX: centerMidX + direction * reach,
                 bottomY: baseline - liftHeight * sin(pull * .pi / 2),
                 scale: rackScale + (1 - rackScale) * grow,
                 pull: pull,
+                tiltDegrees: tilt,
+                cantDegrees: cant,
                 shade: shade,
                 opacity: min(max(1 - fade, 0), 1)
             )
         }
 
-        /// 点在不在抽出来的那张上。`tolerance` 往外放宽一圈，手指点偏一点也算。
+        /// 点在不在选中的那张封面上。`tolerance` 往外放宽一圈，手指点偏一点也算。
         public func centerContains(x: Double, y: Double, tolerance: Double = 0) -> Bool {
             x >= centerOriginX - tolerance
                 && x <= centerOriginX + centerSide + tolerance
@@ -80,9 +127,8 @@ public enum AlbumFlowLayoutPolicy {
                 && y <= centerOriginY + centerSide + tolerance
         }
 
-        /// 点中了哪一张：返回它离正在播的这张几格（0 是正在播的这张，负数在左）；点在空白处为 nil。
-        /// `browsePosition` 是此刻浏览到哪（停住时是整数），`before` / `after` 是两侧实际画了几张。
-        /// 先认抽出来的那张；书脊按它所在的那一格认（一格含两张书脊之间的缝，窄窄的书脊也点得中）。
+        /// 点中了哪一张真实可播唱片：返回它离正在播这张的格数（0 是正在播的，负数在左）；点在空白或装饰虚影上为 nil。
+        /// 先认选中的那张；斜立与叠影里卡片彼此层叠、靠中心的压在外侧上面，按由近到远的遮挡顺序匹配可见宽幅。
         public func offset(
             atX x: Double,
             y: Double,
@@ -96,24 +142,61 @@ public enum AlbumFlowLayoutPolicy {
             let selected = min(max(Int(browsePosition.rounded()), lower), upper)
             if centerContains(x: x, y: y, tolerance: tolerance) { return selected }
             guard y >= baseline - rackSide - tolerance, y <= baseline + tolerance else { return nil }
-            var best: (offset: Int, gap: Double)?
-            for offset in lower...upper where offset != selected {
-                let distance = Double(offset) - browsePosition
-                let card = self.placement(at: distance)
-                guard card.opacity > 0.05 else { continue }
-                let halfCell = spinePitch * AlbumFlowLayoutPolicy.depthScale(abs(distance)) / 2 + tolerance
-                let gap = abs(x - card.midX)
-                guard gap <= halfCell, gap < (best?.gap ?? .infinity) else { continue }
-                best = (offset, gap)
+
+            if style == .crystalRack {
+                var best: (offset: Int, gap: Double)?
+                let shrink = AlbumFlowLayoutPolicy.depthShrink(for: style)
+                for offset in lower...upper where offset != selected {
+                    let distance = Double(offset) - browsePosition
+                    let card = placement(at: distance)
+                    guard card.opacity > 0.05 else { continue }
+                    let halfCell = spinePitch * AlbumFlowLayoutPolicy.depthScale(abs(distance), shrink: shrink) / 2 + tolerance
+                    let gap = abs(x - card.midX)
+                    guard gap <= halfCell, gap < (best?.gap ?? .infinity) else { continue }
+                    best = (offset, gap)
+                }
+                return best?.offset
             }
-            return best?.offset
+
+            let candidates = (lower...upper)
+                .filter { $0 != selected }
+                .sorted { abs(Double($0) - browsePosition) < abs(Double($1) - browsePosition) }
+            for offset in candidates {
+                let distance = Double(offset) - browsePosition
+                let card = placement(at: distance)
+                guard card.opacity > 0.05 else { continue }
+                let halfWidth = drawnHalfWidth(for: card) + tolerance
+                if abs(x - card.midX) <= halfWidth {
+                    return offset
+                }
+            }
+            return nil
         }
 
-        /// 手指横向拖了 `translation` 点之后浏览到哪：向左拖往右边（接下来的）走。拖的时候架子合拢，
-        /// 一张书脊的间距算一格，书脊跟着手走；拖过两头只能再拉出一点（像橡皮筋）。
-        /// `anchor` 是起手时浏览到哪，`before` / `after` 是两侧有几张。
+        private func drawnHalfWidth(for card: Placement) -> Double {
+            let cardSide = centerSide * card.scale
+            switch style {
+            case .crystalRack:
+                let reveal = spineFaceShare + (1 - spineFaceShare) * card.faceReveal
+                return cardSide * reveal / 2
+            case .coverFlow:
+                let radians = abs(card.tiltDegrees) * .pi / 180
+                // 透视投影近边略放大，水平投影约为 cos(θ) 加一点透视余量。
+                let projected = max(cos(radians) * 1.08, 0.42)
+                return cardSide * min(projected, 1) / 2
+            case .layeredFan:
+                return cardSide / 2
+            }
+        }
+
+        /// 横向拖满多少点算浏览过一张唱片：斜立与叠影里卡片跨度大，步幅与视觉位移对齐，不再一碰飞过好几张。
+        public var dragStep: Double {
+            style == .crystalRack ? spinePitch : max(firstSpineOffset * 0.56, spinePitch * 1.75)
+        }
+
+        /// 手指横向拖了 `translation` 点之后浏览到哪：向左拖往右边（接下来的）走，拖过两头按橡皮筋收住。
         public func browsePosition(from anchor: Double, translation: Double, before: Int, after: Int) -> Double {
-            let raw = anchor - translation / max(spinePitch, 1)
+            let raw = anchor - translation / max(dragStep, 1)
             let lower = -Double(max(before, 0))
             let upper = Double(max(after, 0))
             if raw > upper {
@@ -126,68 +209,87 @@ public enum AlbumFlowLayoutPolicy {
         }
     }
 
-    /// 一张唱片在连续位置上的样子。整张按抽出来的边长画，`scale` 是缩放到多大。
+    /// 一张唱片在连续位置上的几何与光学权重。
     public struct Placement: Equatable, Sendable {
+        public var style: AlbumFlowStyle
         public var midX: Double
-        /// 底边的纵坐标：插在架子里时立在台面上，抽出来时抬高一截。
         public var bottomY: Double
         public var scale: Double
-        /// 抽出多少：0 只露书脊，1 整个抽出来、正对着人。
+        /// 抽出/展开程度：0 在侧翼队列中，1 居中正对。
         public var pull: Double
-        /// 书脊压暗多少：越远越暗，抽出来就不压。
+        /// 绕竖轴转角（度）：晶透斜立里左侧为正、右侧为负，朝向中心。
+        public var tiltDegrees: Double
+        /// 绕平面扇开角（度）：错落叠影里两侧微微外倾。
+        public var cantDegrees: Double
+        /// 远端景深压暗比例：保持轻透，不再压成死黑。
         public var shade: Double
-        /// 架子最外头几张渐渐淡出，不在画布上突然断掉。
+        /// 最外圈自然渐隐，不生硬截断。
         public var opacity: Double
 
-        /// 正面露出多宽：0 只有书脊那一条，1 整面。从中间往两边展开，不是绕竖轴转过来。
-        public var faceReveal: Double { AlbumFlowLayoutPolicy.smoothstep((pull - 0.3) / 0.7) }
-        public var faceOpacity: Double { AlbumFlowLayoutPolicy.smoothstep((pull - 0.2) / 0.3) }
-        public var spineOpacity: Double { 1 - AlbumFlowLayoutPolicy.smoothstep((pull - 0.4) / 0.35) }
-        /// 正在播的那张叠的成品卡片（动态封面、玻璃描边、专辑色投影）：整个抽出来时才显出来。
+        /// 正面展开比例：斜立与叠影始终露完整方卡（1），水晶书脊从侧切窄窗平滑展开到整面。
+        public var faceReveal: Double {
+            style == .crystalRack ? AlbumFlowLayoutPolicy.smoothstep((pull - 0.26) / 0.74) : 1
+        }
+
+        /// 封面图层不透明度：水晶书脊在架子里也透出真实封面切片，不再盖成实心纯色柱。
+        public var faceOpacity: Double {
+            style == .crystalRack ? 0.88 + 0.12 * faceReveal : 1
+        }
+
+        /// 水晶书脊外层的磨砂玻璃条与竖排歌名不透明度：抽出时化开让位给完整封面；其余样式恒为 0。
+        public var spineOpacity: Double {
+            guard style == .crystalRack else { return 0 }
+            return 1 - AlbumFlowLayoutPolicy.smoothstep((pull - 0.36) / 0.36)
+        }
+
+        /// 正在播那张叠加的成品主卡（动态封面、高光描边、主投影）：完全到位时浮现。
         public var heroOpacity: Double { AlbumFlowLayoutPolicy.smoothstep((pull - 0.75) / 0.25) }
+
+        /// 朝向中心主封面的那条玻璃棱受光强度：离中心越近越透亮，到位成正面后收起侧棱光。
+        public var innerRimGlow: Double {
+            (1 - AlbumFlowLayoutPolicy.smoothstep((pull - 0.65) / 0.35)) * max(0.22, opacity)
+        }
+
+        /// 台面镜面倒影的权重：居中主封面最清晰，两侧唱片随景深轻轻映在台面上。
+        public var reflectionOpacity: Double {
+            let base = style == .crystalRack ? 0.20 : 0.28
+            return (base + (0.34 - base) * pull) * opacity
+        }
     }
 
-    /// 两侧每边最多几张：同屏连抽出的那张不超过 13 张。
-    public static let maximumNeighborsPerSide = 6
-    /// 插在架子里的唱片比抽出来的那张矮多少。
-    public static let rackScale = 0.74
-    /// 书脊宽占抽出那张边长的比例。
-    public static let spineShare = 0.12
-    /// 两张书脊之间的缝占书脊宽的比例。横着的画布宽，缝放宽一些，架子往两边多铺一截。
-    static let spineGapShare = 0.16
-    static let landscapeSpineGapShare = 0.3
-    /// 架子张开时抽出的那张两边各让出多宽（占边长）。
-    static let clearanceShare = 0.06
-    /// 抽出的那张抬高多少、台面下面留多高（都占边长）。
-    public static let liftShare = 0.1
-    public static let shelfShare = 0.06
-    /// 拖动途中路过中间的那张最多抽出多少。
-    public static let passingPull = 0.3
-    /// 往外每多一张书脊缩小多少、压暗多少；缩到第几张为止。
-    static let depthShrink = 0.035
-    static let maximumDepthSteps = 6
-    static let rackShade = 0.06
-    static let depthShade = 0.07
-    static let maximumShade = 0.5
-    /// 第几张起渐渐淡出、每张淡多少。
-    static let fadeStart = 4.0
-    static let fadeRate = 0.3
-    /// 中间封面最小边长：画布实在太矮时以它为准，不再缩。
+    /// 两侧每边最多取多少首真实队列邻居：连同中间那张最多 21 张，宽屏也能铺满整条地平线。
+    public static let maximumNeighborsPerSide = 10
+    public static let liftShare = 0.085
+    public static let shelfShare = 0.075
+    public static let passingPull = 0.30
+    /// 景深遮罩保持克制，避免把彩色封面压成浑浊黑块。
+    static let rackShade = 0.03
+    static let depthShade = 0.035
+    static let maximumShade = 0.24
+    /// 第 7 张之后再柔和淡出，让宽屏两侧能稳稳立住 7–9 张唱片。
+    static let fadeStart = 7.0
+    static let fadeRate = 0.24
     public static let minimumCenterSide = 96.0
-    /// 拖过两头最多再拉出几格。
     static let endStretch = 0.35
+    static let maximumDepthSteps = 8
 
-    /// 离中间 `distance` 格的书脊缩到多大（最近的一张为 1）。
-    static func depthScale(_ distance: Double) -> Double {
-        1 - depthShrink * min(max(distance - 1, 0), Double(maximumDepthSteps))
+    static func depthShrink(for style: AlbumFlowStyle) -> Double {
+        switch style {
+        case .coverFlow: 0.024
+        case .crystalRack: 0.028
+        case .layeredFan: 0.034
+        }
     }
 
-    /// 从最近那张书脊往外数 `steps` 格，中心挪了几个间距：书脊越往外越小，间距跟着缩。
-    static func spineRun(_ steps: Double) -> Double {
+    static func depthScale(_ distance: Double, shrink: Double) -> Double {
+        1 - shrink * min(max(distance - 1, 0), Double(maximumDepthSteps))
+    }
+
+    static func spineRun(_ steps: Double, shrink: Double) -> Double {
         let shrinking = min(max(steps, 0), Double(maximumDepthSteps))
         let beyond = max(steps - Double(maximumDepthSteps), 0)
-        return shrinking - depthShrink * shrinking * shrinking / 2
-            + beyond * (1 - depthShrink * Double(maximumDepthSteps))
+        return shrinking - shrink * shrinking * shrinking / 2
+            + beyond * (1 - shrink * Double(maximumDepthSteps))
     }
 
     static func smoothstep(_ value: Double) -> Double {
@@ -195,17 +297,42 @@ public enum AlbumFlowLayoutPolicy {
         return x * x * (3 - 2 * x)
     }
 
-    /// 拉橡皮筋：起初跟手，越往外越沉，永远到不了 `limit`。
     static func rubberBand(_ distance: Double, limit: Double) -> Double {
         guard distance > 0, limit > 0 else { return 0 }
         return distance / (distance / limit + 1)
     }
 
-    /// - Parameters:
-    ///   - topInset / bottomInset: 舞台上沿要让开的圆钮排、下沿要让开的控件。
-    ///   - horizontalInset: 左右安全区。书脊可以伸进去，抽出的那张与歌名不进。
-    ///   - titleHeight: 歌名一块要的高度，由视图层按字号给。
-    ///   - lyricHeight / lyricSpacing: 架子下面给歌词留多高、离架子多远；0 表示不留。
+    /// 短队列、刚播第一首或快播完时，两侧至少补足多少张流光虚影槽位，避免半屏空旷塌陷。
+    public static func minimumVisualSlotsPerSide(isLandscape: Bool, style: AlbumFlowStyle) -> Int {
+        if isLandscape {
+            return style == .layeredFan ? 6 : 7
+        }
+        return style == .crystalRack ? 4 : 3
+    }
+
+    /// 计算一张唱片在封面上的水平局部取景相位（0.08…0.92，0.5 为正中）。
+    /// - 同专辑连排（`runCount > 1`）时按 `runIndex` 依次横移取景窗，把同一张封面的不同局部映射到相邻唱片上；
+    /// - 虚影补位卡（`isEcho`）按偏移错开取景，避免重复同一条纹；
+    /// - 独立封面邻居按左右侧轻微偏心，保留主体同时增加视差层次。
+    public static func slicePhase(
+        offset: Int,
+        runIndex: Int = 0,
+        runCount: Int = 1,
+        isEcho: Bool = false
+    ) -> Double {
+        guard offset != 0 else { return 0.5 }
+        if runCount > 1 {
+            let clamped = min(max(runIndex, 0), runCount - 1)
+            let progress = Double(clamped) / Double(runCount - 1)
+            return 0.12 + progress * 0.76
+        }
+        if isEcho {
+            let seed = abs(offset * 37 + (offset < 0 ? 13 : 29)) % 100
+            return 0.12 + (Double(seed) / 99.0) * 0.76
+        }
+        return offset < 0 ? 0.38 : 0.62
+    }
+
     public static func layout(
         canvasWidth: Double,
         canvasHeight: Double,
@@ -215,7 +342,8 @@ public enum AlbumFlowLayoutPolicy {
         titleHeight: Double,
         titleSpacing: Double,
         lyricHeight: Double = 0,
-        lyricSpacing: Double = 0
+        lyricSpacing: Double = 0,
+        style: AlbumFlowStyle = .crystalRack
     ) -> Layout {
         let width = max(canvasWidth, 1)
         let height = max(canvasHeight, 1)
@@ -223,28 +351,59 @@ public enum AlbumFlowLayoutPolicy {
         let contentTop = max(topInset, 0) + max(titleHeight, 0) + max(titleSpacing, 0)
         let contentBottom = height - max(bottomInset, 0)
         let lyricBlock = lyricHeight > 0 ? lyricHeight + max(lyricSpacing, 0) : 0
-        // 抽出的那张、它抬起的那一截、架子底板，再加歌词，要放进歌名与控件之间。
         let availableHeight = max(contentBottom - contentTop, 0)
         let verticalShare = 1 + liftShare + shelfShare
-        let widthCap = (width - 2 * max(horizontalInset, 0)) * (isLandscape ? 0.36 : 0.66)
+        let widthCap = (width - 2 * max(horizontalInset, 0)) * (isLandscape ? 0.35 : 0.64)
         let side = max(min((availableHeight - lyricBlock) / verticalShare, widthCap), minimumCenterSide)
         let originX = (width - side) / 2
-        // 唱片、架子与歌词这一组在可用高度里居中；放不下时贴着歌名。
         let groupHeight = side * verticalShare + lyricBlock
         let originY = contentTop + max((availableHeight - groupHeight) / 2, 0)
-        let spineWidth = side * spineShare
         let baseline = originY + side * (1 + liftShare)
 
+        let rackScale: Double
+        let spineWidth: Double
+        let spinePitch: Double
+        let firstSpineOffset: Double
+        let tiltDegrees: Double
+        let fanCantDegrees: Double
+
+        switch style {
+        case .coverFlow:
+            rackScale = 0.80
+            spineWidth = side * (isLandscape ? 0.21 : 0.18)
+            spinePitch = side * (isLandscape ? 0.185 : 0.16)
+            firstSpineOffset = side * (isLandscape ? 0.64 : 0.56)
+            tiltDegrees = isLandscape ? 50 : 46
+            fanCantDegrees = 0
+        case .crystalRack:
+            rackScale = 0.76
+            spineWidth = side * (isLandscape ? 0.155 : 0.135)
+            spinePitch = spineWidth * (isLandscape ? 1.20 : 1.15)
+            firstSpineOffset = side / 2 + side * 0.055 + spineWidth / 2
+            tiltDegrees = 0
+            fanCantDegrees = 0
+        case .layeredFan:
+            rackScale = 0.82
+            spineWidth = side * (isLandscape ? 0.22 : 0.17)
+            spinePitch = side * (isLandscape ? 0.205 : 0.155)
+            firstSpineOffset = side * (isLandscape ? 0.58 : 0.52)
+            tiltDegrees = 0
+            fanCantDegrees = isLandscape ? 2.4 : 1.8
+        }
+
         return Layout(
+            style: style,
             centerSide: side,
             centerOriginX: originX,
             centerOriginY: originY,
             rackSide: side * rackScale,
             spineWidth: spineWidth,
-            spinePitch: spineWidth * (1 + (isLandscape ? landscapeSpineGapShare : spineGapShare)),
-            firstSpineOffset: side / 2 + side * clearanceShare + spineWidth / 2,
+            spinePitch: spinePitch,
+            firstSpineOffset: firstSpineOffset,
             liftHeight: side * liftShare,
             shelfDepth: side * shelfShare,
+            tiltDegrees: tiltDegrees,
+            fanCantDegrees: fanCantDegrees,
             titleOriginY: max(originY - max(titleSpacing, 0) - max(titleHeight, 0), max(topInset, 0)),
             titleHeight: max(titleHeight, 0),
             lyricOriginY: baseline + side * shelfShare + (lyricHeight > 0 ? max(lyricSpacing, 0) : 0),
@@ -254,72 +413,62 @@ public enum AlbumFlowLayoutPolicy {
 }
 
 /// 封面流的浏览：左右拨动只是看看，停住的那张抽出来，选它才换歌；一阵子没动静就回到正在播的那张。
-/// 三端的全屏页（手指、触控板与方向键、遥控器）共用这几条规则，界面层只管把输入换成格数。
 public enum AlbumFlowBrowsePolicy {
-    /// 停在别的唱片上多久没有操作，就自己回到正在播的那张。
     public static let idleReturnDelay = 3.0
-    /// 停住时「轻点播放」那行提示露多久。
     public static let hintDuration = 2.0
-    /// 「已排到下一首」露多久。
     public static let confirmationDuration = 1.6
-    /// 甩一下最多再多走几张：甩得再猛也不一下子到头，看得清路过了什么。
-    public static let maximumFlingSteps = 4.0
+    public static let styleToastDuration = 1.5
+    public static let maximumFlingSteps = 3.0
 
-    /// 停在哪一张：四舍五入到整数格，不出两头。拖动途中它一变就给一下轻触感。
     public static func detent(at position: Double, before: Int, after: Int) -> Int {
         guard position.isFinite else { return 0 }
         return min(max(Int(position.rounded()), -max(before, 0)), max(after, 0))
     }
 
-    /// 松手后吸附到哪一张：按松手时的势头估出落点（`predictedPosition`，同样按格算），取最近的一张。
     public static func releaseTarget(position: Double, predictedPosition: Double, before: Int, after: Int) -> Int {
         let momentum = predictedPosition.isFinite ? predictedPosition - position : 0
         let limited = position + min(max(momentum, -maximumFlingSteps), maximumFlingSteps)
         return detent(at: limited, before: before, after: after)
     }
 
-    /// 方向键、遥控器左右、鼠标滚轮：从停住的那张往一边挪 `delta` 张，到头不动。
     public static func step(from index: Int, by delta: Int, before: Int, after: Int) -> Int {
         min(max(index + delta, -max(before, 0)), max(after, 0))
     }
 
-    /// 拖出多远架子就整个合拢（格）。
     public static let collapseDistance = 0.5
 
-    /// 拖动途中架子张开多少：起手时是多少（通常整个抽出来），手一动就跟着插回去，拖出半格合拢。
     public static func dragSettle(from start: Double, travelled: Double) -> Double {
         let progress = travelled.isFinite ? abs(travelled) / collapseDistance : 1
         return min(max(start, 0), 1) * (1 - AlbumFlowLayoutPolicy.smoothstep(progress))
     }
 
-    /// 该不该自己回到正在播的那张：停在别的唱片上、手没在拖、离上一次操作满 `idleReturnDelay` 秒。
     public static func shouldReturnToPlaying(browseIndex: Int, isInteracting: Bool, idle: Double) -> Bool {
         browseIndex != 0 && !isInteracting && idle >= idleReturnDelay
     }
 
-    /// 一次挪动（回位、吸附、点中书脊）分几段走，每段几秒。
     public struct Motion: Equatable, Sendable {
-        /// 先把抽出的那张插回去、架子合拢。
         public var collapse: Double
-        /// 整排滑到目标。
         public var travel: Double
-        /// 停住的那张抽出来。
         public var expand: Double
 
         public var isInstant: Bool { collapse == 0 && travel == 0 && expand == 0 }
     }
 
-    /// 只差一张时位置与抽出一起动；差得远时分三段：先插回、合拢，整排滑过去，再把停住的那张抽出来 ——
-    /// 一起动的话路过中间的几张会一张张整个抽出来闪一下。减弱动态效果时直接到位。
     public static func motion(distance: Double, reduceMotion: Bool) -> Motion {
         guard !reduceMotion, distance.isFinite, distance > 0.001 else {
             return Motion(collapse: 0, travel: 0, expand: 0)
         }
-        guard distance > 1.5 else { return Motion(collapse: 0, travel: 0.42, expand: 0) }
-        return Motion(collapse: 0.16, travel: min(0.3 + 0.06 * distance, 0.66), expand: 0.34)
+        if distance <= 1.25 {
+            return Motion(collapse: 0, travel: 0.50, expand: 0)
+        }
+        let travel = min(0.36 + distance * 0.065, 0.78)
+        return Motion(collapse: 0.18, travel: travel, expand: 0.38)
     }
 
-    /// 上拉排到下一首：抽出的那张跟着手往上抬多高（点）。往下拉不动；过了要拉够的那一截越拉越沉。
+    public static func queueLiftThreshold(centerSide: Double) -> Double {
+        max(centerSide * 0.22, 44)
+    }
+
     public static func queueLiftOffset(translation: Double, centerSide: Double) -> Double {
         let raised = max(-translation, 0)
         let threshold = queueLiftThreshold(centerSide: centerSide)
@@ -327,16 +476,10 @@ public enum AlbumFlowBrowsePolicy {
         return threshold + AlbumFlowLayoutPolicy.rubberBand(raised - threshold, limit: max(centerSide, 1) * 0.12)
     }
 
-    /// 松手时排不排到下一首：拉够一截，或拉了一点但往上甩得够猛。
     public static func queueLiftCommits(translation: Double, predictedTranslation: Double, centerSide: Double) -> Bool {
         let threshold = queueLiftThreshold(centerSide: centerSide)
         let raised = -translation
         let predicted = predictedTranslation.isFinite ? -predictedTranslation : raised
         return raised >= threshold || (raised >= threshold * 0.35 && predicted >= threshold * 2.2)
-    }
-
-    /// 要往上拉多少才算：抽出那张边长的两成多，至少 44 点。
-    public static func queueLiftThreshold(centerSide: Double) -> Double {
-        max(centerSide * 0.22, 44)
     }
 }

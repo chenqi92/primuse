@@ -1105,3 +1105,7 @@
 "ext.tv.home.snapshotMissing" = "Twojej biblioteki nie ma jeszcze w iCloud. Otwórz Primuse na iPhonie lub Macu, aby dokończyć wysyłanie — Apple TV pobierze ją automatycznie.";
 "ext.tv.settings.snapshotMissing" = "Brak biblioteki w iCloud — otwórz Primuse na iPhonie lub Macu, aby ją wysłać";
 "search_enable_server_search" = "Szukaj na serwerach multimediów";
+"immersive_flow_style_menu" = "Styl ekspozycji okładek";
+"immersive_flow_style_tilt" = "Szklana perspektywa";
+"immersive_flow_style_rack" = "Kryształowa półka";
+"immersive_flow_style_fan" = "Warstwowy wachlarz";

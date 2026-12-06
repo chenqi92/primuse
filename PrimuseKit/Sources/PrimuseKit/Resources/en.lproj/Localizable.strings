@@ -1156,3 +1156,7 @@
 "ext.tv.home.snapshotMissing" = "Your library isn’t in iCloud yet. Open Primuse on your iPhone or Mac to finish uploading it, and Apple TV will pick it up automatically.";
 "ext.tv.settings.snapshotMissing" = "No library in iCloud yet — open Primuse on iPhone or Mac to upload it";
 "search_enable_server_search" = "Search Media Servers";
+"immersive_flow_style_menu" = "Cover Flow Display Style";
+"immersive_flow_style_tilt" = "Glass Cover Flow";
+"immersive_flow_style_rack" = "Crystal Sleeve Rack";
+"immersive_flow_style_fan" = "Layered Glass Fan";
