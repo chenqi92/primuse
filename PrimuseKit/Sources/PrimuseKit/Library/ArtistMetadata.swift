@@ -199,18 +199,16 @@ public enum ArtistMetadataPolicy {
     public static let maxRelations = 32
     public static let maxDisambiguationAlbums = 3
 
-    /// User-initiated profile fetches honor opt-in, offline mode, and network availability,
-    /// and remain allowed in Low Data Mode (matching the manual "From MusicBrainz" bio action).
+    /// User-initiated profile fetches honor opt-in, offline mode, and network availability.
+    /// Low Data Mode does not block them, matching the manual "From MusicBrainz" bio action.
     public static func fetchGate(
         isFeatureEnabled: Bool,
         isOfflineMode: Bool,
-        isNetworkUnavailable: Bool,
-        isConstrainedNetwork: Bool = false
+        isNetworkUnavailable: Bool
     ) -> ArtistProfileFetchGate {
         guard isFeatureEnabled else { return .blocked(.disabled) }
         if isOfflineMode { return .blocked(.offlineMode) }
         if isNetworkUnavailable { return .blocked(.networkUnavailable) }
-        _ = isConstrainedNetwork
         return .allowed
     }
 

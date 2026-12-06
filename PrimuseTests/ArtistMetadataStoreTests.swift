@@ -71,8 +71,7 @@ final class ArtistMetadataStoreTests: XCTestCase {
                 ArtistMetadataPolicy.fetchGate(
                     isFeatureEnabled: settings.artistProfilesEnabled,
                     isOfflineMode: false,
-                    isNetworkUnavailable: false,
-                    isConstrainedNetwork: false
+                    isNetworkUnavailable: false
                 )
             }
         )
@@ -107,9 +106,9 @@ final class ArtistMetadataStoreTests: XCTestCase {
         let store = ArtistMetadataStore(storageURL: nil, client: client)
 
         for gate in [
-            ArtistMetadataPolicy.fetchGate(isFeatureEnabled: false, isOfflineMode: false, isNetworkUnavailable: false, isConstrainedNetwork: true),
-            ArtistMetadataPolicy.fetchGate(isFeatureEnabled: true, isOfflineMode: true, isNetworkUnavailable: false, isConstrainedNetwork: true),
-            ArtistMetadataPolicy.fetchGate(isFeatureEnabled: true, isOfflineMode: false, isNetworkUnavailable: true, isConstrainedNetwork: true),
+            ArtistMetadataPolicy.fetchGate(isFeatureEnabled: false, isOfflineMode: false, isNetworkUnavailable: false),
+            ArtistMetadataPolicy.fetchGate(isFeatureEnabled: true, isOfflineMode: true, isNetworkUnavailable: false),
+            ArtistMetadataPolicy.fetchGate(isFeatureEnabled: true, isOfflineMode: false, isNetworkUnavailable: true),
         ] {
             let ok = await store.fetchProfile(
                 artistName: "Radiohead",
@@ -125,12 +124,11 @@ final class ArtistMetadataStoreTests: XCTestCase {
         let blockedURLs = await counter.urls
         XCTAssertTrue(blockedURLs.isEmpty)
 
-        // Manual fetch in Low Data Mode (isConstrainedNetwork: true) must proceed when enabled and online.
+        // A manual fetch proceeds when enabled and online; Low Data Mode does not block it.
         let lowDataGate = ArtistMetadataPolicy.fetchGate(
             isFeatureEnabled: true,
             isOfflineMode: false,
-            isNetworkUnavailable: false,
-            isConstrainedNetwork: true
+            isNetworkUnavailable: false
         )
         XCTAssertEqual(lowDataGate, .allowed)
         let fetched = await store.fetchProfile(

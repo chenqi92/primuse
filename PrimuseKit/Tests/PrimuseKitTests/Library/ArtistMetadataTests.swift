@@ -168,42 +168,18 @@ struct ArtistMetadataTests {
         #expect(ArtistMetadataPolicy.wikipediaArticleURL(for: .init(site: "evil.com/x", title: "Test", variant: nil)) == nil)
     }
 
-    @Test func fetchGateAllowsLowDataModeWhileBlockingDisabledOfflineAndUnavailable() {
+    @Test func fetchGateBlocksDisabledOfflineAndUnavailable() {
         #expect(ArtistMetadataPolicy.fetchGate(
-            isFeatureEnabled: false,
-            isOfflineMode: false,
-            isNetworkUnavailable: false,
-            isConstrainedNetwork: false
+            isFeatureEnabled: false, isOfflineMode: false, isNetworkUnavailable: false
         ) == .blocked(.disabled))
         #expect(ArtistMetadataPolicy.fetchGate(
-            isFeatureEnabled: false,
-            isOfflineMode: false,
-            isNetworkUnavailable: false,
-            isConstrainedNetwork: true
-        ) == .blocked(.disabled))
-        #expect(ArtistMetadataPolicy.fetchGate(
-            isFeatureEnabled: true,
-            isOfflineMode: true,
-            isNetworkUnavailable: false,
-            isConstrainedNetwork: true
+            isFeatureEnabled: true, isOfflineMode: true, isNetworkUnavailable: false
         ) == .blocked(.offlineMode))
         #expect(ArtistMetadataPolicy.fetchGate(
-            isFeatureEnabled: true,
-            isOfflineMode: false,
-            isNetworkUnavailable: true,
-            isConstrainedNetwork: true
+            isFeatureEnabled: true, isOfflineMode: false, isNetworkUnavailable: true
         ) == .blocked(.networkUnavailable))
         #expect(ArtistMetadataPolicy.fetchGate(
-            isFeatureEnabled: true,
-            isOfflineMode: false,
-            isNetworkUnavailable: false,
-            isConstrainedNetwork: true
-        ) == .allowed)
-        #expect(ArtistMetadataPolicy.fetchGate(
-            isFeatureEnabled: true,
-            isOfflineMode: false,
-            isNetworkUnavailable: false,
-            isConstrainedNetwork: false
+            isFeatureEnabled: true, isOfflineMode: false, isNetworkUnavailable: false
         ) == .allowed)
     }
 }
