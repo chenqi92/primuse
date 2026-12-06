@@ -416,3 +416,145 @@ public enum TVRadioRedirectRequestPolicy {
         )
     }
 }
+
+/// Splits open-ended or multi-megabyte AVFoundation resource-loader reads into
+/// bounded HTTP Range windows once byte-range support and total length are known.
+/// Without this, AVPlayer's `requestsAllDataToEndOfResource` opens a multi-hundred-MB
+/// HTTP stream and aborts it after ~2 MiB every 12s, resetting TCP connections and
+/// triggering upstream throttling on WebDAV/AList and cloud drives.
+public enum TVStreamChunkWindowPolicy {
+    public static let initialHeaderChunkBytes: Int64 = 256 * 1_024
+    public static let streamingChunkBytes: Int64 = 2 * 1_024 * 1_024
+
+    public enum Step: Equatable, Sendable {
+        case liveStream
+        case singleRequest(offset: Int64, length: Int64)
+        case boundedChunk(offset: Int64, length: Int64, endExclusive: Int64)
+    }
+
+    public static func nextStep(
+        cursor: Int64,
+        initialOffset: Int64,
+        requestedLength: Int64,
+        knownTotalLength: Int64?,
+        supportsByteRanges: Bool?,
+        isInfoRequest: Bool,
+        isLiveStream: Bool
+    ) -> Step? {
+        if isLiveStream {
+            return cursor == initialOffset ? .liveStream : nil
+        }
+        guard cursor >= 0, initialOffset >= 0, cursor >= initialOffset else { return nil }
+        if isInfoRequest, requestedLength > 0, requestedLength <= initialHeaderChunkBytes {
+            return cursor == initialOffset ? .singleRequest(offset: cursor, length: requestedLength) : nil
+        }
+        guard supportsByteRanges == true,
+              let total = knownTotalLength,
+              total > 0 else {
+            return cursor == initialOffset ? .singleRequest(offset: cursor, length: requestedLength) : nil
+        }
+        if initialOffset >= total {
+            return cursor == initialOffset ? .singleRequest(offset: cursor, length: requestedLength) : nil
+        }
+        let endExclusive: Int64
+        if requestedLength <= 0 {
+            endExclusive = total
+        } else {
+            guard let requestedEnd = SafeByteRange.exclusiveEnd(
+                offset: initialOffset,
+                length: requestedLength
+            ) else { return nil }
+            endExclusive = min(requestedEnd, total)
+        }
+        guard cursor < endExclusive else { return nil }
+        let windowLimit = (cursor == 0 && requestedLength <= 0)
+            ? initialHeaderChunkBytes
+            : streamingChunkBytes
+        let chunkLength = min(windowLimit, endExclusive - cursor)
+        return .boundedChunk(offset: cursor, length: chunkLength, endExclusive: endExclusive)
+    }
+}
+
+/// Retries transient transport stalls on bounded VOD Range reads from the exact
+/// byte offset not yet delivered to AVFoundation, while never retrying HTTP
+/// status/quota errors, cancellations, offline states, or live streams.
+public enum TVStreamChunkRetryPolicy {
+    public static let defaultMaximumRetries = 2
+    public static let requestTimeout: TimeInterval = 12
+
+    public static func shouldRetry(
+        error: Error,
+        attempt: Int,
+        maximumRetries: Int = defaultMaximumRetries,
+        isOffline: Bool,
+        isCancelled: Bool,
+        isLiveStream: Bool
+    ) -> Bool {
+        guard !isCancelled,
+              !isOffline,
+              !isLiveStream,
+              attempt >= 0,
+              attempt < maximumRetries,
+              !OperationCancellationPolicy.isCancellation(error),
+              !(error is HTTPResponseFailure) else {
+            return false
+        }
+        return isTransientTransportError(error)
+    }
+
+    public static func retryDelayMilliseconds(forAttempt attempt: Int) -> Int {
+        250 * max(1, min(attempt + 1, 4))
+    }
+
+    public static func isTransientTransportError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            switch nsError.code {
+            case NSURLErrorTimedOut,
+                 NSURLErrorNetworkConnectionLost,
+                 NSURLErrorCannotConnectToHost:
+                return true
+            default:
+                return false
+            }
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+            return isTransientTransportError(underlying)
+        }
+        return false
+    }
+}
+
+/// Physical media identity for reusing an already-prepared AVPlayerItem or
+/// temporary decoded file across CUE tracks that share one underlying audio file.
+public enum TVLoadedMediaIdentity {
+    public static func key(
+        sourceID: String,
+        filePath: String,
+        fileSize: Int64,
+        revision: String? = nil,
+        lastModified: Date? = nil,
+        isVideo: Bool = false
+    ) -> String {
+        [
+            sourceID,
+            filePath,
+            String(fileSize),
+            revision ?? "",
+            lastModified.map { String($0.timeIntervalSince1970) } ?? "",
+            isVideo ? "video" : "audio",
+        ].joined(separator: "\u{1F}")
+    }
+
+    public static func key(for song: Song, isVideo: Bool = false) -> String? {
+        guard !song.isDiscImageTrack, !song.isStreamDescriptor else { return nil }
+        return key(
+            sourceID: song.sourceID,
+            filePath: song.filePath,
+            fileSize: song.fileSize,
+            revision: song.revision,
+            lastModified: song.lastModified,
+            isVideo: isVideo
+        )
+    }
+}

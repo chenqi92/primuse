@@ -2,6 +2,25 @@
 import Foundation
 import Observation
 import PrimuseKit
+import UIKit
+import UniformTypeIdentifiers
+
+@MainActor
+private final class TVScopedBackgroundTask {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+    init(enabled: Bool, name: String) {
+        guard enabled else { return }
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            Task { @MainActor in self?.end() }
+        }
+    }
+    func end() {
+        guard identifier != .invalid else { return }
+        let active = identifier
+        identifier = .invalid
+        UIApplication.shared.endBackgroundTask(active)
+    }
+}
 
 /// 播放受阻的可展示原因(在正在播放页提示用户)。
 enum TVPlaybackIssue: Equatable {
@@ -530,7 +549,9 @@ final class TVPlaybackCoordinator {
         // Keep the store alive for the whole asynchronous playback setup. A queued
         // task may otherwise outlive TVStore and turn an `unowned` access into a trap.
         guard let store, isCurrent(requestID, store: store) else { return }
+        let backgroundTask = TVScopedBackgroundTask(enabled: publishesPresentation, name: "primuse.tv.track-transition")
         defer {
+            backgroundTask.end()
             if isCurrent(requestID, store: store), let issue = playbackIssue {
                 engine.failPreparation(issue.message)
             }
@@ -553,17 +574,8 @@ final class TVPlaybackCoordinator {
         // 直连读取之前就整条移交出去,自家引擎先停。与 iPhone 端 `yieldToAppleMusic`
         // 同一套语义,只是电视端的播放入口唯一,复用现成的 requestID 当代次即可,
         // 不需要手机端那层用来给目录直接点播解耦的通知。
-        if AppleMusicTVPlaybackPolicy.usesSystemPlayer(
-            sourceType: source.type,
-            sourceID: song.sourceID
-        ) {
-            await playAppleMusic(
-                song: song,
-                source: source,
-                requestID: requestID,
-                startAt: startAt,
-                autoPlay: autoPlay
-            )
+        if AppleMusicTVPlaybackPolicy.usesSystemPlayer(sourceType: source.type, sourceID: song.sourceID) {
+            await playAppleMusic(song: song, source: source, requestID: requestID, startAt: startAt, autoPlay: autoPlay)
             return
         }
         let credential = TVCredentialStore.credential(for: source, bundle: store.credentialBundle)
@@ -581,12 +593,7 @@ final class TVPlaybackCoordinator {
         var asset = playbackAsset(for: song, preferMusicVideo: preferMusicVideo)
         if asset.song.isStreamDescriptor {
             do {
-                asset = try await resolveSTRMPlaybackAsset(
-                    asset,
-                    source: source,
-                    credential: credential,
-                    requestID: requestID
-                )
+                asset = try await resolveSTRMPlaybackAsset(asset, source: source, credential: credential, requestID: requestID)
             } catch is CancellationError {
                 return
             } catch {
@@ -598,89 +605,109 @@ final class TVPlaybackCoordinator {
         }
         engine.requestOutputSampleRate(OutputSampleRateRequestPolicy.requestedSampleRate(
             enabled: UserDefaults.standard.bool(forKey: TVAudioEngine.matchSongSampleRateKey),
-            sourceSampleRate: asset.song.sampleRate,
-            isVideo: asset.isVideo
+            sourceSampleRate: asset.song.sampleRate, isVideo: asset.isVideo
         ))
         if asset.isVideo, asset.needsConversion {
             await playConvertedMusicVideo(
-                asset,
-                song: song,
-                source: source,
-                credential: credential,
-                requestID: requestID,
-                startAt: startAt,
-                autoPlay: autoPlay
+                asset, song: song, source: source, credential: credential,
+                requestID: requestID, startAt: startAt, autoPlay: autoPlay
             )
             return
         }
         let playbackSong = asset.song
         let displayArtistName = store.library.artistDisplayName(for: song) ?? ""
+        let mediaKey = TVLoadedMediaIdentity.key(for: playbackSong, isVideo: asset.isVideo)
+        engine.primeLoadingMetadata(
+            title: song.title, artist: displayArtistName, album: song.albumTitle ?? "", duration: song.duration
+        )
         plog("🎬 TV play: '\(song.title)' src=\(source.type.rawValue)/\(source.name) video=\(asset.isVideo) path=\(playbackSong.filePath.suffix(40))")
-        let format = AudioFormat.from(fileExtension: asset.fileExtension)
-            ?? playbackSong.fileFormat
-        let wavProbeOutcome: RemoteWAVPlaybackPolicy.ProbeOutcome?
-        if !asset.isVideo, !playbackSong.isDiscImageTrack, format == .wav {
-            let probe = await probeWAVPayload(
-                asset: asset,
-                source: source,
-                credential: credential,
-                requestID: requestID
-            )
-            guard isCurrent(requestID, store: store) else { return }
-            wavProbeOutcome = probe.outcome
-            if let header = probe.header {
+        if !asset.isVideo, let mediaKey,
+           engine.retargetParkedAVPlayerItem(
+               mediaKey: mediaKey, title: song.title, artist: displayArtistName,
+               album: song.albumTitle ?? "", duration: song.duration,
+               cueStartTime: song.cueStartTime, cueEndTime: song.cueEndTime
+           ) {
+            plog("🎬 TV play: reused active AVPlayerItem for '\(song.title)'")
+            if let header = RemoteWAVProbeCache.shared.entry(for: mediaKey)?.header {
                 applyPlaybackTechnicalInfo(
-                    sampleRate: header.sampleRate,
-                    bitRate: header.bitRateKbps,
-                    bitDepth: header.bitDepth,
-                    songID: song.id,
-                    requestID: requestID,
-                    store: store
+                    sampleRate: header.sampleRate, bitRate: header.bitRateKbps, bitDepth: header.bitDepth,
+                    songID: song.id, requestID: requestID, store: store
                 )
+            }
+            await finishLoadedPlayback(
+                song: song, source: source, credential: credential,
+                requestID: requestID, startAt: startAt, autoPlay: autoPlay
+            )
+            return
+        }
+        let format = AudioFormat.from(fileExtension: asset.fileExtension) ?? playbackSong.fileFormat
+        let wavProbeOutcome: RemoteWAVPlaybackPolicy.ProbeOutcome?
+        var preResolvedStream: ResolvedStream?
+        if !asset.isVideo, !playbackSong.isDiscImageTrack, format == .wav {
+            do {
+                let probe = try await probeWAVPayload(
+                    asset: asset, mediaKey: mediaKey, source: source, credential: credential,
+                    requestID: requestID, canAdoptPrepared: startAt <= 0 && playbackSongOverride == nil
+                )
+                guard isCurrent(requestID, store: store) else { return }
+                wavProbeOutcome = probe.outcome
+                preResolvedStream = probe.resolvedStream
+                if let header = probe.header {
+                    applyPlaybackTechnicalInfo(
+                        sampleRate: header.sampleRate, bitRate: header.bitRateKbps, bitDepth: header.bitDepth,
+                        songID: song.id, requestID: requestID, store: store
+                    )
+                }
+            } catch is CancellationError {
+                return
+            } catch let failure as HTTPResponseFailure {
+                plog("🎬 TV play: WAV probe failed status=\(failure.statusCode)")
+                guard isCurrent(requestID, store: store) else { return }
+                playbackIssue = .failed(TVSourceErrorText.message(error: failure))
+                return
+            } catch let error as StreamResolveError {
+                plog("🎬 TV play: WAV resolve FAILED — \(error)")
+                guard isCurrent(requestID, store: store) else { return }
+                let failure = await resolveFailureIssue(
+                    error, song: playbackSong, source: source, credential: credential, requestID: requestID
+                )
+                guard isCurrent(requestID, store: store) else { return }
+                playbackIssue = failure
+                return
+            } catch {
+                plog("🎬 TV play: WAV probe transport error — \(error)")
+                guard isCurrent(requestID, store: store) else { return }
+                playbackIssue = .failed(Self.failureText(error))
+                return
             }
         } else {
             wavProbeOutcome = nil
         }
-        let serverTranscodesWMA = format == .wma
-            && source.type.isSubsonicFamily
-            && asset.directStream == nil
+        let serverTranscodesWMA = format == .wma && source.type.isSubsonicFamily && asset.directStream == nil
         let delivery = TVPlaybackFormatRoutingPolicy.delivery(
-            for: format,
-            isVideo: asset.isVideo,
-            serverTranscodesWMA: serverTranscodesWMA,
-            wavProbeOutcome: wavProbeOutcome,
-            isDiscImageTrack: playbackSong.isDiscImageTrack
+            for: format, isVideo: asset.isVideo, serverTranscodesWMA: serverTranscodesWMA,
+            wavProbeOutcome: wavProbeOutcome, isDiscImageTrack: playbackSong.isDiscImageTrack
         )
 
         if case .decodedTemporaryFile(let decoderExtension, let decoder, let inspectWAV) = delivery {
             plog("🎬 TV play: decoded '\(decoderExtension)' via \(decoder) → complete local file")
             await playNonNative(
-                song: playbackSong,
-                source: source,
-                credential: credential,
-                ext: decoderExtension,
-                decoder: decoder,
-                directStream: asset.directStream,
-                inspectWAVAfterDownload: inspectWAV,
-                requestID: requestID,
-                startAt: startAt,
-                autoPlay: autoPlay
+                song: playbackSong, mediaKey: mediaKey, source: source, credential: credential,
+                ext: decoderExtension, decoder: decoder, directStream: asset.directStream,
+                inspectWAVAfterDownload: inspectWAV, requestID: requestID, startAt: startAt, autoPlay: autoPlay
             )
             guard isCurrent(requestID, store: store) else { return }
             return
         }
         let playbackExtension: String
-        if case .avPlayer(let fileExtension) = delivery {
-            playbackExtension = fileExtension
-        } else {
-            playbackExtension = asset.fileExtension
-        }
+        if case .avPlayer(let fileExtension) = delivery { playbackExtension = fileExtension }
+        else { playbackExtension = asset.fileExtension }
         if let directStream = asset.directStream {
             guard isCurrent(requestID, store: store) else { return }
             engine.load(url: directStream.url, headers: directStream.headers, fileExtension: playbackExtension,
                         title: song.title, artist: displayArtistName, album: song.albumTitle ?? "",
                         duration: song.duration, isVideo: asset.isVideo,
-                        cueStartTime: song.cueStartTime, cueEndTime: song.cueEndTime)
+                        cueStartTime: song.cueStartTime, cueEndTime: song.cueEndTime, mediaKey: mediaKey)
             await finishLoadedPlayback(song: song, source: source, credential: credential,
                                        requestID: requestID, startAt: startAt, autoPlay: autoPlay)
             return
@@ -694,7 +721,7 @@ final class TVPlaybackCoordinator {
             engine.load(reader: seed.map { TVSeededByteRangeReader(inner: reader, seed: $0) } ?? reader,
                         fileExtension: playbackExtension, title: song.title, artist: displayArtistName,
                         album: song.albumTitle ?? "", duration: song.duration, isVideo: asset.isVideo,
-                        cueStartTime: song.cueStartTime, cueEndTime: song.cueEndTime)
+                        cueStartTime: song.cueStartTime, cueEndTime: song.cueEndTime, mediaKey: mediaKey)
             await finishLoadedPlayback(song: song, source: source, credential: credential,
                                        requestID: requestID, startAt: startAt, autoPlay: autoPlay)
             return
@@ -703,8 +730,10 @@ final class TVPlaybackCoordinator {
             let resolved: ResolvedStream
             // 下一首在上一首播放时已经解析好(见 `PreparedStream`):直接用,切歌时不再等连接检查、
             // 网盘换下载链接。CUE、播放时间段、从中间续播照常解析。
-            if !asset.isVideo, startAt <= 0, playbackSongOverride == nil,
-               let prepared = await takePreparedStream(for: playbackSong, source: source, credential: credential) {
+            if let preResolvedStream {
+                resolved = preResolvedStream
+            } else if !asset.isVideo, startAt <= 0, playbackSongOverride == nil,
+                      let prepared = await takePreparedStream(for: playbackSong, source: source, credential: credential) {
                 resolved = prepared
             } else {
                 resolved = try await resolveStream(
@@ -718,7 +747,8 @@ final class TVPlaybackCoordinator {
                         title: song.title, artist: displayArtistName, album: song.albumTitle ?? "",
                         duration: song.duration, isVideo: asset.isVideo,
                         cueStartTime: song.cueStartTime, cueEndTime: song.cueEndTime,
-                        seed: asset.isVideo ? nil : Self.playbackSeed(for: playbackSong), transferSourceID: source.id)
+                        seed: asset.isVideo ? nil : Self.playbackSeed(for: playbackSong),
+                        transferSourceID: source.id, mediaKey: mediaKey)
             await finishLoadedPlayback(song: song, source: source, credential: credential,
                                        requestID: requestID, startAt: startAt, autoPlay: autoPlay)
         } catch is CancellationError {
@@ -784,14 +814,8 @@ final class TVPlaybackCoordinator {
         }
         let format = MusicVideoCompatibilityPolicy.format(for: song, path: path)
         let needsConversion = MusicVideoCompatibilityPolicy.needsConversion(path: path, for: song)
-        guard let videoFormat = format,
-              videoFormat.isNativelyPlayable || needsConversion else {
-            return PlaybackAsset(
-                song: song,
-                fileExtension: song.fileFormat.rawValue.lowercased(),
-                isVideo: false,
-                directStream: nil
-            )
+        guard let videoFormat = format, videoFormat.isNativelyPlayable || needsConversion else {
+            return PlaybackAsset(song: song, fileExtension: song.fileFormat.rawValue.lowercased(), isVideo: false, directStream: nil)
         }
         let ext = videoFormat.rawValue
         var videoSong = song
@@ -805,27 +829,14 @@ final class TVPlaybackCoordinator {
             guard let scheme = url.scheme, !song.usesEmbeddedMusicVideo || ["http", "https"].contains(scheme.lowercased()) else { return nil }
             return ResolvedStream(url: url)
         }
-        return PlaybackAsset(
-            song: videoSong,
-            fileExtension: ext,
-            isVideo: true,
-            directStream: directStream,
-            needsConversion: needsConversion
-        )
+        return PlaybackAsset(song: videoSong, fileExtension: ext, isVideo: true, directStream: directStream, needsConversion: needsConversion)
     }
 
     private func resolveSTRMPlaybackAsset(
-        _ asset: PlaybackAsset,
-        source: MusicSource,
-        credential: SourceCredential?,
-        requestID: UUID
+        _ asset: PlaybackAsset, source: MusicSource, credential: SourceCredential?, requestID: UUID
     ) async throws -> PlaybackAsset {
         guard let store else { throw CancellationError() }
-        let descriptor = try await readSTRMDescriptor(
-            song: asset.song,
-            source: source,
-            credential: credential
-        )
+        let descriptor = try await readSTRMDescriptor(song: asset.song, source: source, credential: credential)
         try ensureCurrent(requestID, store: store)
 
         var resolvedSong = asset.song
@@ -834,53 +845,30 @@ final class TVPlaybackCoordinator {
         switch descriptor.target {
         case .remote(let url):
             return PlaybackAsset(
-                song: resolvedSong,
-                fileExtension: descriptor.format.rawValue.lowercased(),
-                isVideo: false,
-                directStream: ResolvedStream(url: url)
+                song: resolvedSong, fileExtension: descriptor.format.rawValue.lowercased(),
+                isVideo: false, directStream: ResolvedStream(url: url)
             )
         case .sourcePath(let reference):
-            guard let path = STRMSourcePathResolver.resolve(
-                reference,
-                relativeTo: asset.song.filePath
-            ) else {
+            guard let path = STRMSourcePathResolver.resolve(reference, relativeTo: asset.song.filePath) else {
                 throw STRMDescriptorError.invalidTarget
             }
             if source.type == .webdav,
-               let wrapper = try? await registry.resolve(
-                   for: asset.song,
-                   source: source,
-                   credential: credential
-               ),
-               let originURL = OpenListSTRMTargetResolver.resolve(
-                   path,
-                   wrapperURL: wrapper.url
-               ) {
+               let wrapper = try? await registry.resolve(for: asset.song, source: source, credential: credential),
+               let originURL = OpenListSTRMTargetResolver.resolve(path, wrapperURL: wrapper.url) {
                 return PlaybackAsset(
-                    song: resolvedSong,
-                    fileExtension: descriptor.format.rawValue.lowercased(),
-                    isVideo: false,
-                    directStream: ResolvedStream(
-                        url: originURL,
-                        headers: wrapper.headers
-                    )
+                    song: resolvedSong, fileExtension: descriptor.format.rawValue.lowercased(),
+                    isVideo: false, directStream: ResolvedStream(url: originURL, headers: wrapper.headers)
                 )
             }
             resolvedSong.filePath = path
             return PlaybackAsset(
-                song: resolvedSong,
-                fileExtension: descriptor.format.rawValue.lowercased(),
-                isVideo: false,
-                directStream: nil
+                song: resolvedSong, fileExtension: descriptor.format.rawValue.lowercased(),
+                isVideo: false, directStream: nil
             )
         }
     }
 
-    private func readSTRMDescriptor(
-        song: Song,
-        source: MusicSource,
-        credential: SourceCredential?
-    ) async throws -> STRMDescriptor {
+    private func readSTRMDescriptor(song: Song, source: MusicSource, credential: SourceCredential?) async throws -> STRMDescriptor {
         let maximum = Int64(STRMDescriptorParser.maximumByteCount)
         if let reader = Self.makeDirectReader(source: source, song: song, credential: credential) {
             do {
@@ -894,130 +882,157 @@ final class TVPlaybackCoordinator {
                 throw error
             }
         }
-
         let resolved = try await registry.resolve(for: song, source: source, credential: credential)
         var request = URLRequest(url: resolved.url)
         for (key, value) in resolved.headers { request.setValue(value, forHTTPHeaderField: key) }
         request.setValue("bytes=0-\(maximum)", forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         let (data, response) = try await StreamResolverHTTPTransport.data(
-            for: request,
-            session: Self.lyricsSession,
-            maximumBytes: Int(maximum) + 1
+            for: request, session: Self.lyricsSession, maximumBytes: Int(maximum) + 1
         )
-        if let http = response as? HTTPURLResponse,
-           !(http.statusCode == 200 || http.statusCode == 206) {
+        if let http = response as? HTTPURLResponse, !(http.statusCode == 200 || http.statusCode == 206) {
             throw StreamResolveError.badServerResponse(http.statusCode)
         }
         return try STRMDescriptorParser.parse(data)
     }
 
+    private struct WAVProbeResult {
+        let outcome: RemoteWAVPlaybackPolicy.ProbeOutcome
+        let header: WAVEHeaderParser.AudioInfo?
+        let resolvedStream: ResolvedStream?
+    }
+
     private func probeWAVPayload(
-        asset: PlaybackAsset,
-        source: MusicSource,
-        credential: SourceCredential?,
-        requestID: UUID
-    ) async -> (outcome: RemoteWAVPlaybackPolicy.ProbeOutcome, header: WAVEHeaderParser.AudioInfo?) {
+        asset: PlaybackAsset, mediaKey: String?, source: MusicSource,
+        credential: SourceCredential?, requestID: UUID, canAdoptPrepared: Bool
+    ) async throws -> WAVProbeResult {
+        if let mediaKey, let cached = RemoteWAVProbeCache.shared.entry(for: mediaKey) {
+            return WAVProbeResult(outcome: cached.outcome, header: cached.header, resolvedStream: nil)
+        }
         let maximum = Int64(256 * 1_024)
+        var resolvedStream: ResolvedStream?
         do {
             let prefix: Data
+            var totalLength: Int64?
             if let directStream = asset.directStream {
-                prefix = try await fetchHTTPPrefix(
-                    directStream,
-                    maximumLength: maximum,
-                    redirectMode: source.type == .fnMusic ? .fnMusic : .safe
+                let fetched = try await fetchHTTPPrefix(
+                    directStream, maximumLength: maximum, redirectMode: source.type == .fnMusic ? .fnMusic : .safe
                 )
-            } else if let reader = Self.makeDirectReader(
-                source: source,
-                song: asset.song,
-                credential: credential
-            ) {
+                prefix = fetched.data; totalLength = fetched.totalLength
+            } else if let reader = Self.makeDirectReader(source: source, song: asset.song, credential: credential) {
                 do {
                     let total = try await reader.contentLength()
-                    prefix = try await reader.read(
-                        offset: 0,
-                        length: min(maximum, total)
-                    )
+                    prefix = try await reader.read(offset: 0, length: min(maximum, total))
+                    totalLength = total
                     await reader.close()
                 } catch {
                     await reader.close()
                     throw error
                 }
             } else {
-                let resolved = try await resolveStream(
-                    song: asset.song,
-                    source: source,
-                    credential: credential,
-                    requestID: requestID,
-                    retried: false
+                let resolved: ResolvedStream
+                if canAdoptPrepared,
+                   let prepared = await takePreparedStream(for: asset.song, source: source, credential: credential) {
+                    resolved = prepared
+                } else {
+                    resolved = try await resolveStream(
+                        song: asset.song, source: source, credential: credential, requestID: requestID, retried: false
+                    )
+                }
+                resolvedStream = resolved
+                let fetched = try await fetchHTTPPrefix(
+                    resolved, maximumLength: maximum, redirectMode: source.type == .fnMusic ? .fnMusic : .safe
                 )
-                prefix = try await fetchHTTPPrefix(
-                    resolved,
-                    maximumLength: maximum,
-                    redirectMode: source.type == .fnMusic ? .fnMusic : .safe
-                )
+                prefix = fetched.data; totalLength = fetched.totalLength
             }
-            guard let store else { return (.unavailable, nil) }
+            guard let store else { throw CancellationError() }
             try ensureCurrent(requestID, store: store)
             switch AudioFileSignaturePolicy.inspect(prefix) {
             case .dtsInWave, .dts:
-                return (.dts, nil)
+                if let mediaKey { RemoteWAVProbeCache.shared.store(.init(outcome: .dts), for: mediaKey) }
+                return WAVProbeResult(outcome: .dts, header: nil, resolvedStream: resolvedStream)
             case .riffWave:
-                return (.pcm, WAVEHeaderParser.parse(prefix))
+                let header = WAVEHeaderParser.parse(prefix)
+                if let mediaKey { RemoteWAVProbeCache.shared.store(.init(outcome: .pcm, header: header), for: mediaKey) }
+                let seedKey = TVPlaybackPrefetchStore.key(for: asset.song)
+                if let totalLength, totalLength > 0, !prefix.isEmpty,
+                   asset.song.fileSize <= 0 || totalLength == asset.song.fileSize,
+                   (TVPlaybackPrefetchStore.shared.seed(for: seedKey)?.head.count ?? 0) < prefix.count {
+                    TVPlaybackPrefetchStore.shared.store(
+                        TVPlaybackSeed(
+                            head: prefix, tail: Data(), totalLength: totalLength,
+                            contentTypeIdentifier: UTType(filenameExtension: "wav")?.identifier
+                        ),
+                        for: seedKey, nextSongKey: seedKey
+                    )
+                }
+                return WAVProbeResult(outcome: .pcm, header: header, resolvedStream: resolvedStream)
             default:
-                return (.unavailable, nil)
+                return WAVProbeResult(outcome: .unavailable, header: nil, resolvedStream: resolvedStream)
             }
         } catch is CancellationError {
-            return (.unavailable, nil)
+            throw CancellationError()
+        } catch let error as StreamResolveError {
+            throw error
+        } catch let failure as HTTPResponseFailure {
+            throw failure
         } catch {
+            if TVRemoteFailureText.failure(for: error) != nil { throw error }
             plog("🎬 TV WAV probe unavailable — \(error.localizedDescription)")
-            return (.unavailable, nil)
+            return WAVProbeResult(outcome: .unavailable, header: nil, resolvedStream: resolvedStream)
         }
     }
 
     private func fetchHTTPPrefix(
-        _ stream: ResolvedStream,
-        maximumLength: Int64,
-        redirectMode: StreamResolverHTTPRedirectMode
-    ) async throws -> Data {
+        _ stream: ResolvedStream, maximumLength: Int64, redirectMode: StreamResolverHTTPRedirectMode
+    ) async throws -> (data: Data, totalLength: Int64?) {
         guard let range = SafeByteRange.httpHeader(offset: 0, length: maximumLength) else {
             throw URLError(.badURL)
         }
         var request = URLRequest(url: stream.url)
-        for (key, value) in stream.headers {
-            request.setValue(value, forHTTPHeaderField: key)
-        }
+        request.timeoutInterval = 10
+        for (key, value) in stream.headers { request.setValue(value, forHTTPHeaderField: key) }
         request.setValue(range, forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        let (data, response) = try await StreamResolverHTTPTransport.data(
-            for: request,
-            session: Self.lyricsSession,
-            maximumBytes: Int(maximumLength),
-            redirectMode: redirectMode
-        )
-        guard let http = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
+        var attempt = 0
+        let data: Data
+        let response: URLResponse
+        while true {
+            do {
+                (data, response) = try await StreamResolverHTTPTransport.data(
+                    for: request, session: Self.lyricsSession, maximumBytes: Int(maximumLength), redirectMode: redirectMode
+                )
+                break
+            } catch {
+                if attempt == 0, !Task.isCancelled, !NetworkPathState.isUnavailable,
+                   TVStreamChunkRetryPolicy.isTransientTransportError(error) {
+                    attempt += 1
+                    try? await Task.sleep(for: .milliseconds(250))
+                    continue
+                }
+                throw error
+            }
         }
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         switch http.statusCode {
         case 206:
-            guard HTTPByteRangeResponsePolicy.validatedTotalLength(
+            guard let total = HTTPByteRangeResponsePolicy.validatedTotalLength(
                 contentRange: http.value(forHTTPHeaderField: "Content-Range"),
-                contentLength: http.value(forHTTPHeaderField: "Content-Length")
-                    .flatMap(Int64.init),
-                bodyLength: data.count,
-                requestedOffset: 0,
-                requestedLength: maximumLength
-            ) != nil else { throw URLError(.badServerResponse) }
+                contentLength: http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init),
+                bodyLength: data.count, requestedOffset: 0, requestedLength: maximumLength
+            ) else { throw URLError(.badServerResponse) }
+            return (data, total)
         case 200:
             guard HTTPByteRangeResponsePolicy.acceptsWholeResourceResponse(
-                bodyLength: data.count,
-                requestedOffset: 0,
-                requestedLength: maximumLength
+                bodyLength: data.count, requestedOffset: 0, requestedLength: maximumLength
             ) else { throw URLError(.badServerResponse) }
+            return (data, Int64(data.count))
+        case 405, 416, 501:
+            throw URLError(.badServerResponse)
         default:
+            if let failure = TVHTTPRangeResponsePolicy.httpFailure(for: http) { throw failure }
             throw StreamResolveError.badServerResponse(http.statusCode)
         }
-        return data
     }
 
     private func normalizedMusicVideoPath(for song: Song) -> String? {
@@ -1035,11 +1050,7 @@ final class TVPlaybackCoordinator {
     // MARK: - Apple Music(系统播放器接管)
 
     private func playAppleMusic(
-        song: Song,
-        source: MusicSource,
-        requestID: UUID,
-        startAt: Double,
-        autoPlay: Bool
+        song: Song, source: MusicSource, requestID: UUID, startAt: Double, autoPlay: Bool
     ) async {
         guard let store, isCurrent(requestID, store: store) else { return }
         guard let itemID = AppleMusicTVPlaybackPolicy.itemID(fromFilePath: song.filePath) else {
@@ -1047,11 +1058,7 @@ final class TVPlaybackCoordinator {
             return
         }
         guard await playAppleMusicItem(
-            itemID: itemID,
-            fallbackDuration: song.duration,
-            requestID: requestID,
-            startAt: startAt,
-            autoPlay: autoPlay
+            itemID: itemID, fallbackDuration: song.duration, requestID: requestID, startAt: startAt, autoPlay: autoPlay
         ) else { return }
         loadLyrics(song: song, source: source, credential: nil, requestID: requestID)
     }
@@ -1059,22 +1066,14 @@ final class TVPlaybackCoordinator {
     /// 播放一条 Apple Music 目录搜索结果。目录里的歌不在本机曲库中,
     /// 所以不走 `play(songID:)` 那条要先查曲库的路。
     func playAppleMusicCatalogItem(
-        itemID: String,
-        duration: TimeInterval,
-        requestID: UUID,
-        startAt: Double = 0,
-        autoPlay: Bool = true
+        itemID: String, duration: TimeInterval, requestID: UUID, startAt: Double = 0, autoPlay: Bool = true
     ) async {
         cancelAuxiliaryTasks()
         releaseAppleMusicIfNeeded()
         guard let store, isCurrent(requestID, store: store) else { return }
         playbackIssue = nil
         let started = await playAppleMusicItem(
-            itemID: itemID,
-            fallbackDuration: duration,
-            requestID: requestID,
-            startAt: startAt,
-            autoPlay: autoPlay
+            itemID: itemID, fallbackDuration: duration, requestID: requestID, startAt: startAt, autoPlay: autoPlay
         )
         // 和曲库队列同一个「播完继续播放相似歌曲」开关;循环开着时不续。
         guard started, isCurrent(requestID, store: store), store.repeatMode == .off,
@@ -1132,33 +1131,25 @@ final class TVPlaybackCoordinator {
     /// 真正的移交动作。返回 false 表示没能开播(已经报过错或被新请求取代)。
     @discardableResult
     private func playAppleMusicItem(
-        itemID: String,
-        fallbackDuration: TimeInterval,
-        requestID: UUID,
-        startAt: Double,
-        autoPlay: Bool
+        itemID: String, fallbackDuration: TimeInterval, requestID: UUID, startAt: Double, autoPlay: Bool
     ) async -> Bool {
         await runAppleMusicStart(
-            fallbackDuration: fallbackDuration,
-            requestID: requestID,
+            fallbackDuration: fallbackDuration, requestID: requestID,
             start: { [weak self] player in
                 guard let self, let store = self.store else { throw CancellationError() }
                 return try await player.play(itemID: itemID, startAt: startAt, autoPlay: autoPlay,
                                              canContinue: { self.isCurrent(requestID, store: store) })
             },
-            startAt: startAt,
-            autoPlay: autoPlay
+            startAt: startAt, autoPlay: autoPlay
         )
     }
 
     /// 单曲与集合共用的移交骨架:停本机引擎 → 交给系统播放器 → 回灌状态。
     @discardableResult
     private func runAppleMusicStart(
-        fallbackDuration: TimeInterval,
-        requestID: UUID,
+        fallbackDuration: TimeInterval, requestID: UUID,
         start: @escaping @MainActor (TVAppleMusicPlayer) async throws -> TimeInterval,
-        startAt: Double,
-        autoPlay: Bool
+        startAt: Double, autoPlay: Bool
     ) async -> Bool {
         guard let store, isCurrent(requestID, store: store) else { return false }
         let player = appleMusicPlayer
@@ -1174,14 +1165,9 @@ final class TVPlaybackCoordinator {
         )
         do {
             let duration = try await start(player)
-            guard isCurrent(requestID, store: store) else {
-                engine.endExternalPlayback()
-                return false
-            }
+            guard isCurrent(requestID, store: store) else { engine.endExternalPlayback(); return false }
             engine.updateExternalPlayback(
-                currentTime: startAt,
-                duration: duration > 0 ? duration : fallbackDuration,
-                isPlaying: autoPlay
+                currentTime: startAt, duration: duration > 0 ? duration : fallbackDuration, isPlaying: autoPlay
             )
             startAppleMusicMirror(requestID: requestID)
             return true
@@ -1577,16 +1563,9 @@ final class TVPlaybackCoordinator {
     }
 
     private func playNonNative(
-        song: Song,
-        source: MusicSource,
-        credential: SourceCredential?,
-        ext: String,
-        decoder: TVLocalDecoder,
-        directStream: ResolvedStream? = nil,
-        inspectWAVAfterDownload: Bool,
-        requestID: UUID,
-        startAt: Double,
-        autoPlay: Bool
+        song: Song, mediaKey: String? = nil, source: MusicSource, credential: SourceCredential?,
+        ext: String, decoder: TVLocalDecoder, directStream: ResolvedStream? = nil,
+        inspectWAVAfterDownload: Bool, requestID: UUID, startAt: Double, autoPlay: Bool
     ) async {
         guard let store else { return }
         var downloadedTempURL: URL?
@@ -1594,25 +1573,27 @@ final class TVPlaybackCoordinator {
         defer {
             if let downloadedTempURL, !handedOffToEngine {
                 _ = try? TVDecodedTemporaryFilePolicy.removeIfManaged(
-                    downloadedTempURL,
-                    in: FileManager.default.temporaryDirectory
+                    downloadedTempURL, in: FileManager.default.temporaryDirectory
                 )
             }
         }
         do {
-            let tempURL = try await downloadToTemp(
-                song: song,
-                source: source,
-                credential: credential,
-                ext: ext,
-                directStream: directStream,
-                requestID: requestID,
-                adoptsPrefetchedFile: true
-            )
-            downloadedTempURL = tempURL
+            let tempURL: URL
             var decoder = decoder
-            if inspectWAVAfterDownload {
-                decoder = try await decoderAfterWAVInspection(tempURL)
+            if let mediaKey, let parked = engine.takeParkedDecodedFile(for: mediaKey) {
+                tempURL = parked.url
+                decoder = parked.decoder
+                downloadedTempURL = tempURL
+                plog("🎬 TV play: reused decoded local file for '\(song.title)'")
+            } else {
+                tempURL = try await downloadToTemp(
+                    song: song, source: source, credential: credential, ext: ext,
+                    directStream: directStream, requestID: requestID, adoptsPrefetchedFile: true
+                )
+                downloadedTempURL = tempURL
+                if inspectWAVAfterDownload {
+                    decoder = try await decoderAfterWAVInspection(tempURL)
+                }
             }
             try ensureCurrent(requestID, store: store)
             var technical: (sampleRate: Int?, bitRate: Int?, bitDepth: Int?)?
@@ -1631,34 +1612,20 @@ final class TVPlaybackCoordinator {
                 gainDB: initialGain.gain, peak: initialGain.peak, preampDB: gainSettings.preampDB
             ))
             try engine.loadDecoded(
-                fileURL: tempURL,
-                decoder: decoder,
-                title: song.title,
-                artist: displayArtistName,
-                album: song.albumTitle ?? "",
-                duration: song.duration,
-                cueStartTime: song.cueStartTime,
-                cueEndTime: song.cueEndTime,
-                startAt: startAt
+                fileURL: tempURL, decoder: decoder, title: song.title, artist: displayArtistName,
+                album: song.albumTitle ?? "", duration: song.duration,
+                cueStartTime: song.cueStartTime, cueEndTime: song.cueEndTime,
+                startAt: startAt, mediaKey: mediaKey
             )
             handedOffToEngine = true
             await finishLoadedPlayback(
-                song: song,
-                source: source,
-                credential: credential,
-                requestID: requestID,
-                startAt: startAt,
-                autoPlay: autoPlay,
-                initialReplayGain: initialGain
+                song: song, source: source, credential: credential, requestID: requestID,
+                startAt: startAt, autoPlay: autoPlay, initialReplayGain: initialGain
             )
             if let technical {
                 applyPlaybackTechnicalInfo(
-                    sampleRate: technical.sampleRate,
-                    bitRate: technical.bitRate,
-                    bitDepth: technical.bitDepth,
-                    songID: song.id,
-                    requestID: requestID,
-                    store: store
+                    sampleRate: technical.sampleRate, bitRate: technical.bitRate, bitDepth: technical.bitDepth,
+                    songID: song.id, requestID: requestID, store: store
                 )
             }
         } catch is CancellationError {
@@ -2225,6 +2192,9 @@ final class TVPlaybackCoordinator {
     func prefetchUpcoming(_ songs: [Song]) async {
         scheduleReplayGainAnalysis()
         let nextSongKey = songs.first.map(TVPlaybackPrefetchStore.key(for:))
+        let activeMediaKey = store?.currentSongID
+            .flatMap { store?.playableSong(id: $0) }
+            .flatMap { TVLoadedMediaIdentity.key(for: $0) }
         for (rank, song) in songs.enumerated() {
             guard !Task.isCancelled, let store else { return }
             guard let source = store.sourcesStore.source(id: song.sourceID) else { continue }
@@ -2234,16 +2204,20 @@ final class TVPlaybackCoordinator {
             // 本机接收的文件本来就在电视上。FTP 每首预取用自己的一条控制连接,预取完就关。
             guard source.type != .local,
                   !song.isStreamDescriptor, !song.isDiscImageTrack else { continue }
+            let songMediaKey = TVLoadedMediaIdentity.key(for: song)
+            if let activeMediaKey, songMediaKey == activeMediaKey { continue }
             let asset = playbackAsset(for: song, preferMusicVideo: store.isMusicVideoModeEnabled)
             guard !asset.isVideo, asset.directStream == nil else { continue }
             let format = AudioFormat.from(fileExtension: asset.fileExtension) ?? song.fileFormat
-            // WAV 要先探测里面是 PCM 还是 DTS 才知道怎么播, 不预取。
-            guard format != .wav else { continue }
+            let cachedWAVOutcome = format == .wav
+                ? songMediaKey.flatMap { RemoteWAVProbeCache.shared.entry(for: $0)?.outcome }
+                : nil
+            // WAV 要先探测里面是 PCM 还是 DTS 才知道怎么播, 已知探测结果时才预取。
+            if format == .wav, cachedWAVOutcome == nil { continue }
             let delivery = TVPlaybackFormatRoutingPolicy.delivery(
-                for: format,
-                isVideo: false,
+                for: format, isVideo: false,
                 serverTranscodesWMA: format == .wma && source.type.isSubsonicFamily,
-                wavProbeOutcome: nil
+                wavProbeOutcome: cachedWAVOutcome
             )
             let credential = TVCredentialStore.credential(for: source, bundle: store.credentialBundle)
             let key = TVPlaybackPrefetchStore.key(for: song)

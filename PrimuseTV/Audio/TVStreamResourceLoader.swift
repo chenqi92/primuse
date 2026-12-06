@@ -65,7 +65,10 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
         let cfg = sessionConfiguration ?? URLSessionConfiguration.default
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         cfg.urlCache = nil
-        cfg.timeoutIntervalForRequest = 60
+        cfg.timeoutIntervalForRequest = min(
+            cfg.timeoutIntervalForRequest > 0 ? cfg.timeoutIntervalForRequest : 60,
+            TVStreamChunkRetryPolicy.requestTimeout
+        )
         cfg.timeoutIntervalForResource = 600
         // delegate 用弱持有 loader 的轻量转发对象,打破 loader ↔ session 强引用环:
         // URLSession 对 delegate 是强引用,若直接传 self,session 永远不释放,loader 亦
@@ -78,12 +81,24 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
     private var plainHTTPTasks: [ObjectIdentifier: PlainHTTPTaskBox] = [:]
     private var taskToRequestID: [Int: ObjectIdentifier] = [:]
     private var contexts: [Int: LoadingContext] = [:]
+    private var knownTotalLength: Int64?
+    private var knownByteRangeSupport: Bool?
+
+    private struct WeakLoader: @unchecked Sendable {
+        weak var value: TVStreamResourceLoader?
+    }
 
     private final class PlainHTTPTaskBox: @unchecked Sendable {
         private let lock = NSLock()
         private var task: Task<Void, Never>?
         private var isCancelled = false
         private var isFinished = false
+
+        var isStopped: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return isCancelled || isFinished
+        }
 
         func install(_ task: Task<Void, Never>) {
             lock.lock()
@@ -148,21 +163,26 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
         let offset: Int64
         let length: Int64
         let isInfoRequest: Bool
+        let fillsContentInfo: Bool
         var byteCount: Int64 = 0
         var expectedByteCount: Int64?
         var terminalErrorReported = false
-        var loggedFirstData: Bool = false
+        var loggedFirstData: Bool
         /// 2xx 响应:它带来的才是音频字节(416 之类只有空正文)。
         var isSuccessfulResponse = false
 
         init(loadingRequest: AVAssetResourceLoadingRequest,
              offset: Int64,
              length: Int64,
-             isInfoRequest: Bool) {
+             isInfoRequest: Bool,
+             fillsContentInfo: Bool,
+             loggedFirstData: Bool = false) {
             self.loadingRequest = loadingRequest
             self.offset = offset
             self.length = length
             self.isInfoRequest = isInfoRequest
+            self.fillsContentInfo = fillsContentInfo
+            self.loggedFirstData = loggedFirstData
         }
     }
 
@@ -236,6 +256,8 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
         self.explicitContentType = fileExtension.flatMap { UTType(filenameExtension: $0)?.identifier }
         self.isLiveStream = isLiveStream
         self.seed = isLiveStream ? nil : seed
+        self.knownTotalLength = isLiveStream ? nil : seed?.totalLength
+        self.knownByteRangeSupport = (!isLiveStream && seed != nil) ? true : nil
         self.transferSourceID = isLiveStream ? nil : transferSourceID
         self.flacRepair = isLiveStream ? nil : TVFLACStreamRepair.make(fileExtension: fileExtension)
         let fnMusicStreamPath = "\(FnMusicAPIProtocol.apiPath)/track/stream"
@@ -260,10 +282,6 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
 
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
                         shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
-        var req = URLRequest(url: realURL)
-        for (key, value) in headers { req.setValue(value, forHTTPHeaderField: key) }
-        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-
         var offset: Int64
         var length: Int64           // <=0 表示开放式 Range(读到资源末尾)
         if isLiveStream {
@@ -282,8 +300,6 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
             let current = dataReq.currentOffset > 0 ? dataReq.currentOffset : requestedStart
             offset = max(0, current)
             if dataReq.requestsAllDataToEndOfResource {
-                // “读到资源末尾”请求:requestedLength 可为 Int.max,offset+length 会算术溢出 trap,
-                // 拼进 Range 头也会被部分服务器拒为 416。改发开放式 Range(bytes=offset-)。
                 length = -1
             } else {
                 guard dataReq.requestedLength > 0 else {
@@ -312,6 +328,40 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
         if let seed, answerFromSeed(loadingRequest, seed: seed, offset: &offset, length: &length) {
             return true
         }
+        guard let quota = playbackQuota else {
+            loadingRequest.finishLoading(with: URLError(.badURL))
+            return false
+        }
+        let id = ObjectIdentifier(loadingRequest)
+        let isInfoReq = loadingRequest.contentInformationRequest != nil && loadingRequest.dataRequest == nil
+        let box = PlainHTTPTaskBox()
+        lock.lock()
+        plainHTTPTasks[id] = box
+        lock.unlock()
+        let weakSelf = WeakLoader(value: self)
+        let isLive = isLiveStream
+        let quotaRegistry = self.quotaRegistry
+        box.install(Task {
+            await Self.serve(
+                weakLoader: weakSelf,
+                requestID: id,
+                loadingRequest: loadingRequest,
+                initialOffset: offset,
+                requestedLength: length,
+                isInfoRequest: isInfoReq,
+                isLiveStream: isLive,
+                quota: quota,
+                quotaRegistry: quotaRegistry,
+                box: box
+            )
+        })
+        return true
+    }
+
+    private func makeRangeRequest(offset: Int64, length: Int64) -> URLRequest? {
+        var req = URLRequest(url: realURL)
+        for (key, value) in headers { req.setValue(value, forHTTPHeaderField: key) }
+        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if isLiveStream {
             req.setValue(nil, forHTTPHeaderField: "Range")
         } else if length <= 0 {
@@ -319,107 +369,257 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
         } else if let rangeHeader = SafeByteRange.httpHeader(offset: offset, length: length) {
             req.setValue(rangeHeader, forHTTPHeaderField: "Range")
         } else {
-            loadingRequest.finishLoading(with: CocoaError(.fileReadInvalidFileName))
-            return false
+            return nil
         }
-
-        // 飞牛音乐的 authx 含短时效时间戳。解析阶段给出的首个签名只能用于立即探测，
-        // 长曲播放或稍后 seek 时必须为 AVPlayer 发起的每个 Range 请求重新签名。
         if enforcesFnMusicRangeResponses {
             FnMusicAPIProtocol.applyAuthx(to: &req)
         }
+        return req
+    }
 
-        let id = ObjectIdentifier(loadingRequest)
-        let isInfoReq = loadingRequest.contentInformationRequest != nil
-        let context = LoadingContext(
-            loadingRequest: loadingRequest,
-            offset: offset,
-            length: length,
-            isInfoRequest: isInfoReq
-        )
+    /// Runs without holding a strong reference to `TVStreamResourceLoader` across
+    /// suspension points so releasing an asset/loader cancels in-flight sockets
+    /// immediately via `deinit`.
+    private static func serve(
+        weakLoader: WeakLoader,
+        requestID: ObjectIdentifier,
+        loadingRequest: AVAssetResourceLoadingRequest,
+        initialOffset: Int64,
+        requestedLength: Int64,
+        isInfoRequest: Bool,
+        isLiveStream: Bool,
+        quota: RequestQuota,
+        quotaRegistry: RequestQuotaRegistry,
+        box: PlainHTTPTaskBox
+    ) async {
+        defer { weakLoader.value?.removePlainHTTPTask(requestID: requestID, box: box) }
+        var cursor = initialOffset
+        var loggedFirstData = false
+        var filledContentInfo = false
+        do {
+            while !Task.isCancelled, !box.isStopped, !loadingRequest.isCancelled {
+                let state: (total: Int64?, ranges: Bool?)? = {
+                    guard let loader = weakLoader.value else { return nil }
+                    return loader.knownRangeState()
+                }()
+                guard let state else { return }
+                guard let step = TVStreamChunkWindowPolicy.nextStep(
+                    cursor: cursor,
+                    initialOffset: initialOffset,
+                    requestedLength: requestedLength,
+                    knownTotalLength: state.total,
+                    supportsByteRanges: state.ranges,
+                    isInfoRequest: isInfoRequest,
+                    isLiveStream: isLiveStream
+                ) else { break }
 
-        guard let quota = playbackQuota else {
-            loadingRequest.finishLoading(with: URLError(.badURL))
-            return false
-        }
-        let quotaRegistry = self.quotaRegistry
-        if StreamResolverHTTPTransport.requiresPlainHTTPTransport(realURL) {
-            let box = PlainHTTPTaskBox()
-            lock.lock()
-            plainHTTPTasks[id] = box
-            lock.unlock()
-            let task = Task { [weak self] in
-                guard let self else { return }
-                do {
-                    try await quotaRegistry.execute(for: quota, replay: .never, operation: { [self, req] in
-                        let events = try await StreamResolverHTTPTransport.stream(
-                            for: req,
-                            session: session,
-                            redirectMode: enforcesFnMusicRangeResponses ? .fnMusic : .safe
-                        )
-                        for try await event in events {
-                            try Task.checkCancellation()
-                            switch event {
-                            case .response(let response):
-                                try prepare(response: response, context: context)
-                            case .data(let data):
-                                if !consume(data: data, context: context) {
-                                    throw CancellationError()
-                                }
+                var attempt = 0
+                retryLoop: while true {
+                    try Task.checkCancellation()
+                    guard !box.isStopped, !loadingRequest.isCancelled else { return }
+                    let attemptOffset = cursor
+                    let attemptLength: Int64
+                    switch step {
+                    case .liveStream:
+                        attemptLength = -1
+                    case .singleRequest(_, let len):
+                        if len > 0 {
+                            guard let end = SafeByteRange.exclusiveEnd(offset: initialOffset, length: len),
+                                  end > attemptOffset else {
+                                loadingRequest.finishLoading()
+                                return
                             }
+                            attemptLength = end - attemptOffset
+                        } else {
+                            attemptLength = -1
                         }
-                    })
-                    completePlainHTTP(
-                        requestID: id,
-                        box: box,
-                        context: context,
-                        error: nil
+                    case .boundedChunk(_, _, let endExclusive):
+                        guard attemptOffset < endExclusive else { break retryLoop }
+                        let limit = (attemptOffset == 0 && requestedLength <= 0)
+                            ? TVStreamChunkWindowPolicy.initialHeaderChunkBytes
+                            : TVStreamChunkWindowPolicy.streamingChunkBytes
+                        attemptLength = min(limit, endExclusive - attemptOffset)
+                    }
+
+                    let context = LoadingContext(
+                        loadingRequest: loadingRequest,
+                        offset: attemptOffset,
+                        length: attemptLength,
+                        isInfoRequest: isInfoRequest,
+                        fillsContentInfo: !filledContentInfo && loadingRequest.contentInformationRequest != nil,
+                        loggedFirstData: loggedFirstData
                     )
-                } catch is CancellationError {
-                    removePlainHTTPTask(requestID: id, box: box)
-                } catch {
-                    completePlainHTTP(
-                        requestID: id,
-                        box: box,
-                        context: context,
-                        error: error
-                    )
+                    do {
+                        try await performSingleTransfer(
+                            weakLoader: weakLoader,
+                            requestID: requestID,
+                            offset: attemptOffset,
+                            length: attemptLength,
+                            context: context,
+                            quota: quota,
+                            quotaRegistry: quotaRegistry,
+                            box: box
+                        )
+                        loggedFirstData = context.loggedFirstData
+                        if context.fillsContentInfo, context.isSuccessfulResponse { filledContentInfo = true }
+                        cursor += context.byteCount
+                        if let expected = context.expectedByteCount, context.byteCount != expected {
+                            guard let loader = weakLoader.value else { return }
+                            throw loader.rangeResponseError(PMString(
+                                "ext.tv.error.range.bodyLengthMismatch",
+                                String(context.byteCount),
+                                String(expected)
+                            ))
+                        }
+                        break
+                    } catch {
+                        loggedFirstData = context.loggedFirstData
+                        if context.fillsContentInfo, context.isSuccessfulResponse { filledContentInfo = true }
+                        cursor += context.byteCount
+                        if context.terminalErrorReported { return }
+                        if TVStreamChunkRetryPolicy.shouldRetry(
+                            error: error,
+                            attempt: attempt,
+                            isOffline: NetworkPathState.isUnavailable,
+                            isCancelled: Task.isCancelled || box.isStopped || loadingRequest.isCancelled,
+                            isLiveStream: isLiveStream
+                        ) {
+                            attempt += 1
+                            plog("📺 loader retry \(attempt)/\(TVStreamChunkRetryPolicy.defaultMaximumRetries) off=\(cursor) — \(error.localizedDescription)")
+                            let ms = TVStreamChunkRetryPolicy.retryDelayMilliseconds(forAttempt: attempt - 1)
+                            try? await Task.sleep(for: .milliseconds(ms))
+                            continue
+                        }
+                        throw error
+                    }
                 }
+                if isInfoRequest || isLiveStream { break }
+                if weakLoader.value?.knownRangeState().ranges == false { break }
             }
-            box.install(task)
-            return true
+            guard !Task.isCancelled, !box.isStopped, !loadingRequest.isCancelled,
+                  weakLoader.value != nil else { return }
+            if !isInfoRequest, requestedLength > 0 {
+                plog("📺 loader data done off=\(initialOffset) bytes=\(cursor - initialOffset)")
+            }
+            loadingRequest.finishLoading()
+        } catch {
+            guard !OperationCancellationPolicy.isCancellation(error),
+                  !loadingRequest.isCancelled,
+                  weakLoader.value != nil else { return }
+            plog("📺 loader \(isInfoRequest ? "info" : "data") off=\(cursor) ERROR — \(error.localizedDescription)")
+            loadingRequest.finishLoading(with: error)
+        }
+    }
+
+    private static func performSingleTransfer(
+        weakLoader: WeakLoader,
+        requestID: ObjectIdentifier,
+        offset: Int64,
+        length: Int64,
+        context: LoadingContext,
+        quota: RequestQuota,
+        quotaRegistry: RequestQuotaRegistry,
+        box: PlainHTTPTaskBox
+    ) async throws {
+        let prepared: (
+            req: URLRequest,
+            plainHTTP: Bool,
+            session: URLSession,
+            redirectMode: StreamResolverHTTPRedirectMode,
+            dataTask: URLSessionDataTask?
+        )? = {
+            guard let loader = weakLoader.value else { return nil }
+            guard let req = loader.makeRangeRequest(offset: offset, length: length) else {
+                context.terminalErrorReported = true
+                context.loadingRequest.finishLoading(with: CocoaError(.fileReadInvalidFileName))
+                return nil
+            }
+            let plain = StreamResolverHTTPTransport.requiresPlainHTTPTransport(loader.realURL)
+            let session = loader.session
+            let mode: StreamResolverHTTPRedirectMode = loader.enforcesFnMusicRangeResponses ? .fnMusic : .safe
+            if plain {
+                return (req, true, session, mode, nil)
+            }
+            let task = session.dataTask(with: req)
+            guard loader.registerDataTask(task, requestID: requestID, context: context, box: box) else {
+                task.cancel()
+                return nil
+            }
+            return (req, false, session, mode, task)
+        }()
+        guard let prepared else { throw CancellationError() }
+
+        if prepared.plainHTTP {
+            let req = prepared.req
+            let session = prepared.session
+            let mode = prepared.redirectMode
+            try await quotaRegistry.execute(for: quota, replay: .never, operation: {
+                let events = try await StreamResolverHTTPTransport.stream(
+                    for: req,
+                    session: session,
+                    redirectMode: mode
+                )
+                for try await event in events {
+                    try Task.checkCancellation()
+                    guard let loader = weakLoader.value, !box.isStopped else { throw CancellationError() }
+                    switch event {
+                    case .response(let response):
+                        try loader.prepare(response: response, context: context)
+                    case .data(let data):
+                        if !loader.consume(data: data, context: context) {
+                            throw CancellationError()
+                        }
+                    }
+                }
+            })
+            return
         }
 
-        let task = session.dataTask(with: req)
-        let box = PlainHTTPTaskBox()
-        lock.lock()
-        tasks[id] = task
-        plainHTTPTasks[id] = box
-        taskToRequestID[task.taskIdentifier] = id
-        contexts[task.taskIdentifier] = context
-        lock.unlock()
-        box.install(Task { [weak self] in
-            do {
-                try await quotaRegistry.execute(for: quota, replay: .never, operation: {
-                    try await withTaskCancellationHandler {
-                        try Task.checkCancellation()
-                        try await context.streamResult.wait { task.resume() }
-                    } onCancel: {
-                        task.cancel()
-                        context.streamResult.finish(.failure(CancellationError()))
-                    }
-                })
-                self?.completePlainHTTP(requestID: id, box: box, context: context, error: nil)
-            } catch {
-                task.cancel()
-                if OperationCancellationPolicy.isCancellation(error) {
-                    self?.removePlainHTTPTask(requestID: id, box: box)
-                } else {
-                    self?.completePlainHTTP(requestID: id, box: box, context: context, error: error)
+        guard let task = prepared.dataTask else { throw CancellationError() }
+        defer { weakLoader.value?.unregisterDataTask(task, requestID: requestID) }
+        do {
+            try await quotaRegistry.execute(for: quota, replay: .never, operation: {
+                try await withTaskCancellationHandler {
+                    try Task.checkCancellation()
+                    try await context.streamResult.wait { task.resume() }
+                } onCancel: {
+                    task.cancel()
+                    context.streamResult.finish(.failure(CancellationError()))
                 }
-            }
-        })
+            })
+        } catch {
+            task.cancel()
+            throw error
+        }
+    }
+
+    private func knownRangeState() -> (total: Int64?, ranges: Bool?) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (knownTotalLength, knownByteRangeSupport)
+    }
+
+    private func registerDataTask(
+        _ task: URLSessionDataTask,
+        requestID: ObjectIdentifier,
+        context: LoadingContext,
+        box: PlainHTTPTaskBox
+    ) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !box.isStopped else { return false }
+        tasks[requestID] = task
+        taskToRequestID[task.taskIdentifier] = requestID
+        contexts[task.taskIdentifier] = context
         return true
+    }
+
+    private func unregisterDataTask(_ task: URLSessionDataTask, requestID: ObjectIdentifier) {
+        lock.lock()
+        if tasks[requestID] === task { tasks[requestID] = nil }
+        taskToRequestID[task.taskIdentifier] = nil
+        contexts[task.taskIdentifier] = nil
+        lock.unlock()
     }
 
     /// Answers the part of a loading request the prefetched seed covers.
@@ -494,8 +694,16 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
         }
         context.expectedByteCount = validation.expectedBodyLength
         context.isSuccessfulResponse = (200...299).contains(http.statusCode)
+        if !isLiveStream {
+            lock.lock()
+            if let totalLength = validation.totalLength, totalLength > 0 {
+                knownTotalLength = totalLength
+            }
+            knownByteRangeSupport = validation.supportsByteRanges
+            lock.unlock()
+        }
 
-        if let info = context.loadingRequest.contentInformationRequest {
+        if context.fillsContentInfo, let info = context.loadingRequest.contentInformationRequest {
             Self.fillContentInfo(info, from: http, explicit: explicitContentType)
             if let totalLength = validation.totalLength {
                 info.contentLength = totalLength
@@ -556,34 +764,6 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
         }
     }
 
-    private func complete(context: LoadingContext, error: Error?) {
-        guard !context.terminalErrorReported, !context.loadingRequest.isCancelled else { return }
-        if let error {
-            if (error as NSError).code != NSURLErrorCancelled {
-                plog("📺 loader \(context.isInfoRequest ? "info" : "data") off=\(context.offset) ERROR — \(error.localizedDescription)")
-                context.loadingRequest.finishLoading(with: error)
-            }
-            return
-        }
-        if let expectedByteCount = context.expectedByteCount,
-           context.byteCount != expectedByteCount {
-            context.loadingRequest.finishLoading(
-                with: rangeResponseError(
-                    PMString(
-                        "ext.tv.error.range.bodyLengthMismatch",
-                        String(context.byteCount),
-                        String(expectedByteCount)
-                    )
-                )
-            )
-            return
-        }
-        if !context.isInfoRequest {
-            plog("📺 loader data done off=\(context.offset) bytes=\(context.byteCount)")
-        }
-        context.loadingRequest.finishLoading()
-    }
-
     private func removePlainHTTPTask(
         requestID: ObjectIdentifier,
         box: PlainHTTPTaskBox
@@ -594,16 +774,6 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
             plainHTTPTasks[requestID] = nil
         }
         lock.unlock()
-    }
-
-    private func completePlainHTTP(
-        requestID: ObjectIdentifier,
-        box: PlainHTTPTaskBox,
-        context: LoadingContext,
-        error: Error?
-    ) {
-        removePlainHTTPTask(requestID: requestID, box: box)
-        complete(context: context, error: error)
     }
 
     func urlSession(_ session: URLSession,
@@ -742,112 +912,6 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
             return FnMusicRangeResponseError(detail: detail)
         }
         return TVStreamRangeResponseError(detail: detail)
-    }
-
-    /// 飞牛音乐的播放端点必须对每个实际 Range 请求返回严格匹配的 206。
-    /// 初始两字节探测不能代替播放期间的校验，尤其是 seek 后的非零起点。
-    private static func validatedFnMusicRangeResponseLength(
-        _ response: HTTPURLResponse,
-        requestedOffset: Int64,
-        requestedLength: Int64
-    ) throws -> Int64 {
-        guard response.statusCode == 206 else {
-            throw FnMusicRangeResponseError(
-                detail: PMString(
-                    "ext.tv.error.range.httpStatus",
-                    String(response.statusCode)
-                )
-            )
-        }
-        guard requestedOffset >= 0,
-              let header = response.value(forHTTPHeaderField: "Content-Range") else {
-            throw FnMusicRangeResponseError(
-                detail: PMString("ext.tv.error.range.missingContentRange")
-            )
-        }
-
-        let unitAndValue = header.split(
-            separator: " ",
-            maxSplits: 1,
-            omittingEmptySubsequences: true
-        )
-        guard unitAndValue.count == 2,
-              unitAndValue[0].lowercased() == "bytes" else {
-            throw FnMusicRangeResponseError(
-                detail: PMString("ext.tv.error.range.invalidUnit")
-            )
-        }
-
-        let rangeAndTotal = unitAndValue[1].split(
-            separator: "/",
-            maxSplits: 1,
-            omittingEmptySubsequences: false
-        )
-        guard rangeAndTotal.count == 2,
-              rangeAndTotal[1] != "*",
-              let totalLength = Int64(rangeAndTotal[1]),
-              totalLength > 0 else {
-            throw FnMusicRangeResponseError(
-                detail: PMString("ext.tv.error.range.invalidTotalLength")
-            )
-        }
-
-        let bounds = rangeAndTotal[0].split(
-            separator: "-",
-            maxSplits: 1,
-            omittingEmptySubsequences: false
-        )
-        guard bounds.count == 2,
-              let start = Int64(bounds[0]),
-              let end = Int64(bounds[1]),
-              start == requestedOffset,
-              end >= start,
-              end < totalLength else {
-            throw FnMusicRangeResponseError(
-                detail: PMString("ext.tv.error.range.invalidBounds")
-            )
-        }
-
-        let expectedEnd: Int64
-        if requestedLength > 0 {
-            guard let exclusiveEnd = SafeByteRange.exclusiveEnd(
-                offset: requestedOffset,
-                length: requestedLength
-            ), requestedOffset < totalLength else {
-                throw FnMusicRangeResponseError(
-                    detail: PMString("ext.tv.error.range.invalidRequest")
-                )
-            }
-            expectedEnd = min(exclusiveEnd - 1, totalLength - 1)
-        } else {
-            guard requestedOffset < totalLength else {
-                throw FnMusicRangeResponseError(
-                    detail: PMString("ext.tv.error.range.invalidOpenRequest")
-                )
-            }
-            expectedEnd = totalLength - 1
-        }
-        guard end == expectedEnd else {
-            throw FnMusicRangeResponseError(
-                detail: PMString(
-                    "ext.tv.error.range.unexpectedEnd",
-                    String(end),
-                    String(expectedEnd)
-                )
-            )
-        }
-
-        let responseLength = end - start + 1
-        if let rawContentLength = response.value(forHTTPHeaderField: "Content-Length") {
-            guard let contentLength = Int64(
-                rawContentLength.trimmingCharacters(in: .whitespacesAndNewlines)
-            ), contentLength == responseLength else {
-                throw FnMusicRangeResponseError(
-                    detail: PMString("ext.tv.error.range.headerMismatch")
-                )
-            }
-        }
-        return responseLength
     }
 
     private struct FnMusicRangeResponseError: LocalizedError {

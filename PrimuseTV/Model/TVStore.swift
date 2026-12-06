@@ -8281,23 +8281,20 @@ extension TVStore {
         finishListeningSession()
         playbackRestoreAttempted = true
         if !isRecovery { playbackRecoveryAttempt = 0 }
-        radioReconnectTask?.cancel()
-        radioReconnectTask = nil
-        radioReconnectAttempt = 0
-        isLiveRadio = false
-        currentRadioStationID = nil
-        radioMetadataTitle = ""
+        radioReconnectTask?.cancel(); radioReconnectTask = nil; radioReconnectAttempt = 0
+        isLiveRadio = false; currentRadioStationID = nil; radioMetadataTitle = ""
         playbackTask?.cancel()
-        upcomingPrefetchTask?.cancel()
-        upcomingPrefetchTask = nil
-        preparedStreamRefreshTask?.cancel()
-        preparedStreamRefreshTask = nil
+        upcomingPrefetchTask?.cancel(); upcomingPrefetchTask = nil
+        preparedStreamRefreshTask?.cancel(); preparedStreamRefreshTask = nil
         endSourceQuotaSkip(showingReason: false)
         let requestID = UUID()
         activePlaybackRequestID = requestID
         loadingPlaybackIntent = (requestID, autoPlay)
         playbackIssue = nil
-        engine.prepareForSelection(startAt: startTime, seekFloor: playbackRange?.start ?? 0)
+        let rawTarget = rangedSong ?? transientServerSongs[song.id] ?? playableSong(id: song.id)
+        let preserveKey = (!isRecovery && embeddedKaraokeFile == nil && !isMusicVideoModeEnabled)
+            ? rawTarget.flatMap { TVLoadedMediaIdentity.key(for: $0) } : nil
+        engine.prepareForSelection(startAt: startTime, seekFloor: playbackRange?.start ?? 0, preservingMediaKey: preserveKey)
 
         presentSelection(song, startTime: startTime)
         if let rangedSong { nowPlaying.duration = rangedSong.duration }
@@ -8308,17 +8305,11 @@ extension TVStore {
         playbackTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.coordinator.play(
-                songID: song.id,
-                requestID: requestID,
-                preferMusicVideo: self.isMusicVideoModeEnabled,
-                startAt: startTime,
-                autoPlay: autoPlay,
+                songID: song.id, requestID: requestID, preferMusicVideo: self.isMusicVideoModeEnabled,
+                startAt: startTime, autoPlay: autoPlay,
                 playbackSongOverride: rangedSong ?? self.transientServerSongs[song.id]
             )
-            guard self.isCurrentPlaybackRequest(
-                requestID,
-                isCancelled: Task.isCancelled
-            ) else { return }
+            guard self.isCurrentPlaybackRequest(requestID, isCancelled: Task.isCancelled) else { return }
             self.playbackTask = nil
             self.handleDownloadQuotaFailure(requestID: requestID)
         }
