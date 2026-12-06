@@ -8691,3 +8691,27 @@
 "scraper_opensubsonic_reuse_sources" = "सक्रिय Subsonic / Navidrome स्रोतों का स्वतः उपयोग करें";
 "scraper_opensubsonic_add_server" = "सर्वर जोड़ें";
 "scraper_opensubsonic_connected" = "कनेक्टेड";
+
+"artist_profile_section" = "कलाकार प्रोफ़ाइल";
+"artist_profile_setting_title" = "कलाकार प्रोफ़ाइल";
+"artist_profile_setting_footer" = "कलाकार पृष्ठों पर MusicBrainz और Wikidata से मांग पर कलाकार प्रोफ़ाइल दिखाता है। जब तक आप लाने के लिए टैप नहीं करते, कोई अनुरोध नहीं भेजा जाता; टैप करने पर कलाकार का मिलान करने के लिए उसका नाम और कुछ एल्बम शीर्षक भेजे जाते हैं।";
+"artist_profile_fetch" = "कलाकार प्रोफ़ाइल लाएं";
+"artist_profile_refresh" = "कलाकार प्रोफ़ाइल रीफ़्रेश करें";
+"artist_profile_loading" = "कलाकार प्रोफ़ाइल लाई जा रही है…";
+"artist_profile_not_found" = "कोई मेल खाती कलाकार प्रोफ़ाइल नहीं मिली।";
+"artist_profile_offline_blocked" = "कलाकार प्रोफ़ाइल लाने के लिए ऑफ़लाइन मोड बंद करें।";
+"artist_profile_network_unavailable" = "नेटवर्क उपलब्ध नहीं है। कलाकार प्रोफ़ाइल लाने के लिए इंटरनेट से जुड़ें।";
+"artist_profile_rate_limited" = "MusicBrainz अभी व्यस्त है। थोड़ी देर बाद फिर कोशिश करें।";
+"artist_profile_unreachable" = "MusicBrainz से कनेक्ट नहीं हो सका। अपना नेटवर्क जांचें।";
+"artist_profile_fetch_failed" = "अभी कलाकार प्रोफ़ाइल नहीं लाई जा सकी।";
+"artist_profile_members" = "सदस्य";
+"artist_profile_member_of" = "के सदस्य";
+"artist_profile_born_format" = "जन्म %@";
+"artist_profile_active_since_format" = "%@ – वर्तमान";
+"artist_entity_person" = "एकल कलाकार";
+"artist_entity_group" = "समूह";
+"artist_entity_orchestra" = "ऑर्केस्ट्रा";
+"artist_entity_choir" = "गायक मंडली";
+"artist_entity_character" = "पात्र";
+"artist_entity_other" = "कलाकार";
+"artist_link_official_website" = "आधिकारिक वेबसाइट";

@@ -8878,3 +8878,27 @@
 "scraper_opensubsonic_reuse_sources" = "自动使用已启用的 Subsonic / Navidrome 音乐源";
 "scraper_opensubsonic_add_server" = "添加服务器";
 "scraper_opensubsonic_connected" = "连接成功";
+
+"artist_profile_section" = "艺人档案";
+"artist_profile_setting_title" = "艺人档案";
+"artist_profile_setting_footer" = "在艺人详情页显示来自 MusicBrainz 与 Wikidata 的按需艺人档案。开启后仅在手动点击获取时发起网络请求，并发送艺人名称及少量专辑标题以匹配对应艺人。";
+"artist_profile_fetch" = "获取艺人档案";
+"artist_profile_refresh" = "刷新艺人档案";
+"artist_profile_loading" = "正在获取艺人档案…";
+"artist_profile_not_found" = "未找到匹配的艺人档案。";
+"artist_profile_offline_blocked" = "请先关闭离线模式再获取艺人档案。";
+"artist_profile_network_unavailable" = "当前无可用网络，无法获取艺人档案。";
+"artist_profile_rate_limited" = "MusicBrainz 当前请求受限，请稍后再试。";
+"artist_profile_unreachable" = "无法连接到 MusicBrainz，请检查网络。";
+"artist_profile_fetch_failed" = "暂时无法获取艺人档案。";
+"artist_profile_members" = "成员";
+"artist_profile_member_of" = "所属组合";
+"artist_profile_born_format" = "%@ 年生";
+"artist_profile_active_since_format" = "%@ – 至今";
+"artist_entity_person" = "个人艺人";
+"artist_entity_group" = "乐队 / 组合";
+"artist_entity_orchestra" = "管弦乐团";
+"artist_entity_choir" = "合唱团";
+"artist_entity_character" = "虚拟角色";
+"artist_entity_other" = "艺人";
+"artist_link_official_website" = "官方网站";

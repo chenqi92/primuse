@@ -8785,3 +8785,27 @@
 "scraper_opensubsonic_reuse_sources" = "활성화된 Subsonic / Navidrome 소스 자동 사용";
 "scraper_opensubsonic_add_server" = "서버 추가";
 "scraper_opensubsonic_connected" = "연결됨";
+
+"artist_profile_section" = "아티스트 프로필";
+"artist_profile_setting_title" = "아티스트 프로필";
+"artist_profile_setting_footer" = "아티스트 페이지에서 MusicBrainz와 Wikidata 기반 프로필 섹션을 표시합니다. 직접 가져오기를 누르기 전에는 네트워크 요청을 보내지 않으며, 요청 시 아티스트 이름과 몇 개의 앨범 제목을 전송해 아티스트를 일치시킵니다.";
+"artist_profile_fetch" = "아티스트 프로필 가져오기";
+"artist_profile_refresh" = "프로필 새로고침";
+"artist_profile_loading" = "아티스트 프로필을 가져오는 중…";
+"artist_profile_not_found" = "일치하는 아티스트 프로필을 찾지 못했습니다.";
+"artist_profile_offline_blocked" = "아티스트 프로필을 가져오려면 오프라인 모드를 꺼 주세요.";
+"artist_profile_network_unavailable" = "네트워크를 사용할 수 없습니다. 인터넷에 연결한 뒤 다시 시도해 주세요.";
+"artist_profile_rate_limited" = "MusicBrainz 요청이 일시적으로 제한되었습니다. 잠시 후 다시 시도해 주세요.";
+"artist_profile_unreachable" = "MusicBrainz에 연결할 수 없습니다. 네트워크 상태를 확인해 주세요.";
+"artist_profile_fetch_failed" = "지금은 아티스트 프로필을 가져올 수 없습니다.";
+"artist_profile_members" = "멤버";
+"artist_profile_member_of" = "소속 그룹";
+"artist_profile_born_format" = "%@년 출생";
+"artist_profile_active_since_format" = "%@ – 현재";
+"artist_entity_person" = "솔로 아티스트";
+"artist_entity_group" = "그룹";
+"artist_entity_orchestra" = "오케스트라";
+"artist_entity_choir" = "합창단";
+"artist_entity_character" = "캐릭터";
+"artist_entity_other" = "아티스트";
+"artist_link_official_website" = "공식 웹사이트";

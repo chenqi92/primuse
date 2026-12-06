@@ -8547,3 +8547,27 @@
 "scraper_opensubsonic_reuse_sources" = "Automatically use enabled Subsonic / Navidrome sources";
 "scraper_opensubsonic_add_server" = "Add Server";
 "scraper_opensubsonic_connected" = "Connected";
+
+"artist_profile_section" = "Artist Profile";
+"artist_profile_setting_title" = "Artist Profiles";
+"artist_profile_setting_footer" = "Show an on-demand Artist Profile section on artist pages using MusicBrainz and Wikidata. Nothing is requested until you tap to fetch, which sends the artist name and a few album titles to match the artist.";
+"artist_profile_fetch" = "Fetch Artist Profile";
+"artist_profile_refresh" = "Refresh Artist Profile";
+"artist_profile_loading" = "Fetching artist profile…";
+"artist_profile_not_found" = "No matching artist profile was found.";
+"artist_profile_offline_blocked" = "Turn off Offline Mode to fetch artist profiles.";
+"artist_profile_network_unavailable" = "Network unavailable. Connect to the internet to fetch artist profiles.";
+"artist_profile_rate_limited" = "MusicBrainz is busy right now. Try again shortly.";
+"artist_profile_unreachable" = "Could not reach MusicBrainz. Check your network.";
+"artist_profile_fetch_failed" = "Could not fetch the artist profile right now.";
+"artist_profile_members" = "Members";
+"artist_profile_member_of" = "Member Of";
+"artist_profile_born_format" = "Born %@";
+"artist_profile_active_since_format" = "%@ – Present";
+"artist_entity_person" = "Solo Artist";
+"artist_entity_group" = "Group";
+"artist_entity_orchestra" = "Orchestra";
+"artist_entity_choir" = "Choir";
+"artist_entity_character" = "Character";
+"artist_entity_other" = "Artist";
+"artist_link_official_website" = "Official Website";

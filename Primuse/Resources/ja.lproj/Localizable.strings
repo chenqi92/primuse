@@ -8786,3 +8786,27 @@
 "scraper_opensubsonic_reuse_sources" = "有効な Subsonic / Navidrome ソースを自動使用";
 "scraper_opensubsonic_add_server" = "サーバーを追加";
 "scraper_opensubsonic_connected" = "接続しました";
+
+"artist_profile_section" = "アーティストプロフィール";
+"artist_profile_setting_title" = "アーティストプロフィール";
+"artist_profile_setting_footer" = "アーティスト詳細ページに MusicBrainz と Wikidata からのプロフィール欄を表示します。手動で取得をタップするまで通信は行われず、取得時にアーティスト名と数件のアルバムタイトルを送信して一致するアーティストを検索します。";
+"artist_profile_fetch" = "プロフィールを取得";
+"artist_profile_refresh" = "プロフィールを更新";
+"artist_profile_loading" = "アーティストプロフィールを取得中…";
+"artist_profile_not_found" = "一致するアーティストプロフィールが見つかりませんでした。";
+"artist_profile_offline_blocked" = "アーティストプロフィールを取得するにはオフラインモードをオフにしてください。";
+"artist_profile_network_unavailable" = "ネットワークに接続されていません。インターネットに接続してから取得してください。";
+"artist_profile_rate_limited" = "MusicBrainz のリクエスト制限中です。しばらくしてから再試行してください。";
+"artist_profile_unreachable" = "MusicBrainz に接続できませんでした。ネットワークを確認してください。";
+"artist_profile_fetch_failed" = "現在アーティストプロフィールを取得できません。";
+"artist_profile_members" = "メンバー";
+"artist_profile_member_of" = "所属グループ";
+"artist_profile_born_format" = "%@年生まれ";
+"artist_profile_active_since_format" = "%@ – 現在";
+"artist_entity_person" = "ソロアーティスト";
+"artist_entity_group" = "グループ";
+"artist_entity_orchestra" = "オーケストラ";
+"artist_entity_choir" = "合唱団";
+"artist_entity_character" = "キャラクター";
+"artist_entity_other" = "アーティスト";
+"artist_link_official_website" = "公式サイト";

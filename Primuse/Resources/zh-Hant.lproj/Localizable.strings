@@ -8762,3 +8762,27 @@
 "scraper_opensubsonic_reuse_sources" = "自動使用已啟用的 Subsonic / Navidrome 音樂來源";
 "scraper_opensubsonic_add_server" = "新增伺服器";
 "scraper_opensubsonic_connected" = "連線成功";
+
+"artist_profile_section" = "藝人檔案";
+"artist_profile_setting_title" = "藝人檔案";
+"artist_profile_setting_footer" = "在藝人詳細頁面顯示來自 MusicBrainz 與 Wikidata 的按需藝人檔案。開啟後僅在手動點擊取得時才會發出網路請求，並傳送藝人名稱及少量專輯標題以比對藝人。";
+"artist_profile_fetch" = "取得藝人檔案";
+"artist_profile_refresh" = "重新整理藝人檔案";
+"artist_profile_loading" = "正在取得藝人檔案…";
+"artist_profile_not_found" = "找不到相符的藝人檔案。";
+"artist_profile_offline_blocked" = "請先關閉離線模式再取得藝人檔案。";
+"artist_profile_network_unavailable" = "目前沒有可用的網路，無法取得藝人檔案。";
+"artist_profile_rate_limited" = "MusicBrainz 目前請求受限，請稍後再試。";
+"artist_profile_unreachable" = "無法連線到 MusicBrainz，請檢查網路。";
+"artist_profile_fetch_failed" = "暫時無法取得藝人檔案。";
+"artist_profile_members" = "成員";
+"artist_profile_member_of" = "所屬團體";
+"artist_profile_born_format" = "%@ 年生";
+"artist_profile_active_since_format" = "%@ – 至今";
+"artist_entity_person" = "個人藝人";
+"artist_entity_group" = "樂團 / 團體";
+"artist_entity_orchestra" = "管弦樂團";
+"artist_entity_choir" = "合唱團";
+"artist_entity_character" = "虛擬角色";
+"artist_entity_other" = "藝人";
+"artist_link_official_website" = "官方網站";

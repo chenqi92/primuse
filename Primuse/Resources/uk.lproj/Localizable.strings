@@ -8691,3 +8691,27 @@
 "scraper_opensubsonic_reuse_sources" = "Автоматично використовувати увімкнені джерела Subsonic / Navidrome";
 "scraper_opensubsonic_add_server" = "Додати сервер";
 "scraper_opensubsonic_connected" = "Підключено";
+
+"artist_profile_section" = "Профіль виконавця";
+"artist_profile_setting_title" = "Профілі виконавців";
+"artist_profile_setting_footer" = "Показує на сторінках виконавців розділ профілю за запитом із MusicBrainz та Wikidata. Запити надсилаються лише після натискання кнопки завантаження; при цьому для пошуку виконавця передаються його ім’я та кілька назв альбомів.";
+"artist_profile_fetch" = "Завантажити профіль виконавця";
+"artist_profile_refresh" = "Оновити профіль виконавця";
+"artist_profile_loading" = "Завантаження профілю виконавця…";
+"artist_profile_not_found" = "Відповідного профілю виконавця не знайдено.";
+"artist_profile_offline_blocked" = "Вимкніть автономний режим, щоб завантажити профіль виконавця.";
+"artist_profile_network_unavailable" = "Мережа недоступна. Підключіться до інтернету, щоб завантажити профіль виконавця.";
+"artist_profile_rate_limited" = "MusicBrainz тимчасово обмежує запити. Спробуйте трохи пізніше.";
+"artist_profile_unreachable" = "Не вдалося підключитися до MusicBrainz. Перевірте мережу.";
+"artist_profile_fetch_failed" = "Зараз не вдалося завантажити профіль виконавця.";
+"artist_profile_members" = "Учасники";
+"artist_profile_member_of" = "Учасник гуртів";
+"artist_profile_born_format" = "Нар. %@";
+"artist_profile_active_since_format" = "%@ – дотепер";
+"artist_entity_person" = "Сольний виконавець";
+"artist_entity_group" = "Гурт";
+"artist_entity_orchestra" = "Оркестр";
+"artist_entity_choir" = "Хор";
+"artist_entity_character" = "Персонаж";
+"artist_entity_other" = "Виконавець";
+"artist_link_official_website" = "Офіційний сайт";

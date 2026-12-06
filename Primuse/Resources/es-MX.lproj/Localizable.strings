@@ -8691,3 +8691,27 @@
 "scraper_opensubsonic_reuse_sources" = "Usar automáticamente las fuentes Subsonic / Navidrome activadas";
 "scraper_opensubsonic_add_server" = "Agregar servidor";
 "scraper_opensubsonic_connected" = "Conectado";
+
+"artist_profile_section" = "Perfil del artista";
+"artist_profile_setting_title" = "Perfiles de artistas";
+"artist_profile_setting_footer" = "Muestra una sección de perfil del artista a solicitud en las páginas de artistas usando MusicBrainz y Wikidata. No se solicita nada hasta que toques para obtenerlo, lo cual envía el nombre del artista y algunos títulos de álbumes para identificarlo.";
+"artist_profile_fetch" = "Obtener perfil del artista";
+"artist_profile_refresh" = "Actualizar perfil del artista";
+"artist_profile_loading" = "Obteniendo perfil del artista…";
+"artist_profile_not_found" = "No se encontró un perfil de artista coincidente.";
+"artist_profile_offline_blocked" = "Desactiva el modo sin conexión para obtener perfiles de artistas.";
+"artist_profile_network_unavailable" = "Red no disponible. Conéctate a internet para obtener perfiles de artistas.";
+"artist_profile_rate_limited" = "MusicBrainz está ocupado en este momento. Intenta de nuevo en breve.";
+"artist_profile_unreachable" = "No se pudo conectar con MusicBrainz. Revisa tu red.";
+"artist_profile_fetch_failed" = "No se pudo obtener el perfil del artista en este momento.";
+"artist_profile_members" = "Integrantes";
+"artist_profile_member_of" = "Integrante de";
+"artist_profile_born_format" = "Nacido en %@";
+"artist_profile_active_since_format" = "%@ – presente";
+"artist_entity_person" = "Solista";
+"artist_entity_group" = "Grupo";
+"artist_entity_orchestra" = "Orquesta";
+"artist_entity_choir" = "Coro";
+"artist_entity_character" = "Personaje";
+"artist_entity_other" = "Artista";
+"artist_link_official_website" = "Sitio oficial";
