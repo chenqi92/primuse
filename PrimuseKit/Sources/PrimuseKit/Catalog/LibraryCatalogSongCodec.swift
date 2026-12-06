@@ -241,10 +241,12 @@ enum LibraryCatalogSongCodec {
             language: value.language,
             composer: value.composer,
             bpm: value.bpm,
-            albumVersion: value.albumVersion
+            albumVersion: value.albumVersion,
+            artistCredits: value.artistCredits
         )
         let auxData = auxTags.hasTagValues ? (try? jsonEncoder.encode(auxTags)) : nil
         if auxData != nil { presence |= 64 }
+        if value.artistCreditsInspected { presence |= 128 }
         payload.byte(presence)
         if let text = value.releaseType { payload.rawString(text) }
         if let text = value.copyright { payload.rawString(text) }
@@ -576,7 +578,9 @@ enum LibraryCatalogSongCodec {
             value.composer = aux.composer
             value.bpm = aux.bpm
             value.albumVersion = aux.albumVersion
+            value.artistCredits = aux.artistCredits
         }
+        if presence & 128 != 0 { value.artistCreditsInspected = true }
         return value
     }
 
@@ -769,6 +773,7 @@ public struct SongAuxiliaryTags: Codable, Hashable, Sendable {
     public var bpm: Int?
     /// 专辑版本(`AlbumVersionPolicy`)。专辑级的值,和别的少用标签一起装在这个盒子里,不另占少用字段盒的位置。
     public var albumVersion: String?
+    public var artistCredits: [TrackArtistCredit]?
 
     public init(
         embeddedMediaTracks: EmbeddedMediaTrackInventory? = nil,
@@ -777,7 +782,8 @@ public struct SongAuxiliaryTags: Codable, Hashable, Sendable {
         language: String? = nil,
         composer: String? = nil,
         bpm: Int? = nil,
-        albumVersion: String? = nil
+        albumVersion: String? = nil,
+        artistCredits: [TrackArtistCredit]? = nil
     ) {
         self.embeddedMediaTracks = embeddedMediaTracks
         self.comment = Self.clean(comment)
@@ -786,10 +792,11 @@ public struct SongAuxiliaryTags: Codable, Hashable, Sendable {
         self.composer = Self.clean(composer)
         self.bpm = bpm.flatMap { $0 > 0 ? $0 : nil }
         self.albumVersion = AlbumVersionPolicy.normalized(albumVersion)
+        self.artistCredits = artistCredits?.isEmpty == false ? artistCredits : nil
     }
 
     public var hasTagValues: Bool {
-        comment != nil || mood != nil || language != nil || composer != nil || bpm != nil || albumVersion != nil
+        comment != nil || mood != nil || language != nil || composer != nil || bpm != nil || albumVersion != nil || artistCredits != nil
     }
     public var isEmpty: Bool { embeddedMediaTracks == nil && !hasTagValues }
 
@@ -830,7 +837,8 @@ extension SongContentMetadata {
              embeddedMediaTracks: embeddedMediaTracks ?? fallback?.embeddedMediaTracks,
              comment: comment ?? fallback?.comment, mood: mood ?? fallback?.mood,
              language: language ?? fallback?.language, composer: composer ?? fallback?.composer,
-             bpm: bpm ?? fallback?.bpm, albumVersion: albumVersion ?? fallback?.albumVersion)
+             bpm: bpm ?? fallback?.bpm, albumVersion: albumVersion ?? fallback?.albumVersion,
+             artistCredits: artistCredits ?? fallback?.artistCredits)
     }
 
     public static func merging(previous: Self?, incoming: Self?) -> Self? {
@@ -843,6 +851,7 @@ extension SongContentMetadata {
             complete.language = incoming.language ?? previous?.language
             complete.composer = incoming.composer ?? previous?.composer
             complete.bpm = incoming.bpm ?? previous?.bpm
+            complete.artistCredits = incoming.artistCredits ?? previous?.artistCredits
             return complete
         }
         return incoming.fillingMissing(from: previous)

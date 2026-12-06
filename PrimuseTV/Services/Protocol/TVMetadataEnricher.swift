@@ -644,6 +644,11 @@ enum TVMetadataEnricher {
             if let extraTags {
                 var leading = await readMetadata(extraTags, ext: ext)
                 leading.fillMissing(from: metadata)
+                metadata.contentMetadata = leading.contentMetadata
+                if let names = leading.sourceArtistNames {
+                    metadata.sourceArtistNames = names
+                    metadata.artist = leading.artist
+                }
                 metadata.includeLyricTracks(leading.embeddedLyricFields)
             }
             if let fields = try? await FileMetadataReader.mediaLyricFields(extension: ext, head: head,
@@ -704,7 +709,8 @@ enum TVMetadataEnricher {
         if let year = metadata.year, !song.isCueTrack || (song.year ?? 0) <= 0 {
             output.year = year
         }
-        output.contentMetadata = SongContentMetadata.merging(previous: output.contentMetadata, incoming: metadata.contentMetadata)
+        output.contentMetadata = SongContentMetadata.mergingTrackMetadata(for: song, incoming: metadata.contentMetadata,
+                                                                          completedCreditRead: duration > 0)
         output.bitRate = metadata.bitRate ?? output.bitRate
         output.sampleRate = metadata.sampleRate ?? output.sampleRate
         output.bitDepth = metadata.bitDepth ?? output.bitDepth
@@ -767,7 +773,7 @@ enum TVMetadataEnricher {
         var output = song
         output.title = descriptor.title ?? song.title
         output.artistName = descriptor.artist ?? song.artistName
-        if descriptor.artist != nil { output.sourceArtistNames = nil }
+        if output.artistName != song.artistName { output.sourceArtistNames = nil }
         output.duration = descriptor.duration ?? song.duration
         output.fileFormat = descriptor.format
         output.fileSize = 0

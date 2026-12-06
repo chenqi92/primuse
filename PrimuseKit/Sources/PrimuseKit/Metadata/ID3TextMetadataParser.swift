@@ -20,6 +20,7 @@ public struct ID3TextMetadata: Equatable, Sendable {
     public var copyright: String?
     /// `TXXX:ALBUMVERSION` 一类(`AlbumVersionPolicy.tagKeys`,描述不分大小写)。
     public var albumVersion: String?
+    public var artistCredits: [TrackArtistCredit] = []
 
     public init(
         title: String? = nil,
@@ -62,7 +63,7 @@ public struct ID3TextMetadata: Equatable, Sendable {
             && year == nil
             && genre == nil
             && copyright == nil
-            && albumVersion == nil
+            && albumVersion == nil && artistCredits.isEmpty
     }
 }
 
@@ -171,6 +172,7 @@ public enum ID3TextMetadataParser {
             result.albumArtist = result.albumArtist ?? custom.albumArtist
             result.releaseType = custom.releaseType
             result.albumVersion = custom.albumVersion
+            result.artistCredits = custom.artistCredits
         }
         if let trailingMetadata {
             fillMissing(in: &result, from: trailingMetadata)
@@ -424,7 +426,7 @@ public enum ID3TextMetadataParser {
         let normalizedKey = key.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard ["ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST",
                "RELEASETYPE", "RELEASE TYPE", "MUSICBRAINZ_ALBUMTYPE",
-               "MUSICBRAINZ ALBUM TYPE", "ALBUMTYPE"].contains(normalizedKey)
+               "MUSICBRAINZ ALBUM TYPE", "ALBUMTYPE", "FEATURING", "PERSONNEL"].contains(normalizedKey)
                 || AlbumVersionPolicy.tagKeys.contains(normalizedKey) else {
             return nil
         }

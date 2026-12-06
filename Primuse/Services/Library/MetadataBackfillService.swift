@@ -1853,6 +1853,11 @@ extension MetadataBackfillService {
             defaults.set(true, forKey: waveChunkRepairKey)
         }
 
+        let creditInspectionKey = "primuse.backfillState.structuredTrackCredits.v1"
+        if !defaults.bool(forKey: creditInspectionKey) {
+            markQueueDirty()
+            defaults.set(true, forKey: creditInspectionKey)
+        }
         deferInspectedArtworkOnlyRows()
     }
 
@@ -6965,6 +6970,12 @@ extension MetadataBackfillService {
             }
             if let extraTags {
                 let extra = await FileMetadataReader.RangeReadSession().read(from: extraTags, fileExtension: parserExtension)
+                metadata.contentMetadata = extra.contentMetadata?.fillingMissing(from: metadata.contentMetadata) ?? metadata.contentMetadata
+                if let names = extra.sourceArtistNames {
+                    metadata.sourceArtistNames = names
+                    metadata.embeddedArtist = extra.artist
+                    metadata.artist = extra.artist
+                }
                 metadata.mergeEmbeddedFields(extra.embeddedLyricFields, prepend: true)
             }
             if let fields = try? await FileMetadataReader.mediaLyricFields(extension: parserExtension, head: headData,
@@ -7621,7 +7632,8 @@ extension MetadataBackfillService {
                     : nil),
             serverDateAdded: bare.serverDateAdded,
             serverAlbumDateAdded: bare.serverAlbumDateAdded,
-            contentMetadata: SongContentMetadata.merging(previous: bare.contentMetadata, incoming: metadata.contentMetadata),
+            contentMetadata: SongContentMetadata.mergingTrackMetadata(for: bare, incoming: metadata.contentMetadata,
+                completedCreditRead: metadata.hasCompleteFileAccess || metadata.duration > 0),
             isExternal: bare.isExternal, serverFilePath: bare.serverFilePath
         )
         var preserved = SongUserMetadataPolicy.preservingUserEdits(from: bare, in: merged)
@@ -8012,7 +8024,7 @@ extension MetadataBackfillService {
             artistChecked: row.flags.contains(.artistChecked),
             audioCodecUnread: Self.audioCodecUnread(song, containerCodecOnly: containerCodecOnly),
             effectiveBitDepthUnread: Self.effectiveBitDepthUnread(song),
-            contentMetadataUnread: SongContentMetadata.needsInspection(song),
+            contentMetadataUnread: SongContentMetadata.needsInspection(song) || TrackArtistCredit.needsFileInspection(song),
             containerCodecOnly: containerCodecOnly
         )
     }

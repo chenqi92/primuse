@@ -4125,8 +4125,14 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         let title = repairedServerTitle
             ?? MediaMetadataTextRepair.fileNameTitle(from: item.path)
             ?? item.name.replacingOccurrences(of: "\u{FFFD}", with: "")
+        let sourceCredits = item.artistItems?.compactMap {
+            TrackArtistCredit(sourceArtistID: $0.id, name: MediaMetadataTextRepair.repaired($0.name))
+        } ?? []
+        let taggedNames = item.artists ?? []
+        let linkedNames = item.artistItems?.compactMap { MediaMetadataTextRepair.repaired($0.name) } ?? []
         var sourceArtistNames: [String] = []
-        for value in (item.artists ?? []) + (item.artistItems ?? []).map(\.name) {
+        let artistValues = linkedNames + (linkedNames.isEmpty || taggedNames.count > 1 ? taggedNames : [])
+        for value in artistValues {
             guard let repaired = MediaMetadataTextRepair.repaired(value),
                   !sourceArtistNames.contains(where: {
                     $0.caseInsensitiveCompare(repaired) == .orderedSame
@@ -4140,9 +4146,10 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         ]
         let fallbackArtist = artistCandidates.lazy.compactMap(MediaMetadataTextRepair.repaired).first
             ?? MediaMetadataTextRepair.fileNameArtist(from: item.path)
-        let artist = sourceArtistNames.count > 1
-            ? sourceArtistNames.joined(separator: "; ")
-            : fallbackArtist
+        let displayNames = taggedNames.compactMap(MediaMetadataTextRepair.repaired)
+        let artist = displayNames.isEmpty
+            ? (sourceArtistNames.isEmpty ? fallbackArtist : sourceArtistNames.joined(separator: "; "))
+            : displayNames.joined(separator: "; ")
         var sourceAlbumArtistNames: [String] = []
         for value in (item.albumArtists ?? []).map(\.name) {
             guard let repaired = MediaMetadataTextRepair.repaired(value),
@@ -4176,7 +4183,10 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         let identityExtension = legacyAudioFileExtension(for: item)
         let songID = hash("\(sourceID):/items/\(item.id).\(identityExtension)")
         let albumID = album == nil ? nil : item.albumId
-        let artistID = artist == nil ? nil : item.albumArtists?.first?.id
+        let artistID = sourceCredits.first?.sourceArtistID ?? item.albumArtists?.first(where: {
+            guard let artist else { return false }
+            return ArtistIdentityPolicy.groupingKey($0.name) == ArtistIdentityPolicy.groupingKey(artist)
+        })?.id
         let fileSize = audioFileSize(for: item)
         let bitRate = audioStream?.bitRate.map { Int($0 / 1000) }
         let genre = genres.flatMap { GenreTagValues.joined($0) }
@@ -4192,7 +4202,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
             artistID: artistID,
             albumTitle: album,
             artistName: artist,
-            sourceArtistNames: sourceArtistNames.count > 1 ? sourceArtistNames : nil,
+            sourceArtistNames: sourceArtistNames.isEmpty ? nil : sourceArtistNames,
             albumArtistName: albumArtist,
             trackNumber: item.indexNumber,
             discNumber: item.parentIndexNumber,
@@ -4216,6 +4226,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                 ContainerAudioCodecPolicy.codec(named: audioStream?.codec), container: format
             ),
             serverDateAdded: serverDateAdded,
+            contentMetadata: sourceCredits.isEmpty ? nil : SongContentMetadata(artistCredits: sourceCredits),
             serverCatalogAlbum: albumID.map { ServerCatalogAlbumReference(id: $0, taggedArtist: explicitAlbumArtist) },
             serverFilePath: SongPathPresentationPolicy.providerPath(item.path) ?? item.mediaSources?.first?.path,
             sourceAlbumArtistNames: sourceAlbumArtistNames.count > 1 ? sourceAlbumArtistNames : nil

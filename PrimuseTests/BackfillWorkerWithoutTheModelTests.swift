@@ -42,6 +42,39 @@ final class BackfillWorkerWithoutTheModelTests: IncomingRowsTwinTestCase {
         return batches
     }
 
+    func testPreviouslyCompletedFilesAreQueuedOnceForRecordingCredits() async throws {
+        let name = "legacy-track-credits"
+        var old = Self.row("old", "Track", album: "Compilation", artist: "Host", path: "/Album/old.flac")
+        old.albumArtistName = "Various Artists"
+        old.audioCodec = .flac
+        old.bitDepth = 16
+        old.coverArtFileName = "cover.jpg"
+        var checked = old
+        checked.id = "checked"
+        checked.filePath = "/Album/checked.flac"
+        checked.contentMetadata = .init(artistCredits: [])
+        let (library, _) = try makeLaunchedTwin(name, songs: [old, checked])
+        await library.waitForCatalogMirror()
+        let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
+        let flags = LibraryCatalogMaintenanceDelta(setFlags: [.titleChecked, .albumArtistChecked, .artistChecked])
+        try catalog.applyMaintenance([(old.id, flags), (checked.id, flags)])
+        addTeardownBlock { @MainActor in
+            await library.stopCatalogMirror()
+            catalog.close()
+        }
+        let service = try await backfill(for: library, name)
+        defer { service.stop() }
+        let pending = await service.pickNextBatchOffMain(limit: 10, allowedSourceIDs: [Self.sourceA])
+        XCTAssertEqual(pending.map(\.id), [old.id])
+        var refreshed = try XCTUnwrap(pending.first)
+        refreshed.contentMetadata = .init(artistCredits: [.init(name: "Voice", role: "Vocals")])
+        await library.replaceSongsPreparedOffMain([refreshed], maintenance: .deferred)
+        await library.waitForPendingIndex()
+        let remaining = await service.pickNextBatchOffMain(limit: 10, allowedSourceIDs: [Self.sourceA])
+        XCTAssertTrue(remaining.isEmpty)
+        XCTAssertEqual(library.songs(forArtist: MusicLibrary.hashID("voice")).map(\.id), [old.id])
+    }
+
     func testTheWorkersPickListFromTheCatalogIsTheLoadedOne() async throws {
         let name = "s7f-pick"
         var songs = Self.fixture(prefix: name) + bareRows(name, count: 140, folders: 7)

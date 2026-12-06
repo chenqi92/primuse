@@ -1116,7 +1116,9 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             fallbackTitle: originalBaseName, discoverSidecars: false
         )
         var refreshed = existing
-        refreshed.contentMetadata = SongContentMetadata.merging(previous: existing.contentMetadata, incoming: metadata.contentMetadata)
+        refreshed.contentMetadata = SongContentMetadata.mergingTrackMetadata(for: existing, incoming: metadata.contentMetadata,
+                                                                           completedCreditRead: metadata.hasCompleteFileAccess)
+        if metadata.artist == existing.artistName, let names = metadata.sourceArtistNames { refreshed.sourceArtistNames = names }
         if refreshed.revision == nil { refreshed.revision = item.revision }
         if refreshed.lastModified == nil { refreshed.lastModified = item.modifiedDate }
         if let embeddedTitle = metadata.embeddedTitle,
@@ -1355,9 +1357,9 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                 audioCodec: ContainerAudioCodecPolicy.storedCodec(
                     metadata.audioCodec, container: descriptor.format
                 ),
-                effectiveBitDepth: metadata.effectiveBitDepth,
-                contentMetadata: metadata.contentMetadata
+                effectiveBitDepth: metadata.effectiveBitDepth
             )
+            song.contentMetadata = SongContentMetadata.mergingTrackMetadata(for: song, incoming: metadata.contentMetadata)
             // 整轨文件的增益标签是整张的;CUE 里逐轨记的才是这一轨的。
             song.applySACDMetadata(from: descriptor.track)
             song.applyReplayGain(from: descriptor.track)

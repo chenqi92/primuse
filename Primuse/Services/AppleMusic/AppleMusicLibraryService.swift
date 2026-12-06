@@ -2842,7 +2842,7 @@ extension AppleMusicLibraryService {
             title: s.title,
             albumTitle: s.albumTitle,
             artistName: s.artistName,
-            sourceArtistNames: sourceArtistNames.count > 1 ? sourceArtistNames : nil,
+            sourceArtistNames: sourceArtistNames.isEmpty ? nil : sourceArtistNames,
             albumArtistName: albumArtist,
             trackNumber: s.trackNumber,
             discNumber: s.discNumber,
@@ -2866,7 +2866,11 @@ extension AppleMusicLibraryService {
             // accessory 都够清晰。
             coverArtFileName: s.artwork?.url(width: 600, height: 600)?.absoluteString,
             lyricsFileName: nil,
-            audioVariants: variants
+            audioVariants: variants,
+            contentMetadata: s.artists.flatMap { artists in
+                let credits = artists.compactMap { TrackArtistCredit(sourceArtistID: $0.id.rawValue, name: $0.name) }
+                return credits.isEmpty ? nil : SongContentMetadata(artistCredits: credits)
+            }
         )
     }
 
