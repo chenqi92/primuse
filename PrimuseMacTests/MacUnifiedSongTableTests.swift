@@ -441,6 +441,7 @@ final class MacUnifiedSongTableTests: XCTestCase {
         )
         defer { window.contentView = nil; window.orderOut(nil); window.close() }
         let host = try XCTUnwrap(window.contentView)
+        try await skipUnlessSwiftUIAccessibilityIsAvailable(in: host)
 
         try await waitUntil(in: host, "album default headers rendered") {
             let ids = self.accessibilityIdentifiers(in: host)
@@ -489,6 +490,7 @@ final class MacUnifiedSongTableTests: XCTestCase {
         )
         defer { window.contentView = nil; window.orderOut(nil); window.close() }
         let host = try XCTUnwrap(window.contentView)
+        try await skipUnlessSwiftUIAccessibilityIsAvailable(in: host)
 
         let expectedPlaysText = LibraryCountText.plays(0)
         try await waitUntil(in: host, "artist popular rows rendered") {
@@ -548,6 +550,7 @@ final class MacUnifiedSongTableTests: XCTestCase {
         let window = mountInWindow(fixture.wrap(AlbumDetailView(album: boxAlbum, tableLayout: albumLayout)), width: 460, height: 520)
         defer { window.contentView = nil; window.orderOut(nil); window.close() }
         let host = try XCTUnwrap(window.contentView)
+        try await skipUnlessSwiftUIAccessibilityIsAvailable(in: host)
 
         try await waitUntil(in: host, "narrow large album first track mounted") {
             self.accessibilityButtonTexts(in: host).contains { $0.contains("Box Track 001") }
@@ -590,6 +593,7 @@ final class MacUnifiedSongTableTests: XCTestCase {
         let offWindow = mountCell(collabSong, displayName: "Kieran Vale / Mira Sol", links: false)
         defer { offWindow.contentView = nil; offWindow.orderOut(nil); offWindow.close() }
         let offHost = try XCTUnwrap(offWindow.contentView)
+        try await skipUnlessSwiftUIAccessibilityIsAvailable(in: offHost)
         try await waitUntil(in: offHost, "plain artist text rendered") {
             self.accessibilityTexts(in: offHost).contains("Kieran Vale / Mira Sol")
         }

@@ -52,6 +52,7 @@ struct AlbumDetailView: View {
     @State private var macTableFirstVisibleRow = 0
     @State private var macTableRowsTop: CGFloat = 0
     @State private var tableLayout: MacSongTableLayout
+    @State private var macTableRowsCache = MacAlbumTableRowsCache()
     private nonisolated static let macScrollContentSpace = "albumDetail.macScrollContent"
     #endif
 
@@ -984,10 +985,8 @@ struct AlbumDetailView: View {
     private var macBody: some View {
         GeometryReader { geometry in
             let rowHeight = tableLayout.rowDensity.rowHeight
-            let table = MacAlbumTableRows(
-                discs: discSections.map { ($0.number, $0.title, $0.songs) },
-                trackRowHeight: rowHeight
-            )
+            let table = macTableRowsCache.rows(albumID: album.id, songs: loadedSongs.loadedKey, songCount: songs.count,
+                                               completion: appleMusicCompletion, rowHeight: rowHeight) { discSections.map { ($0.number, $0.title, $0.songs) } }
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     MacLibraryHeader(

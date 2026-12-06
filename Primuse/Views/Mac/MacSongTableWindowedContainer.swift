@@ -73,6 +73,38 @@ struct MacAlbumTableRows {
     }
 }
 
+/// 专辑页的行表:分碟分组和各行位置只在曲目、Apple Music 补全或行高变了时重建。
+/// 按窗口挂行时每滚过一段 body 就要重算一次,大专辑每次都重新分组建行太费。
+@MainActor
+final class MacAlbumTableRowsCache {
+    struct Key: Equatable {
+        let albumID: String
+        /// 读到这份曲目时的目录键:目录变了、新的一份读完就换。
+        let songs: CatalogSongGroup.ReadKey?
+        let songCount: Int
+        /// 只有 Apple Music 专辑才有;没重新赋值时两边共用同一份数组,比较不逐首走。
+        let completion: AppleMusicAlbumCompletion?
+        let rowHeight: CGFloat
+    }
+
+    private var key: Key?
+    private var rows: MacAlbumTableRows?
+
+    /// 键没变就给上一份;变了才调 `discs` 重新分组建行。
+    func rows(
+        albumID: String, songs: CatalogSongGroup.ReadKey?, songCount: Int,
+        completion: AppleMusicAlbumCompletion?, rowHeight: CGFloat,
+        discs: () -> [(number: Int, title: String, songs: [Song])]
+    ) -> MacAlbumTableRows {
+        let key = Key(albumID: albumID, songs: songs, songCount: songCount, completion: completion, rowHeight: rowHeight)
+        if key == self.key, let rows { return rows }
+        let made = MacAlbumTableRows(discs: discs(), trackRowHeight: rowHeight)
+        self.key = key
+        rows = made
+        return made
+    }
+}
+
 /// Windowed horizontal song table for detail pages inside an outer vertical
 /// `ScrollView`: mounts only the visible row slice with fixed-height top/bottom
 /// spacers instead of nesting a `LazyVStack` inside a horizontal `ScrollView`.
