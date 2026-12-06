@@ -488,7 +488,7 @@ extension ArtistMetadataStore {
         if !retryAfterByID.isEmpty {
             let expired = retryAfterRecency.filter { key in
                 guard let deadline = retryAfterByID[key] else { return true }
-                return deadline <= now
+                return deadline.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate
             }
             for key in expired {
                 retryAfterByID[key] = nil

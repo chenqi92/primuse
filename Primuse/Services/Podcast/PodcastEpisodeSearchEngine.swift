@@ -67,7 +67,8 @@ enum PodcastEpisodeFilterSnapshot: Equatable, Sendable {
         func contains(_ entry: PodcastEpisodeSearchEntry) -> Bool {
             if episodeIDs.contains(entry.episodeID) { return true }
             guard let watermark = shows[entry.showID],
-                  let publishedAt = entry.publishedAt, publishedAt <= watermark.date else { return false }
+                  let publishedAt = entry.publishedAt,
+                  publishedAt.timeIntervalSinceReferenceDate <= watermark.date.timeIntervalSinceReferenceDate else { return false }
             return !watermark.reopenedIDs.contains(entry.episodeID)
         }
     }

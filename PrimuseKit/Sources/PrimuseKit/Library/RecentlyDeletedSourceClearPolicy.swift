@@ -27,7 +27,7 @@ public enum RecentlyDeletedSourceClearPolicy {
     ) -> Bool {
         guard let mark = marks[sourceID] else { return false }
         guard let markedDeletion = mark.deletedAt, let deletedAt else { return true }
-        return deletedAt <= markedDeletion
+        return deletedAt.timeIntervalSinceReferenceDate <= markedDeletion.timeIntervalSinceReferenceDate
     }
 
     /// 自动清除:只管别的设备删掉、同步过来的那一类,删除满 `RecoverableDeletionPolicy.retentionDays` 天

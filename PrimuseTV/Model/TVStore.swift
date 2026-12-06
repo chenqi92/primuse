@@ -5219,7 +5219,7 @@ extension TVStore {
                                                              checkpointModifiedAt: checkpointModifiedAt)
         // An unfinished local batch can share its second with the previous completion. Rewalk ambiguous roots.
         let lastCompleted = source.lastScannedAt.map(ServerSongCatalogMergePolicy.normalizedAddedDate) ?? .distantPast
-        let previousBatch = checkpoint?.localImportDate.flatMap { resumeDirectories || $0 >= lastCompleted ? $0 : nil }
+        let previousBatch = checkpoint?.localImportDate.flatMap { resumeDirectories || $0.timeIntervalSinceReferenceDate >= lastCompleted.timeIntervalSinceReferenceDate ? $0 : nil }
         let scanStartedAt = ScanCheckpointPreparationPolicy.localImportDate(
             startingAt: Date(), resuming: previousBatch, lastCheckpointAt: checkpointModifiedAt
         )

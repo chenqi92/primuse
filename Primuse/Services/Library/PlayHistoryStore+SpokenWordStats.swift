@@ -97,7 +97,9 @@ struct PodcastListeningTotalsCache: Sendable {
     }
 
     func isCurrent(weekStart: Date, now: Date) -> Bool {
-        self.weekStart == weekStart && measuredAt <= now && (nextFutureListen ?? .distantFuture) > now
+        self.weekStart == weekStart
+            && measuredAt.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate
+            && (nextFutureListen ?? .distantFuture) > now
     }
 
     func scanning(_ entries: [PlayHistoryStore.Entry]) -> Self {
@@ -120,12 +122,12 @@ struct PodcastListeningTotalsCache: Sendable {
             songID: entry.songID, sourceID: entry.sourceID, spokenWordSongIDs: []
         )
         guard kind == .podcast, entry.listenedSec.isFinite, entry.listenedSec > 0 else { return }
-        guard entry.playedAt <= measuredAt else {
+        guard entry.playedAt.timeIntervalSinceReferenceDate <= measuredAt.timeIntervalSinceReferenceDate else {
             if direction > 0 { nextFutureListen = min(entry.playedAt, nextFutureListen ?? .distantFuture) }
             return
         }
         let delta = entry.listenedSec * direction
         allTimeSeconds += delta
-        if entry.playedAt >= weekStart { weekSeconds += delta }
+        if entry.playedAt.timeIntervalSinceReferenceDate >= weekStart.timeIntervalSinceReferenceDate { weekSeconds += delta }
     }
 }
