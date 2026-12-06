@@ -104,7 +104,7 @@ Primuse/Views/Mac/MacContentView.swift	1671
 Primuse/Views/Mac/MacHomeView.swift	2474
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2360
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
-Primuse/Views/Mac/MacNowPlayingView.swift	3497
+Primuse/Views/Mac/MacNowPlayingView.swift	3496
 Primuse/Views/Mac/MacSettingsView.swift	10956
 Primuse/Views/Mac/MacSourcesView.swift	1481
 Primuse/Views/Mac/PlayerMoreMenu.swift	2279
@@ -217,7 +217,7 @@ PrimuseTV/Views/TVAISettingsView.swift	1254
 PrimuseTV/Views/TVComponents.swift	1275
 PrimuseTV/Views/TVImmersivePlayerView.swift	2072
 PrimuseTV/Views/TVLibraryView.swift	2910
-PrimuseTV/Views/TVNowPlayingView.swift	2749
+PrimuseTV/Views/TVNowPlayingView.swift	2748
 PrimuseTV/Views/TVOptionsView.swift	1801
 PrimuseTV/Views/TVPodcastsView.swift	1818
 PrimuseTV/Views/TVRadioManagement.swift	1073
