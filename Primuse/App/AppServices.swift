@@ -1584,6 +1584,7 @@ final class AppServices {
         // 手改的标签与别的 iPhone / iPad / Mac 互相同步;别处改的要等本机读完这首歌再套。
         let tagEdits = SongTagEditStore.shared
         tagEdits.attach(library: library)
+        UserLyricsSyncStore.shared.attach(library: library, sourcesStore: store)
         // 没写进文件的标签修改:留着清单,音乐源能连上时自动再写一次。
         PendingTagWritebackStore.shared.attach(library: library, sourceManager: manager, player: player)
         // 没送到服务器的「已播放」:回到前台、网络变了、同一个源又送得到时补报。

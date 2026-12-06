@@ -909,6 +909,8 @@ targets:
       - path: Primuse/Services/Cloud/CloudKitSyncService+ConflictMerges.swift
       # 「不喜欢」那张歌单的 iCloud 记录带的成员元数据快照,`CloudKitSyncService.swift` 用到。
       - path: Primuse/Services/Cloud/CloudKitSyncService+PlaylistMemberSnapshots.swift
+      - path: Primuse/Services/Cloud/CloudKitSyncService+UserLyrics.swift
+      - path: Primuse/Services/Cloud/UserLyricsSyncStore.swift
       - path: Primuse/Services/Radio/RadioStationsStore.swift
       # 电视端添加电台:按名称搜 radio-browser 目录,纯 Foundation,与 iOS / macOS 同一份。
       - path: Primuse/Services/Radio/RadioDirectoryClient.swift
@@ -988,6 +990,7 @@ targets:
       - path: Primuse/Services/Sources/CloudBackedLocalSourceRegistry.swift
       - path: Primuse/Services/Sources/MusicSourceSecurityRevision.swift
       - path: Primuse/Services/Metadata/MetadataAssetStore.swift
+      - path: Primuse/Services/Metadata/MetadataAssetStore+UserLyricsSync.swift
       - path: Primuse/Services/Metadata/FileMetadataReader.swift
       - path: Primuse/Services/Audio/ReplayGainAnalysisService.swift
       - path: Primuse/Views/Components/ReplayGainInfoView.swift

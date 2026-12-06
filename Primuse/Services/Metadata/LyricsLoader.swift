@@ -328,11 +328,10 @@ enum LyricsLoader {
     /// - Parameter allowsAutomaticOnlineLyrics: 普通源确实没有歌词时是否允许 Tier4 自动在线兜底。
     ///   播放类调用保持默认；歌词编辑器打开时传 false，免得多等一轮网络请求、把在线歌词预填成用户编辑。
     static func load(
-        for song: Song,
-        sourceManager: SourceManager,
-        sourceType: MusicSourceType? = nil,
+        for song: Song, sourceManager: SourceManager, sourceType: MusicSourceType? = nil,
         allowsAutomaticOnlineLyrics: Bool = true
     ) async -> [LyricLine] {
+        await UserLyricsSyncStore.shared.prepareForSong(song)
         // 用户清空过：播放页、桌面歌词、锁屏、小组件、车机都显示没有歌词，也不去源里或在线找。
         if await MetadataAssetStore.shared.hasUserClearedLyrics(forSongID: song.id) {
             plog("📜 LyricsLoader songID=\(song.id.prefix(8)) cleared by the listener")

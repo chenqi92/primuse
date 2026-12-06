@@ -2737,19 +2737,17 @@ final class TVPlaybackCoordinator {
         } ?? song.id
         lyricsTask?.cancel()
         let sourceLyricsTask = Task { [weak self, weak store, song, source, credential] in
-            guard let self, let store,
-                  self.isCurrent(requestID, store: store) else { return }
+            guard let self, let store, self.isCurrent(requestID, store: store) else { return }
             let songID = song.id
+            await UserLyricsSyncStore.shared.prepareForSong(song)
+            if await MetadataAssetStore.shared.hasUserClearedLyrics(forSongID: songID) { return }
             if let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: songID), !cached.isEmpty {
                 guard self.isCurrent(requestID, store: store) else { return }
                 applyLoadedLyrics(cached, duration: song.duration, forSongID: destinationID, store: store)
                 switch TVLyricsLoadingPolicy.strategy(for: source.type) {
                 case .sourceFile:
                     await self.recheckSourceLyricsDocument(
-                        song: song,
-                        source: source,
-                        credential: credential,
-                        cached: cached,
+                        song: song, source: source, credential: credential, cached: cached,
                         requestID: requestID,
                         destinationID: destinationID,
                         store: store

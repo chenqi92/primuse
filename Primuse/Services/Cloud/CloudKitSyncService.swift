@@ -86,7 +86,9 @@ final class CloudKitSyncService {
     private let scraperSettingsStore: ScraperSettingsStore
     private let libraryFavoritesStore: LibraryFavoritesStore
     private let lyricLineCommentsStore: LyricLineCommentStore
+    let userLyricsSyncStore: UserLyricsSyncStore
     private var pendingLyricCommentMerges: [String: LyricLineCommentSyncRecord] = [:]
+    var pendingUserLyricsMerges: [String: UserLyricsSyncRecord] = [:]
 
     // MARK: - State
 
@@ -196,7 +198,8 @@ final class CloudKitSyncService {
         scraperConfigStore: ScraperConfigStore = .shared,
         scraperSettingsStore: ScraperSettingsStore,
         libraryFavoritesStore: LibraryFavoritesStore = .shared,
-        lyricLineCommentsStore: LyricLineCommentStore = .shared
+        lyricLineCommentsStore: LyricLineCommentStore = .shared,
+        userLyricsSyncStore: UserLyricsSyncStore = .shared
     ) {
         self.library = library
         self.sourcesStore = sourcesStore
@@ -205,6 +208,8 @@ final class CloudKitSyncService {
         self.scraperSettingsStore = scraperSettingsStore
         self.libraryFavoritesStore = libraryFavoritesStore
         self.lyricLineCommentsStore = lyricLineCommentsStore
+        self.userLyricsSyncStore = userLyricsSyncStore
+        userLyricsSyncStore.attach(library: library, sourcesStore: sourcesStore)
         #if os(tvOS)
         let appSupport = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
         #else
@@ -697,6 +702,7 @@ extension CloudKitSyncService {
         // 仍是先拉后推，拉到的远端改动按修改时间与补传的记录比较。
         flushDeferredRadioStationChanges()
         enqueueLyricLineComments(pendingOnly: true)
+        enqueueUserLyricsEdits(pendingOnly: true)
         seedRecordTypesAddedAfterInitialUpload()
         flushDeferredRecordChanges()
 
@@ -773,7 +779,7 @@ extension CloudKitSyncService {
     }
 
     /// 某个 zone 的记录该由哪个引擎上传: participant 的共享 zone 走 sharedEngine, 其余走私有引擎。
-    private func engine(for zoneID: CKRecordZone.ID) -> CKSyncEngine? {
+    func engine(for zoneID: CKRecordZone.ID) -> CKSyncEngine? {
         if let shared = Self.participantSharedZoneID, zoneID == shared { return sharedEngine }
         return engine
     }
@@ -1095,10 +1101,12 @@ extension CloudKitSyncService {
             libraryFavoritesChanged(ids: libraryFavoritesStore.allEntriesIncludingDeleted.map(\.id))
             libraryReviewsChanged(keys: library.libraryReviewStorageKeysForSync)
             enqueueLyricLineComments(pendingOnly: false)
+            enqueueUserLyricsEdits(pendingOnly: false)
         case .sources:
             sourcesChanged(ids: sourceIDsForCatchUp())
             // 电台逐条同步，不全量重传；只补通道关着时本机改过的那些。
             flushDeferredRadioStationChanges()
+            enqueueUserLyricsEdits(pendingOnly: true)
             #if !os(tvOS)
             enqueueAllSongTagEdits()
             #endif
@@ -1490,6 +1498,10 @@ extension CloudKitSyncService {
             let keys = (note.userInfo?["keys"] as? [String]) ?? []
             Task { @MainActor in self?.lyricLineCommentsChanged(keys: keys) }
         })
+        observerTokens.append(nc.addObserver(forName: .primuseUserLyricsSyncDidChange, object: userLyricsSyncStore, queue: .main) { [weak self] note in
+            let keys = (note.userInfo?["keys"] as? [String]) ?? []
+            Task { @MainActor in self?.userLyricsEditsChanged(keys: keys) }
+        })
         #if !os(tvOS)
         observerTokens.append(nc.addObserver(forName: .primuseSongTagEditsDidChange, object: nil, queue: .main) { [weak self] note in
             let ids = (note.userInfo?["ids"] as? [String]) ?? []
@@ -1586,6 +1598,7 @@ extension CloudKitSyncService {
     /// (发送前也会再挡一次),云端那条记录不动;重新打开时本机这份更新就传上去,
     /// 远端更新的那份已由 SourcesStore 按原有规则并进来。
     func sourceCloudSyncPreferenceChanged(id: String, syncsViaICloud: Bool, uploadsLocal: Bool) {
+        handleUserLyricsSourceSyncPreferenceChanged(sourceID: id, syncsViaICloud: syncsViaICloud)
         guard syncsViaICloud else {
             let sourceRecordID = recordID(recordType: RecordType.musicSource, id: id)
             engine(for: sourceRecordID.zoneID)?.state.remove(pendingRecordZoneChanges: [
@@ -1594,6 +1607,9 @@ extension CloudKitSyncService {
             ])
             return
         }
+        #if !os(tvOS)
+        enqueueAllSongTagEdits()
+        #endif
         guard uploadsLocal else { return }
         sourcesChanged(ids: [id])
     }
@@ -1793,7 +1809,7 @@ extension CloudKitSyncService {
 
     /// 评分评论、手改标签逐条随改随传，没有整份重传兜底：引擎还没起来（启动早期、账号短暂
     /// 不可用）时的改动先记在本机，下次 `start()` 补传。通道或总开关关着时不记 —— 打开时会整批补传。
-    private func enqueueOrDefer(recordType: String, ids: [String], deleting: Bool = false) {
+    func enqueueOrDefer(recordType: String, ids: [String], deleting: Bool = false) {
         guard !ids.isEmpty else { return }
         if canEnqueueRecordChanges {
             if deleting {
@@ -2011,6 +2027,7 @@ extension CloudKitSyncService {
         if recordType == RecordType.playlist, let id, songCoverAssetContentID(id) != nil { return .sources }
         // 视频动态封面不归哪个通道管，由自己的开关决定（`isMotionCoverSyncEnabled`）。
         if recordType == RecordType.playlist, let id, MotionCoverCloudRecordID.isMotionCover(id) { return nil }
+        if recordType == RecordType.libraryReview, let id, id.hasPrefix(UserLyricsSyncRecord.prefix) { return nil }
         switch recordType {
         case RecordType.playlist: return .playlists
         case RecordType.smartPlaylist: return .playlists
@@ -2061,7 +2078,7 @@ extension CloudKitSyncService {
         }
     }
 
-    private func addCoalescedRecordZoneChanges(
+    func addCoalescedRecordZoneChanges(
         _ changes: [CKSyncEngine.PendingRecordZoneChange],
         to syncEngine: CKSyncEngine
     ) {
@@ -2512,7 +2529,7 @@ extension CloudKitSyncService {
     func receiveStateUpdate(isCurrent: @MainActor () -> Bool, saveCursor: @MainActor () -> Void) async {
         await applyingEngineEvent(needsSongModel: { self.library.hasQueuedMutations }) {
             guard isCurrent() else { return }
-            guard self.retryPendingLyricCommentMerges() else { return }
+            guard self.retryPendingLyricCommentMerges(), self.retryPendingUserLyricsMerges() else { return }
             self.flushCoalescedRemoteWrites()
             saveCursor()
         }
@@ -3799,6 +3816,10 @@ extension CloudKitSyncService {
     // MARK: - Library review mapping
 
     private func populateLibraryReviewRecord(_ record: CKRecord, cloudKey: String) -> Bool {
+        if cloudKey.hasPrefix(UserLyricsSyncRecord.prefix) {
+            guard pendingUserLyricsMerges[cloudKey] == nil else { return false }
+            return Self.populateUserLyricsRecord(record, cloudKey: cloudKey, store: userLyricsSyncStore)
+        }
         if cloudKey.hasPrefix(LyricLineCommentSyncRecord.prefix) {
             // 云端版本尚未落盘时，不能用本地旧副本覆盖它。
             guard pendingLyricCommentMerges[cloudKey] == nil else { return false }
@@ -3817,6 +3838,10 @@ extension CloudKitSyncService {
     }
 
     private func applyLibraryReviewRecord(_ record: CKRecord) {
+        if let remote = Self.decodedUserLyricsRecord(record) {
+            mergeUserLyricsRecord(remote)
+            return
+        }
         if let remote = Self.decodedLyricLineComment(record) {
             mergeLyricLineComment(remote)
             return
@@ -3888,7 +3913,7 @@ extension CloudKitSyncService {
     private func songTagEditIsSyncable(songID: String) -> Bool {
         guard let song = library.storedSong(id: songID) else { return true }
         guard let source = sourcesStore.source(id: song.sourceID) else { return false }
-        return MusicSourceCloudSyncPolicy.isEligible(source)
+        return !source.isDeleted && sourcesStore.isCloudSyncEligible(source)
     }
 
     private func populateSongTagEditRecord(_ record: CKRecord, cloudKey: String) -> Bool {
@@ -4177,6 +4202,10 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
                 }
                 guard current else { return }
                 for saved in event.savedRecords {
+                    if let userLyrics = Self.decodedUserLyricsRecord(saved) {
+                        do { try self.userLyricsSyncStore.acknowledgeUpload(userLyrics) }
+                        catch { plog("CloudKitSync: acknowledge user lyrics failed: \(error.localizedDescription)") }
+                    }
                     if let comment = Self.decodedLyricLineComment(saved) {
                         do { try self.lyricLineCommentsStore.acknowledgeUpload(comment) }
                         catch { plog("CloudKitSync: acknowledge lyric comment failed: \(error.localizedDescription)") }

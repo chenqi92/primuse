@@ -210,18 +210,12 @@ enum LyricsWriteback {
         await LyricsLoader.loadEditableText(for: song, sourceManager: sourceManager)
     }
 
-    static func loadEditablePayload(
-        for song: Song,
-        sourceManager: SourceManager
-    ) async -> EditablePayload {
+    static func loadEditablePayload(for song: Song, sourceManager: SourceManager) async -> EditablePayload {
+        await UserLyricsSyncStore.shared.prepareForSong(song)
         let opened = AppServices.shared.musicLibrary.storedSong(id: song.id) ?? song
         let openedFile = await openedAudioFile(for: song, sourceManager: sourceManager)
         let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: song.id)
-        var payload = await makeEditablePayload(
-            for: song,
-            sourceManager: sourceManager,
-            cached: cached
-        )
+        var payload = await makeEditablePayload(for: song, sourceManager: sourceManager, cached: cached)
         if let cached {
             payload.cacheSnapshot = LyricsDocumentFingerprint(lines: cached)
         } else if let latest = await MetadataAssetStore.shared.cachedLyrics(forSongID: song.id),

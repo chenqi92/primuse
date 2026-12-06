@@ -23,7 +23,9 @@ final class SpokenWordTranscriptOffsetStore {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let publishesUserLyricsSync: Bool
     @ObservationIgnored private var settleTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingSyncedKeys: Set<String> = []
 
     /// 所有文稿统一挪的秒数,正数是往后挪。
     private(set) var globalDelay: TimeInterval
@@ -31,6 +33,7 @@ final class SpokenWordTranscriptOffsetStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.publishesUserLyricsSync = defaults === UserDefaults.standard
         globalDelay = SpokenWordTranscriptOffsetPolicy.normalized(defaults.double(forKey: Self.globalKey))
         if let data = defaults.data(forKey: Self.itemsKey),
            let decoded = try? JSONDecoder().decode([String: ItemRecord].self, from: data) {
@@ -69,6 +72,9 @@ final class SpokenWordTranscriptOffsetStore {
                 for (staleKey, _) in overflow { items[staleKey] = nil }
             }
         }
+        if publishesUserLyricsSync, key.hasPrefix("lyrics:") {
+            pendingSyncedKeys.insert(key)
+        }
         Self.notifyPlayer()
         scheduleSettle()
     }
@@ -81,6 +87,16 @@ final class SpokenWordTranscriptOffsetStore {
             guard let self, !Task.isCancelled else { return }
             if let data = try? JSONEncoder().encode(self.items) {
                 self.defaults.set(data, forKey: Self.itemsKey)
+            }
+            if self.publishesUserLyricsSync, !self.pendingSyncedKeys.isEmpty {
+                let keys = self.pendingSyncedKeys
+                self.pendingSyncedKeys.removeAll()
+                for key in keys {
+                    UserLyricsSyncStore.shared.recordLocalMusicOffset(
+                        delay: self.items[key]?.delay ?? 0,
+                        forLyricsItemKey: key
+                    )
+                }
             }
             Self.notifySystemSurfaces()
         }
@@ -102,6 +118,9 @@ final class SpokenWordTranscriptOffsetStore {
     /// 音乐歌词按首记的那一层;有声书、播客返回 nil(它们走 `itemKey(for:)`)。
     func lyricsItemKey(for song: Song) -> String? {
         guard itemKey(for: song) == nil else { return nil }
+        if publishesUserLyricsSync {
+            UserLyricsSyncStore.shared.noteSongAndMaterializeOffsetIfNeeded(song)
+        }
         return LyricsTimingPolicy.itemKey(songID: song.id)
     }
 
@@ -156,6 +175,37 @@ extension SpokenWordTranscriptOffsetStore {
     /// 面板的跟拍校准、自动对齐拿它和播放时间、这一段的声音比。
     func unshiftedTimeline(_ lines: [LyricLine], for song: Song) -> [LyricLine] {
         Self.segmentTimeline(lines, for: song)
+    }
+
+    /// 将 iCloud 同步收到的单曲歌词时间偏移直接落盘（不反向触发同步上报）。
+    func applySyncedMusicDelay(_ delay: TimeInterval, forSongID songID: String) {
+        let key = LyricsTimingPolicy.itemKey(songID: songID)
+        let normalized = SpokenWordTranscriptOffsetPolicy.normalized(delay)
+        guard normalized != (items[key]?.delay ?? 0) else { return }
+        if normalized == 0 {
+            items[key] = nil
+        } else {
+            items[key] = ItemRecord(delay: normalized, updatedAt: Date())
+            if items.count > Self.itemLimit {
+                let overflow = items.sorted { $0.value.updatedAt < $1.value.updatedAt }
+                    .prefix(items.count - Self.itemLimit)
+                for (staleKey, _) in overflow { items[staleKey] = nil }
+            }
+        }
+        if let data = try? JSONEncoder().encode(items) {
+            defaults.set(data, forKey: Self.itemsKey)
+        }
+        Self.notifyChanged()
+    }
+
+    func allMusicOffsetSongIDs() -> Set<String> {
+        let prefix = "lyrics:"
+        var result: Set<String> = []
+        for (key, record) in items where key.hasPrefix(prefix) && record.delay != 0 {
+            let songID = String(key.dropFirst(prefix.count))
+            if !songID.isEmpty { result.insert(songID) }
+        }
+        return result
     }
 }
 
