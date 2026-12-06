@@ -499,7 +499,8 @@ actor ConnectorScanner {
         scanEpoch: Int64 = 0,
         existingLookupShadow: ScanExistingSongsCatalogShadow? = nil,
         existingCatalog: ScanExistingSongsFromCatalog? = nil,
-        fileWalkCarriesSnapshot: Bool = true
+        fileWalkCarriesSnapshot: Bool = true,
+        scanStartedAt: Date = ConnectorScanner.dateAddedForNewRow()
     ) -> AsyncThrowingStream<ScanUpdate, Error> {
         completedSyncIndex = SourceSyncIndex()
         completedReconciliation = nil
@@ -642,9 +643,9 @@ actor ConnectorScanner {
                                 let stream: AsyncThrowingStream<ConnectorScannedSong, Error>
                                 if let fingerprintAware = songConnector as? any ExistingSongAwareScanningConnector {
                                     if let existingCatalog {
-                                        stream = try await fingerprintAware.scanSongs(from: directory, existingCatalog: existingCatalog)
+                                        stream = try await fingerprintAware.scanSongs(from: directory, existingCatalog: existingCatalog, scanStartedAt: scanStartedAt)
                                     } else {
-                                        stream = try await fingerprintAware.scanSongs(from: directory, existingSongs: existingSongs)
+                                        stream = try await fingerprintAware.scanSongs(from: directory, existingSongs: existingSongs, scanStartedAt: scanStartedAt)
                                     }
                                 } else {
                                     stream = try await songConnector.scanSongs(from: directory)

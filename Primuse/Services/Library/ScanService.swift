@@ -580,7 +580,8 @@ final class ScanService {
         fileManager: FileManager = .default,
         defersSyncStateLoading: Bool = false,
         connectorProvider: ((MusicSource) -> any MusicSourceConnector)? = nil,
-        diagnosticProvider: ((MusicSource, [String]) async -> SourceDiagnosticReport)? = nil
+        diagnosticProvider: ((MusicSource, [String]) async -> SourceDiagnosticReport)? = nil,
+        reclaimDiscardedStages: @escaping @Sendable ([String], PagedSongCatalogStagingStore) -> Void = ScanService.noteDiscardedStagesAndReclaim
     ) {
         self.connectorProvider = connectorProvider
         self.diagnosticProvider = diagnosticProvider
@@ -639,7 +640,7 @@ final class ScanService {
                         keepingStageSessionIDs: resumableStageSessions,
                         afterBatch: Self.waitForCatalogCleanupWindow
                     )
-                    Self.noteDiscardedStagesAndReclaim(discarded, store: pagedCatalogStore)
+                    reclaimDiscardedStages(discarded, pagedCatalogStore)
                 } catch {
                     plog("⚠️ Catalogue stage cleanup failed: \(error.localizedDescription)")
                 }
@@ -1615,7 +1616,8 @@ extension ScanService {
                 existing: checkpoint,
                 directories: normalizedDirs,
                 mode: mode,
-                scopeFingerprint: checkpointScopeFingerprint
+                scopeFingerprint: checkpointScopeFingerprint,
+                localImportDate: source.type == .local ? ConnectorScanner.dateAddedForNewRow() : nil
             )
             checkpoints[source.id]?.isPausedByUser = false
             initialCheckpointWrite = persistCheckpoints(force: true)
@@ -3711,7 +3713,8 @@ extension ScanService {
             scanEpoch: nextScanEpoch,
             existingLookupShadow: nil,
             existingCatalog: catalogStart,
-            fileWalkCarriesSnapshot: false
+            fileWalkCarriesSnapshot: false,
+            scanStartedAt: checkpoints[source.id]?.localImportDate ?? ConnectorScanner.dateAddedForNewRow()
         )
 
         var lastObservedSyncIndex = SourceScanWalkLog()
@@ -5418,7 +5421,7 @@ extension ScanService {
         if let local {
             // 本地整源扫描使用组合版本和本地 CUE/ISO 分轨 ID，子目录沿用同一个读取器。
             (upserts, removedIDs, index) = try await Self.scanLocalSubtree(
-                local, roots: roots, existingCatalog: existingCatalog, state: state, epoch: nextScanEpoch
+                local, roots: roots, existingCatalog: existingCatalog, state: state, epoch: nextScanEpoch, scanStartedAt: startedAt
             )
             frontier = []
         } else {
@@ -5512,7 +5515,7 @@ extension ScanService {
 
     @concurrent
     private nonisolated static func scanLocalSubtree(
-        _ local: LocalFileSource, roots: Set<String>, existingCatalog: ScanExistingSongsFromCatalog, state: SourceSyncState, epoch: Int64
+        _ local: LocalFileSource, roots: Set<String>, existingCatalog: ScanExistingSongsFromCatalog, state: SourceSyncState, epoch: Int64, scanStartedAt: Date
     ) async throws -> (upserts: [Song], removedIDs: Set<String>, index: SourceSyncIndex) {
         func isInScope(_ path: String) -> Bool {
             roots.contains { SourceDirectorySelectionPolicy.covers($0, path, for: .local) }
@@ -5528,7 +5531,7 @@ extension ScanService {
         var visitedIDs: Set<String> = []
         var upserts: [Song] = []
         for root in roots.sorted() {
-            let stream = try await local.scanSongs(from: root, existingCatalog: existingCatalog)
+            let stream = try await local.scanSongs(from: root, existingCatalog: existingCatalog, scanStartedAt: scanStartedAt)
             for try await row in stream {
                 try Task.checkCancellation()
                 var song = row.song
@@ -6551,6 +6554,7 @@ extension ScanService {
             totalCount: totalCount,
             currentFile: currentFile,
             updatedAt: Date(),
+            localImportDate: existing?.localImportDate,
             scopeFingerprint: existing?.scopeFingerprint,
             resolvedDirectories: resolvedDirectories ?? existing?.resolvedDirectories,
             directoryState: directoryState ?? existing?.directoryState,

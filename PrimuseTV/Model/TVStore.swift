@@ -1736,6 +1736,7 @@ extension TVStore {
         let connectionIdentity: String
         let roots: [String]
         let state: SourceScanResumeState
+        let localImportDate: Date?
     }
     /// 完整列表扫描里没再列到的歌各被看到过几次（`ServerCatalogDeletionConfirmationPolicy`），
     /// 按源存在扫描断点旁边。连接或扫描目录换了就作废。
@@ -5264,18 +5265,25 @@ extension TVStore {
             try? JSONDecoder().decode(ScanCheckpoint.self, from: $0)
         }
         let checkpointModifiedAt = try? checkpointURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        let resumeState = saved.flatMap {
-            folder == nil && $0.connectionIdentity == connection && $0.roots == roots && $0.state.isUsable
-                && Self.canResumeScanCheckpoint(lastScannedAt: source.lastScannedAt,
-                                                checkpointModifiedAt: checkpointModifiedAt)
-                ? $0.state : nil
+        let checkpoint = saved.flatMap {
+            folder == nil && !rereadMetadata && $0.connectionIdentity == connection && $0.roots == roots
+                && $0.state.isUsable && !$0.state.pendingDirectories.isEmpty ? $0 : nil
         }
+        let resumeDirectories = Self.canResumeScanCheckpoint(lastScannedAt: source.lastScannedAt,
+                                                             checkpointModifiedAt: checkpointModifiedAt)
+        // An unfinished local batch can share its second with the previous completion. Rewalk ambiguous roots.
+        let lastCompleted = source.lastScannedAt.map(ServerSongCatalogMergePolicy.normalizedAddedDate) ?? .distantPast
+        let previousBatch = checkpoint?.localImportDate.flatMap { resumeDirectories || $0 >= lastCompleted ? $0 : nil }
+        let scanStartedAt = ScanCheckpointPreparationPolicy.localImportDate(
+            startingAt: Date(), resuming: previousBatch, lastCheckpointAt: checkpointModifiedAt
+        )
         let saveCheckpoint: TVScanCheckpointHandler = { state in
             guard self.pendingScanSongs.isEmpty || state.pendingDirectories.isEmpty else { return }
             try await self.flushScanBatch(sourceID: source.id)
             try FileManager.default.createDirectory(at: checkpointURL.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
-            let checkpoint = ScanCheckpoint(connectionIdentity: connection, roots: roots, state: state)
+            let checkpoint = ScanCheckpoint(connectionIdentity: connection, roots: roots, state: state,
+                                            localImportDate: source.type == .local ? scanStartedAt : nil)
             try JSONEncoder().encode(checkpoint).write(to: checkpointURL, options: .atomic)
         }
         let result = await scanner.scan(
@@ -5287,7 +5295,7 @@ extension TVStore {
                 + library.locallyRemovedEntries(forSourceID: source.id).map(\.song).filter(SourceFileDeletionPolicy.isFileSegment),
             rereadMetadata: rereadMetadata,
             defersMetadata: !rereadMetadata,
-            resumeState: rereadMetadata ? nil : resumeState,
+            scanStartedAt: scanStartedAt, resumeState: resumeDirectories ? checkpoint?.state : nil,
             onCheckpoint: rereadMetadata || folder != nil ? nil : saveCheckpoint,
             onSkeletonBatch: { songs in
                 try await self.acceptScanBatch(songs, sourceID: source.id, generation: generation)

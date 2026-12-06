@@ -1361,6 +1361,7 @@ extension TVSourceScanner {
         existingSongs: [Song],
         rereadMetadata: Bool = false,
         defersMetadata: Bool = false,
+        scanStartedAt: Date = Date(),
         resumeState: SourceScanResumeState? = nil,
         onCheckpoint: TVScanCheckpointHandler? = nil,
         onSkeletonBatch: @escaping TVScanBatchHandler,
@@ -1388,6 +1389,7 @@ extension TVSourceScanner {
             existingSongs: existingSongs,
             rereadMetadata: rereadMetadata,
             defersMetadata: defersMetadata && !rereadMetadata,
+            localImportDate: source.type == .local ? ServerSongCatalogMergePolicy.normalizedAddedDate(scanStartedAt) : nil,
             resumeState: rereadMetadata ? nil : resumeState,
             onCheckpoint: onCheckpoint,
             onSkeletonBatch: onSkeletonBatch,
@@ -1691,6 +1693,7 @@ extension TVSourceScanner {
         existingSongs: [Song],
         rereadMetadata: Bool,
         defersMetadata: Bool,
+        localImportDate: Date?,
         resumeState suppliedResumeState: SourceScanResumeState?,
         onCheckpoint: TVScanCheckpointHandler?,
         onSkeletonBatch: @escaping TVScanBatchHandler,
@@ -1710,9 +1713,7 @@ extension TVSourceScanner {
         if isResuming, let suppliedResumeState {
             state = Self.reconciledResumeState(suppliedResumeState)
         } else {
-            state = SourceScanResumeState(
-                pendingDirectories: TVScanPipelinePolicy.normalizedScanRoots(dirs)
-            )
+            state = SourceScanResumeState(pendingDirectories: TVScanPipelinePolicy.normalizedScanRoots(dirs))
         }
 
         var queue = state.pendingDirectories.map { DirectoryWork(path: $0, depth: 0) }
@@ -1763,6 +1764,7 @@ extension TVSourceScanner {
         }
 
         do {
+            if localImportDate != nil { try await emitCheckpoint(state, to: onCheckpoint) }
             while let work = queue.first {
                 try Task.checkCancellation()
                 guard work.depth <= Self.maximumScanDepth else {
@@ -1958,10 +1960,8 @@ extension TVSourceScanner {
                                 pass: &coverRevisions
                             )
                         }
-                        let song = TVScanPipelinePolicy.reconciledSkeleton(
-                            existing: existing,
-                            candidate: candidate
-                        )
+                        var song = TVScanPipelinePolicy.reconciledSkeleton(existing: existing, candidate: candidate)
+                        if existing == nil, let localImportDate { song.dateAdded = localImportDate }
                         if !defersMetadata {
                             items.append(ScanItem(
                             song: song,

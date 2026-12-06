@@ -255,7 +255,7 @@ public enum ServerSongCatalogMergePolicy {
 
     public static func normalizedAddedDate(_ date: Date) -> Date {
         // Library snapshots encode ISO 8601 dates with whole-second precision.
-        Date(timeIntervalSince1970: floor(date.timeIntervalSince1970))
+        Date(timeIntervalSinceReferenceDate: floor(date.timeIntervalSinceReferenceDate))
     }
 
     public static func mergingAddedDates(existing: Song, incoming: Song, into song: Song) -> Song {
