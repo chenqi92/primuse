@@ -1205,7 +1205,7 @@
 "music_video_cache" = "ミュージックビデオキャッシュ";
 "music_video_cache_footer" = "ミュージックビデオキャッシュには、再生したミュージックビデオと、再生できる形式に変換したコピーが入っています。次に再生するときに再ダウンロードされます。";
 "audio_cache_quarantine" = "以前のアカウントのキャッシュ";
-"audio_cache_quarantine_footer" = "以前のアカウントのキャッシュは、ミュージックソースのアカウントや音楽フォルダを変更する前にキャッシュされたオーディオです。再生には使われなくなったため、消去できます。";
+"audio_cache_quarantine_footer" = "以前のアカウントのキャッシュは、ミュージックソースのアカウントや音楽フォルダを変更する前にキャッシュされたオーディオです。再生には使われず、7日後に自動で消去されます。手動で今すぐ消去することもできます。";
 "cache_clear_done_format" = "%@ を消去しました";
 "cache_clear_partial_format" = "%@ を消去しましたが、使用中の %d 件のファイルは削除できませんでした。再生を一時停止してからもう一度お試しください。";
 "metadata_clear_footer" = "アートワークと歌詞は永続的に保存されています。消去すると、音楽ソースから再スキャンまたは再取得する必要があります。";
@@ -5906,6 +5906,7 @@
 
 
 "songs_show_column_headers" = "列見出しを表示";
+"songs_clickable_artist_album_links" = "アーティストとアルバムをクリックで開く";
 "playlist_hide_network_notice" = "ネットワーク通知を非表示";
 "playlist_show_network_notice" = "ネットワーク通知を表示";
 "hide_lyrics_island" = "歌詞アイランドを非表示";
@@ -5967,6 +5968,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "ライブラリ";
 "server_libraries_footer" = "サーバー上の各ライブラリの内容を選びます。オーディオブックのライブラリは本棚に入り、聴書プレーヤーで再生されます。同期しないライブラリは次回のスキャンから除外されます。";
+"source_content_type_automatic" = "自動判別";
+"source_content_type_follow_source" = "ソースに合わせる";
+"source_content_type_footer_automatic" = "自動判別：ジャンルとファイル形式で判断します。オーディオブック系のジャンルや .m4b 形式のファイルはオーディオブックに入ります。";
+"source_content_type_footer_forced" = "ミュージック、オーディオブック、ポッドキャストを選ぶと、ジャンルに関係なくこのソースの内容はすべてその種類になります。個別に設定した曲、フォルダ、ライブラリはその設定のままです。ほかのデバイスにも同期されます。";
 "server_libraries_loading" = "ライブラリを読み込み中…";
 "server_libraries_unavailable" = "ライブラリ一覧を読み込めませんでした。接続を確認してからこのページを開き直してください。";
 "server_libraries_empty" = "このサーバーには音楽またはオーディオブックのライブラリが見つかりませんでした。";
@@ -7646,7 +7651,7 @@
 "player_carousel_title" = "カルーセル切り替え";
 "player_carousel_subtitle" = "再生画面を左右にスワイプして、サウンド、見つける、次に再生、ステージに切り替え";
 "player_carousel_enabled" = "カルーセル切り替えを有効にする";
-"player_carousel_footer" = "オンにすると、ミュージック再生画面のアートワーク付近を左右にスワイプして両側の面に切り替えられます。各面の右上にある拡大ボタンか 2 本指で広げると、その面専用の全画面に入ります。「横向きで全画面にする」がオンなら、横向きにしても同じです。iPhone と iPad の縦向きのミュージック再生画面で使用できます。";
+"player_carousel_footer" = "オンにすると、ミュージック再生画面のアートワーク付近を左右にスワイプして両側の面に切り替えられます。各面の右上にある拡大ボタンか 2 本指で広げると、その面専用の全画面に入ります。「横向きで全画面にする」がオンなら、横向きにしても同じです。iPhone と iPad の縦向きのミュージック再生画面で使用できます。オフのときは、アートワークの上で左右にスワイプすると次の曲または前の曲に切り替わります。";
 "player_carousel_leading" = "左側（右にスワイプ）";
 "player_carousel_trailing" = "右側（左にスワイプ）";
 "player_carousel_order_hint %lld" = "プレーヤーに近い画面ほど上に表示されます。各側に最大 %lld 画面まで。";
@@ -8597,6 +8602,10 @@
 "intent_podcast_smart_playlist_title" = "ポッドキャストのスマートプレイリストを再生";
 "intent_podcast_smart_playlist_description" = "優先番組やルールに従ってカスタムスマートプレイリストを再生します。";
 "intent_podcast_smart_playlist_playing_format" = "スマートプレイリスト「%@」を再生します。";
+"chapter_open_link" = "チャプターリンクを開く";
+"podcast_search_episodes_prompt" = "エピソードを検索";
+"podcast_section_remembered_queue" = "保存されたキュー";
+"podcast_section_listening_stats" = "再生統計";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "「好き」のアイコン";
@@ -8623,6 +8632,7 @@
 "palveni_connect_error_forbidden" = "このアカウントではこのノードを使用できません。";
 "palveni_connect_error_service_not_granted" = "ノードはこのサービスをあなたと共有していません。";
 "palveni_connect_error_not_certified" = "このノードは所有者が承認したデバイスのみ受け付けます。";
+"palveni_connect_error_target_unreachable" = "ノードはオンラインですが、ノード上のこの音楽ソースサービスに接続できませんでした。";
 "palveni_connect_error_refused" = "ノードが接続を拒否しました。";
 "palveni_connect_error_network" = "Palveni Connect 経由でノードに接続できませんでした。";
 "palveni_connect_error_timeout" = "ノードが時間内に応答しませんでした。";
@@ -8648,6 +8658,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect がこのサインインを受け付けませんでした。もう一度お試しください。";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect は現在このサインインでアカウントを作成できません。しばらくしてからもう一度お試しいただくか、ユーザ名とパスワードでサインインしてください。";
 "palveni_connect_diag_tunnel_suggestion" = "「ソース › Palveni Connect」で、このデバイスがサインインしていてノードがオンラインであることを確認してください。";
+"palveni_connect_diag_service_unreachable" = "トンネルは開いていますが、ノード上の音楽ソースサービスが接続を閉じたか応答しませんでした。";
+"palveni_connect_diag_service_suggestion" = "ノードがあるデバイスで音楽ソースサービスが動作していることを確認し、ノード設定の接続先アドレス・ポートと「トンネル経由で HTTPS を使用」を確認してください。";
 "palveni_connect_diag_tunnel_ok_format" = "%1$@ へのトンネルが開いています(%2$@)。";
 "palveni_connect_diag_tunnel_open_format" = "%@ へのトンネルが開いています。";
 "source_diag_palveni_tunnel_title" = "トンネル";
@@ -8658,6 +8670,7 @@
 "palveni_connect_source_sign_in_hint" = "「ソース」ページの Palveni Connect にサインインすると、どこからでも自宅のノード経由でこのソースに接続できます。";
 "palveni_connect_sources_header" = "リモートアクセス";
 "palveni_connect_sources_footer" = "外出先でも自宅のノード経由でこれらのソースに接続できます。ノードは自宅の NAS で動き、指定したサービスだけを転送し、接続はエンドツーエンドで暗号化されます。ソースはまず自身のアドレスを使い、つながらないときだけこれを使います。サーバとノードはオープンソースで、標準のサービスを使うことも自分で運用することもできます。";
+"palveni_connect_sources_tv_summary" = "外出先でも自宅の Palveni Connect ノード経由でこれらのソースに接続できます。";
 "palveni_connect_open_source" = "ソースコードとセットアップガイド";
 "palveni_connect_manage" = "管理…";
 "palveni_connect_source_footer" = "Palveni Connect はこのソース自身のアドレスの後に試されるため、自宅では引き続きローカルアドレスが使われます。";
@@ -8772,3 +8785,41 @@
 "playlist_server_link_source_unavailable" = "この音楽ソースはオフになっているか、プレイリストの変更を受け付けません。";
 "playlist_export_csv" = "CSV（表計算）";
 "playlist_export_formats_message" = "M3U8 は他のプレーヤーで使えます。Primuse JSON は別のデバイスの Primuse でプレイリストをそのまま復元できます。CSV は表計算アプリで開けるほか、プレイリスト移行ツールに読み込んで他の音楽サービスへ移せます。";
+"search_enable_server_search" = "メディアサーバーも検索";
+"scraper_opensubsonic_desc" = "OpenSubsonic / Navidrome の search3 でメタデータ・カバー・歌詞を取得";
+"scraper_opensubsonic_reuse_sources" = "有効な Subsonic / Navidrome ソースを自動使用";
+"scraper_opensubsonic_add_server" = "サーバーを追加";
+"scraper_opensubsonic_connected" = "接続しました";
+
+"artist_profile_section" = "アーティストプロフィール";
+"artist_profile_setting_title" = "アーティストプロフィール";
+"artist_profile_setting_footer" = "アーティスト詳細ページに MusicBrainz と Wikidata からのプロフィール欄を表示します。手動で取得をタップするまで通信は行われず、取得時にアーティスト名と数件のアルバムタイトルを送信して一致するアーティストを検索します。";
+"artist_profile_fetch" = "プロフィールを取得";
+"artist_profile_refresh" = "プロフィールを更新";
+"artist_profile_loading" = "アーティストプロフィールを取得中…";
+"artist_profile_not_found" = "一致するアーティストプロフィールが見つかりませんでした。";
+"artist_profile_offline_blocked" = "アーティストプロフィールを取得するにはオフラインモードをオフにしてください。";
+"artist_profile_network_unavailable" = "ネットワークに接続されていません。インターネットに接続してから取得してください。";
+"artist_profile_rate_limited" = "MusicBrainz のリクエスト制限中です。しばらくしてから再試行してください。";
+"artist_profile_unreachable" = "MusicBrainz に接続できませんでした。ネットワークを確認してください。";
+"artist_profile_fetch_failed" = "現在アーティストプロフィールを取得できません。";
+"artist_profile_members" = "メンバー";
+"artist_profile_member_of" = "所属グループ";
+"artist_profile_born_format" = "%@年生まれ";
+"artist_profile_active_since_format" = "%@ – 現在";
+"artist_entity_person" = "ソロアーティスト";
+"artist_entity_group" = "グループ";
+"artist_entity_orchestra" = "オーケストラ";
+"artist_entity_choir" = "合唱団";
+"artist_entity_character" = "キャラクター";
+"artist_entity_other" = "アーティスト";
+"artist_link_official_website" = "公式サイト";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "曲のみ";
+"home_recent_all_kinds" = "すべての種類";
+"home_recent_songs_only_setting" = "「最近再生した項目」に曲のみ表示";
+
+/* Medley: record listening */
+"medley_records_listening" = "メドレーの再生を記録";
+"medley_records_listening_hint" = "オンにすると、メドレーで流れた各パートを実際に聴いた時間で再生履歴に記録し、再生時間・再生回数・ランキングに反映します。デフォルトはオフです。";

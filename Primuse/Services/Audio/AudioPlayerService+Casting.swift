@@ -2208,16 +2208,8 @@ extension AudioPlayerService {
         // 整库请求的 id 在映射文件里:比较、记下这张请求时都不读成数组。
         let requested = preparedContinuation.map(QueueRequestedSongs.continuation) ?? .ids(requestedSongs.map(\.id))
         if !keepsContinuation {
-            let isMusicQueue = !isInstallingMedleyQueue && requested.count > 1
-                && requestedSongs.indices.contains(requestedIndex)
-                && listeningSpace(of: requestedSongs[requestedIndex]) == .music
-            if remembersMusicQueue,
-               !isMusicQueue || activeQueueRequest != requested {
-                rememberCurrentMusicQueue()
-            }
-            queueIdentity = UUID()
-            remembersMusicQueue = isMusicQueue
-            if isMusicQueue { musicSessionMemoryStore.excludeActiveQueue(requested) }
+            let incomingSong = requestedSongs.indices.contains(requestedIndex) ? requestedSongs[requestedIndex] : nil
+            prepareQueueMemoryForReplacement(with: incomingSong, request: requested)
         }
         queueRequestToken &+= 1
         if !keepsContinuation { resetAutoContinuation() }

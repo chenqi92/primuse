@@ -1009,7 +1009,7 @@
 "music_video_cache" = "Pamięć podręczna teledysków";
 "music_video_cache_footer" = "Pamięć podręczna teledysków przechowuje odtworzone teledyski i kopie przekonwertowane do formatu, który da się odtworzyć. Przy następnym odtworzeniu są pobierane ponownie.";
 "audio_cache_quarantine" = "Pamięć podręczna poprzedniego konta";
-"audio_cache_quarantine_footer" = "Pamięć podręczna poprzedniego konta to dźwięk zapisany przez źródło muzyki przed zmianą jego konta lub folderu z muzyką. Nie jest już używana do odtwarzania i można ją wyczyścić.";
+"audio_cache_quarantine_footer" = "Pamięć podręczna poprzedniego konta to dźwięk zapisany przez źródło muzyki przed zmianą jego konta lub folderu z muzyką. Nie jest już używana do odtwarzania, usuwa się automatycznie po 7 dniach i można ją wyczyścić ręcznie.";
 "cache_partial" = "Niekompletne części";
 "cache_pinned" = "Przypięte offline";
 "cache_prewarm_seed" = "Podgrzanie nasion (głowa+ogon)";
@@ -5811,6 +5811,7 @@
 
 
 "songs_show_column_headers" = "Pokaż nagłówki kolumn";
+"songs_clickable_artist_album_links" = "Klikalne linki wykonawcy i albumu";
 "playlist_hide_network_notice" = "Ukryj komunikat sieciowy";
 "playlist_show_network_notice" = "Pokaż komunikat sieciowy";
 "hide_lyrics_island" = "Ukryj wyspę tekstu";
@@ -5872,6 +5873,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "Biblioteki";
 "server_libraries_footer" = "Wybierz, co zawiera każda biblioteka na serwerze. Biblioteki audiobooków trafiają na półkę i używają odtwarzacza książek; biblioteki niesynchronizowane są pomijane przy następnym skanowaniu.";
+"source_content_type_automatic" = "Automatycznie";
+"source_content_type_follow_source" = "Jak źródło";
+"source_content_type_footer_automatic" = "Automatycznie: według gatunku i formatu pliku. Pliki z gatunkiem typu audiobook lub w formacie .m4b trafiają do audiobooków.";
+"source_content_type_footer_forced" = "Gdy wybierzesz muzykę, audiobooki lub podcasty, cała zawartość tego źródła trafi tam bez względu na gatunek. Osobno oznaczone utwory, foldery lub biblioteki zachowują swoje ustawienie. Synchronizuje się z innymi Twoimi urządzeniami.";
 "server_libraries_loading" = "Wczytywanie bibliotek…";
 "server_libraries_unavailable" = "Nie udało się wczytać bibliotek. Sprawdź połączenie i otwórz tę stronę ponownie.";
 "server_libraries_empty" = "Na tym serwerze nie znaleziono bibliotek muzyki ani audiobooków.";
@@ -7551,7 +7556,7 @@
 "player_carousel_title" = "Karuzela odtwarzacza";
 "player_carousel_subtitle" = "Przesuń odtwarzacz w bok, aby przejść do Dźwięku, Odkrywania, Dalej i Sceny";
 "player_carousel_enabled" = "Przesuwanie między stronami odtwarzacza";
-"player_carousel_footer" = "Po włączeniu przesuń w lewo lub w prawo nad okładką w odtwarzaczu muzyki, aby przejść do ścian po obu stronach. Przycisk powiększenia w prawym górnym rogu każdej ściany lub rozsunięcie dwóch palców otwiera jej własny pełny ekran; gdy włączone jest „Pełny ekran w poziomie”, to samo dzieje się po obróceniu. Dostępne w odtwarzaczu muzyki w orientacji pionowej na iPhonie i iPadzie.";
+"player_carousel_footer" = "Po włączeniu przesuń w lewo lub w prawo nad okładką w odtwarzaczu muzyki, aby przejść do ścian po obu stronach. Przycisk powiększenia w prawym górnym rogu każdej ściany lub rozsunięcie dwóch palców otwiera jej własny pełny ekran; gdy włączone jest „Pełny ekran w poziomie”, to samo dzieje się po obróceniu. Dostępne w odtwarzaczu muzyki w orientacji pionowej na iPhonie i iPadzie. Gdy jest wyłączone, przesunięcie w lewo lub w prawo po okładce przełącza na następny lub poprzedni utwór.";
 "player_carousel_leading" = "Lewa strona (przesuń w prawo)";
 "player_carousel_trailing" = "Prawa strona (przesuń w lewo)";
 "player_carousel_order_hint %lld" = "Strona najbliżej odtwarzacza jest na górze. Maksymalnie %lld stron z każdej strony.";
@@ -8502,6 +8507,10 @@
 "intent_podcast_smart_playlist_title" = "Odtwórz inteligentną listę podcastów";
 "intent_podcast_smart_playlist_description" = "Odtwarza inteligentną listę podcastów według priorytetu, filtra i sortowania.";
 "intent_podcast_smart_playlist_playing_format" = "Odtwarzanie inteligentnej listy %@.";
+"chapter_open_link" = "Otwórz link rozdziału";
+"podcast_search_episodes_prompt" = "Szukaj odcinków";
+"podcast_section_remembered_queue" = "Zapisana kolejka";
+"podcast_section_listening_stats" = "Statystyki słuchania";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "Ikona polubienia";
@@ -8528,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "Twoje konto nie może używać tego węzła.";
 "palveni_connect_error_service_not_granted" = "Węzeł nie udostępnił Ci tej usługi.";
 "palveni_connect_error_not_certified" = "Węzeł przyjmuje tylko urządzenia zatwierdzone przez właściciela.";
+"palveni_connect_error_target_unreachable" = "Węzeł jest online, ale nie udało się połączyć z tą usługą muzyczną na węźle.";
 "palveni_connect_error_refused" = "Węzeł odrzucił połączenie.";
 "palveni_connect_error_network" = "Nie udało się połączyć z węzłem przez Palveni Connect.";
 "palveni_connect_error_timeout" = "Węzeł nie odpowiedział na czas.";
@@ -8553,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect nie przyjął tego logowania. Spróbuj ponownie.";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect nie może teraz utworzyć konta dla tego logowania. Spróbuj później albo zaloguj się nazwą użytkownika i hasłem.";
 "palveni_connect_diag_tunnel_suggestion" = "W Źródła › Palveni Connect sprawdź, czy to urządzenie jest zalogowane, a węzeł jest online.";
+"palveni_connect_diag_service_unreachable" = "Tunel jest otwarty, ale usługa muzyczna na węźle zamknęła połączenie lub nie odpowiedziała.";
+"palveni_connect_diag_service_suggestion" = "Upewnij się, że usługa muzyczna działa na urządzeniu węzła, i sprawdź adres docelowy, port oraz opcję „Używaj HTTPS przez tunel”.";
 "palveni_connect_diag_tunnel_ok_format" = "Tunel do %1$@ jest otwarty (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "Tunel do %@ jest otwarty.";
 "source_diag_palveni_tunnel_title" = "Tunel";
@@ -8563,6 +8575,7 @@
 "palveni_connect_source_sign_in_hint" = "Zaloguj się do Palveni Connect na stronie Źródła, aby łączyć się z tym źródłem z dowolnego miejsca przez domowy węzeł.";
 "palveni_connect_sources_header" = "Dostęp zdalny";
 "palveni_connect_sources_footer" = "Łącz się z tymi źródłami poza domem przez własny domowy węzeł. Węzeł działa na Twoim NAS-ie, przekazuje tylko wskazane usługi, a połączenia są szyfrowane end-to-end. Źródła najpierw próbują własnych adresów i korzystają z niego tylko wtedy, gdy te zawiodą. Serwer i węzeł są open source: korzystaj z domyślnej usługi albo uruchom własną.";
+"palveni_connect_sources_tv_summary" = "Łącz się z tymi źródłami z dowolnego miejsca przez domowy węzeł Palveni Connect.";
 "palveni_connect_open_source" = "Kod źródłowy i instrukcja instalacji";
 "palveni_connect_manage" = "Zarządzaj…";
 "palveni_connect_source_footer" = "Palveni Connect jest próbowany po własnych adresach tego źródła, więc w domu źródło nadal używa adresu lokalnego.";
@@ -8677,3 +8690,41 @@
 "playlist_server_link_source_unavailable" = "To źródło muzyki jest wyłączone lub nie przyjmuje zmian w playlistach.";
 "playlist_export_csv" = "Arkusz CSV";
 "playlist_export_formats_message" = "M3U8 działa w innych odtwarzaczach. Primuse JSON odtwarza playlistę w Primuse na innym urządzeniu dokładnie tak samo. Arkusz CSV otworzysz w aplikacjach arkuszy kalkulacyjnych i zaimportujesz do narzędzi przenoszenia playlist, by przenieść ją do innych serwisów muzycznych.";
+"search_enable_server_search" = "Szukaj na serwerach multimediów";
+"scraper_opensubsonic_desc" = "Pobieraj metadane, okładki i teksty przez search3 z OpenSubsonic lub Navidrome";
+"scraper_opensubsonic_reuse_sources" = "Automatycznie używaj włączonych źródeł Subsonic / Navidrome";
+"scraper_opensubsonic_add_server" = "Dodaj serwer";
+"scraper_opensubsonic_connected" = "Połączono";
+
+"artist_profile_section" = "Profil wykonawcy";
+"artist_profile_setting_title" = "Profile wykonawców";
+"artist_profile_setting_footer" = "Wyświetla na stronach wykonawców sekcję profilu na żądanie z MusicBrainz i Wikidata. Żadne żądania nie są wysyłane, dopóki nie stukniesz przycisku pobierania — wtedy przesyłana jest nazwa wykonawcy i kilka tytułów albumów w celu jego dopasowania.";
+"artist_profile_fetch" = "Pobierz profil wykonawcy";
+"artist_profile_refresh" = "Odśwież profil wykonawcy";
+"artist_profile_loading" = "Pobieranie profilu wykonawcy…";
+"artist_profile_not_found" = "Nie znaleziono pasującego profilu wykonawcy.";
+"artist_profile_offline_blocked" = "Wyłącz tryb offline, aby pobrać profile wykonawców.";
+"artist_profile_network_unavailable" = "Sieć jest niedostępna. Połącz się z internetem, aby pobrać profile wykonawców.";
+"artist_profile_rate_limited" = "MusicBrainz jest obecnie zajęty. Spróbuj ponownie za chwilę.";
+"artist_profile_unreachable" = "Nie można połączyć się z MusicBrainz. Sprawdź połączenie sieciowe.";
+"artist_profile_fetch_failed" = "Nie udało się teraz pobrać profilu wykonawcy.";
+"artist_profile_members" = "Członkowie";
+"artist_profile_member_of" = "Członek zespołów";
+"artist_profile_born_format" = "Ur. %@";
+"artist_profile_active_since_format" = "%@ – obecnie";
+"artist_entity_person" = "Artysta solowy";
+"artist_entity_group" = "Zespół";
+"artist_entity_orchestra" = "Orkiestra";
+"artist_entity_choir" = "Chór";
+"artist_entity_character" = "Postać";
+"artist_entity_other" = "Wykonawca";
+"artist_link_official_website" = "Oficjalna strona";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "Tylko utwory";
+"home_recent_all_kinds" = "Wszystkie typy";
+"home_recent_songs_only_setting" = "Pokazuj tylko utwory w Ostatnio odtwarzanych";
+
+/* Medley: record listening */
+"medley_records_listening" = "Zapisuj słuchanie składanki";
+"medley_records_listening_hint" = "Każdy fragment składanki trafia do historii słuchania na czas faktycznego słuchania i liczy się do czasu słuchania, liczby odtworzeń i list. Domyślnie wyłączone.";

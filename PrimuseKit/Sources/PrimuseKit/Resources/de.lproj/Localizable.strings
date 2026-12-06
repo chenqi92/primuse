@@ -254,21 +254,23 @@
 "ext.tv.sources.eyebrow"                   = "Musikquellen";
 "ext.tv.sources.title"                     = "Musikquellen · %d";
 "ext.tv.sources.emptyTitle"                = "Noch keine Musikquellen";
-"ext.tv.sources.emptyBody"                 = "Scanne den QR-Code, um eine vollständige Mediathek sicher über das lokale Netzwerk vom iPhone zu übertragen. SMB, Feiniu Music und DaoLiYu können auch direkt auf Apple TV hinzugefügt und gescannt werden.";
+"ext.tv.sources.emptyBody"                 = "Füge ein NAS, einen Medienserver oder einen Cloud-Speicher direkt auf diesem Apple TV hinzu – bei den meisten Cloud-Speichern meldest du dich per Code-Scan mit dem Handy an. Oder scanne den QR-Code rechts mit dem iPhone, um Mediathek, Quellen und Anmeldedaten in einem Schritt zu übertragen.";
 "ext.tv.sources.addSource"                 = "Quelle hinzufügen";
 "ext.tv.sources.removeTitle"               = "Quelle entfernen?";
 "ext.tv.sources.remove"                    = "Entfernen";
 "ext.tv.sources.cancel"                    = "Abbrechen";
-"ext.tv.sources.removeBody"                = "„%@“ wird von Apple TV entfernt. Auf iPhone / Mac bleibt sie maßgeblich – lösche sie dort, um sie vollständig zu entfernen.";
+"ext.tv.sources.removeBody"                = "„%@“ wird von diesem Apple TV entfernt und nach „Zuletzt gelöscht“ verschoben, wo du sie jederzeit wiederherstellen kannst. Die Quelle auf iPhone und Mac bleibt unverändert.";
 "ext.tv.sources.testConnection"            = "Verbindung testen";
 "ext.tv.sources.ok"                        = "OK";
 "ext.tv.sources.scanTitle"                 = "Mediathek vom iPhone übertragen";
 "ext.tv.sources.scanBody1"                 = "Scanne diesen Code mit dem iPhone, um die aktuelle Primuse-Mediathek, Quellen und benötigten Zugangsdaten verschlüsselt über das lokale Netzwerk an dieses Apple TV zu senden.";
-"ext.tv.sources.scanBody2"                 = "Quellen, die Apple TV nicht selbst scannen kann, etwa Cloud-Speicher und die meisten Medienserver, müssen zuerst auf iPhone oder Mac hinzugefügt und gescannt werden.";
+"ext.tv.sources.scanBody2"                 = "Auch ohne Übertragung: NAS, Medienserver und Cloud-Speicher lassen sich direkt auf diesem Apple TV hinzufügen; bei den meisten Cloud-Speichern meldest du dich per Code-Scan mit dem Handy an.";
 "ext.tv.sources.typeSongs"                 = "%1$@ · %2$@ Titel";
 "ext.tv.sources.enable"                    = "Aktivieren";
 "ext.tv.sources.disable"                   = "Deaktivieren";
 "ext.tv.sources.enterCredentials"          = "Anmeldedaten eingeben";
+"ext.tv.sources.signInAgain" = "Erneut anmelden";
+"ext.tv.sources.signInAgainBody" = "Dieses Apple TV verwendet die neue Anmeldung für diesen Cloud-Speicher eigenständig. Mediathek, gescannte Ordner und Wiedergabeverlauf bleiben erhalten, und die Anmeldung auf iPhone und Mac bleibt unverändert.";
 "ext.tv.sources.removeFromTV"              = "Von Apple TV entfernen";
 "ext.tv.sources.tag.noCredentials"         = "Keine Anmeldedaten";
 "ext.tv.sources.tag.needsRelay"            = "iPhone-Relay nötig";
@@ -287,13 +289,13 @@
 "ext.tv.sources.cred.clearLocal"           = "Lokale Anmeldedaten löschen";
 
 // tvOS — Components
-"ext.tv.components.emptySubtitle"          = "Synchronisiere deine Mediathek von iPhone oder Mac, um deine Musik hier zu sehen";
+"ext.tv.components.emptySubtitle"          = "Füge auf der Seite „Quellen“ eine Quelle hinzu oder synchronisiere deine Mediathek von iPhone oder Mac, um deine Musik hier zu sehen";
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "„%@“ kann noch nicht direkt auf Apple TV abgespielt werden (nur Handy / Computer)";
-"ext.tv.playback.missingCredential"        = "Anmeldedaten für „%@“ fehlen – melde dich am Handy mit aktiviertem iCloud-Schlüsselbund an";
+"ext.tv.playback.missingCredential"        = "Für „%@“ fehlt die Anmeldung – halte die Quelle auf der Seite „Quellen“ gedrückt, um dich anzumelden, oder übertrage sie per Code-Scan vom iPhone";
 "ext.tv.playback.songNotFound"             = "Titel in der Mediathek nicht gefunden";
-"ext.tv.playback.authFailed"               = "Anmeldung fehlgeschlagen – melde dich am Handy erneut bei dieser Quelle an";
+"ext.tv.playback.authFailed"               = "Anmeldung abgelaufen – halte diese Quelle auf der Seite „Quellen“ gedrückt, um dich erneut anzumelden oder die Verbindung zu bearbeiten";
 "ext.tv.playback.httpError"                = "Server lieferte HTTP %d";
 "ext.tv.playback.cannotBuildURL"           = "Wiedergabe-URL konnte nicht erstellt werden";
 "ext.tv.playback.relayUnavailable"         = "Diese Quelle benötigt iPhone-Relay – halte Primuse am Handy geöffnet, im selben WLAN wie das Apple TV";
@@ -317,7 +319,7 @@
 "ext.tv.topShelf.library"                  = "Mediathek";
 "ext.tv.test.resultBody"                   = "„%1$@“\n%2$@";
 "ext.tv.sources.addOnTV"                  = "Auf Apple TV hinzufügen";
-"ext.tv.sources.recycleBin"               = "Papierkorb";
+"ext.tv.sources.recycleBin"               = "Zuletzt gelöscht";
 "ext.tv.sources.confirmCode"              = "Bestätigungscode";
 "ext.tv.sources.confirmCodeHint"          = "Vergewissere dich vor dem Senden, dass auf dem iPhone derselbe Kurzcode angezeigt wird.";
 "ext.tv.sources.editConnection"           = "Verbindung bearbeiten";
@@ -472,7 +474,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "Dieser Sender ist nicht mehr in deiner Liste.";
 "ext.tv.radio.stationCount.one" = "1 Sender";
 "ext.tv.radio.playlistCleartext" = "Der Playlist-Link dieses Senders verwendet unverschlüsseltes HTTP und wurde nicht erlaubt, daher hat Apple TV ihn nicht abgerufen. Spiele den Sender erneut ab, um ihn zu erlauben, oder verwende die direkte Stream-Adresse oder einen https-Link.";
-"ext.tv.home.emptyWithRadio" = "Synchronisiere deine Mediathek von iPhone oder Mac, um deine Musik hier zu sehen, oder füge direkt Internetradiosender hinzu.";
+"ext.tv.home.emptyWithRadio" = "Füge auf der Seite „Quellen“ eine Quelle hinzu oder synchronisiere deine Mediathek von iPhone oder Mac, um deine Musik hier zu sehen. Du kannst auch direkt Internetradiosender hinzufügen.";
 
 // MARK: - Quellenbezeichnungen und lokalisierte Laufzeitfehler
 "src.category.protocol" = "Protokoll";
@@ -540,10 +542,10 @@
 "ext.tv.error.fnMusicRange" = "Die Range-Antwort von Feiniu Music ist ungültig: %@";
 "ext.tv.sources.add.step1" = "Quelle hinzufügen · Schritt 1";
 "ext.tv.sources.chooseType" = "Diensttyp auswählen";
-"ext.tv.sources.chooseTypeBody" = "Apple TV kann Mediatheken direkt aus SMB, Feiniu Music und DaoLiYu erstellen · andere Anbieter zuerst auf iPhone oder Mac hinzufügen und scannen";
+"ext.tv.sources.chooseTypeBody" = "NAS, Medienserver und Cloud-Speicher lassen sich alle direkt auf Apple TV hinzufügen und scannen. Bei Cloud-Speichern meldest du dich nach Anleitung per Code-Scan mit dem Handy oder mit einem Token an.";
 "ext.tv.sources.discovered" = "Im lokalen Netzwerk gefunden";
 "ext.tv.sources.allTypes" = "Alle Typen";
-"ext.tv.sources.chooseTypeFooter" = "◯ Menu zum Zurückgehen · Hier sind nur lokal scanbare Quellen auswählbar";
+"ext.tv.sources.chooseTypeFooter" = "◯ Menu zum Zurückgehen";
 "ext.tv.sources.form.share" = "Freigabename";
 "ext.tv.sources.form.exportPath" = "Exportpfad";
 "ext.tv.sources.form.basePath" = "Basispfad (optional)";
@@ -568,6 +570,10 @@
 "ext.tv.sources.recycleTitle" = "Zuletzt gelöscht";
 "ext.tv.sources.recycleEmpty" = "Es gibt keine zuletzt gelöschten Musikquellen.";
 "ext.tv.sources.restore" = "Wiederherstellen";
+"ext.tv.sources.recycleExplanation" = "Hier landen Quellen, die du von diesem Apple TV entfernt hast, und Quellen, die auf deinen anderen Geräten gelöscht wurden. Wähle eine aus, um sie wiederherzustellen.";
+"ext.tv.sources.recycleRemovedHere" = "Von diesem Apple TV entfernt";
+"ext.tv.sources.recycleDeletedElsewhere" = "Auf einem anderen Gerät gelöscht";
+"ext.tv.sources.clearAllMessage" = "%d Musikquellen werden samt ihren Titeln und Anmeldedaten endgültig von diesem Apple TV entfernt. Das lässt sich nicht widerrufen. Die Originalmedien in den Quellen werden nicht gelöscht, iPhone und Mac bleiben unverändert.";
 "ext.tv.search.clear" = "Löschen";
 "ext.tv.scan.fullLibrary" = "%@ · Gesamte Mediathek";
 "ext.tv.scan.serverCatalogTitle" = "Musikmediathek des Servers scannen";
@@ -1151,3 +1157,8 @@
 "album_title_with_version" = "%1$@ (%2$@)";
 "ext.tv.home.snapshotMissing" = "Deine Mediathek ist noch nicht in iCloud. Öffne Primuse auf iPhone oder Mac, um den Upload abzuschließen – Apple TV übernimmt sie dann automatisch.";
 "ext.tv.settings.snapshotMissing" = "Noch keine Mediathek in iCloud – öffne Primuse auf iPhone oder Mac zum Hochladen";
+"search_enable_server_search" = "Medienserver durchsuchen";
+"immersive_flow_style_menu" = "Cover-Flow-Darstellung";
+"immersive_flow_style_tilt" = "Glas-Perspektive";
+"immersive_flow_style_rack" = "Kristallregal";
+"immersive_flow_style_fan" = "Glas-Fächer";

@@ -599,7 +599,8 @@ extension LibraryCatalog {
     public func bookPlacement(songID: String) throws -> (bookID: String, kind: LibraryCatalogContentKind, displayTitle: String?)? {
         try reader.read { db in
             guard let row = try Row.fetchOne(db, sql: """
-                SELECT b.bookID, b.kind, b.displayTitle FROM songBook b JOIN song s ON s.rowid = b.songRowid WHERE s.id = ?
+                SELECT b.bookID, b.kind, b.displayTitle FROM songBook b JOIN song s ON s.rowid = b.songRowid
+                WHERE s.id = ? AND b.bookID IS NOT NULL
                 """, arguments: [songID]) else { return nil }
             return (row[0], LibraryCatalogContentKind(rawValue: row[1]) ?? .spokenWord, row[2])
         }
@@ -780,7 +781,7 @@ extension LibraryCatalog {
     public func firstSongIDs(_ scope: LibrarySongScope, limit: Int) throws -> [String] {
         guard limit > 0 else { return [] }
         return try reader.read { db in
-            let (sql, arguments) = try scope.whereClause(in: db)
+            let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
             return try String.fetchAll(
                 db, sql: "SELECT s.id FROM song s WHERE \(sql) ORDER BY s.rowid LIMIT \(limit)", arguments: arguments
             )

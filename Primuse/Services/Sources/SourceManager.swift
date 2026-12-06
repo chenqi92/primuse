@@ -1340,10 +1340,10 @@ struct SourceDiagnosticReport: Identifiable, Sendable {
     }
 }
 
-private struct SourceDiagnosticAdvice: Sendable {
-    let title: String
-    let message: String
-    let suggestion: String
+struct SourceDiagnosticAdvice: Sendable {
+    enum Kind: Sendable { case network, timeout, other }
+    let title: String, message: String, suggestion: String
+    var kind: Kind = .other
 }
 
 struct RoutedConnectorCandidate: Sendable {
@@ -1352,6 +1352,8 @@ struct RoutedConnectorCandidate: Sendable {
     let connector: any MusicSourceConnector
     /// Palveni Connect:握手前才拿到本机回环端口、建出真正的连接器;`connector` 只是占位。
     var resolve: (@Sendable () async throws -> any MusicSourceConnector)? = nil
+    var needsRefresh: (@Sendable () async -> Bool)? = nil
+    var invalidateDeadEndpoint: (@Sendable (any Error) async -> Bool)? = nil
 }
 
 /// Owns route selection for one source. Read operations may move to the next
@@ -1448,6 +1450,9 @@ actor SourceConnectionRouter {
         do {
             return (try await operation(connector(at: initialIndex)), initialIndex)
         } catch {
+            if (try? await recoverDeadEndpointIfNeeded(at: initialIndex, after: error)) == true {
+                return (try await operation(connector(at: initialIndex)), initialIndex)
+            }
             guard await canLeaveRoute(after: error, at: initialIndex) else { throw error }
             await retireFailedRoute(at: initialIndex, error: error)
             return try await attemptRead(
@@ -1517,6 +1522,7 @@ actor SourceConnectionRouter {
         } catch {
             // A mutation is never replayed; a failed route is only retired so
             // the caller's next operation uses the alternative.
+            _ = await candidates[index].invalidateDeadEndpoint?(error)
             if await canLeaveRoute(after: error, at: index) {
                 await retireFailedRoute(at: index, error: error)
             }
@@ -1585,6 +1591,7 @@ actor SourceConnectionRouter {
                     )
                 }
             }
+            try await refreshActiveConnectorIfNeeded(at: currentIndex)
             return currentIndex
         }
 
@@ -1597,6 +1604,7 @@ actor SourceConnectionRouter {
         // meantime. Reuse it instead of opening a second connection.
         if let currentIndex = activeIndex, excluded.contains(currentIndex) == false {
             probeVerifiedIndex = nil
+            try await refreshActiveConnectorIfNeeded(at: currentIndex)
             return currentIndex
         }
         for index in orderedIndices {
@@ -2463,30 +2471,7 @@ extension RoutedServerAdminForwarding {
     }
 }
 
-extension RoutedSubsonicConnector: RoutedServerAdminForwarding {}
-extension RoutedMediaServerConnector: RoutedServerAdminForwarding {}
-
-protocol RoutedServerSongPathForwarding: RoutedConnectorProxy, ServerSongPathProvidingConnector {}
-
-extension RoutedServerSongPathForwarding {
-    func fetchServerFilePath(for path: String) async throws -> String? {
-        try await routing.withRead { connector in
-            guard let provider = connector as? any ServerSongPathProvidingConnector else { return nil }
-            return try await provider.fetchServerFilePath(for: path)
-        }
-    }
-}
-
-extension RoutedSubsonicConnector: RoutedServerSongPathForwarding {}
-extension RoutedMediaServerConnector: RoutedServerSongPathForwarding {}
-extension RoutedFnMusicConnector: RoutedServerSongPathForwarding {}
-extension RoutedDaoLiYuConnector: RoutedServerSongPathForwarding {}
-extension RoutedAudiobookshelfConnector: RoutedServerSongPathForwarding {}
-extension RoutedTingReaderConnector: RoutedServerSongPathForwarding {}
-extension RoutedSongloftConnector: RoutedServerSongPathForwarding {}
-extension RoutedSynologyAudioStationConnector: RoutedServerSongPathForwarding {}
-
-private struct RoutedSubsonicConnector: RoutedConnectorProxy, NetworkAdaptiveTranscodingConnector,
+struct RoutedSubsonicConnector: RoutedConnectorProxy, NetworkAdaptiveTranscodingConnector,
     RefreshingMetadataSongConnector, TemporaryAudioProcessingConnector,
     ServerCatalogChangeDetectingConnector, ServerCatalogScanRequestingConnector, ServerSongSearchingConnector,
     ServerCatalogEnrichingConnector, ResumablePagedSongCatalogConnector, CatalogDriftReportingConnector, ServerRatingObservingConnector,
@@ -2948,7 +2933,7 @@ struct RoutedFnMusicConnector: RoutedConnectorProxy, RefreshingMetadataSongConne
     }
 }
 
-private struct RoutedDaoLiYuConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedDaoLiYuConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
     ServerLyricsConnector, ServerScrobblingConnector, ServerPlaylistConnector, ServerPlaylistAppendingConnector,
     ServerCatalogChangeDetectingConnector, CatalogDriftReportingConnector, ServerSongSearchingConnector {
     let sourceID: String
@@ -3007,7 +2992,7 @@ private struct RoutedDaoLiYuConnector: RoutedConnectorProxy, RefreshingMetadataS
     }
 }
 
-private struct RoutedAudiobookshelfConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedAudiobookshelfConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
     ServerLibraryListingConnector, ServerCatalogChangeDetectingConnector, CatalogDriftReportingConnector,
     ServerListeningProgressConnector, ServerChapterProvidingConnector, ServerTranscriptFileConnector, ServerPodcastNotesConnector {
     let sourceID: String
@@ -3110,7 +3095,7 @@ private struct RoutedAudiobookshelfConnector: RoutedConnectorProxy, RefreshingMe
     }
 }
 
-private struct RoutedTingReaderConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedTingReaderConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
     ServerLibraryListingConnector, ServerCatalogChangeDetectingConnector, ServerListeningProgressConnector,
     ServerPlaylistConnector, ServerBookFavoriteConnector, RemoteFileSizeProvidingConnector, TingReaderProgressConnector,
     ServerSpokenWordIntroOutroConnector {
@@ -3228,7 +3213,7 @@ private struct RoutedTingReaderConnector: RoutedConnectorProxy, RefreshingMetada
     }
 }
 
-private struct RoutedSongloftConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedSongloftConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
     ServerLyricsConnector, ServerPlaylistConnector, ServerPlaylistAppendingConnector, ServerFavoriteConnector,
     ServerScrobblingConnector, ServerRadioConnector, ServerRadioStreamResolvingConnector,
     ServerCatalogChangeDetectingConnector, CatalogDriftReportingConnector, ServerSongSearchingConnector {
@@ -3318,7 +3303,7 @@ private struct RoutedSongloftConnector: RoutedConnectorProxy, RefreshingMetadata
 /// 群晖 Audio Station 的多路由包装。能力发现都走 `as?`,这里漏转发一个协议,
 /// 那项功能就会在「内网 + QuickConnect」这种配置下静默失效 —— 与
 /// `SynologyAudioStationSource` 遵循的协议逐一对应。
-private struct RoutedSynologyAudioStationConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedSynologyAudioStationConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
     ServerLyricsConnector, ServerPlaylistConnector, ServerPlaylistCreatingConnector, ServerRatingConnector,
     ServerRadioConnector,
     ServerCatalogChangeDetectingConnector, CatalogDriftReportingConnector, ServerRatingObservingConnector,
@@ -3395,7 +3380,7 @@ private struct RoutedSynologyAudioStationConnector: RoutedConnectorProxy, Refres
     }
 }
 
-private struct RoutedMediaServerConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedMediaServerConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
     MediaServerWritebackConnector, ServerLyricsConnector, ServerPlaylistConnector, ServerPlaylistDescriptionConnector, ServerPlaylistCreatingConnector,
     ServerFavoriteConnector, IncrementalSongCatalogConnector,
     ServerRadioConnector, ServerRadioStreamResolvingConnector, ServerListeningStatsConnector,
@@ -3799,6 +3784,7 @@ final class SourceManager {
     /// so it never has to list a directory or scan the library twice.
     @ObservationIgnored private var legacyAudioCachePresenceBySourceID: [String: Bool] = [:]
     @ObservationIgnored private var adoptableLegacyAudioCacheBySourceID: [String: [String: Bool]] = [:]
+    @ObservationIgnored var lastQuarantinedAudioCachePruneAt: Date?
     /// 路径迁移的串行链: 相继两次位置变更通知必须按顺序落盘。
     @ObservationIgnored private var pathKeyedReconcileTask: Task<Void, Never>?
     /// 当前迁移批次占用的目标相对路径。迁移会连带删掉目标旁边的
@@ -4327,14 +4313,7 @@ extension SourceManager {
             )
         }
 
-        let routedCandidates = configuredCandidates.map { candidate in
-            RoutedConnectorCandidate(
-                kind: candidate.kind,
-                endpoint: candidate.endpoint,
-                connector: directConnector(for: source.applyingConnectionCandidate(candidate)),
-                resolve: palveniConnectConnectorResolver(for: source, candidate: candidate)
-            )
-        }
+        let routedCandidates = configuredCandidates.map { routedConnectorCandidate(for: source, candidate: $0) }
         // 只剩隧道一条时也要经路由器:它的连接器要等拿到端口才建得出来。
         guard routedCandidates.count > 1 || routedCandidates[0].resolve != nil else {
             return RoutedConnectorBuild(
@@ -4725,6 +4704,7 @@ extension SourceManager {
     func diagnoseAllConnections(
         source: MusicSource,
         endpointProbe: @escaping SourceNetworkFailurePolicy.EndpointProbe = SourceConnectionPreflight.check,
+        palveniConnectPorts: any PalveniConnectDiagnosticEndpointOpening = PalveniConnectEndpointPool.shared,
         onProgress: @MainActor (SourceDiagnosticProgress) -> Void
     ) async -> SourceDiagnosticReport {
         let startedAt = Date()
@@ -4759,7 +4739,7 @@ extension SourceManager {
         }
 
         func perform(
-            _ title: String,
+            _ title: String, routeKind: SourceConnectionCandidateKind? = nil,
             operation: @Sendable () async throws -> SourceDiagnosticCheck
         ) async -> Bool {
             let id = UUID()
@@ -4779,7 +4759,7 @@ extension SourceManager {
                 wasCancelled = OperationCancellationPolicy.isCancellation(error)
                 result = wasCancelled
                     ? SourceDiagnosticCheck(status: .skipped, title: title, message: String(localized: "source_diag_cancelled"))
-                    : diagnosticCheck(for: error, source: source, title: title)
+                    : diagnosticCheck(for: error, source: source, title: title, routeKind: routeKind)
             }
             progress.checks[index] = SourceDiagnosticCheck(
                 id: id, status: result.status, title: title, message: result.message, suggestion: result.suggestion
@@ -4842,10 +4822,11 @@ extension SourceManager {
             }
 
             let connectCandidate = await palveniConnectDiagnosticCandidate(
-                for: candidate, source: source, available: &available, title: title, perform: perform, skip: skip
+                for: candidate, source: source, ports: palveniConnectPorts,
+                available: &available, title: title, perform: { await perform($0, operation: $1) }, skip: skip
             )
             let loginTitle = title(String(localized: "source_diag_login_title"))
-            let connector: (any MusicSourceConnector)?
+            var connector: (any MusicSourceConnector)?
             if available {
                 let temporary = self.connector(for: source, cache: false, diagnosticCandidate: connectCandidate)
                 connector = temporary
@@ -4872,19 +4853,17 @@ extension SourceManager {
                     }
                 }
                 if available && !Task.isCancelled && !wasCancelled {
-                    available = await perform(loginTitle) {
-                        do {
-                            try await Self.withTimeout(seconds: timeout) { try await temporary.connect() }
-                        } catch {
-                            guard !OperationCancellationPolicy.isCancellation(error),
-                                  await SSLTrustStore.shared.handleSSLErrorIfNeeded(error) else { throw error }
-                            try Task.checkCancellation()
-                            try await Self.withTimeout(seconds: timeout) { try await temporary.connect() }
-                        }
+                    let holder = DiagnosticConnectorHolder(temporary)
+                    available = await perform(loginTitle, routeKind: candidate?.kind) {
+                        try await self.connectDiagnosticCandidate(
+                            holder: holder, source: source, candidate: candidate,
+                            resolvedCandidate: connectCandidate, timeout: timeout, ports: palveniConnectPorts
+                        )
                         return SourceDiagnosticCheck(
                             status: .passed, title: loginTitle, message: String(localized: "source_diag_connection_ok")
                         )
                     }
+                    connector = await holder.current
                 } else if !wasCancelled && !Task.isCancelled {
                     await skip(loginTitle)
                 }
@@ -4926,7 +4905,7 @@ extension SourceManager {
                 let detail = source.type.scansEntireLibrary ? stage : directory.map { "\(stage) · \($0)" } ?? stage
                 let stageTitle = title(detail)
                 guard connected, let connector else { await skip(stageTitle); continue }
-                let readable = await perform(stageTitle) {
+                let readable = await perform(stageTitle, routeKind: candidate?.kind) {
                     let count = try await Self.withTimeout(seconds: 20) {
                         if let audioStation = connector as? SynologyAudioStationSource {
                             return try await audioStation.diagnosticLibraryItemCount()
@@ -4952,7 +4931,7 @@ extension SourceManager {
                 let downloadTitle = title(String(localized: "source_diag_download_title"))
                 if available, let prober = connector as? any SourceDiagnosticDownloadProbing {
                     let probeRoots = roots
-                    _ = await perform(downloadTitle) {
+                    _ = await perform(downloadTitle, routeKind: candidate?.kind) {
                         let found = try await Self.withTimeout(seconds: 20) {
                             try await prober.diagnosticDownloadProbe(roots: probeRoots)
                         }
@@ -5183,7 +5162,7 @@ extension SourceManager {
         retireConnectorAsynchronously(connector)
     }
 
-    private func retireConnectorAsynchronously(_ connector: any MusicSourceConnector) {
+    func retireConnectorAsynchronously(_ connector: any MusicSourceConnector) {
         Task.detached(priority: .utility) {
             await connector.disconnect()
         }
@@ -5421,17 +5400,15 @@ extension SourceManager {
         }
     }
 
-    private func diagnosticCheck(for error: Error, source: MusicSource, title: String) -> SourceDiagnosticCheck {
-        let advice = Self.advice(for: error, source: source)
-        return SourceDiagnosticCheck(
-            status: .failed,
-            title: title,
-            message: advice.message,
-            suggestion: advice.suggestion
-        )
+    private func diagnosticCheck(
+        for error: Error, source: MusicSource, title: String, routeKind: SourceConnectionCandidateKind? = nil
+    ) -> SourceDiagnosticCheck {
+        let advice = Self.palveniConnectDiagnosticAdvice(for: error, source: source, routeKind: routeKind)
+            ?? Self.advice(for: error, source: source)
+        return SourceDiagnosticCheck(status: .failed, title: title, message: advice.message, suggestion: advice.suggestion)
     }
 
-    private static func advice(for error: Error, source: MusicSource) -> SourceDiagnosticAdvice {
+    static func advice(for error: Error, source: MusicSource) -> SourceDiagnosticAdvice {
         if let failure = error as? HTTPResponseFailure {
             if failure.isRateLimited || failure.statusCode == 429 || (failure.retryAfter ?? 0) > 0 {
                 return advice(for: CloudDriveError.rateLimited, source: source)
@@ -5689,7 +5666,7 @@ extension SourceManager {
         SourceDiagnosticAdvice(
             title: String(localized: "source_diag_advice_timeout_title"),
             message: String(localized: "source_diag_advice_timeout_message"),
-            suggestion: String(localized: "source_diag_advice_timeout_suggestion")
+            suggestion: String(localized: "source_diag_advice_timeout_suggestion"), kind: .timeout
         )
     }
 
@@ -5697,7 +5674,7 @@ extension SourceManager {
         SourceDiagnosticAdvice(
             title: String(localized: "source_diag_advice_network_title"),
             message: String(localized: "source_diag_advice_network_message"),
-            suggestion: String(localized: "source_diag_advice_network_suggestion")
+            suggestion: String(localized: "source_diag_advice_network_suggestion"), kind: .network
         )
     }
 
@@ -5725,7 +5702,7 @@ extension SourceManager {
         value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
-    private nonisolated static func withTimeout<T: Sendable>(
+    nonisolated static func withTimeout<T: Sendable>(
         seconds: TimeInterval,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
@@ -7797,6 +7774,7 @@ extension SourceManager {
                 currentSignature: currentSignature
             )
             guard quarantined else { return .retry }
+            scheduleQuarantinedAudioCachePrune(priority: .utility)
             guard (audioCacheScopeGenerationBySourceID[sourceID] ?? 0) == generation else {
                 return .finishedBlocked
             }
@@ -13698,30 +13676,6 @@ extension SourceManager {
         return result
     }
 
-    /// 音乐源换了账号或音乐目录后, 原来那份音频缓存整体搬进隔离区留着
-    /// (`AudioCacheManager.quarantineSourceCacheDirectoryIfReady`), 之后不再读取。
-    func quarantinedAudioCacheSize() async -> Int64 {
-        let root = AudioCacheManager.quarantineDirectoryURL
-        return await Task.detached(priority: .utility) {
-            Self.allocatedFileBytes(under: root)
-        }.value
-    }
-
-    @discardableResult
-    func clearQuarantinedAudioCache() async -> (freedBytes: Int64, failedCount: Int) {
-        let root = AudioCacheManager.quarantineDirectoryURL
-        let result = await Task.detached(priority: .utility) {
-            let removed = Self.removeFiles(under: root, protectedPaths: [])
-            // 隔离记录是一组组的目录(metadata.json + payload), 没有别人往里写, 整个删掉。
-            if removed.failedCount == 0 {
-                try? FileManager.default.removeItem(at: root)
-            }
-            return removed
-        }.value
-        plog("🧹 clearQuarantinedAudioCache: freed \(result.freedBytes / 1024 / 1024)MB, failed=\(result.failedCount)")
-        return result
-    }
-
     /// 目录下全部普通文件占的磁盘空间, 隐藏文件也算。
     nonisolated static func allocatedFileBytes(under directory: URL) -> Int64 {
         let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey]
@@ -18196,7 +18150,7 @@ extension SourceManager {
         }
         try MusicSourceSecurityRevision.commitChange(for: sourceID)
         credentialChangesInProgress.remove(sourceID)
-        FnConnectGatewayCredentialStore.invalidateSession(forSourceID: sourceID)
+        SourceCredentialCommitEffects.didCommit(sourceID: sourceID)
         audioCacheSourceConfigurationsDidChange([sourceID])
     }
 

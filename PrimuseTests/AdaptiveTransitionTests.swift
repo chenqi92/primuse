@@ -381,6 +381,7 @@ final class AdaptiveTransitionTests: XCTestCase {
     private struct Crossing {
         var arrivedByGaplessBoundary: Bool
         var committedCrossfade: Bool
+        var transcodePlan: SourceTranscodePlan = .original
         /// Uptime and song clock when the song before the last one began to play.
         var outgoingStart: (uptime: TimeInterval, clock: TimeInterval) = (0, 0)
         var volumes: [(outgoing: Float, incoming: Float, songTime: TimeInterval, uptime: TimeInterval)]
@@ -398,6 +399,7 @@ final class AdaptiveTransitionTests: XCTestCase {
         _ queue: [Song],
         settings: PlaybackSettingsStore,
         directory: URL,
+        sourceManager: SourceManager? = nil,
         before: (AudioPlayerService) -> Void = { _ in }
     ) async throws -> Crossing {
         let first = try XCTUnwrap(queue.first)
@@ -414,6 +416,7 @@ final class AdaptiveTransitionTests: XCTestCase {
             ScrobbleService.shared.isSuspended = scrobbleWasSuspended
         }
         let player = AudioPlayerService(
+            sourceManager: sourceManager,
             playbackSettings: settings,
             playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("\(UUID().uuidString).json"))
         )
@@ -459,6 +462,7 @@ final class AdaptiveTransitionTests: XCTestCase {
         return Crossing(
             arrivedByGaplessBoundary: crossing.arrivedByGaplessBoundary,
             committedCrossfade: crossing.committedCrossfade,
+            transcodePlan: player.activeTranscodePlan,
             outgoingStart: outgoingStart,
             volumes: log.samples
         )
@@ -768,5 +772,220 @@ final class AdaptiveTransitionTests: XCTestCase {
         XCTAssertLessThan(startedAt, 3.4)
         // Linear: the two levels add up to one all the way through.
         XCTAssertTrue(volumes.allSatisfy { abs($0.outgoing + $0.incoming - 1) < 0.05 })
+    }
+
+    // MARK: - Uncached range-streamed crossfades (FnMusic / cloud sources)
+
+    func testUncachedFnMusicTracksCrossfadeAndRunSavedTransitionsOverRangeStreaming() async throws {
+        #if targetEnvironment(simulator) || os(macOS)
+        let directory = try temporaryDirectory()
+        let firstFile = try writeFile("fn-a", in: directory, seconds: 5, container: "flac") { _ in self.db(-14) }
+        let secondFile = try writeFile("fn-b", in: directory, seconds: 8, container: "flac") { _ in self.db(-14) }
+        let firstBytes = try Data(contentsOf: firstFile)
+        let secondBytes = try Data(contentsOf: secondFile)
+
+        let sourceID = "fnmusic-\(UUID().uuidString)"
+        let source = MusicSource(id: sourceID, name: "Feiniu", type: .fnMusic, host: "192.168.1.20", port: 5666)
+        let connector = RangeOnlyFnMusicFixtureConnector(
+            sourceID: sourceID,
+            files: ["/track/a.flac": firstBytes, "/track/b.flac": secondBytes]
+        )
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let first = Song(
+            id: "fn-1-\(sourceID)", title: "Harbour Departure", duration: 5,
+            fileFormat: .flac, filePath: "/track/a.flac", sourceID: sourceID, fileSize: Int64(firstBytes.count)
+        )
+        let second = Song(
+            id: "fn-2-\(sourceID)", title: "Morning Ferry", duration: 8,
+            fileFormat: .flac, filePath: "/track/b.flac", sourceID: sourceID, fileSize: Int64(secondBytes.count)
+        )
+        addTeardownBlock {
+            CloudPlaybackSource.cancelSessions(sourceID: sourceID)
+            for song in [first, second] {
+                let target = manager.cacheURL(for: song)
+                try? FileManager.default.removeItem(at: target)
+                try? FileManager.default.removeItem(atPath: target.path + ".partial")
+                try? FileManager.default.removeItem(atPath: target.path + ".partial" + CloudPlaybackSource.prewarmMarkerSuffix)
+            }
+        }
+        XCTAssertNil(manager.cachedPlaybackURL(for: second), "No complete local cache exists before playback.")
+
+        let store = try savedStore()
+        store.save(
+            SavedSongTransition(blendStart: 2.2, incomingStart: 2.0, blendLength: 1.2, curve: .linear),
+            from: first, to: second
+        )
+        let settings = try playbackSettings(mode: .fixed)
+        settings.audioCacheEnabled = true
+        settings.prewarmQueueCount = 1
+
+        let crossing = try await cross([first, second], settings: settings, directory: directory, sourceManager: manager) { player in
+            player.playbackMetadataSourceType = { _ in .fnMusic }
+            player.transitionBoundary.savedTransitionStoreOverride = store
+        }
+        XCTAssertTrue(crossing.committedCrossfade, "Uncached Feiniu songs must crossfade over range streaming.")
+        XCTAssertFalse(crossing.volumes.isEmpty, "The saved transition ramp must have run.")
+        XCTAssertFalse(manager.hasLiveStreamingSession(for: first), "Outgoing session is finalized after teardown.")
+        XCTAssertFalse(manager.hasLiveStreamingSession(for: second), "Incoming session is finalized after teardown.")
+        #else
+        throw XCTSkip("Plays real audio; runs on the simulator and the Mac.")
+        #endif
+    }
+
+    func testUncachedFnMusicManualSkipCrossfadesOnceStandbyStreamIsPrepared() async throws {
+        #if targetEnvironment(simulator) || os(macOS)
+        _ = AppServices.shared
+        await Task.yield()
+        let directory = try temporaryDirectory()
+        let firstFile = try writeFile("fn-m1", in: directory, seconds: 10, container: "flac") { _ in self.db(-14) }
+        let secondFile = try writeFile("fn-m2", in: directory, seconds: 10, container: "flac") { _ in self.db(-14) }
+        let firstBytes = try Data(contentsOf: firstFile)
+        let secondBytes = try Data(contentsOf: secondFile)
+
+        let sourceID = "fnmusic-manual-\(UUID().uuidString)"
+        let source = MusicSource(id: sourceID, name: "Feiniu", type: .fnMusic, host: "192.168.1.21", port: 5666)
+        let connector = RangeOnlyFnMusicFixtureConnector(
+            sourceID: sourceID,
+            files: ["/track/m1.flac": firstBytes, "/track/m2.flac": secondBytes]
+        )
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let first = Song(
+            id: "fn-m1-\(sourceID)", title: "Dockside", duration: 10,
+            fileFormat: .flac, filePath: "/track/m1.flac", sourceID: sourceID, fileSize: Int64(firstBytes.count)
+        )
+        let second = Song(
+            id: "fn-m2-\(sourceID)", title: "Open Water", duration: 10,
+            fileFormat: .flac, filePath: "/track/m2.flac", sourceID: sourceID, fileSize: Int64(secondBytes.count)
+        )
+        let historyWasSuspended = PlayHistoryStore.shared.isRecordingSuspended
+        let scrobbleWasSuspended = ScrobbleService.shared.isSuspended
+        PlayHistoryStore.shared.isRecordingSuspended = true
+        ScrobbleService.shared.isSuspended = true
+        let settings = try playbackSettings(mode: .fixed)
+        settings.audioCacheEnabled = true
+        settings.prewarmQueueCount = 1
+        let player = AudioPlayerService(
+            sourceManager: manager,
+            playbackSettings: settings,
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("\(UUID().uuidString).json"))
+        )
+        addTeardownBlock {
+            player.stop()
+            PlayHistoryStore.shared.isRecordingSuspended = historyWasSuspended
+            ScrobbleService.shared.isSuspended = scrobbleWasSuspended
+            CloudPlaybackSource.cancelSessions(sourceID: sourceID)
+            for song in [first, second] {
+                let target = manager.cacheURL(for: song)
+                try? FileManager.default.removeItem(at: target)
+                try? FileManager.default.removeItem(atPath: target.path + ".partial")
+                try? FileManager.default.removeItem(atPath: target.path + ".partial" + CloudPlaybackSource.prewarmMarkerSuffix)
+            }
+        }
+        player.playbackMetadataSourceType = { _ in .fnMusic }
+        player.audioEngine.setVolume(0, persist: false)
+        player.setQueue([first, second])
+        player.shuffleEnabled = false
+        player.repeatMode = .off
+
+        await player.play(song: first)
+        let deadline = Date().addingTimeInterval(15)
+        while (player.preparedStart?.song.id != second.id || !player.audioEngine.isActuallyPlaying),
+              Date() < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(player.preparedStart?.song.id, second.id, "Queue prefetch opened the standby stream.")
+        XCTAssertNil(manager.cachedPlaybackURL(for: second), "Only a sparse seed exists, not a complete file.")
+
+        let target = try XCTUnwrap(player.manualNextTraversalTarget())
+        let outcome = await player.crossfadeToManualNeighbour(target, rule: .manualNext)
+        XCTAssertEqual(outcome, .committed, "Manual skip adopted the standby stream instead of hard-cutting.")
+        XCTAssertEqual(player.currentSong?.id, second.id)
+        let settle = Date().addingTimeInterval(5)
+        while player.isCrossfading, Date() < settle { try await Task.sleep(for: .milliseconds(20)) }
+        player.stop()
+        XCTAssertFalse(manager.hasLiveStreamingSession(for: first))
+        XCTAssertFalse(manager.hasLiveStreamingSession(for: second))
+        #else
+        throw XCTSkip("Plays real audio; runs on the simulator and the Mac.")
+        #endif
+    }
+
+    func testPrefetchedNavidromeTranscodeCrossfadesAndUpdatesActiveTranscodePlan() async throws {
+        #if targetEnvironment(simulator) || os(macOS)
+        let directory = try temporaryDirectory()
+        let firstURL = try tone("nv-a", in: directory, seconds: 5)
+        let wavForTranscode = try writeFile("nv-b-src", in: directory, seconds: 7) { _ in self.db(-14) }
+        let sourceID = "navidrome-\(UUID().uuidString)"
+        let source = MusicSource(id: sourceID, name: "Navidrome", type: .navidrome, host: "navidrome.example.com", port: 443, useSsl: true)
+        let connector = RangeOnlyFnMusicFixtureConnector(sourceID: sourceID, files: [:], servesAdaptiveTranscodeURL: true)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let first = Song(id: "nv-1-\(sourceID)", title: "Station One", duration: 5, fileFormat: .wav, filePath: firstURL.path, sourceID: "local-fixture")
+        let second = Song(id: "nv-2-\(sourceID)", title: "Transcoded Next", duration: 7, fileFormat: .wma, filePath: "track-wma-2", sourceID: sourceID, fileSize: 20_000_000)
+
+        let expectedPlan = await manager.transcodePlan(for: second)
+        let bitRate = try XCTUnwrap(expectedPlan.transcodedBitRateKbps)
+        let format = expectedPlan.transcodedFormat ?? .mp3
+        let encoded = try await OfflineAudioCompactor.encode(
+            original: wavForTranscode, originalByteCount: 600_000, targetKbps: bitRate, format: format, expectedDuration: 7
+        )
+        let targetTranscodeURL = manager.adaptiveTranscodeFileURL(for: second, bitRateKbps: bitRate, format: format)
+        try? FileManager.default.removeItem(at: targetTranscodeURL)
+        try FileManager.default.moveItem(at: encoded.url, to: targetTranscodeURL)
+        addTeardownBlock { try? FileManager.default.removeItem(at: targetTranscodeURL) }
+
+        let store = try savedStore()
+        store.save(SavedSongTransition(blendStart: 2.2, incomingStart: 1.5, blendLength: 1.2, curve: .linear), from: first, to: second)
+        let crossing = try await cross([first, second], settings: try playbackSettings(mode: .fixed), directory: directory, sourceManager: manager) { player in
+            player.playbackMetadataSourceType = { $0 == "local-fixture" ? .local : .navidrome }
+            player.transitionBoundary.savedTransitionStoreOverride = store
+        }
+        XCTAssertTrue(crossing.committedCrossfade, "Prefetched adaptive transcodes must crossfade cleanly.")
+        XCTAssertEqual(crossing.transcodePlan, expectedPlan, "Crossfade commit updates activeTranscodePlan for badges and seeking.")
+        #else
+        throw XCTSkip("Plays real audio; runs on the simulator and the Mac.")
+        #endif
+    }
+}
+
+private final class RangeOnlyFnMusicFixtureConnector: NetworkAdaptiveTranscodingConnector, @unchecked Sendable {
+    let sourceID: String
+    private let files: [String: Data]
+    private let servesAdaptiveTranscodeURL: Bool
+
+    init(sourceID: String, files: [String: Data], servesAdaptiveTranscodeURL: Bool = false) {
+        self.sourceID = sourceID
+        self.files = files
+        self.servesAdaptiveTranscodeURL = servesAdaptiveTranscodeURL
+    }
+
+    func connect() async throws {}
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+    func streamingURL(for path: String) async throws -> URL? { nil }
+    func streamingURL(for path: String, transcode plan: SourceTranscodePlan) async throws -> URL? {
+        guard servesAdaptiveTranscodeURL, let bitRate = plan.transcodedBitRateKbps else { return nil }
+        var components = URLComponents(string: "https://navidrome.example.com/rest/stream.view")!
+        components.queryItems = [
+            .init(name: "id", value: path),
+            .init(name: "format", value: (plan.transcodedFormat ?? .mp3).rawValue),
+            .init(name: "maxBitRate", value: String(bitRate)),
+            .init(name: SourceStreamQuery.adaptive, value: "1")
+        ]
+        return components.url
+    }
+    func localURL(for path: String) async throws -> URL {
+        // Real FnMusic range playback never needs a complete download first.
+        throw SourceError.fileNotFound(path)
+    }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func fetchRange(path: String, offset: Int64, length: Int64, priority: RangeFetchPriority) async throws -> Data {
+        guard let bytes = files[path], length > 0, offset >= 0, offset < bytes.count else { return Data() }
+        let end = min(bytes.count, Int(offset + length))
+        return bytes.subdata(in: Int(offset)..<end)
     }
 }

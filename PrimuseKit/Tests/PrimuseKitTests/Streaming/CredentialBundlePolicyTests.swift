@@ -288,4 +288,70 @@ struct CloudPlaybackCredentialRecoveryPolicyTests {
             for: .missingCredential, previous: nil, refreshed: SourceCredential()
         ))
     }
+
+    @Test("Upserting one source keeps other entries and the relay")
+    func upsertReplacesOnlyTheChangedSource() {
+        let relay = RelayEndpoint(host: "192.0.2.1", port: 8765, token: "relay")
+        let current = CredentialBundle(
+            version: 3,
+            entries: [
+                "cloud": CredentialEntry(token: "old-access", refreshToken: "old-refresh", extra: ["drive_id": "d"]),
+                "nas": CredentialEntry(username: "u", password: "p"),
+            ],
+            relay: relay
+        )
+        let fresh = CredentialEntry(token: "new-access", refreshToken: "new-refresh", clientID: "cid")
+        let updated = CredentialBundlePolicy.upserting(sourceID: "cloud", entry: fresh, in: current)
+        #expect(updated.entries["cloud"] == fresh)
+        #expect(updated.entries["nas"] == current.entries["nas"])
+        #expect(updated.relay == relay)
+        #expect(updated.version == 3)
+
+        let added = CredentialBundlePolicy.upserting(sourceID: "new", entry: CredentialEntry(password: "x"), in: current)
+        #expect(added.entries.count == 3)
+    }
+
+    @Test("Upserting an empty entry removes only that source")
+    func upsertEmptyRemovesEntry() {
+        let current = CredentialBundle(entries: [
+            "guest": CredentialEntry(password: "old"),
+            "other": CredentialEntry(password: "keep"),
+        ])
+        let cleared = CredentialBundlePolicy.upserting(sourceID: "guest", entry: CredentialEntry(username: "only-name"), in: current)
+        #expect(cleared.entries["guest"] == nil)
+        #expect(cleared.entries["other"]?.password == "keep")
+        let removed = CredentialBundlePolicy.upserting(sourceID: "guest", entry: nil, in: current)
+        #expect(removed == cleared)
+        let untouched = CredentialBundlePolicy.upserting(sourceID: "absent", entry: nil, in: current)
+        #expect(untouched == current)
+    }
+
+    @Test("Pushing a changed credential respects sync switches and source state")
+    func pushPolicyGates() {
+        let cloud = MusicSource(name: "Drive", type: .pan115)
+        #expect(CredentialBundlePushPolicy.shouldPush(
+            source: cloud, credentialsSyncEnabled: true, optedOut: false, isTestProcess: false
+        ))
+        #expect(!CredentialBundlePushPolicy.shouldPush(
+            source: cloud, credentialsSyncEnabled: false, optedOut: false, isTestProcess: false
+        ))
+        #expect(!CredentialBundlePushPolicy.shouldPush(
+            source: cloud, credentialsSyncEnabled: true, optedOut: true, isTestProcess: false
+        ))
+        #expect(!CredentialBundlePushPolicy.shouldPush(
+            source: cloud, credentialsSyncEnabled: true, optedOut: false, isTestProcess: true
+        ))
+        #expect(!CredentialBundlePushPolicy.shouldPush(
+            source: nil, credentialsSyncEnabled: true, optedOut: false, isTestProcess: false
+        ))
+        var deleted = cloud
+        deleted.isDeleted = true
+        #expect(!CredentialBundlePushPolicy.shouldPush(
+            source: deleted, credentialsSyncEnabled: true, optedOut: false, isTestProcess: false
+        ))
+        let local = MusicSource(name: "Local", type: .local)
+        #expect(!CredentialBundlePushPolicy.shouldPush(
+            source: local, credentialsSyncEnabled: true, optedOut: false, isTestProcess: false
+        ))
+    }
 }

@@ -3052,8 +3052,8 @@ private struct SourceAutoRefreshCapsule: View {
         let refresh = AppServices.shared.serverCatalogAutoRefresh
         let isOn = refresh.isEnabled(for: source.id)
         let isOffline = sourceManager.isSourceManuallyOffline(source)
-        let interval = Duration.seconds(refresh.refreshInterval(for: source.id).timeInterval)
-            .formatted(.units(allowed: [.hours], width: .abbreviated))
+        let currentInterval = refresh.refreshInterval(for: source.id)
+        let interval = currentInterval.isOnAppOpen ? String(localized: "source_auto_refresh_on_app_open") : Duration.seconds(currentInterval.timeInterval).formatted(.units(allowed: [.hours], width: .abbreviated))
         let title = isOn
             ? "\(String(localized: "server_auto_refresh")) \(interval)"
             : String(localized: "server_auto_refresh")

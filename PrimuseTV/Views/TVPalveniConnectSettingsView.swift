@@ -369,12 +369,27 @@ struct TVPalveniConnectSettingsView: View {
         }
     }
 
+    /// 音乐源页的入口只留一句话,它是什么、怎么部署写在这里;电视打不开网页,开源仓库的地址直接写出来。
     private var sideNotes: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(String(localized: "palveni_connect_mac_subtitle"))
+            Text(String(localized: "palveni_connect_sources_footer"))
                 .tvFont(.meta)
                 .foregroundStyle(TVColor.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Label(
+                    String(localized: "palveni_connect_open_source"),
+                    systemImage: "chevron.left.forwardslash.chevron.right"
+                )
+                .tvFont(.meta, weight: .semibold)
+                .foregroundStyle(TVColor.textMuted)
+                Text(verbatim: TVPalveniConnectSourcesLabel.repository)
+                    .tvFont(.meta, weight: .semibold)
+                    .foregroundStyle(TVColor.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            Rectangle().fill(TVColor.divider).frame(height: 1)
             Text(String(localized: "palveni_connect_add_node_footer"))
                 .tvFont(.meta)
                 .foregroundStyle(TVColor.textFaint)

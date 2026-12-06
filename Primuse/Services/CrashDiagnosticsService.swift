@@ -114,7 +114,13 @@ final class CrashDiagnosticsService: NSObject {
         let now = Date()
         if let last = lastMemoryPressureHandledAt, now.timeIntervalSince(last) < 5 { return }
         lastMemoryPressureHandledAt = now
-        plog("🧠 memory pressure \(level); dropping decoded artwork and backdrop caches")
+        // 被回收前的最后一行要能看出当时占了多少:后台被系统回收不留崩溃报告,日志里只剩这一行。
+        #if os(iOS)
+        let footprint = LaunchDiagnostics.memoryFootprintBytes().map { "\($0 / 1_048_576)" } ?? "?"
+        #else
+        let footprint = MacDiagnosticsMetrics.memoryFootprintBytes().map { "\($0 / 1_048_576)" } ?? "?"
+        #endif
+        plog("🧠 memory pressure \(level) footprintMB=\(footprint); dropping decoded artwork and backdrop caches")
         crashLog.notice("Memory pressure \(level, privacy: .public); dropping decoded artwork and backdrop caches")
         CachedArtworkView.purgeDecodedImageCache()
         // 播放页背景位图(最多 96 MB)以前告警时也不放; 盘上有原图, 再打开播放页时重新解。

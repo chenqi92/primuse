@@ -418,7 +418,7 @@ actor AudioCacheManager {
     /// 把离线下载的入口链回来。
     private let cacheIntactMarkerURL: URL
     private let quarantineBasePath: URL
-    /// 隔离区没有读回逻辑, 只在存储管理里显示占用、由用户清除。
+    /// 隔离区没有读回逻辑，只在存储管理里显示占用、由用户清除；超过保留期或同源产生新隔离记录时自动淘汰。
     nonisolated static var quarantineDirectoryURL: URL {
         FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
             .appendingPathComponent("primuse_audio_cache_quarantine")

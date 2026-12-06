@@ -3902,7 +3902,7 @@
 "music_video_cache" = "Müzik Videosu Önbelleği";
 "music_video_cache_footer" = "Müzik videosu önbelleği, oynattığınız müzik videolarını ve oynatılabilir biçime dönüştürülmüş kopyaları tutar. Bir sonraki oynatmada yeniden indirilir.";
 "audio_cache_quarantine" = "Önceki Hesabın Önbelleği";
-"audio_cache_quarantine_footer" = "Önceki hesabın önbelleği, bir müzik kaynağının hesabı veya müzik klasörü değiştirilmeden önce önbelleğe aldığı sestir. Artık çalmak için kullanılmaz ve temizlenebilir.";
+"audio_cache_quarantine_footer" = "Önceki hesabın önbelleği, bir müzik kaynağının hesabı veya müzik klasörü değiştirilmeden önce önbelleğe aldığı sestir. Artık çalmak için kullanılmaz; 7 gün sonra otomatik temizlenir veya şimdi temizlenebilir.";
 "metadata_status_list_count_format" = "%d etkilenen şarkılar";
 "server_share_kind_artist" = "Sanatçı";
 "smart_limit_footer" = "Sınırsız için boş bırakın. Daha fazla şarkı eşleştiğinde liste sıralama düzenine göre kısaltılır.";
@@ -5811,6 +5811,7 @@
 
 
 "songs_show_column_headers" = "Sütun başlıklarını göster";
+"songs_clickable_artist_album_links" = "Tıklanabilir sanatçı ve albüm bağlantıları";
 "playlist_hide_network_notice" = "Ağ uyarısını gizle";
 "playlist_show_network_notice" = "Ağ uyarısını göster";
 "hide_lyrics_island" = "Şarkı sözü adasını gizle";
@@ -5872,6 +5873,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "Kitaplıklar";
 "server_libraries_footer" = "Sunucudaki her kitaplığın ne içerdiğini seçin. Sesli kitap kitaplıkları rafa gider ve kitap oynatıcıyı kullanır; eşitlenmeyen kitaplıklar sonraki taramada dışarıda bırakılır.";
+"source_content_type_automatic" = "Otomatik";
+"source_content_type_follow_source" = "Kaynakla aynı";
+"source_content_type_footer_automatic" = "Otomatik: türe ve dosya biçimine göre belirlenir. Sesli kitap türündeki ya da .m4b biçimindeki dosyalar sesli kitaplara gider.";
+"source_content_type_footer_forced" = "Müzik, sesli kitap ya da podcast seçersen bu kaynaktaki her şey türü ne olursa olsun öyle sınıflanır. Ayrıca işaretlediğin şarkılar, klasörler ya da kitaplıklar kendi ayarını korur. Diğer aygıtlarınla eşzamanlanır.";
 "server_libraries_loading" = "Kitaplıklar yükleniyor…";
 "server_libraries_unavailable" = "Kitaplıklar yüklenemedi. Bağlantıyı kontrol edip bu sayfayı yeniden açın.";
 "server_libraries_empty" = "Bu sunucuda müzik veya sesli kitap kitaplığı bulunamadı.";
@@ -7551,7 +7556,7 @@
 "player_carousel_title" = "Oynatıcı Atlıkarıncası";
 "player_carousel_subtitle" = "Ses, Keşfet, Sıradaki ve Sahne için oynatıcıyı yana kaydırın";
 "player_carousel_enabled" = "Oynatıcı sayfaları arasında kaydır";
-"player_carousel_footer" = "Açıkken, müzik oynatıcıda kapak görselinin üzerinde sola veya sağa kaydırarak iki yandaki yüzlere geçin. Her yüzün sağ üstündeki büyüt düğmesi ya da iki parmakla açma, o yüzün kendi tam ekranını açar; “Yatayda tam ekran” açıksa cihazı yan çevirmek de aynısını yapar. iPhone ve iPad’de dikey müzik oynatıcıda kullanılabilir.";
+"player_carousel_footer" = "Açıkken, müzik oynatıcıda kapak görselinin üzerinde sola veya sağa kaydırarak iki yandaki yüzlere geçin. Her yüzün sağ üstündeki büyüt düğmesi ya da iki parmakla açma, o yüzün kendi tam ekranını açar; “Yatayda tam ekran” açıksa cihazı yan çevirmek de aynısını yapar. iPhone ve iPad’de dikey müzik oynatıcıda kullanılabilir. Kapalıyken kapak üzerinde sola veya sağa kaydırmak sonraki ya da önceki şarkıya geçer.";
 "player_carousel_leading" = "Sol taraf (sağa kaydırın)";
 "player_carousel_trailing" = "Sağ taraf (sola kaydırın)";
 "player_carousel_order_hint %lld" = "Oynatıcıya en yakın sayfa en üstte listelenir. Her tarafta en fazla %lld sayfa.";
@@ -8502,6 +8507,10 @@
 "intent_podcast_smart_playlist_title" = "Akıllı Podcast Listesini Çal";
 "intent_podcast_smart_playlist_description" = "Öncelik, filtre ve sıralama kurallarına göre akıllı podcast listesini çalar.";
 "intent_podcast_smart_playlist_playing_format" = "%@ akıllı podcast listesi çalınıyor.";
+"chapter_open_link" = "Bölüm Bağlantısını Aç";
+"podcast_search_episodes_prompt" = "Bölümlerde ara";
+"podcast_section_remembered_queue" = "Kaydedilen Sıra";
+"podcast_section_listening_stats" = "Dinleme İstatistikleri";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "Beğeni Simgesi";
@@ -8528,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "Hesabınızın bu düğümü kullanma izni yok.";
 "palveni_connect_error_service_not_granted" = "Düğüm bu hizmeti sizinle paylaşmadı.";
 "palveni_connect_error_not_certified" = "Düğüm yalnızca sahibinin onayladığı aygıtları kabul ediyor.";
+"palveni_connect_error_target_unreachable" = "Düğüm çevrimiçi, ancak düğümdeki bu müzik hizmetine ulaşılamadı.";
 "palveni_connect_error_refused" = "Düğüm bağlantıyı reddetti.";
 "palveni_connect_error_network" = "Palveni Connect üzerinden düğüme ulaşılamadı.";
 "palveni_connect_error_timeout" = "Düğüm zamanında yanıt vermedi.";
@@ -8553,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect bu girişi kabul etmedi. Yeniden deneyin.";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect şu anda bu giriş için hesap oluşturamıyor. Daha sonra yeniden deneyin ya da kullanıcı adı ve parolayla giriş yapın.";
 "palveni_connect_diag_tunnel_suggestion" = "Kaynaklar › Palveni Connect bölümünde bu aygıtın giriş yaptığını ve düğümün çevrimiçi olduğunu kontrol edin.";
+"palveni_connect_diag_service_unreachable" = "Tünel açık, ancak düğümdeki müzik hizmeti bağlantıyı kapattı veya yanıt vermedi.";
+"palveni_connect_diag_service_suggestion" = "Müzik hizmetinin düğümün aygıtında çalıştığından emin olun ve hedef adresi, bağlantı noktasını ve “Tünelde HTTPS Kullan” ayarını kontrol edin.";
 "palveni_connect_diag_tunnel_ok_format" = "%1$@ tüneli açık (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "%@ tüneli açık.";
 "source_diag_palveni_tunnel_title" = "Tünel";
@@ -8563,6 +8575,7 @@
 "palveni_connect_source_sign_in_hint" = "Bu kaynağa her yerden evdeki düğümünüz üzerinden ulaşmak için Kaynaklar sayfasında Palveni Connect’e giriş yapın.";
 "palveni_connect_sources_header" = "Uzaktan Erişim";
 "palveni_connect_sources_footer" = "Dışarıdayken de bu kaynaklara evdeki kendi düğümünüz üzerinden ulaşın. Düğüm NAS’ınızda çalışır, yalnızca belirttiğiniz hizmetleri iletir ve bağlantılar uçtan uca şifrelenir. Kaynaklar önce kendi adreslerini dener, yalnızca onlar başarısız olursa bunu kullanır. Sunucu ve düğüm açık kaynaktır: varsayılan hizmeti kullanın ya da kendinizinkini çalıştırın.";
+"palveni_connect_sources_tv_summary" = "Bu kaynaklara her yerden evdeki Palveni Connect düğümünüz üzerinden ulaşın.";
 "palveni_connect_open_source" = "Kaynak Kodu ve Kurulum Kılavuzu";
 "palveni_connect_manage" = "Yönet…";
 "palveni_connect_source_footer" = "Palveni Connect, bu kaynağın kendi adreslerinden sonra denenir; evdeyken kaynak yerel adresini kullanmaya devam eder.";
@@ -8677,3 +8690,41 @@
 "playlist_server_link_source_unavailable" = "Bu müzik kaynağı kapalı ya da çalma listesi değişikliklerini kabul etmiyor.";
 "playlist_export_csv" = "CSV tablosu";
 "playlist_export_formats_message" = "M3U8 başka oynatıcılarda çalışır. Primuse JSON, listeyi başka bir cihazdaki Primuse'da aynen geri getirir. CSV tablosu tablo uygulamalarında açılır ve başka müzik hizmetlerine taşımak için çalma listesi aktarım araçlarına içe aktarılabilir.";
+"search_enable_server_search" = "Medya Sunucularında Ara";
+"scraper_opensubsonic_desc" = "OpenSubsonic veya Navidrome search3 ile üst verileri, kapakları ve şarkı sözlerini getir";
+"scraper_opensubsonic_reuse_sources" = "Etkin Subsonic / Navidrome kaynaklarını otomatik kullan";
+"scraper_opensubsonic_add_server" = "Sunucu Ekle";
+"scraper_opensubsonic_connected" = "Bağlandı";
+
+"artist_profile_section" = "Sanatçı Profili";
+"artist_profile_setting_title" = "Sanatçı Profilleri";
+"artist_profile_setting_footer" = "Sanatçı sayfalarında MusicBrainz ve Wikidata tabanlı isteğe bağlı Sanatçı Profili bölümünü gösterir. Getirmek için dokunana kadar istek gönderilmez; dokunduğunuzda sanatçıyı eşleştirmek için sanatçı adı ve birkaç albüm adı gönderilir.";
+"artist_profile_fetch" = "Sanatçı Profilini Getir";
+"artist_profile_refresh" = "Sanatçı Profilini Yenile";
+"artist_profile_loading" = "Sanatçı profili getiriliyor…";
+"artist_profile_not_found" = "Eşleşen bir sanatçı profili bulunamadı.";
+"artist_profile_offline_blocked" = "Sanatçı profillerini getirmek için Çevrimdışı Modu kapatın.";
+"artist_profile_network_unavailable" = "Ağ kullanılamıyor. Sanatçı profillerini getirmek için internete bağlanın.";
+"artist_profile_rate_limited" = "MusicBrainz şu anda meşgul. Kısa süre sonra tekrar deneyin.";
+"artist_profile_unreachable" = "MusicBrainz’e ulaşılamadı. Ağ bağlantınızı kontrol edin.";
+"artist_profile_fetch_failed" = "Sanatçı profili şu anda getirilemedi.";
+"artist_profile_members" = "Üyeler";
+"artist_profile_member_of" = "Üyesi Olduğu Gruplar";
+"artist_profile_born_format" = "Doğum %@";
+"artist_profile_active_since_format" = "%@ – Günümüz";
+"artist_entity_person" = "Solo Sanatçı";
+"artist_entity_group" = "Grup";
+"artist_entity_orchestra" = "Orkestra";
+"artist_entity_choir" = "Koro";
+"artist_entity_character" = "Karakter";
+"artist_entity_other" = "Sanatçı";
+"artist_link_official_website" = "Resmi Web Sitesi";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "Yalnızca şarkılar";
+"home_recent_all_kinds" = "Tüm türler";
+"home_recent_songs_only_setting" = "Son çalınanlar’da yalnızca şarkıları göster";
+
+/* Medley: record listening */
+"medley_records_listening" = "Medley dinlemesini kaydet";
+"medley_records_listening_hint" = "Medley’deki her bölüm, gerçekten dinlediğiniz süre kadar dinleme geçmişine eklenir; dinleme süresine, çalma sayısına ve listelere sayılır. Varsayılan olarak kapalıdır.";

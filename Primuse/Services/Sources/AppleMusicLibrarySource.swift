@@ -54,7 +54,7 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
 
     func scanSongs(
         from path: String,
-        existingCatalog: ScanExistingSongsFromCatalog
+        existingCatalog: ScanExistingSongsFromCatalog, scanStartedAt _: Date
     ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
         let start = existingCatalog.start
         var idsByPath: [String: String] = [:]
@@ -70,7 +70,7 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
 
     func scanSongs(
         from path: String,
-        existingSongs: [Song]
+        existingSongs: [Song], scanStartedAt _: Date = Date()
     ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
         let sourceID = self.sourceID
         let existingByPath = Dictionary(

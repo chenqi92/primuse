@@ -349,6 +349,7 @@ enum WordLyricsAudioLoader {
         let samples: [Float]
         let sampleRate: Double
         let isSeparatedVocal: Bool
+        var isTruncatedPrefix: Bool = false
     }
 
     /// Loads 16 kHz mono vocal audio: prefers an existing HTDemucs vocal stem on disk;
@@ -379,12 +380,17 @@ enum WordLyricsAudioLoader {
         }
 
         // 2. Otherwise decode local/cached track and extract center-channel vocal mono at 16 kHz.
-        guard let audioFile, audioFile.url.isFileURL else {
-            throw WordLyricsAlignmentError.unreadableAudio
-        }
+        guard let audioFile, audioFile.url.isFileURL else { throw WordLyricsAlignmentError.unreadableAudio }
+        let prefixInfo = StreamingLyricsPrefixNaming.parse(url: audioFile.url)
         let cueStart = max(0, song.cueStartTime.flatMap { $0.isFinite ? $0 : nil } ?? 0)
-        let cueEnd = song.cueEndTime.flatMap { $0.isFinite && $0 > cueStart ? $0 : nil }
-        let (left, right, rate) = try decodeStereo(url: audioFile.url, start: cueStart, end: cueEnd)
+        let rawCueEnd = song.cueEndTime.flatMap { $0.isFinite && $0 > cueStart ? $0 : nil }
+        let effectiveEnd: TimeInterval? = switch (rawCueEnd, prefixInfo.maxDurationCap) {
+        case let (a?, b?): min(a, b)
+        case let (a?, nil): a
+        case let (nil, b?): b > cueStart ? b : nil
+        case (nil, nil): nil
+        }
+        let (left, right, rate) = try decodeStereo(url: audioFile.url, start: cueStart, end: effectiveEnd)
         try Task.checkCancellation()
         guard !left.isEmpty, rate > 0 else { throw WordLyricsAlignmentError.unreadableAudio }
         let duration = Double(left.count) / rate
@@ -392,12 +398,8 @@ enum WordLyricsAudioLoader {
 
         let left16 = resampleMono(left, from: rate, to: targetSampleRate)
         let right16 = right.map { resampleMono($0, from: rate, to: targetSampleRate) }
-        let vocal16 = StereoVocalPreprocessor.extractVocalMono(
-            left: left16,
-            right: right16,
-            sampleRate: targetSampleRate
-        )
-        return PreparedAudio(samples: vocal16, sampleRate: targetSampleRate, isSeparatedVocal: false)
+        let vocal16 = StereoVocalPreprocessor.extractVocalMono(left: left16, right: right16, sampleRate: targetSampleRate)
+        return PreparedAudio(samples: vocal16, sampleRate: targetSampleRate, isSeparatedVocal: false, isTruncatedPrefix: prefixInfo.isTruncatedPrefix)
     }
 
     private static func decodeStereo(
@@ -443,13 +445,11 @@ enum WordLyricsAudioLoader {
         while remaining > 0 {
             try Task.checkCancellation()
             let count = AVAudioFrameCount(min(remaining, 16_384))
-            try file.read(into: buffer, frameCount: count)
+            do { try file.read(into: buffer, frameCount: count) } catch { if Double(left.count) / rate >= 1.5 { break }; throw error }
             guard buffer.frameLength > 0, let data = buffer.floatChannelData else { break }
             let n = Int(buffer.frameLength)
             left.append(contentsOf: UnsafeBufferPointer(start: data[0], count: n))
-            if channels >= 2 {
-                right.append(contentsOf: UnsafeBufferPointer(start: data[1], count: n))
-            }
+            if channels >= 2 { right.append(contentsOf: UnsafeBufferPointer(start: data[1], count: n)) }
             remaining -= AVAudioFramePosition(n)
         }
         return (left, channels >= 2 ? right : nil, rate)
@@ -464,7 +464,7 @@ enum WordLyricsAudioLoader {
         var collector = PCMWindowCollector(start: start, end: end, maxDuration: maximumDuration)
         while true {
             try Task.checkCancellation()
-            guard let buffer = try bridge.readNextBuffer().buffer, buffer.frameLength > 0 else { break }
+            guard let buffer = (try? bridge.readNextBuffer())?.buffer, buffer.frameLength > 0 else { break }
             if try collector.append(buffer) { break }
         }
         return try collector.finish()
@@ -489,7 +489,7 @@ enum WordLyricsAudioLoader {
         var collector = PCMWindowCollector(start: start, end: end, maxDuration: maximumDuration)
         while true {
             try Task.checkCancellation()
-            try decoder.decode(into: buffer, length: 8_192)
+            do { try decoder.decode(into: buffer, length: 8_192) } catch { if collector.elapsed >= 1.5 { break }; throw error }
             if buffer.frameLength == 0 { break }
             if try collector.append(buffer) { break }
         }
@@ -840,6 +840,7 @@ extension WordLyricsAlignmentService {
               lines.contains(where: { $0.isSynchronized && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
             return
         }
+        StreamingLyricsProgressRelay.shared.ensureObserving()
         if !hasRequestedAvailability {
             hasRequestedAvailability = true
             Task {
@@ -908,33 +909,31 @@ extension WordLyricsAlignmentService {
                 return
             }
 
-            // 3. Decode to 16 kHz mono vocal & extract acoustic profile off the main actor.
-            let prepared: (audio: WordLyricsAudioLoader.PreparedAudio, profile: VocalAcousticProfile)? =
+            // 3. Decode to 16 kHz mono vocal & extract neural/DSP acoustic profile off the main actor.
+            let prepared: (audio: WordLyricsAudioLoader.PreparedAudio, profile: VocalAcousticProfile, usedNeuralModel: Bool)? =
                 await Task.detached(priority: .utility) {
-                    guard let audio = try? WordLyricsAudioLoader.load(song: song, audioFile: resolvedFile) else {
-                        return nil
-                    }
-                    guard !Task.isCancelled else { return nil }
-                    let profile = VocalAcousticProfile.analyze(samples: audio.samples, sampleRate: audio.sampleRate)
-                    return (audio, profile)
+                    guard let audio = try? WordLyricsAudioLoader.load(song: song, audioFile: resolvedFile), !Task.isCancelled else { return nil }
+                    let analysis = await BundledLyricAlignerService.shared.analyzeVocalProfile(samples: audio.samples, sampleRate: audio.sampleRate)
+                    return (audio, analysis.profile, analysis.usedNeuralModel)
                 }.value
             guard !Task.isCancelled, let prepared else { return }
 
             let dspTier: WordTimingTier = prepared.audio.isSeparatedVocal ? .audioDSPVocal : .audioDSP
+            let covered = Double(prepared.audio.samples.count) / prepared.audio.sampleRate
+            let isPrefix = prepared.audio.isTruncatedPrefix
             let dspOverlay = await Task.detached(priority: .utility) {
-                AudioWordTimingAligner.align(lines: lines, profile: prepared.profile, tier: dspTier)
+                NeuralLyricAlignerFrontend.alignBufferedLines(lines: lines, profile: prepared.profile, tier: dspTier, coveredDuration: covered, isTruncatedPrefix: isPrefix)
             }.value
             guard !Task.isCancelled else { return }
 
-            // Publish DSP immediately so even if CTC takes a moment (or model isn't installed),
-            // playback switches from text-only prosody to audio-aligned timing right away.
+            plog("🎵 WordAlign: aligned '\(song.title)' lines=\(dspOverlay.syllablesByLineID.count)/\(lines.count) covered=\(String(format: "%.1f", covered))s partial=\(isPrefix) neural=\(prepared.usedNeuralModel)")
             self.storeOverlay(dspOverlay, for: key)
+            if isPrefix { return }
 
             guard let model else {
-                let dspVersionKey = Self.cacheVersionKey(tier: dspTier, modelVersion: nil)
-                await Task.detached(priority: .utility) {
-                    WordLyricsAlignmentDiskCache.save(dspOverlay, songKey: songKey, versionKey: dspVersionKey)
-                }.value
+                let stageOneVersion = prepared.usedNeuralModel ? BundledLyricAlignerService.modelVersion : "dsp"
+                let dspVersionKey = Self.cacheVersionKey(tier: dspTier, modelVersion: stageOneVersion)
+                await Task.detached(priority: .utility) { WordLyricsAlignmentDiskCache.save(dspOverlay, songKey: songKey, versionKey: dspVersionKey) }.value
                 return
             }
 
@@ -972,22 +971,17 @@ extension WordLyricsAlignmentService {
         }
     }
 
+    func handleBufferedAudioProgress() {
+        if activeJobs.isEmpty { alignmentRevision &+= 1 }
+    }
+
     #if !os(tvOS)
-    /// Non-intrusive local/cached audio lookup matching ReplayGain's policy:
-    /// never starts an unwanted cloud download solely for lyric alignment.
-    static func localAudioFile(
-        for song: Song,
-        sourceManager: SourceManager?
-    ) async -> KaraokeAudioFile? {
+    /// Non-intrusive local/cached/streaming-prefix audio lookup: never starts extra network fetches.
+    static func localAudioFile(for song: Song, sourceManager: SourceManager?) async -> KaraokeAudioFile? {
         guard let sourceManager else { return nil }
-        if let local = await sourceManager.cachedURLForBackgroundRead(for: song)
-            ?? sourceManager.cachedPlaybackURL(for: song) {
-            return KaraokeAudioFile(url: local)
-        }
-        if let local = await sourceManager.directLocalFileURL(for: song) {
-            return KaraokeAudioFile(url: local)
-        }
-        return nil
+        if let local = await sourceManager.cachedURLForBackgroundRead(for: song) ?? sourceManager.cachedPlaybackURL(for: song) { return KaraokeAudioFile(url: local) }
+        if let local = await sourceManager.directLocalFileURL(for: song) { return KaraokeAudioFile(url: local) }
+        return await StreamingLyricsAudioSnapshot.makeAudioFile(for: song)
     }
     #endif
 
@@ -1100,8 +1094,11 @@ extension WordLyricsAlignmentService {
     }
 
     private func storeOverlay(_ overlay: WordLyricsTimingOverlay, for key: OverlayKey) {
-        if let existing = memoryCache[key], existing.tier > overlay.tier {
-            return
+        if let existing = memoryCache[key] {
+            if existing.tier > overlay.tier { return }
+            if existing.tier == overlay.tier, !existing.isPartial, overlay.isPartial { return }
+            if existing.tier == overlay.tier, existing.isPartial, overlay.isPartial,
+               overlay.syllablesByLineID.count <= existing.syllablesByLineID.count { return }
         }
         memoryCache[key] = overlay
         memoryOrder.removeAll { $0 == key }
@@ -1114,6 +1111,6 @@ extension WordLyricsAlignmentService {
     }
 
     private static func cacheVersionKey(tier: WordTimingTier, modelVersion: String?) -> String {
-        "\(WordLyricsTimingOverlay.currentEngineVersion)-t\(tier.rawValue)-\(modelVersion ?? "dsp")"
+        "\(WordLyricsTimingOverlay.currentEngineVersion)-t\(tier.rawValue)-\(modelVersion ?? BundledLyricAlignerService.stageOneCacheVersionTag)"
     }
 }

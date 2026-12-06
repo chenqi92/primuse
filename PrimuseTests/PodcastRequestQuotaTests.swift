@@ -51,7 +51,7 @@ final class PodcastRequestQuotaTests: XCTestCase {
             let probe = await PodcastNetwork.probeEnclosure(fixture.url(), session: fixture.session)
             XCTAssertEqual(probe?.totalLength, 999)
             XCTAssertEqual(fixture.requests.count, 2)
-            XCTAssertTrue(fixture.requests.allSatisfy { $0.timeoutInterval <= 4 })
+            XCTAssertTrue(fixture.requests.allSatisfy { $0.timeoutInterval <= PodcastEnclosureProbePolicy.hopTimeout })
         }
     }
 
@@ -192,6 +192,139 @@ final class PodcastRequestQuotaTests: XCTestCase {
         await fulfillment(of: [done], timeout: 10)
         XCTAssertEqual(fixture.requests.count, 1)
     }
+
+    /// 统计跳转链:六次跳转(比媒体请求通用的五次上限多)一次跟完,每一跳都带两字节的 Range,落到 CDN 地址。
+    func testEnclosureFollowsLongTrackingChainOnceToTheCDN() async throws {
+        let chain = PodcastRedirectChain(redirects: 6, cdn: PodcastRequestFixture(status: 206,
+            headers: ["Content-Range": "bytes 0-1/34809048", "Content-Length": "2"], body: Data([1, 2])))
+        let probe = await PodcastNetwork.probeEnclosure(chain.start, session: chain.session)
+        XCTAssertEqual(probe?.supportsRange, true)
+        XCTAssertEqual(probe?.totalLength, 34_809_048)
+        XCTAssertEqual(probe?.finalURL.host, chain.cdn.host)
+        XCTAssertEqual(chain.requestCounts, Array(repeating: 1, count: 7))
+        for request in chain.allRequests {
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=0-1")
+            XCTAssertLessThanOrEqual(request.timeoutInterval, PodcastEnclosureProbePolicy.hopTimeout)
+        }
+    }
+
+    /// 链中间某一跳断了一次:只重试这一跳,前面跟过的不再走一遍。
+    func testEnclosureRetriesOnlyTheHopThatFailed() async throws {
+        let chain = PodcastRedirectChain(redirects: 4, failingHop: 2, cdn: PodcastRequestFixture(status: 206,
+            headers: ["Content-Range": "bytes 0-1/999", "Content-Length": "2"], body: Data([1, 2])))
+        let probe = await PodcastNetwork.probeEnclosure(chain.start, session: chain.session)
+        XCTAssertEqual(probe?.totalLength, 999)
+        XCTAssertEqual(chain.requestCounts, [1, 1, 2, 1, 1])
+    }
+
+    /// 总时限按可控时钟算:跳个没完的链到点就停,不再发新请求。
+    func testEnclosureChainStopsAtTheBudget() async throws {
+        let host = UUID().uuidString.lowercased() + ".invalid"
+        let looping = PodcastRequestFixture(status: 302, headers: ["Location": "https://\(host)/again.mp3"], host: host)
+        let clock = PodcastProbeClock(step: 8)
+        let probe = await PodcastNetwork.probeEnclosure(looping.url("/start.mp3"), session: looping.session,
+                                                        uptime: { clock.next() })
+        XCTAssertNil(probe)
+        // 0 起算,每读一次表走 8 秒:8、16、24 秒各发一跳,32 秒时总时限(30 秒)已过。
+        XCTAssertEqual(looping.requests.count, 3)
+    }
+
+    /// 回了整个文件(不认 Range):这一跳就是终点,记下地址,不当探测失败。
+    func testWholeFileResponseIsRecordedAsNoRangeSupport() async throws {
+        let whole = PodcastRequestFixture(status: 200, headers: ["Content-Length": "70000"], body: Data(repeating: 7, count: 70_000))
+        let probe = await PodcastNetwork.probeEnclosure(whole.url("/episode.mp3"), session: whole.session)
+        XCTAssertEqual(probe?.supportsRange, false)
+        XCTAssertEqual(probe?.finalURL, whole.url("/episode.mp3"))
+        XCTAssertEqual(whole.requests.count, 1)
+    }
+
+    /// 起播、章节、预取下一集同时要同一集:只探一次,大家拿同一个结果;探到后直接用记下的。
+    @MainActor
+    func testConcurrentRequestsForAnEpisodeShareOneProbe() async throws {
+        let cache = PodcastEnclosureProbeCache.shared
+        let episodeID = "podcast:probe-share-" + UUID().uuidString
+        defer { cache.invalidate(episodeID: episodeID) }
+        let counter = PodcastProbeCounter()
+        let enclosure = URL(string: "https://tracking.invalid/redirect.mp3/cdn.invalid/a.mp3")!
+        let prober: @Sendable (URL) async -> PodcastNetwork.EnclosureProbe? = { url in
+            await counter.hit()
+            try? await Task.sleep(for: .milliseconds(50))
+            return .init(finalURL: URL(string: "https://cdn.invalid/a.mp3")!, totalLength: 4321,
+                         supportsRange: true, probedAt: Date())
+        }
+        let first = cache.resolve(episodeID: episodeID, enclosure: enclosure, prober: prober)
+        XCTAssertTrue(cache.isProbing(episodeID: episodeID))
+        let second = cache.resolve(episodeID: episodeID, enclosure: enclosure, prober: prober)
+        let results = await [first.value, second.value]
+        XCTAssertEqual(results.map { $0?.totalLength }, [4321, 4321])
+        XCTAssertFalse(cache.isProbing(episodeID: episodeID))
+        let third = await cache.resolve(episodeID: episodeID, enclosure: enclosure, prober: prober).value
+        XCTAssertEqual(third?.finalURL.host, "cdn.invalid")
+        let calls = await counter.count
+        XCTAssertEqual(calls, 1)
+    }
+
+    /// 探不到的不记:下次再要会重新探。过了有效期的结果起播不再用,但正在放的这一集还能接着用它的地址。
+    @MainActor
+    func testFailedProbeIsNotCachedAndExpiredProbeOnlyServesTheCurrentStream() async throws {
+        let cache = PodcastEnclosureProbeCache.shared
+        let episodeID = "podcast:probe-expiry-" + UUID().uuidString
+        defer { cache.invalidate(episodeID: episodeID) }
+        let enclosure = URL(string: "https://tracking.invalid/b.mp3")!
+        let failed = await cache.resolve(episodeID: episodeID, enclosure: enclosure, prober: { _ in nil }).value
+        XCTAssertNil(failed)
+        XCTAssertNil(cache.lastProbe(forEpisodeID: episodeID))
+        let probedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        cache.store(.init(finalURL: URL(string: "https://cdn.invalid/b.mp3")!, totalLength: 10, supportsRange: true,
+                          probedAt: probedAt, expiresAt: probedAt.addingTimeInterval(60)), forEpisodeID: episodeID)
+        XCTAssertNotNil(cache.probe(forEpisodeID: episodeID, now: probedAt.addingTimeInterval(59)))
+        XCTAssertNil(cache.probe(forEpisodeID: episodeID, now: probedAt.addingTimeInterval(61)))
+        XCTAssertEqual(cache.lastProbe(forEpisodeID: episodeID)?.finalURL.host, "cdn.invalid")
+    }
+}
+
+/// 一串按主机排好的跳转:第 i 跳 302 到第 i+1 跳,最后一跳是 `cdn`。
+private final class PodcastRedirectChain: @unchecked Sendable {
+    let hops: [PodcastRequestFixture]
+    let cdn: PodcastRequestFixture
+    init(redirects: Int, failingHop: Int? = nil, cdn: PodcastRequestFixture) {
+        self.cdn = cdn
+        var hops: [PodcastRequestFixture] = []
+        var next = cdn.url("/audio/128/default.mp3")
+        for index in stride(from: redirects - 1, through: 0, by: -1) {
+            let hop = PodcastRequestFixture(status: 302, headers: ["Location": next.absoluteString],
+                transportError: index == failingHop ? URLError(.timedOut) : nil,
+                transportFailureCount: index == failingHop ? 1 : nil)
+            hops.insert(hop, at: 0)
+            next = hop.url("/redirect.mp3/\(index)")
+        }
+        self.hops = hops
+        _ = cdn.session
+        hops.forEach { _ = $0.session }
+    }
+    var start: URL { hops.first.map { $0.url("/redirect.mp3/0") } ?? cdn.url("/audio/128/default.mp3") }
+    var session: URLSession { hops.first?.session ?? cdn.session }
+    var requestCounts: [Int] { (hops + [cdn]).map(\.requests.count) }
+    var allRequests: [URLRequest] { (hops + [cdn]).flatMap(\.requests) }
+}
+
+private final class PodcastProbeClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var now: TimeInterval = 0
+    private let step: TimeInterval
+    init(step: TimeInterval) { self.step = step }
+    /// 第一次读是 0,之后每读一次往前走 `step`。
+    func next() -> TimeInterval {
+        lock.withLock {
+            defer { now += step }
+            return now
+        }
+    }
+}
+
+private actor PodcastProbeCounter {
+    private(set) var count = 0
+    func hit() { count += 1 }
 }
 
 @MainActor

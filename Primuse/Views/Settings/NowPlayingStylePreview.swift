@@ -413,7 +413,7 @@ struct PreviewVolumeRow: View {
     }
 }
 
-/// 播放页的圆形玻璃键(全屏歌词顶上那一排):随明暗外观的玻璃底与描边。
+/// 播放页的圆形玻璃键(横屏与全屏歌词顶上那一排):复用播放页同一套自适应高透玻璃。
 struct PreviewGlassCircle: View {
     let symbol: String?
     var diameter: CGFloat = 44
@@ -425,21 +425,14 @@ struct PreviewGlassCircle: View {
     var body: some View {
         let appearance = NowPlayingAppearance(colorScheme: colorScheme, contrast: colorSchemeContrast)
         ZStack {
-            Circle().fill(.ultraThinMaterial)
-            Circle().fill(appearance.isLight ? Color.white.opacity(0.42) : Color.black.opacity(0.16))
             if let symbol {
                 Image(systemName: symbol)
                     .font(.system(size: diameter * 0.34, weight: .semibold))
-                    .foregroundStyle(appearance.primary.opacity(0.88))
+                    .foregroundStyle(isSelected ? appearance.primary : appearance.primary.opacity(0.88))
             }
         }
-        .overlay {
-            Circle().strokeBorder(
-                appearance.isLight ? Color.black.opacity(0.07) : Color.white.opacity(0.2),
-                lineWidth: 0.8
-            )
-        }
         .frame(width: diameter, height: diameter)
+        .nowPlayingAdaptiveGlass(Circle(), appearance: appearance, tint: appearance.primary, isSelected: isSelected, isInteractive: false)
     }
 }
 
@@ -576,6 +569,7 @@ struct MusicPortraitPreviewScreen: View {
     private var artworkLyricsLinesRawValue = NowPlayingArtworkLyricsLines.one.rawValue
     @AppStorage(PlayerAppearancePreferences.artworkStyleKey)
     private var artworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
+    @AppStorage(PlayerAppearancePreferences.fullBleedMiddleSofteningKey) private var middleSoftening = PlayerAppearancePreferences.fullBleedMiddleSofteningByDefault
     @AppStorage(NowPlayingArtworkCardSize.musicKey) private var cardScale = NowPlayingArtworkCardSize.defaultScale
     @AppStorage(PlayerAppearancePreferences.controlTintKey)
     private var controlTintRawValue = NowPlayingControlTint.theme.rawValue
@@ -675,9 +669,7 @@ struct MusicPortraitPreviewScreen: View {
     }
 
     private var usesFullBleedArtwork: Bool {
-        !drawsLyrics
-            && context.canvas.isPhone
-            && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .fullBleed
+        !drawsLyrics && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .fullBleed
     }
 
     var body: some View {
@@ -741,7 +733,8 @@ struct MusicPortraitPreviewScreen: View {
                         .frame(maxHeight: NowPlayingView.fullBleedArtworkRegionLimit(
                             width: size.width + canvas.artworkOuterLeading + canvas.artworkOuterTrailing,
                             topSafeArea: canvas.topSafeArea,
-                            extendsBelowSquare: !artworkLyricsFill
+                            extendsBelowSquare: !artworkLyricsFill,
+                            maxRegionHeight: canvas.isPhone ? nil : size.height * 0.58
                         ))
                         .anchorPreference(key: PreviewFullBleedRegionKey.self, value: .bounds) { $0 }
                         .layoutPriority(1)
@@ -834,7 +827,7 @@ struct MusicPortraitPreviewScreen: View {
             .previewContentInsets(canvas)
             // 铺满封面下面那一截垫在歌名和控件底下,和播放页一样只在背景是封面取色时铺。
             .backgroundPreferenceValue(PreviewFullBleedRegionKey.self) { region in
-                if let region, usesFullBleedArtwork,
+                if let region, usesFullBleedArtwork, middleSoftening,
                    PlayerBackdropSettingsStore.shared.effectiveSource(for: .music) == .coverAmbient {
                     GeometryReader { proxy in
                         FullBleedArtworkExtension(

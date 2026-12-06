@@ -261,8 +261,7 @@ struct SmartPlaylistDetailView: View {
                 .toolbar {
                     let locate = locateCurrentButton(matched)
                     let locateTarget = locate.targetID(player: player, library: library)
-                    PMCollapsibleToolbar(actionCount: locateTarget == nil ? 3 : 4) {
-                        locate
+                    PMCollapsibleToolbar(actionCount: locateTarget == nil ? 3 : 4, pinned: { locate }) {
                         Button {
                             pmWithAnimation(.control) { isFindPresented = true }
                         } label: {
@@ -284,7 +283,7 @@ struct SmartPlaylistDetailView: View {
                         .accessibilityIdentifier("smartPlaylist.pinIntent")
                     } primary: { collapsesActions in
                         if collapsesActions {
-                            collapsedMoreMenu(smart, matched: matched, locate: locate, locateTarget: locateTarget)
+                            collapsedMoreMenu(smart, matched: matched)
                         } else {
                             editButton(smart)
                         }
@@ -308,12 +307,9 @@ struct SmartPlaylistDetailView: View {
 
     #if os(iOS)
     /// 四颗键时顶栏只剩这颗「⋯」系统菜单：定位、找歌、钉选排在菜单顶上一行，下面是编辑。
-    private func collapsedMoreMenu(
-        _ smart: SmartPlaylist, matched: [Song], locate: LocateCurrentSongButton, locateTarget: String?
-    ) -> some View {
+    private func collapsedMoreMenu(_ smart: SmartPlaylist, matched: [Song]) -> some View {
         let pinned = ListeningIntentService.shared.isSmartPlaylistPinned(smart.id)
         return PMToolbarMoreMenu(collapsesShortcuts: true, titled: verticalBarEdge != nil) {
-            locate.menuItem(target: locateTarget, filteredTarget: $filteredLocationTarget)
             PMMenuQuickActionButton(
                 shortKey: "toolbar_quick_find_short",
                 fullKey: "playlist_find_prompt",
@@ -1065,7 +1061,7 @@ struct SmartPlaylistDetailView: View {
     // MARK: - Playback
 
     private func playAll(shuffled: Bool = false) {
-        let playable = matched.filteredPlayable()
+        let playable = matched.filteredPlayable().skippingDisliked(library.dislikedSongIDs)
         let queue = shuffled ? player.shufflePlayOrder(playable) : playable
         guard !queue.isEmpty else {
             if matchedCache.showsFailure { LibraryReadFailureNotice.show() }
@@ -1077,7 +1073,7 @@ struct SmartPlaylistDetailView: View {
     }
 
     private func playSong(_ song: Song) {
-        let queue = matched.filteredPlayable()
+        let queue = matched.filteredPlayable().skippingDisliked(library.dislikedSongIDs, keeping: song.id)
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         SiriMediaInteractionDonor.donate(.playlist(id: smartPlaylistID), shuffled: false)
         Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true, recentItem: .init(kind: .playlist, entityID: smartPlaylistID)) }

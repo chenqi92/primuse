@@ -31,4 +31,40 @@ extension FnMusicSourceTests {
         XCTAssertEqual(Set(songs.map(\.filePath)).count, 3)
         await source.disconnect()
     }
+
+    func testScanResolvesCueTimelineWhenAudioSpecEchoesTrackDuration() async throws {
+        let source = makeSource()
+        let host = await source.sourceID
+        func movement(_ number: Int, _ duration: Int) -> [String: Any] {
+            [
+                "guid": "ape-\(number)",
+                "title": "APE \(number)",
+                "duration": duration,
+                "isCue": true,
+                "trackNo": number,
+                "album": ["guid": "album-ape", "name": "藕断丝连"],
+                "audioSpec": [
+                    "format": "ape",
+                    "codec": "ape",
+                    "duration": duration,
+                    "path": "/vol1/1000/Music/陈瑞《藕断丝连》/陈瑞. - 藕断丝连.专辑.ape",
+                    "size": 486_801_322,
+                ],
+            ]
+        }
+        let rows = [movement(3, 290_960), movement(1, 276_306), movement(2, 266_960)]
+        FnMusicSourceURLProtocol.setCatalog(count: rows.count, maximumPageSize: 2_000, host: host)
+        for (index, row) in rows.enumerated() {
+            FnMusicSourceURLProtocol.setCatalogRow(row, at: index, host: host)
+        }
+        var songs: [Song] = []
+        for try await item in try await source.scanSongs(from: "/") where item.song.isCueTrack {
+            songs.append(item.song)
+        }
+        XCTAssertEqual(songs.map(\.title), ["APE 1", "APE 2", "APE 3"])
+        XCTAssertEqual(songs.map(\.fileFormat), [.ape, .ape, .ape])
+        XCTAssertEqual(songs.map(\.cueStartTime), [0, 276.306, 543.266])
+        XCTAssertEqual(songs.map(\.cueEndTime), [276.306, 543.266, 834.226])
+        await source.disconnect()
+    }
 }

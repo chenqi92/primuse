@@ -95,7 +95,7 @@ public struct TVCloudSnapshotRetryPolicy: Sendable {
     /// 此刻该不该试。
     public func shouldAttempt(_ state: TVCloudSnapshotRetryState, now: Date) -> Bool {
         guard let date = nextAttemptDate(for: state) else { return false }
-        return date <= now
+        return date.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate
     }
 }
 

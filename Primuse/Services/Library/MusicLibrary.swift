@@ -15868,7 +15868,7 @@ extension MusicLibrary {
         observeCatalogSongs()
         if let cached = releasedChapterTitles[songID] { return cached }
         guard let catalog = catalogHost?.mirror.readableCatalog else { return nil }
-        let placement = try? catalog.bookPlacement(songID: songID)
+        let placement = try? catalog.bookPlacementAtPoint(songID: songID)
         let title = placement?.kind == .spokenWord ? placement?.displayTitle : nil
         if releasedChapterTitles.count > 4_096 { releasedChapterTitles.removeAll(keepingCapacity: true) }
         releasedChapterTitles[songID] = .some(title)

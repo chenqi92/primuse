@@ -78,6 +78,27 @@ struct KaraokeLyricsPolicyTests {
         #expect(even.row(at: 1)?.line.syllables != inferred)
     }
 
+    @Test("Word-timed documents skip AI timing inference even when header lines are line-timed")
+    func wordTimedDocumentSkipsInference() {
+        let mixed = [
+            LyricLine(id: "credit", timestamp: 0, text: "词：林岸"),
+            LyricLine(id: "verse", timestamp: 5, text: "晚风吹过港湾", syllables: [
+                LyricSyllable(text: "晚风", start: 5.0, end: 5.8),
+                LyricSyllable(text: "吹过港湾", start: 5.8, end: 7.4),
+            ]),
+        ]
+        #expect(!KaraokeLyricsSnapshot.requiresWordTimingInference(mixed))
+
+        let lineOnly = [
+            LyricLine(id: "line-1", timestamp: 5, text: "晚风吹过港湾"),
+        ]
+        #expect(KaraokeLyricsSnapshot.requiresWordTimingInference(lineOnly))
+        #expect(!KaraokeLyricsSnapshot.requiresWordTimingInference([]))
+        #expect(!KaraokeLyricsSnapshot.requiresWordTimingInference([
+            LyricLine(id: "unsynced", timestamp: 0, text: "晚风吹过港湾", isSynchronized: false),
+        ]))
+    }
+
     @Test("Windows use explicit ends, word ends, or the next line with a cap")
     func windows() {
         let lines = [

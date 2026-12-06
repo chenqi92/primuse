@@ -304,7 +304,7 @@ enum CloudPlaybackSource {
                 )
             }
         ) else { return nil }
-
+        if sourceURL?.pathExtension.lowercased() == "mp3" { state.prefetchTailChunk() }
         let block: CloudInputFetchBlock = { offset, length, errorOut in
             return state.serve(offset: offset, length: length, errorOut: errorOut)
         }
@@ -836,6 +836,7 @@ enum CloudPlaybackSource {
     struct CachedAudioRanges: Sendable {
         let handle: FileHandle
         let ranges: [Range<Int64>]
+        var totalLength: Int64 = 0
 
         func read(offset: Int64, length: Int64,
                   fetchMissing: (Int64, Int64) async throws -> Data) async throws -> Data {
@@ -869,7 +870,7 @@ enum CloudPlaybackSource {
             releasePathMutation(reservation)
         }
         if let state = activeState(key: path) {
-            guard state.sourceID == sourceID, state.totalLength == fileSize,
+            guard state.sourceID == sourceID, (fileSize <= 0 || state.totalLength == fileSize),
                   isCurrentStreamEpoch(sourceID: sourceID, epoch: state.streamEpoch) else { return nil }
             return state.openCachedAudioRanges()
         }
@@ -877,9 +878,9 @@ enum CloudPlaybackSource {
         guard let seed = PrewarmMarker.read(from: marker) else { return nil }
         let ranges = State.coalescedRanges(seed.swiftRanges)
         guard let first = ranges.first, first.lowerBound >= 0, let last = ranges.last,
-              last.upperBound <= fileSize, let handle = FileHandle(forReadingAtPath: path),
+              (fileSize <= 0 || last.upperBound <= fileSize), let handle = FileHandle(forReadingAtPath: path),
               let size = try? handle.seekToEnd(), size >= UInt64(last.upperBound) else { return nil }
-        return CachedAudioRanges(handle: handle, ranges: ranges)
+        return CachedAudioRanges(handle: handle, ranges: ranges, totalLength: max(fileSize, Int64(size)))
     }
 
     /// Ends a session opened ahead of playback that was never played (another
@@ -1466,11 +1467,8 @@ private final class State: @unchecked Sendable {
     private struct CacheWriteOutcome {
         var preparedTrailingFill: CloudPlaybackSource.PreparedTrailingFill?
         var renamedRelativePath: String?
-
-        static let noChange = CacheWriteOutcome(
-            preparedTrailingFill: nil,
-            renamedRelativePath: nil
-        )
+        var prefixMilestoneCrossed: Bool = false
+        static let noChange = CacheWriteOutcome()
     }
 
     private let label: String
@@ -1479,22 +1477,14 @@ private final class State: @unchecked Sendable {
     fileprivate let pathWriterToken: UUID
     fileprivate let partialURL: URL
     private let finalURL: URL
-    /// File path currently used for read+write. Starts as `partialURL`,
-    /// switches to `finalURL` after the atomic rename triggered when
-    /// every byte has been fetched (only when `persistOnComplete` is on).
+    /// Starts as `partialURL`; switches to `finalURL` once every byte is cached (`persistOnComplete`).
     private var activeURL: URL
-    /// Set once the cache files were deleted underneath this session. It then
-    /// reads and writes this private file, which is never promoted and is
-    /// removed with the session.
+    /// Private fallback file used if cache files were deleted mid-session; removed on close.
     private var detachedURL: URL?
     fileprivate let totalLength: Int64
-    /// When false, fetched bytes stay at `partialURL` for the live session,
-    /// are never promoted to the canonical cache path, and are discarded when
-    /// playback ends — used when the user has Audio Cache disabled.
+    /// When false, bytes stay at `partialURL` for the live session only (Audio Cache disabled).
     private var persistOnComplete: Bool
-    /// LRU 里这个文件的相对路径 (`<sourceID>/<sanitized>`)。rename 完成
-    /// 后用它去 AudioCacheManager.recordAccess 给本曲打访问时间戳, 让
-    /// 后续 evict 能正确按 LRU 淘汰。nil 表示不持久化 (cache 关掉了)。
+    /// Relative LRU cache key (`<sourceID>/<sanitized>`), or nil when persistence is disabled.
     private let cacheRelativePath: String?
     private let writeHandleLock = NSLock()
     private var cacheWriteHandle: FileHandle?
@@ -1696,11 +1686,7 @@ private final class State: @unchecked Sendable {
             return nil
         }
         if isClosed() {
-            errorOut?.pointee = NSError(
-                domain: NSPOSIXErrorDomain,
-                code: Int(ECANCELED),
-                userInfo: [NSLocalizedDescriptionKey: "Cloud stream session closed"]
-            )
+            errorOut?.pointee = Self.sessionClosedError()
             return nil
         }
         let endOffset = min(requestedEnd, totalLength)
@@ -1923,11 +1909,7 @@ private final class State: @unchecked Sendable {
             }
             guard let fetchID = registerForegroundFetch(fetchTask) else {
                 fetchTask.cancel()
-                errorOut?.pointee = NSError(
-                    domain: NSPOSIXErrorDomain,
-                    code: Int(ECANCELED),
-                    userInfo: [NSLocalizedDescriptionKey: "Cloud stream session closed"]
-                )
+                errorOut?.pointee = Self.sessionClosedError()
                 return nil
             }
             var deadlineVerdict = RangeFetchDeadline.Verdict.waiting
@@ -1965,11 +1947,7 @@ private final class State: @unchecked Sendable {
                       epoch: streamEpoch
                   ) else {
                 fetchTask.cancel()
-                errorOut?.pointee = NSError(
-                    domain: NSPOSIXErrorDomain,
-                    code: Int(ECANCELED),
-                    userInfo: [NSLocalizedDescriptionKey: "Cloud stream session closed"]
-                )
+                errorOut?.pointee = Self.sessionClosedError()
                 return nil
             }
 
@@ -2138,22 +2116,33 @@ private final class State: @unchecked Sendable {
         for i in 0..<aheadCount {
             let nextChunkStart = baseChunkStart + Int64(i) * chunkSize
             guard nextChunkStart < totalLength else { return }
-            let want = min(chunkSize, totalLength - nextChunkStart)
-            let endOffset = nextChunkStart + want
-
-            switch claimPrefetch(offset: nextChunkStart, endOffset: endOffset) {
-            case .unavailable:
-                return
-            case .covered:
-                continue
-            case .inFlight:
-                // The nearest chunk is still on its way: farther ones wait for it.
-                if i == 0 { return }
-                continue
-            case .claimed:
-                break
+            switch launchPrefetch(chunkStart: nextChunkStart) {
+            case .unavailable: return
+            case .covered: continue
+            // The nearest chunk is still on its way (or just started): farther ones wait for it.
+            case .inFlight, .claimed: if i == 0 { return }
             }
+        }
+    }
 
+    /// 文件尾在解码器打开时就要读(mp3 末尾 128 字节的 ID3v1):数据源一建好就并行拉最后一块,
+    /// 不等文件头读完再串行去拉。播客 CDN 上头尾各要好几秒,串着就是起播十秒多。读到文件尾的那次读取等这一块。
+    func prefetchTailChunk() {
+        guard prefetchAhead > 0, !isReadAheadSuspended(), totalLength > chunkBytes * 2 else { return }
+        launchPrefetch(chunkStart: (totalLength - 1) / chunkBytes * chunkBytes, continuesAhead: false)
+    }
+
+    private static func sessionClosedError() -> NSError {
+        NSError(domain: NSPOSIXErrorDomain, code: Int(ECANCELED), userInfo: [NSLocalizedDescriptionKey: "Cloud stream session closed"])
+    }
+
+    /// 在后台拉 `[chunkStart, chunkStart + chunkBytes)`(到文件尾为止)写进缓存;读这一块的用户读取会等它。
+    @discardableResult
+    private func launchPrefetch(chunkStart nextChunkStart: Int64, continuesAhead: Bool = true) -> PrefetchClaim {
+        let want = min(chunkBytes, totalLength - nextChunkStart)
+        let claim = claimPrefetch(offset: nextChunkStart, endOffset: nextChunkStart + want)
+        guard claim == .claimed else { return claim }
+        do {
             let startGate = StreamingTaskStartGate()
             let progress = FetchProgress()
             let task = Task { [weak self, connectorFetch] in
@@ -2181,8 +2170,8 @@ private final class State: @unchecked Sendable {
                     CloudPlaybackSource.noteTransferSucceeded(sourceID: self.sourceID)
                     self.writeToCache(offset: nextChunkStart, data: data)
                     // This chunk is cached now: start the farther ones that
-                    // waited for it, from the latest read position.
-                    guard !Task.isCancelled else { return }
+                    // waited for it, from the latest read position (not after the tail: the head may still be on its way).
+                    guard !Task.isCancelled, continuesAhead else { return }
                     self.prefetchIfNeeded(startOffset: self.latestPrefetchStartOffset())
                 } catch {
                     // Disable the prefetch path until a user-facing serve
@@ -2195,8 +2184,8 @@ private final class State: @unchecked Sendable {
                 task.cancel()
             }
             startGate.open()
-            if i == 0 { return }
         }
+        return .claimed
     }
 
     private enum PrefetchClaim {
@@ -2657,7 +2646,7 @@ private final class State: @unchecked Sendable {
         lock.withLock {
             guard !closed, detachedURL == nil, !cachedRanges.isEmpty,
                   let handle = try? FileHandle(forReadingFrom: activeURL) else { return nil }
-            return CloudPlaybackSource.CachedAudioRanges(handle: handle, ranges: cachedRanges)
+            return CloudPlaybackSource.CachedAudioRanges(handle: handle, ranges: cachedRanges, totalLength: totalLength)
         }
     }
 
@@ -2810,6 +2799,9 @@ private final class State: @unchecked Sendable {
         if let path = outcome.renamedRelativePath {
             Task { await AudioCacheManager.shared.recordAccess(path: path) }
         }
+        if outcome.renamedRelativePath != nil || outcome.prefixMilestoneCrossed {
+            NotificationCenter.default.post(name: .cloudPlaybackBufferedAudioDidAdvance, object: nil)
+        }
     }
 
     private func writeToCacheInCurrentEpoch(
@@ -2895,10 +2887,15 @@ private final class State: @unchecked Sendable {
             closeCacheWriteHandle()
             return .noChange
         }
+        let prevPrefix = cachedRanges.first?.lowerBound == 0 ? cachedRanges[0].upperBound : 0
         if let end = SafeByteRange.exclusiveEnd(offset: offset, length: Int64(data.count)) {
             mergeRange(offset..<end)
         }
+        let nextPrefix = cachedRanges.first?.lowerBound == 0 ? cachedRanges[0].upperBound : 0
         var outcome = CacheWriteOutcome.noChange
+        if (prevPrefix < 393_216 && nextPrefix >= 393_216) || (prevPrefix / 1_048_576) < (nextPrefix / 1_048_576) {
+            outcome.prefixMilestoneCrossed = true
+        }
         if closed && !allowClosedPromotion {
             // retired — leave the partial to the active owner
         } else if persistOnComplete,

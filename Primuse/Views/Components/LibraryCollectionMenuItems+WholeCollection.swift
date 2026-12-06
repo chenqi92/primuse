@@ -31,10 +31,19 @@ extension LibraryCollectionMenuItems {
         Task { await player.appendToQueue(queueIDs: ids) }
     }
 
+    /// 整张专辑、整个歌单播放跳过「不喜欢」的歌(`WholeCollectionDislikePolicy`);别的集合与「不喜欢的歌」歌单照旧。
+    private var skippedDislikes: Set<String> {
+        switch donation {
+        case .album: player.library?.dislikedSongIDs ?? []
+        case .playlist(let id): id == MusicLibrary.dislikedSongsPlaylistID ? [] : player.library?.dislikedSongIDs ?? []
+        case nil: []
+        }
+    }
+
     func play(shuffled: Bool) {
         let batch = songs()
-        let wholeIDs = idsBeyondTheBatch(batch)
-        let playable = wholeIDs == nil ? batch.filteredPlayable() : []
+        let wholeIDs = idsBeyondTheBatch(batch)?.skippingDisliked(skippedDislikes)
+        let playable = wholeIDs == nil ? batch.filteredPlayable().skippingDisliked(skippedDislikes) : []
         guard wholeIDs != nil || !playable.isEmpty else { return }
         if let donation { SiriMediaInteractionDonor.donate(donation, shuffled: shuffled) }
         let item: RecentPlaybackItem?

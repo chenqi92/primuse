@@ -50,6 +50,7 @@ public struct FnMusicCatalogTrack: Sendable {
     public let discNumber: Int?
     public let trackNumber: Int?
     public let durationMilliseconds: Int?
+    let rawAudioDurationMilliseconds: Int?
     let imageDurationMilliseconds: Int?
     let imagePath: String?
     public let sourceFileName: String?
@@ -110,7 +111,13 @@ public struct FnMusicCatalogTrack: Sendable {
         self.updatedAt = fnMusicInt(json["updatedAt"])
         let segmentMilliseconds = fnMusicInt(json["duration"]).flatMap { $0 > 0 ? $0 : nil }
         let segmentSeconds = segmentMilliseconds.map { Double($0) / 1_000 }
-        let imageMilliseconds = fnMusicInt(audio?["duration"]).flatMap { $0 > 0 ? $0 : nil }
+        let rawImageMilliseconds = fnMusicInt(audio?["duration"]).flatMap { $0 > 0 ? $0 : nil }
+        self.rawAudioDurationMilliseconds = rawImageMilliseconds
+        // 飞牛 1.1.19 在 CUE 分轨的 `audioSpec.duration` 里填的是本轨自己的 `duration`，
+        // 不是底层整轨文件的总时长；相等时不当成整轨上限，免得后续分轨推算结尾越界作废。
+        let imageMilliseconds = (isCue && rawImageMilliseconds == segmentMilliseconds)
+            ? nil
+            : rawImageMilliseconds
         self.imageDurationMilliseconds = imageMilliseconds
         let imageSeconds = imageMilliseconds.map { Double($0) / 1_000 }
         let rawStart = fnMusicDouble(json["startTime"]) ?? fnMusicDouble(json["cueStartTime"])

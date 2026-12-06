@@ -91,6 +91,35 @@ struct LibraryInsightAddition: DynamicProperty {
     #endif
 }
 
+#if !os(tvOS)
+extension AlbumDetailView {
+    /// 「关于这张专辑」的身份:只看专辑名和专辑艺人。
+    var insightIdentity: LibraryInsightSubject {
+        .album(title: album.title, artist: insightArtistName, year: album.year, genres: [], tracks: [])
+    }
+
+    var addIntroMenu: LibraryInsightAddMenu {
+        introAddition.menu(for: insightIdentity, details: insightDetails, songs: { songs })
+    }
+
+    var insightArtistName: String {
+        let name = album.artistName ?? ""
+        return name == String(localized: "unknown_artist") ? "" : name
+    }
+}
+
+extension ArtistDetailView {
+    /// 「关于这位艺人」的身份:只看艺人名。
+    var insightIdentity: LibraryInsightSubject {
+        .artist(name: artist.name, genres: [], albums: [], tracks: [])
+    }
+
+    var addIntroMenu: LibraryInsightAddMenu {
+        introAddition.menu(for: insightIdentity, details: insightDetails, songs: { songs })
+    }
+}
+#endif
+
 struct LibraryInsightAddMenu: View {
     struct Item {
         let title: LocalizedStringResource

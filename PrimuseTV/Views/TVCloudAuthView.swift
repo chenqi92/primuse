@@ -489,6 +489,8 @@ extension TVCloudCompanionAuthModel {
                 payloadPickedFileIDs: payload.pickedFileIDs
             )
             : nil
+        // 手机代登录得到的也是这台电视自己的一条链:先记归属,令牌才写进本机项、优先于凭据包。
+        CloudCredentialOwnership.setOwnsChain(true, sourceID: source.id)
         let credentialsSaved = await manager.saveAppCredentials(
             CloudTokenManager.AppCredentials(clientId: payload.clientID, clientSecret: nil)
         )

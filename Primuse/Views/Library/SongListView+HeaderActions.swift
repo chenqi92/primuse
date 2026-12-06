@@ -83,57 +83,101 @@ enum MacSongTableCellID {
     static let artwork = NSUserInterfaceItemIdentifier("pm.song.artwork")
     static let title = NSUserInterfaceItemIdentifier("pm.song.title")
     static let text = NSUserInterfaceItemIdentifier("pm.song.text")
+    static let linkText = NSUserInterfaceItemIdentifier("pm.song.linkText")
     static let format = NSUserInterfaceItemIdentifier("pm.song.format")
+    static let liked = NSUserInterfaceItemIdentifier("pm.song.liked")
     static let downloaded = NSUserInterfaceItemIdentifier("pm.song.downloaded")
     static let source = NSUserInterfaceItemIdentifier("pm.song.source")
 }
 
 @MainActor
 final class MacSongNativeHeaderCell: NSTableHeaderCell {
+    static let horizontalTextInset: CGFloat = 8
+    static let ordinalLeadingOffset: CGFloat = 10
+    private static let headerFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+    private static let sortArrowSpacing: CGFloat = 4
+    private static let sortArrowSize = NSSize(width: 8.5, height: 9)
+    private static let sortArrowUp = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 8.5, weight: .bold))
+    private static let sortArrowDown = NSImage(systemSymbolName: "arrow.down", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 8.5, weight: .bold))
+
     var columnAlignment: NSTextAlignment = .left
+    var leadingContentOffset: CGFloat = 0
     var sortAscending: Bool?
     var showsDivider = false
+
+    func contentTextRect(for cellFrame: NSRect) -> NSRect {
+        let minX = cellFrame.minX + Self.horizontalTextInset + leadingContentOffset
+        let maxX = cellFrame.maxX - Self.horizontalTextInset
+        return NSRect(
+            x: minX,
+            y: floor(cellFrame.midY - 7),
+            width: max(0, maxX - minX),
+            height: 15
+        )
+    }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
         NSColor(PMColor.bg).setFill()
         cellFrame.fill()
-
         drawInterior(withFrame: cellFrame, in: controlView)
-
-        if showsDivider {
-            NSColor(PMColor.dividerStrong).withAlphaComponent(0.55).setFill()
-            NSRect(x: cellFrame.maxX - 1, y: cellFrame.midY - 8, width: 1, height: 16).fill()
-        }
-
-        NSColor(PMColor.divider).setFill()
-        NSRect(x: cellFrame.minX, y: cellFrame.maxY - 0.5, width: cellFrame.width, height: 0.5).fill()
     }
 
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         let titleText = stringValue.uppercased()
         guard !titleText.isEmpty else { return }
+        let box = contentTextRect(for: cellFrame)
+        guard box.width > 0 else { return }
+
+        let textColor = NSColor(PMColor.textFaint)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
-        style.alignment = columnAlignment
+        style.alignment = sortAscending == nil ? columnAlignment : .left
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
-            .foregroundColor: NSColor(PMColor.textFaint),
+            .font: Self.headerFont,
+            .foregroundColor: textColor,
             .kern: 0.6,
             .paragraphStyle: style,
         ]
-        let displayText: String
-        if let asc = sortAscending {
-            displayText = asc ? "\(titleText) ↑" : "\(titleText) ↓"
-        } else {
-            displayText = titleText
+
+        guard let asc = sortAscending else {
+            (titleText as NSString).draw(in: box, withAttributes: attrs)
+            return
         }
-        let textRect = NSRect(
-            x: cellFrame.minX + 4,
-            y: cellFrame.midY - 7,
-            width: max(0, cellFrame.width - 10),
-            height: 15
-        )
-        (displayText as NSString).draw(in: textRect, withAttributes: attrs)
+
+        let arrowSlot = box.width >= Self.sortArrowSize.width
+            ? min(box.width, Self.sortArrowSize.width + Self.sortArrowSpacing)
+            : 0
+        let naturalWidth = ceil((titleText as NSString).size(withAttributes: attrs).width)
+        let textWidth = min(max(0, box.width - arrowSlot), naturalWidth)
+        let groupWidth = textWidth + arrowSlot
+        let groupX: CGFloat
+        switch columnAlignment {
+        case .center:
+            groupX = box.minX + (box.width - groupWidth) / 2
+        case .right:
+            groupX = box.maxX - groupWidth
+        default:
+            groupX = box.minX
+        }
+
+        if textWidth > 0 {
+            let textRect = NSRect(x: groupX, y: box.minY, width: textWidth, height: box.height)
+            (titleText as NSString).draw(in: textRect, withAttributes: attrs)
+        }
+        if arrowSlot > 0,
+           let symbol = (asc ? Self.sortArrowUp : Self.sortArrowDown)?
+               .withSymbolConfiguration(.init(paletteColors: [textColor])) {
+            let arrowX = textWidth > 0 ? groupX + textWidth + Self.sortArrowSpacing : groupX
+            let arrowRect = NSRect(
+                x: arrowX,
+                y: round(cellFrame.midY - Self.sortArrowSize.height / 2),
+                width: Self.sortArrowSize.width,
+                height: Self.sortArrowSize.height
+            )
+            symbol.draw(in: arrowRect)
+        }
     }
 }
 
@@ -254,6 +298,7 @@ final class MacSongArtworkCellView: NSTableCellView {
     private let placeholderView = NSImageView()
     private var loadTask: Task<Void, Never>?
     private(set) var representedSongID: String?
+    private var representedCoverRef: String?
     var displayedArtworkImage: NSImage? { artworkView.isHidden ? nil : artworkView.image }
     static var resolveAppleMusicArtwork: @MainActor (Song, Int) async -> NSImage? = { song, pixelSize in
         await AppleMusicSongArtwork.image(for: song, pixelSize: pixelSize)
@@ -285,16 +330,22 @@ final class MacSongArtworkCellView: NSTableCellView {
         loadTask?.cancel()
         loadTask = nil
         representedSongID = nil
+        representedCoverRef = nil
         artworkView.image = nil
         artworkView.isHidden = true
         placeholderView.isHidden = false
     }
 
     func configure(song: Song, sourceManager: SourceManager) {
-        if representedSongID == song.id, artworkView.image != nil { return }
+        if representedSongID == song.id,
+           representedCoverRef == song.coverArtFileName,
+           artworkView.image != nil {
+            return
+        }
         loadTask?.cancel()
         loadTask = nil
         representedSongID = song.id
+        representedCoverRef = song.coverArtFileName
         applyPlaceholderAppearance()
 
         if let cached = CachedArtworkView.memoryCachedSongArtwork(
@@ -377,11 +428,25 @@ final class MacSongArtworkCellView: NSTableCellView {
 
 @MainActor
 final class MacSongTitleCellView: NSTableCellView {
+    private static let unboundedBounds = NSRect(
+        x: 0,
+        y: 0,
+        width: CGFloat.greatestFiniteMagnitude,
+        height: CGFloat.greatestFiniteMagnitude
+    )
+
     private let titleLabel = makeTableLabel(font: .systemFont(ofSize: 12.5, weight: .medium))
     private let explicitIcon = NSImageView()
     private let heartIcon = NSImageView()
     private var showsExplicit = false
     private var showsHeart = false
+    private var measuredNaturalWidth: CGFloat?
+    private var measuredFontSize: CGFloat = 0
+    private var measuredIsEmphasized = false
+
+    var titleLabelFrame: NSRect { titleLabel.frame }
+    var explicitIconFrame: NSRect { explicitIcon.frame }
+    var heartIconFrame: NSRect { heartIcon.frame }
 
     private static let explicitSymbol = NSImage(systemSymbolName: "e.square.fill", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
@@ -408,9 +473,16 @@ final class MacSongTitleCellView: NSTableCellView {
 
     func configure(title: String, isEmphasized: Bool, isExplicit: Bool, isLiked: Bool, isCompact: Bool) {
         let size: CGFloat = isCompact ? 12 : 12.5
-        titleLabel.font = .systemFont(ofSize: size, weight: isEmphasized ? .semibold : .medium)
+        let fontChanged = measuredFontSize != size || measuredIsEmphasized != isEmphasized
+        if fontChanged {
+            measuredFontSize = size
+            measuredIsEmphasized = isEmphasized
+            titleLabel.font = .systemFont(ofSize: size, weight: isEmphasized ? .semibold : .medium)
+        }
         titleLabel.textColor = isEmphasized ? NSColor(PMColor.brand) : NSColor(PMColor.text)
-        if titleLabel.stringValue != title { titleLabel.stringValue = title }
+        let textChanged = titleLabel.stringValue != title
+        if textChanged { titleLabel.stringValue = title }
+        if fontChanged || textChanged { measuredNaturalWidth = nil }
         showsExplicit = isExplicit && !isCompact
         showsHeart = isLiked
         explicitIcon.isHidden = !showsExplicit
@@ -422,6 +494,15 @@ final class MacSongTitleCellView: NSTableCellView {
         needsLayout = true
     }
 
+    private func naturalTitleWidth() -> CGFloat {
+        if let measuredNaturalWidth { return measuredNaturalWidth }
+        let rawWidth = titleLabel.cell?.cellSize(forBounds: Self.unboundedBounds).width
+            ?? titleLabel.fittingSize.width
+        let resolved = ceil(rawWidth)
+        measuredNaturalWidth = resolved
+        return resolved
+    }
+
     override func layout() {
         super.layout()
         let iconSpacing: CGFloat = 5
@@ -429,9 +510,11 @@ final class MacSongTitleCellView: NSTableCellView {
         if showsExplicit { trailingWidth += 13 + iconSpacing }
         if showsHeart { trailingWidth += 11 + iconSpacing }
         let maxTextWidth = max(0, bounds.width - trailingWidth)
-        let idealWidth = min(maxTextWidth, ceil(titleLabel.attributedStringValue.size().width) + 2)
-        titleLabel.frame = NSRect(x: 0, y: (bounds.height - 16) / 2, width: idealWidth, height: 16)
-        var cursorX = idealWidth
+        let labelWidth = (showsExplicit || showsHeart)
+            ? min(maxTextWidth, naturalTitleWidth())
+            : maxTextWidth
+        titleLabel.frame = NSRect(x: 0, y: (bounds.height - 16) / 2, width: labelWidth, height: 16)
+        var cursorX = labelWidth
         if showsExplicit {
             cursorX += iconSpacing
             explicitIcon.frame = NSRect(x: cursorX, y: (bounds.height - 12) / 2, width: 13, height: 12)
@@ -470,11 +553,15 @@ final class MacSongTextCellView: NSTableCellView {
 
 @MainActor
 final class MacSongFormatCellView: NSTableCellView {
+    private static let pillFont = NSFont.monospacedSystemFont(ofSize: 9.5, weight: .semibold)
+    private static var pillLabelWidthCache: [String: CGFloat] = [:]
+
     private let pillContainer = NSView()
-    private let pillLabel = makeTableLabel(font: .monospacedSystemFont(ofSize: 9.5, weight: .semibold), alignment: .center)
+    private let pillLabel = makeTableLabel(font: MacSongFormatCellView.pillFont, alignment: .center)
     private let sampleRateLabel = makeTableLabel(font: .monospacedSystemFont(ofSize: 10.5, weight: .regular))
 
     private var pillTintColor: NSColor = NSColor(PMColor.textMuted)
+    private var cachedPillLabelWidth: CGFloat = 0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -487,6 +574,15 @@ final class MacSongFormatCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private static func measuredLabelWidth(for text: String) -> CGFloat {
+        if let cached = pillLabelWidthCache[text] { return cached }
+        // NSTextFieldCell adds horizontal cell margin + lineFragmentPadding (4pt per edge).
+        let width = ceil((text as NSString).size(withAttributes: [.font: pillFont]).width) + 8
+        if pillLabelWidthCache.count >= 64 { pillLabelWidthCache.removeAll(keepingCapacity: true) }
+        pillLabelWidthCache[text] = width
+        return width
+    }
+
     func configure(format: String, sampleRate: String?, isCompact: Bool) {
         let upper = format.uppercased()
         let tint: NSColor
@@ -497,7 +593,9 @@ final class MacSongFormatCellView: NSTableCellView {
         default: tint = NSColor(PMColor.textMuted)
         }
         pillTintColor = tint
-        pillLabel.stringValue = upper.isEmpty ? "—" : upper
+        let display = upper.isEmpty ? "—" : upper
+        if pillLabel.stringValue != display { pillLabel.stringValue = display }
+        cachedPillLabelWidth = Self.measuredLabelWidth(for: display)
         pillLabel.textColor = tint
         effectiveAppearance.performAsCurrentDrawingAppearance {
             pillContainer.layer?.backgroundColor = tint.withAlphaComponent(0.18).cgColor
@@ -522,11 +620,10 @@ final class MacSongFormatCellView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let pillTextWidth = ceil(pillLabel.attributedStringValue.size().width)
-        let pillWidth = min(bounds.width, pillTextWidth + 12)
+        let pillWidth = min(bounds.width, cachedPillLabelWidth + 8)
         let pillHeight: CGFloat = 15
         pillContainer.frame = NSRect(x: 0, y: (bounds.height - pillHeight) / 2, width: pillWidth, height: pillHeight)
-        pillLabel.frame = NSRect(x: 6, y: 1, width: max(0, pillWidth - 12), height: 13)
+        pillLabel.frame = NSRect(x: 4, y: 1, width: max(0, pillWidth - 8), height: 13)
         if !sampleRateLabel.isHidden {
             let x = pillWidth + 5
             sampleRateLabel.frame = NSRect(x: x, y: (bounds.height - 14) / 2, width: max(0, bounds.width - x), height: 14)
@@ -781,12 +878,29 @@ extension MacSongNativeTableView.Coordinator {
         guard config.selection.isActive else { return }
         config.selection.deactivate()
         selectionAnchorRow = nil
+        selectionAnchorSongID = nil
         refreshVisibleRowSelectionStates()
     }
 
+    func unobscuredTableVisibleRect() -> NSRect? {
+        guard let tableView else { return nil }
+        guard let scrollView else { return tableView.visibleRect }
+        let clipBounds = scrollView.contentView.bounds
+        let headerHeight = tableView.headerView?.frame.height ?? 0
+        let visibleTop = clipBounds.minY + headerHeight + scrollView.contentInsets.top
+        let visibleBottom = clipBounds.maxY - scrollView.contentInsets.bottom
+        guard visibleBottom > visibleTop else { return nil }
+        let rect = NSRect(
+            x: clipBounds.minX,
+            y: visibleTop,
+            width: clipBounds.width,
+            height: visibleBottom - visibleTop
+        ).intersection(tableView.bounds)
+        return rect.isNull || rect.isEmpty ? nil : rect
+    }
+
     func isSongVisible(_ songID: String) -> Bool {
-        guard let tableView else { return false }
-        let visibleRect = tableView.visibleRect
+        guard let tableView, let visibleRect = unobscuredTableVisibleRect() else { return false }
         let nsRange = tableView.rows(in: visibleRect)
         guard nsRange.location != NSNotFound, nsRange.length > 0 else { return false }
         for row in nsRange.location..<(nsRange.location + nsRange.length) {
@@ -811,11 +925,15 @@ extension MacSongNativeTableView.Coordinator {
         }
 
         let rowRect = tableView.rect(ofRow: request.rowIndex)
+        let headerHeight = tableView.headerView?.frame.height ?? 0
+        let topInset = scrollView.contentInsets.top
+        let bottomInset = scrollView.contentInsets.bottom
         let currentViewportHeight = max(1, scrollView.contentSize.height)
+        let currentUsableHeight = max(1, currentViewportHeight - headerHeight - topInset - bottomInset)
         let uncollapsedRemaining = max(0, config.chromeModel.heroHeight - config.chromeModel.clampedVerticalOffset)
         var effectiveViewportHeight = currentViewportHeight
 
-        if uncollapsedRemaining > 0.5 && rowRect.midY > currentViewportHeight / 2 {
+        if uncollapsedRemaining > 0.5 && rowRect.midY > currentUsableHeight / 2 {
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
@@ -824,9 +942,10 @@ extension MacSongNativeTableView.Coordinator {
             effectiveViewportHeight += uncollapsedRemaining
         }
 
-        let minOriginY = -scrollView.contentInsets.top
-        let targetY = max(minOriginY, rowRect.midY - effectiveViewportHeight / 2)
-        let maxY = max(minOriginY, tableView.bounds.height - effectiveViewportHeight + scrollView.contentInsets.bottom)
+        let usableHeight = max(1, effectiveViewportHeight - headerHeight - topInset - bottomInset)
+        let minOriginY = -(headerHeight + topInset)
+        let targetY = max(minOriginY, rowRect.midY - headerHeight - topInset - usableHeight / 2)
+        let maxY = max(minOriginY, tableView.bounds.height - effectiveViewportHeight + bottomInset)
         let clampedY = min(targetY, maxY)
         let currentOrigin = scrollView.contentView.bounds.origin
         let distance = abs(clampedY - currentOrigin.y)

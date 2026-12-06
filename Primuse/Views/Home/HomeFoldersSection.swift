@@ -36,7 +36,7 @@ struct HomeFoldersSection: View {
     @AppStorage(HomeSectionLayoutConfiguration.storageKey) private var layoutRawValue = ""
 
     private var layout: HomeSectionLayoutConfiguration {
-        HomeSectionLayoutConfiguration.decode(layoutRawValue)
+        HomeConfigurationDecodeCache.sectionLayout(layoutRawValue)
     }
 
     private var cardHeight: CGFloat { cardWidth + 42 }

@@ -1009,7 +1009,7 @@
 "music_video_cache" = "म्यूज़िक वीडियो कैश";
 "music_video_cache_footer" = "म्यूज़िक वीडियो कैश में आपके चलाए गए म्यूज़िक वीडियो और चलाने लायक फ़ॉर्मैट में बदली गई प्रतियाँ रहती हैं। अगली बार चलाने पर ये फिर से डाउनलोड होते हैं।";
 "audio_cache_quarantine" = "पिछले खाते का कैश";
-"audio_cache_quarantine_footer" = "पिछले खाते का कैश वह ऑडियो है जिसे किसी संगीत स्रोत ने अपना खाता या संगीत फ़ोल्डर बदलने से पहले कैश किया था। अब इसका उपयोग चलाने में नहीं होता, इसे साफ़ किया जा सकता है।";
+"audio_cache_quarantine_footer" = "पिछले खाते का कैश वह ऑडियो है जिसे किसी संगीत स्रोत ने अपना खाता या संगीत फ़ोल्डर बदलने से पहले कैश किया था। अब इसका उपयोग चलाने में नहीं होता; यह 7 दिन बाद अपने आप साफ़ हो जाता है या आप इसे अभी साफ़ कर सकते हैं।";
 "cache_partial" = "अपूर्ण आंशिक";
 "cache_pinned" = "ऑफ़लाइन पिन किया गया";
 "cache_prewarm_seed" = "प्रीवार्म बीज (सिर+पूंछ)";
@@ -5811,6 +5811,7 @@
 
 
 "songs_show_column_headers" = "कॉलम शीर्षक दिखाएँ";
+"songs_clickable_artist_album_links" = "क्लिक करने योग्य कलाकार और एल्बम लिंक";
 "playlist_hide_network_notice" = "नेटवर्क सूचना छिपाएँ";
 "playlist_show_network_notice" = "नेटवर्क सूचना दिखाएँ";
 "hide_lyrics_island" = "लिरिक्स आइलैंड छिपाएँ";
@@ -5872,6 +5873,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "लाइब्रेरी";
 "server_libraries_footer" = "चुनें कि सर्वर की हर लाइब्रेरी में क्या है। ऑडियोबुक लाइब्रेरी शेल्फ़ में जाती हैं और बुक प्लेयर में चलती हैं; जिन्हें सिंक नहीं किया जाता वे अगले स्कैन से बाहर रहती हैं।";
+"source_content_type_automatic" = "अपने-आप पहचानें";
+"source_content_type_follow_source" = "स्रोत के अनुसार";
+"source_content_type_footer_automatic" = "अपने-आप पहचानें: शैली और फ़ाइल फ़ॉर्मैट से तय होता है। ऑडियोबुक जैसी शैली वाली या .m4b फ़ॉर्मैट की फ़ाइलें ऑडियोबुक में जाती हैं।";
+"source_content_type_footer_forced" = "संगीत, ऑडियोबुक या पॉडकास्ट चुनने पर इस स्रोत की सारी सामग्री शैली देखे बिना उसी में रखी जाती है। अलग से चिह्नित गाने, फ़ोल्डर या लाइब्रेरी अपनी सेटिंग पर रहते हैं। आपके दूसरे डिवाइस पर सिंक होता है।";
 "server_libraries_loading" = "लाइब्रेरी लोड हो रही हैं…";
 "server_libraries_unavailable" = "लाइब्रेरी लोड नहीं हो सकीं। कनेक्शन जाँचें और यह पेज फिर से खोलें।";
 "server_libraries_empty" = "इस सर्वर पर कोई संगीत या ऑडियोबुक लाइब्रेरी नहीं मिली।";
@@ -7551,7 +7556,7 @@
 "player_carousel_title" = "प्लेयर कैरोसेल";
 "player_carousel_subtitle" = "साउंड, एक्सप्लोर, आगे और स्टेज के लिए प्लेयर को बगल में स्वाइप करें";
 "player_carousel_enabled" = "प्लेयर पेजों के बीच स्वाइप करें";
-"player_carousel_footer" = "चालू होने पर, म्यूज़िक प्लेयर में आर्टवर्क पर बाएँ या दाएँ स्वाइप करके दोनों ओर के फ़ेस पर जाएँ। हर फ़ेस के ऊपर दाईं ओर का बड़ा करें बटन या दो उँगलियों से फैलाना उस फ़ेस की अपनी फ़ुल स्क्रीन खोलता है; “लैंडस्केप में फ़ुल स्क्रीन” चालू हो तो डिवाइस घुमाने पर भी यही होता है। iPhone और iPad पर पोर्ट्रेट म्यूज़िक प्लेयर में उपलब्ध।";
+"player_carousel_footer" = "चालू होने पर, म्यूज़िक प्लेयर में आर्टवर्क पर बाएँ या दाएँ स्वाइप करके दोनों ओर के फ़ेस पर जाएँ। हर फ़ेस के ऊपर दाईं ओर का बड़ा करें बटन या दो उँगलियों से फैलाना उस फ़ेस की अपनी फ़ुल स्क्रीन खोलता है; “लैंडस्केप में फ़ुल स्क्रीन” चालू हो तो डिवाइस घुमाने पर भी यही होता है। iPhone और iPad पर पोर्ट्रेट म्यूज़िक प्लेयर में उपलब्ध। बंद होने पर, आर्टवर्क पर बाएँ या दाएँ स्वाइप करने से अगला या पिछला गाना चलता है।";
 "player_carousel_leading" = "बायाँ हिस्सा (दाएँ स्वाइप करें)";
 "player_carousel_trailing" = "दायाँ हिस्सा (बाएँ स्वाइप करें)";
 "player_carousel_order_hint %lld" = "प्लेयर के सबसे पास वाला पेज सबसे ऊपर है। हर ओर अधिकतम %lld पेज।";
@@ -8502,6 +8507,10 @@
 "intent_podcast_smart_playlist_title" = "पॉडकास्ट स्मार्ट प्लेलिस्ट चलाएँ";
 "intent_podcast_smart_playlist_description" = "प्राथमिकता, फ़िल्टर और क्रम के अनुसार कस्टम पॉडकास्ट स्मार्ट प्लेलिस्ट चलाता है।";
 "intent_podcast_smart_playlist_playing_format" = "स्मार्ट प्लेलिस्ट %@ चल रही है।";
+"chapter_open_link" = "अध्याय लिंक खोलें";
+"podcast_search_episodes_prompt" = "एपिसोड खोजें";
+"podcast_section_remembered_queue" = "सहेजी गई कतार";
+"podcast_section_listening_stats" = "सुनने के आँकड़े";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "पसंद का आइकन";
@@ -8528,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "आपके खाते को यह नोड इस्तेमाल करने की अनुमति नहीं है।";
 "palveni_connect_error_service_not_granted" = "नोड ने यह सेवा आपके साथ शेयर नहीं की है।";
 "palveni_connect_error_not_certified" = "यह नोड सिर्फ़ उन डिवाइस को स्वीकार करता है जिन्हें उसके मालिक ने मंज़ूरी दी है।";
+"palveni_connect_error_target_unreachable" = "नोड ऑनलाइन है, लेकिन नोड पर इस संगीत सेवा तक नहीं पहुँचा जा सका।";
 "palveni_connect_error_refused" = "नोड ने कनेक्शन अस्वीकार कर दिया।";
 "palveni_connect_error_network" = "Palveni Connect के ज़रिए नोड तक नहीं पहुँचा जा सका।";
 "palveni_connect_error_timeout" = "नोड ने समय पर जवाब नहीं दिया।";
@@ -8553,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect ने यह साइन-इन स्वीकार नहीं किया। फिर से कोशिश करें।";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect अभी इस साइन-इन के लिए खाता नहीं बना सकता। बाद में फिर से कोशिश करें, या उपयोगकर्ता नाम और पासवर्ड से साइन इन करें।";
 "palveni_connect_diag_tunnel_suggestion" = "स्रोत › Palveni Connect में देखें कि यह डिवाइस साइन इन है और नोड ऑनलाइन है।";
+"palveni_connect_diag_service_unreachable" = "टनल खुली है, लेकिन नोड पर संगीत सेवा ने कनेक्शन बंद कर दिया या जवाब नहीं दिया।";
+"palveni_connect_diag_service_suggestion" = "सुनिश्चित करें कि नोड के डिवाइस पर संगीत सेवा चल रही है, और सेवा का लक्ष्य पता, पोर्ट तथा “टनल में HTTPS का उपयोग करें” सेटिंग जाँचें।";
 "palveni_connect_diag_tunnel_ok_format" = "%1$@ तक टनल खुली है (%2$@)।";
 "palveni_connect_diag_tunnel_open_format" = "%@ तक टनल खुली है।";
 "source_diag_palveni_tunnel_title" = "टनल";
@@ -8563,6 +8575,7 @@
 "palveni_connect_source_sign_in_hint" = "स्रोत पेज पर Palveni Connect में साइन इन करें, ताकि आप कहीं से भी अपने घर के नोड के ज़रिए इस सोर्स तक पहुँच सकें।";
 "palveni_connect_sources_header" = "रिमोट एक्सेस";
 "palveni_connect_sources_footer" = "बाहर होने पर भी अपने घर के नोड के ज़रिए इन स्रोतों तक पहुँचें। नोड आपके NAS पर चलता है, सिर्फ़ आपकी बताई सेवाएँ आगे भेजता है, और कनेक्शन एंड-टू-एंड एन्क्रिप्टेड होते हैं। स्रोत पहले अपने पते आज़माते हैं और उनके न चलने पर ही इसका इस्तेमाल करते हैं। सर्वर और नोड ओपन सोर्स हैं: डिफ़ॉल्ट सेवा इस्तेमाल करें या अपनी चलाएँ।";
+"palveni_connect_sources_tv_summary" = "कहीं से भी अपने घर के Palveni Connect नोड के ज़रिए इन स्रोतों तक पहुँचें।";
 "palveni_connect_open_source" = "सोर्स कोड और सेटअप गाइड";
 "palveni_connect_manage" = "प्रबंधित करें…";
 "palveni_connect_source_footer" = "Palveni Connect को इस सोर्स के अपने पतों के बाद आज़माया जाता है, इसलिए घर पर सोर्स अपना लोकल पता ही इस्तेमाल करता रहता है।";
@@ -8677,3 +8690,41 @@
 "playlist_server_link_source_unavailable" = "यह संगीत स्रोत बंद है या प्लेलिस्ट में बदलाव नहीं ले सकता।";
 "playlist_export_csv" = "CSV स्प्रेडशीट";
 "playlist_export_formats_message" = "M3U8 दूसरे प्लेयर में चलता है। Primuse JSON दूसरे डिवाइस के Primuse में प्लेलिस्ट को हूबहू वापस लाता है। CSV स्प्रेडशीट ऐप में खुलती है और प्लेलिस्ट ट्रांसफ़र टूल में इंपोर्ट करके दूसरी संगीत सेवाओं में ले जाई जा सकती है।";
+"search_enable_server_search" = "मीडिया सर्वर में खोजें";
+"scraper_opensubsonic_desc" = "OpenSubsonic या Navidrome के search3 से मेटाडेटा, कवर और बोल प्राप्त करें";
+"scraper_opensubsonic_reuse_sources" = "सक्रिय Subsonic / Navidrome स्रोतों का स्वतः उपयोग करें";
+"scraper_opensubsonic_add_server" = "सर्वर जोड़ें";
+"scraper_opensubsonic_connected" = "कनेक्टेड";
+
+"artist_profile_section" = "कलाकार प्रोफ़ाइल";
+"artist_profile_setting_title" = "कलाकार प्रोफ़ाइल";
+"artist_profile_setting_footer" = "कलाकार पृष्ठों पर MusicBrainz और Wikidata से मांग पर कलाकार प्रोफ़ाइल दिखाता है। जब तक आप लाने के लिए टैप नहीं करते, कोई अनुरोध नहीं भेजा जाता; टैप करने पर कलाकार का मिलान करने के लिए उसका नाम और कुछ एल्बम शीर्षक भेजे जाते हैं।";
+"artist_profile_fetch" = "कलाकार प्रोफ़ाइल लाएं";
+"artist_profile_refresh" = "कलाकार प्रोफ़ाइल रीफ़्रेश करें";
+"artist_profile_loading" = "कलाकार प्रोफ़ाइल लाई जा रही है…";
+"artist_profile_not_found" = "कोई मेल खाती कलाकार प्रोफ़ाइल नहीं मिली।";
+"artist_profile_offline_blocked" = "कलाकार प्रोफ़ाइल लाने के लिए ऑफ़लाइन मोड बंद करें।";
+"artist_profile_network_unavailable" = "नेटवर्क उपलब्ध नहीं है। कलाकार प्रोफ़ाइल लाने के लिए इंटरनेट से जुड़ें।";
+"artist_profile_rate_limited" = "MusicBrainz अभी व्यस्त है। थोड़ी देर बाद फिर कोशिश करें।";
+"artist_profile_unreachable" = "MusicBrainz से कनेक्ट नहीं हो सका। अपना नेटवर्क जांचें।";
+"artist_profile_fetch_failed" = "अभी कलाकार प्रोफ़ाइल नहीं लाई जा सकी।";
+"artist_profile_members" = "सदस्य";
+"artist_profile_member_of" = "के सदस्य";
+"artist_profile_born_format" = "जन्म %@";
+"artist_profile_active_since_format" = "%@ – वर्तमान";
+"artist_entity_person" = "एकल कलाकार";
+"artist_entity_group" = "समूह";
+"artist_entity_orchestra" = "ऑर्केस्ट्रा";
+"artist_entity_choir" = "गायक मंडली";
+"artist_entity_character" = "पात्र";
+"artist_entity_other" = "कलाकार";
+"artist_link_official_website" = "आधिकारिक वेबसाइट";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "केवल गाने";
+"home_recent_all_kinds" = "सभी प्रकार";
+"home_recent_songs_only_setting" = "हाल ही में सुने गए में केवल गाने दिखाएँ";
+
+/* Medley: record listening */
+"medley_records_listening" = "मेडली सुनना रिकॉर्ड करें";
+"medley_records_listening_hint" = "मेडली का हर हिस्सा उतनी ही देर के लिए सुनने के इतिहास में जुड़ता है जितना आपने सच में सुना, और सुनने के समय, प्ले की गिनती व चार्ट में गिना जाता है। डिफ़ॉल्ट रूप से बंद।";

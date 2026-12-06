@@ -444,9 +444,17 @@ enum LibraryCatalogSchema {
         sql: "CREATE INDEX IF NOT EXISTS song_source_flags ON song(sourceKey, flags)"
     )
 
+    /// 按类别与库内行号顺序遍历少数类别(有声书、本机播客、环境音)的覆盖索引:不建它时 `WHERE s.kind = ? ORDER BY s.rowid`
+    /// 若走 `song_sort_dateAdded` 会把该类全量取出再落盘建临时 B-tree 按行号重排。
+    static let kindRowidIndexName = "song_kind_rowid"
+    static let kindRowidIndex = (
+        name: kindRowidIndexName,
+        sql: "CREATE INDEX IF NOT EXISTS song_kind_rowid ON song(kind, rowid, sourceKey)"
+    )
+
     /// 「普通的后台索引」:没有本地化比较,不验证、不隔离、不重验;旧目录打开时不建(要整表扫一遍),
     /// 记成待建,由 `LibraryCatalog.buildPendingSortIndexes` 在后台补;补建之前对应的查询照旧答,结果一样。
-    static let plainBackgroundIndexes: [(name: String, sql: String)] = [musicVideoIndex, sourceFlagsIndex]
+    static let plainBackgroundIndexes: [(name: String, sql: String)] = [musicVideoIndex, sourceFlagsIndex, kindRowidIndex]
     static let plainBackgroundIndexNames: Set<String> = Set(plainBackgroundIndexes.map(\.name))
 
     /// 迁移时不建、迁移完后由 `LibraryCatalog.buildPendingSortIndexes` 在后台补的排序索引(只管迁移;

@@ -1009,7 +1009,7 @@
 "music_video_cache" = "ذاكرة الفيديوهات الموسيقية المؤقتة";
 "music_video_cache_footer" = "تحتوي ذاكرة الفيديوهات الموسيقية المؤقتة على الفيديوهات التي شغّلتها والنسخ المحوّلة إلى صيغة قابلة للتشغيل. تُنزَّل من جديد عند تشغيلها مرة أخرى.";
 "audio_cache_quarantine" = "ذاكرة الحساب السابق المؤقتة";
-"audio_cache_quarantine_footer" = "ذاكرة الحساب السابق المؤقتة هي صوت خزّنه مصدر موسيقى قبل تغيير حسابه أو مجلد الموسيقى. لم يعد يُستخدم للتشغيل ويمكن مسحه.";
+"audio_cache_quarantine_footer" = "ذاكرة الحساب السابق المؤقتة هي صوت خزّنه مصدر موسيقى قبل تغيير حسابه أو مجلد الموسيقى. لم يعد يُستخدم للتشغيل، ويُمسح تلقائيًا بعد 7 أيام أو يمكن مسحه يدويًا الآن.";
 "cache_partial" = "الأجزاء غير الكاملة";
 "cache_pinned" = "مثبت دون اتصال";
 "cache_prewarm_seed" = "بذور دافئة (رأس+ذيل)";
@@ -5811,6 +5811,7 @@
 
 
 "songs_show_column_headers" = "إظهار عناوين الأعمدة";
+"songs_clickable_artist_album_links" = "روابط قابلة للنقر للفنان والألبوم";
 "playlist_hide_network_notice" = "إخفاء تنبيه الشبكة";
 "playlist_show_network_notice" = "إظهار تنبيه الشبكة";
 "hide_lyrics_island" = "إخفاء جزيرة الكلمات";
@@ -5872,6 +5873,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "المكتبات";
 "server_libraries_footer" = "اختر ما تحتويه كل مكتبة على الخادم. تذهب مكتبات الكتب الصوتية إلى الرف وتستخدم مشغّل الكتب؛ أما المكتبات غير المتزامنة فتُستبعد من الفحص التالي.";
+"source_content_type_automatic" = "تلقائي";
+"source_content_type_follow_source" = "مثل المصدر";
+"source_content_type_footer_automatic" = "تلقائي: حسب النوع الموسيقي وصيغة الملف. الملفات ذات نوع من فئة الكتب الصوتية أو بصيغة .m4b تذهب إلى الكتب الصوتية.";
+"source_content_type_footer_forced" = "عند اختيار الموسيقى أو الكتب الصوتية أو البودكاست يُصنَّف كل محتوى هذا المصدر كذلك مهما كان النوع. الأغاني أو المجلدات أو المكتبات التي حددتها على حدة تبقى على إعدادها. تتم المزامنة مع أجهزتك الأخرى.";
 "server_libraries_loading" = "جارٍ تحميل المكتبات…";
 "server_libraries_unavailable" = "تعذّر تحميل المكتبات. تحقق من الاتصال ثم افتح هذه الصفحة مجددًا.";
 "server_libraries_empty" = "لم يُعثر على مكتبات موسيقى أو كتب صوتية على هذا الخادم.";
@@ -7551,7 +7556,7 @@
 "player_carousel_title" = "دوّار المشغّل";
 "player_carousel_subtitle" = "اسحب المشغّل جانبًا للوصول إلى الصوت والاستكشاف والتالي والمسرح";
 "player_carousel_enabled" = "التنقل بين صفحات المشغّل بالسحب";
-"player_carousel_footer" = "عند التشغيل، اسحب يمينًا أو يسارًا فوق صورة الألبوم في مشغّل الموسيقى للانتقال إلى الأوجه على الجانبين. زر التكبير أعلى كل وجه أو التباعد بإصبعين يفتح ملء الشاشة الخاص بذلك الوجه؛ وعند تشغيل «ملء الشاشة في الوضع الأفقي» يحدث الشيء نفسه عند تدوير الجهاز. متاح في مشغّل الموسيقى بالوضع الرأسي على iPhone وiPad.";
+"player_carousel_footer" = "عند التشغيل، اسحب يمينًا أو يسارًا فوق صورة الألبوم في مشغّل الموسيقى للانتقال إلى الأوجه على الجانبين. زر التكبير أعلى كل وجه أو التباعد بإصبعين يفتح ملء الشاشة الخاص بذلك الوجه؛ وعند تشغيل «ملء الشاشة في الوضع الأفقي» يحدث الشيء نفسه عند تدوير الجهاز. متاح في مشغّل الموسيقى بالوضع الرأسي على iPhone وiPad. عند إيقافه، يؤدي التمرير لليسار أو لليمين فوق صورة الغلاف إلى الانتقال إلى الأغنية التالية أو السابقة.";
 "player_carousel_leading" = "الجانب الأيسر (اسحب لليمين)";
 "player_carousel_trailing" = "الجانب الأيمن (اسحب لليسار)";
 "player_carousel_order_hint %lld" = "الصفحة الأقرب إلى المشغّل تظهر أولًا. حتى %lld صفحات على كل جانب.";
@@ -8502,6 +8507,10 @@
 "intent_podcast_smart_playlist_title" = "تشغيل قائمة بودكاست ذكية";
 "intent_podcast_smart_playlist_description" = "يشغّل قائمة بودكاست ذكية وفق الأولوية والتصفية والترتيب.";
 "intent_podcast_smart_playlist_playing_format" = "جارٍ تشغيل القائمة الذكية %@.";
+"chapter_open_link" = "فتح رابط الفصل";
+"podcast_search_episodes_prompt" = "البحث في الحلقات";
+"podcast_section_remembered_queue" = "قائمة الانتظار المحفوظة";
+"podcast_section_listening_stats" = "إحصائيات الاستماع";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "أيقونة الإعجاب";
@@ -8528,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "لا يُسمح لحسابك باستخدام هذه العقدة.";
 "palveni_connect_error_service_not_granted" = "لم تشارك العقدة هذه الخدمة معك.";
 "palveni_connect_error_not_certified" = "لا تقبل العقدة إلا الأجهزة التي وافق عليها مالكها.";
+"palveni_connect_error_target_unreachable" = "العقدة متصلة، لكن تعذّر الوصول إلى خدمة الموسيقى هذه على العقدة.";
 "palveni_connect_error_refused" = "رفضت العقدة الاتصال.";
 "palveni_connect_error_network" = "تعذّر الوصول إلى العقدة عبر Palveni Connect.";
 "palveni_connect_error_timeout" = "لم تستجب العقدة في الوقت المناسب.";
@@ -8553,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "لم يقبل Palveni Connect تسجيل الدخول هذا. حاول مرة أخرى.";
 "palveni_connect_exchange_signup_closed" = "لا يستطيع Palveni Connect إنشاء حساب لتسجيل الدخول هذا الآن. حاول لاحقًا، أو سجّل الدخول باسم المستخدم وكلمة السر.";
 "palveni_connect_diag_tunnel_suggestion" = "في المصادر › Palveni Connect، تحقق من تسجيل الدخول على هذا الجهاز ومن أن العقدة متصلة.";
+"palveni_connect_diag_service_unreachable" = "النفق مفتوح، لكن خدمة الموسيقى على العقدة قطعت الاتصال أو لم تستجب.";
+"palveni_connect_diag_service_suggestion" = "تأكد من أن خدمة الموسيقى تعمل على جهاز العقدة، وتحقق من عنوان الهدف والمنفذ وخيار «استخدام HTTPS عبر النفق».";
 "palveni_connect_diag_tunnel_ok_format" = "النفق إلى %1$@ مفتوح (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "النفق إلى %@ مفتوح.";
 "source_diag_palveni_tunnel_title" = "النفق";
@@ -8563,6 +8575,7 @@
 "palveni_connect_source_sign_in_hint" = "سجّل الدخول إلى Palveni Connect في صفحة المصادر للوصول إلى هذا المصدر عبر عقدتك المنزلية من أي مكان.";
 "palveni_connect_sources_header" = "الوصول عن بُعد";
 "palveni_connect_sources_footer" = "صِل إلى هذه المصادر وأنت خارج المنزل عبر عقدتك المنزلية. تعمل العقدة على جهاز NAS لديك، ولا تمرّر إلا الخدمات التي تحددها، والاتصالات مشفّرة من طرف إلى طرف. تجرّب المصادر عناوينها الخاصة أولًا، ولا تستخدمها إلا عند تعذّر ذلك. الخادم والعقدة مفتوحا المصدر: استخدم الخدمة الافتراضية أو شغّل خدمتك الخاصة.";
+"palveni_connect_sources_tv_summary" = "صِل إلى هذه المصادر من أي مكان عبر عقدة Palveni Connect في منزلك.";
 "palveni_connect_open_source" = "الشيفرة المصدرية ودليل الإعداد";
 "palveni_connect_manage" = "إدارة…";
 "palveni_connect_source_footer" = "تتم تجربة Palveni Connect بعد العناوين الخاصة بهذا المصدر، لذا يستمر المصدر في المنزل باستخدام عنوانه المحلي.";
@@ -8677,3 +8690,41 @@
 "playlist_server_link_source_unavailable" = "مصدر الموسيقى هذا متوقف أو لا يقبل تعديل قوائم التشغيل.";
 "playlist_export_csv" = "جدول CSV";
 "playlist_export_formats_message" = "يعمل M3U8 في المشغلات الأخرى. يستعيد Primuse JSON القائمة كما هي في Primuse على جهاز آخر. يُفتح جدول CSV في تطبيقات الجداول ويمكن استيراده في أدوات نقل قوائم التشغيل لنقلها إلى خدمات موسيقى أخرى.";
+"search_enable_server_search" = "البحث في خوادم الوسائط";
+"scraper_opensubsonic_desc" = "جلب البيانات الوصفية والأغلفة وكلمات الأغاني عبر search3 من OpenSubsonic أو Navidrome";
+"scraper_opensubsonic_reuse_sources" = "استخدام مصادر Subsonic / Navidrome المفعّلة تلقائيًا";
+"scraper_opensubsonic_add_server" = "إضافة خادم";
+"scraper_opensubsonic_connected" = "متصل";
+
+"artist_profile_section" = "ملف الفنان";
+"artist_profile_setting_title" = "ملفات الفنانين";
+"artist_profile_setting_footer" = "يعرض قسم ملف الفنان عند الطلب في صفحات الفنانين باستخدام MusicBrainz وWikidata. لا يتم إرسال أي طلب إلا عند النقر للجلب، وعندها يُرسل اسم الفنان وبضعة عناوين ألبومات لمطابقة الفنان.";
+"artist_profile_fetch" = "جلب ملف الفنان";
+"artist_profile_refresh" = "تحديث ملف الفنان";
+"artist_profile_loading" = "جارٍ جلب ملف الفنان…";
+"artist_profile_not_found" = "لم يتم العثور على ملف مطابق للفنان.";
+"artist_profile_offline_blocked" = "أوقف وضع عدم الاتصال لجلب ملفات الفنانين.";
+"artist_profile_network_unavailable" = "الشبكة غير متوفرة. اتصل بالإنترنت لجلب ملفات الفنانين.";
+"artist_profile_rate_limited" = "خدمة MusicBrainz مشغولة حاليًا. حاول مرة أخرى بعد قليل.";
+"artist_profile_unreachable" = "تعذر الاتصال بـ MusicBrainz. تحقق من الشبكة.";
+"artist_profile_fetch_failed" = "تعذر جلب ملف الفنان حاليًا.";
+"artist_profile_members" = "الأعضاء";
+"artist_profile_member_of" = "عضو في";
+"artist_profile_born_format" = "وُلد %@";
+"artist_profile_active_since_format" = "%@ – الحاضر";
+"artist_entity_person" = "فنان منفرد";
+"artist_entity_group" = "فرقة";
+"artist_entity_orchestra" = "أوركسترا";
+"artist_entity_choir" = "جوقة";
+"artist_entity_character" = "شخصية";
+"artist_entity_other" = "فنان";
+"artist_link_official_website" = "الموقع الرسمي";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "الأغاني فقط";
+"home_recent_all_kinds" = "كل الأنواع";
+"home_recent_songs_only_setting" = "عرض الأغاني فقط في «المشغّلة مؤخرًا»";
+
+/* Medley: record listening */
+"medley_records_listening" = "تسجيل الاستماع إلى الميدلي";
+"medley_records_listening_hint" = "تُضاف كل مقطوعة من الميدلي إلى سجل الاستماع بمدة استماعك الفعلية، فتُحتسب ضمن وقت الاستماع وعدد مرات التشغيل والقوائم. متوقف افتراضيًا.";

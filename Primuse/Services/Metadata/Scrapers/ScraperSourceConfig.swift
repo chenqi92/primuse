@@ -52,7 +52,7 @@ struct ScraperSourceConfig: Codable, Sendable, Identifiable, Hashable {
     static func defaultEnabled(for type: MusicScraperType) -> Bool {
         switch type {
         case .amll: true
-        case .itunes, .musicBrainz, .lrclib, .lyricsServer: false
+        case .itunes, .musicBrainz, .lrclib, .lyricsServer, .openSubsonic: false
         case .custom: true
         }
     }

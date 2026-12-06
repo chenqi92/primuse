@@ -261,8 +261,7 @@ struct TVNowPlayingView: View {
             VStack(alignment: .leading, spacing: 28) {
                 Text(store.nowPlaying.title).font(.title2).lineLimit(2)
                 Text(metadataLine(store.nowPlaying)).foregroundStyle(.secondary)
-                Divider()
-                ReplayGainInfoView(
+                ReplayGainDetailsSection(
                     info: store.replayGainPlaybackInfo,
                     song: store.currentSongID.flatMap { store.library.song(id: $0) }
                 )

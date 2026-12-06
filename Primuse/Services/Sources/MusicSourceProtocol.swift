@@ -2203,14 +2203,8 @@ extension OpenListSTRMResolvingConnector {
 
 /// Lets local and mounted-file connectors compare cheap fingerprints before opening media.
 protocol ExistingSongAwareScanningConnector: SongScanningConnector {
-    func scanSongs(from path: String, existingSongs: [Song]) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error>
-    func scanSongs(from path: String, existingCatalog: ScanExistingSongsFromCatalog) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error>
-}
-
-extension ExistingSongAwareScanningConnector {
-    func scanSongs(from path: String, existingCatalog: ScanExistingSongsFromCatalog) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
-        try await scanSongs(from: path, existingSongs: existingCatalog.start.ids.compactMap { existingCatalog.startSong($0) })
-    }
+    func scanSongs(from path: String, existingSongs: [Song], scanStartedAt: Date) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error>
+    func scanSongs(from path: String, existingCatalog: ScanExistingSongsFromCatalog, scanStartedAt: Date) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error>
 }
 
 enum PagedSongCatalogError: Error, Sendable, Equatable {

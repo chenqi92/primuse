@@ -321,4 +321,129 @@ struct TVPlaybackPipelinePolicyTests {
             customHeaders: custom
         ) == nil)
     }
+
+    @Test("Open-ended VOD reads split into bounded Range windows without breaking non-Range or live streams")
+    func streamChunkWindowing() {
+        let total: Int64 = 5_000_000
+        let headerChunk = TVStreamChunkWindowPolicy.initialHeaderChunkBytes
+        let streamChunk = TVStreamChunkWindowPolicy.streamingChunkBytes
+        #expect(streamChunk == 4 * 1_024 * 1_024)
+        #expect(TVStreamChunkWindowPolicy.nextStep(
+            cursor: 0, initialOffset: 0, requestedLength: -1,
+            knownTotalLength: nil, supportsByteRanges: nil, isInfoRequest: false, isLiveStream: true
+        ) == .liveStream)
+
+        #expect(TVStreamChunkWindowPolicy.nextStep(
+            cursor: 0, initialOffset: 0, requestedLength: 2,
+            knownTotalLength: total, supportsByteRanges: true, isInfoRequest: true, isLiveStream: false
+        ) == .singleRequest(offset: 0, length: 2))
+
+        #expect(TVStreamChunkWindowPolicy.nextStep(
+            cursor: 0, initialOffset: 0, requestedLength: -1,
+            knownTotalLength: nil, supportsByteRanges: nil, isInfoRequest: false, isLiveStream: false
+        ) == .singleRequest(offset: 0, length: -1))
+
+        let firstBounded = TVStreamChunkWindowPolicy.nextStep(
+            cursor: 0, initialOffset: 0, requestedLength: -1,
+            knownTotalLength: total, supportsByteRanges: true, isInfoRequest: false, isLiveStream: false
+        )
+        #expect(firstBounded == .boundedChunk(offset: 0, length: headerChunk, endExclusive: total))
+
+        let secondBounded = TVStreamChunkWindowPolicy.nextStep(
+            cursor: headerChunk, initialOffset: 0, requestedLength: -1,
+            knownTotalLength: total, supportsByteRanges: true, isInfoRequest: false, isLiveStream: false
+        )
+        #expect(secondBounded == .boundedChunk(offset: headerChunk, length: streamChunk, endExclusive: total))
+
+        let tailBounded = TVStreamChunkWindowPolicy.nextStep(
+            cursor: 4_500_000, initialOffset: 0, requestedLength: -1,
+            knownTotalLength: total, supportsByteRanges: true, isInfoRequest: false, isLiveStream: false
+        )
+        #expect(tailBounded == .boundedChunk(offset: 4_500_000, length: 500_000, endExclusive: total))
+
+        #expect(TVStreamChunkWindowPolicy.nextStep(
+            cursor: total, initialOffset: 0, requestedLength: -1,
+            knownTotalLength: total, supportsByteRanges: true, isInfoRequest: false, isLiveStream: false
+        ) == nil)
+    }
+
+    @Test("Transient chunk retry only fires for online non-cancelled VOD transport stalls")
+    func streamChunkRetry() {
+        #expect(TVStreamChunkRetryPolicy.shouldRetry(
+            error: URLError(.timedOut), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(TVStreamChunkRetryPolicy.shouldRetry(
+            error: URLError(.networkConnectionLost), attempt: 1,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(TVStreamChunkRetryPolicy.shouldRetry(
+            error: URLError(.dnsLookupFailed), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(TVStreamChunkRetryPolicy.shouldRetry(
+            error: TVRedirectedCDNFailure(statusCode: 403), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(TVStreamChunkRetryPolicy.shouldRetry(
+            error: TVRedirectedCDNFailure(statusCode: 503), attempt: 1,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+            error: TVRedirectedCDNFailure(statusCode: 429), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+            error: TVRedirectedCDNFailure(statusCode: 503, retryAfter: 30), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+            error: HTTPResponseFailure(statusCode: 503), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+            error: URLError(.timedOut), attempt: 2,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+            error: HTTPResponseFailure(statusCode: 503, retryAfter: 10), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+            error: URLError(.timedOut), attempt: 0,
+            isOffline: true, isCancelled: false, isLiveStream: false
+        ))
+        #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+            error: URLError(.timedOut), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: true
+        ))
+    }
+
+    @Test("Loaded media identity matches CUE tracks on one disc image and excludes ISO/STRM")
+    func loadedMediaIdentity() {
+        let track1 = Song(
+            id: "cue-1", title: "Track 1", duration: 210, fileFormat: .wav,
+            filePath: "/Music/Album/CDImage.wav", sourceID: "alist-1",
+            fileSize: 581_831_404, cueSheetPath: "/Music/Album/CDImage.cue",
+            cueStartTime: 0, cueEndTime: 210
+        )
+        let track2 = Song(
+            id: "cue-2", title: "Track 2", duration: 245, fileFormat: .wav,
+            filePath: "/Music/Album/CDImage.wav", sourceID: "alist-1",
+            fileSize: 581_831_404, cueSheetPath: "/Music/Album/CDImage.cue",
+            cueStartTime: 210, cueEndTime: 455
+        )
+        #expect(TVLoadedMediaIdentity.key(for: track1) != nil)
+        #expect(TVLoadedMediaIdentity.key(for: track1) == TVLoadedMediaIdentity.key(for: track2))
+        #expect(TVLoadedMediaIdentity.key(for: track1, isVideo: true) != TVLoadedMediaIdentity.key(for: track2, isVideo: false))
+
+        var sacdTrack = track1
+        sacdTrack.fileFormat = .sacdISO
+        sacdTrack.sacdTrackNumber = 1
+        #expect(TVLoadedMediaIdentity.key(for: sacdTrack) == nil)
+
+        var strmSong = track1
+        strmSong.filePath = "/Music/Album/Track.strm"
+        #expect(TVLoadedMediaIdentity.key(for: strmSong) == nil)
+    }
 }

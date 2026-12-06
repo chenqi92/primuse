@@ -189,11 +189,12 @@ public enum ServerCatalogAutoRefreshPolicy {
     /// server's catalogue to change.
     ///
     /// 1: Subsonic `replayGain`. 2: OpenSubsonic album `releaseTypes`.
-    /// 飞牛 1：CUE 分轨按整轨时间线补上起止时间（之前存下的分轨没有起点，每首都从整轨开头放）。
+    /// 飞牛 1–2：CUE 分轨按整轨时间线补上起止时间（2：兼容飞牛 1.1.19 在 `audioSpec.duration` 回显分轨时长）。
     /// Audiobookshelf 1：曲号、碟号按服务端的音轨顺序记（之前照搬标签，标签重复或不对时书里各章乱序）。
     public static func catalogFieldRevision(for type: MusicSourceType) -> Int {
         if type.isSubsonicFamily { return 2 }
-        return type == .fnMusic || type == .audiobookshelf ? 1 : 0
+        if type == .fnMusic { return 2 }
+        return type == .audiobookshelf ? 1 : 0
     }
 
     /// 自动刷新记下的源身份：源的范围指纹加上连接器的字段版本，版本升了就当身份变了，刷新一次。

@@ -1349,20 +1349,6 @@ struct TVLibraryView: View {
     }
 }
 
-private struct TVDetailMoreMenuLabel: View {
-    let focused: Bool
-
-    var body: some View {
-        Image(systemName: "ellipsis")
-            .font(.system(size: 22, weight: .semibold))
-            .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.text)
-            .frame(width: 36, height: 36)
-            .padding(18)
-            .background(focused ? TVColor.focusFill : TVColor.surfaceStrong)
-            .tvFocusRing(focused, radius: 14, scale: 1.04, lift: 6)
-    }
-}
-
 /// TV artist destination shared by Library and Search. It keeps the artist's
 /// queue scope explicit instead of treating an artist card as a player shortcut.
 ///
@@ -1371,7 +1357,6 @@ private struct TVDetailMoreMenuLabel: View {
 /// 随机播放;在专辑页里开播和在这一页开播一样去播放页。
 struct TVArtistDetailView: View {
     private var introAddition = LibraryInsightAddition()
-    @FocusState private var moreFocused: Bool
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
@@ -1451,16 +1436,7 @@ struct TVArtistDetailView: View {
                             action: { LibraryFavoritesStore.shared.toggle(artistNamed: artist.name) }
                         )
                         TVMedleyButton(songIDs: artistSongIDs) { finishPlayback() }
-                        let addIntro = introAddition.menu(for: insightIdentity, details: insightDetails)
-                        if !addIntro.items.isEmpty {
-                            Menu { addIntro } label: { TVDetailMoreMenuLabel(focused: moreFocused) }
-                                .menuStyle(.button)
-                                .buttonStyle(TVBareButtonStyle())
-                                .focused($moreFocused)
-                                .focusEffectDisabled()
-                                .accessibilityLabel(Text("more"))
-                                .accessibilityIdentifier("tv.artist.more")
-                        }
+                        TVArtistInsightMenu(addIntro: introAddition.menu(for: insightIdentity, details: insightDetails))
                     }
                     Spacer(minLength: 0)
                 }
@@ -1478,6 +1454,13 @@ struct TVArtistDetailView: View {
                                 ForEach(layout.arranged(albumShelves.shelves, on: .tvOS, section: { $0.kind })) { shelf in
                                     albumShelf(shelf)
                                 }
+                            }
+                            if store.scraperSettings.artistProfilesEnabled,
+                               ArtistMetadataStore.isEligibleArtist(artist.name) {
+                                TVArtistMetadataSectionView(
+                                    artist: artist,
+                                    albumTitles: albumShelves.map { $0.shelves.flatMap(\.albums).map(\.title) }
+                                )
                             }
                             TVEyebrow(text: PMString("ext.tv.search.songs"))
                                 .padding(.bottom, 6)
@@ -1802,20 +1785,6 @@ struct TVAlbumDetailView: View {
         _albumID = State(initialValue: albumID)
     }
 
-    /// 「关于这张专辑」:`songs` 为空时只是身份(专辑名 + 艺人),按下生成时再带上曲目与风格。
-    static func insightSubject(album: TVAlbum, songs: [TVSong], library: MusicLibrary? = nil) -> LibraryInsightSubject {
-        let artist = album.artist == String(localized: "unknown_artist") ? "" : album.artist
-        return .album(
-            title: album.title,
-            artist: artist,
-            year: album.year > 0 ? album.year : nil,
-            genres: library.map { library in
-                LibraryInsightSubject.topGenres(songs.map { library.song(id: $0.id)?.genre })
-            } ?? [],
-            tracks: songs.map(\.title)
-        )
-    }
-
     private struct Track: Identifiable {
         let id: String
         let song: TVSong
@@ -1876,7 +1845,7 @@ struct TVAlbumDetailView: View {
                                             albumArtist: album.artist,
                                             onFocusChanged: onFocusChanged
                                         ) {
-                                            guard store.play(track.song, in: songIDs) else { return }
+                                            guard store.play(track.song, in: songIDs.skippingDisliked(store.library.dislikedSongIDs, keeping: track.id)) else { return }
                                             finishPlayback(songID: track.id)
                                         }
                                     }
@@ -2435,7 +2404,7 @@ struct TVAlbumDetailView: View {
     }
 
     private func play(_ songIDs: [String], shuffled: Bool) {
-        guard store.playResolvedQueue(songIDs: songIDs, shuffled: shuffled) else { return }
+        guard store.playResolvedQueue(songIDs: songIDs.skippingDisliked(store.library.dislikedSongIDs), shuffled: shuffled) else { return }
         // 全部 / 随机播放也记下开播的那一首:从播放页回来焦点落在它那一行,不是「全部播放」。
         finishPlayback(songID: store.currentSongID)
     }

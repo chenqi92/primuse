@@ -3902,7 +3902,7 @@
 "music_video_cache" = "Кеш музичних кліпів";
 "music_video_cache_footer" = "Кеш музичних кліпів зберігає переглянуті кліпи та копії, перетворені у формат, який можна відтворити. Під час наступного відтворення їх буде завантажено знову.";
 "audio_cache_quarantine" = "Кеш попереднього облікового запису";
-"audio_cache_quarantine_footer" = "Кеш попереднього облікового запису — це аудіо, яке музичне джерело зберегло до зміни облікового запису чи музичної папки. Для відтворення воно більше не використовується, його можна очистити.";
+"audio_cache_quarantine_footer" = "Кеш попереднього облікового запису — це аудіо, яке музичне джерело зберегло до зміни облікового запису чи музичної папки. Для відтворення воно більше не використовується, автоматично очищується через 7 днів або його можна очистити вручну.";
 "metadata_status_list_count_format" = "%d постраждали пісні";
 "server_share_kind_artist" = "Виконавець";
 "smart_limit_footer" = "Залиште порожнім для необмеженого. Коли збігається більше пісень, список скорочується в порядку сортування.";
@@ -5811,6 +5811,7 @@
 
 
 "songs_show_column_headers" = "Показувати заголовки стовпців";
+"songs_clickable_artist_album_links" = "Клікабельні посилання на виконавця й альбом";
 "playlist_hide_network_notice" = "Приховати повідомлення про мережу";
 "playlist_show_network_notice" = "Показати повідомлення про мережу";
 "hide_lyrics_island" = "Приховати острів тексту";
@@ -5872,6 +5873,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "Бібліотеки";
 "server_libraries_footer" = "Укажіть, що містить кожна бібліотека на сервері. Бібліотеки аудіокниг потрапляють на полицю й відкриваються в плеєрі книг; несинхронізовані бібліотеки пропускаються під час наступного сканування.";
+"source_content_type_automatic" = "Автоматично";
+"source_content_type_follow_source" = "Як у джерела";
+"source_content_type_footer_automatic" = "Автоматично: за жанром і форматом файлу. Файли з жанром на кшталт «аудіокнига» або у форматі .m4b потрапляють до аудіокниг.";
+"source_content_type_footer_forced" = "Якщо вибрати музику, аудіокниги чи подкасти, весь вміст цього джерела буде віднесено туди незалежно від жанру. Окремо позначені треки, папки й бібліотеки зберігають своє налаштування. Синхронізується з іншими вашими пристроями.";
 "server_libraries_loading" = "Завантаження бібліотек…";
 "server_libraries_unavailable" = "Не вдалося завантажити список бібліотек. Перевірте з’єднання й відкрийте цю сторінку знову.";
 "server_libraries_empty" = "На цьому сервері не знайдено бібліотек музики чи аудіокниг.";
@@ -7551,7 +7556,7 @@
 "player_carousel_title" = "Карусель плеєра";
 "player_carousel_subtitle" = "Гортайте плеєр убік, щоб відкрити «Звук», «Огляд», «Далі» та «Сцену»";
 "player_carousel_enabled" = "Гортати сторінки плеєра";
-"player_carousel_footer" = "Якщо ввімкнено, гортайте вліво або вправо по обкладинці в музичному плеєрі, щоб переходити до граней обабіч. Кнопка розгортання у правому верхньому куті кожної грані або розведення двома пальцями відкриває її власний повноекранний режим; якщо ввімкнено «Повний екран в альбомній орієнтації», те саме відбувається під час повороту. Доступно в музичному плеєрі в портретній орієнтації на iPhone та iPad.";
+"player_carousel_footer" = "Якщо ввімкнено, гортайте вліво або вправо по обкладинці в музичному плеєрі, щоб переходити до граней обабіч. Кнопка розгортання у правому верхньому куті кожної грані або розведення двома пальцями відкриває її власний повноекранний режим; якщо ввімкнено «Повний екран в альбомній орієнтації», те саме відбувається під час повороту. Доступно в музичному плеєрі в портретній орієнтації на iPhone та iPad. Якщо вимкнено, проведення ліворуч або праворуч по обкладинці перемикає на наступну або попередню пісню.";
 "player_carousel_leading" = "Ліворуч (гортайте вправо)";
 "player_carousel_trailing" = "Праворуч (гортайте вліво)";
 "player_carousel_order_hint %lld" = "Найближча до плеєра сторінка — перша в списку. До %lld сторінок з кожного боку.";
@@ -8502,6 +8507,10 @@
 "intent_podcast_smart_playlist_title" = "Увімкнути розумний список подкастів";
 "intent_podcast_smart_playlist_description" = "Відтворює розумний список подкастів за пріоритетом, фільтром і сортуванням.";
 "intent_podcast_smart_playlist_playing_format" = "Відтворюється розумний список «%@».";
+"chapter_open_link" = "Відкрити посилання розділу";
+"podcast_search_episodes_prompt" = "Пошук випусків";
+"podcast_section_remembered_queue" = "Збережена черга";
+"podcast_section_listening_stats" = "Статистика прослуховування";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "Значок «Подобається»";
@@ -8528,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "Вашому обліковому запису не можна використовувати цей вузол.";
 "palveni_connect_error_service_not_granted" = "Вузол не надав вам доступ до цього сервісу.";
 "palveni_connect_error_not_certified" = "Вузол приймає лише пристрої, схвалені його власником.";
+"palveni_connect_error_target_unreachable" = "Вузол у мережі, але не вдалося підключитися до цього музичного сервісу на вузлі.";
 "palveni_connect_error_refused" = "Вузол відхилив підключення.";
 "palveni_connect_error_network" = "Не вдалося підключитися до вузла через Palveni Connect.";
 "palveni_connect_error_timeout" = "Вузол не відповів вчасно.";
@@ -8553,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect не прийняв цей вхід. Спробуйте ще раз.";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect зараз не може створити обліковий запис для цього входу. Спробуйте пізніше або ввійдіть з ім’ям користувача та паролем.";
 "palveni_connect_diag_tunnel_suggestion" = "У розділі «Джерела › Palveni Connect» перевірте, що на цьому пристрої виконано вхід, а вузол у мережі.";
+"palveni_connect_diag_service_unreachable" = "Тунель відкрито, але музичний сервіс на вузлі розірвав з’єднання або не відповів.";
+"palveni_connect_diag_service_suggestion" = "Переконайтеся, що музичний сервіс запущено на пристрої вузла, і перевірте цільову адресу, порт та параметр «Використовувати HTTPS через тунель».";
 "palveni_connect_diag_tunnel_ok_format" = "Тунель до %1$@ відкрито (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "Тунель до %@ відкрито.";
 "source_diag_palveni_tunnel_title" = "Тунель";
@@ -8563,6 +8575,7 @@
 "palveni_connect_source_sign_in_hint" = "Увійдіть у Palveni Connect на сторінці «Джерела», щоб підключатися до цього джерела через домашній вузол звідусіль.";
 "palveni_connect_sources_header" = "Віддалений доступ";
 "palveni_connect_sources_footer" = "Підключайтеся до цих джерел поза домом через свій домашній вузол. Вузол працює на вашому NAS, пересилає лише вказані служби, а з’єднання наскрізно зашифровані. Джерела спершу пробують власні адреси й використовують його, лише коли ті недоступні. Сервер і вузол відкриті: користуйтеся стандартною службою або розгорніть власну.";
+"palveni_connect_sources_tv_summary" = "Підключайтеся до цих джерел звідусіль через свій домашній вузол Palveni Connect.";
 "palveni_connect_open_source" = "Вихідний код і інструкція з установлення";
 "palveni_connect_manage" = "Керувати…";
 "palveni_connect_source_footer" = "Palveni Connect використовується після власних адрес цього джерела, тож удома джерело й надалі працює через локальну адресу.";
@@ -8677,3 +8690,41 @@
 "playlist_server_link_source_unavailable" = "Це джерело музики вимкнено або воно не приймає змін плейлістів.";
 "playlist_export_csv" = "Таблиця CSV";
 "playlist_export_formats_message" = "M3U8 підходить для інших плеєрів. Primuse JSON точно відновлює плейліст у Primuse на іншому пристрої. Таблиця CSV відкривається в редакторах таблиць та імпортується в інструменти перенесення плейлістів, щоб перенести його в інші музичні сервіси.";
+"search_enable_server_search" = "Шукати на медіасерверах";
+"scraper_opensubsonic_desc" = "Отримання метаданих, обкладинок і текстів пісень через search3 OpenSubsonic / Navidrome";
+"scraper_opensubsonic_reuse_sources" = "Автоматично використовувати увімкнені джерела Subsonic / Navidrome";
+"scraper_opensubsonic_add_server" = "Додати сервер";
+"scraper_opensubsonic_connected" = "Підключено";
+
+"artist_profile_section" = "Профіль виконавця";
+"artist_profile_setting_title" = "Профілі виконавців";
+"artist_profile_setting_footer" = "Показує на сторінках виконавців розділ профілю за запитом із MusicBrainz та Wikidata. Запити надсилаються лише після натискання кнопки завантаження; при цьому для пошуку виконавця передаються його ім’я та кілька назв альбомів.";
+"artist_profile_fetch" = "Завантажити профіль виконавця";
+"artist_profile_refresh" = "Оновити профіль виконавця";
+"artist_profile_loading" = "Завантаження профілю виконавця…";
+"artist_profile_not_found" = "Відповідного профілю виконавця не знайдено.";
+"artist_profile_offline_blocked" = "Вимкніть автономний режим, щоб завантажити профіль виконавця.";
+"artist_profile_network_unavailable" = "Мережа недоступна. Підключіться до інтернету, щоб завантажити профіль виконавця.";
+"artist_profile_rate_limited" = "MusicBrainz тимчасово обмежує запити. Спробуйте трохи пізніше.";
+"artist_profile_unreachable" = "Не вдалося підключитися до MusicBrainz. Перевірте мережу.";
+"artist_profile_fetch_failed" = "Зараз не вдалося завантажити профіль виконавця.";
+"artist_profile_members" = "Учасники";
+"artist_profile_member_of" = "Учасник гуртів";
+"artist_profile_born_format" = "Нар. %@";
+"artist_profile_active_since_format" = "%@ – дотепер";
+"artist_entity_person" = "Сольний виконавець";
+"artist_entity_group" = "Гурт";
+"artist_entity_orchestra" = "Оркестр";
+"artist_entity_choir" = "Хор";
+"artist_entity_character" = "Персонаж";
+"artist_entity_other" = "Виконавець";
+"artist_link_official_website" = "Офіційний сайт";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "Лише пісні";
+"home_recent_all_kinds" = "Усі типи";
+"home_recent_songs_only_setting" = "Показувати лише пісні в «Нещодавно прослуханих»";
+
+/* Medley: record listening */
+"medley_records_listening" = "Записувати прослуховування попурі";
+"medley_records_listening_hint" = "Кожен фрагмент попурі потрапляє в історію прослуховування на фактично прослухований час і враховується в часі прослуховування, кількості відтворень і чартах. Типово вимкнено.";

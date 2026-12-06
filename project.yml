@@ -17,10 +17,12 @@ settings:
     # 全平台唯一版本号来源:iOS / macOS / tvOS / watchOS 及各扩展统一继承这里,
     # 各 target 不再单独覆盖,发版只改这一处,避免漏改导致版本不一致。
     MARKETING_VERSION: "1.15.0"
-    CURRENT_PROJECT_VERSION: "140"
+    CURRENT_PROJECT_VERSION: "141"
     DEVELOPMENT_TEAM: "2U97K3U27A"
     CODE_SIGN_STYLE: Automatic
     CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION: YES
+    # 随包自带的 Core ML 模型由手写服务直接按 .mlmodelc 加载, 不自动生成 Swift 包装类。
+    COREML_CODEGEN_LANGUAGE: None
   configs:
     Release:
       "ARCHS[sdk=macosx*]": arm64
@@ -164,6 +166,9 @@ targets:
           - "Resources-macOS/**"
           # 水彩小剧场的纸偶整个目录按文件夹拷进包里（见下面 resources），不按单个文件。
           - "Resources/WatercolorTheater/**"
+          # 随包轻量歌词对齐模型作为单个 Core ML 模型包交给 Xcode 编译为 .mlmodelc，不递归扫描内部文件。
+          - "Resources/PrimuseLyricAligner.mlpackage"
+          - "Resources/PrimuseLyricAligner.mlpackage/**"
           - "**/AppSecrets.example.swift"
           - "**/AppSecrets.local.swift*"
           - "**/*.intentdefinition"
@@ -178,6 +183,10 @@ targets:
       - path: Primuse/Resources/WatercolorTheater
         type: folder
         buildPhase: resources
+      # 随包自带的轻量歌词声学对齐模型（4.68 MB），编译为 PrimuseLyricAligner.mlmodelc 打包进 App。
+      - path: Primuse/Resources/PrimuseLyricAligner.mlpackage
+        type: file
+        buildPhase: sources
     dependencies:
       - sdk: DeviceCheck.framework
       - package: GRDB
@@ -402,6 +411,7 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
+      - path: PrimuseTests/LocalFileAddedDateTests.swift
       - path: PrimuseTests/LocalReferenceFileChangeTests.swift
       - path: PrimuseTests/LocalVolumeRecoveryTests.swift
       - path: PrimuseTests/ServerRatingSyncTests.swift
@@ -422,7 +432,9 @@ targets:
       - path: PrimuseTests/PlexSignInQuotaTests.swift
       - path: PrimuseTests/WebDAVDirectoryQuotaTests.swift
       - path: PrimuseTests/LastFmSimilarQuotaTests.swift
+      - path: PrimuseTests/ArtistMetadataStoreTests.swift
       - path: PrimuseTests/PodcastRequestQuotaTests.swift
+      - path: PrimuseTests/PodcastChaptersClipsQueueStatsTests.swift
       - path: PrimuseTests/PodcastReliabilityTests.swift
       - path: PrimuseTests/PodcastSmartPlaylistStoreTests.swift
       - path: PrimuseTests/CrossFeatureQuotaTests.swift
@@ -433,6 +445,7 @@ targets:
       - path: PrimuseTests/AIRequestQuotaTests.swift
       - path: PrimuseTests/GeminiAudioQuotaTests.swift
       - path: PrimuseTests/YearlyReportArtworkServiceTests.swift
+      - path: PrimuseTests/BundledLyricAlignerServiceTests.swift
       - path: PrimuseTests/SpokenWordAudioEffectsTests.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
       - path: PrimuseTests/Support/LegacyIncrementalSongStoreTestWriter.swift
@@ -633,6 +646,9 @@ targets:
           - "Resources-iOS/**"
           # 水彩小剧场的纸偶整个目录按文件夹拷进包里（见下面 resources），不按单个文件。
           - "Resources/WatercolorTheater/**"
+          # 随包轻量歌词对齐模型作为单个 Core ML 模型包交给 Xcode 编译为 .mlmodelc，不递归扫描内部文件。
+          - "Resources/PrimuseLyricAligner.mlpackage"
+          - "Resources/PrimuseLyricAligner.mlpackage/**"
           - "**/AppSecrets.example.swift"
           - "**/AppSecrets.local.swift*"
           - "**/*.intentdefinition"
@@ -641,6 +657,10 @@ targets:
       - path: Primuse/Resources/WatercolorTheater
         type: folder
         buildPhase: resources
+      # 随包自带的轻量歌词声学对齐模型（4.68 MB），编译为 PrimuseLyricAligner.mlmodelc 打包进 App。
+      - path: Primuse/Resources/PrimuseLyricAligner.mlpackage
+        type: file
+        buildPhase: sources
       # 和 iPhone 共用同一份 Icon Composer 图标：macOS 26 起按系统图标样式切换深色/透明/着色，
       # 更早的系统用 actool 从它渲染的平面图标。
       - path: Primuse/Resources-iOS/AppIcons/AppIconPrimary.icon
@@ -884,6 +904,7 @@ targets:
       - path: Primuse/Services/Library/LibraryFavoritesStore.swift
       - path: Primuse/Services/Library/PlayHistoryStore.swift
       - path: Primuse/Services/Library/PlayHistoryStore+SongResolution.swift
+      - path: Primuse/Services/Library/PlayHistoryStore+SpokenWordStats.swift
       - path: Primuse/Services/Stats/PlayHistoryArchiver.swift
       - path: Primuse/Services/Library/ShuffleWeighting.swift
       # 情景推荐专辑:电视首页主视觉与手机、Mac 首页同一份推荐。
@@ -905,6 +926,8 @@ targets:
       - path: Primuse/Services/Cloud/CloudKitSyncService+ConflictMerges.swift
       # 「不喜欢」那张歌单的 iCloud 记录带的成员元数据快照,`CloudKitSyncService.swift` 用到。
       - path: Primuse/Services/Cloud/CloudKitSyncService+PlaylistMemberSnapshots.swift
+      - path: Primuse/Services/Cloud/CloudKitSyncService+UserLyrics.swift
+      - path: Primuse/Services/Cloud/UserLyricsSyncStore.swift
       - path: Primuse/Services/Radio/RadioStationsStore.swift
       # 电视端添加电台:按名称搜 radio-browser 目录,纯 Foundation,与 iOS / macOS 同一份。
       - path: Primuse/Services/Radio/RadioDirectoryClient.swift
@@ -925,6 +948,7 @@ targets:
       - path: Primuse/Services/Metadata/SVGArtworkRasterizer.swift
       - path: Primuse/Services/Metadata/TagMetadataWritebackTypes.swift
       - path: Primuse/Services/Sources/MusicSourceProtocol.swift
+      - path: Primuse/Services/Sources/ServerSearchProtocols.swift
       - path: Primuse/Services/Sources/WebDAVMultistatusParser.swift
       - path: Primuse/Services/Sources/LibNFSSession.swift
       - path: Primuse/Services/Sources/SourceErrors.swift
@@ -953,6 +977,8 @@ targets:
       - path: Primuse/Services/Sources/QnapAPI.swift
       - path: Primuse/Services/Sources/UgreenAPI.swift
       - path: Primuse/Services/Sources/SubsonicSource.swift
+      - path: Primuse/Services/Sources/SubsonicSource+Search.swift
+      - path: Primuse/Services/Sources/SubsonicSource+Admin.swift
       - path: Primuse/Services/Sources/SongloftSource.swift
       - path: Primuse/Services/Sources/MediaServerSource.swift
       - path: Primuse/Services/Sources/MediaServerSource+Kind.swift
@@ -981,6 +1007,7 @@ targets:
       - path: Primuse/Services/Sources/CloudBackedLocalSourceRegistry.swift
       - path: Primuse/Services/Sources/MusicSourceSecurityRevision.swift
       - path: Primuse/Services/Metadata/MetadataAssetStore.swift
+      - path: Primuse/Services/Metadata/MetadataAssetStore+UserLyricsSync.swift
       - path: Primuse/Services/Metadata/FileMetadataReader.swift
       - path: Primuse/Services/Audio/ReplayGainAnalysisService.swift
       - path: Primuse/Views/Components/ReplayGainInfoView.swift
@@ -1012,6 +1039,7 @@ targets:
       - path: Primuse/Services/DiagnosticReportMailer.swift
       - path: Primuse/Services/PalveniDiagnosticsClient.swift
       - path: Primuse/Services/AI/LibraryInsightStore.swift
+      - path: Primuse/Services/Metadata/ArtistMetadataStore.swift
       - path: Primuse/Views/Library/LibraryInsightAddMenu.swift
       - path: Primuse/Services/Discovery/LastFmSimilarAPI.swift
       - path: Primuse/Services/AI/SpokenChapterGenerator.swift
@@ -1042,6 +1070,7 @@ targets:
       - path: Primuse/Services/Lyrics/LocalLyricsTranslationEngine.swift
       - path: Primuse/Services/Lyrics/LocalLyricsTranslationService.swift
       - path: Primuse/Services/Lyrics/WordLyricsAlignmentService.swift
+      - path: Primuse/Services/Lyrics/BundledLyricAlignerService.swift
       - path: Primuse/Services/Lyrics/LyricsTranslationCache.swift
       - path: Primuse/Services/Lyrics/LyricsTranslationSettings.swift
       # 歌词罗马音:设置、本机生成、结果缓存与 Google Cloud / 智能功能请求,与 iOS / macOS 同一份。
@@ -1093,6 +1122,10 @@ targets:
       - path: Primuse/Resources/WatercolorTheater
         type: folder
         buildPhase: resources
+      # 随包自带的轻量歌词声学对齐模型（4.68 MB），编译为 PrimuseLyricAligner.mlmodelc 打包进 App。
+      - path: Primuse/Resources/PrimuseLyricAligner.mlpackage
+        type: file
+        buildPhase: sources
       # 歌词字体(#332):可选字体、按需下载与环境注入,与 iOS / macOS 同一份
       - path: Primuse/Views/NowPlaying/PlayerTextFont.swift
       - path: SiriVocabulary
@@ -1293,6 +1326,7 @@ targets:
       - path: PrimuseTests/RadioDirectoryQuotaTests.swift
       - path: PrimuseTests/AIRequestQuotaTests.swift
       - path: PrimuseTests/GeminiAudioQuotaTests.swift
+      - path: PrimuseTests/BundledLyricAlignerServiceTests.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
     dependencies:
       - target: PrimuseTV

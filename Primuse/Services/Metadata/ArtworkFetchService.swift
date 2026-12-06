@@ -454,7 +454,10 @@ actor ArtworkFetchService {
     }
 
     private func downloadImage(url: String, sourceConfig: ScraperSourceConfig) async throws -> Data? {
-        try await ConfigurableScraper.downloadResource(from: url, sourceConfig: sourceConfig)
+        if OpenSubsonicScraper.isManagedCoverURL(url) {
+            return try await OpenSubsonicScraper.downloadCoverResource(from: url)
+        }
+        return try await ConfigurableScraper.downloadResource(from: url, sourceConfig: sourceConfig)
     }
 
     private func resolveCoverURL(for item: ScraperSearchItem, with scraper: any MusicScraper) async throws -> String? {

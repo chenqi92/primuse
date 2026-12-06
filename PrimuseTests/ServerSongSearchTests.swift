@@ -198,6 +198,172 @@ struct ServerSongSearchTests {
         #expect(requestedParents.value == ["lib-music"])
     }
 
+    @Test("SubsonicSource search3 handles single-object JSON, filters video/dir, expands title-only albums, and avoids redundant search2 on OpenSubsonic")
+    func subsonicSearch3CompatibilityAndAlbumFallback() async throws {
+        let host = "subsonic-search-\(UUID().uuidString.lowercased()).local"
+        SubsonicSearchStubURLProtocol.register(host: host) { request in
+            let url = request.url!
+            let path = url.path
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let body: String
+            if path.hasSuffix("/ping.view") {
+                body = #"{"subsonic-response":{"status":"ok","type":"navidrome","openSubsonic":true}}"#
+            } else if path.hasSuffix("/getOpenSubsonicExtensions.view") {
+                body = #"{"subsonic-response":{"status":"ok","openSubsonicExtensions":[{"name":"formPost"}]}}"#
+            } else if path.hasSuffix("/getMusicFolders.view") {
+                body = #"{"subsonic-response":{"status":"ok","musicFolders":{"musicFolder":[{"id":1,"name":"Music"},{"id":"2","name":"Hidden"}]}}}"#
+            } else if path.hasSuffix("/search3.view") {
+                let q = items.first(where: { $0.name == "query" })?.value ?? ""
+                let folder = items.first(where: { $0.name == "musicFolderId" })?.value ?? ""
+                #expect(folder == "1")
+                if q == "单曲测试" {
+                    // Single-object song + integer ID + mixed video/dir items tested via array
+                    body = """
+                    {"subsonic-response":{"status":"ok","searchResult3":{
+                      "album":{"id":88,"name":"范特西","artist":"周杰伦","year":"2001","coverArt":88},
+                      "song":[
+                        {"id":501,"title":"爱在西元前","artist":"周杰伦","album":"范特西","suffix":"flac","duration":234,"isDir":false,"isVideo":false},
+                        {"id":502,"title":"MV视频","suffix":"mp4","isVideo":true},
+                        {"id":503,"title":"文件夹","isDir":true}
+                      ]
+                    }}}
+                    """
+                } else if q == "仅专辑命中" {
+                    body = """
+                    {"subsonic-response":{"status":"ok","searchResult3":{
+                      "album":{"id":"alb-only","name":"叶惠美","artist":"周杰伦"},
+                      "song":[]
+                    }}}
+                    """
+                } else {
+                    body = #"{"subsonic-response":{"status":"ok","searchResult3":{}}}"#
+                }
+            } else if path.hasSuffix("/getAlbum.view") {
+                body = """
+                {"subsonic-response":{"status":"ok","album":{
+                  "id":"alb-only","name":"叶惠美","artist":"周杰伦",
+                  "song":{"id":"trk-77","title":"晴天","artist":"周杰伦","album":"叶惠美","suffix":"flac","duration":269}
+                }}}
+                """
+            } else if path.hasSuffix("/search2.view") {
+                Issue.record("OpenSubsonic/Navidrome must not fall back to search2")
+                body = #"{"subsonic-response":{"status":"ok"}}"#
+            } else {
+                body = #"{"subsonic-response":{"status":"ok"}}"#
+            }
+            return (200, Data(body.utf8))
+        }
+        defer { SubsonicSearchStubURLProtocol.unregister(host: host) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SubsonicSearchStubURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        // Added via generic `.subsonic` type, yet `ping` identifies `navidrome` so library exclusion applies.
+        let connector = SubsonicSource(
+            sourceID: "sub-1",
+            sourceType: .subsonic,
+            host: host,
+            port: 4533,
+            useSsl: false,
+            basePath: nil,
+            username: "u",
+            password: "p",
+            excludedLibraryIDs: ["2"],
+            session: session,
+            albumCatalogStore: nil
+        )
+
+        let direct = try await connector.searchServerCatalog(query: "单曲测试", songLimit: 10, albumLimit: 5)
+        #expect(direct.songs.map(\.title) == ["爱在西元前"])
+        #expect(direct.albums.map(\.title) == ["范特西"])
+        #expect(direct.albums.first?.coverArtReference == "subsonic-cover/88")
+
+        let expanded = try await connector.searchServerSongs(query: "仅专辑命中", limit: 10)
+        #expect(expanded.map(\.title) == ["晴天"])
+    }
+
+    @Test("OpenSubsonicScraper strips credentials on save and scrapes metadata, credential-free covers, and structured lyrics via search3")
+    func openSubsonicScraperEndToEnd() async throws {
+        let suite = "com.primuse.tests.opensubsonicScraper.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = OpenSubsonicScraperSettings(
+            reusesMusicSources: false,
+            servers: [OpenSubsonicScraperServer(id: "srv-1", name: "My Navidrome", address: "https://music.example.com", username: "alice", password: "secret")]
+        )
+        settings.save(defaults: defaults)
+        let persisted = OpenSubsonicScraperSettings.load(defaults: defaults)
+        #expect(persisted.servers.first?.password == nil)
+
+        let target = OpenSubsonicScraperTarget(
+            id: "srv-1",
+            displayName: "My Navidrome",
+            baseURL: URL(string: "http://192.168.1.50:4533")!,
+            username: "alice",
+            password: "secret",
+            apiVersion: "1.16.1",
+            prefersEncodedPassword: false,
+            alternateTLSValidationHostname: nil
+        )
+
+        let scraper = OpenSubsonicScraper(targets: [target]) { request, _ in
+            let url = request.url!
+            let path = url.path
+            let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": path.hasSuffix("/getCoverArt.view") ? "image/jpeg" : "application/json"])!
+            if path.hasSuffix("/ping.view") {
+                return (Data(#"{"subsonic-response":{"status":"ok","type":"navidrome","openSubsonic":true}}"#.utf8), http)
+            }
+            if path.hasSuffix("/search3.view") {
+                let body = """
+                {"subsonic-response":{"status":"ok","searchResult3":{"song":{
+                  "id":9001,"title":"夜曲","artist":"周杰伦","album":"十一月的萧邦","year":2005,"track":1,"duration":226,"genre":"Pop","coverArt":"al-9001"
+                }}}}
+                """
+                return (Data(body.utf8), http)
+            }
+            if path.hasSuffix("/getSong.view") {
+                let body = """
+                {"subsonic-response":{"status":"ok","song":{
+                  "id":"9001","title":"夜曲","artist":"周杰伦","displayAlbumArtist":"周杰伦","album":"十一月的萧邦","year":2005,"track":1,"discNumber":1,"duration":226,"genre":"Pop","coverArt":"al-9001"
+                }}}
+                """
+                return (Data(body.utf8), http)
+            }
+            if path.hasSuffix("/getLyricsBySongId.view") {
+                let body = """
+                {"subsonic-response":{"status":"ok","lyricsList":{"structuredLyrics":[{
+                  "lang":"zho","synced":true,"line":[{"start":1000,"value":"一群嗜血的蚂蚁"},{"start":4500,"value":"被腐肉所吸引"}]
+                }]}}}
+                """
+                return (Data(body.utf8), http)
+            }
+            if path.hasSuffix("/getCoverArt.view") {
+                return (Data([0xFF, 0xD8, 0xFF, 0xD9]), http)
+            }
+            return (Data(#"{"subsonic-response":{"status":"ok"}}"#.utf8), http)
+        }
+
+        let search = try await scraper.search(query: "夜曲", artist: "周杰伦", album: "十一月的萧邦", limit: 5)
+        #expect(search.items.count == 1)
+        let item = try #require(search.items.first)
+        #expect(item.title == "夜曲")
+        #expect(item.coverUrl?.contains("secret") == false)
+        #expect(item.coverUrl?.hasPrefix("opensubsonic-scraper://") == true)
+
+        let detail = try await scraper.getDetail(externalId: item.externalId)
+        #expect(detail?.album == "十一月的萧邦")
+        #expect(detail?.discNumber == 1)
+
+        let lyrics = try await scraper.getLyrics(externalId: item.externalId)
+        #expect(lyrics?.lrcContent?.contains("一群嗜血的蚂蚁") == true)
+
+        let coverBytes = try await scraper.downloadCoverData(from: item.coverUrl!)
+        #expect(coverBytes == Data([0xFF, 0xD8, 0xFF, 0xD9]))
+    }
+
     @MainActor
     private func waitUntil(
         timeout: Duration = .seconds(3),
@@ -267,4 +433,45 @@ private final class LockedBox<T>: @unchecked Sendable {
     init(_ value: T) { storage = value }
     var value: T { lock.withLock { storage } }
     func withLock(_ body: (inout T) -> Void) { lock.withLock { body(&storage) } }
+}
+
+private final class SubsonicSearchStubURLProtocol: URLProtocol, @unchecked Sendable {
+    typealias Handler = @Sendable (URLRequest) -> (Int, Data)
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var handlers: [String: Handler] = [:]
+
+    static func register(host: String, handler: @escaping Handler) {
+        lock.withLock { handlers[host.lowercased()] = handler }
+    }
+
+    static func unregister(host: String) {
+        lock.withLock { _ = handlers.removeValue(forKey: host.lowercased()) }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard let host = request.url?.host?.lowercased() else { return false }
+        return lock.withLock { handlers[host] != nil }
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let host = url.host?.lowercased(),
+              let handler = Self.lock.withLock({ Self.handlers[host] }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let (status, data) = handler(request)
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: status,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

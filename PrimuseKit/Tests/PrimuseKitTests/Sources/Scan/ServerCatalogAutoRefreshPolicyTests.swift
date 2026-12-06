@@ -142,7 +142,13 @@ struct ServerCatalogAutoRefreshPolicyTests {
 
     @Test func subsonicLibrariesWithOnlyReplayGainRefreshForReleaseTypes() {
         for type in MusicSourceType.allCases {
-            let expected = type.isSubsonicFamily ? 2 : (type == .fnMusic || type == .audiobookshelf ? 1 : 0)
+            let expected: Int = if type.isSubsonicFamily || type == .fnMusic {
+                2
+            } else if type == .audiobookshelf {
+                1
+            } else {
+                0
+            }
             #expect(ServerCatalogAutoRefreshPolicy.catalogFieldRevision(for: type) == expected)
         }
     }
@@ -151,7 +157,7 @@ struct ServerCatalogAutoRefreshPolicyTests {
     /// 字段版本为 0 的源身份原样不变，不会被无故重扫。
     @Test func fieldRevisionChangesTheRecordedIdentityOnlyForBumpedConnectors() {
         let scope = "scope-digest"
-        #expect(ServerCatalogAutoRefreshPolicy.identityFingerprint(scope: scope, type: .fnMusic) == "scope-digest|fields1")
+        #expect(ServerCatalogAutoRefreshPolicy.identityFingerprint(scope: scope, type: .fnMusic) == "scope-digest|fields2")
         #expect(ServerCatalogAutoRefreshPolicy.identityFingerprint(scope: scope, type: .navidrome) == "scope-digest|fields2")
         for type in MusicSourceType.allCases where ServerCatalogAutoRefreshPolicy.catalogFieldRevision(for: type) == 0 {
             #expect(ServerCatalogAutoRefreshPolicy.identityFingerprint(scope: scope, type: type) == scope)
