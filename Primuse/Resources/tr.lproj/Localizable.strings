@@ -8682,3 +8682,8 @@
 "playlist_server_link_source_unavailable" = "Bu müzik kaynağı kapalı ya da çalma listesi değişikliklerini kabul etmiyor.";
 "playlist_export_csv" = "CSV tablosu";
 "playlist_export_formats_message" = "M3U8 başka oynatıcılarda çalışır. Primuse JSON, listeyi başka bir cihazdaki Primuse'da aynen geri getirir. CSV tablosu tablo uygulamalarında açılır ve başka müzik hizmetlerine taşımak için çalma listesi aktarım araçlarına içe aktarılabilir.";
+"search_enable_server_search" = "Medya Sunucularında Ara";
+"scraper_opensubsonic_desc" = "OpenSubsonic veya Navidrome search3 ile üst verileri, kapakları ve şarkı sözlerini getir";
+"scraper_opensubsonic_reuse_sources" = "Etkin Subsonic / Navidrome kaynaklarını otomatik kullan";
+"scraper_opensubsonic_add_server" = "Sunucu Ekle";
+"scraper_opensubsonic_connected" = "Bağlandı";

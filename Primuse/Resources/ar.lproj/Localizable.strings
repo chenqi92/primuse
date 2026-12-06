@@ -8682,3 +8682,8 @@
 "playlist_server_link_source_unavailable" = "مصدر الموسيقى هذا متوقف أو لا يقبل تعديل قوائم التشغيل.";
 "playlist_export_csv" = "جدول CSV";
 "playlist_export_formats_message" = "يعمل M3U8 في المشغلات الأخرى. يستعيد Primuse JSON القائمة كما هي في Primuse على جهاز آخر. يُفتح جدول CSV في تطبيقات الجداول ويمكن استيراده في أدوات نقل قوائم التشغيل لنقلها إلى خدمات موسيقى أخرى.";
+"search_enable_server_search" = "البحث في خوادم الوسائط";
+"scraper_opensubsonic_desc" = "جلب البيانات الوصفية والأغلفة وكلمات الأغاني عبر search3 من OpenSubsonic أو Navidrome";
+"scraper_opensubsonic_reuse_sources" = "استخدام مصادر Subsonic / Navidrome المفعّلة تلقائيًا";
+"scraper_opensubsonic_add_server" = "إضافة خادم";
+"scraper_opensubsonic_connected" = "متصل";

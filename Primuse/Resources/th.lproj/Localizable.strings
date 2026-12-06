@@ -8682,3 +8682,8 @@
 "playlist_server_link_source_unavailable" = "แหล่งเพลงนี้ปิดอยู่ หรือรับการแก้ไขเพลย์ลิสต์ไม่ได้";
 "playlist_export_csv" = "สเปรดชีต CSV";
 "playlist_export_formats_message" = "M3U8 ใช้กับเครื่องเล่นอื่นได้ Primuse JSON กู้คืนเพลย์ลิสต์ใน Primuse บนอุปกรณ์อื่นได้ตรงทุกอย่าง ส่วนสเปรดชีต CSV เปิดด้วยแอปสเปรดชีตได้ และนำเข้าเครื่องมือย้ายเพลย์ลิสต์เพื่อย้ายไปบริการเพลงอื่นได้";
+"search_enable_server_search" = "ค้นหาในเซิร์ฟเวอร์มีเดีย";
+"scraper_opensubsonic_desc" = "ดึงข้อมูลเมตา ปกอัลบั้ม และเนื้อเพลงผ่าน search3 ของ OpenSubsonic หรือ Navidrome";
+"scraper_opensubsonic_reuse_sources" = "ใช้แหล่งเพลง Subsonic / Navidrome ที่เปิดใช้งานอยู่โดยอัตโนมัติ";
+"scraper_opensubsonic_add_server" = "เพิ่มเซิร์ฟเวอร์";
+"scraper_opensubsonic_connected" = "เชื่อมต่อแล้ว";

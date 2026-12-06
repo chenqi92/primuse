@@ -1155,3 +1155,4 @@
 "album_title_with_version" = "%1$@ (%2$@)";
 "ext.tv.home.snapshotMissing" = "Your library isn’t in iCloud yet. Open Primuse on your iPhone or Mac to finish uploading it, and Apple TV will pick it up automatically.";
 "ext.tv.settings.snapshotMissing" = "No library in iCloud yet — open Primuse on iPhone or Mac to upload it";
+"search_enable_server_search" = "Search Media Servers";

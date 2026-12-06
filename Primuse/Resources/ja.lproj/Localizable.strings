@@ -8777,3 +8777,8 @@
 "playlist_server_link_source_unavailable" = "この音楽ソースはオフになっているか、プレイリストの変更を受け付けません。";
 "playlist_export_csv" = "CSV（表計算）";
 "playlist_export_formats_message" = "M3U8 は他のプレーヤーで使えます。Primuse JSON は別のデバイスの Primuse でプレイリストをそのまま復元できます。CSV は表計算アプリで開けるほか、プレイリスト移行ツールに読み込んで他の音楽サービスへ移せます。";
+"search_enable_server_search" = "メディアサーバーも検索";
+"scraper_opensubsonic_desc" = "OpenSubsonic / Navidrome の search3 でメタデータ・カバー・歌詞を取得";
+"scraper_opensubsonic_reuse_sources" = "有効な Subsonic / Navidrome ソースを自動使用";
+"scraper_opensubsonic_add_server" = "サーバーを追加";
+"scraper_opensubsonic_connected" = "接続しました";

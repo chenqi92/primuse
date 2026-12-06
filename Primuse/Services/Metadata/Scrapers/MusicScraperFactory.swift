@@ -13,6 +13,8 @@ enum MusicScraperFactory {
             ITunesScraper()
         case .lyricsServer:
             LyricsAPIServerScraper(servers: LyricsAPIServerSettings.load().servers)
+        case .openSubsonic:
+            OpenSubsonicScraper()
         case .custom(let configId):
             if let scraperConfig = ScraperConfigStore.shared.config(for: configId) {
                 // 用户填的 Cookie 在钥匙串里，不在 config 行上。

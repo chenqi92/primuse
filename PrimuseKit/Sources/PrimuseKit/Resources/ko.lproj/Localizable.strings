@@ -1157,3 +1157,4 @@
 "album_title_with_version" = "%1$@ (%2$@)";
 "ext.tv.home.snapshotMissing" = "iCloud에 아직 보관함이 없습니다. iPhone 또는 Mac에서 Primuse를 열어 보관함 업로드를 완료하면 Apple TV가 자동으로 받아옵니다.";
 "ext.tv.settings.snapshotMissing" = "iCloud에 보관함이 없습니다. iPhone 또는 Mac에서 Primuse를 열어 업로드하세요";
+"search_enable_server_search" = "미디어 서버 함께 검색";

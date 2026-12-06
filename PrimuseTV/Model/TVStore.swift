@@ -1117,7 +1117,7 @@ final class TVStore {
     /// actor 的那一段要靠它确认自己仍然是当前这次安装。
     private var installGeneration = 0
     private var hasPendingSnapshotImport = false
-    private var hasPendingSnapshotRecovery = false
+    var hasPendingSnapshotRecovery = false
     @ObservationIgnored private var pendingImportTask: Task<Bool, Never>?
     @ObservationIgnored var syncTask: Task<TVSyncOutcome, Never>?
     /// 云端快照没拉成之后的重试账本、排着的那次、场景在不在前台(见 TVStore+CloudSnapshotRetry.swift)。
@@ -4886,17 +4886,6 @@ extension TVStore {
         }
         let credential = TVCredentialStore.credential(for: source, bundle: credentialBundle)
         return scanner.fnMusicClient(source: source, credential: credential)
-    }
-
-    /// 供电视端搜索页向单个媒体服务器发起标准曲库实时搜索。
-    func searchServerSongs(source: MusicSource, query: String, limit: Int) async throws -> [Song] {
-        let credential = TVCredentialStore.credential(for: source, bundle: credentialBundle)
-        return try await scanner.searchServerSongs(
-            source: source,
-            credential: credential,
-            query: query,
-            limit: limit
-        )
     }
 
     /// 走查选中目录扫描,落库(addSongs 按确定性 id 去重合并)+ 持久化 + 记录已扫目录 + 回传源。

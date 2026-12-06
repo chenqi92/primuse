@@ -98,11 +98,23 @@ enum LibrarySearchCatalogFallback {
 struct SearchNoMatchesView: View {
     let text: String
     let failed: Bool
+    var canEnableServerSearch = false
+    var enableServerSearch: (() -> Void)? = nil
     let retry: () -> Void
 
     var body: some View {
         if failed {
             LibraryReadFailedView(retry: retry)
+        } else if canEnableServerSearch, let enableServerSearch {
+            VStack(spacing: 8) {
+                ContentUnavailableView.search(text: text)
+                    .frame(maxHeight: 220)
+                Button(action: enableServerSearch) {
+                    Label("search_enable_server_search", systemImage: "server.rack")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ContentUnavailableView.search(text: text)
         }

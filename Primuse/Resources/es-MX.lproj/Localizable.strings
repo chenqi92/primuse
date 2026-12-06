@@ -8682,3 +8682,8 @@
 "playlist_server_link_source_unavailable" = "Esta fuente de música está desactivada o no acepta cambios en las listas.";
 "playlist_export_csv" = "Hoja de cálculo CSV";
 "playlist_export_formats_message" = "M3U8 funciona en otros reproductores. Primuse JSON restaura la lista tal cual en Primuse en otro dispositivo. Una hoja de cálculo CSV se abre en apps de hojas de cálculo y se puede importar en herramientas para transferir listas a otros servicios de música.";
+"search_enable_server_search" = "Buscar en servidores multimedia";
+"scraper_opensubsonic_desc" = "Obtener metadatos, portadas y letras mediante search3 de OpenSubsonic o Navidrome";
+"scraper_opensubsonic_reuse_sources" = "Usar automáticamente las fuentes Subsonic / Navidrome activadas";
+"scraper_opensubsonic_add_server" = "Agregar servidor";
+"scraper_opensubsonic_connected" = "Conectado";

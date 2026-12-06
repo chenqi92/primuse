@@ -1104,3 +1104,4 @@
 "album_title_with_version" = "%1$@ (%2$@)";
 "ext.tv.home.snapshotMissing" = "ยังไม่มีคลังเพลงใน iCloud เปิด Primuse บน iPhone หรือ Mac เพื่ออัปโหลดคลังเพลงให้เสร็จ แล้ว Apple TV จะรับไปโดยอัตโนมัติ";
 "ext.tv.settings.snapshotMissing" = "ยังไม่มีคลังเพลงใน iCloud — เปิด Primuse บน iPhone หรือ Mac เพื่ออัปโหลด";
+"search_enable_server_search" = "ค้นหาในเซิร์ฟเวอร์มีเดีย";

@@ -8682,3 +8682,8 @@
 "playlist_server_link_source_unavailable" = "यह संगीत स्रोत बंद है या प्लेलिस्ट में बदलाव नहीं ले सकता।";
 "playlist_export_csv" = "CSV स्प्रेडशीट";
 "playlist_export_formats_message" = "M3U8 दूसरे प्लेयर में चलता है। Primuse JSON दूसरे डिवाइस के Primuse में प्लेलिस्ट को हूबहू वापस लाता है। CSV स्प्रेडशीट ऐप में खुलती है और प्लेलिस्ट ट्रांसफ़र टूल में इंपोर्ट करके दूसरी संगीत सेवाओं में ले जाई जा सकती है।";
+"search_enable_server_search" = "मीडिया सर्वर में खोजें";
+"scraper_opensubsonic_desc" = "OpenSubsonic या Navidrome के search3 से मेटाडेटा, कवर और बोल प्राप्त करें";
+"scraper_opensubsonic_reuse_sources" = "सक्रिय Subsonic / Navidrome स्रोतों का स्वतः उपयोग करें";
+"scraper_opensubsonic_add_server" = "सर्वर जोड़ें";
+"scraper_opensubsonic_connected" = "कनेक्टेड";

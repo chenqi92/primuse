@@ -1104,3 +1104,4 @@
 "album_title_with_version" = "%1$@ (%2$@)";
 "ext.tv.home.snapshotMissing" = "आपकी लाइब्रेरी अभी iCloud में नहीं है। अपलोड पूरा करने के लिए iPhone या Mac पर Primuse खोलें, Apple TV इसे अपने-आप ले लेगा।";
 "ext.tv.settings.snapshotMissing" = "iCloud में अभी कोई लाइब्रेरी नहीं — अपलोड करने के लिए iPhone या Mac पर Primuse खोलें";
+"search_enable_server_search" = "मीडिया सर्वर में खोजें";

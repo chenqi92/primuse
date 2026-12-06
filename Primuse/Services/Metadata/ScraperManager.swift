@@ -15,7 +15,10 @@ actor ScraperManager {
             MusicScraperFactory.create(for: $0)
         },
         imageDownloader: @escaping @Sendable (String, ScraperSourceConfig) async throws -> Data? = {
-            try await ConfigurableScraper.downloadResource(from: $0, sourceConfig: $1)
+            if OpenSubsonicScraper.isManagedCoverURL($0) {
+                return try await OpenSubsonicScraper.downloadCoverResource(from: $0)
+            }
+            return try await ConfigurableScraper.downloadResource(from: $0, sourceConfig: $1)
         }
     ) {
         self.scraperFactory = scraperFactory
@@ -1079,6 +1082,10 @@ actor ScraperManager {
         if config.type == .lyricsServer {
             // 地址列表在构造时烘进实例；改了地址/凭据/顺序就要换新实例。
             parts.append(LyricsAPIServerSettings.load().fingerprint)
+        }
+        if config.type == .openSubsonic {
+            parts.append(OpenSubsonicScraperSettings.load().fingerprint)
+            parts.append(OpenSubsonicScraperTargetResolver.sourcesModificationStamp())
         }
         return parts.joined(separator: "|")
     }

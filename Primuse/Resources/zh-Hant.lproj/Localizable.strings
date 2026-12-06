@@ -8753,3 +8753,8 @@
 "playlist_server_link_source_unavailable" = "這個音樂來源已停用，或者不能改歌單。";
 "playlist_export_csv" = "CSV 表格";
 "playlist_export_formats_message" = "M3U8 給其他播放器用；Primuse JSON 能在另一台裝置的 Primuse 裡原樣還原；CSV 表格可以用試算表軟體打開，也能匯入歌單遷移工具，再轉到其他音樂平台。";
+"search_enable_server_search" = "同時搜尋媒體伺服器";
+"scraper_opensubsonic_desc" = "透過 OpenSubsonic / Navidrome 的 search3 介面刮削中繼資料、封面與歌詞";
+"scraper_opensubsonic_reuse_sources" = "自動使用已啟用的 Subsonic / Navidrome 音樂來源";
+"scraper_opensubsonic_add_server" = "新增伺服器";
+"scraper_opensubsonic_connected" = "連線成功";

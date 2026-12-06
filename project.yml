@@ -925,6 +925,7 @@ targets:
       - path: Primuse/Services/Metadata/SVGArtworkRasterizer.swift
       - path: Primuse/Services/Metadata/TagMetadataWritebackTypes.swift
       - path: Primuse/Services/Sources/MusicSourceProtocol.swift
+      - path: Primuse/Services/Sources/ServerSearchProtocols.swift
       - path: Primuse/Services/Sources/WebDAVMultistatusParser.swift
       - path: Primuse/Services/Sources/LibNFSSession.swift
       - path: Primuse/Services/Sources/SourceErrors.swift
@@ -953,6 +954,8 @@ targets:
       - path: Primuse/Services/Sources/QnapAPI.swift
       - path: Primuse/Services/Sources/UgreenAPI.swift
       - path: Primuse/Services/Sources/SubsonicSource.swift
+      - path: Primuse/Services/Sources/SubsonicSource+Search.swift
+      - path: Primuse/Services/Sources/SubsonicSource+Admin.swift
       - path: Primuse/Services/Sources/SongloftSource.swift
       - path: Primuse/Services/Sources/MediaServerSource.swift
       - path: Primuse/Services/Sources/MediaServerSource+Kind.swift

@@ -2463,30 +2463,7 @@ extension RoutedServerAdminForwarding {
     }
 }
 
-extension RoutedSubsonicConnector: RoutedServerAdminForwarding {}
-extension RoutedMediaServerConnector: RoutedServerAdminForwarding {}
-
-protocol RoutedServerSongPathForwarding: RoutedConnectorProxy, ServerSongPathProvidingConnector {}
-
-extension RoutedServerSongPathForwarding {
-    func fetchServerFilePath(for path: String) async throws -> String? {
-        try await routing.withRead { connector in
-            guard let provider = connector as? any ServerSongPathProvidingConnector else { return nil }
-            return try await provider.fetchServerFilePath(for: path)
-        }
-    }
-}
-
-extension RoutedSubsonicConnector: RoutedServerSongPathForwarding {}
-extension RoutedMediaServerConnector: RoutedServerSongPathForwarding {}
-extension RoutedFnMusicConnector: RoutedServerSongPathForwarding {}
-extension RoutedDaoLiYuConnector: RoutedServerSongPathForwarding {}
-extension RoutedAudiobookshelfConnector: RoutedServerSongPathForwarding {}
-extension RoutedTingReaderConnector: RoutedServerSongPathForwarding {}
-extension RoutedSongloftConnector: RoutedServerSongPathForwarding {}
-extension RoutedSynologyAudioStationConnector: RoutedServerSongPathForwarding {}
-
-private struct RoutedSubsonicConnector: RoutedConnectorProxy, NetworkAdaptiveTranscodingConnector,
+struct RoutedSubsonicConnector: RoutedConnectorProxy, NetworkAdaptiveTranscodingConnector,
     RefreshingMetadataSongConnector, TemporaryAudioProcessingConnector,
     ServerCatalogChangeDetectingConnector, ServerCatalogScanRequestingConnector, ServerSongSearchingConnector,
     ServerCatalogEnrichingConnector, ResumablePagedSongCatalogConnector, CatalogDriftReportingConnector, ServerRatingObservingConnector,
@@ -2948,7 +2925,7 @@ struct RoutedFnMusicConnector: RoutedConnectorProxy, RefreshingMetadataSongConne
     }
 }
 
-private struct RoutedDaoLiYuConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedDaoLiYuConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
     ServerLyricsConnector, ServerScrobblingConnector, ServerPlaylistConnector, ServerPlaylistAppendingConnector,
     ServerCatalogChangeDetectingConnector, CatalogDriftReportingConnector, ServerSongSearchingConnector {
     let sourceID: String
@@ -3007,7 +2984,7 @@ private struct RoutedDaoLiYuConnector: RoutedConnectorProxy, RefreshingMetadataS
     }
 }
 
-private struct RoutedAudiobookshelfConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedAudiobookshelfConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
     ServerLibraryListingConnector, ServerCatalogChangeDetectingConnector, CatalogDriftReportingConnector,
     ServerListeningProgressConnector, ServerChapterProvidingConnector, ServerTranscriptFileConnector, ServerPodcastNotesConnector {
     let sourceID: String
@@ -3110,7 +3087,7 @@ private struct RoutedAudiobookshelfConnector: RoutedConnectorProxy, RefreshingMe
     }
 }
 
-private struct RoutedTingReaderConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedTingReaderConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
     ServerLibraryListingConnector, ServerCatalogChangeDetectingConnector, ServerListeningProgressConnector,
     ServerPlaylistConnector, ServerBookFavoriteConnector, RemoteFileSizeProvidingConnector, TingReaderProgressConnector,
     ServerSpokenWordIntroOutroConnector {
@@ -3228,7 +3205,7 @@ private struct RoutedTingReaderConnector: RoutedConnectorProxy, RefreshingMetada
     }
 }
 
-private struct RoutedSongloftConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedSongloftConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
     ServerLyricsConnector, ServerPlaylistConnector, ServerPlaylistAppendingConnector, ServerFavoriteConnector,
     ServerScrobblingConnector, ServerRadioConnector, ServerRadioStreamResolvingConnector,
     ServerCatalogChangeDetectingConnector, CatalogDriftReportingConnector, ServerSongSearchingConnector {
@@ -3318,7 +3295,7 @@ private struct RoutedSongloftConnector: RoutedConnectorProxy, RefreshingMetadata
 /// 群晖 Audio Station 的多路由包装。能力发现都走 `as?`,这里漏转发一个协议,
 /// 那项功能就会在「内网 + QuickConnect」这种配置下静默失效 —— 与
 /// `SynologyAudioStationSource` 遵循的协议逐一对应。
-private struct RoutedSynologyAudioStationConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedSynologyAudioStationConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
     ServerLyricsConnector, ServerPlaylistConnector, ServerPlaylistCreatingConnector, ServerRatingConnector,
     ServerRadioConnector,
     ServerCatalogChangeDetectingConnector, CatalogDriftReportingConnector, ServerRatingObservingConnector,
@@ -3395,7 +3372,7 @@ private struct RoutedSynologyAudioStationConnector: RoutedConnectorProxy, Refres
     }
 }
 
-private struct RoutedMediaServerConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedMediaServerConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
     MediaServerWritebackConnector, ServerLyricsConnector, ServerPlaylistConnector, ServerPlaylistDescriptionConnector, ServerPlaylistCreatingConnector,
     ServerFavoriteConnector, IncrementalSongCatalogConnector,
     ServerRadioConnector, ServerRadioStreamResolvingConnector, ServerListeningStatsConnector,

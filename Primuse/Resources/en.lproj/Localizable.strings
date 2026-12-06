@@ -8538,3 +8538,8 @@
 "playlist_server_link_source_unavailable" = "This music source is turned off or can't take playlist changes.";
 "playlist_export_csv" = "CSV Spreadsheet";
 "playlist_export_formats_message" = "M3U8 works in other players. Primuse JSON restores the playlist exactly in Primuse on another device. A CSV spreadsheet opens in spreadsheet apps and can be imported into playlist transfer tools to move it to other music services.";
+"search_enable_server_search" = "Search Media Servers";
+"scraper_opensubsonic_desc" = "Fetch metadata, artwork, and lyrics from OpenSubsonic or Navidrome servers via search3";
+"scraper_opensubsonic_reuse_sources" = "Automatically use enabled Subsonic / Navidrome sources";
+"scraper_opensubsonic_add_server" = "Add Server";
+"scraper_opensubsonic_connected" = "Connected";

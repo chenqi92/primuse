@@ -204,6 +204,10 @@ struct TVScraperSettingsView: View {
            LyricsAPIServerSettings.load().servers.isEmpty {
             return String(localized: "tv_scrape_lyrics_server_unset")
         }
+        if source.type == .openSubsonic,
+           !OpenSubsonicScraperTargetResolver.hasUsableTargets() {
+            return String(localized: "tv_scrape_lyrics_server_unset")
+        }
         var capabilities: [String] = []
         if source.type.supportsMetadata { capabilities.append(String(localized: "metadata")) }
         if source.type.supportsCover { capabilities.append(String(localized: "cover")) }

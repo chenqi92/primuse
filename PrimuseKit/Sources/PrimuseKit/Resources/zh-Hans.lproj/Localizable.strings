@@ -1154,3 +1154,4 @@
 "album_title_with_version" = "%1$@（%2$@）";
 "ext.tv.home.snapshotMissing" = "iCloud 里还没有曲库。请先在 iPhone 或 Mac 上打开 Primuse 完成曲库上传，Apple TV 会自动接收。";
 "ext.tv.settings.snapshotMissing" = "iCloud 里还没有曲库，请先在 iPhone 或 Mac 上打开 Primuse 上传";
+"search_enable_server_search" = "同时搜索媒体服务器";

@@ -83,7 +83,7 @@ struct ScraperSettings: Codable, Sendable {
             var migrated = settings
             migrated.sources = settings.sources.filter { source in
                 switch source.type {
-                case .musicBrainz, .lrclib, .amll, .itunes, .lyricsServer: true
+                case .musicBrainz, .lrclib, .amll, .itunes, .lyricsServer, .openSubsonic: true
                 case .custom(let id): ScraperConfigStore.shared.exists(id: id)
                 }
             }

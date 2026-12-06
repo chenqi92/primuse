@@ -1157,3 +1157,4 @@
 "album_title_with_version" = "%1$@ (%2$@)";
 "ext.tv.home.snapshotMissing" = "Deine Mediathek ist noch nicht in iCloud. Öffne Primuse auf iPhone oder Mac, um den Upload abzuschließen – Apple TV übernimmt sie dann automatisch.";
 "ext.tv.settings.snapshotMissing" = "Noch keine Mediathek in iCloud – öffne Primuse auf iPhone oder Mac zum Hochladen";
+"search_enable_server_search" = "Medienserver durchsuchen";

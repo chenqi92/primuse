@@ -1157,3 +1157,4 @@
 "album_title_with_version" = "%1$@ (%2$@)";
 "ext.tv.home.snapshotMissing" = "iCloudにまだライブラリがありません。iPhoneまたはMacでPrimuseを開いてライブラリのアップロードを完了すると、Apple TVが自動的に受け取ります。";
 "ext.tv.settings.snapshotMissing" = "iCloudにライブラリがありません。iPhoneかMacでPrimuseを開いてアップロードしてください";
+"search_enable_server_search" = "メディアサーバーも検索";

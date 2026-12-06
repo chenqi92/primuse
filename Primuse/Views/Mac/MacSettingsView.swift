@@ -4167,6 +4167,7 @@ private struct MacSTScrapingView: View {
     @AppStorage(EmbeddedCoverPolicy.modeDefaultsKey) private var coverEmbeddingModeRaw = ""
     @State private var pendingCoverEmbeddingMode: CoverEmbeddingMode?
     @State private var showLyricsServersSheet = false
+    @State private var showOpenSubsonicServersSheet = false
     @State private var libraryTidySongs: BatchSongSelection?
     @State private var showsPendingWritebacks = false
     @State private var showsScrapeRules = false
@@ -4195,7 +4196,9 @@ private struct MacSTScrapingView: View {
                             scraperSettings.reorderSources(fromOffsets: offsets, toOffset: destination)
                         },
                         remove: { scraperSettings.removeCustomSource(id: source.id) },
-                        configure: source.type == .lyricsServer ? { showLyricsServersSheet = true } : nil
+                        configure: source.type == .lyricsServer
+                            ? { showLyricsServersSheet = true }
+                            : (source.type == .openSubsonic ? { showOpenSubsonicServersSheet = true } : nil)
                     )
                 }
             }
@@ -4408,6 +4411,9 @@ private struct MacSTScrapingView: View {
         }
         .sheet(isPresented: $showLyricsServersSheet) {
             MacLyricsAPIServersSheet(player: player) { showLyricsServersSheet = false }
+        }
+        .sheet(isPresented: $showOpenSubsonicServersSheet) {
+            OpenSubsonicScraperSettingsView { showOpenSubsonicServersSheet = false }
         }
         #if DEBUG
         .task {
@@ -5542,6 +5548,8 @@ private struct MacScraperSourceRow: View {
                 }
                 if source.type == .lyricsServer {
                     MacSTBadge(text: lyricsServerCountText, color: PMColor.textMuted)
+                } else if source.type == .openSubsonic {
+                    MacSTBadge(text: OpenSubsonicScraperStatusSummary.subtitle(), color: PMColor.textMuted)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -5552,7 +5560,7 @@ private struct MacScraperSourceRow: View {
                 }
             }
 
-            if source.type == .lyricsServer, configure != nil {
+            if (source.type == .lyricsServer || source.type == .openSubsonic), configure != nil {
                 MacSTButton(title: Lz("Configure"), systemImage: "slider.horizontal.3") { configure?() }
             } else if !source.type.isBuiltIn {
                 MacSTButton(title: Lz("Delete"), destructive: true, action: remove)

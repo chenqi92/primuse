@@ -1157,3 +1157,4 @@
 "album_title_with_version" = "%1$@ (%2$@)";
 "ext.tv.home.snapshotMissing" = "Votre bibliothèque n’est pas encore dans iCloud. Ouvrez Primuse sur l’iPhone ou le Mac pour terminer l’envoi ; l’Apple TV la récupérera automatiquement.";
 "ext.tv.settings.snapshotMissing" = "Aucune bibliothèque dans iCloud — ouvrez Primuse sur l’iPhone ou le Mac pour l’envoyer";
+"search_enable_server_search" = "Rechercher sur les serveurs multimédias";

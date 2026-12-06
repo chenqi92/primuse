@@ -1104,3 +1104,4 @@
 "album_title_with_version" = "%1$@ (%2$@)";
 "ext.tv.home.snapshotMissing" = "Arşiviniz henüz iCloud’da değil. Yüklemeyi tamamlamak için iPhone veya Mac’te Primuse’u açın; Apple TV arşivi otomatik olarak alacaktır.";
 "ext.tv.settings.snapshotMissing" = "iCloud’da henüz arşiv yok — yüklemek için iPhone veya Mac’te Primuse’u açın";
+"search_enable_server_search" = "Medya Sunucularında Ara";

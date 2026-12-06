@@ -8776,3 +8776,8 @@
 "playlist_server_link_source_unavailable" = "이 음악 소스가 꺼져 있거나 재생 목록 변경을 받을 수 없습니다.";
 "playlist_export_csv" = "CSV 스프레드시트";
 "playlist_export_formats_message" = "M3U8은 다른 플레이어에서 쓸 수 있습니다. Primuse JSON은 다른 기기의 Primuse에서 재생 목록을 그대로 복원합니다. CSV 스프레드시트는 스프레드시트 앱에서 열 수 있고, 재생 목록 이전 도구로 가져와 다른 음악 서비스로 옮길 수 있습니다.";
+"search_enable_server_search" = "미디어 서버 함께 검색";
+"scraper_opensubsonic_desc" = "OpenSubsonic / Navidrome의 search3로 메타데이터, 커버 및 가사 가져오기";
+"scraper_opensubsonic_reuse_sources" = "활성화된 Subsonic / Navidrome 소스 자동 사용";
+"scraper_opensubsonic_add_server" = "서버 추가";
+"scraper_opensubsonic_connected" = "연결됨";

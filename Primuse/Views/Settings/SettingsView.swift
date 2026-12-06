@@ -1612,6 +1612,7 @@ struct MetadataScrapingView: View {
     @AppStorage(MusicScraperService.sidecarWriteTimeoutKey) private var sidecarWriteTimeout = 30.0
     @State private var confirmsInsightComment = false
     @State private var showLyricsServers = false
+    @State private var showOpenSubsonicServers = false
     @State private var lyricsServerStore = LyricsAPIServerStore.shared
     @State private var libraryTidySongs: BatchSongSelection?
     @State private var showsMotionArtworkSourceEditor = false
@@ -1681,9 +1682,10 @@ struct MetadataScrapingView: View {
                             .buttonStyle(.plain)
                         }
 
-                        if source.type == .lyricsServer {
+                        if source.type == .lyricsServer || source.type == .openSubsonic {
                             Button {
-                                showLyricsServers = true
+                                if source.type == .openSubsonic { showOpenSubsonicServers = true }
+                                else { showLyricsServers = true }
                             } label: {
                                 Image(systemName: "slider.horizontal.3")
                                     .font(.callout)
@@ -1930,6 +1932,9 @@ struct MetadataScrapingView: View {
         .navigationDestination(isPresented: $showLyricsServers) {
             LyricsAPIServersView()
         }
+        .navigationDestination(isPresented: $showOpenSubsonicServers) {
+            OpenSubsonicScraperSettingsView()
+        }
         // 挂在页面上而不是那一节上：Form 的节是懒加载的。
         .sheet(isPresented: $showsScrapeRules) {
             ScrapeRulesEditor(settings: scraperSettings)
@@ -2069,6 +2074,7 @@ struct MetadataScrapingView: View {
         if let notice = source.updateNotice { return notice }
         return switch source.type {
         case .lyricsServer: lyricsServerCountText
+        case .openSubsonic: OpenSubsonicScraperStatusSummary.subtitle()
         case .amll: source.type.localizedDescription
         default: nil
         }
