@@ -1194,19 +1194,19 @@ private struct SpokenWordShelfDragCell<Content: View>: View {
     private static var prefix: String { "primuse-spoken-word-book:" }
 
     var body: some View {
-        Group {
-            #if os(macOS)
-            dragSource(content())
-            #else
-            if isArranging {
-                // 排序时整本书只用来拖: 盖一层接住点按与长按, 不进书, 也不弹菜单。
-                dragSource(content().overlay { Color.clear.contentShape(Rectangle()) })
-            } else {
-                content()
-            }
-            #endif
-        }
-        .dropDestination(for: String.self) { values, _ in
+        // 放下的接收区跟着拖动走: 不排序时书拖不起来就不挂, 一屏十几本书各省一个系统拖放交互(切到这一面时都要现建)。
+        #if os(macOS)
+        dropTarget(dragSource(content()))
+        #else
+        if isArranging {
+            // 排序时整本书只用来拖: 盖一层接住点按与长按, 不进书, 也不弹菜单。
+            dropTarget(dragSource(content().overlay { Color.clear.contentShape(Rectangle()) }))
+        } else { content() }
+        #endif
+    }
+
+    private func dropTarget(_ view: some View) -> some View {
+        view.dropDestination(for: String.self) { values, _ in
             guard values.count == 1, let value = values.first, value.hasPrefix(Self.prefix) else { return false }
             return move(String(value.dropFirst(Self.prefix.count)))
         } isTargeted: { isTargeted = $0 }
