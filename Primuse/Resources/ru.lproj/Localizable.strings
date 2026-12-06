@@ -5811,6 +5811,7 @@
 
 
 "songs_show_column_headers" = "Показывать заголовки столбцов";
+"songs_clickable_artist_album_links" = "Кликабельные ссылки на исполнителя и альбом";
 "playlist_hide_network_notice" = "Скрыть уведомление о сети";
 "playlist_show_network_notice" = "Показать уведомление о сети";
 "hide_lyrics_island" = "Скрыть остров текста";

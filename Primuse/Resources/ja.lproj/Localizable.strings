@@ -5906,6 +5906,7 @@
 
 
 "songs_show_column_headers" = "列見出しを表示";
+"songs_clickable_artist_album_links" = "アーティストとアルバムをクリックで開く";
 "playlist_hide_network_notice" = "ネットワーク通知を非表示";
 "playlist_show_network_notice" = "ネットワーク通知を表示";
 "hide_lyrics_island" = "歌詞アイランドを非表示";

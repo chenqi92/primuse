@@ -1257,8 +1257,7 @@ struct SongListView: View {
     #if os(macOS)
     @State private var macViewMode: MacSongsViewMode = .list
     @Environment(\.locale) private var locale
-    @State private var macRowDensity: MacSongsRowDensity = .standard
-    @State private var tableLayout = MacSongTableLayout(scope: .library)
+    @State private var tableLayout = MacSongTableLayout.makeLibrary()
     @State private var macScrollChrome = MacSongScrollChromeModel()
     @State private var macFolderPath: [LibraryFolderNodeID] = []
     /// 当前选中的数据源过滤 (nil = 全部)。设计稿 SourceFilterChips 是可点切换的。
@@ -1408,34 +1407,6 @@ struct SongListView: View {
             case .list: return "list.bullet"
             case .compact: return "text.justify"
             case .grid: return "square.grid.3x3"
-            }
-        }
-    }
-
-    private enum MacSongsRowDensity: String, CaseIterable, Hashable {
-        case compact, standard, relaxed
-
-        var title: String {
-            switch self {
-            case .compact: return String(localized: "songs_row_compact")
-            case .standard: return String(localized: "songs_row_standard")
-            case .relaxed: return String(localized: "songs_row_relaxed")
-            }
-        }
-
-        var icon: String {
-            switch self {
-            case .compact: return "chevron.up"
-            case .standard: return "line.3.horizontal"
-            case .relaxed: return "chevron.down"
-            }
-        }
-
-        var verticalPadding: CGFloat {
-            switch self {
-            case .compact: return 3
-            case .standard: return 6
-            case .relaxed: return 10
             }
         }
     }
@@ -2515,7 +2486,7 @@ struct SongListView: View {
             searchText,
             browseMode.rawValue,
             macViewMode.rawValue,
-            macRowDensity.rawValue,
+            tableLayout.rowDensity.rawValue,
         ].joined(separator: "\u{1F}")
         let request = MacSongLocationScrollRequest(
             requestID: songLocation.request?.id,
@@ -2584,6 +2555,9 @@ struct SongListView: View {
         let columns = activeTableColumns
         let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, columnWidth($0)) })
         let sourceLookup = columns.contains(.source) ? macSourceDisplayLookup() : [:]
+        let resolvedPlayCounts = playCountsBySongID.isEmpty && columns.contains(.plays)
+            ? PlayHistoryStore.shared.playCountsBySongID
+            : playCountsBySongID
         let locateRequest: MacSongNativeLocateRequest? = {
             guard let songID = request.songID, case .windowedRow(let offset, _) = request.target else { return nil }
             return MacSongNativeLocateRequest(requestID: request.requestID, songID: songID, rowIndex: offset)
@@ -2605,7 +2579,7 @@ struct SongListView: View {
             sortOrder: sortOrder.libraryOrder, currentSongID: player.currentSong?.id,
             locatedSongID: songLocation.highlightedSongID, selectionIsActive: selection.isActive,
             selectionRevision: selection.isActive ? selection.selectionRevision : 0, locale: locale,
-            playCountsBySongID: playCountsBySongID, isSongDownloaded: { downloadedIDs.contains($0) },
+            playCountsBySongID: resolvedPlayCounts, isSongDownloaded: { downloadedIDs.contains($0) },
             sourceLookup: sourceLookup, resetKey: request.resetKey, locateRequest: locateRequest,
             chromeModel: macScrollChrome, tableLayout: tableLayout, library: library,
             sourceManager: sourceManager, selection: selection, songAt: songAt,
@@ -2616,6 +2590,9 @@ struct SongListView: View {
                 if showsFolderBrowser { folderFollowsListSort = true }
                 sortOrder = sortOrder.selecting(criterion)
             },
+            enablesMetadataLinks: tableLayout.enablesMetadataLinks,
+            onOpenArtist: { MacSongTableNavigation.openArtist(for: $0, in: library) },
+            onOpenAlbum: { MacSongTableNavigation.openAlbum(for: $0, in: library) },
             buildContextMenu: { buildMacSongContextMenu(for: $0) },
             onScrollInteractionChanged: { updateListInteraction(for: $0 ? .interacting : .idle) },
             onLocateRevealed: { songLocation.reveal($0, requestID: $1) }
@@ -2774,7 +2751,7 @@ struct SongListView: View {
     private var macVirtualRowHeight: CGFloat {
         switch macViewMode {
         case .list:
-            return 28 + macRowDensity.verticalPadding * 2
+            return tableLayout.rowDensity.rowHeight
         case .compact:
             return 24
         case .grid:
@@ -3070,7 +3047,7 @@ struct SongListView: View {
                         showViewOptions.toggle()
                     }
                     .popover(isPresented: $showViewOptions, arrowEdge: .bottom) {
-                        viewOptionsPopover
+                        MacSongTableViewOptionsPopover(layout: tableLayout)
                     }
                     .macSongToolbarRole(.trailing)
                 }
@@ -3193,11 +3170,7 @@ struct SongListView: View {
     }
 
     private func macSourceDisplayLookup() -> [String: (name: String, color: NSColor)] {
-        Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { source in
-            let name = source.name.components(separatedBy: "·").first?
-                .trimmingCharacters(in: .whitespaces) ?? source.name
-            return (source.id, (name: name, color: NSColor(macSourceDotColor(for: source))))
-        })
+        MacSongTableLayout.sourceDisplayLookup(for: sourcesStore.sources)
     }
 
     private func buildMacSongContextMenu(for song: Song) -> NSMenu {
@@ -3464,71 +3437,6 @@ struct SongListView: View {
         ]))
     }
 
-    private var viewOptionsPopover: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("songs_view_options")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(PMColor.text)
-
-            viewOptionsSection(String(localized: "songs_row_height")) {
-                segmentedIconPicker(MacSongsRowDensity.allCases, selection: $macRowDensity)
-            }
-
-            MacSongTableColumnOptions(layout: tableLayout)
-        }
-        .padding(16)
-        .frame(width: 280)
-        // 系统 popover 的半透材质叠在内容后面会让白色选中块显得过亮 / 发灰;
-        // 铺一层 flat 不透明底 (不画圆角边框, 系统 chrome 会裁圆角, 不会双框),
-        // 选中块就跟工具栏里的视图切换一样是"米色上一块白"的柔和效果。
-        .background(PMColor.bg)
-    }
-
-    private func viewOptionsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: title)
-                .font(.system(size: 10.5, weight: .semibold))
-                .tracking(0.6)
-                .textCase(.uppercase)
-                .foregroundStyle(PMColor.textFaint)
-            content()
-        }
-    }
-
-    private func segmentedIconPicker<T: CaseIterable & Hashable>(_ values: T.AllCases, selection: Binding<T>) -> some View where T.AllCases: RandomAccessCollection {
-        HStack(spacing: 2) {
-            ForEach(Array(values), id: \.self) { value in
-                let item = segmentInfo(for: value)
-                Button {
-                    selection.wrappedValue = value
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 13, weight: .medium))
-                        Text(verbatim: item.title)
-                            .font(.system(size: 9, weight: selection.wrappedValue == value ? .semibold : .medium))
-                    }
-                    .foregroundStyle(selection.wrappedValue == value ? PMColor.brand : PMColor.textMuted)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 30)
-                    .background(selection.wrappedValue == value ? PMColor.bgElev : .clear, in: .rect(cornerRadius: 6))
-                    .shadow(color: selection.wrappedValue == value ? .black.opacity(0.12) : .clear, radius: 2, y: 1)
-                    // 整段都可点选, 而不是只点中图标/文字才生效。
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(3)
-        .background(PMColor.glassBtn, in: .rect(cornerRadius: 8))
-    }
-
-    private func segmentInfo<T>(for value: T) -> (title: String, icon: String) {
-        if let mode = value as? MacSongsViewMode { return (mode.title, mode.icon) }
-        if let density = value as? MacSongsRowDensity { return (density.title, density.icon) }
-        return ("", "circle")
-    }
-
     private func exportSongs(_ songs: [Song], format: PlaylistExporter.Format) {
         do {
             let playlist = Playlist(name: String(localized: "tab_songs"))
@@ -3542,16 +3450,6 @@ struct SongListView: View {
         } catch {
             exportError = error.localizedDescription
         }
-    }
-
-    private func macSourceDotColor(for source: MusicSource) -> Color {
-        let palette: [Color] = [
-            PMColor.flac, PMColor.dsd, PMColor.warn, PMColor.brand,
-            Color(red: 0.4, green: 0.7, blue: 0.95),
-            Color(red: 0.7, green: 0.6, blue: 0.95),
-        ]
-        let h = source.type.rawValue.utf8.reduce(0) { ($0 + Int($1)) % palette.count }
-        return palette[h]
     }
 
     private func playlistContains(_ song: Song) -> Bool {

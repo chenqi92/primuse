@@ -5905,6 +5905,7 @@
 
 
 "songs_show_column_headers" = "Spaltenüberschriften anzeigen";
+"songs_clickable_artist_album_links" = "Klickbare Künstler- und Albumlinks";
 "playlist_hide_network_notice" = "Netzwerkhinweis ausblenden";
 "playlist_show_network_notice" = "Netzwerkhinweis anzeigen";
 "hide_lyrics_island" = "Songtext-Insel ausblenden";

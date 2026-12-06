@@ -5811,6 +5811,7 @@
 
 
 "songs_show_column_headers" = "Mostrar encabezados de columnas";
+"songs_clickable_artist_album_links" = "Enlaces interactivos de artista y álbum";
 "playlist_hide_network_notice" = "Ocultar aviso de red";
 "playlist_show_network_notice" = "Mostrar aviso de red";
 "hide_lyrics_island" = "Ocultar isla de letras";

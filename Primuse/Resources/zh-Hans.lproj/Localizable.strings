@@ -5998,6 +5998,7 @@
 
 
 "songs_show_column_headers" = "显示列标题";
+"songs_clickable_artist_album_links" = "点击艺术家或专辑跳转";
 "playlist_hide_network_notice" = "隐藏网络提示";
 "playlist_show_network_notice" = "显示网络提示";
 "hide_lyrics_island" = "隐藏歌词岛";

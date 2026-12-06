@@ -237,6 +237,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
         private var lastLocatedSongID: String?
         private var lastSelectionActive = false
         private var lastSelectionRevision: UInt64 = 0
+        private var lastEnablesMetadataLinks = false
         private var lastHoveredRow: Int?
         var selectionAnchorRow: Int?
         var selectionAnchorSongID: String?
@@ -406,9 +407,12 @@ struct MacSongNativeTableView: NSViewRepresentable {
             if abs(lastRowHeight - config.rowHeight) > 0.5 {
                 lastRowHeight = config.rowHeight
                 tableView.rowHeight = config.rowHeight
+                if tableView.numberOfRows > 0 {
+                    tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<tableView.numberOfRows))
+                }
             }
 
-            syncHeaderAndColumnsIfNeeded(tableView: tableView)
+            let columnsRebuilt = syncHeaderAndColumnsIfNeeded(tableView: tableView)
 
             let structureChanged = lastRowCount != config.rowCount
                 || lastRowRevision != config.rowRevision
@@ -419,6 +423,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
                 || lastSelectionActive != config.selectionIsActive
                 || lastSelectionRevision != config.selectionRevision
                 || lastShowsRowNumbers != config.showsRowNumbers
+                || lastEnablesMetadataLinks != config.enablesMetadataLinks
                 || lastVisualRevision != config.visualRevision
 
             let pageLanded = lastLoadedGeneration != config.loadedGeneration
@@ -439,6 +444,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
             lastSelectionActive = config.selectionIsActive
             lastSelectionRevision = config.selectionRevision
             lastShowsRowNumbers = config.showsRowNumbers
+            lastEnablesMetadataLinks = config.enablesMetadataLinks
 
             if selectionActivated, !(tableView.window?.firstResponder is NSTextView) {
                 tableView.window?.makeFirstResponder(tableView)
@@ -448,7 +454,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
                 lastHoveredRow = nil
                 lastPreparedRange = 0..<0
                 tableView.reloadData()
-            } else if visualChanged || pageLanded {
+            } else if columnsRebuilt || visualChanged || pageLanded {
                 reloadPreparedRows(in: tableView)
             }
 
@@ -470,7 +476,8 @@ struct MacSongNativeTableView: NSViewRepresentable {
             }
         }
 
-        private func syncHeaderAndColumnsIfNeeded(tableView: MacSongNativeTableNSView) {
+        @discardableResult
+        private func syncHeaderAndColumnsIfNeeded(tableView: MacSongNativeTableNSView) -> Bool {
             let activeColumns = config.isCompact ? MacSongNativeColumnID.compactColumns : config.columns
             let wantsHeader = !config.isCompact && config.showsHeader
             if lastShowsHeader != wantsHeader {
@@ -481,6 +488,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
                 } else {
                     tableView.headerView = nil
                 }
+                scrollView?.tile()
             }
 
             let columnsChanged = lastColumns != activeColumns || lastIsCompact != config.isCompact
@@ -490,7 +498,8 @@ struct MacSongNativeTableView: NSViewRepresentable {
 
             guard columnsChanged || widthsOrOrderChanged else {
                 if !config.isCompact { syncColumnWidthsOnly(tableView: tableView, activeColumns: activeColumns) }
-                return
+                tableView.headerView?.needsDisplay = true
+                return false
             }
 
             isSyncingColumns = true
@@ -575,7 +584,9 @@ struct MacSongNativeTableView: NSViewRepresentable {
                     header.stringValue = column.title
                     header.columnAlignment = textAlignment(for: column)
                     header.showsDivider = !config.isCompact
-                    header.sortAscending = column.sortCriterion == config.sortOrder.criterion ? config.sortOrder.isAscending : nil
+                    header.sortAscending = config.sortOrder.flatMap { order in
+                        column.sortCriterion == order.criterion ? order.isAscending : nil
+                    }
                 }
             }
 
@@ -588,6 +599,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
             tableView.headerView?.needsDisplay = true
             lastOrdinalWidth = config.ordinalWidth
             lastSortOrder = config.sortOrder
+            return columnsChanged
         }
 
         private func syncColumnWidthsOnly(tableView: MacSongNativeTableNSView, activeColumns: [MacSongsColumn]) {
@@ -672,29 +684,58 @@ struct MacSongNativeTableView: NSViewRepresentable {
                     title: song.title,
                     isEmphasized: isEmphasized,
                     isExplicit: song.contentMetadata?.isExplicit == true,
-                    isLiked: config.library.isLiked(songID: song.id),
+                    isLiked: (config.isCompact || !config.columns.contains(.liked))
+                        && config.library.isLiked(songID: song.id),
                     isCompact: config.isCompact
                 )
                 return cell
 
             case .artist:
+                let artistText = config.library.artistDisplayName(for: song)
+                let trimmed = artistText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let font = config.isCompact ? Self.compactMutedFont : Self.mutedRegularFont
+                if config.enablesMetadataLinks,
+                   !config.selectionIsActive,
+                   !trimmed.isEmpty,
+                   MacSongTableNavigation.hasArtistID(for: song),
+                   let onOpenArtist = config.onOpenArtist {
+                    let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.linkText, owner: nil) as? MacSongLinkTextCellView)
+                        ?? { let v = MacSongLinkTextCellView(); v.identifier = MacSongTableCellID.linkText; return v }()
+                    cell.configure(
+                        text: trimmed,
+                        font: font,
+                        help: String(localized: "go_to_artist"),
+                        accessibilityIdentifier: "songTable.artist.\(song.id)"
+                    ) {
+                        onOpenArtist(song)
+                    }
+                    return cell
+                }
                 let cell = dequeueTextCell(in: tableView)
-                cell.configure(
-                    text: config.library.artistDisplayName(for: song) ?? "—",
-                    font: config.isCompact ? Self.compactMutedFont : Self.mutedRegularFont,
-                    color: NSColor(PMColor.textMuted),
-                    alignment: .left
-                )
+                cell.configure(text: trimmed.isEmpty ? "—" : trimmed, font: font, color: NSColor(PMColor.textMuted), alignment: .left)
                 return cell
 
             case .album:
+                let trimmed = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if config.enablesMetadataLinks,
+                   !config.selectionIsActive,
+                   !trimmed.isEmpty,
+                   MacSongTableNavigation.hasAlbumID(for: song),
+                   let onOpenAlbum = config.onOpenAlbum {
+                    let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.linkText, owner: nil) as? MacSongLinkTextCellView)
+                        ?? { let v = MacSongLinkTextCellView(); v.identifier = MacSongTableCellID.linkText; return v }()
+                    cell.configure(
+                        text: trimmed,
+                        font: Self.mutedRegularFont,
+                        help: String(localized: "go_to_album"),
+                        accessibilityIdentifier: "songTable.album.\(song.id)"
+                    ) {
+                        onOpenAlbum(song)
+                    }
+                    return cell
+                }
                 let cell = dequeueTextCell(in: tableView)
-                cell.configure(
-                    text: song.albumTitle ?? "—",
-                    font: Self.mutedRegularFont,
-                    color: NSColor(PMColor.textMuted),
-                    alignment: .left
-                )
+                cell.configure(text: trimmed.isEmpty ? "—" : trimmed, font: Self.mutedRegularFont, color: NSColor(PMColor.textMuted), alignment: .left)
                 return cell
 
             case .format:
@@ -705,6 +746,23 @@ struct MacSongNativeTableView: NSViewRepresentable {
                     sampleRate: song.formattedSampleRate,
                     isCompact: config.isCompact
                 )
+                return cell
+
+            case .liked:
+                let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.liked, owner: nil) as? MacSongLikedCellView)
+                    ?? { let v = MacSongLikedCellView(); v.identifier = MacSongTableCellID.liked; return v }()
+                let songID = song.id
+                let library = config.library
+                cell.configure(
+                    songID: songID,
+                    isLiked: library.isLiked(songID: songID),
+                    isInteractive: !config.selectionIsActive,
+                    isRowHovered: row == lastHoveredRow
+                ) {
+                    let nextLiked = !library.isLiked(songID: songID)
+                    PMHaptics.likeToggled(isLiked: nextLiked)
+                    library.toggleLiked(songID: songID)
+                }
                 return cell
 
             case .duration:
@@ -851,9 +909,15 @@ struct MacSongNativeTableView: NSViewRepresentable {
             let previous = lastHoveredRow
             lastHoveredRow = nextRow
             guard let tableView else { return }
+            let likedColIdx = tableView.column(withIdentifier: .init(MacSongsColumn.liked.rawValue))
             for row in [previous, nextRow].compactMap({ $0 }) where row >= 0 && row < tableView.numberOfRows {
+                let hovered = row == nextRow
                 if let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) as? MacSongNativeRowView {
-                    rowView.isHoveredRow = row == nextRow
+                    rowView.isHoveredRow = hovered
+                }
+                if likedColIdx >= 0,
+                   let likedCell = tableView.view(atColumn: likedColIdx, row: row, makeIfNecessary: false) as? MacSongLikedCellView {
+                    likedCell.setRowHovered(hovered)
                 }
             }
         }
