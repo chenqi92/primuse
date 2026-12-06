@@ -11,7 +11,8 @@ import UIKit
 /// 或 `overview`（再点一次选中的胶囊回到全部），来回次数默认 10，两次切换隔 `PRIMUSE_DEBUG_HOME_SWITCH_INTERVAL` 秒
 /// （默认 5）。走的是点胶囊的同一个回调。每次切换记一行 `🧪 HomeSwitch`：切换后到第一帧的毫秒数，换场那一段
 /// （默认前 1 秒，`PRIMUSE_DEBUG_HOME_SWITCH_WINDOW` 改）与之后那一段各自的最长一帧、掉帧（少刷新的次数与出现掉帧的
-/// 次数）、主线程 CPU 毫秒数和主线程最长连续占用（每 4 毫秒往主队列投一个空任务，看最久隔多久才被执行）。
+/// 次数）、主线程 CPU 毫秒数、主线程最长连续占用（每 4 毫秒往主队列投一个空任务，看最久隔多久才被执行），
+/// 以及建了几格书架上的书（`books`）、几张「在听」的书卡（`cards`）。
 #if DEBUG
 enum HomeFilterSwitchProbe {
     static let switchScript = Script.parse(ProcessInfo.processInfo.environment)
@@ -48,7 +49,21 @@ enum HomeFilterSwitchProbe {
         }
     }
 }
+
+extension SpokenWordShelfDiagnostics {
+    /// 「在听」那一排建了一张书卡（`SpokenWordContinueShelf`）。
+    static var didBuildContinueCard: ((String) -> Void)?
+}
 #endif
+
+extension SpokenWordContinueShelf {
+    /// 调试构建里记下建了这一张书卡（首页切换测量用，见 `HomeFilterSwitchProbe`）；发行构建里什么也不做。
+    static func noteBuilt(_ id: String) {
+        #if DEBUG
+        SpokenWordShelfDiagnostics.didBuildContinueCard?(id)
+        #endif
+    }
+}
 
 extension View {
     /// 挂在首页筛选胶囊那一排上：设了 `PRIMUSE_DEBUG_HOME_SWITCH` 时按脚本替用户点胶囊（见 `HomeFilterSwitchProbe`）。
@@ -160,6 +175,9 @@ private final class HomeSwitchFrameRecorder: NSObject {
         var hitches = 0
         var cpu: Double = 0
         var mainMax: CFTimeInterval = 0
+        /// 这一段里建了几格书架上的书、几张「在听」的书卡（见 `SpokenWordShelfDiagnostics`）。
+        var books = 0
+        var cards = 0
     }
 
     struct Result {
@@ -173,7 +191,8 @@ private final class HomeSwitchFrameRecorder: NSObject {
             let parts = segments.enumerated().map { index, segment in
                 let label = index == 0 ? "switch" : "after"
                 return "\(label)[frames=\(segment.frames) worst=\(Self.ms(segment.worst))ms missed=\(segment.missed) "
-                    + "hitches=\(segment.hitches) cpu=\(Int(segment.cpu.rounded()))ms mainMax=\(Self.ms(segment.mainMax))ms]"
+                    + "hitches=\(segment.hitches) cpu=\(Int(segment.cpu.rounded()))ms mainMax=\(Self.ms(segment.mainMax))ms "
+                    + "books=\(segment.books) cards=\(segment.cards)]"
             }
             return "first=\(Self.ms(first))ms " + parts.joined(separator: " ")
         }
@@ -199,6 +218,8 @@ private final class HomeSwitchFrameRecorder: NSObject {
         lastFrame = tappedAt
         cpuMarks = [Self.threadCPU()]
         pinger.start(origin: tappedAt, split: window)
+        SpokenWordShelfDiagnostics.didBuildCell = { [weak self] _ in self?.countBuild(\.books) }
+        SpokenWordShelfDiagnostics.didBuildContinueCard = { [weak self] _ in self?.countBuild(\.cards) }
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -220,7 +241,13 @@ private final class HomeSwitchFrameRecorder: NSObject {
         }
     }
 
+    private func countBuild(_ counter: WritableKeyPath<Segment, Int>) {
+        segments[CACurrentMediaTime() - tappedAt < window ? 0 : 1][keyPath: counter] += 1
+    }
+
     func finish() -> Result {
+        SpokenWordShelfDiagnostics.didBuildCell = nil
+        SpokenWordShelfDiagnostics.didBuildContinueCard = nil
         link?.invalidate()
         link = nil
         let end = Self.threadCPU()
