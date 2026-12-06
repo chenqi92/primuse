@@ -168,20 +168,14 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
         var expectedByteCount: Int64?
         var terminalErrorReported = false
         var loggedFirstData: Bool
+        var didRedirectCrossOrigin = false
         /// 2xx 响应:它带来的才是音频字节(416 之类只有空正文)。
         var isSuccessfulResponse = false
 
-        init(loadingRequest: AVAssetResourceLoadingRequest,
-             offset: Int64,
-             length: Int64,
-             isInfoRequest: Bool,
-             fillsContentInfo: Bool,
-             loggedFirstData: Bool = false) {
-            self.loadingRequest = loadingRequest
-            self.offset = offset
-            self.length = length
-            self.isInfoRequest = isInfoRequest
-            self.fillsContentInfo = fillsContentInfo
+        init(loadingRequest: AVAssetResourceLoadingRequest, offset: Int64, length: Int64,
+             isInfoRequest: Bool, fillsContentInfo: Bool, loggedFirstData: Bool = false) {
+            self.loadingRequest = loadingRequest; self.offset = offset; self.length = length
+            self.isInfoRequest = isInfoRequest; self.fillsContentInfo = fillsContentInfo
             self.loggedFirstData = loggedFirstData
         }
     }
@@ -512,21 +506,12 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
     }
 
     private static func performSingleTransfer(
-        weakLoader: WeakLoader,
-        requestID: ObjectIdentifier,
-        offset: Int64,
-        length: Int64,
-        context: LoadingContext,
-        quota: RequestQuota,
-        quotaRegistry: RequestQuotaRegistry,
-        box: PlainHTTPTaskBox
+        weakLoader: WeakLoader, requestID: ObjectIdentifier, offset: Int64, length: Int64,
+        context: LoadingContext, quota: RequestQuota, quotaRegistry: RequestQuotaRegistry, box: PlainHTTPTaskBox
     ) async throws {
         let prepared: (
-            req: URLRequest,
-            plainHTTP: Bool,
-            session: URLSession,
-            redirectMode: StreamResolverHTTPRedirectMode,
-            dataTask: URLSessionDataTask?
+            req: URLRequest, plainHTTP: Bool, isLive: Bool, session: URLSession,
+            redirectMode: StreamResolverHTTPRedirectMode, dataTask: URLSessionDataTask?
         )? = {
             guard let loader = weakLoader.value else { return nil }
             guard let req = loader.makeRangeRequest(offset: offset, length: length) else {
@@ -536,40 +521,40 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
             }
             let plain = StreamResolverHTTPTransport.requiresPlainHTTPTransport(loader.realURL)
             let session = loader.session
-            let mode: StreamResolverHTTPRedirectMode = loader.enforcesFnMusicRangeResponses ? .fnMusic : .safe
-            if plain {
-                return (req, true, session, mode, nil)
-            }
+            let mode: StreamResolverHTTPRedirectMode = loader.enforcesFnMusicRangeResponses ? .fnMusic : .media
+            if plain { return (req, true, loader.isLiveStream, session, mode, nil) }
             let task = session.dataTask(with: req)
             guard loader.registerDataTask(task, requestID: requestID, context: context, box: box) else {
-                task.cancel()
-                return nil
+                task.cancel(); return nil
             }
-            return (req, false, session, mode, task)
+            return (req, false, loader.isLiveStream, session, mode, task)
         }()
         guard let prepared else { throw CancellationError() }
+        let useWallTimeout = !prepared.isLive && length > 0
 
         if prepared.plainHTTP {
-            let req = prepared.req
-            let session = prepared.session
-            let mode = prepared.redirectMode
+            let req = prepared.req, session = prepared.session, mode = prepared.redirectMode
             try await quotaRegistry.execute(for: quota, replay: .never, operation: {
-                let events = try await StreamResolverHTTPTransport.stream(
-                    for: req,
-                    session: session,
-                    redirectMode: mode
-                )
-                for try await event in events {
-                    try Task.checkCancellation()
-                    guard let loader = weakLoader.value, !box.isStopped else { throw CancellationError() }
-                    switch event {
-                    case .response(let response):
-                        try loader.prepare(response: response, context: context)
-                    case .data(let data):
-                        if !loader.consume(data: data, context: context) {
-                            throw CancellationError()
+                let consumeStream: @Sendable () async throws -> Void = {
+                    let events = try await StreamResolverHTTPTransport.stream(for: req, session: session, redirectMode: mode)
+                    for try await event in events {
+                        try Task.checkCancellation()
+                        guard let loader = weakLoader.value, !box.isStopped else { throw CancellationError() }
+                        switch event {
+                        case .response(let response): try loader.prepare(response: response, context: context)
+                        case .data(let data): if !loader.consume(data: data, context: context) { throw CancellationError() }
                         }
                     }
+                }
+                guard useWallTimeout else { try await consumeStream(); return }
+                try await withThrowingTaskGroup(of: Void.self) { group in
+                    group.addTask { try await consumeStream() }
+                    group.addTask {
+                        try await Task.sleep(for: .seconds(TVStreamChunkRetryPolicy.chunkTransferWallTimeout))
+                        throw URLError(.timedOut)
+                    }
+                    defer { group.cancelAll() }
+                    try await group.next()
                 }
             })
             return
@@ -579,6 +564,13 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
         defer { weakLoader.value?.unregisterDataTask(task, requestID: requestID) }
         do {
             try await quotaRegistry.execute(for: quota, replay: .never, operation: {
+                let watchdog: Task<Void, Never>? = useWallTimeout ? Task {
+                    try? await Task.sleep(for: .seconds(TVStreamChunkRetryPolicy.chunkTransferWallTimeout))
+                    guard !Task.isCancelled else { return }
+                    task.cancel()
+                    context.streamResult.finish(.failure(URLError(.timedOut)))
+                } : nil
+                defer { watchdog?.cancel() }
                 try await withTaskCancellationHandler {
                     try Task.checkCancellation()
                     try await context.streamResult.wait { task.resume() }
@@ -676,7 +668,14 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
     }
 
     private func prepare(response http: HTTPURLResponse, context: LoadingContext) throws {
-        if let failure = TVHTTPRangeResponsePolicy.httpFailure(for: http) { throw failure }
+        let isCrossOrigin = context.didRedirectCrossOrigin
+            || (http.url.map { !HTTPRedirectSecurityPolicy.allows(from: realURL, to: $0) } ?? false)
+        if let failure = TVHTTPRangeResponsePolicy.httpFailure(for: http) {
+            if isCrossOrigin {
+                throw TVRedirectedCDNFailure(statusCode: failure.statusCode, retryAfter: failure.retryAfter)
+            }
+            throw failure
+        }
         let contentLength = http.value(forHTTPHeaderField: "Content-Length")
             .flatMap(Int64.init)
         guard let validation = TVHTTPRangeResponsePolicy.validate(
@@ -841,17 +840,20 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
     ) {
         guard enforcesFnMusicRangeResponses else {
             guard let currentRequest = task.currentRequest ?? task.originalRequest else {
-                completionHandler(nil)
-                return
+                completionHandler(nil); return
             }
             let redirectCount = Int(task.taskDescription ?? "0") ?? 0
-            guard redirectCount < HTTPMediaRedirectRequestPolicy.maximumRedirects,
-                  let redirected = HTTPMediaRedirectRequestPolicy.redirectedRequest(
-                    from: currentRequest,
-                    response: response
-                  ) else {
-                completionHandler(nil)
-                return
+            let isBaidu = currentRequest.value(forHTTPHeaderField: "User-Agent") == BaiduPanStreamResolver.userAgent
+            let maxRedirects = isBaidu ? BaiduPanStreamResolver.maximumRedirects : HTTPMediaRedirectRequestPolicy.maximumRedirects
+            let redirected = isBaidu
+                ? BaiduPanStreamResolver.redirectedRequest(from: currentRequest, response: response, newRequest: request)
+                : HTTPMediaRedirectRequestPolicy.redirectedRequest(from: currentRequest, response: response)
+            guard redirectCount < maxRedirects, let redirected else {
+                completionHandler(nil); return
+            }
+            if let src = response.url ?? currentRequest.url, let dst = redirected.url,
+               !HTTPRedirectSecurityPolicy.allows(from: src, to: dst) {
+                lock.withLock { contexts[task.taskIdentifier]?.didRedirectCrossOrigin = true }
             }
             task.taskDescription = String(redirectCount + 1)
             completionHandler(redirected)

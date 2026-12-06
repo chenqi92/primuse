@@ -424,7 +424,7 @@ public enum TVRadioRedirectRequestPolicy {
 /// triggering upstream throttling on WebDAV/AList and cloud drives.
 public enum TVStreamChunkWindowPolicy {
     public static let initialHeaderChunkBytes: Int64 = 256 * 1_024
-    public static let streamingChunkBytes: Int64 = 2 * 1_024 * 1_024
+    public static let streamingChunkBytes: Int64 = 4 * 1_024 * 1_024
 
     public enum Step: Equatable, Sendable {
         case liveStream
@@ -475,12 +475,32 @@ public enum TVStreamChunkWindowPolicy {
     }
 }
 
-/// Retries transient transport stalls on bounded VOD Range reads from the exact
-/// byte offset not yet delivered to AVFoundation, while never retrying HTTP
-/// status/quota errors, cancellations, offline states, or live streams.
+/// HTTP status failure from a cross-origin CDN hop after a 302 redirect (such as
+/// AList redirecting to a cloud drive edge node). Kept distinct from
+/// `HTTPResponseFailure` so a dead/expired CDN node does not poison the origin
+/// server's `RequestQuota` and can reacquire a fresh redirect once.
+public struct TVRedirectedCDNFailure: Error, Equatable, Sendable, LocalizedError {
+    public let statusCode: Int
+    public let retryAfter: TimeInterval?
+
+    public init(statusCode: Int, retryAfter: TimeInterval? = nil) {
+        self.statusCode = statusCode
+        self.retryAfter = retryAfter
+    }
+
+    public var errorDescription: String? {
+        HTTPResponseFailure(statusCode: statusCode, retryAfter: retryAfter).errorDescription
+    }
+}
+
+/// Retries transient transport stalls and retryable cross-origin CDN hop errors
+/// on bounded VOD Range reads from the exact byte offset not yet delivered to
+/// AVFoundation, while never retrying origin quota errors, cancellations,
+/// offline states, or live streams.
 public enum TVStreamChunkRetryPolicy {
     public static let defaultMaximumRetries = 2
     public static let requestTimeout: TimeInterval = 12
+    public static let chunkTransferWallTimeout: TimeInterval = 25
 
     public static func shouldRetry(
         error: Error,
@@ -499,6 +519,11 @@ public enum TVStreamChunkRetryPolicy {
               !(error is HTTPResponseFailure) else {
             return false
         }
+        if let cdnFailure = error as? TVRedirectedCDNFailure {
+            return cdnFailure.statusCode != 429
+                && cdnFailure.retryAfter == nil
+                && HTTPMediaRedirectRetryPolicy.isRetryable(statusCode: cdnFailure.statusCode)
+        }
         return isTransientTransportError(error)
     }
 
@@ -512,7 +537,10 @@ public enum TVStreamChunkRetryPolicy {
             switch nsError.code {
             case NSURLErrorTimedOut,
                  NSURLErrorNetworkConnectionLost,
-                 NSURLErrorCannotConnectToHost:
+                 NSURLErrorCannotConnectToHost,
+                 NSURLErrorCannotFindHost,
+                 NSURLErrorDNSLookupFailed,
+                 NSURLErrorResourceUnavailable:
                 return true
             default:
                 return false

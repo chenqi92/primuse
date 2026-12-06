@@ -327,6 +327,7 @@ struct TVPlaybackPipelinePolicyTests {
         let total: Int64 = 5_000_000
         let headerChunk = TVStreamChunkWindowPolicy.initialHeaderChunkBytes
         let streamChunk = TVStreamChunkWindowPolicy.streamingChunkBytes
+        #expect(streamChunk == 4 * 1_024 * 1_024)
         #expect(TVStreamChunkWindowPolicy.nextStep(
             cursor: 0, initialOffset: 0, requestedLength: -1,
             knownTotalLength: nil, supportsByteRanges: nil, isInfoRequest: false, isLiveStream: true
@@ -374,6 +375,30 @@ struct TVPlaybackPipelinePolicyTests {
         ))
         #expect(TVStreamChunkRetryPolicy.shouldRetry(
             error: URLError(.networkConnectionLost), attempt: 1,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(TVStreamChunkRetryPolicy.shouldRetry(
+            error: URLError(.dnsLookupFailed), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(TVStreamChunkRetryPolicy.shouldRetry(
+            error: TVRedirectedCDNFailure(statusCode: 403), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(TVStreamChunkRetryPolicy.shouldRetry(
+            error: TVRedirectedCDNFailure(statusCode: 503), attempt: 1,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+            error: TVRedirectedCDNFailure(statusCode: 429), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+            error: TVRedirectedCDNFailure(statusCode: 503, retryAfter: 30), attempt: 0,
+            isOffline: false, isCancelled: false, isLiveStream: false
+        ))
+        #expect(!TVStreamChunkRetryPolicy.shouldRetry(
+            error: HTTPResponseFailure(statusCode: 503), attempt: 0,
             isOffline: false, isCancelled: false, isLiveStream: false
         ))
         #expect(!TVStreamChunkRetryPolicy.shouldRetry(

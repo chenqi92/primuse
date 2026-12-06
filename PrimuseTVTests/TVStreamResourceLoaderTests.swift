@@ -185,6 +185,77 @@ final class TVStreamResourceLoaderTests: XCTestCase, @unchecked Sendable {
         XCTAssertNil(engine.displayPlayer.currentItem)
     }
 
+    func testCrossOriginCDNRedirectRecoversExpiredNodeWithoutPoisoningOriginQuota() async throws {
+        let fixture = CrossOriginCDNFixture()
+        CrossOriginCDNProtocol.lock.withLock { CrossOriginCDNProtocol.fixture = fixture }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CrossOriginCDNProtocol.self]
+        let origin = URL(string: "https://alist-\(UUID().uuidString).invalid")!
+        let account = "alist-\(UUID().uuidString)"
+
+        // 1. First song's initial 302 points to http://cdn-dead.example:80 (403); retry mints fresh 302 -> healthy CDN.
+        let recoveredDuration = try await duration(
+            origin.appendingPathComponent("dav/Album/01.wav"), account: account, config: config
+        )
+        XCTAssertEqual(recoveredDuration, 1, accuracy: 0.01)
+
+        let cdnRequests = fixture.requests.filter { $0.url?.host?.contains("cdn-") == true }
+        XCTAssertGreaterThanOrEqual(cdnRequests.count, 2)
+        let firstCDN = try XCTUnwrap(cdnRequests.first { $0.url?.host == "cdn-dead.example" })
+        XCTAssertEqual(firstCDN.url?.scheme, "https", "Public port-80 CDN redirect must upgrade to HTTPS for tvOS ATS")
+        for req in cdnRequests {
+            XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"), "Origin credentials must not leak to CDN")
+            XCTAssertNil(req.value(forHTTPHeaderField: "Referer"), "Origin Referer must not leak to CDN")
+        }
+
+        // 2. A dead cross-origin CDN returning 503 Retry-After must NOT poison AList's origin quota for other tracks.
+        do {
+            _ = try await duration(origin.appendingPathComponent("dav/Album/broken-cdn.wav"), account: account, config: config)
+            XCTFail("Broken CDN track must fail")
+        } catch {}
+        let nextTrackDuration = try await duration(
+            origin.appendingPathComponent("dav/Album/02.wav"), account: account, config: config
+        )
+        XCTAssertEqual(nextTrackDuration, 1, accuracy: 0.01)
+    }
+
+    func testWAVPrefixFetcherUpgradesCDNRedirectAndReacquiresOnDeadNode() async throws {
+        let fixture = CrossOriginCDNFixture()
+        CrossOriginCDNProtocol.lock.withLock { CrossOriginCDNProtocol.fixture = fixture }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CrossOriginCDNProtocol.self]
+        let session = URLSession(configuration: config, delegate: RedirectTestDelegate(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+
+        let url = URL(string: "https://alist-\(UUID().uuidString).invalid/dav/Album/Probe.wav")!
+        let stream = ResolvedStream(url: url, headers: [
+            "Authorization": "Basic YWxpc3Q6cGFzcw==",
+            "Cookie": "alist_token=secret",
+        ])
+        let fetched = try await TVWAVPrefixFetcher.fetchHTTPPrefix(
+            stream, maximumLength: 256 * 1_024, session: session, redirectMode: .media
+        )
+        XCTAssertFalse(fetched.isWholeResource)
+        XCTAssertEqual(fetched.totalLength, Int64(PlaybackHTTPFixture.wave.count))
+
+        let mediaKey = "probe-test-\(UUID().uuidString)"
+        let seedKey = "seed-test-\(UUID().uuidString)"
+        let classified = TVWAVPrefixFetcher.classifyAndCache(
+            prefix: fetched.data, totalLength: fetched.totalLength,
+            expectedFileSize: Int64(PlaybackHTTPFixture.wave.count),
+            mediaKey: mediaKey, seedKey: seedKey, nextSongKey: seedKey
+        )
+        XCTAssertEqual(classified.outcome, .pcm)
+        XCTAssertEqual(RemoteWAVProbeCache.shared.entry(for: mediaKey)?.outcome, .pcm)
+        XCTAssertNotNil(TVPlaybackPrefetchStore.shared.seed(for: seedKey))
+
+        let cdnReqs = fixture.requests.filter { $0.url?.host?.contains("cdn-") == true }
+        for req in cdnReqs {
+            XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(req.value(forHTTPHeaderField: "Cookie"))
+        }
+    }
+
     private func duration(_ url: URL, account: String, config: URLSessionConfiguration) async throws -> Double {
         let loader = TVStreamResourceLoader(realURL: url,
             headers: ["Authorization": "Bearer fixture", "User-Agent": "PrimuseFixture", "Referer": "https://fixture.invalid/"],
@@ -334,5 +405,78 @@ private final class PlaybackLoopbackServer: @unchecked Sendable {
             self.receive(connection, bytes: bytes)
         }
     }
+}
+
+private final class RedirectTestDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        TVMediaRedirectHandler.handleRedirect(
+            task: task, response: response, newRequest: request, allowNonReadFallback: true, completionHandler: completionHandler
+        )
+    }
+}
+
+private final class CrossOriginCDNFixture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var captured: [URLRequest] = []
+    private var originHitsByPath: [String: Int] = [:]
+    var requests: [URLRequest] { lock.withLock { captured } }
+
+    func reply(_ request: URLRequest) -> (Int, [String: String], Data) {
+        let url = request.url!
+        let hitCount: Int = lock.withLock {
+            captured.append(request)
+            let next = (originHitsByPath[url.path] ?? 0) + 1
+            originHitsByPath[url.path] = next
+            return next
+        }
+        if url.host?.hasPrefix("alist-") == true {
+            if url.path.hasSuffix("broken-cdn.wav") {
+                return (302, ["Location": "https://cdn-throttled.example/broken.wav"], Data())
+            }
+            if (url.path.hasSuffix("01.wav") || url.path.hasSuffix("Probe.wav")) && hitCount == 1 {
+                return (302, ["Location": "http://cdn-dead.example:80/expired.wav"], Data())
+            }
+            return (302, ["Location": "https://cdn-healthy.example/good.wav"], Data())
+        }
+        if url.host == "cdn-dead.example" {
+            return (403, ["Content-Type": "application/xml"], Data("ExpiredToken".utf8))
+        }
+        if url.host == "cdn-throttled.example" {
+            return (503, ["Retry-After": "3600"], Data())
+        }
+        let wave = PlaybackHTTPFixture.wave
+        let range = request.value(forHTTPHeaderField: "Range")?.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+        let start = range.flatMap { Int($0[0]) } ?? 0
+        guard start < wave.count else { return (416, ["Content-Range": "bytes */\(wave.count)", "Content-Length": "0"], Data()) }
+        let end = min(range.flatMap { $0.count > 1 && !$0[1].isEmpty ? Int($0[1]) : nil } ?? (wave.count - 1), wave.count - 1)
+        let bytes = wave.subdata(in: start..<(end + 1))
+        return (206, ["Content-Type": "audio/wav", "Content-Range": "bytes \(start)-\(end)/\(wave.count)", "Content-Length": String(bytes.count)], bytes)
+    }
+}
+
+private final class CrossOriginCDNProtocol: URLProtocol, @unchecked Sendable {
+    static let lock = NSLock()
+    nonisolated(unsafe) static var fixture: CrossOriginCDNFixture?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let fixture = Self.lock.withLock { Self.fixture! }
+        let (status, headers, data) = fixture.reply(request)
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        if [301, 302, 303, 307, 308].contains(status), let loc = headers["Location"],
+           let nextURL = URL(string: loc, relativeTo: request.url)?.absoluteURL {
+            var redirectReq = request
+            redirectReq.url = nextURL
+            client?.urlProtocol(self, wasRedirectedTo: redirectReq, redirectResponse: response)
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !data.isEmpty { client?.urlProtocol(self, didLoad: data) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 #endif
