@@ -908,15 +908,12 @@ extension WordLyricsAlignmentService {
                 return
             }
 
-            // 3. Decode to 16 kHz mono vocal & extract acoustic profile off the main actor.
-            let prepared: (audio: WordLyricsAudioLoader.PreparedAudio, profile: VocalAcousticProfile)? =
+            // 3. Decode to 16 kHz mono vocal & extract neural/DSP acoustic profile off the main actor.
+            let prepared: (audio: WordLyricsAudioLoader.PreparedAudio, profile: VocalAcousticProfile, usedNeuralModel: Bool)? =
                 await Task.detached(priority: .utility) {
-                    guard let audio = try? WordLyricsAudioLoader.load(song: song, audioFile: resolvedFile) else {
-                        return nil
-                    }
-                    guard !Task.isCancelled else { return nil }
-                    let profile = VocalAcousticProfile.analyze(samples: audio.samples, sampleRate: audio.sampleRate)
-                    return (audio, profile)
+                    guard let audio = try? WordLyricsAudioLoader.load(song: song, audioFile: resolvedFile), !Task.isCancelled else { return nil }
+                    let analysis = await BundledLyricAlignerService.shared.analyzeVocalProfile(samples: audio.samples, sampleRate: audio.sampleRate)
+                    return (audio, analysis.profile, analysis.usedNeuralModel)
                 }.value
             guard !Task.isCancelled, let prepared else { return }
 
@@ -931,7 +928,8 @@ extension WordLyricsAlignmentService {
             self.storeOverlay(dspOverlay, for: key)
 
             guard let model else {
-                let dspVersionKey = Self.cacheVersionKey(tier: dspTier, modelVersion: nil)
+                let stageOneVersion = prepared.usedNeuralModel ? BundledLyricAlignerService.modelVersion : "dsp"
+                let dspVersionKey = Self.cacheVersionKey(tier: dspTier, modelVersion: stageOneVersion)
                 await Task.detached(priority: .utility) {
                     WordLyricsAlignmentDiskCache.save(dspOverlay, songKey: songKey, versionKey: dspVersionKey)
                 }.value
@@ -1114,6 +1112,6 @@ extension WordLyricsAlignmentService {
     }
 
     private static func cacheVersionKey(tier: WordTimingTier, modelVersion: String?) -> String {
-        "\(WordLyricsTimingOverlay.currentEngineVersion)-t\(tier.rawValue)-\(modelVersion ?? "dsp")"
+        "\(WordLyricsTimingOverlay.currentEngineVersion)-t\(tier.rawValue)-\(modelVersion ?? BundledLyricAlignerService.stageOneCacheVersionTag)"
     }
 }

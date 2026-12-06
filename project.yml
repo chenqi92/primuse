@@ -21,6 +21,8 @@ settings:
     DEVELOPMENT_TEAM: "2U97K3U27A"
     CODE_SIGN_STYLE: Automatic
     CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION: YES
+    # 随包自带的 Core ML 模型由手写服务直接按 .mlmodelc 加载, 不自动生成 Swift 包装类。
+    COREML_CODEGEN_LANGUAGE: None
   configs:
     Release:
       "ARCHS[sdk=macosx*]": arm64
@@ -164,6 +166,9 @@ targets:
           - "Resources-macOS/**"
           # 水彩小剧场的纸偶整个目录按文件夹拷进包里（见下面 resources），不按单个文件。
           - "Resources/WatercolorTheater/**"
+          # 随包轻量歌词对齐模型作为单个 Core ML 模型包交给 Xcode 编译为 .mlmodelc，不递归扫描内部文件。
+          - "Resources/PrimuseLyricAligner.mlpackage"
+          - "Resources/PrimuseLyricAligner.mlpackage/**"
           - "**/AppSecrets.example.swift"
           - "**/AppSecrets.local.swift*"
           - "**/*.intentdefinition"
@@ -178,6 +183,10 @@ targets:
       - path: Primuse/Resources/WatercolorTheater
         type: folder
         buildPhase: resources
+      # 随包自带的轻量歌词声学对齐模型（4.68 MB），编译为 PrimuseLyricAligner.mlmodelc 打包进 App。
+      - path: Primuse/Resources/PrimuseLyricAligner.mlpackage
+        type: file
+        buildPhase: sources
     dependencies:
       - sdk: DeviceCheck.framework
       - package: GRDB
@@ -436,6 +445,7 @@ targets:
       - path: PrimuseTests/AIRequestQuotaTests.swift
       - path: PrimuseTests/GeminiAudioQuotaTests.swift
       - path: PrimuseTests/YearlyReportArtworkServiceTests.swift
+      - path: PrimuseTests/BundledLyricAlignerServiceTests.swift
       - path: PrimuseTests/SpokenWordAudioEffectsTests.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
       - path: PrimuseTests/Support/LegacyIncrementalSongStoreTestWriter.swift
@@ -636,6 +646,9 @@ targets:
           - "Resources-iOS/**"
           # 水彩小剧场的纸偶整个目录按文件夹拷进包里（见下面 resources），不按单个文件。
           - "Resources/WatercolorTheater/**"
+          # 随包轻量歌词对齐模型作为单个 Core ML 模型包交给 Xcode 编译为 .mlmodelc，不递归扫描内部文件。
+          - "Resources/PrimuseLyricAligner.mlpackage"
+          - "Resources/PrimuseLyricAligner.mlpackage/**"
           - "**/AppSecrets.example.swift"
           - "**/AppSecrets.local.swift*"
           - "**/*.intentdefinition"
@@ -644,6 +657,10 @@ targets:
       - path: Primuse/Resources/WatercolorTheater
         type: folder
         buildPhase: resources
+      # 随包自带的轻量歌词声学对齐模型（4.68 MB），编译为 PrimuseLyricAligner.mlmodelc 打包进 App。
+      - path: Primuse/Resources/PrimuseLyricAligner.mlpackage
+        type: file
+        buildPhase: sources
       # 和 iPhone 共用同一份 Icon Composer 图标：macOS 26 起按系统图标样式切换深色/透明/着色，
       # 更早的系统用 actool 从它渲染的平面图标。
       - path: Primuse/Resources-iOS/AppIcons/AppIconPrimary.icon
@@ -1052,6 +1069,7 @@ targets:
       - path: Primuse/Services/Lyrics/LocalLyricsTranslationEngine.swift
       - path: Primuse/Services/Lyrics/LocalLyricsTranslationService.swift
       - path: Primuse/Services/Lyrics/WordLyricsAlignmentService.swift
+      - path: Primuse/Services/Lyrics/BundledLyricAlignerService.swift
       - path: Primuse/Services/Lyrics/LyricsTranslationCache.swift
       - path: Primuse/Services/Lyrics/LyricsTranslationSettings.swift
       # 歌词罗马音:设置、本机生成、结果缓存与 Google Cloud / 智能功能请求,与 iOS / macOS 同一份。
@@ -1103,6 +1121,10 @@ targets:
       - path: Primuse/Resources/WatercolorTheater
         type: folder
         buildPhase: resources
+      # 随包自带的轻量歌词声学对齐模型（4.68 MB），编译为 PrimuseLyricAligner.mlmodelc 打包进 App。
+      - path: Primuse/Resources/PrimuseLyricAligner.mlpackage
+        type: file
+        buildPhase: sources
       # 歌词字体(#332):可选字体、按需下载与环境注入,与 iOS / macOS 同一份
       - path: Primuse/Views/NowPlaying/PlayerTextFont.swift
       - path: SiriVocabulary
@@ -1303,6 +1325,7 @@ targets:
       - path: PrimuseTests/RadioDirectoryQuotaTests.swift
       - path: PrimuseTests/AIRequestQuotaTests.swift
       - path: PrimuseTests/GeminiAudioQuotaTests.swift
+      - path: PrimuseTests/BundledLyricAlignerServiceTests.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
     dependencies:
       - target: PrimuseTV

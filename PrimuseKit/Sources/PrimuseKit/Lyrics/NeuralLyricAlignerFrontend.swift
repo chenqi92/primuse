@@ -1,0 +1,541 @@
+import Foundation
+#if canImport(Accelerate)
+import Accelerate
+#endif
+
+/// Constants and feature extraction for the bundled `PrimuseLyricAligner` Core ML model
+/// (3.0 s sliding-window 64-bin Log-Mel vocal onset & activity detector at 10 ms frame step).
+public enum NeuralLyricAlignerFrontend {
+    public static let sampleRate: Double = 16_000
+    public static let nFFT: Int = 1_024
+    public static let hopLength: Int = 160
+    public static let melBins: Int = 64
+    public static let framesPerWindow: Int = 300
+    public static let fMinHz: Double = 40.0
+    public static let fMaxHz: Double = 7_600.0
+
+    /// Exact sample count required by one 300-frame centered STFT window: `(300 - 1) * 160 + 1`.
+    public static let windowSampleCount: Int = (framesPerWindow - 1) * hopLength + 1
+    /// Default 50% overlap hop in frames (1.5 s) for full-song sliding-window inference.
+    public static let windowHopFrames: Int = 150
+    /// Linear crossfade ramp length in frames (0.5 s) at overlapping window edges.
+    public static let edgeRampFrames: Int = 50
+
+    public static let frameDuration: TimeInterval = Double(hopLength) / sampleRate // 0.01 s
+    /// Default smoothed onset probability threshold for singing syllable peak picking.
+    public static let defaultOnsetThreshold: Float = 0.34
+    /// Minimum peak separation in frames (60 ms) to suppress double-firing on one syllable.
+    public static let defaultMinPeakDistanceFrames: Int = 6
+
+    /// Decibel mapping for neural `vocalActivityProb = 1 - p_silence` when building
+    /// `VocalAcousticProfile` and `LyricsGlobalOffsetEstimator.Envelope`.
+    /// Maps `[0, 1]` linearly to `[-45 dB, 0 dB]` so `LyricsGlobalOffsetEstimator`'s 35%–65%
+    /// soft ramp and `VocalAcousticProfile.activeRegion`'s `-18 dB` floor operate directly on
+    /// calibrated vocal probability without distortion.
+    public static let profileNoiseFloorDB: Float = -45.0
+    public static let profileDynamicRangeDB: Float = 45.0
+
+    /// Per-frame probabilities across an entire track after overlap-add stitching.
+    public struct TrackPredictions: Equatable, Sendable {
+        /// Frame step in seconds (0.01 s).
+        public let frameDuration: TimeInterval
+        /// Per-frame probability of a syllable onset (`class 1`), in `0...1`.
+        public let onsetProbabilities: [Float]
+        /// Per-frame probability of active singing (`1 - p_silence`), in `0...1`.
+        public let vocalActivityProbabilities: [Float]
+
+        public var frameCount: Int { onsetProbabilities.count }
+
+        public init(
+            frameDuration: TimeInterval = NeuralLyricAlignerFrontend.frameDuration,
+            onsetProbabilities: [Float],
+            vocalActivityProbabilities: [Float]
+        ) {
+            self.frameDuration = frameDuration
+            self.onsetProbabilities = onsetProbabilities
+            self.vocalActivityProbabilities = vocalActivityProbabilities
+        }
+    }
+
+    /// One sliding window slice describing which sample range maps to which track frame index.
+    public struct WindowSlice: Equatable, Sendable {
+        public let startFrame: Int
+        public let startSample: Int
+        public let validFrames: Int
+        public let isFirst: Bool
+        public let isLast: Bool
+    }
+
+    // MARK: - Window Planning & Overlap-Add
+
+    /// Plans 50%-overlapping 3.0 s windows covering all frames of a 16 kHz mono track.
+    public static func planWindows(sampleCount: Int) -> (totalFrames: Int, windows: [WindowSlice]) {
+        guard sampleCount > 0 else { return (0, []) }
+        let totalFrames = (sampleCount + hopLength - 1) / hopLength
+        guard totalFrames > 0 else { return (0, []) }
+
+        var starts: [Int] = []
+        var frame = 0
+        while frame < totalFrames {
+            starts.append(frame)
+            if frame + framesPerWindow >= totalFrames {
+                break
+            }
+            frame += windowHopFrames
+        }
+
+        let windows: [WindowSlice] = starts.enumerated().map { index, startFrame in
+            let valid = min(framesPerWindow, totalFrames - startFrame)
+            return WindowSlice(
+                startFrame: startFrame,
+                startSample: startFrame * hopLength,
+                validFrames: valid,
+                isFirst: index == 0,
+                isLast: index == starts.count - 1
+            )
+        }
+        return (totalFrames, windows)
+    }
+
+    /// Accumulates overlapping 3-class frame probabilities `[silence, onset, vocal]`
+    /// into full-track onset and vocal-activity curves using edge-tapered weights.
+    public struct OverlapAccumulator: Sendable {
+        public let totalFrames: Int
+        private var onsetWeighted: [Float]
+        private var vocalWeighted: [Float]
+        private var weightSum: [Float]
+
+        public init(totalFrames: Int) {
+            self.totalFrames = max(0, totalFrames)
+            self.onsetWeighted = [Float](repeating: 0, count: self.totalFrames)
+            self.vocalWeighted = [Float](repeating: 0, count: self.totalFrames)
+            self.weightSum = [Float](repeating: 0, count: self.totalFrames)
+        }
+
+        /// Adds one window's `[framesPerWindow * 3]` row-major softmax probabilities
+        /// `(p_silence, p_onset, p_vocal)` for `slice`.
+        public mutating func addWindow(slice: WindowSlice, frameProbs3: [Float]) {
+            guard slice.validFrames > 0, frameProbs3.count >= slice.validFrames * 3 else { return }
+            let ramp = Float(edgeRampFrames)
+            let lastFrameIdx = framesPerWindow - 1
+
+            for local in 0..<slice.validFrames {
+                let globalFrame = slice.startFrame + local
+                guard globalFrame < totalFrames else { break }
+
+                var weight: Float = 1.0
+                if !slice.isFirst && local < edgeRampFrames {
+                    weight = min(weight, 0.1 + 0.9 * (Float(local) / ramp))
+                }
+                if !slice.isLast && local >= framesPerWindow - edgeRampFrames {
+                    let distFromEnd = lastFrameIdx - local
+                    weight = min(weight, 0.1 + 0.9 * (Float(distFromEnd) / ramp))
+                }
+
+                let base = local * 3
+                let pSilence = min(1.0, max(0.0, frameProbs3[base]))
+                let pOnset = min(1.0, max(0.0, frameProbs3[base + 1]))
+                let pVocalActivity = min(1.0, max(0.0, 1.0 - pSilence))
+
+                onsetWeighted[globalFrame] += pOnset * weight
+                vocalWeighted[globalFrame] += pVocalActivity * weight
+                weightSum[globalFrame] += weight
+            }
+        }
+
+        public func finalize() -> TrackPredictions {
+            var onsets = [Float](repeating: 0, count: totalFrames)
+            var vocal = [Float](repeating: 0, count: totalFrames)
+            for i in 0..<totalFrames {
+                let w = weightSum[i]
+                if w > 0 {
+                    onsets[i] = onsetWeighted[i] / w
+                    vocal[i] = vocalWeighted[i] / w
+                }
+            }
+            return TrackPredictions(
+                frameDuration: NeuralLyricAlignerFrontend.frameDuration,
+                onsetProbabilities: onsets,
+                vocalActivityProbabilities: vocal
+            )
+        }
+    }
+
+    // MARK: - Log-Mel Feature Extraction (Matches Training Frontend)
+
+    /// Reusable buffers for zero-allocation-per-window Log-Mel computation across a full song.
+    public final class FeatureExtractor {
+        private let halfFFT = nFFT / 2
+        private let bins = nFFT / 2 + 1
+        private var padded: [Float]
+        private var windowed: [Float]
+        private var powerSpec: [Float]
+        private var melFlat: [Float]
+        private var sortedScratch: [Float]
+        #if canImport(Accelerate)
+        private let fftSetup: FFTSetup?
+        private let log2N: vDSP_Length
+        private var splitReal: [Float]
+        private var splitImag: [Float]
+        #else
+        private let fallbackFFT = KaraokeComplexFFT(size: nFFT)
+        private var fftReal: [Float]
+        private var fftImag: [Float]
+        #endif
+
+        public init() {
+            let paddedCount = windowSampleCount + nFFT
+            self.padded = [Float](repeating: 0, count: paddedCount)
+            self.windowed = [Float](repeating: 0, count: nFFT)
+            self.powerSpec = [Float](repeating: 0, count: nFFT / 2 + 1)
+            self.melFlat = [Float](repeating: 0, count: melBins * framesPerWindow)
+            self.sortedScratch = [Float](repeating: 0, count: melBins * framesPerWindow)
+            #if canImport(Accelerate)
+            let log2n = vDSP_Length(round(log2(Double(nFFT))))
+            self.log2N = log2n
+            self.fftSetup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2))
+            self.splitReal = [Float](repeating: 0, count: nFFT / 2)
+            self.splitImag = [Float](repeating: 0, count: nFFT / 2)
+            #else
+            self.fftReal = [Float](repeating: 0, count: nFFT)
+            self.fftImag = [Float](repeating: 0, count: nFFT)
+            #endif
+        }
+
+        deinit {
+            #if canImport(Accelerate)
+            if let fftSetup {
+                vDSP_destroy_fftsetup(fftSetup)
+            }
+            #endif
+        }
+
+        /// Computes normalized `[melBins, framesPerWindow]` (`[64, 300]` row-major) Log-Mel features
+        /// for `samples[startSample ..< min(samples.count, startSample + windowSampleCount)]`
+        /// and writes `64 * 300` floats into `destination`.
+        public func extractWindow(
+            from samples: [Float],
+            startSample: Int,
+            into destination: UnsafeMutablePointer<Float>
+        ) {
+            let need = windowSampleCount
+            let half = halfFFT
+            let available = max(0, min(need, samples.count - startSample))
+
+            // 1. Copy window PCM into center of `padded[half ..< half + need]`, right-zero-padded,
+            //    sanitizing any non-finite samples so malformed audio packets never poison FFT/sort.
+            if available > 0 {
+                for i in 0..<available {
+                    let s = samples[startSample + i]
+                    padded[half + i] = s.isFinite ? s : 0
+                }
+            }
+            if available < need {
+                padded.withUnsafeMutableBufferPointer { dst in
+                    dst.baseAddress!.advanced(by: half + available)
+                        .initialize(repeating: 0, count: need - available)
+                }
+            }
+
+            // 2. Center reflect padding (matching `np.pad(pcm, (512, 512), mode='reflect')`).
+            for i in 0..<half {
+                padded[i] = padded[half + (half - i)]
+            }
+            let rightBase = half + need
+            let lastCenter = rightBase - 1
+            for j in 0..<half {
+                padded[rightBase + j] = padded[lastCenter - 1 - j]
+            }
+
+            // 3. Per-frame symmetric Hann STFT power spectrum + sparse Mel filterbank projection.
+            let window = NeuralLyricAlignerFrontend.symmetricHannWindow
+            let filterBank = NeuralLyricAlignerFrontend.melFilterBank
+
+            for frame in 0..<framesPerWindow {
+                let offset = frame * hopLength
+                computePowerSpectrum(frameOffset: offset, window: window)
+
+                for m in 0..<melBins {
+                    let filter = filterBank[m]
+                    var energy: Float = 0
+                    #if canImport(Accelerate)
+                    if !filter.weights.isEmpty {
+                        powerSpec.withUnsafeBufferPointer { specBuf in
+                            filter.weights.withUnsafeBufferPointer { wBuf in
+                                vDSP_dotpr(
+                                    specBuf.baseAddress!.advanced(by: filter.startBin), 1,
+                                    wBuf.baseAddress!, 1,
+                                    &energy,
+                                    vDSP_Length(filter.weights.count)
+                                )
+                            }
+                        }
+                    }
+                    #else
+                    for k in 0..<filter.weights.count {
+                        energy += powerSpec[filter.startBin + k] * filter.weights[k]
+                    }
+                    #endif
+                    melFlat[m * framesPerWindow + frame] = logf(energy + 1e-5)
+                }
+            }
+
+            // 4. Silence-safe 98th-percentile peak-referenced normalization matching training.
+            let totalElements = melBins * framesPerWindow
+            sortedScratch.withUnsafeMutableBufferPointer { dst in
+                melFlat.withUnsafeBufferPointer { src in
+                    dst.baseAddress!.update(from: src.baseAddress!, count: totalElements)
+                }
+            }
+            #if canImport(Accelerate)
+            vDSP_vsort(&sortedScratch, vDSP_Length(totalElements), 1)
+            #else
+            sortedScratch.sort()
+            #endif
+            let pctPos = 0.98 * Double(totalElements - 1)
+            let loIdx = Int(floor(pctPos))
+            let hiIdx = min(totalElements - 1, Int(ceil(pctPos)))
+            let frac = Float(pctPos - Double(loIdx))
+            let p98 = sortedScratch[loIdx] + frac * (sortedScratch[hiIdx] - sortedScratch[loIdx])
+            let ref = max(p98, -4.0)
+
+            let scale: Float = 0.25
+            for i in 0..<totalElements {
+                let v = (melFlat[i] - ref) * scale + 1.0
+                destination[i] = min(2.0, max(-2.5, v))
+            }
+        }
+
+        /// Convenience overload returning a freshly allocated `[Float]` of length `64 * 300`.
+        public func extractWindow(from samples: [Float], startSample: Int = 0) -> [Float] {
+            var output = [Float](repeating: 0, count: melBins * framesPerWindow)
+            output.withUnsafeMutableBufferPointer { buf in
+                extractWindow(from: samples, startSample: startSample, into: buf.baseAddress!)
+            }
+            return output
+        }
+
+        private func computePowerSpectrum(frameOffset: Int, window: [Float]) {
+            #if canImport(Accelerate)
+            if let fftSetup {
+                padded.withUnsafeBufferPointer { padBuf in
+                    window.withUnsafeBufferPointer { winBuf in
+                        vDSP_vmul(
+                            padBuf.baseAddress!.advanced(by: frameOffset), 1,
+                            winBuf.baseAddress!, 1,
+                            &windowed, 1,
+                            vDSP_Length(nFFT)
+                        )
+                    }
+                }
+                splitReal.withUnsafeMutableBufferPointer { realBuf in
+                    splitImag.withUnsafeMutableBufferPointer { imagBuf in
+                        var split = DSPSplitComplex(realp: realBuf.baseAddress!, imagp: imagBuf.baseAddress!)
+                        windowed.withUnsafeBytes { raw in
+                            let complexPtr = raw.bindMemory(to: DSPComplex.self).baseAddress!
+                            vDSP_ctoz(complexPtr, 2, &split, 1, vDSP_Length(halfFFT))
+                        }
+                        vDSP_fft_zrip(fftSetup, &split, 1, log2N, FFTDirection(FFT_FORWARD))
+
+                        // vDSP_fft_zrip scales real-to-complex output by 2.0 (power by 4.0)
+                        // and packs DC in realp[0], Nyquist in imagp[0].
+                        let r0 = realBuf[0]
+                        let nyq = imagBuf[0]
+                        powerSpec[0] = r0 * r0 * 0.25
+                        powerSpec[halfFFT] = nyq * nyq * 0.25
+
+                        if halfFFT > 1 {
+                            var subSplit = DSPSplitComplex(
+                                realp: realBuf.baseAddress!.advanced(by: 1),
+                                imagp: imagBuf.baseAddress!.advanced(by: 1)
+                            )
+                            powerSpec.withUnsafeMutableBufferPointer { pBuf in
+                                vDSP_zvmags(&subSplit, 1, pBuf.baseAddress!.advanced(by: 1), 1, vDSP_Length(halfFFT - 1))
+                                var quarter: Float = 0.25
+                                vDSP_vsmul(
+                                    pBuf.baseAddress!.advanced(by: 1), 1,
+                                    &quarter,
+                                    pBuf.baseAddress!.advanced(by: 1), 1,
+                                    vDSP_Length(halfFFT - 1)
+                                )
+                            }
+                        }
+                    }
+                }
+                return
+            }
+            #endif
+            #if !canImport(Accelerate)
+            for i in 0..<nFFT {
+                fftReal[i] = padded[frameOffset + i] * window[i]
+                fftImag[i] = 0
+            }
+            fftReal.withUnsafeMutableBufferPointer { r in
+                fftImag.withUnsafeMutableBufferPointer { m in
+                    fallbackFFT.forward(real: r.baseAddress!, imag: m.baseAddress!)
+                }
+            }
+            for k in 0..<bins {
+                let re = fftReal[k]
+                let im = fftImag[k]
+                powerSpec[k] = re * re + im * im
+            }
+            #endif
+        }
+    }
+
+    // MARK: - Onset Peak Picking & PrimuseKit Adapters
+
+    /// Picks 0 ms-centered singing syllable onsets from a track's onset probability curve.
+    public static func pickOnsets(
+        onsetProbabilities: [Float],
+        frameDuration: TimeInterval = frameDuration,
+        threshold: Float = defaultOnsetThreshold,
+        minDistanceFrames: Int = defaultMinPeakDistanceFrames
+    ) -> [SingingOnset] {
+        let count = onsetProbabilities.count
+        guard count >= 3 else { return [] }
+
+        // 3-tap `[0.25, 0.5, 0.25]` smoothing (`mode='same'`).
+        var smoothed = [Float](repeating: 0, count: count)
+        smoothed[0] = 0.5 * onsetProbabilities[0] + 0.25 * onsetProbabilities[1]
+        for i in 1..<(count - 1) {
+            smoothed[i] = 0.25 * onsetProbabilities[i - 1]
+                + 0.5 * onsetProbabilities[i]
+                + 0.25 * onsetProbabilities[i + 1]
+        }
+        smoothed[count - 1] = 0.25 * onsetProbabilities[count - 2] + 0.5 * onsetProbabilities[count - 1]
+
+        var peakFrames: [Int] = []
+        peakFrames.reserveCapacity(count / 16)
+        for t in 1..<(count - 1) {
+            let v = smoothed[t]
+            guard v >= threshold, v >= smoothed[t - 1], v >= smoothed[t + 1] else { continue }
+            if let last = peakFrames.last, t - last < minDistanceFrames {
+                if v > smoothed[last] {
+                    peakFrames[peakFrames.count - 1] = t
+                }
+            } else {
+                peakFrames.append(t)
+            }
+        }
+
+        return peakFrames.map { frame in
+            let strength = min(1.0, max(0.0, Double(smoothed[frame])))
+            return SingingOnset(
+                time: Double(frame) * frameDuration,
+                strength: strength,
+                fluxStrength: strength,
+                pitchStrength: 0,
+                timbreStrength: strength
+            )
+        }
+    }
+
+    /// Converts neural track predictions into a drop-in `VocalAcousticProfile` with exact 0 ms
+    /// centered frame timing (`fftSize = 0`) for `AudioWordTimingAligner` and `CTCForcedAligner`.
+    public static func makeVocalProfile(
+        from predictions: TrackPredictions,
+        onsetThreshold: Float = defaultOnsetThreshold,
+        minPeakDistanceFrames: Int = defaultMinPeakDistanceFrames
+    ) -> VocalAcousticProfile {
+        let onsets = pickOnsets(
+            onsetProbabilities: predictions.onsetProbabilities,
+            frameDuration: predictions.frameDuration,
+            threshold: onsetThreshold,
+            minDistanceFrames: minPeakDistanceFrames
+        )
+        let energyDB = predictions.vocalActivityProbabilities.map { prob -> Float in
+            let clamped = min(1.0, max(0.0, prob))
+            return profileNoiseFloorDB + profileDynamicRangeDB * clamped
+        }
+        return VocalAcousticProfile(
+            sampleRate: sampleRate,
+            hopSize: hopLength,
+            fftSize: 0,
+            frameDuration: predictions.frameDuration,
+            voiceEnergyDB: energyDB,
+            noiseFloorDB: profileNoiseFloorDB,
+            onsets: onsets
+        )
+    }
+
+    /// Converts neural track predictions into a `LyricsGlobalOffsetEstimator.Envelope`
+    /// for whole-song LRC auto-offset alignment.
+    public static func makeOffsetEnvelope(
+        from predictions: TrackPredictions
+    ) -> LyricsGlobalOffsetEstimator.Envelope {
+        let energyDB = predictions.vocalActivityProbabilities.map { prob -> Float in
+            let clamped = min(1.0, max(0.0, prob))
+            return profileNoiseFloorDB + profileDynamicRangeDB * clamped
+        }
+        return LyricsGlobalOffsetEstimator.Envelope(
+            energyDB: energyDB,
+            frameDuration: predictions.frameDuration,
+            noiseFloorDB: profileNoiseFloorDB,
+            firstFrameTime: 0
+        )
+    }
+
+    // MARK: - Cached Static Filterbank & Window
+
+    struct SparseMelFilter: Sendable {
+        let startBin: Int
+        let weights: [Float]
+    }
+
+    /// Symmetric Hann window matching `np.hanning(1024)` (denominator `N - 1`).
+    static let symmetricHannWindow: [Float] = {
+        let denom = Double(nFFT - 1)
+        return (0..<nFFT).map { i in
+            Float(0.5 - 0.5 * cos(2.0 * Double.pi * Double(i) / denom))
+        }
+    }()
+
+    /// Sparse triangular HTK Mel filterbank matching `mel_filterbank(16000, 1024, 64, 40.0, 7600.0)`.
+    static let melFilterBank: [SparseMelFilter] = {
+        func hzToMel(_ hz: Double) -> Double { 2595.0 * log10(1.0 + hz / 700.0) }
+        func melToHz(_ m: Double) -> Double { 700.0 * (pow(10.0, m / 2595.0) - 1.0) }
+
+        let bins = nFFT / 2 + 1
+        let nyquist = sampleRate * 0.5
+        let freqs = (0..<bins).map { nyquist * Double($0) / Double(bins - 1) }
+
+        let loMel = hzToMel(fMinHz)
+        let hiMel = hzToMel(min(fMaxHz, nyquist))
+        let hzPoints = (0...(melBins + 1)).map { i in
+            melToHz(loMel + (hiMel - loMel) * Double(i) / Double(melBins + 1))
+        }
+
+        var filters: [SparseMelFilter] = []
+        filters.reserveCapacity(melBins)
+        for m in 0..<melBins {
+            let left = hzPoints[m]
+            let center = hzPoints[m + 1]
+            let right = hzPoints[m + 2]
+            let upDenom = max(1e-6, center - left)
+            let downDenom = max(1e-6, right - center)
+
+            var firstBin: Int?
+            var lastBin: Int = -1
+            var rawWeights = [Float](repeating: 0, count: bins)
+            for k in 0..<bins {
+                let f = freqs[k]
+                let up = (f - left) / upDenom
+                let down = (right - f) / downDenom
+                let w = max(0.0, min(up, down))
+                if w > 0 {
+                    if firstBin == nil { firstBin = k }
+                    lastBin = k
+                    rawWeights[k] = Float(w)
+                }
+            }
+            if let start = firstBin, lastBin >= start {
+                filters.append(SparseMelFilter(startBin: start, weights: Array(rawWeights[start...lastBin])))
+            } else {
+                filters.append(SparseMelFilter(startBin: 0, weights: []))
+            }
+        }
+        return filters
+    }()
+}
