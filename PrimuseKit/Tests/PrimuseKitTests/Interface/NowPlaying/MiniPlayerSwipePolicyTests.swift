@@ -58,6 +58,68 @@ struct MiniPlayerSwipePolicyTests {
         ) == 0)
     }
 
+    @Test("A drag asks whether the item can swipe once and reports only visible changes")
+    func trackerAsksOnceAndSkipsUnchangedFrames() {
+        var tracker = MiniPlayerSwipeTracker()
+        var asked = 0
+        let allows: () -> Bool = { asked += 1; return true }
+        let changed1 = tracker.track(sample(x: -6), reduceMotion: false, allowsSwipe: allows)
+        #expect(!changed1)
+        #expect(tracker.allowsSwipe == true)
+        let changed2 = tracker.track(sample(x: -20), reduceMotion: false, allowsSwipe: allows)
+        #expect(changed2)
+        #expect(tracker.hint == .next)
+        #expect(tracker.offset == -20 * 0.22)
+        let changed3 = tracker.track(sample(x: -100), reduceMotion: false, allowsSwipe: allows)
+        #expect(changed3)
+        #expect(tracker.offset == -18)
+        // 顶到上限以后手指再往前,画面不再变:不用再写可观察的状态。
+        let changed4 = tracker.track(sample(x: -140), reduceMotion: false, allowsSwipe: allows)
+        #expect(!changed4)
+        let changed5 = tracker.track(sample(x: -200), reduceMotion: false, allowsSwipe: allows)
+        #expect(!changed5)
+        let action11 = tracker.finish(sample(x: -200), allowsSwipe: allows)
+        #expect(action11 == .next)
+        #expect(asked == 1)
+        #expect(tracker == MiniPlayerSwipeTracker())
+        // 下一次拖动重新问一次。
+        let changed6 = tracker.track(sample(x: 30), reduceMotion: false, allowsSwipe: allows)
+        #expect(changed6)
+        #expect(asked == 2)
+        #expect(tracker.hint == .previous)
+        tracker.reset()
+        #expect(tracker == MiniPlayerSwipeTracker())
+    }
+
+    @Test("Items that cannot swipe give no feedback and never change tracks")
+    func trackerRespectsBlockedItems() {
+        var tracker = MiniPlayerSwipeTracker()
+        var asked = 0
+        let blocked: () -> Bool = { asked += 1; return false }
+        let changed7 = tracker.track(sample(x: -80), reduceMotion: false, allowsSwipe: blocked)
+        #expect(!changed7)
+        let changed8 = tracker.track(sample(x: -120), reduceMotion: false, allowsSwipe: blocked)
+        #expect(!changed8)
+        #expect(tracker.hint == nil && tracker.offset == 0)
+        let action12 = tracker.finish(sample(x: -120), allowsSwipe: blocked)
+        #expect(action12 == nil)
+        #expect(asked == 1)
+        // 一下都没动就松手(极快的轻扫):松手时再问。
+        let action13 = tracker.finish(sample(x: -70), allowsSwipe: { true })
+        #expect(action13 == .next)
+    }
+
+    @Test("Reduce Motion keeps the direction hint without moving the strip")
+    func trackerWithReduceMotion() {
+        var tracker = MiniPlayerSwipeTracker()
+        let changed9 = tracker.track(sample(x: -60), reduceMotion: true, allowsSwipe: { true })
+        #expect(changed9)
+        #expect(tracker.hint == .next)
+        #expect(tracker.offset == 0)
+        let changed10 = tracker.track(sample(x: -90), reduceMotion: true, allowsSwipe: { true })
+        #expect(!changed10)
+    }
+
     private func sample(
         x: Double,
         y: Double = 0,
