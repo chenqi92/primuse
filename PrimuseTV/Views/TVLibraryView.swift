@@ -1855,7 +1855,7 @@ struct TVAlbumDetailView: View {
                                             albumArtist: album.artist,
                                             onFocusChanged: onFocusChanged
                                         ) {
-                                            guard store.play(track.song, in: songIDs) else { return }
+                                            guard store.play(track.song, in: songIDs.skippingDisliked(store.library.dislikedSongIDs, keeping: track.id)) else { return }
                                             finishPlayback(songID: track.id)
                                         }
                                     }
@@ -2411,7 +2411,7 @@ struct TVAlbumDetailView: View {
     }
 
     private func play(_ songIDs: [String], shuffled: Bool) {
-        guard store.playResolvedQueue(songIDs: songIDs, shuffled: shuffled) else { return }
+        guard store.playResolvedQueue(songIDs: songIDs.skippingDisliked(store.library.dislikedSongIDs), shuffled: shuffled) else { return }
         // 全部 / 随机播放也记下开播的那一首:从播放页回来焦点落在它那一行,不是「全部播放」。
         finishPlayback(songID: store.currentSongID)
     }

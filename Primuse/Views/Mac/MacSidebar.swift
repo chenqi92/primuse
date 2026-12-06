@@ -760,7 +760,7 @@ struct MacSidebar: View {
             guard !ids.isEmpty else { return }
             if shuffled { player.shuffleEnabled = true }
             await player.play(
-                queueIDs: ids, order: shuffled ? .shuffled : .asGiven,
+                queueIDs: ids.skippingDisliked(library.dislikedSongIDs), order: shuffled ? .shuffled : .asGiven,
                 recentItem: .init(kind: .playlist, entityID: smart.id)
             )
         }

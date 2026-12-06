@@ -518,11 +518,11 @@ struct TVAlbumCard: View {
                 if let showsExternalAlbums { Toggle("home_show_preview_albums", isOn: showsExternalAlbums); Divider() }
                 if onOpen != nil {
                     Button("album_play_whole", systemImage: "play.fill") {
-                        guard store.playResolvedQueue(songIDs: store.songIDs(forAlbum: album.id), shuffled: false) else { return }
+                        guard store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(album.id), shuffled: false) else { return }
                         action()
                     }
                     Button("shuffle", systemImage: "shuffle") {
-                        guard store.playResolvedQueue(songIDs: store.songIDs(forAlbum: album.id), shuffled: true) else { return }
+                        guard store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(album.id), shuffled: true) else { return }
                         action()
                     }
                 }

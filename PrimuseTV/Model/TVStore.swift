@@ -3263,7 +3263,7 @@ extension TVStore {
         let prepared = await preparedSnapshotFiles(
             payload, credentialReference: reference, fromCloud: fromCloud,
             preservingSongs: before,
-            localSources: localSources, generation: generation
+            localSources: localSources, excluding: clearedSourceIDsExcludedFromSnapshots, generation: generation
         )
         let didInstall: Bool
         if let files = prepared?.files {
@@ -3315,7 +3315,7 @@ extension TVStore {
 
     private func preparedSnapshotFiles(
         _ payload: LANSyncPayload, credentialReference: Data?, fromCloud: Bool,
-        preservingSongs: [Song], localSources: [MusicSource], generation: Int
+        preservingSongs: [Song], localSources: [MusicSource], excluding excludedSourceIDs: Set<String>, generation: Int
     ) async -> LibrarySnapshotSync.TVPayloadInstallPlan? {
         let sync = LibrarySnapshotSync.shared
         for attempt in 0..<2 {
@@ -3327,7 +3327,7 @@ extension TVStore {
                     return nil
                 }
                 guard let plan = sync.prepareTVPayloadInstall(
-                    payload, credentialReference: credentialReference, fromCloud: fromCloud,
+                    payload, credentialReference: credentialReference, fromCloud: fromCloud, excludedSourceIDs: excludedSourceIDs,
                     preservingSongs: preservingSongs, localSources: localSources,
                     existingLibraryData: baseline.existingLibraryData,
                     existingSourcesData: baseline.existingSourcesData,
@@ -7260,7 +7260,7 @@ extension TVStore {
     }
 
     func play(album: TVAlbum) {
-        playResolvedQueue(songIDs: songIDs(forAlbum: album.id), shuffled: shuffleEnabled)
+        playResolvedQueue(songIDs: albumPlaybackSongIDs(album.id), shuffled: shuffleEnabled)
     }
 
     /// 首页「最近添加」那张播放卡片(#390):按这一排专辑的先后连着放最近加进来的歌,取法同手机首页。
@@ -7355,7 +7355,7 @@ extension TVStore {
         } else {
             ids = library.playlistSongs(playlist.id).map(\.id)
         }
-        return playResolvedQueue(songIDs: ids, shuffled: shuffleEnabled)
+        return playResolvedQueue(songIDs: ids.skippingDisliked(playlist.id == MusicLibrary.dislikedSongsPlaylistID ? [] : library.dislikedSongIDs), shuffled: shuffleEnabled)
     }
 
     /// 全部播放 / 随机播放整个可见曲库(库多为散曲、没有真正专辑,所以播放范围用整库)。

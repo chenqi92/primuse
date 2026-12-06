@@ -8716,3 +8716,12 @@
 "artist_entity_character" = "ตัวละคร";
 "artist_entity_other" = "ศิลปิน";
 "artist_link_official_website" = "เว็บไซต์ทางการ";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "เฉพาะเพลง";
+"home_recent_all_kinds" = "ทุกประเภท";
+"home_recent_songs_only_setting" = "แสดงเฉพาะเพลงในเล่นล่าสุด";
+
+/* Medley: record listening */
+"medley_records_listening" = "บันทึกการฟังเมดเลย์";
+"medley_records_listening_hint" = "เมื่อเปิด ทุกช่วงของเมดเลย์จะถูกบันทึกลงประวัติการฟังตามเวลาที่ฟังจริง และนับรวมในเวลาฟัง จำนวนครั้งที่เล่น และชาร์ต ค่าเริ่มต้นคือปิด";

@@ -8716,3 +8716,12 @@
 "artist_entity_character" = "Personagem";
 "artist_entity_other" = "Artista";
 "artist_link_official_website" = "Site oficial";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "Somente músicas";
+"home_recent_all_kinds" = "Todos os tipos";
+"home_recent_songs_only_setting" = "Mostrar só músicas em Tocados recentemente";
+
+/* Medley: record listening */
+"medley_records_listening" = "Registrar audição do medley";
+"medley_records_listening_hint" = "Cada trecho do medley entra no histórico de audição pelo tempo que você realmente ouviu e conta no tempo de audição, nas reproduções e nas paradas. Desativado por padrão.";

@@ -304,7 +304,7 @@ enum CloudPlaybackSource {
                 )
             }
         ) else { return nil }
-
+        if sourceURL?.pathExtension.lowercased() == "mp3" { state.prefetchTailChunk() }
         let block: CloudInputFetchBlock = { offset, length, errorOut in
             return state.serve(offset: offset, length: length, errorOut: errorOut)
         }
@@ -1696,11 +1696,7 @@ private final class State: @unchecked Sendable {
             return nil
         }
         if isClosed() {
-            errorOut?.pointee = NSError(
-                domain: NSPOSIXErrorDomain,
-                code: Int(ECANCELED),
-                userInfo: [NSLocalizedDescriptionKey: "Cloud stream session closed"]
-            )
+            errorOut?.pointee = Self.sessionClosedError()
             return nil
         }
         let endOffset = min(requestedEnd, totalLength)
@@ -1923,11 +1919,7 @@ private final class State: @unchecked Sendable {
             }
             guard let fetchID = registerForegroundFetch(fetchTask) else {
                 fetchTask.cancel()
-                errorOut?.pointee = NSError(
-                    domain: NSPOSIXErrorDomain,
-                    code: Int(ECANCELED),
-                    userInfo: [NSLocalizedDescriptionKey: "Cloud stream session closed"]
-                )
+                errorOut?.pointee = Self.sessionClosedError()
                 return nil
             }
             var deadlineVerdict = RangeFetchDeadline.Verdict.waiting
@@ -1965,11 +1957,7 @@ private final class State: @unchecked Sendable {
                       epoch: streamEpoch
                   ) else {
                 fetchTask.cancel()
-                errorOut?.pointee = NSError(
-                    domain: NSPOSIXErrorDomain,
-                    code: Int(ECANCELED),
-                    userInfo: [NSLocalizedDescriptionKey: "Cloud stream session closed"]
-                )
+                errorOut?.pointee = Self.sessionClosedError()
                 return nil
             }
 
@@ -2138,22 +2126,33 @@ private final class State: @unchecked Sendable {
         for i in 0..<aheadCount {
             let nextChunkStart = baseChunkStart + Int64(i) * chunkSize
             guard nextChunkStart < totalLength else { return }
-            let want = min(chunkSize, totalLength - nextChunkStart)
-            let endOffset = nextChunkStart + want
-
-            switch claimPrefetch(offset: nextChunkStart, endOffset: endOffset) {
-            case .unavailable:
-                return
-            case .covered:
-                continue
-            case .inFlight:
-                // The nearest chunk is still on its way: farther ones wait for it.
-                if i == 0 { return }
-                continue
-            case .claimed:
-                break
+            switch launchPrefetch(chunkStart: nextChunkStart) {
+            case .unavailable: return
+            case .covered: continue
+            // The nearest chunk is still on its way (or just started): farther ones wait for it.
+            case .inFlight, .claimed: if i == 0 { return }
             }
+        }
+    }
 
+    /// 文件尾在解码器打开时就要读(mp3 末尾 128 字节的 ID3v1):数据源一建好就并行拉最后一块,
+    /// 不等文件头读完再串行去拉。播客 CDN 上头尾各要好几秒,串着就是起播十秒多。读到文件尾的那次读取等这一块。
+    func prefetchTailChunk() {
+        guard prefetchAhead > 0, !isReadAheadSuspended(), totalLength > chunkBytes * 2 else { return }
+        launchPrefetch(chunkStart: (totalLength - 1) / chunkBytes * chunkBytes, continuesAhead: false)
+    }
+
+    private static func sessionClosedError() -> NSError {
+        NSError(domain: NSPOSIXErrorDomain, code: Int(ECANCELED), userInfo: [NSLocalizedDescriptionKey: "Cloud stream session closed"])
+    }
+
+    /// 在后台拉 `[chunkStart, chunkStart + chunkBytes)`(到文件尾为止)写进缓存;读这一块的用户读取会等它。
+    @discardableResult
+    private func launchPrefetch(chunkStart nextChunkStart: Int64, continuesAhead: Bool = true) -> PrefetchClaim {
+        let want = min(chunkBytes, totalLength - nextChunkStart)
+        let claim = claimPrefetch(offset: nextChunkStart, endOffset: nextChunkStart + want)
+        guard claim == .claimed else { return claim }
+        do {
             let startGate = StreamingTaskStartGate()
             let progress = FetchProgress()
             let task = Task { [weak self, connectorFetch] in
@@ -2181,8 +2180,8 @@ private final class State: @unchecked Sendable {
                     CloudPlaybackSource.noteTransferSucceeded(sourceID: self.sourceID)
                     self.writeToCache(offset: nextChunkStart, data: data)
                     // This chunk is cached now: start the farther ones that
-                    // waited for it, from the latest read position.
-                    guard !Task.isCancelled else { return }
+                    // waited for it, from the latest read position (not after the tail: the head may still be on its way).
+                    guard !Task.isCancelled, continuesAhead else { return }
                     self.prefetchIfNeeded(startOffset: self.latestPrefetchStartOffset())
                 } catch {
                     // Disable the prefetch path until a user-facing serve
@@ -2195,8 +2194,8 @@ private final class State: @unchecked Sendable {
                 task.cancel()
             }
             startGate.open()
-            if i == 0 { return }
         }
+        return .claimed
     }
 
     private enum PrefetchClaim {

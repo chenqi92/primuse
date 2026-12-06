@@ -8811,3 +8811,12 @@
 "artist_entity_character" = "キャラクター";
 "artist_entity_other" = "アーティスト";
 "artist_link_official_website" = "公式サイト";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "曲のみ";
+"home_recent_all_kinds" = "すべての種類";
+"home_recent_songs_only_setting" = "「最近再生した項目」に曲のみ表示";
+
+/* Medley: record listening */
+"medley_records_listening" = "メドレーの再生を記録";
+"medley_records_listening_hint" = "オンにすると、メドレーで流れた各パートを実際に聴いた時間で再生履歴に記録し、再生時間・再生回数・ランキングに反映します。デフォルトはオフです。";

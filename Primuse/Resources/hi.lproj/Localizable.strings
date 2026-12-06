@@ -8716,3 +8716,12 @@
 "artist_entity_character" = "पात्र";
 "artist_entity_other" = "कलाकार";
 "artist_link_official_website" = "आधिकारिक वेबसाइट";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "केवल गाने";
+"home_recent_all_kinds" = "सभी प्रकार";
+"home_recent_songs_only_setting" = "हाल ही में सुने गए में केवल गाने दिखाएँ";
+
+/* Medley: record listening */
+"medley_records_listening" = "मेडली सुनना रिकॉर्ड करें";
+"medley_records_listening_hint" = "मेडली का हर हिस्सा उतनी ही देर के लिए सुनने के इतिहास में जुड़ता है जितना आपने सच में सुना, और सुनने के समय, प्ले की गिनती व चार्ट में गिना जाता है। डिफ़ॉल्ट रूप से बंद।";

@@ -8716,3 +8716,12 @@
 "artist_entity_character" = "Персонаж";
 "artist_entity_other" = "Виконавець";
 "artist_link_official_website" = "Офіційний сайт";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "Лише пісні";
+"home_recent_all_kinds" = "Усі типи";
+"home_recent_songs_only_setting" = "Показувати лише пісні в «Нещодавно прослуханих»";
+
+/* Medley: record listening */
+"medley_records_listening" = "Записувати прослуховування попурі";
+"medley_records_listening_hint" = "Кожен фрагмент попурі потрапляє в історію прослуховування на фактично прослухований час і враховується в часі прослуховування, кількості відтворень і чартах. Типово вимкнено.";

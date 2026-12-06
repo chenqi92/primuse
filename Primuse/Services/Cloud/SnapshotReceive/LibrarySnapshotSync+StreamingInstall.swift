@@ -164,10 +164,13 @@ extension LibrarySnapshotSync {
 
     /// Streams incoming `"songs"` page-by-page to validate rows, enforce LAN/Cloud source admission,
     /// reconcile small user state, and append retained local songs without materializing `[Song]`.
+    /// `excludedSourceIDs`: sources the TV keeps in its list but whose songs it cleared on this device
+    /// (recently deleted, then cleared). Their songs are dropped from LAN and Cloud payloads alike.
     nonisolated func prepareTVPayloadInstall(
         _ payload: LANSyncPayload,
         credentialReference: Data?,
         fromCloud: Bool = false,
+        excludedSourceIDs: Set<String> = [],
         preservingSongs: [Song] = [],
         preservingCatalogURL: URL? = nil,
         preservingSourceIDs: Set<String> = [],
@@ -203,6 +206,7 @@ extension LibrarySnapshotSync {
                   ) else { return nil }
 
             let knownSourceIDs = Set(try decoder.decode([MusicSource].self, from: merged.data).map(\.id))
+            let admittedSourceIDs = knownSourceIDs.subtracting(excludedSourceIDs)
             let incomingReader = try TopLevelJSONArrayReader(data: incomingRaw, key: "songs")
             var incomingHead = try decoder.decode(MusicLibrary.Snapshot.self, from: incomingReader.objectWithEmptyArray())
 
@@ -218,9 +222,9 @@ extension LibrarySnapshotSync {
                     let decoded = try decoder.decode([Song].self, from: pageData)
                     for song in decoded {
                         allIncomingIDs.insert(song.id)
-                        if knownSourceIDs.contains(song.sourceID) {
+                        if admittedSourceIDs.contains(song.sourceID) {
                             keptIncomingIDs.insert(song.id)
-                        } else if !fromCloud {
+                        } else if !fromCloud, !excludedSourceIDs.contains(song.sourceID) {
                             return .rejected
                         } else {
                             droppedIncoming = true
@@ -247,13 +251,13 @@ extension LibrarySnapshotSync {
 
             var preservedIDs = Set(preservingSongs.map(\.id))
             var hasRetainedToAppend = preservingSongs.contains {
-                !keptIncomingIDs.contains($0.id) && knownSourceIDs.contains($0.sourceID)
+                !keptIncomingIDs.contains($0.id) && admittedSourceIDs.contains($0.sourceID)
             }
             if let catalogForPreserved {
                 for sourceID in preservingSourceIDs.sorted() {
                     try catalogForPreserved.forEachSongIdentity(.source(sourceID)) { _, songID, _ in
                         preservedIDs.insert(songID)
-                        if !keptIncomingIDs.contains(songID), knownSourceIDs.contains(sourceID) {
+                        if !keptIncomingIDs.contains(songID), admittedSourceIDs.contains(sourceID) {
                             hasRetainedToAppend = true
                         }
                         return true
@@ -283,7 +287,7 @@ extension LibrarySnapshotSync {
                     let hasMore: Bool = try autoreleasepool {
                         guard let pageData = try rewritePages.next() else { return false }
                         let decoded = try decoder.decode([Song].self, from: pageData)
-                        let kept = decoded.filter { knownSourceIDs.contains($0.sourceID) }
+                        let kept = decoded.filter { admittedSourceIDs.contains($0.sourceID) }
                         try Self.appendEncodedSongPage(
                             kept,
                             to: songOutput,
@@ -302,7 +306,7 @@ extension LibrarySnapshotSync {
                         let end = min(preservingSongs.count, start + effectivePageSize)
                         try autoreleasepool {
                             let retainedSlice = preservingSongs[start..<end].filter {
-                                knownSourceIDs.contains($0.sourceID) && appendedIDs.insert($0.id).inserted
+                                admittedSourceIDs.contains($0.sourceID) && appendedIDs.insert($0.id).inserted
                             }
                             try Self.appendEncodedSongPage(
                                 retainedSlice,
@@ -315,7 +319,7 @@ extension LibrarySnapshotSync {
                     }
                 }
                 if let catalogForPreserved {
-                    for sourceID in preservingSourceIDs.sorted() where knownSourceIDs.contains(sourceID) {
+                    for sourceID in preservingSourceIDs.sorted() where admittedSourceIDs.contains(sourceID) {
                         try catalogForPreserved.forEachSongBatchInSource(sourceID, batchSize: effectivePageSize) { batch in
                             try autoreleasepool {
                                 let retainedBatch = batch.filter { appendedIDs.insert($0.id).inserted }
