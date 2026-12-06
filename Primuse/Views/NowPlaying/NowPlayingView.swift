@@ -2730,9 +2730,9 @@ struct NowPlayingView: View {
     /// 播客单集不在曲库里,喜欢的记在播客自己那份(「我喜欢」页底下和播客页列出来)。
     private var offersLikeAction: Bool { true }
 
-    /// 已喜欢时心形的颜色:有声书那两套设计用它自己的强调色,其余是红色。
+    /// 已喜欢时的颜色:有声书那两套设计用它自己的强调色;五角星跟播放页文字同色(深色背景上是白色,#579),心形仍是红色。
     private var likedHeartTint: Color {
-        usesAudiobookPlayerDesign ? themedControlAccent : .red
+        usesAudiobookPlayerDesign ? themedControlAccent : (LikeSymbolStyle.current == .star ? appearance.primary : .red)
     }
 
     /// 正在播的歌在曲库里对应的艺人(见 `MusicLibrary.linkedArtists(for:)`)。
