@@ -817,6 +817,7 @@ struct FullBleedArtworkExtensionImages: Sendable {
 ///
 /// 专辑封底要列音乐源目录、下载原图，只用已经在内存里的，不为它发请求。
 struct PlayerBackdropPrewarmer: View {
+    var isActive = true
     @Environment(AudioPlayerService.self) private var player
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) private var sourcesStore
@@ -866,7 +867,7 @@ struct PlayerBackdropPrewarmer: View {
             )
             Color.clear
                 .onChange(
-                    of: PrewarmKey(request: request, isSceneActive: scenePhase == .active),
+                    of: PrewarmKey(request: request, isSceneActive: isActive && scenePhase == .active),
                     initial: true
                 ) { _, key in
                     // 退到后台连播时不跟着每首歌解图，回到前台再补。
@@ -913,7 +914,7 @@ struct PlayerBackdropPrewarmer: View {
         let applies = NowPlayingArtworkCardLook(storedValue: cardLookRawValue) == .soft
             && !usesFullBleedArtwork(song: song) && !player.isMusicVideoPlaybackActive && !isBook
         let subject = applies ? ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision) : nil
-        return ExtensionKey(cacheKey: subject?.cacheKey, isSceneActive: subject != nil && scenePhase == .active)
+        return ExtensionKey(cacheKey: subject?.cacheKey, isSceneActive: isActive && subject != nil && scenePhase == .active)
     }
 
     /// 只有 iPhone 选了铺满封面、背景是封面取色时才用得上；电台的台标和 MV 不铺这一截，也不备。
@@ -924,7 +925,7 @@ struct PlayerBackdropPrewarmer: View {
             cacheKey: applies ? song.map {
                 FullBleedArtworkExtensionImages.cacheKey(song: $0, coverRevision: player.coverRevision, aspectRatio: 1 / NowPlayingView.fullBleedArtworkMaxAspect)
             } : nil,
-            isSceneActive: applies && scenePhase == .active
+            isSceneActive: isActive && applies && scenePhase == .active
         )
     }
 
@@ -934,7 +935,7 @@ struct PlayerBackdropPrewarmer: View {
             cacheKey: applies ? song.map {
                 FullBleedTopSofteningImage.cacheKey(song: $0, coverRevision: player.coverRevision)
             } : nil,
-            isSceneActive: applies && scenePhase == .active
+            isSceneActive: isActive && applies && scenePhase == .active
         )
     }
 

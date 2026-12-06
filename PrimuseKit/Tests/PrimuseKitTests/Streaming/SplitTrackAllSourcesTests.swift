@@ -15,11 +15,13 @@ struct SplitTrackAllSourcesTests {
         endTime: Double? = nil,
         cueSheet: String? = nil,
         fileName: String? = nil,
-        discNo: Int? = nil
+        discNo: Int? = nil,
+        fileSize: Int64? = nil
     ) throws -> FnMusicCatalogTrack {
         var audio: [String: Any] = ["format": "flac"]
         if let imagePath { audio["path"] = imagePath }
         if let imageDurationMs { audio["duration"] = imageDurationMs }
+        if let fileSize { audio["size"] = fileSize }
         var json: [String: Any] = [
             "guid": guid,
             "title": "Track \(trackNo)",
@@ -132,16 +134,25 @@ struct SplitTrackAllSourcesTests {
         }
         #expect(pregap.resolvedTracks(estimatingUnmatched: true).map(\.cueStartTime) == [2, 301])
 
-        // 整轨时长各报各的（多文件 CUE 每轨一个文件）、合计超出整轨、缺了前面的曲号：都不估，
-        // 播放仍从各自文件开头放。
+        // 整轨时长互相冲突（同一路径报不同整轨总长，或文件大小各异的多文件 CUE）、
+        // 合计超出整轨、缺了前面的曲号：都不估，播放仍从各自文件开头放。
         var differingImages = FnMusicCueTrackGroups()
         for track in try [
-            fnCueRow(guid: "x-1", trackNo: 1, durationMs: 200_000, imageDurationMs: 200_000),
-            fnCueRow(guid: "x-2", trackNo: 2, durationMs: 250_000, imageDurationMs: 250_000),
+            fnCueRow(guid: "x-1", trackNo: 1, durationMs: 100_000, imageDurationMs: 200_000),
+            fnCueRow(guid: "x-2", trackNo: 2, durationMs: 100_000, imageDurationMs: 250_000),
         ] {
             _ = differingImages.buffer(track)
         }
         #expect(differingImages.resolvedTracks(estimatingUnmatched: true).allSatisfy { $0.cueStartTime == nil })
+
+        var differingFileSizes = FnMusicCueTrackGroups()
+        for track in try [
+            fnCueRow(guid: "sz-1", trackNo: 1, durationMs: 200_000, imagePath: nil, imageDurationMs: 200_000, fileSize: 24_618_471),
+            fnCueRow(guid: "sz-2", trackNo: 2, durationMs: 250_000, imagePath: nil, imageDurationMs: 250_000, fileSize: 63_875_209),
+        ] {
+            _ = differingFileSizes.buffer(track)
+        }
+        #expect(differingFileSizes.resolvedTracks(estimatingUnmatched: true).allSatisfy { $0.cueStartTime == nil })
 
         var overshoot = FnMusicCueTrackGroups()
         for track in try [
@@ -230,6 +241,70 @@ struct SplitTrackAllSourcesTests {
         ]
         #expect(FnMusicCueTrackGroups.unlocatedSummary(tracks)
             == "tracks=3 images=2 withoutImage=0 imageDurationsDiffer=1 numberingNotFromOne=1")
+    }
+
+    @Test("Feiniu 1.1.19 CUE rows echoing per-track duration in audioSpec resolve whole-image timeline")
+    func fnMusicEchoedSegmentDurationInAudioSpec() async throws {
+        func apeRow(_ number: Int, _ durationMs: Int) throws -> FnMusicCatalogTrack {
+            let json: [String: Any] = [
+                "guid": "ape-\(number)",
+                "title": "Track \(number)",
+                "isCue": true,
+                "trackNo": number,
+                "duration": durationMs,
+                "album": ["guid": "album-ape", "name": "藕断丝连"],
+                "audioSpec": [
+                    "format": "ape",
+                    "codec": "ape",
+                    "duration": durationMs,
+                    "path": "/vol1/1000/Music/陈瑞《藕断丝连》/陈瑞. - 藕断丝连.专辑.ape",
+                    "size": 486_801_322,
+                ],
+            ]
+            return try #require(FnMusicCatalogTrack(json: json))
+        }
+
+        let allRows = try [
+            apeRow(1, 276_306),
+            apeRow(2, 266_960),
+            apeRow(3, 290_960),
+        ]
+        var fullWalk = FnMusicCueTrackGroups()
+        for row in [allRows[2], allRows[0], allRows[1]] {
+            let buffered = fullWalk.buffer(row)
+            #expect(buffered)
+        }
+        // 全库翻页已经齐了时不应再去拉专辑详情：一旦请求就会报错并把 complete 置 false。
+        let uncalledLibrary = FnMusicLibraryClient { _ in
+            throw URLError(.badServerResponse)
+        }
+        let catalog = try await fullWalk.resolvedCatalog(using: uncalledLibrary)
+        #expect(catalog.complete)
+        #expect(catalog.tracks.map(\.cueStartTime) == [0, 276.306, 543.266])
+        #expect(catalog.tracks.map(\.cueEndTime) == [276.306, 543.266, 834.226])
+
+        // 搜索或收藏只拿到第 3 首时，经专辑详情补齐后同样能算出准确起止时间。
+        let subsetLibrary = FnMusicLibraryClient { request in
+            #expect(request.path == "/track/album-detail/list")
+            let list: [[String: Any]] = [
+                (1, 276_306), (2, 266_960), (3, 290_960),
+            ].map { number, ms in
+                [
+                    "guid": "ape-\(number)", "title": "Track \(number)", "isCue": true,
+                    "trackNo": number, "duration": ms,
+                    "album": ["guid": "album-ape", "name": "藕断丝连"],
+                    "audioSpec": [
+                        "format": "ape", "codec": "ape", "duration": ms,
+                        "path": "/vol1/1000/Music/陈瑞《藕断丝连》/陈瑞. - 藕断丝连.专辑.ape",
+                        "size": 486_801_322,
+                    ],
+                ]
+            }
+            return try JSONSerialization.data(withJSONObject: ["list": list, "total": list.count])
+        }
+        let locatedSubset = try await FnMusicCueTrackGroups.resolveSubset([allRows[2]], using: subsetLibrary)
+        #expect(locatedSubset.first?.cueStartTime == 543.266)
+        #expect(locatedSubset.first?.cueEndTime == 834.226)
     }
 
     @Test("Feiniu inline cueSheet text and millisecond offsets resolve per-track windows")

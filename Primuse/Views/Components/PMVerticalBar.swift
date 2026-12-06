@@ -264,13 +264,35 @@ struct PMToolbarItemLabel: View {
 /// 顶栏右侧的一组键。连同最后那颗一共恰好四颗时（`actionCount == 4`），前面几颗收进最后那颗系统菜单「⋯」，
 /// 排在菜单顶上一行（见 `PMToolbarMoreMenu`）；三颗时照旧直接摆在顶栏上。
 /// `primary` 拿到的是「这次收不收」：收的时候给出那颗「⋯」，不收时给出原来最后那颗。
-struct PMCollapsibleToolbar<Actions: View, Primary: View>: ToolbarContent {
+struct PMCollapsibleToolbar<Pinned: View, Actions: View, Primary: View>: ToolbarContent {
     let actionCount: Int
+    @ViewBuilder let pinned: () -> Pinned
     @ViewBuilder let actions: () -> Actions
     @ViewBuilder let primary: (_ collapsesActions: Bool) -> Primary
 
+    init(
+        actionCount: Int,
+        @ViewBuilder pinned: @escaping () -> Pinned,
+        @ViewBuilder actions: @escaping () -> Actions,
+        @ViewBuilder primary: @escaping (_ collapsesActions: Bool) -> Primary
+    ) {
+        self.actionCount = actionCount
+        self.pinned = pinned
+        self.actions = actions
+        self.primary = primary
+    }
+
+    init(
+        actionCount: Int,
+        @ViewBuilder actions: @escaping () -> Actions,
+        @ViewBuilder primary: @escaping (_ collapsesActions: Bool) -> Primary
+    ) where Pinned == EmptyView {
+        self.init(actionCount: actionCount, pinned: { EmptyView() }, actions: actions, primary: primary)
+    }
+
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
+            pinned()
             if actionCount != 4 {
                 actions()
             }

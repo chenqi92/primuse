@@ -223,6 +223,22 @@ public enum CredentialBundlePolicy {
         return result
     }
 
+    /// 用户在拥有这份凭据的设备上改了某个源的登录信息之后,只替换凭据包里这一个源的条目;新条目为空
+    /// (比如改成了访客)就删掉这一项。包内其它源和中继原样保留,CloudKit 冲突时在服务器胜出的那份上重放。
+    public static func upserting(
+        sourceID: String,
+        entry: CredentialEntry?,
+        in bundle: CredentialBundle
+    ) -> CredentialBundle {
+        var result = bundle
+        if let entry, !entry.isEmpty {
+            result.entries[sourceID] = entry
+        } else {
+            result.entries.removeValue(forKey: sourceID)
+        }
+        return result
+    }
+
     public static func removing(
         sourceID: String,
         from bundle: CredentialBundle
@@ -247,6 +263,21 @@ public enum CredentialBundlePolicy {
             result.relay = nil
         }
         return result
+    }
+}
+
+/// iPhone / Mac 上一个源的登录信息改了之后,要不要马上把它在凭据包里的那一项推上去。
+/// 测试进程、凭据同步关着、这台设备单独关了这个源的同步、源已删除或只属于本机时都不推。
+public enum CredentialBundlePushPolicy {
+    public static func shouldPush(
+        source: MusicSource?,
+        credentialsSyncEnabled: Bool,
+        optedOut: Bool,
+        isTestProcess: Bool
+    ) -> Bool {
+        guard !isTestProcess, credentialsSyncEnabled, !optedOut,
+              let source, !source.isDeleted else { return false }
+        return MusicSourceCloudSyncPolicy.isEligible(source)
     }
 }
 

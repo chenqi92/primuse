@@ -26,6 +26,7 @@ final class SongListCatalogList {
     @ObservationIgnored private var summaryBaseScope: LibrarySongScope?
     @ObservationIgnored private var summaryListScope: LibrarySongScope?
     @ObservationIgnored private var reader: LibraryCatalogReader?
+    @ObservationIgnored private weak var host: LibraryCatalogHost?
     @ObservationIgnored private weak var revisions: LibraryCatalogRevisions?
     @ObservationIgnored private var summaryTask: Task<Void, Never>?
     @ObservationIgnored private var rowModels: [String: SongListRowModel] = [:]
@@ -94,9 +95,13 @@ extension SongListCatalogList {
         return summary?.list.playableCount ?? 0
     }
     var coverSong: Song? { summary?.coverSong }
+    /// 占位行所在的分页补齐时加一（驱动原生表格重刷曾为空占位的行，预取命中时不抖动）。
+    var loadedRevision: UInt64 {
+        UInt64(truncatingIfNeeded: swapRevision) &* 1_048_576 &+ (current?.model.loadedGeneration ?? 0)
+    }
     /// 眼前这份列表换过、或有新的一页物化好了就变(Mac「已下载」一列据此重问眼前那几页)。
     var materializedRevision: UInt64 {
-        UInt64(truncatingIfNeeded: swapRevision) &* 1_048_576 &+ (current?.model.loadedGeneration ?? 0)
+        UInt64(truncatingIfNeeded: swapRevision) &* 1_048_576 &+ (current?.model.materializedGeneration ?? 0)
     }
 
     /// 物化着的那几页的歌(可见区上下各一百多行),顺序不定。
@@ -110,6 +115,41 @@ extension SongListCatalogList {
 
     func isCurrentOrPending(_ key: Key) -> Bool {
         current?.key == key || pending?.key == key
+    }
+
+    /// 命中宿主有界首屏热槽时当场同步挂回列表与页头摘要,省去切回时的空态等待与重复查询。
+    func adoptWarmOrIsCurrentOrPending(_ key: Key, host: LibraryCatalogHost) -> Bool {
+        if isCurrentOrPending(key) { return true }
+        guard host.revisions.isReadable,
+              let slot = host.warmPool.songSlot(for: key),
+              !slot.model.isLoading,
+              slot.model.lastError == nil else {
+            return false
+        }
+        attach(host)
+        cancelPending()
+        if let prev = current, prev.model !== slot.model { prev.model.deactivate() }
+        slot.model.resumeFromPark()
+        current = Entry(key: slot.key, model: slot.model)
+        summary = slot.summary
+        summaryBaseScope = slot.summaryBaseScope
+        summaryListScope = slot.summaryListScope
+        if failedKey != nil { failedKey = nil }
+        swapRevision &+= 1
+        rowModels.removeAll()
+        if wantsSelectionIDs { reloadSelectionIDs() }
+        let currentToken = Self.summaryToken(for: host.revisions)
+        if slot.summary == nil || slot.summaryToken != currentToken {
+            summaryTask?.cancel()
+            summaryTask = Task { [weak self] in
+                await self?.loadSummary(for: key)
+            }
+        }
+        return true
+    }
+
+    private static func summaryToken(for revisions: LibraryCatalogRevisions) -> UInt64 {
+        revisions.everything &* 1_099_511_627_776 &+ revisions.membership &* 1_048_576 &+ revisions.songs
     }
 
     /// 第 `index` 行的歌;那一页还没取到时为 nil(占位行),同时排期取那一页。
@@ -176,12 +216,20 @@ extension SongListCatalogList {
             await loadSummary(for: key)
             guard let stillPending = pending, stillPending.key == key else { return current?.key == key }
         }
-        current?.model.deactivate()
+        if let prev = current, prev.model !== entry.model { prev.model.deactivate() }
         current = entry
         pending = nil
         if failedKey != nil { failedKey = nil }
         swapRevision &+= 1
         rowModels.removeAll()
+        host.warmPool.storeSongSlot(.init(
+            key: key,
+            model: entry.model,
+            summary: summary,
+            summaryBaseScope: summaryBaseScope,
+            summaryListScope: summaryListScope,
+            summaryToken: Self.summaryToken(for: host.revisions)
+        ))
         if wantsSelectionIDs { reloadSelectionIDs() }
         return true
     }
@@ -286,6 +334,7 @@ extension SongListCatalogList {
     }
 
     private func attach(_ host: LibraryCatalogHost) {
+        self.host = host
         if reader == nil { reader = host.reader }
         guard revisions !== host.revisions else { return }
         revisions = host.revisions
@@ -340,6 +389,13 @@ extension SongListCatalogList {
             summaryBaseScope = key.baseScope
             summaryListScope = key.scope
             if summary != next { summary = next }
+            if let host {
+                host.warmPool.updateSongSummary(
+                    for: key,
+                    summary: next,
+                    token: Self.summaryToken(for: host.revisions)
+                )
+            }
         } catch {
             plog("📚 catalog song list summary failed: \(error)")
         }
@@ -663,7 +719,7 @@ struct MacSongNativeTableConfig {
     let showsHeader: Bool
     let columns: [MacSongsColumn]
     let columnWidths: [MacSongsColumn: CGFloat]
-    let sortOrder: LibrarySongSortOrder
+    let sortOrder: LibrarySongSortOrder?
     let currentSongID: String?
     let locatedSongID: String?
     let selectionIsActive: Bool
@@ -687,6 +743,9 @@ struct MacSongNativeTableConfig {
     let onPrefetchRange: @MainActor (Range<Int>) -> Void
     let onPlay: @MainActor (Song) -> Void
     let onSort: @MainActor (LibrarySongSortCriterion) -> Void
+    var enablesMetadataLinks: Bool = false
+    var onOpenArtist: (@MainActor (Song) -> Void)? = nil
+    var onOpenAlbum: (@MainActor (Song) -> Void)? = nil
     let buildContextMenu: @MainActor (Song) -> NSMenu
     let onScrollInteractionChanged: @MainActor (Bool) -> Void
     let onLocateRevealed: @MainActor (String, UUID?) -> Void
@@ -695,6 +754,11 @@ struct MacSongNativeTableConfig {
 @MainActor
 final class MacSongNativeScrollView: NSScrollView {
     weak var chromeModel: MacSongScrollChromeModel?
+
+    var topRestingOriginY: CGFloat {
+        let headerHeight = (documentView as? NSTableView)?.headerView?.frame.height ?? 0
+        return -(headerHeight + contentInsets.top)
+    }
 
     override func scrollWheel(with event: NSEvent) {
         if abs(event.scrollingDeltaY) > 0.5 {
@@ -708,7 +772,7 @@ final class MacSongNativeScrollView: NSScrollView {
                 : event.scrollingDeltaY * 12
             let currentCollapse = chromeModel.clampedVerticalOffset
             let maxCollapse = chromeModel.heroHeight
-            let atTop = contentView.bounds.minY <= 0.5
+            let atTop = contentView.bounds.minY <= topRestingOriginY + 0.5
 
             if deltaY < 0, currentCollapse < maxCollapse - 0.5 {
                 let next = min(maxCollapse, currentCollapse - deltaY)
@@ -832,6 +896,12 @@ final class MacSongNativeTableNSView: NSTableView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            if let contextMenu = self.menu(for: event) {
+                NSMenu.popUpContextMenu(contextMenu, with: event, for: self)
+            }
+            return
+        }
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
         let clicked = self.row(at: point)
@@ -841,6 +911,27 @@ final class MacSongNativeTableNSView: NSTableView {
         }
         focusedRow = clicked
         onClickRow?(clicked, event.modifierFlags, event.clickCount)
+    }
+
+    private func revealRowEnsuringUnobscured(_ row: Int) {
+        scrollRowToVisible(row)
+        guard let sv = enclosingScrollView else { return }
+        let rowRect = rect(ofRow: row)
+        let headerHeight = headerView?.frame.height ?? 0
+        let clipBounds = sv.contentView.bounds
+        let visibleTop = clipBounds.minY + headerHeight + sv.contentInsets.top
+        let visibleBottom = clipBounds.maxY - sv.contentInsets.bottom
+        var nextY: CGFloat?
+        if rowRect.minY < visibleTop {
+            nextY = rowRect.minY - headerHeight - sv.contentInsets.top
+        } else if visibleBottom > visibleTop, rowRect.maxY > visibleBottom {
+            nextY = rowRect.maxY + sv.contentInsets.bottom - clipBounds.height
+        }
+        if let nextY {
+            let minOriginY = -(headerHeight + sv.contentInsets.top)
+            sv.contentView.setBoundsOrigin(NSPoint(x: clipBounds.minX, y: max(minOriginY, nextY)))
+            sv.reflectScrolledClipView(sv.contentView)
+        }
     }
 
     override func keyDown(with event: NSEvent) {
@@ -856,13 +947,13 @@ final class MacSongNativeTableNSView: NSTableView {
             let previous = focusedRow
             let next = min(count - 1, (previous ?? -1) + 1)
             focusedRow = next
-            scrollRowToVisible(next)
+            revealRowEnsuringUnobscured(next)
             onKeyNavigateRow?(previous, next, event.modifierFlags)
         case 126: // Up arrow
             let previous = focusedRow
             let next = max(0, (previous ?? 1) - 1)
             focusedRow = next
-            scrollRowToVisible(next)
+            revealRowEnsuringUnobscured(next)
             onKeyNavigateRow?(previous, next, event.modifierFlags)
         case 53: // Escape
             onCancelSelection?()

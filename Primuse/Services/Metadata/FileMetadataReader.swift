@@ -468,12 +468,7 @@ enum FileMetadataReader {
                 }) { metadata.includeLyricTracks(fields) }
         }
 
-        if metadata.contentMetadata?.artistCredits == nil, metadata.hasTechnicalProperties,
-           let format = AudioFormat.from(fileExtension: fileExtension), TrackArtistCredit.taggedFormats.contains(format) {
-            var content = metadata.contentMetadata ?? SongContentMetadata()
-            content.artistCredits = []
-            metadata.contentMetadata = content
-        }
+        metadata.finishReadingArtistCredits(fileExtension: fileExtension)
 
         // 注意: 不在这里用 url filename 兜底 title。
         // 调用方 (MetadataService) 自己决定 fallback 名 (走原始 NAS 文件名),
@@ -1368,7 +1363,7 @@ enum FileMetadataReader {
     private static let id3MetadataReadLimit = ISOBaseMediaRangeReader.maximumMetadataByteCount
     private static let waveHeaderReadLimit = 1024 * 1024
     private static let mpegHeaderReadLimit = 512 * 1024
-    private static let isoBaseMediaExtensions: Set<String> = [
+    static let isoBaseMediaExtensions: Set<String> = [
         "m4a", "m4b", "m4r", "mp4", "m4v", "mov", "alac",
     ]
     private static let boundedContainerTagExtensions: Set<String> = [
@@ -1411,28 +1406,6 @@ enum FileMetadataReader {
         metadata.languageTaggedTranslations.merge(payload.languageTaggedTranslations) {
             current, _ in current
         }
-    }
-
-    /// M4A files keep ReplayGain in iTunes freeform items; the AVFoundation
-    /// pass above only reads the ID3 form.
-    private static func applyISOBaseMediaReplayGainFallback(
-        to metadata: inout Metadata,
-        data: Data,
-        fileExtension: String
-    ) {
-        guard isoBaseMediaExtensions.contains(fileExtension.lowercased()) else { return }
-        if let content = ISOBaseMediaLyricsParser.contentMetadata(in: data) {
-            var inspected = content.fillingMissing(from: metadata.contentMetadata)
-            inspected.artistCredits = EmbeddedTagMetadataParser.parse(head: data, fileExtension: fileExtension)?.artistCredits ?? []
-            metadata.contentMetadata = inspected
-        }
-        guard let tags = ISOBaseMediaLyricsParser.replayGainTags(in: data) else {
-            return
-        }
-        metadata.replayGainTrackGain = metadata.replayGainTrackGain ?? tags.trackGain
-        metadata.replayGainTrackPeak = metadata.replayGainTrackPeak ?? tags.trackPeak
-        metadata.replayGainAlbumGain = metadata.replayGainAlbumGain ?? tags.albumGain
-        metadata.replayGainAlbumPeak = metadata.replayGainAlbumPeak ?? tags.albumPeak
     }
 
     private static func readISOBaseMediaMetadataFile(

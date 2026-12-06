@@ -111,3 +111,153 @@ struct DLNARendererAdvertisementTests {
         return state
     }
 }
+
+
+@Suite("DLNA 接收端状态机与 URI 解析")
+struct DLNARendererTransportPolicyTests {
+    @Test("曲终保留 currentSong 时汇报 STOPPED 以驱动轮询控制点切下一首")
+    func trackEndReportsStoppedWhileMidTrackPauseStaysPaused() {
+        let stateAtTrackEnd = DLNARendererTransportPolicy.transportState(
+            hasPendingStart: false,
+            isLoading: false,
+            isPlaying: false,
+            hasCurrentSong: true,
+            isAtTrackEnd: true
+        )
+        #expect(stateAtTrackEnd == "STOPPED")
+        #expect(
+            RemoteRendererTransportPolicy.shouldAdvanceAfterTrackEnd(
+                state: RemoteRendererTransportState(reported: stateAtTrackEnd),
+                hasObservedPlayback: true,
+                lastKnownTime: 283,
+                knownDuration: 287
+            )
+        )
+
+        let stateWhenPaused = DLNARendererTransportPolicy.transportState(
+            hasPendingStart: false,
+            isLoading: false,
+            isPlaying: false,
+            hasCurrentSong: true,
+            isAtTrackEnd: false
+        )
+        #expect(stateWhenPaused == "PAUSED_PLAYBACK")
+        #expect(
+            !RemoteRendererTransportPolicy.shouldAdvanceAfterTrackEnd(
+                state: RemoteRendererTransportState(reported: stateWhenPaused),
+                hasObservedPlayback: true,
+                lastKnownTime: 283,
+                knownDuration: 287
+            )
+        )
+    }
+
+    @Test("空 CurrentURI 与自闭合标签识别为清空请求，私有协议仍拒绝以触发 HTTP 降级")
+    func emptyAndUnsupportedURIRequests() {
+        let emptyPaired = """
+        <u:SetAVTransportURI xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
+        <InstanceID>0</InstanceID>
+        <CurrentURI>   </CurrentURI>
+        <CurrentURIMetaData></CurrentURIMetaData>
+        </u:SetAVTransportURI>
+        """
+        #expect(
+            DLNARendererTransportPolicy.parseTransportURIRequest(
+                uriTag: "CurrentURI",
+                metadataTag: "CurrentURIMetaData",
+                from: emptyPaired,
+                fallbackTitle: "Stream"
+            ) == .clear
+        )
+
+        let selfClosing = "<u:SetNextAVTransportURI><InstanceID>0</InstanceID><NextURI/></u:SetNextAVTransportURI>"
+        #expect(
+            DLNARendererTransportPolicy.parseTransportURIRequest(
+                uriTag: "NextURI",
+                metadataTag: "NextURIMetaData",
+                from: selfClosing,
+                fallbackTitle: "Stream"
+            ) == .clear
+        )
+
+        let qplayBody = "<u:SetAVTransportURI><CurrentURI>qplay://track/42</CurrentURI></u:SetAVTransportURI>"
+        #expect(
+            DLNARendererTransportPolicy.parseTransportURIRequest(
+                uriTag: "CurrentURI",
+                metadataTag: "CurrentURIMetaData",
+                from: qplayBody,
+                fallbackTitle: "Stream"
+            ) == .invalid(reason: "unsupported scheme 'qplay'")
+        )
+    }
+
+    @Test("解析 DIDL-Lite 中的标题、歌手、专辑、封面、时长与无扩展名流格式（含外层 CDATA）")
+    func parsesRichDIDLLiteMetadataAndCDATA() {
+        let didl = """
+        <DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
+        <item id="1" parentID="0" restricted="1">
+        <dc:title>Space Mix &apos;98</dc:title>
+        <upnp:artist>Modern Talking</upnp:artist>
+        <upnp:album>Back for Good</upnp:album>
+        <upnp:albumArtURI>https://y.gtimg.cn/music/photo_new/T002R500x500M000001.jpg</upnp:albumArtURI>
+        <res protocolInfo="http-get:*:audio/flac:DLNA.ORG_OP=01" duration="0:04:47.000">https://aqqmusic.tc.qq.com/stream?id=100</res>
+        </item>
+        </DIDL-Lite>
+        """
+        let cdataSOAP = """
+        <u:SetAVTransportURI xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
+        <InstanceID>0</InstanceID>
+        <CurrentURI><![CDATA[https://aqqmusic.tc.qq.com/stream?id=100]]></CurrentURI>
+        <CurrentURIMetaData><![CDATA[\(didl)]]></CurrentURIMetaData>
+        </u:SetAVTransportURI>
+        """
+
+        let result = DLNARendererTransportPolicy.parseTransportURIRequest(
+            uriTag: "CurrentURI",
+            metadataTag: "CurrentURIMetaData",
+            from: cdataSOAP,
+            fallbackTitle: "Stream"
+        )
+        guard case .load(let item) = result else {
+            Issue.record("Expected .load, got \(result)")
+            return
+        }
+        #expect(item.uri == "https://aqqmusic.tc.qq.com/stream?id=100")
+        #expect(item.title == "Space Mix '98")
+        #expect(item.artist == "Modern Talking")
+        #expect(item.album == "Back for Good")
+        #expect(item.artworkURI == "https://y.gtimg.cn/music/photo_new/T002R500x500M000001.jpg")
+        #expect(item.duration == 287)
+        #expect(item.fileFormat == .flac)
+        #expect(!item.metadata.hasPrefix("<![CDATA["))
+    }
+
+    @Test("同一控制点在缓冲或播放中重发相同 URI 时保持幂等，暂停或曲终时允许重装")
+    func duplicatePrepareIdempotency() {
+        let uri = "https://aqqmusic.tc.qq.com/F000000aXkfW07fyXr.flac"
+        #expect(
+            DLNARendererTransportPolicy.shouldKeepActivePlaybackOnPrepare(
+                isSameController: true,
+                requestedURI: uri,
+                currentPreparedURI: uri,
+                hasPendingStart: false,
+                isPlayerLoading: false,
+                isPlayerPlaying: true,
+                isAtTrackEnd: false,
+                currentSongFilePath: uri
+            )
+        )
+        #expect(
+            !DLNARendererTransportPolicy.shouldKeepActivePlaybackOnPrepare(
+                isSameController: true,
+                requestedURI: uri,
+                currentPreparedURI: uri,
+                hasPendingStart: false,
+                isPlayerLoading: false,
+                isPlayerPlaying: false,
+                isAtTrackEnd: true,
+                currentSongFilePath: uri
+            )
+        )
+    }
+}

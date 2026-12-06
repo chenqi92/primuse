@@ -353,6 +353,7 @@ extension AppServices {
             return try await reader.read { catalog in
                 var songs: [Song] = []
                 try catalog.forEachSong(LibrarySongScope(kinds: [kind])) { _, song in
+                    guard !Task.isCancelled else { throw CancellationError() }
                     songs.append(song)
                     return true
                 }
@@ -444,11 +445,10 @@ extension AppServices {
     ) -> (book: SpokenWordBook, itemID: String?)? {
         guard let first = songs.first else { return nil }
         var placements = library.spokenWordBookIDs
-        if placements[first.id] == nil, let catalog = library.catalogHost?.mirror.caughtUpCatalog {
-            for song in songs {
-                if let placement = try? catalog.bookPlacement(songID: song.id), placement.kind == .spokenWord {
-                    placements[song.id] = placement.bookID
-                }
+        if placements[first.id] == nil, let catalog = library.catalogHost?.mirror.caughtUpCatalog,
+           let found = try? catalog.bookPlacementsAtPoint(songIDs: songs.map(\.id)) {
+            for (songID, placement) in found where placement.kind == .spokenWord {
+                placements[songID] = placement.bookID
             }
         }
         guard placements[first.id] != nil else { return nil }

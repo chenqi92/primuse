@@ -89,10 +89,15 @@ public enum PreparedPlaybackStartPolicy {
         streamEpochIsCurrent: Bool,
         preparedWithAudioCache: Bool,
         audioCacheEnabled: Bool,
-        age: TimeInterval
+        age: TimeInterval,
+        preparedOpeningSkip: TimeInterval = 0,
+        requestedOpeningSkip: TimeInterval = 0
     ) -> Verdict {
         guard prepared.songID == requested.songID else { return .discard("another song") }
         guard prepared == requested else { return .discard("song changed") }
+        guard abs(preparedOpeningSkip - requestedOpeningSkip) < 0.01 else {
+            return .discard("opening position changed")
+        }
         guard preparedNetworkGeneration == currentNetworkGeneration else {
             return .discard("network changed")
         }

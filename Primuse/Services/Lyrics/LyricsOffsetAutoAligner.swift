@@ -28,10 +28,13 @@ enum LyricsOffsetAutoAligner {
         let work = Task.detached(priority: .userInitiated) { () -> Outcome in
             guard let audio = try? WordLyricsAudioLoader.load(song: song, audioFile: audioFile),
                   !Task.isCancelled else { return .inconclusive }
-            let profile = VocalAcousticProfile.analyze(samples: audio.samples, sampleRate: audio.sampleRate)
+            let envelope = await BundledLyricAlignerService.shared.analyzeOffsetEnvelope(
+                samples: audio.samples,
+                sampleRate: audio.sampleRate
+            )
             guard !Task.isCancelled,
                   let estimate = LyricsGlobalOffsetEstimator.estimate(
-                      envelope: LyricsGlobalOffsetEstimator.Envelope(profile: profile),
+                      envelope: envelope,
                       lines: lines
                   ) else { return .inconclusive }
             return .estimate(delay: estimate.delay, confidence: estimate.confidence)

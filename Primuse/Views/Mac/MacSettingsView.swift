@@ -528,7 +528,7 @@ private struct MacSTStorageView: View {
                         MacSTRow(
                             String(localized: "audio_cache_quarantine"),
                             hint: String(localized: "audio_cache_quarantine_footer"),
-                            hintLineLimit: 3
+                            hintLineLimit: 4
                         ) {
                             cacheSizeLabel(quarantinedCacheBytes)
                             MacSTButton(title: String(localized: "clear_cache")) {
@@ -3278,6 +3278,7 @@ private struct MacSTPlaybackView: View {
                     )
                 }
                 .settingsAnchor("playback.medley")
+                MacMedleyListeningRecordRow()
                 MacSTRow(
                     String(localized: "medley_prefers_playback_range"),
                     hint: String(localized: "medley_prefers_playback_range_hint"),
@@ -3290,10 +3291,7 @@ private struct MacSTPlaybackView: View {
                     hint: String(localized: "medley_data_prompt_hint"),
                     hintLineLimit: 2
                 ) {
-                    MacSTToggle(isOn: Binding(
-                        snapshot: !medleyDataPromptDisabled,
-                        set: { medleyDataPromptDisabled = !$0 }
-                    ))
+                    MacSTToggle(isOn: Binding(snapshot: !medleyDataPromptDisabled, set: { medleyDataPromptDisabled = !$0 }))
                 }
             }
         }
@@ -4167,6 +4165,7 @@ private struct MacSTScrapingView: View {
     @AppStorage(EmbeddedCoverPolicy.modeDefaultsKey) private var coverEmbeddingModeRaw = ""
     @State private var pendingCoverEmbeddingMode: CoverEmbeddingMode?
     @State private var showLyricsServersSheet = false
+    @State private var showOpenSubsonicServersSheet = false
     @State private var libraryTidySongs: BatchSongSelection?
     @State private var showsPendingWritebacks = false
     @State private var showsScrapeRules = false
@@ -4195,7 +4194,9 @@ private struct MacSTScrapingView: View {
                             scraperSettings.reorderSources(fromOffsets: offsets, toOffset: destination)
                         },
                         remove: { scraperSettings.removeCustomSource(id: source.id) },
-                        configure: source.type == .lyricsServer ? { showLyricsServersSheet = true } : nil
+                        configure: source.type == .lyricsServer
+                            ? { showLyricsServersSheet = true }
+                            : (source.type == .openSubsonic ? { showOpenSubsonicServersSheet = true } : nil)
                     )
                 }
             }
@@ -4224,12 +4225,10 @@ private struct MacSTScrapingView: View {
         MacSTSection(String(localized: "scraper_options")) {
             MacSTGroup {
                 MacSTRow(Lz("Auto-Fetch Online Lyrics"), hint: Lz("When a song has no lyrics locally or in its source, ask the enabled lyrics sources once")) {
-                    MacSTToggle(isOn: Binding(
-                        snapshot: scraperSettings.autoFetchOnlineLyrics,
-                        set: { scraperSettings.autoFetchOnlineLyrics = $0 }
-                    ))
+                    MacSTToggle(isOn: Binding(snapshot: scraperSettings.autoFetchOnlineLyrics, set: { scraperSettings.autoFetchOnlineLyrics = $0 }))
                 }
                 .settingsAnchor("scraping.autoOnlineLyrics")
+                ArtistProfilesSettingsRow(settings: scraperSettings)
                 MacSTRow(Lz("Enabled Sources")) {
                     MacSTInfoText(text: "\(scraperSettings.enabledSources.count) / \(scraperSettings.sources.count)")
                     MacSTButton(title: Lz("Restore Defaults"), destructive: true) {
@@ -4408,6 +4407,9 @@ private struct MacSTScrapingView: View {
         }
         .sheet(isPresented: $showLyricsServersSheet) {
             MacLyricsAPIServersSheet(player: player) { showLyricsServersSheet = false }
+        }
+        .sheet(isPresented: $showOpenSubsonicServersSheet) {
+            OpenSubsonicScraperSettingsView { showOpenSubsonicServersSheet = false }
         }
         #if DEBUG
         .task {
@@ -5542,6 +5544,8 @@ private struct MacScraperSourceRow: View {
                 }
                 if source.type == .lyricsServer {
                     MacSTBadge(text: lyricsServerCountText, color: PMColor.textMuted)
+                } else if source.type == .openSubsonic {
+                    MacSTBadge(text: OpenSubsonicScraperStatusSummary.subtitle(), color: PMColor.textMuted)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -5552,7 +5556,7 @@ private struct MacScraperSourceRow: View {
                 }
             }
 
-            if source.type == .lyricsServer, configure != nil {
+            if (source.type == .lyricsServer || source.type == .openSubsonic), configure != nil {
                 MacSTButton(title: Lz("Configure"), systemImage: "slider.horizontal.3") { configure?() }
             } else if !source.type.isBuiltIn {
                 MacSTButton(title: Lz("Delete"), destructive: true, action: remove)
@@ -8408,6 +8412,7 @@ private struct MacSTThemeView: View {
                 }
                 .pmAppearFade(.contentAppear)
             }
+            if showContinueListeningOnHome { MacHomeRecentlyPlayedFilterGroup() }
         }
 
         MacSTSection(String(localized: "library_display_settings_title")) {
@@ -8429,8 +8434,7 @@ private struct MacSTThemeView: View {
                 }
                 .settingsAnchor("library.marksWriteback")
                 MacSTRow(String(localized: "library_marks_write_comments")) {
-                    MacSTToggle(isOn: $marksCommentsWriteEnabled)
-                        .disabled(!marksWriteEnabled)
+                    MacSTToggle(isOn: $marksCommentsWriteEnabled).disabled(!marksWriteEnabled)
                 }
                 .settingsAnchor("library.marksComments")
                 MacLibraryIconSettingsRows()

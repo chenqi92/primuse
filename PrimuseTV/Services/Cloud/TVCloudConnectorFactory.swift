@@ -25,7 +25,7 @@ enum TVCloudConnectorFactory {
                 CloudTokenManager.Tokens(
                     accessToken: accessToken,
                     refreshToken: refreshToken.isEmpty ? nil : refreshToken,
-                    expiresAt: nil,
+                    expiresAt: accessToken.isEmpty ? .distantPast : nil,
                     tokenType: nil,
                     extra: (credential?.extra.isEmpty ?? true) ? nil : credential?.extra
                 )
@@ -54,8 +54,10 @@ enum TVCloudConnectorFactory {
         )
     }
 
-    /// 授权成功后把 token 落进连接器和播放解析器共用的那一份钥匙串。
+    /// 授权成功后把 token 落进连接器和播放解析器共用的那一份钥匙串。在电视上登录得到的是这台电视
+    /// 自己的一条链(`CloudCredentialOwnership`),先记归属,令牌才会写进本机项、优先于凭据包。
     static func persist(sourceID: String, result: CloudDeviceAuthResult) async {
+        CloudCredentialOwnership.setOwnsChain(true, sourceID: sourceID)
         let manager = CloudTokenManager(sourceID: sourceID)
         await manager.saveTokens(
             CloudTokenManager.Tokens(
@@ -76,6 +78,17 @@ enum TVCloudConnectorFactory {
         }
     }
 
+    /// 电视端直接用 115 的 Refresh Token 换发成功后,按这台电视的自有链写进钥匙串。
+    @discardableResult
+    static func persistPan115RefreshTokenExchange(
+        sourceID: String,
+        tokens: CloudTokenManager.Tokens
+    ) async -> Bool {
+        CloudCredentialOwnership.setOwnsChain(true, sourceID: sourceID)
+        let manager = CloudTokenManager(sourceID: sourceID)
+        return await manager.saveTokens(tokens)
+    }
+
     /// 保存云盘来源前,把用户填的 API token / client 凭据写进连接器与扫码流程
     /// 共用的那份钥匙串,并返回本次真正要用的 client_id / client_secret。
     ///
@@ -94,6 +107,7 @@ enum TVCloudConnectorFactory {
         if type == .drime {
             let token = apiToken.trimmingCharacters(in: .whitespacesAndNewlines)
             if !token.isEmpty {
+                CloudCredentialOwnership.setOwnsChain(true, sourceID: sourceID)
                 await manager.saveTokens(CloudTokenManager.Tokens(accessToken: token))
             }
             return nil
@@ -107,6 +121,8 @@ enum TVCloudConnectorFactory {
             resolved = id.isEmpty ? nil : (id, secret.isEmpty ? nil : secret)
         }
         guard let resolved else { return nil }
+        // 123 云盘用 client 凭据直接换 token,电视上填的这组就是这台电视自己的。
+        if type == .pan123 { CloudCredentialOwnership.setOwnsChain(true, sourceID: sourceID) }
         await manager.saveAppCredentials(
             CloudTokenManager.AppCredentials(clientId: resolved.id, clientSecret: resolved.secret)
         )

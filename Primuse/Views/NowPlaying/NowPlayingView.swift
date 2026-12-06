@@ -199,83 +199,91 @@ private enum NowPlayingChromeGlass: Equatable {
     case barColumn(itemSize: CGFloat)
 }
 
-/// 原生全屏底部播放条的玻璃底:浮在内容上时垫一块,不浮时原样。
+/// 原生全屏底部播放条的玻璃底：浮在内容上时垫一块高透玻璃，不浮时原样。
 private struct NowPlayingDockPlate: ViewModifier {
     let isFloating: Bool
     let strokeTint: Color
+    @Environment(\.colorScheme) private var colorScheme
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if isFloating {
-            content
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(strokeTint, lineWidth: 0.5)
-                }
+            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+            if #available(iOS 26.0, macOS 26.0, *) {
+                let fill: Color = colorScheme == .light ? .white.opacity(0.12) : .black.opacity(0.16)
+                content.padding(.horizontal, 18).padding(.vertical, 12)
+                    .glassEffect(.clear.tint(fill), in: shape)
+            } else {
+                content.padding(.horizontal, 18).padding(.vertical, 12)
+                    .background(.ultraThinMaterial, in: shape)
+                    .overlay { shape.strokeBorder(strokeTint, lineWidth: 0.5) }
+            }
         } else {
             content
         }
     }
 }
 
-/// 跟随明暗外观的玻璃底。
+/// 跟随明暗外观的高透玻璃底。
 ///
-/// 浅色外观下在材质上再叠一层白色提亮、描边用极淡的深色；深色外观下的取值与
-/// `ImmersiveGlassActionLabel` 对齐，从普通模式切到沉浸歌词时圆钮的观感不跳。
-/// 材质本身不再强制 colorScheme —— 它跟着环境走，正好等于 `appearance` 的明暗。
+/// iOS 26 / macOS 26 起采用面向媒体背景的 `.clear` Liquid Glass，仅叠极淡明暗护底，避免浅色下泛成死白圆饼；
+/// 更早系统退回 `.ultraThinMaterial` 加轻透护底与细描边。
 private struct NowPlayingAdaptiveGlass<S: InsettableShape>: ViewModifier {
     let shape: S
     let appearance: NowPlayingAppearance
     let tint: Color
     var isSelected = false
+    var isInteractive = true
 
     func body(content: Content) -> some View {
-        content
-            .background {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(plateTint)
-            }
-            .overlay {
-                shape.strokeBorder(strokeTint, lineWidth: strokeWidth)
-            }
-            .contentShape(shape)
-    }
-
-    private var plateTint: Color {
-        if isSelected {
-            return tint.opacity(appearance.isLight ? 0.16 : 0.18)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            content
+                .glassEffect(.clear.tint(liquidTint).interactive(isInteractive), in: shape)
+                .overlay {
+                    if isSelected {
+                        shape.strokeBorder(selectedStrokeTint, lineWidth: 1.0)
+                    }
+                }
+                .contentShape(shape)
+        } else {
+            content
+                .background {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(legacyPlateTint)
+                }
+                .overlay { shape.strokeBorder(legacyStrokeTint, lineWidth: isSelected ? 1.1 : 0.8) }
+                .contentShape(shape)
         }
-        return appearance.isLight ? .white.opacity(0.42) : .black.opacity(0.16)
     }
 
-    private var strokeTint: Color {
-        if isSelected {
-            return tint.opacity(appearance.isLight ? 0.48 : 0.62)
-        }
-        return appearance.isLight ? .black.opacity(0.07) : .white.opacity(0.20)
+    private var liquidTint: Color {
+        if isSelected { return tint.opacity(appearance.isLight ? 0.16 : 0.20) }
+        return appearance.isLight ? .white.opacity(0.12) : .black.opacity(0.14)
     }
 
-    private var strokeWidth: CGFloat { isSelected ? 1.1 : 0.8 }
+    private var selectedStrokeTint: Color {
+        tint.opacity(appearance.isLight ? 0.48 : 0.62)
+    }
+
+    private var legacyPlateTint: Color {
+        if isSelected { return tint.opacity(appearance.isLight ? 0.16 : 0.18) }
+        return appearance.isLight ? .white.opacity(0.08) : .black.opacity(0.16)
+    }
+
+    private var legacyStrokeTint: Color {
+        isSelected ? selectedStrokeTint : (appearance.isLight ? .black.opacity(0.08) : .white.opacity(0.20))
+    }
 }
 
 extension View {
-    fileprivate func nowPlayingAdaptiveGlass<S: InsettableShape>(
+    func nowPlayingAdaptiveGlass<S: InsettableShape>(
         _ shape: S,
         appearance: NowPlayingAppearance,
         tint: Color,
-        isSelected: Bool = false
+        isSelected: Bool = false,
+        isInteractive: Bool = true
     ) -> some View {
-        modifier(
-            NowPlayingAdaptiveGlass(
-                shape: shape,
-                appearance: appearance,
-                tint: tint,
-                isSelected: isSelected
-            )
-        )
+        modifier(NowPlayingAdaptiveGlass(shape: shape, appearance: appearance, tint: tint, isSelected: isSelected, isInteractive: isInteractive))
     }
 }
 
@@ -2730,9 +2738,9 @@ struct NowPlayingView: View {
     /// 播客单集不在曲库里,喜欢的记在播客自己那份(「我喜欢」页底下和播客页列出来)。
     private var offersLikeAction: Bool { true }
 
-    /// 已喜欢时心形的颜色:有声书那两套设计用它自己的强调色,其余是红色。
+    /// 已喜欢时的颜色:有声书那两套设计用它自己的强调色;五角星跟播放页文字同色(深色背景上是白色,#579),心形仍是红色。
     private var likedHeartTint: Color {
-        usesAudiobookPlayerDesign ? themedControlAccent : .red
+        usesAudiobookPlayerDesign ? themedControlAccent : (LikeSymbolStyle.current == .star ? appearance.primary : .red)
     }
 
     /// 正在播的歌在曲库里对应的艺人(见 `MusicLibrary.linkedArtists(for:)`)。
@@ -3491,28 +3499,6 @@ struct NowPlayingView: View {
     /// 竖屏音量行的高度(`SystemVolumeSlider.compactHeight`),关掉音量条时按它把空出来的高度分出去。
     static let portraitVolumeRowHeight: CGFloat = 24
 
-    /// 封面下歌词的字号:`.callout`(跟着系统字体大小)乘上设置里的倍数。
-    static func artworkLyricFontSize(base: CGFloat, scale: Double) -> CGFloat {
-        base * CGFloat(PlayerAppearancePreferences.artworkLyricsFontScale(scale))
-    }
-
-    /// 封面下歌词每一行的高度,字号的 1.5 倍(默认 16 号字、24 高)。
-    static func artworkLyricLineHeight(fontSize: CGFloat) -> CGFloat {
-        max(1, (fontSize * 1.5).rounded())
-    }
-
-    /// 封面下的歌词选了「自动」时最多排几行。
-    static let artworkLyricMaximumRows = 8
-
-    /// 封面下的歌词与上面歌名那几行之间至少空多少。
-    static let artworkLyricHeadingGap: CGFloat = 14
-
-    /// 「自动」时这块高度能排下几行,至少一行。
-    static func artworkLyricRowCount(fitting height: CGFloat, lineHeight: CGFloat) -> Int {
-        guard lineHeight > 0 else { return 1 }
-        return min(max(1, (height / lineHeight).rounded(.down).finiteInt(or: 1)), artworkLyricMaximumRows)
-    }
-
     /// 竖屏播放键、音量与底排之间多拉开的距离:屏幕越高拉得越开,矮屏(700 以下)照旧。
     /// 封面与歌词两种模式用同一个值,切换时这几行不挪位置。
     static func portraitControlGap(forHeight height: CGFloat) -> CGFloat {
@@ -4102,7 +4088,7 @@ struct NowPlayingView: View {
         if #available(iOS 26.0, *) {
             stack.glassEffect(.regular.interactive(), in: Capsule())
         } else {
-            stack.nowPlayingAdaptiveGlass(Capsule(), appearance: appearance, tint: appearance.primary)
+            stack.nowPlayingAdaptiveGlass(Capsule(), appearance: appearance, tint: appearance.primary, isInteractive: false)
         }
     }
     #endif
@@ -5229,6 +5215,17 @@ struct NowPlayingView: View {
                             )
                         }
                     }
+                    #if os(iOS)
+                    // 转轮关着时封面那一块横滑切歌:和转轮同一块起手区域、同样的生效条件,开着时那一下归转面。
+                    .modifier(NowPlayingArtworkSwipe(
+                        isEnabled: !usesPlayerCarousel, containerWidth: geo.size.width,
+                        region: carouselPlayerSwipeRegion(geo: geo, artSize: artSize)
+                    ) { [lyricsPresentation] in
+                        carouselIsActive(playerLayoutMode: playerLayoutMode, landscapeMode: landscapeMode, arrangement: arrangement,
+                                         usesCompactLandscapeSkeleton: usesCompactLandscapeSkeleton, toolColumnEdge: barLayout.keepsClearOf)
+                            && !lyricsPresentation.isVisible
+                    })
+                    #endif
                     .onChange(of: canSplit, initial: true) { _, split in
                         isPlayerSplit = split
                     }
@@ -5934,7 +5931,7 @@ struct NowPlayingView: View {
             if fullBleedLogo {
                 // 台标从屏幕顶端铺满整宽,最多画成正方形;下面几行照旧,空出来的高度留在台标与台名之间。
                 liveRadioFullBleedLogo(occlusions: occlusions)
-                    .frame(maxHeight: geo.size.width)
+                    .frame(maxHeight: isPhoneCanvas ? geo.size.width : min(geo.size.width, geo.size.height * 0.55))
                     .layoutPriority(1)
             } else {
                 Capsule()
@@ -6192,8 +6189,7 @@ struct NowPlayingView: View {
     /// 「封面样式」(电台那一页)选了铺满时，横屏的台标也铺满：判定同音乐横屏(`usesFullBleedArtwork`)，
     /// iPhone Duo 外屏横握(整屏居中)与内屏横握(放大的骨架)也一样，竖排状态栏压在台标上的那一块垫一道淡底。
     private var liveRadioLandscapeUsesFullBleedLogo: Bool {
-        isPhoneCanvas
-            && PlayerAppearancePreferences.artworkStyle(rawValue: radioArtworkStyleRawValue) == .fullBleed
+        PlayerAppearancePreferences.artworkStyle(rawValue: radioArtworkStyleRawValue) == .fullBleed
     }
 
     /// 卡片台标：和音乐横屏的卡片封面一样的圆角与影子，边长就是策略给的封面边长。
@@ -7846,7 +7842,8 @@ struct NowPlayingView: View {
             .nowPlayingAdaptiveGlass(
                 Circle(),
                 appearance: appearance,
-                tint: appearance.primary
+                tint: appearance.primary,
+                isInteractive: false
             )
     }
 
@@ -7911,17 +7908,17 @@ struct NowPlayingView: View {
     @ViewBuilder
     private func wideLandscapeLayout(geo: GeometryProxy, safeInsets: EdgeInsets) -> some View {
         let halfWidth = geo.size.width / 2
-        // 左侧封面留 80pt 内边距,大小不超过列高 60%。这套尺寸在 iPad Pro
-        // 13" 横屏 (1366x1024) 下封面 ~ 580pt,既不显空也不溢出。
         let artSize = min(halfWidth - 80, geo.size.height * 0.6)
 
         HStack(spacing: 0) {
-            wideLeftPane(artSize: artSize)
-                // 侧边安全区加在栏内，中缝仍按整幅宽度居中，两栏保持等宽。
+            wideLeftPane(geo: geo, halfWidth: halfWidth, leadingInset: safeInsets.leading, artSize: artSize)
                 .padding(.leading, safeInsets.leading)
-                .frame(width: halfWidth)
+                .frame(width: halfWidth, height: geo.size.height)
+                .backgroundPreferenceValue(LyricsArtworkAnchorKey.self) { anchors in
+                    fullBleedArtworkExtension(anchor: usesFullBleedArtwork ? anchors[.cover] : nil)
+                }
+                .clipped()
 
-            // 中缝细分隔,跟随播放器前景色并保持低对比度
             Rectangle()
                 .fill(appearance.divider)
                 .frame(width: 1)
@@ -7934,9 +7931,8 @@ struct NowPlayingView: View {
     }
 
     @ViewBuilder
-    private func wideLeftPane(artSize: CGFloat) -> some View {
+    private func wideLeftPane(geo: GeometryProxy, halfWidth: CGFloat, leadingInset: CGFloat, artSize: CGFloat) -> some View {
         VStack(spacing: 0) {
-            // 顶部 grabber —— 跟 portrait 模式对齐,留出下拉关闭手势的视觉提示
             Capsule()
                 .fill(appearance.tertiary)
                 .frame(width: 48, height: 5)
@@ -7944,31 +7940,41 @@ struct NowPlayingView: View {
                 .padding(.top, topSafeArea + 6)
                 .padding(.bottom, 10)
 
-            if let error = player.lastPlaybackError {
-                // lastPlaybackError 由服务层裸赋值, 调用点包不住动画事务,
-                // 曲线只能附在过渡本身上(提示条里已经带了)。
+            if !usesFullBleedArtwork, let error = player.lastPlaybackError {
                 playbackErrorToast(error)
             }
             transcriptGenerationStatus
 
-            GeometryReader { artworkGeometry in
-                let fittedWidth = player.isMusicVideoPlaybackActive
-                    ? min(artSize, max(1, artworkGeometry.size.height - 24) * 16 / 9)
-                    : NowPlayingArtworkCardSize.fittedSide(preferred: artSize, in: artworkGeometry.size, scale: artworkCardScale)
-                artworkOrMusicVideo(
-                    size: fittedWidth,
-                    cornerRadius: 16,
-                    playbackScale: artworkAppearsPlaying ? 1.0 : 0.92,
-                    shadow: .init(opacity: 0.35, radius: 28, y: 12),
-                    drawsCoverShadow: true
-                )
-                    .animation(.spring(response: 0.5, dampingFraction: 0.7), value: artworkAppearsPlaying)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if usesFullBleedArtwork {
+                fullBleedArtworkRegion(bleedLeading: leadingInset, bleedTrailing: 0)
+                    .frame(maxHeight: Self.fullBleedArtworkRegionLimit(
+                        width: halfWidth, topSafeArea: topSafeArea, extendsBelowSquare: true,
+                        maxRegionHeight: geo.size.height * 0.58
+                    ))
+                    .layoutPriority(1)
+                    .zIndex(1)
+                if let error = player.lastPlaybackError { playbackErrorToast(error).padding(.top, 8) }
+                Spacer(minLength: 0)
+            } else {
+                GeometryReader { artworkGeometry in
+                    let fittedWidth = player.isMusicVideoPlaybackActive
+                        ? min(artSize, max(1, artworkGeometry.size.height - 24) * 16 / 9)
+                        : NowPlayingArtworkCardSize.fittedSide(preferred: artSize, in: artworkGeometry.size, scale: artworkCardScale)
+                    artworkOrMusicVideo(
+                        size: fittedWidth,
+                        cornerRadius: 16,
+                        playbackScale: artworkAppearsPlaying ? 1.0 : 0.92,
+                        shadow: .init(opacity: 0.35, radius: 28, y: 12),
+                        drawsCoverShadow: true
+                    )
+                        .animation(.spring(response: 0.5, dampingFraction: 0.7), value: artworkAppearsPlaying)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
 
             nowPlayingSongHeader(titleFont: .title2, metadataFont: .title3, controlSurface: .wideLandscape)
                 .padding(.horizontal, 36)
-                .padding(.top, 18)
+                .padding(.top, usesFullBleedArtwork ? 12 : 18)
 
             nowPlayingReviewSection
                 .padding(.horizontal, 36)
@@ -8092,7 +8098,7 @@ struct NowPlayingView: View {
                         }
                         .foregroundStyle(appearance.primary)
                         .padding(.trailing, 14)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .nowPlayingAdaptiveGlass(Capsule(), appearance: appearance, tint: appearance.primary)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text("a11y_close_lyrics"))
@@ -8623,7 +8629,8 @@ struct NowPlayingView: View {
                     .frame(maxHeight: Self.fullBleedArtworkRegionLimit(
                         width: geo.size.width + insets.artworkOuterLeading + insets.artworkOuterTrailing,
                         topSafeArea: topSafeArea,
-                        extendsBelowSquare: !artworkLyricsFill
+                        extendsBelowSquare: !artworkLyricsFill,
+                        maxRegionHeight: isPhoneCanvas ? nil : geo.size.height * 0.58
                     ))
                     .layoutPriority(1)
                     .if(appliesEntryTransitions) { $0.transition(lyricsHandoffArtworkTransition) }
@@ -8724,7 +8731,7 @@ struct NowPlayingView: View {
     /// 手机横屏铺满封面且背景选的是封面取色时，封面右沿接着往右延伸；其它背景照旧露出来。
     @ViewBuilder
     private func fullBleedArtworkTrailingExtension(anchor: LyricsArtworkAnchor?) -> some View {
-        if let anchor, anchor.trailingFade > 0,
+        if let anchor, fullBleedMiddleSoftening, anchor.trailingFade > 0,
            PlayerBackdropSettingsStore.shared.effectiveSource(for: currentBackdropMode) == .coverAmbient {
             GeometryReader { proxy in
                 FullBleedArtworkExtension(
@@ -8748,7 +8755,7 @@ struct NowPlayingView: View {
     /// 铺满封面且背景选的是封面取色时，封面下沿接着往下延伸；其它背景照旧露出来。
     @ViewBuilder
     private func fullBleedArtworkExtension(anchor: LyricsArtworkAnchor?) -> some View {
-        if let anchor, anchor.bottomFade > 0,
+        if let anchor, fullBleedMiddleSoftening, anchor.bottomFade > 0,
            PlayerBackdropSettingsStore.shared.effectiveSource(for: currentBackdropMode) == .coverAmbient {
             GeometryReader { proxy in
                 FullBleedArtworkExtension(
@@ -9869,10 +9876,12 @@ struct NowPlayingView: View {
     static func fullBleedArtworkRegionLimit(
         width: CGFloat,
         topSafeArea: CGFloat,
-        extendsBelowSquare: Bool
+        extendsBelowSquare: Bool,
+        maxRegionHeight: CGFloat? = nil
     ) -> CGFloat {
         let aspect = extendsBelowSquare ? fullBleedArtworkMaxAspect : 1
-        return max(0, width * aspect - portraitGrabberBand(topSafeArea: topSafeArea))
+        let target = maxRegionHeight.map { min(width * aspect, $0) } ?? (width * aspect)
+        return max(0, target - portraitGrabberBand(topSafeArea: topSafeArea))
     }
 
     /// 铺满封面在竖版里占的那一块：版面里只占把手以下的高度，封面槽位按底边对齐往上伸出把手那一行，
@@ -9995,27 +10004,18 @@ struct NowPlayingView: View {
         return PlayerAppearancePreferences.artworkCardScale(musicCardScale, style: artworkStyleRawValue)
     }
 
-    /// 播放页的大封面铺满（设置里「封面样式」选了铺满，音乐与播客各选各的）。只在 iPhone 上：竖版
-    /// (`portraitLayout`)与手机横屏骨架(`compactLandscapePlayerLayout`)。iPhone Duo 也一样：外屏竖握 / 横握、
-    /// 内屏分栏的左栏、内屏竖握、右栏收起后的放大横屏骨架都铺满，封面画到屏幕边(竖栏那一条底下也是封面)，
-    /// 那一列的按钮浮在封面上。iPad 竖屏太宽，铺满会把下面几行挤没，照旧用卡片；Duo 桌面半折是另一副
-    /// 上下分屏的版式(`tabletopPlayerLayout`)，封面是歌词旁边的一块，也照旧。
-    /// MV 有自己的画面，有声书的书封是竖版，都不铺。电台另见 `liveRadioUsesFullBleedLogo`。
+    /// 播放页的大封面铺满（设置里「封面样式」选了铺满，音乐与播客各选各的）；MV、有声书和桌面半折不铺。
     private var usesFullBleedArtwork: Bool {
         let styleRawValue = usesSpokenWordTransport
             ? (currentItemIsPodcast ? podcastArtworkStyleRawValue : NowPlayingArtworkStyle.card.rawValue)
             : artworkStyleRawValue
-        return isPhoneCanvas
-            && PlayerAppearancePreferences.artworkStyle(rawValue: styleRawValue) == .fullBleed
+        return PlayerAppearancePreferences.artworkStyle(rawValue: styleRawValue) == .fullBleed
             && !player.isMusicVideoPlaybackActive
             && !player.isLiveRadio
     }
 
-    /// 电台台标铺满（「播放页样式与按钮 › 电台」里选）：iPhone 竖版上，含 iPhone Duo 整屏居中(台标画到屏幕边，
-    /// 竖排状态栏那一块垫一道淡底)。横屏另见 `liveRadioLandscapeUsesFullBleedLogo`。
     private func liveRadioUsesFullBleedLogo(in size: CGSize) -> Bool {
-        isPhoneCanvas
-            && size.height > size.width
+        size.height > size.width
             && PlayerAppearancePreferences.artworkStyle(rawValue: radioArtworkStyleRawValue) == .fullBleed
     }
 
@@ -10938,7 +10938,7 @@ struct NowPlayingView: View {
             isSavingLibrarySong: libraryActions.isBusy,
             canDislike: player.canDislikeCurrentSong && !menuSuppressed.contains(.dislike) && shows(.dislike),
             isCurrentDisliked: isCurrentDisliked,
-            playbackRangeSong: isSpokenWord || player.isAppleMusicMode || player.isLiveRadio
+            playbackRangeSong: player.isAppleMusicMode || player.isLiveRadio
                 || (!shows(.playbackRange) && !shows(.clipExport)) ? nil : player.currentSong?.withoutAppliedPlaybackRange,
             savedTransitionRequest: isSpokenWord ? nil : player.savedTransitionEditorRequest(),
             showsPlaybackRange: shows(.playbackRange),
@@ -12386,15 +12386,11 @@ struct NowPlayingView: View {
             AirPlayButton(glyphFont: style == .edge ? .body : nil)
                 .frame(width: 36, height: 36)
                 .frame(width: 44, height: 44)
-        case .effectGlass:
+        case .effectGlass(let ink):
             AirPlayButton(glyphFont: .system(size: 44 * 0.34, weight: .semibold))
                 .frame(width: 26, height: 26)
                 .frame(width: 44, height: 44)
-                .background {
-                    Circle()
-                        .fill(.ultraThinMaterial)
-                        .environment(\.colorScheme, .dark)
-                }
+                .immersiveGlassCircle(tint: ink, isInteractive: false)
         case .effectPill:
             AirPlayButton(glyphFont: .system(size: 17, weight: .medium))
                 .frame(width: 26, height: 26)
@@ -13088,7 +13084,7 @@ struct NowPlayingView: View {
         beginLyricsResolution(loadRevision)
         guard let song = player.currentSong else { setLyrics([]); return }
         let loadStart = Date()
-
+        await UserLyricsSyncStore.shared.prepareForSong(song)
         // 用户清空过这首歌的歌词：不读缓存、不回源、不在线找，直到用户对它做了新的明确动作。
         if await MetadataAssetStore.shared.hasUserClearedLyrics(forSongID: song.id) {
             plog("📜 loadLyrics songID=\(song.id.prefix(8)) cleared by the listener")
@@ -17877,13 +17873,11 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                     .disabled(!snapshot.hasSong)
                 }
 
-                if !snapshot.isAppleMusicMode, !snapshot.isPodcastEpisode {
-                    if snapshot.showsLyricsEditor {
-                        Button(action: onEditLyrics) {
-                            Label(String(localized: "lyrics_editor_menu"), systemImage: "quote.bubble")
-                        }
-                        .disabled(!snapshot.hasSong)
+                if !snapshot.isPodcastEpisode, snapshot.showsLyricsEditor {
+                    Button(action: onEditLyrics) {
+                        Label(String(localized: "lyrics_editor_menu"), systemImage: "quote.bubble")
                     }
+                    .disabled(!snapshot.hasSong)
                 }
 
                 if !snapshot.isSpokenWord, !snapshot.textExportFormats.isEmpty {
@@ -18242,19 +18236,11 @@ private struct NowPlayingMoreMenuLabel: View {
     private var chromeMenuLabel: some View {
         switch chromeGlass {
         case .immersive:
-            Image(systemName: "ellipsis")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(appearance.primary.opacity(0.88))
-                .frame(width: 44, height: 44)
-                .background {
-                    Circle()
-                        .fill(.ultraThinMaterial)
-                        .environment(\.colorScheme, .dark)
-                    Circle().fill(.black.opacity(0.16))
-                }
-                .overlay {
-                    Circle().strokeBorder(.white.opacity(0.20), lineWidth: 0.8)
-                }
+            ImmersiveGlassActionLabel(
+                symbol: "ellipsis",
+                tint: appearance.primary,
+                diameter: 44
+            )
         case .adaptive:
             NowPlayingGlassActionLabel(
                 symbol: "ellipsis",

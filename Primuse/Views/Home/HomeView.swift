@@ -21,7 +21,7 @@ extension EnvironmentValues {
 /// `@State` made every debounce cancellation/replacement invalidate HomeView,
 /// defeating the debounce while background metadata batches were arriving.
 @MainActor
-private final class HomeRefreshCoordinator {
+final class HomeRefreshCoordinator {
     var debounceTask: Task<Void, Never>?
     /// 歌单变化的刷新。和资料库版本的去抖分开: 那边每次都会取消重来。
     var playlistRefreshTask: Task<Void, Never>?
@@ -1763,7 +1763,7 @@ struct HomeView: View {
     @State private var pendingInsecureHomeStation: RadioStation?
     /// 顶上筛选胶囊选中的那一类,空串是「全部」。记在本机:听书的人退出再进来仍停在有声,
     /// 电台、播客同理。不进 iCloud 同步的首页布局 —— 各台设备各听各的。
-    @AppStorage("primuse.home.filter") private var storedHomeFilter = ""
+    @AppStorage(HomeFaceStaging.storedFilterKey) private var storedHomeFilter = ""
 
     private var homeFilter: ListeningSpace? {
         get { ListeningSpace(rawValue: storedHomeFilter) }
@@ -1805,7 +1805,7 @@ struct HomeView: View {
         #if os(iOS)
         guard appNavigationMode != .minimal else { return [] }
         #endif
-        return HomeFilterBarConfiguration.decode(homeFilterBarRawValue).visibleSpaces(
+        return HomeConfigurationDecodeCache.filterBar(homeFilterBarRawValue).visibleSpaces(
             sectionShown: isFilterSectionShown,
             isAvailable: isFilterSpaceAvailable
         )
@@ -1962,7 +1962,7 @@ struct HomeView: View {
                     }
                     .homeCanvasContentFrame()
                 }
-                .padding(.bottom, bottomChromeClearance)
+                .modifier(HomeScrollContentSpace(bottomPadding: bottomChromeClearance))
                 .pmAnimation(.contentAppear, value: model.isPrepared)
             }
             // 下拉就去问一遍各服务器源有没有新歌,有就在后台同步;编辑版面时不接这个手势。
@@ -2074,7 +2074,7 @@ struct HomeView: View {
         .onChange(of: startupSourceIDs) { _, _ in startupPlayback.cancel() }
         .onChange(of: activeHomeFilter) { _, _ in
             startupPlayback.cancel()
-            refreshCoordinator.cancelAll()
+            refreshCoordinator.cancelPendingRefreshes()
             if showsMusicHomeSnapshot {
                 Task { await refreshHomeSnapshotAfterPresentationIfNeeded() }
             }
@@ -2525,7 +2525,7 @@ struct HomeView: View {
     }
 
     private var homeSectionOrder: [HomeSectionKind] {
-        HomeSectionConfiguration.decode(homeSectionOrderRawValue)
+        HomeConfigurationDecodeCache.sectionOrder(homeSectionOrderRawValue)
     }
 
     private var likedPlaylist: Playlist {
@@ -2570,20 +2570,23 @@ struct HomeView: View {
         let layout = twoColumns
             ? AnyLayout(HomeTwoColumnSectionsLayout(spacing: 24))
             : AnyLayout(HomeSingleColumnSectionsLayout(spacing: editorMode ? 12 : 24))
-        return layout {
-            ForEach(editorMode ? editableHomeSections : sectionOrder) { section in
-                homeSectionRow(section, books: books)
-                    // 每块的封面大小各调各的:接着听、书、播客、电台、文件夹几块从环境里读边长。
-                    .environment(\.homeCoverCardWidth, coverCardWidth(for: section, in: sectionLayout))
-                    // 冷启动第一次出来时自上而下错峰入场(顶上的主视觉算第 0 块);编辑版面时不放。
-                    .pmEntrance(
-                        delay: HomeColdStartEntrance.delay(
-                            forStep: (sectionOrder.firstIndex(of: section) ?? 0) + 1
-                        ),
-                        rise: HomeColdStartEntrance.rise,
-                        isActive: revealsEntrance
-                    )
-            }
+        // 换到这一面时首屏以下的区块先占位、停稳后再补建,见 `HomeFaceStaging`。
+        let face = activeHomeFilter?.rawValue ?? "overview"
+        return HomeStagedSections(layout: layout, sections: editorMode ? editableHomeSections : sectionOrder, staging: .init(
+            face: face, scrollOffset: homeScrollMemory.offsets[face] ?? 0, viewportHeight: homeCanvasSize.height,
+            canvasWidth: homeCanvas.width, isEnabled: !editorMode
+        )) { section in
+            homeSectionRow(section, books: books)
+                // 每块的封面大小各调各的:接着听、书、播客、电台、文件夹几块从环境里读边长。
+                .environment(\.homeCoverCardWidth, coverCardWidth(for: section, in: sectionLayout))
+                // 冷启动第一次出来时自上而下错峰入场(顶上的主视觉算第 0 块);编辑版面时不放。
+                .pmEntrance(
+                    delay: HomeColdStartEntrance.delay(
+                        forStep: (sectionOrder.firstIndex(of: section) ?? 0) + 1
+                    ),
+                    rise: HomeColdStartEntrance.rise,
+                    isActive: revealsEntrance
+                )
         }
         .environment(\.horizontalSizeClass, twoColumns ? .compact : sizeClass)
         // 两栏时左栏的网格不贴着竖栏,铺过去会压到右栏上:两栏都不铺,封面网格停在竖栏左侧。
@@ -2708,7 +2711,7 @@ struct HomeView: View {
     /// 操作，而首页是高频界面，把按钮常驻在这里只会挡路；但编辑时看到的必须是
     /// 真实首页，所以那个入口把这张页面原样嵌进去，只多套一层操作条。
     private var homeLayout: HomeSectionLayoutConfiguration {
-        HomeSectionLayoutConfiguration.decode(homeSectionLayoutRawValue)
+        HomeConfigurationDecodeCache.sectionLayout(homeSectionLayoutRawValue)
     }
 
     /// 快照的取数上限。必须不小于设置里能调到的最大值,否则用户调大了也不会
@@ -3174,9 +3177,7 @@ struct HomeView: View {
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityIdentifier("home.edit.layout.booksInProgress")
             } else if HomeSectionLayoutPolicy.isConfigurable(section) {
                 Button {
@@ -3192,11 +3193,11 @@ struct HomeView: View {
                             .font(.caption.weight(.semibold))
                     }
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityIdentifier("home.edit.layout." + section.rawValue)
             }
+
+            if section == .continueListening { HomeRecentlyPlayedFilterButton() }
 
             if HomeSectionLayoutPolicy.rowsRange(for: section, style: style) != nil {
                 Button {
@@ -3211,9 +3212,7 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityIdentifier("home.edit.rows." + section.rawValue)
             }
 
@@ -3231,9 +3230,7 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityIdentifier("home.edit.columns." + section.rawValue)
             }
 
@@ -3250,9 +3247,7 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityLabel(Text("home_cover_size_title"))
                 .accessibilityValue(Text(size.shortLabelKey))
                 .accessibilityIdentifier("home.edit.coverSize." + section.rawValue)
@@ -3319,7 +3314,7 @@ struct HomeView: View {
     }
 
     private var homeFilterConfiguration: HomeFilterBarConfiguration {
-        .decode(homeFilterBarRawValue)
+        HomeConfigurationDecodeCache.filterBar(homeFilterBarRawValue)
     }
 
     private var subtabPresentation: HomeSubtabPresentation {

@@ -670,11 +670,12 @@ extension LibrarySnapshotSync {
                     plog("TV snapshot download: gzip failed")
                     return .unavailable(.unusable)
                 }
-                let credentials = await downloadCredentials()
+                let credentialSnapshot = await downloadCredentialSnapshot()
                 let latest = try await database.record(for: recordID)
                 guard latest.recordChangeTag == record.recordChangeTag else { continue }
                 var payload = LANSyncPayload(libraryGz: libraryGz, sourcesGz: sourcesGz,
-                                             credentials: credentials)
+                                             credentials: credentialSnapshot?.bundle)
+                payload.cloudCredentialsChangeTag = credentialSnapshot?.changeTag
                 if let gz = record["radioStationsGz"] as? Data {
                     payload.radioStationsGz = gz
                 } else if let url = (record["radioStations"] as? CKAsset)?.fileURL {

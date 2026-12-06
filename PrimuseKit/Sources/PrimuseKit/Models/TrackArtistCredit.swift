@@ -42,11 +42,6 @@ public struct TrackArtistCredit: Codable, Hashable, Sendable {
         .flac, .ogg, .opus, .speex, .mp3, .mp2, .m4a, .alac, .mp4, .ape, .wv, .mpc,
         .tta, .tak, .wma, .dsf, .dff, .wav, .aif, .aiff,
     ]
-
-    public static func needsFileInspection(_ song: Song) -> Bool {
-        song.contentMetadata?.artistCredits == nil && taggedFormats.contains(song.fileFormat)
-            && !song.isCueTrack && !song.isStreamDescriptor && !song.isStandaloneMusicVideo
-    }
 }
 
 public extension SongContentMetadata {
@@ -62,17 +57,14 @@ public extension SongContentMetadata {
     }
 
     /// Credits on a shared audio image describe the image. Each virtual track owns its own credits.
-    static func mergingTrackMetadata(for song: Song, incoming: Self?, completedCreditRead: Bool = false) -> Self? {
+    static func mergingTrackMetadata(for song: Song, incoming: Self?) -> Self? {
         var result = merging(previous: song.contentMetadata, incoming: incoming)
         if song.isCueTrack {
             result?.artistCredits = song.contentMetadata?.artistCredits
+            if song.contentMetadata == nil, result == Self() { return nil }
         } else if let incomingCredits = incoming?.artistCredits,
                   let identities = song.contentMetadata?.artistCredits?.filter({ $0.sourceArtistID != nil }), !identities.isEmpty {
             result?.artistCredits = identities + incomingCredits.filter { !identities.contains($0) }
-        } else if result?.artistCredits == nil, completedCreditRead, TrackArtistCredit.needsFileInspection(song) {
-            var content = result ?? Self()
-            content.artistCredits = []
-            result = content
         }
         return result
     }

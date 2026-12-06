@@ -1294,6 +1294,7 @@ struct RecentPlaybackSection: View {
     var limit = 12
     var rows = 2
     var startupSongs: [Song] = [] // crash-pattern: allow library-array-property bounded up to 30 startup recent songs
+    @AppStorage(HomeRecentlyPlayedFilter.songsOnlyKey) private var songsOnly = HomeRecentlyPlayedFilter.songsOnlyByDefault
     @Environment(MusicLibrary.self) private var library
     @Environment(AudioPlayerService.self) private var player
 
@@ -1337,12 +1338,11 @@ struct RecentPlaybackSection: View {
             guard let song = PlayHistoryStore.shared.resolvedSong(for: entry, in: library), song.isPlayable,
                   player.listeningSpace(of: song) == .music else { continue }
             items.append(.init(kind: .song, entityID: song.id, playedAt: entry.playedAt))
-            if let albumID = song.albumID {
-                items.append(.init(kind: .album, entityID: albumID, playedAt: entry.playedAt))
-            }
+            if let albumID = song.albumID { items.append(.init(kind: .album, entityID: albumID, playedAt: entry.playedAt)) }
         }
         let playlists = Dictionary(library.playlists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return Array(RecentPlaybackHistory.merging(items).compactMap { item -> Tile? in
+        // 只看歌曲时专辑、歌单、艺人都不排进来(`HomeRecentlyPlayedFilter`)。
+        return Array(RecentPlaybackHistory.merging(items).filter { !songsOnly || $0.kind == .song }.compactMap { item -> Tile? in
             let content: Content?
             switch item.kind {
             case .song:

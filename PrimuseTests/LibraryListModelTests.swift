@@ -225,12 +225,14 @@ final class LibraryListModelTests: XCTestCase {
         _ = await model.waitForItem(at: 0)
 
         let baselineGeneration = model.loadedGeneration
+        let baselineMaterialized = model.materializedGeneration
         model.prefetch(visibleRange: 10..<15)
         await waitUntil { model.cachedItem(at: 20) != nil }
 
         XCTAssertNotNil(model.cachedItem(at: 12))
         XCTAssertNotNil(model.cachedItem(at: 20))
         XCTAssertEqual(model.loadedGeneration, baselineGeneration, "Proactive prefetch must not invalidate already-rendered rows")
+        XCTAssertGreaterThan(model.materializedGeneration, baselineMaterialized, "Materialized window probes must observe newly prefetched pages")
 
         // Jumping far ahead onto an unloaded page records a miss and notifies once that page lands.
         XCTAssertNil(model.item(at: 50))

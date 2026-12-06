@@ -63,6 +63,34 @@ public struct FnMusicCueTrackGroups: Sendable {
 
     public init() {}
 
+    private enum WholeImageDuration {
+        case known(Int)
+        case unknown
+        case conflicting
+    }
+
+    /// 识别这一组 CUE 分轨共享的整轨总时长。
+    /// 飞牛 1.1.19 会把 `audioSpec.duration` 填成每首分轨各自的 `duration`：只要文件大小没有互相冲突、
+    /// `path` 也不是指向 `.cue` 的多文件索引，就把这种回显视为「未提供整轨总时长」而非多文件冲突。
+    private static func wholeImageDuration(for tracks: [FnMusicCatalogTrack]) -> WholeImageDuration {
+        let positiveFileSizes = Set(tracks.lazy.map(\.fileSize).filter { $0 > 0 })
+        if positiveFileSizes.count > 1 { return .conflicting }
+
+        let rawDurations = Set(tracks.compactMap(\.rawAudioDurationMilliseconds))
+        let namesCueSheet = tracks.contains { track in
+            guard let path = track.imagePath else { return false }
+            return (path as NSString).pathExtension.caseInsensitiveCompare("cue") == .orderedSame
+        }
+        if namesCueSheet, rawDurations.count > 1 { return .conflicting }
+
+        let explicitImageDurations = Set(tracks.compactMap(\.imageDurationMilliseconds))
+        if explicitImageDurations.count > 1 { return .conflicting }
+        if let explicit = explicitImageDurations.first {
+            return rawDurations.count <= 1 ? .known(explicit) : .conflicting
+        }
+        return .unknown
+    }
+
     private static func groupKey(for track: FnMusicCatalogTrack) -> String? {
         guard track.isCue else { return nil }
         if let path = track.imagePath, !path.isEmpty { return path }
@@ -83,13 +111,21 @@ public struct FnMusicCueTrackGroups: Sendable {
         let initial = resolvedTracks()
         var albums = Set(initial.lazy.filter { $0.cueStartTime == nil }.compactMap(\.albumGUID))
         for group in images.values {
-            guard let image = group.compactMap(\.imageDurationMilliseconds).first,
-                  group.allSatisfy({ ($0.imageDurationMilliseconds ?? image) == image && $0.durationMilliseconds != nil }) else {
-                albums.formUnion(group.compactMap(\.albumGUID))
-                continue
-            }
-            let listedDuration = group.reduce(0.0) { $0 + Double($1.durationMilliseconds ?? 0) }
-            if Double(image) - listedDuration > 1_000.0 / 75 {
+            switch Self.wholeImageDuration(for: group) {
+            case .known(let image):
+                guard group.allSatisfy({ $0.durationMilliseconds != nil }) else {
+                    albums.formUnion(group.compactMap(\.albumGUID))
+                    continue
+                }
+                let listedDuration = group.reduce(0.0) { $0 + Double($1.durationMilliseconds ?? 0) }
+                if Double(image) - listedDuration > 1_000.0 / 75 {
+                    albums.formUnion(group.compactMap(\.albumGUID))
+                }
+            case .unknown:
+                if group.contains(where: { $0.durationMilliseconds == nil }) {
+                    albums.formUnion(group.compactMap(\.albumGUID))
+                }
+            case .conflicting:
                 albums.formUnion(group.compactMap(\.albumGUID))
             }
         }
@@ -153,53 +189,72 @@ public struct FnMusicCueTrackGroups: Sendable {
     }
 
     private static func matchedTimeline(_ tracks: [FnMusicCatalogTrack]) -> [FnMusicCatalogTrack]? {
-        let knownImageDurations = Set(tracks.compactMap(\.imageDurationMilliseconds))
-        guard knownImageDurations.count <= 1 else { return nil }
-        let imageSeconds = knownImageDurations.first.map { Double($0) / 1_000 }
+        let imageMilliseconds: Int?
+        switch wholeImageDuration(for: tracks) {
+        case .known(let ms): imageMilliseconds = ms
+        case .unknown: imageMilliseconds = nil
+        case .conflicting: return nil
+        }
+        let imageSeconds = imageMilliseconds.map { Double($0) / 1_000 }
         let ordered = tracks.sorted {
             ($0.cueTrackIndex ?? $0.trackNumber ?? 0) < ($1.cueTrackIndex ?? $1.trackNumber ?? 0)
         }
         var indices: [Int] = []
-        var segmentDurations: [TimeInterval] = []
+        var segmentMilliseconds: [Int] = []
         for track in ordered {
             guard let number = track.cueTrackIndex ?? track.trackNumber, number > 0,
                   let ms = track.durationMilliseconds, ms > 0,
                   indices.last.map({ number > $0 }) ?? true else { return nil }
             indices.append(number)
-            segmentDurations.append(Double(ms) / 1_000)
+            segmentMilliseconds.append(ms)
         }
         let contiguousFromOne = indices.enumerated().allSatisfy { $0.element == $0.offset + 1 }
         let contiguous = indices.count >= 2
             && zip(indices, indices.dropFirst()).allSatisfy { $1 - $0 == 1 }
-        let totalDuration = segmentDurations.reduce(0, +)
+        let totalMilliseconds = segmentMilliseconds.reduce(0, +)
+        let totalDuration = Double(totalMilliseconds) / 1_000
         let roundingTolerance = max(1.5, Double(ordered.count) * 0.025)
-        let initialOffset: TimeInterval
-        if let imageSeconds {
+        let initialOffsetMilliseconds: Int
+        if let imageMilliseconds, let imageSeconds {
             let gap = imageSeconds - totalDuration
             if abs(gap) <= roundingTolerance, contiguousFromOne || contiguous {
-                initialOffset = 0
+                initialOffsetMilliseconds = 0
             } else if gap > roundingTolerance,
                       gap <= Self.maximumLeadingPregapSeconds,
                       contiguousFromOne,
                       ordered.count >= 2 {
-                initialOffset = gap
+                initialOffsetMilliseconds = imageMilliseconds - totalMilliseconds
             } else {
                 return nil
             }
         } else if contiguousFromOne, ordered.count >= 2 {
-            initialOffset = 0
+            initialOffsetMilliseconds = 0
         } else {
             return nil
         }
 
         var resolved: [FnMusicCatalogTrack] = []
         resolved.reserveCapacity(ordered.count)
-        var elapsed = initialOffset
+        var elapsedMilliseconds: Int? = initialOffsetMilliseconds
+        var elapsed = Double(initialOffsetMilliseconds) / 1_000
         for (index, var track) in ordered.enumerated() {
-            let start = track.cueStartTime ?? elapsed
+            let start = track.cueStartTime ?? (elapsedMilliseconds.map { Double($0) / 1_000 } ?? elapsed)
             guard abs(start - elapsed) <= roundingTolerance else { return nil }
             track.cueStartTime = start
-            var end = track.cueEndTime ?? (start + segmentDurations[index])
+            let nextMilliseconds = (track.cueStartTime == nil ? nil : elapsedMilliseconds)
+                .flatMap { track.cueEndTime == nil ? $0 + segmentMilliseconds[index] : nil }
+            var end: TimeInterval
+            if let explicitEnd = track.cueEndTime {
+                end = explicitEnd
+                elapsedMilliseconds = nil
+            } else if track.cueStartTime == elapsed, let currentMs = elapsedMilliseconds {
+                let targetMs = currentMs + segmentMilliseconds[index]
+                end = Double(targetMs) / 1_000
+                elapsedMilliseconds = targetMs
+            } else {
+                end = start + Double(segmentMilliseconds[index]) / 1_000
+                elapsedMilliseconds = nextMilliseconds
+            }
             if let imageSeconds, index == ordered.count - 1, abs(end - imageSeconds) <= roundingTolerance {
                 end = imageSeconds
             } else if let imageSeconds, end > imageSeconds, end - imageSeconds <= roundingTolerance {
@@ -222,9 +277,12 @@ public struct FnMusicCueTrackGroups: Sendable {
     /// 放整张碟好。曲号缺了前面几首、整轨时长互相矛盾（多文件 CUE 每轨各是一个文件）、
     /// 起点落到整轨之外时不定位。
     private static func sequentialTimeline(_ tracks: [FnMusicCatalogTrack]) -> [FnMusicCatalogTrack]? {
-        let knownImageDurations = Set(tracks.compactMap(\.imageDurationMilliseconds))
-        guard knownImageDurations.count <= 1 else { return nil }
-        let imageSeconds = knownImageDurations.first.map { Double($0) / 1_000 }
+        let imageSeconds: TimeInterval?
+        switch wholeImageDuration(for: tracks) {
+        case .known(let ms): imageSeconds = Double(ms) / 1_000
+        case .unknown: imageSeconds = nil
+        case .conflicting: return nil
+        }
         let ordered = tracks.sorted {
             ($0.cueTrackIndex ?? $0.trackNumber ?? 0) < ($1.cueTrackIndex ?? $1.trackNumber ?? 0)
         }
@@ -235,15 +293,30 @@ public struct FnMusicCueTrackGroups: Sendable {
         let roundingTolerance = max(1.5, Double(ordered.count) * 0.025)
         var resolved: [FnMusicCatalogTrack] = []
         resolved.reserveCapacity(ordered.count)
+        var elapsedMilliseconds: Int? = 0
         var elapsed: TimeInterval = 0
         for var track in ordered {
-            let start = track.cueStartTime ?? elapsed
+            let ms = track.durationMilliseconds ?? 0
+            let hadExplicitStart = track.cueStartTime != nil
+            let start = track.cueStartTime ?? (elapsedMilliseconds.map { Double($0) / 1_000 } ?? elapsed)
             if let imageSeconds, start >= imageSeconds { return nil }
-            var end = track.cueEndTime ?? (start + Double(track.durationMilliseconds ?? 0) / 1_000)
+            var end: TimeInterval
+            if let explicitEnd = track.cueEndTime {
+                end = explicitEnd
+                elapsedMilliseconds = nil
+            } else if !hadExplicitStart, let currentMs = elapsedMilliseconds {
+                let targetMs = currentMs + ms
+                end = Double(targetMs) / 1_000
+                elapsedMilliseconds = targetMs
+            } else {
+                end = start + Double(ms) / 1_000
+                elapsedMilliseconds = nil
+            }
             if let imageSeconds, end > imageSeconds {
                 // 舍入误差以内的超出贴齐整轨结尾；超出更多说明这份列表和整轨对不上，不估。
                 guard end - imageSeconds <= roundingTolerance else { return nil }
                 end = imageSeconds
+                elapsedMilliseconds = nil
             }
             guard end > start else { return nil }
             track.cueStartTime = start
@@ -304,7 +377,7 @@ public struct FnMusicCueTrackGroups: Sendable {
     }
 
     private static func unlocatedReason(_ tracks: [FnMusicCatalogTrack]) -> String {
-        if Set(tracks.compactMap(\.imageDurationMilliseconds)).count > 1 { return "imageDurationsDiffer" }
+        if case .conflicting = wholeImageDuration(for: tracks) { return "imageDurationsDiffer" }
         if tracks.contains(where: { ($0.durationMilliseconds ?? 0) <= 0 }) { return "missingDuration" }
         let numbers = tracks.compactMap { $0.cueTrackIndex ?? $0.trackNumber }.sorted()
         if numbers.count < tracks.count { return "missingTrackNumber" }
@@ -318,7 +391,8 @@ public struct FnMusicCueTrackGroups: Sendable {
     ) -> FnMusicCatalogTrack {
         if detail.cueStartTime != nil && existing.cueStartTime == nil { return detail }
         if existing.imagePath == nil && detail.imagePath != nil { return detail }
-        if existing.imageDurationMilliseconds == nil && detail.imageDurationMilliseconds != nil { return detail }
+        if existing.rawAudioDurationMilliseconds == nil && detail.rawAudioDurationMilliseconds != nil { return detail }
+        if existing.fileSize <= 0 && detail.fileSize > 0 { return detail }
         // 精简的曲目行（搜索等）可能不带曲号，没有曲号就排不进时间线。
         if (existing.cueTrackIndex ?? existing.trackNumber) == nil,
            (detail.cueTrackIndex ?? detail.trackNumber) != nil { return detail }

@@ -64,13 +64,18 @@ extension PlaylistDetailView {
         player.insertNextPlaylistMembers(playlist.id, in: library)
     }
 
+    /// 整个歌单播放跳过「不喜欢」的歌(`WholeCollectionDislikePolicy`);「不喜欢的歌」这张歌单本身不跳。
+    private var skippedDislikes: Set<String> {
+        playlist.id == MusicLibrary.dislikedSongsPlaylistID ? [] : library.dislikedSongIDs
+    }
+
     func playAll(shuffled: Bool = false) {
         if exceedsMaterializationLimit {
             guard player.playPlaylistMembers(playlist.id, in: library, shuffled: shuffled) else { return }
             SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: shuffled)
             return
         }
-        let playable = songs.filteredPlayable()
+        let playable = songs.filteredPlayable().skippingDisliked(skippedDislikes)
         let queue = shuffled ? player.shufflePlayOrder(playable) : playable
         guard !queue.isEmpty else { return }
         if shuffled { player.shuffleEnabled = true }
@@ -80,7 +85,7 @@ extension PlaylistDetailView {
 
     func playSong(_ song: Song) {
         if exceedsMaterializationLimit {
-            let ids = library.playlistMemberIDs(playlist.id)
+            let ids = library.playlistMemberIDs(playlist.id).skippingDisliked(skippedDislikes, keeping: song.id)
             guard let index = ids.firstIndex(of: song.id) else { return }
             SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: false)
             Task {
@@ -91,7 +96,7 @@ extension PlaylistDetailView {
             }
             return
         }
-        let queue = songs.filteredPlayable()
+        let queue = songs.filteredPlayable().skippingDisliked(skippedDislikes, keeping: song.id)
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         // 从歌单里点一首也是在放这个歌单, 捐歌单而不是这一首。
         SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: false)

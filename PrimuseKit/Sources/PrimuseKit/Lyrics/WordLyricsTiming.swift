@@ -459,7 +459,7 @@ public enum WordTimingUnitSplitter {
 public enum ProsodySweepAligner {
     public static let minimumSpan: TimeInterval = 0.2
     /// Maximum reasonable singing duration per syllable when a row lacks an explicit end timestamp.
-    public static let maxInferredSecondsPerSyllable: TimeInterval = 0.82
+    public static let maxInferredSecondsPerSyllable: TimeInterval = 0.44
     public static let finalSyllableHoldFactor: Double = 1.18
 
     public static func sweepLine(_ line: LyricLine, window: KaraokeLineWindow) -> LyricLine {
@@ -473,7 +473,7 @@ public enum ProsodySweepAligner {
         if window.hasExplicitEnd {
             span = max(minimumSpan, rawDuration * 0.96)
         } else {
-            let cap = max(1.8, totalSyllableUnits * maxInferredSecondsPerSyllable + 0.45)
+            let cap = max(1.15, totalSyllableUnits * maxInferredSecondsPerSyllable + 0.32)
             span = min(max(minimumSpan, rawDuration * 0.92), cap)
         }
 

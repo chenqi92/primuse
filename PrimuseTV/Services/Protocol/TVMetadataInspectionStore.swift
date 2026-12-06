@@ -110,7 +110,6 @@ actor TVMetadataInspectionStore {
     /// 旧记录可能把缺失的时长或年份记成已读。只让受影响的行重读一次，
     /// 确实没有年份的文件在新版本读完后仍可命中缓存。
     private static func parserVersion(for song: Song) -> Int {
-        if TrackArtistCredit.needsFileInspection(song) { return 3 }
         if song.fileFormat == .dsf, !song.duration.isFinite || song.duration <= 0 { return 2 }
         let canRecoverYear = song.fileFormat == .flac || (song.isCueTrack && !song.isDiscImageTrack)
         if canRecoverYear, (song.year ?? 0) <= 0, song.userMetadataEditedAt == nil { return 2 }

@@ -35,7 +35,7 @@ extension PalveniConnectService {
         guard client != nil else { return }
         let grace = Self.tunnelIdleGrace
         let assertion = PalveniConnectBackgroundAssertion.begin { [weak self] in
-            self?.cancelIdleClose()
+            self?.idleCloseTask?.cancel()
         }
         idleCloseAssertion = assertion
         idleCloseTask = Task { @MainActor [weak self] in
@@ -44,15 +44,19 @@ extension PalveniConnectService {
                 if self?.idleCloseAssertion === assertion { self?.idleCloseAssertion = nil }
             }
             try? await Task.sleep(for: .seconds(grace))
-            guard !Task.isCancelled, let self, self.backgroundedAt == backgroundedAt else { return }
-            guard PalveniConnectTunnelIdlePolicy.shouldCloseTunnels(
-                backgroundedAt: backgroundedAt,
-                now: Date(),
-                grace: grace,
-                isPlaybackActive: keepsTunnels()
-            ) else { return }
+            guard let self, self.backgroundedAt == backgroundedAt else { return }
+            if Task.isCancelled {
+                guard assertion.isExpired, !keepsTunnels() else { return }
+            } else {
+                guard PalveniConnectTunnelIdlePolicy.shouldCloseTunnels(
+                    backgroundedAt: backgroundedAt,
+                    now: Date(),
+                    grace: grace,
+                    isPlaybackActive: keepsTunnels()
+                ) else { return }
+            }
             await self.endpoints.closeTunnels()
-            plog("🔗 Palveni Connect: closed tunnels after \(Int(grace))s in the background")
+            plog("🔗 Palveni Connect: closed tunnels after \(assertion.isExpired ? "background expiration" : "\(Int(grace))s in the background")")
         }
     }
 
@@ -82,6 +86,7 @@ extension PalveniConnectService {
 /// 关隧道那一小段要的后台时间。macOS 不挂起进程,不用申请。
 @MainActor
 final class PalveniConnectBackgroundAssertion {
+    private(set) var isExpired = false
     #if os(iOS) || os(tvOS)
     private var identifier: UIBackgroundTaskIdentifier = .invalid
     #endif
@@ -90,7 +95,10 @@ final class PalveniConnectBackgroundAssertion {
         let assertion = PalveniConnectBackgroundAssertion()
         #if os(iOS) || os(tvOS)
         assertion.identifier = UIApplication.shared.beginBackgroundTask(withName: "primuse.palveni-connect.idle") {
-            MainActor.assumeIsolated { onExpiration() }
+            MainActor.assumeIsolated {
+                assertion.isExpired = true
+                onExpiration()
+            }
         }
         #endif
         return assertion

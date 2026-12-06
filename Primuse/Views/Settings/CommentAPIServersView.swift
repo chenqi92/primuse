@@ -71,6 +71,11 @@ struct CommentAPIServersView: View {
                                 } label: {
                                     Image(systemName: "trash")
                                 }
+                                Button {
+                                    editorTarget = CommentAPIServerEditorTarget(server: server)
+                                } label: {
+                                    Label("edit", systemImage: "pencil")
+                                }
                             }
                     }
                     .onMove { store.move(fromOffsets: $0, toOffset: $1) }
@@ -182,6 +187,10 @@ struct CommentAPIServersView: View {
                             .truncationMode(.middle)
                     }
                     Spacer(minLength: 4)
+                    Image(systemName: "pencil")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
             }

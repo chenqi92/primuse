@@ -112,6 +112,12 @@ public extension PalveniConnectBinding {
 /// 不能写盘。
 public protocol PalveniConnectPortProvider: Sendable {
     func loopbackPort(for binding: PalveniConnectBinding) async throws -> UInt16
+    /// 本机回环监听 socket 失效(例如 iOS 挂起后被内核 `sodefunct` 回收)时作废旧端口,下一次重绑新端口。
+    func invalidateLoopbackPort(_ port: UInt16, for binding: PalveniConnectBinding) async
+}
+
+public extension PalveniConnectPortProvider {
+    func invalidateLoopbackPort(_ port: UInt16, for binding: PalveniConnectBinding) async {}
 }
 
 /// 走 Palveni Connect 线路之前拿不到可用端口的原因。

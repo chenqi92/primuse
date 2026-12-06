@@ -60,9 +60,9 @@ actor MetadataAssetStore {
     /// 上层(per-song / per-album / per-artist 目录)只存指向这里的 redirect
     /// 引导文件。50 首同专辑歌从前各存一份 200KB JPEG 共 10MB,现在共用一份。
     private let artworkContentDirectory: URL
-    private let encoder = JSONEncoder()
+    let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
-    private var lyricsMutationReservations: [String: UUID] = [:]
+    var lyricsMutationReservations: [String: UUID] = [:]
     private let lyricsPreferencesDirectory: URL
     private var lyricsPreferenceNames: Set<String>?
     private var loadedLyricsPreferences: [String: LyricsVersionPreferences] = [:]
@@ -78,6 +78,7 @@ actor MetadataAssetStore {
     nonisolated let artworkContentDirectoryURL: URL
     nonisolated let customArtworkDirectoryURL: URL
     nonisolated let portableArtworkDirectoryURL: URL
+    nonisolated let publishesUserLyricsSync: Bool
 
     /// Redirect 文件前缀:`REDIRECT:` + 64 位 hex SHA。共 73 字节。
     /// JPEG magic 是 `0xFF 0xD8 0xFF`,绝不会以 ASCII `R` 开头,
@@ -109,6 +110,7 @@ actor MetadataAssetStore {
         artworkContentDirectoryURL = artworkContentDirectory
         customArtworkDirectoryURL = customArtworkDirectory
         portableArtworkDirectoryURL = rootDirectory.appendingPathComponent("portable-artwork-v1", isDirectory: true)
+        publishesUserLyricsSync = storageDirectory == nil
 
         try? fileManager.createDirectory(at: artworkDirectory, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: lyricsDirectory, withIntermediateDirectories: true)
@@ -950,7 +952,7 @@ actor MetadataAssetStore {
     }
 
     @discardableResult
-    private func storeUserLyricsChoice(_ choice: LyricsUserChoice?, forSongID songID: String) -> Bool {
+    func storeUserLyricsChoice(_ choice: LyricsUserChoice?, forSongID songID: String) -> Bool {
         let url = userLyricsChoiceURL(songID: songID)
         guard let choice, !choice.isEmpty else {
             if FileManager.default.fileExists(atPath: url.path) {
@@ -984,15 +986,12 @@ actor MetadataAssetStore {
             version.selectedLines = []
             try? setLyricsVersionPreferences(version, forSongID: songID)
         }
-        storeUserLyricsChoice(
-            LyricsUserChoicePolicy.choice(afterUserClear: userLyricsChoice(forSongID: songID)),
-            forSongID: songID
-        )
+        storeUserLyricsChoice(LyricsUserChoicePolicy.choice(afterUserClear: userLyricsChoice(forSongID: songID)), forSongID: songID)
+        publishUserLyricsSyncIfNeeded(forSongID: songID)
         plog("📝 lyrics cleared by the listener songID=\(songID.prefix(8))")
     }
 
-    /// 用户对这首歌做了明确的动作，但这次不经过 `cacheLyrics(origin: .user)`（比如点了「刮削数据」、
-    /// 「获取歌词」，结果还在路上）：先解除清空，让结果能写进来。
+    /// 用户对这首歌做了明确的动作，但这次不经过 `cacheLyrics(origin: .user)`（比如点了「刮削数据」、「获取歌词」）：先解除清空。
     func liftUserLyricsClear(forSongID songID: String) {
         if var version = lyricsVersionPreferences(forSongID: songID), version.cleared {
             version.cleared = false
@@ -1002,20 +1001,18 @@ actor MetadataAssetStore {
         choice.isCleared = false
         choice.updatedAt = Date()
         storeUserLyricsChoice(choice, forSongID: songID)
+        publishUserLyricsSyncIfNeeded(forSongID: songID)
         plog("📝 lyrics clear lifted by the listener songID=\(songID.prefix(8))")
     }
 
     /// 缓存里还是用户保存的那一份：不读源的自动路径不该再去换它。
     func isUserPinned(forSongID songID: String) -> Bool {
-        guard let choice = userLyricsChoice(forSongID: songID), choice.savedFingerprint != nil else {
-            return false
-        }
+        guard let choice = userLyricsChoice(forSongID: songID), choice.savedFingerprint != nil else { return false }
         let current = cachedLyrics(forSongID: songID).map { LyricsDocumentFingerprint(lines: $0).rawValue }
         return LyricsUserChoicePolicy.pins(choice, currentFingerprint: current)
     }
 
     /// 保存时写进源（歌词文件、服务器、音频文件）的那份：之后从源读回它不算「别处更新」。
-    /// 按读源时的样子（解析后再规整）算指纹。缓存已经不是这次保存的那份时不记。
     func noteSavedSourceDocument(_ lines: [LyricLine], forSongID songID: String) {
         guard !lines.isEmpty, var choice = userLyricsChoice(forSongID: songID),
               LyricsUserChoicePolicy.pins(
@@ -1024,6 +1021,7 @@ actor MetadataAssetStore {
               ) else { return }
         choice.savedSourceFingerprint = Self.lyricsFingerprint(lines)
         storeUserLyricsChoice(choice, forSongID: songID)
+        publishUserLyricsSyncIfNeeded(forSongID: songID)
     }
 
     /// 文件里的一份原文连同文件里的译文拼成的歌词，和读标签时选中它会得到的那份一样。
@@ -1059,6 +1057,7 @@ actor MetadataAssetStore {
             ),
             forSongID: songID
         )
+        publishUserLyricsSyncIfNeeded(forSongID: songID)
     }
 
     private func admitsLyricsWrite(
@@ -1539,7 +1538,7 @@ actor MetadataAssetStore {
         return sources
     }
 
-    private func storeLyricsSourceCollection(_ sources: LyricsSourceCollection, forSongID songID: String) -> Bool {
+    func storeLyricsSourceCollection(_ sources: LyricsSourceCollection, forSongID songID: String) -> Bool {
         let url = lyricsDirectory.appendingPathComponent(hashedFileName(for: songID, pathExtension: "sources.json"))
         do {
             try encoder.encode(sources).write(to: url, options: .atomic)
@@ -2085,7 +2084,7 @@ actor MetadataAssetStore {
 
     // MARK: - hashedFileName needs to be nonisolated for sync callers
 
-    nonisolated private func hashedFileName(for key: String, pathExtension ext: String) -> String {
+    nonisolated func hashedFileName(for key: String, pathExtension ext: String) -> String {
         "\(hashedBaseName(for: key)).\(ext)"
     }
 

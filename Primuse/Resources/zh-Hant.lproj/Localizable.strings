@@ -918,7 +918,7 @@
 "music_video_cache" = "音樂影片快取";
 "music_video_cache_footer" = "「音樂影片快取」是播放過的音樂影片，以及轉換成可播放格式的副本。清除後再次播放時會重新下載。";
 "audio_cache_quarantine" = "舊帳號的快取";
-"audio_cache_quarantine_footer" = "「舊帳號的快取」是音樂來源更換帳號或音樂資料夾之前快取的音訊，已不再用於播放，可以清除。";
+"audio_cache_quarantine_footer" = "「舊帳號的快取」是音樂來源更換帳號或音樂資料夾之前快取的音訊，已不再用於播放，7 天後會自動清除，也可隨時手動清除。";
 "cache_clear_done_format" = "已清理 %@";
 "cache_clear_partial_format" = "已清理 %@，但有 %d 個檔案正在使用未能刪除，暫停播放後再試。";
 "metadata_clear_footer" = "封面與歌詞為持久化儲存。清除後需要重新掃描或從音樂來源重新取得。";
@@ -5882,6 +5882,7 @@
 
 
 "songs_show_column_headers" = "顯示欄位標題";
+"songs_clickable_artist_album_links" = "點按演出者或專輯前往";
 "playlist_hide_network_notice" = "隱藏網路提示";
 "playlist_show_network_notice" = "顯示網路提示";
 "hide_lyrics_island" = "隱藏歌詞島";
@@ -5943,6 +5944,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "資料庫";
 "server_libraries_footer" = "選擇伺服器上每個資料庫裝的是什麼。有聲書庫會進書架、用聽書播放頁；不同步的庫下次掃描就不再讀取。";
+"source_content_type_automatic" = "自動識別";
+"source_content_type_follow_source" = "跟隨來源";
+"source_content_type_footer_automatic" = "自動識別：依風格和檔案格式判斷，風格寫著有聲書一類或 .m4b 格式的會進有聲書。";
+"source_content_type_footer_forced" = "選了音樂、有聲書或播客，這個來源的全部內容都照此歸類，不再看風格。單獨標過的歌曲、資料夾或資料庫仍照那次標的算。會同步到你的其他裝置。";
 "server_libraries_loading" = "正在讀取資料庫…";
 "server_libraries_unavailable" = "讀不到資料庫列表，請檢查連線後重新開啟這一頁。";
 "server_libraries_empty" = "這台伺服器上沒有找到音樂或有聲書資料庫。";
@@ -7622,7 +7627,7 @@
 "player_carousel_title" = "轉輪切換";
 "player_carousel_subtitle" = "左右滑動播放頁，轉到調音、發現、接下來、舞台幾個面";
 "player_carousel_enabled" = "啟用轉輪切換";
-"player_carousel_footer" = "開啟後，在音樂播放頁的封面區域左右滑動，即可轉到兩側的面。每一面右上角的展開鍵或雙指張開會進入這一面自己的全螢幕；開啟「橫向時進入全螢幕」時，轉成橫向也一樣。僅在 iPhone 與 iPad 直向的音樂播放頁可用。";
+"player_carousel_footer" = "開啟後，在音樂播放頁的封面區域左右滑動，即可轉到兩側的面。每一面右上角的展開鍵或雙指張開會進入這一面自己的全螢幕；開啟「橫向時進入全螢幕」時，轉成橫向也一樣。僅在 iPhone 與 iPad 直向的音樂播放頁可用。關閉時，在封面區域左右滑動切換下一首或上一首。";
 "player_carousel_leading" = "左側（向右滑動）";
 "player_carousel_trailing" = "右側（向左滑動）";
 "player_carousel_order_hint %lld" = "離播放器最近的排在最上面，每側最多 %lld 個介面。";
@@ -8573,6 +8578,10 @@
 "intent_podcast_smart_playlist_title" = "播放 Podcast 智慧列表";
 "intent_podcast_smart_playlist_description" = "依自訂 Podcast 智慧列表的優先節目、篩選與排序規則排隊播放。";
 "intent_podcast_smart_playlist_playing_format" = "正在播放 Podcast 智慧列表「%@」。";
+"chapter_open_link" = "開啟章節連結";
+"podcast_search_episodes_prompt" = "搜尋單集";
+"podcast_section_remembered_queue" = "上次的佇列";
+"podcast_section_listening_stats" = "收聽統計";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "喜歡的圖示";
@@ -8599,6 +8608,7 @@
 "palveni_connect_error_forbidden" = "你的帳號不能使用這個節點。";
 "palveni_connect_error_service_not_granted" = "節點沒有把這個服務分享給你。";
 "palveni_connect_error_not_certified" = "節點只接受擁有者核准過的裝置。";
+"palveni_connect_error_target_unreachable" = "節點已在線上，但無法連到節點上的這個音樂來源服務。";
 "palveni_connect_error_refused" = "節點拒絕了連線。";
 "palveni_connect_error_network" = "無法經 Palveni Connect 連到節點。";
 "palveni_connect_error_timeout" = "節點沒有及時回應。";
@@ -8624,6 +8634,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect 沒有接受這次登入，請再試一次。";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect 目前無法為這次登入開通帳號，請稍後再試，或用使用者名稱和密碼登入。";
 "palveni_connect_diag_tunnel_suggestion" = "請在「音樂來源 › Palveni Connect」確認這部裝置已登入、節點在線上。";
+"palveni_connect_diag_service_unreachable" = "通道已開啟，但節點上的音樂來源服務中斷了連線或沒有回應。";
+"palveni_connect_diag_service_suggestion" = "請確認節點所在裝置上的音樂來源服務正在執行，並檢查節點設定中的目標位址、連接埠及「經通道使用 HTTPS」開關。";
 "palveni_connect_diag_tunnel_ok_format" = "到 %1$@ 的通道已開啟(%2$@)。";
 "palveni_connect_diag_tunnel_open_format" = "到 %@ 的通道已開啟。";
 "source_diag_palveni_tunnel_title" = "通道";
@@ -8634,6 +8646,7 @@
 "palveni_connect_source_sign_in_hint" = "在「音樂來源」頁的 Palveni Connect 登入後,在外面也能經家裡的節點連到這個來源。";
 "palveni_connect_sources_header" = "遠端存取";
 "palveni_connect_sources_footer" = "在外面也能經家裡的節點連到這些音樂來源:節點裝在家裡的 NAS 上,只轉送你列出的服務,連線端對端加密。來源會先走自己的位址,連不上時才走它。伺服器和節點都是開源的,可以使用預設服務,也可以自行架設。";
+"palveni_connect_sources_tv_summary" = "在外經家裡的 Palveni Connect 節點連到這些來源。";
 "palveni_connect_open_source" = "開源程式碼與架設說明";
 "palveni_connect_manage" = "管理…";
 "palveni_connect_source_footer" = "Palveni Connect 排在這個來源自己的位址之後,在家時照樣使用區域網路位址。";
@@ -8748,3 +8761,41 @@
 "playlist_server_link_source_unavailable" = "這個音樂來源已停用，或者不能改歌單。";
 "playlist_export_csv" = "CSV 表格";
 "playlist_export_formats_message" = "M3U8 給其他播放器用；Primuse JSON 能在另一台裝置的 Primuse 裡原樣還原；CSV 表格可以用試算表軟體打開，也能匯入歌單遷移工具，再轉到其他音樂平台。";
+"search_enable_server_search" = "同時搜尋媒體伺服器";
+"scraper_opensubsonic_desc" = "透過 OpenSubsonic / Navidrome 的 search3 介面刮削中繼資料、封面與歌詞";
+"scraper_opensubsonic_reuse_sources" = "自動使用已啟用的 Subsonic / Navidrome 音樂來源";
+"scraper_opensubsonic_add_server" = "新增伺服器";
+"scraper_opensubsonic_connected" = "連線成功";
+
+"artist_profile_section" = "藝人檔案";
+"artist_profile_setting_title" = "藝人檔案";
+"artist_profile_setting_footer" = "在藝人詳細頁面顯示來自 MusicBrainz 與 Wikidata 的按需藝人檔案。開啟後僅在手動點擊取得時才會發出網路請求，並傳送藝人名稱及少量專輯標題以比對藝人。";
+"artist_profile_fetch" = "取得藝人檔案";
+"artist_profile_refresh" = "重新整理藝人檔案";
+"artist_profile_loading" = "正在取得藝人檔案…";
+"artist_profile_not_found" = "找不到相符的藝人檔案。";
+"artist_profile_offline_blocked" = "請先關閉離線模式再取得藝人檔案。";
+"artist_profile_network_unavailable" = "目前沒有可用的網路，無法取得藝人檔案。";
+"artist_profile_rate_limited" = "MusicBrainz 目前請求受限，請稍後再試。";
+"artist_profile_unreachable" = "無法連線到 MusicBrainz，請檢查網路。";
+"artist_profile_fetch_failed" = "暫時無法取得藝人檔案。";
+"artist_profile_members" = "成員";
+"artist_profile_member_of" = "所屬團體";
+"artist_profile_born_format" = "%@ 年生";
+"artist_profile_active_since_format" = "%@ – 至今";
+"artist_entity_person" = "個人藝人";
+"artist_entity_group" = "樂團 / 團體";
+"artist_entity_orchestra" = "管弦樂團";
+"artist_entity_choir" = "合唱團";
+"artist_entity_character" = "虛擬角色";
+"artist_entity_other" = "藝人";
+"artist_link_official_website" = "官方網站";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "只看歌曲";
+"home_recent_all_kinds" = "全部類型";
+"home_recent_songs_only_setting" = "最近播放只顯示歌曲";
+
+/* Medley: record listening */
+"medley_records_listening" = "記錄串燒收聽時長";
+"medley_records_listening_hint" = "打開後串燒放過的每一段都按實際聽的時長記進聽歌記錄，收聽時長、播放次數和排行都會算上。預設不記。";

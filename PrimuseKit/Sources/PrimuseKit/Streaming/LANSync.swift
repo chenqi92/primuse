@@ -154,6 +154,9 @@ public struct LANSyncPayload: Codable, Sendable {
     /// 用它们判断快照有没有变、比本机上一次局域网直传是不是更新, 不必每次启动都重装。
     public var cloudChangeTag: String?
     public var cloudModifiedAt: Date?
+    /// `credential-snapshot` 记录自己的 changeTag:手机只推了新令牌或轮换了 refresh_token 时,
+    /// `library-snapshot` 不会变,Apple TV 靠它单独核对凭据包有没有更新。
+    public var cloudCredentialsChangeTag: String?
     /// 扫码直传随音乐源一起带的设置,只发给二维码声明能收设置的 Apple TV
     /// (`LANPairLink.supportsSettingsTransfer`);CloudKit 快照不带。旧版 TV 解码时忽略这个键。
     public var settings: LANSettingsBundle?

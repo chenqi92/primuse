@@ -174,6 +174,61 @@ final class PlaybackSourceAvailabilityTests: XCTestCase {
     }
 
     @MainActor
+    func testBookChapterAndBookmarkPlayAtTheirSelectedPositions() async throws {
+        let suite = "chapter-offset-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let url = try OfflineAudioFixture.writeWAV(to: directory.appendingPathComponent("book.wav"),
+                                                   seconds: 90, sampleRate: 22_050, channels: 1)
+        let source = MusicSource(id: suite, name: "Local book", type: .local)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in
+            LocalFileSource(sourceID: source.id, basePath: directory)
+        })
+        let song = Song(id: suite, title: "Book", duration: 90, fileFormat: .wav,
+                        filePath: url.lastPathComponent, sourceID: source.id, genre: "Audiobook")
+        let book = try XCTUnwrap(SpokenWordBookGrouping.books(from: [SpokenWordBookItem(song: song)]).first)
+        let settings = PlaybackSettingsStore(defaults: defaults, cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil))
+        settings.prewarmQueueCount = 0
+        let player = AudioPlayerService(sourceManager: manager, playbackSettings: settings,
+                                        playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
+        player.audioEngine.setVolume(0, persist: false)
+        let historyWasSuspended = PlayHistoryStore.shared.isRecordingSuspended
+        let scrobbleWasSuspended = ScrobbleService.shared.isSuspended
+        PlayHistoryStore.shared.isRecordingSuspended = true
+        ScrobbleService.shared.isSuspended = true
+        let playModes = ListeningPlayModeStore.shared.ledger
+        defer {
+            player.stop()
+            SpokenWordStore.shared.clearPosition(forSongID: song.id)
+            ListeningPlayModeStore.shared.update { $0 = playModes }
+            PlayHistoryStore.shared.isRecordingSuspended = historyWasSuspended
+            ScrobbleService.shared.isSuspended = scrobbleWasSuspended
+        }
+        SpokenWordBookSupport.play(book, songs: [song], from: song.id, at: 25, player: player)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while (!player.audioEngine.isActuallyPlaying || player.currentTime < 25.1), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertEqual(player.currentSong?.id, song.id)
+        XCTAssertEqual(player.currentTime, 25, accuracy: 0.75)
+
+        let originalEntry = try XCTUnwrap(player.queueEntries.first?.id)
+        player.pause()
+        SpokenWordBookSupport.play(book, songs: [song], from: song.id, at: 45, player: player)
+        await player.seekTask?.value
+        XCTAssertEqual(player.queueEntries.first?.id, originalEntry)
+        XCTAssertTrue(player.audioEngine.isActuallyPlaying)
+        XCTAssertEqual(player.currentTime, 45, accuracy: 0.75)
+        XCTAssertEqual(SpokenWordStore.shared.position(forSongID: song.id)?.position ?? -1, 45, accuracy: 0.75)
+    }
+
+    @MainActor
     func testShuffleQuickActionInstallsEveryPlayableCandidateAndAnchorsTheSelectedEntry() throws {
         let suite = "shuffle-quick-action-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -525,4 +580,215 @@ final class PlaybackSourceAvailabilityTests: XCTestCase {
         XCTAssertEqual(playAll?.index, 1)
         XCTAssertEqual(playAll?.skippedSourceID, offline.id)
     }
+
+    @MainActor
+    func testPalveniConnectDiagnosticsExplainServiceDropWithoutBlamingLocalNetwork() async throws {
+        let source = makePalveniConnectDiagnosticSource()
+        let tunnelPorts = StubPalveniDiagnosticPorts(result: .success(51234), status: .direct)
+        let tunnelConnector = PalveniLoopbackStubConnector(sourceID: source.id, connectError: URLError(.networkConnectionLost))
+        var projectedHosts: [String?] = []
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { projected in
+            projectedHosts.append(projected.host)
+            return tunnelConnector
+        })
+        let report = await manager.diagnoseAllConnections(
+            source: source,
+            endpointProbe: { _ in throw URLError(.timedOut) },
+            palveniConnectPorts: tunnelPorts
+        ) { _ in }
+
+        let retried = await tunnelPorts.retryingFlags
+        XCTAssertEqual(retried, [true])
+        XCTAssertEqual(projectedHosts, ["127.0.0.1"])
+        XCTAssertEqual(report.connections.map(\.isAvailable), [false, false, false])
+        let checks = report.checks
+        XCTAssertEqual(checks.filter { $0.status == .passed }.count, 3)
+        let failed = checks.filter { $0.status == .failed }
+        XCTAssertEqual(failed.count, 3)
+        XCTAssertEqual(failed[1].message, String(localized: "source_diag_advice_timeout_message"))
+        XCTAssertEqual(failed[2].message, String(localized: "palveni_connect_diag_service_unreachable"))
+        XCTAssertEqual(failed[2].suggestion, String(localized: "palveni_connect_diag_service_suggestion"))
+        XCTAssertNotEqual(failed[2].message, String(localized: "source_diag_advice_network_message"))
+        XCTAssertNotEqual(failed[2].suggestion, String(localized: "source_diag_advice_network_suggestion"))
+    }
+
+    @MainActor
+    func testPalveniConnectDiagnosticsSurfaceTargetUnreachableAndKeepAuthErrors() async throws {
+        let source = makePalveniConnectDiagnosticSource()
+        let targetFailure = URLError(.cannotConnectToHost, userInfo: [
+            NSLocalizedDescriptionKey: String(localized: "palveni_connect_error_target_unreachable"),
+            PalveniConnectFailure.refusalCodeUserInfoKey: PalveniConnectFailure.targetUnreachableCode,
+        ])
+        let failingPorts = StubPalveniDiagnosticPorts(result: .failure(targetFailure), status: .direct)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: {
+            PalveniLoopbackStubConnector(sourceID: $0.id)
+        })
+        let tunnelFailed = await manager.diagnoseAllConnections(
+            source: source,
+            endpointProbe: { _ in throw URLError(.cannotConnectToHost) },
+            palveniConnectPorts: failingPorts
+        ) { _ in }
+        let lastFailure = try XCTUnwrap(tunnelFailed.checks.last { $0.status == .failed })
+        XCTAssertEqual(lastFailure.message, String(localized: "palveni_connect_error_target_unreachable"))
+        XCTAssertEqual(lastFailure.suggestion, String(localized: "palveni_connect_diag_service_suggestion"))
+
+        let authConnector = PalveniLoopbackStubConnector(sourceID: source.id, connectError: SourceError.authenticationFailed)
+        let authManager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in authConnector })
+        let authReport = await authManager.diagnoseAllConnections(
+            source: source,
+            endpointProbe: { _ in throw URLError(.cannotConnectToHost) },
+            palveniConnectPorts: StubPalveniDiagnosticPorts(result: .success(51234), status: .direct)
+        ) { _ in }
+        let authFailure = try XCTUnwrap(authReport.checks.last { $0.status == .failed })
+        XCTAssertEqual(authFailure.message, String(localized: "source_diag_advice_auth_message"))
+    }
+
+    @MainActor
+    func testPalveniConnectRecoversFromSuspendedLoopbackSocketInRouterAndDiagnostics() async throws {
+        let source = makePalveniConnectDiagnosticSource()
+        let dead53538 = NSError(
+            domain: NSURLErrorDomain,
+            code: URLError.Code.cannotConnectToHost.rawValue,
+            userInfo: [
+                "_kCFStreamErrorDomainKey": 1,
+                "_kCFStreamErrorCodeKey": Int(ECONNREFUSED),
+                NSURLErrorFailingURLErrorKey: URL(string: "http://127.0.0.1:53538/rest/ping.view")!,
+            ]
+        )
+        let ports = RebindingPalveniDiagnosticPorts(ports: [53538, 54123, 54999, 55001, 55002])
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { projected in
+            let port = projected.port ?? 0
+            return PalveniLoopbackStubConnector(
+                sourceID: "port-\(port)",
+                connectError: (port == 53538 || port == 55001) ? dead53538 : nil
+            )
+        })
+
+        // 1) Router recovers when initial handshake hits dead 53538, and refreshes when background closeTunnels() retires 54123.
+        let routedCandidate = manager.routedConnectorCandidate(
+            for: source,
+            candidate: SourceConnectionCandidate(kind: .palveniConnect),
+            ports: ports
+        )
+        let router = SourceConnectionRouter(
+            sourceID: source.id,
+            candidates: [routedCandidate],
+            runtime: SourceConnectionRuntime(),
+            endpointProbe: { _ in },
+            routeDidChange: { _ in }
+        )
+        let firstRead = try await router.withRead { try await ($0 as! PalveniLoopbackStubConnector).readID() }
+        XCTAssertEqual(firstRead, "port-54123")
+        let firstInvalidated = await ports.invalidatedPorts
+        XCTAssertEqual(firstInvalidated, [53538])
+
+        await ports.simulateBackgroundCloseTunnels()
+        let secondRead = try await router.withRead { try await ($0 as! PalveniLoopbackStubConnector).readID() }
+        XCTAssertEqual(secondRead, "port-54999")
+
+        // 2) Interactive connection check also self-heals when login hits a reclaimed loopback port (55001 -> 55002).
+        await ports.advanceTo(index: 3)
+        let report = await manager.diagnoseAllConnections(
+            source: source,
+            endpointProbe: { _ in throw URLError(.timedOut) },
+            palveniConnectPorts: ports
+        ) { _ in }
+        XCTAssertEqual(report.connections.map(\.isAvailable), [false, false, true])
+        let allInvalidated = await ports.invalidatedPorts
+        XCTAssertEqual(allInvalidated, [53538, 55001])
+    }
+
+    private func makePalveniConnectDiagnosticSource() -> MusicSource {
+        var source = MusicSource(id: UUID().uuidString, name: "Navidrome", type: .navidrome, authType: .none)
+        source.connectionConfiguration = SourceConnectionConfiguration(
+            localEndpoint: .init(host: "192.168.1.10", port: 4533, useSsl: false),
+            publicEndpoint: .init(host: "music.example.com", port: 4533, useSsl: true)
+        )
+        source.palveniConnect = PalveniConnectBinding(
+            controlURL: "https://connect.palveni.com", nodeID: "node-1", nodeName: "家里 NAS",
+            serviceID: "navidrome", serviceName: "Navidrome", scheme: "http"
+        )
+        return source
+    }
+}
+
+private actor PalveniLoopbackStubConnector: MusicSourceConnector {
+    nonisolated let sourceID: String
+    private var connectError: (any Error)?
+
+    init(sourceID: String, connectError: (any Error)? = nil) {
+        self.sourceID = sourceID
+        self.connectError = connectError
+    }
+
+    func connect() async throws {
+        if let error = connectError {
+            connectError = nil
+            throw error
+        }
+    }
+
+    func disconnect() async {}
+    func readID() -> String { sourceID }
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+    func localURL(for path: String) async throws -> URL { URL(fileURLWithPath: path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+}
+
+private actor StubPalveniDiagnosticPorts: PalveniConnectDiagnosticEndpointOpening {
+    let result: Result<UInt16, any Error>
+    let status: PalveniConnectPathStatus?
+    private(set) var retryingFlags: [Bool] = []
+
+    init(result: Result<UInt16, any Error>, status: PalveniConnectPathStatus?) {
+        self.result = result
+        self.status = status
+    }
+
+    func loopbackPort(for binding: PalveniConnectBinding, retryingDirectPath: Bool) async throws -> UInt16 {
+        retryingFlags.append(retryingDirectPath)
+        return try result.get()
+    }
+
+    func pathStatus(for binding: PalveniConnectBinding) async -> PalveniConnectPathStatus? { status }
+}
+
+private actor RebindingPalveniDiagnosticPorts: PalveniConnectDiagnosticEndpointOpening {
+    private var ports: [UInt16]
+    private var index = 0
+    private var retired = false
+    private(set) var invalidatedPorts: [UInt16] = []
+
+    init(ports: [UInt16]) {
+        self.ports = ports
+    }
+
+    func loopbackPort(for binding: PalveniConnectBinding, retryingDirectPath: Bool) async throws -> UInt16 {
+        retired = false
+        return ports[min(index, ports.count - 1)]
+    }
+
+    func activeLoopbackPort(for binding: PalveniConnectBinding) async -> UInt16? {
+        retired ? nil : ports[min(index, ports.count - 1)]
+    }
+
+    func invalidateLoopbackPort(_ port: UInt16, for binding: PalveniConnectBinding) async {
+        invalidatedPorts.append(port)
+        if ports[min(index, ports.count - 1)] == port, index + 1 < ports.count {
+            index += 1
+        }
+    }
+
+    func simulateBackgroundCloseTunnels() {
+        retired = true
+        if index + 1 < ports.count { index += 1 }
+    }
+
+    func advanceTo(index newIndex: Int) {
+        retired = false
+        index = newIndex
+    }
+
+    func pathStatus(for binding: PalveniConnectBinding) async -> PalveniConnectPathStatus? { .direct }
 }

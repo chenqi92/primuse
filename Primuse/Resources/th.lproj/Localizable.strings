@@ -1009,7 +1009,7 @@
 "music_video_cache" = "แคชมิวสิกวิดีโอ";
 "music_video_cache_footer" = "แคชมิวสิกวิดีโอเก็บมิวสิกวิดีโอที่เคยเล่นและสำเนาที่แปลงเป็นรูปแบบที่เล่นได้ จะดาวน์โหลดใหม่เมื่อเล่นครั้งถัดไป";
 "audio_cache_quarantine" = "แคชของบัญชีเดิม";
-"audio_cache_quarantine_footer" = "แคชของบัญชีเดิมคือเสียงที่แหล่งเพลงแคชไว้ก่อนเปลี่ยนบัญชีหรือโฟลเดอร์เพลง ไม่ได้ใช้เล่นแล้วและล้างได้";
+"audio_cache_quarantine_footer" = "แคชของบัญชีเดิมคือเสียงที่แหล่งเพลงแคชไว้ก่อนเปลี่ยนบัญชีหรือโฟลเดอร์เพลง ไม่ได้ใช้เล่นแล้ว จะล้างอัตโนมัติหลัง 7 วัน หรือกดล้างได้ทันที";
 "cache_partial" = "บางส่วนไม่สมบูรณ์";
 "cache_pinned" = "ปักหมุดออฟไลน์แล้ว";
 "cache_prewarm_seed" = "อุ่นเมล็ด (หัว+หาง)";
@@ -5811,6 +5811,7 @@
 
 
 "songs_show_column_headers" = "แสดงหัวคอลัมน์";
+"songs_clickable_artist_album_links" = "ลิงก์ศิลปินและอัลบั้มที่คลิกได้";
 "playlist_hide_network_notice" = "ซ่อนข้อความแจ้งเตือนเครือข่าย";
 "playlist_show_network_notice" = "แสดงข้อความแจ้งเตือนเครือข่าย";
 "hide_lyrics_island" = "ซ่อนเกาะเนื้อเพลง";
@@ -5872,6 +5873,10 @@
 // Server library kinds (music / audiobooks / don't sync) and the whole-source audiobook switch
 "server_libraries_section" = "คลัง";
 "server_libraries_footer" = "เลือกว่าแต่ละคลังบนเซิร์ฟเวอร์เก็บอะไรไว้ คลังหนังสือเสียงจะไปอยู่บนชั้นหนังสือและใช้เครื่องเล่นหนังสือ ส่วนคลังที่ไม่ซิงค์จะถูกข้ามในการสแกนครั้งถัดไป";
+"source_content_type_automatic" = "ระบุอัตโนมัติ";
+"source_content_type_follow_source" = "ตามแหล่ง";
+"source_content_type_footer_automatic" = "ระบุอัตโนมัติ: ดูจากแนวเพลงและรูปแบบไฟล์ ไฟล์ที่มีแนวแบบหนังสือเสียงหรือเป็นไฟล์ .m4b จะไปอยู่ในหนังสือเสียง";
+"source_content_type_footer_forced" = "เมื่อเลือกเพลง หนังสือเสียง หรือพอดแคสต์ เนื้อหาทั้งหมดในแหล่งนี้จะจัดเป็นประเภทนั้นโดยไม่ดูแนวเพลง เพลง โฟลเดอร์ หรือคลังที่ทำเครื่องหมายแยกไว้จะยังใช้ค่าของตัวเอง ซิงค์ไปยังอุปกรณ์อื่นของคุณด้วย";
 "server_libraries_loading" = "กำลังโหลดคลัง…";
 "server_libraries_unavailable" = "โหลดรายการคลังไม่ได้ โปรดตรวจสอบการเชื่อมต่อแล้วเปิดหน้านี้อีกครั้ง";
 "server_libraries_empty" = "ไม่พบคลังเพลงหรือคลังหนังสือเสียงบนเซิร์ฟเวอร์นี้";
@@ -7551,7 +7556,7 @@
 "player_carousel_title" = "แถบหมุนของเครื่องเล่น";
 "player_carousel_subtitle" = "ปัดเครื่องเล่นไปด้านข้างเพื่อไปยังเสียง สำรวจ ถัดไป และเวที";
 "player_carousel_enabled" = "ปัดเพื่อสลับหน้าของเครื่องเล่น";
-"player_carousel_footer" = "เมื่อเปิด ให้ปัดซ้ายหรือขวาบนภาพปกในเครื่องเล่นเพลงเพื่อไปยังหน้าทั้งสองด้าน ปุ่มขยายมุมขวาบนของแต่ละหน้าหรือการถ่างสองนิ้วจะเปิดเต็มหน้าจอเฉพาะของหน้านั้น และเมื่อเปิด “เต็มจอเมื่อหมุนแนวนอน” การหมุนเครื่องก็ให้ผลเหมือนกัน ใช้ได้ในเครื่องเล่นเพลงแนวตั้งบน iPhone และ iPad";
+"player_carousel_footer" = "เมื่อเปิด ให้ปัดซ้ายหรือขวาบนภาพปกในเครื่องเล่นเพลงเพื่อไปยังหน้าทั้งสองด้าน ปุ่มขยายมุมขวาบนของแต่ละหน้าหรือการถ่างสองนิ้วจะเปิดเต็มหน้าจอเฉพาะของหน้านั้น และเมื่อเปิด “เต็มจอเมื่อหมุนแนวนอน” การหมุนเครื่องก็ให้ผลเหมือนกัน ใช้ได้ในเครื่องเล่นเพลงแนวตั้งบน iPhone และ iPad เมื่อปิด ปัดซ้ายหรือขวาบนภาพปกเพื่อเปลี่ยนไปเพลงถัดไปหรือเพลงก่อนหน้า";
 "player_carousel_leading" = "ด้านซ้าย (ปัดไปทางขวา)";
 "player_carousel_trailing" = "ด้านขวา (ปัดไปทางซ้าย)";
 "player_carousel_order_hint %lld" = "หน้าที่อยู่ใกล้เครื่องเล่นที่สุดจะอยู่บนสุด แต่ละด้านมีได้สูงสุด %lld หน้า";
@@ -8502,6 +8507,10 @@
 "intent_podcast_smart_playlist_title" = "เล่นเพลย์ลิสต์อัจฉริยะของพอดแคสต์";
 "intent_podcast_smart_playlist_description" = "เล่นเพลย์ลิสต์อัจฉริยะตามลำดับความสำคัญ ตัวกรอง และการเรียงลำดับ";
 "intent_podcast_smart_playlist_playing_format" = "กำลังเล่นเพลย์ลิสต์อัจฉริยะ %@";
+"chapter_open_link" = "เปิดลิงก์บท";
+"podcast_search_episodes_prompt" = "ค้นหาตอน";
+"podcast_section_remembered_queue" = "คิวที่บันทึกไว้";
+"podcast_section_listening_stats" = "สถิติการฟัง";
 
 /* Like icon style (heart / star) */
 "like_symbol_style_title" = "ไอคอนถูกใจ";
@@ -8528,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "บัญชีของคุณไม่ได้รับอนุญาตให้ใช้โหนดนี้";
 "palveni_connect_error_service_not_granted" = "โหนดไม่ได้แชร์บริการนี้กับคุณ";
 "palveni_connect_error_not_certified" = "โหนดนี้รับเฉพาะอุปกรณ์ที่เจ้าของอนุมัติแล้ว";
+"palveni_connect_error_target_unreachable" = "โหนดออนไลน์อยู่ แต่ไม่สามารถเชื่อมต่อบริการเพลงนี้บนโหนดได้";
 "palveni_connect_error_refused" = "โหนดปฏิเสธการเชื่อมต่อ";
 "palveni_connect_error_network" = "ไม่สามารถเข้าถึงโหนดผ่าน Palveni Connect ได้";
 "palveni_connect_error_timeout" = "โหนดไม่ตอบสนองภายในเวลาที่กำหนด";
@@ -8553,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect ไม่ยอมรับการลงชื่อเข้าครั้งนี้ โปรดลองอีกครั้ง";
 "palveni_connect_exchange_signup_closed" = "ขณะนี้ Palveni Connect สร้างบัญชีสำหรับการลงชื่อเข้านี้ไม่ได้ โปรดลองอีกครั้งในภายหลัง หรือลงชื่อเข้าด้วยชื่อผู้ใช้และรหัสผ่าน";
 "palveni_connect_diag_tunnel_suggestion" = "ในแหล่งที่มา › Palveni Connect ให้ตรวจสอบว่าอุปกรณ์นี้ลงชื่อเข้าแล้วและโหนดออนไลน์อยู่";
+"palveni_connect_diag_service_unreachable" = "อุโมงค์เปิดอยู่ แต่บริการเพลงบนโหนดตัดการเชื่อมต่อหรือไม่ตอบสนอง";
+"palveni_connect_diag_service_suggestion" = "ตรวจสอบว่าบริการเพลงกำลังทำงานอยู่บนอุปกรณ์ของโหนด และตรวจสอบที่อยู่ปลายทาง พอร์ต รวมถึงตัวเลือก “ใช้ HTTPS ผ่านอุโมงค์”";
 "palveni_connect_diag_tunnel_ok_format" = "อุโมงค์ไปยัง %1$@ เปิดอยู่ (%2$@)";
 "palveni_connect_diag_tunnel_open_format" = "อุโมงค์ไปยัง %@ เปิดอยู่";
 "source_diag_palveni_tunnel_title" = "อุโมงค์";
@@ -8563,6 +8575,7 @@
 "palveni_connect_source_sign_in_hint" = "ลงชื่อเข้า Palveni Connect ในหน้าแหล่งที่มาเพื่อเข้าถึงแหล่งนี้ผ่านโหนดที่บ้านได้จากทุกที่";
 "palveni_connect_sources_header" = "การเข้าถึงระยะไกล";
 "palveni_connect_sources_footer" = "เข้าถึงแหล่งที่มาเหล่านี้ผ่านโหนดที่บ้านของคุณได้แม้อยู่นอกบ้าน โหนดทำงานบน NAS ของคุณ ส่งต่อเฉพาะบริการที่คุณระบุ และการเชื่อมต่อเข้ารหัสแบบต้นทางถึงปลายทาง แหล่งที่มาจะลองที่อยู่ของตัวเองก่อน และใช้สิ่งนี้เมื่อเชื่อมต่อไม่ได้เท่านั้น เซิร์ฟเวอร์และโหนดเป็นโอเพนซอร์ส ใช้บริการเริ่มต้นหรือตั้งเองก็ได้";
+"palveni_connect_sources_tv_summary" = "เข้าถึงแหล่งที่มาเหล่านี้ได้จากทุกที่ผ่านโหนด Palveni Connect ที่บ้านของคุณ";
 "palveni_connect_open_source" = "ซอร์สโค้ดและคู่มือการตั้งค่า";
 "palveni_connect_manage" = "จัดการ…";
 "palveni_connect_source_footer" = "ระบบจะลอง Palveni Connect หลังจากที่อยู่ของแหล่งนี้เอง ดังนั้นเมื่ออยู่บ้านแหล่งจะยังใช้ที่อยู่ภายในเครือข่ายเหมือนเดิม";
@@ -8677,3 +8690,41 @@
 "playlist_server_link_source_unavailable" = "แหล่งเพลงนี้ปิดอยู่ หรือรับการแก้ไขเพลย์ลิสต์ไม่ได้";
 "playlist_export_csv" = "สเปรดชีต CSV";
 "playlist_export_formats_message" = "M3U8 ใช้กับเครื่องเล่นอื่นได้ Primuse JSON กู้คืนเพลย์ลิสต์ใน Primuse บนอุปกรณ์อื่นได้ตรงทุกอย่าง ส่วนสเปรดชีต CSV เปิดด้วยแอปสเปรดชีตได้ และนำเข้าเครื่องมือย้ายเพลย์ลิสต์เพื่อย้ายไปบริการเพลงอื่นได้";
+"search_enable_server_search" = "ค้นหาในเซิร์ฟเวอร์มีเดีย";
+"scraper_opensubsonic_desc" = "ดึงข้อมูลเมตา ปกอัลบั้ม และเนื้อเพลงผ่าน search3 ของ OpenSubsonic หรือ Navidrome";
+"scraper_opensubsonic_reuse_sources" = "ใช้แหล่งเพลง Subsonic / Navidrome ที่เปิดใช้งานอยู่โดยอัตโนมัติ";
+"scraper_opensubsonic_add_server" = "เพิ่มเซิร์ฟเวอร์";
+"scraper_opensubsonic_connected" = "เชื่อมต่อแล้ว";
+
+"artist_profile_section" = "ข้อมูลศิลปิน";
+"artist_profile_setting_title" = "ข้อมูลศิลปิน";
+"artist_profile_setting_footer" = "แสดงส่วนข้อมูลศิลปินแบบเรียกดูตามต้องการในหน้าศิลปินจาก MusicBrainz และ Wikidata จะไม่มีการเชื่อมต่อเครือข่ายจนกว่าคุณจะแตะเพื่อดึงข้อมูล ซึ่งจะส่งชื่อศิลปินและชื่ออัลบั้มบางส่วนเพื่อจับคู่ศิลปิน";
+"artist_profile_fetch" = "ดึงข้อมูลศิลปิน";
+"artist_profile_refresh" = "รีเฟรชข้อมูลศิลปิน";
+"artist_profile_loading" = "กำลังดึงข้อมูลศิลปิน…";
+"artist_profile_not_found" = "ไม่พบข้อมูลศิลปินที่ตรงกัน";
+"artist_profile_offline_blocked" = "โปรดปิดโหมดออฟไลน์ก่อนดึงข้อมูลศิลปิน";
+"artist_profile_network_unavailable" = "ไม่มีเครือข่ายที่ใช้ได้ โปรดเชื่อมต่ออินเทอร์เน็ตเพื่อดึงข้อมูลศิลปิน";
+"artist_profile_rate_limited" = "MusicBrainz มีคำขอจำนวนมากในขณะนี้ โปรดลองใหม่ภายหลัง";
+"artist_profile_unreachable" = "ไม่สามารถเชื่อมต่อกับ MusicBrainz ได้ โปรดตรวจสอบเครือข่ายของคุณ";
+"artist_profile_fetch_failed" = "ไม่สามารถดึงข้อมูลศิลปินได้ในขณะนี้";
+"artist_profile_members" = "สมาชิก";
+"artist_profile_member_of" = "เป็นสมาชิกของ";
+"artist_profile_born_format" = "เกิด %@";
+"artist_profile_active_since_format" = "%@ – ปัจจุบัน";
+"artist_entity_person" = "ศิลปินเดี่ยว";
+"artist_entity_group" = "วง / กลุ่ม";
+"artist_entity_orchestra" = "วงออร์เคสตรา";
+"artist_entity_choir" = "คณะนักร้องประสานเสียง";
+"artist_entity_character" = "ตัวละคร";
+"artist_entity_other" = "ศิลปิน";
+"artist_link_official_website" = "เว็บไซต์ทางการ";
+
+/* Home: Recently Played filter */
+"home_recent_songs_only" = "เฉพาะเพลง";
+"home_recent_all_kinds" = "ทุกประเภท";
+"home_recent_songs_only_setting" = "แสดงเฉพาะเพลงในเล่นล่าสุด";
+
+/* Medley: record listening */
+"medley_records_listening" = "บันทึกการฟังเมดเลย์";
+"medley_records_listening_hint" = "เมื่อเปิด ทุกช่วงของเมดเลย์จะถูกบันทึกลงประวัติการฟังตามเวลาที่ฟังจริง และนับรวมในเวลาฟัง จำนวนครั้งที่เล่น และชาร์ต ค่าเริ่มต้นคือปิด";

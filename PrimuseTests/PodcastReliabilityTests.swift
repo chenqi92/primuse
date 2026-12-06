@@ -365,6 +365,7 @@ final class PodcastReliabilityTests: XCTestCase {
 
         player.sleepTimerShakeToExtend = true
         player.isPlaying = true
+        #if os(iOS)
         player.scheduleSleep(until: Date().addingTimeInterval(20 * 60))
         guard case .waiting(let delay) = extender.listening else {
             return XCTFail("a 20-minute timer waits for its last 5 minutes, got \(extender.listening)")
@@ -392,6 +393,13 @@ final class PodcastReliabilityTests: XCTestCase {
         XCTAssertEqual(extender.listening, .listening)
         player.sleepTimerShakeToExtend = false
         XCTAssertEqual(extender.listening, .off, "switched off")
+        #else
+        // Mac 没有运动传感器,也不给这个开关:定时排在哪儿,传感器都一直关着。
+        for minutes in [20.0, 4, 1] {
+            player.scheduleSleep(until: Date().addingTimeInterval(minutes * 60))
+            XCTAssertEqual(extender.listening, .off, "no motion sensor on Mac (\(minutes) min)")
+        }
+        #endif
     }
 
     func testSleepWakeAutoRewindRewindsSpokenWordOnImmediateResumeAndClearsAfterManualSeek() throws {

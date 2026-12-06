@@ -131,7 +131,7 @@ final class TVLibraryStateTests: XCTestCase {
     }
 
     @MainActor
-    private struct Fixture {
+    struct Fixture {
         let directory: URL
         let defaults: UserDefaults
         let defaultsName: String
@@ -2449,7 +2449,7 @@ final class TVLibraryStateTests: XCTestCase {
         return Data("RIFF".utf8) + le(UInt32(body.count)) + body
     }
 
-    private func waveFixture(duration: TimeInterval = 0.1) -> Data {
+    func waveFixture(duration: TimeInterval = 0.1) -> Data {
         let samples = Data(repeating: 0, count: Int(8_000 * duration) * 2)
         var data = Data()
         func ascii(_ value: String) { data.append(contentsOf: value.utf8) }

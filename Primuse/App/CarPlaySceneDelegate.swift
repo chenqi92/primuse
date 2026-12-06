@@ -1753,16 +1753,14 @@ extension CarPlaySceneDelegate {
         let store = PodcastStore.shared
         var budget = CPListTemplate.maximumItemCount
         var artworkIndex = 0
-        var sections: [CPListSection] = []
+        var sections = podcastRememberedQueueSections(budget: &budget)
 
         let inProgress = Array(store.inProgressEpisodes(limit: 6).prefix(budget))
         if !inProgress.isEmpty {
             let items = inProgress.map { entry -> CPListItem in
                 defer { artworkIndex += 1 }
-                return podcastEpisodeItem(
-                    entry.episode, show: entry.show, continuing: [], showsShowTitle: true,
-                    loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: artworkIndex)
-                )
+                return podcastEpisodeItem(entry.episode, show: entry.show, continuing: [], showsShowTitle: true,
+                                          loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: artworkIndex))
             }
             budget -= items.count
             sections.append(CPListSection(items: items, header: String(localized: "podcast_continue_listening"), sectionIndexTitle: nil))
@@ -2753,6 +2751,7 @@ extension CarPlaySceneDelegate {
             _ = LibraryFavoritesStore.shared.revision
             _ = CarPlayArtistLists.shared.revision  // 模型不在内存里时从目录取的两份艺人列表到了(C1)
             _ = CarPlayCatalogLists.shared.revision  // 其余从目录取的列表到了(C2)
+            _ = PodcastQueueMemoryStore.shared.memory
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.interfaceController != nil, self.connectionGeneration == generation else { return }
@@ -2842,6 +2841,7 @@ extension CarPlaySceneDelegate {
                 self.lastObservedLiveRadio = isLiveRadio
                 if rebuildsLists {
                     self.refreshDrillDownTemplates()
+                    self.refreshPodcastListsIfVisible()
                     if let home = self.homeTemplate {
                         self.staleRootTemplates.insert(ObjectIdentifier(home))
                         if self.interfaceController?.templates.count == 1,

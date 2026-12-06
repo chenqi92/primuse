@@ -1361,6 +1361,7 @@ extension TVSourceScanner {
         existingSongs: [Song],
         rereadMetadata: Bool = false,
         defersMetadata: Bool = false,
+        scanStartedAt: Date = Date(),
         resumeState: SourceScanResumeState? = nil,
         onCheckpoint: TVScanCheckpointHandler? = nil,
         onSkeletonBatch: @escaping TVScanBatchHandler,
@@ -1388,6 +1389,7 @@ extension TVSourceScanner {
             existingSongs: existingSongs,
             rereadMetadata: rereadMetadata,
             defersMetadata: defersMetadata && !rereadMetadata,
+            localImportDate: source.type == .local ? ServerSongCatalogMergePolicy.normalizedAddedDate(scanStartedAt) : nil,
             resumeState: rereadMetadata ? nil : resumeState,
             onCheckpoint: onCheckpoint,
             onSkeletonBatch: onSkeletonBatch,
@@ -1691,6 +1693,7 @@ extension TVSourceScanner {
         existingSongs: [Song],
         rereadMetadata: Bool,
         defersMetadata: Bool,
+        localImportDate: Date?,
         resumeState suppliedResumeState: SourceScanResumeState?,
         onCheckpoint: TVScanCheckpointHandler?,
         onSkeletonBatch: @escaping TVScanBatchHandler,
@@ -1710,9 +1713,7 @@ extension TVSourceScanner {
         if isResuming, let suppliedResumeState {
             state = Self.reconciledResumeState(suppliedResumeState)
         } else {
-            state = SourceScanResumeState(
-                pendingDirectories: TVScanPipelinePolicy.normalizedScanRoots(dirs)
-            )
+            state = SourceScanResumeState(pendingDirectories: TVScanPipelinePolicy.normalizedScanRoots(dirs))
         }
 
         var queue = state.pendingDirectories.map { DirectoryWork(path: $0, depth: 0) }
@@ -1763,6 +1764,7 @@ extension TVSourceScanner {
         }
 
         do {
+            if localImportDate != nil { try await emitCheckpoint(state, to: onCheckpoint) }
             while let work = queue.first {
                 try Task.checkCancellation()
                 guard work.depth <= Self.maximumScanDepth else {
@@ -1958,10 +1960,8 @@ extension TVSourceScanner {
                                 pass: &coverRevisions
                             )
                         }
-                        let song = TVScanPipelinePolicy.reconciledSkeleton(
-                            existing: existing,
-                            candidate: candidate
-                        )
+                        var song = TVScanPipelinePolicy.reconciledSkeleton(existing: existing, candidate: candidate)
+                        if existing == nil, let localImportDate { song.dateAdded = localImportDate }
                         if !defersMetadata {
                             items.append(ScanItem(
                             song: song,
@@ -2505,76 +2505,7 @@ extension TVSourceScanner {
         }
     }
 
-    /// 调用已添加媒体服务器的标准曲库搜索接口（含多线路自动切换）。
-    func searchServerSongs(
-        source: MusicSource,
-        credential: SourceCredential?,
-        query: String,
-        limit: Int
-    ) async throws -> [Song] {
-        guard let trimmed = ServerSearchAvailabilityPolicy.normalizedQuery(query) else { return [] }
-        let capped = max(1, min(limit, 500))
-        return try await withRoutedSource(source) { routedSource in
-            switch routedSource.type {
-            case .jellyfin, .emby, .plex,
-                 .subsonic, .navidrome, .airsonic, .gonic, .zspace,
-                 .songloft:
-                guard let connector = TVServerCatalogConnectorFactory.make(
-                    source: routedSource,
-                    credential: credential
-                ) as? any ServerSongSearchingConnector else {
-                    return []
-                }
-                return try await connector.searchServerSongs(query: trimmed, limit: capped)
-
-            case .fnMusic:
-                let client = fnMusicClient(source: routedSource, credential: credential)
-                var seen = Set<String>()
-                let tracks = try await client.searchTracks(query: trimmed, limit: capped).filter { seen.insert($0.guid).inserted }
-                // 和手机同一口径：CUE 分轨按专辑补上起点，不然点开每首都从整轨开头放。
-                let located = (try? await FnMusicCueTrackGroups.resolveSubset(tracks, using: client.library)) ?? tracks
-                return located.compactMap { $0.makeSong(sourceID: source.id, albumArtistName: nil) }
-
-            case .daoliyu:
-                guard let baseURL = DaoLiYuAPIProtocol.serverBaseURL(
-                    host: routedSource.host ?? "",
-                    port: routedSource.port,
-                    useSSL: routedSource.useSsl,
-                    basePath: routedSource.basePath
-                ) else {
-                    throw DaoLiYuServiceError.invalidURL
-                }
-                let client = DaoLiYuServiceClient(source: routedSource, credential: credential)
-                let tracks = try await client.searchTracks(query: trimmed, limit: capped)
-                var seen = Set<String>()
-                return tracks.compactMap { track -> Song? in
-                    guard seen.insert(track.id).inserted else { return nil }
-                    return track.makeSong(sourceID: source.id, serverBaseURL: baseURL)
-                }
-
-            case .synologyAudioStation:
-                let deviceName = routedSource.deviceId?.isEmpty == false
-                    ? SynologyAudioStationStreamResolver.trustedDeviceName
-                    : nil
-                let client = SynologyAudioStationClient(
-                    source: routedSource,
-                    credential: credential,
-                    deviceName: deviceName
-                )
-                let tracks = try await client.searchSongs(keyword: trimmed, limit: capped)
-                var seen = Set<String>()
-                return tracks.compactMap { track -> Song? in
-                    guard seen.insert(track.id).inserted else { return nil }
-                    return track.makeSong(sourceID: source.id)
-                }
-
-            default:
-                return []
-            }
-        }
-    }
-
-    private func withRoutedSource<T: Sendable>(
+    func withRoutedSource<T: Sendable>(
         _ source: MusicSource,
         operation: (MusicSource) async throws -> T
     ) async throws -> T {

@@ -73,6 +73,32 @@ struct TrackArtistCreditTests {
         #expect(LibraryGroupingReference.resolvedArtistNames(for: stored, unknownArtist: "Unknown") == ["Host", "Guest", "Voice"])
     }
 
+    @Test func emptyCreditInspectionStaysInSQLite() throws {
+        let catalog = try TemporaryCatalog()
+        var song = Song(id: "empty", title: "Track", duration: 20, fileFormat: .flac,
+                        filePath: "track.flac", sourceID: "local", dateAdded: .distantPast)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let bareBytes = try encoder.encode(song)
+        song.contentMetadata = .init(artistCredits: [])
+        try catalog.catalog.apply(upserts: [song])
+        let stored = try #require(try catalog.catalog.song(id: song.id))
+        #expect(stored.contentMetadata?.artistCredits == [])
+        let checkedBytes = try encoder.encode(stored)
+        #expect(checkedBytes == bareBytes)
+        #expect(try JSONDecoder().decode(Song.self, from: checkedBytes).contentMetadata == nil)
+
+        song.contentMetadata = .init(isFileInspectionComplete: true, embeddedChapterCount: 0, comment: "keep")
+        let taggedBytes = try encoder.encode(song)
+        song.contentMetadata?.artistCredits = []
+        #expect(try encoder.encode(song) == taggedBytes)
+        let credit = TrackArtistCredit(name: "Guest", role: "Vocals")
+        song.contentMetadata?.artistCredits = [credit]
+        let transferred = try JSONDecoder().decode(Song.self, from: encoder.encode(song))
+        #expect(transferred.contentMetadata?.artistCredits == [credit])
+        #expect(transferred.contentMetadata?.comment == "keep")
+    }
+
     @Test func repeatedFieldsKeepCreditOrderAndRecordingRoles() {
         let tags = EmbeddedTagMetadataParser.metadata(fromOrderedTagValues: [
             ("PERSONNEL", "Artist - Vocals"), ("FEATURING", "Guest/Name"),
@@ -82,27 +108,22 @@ struct TrackArtistCreditTests {
                                        .init(name: "Artist", role: "Piano")])
     }
 
-    @Test func oldRowsAreInspectedOnceAndPartialReadsKeepKnownCredits() throws {
+    @Test func naturalReadsPreserveUnknownCreditsAndRespectCueTracks() throws {
         let old = try JSONDecoder().decode(SongContentMetadata.self, from: Data(#"{"isFileInspectionComplete":true,"comment":"keep"}"#.utf8))
         var song = Song(id: "old", title: "Session (Live)", artistName: "AC/DC", duration: 20, fileFormat: .flac,
                         filePath: "session.flac", sourceID: "test", contentMetadata: old)
-        #expect(TrackArtistCredit.needsFileInspection(song))
-        let temporary = try TemporaryCatalog()
+        #expect(song.contentMetadata?.artistCredits == nil)
         let recorded = SongContentMetadata(artistCredits: [.init(name: "Singer", role: "Vocals")])
-        song.contentMetadata = .mergingTrackMetadata(for: song, incoming: recorded, completedCreditRead: true)
-        #expect(!TrackArtistCredit.needsFileInspection(song))
+        song.contentMetadata = .mergingTrackMetadata(for: song, incoming: recorded)
         #expect(SongContentMetadata.mergingTrackMetadata(for: song, incoming: .init(isFileInspectionComplete: true))?.artistCredits == recorded.artistCredits)
         song.contentMetadata = .mergingTrackMetadata(for: song, incoming: .init(artistCredits: []))
-        try temporary.catalog.apply(upserts: [song])
-        let checked = try #require(try temporary.catalog.song(id: song.id))
-        #expect(checked.contentMetadata?.artistCredits == [])
-        #expect(checked.contentMetadata?.comment == "keep")
-        #expect(!TrackArtistCredit.needsFileInspection(checked))
-        #expect(try JSONDecoder().decode(Song.self, from: JSONEncoder().encode(checked)).contentMetadata == checked.contentMetadata)
+        #expect(song.contentMetadata?.artistCredits == [])
+        #expect(song.contentMetadata?.comment == "keep")
         song.cueSheetPath = "album.cue"
         song.cueStartTime = 0
         song.contentMetadata = nil
-        #expect(!TrackArtistCredit.needsFileInspection(song))
-        #expect(SongContentMetadata.mergingTrackMetadata(for: song, incoming: recorded)?.artistCredits == nil)
+        #expect(SongContentMetadata.mergingTrackMetadata(for: song, incoming: recorded) == nil)
+        song.contentMetadata = recorded
+        #expect(SongContentMetadata.mergingTrackMetadata(for: song, incoming: .init(artistCredits: []))?.artistCredits == recorded.artistCredits)
     }
 }

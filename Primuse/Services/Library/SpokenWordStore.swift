@@ -593,6 +593,18 @@ extension SpokenWordStore {
         }
     }
 
+    /// 库改成「跟随来源」:去掉库标签并记下定过,之后扫描不再按库名或库类型把它默认归到有声。
+    func setLibraryFollowsSource(sourceID: String, libraryID: String) {
+        let key = SpokenWordFolderTag.overrideKey(sourceID: sourceID, path: SpokenWordFolderTag.libraryPath(libraryID: libraryID))
+        if overrides[key] != nil {
+            setFolderTag(nil, sourceID: sourceID, path: SpokenWordFolderTag.libraryPath(libraryID: libraryID))
+            return
+        }
+        guard ledger.overrideChangedAt[key] == nil else { return }
+        ledger.overrideChangedAt[key] = Date()
+        didChange(cloud: .prompt)
+    }
+
     /// 服务端自己标成有声书的库第一次见到就归到有声;用户动过的(含改回音乐的)不碰。
     func registerDefaultSpokenWordLibraries(sourceID: String, libraryIDs: [String]) {
         var changed = false

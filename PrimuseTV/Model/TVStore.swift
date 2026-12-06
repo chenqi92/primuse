@@ -944,13 +944,8 @@ final class TVStore {
         Task { [weak self] in
             // Palveni Connect 线路的本机端口从端点池要(没登录时这条线路跳过)。
             await StreamResolverRegistry.shared.setPalveniConnectPorts(PalveniConnectEndpointPool.shared)
-            await StreamResolverRegistry.shared.setCloudCredentialRefreshHandler { [weak self] sourceID, refresh in
-                await self?.persistRefreshedCloudCredential(sourceID: sourceID, refresh: refresh)
-            }
-            // 115 的 refresh_token 单次有效:播放解析器和建库的 U115Source 走同一个刷新任务、同一份钥匙串。
-            await StreamResolverRegistry.shared.setCloudTokenRefreshProvider({ sourceID, rejected, synced in
-                try await U115Source.sharedTokenRefresh(sourceID: sourceID, rejectedAccessToken: rejected, synced: synced)
-            }, for: .pan115)
+            await self?.configureCloudRefresh(on: .shared)
+            self?.installCloudTokenSyncHooks()
         }
     }
 
@@ -1030,7 +1025,7 @@ final class TVStore {
             refreshCustomHeaderRegistrations()
         }
     }
-    @ObservationIgnored private var cloudCredentialSourceIDs: Set<String> = []
+    @ObservationIgnored var cloudCredentialSourceIDs: Set<String> = []
     var sourcesRevision = 0 {   // 源启用/删除后 bump,强制 sources 视图重渲染(嵌套 store 观察传导不稳)
         didSet {
             credentialUsabilityMemo.removeAll(keepingCapacity: true)
@@ -1116,7 +1111,7 @@ final class TVStore {
     /// actor 的那一段要靠它确认自己仍然是当前这次安装。
     private var installGeneration = 0
     private var hasPendingSnapshotImport = false
-    private var hasPendingSnapshotRecovery = false
+    var hasPendingSnapshotRecovery = false
     @ObservationIgnored private var pendingImportTask: Task<Bool, Never>?
     @ObservationIgnored var syncTask: Task<TVSyncOutcome, Never>?
     /// 云端快照没拉成之后的重试账本、排着的那次、场景在不在前台(见 TVStore+CloudSnapshotRetry.swift)。
@@ -1136,7 +1131,7 @@ final class TVStore {
     /// 在电视上点了喜欢、已经加进 Apple Music 资料库,还在等 iPhone / Mac 同步进曲库的目录歌(按目录 ID)。
     private(set) var pendingAppleMusicLikes: [String: PendingAppleMusicLike] = [:]
     @ObservationIgnored var appleMusicIdentityIndexCache: (revision: Int, index: AppleMusicTrackIdentityIndex)?
-    private var sourceAuthenticationFailures: Set<String> = []
+    var sourceAuthenticationFailures: Set<String> = []
 
     // 内网自动发现(Bonjour),与 iOS/macOS 同一实现。
     @ObservationIgnored let discovery = NetworkDiscoveryService()
@@ -1395,7 +1390,7 @@ extension TVStore {
     private static let manualCredentialTypes: Set<MusicSourceType> = [
         .subsonic, .navidrome, .airsonic, .gonic, .zspace, .fnMusic, .daoliyu, .songloft, .audiobookshelf, .tingReader,
         .synology, .synologyAudioStation, .qnap, .ugreen,
-        .jellyfin, .emby, .plex,
+        .jellyfin, .emby, .plex, .infiniCloud,
     ]
 
     /// 判断一个源能否在 Apple TV 上播放(注册表支持类型 + 凭据/中继可用性)。
@@ -1735,6 +1730,7 @@ extension TVStore {
         let connectionIdentity: String
         let roots: [String]
         let state: SourceScanResumeState
+        let localImportDate: Date?
     }
     /// 完整列表扫描里没再列到的歌各被看到过几次（`ServerCatalogDeletionConfirmationPolicy`），
     /// 按源存在扫描断点旁边。连接或扫描目录换了就作废。
@@ -1743,7 +1739,7 @@ extension TVStore {
         let roots: [String]
         let missingCounts: [String: Int]
     }
-    private var canMutateLibrary: Bool {
+    var canMutateLibrary: Bool {
         library.isReady && !isApplyingSnapshot && !hasPendingSnapshotRecovery && sourcesStore.hasCompleteSnapshot
     }
     /// 过滤掉打印机 / 路由器等噪声(_http/_https 猜成 webdav 的),但保留所有正常文件/NAS 源。
@@ -2640,14 +2636,7 @@ extension TVStore {
 
     private func lookUpUsableCredential(for s: MusicSource) -> Bool {
         if s.type.requiresOAuth {
-            let credential = TVCredentialStore.credential(for: s, bundle: credentialBundle)
-            if credential.token?.isEmpty == false { return true }
-            if s.type == .pan123 {
-                return credential.clientID?.isEmpty == false
-                    && credential.clientSecret?.isEmpty == false
-            }
-            return credential.refreshToken?.isEmpty == false
-                && credential.clientID?.isEmpty == false
+            return lookUpUsableCloudCredential(for: s)
         }
         if s.type == .audiobookshelf {
             // API 密钥登录没有用户名,只看密钥在不在。
@@ -2722,6 +2711,9 @@ extension TVStore {
     /// 「测试连接」:用当前凭据尝试解析该源的一首歌,返回给用户看的结果文案。
     func testConnection(forSourceID id: String) async -> String {
         guard let source = sourcesStore.source(id: id) else { return PMString("ext.tv.test.sourceNotFound") }
+        if source.type.requiresOAuth, !hasUsableCredential(for: source) {
+            _ = await refreshCloudCredentialsIfNeeded(force: true)
+        }
         let credential = TVCredentialStore.credential(for: source, bundle: credentialBundle)
         let result = await testConnection(source: source, credential: credential)
         guard !Task.isCancelled, sourcesStore.source(id: id) == source else { return result }
@@ -2878,6 +2870,7 @@ extension TVStore {
             // registry's cached session for the saved source.
             let isolatedRegistry = StreamResolverRegistry()
             await isolatedRegistry.setPalveniConnectPorts(PalveniConnectEndpointPool.shared)
+            if source.type.requiresOAuth { await configureCloudRefresh(on: isolatedRegistry) }
             let resolved = try await isolatedRegistry.resolve(for: song, source: source, credential: cred)
             return PMString("ext.tv.test.connectedPrefix") + (resolved.url.host ?? PMString("ext.tv.test.resolved"))
         } catch let e as StreamResolveError {
@@ -2950,6 +2943,7 @@ extension TVStore {
         } else {
             await cloudSync.start()
         }
+        _ = await refreshCloudCredentialsIfNeeded()
         // 别的设备有动静:上一次快照没拉成的话,合进下一次重试(见 TVStore+CloudSnapshotRetry.swift)。
         noteCloudSnapshotRetryEvent()
     }
@@ -3261,7 +3255,7 @@ extension TVStore {
         let prepared = await preparedSnapshotFiles(
             payload, credentialReference: reference, fromCloud: fromCloud,
             preservingSongs: before,
-            localSources: localSources, generation: generation
+            localSources: localSources, excluding: clearedSourceIDsExcludedFromSnapshots, generation: generation
         )
         let didInstall: Bool
         if let files = prepared?.files {
@@ -3280,6 +3274,9 @@ extension TVStore {
         if let staged, let incoming = payload.credentials {
             commitStagedCredentials(staged, incoming: incoming, previousReference: previousCredentialReference,
                                     fromCloud: fromCloud)
+            if fromCloud, let credTag = payload.cloudCredentialsChangeTag, !credTag.isEmpty {
+                defaults.set(credTag, forKey: Self.installedCredentialSnapshotTagKey)
+            }
         }
         let reloadSignpost = PrimuseSignposts.hitch.beginInterval("tv.reloadMerging")
         await reloadMerging(before: before, installed: prepared)
@@ -3313,7 +3310,7 @@ extension TVStore {
 
     private func preparedSnapshotFiles(
         _ payload: LANSyncPayload, credentialReference: Data?, fromCloud: Bool,
-        preservingSongs: [Song], localSources: [MusicSource], generation: Int
+        preservingSongs: [Song], localSources: [MusicSource], excluding excludedSourceIDs: Set<String>, generation: Int
     ) async -> LibrarySnapshotSync.TVPayloadInstallPlan? {
         let sync = LibrarySnapshotSync.shared
         for attempt in 0..<2 {
@@ -3325,7 +3322,7 @@ extension TVStore {
                     return nil
                 }
                 guard let plan = sync.prepareTVPayloadInstall(
-                    payload, credentialReference: credentialReference, fromCloud: fromCloud,
+                    payload, credentialReference: credentialReference, fromCloud: fromCloud, excludedSourceIDs: excludedSourceIDs,
                     preservingSongs: preservingSongs, localSources: localSources,
                     existingLibraryData: baseline.existingLibraryData,
                     existingSourcesData: baseline.existingSourcesData,
@@ -3794,10 +3791,6 @@ extension TVStore {
         publishTopShelf()
     }
 
-    private var activeCredentialSourceIDs: Set<String> {
-        Set(sourcesStore.allSources.map(\.id))
-    }
-
     private func pruneCredentialBundlesToActiveSources() {
         guard !hasPendingSnapshotRecovery, sourcesStore.hasCompleteSnapshot else { return }
         let activeSourceIDs = activeCredentialSourceIDs
@@ -3820,57 +3813,20 @@ extension TVStore {
         }
     }
 
-    @discardableResult
-    private func mergeCredentialBundle(
-        _ incoming: CredentialBundle,
-        persistAsPaired: Bool
-    ) -> Bool {
-        let activeSourceIDs = activeCredentialSourceIDs
-        let previous = credentialBundle ?? CredentialBundle()
-        let provenanceKey = persistAsPaired ? "tv.credentialSources.paired" : "tv.credentialSources.cloud"
-        let oldScope = Set(defaults.stringArray(forKey: provenanceKey) ?? [])
-        var baseline = previous
-        for sourceID in oldScope where incoming.entries[sourceID] == nil {
-            baseline.entries.removeValue(forKey: sourceID)
-        }
-        baseline.relay = incoming.relay
-        var persisted = true
-        if persistAsPaired {
-            var stored = TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
-            for sourceID in oldScope where incoming.entries[sourceID] == nil {
-                stored.entries.removeValue(forKey: sourceID)
-            }
-            stored.relay = incoming.relay
-            let paired = CredentialBundlePolicy.merging(
-                current: stored,
-                incoming: incoming,
-                activeSourceIDs: activeSourceIDs
-            )
-            persisted = TVCredentialStore.savePairedBundle(paired)
-        }
-        guard persisted else { return false }
-        let merged = CredentialBundlePolicy.merging(
-            current: baseline,
-            incoming: incoming,
-            activeSourceIDs: activeSourceIDs
-        )
-        credentialBundle = merged
-        defaults.set(Array(incoming.entries.keys), forKey: provenanceKey)
-        scanner.invalidateFnMusicClients()
-        for sourceID in activeSourceIDs where previous.entries[sourceID] != merged.entries[sourceID] {
-            MetadataAssetStore.shared.revalidateArtwork(sourceID: sourceID)
-            guard let source = sourcesStore.source(id: sourceID) else { continue }
-            Task { await StreamResolverRegistry.shared.invalidateSession(for: source) }
-        }
-        return persisted
-    }
-
     /// OAuth provider 成功刷新后先把轮换后的 token pair 落到本机，再异步窄化回写
     /// iCloud。CloudKit 不可用不会阻塞当前播放，下一次启动仍可用本地 Keychain 副本。
-    private func persistRefreshedCloudCredential(
+    func persistRefreshedCloudCredential(
         sourceID: String,
         refresh: CloudCredentialRefresh
     ) {
+        // 这台电视自己登录的那条链:新的一对只存本机(非同步)项,不进凭据包、不上传。
+        if CloudCredentialOwnership.ownsChain(sourceID: sourceID) {
+            if !TVCredentialStore.saveOAuthRefresh(sourceID: sourceID, refresh: refresh, synchronizable: false) {
+                plog("TVStore: refreshed device-owned OAuth credential not persisted source=\(sourceID.prefix(8))…")
+            }
+            sourcesRevision &+= 1
+            return
+        }
         let shouldUseSynchronizableKeychain = cloudCredentialSourceIDs.contains(sourceID)
             || TVCredentialStore.hasSynchronizableOAuthCredential(sourceID: sourceID)
         let keychainPersisted = TVCredentialStore.saveOAuthRefresh(
@@ -3878,14 +3834,19 @@ extension TVStore {
             refresh: refresh,
             synchronizable: shouldUseSynchronizableKeychain
         )
+        recordSharedCloudRefresh(sourceID: sourceID, credential: refresh.credential, keychainPersisted: keychainPersisted)
+    }
 
+    /// 共用那条链刷新之后:电视本机的凭据包副本跟着换,再窄更新 iCloud 凭据包,手机下一次被拒时读得到。
+    /// 连接器(扫描)刷新换来的一对已经在钥匙串里,只走这一半(`connectorRefreshedCloudTokens`)。
+    func recordSharedCloudRefresh(sourceID: String, credential: SourceCredential, keychainPersisted: Bool = true) {
         let current = credentialBundle
             ?? TVCredentialStore.loadPairedBundle()
             ?? CredentialBundle()
         let updated = CredentialBundlePolicy.pruning(
             CredentialBundlePolicy.refreshingOAuthCredential(
                 sourceID: sourceID,
-                credential: refresh.credential,
+                credential: credential,
                 in: current
             ),
             activeSourceIDs: activeCredentialSourceIDs
@@ -3896,8 +3857,6 @@ extension TVStore {
             plog("TVStore: refreshed OAuth credential kept in memory; durable persistence incomplete source=\(sourceID.prefix(8))…")
         }
         sourcesRevision &+= 1
-
-        let credential = refresh.credential
         Task {
             await LibrarySnapshotSync.shared.updateRefreshedCredential(
                 credential,
@@ -4446,12 +4405,20 @@ extension TVStore {
     /// 取底层 MusicSource(供编辑表单预填)。
     func source(id: String) -> MusicSource? { sourcesStore.source(id: id) }
 
-    /// 「最近删除」的源(回收站),供恢复。
+    /// 「最近删除」的源,供恢复;在这台电视上清除过的不再列出(`RecentlyDeletedSourceClearPolicy`)。
     var deletedSources: [TVSource] {
         _ = sourcesRevision
-        return sourcesStore.allSources.filter { $0.isDeleted || locallyRemovedSourceIDs.contains($0.id) }
-            .map { self.map($0) }
+        let cleared = recentlyDeletedClearMarks
+        return sourcesStore.allSources.filter {
+            ($0.isDeleted || locallyRemovedSourceIDs.contains($0.id))
+                && !RecentlyDeletedSourceClearPolicy.isCleared(
+                    sourceID: $0.id, deletedAt: $0.isDeleted ? $0.deletedAt : nil, marks: cleared
+                )
+        }.map { self.map($0) }
     }
+
+    /// 这个源是不是只在这台电视上移除的(别的设备上还在用)。
+    func isRemovedOnThisTVOnly(_ id: String) -> Bool { locallyRemovedSourceIDs.contains(id) }
 
     nonisolated static func canBuildLibraryOnTV(_ type: MusicSourceType) -> Bool {
         TVSourceLocalLibraryPolicy.capability(for: type) == .directScan
@@ -4868,17 +4835,6 @@ extension TVStore {
         return scanner.fnMusicClient(source: source, credential: credential)
     }
 
-    /// 供电视端搜索页向单个媒体服务器发起标准曲库实时搜索。
-    func searchServerSongs(source: MusicSource, query: String, limit: Int) async throws -> [Song] {
-        let credential = TVCredentialStore.credential(for: source, bundle: credentialBundle)
-        return try await scanner.searchServerSongs(
-            source: source,
-            credential: credential,
-            query: query,
-            limit: limit
-        )
-    }
-
     /// 走查选中目录扫描,落库(addSongs 按确定性 id 去重合并)+ 持久化 + 记录已扫目录 + 回传源。
     /// `directoryNames`:选目录时看到的目录名(目录 → 名字),随扫描目录一起存进源。
     @discardableResult
@@ -5255,18 +5211,25 @@ extension TVStore {
             try? JSONDecoder().decode(ScanCheckpoint.self, from: $0)
         }
         let checkpointModifiedAt = try? checkpointURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        let resumeState = saved.flatMap {
-            folder == nil && $0.connectionIdentity == connection && $0.roots == roots && $0.state.isUsable
-                && Self.canResumeScanCheckpoint(lastScannedAt: source.lastScannedAt,
-                                                checkpointModifiedAt: checkpointModifiedAt)
-                ? $0.state : nil
+        let checkpoint = saved.flatMap {
+            folder == nil && !rereadMetadata && $0.connectionIdentity == connection && $0.roots == roots
+                && $0.state.isUsable && !$0.state.pendingDirectories.isEmpty ? $0 : nil
         }
+        let resumeDirectories = Self.canResumeScanCheckpoint(lastScannedAt: source.lastScannedAt,
+                                                             checkpointModifiedAt: checkpointModifiedAt)
+        // An unfinished local batch can share its second with the previous completion. Rewalk ambiguous roots.
+        let lastCompleted = source.lastScannedAt.map(ServerSongCatalogMergePolicy.normalizedAddedDate) ?? .distantPast
+        let previousBatch = checkpoint?.localImportDate.flatMap { resumeDirectories || $0.timeIntervalSinceReferenceDate >= lastCompleted.timeIntervalSinceReferenceDate ? $0 : nil }
+        let scanStartedAt = ScanCheckpointPreparationPolicy.localImportDate(
+            startingAt: Date(), resuming: previousBatch, lastCheckpointAt: checkpointModifiedAt
+        )
         let saveCheckpoint: TVScanCheckpointHandler = { state in
             guard self.pendingScanSongs.isEmpty || state.pendingDirectories.isEmpty else { return }
             try await self.flushScanBatch(sourceID: source.id)
             try FileManager.default.createDirectory(at: checkpointURL.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
-            let checkpoint = ScanCheckpoint(connectionIdentity: connection, roots: roots, state: state)
+            let checkpoint = ScanCheckpoint(connectionIdentity: connection, roots: roots, state: state,
+                                            localImportDate: source.type == .local ? scanStartedAt : nil)
             try JSONEncoder().encode(checkpoint).write(to: checkpointURL, options: .atomic)
         }
         let result = await scanner.scan(
@@ -5278,7 +5241,7 @@ extension TVStore {
                 + library.locallyRemovedEntries(forSourceID: source.id).map(\.song).filter(SourceFileDeletionPolicy.isFileSegment),
             rereadMetadata: rereadMetadata,
             defersMetadata: !rereadMetadata,
-            resumeState: rereadMetadata ? nil : resumeState,
+            scanStartedAt: scanStartedAt, resumeState: resumeDirectories ? checkpoint?.state : nil,
             onCheckpoint: rereadMetadata || folder != nil ? nil : saveCheckpoint,
             onSkeletonBatch: { songs in
                 try await self.acceptScanBatch(songs, sourceID: source.id, generation: generation)
@@ -5479,7 +5442,7 @@ extension TVStore {
         Task { _ = await runServerCatalogScan(source: source) }
     }
 
-    private func setCatalogDeletionHold(_ hold: TVCatalogDeletionHold?, for sourceID: String) {
+    func setCatalogDeletionHold(_ hold: TVCatalogDeletionHold?, for sourceID: String) {
         guard catalogDeletionHolds[sourceID] != hold else { return }
         catalogDeletionHolds[sourceID] = hold
         defaults.set(try? JSONEncoder().encode(catalogDeletionHolds), forKey: Self.catalogDeletionHoldsKey)
@@ -5705,8 +5668,8 @@ extension TVStore {
             ) else { return }
             applier.finish()
             guard applyFence() else { return }
-            _ = ServerPlaylistMirror.apply(snapshot: snapshot, source: source, library: library,
-                                           readRevision: applier.readRevision)
+            _ = await ServerPlaylistMirror.applyOffMain(snapshot: snapshot, source: source, library: library,
+                                                        readRevision: applier.readRevision, fence: applyFence)
         } catch {
             if OperationCancellationPolicy.isCancellation(error) { return }
             // 歌单镜像是扫描的附加步骤,失败不能把已经成功的扫描算作失败。
@@ -5759,12 +5722,12 @@ extension TVStore {
                 plog("\(context) stage=apply result=skipped reason=stale-scan")
                 return
             }
-            _ = ServerPlaylistMirror.apply(
+            _ = await ServerPlaylistMirror.applyOffMain(
                 snapshot: ServerPlaylistSnapshot(
                     playlists: snapshot.playlists.map { Self.serverPlaylist($0, sourceID: source.id) },
                     failedPlaylistIDs: snapshot.failedPlaylistIDs,
                     isIndexComplete: snapshot.isIndexComplete
-                ), source: source, library: library
+                ), source: source, library: library, fence: applyFence
             )
         } catch {
             if OperationCancellationPolicy.isCancellation(error) {
@@ -6253,7 +6216,7 @@ extension TVStore {
         pendingServerSpokenWordResume = nil
         sleepTimerPausedSongID = nil
         let isSpokenWord = library.spokenWordSongIDs.contains(song.id)
-            || (library.catalogHost?.mirror.readableCatalog.flatMap { try? $0.bookPlacement(songID: song.id) } != nil)
+            || (library.catalogHost?.mirror.readableCatalog.flatMap { try? $0.bookPlacementAtPoint(songID: song.id) } != nil)
         currentItemIsSpokenWord = isSpokenWord
         spokenWordPositionArmed = false
         pendingSpokenWordResume = nil
@@ -7243,7 +7206,7 @@ extension TVStore {
     }
 
     func play(album: TVAlbum) {
-        playResolvedQueue(songIDs: songIDs(forAlbum: album.id), shuffled: shuffleEnabled)
+        playResolvedQueue(songIDs: albumPlaybackSongIDs(album.id), shuffled: shuffleEnabled)
     }
 
     /// 首页「最近添加」那张播放卡片(#390):按这一排专辑的先后连着放最近加进来的歌,取法同手机首页。
@@ -7338,7 +7301,7 @@ extension TVStore {
         } else {
             ids = library.playlistSongs(playlist.id).map(\.id)
         }
-        return playResolvedQueue(songIDs: ids, shuffled: shuffleEnabled)
+        return playResolvedQueue(songIDs: ids.skippingDisliked(playlist.id == MusicLibrary.dislikedSongsPlaylistID ? [] : library.dislikedSongIDs), shuffled: shuffleEnabled)
     }
 
     /// 全部播放 / 随机播放整个可见曲库(库多为散曲、没有真正专辑,所以播放范围用整库)。
@@ -8264,23 +8227,20 @@ extension TVStore {
         finishListeningSession()
         playbackRestoreAttempted = true
         if !isRecovery { playbackRecoveryAttempt = 0 }
-        radioReconnectTask?.cancel()
-        radioReconnectTask = nil
-        radioReconnectAttempt = 0
-        isLiveRadio = false
-        currentRadioStationID = nil
-        radioMetadataTitle = ""
+        radioReconnectTask?.cancel(); radioReconnectTask = nil; radioReconnectAttempt = 0
+        isLiveRadio = false; currentRadioStationID = nil; radioMetadataTitle = ""
         playbackTask?.cancel()
-        upcomingPrefetchTask?.cancel()
-        upcomingPrefetchTask = nil
-        preparedStreamRefreshTask?.cancel()
-        preparedStreamRefreshTask = nil
+        upcomingPrefetchTask?.cancel(); upcomingPrefetchTask = nil
+        preparedStreamRefreshTask?.cancel(); preparedStreamRefreshTask = nil
         endSourceQuotaSkip(showingReason: false)
         let requestID = UUID()
         activePlaybackRequestID = requestID
         loadingPlaybackIntent = (requestID, autoPlay)
         playbackIssue = nil
-        engine.prepareForSelection(startAt: startTime, seekFloor: playbackRange?.start ?? 0)
+        let rawTarget = rangedSong ?? transientServerSongs[song.id] ?? playableSong(id: song.id)
+        let preserveKey = (!isRecovery && embeddedKaraokeFile == nil && !isMusicVideoModeEnabled)
+            ? rawTarget.flatMap { TVLoadedMediaIdentity.key(for: $0) } : nil
+        engine.prepareForSelection(startAt: startTime, seekFloor: playbackRange?.start ?? 0, preservingMediaKey: preserveKey)
 
         presentSelection(song, startTime: startTime)
         if let rangedSong { nowPlaying.duration = rangedSong.duration }
@@ -8291,17 +8251,11 @@ extension TVStore {
         playbackTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.coordinator.play(
-                songID: song.id,
-                requestID: requestID,
-                preferMusicVideo: self.isMusicVideoModeEnabled,
-                startAt: startTime,
-                autoPlay: autoPlay,
+                songID: song.id, requestID: requestID, preferMusicVideo: self.isMusicVideoModeEnabled,
+                startAt: startTime, autoPlay: autoPlay,
                 playbackSongOverride: rangedSong ?? self.transientServerSongs[song.id]
             )
-            guard self.isCurrentPlaybackRequest(
-                requestID,
-                isCancelled: Task.isCancelled
-            ) else { return }
+            guard self.isCurrentPlaybackRequest(requestID, isCancelled: Task.isCancelled) else { return }
             self.playbackTask = nil
             self.handleDownloadQuotaFailure(requestID: requestID)
         }
@@ -8533,7 +8487,8 @@ extension TVStore {
         return target ?? 0
     }
 
-    /// 取真实地址再交给引擎:先探一次(记下跳转后的 CDN 地址,之后的分段请求不再每次经过统计跳转),
+    /// 取地址交给引擎:探过的用跳转后的 CDN 地址;没探过就直接给原地址,系统播放器自己跟跳转,
+    /// 不为探测耽误起播(章节读取会在后台探一次,下次起播就用上)。
     /// 明文 http 先试 https,不行再按这台设备的明文许可问一次。
     private func loadPodcastEpisode(
         _ episode: PodcastEpisode,
@@ -8545,9 +8500,6 @@ extension TVStore {
         var url = episode.enclosureURL
         let cache = PodcastEnclosureProbeCache.shared
         if let probe = cache.probe(forEpisodeID: episode.id) {
-            url = probe.finalURL
-        } else if let probe = await PodcastNetwork.probeEnclosure(url) {
-            cache.store(probe, forEpisodeID: episode.id)
             url = probe.finalURL
         } else {
             do {
@@ -8607,7 +8559,7 @@ extension TVStore {
     /// 换到一集时找它的章节:feed 里直接写的立刻有,JSON 和音频文件里的取回来再换上。
     private func loadPodcastChapters(for episode: PodcastEpisode) {
         sourceChapterTask?.cancel()
-        sourceChapters = episode.chapters.map { MediaChapter(startTime: $0.start, title: $0.title) }
+        sourceChapters = episode.chapters.map(\.mediaChapter)
         guard sourceChapters.isEmpty else { return }
         let episodeID = episode.id
         sourceChapterTask = Task { @MainActor [weak self] in
@@ -9051,6 +9003,7 @@ extension TVStore {
         noteCloudSnapshotSceneActive(true)
         // 启动那一轮还没开始前不抢;之后每次回到前台都问一遍,冷却按源计。
         if didStartServerCatalogChecks {
+            Task { @MainActor [weak self] in _ = await self?.refreshCloudCredentialsIfNeeded() }
             Task { @MainActor [weak self] in await self?.tingReaderProgressSync.refresh() }
             Task { @MainActor [weak self] in await self?.refreshPlexServerLinks() }
             scheduleServerCatalogCheck(after: .seconds(2))

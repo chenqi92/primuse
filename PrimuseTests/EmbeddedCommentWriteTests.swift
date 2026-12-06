@@ -218,7 +218,7 @@ final class EmbeddedLyricsFieldWriteTests: XCTestCase {
         XCTAssertFalse(MusicLibrary.sharesGroupingInputs(song, refreshed))
         try catalog.apply(upserts: [refreshed])
         XCTAssertTrue(try catalog.artistSongRowList(artistID: guestID).rowids.isEmpty)
-        XCTAssertFalse(TrackArtistCredit.needsFileInspection(refreshed))
+        XCTAssertEqual(refreshed.contentMetadata?.artistCredits, [])
     }
 
     func testReplacingTheVersionInUseKeepsTheOtherFLACOriginal() async throws {

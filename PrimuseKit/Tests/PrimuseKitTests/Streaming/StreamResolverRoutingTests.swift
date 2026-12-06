@@ -390,6 +390,36 @@ import Testing
         #expect(await resolver.calls == 2)
     }
 
+    @Test func palveniConnectDeadLoopbackPortInvalidatesAndRetriesOnFreshPort() async throws {
+        let runtime = SourceConnectionRuntime()
+        let ports = RebindingPalveniPorts(ports: [53538, 54123])
+        let registry = StreamResolverRegistry(runtime: runtime, endpointProbe: { _ in })
+        await registry.setPalveniConnectPorts(ports)
+        let resolver = LoopbackPortTrackingResolver(deadPort: 53538)
+        await registry.register(resolver, for: [.navidrome])
+        let source = MusicSource(
+            id: UUID().uuidString,
+            name: "Home Navidrome",
+            type: .navidrome,
+            palveniConnect: PalveniConnectBinding(
+                controlURL: "https://connect.example.com",
+                nodeID: "node-1",
+                nodeName: "Home NAS",
+                serviceID: "navidrome",
+                serviceName: "Navidrome",
+                scheme: "http"
+            )
+        )
+        let song = Song(id: "song", title: "T", fileFormat: .flac, filePath: "/s.flac", sourceID: source.id)
+        let initialEpoch = await registry.sessionEpoch(for: source.id)
+
+        let resolved = try await registry.streamURL(for: song, source: source, credential: nil)
+        #expect(resolved.port == 54123)
+        #expect(await ports.invalidatedPorts == [53538])
+        #expect(await resolver.seenPorts == [53538, 54123])
+        #expect(await registry.sessionEpoch(for: source.id) > initialEpoch)
+    }
+
     private func makeSource(type: MusicSourceType = .smb) -> MusicSource {
         MusicSource(id: UUID().uuidString, name: "NAS", type: type,
                     connectionConfiguration: .init(
@@ -450,5 +480,52 @@ private actor InterruptedLoginResolver: StreamResolver {
             throw URLError(.userAuthenticationRequired)
         }
         return URL(string: "https://\(source.host!)/stream")!
+    }
+}
+
+private actor RebindingPalveniPorts: PalveniConnectPortProvider {
+    private var ports: [UInt16]
+    private var currentIndex = 0
+    private(set) var invalidatedPorts: [UInt16] = []
+
+    init(ports: [UInt16]) {
+        self.ports = ports
+    }
+
+    func loopbackPort(for binding: PalveniConnectBinding) async throws -> UInt16 {
+        ports[min(currentIndex, ports.count - 1)]
+    }
+
+    func invalidateLoopbackPort(_ port: UInt16, for binding: PalveniConnectBinding) async {
+        invalidatedPorts.append(port)
+        if ports[min(currentIndex, ports.count - 1)] == port, currentIndex + 1 < ports.count {
+            currentIndex += 1
+        }
+    }
+}
+
+private actor LoopbackPortTrackingResolver: StreamResolver {
+    let deadPort: Int
+    private(set) var seenPorts: [Int] = []
+
+    init(deadPort: Int) {
+        self.deadPort = deadPort
+    }
+
+    func streamURL(for song: Song, source: MusicSource, credential: SourceCredential?) async throws -> URL {
+        let port = source.port ?? 0
+        seenPorts.append(port)
+        if port == deadPort {
+            throw NSError(
+                domain: NSURLErrorDomain,
+                code: URLError.Code.cannotConnectToHost.rawValue,
+                userInfo: [
+                    "_kCFStreamErrorDomainKey": 1,
+                    "_kCFStreamErrorCodeKey": Int(ECONNREFUSED),
+                    NSURLErrorFailingURLErrorKey: URL(string: "http://127.0.0.1:\(port)/rest/ping.view")!,
+                ]
+            )
+        }
+        return URL(string: "http://127.0.0.1:\(port)/rest/stream.view")!
     }
 }

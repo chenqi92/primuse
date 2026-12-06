@@ -651,7 +651,7 @@ struct ArtistListView: View {
     }
 
     private var catalogArtistList: LibraryListModel<LibraryArtistBrowseQuery>? {
-        macCatalogKey == nil ? nil : macCatalogArtists.model
+        macCatalogKey.flatMap { macCatalogArtists.resolvedModel(for: $0, host: library.catalogHost) }
     }
 
     /// 目录那一份已经取到行号(与第一页),而且没有读错。读错时这一页照旧用内存模型。

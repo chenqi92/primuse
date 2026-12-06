@@ -7086,7 +7086,7 @@ extension AudioPlayerService {
                     // for EOF before decoding, which leaves the sender stuck
                     // on loading. Let AVFoundation open the remote asset
                     // progressively before trying the legacy full download.
-                    plog("▶️ Decoder: AVAssetReader (reason: DLNA URL has no range/fileSize, progressive remote fallback) outputFormat: sr=\(outputFormat.sampleRate) ch=\(outputFormat.channelCount)")
+                    plog("▶️ Decoder: AVAssetReader (reason: \(isDLNACast(song) ? "DLNA" : "podcast") URL has no range/fileSize, progressive remote fallback) outputFormat: sr=\(outputFormat.sampleRate) ch=\(outputFormat.channelCount)")
                     await playWithFallbackDecoder(
                         song: song,
                         url: url,
@@ -8460,7 +8460,7 @@ extension AudioPlayerService {
                   ) else {
                 return nil
             }
-            rawStream = nativeDecoder.decode(from: inputSource, outputFormat: outputFormat, startingAt: startingAt, onResolveSourceLength: onResolveLength)
+            rawStream = nativeDecoder.decode(from: inputSource, outputFormat: outputFormat, startingAt: startingAt, onResolveSourceLength: onResolveLength, lengthCanWait: song.duration > 0)
             return rawStream.map { transitionPreparedStream($0, for: song, sourceStartTime: sliceStart) }
         }
         if url.scheme == "http" || url.scheme == "https" {
@@ -8496,7 +8496,7 @@ extension AudioPlayerService {
                 url: url,
                 sourceStreamEpoch: sourceStreamEpoch
             ) {
-                rawStream = nativeDecoder.decode(from: inputSource, outputFormat: outputFormat, startingAt: startingAt, onResolveSourceLength: onResolveLength)
+                rawStream = nativeDecoder.decode(from: inputSource, outputFormat: outputFormat, startingAt: startingAt, onResolveSourceLength: onResolveLength, lengthCanWait: song.duration > 0)
                 return rawStream.map { transitionPreparedStream($0, for: song, sourceStartTime: sliceStart) }
             }
             return nil
@@ -8753,7 +8753,7 @@ extension AudioPlayerService {
 
     func usesFFmpegDecoder(for song: Song, url: URL) async -> Bool {
         // 离线副本的 AAC / MP3 / Opus 均走原生解码，不沿用原文件的格式。
-        if OfflineCompactArtifact.isCompactURL(url) { return false }
+        if OfflineCompactArtifact.isCompactURL(url) || url.deletingLastPathComponent().lastPathComponent == AdaptiveStreamQualityPolicy.transcodeCacheDirectoryName { return false }
         // Persisted format knowledge is authoritative and avoids re-reading a
         // dead mount merely to rediscover DTS-CD content.
         if FileFormatRouter.decoder(for: song.fileFormat) is FFmpegAudioDecoder {
@@ -8766,7 +8766,7 @@ extension AudioPlayerService {
         return await ffmpegCanDecodeOffMain(url)
     }
 
-    private func probeRemoteWAVPayload(
+    func probeRemoteWAVPayload(
         for song: Song,
         playbackURL: URL
     ) async -> RemoteWAVPlaybackPolicy.ProbeOutcome {

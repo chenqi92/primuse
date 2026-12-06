@@ -131,7 +131,7 @@ struct AlbumGridView: View {
 
     /// 正在显示的目录列表;条件刚变时先留着上一份,新的取好再换。
     private var catalogModel: LibraryListModel<LibraryAlbumBrowseQuery>? {
-        catalogKey == nil ? nil : catalogList.model
+        catalogKey.flatMap { catalogList.resolvedModel(for: $0, host: library.catalogHost) }
     }
 
     private func updateCatalogList() {

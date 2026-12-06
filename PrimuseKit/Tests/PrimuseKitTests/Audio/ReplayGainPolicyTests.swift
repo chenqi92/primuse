@@ -29,10 +29,13 @@ struct ReplayGainPolicyTests {
         #expect(info.snapshot?.mode == .album)
         let bypass = ReplayGainPlaybackInfo(enabled: true, supported: false, snapshot: snapshot, preampDB: 6)
         #expect(!bypass.showsBadge)
+        #expect(bypass.showsDetails)
         #expect(!bypass.isActive)
         #expect(bypass.appliedGainDB == nil)
         let off = ReplayGainPlaybackInfo(enabled: false, snapshot: snapshot)
         #expect(!off.isActive)
+        #expect(!off.showsBadge)
+        #expect(!off.showsDetails)
         #expect(off.appliedGainDB == nil)
     }
 

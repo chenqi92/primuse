@@ -27,9 +27,9 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     ServerLibraryListingConnector {
     let sourceID: String
 
-    private let sourceType: MusicSourceType
-    private let baseURL: URL          // 形如 https://host:4533 (+ basePath), 不含 /rest
-    private let username: String
+    let sourceType: MusicSourceType
+    let baseURL: URL          // 形如 https://host:4533 (+ basePath), 不含 /rest
+    let username: String
     private let webPassword: String
     private let alternateTLSValidationHostname: String?
     private let salt: String
@@ -37,7 +37,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     private let apiVersion: String
     private let encodedPassword: String
     private var usesEncodedPassword: Bool
-    private let session: URLSession
+    let session: URLSession
     private let mediaSession: URLSession
     private var mediaTransportGeneration: UInt64 = 0
     private var resolvedMediaCacheURLs: [String: URL] = [:]
@@ -52,8 +52,8 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     private var verifiedRouteGeneration: UInt64?
     /// 服务端类型与 OpenSubsonic 能力 —— 从 ping 响应读。决定歌词走 OpenSubsonic
     /// `getLyricsBySongId`(Navidrome/Gonic)还是老 `getLyrics`(Airsonic 等非 OpenSubsonic)。
-    private var serverType: String?
-    private var isOpenSubsonic = false
+    var serverType: String?
+    var isOpenSubsonic = false
     /// Navidrome 网页接口的会话(管理员管用户用)。只在内存里,连接器换掉就没了。
     private var navidromeAdminSession: NavidromeAdmin.Session?
     /// Set by `scanSongs` when the catalogue moved while it was being paged.
@@ -67,7 +67,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     /// 用户在源设置里选了「不同步」的库(只对按库组织的 Navidrome 有意义)。
     private let excludedLibraryIDs: Set<String>
     /// 这一轮走查的库范围:读哪几个库、每张专辑在哪个库。每轮从头走时重取。
-    private var libraryScope: LibraryScope?
+    var libraryScope: LibraryScope?
     /// 上一次走查读过的库;扫描收尾时取走(`ServerLibraryListingConnector`)。
     private var observedLibraries: [ServerLibraryDescriptor]?
     private let albumCatalogStore: SubsonicAlbumCatalogStore?
@@ -84,7 +84,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     private var prefetchedSongPage: (path: String, offset: Int, size: Int, task: Task<[SubsonicChild], Error>)?
     private var songSearchRequestPageSizeLimit: Int?
 
-    private struct LibraryScope {
+    struct LibraryScope {
         /// nil = 不带 `musicFolderId`(读全部);空数组 = 全排除了。
         var includedLibraryIDs: [String]?
         /// 只有一个库时每首歌都在它里面,不必列专辑。
@@ -395,7 +395,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         // 连接已 ping 通, 退回一个代表整库的合成根即可让体检如实通过。
         try await connect()
         if let container: MusicFoldersContainer = try? await requestJSON("getMusicFolders"),
-           let folders = container.musicFolders?.musicFolder, !folders.isEmpty {
+           let folders = container.musicFolders?.musicFolder?.values, !folders.isEmpty {
             return folders.map { folder in
                 RemoteFileItem(
                     name: folder.name ?? "Music",
@@ -690,7 +690,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     }
 
     /// 先用缓存的会话,令牌过期(401)就重新登录一次再做。
-    private func withNavidromeAdmin<T>(
+    func withNavidromeAdmin<T>(
         _ body: (inout NavidromeAdmin.Session, URL, NavidromeAdmin.RequestDataLoader) async throws -> T
     ) async throws -> T {
         try await connect()
@@ -934,7 +934,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             guard let result = container.searchResult3 else {
                 throw SubsonicCompatibilityError.directCatalogUnavailable
             }
-            return result.song ?? []
+            return result.song?.values ?? []
         } catch let failure as HTTPResponseFailure where [404, 405, 410, 501].contains(failure.statusCode) {
             throw SubsonicCompatibilityError.directCatalogUnavailable
         } catch let SourceError.connectionFailed(message) where Self.isDirectCatalogUnavailable(message) {
@@ -1117,8 +1117,10 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
 
     // MARK: - Server libraries (Navidrome 多库)
 
-    /// 只有 Navidrome 按库组织(见 `MusicSourceType.organizesCatalogByServerLibrary`)。
-    private var organizesByLibrary: Bool { sourceType == .navidrome }
+    /// Navidrome（含通过通用 `.subsonic` 添加后握手识别出的 Navidrome）按库组织。
+    private var organizesByLibrary: Bool {
+        SubsonicSearch3Policy.organizesByServerLibrary(sourceType: sourceType, serverType: serverType)
+    }
 
     func fetchServerLibraries() async throws -> [ServerLibraryDescriptor] {
         try await connect()
@@ -1133,10 +1135,10 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
 
     private func musicFolderLibraries() async throws -> [ServerLibraryDescriptor] {
         let container: MusicFoldersContainer = try await requestJSON("getMusicFolders")
-        return (container.musicFolders?.musicFolder ?? []).map { folder in
+        return (container.musicFolders?.musicFolder?.values ?? []).map { folder in
             let name = folder.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return ServerLibraryDescriptor(
-                id: String(folder.id),
+                id: folder.id,
                 name: name.isEmpty ? "Music" : name,
                 kind: SubsonicLibraryScopePolicy.kind(forLibraryName: name)
             )
@@ -1144,7 +1146,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     }
 
     /// Resolve exclusions before songs; multi-library membership arrives with album metadata.
-    private func prepareLibraryScope(refreshing: Bool) async throws {
+    func prepareLibraryScope(refreshing: Bool) async throws {
         guard organizesByLibrary, refreshing || libraryScope == nil else { return }
         let libraries = try await musicFolderLibraries()
         let allIDs = libraries.map(\.id)
@@ -1275,7 +1277,10 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
 
     private func loadAlbumMetadata(preparationID: UUID) async throws {
         let scopes = albumScopes
-        let wideAlbums = serverType?.lowercased() == "navidrome"
+        let wideAlbums = SubsonicSearch3Policy.supportsWideAlbumSearch(
+            isOpenSubsonic: isOpenSubsonic,
+            serverType: serverType
+        )
         let cacheKey = Self.hash(([baseURL.absoluteString, username, wideAlbums ? "search3-albums-v3" : "albums-v3"] + scopes.sorted()).joined(separator: "\0"))
         let revision = catalogRevision
         let store = albumCatalogStore
@@ -1364,7 +1369,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
                 URLQueryItem(name: "albumOffset", value: String(offset))
             ] + folder)
             guard let result = container.searchResult3 else { throw SubsonicCompatibilityError.directCatalogUnavailable }
-            if let page = result.album {
+            if let page = result.album?.values {
                 albums = page
             } else if offset == 0 {
                 legacyAlbumSearchScopes.insert(scope)
@@ -2179,7 +2184,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     }
 
     /// 只有 OpenSubsonic 服务器能问; 问不到按不支持算, 照旧走 GET。
-    private func supportsFormPost() async -> Bool {
+    func supportsFormPost() async -> Bool {
         if let formPostSupport { return formPostSupport }
         var supported = false
         if isOpenSubsonic {
@@ -2191,7 +2196,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     }
 
     /// OpenSubsonic `formPost`: 认证参数照旧放在网址里, 其余参数放进表单, 长歌单也不会撑爆网址。
-    private func formPostResponseJSON<C: SubsonicResponseContainer>(_ method: String, form: [URLQueryItem]) async throws -> C {
+    func formPostResponseJSON<C: SubsonicResponseContainer>(_ method: String, form: [URLQueryItem]) async throws -> C {
         guard let url = buildRESTURL(method: method, query: []) else {
             throw SourceError.connectionFailed("Invalid URL for \(method)")
         }
@@ -2586,7 +2591,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
 
     // MARK: - Song construction
 
-    private func buildSong(
+    func buildSong(
         from child: SubsonicChild,
         album: AlbumSummary? = nil,
         recordsCatalogObservation: Bool = false
@@ -2621,11 +2626,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         // 专辑艺术家。真正全空的归一成 nil, 让 Primuse 走自己的"未知"处理,
         // 而不是显示字面量 "[Unknown Artist]"。专辑名同理。
         let sourceArtistNames = Self.distinctArtistNames(from: child.artists)
-        var sourceCredits = child.artists?.compactMap {
-            TrackArtistCredit(sourceArtistID: $0.id, name: Self.cleaned($0.name, unknown: "[Unknown Artist]"))
-        } ?? []
-        if sourceCredits.isEmpty, let primary = TrackArtistCredit(sourceArtistID: child.artistId,
-            name: Self.cleaned(child.artist, unknown: "[Unknown Artist]")) { sourceCredits = [primary] }
+        let sourceCredits = child.recordingArtistCredits
         let artist = Self.cleaned(child.displayArtist, unknown: "[Unknown Artist]")
             ?? (sourceArtistNames.count > 1
                 ? sourceArtistNames.joined(separator: "; ")
@@ -2724,17 +2725,6 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         )
     }
 
-    private static func distinctArtistNames(from artists: [SubsonicArtistID3]?) -> [String] {
-        artists?.compactMap {
-            cleaned($0.name, unknown: "[Unknown Artist]")
-        }.reduce(into: [String]()) { result, name in
-            guard !result.contains(where: {
-                $0.caseInsensitiveCompare(name) == .orderedSame
-            }) else { return }
-            result.append(name)
-        } ?? []
-    }
-
     private func libraryFolderLocation(
         for child: SubsonicChild,
         album: AlbumSummary? = nil
@@ -2816,7 +2806,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     /// 标识里带 `/`(避开 CachedArtworkView 把无 `/` 引用当作本地旧哈希文件名),
     /// 又不含 `://`(避开把它当成可直接下载的完整 URL), 因此走 connector 的
     /// `imageURL(for:)` 重新签发。
-    private func coverArtURLString(for coverArtID: String) -> String? {
+    func coverArtURLString(for coverArtID: String) -> String? {
         Self.coverRefPrefix + coverArtID
     }
 
@@ -3091,7 +3081,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         method.hasPrefix("get") || ["ping", "search", "search2", "search3"].contains(method)
     }
 
-    private func responseJSON<C: SubsonicResponseContainer>(
+    func responseJSON<C: SubsonicResponseContainer>(
         _ method: String,
         query: [URLQueryItem] = []
     ) async throws -> C {
@@ -3153,7 +3143,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         return envelope.subsonicResponse
     }
 
-    private func requestJSON<C: SubsonicResponseContainer>(_ method: String, query: [URLQueryItem] = []) async throws -> C {
+    func requestJSON<C: SubsonicResponseContainer>(_ method: String, query: [URLQueryItem] = []) async throws -> C {
         let container: C
         do {
             container = try await responseJSON(method, query: query)
@@ -3187,7 +3177,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         }
     }
 
-    private func validate(_ response: URLResponse) throws {
+    func validate(_ response: URLResponse) throws {
         do {
             try validateHTTPStatus(response)
         } catch let statusError as SubsonicHTTPStatusError {
@@ -3200,7 +3190,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
 
     /// 构造 `{baseURL}/rest/{method}.view?<auth>&<query>`。`.view` 后缀
     /// 在整个 Subsonic 家族通用(Navidrome 会自动剥离)。
-    private func buildRESTURL(method: String, query: [URLQueryItem]) -> URL? {
+    func buildRESTURL(method: String, query: [URLQueryItem]) -> URL? {
         let url = ProxyPrefixedBasePathPolicy.appending("rest/\(method).view", to: baseURL)
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         components.queryItems = authQueryItems() + query
@@ -3223,7 +3213,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         return items
     }
 
-    private func songID(from path: String) -> String? {
+    func songID(from path: String) -> String? {
         let last = (path as NSString).lastPathComponent
         guard last.isEmpty == false else { return nil }
         return (last as NSString).deletingPathExtension
@@ -3248,7 +3238,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     }
 
     /// 去掉空白; 空串或 Navidrome 占位符(如 "[Unknown Artist]")视作"无值"返回 nil。
-    private static func cleaned(_ value: String?, unknown: String) -> String? {
+    static func cleaned(_ value: String?, unknown: String) -> String? {
         guard let v = value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !v.isEmpty, v != unknown else { return nil }
         return v
@@ -3320,7 +3310,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         return SubsonicMediaFailure(error: delegate.error)
     }
 
-    private static func error(from error: SubsonicError?) -> SourceError {
+    static func error(from error: SubsonicError?) -> SourceError {
         guard let error else { return .connectionFailed("Subsonic request failed") }
         if error.code == 40 || error.code == 41 { return .authenticationFailed }
         return .connectionFailed(error.message ?? "Subsonic error \(error.code)")
@@ -3432,7 +3422,7 @@ private enum SubsonicCompatibilityError: Error {
     case catalogChangedDuringPagination
 }
 
-private struct SubsonicHTTPStatusError: Error {
+struct SubsonicHTTPStatusError: Error {
     let statusCode: Int
     var failure: HTTPResponseFailure? = nil
 }
@@ -3441,7 +3431,7 @@ private struct SubsonicHTTPStatusError: Error {
 
 /// 所有 `subsonic-response` 容器共有的应用层状态。`requestJSON` 据此统一校验:
 /// status != "ok" 即应用层失败(含认证 error 40/41), 抛错而非当作空结果。
-private protocol SubsonicResponseContainer: Decodable {
+protocol SubsonicResponseContainer: Decodable {
     var status: String { get }
     var error: SubsonicError? { get }
 }
@@ -3451,7 +3441,7 @@ private struct Envelope<C: Decodable>: Decodable {
     enum CodingKeys: String, CodingKey { case subsonicResponse = "subsonic-response" }
 }
 
-private struct SubsonicError: Decodable {
+struct SubsonicError: Decodable {
     let code: Int
     let message: String?
 }
@@ -3537,7 +3527,7 @@ private struct SubsonicScanStatus: Decodable {
     let error: String?
 }
 
-private struct GetSongContainer: SubsonicResponseContainer {
+struct GetSongContainer: SubsonicResponseContainer {
     let status: String
     let error: SubsonicError?
     let song: SubsonicChild?
@@ -3560,12 +3550,19 @@ private struct MusicFoldersContainer: SubsonicResponseContainer {
 }
 
 private struct MusicFolders: Decodable {
-    let musicFolder: [MusicFolder]?
+    let musicFolder: SubsonicStrictList<MusicFolder>?
 }
 
-private struct MusicFolder: Decodable {
-    let id: Int
+private struct MusicFolder: Decodable, Sendable {
+    let id: String
     let name: String?
+
+    enum CodingKeys: String, CodingKey { case id, name }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try SubsonicFlexibleValue.requiredString(c, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+    }
 }
 
 private struct AlbumListContainer: SubsonicResponseContainer {
@@ -3578,7 +3575,7 @@ private struct AlbumList2: Decodable {
     let album: [AlbumSummary]?
 }
 
-private struct SubsonicReleaseTypes: Decodable, Sendable {
+struct SubsonicReleaseTypes: Decodable, Sendable {
     let value: String?
 
     init(from decoder: Decoder) throws {
@@ -3590,7 +3587,7 @@ private struct SubsonicReleaseTypes: Decodable, Sendable {
     }
 }
 
-private struct AlbumSummary: Decodable, Sendable {
+struct AlbumSummary: Decodable, Sendable {
     var releaseTypes: SubsonicReleaseTypes?
     var version: OpenSubsonicAlbumVersion?
     let id: String
@@ -3599,6 +3596,26 @@ private struct AlbumSummary: Decodable, Sendable {
     var artists: [SubsonicArtistID3]?
     let coverArt: String?
     let created: String?
+    let year: Int?
+    let songCount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case releaseTypes, version, id, name, artist, artists, coverArt, created, year, songCount
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        releaseTypes = try c.decodeIfPresent(SubsonicReleaseTypes.self, forKey: .releaseTypes)
+        version = try c.decodeIfPresent(OpenSubsonicAlbumVersion.self, forKey: .version)
+        id = try SubsonicFlexibleValue.requiredString(c, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        artist = try c.decodeIfPresent(String.self, forKey: .artist)
+        artists = try c.decodeIfPresent(SubsonicStrictList<SubsonicArtistID3>.self, forKey: .artists)?.values
+        coverArt = SubsonicFlexibleValue.optionalString(c, forKey: .coverArt)
+        created = try c.decodeIfPresent(String.self, forKey: .created)
+        year = SubsonicFlexibleValue.optionalInt(c, forKey: .year)
+        songCount = SubsonicFlexibleValue.optionalInt(c, forKey: .songCount)
+    }
 }
 
 /// 专辑评分只解这两个字段,不动整库走查用的 `AlbumSummary`:哪个服务器把评分写成了
@@ -3624,7 +3641,7 @@ private struct RatedAlbumContainer: SubsonicResponseContainer {
     let album: RatedAlbumSummary?
 }
 
-private struct AlbumContainer: SubsonicResponseContainer {
+struct AlbumContainer: SubsonicResponseContainer {
     let status: String
     let error: SubsonicError?
     let album: AlbumWithSongs?
@@ -3637,14 +3654,8 @@ private struct Search3Container: SubsonicResponseContainer {
 }
 
 private struct SearchResult3: Decodable {
-    let album: [AlbumSummary]?
-    let song: [SubsonicChild]?
-}
-
-private struct Search2Container: SubsonicResponseContainer {
-    let status: String
-    let error: SubsonicError?
-    let searchResult2: SearchResult3?
+    let album: SubsonicStrictList<AlbumSummary>?
+    let song: SubsonicStrictList<SubsonicChild>?
 }
 
 private struct ArtistInfoContainer: SubsonicResponseContainer {
@@ -3687,15 +3698,41 @@ private struct ArtistContainer: SubsonicResponseContainer {
     let artist: SubsonicArtistID3?
 }
 
-private struct AlbumWithSongs: Decodable, Sendable {
+struct AlbumWithSongs: Decodable, Sendable {
     let releaseTypes: SubsonicReleaseTypes?
     let version: OpenSubsonicAlbumVersion?
     let id: String?
+    let name: String?
+    let artist: String?
+    let coverArt: String?
+    let created: String?
+    let year: Int?
     let songCount: Int?
     let song: [SubsonicChild]?
     let artistId: String?
     let artists: [SubsonicArtistID3]?
     let isCompilation: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case releaseTypes, version, id, name, artist, coverArt, created, year, songCount, song, artistId, artists, isCompilation
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        releaseTypes = try c.decodeIfPresent(SubsonicReleaseTypes.self, forKey: .releaseTypes)
+        version = try c.decodeIfPresent(OpenSubsonicAlbumVersion.self, forKey: .version)
+        id = SubsonicFlexibleValue.optionalString(c, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        artist = try c.decodeIfPresent(String.self, forKey: .artist)
+        coverArt = SubsonicFlexibleValue.optionalString(c, forKey: .coverArt)
+        created = try c.decodeIfPresent(String.self, forKey: .created)
+        year = SubsonicFlexibleValue.optionalInt(c, forKey: .year)
+        songCount = SubsonicFlexibleValue.optionalInt(c, forKey: .songCount)
+        song = try c.decodeIfPresent(SubsonicStrictList<SubsonicChild>.self, forKey: .song)?.values
+        artistId = SubsonicFlexibleValue.optionalString(c, forKey: .artistId)
+        artists = try c.decodeIfPresent(SubsonicStrictList<SubsonicArtistID3>.self, forKey: .artists)?.values
+        isCompilation = SubsonicFlexibleValue.optionalBool(c, forKey: .isCompilation)
+    }
 }
 
 private struct LegacyAlbumResult: Sendable {
@@ -3705,8 +3742,9 @@ private struct LegacyAlbumResult: Sendable {
 }
 
 /// Subsonic "Child" 元素(歌曲)。字段名遵循 Subsonic/OpenSubsonic 规范。
-private struct SubsonicChild: Decodable, Sendable {
+struct SubsonicChild: Decodable, Sendable {
     let id: String
+    let isDir: Bool?
     let version: OpenSubsonicAlbumVersion?
     let isExternal: Bool?
     let title: String?
@@ -3740,11 +3778,55 @@ private struct SubsonicChild: Decodable, Sendable {
     let bitDepth: Int?
     let channelCount: Int?
     let replayGain: SubsonicReplayGain?
+
+    enum CodingKeys: String, CodingKey {
+        case id, isDir, version, isExternal, title, album, artist, displayArtist, artists
+        case displayAlbumArtist, albumArtists, albumId, artistId, track, discNumber, year
+        case genre, genres, coverArt, size, suffix, duration, bitRate, path, isVideo
+        case created, playCount, played, userRating, samplingRate, bitDepth, channelCount, replayGain
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try SubsonicFlexibleValue.requiredString(c, forKey: .id)
+        isDir = SubsonicFlexibleValue.optionalBool(c, forKey: .isDir)
+        version = try c.decodeIfPresent(OpenSubsonicAlbumVersion.self, forKey: .version)
+        isExternal = SubsonicFlexibleValue.optionalBool(c, forKey: .isExternal)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        album = try c.decodeIfPresent(String.self, forKey: .album)
+        artist = try c.decodeIfPresent(String.self, forKey: .artist)
+        displayArtist = try c.decodeIfPresent(String.self, forKey: .displayArtist)
+        artists = try c.decodeIfPresent(SubsonicStrictList<SubsonicArtistID3>.self, forKey: .artists)?.values
+        displayAlbumArtist = try c.decodeIfPresent(String.self, forKey: .displayAlbumArtist)
+        albumArtists = try c.decodeIfPresent(SubsonicStrictList<SubsonicArtistID3>.self, forKey: .albumArtists)?.values
+        albumId = SubsonicFlexibleValue.optionalString(c, forKey: .albumId)
+        artistId = SubsonicFlexibleValue.optionalString(c, forKey: .artistId)
+        track = SubsonicFlexibleValue.optionalInt(c, forKey: .track)
+        discNumber = SubsonicFlexibleValue.optionalInt(c, forKey: .discNumber)
+        year = SubsonicFlexibleValue.optionalInt(c, forKey: .year)
+        genre = try c.decodeIfPresent(String.self, forKey: .genre)
+        genres = try c.decodeIfPresent(ServerGenreList.self, forKey: .genres)
+        coverArt = SubsonicFlexibleValue.optionalString(c, forKey: .coverArt)
+        size = SubsonicFlexibleValue.optionalInt64(c, forKey: .size)
+        suffix = try c.decodeIfPresent(String.self, forKey: .suffix)
+        duration = SubsonicFlexibleValue.optionalInt(c, forKey: .duration)
+        bitRate = SubsonicFlexibleValue.optionalInt(c, forKey: .bitRate)
+        path = try c.decodeIfPresent(String.self, forKey: .path)
+        isVideo = SubsonicFlexibleValue.optionalBool(c, forKey: .isVideo)
+        created = try c.decodeIfPresent(String.self, forKey: .created)
+        playCount = SubsonicFlexibleValue.optionalInt(c, forKey: .playCount)
+        played = try c.decodeIfPresent(String.self, forKey: .played)
+        userRating = SubsonicFlexibleValue.optionalInt(c, forKey: .userRating)
+        samplingRate = SubsonicFlexibleValue.optionalInt(c, forKey: .samplingRate)
+        bitDepth = SubsonicFlexibleValue.optionalInt(c, forKey: .bitDepth)
+        channelCount = SubsonicFlexibleValue.optionalInt(c, forKey: .channelCount)
+        replayGain = try c.decodeIfPresent(SubsonicReplayGain.self, forKey: .replayGain)
+    }
 }
 
 /// OpenSubsonic `replayGain`。Navidrome 只给扫到的那几项，其余省略；
 /// 写坏的值当作没有，不让整首歌解码失败。
-private struct SubsonicReplayGain: Decodable, Sendable {
+struct SubsonicReplayGain: Decodable, Sendable {
     let trackGain: Double?
     let trackPeak: Double?
     let albumGain: Double?
@@ -3776,7 +3858,7 @@ private struct SubsonicReplayGain: Decodable, Sendable {
     }
 }
 
-private struct SubsonicArtistID3: Decodable, Sendable {
+struct SubsonicArtistID3: Decodable, Sendable {
     let id: String?
     let name: String?
     let coverArt: String?
@@ -3787,6 +3869,14 @@ private struct SubsonicArtistID3: Decodable, Sendable {
         case name
         case coverArt
         case artistImageURL = "artistImageUrl"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = SubsonicFlexibleValue.optionalString(c, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        coverArt = SubsonicFlexibleValue.optionalString(c, forKey: .coverArt)
+        artistImageURL = try c.decodeIfPresent(String.self, forKey: .artistImageURL)
     }
 }
 
@@ -4346,182 +4436,3 @@ extension SubsonicSource: ServerRatingObservingConnector {
 }
 
 extension SubsonicSource: ServerAlbumRatingConnector {}
-
-// MARK: - Navidrome 管理员(#148)
-
-extension SubsonicSource: ServerAdminConnector {
-    private func mapNavidromeFailure<T>(_ body: () async throws -> T) async throws -> T {
-        do {
-            return try await body()
-        } catch let failure as NavidromeAdmin.Failure {
-            switch failure {
-            case .unavailable: throw ServerAdmin.Failure.unavailable
-            case .notAdmin: throw ServerAdmin.Failure.notAdmin
-            case .authenticationFailed: throw ServerAdmin.Failure.authenticationFailed
-            case .accountMismatch: throw ServerAdmin.Failure.accountMismatch
-            case .invalidResponse: throw ServerAdmin.Failure.invalidResponse
-            case .rejected(_, let message):
-                if message?.contains("unique") == true { throw ServerAdmin.Failure.duplicateName }
-                throw ServerAdmin.Failure.rejected(message)
-            }
-        }
-    }
-
-    func serverAdminAccess() async throws -> ServerAdmin.Access? {
-        do {
-            return try await mapNavidromeFailure {
-                try await withNavidromeAdmin { session, _, _ in
-                    ServerAdmin.Access(
-                        userID: session.userID, username: session.username, isAdmin: session.isAdmin,
-                        editsDisplayName: true, editsEmail: true
-                    )
-                }
-            }
-        } catch ServerAdmin.Failure.unavailable {
-            return nil
-        }
-    }
-
-    func serverAdminUsers() async throws -> [ServerAdmin.User] {
-        try await mapNavidromeFailure {
-            try await withNavidromeAdmin { session, url, load in
-                try await NavidromeAdmin.users(baseURL: url, session: &session, load: load).map { user in
-                    ServerAdmin.User(
-                        id: user.id, userName: user.userName,
-                        displayName: user.name, email: user.email,
-                        isAdmin: user.isAdmin,
-                        lastSeenAt: user.lastAccessAt ?? user.lastLoginAt,
-                        libraryIDs: user.libraries.map { $0.map { String($0.id) } }
-                    )
-                }
-            }
-        }
-    }
-
-    func serverAdminLibraries() async throws -> [ServerAdmin.Library]? {
-        try await mapNavidromeFailure {
-            try await withNavidromeAdmin { session, url, load in
-                try await NavidromeAdmin.libraries(baseURL: url, session: &session, load: load)?.map {
-                    ServerAdmin.Library(id: String($0.id), name: $0.name, songCount: $0.totalSongs)
-                }
-            }
-        }
-    }
-
-    func createServerAdminUser(_ draft: ServerAdmin.Draft) async throws {
-        try await mapNavidromeFailure {
-            try await withNavidromeAdmin { session, url, load in
-                let created = try await NavidromeAdmin.createUser(
-                    NavidromeAdmin.NewUser(
-                        userName: draft.userName,
-                        name: draft.displayName.isEmpty ? draft.userName : draft.displayName,
-                        email: draft.email, password: draft.password ?? "", isAdmin: draft.isAdmin
-                    ),
-                    baseURL: url, session: &session, load: load
-                )
-                // 管理员能看全部媒体库,不用分配。
-                if let ids = draft.libraryIDs?.compactMap(Int.init), !draft.isAdmin {
-                    try await NavidromeAdmin.setLibraries(ids, forUser: created.id, baseURL: url, session: &session, load: load)
-                }
-            }
-        }
-    }
-
-    func updateServerAdminUser(id: String, _ draft: ServerAdmin.Draft) async throws {
-        try await mapNavidromeFailure {
-            try await withNavidromeAdmin { session, url, load in
-                let user = NavidromeAdmin.User(
-                    id: id, userName: draft.userName,
-                    name: draft.displayName.isEmpty ? draft.userName : draft.displayName,
-                    email: draft.email, isAdmin: draft.isAdmin
-                )
-                try await NavidromeAdmin.updateUser(user, newPassword: draft.password, baseURL: url, session: &session, load: load)
-                if let ids = draft.libraryIDs?.compactMap(Int.init), !draft.isAdmin {
-                    try await NavidromeAdmin.setLibraries(ids, forUser: id, baseURL: url, session: &session, load: load)
-                }
-            }
-        }
-    }
-
-    func deleteServerAdminUser(id: String) async throws {
-        try await mapNavidromeFailure {
-            try await withNavidromeAdmin { session, url, load in
-                try await NavidromeAdmin.deleteUser(id: id, baseURL: url, session: &session, load: load)
-            }
-        }
-    }
-}
-
-extension SubsonicSource: ServerSongSearchingConnector {
-    func searchServerSongs(query: String, limit: Int) async throws -> [Song] {
-        guard let trimmed = ServerSearchAvailabilityPolicy.normalizedQuery(query) else { return [] }
-        let capped = max(1, min(limit, SubsonicCatalogPagingPolicy.pageSize))
-        try await connect()
-        try? await prepareLibraryScope(refreshing: false)
-
-        let folderIDs: [String?]
-        if let included = libraryScope?.includedLibraryIDs {
-            if included.isEmpty { return [] }
-            folderIDs = included.map(Optional.some)
-        } else { folderIDs = [nil] }
-
-        var songs: [Song] = []
-        var seenIDs = Set<String>()
-        for folderID in folderIDs {
-            try Task.checkCancellation()
-            let remaining = capped - songs.count
-            guard remaining > 0 else { break }
-            let children = try await requestSearchSongs(query: trimmed, limit: remaining, musicFolderID: folderID)
-            for child in children {
-                guard seenIDs.insert(child.id).inserted else { continue }
-                songs.append(buildSong(from: child))
-                if songs.count >= capped { break }
-            }
-        }
-        return songs
-    }
-
-    private func requestSearchSongs(query: String, limit: Int, musicFolderID: String?) async throws -> [SubsonicChild] {
-        var items = [
-            URLQueryItem(name: "query", value: query),
-            URLQueryItem(name: "artistCount", value: "0"),
-            URLQueryItem(name: "albumCount", value: "0"),
-            URLQueryItem(name: "songCount", value: String(limit)),
-            URLQueryItem(name: "songOffset", value: "0"),
-        ]
-        if let musicFolderID { items.append(URLQueryItem(name: "musicFolderId", value: musicFolderID)) }
-        do {
-            let container: Search3Container = try await requestJSON("search3", query: items)
-            if let songs = container.searchResult3?.song { return songs }
-            if container.searchResult3 != nil { return [] }
-        } catch is CancellationError { throw CancellationError() }
-        catch SourceError.authenticationFailed { throw SourceError.authenticationFailed }
-        catch {}
-        let fallback: Search2Container = try await requestJSON("search2", query: items)
-        return fallback.searchResult2?.song ?? []
-    }
-}
-
-extension SubsonicSource: ServerSongPathProvidingConnector {
-    func fetchServerFilePath(for path: String) async throws -> String? {
-        guard let id = songID(from: path) else { return nil }
-        try await connect()
-        let response: GetSongContainer = try await requestJSON("getSong", query: [URLQueryItem(name: "id", value: id)])
-        return SongPathPresentationPolicy.providerPath(response.song?.path)
-    }
-}
-
-extension SubsonicSource {
-    func fetchNowPlaying() async throws -> [ServerNowPlayingEntry] {
-        try await connect()
-        guard let url = buildRESTURL(method: "getNowPlaying", query: []) else {
-            throw SourceError.connectionFailed("Invalid URL for getNowPlaying")
-        }
-        let executor = ServerRequestScheduler.shared.executor(baseURL: baseURL, account: "subsonic:" + username)
-        let (data, response) = try await executor.execute(replay: .idempotent) { [session] in
-            try await TrustedHTTPTransport.data(from: url, session: session)
-        }
-        try validate(response)
-        return try ServerNowPlayingParser.parse(data: data)
-    }
-}

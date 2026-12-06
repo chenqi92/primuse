@@ -14,7 +14,6 @@ Primuse/Services/AppleMusic/NowPlayingLibraryActions.swift	SongLibraryNavigation
 Primuse/Services/Audio/AudioEngine.swift	AudioEngine	1
 Primuse/Services/Audio/AudioOutputDeviceManager.swift	AudioOutputDeviceManager	12
 Primuse/Services/Audio/AudioPlayerService+ListeningSpaces.swift	QueueBookmarkStore	7
-Primuse/Services/Audio/AudioPlayerService+SmartSpeed.swift	SpokenWordSmartSpeedSavings	6
 Primuse/Services/Audio/AudioPlayerService.swift	AudioPlayerService	32
 Primuse/Services/Audio/AudioVisualizerService.swift	AudioVisualizerService	11
 Primuse/Services/Audio/MusicVideoCompatibilityConverter.swift	MusicVideoPreparationStatus	5
@@ -50,13 +49,11 @@ Primuse/Services/Sharing/ListeningShareService.swift	ListeningShareCoordinator	6
 Primuse/Services/Sources/JellyfinSourceCreationTransaction.swift	MediaServerSourceCreationTransaction	4
 Primuse/Services/Sources/NetworkDiscoveryService.swift	NetworkDiscoveryService	9
 Primuse/Services/Sources/SSLTrustStore.swift	AppAlertCoordinator	10
-Primuse/Services/Sources/ServerSongSearchService.swift	ServerSongSearchService	7
 Primuse/Services/Sources/SourceManager.swift	OfflineAudioSnapshotEntry	1
 Primuse/Services/Stats/ListeningMoodStore.swift	ListeningMoodStore	9
 Primuse/Services/Stats/YearlyReportArtworkService.swift	YearlyReportArtworkService	8
 Primuse/Services/ThemeColorSettings.swift	ThemeColorSettings	16
 Primuse/Services/Watch/WatchFileTransferService.swift	WatchFileTransferService	12
-Primuse/Utilities/NetworkMonitor.swift	NetworkMonitor	8
 Primuse/Views/Components/BatchSelection/SongSelectionModel.swift	SongSelectionGroupMembership	1
 Primuse/Views/Components/BatchSelection/SongSelectionModel.swift	SongSelectionMembership	1
 Primuse/Views/Components/FloatingInputPanelClearance.swift	KeyboardFrameTracker	2
@@ -74,10 +71,8 @@ Primuse/Views/Home/HomeFoldersSection.swift	HomeFolderCacheAction	2
 Primuse/Views/Home/HomeForYouSection.swift	HomeForYouAIFeed	13
 Primuse/Views/Home/HomeHeroCardAppearance.swift	HomeHeroCardAppearanceStore	3
 Primuse/Views/Home/HomeView.swift	HomeView.Model	3
-Primuse/Views/Library/AlbumGridView+Catalog.swift	LibraryCatalogBrowseList	3
 Primuse/Views/Library/LibraryOrganizationViews.swift	LibraryReleaseCategoryIndex	4
 Primuse/Views/Library/LibrarySectionRail.swift	LibrarySectionRailState	13
-Primuse/Views/Library/LibraryView+Catalog.swift	GenreCatalogList	5
 Primuse/Views/Library/LibraryView.swift	LibraryStartupPlaybackCoordinator	9
 Primuse/Views/Library/SongListView.swift	SongListLocation	7
 Primuse/Views/Library/SongListView.swift	SongListPositionModel	1
@@ -89,7 +84,6 @@ Primuse/Views/Mac/MacContentView.swift	MacSystemActivityRouter	8
 Primuse/Views/Mac/MacHomeView.swift	MacHomeView.Model	1
 Primuse/Views/Mac/MacRoute.swift	MacRouteSwitch	2
 Primuse/Views/Mac/MacSettingsView.swift	MacSettingsNavigationModel	2
-Primuse/Views/Mac/MacSongTableLayout.swift	MacSongTableLayout	13
 Primuse/Views/NowPlaying/ImmersiveStageScenery.swift	ImmersiveDiscPosition	7
 Primuse/Views/NowPlaying/MiniPlayerView.swift	NowPlayingCollapseSignal	2
 Primuse/Views/NowPlaying/NowPlayingView.swift	NowPlayingSurfaceMotion	1
@@ -121,7 +115,6 @@ PrimuseTV/Audio/TVReplayGain.swift	TVReplayGainSettings	1
 PrimuseTV/Model/TVArtwork.swift	TVArtworkRefresh	3
 PrimuseTV/Services/TVLyricsRomanizationController.swift	TVLyricsRomanizationController	4
 PrimuseTV/Services/TVPlayerBackdropResolver.swift	TVPlayerBackdropResolver	13
-PrimuseTV/Services/TVServerSearchCatalog.swift	TVServerSearchCatalog	5
 PrimuseTV/Views/TVAppleMusicCatalog.swift	TVAppleMusicCatalog	13
 PrimuseTV/Views/TVMedleySettingsView.swift	TVMedleyNetworkState	1
 PrimuseTV/Views/TVNowPlayingView.swift	TVInteractionClock	2

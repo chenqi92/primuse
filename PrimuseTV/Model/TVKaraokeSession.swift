@@ -454,7 +454,8 @@ extension TVKaraokeSession {
     }
 
     private func buildStageLines() {
-        stageLyrics = KaraokeLyricsSnapshot(lines: lyrics, onsets: vocalOnsets, overlay: appliedWordOverlay)
+        let allowsInference = KaraokeLyricsSnapshot.requiresWordTimingInference(lyrics)
+        stageLyrics = KaraokeLyricsSnapshot(lines: lyrics, onsets: allowsInference ? vocalOnsets : nil, overlay: allowsInference ? appliedWordOverlay : nil)
     }
 
     /// Consumes the unified `WordLyricsAlignmentService` overlay on Apple TV
@@ -462,8 +463,7 @@ extension TVKaraokeSession {
     private func updateUnifiedWordTiming() {
         let source = isInstrumentalFile ? pairedOriginal : currentSong
         guard let source,
-              !lyrics.isEmpty,
-              lyrics.contains(where: { $0.isSynchronized && !$0.isWordLevel }) else { return }
+              KaraokeLyricsSnapshot.requiresWordTimingInference(lyrics) else { return }
         let service = WordLyricsAlignmentService.shared
         let overlay = service.overlay(for: source, lines: lyrics)
         if overlay != appliedWordOverlay {
@@ -488,6 +488,7 @@ extension TVKaraokeSession {
 
     private func inferWordTiming(from track: TVKaraokeStemTrack) {
         cancelWordTiming()
+        guard KaraokeLyricsSnapshot.requiresWordTimingInference(lyrics) else { return }
         let generation = wordTimingGeneration
         wordTimingTask = Task { @MainActor [weak self] in
             let onsets = await Task.detached(priority: .utility) {

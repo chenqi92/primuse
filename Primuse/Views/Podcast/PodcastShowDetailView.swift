@@ -20,6 +20,10 @@ struct PodcastShowDetailView: View {
     @State private var loadError: String?
     @State private var pendingInsecureHost: String?
     @State private var filter: PodcastEpisodeFilter = .all
+    @State private var searchText = ""
+    /// 由后台搜索索引防抖计算出的命中单集 ID；搜索框为空时为 nil（不做搜索过滤）。
+    @State private var matchedSearchEpisodeIDs: Set<String>?
+    @State private var searchEngine = PodcastEpisodeSearchEngine()
     @State private var expandsSummary = false
     @State private var showsSettings = false
     @State private var shareSelection: ListeningShareSelection?
@@ -88,16 +92,37 @@ struct PodcastShowDetailView: View {
 
     // MARK: - Content
 
+    private struct ShowSearchKey: Equatable {
+        let showID: String
+        let version: PodcastEpisodeSearchVersion
+        let query: String
+    }
+
     private func content(_ show: PodcastShow) -> some View {
         let all = store.episodes(forShowID: show.id)
+        let searchKey = PodcastEpisodeSearchPolicy.tokens(from: searchText).isEmpty ? nil : ShowSearchKey(
+            showID: show.id, version: store.episodeSearchVersion(for: show), query: searchText
+        )
+        let searchMatches = searchKey == nil ? nil : matchedSearchEpisodeIDs
         let ordered = PodcastEpisodeListPolicy.ordered(all, order: show.effectiveEpisodeOrder)
-        let visible = ordered.filter { filter.includes(store.state(for: $0)) }
+        let visible = ordered.filter { episode in
+            filter.includes(store.state(for: episode)) && (searchMatches?.contains(episode.id) ?? true)
+        }
         let groups = PodcastEpisodeListPolicy.seasonGroups(visible, order: show.effectiveEpisodeOrder)
         return List {
             Section {
                 #if os(macOS)
-                PodcastInlineBackButton()
-                    .listRowSeparator(.hidden)
+                HStack(spacing: 12) {
+                    PodcastInlineBackButton()
+                    Spacer()
+                    MacSheetSearchField(
+                        text: $searchText,
+                        prompt: Text("podcast_search_episodes_prompt"),
+                        tint: tint
+                    )
+                    .frame(maxWidth: 260)
+                }
+                .listRowSeparator(.hidden)
                 #endif
                 header(show, episodes: all)
                     .listRowSeparator(.hidden)
@@ -135,10 +160,33 @@ struct PodcastShowDetailView: View {
         .podcastPushedPageChrome()
         #if os(iOS)
         .navigationTitle(show.title)
+        .searchable(text: $searchText, prompt: Text("podcast_search_episodes_prompt"))
         #endif
         .refreshable {
             if store.isSubscribed(show.id) { await store.refresh(showID: show.id) }
         }
+        .task(id: searchKey) {
+            guard let searchKey else {
+                matchedSearchEpisodeIDs = nil
+                await searchEngine.discardIndex()
+                return
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(150))
+            } catch {
+                return
+            }
+            guard let currentShow = store.show(id: searchKey.showID),
+                  store.episodeSearchVersion(for: currentShow) == searchKey.version else { return }
+            let currentEpisodes = store.episodes(forShowID: searchKey.showID)
+            let source = PodcastEpisodeSearchSource(version: searchKey.version, episodes: currentEpisodes)
+            let matches = await searchEngine.matchingEpisodeIDs(
+                sources: [searchKey.showID: source], query: searchKey.query, limit: currentEpisodes.count
+            )
+            guard !Task.isCancelled else { return }
+            matchedSearchEpisodeIDs = Set(matches)
+        }
+        .releasesPodcastSearchIndex(searchEngine)
         .sheet(item: $shareSelection) { ListeningShareExportView(selection: $0) }
         .sheet(isPresented: $showsSettings) {
             NavigationStack { PodcastShowSettingsView(showID: show.id) }

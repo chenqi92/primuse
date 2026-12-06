@@ -44,9 +44,7 @@ struct RadioPreviewScreen: View {
         let showsVolume = showsVolumeBar && layout.showsVolumeBar
         let scale = PlayerAppearancePreferences.artworkCardScale(cardScale, style: artworkStyleRawValue)
         let logoSide = NowPlayingArtworkCardSize.radioRegionSide(in: size, scale: scale)
-        // 和播放页一样只在 iPhone 竖屏上铺满。
-        let fullBleedLogo = canvas.isPhone
-            && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .fullBleed
+        let fullBleedLogo = PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .fullBleed
 
         ZStack {
             PreviewPlayerBackdrop(song: nil)
@@ -68,7 +66,7 @@ struct RadioPreviewScreen: View {
                     }
                     .padding(EdgeInsets(top: 0, leading: -canvas.artworkBleedLeading, bottom: 0,
                                         trailing: -canvas.artworkBleedTrailing))
-                    .frame(maxHeight: size.width)
+                    .frame(maxHeight: canvas.isPhone ? size.width : min(size.width, size.height * 0.55))
                     .layoutPriority(1)
                     .accessibilityHidden(true)
                 } else {

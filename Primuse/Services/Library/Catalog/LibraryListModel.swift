@@ -175,6 +175,8 @@ final class LibraryListModel<Query: LibraryListQuery> {
     private(set) var listGeneration: UInt64 = 0
     /// 有新的一页物化好了就加一。
     private(set) var loadedGeneration: UInt64 = 0
+    /// 任意分页写入 `loaded` 时加一（供按物化窗口派生的探针订阅，不触发已渲染行重绘）。
+    private(set) var materializedGeneration: UInt64 = 0
     private(set) var lastError: String?
 
     @ObservationIgnored private let reader: LibraryCatalogReader
@@ -227,6 +229,35 @@ extension LibraryListModel {
         listenerID = nil
         reloadTask?.cancel()
         reloadTask = nil
+    }
+
+    var rowsRevision: Int64 { rows.revision }
+
+    /// 离开页面休眠:停掉监听与在途分页请求,已物化项修剪到仅保留首屏前 `maxItems` 条,不占额外内存。
+    func parkKeepingFirstPage(maxItems: Int = 64) {
+        deactivate()
+        for (_, task) in pageTasks { task.cancel() }
+        pageTasks.removeAll()
+        focusIndex = 0
+        let keepLimit = max(0, min(maxItems, rows.ids.count))
+        if loaded.count > keepLimit {
+            let keepIDs = Set(rows.ids.prefix(keepLimit))
+            loaded = loaded.filter { keepIDs.contains($0.key) }
+        }
+        requestedPages.removeAll()
+        missedPages.removeAll()
+    }
+
+    /// 从休眠槽恢复:目录修订号未变时只挂回监听、不重查 SQLite;变过则在后台静默对账。
+    func resumeFromPark() {
+        let unchanged = !isLoading
+            && lastError == nil
+            && revisions?.isReadable == true
+            && revisions?.catalogRevision == rows.revision
+        activate(initialReload: !unchanged)
+        if requestedPages.isEmpty && !rows.ids.isEmpty {
+            prefetch(around: focusIndex)
+        }
     }
 
     /// 第 `index` 行的行号(歌曲)或键(专辑、艺人)。
@@ -399,6 +430,9 @@ extension LibraryListModel {
                 return
             }
             for (rowid, item) in items { self.loaded[rowid] = item }
+            if !items.isEmpty {
+                self.materializedGeneration &+= 1
+            }
             if self.missedPages.remove(page) != nil {
                 self.loadedGeneration &+= 1
             }

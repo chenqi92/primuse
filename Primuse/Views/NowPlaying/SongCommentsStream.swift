@@ -14,6 +14,7 @@ struct SongCommentsToolbarBar: View {
     let appearance: NowPlayingAppearance?
     let onSelectSort: (SongCommentSort) -> Void
     let onSelectServer: (String?) -> Void
+    var onManageServers: (() -> Void)? = nil
 
     @Namespace private var sortPillNamespace
     @Environment(\.nowPlayingCarouselTapGuard) private var tapGuard
@@ -84,6 +85,12 @@ struct SongCommentsToolbarBar: View {
                             }
                         }
                     }
+                    if let onManageServers {
+                        Divider()
+                        Button(action: onManageServers) {
+                            Label("comments_service_title", systemImage: "slider.horizontal.3")
+                        }
+                    }
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "server.rack")
@@ -100,6 +107,18 @@ struct SongCommentsToolbarBar: View {
                     .background(primaryColor.opacity(appearance == nil ? 0.07 : 0.11), in: Capsule())
                 }
                 .buttonStyle(.plain)
+            } else if let onManageServers {
+                Button {
+                    tapGuard.perform(onManageServers)
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(secondaryColor)
+                        .frame(width: 28, height: 28)
+                        .background(primaryColor.opacity(appearance == nil ? 0.07 : 0.11), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("comments_service_title"))
             }
         }
         .nowPlayingCarouselHorizontalRegion()

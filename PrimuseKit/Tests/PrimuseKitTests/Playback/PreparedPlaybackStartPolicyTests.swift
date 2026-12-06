@@ -45,6 +45,30 @@ struct PreparedPlaybackStartPolicyTests {
         #expect(verdict(epochCurrent: false) == .discard("source reconnected"))
         #expect(verdict(cache: false) == .discard("cache setting changed"))
         #expect(verdict(age: PreparedPlaybackStartPolicy.maximumAge + 1) == .discard("expired"))
+        #expect(PreparedPlaybackStartPolicy.verdict(
+            prepared: song,
+            requested: song,
+            preparedNetworkGeneration: 4,
+            currentNetworkGeneration: 4,
+            streamEpochIsCurrent: true,
+            preparedWithAudioCache: true,
+            audioCacheEnabled: true,
+            age: 5,
+            preparedOpeningSkip: 12,
+            requestedOpeningSkip: 12
+        ) == .adopt)
+        #expect(PreparedPlaybackStartPolicy.verdict(
+            prepared: song,
+            requested: song,
+            preparedNetworkGeneration: 4,
+            currentNetworkGeneration: 4,
+            streamEpochIsCurrent: true,
+            preparedWithAudioCache: true,
+            audioCacheEnabled: true,
+            age: 5,
+            preparedOpeningSkip: 12,
+            requestedOpeningSkip: 0
+        ) == .discard("opening position changed"))
     }
 
     @Test("Only streamed songs decoded from the top are prepared")

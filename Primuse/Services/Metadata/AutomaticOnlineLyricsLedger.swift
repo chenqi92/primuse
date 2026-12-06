@@ -91,10 +91,12 @@ enum AutomaticOnlineLyricsGate {
     static func allowsAutomaticFetch(settings: ScraperSettings) -> Bool {
         guard settings.autoFetchOnlineLyrics else { return false }
         let hasLyricsServers = !LyricsAPIServerSettings.load().servers.isEmpty
+        let hasOpenSubsonicTargets = OpenSubsonicScraperTargetResolver.hasUsableTargets()
         return settings.enabledSources.contains { config in
             guard config.type.supportsLyrics else { return false }
             // 歌词服务器源开着但一个地址都没填，等于没有。
             if config.type == .lyricsServer { return hasLyricsServers }
+            if config.type == .openSubsonic { return hasOpenSubsonicTargets }
             return true
         }
     }

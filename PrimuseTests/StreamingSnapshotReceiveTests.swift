@@ -262,6 +262,35 @@ final class StreamingSnapshotReceiveTests: XCTestCase {
 
     // MARK: - 4. Streaming catalog import + portable artwork restoration
 
+    /// 在电视上清除过的源(还在音乐源列表里,歌已经删了):装快照时它的歌不随整库回来,局域网来的也不整份拒收。
+    func testTVPayloadInstallDropsSongsOfSourcesClearedOnTheTV() throws {
+        let dest = rootDirectory.appendingPathComponent("tv-cleared", isDirectory: true)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        let kept = MusicSource(id: "nas-kept", name: "NAS", type: .webdav)
+        let cleared = MusicSource(id: "nas-cleared", name: "Old NAS", type: .webdav)
+        let songs = (0..<6).map { Self.makeSong(index: $0, sourceID: kept.id) }
+            + (10..<15).map { Self.makeSong(index: $0, sourceID: cleared.id) }
+        let payload = LANSyncPayload(
+            libraryGz: try XCTUnwrap(LibrarySnapshotSync.gzip(Self.encodeSnapshot(MusicLibrary.Snapshot(songs: songs, playlists: [])))),
+            sourcesGz: try XCTUnwrap(LibrarySnapshotSync.gzip(LibrarySnapshotSync.makeSnapshotEncoder().encode([kept, cleared])))
+        )
+        let sync = LibrarySnapshotSync.shared
+        for fromCloud in [false, true] {
+            let plan = try XCTUnwrap(sync.prepareTVPayloadInstall(
+                payload, credentialReference: nil, fromCloud: fromCloud, excludedSourceIDs: [cleared.id],
+                localSources: [kept, cleared], hasExistingRadioStations: false,
+                destinationDirectory: dest, pageSize: 4
+            ), "fromCloud=\(fromCloud)")
+            let library = try Self.decodeSnapshot(XCTUnwrap(plan.files[dest.appendingPathComponent("library-cache.json")]))
+            XCTAssertEqual(library.songs.count, 6, "fromCloud=\(fromCloud)")
+            XCTAssertFalse(library.songs.contains { $0.sourceID == cleared.id })
+            let sources = try LibrarySnapshotSync.makeSnapshotDecoder().decode(
+                [MusicSource].self, from: XCTUnwrap(plan.files[dest.appendingPathComponent("sources.json")])
+            )
+            XCTAssertTrue(sources.contains { $0.id == cleared.id }, "the source row stays so it can be restored")
+        }
+    }
+
     func testStreamingCatalogImportPopulatesAuthoritativeCatalogAndRestoresArtwork() throws {
         let importDir = rootDirectory.appendingPathComponent("catalog-import", isDirectory: true)
         let assetDir = rootDirectory.appendingPathComponent("assets", isDirectory: true)

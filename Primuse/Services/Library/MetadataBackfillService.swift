@@ -1853,11 +1853,6 @@ extension MetadataBackfillService {
             defaults.set(true, forKey: waveChunkRepairKey)
         }
 
-        let creditInspectionKey = "primuse.backfillState.structuredTrackCredits.v1"
-        if !defaults.bool(forKey: creditInspectionKey) {
-            markQueueDirty()
-            defaults.set(true, forKey: creditInspectionKey)
-        }
         deferInspectedArtworkOnlyRows()
     }
 
@@ -6970,13 +6965,7 @@ extension MetadataBackfillService {
             }
             if let extraTags {
                 let extra = await FileMetadataReader.RangeReadSession().read(from: extraTags, fileExtension: parserExtension)
-                metadata.contentMetadata = extra.contentMetadata?.fillingMissing(from: metadata.contentMetadata) ?? metadata.contentMetadata
-                if let names = extra.sourceArtistNames {
-                    metadata.sourceArtistNames = names
-                    metadata.embeddedArtist = extra.artist
-                    metadata.artist = extra.artist
-                }
-                metadata.mergeEmbeddedFields(extra.embeddedLyricFields, prepend: true)
+                metadata.mergeLeadingTags(from: extra)
             }
             if let fields = try? await FileMetadataReader.mediaLyricFields(extension: parserExtension, head: headData,
                 metadataFile: metadataInputData, tail: inspectedTagTail, fileSize: song.fileSize, fetch: fetchRange) {
@@ -7632,8 +7621,7 @@ extension MetadataBackfillService {
                     : nil),
             serverDateAdded: bare.serverDateAdded,
             serverAlbumDateAdded: bare.serverAlbumDateAdded,
-            contentMetadata: SongContentMetadata.mergingTrackMetadata(for: bare, incoming: metadata.contentMetadata,
-                completedCreditRead: metadata.hasCompleteFileAccess || metadata.duration > 0),
+            contentMetadata: SongContentMetadata.mergingTrackMetadata(for: bare, incoming: metadata.contentMetadata),
             isExternal: bare.isExternal, serverFilePath: bare.serverFilePath
         )
         var preserved = SongUserMetadataPolicy.preservingUserEdits(from: bare, in: merged)
@@ -8024,7 +8012,7 @@ extension MetadataBackfillService {
             artistChecked: row.flags.contains(.artistChecked),
             audioCodecUnread: Self.audioCodecUnread(song, containerCodecOnly: containerCodecOnly),
             effectiveBitDepthUnread: Self.effectiveBitDepthUnread(song),
-            contentMetadataUnread: SongContentMetadata.needsInspection(song) || TrackArtistCredit.needsFileInspection(song),
+            contentMetadataUnread: SongContentMetadata.needsInspection(song),
             containerCodecOnly: containerCodecOnly
         )
     }
