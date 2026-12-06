@@ -8721,3 +8721,7 @@
 "home_recent_songs_only" = "Tylko utwory";
 "home_recent_all_kinds" = "Wszystkie typy";
 "home_recent_songs_only_setting" = "Pokazuj tylko utwory w Ostatnio odtwarzanych";
+
+/* Medley: record listening */
+"medley_records_listening" = "Zapisuj słuchanie składanki";
+"medley_records_listening_hint" = "Każdy fragment składanki trafia do historii słuchania na czas faktycznego słuchania i liczy się do czasu słuchania, liczby odtworzeń i list. Domyślnie wyłączone.";

@@ -8815,3 +8815,7 @@
 "home_recent_songs_only" = "Morceaux uniquement";
 "home_recent_all_kinds" = "Tous les types";
 "home_recent_songs_only_setting" = "N’afficher que les morceaux dans Écoutés récemment";
+
+/* Medley: record listening */
+"medley_records_listening" = "Enregistrer l’écoute des medleys";
+"medley_records_listening_hint" = "Chaque passage d’un medley est ajouté à l’historique d’écoute pour la durée réellement écoutée et compte dans le temps d’écoute, les lectures et les classements. Désactivé par défaut.";

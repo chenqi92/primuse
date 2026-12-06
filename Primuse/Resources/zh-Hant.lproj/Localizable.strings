@@ -8792,3 +8792,7 @@
 "home_recent_songs_only" = "只看歌曲";
 "home_recent_all_kinds" = "全部類型";
 "home_recent_songs_only_setting" = "最近播放只顯示歌曲";
+
+/* Medley: record listening */
+"medley_records_listening" = "記錄串燒收聽時長";
+"medley_records_listening_hint" = "打開後串燒放過的每一段都按實際聽的時長記進聽歌記錄，收聽時長、播放次數和排行都會算上。預設不記。";

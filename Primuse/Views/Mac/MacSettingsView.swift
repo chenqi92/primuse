@@ -3278,6 +3278,7 @@ private struct MacSTPlaybackView: View {
                     )
                 }
                 .settingsAnchor("playback.medley")
+                MacMedleyListeningRecordRow()
                 MacSTRow(
                     String(localized: "medley_prefers_playback_range"),
                     hint: String(localized: "medley_prefers_playback_range_hint"),
@@ -3290,10 +3291,7 @@ private struct MacSTPlaybackView: View {
                     hint: String(localized: "medley_data_prompt_hint"),
                     hintLineLimit: 2
                 ) {
-                    MacSTToggle(isOn: Binding(
-                        snapshot: !medleyDataPromptDisabled,
-                        set: { medleyDataPromptDisabled = !$0 }
-                    ))
+                    MacSTToggle(isOn: Binding(snapshot: !medleyDataPromptDisabled, set: { medleyDataPromptDisabled = !$0 }))
                 }
             }
         }

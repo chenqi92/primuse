@@ -121,6 +121,8 @@ final class PlayHistoryStore {
     /// them would crowd the stats and the recommendations with every song
     /// the medley touched.
     var isRecordingSuspended = false
+    /// 串烧时设了「记录串烧收听时长」:片段照记,只看最低秒数(`MedleyListeningRecordPolicy`)。
+    var recordsMedleySlices = false
 
     /// 用户最近一次「清空听歌记录」的时刻。清空必须作为事实同步出去: 光把本机
     /// 表清空, 云端那份、别的设备那份下一轮又会整份并回来。早于这一刻的记录在
@@ -522,6 +524,9 @@ extension PlayHistoryStore {
     /// 听满 `recordedThresholdSec` 就记; 跟随计入规则时音乐还要听够那条规则, 有声内容、
     /// 播客、电台只看前一条 (它们的收听时长要照记)。
     private func recordsListen(of song: Song, listenedSec: TimeInterval) -> Bool {
+        if recordsMedleySlices {
+            return MedleyListeningRecordPolicy.recordsSlice(listenedSeconds: listenedSec, minimumListenSeconds: Self.recordedThresholdSec)
+        }
         let (rule, followsRule) = localListenRule()
         let isMusic = followsRule
             && ListeningHistorySpacePolicy.space(songID: song.id, sourceID: song.sourceID, spokenWordSongIDs: []) == .music

@@ -2757,15 +2757,13 @@ struct PlaybackSettingsView: View {
                     }
                 }
                 .settingsAnchor("playback.medley")
+                MedleyListeningRecordToggle()
                 Toggle(isOn: $settings.medleyPrefersPlaybackRange) {
                     SettingsInfoLabel("medley_prefers_playback_range") {
                         Text("medley_prefers_playback_range_hint")
                     }
                 }
-                Toggle("medley_data_prompt_toggle", isOn: Binding(
-                    get: { !medleyDataPromptDisabled },
-                    set: { medleyDataPromptDisabled = !$0 }
-                ))
+                Toggle("medley_data_prompt_toggle", isOn: Binding(get: { !medleyDataPromptDisabled }, set: { medleyDataPromptDisabled = !$0 }))
             } header: {
                 SettingsInfoHeader("medley_title") {
                     Text("medley_settings_footer")

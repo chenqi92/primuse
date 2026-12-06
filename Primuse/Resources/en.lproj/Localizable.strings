@@ -8577,3 +8577,7 @@
 "home_recent_songs_only" = "Songs Only";
 "home_recent_all_kinds" = "All Types";
 "home_recent_songs_only_setting" = "Show Only Songs in Recently Played";
+
+/* Medley: record listening */
+"medley_records_listening" = "Record Medley Listening";
+"medley_records_listening_hint" = "Each medley segment is added to your listening history for the time you actually heard it, so it counts toward listening time, play counts and charts. Off by default.";

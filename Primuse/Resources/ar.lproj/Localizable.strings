@@ -8721,3 +8721,7 @@
 "home_recent_songs_only" = "الأغاني فقط";
 "home_recent_all_kinds" = "كل الأنواع";
 "home_recent_songs_only_setting" = "عرض الأغاني فقط في «المشغّلة مؤخرًا»";
+
+/* Medley: record listening */
+"medley_records_listening" = "تسجيل الاستماع إلى الميدلي";
+"medley_records_listening_hint" = "تُضاف كل مقطوعة من الميدلي إلى سجل الاستماع بمدة استماعك الفعلية، فتُحتسب ضمن وقت الاستماع وعدد مرات التشغيل والقوائم. متوقف افتراضيًا.";

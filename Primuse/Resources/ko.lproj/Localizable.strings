@@ -8815,3 +8815,7 @@
 "home_recent_songs_only" = "노래만";
 "home_recent_all_kinds" = "모든 종류";
 "home_recent_songs_only_setting" = "최근 재생됨에 노래만 표시";
+
+/* Medley: record listening */
+"medley_records_listening" = "메들리 감상 기록";
+"medley_records_listening_hint" = "켜면 메들리로 재생된 각 구간을 실제로 들은 시간만큼 감상 기록에 남기고, 감상 시간·재생 횟수·차트에 반영합니다. 기본값은 꺼짐입니다.";
