@@ -25,7 +25,7 @@ enum TVCloudConnectorFactory {
                 CloudTokenManager.Tokens(
                     accessToken: accessToken,
                     refreshToken: refreshToken.isEmpty ? nil : refreshToken,
-                    expiresAt: nil,
+                    expiresAt: accessToken.isEmpty ? .distantPast : nil,
                     tokenType: nil,
                     extra: (credential?.extra.isEmpty ?? true) ? nil : credential?.extra
                 )
@@ -76,6 +76,17 @@ enum TVCloudConnectorFactory {
                 )
             )
         }
+    }
+
+    /// 电视端直接用 115 的 Refresh Token 换发成功后,按这台电视的自有链写进钥匙串。
+    @discardableResult
+    static func persistPan115RefreshTokenExchange(
+        sourceID: String,
+        tokens: CloudTokenManager.Tokens
+    ) async -> Bool {
+        CloudCredentialOwnership.setOwnsChain(true, sourceID: sourceID)
+        let manager = CloudTokenManager(sourceID: sourceID)
+        return await manager.saveTokens(tokens)
     }
 
     /// 保存云盘来源前,把用户填的 API token / client 凭据写进连接器与扫码流程

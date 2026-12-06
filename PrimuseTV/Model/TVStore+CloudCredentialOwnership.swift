@@ -9,7 +9,7 @@ extension TVStore {
     func installCloudTokenSyncHooks() {
         CloudTokenSyncHooks.install(.init(
             syncedTokens: { [weak self] sourceID in
-                await self?.syncedCloudTokens(for: sourceID)
+                await self?.resolveSyncedCloudTokens(for: sourceID)
             },
             syncedTokensAdopted: { sourceID in
                 guard CloudCredentialOwnership.ownsChain(sourceID: sourceID) else { return }
@@ -22,11 +22,22 @@ extension TVStore {
         ))
     }
 
-    /// 本机凭据包副本里这个源的那一对(不发网络请求;播放失败时另有重拉 iCloud 凭据包的那一步)。
+    /// 本机凭据包副本里这个源的那一对(不发网络请求)。
     func syncedCloudTokens(for sourceID: String) -> CloudTokenManager.SyncedTokens? {
         guard let entry = (credentialBundle ?? TVCredentialStore.loadPairedBundle())?.entries[sourceID],
               entry.refreshToken?.isEmpty == false || entry.token?.isEmpty == false else { return nil }
         return CloudTokenManager.SyncedTokens(accessToken: entry.token, refreshToken: entry.refreshToken)
+    }
+
+    /// 扫描或连接器刷新被拒时取同步来的那一对:自有链被拒先看本机已有的共用包副本;
+    /// 共用链被拒(例如手机刚轮换了 115 `refresh_token`)或本机还没有时,先向 CloudKit 重拉一次最新凭据包。
+    func resolveSyncedCloudTokens(for sourceID: String) async -> CloudTokenManager.SyncedTokens? {
+        if CloudCredentialOwnership.ownsChain(sourceID: sourceID),
+           let cached = syncedCloudTokens(for: sourceID) {
+            return cached
+        }
+        _ = await refreshCloudCredentialsIfNeeded(force: true)
+        return syncedCloudTokens(for: sourceID)
     }
 
     /// 「重新登录」成功之后:清掉这个源的授权失败标记,作废解析器里的旧会话,源页跟着刷新。

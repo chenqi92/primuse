@@ -16,13 +16,15 @@ final class TVCloudCredentialOwnershipTests: XCTestCase {
         }
         sourceIDs = []
         CloudTokenSyncHooks.install(nil)
+        TVCloudCredentialSyncSource.setTestPuller(nil)
+        _ = TVCredentialStore.clearPairedBundle()
         try await super.tearDown()
     }
 
-    private func makeSource() -> MusicSource {
+    private func makeSource(type: MusicSourceType = .baiduPan) -> MusicSource {
         let id = "tv-owned-" + UUID().uuidString
         sourceIDs.append(id)
-        return MusicSource(id: id, name: "Drive", type: .baiduPan, authType: .oauth)
+        return MusicSource(id: id, name: "Drive", type: type, authType: .oauth)
     }
 
     private func bundle(for source: MusicSource) -> CredentialBundle {
@@ -115,6 +117,91 @@ final class TVCloudCredentialOwnershipTests: XCTestCase {
         }
         XCTAssertEqual(tokens.accessToken, "bundle-access", "a different synced access token is adopted as is")
         XCTAssertFalse(CloudCredentialOwnership.ownsChain(sourceID: source.id))
+    }
+
+    func testPan115RefreshTokenOnlyCredentialWithoutClientIDIsUsableAndEditableOnTV() throws {
+        let source = makeSource(type: .pan115)
+        XCTAssertTrue(TVSourceEditPolicy.canEdit(source))
+
+        let store = try makeStore()
+        try store.sourcesStore.addDurably(source)
+        store.credentialBundle = CredentialBundle(entries: [
+            source.id: CredentialEntry(token: nil, refreshToken: "iphone-115-rt", clientID: nil),
+        ])
+
+        let mapped = store.map(source)
+        XCTAssertEqual(mapped.playability, .ok)
+        XCTAssertEqual(mapped.status, .connected)
+    }
+
+    func testIndependentCredentialSnapshotRefreshUpdatesTVBundleAndRecordsChangeTag() async throws {
+        let source = makeSource(type: .pan115)
+        let store = try makeStore()
+        try store.sourcesStore.addDurably(source)
+        store.sourceAuthenticationFailures.insert(source.id)
+
+        var observedTags: [String?] = []
+        TVCloudCredentialSyncSource.setTestPuller { installedTag in
+            observedTags.append(installedTag)
+            if installedTag == "cred-tag-2" { return .unchanged }
+            return .updated(
+                bundle: CredentialBundle(entries: [
+                    source.id: CredentialEntry(token: "115-access-v2", refreshToken: "115-rt-v2"),
+                ]),
+                changeTag: "cred-tag-2"
+            )
+        }
+
+        let updated = await store.refreshCloudCredentialsIfNeeded()
+        XCTAssertTrue(updated)
+        XCTAssertEqual(store.credentialBundle?.entries[source.id]?.refreshToken, "115-rt-v2")
+        XCTAssertFalse(store.sourceAuthenticationFailures.contains(source.id))
+
+        let second = await store.refreshCloudCredentialsIfNeeded()
+        XCTAssertFalse(second)
+        XCTAssertEqual(observedTags, [nil, "cred-tag-2"])
+    }
+
+    func testSharedChainRejectedRefreshPullsRotatedPan115TokenFromCloudSnapshot() async throws {
+        let source = makeSource(type: .pan115)
+        let store = try makeStore()
+        try store.sourcesStore.addDurably(source)
+        store.credentialBundle = CredentialBundle(entries: [
+            source.id: CredentialEntry(token: "stale-access", refreshToken: "stale-rt"),
+        ])
+        await saveDeviceTokens(source, access: "stale-access", refresh: "stale-rt")
+
+        TVCloudCredentialSyncSource.setTestPuller { _ in
+            .updated(
+                bundle: CredentialBundle(entries: [
+                    source.id: CredentialEntry(token: "iphone-rotated-access", refreshToken: "iphone-rotated-rt"),
+                ]),
+                changeTag: "cred-tag-3"
+            )
+        }
+        store.installCloudTokenSyncHooks()
+
+        let manager = CloudTokenManager(sourceID: source.id, onRefreshedTokensPersisted: { _, _ in })
+        let tokens = try await manager.refreshDeduped(.force) { candidate in
+            if candidate.refreshToken == "stale-rt" {
+                throw CloudDriveError.tokenRefreshFailed("consumed")
+            }
+            return CloudTokenManager.Tokens(accessToken: "fresh-access", refreshToken: "fresh-rt")
+        }
+        XCTAssertEqual(tokens.accessToken, "iphone-rotated-access")
+        XCTAssertEqual(tokens.refreshToken, "iphone-rotated-rt")
+    }
+
+    func testPersistPan115RefreshTokenExchangeMarksDeviceOwnedChain() async {
+        let source = makeSource(type: .pan115)
+        let saved = await TVCloudConnectorFactory.persistPan115RefreshTokenExchange(
+            sourceID: source.id,
+            tokens: CloudTokenManager.Tokens(accessToken: "tv-115-access", refreshToken: "tv-115-rt")
+        )
+        XCTAssertTrue(saved)
+        XCTAssertTrue(CloudCredentialOwnership.ownsChain(sourceID: source.id))
+        let stored = await CloudTokenManager(sourceID: source.id).getTokens()
+        XCTAssertEqual(stored?.refreshToken, "tv-115-rt")
     }
 
     private func makeStore() throws -> TVStore {

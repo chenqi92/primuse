@@ -37,6 +37,10 @@ actor CloudTokenManager {
         var extra: [String: String]?  // e.g. drive_id for AliDrive
 
         var isExpired: Bool {
+            if accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                return true
+            }
             guard let expiresAt else { return false }
             return Date().timeIntervalSinceReferenceDate >= expiresAt.addingTimeInterval(-300).timeIntervalSinceReferenceDate  // 5 min before expiry
         }

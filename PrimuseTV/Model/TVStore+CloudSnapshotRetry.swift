@@ -83,11 +83,16 @@ extension TVStore {
                 }
             case .alreadyInstalled, .olderThanLANTransfer:
                 result.installed = true
+                _ = await refreshCloudCredentialsIfNeeded()
             }
         case .skipped:
             result.installed = true
+            _ = await refreshCloudCredentialsIfNeeded()
         case .unavailable(let failure):
             result.failure = failure
+            if failure == .snapshotMissing {
+                _ = await refreshCloudCredentialsIfNeeded()
+            }
         }
         // 下载到了却装不上是本机这一侧的问题,由待完成导入的恢复去管,不在这里反复下载。
         if let failure = result.failure {

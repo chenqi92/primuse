@@ -11,7 +11,10 @@ struct CloudSignInAgainPolicyTests {
         ) == .companion)
         #expect(CloudSignInAgainPolicy.method(
             for: .pan115, usesCompanion: false, usesDeviceCode: true, hasBuiltInClient: true, hasStoredClient: false
-        ) == .deviceCode)
+        ) == .pan115)
+        #expect(CloudSignInAgainPolicy.method(
+            for: .pan115, usesCompanion: false, usesDeviceCode: true, hasBuiltInClient: false, hasStoredClient: false
+        ) == .pan115)
         #expect(CloudSignInAgainPolicy.method(
             for: .aliyunDrive, usesCompanion: false, usesDeviceCode: true, hasBuiltInClient: false, hasStoredClient: true
         ) == .deviceCode)
@@ -30,5 +33,57 @@ struct CloudSignInAgainPolicyTests {
         #expect(CloudSignInAgainPolicy.method(
             for: .smb, usesCompanion: false, usesDeviceCode: false, hasBuiltInClient: false, hasStoredClient: false
         ) == nil)
+    }
+
+    @Test("115 refresh tokens are usable on Apple TV without a stored client ID")
+    func usability() {
+        let pan115RefreshOnly = SourceCredential(refreshToken: "rt-only")
+        #expect(TVCloudCredentialUsabilityPolicy.isUsable(
+            type: .pan115, credential: pan115RefreshOnly, hasBuiltInClient: false
+        ))
+        #expect(!TVCloudCredentialUsabilityPolicy.isUsable(
+            type: .pan115, credential: SourceCredential(), hasBuiltInClient: false
+        ))
+        #expect(!TVCloudCredentialUsabilityPolicy.isUsable(
+            type: .aliyunDrive, credential: pan115RefreshOnly, hasBuiltInClient: false
+        ))
+        #expect(TVCloudCredentialUsabilityPolicy.isUsable(
+            type: .oneDrive, credential: pan115RefreshOnly, hasBuiltInClient: true
+        ))
+        #expect(!TVCloudCredentialUsabilityPolicy.isUsable(
+            type: .drime, credential: pan115RefreshOnly, hasBuiltInClient: false
+        ))
+        #expect(TVCloudCredentialUsabilityPolicy.isUsable(
+            type: .drime, credential: SourceCredential(token: "api-token"), hasBuiltInClient: false
+        ))
+        #expect(TVCloudCredentialUsabilityPolicy.isUsable(
+            type: .pan123, credential: SourceCredential(clientID: "id", clientSecret: "secret"), hasBuiltInClient: false
+        ))
+    }
+
+    @Test("115 form policy aligns Refresh Token, App ID QR sign-in, and edit preservation")
+    func pan115FormPolicy() {
+        #expect(TVPan115AuthFormPolicy.preferredMethod(chosen: nil, isEditingSource: false, hasClientID: false) == .refreshToken)
+        #expect(TVPan115AuthFormPolicy.preferredMethod(chosen: nil, isEditingSource: false, hasClientID: true) == .qrCode)
+        #expect(TVPan115AuthFormPolicy.preferredMethod(chosen: nil, isEditingSource: true, hasClientID: true) == .refreshToken)
+
+        #expect(!TVPan115AuthFormPolicy.canSubmit(
+            method: .refreshToken, isEditingSource: false, refreshToken: "   ", appID: "", hasBuiltInClient: false
+        ))
+        #expect(TVPan115AuthFormPolicy.canSubmit(
+            method: .refreshToken, isEditingSource: false, refreshToken: "rt-115", appID: "", hasBuiltInClient: false
+        ))
+        #expect(TVPan115AuthFormPolicy.canSubmit(
+            method: .refreshToken, isEditingSource: true, refreshToken: "", appID: "", hasBuiltInClient: false
+        ))
+        #expect(!TVPan115AuthFormPolicy.canSubmit(
+            method: .qrCode, isEditingSource: false, refreshToken: "", appID: "", hasBuiltInClient: false
+        ))
+        #expect(TVPan115AuthFormPolicy.canSubmit(
+            method: .qrCode, isEditingSource: false, refreshToken: "", appID: "100001", hasBuiltInClient: false
+        ))
+        #expect(!TVPan115AuthFormPolicy.requiresClientSecret(for: .pan115))
+        #expect(TVPan115AuthFormPolicy.requiresClientSecret(for: .aliyunDrive))
+        #expect(TVPan115AuthFormPolicy.requiresClientSecret(for: .pan123))
     }
 }

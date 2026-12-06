@@ -944,14 +944,8 @@ final class TVStore {
         Task { [weak self] in
             // Palveni Connect 线路的本机端口从端点池要(没登录时这条线路跳过)。
             await StreamResolverRegistry.shared.setPalveniConnectPorts(PalveniConnectEndpointPool.shared)
-            await StreamResolverRegistry.shared.setCloudCredentialRefreshHandler { [weak self] sourceID, refresh in
-                await self?.persistRefreshedCloudCredential(sourceID: sourceID, refresh: refresh)
-            }
+            await self?.configureCloudRefresh(on: .shared)
             self?.installCloudTokenSyncHooks()
-            // 115 的 refresh_token 单次有效:播放解析器和建库的 U115Source 走同一个刷新任务、同一份钥匙串。
-            await StreamResolverRegistry.shared.setCloudTokenRefreshProvider({ sourceID, rejected, synced in
-                try await U115Source.sharedTokenRefresh(sourceID: sourceID, rejectedAccessToken: rejected, synced: synced)
-            }, for: .pan115)
         }
     }
 
@@ -1031,7 +1025,7 @@ final class TVStore {
             refreshCustomHeaderRegistrations()
         }
     }
-    @ObservationIgnored private var cloudCredentialSourceIDs: Set<String> = []
+    @ObservationIgnored var cloudCredentialSourceIDs: Set<String> = []
     var sourcesRevision = 0 {   // 源启用/删除后 bump,强制 sources 视图重渲染(嵌套 store 观察传导不稳)
         didSet {
             credentialUsabilityMemo.removeAll(keepingCapacity: true)
@@ -2642,14 +2636,7 @@ extension TVStore {
 
     private func lookUpUsableCredential(for s: MusicSource) -> Bool {
         if s.type.requiresOAuth {
-            let credential = TVCredentialStore.credential(for: s, bundle: credentialBundle)
-            if credential.token?.isEmpty == false { return true }
-            if s.type == .pan123 {
-                return credential.clientID?.isEmpty == false
-                    && credential.clientSecret?.isEmpty == false
-            }
-            return credential.refreshToken?.isEmpty == false
-                && credential.clientID?.isEmpty == false
+            return lookUpUsableCloudCredential(for: s)
         }
         if s.type == .audiobookshelf {
             // API 密钥登录没有用户名,只看密钥在不在。
@@ -2724,6 +2711,9 @@ extension TVStore {
     /// 「测试连接」:用当前凭据尝试解析该源的一首歌,返回给用户看的结果文案。
     func testConnection(forSourceID id: String) async -> String {
         guard let source = sourcesStore.source(id: id) else { return PMString("ext.tv.test.sourceNotFound") }
+        if source.type.requiresOAuth, !hasUsableCredential(for: source) {
+            _ = await refreshCloudCredentialsIfNeeded(force: true)
+        }
         let credential = TVCredentialStore.credential(for: source, bundle: credentialBundle)
         let result = await testConnection(source: source, credential: credential)
         guard !Task.isCancelled, sourcesStore.source(id: id) == source else { return result }
@@ -2880,6 +2870,7 @@ extension TVStore {
             // registry's cached session for the saved source.
             let isolatedRegistry = StreamResolverRegistry()
             await isolatedRegistry.setPalveniConnectPorts(PalveniConnectEndpointPool.shared)
+            if source.type.requiresOAuth { await configureCloudRefresh(on: isolatedRegistry) }
             let resolved = try await isolatedRegistry.resolve(for: song, source: source, credential: cred)
             return PMString("ext.tv.test.connectedPrefix") + (resolved.url.host ?? PMString("ext.tv.test.resolved"))
         } catch let e as StreamResolveError {
@@ -2952,6 +2943,7 @@ extension TVStore {
         } else {
             await cloudSync.start()
         }
+        _ = await refreshCloudCredentialsIfNeeded()
         // 别的设备有动静:上一次快照没拉成的话,合进下一次重试(见 TVStore+CloudSnapshotRetry.swift)。
         noteCloudSnapshotRetryEvent()
     }
@@ -3282,6 +3274,9 @@ extension TVStore {
         if let staged, let incoming = payload.credentials {
             commitStagedCredentials(staged, incoming: incoming, previousReference: previousCredentialReference,
                                     fromCloud: fromCloud)
+            if fromCloud, let credTag = payload.cloudCredentialsChangeTag, !credTag.isEmpty {
+                defaults.set(credTag, forKey: Self.installedCredentialSnapshotTagKey)
+            }
         }
         let reloadSignpost = PrimuseSignposts.hitch.beginInterval("tv.reloadMerging")
         await reloadMerging(before: before, installed: prepared)
@@ -3796,10 +3791,6 @@ extension TVStore {
         publishTopShelf()
     }
 
-    private var activeCredentialSourceIDs: Set<String> {
-        Set(sourcesStore.allSources.map(\.id))
-    }
-
     private func pruneCredentialBundlesToActiveSources() {
         guard !hasPendingSnapshotRecovery, sourcesStore.hasCompleteSnapshot else { return }
         let activeSourceIDs = activeCredentialSourceIDs
@@ -3822,54 +3813,9 @@ extension TVStore {
         }
     }
 
-    @discardableResult
-    private func mergeCredentialBundle(
-        _ incoming: CredentialBundle,
-        persistAsPaired: Bool
-    ) -> Bool {
-        let activeSourceIDs = activeCredentialSourceIDs
-        let previous = credentialBundle ?? CredentialBundle()
-        let provenanceKey = persistAsPaired ? "tv.credentialSources.paired" : "tv.credentialSources.cloud"
-        let oldScope = Set(defaults.stringArray(forKey: provenanceKey) ?? [])
-        var baseline = previous
-        for sourceID in oldScope where incoming.entries[sourceID] == nil {
-            baseline.entries.removeValue(forKey: sourceID)
-        }
-        baseline.relay = incoming.relay
-        var persisted = true
-        if persistAsPaired {
-            var stored = TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
-            for sourceID in oldScope where incoming.entries[sourceID] == nil {
-                stored.entries.removeValue(forKey: sourceID)
-            }
-            stored.relay = incoming.relay
-            let paired = CredentialBundlePolicy.merging(
-                current: stored,
-                incoming: incoming,
-                activeSourceIDs: activeSourceIDs
-            )
-            persisted = TVCredentialStore.savePairedBundle(paired)
-        }
-        guard persisted else { return false }
-        let merged = CredentialBundlePolicy.merging(
-            current: baseline,
-            incoming: incoming,
-            activeSourceIDs: activeSourceIDs
-        )
-        credentialBundle = merged
-        defaults.set(Array(incoming.entries.keys), forKey: provenanceKey)
-        scanner.invalidateFnMusicClients()
-        for sourceID in activeSourceIDs where previous.entries[sourceID] != merged.entries[sourceID] {
-            MetadataAssetStore.shared.revalidateArtwork(sourceID: sourceID)
-            guard let source = sourcesStore.source(id: sourceID) else { continue }
-            Task { await StreamResolverRegistry.shared.invalidateSession(for: source) }
-        }
-        return persisted
-    }
-
     /// OAuth provider 成功刷新后先把轮换后的 token pair 落到本机，再异步窄化回写
     /// iCloud。CloudKit 不可用不会阻塞当前播放，下一次启动仍可用本地 Keychain 副本。
-    private func persistRefreshedCloudCredential(
+    func persistRefreshedCloudCredential(
         sourceID: String,
         refresh: CloudCredentialRefresh
     ) {
@@ -9057,6 +9003,7 @@ extension TVStore {
         noteCloudSnapshotSceneActive(true)
         // 启动那一轮还没开始前不抢;之后每次回到前台都问一遍,冷却按源计。
         if didStartServerCatalogChecks {
+            Task { @MainActor [weak self] in _ = await self?.refreshCloudCredentialsIfNeeded() }
             Task { @MainActor [weak self] in await self?.tingReaderProgressSync.refresh() }
             Task { @MainActor [weak self] in await self?.refreshPlexServerLinks() }
             scheduleServerCatalogCheck(after: .seconds(2))

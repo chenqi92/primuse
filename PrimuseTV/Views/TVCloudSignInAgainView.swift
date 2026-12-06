@@ -21,8 +21,17 @@ struct TVCloudSignInAgainView: View {
     @State private var apiToken = ""
     @State private var clientID = ""
     @State private var clientSecret = ""
+    @State private var pan115Auth = TVPan115AuthState()
     @State private var saving = false
     @State private var saveFailed = false
+
+    private var hasBuiltInClient: Bool { BuiltInCloudCredentials.hasBuiltIn(for: source.type) }
+    private var effectivePan115Method: TVPan115AuthFormPolicy.Method {
+        pan115Auth.effectiveMethod(
+            isEditingSource: false,
+            hasClientID: hasBuiltInClient || !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        )
+    }
 
     /// 长按菜单里给不给「重新登录」:电视能自己连的网盘都给,只有用内置 client 直接换令牌的 123 云盘不需要。
     static func isOffered(for type: MusicSourceType) -> Bool {
@@ -81,23 +90,34 @@ struct TVCloudSignInAgainView: View {
                         .foregroundStyle(TVColor.textFaint)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if method == .apiToken {
+                if method == .pan115 {
+                    TVPan115AuthFieldsView(
+                        state: $pan115Auth,
+                        clientID: $clientID,
+                        isEditing: false,
+                        hasBuiltInClient: hasBuiltInClient,
+                        autofocusFirstField: true
+                    )
+                    .disabled(saving || pan115Auth.isExchanging)
+                } else if method == .apiToken {
                     TVFormField(label: PMString("ext.tv.sources.form.cloudAPIToken"), text: $apiToken, secure: true, autofocus: true)
                     Text(PMString("ext.tv.sources.form.cloudAPITokenHint"))
                         .tvFont(.meta).foregroundStyle(TVColor.textFaint)
                 } else {
                     TVFormField(label: PMString("ext.tv.sources.form.cloudClientID"), text: $clientID, mono: true, autofocus: true)
-                    TVFormField(label: PMString("ext.tv.sources.form.cloudClientSecret"), text: $clientSecret, secure: true)
+                    if TVPan115AuthFormPolicy.requiresClientSecret(for: source.type) {
+                        TVFormField(label: PMString("ext.tv.sources.form.cloudClientSecret"), text: $clientSecret, secure: true)
+                    }
                     Text(PMString("ext.tv.sources.form.cloudClientHint"))
                         .tvFont(.meta).foregroundStyle(TVColor.textFaint)
                 }
                 HStack(spacing: 16) {
                     TVPillButton(
-                        title: PMString(method == .clientThenDeviceCode ? "ext.tv.sources.form.cloudSignIn" : "ext.tv.sources.form.save"),
-                        systemImage: method == .clientThenDeviceCode ? "qrcode" : "checkmark",
+                        title: submitButtonTitle,
+                        systemImage: submitUsesQRCode ? "qrcode" : "checkmark",
                         style: .solid
                     ) { submit() }
-                    .disabled(!canSubmit || saving)
+                    .disabled(!canSubmit || saving || pan115Auth.isExchanging)
                     TVPillButton(title: PMString("ext.tv.sources.cancel"), systemImage: "xmark") { dismiss() }
                 }
                 .focusSection()
@@ -109,9 +129,31 @@ struct TVCloudSignInAgainView: View {
         .onExitCommand { dismiss() }
     }
 
+    private var submitUsesQRCode: Bool {
+        if method == .pan115 { return effectivePan115Method == .qrCode }
+        return method == .clientThenDeviceCode
+    }
+
+    private var submitButtonTitle: String {
+        if submitUsesQRCode { return PMString("ext.tv.sources.form.cloudSignIn") }
+        if method == .pan115 { return String(localized: "connect") }
+        return PMString("ext.tv.sources.form.save")
+    }
+
     private var canSubmit: Bool {
         func filled(_ value: String) -> Bool { !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        return method == .apiToken ? filled(apiToken) : filled(clientID) && filled(clientSecret)
+        if method == .pan115 {
+            return TVPan115AuthFormPolicy.canSubmit(
+                method: effectivePan115Method,
+                isEditingSource: false,
+                refreshToken: pan115Auth.refreshToken,
+                appID: clientID,
+                hasBuiltInClient: hasBuiltInClient
+            )
+        }
+        if method == .apiToken { return filled(apiToken) }
+        guard filled(clientID) else { return false }
+        return !TVPan115AuthFormPolicy.requiresClientSecret(for: source.type) || filled(clientSecret)
     }
 
     private func start() {
@@ -120,6 +162,10 @@ struct TVCloudSignInAgainView: View {
         switch method {
         case .companion?:
             stage = .companion
+        case .pan115?:
+            let stored = TVCredentialStore.credential(for: source, bundle: store.credentialBundle)
+            clientID = BuiltInCloudCredentials.credentials(for: .pan115)?.clientId ?? stored.clientID ?? ""
+            stage = .form
         case .deviceCode?:
             let stored = TVCredentialStore.credential(for: source, bundle: store.credentialBundle)
             if let builtIn = BuiltInCloudCredentials.credentials(for: source.type) {
@@ -139,6 +185,12 @@ struct TVCloudSignInAgainView: View {
     private func submit() {
         saving = true
         Task { @MainActor in
+            if method == .pan115, effectivePan115Method == .refreshToken {
+                let ok = await TVPan115AuthRunner.exchangeAndPersist(sourceID: source.id, state: $pan115Auth)
+                saving = false
+                if ok { finish() }
+                return
+            }
             let client = await TVCloudConnectorFactory.stageCredentials(
                 sourceID: source.id,
                 type: source.type,
@@ -147,7 +199,7 @@ struct TVCloudSignInAgainView: View {
                 clientSecret: clientSecret
             )
             saving = false
-            if method == .clientThenDeviceCode {
+            if submitUsesQRCode {
                 guard let client else {
                     saveFailed = true
                     return
