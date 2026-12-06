@@ -7260,7 +7260,7 @@ extension TVStore {
     }
 
     func play(album: TVAlbum) {
-        playResolvedQueue(songIDs: songIDs(forAlbum: album.id), shuffled: shuffleEnabled)
+        playResolvedQueue(songIDs: albumPlaybackSongIDs(album.id), shuffled: shuffleEnabled)
     }
 
     /// 首页「最近添加」那张播放卡片(#390):按这一排专辑的先后连着放最近加进来的歌,取法同手机首页。
@@ -7355,7 +7355,7 @@ extension TVStore {
         } else {
             ids = library.playlistSongs(playlist.id).map(\.id)
         }
-        return playResolvedQueue(songIDs: ids, shuffled: shuffleEnabled)
+        return playResolvedQueue(songIDs: ids.skippingDisliked(playlist.id == MusicLibrary.dislikedSongsPlaylistID ? [] : library.dislikedSongIDs), shuffled: shuffleEnabled)
     }
 
     /// 全部播放 / 随机播放整个可见曲库(库多为散曲、没有真正专辑,所以播放范围用整库)。

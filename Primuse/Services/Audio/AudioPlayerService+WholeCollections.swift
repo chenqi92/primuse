@@ -7,8 +7,10 @@ extension AudioPlayerService {
     /// 按成员 id 播放整张歌单。歌单里一个成员都没有时返回 `false`(什么也没做)。
     @discardableResult
     func playPlaylistMembers(_ playlistID: String, in library: MusicLibrary, shuffled: Bool = false) -> Bool {
-        playQueueIDs(
-            library.playlistMemberIDs(playlistID), shuffled: shuffled,
+        // 整个歌单播放跳过「不喜欢」的歌;「不喜欢的歌」这张歌单本身不跳(`WholeCollectionDislikePolicy`)。
+        let disliked = playlistID == MusicLibrary.dislikedSongsPlaylistID ? [] : library.dislikedSongIDs
+        return playQueueIDs(
+            library.playlistMemberIDs(playlistID).skippingDisliked(disliked), shuffled: shuffled,
             recentItem: .init(kind: .playlist, entityID: playlistID)
         )
     }

@@ -1457,7 +1457,7 @@ struct AlbumDetailView: View {
     }
 
     private func playAll(shuffled: Bool = false) {
-        let playable = albumSongs.filteredPlayable()
+        let playable = albumSongs.filteredPlayable().skippingDisliked(library.dislikedSongIDs)
         let queue = shuffled ? player.shufflePlayOrder(playable) : playable
         guard !queue.isEmpty else { return }
         if shuffled { player.shuffleEnabled = true }
@@ -1472,7 +1472,7 @@ struct AlbumDetailView: View {
     }
 
     private func playSong(_ song: Song) {
-        let queue = albumSongs.filteredPlayable()
+        let queue = albumSongs.filteredPlayable().skippingDisliked(library.dislikedSongIDs, keeping: song.id)
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         // 目录补上的那几首不在曲库里,Siri 之后按 ID 也找不回来,不捐。
         if !isCatalogOnly(song) { SiriMediaInteractionDonor.donate(song: song) }

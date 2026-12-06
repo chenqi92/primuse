@@ -838,7 +838,7 @@ struct TVHomeView: View {
 
     /// 整张专辑按碟号、轨号的原曲序播放。
     private func playHeroAlbum(_ album: TVAlbum) {
-        if store.playResolvedQueue(songIDs: store.songIDs(forAlbum: album.id), shuffled: false) { openPlayer() }
+        if store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(album.id), shuffled: false) { openPlayer() }
     }
 }
 #endif

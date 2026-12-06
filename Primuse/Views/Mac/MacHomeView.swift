@@ -1138,7 +1138,7 @@ struct MacHomeView: View {
 
     /// 整张播放:按碟号、轨号的原曲序排队,随机先关掉。
     private func playAlbumPick(_ albumID: String) {
-        let songs = AlbumRecommendationService.shared.songsInTrackOrder(albumID: albumID, library: library)
+        let songs = AlbumRecommendationService.shared.songsInTrackOrder(albumID: albumID, library: library).skippingDisliked(library.dislikedSongIDs)
         guard !songs.isEmpty else { return }
         player.shuffleEnabled = false
         Task { await player.play(queue: songs, startingAt: 0, recentItem: .init(kind: .album, entityID: albumID)) }
