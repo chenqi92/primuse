@@ -7086,7 +7086,7 @@ extension AudioPlayerService {
                     // for EOF before decoding, which leaves the sender stuck
                     // on loading. Let AVFoundation open the remote asset
                     // progressively before trying the legacy full download.
-                    plog("▶️ Decoder: AVAssetReader (reason: DLNA URL has no range/fileSize, progressive remote fallback) outputFormat: sr=\(outputFormat.sampleRate) ch=\(outputFormat.channelCount)")
+                    plog("▶️ Decoder: AVAssetReader (reason: \(isDLNACast(song) ? "DLNA" : "podcast") URL has no range/fileSize, progressive remote fallback) outputFormat: sr=\(outputFormat.sampleRate) ch=\(outputFormat.channelCount)")
                     await playWithFallbackDecoder(
                         song: song,
                         url: url,

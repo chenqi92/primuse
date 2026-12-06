@@ -228,90 +228,6 @@ enum PodcastNetwork {
         guard let result = try? await read(request, session: session, quotaRegistry: quotaRegistry, maxBytes: 8 * 1024 * 1024) else { return nil }
         return PodcastTranscriptDocument.subtitleText(from: result.0)
     }
-
-    // MARK: - Enclosures
-
-    /// 一个音频文件在起播那一刻的真实情况。
-    struct EnclosureProbe: Sendable {
-        /// 跳过统计/重定向之后的地址。之后的分段请求直接打这里,不再每段都经一次下载统计。
-        var finalURL: URL
-        var totalLength: Int64
-        var supportsRange: Bool
-        var probedAt: Date
-    }
-
-    /// 只要两个字节:看服务器认不认 Range、文件到底多大。很多节目的音频地址是动态插播广告的,
-    /// feed 里写的长度和真实文件对不上,按它做分段请求会在半路读越界。
-    static func probeEnclosure(_ url: URL, session suppliedSession: URLSession? = nil, quotaRegistry: RequestQuotaRegistry = .shared) async -> EnclosureProbe? {
-        let session = suppliedSession ?? Self.session
-        guard let target = try? await reachableURL(for: url, session: session, quotaRegistry: quotaRegistry) else { return nil }
-        var request = URLRequest(url: target)
-        request.setValue(HTTPRangeProbePolicy.requestHeaderValue, forHTTPHeaderField: "Range")
-        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        request.timeoutInterval = 4
-        for attempt in 0..<2 {
-            do {
-                // 服务器不认 Range 时会把整个文件发过来:上限压小,超了就当「不支持分段」。
-                let (data, http) = try await read(request, session: session, quotaRegistry: quotaRegistry, maxBytes: 64 * 1024,
-                                                  replay: .never, timeout: request.timeoutInterval)
-                let finalURL = http.url ?? target
-                switch http.statusCode {
-                case 206:
-                    guard let total = HTTPRangeProbePolicy.validatedTotalLength(
-                        contentRange: http.value(forHTTPHeaderField: "Content-Range"),
-                        contentLength: Int64(data.count)
-                    ) else {
-                        return EnclosureProbe(finalURL: finalURL, totalLength: 0, supportsRange: false, probedAt: Date())
-                    }
-                    return EnclosureProbe(finalURL: finalURL, totalLength: total, supportsRange: true, probedAt: Date())
-                case 200:
-                    return EnclosureProbe(finalURL: finalURL, totalLength: 0, supportsRange: false, probedAt: Date())
-                default:
-                    plog("🎙️ Enclosure probe HTTP \(http.statusCode) host=\(target.host ?? "?")")
-                    return nil
-                }
-            } catch {
-                guard !OperationCancellationPolicy.isCancellation(error), !Task.isCancelled else { return nil }
-                let transient = (error as? URLError).map {
-                    [.timedOut, .networkConnectionLost, .notConnectedToInternet].contains($0.code)
-                } ?? false
-                if attempt == 0, transient {
-                    do { try await Task.sleep(for: .milliseconds(350)) }
-                    catch { return nil }
-                    continue
-                }
-                plog("🎙️ Enclosure probe failed host=\(target.host ?? "?"): \(error.localizedDescription)")
-                return nil
-            }
-        }
-        return nil
-    }
-}
-
-/// 起播前探过的音频文件,按单集记半小时:重播、拖动、断流恢复都不用再探。
-@MainActor
-final class PodcastEnclosureProbeCache {
-    static let shared = PodcastEnclosureProbeCache()
-    private static let lifetime: TimeInterval = 30 * 60
-
-    private var probes: [String: PodcastNetwork.EnclosureProbe] = [:]
-
-    func probe(forEpisodeID id: String) -> PodcastNetwork.EnclosureProbe? {
-        guard let probe = probes[id], Date().timeIntervalSince(probe.probedAt) < Self.lifetime else { return nil }
-        return probe
-    }
-
-    func store(_ probe: PodcastNetwork.EnclosureProbe, forEpisodeID id: String) {
-        probes[id] = probe
-        if probes.count > 200 {
-            let cutoff = Date().addingTimeInterval(-Self.lifetime)
-            probes = probes.filter { $0.value.probedAt > cutoff }
-        }
-    }
-
-    func invalidate(episodeID id: String) {
-        probes.removeValue(forKey: id)
-    }
 }
 
 /// 播客单集的文字稿:feed 里写了 `<podcast:transcript>` 才有。取到后按单集 id 写进歌词缓存,
@@ -379,8 +295,10 @@ enum PodcastChapterLoader {
                 ID3ChapterParser.chapters(fileURL: local)
             }.value
         } else if readsRemoteFile {
+            // 和起播共用一次探测(起播正在探就等它):文件头直接向跳转后的地址要,不再自己把统计跳转链再跟两遍。
             // 探过、明确不认 Range 的地址,要文件头就等于把整集下下来。
-            let probe = PodcastEnclosureProbeCache.shared.probe(forEpisodeID: episode.id)
+            let probe = await PodcastEnclosureProbeCache.shared
+                .resolve(episodeID: episode.id, enclosure: episode.enclosureURL).value
             guard probe?.supportsRange != false else { return [] }
             embedded = await PodcastNetwork.embeddedChapters(from: probe?.finalURL ?? episode.enclosureURL)
         } else {

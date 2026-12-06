@@ -83,3 +83,45 @@ public enum MiniPlayerSwipePolicy {
         return sample.startX <= leadingEdgeExclusion
     }
 }
+
+/// 一次横滑里迷你条要画的反馈(跟手位移与方向提示)。拖动时每一帧都会来,这里只做算术:
+/// 能不能滑(正在播的是不是有声书,要读播放器与分类)只在这一下第一次移动时问一次,之后每帧不再问。
+/// `track` 返回画面上要变的东西变没变,没变的帧调用方不必写进可观察的状态(位移顶到上限后就不再变)。
+public struct MiniPlayerSwipeTracker: Equatable, Sendable {
+    public private(set) var hint: MiniPlayerSwipeAction?
+    public private(set) var offset: Double = 0
+    /// 这一下能不能滑;nil = 还没问(手指还没动过)。
+    public private(set) var allowsSwipe: Bool?
+
+    public init() {}
+
+    /// 拖动中的一帧。
+    @discardableResult
+    public mutating func track(
+        _ sample: MiniPlayerSwipeSample,
+        reduceMotion: Bool,
+        allowsSwipe: () -> Bool
+    ) -> Bool {
+        let allowed = self.allowsSwipe ?? allowsSwipe()
+        self.allowsSwipe = allowed
+        guard allowed else { return false }
+        let nextHint = MiniPlayerSwipePolicy.directionHint(for: sample)
+        let nextOffset = MiniPlayerSwipePolicy.feedbackOffset(for: sample, reduceMotion: reduceMotion)
+        guard nextHint != hint || nextOffset != offset else { return false }
+        hint = nextHint
+        offset = nextOffset
+        return true
+    }
+
+    /// 松手:该切到哪一首(不切为 nil),反馈回到起始状态。不能滑的这一下松手也不切。
+    public mutating func finish(_ sample: MiniPlayerSwipeSample, allowsSwipe: () -> Bool) -> MiniPlayerSwipeAction? {
+        let allowed = self.allowsSwipe ?? allowsSwipe()
+        self = MiniPlayerSwipeTracker()
+        return allowed ? MiniPlayerSwipePolicy.action(for: sample) : nil
+    }
+
+    /// 被系统接走(贴着底边上滑回主屏)或松手后:回到起始状态。
+    public mutating func reset() {
+        self = MiniPlayerSwipeTracker()
+    }
+}

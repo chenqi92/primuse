@@ -8542,7 +8542,8 @@ extension TVStore {
         return target ?? 0
     }
 
-    /// 取真实地址再交给引擎:先探一次(记下跳转后的 CDN 地址,之后的分段请求不再每次经过统计跳转),
+    /// 取地址交给引擎:探过的用跳转后的 CDN 地址;没探过就直接给原地址,系统播放器自己跟跳转,
+    /// 不为探测耽误起播(章节读取会在后台探一次,下次起播就用上)。
     /// 明文 http 先试 https,不行再按这台设备的明文许可问一次。
     private func loadPodcastEpisode(
         _ episode: PodcastEpisode,
@@ -8554,9 +8555,6 @@ extension TVStore {
         var url = episode.enclosureURL
         let cache = PodcastEnclosureProbeCache.shared
         if let probe = cache.probe(forEpisodeID: episode.id) {
-            url = probe.finalURL
-        } else if let probe = await PodcastNetwork.probeEnclosure(url) {
-            cache.store(probe, forEpisodeID: episode.id)
             url = probe.finalURL
         } else {
             do {

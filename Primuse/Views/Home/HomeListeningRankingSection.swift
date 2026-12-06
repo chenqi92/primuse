@@ -61,6 +61,8 @@ struct HomeListeningRankingSection: View {
         let collection: Int
         let classification: Int
         let historySnapshot: PlayHistoryStore.SnapshotRevision
+        /// 记录里本机找不到的歌后台补认完一轮就变：重装、换设备后封面和播放跟着落到本机那一份上。
+        let historyResolution: Int
         let folders: Int
         let period: HomeListeningPeriod
         let category: HomeListeningCategory
@@ -83,6 +85,7 @@ struct HomeListeningRankingSection: View {
             collection = library.catalogHost.map { Int(truncatingIfNeeded: $0.revisions.membership) } ?? library.visibleSongCollectionRevision
             classification = library.spokenWordClassificationRevision
             historySnapshot = PlayHistoryStore.shared.snapshotRevision
+            historyResolution = PlayHistoryStore.shared.resolutionRevision
             folders = category == .folders ? model.revision : 0
             self.period = period
             self.category = category
@@ -547,11 +550,14 @@ struct HomeListeningRankingSection: View {
         let category = category
 
         // 有启用的统计服务端：本机历史和各服务端的播放合在一起排，每次收听只算一次。
+        // 记录里本机找不到的歌：后台从曲库目录补认出的本机副本（至多 5000 项，不读整库）。
+        let historyCandidates = PlayHistoryStore.shared.resolvedHistoryCandidates
         if ListeningStatsScope.isMerged(serverSourceIDs: eligibleServerSources.map(\.id)) {
             isLoading = ranks.isEmpty
             guard let merged = await HomeListeningMergedRanking.compute(
                 sources: eligibleServerSources, stats: serverStats, reader: reader,
                 membership: MergedListeningServers.membershipRevision(of: library), folders: folders,
+                historyCandidates: historyCandidates,
                 period: period, category: category, calendar: request.calendar,
                 artistNameConfiguration: request.artistNameConfiguration
             ), currentRequest == request else { return }
@@ -570,7 +576,8 @@ struct HomeListeningRankingSection: View {
         let task = Task.detached(priority: .utility) {
             HomeListeningRanking.ranks(events: events, songs: songsByID, folders: folders,
                                        period: period, category: category, calendar: request.calendar,
-                                       artistNameConfiguration: request.artistNameConfiguration)
+                                       artistNameConfiguration: request.artistNameConfiguration,
+                                       historyCandidates: historyCandidates)
         }
         let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled, currentRequest == request else { return }
