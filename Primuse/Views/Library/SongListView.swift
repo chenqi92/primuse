@@ -1928,7 +1928,7 @@ struct SongListView: View {
     /// 用户换排序时带着与内存路径同样的进度提示。
     private func scheduleCatalogList(isExplicitSort: Bool) {
         guard let key = catalogListKey, let host = library.catalogHost else { return }
-        if !isExplicitSort, catalogList.isCurrentOrPending(key) { return }
+        if !isExplicitSort, catalogList.adoptWarmOrIsCurrentOrPending(key, host: host) { return }
         if !isExplicitSort, let explicitGeneration = sortProgress.generation {
             sortFeedbackTask?.cancel()
             sortFeedbackTask = nil

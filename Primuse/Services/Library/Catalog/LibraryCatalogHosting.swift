@@ -85,6 +85,119 @@ final class LibraryCatalogOwnerLink {
     }
 }
 
+#if !os(tvOS)
+/// 跟随 `LibraryCatalogHost` 实例的有界首屏热驻留池:离开页面时停掉监听并把已物化分页修剪到首屏前几十项,
+/// 再切回同一路由时第 0 帧直接复用现成行号与首屏项,既不常驻视图/封面纹理,也省掉重复查 SQLite。
+@MainActor
+final class LibraryCatalogWarmPool {
+    static let maxSongSlots = 2
+    static let maxBrowseSlots = 3
+    static let songFirstPageLimit = 64
+    static let browseFirstPageLimit = 48
+
+    struct SongSlot {
+        let key: SongListCatalogList.Key
+        let model: LibraryListModel<LibrarySongListQuery>
+        var summary: SongListCatalogList.Summary?
+        let summaryBaseScope: LibrarySongScope?
+        let summaryListScope: LibrarySongScope?
+        var summaryToken: UInt64
+    }
+
+    private struct BrowseKey: Hashable {
+        let queryType: ObjectIdentifier
+        let key: AnyHashable
+    }
+
+    private struct BrowseSlot {
+        let key: BrowseKey
+        let model: AnyObject
+        let park: @MainActor () -> Void
+        let deactivate: @MainActor () -> Void
+    }
+
+    private var songSlots: [SongSlot] = []
+    private var browseSlots: [BrowseSlot] = []
+
+    func songSlot(for key: SongListCatalogList.Key) -> SongSlot? {
+        guard let idx = songSlots.firstIndex(where: { $0.key == key }) else { return nil }
+        let slot = songSlots.remove(at: idx)
+        songSlots.append(slot)
+        return slot
+    }
+
+    func storeSongSlot(_ slot: SongSlot) {
+        if let idx = songSlots.firstIndex(where: { $0.key == slot.key }) {
+            let previous = songSlots.remove(at: idx)
+            if previous.model !== slot.model { previous.model.deactivate() }
+        }
+        songSlots.append(slot)
+        while songSlots.count > Self.maxSongSlots {
+            let evicted = songSlots.removeFirst()
+            evicted.model.deactivate()
+        }
+    }
+
+    func updateSongSummary(
+        for key: SongListCatalogList.Key,
+        summary: SongListCatalogList.Summary?,
+        token: UInt64
+    ) {
+        guard let idx = songSlots.firstIndex(where: { $0.key == key }) else { return }
+        songSlots[idx].summary = summary
+        songSlots[idx].summaryToken = token
+    }
+
+    func peekBrowseModel<Query: LibraryListQuery, Key: Hashable>(for key: Key) -> LibraryListModel<Query>? {
+        let composite = BrowseKey(queryType: ObjectIdentifier(Query.self), key: AnyHashable(key))
+        return browseSlots.first(where: { $0.key == composite })?.model as? LibraryListModel<Query>
+    }
+
+    func browseModel<Query: LibraryListQuery, Key: Hashable>(for key: Key) -> LibraryListModel<Query>? {
+        let composite = BrowseKey(queryType: ObjectIdentifier(Query.self), key: AnyHashable(key))
+        guard let idx = browseSlots.firstIndex(where: { $0.key == composite }),
+              let typed = browseSlots[idx].model as? LibraryListModel<Query> else { return nil }
+        let slot = browseSlots.remove(at: idx)
+        browseSlots.append(slot)
+        return typed
+    }
+
+    func storeBrowseModel<Query: LibraryListQuery, Key: Hashable>(_ model: LibraryListModel<Query>, for key: Key) {
+        let composite = BrowseKey(queryType: ObjectIdentifier(Query.self), key: AnyHashable(key))
+        if let idx = browseSlots.firstIndex(where: { $0.key == composite }) {
+            let previous = browseSlots.remove(at: idx)
+            if previous.model !== model { previous.deactivate() }
+        }
+        browseSlots.append(BrowseSlot(
+            key: composite,
+            model: model,
+            park: { [weak model] in model?.parkKeepingFirstPage(maxItems: Self.browseFirstPageLimit) },
+            deactivate: { [weak model] in model?.deactivate() }
+        ))
+        while browseSlots.count > Self.maxBrowseSlots {
+            let evicted = browseSlots.removeFirst()
+            evicted.deactivate()
+        }
+    }
+
+    func parkAll() {
+        for slot in songSlots {
+            slot.model.parkKeepingFirstPage(maxItems: Self.songFirstPageLimit)
+        }
+        for slot in browseSlots {
+            slot.park()
+        }
+    }
+
+    func clearAll() {
+        for slot in songSlots { slot.model.deactivate() }
+        songSlots.removeAll()
+        for slot in browseSlots { slot.deactivate() }
+        browseSlots.removeAll()
+    }
+}
+#endif
+
 /// 一个 `MusicLibrary` 的目录全套:后台镜像、读接口、可观察修订号、升级迁移状态。
 @MainActor
 final class LibraryCatalogHost {
@@ -94,6 +207,9 @@ final class LibraryCatalogHost {
     let revisions: LibraryCatalogRevisions
     let link: LibraryCatalogOwnerLink
     let migrationTracker: CatalogUpgradeMigrationTracker
+    #if !os(tvOS)
+    let warmPool = LibraryCatalogWarmPool()
+    #endif
     /// 内存层刚发出、目录工作队列还没确认提交的改动(按 id 读目录时先看这里)。
     let pendingWrites: LibraryPendingSongWrites
     private let relay: LibraryCatalogEventRelay
@@ -124,7 +240,13 @@ final class LibraryCatalogHost {
         let revisions = LibraryCatalogRevisions()
         let rowCache = LibraryRowCache()
         let pendingWrites = LibraryPendingSongWrites()
+        #if !os(tvOS)
+        let warmPool = self.warmPool
+        #endif
         let relay = LibraryCatalogEventRelay(rowCache: rowCache, revisions: revisions, pendingWrites: pendingWrites) { readable in
+            #if !os(tvOS)
+            if !readable { warmPool.clearAll() }
+            #endif
             link.readabilityDidChange(readable)
         }
         if !ownerReadyAtInit {

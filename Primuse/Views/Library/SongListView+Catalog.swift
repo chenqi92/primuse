@@ -26,6 +26,7 @@ final class SongListCatalogList {
     @ObservationIgnored private var summaryBaseScope: LibrarySongScope?
     @ObservationIgnored private var summaryListScope: LibrarySongScope?
     @ObservationIgnored private var reader: LibraryCatalogReader?
+    @ObservationIgnored private weak var host: LibraryCatalogHost?
     @ObservationIgnored private weak var revisions: LibraryCatalogRevisions?
     @ObservationIgnored private var summaryTask: Task<Void, Never>?
     @ObservationIgnored private var rowModels: [String: SongListRowModel] = [:]
@@ -116,6 +117,41 @@ extension SongListCatalogList {
         current?.key == key || pending?.key == key
     }
 
+    /// 命中宿主有界首屏热槽时当场同步挂回列表与页头摘要,省去切回时的空态等待与重复查询。
+    func adoptWarmOrIsCurrentOrPending(_ key: Key, host: LibraryCatalogHost) -> Bool {
+        if isCurrentOrPending(key) { return true }
+        guard host.revisions.isReadable,
+              let slot = host.warmPool.songSlot(for: key),
+              !slot.model.isLoading,
+              slot.model.lastError == nil else {
+            return false
+        }
+        attach(host)
+        cancelPending()
+        if let prev = current, prev.model !== slot.model { prev.model.deactivate() }
+        slot.model.resumeFromPark()
+        current = Entry(key: slot.key, model: slot.model)
+        summary = slot.summary
+        summaryBaseScope = slot.summaryBaseScope
+        summaryListScope = slot.summaryListScope
+        if failedKey != nil { failedKey = nil }
+        swapRevision &+= 1
+        rowModels.removeAll()
+        if wantsSelectionIDs { reloadSelectionIDs() }
+        let currentToken = Self.summaryToken(for: host.revisions)
+        if slot.summary == nil || slot.summaryToken != currentToken {
+            summaryTask?.cancel()
+            summaryTask = Task { [weak self] in
+                await self?.loadSummary(for: key)
+            }
+        }
+        return true
+    }
+
+    private static func summaryToken(for revisions: LibraryCatalogRevisions) -> UInt64 {
+        revisions.everything &* 1_099_511_627_776 &+ revisions.membership &* 1_048_576 &+ revisions.songs
+    }
+
     /// 第 `index` 行的歌;那一页还没取到时为 nil(占位行),同时排期取那一页。
     func song(at index: Int) -> Song? {
         current?.model.item(at: index)
@@ -180,12 +216,20 @@ extension SongListCatalogList {
             await loadSummary(for: key)
             guard let stillPending = pending, stillPending.key == key else { return current?.key == key }
         }
-        current?.model.deactivate()
+        if let prev = current, prev.model !== entry.model { prev.model.deactivate() }
         current = entry
         pending = nil
         if failedKey != nil { failedKey = nil }
         swapRevision &+= 1
         rowModels.removeAll()
+        host.warmPool.storeSongSlot(.init(
+            key: key,
+            model: entry.model,
+            summary: summary,
+            summaryBaseScope: summaryBaseScope,
+            summaryListScope: summaryListScope,
+            summaryToken: Self.summaryToken(for: host.revisions)
+        ))
         if wantsSelectionIDs { reloadSelectionIDs() }
         return true
     }
@@ -290,6 +334,7 @@ extension SongListCatalogList {
     }
 
     private func attach(_ host: LibraryCatalogHost) {
+        self.host = host
         if reader == nil { reader = host.reader }
         guard revisions !== host.revisions else { return }
         revisions = host.revisions
@@ -344,6 +389,13 @@ extension SongListCatalogList {
             summaryBaseScope = key.baseScope
             summaryListScope = key.scope
             if summary != next { summary = next }
+            if let host {
+                host.warmPool.updateSongSummary(
+                    for: key,
+                    summary: next,
+                    token: Self.summaryToken(for: host.revisions)
+                )
+            }
         } catch {
             plog("📚 catalog song list summary failed: \(error)")
         }

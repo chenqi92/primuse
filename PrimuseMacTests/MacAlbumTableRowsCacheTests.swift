@@ -468,6 +468,91 @@ final class MacAlbumTableRowsCacheTests: XCTestCase {
         XCTAssertEqual(headerView.dividerState(forColumn: titleIdx), .hidden)
     }
 
+    func testSidebarInstantPressAndBoundedWarmCatalogPool() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 40),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let pressView = MacSidebarInstantPressOverlay.PressNSView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        var pressCount = 0
+        pressView.onPress = { pressCount += 1 }
+        window.contentView = pressView
+        defer { window.contentView = nil; window.close() }
+
+        let rightDown = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: NSPoint(x: 30, y: 20), modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 10, clickCount: 1, pressure: 1
+        ))
+        NSApp.postEvent(rightDown, atStart: true)
+        _ = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true)
+        XCTAssertNil(pressView.hitTest(NSPoint(x: 30, y: 20)))
+        XCTAssertEqual(pressCount, 0, "Right-click must never trigger sidebar route selection")
+
+        let ctrlLeftDown = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: 30, y: 20), modifierFlags: [.control],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 11, clickCount: 1, pressure: 1
+        ))
+        NSApp.postEvent(ctrlLeftDown, atStart: true)
+        _ = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true)
+        XCTAssertNil(pressView.hitTest(NSPoint(x: 30, y: 20)))
+        XCTAssertEqual(pressCount, 0, "Control-click must leave context menus undisturbed")
+
+        let plainLeftDown = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: 30, y: 20), modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 12, clickCount: 1, pressure: 1
+        ))
+        NSApp.postEvent(plainLeftDown, atStart: true)
+        _ = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true)
+        XCTAssertNil(pressView.hitTest(NSPoint(x: 30, y: 20)))
+        XCTAssertNil(pressView.hitTest(NSPoint(x: 30, y: 20)), "Repeated hitTest for the same eventNumber must deduplicate")
+        XCTAssertEqual(pressCount, 1, "Plain leftMouseDown must immediately fire route selection once")
+
+        // Bounded first-page catalog warm pool verification: trims deep pages on route exit and restores synchronously.
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("WarmPool-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let library = MusicLibrary(storageDirectory: tempDir.appendingPathComponent("Lib"))
+        let songs: [Song] = (0..<120).map { idx in
+            let code = String(format: "%03d", idx)
+            return Song(
+                id: "warm-\(code)", title: "Song \(code)", albumTitle: "Album \(idx / 10)",
+                artistName: "Artist \(idx / 5)", fileFormat: .flac, filePath: "/\(code).flac", sourceID: "local"
+            )
+        }
+        library.setSongsForTesting(songs)
+        for _ in 0..<50 where library.catalogHost?.revisions.isReadable != true {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let host = try XCTUnwrap(library.catalogHost)
+        let key = SongListCatalogList.Key(order: .title, scope: .visibleMusic, baseScope: .visibleMusic)
+
+        let firstVisit = SongListCatalogList()
+        let prepared = await firstVisit.prepare(key: key, host: host)
+        XCTAssertTrue(prepared)
+        firstVisit.prefetch(visibleRange: 0..<120)
+        for _ in 0..<60 where firstVisit.materializedSongs().count < 120 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(firstVisit.materializedSongs().count, 120)
+
+        host.warmPool.parkAll()
+        XCTAssertLessThanOrEqual(firstVisit.materializedSongs().count, LibraryCatalogWarmPool.songFirstPageLimit)
+        XCTAssertNotNil(firstVisit.cachedSong(at: 0))
+
+        let revisit = SongListCatalogList()
+        XCTAssertTrue(revisit.adoptWarmOrIsCurrentOrPending(key, host: host), "Revisit must adopt warm slot synchronously on frame 0")
+        XCTAssertTrue(revisit.hasCurrent)
+        XCTAssertEqual(revisit.count, 120)
+        XCTAssertEqual(revisit.baseCount, 120)
+        XCTAssertNotNil(revisit.cachedSong(at: 0))
+    }
+
     private func makeReferenceTitleField(title: String, isCompact: Bool, isEmphasized: Bool) -> NSTextField {
         let field = NSTextField(labelWithString: title)
         field.font = .systemFont(ofSize: isCompact ? 12 : 12.5, weight: isEmphasized ? .semibold : .medium)

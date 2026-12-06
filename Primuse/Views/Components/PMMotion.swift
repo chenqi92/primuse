@@ -488,6 +488,7 @@ extension EnvironmentValues {
 }
 
 private struct PMPageEnterModifier: ViewModifier {
+    @Environment(\.pmPageEntering) private var outerPageEntering
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var visible = false
     @State private var risen = false
@@ -499,6 +500,11 @@ private struct PMPageEnterModifier: ViewModifier {
             .opacity(visible ? 1 : 0)
             .offset(y: risen ? 0 : 8)
             .onAppear {
+                if outerPageEntering {
+                    visible = true
+                    risen = true
+                    return
+                }
                 withAnimation(PMMotion.pageSwitch.animation) { visible = true }
                 if let rise = PMMotion.list.resolved(reduceMotion: reduceMotion) {
                     withAnimation(rise) { risen = true }

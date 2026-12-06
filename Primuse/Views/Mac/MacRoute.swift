@@ -232,6 +232,41 @@ final class MacRouteRowHighlight {
     }
 }
 
+/// 原生 macOS 侧栏在左键按下(`leftMouseDown`)瞬间切换选中项,不等松手(`mouseUp`)。
+/// 这里在命中检测时即刻通知路由并返回 `nil`,让底下的 `Button`、`.onHover`、右键菜单与滚轮原样工作。
+struct MacSidebarInstantPressOverlay: NSViewRepresentable {
+    let onPress: @MainActor () -> Void
+
+    func makeNSView(context: Context) -> PressNSView {
+        let view = PressNSView()
+        view.onPress = onPress
+        return view
+    }
+
+    func updateNSView(_ nsView: PressNSView, context: Context) {
+        nsView.onPress = onPress
+    }
+
+    final class PressNSView: NSView {
+        var onPress: (@MainActor () -> Void)?
+        private var lastHandledEventNumber: Int?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard bounds.contains(point),
+                  let event = NSApp.currentEvent,
+                  event.type == .leftMouseDown,
+                  !event.modifierFlags.contains(.control) else {
+                return nil
+            }
+            if lastHandledEventNumber != event.eventNumber {
+                lastHandledEventNumber = event.eventNumber
+                onPress?()
+            }
+            return nil
+        }
+    }
+}
+
 /// 工具面板。标题栏的工具菜单和菜单栏「工具」里打开, 以弹框 (`.sheet`) 盖在当前页上 ——
 /// 工具是临时操作面板, 用完即关, 不占侧栏。`Identifiable` 让 `MacContentView` 能直接
 /// `.sheet(item:)`。
