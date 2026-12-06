@@ -8632,6 +8632,7 @@
 "palveni_connect_error_forbidden" = "このアカウントではこのノードを使用できません。";
 "palveni_connect_error_service_not_granted" = "ノードはこのサービスをあなたと共有していません。";
 "palveni_connect_error_not_certified" = "このノードは所有者が承認したデバイスのみ受け付けます。";
+"palveni_connect_error_target_unreachable" = "ノードはオンラインですが、ノード上のこの音楽ソースサービスに接続できませんでした。";
 "palveni_connect_error_refused" = "ノードが接続を拒否しました。";
 "palveni_connect_error_network" = "Palveni Connect 経由でノードに接続できませんでした。";
 "palveni_connect_error_timeout" = "ノードが時間内に応答しませんでした。";
@@ -8657,6 +8658,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect がこのサインインを受け付けませんでした。もう一度お試しください。";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect は現在このサインインでアカウントを作成できません。しばらくしてからもう一度お試しいただくか、ユーザ名とパスワードでサインインしてください。";
 "palveni_connect_diag_tunnel_suggestion" = "「ソース › Palveni Connect」で、このデバイスがサインインしていてノードがオンラインであることを確認してください。";
+"palveni_connect_diag_service_unreachable" = "トンネルは開いていますが、ノード上の音楽ソースサービスが接続を閉じたか応答しませんでした。";
+"palveni_connect_diag_service_suggestion" = "ノードがあるデバイスで音楽ソースサービスが動作していることを確認し、ノード設定の接続先アドレス・ポートと「トンネル経由で HTTPS を使用」を確認してください。";
 "palveni_connect_diag_tunnel_ok_format" = "%1$@ へのトンネルが開いています(%2$@)。";
 "palveni_connect_diag_tunnel_open_format" = "%@ へのトンネルが開いています。";
 "source_diag_palveni_tunnel_title" = "トンネル";

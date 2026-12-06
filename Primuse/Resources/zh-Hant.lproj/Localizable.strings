@@ -8608,6 +8608,7 @@
 "palveni_connect_error_forbidden" = "你的帳號不能使用這個節點。";
 "palveni_connect_error_service_not_granted" = "節點沒有把這個服務分享給你。";
 "palveni_connect_error_not_certified" = "節點只接受擁有者核准過的裝置。";
+"palveni_connect_error_target_unreachable" = "節點已在線上，但無法連到節點上的這個音樂來源服務。";
 "palveni_connect_error_refused" = "節點拒絕了連線。";
 "palveni_connect_error_network" = "無法經 Palveni Connect 連到節點。";
 "palveni_connect_error_timeout" = "節點沒有及時回應。";
@@ -8633,6 +8634,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect 沒有接受這次登入，請再試一次。";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect 目前無法為這次登入開通帳號，請稍後再試，或用使用者名稱和密碼登入。";
 "palveni_connect_diag_tunnel_suggestion" = "請在「音樂來源 › Palveni Connect」確認這部裝置已登入、節點在線上。";
+"palveni_connect_diag_service_unreachable" = "通道已開啟，但節點上的音樂來源服務中斷了連線或沒有回應。";
+"palveni_connect_diag_service_suggestion" = "請確認節點所在裝置上的音樂來源服務正在執行，並檢查節點設定中的目標位址、連接埠及「經通道使用 HTTPS」開關。";
 "palveni_connect_diag_tunnel_ok_format" = "到 %1$@ 的通道已開啟(%2$@)。";
 "palveni_connect_diag_tunnel_open_format" = "到 %@ 的通道已開啟。";
 "source_diag_palveni_tunnel_title" = "通道";

@@ -8537,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "Twoje konto nie może używać tego węzła.";
 "palveni_connect_error_service_not_granted" = "Węzeł nie udostępnił Ci tej usługi.";
 "palveni_connect_error_not_certified" = "Węzeł przyjmuje tylko urządzenia zatwierdzone przez właściciela.";
+"palveni_connect_error_target_unreachable" = "Węzeł jest online, ale nie udało się połączyć z tą usługą muzyczną na węźle.";
 "palveni_connect_error_refused" = "Węzeł odrzucił połączenie.";
 "palveni_connect_error_network" = "Nie udało się połączyć z węzłem przez Palveni Connect.";
 "palveni_connect_error_timeout" = "Węzeł nie odpowiedział na czas.";
@@ -8562,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect nie przyjął tego logowania. Spróbuj ponownie.";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect nie może teraz utworzyć konta dla tego logowania. Spróbuj później albo zaloguj się nazwą użytkownika i hasłem.";
 "palveni_connect_diag_tunnel_suggestion" = "W Źródła › Palveni Connect sprawdź, czy to urządzenie jest zalogowane, a węzeł jest online.";
+"palveni_connect_diag_service_unreachable" = "Tunel jest otwarty, ale usługa muzyczna na węźle zamknęła połączenie lub nie odpowiedziała.";
+"palveni_connect_diag_service_suggestion" = "Upewnij się, że usługa muzyczna działa na urządzeniu węzła, i sprawdź adres docelowy, port oraz opcję „Używaj HTTPS przez tunel”.";
 "palveni_connect_diag_tunnel_ok_format" = "Tunel do %1$@ jest otwarty (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "Tunel do %@ jest otwarty.";
 "source_diag_palveni_tunnel_title" = "Tunel";

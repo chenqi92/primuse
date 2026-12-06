@@ -1340,10 +1340,10 @@ struct SourceDiagnosticReport: Identifiable, Sendable {
     }
 }
 
-private struct SourceDiagnosticAdvice: Sendable {
-    let title: String
-    let message: String
-    let suggestion: String
+struct SourceDiagnosticAdvice: Sendable {
+    enum Kind: Sendable { case network, timeout, other }
+    let title: String, message: String, suggestion: String
+    var kind: Kind = .other
 }
 
 struct RoutedConnectorCandidate: Sendable {
@@ -1352,6 +1352,8 @@ struct RoutedConnectorCandidate: Sendable {
     let connector: any MusicSourceConnector
     /// Palveni Connect:握手前才拿到本机回环端口、建出真正的连接器;`connector` 只是占位。
     var resolve: (@Sendable () async throws -> any MusicSourceConnector)? = nil
+    var needsRefresh: (@Sendable () async -> Bool)? = nil
+    var invalidateDeadEndpoint: (@Sendable (any Error) async -> Bool)? = nil
 }
 
 /// Owns route selection for one source. Read operations may move to the next
@@ -1448,6 +1450,9 @@ actor SourceConnectionRouter {
         do {
             return (try await operation(connector(at: initialIndex)), initialIndex)
         } catch {
+            if (try? await recoverDeadEndpointIfNeeded(at: initialIndex, after: error)) == true {
+                return (try await operation(connector(at: initialIndex)), initialIndex)
+            }
             guard await canLeaveRoute(after: error, at: initialIndex) else { throw error }
             await retireFailedRoute(at: initialIndex, error: error)
             return try await attemptRead(
@@ -1517,6 +1522,7 @@ actor SourceConnectionRouter {
         } catch {
             // A mutation is never replayed; a failed route is only retired so
             // the caller's next operation uses the alternative.
+            _ = await candidates[index].invalidateDeadEndpoint?(error)
             if await canLeaveRoute(after: error, at: index) {
                 await retireFailedRoute(at: index, error: error)
             }
@@ -1585,6 +1591,7 @@ actor SourceConnectionRouter {
                     )
                 }
             }
+            try await refreshActiveConnectorIfNeeded(at: currentIndex)
             return currentIndex
         }
 
@@ -1597,6 +1604,7 @@ actor SourceConnectionRouter {
         // meantime. Reuse it instead of opening a second connection.
         if let currentIndex = activeIndex, excluded.contains(currentIndex) == false {
             probeVerifiedIndex = nil
+            try await refreshActiveConnectorIfNeeded(at: currentIndex)
             return currentIndex
         }
         for index in orderedIndices {
@@ -4305,14 +4313,7 @@ extension SourceManager {
             )
         }
 
-        let routedCandidates = configuredCandidates.map { candidate in
-            RoutedConnectorCandidate(
-                kind: candidate.kind,
-                endpoint: candidate.endpoint,
-                connector: directConnector(for: source.applyingConnectionCandidate(candidate)),
-                resolve: palveniConnectConnectorResolver(for: source, candidate: candidate)
-            )
-        }
+        let routedCandidates = configuredCandidates.map { routedConnectorCandidate(for: source, candidate: $0) }
         // 只剩隧道一条时也要经路由器:它的连接器要等拿到端口才建得出来。
         guard routedCandidates.count > 1 || routedCandidates[0].resolve != nil else {
             return RoutedConnectorBuild(
@@ -4703,6 +4704,7 @@ extension SourceManager {
     func diagnoseAllConnections(
         source: MusicSource,
         endpointProbe: @escaping SourceNetworkFailurePolicy.EndpointProbe = SourceConnectionPreflight.check,
+        palveniConnectPorts: any PalveniConnectDiagnosticEndpointOpening = PalveniConnectEndpointPool.shared,
         onProgress: @MainActor (SourceDiagnosticProgress) -> Void
     ) async -> SourceDiagnosticReport {
         let startedAt = Date()
@@ -4737,7 +4739,7 @@ extension SourceManager {
         }
 
         func perform(
-            _ title: String,
+            _ title: String, routeKind: SourceConnectionCandidateKind? = nil,
             operation: @Sendable () async throws -> SourceDiagnosticCheck
         ) async -> Bool {
             let id = UUID()
@@ -4757,7 +4759,7 @@ extension SourceManager {
                 wasCancelled = OperationCancellationPolicy.isCancellation(error)
                 result = wasCancelled
                     ? SourceDiagnosticCheck(status: .skipped, title: title, message: String(localized: "source_diag_cancelled"))
-                    : diagnosticCheck(for: error, source: source, title: title)
+                    : diagnosticCheck(for: error, source: source, title: title, routeKind: routeKind)
             }
             progress.checks[index] = SourceDiagnosticCheck(
                 id: id, status: result.status, title: title, message: result.message, suggestion: result.suggestion
@@ -4820,10 +4822,11 @@ extension SourceManager {
             }
 
             let connectCandidate = await palveniConnectDiagnosticCandidate(
-                for: candidate, source: source, available: &available, title: title, perform: perform, skip: skip
+                for: candidate, source: source, ports: palveniConnectPorts,
+                available: &available, title: title, perform: { await perform($0, operation: $1) }, skip: skip
             )
             let loginTitle = title(String(localized: "source_diag_login_title"))
-            let connector: (any MusicSourceConnector)?
+            var connector: (any MusicSourceConnector)?
             if available {
                 let temporary = self.connector(for: source, cache: false, diagnosticCandidate: connectCandidate)
                 connector = temporary
@@ -4850,19 +4853,17 @@ extension SourceManager {
                     }
                 }
                 if available && !Task.isCancelled && !wasCancelled {
-                    available = await perform(loginTitle) {
-                        do {
-                            try await Self.withTimeout(seconds: timeout) { try await temporary.connect() }
-                        } catch {
-                            guard !OperationCancellationPolicy.isCancellation(error),
-                                  await SSLTrustStore.shared.handleSSLErrorIfNeeded(error) else { throw error }
-                            try Task.checkCancellation()
-                            try await Self.withTimeout(seconds: timeout) { try await temporary.connect() }
-                        }
+                    let holder = DiagnosticConnectorHolder(temporary)
+                    available = await perform(loginTitle, routeKind: candidate?.kind) {
+                        try await self.connectDiagnosticCandidate(
+                            holder: holder, source: source, candidate: candidate,
+                            resolvedCandidate: connectCandidate, timeout: timeout, ports: palveniConnectPorts
+                        )
                         return SourceDiagnosticCheck(
                             status: .passed, title: loginTitle, message: String(localized: "source_diag_connection_ok")
                         )
                     }
+                    connector = await holder.current
                 } else if !wasCancelled && !Task.isCancelled {
                     await skip(loginTitle)
                 }
@@ -4904,7 +4905,7 @@ extension SourceManager {
                 let detail = source.type.scansEntireLibrary ? stage : directory.map { "\(stage) · \($0)" } ?? stage
                 let stageTitle = title(detail)
                 guard connected, let connector else { await skip(stageTitle); continue }
-                let readable = await perform(stageTitle) {
+                let readable = await perform(stageTitle, routeKind: candidate?.kind) {
                     let count = try await Self.withTimeout(seconds: 20) {
                         if let audioStation = connector as? SynologyAudioStationSource {
                             return try await audioStation.diagnosticLibraryItemCount()
@@ -4930,7 +4931,7 @@ extension SourceManager {
                 let downloadTitle = title(String(localized: "source_diag_download_title"))
                 if available, let prober = connector as? any SourceDiagnosticDownloadProbing {
                     let probeRoots = roots
-                    _ = await perform(downloadTitle) {
+                    _ = await perform(downloadTitle, routeKind: candidate?.kind) {
                         let found = try await Self.withTimeout(seconds: 20) {
                             try await prober.diagnosticDownloadProbe(roots: probeRoots)
                         }
@@ -5161,7 +5162,7 @@ extension SourceManager {
         retireConnectorAsynchronously(connector)
     }
 
-    private func retireConnectorAsynchronously(_ connector: any MusicSourceConnector) {
+    func retireConnectorAsynchronously(_ connector: any MusicSourceConnector) {
         Task.detached(priority: .utility) {
             await connector.disconnect()
         }
@@ -5399,17 +5400,15 @@ extension SourceManager {
         }
     }
 
-    private func diagnosticCheck(for error: Error, source: MusicSource, title: String) -> SourceDiagnosticCheck {
-        let advice = Self.advice(for: error, source: source)
-        return SourceDiagnosticCheck(
-            status: .failed,
-            title: title,
-            message: advice.message,
-            suggestion: advice.suggestion
-        )
+    private func diagnosticCheck(
+        for error: Error, source: MusicSource, title: String, routeKind: SourceConnectionCandidateKind? = nil
+    ) -> SourceDiagnosticCheck {
+        let advice = Self.palveniConnectDiagnosticAdvice(for: error, source: source, routeKind: routeKind)
+            ?? Self.advice(for: error, source: source)
+        return SourceDiagnosticCheck(status: .failed, title: title, message: advice.message, suggestion: advice.suggestion)
     }
 
-    private static func advice(for error: Error, source: MusicSource) -> SourceDiagnosticAdvice {
+    static func advice(for error: Error, source: MusicSource) -> SourceDiagnosticAdvice {
         if let failure = error as? HTTPResponseFailure {
             if failure.isRateLimited || failure.statusCode == 429 || (failure.retryAfter ?? 0) > 0 {
                 return advice(for: CloudDriveError.rateLimited, source: source)
@@ -5667,7 +5666,7 @@ extension SourceManager {
         SourceDiagnosticAdvice(
             title: String(localized: "source_diag_advice_timeout_title"),
             message: String(localized: "source_diag_advice_timeout_message"),
-            suggestion: String(localized: "source_diag_advice_timeout_suggestion")
+            suggestion: String(localized: "source_diag_advice_timeout_suggestion"), kind: .timeout
         )
     }
 
@@ -5675,7 +5674,7 @@ extension SourceManager {
         SourceDiagnosticAdvice(
             title: String(localized: "source_diag_advice_network_title"),
             message: String(localized: "source_diag_advice_network_message"),
-            suggestion: String(localized: "source_diag_advice_network_suggestion")
+            suggestion: String(localized: "source_diag_advice_network_suggestion"), kind: .network
         )
     }
 
@@ -5703,7 +5702,7 @@ extension SourceManager {
         value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
-    private nonisolated static func withTimeout<T: Sendable>(
+    nonisolated static func withTimeout<T: Sendable>(
         seconds: TimeInterval,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {

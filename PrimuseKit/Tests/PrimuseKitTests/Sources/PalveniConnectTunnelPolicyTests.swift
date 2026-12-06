@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Testing
 @testable import PrimuseKit
 
@@ -35,8 +36,21 @@ struct PalveniConnectTunnelPolicyTests {
         #expect(PalveniConnectFailure.refused(code: "service_not_granted").messageKey
             == "palveni_connect_error_service_not_granted")
         #expect(PalveniConnectFailure.refused(code: "not_certified").messageKey == "palveni_connect_error_not_certified")
+        #expect(PalveniConnectFailure.refused(code: "target_unreachable").messageKey
+            == "palveni_connect_error_target_unreachable")
+        #expect(PalveniConnectFailure.refused(code: "target_unreachable").isTargetServiceUnreachable)
+        #expect(PalveniConnectFailure.refused(code: "unknown_service").messageKey == "palveni_connect_error_not_found")
+        #expect(!PalveniConnectFailure.refused(code: "unknown_service").isTargetServiceUnreachable)
         #expect(PalveniConnectFailure.refused(code: "something_new").messageKey == "palveni_connect_error_refused")
+        #expect(!PalveniConnectFailure.refused(code: "something_new").isTargetServiceUnreachable)
         #expect(PalveniConnectFailure.signedOut.messageKey == "palveni_connect_error_signed_out")
+    }
+
+    @Test func interactiveDiagnosticsAlwaysRewarmAnOpenEndpoint() {
+        #expect(PalveniConnectEndpointWarmUpPolicy.shouldWarmUp(isWarmedUp: false, retryingDirectPath: false))
+        #expect(!PalveniConnectEndpointWarmUpPolicy.shouldWarmUp(isWarmedUp: true, retryingDirectPath: false))
+        #expect(PalveniConnectEndpointWarmUpPolicy.shouldWarmUp(isWarmedUp: false, retryingDirectPath: true))
+        #expect(PalveniConnectEndpointWarmUpPolicy.shouldWarmUp(isWarmedUp: true, retryingDirectPath: true))
     }
 
     @Test func routeUnavailableErrorsAreTheRouteErrorsOnly() {
@@ -65,5 +79,51 @@ struct PalveniConnectTunnelPolicyTests {
             isPlaybackActive: true
         ))
         #expect(PalveniConnectTunnelIdlePolicy.desktopGrace > PalveniConnectTunnelIdlePolicy.suspendingPlatformGrace)
+    }
+
+    @Test func deadLoopbackListenerDetectionSeparatesReclaimedSocketFromTunnelAndUpstreamErrors() {
+        let cfNetworkDeadLoopback = NSError(
+            domain: NSURLErrorDomain,
+            code: URLError.Code.cannotConnectToHost.rawValue,
+            userInfo: [
+                "_kCFStreamErrorDomainKey": 1,
+                "_kCFStreamErrorCodeKey": Int(ECONNREFUSED),
+                NSURLErrorFailingURLErrorKey: URL(string: "http://127.0.0.1:53538/rest/ping.view")!,
+            ]
+        )
+        #expect(PalveniConnectLoopbackFailurePolicy.isDeadLoopbackListener(cfNetworkDeadLoopback))
+        #expect(PalveniConnectLoopbackFailurePolicy.isDeadLoopbackListener(NWError.posix(.ECONNREFUSED)))
+        #expect(PalveniConnectLoopbackFailurePolicy.isDeadLoopbackListener(URLError(.cannotConnectToHost)))
+
+        let wrappedTunnelFailure = NSError(
+            domain: NSURLErrorDomain,
+            code: URLError.Code.cannotConnectToHost.rawValue,
+            userInfo: [PalveniConnectFailure.tunnelErrorUserInfoKey: true]
+        )
+        #expect(!PalveniConnectLoopbackFailurePolicy.isDeadLoopbackListener(wrappedTunnelFailure))
+
+        let externalRedirectRefused = NSError(
+            domain: NSURLErrorDomain,
+            code: URLError.Code.cannotConnectToHost.rawValue,
+            userInfo: [
+                "_kCFStreamErrorDomainKey": 1,
+                "_kCFStreamErrorCodeKey": Int(ECONNREFUSED),
+                NSURLErrorFailingURLErrorKey: URL(string: "https://cdn.example.com/cover.jpg")!,
+            ]
+        )
+        #expect(!PalveniConnectLoopbackFailurePolicy.isDeadLoopbackListener(externalRedirectRefused))
+
+        let upstreamDroppedAfterAccept = URLError(.networkConnectionLost)
+        #expect(!PalveniConnectLoopbackFailurePolicy.isDeadLoopbackListener(upstreamDroppedAfterAccept))
+
+        let posixUnreachable = NSError(
+            domain: NSURLErrorDomain,
+            code: URLError.Code.cannotConnectToHost.rawValue,
+            userInfo: [
+                "_kCFStreamErrorDomainKey": 1,
+                "_kCFStreamErrorCodeKey": Int(ENETUNREACH),
+            ]
+        )
+        #expect(!PalveniConnectLoopbackFailurePolicy.isDeadLoopbackListener(posixUnreachable))
     }
 }

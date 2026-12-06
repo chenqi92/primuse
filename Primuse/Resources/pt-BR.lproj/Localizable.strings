@@ -8537,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "Sua conta não tem permissão para usar este nó.";
 "palveni_connect_error_service_not_granted" = "O nó não compartilhou este serviço com você.";
 "palveni_connect_error_not_certified" = "O nó só aceita dispositivos aprovados pelo proprietário.";
+"palveni_connect_error_target_unreachable" = "O nó está online, mas não conseguiu alcançar este serviço de música no nó.";
 "palveni_connect_error_refused" = "O nó recusou a conexão.";
 "palveni_connect_error_network" = "Não foi possível alcançar o nó pelo Palveni Connect.";
 "palveni_connect_error_timeout" = "O nó não respondeu a tempo.";
@@ -8562,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "O Palveni Connect não aceitou este início de sessão. Tente novamente.";
 "palveni_connect_exchange_signup_closed" = "O Palveni Connect não pode criar uma conta para este início de sessão agora. Tente novamente mais tarde ou inicie sessão com nome de usuário e senha.";
 "palveni_connect_diag_tunnel_suggestion" = "Em Origens › Palveni Connect, verifique se este dispositivo tem sessão iniciada e se o nó está online.";
+"palveni_connect_diag_service_unreachable" = "O túnel está aberto, mas o serviço de música no nó encerrou a conexão ou não respondeu.";
+"palveni_connect_diag_service_suggestion" = "Confirme se o serviço de música está em execução no dispositivo do nó e verifique o endereço de destino, a porta e a opção “Usar HTTPS pelo túnel”.";
 "palveni_connect_diag_tunnel_ok_format" = "O túnel para %1$@ está aberto (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "O túnel para %@ está aberto.";
 "source_diag_palveni_tunnel_title" = "Túnel";

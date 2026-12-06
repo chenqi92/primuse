@@ -8537,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "Hesabınızın bu düğümü kullanma izni yok.";
 "palveni_connect_error_service_not_granted" = "Düğüm bu hizmeti sizinle paylaşmadı.";
 "palveni_connect_error_not_certified" = "Düğüm yalnızca sahibinin onayladığı aygıtları kabul ediyor.";
+"palveni_connect_error_target_unreachable" = "Düğüm çevrimiçi, ancak düğümdeki bu müzik hizmetine ulaşılamadı.";
 "palveni_connect_error_refused" = "Düğüm bağlantıyı reddetti.";
 "palveni_connect_error_network" = "Palveni Connect üzerinden düğüme ulaşılamadı.";
 "palveni_connect_error_timeout" = "Düğüm zamanında yanıt vermedi.";
@@ -8562,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect bu girişi kabul etmedi. Yeniden deneyin.";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect şu anda bu giriş için hesap oluşturamıyor. Daha sonra yeniden deneyin ya da kullanıcı adı ve parolayla giriş yapın.";
 "palveni_connect_diag_tunnel_suggestion" = "Kaynaklar › Palveni Connect bölümünde bu aygıtın giriş yaptığını ve düğümün çevrimiçi olduğunu kontrol edin.";
+"palveni_connect_diag_service_unreachable" = "Tünel açık, ancak düğümdeki müzik hizmeti bağlantıyı kapattı veya yanıt vermedi.";
+"palveni_connect_diag_service_suggestion" = "Müzik hizmetinin düğümün aygıtında çalıştığından emin olun ve hedef adresi, bağlantı noktasını ve “Tünelde HTTPS Kullan” ayarını kontrol edin.";
 "palveni_connect_diag_tunnel_ok_format" = "%1$@ tüneli açık (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "%@ tüneli açık.";
 "source_diag_palveni_tunnel_title" = "Tünel";

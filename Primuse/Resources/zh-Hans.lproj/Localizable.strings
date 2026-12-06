@@ -8724,6 +8724,7 @@
 "palveni_connect_error_forbidden" = "你的账号不能使用这个节点。";
 "palveni_connect_error_service_not_granted" = "节点没有把这个服务共享给你。";
 "palveni_connect_error_not_certified" = "节点只接受主人批准过的设备。";
+"palveni_connect_error_target_unreachable" = "节点已在线，但无法连到节点上的这个音乐源服务。";
 "palveni_connect_error_refused" = "节点拒绝了连接。";
 "palveni_connect_error_network" = "无法经 Palveni Connect 连到节点。";
 "palveni_connect_error_timeout" = "节点没有及时响应。";
@@ -8749,6 +8750,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect 没有接受这次登录，请再试一次。";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect 现在不能为这次登录开通账号，请稍后再试，或者用用户名和密码登录。";
 "palveni_connect_diag_tunnel_suggestion" = "在「音乐源 › Palveni Connect」里确认这台设备已登录、节点在线。";
+"palveni_connect_diag_service_unreachable" = "隧道已打开，但节点上的音乐源服务断开了连接或没有响应。";
+"palveni_connect_diag_service_suggestion" = "确认节点所在设备上的音乐源服务正在运行，并检查节点配置里的目标地址、端口及「经隧道使用 HTTPS」开关。";
 "palveni_connect_diag_tunnel_ok_format" = "到 %1$@ 的隧道已打开(%2$@)。";
 "palveni_connect_diag_tunnel_open_format" = "到 %@ 的隧道已打开。";
 "source_diag_palveni_tunnel_title" = "隧道";

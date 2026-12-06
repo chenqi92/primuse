@@ -8631,6 +8631,7 @@
 "palveni_connect_error_forbidden" = "Votre compte n’est pas autorisé à utiliser ce nœud.";
 "palveni_connect_error_service_not_granted" = "Le nœud ne vous a pas partagé ce service.";
 "palveni_connect_error_not_certified" = "Le nœud n’accepte que les appareils approuvés par son propriétaire.";
+"palveni_connect_error_target_unreachable" = "Le nœud est en ligne, mais n’a pas pu joindre ce service musical sur le nœud.";
 "palveni_connect_error_refused" = "Le nœud a refusé la connexion.";
 "palveni_connect_error_network" = "Impossible d’atteindre le nœud via Palveni Connect.";
 "palveni_connect_error_timeout" = "Le nœud n’a pas répondu à temps.";
@@ -8656,6 +8657,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect n’a pas accepté cette connexion. Réessayez.";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect ne peut pas créer de compte pour cette connexion pour le moment. Réessayez plus tard ou connectez-vous avec un nom d’utilisateur et un mot de passe.";
 "palveni_connect_diag_tunnel_suggestion" = "Dans Sources › Palveni Connect, vérifiez que cet appareil est connecté et que le nœud est en ligne.";
+"palveni_connect_diag_service_unreachable" = "Le tunnel est ouvert, mais le service musical sur le nœud a coupé la connexion ou n’a pas répondu.";
+"palveni_connect_diag_service_suggestion" = "Vérifiez que le service musical fonctionne sur l’appareil du nœud, ainsi que l’adresse cible, le port et l’option « Utiliser HTTPS dans le tunnel ».";
 "palveni_connect_diag_tunnel_ok_format" = "Le tunnel vers %1$@ est ouvert (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "Le tunnel vers %@ est ouvert.";
 "source_diag_palveni_tunnel_title" = "Tunnel";

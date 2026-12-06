@@ -3,6 +3,20 @@ import Network
 import PalveniConnect
 import PrimuseKit
 
+protocol PalveniConnectDiagnosticEndpointOpening: PalveniConnectPortProvider {
+    func loopbackPort(for binding: PalveniConnectBinding, retryingDirectPath: Bool) async throws -> UInt16
+    func activeLoopbackPort(for binding: PalveniConnectBinding) async -> UInt16?
+    func pathStatus(for binding: PalveniConnectBinding) async -> PalveniConnectPathStatus?
+}
+
+extension PalveniConnectDiagnosticEndpointOpening {
+    func loopbackPort(for binding: PalveniConnectBinding) async throws -> UInt16 {
+        try await loopbackPort(for: binding, retryingDirectPath: false)
+    }
+
+    func activeLoopbackPort(for binding: PalveniConnectBinding) async -> UInt16? { nil }
+}
+
 /// 各个源经 Palveni Connect 用的本机回环端点。
 ///
 /// 每个「节点 + 服务」一个 `ServiceEndpoint`:第一次要端口时 `serve`,接着 `warmUp()` 确认隧道通、服务答话,
@@ -14,7 +28,7 @@ import PrimuseKit
 ///
 /// 在外面真正用到过隧道的网络记下来(`PalveniConnectPrewarmLedger`):App 回到前台、或者在前台时换到这样的
 /// 网络,先在后台把最近用过的隧道建好,点播放时不用再等连接。
-actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
+actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiagnosticEndpointOpening {
     static let shared = PalveniConnectEndpointPool()
 
     private struct Key: Hashable {
@@ -113,7 +127,10 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
         }
         let currentGeneration = self.generation
         let endpoint = try await openEndpoint(for: key, client: client, generation: currentGeneration)
-        if !warmedUp.contains(key) {
+        if PalveniConnectEndpointWarmUpPolicy.shouldWarmUp(
+            isWarmedUp: warmedUp.contains(key),
+            retryingDirectPath: retryingDirectPath
+        ) {
             try await warmUp(endpoint, key: key, generation: currentGeneration)
         }
         let port = endpoint.port()
@@ -155,8 +172,33 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
         directPaths.forgetAll()
     }
 
-    /// 关掉所有隧道;端点留着,下一次连接自己重开。
+    /// 当前已打开端点的回环端口;还没开过或已被回收时返回 nil。
+    func activeLoopbackPort(for binding: PalveniConnectBinding) -> UInt16? {
+        guard let endpoint = endpoints[Key(binding)] else { return nil }
+        let port = endpoint.port()
+        return port > 0 ? port : nil
+    }
+
+    func invalidateLoopbackPort(_ port: UInt16, for binding: PalveniConnectBinding) {
+        let key = Key(binding)
+        guard let existing = endpoints[key], existing.port() == port else { return }
+        endpoints.removeValue(forKey: key)
+        warmedUp.remove(key)
+        warming.removeValue(forKey: key)?.cancel()
+        existing.stop()
+    }
+
+    /// 关掉所有隧道并停掉空闲的本机回环监听:iOS / tvOS 随后挂起进程时内核会 `sodefunct` 监听 socket,
+    /// 提前停掉让下一次唤醒绑定全新的回环端口,不会撞上僵尸监听。
     func closeTunnels() async {
+        for task in opening.values { task.cancel() }
+        for task in warming.values { task.cancel() }
+        let retired = Array(endpoints.values)
+        opening.removeAll()
+        warming.removeAll()
+        endpoints.removeAll()
+        warmedUp.removeAll()
+        for endpoint in retired { endpoint.stop() }
         guard let client else { return }
         await client.closeTunnels()
     }
@@ -200,6 +242,7 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider {
         } catch {
             if self.generation == generation {
                 warming[key] = nil
+                warmedUp.remove(key)
                 if Self.isDirectPathRefusal(error) {
                     directPaths.recordFailure(nodeID: key.nodeID, network: lastPathSignature, now: Date())
                 }
@@ -339,10 +382,27 @@ extension PalveniConnectEndpointPool {
     /// 路由器看到的样子:网络错误的错误码,配一句能给用户看的说明,原来的错误挂在下面。
     nonisolated static func routeError(for error: ConnectError) -> URLError {
         let failure = failure(for: error)
-        return URLError(failure.urlErrorCode, userInfo: [
+        var userInfo: [String: Any] = [
             NSLocalizedDescriptionKey: String(localized: String.LocalizationValue(failure.messageKey)),
             NSUnderlyingErrorKey: error as NSError,
-        ])
+            PalveniConnectFailure.tunnelErrorUserInfoKey: true,
+        ]
+        if case .refused(let code) = failure {
+            userInfo[PalveniConnectFailure.refusalCodeUserInfoKey] = code
+        }
+        return URLError(failure.urlErrorCode, userInfo: userInfo)
+    }
+
+    nonisolated static func diagnosticSuggestion(for error: any Error) -> String {
+        if let connectError = error as? ConnectError,
+           failure(for: connectError).isTargetServiceUnreachable {
+            return String(localized: "palveni_connect_diag_service_suggestion")
+        }
+        if let code = (error as NSError).userInfo[PalveniConnectFailure.refusalCodeUserInfoKey] as? String,
+           PalveniConnectFailure.refused(code: code).isTargetServiceUnreachable {
+            return String(localized: "palveni_connect_diag_service_suggestion")
+        }
+        return String(localized: "palveni_connect_diag_tunnel_suggestion")
     }
 
     /// 设置页、诊断里写的一句话。

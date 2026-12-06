@@ -8537,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "Tu cuenta no tiene permiso para usar este nodo.";
 "palveni_connect_error_service_not_granted" = "El nodo no compartió este servicio contigo.";
 "palveni_connect_error_not_certified" = "El nodo solo acepta dispositivos aprobados por su dueño.";
+"palveni_connect_error_target_unreachable" = "El nodo está en línea, pero no pudo conectarse a este servicio de música en el nodo.";
 "palveni_connect_error_refused" = "El nodo rechazó la conexión.";
 "palveni_connect_error_network" = "No se pudo llegar al nodo mediante Palveni Connect.";
 "palveni_connect_error_timeout" = "El nodo no respondió a tiempo.";
@@ -8562,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect no aceptó este inicio de sesión. Vuelve a intentarlo.";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect no puede crear una cuenta para este inicio de sesión por ahora. Inténtalo más tarde o inicia sesión con nombre de usuario y contraseña.";
 "palveni_connect_diag_tunnel_suggestion" = "En Orígenes › Palveni Connect, verifica que este dispositivo haya iniciado sesión y que el nodo esté en línea.";
+"palveni_connect_diag_service_unreachable" = "El túnel está abierto, pero el servicio de música en el nodo cerró la conexión o no respondió.";
+"palveni_connect_diag_service_suggestion" = "Asegúrate de que el servicio de música esté en ejecución en el dispositivo del nodo y revisa la dirección de destino, el puerto y la opción “Usar HTTPS por el túnel”.";
 "palveni_connect_diag_tunnel_ok_format" = "El túnel a %1$@ está abierto (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "El túnel a %@ está abierto.";
 "source_diag_palveni_tunnel_title" = "Túnel";

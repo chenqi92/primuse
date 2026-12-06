@@ -8537,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "Вашому обліковому запису не можна використовувати цей вузол.";
 "palveni_connect_error_service_not_granted" = "Вузол не надав вам доступ до цього сервісу.";
 "palveni_connect_error_not_certified" = "Вузол приймає лише пристрої, схвалені його власником.";
+"palveni_connect_error_target_unreachable" = "Вузол у мережі, але не вдалося підключитися до цього музичного сервісу на вузлі.";
 "palveni_connect_error_refused" = "Вузол відхилив підключення.";
 "palveni_connect_error_network" = "Не вдалося підключитися до вузла через Palveni Connect.";
 "palveni_connect_error_timeout" = "Вузол не відповів вчасно.";
@@ -8562,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect не прийняв цей вхід. Спробуйте ще раз.";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect зараз не може створити обліковий запис для цього входу. Спробуйте пізніше або ввійдіть з ім’ям користувача та паролем.";
 "palveni_connect_diag_tunnel_suggestion" = "У розділі «Джерела › Palveni Connect» перевірте, що на цьому пристрої виконано вхід, а вузол у мережі.";
+"palveni_connect_diag_service_unreachable" = "Тунель відкрито, але музичний сервіс на вузлі розірвав з’єднання або не відповів.";
+"palveni_connect_diag_service_suggestion" = "Переконайтеся, що музичний сервіс запущено на пристрої вузла, і перевірте цільову адресу, порт та параметр «Використовувати HTTPS через тунель».";
 "palveni_connect_diag_tunnel_ok_format" = "Тунель до %1$@ відкрито (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "Тунель до %@ відкрито.";
 "source_diag_palveni_tunnel_title" = "Тунель";

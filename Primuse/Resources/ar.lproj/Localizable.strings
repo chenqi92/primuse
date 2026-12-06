@@ -8537,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "لا يُسمح لحسابك باستخدام هذه العقدة.";
 "palveni_connect_error_service_not_granted" = "لم تشارك العقدة هذه الخدمة معك.";
 "palveni_connect_error_not_certified" = "لا تقبل العقدة إلا الأجهزة التي وافق عليها مالكها.";
+"palveni_connect_error_target_unreachable" = "العقدة متصلة، لكن تعذّر الوصول إلى خدمة الموسيقى هذه على العقدة.";
 "palveni_connect_error_refused" = "رفضت العقدة الاتصال.";
 "palveni_connect_error_network" = "تعذّر الوصول إلى العقدة عبر Palveni Connect.";
 "palveni_connect_error_timeout" = "لم تستجب العقدة في الوقت المناسب.";
@@ -8562,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "لم يقبل Palveni Connect تسجيل الدخول هذا. حاول مرة أخرى.";
 "palveni_connect_exchange_signup_closed" = "لا يستطيع Palveni Connect إنشاء حساب لتسجيل الدخول هذا الآن. حاول لاحقًا، أو سجّل الدخول باسم المستخدم وكلمة السر.";
 "palveni_connect_diag_tunnel_suggestion" = "في المصادر › Palveni Connect، تحقق من تسجيل الدخول على هذا الجهاز ومن أن العقدة متصلة.";
+"palveni_connect_diag_service_unreachable" = "النفق مفتوح، لكن خدمة الموسيقى على العقدة قطعت الاتصال أو لم تستجب.";
+"palveni_connect_diag_service_suggestion" = "تأكد من أن خدمة الموسيقى تعمل على جهاز العقدة، وتحقق من عنوان الهدف والمنفذ وخيار «استخدام HTTPS عبر النفق».";
 "palveni_connect_diag_tunnel_ok_format" = "النفق إلى %1$@ مفتوح (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "النفق إلى %@ مفتوح.";
 "source_diag_palveni_tunnel_title" = "النفق";

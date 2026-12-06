@@ -8537,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "บัญชีของคุณไม่ได้รับอนุญาตให้ใช้โหนดนี้";
 "palveni_connect_error_service_not_granted" = "โหนดไม่ได้แชร์บริการนี้กับคุณ";
 "palveni_connect_error_not_certified" = "โหนดนี้รับเฉพาะอุปกรณ์ที่เจ้าของอนุมัติแล้ว";
+"palveni_connect_error_target_unreachable" = "โหนดออนไลน์อยู่ แต่ไม่สามารถเชื่อมต่อบริการเพลงนี้บนโหนดได้";
 "palveni_connect_error_refused" = "โหนดปฏิเสธการเชื่อมต่อ";
 "palveni_connect_error_network" = "ไม่สามารถเข้าถึงโหนดผ่าน Palveni Connect ได้";
 "palveni_connect_error_timeout" = "โหนดไม่ตอบสนองภายในเวลาที่กำหนด";
@@ -8562,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect ไม่ยอมรับการลงชื่อเข้าครั้งนี้ โปรดลองอีกครั้ง";
 "palveni_connect_exchange_signup_closed" = "ขณะนี้ Palveni Connect สร้างบัญชีสำหรับการลงชื่อเข้านี้ไม่ได้ โปรดลองอีกครั้งในภายหลัง หรือลงชื่อเข้าด้วยชื่อผู้ใช้และรหัสผ่าน";
 "palveni_connect_diag_tunnel_suggestion" = "ในแหล่งที่มา › Palveni Connect ให้ตรวจสอบว่าอุปกรณ์นี้ลงชื่อเข้าแล้วและโหนดออนไลน์อยู่";
+"palveni_connect_diag_service_unreachable" = "อุโมงค์เปิดอยู่ แต่บริการเพลงบนโหนดตัดการเชื่อมต่อหรือไม่ตอบสนอง";
+"palveni_connect_diag_service_suggestion" = "ตรวจสอบว่าบริการเพลงกำลังทำงานอยู่บนอุปกรณ์ของโหนด และตรวจสอบที่อยู่ปลายทาง พอร์ต รวมถึงตัวเลือก “ใช้ HTTPS ผ่านอุโมงค์”";
 "palveni_connect_diag_tunnel_ok_format" = "อุโมงค์ไปยัง %1$@ เปิดอยู่ (%2$@)";
 "palveni_connect_diag_tunnel_open_format" = "อุโมงค์ไปยัง %@ เปิดอยู่";
 "source_diag_palveni_tunnel_title" = "อุโมงค์";

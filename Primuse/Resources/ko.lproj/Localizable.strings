@@ -8631,6 +8631,7 @@
 "palveni_connect_error_forbidden" = "이 계정은 이 노드를 사용할 수 없습니다.";
 "palveni_connect_error_service_not_granted" = "노드가 이 서비스를 공유하지 않았습니다.";
 "palveni_connect_error_not_certified" = "이 노드는 소유자가 승인한 기기만 받아들입니다.";
+"palveni_connect_error_target_unreachable" = "노드는 온라인 상태이지만 노드에서 이 음악 소스 서비스에 연결할 수 없습니다.";
 "palveni_connect_error_refused" = "노드가 연결을 거부했습니다.";
 "palveni_connect_error_network" = "Palveni Connect를 통해 노드에 연결할 수 없습니다.";
 "palveni_connect_error_timeout" = "노드가 제때 응답하지 않았습니다.";
@@ -8656,6 +8657,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect가 이번 로그인을 받아들이지 않았습니다. 다시 시도하십시오.";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect가 지금은 이 로그인으로 계정을 만들 수 없습니다. 나중에 다시 시도하거나 사용자 이름과 암호로 로그인하십시오.";
 "palveni_connect_diag_tunnel_suggestion" = "소스 › Palveni Connect에서 이 기기가 로그인되어 있고 노드가 온라인인지 확인하십시오.";
+"palveni_connect_diag_service_unreachable" = "터널은 열려 있지만 노드의 음악 소스 서비스가 연결을 끊었거나 응답하지 않았습니다.";
+"palveni_connect_diag_service_suggestion" = "노드가 설치된 기기에서 음악 소스 서비스가 실행 중인지 확인하고, 노드 설정의 대상 주소·포트 및 ‘터널에서 HTTPS 사용’ 설정을 확인하십시오.";
 "palveni_connect_diag_tunnel_ok_format" = "%1$@(으)로 가는 터널이 열려 있습니다(%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "%@(으)로 가는 터널이 열려 있습니다.";
 "source_diag_palveni_tunnel_title" = "터널";

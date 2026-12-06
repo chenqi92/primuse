@@ -8537,6 +8537,7 @@
 "palveni_connect_error_forbidden" = "आपके खाते को यह नोड इस्तेमाल करने की अनुमति नहीं है।";
 "palveni_connect_error_service_not_granted" = "नोड ने यह सेवा आपके साथ शेयर नहीं की है।";
 "palveni_connect_error_not_certified" = "यह नोड सिर्फ़ उन डिवाइस को स्वीकार करता है जिन्हें उसके मालिक ने मंज़ूरी दी है।";
+"palveni_connect_error_target_unreachable" = "नोड ऑनलाइन है, लेकिन नोड पर इस संगीत सेवा तक नहीं पहुँचा जा सका।";
 "palveni_connect_error_refused" = "नोड ने कनेक्शन अस्वीकार कर दिया।";
 "palveni_connect_error_network" = "Palveni Connect के ज़रिए नोड तक नहीं पहुँचा जा सका।";
 "palveni_connect_error_timeout" = "नोड ने समय पर जवाब नहीं दिया।";
@@ -8562,6 +8563,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect ने यह साइन-इन स्वीकार नहीं किया। फिर से कोशिश करें।";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect अभी इस साइन-इन के लिए खाता नहीं बना सकता। बाद में फिर से कोशिश करें, या उपयोगकर्ता नाम और पासवर्ड से साइन इन करें।";
 "palveni_connect_diag_tunnel_suggestion" = "स्रोत › Palveni Connect में देखें कि यह डिवाइस साइन इन है और नोड ऑनलाइन है।";
+"palveni_connect_diag_service_unreachable" = "टनल खुली है, लेकिन नोड पर संगीत सेवा ने कनेक्शन बंद कर दिया या जवाब नहीं दिया।";
+"palveni_connect_diag_service_suggestion" = "सुनिश्चित करें कि नोड के डिवाइस पर संगीत सेवा चल रही है, और सेवा का लक्ष्य पता, पोर्ट तथा “टनल में HTTPS का उपयोग करें” सेटिंग जाँचें।";
 "palveni_connect_diag_tunnel_ok_format" = "%1$@ तक टनल खुली है (%2$@)।";
 "palveni_connect_diag_tunnel_open_format" = "%@ तक टनल खुली है।";
 "source_diag_palveni_tunnel_title" = "टनल";

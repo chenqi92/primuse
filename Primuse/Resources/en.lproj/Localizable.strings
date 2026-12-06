@@ -8393,6 +8393,7 @@
 "palveni_connect_error_forbidden" = "Your account isn’t allowed to use this node.";
 "palveni_connect_error_service_not_granted" = "The node hasn’t shared this service with you.";
 "palveni_connect_error_not_certified" = "The node only accepts devices approved by its owner.";
+"palveni_connect_error_target_unreachable" = "The node is online, but couldn’t reach this music service on the node.";
 "palveni_connect_error_refused" = "The node refused the connection.";
 "palveni_connect_error_network" = "Couldn’t reach the node through Palveni Connect.";
 "palveni_connect_error_timeout" = "The node didn’t respond in time.";
@@ -8418,6 +8419,8 @@
 "palveni_connect_exchange_refused" = "Palveni Connect didn’t accept this sign-in. Try again.";
 "palveni_connect_exchange_signup_closed" = "Palveni Connect can’t set up an account for this sign-in right now. Try again later, or sign in with a username and password.";
 "palveni_connect_diag_tunnel_suggestion" = "In Sources › Palveni Connect, check that this device is signed in and the node is online.";
+"palveni_connect_diag_service_unreachable" = "The tunnel is open, but the music service on the node closed the connection or didn’t respond.";
+"palveni_connect_diag_service_suggestion" = "Make sure the music service is running on the node’s device, and check the service’s target address, port, and the Use HTTPS Through Tunnel setting.";
 "palveni_connect_diag_tunnel_ok_format" = "The tunnel to %1$@ is open (%2$@).";
 "palveni_connect_diag_tunnel_open_format" = "The tunnel to %@ is open.";
 "source_diag_palveni_tunnel_title" = "Tunnel";
