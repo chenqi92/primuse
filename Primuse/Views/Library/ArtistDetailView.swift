@@ -345,7 +345,7 @@ struct ArtistDetailView: View {
             resolve: { library.song(id: $0) }
         )
         .onAppear(perform: refreshListeningSnapshot)
-        .task(id: CatalogSongGroup.artist(artist.id).readKey(library: library)) { await loadedSongs.load(.artist(artist.id), library: library) }
+        .task(id: CatalogSongGroup.artist(artist.id).readKey(library: library)) { await loadedSongs.load(.artist(artist.id), library: library); if !Task.isCancelled { refreshListeningSnapshot() } }
         // 货架要用他唱的歌所在的专辑:等这一刻的歌读到了再算(读到时 `loadedKey` 换成这一刻的键)。
         .task(id: ArtistCatalogShelves.Request(artistID: artist.id, displayName: displayArtistName, library: library, songs: loadedSongs)) {
             guard let key = ArtistCatalogShelves.key(artistID: artist.id, displayName: displayArtistName, library: library),

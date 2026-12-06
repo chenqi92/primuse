@@ -779,8 +779,7 @@ struct PlaylistDetailView: View {
             } else {
                 let locate = locateCurrentButton
                 let locateTarget = locate.targetID(player: player, library: library)
-                PMCollapsibleToolbar(actionCount: locateTarget == nil ? 3 : 4) {
-                    locate
+                PMCollapsibleToolbar(actionCount: locateTarget == nil ? 3 : 4, pinned: { locate }) {
                     Button {
                         pmWithAnimation(.control) { isFindPresented = true }
                     } label: {
@@ -797,7 +796,7 @@ struct PlaylistDetailView: View {
                     .accessibilityLabel(Text("sort_by"))
                     .accessibilityIdentifier("playlistDetail.sort")
                 } primary: { collapsesActions in
-                    playlistMoreMenuButton(collapsesActions: collapsesActions, locate: locate, locateTarget: locateTarget)
+                    playlistMoreMenuButton(collapsesActions: collapsesActions)
                 }
             }
         }
@@ -842,15 +841,12 @@ struct PlaylistDetailView: View {
     #if os(iOS)
     /// 工具栏里那颗「⋯」。四颗键时顶栏只剩它：定位、找歌排在菜单顶上一行，排序是子菜单、单独一组，
     /// 下面是原来的菜单内容。
-    private func playlistMoreMenuButton(
-        collapsesActions: Bool, locate: LocateCurrentSongButton, locateTarget: String?
-    ) -> some View {
+    private func playlistMoreMenuButton(collapsesActions: Bool) -> some View {
         PMToolbarMoreMenu(
             collapsesShortcuts: collapsesActions,
             identifier: "playlistDetail.more",
             titled: verticalBarEdge != nil
         ) {
-            locate.menuItem(target: locateTarget, filteredTarget: $filteredLocationTarget)
             PMMenuQuickActionButton(
                 shortKey: "toolbar_quick_find_short",
                 fullKey: "playlist_find_prompt",
