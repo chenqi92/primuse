@@ -120,6 +120,25 @@ final class DLNAReceiverPlaybackTests: XCTestCase {
         XCTAssertTrue(SSLTrustStore.allowsInsecureHTTPHostSync(domain: nextEndpoint))
         XCTAssertFalse(SSLTrustStore.allowsInsecureHTTPHostSync(domain: otherEndpoint))
     }
+
+    func testTrackEndReportsStoppedAndEmptySetURIClearsSelection() async throws {
+        let player = AudioPlayerService(activateAudioSession: { _ in })
+        let renderer = DLNARendererService(player: player)
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:49199/song.flac"))
+        player.currentSong = Song(id: "dlna:1", title: "Higher", fileFormat: .flac, filePath: url.absoluteString, sourceID: "dlna")
+        XCTAssertEqual(renderer.transportState, "PAUSED_PLAYBACK")
+        player.stopAtTrackEnd()
+        XCTAssertNotNil(player.currentSong)
+        XCTAssertEqual(renderer.transportState, "STOPPED")
+        let (receiver, baseURL) = try await listen { conn in Task { @MainActor in renderer.handleHTTPConnection(conn) } }
+        defer { receiver.cancel() }
+        renderer.prepareTransportItem(.init(uri: url.absoluteString, metadata: "", title: "Higher", artist: nil, url: url), controllerID: "cp")
+        var req = URLRequest(url: baseURL.appendingPathComponent("control/AVTransport"), timeoutInterval: 3)
+        req.httpMethod = "POST"; req.setValue("\"urn:schemas-upnp-org:service:AVTransport:1#SetAVTransportURI\"", forHTTPHeaderField: "SOAPAction")
+        req.httpBody = Data("<s:Envelope><s:Body><u:SetAVTransportURI><InstanceID>0</InstanceID><CurrentURI></CurrentURI><CurrentURIMetaData/></u:SetAVTransportURI></s:Body></s:Envelope>".utf8)
+        let (_, resp) = try await URLSession.shared.data(for: req); XCTAssertEqual((resp as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertTrue(try XCTUnwrap(renderer.makeEventBody(for: "AVTransport")).contains("AVTransportURI val=&quot;&quot;"))
+    }
 }
 
 final class RemoteMediaHTTPErrorTests: XCTestCase {

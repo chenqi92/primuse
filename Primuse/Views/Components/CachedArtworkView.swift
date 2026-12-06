@@ -2432,11 +2432,13 @@ struct CachedArtworkView: View {
         allowsRemoteFetch: Bool
     ) async -> Data? {
         let maximumBytes = ArtworkAnimationLimits.default.maximumCompressedBytes
-        // Apple Music 资料库的歌没有可问的连接器, 也没有能读内嵌动图的缓存文件。
+        // Apple Music / 虚拟流来源没有可问的连接器。
         guard sourceID != AppleMusicLibraryIdentity.sourceID else { return nil }
 
         if allowsRemoteFetch, let ref, !ref.isEmpty {
-            if let sourceID, !sourceID.isEmpty {
+            let isConnectorlessStream = sourceID == RadioStation.playbackSourceID
+                || sourceID == PodcastPlaybackSong.sourceID || sourceID == "dlna"
+            if let sourceID, !sourceID.isEmpty, !isConnectorlessStream {
                 if let data = await sourceManager.artworkData(
                     for: ref,
                     sourceID: sourceID,
@@ -2506,12 +2508,9 @@ struct CachedArtworkView: View {
     ) async -> Data? {
         let maximumArtworkBytes = sourceID == nil ? 8 * 1024 * 1024 : maximumSourceArtworkBytes
 
-        // 直播电台用的是一个虚拟 sourceID：它背后没有连接器，台标是一个普通
-        // 公网地址。把它当成「无归属」处理，否则 Case 1 会去问一个不存在的
-        // 连接器，Case 2 又因为 sourceID 非空而被跳过 —— 台标就永远加载不出来。
-        // 播客单集同理:封面是 feed 里写的公网地址。
+        // 直播电台、播客与 DLNA 接收端没有连接器，其封面地址走无归属远程 URL 获取。
         let isLiveRadioReference = sourceID == RadioStation.playbackSourceID
-            || sourceID == PodcastPlaybackSong.sourceID
+            || sourceID == PodcastPlaybackSong.sourceID || sourceID == "dlna"
         // Apple Music 资料库的歌没有连接器可问(以前落到 UnsupportedSourceConnector 里报
         // 「未实现」)。MusicKit 有封面时由 ArtworkImage 画; 没有时(导入「音乐」App 的文件常见,
         // 没订阅的用户只有这种歌)用系统媒体库条目的封面, 再退到文件内嵌的封面(#77)。

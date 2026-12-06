@@ -276,10 +276,32 @@ extension DLNARendererService {
     }
     struct TransportItem: Sendable {
         let uri: String
-        let metadata: String
-        let title: String
-        let artist: String?
+        var metadata: String
+        var title: String
+        var artist: String?
         let url: URL
+        var album: String? = nil
+        var artworkURI: String? = nil
+        var duration: TimeInterval? = nil
+        var fileFormat: AudioFormat? = nil
+
+        init(
+            uri: String, metadata: String, title: String, artist: String?, url: URL,
+            album: String? = nil, artworkURI: String? = nil,
+            duration: TimeInterval? = nil, fileFormat: AudioFormat? = nil
+        ) {
+            self.uri = uri; self.metadata = metadata; self.title = title
+            self.artist = artist; self.url = url; self.album = album
+            self.artworkURI = artworkURI; self.duration = duration; self.fileFormat = fileFormat
+        }
+
+        init(_ media: DLNARendererMediaItem) {
+            self.init(
+                uri: media.uri, metadata: media.metadata, title: media.title, artist: media.artist,
+                url: media.url, album: media.album, artworkURI: media.artworkURI,
+                duration: media.duration, fileFormat: media.fileFormat
+            )
+        }
     }
     private struct RemoteMediaProbe: Sendable {
         let fileSize: Int64
@@ -378,10 +400,14 @@ extension DLNARendererService {
 
     private func handlePlayerStateChange() async {
         syncRenderingStateFromEngine()
-        if player.isAtTrackEnd, let next = nextTransportItem {
-            nextTransportItem = nil
-            logEvent(.control, "AVTransport: auto next → \(next.title)")
-            playTransportItem(next)
+        if player.isAtTrackEnd {
+            if let next = nextTransportItem {
+                nextTransportItem = nil
+                logEvent(.control, "AVTransport: auto next → \(next.title)")
+                playTransportItem(next)
+            } else if !player.isPlaying, transportPlaybackTask == nil {
+                statusText = String(localized: "dlna_status_listening")
+            }
         }
         // 真歌 play/pause 或投送状态变了,重新评估要不要开静音保活。
         syncKeepAliveState()
@@ -1740,6 +1766,7 @@ extension DLNARendererService {
         case "AVTransport":
             let current = currentTransportItem
             let next = nextTransportItem
+            let dur = DLNARendererTransportPolicy.effectiveDuration(playerDuration: player.duration, itemDuration: current?.duration)
             let lastChange = """
             <Event xmlns="urn:schemas-upnp-org:metadata-1-0/AVT/">
               <InstanceID val="0">
@@ -1751,7 +1778,7 @@ extension DLNARendererService {
                 <NextAVTransportURIMetaData val="\(xmlEscape(didl(for: next)))"/>
                 <CurrentTrackURI val="\(xmlEscape(current?.uri ?? player.currentSong?.filePath ?? ""))"/>
                 <CurrentTrack val="1"/>
-                <CurrentTrackDuration val="\(formatTime(player.duration))"/>
+                <CurrentTrackDuration val="\(formatTime(dur))"/>
                 <CurrentTrackMetaData val="\(xmlEscape(didl(for: current)))"/>
                 <CurrentTransportActions val="\(currentTransportActions().joined(separator: ","))"/>
               </InstanceID>
@@ -1856,25 +1883,37 @@ extension DLNARendererService {
         logEvent(.control, "AVTransport: \(action)")
         switch action {
         case "SetAVTransportURI":
-            // body 里 <CurrentURI>...</CurrentURI>; <CurrentURIMetaData>didl xml</...>
-            guard let item = transportItem(uriTag: "CurrentURI", metadataTag: "CurrentURIMetaData", from: body) else {
-                logEvent(.error, "AVTransport SetAVTransportURI missing or invalid URI")
+            switch parseURIRequest(uriTag: "CurrentURI", metadataTag: "CurrentURIMetaData", from: body) {
+            case .clear:
+                logEvent(.control, "Clear current URI")
+                clearPreparedTransportItem(controllerID: controllerID)
+                await sendSOAP(action: "SetAVTransportURI", body: "", on: connection)
+            case .load(let media):
+                let item = TransportItem(media)
+                logEvent(.control, "Set current URI → \(item.title) (\(item.url.host ?? item.url.scheme ?? "?"))")
+                prepareTransportItem(item, controllerID: controllerID)
+                await sendSOAP(action: "SetAVTransportURI", body: "", on: connection)
+            case .invalid(let reason):
+                logEvent(.error, "AVTransport SetAVTransportURI rejected (\(reason))")
                 await sendSOAPError(code: 714, description: "Illegal MIME-Type", on: connection)
-                return
             }
-            logEvent(.control, "Set current URI → \(item.title) (\(item.url.host ?? item.url.scheme ?? "?"))")
-            prepareTransportItem(item, controllerID: controllerID)
-            await sendSOAP(action: "SetAVTransportURI", body: "", on: connection)
         case "SetNextAVTransportURI":
-            guard let item = transportItem(uriTag: "NextURI", metadataTag: "NextURIMetaData", from: body) else {
-                logEvent(.error, "AVTransport SetNextAVTransportURI missing or invalid URI")
+            switch parseURIRequest(uriTag: "NextURI", metadataTag: "NextURIMetaData", from: body) {
+            case .clear:
+                nextTransportItem = nil
+                logEvent(.control, "Clear next URI")
+                notifyAllSubscribers()
+                await sendSOAP(action: "SetNextAVTransportURI", body: "", on: connection)
+            case .load(let media):
+                let item = TransportItem(media)
+                nextTransportItem = item
+                logEvent(.control, "Set next URI → \(item.title) (\(item.url.host ?? item.url.scheme ?? "?"))")
+                notifyAllSubscribers()
+                await sendSOAP(action: "SetNextAVTransportURI", body: "", on: connection)
+            case .invalid(let reason):
+                logEvent(.error, "AVTransport SetNextAVTransportURI rejected (\(reason))")
                 await sendSOAPError(code: 714, description: "Illegal MIME-Type", on: connection)
-                return
             }
-            nextTransportItem = item
-            logEvent(.control, "Set next URI → \(item.title) (\(item.url.host ?? item.url.scheme ?? "?"))")
-            notifyAllSubscribers()
-            await sendSOAP(action: "SetNextAVTransportURI", body: "", on: connection)
         case "Play":
             markController(controllerID, isCasting: true)
             playSelectedTransportItem()
@@ -1923,9 +1962,10 @@ extension DLNARendererService {
         case "GetMediaInfo":
             let current = currentTransportItem
             let next = nextTransportItem
+            let dur = DLNARendererTransportPolicy.effectiveDuration(playerDuration: player.duration, itemDuration: current?.duration)
             let body = """
             <NrTracks>\(current == nil ? 0 : 1)</NrTracks>
-            <MediaDuration>\(formatTime(player.duration))</MediaDuration>
+            <MediaDuration>\(formatTime(dur))</MediaDuration>
             <CurrentURI>\(xmlEscape(current?.uri ?? player.currentSong?.filePath ?? ""))</CurrentURI>
             <CurrentURIMetaData>\(xmlEscape(didl(for: current)))</CurrentURIMetaData>
             <NextURI>\(xmlEscape(next?.uri ?? ""))</NextURI>
@@ -1936,9 +1976,9 @@ extension DLNARendererService {
             """
             await sendSOAP(action: "GetMediaInfo", body: body, on: connection)
         case "GetPositionInfo":
-            let cur = formatTime(player.currentTime)
-            let dur = formatTime(player.duration)
             let current = currentTransportItem
+            let cur = formatTime(player.currentTime)
+            let dur = formatTime(DLNARendererTransportPolicy.effectiveDuration(playerDuration: player.duration, itemDuration: current?.duration))
             let body = """
             <Track>\(current == nil ? 0 : 1)</Track>
             <TrackDuration>\(dur)</TrackDuration>
@@ -1976,57 +2016,37 @@ extension DLNARendererService {
     }
 
     var transportState: String {
-        if transportPlaybackTask != nil || player.isLoading { return "TRANSITIONING" }
-        if player.isPlaying { return "PLAYING" }
-        return player.currentSong == nil ? "STOPPED" : "PAUSED_PLAYBACK"
+        DLNARendererTransportPolicy.transportState(
+            hasPendingStart: transportPlaybackTask != nil,
+            isLoading: player.isLoading,
+            isPlaying: player.isPlaying,
+            hasCurrentSong: player.currentSong != nil,
+            isAtTrackEnd: player.isAtTrackEnd
+        )
     }
 
     private func currentTransportActions() -> [String] {
         var actions: [String] = []
         if currentTransportItem != nil || player.currentSong != nil {
-            actions.append("Play")
-            actions.append("Stop")
-            actions.append("Seek")
-            if player.isPlaying {
-                actions.append("Pause")
-            }
+            actions.append(contentsOf: ["Play", "Stop", "Seek"])
+            if player.isPlaying { actions.append("Pause") }
         }
-        if nextTransportItem != nil {
-            actions.append("Next")
-        }
+        if nextTransportItem != nil { actions.append("Next") }
         return actions.isEmpty ? ["Play"] : actions
     }
 
-    private func transportItem(uriTag: String, metadataTag: String, from body: String) -> TransportItem? {
-        guard let rawURI = extract(tag: uriTag, from: body)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-              rawURI.isEmpty == false,
-              let url = URL(string: rawURI),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            return nil
-        }
-
-        let metadata = extract(tag: metadataTag, from: body) ?? ""
-        let title = extract(tag: "dc:title", from: metadata)
-            ?? extract(tag: "title", from: metadata)
-            ?? url.deletingPathExtension().lastPathComponent.removingPercentEncoding
-            ?? String(localized: "dlna_stream_title_fallback")
-        let artist = extract(tag: "upnp:artist", from: metadata)
-            ?? extract(tag: "dc:creator", from: metadata)
-            ?? extract(tag: "creator", from: metadata)
-        return TransportItem(
-            uri: rawURI,
-            metadata: metadata,
-            title: title.isEmpty ? String(localized: "dlna_stream_title_fallback") : title,
-            artist: artist,
-            url: url
+    private func parseURIRequest(uriTag: String, metadataTag: String, from body: String) -> DLNARendererURIRequest {
+        DLNARendererTransportPolicy.parseTransportURIRequest(
+            uriTag: uriTag,
+            metadataTag: metadataTag,
+            from: body,
+            fallbackTitle: String(localized: "dlna_stream_title_fallback")
         )
     }
 
     func playSelectedTransportItem() {
         guard transportPlaybackTask == nil, !player.isLoading, !player.isPlaying else { return }
-        if let current = currentTransportItem, player.currentSong == nil {
+        if let current = currentTransportItem, player.currentSong?.filePath != current.uri {
             playTransportItem(current)
         } else {
             player.resume()
@@ -2040,7 +2060,7 @@ extension DLNARendererService {
         transportPlaybackTask = Task { @MainActor [weak self, item] in
             guard let self, !Task.isCancelled else { return }
             do {
-                let started = try await self.playRemote(url: item.url, title: item.title, artist: item.artist)
+                let started = try await self.playRemote(item: item)
                 guard !Task.isCancelled else { return }
                 if started {
                     self.statusText = String(format: String(localized: "dlna_status_playing_format"), item.title)
@@ -2058,14 +2078,36 @@ extension DLNARendererService {
         notifyAllSubscribers()
     }
 
-    /// UPnP SetAVTransportURI selects media but does not grant playback. Keep
-    /// the renderer stopped until the controller sends an explicit Play (or
-    /// another explicit transport action such as Next).
+    func clearPreparedTransportItem(controllerID: String) {
+        transportPlaybackTask?.cancel()
+        transportPlaybackTask = nil
+        currentTransportItem = nil
+        if player.currentSong != nil || player.isPlaying || player.isLoading {
+            player.stop()
+        }
+        markController(controllerID, isCasting: false)
+        statusText = String(localized: "dlna_status_listening")
+        notifyAllSubscribers()
+    }
+
+    /// UPnP SetAVTransportURI selects media without starting playback. Repeated
+    /// SetURI calls for the same track while loading or playing stay idempotent.
     func prepareTransportItem(_ item: TransportItem, controllerID: String) {
         let sameController = activeControllerID == controllerID
         markController(controllerID, isCasting: true)
-        // A control point can retry SetURI + Play while the receiver is still waiting for consent.
-        if sameController, transportPlaybackTask != nil, currentTransportItem?.uri == item.uri { return }
+        if DLNARendererTransportPolicy.shouldKeepActivePlaybackOnPrepare(
+            isSameController: sameController,
+            requestedURI: item.uri,
+            currentPreparedURI: currentTransportItem?.uri,
+            hasPendingStart: transportPlaybackTask != nil,
+            isPlayerLoading: player.isLoading,
+            isPlayerPlaying: player.isPlaying,
+            isAtTrackEnd: player.isAtTrackEnd,
+            currentSongFilePath: player.currentSong?.filePath
+        ) {
+            currentTransportItem = item
+            return
+        }
         transportPlaybackTask?.cancel()
         transportPlaybackTask = nil
         if player.currentSong != nil || player.isPlaying || player.isLoading {
@@ -2076,10 +2118,9 @@ extension DLNARendererService {
         notifyAllSubscribers()
     }
 
-    /// 创建一个临时 Song 喂给 player.play(song:from:)。sourceID 用 "dlna"
-    /// 标识来源,filePath 存 URL ── 走的是 AudioPlayerService 的 "from URL"
-    /// 分支,跟我们的 MusicSource 系统完全独立,不会污染库。
-    private func playRemote(url: URL, title: String, artist: String?) async throws -> Bool {
+    /// 创建临时 Song（sourceID = "dlna"）交由 AudioPlayerService 按 URL 播放，不写入曲库。
+    private func playRemote(item: TransportItem) async throws -> Bool {
+        let url = item.url
         let probe = try await probeRemoteMedia(url: url)
         if !probe.detail.isEmpty {
             logEvent(.control, "Media probe \(url.host ?? url.scheme ?? "?"): \(probe.detail)")
@@ -2088,16 +2129,18 @@ extension DLNARendererService {
 
         let song = Song(
             id: "dlna:\(UUID().uuidString)",
-            title: title,
-            artistName: artist,
-            duration: 0,
-            fileFormat: AudioFormat.from(fileExtension: url.pathExtension) ?? .mp3,
+            title: item.title,
+            albumTitle: item.album,
+            artistName: item.artist,
+            duration: item.duration ?? 0,
+            fileFormat: item.fileFormat ?? AudioFormat.from(fileExtension: url.pathExtension) ?? .mp3,
             filePath: url.absoluteString,
             sourceID: "dlna",
-            fileSize: probe.supportsRange ? probe.fileSize : 0
+            fileSize: probe.supportsRange ? probe.fileSize : 0,
+            coverArtFileName: item.artworkURI
         )
         await player.play(song: song, from: url)
-        return player.currentSong?.id == song.id && player.isPlaying
+        return player.currentSong?.id == song.id && (player.isPlaying || player.isLoading)
     }
 
     private func probeRemoteMedia(url: URL) async throws -> RemoteMediaProbe {
@@ -2220,334 +2263,12 @@ extension DLNARendererService {
     // MARK: - XML helpers
 
     private func deviceDescriptionXML() -> String {
-        // X_DLNADOC 声明 DMR-1.50 兼容 ── 某些控制点 (Synology Audio Station、
-        // 部分日韩品牌 AVR) 只列出明确带这个标记的 renderer; X_DLNACAP 留空
-        // 表示没有额外可选能力, 但要存在这个 tag 才符合 DLNA 规范。
-        """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <root xmlns="urn:schemas-upnp-org:device-1-0" xmlns:dlna="urn:schemas-dlna-org:device-1-0">
-          <specVersion><major>1</major><minor>0</minor></specVersion>
-          <device>
-            <dlna:X_DLNADOC xmlns:dlna="urn:schemas-dlna-org:device-1-0">DMR-1.50</dlna:X_DLNADOC>
-            <dlna:X_DLNACAP xmlns:dlna="urn:schemas-dlna-org:device-1-0"></dlna:X_DLNACAP>
-            <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
-            <friendlyName>\(xmlEscape(friendlyName))</friendlyName>
-            <manufacturer>Welape</manufacturer>
-            <manufacturerURL>https://welape.com</manufacturerURL>
-            <modelDescription>Primuse Media Renderer</modelDescription>
-            <modelName>Primuse</modelName>
-            <modelNumber>1.0</modelNumber>
-            <modelURL>https://welape.com/primuse</modelURL>
-            <serialNumber>\(deviceUUID.prefix(12))</serialNumber>
-            <UDN>uuid:\(deviceUUID)</UDN>
-            <UPC>000000000000</UPC>
-            <serviceList>
-              <service>
-                <serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
-                <serviceId>urn:upnp-org:serviceId:AVTransport</serviceId>
-                <SCPDURL>/AVTransport.xml</SCPDURL>
-                <controlURL>/control/AVTransport</controlURL>
-                <eventSubURL>/event/AVTransport</eventSubURL>
-              </service>
-              <service>
-                <serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>
-                <serviceId>urn:upnp-org:serviceId:RenderingControl</serviceId>
-                <SCPDURL>/RenderingControl.xml</SCPDURL>
-                <controlURL>/control/RenderingControl</controlURL>
-                <eventSubURL>/event/RenderingControl</eventSubURL>
-              </service>
-              <service>
-                <serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>
-                <serviceId>urn:upnp-org:serviceId:ConnectionManager</serviceId>
-                <SCPDURL>/ConnectionManager.xml</SCPDURL>
-                <controlURL>/control/ConnectionManager</controlURL>
-                <eventSubURL>/event/ConnectionManager</eventSubURL>
-              </service>
-            </serviceList>
-          </device>
-        </root>
-        """
+        DLNARendererAdvertisement.deviceDescriptionXML(friendlyName: friendlyName, deviceUUID: deviceUUID)
     }
 
-    private var avTransportSCPD: String {
-        // 声明当前实际能响应的 AVTransport action。保留完整 argumentList,
-        // 避免严格控制点因 SCPD 太空而判定设备不可控。
-        """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <scpd xmlns="urn:schemas-upnp-org:service-1-0">
-          <specVersion><major>1</major><minor>0</minor></specVersion>
-          <actionList>
-            <action>
-              <name>SetAVTransportURI</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>CurrentURI</name><direction>in</direction><relatedStateVariable>AVTransportURI</relatedStateVariable></argument>
-                <argument><name>CurrentURIMetaData</name><direction>in</direction><relatedStateVariable>AVTransportURIMetaData</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>SetNextAVTransportURI</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>NextURI</name><direction>in</direction><relatedStateVariable>NextAVTransportURI</relatedStateVariable></argument>
-                <argument><name>NextURIMetaData</name><direction>in</direction><relatedStateVariable>NextAVTransportURIMetaData</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>Play</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>Speed</name><direction>in</direction><relatedStateVariable>TransportPlaySpeed</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>Pause</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>Stop</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>Next</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>Previous</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>Seek</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>Unit</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_SeekMode</relatedStateVariable></argument>
-                <argument><name>Target</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_SeekTarget</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>GetMediaInfo</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>NrTracks</name><direction>out</direction><relatedStateVariable>NumberOfTracks</relatedStateVariable></argument>
-                <argument><name>MediaDuration</name><direction>out</direction><relatedStateVariable>CurrentMediaDuration</relatedStateVariable></argument>
-                <argument><name>CurrentURI</name><direction>out</direction><relatedStateVariable>AVTransportURI</relatedStateVariable></argument>
-                <argument><name>CurrentURIMetaData</name><direction>out</direction><relatedStateVariable>AVTransportURIMetaData</relatedStateVariable></argument>
-                <argument><name>NextURI</name><direction>out</direction><relatedStateVariable>AVTransportURI</relatedStateVariable></argument>
-                <argument><name>NextURIMetaData</name><direction>out</direction><relatedStateVariable>AVTransportURIMetaData</relatedStateVariable></argument>
-                <argument><name>PlayMedium</name><direction>out</direction><relatedStateVariable>PlaybackStorageMedium</relatedStateVariable></argument>
-                <argument><name>RecordMedium</name><direction>out</direction><relatedStateVariable>RecordStorageMedium</relatedStateVariable></argument>
-                <argument><name>WriteStatus</name><direction>out</direction><relatedStateVariable>RecordMediumWriteStatus</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>GetTransportSettings</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>PlayMode</name><direction>out</direction><relatedStateVariable>CurrentPlayMode</relatedStateVariable></argument>
-                <argument><name>RecQualityMode</name><direction>out</direction><relatedStateVariable>CurrentRecordQualityMode</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>GetDeviceCapabilities</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>PlayMedia</name><direction>out</direction><relatedStateVariable>PossiblePlaybackStorageMedia</relatedStateVariable></argument>
-                <argument><name>RecMedia</name><direction>out</direction><relatedStateVariable>PossibleRecordStorageMedia</relatedStateVariable></argument>
-                <argument><name>RecQualityModes</name><direction>out</direction><relatedStateVariable>PossibleRecordQualityModes</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>GetTransportInfo</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>CurrentTransportState</name><direction>out</direction><relatedStateVariable>TransportState</relatedStateVariable></argument>
-                <argument><name>CurrentTransportStatus</name><direction>out</direction><relatedStateVariable>TransportStatus</relatedStateVariable></argument>
-                <argument><name>CurrentSpeed</name><direction>out</direction><relatedStateVariable>TransportPlaySpeed</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>GetPositionInfo</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>Track</name><direction>out</direction><relatedStateVariable>CurrentTrack</relatedStateVariable></argument>
-                <argument><name>TrackDuration</name><direction>out</direction><relatedStateVariable>CurrentTrackDuration</relatedStateVariable></argument>
-                <argument><name>TrackMetaData</name><direction>out</direction><relatedStateVariable>CurrentTrackMetaData</relatedStateVariable></argument>
-                <argument><name>TrackURI</name><direction>out</direction><relatedStateVariable>CurrentTrackURI</relatedStateVariable></argument>
-                <argument><name>RelTime</name><direction>out</direction><relatedStateVariable>RelativeTimePosition</relatedStateVariable></argument>
-                <argument><name>AbsTime</name><direction>out</direction><relatedStateVariable>AbsoluteTimePosition</relatedStateVariable></argument>
-                <argument><name>RelCount</name><direction>out</direction><relatedStateVariable>RelativeCounterPosition</relatedStateVariable></argument>
-                <argument><name>AbsCount</name><direction>out</direction><relatedStateVariable>AbsoluteCounterPosition</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>GetCurrentTransportActions</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>Actions</name><direction>out</direction><relatedStateVariable>CurrentTransportActions</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-          </actionList>
-          <serviceStateTable>
-            <stateVariable sendEvents="no"><name>A_ARG_TYPE_InstanceID</name><dataType>ui4</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>AVTransportURI</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>AVTransportURIMetaData</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>NextAVTransportURI</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>NextAVTransportURIMetaData</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>TransportPlaySpeed</name><dataType>string</dataType><allowedValueList><allowedValue>1</allowedValue></allowedValueList></stateVariable>
-            <stateVariable sendEvents="no"><name>A_ARG_TYPE_SeekMode</name><dataType>string</dataType><allowedValueList><allowedValue>REL_TIME</allowedValue></allowedValueList></stateVariable>
-            <stateVariable sendEvents="no"><name>A_ARG_TYPE_SeekTarget</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="yes"><name>TransportState</name><dataType>string</dataType><allowedValueList><allowedValue>STOPPED</allowedValue><allowedValue>TRANSITIONING</allowedValue><allowedValue>PLAYING</allowedValue><allowedValue>PAUSED_PLAYBACK</allowedValue></allowedValueList></stateVariable>
-            <stateVariable sendEvents="yes"><name>TransportStatus</name><dataType>string</dataType><allowedValueList><allowedValue>OK</allowedValue></allowedValueList></stateVariable>
-            <stateVariable sendEvents="no"><name>CurrentTransportActions</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>CurrentPlayMode</name><dataType>string</dataType><allowedValueList><allowedValue>NORMAL</allowedValue></allowedValueList></stateVariable>
-            <stateVariable sendEvents="no"><name>CurrentRecordQualityMode</name><dataType>string</dataType><allowedValueList><allowedValue>NOT_IMPLEMENTED</allowedValue></allowedValueList></stateVariable>
-            <stateVariable sendEvents="no"><name>PossiblePlaybackStorageMedia</name><dataType>string</dataType><allowedValueList><allowedValue>NETWORK</allowedValue></allowedValueList></stateVariable>
-            <stateVariable sendEvents="no"><name>PossibleRecordStorageMedia</name><dataType>string</dataType><allowedValueList><allowedValue>NOT_IMPLEMENTED</allowedValue></allowedValueList></stateVariable>
-            <stateVariable sendEvents="no"><name>PossibleRecordQualityModes</name><dataType>string</dataType><allowedValueList><allowedValue>NOT_IMPLEMENTED</allowedValue></allowedValueList></stateVariable>
-            <stateVariable sendEvents="no"><name>NumberOfTracks</name><dataType>ui4</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>PlaybackStorageMedium</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>RecordStorageMedium</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>RecordMediumWriteStatus</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>CurrentTrack</name><dataType>ui4</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>CurrentMediaDuration</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>CurrentTrackDuration</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>CurrentTrackURI</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>CurrentTrackMetaData</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>RelativeTimePosition</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>AbsoluteTimePosition</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>RelativeCounterPosition</name><dataType>i4</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>AbsoluteCounterPosition</name><dataType>i4</dataType></stateVariable>
-            <stateVariable sendEvents="yes"><name>LastChange</name><dataType>string</dataType></stateVariable>
-          </serviceStateTable>
-        </scpd>
-        """
-    }
-
-    private var renderingControlSCPD: String {
-        // Volume / Mute 双向同步。Channel=Master 只支持 single-channel master volume,
-        // 不暴露 LF/RF/Surround 等 multi-channel state vars,简化但够主流控制点用。
-        """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <scpd xmlns="urn:schemas-upnp-org:service-1-0">
-          <specVersion><major>1</major><minor>0</minor></specVersion>
-          <actionList>
-            <action>
-              <name>GetVolume</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>Channel</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Channel</relatedStateVariable></argument>
-                <argument><name>CurrentVolume</name><direction>out</direction><relatedStateVariable>Volume</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>SetVolume</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>Channel</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Channel</relatedStateVariable></argument>
-                <argument><name>DesiredVolume</name><direction>in</direction><relatedStateVariable>Volume</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>GetMute</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>Channel</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Channel</relatedStateVariable></argument>
-                <argument><name>CurrentMute</name><direction>out</direction><relatedStateVariable>Mute</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>SetMute</name>
-              <argumentList>
-                <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                <argument><name>Channel</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Channel</relatedStateVariable></argument>
-                <argument><name>DesiredMute</name><direction>in</direction><relatedStateVariable>Mute</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-          </actionList>
-          <serviceStateTable>
-            <stateVariable sendEvents="yes"><name>Volume</name><dataType>ui2</dataType><allowedValueRange><minimum>0</minimum><maximum>100</maximum><step>1</step></allowedValueRange></stateVariable>
-            <stateVariable sendEvents="yes"><name>Mute</name><dataType>boolean</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>A_ARG_TYPE_InstanceID</name><dataType>ui4</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>A_ARG_TYPE_Channel</name><dataType>string</dataType><allowedValueList><allowedValue>Master</allowedValue></allowedValueList></stateVariable>
-          </serviceStateTable>
-        </scpd>
-        """
-    }
-
-    private var connectionManagerSCPD: String {
-        """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <scpd xmlns="urn:schemas-upnp-org:service-1-0">
-          <specVersion><major>1</major><minor>0</minor></specVersion>
-          <actionList>
-            <action>
-              <name>GetProtocolInfo</name>
-              <argumentList>
-                <argument><name>Source</name><direction>out</direction><relatedStateVariable>SourceProtocolInfo</relatedStateVariable></argument>
-                <argument><name>Sink</name><direction>out</direction><relatedStateVariable>SinkProtocolInfo</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>GetCurrentConnectionIDs</name>
-              <argumentList>
-                <argument><name>ConnectionIDs</name><direction>out</direction><relatedStateVariable>CurrentConnectionIDs</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>GetCurrentConnectionInfo</name>
-              <argumentList>
-                <argument><name>ConnectionID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable></argument>
-                <argument><name>RcsID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_RcsID</relatedStateVariable></argument>
-                <argument><name>AVTransportID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_AVTransportID</relatedStateVariable></argument>
-                <argument><name>ProtocolInfo</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ProtocolInfo</relatedStateVariable></argument>
-                <argument><name>PeerConnectionManager</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionManager</relatedStateVariable></argument>
-                <argument><name>PeerConnectionID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable></argument>
-                <argument><name>Direction</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Direction</relatedStateVariable></argument>
-                <argument><name>Status</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionStatus</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>PrepareForConnection</name>
-              <argumentList>
-                <argument><name>RemoteProtocolInfo</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ProtocolInfo</relatedStateVariable></argument>
-                <argument><name>PeerConnectionManager</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ConnectionManager</relatedStateVariable></argument>
-                <argument><name>PeerConnectionID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable></argument>
-                <argument><name>Direction</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Direction</relatedStateVariable></argument>
-                <argument><name>ConnectionID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable></argument>
-                <argument><name>AVTransportID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_AVTransportID</relatedStateVariable></argument>
-                <argument><name>RcsID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_RcsID</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-            <action>
-              <name>ConnectionComplete</name>
-              <argumentList>
-                <argument><name>ConnectionID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable></argument>
-              </argumentList>
-            </action>
-          </actionList>
-          <serviceStateTable>
-            <stateVariable sendEvents="yes"><name>SourceProtocolInfo</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="yes"><name>SinkProtocolInfo</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="yes"><name>CurrentConnectionIDs</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionStatus</name><dataType>string</dataType><allowedValueList><allowedValue>OK</allowedValue></allowedValueList></stateVariable>
-            <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionManager</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>A_ARG_TYPE_Direction</name><dataType>string</dataType><allowedValueList><allowedValue>Input</allowedValue></allowedValueList></stateVariable>
-            <stateVariable sendEvents="no"><name>A_ARG_TYPE_ProtocolInfo</name><dataType>string</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionID</name><dataType>i4</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>A_ARG_TYPE_AVTransportID</name><dataType>i4</dataType></stateVariable>
-            <stateVariable sendEvents="no"><name>A_ARG_TYPE_RcsID</name><dataType>i4</dataType></stateVariable>
-          </serviceStateTable>
-        </scpd>
-        """
-    }
+    private var avTransportSCPD: String { DLNARendererAdvertisement.avTransportSCPD }
+    private var renderingControlSCPD: String { DLNARendererAdvertisement.renderingControlSCPD }
+    private var connectionManagerSCPD: String { DLNARendererAdvertisement.connectionManagerSCPD }
 
     // MARK: - Networking helpers
 
