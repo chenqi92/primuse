@@ -1956,6 +1956,7 @@ struct HomeView: View {
                                 .frame(minHeight: max(homeCanvasSize.height - 120, 200), alignment: .topLeading)
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier("home.page." + (activeHomeFilter?.rawValue ?? "overview"))
+                                .modifier(HomeFaceSwitchEntry(motion: homeFaceSwitchMotion, face: activeHomeFilter?.rawValue ?? "overview"))
                                 .id(activeHomeFilter?.rawValue ?? "overview")
                                 .transition(homeFaceTransition)
                         }
@@ -2367,6 +2368,7 @@ struct HomeView: View {
     /// 当前翻页方向；拖动时提前写入，让被移除页面使用正确的退出方向。
     @State private var homeFaceSwipeDirection: CGFloat?
     @State private var homeSwipeMotion = HomeFilterSwipeMotion()
+    @State private var homeFaceSwitchMotion = HomeFaceSwitchMotion()
     @State private var homeScrollPosition = ScrollPosition(edge: .top)
     @State private var homeScrollMemory = HomeScrollMemory()
     @State private var homeOverviewPull = HomePullToOverviewState()
@@ -3298,19 +3300,8 @@ struct HomeView: View {
     private static let homeTopAnchor = "home.top"
 
     private var homeFaceTransition: AnyTransition {
-        guard !reduceMotion else { return .opacity }
-        if let direction = homeFaceSwipeDirection {
-            // 旧页面顺着手指退出，下一页从另一侧进入。
-            let distance = max(homeCanvas.width, 320)
-            return .asymmetric(
-                insertion: .offset(x: -direction * distance),
-                removal: .offset(x: direction * distance)
-            )
-        }
-        return .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: 10)),
-            removal: .opacity
-        )
+        HomeFaceSwitchTransition.transition(swipeDirection: homeFaceSwipeDirection, width: homeCanvas.width,
+                                            reduceMotion: reduceMotion, isCovered: homeFaceSwitchMotion.isCovering)
     }
 
     private var homeFilterConfiguration: HomeFilterBarConfiguration {
@@ -3445,6 +3436,9 @@ struct HomeView: View {
     private func setHomeFilter(_ space: ListeningSpace?, swipeDirection: CGFloat? = nil) {
         let space = space.flatMap { homeFilterSpaces.contains($0) ? $0 : nil }
         guard space != activeHomeFilter else { return }
+        // 点选：先截下这一面盖住，换完朝离开方向移着淡掉，新的一面从另一侧推进来（`HomeFaceSwitchMotion`）。
+        homeFaceSwitchMotion.begin(from: activeHomeFilter, to: space, spaces: homeFilterSpaces, swipeDirection: swipeDirection,
+                                   isRightToLeft: layoutDirection == .rightToLeft, reduceMotion: reduceMotion)
         homeFaceSwipeDirection = swipeDirection
         homeScrollMemory.offsets[activeHomeFilter?.rawValue ?? "overview"] = homeScrollMemory.currentY
         if reduceMotion {
