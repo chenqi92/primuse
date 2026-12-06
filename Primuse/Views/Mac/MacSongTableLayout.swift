@@ -310,18 +310,24 @@ struct MacSongTableHeader: View {
     var sortableCriteria: Set<LibrarySongSortCriterion>?
     let onSort: (LibrarySongSortCriterion) -> Void
 
+    @State private var isHeaderHovered = false
+    @State private var hoveredHandleColumn: MacSongsColumn?
     @State private var resizingColumn: MacSongsColumn?
     @State private var resizingStartWidth: CGFloat = 0
     @State private var dropTarget: MacSongsColumn?
 
     var body: some View {
-        HStack(spacing: MacSongTableLayout.spacing) {
+        let activeColumns = layout.activeColumns
+        let lastColumn = activeColumns.last
+        HStack(spacing: 0) {
             Text(isSelectionActive || !showsRowNumbers ? "" : "#").frame(width: ordinalWidth, alignment: .leading)
+            Color.clear.frame(width: MacSongTableLayout.spacing, height: 1)
             if showsArtwork {
-                Color.clear.frame(width: MacSongTableLayout.artworkWidth, height: 1)
+                Color.clear.frame(width: MacSongTableLayout.artworkWidth + MacSongTableLayout.spacing, height: 1)
             }
-            ForEach(layout.activeColumns) { column in
+            ForEach(activeColumns) { column in
                 columnHeader(column)
+                columnResizeSlot(column, isTrailingColumn: column == lastColumn)
             }
         }
         .frame(width: layout.contentWidth(ordinalWidth: ordinalWidth, showsArtwork: showsArtwork), alignment: .leading)
@@ -329,6 +335,10 @@ struct MacSongTableHeader: View {
         .tracking(0.6)
         .textCase(.uppercase)
         .foregroundStyle(PMColor.textFaint)
+        .contentShape(Rectangle())
+        .onHover { isHeaderHovered = $0 }
+        .animation(.easeOut(duration: 0.14), value: isHeaderHovered)
+        .animation(.easeOut(duration: 0.12), value: hoveredHandleColumn)
     }
 
     private func columnHeader(_ column: MacSongsColumn) -> some View {
@@ -350,27 +360,42 @@ struct MacSongTableHeader: View {
             layout.move(dragged, relativeTo: column, after: location.x >= layout.width(column) / 2)
             return true
         } isTargeted: { dropTarget = $0 ? column : nil }
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(resizingColumn == column ? PMColor.brand : PMColor.dividerStrong.opacity(0.7))
-                .frame(width: 1, height: 18)
-                .frame(width: 10, height: 28, alignment: .trailing)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { value in
-                        if resizingColumn != column {
-                            resizingColumn = column
-                            resizingStartWidth = layout.width(column)
-                        }
-                        layout.resize(column, to: resizingStartWidth + value.translation.width)
-                    }
-                    .onEnded { _ in
-                        resizingColumn = nil
-                        layout.saveWidths()
-                    })
-                .accessibilityLabel(Text(verbatim: column.title))
-        }
         .accessibilityIdentifier("songTable.header.\(column.rawValue)")
+    }
+
+    private func columnResizeSlot(_ column: MacSongsColumn, isTrailingColumn: Bool) -> some View {
+        let state = MacSongHeaderDividerState.resolve(
+            isHeaderHovered: isHeaderHovered,
+            isHandleHovered: hoveredHandleColumn == column,
+            isResizing: resizingColumn == column,
+            isTrailingColumn: isTrailingColumn
+        )
+        return Rectangle()
+            .fill(state.color)
+            .frame(width: 1, height: state.lineHeight)
+            .frame(width: MacSongTableLayout.spacing, height: 28, alignment: .center)
+            .contentShape(Rectangle())
+            .pointerStyle(.columnResize)
+            .onHover { hovered in
+                if hovered {
+                    hoveredHandleColumn = column
+                } else if hoveredHandleColumn == column {
+                    hoveredHandleColumn = nil
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if resizingColumn != column {
+                        resizingColumn = column
+                        resizingStartWidth = layout.width(column)
+                    }
+                    layout.resize(column, to: resizingStartWidth + value.translation.width)
+                }
+                .onEnded { _ in
+                    resizingColumn = nil
+                    layout.saveWidths()
+                })
+            .accessibilityLabel(Text(verbatim: column.title))
     }
 
     private func columnLabel(_ column: MacSongsColumn) -> some View {

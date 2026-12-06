@@ -92,50 +92,92 @@ enum MacSongTableCellID {
 
 @MainActor
 final class MacSongNativeHeaderCell: NSTableHeaderCell {
+    static let horizontalTextInset: CGFloat = 8
+    static let ordinalLeadingOffset: CGFloat = 10
+    private static let headerFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+    private static let sortArrowSpacing: CGFloat = 4
+    private static let sortArrowSize = NSSize(width: 8.5, height: 9)
+    private static let sortArrowUp = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 8.5, weight: .bold))
+    private static let sortArrowDown = NSImage(systemSymbolName: "arrow.down", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 8.5, weight: .bold))
+
     var columnAlignment: NSTextAlignment = .left
+    var leadingContentOffset: CGFloat = 0
     var sortAscending: Bool?
     var showsDivider = false
+
+    func contentTextRect(for cellFrame: NSRect) -> NSRect {
+        let minX = cellFrame.minX + Self.horizontalTextInset + leadingContentOffset
+        let maxX = cellFrame.maxX - Self.horizontalTextInset
+        return NSRect(
+            x: minX,
+            y: floor(cellFrame.midY - 7),
+            width: max(0, maxX - minX),
+            height: 15
+        )
+    }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
         NSColor(PMColor.bg).setFill()
         cellFrame.fill()
-
         drawInterior(withFrame: cellFrame, in: controlView)
-
-        if showsDivider {
-            NSColor(PMColor.dividerStrong).withAlphaComponent(0.55).setFill()
-            NSRect(x: cellFrame.maxX - 1, y: cellFrame.midY - 8, width: 1, height: 16).fill()
-        }
-
-        NSColor(PMColor.divider).setFill()
-        NSRect(x: cellFrame.minX, y: cellFrame.maxY - 0.5, width: cellFrame.width, height: 0.5).fill()
     }
 
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         let titleText = stringValue.uppercased()
         guard !titleText.isEmpty else { return }
+        let box = contentTextRect(for: cellFrame)
+        guard box.width > 0 else { return }
+
+        let textColor = NSColor(PMColor.textFaint)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
-        style.alignment = columnAlignment
+        style.alignment = sortAscending == nil ? columnAlignment : .left
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
-            .foregroundColor: NSColor(PMColor.textFaint),
+            .font: Self.headerFont,
+            .foregroundColor: textColor,
             .kern: 0.6,
             .paragraphStyle: style,
         ]
-        let displayText: String
-        if let asc = sortAscending {
-            displayText = asc ? "\(titleText) ↑" : "\(titleText) ↓"
-        } else {
-            displayText = titleText
+
+        guard let asc = sortAscending else {
+            (titleText as NSString).draw(in: box, withAttributes: attrs)
+            return
         }
-        let textRect = NSRect(
-            x: cellFrame.minX + 4,
-            y: cellFrame.midY - 7,
-            width: max(0, cellFrame.width - 10),
-            height: 15
-        )
-        (displayText as NSString).draw(in: textRect, withAttributes: attrs)
+
+        let arrowSlot = box.width >= Self.sortArrowSize.width
+            ? min(box.width, Self.sortArrowSize.width + Self.sortArrowSpacing)
+            : 0
+        let naturalWidth = ceil((titleText as NSString).size(withAttributes: attrs).width)
+        let textWidth = min(max(0, box.width - arrowSlot), naturalWidth)
+        let groupWidth = textWidth + arrowSlot
+        let groupX: CGFloat
+        switch columnAlignment {
+        case .center:
+            groupX = box.minX + (box.width - groupWidth) / 2
+        case .right:
+            groupX = box.maxX - groupWidth
+        default:
+            groupX = box.minX
+        }
+
+        if textWidth > 0 {
+            let textRect = NSRect(x: groupX, y: box.minY, width: textWidth, height: box.height)
+            (titleText as NSString).draw(in: textRect, withAttributes: attrs)
+        }
+        if arrowSlot > 0,
+           let symbol = (asc ? Self.sortArrowUp : Self.sortArrowDown)?
+               .withSymbolConfiguration(.init(paletteColors: [textColor])) {
+            let arrowX = textWidth > 0 ? groupX + textWidth + Self.sortArrowSpacing : groupX
+            let arrowRect = NSRect(
+                x: arrowX,
+                y: round(cellFrame.midY - Self.sortArrowSize.height / 2),
+                width: Self.sortArrowSize.width,
+                height: Self.sortArrowSize.height
+            )
+            symbol.draw(in: arrowRect)
+        }
     }
 }
 

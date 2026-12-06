@@ -323,6 +323,151 @@ final class MacAlbumTableRowsCacheTests: XCTestCase {
         XCTAssertEqual(list.loadedRevision, loadedBefore, "Proactive prefetch must not bump loadedRevision when no placeholder was hit")
     }
 
+    func testNativeHeaderHoverRevealDividersAndColumnTextAlignment() throws {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("NativeHeaderStyle-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let suiteName = "primuse.test.nativeHeaderStyle.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let song = Song(
+            id: "s1", title: "心如刀割", albumTitle: "Album", artistName: "文静宁",
+            duration: 355, fileFormat: .wav, filePath: "/s1.wav", sourceID: "local"
+        )
+        let library = MusicLibrary(storageDirectory: tempDir.appendingPathComponent("Lib"))
+        let manager = SourceManager(sourcesProvider: { [] })
+        let selection = SongSelectionModel()
+        let layout = MacSongTableLayout(scope: .library, defaults: defaults)
+        layout.visibleColumns = [.title, .artist, .liked, .duration]
+        let chrome = MacSongScrollChromeModel()
+
+        let config = MacSongNativeTableConfig(
+            rowCount: 1, rowRevision: 1, loadedGeneration: 1, visualRevision: 1,
+            isCompact: false, rowHeight: 40, showsRowNumbers: true, ordinalWidth: 28,
+            showsHeader: true, columns: layout.activeColumns, columnWidths: layout.columnWidths,
+            sortOrder: .formatDescending, currentSongID: nil, locatedSongID: nil,
+            selectionIsActive: false, selectionRevision: 0, locale: Locale(identifier: "zh-Hans"),
+            playCountsBySongID: [:], isSongDownloaded: { _ in false }, sourceLookup: [:],
+            resetKey: "header-style", locateRequest: nil, chromeModel: chrome,
+            tableLayout: layout, library: library, sourceManager: manager, selection: selection,
+            songAt: { $0 == 0 ? song : nil }, cachedSongAt: { $0 == 0 ? song : nil },
+            orderedSongIDs: { [song.id] }, resolveAllSongIDs: { $0([song.id]) },
+            resolveRangeSongIDs: { _, done in done([song.id]) },
+            onPrefetchRange: { _ in }, onPlay: { _ in }, onSort: { _ in },
+            buildContextMenu: { _ in NSMenu() }, onScrollInteractionChanged: { _ in },
+            onLocateRevealed: { _, _ in }
+        )
+
+        let scrollView = MacSongNativeScrollView(frame: NSRect(x: 0, y: 0, width: 960, height: 320))
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        let tableView = MacSongNativeTableNSView(frame: NSRect(x: 0, y: 0, width: 960, height: 320))
+        tableView.style = .plain
+        tableView.backgroundColor = .clear
+        tableView.rowHeight = 40
+        tableView.intercellSpacing = NSSize(width: MacSongTableLayout.spacing, height: 0)
+        scrollView.documentView = tableView
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 320),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.isReleasedWhenClosed = false
+        window.contentView = scrollView
+        defer { window.contentView = nil; window.close() }
+
+        let coordinator = MacSongNativeTableView.Coordinator(config: config)
+        coordinator.attach(scrollView: scrollView, tableView: tableView)
+        coordinator.apply(config: config, reduceMotion: true)
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let headerView = try XCTUnwrap(tableView.headerView as? MacSongNativeHeaderView)
+        let ordIdx = tableView.column(withIdentifier: .init("pm.col.ordinal"))
+        let titleIdx = tableView.column(withIdentifier: .init(MacSongsColumn.title.rawValue))
+        let artistIdx = tableView.column(withIdentifier: .init(MacSongsColumn.artist.rawValue))
+        let likedIdx = tableView.column(withIdentifier: .init(MacSongsColumn.liked.rawValue))
+        let durationIdx = tableView.column(withIdentifier: .init(MacSongsColumn.duration.rawValue))
+        XCTAssertTrue([ordIdx, titleIdx, artistIdx, likedIdx, durationIdx].allSatisfy { $0 >= 0 })
+
+        // 1. Column header text boxes align with body cell glyph edges across ordinal, left, center, and right columns.
+        let ordHeaderCell = try XCTUnwrap(tableView.tableColumns[ordIdx].headerCell as? MacSongNativeHeaderCell)
+        let ordHeaderBox = ordHeaderCell.contentTextRect(for: headerView.headerRect(ofColumn: ordIdx))
+        let ordBodyFrame = tableView.frameOfCell(atColumn: ordIdx, row: 0)
+        XCTAssertEqual(ordHeaderBox.minX, ordBodyFrame.minX + 10 + 2, accuracy: 0.5)
+
+        let artistHeaderCell = try XCTUnwrap(tableView.tableColumns[artistIdx].headerCell as? MacSongNativeHeaderCell)
+        let artistHeaderBox = artistHeaderCell.contentTextRect(for: headerView.headerRect(ofColumn: artistIdx))
+        let artistBodyFrame = tableView.frameOfCell(atColumn: artistIdx, row: 0)
+        XCTAssertEqual(artistHeaderBox.minX, artistBodyFrame.minX + 2, accuracy: 0.5)
+
+        let likedHeaderCell = try XCTUnwrap(tableView.tableColumns[likedIdx].headerCell as? MacSongNativeHeaderCell)
+        let likedHeaderBox = likedHeaderCell.contentTextRect(for: headerView.headerRect(ofColumn: likedIdx))
+        let likedBodyFrame = tableView.frameOfCell(atColumn: likedIdx, row: 0)
+        XCTAssertEqual(likedHeaderBox.midX, likedBodyFrame.midX, accuracy: 0.5)
+
+        let durationHeaderCell = try XCTUnwrap(tableView.tableColumns[durationIdx].headerCell as? MacSongNativeHeaderCell)
+        let durationHeaderBox = durationHeaderCell.contentTextRect(for: headerView.headerRect(ofColumn: durationIdx))
+        let durationBodyFrame = tableView.frameOfCell(atColumn: durationIdx, row: 0)
+        XCTAssertEqual(durationHeaderBox.maxX, durationBodyFrame.maxX - 2, accuracy: 0.5)
+
+        // 2. Idle state hides all vertical dividers; hovering header reveals subtle inter-column handles without trailing tail.
+        XCTAssertEqual(headerView.dividerState(forColumn: titleIdx), .hidden)
+        XCTAssertEqual(headerView.dividerState(forColumn: durationIdx), .hidden)
+
+        let titleEdgeX = headerView.headerRect(ofColumn: titleIdx).maxX
+        let durationEdgeX = headerView.headerRect(ofColumn: durationIdx).maxX
+        let sampleX = Int(round(titleEdgeX)) - 1
+
+        func sampleLuma(in pixels: [UInt8], x: Int, yFromTop: Int, width: Int) -> Int {
+            let offset = (yFromTop * width + x) * 4
+            return Int(pixels[offset]) + Int(pixels[offset + 1]) + Int(pixels[offset + 2])
+        }
+
+        let w = Int(headerView.bounds.width)
+        let h = Int(headerView.bounds.height)
+        let idlePixels = try rasterizeRegion(of: headerView, width: w, height: h)
+        let bgLuma = sampleLuma(in: idlePixels, x: 12, yFromTop: 15, width: w)
+        let topEdgeLuma = sampleLuma(in: idlePixels, x: 120, yFromTop: 0, width: w)
+        let idleDividerLuma = sampleLuma(in: idlePixels, x: sampleX, yFromTop: 15, width: w)
+        XCTAssertEqual(topEdgeLuma, bgLuma, "Header top edge must not render a secondary horizontal border")
+        XCTAssertEqual(idleDividerLuma, bgLuma, "Vertical column dividers must stay hidden while pointer is outside the header")
+
+        // Bottom hairline respects PMSpace.xxxl horizontal inset.
+        let outsideInsetBottomLuma = sampleLuma(in: idlePixels, x: 12, yFromTop: h - 1, width: w)
+        let insideInsetBottomLuma = sampleLuma(in: idlePixels, x: 120, yFromTop: h - 1, width: w)
+        XCTAssertEqual(outsideInsetBottomLuma, bgLuma)
+        XCTAssertGreaterThan(insideInsetBottomLuma, bgLuma)
+
+        headerView.updatePointerLocation(NSPoint(x: 80, y: 15), inside: true)
+        XCTAssertEqual(headerView.dividerState(forColumn: titleIdx), .subtle)
+        XCTAssertEqual(headerView.dividerState(forColumn: artistIdx), .subtle)
+        XCTAssertEqual(headerView.dividerState(forColumn: durationIdx), .hidden, "Last visible column must not show a trailing divider until its resize handle is targeted")
+
+        let hoverPixels = try rasterizeRegion(of: headerView, width: w, height: h)
+        let subtleDividerLuma = sampleLuma(in: hoverPixels, x: sampleX, yFromTop: 15, width: w)
+        XCTAssertGreaterThan(subtleDividerLuma, bgLuma)
+        // Subtle divider (10% white) must stay substantially dimmer than PMColor.textFaint (~42% white, luma > 280).
+        XCTAssertLessThan(subtleDividerLuma, 200, "Header divider must never outshine faint header label text")
+
+        // 3. Targeting a column resize edge highlights that specific handle, including on the trailing column.
+        headerView.updatePointerLocation(NSPoint(x: titleEdgeX, y: 15), inside: true)
+        XCTAssertEqual(headerView.dividerState(forColumn: titleIdx), .hoveredHandle)
+        let handlePixels = try rasterizeRegion(of: headerView, width: w, height: h)
+        let activeHandleLuma = sampleLuma(in: handlePixels, x: sampleX, yFromTop: 15, width: w)
+        XCTAssertGreaterThan(activeHandleLuma, subtleDividerLuma)
+
+        headerView.updatePointerLocation(NSPoint(x: durationEdgeX - 2, y: 15), inside: true)
+        XCTAssertEqual(headerView.dividerState(forColumn: durationIdx), .hoveredHandle)
+
+        headerView.updatePointerLocation(NSPoint(x: 80, y: -10), inside: false)
+        XCTAssertEqual(headerView.dividerState(forColumn: titleIdx), .hidden)
+    }
+
     private func makeReferenceTitleField(title: String, isCompact: Bool, isEmphasized: Bool) -> NSTextField {
         let field = NSTextField(labelWithString: title)
         field.font = .systemFont(ofSize: isCompact ? 12 : 12.5, weight: isEmphasized ? .semibold : .medium)

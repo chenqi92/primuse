@@ -484,7 +484,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
                 let wasAtTop = scrollView.map { $0.contentView.bounds.minY <= $0.topRestingOriginY + 0.5 } ?? false
                 lastShowsHeader = wantsHeader
                 if wantsHeader {
-                    let header = NSTableHeaderView(frame: NSRect(x: 0, y: 0, width: tableView.bounds.width, height: 30))
+                    let header = MacSongNativeHeaderView(frame: NSRect(x: 0, y: 0, width: tableView.bounds.width, height: 30))
                     tableView.headerView = header
                 } else {
                     tableView.headerView = nil
@@ -531,6 +531,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
                 ordinalCol.resizingMask = []
                 let ordHeader = MacSongNativeHeaderCell(textCell: config.showsRowNumbers ? "#" : "")
                 ordHeader.columnAlignment = .left
+                ordHeader.leadingContentOffset = MacSongNativeHeaderCell.ordinalLeadingOffset
                 ordinalCol.headerCell = ordHeader
                 tableView.addTableColumn(ordinalCol)
 

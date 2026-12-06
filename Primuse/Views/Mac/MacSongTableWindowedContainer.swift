@@ -1,6 +1,200 @@
 #if os(macOS)
+import AppKit
 import SwiftUI
 import PrimuseKit
+
+enum MacSongHeaderDividerState: Equatable {
+    case hidden
+    case subtle
+    case hoveredHandle
+    case resizing
+
+    static func resolve(
+        isHeaderHovered: Bool,
+        isHandleHovered: Bool,
+        isResizing: Bool,
+        isTrailingColumn: Bool
+    ) -> Self {
+        if isResizing { return .resizing }
+        if isHandleHovered { return .hoveredHandle }
+        if isHeaderHovered && !isTrailingColumn { return .subtle }
+        return .hidden
+    }
+
+    var isVisible: Bool { self != .hidden }
+
+    var lineHeight: CGFloat {
+        switch self {
+        case .hidden, .subtle: 12
+        case .hoveredHandle: 14
+        case .resizing: 16
+        }
+    }
+
+    @MainActor
+    var color: Color {
+        switch self {
+        case .hidden: .clear
+        case .subtle: PMColor.divider
+        case .hoveredHandle: PMColor.dividerStrong
+        case .resizing: PMColor.brand
+        }
+    }
+}
+
+@MainActor
+final class MacSongNativeHeaderView: NSTableHeaderView {
+    static let dividerHitHalfWidth: CGFloat = 5
+    var horizontalBaselineInset: CGFloat = PMSpace.xxxl
+
+    private(set) var isHeaderHovered = false
+    private(set) var hoveredDividerColumnIndex: Int?
+    private(set) var resizingColumnIndex: Int?
+    private var hoverTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            resetPointerState()
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        updatePointerLocation(convert(event.locationInWindow, from: nil), inside: true)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let local = convert(event.locationInWindow, from: nil)
+        updatePointerLocation(local, inside: visibleRect.contains(local))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if resizingColumnIndex == nil {
+            resetPointerState()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        let hitCol = dividerColumnIndex(at: local)
+        if let hitCol {
+            resizingColumnIndex = hitCol
+            needsDisplay = true
+        }
+        super.mouseDown(with: event)
+        if resizingColumnIndex != nil {
+            resizingColumnIndex = nil
+            if let window {
+                let postLocal = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                updatePointerLocation(postLocal, inside: visibleRect.contains(postLocal))
+            } else {
+                resetPointerState()
+            }
+            needsDisplay = true
+        }
+    }
+
+    func updatePointerLocation(_ point: NSPoint, inside: Bool) {
+        let nextHovered = inside
+        let nextDivider = inside ? dividerColumnIndex(at: point) : nil
+        guard nextHovered != isHeaderHovered || nextDivider != hoveredDividerColumnIndex else { return }
+        isHeaderHovered = nextHovered
+        hoveredDividerColumnIndex = nextDivider
+        needsDisplay = true
+    }
+
+    func dividerState(forColumn columnIndex: Int) -> MacSongHeaderDividerState {
+        let cols = dividerCapableColumnIndices()
+        guard cols.contains(columnIndex) else { return .hidden }
+        return MacSongHeaderDividerState.resolve(
+            isHeaderHovered: isHeaderHovered,
+            isHandleHovered: hoveredDividerColumnIndex == columnIndex,
+            isResizing: resizingColumnIndex == columnIndex,
+            isTrailingColumn: columnIndex == cols.last
+        )
+    }
+
+    private func resetPointerState() {
+        guard isHeaderHovered || hoveredDividerColumnIndex != nil || resizingColumnIndex != nil else { return }
+        isHeaderHovered = false
+        hoveredDividerColumnIndex = nil
+        resizingColumnIndex = nil
+        needsDisplay = true
+    }
+
+    private func dividerCapableColumnIndices() -> [Int] {
+        guard let tableView else { return [] }
+        return tableView.tableColumns.indices.filter { index in
+            let col = tableView.tableColumns[index]
+            guard col.resizingMask.contains(.userResizingMask),
+                  let cell = col.headerCell as? MacSongNativeHeaderCell else { return false }
+            return cell.showsDivider
+        }
+    }
+
+    func dividerColumnIndex(at point: NSPoint) -> Int? {
+        guard bounds.contains(point) else { return nil }
+        for index in dividerCapableColumnIndices() {
+            let edgeX = headerRect(ofColumn: index).maxX
+            if abs(point.x - edgeX) <= Self.dividerHitHalfWidth {
+                return index
+            }
+        }
+        return nil
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(PMColor.bg).setFill()
+        dirtyRect.fill()
+
+        if let tableView {
+            for index in tableView.tableColumns.indices {
+                let rect = headerRect(ofColumn: index)
+                guard rect.intersects(dirtyRect) else { continue }
+                tableView.tableColumns[index].headerCell.draw(withFrame: rect, in: self)
+            }
+
+            for index in dividerCapableColumnIndices() {
+                let state = dividerState(forColumn: index)
+                guard state.isVisible else { continue }
+                let rect = headerRect(ofColumn: index)
+                let height = state.lineHeight
+                let bar = NSRect(
+                    x: round(rect.maxX) - 1,
+                    y: round(rect.midY - height / 2),
+                    width: 1,
+                    height: height
+                )
+                guard bar.intersects(dirtyRect) else { continue }
+                NSColor(state.color).setFill()
+                bar.fill()
+            }
+        }
+
+        let lineMinX = min(horizontalBaselineInset, bounds.maxX)
+        let lineMaxX = max(lineMinX, bounds.maxX - horizontalBaselineInset)
+        if lineMaxX > lineMinX {
+            NSColor(PMColor.divider).setFill()
+            NSRect(x: lineMinX, y: bounds.maxY - 0.5, width: lineMaxX - lineMinX, height: 0.5).fill()
+        }
+    }
+}
 
 struct MacAlbumTableRow: Identifiable {
     enum Kind {
