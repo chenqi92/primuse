@@ -1028,6 +1028,7 @@ private struct LibraryDisplaySettingsView: View {
     @State private var backupFlow = LibraryBackupFlow()
     @State private var showsBackupImporter = false
     @State private var confirmsDiscardingWaitingMarks = false
+    @State private var showsCommentServers = false
     @State private var showsArtistSections = false
     @AppStorage(QuickAccessCoverStyle.storageKey) private var quickAccessCoverStyle = QuickAccessCoverStyle.automatic
     #if os(iOS)
@@ -1068,7 +1069,7 @@ private struct LibraryDisplaySettingsView: View {
 
     var body: some View {
         Form {
-            LibraryReviewSettingsSection()
+            LibraryReviewSettingsSection(showsCommentServers: $showsCommentServers)
 
             // 评分、评论与红心写进专辑文件夹的 album.nfo(和简介同一个文件),重装后扫描时读回。
             Section {
@@ -1219,6 +1220,7 @@ private struct LibraryDisplaySettingsView: View {
         #if os(iOS)
         .environment(\.editMode, .constant(.active))
         #endif
+        .commentServersDestination(isPresented: $showsCommentServers)
         .navigationTitle("interface_editor_library")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
