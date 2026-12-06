@@ -93,6 +93,184 @@ final class TrackSwitchAndTabStartupTests: XCTestCase {
         )
         XCTAssertEqual(fallbackMode, .crossfade)
     }
+
+    func testMarqueeTextClipsOverflowAndBorrowedCopyToItsSlot() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 160)
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let longTitle = "Delicia Tchu Tcha Tcha (Remix)"
+        let longSubtitle = "Mr. Melo/Mike Moonnight/DM´BOYS/Dj Pedrito · Delicia Tchu Tcha Tcha"
+        let lyricsArtist = "Mr. Melo/Mike Moonnight/DM´BOYS/Dj Pedrito"
+
+        let coverAndLyricsHeaders = VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    MarqueeText(text: longTitle, font: .title3.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(1)
+                    Color.clear
+                        .frame(width: 84, height: 36)
+                        .fixedSize()
+                }
+                MarqueeText(text: longSubtitle, font: .body)
+                    .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 20)
+            .frame(width: 390, height: 80, alignment: .top)
+
+            HStack(spacing: 10) {
+                Button {} label: {
+                    HStack(spacing: 10) {
+                        Color.clear.frame(width: 44, height: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            MarqueeText(text: longTitle, font: .subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                            MarqueeText(text: lyricsArtist, font: .caption)
+                                .foregroundStyle(.white)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+
+                Color.clear
+                    .frame(width: 116, height: 44)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 20)
+            .frame(width: 390, height: 60, alignment: .top)
+        }
+        .frame(width: 390, height: 160, alignment: .top)
+        .background(Color.black)
+
+        let host = UIHostingController(rootView: coverAndLyricsHeaders)
+        host.view.frame = window.bounds
+        host.view.backgroundColor = .black
+        window.rootViewController = host
+        try await Task.sleep(for: .milliseconds(120))
+
+        let settled = try renderRedChannel(of: host.view)
+        // Cover header title slot renders text, trailing button slot and right margin stay untouched.
+        XCTAssertGreaterThan(settled.maxRed(x: 20..<260, y: 0..<36), 180)
+        XCTAssertEqual(settled.maxRed(x: 280..<390, y: 0..<36), 0)
+        // Cover header subtitle renders text, right 20pt margin stays untouched.
+        XCTAssertGreaterThan(settled.maxRed(x: 20..<350, y: 36..<80), 180)
+        XCTAssertEqual(settled.maxRed(x: 372..<390, y: 36..<80), 0)
+        // Compact lyrics header renders title + artist, trailing controls (mic / like / more) stay untouched.
+        XCTAssertGreaterThan(settled.maxRed(x: 74..<230, y: 80..<140), 180)
+        XCTAssertEqual(settled.maxRed(x: 246..<390, y: 80..<140), 0)
+
+        // First-frame borrowed copy (context-menu lift before containerWidth is measured) renders and stays clipped.
+        let borrowedFont: Font = .subheadline.weight(.semibold)
+        let beatKey = MarqueeClock.Key(text: longTitle, font: borrowedFont)
+        _ = MarqueeClock.join(beatKey, distance: 290)
+        defer { MarqueeClock.leave(beatKey) }
+
+        let previewHost = UIHostingController(
+            rootView: HStack(spacing: 10) {
+                MarqueeText(text: longTitle, font: borrowedFont)
+                    .foregroundStyle(.white)
+                Color.clear
+                    .frame(width: 120, height: 32)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 20)
+            .frame(width: 390, height: 48, alignment: .leading)
+            .background(Color.black)
+        )
+        previewHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: 48)
+        previewHost.view.backgroundColor = .black
+        window.frame = previewHost.view.frame
+        window.rootViewController = previewHost
+
+        let firstFrame = try renderRedChannel(of: previewHost.view)
+        XCTAssertGreaterThan(firstFrame.maxRed(x: 20..<220, y: 0..<48), 180)
+        XCTAssertEqual(firstFrame.maxRed(x: 242..<390, y: 0..<48), 0)
+    }
+
+    func testMarqueeTextDoesNotBorrowDuplicateCopyWhenMeasuredContainerFits() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 48)
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let fittingTitle = "Short Remix"
+        let sharedFont: Font = .subheadline.weight(.semibold)
+        let beatKey = MarqueeClock.Key(text: fittingTitle, font: sharedFont)
+        _ = MarqueeClock.join(beatKey, distance: 150)
+        defer { MarqueeClock.leave(beatKey) }
+
+        let host = UIHostingController(
+            rootView: MarqueeText(text: fittingTitle, font: sharedFont)
+                .foregroundStyle(.white)
+                .frame(width: 360, height: 36, alignment: .leading)
+                .background(Color.black)
+        )
+        host.view.frame = CGRect(x: 0, y: 0, width: 360, height: 36)
+        host.view.backgroundColor = .black
+        window.rootViewController = host
+        try await Task.sleep(for: .milliseconds(100))
+
+        let bitmap = try renderRedChannel(of: host.view)
+        XCTAssertGreaterThan(bitmap.maxRed(x: 0..<130, y: 0..<36), 180)
+        XCTAssertEqual(bitmap.maxRed(x: 140..<360, y: 0..<36), 0)
+    }
+
+    private struct RedChannelBitmap {
+        let width: Int
+        let height: Int
+        let pixels: [UInt8]
+
+        func maxRed(x xRange: Range<Int>, y yRange: Range<Int>) -> UInt8 {
+            let clampedX = max(0, xRange.lowerBound)..<min(width, xRange.upperBound)
+            let clampedY = max(0, yRange.lowerBound)..<min(height, yRange.upperBound)
+            var peak: UInt8 = 0
+            for y in clampedY {
+                let rowBase = y * width * 4
+                for x in clampedX {
+                    let red = pixels[rowBase + x * 4]
+                    if red > peak { peak = red }
+                }
+            }
+            return peak
+        }
+    }
+
+    private func renderRedChannel(of view: UIView) throws -> RedChannelBitmap {
+        view.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: view.bounds.size, format: format).image { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+        }
+        let cgImage = try XCTUnwrap(image.cgImage)
+        let width = cgImage.width
+        let height = cgImage.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = try XCTUnwrap(CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return RedChannelBitmap(width: width, height: height, pixels: pixels)
+    }
 }
 
 /// 迷你条横滑切歌时每一帧的工作量(REQ-247)。在测试宿主里挂一条真的迷你条(极简停靠条的那一种:封面、滚动标题、

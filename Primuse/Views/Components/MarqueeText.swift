@@ -26,13 +26,16 @@ struct MarqueeText: View {
     @State private var joined = false
 
     private var scrolls: Bool { !reduceMotion && !isPaused && textWidth > containerWidth + 1 && containerWidth > 0 }
+    private var fitsMeasuredWidth: Bool { containerWidth > 0 && textWidth > 0 && textWidth <= containerWidth + 1 }
 
     private var clockKey: MarqueeClock.Key { MarqueeClock.Key(text: text, font: font) }
 
     /// 长按菜单托起预览时系统会把这一行另建一份，刚建出来还没量到宽度。同一行字正有一份在滚，
-    /// 就先照它此刻的位置画，免得先闪一下省略号、再从开头起滚。
+    /// 就先照它此刻的位置画，免得先闪一下省略号、再从开头起滚；已经量出放得下就不跟着滚。
     private var borrowed: (offset: CGFloat, isScrolling: Bool)? {
-        guard !joined, !reduceMotion, !isPaused, let beat = MarqueeClock.activeBeat(clockKey) else { return nil }
+        guard !joined, !fitsMeasuredWidth, !reduceMotion, !isPaused, let beat = MarqueeClock.activeBeat(clockKey) else {
+            return nil
+        }
         let phase = MarqueePhase.at(elapsed: MarqueeClock.seconds(since: beat.epoch), pause: MarqueeClock.seconds(pause),
                                     duration: Double(beat.distance / max(speed, 1)))
         return (-beat.distance * phase.progress, phase.isScrolling)
@@ -64,17 +67,21 @@ struct MarqueeText: View {
             .overlay(alignment: .leading) {
                 let shared = borrowed
                 if scrolls || shared != nil {
-                    HStack(spacing: gap) {
-                        Text(verbatim: text)
-                        Text(verbatim: text)
-                    }
-                    .marqueeFont(font)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .offset(x: shared?.offset ?? offset)
-                    // 占位那一行多宽这里就多宽；刚建出来时 `containerWidth` 还是 0，不能拿它定宽。
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .mask(edgeFade(isScrolling: shared?.isScrolling ?? isScrolling))
+                    // `Color.clear` 吃进占位行的实际宽高（刚建出来 `containerWidth` 还是 0 时也一样），
+                    // 避免 `.fixedSize()` 的双份文字把外框与渐隐遮罩撑出容器。
+                    Color.clear
+                        .overlay(alignment: .leading) {
+                            HStack(spacing: gap) {
+                                Text(verbatim: text)
+                                Text(verbatim: text)
+                            }
+                            .marqueeFont(font)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .offset(x: shared?.offset ?? offset)
+                        }
+                        .clipped()
+                        .mask(edgeFade(isScrolling: shared?.isScrolling ?? isScrolling))
                 } else {
                     Text(verbatim: text)
                         .marqueeFont(font)
@@ -94,10 +101,10 @@ struct MarqueeText: View {
     private func edgeFade(isScrolling: Bool) -> some View {
         HStack(spacing: 0) {
             LinearGradient(colors: [.black.opacity(isScrolling ? 0 : 1), .black], startPoint: .leading, endPoint: .trailing)
-                .frame(width: 12)
+                .frame(maxWidth: 12)
             Color.black
             LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing)
-                .frame(width: 16)
+                .frame(maxWidth: 16)
         }
     }
 

@@ -576,6 +576,7 @@ struct MusicPortraitPreviewScreen: View {
     private var artworkLyricsLinesRawValue = NowPlayingArtworkLyricsLines.one.rawValue
     @AppStorage(PlayerAppearancePreferences.artworkStyleKey)
     private var artworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
+    @AppStorage(PlayerAppearancePreferences.fullBleedMiddleSofteningKey) private var middleSoftening = PlayerAppearancePreferences.fullBleedMiddleSofteningByDefault
     @AppStorage(NowPlayingArtworkCardSize.musicKey) private var cardScale = NowPlayingArtworkCardSize.defaultScale
     @AppStorage(PlayerAppearancePreferences.controlTintKey)
     private var controlTintRawValue = NowPlayingControlTint.theme.rawValue
@@ -675,9 +676,7 @@ struct MusicPortraitPreviewScreen: View {
     }
 
     private var usesFullBleedArtwork: Bool {
-        !drawsLyrics
-            && context.canvas.isPhone
-            && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .fullBleed
+        !drawsLyrics && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .fullBleed
     }
 
     var body: some View {
@@ -741,7 +740,8 @@ struct MusicPortraitPreviewScreen: View {
                         .frame(maxHeight: NowPlayingView.fullBleedArtworkRegionLimit(
                             width: size.width + canvas.artworkOuterLeading + canvas.artworkOuterTrailing,
                             topSafeArea: canvas.topSafeArea,
-                            extendsBelowSquare: !artworkLyricsFill
+                            extendsBelowSquare: !artworkLyricsFill,
+                            maxRegionHeight: canvas.isPhone ? nil : size.height * 0.58
                         ))
                         .anchorPreference(key: PreviewFullBleedRegionKey.self, value: .bounds) { $0 }
                         .layoutPriority(1)
@@ -834,7 +834,7 @@ struct MusicPortraitPreviewScreen: View {
             .previewContentInsets(canvas)
             // 铺满封面下面那一截垫在歌名和控件底下,和播放页一样只在背景是封面取色时铺。
             .backgroundPreferenceValue(PreviewFullBleedRegionKey.self) { region in
-                if let region, usesFullBleedArtwork,
+                if let region, usesFullBleedArtwork, middleSoftening,
                    PlayerBackdropSettingsStore.shared.effectiveSource(for: .music) == .coverAmbient {
                     GeometryReader { proxy in
                         FullBleedArtworkExtension(

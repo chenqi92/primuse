@@ -36,7 +36,7 @@ struct LandscapeSkeletonPreviewScreen: View {
 
     /// 「封面样式」选了铺满时横屏的封面(台标)也铺满(同 `usesFullBleedArtwork` / `liveRadioLandscapeUsesFullBleedLogo`)。
     private var usesFullBleedArtwork: Bool {
-        guard context.canvas.isPhone, !showsLyrics else { return false }
+        guard !showsLyrics else { return false }
         let raw = switch surface {
         case .podcast: podcastArtworkStyleRawValue
         case .audiobook: NowPlayingArtworkStyle.card.rawValue

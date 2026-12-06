@@ -9,8 +9,43 @@ import UIKit
 final class PlayerRenderHostController<Content: View>: UIHostingController<Content> {
     private(set) var isShowing = false
     private(set) var prefersLightStatusBar = false
+    private(set) var isInteractive = true
+    private(set) var coversUnderlyingContent = false
 
     private var hostWindow: UIWindow? { viewIfLoaded?.window ?? parent?.viewIfLoaded?.window }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        syncViewInteractionAndAccessibility()
+    }
+
+    func applySurfaceState(
+        isShowing: Bool,
+        prefersLightStatusBar: Bool,
+        isInteractive: Bool,
+        coversUnderlyingContent: Bool
+    ) {
+        if self.isInteractive != isInteractive || self.coversUnderlyingContent != coversUnderlyingContent {
+            self.isInteractive = isInteractive
+            self.coversUnderlyingContent = coversUnderlyingContent
+            syncViewInteractionAndAccessibility()
+        }
+        applyStatusBarState(isShowing: isShowing, prefersLightStatusBar: prefersLightStatusBar)
+    }
+
+    private func syncViewInteractionAndAccessibility() {
+        guard let hostView = viewIfLoaded else { return }
+        if hostView.isUserInteractionEnabled != isInteractive {
+            hostView.isUserInteractionEnabled = isInteractive
+        }
+        let hidesAccessibility = !isInteractive
+        if hostView.accessibilityElementsHidden != hidesAccessibility {
+            hostView.accessibilityElementsHidden = hidesAccessibility
+        }
+        if hostView.accessibilityViewIsModal != coversUnderlyingContent {
+            hostView.accessibilityViewIsModal = coversUnderlyingContent
+        }
+    }
 
     func applyStatusBarState(isShowing: Bool, prefersLightStatusBar: Bool) {
         let showingChanged = self.isShowing != isShowing
@@ -69,9 +104,12 @@ final class PlayerRenderHostController<Content: View>: UIHostingController<Conte
 
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
 
-    /// 和播放页并排挂在根控制器下的页面（标签页、极简外壳、平板分栏）。
+    /// 和播放页并排挂在根控制器下的可见页面（标签页、极简外壳、平板分栏），跳过透明预热子控制器。
     private var underlyingContent: UIViewController? {
-        parent?.children.last { $0 !== self && $0.isViewLoaded && $0.view.window != nil }
+        parent?.children.last {
+            $0 !== self && $0.isViewLoaded && $0.view.window != nil
+                && PlayerUnderlyingLayoutProbe.isHierarchyShown($0.view)
+        }
     }
 
     /// 只看播放页自己这一支时，系统最终问到的那个控制器（全屏效果、MV 可能挂在更里面的子控制器上）。
@@ -550,6 +588,10 @@ enum PlayerUnderlyingLayoutProbe {
         return String(typeName.prefix(while: { $0 != "<" }).prefix(40))
     }
 
+    static func isHierarchyShown(_ view: UIView?) -> Bool {
+        visibility(of: view) == "shown"
+    }
+
     /// off：不在窗口里；hidden：自己或上面哪一层藏着、几乎全透明；shown：看得见。
     private static func visibility(of view: UIView?) -> String {
         guard let view, view.window != nil else { return "off" }
@@ -577,6 +619,149 @@ enum PlayerUnderlyingLayoutProbe {
             pending.append(contentsOf: controller.children)
         }
         return tops
+    }
+}
+
+/// 播放页备场与入场阶段盖在屏幕空白处的透明触摸护盾。直接改 `UIView.isUserInteractionEnabled`，
+/// 不改动外层 SwiftUI 的 `.opacity` / `.allowsHitTesting` / `.accessibilityHidden`，避免根宿主重算状态栏偏好种子。
+struct PlayerTouchShield: UIViewRepresentable {
+    let isBlocking: Bool
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.accessibilityElementsHidden = true
+        view.isUserInteractionEnabled = isBlocking
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        if uiView.isUserInteractionEnabled != isBlocking {
+            uiView.isUserInteractionEnabled = isBlocking
+        }
+    }
+}
+
+/// 独立记录播放页开合交互与全屏遮挡期间的推荐推算暂停，不再包裹下层 `TabView` 容器。
+struct PlayerCoveredWorkTracker: View {
+    @Binding var isPlayerPresented: Bool
+    @Binding var isPlayerCovering: Bool
+    @State private var presentationWorkOwner = UUID()
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: isPlayerPresented) { oldValue, presented in
+                if oldValue != presented {
+                    UserScrollActivityMonitor.shared.recordInteraction(
+                        lasting: PlayerCoveredContentLayout.presentationTransitionDuration
+                    )
+                }
+            }
+            .onChange(of: isPlayerCovering, initial: true) { _, covered in
+                ListeningIntentService.shared.setRefreshSuspended(covered, for: .player(presentationWorkOwner))
+                AlbumRecommendationService.shared.setRefreshSuspended(covered, for: .player(presentationWorkOwner))
+            }
+            .onDisappear {
+                ListeningIntentService.shared.setRefreshSuspended(false, for: .player(presentationWorkOwner))
+                AlbumRecommendationService.shared.setRefreshSuspended(false, for: .player(presentationWorkOwner))
+            }
+    }
+}
+
+/// 仅向首页子树注入 `playerCoversContent`，避免展开/收起时更新资料库等其余标签的导航宿主环境。
+struct PlayerCoveredHomeScope<Content: View>: View {
+    @Binding var isCovered: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .environment(\.playerCoversContent, isCovered)
+    }
+}
+
+/// 播放器拥有独立的更新图，动画帧不再传播到下面的资料库、首页和设置页。
+/// 控制器常驻，rootView 更新只传环境与状态，歌词滚动视图仍保留原来的身份。
+struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
+    let content: Content
+    /// 播放页看得见（展开、收起途中也算）。收着休眠时状态栏一律交还给下层页面。
+    var isShowing = true
+    /// 浅色外观下播放页使用深色底时，展开态由主窗口根链直接请求白色状态栏字。
+    var prefersLightStatusBar = false
+    var isInteractive = true
+    var coversUnderlyingContent = false
+
+    struct Root: View {
+        let content: Content
+        let environment: EnvironmentValues
+
+        var body: some View {
+            content.environment(\.self, environment)
+        }
+    }
+
+    func makeUIViewController(context: Context) -> PlayerRenderHostController<Root> {
+        let controller = PlayerRenderHostController(rootView: Root(content: content, environment: context.environment))
+        controller.view.backgroundColor = .clear
+        controller.safeAreaRegions = []
+        controller.sizingOptions = []
+        controller.applySurfaceState(
+            isShowing: isShowing, prefersLightStatusBar: prefersLightStatusBar,
+            isInteractive: isInteractive, coversUnderlyingContent: coversUnderlyingContent
+        )
+        return controller
+    }
+
+    func updateUIViewController(_ controller: PlayerRenderHostController<Root>, context: Context) {
+        controller.rootView = Root(content: content, environment: context.environment)
+        controller.applySurfaceState(
+            isShowing: isShowing, prefersLightStatusBar: prefersLightStatusBar,
+            isInteractive: isInteractive, coversUnderlyingContent: coversUnderlyingContent
+        )
+    }
+}
+
+/// 播放页没展开时，把正在播的这首按播放页大封面的尺寸先解码进内存缓存，
+/// 展开时大封面直接是清楚的图（见 `CachedArtworkView.prewarm`，只读本机已存的封面）。
+/// Apple Music 的歌封面由 MusicKit 自己加载，不在这里备。换歌后稍等一会儿再做，不跟起播抢资源。
+struct NowPlayingArtworkPrewarmer: View {
+    var isActive = true
+    @Environment(AudioPlayerService.self) private var player
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        let song = player.isLiveRadio ? nil : player.currentSong
+        let identity = [
+            song?.id ?? "",
+            song?.coverArtFileName ?? "",
+            String(player.coverRevision),
+            isActive && scenePhase == .active ? "active" : "inactive",
+        ].joined(separator: "|")
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task(id: identity) {
+                guard isActive, scenePhase == .active, let song,
+                      song.sourceID != AppleMusicLibraryService.systemSourceID else { return }
+                for delay in [600, 3_000] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    guard !Task.isCancelled else { return }
+                    if await CachedArtworkView.prewarm(
+                        songID: song.id,
+                        coverRef: song.coverArtFileName,
+                        sourceID: song.sourceID,
+                        filePath: song.filePath,
+                        fileFormat: song.fileFormat,
+                        revisionToken: player.coverRevision,
+                        size: NowPlayingView.artworkRenderSize,
+                        displayScale: displayScale
+                    ) { return }
+                }
+            }
     }
 }
 #endif
