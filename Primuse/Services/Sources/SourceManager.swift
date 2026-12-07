@@ -8065,9 +8065,10 @@ extension SourceManager {
         let preservesExistingArtifact = preservingAutomaticRefreshPaths.contains(relativePath)
             || contentChangeProtectionPendingPaths.contains(relativePath)
             || (activePlaybackAudioCachePaths[relativePath] ?? 0) > 0
+        let expectedSize = ExternalProgressiveStreamPolicy.expectedOriginalCacheByteCount(for: song)
         let downloads = AudioCacheManager.shared.downloadStore
         if let downloaded = downloads.fileURL(for: relativePath, kind: .original) {
-            guard Self.isUsableCacheFile(at: downloaded, expectedSize: preservesExistingArtifact ? 0 : song.fileSize) else {
+            guard Self.isUsableCacheFile(at: downloaded, expectedSize: preservesExistingArtifact ? 0 : expectedSize) else {
                 return nil
             }
             Task { await AudioCacheManager.shared.recordAccess(path: relativePath) }
@@ -8077,19 +8078,14 @@ extension SourceManager {
         let fileURL = audioCacheDirectory(for: song.sourceID).appendingPathComponent(sanitized)
         migrateLegacyAudioCacheIfUnambiguous(for: song, destination: fileURL)
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
-        // 完整性校验: 云盘断流 / 用户中途切歌时会留下 partial 文件
-        // (比如 1MB 但实际应该 9MB)。命中后 SFBDecoder 只能解码前面那段,
-        // 引擎播完触发 gapless boundary → 队列死循环。这里把不完整的
-        // 缓存当作未命中, 删掉强制重下。 song.fileSize<=0 表示元数据没拿到,
-        // 跳过校验避免误删。
+        // 完整性校验: 不完整的 partial 缓存删掉强制重下; 未知或外部虚报长度(expectedSize<=0)跳过校验。
         if !preservesExistingArtifact,
-           song.fileSize > 0,
+           expectedSize > 0,
            let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
            let actual = attrs[.size] as? Int64 {
-            // 5% tolerance: 部分 sidecar / tag 改写后大小会差几 KB
-            let minAcceptable = Int64(Double(song.fileSize) * 0.95)
+            let minAcceptable = Int64(Double(expectedSize) * 0.95)
             if actual < minAcceptable {
-                plog("🗑 cachedURL: 缓存不完整 '\(song.title)' actual=\(actual / 1024)KB expected=\(song.fileSize / 1024)KB — 删除并强制重下")
+                plog("🗑 cachedURL: 缓存不完整 '\(song.title)' actual=\(actual / 1024)KB expected=\(expectedSize / 1024)KB — 删除并强制重下")
                 try? FileManager.default.removeItem(at: fileURL)
                 Task {
                     await AudioCacheManager.shared.refreshPathFamily(path: relativePath)
@@ -11517,7 +11513,7 @@ extension SourceManager {
         if refreshDisposition == .preserveExisting || (refreshDisposition == .none && fallback.state == .notCached),
            let existing = Self.usableCacheArtifactURL(
                at: canonicalTarget,
-               expectedSize: song.fileSize,
+               expectedSize: ExternalProgressiveStreamPolicy.expectedOriginalCacheByteCount(for: song),
                preservesExisting: refreshDisposition == .preserveExisting
            ) {
             let version = offlineAudioSnapshotVersions[song.id]
@@ -14358,8 +14354,8 @@ extension SourceManager {
                 await prefetchAdaptiveTranscode(song: song, source: source, bitRateKbps: bitRateKbps, format: format)
                 return
             }
-            // 旧式服务端转码流(CUE 里的 WMA 等): 播放用的是转码产物, 预取原文件没用。
-            guard !usesServerTranscodedStream(source: source, song: song, plan: plan) else { return }
+            guard !usesServerTranscodedStream(source: source, song: song, plan: plan),
+                  !ExternalProgressiveStreamPolicy.shouldSuppressSpeculativeRangePrewarm(song: song) else { return }
 
             let transport = upcomingPlaybackTransport(for: song, source: source, plan: plan)
             let mode = RangeStreamingPrefetchPolicy.upcomingPrefetchMode(
@@ -14448,7 +14444,8 @@ extension SourceManager {
               source.type != .local else { return false }
         let plan = transcodePlan(for: song, source: source)
         if case .transcode = plan { return false }
-        guard !usesServerTranscodedStream(source: source, song: song, plan: plan) else { return false }
+        guard !usesServerTranscodedStream(source: source, song: song, plan: plan),
+              !ExternalProgressiveStreamPolicy.shouldSuppressSpeculativeRangePrewarm(song: song) else { return false }
         let mode = RangeStreamingPrefetchPolicy.upcomingPrefetchMode(
             sourceType: source.type,
             transport: upcomingPlaybackTransport(for: song, source: source, plan: plan),
@@ -14524,12 +14521,7 @@ extension SourceManager {
         )
     }
 
-    /// Seeds `song`'s sparse cache: first the head chunk and tail a decoder
-    /// needs to open the file (published immediately), then, for the next
-    /// song, the rest of a head worth about twenty seconds, one chunk per
-    /// quiet gap in current playback. Every response is bounded, so a server
-    /// or proxy that ignores `Range` costs one chunk, after which seeds for
-    /// that source stop.
+    /// Seeds `song`'s sparse cache with bounded head and tail reads.
     private func seedUpcomingSong(
         _ song: Song,
         rank: Int,
@@ -14674,6 +14666,14 @@ extension SourceManager {
             if Self.isRangeIgnoredFailure(error) {
                 speculativeRangeUnsupportedKeys.insert(seedKey)
                 plog("⏭ Prefetch: source \(song.sourceID.prefix(8)) ignored Range for '\(song.title)'; queue seeds for it stop until relaunch")
+            } else if ExternalProgressiveStreamPolicy.isStreamConflictOrBrokenRangeError(error) {
+                ExternalSingleStreamSourceTracker.shared.recordRangeConflict(
+                    sourceID: song.sourceID, songID: song.id, hasServerFilePath: song.serverFilePath != nil
+                )
+                plog("⏭ Prefetch: source \(song.sourceID.prefix(8)) rejected concurrent Range for '\(song.title)'; suppressing prewarm")
+            } else if ExternalProgressiveStreamPolicy.isPrewarmContentionError(error) {
+                ExternalSingleStreamSourceTracker.shared.recordPrewarmContention(sourceID: song.sourceID)
+                plog("⏭ Prefetch: source \(song.sourceID.prefix(8)) busy during prewarm for '\(song.title)'; suppressing prewarm")
             } else if Task.isCancelled || (error as? URLError)?.code == .cancelled {
                 plog("↩️ Prewarm cancelled for '\(song.title)'")
             } else {

@@ -162,7 +162,8 @@ enum CloudPlaybackSource {
             connectorFetch: connectorFetch,
             sequentialFetch: sequentialFetch,
             readAheadSuspended: readAheadSuspended,
-            chunkBytes: chunkBytes ?? (connector is BaiduPanSource ? 256 * 1024 : Self.chunkSize)
+            chunkBytes: chunkBytes ?? (connector is BaiduPanSource ? 256 * 1024 : Self.chunkSize),
+            prefersMP3TailPrefetch: !ExternalProgressiveStreamPolicy.isBridgeOrExternalSong(song)
         )
     }
 
@@ -201,7 +202,8 @@ enum CloudPlaybackSource {
             prefetchAhead: prefetchAhead,
             allowsTrailingFill: true,
             connectorFetch: fetch,
-            readAheadSuspended: readAheadSuspended
+            readAheadSuspended: readAheadSuspended,
+            prefersMP3TailPrefetch: !ExternalProgressiveStreamPolicy.isBridgeOrExternalSong(song)
         )
     }
 
@@ -219,7 +221,8 @@ enum CloudPlaybackSource {
         connectorFetch: @escaping @Sendable (Int64, Int64, RangeFetchPriority) async throws -> Data,
         sequentialFetch: SequentialFetch? = nil,
         readAheadSuspended: Bool = false,
-        chunkBytes: Int64 = Self.chunkSize
+        chunkBytes: Int64 = Self.chunkSize,
+        prefersMP3TailPrefetch: Bool = true
     ) -> InputSource? {
         guard isCurrentStreamEpoch(sourceID: sourceID, epoch: streamEpoch) else {
             return nil
@@ -227,11 +230,7 @@ enum CloudPlaybackSource {
         let partialURL = URL(fileURLWithPath: cacheURL.path + ".partial")
         let markerURL = URL(fileURLWithPath: partialURL.path + prewarmMarkerSuffix)
 
-        // Same-session seek rebuilds the InputSource while an earlier State for
-        // the same sparse path may still be registered. Serialize ownership
-        // replacement, the old State snapshot, and initial file inspection on
-        // the path coordinator. This preserves every completed old-owner write
-        // without keeping the global registry locked across disk I/O.
+        // Serialize ownership replacement on the sparse path coordinator.
         guard let state = replacePathOwnerAndRegisterState(
             sourceID: sourceID,
             streamEpoch: streamEpoch,
@@ -304,7 +303,7 @@ enum CloudPlaybackSource {
                 )
             }
         ) else { return nil }
-        if sourceURL?.pathExtension.lowercased() == "mp3" { state.prefetchTailChunk() }
+        if prefersMP3TailPrefetch, sourceURL?.pathExtension.lowercased() == "mp3" { state.prefetchTailChunk() }
         let block: CloudInputFetchBlock = { offset, length, errorOut in
             return state.serve(offset: offset, length: length, errorOut: errorOut)
         }
@@ -1024,6 +1023,9 @@ enum CloudPlaybackSource {
     }
 
     fileprivate static func noteFetchFailure(sourceID: String, error: Error) {
+        if ExternalProgressiveStreamPolicy.isStreamConflictOrBrokenRangeError(error) {
+            ExternalSingleStreamSourceTracker.shared.recordRangeConflict(sourceID: sourceID)
+        }
         guard isConnectivityFailure(error) else { return }
         transferNoticeLock.lock()
         lastConnectivityFailureBySourceID[sourceID] = ProcessInfo.processInfo.systemUptime
@@ -2028,13 +2030,7 @@ private final class State: @unchecked Sendable {
             served = data.subdata(in: inChunkStart..<inChunkEnd)
         }
 
-        // Always try to keep one chunk ahead. Cheap when already cached
-        // / in-flight (early bail), expensive only when we need a real
-        // background fetch — and by then SFB hasn't asked for it yet, so
-        // its decode thread doesn't block on the next chunk's network
-        // round-trip. Without this, every cache miss every ~6s of audio
-        // (256KB at typical mp3 bitrate) sat synchronously waiting on a
-        // Baidu Range request while the audio queue drained.
+        // Always keep one chunk ahead when not already cached or in-flight.
         guard CloudPlaybackSource.isCurrentStreamEpoch(
             sourceID: sourceID,
             epoch: streamEpoch

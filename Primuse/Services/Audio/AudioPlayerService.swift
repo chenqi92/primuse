@@ -6638,10 +6638,9 @@ extension AudioPlayerService {
                     )
                     return
                 }
-                if let inputSource = await makeHTTPStreamingInputSource(
-                    for: song,
-                    url: url,
-                    sourceStreamEpoch: sourceStreamEpoch
+                let bypassesRange = ExternalProgressiveStreamPolicy.shouldBypassHTTPRangePlayback(song: song)
+                if !bypassesRange, let inputSource = await makeHTTPStreamingInputSource(
+                    for: song, url: url, sourceStreamEpoch: sourceStreamEpoch
                 ) {
                     logPlayStage("input-source-ready", playID: id)
                     plog("▶️ Decoder: HTTPRangePlaybackSource (reason: scheme=\(url.scheme ?? "?"), range-based HTTP streaming) cache=\(playbackSettings.audioCacheEnabled) outputFormat: sr=\(outputFormat.sampleRate) ch=\(outputFormat.channelCount)")
@@ -6655,7 +6654,7 @@ extension AudioPlayerService {
                         onDecoderOpened: offMainPlayStageLogger("decoder-opened", playID: id),
                         lengthCanWait: song.duration > 0
                     )
-                } else if song.fileSize > 0 {
+                } else if song.fileSize > 0, !bypassesRange {
                     guard playID == id else { return }
                     plog("⚠️ HTTP range cache admission denied for known-size media; refusing unreserved full download")
                     showPlaybackError(String(localized: "offline_download_failed"))
@@ -8228,10 +8227,8 @@ extension AudioPlayerService {
         sourceStreamEpoch: UInt64,
         readAheadSuspended: Bool = false
     ) async -> InputSource? {
-        // 兜底: 服务端转码流的长度与 song.fileSize 无关, 一旦按它做 Range
-        // 就会读越界, 还会把转码字节写进原文件的持久缓存。调用方本来都在
-        // 更早处分流了, 这里是最后一道闸。
-        guard !SourceManager.isTranscodedStreamURL(url) else { return nil }
+        guard !SourceManager.isTranscodedStreamURL(url),
+              !ExternalProgressiveStreamPolicy.shouldBypassHTTPRangePlayback(song: song) else { return nil }
         guard song.fileSize > 0,
               url.scheme == "http" || url.scheme == "https",
               CloudPlaybackSource.isStreamEpochTicketCurrent(
@@ -8324,7 +8321,8 @@ extension AudioPlayerService {
             // 按网络转码的流走「整曲下载后解码」, 这里必须报同一种 ——
             // gapless / crossfade 的准入是按这个返回值判的, 报错种类会让它们
             // 拿一条根本不会被这么解码的流去做准备。
-            if SourceManager.isAdaptiveTranscodedStreamURL(url) { return .streaming }
+            if SourceManager.isAdaptiveTranscodedStreamURL(url)
+                || ExternalProgressiveStreamPolicy.shouldBypassHTTPRangePlayback(song: song) { return .streaming }
             if SourceManager.isTranscodedStreamURL(url) { return .assetReader }
             return song.fileSize > 0 ? .httpStream : .streaming
         }
@@ -8441,6 +8439,7 @@ extension AudioPlayerService {
                 if rank < iCloudPrefetchLimit { await requestICloudDownloadForUpcomingLocalSong(song) }
                 if sourceManager?.cachedPlaybackURL(for: song) != nil { continue }
                 if sourceManager?.isSourceManuallyOffline(song.sourceID) == true { continue }
+                if ExternalProgressiveStreamPolicy.shouldSuppressSpeculativeRangePrewarm(song: song) { continue }
                 plog("⏩ Prefetching queued song #\(rank + 1): \(song.title)")
                 await sourceManager?.cacheForUpcomingPlayback(
                     song: song,
