@@ -237,12 +237,14 @@ struct ProgressiveDownloadStartPolicyTests {
         ))
     }
 
-    @Test("Progressive transcode supports MP3 and ADTS AAC, while cached files play directly")
+    @Test("Progressive transcode supports MP3, ADTS AAC and Ogg Opus, while cached files play directly")
     func progressiveTranscodeFormatPolicy() {
         #expect(ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "mp3"))
         #expect(ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "AAC"))
-        #expect(!ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "opus"))
+        #expect(ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "opus"))
+        #expect(ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "OPUS"))
         #expect(!ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "flac"))
+        #expect(!ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "ogg"))
 
         #expect(ProgressiveTranscodeFormatPolicy.adaptiveDeliveryMode(
             hasCompletedFileOnDisk: true, supportsProgressive: true
