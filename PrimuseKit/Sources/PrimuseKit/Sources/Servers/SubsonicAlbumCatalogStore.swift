@@ -239,6 +239,15 @@ public final class SubsonicCatalogDateParser: @unchecked Sendable {
     }
 
     public func date(from value: String) -> Date? {
-        lock.withLock { fractional.date(from: value) ?? plain.date(from: value) }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let parsed = lock.withLock({ fractional.date(from: trimmed) ?? plain.date(from: trimmed) }) {
+            return parsed
+        }
+        if trimmed.allSatisfy(\.isNumber), let raw = Int64(trimmed), raw > 0 {
+            let seconds = raw >= 100_000_000_000 ? TimeInterval(raw) / 1000.0 : TimeInterval(raw)
+            return Date(timeIntervalSince1970: seconds)
+        }
+        return nil
     }
 }

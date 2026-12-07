@@ -1007,14 +1007,7 @@ struct MacSourcesView: View {
     }
 
     private func hostLine(_ source: MusicSource) -> String {
-        let route = source.connectionConfiguration.flatMap { config in
-            SourceCardPresentationPolicy.displayedRoute(
-                candidates: source.connectionCandidates,
-                active: sourceManager.activeConnectionRoutes[source.id],
-                lastSuccessful: sourceManager.lastSuccessfulConnectionRoutes[source.id],
-                selected: config.effectiveSelectedRoute
-            )
-        }
+        let route = LocalRouteRejectionProjection.displayedRoute(for: source, in: sourceManager)
         if let address = SourceCardPresentationPolicy.compactAddress(for: source, displayedRoute: route) {
             return "\(source.type.displayName) · \(address)"
         }

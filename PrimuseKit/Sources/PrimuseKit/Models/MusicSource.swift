@@ -1757,24 +1757,26 @@ public actor SourceConnectionRuntime {
     /// a LAN-only source must keep trying its one route.
     /// - Returns: the cooldown that was applied.
     @discardableResult
-    public func recordLocalHandshakeFailure(
-        for sourceID: String,
-        now: Date = Date()
-    ) -> TimeInterval {
+    public func recordLocalHandshakeFailure(for sourceID: String, now: Date = Date()) -> TimeInterval {
         let failures = (localHandshakeFailureCounts[sourceID] ?? 0) + 1
         localHandshakeFailureCounts[sourceID] = failures
         let interval = SourceLocalHandshakeBackoff.interval(afterConsecutiveFailures: failures)
         let until = now.addingTimeInterval(interval)
         localHandshakeBackoffUntil[sourceID] = max(localHandshakeBackoffUntil[sourceID] ?? until, until)
-        if activeKinds[sourceID] == .localAddress {
-            activeKinds.removeValue(forKey: sourceID)
-        }
+        if activeKinds[sourceID] == .localAddress { activeKinds.removeValue(forKey: sourceID) }
         return interval
     }
 
     /// Whether the private route is inside a handshake cooldown on this path.
     public func isLocalRouteBackedOff(for sourceID: String, now: Date = Date()) -> Bool {
         guard let until = localHandshakeBackoffUntil[sourceID] else { return false }
+        return now < until
+    }
+
+    /// Whether the private route is currently suppressed on this path by either a failed probe or handshake cooldown.
+    public func isLocalRouteRejected(for sourceID: String, now: Date = Date()) -> Bool {
+        if isLocalRouteBackedOff(for: sourceID, now: now) { return true }
+        guard let until = rejectedLocalSources[sourceID] else { return false }
         return now < until
     }
 
@@ -1820,14 +1822,9 @@ public actor SourceConnectionRuntime {
 
     /// Convenience for callers that only know whether the private route should
     /// be preferred, without the rest of the path classification.
-    public func observeNetworkPath(
-        prefersLocalNetwork: Bool,
-        pathChanged: Bool
-    ) {
+    public func observeNetworkPath(prefersLocalNetwork: Bool, pathChanged: Bool) {
         observeNetworkPath(
-            condition: SourceRoutePathCondition(
-                interfaceClass: prefersLocalNetwork ? .directLocal : .cellular
-            ),
+            condition: SourceRoutePathCondition(interfaceClass: prefersLocalNetwork ? .directLocal : .cellular),
             pathChanged: pathChanged
         )
     }
@@ -1842,6 +1839,7 @@ public actor SourceConnectionRuntime {
     public func invalidate(sourceID: String) {
         activeKinds.removeValue(forKey: sourceID)
         rejectedLocalSources.removeValue(forKey: sourceID)
+        localTimeoutCounts.removeValue(forKey: sourceID)
         localHandshakeFailureCounts.removeValue(forKey: sourceID)
         localHandshakeBackoffUntil.removeValue(forKey: sourceID)
     }
@@ -1849,6 +1847,7 @@ public actor SourceConnectionRuntime {
     public func invalidateAll() {
         activeKinds.removeAll()
         rejectedLocalSources.removeAll()
+        localTimeoutCounts.removeAll()
         localHandshakeFailureCounts.removeAll()
         localHandshakeBackoffUntil.removeAll()
         generation &+= 1

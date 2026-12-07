@@ -117,6 +117,35 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         await source.endCatalogEnrichment(scanID: id)
     }
 
+    func testScanStatusCompatibilityHandlesPluginPayloadsAndNonSubsonicSearch3FallsBack() async throws {
+        let host = UUID().uuidString.lowercased() + ".invalid"
+        CatalogEnrichmentURLProtocol.configure(host: host, scanStatusMode: .numericPlugin)
+        let (numericSource, numericSession) = makeSource(host: host, store: nil)
+        defer {
+            numericSession.invalidateAndCancel()
+            CatalogEnrichmentURLProtocol.remove(host)
+        }
+        let revision = try await numericSource.stableSongCatalogRevision()
+        XCTAssertEqual(revision, "1700000000000|128")
+
+        CatalogEnrichmentURLProtocol.configure(
+            host: host,
+            scanStatusMode: .nonSubsonicJSON,
+            nonSubsonicSearch3: true
+        )
+        let (pluginSource, pluginSession) = makeSource(host: host, store: nil)
+        defer { pluginSession.invalidateAndCancel() }
+        let omittedRevision = try await pluginSource.stableSongCatalogRevision()
+        XCTAssertNil(omittedRevision)
+
+        do {
+            _ = try await pluginSource.songCatalogPage(from: "/", offset: 0)
+            XCTFail("Expected non-Subsonic search3 body to fall back via PagedSongCatalogError.unavailable")
+        } catch let error as PagedSongCatalogError {
+            XCTAssertEqual(error, .unavailable)
+        }
+    }
+
     private func makeSource(host: String, store: SubsonicAlbumCatalogStore?, excluded: Set<String> = []) -> (SubsonicSource, URLSession) {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [CatalogEnrichmentURLProtocol.self]
@@ -128,10 +157,17 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
 }
 
 private final class CatalogEnrichmentURLProtocol: URLProtocol, @unchecked Sendable {
+    enum ScanStatusMode {
+        case unsupported
+        case numericPlugin
+        case nonSubsonicJSON
+    }
     private struct State {
         var holdOffset: Int?
         var multipleLibraries = false
         var multiAlbumArtists = false
+        var scanStatusMode: ScanStatusMode = .unsupported
+        var nonSubsonicSearch3 = false
         var scopes: [String] = []
         var albumOffsets: [Int] = []
         var songOffsets: [Int] = []
@@ -141,12 +177,21 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol, @unchecked Sendab
     nonisolated(unsafe) private static var states: [String: State] = [:]
     private var pendingBody: [String: Any] = [:]
     private var stopped = false
-    static func configure(host: String, holdOffset: Int? = nil, multipleLibraries: Bool = false, multiAlbumArtists: Bool = false) {
+    static func configure(
+        host: String,
+        holdOffset: Int? = nil,
+        multipleLibraries: Bool = false,
+        multiAlbumArtists: Bool = false,
+        scanStatusMode: ScanStatusMode = .unsupported,
+        nonSubsonicSearch3: Bool = false
+    ) {
         lock.withLock {
             states[host] = State(
                 holdOffset: holdOffset,
                 multipleLibraries: multipleLibraries,
-                multiAlbumArtists: multiAlbumArtists
+                multiAlbumArtists: multiAlbumArtists,
+                scanStatusMode: scanStatusMode,
+                nonSubsonicSearch3: nonSubsonicSearch3
             )
         }
     }
@@ -177,7 +222,21 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol, @unchecked Sendab
             var folders: [[String: Any]] = [["id": 1, "name": "Music"]]
             if multiple { folders.append(["id": 2, "name": "Audiobooks"]) }
             respond(["musicFolders": ["musicFolder": folders]])
+        case "getScanStatus.view":
+            let mode = Self.lock.withLock { Self.states[host]?.scanStatusMode ?? .unsupported }
+            switch mode {
+            case .unsupported:
+                respond(["error": ["code": 70, "message": "Unsupported fixture"]])
+            case .numericPlugin:
+                respond(["scanStatus": ["count": "128", "lastScan": 1_700_000_000_000]])
+            case .nonSubsonicJSON:
+                respondRaw(Data(#"{"code":404,"message":"getScanStatus not implemented"}"#.utf8))
+            }
         case "search3.view":
+            if Self.lock.withLock({ Self.states[host]?.nonSubsonicSearch3 == true }) {
+                respondRaw(Data(#"{"code":404,"message":"search3 not implemented"}"#.utf8))
+                return
+            }
             let albums = value("songCount") == "0"
             let offset = Int(value(albums ? "albumOffset" : "songOffset") ?? "0") ?? 0
             let multiAlbumArtists = Self.lock.withLock { Self.states[host]?.multiAlbumArtists == true }
@@ -237,10 +296,13 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol, @unchecked Sendab
     }
     override func stopLoading() { Self.lock.withLock { stopped = true } }
     private func respond(_ body: [String: Any]) {
-        guard !Self.lock.withLock({ stopped }), let url = request.url else { return }
         var body = body
         body["status"] = body["error"] == nil ? "ok" : "failed"
         let data = try! JSONSerialization.data(withJSONObject: ["subsonic-response": body])
+        respondRaw(data)
+    }
+    private func respondRaw(_ data: Data) {
+        guard !Self.lock.withLock({ stopped }), let url = request.url else { return }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)

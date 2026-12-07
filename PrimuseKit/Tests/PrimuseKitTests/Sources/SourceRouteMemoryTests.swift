@@ -327,4 +327,30 @@ struct SourceRouteMemoryTests {
         #expect(stabilizer.finishCooldown(token: offlineToken) == .settled)
         #expect(stabilizer.activeCooldownToken == nil)
     }
+
+    @Test func failedLocalProbeMarksLocalRouteRejectedAndExcludesItFromAdditionalRouteRaces() async {
+        let runtime = SourceConnectionRuntime()
+        let now = Date(timeIntervalSince1970: 2_000)
+        await runtime.recordFailure(of: .localAddress, for: "nas", reason: .timedOut, now: now)
+        #expect(await runtime.isLocalRouteRejected(for: "nas", now: now.addingTimeInterval(1)))
+
+        let ddnsID = UUID()
+        let candidates = [
+            SourceConnectionCandidate(
+                kind: .localAddress,
+                endpoint: SourceConnectionEndpoint(host: "192.168.1.20", port: 8000, useSsl: false)
+            ),
+            SourceConnectionCandidate(
+                kind: .alternative(ddnsID),
+                endpoint: SourceConnectionEndpoint(host: "nas.example.com", port: 8443, useSsl: true)
+            )
+        ]
+        // Even if a local device or VPN later answers 192.168.1.20 inside the cooldown,
+        // probeAdditionalRoutes skips the rejected LAN candidate and picks the remote route.
+        let winner = await runtime.probeAdditionalRoutes(candidates, for: "nas", now: now.addingTimeInterval(1)) { _ in }
+        #expect(winner == .alternative(ddnsID))
+
+        await runtime.invalidate(sourceID: "nas")
+        #expect(await !runtime.isLocalRouteRejected(for: "nas", now: now.addingTimeInterval(1)))
+    }
 }

@@ -69,6 +69,43 @@ struct SourceCardPresentationPolicyTests {
         ) == nil)
     }
 
+    @Test("Unconfirmed LAN route is suppressed on cellular or after LAN failure on non-NAS Wi-Fi")
+    func displayedRouteSuppressesUnconfirmedLocalRoute() {
+        let local = SourceConnectionCandidate(
+            kind: .localAddress,
+            endpoint: SourceConnectionEndpoint(host: "192.168.1.10", port: 5001, useSsl: true)
+        )
+        let remote = SourceConnectionCandidate(
+            kind: .publicAddress,
+            endpoint: SourceConnectionEndpoint(host: "nas.example.com", port: 5001, useSsl: true)
+        )
+        let candidates = [local, remote]
+
+        // Cold launch or stale home-LAN memory on cellular shows the public route.
+        #expect(SourceCardPresentationPolicy.displayedRoute(
+            candidates: candidates, active: nil, lastSuccessful: .localAddress, selected: nil,
+            prefersLocalNetwork: false, isLocalRouteUnavailable: false
+        )?.kind == .publicAddress)
+
+        // Joining a non-NAS Wi-Fi where LAN already failed also shows the public route.
+        #expect(SourceCardPresentationPolicy.displayedRoute(
+            candidates: candidates, active: nil, lastSuccessful: .localAddress, selected: nil,
+            prefersLocalNetwork: true, isLocalRouteUnavailable: true
+        )?.kind == .publicAddress)
+
+        // A genuinely verified active LAN session (e.g. home Wi-Fi or split-tunnel VPN) still displays LAN.
+        #expect(SourceCardPresentationPolicy.displayedRoute(
+            candidates: candidates, active: .localAddress, lastSuccessful: .localAddress, selected: nil,
+            prefersLocalNetwork: false, isLocalRouteUnavailable: true
+        )?.kind == .localAddress)
+
+        // Manual user selection of LAN is respected even before connection succeeds.
+        #expect(SourceCardPresentationPolicy.displayedRoute(
+            candidates: candidates, active: nil, lastSuccessful: nil, selected: .localAddress,
+            prefersLocalNetwork: false, isLocalRouteUnavailable: true
+        )?.kind == .localAddress)
+    }
+
     @Test("Compact address follows the displayed route and strips default ports")
     func compactAddressFormatting() {
         let nav = MusicSource(id: "nav", name: "Navidrome", type: .navidrome, host: "https://music.example.com", port: 443, useSsl: true)

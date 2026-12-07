@@ -263,6 +263,7 @@ extension AudioPlayerService {
               !isLiveRadio,
               !isAppleMusicMode,
               !isMedleyActive,
+              !(song.isCueTrack && song.cueStartTime == nil),
               song.id != currentSong?.id,
               song.sourceID != AppleMusicLibraryService.systemSourceID,
               isSourceEnabledForPlayback(song.sourceID),

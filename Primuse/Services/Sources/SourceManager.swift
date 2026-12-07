@@ -1575,20 +1575,14 @@ actor SourceConnectionRouter {
                 do {
                     try await connectCandidate(at: preferredIndex)
                     activeIndex = preferredIndex
-                    await runtime.record(
-                        preferredKind,
-                        for: sourceID
-                    )
+                    await runtime.record(preferredKind, for: sourceID)
                     await routeDidChange(preferredKind)
                     return preferredIndex
                 } catch where PalveniConnectRouteError.isRouteUnavailable(error) {
                     // 隧道此刻走不了(没登录):留在现在这条线路上。
                 } catch {
                     try await prepareConnectionFallback(after: error, at: preferredIndex)
-                    await runtime.record(
-                        candidates[currentIndex].kind,
-                        for: sourceID
-                    )
+                    await runtime.record(candidates[currentIndex].kind, for: sourceID)
                 }
             }
             try await refreshActiveConnectorIfNeeded(at: currentIndex)
@@ -1612,10 +1606,7 @@ actor SourceConnectionRouter {
             do {
                 try await connectCandidate(at: index)
                 activeIndex = index
-                await runtime.record(
-                    kind,
-                    for: sourceID
-                )
+                await runtime.record(kind, for: sourceID)
                 await routeDidChange(kind)
                 return index
             } catch where PalveniConnectRouteError.isRouteUnavailable(error) {
@@ -1647,7 +1638,7 @@ actor SourceConnectionRouter {
         // A private route inside its handshake cooldown already won TCP races
         // it could not follow through on — a VPN or proxy answers that
         // handshake on the device itself. It stays only as the last resort.
-        let localBackedOff = await runtime.isLocalRouteBackedOff(for: sourceID)
+        let localBackedOff = await runtime.isLocalRouteRejected(for: sourceID)
         func isBackedOff(_ index: Int) -> Bool {
             localBackedOff && candidates[index].kind == .localAddress
         }
@@ -1706,20 +1697,11 @@ actor SourceConnectionRouter {
                 let delay = Double(offset) * headStart
                 group.addTask {
                     if delay > 0 {
-                        do {
-                            try await Task.sleep(
-                                nanoseconds: (delay * 1_000_000_000).finiteUInt64(or: 300_000_000)
-                            )
-                        } catch {
-                            return nil
-                        }
+                        let ns = (delay * 1_000_000_000).finiteUInt64(or: 300_000_000)
+                        guard (try? await Task.sleep(nanoseconds: ns)) != nil else { return nil }
                     }
-                    do {
-                        try await probe(target.endpoint)
-                        return target.index
-                    } catch {
-                        return nil
-                    }
+                    guard (try? await probe(target.endpoint)) != nil else { return nil }
+                    return target.index
                 }
             }
             for await result in group {
@@ -1761,6 +1743,7 @@ actor SourceConnectionRouter {
                 // receives must already find the verdict in the runtime.
                 if candidate.kind == .localAddress, candidates.count > 1 {
                     let interval = await runtime.recordLocalHandshakeFailure(for: sourceID)
+                    noteLocalProjectionRejected()
                     plog("Source local handshake failed; using alternative route source=\(sourceID.prefix(8)) reason=deadline backoff=\(Int(interval))s")
                 }
                 await connector(at: index).disconnect()
@@ -1821,7 +1804,7 @@ actor SourceConnectionRouter {
             let nsError = error as NSError
             if error is CancellationError
                 || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled),
-               await runtime.isLocalRouteBackedOff(for: sourceID) {
+               await runtime.isLocalRouteRejected(for: sourceID) {
                 return
             }
         }
@@ -1833,16 +1816,14 @@ actor SourceConnectionRouter {
             plog("Source route handshake failed; trying next route source=\(sourceID.prefix(8)) kind=\(candidate.kind.rawValue) error=\(failure.domain)/\(failure.code)")
             // Remote routes: only forget this route as the active one. Their
             // ordering is not throttled by a cooldown.
-            await runtime.recordFailure(
-                of: candidate.kind,
-                for: sourceID,
-                reason: SourceRouteFailureReason.classify(error)
-            )
+            await runtime.recordFailure(of: candidate.kind, for: sourceID, reason: SourceRouteFailureReason.classify(error))
+            if candidate.kind == .localAddress { noteLocalProjectionRejected() }
         }
     }
 
     private func noteLocalHandshakeStall(at index: Int, error: Error) async {
         let interval = await runtime.recordLocalHandshakeFailure(for: sourceID)
+        noteLocalProjectionRejected()
         await connector(at: index).disconnect()
         let failure = error as NSError
         let reason = "\(failure.domain)/\(failure.code)"
@@ -1948,6 +1929,12 @@ actor SourceConnectionRouter {
         let reason = SourceRouteFailureReason.classify(error)
         plog("Source route network failure source=\(sourceID.prefix(8)) kind=\(kind.rawValue) error=\(failure.domain)/\(failure.code) reason=\(reason.rawValue) endpointProbe=unreachable")
         await runtime.recordFailure(of: kind, for: sourceID, reason: reason)
+        if kind == .localAddress, candidates.count > 1 { noteLocalProjectionRejected() }
+    }
+
+    private nonisolated func noteLocalProjectionRejected() {
+        let id = sourceID
+        Task { @MainActor in LocalRouteRejectionProjection.shared.recordLocalFailure(sourceID: id) }
     }
 
     /// Request-stage decision. A private route with an alternative leaves on
@@ -1961,6 +1948,7 @@ actor SourceConnectionRouter {
     private func canLeaveRoute(after error: Error, at index: Int) async -> Bool {
         if isStalledLocalRequest(error, at: index) {
             let interval = await runtime.recordLocalHandshakeFailure(for: sourceID)
+            noteLocalProjectionRejected()
             let failure = error as NSError
             plog("Source local route stalled; using alternative route source=\(sourceID.prefix(8)) error=\(failure.domain)/\(failure.code) backoff=\(Int(interval))s")
             return true
@@ -3701,7 +3689,7 @@ final class SourceManager {
     /// process exits; normal playback and scrape paths remain bounded at one
     /// active connector per source.
     @ObservationIgnored private var retiredSMBSidecarConnectors: [any MusicSourceConnector] = []
-    private let sourcesProvider: @Sendable () async throws -> [MusicSource]
+    let sourcesProvider: @Sendable () async throws -> [MusicSource]
     private let songsProvider: @MainActor () -> [Song]
     /// 曲库目录此刻可读时的读接口(P2d);nil 时照旧用 `songsProvider` 的整库数组。
     /// 由 `AppServices` 接上 `MusicLibrary.catalogHost`。
@@ -3913,7 +3901,7 @@ final class SourceManager {
 
 extension SourceManager {
     /// 体检时要单独试一次下载的源(见 `SourceDiagnosticDownloadProbing`)。
-    nonisolated static let diagnosticDownloadProbeTypes: Set<MusicSourceType> = [.pan123]
+    nonisolated static let diagnosticDownloadProbeTypes: Set<MusicSourceType> = [.pan123, .pan115]
 
     /// Custom URL scheme that signals "play this song via streaming
     /// SFBInputSource" — AudioPlayerService intercepts it and routes to
@@ -4956,6 +4944,11 @@ extension SourceManager {
         if !wasCancelled, !Task.isCancelled,
            let verdict = SourceDiagnosedRoutePolicy.verdict(results: routeResults) {
             await SourceConnectionRuntime.shared.recordDiagnosis(verdict, for: source.id)
+            if verdict.workingKind == .localAddress {
+                LocalRouteRejectionProjection.shared.clear(sourceID: source.id)
+            } else if verdict.localFailed {
+                LocalRouteRejectionProjection.shared.recordLocalFailure(sourceID: source.id)
+            }
             plog("🧭 Route verdict for \(source.id.prefix(8)): use \(verdict.workingKind.rawValue), LAN failed=\(verdict.localFailed)")
         }
         return SourceDiagnosticReport(
@@ -18232,6 +18225,7 @@ extension SourceManager {
         activeConnectionRoutes.removeAll()
         await FnConnectGatewaySessionStore.shared.invalidateAll()
         lastSuccessfulConnectionRoutes.removeAll()
+        LocalRouteRejectionProjection.shared.clearAll()
         connectionRouteOwners.removeAll()
         playbackSourceAvailability = PlaybackSourceAvailabilityPolicy()
         playbackSourceConfigurationChanged(Set(unreachablePlaybackSourceIDs))
@@ -18249,6 +18243,7 @@ extension SourceManager {
             currentOwner: connectionRouteOwners[sourceID]
         ) else { return }
         if let kind {
+            if kind == .localAddress { LocalRouteRejectionProjection.shared.clear(sourceID: sourceID) }
             // 路由没换就别写。Observation 不比较新旧值, 而音乐源卡片读着这两张
             // 表 —— 一轮扫描里连接器反复报同一条路由, 照写就会让整张来源列表
             // 一次次重建。

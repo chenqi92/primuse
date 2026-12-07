@@ -13,9 +13,10 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
     nonisolated let preferredDeleteBatchSize = 100
     nonisolated let supportsSidecarWriting = true
     private var parentByPickCode: [String: String] = [:]
-    private let helper: CloudDriveHelper
+    let helper: CloudDriveHelper
     private let tokenSession: URLSession
-    private let sleep: @Sendable (TimeInterval) async throws -> Void
+    let rangeSession: URLSession
+    let sleep: @Sendable (TimeInterval) async throws -> Void
 
     /// The playback identity is 115's pick_code, while recycle-bin deletion
     /// requires the numeric file id. Listing/downurl responses contain both;
@@ -31,11 +32,12 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
     private static let apiBase = "https://proapi.115.com/open"
     private static let passportBase = "https://passportapi.115.com/open"
     /// 115 直链对 UA 敏感:换链(downurl)与下载必须是同一个 UA。
-    private static let userAgent = Pan115APIProtocol.userAgent
+    static let userAgent = Pan115APIProtocol.userAgent
 
     init(
         sourceID: String,
         session: URLSession = .shared,
+        rangeSession: URLSession = CloudDriveHelper.rangeSession,
         requests: CloudRequestScheduler = .shared,
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { interval in
             guard interval > 0 else { return }
@@ -46,6 +48,7 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
         self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session,
                                       validateResponse: Self.checkForBlockedRequest)
         self.tokenSession = session
+        self.rangeSession = rangeSession
         self.sleep = sleep
     }
 
@@ -203,18 +206,6 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
         }
     }
 
-    func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
-        let url = try await getDownloadURL(for: path)
-        do {
-            return try await helper.rangeRequest(url: url, offset: offset, length: length, userAgent: Self.userAgent)
-        } catch let error where Self.isExpiredLink(error) {
-            // 直链在缓存期内提前失效:丢掉这一条,换一条再试一次(同 OneDrive)。别的读已经换上新直链时不动它。
-            dropDownloadURL(for: path, ifStill: url)
-            let fresh = try await getDownloadURL(for: path)
-            return try await helper.rangeRequest(url: fresh, offset: offset, length: length, userAgent: Self.userAgent)
-        }
-    }
-
     /// Move files to 115's recycle bin. The OpenAPI takes file ids rather
     /// than the pick_codes Primuse uses for playback, so resolve every id and
     /// only report success after the service confirms the batch operation.
@@ -317,7 +308,7 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
     }
 
     /// path 是文件的 pick_code;调 downurl 换直链。同一个 pick_code 并发要直链时共用一次请求。
-    private func getDownloadURL(for pickCode: String) async throws -> URL {
+    func getDownloadURL(for pickCode: String) async throws -> URL {
         if let cached = downloadURLCache[pickCode], cached.expiresAt > Date() {
             return cached.url
         }
@@ -363,12 +354,12 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
         }
     }
 
-    private func dropDownloadURL(for pickCode: String, ifStill url: URL) {
+    func dropDownloadURL(for pickCode: String, ifStill url: URL) {
         if downloadURLCache[pickCode]?.url == url { downloadURLCache.removeValue(forKey: pickCode) }
     }
 
     /// 直链被 CDN 拒(过期、签名对不上):Range 读报 401/403/410,整文件下载的 401 报成 tokenExpired。
-    private static func isExpiredLink(_ error: Error) -> Bool {
+    static func isExpiredLink(_ error: Error) -> Bool {
         switch error {
         case CloudDriveError.apiError(let code, _):
             return code == 401 || code == 403 || code == 410
@@ -379,7 +370,7 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
         }
     }
 
-    private static func downloadRequest(_ url: URL) -> URLRequest {
+    static func downloadRequest(_ url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         return request

@@ -19,6 +19,7 @@ actor SFTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFi
     private var client: SSHClient?
     private var sftp: SFTPClient?
     private var connectTask: Task<Void, Error>?
+    private var verifiedRouteGeneration: UInt64?
     private var rootPath: String = "/"
     private let cacheDirectory: URL
     /// 标签读取专用的 SFTP 通道, 开在同一条已登录的 SSH 连接上(不用再认证)。
@@ -58,8 +59,12 @@ actor SFTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFi
     }
 
     func connect() async throws {
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
         if let sftp, sftp.isActive {
-            return
+            guard SourceSessionRouteValidation.needsRevalidation(
+                verifiedGeneration: verifiedRouteGeneration, currentGeneration: routeGeneration
+            ) else { return }
+            await closeCurrentConnection()
         }
         if sftp != nil || client != nil {
             await closeCurrentConnection()
@@ -131,6 +136,7 @@ actor SFTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFi
             client = newClient
             sftp = newSFTP
             rootPath = resolvedRoot
+            verifiedRouteGeneration = await SourceConnectionRuntime.shared.routeGeneration()
             plog("[SFTP] stage=ready endpoint=\(host):\(port)")
         } catch {
             plog(Self.connectionFailureLog(stage: stage, error: error))
@@ -274,6 +280,7 @@ actor SFTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFi
         let staleChannels = metadataChannels
         sftp = nil
         client = nil
+        verifiedRouteGeneration = nil
         rootPath = "/"
         metadataChannels.removeAll()
         metadataChannelCursor = 0

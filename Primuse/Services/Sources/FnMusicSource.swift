@@ -861,3 +861,18 @@ extension FnMusicSource: ServerSongPathProvidingConnector {
         }
     }
 }
+
+extension FnMusicSource: ServerCueWindowResolvingConnector {
+    func resolveServerCueWindows(for path: String) async throws -> [ResolvedServerCueTrackWindow] {
+        guard let guid = FnMusicAPIProtocol.trackGUID(from: path) else { return [] }
+        let tracks = try await libraryClient.resolvedCueTracks(forTrackGUID: guid)
+        return tracks.compactMap { track in
+            guard let start = track.cueStartTime else { return nil }
+            return ResolvedServerCueTrackWindow(
+                songID: FnMusicCatalogTrack.songID(sourceID: sourceID, guid: track.guid),
+                cueStartTime: start,
+                cueEndTime: track.cueEndTime
+            )
+        }
+    }
+}

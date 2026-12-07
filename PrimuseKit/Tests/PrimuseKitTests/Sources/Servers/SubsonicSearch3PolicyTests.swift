@@ -109,4 +109,25 @@ struct SubsonicSearch3PolicyTests {
         )
         #expect(filtered.map(\.albumID) == ["alb-1"])
     }
+
+    @Test("Flexible scan status payload tolerates numeric lastScan, string count, and omitted scanning")
+    func flexibleScanStatusDecodingAndEnvelopeCheck() throws {
+        struct Envelope: Decodable {
+            let scanStatus: SubsonicScanStatusPayload?
+        }
+        let pluginJSON = Data(#"{"scanStatus":{"count":"128","lastScan":1700000000000}}"#.utf8)
+        let decoded = try JSONDecoder().decode(Envelope.self, from: pluginJSON)
+        #expect(decoded.scanStatus?.scanning == false)
+        #expect(decoded.scanStatus?.count == 128)
+        #expect(decoded.scanStatus?.lastScan == "1700000000000")
+        #expect(decoded.scanStatus?.error == nil)
+
+        let dateParser = SubsonicCatalogDateParser()
+        #expect(dateParser.date(from: "1700000000") == Date(timeIntervalSince1970: 1_700_000_000))
+        #expect(dateParser.date(from: "1700000000000") == Date(timeIntervalSince1970: 1_700_000_000))
+
+        #expect(SubsonicEnvelopePresence.hasSubsonicEnvelope(Data(#"{"subsonic-response":{"status":"ok"}}"#.utf8)))
+        #expect(!SubsonicEnvelopePresence.hasSubsonicEnvelope(Data(#"{"code":404,"msg":"not implemented"}"#.utf8)))
+        #expect(!SubsonicEnvelopePresence.hasSubsonicEnvelope(Data("<html>404</html>".utf8)))
+    }
 }

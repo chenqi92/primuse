@@ -15,6 +15,7 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
     private let audioCacheDirectory: URL
     private let excludedLibraryIDs: Set<String>
     private var connected = false
+    private var verifiedRouteGeneration: UInt64?
     private var observedLibraries: [ServerLibraryDescriptor]?
     /// 扫描时顺带拿到的每章位置。扫描收尾马上要整源对一遍进度,这段时间内直接用,
     /// 不再逐本重取;过期的按需重取。
@@ -115,10 +116,15 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
     }
 
     func connect() async throws {
-        if connected { return }
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
+        if connected, !SourceSessionRouteValidation.needsRevalidation(
+            verifiedGeneration: verifiedRouteGeneration,
+            currentGeneration: routeGeneration
+        ) { return }
         do {
             _ = try await client.validateConnection()
             connected = true
+            verifiedRouteGeneration = routeGeneration
             await MainActor.run { SourceAuthAlert.clear(sourceID: sourceID) }
         } catch {
             if let serviceError = error as? TingReaderServiceError,
@@ -134,6 +140,7 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
 
     func disconnect() async {
         connected = false
+        verifiedRouteGeneration = nil
         chapterSnapshots.removeAll()
         skipSnapshots.removeAll()
         await client.invalidateSession()

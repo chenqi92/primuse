@@ -12,6 +12,7 @@ actor DaoLiYuSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
     private let serverBaseURL: URL?
     private let audioCacheDirectory: URL
     private var connected = false
+    private var verifiedRouteGeneration: UInt64?
     /// Set by `scanSongs` when the catalogue moved while it was being paged.
     private var catalogDriftInLastWalk = false
 
@@ -81,10 +82,15 @@ actor DaoLiYuSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
     deinit { session.invalidateAndCancel() }
 
     func connect() async throws {
-        if connected { return }
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
+        if connected, !SourceSessionRouteValidation.needsRevalidation(
+            verifiedGeneration: verifiedRouteGeneration,
+            currentGeneration: routeGeneration
+        ) { return }
         do {
             _ = try await client.validateConnection()
             connected = true
+            verifiedRouteGeneration = routeGeneration
             await MainActor.run { SourceAuthAlert.clear(sourceID: sourceID) }
         } catch {
             if let serviceError = error as? DaoLiYuServiceError,
@@ -100,6 +106,7 @@ actor DaoLiYuSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
 
     func disconnect() async {
         connected = false
+        verifiedRouteGeneration = nil
         await client.invalidateSession()
     }
 

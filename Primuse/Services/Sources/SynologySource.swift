@@ -19,6 +19,7 @@ actor SynologySource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, Pa
     /// 60+ 次登录被 407 拒, 之后即便密码对也被回 400 用户名/密码错误)。
     private var loginTask: Task<Void, Error>?
     private var reconnectTask: Task<Void, Error>?
+    private var verifiedRouteGeneration: UInt64?
     /// 读标签时从 206 的 `Content-Range` 记下的文件大小: 尾部读取据此换成正向区间,
     /// 不依赖 DSM 认不认 `bytes=-N`。只在这个连接器存活期间有效。
     private var metadataFileSizes: [String: Int64] = [:]
@@ -106,7 +107,20 @@ actor SynologySource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, Pa
     }
 
     private func connect(forceReconnect: Bool) async throws {
-        if !forceReconnect, await api.isLoggedIn { return }
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
+        if !forceReconnect, await api.isLoggedIn {
+            guard SourceSessionRouteValidation.needsRevalidation(
+                verifiedGeneration: verifiedRouteGeneration,
+                currentGeneration: routeGeneration
+            ) else { return }
+            do {
+                _ = try await api.listSharedFolders()
+                verifiedRouteGeneration = routeGeneration
+                return
+            } catch SynologyError.notLoggedIn {
+                await api.invalidateSession(ifMatches: nil)
+            }
+        }
 
         if let existing = loginTask {
             // 多个 caller 等同一个 in-flight login 时打一条聚合日志, 方便确认
@@ -173,9 +187,11 @@ actor SynologySource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, Pa
         loginTask = task
         defer { loginTask = nil }
         try await task.value
+        verifiedRouteGeneration = await SourceConnectionRuntime.shared.routeGeneration()
     }
 
     func disconnect() async {
+        verifiedRouteGeneration = nil
         let wasConnecting = loginTask != nil || reconnectTask != nil
         loginTask?.cancel()
         reconnectTask?.cancel()

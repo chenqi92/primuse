@@ -139,10 +139,14 @@ struct SourceConnectionRouteStrip: View {
     }
 
     private func routeSegment(_ candidate: SourceConnectionCandidate) -> some View {
+        let effectiveLastSuccessful: SourceConnectionCandidateKind? =
+            (lastSuccessfulKind == .localAddress && LocalRouteRejectionProjection.suppressesUnconfirmedLocalRoute(for: source.id))
+            ? nil
+            : lastSuccessfulKind
         let presentation = SourceConnectionRoutePresentationState.resolve(
             candidate: candidate.kind,
             active: activeKind,
-            lastSuccessful: lastSuccessfulKind
+            lastSuccessful: effectiveLastSuccessful
         )
         let isActive = presentation == .active
         let isRecent = presentation == .recent
@@ -1214,27 +1218,66 @@ struct SourcesContentView: View {
         return appleMusicLibrary.syncHistory.previousCompletedAt
     }
 
-    /// 底部:一行状态,右边是自动刷新和主按钮两颗胶囊。出错、扫描、下载时状态就是它们。
-    /// 辅助功能大字号时胶囊换到状态下面一行。
+    /// 底部:一行能完整放下状态与胶囊时并排;离线提示或长间隔胶囊放不下、大字号或有进度条时自动换两行,避免压扁状态文字或撑宽卡片。
     @ViewBuilder
     private func sourceCardFooter(_ source: MusicSource, dirs: [String], isSourceCaching: Bool) -> some View {
         SourceScanStateReader(sourceID: source.id) { scanning in
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 10) {
-                    sourceCardStatus(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
-                    HStack(spacing: 8) {
-                        Spacer(minLength: 0)
-                        sourceCardActions(source, dirs: dirs, scanning: scanning)
-                    }
-                }
+            if sourceFooterUsesStackedLayout(source, scanning: scanning, isSourceCaching: isSourceCaching) {
+                stackedSourceCardFooter(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
             } else {
-                HStack(alignment: .center, spacing: 8) {
-                    sourceCardStatus(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    sourceCardActions(source, dirs: dirs, scanning: scanning)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 8) {
+                        sourceCardStatus(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 4)
+                        HStack(spacing: 8) {
+                            sourceCardActions(source, dirs: dirs, scanning: scanning)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    stackedSourceCardFooter(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
                 }
             }
         }
+    }
+
+    private func stackedSourceCardFooter(
+        _ source: MusicSource,
+        dirs: [String],
+        scanning: ScanService.ScanState?,
+        isSourceCaching: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sourceCardStatus(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                sourceCardActions(source, dirs: dirs, scanning: scanning)
+            }
+        }
+    }
+
+    private func sourceFooterUsesStackedLayout(
+        _ source: MusicSource,
+        scanning: ScanService.ScanState?,
+        isSourceCaching: Bool
+    ) -> Bool {
+        if dynamicTypeSize.isAccessibilitySize || isSourceCaching || scanning?.isScanning == true {
+            return true
+        }
+        if scanning?.pickedFilesRemovalCount != nil,
+           let message = scanning?.reconciliationMessage,
+           !message.isEmpty {
+            return true
+        }
+        #if os(iOS)
+        if isManagedLocalImportSource(source),
+           localImport.targetSourceID == source.id,
+           localImportProgress != nil {
+            return true
+        }
+        #endif
+        return false
     }
 
     @ViewBuilder
@@ -1488,6 +1531,7 @@ struct SourcesContentView: View {
             )
         }
         .buttonStyle(.plain)
+        .layoutPriority(1)
         .disabled(isDisabled)
         .opacity(isDisabled && !isLoading ? 0.55 : 1)
     }
@@ -2777,102 +2821,6 @@ private struct SourceDetailRoute: Hashable, Identifiable {
     var id: String { source.id }
 }
 
-/// 卡片底部胶囊的三种分量:中性、强调色、绿色(扫描、同步)。
-enum SourceActionProminence {
-    case neutral
-    case accent
-    case success
-
-    var foreground: Color {
-        switch self {
-        case .neutral: .secondary
-        case .accent: .accentColor
-        case .success: .green
-        }
-    }
-
-    var background: Color {
-        switch self {
-        case .neutral: Color(.tertiarySystemFill)
-        case .accent: Color.accentColor.opacity(0.14)
-        case .success: Color.green.opacity(0.16)
-        }
-    }
-
-    var stroke: Color {
-        switch self {
-        case .neutral: Color.white.opacity(0.04)
-        case .accent: Color.accentColor.opacity(0.20)
-        case .success: Color.green.opacity(0.24)
-        }
-    }
-}
-
-/// 底部那颗胶囊的样子:按内容收窄,不撑满一行。扫描按钮和自动刷新共用。
-struct SourceCardCapsuleLabel: View {
-    let title: Text
-    let systemImage: String
-    let prominence: SourceActionProminence
-    var isLoading = false
-
-    var body: some View {
-        HStack(spacing: 5) {
-            if isLoading {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(prominence.foreground)
-            } else {
-                Image(systemName: systemImage)
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            title
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 32)
-        .foregroundStyle(prominence.foreground)
-        .background(Capsule().fill(prominence.background))
-        .overlay(Capsule().strokeBorder(prominence.stroke, lineWidth: 0.8))
-        .contentShape(Capsule())
-        .fixedSize()
-    }
-}
-
-/// 卡片上的「自动刷新」:关着是灰的,开着带上间隔、换成强调色。点开选间隔或关掉。
-private struct SourceAutoRefreshCapsule: View {
-    let source: MusicSource
-    @Environment(SourceManager.self) private var sourceManager
-
-    var body: some View {
-        let refresh = AppServices.shared.serverCatalogAutoRefresh
-        let isOn = refresh.isEnabled(for: source.id)
-        let isOffline = sourceManager.isSourceManuallyOffline(source)
-        let currentInterval = refresh.refreshInterval(for: source.id)
-        let interval = currentInterval.isOnAppOpen ? String(localized: "source_auto_refresh_on_app_open") : Duration.seconds(currentInterval.timeInterval).formatted(.units(allowed: [.hours], width: .abbreviated))
-        let title = isOn
-            ? "\(String(localized: "server_auto_refresh")) \(interval)"
-            : String(localized: "server_auto_refresh")
-        Menu {
-            SourceAutoRefreshPicker(sourceID: source.id)
-                .pickerStyle(.inline)
-        } label: {
-            SourceCardCapsuleLabel(
-                title: Text(verbatim: title),
-                systemImage: "clock.arrow.circlepath",
-                prominence: isOn && !isOffline ? .accent : .neutral
-            )
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .disabled(!source.isEnabled || isOffline)
-        .opacity(source.isEnabled && !isOffline ? 1 : 0.55)
-        .accessibilityLabel(Text("server_auto_refresh"))
-        .accessibilityValue(Text(verbatim: isOn ? interval : String(localized: "source_card_metric_off")))
-    }
-}
-
 /// 数字条里两格之间的细竖线。
 private struct SourceMetricSeparator: View {
     var body: some View {
@@ -2999,13 +2947,7 @@ private struct SourceCardConnectionLine: View {
     }
 
     private var route: SourceConnectionCandidate? {
-        guard let configuration = source.connectionConfiguration else { return nil }
-        return SourceCardPresentationPolicy.displayedRoute(
-            candidates: source.connectionCandidates,
-            active: sourceManager.activeConnectionRoutes[source.id],
-            lastSuccessful: sourceManager.lastSuccessfulConnectionRoutes[source.id],
-            selected: configuration.effectiveSelectedRoute
-        )
+        LocalRouteRejectionProjection.displayedRoute(for: source, in: sourceManager)
     }
 
     private var account: String? {

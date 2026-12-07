@@ -143,4 +143,31 @@ struct LibraryCatalogRegroupedRowsTests {
         #expect(rows?.contains { $0.song.id == "a9" } == false)
         #expect((try catalog.readingOneVersion { try $0.regroupRows(albumTitles: ["Blue"]) }).value?.contains { $0.song.id == "a9" } == true)
     }
+
+    @Test("Folder-parent sources decode NULL inferenceDirectory as nil without trapping")
+    func folderParentSourceWithNullInferenceDirectory() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        try catalog.setFolderParents(sourceID: "cloud", parents: ["fid-1": "folder-a"])
+        try catalog.apply(upserts: [
+            Self.song("c-mapped", album: "CloudAlbum", artist: "Ada", path: "fid-1", source: "cloud", track: 1),
+            Self.song("c-unmapped", album: "CloudAlbum", artist: "Ada", path: "fid-2", source: "cloud", track: 2),
+        ])
+
+        let (read, _) = try catalog.readingOneVersion { version in
+            (
+                byID: try version.regroupRows(ids: ["c-mapped", "c-unmapped"]),
+                positions: try version.regroupPositions(ids: ["c-mapped", "c-unmapped"]),
+                byAlbum: try version.regroupRows(albumTitles: ["CloudAlbum"])
+            )
+        }
+
+        #expect(read.byID["c-mapped"]?.directory == "folder-a")
+        #expect(read.byID["c-unmapped"]?.directory == nil)
+        #expect(read.positions["c-mapped"]?.directory == "folder-a")
+        #expect(read.positions["c-unmapped"]?.directory == nil)
+        let albumRows = try #require(read.byAlbum)
+        #expect(albumRows.map(\.song.id) == ["c-mapped", "c-unmapped"])
+        #expect(albumRows.map(\.directory) == ["folder-a", nil])
+    }
 }

@@ -28,6 +28,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     private let audioCacheDirectory: URL
     private let excludedLibraryIDs: Set<String>
     private var connected = false
+    private var verifiedRouteGeneration: UInt64?
     /// Set by `scanSongs` when the catalogue moved while it was being paged.
     private var catalogDriftInLastWalk = false
     private var observedLibraries: [ServerLibraryDescriptor]?
@@ -104,10 +105,15 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     deinit { session.invalidateAndCancel() }
 
     func connect() async throws {
-        if connected { return }
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
+        if connected, !SourceSessionRouteValidation.needsRevalidation(
+            verifiedGeneration: verifiedRouteGeneration,
+            currentGeneration: routeGeneration
+        ) { return }
         do {
             _ = try await client.validateConnection()
             connected = true
+            verifiedRouteGeneration = routeGeneration
             await MainActor.run { SourceAuthAlert.clear(sourceID: sourceID) }
         } catch {
             if let serviceError = error as? AudiobookshelfServiceError,
@@ -123,6 +129,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
 
     func disconnect() async {
         connected = false
+        verifiedRouteGeneration = nil
         await client.invalidateSession()
     }
 

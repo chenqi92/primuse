@@ -5429,7 +5429,7 @@ extension AudioPlayerService {
         // 本地 audioEngine。next/previous 走到这里时同样路由。
         if castingController != nil {
             stopMusicVideoPlayback(clearPlayer: true)
-            await castSong(song, expectedTicket: transportTicket)
+            await castSong(await backfillMissingServerCueWindow(for: song), expectedTicket: transportTicket)
             return
         }
 
@@ -5477,8 +5477,8 @@ extension AudioPlayerService {
         }
 
         do {
-            // 播客单集起播前现探音频文件的真实大小与最终地址,见 AudioPlayerService+Podcast。
-            let song = await preparePodcastEpisodeForPlayback(song)
+            // 起播前现探播客单集真实大小/地址，并按需补齐尚未定位的服务端 CUE 分轨时间线。
+            let song = await prepareSongBeforePlayback(song)
             // Traversal excludes known outages; directly selecting one of
             // those entries retries its source without rebuilding the queue.
             // A prepared start checked its source while the previous song
