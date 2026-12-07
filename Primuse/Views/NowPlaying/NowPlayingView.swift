@@ -2618,7 +2618,7 @@ struct NowPlayingView: View {
 
     /// 歌词来源页换了文件、后台核对换掉了缓存: 正在放的这首直接换上, 不等下次打开播放页。
     private func lyricsDidChange(_ note: Notification) {
-        guard let songID = note.object as? String,
+        guard !isPlayerDormant, let songID = note.object as? String,
               songID == player.currentSong?.id,
               !player.isLiveRadio else { return }
         Task { await showChangedLyrics(songID: songID) }
@@ -5540,8 +5540,8 @@ struct NowPlayingView: View {
             NotificationCenter.default.publisher(for: .primuseLyricsDidChange),
             perform: lyricsDidChange
         )
-        .onCachedLyricsChanged(songID: player.isLiveRadio ? nil : player.currentSong?.id) { songID, lines in
-            guard player.currentSong?.id == songID,
+        .onCachedLyricsChanged(songID: player.isLiveRadio || isPlayerDormant ? nil : player.currentSong?.id) { songID, lines in
+            guard !isPlayerDormant, player.currentSong?.id == songID,
                   LyricsDocumentFingerprint(lines: lines) != LyricsDocumentFingerprint(lines: lyrics) else { return }
             lyricsLoadRevision &+= 1
             setLyrics(lines)
@@ -11179,7 +11179,7 @@ struct NowPlayingView: View {
     }
 
     private func persistentPhoneLyricsOverlay(isActive: Bool) -> some ViewModifier {
-        let readyToPrewarm = isPresentationSettled && !lyrics.isEmpty
+        let readyToPrewarm = isPresentationSettled && !isPlayerDormant && !lyrics.isEmpty
         return PlayerLyricsViewportOverlay(
             isActive: isActive,
             presentation: lyricsPresentation,
@@ -13793,7 +13793,7 @@ struct NowPlayingView: View {
             isPlaying: player.isPlaying
         )
         if merged != romanizedLyricsDocument.lines { romanizedLyricsDocument = PlayerLyricsDocument(merged) }
-        if shouldSimulate, let song = player.currentSong {
+        if shouldSimulate, !isPlayerDormant, let song = player.currentSong {
             let capturedSourceManager = sourceManager
             alignmentService.alignIfNeeded(
                 song: song,
@@ -19999,10 +19999,10 @@ struct LyricsScrollView: View, @MainActor Equatable {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
+            lowerLazyRowFloor(toCover: currentLineIndex)
             if let target {
                 scroll(to: target, proxy: proxy, animated: false)
             }
-            lowerLazyRowFloor(toCover: currentLineIndex)
         }
     }
 

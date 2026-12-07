@@ -110,41 +110,18 @@ enum LyricsAlignmentModel {
     }
 }
 
-/// Guards Core ML compilation against MPSGraph GPU cache aborts on tvOS and
-/// remembers if a previous load on the same OS build never returned.
 private enum WordLyricsAlignmentModelLoadGuard {
-    private static let pendingKey = "wordAlignModelLoadPending"
-    private static let cpuOnlySystemKey = "wordAlignModelCPUOnlySystem"
-    private static let processToken = UUID().uuidString
+    static let keys = WordLyricsCoreMLGuardKeys(
+        pendingKey: "wordAlignModelLoadPending",
+        cpuOnlySystemKey: "wordAlignModelCPUOnlySystem"
+    )
+    static let processToken = UUID().uuidString
 
-    static func beginLoad(preferred: String?) -> MLComputeUnits {
-        #if os(tvOS)
-        return .cpuOnly
-        #else
-        let defaults = UserDefaults.standard
-        let system = ProcessInfo.processInfo.operatingSystemVersionString
-        if let pending = defaults.dictionary(forKey: pendingKey) as? [String: String],
-           pending["system"] == system,
-           pending["process"] != processToken,
-           defaults.string(forKey: cpuOnlySystemKey) != system {
-            defaults.set(system, forKey: cpuOnlySystemKey)
-            plog("⚠️ WordAlign: previous model load aborted on \(system); falling back to cpuOnly")
+    static func mapUnits(_ choice: WordLyricsComputeUnitChoice) -> MLComputeUnits {
+        switch choice {
+        case .cpuOnly: .cpuOnly
+        case .cpuAndNeuralEngine: .cpuAndNeuralEngine
         }
-        let cpuOnly = defaults.string(forKey: cpuOnlySystemKey) == system
-        defaults.set(["system": system, "process": processToken], forKey: pendingKey)
-        if cpuOnly { return .cpuOnly }
-        switch preferred {
-        case "cpuOnly": return .cpuOnly
-        case "all": return .all
-        default: return .cpuAndGPU
-        }
-        #endif
-    }
-
-    static func endLoad() {
-        let defaults = UserDefaults.standard
-        guard (defaults.dictionary(forKey: pendingKey) as? [String: String])?["process"] == processToken else { return }
-        defaults.removeObject(forKey: pendingKey)
     }
 }
 
@@ -160,19 +137,36 @@ enum WordLyricsAlignmentError: Error {
 
 /// Owns the loaded Core ML CTC alignment model and runs chunked inference off the main actor.
 private actor WordLyricsAlignmentPredictor {
-    private var loaded: (located: LyricsAlignmentModel.Located, model: MLModel, vocab: CTCLyricsVocabulary)?
+    private struct LoadedEntry {
+        let located: LyricsAlignmentModel.Located
+        let model: MLModel
+        let vocab: CTCLyricsVocabulary
+        let unitsChoice: WordLyricsComputeUnitChoice
+        var completedFirstPrediction: Bool
+    }
+
+    private var loaded: LoadedEntry?
     private var idleUnloadTask: Task<Void, Never>?
 
     func unload() {
         idleUnloadTask?.cancel()
         idleUnloadTask = nil
+        if let loaded, !loaded.completedFirstPrediction {
+            WordLyricsCoreMLGuardPolicy.clearPending(
+                keys: WordLyricsAlignmentModelLoadGuard.keys,
+                processToken: WordLyricsAlignmentModelLoadGuard.processToken
+            )
+        }
         loaded = nil
     }
 
     func vocabulary(for located: LyricsAlignmentModel.Located) throws -> CTCLyricsVocabulary {
-        let entry = try ensureLoaded(located)
-        scheduleIdleUnload()
-        return entry.vocab
+        if let loaded, loaded.located == located { return loaded.vocab }
+        let vocabData = try Data(contentsOf: located.vocabularyURL)
+        guard let vocab = CTCLyricsVocabulary.decode(vocabularyJSON: vocabData, manifest: located.manifest) else {
+            throw WordLyricsAlignmentError.invalidVocabulary
+        }
+        return vocab
     }
 
     func emissions(
@@ -181,128 +175,200 @@ private actor WordLyricsAlignmentPredictor {
         startTime: TimeInterval,
         neededTokenIDs: [Int]
     ) throws -> CTCEmissionSlice {
-        let entry = try ensureLoaded(located)
+        var entry = try ensureLoaded(located)
         scheduleIdleUnload()
 
         let manifest = located.manifest
         let targetCount = manifest.chunkSamples
-        return try autoreleasepool {
-            let inputArray = try MLMultiArray(shape: [1, NSNumber(value: targetCount)], dataType: .float32)
-            let ptr = inputArray.dataPointer.assumingMemoryBound(to: Float.self)
-            let copyCount = min(chunkSamples.count, targetCount)
-            if copyCount > 0 {
-                chunkSamples.withUnsafeBufferPointer { src in
-                    ptr.update(from: src.baseAddress!, count: copyCount)
+        let runPrediction = { (activeModel: MLModel) throws -> CTCEmissionSlice in
+            try autoreleasepool {
+                let inputArray = try MLMultiArray(shape: [1, NSNumber(value: targetCount)], dataType: .float32)
+                let ptr = inputArray.dataPointer.assumingMemoryBound(to: Float.self)
+                let copyCount = min(chunkSamples.count, targetCount)
+                if copyCount > 0 {
+                    chunkSamples.withUnsafeBufferPointer { src in
+                        ptr.update(from: src.baseAddress!, count: copyCount)
+                    }
                 }
-            }
-            if copyCount < targetCount {
-                ptr.advanced(by: copyCount).initialize(repeating: 0, count: targetCount - copyCount)
-            }
+                if copyCount < targetCount {
+                    ptr.advanced(by: copyCount).initialize(repeating: 0, count: targetCount - copyCount)
+                }
 
-            let provider = try MLDictionaryFeatureProvider(dictionary: [
-                "waveform": MLFeatureValue(multiArray: inputArray),
-            ])
-            let output = try entry.model.prediction(from: provider)
-            guard let logProbs = output.featureValue(for: "log_probs")?.multiArrayValue
-                ?? output.featureNames.compactMap({ output.featureValue(for: $0)?.multiArrayValue }).first else {
-                throw WordLyricsAlignmentError.unexpectedOutput
-            }
+                let provider = try MLDictionaryFeatureProvider(dictionary: [
+                    "waveform": MLFeatureValue(multiArray: inputArray),
+                ])
+                let output = try activeModel.prediction(from: provider)
+                guard let logProbs = output.featureValue(for: "log_probs")?.multiArrayValue
+                    ?? output.featureNames.compactMap({ output.featureValue(for: $0)?.multiArrayValue }).first else {
+                    throw WordLyricsAlignmentError.unexpectedOutput
+                }
 
-            let dims = logProbs.shape.map(\.intValue)
-            let strides = logProbs.strides.map(\.intValue)
-            let frameCount: Int
-            let vocabSize: Int
-            let frameStride: Int
-            let vocabStride: Int
-            if dims.count == 3 {
-                frameCount = dims[1]
-                vocabSize = dims[2]
-                frameStride = strides[1]
-                vocabStride = strides[2]
-            } else if dims.count == 2 {
-                frameCount = dims[0]
-                vocabSize = dims[1]
-                frameStride = strides[0]
-                vocabStride = strides[1]
-            } else {
-                throw WordLyricsAlignmentError.unexpectedOutput
-            }
+                let dims = logProbs.shape.map(\.intValue)
+                let strides = logProbs.strides.map(\.intValue)
+                let frameCount: Int
+                let vocabSize: Int
+                let frameStride: Int
+                let vocabStride: Int
+                if dims.count == 3 {
+                    frameCount = dims[1]
+                    vocabSize = dims[2]
+                    frameStride = strides[1]
+                    vocabStride = strides[2]
+                } else if dims.count == 2 {
+                    frameCount = dims[0]
+                    vocabSize = dims[1]
+                    frameStride = strides[0]
+                    vocabStride = strides[1]
+                } else {
+                    throw WordLyricsAlignmentError.unexpectedOutput
+                }
 
-            let colCount = neededTokenIDs.count
-            var compact = [Float](repeating: -30, count: frameCount * colCount)
+                let colCount = neededTokenIDs.count
+                var compact = [Float](repeating: -30, count: frameCount * colCount)
 
-            switch logProbs.dataType {
-            case .float32:
-                let base = logProbs.dataPointer.assumingMemoryBound(to: Float.self)
-                for f in 0..<frameCount {
-                    let rowBase = f * frameStride
-                    let dstBase = f * colCount
-                    for c in 0..<colCount {
-                        let tokID = neededTokenIDs[c]
-                        if tokID >= 0 && tokID < vocabSize {
-                            compact[dstBase + c] = base[rowBase + tokID * vocabStride]
+                switch logProbs.dataType {
+                case .float32:
+                    let base = logProbs.dataPointer.assumingMemoryBound(to: Float.self)
+                    for f in 0..<frameCount {
+                        let rowBase = f * frameStride
+                        let dstBase = f * colCount
+                        for c in 0..<colCount {
+                            let tokID = neededTokenIDs[c]
+                            if tokID >= 0 && tokID < vocabSize {
+                                compact[dstBase + c] = base[rowBase + tokID * vocabStride]
+                            }
+                        }
+                    }
+                case .float16:
+                    let base = logProbs.dataPointer.assumingMemoryBound(to: UInt16.self)
+                    for f in 0..<frameCount {
+                        let rowBase = f * frameStride
+                        let dstBase = f * colCount
+                        for c in 0..<colCount {
+                            let tokID = neededTokenIDs[c]
+                            if tokID >= 0 && tokID < vocabSize {
+                                compact[dstBase + c] = WordLyricsCoreMLGuardPolicy.decodeFloat16(base[rowBase + tokID * vocabStride])
+                            }
+                        }
+                    }
+                default:
+                    for f in 0..<frameCount {
+                        let dstBase = f * colCount
+                        for c in 0..<colCount {
+                            let tokID = neededTokenIDs[c]
+                            if tokID >= 0 && tokID < vocabSize {
+                                let idx = dims.count == 3 ? [0, f, tokID] : [f, tokID]
+                                compact[dstBase + c] = logProbs[idx.map(NSNumber.init)].floatValue
+                            }
                         }
                     }
                 }
-            case .float16:
-                // Bit-level IEEE-754 half-precision decode compiles cleanly on both arm64 and Intel macOS.
-                let base = logProbs.dataPointer.assumingMemoryBound(to: UInt16.self)
-                for f in 0..<frameCount {
-                    let rowBase = f * frameStride
-                    let dstBase = f * colCount
-                    for c in 0..<colCount {
-                        let tokID = neededTokenIDs[c]
-                        if tokID >= 0 && tokID < vocabSize {
-                            compact[dstBase + c] = Self.decodeFloat16(base[rowBase + tokID * vocabStride])
-                        }
-                    }
-                }
-            default:
-                for f in 0..<frameCount {
-                    let dstBase = f * colCount
-                    for c in 0..<colCount {
-                        let tokID = neededTokenIDs[c]
-                        if tokID >= 0 && tokID < vocabSize {
-                            let idx = dims.count == 3 ? [0, f, tokID] : [f, tokID]
-                            compact[dstBase + c] = logProbs[idx.map(NSNumber.init)].floatValue
-                        }
-                    }
-                }
-            }
 
-            return CTCEmissionSlice(
-                startTime: startTime,
-                frameDuration: manifest.frameDuration,
-                frameOffset: manifest.frameOffsetSeconds,
-                frameCount: frameCount,
-                blankID: manifest.blankID,
-                tokenIDs: neededTokenIDs,
-                logProbs: compact
+                return CTCEmissionSlice(
+                    startTime: startTime,
+                    frameDuration: manifest.frameDuration,
+                    frameOffset: manifest.frameOffsetSeconds,
+                    frameCount: frameCount,
+                    blankID: manifest.blankID,
+                    tokenIDs: neededTokenIDs,
+                    logProbs: compact
+                )
+            }
+        }
+
+        do {
+            let slice = try runPrediction(entry.model)
+            if !entry.completedFirstPrediction {
+                entry.completedFirstPrediction = true
+                loaded = entry
+                WordLyricsCoreMLGuardPolicy.completeFirstPrediction(
+                    keys: WordLyricsAlignmentModelLoadGuard.keys,
+                    processToken: WordLyricsAlignmentModelLoadGuard.processToken
+                )
+            }
+            return slice
+        } catch {
+            if !entry.completedFirstPrediction, entry.unitsChoice != .cpuOnly {
+                let sys = ProcessInfo.processInfo.operatingSystemVersionString
+                WordLyricsCoreMLGuardPolicy.clearPending(
+                    keys: WordLyricsAlignmentModelLoadGuard.keys,
+                    processToken: WordLyricsAlignmentModelLoadGuard.processToken,
+                    stickToCPUOnlyForSystem: sys
+                )
+                loaded = nil
+                entry = try ensureLoaded(located, forceCPUOnly: true)
+                let slice = try runPrediction(entry.model)
+                entry.completedFirstPrediction = true
+                loaded = entry
+                WordLyricsCoreMLGuardPolicy.completeFirstPrediction(
+                    keys: WordLyricsAlignmentModelLoadGuard.keys,
+                    processToken: WordLyricsAlignmentModelLoadGuard.processToken
+                )
+                return slice
+            }
+            WordLyricsCoreMLGuardPolicy.clearPending(
+                keys: WordLyricsAlignmentModelLoadGuard.keys,
+                processToken: WordLyricsAlignmentModelLoadGuard.processToken
             )
+            throw error
         }
     }
 
     private func ensureLoaded(
-        _ located: LyricsAlignmentModel.Located
-    ) throws -> (located: LyricsAlignmentModel.Located, model: MLModel, vocab: CTCLyricsVocabulary) {
-        if let loaded, loaded.located == located { return loaded }
+        _ located: LyricsAlignmentModel.Located,
+        forceCPUOnly: Bool = false
+    ) throws -> LoadedEntry {
+        if let loaded, loaded.located == located, (!forceCPUOnly || loaded.unitsChoice == .cpuOnly) {
+            return loaded
+        }
         let vocabData = try Data(contentsOf: located.vocabularyURL)
         guard let vocab = CTCLyricsVocabulary.decode(vocabularyJSON: vocabData, manifest: located.manifest) else {
             throw WordLyricsAlignmentError.invalidVocabulary
         }
-        let computeUnits = WordLyricsAlignmentModelLoadGuard.beginLoad(preferred: located.manifest.preferredComputeUnits)
-        defer { WordLyricsAlignmentModelLoadGuard.endLoad() }
-        let config = MLModelConfiguration()
-        config.computeUnits = computeUnits
-        let compiledURL = located.modelURL.pathExtension == "mlmodelc"
-            ? located.modelURL
-            : try MLModel.compileModel(at: located.modelURL)
-        let started = Date()
-        let model = try MLModel(contentsOf: compiledURL, configuration: config)
-        plog("🎵 WordAlign: loaded CTC model v=\(located.manifest.version) units=\(computeUnits.rawValue) in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
-        let entry = (located, model, vocab)
-        loaded = entry
-        return entry
+        let guardOutcome = WordLyricsCoreMLGuardPolicy.beginLoadAndFirstPrediction(
+            keys: WordLyricsAlignmentModelLoadGuard.keys,
+            preferred: forceCPUOnly ? "cpuOnly" : located.manifest.preferredComputeUnits,
+            processToken: WordLyricsAlignmentModelLoadGuard.processToken
+        )
+        if guardOutcome.downgradedFromPreviousAbort {
+            plog("⚠️ WordAlign: previous CTC model load/prediction aborted; falling back to cpuOnly")
+        }
+        let choice = guardOutcome.choice
+        let computeUnits = WordLyricsAlignmentModelLoadGuard.mapUnits(choice)
+        do {
+            let config = MLModelConfiguration()
+            config.computeUnits = computeUnits
+            let compiledURL = located.modelURL.pathExtension == "mlmodelc"
+                ? located.modelURL
+                : try MLModel.compileModel(at: located.modelURL)
+            let started = Date()
+            let model = try MLModel(contentsOf: compiledURL, configuration: config)
+            plog("🎵 WordAlign: loaded CTC model v=\(located.manifest.version) units=\(computeUnits.rawValue) in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
+            let entry = LoadedEntry(
+                located: located,
+                model: model,
+                vocab: vocab,
+                unitsChoice: choice,
+                completedFirstPrediction: false
+            )
+            loaded = entry
+            return entry
+        } catch {
+            if choice != .cpuOnly, !forceCPUOnly {
+                let sys = ProcessInfo.processInfo.operatingSystemVersionString
+                WordLyricsCoreMLGuardPolicy.clearPending(
+                    keys: WordLyricsAlignmentModelLoadGuard.keys,
+                    processToken: WordLyricsAlignmentModelLoadGuard.processToken,
+                    stickToCPUOnlyForSystem: sys
+                )
+                return try ensureLoaded(located, forceCPUOnly: true)
+            }
+            WordLyricsCoreMLGuardPolicy.clearPending(
+                keys: WordLyricsAlignmentModelLoadGuard.keys,
+                processToken: WordLyricsAlignmentModelLoadGuard.processToken
+            )
+            throw error
+        }
     }
 
     private func scheduleIdleUnload() {
@@ -311,30 +377,6 @@ private actor WordLyricsAlignmentPredictor {
             try? await Task.sleep(for: .seconds(120))
             guard !Task.isCancelled else { return }
             await self?.unload()
-        }
-    }
-
-    private static func decodeFloat16(_ bits: UInt16) -> Float {
-        let sign = UInt32(bits & 0x8000) << 16
-        let exp = Int((bits >> 10) & 0x1F)
-        let mant = UInt32(bits & 0x03FF)
-        if exp == 0 {
-            if mant == 0 { return Float(bitPattern: sign) }
-            // Subnormal half-float
-            var m = mant
-            var e = -14
-            while (m & 0x0400) == 0 {
-                m <<= 1
-                e -= 1
-            }
-            m &= 0x03FF
-            let fExp = UInt32(e + 127) << 23
-            return Float(bitPattern: sign | fExp | (m << 13))
-        } else if exp == 31 {
-            return Float(bitPattern: sign | 0x7F80_0000 | (mant << 13))
-        } else {
-            let fExp = UInt32(exp - 15 + 127) << 23
-            return Float(bitPattern: sign | fExp | (mant << 13))
         }
     }
 }
@@ -598,76 +640,6 @@ enum WordLyricsAudioLoader {
     }
 }
 
-// MARK: - Persistent Disk Cache
-
-private enum WordLyricsAlignmentDiskCache {
-    static let maxCachedFiles = 400
-
-    static var directory: URL {
-        let base = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
-            .appendingPathComponent("Primuse", isDirectory: true)
-            .appendingPathComponent("WordLyricsAlignments", isDirectory: true)
-        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        return base
-    }
-
-    static func fileURL(songKey: String, lyricsFingerprint: String, versionKey: String) -> URL {
-        let raw = "\(songKey)|\(lyricsFingerprint)|\(versionKey)"
-        let digest = fnv1aHex(raw)
-        return directory.appendingPathComponent("\(digest).json")
-    }
-
-    static func load(songKey: String, lyricsFingerprint: String, versionKey: String) -> WordLyricsTimingOverlay? {
-        let url = fileURL(songKey: songKey, lyricsFingerprint: lyricsFingerprint, versionKey: versionKey)
-        guard let data = try? Data(contentsOf: url),
-              let overlay = try? JSONDecoder().decode(WordLyricsTimingOverlay.self, from: data),
-              overlay.lyricsFingerprint == lyricsFingerprint,
-              overlay.engineVersion == WordLyricsTimingOverlay.currentEngineVersion,
-              !overlay.isPartial else {
-            return nil
-        }
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
-        return overlay
-    }
-
-    static func save(_ overlay: WordLyricsTimingOverlay, songKey: String, versionKey: String) {
-        guard !overlay.isPartial else { return }
-        let url = fileURL(songKey: songKey, lyricsFingerprint: overlay.lyricsFingerprint, versionKey: versionKey)
-        guard let data = try? JSONEncoder().encode(overlay) else { return }
-        try? data.write(to: url, options: .atomic)
-        trimIfNeeded()
-    }
-
-    static func clearAll() {
-        try? FileManager.default.removeItem(at: directory)
-    }
-
-    private static func trimIfNeeded() {
-        let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.contentModificationDateKey]
-        ), files.count > maxCachedFiles else { return }
-        let sorted = files.sorted { lhs, rhs in
-            let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return lDate < rDate
-        }
-        for url in sorted.prefix(files.count - maxCachedFiles) {
-            try? fm.removeItem(at: url)
-        }
-    }
-
-    private static func fnv1aHex(_ text: String) -> String {
-        var hash: UInt64 = 0xcbf29ce484222325
-        for byte in text.utf8 {
-            hash ^= UInt64(byte)
-            hash &*= 0x00000100000001b3
-        }
-        return String(format: "%016llx", hash)
-    }
-}
-
 // MARK: - Unified Alignment Service
 
 extension Notification.Name {
@@ -851,6 +823,7 @@ extension WordLyricsAlignmentService {
             }
         }
         let songKey = Self.songCacheKey(for: song)
+        cancelStaleJobs(exceptSongKey: songKey)
         let fingerprint = WordLyricsTimingOverlay.fingerprint(for: lines)
         let key = OverlayKey(songKey: songKey, lyricsFingerprint: fingerprint)
 
@@ -1009,6 +982,7 @@ extension WordLyricsAlignmentService {
         guard !plan.chunks.isEmpty else { return }
 
         do {
+            try await holdWhileThermallyOrBackgroundPaused()
             let vocab = try await predictor.vocabulary(for: model)
             let sampleRate = model.manifest.sampleRate
             let chunkLen = model.manifest.chunkSamples
@@ -1078,6 +1052,13 @@ extension WordLyricsAlignmentService {
         }
     }
 
+    private func cancelStaleJobs(exceptSongKey activeSongKey: String) {
+        for existingKey in Array(activeJobs.keys) where existingKey.songKey != activeSongKey {
+            activeJobs[existingKey]?.task.cancel()
+            activeJobs[existingKey] = nil
+        }
+    }
+
     private func holdWhileThermallyOrBackgroundPaused() async throws {
         while Self.shouldPauseHeavyInference() {
             try await Task.sleep(for: .seconds(2))
@@ -1088,7 +1069,7 @@ extension WordLyricsAlignmentService {
         let thermal = ProcessInfo.processInfo.thermalState
         if thermal == .serious || thermal == .critical { return true }
         #if canImport(UIKit) && !os(tvOS)
-        if UIApplication.shared.applicationState == .background { return true }
+        if UIApplication.shared.applicationState != .active { return true }
         #endif
         return false
     }

@@ -21,11 +21,15 @@ actor BundledLyricAlignerService {
     nonisolated static let modelVersion = "neural-20261204.13"
 
     private static let idleUnloadSeconds: UInt64 = 120
-    private static let pendingLoadKey = "bundledLyricAlignerLoadPending"
-    private static let cpuOnlySystemKey = "bundledLyricAlignerCPUOnlySystem"
+    private static let guardKeys = WordLyricsCoreMLGuardKeys(
+        pendingKey: "bundledLyricAlignerLoadPending",
+        cpuOnlySystemKey: "bundledLyricAlignerCPUOnlySystem"
+    )
     private static let processToken = UUID().uuidString
 
     private var loadedModel: MLModel?
+    private var loadedUnitsChoice: WordLyricsComputeUnitChoice = .cpuOnly
+    private var completedFirstPrediction = false
     private var idleUnloadTask: Task<Void, Never>?
 
     private init() {}
@@ -53,7 +57,11 @@ actor BundledLyricAlignerService {
     func unload() {
         idleUnloadTask?.cancel()
         idleUnloadTask = nil
+        if loadedModel != nil, !completedFirstPrediction {
+            WordLyricsCoreMLGuardPolicy.clearPending(keys: Self.guardKeys, processToken: Self.processToken)
+        }
         loadedModel = nil
+        completedFirstPrediction = false
     }
 
     /// Extracts a neural `VocalAcousticProfile`, transparently falling back to pure DSP
@@ -98,7 +106,7 @@ actor BundledLyricAlignerService {
         guard totalFrames > 0, !windows.isEmpty else { return nil }
 
         do {
-            let model = try ensureLoaded(bundle: bundle)
+            var model = try ensureLoaded(bundle: bundle)
             scheduleIdleUnload()
 
             let extractor = NeuralLyricAlignerFrontend.FeatureExtractor()
@@ -125,35 +133,80 @@ actor BundledLyricAlignerService {
                 if index.isMultiple(of: 4) {
                     try Task.checkCancellation()
                 }
-                try autoreleasepool {
-                    if melIsContiguous {
-                        extractor.extractWindow(from: samples, startSample: slice.startSample, into: melPtr)
-                    } else {
-                        melScratch.withUnsafeMutableBufferPointer { buf in
-                            extractor.extractWindow(from: samples, startSample: slice.startSample, into: buf.baseAddress!)
-                            let cols = NeuralLyricAlignerFrontend.framesPerWindow
-                            for m in 0..<NeuralLyricAlignerFrontend.melBins {
-                                let srcRow = m * cols
-                                let dstRow = m * melRowStride
-                                for t in 0..<cols {
-                                    melPtr[dstRow + t * melColStride] = buf[srcRow + t]
-                                }
+                if melIsContiguous {
+                    extractor.extractWindow(from: samples, startSample: slice.startSample, into: melPtr)
+                } else {
+                    melScratch.withUnsafeMutableBufferPointer { buf in
+                        extractor.extractWindow(from: samples, startSample: slice.startSample, into: buf.baseAddress!)
+                        let cols = NeuralLyricAlignerFrontend.framesPerWindow
+                        for m in 0..<NeuralLyricAlignerFrontend.melBins {
+                            let srcRow = m * cols
+                            let dstRow = m * melRowStride
+                            for t in 0..<cols {
+                                melPtr[dstRow + t * melColStride] = buf[srcRow + t]
                             }
                         }
                     }
-                    let provider = try MLDictionaryFeatureProvider(dictionary: [
-                        "mel": MLFeatureValue(multiArray: melInput),
-                    ])
-                    let output = try model.prediction(from: provider)
-                    guard let probsArray = output.featureValue(for: "frame_probs")?.multiArrayValue
-                        ?? output.featureNames.compactMap({ output.featureValue(for: $0)?.multiArrayValue }).first else {
-                        throw BundledModelError.unexpectedOutput
+                }
+                do {
+                    let activeModel = model
+                    try autoreleasepool {
+                        let provider = try MLDictionaryFeatureProvider(dictionary: [
+                            "mel": MLFeatureValue(multiArray: melInput),
+                        ])
+                        let output = try activeModel.prediction(from: provider)
+                        guard let probsArray = output.featureValue(for: "frame_probs")?.multiArrayValue
+                            ?? output.featureNames.compactMap({ output.featureValue(for: $0)?.multiArrayValue }).first else {
+                            throw BundledModelError.unexpectedOutput
+                        }
+                        try Self.copyFrameProbs(
+                            from: probsArray,
+                            validFrames: slice.validFrames,
+                            into: &frameProbsScratch
+                        )
                     }
-                    try Self.copyFrameProbs(
-                        from: probsArray,
-                        validFrames: slice.validFrames,
-                        into: &frameProbsScratch
-                    )
+                    if !completedFirstPrediction {
+                        completedFirstPrediction = true
+                        WordLyricsCoreMLGuardPolicy.completeFirstPrediction(
+                            keys: Self.guardKeys,
+                            processToken: Self.processToken
+                        )
+                    }
+                } catch {
+                    if !completedFirstPrediction, loadedUnitsChoice != .cpuOnly {
+                        let sys = ProcessInfo.processInfo.operatingSystemVersionString
+                        WordLyricsCoreMLGuardPolicy.clearPending(
+                            keys: Self.guardKeys,
+                            processToken: Self.processToken,
+                            stickToCPUOnlyForSystem: sys
+                        )
+                        loadedModel = nil
+                        let cpuModel = try ensureLoaded(bundle: bundle, forceCPUOnly: true)
+                        model = cpuModel
+                        try autoreleasepool {
+                            let provider = try MLDictionaryFeatureProvider(dictionary: [
+                                "mel": MLFeatureValue(multiArray: melInput),
+                            ])
+                            let output = try cpuModel.prediction(from: provider)
+                            guard let probsArray = output.featureValue(for: "frame_probs")?.multiArrayValue
+                                ?? output.featureNames.compactMap({ output.featureValue(for: $0)?.multiArrayValue }).first else {
+                                throw BundledModelError.unexpectedOutput
+                            }
+                            try Self.copyFrameProbs(
+                                from: probsArray,
+                                validFrames: slice.validFrames,
+                                into: &frameProbsScratch
+                            )
+                        }
+                        completedFirstPrediction = true
+                        WordLyricsCoreMLGuardPolicy.completeFirstPrediction(
+                            keys: Self.guardKeys,
+                            processToken: Self.processToken
+                        )
+                    } else {
+                        WordLyricsCoreMLGuardPolicy.clearPending(keys: Self.guardKeys, processToken: Self.processToken)
+                        throw error
+                    }
                 }
                 accumulator.addWindow(slice: slice, frameProbs3: frameProbsScratch)
             }
@@ -175,24 +228,50 @@ actor BundledLyricAlignerService {
         case unexpectedOutput
     }
 
-    private func ensureLoaded(bundle: Bundle) throws -> MLModel {
-        if let loadedModel { return loadedModel }
+    private func ensureLoaded(bundle: Bundle, forceCPUOnly: Bool = false) throws -> MLModel {
+        if let loadedModel, (!forceCPUOnly || loadedUnitsChoice == .cpuOnly) {
+            return loadedModel
+        }
         guard let resourceURL = Self.locateBundledModelURL(in: bundle) else {
             throw BundledModelError.missingResource
         }
-        let computeUnits = Self.beginLoadComputeUnits()
-        defer { Self.endLoadGuard() }
+        let guardOutcome = WordLyricsCoreMLGuardPolicy.beginLoadAndFirstPrediction(
+            keys: Self.guardKeys,
+            preferred: forceCPUOnly ? "cpuOnly" : nil,
+            processToken: Self.processToken
+        )
+        if guardOutcome.downgradedFromPreviousAbort {
+            plog("⚠️ WordAlign: previous bundled model load/prediction aborted; falling back to cpuOnly")
+        }
+        let choice = guardOutcome.choice
+        let computeUnits: MLComputeUnits = (choice == .cpuOnly) ? .cpuOnly : .cpuAndNeuralEngine
 
-        let config = MLModelConfiguration()
-        config.computeUnits = computeUnits
-        let compiledURL = resourceURL.pathExtension == "mlmodelc"
-            ? resourceURL
-            : try MLModel.compileModel(at: resourceURL)
-        let started = Date()
-        let model = try MLModel(contentsOf: compiledURL, configuration: config)
-        plog("🎵 WordAlign: loaded bundled neural aligner v=\(Self.modelVersion) units=\(computeUnits.rawValue) in \(String(format: "%.2f", Date().timeIntervalSince(started)))s")
-        loadedModel = model
-        return model
+        do {
+            let config = MLModelConfiguration()
+            config.computeUnits = computeUnits
+            let compiledURL = resourceURL.pathExtension == "mlmodelc"
+                ? resourceURL
+                : try MLModel.compileModel(at: resourceURL)
+            let started = Date()
+            let model = try MLModel(contentsOf: compiledURL, configuration: config)
+            plog("🎵 WordAlign: loaded bundled neural aligner v=\(Self.modelVersion) units=\(computeUnits.rawValue) in \(String(format: "%.2f", Date().timeIntervalSince(started)))s")
+            loadedModel = model
+            loadedUnitsChoice = choice
+            completedFirstPrediction = false
+            return model
+        } catch {
+            if choice != .cpuOnly, !forceCPUOnly {
+                let sys = ProcessInfo.processInfo.operatingSystemVersionString
+                WordLyricsCoreMLGuardPolicy.clearPending(
+                    keys: Self.guardKeys,
+                    processToken: Self.processToken,
+                    stickToCPUOnlyForSystem: sys
+                )
+                return try ensureLoaded(bundle: bundle, forceCPUOnly: true)
+            }
+            WordLyricsCoreMLGuardPolicy.clearPending(keys: Self.guardKeys, processToken: Self.processToken)
+            throw error
+        }
     }
 
     private func scheduleIdleUnload() {
@@ -203,36 +282,6 @@ actor BundledLyricAlignerService {
             guard !Task.isCancelled else { return }
             await self?.unload()
         }
-    }
-
-    private static func beginLoadComputeUnits() -> MLComputeUnits {
-        #if os(tvOS)
-        // Avoid tvOS MPSGraph GPU cache aborts; FP16 model runs in ~3 ms/window on CPU.
-        return .cpuOnly
-        #else
-        let defaults = UserDefaults.standard
-        let system = ProcessInfo.processInfo.operatingSystemVersionString
-        if let pending = defaults.dictionary(forKey: pendingLoadKey) as? [String: String],
-           pending["system"] == system,
-           pending["process"] != processToken,
-           defaults.string(forKey: cpuOnlySystemKey) != system {
-            defaults.set(system, forKey: cpuOnlySystemKey)
-            plog("⚠️ WordAlign: previous bundled model load aborted on \(system); falling back to cpuOnly")
-        }
-        let useCPUOnly = defaults.string(forKey: cpuOnlySystemKey) == system
-        defaults.set(["system": system, "process": processToken], forKey: pendingLoadKey)
-        return useCPUOnly ? .cpuOnly : .all
-        #endif
-    }
-
-    private static func endLoadGuard() {
-        #if !os(tvOS)
-        let defaults = UserDefaults.standard
-        guard (defaults.dictionary(forKey: pendingLoadKey) as? [String: String])?["process"] == processToken else {
-            return
-        }
-        defaults.removeObject(forKey: pendingLoadKey)
-        #endif
     }
 
     private static func copyFrameProbs(
@@ -278,9 +327,9 @@ actor BundledLyricAlignerService {
             for f in 0..<validFrames {
                 let row = f * frameStride
                 let dst = f * 3
-                destination[dst] = decodeFloat16(base[row])
-                destination[dst + 1] = decodeFloat16(base[row + classStride])
-                destination[dst + 2] = decodeFloat16(base[row + 2 * classStride])
+                destination[dst] = WordLyricsCoreMLGuardPolicy.decodeFloat16(base[row])
+                destination[dst + 1] = WordLyricsCoreMLGuardPolicy.decodeFloat16(base[row + classStride])
+                destination[dst + 2] = WordLyricsCoreMLGuardPolicy.decodeFloat16(base[row + 2 * classStride])
             }
         default:
             for f in 0..<validFrames {
@@ -290,29 +339,6 @@ actor BundledLyricAlignerService {
                     destination[dst + c] = array[idx.map(NSNumber.init)].floatValue
                 }
             }
-        }
-    }
-
-    private static func decodeFloat16(_ bits: UInt16) -> Float {
-        let sign = UInt32(bits & 0x8000) << 16
-        let exp = Int((bits >> 10) & 0x1F)
-        let mant = UInt32(bits & 0x03FF)
-        if exp == 0 {
-            if mant == 0 { return Float(bitPattern: sign) }
-            var m = mant
-            var e = -14
-            while (m & 0x0400) == 0 {
-                m <<= 1
-                e -= 1
-            }
-            m &= 0x03FF
-            let fExp = UInt32(e + 127) << 23
-            return Float(bitPattern: sign | fExp | (m << 13))
-        } else if exp == 31 {
-            return Float(bitPattern: sign | 0x7F80_0000 | (mant << 13))
-        } else {
-            let fExp = UInt32(exp - 15 + 127) << 23
-            return Float(bitPattern: sign | fExp | (mant << 13))
         }
     }
 }
