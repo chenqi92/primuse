@@ -139,13 +139,13 @@ struct SourceConnectionRouteStrip: View {
     }
 
     private func routeSegment(_ candidate: SourceConnectionCandidate) -> some View {
+        let effectiveActive = LocalRouteRejectionProjection.effectiveActiveRoute(activeKind, for: source.id)
         let effectiveLastSuccessful: SourceConnectionCandidateKind? =
             (lastSuccessfulKind == .localAddress && LocalRouteRejectionProjection.suppressesUnconfirmedLocalRoute(for: source.id))
-            ? nil
-            : lastSuccessfulKind
+            ? nil : lastSuccessfulKind
         let presentation = SourceConnectionRoutePresentationState.resolve(
             candidate: candidate.kind,
-            active: activeKind,
+            active: effectiveActive,
             lastSuccessful: effectiveLastSuccessful
         )
         let isActive = presentation == .active
@@ -1006,13 +1006,9 @@ struct SourcesContentView: View {
         .listSectionSpacing(14)
         #endif
         .serverCatalogPullToRefresh()
+        .refreshingAdaptiveSourceRoutes(sources: sources)
         .task(id: sources.map(\.id).joined(separator: ",")) {
-            // 后台逐源算磁盘占用, 一次性重建字典(顺带清掉已删源的残留键)。
-            // diskUsage 内部走后台枚举, 不卡主线程。只让源列表结构变化触发；
-            // 扫描期间 songCount 会高频变化，把它放进 task id 会反复取消并
-            // 重启整轮磁盘枚举，正是大库来源页滚动卡顿的一部分。
-            // 和点进去那一页右上角的「本机占用」同一个口径(含离线下载);
-            // 本机导入的源算的是导入进来的歌本身。
+            // 后台逐源算磁盘占用, 一次性重建字典(顺带清掉已删源的残留键); 仅随源列表结构变化触发。
             var sizes: [String: Int64] = [:]
             for source in sources {
                 guard let size = await SourcePageCatalog.storageUsage(

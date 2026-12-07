@@ -1748,6 +1748,7 @@
 		6BC4E05FA00815E72844501B /* TVSourceHTTPFailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC17EF2394EFD45DE69246A0 /* TVSourceHTTPFailureTests.swift */; };
 		6BCCAEF923D3E723E9EB3563 /* MacSongTableLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01ACB48074C4FBB9A9A9561B /* MacSongTableLayout.swift */; };
 		6BD1C7F83B80EF5C35376167 /* PrimuseApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE13E2DA7798D1EB66AAB221 /* PrimuseApp.swift */; };
+		6BF03B66629DC7B2EC2F9784 /* SourceManager+AdaptiveRouteRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 121E8A9FDFE4AA4A6942B996 /* SourceManager+AdaptiveRouteRefresh.swift */; };
 		6C02AAE54BA462336400CE7D /* WatchOfflineMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ADFA7021944251BFFBF8042 /* WatchOfflineMedia.swift */; };
 		6C03104D9FB6DC24E389421B /* TVSnapshotRowSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C7AA7CCA81AD3F717DE3423 /* TVSnapshotRowSelection.swift */; };
 		6C2879FCBAD6C54C9C0C2B6C /* ThemeColorSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F805E78BE07CA73C5056348 /* ThemeColorSettingsView.swift */; };
@@ -2753,6 +2754,7 @@
 		A9AAB6245BE8DBF2DD0A9339 /* LyricPosterMotionEffect.swift in Sources */ = {isa = PBXBuildFile; fileRef = C393F1C1124632376ABC1754 /* LyricPosterMotionEffect.swift */; };
 		A9CC6304958A5E2DE2E3200B /* TVConnectorLister.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D79AFA55D7CD3FD669E5EC6 /* TVConnectorLister.swift */; };
 		A9DD7317C287D195447D9579 /* CloudTokenManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = C28F9B371297DF55837BAB92 /* CloudTokenManager.swift */; };
+		AA01E912B50121BAB4186504 /* SourceManager+AdaptiveRouteRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 121E8A9FDFE4AA4A6942B996 /* SourceManager+AdaptiveRouteRefresh.swift */; };
 		AA1A704899024591BC1F670F /* TVAISettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE3348D035AA49E20E9D6767 /* TVAISettingsView.swift */; };
 		AA24BD939DE106286EF9412B /* ID3GenreNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0682DDAB3739A88F3F94046C /* ID3GenreNames.swift */; };
 		AA3D32165BF96C06EEDF1A1B /* UPnPBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6034E45EAB5EDE327A29E399 /* UPnPBrowserView.swift */; };
@@ -4640,6 +4642,7 @@
 		11600D843C3681F87A75F59B /* MusicVideoStreamingLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicVideoStreamingLoader.swift; sourceTree = "<group>"; };
 		11AA32A433C05D1E2F233D17 /* ServerCertificateTrustPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerCertificateTrustPolicy.swift; sourceTree = "<group>"; };
 		11DEA8517544A03B01C49B15 /* ScrapeApplyPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrapeApplyPolicy.swift; sourceTree = "<group>"; };
+		121E8A9FDFE4AA4A6942B996 /* SourceManager+AdaptiveRouteRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SourceManager+AdaptiveRouteRefresh.swift"; sourceTree = "<group>"; };
 		12380942BB52BE0C400C2885 /* AppleMusicLibraryAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMusicLibraryAPI.swift; sourceTree = "<group>"; };
 		12604AB34F9E270AB4A330C2 /* AudioCalibrationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCalibrationView.swift; sourceTree = "<group>"; };
 		128F97B910573229B86FAD8A /* CachedArtworkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CachedArtworkView.swift; sourceTree = "<group>"; };
@@ -7968,6 +7971,7 @@
 				D683AC5F81DFCF691D47F935 /* SourceDiagnosticCheck.swift */,
 				45C22436A1CD2EB078E9F97A /* SourceErrors.swift */,
 				2749C2730EE3A6AB4EEFE3FE /* SourceManager.swift */,
+				121E8A9FDFE4AA4A6942B996 /* SourceManager+AdaptiveRouteRefresh.swift */,
 				D801A191FFA30295769C0987 /* SourceManager+CatalogPages.swift */,
 				7A880D07760FAE43918A5FC6 /* SourceManager+CloudBackedLocalSources.swift */,
 				170EC191D1D7C0451AF7321D /* SourceManager+CompanionAssetPlanning.swift */,
@@ -14091,6 +14095,7 @@
 				5D3EB21EF9471FCB4A1376D0 /* SourceFilesView.swift in Sources */,
 				EEFD85D2B9680A257ABE7FEB /* SourceFolderActions.swift in Sources */,
 				942408C68362C722CA40D855 /* SourceLocalRemovalsView.swift in Sources */,
+				6BF03B66629DC7B2EC2F9784 /* SourceManager+AdaptiveRouteRefresh.swift in Sources */,
 				2030782446917A601824717A /* SourceManager+CatalogPages.swift in Sources */,
 				1CAA034D2CA0CF831DD010DB /* SourceManager+CloudBackedLocalSources.swift in Sources */,
 				DAC7B597C18A753FC8E31408 /* SourceManager+CompanionAssetPlanning.swift in Sources */,
@@ -15610,6 +15615,7 @@
 				4EEEBADFF1C1E50721C25869 /* SourceFilesView.swift in Sources */,
 				E09E25EA2FFE08B8E44A0D7D /* SourceFolderActions.swift in Sources */,
 				FCB6DB3172D34F677925F5D2 /* SourceLocalRemovalsView.swift in Sources */,
+				AA01E912B50121BAB4186504 /* SourceManager+AdaptiveRouteRefresh.swift in Sources */,
 				FF122E0C48FE8AC40D416556 /* SourceManager+CatalogPages.swift in Sources */,
 				D62D37DDC4A2CBC7080FF958 /* SourceManager+CloudBackedLocalSources.swift in Sources */,
 				CFD3DE2F74CD3FECF27E311B /* SourceManager+CompanionAssetPlanning.swift in Sources */,

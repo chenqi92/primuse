@@ -353,4 +353,47 @@ struct SourceRouteMemoryTests {
         await runtime.invalidate(sourceID: "nas")
         #expect(await !runtime.isLocalRouteRejected(for: "nas", now: now.addingTimeInterval(1)))
     }
+
+    @Test func fingerprintObservationDeduplicatesMonitorsAndDetectsSameGatewaySSIDSwitch() async {
+        let runtime = SourceConnectionRuntime()
+        let homeCondition = SourceRoutePathCondition(interfaceClass: .directLocal)
+        let homeFingerprint = SourceNetworkPathFingerprint(
+            status: "satisfied",
+            interfaces: ["wifi:en0"],
+            gateways: ["192.168.1.1"],
+            supportsIPv4: true,
+            supportsIPv6: true,
+            isExpensive: false,
+            isConstrained: false,
+            usedInterfaceTypes: [.wifi],
+            localIPv4Addresses: [0xC0A8_0132]
+        )
+        let initialGeneration = await runtime.routeGeneration()
+        await runtime.observeNetworkPath(fingerprint: homeFingerprint, condition: homeCondition)
+        // First ever fingerprint establishes baseline without incrementing generation.
+        #expect(await runtime.routeGeneration() == initialGeneration)
+
+        // Second monitor reporting the exact same fingerprint does not reset active routes.
+        await runtime.record(.localAddress, for: "nas")
+        await runtime.observeNetworkPath(fingerprint: homeFingerprint, condition: homeCondition)
+        #expect(await runtime.routeGeneration() == initialGeneration)
+        #expect(await runtime.activeKind(for: "nas") == .localAddress)
+
+        // Switching to another Wi-Fi that also uses 192.168.1.1 as gateway but assigns a different IPv4
+        // address advances routeGeneration once and clears the stale active LAN route.
+        let officeFingerprint = SourceNetworkPathFingerprint(
+            status: "satisfied",
+            interfaces: ["wifi:en0"],
+            gateways: ["192.168.1.1"],
+            supportsIPv4: true,
+            supportsIPv6: true,
+            isExpensive: false,
+            isConstrained: false,
+            usedInterfaceTypes: [.wifi],
+            localIPv4Addresses: [0xC0A8_0180]
+        )
+        await runtime.observeNetworkPath(fingerprint: officeFingerprint, condition: homeCondition)
+        #expect(await runtime.routeGeneration() == initialGeneration &+ 1)
+        #expect(await runtime.activeKind(for: "nas") == nil)
+    }
 }

@@ -3851,8 +3851,7 @@ final class SourceManager {
     ) {
         let initialCacheScopeState = Self.loadInitialAudioCacheScopeState()
         self.recordedAudioCacheScopeSignatures = initialCacheScopeState.signatures
-        self.recordedAudioCacheCredentialScopeSignatures =
-            initialCacheScopeState.credentialSignatures
+        self.recordedAudioCacheCredentialScopeSignatures = initialCacheScopeState.credentialSignatures
         self.legacyAudioCacheAdoptionSourceIDs = initialCacheScopeState.legacyAdoptionSourceIDs
         self.needsLegacyAudioCacheAdoptionDiscovery = initialCacheScopeState.needsLegacyDiscovery
         self.audioCacheScopeStateAwaitingRead = initialCacheScopeState.awaitingRead
@@ -3894,8 +3893,6 @@ final class SourceManager {
     /// 上一轮转换的结果, 设置页拿它显示「已转换 N 首, 省下 X」。
     private(set) var lastOfflineCompactionSweepResult: OfflineCompactionSweepProgress?
     @ObservationIgnored private var offlineCompactionSweepTask: Task<Void, Never>?
-
-
     @ObservationIgnored private var playingArtworkRefreshTask: Task<Void, Never>?
 }
 
@@ -9006,6 +9003,7 @@ extension SourceManager {
         if next.isGlobalOffline || !next.offlineSourceIDs.isEmpty {
             cancelBackgroundAudioCaching(keeping: [])
         }
+        if !next.isGlobalOffline { scheduleAdaptiveRouteRefreshIfNeeded(forceUnresolvedRecheck: true) }
         plog("✈️ Offline mode updated (\(reason)) global=\(next.isGlobalOffline) perSource=\(next.offlineSourceIDs.count)")
         onPlaybackSourceAvailabilityChange?()
     }
@@ -15912,10 +15910,10 @@ extension SourceManager {
             }
         }
         observePlaybackNetworkPath()
-        // Before the first path arrives there is nothing to key a verdict to;
-        // that first callback starts the pass instead.
+        // Before the first path arrives there is nothing to key a verdict to; that first callback starts the pass instead.
         if NetworkMonitor.shared.hasDeterminedPath {
             schedulePlaybackAvailabilityPathPass()
+            scheduleAdaptiveRouteRefreshIfNeeded()
         }
     }
 
@@ -15970,15 +15968,18 @@ extension SourceManager {
     }
 
     private func observePlaybackNetworkPath() {
-        withObservationTracking {
-            _ = NetworkMonitor.shared.pathGeneration
-        } onChange: { [weak self] in
+        withObservationTracking { _ = NetworkMonitor.shared.pathGeneration } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.isMonitoringPlaybackSourceAvailability else { return }
+                self.handleObservedNetworkPathChangeForAdaptiveRoutes()
                 self.schedulePlaybackAvailabilityPathPass()
                 self.observePlaybackNetworkPath()
             }
         }
+    }
+
+    func clearActiveConnectionRoutesForNetworkChange() {
+        if !activeConnectionRoutes.isEmpty { activeConnectionRoutes.removeAll() }
     }
 
     /// Path callbacks arrive in bursts and can precede a usable route. A probe
@@ -18243,15 +18244,13 @@ extension SourceManager {
             currentOwner: connectionRouteOwners[sourceID]
         ) else { return }
         if let kind {
-            if kind == .localAddress { LocalRouteRejectionProjection.shared.clear(sourceID: sourceID) }
-            // 路由没换就别写。Observation 不比较新旧值, 而音乐源卡片读着这两张
-            // 表 —— 一轮扫描里连接器反复报同一条路由, 照写就会让整张来源列表
-            // 一次次重建。
-            guard activeConnectionRoutes[sourceID] != kind
-                || lastSuccessfulConnectionRoutes[sourceID] != kind else { return }
+            LocalRouteRejectionProjection.shared.noteActiveRoute(kind, sourceID: sourceID)
+            // 路由没换就别写。Observation 不比较新旧值, 而音乐源卡片读着这两张表 —— 一轮扫描里连接器反复报同一条路由, 照写会让整张来源列表一次次重建。
+            guard activeConnectionRoutes[sourceID] != kind || lastSuccessfulConnectionRoutes[sourceID] != kind else { return }
             activeConnectionRoutes[sourceID] = kind
             lastSuccessfulConnectionRoutes[sourceID] = kind
         } else {
+            LocalRouteRejectionProjection.shared.noteActiveRoute(nil, sourceID: sourceID)
             guard activeConnectionRoutes[sourceID] != nil else { return }
             activeConnectionRoutes.removeValue(forKey: sourceID)
         }

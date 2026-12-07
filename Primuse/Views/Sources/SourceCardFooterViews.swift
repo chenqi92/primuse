@@ -106,3 +106,45 @@ struct SourceAutoRefreshCapsule: View {
         .accessibilityValue(Text(verbatim: isOn ? interval : String(localized: "source_card_metric_off")))
     }
 }
+
+/// 停留在音乐源列表时监听网络代次与前台激活,无需点进卡片即自动刷新多线路音乐源的内网/公网状态。
+private struct AdaptiveSourceRoutesRefreshModifier: ViewModifier {
+    let sources: [MusicSource]
+
+    @Environment(SourceManager.self) private var sourceManager
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var triggerToken: String {
+        let items = sources.map { source in
+            "\(source.id):\(source.isEnabled):\(sourceManager.isSourceManuallyOffline(source))"
+        }.joined(separator: ",")
+        return "\(NetworkMonitor.shared.pathGeneration)|\(items)"
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                sourceManager.scheduleAdaptiveRouteRefreshIfNeeded(sources: sources)
+            }
+            .onChange(of: NetworkMonitor.shared.pathGeneration) { _, _ in
+                sourceManager.handleObservedNetworkPathChangeForAdaptiveRoutes()
+            }
+            .onChange(of: triggerToken) { _, _ in
+                sourceManager.scheduleAdaptiveRouteRefreshIfNeeded(sources: sources)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    sourceManager.scheduleAdaptiveRouteRefreshIfNeeded(
+                        sources: sources,
+                        forceUnresolvedRecheck: true
+                    )
+                }
+            }
+    }
+}
+
+extension View {
+    func refreshingAdaptiveSourceRoutes(sources: [MusicSource]) -> some View {
+        modifier(AdaptiveSourceRoutesRefreshModifier(sources: sources))
+    }
+}

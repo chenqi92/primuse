@@ -255,10 +255,7 @@ struct MacSourcesView: View {
                         }
                     }
 
-                    MacSourceWaterfallLayout(
-                        minimumColumnWidth: 440,
-                        spacing: PMSpace.m14
-                    ) {
+                    MacSourceWaterfallLayout(minimumColumnWidth: 440, spacing: PMSpace.m14) {
                         ForEach(sources, id: \.id) { source in
                             sourceCard(source)
                                 .pmCard(cornerRadius: PMRadius.l)
@@ -272,6 +269,7 @@ struct MacSourcesView: View {
                 .padding(.bottom, 80)
             }
             .background(PMColor.bg.ignoresSafeArea())
+            .refreshingAdaptiveSourceRoutes(sources: sources)
             .onAppear { appleMusic.refreshAuthorizationStatus() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { appleMusic.refreshAuthorizationStatus() }

@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -157,6 +158,136 @@ final class NonNASWiFiAnd115RegressionTests: XCTestCase {
         XCTAssertFalse(projection.isRejected(sourceID: "nas-1", networkGeneration: 8))
         projection.clear(sourceID: "nas-1")
         XCTAssertFalse(projection.isRejected(sourceID: "nas-1", networkGeneration: 7))
+    }
+
+    func testSourceListAutomaticallySwitchesDisplayedRouteAcrossNetworksWithoutCardTap() async throws {
+        let lanListener = try LoopbackTCPAcceptServer()
+        let wanListener = try LoopbackTCPAcceptServer()
+        defer {
+            lanListener.stop()
+            wanListener.stop()
+        }
+        let lanPort = try await lanListener.start()
+        let wanPort = try await wanListener.start()
+
+        let lanReachable = LockedFlag(true)
+        let source = MusicSource(
+            id: "auto-switch-\(UUID().uuidString)",
+            name: "Home Navidrome",
+            type: .navidrome,
+            connectionConfiguration: SourceConnectionConfiguration(
+                localEndpoint: SourceConnectionEndpoint(host: "127.0.0.1", port: Int(lanPort), useSsl: false),
+                publicEndpoint: SourceConnectionEndpoint(host: "127.0.0.1", port: Int(wanPort), useSsl: false),
+                remoteAccessMode: .direct
+            )
+        )
+        let manager = SourceManager(
+            sourcesProvider: { [source] },
+            connectorFactory: { projected in
+                RouteSwitchStubConnector(
+                    sourceID: projected.id,
+                    isLocalCandidate: projected.port == Int(lanPort),
+                    lanServiceReachable: lanReachable
+                )
+            }
+        )
+
+        // 1. 家中 Wi-Fi:音乐源列表自动探测并展示「内网直连」。
+        await SourceConnectionRuntime.shared.observeNetworkPath(prefersLocalNetwork: true, pathChanged: true)
+        await manager.refreshAdaptiveConnectionRoutesNow(sources: [source])
+        XCTAssertEqual(manager.activeConnectionRoutes[source.id], .localAddress)
+        XCTAssertEqual(LocalRouteRejectionProjection.displayedRoute(for: source, in: manager)?.kind, .localAddress)
+
+        // 2. 切换到非 NAS Wi-Fi(即便 TCP 端口被同网段设备/代理应答,应用层校验不通过):
+        //    无需点击卡片,自动重探并切换到「公网直连」。
+        lanReachable.set(false)
+        NetworkMonitor.shared.simulatePathGenerationBumpForTesting()
+        // 网络刚变、重探尚未完成的那一帧,旧代次的 active 内网已不再冒充当前线路。
+        XCTAssertNil(LocalRouteRejectionProjection.effectiveActiveRoute(
+            manager.activeConnectionRoutes[source.id],
+            for: source.id
+        ))
+        manager.clearActiveConnectionRoutesForNetworkChange()
+        await SourceConnectionRuntime.shared.observeNetworkPath(prefersLocalNetwork: true, pathChanged: true)
+        await manager.refreshAdaptiveConnectionRoutesNow(sources: [source])
+        XCTAssertEqual(manager.activeConnectionRoutes[source.id], .publicAddress)
+        XCTAssertEqual(LocalRouteRejectionProjection.displayedRoute(for: source, in: manager)?.kind, .publicAddress)
+
+        // 3. 重新回到家中 NAS Wi-Fi:无需点击卡片,再次自动切回「内网直连」。
+        lanReachable.set(true)
+        NetworkMonitor.shared.simulatePathGenerationBumpForTesting()
+        manager.clearActiveConnectionRoutesForNetworkChange()
+        await SourceConnectionRuntime.shared.observeNetworkPath(prefersLocalNetwork: true, pathChanged: true)
+        await manager.refreshAdaptiveConnectionRoutesNow(sources: [source])
+        XCTAssertEqual(manager.activeConnectionRoutes[source.id], .localAddress)
+        XCTAssertEqual(LocalRouteRejectionProjection.displayedRoute(for: source, in: manager)?.kind, .localAddress)
+    }
+}
+
+private actor RouteSwitchStubConnector: MusicSourceConnector {
+    let sourceID: String
+    private let isLocalCandidate: Bool
+    private let lanServiceReachable: LockedFlag
+
+    init(sourceID: String, isLocalCandidate: Bool, lanServiceReachable: LockedFlag) {
+        self.sourceID = sourceID
+        self.isLocalCandidate = isLocalCandidate
+        self.lanServiceReachable = lanServiceReachable
+    }
+
+    func connect() async throws {
+        if isLocalCandidate, !lanServiceReachable.value {
+            throw URLError(.cannotConnectToHost)
+        }
+    }
+
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+}
+
+private final class LoopbackTCPAcceptServer: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "com.primuse.tests.loopback-tcp")
+
+    init() throws {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        self.listener = try NWListener(using: params)
+    }
+
+    func start() async throws -> UInt16 {
+        try await withCheckedThrowingContinuation { continuation in
+            let settled = LockedFlag(false)
+            listener.newConnectionHandler = { connection in
+                connection.start(queue: self.queue)
+            }
+            listener.stateUpdateHandler = { [weak listener] state in
+                switch state {
+                case .ready:
+                    guard !settled.value else { return }
+                    settled.set(true)
+                    if let port = listener?.port?.rawValue, port > 0 {
+                        continuation.resume(returning: port)
+                    } else {
+                        continuation.resume(throwing: URLError(.cannotConnectToHost))
+                    }
+                case .failed(let error):
+                    guard !settled.value else { return }
+                    settled.set(true)
+                    continuation.resume(throwing: error)
+                default:
+                    break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        listener.cancel()
     }
 }
 

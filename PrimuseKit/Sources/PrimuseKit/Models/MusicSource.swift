@@ -1643,6 +1643,7 @@ public actor SourceConnectionRuntime {
     private var localHandshakeFailureCounts: [String: Int] = [:]
     private var localHandshakeBackoffUntil: [String: Date] = [:]
     private var observedCondition: SourceRoutePathCondition?
+    private var observedFingerprint: SourceNetworkPathFingerprint?
     private var generation: UInt64 = 0
 
     public init() {
@@ -1803,13 +1804,14 @@ public actor SourceConnectionRuntime {
         rejectedLocalSources[sourceID] = now.addingTimeInterval(interval)
     }
 
-    /// Receives the interface preference from the same NWPath that invalidates
-    /// route memory, so route ordering cannot briefly use a stale Wi-Fi/cellular
-    /// value from a second monitor.
-    public func observeNetworkPath(
-        condition: SourceRoutePathCondition,
-        pathChanged: Bool
-    ) {
+    /// Deduplicates path observations across monitors by fingerprint so only a material change advances generation once.
+    public func observeNetworkPath(fingerprint: SourceNetworkPathFingerprint, condition: SourceRoutePathCondition) {
+        let transition = SourceNetworkPathFingerprint.transition(from: observedFingerprint, to: fingerprint)
+        observedFingerprint = fingerprint
+        observeNetworkPath(condition: condition, pathChanged: transition == .changed)
+    }
+
+    public func observeNetworkPath(condition: SourceRoutePathCondition, pathChanged: Bool) {
         observedCondition = condition
         guard pathChanged else { return }
         activeKinds.removeAll()
@@ -1863,39 +1865,20 @@ private final class SourceConnectionNetworkObserver: @unchecked Sendable {
 
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "com.primuse.connection-routes.network")
-    private let lock = NSLock()
-    private var lastFingerprint: SourceNetworkPathFingerprint?
 
     private init() {
-        monitor.pathUpdateHandler = { [weak self] path in
-            self?.handle(path)
-        }
+        monitor.pathUpdateHandler = { [weak self] path in self?.handle(path) }
         monitor.start(queue: queue)
     }
 
     private func handle(_ path: NWPath) {
-        // Only a material change (interfaces, gateways, address families,
-        // cost) is a new network. Repeated callbacks for the same path used to
-        // wipe every route verdict every few seconds.
-        let fingerprint = SourceNetworkPathFingerprint(path: path)
-        lock.lock()
-        let transition = SourceNetworkPathFingerprint.transition(from: lastFingerprint, to: fingerprint)
-        lastFingerprint = fingerprint
-        lock.unlock()
-        let pathChanged = transition == .changed
-
-        // Interface types cannot tell a tunnel that reaches the user's NAS from
-        // one that does not, so the condition is carried whole and the router
-        // proves the routes by probing them concurrently.
-        let condition = SourceRoutePathCondition(path: path)
-        // Do not collapse two Wi-Fi paths merely because both are unmetered
-        // IPv4: moving from one WLAN to another changes the gateways, and the
-        // next operation must prove the LAN service again.
+        // Include interface addresses so switching between two Wi-Fi networks that share a common
+        // gateway (such as 192.168.1.1) still invalidates stale LAN verdicts and re-proves routes.
+        let interfaces = SourceInterfaceAddressSummary.currentInterfaces()
+        let fingerprint = SourceNetworkPathFingerprint(path: path, interfaceAddresses: interfaces)
+        let condition = SourceRoutePathCondition(path: path, interfaceAddresses: interfaces)
         Task {
-            await SourceConnectionRuntime.shared.observeNetworkPath(
-                condition: condition,
-                pathChanged: pathChanged
-            )
+            await SourceConnectionRuntime.shared.observeNetworkPath(fingerprint: fingerprint, condition: condition)
         }
     }
 }
