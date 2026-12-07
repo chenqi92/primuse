@@ -192,6 +192,35 @@ final class EmbeddedLyricsFieldWriteTests: XCTestCase {
         return data.subdata(in: 0..<offset)
     }
 
+    func testIndependentFeaturingAndPersonnelTagsRefreshArtistPages() async throws {
+        let url = try makeFLAC()
+        _ = try await EmbeddedMetadataWriter.writeAndVerify(
+            EmbeddedMetadataEdits(tags: nil, coverData: nil, lyrics: .set("[00:00.00]Intro")), to: url
+        )
+        let primary = try appendingComment("ARTIST", "Dios/シグナルP", to: Data(contentsOf: url))
+        let featuring = try appendingComment("FEATURING", "Guest", to: primary)
+        try appendingComment("PERSONNEL", "Guest - Vocals", to: featuring).write(to: url)
+        let service = MetadataService()
+        let bare = Song(id: "track", title: "Track (Live)", duration: 0, fileFormat: .flac, filePath: url.lastPathComponent, sourceID: "files")
+        let tagged = await service.loadMetadata(for: url, allowOnlineFetch: false, discoverSidecars: false)
+        var song = MetadataBackfillService.mergeSong(bare: bare, metadata: tagged, restrictsToBareRows: true, sourceFileName: url.lastPathComponent)
+        LibraryGroupingReference.fillDerivedIDs(&song, unknownArtist: "Unknown")
+        let catalog = try LibraryCatalog(path: directory.appendingPathComponent("credits.sqlite").path)
+        defer { catalog.close() }
+        try catalog.apply(upserts: [song])
+        let guestID = LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("Guest"))
+        XCTAssertEqual(try catalog.artistSongRowList(artistID: guestID).rowids.count, 1)
+        XCTAssertEqual(song.artistName, "Dios/シグナルP")
+        XCTAssertEqual(song.contentMetadata?.artistCredits, [.init(name: "Guest", role: "Featuring"), .init(name: "Guest", role: "Vocals")])
+        try primary.write(to: url)
+        let cleared = await service.loadMetadata(for: url, allowOnlineFetch: false, discoverSidecars: false)
+        let refreshed = MetadataBackfillService.mergeSong(bare: song, metadata: cleared, restrictsToBareRows: true, sourceFileName: url.lastPathComponent)
+        XCTAssertFalse(MusicLibrary.sharesGroupingInputs(song, refreshed))
+        try catalog.apply(upserts: [refreshed])
+        XCTAssertTrue(try catalog.artistSongRowList(artistID: guestID).rowids.isEmpty)
+        XCTAssertEqual(refreshed.contentMetadata?.artistCredits, [])
+    }
+
     func testReplacingTheVersionInUseKeepsTheOtherFLACOriginal() async throws {
         let url = try makeFLAC()
         let other = "[00:01.00]Copper harbor\n[00:02.00]Copper bell"

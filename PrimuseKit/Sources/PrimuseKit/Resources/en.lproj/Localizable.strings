@@ -252,21 +252,23 @@
 "ext.tv.sources.eyebrow"                   = "Music Sources";
 "ext.tv.sources.title"                     = "Music Sources · %d";
 "ext.tv.sources.emptyTitle"                = "No Music Sources Yet";
-"ext.tv.sources.emptyBody"                 = "Scan the QR code to securely transfer a complete library from iPhone over the local network. SMB, Feiniu Music, and DaoLiYu can also be added and scanned directly on Apple TV.";
+"ext.tv.sources.emptyBody"                 = "Add a NAS, media server, or cloud drive right on this Apple TV—most cloud drives sign in by scanning a code with your phone. Or scan the QR code on the right with iPhone to bring over its library, sources, and sign-ins in one go.";
 "ext.tv.sources.addSource"                 = "Add a Source";
 "ext.tv.sources.removeTitle"               = "Remove Source?";
 "ext.tv.sources.remove"                    = "Remove";
 "ext.tv.sources.cancel"                    = "Cancel";
-"ext.tv.sources.removeBody"                = "“%@” will be removed from Apple TV. It remains authoritative on iPhone / Mac — delete it there to remove it completely.";
+"ext.tv.sources.removeBody"                = "“%@” will be removed from this Apple TV and moved to Recently Deleted, where you can restore it anytime. The source on your iPhone and Mac is not affected.";
 "ext.tv.sources.testConnection"            = "Test Connection";
 "ext.tv.sources.ok"                        = "OK";
 "ext.tv.sources.scanTitle"                 = "Transfer Library from iPhone";
 "ext.tv.sources.scanBody1"                 = "Scan this code with iPhone to securely send Primuse’s current library, sources, and required credentials to this Apple TV over the local network.";
-"ext.tv.sources.scanBody2"                 = "For sources Apple TV cannot scan itself—including cloud drives and most media servers—add and scan them on iPhone or Mac first, then transfer or sync the completed library.";
+"ext.tv.sources.scanBody2"                 = "No transfer needed: NAS, media servers, and cloud drives can also be added right on this Apple TV, and most cloud drives sign in by scanning a code with your phone.";
 "ext.tv.sources.typeSongs"                 = "%1$@ · %2$@ songs";
 "ext.tv.sources.enable"                    = "Enable";
 "ext.tv.sources.disable"                   = "Disable";
 "ext.tv.sources.enterCredentials"          = "Enter Credentials";
+"ext.tv.sources.signInAgain" = "Sign In Again";
+"ext.tv.sources.signInAgainBody" = "This Apple TV will use the new sign-in for this cloud drive on its own. Your library, scanned folders, and play history stay as they are, and the sign-in on your iPhone and Mac is not affected.";
 "ext.tv.sources.removeFromTV"              = "Remove from Apple TV";
 "ext.tv.sources.tag.noCredentials"         = "No Credentials";
 "ext.tv.sources.tag.needsRelay"            = "Needs iPhone Relay";
@@ -285,13 +287,13 @@
 "ext.tv.sources.cred.clearLocal"           = "Clear Local Credentials";
 
 // tvOS — Components
-"ext.tv.components.emptySubtitle"          = "Sync your library from iPhone or Mac to see your music here";
+"ext.tv.components.emptySubtitle"          = "Add a source on the Sources page, or sync your library from iPhone or Mac, to see your music here";
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "“%@” can’t play directly on Apple TV yet (phone / computer only)";
-"ext.tv.playback.missingCredential"        = "Missing credentials for “%@” — sign in on your phone with iCloud Keychain on";
+"ext.tv.playback.missingCredential"        = "No sign-in for “%@” — press and hold it on the Sources page to sign in, or send it from iPhone by scanning the code";
 "ext.tv.playback.songNotFound"             = "Song not found in the library";
-"ext.tv.playback.authFailed"               = "Authentication failed — re-sign in to this source on your phone";
+"ext.tv.playback.authFailed"               = "Sign-in expired — on the Sources page, press and hold this source to sign in again or edit the connection";
 "ext.tv.playback.httpError"                = "Server returned HTTP %d";
 "ext.tv.playback.cannotBuildURL"           = "Couldn’t build a playback URL";
 "ext.tv.playback.relayUnavailable"         = "This source needs iPhone relay — keep Primuse open on your phone, on the same Wi-Fi as the Apple TV";
@@ -315,7 +317,7 @@
 "ext.tv.topShelf.library"                  = "Library";
 "ext.tv.test.resultBody"                   = "“%1$@”\n%2$@";
 "ext.tv.sources.addOnTV"                  = "Add on Apple TV";
-"ext.tv.sources.recycleBin"               = "Recycle Bin";
+"ext.tv.sources.recycleBin"               = "Recently Deleted";
 "ext.tv.sources.confirmCode"              = "Confirmation Code";
 "ext.tv.sources.confirmCodeHint"          = "Confirm that the same short code appears on your phone before sending.";
 "ext.tv.sources.editConnection"           = "Edit Connection";
@@ -470,7 +472,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "This station is no longer in your list.";
 "ext.tv.radio.stationCount.one" = "1 station";
 "ext.tv.radio.playlistCleartext" = "This station's playlist link uses plain HTTP and wasn't allowed, so Apple TV didn't fetch it. Play the station again to allow it, or use the direct stream address or an https link.";
-"ext.tv.home.emptyWithRadio" = "Sync your library from iPhone or Mac to see your music here, or add internet radio stations directly.";
+"ext.tv.home.emptyWithRadio" = "Add a source on the Sources page, or sync your library from iPhone or Mac, to see your music here. You can also add internet radio stations directly.";
 
 // MARK: - Source labels and localized runtime errors
 "src.category.protocol" = "Protocol";
@@ -538,10 +540,10 @@
 "ext.tv.error.fnMusicRange" = "The Feiniu Music range response is invalid: %@";
 "ext.tv.sources.add.step1" = "Add Source · Step 1";
 "ext.tv.sources.chooseType" = "Choose a Service Type";
-"ext.tv.sources.chooseTypeBody" = "Apple TV can build a library directly from SMB, Feiniu Music, and DaoLiYu · other providers must be added and scanned on iPhone or Mac first";
+"ext.tv.sources.chooseTypeBody" = "NAS, media servers, and cloud drives can all be added and scanned right on Apple TV. Cloud drives sign in by scanning a code with your phone or entering a token, as prompted.";
 "ext.tv.sources.discovered" = "Discovered on the Local Network";
 "ext.tv.sources.allTypes" = "All Types";
-"ext.tv.sources.chooseTypeFooter" = "◯ Menu to go back · Only sources Apple TV can scan locally are selectable here";
+"ext.tv.sources.chooseTypeFooter" = "◯ Menu to go back";
 "ext.tv.sources.form.share" = "Share Name";
 "ext.tv.sources.form.exportPath" = "Export Path";
 "ext.tv.sources.form.basePath" = "Base Path (Optional)";
@@ -566,6 +568,10 @@
 "ext.tv.sources.recycleTitle" = "Recently Deleted";
 "ext.tv.sources.recycleEmpty" = "There are no recently deleted music sources.";
 "ext.tv.sources.restore" = "Restore";
+"ext.tv.sources.recycleExplanation" = "Sources removed from this Apple TV, and sources deleted on your other devices, are kept here. Select one to restore it.";
+"ext.tv.sources.recycleRemovedHere" = "Removed from this Apple TV";
+"ext.tv.sources.recycleDeletedElsewhere" = "Deleted on another device";
+"ext.tv.sources.clearAllMessage" = "This permanently removes %d sources from this Apple TV, along with their songs and sign-in information on this Apple TV. This cannot be undone. Original media at the sources is not deleted, and your iPhone and Mac are not affected.";
 "ext.tv.search.clear" = "Clear";
 "ext.tv.scan.fullLibrary" = "%@ · Full Library";
 "ext.tv.scan.serverCatalogTitle" = "Scan the Server Music Library";
@@ -643,6 +649,7 @@
 "source_connection_remote_optional" = "Remote Access (Optional)";
 "source_connection_remote_method" = "Remote Method";
 "source_connection_public_direct" = "Public Address";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "Public Address or Reverse Proxy URL";
 "source_connection_public_port" = "Public Port";
 "source_connection_public_hint" = "A public address and reverse proxy are the same direct method, with their own port and optional path prefix.";
@@ -1145,3 +1152,11 @@
 "server_identity_diag_first_use" = "First connection at this address. Primuse will remember this server after signing in.";
 "server_identity_diag_match" = "This is the same server as before.";
 "server_identity_diag_mismatch_suggestion" = "If you replaced or reinstalled the server, choose Trust This Server on the source. Otherwise, connect from your own network or through the public address.";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Your library isn’t in iCloud yet. Open Primuse on your iPhone or Mac to finish uploading it, and Apple TV will pick it up automatically.";
+"ext.tv.settings.snapshotMissing" = "No library in iCloud yet — open Primuse on iPhone or Mac to upload it";
+"search_enable_server_search" = "Search Media Servers";
+"immersive_flow_style_menu" = "Cover Flow Display Style";
+"immersive_flow_style_tilt" = "Glass Cover Flow";
+"immersive_flow_style_rack" = "Crystal Sleeve Rack";
+"immersive_flow_style_fan" = "Layered Glass Fan";

@@ -316,7 +316,7 @@ public struct NowPlayingEffectPlayerControls: Equatable, Sendable {
     /// 卡拉OK 例外:点了先收起全屏,再和播放页上一样盖上卡拉OK(同一时刻只有一场)。
     /// 横竖屏切换转的是这一页本身,不换走它。
     public static let allowedActions: [NowPlayingControlAction] = [
-        .like, .dislike, .queue, .shuffle, .repeatMode, .playMode, .abRepeat, .sleepTimer,
+        .like, .dislike, .likeDislike, .queue, .shuffle, .repeatMode, .playMode, .abRepeat, .sleepTimer,
         .airPlay, .equalizer, .playbackSpeed, .karaoke, .addToPlaylist, .share, .orientation, .comments, .songRadio,
     ]
 

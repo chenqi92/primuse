@@ -443,8 +443,31 @@ actor MetadataService {
         return scrapeResult.lyrics
     }
 
-    func fieldReview(for song: Song, query: String, parts: ScrapeParts, searchLimit: Int) async -> ScrapeReviewCatalog {
-        await scraperManager.review(for: song, query: query, settings: .load(), parts: parts, searchLimit: searchLimit)
+    func fetchOnlineCoverData(
+        title: String,
+        artist: String?,
+        album: String?,
+        duration: TimeInterval?
+    ) async -> Data? {
+        let settings = ScraperSettings.load()
+        let scrapeResult = await scraperManager.scrapeMetadata(
+            title: title,
+            artist: artist,
+            album: album,
+            duration: duration,
+            needs: ScraperManager.ScrapeNeeds(
+                metadata: false,
+                cover: true,
+                lyrics: false
+            ),
+            settings: settings
+        )
+        return scrapeResult.coverData
+    }
+
+    func fieldReview(for song: Song, query: String, parts: ScrapeParts, searchLimit: Int,
+                     partial: ScrapeReviewProgress? = nil) async -> ScrapeReviewCatalog {
+        await scraperManager.review(for: song, query: query, settings: .load(), parts: parts, searchLimit: searchLimit, partial: partial)
     }
 
     func manualLyricsCandidates(

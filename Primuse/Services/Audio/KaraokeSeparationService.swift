@@ -91,16 +91,7 @@ enum KaraokeVocalModel {
         if isAvailableLocally() { return }
         #if canImport(BackgroundAssets)
         if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            let pack = try await AppleHostedAssetPackResolver.assetPack(withID: assetPackID, manager: manager)
-            let watcher = Task {
-                for await update in manager.statusUpdates(forAssetPackWithID: assetPackID) {
-                    if case .downloading(_, let fraction) = update {
-                        progress(fraction.fractionCompleted)
-                    }
-                }
-            }
-            defer { watcher.cancel() }
-            try await manager.ensureLocalAvailability(of: pack, requireLatestVersion: false)
+            try await AppleHostedAssetPackResolver.ensureLocalAvailability(ofAssetPackWithID: assetPackID, manager: manager, progress: progress)
             if isAvailableLocally() { return }
         }
         #endif
@@ -398,11 +389,7 @@ extension KaraokeSeparationService {
                 let nsError = error as NSError
                 let channel = Bundle.main.distributionChannel
                 plog("⚠️ Karaoke: vocal model download failed channel=\(channel.rawValue) domain=\(nsError.domain) code=\(nsError.code): \(String(describing: error))")
-                // App Store 托管的资源包只有 TestFlight 与 App Store 版本能下，Xcode 装的包
-                // 必然失败；直接说明，免得对着「重试」一遍遍点。
-                self.modelFailureReason = channel == .development
-                    ? String(localized: "karaoke_ai_download_dev_build")
-                    : String(format: String(localized: "karaoke_ai_download_failed_format"), error.localizedDescription)
+                self.modelFailureReason = AssetPackDownloadFailureText.reason(for: error)
                 self.modelState = .failed
             }
             self.downloadTask = nil
@@ -753,9 +740,10 @@ extension KaraokeSeparationService {
     /// 伴唱一直开着时每首歌都留一份人声轨,缓存会越攒越多:超过上限就从最久没用过的删起
     /// (装进播放图时会更新修改时间),`keeping` 里的(正在放、接下来要放的)不删。
     func trimCache(maximumBytes: Int64, keeping: [Song]) async {
-        let directory = Self.cacheDirectory
-        let kept = Set(keeping.map { Self.stemURL(for: $0).lastPathComponent })
         let removed = await Task.detached(priority: .utility) { () -> Int in
+            // 缓存目录与要留的文件名也在这里取:取目录要查文件系统,启动时磁盘忙,在主线程上卡过两百毫秒。
+            let directory = Self.cacheDirectory
+            let kept = Set(keeping.map { Self.stemURL(for: $0).lastPathComponent })
             let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
             guard let files = try? FileManager.default.contentsOfDirectory(
                 at: directory,

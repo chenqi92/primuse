@@ -17,6 +17,7 @@ enum HomeListeningMergedRanking {
         reader: LibraryCatalogReader,
         membership: Int,
         folders: LibraryFolderIndex?,
+        historyCandidates: [String: [String]] = [:],
         period: HomeListeningPeriod,
         category: HomeListeningCategory,
         calendar: Calendar,
@@ -52,7 +53,8 @@ enum HomeListeningMergedRanking {
                 try Task.checkCancellation()
                 let ranks = HomeListeningRanking.ranks(
                     events: events, songs: songsByID, folders: folders, period: period, category: category,
-                    now: now, calendar: calendar, artistNameConfiguration: artistNameConfiguration
+                    now: now, calendar: calendar, artistNameConfiguration: artistNameConfiguration,
+                    historyCandidates: historyCandidates
                 )
                 return (ranks, assembly)
             } catch {

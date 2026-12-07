@@ -1,7 +1,8 @@
+import PrimuseKit
 import SwiftUI
 
 extension View {
-    /// 红心的那一下。点亮时心形弹一下(symbolEffect bounce),一小圈光点和小心形从心形向外
+    /// 红心的那一下。点亮时心形弹一下(symbolEffect bounce),一小圈光点和小心形(选了五角星时是小星星)从心形向外
     /// 散开、减速、淡掉;取消时只轻轻缩一下再回来。
     ///
     /// 只在同一个对象(`identity`:正在播的那首、这一页的专辑)上从「未喜欢」变成「喜欢」时放。
@@ -97,6 +98,8 @@ private struct PMLikeBurstCanvas: View {
     private static let particleCount = 7
 
     var body: some View {
+        // 散开的小图标跟「喜欢的图标」一样:心形或五角星。
+        let symbol = LikeSymbolStyle.current.filled
         Canvas { context, size in
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
             let p = min(max(progress, 0), 1)
@@ -117,7 +120,7 @@ private struct PMLikeBurstCanvas: View {
                 lineWidth: max(0.5, 2.4 * (1 - p))
             )
 
-            var heart = context.resolve(Image(systemName: "heart.fill").renderingMode(.template))
+            var heart = context.resolve(Image(systemName: symbol).renderingMode(.template))
             heart.shading = .color(tint)
             let start = heartSide * 0.4
             let travel = heartSide * 0.85

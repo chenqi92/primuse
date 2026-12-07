@@ -97,6 +97,22 @@ struct SongDiscoveryTests {
         #expect(!json.contains("focus_genre"))
     }
 
+    @Test func reasonsInAnotherScriptAreDroppedButTheSongStays() throws {
+        let output = """
+        {"songs":[
+          {"title":"Mientelas","artist":"Burning","reason":"摇滚曲风带来充满活力的驾驶氛围。"},
+          {"title":"Toda la noche en la calle","artist":"Amaral","reason":"Pop rock enérgico como Amaral."}
+        ]}
+        """
+        let spanish = SongDiscoveryAIExchange.request(
+            languageCode: "es-MX", focusGenre: nil,
+            taste: SongDiscoveryTaste(genres: [.init(name: "Pop", weight: 3)]), avoid: []
+        )
+        let suggestions = try SongDiscoveryAIExchange.suggestions(from: output, request: spanish, currentYear: 2026)
+        #expect(suggestions.map(\.title) == ["Mientelas", "Toda la noche en la calle"])
+        #expect(suggestions.map(\.reason) == ["", "Pop rock enérgico como Amaral."])
+    }
+
     @Test func freeFormAnswersAreValidatedItemByItem() throws {
         let output = """
         Here you go:

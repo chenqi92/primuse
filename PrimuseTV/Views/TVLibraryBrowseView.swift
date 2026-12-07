@@ -519,7 +519,8 @@ struct TVRankingBrowser: View {
     @State private var historyRevision = 0
 
     private var rankingIdentity: String {
-        "\(period.rawValue)#\(category.rawValue)#\(store.recommendationRevision)#\(historyRevision)#\(store.library.artistNameConfiguration.cacheSignature)"
+        "\(period.rawValue)#\(category.rawValue)#\(store.recommendationRevision)#\(historyRevision)"
+            + "#\(PlayHistoryStore.shared.resolutionRevision)#\(store.library.artistNameConfiguration.cacheSignature)"
     }
 
     var body: some View {
@@ -575,10 +576,13 @@ struct TVRankingBrowser: View {
             let events = PlayHistoryStore.shared.musicEntries.map(\.listeningEvent)
             let songsByID = await store.visibleMusicSongsByID(Set(events.map(\.songID)))
             let artistNameConfiguration = store.library.artistNameConfiguration
+            // 记录里这台电视上找不到的歌(别的设备上播的、重装后 ID 变了):后台补认出的本机副本并进去,封面才有着落。
+            let historyCandidates = PlayHistoryStore.shared.resolvedHistoryCandidates
             let result = await Task.detached(priority: .userInitiated) {
                 HomeListeningRanking.ranks(events: events, songs: songsByID, folders: folders,
                                           period: selectedPeriod, category: selectedCategory,
-                                          artistNameConfiguration: artistNameConfiguration)
+                                          artistNameConfiguration: artistNameConfiguration,
+                                          historyCandidates: historyCandidates)
             }.value
             guard !Task.isCancelled else { return }
             ranks = result

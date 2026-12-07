@@ -620,7 +620,7 @@ struct CarPlayEditorCanvas: View {
                                     AppServices.shared.playerService.currentSpokenWordRate, scale: 2))
                                     .renderingMode(.template)
                             } else {
-                                Image(systemName: action.symbol).font(.system(size: 18))
+                                Image(systemName: action == .like ? LikeSymbolStyle.current.outline : action.symbol).font(.system(size: 18))
                             }
                         }
                         .frame(maxWidth: .infinity)

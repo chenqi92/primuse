@@ -60,6 +60,8 @@ enum MetadataWriteFailurePolicy {
             return nil
         case let status as SFTPMessage.Status where status.errorCode == .permissionDenied:
             return .permissionDenied
+        case let unreadable as RemoteLocationUnreadableError where unreadable.reason == .accessDenied:
+            return .permissionDenied
         case SynologyError.fileOperationError(let code, _):
             if code == 105 || code == 407 { return .permissionDenied }
             if code == 411 { return .readOnly }
@@ -266,6 +268,77 @@ enum SourceError: Error, LocalizedError, Sendable {
 struct SourceConnectionTerminalError: Error, LocalizedError, Sendable {
     let message: String
     var errorDescription: String? { message }
+}
+
+/// 连接是好的，是这个位置读不了。扫描遇到它跳过这个文件夹接着往下走，不当成连接断了、也不当成文件夹没了去删东西；
+/// 选中的根本身读不了照旧算这次扫描失败（见 `ScanUnreadableDirectoryPolicy`）。
+struct RemoteLocationUnreadableError: Error, LocalizedError, Sendable {
+    enum Reason: Sendable, Equatable {
+        /// SMB 答了一个空回执、换一个新会话再问还是空回执（见 `SMBLocationFailurePolicy`）。
+        case emptyReply
+        /// 账号登录是好的，就是没有这个文件夹的读权限（Windows 的 System Volume Information、别人的私人文件夹……）。
+        case accessDenied
+    }
+
+    let path: String
+    let operation: String
+    var reason: Reason = .emptyReply
+
+    var errorDescription: String? {
+        switch reason {
+        case .emptyReply:
+            String(
+                format: String(localized: "error_connection_failed %@"),
+                "SMB: \(String(localized: "source_diag_advice_invalid_response"))"
+            )
+        case .accessDenied:
+            String(localized: "auth_permission_denied")
+        }
+    }
+}
+
+extension RemoteLocationUnreadableError {
+    /// 列这个文件夹时服务器答「没有权限」。
+    static func accessDenied(_ path: String) -> Self {
+        Self(path: path, operation: "list", reason: .accessDenied)
+    }
+
+    /// 列一个文件夹时底层给的 POSIX / Cocoa 错误（SMB、NFS 的库，本地文件夹）换成扫描认得的说法：没有读权限是这个文件夹
+    /// 读不了（扫描跳过它、留着它下面已有的歌），没有这个文件夹是 `SourceError.pathNotFound`（扫描中途被删的子文件夹照常丢掉）。
+    /// 别的错误答 nil，由调用方照原来的办法处理。
+    static func listingFailure(_ error: Error, path: String) -> Error? {
+        let ns = error as NSError
+        switch (ns.domain, ns.code) {
+        case (NSPOSIXErrorDomain, Int(EACCES)), (NSPOSIXErrorDomain, Int(EPERM)),
+             (NSCocoaErrorDomain, NSFileReadNoPermissionError):
+            return accessDenied(path)
+        case (NSPOSIXErrorDomain, Int(ENOENT)),
+             (NSCocoaErrorDomain, NSFileReadNoSuchFileError), (NSCocoaErrorDomain, NSFileNoSuchFileError):
+            return SourceError.pathNotFound(path)
+        default:
+            return nil
+        }
+    }
+}
+
+/// 扫描列一个文件夹失败了，是哪一类。iPhone、Mac 的 `ConnectorScanner` 和电视的扫描共用这一份判断。
+enum ScanDirectoryFailureKind {
+    /// 文件夹没了：扫描中途被删、断点里记着的已经挪走。选中的根以外的照常丢掉。
+    static func isMissingPath(_ error: Error) -> Bool {
+        switch error {
+        case CloudDriveError.fileNotFound,
+             SourceError.pathNotFound,
+             SourceError.fileNotFound:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// 文件夹读不了（没有读权限、SMB 空回执）：选中的根以外的跳过，它下面已有的歌留着。
+    static func isUnreadable(_ error: Error) -> Bool {
+        error is RemoteLocationUnreadableError
+    }
 }
 
 /// Text for a source failure shown to the listener. A `URLError` built in code

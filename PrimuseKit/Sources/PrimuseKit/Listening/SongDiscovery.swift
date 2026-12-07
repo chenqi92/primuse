@@ -450,7 +450,9 @@ public enum SongDiscoveryAIExchange {
             guard !avoidKeys.contains(key), seen.insert(key).inserted else { continue }
             let album = cleaned(item.album).flatMap { $0.count <= 200 && !containsLink($0) ? $0 : nil }
             let year = item.year.flatMap { (1900...(currentYear + 1)).contains($0) ? $0 : nil }
-            let reason = cleaned(item.reason).flatMap { containsLink($0) ? nil : String($0.prefix(120)) } ?? ""
+            // 用了别的文字系统写的理由不显示,歌照样列出。
+            let reason = cleaned(item.reason).flatMap { containsLink($0) ? nil : String($0.prefix(120)) }
+                .map { AIOutputLanguage.filtered($0, languageCode: request.languageCode) } ?? ""
             result.append(SongDiscoverySuggestion(
                 title: title, artist: artist, album: album, year: year, reason: reason
             ))

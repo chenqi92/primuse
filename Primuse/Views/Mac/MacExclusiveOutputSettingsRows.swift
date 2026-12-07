@@ -13,7 +13,7 @@ struct MacExclusiveOutputSettingsRows: View {
            let reason = AppServices.shared.playerService.audioEngine.exclusiveOutputStatus.fallbackDescription {
             return reason
         }
-        return Lz("While playing, other apps and alerts can't use the device and its bit depth follows each song; released when paused")
+        return String(localized: "exclusive_output_modes_hint")
     }
 
     var body: some View {

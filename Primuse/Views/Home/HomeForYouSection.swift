@@ -166,77 +166,12 @@ struct AlbumPoolRefreshKey: Hashable {
     let libraryRevision: Int
 }
 
-/// 「为你推荐」这一刻要显示的东西:按推荐单位排好的卡片,以及取卡片内容用的索引。
-@MainActor
-struct HomeForYouPresentation {
-    let key: String
-    let isAvailable: Bool
-    let isIntelligent: Bool
-    let unit: AIRecommendationUnit
-    let entries: [AIRecommendationFeedEntry]
-    let songs: [MusicDiscoveryResult]
-    let songsByID: [String: MusicDiscoveryResult]
-    let songOrdinals: [String: Int]
-    let albumsByID: [String: AlbumRecommendation]
-    let albumCandidates: [AIRecommendationAlbumCandidate]
-    /// 要专辑时,等本地专辑推荐算出来再去问智能服务,免得冷启动时先问一次只有歌曲的。
-    let isReadyToAsk: Bool
-
-    init(
-        results: [MusicDiscoveryResult],
-        unit: AIRecommendationUnit,
-        excludesCurrentAlbumPick: Bool,
-        library: MusicLibrary,
-        intelligence: MusicIntelligenceService,
-        feed: HomeForYouAIFeed
-    ) {
-        let albumPool = unit.includesAlbums
-            ? AlbumRecommendationService.shared.forYouAlbumCandidates(
-                excludingCurrentPick: excludesCurrentAlbumPick
-            ).filter { library.visibleAlbum(id: $0.albumID) != nil }
-            : []
-        let albumCandidates = HomeForYouAIFeed.albumCandidates(albumPool, library: library)
-        let albumsReady = !unit.includesAlbums
-            || AlbumRecommendationService.shared.recommendations != nil
-        let key = HomeForYouAIFeed.requestKey(
-            candidateIDs: results.map(\.song.id),
-            albumKeys: albumCandidates.map(\.albumKey),
-            unit: unit,
-            albumsReady: albumsReady,
-            intelligence: intelligence
-        )
-        isReadyToAsk = albumsReady
-        let isAvailable = HomeForYouAIFeed.isAvailable(intelligence)
-        let songs = feed.orderedResults(results, key: key, isAvailable: isAvailable)
-        self.key = key
-        self.isAvailable = isAvailable
-        self.isIntelligent = feed.isShowingIntelligentOrder(key: key, isAvailable: isAvailable)
-        self.unit = unit
-        self.songs = songs
-        self.albumCandidates = albumCandidates
-        songsByID = Dictionary(songs.map { ($0.song.id, $0) }, uniquingKeysWith: { first, _ in first })
-        albumsByID = Dictionary(albumPool.map { ($0.albumID, $0) }, uniquingKeysWith: { first, _ in first })
-        entries = AIRecommendationFeedComposer.compose(
-            unit: unit,
-            intelligentAlbumKeys: feed.intelligentAlbumKeys(key: key, isAvailable: isAvailable),
-            localAlbumKeys: albumPool.map(\.albumID),
-            songIDs: songs.map(\.song.id)
-        )
-        songOrdinals = Dictionary(entries.compactMap { entry -> String? in
-            if case .song(let id) = entry { return id }
-            return nil
-        }.enumerated().map { ($0.element, $0.offset + 1) }, uniquingKeysWith: { first, _ in first })
-    }
-
-    /// 点歌曲时的队列:这一排里的歌,按显示的顺序。
-    var playableSongs: [Song] { songs.map(\.song).filteredPlayable() }
-}
-
 /// 首页「为你推荐」区块(iPhone / iPad)。本地每日推荐是底;按「推荐单位」开头放整张专辑卡
 /// (混合:两张),智能推荐可用时由它重排、挑专辑,标题旁标「智能」,卡片上写它给的理由。
 /// 下方在条件合适时放一次开启智能推荐的指引卡。
 struct HomeForYouSection: View {
     let results: [MusicDiscoveryResult]
+    var shownSongIDs: Set<String>? = nil // crash-pattern: allow song-id-collection-property at most the 30 For You songs
     let style: HomeSectionLayoutStyle
     let listLimit: Int
     let usesPadMetrics: Bool
@@ -259,7 +194,7 @@ struct HomeForYouSection: View {
         let unit = AIRecommendationUnit.stored(unitRawValue)
         let presentation = HomeForYouPresentation.cached(
             in: presentationCache, results: results, unit: unit, excludesCurrentAlbumPick: showsAlbumPick,
-            library: library, intelligence: intelligence, feed: feed
+            library: library, intelligence: intelligence, feed: feed, shownSongIDs: shownSongIDs
         )
         VStack(alignment: .leading, spacing: 10) {
             header(presentation)
@@ -671,7 +606,7 @@ struct HomeForYouSection: View {
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         player.shuffleEnabled = false
         SiriMediaInteractionDonor.donate(song: queue[index])
-        Task { await player.play(queue: queue, startingAt: index) }
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true) }
     }
 
     /// 整张播放:按碟号、轨号(CUE 分轨按 CUE 里的轨号)的原曲序排队,随机先关掉。
@@ -852,6 +787,7 @@ struct HomeIntelligenceHintCard: View {
 /// Mac 首页的「为你推荐」:与 iPhone 首页同一份本地候选、同一份推荐单位与智能重排。
 struct MacHomeForYouSection: View {
     let results: [MusicDiscoveryResult]
+    var shownSongIDs: Set<String>? = nil // crash-pattern: allow song-id-collection-property at most the 30 For You songs
 
     @Environment(MusicLibrary.self) private var library
     @Environment(AudioPlayerService.self) private var player
@@ -867,7 +803,7 @@ struct MacHomeForYouSection: View {
         let unit = AIRecommendationUnit.stored(unitRawValue)
         let presentation = HomeForYouPresentation.cached(
             in: presentationCache, results: results, unit: unit, excludesCurrentAlbumPick: showsAlbumPick,
-            library: library, intelligence: intelligence, feed: feed
+            library: library, intelligence: intelligence, feed: feed, shownSongIDs: shownSongIDs
         )
         VStack(alignment: .leading, spacing: PMSpace.m) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1070,7 +1006,7 @@ struct MacHomeForYouSection: View {
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         player.shuffleEnabled = false
         SiriMediaInteractionDonor.donate(song: queue[index])
-        Task { await player.play(queue: queue, startingAt: index) }
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true) }
     }
 
     /// 整张播放:按碟号、轨号(CUE 分轨按 CUE 里的轨号)的原曲序排队,随机先关掉。

@@ -20,7 +20,6 @@
 "cannotSave" = "프리셋 이름을 입력하고 라이브러리 공간을 확보하세요.";
 "response" = "보정 곡선";
 "unavailablePlayback" = "이 재생 경로에서는 보정을 사용할 수 없습니다.";
-"effectsRequired" = "보정을 사용하려면 출력 모드를 효과로 전환하세요.";
 "dopBypassed" = "DSD 다이렉트(DoP) 재생 중에는 오디오 보정이 적용되지 않습니다.";
 "unsupportedRate" = "이 프리셋에는 현재 샘플 레이트 한도를 넘는 주파수가 포함되어 있습니다.";
 "applied" = "%@ 적용됨";

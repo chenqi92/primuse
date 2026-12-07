@@ -253,7 +253,7 @@ enum TVPrefetchHTTPRangeReader {
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 120
-        return URLSession(configuration: configuration, delegate: TVInsecureTLSDelegate(), delegateQueue: nil)
+        return URLSession(configuration: configuration, delegate: TVMediaRangeSessionDelegate(), delegateQueue: nil)
     }()
 
     /// `sourceID` names the source the stream was resolved from: bytes it
@@ -291,7 +291,7 @@ enum TVPrefetchHTTPRangeReader {
                 for: signed,
                 session: Self.session,
                 maximumBytes: SpeculativeRangeRead.responseLimit(forRequestedLength: length),
-                redirectMode: signsEachRequest ? .fnMusic : .safe
+                redirectMode: signsEachRequest ? .fnMusic : .media
             )
             if let http = response as? HTTPURLResponse,
                let failure = TVHTTPRangeResponsePolicy.httpFailure(for: http), failure.isRateLimitFailure {
@@ -335,6 +335,173 @@ enum TVPrefetchHTTPRangeReader {
     private static func recordTransfer(_ data: Data, sourceID: String?) async {
         guard let sourceID, !data.isEmpty else { return }
         await StreamResolverRegistry.shared.recordTransfer(sourceID: sourceID)
+    }
+}
+
+enum TVMediaRedirectHandler {
+    static func handleRedirect(
+        task: URLSessionTask,
+        response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        allowNonReadFallback: Bool = false,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        guard let current = task.currentRequest ?? task.originalRequest else {
+            completionHandler(allowNonReadFallback
+                ? SourceCustomHeaderStore.shared.normalizing(request, redirectedFrom: response.url)
+                : nil)
+            return
+        }
+        let redirectCount = Int(task.taskDescription ?? "0") ?? 0
+        if current.value(forHTTPHeaderField: "User-Agent") == BaiduPanStreamResolver.userAgent {
+            guard redirectCount < BaiduPanStreamResolver.maximumRedirects,
+                  let redirected = BaiduPanStreamResolver.redirectedRequest(from: current, response: response, newRequest: request) else {
+                completionHandler(nil); return
+            }
+            task.taskDescription = String(redirectCount + 1); completionHandler(redirected); return
+        }
+        if current.value(forHTTPHeaderField: FnMusicAPIProtocol.authxHeaderField) != nil {
+            guard redirectCount < FnMusicRedirectPolicy.maximumRedirects else { completionHandler(nil); return }
+            task.taskDescription = String(redirectCount + 1)
+            completionHandler(FnMusicRedirectPolicy.redirectedRequest(from: current, to: request)); return
+        }
+        let method = (current.httpMethod ?? "GET").uppercased()
+        if !allowNonReadFallback || method == "GET" || method == "HEAD" {
+            guard redirectCount < HTTPMediaRedirectRequestPolicy.maximumRedirects,
+                  let redirected = HTTPMediaRedirectRequestPolicy.redirectedRequest(from: current, response: response) else {
+                completionHandler(nil); return
+            }
+            task.taskDescription = String(redirectCount + 1); completionHandler(redirected); return
+        }
+        completionHandler(SourceCustomHeaderStore.shared.normalizing(request, redirectedFrom: response.url))
+    }
+}
+
+enum TVWAVPrefixFetcher {
+    struct PrefixResponse: Sendable {
+        let data: Data
+        let totalLength: Int64?
+        let isWholeResource: Bool
+    }
+
+    static func fetchHTTPPrefix(
+        _ stream: ResolvedStream,
+        maximumLength: Int64,
+        session: URLSession,
+        redirectMode: StreamResolverHTTPRedirectMode,
+        timeout: TimeInterval = TVStreamChunkRetryPolicy.requestTimeout
+    ) async throws -> PrefixResponse {
+        guard let range = SafeByteRange.httpHeader(offset: 0, length: maximumLength) else {
+            throw URLError(.badURL)
+        }
+        var request = URLRequest(url: stream.url)
+        request.timeoutInterval = min(10, timeout)
+        for (key, value) in stream.headers { request.setValue(value, forHTTPHeaderField: key) }
+        request.setValue(range, forHTTPHeaderField: "Range")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let req = request
+        var attempt = 0
+        while true {
+            do {
+                let (data, response): (Data, URLResponse) = try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
+                    group.addTask {
+                        try await StreamResolverHTTPTransport.data(
+                            for: req, session: session, maximumBytes: Int(maximumLength), redirectMode: redirectMode
+                        )
+                    }
+                    group.addTask {
+                        try await Task.sleep(for: .seconds(timeout))
+                        throw URLError(.timedOut)
+                    }
+                    defer { group.cancelAll() }
+                    return try await group.next()!
+                }
+                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                switch http.statusCode {
+                case 206:
+                    guard let total = HTTPByteRangeResponsePolicy.validatedTotalLength(
+                        contentRange: http.value(forHTTPHeaderField: "Content-Range"),
+                        contentLength: http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init),
+                        bodyLength: data.count, requestedOffset: 0, requestedLength: maximumLength
+                    ) else { throw URLError(.badServerResponse) }
+                    return PrefixResponse(data: data, totalLength: total, isWholeResource: false)
+                case 200:
+                    guard HTTPByteRangeResponsePolicy.acceptsWholeResourceResponse(
+                        bodyLength: data.count, requestedOffset: 0, requestedLength: maximumLength
+                    ) else { throw URLError(.badServerResponse) }
+                    return PrefixResponse(data: data, totalLength: Int64(data.count), isWholeResource: true)
+                case 405, 416, 501:
+                    throw URLError(.badServerResponse)
+                default:
+                    let isCrossOrigin = http.url.map { !HTTPRedirectSecurityPolicy.allows(from: stream.url, to: $0) } ?? false
+                    let failure = TVHTTPRangeResponsePolicy.httpFailure(for: http)
+                    if isCrossOrigin, let failure {
+                        throw TVRedirectedCDNFailure(statusCode: failure.statusCode, retryAfter: failure.retryAfter)
+                    }
+                    if let failure { throw failure }
+                    throw StreamResolveError.badServerResponse(http.statusCode)
+                }
+            } catch {
+                let canRetryCDN = (error as? TVRedirectedCDNFailure).map {
+                    $0.statusCode != 429 && $0.retryAfter == nil && HTTPMediaRedirectRetryPolicy.isRetryable(statusCode: $0.statusCode)
+                } ?? false
+                if attempt == 0, !Task.isCancelled, !NetworkPathState.isUnavailable,
+                   canRetryCDN || TVStreamChunkRetryPolicy.isTransientTransportError(error) {
+                    attempt += 1
+                    try? await Task.sleep(for: .milliseconds(250))
+                    continue
+                }
+                throw error
+            }
+        }
+    }
+
+    static func classifyAndCache(
+        prefix: Data,
+        totalLength: Int64?,
+        expectedFileSize: Int64,
+        mediaKey: String?,
+        seedKey: String,
+        nextSongKey: String?
+    ) -> (outcome: RemoteWAVPlaybackPolicy.ProbeOutcome, header: WAVEHeaderParser.AudioInfo?) {
+        switch AudioFileSignaturePolicy.inspect(prefix) {
+        case .dtsInWave, .dts:
+            if let mediaKey { RemoteWAVProbeCache.shared.store(.init(outcome: .dts), for: mediaKey) }
+            return (.dts, nil)
+        case .riffWave:
+            let header = WAVEHeaderParser.parse(prefix)
+            if let mediaKey { RemoteWAVProbeCache.shared.store(.init(outcome: .pcm, header: header), for: mediaKey) }
+            if let totalLength, totalLength > 0, !prefix.isEmpty,
+               expectedFileSize <= 0 || totalLength == expectedFileSize,
+               (TVPlaybackPrefetchStore.shared.seed(for: seedKey)?.head.count ?? 0) < prefix.count {
+                TVPlaybackPrefetchStore.shared.store(
+                    TVPlaybackSeed(
+                        head: prefix, tail: Data(), totalLength: totalLength,
+                        contentTypeIdentifier: UTType(filenameExtension: "wav")?.identifier
+                    ),
+                    for: seedKey, nextSongKey: nextSongKey
+                )
+            }
+            return (.pcm, header)
+        default:
+            return (.unavailable, nil)
+        }
+    }
+}
+
+private final class TVMediaRangeSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await TVServerTrust.disposition(for: challenge)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await TVServerTrust.disposition(for: challenge)
+    }
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        TVMediaRedirectHandler.handleRedirect(task: task, response: response, newRequest: request, completionHandler: completionHandler)
     }
 }
 #endif

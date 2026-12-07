@@ -124,7 +124,7 @@ extension AudioPlayerService {
         let voiceBoostActive = effectiveVoiceBoostActive(for: song)
         let effectsEnabled = (audioEffectsService.effectChainEnabled
             && (audioEffectsService.compressorEnabled || audioEffectsService.reverbEnabled))
-            || voiceBoostActive
+            || voiceBoostActive || effectiveSpokenWordGainDB(for: song) > 0
         let musicHapticsActive: Bool
         #if os(iOS)
         musicHapticsActive = playbackSettings.musicHapticsEnabled && MusicHapticsEngine.isHardwareSupported
@@ -178,6 +178,7 @@ extension AudioPlayerService {
             _ = audioEffectsService.compressorEnabled
             _ = audioEffectsService.reverbEnabled
             _ = playbackSettings.spokenWordVoiceBoostEnabled
+            _ = playbackSettings.spokenWordGainDB
             _ = SpokenWordAudioEffectsPreferences.shared.revision
             _ = playbackSettings.spatialAudioEnabled
             _ = playbackSettings.crossfadeEnabled

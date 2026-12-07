@@ -149,7 +149,9 @@ public enum SourceConnectionRouteRace {
             preferLocal = await SourceConnectionRuntime.shared.pathCondition().prefersPrivateRouteFirst
         }
         let targets = candidates.compactMap { candidate -> (route: SourceConnectionCandidate, endpoint: SourceConnectionEndpoint, preferred: Bool)? in
-            guard let endpoint = candidate.endpoint, endpoint.isUsable else { return nil }
+            // 回环上的 Palveni Connect 监听一连就通,赢下竞速也说明不了什么。
+            guard !candidate.kind.skipsTCPReachabilityProbe,
+                  let endpoint = candidate.endpoint, endpoint.isUsable else { return nil }
             let hostClass = SourceAddressFormPolicy.hostClass(ofHost: endpoint.host)
             let isLocal = hostClass == .lan || hostClass == .loopback
             return (candidate, endpoint, isLocal == preferLocal)

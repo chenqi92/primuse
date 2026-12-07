@@ -257,7 +257,7 @@ struct HomeAlbumPickSection: View {
 
     /// 整张播放:按碟号、轨号的原曲序排队,随机先关掉。
     private func play(_ pick: AlbumRecommendation) {
-        let songs = service.songsInTrackOrder(albumID: pick.albumID, library: library)
+        let songs = service.songsInTrackOrder(albumID: pick.albumID, library: library).skippingDisliked(library.dislikedSongIDs)
         guard !songs.isEmpty else { return }
         player.shuffleEnabled = false
         Task { await player.play(queue: songs, startingAt: 0, recentItem: .init(kind: .album, entityID: pick.albumID)) }

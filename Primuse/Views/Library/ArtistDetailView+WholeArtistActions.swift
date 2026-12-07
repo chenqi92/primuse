@@ -53,6 +53,6 @@ extension ArtistDetailView {
         let queue = playableSongs
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         SiriMediaInteractionDonor.donate(song: song)
-        Task { await player.play(queue: queue, startingAt: index, recentItem: .init(kind: .artist, entityID: artist.id)) }
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true, recentItem: .init(kind: .artist, entityID: artist.id)) }
     }
 }

@@ -95,7 +95,7 @@ extension TVStore {
         guard library.hasSpokenWordContent,
               let catalog = library.catalogHost?.mirror.readableCatalog else { return nil }
         return { id in
-            let placement = try? catalog.bookPlacement(songID: id)
+            let placement = try? catalog.bookPlacementAtPoint(songID: id)
             return placement?.kind == .spokenWord ? placement?.displayTitle : nil
         }
     }

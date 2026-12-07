@@ -132,6 +132,9 @@ struct ScrapeOptionsView: View {
     @State private var showsRules = false
     /// 结果页这份草稿是按哪几项、每个来源几条搜的；回选项页改了再回来就按新设置重搜。
     @State private var draftScope: ScrapeSearchScope?
+    /// 这次搜索边搜边出的结果：第一份有内容的已经摆出来（`streamingDraft`），之后的并进去。
+    @State private var partials: ScrapeReviewPartials?
+    @State private var streamingDraft = false
     #if os(macOS)
     @State private var macDisplayTitle: String?
     @State private var macSidecarBaseNameOverride: String?
@@ -144,6 +147,8 @@ struct ScrapeOptionsView: View {
     private var currentScope: ScrapeSearchScope { ScrapeSearchScope(parts: parts, limit: searchLimit) }
     private var loading: Bool { searchTask.isRunning || automaticID != nil }
     private var busy: Bool { loading }
+    /// 结果已经摆出来、后面的还在搜：卡片照常能挑、能保存，只在上面留一行「正在搜索」。
+    private var streamingResults: Bool { streamingDraft && searchTask.isRunning }
 
     /// 手动搜索(结果页的搜索)为什么开不了：一项都没选，或者这几项没有开着的刮削源。
     /// 刮削规则里的「跳过」不拦它，结果页只是不预选那几项。
@@ -163,17 +168,24 @@ struct ScrapeOptionsView: View {
         screen
             .onAppear { windowActions?.request = { action in protect(action) } }
             .task {
-                let title = await scraperService.suggestedScrapeTitle(for: song)
+                let remoteName = RemoteDisplayNameLookup(sourceManager)
+                let title = await scraperService.suggestedScrapeTitle(for: song, remoteName: remoteName)
                 guard !Task.isCancelled else { return }
                 if query.isEmpty { query = MusicScraperService.searchQuery(title: title, artist: song.artistName) }
                 consumeAutomatic()
                 #if os(macOS)
                 macDisplayTitle = title
-                macSidecarBaseNameOverride = await scraperService.suggestedSidecarBaseName(for: song)
-                macUsesMediaServerWriteback = await sourceManager.supportsMediaServerWriteback(for: song)
-                macSupportsSidecarWriteback = await sourceManager.supportsSidecarWriting(for: song)
-                macCoverEmbeddingMode = await sourceManager.coverEmbeddingMode(for: song)
-                if !showingReview && !Task.isCancelled { startInitialMacSearch() }
+                // 歌名有了就开搜；写回那几行要的信息各查各的，远端显示名和上面共用一次。
+                if !showingReview { startInitialMacSearch() }
+                let service = scraperService, sources = sourceManager, target = song
+                async let baseName = service.suggestedSidecarBaseName(for: target, remoteName: remoteName)
+                async let usesServer = sources.supportsMediaServerWriteback(for: target)
+                async let writesSidecar = sources.supportsSidecarWriting(for: target)
+                async let embedding = sources.coverEmbeddingMode(for: target)
+                macSidecarBaseNameOverride = await baseName
+                macUsesMediaServerWriteback = await usesServer
+                macSupportsSidecarWriteback = await writesSidecar
+                macCoverEmbeddingMode = await embedding
                 #endif
             }
             .interactiveDismissDisabled(showingReview || busy)
@@ -290,7 +302,7 @@ struct ScrapeOptionsView: View {
     }
 
     private var saveButton: some View {
-        Button("save", action: saveDraft).disabled(busy || draft?.hasChanges != true)
+        Button("save", action: saveDraft).disabled((busy && !streamingResults) || draft?.hasChanges != true)
             .accessibilityIdentifier("scrape.review.save")
     }
 
@@ -304,14 +316,18 @@ struct ScrapeOptionsView: View {
                 macScopeBar
                 #endif
                 if let binding = Binding($draft), !binding.wrappedValue.fields.isEmpty {
+                    if streamingResults {
+                        Label { Text("search_running") } icon: { ProgressView().controlSize(.small) }
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     ScrapeFieldReviewView(draft: binding, images: images, originalCover: {
                         // 封面流的卡片自己定大小、裁圆角，这里铺满卡片。
                         CachedArtworkView(coverRef: song.coverArtFileName, songID: song.id, size: 240, cornerRadius: 0,
                                           sourceID: song.sourceID, filePath: song.filePath, fileFormat: song.fileFormat,
                                           fillsProposedSize: true)
                     }, loadsOriginalLyrics: loadCurrentLyrics)
-                    .disabled(busy)
-                    .opacity(loading ? 0.55 : 1)
+                    .disabled(busy && !streamingResults)
+                    .opacity(loading && !streamingResults ? 0.55 : 1)
                     .animation(.easeOut(duration: 0.2), value: loading)
                     #if os(macOS)
                     writebackDetails
@@ -461,12 +477,27 @@ struct ScrapeOptionsView: View {
         guard !busy, !text.isEmpty else { return }
         if let manualBlocker { present(manualBlocker); return }
         showingReview = true
+        partials?.finish()
+        streamingDraft = false
+        let stream = ScrapeReviewPartials { showPartial($0) }
+        partials = stream
         searchTask.start {
-            let catalog = await scraperService.fieldReview(for: song, query: text, parts: parts, searchLimit: searchLimit)
+            let catalog = await scraperService.fieldReview(for: song, query: text, parts: parts, searchLimit: searchLimit) {
+                await stream.receive($0)
+            }
+            stream.finish()
             guard !Task.isCancelled else { return }
             if catalog.options.isEmpty, draft?.hasChanges == true { errorMessage = String(localized: "no_scrape_results_desc"); return }
-            install(catalog)
+            // 搜完的整份定下推荐；边搜边出时用户已经挑过的不动。
+            if streamingDraft, draft?.catalog.session?.id == catalog.session?.id { draft?.absorb(catalog) } else { install(catalog) }
+            streamingDraft = false
         }
+    }
+
+    /// 这次搜索第一份有内容的直接摆出来，之后的并进去。
+    private func showPartial(_ snapshot: ScrapeReviewCatalog) {
+        guard searchTask.isRunning else { return }
+        if streamingDraft { draft?.absorb(snapshot) } else { install(snapshot); streamingDraft = true }
     }
 
     private func install(_ catalog: ScrapeReviewCatalog) {
@@ -479,7 +510,7 @@ struct ScrapeOptionsView: View {
 
     /// 保存后立刻收起，写入交给 `ScrapeWritebackCenter` 在后台做，进度在 App 最上层的卡片里看。
     private func saveDraft() {
-        guard let draft, draft.hasChanges, !busy else { return }
+        guard let draft, draft.hasChanges, !busy || streamingResults else { return }
         let onComplete = onComplete
         ScrapeWritebackCenter.shared.startManual(.init(
             draft: draft,
@@ -625,104 +656,6 @@ struct ScrapeOptionsView: View {
     }
 
     #endif
-}
-
-/// 刮削结果页顶部：胶囊输入框（放大镜、清除键、聚焦描边）加一颗实心的搜索键，搜索中换成转圈。
-private struct ScrapeSearchBar: View {
-    @Binding var query: String
-    let isSearching: Bool
-    let isBusy: Bool
-    /// 一项都没选或没有刮削源：键看得出不可用，但点了会说明原因。
-    let isAvailable: Bool
-    let onBlocked: () -> Void
-    let onSearch: () -> Void
-
-    @FocusState private var focused: Bool
-
-    private var isDisabled: Bool {
-        isBusy || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            field
-            searchButton
-        }
-        .animation(.easeOut(duration: 0.18), value: isSearching)
-        .animation(.easeOut(duration: 0.18), value: query.isEmpty)
-        .animation(.easeOut(duration: 0.18), value: focused)
-    }
-
-    private var field: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.body.weight(.medium))
-                .foregroundStyle(focused ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-            TextField("search_query", text: $query)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .onSubmit(submit)
-                .accessibilityIdentifier("scrape.review.query")
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                    focused = true
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.body)
-                        .foregroundStyle(.tertiary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("clear"))
-                .transition(.opacity)
-            }
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, query.isEmpty ? 14 : 6)
-        .frame(height: 46)
-        .background(Capsule().fill(.fill.tertiary))
-        .overlay {
-            Capsule().strokeBorder(focused ? AnyShapeStyle(.tint.opacity(0.6)) : AnyShapeStyle(.clear), lineWidth: 1.5)
-        }
-        .contentShape(Capsule())
-        .onTapGesture { focused = true }
-    }
-
-    private var searchButton: some View {
-        Button(action: submit) {
-            ZStack {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(.white)
-                    .opacity(isSearching ? 1 : 0)
-                Text("search_title")
-                    .font(.body.weight(.semibold))
-                    .opacity(isSearching ? 0 : 1)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .frame(height: 46)
-            .background(Capsule().fill(.tint))
-            .opacity((isDisabled || !isAvailable) && !isSearching ? 0.4 : 1)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .accessibilityIdentifier("scrape.review.search")
-    }
-
-    private func submit() {
-        guard !isDisabled else { return }
-        focused = false
-        if isAvailable { onSearch() } else { onBlocked() }
-    }
 }
 
 #if DEBUG && os(iOS)

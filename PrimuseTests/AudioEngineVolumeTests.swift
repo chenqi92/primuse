@@ -392,12 +392,13 @@ final class AudioEngineVolumeTests: XCTestCase {
         XCTAssertFalse(player.replayGainPlaybackInfo.isActive)
         XCTAssertFalse(player.replayGainPlaybackInfo.showsBadge)
         XCTAssertNil(player.highFidelityDirectStatusNotice)
-        XCTAssertTrue(player.shouldApplyReplayGain(settings.snapshot(), isDSDCarrier: false))
+        XCTAssertTrue(player.shouldApplyReplayGain(settings.snapshot(), isDSDCarrier: false, directProcessorFormatUnsupported: false))
         let pcmTarget = await player.targetProgramVolume(
             for: pcmSong,
             url: URL(fileURLWithPath: "/unused.flac"),
             allowFileRead: false,
-            isDSDCarrier: false
+            isDSDCarrier: false,
+            directProcessorFormatUnsupported: player.audioEngine.directProcessorFormatUnsupported
         )
         XCTAssertEqual(pcmTarget, ReplayGainPolicy.linearGain(gainDB: -6, peak: nil), accuracy: 0.0001)
 
@@ -422,12 +423,13 @@ final class AudioEngineVolumeTests: XCTestCase {
         // PCM -> DoP: while the running graph is still PCM with ReplayGain active,
         // preparing the next DoP track must resolve unity gain.
         XCTAssertFalse(engine.usesDSDCarrier)
-        XCTAssertFalse(player.shouldApplyReplayGain(settings.snapshot(), isDSDCarrier: true))
+        XCTAssertFalse(player.shouldApplyReplayGain(settings.snapshot(), isDSDCarrier: true, directProcessorFormatUnsupported: false))
         let dopTarget = await player.targetProgramVolume(
             for: dsdSong,
             url: URL(fileURLWithPath: "/unused.dsf"),
             allowFileRead: false,
-            isDSDCarrier: true
+            isDSDCarrier: true,
+            directProcessorFormatUnsupported: player.audioEngine.directProcessorFormatUnsupported
         )
         XCTAssertEqual(dopTarget, 1, accuracy: 0.0001)
 

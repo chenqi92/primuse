@@ -252,6 +252,46 @@ struct PMScrollingButton<Label: View>: View {
     }
 }
 
+#if os(macOS)
+struct PMScrollingMenuItem {
+    let title: String
+    var systemSymbolName: String? = nil
+    var isChecked: Bool = false
+    let action: @MainActor () -> Void
+}
+
+/// 老系统滚动内容里代替 SwiftUI `Menu` 的弹出菜单：避免在滚动树内挂载 `NSPopUpButton` 指针区域，点按时直接弹出原生 `NSMenu`。
+@MainActor
+enum PMScrollingPopupMenu {
+    private final class Target: NSObject {
+        let action: @MainActor () -> Void
+        init(action: @escaping @MainActor () -> Void) { self.action = action }
+        @MainActor @objc func invoke() { action() }
+    }
+
+    private nonisolated(unsafe) static var retainedTargetsKey: UInt8 = 0
+
+    static func popUp(_ items: [PMScrollingMenuItem]) {
+        guard !items.isEmpty else { return }
+        let menu = NSMenu()
+        var targets: [Target] = []
+        for entry in items {
+            let target = Target(action: entry.action)
+            targets.append(target)
+            let item = NSMenuItem(title: entry.title, action: #selector(Target.invoke), keyEquivalent: "")
+            item.target = target
+            item.state = entry.isChecked ? .on : .off
+            if let symbol = entry.systemSymbolName {
+                item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            }
+            menu.addItem(item)
+        }
+        objc_setAssociatedObject(menu, &retainedTargetsKey, targets, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+}
+#endif
+
 extension View {
     /// 跟着页面一起滚动的内容上的悬停提示。macOS 15 上不登记提示区域，只留给旁白的说明，
     /// 原因见 `ScrollingControlSurfacePolicy`（#380）。
@@ -309,8 +349,8 @@ enum PMScrollingControls {
     /// 视图结构不会在运行中来回切换。
     static let registersPointerRegions: Bool = usesButtons
 
-    /// 滚动期间暂停滚动内容的点按判定，停下后恢复。只在老系统上开，原因见 `ScrollingControlSurfacePolicy`。
-    static let pausesHitTestingWhileScrolling: Bool = ScrollingControlSurfacePolicy.pausesHitTestingWhileScrolling(
+    /// 首页纵向大看板是否改用按视口回收离屏区块的列表容器。只在老系统上开，原因见 `ScrollingControlSurfacePolicy`。
+    static let recyclesDashboardSections: Bool = ScrollingControlSurfacePolicy.recyclesDashboardSections(
         macOSMajorVersion: macOSMajorVersion,
         forcesLegacy: forcesLegacy
     )
@@ -448,6 +488,7 @@ extension EnvironmentValues {
 }
 
 private struct PMPageEnterModifier: ViewModifier {
+    @Environment(\.pmPageEntering) private var outerPageEntering
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var visible = false
     @State private var risen = false
@@ -459,6 +500,11 @@ private struct PMPageEnterModifier: ViewModifier {
             .opacity(visible ? 1 : 0)
             .offset(y: risen ? 0 : 8)
             .onAppear {
+                if outerPageEntering {
+                    visible = true
+                    risen = true
+                    return
+                }
                 withAnimation(PMMotion.pageSwitch.animation) { visible = true }
                 if let rise = PMMotion.list.resolved(reduceMotion: reduceMotion) {
                     withAnimation(rise) { risen = true }

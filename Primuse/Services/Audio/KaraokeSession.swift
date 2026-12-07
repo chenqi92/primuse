@@ -911,8 +911,7 @@ extension KaraokeSession {
     private func updateWordTiming() {
         guard let song = player.currentSong,
               song.id == songID,
-              !lyrics.isEmpty,
-              lyrics.contains(where: { $0.isSynchronized && !$0.isWordLevel }) else { return }
+              KaraokeLyricsSnapshot.requiresWordTimingInference(lyrics) else { return }
         // A backing track borrows the original's lyrics and its audio/stem.
         let source = isInstrumentalFile ? pairedOriginal : song
         guard let source else { return }

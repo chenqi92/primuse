@@ -202,7 +202,7 @@ extension AudioPlayerService {
     func shouldApplyReplayGain(
         _ settings: PlaybackSettings,
         isDSDCarrier: Bool,
-        directProcessorFormatUnsupported: Bool = false
+        directProcessorFormatUnsupported: Bool
     ) -> Bool {
         HighFidelityOutputPolicy.allowsReplayGain(
             outputModeIsHighFidelity: settings.outputMode == .highFidelity,
@@ -256,7 +256,7 @@ extension AudioPlayerService {
         url: URL,
         allowFileRead: Bool,
         isDSDCarrier: Bool,
-        directProcessorFormatUnsupported: Bool = false
+        directProcessorFormatUnsupported: Bool
     ) async -> Float {
         let settings = playbackSettings.snapshot()
         guard shouldApplyReplayGain(

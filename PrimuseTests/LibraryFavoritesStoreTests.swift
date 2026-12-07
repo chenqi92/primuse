@@ -5,6 +5,7 @@ import XCTest
 import SwiftUI
 import UIKit
 import Observation
+import Vision
 #endif
 @testable import Primuse
 
@@ -646,6 +647,338 @@ final class LibraryFolderNavigationTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertLessThanOrEqual(folderBuilds - settledBuilds, 2,
                                 "An untouched sort menu must not keep invalidating the folder page")
+    }
+
+    func testDeepFolderSortDirectionTakesEffectWhileRootSongListIsOffScreen() async throws {
+        let suite = "DeepFolderSort-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let browseKey = LibrarySongBrowseModePreference.storageKey
+        let followsKey = LibraryFolderSongOrderPreference.followsListSortKey
+        let sortKey = LibrarySongSortOrderPreference.storageKey
+        let previousBrowse = UserDefaults.standard.object(forKey: browseKey)
+        let previousFollows = UserDefaults.standard.object(forKey: followsKey)
+        let previousSort = UserDefaults.standard.object(forKey: sortKey)
+        for store in [UserDefaults.standard, defaults] {
+            store.set(LibrarySongBrowseMode.folder.rawValue, forKey: browseKey)
+            store.set(true, forKey: followsKey)
+            store.set(LibrarySongSortOrder.title.rawValue, forKey: sortKey)
+        }
+        defer {
+            UserDefaults.standard.set(previousBrowse, forKey: browseKey)
+            UserDefaults.standard.set(previousFollows, forKey: followsKey)
+            UserDefaults.standard.set(previousSort, forKey: sortKey)
+            defaults.removePersistentDomain(forName: suite)
+        }
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let library = MusicLibrary(storageDirectory: directory, searchIndexDefaults: defaults)
+        await library.whenReady()
+        let sources = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
+        sources.add(MusicSource(id: suite, name: "SourceRoot", type: .webdav,
+            extraConfig: MusicSource.encodeScannedDirectories(["/music"], into: nil, type: .webdav)))
+        let seedL1 = Song(id: "seed-l1", title: "SeedOne", albumTitle: "L1", artistName: "Artist",
+                          trackNumber: 1, duration: 180, fileFormat: .mp3,
+                          filePath: "/music/Level1/seed1.mp3", sourceID: suite)
+        let seedL2 = Song(id: "seed-l2", title: "SeedTwo", albumTitle: "L2", artistName: "Artist",
+                          trackNumber: 1, duration: 180, fileFormat: .mp3,
+                          filePath: "/music/Level1/Level2/seed2.mp3", sourceID: suite)
+        let seedL3 = Song(id: "seed-l3", title: "SeedThree", albumTitle: "L3", artistName: "Artist",
+                          trackNumber: 1, duration: 180, fileFormat: .mp3,
+                          filePath: "/music/Level1/Level2/Level3/seed3.mp3", sourceID: suite)
+        let tracks: [(id: String, title: String, track: Int)] = [
+            ("s-c", "CharlieSong", 1),
+            ("s-a", "AlphaSong", 2),
+            ("s-d", "DeltaSong", 3),
+            ("s-b", "BravoSong", 4),
+        ]
+        var songs: [Song] = [seedL1, seedL2, seedL3] + tracks.map { item in
+            Song(id: item.id, title: item.title, albumTitle: "DeepAlbum", artistName: "Artist",
+                 trackNumber: item.track, duration: 180, fileFormat: .mp3,
+                 filePath: "/music/Level1/Level2/Level3/DeepAlbum/\(item.id).mp3", sourceID: suite)
+        }
+        for sub in ["SubAlpha", "SubBravo", "SubCharlie"] {
+            songs.append(Song(
+                id: "sub-\(sub)", title: "Nested-\(sub)", albumTitle: sub, artistName: "Artist",
+                trackNumber: 1, duration: 180, fileFormat: .mp3,
+                filePath: "/music/Level1/Level2/Level3/DeepAlbum/\(sub)/nested.mp3", sourceID: suite
+            ))
+        }
+        library.addSongs(songs, affectedSourceIDs: [suite])
+        await library.waitForPendingIndex()
+        await library.catalogHost?.waitUntilAuthoritativeWritesCommitted()
+
+        let player = AudioPlayerService(
+            library: library,
+            playbackSettings: PlaybackSettingsStore(defaults: defaults),
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            activateAudioSession: { _ in }
+        )
+        let services = AppServices.shared
+        let probe = FolderNavigationProbe()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let originalWindow = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let host = UIHostingController(rootView: FolderNavigationHarness(probe: probe)
+            .environment(library).environment(sources).environment(player)
+            .environment(services.sourceManager).environment(services.scanService)
+            .environment(services.metadataBackfill).environment(services.scraperService)
+            .environment(services.scraperSettingsStore).environment(services.themeService)
+            .environment(services.batchRemoval).environment(services.musicIntelligence)
+            .environment(services.playbackSettingsStore).environment(services.coverTintProvider)
+            .environment(\.appNavigationMode, .standard)
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+            .defaultAppStorage(defaults))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            originalWindow?.makeKeyAndVisible()
+        }
+        addTeardownBlock { [weak library] in
+            if library == nil { try? FileManager.default.removeItem(at: directory) }
+        }
+
+        try await Task.sleep(for: .milliseconds(400))
+        probe.request = SongLibraryLocationRequest(songID: "s-a")
+        let nav = try await waitForNavigationCount(atLeast: 2, in: host)
+        XCTAssertGreaterThanOrEqual(nav.viewControllers.count, 2, "Should push deep folder onto NavigationStack")
+        XCTAssertNil(nav.viewControllers.first?.viewIfLoaded?.window, "Root SongListView must be off-window")
+
+        let expectedAscSubs = ["SubAlpha", "SubBravo", "SubCharlie"]
+        let expectedDescSubs = Array(expectedAscSubs.reversed())
+        let expectedAscSongs = ["AlphaSong", "BravoSong", "CharlieSong", "DeltaSong"]
+        let expectedDescSongs = Array(expectedAscSongs.reversed())
+
+        try await waitForOrderedOCR(expectedAscSubs, in: window, message: "initial ascending subfolders")
+        try await waitForOrderedOCR(expectedAscSongs, in: window, message: "initial ascending songs")
+
+        try await invokeToolbarSortAction(systemImage: "arrow.down", in: nav)
+        XCTAssertEqual(LibrarySongSortOrderPreference.load(), .titleDescending)
+        try await waitForOrderedOCR(expectedDescSubs, in: window, message: "descending subfolders in deep folder")
+        try await waitForOrderedOCR(expectedDescSongs, in: window, message: "descending songs in deep folder")
+
+        try await invokeToolbarSortAction(systemImage: "arrow.up", in: nav)
+        XCTAssertEqual(LibrarySongSortOrderPreference.load(), .title)
+        try await waitForOrderedOCR(expectedAscSubs, in: window, message: "re-ascending subfolders in deep folder")
+        try await waitForOrderedOCR(expectedAscSongs, in: window, message: "re-ascending songs in deep folder")
+    }
+
+    private func findNavigationController(in controller: UIViewController) -> UINavigationController? {
+        if let nav = controller as? UINavigationController { return nav }
+        for child in controller.children {
+            if let nav = findNavigationController(in: child) { return nav }
+        }
+        return nil
+    }
+
+    private func waitForNavigationCount(atLeast expected: Int, in root: UIViewController) async throws -> UINavigationController {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
+            if let nav = findNavigationController(in: root), nav.viewControllers.count >= expected, nav.transitionCoordinator == nil {
+                try await Task.sleep(for: .milliseconds(80))
+                return nav
+            }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let nav = try XCTUnwrap(findNavigationController(in: root))
+        XCTAssertGreaterThanOrEqual(nav.viewControllers.count, expected)
+        return nav
+    }
+
+    private func allViews(in root: UIView) -> [UIView] {
+        var result: [UIView] = [root]
+        for sub in root.subviews where !sub.isHidden && sub.alpha > 0.01 {
+            result.append(contentsOf: allViews(in: sub))
+        }
+        return result
+    }
+
+    private func performAction(_ action: UIAction, sender: Any? = nil) {
+        let sel = NSSelectorFromString("performWithSender:target:")
+        if action.responds(to: sel) { _ = action.perform(sel, with: sender, with: nil) }
+    }
+
+    private func allResponders(in window: UIWindow) -> [UIResponder] {
+        var result: [UIResponder] = []
+        var seen = Set<ObjectIdentifier>()
+        func add(_ r: UIResponder?) {
+            guard let r, seen.insert(ObjectIdentifier(r)).inserted else { return }
+            result.append(r)
+        }
+        func walkVC(_ vc: UIViewController) {
+            add(vc)
+            add(vc.viewIfLoaded)
+            for child in vc.children { walkVC(child) }
+            if let presented = vc.presentedViewController { walkVC(presented) }
+        }
+        if let root = window.rootViewController { walkVC(root) }
+        for v in allViews(in: window) { add(v); add(v.next) }
+        add(window)
+        return result
+    }
+
+    private func collectToolbarMenus(in nav: UINavigationController) -> [(UIMenu, UIContextMenuInteraction?)] {
+        nav.navigationBar.layoutIfNeeded()
+        nav.topViewController?.view.layoutIfNeeded()
+        var menus: [(UIMenu, UIContextMenuInteraction?)] = []
+        var seen = Set<ObjectIdentifier>()
+        func add(_ menu: UIMenu?, ctx: UIContextMenuInteraction?) {
+            guard let menu, seen.insert(ObjectIdentifier(menu)).inserted else { return }
+            menus.append((menu, ctx))
+        }
+        if let top = nav.topViewController {
+            for item in (top.navigationItem.rightBarButtonItems ?? []) + top.navigationItem.trailingItemGroups.flatMap(\.barButtonItems) {
+                add(item.menu, ctx: nil)
+                if let custom = item.customView {
+                    for v in allViews(in: custom) { add((v as? UIButton)?.menu, ctx: (v as? UIControl)?.contextMenuInteraction) }
+                }
+            }
+        }
+        for case let control as UIControl in allViews(in: nav.navigationBar) {
+            add((control as? UIButton)?.menu, ctx: control.contextMenuInteraction)
+            if let ctx = control.contextMenuInteraction,
+               let delegate = ctx.delegate,
+               !String(describing: type(of: delegate)).contains("EditMenu"),
+               let cfg = delegate.contextMenuInteraction(ctx, configurationForMenuAtLocation: CGPoint(x: control.bounds.midX, y: control.bounds.midY)),
+               let providerObj = cfg.value(forKey: "actionProvider") {
+                typealias ActionProvider = @convention(block) ([UIMenuElement]) -> UIMenu?
+                add(unsafeBitCast(providerObj as AnyObject, to: ActionProvider.self)([]), ctx: ctx)
+            }
+        }
+        return menus
+    }
+
+    private func invokeToolbarSortAction(systemImage: String, in nav: UINavigationController) async throws {
+        let window = try XCTUnwrap(nav.view.window)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        var seenActions: [String] = []
+        var menuCount = 0
+        let presentSel = NSSelectorFromString("_presentMenuAtLocation:")
+        while ContinuousClock.now < deadline {
+            seenActions.removeAll()
+            let responders = allResponders(in: window)
+            let menus = collectToolbarMenus(in: nav)
+            menuCount = menus.count
+            for (menu, ctx) in menus {
+                if let ctx, ctx.responds(to: presentSel) {
+                    typealias PresentFn = @convention(c) (AnyObject, Selector, CGPoint) -> Void
+                    unsafeBitCast(ctx.method(for: presentSel), to: PresentFn.self)(ctx, presentSel, .zero)
+                    try? await Task.sleep(for: .milliseconds(120))
+                }
+                let action = await resolveSortMenuAction(systemImage: systemImage, in: menu, responders: responders, insideSortMenu: false, seen: &seenActions)
+                ctx?.dismissMenu()
+                if let action {
+                    performAction(action)
+                    try await Task.sleep(for: .milliseconds(100))
+                    return
+                }
+            }
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        XCTFail("Could not find sort UIAction '\(systemImage)' (menus=\(menuCount), seen=\(seenActions))")
+    }
+
+    private func resolveSortMenuAction(
+        systemImage: String, in menu: UIMenu, responders: [UIResponder], insideSortMenu: Bool, seen: inout [String]
+    ) async -> UIAction? {
+        let isSortSubmenu = insideSortMenu || menu.title.contains("排序") || menu.title.localizedCaseInsensitiveContains("sort")
+        for element in await materializedElements(of: menu, responders: responders, seen: &seen) {
+            if let action = element as? UIAction {
+                let symbol = action.image?.accessibilityIdentifier ?? ""
+                seen.append("\(action.title)[\(symbol)]")
+                if isSortSubmenu, (symbol == systemImage || matchesDirectionTitle(action.title, systemImage: systemImage)) { return action }
+            } else if let sub = element as? UIMenu {
+                seen.append("menu:\(sub.title)(\(sub.children.count))")
+                if let hit = await resolveSortMenuAction(systemImage: systemImage, in: sub, responders: responders, insideSortMenu: isSortSubmenu, seen: &seen) { return hit }
+            } else {
+                seen.append("other:\(type(of: element))")
+            }
+        }
+        return nil
+    }
+
+    private func matchesDirectionTitle(_ title: String, systemImage: String) -> Bool {
+        systemImage == "arrow.down"
+            ? (title == String(localized: "smart_sort_descending") || title.contains("降序") || title.localizedCaseInsensitiveContains("descending"))
+            : (title == String(localized: "smart_sort_ascending") || title.contains("升序") || title.localizedCaseInsensitiveContains("ascending"))
+    }
+
+    private func materializedElements(of menu: UIMenu, responders: [UIResponder], seen: inout [String]) async -> [UIMenuElement] {
+        var output: [UIMenuElement] = []
+        let selWithResponder = NSSelectorFromString("_fulfillIfNecessaryWithInitialResponder:")
+        let selPlain = NSSelectorFromString("_fulfillIfNecessary")
+        let providerBlockSel = NSSelectorFromString("_providerBlock")
+        for child in menu.children {
+            if let deferred = child as? UIDeferredMenuElement {
+                var resolved = (deferred.value(forKey: "fulfilledElements") as? [UIMenuElement]) ?? []
+                if resolved.isEmpty, #available(iOS 26.0, *) {
+                    for responder in responders where resolved.isEmpty {
+                        if let provider = responder.provider(for: deferred), provider.responds(to: providerBlockSel),
+                           let blockObj = provider.value(forKey: "_providerBlock") {
+                            typealias ProviderBlock = @convention(block) (@escaping ([UIMenuElement]) -> Void) -> Void
+                            var items: [UIMenuElement]?
+                            unsafeBitCast(blockObj as AnyObject, to: ProviderBlock.self)({ items = $0 })
+                            for _ in 0..<15 where items == nil { try? await Task.sleep(for: .milliseconds(10)) }
+                            resolved = items ?? []
+                        }
+                    }
+                }
+                if resolved.isEmpty, deferred.responds(to: selWithResponder) {
+                    for responder in responders where resolved.isEmpty {
+                        _ = deferred.perform(selWithResponder, with: responder)
+                        resolved = (deferred.value(forKey: "fulfilledElements") as? [UIMenuElement]) ?? []
+                    }
+                } else if resolved.isEmpty, deferred.responds(to: selPlain) {
+                    _ = deferred.perform(selPlain)
+                    resolved = (deferred.value(forKey: "fulfilledElements") as? [UIMenuElement]) ?? []
+                }
+                if resolved.isEmpty { seen.append("unfulfilled:\(type(of: deferred))") }
+                for item in resolved {
+                    if let nestedDeferred = item as? UIDeferredMenuElement {
+                        output.append(contentsOf: await materializedElements(of: UIMenu(children: [nestedDeferred]), responders: responders, seen: &seen))
+                    } else {
+                        output.append(item)
+                    }
+                }
+            } else {
+                output.append(child)
+            }
+        }
+        return output
+    }
+
+    private func orderedOCRMatches(of candidates: [String], in window: UIWindow) throws -> [String] {
+        window.layoutIfNeeded()
+        let image = UIGraphicsImageRenderer(size: window.bounds.size).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US", "zh-Hans"]
+        try VNImageRequestHandler(cgImage: XCTUnwrap(image.cgImage)).perform([request])
+        let observations = (request.results ?? []).sorted { (1 - $0.boundingBox.midY) < (1 - $1.boundingBox.midY) }
+        var matched: [String] = []
+        var seen = Set<String>()
+        for observation in observations {
+            guard let text = observation.topCandidates(1).first?.string else { continue }
+            for candidate in candidates where text.contains(candidate) && seen.insert(candidate).inserted {
+                matched.append(candidate)
+            }
+        }
+        return matched
+    }
+
+    private func waitForOrderedOCR(_ expected: [String], in window: UIWindow, message: String) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3.5))
+        var latest: [String] = []
+        while ContinuousClock.now < deadline {
+            latest = (try? orderedOCRMatches(of: expected, in: window)) ?? []
+            if latest == expected { return }
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        XCTAssertEqual(latest, expected, message)
     }
 }
 

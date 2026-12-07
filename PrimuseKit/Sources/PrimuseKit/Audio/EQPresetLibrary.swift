@@ -27,15 +27,27 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
     /// iPhone 的扬声器与听筒是同一台设备的两个出口,合成一个身份。
     public static let builtInID = "builtin"
 
-    /// 通用蓝牙耳机在播放页的默认图标形态（仅影响非 Apple / 非 Beats 的普通蓝牙耳机，
+    /// 普通蓝牙设备在播放页的默认图标形态（仅影响非 Apple / 非 Beats 的普通蓝牙设备，
     /// 不改写 AirPods / Beats / HomePod 等受限品牌符号的匹配边界）。
+    /// 原始值存在设置里并经 iCloud 同步，只能往后加；老版本读到不认识的值按自动处理。
     public enum BluetoothGlyphPreference: String, CaseIterable, Codable, Sendable {
         case automatic
         case earbuds
         case headphones
+        /// 蓝牙音箱：名字里没写「音箱」「speaker」的也画成音箱。
+        case speaker
 
         public static func resolved(rawValue: String?) -> Self {
             rawValue.flatMap(Self.init(rawValue:)) ?? .automatic
+        }
+
+        /// 设置页预览里没有真设备时画哪个图标（自动按头戴式画）。
+        public var previewSymbolName: String {
+            switch self {
+            case .earbuds: "earbuds"
+            case .speaker: "hifispeaker"
+            case .automatic, .headphones: "headphones"
+            }
         }
     }
 
@@ -70,6 +82,8 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
                     return "earbuds"
                 case .headphones:
                     return "headphones"
+                case .speaker:
+                    return "hifispeaker"
                 case .automatic:
                     if Self.matchesGenericEarbudsName(lowered) {
                         return "earbuds"

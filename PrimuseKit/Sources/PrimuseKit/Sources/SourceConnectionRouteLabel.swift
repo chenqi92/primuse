@@ -109,13 +109,13 @@ public enum SourceConnectionRouteLabel: String, CaseIterable, Codable, Sendable,
 
 /// 线路叫什么、点一下换到哪一条。
 public enum SourceConnectionRouteNamingPolicy {
-    /// 没起过名字时:内网地址叫「内网」,公网地址叫「公网」。厂商中转(QuickConnect、FN Connect)
-    /// 和另加的线路返回 nil,由界面写厂商名或「线路 N」。
+    /// 没起过名字时:内网地址叫「内网」,公网地址叫「公网」。厂商中转(QuickConnect、FN Connect)、
+    /// Palveni Connect 和另加的线路返回 nil,由界面写产品名或「线路 N」。
     public static func defaultLabel(for kind: SourceConnectionCandidateKind) -> SourceConnectionRouteLabel? {
         switch kind {
         case .localAddress: .lan
         case .publicAddress: .internet
-        case .vendorRemote, .alternative: nil
+        case .vendorRemote, .alternative, .palveniConnect: nil
         }
     }
 
@@ -128,11 +128,13 @@ public enum SourceConnectionRouteNamingPolicy {
     }
 
     /// 卡片上点一下线路:换到这条之后的那一条,最后一条之后回到第一条。
-    /// 只有一条(或一条也没有)时没有可换的,返回 nil。
+    /// 只有一条(或一条也没有)时没有可换的,返回 nil。换到的线路会存成手动选定,所以只在能持久化的
+    /// 线路之间轮换(Palveni Connect 不能固定成唯一线路)。
     public static func nextRoute(
         after current: SourceConnectionCandidateKind?,
-        in candidates: [SourceConnectionCandidate]
+        in routes: [SourceConnectionCandidate]
     ) -> SourceConnectionCandidateKind? {
+        let candidates = routes.filter(\.kind.isPersistable)
         guard candidates.count > 1 else { return nil }
         guard let current, let index = candidates.firstIndex(where: { $0.kind == current }) else {
             return candidates.first?.kind

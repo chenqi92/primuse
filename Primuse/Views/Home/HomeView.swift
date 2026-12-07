@@ -21,7 +21,7 @@ extension EnvironmentValues {
 /// `@State` made every debounce cancellation/replacement invalidate HomeView,
 /// defeating the debounce while background metadata batches were arriving.
 @MainActor
-private final class HomeRefreshCoordinator {
+final class HomeRefreshCoordinator {
     var debounceTask: Task<Void, Never>?
     /// 歌单变化的刷新。和资料库版本的去抖分开: 那边每次都会取消重来。
     var playlistRefreshTask: Task<Void, Never>?
@@ -780,11 +780,9 @@ private struct HomeQuickAccessCarousel<Item: Identifiable, Cell: View>: View {
         .contentMargins(.horizontal, CGFloat(HomeQuickAccessCarouselMetrics.inset), for: .scrollContent)
         .scrollTargetBehavior(.viewAligned)
         .pmStopsAtVerticalBar()
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { width in
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             HomeQuickAccessCarouselWidthMemo.lastViewportWidth = width
-            viewportWidth = width
+            if abs(width - viewportWidth) > 0.5 { viewportWidth = width }
         }
     }
 }
@@ -1763,7 +1761,7 @@ struct HomeView: View {
     @State private var pendingInsecureHomeStation: RadioStation?
     /// 顶上筛选胶囊选中的那一类,空串是「全部」。记在本机:听书的人退出再进来仍停在有声,
     /// 电台、播客同理。不进 iCloud 同步的首页布局 —— 各台设备各听各的。
-    @AppStorage("primuse.home.filter") private var storedHomeFilter = ""
+    @AppStorage(HomeFaceStaging.storedFilterKey) private var storedHomeFilter = ""
 
     private var homeFilter: ListeningSpace? {
         get { ListeningSpace(rawValue: storedHomeFilter) }
@@ -1805,7 +1803,7 @@ struct HomeView: View {
         #if os(iOS)
         guard appNavigationMode != .minimal else { return [] }
         #endif
-        return HomeFilterBarConfiguration.decode(homeFilterBarRawValue).visibleSpaces(
+        return HomeConfigurationDecodeCache.filterBar(homeFilterBarRawValue).visibleSpaces(
             sectionShown: isFilterSectionShown,
             isAvailable: isFilterSpaceAvailable
         )
@@ -1956,13 +1954,14 @@ struct HomeView: View {
                                 .frame(minHeight: max(homeCanvasSize.height - 120, 200), alignment: .topLeading)
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier("home.page." + (activeHomeFilter?.rawValue ?? "overview"))
+                                .modifier(HomeFaceSwitchEntry(motion: homeFaceSwitchMotion, face: activeHomeFilter?.rawValue ?? "overview"))
                                 .id(activeHomeFilter?.rawValue ?? "overview")
                                 .transition(homeFaceTransition)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .homeCanvasContentFrame()
                 }
-                .padding(.bottom, bottomChromeClearance)
+                .modifier(HomeScrollContentSpace(bottomPadding: bottomChromeClearance))
                 .pmAnimation(.contentAppear, value: model.isPrepared)
             }
             // 下拉就去问一遍各服务器源有没有新歌,有就在后台同步;编辑版面时不接这个手势。
@@ -1986,10 +1985,8 @@ struct HomeView: View {
                 }
             }
         }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { size in
-            homeCanvasSize = size
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            if abs(size.width - homeCanvasSize.width) > 0.5 || abs(size.height - homeCanvasSize.height) > 0.5 { homeCanvasSize = size }
         }
     }
 
@@ -2074,7 +2071,7 @@ struct HomeView: View {
         .onChange(of: startupSourceIDs) { _, _ in startupPlayback.cancel() }
         .onChange(of: activeHomeFilter) { _, _ in
             startupPlayback.cancel()
-            refreshCoordinator.cancelAll()
+            refreshCoordinator.cancelPendingRefreshes()
             if showsMusicHomeSnapshot {
                 Task { await refreshHomeSnapshotAfterPresentationIfNeeded() }
             }
@@ -2367,6 +2364,7 @@ struct HomeView: View {
     /// 当前翻页方向；拖动时提前写入，让被移除页面使用正确的退出方向。
     @State private var homeFaceSwipeDirection: CGFloat?
     @State private var homeSwipeMotion = HomeFilterSwipeMotion()
+    @State private var homeFaceSwitchMotion = HomeFaceSwitchMotion()
     @State private var homeScrollPosition = ScrollPosition(edge: .top)
     @State private var homeScrollMemory = HomeScrollMemory()
     @State private var homeOverviewPull = HomePullToOverviewState()
@@ -2525,7 +2523,7 @@ struct HomeView: View {
     }
 
     private var homeSectionOrder: [HomeSectionKind] {
-        HomeSectionConfiguration.decode(homeSectionOrderRawValue)
+        HomeConfigurationDecodeCache.sectionOrder(homeSectionOrderRawValue)
     }
 
     private var likedPlaylist: Playlist {
@@ -2570,20 +2568,23 @@ struct HomeView: View {
         let layout = twoColumns
             ? AnyLayout(HomeTwoColumnSectionsLayout(spacing: 24))
             : AnyLayout(HomeSingleColumnSectionsLayout(spacing: editorMode ? 12 : 24))
-        return layout {
-            ForEach(editorMode ? editableHomeSections : sectionOrder) { section in
-                homeSectionRow(section, books: books)
-                    // 每块的封面大小各调各的:接着听、书、播客、电台、文件夹几块从环境里读边长。
-                    .environment(\.homeCoverCardWidth, coverCardWidth(for: section, in: sectionLayout))
-                    // 冷启动第一次出来时自上而下错峰入场(顶上的主视觉算第 0 块);编辑版面时不放。
-                    .pmEntrance(
-                        delay: HomeColdStartEntrance.delay(
-                            forStep: (sectionOrder.firstIndex(of: section) ?? 0) + 1
-                        ),
-                        rise: HomeColdStartEntrance.rise,
-                        isActive: revealsEntrance
-                    )
-            }
+        // 换到这一面时首屏以下的区块先占位、停稳后再补建,见 `HomeFaceStaging`。
+        let face = activeHomeFilter?.rawValue ?? "overview"
+        return HomeStagedSections(layout: layout, sections: editorMode ? editableHomeSections : sectionOrder, staging: .init(
+            face: face, scrollOffset: homeScrollMemory.offsets[face] ?? 0, viewportHeight: homeCanvasSize.height,
+            canvasWidth: homeCanvas.width, isEnabled: !editorMode
+        )) { section in
+            homeSectionRow(section, books: books)
+                // 每块的封面大小各调各的:接着听、书、播客、电台、文件夹几块从环境里读边长。
+                .environment(\.homeCoverCardWidth, coverCardWidth(for: section, in: sectionLayout))
+                // 冷启动第一次出来时自上而下错峰入场(顶上的主视觉算第 0 块);编辑版面时不放。
+                .pmEntrance(
+                    delay: HomeColdStartEntrance.delay(
+                        forStep: (sectionOrder.firstIndex(of: section) ?? 0) + 1
+                    ),
+                    rise: HomeColdStartEntrance.rise,
+                    isActive: revealsEntrance
+                )
         }
         .environment(\.horizontalSizeClass, twoColumns ? .compact : sizeClass)
         // 两栏时左栏的网格不贴着竖栏,铺过去会压到右栏上:两栏都不铺,封面网格停在竖栏左侧。
@@ -2708,7 +2709,7 @@ struct HomeView: View {
     /// 操作，而首页是高频界面，把按钮常驻在这里只会挡路；但编辑时看到的必须是
     /// 真实首页，所以那个入口把这张页面原样嵌进去，只多套一层操作条。
     private var homeLayout: HomeSectionLayoutConfiguration {
-        HomeSectionLayoutConfiguration.decode(homeSectionLayoutRawValue)
+        HomeConfigurationDecodeCache.sectionLayout(homeSectionLayoutRawValue)
     }
 
     /// 快照的取数上限。必须不小于设置里能调到的最大值,否则用户调大了也不会
@@ -2874,7 +2875,7 @@ struct HomeView: View {
                     )
             }
             .opacity(visible ? 1 : 0.55)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, HomeEditorBlockMetrics.horizontalInset)
     }
 
     #if os(iOS)
@@ -3174,9 +3175,7 @@ struct HomeView: View {
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityIdentifier("home.edit.layout.booksInProgress")
             } else if HomeSectionLayoutPolicy.isConfigurable(section) {
                 Button {
@@ -3192,11 +3191,11 @@ struct HomeView: View {
                             .font(.caption.weight(.semibold))
                     }
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityIdentifier("home.edit.layout." + section.rawValue)
             }
+
+            if section == .continueListening { HomeRecentlyPlayedFilterButton() }
 
             if HomeSectionLayoutPolicy.rowsRange(for: section, style: style) != nil {
                 Button {
@@ -3211,9 +3210,7 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityIdentifier("home.edit.rows." + section.rawValue)
             }
 
@@ -3231,9 +3228,7 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityIdentifier("home.edit.columns." + section.rawValue)
             }
 
@@ -3250,9 +3245,7 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .homeEditCapsule()
                 .accessibilityLabel(Text("home_cover_size_title"))
                 .accessibilityValue(Text(size.shortLabelKey))
                 .accessibilityIdentifier("home.edit.coverSize." + section.rawValue)
@@ -3303,23 +3296,12 @@ struct HomeView: View {
     private static let homeTopAnchor = "home.top"
 
     private var homeFaceTransition: AnyTransition {
-        guard !reduceMotion else { return .opacity }
-        if let direction = homeFaceSwipeDirection {
-            // 旧页面顺着手指退出，下一页从另一侧进入。
-            let distance = max(homeCanvas.width, 320)
-            return .asymmetric(
-                insertion: .offset(x: -direction * distance),
-                removal: .offset(x: direction * distance)
-            )
-        }
-        return .asymmetric(
-            insertion: .opacity.combined(with: .offset(y: 10)),
-            removal: .opacity
-        )
+        HomeFaceSwitchTransition.transition(swipeDirection: homeFaceSwipeDirection, width: homeCanvas.width,
+                                            reduceMotion: reduceMotion, isCovered: homeFaceSwitchMotion.isCovering)
     }
 
     private var homeFilterConfiguration: HomeFilterBarConfiguration {
-        .decode(homeFilterBarRawValue)
+        HomeConfigurationDecodeCache.filterBar(homeFilterBarRawValue)
     }
 
     private var subtabPresentation: HomeSubtabPresentation {
@@ -3450,6 +3432,9 @@ struct HomeView: View {
     private func setHomeFilter(_ space: ListeningSpace?, swipeDirection: CGFloat? = nil) {
         let space = space.flatMap { homeFilterSpaces.contains($0) ? $0 : nil }
         guard space != activeHomeFilter else { return }
+        // 点选：先截下这一面盖住，换完朝离开方向移着淡掉，新的一面从另一侧推进来（`HomeFaceSwitchMotion`）。
+        homeFaceSwitchMotion.begin(from: activeHomeFilter, to: space, spaces: homeFilterSpaces, swipeDirection: swipeDirection,
+                                   isRightToLeft: layoutDirection == .rightToLeft, reduceMotion: reduceMotion)
         homeFaceSwipeDirection = swipeDirection
         homeScrollMemory.offsets[activeHomeFilter?.rawValue ?? "overview"] = homeScrollMemory.currentY
         if reduceMotion {
@@ -4247,7 +4232,7 @@ struct HomeView: View {
     }
 
     private var heroCoverWallMetrics: HomeHeroCoverWallMetrics {
-        HomeHeroCoverWallMetrics(viewportWidth: homeCanvas.width, compactCanvasHeight: heroCompactCanvasHeight)
+        HomeHeroCoverWallMetrics(viewportWidth: HomeEditorBlockMetrics.contentWidth(canvasWidth: homeCanvas.width, editorMode: editorMode), compactCanvasHeight: heroCompactCanvasHeight)
     }
     #endif
 
@@ -4753,17 +4738,15 @@ struct HomeView: View {
                 isInteractive: !editorMode,
                 catalog: heroRecommendations
             )
-        } else if model.snapshot.heroCoverSongs.count >= HomeHeroCarouselSelection.minimumCardCount {
-            HomeHeroCarousel(
+        } else {
+            HomeOfflineHeroCarousel(
                 songs: model.snapshot.heroCoverSongs,
                 compactCanvasHeight: heroCompactCanvasHeight,
                 isInteractive: !editorMode,
                 playFromSong: playLibraryShuffled(startingWith:),
                 shuffleAll: { playLibrary(shuffled: true) },
                 playAll: { playLibrary(shuffled: false) }
-            )
-        } else {
-            libraryMixHeroFallback
+            ) { libraryMixHeroFallback }
         }
         #else
         libraryMixHeroFallback
@@ -5161,7 +5144,7 @@ struct HomeView: View {
             .buttonStyle(.pmPressable)
         case .album(let album):
             NavigationLink(value: album) {
-                quickAccessDockLabel(title: album.title) {
+                quickAccessDockLabel(title: album.displayTitle) {
                     QuickAccessArtworkView(item: .album(album), size: 52, cornerRadius: 9, usesZoomSource: true) {
                         AlbumArtworkView(album: album, size: 52, cornerRadius: 9)
                     }
@@ -5229,7 +5212,7 @@ struct HomeView: View {
                         endPoint: .bottomTrailing
                     )
                 )
-            Image(systemName: "heart.fill")
+            Image(systemName: LikeSymbolStyle.current.filled)
                 .font(.system(size: size * 0.32, weight: .semibold))
                 .foregroundStyle(.white)
         }
@@ -5377,7 +5360,7 @@ struct HomeView: View {
     private var forYouPicks: [Song] { displayedForYouResults.map(\.song) }
 
     private func forYouSection(_ style: HomeSectionLayoutStyle) -> some View {
-        HomeForYouSection(
+        HomeOfflineForYouSection(
             results: displayedForYouResults,
             style: style,
             listLimit: sectionItemCount(.forYou, usesPadMetrics ? 8 : 5),
@@ -5538,14 +5521,12 @@ struct HomeView: View {
     /// 「最近添加的歌曲」:摆出来几首按排布给默认值(列表六首、横排两行十二首、网格三列三行),
     /// 界面编辑里调过就照调的;播放键与点歌排进队列的是整份(最多 30 首)。
     private func recentlyAddedSongsSection(_ style: HomeSectionLayoutStyle) -> some View {
-        let pool = model.snapshot.recentlyAddedSongs
         let fallback = HomeRecentlyAddedSongsMetrics.defaultItemCount(for: style, usesPadMetrics: usesPadMetrics)
-        let shown = Array(pool.prefix(sectionItemCount(.recentlyAddedSongs, fallback)))
-        return HomeRecentlyAddedSongsSection(
-            songs: shown,
-            queue: pool,
+        return HomeOfflineRecentlyAddedSongs(
+            pool: model.snapshot.recentlyAddedSongs,
+            limit: sectionItemCount(.recentlyAddedSongs, fallback),
             style: style,
-            rows: carouselRowCount(.recentlyAddedSongs, itemCount: shown.count),
+            rows: { carouselRowCount(.recentlyAddedSongs, itemCount: $0) },
             usesPadMetrics: usesPadMetrics,
             isCompactHeight: heightClass.isCompact,
             isInteractive: !editorMode
@@ -5592,7 +5573,7 @@ struct HomeView: View {
                 .mediaZoomSource(.album, id: album.id, shape: .roundedRect(9))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(album.title)
+                Text(album.displayTitle)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -5801,7 +5782,7 @@ struct HomeView: View {
             player.shuffleEnabled = false
             SiriMediaInteractionDonor.donate(song: song)
             let request = CatalogLibraryQueueRequest(
-                leadingIDs: leading, startIndex: startIndex, kinds: [.music], excludedIDs: existingIDs
+                leadingIDs: leading, startIndex: startIndex, kinds: [.music], excludedIDs: existingIDs, startsAtChosenSong: true
             )
             Task {
                 _ = await player.playLibraryFromCatalog(request)
@@ -5824,7 +5805,7 @@ struct HomeView: View {
         let resolved = queueSongs[startIndex]
         plog("🏠 calling player.play(song: '\(resolved.title)')")
         SiriMediaInteractionDonor.donate(song: resolved)
-        Task { await player.play(queue: queueSongs, startingAt: startIndex) }
+        Task { await player.play(queue: queueSongs, startingAt: startIndex, startsAtChosenSong: true) }
     }
 
     /// 先放这一首,其余音乐随机接在后面(顶部封面轮播)。同 `playLibrary`,只把 id 交出去,
@@ -5838,9 +5819,7 @@ struct HomeView: View {
         }
         // 点的这一首照放; 后面整库接上的不含不喜欢的歌(#193)。
         // 目录可读时整库那一段在目录里拼;关随机、捐交互放在确定有歌可放之后(同原来的空库判断)。
-        let request = CatalogLibraryQueueRequest(
-            leadingIDs: [song.id], order: .shuffledAfterStart, kinds: [.music], excludedIDs: library.dislikedSongIDs
-        )
+        let request = CatalogLibraryQueueRequest.chosenSongThenShuffledMusic(song.id, excludedIDs: library.dislikedSongIDs)
         Task {
             _ = await player.playLibraryFromCatalog(request) {
                 player.shuffleEnabled = false

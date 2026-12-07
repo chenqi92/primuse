@@ -265,18 +265,24 @@ struct HomeRecentlyAddedSongsSection<Trailing: View>: View {
         queue.filter(\.isPlayable)
     }
 
-    /// 不传歌就从最新的一首放起;点的那首不在队列里(刚被删、不可播)就也从头放。
+    /// 不传歌就从最新的一首放起;点了某一首就按身份在能放的那些里找它,找不到(刚被删、不可播)就不放,
+    /// 不从别的歌放起。
     private func play(from song: Song?, shuffled: Bool = false) {
         let songs = playableQueue
         guard !songs.isEmpty else { return }
-        player.shuffleEnabled = shuffled
         if shuffled {
+            player.shuffleEnabled = true
             let order = player.shufflePlayOrder(songs)
             Task { await player.play(queue: order, startingAt: 0) }
             return
         }
-        let index = song.flatMap { picked in songs.firstIndex { $0.id == picked.id } } ?? 0
-        Task { await player.play(queue: songs, startingAt: index) }
+        var index = 0
+        if let song {
+            guard let found = songs.firstIndex(where: { $0.id == song.id }) else { return }
+            index = found
+        }
+        player.shuffleEnabled = false
+        Task { await player.play(queue: songs, startingAt: index, startsAtChosenSong: song != nil) }
     }
 }
 

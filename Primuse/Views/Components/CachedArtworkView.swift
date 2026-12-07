@@ -88,6 +88,8 @@ struct CachedArtworkView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.reportsArtworkImage) private var reportsArtworkImage
     @Environment(\.motionCoverLookupEnabled) private var motionCoverLookupEnabled
+    @Environment(\.tracksArtworkScrollVisibility) private var environmentTracksScrollVisibility
+    private var effectiveTracksScrollVisibility: Bool { tracksScrollVisibility && environmentTracksScrollVisibility }
     // 不用 @AppStorage: 每张封面四个偏好观察者, 一屏几十张, 任何一处写偏好都要全部醒来一遍。
     // 见 `AnimatedArtworkPreferences`。
     private var animatedArtworkEnabled: Bool { AnimatedArtworkPreferences.shared.animatedArtworkEnabled }
@@ -439,7 +441,7 @@ struct CachedArtworkView: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             if artistID != nil { artistAuthorization = MusicAuthorization.currentStatus == .authorized }
-            if !tracksScrollVisibility, displayedImage == nil, !hasNoArtworkSource { cacheInvalidationRevision &+= 1 }
+            if !effectiveTracksScrollVisibility, displayedImage == nil, !hasNoArtworkSource { cacheInvalidationRevision &+= 1 }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate)) { note in
             guard shouldReload(after: note) else { return }
@@ -482,13 +484,9 @@ struct CachedArtworkView: View {
         }
         .onAppear { isArtworkVisible = true }
         #if os(macOS)
-        .if(tracksScrollVisibility) { view in
+        .if(effectiveTracksScrollVisibility) { view in
             view.onScrollVisibilityChange(threshold: 0.01) { visible in
-                if visible {
-                    isArtworkVisible = true
-                } else {
-                    releaseStaticArtwork()
-                }
+                if visible { isArtworkVisible = true } else { releaseStaticArtwork() }
             }
         }
         #endif
@@ -549,13 +547,13 @@ struct CachedArtworkView: View {
                 appleMusicArtworkView(artwork)
             }
         } else if let image = displayedImage {
-            if tracksScrollVisibility {
+            if effectiveTracksScrollVisibility {
                 decodedArtwork(image).id(artworkGeneration).pmFadeTransition()
             } else {
                 decodedArtwork(image)
             }
         } else if showsPlaceholder && (placeholderRevealed || hasNoArtworkSource) {
-            if tracksScrollVisibility { placeholderView.pmFadeTransition() } else { placeholderView }
+            if effectiveTracksScrollVisibility { placeholderView.pmFadeTransition() } else { placeholderView }
         } else {
             Color.clear
         }
@@ -1715,7 +1713,7 @@ struct CachedArtworkView: View {
     private func loadImage(for identity: String, taskIdentity: String) async {
         guard isArtworkVisible, !Task.isCancelled else { return }
         let key = cacheKey
-        if !tracksScrollVisibility, !crossfadesArtwork, !holdsPreviousArtwork, !placeholderRevealed,
+        if !effectiveTracksScrollVisibility, !crossfadesArtwork, !holdsPreviousArtwork, !placeholderRevealed,
            decodedArtworkState.image == nil, !key.isEmpty, !hasNoArtworkSource, appleMusicArtwork == nil,
            let cached = Self.memoryCache.object(forKey: key as NSString) {
             decodedArtworkState.image = cached; decodedArtworkState.cachedIdentity = artworkContentIdentity
@@ -2434,11 +2432,13 @@ struct CachedArtworkView: View {
         allowsRemoteFetch: Bool
     ) async -> Data? {
         let maximumBytes = ArtworkAnimationLimits.default.maximumCompressedBytes
-        // Apple Music 资料库的歌没有可问的连接器, 也没有能读内嵌动图的缓存文件。
+        // Apple Music / 虚拟流来源没有可问的连接器。
         guard sourceID != AppleMusicLibraryIdentity.sourceID else { return nil }
 
         if allowsRemoteFetch, let ref, !ref.isEmpty {
-            if let sourceID, !sourceID.isEmpty {
+            let isConnectorlessStream = sourceID == RadioStation.playbackSourceID
+                || sourceID == PodcastPlaybackSong.sourceID || sourceID == "dlna"
+            if let sourceID, !sourceID.isEmpty, !isConnectorlessStream {
                 if let data = await sourceManager.artworkData(
                     for: ref,
                     sourceID: sourceID,
@@ -2508,12 +2508,9 @@ struct CachedArtworkView: View {
     ) async -> Data? {
         let maximumArtworkBytes = sourceID == nil ? 8 * 1024 * 1024 : maximumSourceArtworkBytes
 
-        // 直播电台用的是一个虚拟 sourceID：它背后没有连接器，台标是一个普通
-        // 公网地址。把它当成「无归属」处理，否则 Case 1 会去问一个不存在的
-        // 连接器，Case 2 又因为 sourceID 非空而被跳过 —— 台标就永远加载不出来。
-        // 播客单集同理:封面是 feed 里写的公网地址。
+        // 直播电台、播客与 DLNA 接收端没有连接器，其封面地址走无归属远程 URL 获取。
         let isLiveRadioReference = sourceID == RadioStation.playbackSourceID
-            || sourceID == PodcastPlaybackSong.sourceID
+            || sourceID == PodcastPlaybackSong.sourceID || sourceID == "dlna"
         // Apple Music 资料库的歌没有连接器可问(以前落到 UnsupportedSourceConnector 里报
         // 「未实现」)。MusicKit 有封面时由 ArtworkImage 画; 没有时(导入「音乐」App 的文件常见,
         // 没订阅的用户只有这种歌)用系统媒体库条目的封面, 再退到文件内嵌的封面(#77)。

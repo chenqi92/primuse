@@ -19,7 +19,7 @@ enum LibraryHubReleased {
             // 流派入口:头三个流派各自代表歌里第一首还在的(同 `previewGenreSongs`;代表歌按
             // `genreRepresentativeSongIDs`,与内存里的流派索引同一套挑法)。
             let genreCandidates = try await reader.read { catalog -> [[String]] in
-                let first = try catalog.genres().prefix(3).map(\.id)
+                let first = try catalog.firstGenreIDs(limit: 3)
                 let representatives = try catalog.genreRepresentativeSongIDs(genreIDs: Set(first))
                 return first.map { representatives[$0] ?? [] }
             }

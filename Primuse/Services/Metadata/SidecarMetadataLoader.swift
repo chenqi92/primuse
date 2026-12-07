@@ -12,63 +12,34 @@ enum SidecarMetadataLoader {
         let directory = audioURL.deletingLastPathComponent()
         let baseName = audioURL.deletingPathExtension().lastPathComponent
 
-        // Priority 1: same-name covers (song.jpg, song.png)
-        for ext in PrimuseConstants.supportedCoverExtensions {
-            let coverURL = directory.appendingPathComponent("\(baseName).\(ext)")
-            if FileManager.default.fileExists(atPath: coverURL.path) {
-                return coverURL
-            }
-        }
-
-        // Priority 2: name-cover pattern (song-cover.jpg) — common in foobar2000/MusicBee
-        for ext in PrimuseConstants.supportedCoverExtensions {
-            let coverURL = directory.appendingPathComponent("\(baseName)-cover.\(ext)")
-            if FileManager.default.fileExists(atPath: coverURL.path) {
-                return coverURL
-            }
-        }
-
-        // Priority 3: folder-level covers (cover.jpg, folder.jpg, album.jpg)
-        for name in PrimuseConstants.folderCoverNames {
-            for ext in PrimuseConstants.supportedCoverExtensions {
-                let coverURL = directory.appendingPathComponent("\(name).\(ext)")
-                if FileManager.default.fileExists(atPath: coverURL.path) {
-                    return coverURL
-                }
-            }
-        }
-
-        // Priority 4: a picture named after the folder (书名/书名.jpg), then after
-        // the album or book title. Probed name by name: no directory listing here.
-        let stems = FolderCoverNamePolicy.probeStems(
-            folderName: directory.lastPathComponent,
-            albumTitle: albumTitle
-        )
-        for stem in stems {
-            for ext in PrimuseConstants.supportedCoverExtensions {
-                let coverURL = directory.appendingPathComponent("\(stem).\(ext)")
-                if FileManager.default.fileExists(atPath: coverURL.path) {
-                    return coverURL
-                }
-            }
-        }
+        // 优先级：同名（song.jpg）→ song-cover.jpg（foobar2000/MusicBee）→ cover/folder/album…
+        // → 以文件夹或专辑、书名命名的图（书名/书名.jpg）。逐个探测、不列目录；大小写变体见
+        // `SidecarCoverProbeNames`。
+        let names = SidecarCoverProbeNames.names(for: [baseName, "\(baseName)-cover"], varyingStemCase: false)
+            + SidecarCoverProbeNames.names(for: PrimuseConstants.folderCoverNames, varyingStemCase: true)
+            + SidecarCoverProbeNames.names(
+                for: FolderCoverNamePolicy.probeStems(folderName: directory.lastPathComponent, albumTitle: albumTitle),
+                varyingStemCase: false
+            )
+        if let cover = firstExisting(names, in: directory) { return cover }
 
         // Priority 5: a disc subfolder (CD1, Disc 2) borrows the album folder's cover.
         let album = directory.deletingLastPathComponent()
         guard DiscFolderPolicy.isDiscFolderName(directory.lastPathComponent),
               album.path != directory.path,
               !FolderCoverNamePolicy.isGenericDirectory(named: album.lastPathComponent) else { return nil }
-        let albumStems = PrimuseConstants.folderCoverNames + FolderCoverNamePolicy.probeStems(
-            folderName: album.lastPathComponent,
-            albumTitle: albumTitle
-        )
-        for stem in albumStems {
-            for ext in PrimuseConstants.supportedCoverExtensions {
-                let coverURL = album.appendingPathComponent("\(stem).\(ext)")
-                if FileManager.default.fileExists(atPath: coverURL.path) {
-                    return coverURL
-                }
-            }
+        let albumNames = SidecarCoverProbeNames.names(for: PrimuseConstants.folderCoverNames, varyingStemCase: true)
+            + SidecarCoverProbeNames.names(
+                for: FolderCoverNamePolicy.probeStems(folderName: album.lastPathComponent, albumTitle: albumTitle),
+                varyingStemCase: false
+            )
+        return firstExisting(albumNames, in: album)
+    }
+
+    private static func firstExisting(_ names: [String], in directory: URL) -> URL? {
+        for name in names {
+            let url = directory.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: url.path) { return url }
         }
         return nil
     }

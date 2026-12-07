@@ -299,6 +299,9 @@ public enum HomeListeningRanking {
     /// membership depends on the current library index.
     /// - Parameter songKeys: 调用方已经按 `ListeningSongIdentity.groupKeys(events:songs:)` 算好的
     ///   同一首歌分组（同一份记录要排好几张榜时只算一次）；nil 时这里自己算。
+    /// - Parameter historyCandidates: 记录里的歌曲 ID 在 `songs` 里找不到时（重装、别的设备上播的、源重建过），
+    ///   后台从曲库目录认出的本机副本（`ListeningSongIdentity.libraryCandidates`）。并进这一名的歌里，
+    ///   封面和播放就落在还在的那一份上；`songs` 里已有的 ID 不受影响。
     public static func ranks(
         events: [HomeListeningEvent],
         songs: [String: Song],
@@ -308,12 +311,14 @@ public enum HomeListeningRanking {
         now: Date = Date(),
         calendar: Calendar = ListeningCalendar.current,
         songKeys: [String: String]? = nil,
-        artistNameConfiguration: ArtistNameConfiguration = .defaultValue
+        artistNameConfiguration: ArtistNameConfiguration = .defaultValue,
+        historyCandidates: [String: [String]] = [:]
     ) -> [HomeListeningRank] {
         computeRanks(
             events: events, songs: songs, candidateSongs: songs.values, folders: folders,
             period: period, category: category, now: now, calendar: calendar,
-            songKeys: songKeys, artistNameConfiguration: artistNameConfiguration
+            songKeys: songKeys, artistNameConfiguration: artistNameConfiguration,
+            historyCandidates: historyCandidates
         )
     }
 
@@ -346,7 +351,8 @@ public enum HomeListeningRanking {
         events: [HomeListeningEvent], songs: [String: Song], candidateSongs: Candidates,
         folders: LibraryFolderIndex?, period: HomeListeningPeriod, category: HomeListeningCategory,
         now: Date, calendar: Calendar, songKeys: [String: String]?,
-        artistNameConfiguration: ArtistNameConfiguration
+        artistNameConfiguration: ArtistNameConfiguration,
+        historyCandidates: [String: [String]] = [:]
     ) -> [HomeListeningRank] where Candidates.Element == Song {
         let currentInterval = period.interval(now: now, calendar: calendar)
         let previousInterval = period.previousInterval(now: now, calendar: calendar)
@@ -397,10 +403,29 @@ public enum HomeListeningRanking {
                 return value
             }
         }
-        guard category != .folders, let candidates = resolved?.candidatesByHistoryID else {
-            return current
-        }
+        guard category != .folders else { return current }
+        let candidates = mergingHistoryCandidates(
+            resolved?.candidatesByHistoryID ?? [:], historyCandidates, presentIDs: songs
+        )
+        guard !candidates.isEmpty else { return current }
         return attachingCandidates(candidates, to: current)
+    }
+
+    /// 这一轮在 `songs` 里认出的候选在前，后台补认的（只收 `songs` 里没有的 ID）接在后面，同一个 ID 只留一次。
+    static func mergingHistoryCandidates(
+        _ resolved: [String: [String]], _ history: [String: [String]], presentIDs songs: [String: Song]
+    ) -> [String: [String]] {
+        guard !history.isEmpty else { return resolved }
+        var merged = resolved
+        for (id, candidates) in history where songs[id] == nil && !candidates.isEmpty {
+            guard let existing = merged[id] else {
+                merged[id] = candidates
+                continue
+            }
+            var seen = Set(existing)
+            merged[id] = existing + candidates.filter { seen.insert($0).inserted }
+        }
+        return merged
     }
 
     private struct ArtistCredit: Hashable {

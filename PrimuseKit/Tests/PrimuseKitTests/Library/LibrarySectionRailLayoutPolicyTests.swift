@@ -79,3 +79,67 @@ struct LibrarySectionRailLayoutPolicyTests {
         #expect(Policy.snappedOffset(.nan, layout: layout) == 0)
     }
 }
+
+/// 竖栏中线按 4 点一格取样,外屏竖握歌曲页:状态栏 0–170、返回和「⋯」到 276、标签栏 432 起。
+@Suite("Duo 竖栏空当的量法")
+struct LibrarySectionRailProbePolicyTests {
+    private typealias Policy = LibrarySectionRailProbePolicy
+
+    private func samples(
+        height: Double = 678,
+        _ hit: (Double) -> Policy.Hit
+    ) -> [Policy.Sample] {
+        stride(from: 0.0, through: height, by: 4).map { Policy.Sample(y: $0, hit: hit($0)) }
+    }
+
+    private func songsPage(_ y: Double) -> Policy.Hit {
+        if y < 172 { return .occluded }
+        if y < 280 { return .chrome }
+        if y < 432 { return .pageContent }
+        return .chrome
+    }
+
+    @Test("返回和「⋯」与标签栏之间那段就是空当")
+    func measuresTheGapBetweenSystemCapsules() {
+        #expect(Policy.reading(samples(songsPage)) == .span(.init(minY: 280, maxY: 428)))
+    }
+
+    @Test("点开「⋯」弹出的菜单盖在竖栏上时这次不算,而不是当成竖栏放不下")
+    func openMenuDoesNotCountAsNoRoom() {
+        let menu = samples { y in (228..<548).contains(y) ? .overlay : songsPage(y) }
+        #expect(Policy.reading(menu) == .covered)
+
+        // 面板、提示框把整条竖栏都盖住时也一样。
+        #expect(Policy.reading(samples { _ in .overlay }) == .covered)
+        // 只盖住竖栏一角(遮挡区以外任何一点落在上面)也不算。
+        let corner = samples { y in y >= 660 ? .overlay : songsPage(y) }
+        #expect(Policy.reading(corner) == .covered)
+    }
+
+    @Test("整条都被系统按钮和遮挡区占着时没有空当")
+    func fullyOccupiedHasNoGap() {
+        #expect(Policy.reading(samples { $0 < 172 ? .occluded : .chrome }) == .unavailable)
+        #expect(Policy.reading([]) == .unavailable)
+        // 只空出一个点不算一段。
+        #expect(Policy.reading(samples { $0 == 300 ? .pageContent : .chrome }) == .unavailable)
+    }
+
+    @Test("几段空当取最长的,一样长时取靠上的")
+    func picksTheLongestRunThenTheUpperOne() {
+        let twoRuns = samples { y in
+            if (200..<240).contains(y) { return .pageContent }
+            if (300..<400).contains(y) { return .pageContent }
+            return .chrome
+        }
+        #expect(Policy.reading(twoRuns) == .span(.init(minY: 300, maxY: 396)))
+
+        let equalRuns = samples { y in
+            if (200..<240).contains(y) || (300..<340).contains(y) { return .pageContent }
+            return .chrome
+        }
+        #expect(Policy.reading(equalRuns) == .span(.init(minY: 200, maxY: 236)))
+
+        // 空当一直通到最下面一个点。
+        #expect(Policy.reading(samples { $0 < 500 ? .chrome : .pageContent }) == .span(.init(minY: 500, maxY: 676)))
+    }
+}

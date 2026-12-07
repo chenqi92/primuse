@@ -172,21 +172,22 @@ final class SettingsDiscoveryTests: XCTestCase {
     }
 
     @MainActor
-    func testSimulatedWordLyricsDefaultsOffAndPersistsBothStates() throws {
+    func testSimulatedWordLyricsDefaultsOnAndPersistsBothStates() throws {
         let id = "lyrics.simulatedWordTiming"
         XCTAssertEqual(SettingsCatalog.byID[id]?.page, .lyrics)
         for query in ["模拟逐字", "simulated"] {
             XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
         }
         try withService { service, playback, defaults in
-            XCTAssertFalse(PlayerAppearancePreferences.simulatesWordLyricsByDefault)
-            XCTAssertEqual(service.booleanValue(for: id), false)
-            try service.setEnabled(true, for: id)
+            XCTAssertTrue(PlayerAppearancePreferences.simulatesWordLyricsByDefault)
+            XCTAssertEqual(service.booleanValue(for: id), true)
+            try service.setEnabled(false, for: id)
             let restored = SettingsActionService(playback: playback, defaults: defaults)
-            XCTAssertEqual(restored.booleanValue(for: id), true)
+            XCTAssertEqual(restored.booleanValue(for: id), false)
+            XCTAssertFalse(defaults.bool(forKey: PlayerAppearancePreferences.simulatesWordLyricsKey))
+            try restored.setEnabled(true, for: id)
+            XCTAssertEqual(service.booleanValue(for: id), true)
             XCTAssertTrue(defaults.bool(forKey: PlayerAppearancePreferences.simulatesWordLyricsKey))
-            try restored.setEnabled(false, for: id)
-            XCTAssertEqual(service.booleanValue(for: id), false)
         }
     }
 
@@ -210,6 +211,23 @@ final class SettingsDiscoveryTests: XCTestCase {
             try restored.setEnabled(false, for: id)
             XCTAssertEqual(service.booleanValue(for: id), false)
             XCTAssertFalse(defaults.bool(forKey: PlayerAppearancePreferences.pinsMiniPlayerKey))
+        }
+    }
+
+    /// 「按钮放在侧边竖栏」：「播放页样式与按钮」里搜得到；随 iCloud、设置备份与扫码直传一起走。
+    @MainActor
+    func testPlayerBarToolColumnToggleIsDiscoverableAndTravelsWithSettings() {
+        let id = "appearance.playerBarToolColumn"
+        #if os(iOS)
+        XCTAssertEqual(SettingsCatalog.byID[id]?.page, .playerStyle)
+        for query in ["竖栏", "侧边", "sidebar"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
+        }
+        #endif
+        for key in NowPlayingBarToolColumnPolicy.preferenceKeys {
+            XCTAssertTrue(InterfaceLayoutSync.keys.contains(key), key)
+            XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key), key)
+            XCTAssertTrue(ListeningShareSettingsPolicy.allowedKeys.contains(key), key)
         }
     }
 

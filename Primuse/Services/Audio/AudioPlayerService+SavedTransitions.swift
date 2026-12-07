@@ -137,5 +137,6 @@ extension AudioPlayerService {
         savedTransitionStore.setPreview(transition, from: from, to: to)
         let target = max(currentPlaybackRangeStart, transition.blendStart - Self.savedTransitionPreviewLead)
         seek(to: target, startPlaying: true)
+        reschedulePreparedStartIfOpeningChanged()
     }
 }

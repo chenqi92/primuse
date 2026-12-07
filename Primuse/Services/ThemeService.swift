@@ -231,13 +231,13 @@ extension ThemeService {
             guard !Task.isCancelled else { return }
 
             var pixelResult: ColorResult?
-            var liquidPalette: [LiquidBackdropColor] = []
+            var palettes = LiquidBackdropPalettes()
             var decodedArtwork = false
             if let data, let image = PlatformImage(data: data) {
                 decodedArtwork = true
                 guard !Task.isCancelled else { return }
                 pixelResult = Self.extractDominantColor(from: image)
-                liquidPalette = Self.extractLiquidPalette(from: image)
+                palettes = LiquidBackdropPalettePolicy.palettes(fromRGB: Self.artworkPalettePixels(from: image))
             }
             guard !Task.isCancelled else { return }
             var musicKitResult: ColorResult?
@@ -263,7 +263,7 @@ extension ThemeService {
                     // 黑白封面没有彩色,进度条用单色。
                     // 黑白封面没有主题色,流动色彩照样用它自己的灰阶。只给歌词取色时背景不跟封面,不用记。
                     if themeFollowsArtwork {
-                        self.coverLiquidPalette = liquidPalette
+                        self.coverLiquidPalette = palettes.backdrop
                     }
                     return
                 }
@@ -275,7 +275,7 @@ extension ThemeService {
                     for: space
                 )
                 let progressGradient = ProgressArtworkGradient(
-                    palette: Self.progressPalette(liquidPalette, fallback: result)
+                    palette: Self.progressPalette(palettes.accents, fallback: result)
                 )
                 guard themeFollowsArtwork else {
                     // 只有歌词、进度条要封面色:主题色、背景、小组件都不动。
@@ -287,7 +287,7 @@ extension ThemeService {
                 }
                 self.applyArtworkTheme(
                     result,
-                    liquidPalette: liquidPalette,
+                    liquidPalette: palettes.backdrop,
                     progressGradient: progressGradient,
                     identity: capturedSongID ?? capturedFileName ?? "default"
                 )
@@ -429,12 +429,12 @@ extension ThemeService {
     }
     #endif
 
-    /// 进度条「封面取色」的代表色:读到像素时用和流动色彩同一组;只有 MusicKit 语义色时用主色、副色。
+    /// 进度条「封面取色」的代表色:读到像素时用含小面积点缀色的那组;只有 MusicKit 语义色时用主色、副色。
     private nonisolated static func progressPalette(
-        _ liquidPalette: [LiquidBackdropColor],
+        _ accents: [LiquidBackdropColor],
         fallback result: ColorResult
     ) -> [LiquidBackdropColor] {
-        guard liquidPalette.isEmpty else { return liquidPalette }
+        guard accents.isEmpty else { return accents }
         var colors: [LiquidBackdropColor] = []
         for color in [result.accent, result.secondary] {
             if let rgb = widgetRGB(color).map({ LiquidBackdropColor(red: $0.red, green: $0.green, blue: $0.blue) }),
@@ -781,10 +781,10 @@ extension ThemeService {
 
     // MARK: - Color Extraction Algorithm
 
-    /// 多色调色板:把封面画到 48×48 上,交给 `LiquidBackdropPalettePolicy` 挑 1…7 个代表色。
+    /// 背景调色板:把封面画到 48×48 上,交给 `LiquidBackdropPalettePolicy` 按面积排出七团色块的颜色。
     /// 换歌时算一次,动画只用算好的颜色。
     nonisolated static func extractLiquidPalette(from image: PlatformImage) -> [LiquidBackdropColor] {
-        LiquidBackdropPalettePolicy.palette(fromRGB: artworkPalettePixels(from: image))
+        LiquidBackdropPalettePolicy.backdropPalette(fromRGB: artworkPalettePixels(from: image))
     }
 
     nonisolated static func extractBackgroundColor(from image: PlatformImage) -> Color? {

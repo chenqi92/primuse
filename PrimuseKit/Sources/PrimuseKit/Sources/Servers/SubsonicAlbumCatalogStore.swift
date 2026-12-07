@@ -19,6 +19,8 @@ public struct ServerCatalogAlbumMetadata: Codable, Equatable, Sendable {
     public var created: Date?
     public var libraryID: String?
     public var releaseType: String?
+    /// OpenSubsonic 专辑的 `version`(专辑版本,#35)。
+    public var version: String?
 
     public init(
         id: String,
@@ -26,7 +28,8 @@ public struct ServerCatalogAlbumMetadata: Codable, Equatable, Sendable {
         artists: [String]? = nil,
         created: Date?,
         libraryID: String?,
-        releaseType: String? = nil
+        releaseType: String? = nil,
+        version: String? = nil
     ) {
         self.id = id
         self.artist = artist
@@ -34,6 +37,17 @@ public struct ServerCatalogAlbumMetadata: Codable, Equatable, Sendable {
         self.created = created
         self.libraryID = libraryID
         self.releaseType = releaseType
+        self.version = AlbumVersionPolicy.normalized(version)
+    }
+}
+
+/// OpenSubsonic 的 `version`(AlbumID3 规范里的专辑版本名,例如「Deluxe Edition」;个别服务端在歌曲条目上也给)。
+/// 写成别的类型、空串时当作没有,不让整页专辑或歌曲解码失败。
+public struct OpenSubsonicAlbumVersion: Decodable, Sendable, Equatable {
+    public let value: String?
+
+    public init(from decoder: Decoder) throws {
+        value = AlbumVersionPolicy.normalized(try? decoder.singleValueContainer().decode(String.self))
     }
 }
 
@@ -78,6 +92,7 @@ public struct ServerCatalogEnrichment: Sendable {
             content.releaseType = type
             song.contentMetadata = content
         }
+        if let version = album.version { song.albumVersion = version }
         if let created = album.created { song.serverAlbumDateAdded = created }
         if !hasOverlappingLibraries, let libraryID = album.libraryID {
             song.serverLibraryID = libraryID
@@ -224,6 +239,15 @@ public final class SubsonicCatalogDateParser: @unchecked Sendable {
     }
 
     public func date(from value: String) -> Date? {
-        lock.withLock { fractional.date(from: value) ?? plain.date(from: value) }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let parsed = lock.withLock({ fractional.date(from: trimmed) ?? plain.date(from: trimmed) }) {
+            return parsed
+        }
+        if trimmed.allSatisfy(\.isNumber), let raw = Int64(trimmed), raw > 0 {
+            let seconds = raw >= 100_000_000_000 ? TimeInterval(raw) / 1000.0 : TimeInterval(raw)
+            return Date(timeIntervalSince1970: seconds)
+        }
+        return nil
     }
 }

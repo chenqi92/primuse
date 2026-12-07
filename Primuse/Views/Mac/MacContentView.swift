@@ -148,7 +148,7 @@ struct MacContentView: View {
     @State private var savedSidebarCollapsed: Bool = false
     @State var nowPlayingPresented = false
     @State var queuePresented = false
-    @State private var isWindowFullScreen = false
+    @State var isWindowFullScreen = false
     @State private var hostWindow: NSWindow?
     @State private var searchText = ""
     @State private var songLocationRequest: SongLibraryLocationRequest?
@@ -176,7 +176,7 @@ struct MacContentView: View {
     @State private var showsListeningStats = false
     @State var tagEditorSong: Song?
     /// 底栏「全屏播放」键开出来的效果面板,点哪一张就带着它进全屏播放。全屏播放页自己带一份。
-    @State private var showsFullscreenEffectPicker = false
+    @State var showsFullscreenEffectPicker = false
     /// 进全屏播放之前停在哪儿(播放页开没开、窗口本来是不是全屏、右侧面板)。退出时照着回去;
     /// 不是从「全屏播放」进的全屏(绿灯、系统菜单)没有这一份。只在事件里读写,body 不读。
     @State private var fullScreenPlayerReturnPoint: MacFullScreenPlayerPolicy.ReturnPoint?
@@ -306,22 +306,21 @@ struct MacContentView: View {
 
                     MacStateSlot(value: $nowPlayingPresented) { isPresented in
                         if isPresented {
-                            MacNowPlayingView(showsSidebar: !sidebarCollapsed, onClose: {
-                                pmWithAnimation(.panel) {
-                                    nowPlayingPresented = false
-                                }
-                            }, isScrapingCurrentSong: isScrapingCurrentSong,
-                               canTranscribeAudio: canTranscribeCurrentSongAudio,
-                               onScrapeCurrentSong: startCurrentSongLyricsScrape,
-                               onTranscribeAudio: openCurrentSongAudioTranscriptionEditor,
-                               onToggleQueue: {
-                                   pmWithAnimation(.panel) {
-                                       queuePresented.toggle()
-                                       if queuePresented { showsRecommendationsPanel = false }
-                                   }
-                               },
-                               hostIsFullScreen: isWindowFullScreen,
-                               onExitFullScreen: { exitFullScreenPlayer(in: nil) })
+                            MacNowPlayingView(showsSidebar: !sidebarCollapsed,
+                                onClose: { pmWithAnimation(.panel) { nowPlayingPresented = false } },
+                                isScrapingCurrentSong: isScrapingCurrentSong,
+                                canTranscribeAudio: canTranscribeCurrentSongAudio,
+                                onScrapeCurrentSong: startCurrentSongLyricsScrape,
+                                onTranscribeAudio: openCurrentSongAudioTranscriptionEditor,
+                                isQueueShown: queuePresented, onToggleQueue: {
+                                    pmWithAnimation(.panel) {
+                                        queuePresented.toggle()
+                                        if queuePresented { showsRecommendationsPanel = false }
+                                    }
+                                },
+                                hostIsFullScreen: isWindowFullScreen,
+                                onEnterFullScreen: { enterFullScreenPlayer(in: nil, with: $0) },
+                                onExitFullScreen: { exitFullScreenPlayer(in: nil) })
                             // 播放页铺满全屏窗口(全屏效果、原生全屏双栏、全屏 MV)才算沉浸画面,播放时屏幕常亮
                             // 只在这时起作用;点绿灯进的资料库全屏没有播放页,不算。
                             .screenIdleImmersiveSurface(isWindowFullScreen)
@@ -369,6 +368,7 @@ struct MacContentView: View {
                     .zIndex(2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .macSwipeNavigationSurface(handler: mainWindowNavigationHandler)
                 .modifier(MacPanelCommandReceiver(
                     onOpenTool: { activeTool = $0 },
                     onToggleRecommendations: toggleRecommendationsPanel,
@@ -583,6 +583,9 @@ struct MacContentView: View {
             // 歌单总览页已移除 (侧栏已直接列出全部歌单 + 智能歌单)。删除当前歌单后
             // 回到首页, 而不是再跳那个不稳定的总览页。
             selectRoute(.home)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseSelectPlaylistRoute)) { note in
+            if let playlist = note.object as? Playlist { selectRoute(.playlist(playlist)) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseSelectRadio)) { _ in
             selectRoute(.section(.radio))
@@ -966,35 +969,24 @@ struct MacContentView: View {
         selectRoute(.section(.spokenWord))
     }
 
-    /// 侧栏、标题栏上点了换页。分两步: 这一轮只换高亮、把旧页藏起来, 马上出一帧 ——
-    /// 点下去立刻有反应; 新页要建几十到几百毫秒(曲库大时首页更久), 等这一帧交给屏幕
-    /// 以后再建, 建好了淡入。一步做完的话, 建新页这段时间整个窗口定在旧页上, 侧栏高亮也
-    /// 不动, 看着像先把新页加载完才切过去。
     func requestRoute(_ route: MacRoute) {
         requestRoute(route, recordsHistory: true)
     }
 
     func requestRoute(_ route: MacRoute, recordsHistory: Bool) {
+        if !nowPlayingPresented,
+           routeSwitch.pending == nil,
+           !routeSwitch.isSwitching,
+           route.stableID == routeSwitch.shown.stableID,
+           !routeSwitch.canPopDetail {
+            if routeSwitch.requested != route { routeSwitch.requested = route }
+            return
+        }
         if route == .home { homeModel.diagnostics.navigationRequested() }
         #if DEBUG
         MacRouteTiming.begin(route)
         #endif
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            if nowPlayingPresented { nowPlayingPresented = false }
-            routeSwitch.requested = route
-            routeSwitch.isSwitching = true
-        }
-        // 第二步还没轮到时又点了一项: 只建最后点的那页。
-        let isScheduled = routeSwitch.pending != nil
-        routeSwitch.pending = route
-        routeSwitch.pendingRecordsHistory = recordsHistory
-        guard !isScheduled else { return }
-        MacFrameCommit.afterCurrentCommit {
-            guard let route = routeSwitch.pending else { return }
-            applyRoute(route, recordsHistory: routeSwitch.pendingRecordsHistory)
-        }
+        applyRoute(route, recordsHistory: recordsHistory)
     }
 
     private func openSpotlightItem(_ item: SpotlightItem) {
@@ -1004,7 +996,7 @@ struct MacContentView: View {
             // 目录可读时由目录确认这首还在可见曲库里、整库那一段(全部可见内容)也在目录里拼;
             // 否则照旧查内存模型。
             let request = CatalogLibraryQueueRequest(
-                leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true
+                leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true, startsAtChosenSong: true
             )
             Task {
                 _ = await player.playLibraryFromCatalog(request, caller: "Spotlight")
@@ -1035,8 +1027,12 @@ struct MacContentView: View {
         #if DEBUG
         MacRouteTiming.markAfterCommit("page committed")
         #endif
+        let previousShown = routeSwitch.shown
         if recordsHistory {
-            routeSwitch.recordTransition(from: routeSwitch.shown, to: route)
+            routeSwitch.recordTransition(from: previousShown, to: route)
+        }
+        if previousShown.stableID != route.stableID {
+            library.catalogHost?.warmPool.parkAll()
         }
         routeSwitch.pending = nil
         routeSwitch.pendingRecordsHistory = true
@@ -1136,6 +1132,9 @@ struct MacContentView: View {
             return .section(section)
         }
         if let playlistID = identifier(in: persistedID, after: "playlist:") {
+            if playlistID == MusicLibrary.dislikedSongsPlaylistID, library.dislikedPlaylistEntryCount > 0 {
+                return .playlist(library.dislikedPlaylistForDisplay)
+            }
             guard let playlist = library.playlists.first(where: { $0.id == playlistID }) else {
                 return .section(.playlists)
             }
@@ -1186,31 +1185,8 @@ private struct MacDetailHost: View {
             onOpenSources: onOpenSources
         )
             .environment(\.macDetailBackRouter, routeSwitch)
-            // 入场要挂在 `.id` 之前: `.id` 只重置它下面那棵子树, 修饰符
-            // 写在后面的话 @State 留在 id 之上, 换页时不会重新入场。
-            .pmPageEnter()
+            .pmPageSwap()
             .id(routeSwitch.navigationID)
-            .modifier(MacRouteSwitchVeil(routeSwitch: routeSwitch))
-    }
-}
-
-/// 换页第一步拿详情区底色把旧页盖住, 第二步新页从透明淡入(`pmPageEnter`)。中间这一两帧
-/// 看到的是底色, 点下去马上看得出已经换走了; 盖着的这层也挡住了对旧页的点击。
-///
-/// 盖一层而不是改旧页的透明度或 `allowsHitTesting`: 那两样改的是整棵旧页子树, 专辑墙这种
-/// 大页面光这一帧就要几十毫秒。
-private struct MacRouteSwitchVeil: ViewModifier {
-    let routeSwitch: MacRouteSwitch
-
-    func body(content: Content) -> some View {
-        content
-            .overlay {
-                if routeSwitch.isSwitching {
-                    PMColor.bg
-                        .ignoresSafeArea()
-                        .contentShape(Rectangle())
-                }
-            }
     }
 }
 

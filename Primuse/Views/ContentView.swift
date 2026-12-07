@@ -464,9 +464,8 @@ private struct MediaZoomSourceModifier: ViewModifier {
                     source.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 }
             case .circle:
-                content.matchedTransitionSource(id: transitionID, in: namespace) { source in
-                    source.clipShape(RoundedRectangle(cornerRadius: 999, style: .circular))
-                }
+                // 圆角按实际边长的一半给；写成超大圆角时源视图整块不显示（见 MediaZoomCircleSource.swift）。
+                content.modifier(MediaZoomCircleSourceModifier(transitionID: transitionID, namespace: namespace))
             }
         } else {
             content
@@ -1122,7 +1121,7 @@ enum SidebarItem: String, Hashable, Identifiable, CaseIterable {
         case .home: return "house.fill"
         case .library: return "books.vertical"
         case .libraryRecommendations: return "sparkles"
-        case .libraryFavorites: return "heart.fill"
+        case .libraryFavorites: return LikeSymbolStyle.current.filled
         case .libraryFolders: return "folder.fill"
         case .libraryStatistics: return "chart.bar.fill"
         case .librarySongs: return "music.note"
@@ -1446,6 +1445,7 @@ struct ContentView: View {
     @State private var searchLayoutEditorRequested = false
     @State private var settingsSearch = SettingsSearchState()
     @State var showNowPlaying = false
+    @State private var isPlayerCoveringContent = false
     @State var showsKeyboardQueue = false
     /// 迷你条长按菜单「自定义…」打开的睡眠定时面板(播放页收着时从这一层弹)。
     @State var showSleepTimerSheet = false
@@ -1628,6 +1628,7 @@ struct ContentView: View {
     @ViewBuilder
     private var idlePrewarmers: some View {
         NowPlayingPrewarmers(isPlayerPresented: $showNowPlaying)
+        PlayerCoveredWorkTracker(isPlayerPresented: $showNowPlaying, isPlayerCovering: $isPlayerCoveringContent)
         SettingsTabPrewarmer(
             isPlayerPresented: $showNowPlaying,
             isEnabled: prewarmsSettingsTab,
@@ -1690,6 +1691,7 @@ struct ContentView: View {
         case .home:
             HomeTabPage(
                 model: homeModel,
+                isPlayerCovering: $isPlayerCoveringContent,
                 switchToSettingsTab: { selectMinimalPage(.settings) },
                 openLibrarySongs: { openLibraryDeepLink(.section(.songs)) }
             )
@@ -1737,7 +1739,7 @@ struct ContentView: View {
         // Hidden destinations are hosted by the sheet, so only one instance consumes navigation requests.
         if tabConfiguration.isVisible(tab) {
             tabPage(tab)
-                .toolbar(systemTabBarVisibility, for: .tabBar)
+                .systemTabBarChrome(systemTabBarVisibility)
                 .legacyMiniPlayerClearance(legacyMiniPlayerInset)
         }
     }
@@ -1763,13 +1765,10 @@ struct ContentView: View {
         }
         .environment(\.hiddenTabSettingsAction, hiddenSettingsAction)
         .softNavigationScrollEdges()
-        .environment(\.minimalNavigationDetailTransitionHandler) {
-            transitionID, detailScope, event in
-            updateMinimalNavigationDetailTransition(
-                id: transitionID,
-                scope: detailScope,
-                event: event
-            )
+        // 系统的标签页换页没有过渡：点底部标签时旧页淡出、新页淡入放大（`TabSwitchFadeThrough`）。
+        .tabSwitchFadeThroughAnchor()
+        .environment(\.minimalNavigationDetailTransitionHandler) { transitionID, detailScope, event in
+            updateMinimalNavigationDetailTransition(id: transitionID, scope: detailScope, event: event)
         }
         .environment(\.minimalNavigationRootSettledHandler) { scope in
             settleMinimalNavigationRoot(scope: scope)
@@ -2246,7 +2245,6 @@ struct ContentView: View {
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
             }
-            .modifier(PlayerCoveredContentLayout(isPlayerPresented: $showNowPlaying))
             // 这两个开关只由页面里的批量选择与 CarPlay 编辑器上报。挂在整个 ZStack
             // 上时，按需挂载的播放页也落在请求范围里：第一次展开播放页，SwiftUI 要
             // 顺着整棵播放页视图树建这两个 Preference 的汇总，采样里这就是展开那一卡。
@@ -2280,6 +2278,7 @@ struct ContentView: View {
             // 拆掉整棵播放页。休眠时看不见、不接触摸,里面跟着时间走的东西都停下,见 `PlayerOverlay`。
             PlayerOverlayMount(
                 isPresented: $showNowPlaying,
+                isCoveringContent: $isPlayerCoveringContent,
                 presentationID: $nowPlayingPresentationID,
                 onOpenAlbum: { album in
                     showNowPlaying = false
@@ -2617,6 +2616,7 @@ struct ContentView: View {
                    !searchTabHostsSearchField {
                     searchFieldActivationRequested = true
                 }
+                TabSwitchFadeThrough.begin(from: selectedTab, to: AppTabSelectionPolicy.resolve(tab))
                 selectTab(tab)
             }
         )
@@ -2912,6 +2912,7 @@ struct PlayerCoveredContentLayout: ViewModifier {
 /// 队列清空、放着 MV、收到内存警告时不再常驻，收着的就拿掉，等下次展开再挂。
 private struct PlayerOverlayMount: View {
     @Binding var isPresented: Bool
+    @Binding var isCoveringContent: Bool
     @Binding var presentationID: UUID
     let onOpenAlbum: (PrimuseKit.Album) -> Void
     let onOpenArtist: (PrimuseKit.Artist) -> Void
@@ -2931,6 +2932,7 @@ private struct PlayerOverlayMount: View {
                 PlayerOverlay(
                     isPresented: $isPresented,
                     isResident: $isResident,
+                    isCoveringContent: $isCoveringContent,
                     presentationRequest: presentationID,
                     onOpenAlbum: onOpenAlbum,
                     onOpenArtist: onOpenArtist
@@ -2939,7 +2941,10 @@ private struct PlayerOverlayMount: View {
         }
         // 常驻由播放页第一次入场停稳时置上;没停稳就收起的照旧整页拿掉。
         .onChange(of: isPresented) { _, presented in
-            if !presented, !allowsResidency { isResident = false }
+            if !presented {
+                isCoveringContent = false
+                if !allowsResidency { isResident = false }
+            }
         }
         .onChange(of: allowsResidency) { _, allows in
             if !allows, !isPresented { isResident = false }
@@ -3003,15 +3008,13 @@ private struct SettingsTabPrewarmer: View {
     }
 }
 
-/// 播放页没展开时预备背景图与大封面。和 `PlayerOverlayMount` 一样自己读展开状态。
+/// 播放页没展开时预备背景图与大封面。常驻挂载只停内部任务,不在开合第一拍拆装 `.ignoresSafeArea()` 几何层。
 private struct NowPlayingPrewarmers: View {
     @Binding var isPlayerPresented: Bool
 
     var body: some View {
-        if !isPlayerPresented {
-            PlayerBackdropPrewarmer()
-            NowPlayingArtworkPrewarmer()
-        }
+        PlayerBackdropPrewarmer(isActive: !isPlayerPresented)
+        NowPlayingArtworkPrewarmer(isActive: !isPlayerPresented)
     }
 }
 
@@ -3034,6 +3037,7 @@ struct PlayerOverlay: View {
     @Binding var isPresented: Bool
     /// 第一次入场停稳后置上:从此收起时留下休眠,不再拿掉(#322)。
     @Binding var isResident: Bool
+    @Binding var isCoveringContent: Bool
     /// 迷你条每点一次换一个编号。已经展开着又收到一次(系统界面打断后留下一层透明的播放页),
     /// 就重新走一遍入场,迷你条始终能把播放页叫回来。
     let presentationRequest: UUID
@@ -3116,7 +3120,11 @@ struct PlayerOverlay: View {
             )
                 .equatable(),
                 isShowing: presentationPhase != .dormant,
-                prefersLightStatusBar: usesDarkPlayer && systemColorScheme == .light && presentationPhase == .visible
+                prefersLightStatusBar: usesDarkPlayer && systemColorScheme == .light && presentationPhase == .visible,
+                isInteractive: PlayerOverlayCoveragePolicy.isSurfaceInteractive(
+                    isVisible: presentationPhase == .visible, isDismissing: dismissalState.isDismissing
+                ),
+                coversUnderlyingContent: coversUnderlying
             )
                 // 「播放页始终用深色」(#313):只给播放页这一层换成深色,底下的 App 不跟着变。
                 // 状态栏白字由 `PlayerRenderHostController` 在同一主窗口内驱动,不抢下层状态栏归属。
@@ -3150,6 +3158,12 @@ struct PlayerOverlay: View {
         }
         .ignoresSafeArea()
         .background {
+            PlayerTouchShield(isBlocking: PlayerOverlayCoveragePolicy.blocksUnderlyingTouches(
+                isStaging: presentationPhase == .staging,
+                isVisible: presentationPhase == .visible,
+                isDismissing: dismissalState.isDismissing
+            ))
+            .ignoresSafeArea()
             if verticalBarEdge != nil {
                 PlayerBareTopEdgeReader { isBare in
                     if topEdgeIsBare != isBare { topEdgeIsBare = isBare }
@@ -3162,10 +3176,6 @@ struct PlayerOverlay: View {
         .defersSystemGestures(
             on: verticalBarEdge != nil && topEdgeIsBare && presentationPhase == .visible ? .top : []
         )
-        .allowsHitTesting(presentationPhase == .visible && !dismissalState.isDismissing)
-        // 休眠时整层透明、读屏跳过;收着的那一刻卡片已经缩进胶囊、内容早已淡掉,看不出切换。
-        .opacity(presentationPhase == .dormant ? 0 : 1)
-        .accessibilityHidden(presentationPhase == .dormant)
         .task {
             if isPresented {
                 beginEntrance()
@@ -3204,6 +3214,7 @@ struct PlayerOverlay: View {
             presentationPhase = .visible
             motion.setOffset(.zero)
             motion.setProgress(1)
+            syncCoverageState()
         }
         .onDisappear {
             dismissalTask?.cancel()
@@ -3213,6 +3224,7 @@ struct PlayerOverlay: View {
             dormancyTask?.cancel()
             dormancyTask = nil
             motion.stop()
+            if isCoveringContent { isCoveringContent = false }
         }
         #if DEBUG
         // `PRIMUSE_DEBUG_PLAYER_CYCLE`:和点左上角收起键走同一条路。
@@ -3251,6 +3263,7 @@ struct PlayerOverlay: View {
         let firstCommit = !presentationHasSettled
         entranceTask?.cancel()
         presentationPhase = .staging
+        syncCoverageState()
         entranceTask = Task { @MainActor in
             // Commit the lightweight player tree off-screen first. Artwork
             // may reuse a decoded thumbnail here, while large decode, dynamic
@@ -3295,10 +3308,22 @@ struct PlayerOverlay: View {
         presentationHasSettled = true
         isSurfaceLive = true
         isResident = true
+        syncCoverageState()
     }
 
-    /// 收进休眠:卡片停在胶囊上、整层透明。收起动画走完的,再过一会儿才让里面的动画停下、弹出的页面
-    /// 关掉 —— 这一下要整页重算,不压在落到迷你条的那一帧上;从外面直接关的(跳去资料库、设置)立刻停。
+    private var coversUnderlying: Bool {
+        PlayerOverlayCoveragePolicy.coversUnderlyingContent(
+            isPresented: isPresented, isVisible: presentationPhase == .visible,
+            isSurfaceLive: isSurfaceLive, isDismissing: dismissalState.isDismissing
+        )
+    }
+
+    private func syncCoverageState() {
+        let covered = coversUnderlying
+        if isCoveringContent != covered { isCoveringContent = covered }
+    }
+
+    /// 收进休眠:卡片停在胶囊上、由 `PlayerOverlayMorph` 置零透明度。收起动画走完后再过一会儿停下内部动画。
     private func enterDormancy() {
         let collapsedByAnimation = presentationPhase == .dismissingDown
             || presentationPhase == .dismissingLeading
@@ -3313,6 +3338,7 @@ struct PlayerOverlay: View {
         motion.setOffset(.zero)
         motion.setProgress(0)
         presentationPhase = .dormant
+        syncCoverageState()
         dormancyTask?.cancel()
         dormancyTask = nil
         guard isSurfaceLive else { return }
@@ -3380,6 +3406,7 @@ struct PlayerOverlay: View {
             capsuleFrame = frame
         }
         presentationPhase = phase
+        syncCoverageState()
         switch phase {
         case .dismissingDown:
             // 收进胶囊时从松手那个位置缩过去，拖动位移不归零。
@@ -3436,6 +3463,7 @@ private final class MinimalDetailLedgerChanges {
 private struct HomeTabPage: View, @MainActor Equatable {
     /// ContentView 的 @State，始终是同一个对象。
     let model: HomeView.Model
+    let isPlayerCovering: Binding<Bool>
     let switchToSettingsTab: () -> Void
     let openLibrarySongs: () -> Void
 
@@ -3444,11 +3472,13 @@ private struct HomeTabPage: View, @MainActor Equatable {
     }
 
     var body: some View {
-        HomeView(
-            switchToSettingsTab: switchToSettingsTab,
-            model: model,
-            openLibrarySongs: openLibrarySongs
-        )
+        PlayerCoveredHomeScope(isCovered: isPlayerCovering) {
+            HomeView(
+                switchToSettingsTab: switchToSettingsTab,
+                model: model,
+                openLibrarySongs: openLibrarySongs
+            )
+        }
     }
 }
 
@@ -3465,39 +3495,6 @@ private struct LibraryTabPage: View, @MainActor Equatable {
 
     var body: some View {
         LibraryView(deepLink: deepLink, onActiveSectionChange: onActiveSectionChange)
-    }
-}
-
-/// 播放器拥有独立的更新图，动画帧不再传播到下面的资料库、首页和设置页。
-/// 控制器常驻，rootView 更新只传环境与状态，歌词滚动视图仍保留原来的身份。
-struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
-    let content: Content
-    /// 播放页看得见（展开、收起途中也算）。收着休眠时状态栏一律交还给下层页面。
-    var isShowing = true
-    /// 浅色外观下播放页使用深色底时，展开态由主窗口根链直接请求白色状态栏字。
-    var prefersLightStatusBar = false
-
-    struct Root: View {
-        let content: Content
-        let environment: EnvironmentValues
-
-        var body: some View {
-            content.environment(\.self, environment)
-        }
-    }
-
-    func makeUIViewController(context: Context) -> PlayerRenderHostController<Root> {
-        let controller = PlayerRenderHostController(rootView: Root(content: content, environment: context.environment))
-        controller.view.backgroundColor = .clear
-        controller.safeAreaRegions = []
-        controller.sizingOptions = []
-        controller.applyStatusBarState(isShowing: isShowing, prefersLightStatusBar: prefersLightStatusBar)
-        return controller
-    }
-
-    func updateUIViewController(_ controller: PlayerRenderHostController<Root>, context: Context) {
-        controller.rootView = Root(content: content, environment: context.environment)
-        controller.applyStatusBarState(isShowing: isShowing, prefersLightStatusBar: prefersLightStatusBar)
     }
 }
 
@@ -3814,48 +3811,6 @@ private struct PlayerOverlayCardShape: Shape {
         let card = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(height, rect.height))
         let radius = min(cornerRadius, card.height / 2, card.width / 2)
         return Path(roundedRect: card, cornerRadius: max(radius, 0), style: .continuous)
-    }
-}
-
-/// 播放页没展开时，把正在播的这首按播放页大封面的尺寸先解码进内存缓存，
-/// 展开时大封面直接是清楚的图（见 `CachedArtworkView.prewarm`，只读本机已存的封面）。
-/// Apple Music 的歌封面由 MusicKit 自己加载，不在这里备。换歌后稍等一会儿再做，不跟起播抢资源。
-private struct NowPlayingArtworkPrewarmer: View {
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.scenePhase) private var scenePhase
-
-    var body: some View {
-        let song = player.isLiveRadio ? nil : player.currentSong
-        let identity = [
-            song?.id ?? "",
-            song?.coverArtFileName ?? "",
-            String(player.coverRevision),
-            scenePhase == .active ? "active" : "inactive",
-        ].joined(separator: "|")
-        Color.clear
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .task(id: identity) {
-                guard scenePhase == .active, let song,
-                      song.sourceID != AppleMusicLibraryService.systemSourceID else { return }
-                // 远端源的封面迷你条可能还在取，第一次没在盘上就过几秒再看一次。
-                for delay in [600, 3_000] {
-                    try? await Task.sleep(for: .milliseconds(delay))
-                    guard !Task.isCancelled else { return }
-                    if await CachedArtworkView.prewarm(
-                        songID: song.id,
-                        coverRef: song.coverArtFileName,
-                        sourceID: song.sourceID,
-                        filePath: song.filePath,
-                        fileFormat: song.fileFormat,
-                        revisionToken: player.coverRevision,
-                        size: NowPlayingView.artworkRenderSize,
-                        displayScale: displayScale
-                    ) { return }
-                }
-            }
     }
 }
 

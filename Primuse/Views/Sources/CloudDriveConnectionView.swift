@@ -185,50 +185,7 @@ struct CloudDriveConnectionView: View {
 
     // MARK: - Checking View
 
-    private var checkingView: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            ProgressView().scaleEffect(1.3)
-            Text(String(localized: "cloud_oauth_checking"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-        }
-    }
-
     // MARK: - Setup Guide View
-
-    private var setupGuideView: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                Spacer().frame(height: 30)
-
-                Image(systemName: "key.fill")
-                    .font(.system(size: 44))
-                    .foregroundStyle(.orange.gradient)
-
-                VStack(spacing: 8) {
-                    Text(String(localized: "cloud_setup_needs_creds_title"))
-                        .font(.title3).fontWeight(.bold)
-                    Text(String(localized: "cloud_setup_needs_creds_desc"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 40)
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    guideStep(number: 1, text: platformGuideText)
-                    guideStep(number: 2, text: String(localized: "cloud_setup_step_create_app"))
-                    guideStep(number: 3, text: String(localized: "cloud_setup_step_back_to_app"))
-                    guideStep(number: 4, text: String(localized: "cloud_setup_step_connect"))
-                }
-                .padding(.horizontal, 30)
-
-                Spacer().frame(height: 40)
-            }
-        }
-    }
 
     private var drimeTokenSetupView: some View {
         VStack(spacing: 22) {
@@ -442,43 +399,6 @@ struct CloudDriveConnectionView: View {
         }
     }
 
-    private var platformGuideText: String {
-        switch source.type {
-        case .baiduPan: return String(localized: "cloud_guide_baidu")
-        case .aliyunDrive: return String(localized: "cloud_guide_aliyun")
-        case .googleDrive: return String(localized: "cloud_guide_google")
-        case .oneDrive: return String(localized: "cloud_guide_onedrive")
-        case .dropbox: return String(localized: "cloud_guide_dropbox")
-        case .pan115: return String(localized: "cloud_guide_pan115")
-        case .pan123: return String(localized: "cloud_guide_pan123")
-        case .guangya: return String(localized: "cloud_guide_guangya")
-        case .pcloud: return String(localized: "cloud_guide_pcloud")
-        default: return String(localized: "cloud_guide_default")
-        }
-    }
-
-    private func guideStep(number: Int, text: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            #if os(macOS)
-            // macOS 用 SF Symbol 数字圆,跟系统字号风格一致,颜色用 accent。
-            Image(systemName: "\(number).circle.fill")
-                .font(.system(size: 18))
-                .foregroundStyle(Color.accentColor)
-                .padding(.top, 1)
-            #else
-            Text("\(number)")
-                .font(.caption).fontWeight(.bold)
-                .foregroundStyle(.textOnAccent)
-                .frame(width: 22, height: 22)
-                .background(Color.accentColor.gradient)
-                .clipShape(Circle())
-            #endif
-            Text(text)
-                .font(.subheadline)
-                .foregroundStyle(.primary)
-        }
-    }
-
     // MARK: - Auth Prompt View
 
     private var authPromptView: some View {
@@ -617,157 +537,7 @@ struct CloudDriveConnectionView: View {
             .padding(.horizontal, 24)
     }
 
-    private var googleDrivePermissionDisclosure: some View {
-        Label {
-            Text(String(localized: "google_drive_file_access_disclosure"))
-                .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: "externaldrive.fill.badge.checkmark")
-                .foregroundStyle(Color.accentColor)
-        }
-        .font(.system(size: 12))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: 430, alignment: .leading)
-        .background(Color.accentColor.opacity(0.08), in: .rect(cornerRadius: 12))
-        .padding(.horizontal, 24)
-    }
-
-    private var cloudIcon: String {
-        switch source.type {
-        case .googleDrive: return "externaldrive.badge.icloud"
-        case .oneDrive: return "cloud.fill"
-        case .dropbox: return "shippingbox.fill"
-        default: return "cloud.fill"
-        }
-    }
-
     // MARK: - Authorizing View
-
-    private var authorizingView: some View {
-        VStack(spacing: 22) {
-            Spacer(minLength: 18)
-
-            ZStack {
-                Circle()
-                    .fill(Color.accentColor.opacity(0.14))
-                Image(systemName: cloudIcon)
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-            }
-            .frame(width: 72, height: 72)
-
-            VStack(spacing: 7) {
-                Text(String(format: String(localized: "cloud_authorizing_title_format"), source.type.displayName))
-                    .font(.title3.weight(.semibold))
-                Text(String(localized: "cloud_authorizing_waiting"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 12) {
-                Text(String(localized: "cloud_authorizing_steps"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-
-                oauthStep(number: 1, text: String(format: String(localized: "cloud_authorizing_step1_format"), oauthProviderHost))
-                oauthStep(number: 2, text: String(localized: "cloud_authorizing_step2"))
-                oauthStep(number: 3, text: String(format: String(localized: "cloud_authorizing_step3_format"), oauthCallbackDisplay))
-                oauthStep(number: 4, text: String(localized: "cloud_authorizing_step4"))
-            }
-            .padding(18)
-            .frame(maxWidth: 430, alignment: .leading)
-            .background(.quaternary.opacity(0.24), in: .rect(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(.quaternary, lineWidth: 0.5)
-            }
-
-            HStack(spacing: 10) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(String(format: String(localized: "cloud_authorizing_listening_format"), oauthBridgeDisplay))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 34)
-            .background(.quaternary.opacity(0.22), in: .capsule)
-
-            Text(String(localized: "cloud_authorizing_hint"))
-                .font(.system(size: 11.5))
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-
-            Spacer(minLength: 18)
-        }
-        .padding(.horizontal, 34)
-    }
-
-    private func oauthStep(number: Int, text: String) -> some View {
-        HStack(alignment: .top, spacing: 11) {
-            Image(systemName: "\(number).circle.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .padding(.top, 1)
-            Text(text)
-                .font(.system(size: 13))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var oauthProviderHost: String {
-        switch source.type {
-        case .baiduPan: return "pan.baidu.com"
-        case .aliyunDrive: return "open.aliyundrive.com"
-        case .googleDrive: return "accounts.google.com"
-        case .oneDrive: return "login.microsoftonline.com"
-        case .dropbox: return "dropbox.com"
-        case .pan115: return "115.com"
-        case .pan123: return "123pan.com"
-        case .guangya: return "guangyapan.com"
-        case .pcloud: return "my.pcloud.com"
-        default: return String(localized: "cloud_host_default")
-        }
-    }
-
-    private var oauthCallbackDisplay: String {
-        switch source.type {
-        case .baiduPan:
-            BaiduPanSource.oauthConfig(clientId: "", clientSecret: nil).redirectURI
-        case .aliyunDrive:
-            AliyunDriveSource.oauthConfig(clientId: "", clientSecret: nil).redirectURI
-        case .googleDrive:
-            GoogleDriveSource.oauthConfig(clientId: "").redirectURI
-        case .oneDrive:
-            OneDriveSource.oauthConfig(clientId: "").redirectURI
-        case .dropbox:
-            DropboxSource.oauthConfig(clientId: "", clientSecret: nil).redirectURI
-        case .pan115:
-            U115Source.oauthConfig(clientId: "", clientSecret: nil).redirectURI
-        case .pan123:
-            Pan123Source.redirectURI
-        case .guangya:
-            GuangYaSource.redirectURI
-        case .pcloud:
-            PCloudSource.redirectURI
-        default:
-            "\(CloudOAuthConfig.callbackScheme)://callback"
-        }
-    }
-
-    private var oauthBridgeDisplay: String {
-        #if os(macOS)
-        "MacOAuthBridge.shared"
-        #else
-        "OAuth URL Scheme"
-        #endif
-    }
 
     // MARK: - Failed View
 
@@ -1070,45 +840,6 @@ struct CloudDriveConnectionView: View {
         }
     }
 
-    private func resolvedCredentials(using tokenManager: CloudTokenManager) async throws -> CloudTokenManager.AppCredentials? {
-        // App-owned credentials must win over stale per-source values entered
-        // before built-in support existed. This applies to both Baidu and 123.
-        if source.type == .baiduPan || source.type == .pan123,
-           let builtIn = BuiltInCloudCredentials.credentials(for: source.type) {
-            return .init(clientId: builtIn.clientId, clientSecret: builtIn.clientSecret)
-        }
-
-        let hasCustomCredentials = source.type == .pan115 || !(source.username?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-
-        if hasCustomCredentials {
-            switch await tokenManager.lookupAppCredentials() {
-            case .found(let creds) where !creds.clientId.isEmpty:
-                return creds
-            case .temporarilyUnavailable(let status):
-                throw CloudDriveError.credentialTemporarilyUnavailable(status)
-            case .failed(let status):
-                throw CloudDriveError.credentialReadFailed(status)
-            case .found, .notFound:
-                break
-            }
-        }
-
-        if let builtIn = BuiltInCloudCredentials.credentials(for: source.type) {
-            return .init(clientId: builtIn.clientId, clientSecret: builtIn.clientSecret)
-        }
-
-        switch await tokenManager.lookupAppCredentials() {
-        case .found(let creds) where !creds.clientId.isEmpty:
-            return creds
-        case .temporarilyUnavailable(let status):
-            throw CloudDriveError.credentialTemporarilyUnavailable(status)
-        case .failed(let status):
-            throw CloudDriveError.credentialReadFailed(status)
-        case .found, .notFound:
-            return nil
-        }
-    }
-
     private func startOAuth(loginIntent: CloudOAuthLoginIntent = .standard) {
         if source.type == .googleDrive {
             startGoogleDrivePicker(loginIntent: loginIntent)
@@ -1406,46 +1137,6 @@ struct CloudDriveConnectionView: View {
         dismiss()
     }
 
-    /// 整盘源里有多少首歌不在这次能看到的已授权文件里。nil 表示这个源没有歌、不用问;
-    /// 数不出来(曲库还没装好、列不出已授权文件)时两项都是 nil,照样要问。
-    /// 只按源流式遍历曲库目录,内存里只有已授权文件的 ID(上界是用户选的文件数)。
-    private static func legacySongImpact(
-        sourceID: String,
-        reader: LibraryCatalogReader?,
-        preview: GoogleDriveSource
-    ) async -> (outside: Int?, total: Int?)? {
-        guard let reader else { return (nil, nil) }
-        guard (try? await reader.containsSongs(sourceID: sourceID)) != false else { return nil }
-        guard let authorized = try? await preview.authorizedFileIDs() else { return (nil, nil) }
-        let counts = OSAllocatedUnfairLock(initialState: (outside: 0, total: 0))
-        do {
-            try await reader.visitSongIdentities(.source(sourceID)) { identity in
-                let fileID = identity.filePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                let isOutside = !authorized.contains(fileID)
-                counts.withLock { state in
-                    state.total += 1
-                    if isOutside { state.outside += 1 }
-                }
-                return true
-            }
-        } catch {
-            return (nil, nil)
-        }
-        let result = counts.withLock { $0 }
-        return (outside: result.outside as Int?, total: result.total as Int?)
-    }
-
-    private func credentialMessage(for error: CloudDriveError) -> String {
-        switch error {
-        case .credentialTemporarilyUnavailable:
-            return String(localized: "credential_temporarily_unavailable")
-        case .credentialReadFailed:
-            return String(localized: "credential_read_failed")
-        default:
-            return error.localizedDescription
-        }
-    }
-
     private func prepareDirectoryBrowser() async throws {
         let resolved = await sourceManager.connectorForDirectoryBrowsing(
             fallback: source
@@ -1491,37 +1182,6 @@ struct CloudDriveConnectionView: View {
             plog("☁️ OAuth account linked: mount=\(source.id) → account=\(accountID) provider=\(source.type.rawValue) uid=\(accountUID) reused=\(existing != nil)")
         } catch {
             plog("⚠️ Account link failed for mount=\(source.id) (\(source.type.rawValue)): \(error.localizedDescription)")
-        }
-    }
-
-    private func oauthConfig(for type: MusicSourceType, clientId: String, clientSecret: String?) -> CloudOAuthConfig {
-        switch type {
-        case .baiduPan:
-            return BaiduPanSource.oauthConfig(clientId: clientId, clientSecret: clientSecret)
-        case .aliyunDrive:
-            return AliyunDriveSource.oauthConfig(clientId: clientId, clientSecret: clientSecret)
-        case .googleDrive:
-            return GoogleDriveSource.oauthConfig(clientId: clientId)
-        case .oneDrive:
-            return OneDriveSource.oauthConfig(clientId: clientId)
-        case .dropbox:
-            return DropboxSource.oauthConfig(clientId: clientId, clientSecret: clientSecret)
-        case .pan115:
-            return U115Source.oauthConfig(clientId: clientId, clientSecret: clientSecret)
-        case .pan123:
-            return Pan123Source.oauthConfig(clientId: clientId, clientSecret: clientSecret)
-        case .guangya:
-            return GuangYaSource.oauthConfig(clientId: clientId)
-        case .pcloud:
-            return PCloudSource.oauthConfig(clientId: clientId)
-        default:
-            // Fallback — shouldn't happen
-            return CloudOAuthConfig(
-                provider: type,
-                authURL: "", tokenURL: "",
-                clientId: clientId, clientSecret: clientSecret,
-                scopes: [], redirectURI: "\(CloudOAuthConfig.callbackScheme)://callback"
-            )
         }
     }
 }

@@ -73,24 +73,46 @@ extension FavoriteCatalogLikes {
         return nil
     }
 
+    /// 同一时刻只读一份:上一份还在读时只记下要的键,读完按那时最新的键再读,不另起一份排在后面。曲库一批批提交
+    /// (大曲库扫描入库一两秒一批)时键每批都变,以前每批各起一份整表读,在连接池前排成一长串,把别处的读也压住。
+    /// 每读完一份都先交出来(键是读的那一刻的),与此刻对不上的照旧由 `current` 再排期。
     private func refresh(_ key: Key, library: MusicLibrary, favorites: LibraryFavoritesStore) {
         requestedKey = key
-        let albumOrder = Self.likedOrder(favorites, .album)
-        let artistOrder = Self.likedOrder(favorites, .artist)
-        let artistNames = favorites.ledger.active(.artist).map(\.artistName)
-        let unknown = String(localized: "unknown_artist")
+        guard task == nil else { return }
         task = Task { [weak self] in
-            let read = await Self.read(
-                library: library, albumOrder: albumOrder, artistOrder: artistOrder, artistNames: artistNames,
-                unknown: unknown
-            )
-            guard let self, self.requestedKey == key else { return }
-            self.task = nil
-            guard let read else { return }
-            self.generation &+= 1
-            self.answer = Answer(key: key, albums: read.albums, artists: read.artists, generation: self.generation)
+            var reading = key
+            while true {
+                let albumOrder = Self.likedOrder(favorites, .album)
+                let artistOrder = Self.likedOrder(favorites, .artist)
+                let artistNames = favorites.ledger.active(.artist).map(\.artistName)
+                #if DEBUG
+                if let hook = Self.readWillStartForTesting { await hook() }
+                #endif
+                let read = await Self.read(
+                    library: library, albumOrder: albumOrder, artistOrder: artistOrder, artistNames: artistNames,
+                    unknown: String(localized: "unknown_artist")
+                )
+                guard let self else { return }
+                if let read {
+                    self.generation &+= 1
+                    self.answer = Answer(key: reading, albums: read.albums, artists: read.artists, generation: self.generation)
+                }
+                guard let next = self.requestedKey, next != reading else { break }
+                // 换了曲库:这一轮拿的是上一个曲库,交给下一次 `current` 重新排期。
+                guard next.library == reading.library else {
+                    self.requestedKey = nil
+                    break
+                }
+                reading = next
+            }
+            self?.task = nil
         }
     }
+
+    #if DEBUG
+    /// 测试用:每读一份之前调一次(可以在这里停住,让一份读一直「在读」)。
+    static var readWillStartForTesting: (@MainActor () async -> Void)?
+    #endif
 
     /// 同 `LibraryFavoritesStore.likedAlbums(in:)` 的先后:账本里生效的,最近喜欢的在前。
     static func likedOrder(_ favorites: LibraryFavoritesStore, _ kind: LibraryFavoriteKind) -> [String: Int] {

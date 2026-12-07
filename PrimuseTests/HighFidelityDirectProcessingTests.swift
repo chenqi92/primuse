@@ -11,8 +11,12 @@ final class HighFidelityDirectProcessingTests: XCTestCase {
             volumeDefaults: defaults,
             outputDefaults: defaults,
             connectDirectOutput: { graph, source, format in
-                try graph.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
-                try AudioEngine.connect(source, to: graph.outputNode, format: format, in: graph)
+                // The offline sink uses Float32 for the packed 24-bit carrier at its original rate and channel count.
+                let sinkFormat = format.commonFormat == .otherFormat
+                    ? try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: format.channelCount))
+                    : format
+                try graph.enableManualRenderingMode(.offline, format: sinkFormat, maximumFrameCount: 4096)
+                try AudioEngine.connect(source, to: graph.outputNode, format: sinkFormat, in: graph)
             }
         )
     }
@@ -125,6 +129,28 @@ final class HighFidelityDirectProcessingTests: XCTestCase {
         XCTAssertFalse(engine.supportsTransportGainFade, "DoP carriers must never ramp gain")
     }
 
+    func testDirectToneFilterFollowsReplayGainAndBothBypassDoP() throws {
+        let suite = "direct-tone-gain-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let engine = makeOfflineEngine(defaults: defaults)
+        defer { engine.stop() }
+        engine.updateDirectTrebleRollOff(.warm)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, isDSDCarrier: false, includeDirectProcessor: true)
+        let graph = try XCTUnwrap(engine.engineForVisualizer)
+        let eq = try XCTUnwrap(engine.eqNode)
+        let tone = try XCTUnwrap(engine.directToneNode)
+        XCTAssertTrue(graph.inputConnectionPoint(for: tone, inputBus: 0)?.node === eq)
+        XCTAssertTrue(graph.inputConnectionPoint(for: graph.outputNode, inputBus: 0)?.node === tone)
+
+        let carrier = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 176_400, channels: 2))
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: carrier, isDSDCarrier: true, includeDirectProcessor: true)
+        XCTAssertNil(engine.eqNode)
+        XCTAssertNil(engine.directToneNode)
+        XCTAssertEqual(engine.primaryProgramVolume, 1)
+    }
+
     func testExistingInstallRolloutPreservesBitPerfectAndHighFidelityScopedExclusiveUntilOptIn() throws {
         // 1. Fresh install: both opt-ins default to true.
         let freshSuite = "hifi-fresh-\(UUID().uuidString)"
@@ -173,7 +199,7 @@ final class HighFidelityDirectProcessingTests: XCTestCase {
         player.equalizerService.isEnabled = true
 
         XCTAssertFalse(player.shouldIncludeDirectProcessor(graphMode: .highFidelity, settings: upgraded.snapshot()))
-        XCTAssertFalse(player.shouldApplyReplayGain(upgraded.snapshot(), isDSDCarrier: false))
+        XCTAssertFalse(player.shouldApplyReplayGain(upgraded.snapshot(), isDSDCarrier: false, directProcessorFormatUnsupported: false))
         XCTAssertTrue(player.isEqualizerBypassedByOutput)
         XCTAssertEqual(player.directProcessingBypassReason, .pendingHighFidelityOptIn)
         XCTAssertTrue(player.needsHighFidelityDirectDSPOptIn)
@@ -186,7 +212,7 @@ final class HighFidelityDirectProcessingTests: XCTestCase {
         // Confirm High-Fidelity 64-bit DSP opt-in.
         upgraded.confirmHighFidelityDirectDSP()
         XCTAssertTrue(player.shouldIncludeDirectProcessor(graphMode: .highFidelity, settings: upgraded.snapshot()))
-        XCTAssertTrue(player.shouldApplyReplayGain(upgraded.snapshot(), isDSDCarrier: false))
+        XCTAssertTrue(player.shouldApplyReplayGain(upgraded.snapshot(), isDSDCarrier: false, directProcessorFormatUnsupported: false))
         XCTAssertFalse(player.isEqualizerBypassedByOutput)
         XCTAssertNil(player.directProcessingBypassReason)
         XCTAssertFalse(player.needsHighFidelityDirectDSPOptIn)
@@ -213,8 +239,6 @@ final class HighFidelityDirectProcessingTests: XCTestCase {
         let multiBURL = tempDir.appendingPathComponent("Multi10B.wav")
         try writeConstantFloatWAV(to: pcmURL, sampleRate: 48_000, channels: 2, frames: 4096, amplitude: 0.5)
         try writeDSF64Fixture(to: dsfURL)
-        try writeConstantFloatWAV(to: multiAURL, sampleRate: 48_000, channels: 10, frames: 4096, amplitude: 0.5)
-        try writeConstantFloatWAV(to: multiBURL, sampleRate: 48_000, channels: 10, frames: 4096, amplitude: 0.5)
 
         let sourceID = "local-hifi-\(UUID().uuidString)"
         let source = MusicSource(id: sourceID, name: "HiFi Test", type: .local, basePath: tempDir.path)
@@ -231,16 +255,6 @@ final class HighFidelityDirectProcessingTests: XCTestCase {
             filePath: "/TrackDSD.dsf", sourceID: sourceID, sampleRate: 2_822_400, bitDepth: 1
         )
         dsdSong.replayGainTrackGain = -6
-        var multiASong = Song(
-            id: "multiA-\(UUID())", title: "Multi10 A", duration: 1, fileFormat: .wav,
-            filePath: "/Multi10A.wav", sourceID: sourceID, sampleRate: 48_000, bitDepth: 32
-        )
-        multiASong.replayGainTrackGain = -6
-        var multiBSong = Song(
-            id: "multiB-\(UUID())", title: "Multi10 B", duration: 1, fileFormat: .wav,
-            filePath: "/Multi10B.wav", sourceID: sourceID, sampleRate: 48_000, bitDepth: 32
-        )
-        multiBSong.replayGainTrackGain = -6
 
         let suite = "hifi-handoff-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -310,10 +324,24 @@ final class HighFidelityDirectProcessingTests: XCTestCase {
 
         // 3. Unsupported >8-ch Float32 format through REAL gapless successor preparation:
         //    engine reports directProcessorFormatUnsupported and successor samples must NOT be scaled.
+        let routeRate = engine.predictedHardwareSampleRate(afterRequesting: 48_000)
+        let sampleRate = routeRate > 0 ? routeRate : 48_000
+        try writeConstantFloatWAV(to: multiAURL, sampleRate: sampleRate, channels: 10, frames: 4096, amplitude: 0.5)
+        try writeConstantFloatWAV(to: multiBURL, sampleRate: sampleRate, channels: 10, frames: 4096, amplitude: 0.5)
+        var multiASong = Song(
+            id: "multiA-\(UUID())", title: "Multi10 A", duration: 1, fileFormat: .wav,
+            filePath: "/Multi10A.wav", sourceID: sourceID, sampleRate: Int(sampleRate), bitDepth: 32
+        )
+        multiASong.replayGainTrackGain = -6
+        var multiBSong = Song(
+            id: "multiB-\(UUID())", title: "Multi10 B", duration: 1, fileFormat: .wav,
+            filePath: "/Multi10B.wav", sourceID: sourceID, sampleRate: Int(sampleRate), bitDepth: 32
+        )
+        multiBSong.replayGainTrackGain = -6
         let layout10 = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_Unknown | 10))
         let format10 = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
-            sampleRate: 48_000,
+            sampleRate: sampleRate,
             interleaved: false,
             channelLayout: layout10
         )
@@ -329,6 +357,7 @@ final class HighFidelityDirectProcessingTests: XCTestCase {
 
         player.setQueue([multiASong, multiBSong], startAt: 0)
         player.currentSong = multiASong
+        XCTAssertEqual(player.continuousTransitionPlan(settings: settings.snapshot()), .seamless)
         let gaplessPlayID = UUID()
         player.playID = gaplessPlayID
         try engine.start()

@@ -1,6 +1,8 @@
+import AVFoundation
 import Foundation
 import Network
 import PrimuseKit
+import SFBAudioEngine
 import XCTest
 @testable import Primuse
 
@@ -227,6 +229,90 @@ final class PlainHTTPClientExchangeTests: XCTestCase {
         XCTAssertEqual(server.requestCount, limit + 3)
         XCTAssertLessThanOrEqual(server.peakConcurrentRequests, limit)
         XCTAssertEqual(HTTPEndpointConnectionGate.shared.occupancy(endpoint: endpoint).running, 0)
+    }
+
+    func testCleartextProgressiveStreamFinishesChunkedAudioWithoutWaitingForClose() async throws {
+        let payload = Data(repeating: 0x55, count: 48_000)
+        let chunkedReply = Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: audio/mpeg\r\n\r\nbb80\r\n".utf8)
+            + payload + Data("\r\n0\r\n\r\n".utf8)
+        let server = try ScriptedHTTPServer(script: [.replyAndStayOpen(chunkedReply)], otherwise: .closeWithoutReply)
+        defer { server.stop() }
+        let url = try await server.start().appendingPathComponent("rest/stream.view")
+
+        let lock = NSLock()
+        nonisolated(unsafe) var status = 0
+        nonisolated(unsafe) var received = Data()
+        try await TrustedHTTPTransport.streamCleartextBody(
+            for: Self.request(url),
+            timeout: 15,
+            maximumBodyBytes: 128_000,
+            onResponse: { http in lock.withLock { status = http.statusCode } },
+            onChunk: { chunk in lock.withLock { received.append(chunk) } }
+        )
+        XCTAssertEqual(status, 200)
+        XCTAssertEqual(received, payload)
+    }
+
+    func testProgressiveDecoderRetriesInitialHTTP409AndCompletesDespiteOverestimatedContentLength() async throws {
+        let (opus, expectedFrames) = try Self.makeOpusFixture(seconds: 4)
+        let conflict = Data("HTTP/1.1 409 Conflict\r\nContent-Length: 4\r\n\r\nbusy".utf8)
+        let overestimatedLength = opus.count + 2_322_688
+        let bridgeReply = Data(
+            "HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\nContent-Length: \(overestimatedLength)\r\n\r\n".utf8
+        ) + opus
+        let server = try ScriptedHTTPServer(script: [.reply(conflict)], otherwise: .reply(bridgeReply))
+        defer { server.stop() }
+        let url = try await server.start().appendingPathComponent("rest/stream.view")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bridge-pdl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cacheURL = dir.appendingPathComponent("tr_1BGPAFjhIWzIKti7PSQb3L.opus")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let control = StreamingDownloadSessionControl()
+
+        var decodedFrames = 0
+        for try await buffer in StreamingDownloadDecoder().decode(
+            from: url,
+            outputFormat: format,
+            cacheFileURL: cacheURL,
+            fileExtension: "opus",
+            sessionControl: control,
+            removesDestinationOnDecodeFailure: true,
+            allowsProgressiveDecoding: true,
+            expectedDuration: 4
+        ) {
+            decodedFrames += Int(buffer.frameLength)
+        }
+        await control.waitForTermination()
+
+        XCTAssertEqual(server.requestCount, 2, "Initial HTTP 409 slot contention must retry once automatically")
+        XCTAssertEqual(decodedFrames, expectedFrames, accuracy: 96)
+        XCTAssertEqual(try Data(contentsOf: cacheURL), opus)
+    }
+
+    private static func makeOpusFixture(seconds: Double) throws -> (Data, Int) {
+        let rate = 48_000.0
+        let total = Int((seconds * rate).rounded())
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("opus-\(UUID().uuidString).opus")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let encoder = try SFBAudioEngine.AudioEncoder(url: tempURL, encoderName: .oggOpus)
+        encoder.settings = [.opusBitrate: 128]
+        let pcm = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
+        try encoder.setSourceFormat(pcm)
+        try encoder.openReturningError()
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: encoder.processingFormat, frameCapacity: AVAudioFrameCount(total)))
+        buffer.frameLength = AVAudioFrameCount(total)
+        if let channels = buffer.floatChannelData {
+            for i in 0..<total {
+                let s = Float(sin(2.0 * .pi * 440.0 * Double(i) / rate) * 0.2)
+                for c in 0..<Int(encoder.processingFormat.channelCount) { channels[c][i] = s }
+            }
+        }
+        try encoder.encode(from: buffer)
+        try encoder.finish()
+        try encoder.close()
+        return (try Data(contentsOf: tempURL), total)
     }
 
     private static func request(_ url: URL) -> URLRequest {

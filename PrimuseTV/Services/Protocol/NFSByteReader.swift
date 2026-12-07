@@ -171,4 +171,17 @@ actor NFSByteReader: ByteRangeReader {
         return String(data: data, encoding: .utf8)
     }
 }
+
+extension TVNFSPathPolicy {
+    /// 一首歌经过的系统文件夹（见 `ScanSystemFolderPolicy`），写法和列目录时那个文件夹的路径一样：NFS 的浏览路径
+    /// 先解开、找到后再编回去；别的协议的路径原样找。
+    static func systemFolders(enclosing path: String) -> [String] {
+        guard path.hasPrefix("nfs::") else { return ScanSystemFolderPolicy.enclosingSystemFolders(ofPath: path) }
+        let decoded = Self.selection(path: path, configuredExport: nil)
+        guard let export = decoded.export else { return [] }
+        return ScanSystemFolderPolicy.enclosingSystemFolders(ofPath: decoded.relative).map {
+            Self.selectionPath(export: export, relative: $0)
+        }
+    }
+}
 #endif

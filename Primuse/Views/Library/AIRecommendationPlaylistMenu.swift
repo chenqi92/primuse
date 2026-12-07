@@ -19,6 +19,51 @@ struct AIRecommendationPlaylistMenu<MenuLabel: View>: View {
     @State private var addition: BatchSongSelection?
 
     var body: some View {
+        menuControl
+        // 推荐页、首页都是跟着滚动的内容:悬停提示走 `pmScrollingHelp`(macOS 15 上不登记提示区域,#380)。
+        .pmScrollingHelp(Text("save_as_playlist"))
+        .accessibilityLabel(Text("save_as_playlist"))
+        .alert("new_playlist", isPresented: $isNaming) {
+            TextField("playlist_name", text: $name)
+            Button("save", action: save)
+                .disabled(AIRecommendationPlaylistDraft.playlistName(name) == nil)
+            Button("cancel", role: .cancel) { pendingIDs = [] }
+        }
+        .sheet(item: $addition) { batch in
+            BatchAddToPlaylistSheet(songs: batch.songs)
+        }
+    }
+
+    @ViewBuilder
+    private var menuControl: some View {
+        #if os(macOS)
+        if PMScrollingControls.usesButtons {
+            systemMenu
+        } else {
+            PMScrollingButton {
+                PMScrollingPopupMenu.popUp([
+                    PMScrollingMenuItem(
+                        title: String(localized: "save_as_playlist"),
+                        systemSymbolName: "music.note.list",
+                        action: beginSaving
+                    ),
+                    PMScrollingMenuItem(
+                        title: String(localized: "add_to_playlist_ellipsis"),
+                        systemSymbolName: "text.badge.plus",
+                        action: beginAdding
+                    ),
+                ])
+            } label: {
+                label()
+            }
+            .fixedSize()
+        }
+        #else
+        systemMenu
+        #endif
+    }
+
+    private var systemMenu: some View {
         Menu {
             Button(action: beginSaving) {
                 Label("save_as_playlist", systemImage: "music.note.list")
@@ -33,18 +78,6 @@ struct AIRecommendationPlaylistMenu<MenuLabel: View>: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        // 推荐页、首页都是跟着滚动的内容:悬停提示走 `pmScrollingHelp`(macOS 15 上不登记提示区域,#380)。
-        .pmScrollingHelp(Text("save_as_playlist"))
-        .accessibilityLabel(Text("save_as_playlist"))
-        .alert("new_playlist", isPresented: $isNaming) {
-            TextField("playlist_name", text: $name)
-            Button("save", action: save)
-                .disabled(AIRecommendationPlaylistDraft.playlistName(name) == nil)
-            Button("cancel", role: .cancel) { pendingIDs = [] }
-        }
-        .sheet(item: $addition) { batch in
-            BatchAddToPlaylistSheet(songs: batch.songs)
-        }
     }
 
     /// 曲库里有的那几首,按推荐的先后。

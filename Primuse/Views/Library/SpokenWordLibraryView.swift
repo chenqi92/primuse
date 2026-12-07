@@ -764,7 +764,7 @@ struct SpokenWordShelfContent: View {
             if !listening.isEmpty {
                 let configuration = HomeSectionLayoutConfiguration.decode(homeLayoutRawValue)
                 let menu: ((SpokenWordLibrarySnapshot.Entry) -> AnyView)? = isStartupPreview
-                    ? nil : { AnyView(bookMenu($0.book, songs: $0.songs)) }
+                    ? nil : { entry in AnyView(DeferredMenuItems { bookMenu(entry.book, songs: entry.songs) }) }
                 SpokenWordContinueShelf(
                     entries: listening,
                     style: configuration.booksInProgressStyle,
@@ -1017,7 +1017,7 @@ struct SpokenWordShelfContent: View {
                 .padding(.trailing, layout == .list ? 36 : 0)
                 #if os(iOS)
                 // 长按菜单挂在书本身上, 排序时被拖动层整个盖住, 按住只会拖。
-                .contextMenu { if !isStartupPreview { bookMenu(entry.book, songs: entry.songs, entries: entries) } }
+                .contextMenu { if !isStartupPreview { DeferredMenuItems { bookMenu(entry.book, songs: entry.songs, entries: entries) } } }
                 #endif
         }
         .modifier(SpokenWordBookMenuOverlay(
@@ -1054,20 +1054,11 @@ struct SpokenWordShelfContent: View {
                 )
             }
         }
-        if book.items.count > 1 {
-            SpokenWordBookLink(bookID: book.id) { cell }
-                .buttonStyle(.pmPressable)
-                .accessibilityIdentifier("spokenWord.book." + book.id)
-        } else {
-            Button {
-                SpokenWordBookSupport.play(book, songs: songs, from: nil, player: player)
-            } label: {
-                cell
-            }
-            .buttonStyle(.pmPressable)
-            .contentShape(Rectangle())
-            .accessibilityIdentifier("spokenWord.book." + book.id)
+        SpokenWordBookLink(bookID: book.id) {
+            cell
         }
+        .buttonStyle(.pmPressable)
+        .accessibilityIdentifier("spokenWord.book." + book.id)
     }
 
     @ViewBuilder
@@ -1116,7 +1107,7 @@ struct SpokenWordShelfContent: View {
         } label: {
             Label(
                 isFavorite ? "library_favorite_unlike" : "library_favorite_like",
-                systemImage: isFavorite ? "heart.slash" : "heart"
+                systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: isFavorite)
             )
         }
         Button {
@@ -1203,19 +1194,19 @@ private struct SpokenWordShelfDragCell<Content: View>: View {
     private static var prefix: String { "primuse-spoken-word-book:" }
 
     var body: some View {
-        Group {
-            #if os(macOS)
-            dragSource(content())
-            #else
-            if isArranging {
-                // 排序时整本书只用来拖: 盖一层接住点按与长按, 不进书, 也不弹菜单。
-                dragSource(content().overlay { Color.clear.contentShape(Rectangle()) })
-            } else {
-                content()
-            }
-            #endif
-        }
-        .dropDestination(for: String.self) { values, _ in
+        // 放下的接收区跟着拖动走: 不排序时书拖不起来就不挂, 一屏十几本书各省一个系统拖放交互(切到这一面时都要现建)。
+        #if os(macOS)
+        dropTarget(dragSource(content()))
+        #else
+        if isArranging {
+            // 排序时整本书只用来拖: 盖一层接住点按与长按, 不进书, 也不弹菜单。
+            dropTarget(dragSource(content().overlay { Color.clear.contentShape(Rectangle()) }))
+        } else { content() }
+        #endif
+    }
+
+    private func dropTarget(_ view: some View) -> some View {
+        view.dropDestination(for: String.self) { values, _ in
             guard values.count == 1, let value = values.first, value.hasPrefix(Self.prefix) else { return false }
             return move(String(value.dropFirst(Self.prefix.count)))
         } isTargeted: { isTargeted = $0 }
@@ -1343,7 +1334,7 @@ private struct SpokenWordNowListeningCard: View {
         let content = HStack(alignment: .top, spacing: 14) {
             SpokenWordBookCover(song: coverSong ?? songs.first, width: coverWidth, cornerRadius: 10)
                 .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-                .if(book.items.count > 1) { $0.mediaZoomSource(.spokenWordBook, id: book.id, shape: .roundedRect(10)) }
+                .mediaZoomSource(.spokenWordBook, id: book.id, shape: .roundedRect(10))
 
             VStack(alignment: .leading, spacing: 5) {
                 #if os(macOS)
@@ -1391,15 +1382,12 @@ private struct SpokenWordNowListeningCard: View {
         }
         .contentShape(Rectangle())
 
-        if book.items.count > 1 {
-            SpokenWordBookLink(bookID: book.id) { content }
-                .buttonStyle(.plain)
-                .contentShape(Rectangle())
-                .accessibilityElement(children: .combine)
-        } else {
+        SpokenWordBookLink(bookID: book.id) {
             content
-                .accessibilityElement(children: .combine)
         }
+        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1518,72 +1506,22 @@ struct SpokenWordBookDetailView: View {
                 let book = entry.book
                 let songs = entry.songs
                 let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                SpokenWordChapterList(items: book.items) {
-                    header(book, songs: songs)
-                } row: { index, item in
-                    Button {
-                        SpokenWordBookSupport.play(book, songs: songs, from: item.id, player: player)
-                    } label: {
-                        SpokenWordChapterItemRow(
-                            item: item,
-                            number: index + 1,
-                            isResumeItem: item.id == book.resumeItemID && book.canContinue,
-                            isPlaying: player.isPlaying && player.currentSong?.id == item.id,
-                            isRepeating: player.isRepeatingSpokenWordItem(id: item.id)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .contentShape(Rectangle())
-                    .loadsOfflineAudioSnapshot(for: songsByID[item.id])
-                    .contextMenu {
-                        let repeating = player.isRepeatingSpokenWordItem(id: item.id)
-                        Button {
-                            if let songIndex = songs.firstIndex(where: { $0.id == item.id }) {
-                                player.playSpokenWordBookRepeating(songs: songs, startingAt: songIndex, bookID: book.id)
-                            }
-                        } label: {
-                            Label(
-                                String(localized: repeating
-                                    ? "spoken_word_repeat_chapter_stop"
-                                    : "spoken_word_repeat_chapter_play"),
-                                systemImage: "repeat.1"
+                Group {
+                    if book.items.count == 1, let singleItem = book.items.first, let singleSong = songs.first {
+                        SpokenWordSingleFileDetailBody(book: book, item: singleItem, song: singleSong) {
+                            header(book, songs: songs)
+                        } fallbackRow: {
+                            SpokenWordBookChapterRowButton(
+                                book: book, songs: songs, song: singleSong, index: 0, item: singleItem
                             )
                         }
-                        Button {
-                            store.markFinished(!item.isFinished, songIDs: [item.id])
-                        } label: {
-                            Label(
-                                item.isFinished
-                                    ? String(localized: "spoken_word_mark_unfinished")
-                                    : String(localized: "spoken_word_mark_finished"),
-                                systemImage: item.isFinished ? "circle" : "checkmark.circle"
+                    } else {
+                        SpokenWordChapterList(items: book.items) {
+                            header(book, songs: songs)
+                        } row: { index, item in
+                            SpokenWordBookChapterRowButton(
+                                book: book, songs: songs, song: songsByID[item.id], index: index, item: item
                             )
-                        }
-                        Button {
-                            // Everything before this chapter counts as
-                            // heard: the usual way to pick up a series
-                            // that was started elsewhere.
-                            let earlier = book.items.prefix(index).map(\.id)
-                            store.markFinished(true, songIDs: Array(earlier))
-                        } label: {
-                            Label(
-                                String(localized: "spoken_word_mark_previous_finished"),
-                                systemImage: "checkmark.circle.badge.questionmark"
-                            )
-                        }
-                        .disabled(index == 0)
-                        if item.position != nil {
-                            Button(role: .destructive) {
-                                store.clearPosition(forSongID: item.id)
-                            } label: {
-                                Label(
-                                    String(localized: "spoken_word_clear_progress"),
-                                    systemImage: "arrow.counterclockwise"
-                                )
-                            }
-                        }
-                        if let song = songsByID[item.id] {
-                            SongOfflineMenuSection(song: song)
                         }
                     }
                 }
@@ -2224,7 +2162,7 @@ private struct SpokenWordBookListRow: View {
     var body: some View {
         HStack(spacing: 12) {
             SpokenWordBookCover(song: coverSong, width: 54, cornerRadius: 6, decodeSize: 160)
-                .if(book.items.count > 1) { $0.mediaZoomSource(.spokenWordBook, id: book.id, shape: .roundedRect(6)) }
+                .mediaZoomSource(.spokenWordBook, id: book.id, shape: .roundedRect(6))
             VStack(alignment: .leading, spacing: 5) {
                 Text(book.title)
                     .font(.body.weight(.medium))
@@ -2253,11 +2191,9 @@ private struct SpokenWordBookListRow: View {
                     .foregroundStyle(tint)
                     .accessibilityLabel(Text("spoken_word_finished"))
             }
-            if book.chapterCount > 1 {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
         }
         .multilineTextAlignment(.leading)
         .padding(.vertical, 10)
@@ -2288,7 +2224,7 @@ private struct SpokenWordBookMenuOverlay<MenuItems: View>: ViewModifier {
                 if isHovered, showsMenuButton, !isInert { badge }
             }
             .onHover { isHovered = $0 }
-            .contextMenu { menuItems() }
+            .contextMenu { DeferredMenuItems(items: menuItems) }
         #else
         // 长按菜单挂在书本身上(见 `reorderableBookCell`), 托起的预览只有这本书, 不连着这颗键。
         content
@@ -2311,7 +2247,7 @@ private struct SpokenWordBookMenuOverlay<MenuItems: View>: ViewModifier {
     /// 外面: 玻璃放进 `Menu` 的标签会被撑满整个标签, 画成 44pt 的大圆。
     private var badge: some View {
         Menu {
-            menuItems()
+            DeferredMenuItems(items: menuItems)
         } label: {
             SpokenWordBookMenuBadge.symbolImage("ellipsis")
                 .padding(6)
@@ -2429,7 +2365,7 @@ private struct SpokenWordBookCoverCell: View {
                         .allowsHitTesting(false)
                     }
                 }
-                .if(book.items.count > 1) { $0.mediaZoomSource(.spokenWordBook, id: book.id, shape: .roundedRect(10)) }
+                .mediaZoomSource(.spokenWordBook, id: book.id, shape: .roundedRect(10))
 
             // Always laid out so covers line up whether a book is started or
             // not; only drawn once there is progress to show.
@@ -3072,16 +3008,27 @@ enum SpokenWordBookSupport {
 
     /// Plays the book as the queue, so finishing one chapter continues into
     /// the next one rather than into unrelated music. Starts from `itemID`,
-    /// or from where the listener left off.
+    /// or from where the listener left off. When `position` is supplied (for
+    /// example tapping an embedded chapter or bookmark inside a single-file
+    /// M4B), opens directly at that offset.
     @MainActor
     static func play(
         _ book: SpokenWordBook,
         songs: [Song],
         from itemID: String?,
+        at position: TimeInterval? = nil,
         player: AudioPlayerService
     ) {
         guard let index = prepareStart(of: book, songs: songs, from: itemID) else { return }
-        Task { await player.play(queue: songs, startingAt: index) }
+        let target = songs[index]
+        if let position, player.currentSong?.id == target.id {
+            player.seekToTappedLine(at: max(0, position))
+            return
+        }
+        if let position {
+            player.pendingSpokenWordSeekOverride = (target.id, max(0, position))
+        }
+        Task { await player.play(queue: songs, startingAt: index, startsAtChosenSong: true) }
     }
 
     /// The queue index playing `book` starts at: `itemID`, or where the

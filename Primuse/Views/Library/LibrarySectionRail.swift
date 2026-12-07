@@ -553,7 +553,15 @@ final class LibrarySectionRailProbeView: UIView {
             return
         }
 
-        let (reading, configuration) = measure(in: window, pageRoot: controller.view)
+        guard let measured = measure(in: window, controller: controller) else {
+            // 菜单、面板、提示框盖在页面上:这次不算,分类照上次量定的留着,收起后下一次复查再量。
+            pending = nil
+            #if DEBUG
+            LibrarySectionRailDebug.event("covered page=\(inputs.page?.rawValue ?? "hub")")
+            #endif
+            return
+        }
+        let (reading, configuration) = measured
         let key = inputs.page
         if reading == state.committedReading(for: key, configuration: configuration) {
             pending = nil
@@ -580,10 +588,11 @@ final class LibrarySectionRailProbeView: UIView {
         evaluate(after: Self.confirmDelay)
     }
 
+    /// 量一次。页面上正盖着菜单、面板、提示框时为 nil:这次不算。
     private func measure(
         in window: UIWindow,
-        pageRoot: UIView
-    ) -> (LibrarySectionRailReading, LibrarySectionRailConfiguration) {
+        controller: UIViewController
+    ) -> (LibrarySectionRailReading, LibrarySectionRailConfiguration)? {
         let insets = window.safeAreaInsets
         let isRightToLeft = window.effectiveUserInterfaceLayoutDirection == .rightToLeft
         let onRight = (inputs.edge == .trailing) != isRightToLeft
@@ -592,44 +601,84 @@ final class LibrarySectionRailProbeView: UIView {
             windowSize: window.bounds.size, barWidth: barWidth, barOnRight: onRight
         )
         guard barWidth > 40 else { return (.unavailable, configuration) }
+        let layer = Self.presentationLayer(of: controller)
+        // 这一页这一层上面弹着面板、提示框、全屏页(竖栏一角也没露出来的那种也算)。
+        guard layer.presentedViewController == nil else { return nil }
+        let pageRoot: UIView = controller.view
+        let layerRoot = Self.windowLevelAncestor(of: layer.view, in: window)
         let x = onRight ? window.bounds.maxX - barWidth / 2 : window.bounds.minX + barWidth / 2
-        let step: CGFloat = 4
-        var best: LibrarySectionRailSpan?
-        var runStart: CGFloat?
+        var samples: [LibrarySectionRailProbePolicy.Sample] = []
         var y = window.bounds.minY
         while y <= window.bounds.maxY {
-            let free = isFree(CGPoint(x: x, y: y), in: window, pageRoot: pageRoot)
-            if free, runStart == nil { runStart = y }
-            let runEnds = !free || y + step > window.bounds.maxY
-            if runEnds, let start = runStart {
-                let end = free ? y : y - step
-                if end - start > (best?.height ?? 0) {
-                    best = LibrarySectionRailSpan(minY: start, maxY: end, barWidth: barWidth)
-                }
-                runStart = nil
-            }
-            y += step
+            let hit = classify(CGPoint(x: x, y: y), in: window, pageRoot: pageRoot, layerRoot: layerRoot)
+            samples.append(.init(y: Double(y), hit: hit))
+            // 盖着东西就不必往下量了。
+            if hit == .overlay { break }
+            y += 4
         }
+        let reading = LibrarySectionRailProbePolicy.reading(samples)
         #if DEBUG
-        LibrarySectionRailDebug.logProbe(window: window, x: x, pageRoot: pageRoot, best: best, isFree: { point in
-            self.isFree(point, in: window, pageRoot: pageRoot)
+        LibrarySectionRailDebug.logProbe(window: window, x: x, pageRoot: pageRoot, reading: reading, classify: { point in
+            self.classify(point, in: window, pageRoot: pageRoot, layerRoot: layerRoot)
         })
         #endif
-        return (best.map(LibrarySectionRailReading.span) ?? .unavailable, configuration)
+        switch reading {
+        case .span(let span):
+            let rail = LibrarySectionRailSpan(minY: CGFloat(span.minY), maxY: CGFloat(span.maxY), barWidth: barWidth)
+            return (.span(rail), configuration)
+        case .unavailable:
+            return (.unavailable, configuration)
+        case .covered:
+            return nil
+        }
     }
 
     /// 点在这里落到本页自己的内容上(或者谁也接不住)就算空着;落到导航栏、标签栏这类系统的栏上,
-    /// 或者落进竖排状态栏、摄像头的遮挡区,就算占用。
-    private func isFree(_ point: CGPoint, in window: UIWindow, pageRoot: UIView) -> Bool {
-        if inputs.occluded.contains(where: { $0.contains(point.y) }) { return false }
-        guard let hit = window.hitTest(point, with: nil) else { return true }
-        guard hit.isDescendant(of: pageRoot) else { return false }
+    /// 或者落进竖排状态栏、摄像头的遮挡区,就算占用;落到盖在这一页上面的一层(点开的菜单、弹出的面板)
+    /// 上就是盖着东西。
+    private func classify(
+        _ point: CGPoint,
+        in window: UIWindow,
+        pageRoot: UIView,
+        layerRoot: UIView?
+    ) -> LibrarySectionRailProbePolicy.Hit {
+        if inputs.occluded.contains(where: { $0.contains(point.y) }) { return .occluded }
+        guard let hit = window.hitTest(point, with: nil) else { return .pageContent }
+        guard hit.isDescendant(of: pageRoot) else {
+            return Self.isAbove(hit, layerRoot: layerRoot, in: window) ? .overlay : .chrome
+        }
         var view: UIView? = hit
         while let current = view, current !== pageRoot {
-            if current is UINavigationBar || current is UITabBar || current is UIToolbar { return false }
+            if current is UINavigationBar || current is UITabBar || current is UIToolbar { return .chrome }
             view = current.superview
         }
-        return true
+        return .pageContent
+    }
+
+    /// 这一页所在的那一层:沿父控制器往上到头,是窗口的根控制器,或者页面所在的那个弹出面板。
+    private static func presentationLayer(of controller: UIViewController) -> UIViewController {
+        var current = controller
+        while let parent = current.parent { current = parent }
+        return current
+    }
+
+    /// 窗口的直接子视图里装着 `view` 的那一个。窗口里后加的子视图(菜单、面板、提示框各自的容器)盖在先加的上面。
+    private static func windowLevelAncestor(of view: UIView, in window: UIWindow) -> UIView? {
+        var current = view
+        while let parent = current.superview {
+            if parent === window { return current }
+            current = parent
+        }
+        return nil
+    }
+
+    /// 落点在这一页那一层上面的另一层里。同一层里(这一页的导航栏、标签栏)和底下那层(页面在面板里时
+    /// 面板底下的根页面)都不算;量不出层次时也不算,照旧当作系统的栏。
+    private static func isAbove(_ hit: UIView, layerRoot: UIView?, in window: UIWindow) -> Bool {
+        guard let layerRoot, let hitRoot = windowLevelAncestor(of: hit, in: window), hitRoot !== layerRoot,
+              let hitIndex = window.subviews.firstIndex(where: { $0 === hitRoot }),
+              let layerIndex = window.subviews.firstIndex(where: { $0 === layerRoot }) else { return false }
+        return hitIndex > layerIndex
     }
 
     /// 沿响应链往上第一个视图控制器。它的视图是这一页的根视图:导航栏、标签栏不在它里面。
@@ -681,19 +730,29 @@ enum LibrarySectionRailDebug {
         window: UIWindow,
         x: CGFloat,
         pageRoot: UIView,
-        best: LibrarySectionRailSpan?,
-        isFree: (CGPoint) -> Bool
+        reading: LibrarySectionRailProbePolicy.Reading,
+        classify: (CGPoint) -> LibrarySectionRailProbePolicy.Hit
     ) {
         guard isEnabled else { return }
         var marks: [String] = []
         var y = window.bounds.minY
         while y <= window.bounds.maxY {
             let point = CGPoint(x: x, y: y)
-            let hit = window.hitTest(point, with: nil).map { String(describing: type(of: $0)) } ?? "nil"
-            marks.append("\(Int(y)):\(isFree(point) ? "free" : "busy"):\(hit)")
+            let view = window.hitTest(point, with: nil)
+            var top = view
+            while let current = top, let parent = current.superview, parent !== window { top = parent }
+            let hit = view.map { String(describing: type(of: $0)) } ?? "nil"
+            let layer = top.map { String(describing: type(of: $0)) } ?? "nil"
+            marks.append("\(Int(y)):\(classify(point)):\(hit)@\(layer)")
             y += 20
         }
-        let line = "🧪 LibrarySectionRail x=\(Int(x)) span=\(best.map { "\(Int($0.minY))-\(Int($0.maxY))" } ?? "nil") root=\(type(of: pageRoot)) " + marks.joined(separator: " ")
+        let span: String
+        switch reading {
+        case .span(let best): span = "\(Int(best.minY))-\(Int(best.maxY))"
+        case .unavailable: span = "nil"
+        case .covered: span = "covered"
+        }
+        let line = "🧪 LibrarySectionRail x=\(Int(x)) span=\(span) root=\(type(of: pageRoot)) " + marks.joined(separator: " ")
         guard line != lastLine else { return }
         lastLine = line
         plog(line)

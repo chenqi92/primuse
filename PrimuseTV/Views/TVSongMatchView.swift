@@ -21,6 +21,9 @@ struct TVSongMatchView: View {
     @State private var isSearching = false
     @State private var isSaving = false
     @State private var searchTask: Task<Void, Never>?
+    /// 这次搜索边搜边出的结果：第一份有内容的已经摆出来（`streaming`），之后的并进去。
+    @State private var partials: ScrapeReviewPartials?
+    @State private var streaming = false
     @State private var notice: String?
     @State private var pendingDiscard: (() -> Void)?
     @State private var showsDiscard = false
@@ -70,7 +73,7 @@ struct TVSongMatchView: View {
                                 TVArtworkView(coverKey: song.albumID ?? song.id, artist: song.artistName ?? "",
                                     album: song.albumTitle ?? "", songID: song.id, coverRef: song.coverArtFileName,
                                     tint: TVColor.brand, tint2: TVColor.brandSecondary, glyph: "music.note", size: 190, radius: 10)
-                            }.disabled(isSearching)
+                            }.disabled(isSearching && !streaming)
                         }
                     }.padding(24)
                 }
@@ -153,13 +156,27 @@ struct TVSongMatchView: View {
         searchParts = parts
         isSearching = true
         notice = nil
+        let defaults = settings.reviewDefaults(for: song, parts: parts)
+        partials?.finish()
+        streaming = false
+        let stream = ScrapeReviewPartials { snapshot in
+            guard isSearching else { return }
+            if streaming { draft?.absorb(snapshot); return }
+            draft = ScrapeReviewDraft(song: song, catalog: snapshot, request: request, defaults: defaults)
+            streaming = true
+        }
+        partials = stream
         searchTask = Task { @MainActor in
-            let catalog = await store.metadataScraper.fieldReview(for: song, query: text, settings: settings)
+            let catalog = await store.metadataScraper.fieldReview(for: song, query: text, settings: settings) {
+                await stream.receive($0)
+            }
+            stream.finish()
             guard !Task.isCancelled else { return }
             isSearching = false
             if catalog.options.isEmpty { notice = String(localized: "scrape_no_changes"); return }
-            draft = ScrapeReviewDraft(song: song, catalog: catalog, request: request,
-                                      defaults: settings.reviewDefaults(for: song, parts: parts))
+            if streaming, draft?.catalog.session?.id == catalog.session?.id { draft?.absorb(catalog) }
+            else { draft = ScrapeReviewDraft(song: song, catalog: catalog, request: request, defaults: defaults) }
+            streaming = false
         }
     }
 
@@ -357,7 +374,7 @@ struct TVAlbumScrapeView: View {
         let songs = store.library.albumSongs(albumID)
         trackCount = songs.count
         if let album = store.album(albumID) {
-            albumTitle = album.title
+            albumTitle = album.displayTitle
             albumArtist = album.artist
         } else {
             albumTitle = songs.first?.albumTitle ?? ""

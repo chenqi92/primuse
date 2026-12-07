@@ -50,6 +50,26 @@ struct EQPresetLibraryTests {
         #expect(EQOutputDevice.BluetoothGlyphPreference.resolved(rawValue: "unknown") == .automatic)
     }
 
+    @Test func speakerPreferenceDrawsGenericBluetoothDevicesAsSpeakers() {
+        func symbol(_ name: String, _ kind: EQOutputDevice.Kind = .bluetooth) -> String? {
+            EQOutputDevice(id: name, name: name, kind: kind).playerSymbolName(bluetoothPreference: .speaker)
+        }
+        // 名字认不出是音箱的普通蓝牙设备（这次反馈里的「IN 糖 6」）也画成音箱。
+        for name in ["IN糖6(63:EF)", "WH-1000XM5", "Galaxy Buds2 Pro", "JBL Flip 6 Speaker"] {
+            #expect(symbol(name) == "hifispeaker", "\(name)")
+        }
+        // 受限品牌符号、有线耳机、隔空播放不受这项影响。
+        #expect(symbol("AirPods Pro") == "airpodspro")
+        #expect(symbol("Beats Studio Pro") == "beats.headphones")
+        #expect(symbol("Headphones", .headphones) == "headphones")
+        #expect(symbol("HomePod", .airPlay) == "homepod")
+        #expect(EQOutputDevice.BluetoothGlyphPreference.resolved(rawValue: "speaker") == .speaker)
+        #expect(EQOutputDevice.BluetoothGlyphPreference.allCases.map(\.rawValue) == ["automatic", "earbuds", "headphones", "speaker"])
+        #expect(EQOutputDevice.BluetoothGlyphPreference.speaker.previewSymbolName == "hifispeaker")
+        #expect(EQOutputDevice.BluetoothGlyphPreference.earbuds.previewSymbolName == "earbuds")
+        #expect(EQOutputDevice.BluetoothGlyphPreference.automatic.previewSymbolName == "headphones")
+    }
+
     @Test func namesAreTrimmedCollapsedAndCapped() {
         #expect(EQPresetLibrary.normalizedName("  My \n  Buds  ") == "My Buds")
         #expect(EQPresetLibrary.normalizedName("   ") == nil)

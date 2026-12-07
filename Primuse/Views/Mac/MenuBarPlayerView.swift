@@ -147,7 +147,7 @@ struct MenuBarPlayerView: View {
                     .foregroundStyle(PMColor.textMuted)
                     .lineLimit(1)
                     .pmAnimation(.trackChange, value: player.currentSong?.id)
-                if let album = player.currentSong?.albumTitle, !album.isEmpty {
+                if let album = player.currentSong?.albumDisplayTitle, !album.isEmpty {
                     Text(album)
                         .font(.system(size: 10.5))
                         .foregroundStyle(PMColor.textFaint)

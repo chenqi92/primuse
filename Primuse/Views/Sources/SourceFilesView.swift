@@ -985,9 +985,11 @@ struct SourceFolderPage: View {
     }
 
     private func play(_ song: Song) {
-        let queue = folderQueue()
-        let start = queue.firstIndex { $0.id == song.id } ?? 0
-        Task { await player.play(queue: queue.isEmpty ? [song] : queue, startingAt: start) }
+        // 点的那首不在这一页的队列里时只放它自己,不从别的歌放起。
+        let folder = folderQueue()
+        let start = folder.firstIndex { $0.id == song.id }
+        let queue = start == nil ? [song] : folder
+        Task { await player.play(queue: queue, startingAt: start ?? 0, startsAtChosenSong: true) }
     }
 
     private func playFolder(_ path: String) {

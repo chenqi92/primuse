@@ -12,7 +12,7 @@ extension SmartSpeedLevel {
     }
 }
 
-/// Shared spoken-word speed, pause-shortening, and voice-enhancement sheet for podcasts and audiobooks.
+/// Shared spoken-word speed, pause-shortening, voice-enhancement and volume-boost sheet for podcasts and audiobooks.
 struct SpokenWordAudioEffectsSheet: View {
     enum Scope: String, CaseIterable, Identifiable {
         case item
@@ -80,6 +80,21 @@ struct SpokenWordAudioEffectsSheet: View {
         return global
     }
 
+    private var displayedGainDB: Int {
+        _ = SpokenWordAudioEffectsPreferences.shared.revision
+        let global = player.playbackSettings.spokenWordGainDB
+        if effectiveScope == .item, let scopeID = activeScopeID {
+            return SpokenWordAudioEffectsPreferences.shared.override(forScopeID: scopeID)?.gainDB ?? global
+        }
+        return global
+    }
+
+    /// 改的是别的节目或书(不在放)时不看眼下怎么放;否则看本机的效果链此刻放不放得出增益。
+    private var gainAvailability: SpokenWordGainPolicy.Availability {
+        if targetBookID != nil, !isEditingCurrentPlayingItem { return .available }
+        return player.spokenWordGainAvailability
+    }
+
     private var hasCustomOverrideForItem: Bool {
         _ = SpokenWordStore.shared.revision
         _ = SpokenWordAudioEffectsPreferences.shared.revision
@@ -119,6 +134,7 @@ struct SpokenWordAudioEffectsSheet: View {
                     smartSpeedSection
                     voiceBoostSection
                 }
+                SpokenWordGainSection(gainDB: displayedGainDB, availability: gainAvailability, apply: applyGain)
                 if let song = introOutroSong ?? (isEditingCurrentPlayingItem && player.currentItemIsAudiobook ? player.currentSong : nil),
                    let scopeID = activeScopeID {
                     introOutroSection(bookID: scopeID, song: song)
@@ -357,6 +373,18 @@ struct SpokenWordAudioEffectsSheet: View {
         }
     }
 
+    private func applyGain(_ gainDB: Int) {
+        if effectiveScope == .item, let scopeID = activeScopeID {
+            let stored = SpokenWordGainPolicy.storedOverride(
+                for: gainDB,
+                global: player.playbackSettings.spokenWordGainDB
+            )
+            SpokenWordAudioEffectsPreferences.shared.setGainDB(stored, forScopeID: scopeID)
+        } else {
+            player.playbackSettings.spokenWordGainDB = gainDB
+        }
+    }
+
     private func resetCustomOverrides(forScopeID scopeID: String) {
         player.setSpokenWordRate(nil, forBookID: scopeID)
         SpokenWordAudioEffectsPreferences.shared.clear(forScopeID: scopeID)
@@ -388,6 +416,7 @@ struct SpokenWordListeningAidSettingsRows: View {
             }
         }
         .settingsAnchor("playback.spokenWordVoiceBoost")
+        SpokenWordGainSettingsRow()
     }
 }
 

@@ -153,6 +153,7 @@ extension AudioPlayerService {
             return
         }
         let hadAudibleTransition = isCrossfading || crossfadeTimer != nil
+        let cancelledCommitted = committedCrossfade
         let hadActiveAttempt = crossfadeAttemptID != nil
             || crossfadeStartupTask != nil
             || crossfadeDecodingTask != nil
@@ -170,6 +171,12 @@ extension AudioPlayerService {
         crossfadeTimerAttemptID = nil
         crossfadeTriggered = false
         isCrossfading = false
+        if let cancelledCommitted {
+            activeDecoderKind = cancelledCommitted.decoderKind
+            decodingTask?.cancel()
+            decodingTask = nil
+        }
+        finalizeOutgoingCrossfadeSession(excludingSongID: currentSong?.id)
         if hadActiveAttempt {
             audioEngine.stopCrossfadeNode()
         }
@@ -273,8 +280,12 @@ extension AudioPlayerService {
         let entry = queueEntries[target.queueIndex]
         let song = entry.song
         let isCloudBackedLocal = sourceManager?.isCloudBackedLocalSourceID(song.sourceID) == true
-        let hasLocalAudio = (playbackMetadataSourceType?(song.sourceID) == .local && !isCloudBackedLocal)
+        let hasDirectOrCachedLocalAudio = (playbackMetadataSourceType?(song.sourceID) == .local && !isCloudBackedLocal)
             || sourceManager?.hasUsableCachedAudioForPlayback(song) == true
+        let hasLocalAudio = hasDirectOrCachedLocalAudio ? true : await hasCompletedAdaptiveTranscodeForPlayback(song)
+        let hasPreparedNeighbour = preparedStart?.song.id == song.id
+            && abs(preparedStart?.openingSkip ?? 0) < 0.01
+            && audioEngine.outputFormat.map { preparedStart?.outputFormat.isEqual($0) == true } == true
         guard ManualSkipCrossfadePolicy.isEligible(.init(
             crossfadeIsEnabled: shouldUseCrossfade(playbackSettings.snapshot()),
             localEngineIsRendering: isPlaying
@@ -295,7 +306,8 @@ extension AudioPlayerService {
             neighbourIsCurrentSong: song.id == currentSong?.id,
             neighbourBypassesContinuousAudio: shouldBypassContinuousAudioTransition(for: song)
                 || !crossfadeSuitsSpaces(into: song),
-            neighbourHasLocalAudio: hasLocalAudio
+            neighbourHasLocalAudio: hasLocalAudio,
+            neighbourHasPreparedStream: hasPreparedNeighbour
         )) else { return nil }
 
         // The same bookkeeping `play(song:)` does for an explicit track change.
@@ -563,22 +575,33 @@ extension AudioPlayerService {
             failCrossfadeAttempt(attemptID)
             return
         }
-        let sourceStreamEpoch = CloudPlaybackSource.streamEpochTicket(
-            sourceID: nextSong.sourceID
-        )
-
+        let openingSkip = savedTransitionOpeningSkip(incomingStart, for: nextSong)
         let preparationDeadline = Date().addingTimeInterval(preparationTimeout)
         do {
-            let nextURL = try await resolvedURL(
+            let preparedStream: PreparedCrossfadeStream
+            switch try await prepareCrossfadeStream(
                 for: nextSong,
-                forContinuousPreparation: true
-            )
-            if nextURL.isFileURL, await UbiquitousPlaybackFile.needsDownload(nextURL) {
-                _ = try? await UbiquitousPlaybackFile.requestDownloadIfNeeded(nextURL)
+                openingSkip: openingSkip,
+                deadline: preparationDeadline
+            ) {
+            case .ready(let ready):
+                preparedStream = ready
+            case .ineligible:
                 failCrossfadeAttempt(attemptID)
                 return
+            case .openFailed:
+                failAndSkipMedleySlice()
+                return
             }
-            let nextDecoderKind = await decoderKind(for: nextSong, url: nextURL)
+            let nextURL = preparedStream.url
+            let nextDecoderKind = preparedStream.decoderKind
+            let iteratorBox = BufferIteratorBox(preparedStream.stream.makeAsyncIterator())
+            var didCommitCrossfade = false
+            defer {
+                if !didCommitCrossfade {
+                    abandonUncommittedCrossfadeStream(preparedStream.origin, iterator: iteratorBox)
+                }
+            }
             guard isCurrentCrossfadeAttempt(
                 attemptID,
                 sourcePlayID: sourcePlayID,
@@ -586,34 +609,7 @@ extension AudioPlayerService {
                 nextEntryID: nextEntryID,
                 successorRule: successorRule
             ) else { return }
-            guard nextDecoderKind == .native
-                    || nextDecoderKind == .ffmpeg,
-                  nextDecoderKind != .native
-                    || nativeDecoder.canDecode(url: nextURL),
-                  let outputFormat = audioEngine.outputFormat else {
-                failCrossfadeAttempt(attemptID)
-                return
-            }
-            if nextSong.id == currentSong?.id,
-               activeDecoderKind == .cloudStream
-                    || activeDecoderKind == .httpStream
-                    || nextDecoderKind == .cloudStream
-                    || nextDecoderKind == .httpStream {
-                failCrossfadeAttempt(attemptID)
-                return
-            }
 
-            // crossfade 一开始就把 UI 切到下一首 —— 用户听到的主音是 next
-            // 在淡入接管, 看到的应该跟着是 next。之前要等 ramp 跑完才切,
-            // 出现「下一首歌的声音出来了但播放器还显示上一首」的不一致。
-            // 在拿到下一首缓冲 *之前* 不冻结进度、不推进队列索引/
-            // currentSong/scrobble —— 否则网络预取慢或 decode 失败时会抑制
-            // 曲末 watchdog，并出现
-            // 「UI 已切到下一首、声音还停在上一首、isCrossfading 卡 true 进度永久冻结」。
-
-            // 下一首的回放增益和解码准备并行解析。ramp 要直接淡入到它的稳态
-            // 音量, 而不是先淡到 1.0、换节点后再跳一次; 出去那首同样从自己的
-            // 稳态音量淡出, 而不是第一拍先跳回 1.0。
             let startupSettings = playbackSettings.snapshot()
             let replayGainResolution: Task<ReplayGainValues, Never>? = shouldApplyReplayGain(
                 startupSettings,
@@ -625,23 +621,10 @@ extension AudioPlayerService {
                         for: nextSong,
                         url: nextURL,
                         mode: startupSettings.replayGainMode,
-                        allowFileRead: true
+                        allowFileRead: nextURL.isFileURL
                     )
                 }
                 : nil
-
-            // Decode into crossfade node — 先确保能解码并拿到首个 buffer。
-            guard let stream = await decodeStream(
-                for: nextSong,
-                url: nextURL,
-                outputFormat: outputFormat,
-                sourceStreamEpoch: sourceStreamEpoch,
-                openingSkip: savedTransitionOpeningSkip(incomingStart, for: nextSong)
-            ) else {
-                failAndSkipMedleySlice()
-                return
-            }
-            let iteratorBox = BufferIteratorBox(stream.makeAsyncIterator())
 
             let firstBufferSeconds = Int(ceil(preparationDeadline.timeIntervalSinceNow))
             guard firstBufferSeconds > 0 else {
@@ -682,8 +665,6 @@ extension AudioPlayerService {
                 nextEntryID: nextEntryID,
                 successorRule: successorRule
             ) else { return }
-            // 回放增益的解析通常早就完成了(本机文件只要几毫秒)。等它是为了
-            // 让 ramp 拿到确定的目标音量; 等完要重验一次尝试是否仍然有效。
             let commitSettings = playbackSettings.snapshot()
             var incomingReplayGain = ReplayGainValues()
             if shouldApplyReplayGain(commitSettings, isDSDCarrier: false, directProcessorFormatUnsupported: false) {
@@ -694,7 +675,7 @@ extension AudioPlayerService {
                         for: nextSong,
                         url: nextURL,
                         mode: commitSettings.replayGainMode,
-                        allowFileRead: true
+                        allowFileRead: nextURL.isFileURL
                     )
                 }
             } else {
@@ -730,10 +711,12 @@ extension AudioPlayerService {
                 return
             }
             let incomingProgramVolume = programVolume(for: incomingReplayGain)
+            didCommitCrossfade = true
             isCrossfading = true
             lastCommittedCrossfadeAttemptID = attemptID
             let nextPlayID = UUID()
             let activatedSong = songRefreshingLatestDuration(nextSong)
+            activateCommittedCrossfadeStream(preparedStream.origin, activatedSong: activatedSong)
             // The incoming clock starts where its audio starts in song time.
             audioEngine.crossfadeTimelineOrigin = transitionTimelineStart(for: activatedSong)
             committedCrossfade = CommittedCrossfade(
@@ -752,15 +735,15 @@ extension AudioPlayerService {
             )
             resetDecodedBufferHealth(resetRecoveryAttempts: true)
 
-            // 解码就绪, 现在才把 UI/索引/scrobble 切到下一首 —— 用户听到 next
-            // 淡入接管, 看到的也跟着切。
+            // 换出轨的解码泵在 ramp 期间仍在读尾部缓冲，等 completeCrossfade 或取消时再收尾会话。
             if let previous = currentSong {
-                sourceManager?.finalizeStreamingSession(for: previous)
+                transitionBoundary.outgoingCrossfadeSong = (attemptID, previous)
             }
             if let target = crossfadeSuccessorTarget(successorRule) {
                 applyQueueTraversalTarget(target)
             }
             currentSong = activatedSong
+            activeTranscodePlan = AdaptiveStreamQualityPolicy.plan(fromResolvedURL: nextURL)
             schedulePlaybackFLACArtworkIfNeeded()
             currentTime = transitionTimelineStart(for: activatedSong)
             duration = activatedSong.duration.sanitizedDuration
@@ -774,8 +757,7 @@ extension AudioPlayerService {
             updateNowPlayingInfo()
             updateNowPlayingArtworkIfNeeded()
             updatePlaybackState()
-            // 淡入淡出只接受已经在本机的下一首。这里不接着预取的话, 起播时那一批
-            // 预取用完之后, 远端音乐源上的转场就再也不会发生, 每次都退回硬切。
+            // 接着预取再下一首的种子与待命流，让远端音乐源上的连续转场不断链。
             prefetchNextSong()
 
             let gate = DecodedBufferGate(
@@ -795,6 +777,7 @@ extension AudioPlayerService {
                       playID == nextPlayID,
                       crossfadeAttemptID == attemptID,
                       committedCrossfade?.playID == nextPlayID else {
+                    PreparedPlaybackStart.endDecoding(iteratorBox)
                     await gate.drain()
                     return
                 }
@@ -892,6 +875,7 @@ extension AudioPlayerService {
         // Stop old decoding
         decodingTask?.cancel()
         decodingTask = nil
+        finalizeOutgoingCrossfadeSession(attemptID: attemptID, excludingSongID: nextSong.id)
 
         // Swap nodes. The ramp already faded the incoming song in to its
         // program volume; the swap hands that volume over unchanged.

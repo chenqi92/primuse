@@ -117,7 +117,11 @@ struct PlaylistPendingEntryRow: View {
     }
 
     private var statusKey: LocalizedStringKey {
-        entry.origin == "removed-source" ? "playlist_pending_status_removed_source" : "playlist_pending_status"
+        switch entry.origin {
+        case "removed-source": "playlist_pending_status_removed_source"
+        case DislikedSongSnapshotPolicy.deletedSongOrigin: "playlist_pending_status_deleted"
+        default: "playlist_pending_status"
+        }
     }
 }
 

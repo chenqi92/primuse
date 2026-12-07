@@ -2,34 +2,8 @@ import CryptoKit
 import Foundation
 import PrimuseKit
 
-enum WebDAVDirectoryVisibilityPolicy {
-    static func includes(path: String, isDirectory: Bool) -> Bool {
-        let components = path.split(separator: "/")
-        let directories = isDirectory ? components[...] : components.dropLast()
-        return !directories.contains { $0.caseInsensitiveCompare("#recycle") == .orderedSame }
-    }
-}
-
-enum WebDAVDirectoryListingConfirmationPolicy {
-    static func missingPaths(
-        previouslyObserved: Set<String>,
-        listed: Set<String>
-    ) -> Set<String> {
-        let listed = Set(listed.map(normalizedPath))
-        return Set(previouslyObserved.map(normalizedPath)).subtracting(listed)
-    }
-
-    static func acceptsIndependentConfirmation(
-        firstMissing: Set<String>,
-        secondMissing: Set<String>
-    ) -> Bool {
-        secondMissing.isEmpty || secondMissing == firstMissing
-    }
-
-    private static func normalizedPath(_ path: String) -> String {
-        path.precomposedStringWithCanonicalMapping.lowercased()
-    }
-}
+/// 列目录回 401:单独的错误,列目录的重试循环据此判断要不要再试(`WebDAVDirectoryRejectionPolicy`),别处照旧当认证失败。
+private struct WebDAVDirectoryUnauthorized: Error {}
 
 actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFileRenameConnector,
     DestructiveDirectoryListingConfirmingConnector,
@@ -49,7 +23,12 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     private let quotaRegistry: RequestQuotaRegistry
     private let directoryTiming: RequestExecutor.Timing
     private var isConnected = false
+    private var verifiedRouteGeneration: UInt64?
     private var connectionGeneration = UUID()
+    /// 哪一次连接已经用这套账号密码成功列过目录(那之后列目录的 401 先当成服务器一时拒绝,见 `WebDAVDirectoryRejectionPolicy`)。
+    private var directoryCredentialsAccepted: UUID?
+    /// 服务器无故回过 401 之后,列目录一次只发一个;nil = 照常并发。
+    private var directoryListingTurns: WebDAVDirectoryListingTurns?
     private var connectTask: Task<Void, Error>?
     private var didLogWholeResourceMetadataFallback = false
     private var didLogFirstRangeRequest = false
@@ -110,22 +89,12 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         self.cacheDirectory = cacheDir
         self.directorySession = Self.makeRangeSession(
-            host: host,
-            port: port,
-            useSsl: useSsl,
-            username: username,
-            password: password,
-            alternateTLSValidationHostname: alternateTLSValidationHostname,
-            configuration: sessionConfiguration()
+            host: host, port: port, useSsl: useSsl, username: username, password: password,
+            alternateTLSValidationHostname: alternateTLSValidationHostname, configuration: sessionConfiguration()
         )
         self.rangeSession = Self.makeRangeSession(
-            host: host,
-            port: port,
-            useSsl: useSsl,
-            username: username,
-            password: password,
-            alternateTLSValidationHostname: alternateTLSValidationHostname,
-            configuration: sessionConfiguration()
+            host: host, port: port, useSsl: useSsl, username: username, password: password,
+            alternateTLSValidationHostname: alternateTLSValidationHostname, configuration: sessionConfiguration()
         )
         self.redirectedMediaSession = Self.makeRangeSession(
             host: host, port: port, useSsl: useSsl,
@@ -181,12 +150,14 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             guard connectionGeneration == generation else { throw CancellationError() }
             return
         }
-        if isConnected {
-            return
-        }
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
+        if isConnected, !SourceSessionRouteValidation.needsRevalidation(
+            verifiedGeneration: verifiedRouteGeneration,
+            currentGeneration: routeGeneration
+        ) { return }
         let task = Task { [weak self] in
             guard let self else { throw CancellationError() }
-            try await self.establishConnection(generation: generation)
+            try await self.establishConnection(generation: generation, routeGeneration: routeGeneration)
         }
         connectTask = task
         defer {
@@ -196,7 +167,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         guard connectionGeneration == generation else { throw CancellationError() }
     }
 
-    private func establishConnection(generation: UUID) async throws {
+    private func establishConnection(generation: UUID, routeGeneration: UInt64) async throws {
         guard connectionGeneration == generation else { throw CancellationError() }
         // All WebDAV transports use per-connector sessions.
         do {
@@ -204,6 +175,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             try Task.checkCancellation()
             guard connectionGeneration == generation else { throw CancellationError() }
             isConnected = true
+            verifiedRouteGeneration = routeGeneration
         } catch {
             guard connectionGeneration == generation else { throw CancellationError() }
             if useSsl, SSLTrustStore.sslErrorDomain(from: error) != nil {
@@ -213,10 +185,12 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         }
     }
 
-
     func disconnect() async {
         connectionGeneration = UUID()
         isConnected = false
+        verifiedRouteGeneration = nil
+        await directoryListingTurns?.cancelAll()
+        directoryListingTurns = nil
         connectTask?.cancel()
         connectTask = nil
         completeMetadataFallbackTasks.values.forEach { $0.cancel() }
@@ -239,15 +213,31 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         let generation = connectionGeneration
         var completedRetryAttempts = 0
         var completedRateLimitWaits = 0
+        var completedRejectionRetries = 0
         while true {
             try Task.checkCancellation()
             guard connectionGeneration == generation else { throw CancellationError() }
             do {
-                return try await listFilesUsingTrustedTransport(at: path, completedRateLimitWaits: completedRateLimitWaits)
+                let turns = directoryListingTurns
+                try await turns?.acquire()
+                defer { if let turns { Task { await turns.release() } } }
+                return try await listFilesUsingTrustedTransport(at: path, completedRateLimitWaits: completedRateLimitWaits, separatesUnauthorized: true)
             } catch {
                 guard connectionGeneration == generation else { throw CancellationError() }
                 if OperationCancellationPolicy.isCancellation(error) {
                     throw CancellationError()
+                }
+
+                // 这个连接用同一套账号密码列过别的目录,这一个却回 401:多半是同时列时服务器一时拒绝。改成一次列一个、隔一会儿再试。
+                if error is WebDAVDirectoryUnauthorized {
+                    guard let delay = WebDAVDirectoryRejectionPolicy.retryDelay(credentialsAcceptedOnThisConnection: directoryCredentialsAccepted == generation, completedRetries: completedRejectionRetries) else { throw SourceError.authenticationFailed }
+                    completedRejectionRetries += 1
+                    if directoryListingTurns == nil {
+                        directoryListingTurns = WebDAVDirectoryListingTurns()
+                        plog("⚠️ WebDAV answered 401 to a directory listing after this connection had listed with the same credentials; listing one directory at a time and retrying")
+                    }
+                    try await directoryTiming.sleep(delay)
+                    continue
                 }
 
                 // 限流不是连接坏了: 不断开重连, 按服务端的节奏等一等再列同一个目录。
@@ -1654,7 +1644,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         return data
     }
 
-    private func listFilesUsingTrustedTransport(at path: String, completedRateLimitWaits: Int = 0) async throws -> [RemoteFileItem] {
+    private func listFilesUsingTrustedTransport(at path: String, completedRateLimitWaits: Int = 0, separatesUnauthorized: Bool = false) async throws -> [RemoteFileItem] {
         let baseURL = try serverURL()
         var directoryURL = try fileURL(for: path)
         if !directoryURL.absoluteString.hasSuffix("/") {
@@ -1695,6 +1685,8 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
                 guard let http = response as? HTTPURLResponse else {
                     throw SourceError.connectionFailed("Invalid WebDAV directory response")
                 }
+                if http.statusCode == 401, separatesUnauthorized { throw WebDAVDirectoryUnauthorized() }
+                if http.statusCode == 403, separatesUnauthorized { throw RemoteLocationUnreadableError.accessDenied(path) } // 只是这个文件夹不让读
                 if http.statusCode == 401 || http.statusCode == 403 { throw SourceError.authenticationFailed }
                 if http.statusCode == 404 { throw SourceError.pathNotFound(path) }
                 guard (200...299).contains(http.statusCode) else {
@@ -1713,6 +1705,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
 
         try Task.checkCancellation()
         guard connectionGeneration == generation else { throw CancellationError() }
+        directoryCredentialsAccepted = generation
         let entries = try WebDAVMultistatusParser.parse(data)
         guard let currentSourcePath = RemotePathScopePolicy(rootPath: "/")
             .resolvedPath(forStoredPath: path) else {

@@ -679,7 +679,7 @@ struct ConnectionFlowView: View {
             return
         }
 
-        let connectionSource = candidate.map(source.applyingConnectionCandidate) ?? source
+        let connectionSource = await source.connectionSource(for: candidate)
         activeSynologySource = connectionSource
         activeSynologyCandidateKind = candidate?.kind
         let api = SynologyAPI(
@@ -1019,7 +1019,7 @@ struct ConnectionFlowView: View {
             return
         }
 
-        let connectionSource = candidate.map(source.applyingConnectionCandidate) ?? source
+        let connectionSource = await source.connectionSource(for: candidate)
         activeSynologySource = connectionSource
         activeSynologyCandidateKind = candidate?.kind
 

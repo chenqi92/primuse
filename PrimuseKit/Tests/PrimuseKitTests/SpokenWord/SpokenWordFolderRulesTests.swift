@@ -529,19 +529,14 @@ struct SpokenWordFolderRulesTests {
             storedKind: nil, hasExplicitDecision: false
         ) == .spokenWord)
 
-        #expect(ServerLibraryChoice.podcast.storedLibraryKind(
-            for: mixedLib, sourceType: .jellyfin, existingStoredKind: nil
-        ) == .podcast)
-        #expect(ServerLibraryChoice.podcast.storedLibraryKind(
-            for: podcastLib, sourceType: .audiobookshelf, existingStoredKind: nil
-        ) == .podcast)
-        #expect(ServerLibraryChoice.music.storedLibraryKind(
-            for: podcastLib, sourceType: .plex, existingStoredKind: .podcast
-        ) == .music)
-        #expect(ServerLibraryChoice.music.storedLibraryKind(
-            for: ServerLibraryDescriptor(id: "m", name: "Music", kind: .music),
-            sourceType: .jellyfin, existingStoredKind: nil
-        ) == nil)
+        #expect(ServerLibraryChoice.initialChoice(
+            for: mixedLib, sourceType: .jellyfin, isExcluded: false,
+            storedKind: nil, hasExplicitDecision: false
+        ) == .followSource)
+
+        #expect(ServerLibraryChoice.podcast.storedLibraryKind == .podcast)
+        #expect(ServerLibraryChoice.music.storedLibraryKind == .music)
+        #expect(ServerLibraryChoice.followSource.storedLibraryKind == nil)
     }
 
     @Test("Whole-source content choice applies to hierarchical and opaque sources while subfolder tags still win")

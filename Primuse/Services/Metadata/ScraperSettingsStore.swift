@@ -10,17 +10,21 @@ struct ScraperSettings: Codable, Sendable {
     var fieldRules: ScrapeFieldRules
     /// 本地/网盘等普通源确实没有歌词时，播放时自动按启用顺序向在线歌词源取一次。
     var autoFetchOnlineLyrics: Bool
+    /// 在艺人详情页显示按需获取的结构化艺人档案（MusicBrainz + Wikidata），默认关闭。
+    var artistProfilesEnabled: Bool
 
     init(
         sources: [ScraperSourceConfig]? = nil,
         onlyFillMissingFields: Bool = true,
         autoFetchOnlineLyrics: Bool = true,
+        artistProfilesEnabled: Bool = false,
         fieldRules: ScrapeFieldRules = .init()
     ) {
         self.sources = sources ?? ScraperSourceConfig.defaultSources()
         self.onlyFillMissingFields = onlyFillMissingFields
         self.fieldRules = fieldRules
         self.autoFetchOnlineLyrics = autoFetchOnlineLyrics
+        self.artistProfilesEnabled = artistProfilesEnabled
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -28,15 +32,17 @@ struct ScraperSettings: Codable, Sendable {
         case onlyFillMissingFields
         case fieldRules
         case autoFetchOnlineLyrics
+        case artistProfilesEnabled
     }
 
-    /// 旧版本写入的设置没有 autoFetchOnlineLyrics，缺省按开启处理。
+    /// 旧版本写入的设置没有 autoFetchOnlineLyrics（缺省开启）或 artistProfilesEnabled（缺省关闭）。
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.sources = try container.decode([ScraperSourceConfig].self, forKey: .sources)
         self.onlyFillMissingFields = try container.decode(Bool.self, forKey: .onlyFillMissingFields)
         self.fieldRules = try container.decodeIfPresent(ScrapeFieldRules.self, forKey: .fieldRules) ?? .init()
         self.autoFetchOnlineLyrics = try container.decodeIfPresent(Bool.self, forKey: .autoFetchOnlineLyrics) ?? true
+        self.artistProfilesEnabled = try container.decodeIfPresent(Bool.self, forKey: .artistProfilesEnabled) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -45,6 +51,7 @@ struct ScraperSettings: Codable, Sendable {
         try container.encode(onlyFillMissingFields, forKey: .onlyFillMissingFields)
         try container.encode(fieldRules, forKey: .fieldRules)
         try container.encode(autoFetchOnlineLyrics, forKey: .autoFetchOnlineLyrics)
+        try container.encode(artistProfilesEnabled, forKey: .artistProfilesEnabled)
     }
 
     static func load(defaults: UserDefaults = .standard) -> ScraperSettings {
@@ -83,7 +90,7 @@ struct ScraperSettings: Codable, Sendable {
             var migrated = settings
             migrated.sources = settings.sources.filter { source in
                 switch source.type {
-                case .musicBrainz, .lrclib, .amll, .itunes, .lyricsServer: true
+                case .musicBrainz, .lrclib, .amll, .itunes, .lyricsServer, .openSubsonic: true
                 case .custom(let id): ScraperConfigStore.shared.exists(id: id)
                 }
             }
@@ -349,6 +356,7 @@ final class ScraperSettingsStore {
     var onlyFillMissingFields: Bool { didSet { persist() } }
     var fieldRules: ScrapeFieldRules { didSet { persist() } }
     var autoFetchOnlineLyrics: Bool { didSet { persist() } }
+    var artistProfilesEnabled: Bool { didSet { persist() } }
     /// 钥匙串里存着 Cookie 的源（按行 id）。Cookie 改动不经 `sources`，界面靠这个集合刷新。
     private(set) var cookieSourceIDs: Set<String> = []
 
@@ -363,6 +371,7 @@ final class ScraperSettingsStore {
         self.onlyFillMissingFields = settings.onlyFillMissingFields
         self.fieldRules = settings.fieldRules
         self.autoFetchOnlineLyrics = settings.autoFetchOnlineLyrics
+        self.artistProfilesEnabled = settings.artistProfilesEnabled
         self.cookieSourceIDs = Self.sourceIDsWithCookie(in: self.sources)
 
         CloudKVSSync.shared.register(key: ScraperSettings.defaultsKey) { [weak self] in
@@ -383,6 +392,7 @@ extension ScraperSettingsStore {
         onlyFillMissingFields = settings.onlyFillMissingFields
         fieldRules = settings.fieldRules
         autoFetchOnlineLyrics = settings.autoFetchOnlineLyrics
+        artistProfilesEnabled = settings.artistProfilesEnabled
         cookieSourceIDs = Self.sourceIDsWithCookie(in: sources)
     }
 
@@ -533,6 +543,7 @@ extension ScraperSettingsStore {
         onlyFillMissingFields = true
         fieldRules = .init()
         autoFetchOnlineLyrics = true
+        artistProfilesEnabled = false
     }
 
     func snapshot() -> ScraperSettings {
@@ -540,6 +551,7 @@ extension ScraperSettingsStore {
             sources: sources,
             onlyFillMissingFields: onlyFillMissingFields,
             autoFetchOnlineLyrics: autoFetchOnlineLyrics,
+            artistProfilesEnabled: artistProfilesEnabled,
             fieldRules: fieldRules
         )
     }

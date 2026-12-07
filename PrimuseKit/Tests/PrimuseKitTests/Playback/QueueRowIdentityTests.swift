@@ -360,6 +360,48 @@ struct QueueUpcomingReorderPolicyTests {
         ) == nil)
     }
 
+    @Test("moveSteps translates List onMove offsets into exact reordered occurrences")
+    func translatesListOnMoveOffsets() {
+        let initial = occurrences([first, second, last])
+        let queueIDs = [current, first, second, last]
+
+        let downSteps = QueueUpcomingReorderPolicy.moveSteps(
+            fromOffsets: IndexSet(integer: 0),
+            toOffset: 3,
+            in: initial
+        )
+        #expect(downSteps.count == 1)
+        let afterDown = QueueUpcomingReorderPolicy.reorderedOccurrences(
+            dragging: downSteps[0].dragged,
+            over: downSteps[0].over,
+            queueEntryIDs: queueIDs,
+            upcomingOccurrences: initial
+        )
+        #expect(afterDown == occurrences([second, last, first]))
+
+        let upSteps = QueueUpcomingReorderPolicy.moveSteps(
+            fromOffsets: IndexSet(integer: 2),
+            toOffset: 0,
+            in: initial
+        )
+        #expect(upSteps.count == 1)
+        let afterUp = QueueUpcomingReorderPolicy.reorderedOccurrences(
+            dragging: upSteps[0].dragged,
+            over: upSteps[0].over,
+            queueEntryIDs: queueIDs,
+            upcomingOccurrences: initial
+        )
+        #expect(afterUp == occurrences([last, first, second]))
+
+        #expect(
+            QueueUpcomingReorderPolicy.moveSteps(
+                fromOffsets: IndexSet(integer: 0),
+                toOffset: 1,
+                in: initial
+            ).isEmpty
+        )
+    }
+
     private func occurrence(_ id: UUID, roundOffset: Int = 0) -> QueueReorderOccurrenceID {
         QueueReorderOccurrenceID(queueEntryID: id, roundOffset: roundOffset)
     }

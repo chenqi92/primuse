@@ -145,8 +145,9 @@ actor TVArtworkPaletteLoader {
         return result
     }
 
+    /// 末尾带取色算法的版本:背景色块的挑法改过后,盘上旧算法的结果对不上签名,按新算法重算一次。
     private nonisolated static func signature(of data: Data) -> String {
-        SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
+        SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined() + "-2"
     }
 
     /// 48px 缩略图足以获得稳定色场，同时把大封面解码和逐像素计算成本限制在常数级。
@@ -241,11 +242,12 @@ actor TVArtworkPaletteLoader {
         if Self.distance(primary, secondary) < 0.09 {
             secondary = Self.darkerVariant(of: primary)
         }
-        let ambient = LiquidBackdropPalettePolicy.palette(fromRGB: ambientPixels).map { color in
+        // 背景色块按面积排、往同一族靠(和手机播放页同一套);灰调不再被拉成彩色。
+        let ambient = LiquidBackdropPalettePolicy.backdropPalette(fromRGB: ambientPixels).map { color in
             Self.normalized(
                 .init(red: color.red, green: color.green, blue: color.blue),
                 minimumLuminance: 0.025, maximumLuminance: 0.22,
-                minimumBrightness: 0.16, maximumBrightness: 0.68
+                minimumBrightness: 0.16, maximumBrightness: 0.68, liftsSaturation: false
             )
         }
         return TVArtworkPalette(primary: primary, secondary: secondary, ambient: ambient)
@@ -260,10 +262,11 @@ actor TVArtworkPaletteLoader {
                                                minimumLuminance: Double,
                                                maximumLuminance: Double,
                                                minimumBrightness: Double,
-                                               maximumBrightness: Double) -> TVArtworkPalette.RGB {
+                                               maximumBrightness: Double,
+                                               liftsSaturation: Bool = true) -> TVArtworkPalette.RGB {
         var hsv = rgbToHSV(red: rgb.red, green: rgb.green, blue: rgb.blue)
         if hsv.saturation >= 0.08 {
-            hsv.saturation = min(0.82, max(0.28, hsv.saturation * 1.08))
+            hsv.saturation = min(0.82, max(liftsSaturation ? 0.28 : 0, hsv.saturation * 1.08))
         }
         hsv.brightness = min(maximumBrightness, max(minimumBrightness, hsv.brightness))
         var output = hsvToRGB(hue: hsv.hue, saturation: hsv.saturation, brightness: hsv.brightness)

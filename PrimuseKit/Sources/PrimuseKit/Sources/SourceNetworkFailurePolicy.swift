@@ -7,11 +7,12 @@ public extension SourceConnectionRuntime {
     func probeAdditionalRoutes(
         _ candidates: [SourceConnectionCandidate],
         for sourceID: String,
+        now: Date = Date(),
         probe: @escaping SourceNetworkFailurePolicy.EndpointProbe = SourceConnectionPreflight.check
     ) async -> SourceConnectionCandidateKind? {
         guard candidates.count > 1, candidates.contains(where: { $0.kind.isAlternative }),
               !candidates.contains(where: { $0.kind == activeKind(for: sourceID) }) else { return nil }
-        let backOffLocal = isLocalRouteBackedOff(for: sourceID)
+        let backOffLocal = isLocalRouteRejected(for: sourceID, now: now)
         let eligible = candidates.filter { !backOffLocal || $0.kind != .localAddress }
         let generation = routeGeneration()
         let winner = await SourceConnectionRouteRace.firstReachable(

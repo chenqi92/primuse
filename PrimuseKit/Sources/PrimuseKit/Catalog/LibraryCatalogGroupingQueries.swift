@@ -119,7 +119,7 @@ extension LibraryCatalog {
                        (SELECT total(songCount) FROM albumSourceStat st
                            WHERE st.albumKey = a.key AND st.sourceKey IN (\(Self.enabledSourcesSQL))),
                        (SELECT total(duration) FROM albumSourceStat st
-                           WHERE st.albumKey = a.key AND st.sourceKey IN (\(Self.enabledSourcesSQL)))
+                           WHERE st.albumKey = a.key AND st.sourceKey IN (\(Self.enabledSourcesSQL))), a.version
                 FROM album a WHERE a.key IN (\(Self.placeholders(chunk.count)))
                 """, arguments: StatementArguments(chunk.map(Int64.init)))
             for row in rows {
@@ -132,7 +132,7 @@ extension LibraryCatalog {
                     year: row[5], genre: row[6],
                     songCount: splits ? Int(visibleCount) : row[7],
                     totalDuration: splits ? visibleDuration : row[8],
-                    sourceID: row[9]
+                    sourceID: row[9], version: row[13]
                 )
             }
         }
@@ -599,7 +599,8 @@ extension LibraryCatalog {
     public func bookPlacement(songID: String) throws -> (bookID: String, kind: LibraryCatalogContentKind, displayTitle: String?)? {
         try reader.read { db in
             guard let row = try Row.fetchOne(db, sql: """
-                SELECT b.bookID, b.kind, b.displayTitle FROM songBook b JOIN song s ON s.rowid = b.songRowid WHERE s.id = ?
+                SELECT b.bookID, b.kind, b.displayTitle FROM songBook b JOIN song s ON s.rowid = b.songRowid
+                WHERE s.id = ? AND b.bookID IS NOT NULL
                 """, arguments: [songID]) else { return nil }
             return (row[0], LibraryCatalogContentKind(rawValue: row[1]) ?? .spokenWord, row[2])
         }
@@ -780,7 +781,7 @@ extension LibraryCatalog {
     public func firstSongIDs(_ scope: LibrarySongScope, limit: Int) throws -> [String] {
         guard limit > 0 else { return [] }
         return try reader.read { db in
-            let (sql, arguments) = try scope.whereClause(in: db)
+            let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
             return try String.fetchAll(
                 db, sql: "SELECT s.id FROM song s WHERE \(sql) ORDER BY s.rowid LIMIT \(limit)", arguments: arguments
             )

@@ -93,12 +93,13 @@ public enum NowPlayingCarouselCard: String, CaseIterable, Codable, Sendable, Ide
 public struct NowPlayingCarouselCardContext: Equatable, Sendable {
     public var isAppleMusic: Bool
     public var isCasting: Bool
-    public var hasCommentServers: Bool
+    /// 有评论可看:配了评论服务,或开着「评分与评论」(`SongCommentsPresentationPolicy.offersComments`)。
+    public var offersComments: Bool
 
-    public init(isAppleMusic: Bool = false, isCasting: Bool = false, hasCommentServers: Bool = false) {
+    public init(isAppleMusic: Bool = false, isCasting: Bool = false, offersComments: Bool = false) {
         self.isAppleMusic = isAppleMusic
         self.isCasting = isCasting
-        self.hasCommentServers = hasCommentServers
+        self.offersComments = offersComments
     }
 }
 
@@ -259,13 +260,13 @@ public struct NowPlayingCarouselConfiguration: Equatable, Sendable {
         )
     }
 
-    /// 按卡片设置与当前这首跳过空面后的排布;不分卡片的面中,歌词不跳过,评论在未配置评论源时跳过。
+    /// 按卡片设置与当前这首跳过空面后的排布;不分卡片的面中,歌词不跳过,评论在没配评论源、也没开「评分与评论」时跳过。
     public func visible(
         cardSettings: NowPlayingCarouselCardSettings,
         in context: NowPlayingCarouselCardContext
     ) -> NowPlayingCarouselConfiguration {
         skippingPanels { panel in
-            if panel == .comments { return !context.hasCommentServers }
+            if panel == .comments { return !context.offersComments }
             return panel.usesCards && cardSettings.visibleCards(on: panel, in: context).isEmpty
         }
     }

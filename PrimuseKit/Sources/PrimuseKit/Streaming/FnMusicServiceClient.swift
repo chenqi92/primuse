@@ -50,6 +50,7 @@ public struct FnMusicCatalogTrack: Sendable {
     public let discNumber: Int?
     public let trackNumber: Int?
     public let durationMilliseconds: Int?
+    let rawAudioDurationMilliseconds: Int?
     let imageDurationMilliseconds: Int?
     let imagePath: String?
     public let sourceFileName: String?
@@ -91,26 +92,31 @@ public struct FnMusicCatalogTrack: Sendable {
         self.serverFilePath = isOnline ? nil : (SongPathPresentationPolicy.providerPath(path) ?? rawFileName)
         let cueSheetText = fnMusicNonemptyString(json["cueSheet"])
         self.isCue = fnMusicBool(json["isCue"]) == true || cueSheetText != nil
+        let discNumber = fnMusicInt(json["discNo"])
+        self.discNumber = discNumber
         self.imagePath = isCue ? (path ?? rawFileName).flatMap { candidate in
             if candidate.contains("/") || candidate.contains("\\") { return candidate }
-            return albumID.map { $0 + "\u{1F}" + candidate }
+            let discSuffix = discNumber.map { "#\($0)" } ?? ""
+            return albumID.map { "\($0)\(discSuffix)\u{1F}\(candidate)" }
         } : nil
         self.sourceFileName = Self.fileName(from: path) ?? Self.fileName(from: rawFileName)
-        let catalogTitle = fnMusicFirstNonemptyString(
-            json,
-            keys: ["title", "trackTitle", "name"]
-        )
+        let catalogTitle = fnMusicFirstNonemptyString(json, keys: ["title", "trackTitle", "name"])
         self.hasUsableCatalogTitle = ServerCatalogMetadataInspectionPolicy.hasUsableTitle(catalogTitle)
         self.title = (hasUsableCatalogTitle ? catalogTitle : nil) ?? sourceFileName ?? catalogTitle ?? "Unknown"
-        self.discNumber = fnMusicInt(json["discNo"])
-        self.cueTrackIndex = fnMusicInt(json["trackIndex"])
-            ?? fnMusicInt(json["cueTrackIndex"])
-        self.trackNumber = fnMusicInt(json["trackNo"]) ?? cueTrackIndex
+        let rawTrackNo = fnMusicInt(json["trackNo"])
+        self.cueTrackIndex = fnMusicInt(json["trackIndex"]) ?? fnMusicInt(json["cueTrackIndex"])
+        self.trackNumber = rawTrackNo.flatMap { $0 > 0 ? $0 : nil } ?? cueTrackIndex ?? rawTrackNo
         self.createdAt = fnMusicInt(json["createdAt"])
         self.updatedAt = fnMusicInt(json["updatedAt"])
         let segmentMilliseconds = fnMusicInt(json["duration"]).flatMap { $0 > 0 ? $0 : nil }
         let segmentSeconds = segmentMilliseconds.map { Double($0) / 1_000 }
-        let imageMilliseconds = fnMusicInt(audio?["duration"]).flatMap { $0 > 0 ? $0 : nil }
+        let rawImageMilliseconds = fnMusicInt(audio?["duration"]).flatMap { $0 > 0 ? $0 : nil }
+        self.rawAudioDurationMilliseconds = rawImageMilliseconds
+        // 飞牛 1.1.19 在 CUE 分轨的 `audioSpec.duration` 里填的是本轨自己的 `duration`，
+        // 不是底层整轨文件的总时长；相等时不当成整轨上限，免得后续分轨推算结尾越界作废。
+        let imageMilliseconds = (isCue && rawImageMilliseconds == segmentMilliseconds)
+            ? nil
+            : rawImageMilliseconds
         self.imageDurationMilliseconds = imageMilliseconds
         let imageSeconds = imageMilliseconds.map { Double($0) / 1_000 }
         let rawStart = fnMusicDouble(json["startTime"]) ?? fnMusicDouble(json["cueStartTime"])
@@ -224,6 +230,10 @@ public struct FnMusicCatalogTrack: Sendable {
     /// as a path in the fnOS filesystem.
     /// `albumArtistName` 覆盖曲目自带的值: 飞牛的曲目接口从不给专辑艺术家,
     /// 扫描方从专辑详情补上后经这里传入。
+    public static func songID(sourceID: String, guid: String) -> String {
+        hash("\(sourceID):fnmusic:\(guid)")
+    }
+
     public func makeSong(sourceID: String, albumArtistName albumArtistOverride: String? = nil) -> Song? {
         let suffix = fileExtension ?? ""
         guard let format = AudioFormat.from(fileExtension: suffix) else { return nil }
@@ -235,7 +245,7 @@ public struct FnMusicCatalogTrack: Sendable {
         let coverReference = coverID.map { FnMusicAPIProtocol.coverReference(coverID: $0, revision: revisionTimestamp) }
         let explicitAlbumArtist = albumArtistOverride ?? albumArtistName
         return Song(
-            id: Self.hash("\(sourceID):fnmusic:\(guid)"),
+            id: Self.songID(sourceID: sourceID, guid: guid),
             title: title,
             albumID: albumGUID,
             artistID: artistGUID,
@@ -937,37 +947,22 @@ private func fnMusicDouble(_ value: Any?) -> Double? {
 private func fnMusicPlayableAudioExtension(_ rawValue: String?) -> String? {
     guard var value = fnMusicNonemptyString(rawValue)?.lowercased() else { return nil }
     value = value.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-
     let normalized: String?
     switch value {
-    case "", "audio", "cue", "cue-track":
-        normalized = nil
-    case "mpeg", "audio/mpeg", "audio/mp3":
-        normalized = "mp3"
-    case "mp4a", "audio/mp4", "audio/m4a":
-        normalized = "m4a"
-    case "wave", "audio/wav", "audio/wave", "audio/x-wav", "lpcm", "pcm":
-        normalized = "wav"
-    case let codec where codec.hasPrefix("pcm_"):
-        normalized = "wav"
-    case "vorbis", "audio/ogg", "application/ogg":
-        normalized = "ogg"
-    case "audio/opus":
-        normalized = "opus"
-    case "audio/flac", "x-flac":
-        normalized = "flac"
-    case "aifc", "audio/aiff", "audio/x-aiff":
-        normalized = "aiff"
-    case "monkeys-audio", "audio/ape", "audio/x-ape":
-        normalized = "ape"
-    case "wavpack", "audio/wavpack":
-        normalized = "wv"
-    default:
-        normalized = value
+    case "", "audio", "cue", "cue-track": normalized = nil
+    case "mpeg", "audio/mpeg", "audio/mp3": normalized = "mp3"
+    case "mp4a", "audio/mp4", "audio/m4a": normalized = "m4a"
+    case "wave", "audio/wav", "audio/wave", "audio/x-wav", "lpcm", "pcm": normalized = "wav"
+    case let codec where codec.hasPrefix("pcm_"): normalized = "wav"
+    case "vorbis", "audio/ogg", "application/ogg": normalized = "ogg"
+    case "audio/opus": normalized = "opus"
+    case "audio/flac", "x-flac": normalized = "flac"
+    case "aifc", "audio/aiff", "audio/x-aiff": normalized = "aiff"
+    case "monkeys-audio", "audio/ape", "audio/x-ape": normalized = "ape"
+    case "wavpack", "audio/wavpack": normalized = "wv"
+    default: normalized = value
     }
-    guard let normalized, AudioFormat.from(fileExtension: normalized) != nil else {
-        return nil
-    }
+    guard let normalized, AudioFormat.from(fileExtension: normalized) != nil else { return nil }
     return normalized
 }
 

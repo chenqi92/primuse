@@ -99,8 +99,12 @@ actor TVFTPLister: TVDirectoryLister {
         let relative = (normalized.isEmpty || normalized == "/") ? "/" : normalized
         let providerPath = TVServerPathPolicy.providerPath(base: basePath, path: relative)
         let base = basePath
-        let entries = try await pool.withSession { session in
-            try await session.list(providerPath)
+        let entries: [FTPListEntry]
+        do {
+            entries = try await Self.listRetryingDataConnection(providerPath, in: pool)
+        } catch let error as FTPClientError where error.isPathFailure {
+            // 550:文件夹不在或者没有权限。和 iPhone、Mac 一样报成路径不在,扫描跳过它,不让整次扫描失败。
+            throw SourceError.pathNotFound(relative)
         }
         return entries
             .filter { !$0.name.hasPrefix(".") }
@@ -118,6 +122,16 @@ actor TVFTPLister: TVDirectoryLister {
                 )
             }
             .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+    }
+
+    /// 列目录。数据连接一时没建起来(超时、425)就再试一次:出错的控制连接断了的话池子换一条新的,
+    /// 没断也会重新建数据连接(和 iPhone、Mac 的 `RemoteDirectoryRecoveryPolicy` 一样只重来一回)。
+    private static func listRetryingDataConnection(_ providerPath: String, in pool: FTPSessionPool) async throws -> [FTPListEntry] {
+        do {
+            return try await pool.withSession { session in try await session.list(providerPath) }
+        } catch let error as FTPClientError where error.isDataConnectionFailure {
+            return try await pool.withSession { session in try await session.list(providerPath) }
+        }
     }
 }
 #endif

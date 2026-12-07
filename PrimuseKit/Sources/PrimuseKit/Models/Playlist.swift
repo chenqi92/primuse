@@ -431,11 +431,19 @@ public struct PlaylistCloudSyncEnvelope: Codable, Sendable, Equatable {
     public var schemaVersion: Int
     public var playlist: Playlist
     public var songIdentities: [SongIdentity]
+    /// 只有「不喜欢」那张记录歌单带:成员标记时的元数据快照,按发出这份记录的设备上的歌曲 id 存
+    /// (就是 `songIdentities` 里的 `songID`)。可选字段:旧记录没有它照常解码,旧版本读到它也只是忽略。
+    public var memberSnapshots: [String: DislikedSongSnapshot]?
 
-    public init(playlist: Playlist, songIdentities: [SongIdentity]) {
+    public init(
+        playlist: Playlist,
+        songIdentities: [SongIdentity],
+        memberSnapshots: [String: DislikedSongSnapshot]? = nil
+    ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.playlist = playlist
         self.songIdentities = songIdentities
+        self.memberSnapshots = memberSnapshots
     }
 }
 

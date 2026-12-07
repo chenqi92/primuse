@@ -9,6 +9,7 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
     private let session: URLSession
     private let audioCacheDirectory: URL
     private var connected = false
+    private var verifiedRouteGeneration: UInt64?
 
     init(sourceID: String, host: String, port: Int?, useSSL: Bool, basePath: String?,
          username: String, password: String, alternateTLSValidationHostname: String? = nil,
@@ -44,10 +45,15 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
     deinit { session.invalidateAndCancel() }
 
     func connect() async throws {
-        guard !connected else { return }
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
+        guard !connected || SourceSessionRouteValidation.needsRevalidation(
+            verifiedGeneration: verifiedRouteGeneration,
+            currentGeneration: routeGeneration
+        ) else { return }
         do {
             _ = try await client.validateConnection()
             connected = true
+            verifiedRouteGeneration = routeGeneration
             #if !os(tvOS)
             await MainActor.run { SourceAuthAlert.clear(sourceID: sourceID) }
             #endif
@@ -64,6 +70,7 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
 
     func disconnect() async {
         connected = false
+        verifiedRouteGeneration = nil
         await client.invalidateSession()
     }
 

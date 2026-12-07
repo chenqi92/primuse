@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import PrimuseKit
 
@@ -189,6 +190,115 @@ struct LibraryCatalogDiscoveryTests {
             let streamed = try #require(try catalog.discoveryFeatureColumns())
             #expect(try Self.bytes(streamed.columns) == Self.bytes(reference), "seed \(seed) disabled \(disabled.sorted())")
             #expect(Self.picture(try streamed.columns.makeTable()) == Self.picture(try reference.makeTable()))
+        }
+    }
+
+    private final class CapturedSQL: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [String] = []
+        func append(_ sql: String) { lock.withLock { seen.append(sql) } }
+        var all: [String] { lock.withLock { seen } }
+    }
+
+    @Test("Rowid-ordered scans never spill a temp B-tree, and song_kind_rowid drives minority-kind scans")
+    func rowidOrderScansAvoidTempBTreeAndUseKindRowidIndex() throws {
+        let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 407, count: 160)
+        let catalog = fixture.temporary.catalog
+        try catalog.setSourceEnabled(false, sourceID: fixture.songs[0].sourceID)
+
+        let expectedSpokenSet = Set(try catalog.songs(
+            ids: fixture.songs.map(\.id), scope: LibrarySongScope(kinds: [.spokenWord])
+        ).map(\.id))
+        let expectedRowidOrderedSpokenIDs = try catalog.pool.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT s.id FROM song s
+                WHERE +s.kind = \(LibraryCatalogContentKind.spokenWord.rawValue)
+                  AND +s.sourceKey NOT IN (SELECT key FROM source WHERE enabled = 0)
+                ORDER BY s.rowid
+                """)
+        }
+        #expect(Set(expectedRowidOrderedSpokenIDs) == expectedSpokenSet)
+
+        func explainPlans(_ run: (LibraryCatalog) throws -> Void) throws -> [(sql: String, plan: String)] {
+            let captured = CapturedSQL()
+            SlowStatementLogTesting.install(LibraryCatalogSlowStatementLog(threshold: 0) { _, _, sql in
+                if sql.contains("ORDER BY s.rowid") { captured.append(sql) }
+            })
+            defer { SlowStatementLogTesting.uninstall() }
+            let traced = try LibraryCatalog(path: fixture.temporary.path)
+            defer { traced.close() }
+            try run(traced)
+            return try traced.pool.read { db in
+                try Array(Set(captured.all)).map { sql in
+                    let placeholders = sql.filter { $0 == "?" }.count
+                    let args = StatementArguments(Array(repeating: DatabaseValue(value: 0), count: placeholders))
+                    let detail = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN \(sql)", arguments: args)
+                        .map { row -> String in row["detail"] }
+                        .joined(separator: " | ")
+                    return (sql, detail)
+                }
+            }
+        }
+
+        var streamedSpoken: [String] = []
+        let withIndexPlans = try explainPlans { traced in
+            _ = try traced.discoveryFeatureColumns()
+            _ = try traced.rowList(LibrarySongScope(kinds: [.spokenWord]))
+            _ = try traced.firstSongIDs(LibrarySongScope(kinds: [.ambient]), limit: 3)
+            try traced.forEachSong(LibrarySongScope(kinds: [.spokenWord])) { _, song in
+                streamedSpoken.append(song.id)
+                return true
+            }
+        }
+        #expect(streamedSpoken == expectedRowidOrderedSpokenIDs)
+        #expect(!withIndexPlans.isEmpty)
+        for entry in withIndexPlans {
+            #expect(!entry.plan.contains("TEMP B-TREE FOR ORDER BY"), "temp B-tree in \(entry.sql): \(entry.plan)")
+            #expect(!entry.plan.contains("song_sort_dateAdded"), "dateAdded index in \(entry.sql): \(entry.plan)")
+        }
+        #expect(withIndexPlans.contains { $0.plan.contains("song_kind_rowid") })
+
+        // 旧目录尚未在后台建好 `song_kind_rowid` 时:退回主键顺序扫描,同样不建临时排序 B-tree,之后由后台补建。
+        try catalog.pool.write { db in
+            try db.execute(sql: "DROP INDEX \(LibraryCatalogSchema.kindRowidIndexName)")
+            try LibraryCatalog.removeMeta(LibraryCatalog.MetaKey.sortIndexesPending, in: db)
+        }
+        var fallbackSpoken: [String] = []
+        let withoutIndexPlans = try explainPlans { traced in
+            try traced.forEachSong(LibrarySongScope(kinds: [.spokenWord])) { _, song in
+                fallbackSpoken.append(song.id)
+                return true
+            }
+        }
+        #expect(fallbackSpoken == expectedRowidOrderedSpokenIDs)
+        for entry in withoutIndexPlans {
+            #expect(!entry.plan.contains("TEMP B-TREE FOR ORDER BY"), "temp B-tree without index: \(entry.plan)")
+        }
+        let reopened = try LibraryCatalog(path: fixture.temporary.path)
+        defer { reopened.close() }
+        #expect(try reopened.hasPendingSortIndexes())
+        #expect(try reopened.buildPendingSortIndexes())
+        let indexNames = try reopened.pool.read { db in
+            try Set(String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
+        }
+        #expect(indexNames.contains(LibraryCatalogSchema.kindRowidIndexName))
+    }
+
+    @Test("firstGenreIDs matches genres().prefix(limit).map(\\.id) across disabled sources and mixed kinds")
+    func firstGenreIDsMatchesFullGenresPrefix() throws {
+        let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 409, count: 220)
+        let catalog = fixture.temporary.catalog
+        for disabledFirst in [false, true] {
+            if disabledFirst {
+                try catalog.setSourceEnabled(false, sourceID: fixture.songs[0].sourceID)
+            }
+            let fullIDs = try catalog.genres().map(\.id)
+            #expect(fullIDs.count >= 3)
+            #expect(try catalog.firstGenreIDs(limit: 0).isEmpty)
+            for limit in [1, 3, fullIDs.count, fullIDs.count + 5] {
+                let actual = try catalog.firstGenreIDs(limit: limit)
+                #expect(actual == Array(fullIDs.prefix(limit)), "limit=\(limit) disabledFirst=\(disabledFirst)")
+            }
         }
     }
 }

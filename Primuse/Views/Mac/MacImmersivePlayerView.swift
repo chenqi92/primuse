@@ -63,9 +63,9 @@ struct MacImmersivePlayerView: View {
     @State private var discFace: CGImage?
     @State private var gallerySongs: [Song] = [] // crash-pattern: allow library-array-property bounded up to 14 sampled gallery songs for immersive backdrop
     @State private var flowNeighbors = AlbumFlowNeighbors()
-    /// 封面流(#191)的浏览：触控板横向滚动、左右方向键只是浏览，点抽出来的那张（或按回车）才换歌。
+    @AppStorage(AlbumFlowStyle.storageKey) private var flowStyle = AlbumFlowStyle.defaultValue
     @State private var flowBrowser = ImmersiveAlbumFlowBrowser(browseHint: .click)
-    /// 「水彩小剧场」点角色：舞台每帧写进角色的位置，点击先问它点没点中。
+    @State private var lastFlowSurfaceClick: TimeInterval = 0
     @State private var theaterPokes = ImmersiveTheaterPokeChannel()
     /// 触控板这一下横向滚动走到哪（不参与画面，改了不重画）。
     @State private var flowScroll = MacAlbumFlowScrollTracker()
@@ -554,7 +554,6 @@ struct MacImmersivePlayerView: View {
             flowBeforeCount: flowNeighbors.before.count,
             flowAfterCount: flowNeighbors.after.count,
             flowArtwork: { offset, side in
-                // 0 是正在播的这张(垫在成品卡片底下的静态那份)，其余是唱片架上两侧的歌。
                 guard let song = offset == 0 ? player.currentSong : flowNeighbors.song(at: offset) else {
                     return AnyView(ImmersiveArtworkFallback(palette: artworkPalette))
                 }
@@ -562,15 +561,9 @@ struct MacImmersivePlayerView: View {
                     ZStack {
                         ImmersiveArtworkFallback(palette: artworkPalette)
                         CachedArtworkView(
-                            coverRef: song.coverArtFileName,
-                            songID: song.id,
-                            size: min(side, 480),
-                            cornerRadius: 0,
-                            sourceID: song.sourceID,
-                            filePath: song.filePath,
-                            fileFormat: song.fileFormat,
-                            showsPlaceholder: false,
-                            fillsProposedSize: true
+                            coverRef: song.coverArtFileName, songID: song.id, size: min(side, 480),
+                            cornerRadius: 0, sourceID: song.sourceID, filePath: song.filePath,
+                            fileFormat: song.fileFormat, showsPlaceholder: false, fillsProposedSize: true
                         )
                     }
                     .frame(width: side, height: side)
@@ -581,7 +574,8 @@ struct MacImmersivePlayerView: View {
                 guard let song = offset == 0 ? player.currentSong : flowNeighbors.song(at: offset) else { return nil }
                 return ImmersiveAlbumFlowCardInfo(
                     title: albumFlowTitle(for: song),
-                    tint: coverTintProvider.palette(forSongID: song.id)?.primary
+                    tint: coverTintProvider.palette(forSongID: song.id)?.primary,
+                    coverKey: song.coverArtFileName ?? song.albumID ?? song.albumTitle
                 )
             },
             flowCardSubtitle: { offset in
@@ -592,6 +586,7 @@ struct MacImmersivePlayerView: View {
             flowSettle: flowBrowser.settle,
             flowQueueLift: flowBrowser.queueLift,
             flowHint: flowBrowser.hint,
+            flowStyle: flowStyle,
             isRenderingActive: isRenderingActive,
             reduceMotion: reduceMotion,
             lyricsMotionEnabled: lyricsMotionEnabled,
@@ -689,15 +684,21 @@ struct MacImmersivePlayerView: View {
             HStack(spacing: 10) {
                 effectMenu
                 if presentationEffect.scene == .vinylDeck {
-                    Menu {
-                        ImmersiveDiscMenu(style: $discStyle, position: discPosition)
-                    } label: {
+                    Menu { ImmersiveDiscMenu(style: $discStyle, position: discPosition) } label: {
                         Image(systemName: discStyle.symbol)
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                     .help(Text("immersive_disc_settings"))
                     .accessibilityLabel(Text("immersive_disc_settings"))
+                } else if presentationEffect == .albumFlow {
+                    Menu { ImmersiveAlbumFlowStyleMenu(style: $flowStyle) { flowBrowser.announceStyle($0) } } label: {
+                        Image(systemName: flowStyle.symbol)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help(Text(verbatim: PMString("immersive_flow_style_menu")))
+                    .accessibilityLabel(Text(verbatim: PMString("immersive_flow_style_menu")))
                 }
                 if showsSimulatedWordTiming {
                     // 是说明不是按钮:跟这排控件一起出现、一起收起,不漂在各种全屏效果的画面上。
@@ -941,7 +942,7 @@ struct MacImmersivePlayerView: View {
                     Task { await libraryActions.perform(.like(!liked), song: song, library: library) }
                 }
             } label: {
-                Image(systemName: liked ? "heart.fill" : "heart")
+                Image(systemName: LikeSymbolStyle.current.symbol(isLiked: liked))
                     .font(.system(size: diameter * 14 / 36, weight: .medium))
                     .foregroundStyle(liked ? artworkPalette.primary : chromeInk.opacity(0.88))
                     .contentTransition(.symbolEffect(.replace))
@@ -1356,7 +1357,11 @@ struct MacImmersivePlayerView: View {
     // MARK: - 数据
 
     private var artworkPalette: ImmersiveArtworkPalette {
-        ImmersiveArtworkPalette(primary: theme.accentColor, secondary: theme.secondaryDarkAccent)
+        if presentationEffect == .albumFlow, let song = player.currentSong,
+           let extracted = coverTintProvider.palette(forSongID: song.id) {
+            return extracted
+        }
+        return ImmersiveArtworkPalette(primary: theme.accentColor, secondary: theme.secondaryDarkAccent)
     }
 
     private func refreshArtworkInputs() {
@@ -1372,40 +1377,31 @@ struct MacImmersivePlayerView: View {
         refreshGallerySongs()
     }
 
-    /// 封面流两侧随播放队列走：换歌、加歌、调序、开关随机都重取一次。别的效果用不上，不取。
     private func refreshFlowNeighbors() {
         #if DEBUG
         if usesDemoEvidenceContent { return }
         #endif
         let updated = presentationEffect == .albumFlow
-            ? player.albumFlowNeighbors(perSide: AlbumFlowLayoutPolicy.maximumNeighborsPerSide)
-            : AlbumFlowNeighbors()
+            ? player.albumFlowNeighbors(perSide: AlbumFlowLayoutPolicy.maximumNeighborsPerSide) : AlbumFlowNeighbors()
         guard updated != flowNeighbors else { return }
         flowNeighbors = updated
-        // 书脊用每首歌自己的取色：在后台算、有缓存，算好了书脊换色。
         coverTintProvider.prepare((updated.before + updated.after).map(\.song))
-        // 换歌、调序落地：浏览中的那张按身份接住，正在播的这张换了就回到它，画面不跳。
         flowBrowser.reconcile(with: updated)
     }
 
-    /// 书脊与浏览时歌名一块写的歌名：和正在播的这首同一套规则（标签缺歌名才拿文件名顶上）。
     private func albumFlowTitle(for song: Song) -> String {
         PlayerDisplayTitlePolicy.title(
-            stored: song.title,
-            filePath: song.filePath,
+            stored: song.title, filePath: song.filePath,
             sourceType: AppServices.shared.sourcesStore.source(id: song.sourceID)?.type
         )
     }
 
     private func albumFlowSubtitle(for song: Song) -> String {
         let artist = library.artistDisplayName(for: song)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let album = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return [
-            isPlaceholderMetadata(artist, localizedKey: "unknown_artist") ? "" : artist,
-            isPlaceholderMetadata(album, localizedKey: "unknown_album") ? "" : album,
-        ]
-        .filter { !$0.isEmpty }
-        .joined(separator: " · ")
+        let album = song.albumDisplayTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanArtist = isPlaceholderMetadata(artist, localizedKey: "unknown_artist") ? "" : artist
+        let cleanAlbum = isPlaceholderMetadata(album, localizedKey: "unknown_album") ? "" : album
+        return [cleanArtist, cleanAlbum].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private func refreshGallerySongs() {
@@ -1660,7 +1656,7 @@ struct MacImmersivePlayerView: View {
         #if DEBUG
         if usesDemoEvidenceContent { return ImmersiveDemoContent.album }
         #endif
-        let value = player.currentSong?.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let value = player.currentSong?.albumDisplayTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return isPlaceholderMetadata(value, localizedKey: "unknown_album") ? "" : value
     }
 
@@ -1695,17 +1691,20 @@ struct MacImmersivePlayerView: View {
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
         revealChrome()
 
-        // 封面流里左右方向键是浏览唱片架（停住的那张抽出来，回车播放）；Option+方向键照旧直接换歌，
-        // 左边那张就是上一首，不先回到这首开头。
-        if presentationEffect == .albumFlow && !showsKaraoke && isStageReady,
-           press.key == .leftArrow || press.key == .rightArrow {
-            let delta = press.key == .rightArrow ? 1 : -1
-            if press.modifiers.contains(.option) {
-                Task { await player.skipAlongQueue(by: delta) }
-            } else {
-                flowBrowser.step(by: delta, neighbors: flowNeighbors)
+        if presentationEffect == .albumFlow && !showsKaraoke && isStageReady {
+            if press.key == .leftArrow || press.key == .rightArrow {
+                let delta = press.key == .rightArrow ? 1 : -1
+                if press.modifiers.contains(.option) {
+                    Task { await player.skipAlongQueue(by: delta) }
+                } else {
+                    flowBrowser.step(by: delta, neighbors: flowNeighbors)
+                }
+                return .handled
             }
-            return .handled
+            if press.key == .upArrow || press.key == .downArrow {
+                cycleAlbumFlowStyle(by: press.key == .downArrow ? 1 : -1)
+                return .handled
+            }
         }
 
         if press.key == .return, presentationEffect == .albumFlow, !showsKaraoke, flowBrowser.isBrowsing {
@@ -1988,13 +1987,20 @@ struct MacImmersivePlayerView: View {
               isStageReady,
               !showsEffectPicker else { return }
         guard let offset = albumFlowLayout(metrics).offset(
-            atX: Double(location.x),
-            y: Double(location.y),
+            atX: Double(location.x), y: Double(location.y),
             browsePosition: Double(flowBrowser.browseIndex),
-            before: flowNeighbors.before.count,
-            after: flowNeighbors.after.count,
-            tolerance: 4
-        ) else { return }
+            before: flowNeighbors.before.count, after: flowNeighbors.after.count, tolerance: 4
+        ) else {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastFlowSurfaceClick <= 0.34 {
+                lastFlowSurfaceClick = 0
+                cycleAlbumFlowStyle(by: 1)
+            } else {
+                lastFlowSurfaceClick = now
+            }
+            return
+        }
+        lastFlowSurfaceClick = 0
         if offset != flowBrowser.browseIndex {
             flowBrowser.select(offset, neighbors: flowNeighbors)
         } else if offset == 0 {
@@ -2006,28 +2012,24 @@ struct MacImmersivePlayerView: View {
 
     private func albumFlowLayout(_ metrics: ImmersiveStageMetrics) -> AlbumFlowLayoutPolicy.Layout {
         ImmersiveAlbumFlowGeometry.layout(
-            metrics: metrics,
-            platform: .macOS,
-            controlsInset: controlsInset(metrics)
+            metrics: metrics, platform: .macOS, controlsInset: controlsInset(metrics), style: flowStyle
         )
     }
 
-    /// 播放浏览中的那张：沿播放顺序跳过去；换歌落地时浏览中的那张就成了正在播的这张，没换成就回到原来那张。
+    private func cycleAlbumFlowStyle(by steps: Int = 1) {
+        let next = flowStyle.advanced(by: steps)
+        flowStyle = next
+        flowBrowser.announceStyle(next)
+    }
+
     private func playBrowsedAlbumFlowCard() {
         guard let steps = flowBrowser.commitBrowsedCard() else { return }
         Task { @MainActor in
-            let moved = await player.skipAlongQueue(by: steps)
-            if moved {
-                refreshFlowNeighbors()
-            } else {
-                flowBrowser.returnToPlaying()
-            }
+            if await player.skipAlongQueue(by: steps) { refreshFlowNeighbors() } else { flowBrowser.returnToPlaying() }
         }
     }
 
-    /// 触控板横向滚动是拨唱片架：两指横着滑整排跟着走，松手按势头停到最近的一张（后面的惯性滚动吃掉）；
-    /// 鼠标横向滚轮一格挪一张。竖着滑、浏览不了的时候不接，交回系统。
-    /// - Returns: 这一下归封面流（不再往下传）。
+    /// 触控板横向滚动拨唱片，纵向滚动 / 旋转切换陈列样式。
     private func handleAlbumFlowScroll(_ event: MacAlbumFlowScrollEvent, metrics: ImmersiveStageMetrics) -> Bool {
         let tracker = flowScroll
         guard presentationEffect == .albumFlow, isStageReady, isRenderingActive,
@@ -2037,39 +2039,50 @@ struct MacImmersivePlayerView: View {
             return false
         }
         switch event.phase {
+        case .rotate:
+            tracker.rotation += event.rotation
+            if abs(tracker.rotation) >= 16, !tracker.switchedStyle {
+                tracker.switchedStyle = true
+                cycleAlbumFlowStyle(by: tracker.rotation < 0 ? 1 : -1)
+            }
+            if event.isEnded { tracker.reset() }
+            return true
         case .began, .changed:
             if event.phase == .began {
                 if tracker.axis == .horizontal { flowBrowser.cancelDrag(neighbors: flowNeighbors) }
                 tracker.reset()
             }
-            tracker.translation += event.deltaX
+            let scaledX = event.deltaX * MacAlbumFlowScrollTracker.horizontalScrollScale
+            tracker.translation += scaledX
             tracker.crossAxis += event.deltaY
             if tracker.axis == .undecided {
-                guard abs(tracker.translation) + abs(tracker.crossAxis) >= 4 else { return false }
-                tracker.axis = abs(tracker.translation) > abs(tracker.crossAxis) ? .horizontal : .vertical
-                guard tracker.axis == .horizontal else { return false }
-                flowBrowser.beginDrag()
-                revealChrome()
+                guard abs(event.deltaX) + abs(event.deltaY) >= 5 else { return false }
+                tracker.axis = abs(event.deltaX) > abs(event.deltaY) ? .horizontal : .vertical
+                if tracker.axis == .horizontal {
+                    flowBrowser.beginDrag()
+                    revealChrome()
+                }
             }
-            guard tracker.axis == .horizontal else { return false }
-            tracker.lastDelta = event.deltaX
+            if tracker.axis == .vertical {
+                if abs(tracker.crossAxis) >= 68, !tracker.switchedStyle {
+                    tracker.switchedStyle = true
+                    cycleAlbumFlowStyle(by: tracker.crossAxis < 0 ? 1 : -1)
+                    revealChrome()
+                }
+                return true
+            }
+            tracker.lastDelta = scaledX
             flowBrowser.updateDrag(
-                translation: tracker.translation,
-                layout: albumFlowLayout(metrics),
-                before: flowNeighbors.before.count,
-                after: flowNeighbors.after.count
+                translation: tracker.translation, layout: albumFlowLayout(metrics),
+                before: flowNeighbors.before.count, after: flowNeighbors.after.count
             )
             return true
         case .ended:
-            guard tracker.axis == .horizontal else {
-                tracker.reset()
-                return false
-            }
-            // 松手时最后一下的位移当作势头往前推一段，甩一下能多走几张。
+            if tracker.axis == .vertical { tracker.reset(); tracker.swallowsMomentum = true; return true }
+            guard tracker.axis == .horizontal else { tracker.reset(); return false }
             flowBrowser.endDrag(
                 predictedTranslation: tracker.translation + tracker.lastDelta * MacAlbumFlowScrollTracker.momentumFactor,
-                layout: albumFlowLayout(metrics),
-                neighbors: flowNeighbors
+                layout: albumFlowLayout(metrics), neighbors: flowNeighbors
             )
             tracker.reset()
             tracker.swallowsMomentum = true
@@ -2077,13 +2090,21 @@ struct MacImmersivePlayerView: View {
         case .momentum:
             return tracker.swallowsMomentum
         case .wheel:
-            guard abs(event.deltaX) > abs(event.deltaY), abs(event.deltaX) >= 0.5 else { return false }
             let now = ProcessInfo.processInfo.systemUptime
-            guard now - tracker.lastWheelStep >= MacAlbumFlowScrollTracker.wheelInterval else { return true }
-            tracker.lastWheelStep = now
-            flowBrowser.step(by: event.deltaX < 0 ? 1 : -1, neighbors: flowNeighbors)
-            revealChrome()
-            return true
+            if abs(event.deltaX) >= abs(event.deltaY), abs(event.deltaX) >= 0.5 {
+                guard now - tracker.lastWheelStep >= MacAlbumFlowScrollTracker.wheelInterval else { return true }
+                tracker.lastWheelStep = now
+                flowBrowser.step(by: event.deltaX < 0 ? 1 : -1, neighbors: flowNeighbors)
+                revealChrome()
+                return true
+            } else if abs(event.deltaY) >= 1.4 {
+                guard now - tracker.lastWheelStep >= 0.40 else { return true }
+                tracker.lastWheelStep = now
+                cycleAlbumFlowStyle(by: event.deltaY < 0 ? 1 : -1)
+                revealChrome()
+                return true
+            }
+            return false
         case .other:
             return false
         }
@@ -2217,61 +2238,51 @@ private struct MacImmersiveLibraryCountObserver: View {
     }
 }
 
-/// 封面流(#191)在 Mac 上收到的一下滚动：触控板有手势阶段，鼠标滚轮没有。
 private struct MacAlbumFlowScrollEvent: Sendable {
-    enum Phase: Sendable {
-        case began
-        case changed
-        case ended
-        /// 松手后的惯性滚动。
-        case momentum
-        /// 鼠标滚轮（没有手势阶段）。
-        case wheel
-        /// 手指刚放上、还没动之类，不处理。
-        case other
-    }
+    enum Phase: Sendable { case began, changed, ended, momentum, wheel, rotate, other }
 
     let phase: Phase
     let deltaX: Double
     let deltaY: Double
+    let rotation: Double
+    let isEnded: Bool
 
     @MainActor
     init(_ event: NSEvent) {
-        if !event.momentumPhase.isEmpty {
-            phase = .momentum
-        } else if event.phase.contains(.began) {
-            phase = .began
-        } else if event.phase.contains(.changed) {
-            phase = .changed
-        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
-            phase = .ended
-        } else if event.phase.isEmpty {
-            phase = .wheel
-        } else {
-            phase = .other
+        if event.type == .rotate {
+            phase = .rotate
+            deltaX = 0
+            deltaY = 0
+            rotation = Double(event.rotation)
+            isEnded = event.phase.contains(.ended) || event.phase.contains(.cancelled)
+            return
         }
+        isEnded = event.phase.contains(.ended) || event.phase.contains(.cancelled)
+        rotation = 0
+        if !event.momentumPhase.isEmpty { phase = .momentum }
+        else if event.phase.contains(.began) { phase = .began }
+        else if event.phase.contains(.changed) { phase = .changed }
+        else if isEnded { phase = .ended }
+        else if event.phase.isEmpty { phase = .wheel }
+        else { phase = .other }
         deltaX = Double(event.scrollingDeltaX)
         deltaY = Double(event.scrollingDeltaY)
     }
 }
 
-/// 触控板这一下横向滚动走到哪。是个普通的引用：每一下滚动都改它，但它不参与画面，改了不重画。
 private final class MacAlbumFlowScrollTracker {
-    enum Axis {
-        case undecided
-        case horizontal
-        case vertical
-    }
+    enum Axis { case undecided, horizontal, vertical }
 
-    /// 松手时最后一下的位移乘上它，当作还会往前滑多远。
-    static let momentumFactor = 8.0
-    /// 鼠标横向滚轮两格之间至少隔多久才再挪一张。
-    static let wheelInterval = 0.12
+    static let horizontalScrollScale = 0.66
+    static let momentumFactor = 3.5
+    static let wheelInterval = 0.22
 
     var axis = Axis.undecided
     var translation = 0.0
     var crossAxis = 0.0
+    var rotation = 0.0
     var lastDelta = 0.0
+    var switchedStyle = false
     var swallowsMomentum = false
     var lastWheelStep: TimeInterval = 0
 
@@ -2279,13 +2290,13 @@ private final class MacAlbumFlowScrollTracker {
         axis = .undecided
         translation = 0
         crossAxis = 0
+        rotation = 0
         lastDelta = 0
+        switchedStyle = false
         swallowsMomentum = false
     }
 }
 
-/// 只认这一页所在窗口的滚动事件，交给 `onScroll`；它返回 true 就吃掉这一下，别的照常往下传。
-/// 只在封面流开着时挂监听。
 private struct MacAlbumFlowScrollMonitor: NSViewRepresentable {
     var isEnabled: Bool
     var onScroll: (MacAlbumFlowScrollEvent) -> Bool
@@ -2305,9 +2316,7 @@ private struct MacAlbumFlowScrollMonitor: NSViewRepresentable {
         coordinator.setEnabled(false)
     }
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onScroll: onScroll)
-    }
+    func makeCoordinator() -> Coordinator { Coordinator(onScroll: onScroll) }
 
     @MainActor
     final class Coordinator {
@@ -2315,18 +2324,13 @@ private struct MacAlbumFlowScrollMonitor: NSViewRepresentable {
         var onScroll: (MacAlbumFlowScrollEvent) -> Bool
         private var monitor: Any?
 
-        init(onScroll: @escaping (MacAlbumFlowScrollEvent) -> Bool) {
-            self.onScroll = onScroll
-        }
+        init(onScroll: @escaping (MacAlbumFlowScrollEvent) -> Bool) { self.onScroll = onScroll }
 
         func setEnabled(_ enabled: Bool) {
             if enabled, monitor == nil {
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                    // 本地事件监听在主线程同步回调, SDK 没标 @MainActor:事件装箱带进主线程那一段再读。
+                monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .rotate]) { [weak self] event in
                     let box = MacAlbumFlowScrollEventBox(event)
-                    let consumed = MainActor.assumeIsolated {
-                        self?.consume(box.event) ?? false
-                    }
+                    let consumed = MainActor.assumeIsolated { self?.consume(box.event) ?? false }
                     return consumed ? nil : event
                 }
             } else if !enabled, let monitor {
@@ -2335,7 +2339,6 @@ private struct MacAlbumFlowScrollMonitor: NSViewRepresentable {
             }
         }
 
-        /// 只认落在这一页上的：同一个窗口里别处（队列面板之类）的滚动照常。
         private func consume(_ event: NSEvent) -> Bool {
             guard let view, let window = view.window, event.window === window,
                   view.bounds.contains(view.convert(event.locationInWindow, from: nil)) else { return false }
@@ -2344,17 +2347,13 @@ private struct MacAlbumFlowScrollMonitor: NSViewRepresentable {
     }
 }
 
-/// 只用来知道这一页在哪个窗口、占哪一块；不接点按，点击照旧落到上面的舞台。
 private final class MacAlbumFlowScrollAnchorView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 private final class MacAlbumFlowScrollEventBox: @unchecked Sendable {
     let event: NSEvent
-
-    init(_ event: NSEvent) {
-        self.event = event
-    }
+    init(_ event: NSEvent) { self.event = event }
 }
 
 #endif

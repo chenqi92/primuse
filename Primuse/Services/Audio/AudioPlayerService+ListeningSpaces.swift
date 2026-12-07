@@ -437,6 +437,20 @@ extension AudioPlayerService {
         queueContinuation.map(QueueRequestedSongs.continuation) ?? .ids(queueEntries.map(\.song.id))
     }
 
+    func prepareQueueMemoryForReplacement(with incomingSong: Song?, request: QueueRequestedSongs) {
+        let incomingSpace = incomingSong.map { listeningSpace(of: $0) }
+        if incomingSpace != .podcast {
+            rememberCurrentPodcastQueue()
+        }
+        let isMusicQueue = !isInstallingMedleyQueue && request.count > 1 && incomingSpace == .music
+        if remembersMusicQueue, !isMusicQueue || activeQueueRequest != request {
+            rememberCurrentMusicQueue()
+        }
+        queueIdentity = UUID()
+        remembersMusicQueue = isMusicQueue
+        if isMusicQueue { musicSessionMemoryStore.excludeActiveQueue(request) }
+    }
+
     func rememberCurrentMusicQueue(outgoing: Song? = nil) {
         guard remembersMusicQueue, let song = outgoing ?? currentSong,
               listeningSpace(of: song) == .music,
@@ -475,9 +489,13 @@ extension AudioPlayerService {
     }
 
     func rememberMusicSessionIfLeaving(from outgoing: Song?, to incoming: Song?) {
-        guard let outgoing, let incoming,
-              listeningSpace(of: outgoing) == .music,
-              listeningSpace(of: incoming) != .music else { return }
+        guard let outgoing, let incoming else { return }
+        let outgoingSpace = listeningSpace(of: outgoing)
+        let incomingSpace = listeningSpace(of: incoming)
+        if outgoingSpace == .podcast, incomingSpace != .podcast {
+            rememberCurrentPodcastQueue(outgoing: outgoing)
+        }
+        guard outgoingSpace == .music, incomingSpace != .music else { return }
         rememberCurrentMusicQueue(outgoing: outgoing)
         remembersMusicQueue = false
     }

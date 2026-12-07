@@ -810,7 +810,7 @@ struct LibraryDetailPlayShuffleRow: View {
     ) -> some View {
         LibraryDetailActionButton(
             title: favorite.isLiked ? "library_favorite_unlike" : "library_favorite_like",
-            systemImage: favorite.isLiked ? "heart.fill" : "heart",
+            systemImage: LikeSymbolStyle.current.symbol(isLiked: favorite.isLiked),
             fillsWidth: fills,
             form: form,
             disabled: false,
@@ -1220,7 +1220,7 @@ struct LibraryReviewRatingPicker: View {
     }
 }
 
-private struct LibraryReviewCommentEditor: View {
+struct LibraryReviewCommentEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(MusicLibrary.self) private var library
 
@@ -1524,13 +1524,13 @@ struct LibraryLikedFilterButton: View {
             #if os(macOS)
             // 高度跟所在那一行走(`MacControlTier`), 开着时是开关的淡品牌色底。
             HStack(spacing: 5) {
-                Image(systemName: isOn ? "heart.fill" : "heart")
+                Image(systemName: LikeSymbolStyle.current.symbol(isLiked: isOn))
                     .imageScale(.small)
                 Text("library_favorite_filter_short")
             }
             .macControlChrome(isOn ? .selected : .glass)
             #else
-            Label("library_favorite_filter", systemImage: isOn ? "heart.fill" : "heart")
+            Label("library_favorite_filter", systemImage: LikeSymbolStyle.current.symbol(isLiked: isOn))
                 .labelStyle(.iconOnly)
             #endif
         }
@@ -1564,7 +1564,7 @@ struct LibraryCollectionMenuItems: View {
         } label: {
             Label(
                 isLiked ? "library_favorite_unlike" : "library_favorite_like",
-                systemImage: isLiked ? "heart.slash" : "heart"
+                systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: isLiked)
             )
         }
         Divider()

@@ -249,9 +249,11 @@ extension LyricsPictureInPicture {
             .init(red: 0.09, green: 0.12, blue: 0.20),
             .init(red: 0.23, green: 0.20, blue: 0.28)
         ]
-        let colors = MeshBackdropPalettePolicy.vividPalette(from: palette.isEmpty ? fallback : palette).map {
-            UIColor(red: $0.red, green: $0.green, blue: $0.blue, alpha: 1)
-        }
+        // 封面调色板按面积重复颜色;这里每种颜色只画一团光。
+        var vivid: [LiquidBackdropColor] = []
+        for color in MeshBackdropPalettePolicy.vividPalette(from: palette.isEmpty ? fallback : palette)
+        where !vivid.contains(color) { vivid.append(color) }
+        let colors = vivid.map { UIColor(red: $0.red, green: $0.green, blue: $0.blue, alpha: 1) }
         let space = CGColorSpaceCreateDeviceRGB()
         let first = colors.first ?? .darkGray
         let last = colors.last ?? first

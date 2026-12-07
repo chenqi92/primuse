@@ -33,6 +33,8 @@ public actor StreamResolverRegistry {
     private var routeResets: [String: UInt64] = [:]
     private var externalInvalidations: [String: UInt64] = [:]
     private let uptime: @Sendable () -> TimeInterval
+    /// Palveni Connect 线路的本机回环端口从这里要;没接上时这条线路跳过。
+    private var palveniConnectPorts: (any PalveniConnectPortProvider)?
 
     /// 提前解析的流(下一首在当前这首播放时就解析好),连同解析时所在的网络代次与会话代次。
     /// 起播前用 `routeGeneration()` 与 `sessionEpoch(for:)` 核对,都没变才用。
@@ -105,6 +107,10 @@ public actor StreamResolverRegistry {
 
     public func register(_ resolver: StreamResolver, for types: [MusicSourceType]) {
         for type in types { resolvers[type] = resolver }
+    }
+
+    public func setPalveniConnectPorts(_ ports: (any PalveniConnectPortProvider)?) {
+        palveniConnectPorts = ports
     }
 
     public func resolver(for type: MusicSourceType) -> StreamResolver? { resolvers[type] }
@@ -329,7 +335,7 @@ public actor StreamResolverRegistry {
         operation: @Sendable (MusicSource) async throws -> T
     ) async throws -> RoutedResult<T> {
         try Task.checkCancellation()
-        guard source.connectionConfiguration != nil else {
+        guard source.usesConnectionRoutes else {
             if routedResolverStates.removeValue(forKey: source.id) != nil {
                 await resetResolverSession(sourceID: source.id, resolver: resolver)
             }
@@ -354,20 +360,45 @@ public actor StreamResolverRegistry {
         var lastError: Error = StreamResolveError.cannotBuildURL
         for candidate in order.candidates {
             try Task.checkCancellation()
-            let routedSource = source.applyingConnectionCandidate(candidate)
-            let currentState = routedResolverStates[source.id]
-            if currentState?.candidate != candidate
-                || currentState?.routeGeneration != routeGeneration {
-                await resetResolverSession(sourceID: source.id, resolver: resolver)
-                routedResolverStates[source.id] = RoutedResolverState(
-                    candidate: candidate,
-                    routeGeneration: routeGeneration
-                )
+            var routedSource: MusicSource
+            if candidate.kind == .palveniConnect {
+                // 先拿到本机回环端口再建副本。没接上端口来源、没登录时当作没有这条线路,不拿它的错误
+                // 盖掉前面线路的;隧道开不了(节点不在线)算这条线路连不上。
+                guard let ports = palveniConnectPorts else { continue }
+                do {
+                    routedSource = try await source.routedSource(for: candidate, palveniConnectPorts: ports)
+                } catch where PalveniConnectRouteError.isRouteUnavailable(error) {
+                    continue
+                } catch {
+                    try Task.checkCancellation()
+                    lastError = error
+                    continue
+                }
+            } else {
+                routedSource = source.applyingConnectionCandidate(candidate)
             }
+            // 隧道的会话跟着本机端口走:重新登录或挂起后端口换了,旧端口上的会话要清掉。
+            func syncResolverState(for currentSource: MusicSource) async {
+                let stateCandidate = candidate.kind == .palveniConnect
+                    ? SourceConnectionCandidate(kind: .palveniConnect, endpoint: SourceConnectionEndpoint(
+                        host: currentSource.host ?? "", port: currentSource.port ?? 0, useSsl: currentSource.useSsl
+                    ))
+                    : candidate
+                let currentState = routedResolverStates[source.id]
+                if currentState?.candidate != stateCandidate
+                    || currentState?.routeGeneration != routeGeneration {
+                    await resetResolverSession(sourceID: source.id, resolver: resolver)
+                    routedResolverStates[source.id] = RoutedResolverState(
+                        candidate: stateCandidate,
+                        routeGeneration: routeGeneration
+                    )
+                }
+            }
+            await syncResolverState(for: routedSource)
 
             var failedProbeGeneration: UInt64?
             do {
-                if Self.requiresReachabilityProbe(source.type), candidate.kind != .vendorRemote {
+                if Self.requiresReachabilityProbe(source.type), !candidate.kind.skipsTCPReachabilityProbe {
                     guard let endpoint = candidate.endpoint else { throw URLError(.badURL) }
                     let generation = await runtime.routeGeneration()
                     if !hasRouteEvidence(sourceID: source.id, candidate: candidate, routeGeneration: generation) {
@@ -385,8 +416,22 @@ public actor StreamResolverRegistry {
                         )
                     }
                 }
+                let result: T
+                do {
+                    result = try await withVerifiedServerIdentity(routedSource, operation)
+                } catch where candidate.kind == .palveniConnect
+                    && PalveniConnectLoopbackFailurePolicy.isDeadLoopbackListener(error) {
+                    guard let ports = palveniConnectPorts,
+                          let binding = source.usablePalveniConnectBinding,
+                          let deadPort = routedSource.port.flatMap(UInt16.init(exactly:)) else {
+                        throw error
+                    }
+                    await ports.invalidateLoopbackPort(deadPort, for: binding)
+                    routedSource = try await source.routedSource(for: candidate, palveniConnectPorts: ports)
+                    await syncResolverState(for: routedSource)
+                    result = try await withVerifiedServerIdentity(routedSource, operation)
+                }
                 let epoch = sessionEpoch(for: source.id)
-                let result = try await withVerifiedServerIdentity(routedSource, operation)
                 try Task.checkCancellation()
                 await runtime.record(candidate.kind, for: source.id)
                 return RoutedResult(

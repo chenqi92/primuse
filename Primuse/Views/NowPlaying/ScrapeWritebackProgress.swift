@@ -74,7 +74,7 @@ extension ScrapeWritebackCenter {
         case automatic
     }
 
-    struct Job: Identifiable {
+    struct Job: Identifiable, Sendable {
         let id = UUID()
         let kind: Kind
         /// 卡片上显示的那首歌；写完后换成资料库里新的一行，小封面跟着换成新封面。
@@ -83,9 +83,7 @@ extension ScrapeWritebackCenter {
         var isFinished = false
 
         var settledCount: Int { steps.filter { $0.state.isSettled }.count }
-        var hasFailure: Bool {
-            steps.contains { $0.state.hasFailure }
-        }
+        var hasFailure: Bool { steps.contains { $0.state.hasFailure } }
         /// 什么都没刮到也要让人看一眼，和出错一样等用户点「完成」。
         var foundNothing: Bool {
             kind == .automatic && !steps.isEmpty && steps.allSatisfy {
@@ -746,9 +744,11 @@ private struct ScrapeWritebackCard: View {
 
     private func jobList(_ jobs: [ScrapeWritebackCenter.Job]) -> some View {
         VStack(spacing: 0) {
-            ForEach(Array(jobs.enumerated()), id: \.element.id) { offset, job in
-                if offset > 0 { Divider().padding(.horizontal, 18) }
-                ScrapeWritebackJobSection(job: job)
+            ForEach(Array(jobs.enumerated()), id: \.element.id) { @Sendable offset, job in
+                LazyItemCell {
+                    if offset > 0 { Divider().padding(.horizontal, 18) }
+                    ScrapeWritebackJobSection(job: job)
+                }
             }
         }
     }
