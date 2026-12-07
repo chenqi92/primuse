@@ -815,6 +815,8 @@
 "saved_transitions" = "Gespeicherte Übergänge";
 "saved_transitions_empty" = "Noch keine gespeicherten Übergänge. Speichere einen über das Menü „Mehr“ in der aktuellen Wiedergabe.";
 "saved_transitions_footer" = "Werden verwendet, wenn Überblenden an ist, und über iCloud mit deinen anderen Geräten synchronisiert.";
+"saved_transitions_in_shuffle" = "Beim Zufallsmodus nutzen";
+"saved_transitions_in_shuffle_footer" = "Erreicht die Zufallswiedergabe einen Song mit gespeicherten Übergängen, folgt als Nächstes der Song, in den er übergeht; gibt es mehrere, wird einer zufällig gewählt. Nicht bei „Völlig zufällig“.";
 "Crossfade Mode" = "Überblendmodus";
 "Energy-aware song boundaries" = "Energieabhängige Titelgrenzen";
 "Fixed overlap" = "Feste Überlappung";

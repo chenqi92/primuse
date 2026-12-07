@@ -534,6 +534,8 @@
 "saved_transitions" = "保存的过渡";
 "saved_transitions_empty" = "还没有保存的过渡。可以在播放页的「更多」里保存。";
 "saved_transitions_footer" = "淡入淡出打开时使用，并通过 iCloud 同步到你的其他设备。";
+"saved_transitions_in_shuffle" = "随机播放时接上";
+"saved_transitions_in_shuffle_footer" = "随机播放放到存过过渡的歌时，接着放它接的那首；能接好几首时随机挑一首。“完全随机”不接。";
 "Crossfade Mode" = "转场模式";
 "Energy-aware song boundaries" = "感知歌曲能量边界";
 "Fixed overlap" = "固定重叠时长";

@@ -3609,6 +3609,8 @@
 "saved_transitions" = "Transições salvas";
 "saved_transitions_empty" = "Nenhuma transição salva ainda. Salve uma pelo menu Mais em Reproduzindo.";
 "saved_transitions_footer" = "Usadas quando o crossfade está ativado e sincronizadas com seus outros dispositivos pelo iCloud.";
+"saved_transitions_in_shuffle" = "Usar no aleatório";
+"saved_transitions_in_shuffle_footer" = "Quando o aleatório chega a uma música com transições salvas, a música para a qual ela passa toca em seguida; se houver várias, uma é escolhida ao acaso. Não é usado com “Totalmente aleatório”.";
 "similar_empty" = "Não há faixas semelhantes em sua biblioteca";
 "similar_empty_hint" = "Nenhuma das recomendações do Last.fm correspondeu à sua biblioteca.";
 "similar_failed" = "Falha ao carregar";

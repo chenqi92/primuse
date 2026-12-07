@@ -815,6 +815,8 @@
 "saved_transitions" = "Transitions enregistrées";
 "saved_transitions_empty" = "Aucune transition enregistrée. Enregistrez-en une depuis le menu Plus de l’écran En cours de lecture.";
 "saved_transitions_footer" = "Utilisées quand le fondu enchaîné est activé, et synchronisées avec vos autres appareils via iCloud.";
+"saved_transitions_in_shuffle" = "Utiliser en lecture aléatoire";
+"saved_transitions_in_shuffle_footer" = "Quand la lecture aléatoire atteint un morceau avec des transitions enregistrées, le morceau vers lequel il enchaîne passe ensuite ; s’il y en a plusieurs, l’un est choisi au hasard. Non utilisé avec « Entièrement aléatoire ».";
 "Crossfade Mode" = "Mode de fondu";
 "Energy-aware song boundaries" = "Limites basées sur l’énergie";
 "Fixed overlap" = "Chevauchement fixe";

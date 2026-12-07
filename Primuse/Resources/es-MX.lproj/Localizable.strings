@@ -3609,6 +3609,8 @@
 "saved_transitions" = "Transiciones guardadas";
 "saved_transitions_empty" = "Aún no hay transiciones guardadas. Guarda una desde el menú Más en En reproducción.";
 "saved_transitions_footer" = "Se usan cuando el fundido cruzado está activado y se sincronizan con tus otros dispositivos mediante iCloud.";
+"saved_transitions_in_shuffle" = "Usar en aleatorio";
+"saved_transitions_in_shuffle_footer" = "Cuando el modo aleatorio llega a una canción con transiciones guardadas, a continuación suena la canción a la que enlaza; si hay varias, se elige una al azar. No se usa con «Totalmente aleatorio».";
 "similar_empty" = "No hay pistas similares en tu biblioteca";
 "similar_empty_hint" = "Ninguna de las recomendaciones de Last.fm coincidió con su biblioteca.";
 "similar_failed" = "Error al cargar";

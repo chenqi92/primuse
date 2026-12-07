@@ -851,6 +851,8 @@
 "saved_transitions" = "Kaydedilen Geçişler";
 "saved_transitions_empty" = "Henüz kaydedilen geçiş yok. Şu an çalıyor ekranındaki Daha Fazla menüsünden kaydedebilirsiniz.";
 "saved_transitions_footer" = "Çapraz solma açıkken kullanılır ve iCloud ile diğer aygıtlarınızla eşzamanlanır.";
+"saved_transitions_in_shuffle" = "Karışık Çalmada Kullan";
+"saved_transitions_in_shuffle_footer" = "Karışık çalma kayıtlı geçişi olan bir şarkıya geldiğinde, geçiş yaptığı şarkı sıradaki olur; birden fazlaysa biri rastgele seçilir. “Tamamen Rastgele” ile kullanılmaz.";
 "a11y_enable_music_video" = "Müzik videosunu etkinleştir";
 "theme_color_palette_footer" = "Seçilen renk, uygulamada ve widget'larda kullanılır ve kapak resmi artık onu değiştirmez.";
 "ai_path_mode_automatic" = "Otomatik";

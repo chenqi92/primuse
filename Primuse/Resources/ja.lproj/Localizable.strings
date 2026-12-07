@@ -816,6 +816,8 @@
 "saved_transitions" = "保存したつなぎ";
 "saved_transitions_empty" = "保存したつなぎはまだありません。再生画面の「もっと見る」メニューから保存できます。";
 "saved_transitions_footer" = "クロスフェードがオンのときに使われ、iCloud でほかのデバイスと同期されます。";
+"saved_transitions_in_shuffle" = "シャッフルでつなぐ";
+"saved_transitions_in_shuffle_footer" = "シャッフル中に保存したつなぎがある曲が流れると、つなぎ先の曲を次に再生します。つなぎ先が複数あるときはランダムに1曲選びます。「完全ランダム」では使いません。";
 "Crossfade Mode" = "クロスフェードモード";
 "Energy-aware song boundaries" = "音量を考慮した曲の境界";
 "Fixed overlap" = "固定オーバーラップ";

@@ -534,6 +534,8 @@
 "saved_transitions" = "Saved Transitions";
 "saved_transitions_empty" = "No saved transitions yet. Save one from the More menu in Now Playing.";
 "saved_transitions_footer" = "Used whenever crossfade is on, and synced to your other devices through iCloud.";
+"saved_transitions_in_shuffle" = "Use in Shuffle";
+"saved_transitions_in_shuffle_footer" = "When shuffle reaches a song with saved transitions, the song it leads into plays next; if there are several, one is picked at random. Not used with Fully Random.";
 "Crossfade Mode" = "Crossfade Mode";
 "Energy-aware song boundaries" = "Energy-aware song boundaries";
 "Fixed overlap" = "Fixed overlap";

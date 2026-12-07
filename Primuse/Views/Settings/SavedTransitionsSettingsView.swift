@@ -46,6 +46,7 @@ struct SavedTransitionsSettingsRow: View {
 }
 
 /// 存下的过渡列表:每行「从 → 到」,下面写两首的艺人与混合时长;左滑或长按(Mac 上右键、行尾按钮)删除。
+/// 列表上面是「随机播放时接上」的开关(#519 第三步)。
 /// 只列存档里那至多 500 条,不碰曲库;歌不在曲库里了也照样列出、照样能删。
 struct SavedTransitionsList: View {
     @Bindable var settings: PlaybackSettingsStore
@@ -66,6 +67,15 @@ struct SavedTransitionsList: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if !settings.crossfadeEnabled { crossfadeOffNote }
+                    MacSTGroup {
+                        MacSTRow(
+                            String(localized: "saved_transitions_in_shuffle"),
+                            hint: String(localized: "saved_transitions_in_shuffle_footer"),
+                            hintLineLimit: 4
+                        ) {
+                            MacSTToggle(isOn: $settings.shuffleFollowsSavedTransitions)
+                        }
+                    }
                     if records.isEmpty {
                         emptyNote
                     } else {
@@ -94,6 +104,11 @@ struct SavedTransitionsList: View {
         List {
             if !settings.crossfadeEnabled {
                 Section { crossfadeOffNote }
+            }
+            Section {
+                Toggle("saved_transitions_in_shuffle", isOn: $settings.shuffleFollowsSavedTransitions)
+            } footer: {
+                Text("saved_transitions_in_shuffle_footer")
             }
             Section {
                 if records.isEmpty { emptyNote }

@@ -3609,6 +3609,8 @@
 "saved_transitions" = "Zapisane przejścia";
 "saved_transitions_empty" = "Brak zapisanych przejść. Zapisz przejście w menu Więcej na ekranie Teraz odtwarzane.";
 "saved_transitions_footer" = "Używane, gdy przenikanie jest włączone, i synchronizowane z innymi urządzeniami przez iCloud.";
+"saved_transitions_in_shuffle" = "Używaj przy odtwarzaniu losowym";
+"saved_transitions_in_shuffle_footer" = "Gdy odtwarzanie losowe trafi na utwór z zapisanymi przejściami, następny zagra utwór, w który przechodzi; jeśli jest ich kilka, jeden zostanie wybrany losowo. Nie działa w trybie „Całkowicie losowo”.";
 "similar_empty" = "Brak podobnych utworów w Twojej bibliotece";
 "similar_empty_hint" = "Żadna z rekomendacji Last.fm nie pasuje do Twojej biblioteki.";
 "similar_failed" = "Nie udało się załadować";
