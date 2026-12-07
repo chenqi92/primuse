@@ -8823,3 +8823,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "메들리 감상 기록";
 "medley_records_listening_hint" = "켜면 메들리로 재생된 각 구간을 실제로 들은 시간만큼 감상 기록에 남기고, 감상 시간·재생 횟수·차트에 반영합니다. 기본값은 꺼짐입니다.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "고음 부드럽게";
+"settings_dlna_treble_rolloff_info" = "DLNA 수신 재생 중에만 단일 64-bit 8 kHz 하이셸프 감쇠를 적용하며, 외장 DAC 샘플레이트 추종을 유지하고 믹서와 기타 효과를 우회합니다. 끄면 1:1 비트퍼펙트로 출력되며 DSD DoP는 자동 우회됩니다.";
+"settings_dlna_treble_rolloff_tip" = "팁: 리샘플링 없이 다중 대역 조정이나 USB DAC별 프리셋 자동 연동을 쓰려면 재생 설정에서 효과 출력과 출력 샘플레이트 일치를 켜고 이퀄라이저에서 8 kHz / 16 kHz 대역을 낮추세요.";
+"settings_dlna_rolloff_off" = "끔 (비트퍼펙트)";
+"settings_dlna_rolloff_gentle" = "부드럽게 (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "따뜻하게 (-3.0 dB)";
+"settings_dlna_path_source" = "소스";
+"settings_dlna_path_processing" = "처리";
+"settings_dlna_path_output" = "출력";
+"settings_dlna_path_bit_perfect" = "고음질 직통 (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP 직통";
+"settings_dlna_path_direct_gentle" = "직통 레이트 · 고음 -1.5 dB";
+"settings_dlna_path_direct_warm" = "직통 레이트 · 고음 -3.0 dB";
+"settings_dlna_path_effects_matched" = "효과 출력 · 레이트 일치";
+"settings_dlna_path_effects" = "효과 출력";
+"settings_dlna_path_system_output" = "시스템 출력";

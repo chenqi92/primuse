@@ -264,54 +264,6 @@ final class PlayerNodeRegistry: @unchecked Sendable {
     }
 }
 
-/// `NSMapTable` 的值要是对象。
-final class SmartSpeedCutsBox: Sendable {
-    let cuts: [SmartSpeedCut]
-    init(_ cuts: [SmartSpeedCut]) { self.cuts = cuts }
-}
-
-/// 输出图引擎的编号，配置变化通知靠它认出是哪张图发的。编号只增不复用：
-/// 旧图释放后新图分到同一个地址，也不会被当成旧图。
-struct AudioEngineGraphToken: Equatable, Sendable {
-    fileprivate let generation: UInt64
-}
-
-/// `AVAudioEngineConfigurationChange` 在 Core Audio 自己的线程上发出。换输出设备、
-/// 改采样率时，旧引擎可能正释放到一半，这时取到的强引用并不能让它多活；回调要是把
-/// 引擎带进 Task、过后再释放，释放的就是已经销毁的对象（1.11.3(99) Mac 闪退）。
-/// 所以回调只在发出线程上当场把引擎换成编号，之后只传编号。
-final class AudioEngineGraphRegistry: @unchecked Sendable {
-    static let shared = AudioEngineGraphRegistry()
-
-    private let lock = NSLock()
-    private var nextGeneration: UInt64 = 1
-    private var liveGraphs: [ObjectIdentifier: UInt64] = [:]
-
-    func register(_ engine: AVAudioEngine) -> AudioEngineGraphToken {
-        lock.lock()
-        defer { lock.unlock() }
-        let generation = nextGeneration
-        nextGeneration += 1
-        liveGraphs[ObjectIdentifier(engine)] = generation
-        return AudioEngineGraphToken(generation: generation)
-    }
-
-    func unregister(_ engine: AVAudioEngine) {
-        lock.lock()
-        defer { lock.unlock() }
-        liveGraphs.removeValue(forKey: ObjectIdentifier(engine))
-    }
-
-    /// 只在通知回调里同步调用：不留 `object` 的引用，也不把它交给别的线程。
-    func token(forNotificationObject object: Any?) -> AudioEngineGraphToken? {
-        guard let object else { return nil }
-        let identifier = ObjectIdentifier(object as AnyObject)
-        lock.lock()
-        defer { lock.unlock() }
-        return liveGraphs[identifier].map(AudioEngineGraphToken.init(generation:))
-    }
-}
-
 @MainActor
 @Observable
 final class AudioEngine {
@@ -459,6 +411,9 @@ final class AudioEngine {
     /// selected playback graph is DSP-free. It never changes or connects a
     /// mixer into the high-fidelity playback engine.
     private var standaloneKeepAliveEngine: AVAudioEngine?
+    var directTrebleRollOff: DLNAReceiverTrebleRollOff = .off
+    var directToneNode: AVAudioUnitEffect?
+    var appliedDirectToneActive = false
 
     /// Sample time offset for gapless track transitions.
     /// When gapless transitions happen without stopping the playerNode,
@@ -1081,15 +1036,24 @@ extension AudioEngine {
         let outputDeviceChanged = false
         let hardwareRateChanged = false
         #endif
+        let wantsDirectTone = canInsertDirectToneNode(
+            outputMode: outputMode,
+            isDSDCarrier: normalizedDSDCarrier,
+            format: normalizedDirectFormat
+        )
         guard self.outputMode != outputMode
                 || formatChanged
                 || outputDeviceChanged
                 || hardwareRateChanged
                 || self.usesDSDCarrier != normalizedDSDCarrier
                 || self.usesAirPlaySampleBufferBackend != wantsAirPlaySampleBuffer
+                || self.appliedDirectToneActive != wantsDirectTone
                 || !isSetUp
                 || (outputMode == .effects && !wantsAirPlaySampleBuffer && effectsGraphExtrasNeedRebuild)
-                || hardwareConfigurationRecoveryState.requiresGraphRebuild else { return }
+                || hardwareConfigurationRecoveryState.requiresGraphRebuild else {
+            publishDirectToneConfiguration()
+            return
+        }
 
         #if os(macOS)
         let wasFollowingSystem = followsSystemOutput
@@ -1182,6 +1146,8 @@ extension AudioEngine {
         playerMixer = nil
         environmentNode = nil
         eqNode = nil
+        directToneNode = nil
+        appliedDirectToneActive = false
         compressorNode = nil
         reverbNode = nil
         reverbDryMixer = nil
@@ -1258,7 +1224,11 @@ extension AudioEngine {
             }
 
             // DoP must reach the output at unity gain without a mixer or effects.
-            try connectDirectOutput(eng, playerA, format)
+            if canInsertDirectToneNode(outputMode: outputMode, isDSDCarrier: usesDSDCarrier, format: format) {
+                try connectDirectOutputWithToneFilter(eng, player: playerA, format: format)
+            } else {
+                try connectDirectOutput(eng, playerA, format)
+            }
             playerA.volume = 1
             playerB.volume = 0
 

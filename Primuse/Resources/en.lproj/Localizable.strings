@@ -8585,3 +8585,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "Record Medley Listening";
 "medley_records_listening_hint" = "Each medley segment is added to your listening history for the time you actually heard it, so it counts toward listening time, play counts and charts. Off by default.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "Treble Roll-Off";
+"settings_dlna_treble_rolloff_info" = "Applies a single 64-bit 8 kHz high-shelf cut during DLNA playback while preserving hardware sample-rate following and bypassing the mixer and effects chain. Off keeps 1:1 bit-perfect output; DSD DoP streams bypass automatically.";
+"settings_dlna_treble_rolloff_tip" = "Tip: For multi-band or per-DAC auto-bound tuning without resampling, switch Output Mode in Playback Settings to Effects Output, enable Match Output Sample Rate, and adjust the 8 kHz / 16 kHz bands in Equalizer.";
+"settings_dlna_rolloff_off" = "Off (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "Gentle (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "Warm (-3.0 dB)";
+"settings_dlna_path_source" = "Source";
+"settings_dlna_path_processing" = "Pipeline";
+"settings_dlna_path_output" = "Output";
+"settings_dlna_path_bit_perfect" = "High-Fidelity Direct (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP Direct";
+"settings_dlna_path_direct_gentle" = "Direct Rate · Treble -1.5 dB";
+"settings_dlna_path_direct_warm" = "Direct Rate · Treble -3.0 dB";
+"settings_dlna_path_effects_matched" = "Effects · Rate Matched";
+"settings_dlna_path_effects" = "Effects Output";
+"settings_dlna_path_system_output" = "System Output";

@@ -8729,3 +8729,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "Medley dinlemesini kaydet";
 "medley_records_listening_hint" = "Medley’deki her bölüm, gerçekten dinlediğiniz süre kadar dinleme geçmişine eklenir; dinleme süresine, çalma sayısına ve listelere sayılır. Varsayılan olarak kapalıdır.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "Tiz Yumuşatma";
+"settings_dlna_treble_rolloff_info" = "DLNA alımı sırasında mikser ve efekt zincirini atlayıp doğal örnekleme hızı takibini koruyarak 64-bit 8 kHz üst-raf kesimi uygular. Kapalı seçeneği 1:1 Bit-Perfect çıkışı korur; DSD DoP otomatik atlanır.";
+"settings_dlna_treble_rolloff_tip" = "İpucu: Yeniden örnekleme olmadan USB DAC başına çok bantlı ayar için Oynatma ayarlarında Efekt Çıkışı’na geçin, Çıkış Örnekleme Hızını Eşleştir’i açın ve Ekolayzer’da 8 kHz / 16 kHz bantlarını kısın.";
+"settings_dlna_rolloff_off" = "Kapalı (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "Yumuşak (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "Sıcak (-3.0 dB)";
+"settings_dlna_path_source" = "Kaynak";
+"settings_dlna_path_processing" = "İşleme";
+"settings_dlna_path_output" = "Çıkış";
+"settings_dlna_path_bit_perfect" = "Doğrudan Yüksek Sadakat (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP Doğrudan";
+"settings_dlna_path_direct_gentle" = "Doğrudan · Tiz -1.5 dB";
+"settings_dlna_path_direct_warm" = "Doğrudan · Tiz -3.0 dB";
+"settings_dlna_path_effects_matched" = "Efektler · Hız Eşleşti";
+"settings_dlna_path_effects" = "Efekt Çıkışı";
+"settings_dlna_path_system_output" = "Sistem Çıkışı";

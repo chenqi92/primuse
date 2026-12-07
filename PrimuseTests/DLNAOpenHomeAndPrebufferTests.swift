@@ -1,0 +1,335 @@
+import Foundation
+import Network
+import PrimuseKit
+import XCTest
+@testable import Primuse
+
+@MainActor
+final class DLNAOpenHomeAndPrebufferTests: XCTestCase {
+    private func listen(
+        _ accept: @escaping @Sendable (NWConnection) -> Void
+    ) async throws -> (NWListener, URL) {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: parameters)
+        listener.newConnectionHandler = accept
+        listener.start(queue: .global())
+        for _ in 0..<300 {
+            if let port = listener.port, port.rawValue != 0 {
+                return (listener, try XCTUnwrap(URL(string: "http://127.0.0.1:\(port.rawValue)")))
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        listener.cancel()
+        throw URLError(.timedOut)
+    }
+
+    private func makeHiResWAVData(sampleRate: UInt32 = 96_000, bitDepth: UInt16 = 24, seconds: Int = 1) -> Data {
+        let channels: UInt16 = 2
+        let bytesPerSample = UInt32(bitDepth / 8)
+        let blockAlign = channels * UInt16(bytesPerSample)
+        let byteRate = sampleRate * UInt32(blockAlign)
+        let pcmSize = Int(byteRate) * seconds
+        var data = Data("RIFF".utf8)
+        func appendLE<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        appendLE(UInt32(36 + pcmSize))
+        data.append(Data("WAVEfmt ".utf8))
+        appendLE(UInt32(16))
+        appendLE(UInt16(1))
+        appendLE(channels)
+        appendLE(sampleRate)
+        appendLE(byteRate)
+        appendLE(blockAlign)
+        appendLE(bitDepth)
+        data.append(Data("data".utf8))
+        appendLE(UInt32(pcmSize))
+        data.append(Data(repeating: 0, count: pcmSize))
+        return data
+    }
+
+    private func postSOAP(
+        baseURL: URL,
+        path: String,
+        serviceType: String,
+        action: String,
+        innerXML: String = "",
+        session: URLSession
+    ) async throws -> (Int, String) {
+        var req = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: 5)
+        req.httpMethod = "POST"
+        req.setValue("\"\(serviceType)#\(action)\"", forHTTPHeaderField: "SOAPAction")
+        req.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
+        let envelope = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+        <s:Body>
+        <u:\(action) xmlns:u="\(serviceType)">\(innerXML)</u:\(action)>
+        </s:Body>
+        </s:Envelope>
+        """
+        req.httpBody = Data(envelope.utf8)
+        let (data, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        return (code, String(data: data, encoding: .utf8) ?? "")
+    }
+
+    func testOpenHomeServicesSCPDPlaylistSOAPAndGENAEvents() async throws {
+        let player = AudioPlayerService(activateAudioSession: { _ in })
+        let renderer = DLNARendererService(player: player)
+        let (listener, baseURL) = try await listen { conn in
+            Task { @MainActor in renderer.handleHTTPConnection(conn) }
+        }
+        defer {
+            listener.cancel()
+            DLNARendererPrebufferStore.shared.clearAll()
+        }
+
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+
+        // 1. Verify device.xml and all 5 OpenHome SCPDs
+        let (devData, devResp) = try await session.data(from: baseURL.appendingPathComponent("device.xml"))
+        XCTAssertEqual((devResp as? HTTPURLResponse)?.statusCode, 200)
+        let devXML = try XCTUnwrap(String(data: devData, encoding: .utf8))
+        XCTAssertTrue(devXML.contains("urn:av-openhome-org:service:Playlist:1"))
+        XCTAssertTrue(devXML.contains("/OpenHome/Playlist.xml"))
+
+        for scpd in ["Product", "Playlist", "Time", "Info", "Volume"] {
+            let (_, r) = try await session.data(from: baseURL.appendingPathComponent("OpenHome/\(scpd).xml"))
+            XCTAssertEqual((r as? HTTPURLResponse)?.statusCode, 200, "Missing OpenHome/\(scpd).xml")
+        }
+
+        // 2. Product:1 Attributes & SourceXml
+        let (prodCode, prodBody) = try await postSOAP(
+            baseURL: baseURL,
+            path: "control/OpenHome/Product",
+            serviceType: DLNAOpenHomeProtocol.productType,
+            action: "Attributes",
+            session: session
+        )
+        XCTAssertEqual(prodCode, 200)
+        XCTAssertTrue(prodBody.contains("<Value>Info Time Volume</Value>"))
+
+        // 3. Playlist:1 Insert two Hi-Res tracks, verify IdArray and ReadList
+        let didl1 = """
+        &lt;DIDL-Lite xmlns=&quot;urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/&quot; xmlns:dc=&quot;http://purl.org/dc/elements/1.1/&quot; xmlns:upnp=&quot;urn:schemas-upnp-org:metadata-1-0/upnp/&quot;&gt;&lt;item id=&quot;1&quot;&gt;&lt;dc:title&gt;Prelude&lt;/dc:title&gt;&lt;upnp:artist&gt;Bach&lt;/upnp:artist&gt;&lt;res protocolInfo=&quot;http-get:*:audio/flac:*&quot; sampleFrequency=&quot;96000&quot; bitsPerSample=&quot;24&quot; duration=&quot;0:03:12&quot;&gt;http://127.0.0.1:59999/1.flac&lt;/res&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;
+        """
+        let (ins1Code, ins1Body) = try await postSOAP(
+            baseURL: baseURL,
+            path: "control/OpenHome/Playlist",
+            serviceType: DLNAOpenHomeProtocol.playlistType,
+            action: "Insert",
+            innerXML: "<AfterId>0</AfterId><Uri>http://127.0.0.1:59999/1.flac</Uri><Metadata>\(didl1)</Metadata>",
+            session: session
+        )
+        XCTAssertEqual(ins1Code, 200)
+        XCTAssertTrue(ins1Body.contains("<NewId>1</NewId>"))
+
+        let (ins2Code, ins2Body) = try await postSOAP(
+            baseURL: baseURL,
+            path: "control/OpenHome/Playlist",
+            serviceType: DLNAOpenHomeProtocol.playlistType,
+            action: "Insert",
+            innerXML: "<AfterId>1</AfterId><Uri>http://127.0.0.1:59999/2.flac</Uri><Metadata></Metadata>",
+            session: session
+        )
+        XCTAssertEqual(ins2Code, 200)
+        XCTAssertTrue(ins2Body.contains("<NewId>2</NewId>"))
+        XCTAssertEqual(renderer.openHomeQueueCount, 2)
+
+        let (arrCode, arrBody) = try await postSOAP(
+            baseURL: baseURL,
+            path: "control/OpenHome/Playlist",
+            serviceType: DLNAOpenHomeProtocol.playlistType,
+            action: "IdArray",
+            session: session
+        )
+        XCTAssertEqual(arrCode, 200)
+        let expectedBase64 = Data([0, 0, 0, 1, 0, 0, 0, 2]).base64EncodedString()
+        XCTAssertTrue(arrBody.contains("<Array>\(expectedBase64)</Array>"))
+
+        let (readListCode, readListBody) = try await postSOAP(
+            baseURL: baseURL,
+            path: "control/OpenHome/Playlist",
+            serviceType: DLNAOpenHomeProtocol.playlistType,
+            action: "ReadList",
+            innerXML: "<IdList>1 2</IdList>",
+            session: session
+        )
+        XCTAssertEqual(readListCode, 200)
+        XCTAssertTrue(readListBody.contains("Prelude"))
+
+        // 4. Info:1 Details reflects 24-bit / 96 kHz lossless FLAC
+        let (detCode, detBody) = try await postSOAP(
+            baseURL: baseURL,
+            path: "control/OpenHome/Info",
+            serviceType: DLNAOpenHomeProtocol.infoType,
+            action: "Details",
+            session: session
+        )
+        XCTAssertEqual(detCode, 200)
+        XCTAssertTrue(detBody.contains("<SampleRate>96000</SampleRate>"))
+        XCTAssertTrue(detBody.contains("<BitDepth>24</BitDepth>"))
+        XCTAssertTrue(detBody.contains("<Lossless>true</Lossless>"))
+        XCTAssertTrue(detBody.contains("<CodecName>FLAC</CodecName>"))
+
+        // 5. GENA flat propertyset events for OpenHome services
+        let ohPlaylistEvent = try XCTUnwrap(renderer.makeEventBody(for: "OHPlaylist"))
+        XCTAssertTrue(ohPlaylistEvent.contains("<IdArray>\(expectedBase64)</IdArray>"))
+        XCTAssertTrue(ohPlaylistEvent.contains("<TransportState>Stopped</TransportState>"))
+
+        let ohInfoEvent = try XCTUnwrap(renderer.makeEventBody(for: "OHInfo"))
+        XCTAssertTrue(ohInfoEvent.contains("<SampleRate>96000</SampleRate>"))
+
+        // 6. DeleteAll clears queue
+        let (delCode, _) = try await postSOAP(
+            baseURL: baseURL,
+            path: "control/OpenHome/Playlist",
+            serviceType: DLNAOpenHomeProtocol.playlistType,
+            action: "DeleteAll",
+            session: session
+        )
+        XCTAssertEqual(delCode, 200)
+        XCTAssertEqual(renderer.openHomeQueueCount, 0)
+    }
+
+    func testPrebufferStoreProbes24Bit96kHzWAVAndSyncsUpcomingGaplessQueue() async throws {
+        let wavBytes = makeHiResWAVData(sampleRate: 96_000, bitDepth: 24, seconds: 1)
+        let (mediaServer, mediaBaseURL) = try await listen { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { data, _, _, _ in
+                let reqText = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                let isRange = reqText.localizedCaseInsensitiveContains("Range: bytes=0-")
+                let slice: Data
+                let header: String
+                if isRange {
+                    let end = min(wavBytes.count, 65_536) - 1
+                    slice = wavBytes.prefix(end + 1)
+                    header = "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/wav\r\nAccept-Ranges: bytes\r\nContent-Range: bytes 0-\(end)/\(wavBytes.count)\r\nContent-Length: \(slice.count)\r\nConnection: close\r\n\r\n"
+                } else {
+                    slice = wavBytes
+                    header = "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: \(slice.count)\r\nConnection: close\r\n\r\n"
+                }
+                connection.send(content: Data(header.utf8) + slice, completion: .contentProcessed { _ in
+                    connection.cancel()
+                })
+            }
+        }
+        defer {
+            mediaServer.cancel()
+            DLNARendererPrebufferStore.shared.clearAll()
+        }
+
+        let trackURL = mediaBaseURL.appendingPathComponent("hires.wav")
+        let trustDomain = try XCTUnwrap(TrustedHTTPTransport.trustTarget(for: trackURL))
+        SSLTrustStore.shared.allowInsecureHTTP(domain: trustDomain)
+        defer { SSLTrustStore.shared.disallowInsecureHTTP(domain: trustDomain) }
+
+        let store = DLNARendererPrebufferStore.shared
+        let probe = try await store.probeMedia(url: trackURL)
+        XCTAssertTrue(probe.supportsRange)
+        XCTAssertEqual(probe.fileSize, Int64(wavBytes.count))
+        XCTAssertEqual(probe.audioInfo?.format, .wav)
+        XCTAssertEqual(probe.audioInfo?.sampleRate, 96_000)
+        XCTAssertEqual(probe.audioInfo?.bitDepth, 24)
+
+        let item = DLNARendererMediaItem(
+            uri: trackURL.absoluteString,
+            url: trackURL,
+            metadata: "",
+            title: "Hi-Res Test",
+            artist: "Test Artist"
+        )
+        let rawPrebuffered = try await store.prebufferCompleteFile(for: item)
+        let prebuffered = try XCTUnwrap(rawPrebuffered)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: prebuffered.fileURL.path))
+        XCTAssertEqual(store.localFileURL(forURI: item.uri), prebuffered.fileURL)
+
+        let player = AudioPlayerService(activateAudioSession: { _ in })
+        let currentMedia = DLNARendererMediaItem(
+            uri: "http://127.0.0.1/current.wav",
+            url: URL(string: "http://127.0.0.1/current.wav")!,
+            metadata: "",
+            title: "Current"
+        )
+        let currentSong = Song(
+            id: DLNARendererTransportPolicy.stableSongID(for: currentMedia, fallbackTitle: "Stream"),
+            title: "Current",
+            fileFormat: .wav,
+            filePath: "http://127.0.0.1/current.wav",
+            sourceID: "dlna"
+        )
+        let upcomingSong = Song(
+            id: DLNARendererTransportPolicy.stableSongID(for: item, fallbackTitle: "Stream"),
+            title: item.title,
+            fileFormat: .wav,
+            filePath: item.uri,
+            sourceID: "dlna",
+            sampleRate: 96_000,
+            bitDepth: 24
+        )
+        player.currentSong = currentSong
+        player.queueEntries = [QueueEntry(song: currentSong)]
+        player.currentIndex = 0
+        player.syncDLNARendererUpcomingQueue([upcomingSong])
+        XCTAssertEqual(player.queue.map(\.id), [currentSong.id, upcomingSong.id])
+        let resolved = try await player.resolvedURL(for: upcomingSong)
+        XCTAssertEqual(resolved, prebuffered.fileURL)
+
+        player.applyDLNAResolvedArtwork("cover-ref.jpg", toSongID: currentSong.id)
+        XCTAssertEqual(player.currentSong?.coverArtFileName, "cover-ref.jpg")
+        XCTAssertEqual(player.queue.first?.coverArtFileName, "cover-ref.jpg")
+
+        store.clearAll()
+        XCTAssertNil(store.localFileURL(forURI: item.uri))
+    }
+
+    func testDLNAReceiverTrebleRollOffIsolatesLocalPlaybackAndExposesSignalPath() {
+        let suiteName = "primuse.tests.dlna.rolloff.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let player = AudioPlayerService(activateAudioSession: { _ in })
+        let renderer = DLNARendererService(player: player)
+        let dlnaSong = Song(
+            id: "dlna:test96k",
+            title: "Prelude",
+            fileFormat: .flac,
+            filePath: "http://127.0.0.1:49199/prelude.flac",
+            sourceID: "dlna",
+            sampleRate: 96_000,
+            bitDepth: 24,
+            audioCodec: .flac
+        )
+        player.currentSong = dlnaSong
+        player.applyDLNAReceiverTrebleRollOff(.gentle, defaults: defaults)
+        XCTAssertEqual(player.audioEngine.directTrebleRollOff, .gentle)
+        XCTAssertEqual(player.equalizerService.dlnaTrebleRollOff, .gentle)
+
+        let path = player.makeDLNAReceiverSignalPathSnapshot(
+            transportProtocol: renderer.activeProtocolBadge,
+            fallbackMedia: nil,
+            defaults: defaults
+        )
+        XCTAssertEqual(path.transportProtocol, "UPnP")
+        XCTAssertEqual(path.sourceSpecText, "FLAC · 24-bit / 96 kHz")
+        XCTAssertTrue(path.isSourceLossless)
+
+        // Switching to a local non-DLNA song clears active engine roll-off while preserving user preference
+        let localSong = Song(
+            id: "local:1",
+            title: "Local Track",
+            fileFormat: .flac,
+            filePath: "/Music/local.flac",
+            sourceID: "local"
+        )
+        player.currentSong = localSong
+        player.syncDLNAReceiverToneFilter(forDLNA: false, defaults: defaults)
+        XCTAssertEqual(player.audioEngine.directTrebleRollOff, .off)
+        XCTAssertEqual(player.equalizerService.dlnaTrebleRollOff, .off)
+        XCTAssertEqual(AudioPlayerService.persistedDLNAReceiverTrebleRollOff(defaults: defaults), .gentle)
+    }
+}

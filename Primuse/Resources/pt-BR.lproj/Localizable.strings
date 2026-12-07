@@ -8729,3 +8729,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "Registrar audição do medley";
 "medley_records_listening_hint" = "Cada trecho do medley entra no histórico de audição pelo tempo que você realmente ouviu e conta no tempo de audição, nas reproduções e nas paradas. Desativado por padrão.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "Suavização de agudos";
+"settings_dlna_treble_rolloff_info" = "Aplica um corte high-shelf de 64 bits em 8 kHz na recepção DLNA mantendo a taxa de amostragem nativa e ignorando o mixer e demais efeitos. Desativado mantém saída Bit-Perfect 1:1; DSD DoP é ignorado automaticamente.";
+"settings_dlna_treble_rolloff_tip" = "Dica: Para ajuste multibanda salvo por DAC USB sem reamostragem, mude a saída para Efeitos nos ajustes de reprodução, ative Igualar taxa de amostragem e reduza 8 kHz / 16 kHz no equalizador.";
+"settings_dlna_rolloff_off" = "Desativado (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "Suave (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "Quente (-3.0 dB)";
+"settings_dlna_path_source" = "Fonte";
+"settings_dlna_path_processing" = "Processamento";
+"settings_dlna_path_output" = "Saída";
+"settings_dlna_path_bit_perfect" = "Direto alta fidelidade (Bit-Perfect)";
+"settings_dlna_path_dop" = "Direto DSD DoP";
+"settings_dlna_path_direct_gentle" = "Direto · Agudos -1.5 dB";
+"settings_dlna_path_direct_warm" = "Direto · Agudos -3.0 dB";
+"settings_dlna_path_effects_matched" = "Efeitos · Taxa igualada";
+"settings_dlna_path_effects" = "Saída com efeitos";
+"settings_dlna_path_system_output" = "Saída do sistema";

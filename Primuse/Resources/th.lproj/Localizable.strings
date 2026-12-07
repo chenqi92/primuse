@@ -8729,3 +8729,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "บันทึกการฟังเมดเลย์";
 "medley_records_listening_hint" = "เมื่อเปิด ทุกช่วงของเมดเลย์จะถูกบันทึกลงประวัติการฟังตามเวลาที่ฟังจริง และนับรวมในเวลาฟัง จำนวนครั้งที่เล่น และชาร์ต ค่าเริ่มต้นคือปิด";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "ลดความคมเสียงแหลม";
+"settings_dlna_treble_rolloff_info" = "ใช้ฟิลเตอร์ไฮเชลฟ์ 64-bit ที่ 8 kHz ขณะรับสตรีม DLNA โดยคงการติดตามอัตราสุ่มสัญญาณของ DAC และข้ามมิกเซอร์กับเอฟเฟกต์อื่น ปิดเพื่อส่งออก Bit-Perfect 1:1 และข้ามอัตโนมัติสำหรับ DSD DoP";
+"settings_dlna_treble_rolloff_tip" = "เคล็ดลับ: หากต้องการปรับหลายย่านความถี่ผูกตาม USB DAC โดยไม่รีแซมเปิล ให้เปลี่ยนโหมดเอาต์พุตในตั้งค่าการเล่นเป็นเอาต์พุตเอฟเฟกต์ เปิดจับคู่อัตราสุ่มสัญญาณ แล้วลดย่าน 8 kHz / 16 kHz ในอีควอไลเซอร์";
+"settings_dlna_rolloff_off" = "ปิด (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "นุ่มนวล (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "อบอุ่น (-3.0 dB)";
+"settings_dlna_path_source" = "ต้นทาง";
+"settings_dlna_path_processing" = "การประมวลผล";
+"settings_dlna_path_output" = "เอาต์พุต";
+"settings_dlna_path_bit_perfect" = "ส่งตรงคุณภาพสูง (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP ส่งตรง";
+"settings_dlna_path_direct_gentle" = "ส่งตรง · แหลม -1.5 dB";
+"settings_dlna_path_direct_warm" = "ส่งตรง · แหลม -3.0 dB";
+"settings_dlna_path_effects_matched" = "เอฟเฟกต์ · อัตราตรงกัน";
+"settings_dlna_path_effects" = "เอาต์พุตเอฟเฟกต์";
+"settings_dlna_path_system_output" = "เอาต์พุตระบบ";

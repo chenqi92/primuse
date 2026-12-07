@@ -8729,3 +8729,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "Zapisuj słuchanie składanki";
 "medley_records_listening_hint" = "Każdy fragment składanki trafia do historii słuchania na czas faktycznego słuchania i liczy się do czasu słuchania, liczby odtworzeń i list. Domyślnie wyłączone.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "Łagodzenie góry";
+"settings_dlna_treble_rolloff_info" = "Stosuje pojedynczy 64-bitowy filtr półkowy 8 kHz podczas odbioru DLNA, zachowując natywne dopasowanie próbkowania z pominięciem miksera i efektów. Wył. zachowuje 1:1 Bit-Perfect; DSD DoP jest pomijane automatycznie.";
+"settings_dlna_treble_rolloff_tip" = "Wskazówka: aby stroić wiele pasm z przypisaniem do konkretnego DAC USB bez resamplingu, wybierz Wyjście z efektami w ustawieniach odtwarzania, włącz dopasowanie próbkowania i obniż 8 kHz / 16 kHz w korektorze.";
+"settings_dlna_rolloff_off" = "Wył. (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "Łagodne (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "Ciepłe (-3.0 dB)";
+"settings_dlna_path_source" = "Źródło";
+"settings_dlna_path_processing" = "Tor sygnału";
+"settings_dlna_path_output" = "Wyjście";
+"settings_dlna_path_bit_perfect" = "Bezpośredni Hi-Fi (Bit-Perfect)";
+"settings_dlna_path_dop" = "Bezpośredni DSD DoP";
+"settings_dlna_path_direct_gentle" = "Bezpośredni · Góra -1.5 dB";
+"settings_dlna_path_direct_warm" = "Bezpośredni · Góra -3.0 dB";
+"settings_dlna_path_effects_matched" = "Efekty · Próbkowanie zgodne";
+"settings_dlna_path_effects" = "Wyjście z efektami";
+"settings_dlna_path_system_output" = "Wyjście systemowe";

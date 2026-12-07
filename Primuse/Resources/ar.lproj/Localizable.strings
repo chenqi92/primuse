@@ -8729,3 +8729,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "تسجيل الاستماع إلى الميدلي";
 "medley_records_listening_hint" = "تُضاف كل مقطوعة من الميدلي إلى سجل الاستماع بمدة استماعك الفعلية، فتُحتسب ضمن وقت الاستماع وعدد مرات التشغيل والقوائم. متوقف افتراضيًا.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "تلطيف الترددات العالية";
+"settings_dlna_treble_rolloff_info" = "يطبّق مرشح رفّ عالٍ بدقة 64-بت عند 8 كيلوهرتز أثناء استقبال DLNA مع الحفاظ على مطابقة معدل العينة وتجاوز المازج والمؤثرات. إيقاف يحافظ على Bit-Perfect 1:1 ويتم تجاوز DSD DoP تلقائياً.";
+"settings_dlna_treble_rolloff_tip" = "نصيحة: لضبط متعدد النطاقات مرتبط بكل USB DAC دون إعادة تشكيل العينات، اختر إخراج المؤثرات في إعدادات التشغيل وفعّل مطابقة معدل العينة ثم خفّض نطاقي 8 و16 كيلوهرتز في المعادل.";
+"settings_dlna_rolloff_off" = "إيقاف (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "لطيف (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "دافئ (-3.0 dB)";
+"settings_dlna_path_source" = "المصدر";
+"settings_dlna_path_processing" = "المسار";
+"settings_dlna_path_output" = "الإخراج";
+"settings_dlna_path_bit_perfect" = "مباشر عالي الدقة (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP مباشر";
+"settings_dlna_path_direct_gentle" = "مباشر · تردد عالٍ -1.5 dB";
+"settings_dlna_path_direct_warm" = "مباشر · تردد عالٍ -3.0 dB";
+"settings_dlna_path_effects_matched" = "مؤثرات · معدل مطابق";
+"settings_dlna_path_effects" = "إخراج المؤثرات";
+"settings_dlna_path_system_output" = "إخراج النظام";

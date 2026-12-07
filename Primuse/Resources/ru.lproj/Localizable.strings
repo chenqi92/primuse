@@ -8729,3 +8729,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "Записывать прослушивание попурри";
 "medley_records_listening_hint" = "Каждый фрагмент попурри попадает в историю прослушивания на фактически прослушанное время и учитывается во времени прослушивания, числе воспроизведений и чартах. По умолчанию выключено.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "Смягчение ВЧ";
+"settings_dlna_treble_rolloff_info" = "Применяет 64-битный шельфовый фильтр 8 кГц при приеме DLNA, сохраняя нативную частоту дискретизации и обходя микшер и эффекты. «Выкл.» сохраняет 1:1 Bit-Perfect; DSD DoP обходится автоматически.";
+"settings_dlna_treble_rolloff_tip" = "Совет: для многополосной настройки с привязкой к USB-ЦАП без ресемплинга выберите «Вывод с эффектами» в настройках воспроизведения, включите согласование частоты и ослабьте 8 / 16 кГц в эквалайзере.";
+"settings_dlna_rolloff_off" = "Выкл. (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "Мягко (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "Тепло (-3.0 dB)";
+"settings_dlna_path_source" = "Источник";
+"settings_dlna_path_processing" = "Тракт";
+"settings_dlna_path_output" = "Выход";
+"settings_dlna_path_bit_perfect" = "Прямой тракт (Bit-Perfect)";
+"settings_dlna_path_dop" = "Прямой DSD DoP";
+"settings_dlna_path_direct_gentle" = "Прямой · ВЧ -1.5 dB";
+"settings_dlna_path_direct_warm" = "Прямой · ВЧ -3.0 dB";
+"settings_dlna_path_effects_matched" = "Эффекты · Частота синхр.";
+"settings_dlna_path_effects" = "Вывод с эффектами";
+"settings_dlna_path_system_output" = "Системный выход";

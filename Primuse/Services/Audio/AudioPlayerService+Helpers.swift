@@ -1050,20 +1050,20 @@ extension AudioPlayerService {
         forContinuousPreparation: Bool = false,
         transcodePlanOverride: SourceTranscodePlan? = nil
     ) async throws -> URL {
-        // DLNA renderer items are ephemeral and intentionally never registered
-        // with SourceManager. Their filePath is the controller-provided HTTP(S)
-        // URI, so seeking must reuse it directly instead of asking the library
-        // source resolver for a non-existent "dlna" source.
+        if !forContinuousPreparation { syncDLNAReceiverToneFilter(forDLNA: song.sourceID == "dlna") }
         if let podcastURL = resolvedPodcastURL(for: song) {
             plog("🔗 resolvedURL for '\(song.title)': podcast \(podcastURL.isFileURL ? "download" : "remote") → \(redactedURL(podcastURL))")
             return podcastURL
         }
-        if song.sourceID == "dlna",
-           let remoteURL = URL(string: song.filePath),
-           let scheme = remoteURL.scheme?.lowercased(),
-           scheme == "http" || scheme == "https" {
-            plog("🔗 resolvedURL for '\(song.title)': DLNA remote → \(redactedURL(remoteURL))")
-            return remoteURL
+        if song.sourceID == "dlna" {
+            if let prebuffered = DLNARendererPrebufferStore.shared.localFileURL(forURI: song.filePath) {
+                return prebuffered
+            }
+            if let remoteURL = URL(string: song.filePath),
+               let scheme = remoteURL.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                plog("🔗 resolvedURL for '\(song.title)': DLNA remote → \(redactedURL(remoteURL))")
+                return remoteURL
+            }
         }
         if let sourceManager {
             do {

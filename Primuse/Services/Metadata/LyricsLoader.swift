@@ -1,13 +1,8 @@
 import Foundation
 import PrimuseKit
 
-/// Same three-tier strategy as `NowPlayingView.loadLyrics()`, lifted into a
-/// reusable helper so the desktop lyrics window can share it without
-/// duplicating the (already non-trivial) sidecar / aux-connector logic.
-///
-/// Tier 1: in-process disk cache via `MetadataAssetStore`
-/// Tier 2: a supported lyrics sidecar next to the locally cached audio file
-/// Tier 3: fetch the source lyrics sidecar via an auxiliary connector
+/// Three-tier lyrics loader shared by NowPlayingView and desktop lyrics:
+/// Tier 1: MetadataAssetStore disk cache; Tier 2: local audio sidecar; Tier 3: source connector.
 @MainActor
 enum LyricsLoader {
     private static let sourceRefreshCoordinator = LyricsSourceRefreshCoordinator()
@@ -387,6 +382,11 @@ enum LyricsLoader {
                 fetchEmbedded: { await AppServices.shared.appleMusicLibrary.fetchLyrics(for: song) },
                 fetchOnline: { await automaticOnlineLyrics(for: song, expectedFingerprint: nil) }
             )
+        }
+        if song.sourceID == "dlna" {
+            guard allowsAutomaticOnlineLyrics, let online = await automaticOnlineLyrics(for: song, expectedFingerprint: nil), !online.isEmpty else { return [] }
+            logLoaded(online, song: song, tier: "Tier4-dlna-online")
+            return online
         }
 
         if !isPinned,

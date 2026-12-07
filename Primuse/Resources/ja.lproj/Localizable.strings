@@ -8824,3 +8824,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "メドレーの再生を記録";
 "medley_records_listening_hint" = "オンにすると、メドレーで流れた各パートを実際に聴いた時間で再生履歴に記録し、再生時間・再生回数・ランキングに反映します。デフォルトはオフです。";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "高域ロールオフ";
+"settings_dlna_treble_rolloff_info" = "DLNA 受信再生時のみ 64-bit 8 kHz ハイシェルフ減衰を適用し、DAC のサンプルレート追従を維持したままミキサーや他のエフェクトをバイパスします。オフで 1:1 ビットパーフェクト出力、DSD DoP 出力時は自動バイパスされます。";
+"settings_dlna_treble_rolloff_tip" = "ヒント：リサンプリングなしで多帯域調整や USB DAC ごとの自動プリセット切替を行うには、再生設定で「エフェクト出力」と「出力サンプルレートを一致」を有効にし、イコライザーで 8 kHz / 16 kHz を微調整してください。";
+"settings_dlna_rolloff_off" = "オフ（ビットパーフェクト）";
+"settings_dlna_rolloff_gentle" = "ソフト (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "ウォーム (-3.0 dB)";
+"settings_dlna_path_source" = "ソース";
+"settings_dlna_path_processing" = "処理";
+"settings_dlna_path_output" = "出力";
+"settings_dlna_path_bit_perfect" = "ダイレクト出力 (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP ダイレクト";
+"settings_dlna_path_direct_gentle" = "ダイレクト · 高域 -1.5 dB";
+"settings_dlna_path_direct_warm" = "ダイレクト · 高域 -3.0 dB";
+"settings_dlna_path_effects_matched" = "エフェクト · レート一致";
+"settings_dlna_path_effects" = "エフェクト出力";
+"settings_dlna_path_system_output" = "システム出力";
