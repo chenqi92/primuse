@@ -189,7 +189,10 @@ public struct ArtistNameConfiguration: Codable, Hashable, Sendable {
 
 public enum ArtistNameParser {
     /// Returns the distinct contributors represented by a track artist field.
-    /// Source-provided artist values have explicit boundaries, including a single name containing punctuation.
+    /// A native array with multiple entries is authoritative: symbols inside
+    /// those names are never reinterpreted as text separators. A single native
+    /// value may still contain a legacy joined tag, so it follows the same text
+    /// parsing path as `rawName`.
     public static func names(
         rawName: String?,
         sourceNames: [String]? = nil,
@@ -212,11 +215,12 @@ public enum ArtistNameParser {
         normalizedConfiguration configuration: ArtistNameConfiguration
     ) -> [String] {
         let nativeNames = distinctNormalizedNames(sourceNames ?? [])
-        if !nativeNames.isEmpty {
+        if nativeNames.count > 1 {
             return nativeNames
         }
 
-        guard let candidate = normalizedName(rawName) else { return [] }
+        let candidate = normalizedName(rawName) ?? nativeNames.first
+        guard let candidate else { return [] }
 
         guard !configuration.separators.isEmpty else { return [candidate] }
 

@@ -50,10 +50,15 @@ struct TrackArtistCreditTests {
         #expect(try ids(on: "Guest").isEmpty)
     }
 
-    @Test func aSingleSourceArtistRetainsItsBoundary() {
-        #expect(ArtistNameParser.names(rawName: "Dios/シグナルP", sourceNames: ["Dios/シグナルP"]) == ["Dios/シグナルP"])
+    /// 单个原生值可能是旧式拼接标签(本地文件里的「A/B」),照样按分隔符拆;名字本身带分隔符的靠保护名单。
+    @Test func aSingleSourceArtistFollowsSeparatorsUnlessProtected() {
+        #expect(ArtistNameParser.names(rawName: "周杰伦/费玉清", sourceNames: ["周杰伦/费玉清"]) == ["周杰伦", "费玉清"])
         #expect(ArtistNameParser.names(rawName: "A / B") == ["A", "B"])
         #expect(ArtistNameParser.names(rawName: "AC/DC (Live)", sourceNames: ["AC/DC (Live)"]) == ["AC/DC (Live)"])
+        var configuration = ArtistNameConfiguration.defaultValue
+        configuration.protectedNames.append("Dios/シグナルP")
+        #expect(ArtistNameParser.names(rawName: "Dios/シグナルP", sourceNames: ["Dios/シグナルP"], configuration: configuration)
+                    == ["Dios/シグナルP"])
     }
 
     @Test func sourceIdentitiesAndDisplayCreditSurviveFileTagRefresh() throws {
