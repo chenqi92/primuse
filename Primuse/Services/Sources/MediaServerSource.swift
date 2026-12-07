@@ -4125,14 +4125,9 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         let title = repairedServerTitle
             ?? MediaMetadataTextRepair.fileNameTitle(from: item.path)
             ?? item.name.replacingOccurrences(of: "\u{FFFD}", with: "")
-        var sourceArtistNames: [String] = []
-        for value in (item.artists ?? []) + (item.artistItems ?? []).map(\.name) {
-            guard let repaired = MediaMetadataTextRepair.repaired(value),
-                  !sourceArtistNames.contains(where: {
-                    $0.caseInsensitiveCompare(repaired) == .orderedSame
-                  }) else { continue }
-            sourceArtistNames.append(repaired)
-        }
+        let sourceCredits = item.artistItems?.compactMap(\.recordingCredit) ?? []
+        let taggedNames = item.artists ?? []
+        let sourceArtistNames = MediaServerArtistItem.names(item.artistItems, taggedNames: taggedNames)
         let artistCandidates = [
             sourceArtistNames.first,
             item.albumArtist,
@@ -4140,17 +4135,11 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         ]
         let fallbackArtist = artistCandidates.lazy.compactMap(MediaMetadataTextRepair.repaired).first
             ?? MediaMetadataTextRepair.fileNameArtist(from: item.path)
-        let artist = sourceArtistNames.count > 1
-            ? sourceArtistNames.joined(separator: "; ")
-            : fallbackArtist
-        var sourceAlbumArtistNames: [String] = []
-        for value in (item.albumArtists ?? []).map(\.name) {
-            guard let repaired = MediaMetadataTextRepair.repaired(value),
-                  !sourceAlbumArtistNames.contains(where: {
-                    $0.caseInsensitiveCompare(repaired) == .orderedSame
-                  }) else { continue }
-            sourceAlbumArtistNames.append(repaired)
-        }
+        let displayNames = taggedNames.compactMap(MediaMetadataTextRepair.repaired)
+        let artist = displayNames.isEmpty
+            ? (sourceArtistNames.isEmpty ? fallbackArtist : sourceArtistNames.joined(separator: "; "))
+            : displayNames.joined(separator: "; ")
+        let sourceAlbumArtistNames = MediaServerArtistItem.names(item.albumArtists)
         let explicitAlbumArtist: String? = if let single = MediaMetadataTextRepair.repaired(item.albumArtist) {
             single
         } else if sourceAlbumArtistNames.count > 1 {
@@ -4176,7 +4165,10 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         let identityExtension = legacyAudioFileExtension(for: item)
         let songID = hash("\(sourceID):/items/\(item.id).\(identityExtension)")
         let albumID = album == nil ? nil : item.albumId
-        let artistID = artist == nil ? nil : item.albumArtists?.first?.id
+        let artistID = sourceCredits.first?.sourceArtistID ?? item.albumArtists?.first(where: {
+            guard let artist else { return false }
+            return ArtistIdentityPolicy.groupingKey($0.name) == ArtistIdentityPolicy.groupingKey(artist)
+        })?.id
         let fileSize = audioFileSize(for: item)
         let bitRate = audioStream?.bitRate.map { Int($0 / 1000) }
         let genre = genres.flatMap { GenreTagValues.joined($0) }
@@ -4192,7 +4184,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
             artistID: artistID,
             albumTitle: album,
             artistName: artist,
-            sourceArtistNames: sourceArtistNames.count > 1 ? sourceArtistNames : nil,
+            sourceArtistNames: sourceArtistNames.isEmpty ? nil : sourceArtistNames,
             albumArtistName: albumArtist,
             trackNumber: item.indexNumber,
             discNumber: item.parentIndexNumber,
@@ -4216,6 +4208,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                 ContainerAudioCodecPolicy.codec(named: audioStream?.codec), container: format
             ),
             serverDateAdded: serverDateAdded,
+            contentMetadata: sourceCredits.isEmpty ? nil : SongContentMetadata(artistCredits: sourceCredits),
             serverCatalogAlbum: albumID.map { ServerCatalogAlbumReference(id: $0, taggedArtist: explicitAlbumArtist) },
             serverFilePath: SongPathPresentationPolicy.providerPath(item.path) ?? item.mediaSources?.first?.path,
             sourceAlbumArtistNames: sourceAlbumArtistNames.count > 1 ? sourceAlbumArtistNames : nil
@@ -4909,7 +4902,7 @@ private struct MediaServerPlaylistEntry: MediaServerPagedItem {
         overview = try? container?.decode(String.self, forKey: .overview)
         imageTags = (try? container?.decodeIfPresent([String: String].self, forKey: .imageTags)) ?? nil
         let names = (try? container?.decode([String].self, forKey: .artists)) ?? []
-        let items = (try? container?.decode([NameIDPair].self, forKey: .artistItems)) ?? []
+        let items = (try? container?.decode([MediaServerArtistItem].self, forKey: .artistItems)) ?? []
         artists = names.isEmpty ? items.map(\.name) : names
         album = try? container?.decode(String.self, forKey: .album)
         duration = (try? container?.decode(Double.self, forKey: .runTimeTicks)).map { $0 / 10_000_000 }
@@ -4945,8 +4938,8 @@ private struct AudioItem: Decodable {
     let type: String?
     let album: String?
     let albumArtist: String?
-    let albumArtists: [NameIDPair]?
-    let artistItems: [NameIDPair]?
+    let albumArtists: [MediaServerArtistItem]?
+    let artistItems: [MediaServerArtistItem]?
     let artists: [String]?
     let albumId: String?
     let albumPrimaryImageTag: String?
@@ -5050,30 +5043,6 @@ private struct UserItemData: Decodable {
 private struct EmbyLyricsStreamDescriptor: Sendable {
     let mediaSourceID: String
     let streamIndex: Int
-}
-
-/// Jellyfin serializes AlbumArtists as NameGuidPair objects, not strings.
-/// Decoding it as `[String]` caused the entire paged Items response to fail as
-/// soon as a track contained normal album-artist metadata.
-private struct NameIDPair: Decodable {
-    let name: String
-    let id: String?
-
-    enum CodingKeys: String, CodingKey {
-        case name = "Name"
-        case id = "Id"
-    }
-
-    init(from decoder: Decoder) throws {
-        if let value = try? decoder.singleValueContainer().decode(String.self) {
-            name = value
-            id = nil
-            return
-        }
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        name = try container.decode(String.self, forKey: .name)
-        id = try container.decodeIfPresent(String.self, forKey: .id)
-    }
 }
 
 private struct AudioStream: Decodable {

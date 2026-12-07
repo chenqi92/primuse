@@ -2626,6 +2626,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         // 专辑艺术家。真正全空的归一成 nil, 让 Primuse 走自己的"未知"处理,
         // 而不是显示字面量 "[Unknown Artist]"。专辑名同理。
         let sourceArtistNames = Self.distinctArtistNames(from: child.artists)
+        let sourceCredits = child.recordingArtistCredits
         let artist = Self.cleaned(child.displayArtist, unknown: "[Unknown Artist]")
             ?? (sourceArtistNames.count > 1
                 ? sourceArtistNames.joined(separator: "; ")
@@ -2680,7 +2681,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             artistID: child.artistId,
             albumTitle: albumTitle,
             artistName: artist,
-            sourceArtistNames: sourceArtistNames.count > 1 ? sourceArtistNames : nil,
+            sourceArtistNames: sourceArtistNames.isEmpty ? sourceCredits.first.map { [$0.name] } : sourceArtistNames,
             albumArtistName: albumArtist,
             trackNumber: child.track,
             discNumber: child.discNumber,
@@ -2715,23 +2716,13 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             ),
             serverDateAdded: added,
             serverAlbumDateAdded: albumCreated,
-            contentMetadata: SongContentMetadata.filling(releaseType: releaseType, albumVersion: albumVersion, into: nil),
+            contentMetadata: SongContentMetadata.filling(releaseType: releaseType, albumVersion: albumVersion,
+                artistCredits: sourceCredits.isEmpty ? nil : sourceCredits, into: nil),
             serverCatalogAlbum: (child.albumId ?? album?.id).map { ServerCatalogAlbumReference(id: $0, taggedArtist: taggedAlbumArtist) },
             isExternal: child.isExternal,
             serverFilePath: child.path,
             sourceAlbumArtistNames: sourceAlbumArtistNames
         )
-    }
-
-    private static func distinctArtistNames(from artists: [SubsonicArtistID3]?) -> [String] {
-        artists?.compactMap {
-            cleaned($0.name, unknown: "[Unknown Artist]")
-        }.reduce(into: [String]()) { result, name in
-            guard !result.contains(where: {
-                $0.caseInsensitiveCompare(name) == .orderedSame
-            }) else { return }
-            result.append(name)
-        } ?? []
     }
 
     private func libraryFolderLocation(

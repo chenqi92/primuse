@@ -501,7 +501,7 @@ actor UPnPSource: SongScanningConnector {
             artistID: artistID,
             albumTitle: node.album,
             artistName: artist,
-            sourceArtistNames: artistNames.count > 1 ? artistNames : nil,
+            sourceArtistNames: artistNames.isEmpty ? nil : artistNames,
             albumArtistName: albumArtist,
             trackNumber: node.trackNumber,
             discNumber: nil,
