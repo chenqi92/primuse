@@ -18,7 +18,7 @@ Primuse/Services/Audio/AudioPlayerService+Casting.swift	3106
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1166
 Primuse/Services/Audio/AudioPlayerService+SharedPlaybackState.swift	1102
 Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1856
-Primuse/Services/Audio/AudioPlayerService.swift	9879
+Primuse/Services/Audio/AudioPlayerService.swift	9579
 Primuse/Services/Audio/CloudPlaybackSource.swift	3325
 Primuse/Services/Audio/KaraokeSeparationService.swift	1054
 Primuse/Services/Audio/KaraokeSession.swift	2071
