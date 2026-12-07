@@ -848,11 +848,11 @@ extension DLNARendererService {
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2.5))
             guard let self else { return }
-            self.emitDebugQATelemetry(reason: reason, takeScreenshot: true)
+            await self.emitDebugQATelemetry(reason: reason, takeScreenshot: true)
             // Follow-up check after online lyrics/cover scrape settles
             try? await Task.sleep(for: .seconds(4.5))
             guard self.player.currentSong?.id == songID else { return }
-            self.emitDebugQATelemetry(reason: "\(reason)-enriched", takeScreenshot: true)
+            await self.emitDebugQATelemetry(reason: "\(reason)-enriched", takeScreenshot: true)
         }
         #endif
     }
@@ -928,13 +928,15 @@ extension DLNARendererService {
             try? await Task.sleep(for: .milliseconds(250))
         }
         try? await Task.sleep(for: .seconds(5.5))
-        emitDebugQATelemetry(reason: "idle-settings", takeScreenshot: true)
+        await emitDebugQATelemetry(reason: "idle-settings", takeScreenshot: true)
     }
 
-    private func emitDebugQATelemetry(reason: String, takeScreenshot: Bool) {
+    private func emitDebugQATelemetry(reason: String, takeScreenshot: Bool) async {
         let snap = signalPathSnapshot
         let activeSong = player.currentSong
-        let cachedLyricsCount = activeSong.flatMap { MetadataAssetStore.shared.cachedLyrics(forSongID: $0.id)?.count } ?? 0
+        // 歌词缓存在 actor 里,要等它答。
+        var cachedLyricsCount = 0
+        if let activeSong { cachedLyricsCount = await MetadataAssetStore.shared.cachedLyrics(forSongID: activeSong.id)?.count ?? 0 }
         plog(
             "[DLNA-QA] telemetry reason=\(reason) song='\(activeSong?.title ?? "-")' sourceID='\(activeSong?.sourceID ?? "-")' "
                 + "playing=\(player.isPlaying) time=\(String(format: "%.1f", player.currentTime))/\(String(format: "%.1f", player.duration)) "
