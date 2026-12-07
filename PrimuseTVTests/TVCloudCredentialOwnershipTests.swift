@@ -1,5 +1,6 @@
 #if os(tvOS)
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import PrimuseTV
@@ -140,9 +141,10 @@ final class TVCloudCredentialOwnershipTests: XCTestCase {
         try store.sourcesStore.addDurably(source)
         store.sourceAuthenticationFailures.insert(source.id)
 
-        var observedTags: [String?] = []
+        // 拉取闭包是 @Sendable 的,记下的标签放进带锁的容器。
+        let observedTags = OSAllocatedUnfairLock<[String?]>(initialState: [])
         TVCloudCredentialSyncSource.setTestPuller { installedTag in
-            observedTags.append(installedTag)
+            observedTags.withLock { $0.append(installedTag) }
             if installedTag == "cred-tag-2" { return .unchanged }
             return .updated(
                 bundle: CredentialBundle(entries: [
@@ -159,7 +161,7 @@ final class TVCloudCredentialOwnershipTests: XCTestCase {
 
         let second = await store.refreshCloudCredentialsIfNeeded()
         XCTAssertFalse(second)
-        XCTAssertEqual(observedTags, [nil, "cred-tag-2"])
+        XCTAssertEqual(observedTags.withLock { $0 }, [nil, "cred-tag-2"])
     }
 
     func testSharedChainRejectedRefreshPullsRotatedPan115TokenFromCloudSnapshot() async throws {
