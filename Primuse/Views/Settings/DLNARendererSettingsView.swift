@@ -140,8 +140,10 @@ struct DLNARendererSettingsView: View {
                 size: 42,
                 cornerRadius: 8,
                 sourceID: song.sourceID,
-                loadsHighResolution: false
+                loadsHighResolution: false,
+                revisionToken: song.coverArtFileName == nil ? 0 : 1
             )
+            .id("\(song.id)-\(song.coverArtFileName ?? "")")
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(song.title)
@@ -210,7 +212,7 @@ struct DLNARendererSettingsView: View {
 
         signalStageRow(
             icon: "hifispeaker.fill",
-            tint: (hasActiveStream && path.isSampleRateMatched) || path.isBitPerfect ? .green : .secondary,
+            tint: hasActiveStream && path.isSampleRateMatched ? .green : .secondary,
             titleKey: "settings_dlna_path_output",
             value: outputStageLabel(path)
         )

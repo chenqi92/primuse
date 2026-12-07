@@ -184,7 +184,14 @@ final class DLNAOpenHomeAndPrebufferTests: XCTestCase {
         let ohInfoEvent = try XCTUnwrap(renderer.makeEventBody(for: "OHInfo"))
         XCTAssertTrue(ohInfoEvent.contains("<SampleRate>96000</SampleRate>"))
 
-        // 6. DeleteAll clears queue
+        // 6. DeleteAll clears queue and stops any lingering UPnP DLNA stream while leaving local playback safe
+        player.currentSong = Song(
+            id: "dlna:legacy-upnp",
+            title: "Legacy UPnP",
+            fileFormat: .wav,
+            filePath: "http://127.0.0.1:59999/legacy.wav",
+            sourceID: "dlna"
+        )
         let (delCode, _) = try await postSOAP(
             baseURL: baseURL,
             path: "control/OpenHome/Playlist",
@@ -194,6 +201,7 @@ final class DLNAOpenHomeAndPrebufferTests: XCTestCase {
         )
         XCTAssertEqual(delCode, 200)
         XCTAssertEqual(renderer.openHomeQueueCount, 0)
+        XCTAssertNil(player.currentSong)
     }
 
     func testPrebufferStoreProbes24Bit96kHzWAVAndSyncsUpcomingGaplessQueue() async throws {

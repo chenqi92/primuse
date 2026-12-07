@@ -434,15 +434,19 @@ extension DLNARendererService {
         switch action {
         case "Play":
             isOpenHomeSessionActive = true
+            nextTransportItem = nil
             markController(controllerID, isCasting: true)
             if let entry = openHomePlaylist.selectFirstIfNeeded() {
-                if currentTransportItem?.uri == entry.media.uri,
-                   (player.isPlaying || player.isLoading || transportPlaybackTask != nil) {
-                    if !player.isPlaying, !player.isLoading, transportPlaybackTask == nil {
+                let isLoadingSameURI = transportPlaybackTask != nil && currentTransportItem?.uri == entry.media.uri
+                let isLoadedInPlayer = player.currentSong?.sourceID == "dlna"
+                    && player.currentSong?.filePath == entry.media.uri
+                    && !player.isAtTrackEnd
+                if isLoadingSameURI {
+                    // In-flight probe/load for the same OpenHome track; keep running.
+                } else if isLoadedInPlayer {
+                    if !player.isPlaying, !player.isLoading {
                         player.resume()
                     }
-                } else if player.currentSong?.filePath == entry.media.uri, !player.isAtTrackEnd {
-                    player.resume()
                 } else {
                     playTransportItem(TransportItem(entry.media))
                 }
@@ -611,12 +615,20 @@ extension DLNARendererService {
             await sendOpenHomeSOAP(action: action, namespace: ns, body: "", on: connection)
 
         case "DeleteAll":
+            let hadActiveRemoteSession = isOpenHomeSessionActive
+                || currentTransportItem != nil
+                || nextTransportItem != nil
+                || player.currentSong?.sourceID == "dlna"
             openHomePlaylist.deleteAll()
-            if isOpenHomeSessionActive {
+            isOpenHomeSessionActive = true
+            nextTransportItem = nil
+            if hadActiveRemoteSession {
                 transportPlaybackTask?.cancel(); transportPlaybackTask = nil
                 nextPrebufferTask?.cancel(); nextPrebufferTask = nil
                 currentTransportItem = nil
-                player.stop()
+                if player.currentSong?.sourceID == "dlna" {
+                    player.stop()
+                }
                 DLNARendererPrebufferStore.shared.clearAll()
                 statusText = String(localized: "dlna_status_listening")
             }
@@ -876,6 +888,12 @@ extension DLNARendererService {
         if mode == "restore" {
             stop()
             player.stop()
+            let tmpDir = FileManager.default.temporaryDirectory
+            if let items = try? FileManager.default.contentsOfDirectory(at: tmpDir, includingPropertiesForKeys: nil) {
+                for url in items where url.lastPathComponent.hasPrefix("dlna-qa-") && url.pathExtension == "png" {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
             if let data = try? Data(contentsOf: backupURL),
                let saved = try? JSONDecoder().decode(DebugQASavedPrefs.self, from: data) {
                 defaults.set(saved.rendererEnabled, forKey: "dlna.rendererEnabled")
@@ -934,9 +952,10 @@ extension DLNARendererService {
     private func emitDebugQATelemetry(reason: String, takeScreenshot: Bool) async {
         let snap = signalPathSnapshot
         let activeSong = player.currentSong
-        // 歌词缓存在 actor 里,要等它答。
         var cachedLyricsCount = 0
-        if let activeSong { cachedLyricsCount = await MetadataAssetStore.shared.cachedLyrics(forSongID: activeSong.id)?.count ?? 0 }
+        if let songID = activeSong?.id {
+            cachedLyricsCount = await MetadataAssetStore.shared.cachedLyrics(forSongID: songID)?.count ?? 0
+        }
         plog(
             "[DLNA-QA] telemetry reason=\(reason) song='\(activeSong?.title ?? "-")' sourceID='\(activeSong?.sourceID ?? "-")' "
                 + "playing=\(player.isPlaying) time=\(String(format: "%.1f", player.currentTime))/\(String(format: "%.1f", player.duration)) "
