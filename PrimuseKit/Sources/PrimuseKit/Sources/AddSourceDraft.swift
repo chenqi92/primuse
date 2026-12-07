@@ -12,7 +12,10 @@ import Foundation
 public struct AddSourceDraft: Codable, Equatable, Sendable {
     public struct AddressRow: Codable, Equatable, Sendable {
         public var id: UUID?
-        public var savedRoute: SourceConnectionCandidateKind?
+        /// 只记能持久化的线路;Palveni Connect 记成 nil(`SourceConnectionCandidateKind.isPersistable`)。
+        public var savedRoute: SourceConnectionCandidateKind? {
+            didSet { if savedRoute?.isPersistable == false { savedRoute = nil } }
+        }
         public var address: String
         public var portText: String
         public var transport: String
@@ -29,12 +32,28 @@ public struct AddSourceDraft: Codable, Equatable, Sendable {
             savedRoute: SourceConnectionCandidateKind? = nil
         ) {
             self.id = id
-            self.savedRoute = savedRoute
+            self.savedRoute = savedRoute?.persistableRoute
             self.address = address
             self.portText = portText
             self.transport = transport
             self.showsAdvancedOptions = showsAdvancedOptions
             self.treatDotlessTokenAsHostname = treatDotlessTokenAsHostname
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, savedRoute, address, portText, transport, showsAdvancedOptions, treatDotlessTokenAsHostname
+        }
+
+        /// 与合成的写法相同,只是线路再兜一次底:写盘的值旧版本都认得。
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(id, forKey: .id)
+            try c.encodeIfPresent(savedRoute?.persistableRoute, forKey: .savedRoute)
+            try c.encode(address, forKey: .address)
+            try c.encode(portText, forKey: .portText)
+            try c.encode(transport, forKey: .transport)
+            try c.encode(showsAdvancedOptions, forKey: .showsAdvancedOptions)
+            try c.encode(treatDotlessTokenAsHostname, forKey: .treatDotlessTokenAsHostname)
         }
     }
 
@@ -68,6 +87,8 @@ public struct AddSourceDraft: Codable, Equatable, Sendable {
     public var selectedAddressRowID: UUID?
     public var fnConnectGatewayScope: String?
     public var fnConnectGatewayUsername: String?
+    /// 表单里选的 Palveni Connect 服务。nil 表示草稿里没记这一项(更早的版本存的),恢复时不动表单。
+    public var palveniConnect: PalveniConnectChoice?
 
     public init(
         sourceType: String,
@@ -97,7 +118,8 @@ public struct AddSourceDraft: Codable, Equatable, Sendable {
         addressRows: [AddressRow],
         selectedAddressRowID: UUID? = nil,
         fnConnectGatewayScope: String? = nil,
-        fnConnectGatewayUsername: String? = nil
+        fnConnectGatewayUsername: String? = nil,
+        palveniConnect: PalveniConnectChoice? = nil
     ) {
         self.sourceType = sourceType
         self.editingSourceID = editingSourceID
@@ -127,6 +149,28 @@ public struct AddSourceDraft: Codable, Equatable, Sendable {
         self.selectedAddressRowID = selectedAddressRowID
         self.fnConnectGatewayScope = fnConnectGatewayScope
         self.fnConnectGatewayUsername = fnConnectGatewayUsername
+        self.palveniConnect = palveniConnect
+    }
+}
+
+public extension AddSourceDraft {
+    /// 草稿里记下的绑定选择,`binding` 为 nil 表示选了不用。读不出来(以后的版本改了绑定的形状)时按没选,
+    /// 不让整份草稿解码失败。
+    struct PalveniConnectChoice: Codable, Equatable, Sendable {
+        public var binding: PalveniConnectBinding?
+
+        public init(binding: PalveniConnectBinding?) {
+            self.binding = binding
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case binding
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try? decoder.container(keyedBy: CodingKeys.self)
+            binding = (try? container?.decodeIfPresent(PalveniConnectBinding.self, forKey: .binding)) ?? nil
+        }
     }
 }
 

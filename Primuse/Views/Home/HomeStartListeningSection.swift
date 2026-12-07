@@ -83,6 +83,8 @@ struct StartListeningShelf: View {
     @State private var gridWidth: CGFloat = 0
     /// 展开过就一直展开,直到再点「收起」。只记在本机。
     @AppStorage(ListeningIntentService.gridExpandedKey) private var isGridExpanded = false
+    /// 这一排卡片:读到的点亮结果、接着听的队列、曲库没变时沿用(算「接着上次」要按 id 逐首查曲库)。
+    @State private var rowCache = ObservedDerivation<Int, [ListeningIntentShelfItem]>()
 
     static let gridSpacing: CGFloat = 8
     /// 色块窄于这个宽度(手机上选了三四列)时换成紧凑的一格:名字可折两行,留白收窄。
@@ -92,7 +94,7 @@ struct StartListeningShelf: View {
     private var service: ListeningIntentService { .shared }
 
     var body: some View {
-        let items = service.row(player: player, limit: rowLimit)
+        let items = rowCache.value(for: rowLimit) { service.row(player: player, limit: rowLimit) }
         Group {
             if !items.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -198,9 +200,7 @@ struct StartListeningShelf: View {
     private func grid(_ items: [ListeningIntentShelfItem], limit: Int, narrowColumns: Int?) -> some View {
         let width = gridWidth > 0 ? gridWidth : Self.lastGridWidth
         let columns = ListeningIntentShelfPolicy.gridColumns(
-            width: Double(width),
-            spacing: Double(Self.gridSpacing),
-            narrowColumns: narrowColumns
+            width: Double(width), spacing: Double(Self.gridSpacing), narrowColumns: narrowColumns
         )
         let cellWidth = (width - CGFloat(columns - 1) * Self.gridSpacing) / CGFloat(columns)
         let compact = width > 0 && cellWidth < Self.compactTileWidth
@@ -1521,7 +1521,7 @@ struct ListeningIntentSongsView: View {
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 guard let index = ids.firstIndex(of: songID) else { return }
-                                Task { await player.play(queueIDs: ids, startingAt: index, playableOnly: false) }
+                                Task { await player.play(queueIDs: ids, startingAt: index, playableOnly: false, startsAtChosenSong: true) }
                             }
                             Divider().padding(.leading, 66)
                         }

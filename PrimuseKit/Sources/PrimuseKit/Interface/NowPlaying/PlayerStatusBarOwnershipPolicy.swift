@@ -49,3 +49,37 @@ public enum PlayerStatusBarOwnershipPolicy {
         refreshesOnEveryChange || lightContentChanged || visibilityOwnerChanged || styleOwnerChanged
     }
 }
+
+/// 播放页各阶段对触摸拦截、读屏模态与下层重活暂停的门控。
+///
+/// 触摸与读屏全部由播放页宿主视图自身承载,不再直接翻转下层 `TabView` / `UINavigationController`
+/// 的 `allowsHitTesting`、`accessibilityHidden` 或容器级环境变量:在 iOS 18 灵动岛机型上,展开第一拍
+/// 与收起落定后对下层容器宿主做修饰符/偏好翻转会触发状态栏与导航栏安全区重算(53.67pt↔59.00pt)。
+public enum PlayerOverlayCoveragePolicy {
+    /// 是否由播放页透明护盾吃掉屏外空白处触摸:备场与可见阶段拦住误触,开始收起立即放行下层滚动与点按。
+    public static func blocksUnderlyingTouches(
+        isStaging: Bool,
+        isVisible: Bool,
+        isDismissing: Bool
+    ) -> Bool {
+        (isStaging || isVisible) && !isDismissing
+    }
+
+    /// 播放页内容自身是否接手触摸与读屏焦点。
+    public static func isSurfaceInteractive(
+        isVisible: Bool,
+        isDismissing: Bool
+    ) -> Bool {
+        isVisible && !isDismissing
+    }
+
+    /// 播放页是否已铺满停稳并完全盖住下层页面(用于 `accessibilityViewIsModal` 与首页后台推算暂停)。
+    public static func coversUnderlyingContent(
+        isPresented: Bool,
+        isVisible: Bool,
+        isSurfaceLive: Bool,
+        isDismissing: Bool
+    ) -> Bool {
+        isPresented && isVisible && isSurfaceLive && !isDismissing
+    }
+}

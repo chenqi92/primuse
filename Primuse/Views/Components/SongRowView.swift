@@ -560,7 +560,7 @@ struct SongRowView: View {
                         // 分隔点只加在前面已经有东西的时候：不带艺人标签的歌（NAS 上常见）
                         // 不该以「· 3:49」开头。音质徽章自成一块，后面本来就不加点。
                         let artist = library.artistDisplayName(for: song)
-                        let album = showAlbum && !showsAlbumColumn ? song.albumTitle : nil
+                        let album = showAlbum && !showsAlbumColumn ? song.albumDisplayTitle : nil
                         // 独立 MV 时长可能尚未回填, 不显示 0:00
                         let durationInSubtitle = showsDuration && !showsDurationColumn && song.duration > 0
                         let leadsWithStatus = song.isStandaloneMusicVideo || unreachable || restriction != nil
@@ -596,7 +596,7 @@ struct SongRowView: View {
             Spacer()
 
             if showsAlbumColumn {
-                Text(verbatim: song.albumTitle ?? "")
+                Text(verbatim: song.albumDisplayTitle ?? "")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -2151,7 +2151,7 @@ private struct SimilarSongResultRow: View {
                     if let artist {
                         Text(artist)
                     }
-                    if let album = song.albumTitle {
+                    if let album = song.albumDisplayTitle {
                         if artist != nil { Text("·") }
                         Text(album)
                     }
@@ -2679,10 +2679,10 @@ struct SongFeedbackMenuButtons: View {
             library.toggleLiked(songID: songID)
         } label: {
             if isLiked {
-                Label(String(localized: "a11y_unlike"), systemImage: "heart.fill")
+                Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.filled)
                     .labelStyle(.titleAndIcon)
             } else {
-                Label(String(localized: "a11y_like"), systemImage: "heart")
+                Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
                     .labelStyle(.titleAndIcon)
             }
         }

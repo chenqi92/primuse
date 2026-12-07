@@ -350,7 +350,9 @@ extension AudioPlayerService {
 @MainActor
 enum SourceFolderActionHold {
     static func run<T>(_ library: MusicLibrary, _ body: () async throws -> T) async throws -> T {
-        library.catalogHost?.flushAuthoritativeWritesSync()
+        if let host = library.catalogHost, await !host.catchUpWithQueuedWrites() {
+            throw SourceFolderActionHoldError.libraryNotReady
+        }
         guard library.isUsable else { throw SourceFolderActionHoldError.libraryNotReady }
         return try await body()
     }

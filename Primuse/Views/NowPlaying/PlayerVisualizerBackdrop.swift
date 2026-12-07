@@ -9,8 +9,8 @@ import PrimuseKit
 ///   全屏页再按自己的帧率设置取。
 /// - 发布节奏固定每秒 30 次(Mac 上 60 次),不跟全屏效果的「画面帧率」:Mac 上省电档一秒只有 10 个画面,柱子会一跳一跳。
 /// - Apple Music、电台和 MV 不经过 App 的音频引擎,没有声音数据,这时整层不画,只剩色场。
-/// - 暂停时原地停住;减弱动态效果、低电量模式、机身过热时不挂 tap、不动。最多每秒 30 帧(偏热时 15 帧),
-///   Mac 上 60 帧(偏热时 30 帧)。
+/// - 暂停时原地停住;减弱动态效果、机身过热时不挂 tap、不动。最多每秒 30 帧(偏热、低电量模式时 15 帧),
+///   Mac 上 60 帧(30 帧),见 `PlayerBackdropPowerPolicy`。
 struct PlayerVisualizerBackdrop: View {
     let style: PlayerVisualizerStyle
     /// 封面主色与次色。深色外观拿它们当光,浅色外观拿 `deep` 当墨。
@@ -102,12 +102,8 @@ struct PlayerVisualizerBackdrop: View {
     // MARK: 什么时候听、什么时候动
 
     private var shouldListen: Bool {
-        guard isVisible, isSceneActive, player.isPlaying, hasFeed, !reduceMotion,
-              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return false }
-        switch ProcessInfo.processInfo.thermalState {
-        case .nominal, .fair: return true
-        default: return false
-        }
+        isVisible && isSceneActive && player.isPlaying && hasFeed && !reduceMotion
+            && PlayerBackdropPowerPolicy.current().permitsAnimation
     }
 
     /// 这首歌有没有声音数据可拿。Apple Music 与电台一开始就知道没有;别的要挂过才知道。
@@ -118,11 +114,12 @@ struct PlayerVisualizerBackdrop: View {
     }
 
     private var frameInterval: TimeInterval {
+        let slowed = PlayerBackdropPowerPolicy.current() == .fair
         #if os(macOS)
         // Mac 的屏幕多是 120Hz、多半插着电,波形与星尘按每秒 30 帧走看得出一格一格的。
-        ProcessInfo.processInfo.thermalState == .fair ? 1.0 / 30 : 1.0 / 60
+        return slowed ? 1.0 / 30 : 1.0 / 60
         #else
-        ProcessInfo.processInfo.thermalState == .fair ? 1.0 / 15 : 1.0 / 30
+        return slowed ? 1.0 / 15 : 1.0 / 30
         #endif
     }
 

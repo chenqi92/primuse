@@ -8,12 +8,14 @@ struct AlbumGroupingPolicyTests {
     func compilationUsesAlbumArtist() throws {
         let first = try #require(AlbumGroupingPolicy.identity(
             albumTitle: "Together",
+            albumVersion: nil,
             albumArtistName: "Various Artists",
             trackArtistName: "Artist A",
             unknownArtistName: "Unknown Artist"
         ))
         let second = try #require(AlbumGroupingPolicy.identity(
             albumTitle: "Together",
+            albumVersion: nil,
             albumArtistName: "Various Artists",
             trackArtistName: "Artist B",
             unknownArtistName: "Unknown Artist"
@@ -26,12 +28,14 @@ struct AlbumGroupingPolicyTests {
     func trackArtistRemainsFallback() throws {
         let first = try #require(AlbumGroupingPolicy.identity(
             albumTitle: "Shared Name",
+            albumVersion: nil,
             albumArtistName: nil,
             trackArtistName: "Artist A",
             unknownArtistName: "Unknown Artist"
         ))
         let second = try #require(AlbumGroupingPolicy.identity(
             albumTitle: "Shared Name",
+            albumVersion: nil,
             albumArtistName: nil,
             trackArtistName: "Artist B",
             unknownArtistName: "Unknown Artist"
@@ -138,6 +142,7 @@ struct AlbumGroupingPolicyTests {
         let identities = Set(resolved.compactMap {
             AlbumGroupingPolicy.identity(
                 albumTitle: "Sing(欢乐好声音)",
+                albumVersion: nil,
                 albumArtistName: $0,
                 trackArtistName: nil,
                 unknownArtistName: "Unknown"

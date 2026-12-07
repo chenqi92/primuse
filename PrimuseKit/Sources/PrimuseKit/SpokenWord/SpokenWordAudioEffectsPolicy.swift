@@ -5,14 +5,17 @@ import Observation
 public struct SpokenWordAudioEffectsOverride: Codable, Equatable, Hashable, Sendable {
     public var smartSpeedLevel: SmartSpeedLevel?
     public var voiceBoostEnabled: Bool?
+    /// 音量增益(dB,`SpokenWordGainPolicy.levels` 里的一档)。旧版本存的没有这一项,解出 nil(跟着全局)。
+    public var gainDB: Int?
 
-    public init(smartSpeedLevel: SmartSpeedLevel? = nil, voiceBoostEnabled: Bool? = nil) {
+    public init(smartSpeedLevel: SmartSpeedLevel? = nil, voiceBoostEnabled: Bool? = nil, gainDB: Int? = nil) {
         self.smartSpeedLevel = smartSpeedLevel
         self.voiceBoostEnabled = voiceBoostEnabled
+        self.gainDB = gainDB
     }
 
     public var isEmpty: Bool {
-        smartSpeedLevel == nil && voiceBoostEnabled == nil
+        smartSpeedLevel == nil && voiceBoostEnabled == nil && gainDB == nil
     }
 }
 
@@ -111,6 +114,15 @@ extension SpokenWordAudioEffectsPreferences {
         var entry = overrides[scopeID] ?? SpokenWordAudioEffectsOverride()
         guard entry.voiceBoostEnabled != enabled else { return }
         entry.voiceBoostEnabled = enabled
+        store(entry, forScopeID: scopeID)
+    }
+
+    public func setGainDB(_ gainDB: Int?, forScopeID scopeID: String) {
+        guard !scopeID.isEmpty else { return }
+        var entry = overrides[scopeID] ?? SpokenWordAudioEffectsOverride()
+        let value = gainDB.map(SpokenWordGainPolicy.sanitized)
+        guard entry.gainDB != value else { return }
+        entry.gainDB = value
         store(entry, forScopeID: scopeID)
     }
 

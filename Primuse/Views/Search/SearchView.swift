@@ -483,7 +483,7 @@ private enum SearchSpaceTint {
 }
 
 #if os(macOS)
-private enum MacSearchResultFilter: Hashable {
+enum MacSearchResultFilter: Hashable {
     case all
     case songs
     case albums
@@ -552,12 +552,12 @@ private struct AppleMusicActionFeedback: Equatable {
 
 struct SearchView: View {
     @AppStorage(SongRowSwipePolicy.enabledKey) private var songRowSwipesEnabled = true
-    @Environment(AudioPlayerService.self) private var player
+    @Environment(AudioPlayerService.self) var player
     /// 搜索结果这一层导航栈的 zoom 命名空间。
     @Namespace private var searchZoomNamespace
-    @Environment(MusicLibrary.self) private var library
-    @Environment(SourcesStore.self) private var sourcesStore
-    @Environment(SourceManager.self) private var sourceManager
+    @Environment(MusicLibrary.self) var library
+    @Environment(SourcesStore.self) var sourcesStore
+    @Environment(SourceManager.self) var sourceManager
     @Environment(MetadataBackfillService.self) private var backfill
     @Environment(AppleMusicService.self) private var appleMusic
     @Environment(\.openURL) private var openURL
@@ -568,8 +568,8 @@ struct SearchView: View {
     @AppStorage(AppleMusicFeatureSettings.catalogSearchEnabledKey)
     private var appleMusicCatalogSearchEnabled = true
     @AppStorage(ServerSearchFeatureSettings.enabledKey)
-    private var serverSearchEnabled = false
-    @State private var serverSearch = ServerSongSearchService()
+    var serverSearchEnabled = false
+    @State var serverSearch = ServerSongSearchService()
     @AppStorage(SearchResultSectionLayout.orderKey)
     private var resultSectionOrderRawValue = ""
     @AppStorage(SearchResultSectionLayout.hiddenKey)
@@ -593,7 +593,7 @@ struct SearchView: View {
     /// 手机横屏时结果区只剩两百多点, 范围卡片与专辑架都要收一档。
     @Environment(\.pmHeightClass) private var heightClass
     @Binding var searchText: String
-    @Binding private var scope: LibrarySearchScope?
+    @Binding var scope: LibrarySearchScope?
     /// 用户刚点了搜索入口(底部标签 / iPad 侧栏)。消费掉就置回 false,
     /// 视图重建时不会再弹一次键盘。
     @Binding private var activatesSearchField: Bool
@@ -720,14 +720,14 @@ struct SearchView: View {
         visibleAppleMusicSearchResults.count + visibleAppleMusicArtists.count + visibleAppleMusicAlbums.count
     }
 
-    private var hasSearchableServerSource: Bool {
+    var hasSearchableServerSource: Bool {
         ServerSearchAvailabilityPolicy.hasSearchableSource(
             in: sourcesStore.sources,
             disabledSourceIDs: library.disabledSourceIDs
         )
     }
 
-    private var serverSearchActive: Bool {
+    var serverSearchActive: Bool {
         scope == nil && ServerSearchAvailabilityPolicy.isEnabled(
             featureEnabled: serverSearchEnabled,
             sources: sourcesStore.sources,
@@ -735,8 +735,16 @@ struct SearchView: View {
         )
     }
 
-    private var visibleServerSearchHits: [ServerSearchHit] {
+    var visibleServerSearchHits: [ServerSearchHit] {
         serverSearchActive ? serverSearch.hits : []
+    }
+
+    var visibleServerSearchAlbumHits: [ServerSearchAlbumHit] {
+        serverSearchActive ? serverSearch.albumHits : []
+    }
+
+    var visibleServerSearchTotalCount: Int {
+        visibleServerSearchHits.count + visibleServerSearchAlbumHits.count
     }
 
     private var resultLayout: SearchResultLayout {
@@ -787,7 +795,7 @@ struct SearchView: View {
             case .intelligent:
                 semanticSearchFeedback.isVisible || !visibleSemanticResults.isEmpty || !visibleSemanticAlbums.isEmpty
             case .appleMusic: appleMusicSearchEnabled
-            case .serverSearch: serverSearchActive && (!visibleServerSearchHits.isEmpty || serverSearch.isSearching)
+            case .serverSearch: serverSearchActive && (visibleServerSearchTotalCount > 0 || serverSearch.isSearching)
             case .radio: !radioHits.isEmpty
             case .spokenWord: !bookHits.isEmpty
             case .ambient: !ambientHits.isEmpty
@@ -801,7 +809,7 @@ struct SearchView: View {
         return SearchResultTabLayout(order: orderedResultSections, available: available, selection: selected)
     }
 
-    private var focusedResultSection: SearchResultSection? {
+    var focusedResultSection: SearchResultSection? {
         #if os(iOS)
         guard resultDisplayMode == .tabs, let selectedResultSection,
               orderedResultSections.contains(selectedResultSection) else { return nil }
@@ -921,7 +929,7 @@ struct SearchView: View {
             && matchingCollections(.folders).isEmpty
             && visibleSemanticResults.isEmpty
             && visibleAppleMusicResultCount == 0
-            && visibleServerSearchHits.isEmpty
+            && visibleServerSearchTotalCount == 0
             && !(serverSearchActive && serverSearch.isSearching)
             && !semanticSearchFeedback.isVisible)
     }
@@ -1723,7 +1731,12 @@ struct SearchView: View {
                 if isSearching || (renderedQuery != searchText && localSearchFailedQuery != searchText) {
                     searchingPlaceholder
                 } else {
-                    SearchNoMatchesView(text: searchText, failed: localSearchFailedQuery == searchText) { performSearch(query: searchText) }
+                    SearchNoMatchesView(
+                        text: searchText,
+                        failed: localSearchFailedQuery == searchText,
+                        canEnableServerSearch: scope == nil && hasSearchableServerSource && !serverSearchEnabled,
+                        enableServerSearch: enableAndRunServerSearch
+                    ) { performSearch(query: searchText) }
                         .pmAppearFade(.contentAppear)
                 }
             } else {
@@ -1860,7 +1873,7 @@ struct SearchView: View {
                 if macFilterIsAvailable(.serverSearch) {
                     macFilterChip(
                         .serverSearch,
-                        title: "\(String(localized: "search_section_server")) · \(visibleServerSearchHits.count)"
+                        title: "\(String(localized: "search_section_server")) · \(visibleServerSearchTotalCount)"
                     )
                 }
             }
@@ -1890,7 +1903,12 @@ struct SearchView: View {
             if isSearching || (renderedQuery != searchText && localSearchFailedQuery != searchText) {
                 macSearchingPlaceholder
             } else {
-                SearchNoMatchesView(text: searchText, failed: localSearchFailedQuery == searchText) { performSearch(query: searchText) }
+                SearchNoMatchesView(
+                    text: searchText,
+                    failed: localSearchFailedQuery == searchText,
+                    canEnableServerSearch: scope == nil && hasSearchableServerSource && !serverSearchEnabled,
+                    enableServerSearch: enableAndRunServerSearch
+                ) { performSearch(query: searchText) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .pmAppearFade(.contentAppear)
             }
@@ -2076,7 +2094,7 @@ struct SearchView: View {
         case .appleMusic:
             return visibleAppleMusicResultCount
         case .serverSearch:
-            return visibleServerSearchHits.count
+            return visibleServerSearchTotalCount
         case .playlists, .folders:
             return matchingCollections(section).count
         case .radio:
@@ -2239,7 +2257,7 @@ struct SearchView: View {
         }
     }
 
-    private func macBlockHeader(
+    func macBlockHeader(
         _ title: LocalizedStringKey,
         systemImage: String? = nil,
         seeAll: MacSearchResultFilter?
@@ -2264,7 +2282,7 @@ struct SearchView: View {
 
     /// 把条目按栏竖着排; 条目不够时空栏也占位, 栏宽和别的行对齐。
     /// `lazily`: 「查看全部」展开的电台/有声书不设上限, 每栏改用懒加载, 只建滚到的行。
-    private func macColumns<Item: Identifiable, Content: View>(
+    func macColumns<Item: Identifiable, Content: View>(
         _ items: [Item],
         columns: Int,
         spacing: CGFloat,
@@ -2347,7 +2365,7 @@ struct SearchView: View {
             subtitle = "\(LibraryCountText.albums(artist.albumCount)) · \(LibraryCountText.songs(artist.songCount))"
             kind = "search_top_match_kind_artist"
         case .album(let album):
-            title = album.title
+            title = album.displayTitle
             subtitle = [album.artistName, album.year.map(String.init)]
                 .compactMap { $0 }
                 .filter { !$0.isEmpty }
@@ -2444,7 +2462,7 @@ struct SearchView: View {
             case .album(let album):
                 NavigationLink(value: album) {
                     macTopCard(
-                        title: album.title,
+                        title: album.displayTitle,
                         subtitle: [album.artistName ?? "", String(localized: "tab_albums")]
                             .filter { !$0.isEmpty }
                             .joined(separator: " · "),
@@ -3201,7 +3219,7 @@ struct SearchView: View {
                     AlbumArtworkView(album: album, cornerRadius: 10)
                         .aspectRatio(1, contentMode: .fit)
                         .searchRecommendationOverlay(isRecommended: intelligentAlbumIDs.contains(album.id))
-                    Text(album.title)
+                    Text(album.displayTitle)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(PMColor.text)
                         .lineLimit(1)
@@ -3504,7 +3522,7 @@ struct SearchView: View {
         .pmCard(cornerRadius: 12)
     }
 
-    private func macSectionLabel(_ key: LocalizedStringKey) -> some View {
+    func macSectionLabel(_ key: LocalizedStringKey) -> some View {
         Text(key)
             .font(.system(size: 11, weight: .semibold))
             .tracking(0.8)
@@ -3603,7 +3621,7 @@ struct SearchView: View {
         case .appleMusic:
             return appleMusicSearchEnabled
         case .serverSearch:
-            return serverSearchActive && (!visibleServerSearchHits.isEmpty || serverSearch.isSearching)
+            return serverSearchActive && (visibleServerSearchTotalCount > 0 || serverSearch.isSearching)
         }
     }
 
@@ -3616,106 +3634,7 @@ struct SearchView: View {
             + matchingAlbums.count
             + matchingArtists.count
             + visibleAppleMusicResultCount
-            + visibleServerSearchHits.count
-    }
-
-    @ViewBuilder
-    private func macServerSearchBlock(width: CGFloat, besideTopMatch: Bool) -> some View {
-        let hits = visibleServerSearchHits
-        let columns = SearchResultPageLayout.columnCount(for: Double(width))
-        let limit = SearchResultPageLayout.previewCount(
-            for: .serverSearch,
-            innerColumns: columns,
-            besideTopMatch: besideTopMatch
-        )
-        let shown = Array(hits.prefix(limit))
-        VStack(alignment: .leading, spacing: 10) {
-            macBlockHeader(
-                "search_section_server",
-                systemImage: "server.rack",
-                seeAll: hits.count > shown.count ? .serverSearch : nil
-            )
-            if shown.isEmpty, serverSearch.isSearching {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("search_server_searching")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(PMColor.textMuted)
-                }
-                .padding(.vertical, 6)
-            } else {
-                macColumns(shown, columns: columns, spacing: 18, rowSpacing: 2) { index, hit in
-                    macServerSearchRow(hit, ordinal: index + 1, largestOrdinal: hits.count)
-                }
-            }
-        }
-    }
-
-    private func macServerSearchSection(showsAllResults: Bool = false) -> some View {
-        let hits = showsAllResults ? visibleServerSearchHits : Array(visibleServerSearchHits.prefix(6))
-        return VStack(alignment: .leading, spacing: 10) {
-            macSectionLabel("search_section_server")
-            if hits.isEmpty, serverSearch.isSearching {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("search_server_searching")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(PMColor.textMuted)
-                }
-                .padding(.vertical, 6)
-            } else {
-                LazyVStack(spacing: 2) {
-                    ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
-                        macServerSearchRow(hit, ordinal: index + 1, largestOrdinal: hits.count)
-                    }
-                }
-            }
-        }
-    }
-
-    private func macServerSearchRow(_ hit: ServerSearchHit, ordinal: Int, largestOrdinal: Int) -> some View {
-        let song = hit.song
-        let isCurrent = player.currentSong?.id == song.id
-        let subtitle = serverSearchSubtitle(for: hit)
-        return Button {
-            playServerSearchHit(hit)
-        } label: {
-            HStack(spacing: 10) {
-                CachedArtworkView(
-                    coverRef: song.coverArtFileName,
-                    songID: song.id,
-                    size: 36,
-                    cornerRadius: 6,
-                    sourceID: song.sourceID,
-                    filePath: song.filePath,
-                    fileFormat: song.fileFormat
-                )
-                VStack(alignment: .leading, spacing: 2) {
-                    SongRowNumberedTitle(number: ordinal, title: song.title)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(isCurrent ? PMColor.brand : PMColor.text)
-                        .lineLimit(1)
-                    if !subtitle.isEmpty {
-                        Text(verbatim: subtitle)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(PMColor.textFaint)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 8)
-                if song.duration > 0 {
-                    Text(verbatim: song.duration.formattedDuration)
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(PMColor.textFaint)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
-            .pmRowBackground(cornerRadius: 6)
-        }
-        .buttonStyle(.plain)
-        .contextMenu { serverSearchHitMenu(hit) }
+            + visibleServerSearchTotalCount
     }
 
     private var appleMusicStatusText: String {
@@ -3926,135 +3845,6 @@ struct SearchView: View {
         case .serverSearch:
             serverSearchSection
         }
-    }
-
-    @ViewBuilder
-    private var serverSearchSection: some View {
-        let hits = visibleServerSearchHits
-        if !hits.isEmpty || (serverSearchActive && serverSearch.isSearching) {
-            Section {
-                if hits.isEmpty, serverSearch.isSearching {
-                    HStack(spacing: 10) {
-                        ProgressView().controlSize(.small)
-                        Text("search_server_searching")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                } else {
-                    ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
-                        serverSearchRow(hit, number: index + 1)
-                    }
-                }
-            } header: {
-                if focusedResultSection != .serverSearch {
-                    Label("search_section_server", systemImage: "server.rack")
-                }
-            }
-        }
-    }
-
-    private func serverSearchRow(_ hit: ServerSearchHit, number: Int) -> some View {
-        let song = hit.song
-        let isCurrent = player.currentSong?.id == song.id
-        let subtitle = serverSearchSubtitle(for: hit)
-        return HStack(spacing: 8) {
-            Button {
-                playServerSearchHit(hit)
-            } label: {
-                HStack(spacing: 12) {
-                    CachedArtworkView(
-                        coverRef: song.coverArtFileName,
-                        songID: song.id,
-                        size: 44,
-                        cornerRadius: 6,
-                        sourceID: song.sourceID,
-                        filePath: song.filePath,
-                        fileFormat: song.fileFormat
-                    )
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            SongRowTrackNumber(number: number, largestNumber: visibleServerSearchHits.count)
-                            Text(verbatim: song.title)
-                                .font(.subheadline)
-                                .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
-                                .lineLimit(1)
-                        }
-                        if !subtitle.isEmpty {
-                            Text(verbatim: subtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 4)
-                    if song.duration > 0 {
-                        Text(verbatim: song.duration.formattedDuration)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Menu {
-                serverSearchHitMenu(hit)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("a11y_more_actions")
-        }
-        .contextMenu { serverSearchHitMenu(hit) }
-    }
-
-    @ViewBuilder
-    private func serverSearchHitMenu(_ hit: ServerSearchHit) -> some View {
-        Button {
-            insertServerSearchHitNext(hit)
-        } label: {
-            Label(String(localized: "insert_next"), systemImage: "text.line.first.and.arrowtriangle.forward")
-        }
-        Button {
-            appendServerSearchHitToQueue(hit)
-        } label: {
-            Label(String(localized: "add_to_queue"), systemImage: "text.line.last.and.arrowtriangle.forward")
-        }
-    }
-
-    private func serverSearchSubtitle(for hit: ServerSearchHit) -> String {
-        [
-            hit.song.artistName,
-            hit.song.albumTitle,
-            hit.sourceName,
-        ]
-        .compactMap { value -> String? in
-            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return trimmed.isEmpty ? nil : trimmed
-        }
-        .joined(separator: " · ")
-    }
-
-    private func playServerSearchHit(_ hit: ServerSearchHit) {
-        let queue = visibleServerSearchHits.map(\.song)
-        let index = visibleServerSearchHits.firstIndex(where: { $0.id == hit.id }) ?? 0
-        addRecentSearch(searchText)
-        Task { await player.play(queue: queue.isEmpty ? [hit.song] : queue, startingAt: index) }
-    }
-
-    private func insertServerSearchHitNext(_ hit: ServerSearchHit) {
-        guard player.insertNextInQueue([hit.song]) != nil else { return }
-        QueueReceipt.announce(.next, systemImage: "text.line.first.and.arrowtriangle.forward")
-    }
-
-    private func appendServerSearchHitToQueue(_ hit: ServerSearchHit) {
-        player.appendToQueue([hit.song])
-        QueueReceipt.announce(.last, systemImage: "text.line.last.and.arrowtriangle.forward")
     }
 
     @ViewBuilder
@@ -4605,7 +4395,7 @@ struct SearchView: View {
                 Button {
                     likeAppleMusicSong(song)
                 } label: {
-                    Label(String(localized: "a11y_like"), systemImage: "heart")
+                    Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
                 }
                 Button {
                     addAppleMusicSongToLibrary(song)
@@ -4784,7 +4574,7 @@ struct SearchView: View {
         appleMusic.search(query: query)
     }
 
-    private func performServerSearch(query: String) {
+    func performServerSearch(query: String) {
         guard serverSearchActive else {
             serverSearch.clear()
             return
@@ -5469,7 +5259,7 @@ struct SearchView: View {
                 library.likeSongs(songs.map(\.id))
             } label: {
                 Label(String(format: String(localized: allLiked ? "search_all_songs_liked_format" : "search_like_all_songs_format"), songs.count),
-                      systemImage: allLiked ? "heart.fill" : "heart")
+                      systemImage: LikeSymbolStyle.current.symbol(isLiked: allLiked))
             }
             .disabled(allLiked)
             Button {
@@ -5589,7 +5379,7 @@ struct SearchView: View {
         recentSearches = SearchHistoryStore.load()
     }
 
-    private func addRecentSearch(_ query: String) {
+    func addRecentSearch(_ query: String) {
         SearchHistoryStore.record(query)
     }
 

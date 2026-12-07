@@ -16,6 +16,8 @@ public struct Album: Codable, Identifiable, Hashable, Sendable {
     public var songCount: Int
     public var totalDuration: TimeInterval
     public var sourceID: String?
+    /// 专辑版本(豪华版、黑胶版……,见 `AlbumVersionPolicy`);显示用 `displayTitle`。没有版本为 nil。
+    public var version: String?
 
     public init(
         id: String,
@@ -28,7 +30,8 @@ public struct Album: Codable, Identifiable, Hashable, Sendable {
         coverArtPath: String? = nil,
         songCount: Int = 0,
         totalDuration: TimeInterval = 0,
-        sourceID: String? = nil
+        sourceID: String? = nil,
+        version: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -41,6 +44,7 @@ public struct Album: Codable, Identifiable, Hashable, Sendable {
         self.songCount = songCount
         self.totalDuration = totalDuration
         self.sourceID = sourceID
+        self.version = version
     }
 }
 

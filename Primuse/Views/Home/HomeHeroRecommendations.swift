@@ -240,8 +240,8 @@ struct HomeHeroRecommendationSection: View {
                             ForEach(Array(albums.enumerated()), id: \.element.id) { index, album in
                                 NavigationLink(value: HomeHeroRecommendationDestination.albums) {
                                     HomeHeroRecommendationCard(
-                                        metrics: metrics, songs: Array(catalog.albums.songs(ofAlbum: album.id, preview: isInteractive ? nil : previewSongs).prefix(appearance.cover == .collage ? 4 : 1)),
-                                        title: album.title, subtitle: album.artistName ?? "",
+                                        metrics: metrics, songs: Array(catalog.albums.songs(ofAlbum: album.id, preview: isInteractive ? nil : previewSongs).prefix(appearance.cover.artworkCount(isSongCollection: false))),
+                                        title: album.displayTitle, subtitle: album.artistName ?? "",
                                         appearance: appearance, medium: style == .medium,
                                         focused: focused(index, count: albums.count)
                                     )
@@ -467,10 +467,9 @@ struct HomeHeroRecommendationCard: View {
         }
     }
 
-    /// 卡上铺哪几张封面:选了四格拼贴,或者歌曲集合卡「自动」时,凑得齐四张就无缝铺成 2×2;其余只铺第一张。
+    /// 卡上铺哪几张封面(见 `HomeHeroCoverStyle.artworkCount`),凑得齐四张就无缝铺成 2×2。
     private var artworkSongs: [Song] {
-        let collage = appearance.cover == .collage || (appearance.cover == .automatic && theme != nil)
-        return collage ? songs : Array(songs.prefix(1))
+        Array(songs.prefix(appearance.cover.artworkCount(isSongCollection: theme != nil)))
     }
 
     /// 竖屏封面铺满整张卡、底下那层看不见的时候。没有封面文件名、也没读到取色的歌当作没有封面。
@@ -481,7 +480,7 @@ struct HomeHeroRecommendationCard: View {
             return false
         case .photo where appearance.photo != nil:
             return true
-        case .automatic, .collage, .photo:
+        case .automatic, .firstSong, .collage, .photo:
             return firstHasArtwork || songs.first?.coverArtFileName?.isEmpty == false
         }
     }
@@ -658,12 +657,12 @@ struct HomeHeroCoverWallSection: View {
             }
             .frame(width: metrics.contentWidth, height: metrics.contentHeight, alignment: .topLeading)
             .rotationEffect(.degrees(-HomeHeroCoverWallMetrics.tiltDegrees))
-            .frame(width: metrics.cardWidth, height: metrics.cardHeight)
+            .homeHeroCoverWallCardFrame(metrics)
             .accessibilityHidden(true)
             HomeHeroCoverWallVignette(metrics: metrics)
             titleBlock(count: count)
         }
-        .frame(width: metrics.cardWidth, height: metrics.cardHeight)
+        .homeHeroCoverWallCardFrame(metrics)
         .background(Color.black)
         .clipShape(shape)
         // 斜出卡片外面、被裁掉的那些封面不接点按,点不到下面别的区块。
@@ -845,7 +844,7 @@ private struct HomeHeroCoverWallRow: View, Equatable {
         guard queue.indices.contains(index) else { return }
         let songs = queue
         player.shuffleEnabled = false
-        Task { await player.play(queue: songs, startingAt: index) }
+        Task { await player.play(queue: songs, startingAt: index, startsAtChosenSong: true) }
     }
 }
 
@@ -1083,7 +1082,7 @@ struct HomeHeroRecommendationDetail: View {
     private func play(_ songs: [Song], startingAt index: Int) {
         guard songs.indices.contains(index) else { return }
         player.shuffleEnabled = false
-        Task { await player.play(queue: songs, startingAt: index) }
+        Task { await player.play(queue: songs, startingAt: index, startsAtChosenSong: true) }
     }
 }
 #endif

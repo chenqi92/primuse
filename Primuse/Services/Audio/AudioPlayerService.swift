@@ -272,425 +272,6 @@ struct QueuePresentationEntry: Sendable, Identifiable {
     }
 }
 
-#if os(macOS)
-/// Immutable snapshot handed off by `AudioPlayerService` off-main to App Group widget storage.
-struct MacWidgetPlaybackPublishRequest: Sendable {
-    let currentSong: Song?
-    let artistDisplayName: String?
-    let isPlaying: Bool
-    let sampledAt: Date
-    let currentTime: TimeInterval
-    let duration: TimeInterval
-    // crash-pattern: allow song-id-collection-property active playback queue window IDs bounded by QueueWindowPolicy.windowLimit
-    let queueSongIDs: [String]
-    let playbackKind: PlaybackKind
-    let radioStationID: String?
-    let repeatMode: RepeatMode
-    let isLiked: Bool?
-    let spokenWord: SpokenWordPlaybackInfo?
-    let listeningSpace: ListeningSpace?
-    /// 在主线程上发出时的先后编号（见 `MacWidgetPlaybackPublisher.nextSequence()`）。
-    var sequence: UInt64 = 0
-}
-
-/// Serial, latest-wins widget publisher for macOS.
-///
-/// The detached worker owns every potentially blocking App Group operation.
-/// While it is running, new progress events replace `pending` instead of
-/// spawning more writers. If macOS stalls one filesystem call, the player UI
-/// remains responsive and the pending memory footprint stays bounded to one
-/// snapshot.
-actor MacWidgetPlaybackPublisher {
-    static let shared = MacWidgetPlaybackPublisher()
-
-    struct PublicationContext: Sendable {
-        let lastCoverKey: String?
-        let lastTimelineSignature: String?
-        let albumCoverContents: [String: String]
-        var appleMusicArtwork: Data? = nil
-    }
-
-    struct PublicationResult: Sendable {
-        let lastCoverKey: String?
-        let lastTimelineSignature: String?
-        let albumCoverContents: [String: String]
-        var needsAppleMusicArtwork = false
-    }
-
-    private var pending: MacWidgetPlaybackPublishRequest?
-    private var latestRequest: MacWidgetPlaybackPublishRequest?
-    private var workerTask: Task<Void, Never>?
-    private var artworkTask: Task<Void, Never>?
-    private var artworkIdentity: String?
-    private var artworkGeneration: UInt = 0
-    private var appleMusicArtwork: Data?
-    private var nextArtworkAttempt = Date.distantPast
-    /// 这首歌取官方封面已经失败了几次；换歌清零。
-    private var artworkFailures = 0
-    /// 取不到时定好的下一次重取。以前要等下一次播放状态变化才会再试。
-    private var artworkRetryTask: Task<Void, Never>?
-    private var lastCoverKey: String?
-    private var lastTimelineSignature: String?
-    /// 同 iOS 的 `widgetAlbumCoverContents`。
-    private var albumCoverContents: [String: String] = [:]
-    private let publication: @Sendable (MacWidgetPlaybackPublishRequest, PublicationContext) -> PublicationResult
-    private let loadArtwork: @Sendable (Song) async -> Data?
-
-    init(
-        publication: @escaping @Sendable (MacWidgetPlaybackPublishRequest, PublicationContext) -> PublicationResult = {
-            MacWidgetPlaybackPublisher.publish($0, context: $1)
-        },
-        loadArtwork: @escaping @Sendable (Song) async -> Data? = { song in
-            await MacWidgetPlaybackPublisher.appleMusicArtworkData(for: song)
-        }
-    ) {
-        self.publication = publication
-        self.loadArtwork = loadArtwork
-    }
-
-    @MainActor
-    private static func appleMusicArtworkData(for song: Song) async -> Data? {
-        await AppleMusicSongArtwork.image(for: song, pixelSize: 600, mirrorsIntoSongCache: false)?.tiffRepresentation
-    }
-
-    @MainActor private static var sequenceCounter: UInt64 = 0
-
-    /// 发布请求在主线程上编号。几个请求各自 `Task { await enqueue }` 进来，先后不保证，
-    /// 晚到的旧请求（上一首歌）不能把新的盖掉。
-    @MainActor
-    static func nextSequence() -> UInt64 {
-        sequenceCounter &+= 1
-        return sequenceCounter
-    }
-
-    func enqueue(_ request: MacWidgetPlaybackPublishRequest) {
-        guard WidgetCoverPublishPolicy.accepts(sequence: request.sequence, after: latestRequest?.sequence) else {
-            pdiag("[WidgetCover] drop stale request seq=\(request.sequence) latest=\(latestRequest?.sequence ?? 0)")
-            return
-        }
-        let identity = request.currentSong.map { "\($0.sourceID)|\($0.id)|\($0.filePath)|\($0.coverArtFileName ?? "")" }
-        if artworkIdentity != identity {
-            artworkTask?.cancel()
-            artworkTask = nil
-            artworkRetryTask?.cancel()
-            artworkRetryTask = nil
-            artworkGeneration &+= 1
-            artworkIdentity = identity
-            appleMusicArtwork = nil
-            nextArtworkAttempt = .distantPast
-            artworkFailures = 0
-        }
-        latestRequest = request
-        pending = request
-        guard workerTask == nil else { return }
-        workerTask = Task { [weak self] in
-            await self?.drain()
-        }
-    }
-
-    private func drain() async {
-        while let request = pending {
-            pending = nil
-            let context = PublicationContext(
-                lastCoverKey: lastCoverKey,
-                lastTimelineSignature: lastTimelineSignature,
-                albumCoverContents: albumCoverContents,
-                appleMusicArtwork: appleMusicArtwork
-            )
-            let publication = self.publication
-            let result = await Task.detached(priority: .utility) {
-                publication(request, context)
-            }.value
-            lastCoverKey = result.lastCoverKey
-            lastTimelineSignature = result.lastTimelineSignature
-            albumCoverContents = result.albumCoverContents
-            if result.needsAppleMusicArtwork, pending == nil,
-               artworkTask == nil, appleMusicArtwork == nil,
-               WidgetCoverPublishPolicy.retryDelay(afterFailures: artworkFailures) != nil,
-               Date().timeIntervalSinceReferenceDate >= nextArtworkAttempt.timeIntervalSinceReferenceDate,
-               let song = request.currentSong {
-                let generation = artworkGeneration
-                let loadArtwork = self.loadArtwork
-                // 取的过程中别再起第二个；失败后的间隔由 `artworkLoaded` 按次数定。
-                nextArtworkAttempt = Date().addingTimeInterval(30)
-                pdiag("[WidgetCover] apple music artwork attempt=\(artworkFailures + 1) song=\(song.id)")
-                artworkTask = Task { [weak self] in
-                    let data = await loadArtwork(song)
-                    await self?.artworkLoaded(data, generation: generation)
-                }
-            }
-        }
-        workerTask = nil
-    }
-
-    private func artworkLoaded(_ data: Data?, generation: UInt) {
-        guard generation == artworkGeneration else { return }
-        artworkTask = nil
-        guard let data else {
-            // 以前取不到就只能等下一次播放状态变化；整首歌没有别的变化时小组件一直没有封面。
-            artworkFailures += 1
-            guard let delay = WidgetCoverPublishPolicy.retryDelay(afterFailures: artworkFailures) else {
-                pdiag("[WidgetCover] apple music artwork gave up failures=\(artworkFailures)")
-                return
-            }
-            pdiag("[WidgetCover] apple music artwork failed failures=\(artworkFailures) retryIn=\(Int(delay))s")
-            nextArtworkAttempt = Date().addingTimeInterval(delay)
-            artworkRetryTask?.cancel()
-            artworkRetryTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled else { return }
-                await self?.retryArtwork(generation: generation)
-            }
-            return
-        }
-        guard let request = latestRequest else { return }
-        pdiag("[WidgetCover] apple music artwork loaded bytes=\(data.count)")
-        appleMusicArtwork = data
-        lastCoverKey = nil
-        enqueue(request)
-    }
-
-    private func retryArtwork(generation: UInt) {
-        artworkRetryTask = nil
-        guard generation == artworkGeneration, appleMusicArtwork == nil,
-              let request = latestRequest else { return }
-        // 重发一次同一份快照：封面还没写成，发布时会再要一次官方封面。
-        pending = request
-        guard workerTask == nil else { return }
-        workerTask = Task { [weak self] in
-            await self?.drain()
-        }
-    }
-
-    func waitForPendingPublication() async {
-        await workerTask?.value
-    }
-
-    nonisolated static func publish(
-        _ request: MacWidgetPlaybackPublishRequest,
-        context: PublicationContext
-    ) -> PublicationResult {
-        guard WidgetSettings.syncEnabled(),
-              WidgetSettings.widgetEnabled(PrimuseConstants.widgetNowPlayingEnabledKey) else {
-            PlaybackState.clear()
-            WidgetCenter.shared.reloadAllTimelines()
-            return PublicationResult(
-                lastCoverKey: nil,
-                lastTimelineSignature: nil,
-                albumCoverContents: context.albumCoverContents
-            )
-        }
-
-        let scope = WidgetSettings.sharedDataScope()
-        let recentAlbumsEnabled = scope.includesCover
-            && WidgetSettings.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey)
-        var coverName: String?
-        var recentAlbumsChanged = false
-        var nextCoverKey = context.lastCoverKey
-        var albumCoverContents = context.albumCoverContents
-        var needsAppleMusicArtwork = false
-
-        if !scope.includesCover {
-            clearSharedCovers()
-            nextCoverKey = nil
-            if WidgetSettings.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey),
-               !RecentAlbumsStore.load().isEmpty {
-                RecentAlbumsStore.clear()
-                recentAlbumsChanged = true
-            }
-        } else if let song = request.currentSong {
-            let sharedCoverName = "widget_cover.png"
-            // 有声内容在小组件里画成书封（整张封面垫模糊底），和 iOS 同一个判断。
-            let keepsWholeCover = request.spokenWord != nil && request.playbackKind != .liveRadio
-            let coverContent = WidgetBookCoverRenderer.coverContent(for: song)
-                ?? (context.appleMusicArtwork == nil ? nil : "appleMusic:\(song.filePath)")
-            let coverKey = WidgetBookCoverRenderer.coverKey(
-                songID: song.id,
-                keepsWholeCover: keepsWholeCover,
-                coverContent: coverContent
-            )
-            let needsRefresh = coverKey != context.lastCoverKey
-                || !sharedCoverExists(named: sharedCoverName)
-
-            if needsRefresh {
-                if writeCover(song: song, fileName: sharedCoverName, keepsWholeCover: keepsWholeCover,
-                              fallbackData: context.appleMusicArtwork) {
-                    coverName = sharedCoverName
-                    nextCoverKey = coverKey
-                } else {
-                    removeSharedCover(named: sharedCoverName)
-                    nextCoverKey = nil
-                    needsAppleMusicArtwork = song.sourceID == AppleMusicLibraryService.systemSourceID
-                }
-                pdiag("[WidgetCover] write song=\(song.id) content=\(coverContent ?? "-") ok=\(nextCoverKey != nil) appleMusic=\(context.appleMusicArtwork != nil)")
-
-                if recentAlbumsEnabled,
-                   let albumEntry = makeRecentAlbumEntry(
-                    for: song,
-                    artistName: request.artistDisplayName,
-                    listeningSpace: request.listeningSpace
-                   ) {
-                    if let albumCoverName = albumEntry.coverImageName,
-                       !sharedCoverExists(named: albumCoverName)
-                        || albumCoverContents[albumEntry.id] != coverContent,
-                       writeCover(song: song, fileName: albumCoverName, size: 200,
-                                  fallbackData: context.appleMusicArtwork) {
-                        albumCoverContents[albumEntry.id] = coverContent
-                    }
-                    RecentAlbumsStore.record(albumEntry)
-                    recentAlbumsChanged = true
-                }
-            } else {
-                coverName = sharedCoverName
-            }
-
-            if !recentAlbumsEnabled {
-                RecentAlbumsStore.clear()
-                recentAlbumsChanged = true
-            }
-        } else {
-            nextCoverKey = nil
-        }
-
-        let state = PlaybackState(
-            currentSongID: request.currentSong?.id,
-            songTitle: request.currentSong?.title,
-            artistName: request.artistDisplayName,
-            albumTitle: request.currentSong?.albumTitle,
-            fileFormat: request.currentSong.map { $0.codecFormat.displayName },
-            coverImageName: coverName,
-            isPlaying: request.isPlaying,
-            currentTime: scope.includesProgress ? request.currentTime : 0,
-            duration: scope.includesProgress ? request.duration : 0,
-            queueSongIDs: request.queueSongIDs,
-            playbackKind: request.playbackKind,
-            radioStationID: request.radioStationID,
-            repeatMode: request.repeatMode,
-            isLiked: request.isLiked,
-            updatedAt: request.sampledAt,
-            spokenWord: request.spokenWord.map { info in
-                // Book progress is progress: it goes with the scope that
-                // withholds the play head.
-                var info = info
-                if !scope.includesProgress {
-                    info.bookFraction = nil
-                    info.bookRemaining = nil
-                }
-                return info
-            }
-        )
-        state.save()
-
-        let signature = AudioPlayerService.widgetTimelineSignature(for: state) + "|" + (nextCoverKey ?? "")
-        if recentAlbumsChanged || signature != context.lastTimelineSignature {
-            WidgetCenter.shared.reloadAllTimelines()
-            pdiag("[WidgetCover] reload seq=\(request.sequence) song=\(request.currentSong?.id ?? "-") cover=\(coverName ?? "-") playing=\(request.isPlaying)")
-        }
-        WidgetRenderDiagnostics.logReceipts()
-        return PublicationResult(
-            lastCoverKey: nextCoverKey,
-            lastTimelineSignature: signature,
-            albumCoverContents: albumCoverContents,
-            needsAppleMusicArtwork: needsAppleMusicArtwork
-        )
-    }
-
-    private nonisolated static func writeCover(
-        song: Song,
-        fileName: String,
-        size: Int = 300,
-        keepsWholeCover: Bool = false,
-        fallbackData: Data? = nil
-    ) -> Bool {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
-        ) else { return false }
-
-        let store = MetadataAssetStore.shared
-        let coverData = store.displayCoverData(songID: song.id, reference: song.coverArtFileName) ?? fallbackData
-        guard let coverData,
-              let jpeg = squareJPEG(from: coverData, size: size, keepsWholeCover: keepsWholeCover) else {
-            return false
-        }
-
-        do {
-            try jpeg.write(
-                to: containerURL.appendingPathComponent(fileName),
-                options: .atomic
-            )
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    /// ImageIO/CoreGraphics are safe for background thumbnail work; using
-    /// NSImage drawing here would bring AppKit's main-thread assumptions back
-    /// into the detached publisher.
-    private nonisolated static func squareJPEG(from data: Data, size: Int, keepsWholeCover: Bool) -> Data? {
-        guard !ArtworkImageCompatibility.hasRedundantJPEGSampling(data) else { return nil }
-        return WidgetBookCoverRenderer.squareJPEG(
-            from: data,
-            pixelSize: size,
-            keepsWholeCover: keepsWholeCover
-        )
-    }
-
-    private nonisolated static func sharedCoverExists(named fileName: String) -> Bool {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
-        ) else { return false }
-        return FileManager.default.fileExists(
-            atPath: containerURL.appendingPathComponent(fileName).path
-        )
-    }
-
-    private nonisolated static func removeSharedCover(named fileName: String) {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
-        ) else { return }
-        try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(fileName))
-    }
-
-    private nonisolated static func clearSharedCovers() {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
-        ) else { return }
-        let fileManager = FileManager.default
-        try? fileManager.removeItem(at: containerURL.appendingPathComponent("widget_cover.png"))
-        guard let entries = try? fileManager.contentsOfDirectory(
-            at: containerURL,
-            includingPropertiesForKeys: nil
-        ) else { return }
-        for url in entries where url.lastPathComponent.hasPrefix("widget_album_") {
-            try? fileManager.removeItem(at: url)
-        }
-    }
-
-    private nonisolated static func makeRecentAlbumEntry(
-        for song: Song,
-        artistName: String?,
-        listeningSpace: ListeningSpace?
-    ) -> RecentAlbumEntry? {
-        guard let title = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !title.isEmpty else { return nil }
-        let artist = artistName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let baseKey = song.albumID ?? "\(song.sourceID)|\(title.lowercased())|\(artist.lowercased())"
-        let digest = SHA256.hash(data: Data(baseKey.utf8))
-        let key = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
-        return RecentAlbumEntry(
-            id: key,
-            title: title,
-            artistName: artist,
-            coverImageName: "widget_album_\(key).jpg",
-            albumID: song.albumID,
-            songID: song.id,
-            listeningSpace: listeningSpace == .radio ? nil : listeningSpace
-        )
-    }
-}
-#endif
-
 @MainActor
 @Observable
 final class AudioPlayerService {
@@ -893,6 +474,10 @@ final class AudioPlayerService {
         url: URL,
         streamEpoch: UInt64
     )?
+    /// 系统音乐库里这首自己导入的歌正由 Primuse 的 AVPlayer 直接播放文件, 不经 MusicKit。
+    var appleMusicImportedFilePlaybackSongID: String?
+    /// 这首导入的歌文件打不开过, 改回 MusicKit 播放。
+    @ObservationIgnored var appleMusicImportedFileRejectedSongID: String?
 
     /// Stored backing for the queue. Each entry pairs a Song with a
     /// stable UUID — see `QueueEntry`. Mutate via `setQueue`,
@@ -1443,6 +1028,7 @@ final class AudioPlayerService {
         musicSessionMemoryStore: MusicSessionMemoryStore = .shared,
         queueBookmarkStore: QueueBookmarkStore = .shared,
         mediaRemote: any MediaRemoteControlling = SystemMediaRemoteClient(),
+        audioEngine: AudioEngine = AudioEngine(),
         activateAudioSession: @escaping @MainActor (Bool) throws -> Void = {
             try AudioSessionManager.shared.requirePlaybackSession(reacquiringLocalRouteFocus: $0)
         }
@@ -1461,7 +1047,7 @@ final class AudioPlayerService {
             store: playbackSessionStore
         )
         self.activateAudioSession = activateAudioSession
-        audioEngine = AudioEngine()
+        self.audioEngine = audioEngine
         equalizerService = EqualizerService(audioEngine: audioEngine, outputMode: playbackSettings.outputMode)
         audioEffectsService = AudioEffectsService(audioEngine: audioEngine, settingsStore: playbackSettings)
         musicHapticsEngine = MusicHapticsEngine()
@@ -2498,12 +2084,14 @@ extension AudioPlayerService {
         }
     }
 
-    /// 当前 currentSong 是不是 Apple Music 来源 ── 一切跨 player 路由 (next /
-    /// previous / seek / togglePlayPause / 进度 / queue / repeat / shuffle) 都
-    /// 通过这个 flag 走系统侧 ApplicationMusicPlayer, 让 NowPlayingView 一份
-    /// 实现两套播放器通吃。
+    /// 当前 currentSong 是不是由 MusicKit 播放的 Apple Music 来源 ── 一切跨 player
+    /// 路由 (next / previous / seek / togglePlayPause / 进度 / queue / repeat / shuffle)
+    /// 都通过这个 flag 走系统侧 ApplicationMusicPlayer, 让 NowPlayingView 一份
+    /// 实现两套播放器通吃。Primuse 自己播放的导入文件不算。
     var isAppleMusicMode: Bool {
-        currentSong?.sourceID == AppleMusicLibraryService.systemSourceID
+        guard let song = currentSong else { return false }
+        return song.sourceID == AppleMusicLibraryService.systemSourceID
+            && song.id != appleMusicImportedFilePlaybackSongID
     }
 
     var isCastingMode: Bool { castingRenderer != nil }
@@ -4543,7 +4131,7 @@ extension AudioPlayerService {
         if !isAlreadyCurrent, !isMusicVideoModeEnabled {
             isMusicVideoModeEnabled = true
         }
-        await play(queueIDs: ids, startingAt: index, order: order, playableOnly: false, caller: caller, callerLine: callerLine)
+        await play(queueIDs: ids, startingAt: index, order: order, playableOnly: false, startsAtChosenSong: true, caller: caller, callerLine: callerLine)
         if isAlreadyCurrent, !isMusicVideoModeEnabled {
             await setMusicVideoModeEnabled(true)
         }
@@ -4827,15 +4415,20 @@ extension AudioPlayerService {
         for song: Song,
         url: URL,
         playID id: UUID,
-        sourceStreamEpoch: UInt64
+        sourceStreamEpoch: UInt64,
+        playsImportedLibraryFile: Bool = false,
+        openingPosition requestedOpeningPosition: TimeInterval? = nil
     ) async -> Bool {
         let requestedPlaybackRate = self.requestedPlaybackRate(for: song)
-        let nativePodcastAudio = prefersNativePodcastAudioPlayback(for: song, url: url)
-        guard nativePodcastAudio || abs(requestedPlaybackRate - 1) < 0.001 else { return false }
-        guard requestedPitchSemitones(for: song) == 0 else { return false }
-        guard !isKaraokeSessionActive else { return false }
+        let nativePodcastAudio = !playsImportedLibraryFile
+            && prefersNativePodcastAudioPlayback(for: song, url: url)
+        if !playsImportedLibraryFile {
+            guard nativePodcastAudio || abs(requestedPlaybackRate - 1) < 0.001 else { return false }
+            guard requestedPitchSemitones(for: song) == 0 else { return false }
+            guard !isKaraokeSessionActive else { return false }
+        }
         let profile: ISOBaseMediaAudioProfile?
-        if nativePodcastAudio {
+        if nativePodcastAudio || playsImportedLibraryFile {
             profile = nil
         } else {
             guard let preferred = await preferredSystemAudioProfile(for: song, url: url) else { return false }
@@ -4845,7 +4438,7 @@ extension AudioPlayerService {
               isLocalTransportStartAuthorized(
                 playID: id,
                 itemID: song.id,
-                trigger: "system-multichannel-audio-start"
+                trigger: playsImportedLibraryFile ? "apple-music-imported-file-start" : "system-multichannel-audio-start"
               ) else { return false }
 
         var loader: SystemAudioStreamingLoader?
@@ -4906,7 +4499,7 @@ extension AudioPlayerService {
         player.automaticallyWaitsToMinimizeStalling = true
         player.volume = audioEngine.userVolume
         player.defaultRate = requestedPlaybackRate
-        let openingPosition = nativePodcastAudio ? spokenWordOpeningPosition(for: song) : nil
+        let openingPosition = nativePodcastAudio ? spokenWordOpeningPosition(for: song) : requestedOpeningPosition
         if nativePodcastAudio { item.audioTimePitchAlgorithm = .timeDomain }
         if let openingPosition { Self.seekBeforeStart(player, to: openingPosition) }
         systemAudioPlayer = player
@@ -4926,6 +4519,8 @@ extension AudioPlayerService {
         configureMusicVideoObservers(for: player, playID: id)
         if let profile {
             plog("System multichannel audio: codec=\(profile.codecFourCC) channels=\(profile.channelCount) transport=AVPlayer")
+        } else if playsImportedLibraryFile {
+            plog("Apple Music imported file: transport=AVPlayer")
         } else {
             plog("Podcast video audio: transport=AVPlayer direct-stream")
         }
@@ -5005,6 +4600,16 @@ extension AudioPlayerService {
         if systemAudioUsesNativePodcastStream, let error {
             suspendPlaybackPreservingSelection(reason: "podcast-audio-stream-unavailable", resumeTime: resumeTime)
             showPlaybackError(error.localizedDescription, automaticallyDismiss: false)
+            return
+        }
+        if appleMusicImportedFilePlaybackSongID == fallback.song.id {
+            await handAppleMusicImportedFileToMusicKit(
+                fallback.song,
+                playID: id,
+                resumeTime: resumeTime,
+                shouldResume: shouldResume,
+                error: error
+            )
             return
         }
         plog(
@@ -5813,6 +5418,9 @@ extension AudioPlayerService {
                 expectedTicket: transportTicket
             ) else { return }
             stopMusicVideoPlayback(clearPlayer: true)
+            if await playAppleMusicImportedFileIfAvailable(song, playID: id, transportTicket: transportTicket) {
+                return
+            }
             await playAppleMusicSong(song, playID: id, transportTicket: transportTicket)
             return
         }
@@ -5821,7 +5429,7 @@ extension AudioPlayerService {
         // 本地 audioEngine。next/previous 走到这里时同样路由。
         if castingController != nil {
             stopMusicVideoPlayback(clearPlayer: true)
-            await castSong(song, expectedTicket: transportTicket)
+            await castSong(await backfillMissingServerCueWindow(for: song), expectedTicket: transportTicket)
             return
         }
 
@@ -5869,8 +5477,8 @@ extension AudioPlayerService {
         }
 
         do {
-            // 播客单集起播前现探音频文件的真实大小与最终地址,见 AudioPlayerService+Podcast。
-            let song = await preparePodcastEpisodeForPlayback(song)
+            // 起播前现探播客单集真实大小/地址，并按需补齐尚未定位的服务端 CUE 分轨时间线。
+            let song = await prepareSongBeforePlayback(song)
             // Traversal excludes known outages; directly selecting one of
             // those entries retries its source without rebuilding the queue.
             // A prepared start checked its source while the previous song
@@ -6021,6 +5629,99 @@ extension AudioPlayerService {
         }
     }
 
+    /// 系统音乐库里这首歌交给 MusicKit 播放。用户自己导入的文件由 Primuse 播放,
+    /// 投屏时或这首的文件刚打不开过除外。
+    func playsThroughMusicKit(_ song: Song) -> Bool {
+        guard song.sourceID == AppleMusicLibraryService.systemSourceID else { return false }
+        return castingController != nil
+            || appleMusicImportedFileRejectedSongID == song.id
+            || AppServices.shared.appleMusicLibrary.loadedImportedFilePlaybackURL(for: song) == nil
+    }
+
+    /// 用户自己导入「音乐」资料库、不在云端也没有 DRM 的歌, 用 AVPlayer 直接播放文件。
+    /// 交给 MusicKit 时声音出自系统播放服务, 系统录屏录不到。返回 false 时交给 MusicKit。
+    private func playAppleMusicImportedFileIfAvailable(
+        _ song: Song,
+        playID id: UUID,
+        transportTicket: PlaybackAdvanceTicket
+    ) async -> Bool {
+        guard castingController == nil,
+              appleMusicImportedFileRejectedSongID != song.id,
+              let url = await AppServices.shared.appleMusicLibrary.importedFilePlaybackURL(for: song) else {
+            return false
+        }
+        guard isPendingTransportStartAuthorized(
+            playID: id,
+            itemID: song.id,
+            trigger: "apple-music-imported-file-handoff",
+            expectedTicket: transportTicket
+        ) else { return true }
+        if isAppleMusicMode
+            || activeAppleMusicRequestID != nil
+            || AppServices.shared.appleMusic.activePlaybackRequestID != nil {
+            appleMusicPlaybackTask?.cancel()
+            appleMusicPlaybackTask = nil
+            appleMusicTimeoutTask?.cancel()
+            appleMusicTimeoutTask = nil
+            activeAppleMusicRequestID = nil
+            stopAppleMusicMirror()
+            AppServices.shared.appleMusic.stopAppleMusic()
+        }
+        isPrimuseManagingAppleMusicQueue = false
+        decodingTask?.cancel(); decodingTask = nil
+        cancelGaplessTasks()
+        cancelCrossfadeAttempt()
+        audioEngine.stopPlayback()
+        hasPreparedLocalPlayback = false
+        stopTimeUpdater()
+        appleMusicImportedFilePlaybackSongID = song.id
+        stageTrackPlaybackStart(song)
+        var openingPosition: TimeInterval?
+        if let restored = pendingAppleMusicRestoredPosition, restored.songID == song.id {
+            openingPosition = restored.time
+            pendingAppleMusicRestoredPosition = nil
+        }
+        if await startSystemAudioPlaybackIfPreferred(
+            for: song,
+            url: url,
+            playID: id,
+            sourceStreamEpoch: 0,
+            playsImportedLibraryFile: true,
+            openingPosition: openingPosition
+        ) {
+            return true
+        }
+        guard playID == id else { return true }
+        appleMusicImportedFilePlaybackSongID = nil
+        if let openingPosition { pendingAppleMusicRestoredPosition = (song.id, openingPosition) }
+        return false
+    }
+
+    /// 导入的文件打不开时这首改回 MusicKit 播放, 从刚才的位置接着放。
+    private func handAppleMusicImportedFileToMusicKit(
+        _ song: Song,
+        playID id: UUID,
+        resumeTime: TimeInterval,
+        shouldResume: Bool,
+        error: Error?
+    ) async {
+        plog(
+            "Apple Music imported file unavailable; using MusicKit at "
+                + "\(String(format: "%.2f", resumeTime))s: \(error?.localizedDescription ?? "-")"
+        )
+        stopMusicVideoPlayback(clearPlayer: true)
+        appleMusicImportedFileRejectedSongID = song.id
+        appleMusicImportedFilePlaybackSongID = nil
+        if resumeTime > 0 { pendingAppleMusicRestoredPosition = (song.id, resumeTime) }
+        currentTime = resumeTime
+        isLoading = false
+        isPlaying = false
+        updateNowPlayingInfo()
+        updatePlaybackState()
+        guard shouldResume, playID == id, currentSong?.id == song.id else { return }
+        await play(song: song, caller: "AppleMusicImportedFileFallback")
+    }
+
     /// Apple Music 歌路由 — 把 Primuse 自家播放器停掉, 让 AppleMusicLibraryService
     /// 通过 ApplicationMusicPlayer 接手 DRM 流播放。currentSong **保留**为这首
     /// Apple Music 歌, 让 NowPlayingView / MiniPlayer 复用同一份实现; mirror
@@ -6038,6 +5739,7 @@ extension AudioPlayerService {
         hasPreparedLocalPlayback = false
         stopTimeUpdater()
         stopMusicVideoPlayback(clearPlayer: true)
+        appleMusicImportedFilePlaybackSongID = nil
         let appleMusic = AppServices.shared.appleMusic
         appleMusicPlaybackTask?.cancel()
         appleMusicPlaybackTask = nil
@@ -6092,7 +5794,7 @@ extension AudioPlayerService {
         // Capture before starting the mirror: its immediate first sync may
         // still contain the previous MusicKit queue.
         let managedQueue = isPrimuseManagingAppleMusicQueue ? appleMusicQueueProjection() : nil
-        let queueContext = queue.filter { $0.sourceID == AppleMusicLibraryService.systemSourceID }
+        let queueContext = queue.filter { playsThroughMusicKit($0) }
         startAppleMusicMirror(requestID: id)
         let appleMusicLibrary = AppServices.shared.appleMusicLibrary
 
@@ -6175,7 +5877,7 @@ extension AudioPlayerService {
         let traversal = (usesManagedShuffleOrder ? shuffledIndices : Array(queueEntries.indices))
             .filter { queueEntries.indices.contains($0) && isSongAvailableForNewPlayback(queueEntries[$0].song) }
         var indices = PlaybackQueueSegmentPolicy.indices(traversal: traversal, currentIndex: currentIndex) {
-            queueEntries[$0].song.sourceID == AppleMusicLibraryService.systemSourceID
+            playsThroughMusicKit(queueEntries[$0].song)
         }
         guard let startIndex = indices.firstIndex(of: currentIndex) else { return nil }
         var nativeRepeat = repeatMode == .all && indices.count != traversal.count ? .off : repeatMode
@@ -6236,7 +5938,7 @@ extension AudioPlayerService {
         // AppleMusicService 再核对一遍。镜像还没收养系统自己换的歌时当前条对不上, 也交给重装。
         guard currentEntry.song.id == currentSong?.id,
               appleMusic.nowPlayingQueueEntryID == currentEntry.id,
-              targetEntry.song.sourceID == AppleMusicLibraryService.systemSourceID,
+              playsThroughMusicKit(targetEntry.song),
               let projection = appleMusicQueueProjection(),
               AppleMusicManagedSkipPolicy.canSkipNatively(
                 entryIDs: projection.entries.map { Optional($0.id) },
@@ -6829,7 +6531,7 @@ extension AudioPlayerService {
                 throw AudioDecoderError.decodingFailed("Audio engine not ready")
             }
 
-            try audioEngine.start()
+            try startOutputEngine(dsdMode: activeDSDMode)
 
             // Reset volume immediately; apply ReplayGain asynchronously after playback starts
             audioEngine.resetPlayerVolume()
@@ -6936,10 +6638,9 @@ extension AudioPlayerService {
                     )
                     return
                 }
-                if let inputSource = await makeHTTPStreamingInputSource(
-                    for: song,
-                    url: url,
-                    sourceStreamEpoch: sourceStreamEpoch
+                let bypassesRange = ExternalProgressiveStreamPolicy.shouldBypassHTTPRangePlayback(song: song)
+                if !bypassesRange, let inputSource = await makeHTTPStreamingInputSource(
+                    for: song, url: url, sourceStreamEpoch: sourceStreamEpoch
                 ) {
                     logPlayStage("input-source-ready", playID: id)
                     plog("▶️ Decoder: HTTPRangePlaybackSource (reason: scheme=\(url.scheme ?? "?"), range-based HTTP streaming) cache=\(playbackSettings.audioCacheEnabled) outputFormat: sr=\(outputFormat.sampleRate) ch=\(outputFormat.channelCount)")
@@ -6953,7 +6654,7 @@ extension AudioPlayerService {
                         onDecoderOpened: offMainPlayStageLogger("decoder-opened", playID: id),
                         lengthCanWait: song.duration > 0
                     )
-                } else if song.fileSize > 0 {
+                } else if song.fileSize > 0, !bypassesRange {
                     guard playID == id else { return }
                     plog("⚠️ HTTP range cache admission denied for known-size media; refusing unreserved full download")
                     showPlaybackError(String(localized: "offline_download_failed"))
@@ -6966,7 +6667,7 @@ extension AudioPlayerService {
                     // for EOF before decoding, which leaves the sender stuck
                     // on loading. Let AVFoundation open the remote asset
                     // progressively before trying the legacy full download.
-                    plog("▶️ Decoder: AVAssetReader (reason: DLNA URL has no range/fileSize, progressive remote fallback) outputFormat: sr=\(outputFormat.sampleRate) ch=\(outputFormat.channelCount)")
+                    plog("▶️ Decoder: AVAssetReader (reason: \(isDLNACast(song) ? "DLNA" : "podcast") URL has no range/fileSize, progressive remote fallback) outputFormat: sr=\(outputFormat.sampleRate) ch=\(outputFormat.channelCount)")
                     await playWithFallbackDecoder(
                         song: song,
                         url: url,
@@ -7507,10 +7208,8 @@ extension AudioPlayerService {
                 error: error
             ) == .preserveCurrentItem {
                 plog("⏸️ Playback preparation unavailable; keeping '\(song.title)': \(error)")
-                suspendPlaybackPreservingSelection(
-                    reason: "playback-preparation-unavailable",
-                    resumeTime: currentTime
-                )
+                suspendPlaybackPreservingSelection(reason: "playback-preparation-unavailable", resumeTime: currentTime)
+                if error is PlaybackAudioSessionFailure { showAudioOutputUnavailable() }
                 return
             }
             plog("⚠️ Playback error for '\(song.title)': \(error.localizedDescription)")
@@ -8340,7 +8039,7 @@ extension AudioPlayerService {
                   ) else {
                 return nil
             }
-            rawStream = nativeDecoder.decode(from: inputSource, outputFormat: outputFormat, startingAt: startingAt, onResolveSourceLength: onResolveLength)
+            rawStream = nativeDecoder.decode(from: inputSource, outputFormat: outputFormat, startingAt: startingAt, onResolveSourceLength: onResolveLength, lengthCanWait: song.duration > 0)
             return rawStream.map { transitionPreparedStream($0, for: song, sourceStartTime: sliceStart) }
         }
         if url.scheme == "http" || url.scheme == "https" {
@@ -8376,7 +8075,7 @@ extension AudioPlayerService {
                 url: url,
                 sourceStreamEpoch: sourceStreamEpoch
             ) {
-                rawStream = nativeDecoder.decode(from: inputSource, outputFormat: outputFormat, startingAt: startingAt, onResolveSourceLength: onResolveLength)
+                rawStream = nativeDecoder.decode(from: inputSource, outputFormat: outputFormat, startingAt: startingAt, onResolveSourceLength: onResolveLength, lengthCanWait: song.duration > 0)
                 return rawStream.map { transitionPreparedStream($0, for: song, sourceStartTime: sliceStart) }
             }
             return nil
@@ -8528,10 +8227,8 @@ extension AudioPlayerService {
         sourceStreamEpoch: UInt64,
         readAheadSuspended: Bool = false
     ) async -> InputSource? {
-        // 兜底: 服务端转码流的长度与 song.fileSize 无关, 一旦按它做 Range
-        // 就会读越界, 还会把转码字节写进原文件的持久缓存。调用方本来都在
-        // 更早处分流了, 这里是最后一道闸。
-        guard !SourceManager.isTranscodedStreamURL(url) else { return nil }
+        guard !SourceManager.isTranscodedStreamURL(url),
+              !ExternalProgressiveStreamPolicy.shouldBypassHTTPRangePlayback(song: song) else { return nil }
         guard song.fileSize > 0,
               url.scheme == "http" || url.scheme == "https",
               CloudPlaybackSource.isStreamEpochTicketCurrent(
@@ -8624,7 +8321,8 @@ extension AudioPlayerService {
             // 按网络转码的流走「整曲下载后解码」, 这里必须报同一种 ——
             // gapless / crossfade 的准入是按这个返回值判的, 报错种类会让它们
             // 拿一条根本不会被这么解码的流去做准备。
-            if SourceManager.isAdaptiveTranscodedStreamURL(url) { return .streaming }
+            if SourceManager.isAdaptiveTranscodedStreamURL(url)
+                || ExternalProgressiveStreamPolicy.shouldBypassHTTPRangePlayback(song: song) { return .streaming }
             if SourceManager.isTranscodedStreamURL(url) { return .assetReader }
             return song.fileSize > 0 ? .httpStream : .streaming
         }
@@ -8633,7 +8331,7 @@ extension AudioPlayerService {
 
     func usesFFmpegDecoder(for song: Song, url: URL) async -> Bool {
         // 离线副本的 AAC / MP3 / Opus 均走原生解码，不沿用原文件的格式。
-        if OfflineCompactArtifact.isCompactURL(url) { return false }
+        if OfflineCompactArtifact.isCompactURL(url) || url.deletingLastPathComponent().lastPathComponent == AdaptiveStreamQualityPolicy.transcodeCacheDirectoryName { return false }
         // Persisted format knowledge is authoritative and avoids re-reading a
         // dead mount merely to rediscover DTS-CD content.
         if FileFormatRouter.decoder(for: song.fileFormat) is FFmpegAudioDecoder {
@@ -8646,7 +8344,7 @@ extension AudioPlayerService {
         return await ffmpegCanDecodeOffMain(url)
     }
 
-    private func probeRemoteWAVPayload(
+    func probeRemoteWAVPayload(
         for song: Song,
         playbackURL: URL
     ) async -> RemoteWAVPlaybackPolicy.ProbeOutcome {
@@ -8741,6 +8439,7 @@ extension AudioPlayerService {
                 if rank < iCloudPrefetchLimit { await requestICloudDownloadForUpcomingLocalSong(song) }
                 if sourceManager?.cachedPlaybackURL(for: song) != nil { continue }
                 if sourceManager?.isSourceManuallyOffline(song.sourceID) == true { continue }
+                if ExternalProgressiveStreamPolicy.shouldSuppressSpeculativeRangePrewarm(song: song) { continue }
                 plog("⏩ Prefetching queued song #\(rank + 1): \(song.title)")
                 await sourceManager?.cacheForUpcomingPlayback(
                     song: song,

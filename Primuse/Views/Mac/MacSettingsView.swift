@@ -11,7 +11,7 @@ import PrimuseKit
 /// system as the design instead of embedding the older grouped Forms.
 enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
     case playback, storage, equalizer, effects, keyboard, theme
-    case scrape, artists, lyrics, appleMusic, scrobble, comments, intelligence, widgets, cloud, deleted, ssl, siri, about
+    case scrape, artists, lyrics, appleMusic, scrobble, intelligence, widgets, cloud, deleted, ssl, siri, about
 
     var id: String { rawValue }
 
@@ -27,7 +27,6 @@ enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .lyrics: return String(localized: "lyrics_settings_title")
         case .appleMusic: return "Apple Music"
         case .scrobble: return SettingsPage.scrobble.title
-        case .comments: return SettingsPage.comments.title
         case .intelligence: return String(localized: "ai_settings_title")
         case .widgets: return Lz("Widgets")
         case .cloud: return "iCloud"
@@ -51,7 +50,6 @@ enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .lyrics: return "character.bubble"
         case .appleMusic: return "music.note"
         case .scrobble: return "waveform.path.ecg"
-        case .comments: return "bubble.left.and.text.bubble.right"
         case .intelligence: return "sparkles"
         case .widgets: return "rectangle.grid.2x2"
         case .cloud: return "icloud"
@@ -75,7 +73,6 @@ enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .lyrics: return "ST-05"
         case .appleMusic: return "ST-06"
         case .scrobble: return "ST-17"
-        case .comments: return "ST-18"
         case .intelligence: return "ST-14"
         case .widgets: return "ST-07"
         case .cloud: return "ST-08"
@@ -133,7 +130,6 @@ extension SettingsPage {
         case .lyrics, .transcription: .lyrics
         case .appleMusic: .appleMusic
         case .scrobble: .scrobble
-        case .comments: .comments
         case .intelligence: .intelligence
         case .widgets: .widgets
         case .cloud: .cloud
@@ -160,7 +156,6 @@ private extension MacSettingsTab {
         case .lyrics: .lyrics
         case .appleMusic: .appleMusic
         case .scrobble: .scrobble
-        case .comments: .comments
         case .intelligence: .intelligence
         case .widgets: .widgets
         case .cloud: .cloud
@@ -410,8 +405,6 @@ struct MacSettingsView: View {
             MacSTAppleMusicView()
         case .scrobble:
             ScrobbleSettingsView()
-        case .comments:
-            CommentAPIServersView()
         case .intelligence:
             MacSTIntelligenceView()
         case .widgets:
@@ -535,7 +528,7 @@ private struct MacSTStorageView: View {
                         MacSTRow(
                             String(localized: "audio_cache_quarantine"),
                             hint: String(localized: "audio_cache_quarantine_footer"),
-                            hintLineLimit: 3
+                            hintLineLimit: 4
                         ) {
                             cacheSizeLabel(quarantinedCacheBytes)
                             MacSTButton(title: String(localized: "clear_cache")) {
@@ -2978,7 +2971,7 @@ private struct MacSTInfoText: View {
 
 // MARK: - ST-01 Playback
 
-/// 有声内容里的智能速度、语音增强(REQ-174),另起一个视图,不加深播放设置页的类型。
+/// 有声内容里的智能速度、语音增强(REQ-174)与音量增益,另起一个视图,不加深播放设置页的类型。
 private struct MacSpokenWordListeningAidRows: View {
     @Environment(PlaybackSettingsStore.self) private var store
 
@@ -3000,6 +2993,7 @@ private struct MacSpokenWordListeningAidRows: View {
             MacSTToggle(isOn: $s.spokenWordVoiceBoostEnabled)
         }
         .settingsAnchor("playback.spokenWordVoiceBoost")
+        MacSpokenWordGainSettingsRow()
     }
 }
 
@@ -3284,6 +3278,7 @@ private struct MacSTPlaybackView: View {
                     )
                 }
                 .settingsAnchor("playback.medley")
+                MacMedleyListeningRecordRow()
                 MacSTRow(
                     String(localized: "medley_prefers_playback_range"),
                     hint: String(localized: "medley_prefers_playback_range_hint"),
@@ -3296,10 +3291,7 @@ private struct MacSTPlaybackView: View {
                     hint: String(localized: "medley_data_prompt_hint"),
                     hintLineLimit: 2
                 ) {
-                    MacSTToggle(isOn: Binding(
-                        snapshot: !medleyDataPromptDisabled,
-                        set: { medleyDataPromptDisabled = !$0 }
-                    ))
+                    MacSTToggle(isOn: Binding(snapshot: !medleyDataPromptDisabled, set: { medleyDataPromptDisabled = !$0 }))
                 }
             }
         }
@@ -4173,6 +4165,7 @@ private struct MacSTScrapingView: View {
     @AppStorage(EmbeddedCoverPolicy.modeDefaultsKey) private var coverEmbeddingModeRaw = ""
     @State private var pendingCoverEmbeddingMode: CoverEmbeddingMode?
     @State private var showLyricsServersSheet = false
+    @State private var showOpenSubsonicServersSheet = false
     @State private var libraryTidySongs: BatchSongSelection?
     @State private var showsPendingWritebacks = false
     @State private var showsScrapeRules = false
@@ -4201,7 +4194,9 @@ private struct MacSTScrapingView: View {
                             scraperSettings.reorderSources(fromOffsets: offsets, toOffset: destination)
                         },
                         remove: { scraperSettings.removeCustomSource(id: source.id) },
-                        configure: source.type == .lyricsServer ? { showLyricsServersSheet = true } : nil
+                        configure: source.type == .lyricsServer
+                            ? { showLyricsServersSheet = true }
+                            : (source.type == .openSubsonic ? { showOpenSubsonicServersSheet = true } : nil)
                     )
                 }
             }
@@ -4230,12 +4225,10 @@ private struct MacSTScrapingView: View {
         MacSTSection(String(localized: "scraper_options")) {
             MacSTGroup {
                 MacSTRow(Lz("Auto-Fetch Online Lyrics"), hint: Lz("When a song has no lyrics locally or in its source, ask the enabled lyrics sources once")) {
-                    MacSTToggle(isOn: Binding(
-                        snapshot: scraperSettings.autoFetchOnlineLyrics,
-                        set: { scraperSettings.autoFetchOnlineLyrics = $0 }
-                    ))
+                    MacSTToggle(isOn: Binding(snapshot: scraperSettings.autoFetchOnlineLyrics, set: { scraperSettings.autoFetchOnlineLyrics = $0 }))
                 }
                 .settingsAnchor("scraping.autoOnlineLyrics")
+                ArtistProfilesSettingsRow(settings: scraperSettings)
                 MacSTRow(Lz("Enabled Sources")) {
                     MacSTInfoText(text: "\(scraperSettings.enabledSources.count) / \(scraperSettings.sources.count)")
                     MacSTButton(title: Lz("Restore Defaults"), destructive: true) {
@@ -4414,6 +4407,9 @@ private struct MacSTScrapingView: View {
         }
         .sheet(isPresented: $showLyricsServersSheet) {
             MacLyricsAPIServersSheet(player: player) { showLyricsServersSheet = false }
+        }
+        .sheet(isPresented: $showOpenSubsonicServersSheet) {
+            OpenSubsonicScraperSettingsView { showOpenSubsonicServersSheet = false }
         }
         #if DEBUG
         .task {
@@ -5548,6 +5544,8 @@ private struct MacScraperSourceRow: View {
                 }
                 if source.type == .lyricsServer {
                     MacSTBadge(text: lyricsServerCountText, color: PMColor.textMuted)
+                } else if source.type == .openSubsonic {
+                    MacSTBadge(text: OpenSubsonicScraperStatusSummary.subtitle(), color: PMColor.textMuted)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -5558,7 +5556,7 @@ private struct MacScraperSourceRow: View {
                 }
             }
 
-            if source.type == .lyricsServer, configure != nil {
+            if (source.type == .lyricsServer || source.type == .openSubsonic), configure != nil {
                 MacSTButton(title: Lz("Configure"), systemImage: "slider.horizontal.3") { configure?() }
             } else if !source.type.isBuiltIn {
                 MacSTButton(title: Lz("Delete"), destructive: true, action: remove)
@@ -6087,7 +6085,7 @@ private struct MacSTLyricsView: View {
                     .settingsAnchor("lyrics.syllableGlow")
                     if LyricsAlignmentModel.isSystemSupported,
                        simulatesWordLyrics || WordLyricsAlignmentService.shared.modelState != .notDownloaded {
-                        MacSTRow(String(localized: "word_alignment_model_title")) {
+                        MacSTRow(String(localized: "word_alignment_model_title"), hint: WordLyricsAlignmentService.shared.modelState == .failed ? WordLyricsAlignmentService.shared.modelFailureReason : nil) {
                             wordAlignmentModelControl
                         }
                         .task { await WordLyricsAlignmentService.shared.refreshAvailability() }
@@ -7631,7 +7629,6 @@ private struct MacSTThemeView: View {
         }
         themeService.reloadCustomBackdrop()
     }
-    @AppStorage(QuickAccessCoverStyle.storageKey) private var quickAccessCoverStyle = QuickAccessCoverStyle.automatic
     @AppStorage(LibraryRowNumberPreferences.storageKey)
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @AppStorage(WidgetColorStyle.storageKey) private var widgetColorStyle = WidgetColorStyle.defaultValue
@@ -7988,9 +7985,7 @@ private struct MacSTThemeView: View {
         MacSTSection(String(localized: "player_appearance_title")) {
             MacSTGroup {
                 MacPlayerArtworkSettingsRows()
-                MacSTRow(
-                    String(localized: "player_animated_artwork")
-                ) {
+                MacSTRow(String(localized: "player_animated_artwork")) {
                     MacSTToggle(isOn: $animatedArtworkEnabled)
                         .accessibilityHint(Text("player_animated_artwork_description"))
                 }
@@ -8052,6 +8047,7 @@ private struct MacSTThemeView: View {
                         .accessibilityIdentifier("replayGain.badgeToggle")
                 }
                 .settingsAnchor("appearance.replayGainBadge")
+                MacRadioVoiceControlSettingsRow()
                 MacSTRow(
                     String(localized: "player_progress_style_title"),
                     hint: String(localized: "player_progress_style_footer")
@@ -8415,6 +8411,7 @@ private struct MacSTThemeView: View {
                 }
                 .pmAppearFade(.contentAppear)
             }
+            if showContinueListeningOnHome { MacHomeRecentlyPlayedFilterGroup() }
         }
 
         MacSTSection(String(localized: "library_display_settings_title")) {
@@ -8427,6 +8424,7 @@ private struct MacSTThemeView: View {
                     MacSTToggle(isOn: $ratingsAndCommentsEnabled)
                 }
                 .settingsAnchor("library.ratingsAndComments")
+                MacCommentServicesSettingsRow()
                 MacSTRow(
                     String(localized: "library_marks_write"),
                     hint: String(localized: "library_marks_footer")
@@ -8435,18 +8433,10 @@ private struct MacSTThemeView: View {
                 }
                 .settingsAnchor("library.marksWriteback")
                 MacSTRow(String(localized: "library_marks_write_comments")) {
-                    MacSTToggle(isOn: $marksCommentsWriteEnabled)
-                        .disabled(!marksWriteEnabled)
+                    MacSTToggle(isOn: $marksCommentsWriteEnabled).disabled(!marksWriteEnabled)
                 }
                 .settingsAnchor("library.marksComments")
-                MacSTRow(String(localized: "library_quick_access_cover_style")) {
-                    MacSTPicker(
-                        selection: $quickAccessCoverStyle,
-                        options: QuickAccessCoverStyle.allCases.map { ($0, $0.localizedTitle) }
-                    )
-                    .accessibilityHint(Text("library_quick_access_cover_description"))
-                }
-                .settingsAnchor("library.quickAccessCoverStyle")
+                MacLibraryIconSettingsRows()
                 MacSTRow(
                     String(localized: "library_default_flat_view")
                 ) {
@@ -10886,17 +10876,6 @@ private struct MacSTAboutView: View {
     }
 }
 
-extension View {
-    func macReadablePane(maxWidth: CGFloat = 860) -> some View {
-        self
-            .formStyle(.grouped)
-            .frame(maxWidth: maxWidth, maxHeight: .infinity, alignment: .top)
-            .padding(.horizontal, 28)
-            .padding(.vertical, 18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-}
-
 /// Playback suggestions, in the Mac settings' own row style.
 private struct MacSmartNudgeSettings: View {
     var body: some View {
@@ -10928,35 +10907,6 @@ private struct MacSmartNudgeSettings: View {
                     }
                 }
             }
-        }
-    }
-}
-
-/// 不喜欢的歌曲(#193):几首、点「管理」弹出清单撤销。和 iPhone「设置 › 播放」里那一项对应。
-private struct MacDislikedSongsSettings: View {
-    @Environment(MusicLibrary.self) private var library
-    @State private var showsList = false
-
-    var body: some View {
-        MacSTSection {
-            MacSTGroup {
-                MacSTRow(
-                    String(localized: "playlist_disliked_name"),
-                    hint: String(localized: "disliked_songs_footer"),
-                    hintLineLimit: 3,
-                    divider: false
-                ) {
-                    Text(verbatim: "\(library.dislikedSongs.count)")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    MacSTButton(title: String(localized: "disliked_songs_manage")) {
-                        showsList = true
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showsList) {
-            DislikedSongsView(showsDoneButton: true)
         }
     }
 }

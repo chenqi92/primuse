@@ -164,6 +164,7 @@ public struct SourceNetworkPathFingerprint: Hashable, Sendable {
     public var supportsDNS: Bool
     public var isExpensive: Bool
     public var isConstrained: Bool
+    public var localIPv4Addresses: Set<UInt32>
 
     public init(
         status: String,
@@ -174,7 +175,8 @@ public struct SourceNetworkPathFingerprint: Hashable, Sendable {
         isExpensive: Bool,
         isConstrained: Bool,
         usedInterfaceTypes: Set<NWInterface.InterfaceType> = [],
-        supportsDNS: Bool = true
+        supportsDNS: Bool = true,
+        localIPv4Addresses: Set<UInt32> = []
     ) {
         self.status = status
         self.interfaces = interfaces.sorted()
@@ -185,6 +187,7 @@ public struct SourceNetworkPathFingerprint: Hashable, Sendable {
         self.supportsDNS = supportsDNS
         self.isExpensive = isExpensive
         self.isConstrained = isConstrained
+        self.localIPv4Addresses = localIPv4Addresses
     }
 
     public static func transition(
@@ -269,6 +272,7 @@ public struct SourceInterfaceAddressSummary: Equatable, Sendable {
     public var hasRoutableIPv4: Bool
     public var hasGlobalIPv6: Bool
     public var hasUniqueLocalIPv6: Bool
+    public var routableIPv4Addresses: Set<UInt32>
 
     public init(
         isUp: Bool = true,
@@ -278,16 +282,18 @@ public struct SourceInterfaceAddressSummary: Equatable, Sendable {
         mtu: UInt32 = 1500,
         hasRoutableIPv4: Bool = false,
         hasGlobalIPv6: Bool = false,
-        hasUniqueLocalIPv6: Bool = false
+        hasUniqueLocalIPv6: Bool = false,
+        routableIPv4Addresses: Set<UInt32> = []
     ) {
         self.isUp = isUp
         self.isRunning = isRunning
         self.isLoopback = isLoopback
         self.isPointToPoint = isPointToPoint
         self.mtu = mtu
-        self.hasRoutableIPv4 = hasRoutableIPv4
+        self.hasRoutableIPv4 = hasRoutableIPv4 || !routableIPv4Addresses.isEmpty
         self.hasGlobalIPv6 = hasGlobalIPv6
         self.hasUniqueLocalIPv6 = hasUniqueLocalIPv6
+        self.routableIPv4Addresses = routableIPv4Addresses
     }
 
     public var hasRoutableAddress: Bool {
@@ -358,7 +364,10 @@ public struct SourceInterfaceAddressSummary: Equatable, Sendable {
                     let ipv4 = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
                         UInt32(bigEndian: $0.pointee.sin_addr.s_addr)
                     }
-                    if isRoutableIPv4(ipv4) { summary.hasRoutableIPv4 = true }
+                    if isRoutableIPv4(ipv4) {
+                        summary.hasRoutableIPv4 = true
+                        summary.routableIPv4Addresses.insert(ipv4)
+                    }
                 case AF_INET6:
                     let bytes = addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { ptr in
                         withUnsafeBytes(of: ptr.pointee.sin6_addr) { Array($0) }
@@ -589,6 +598,9 @@ public extension SourceNetworkPathFingerprint {
         case .requiresConnection: status = "requiresConnection"
         @unknown default: status = "unknown"
         }
+        let ipv4Set = Set(
+            path.availableInterfaces.flatMap { interfaceAddresses[$0.name]?.routableIPv4Addresses ?? [] }
+        )
         self.init(
             status: status,
             interfaces: Self.routableInterfaces(
@@ -602,7 +614,8 @@ public extension SourceNetworkPathFingerprint {
             isConstrained: path.isConstrained,
             usedInterfaceTypes: Set([NWInterface.InterfaceType.wifi, .wiredEthernet, .cellular, .other, .loopback]
                 .filter(path.usesInterfaceType)),
-            supportsDNS: path.supportsDNS
+            supportsDNS: path.supportsDNS,
+            localIPv4Addresses: ipv4Set
         )
     }
 

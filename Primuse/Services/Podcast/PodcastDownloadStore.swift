@@ -1,6 +1,10 @@
 import Foundation
 import PrimuseKit
 
+extension Notification.Name {
+    static let primusePodcastDownloadsDidChange = Notification.Name("primuse.podcastDownloadsDidChange")
+}
+
 /// 下载到本机的单集。和曲库的离线缓存是两套:那套按音乐源分目录、受源的缓存配额管,
 /// 单集不属于任何音乐源,所以单独放 `Application Support/Primuse/Podcasts/Downloads`,
 /// 不进 iCloud 备份。播放时有本机文件就直接放本机文件。
@@ -143,6 +147,7 @@ extension PodcastDownloadStore {
         guard let record = records.removeValue(forKey: episodeID) else { return }
         try? FileManager.default.removeItem(at: directory.appendingPathComponent(record.fileName))
         persist()
+        NotificationCenter.default.post(name: .primusePodcastDownloadsDidChange, object: nil)
     }
 
     /// `keeping` 里的单集不删(退订时正在放的那一集)。
@@ -240,6 +245,7 @@ extension PodcastDownloadStore {
             states.removeValue(forKey: episodeID)
             active.remove(episodeID)
             persist()
+            NotificationCenter.default.post(name: .primusePodcastDownloadsDidChange, object: nil)
             plog("🎙️ Podcast downloaded id=\(episodeID.suffix(8)) \(bytes / 1024)KB")
         } catch {
             fail(episodeID, error.localizedDescription)

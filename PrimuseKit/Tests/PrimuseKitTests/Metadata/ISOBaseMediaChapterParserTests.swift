@@ -197,6 +197,51 @@ struct ISOBaseMediaChapterParserTests {
         #expect(chapters.chapterIndex(at: 10) == nil)
         #expect(chapters.chapterIndex(at: 30) == 0)
     }
+
+    @Test("Rich chapters preserve artwork and filter unsafe external links")
+    func richChapterWebURLAndContentsPolicy() throws {
+        let artURL = try #require(URL(string: "https://cdn.example.com/ch1.jpg"))
+        let webURL = try #require(URL(string: "https://example.com/topic"))
+        let unsafeURL = try #require(URL(string: "javascript:alert(1)"))
+
+        let ch1 = PodcastChapter(start: 0, title: "Intro", url: webURL, imageURL: artURL).mediaChapter
+        let ch2 = PodcastChapter(start: 120, title: "Unsafe Link", url: unsafeURL, imageURL: nil).mediaChapter
+
+        #expect(ch1.webURL == webURL)
+        #expect(ch1.imageURL == artURL)
+        #expect(ch2.webURL == nil)
+
+        let rows = SpokenWordContentsPolicy.rows(
+            book: nil,
+            currentItemID: "ep-1",
+            currentItemTitle: "Episode 1",
+            position: 10,
+            duration: 600,
+            chapters: [ch1, ch2],
+            currentChapterIndex: 0
+        )
+        #expect(rows.count == 2)
+        #expect(rows[0].url == webURL)
+        #expect(rows[0].imageURL == artURL)
+        #expect(rows[1].url == nil)
+        #expect(rows[1].imageURL == nil)
+    }
+
+    @Test("embeddedChapters reads chapters from a local M4B file")
+    func embeddedChaptersFromLocalM4BFile() throws {
+        let data = mediaFile(moovChildren: udta(chpl(version: 1, entries: [
+            (0, "Opening"),
+            (600 * 10_000_000, "Chapter 1"),
+        ])))
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chapter-test-\(UUID().uuidString).m4b")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let parsed = MediaChapter.embeddedChapters(inLocalFile: url)
+        #expect(parsed.map(\.title) == ["Opening", "Chapter 1"])
+        #expect(parsed.map(\.startTime) == [0, 600])
+    }
 }
 
 // MARK: - Builders

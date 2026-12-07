@@ -9,37 +9,6 @@ import UIKit
 import AppKit
 #endif
 
-enum CloudSyncStatus: Equatable, Sendable {
-    case disabled
-    /// The running binary has no usable CloudKit entitlement (simulator,
-    /// linker-signed preview, or ad-hoc QA build). This is a build capability,
-    /// not an account or synchronization failure.
-    case unavailableInBuild
-    case idle
-    case syncing
-    case upToDate
-    case error(String)
-    case accountUnavailable(AccountUnavailableReason)
-    case quotaExceeded
-    case networkUnavailable
-}
-
-enum AccountUnavailableReason: Equatable, Sendable {
-    case noAccount
-    case restricted
-    case temporarilyUnavailable
-    case unknown
-
-    var localizedKey: LocalizedStringKey {
-        switch self {
-        case .noAccount: return "status_no_icloud_account"
-        case .restricted: return "status_icloud_restricted"
-        case .temporarilyUnavailable: return "status_icloud_temporarily_unavailable"
-        case .unknown: return "status_icloud_unknown"
-        }
-    }
-}
-
 private struct CloudSchemaNotDeployedSyncError: LocalizedError, Sendable {
     let gap: CloudSchemaDeploymentPolicy.Gap
 
@@ -86,7 +55,9 @@ final class CloudKitSyncService {
     private let scraperSettingsStore: ScraperSettingsStore
     private let libraryFavoritesStore: LibraryFavoritesStore
     private let lyricLineCommentsStore: LyricLineCommentStore
+    let userLyricsSyncStore: UserLyricsSyncStore
     private var pendingLyricCommentMerges: [String: LyricLineCommentSyncRecord] = [:]
+    var pendingUserLyricsMerges: [String: UserLyricsSyncRecord] = [:]
 
     // MARK: - State
 
@@ -196,7 +167,8 @@ final class CloudKitSyncService {
         scraperConfigStore: ScraperConfigStore = .shared,
         scraperSettingsStore: ScraperSettingsStore,
         libraryFavoritesStore: LibraryFavoritesStore = .shared,
-        lyricLineCommentsStore: LyricLineCommentStore = .shared
+        lyricLineCommentsStore: LyricLineCommentStore = .shared,
+        userLyricsSyncStore: UserLyricsSyncStore = .shared
     ) {
         self.library = library
         self.sourcesStore = sourcesStore
@@ -205,6 +177,8 @@ final class CloudKitSyncService {
         self.scraperSettingsStore = scraperSettingsStore
         self.libraryFavoritesStore = libraryFavoritesStore
         self.lyricLineCommentsStore = lyricLineCommentsStore
+        self.userLyricsSyncStore = userLyricsSyncStore
+        userLyricsSyncStore.attach(library: library, sourcesStore: sourcesStore)
         #if os(tvOS)
         let appSupport = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
         #else
@@ -697,6 +671,7 @@ extension CloudKitSyncService {
         // 仍是先拉后推，拉到的远端改动按修改时间与补传的记录比较。
         flushDeferredRadioStationChanges()
         enqueueLyricLineComments(pendingOnly: true)
+        enqueueUserLyricsEdits(pendingOnly: true)
         seedRecordTypesAddedAfterInitialUpload()
         flushDeferredRecordChanges()
 
@@ -773,7 +748,7 @@ extension CloudKitSyncService {
     }
 
     /// 某个 zone 的记录该由哪个引擎上传: participant 的共享 zone 走 sharedEngine, 其余走私有引擎。
-    private func engine(for zoneID: CKRecordZone.ID) -> CKSyncEngine? {
+    func engine(for zoneID: CKRecordZone.ID) -> CKSyncEngine? {
         if let shared = Self.participantSharedZoneID, zoneID == shared { return sharedEngine }
         return engine
     }
@@ -1095,10 +1070,12 @@ extension CloudKitSyncService {
             libraryFavoritesChanged(ids: libraryFavoritesStore.allEntriesIncludingDeleted.map(\.id))
             libraryReviewsChanged(keys: library.libraryReviewStorageKeysForSync)
             enqueueLyricLineComments(pendingOnly: false)
+            enqueueUserLyricsEdits(pendingOnly: false)
         case .sources:
             sourcesChanged(ids: sourceIDsForCatchUp())
             // 电台逐条同步，不全量重传；只补通道关着时本机改过的那些。
             flushDeferredRadioStationChanges()
+            enqueueUserLyricsEdits(pendingOnly: true)
             #if !os(tvOS)
             enqueueAllSongTagEdits()
             #endif
@@ -1490,6 +1467,10 @@ extension CloudKitSyncService {
             let keys = (note.userInfo?["keys"] as? [String]) ?? []
             Task { @MainActor in self?.lyricLineCommentsChanged(keys: keys) }
         })
+        observerTokens.append(nc.addObserver(forName: .primuseUserLyricsSyncDidChange, object: userLyricsSyncStore, queue: .main) { [weak self] note in
+            let keys = (note.userInfo?["keys"] as? [String]) ?? []
+            Task { @MainActor in self?.userLyricsEditsChanged(keys: keys) }
+        })
         #if !os(tvOS)
         observerTokens.append(nc.addObserver(forName: .primuseSongTagEditsDidChange, object: nil, queue: .main) { [weak self] note in
             let ids = (note.userInfo?["ids"] as? [String]) ?? []
@@ -1586,6 +1567,7 @@ extension CloudKitSyncService {
     /// (发送前也会再挡一次),云端那条记录不动;重新打开时本机这份更新就传上去,
     /// 远端更新的那份已由 SourcesStore 按原有规则并进来。
     func sourceCloudSyncPreferenceChanged(id: String, syncsViaICloud: Bool, uploadsLocal: Bool) {
+        handleUserLyricsSourceSyncPreferenceChanged(sourceID: id, syncsViaICloud: syncsViaICloud)
         guard syncsViaICloud else {
             let sourceRecordID = recordID(recordType: RecordType.musicSource, id: id)
             engine(for: sourceRecordID.zoneID)?.state.remove(pendingRecordZoneChanges: [
@@ -1594,6 +1576,9 @@ extension CloudKitSyncService {
             ])
             return
         }
+        #if !os(tvOS)
+        enqueueAllSongTagEdits()
+        #endif
         guard uploadsLocal else { return }
         sourcesChanged(ids: [id])
     }
@@ -1793,7 +1778,7 @@ extension CloudKitSyncService {
 
     /// 评分评论、手改标签逐条随改随传，没有整份重传兜底：引擎还没起来（启动早期、账号短暂
     /// 不可用）时的改动先记在本机，下次 `start()` 补传。通道或总开关关着时不记 —— 打开时会整批补传。
-    private func enqueueOrDefer(recordType: String, ids: [String], deleting: Bool = false) {
+    func enqueueOrDefer(recordType: String, ids: [String], deleting: Bool = false) {
         guard !ids.isEmpty else { return }
         if canEnqueueRecordChanges {
             if deleting {
@@ -2011,6 +1996,7 @@ extension CloudKitSyncService {
         if recordType == RecordType.playlist, let id, songCoverAssetContentID(id) != nil { return .sources }
         // 视频动态封面不归哪个通道管，由自己的开关决定（`isMotionCoverSyncEnabled`）。
         if recordType == RecordType.playlist, let id, MotionCoverCloudRecordID.isMotionCover(id) { return nil }
+        if recordType == RecordType.libraryReview, let id, id.hasPrefix(UserLyricsSyncRecord.prefix) { return nil }
         switch recordType {
         case RecordType.playlist: return .playlists
         case RecordType.smartPlaylist: return .playlists
@@ -2061,7 +2047,7 @@ extension CloudKitSyncService {
         }
     }
 
-    private func addCoalescedRecordZoneChanges(
+    func addCoalescedRecordZoneChanges(
         _ changes: [CKSyncEngine.PendingRecordZoneChange],
         to syncEngine: CKSyncEngine
     ) {
@@ -2512,7 +2498,7 @@ extension CloudKitSyncService {
     func receiveStateUpdate(isCurrent: @MainActor () -> Bool, saveCursor: @MainActor () -> Void) async {
         await applyingEngineEvent(needsSongModel: { self.library.hasQueuedMutations }) {
             guard isCurrent() else { return }
-            guard self.retryPendingLyricCommentMerges() else { return }
+            guard self.retryPendingLyricCommentMerges(), self.retryPendingUserLyricsMerges() else { return }
             self.flushCoalescedRemoteWrites()
             saveCursor()
         }
@@ -3319,9 +3305,9 @@ extension CloudKitSyncService {
             makeIdentities(forSongIDs: songIDs),
             pending: library.pendingSongIdentities(forPlaylist: playlistID)
         )
-        if let data = try? JSONEncoder().encode(
-            PlaylistCloudSyncEnvelope(playlist: playlist, songIdentities: identities)
-        ) {
+        if let data = try? JSONEncoder().encode(PlaylistCloudSyncEnvelope(
+            playlist: playlist, songIdentities: identities, memberSnapshots: memberSnapshotsForSync(playlistID, songIDs)
+        )) {
             if data.count > Self.playlistEnvelopeInlineLimit {
                 // 两千首以上的歌单, 身份信封本身就超过一条记录 1MB 的字段上限,
                 // 以前这条记录永远保存不了。超额的信封改走附件; 旧版本读不到
@@ -3386,11 +3372,13 @@ extension CloudKitSyncService {
         // Hand the raw payload to the library; it owns the 3-tier resolver
         // and stashes anything that doesn't match yet as pending so a later
         // scan can fill it in.
-        return library.applyRemotePlaylist(
+        let applied = library.applyRemotePlaylist(
             payload.playlist,
             songIDs: songIDs,
             identities: payload.identities
         )
+        applyMemberSnapshots(payload.snapshots, playlistID: id)
+        return applied
     }
 
     nonisolated static func writeSongCoverAsset(
@@ -3581,7 +3569,7 @@ extension CloudKitSyncService {
 
     func decodePlaylistPayload(
         _ record: CKRecord
-    ) -> (playlist: Playlist, identities: [SongIdentity]?)? {
+    ) -> (playlist: Playlist, identities: [SongIdentity]?, snapshots: [String: DislikedSongSnapshot]?)? {
         guard let id = parseLocalID(from: record.recordID, recordType: RecordType.playlist),
               Self.songCoverAssetContentID(id) == nil,
               !MotionCoverCloudRecordID.isMotionCover(id) else {
@@ -3593,7 +3581,7 @@ extension CloudKitSyncService {
         if let data = envelopeData,
            let envelope = try? JSONDecoder().decode(PlaylistCloudSyncEnvelope.self, from: data),
            envelope.playlist.id == id {
-            return (envelope.playlist, envelope.songIdentities)
+            return (envelope.playlist, envelope.songIdentities, envelope.memberSnapshots)
         }
         guard let name = record["name"] as? String,
               let createdAt = record["createdAt"] as? Date,
@@ -3606,7 +3594,8 @@ extension CloudKitSyncService {
                 updatedAt: record.modificationDate ?? updatedAt,
                 coverArtPath: record["coverArtPath"] as? String
             ),
-            decodeIdentities(record[Self.songIdentitiesField] as? Data)
+            decodeIdentities(record[Self.songIdentitiesField] as? Data),
+            nil
         )
     }
 
@@ -3796,6 +3785,10 @@ extension CloudKitSyncService {
     // MARK: - Library review mapping
 
     private func populateLibraryReviewRecord(_ record: CKRecord, cloudKey: String) -> Bool {
+        if cloudKey.hasPrefix(UserLyricsSyncRecord.prefix) {
+            guard pendingUserLyricsMerges[cloudKey] == nil else { return false }
+            return Self.populateUserLyricsRecord(record, cloudKey: cloudKey, store: userLyricsSyncStore)
+        }
         if cloudKey.hasPrefix(LyricLineCommentSyncRecord.prefix) {
             // 云端版本尚未落盘时，不能用本地旧副本覆盖它。
             guard pendingLyricCommentMerges[cloudKey] == nil else { return false }
@@ -3814,6 +3807,10 @@ extension CloudKitSyncService {
     }
 
     private func applyLibraryReviewRecord(_ record: CKRecord) {
+        if let remote = Self.decodedUserLyricsRecord(record) {
+            mergeUserLyricsRecord(remote)
+            return
+        }
         if let remote = Self.decodedLyricLineComment(record) {
             mergeLyricLineComment(remote)
             return
@@ -3885,7 +3882,7 @@ extension CloudKitSyncService {
     private func songTagEditIsSyncable(songID: String) -> Bool {
         guard let song = library.storedSong(id: songID) else { return true }
         guard let source = sourcesStore.source(id: song.sourceID) else { return false }
-        return MusicSourceCloudSyncPolicy.isEligible(source)
+        return !source.isDeleted && sourcesStore.isCloudSyncEligible(source)
     }
 
     private func populateSongTagEditRecord(_ record: CKRecord, cloudKey: String) -> Bool {
@@ -4174,6 +4171,10 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
                 }
                 guard current else { return }
                 for saved in event.savedRecords {
+                    if let userLyrics = Self.decodedUserLyricsRecord(saved) {
+                        do { try self.userLyricsSyncStore.acknowledgeUpload(userLyrics) }
+                        catch { plog("CloudKitSync: acknowledge user lyrics failed: \(error.localizedDescription)") }
+                    }
                     if let comment = Self.decodedLyricLineComment(saved) {
                         do { try self.lyricLineCommentsStore.acknowledgeUpload(comment) }
                         catch { plog("CloudKitSync: acknowledge lyric comment failed: \(error.localizedDescription)") }
@@ -4789,7 +4790,8 @@ private struct SyncableSource: Codable {
     }
 }
 
-private extension CKError {
+/// `MotionCoverCloudVideoTransfer`(另一个文件)也用它。
+extension CKError {
     var retryAfterSeconds: Double? {
         userInfo[CKErrorRetryAfterKey] as? Double
     }
@@ -4800,385 +4802,3 @@ private extension Error {
         (self as? CKError)?.retryAfterSeconds
     }
 }
-
-#if !os(tvOS)
-/// 自己设的视频动态封面，视频本体在 iCloud 里的上传、下载和删除（#428）。
-///
-/// 视频不走 CKSyncEngine：引擎拉取时连附件一起下载，没法按设备不收，同一账号下没开同步的设备、
-/// Apple TV 也会被迫下载每一段视频，整区重拉时还要再下一遍。所以视频单独放在
-/// `CloudKitSyncService.motionCoverVideoZoneID` 区里（引擎拉取时排除），这里只在开着
-/// 「iCloud 同步动态封面」时按需单条去传、去取。「谁用哪段视频」的设置记录照旧走引擎。
-///
-/// 记录借用已部署的 `Playlist` 类型和它的两个字段（不用部署 schema）：说明放 `songIdentities`，
-/// 视频放 `songIdentitiesAsset`；记录名和以前一样带 `Playlist/` 前缀，旧版本万一拉到也解不出歌单、会跳过。
-/// 视频网络开销大，跟「仅通过 Wi-Fi 下载原始封面」走：开着时只在不计流量的网络上传和下载。
-@MainActor
-final class MotionCoverCloudVideoTransfer {
-    private let database: () -> CKDatabase?
-    private let isSyncable: (MotionCoverOwner) -> Bool
-    private var passTask: Task<Void, Never>?
-    /// 认领 `passTask` 的令牌：关掉同步后旧的一趟还在收尾时，不能把新起的那趟的句柄清掉。
-    private var passToken: UInt64 = 0
-    private var rerunRequested = false
-    private var zoneReady = false
-    private var isWaitingForNetwork = false
-    private var retryTask: Task<Void, Never>?
-    /// 这次运行里云端还没有（别的设备还没传上来）的视频：隔一阵再试，次数有限，下次启动重新算。
-    private var missingAttempts: [String: Int] = [:]
-    /// 刚取到、还在后台校验安装的视频，别在这期间重复下载。
-    private var recentDownloads: [String: Date] = [:]
-    private var activationObserver: NSObjectProtocol?
-
-    private static let pendingDeletesKey = "primuse.motionCover.pendingCloudVideoDeletes"
-    private static let missingRetryDelays: [Duration] = [.seconds(60), .seconds(300), .seconds(1_800)]
-    private static let recentDownloadWindow: TimeInterval = 10 * 60
-
-    init(database: @escaping () -> CKDatabase?, isSyncable: @escaping (MotionCoverOwner) -> Bool) {
-        self.database = database
-        self.isSyncable = isSyncable
-        #if os(iOS)
-        let activation = UIApplication.didBecomeActiveNotification
-        #else
-        let activation = NSApplication.didBecomeActiveNotification
-        #endif
-        activationObserver = NotificationCenter.default.addObserver(
-            forName: activation, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.schedulePass() }
-        }
-    }
-
-    /// 本机设了、换了、移除了：`uploads` 是现在用到的视频，`deleted` 是没有设置再用、要从云端删的。
-    func videosChanged(uploads: [String], deleted: [String]) {
-        var pending = Self.pendingDeletes
-        pending.formUnion(deleted)
-        pending.subtract(uploads)
-        Self.pendingDeletes = pending
-        schedulePass()
-    }
-
-    /// 把要传的、要删的、本机缺的都过一遍。同一时间只跑一趟，跑着时又来的请求合并成跑完再来一趟。
-    func schedulePass() {
-        guard CloudKitSyncService.isMotionCoverSyncEnabled else { return }
-        if passTask != nil {
-            rerunRequested = true
-            return
-        }
-        passToken &+= 1
-        let token = passToken
-        passTask = Task { [weak self] in
-            await self?.runPasses(token: token)
-        }
-    }
-
-    /// 关掉同步：停下正在传的，排着的删除留着，下次打开再做。
-    func cancel() {
-        passToken &+= 1
-        passTask?.cancel()
-        passTask = nil
-        retryTask?.cancel()
-        retryTask = nil
-        rerunRequested = false
-        missingAttempts = [:]
-    }
-
-    private func runPasses(token: UInt64) async {
-        repeat {
-            rerunRequested = false
-            await runPass()
-        } while rerunRequested && !Task.isCancelled && passToken == token
-        if passToken == token { passTask = nil }
-    }
-
-    private func runPass() async {
-        guard CloudKitSyncService.isMotionCoverSyncEnabled, let database = database() else { return }
-        guard Self.networkAllowsTransfer else {
-            waitForNetwork()
-            return
-        }
-        do {
-            try await ensureZone(in: database)
-        } catch {
-            plog("☁️ MotionCover video: zone not ready: \(error.localizedDescription)")
-            return
-        }
-        guard await deletePending(in: database) else { return }
-        guard await uploadPending(in: database) else { return }
-        await downloadMissing(from: database)
-    }
-
-    // MARK: - Steps
-
-    private func ensureZone(in database: CKDatabase) async throws {
-        guard !zoneReady else { return }
-        let zoneID = CloudKitSyncService.motionCoverVideoZoneID
-        let results = try await database.modifyRecordZones(saving: [CKRecordZone(zoneID: zoneID)], deleting: [])
-        if case .failure(let error) = results.saveResults[zoneID] { throw error }
-        zoneReady = true
-    }
-
-    /// 返回 false：网络、账号这类整趟都做不下去的错误，这趟停下。
-    private func deletePending(in database: CKDatabase) async -> Bool {
-        let store = MotionCoverStore.shared
-        // 删之前本机又用上了的，不删。
-        let ids = Self.pendingDeletes.filter { store.uploadableVideoURL(contentID: $0) == nil }
-        guard !ids.isEmpty else {
-            Self.pendingDeletes = []
-            return true
-        }
-        do {
-            let results = try await database.modifyRecords(
-                saving: [],
-                deleting: ids.map(Self.recordID(contentID:)),
-                savePolicy: .ifServerRecordUnchanged,
-                atomically: false
-            )
-            var remaining = Set(ids)
-            for (recordID, result) in results.deleteResults {
-                guard let contentID = Self.contentID(of: recordID) else { continue }
-                switch result {
-                case .success:
-                    remaining.remove(contentID)
-                case .failure(let error):
-                    if Self.meansAbsent(error) {
-                        remaining.remove(contentID)
-                    } else {
-                        plog("☁️ MotionCover video: delete \(contentID.prefix(8)) failed: \(error.localizedDescription)")
-                    }
-                }
-            }
-            for contentID in Set(ids).subtracting(remaining) { store.markVideoInCloud(contentID, false) }
-            Self.pendingDeletes = remaining
-            return true
-        } catch {
-            return handleBatchError(error, step: "delete")
-        }
-    }
-
-    /// 本机设置在用、云端还没有的视频，一段一段传。
-    private func uploadPending(in database: CKDatabase) async -> Bool {
-        let store = MotionCoverStore.shared
-        let owners = store.syncOwners.filter(isSyncable)
-        for contentID in store.videosNeedingUpload(usedBy: owners) {
-            guard !Task.isCancelled, CloudKitSyncService.isMotionCoverSyncEnabled else { return false }
-            guard Self.networkAllowsTransfer else {
-                waitForNetwork()
-                return false
-            }
-            guard let url = store.uploadableVideoURL(contentID: contentID),
-                  let asset = store.asset(forContentID: contentID),
-                  let summary = try? JSONEncoder().encode(asset) else { continue }
-            // 先问一下云端有没有（不取附件）：内容哈希相同就是同一段，别的设备传过、或者记账被清掉
-            // （整份重传）时，不必把整段视频再传一遍才被「记录已存在」拒掉。
-            switch await existsInCloud(contentID: contentID, in: database) {
-            case .some(true):
-                store.markVideoInCloud(contentID, true)
-                continue
-            case .some(false):
-                break
-            case nil:
-                return false
-            }
-            let record = CKRecord(
-                recordType: CloudKitSyncService.RecordType.playlist,
-                recordID: Self.recordID(contentID: contentID)
-            )
-            // 小段说明放在旧版本解歌单时先读的字段里：旧版本解不出、又没有歌单名，就跳过这条，
-            // 不会去把附件整段读进内存。按内容哈希命名的文件上传期间不会被改写。
-            record[CloudKitSyncService.songIdentitiesField] = summary
-            record[CloudKitSyncService.songIdentitiesAssetField] = CKAsset(fileURL: url)
-            do {
-                let results = try await database.modifyRecords(
-                    saving: [record],
-                    deleting: [],
-                    savePolicy: .ifServerRecordUnchanged,
-                    atomically: true
-                )
-                switch results.saveResults[record.recordID] {
-                case .success:
-                    store.markVideoInCloud(contentID, true)
-                    plog("☁️ MotionCover video: uploaded \(contentID.prefix(8))")
-                case .failure(let error):
-                    let code = (error as? CKError)?.code
-                    if code == .serverRecordChanged {
-                        // 同一段视频（内容哈希相同）别的设备已经传过了。
-                        store.markVideoInCloud(contentID, true)
-                    } else if code == .zoneNotFound || code == .userDeletedZone {
-                        zoneReady = false
-                        rerunRequested = true
-                        return false
-                    } else if !handleBatchError(error, step: "upload") {
-                        return false
-                    }
-                case nil:
-                    break
-                }
-            } catch {
-                guard handleBatchError(error, step: "upload") else { return false }
-            }
-        }
-        return true
-    }
-
-    /// 云端有没有这段视频。nil：网络、账号这类问题，这趟先停。
-    private func existsInCloud(contentID: String, in database: CKDatabase) async -> Bool? {
-        let recordID = Self.recordID(contentID: contentID)
-        do {
-            let results = try await database.records(for: [recordID], desiredKeys: [])
-            switch results[recordID] {
-            case .success:
-                return true
-            case .failure(let error):
-                if Self.meansAbsent(error) { return false }
-                return handleBatchError(error, step: "lookup") ? false : nil
-            case nil:
-                return false
-            }
-        } catch {
-            return handleBatchError(error, step: "lookup") ? false : nil
-        }
-    }
-
-    /// 别的设备设的、本机还没有文件的视频，一段一段取。
-    private func downloadMissing(from database: CKDatabase) async {
-        let store = MotionCoverStore.shared
-        let now = Date()
-        recentDownloads = recentDownloads.filter { now.timeIntervalSince($0.value) < Self.recentDownloadWindow }
-        var stillMissing = false
-        for contentID in store.videosMissingLocally() {
-            guard !Task.isCancelled, CloudKitSyncService.isMotionCoverSyncEnabled else { return }
-            guard recentDownloads[contentID] == nil,
-                  (missingAttempts[contentID] ?? 0) <= Self.missingRetryDelays.count else { continue }
-            guard Self.networkAllowsTransfer else {
-                waitForNetwork()
-                return
-            }
-            let recordID = Self.recordID(contentID: contentID)
-            do {
-                let results = try await database.records(
-                    for: [recordID],
-                    desiredKeys: [CloudKitSyncService.songIdentitiesAssetField]
-                )
-                switch results[recordID] {
-                case .success(let record):
-                    guard let url = (record[CloudKitSyncService.songIdentitiesAssetField] as? CKAsset)?.fileURL else {
-                        continue
-                    }
-                    recentDownloads[contentID] = Date()
-                    missingAttempts[contentID] = nil
-                    // 取到的文件只保证这一刻在，安装时先在这里硬链接进暂存目录。
-                    store.installRemoteVideo(contentID: contentID, from: url)
-                    plog("☁️ MotionCover video: downloaded \(contentID.prefix(8))")
-                case .failure(let error):
-                    if Self.meansAbsent(error) {
-                        // 设置先到了，视频那台设备还没传上来（或在等 Wi-Fi）。
-                        missingAttempts[contentID, default: 0] += 1
-                        stillMissing = true
-                    } else if !handleBatchError(error, step: "download") {
-                        return
-                    }
-                case nil:
-                    break
-                }
-            } catch {
-                guard handleBatchError(error, step: "download") else { return }
-            }
-        }
-        if stillMissing { scheduleMissingRetry() }
-    }
-
-    // MARK: - Retry
-
-    private func scheduleMissingRetry() {
-        guard retryTask == nil else { return }
-        let attempt = max(1, missingAttempts.values.min() ?? 1)
-        let delay = Self.missingRetryDelays[min(attempt, Self.missingRetryDelays.count) - 1]
-        retryTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            self?.retryTask = nil
-            self?.schedulePass()
-        }
-    }
-
-    /// 只用 Wi-Fi 时在蜂窝网络下：网络一变再试。
-    private func waitForNetwork() {
-        guard !isWaitingForNetwork else { return }
-        isWaitingForNetwork = true
-        withObservationTracking {
-            _ = NetworkMonitor.shared.pathGeneration
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.isWaitingForNetwork = false
-                self.schedulePass()
-            }
-        }
-    }
-
-    /// 返回 true：只是这一条的问题，接着做下一条；false：整趟停下，等下一次触发。
-    private func handleBatchError(_ error: Error, step: String) -> Bool {
-        let ckError = error as? CKError
-        switch ckError?.code {
-        case .networkUnavailable, .networkFailure, .serviceUnavailable, .requestRateLimited,
-             .zoneBusy, .notAuthenticated, .quotaExceeded, .accountTemporarilyUnavailable:
-            plog("☁️ MotionCover video: \(step) paused: \(error.localizedDescription)")
-            if let seconds = ckError?.retryAfterSeconds, seconds > 0, seconds < 3_600 {
-                retryTask?.cancel()
-                retryTask = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(seconds))
-                    guard !Task.isCancelled else { return }
-                    self?.retryTask = nil
-                    self?.schedulePass()
-                }
-            }
-            return false
-        case .zoneNotFound, .userDeletedZone:
-            zoneReady = false
-            return false
-        default:
-            plog("☁️ MotionCover video: \(step) failed: \(error.localizedDescription)")
-            return true
-        }
-    }
-
-    // MARK: - Helpers
-
-    private static var networkAllowsTransfer: Bool {
-        let network = NetworkMonitor.shared
-        guard network.isReachable else { return false }
-        return !AnimatedArtworkPreferences.shared.animatedArtworkUnmeteredOnly || network.isOnUnmeteredNetwork
-    }
-
-    private static func meansAbsent(_ error: Error) -> Bool {
-        switch (error as? CKError)?.code {
-        case .unknownItem, .zoneNotFound, .userDeletedZone: return true
-        default: return false
-        }
-    }
-
-    static func recordID(contentID: String) -> CKRecord.ID {
-        CKRecord.ID(
-            recordName: "\(CloudKitSyncService.RecordType.playlist)/\(MotionCoverCloudRecordID.video(contentID: contentID))",
-            zoneID: CloudKitSyncService.motionCoverVideoZoneID
-        )
-    }
-
-    static func contentID(of recordID: CKRecord.ID) -> String? {
-        let prefix = "\(CloudKitSyncService.RecordType.playlist)/"
-        guard recordID.recordName.hasPrefix(prefix) else { return nil }
-        return MotionCoverCloudRecordID.videoContentID(String(recordID.recordName.dropFirst(prefix.count)))
-    }
-
-    private static var pendingDeletes: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: pendingDeletesKey) ?? []) }
-        set {
-            if newValue.isEmpty {
-                UserDefaults.standard.removeObject(forKey: pendingDeletesKey)
-            } else {
-                UserDefaults.standard.set(newValue.sorted(), forKey: pendingDeletesKey)
-            }
-        }
-    }
-}
-#endif

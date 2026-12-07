@@ -23,18 +23,20 @@ struct MacNowPlayingView: View {
     var canTranscribeAudio: Bool
     var onScrapeCurrentSong: () -> Void
     var onTranscribeAudio: () -> Void
+    var isQueueShown = false
     var onToggleQueue: () -> Void
     /// 宿主(`MacContentView`)认定的主窗口全屏状态。从资料库进全屏播放时,播放页是在窗口开始
     /// 变全屏那一刻才装上的,收不到之前发出的全屏通知,靠它第一帧就排成全屏版式;宿主为全屏播放
     /// 在进出过渡一开始就翻转时也跟着换,不先露一下另一种版式。
     var hostIsFullScreen = false
+    var onEnterFullScreen: ((FullscreenPlayerEffect?) -> Void)?
     /// 退出全屏交给宿主:它记得进来之前停在哪一页。没给时自己退出系统全屏。
     var onExitFullScreen: (() -> Void)?
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(MusicLibrary.self) private var library
+    @Environment(AudioPlayerService.self) var player
+    @Environment(MusicLibrary.self) var library
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) private var sourcesStore
-    @Environment(ThemeService.self) private var theme
+    @Environment(ThemeService.self) var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -46,8 +48,8 @@ struct MacNowPlayingView: View {
     private var lyricsColors = PlayerLyricsColors()
 
     /// 显示与机翻用的那份：关掉「显示歌词自带的译文」时去掉文件带的译文。
-    @State private var lyricsDocument = PlayerLyricsDocument([])
-    private var lyrics: [LyricLine] { lyricsDocument.lines }
+    @State var lyricsDocument = PlayerLyricsDocument([])
+    var lyrics: [LyricLine] { lyricsDocument.lines }
     /// 读到的原文档，开关变化时从它重新得出 `lyrics`。
     @State private var loadedLyrics: [LyricLine] = []
     @State private var sourceCompanionTracks: LyricBundledTranslationPolicy.Tracks = []
@@ -87,13 +89,13 @@ struct MacNowPlayingView: View {
     @State private var pendingLyricsOverride: PendingLyricsOverride?
     @State private var lastManualLyricsScroll = Date.distantPast
     @State private var lyricsAutoFollowTask: Task<Void, Never>?
-    @State private var hostWindow: NSWindow?
+    @State var hostWindow: NSWindow?
     /// 当前主窗口是否处于 macOS 全屏。全屏时使用设计稿 SYS-05 的
     /// NP-FullScreen 双栏布局: 隐藏侧栏后放大封面、歌词和浮动控制。
-    @State private var isWindowFullScreen = false
+    @State var isWindowFullScreen = false
     /// 上一次从窗口 styleMask 读到的全屏状态,窗口解析回调只在它变了时才同步 `isWindowFullScreen`。
     @State private var observedWindowFullScreen: Bool?
-    @State private var showsNativeFullscreenEffectPicker = false
+    @State var showsNativeFullscreenEffectPicker = false
     /// 全屏时是否切到「沉浸展示」(共享的 ImmersiveStageView),而非常规播放页。
     @State private var showsImmersiveStage = false
     /// 全屏时 MV 画面铺满整屏(`MacMusicVideoStage`)。进全屏时正在放 MV 就打开;
@@ -101,9 +103,10 @@ struct MacNowPlayingView: View {
     @State private var showsMusicVideoStage = false
     /// 这一层是从全屏双栏里点进来的:退出键、Esc、双击画面回到双栏,而不是直接退出系统全屏。
     @State private var musicVideoStageReturnsToFullScreenLayout = false
-    @State private var showsRadioSleepTimer = false
+    @State var showsRadioSleepTimer = false
     @State private var showsSpokenWordSleepTimer = false
-    @State private var radioDetailStationID: String?
+    @State var radioDetailStationID: String?
+    @AppStorage(NowPlayingRadioControlLayout.storageKey) var radioControlLayoutStorage = ""
     /// 播客单集的详情或节目页:标题键「转到这本书」对单集是空页,换成这两页。
     @State private var podcastSheet: PodcastPlayerSheetTarget?
     /// 右栏目录面板该翻到哪一页(播客的「接下来」块)。
@@ -115,21 +118,22 @@ struct MacNowPlayingView: View {
     /// 右上角那排浮动按钮的下沿、有声内容右栏的上沿,都在 `surfaceSpace` 里量。
     /// 封面那一栏比窗口可用高度高时,整排内容被居中、上下留白一起被吃掉,右栏顶上的
     /// 「目录 / 书签 / 文稿」就顶进按钮那一排底下(#350)。窗口越矮、标题折行越多越明显。
-    @State private var floatingControlsBottom: CGFloat = 0
+    @State var floatingControlsBottom: CGFloat = 0
     @State private var spokenWordPaneTop: CGFloat = 0
     @State private var lyricsPaneTop: CGFloat = 0
     /// 按钮排自己多宽(拖窗口宽度时不变),用来算封面那一栏左边让多少。
-    @State private var floatingControlsWidth: CGFloat = 0
+    @State var floatingControlsWidth: CGFloat = 0
     @State private var preferences = MacUIPreferences.shared
-    @State private var libraryActions = NowPlayingLibraryActions()
+    @State var libraryActions = NowPlayingLibraryActions()
     @State private var showsAudioDetails = false
-    @State private var commentServerStore = CommentAPIServerStore.shared
-    @State private var showComments = false
+    @State var showComments = false
+    @State var showsAudioOutputPicker = false
+    @State var showsCastPicker = false
     @AppStorage(FullscreenPlayerEffect.storageKey)
     private var fullscreenPlayerEffectRawValue = FullscreenPlayerEffect.defaultValue.rawValue
     @AppStorage(NowPlayingArtworkCardLook.storageKey) private var artworkCardLookRawValue = NowPlayingArtworkCardLook.defaultValue.rawValue
     @AppStorage(PlayerAppearancePreferences.showsVolumeBarKey)
-    private var showsPlayerVolumeBar = PlayerAppearancePreferences.showsVolumeBarByDefault
+    var showsPlayerVolumeBar = PlayerAppearancePreferences.showsVolumeBarByDefault
     @AppStorage(PlayerAppearancePreferences.audioInfoModeKey)
     private var audioInfoModeRawValue = PlayerAppearancePreferences.audioInfoModeByDefault.rawValue
     @AppStorage(PlayerAppearancePreferences.showsReplayGainBadgeKey)
@@ -148,12 +152,22 @@ struct MacNowPlayingView: View {
     @AppStorage(PlayerAppearancePreferences.showsLyricsInterludeAlwaysKey)
     private var showsLyricsInterludeAlways = PlayerAppearancePreferences.showsLyricsInterludeAlwaysByDefault
 
-    private var fullscreenPlayerEffect: FullscreenPlayerEffect {
+    var fullscreenPlayerEffect: FullscreenPlayerEffect {
         FullscreenPlayerEffect(rawValue: fullscreenPlayerEffectRawValue) ?? .defaultValue
     }
 
+    var controlsVisibility: MacNowPlayingControlsPolicy.Visibility {
+        MacNowPlayingControlsPolicy.visibility(
+            isWindowFullScreen: isWindowFullScreen,
+            isPlaybackBarInWindow: MacPlaybackBarPlacement.shared.mode.isInWindow,
+            isLiveRadio: player.isLiveRadio,
+            showsVolumeBarPreference: showsPlayerVolumeBar,
+            isCasting: player.isCastingMode
+        )
+    }
+
     /// 是否正在显示沉浸展示屏(仅全屏、放音乐时;电台、有声内容不给全屏效果)。全屏 MV 排在它前面。
-    private var isImmersiveStageActive: Bool {
+    var isImmersiveStageActive: Bool {
         isWindowFullScreen
             && fullscreenPlayerEffect != .native
             && showsImmersiveStage
@@ -166,7 +180,7 @@ struct MacNowPlayingView: View {
     }
 
     /// 是否正在全屏放 MV 画面(`MacMusicVideoStage`)。
-    private var isMusicVideoStageActive: Bool {
+    var isMusicVideoStageActive: Bool {
         isWindowFullScreen && showsMusicVideoStage && isMusicVideoExpected
     }
 
@@ -187,13 +201,13 @@ struct MacNowPlayingView: View {
     /// 与 iOS 共用同一个键 `lyricsFontScale` (0.7..1.8),通过 CloudKVS 双向同步。
     /// 之前的 `now_playing_lyrics_base_font` 是 macOS 独有的本地键,改这里
     /// 同时让 iOS 端的 4 档预设也直接生效。
-    @AppStorage("lyricsFontScale") private var lyricsFontScale: Double = 1.0
+    @AppStorage("lyricsFontScale") var lyricsFontScale: Double = 1.0
     /// 译文(和注音)行自己的字号;0 = 跟原文一起缩放(#320)。
     @AppStorage(CloudKVSKey.lyricsTranslationFontScale) private var lyricsTranslationFontScale: Double = 0
 
-    private static let surfaceSpace = "macNowPlayingSurface"
-    private static let lyricsMinScale: Double = 0.7
-    private static let lyricsMaxScale: Double = 1.8
+    nonisolated static let surfaceSpace = "macNowPlayingSurface"
+    static let lyricsMinScale: Double = 0.7
+    static let lyricsMaxScale: Double = 1.8
     /// Keep lyric rows on a stable layout size and only apply a subtle active
     /// scale at render time. The previous 30/22 (fullscreen 44/28) ratio made
     /// every line takeover feel like a large zoom even though it was animated.
@@ -219,13 +233,13 @@ struct MacNowPlayingView: View {
         }
     }
 
-    private var isCurrentLiked: Bool {
+    var isCurrentLiked: Bool {
         guard let song = player.currentSong else { return false }
         if PodcastPlaybackSong.isEpisode(song) { return PodcastStore.shared.isLiked(episodeID: song.id) }
         return NowPlayingLibraryActions.isLiked(song, library: library)
     }
 
-    private var isSpokenWord: Bool {
+    var isSpokenWord: Bool {
         player.currentItemIsSpokenWord && !player.isLiveRadio
     }
 
@@ -240,19 +254,19 @@ struct MacNowPlayingView: View {
     }
 
     private var usesLightPlayerAppearance: Bool { colorScheme == .light }
-    private var playerPrimaryColor: Color {
+    var playerPrimaryColor: Color {
         usesLightPlayerAppearance ? .black.opacity(0.88) : .white
     }
-    private var playerSecondaryColor: Color {
+    var playerSecondaryColor: Color {
         usesLightPlayerAppearance ? .black.opacity(0.64) : .white.opacity(0.72)
     }
     private var playerFaintColor: Color {
         usesLightPlayerAppearance ? .black.opacity(0.46) : .white.opacity(NowPlayingDarkIconOpacity.macFaint)
     }
-    private var playerGlassFill: Color {
+    var playerGlassFill: Color {
         usesLightPlayerAppearance ? .black.opacity(0.07) : .white.opacity(0.12)
     }
-    private var playerGlassBorder: Color {
+    var playerGlassBorder: Color {
         usesLightPlayerAppearance ? .black.opacity(0.12) : .white.opacity(0.16)
     }
 
@@ -263,7 +277,7 @@ struct MacNowPlayingView: View {
         // GeometryReader 给的是容器的真实尺寸,固定成它之后,子层再怎么扩张也只
         // 影响自己的绘制,不会把这棵树顶出去。
         GeometryReader { proxy in
-            playerSurface(width: proxy.size.width)
+            playerSurface(width: proxy.size.width, height: proxy.size.height)
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .accessibilityHidden(showsNativeFullscreenEffectPicker)
                 // 顶部这几层必须挂在尺寸钉死之后。挂在 `playerSurface` 上时它们贴的是
@@ -278,7 +292,7 @@ struct MacNowPlayingView: View {
                     topLeftControls
                         .accessibilityHidden(showsNativeFullscreenEffectPicker)
                 }
-                .overlay(alignment: .topLeading) { fullscreenEffectPanel }
+                .overlay(alignment: isWindowFullScreen ? .topLeading : .topTrailing) { fullscreenEffectPanel }
                 // 按钮排和右栏在这里量,播放页整页滑入滑出时读数不跟着变。
                 .coordinateSpace(.named(Self.surfaceSpace))
                 .pmLogFrame("nowPlaying")
@@ -319,10 +333,16 @@ struct MacNowPlayingView: View {
         .onChange(of: hostIsFullScreen) { _, isFullScreen in
             followHostFullScreen(isFullScreen)
         }
+        .onChange(of: MacPlaybackBarPlacement.shared.mode.isInWindow) { _, isInWindow in
+            guard isInWindow, !isWindowFullScreen else { return }
+            showsNativeFullscreenEffectPicker = false
+            showsAudioOutputPicker = false
+            showsCastPicker = false
+        }
     }
 
     /// 播放页本体。尺寸由 `body` 钉死,这里不再自己伸展。
-    private func playerSurface(width: CGFloat) -> some View {
+    private func playerSurface(width: CGFloat, height: CGFloat) -> some View {
         ZStack {
             if isMusicVideoStageActive {
                 // 和沉浸层一样不自己忽略安全区,黑底与画面只铺满宿主给的这块。
@@ -362,7 +382,7 @@ struct MacNowPlayingView: View {
                         radioNowPlaying
                     } else {
                         HStack(alignment: .center, spacing: isWindowFullScreen ? 80 : 40) {
-                            artworkPane
+                            artworkPane(surfaceHeight: height)
                                 .frame(width: artworkColumnWidth)
                                 .frame(maxHeight: .infinity)
                             if isSpokenWord {
@@ -542,33 +562,6 @@ struct MacNowPlayingView: View {
         }
     }
 
-    /// 右上角那排浮动控件。
-    @ViewBuilder
-    private var topRightControls: some View {
-        if !isImmersiveStageActive && !isMusicVideoStageActive {
-            VStack(alignment: .trailing, spacing: 10) {
-                if player.isLiveRadio {
-                    radioFloatingControls
-                } else {
-                    floatingControls
-                }
-                if isWindowFullScreen, showsPlayerVolumeBar {
-                    fullscreenVolumeControl
-                }
-            }
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.frame(in: .named(Self.surfaceSpace)).maxY
-            } action: { floatingControlsBottom = $0 }
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.width
-            } action: { floatingControlsWidth = $0 }
-            .padding(floatingControlsInset)
-            .pmLogFrame("topRight")
-        }
-    }
-
-    private var floatingControlsInset: CGFloat { isWindowFullScreen ? 24 : 16 }
-
     private var artworkColumnWidth: CGFloat { isWindowFullScreen ? 520 : 380 }
 
     /// 封面那一栏左边留多少。窗口窄到右上角那排按钮要伸进封面那一栏时,随宽度把这份留白
@@ -577,64 +570,6 @@ struct MacNowPlayingView: View {
         let standard: CGFloat = isWindowFullScreen ? 100 : 56
         let room = surfaceWidth - floatingControlsWidth - floatingControlsInset - 12 - artworkColumnWidth
         return min(standard, max(standard / 2, room))
-    }
-
-    /// 全屏时左上角的退出与效果入口。
-    @ViewBuilder
-    private var topLeftControls: some View {
-        if isWindowFullScreen, !isImmersiveStageActive, !isMusicVideoStageActive {
-            HStack(spacing: 10) {
-                exitFullScreenPill
-                // 全屏效果是给音乐的可视化, 有声内容、电台不给入口(电台选了也不会换成效果)。
-                if MacFullScreenPlayerPolicy.offersEffects(
-                    hasCurrentSong: player.currentSong != nil,
-                    isLiveRadio: player.isLiveRadio,
-                    isSpokenWord: isSpokenWord
-                ) {
-                    nativeFullscreenEffectButton
-                }
-            }
-            .padding(.top, 18)
-            .padding(.leading, 22)
-        }
-    }
-
-    /// 效果面板开着时铺在下面的遮罩，点它就收起。
-    @ViewBuilder
-    private var fullscreenEffectScrim: some View {
-        if isWindowFullScreen, !isImmersiveStageActive, !isMusicVideoStageActive,
-           showsNativeFullscreenEffectPicker {
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture { closeFullscreenEffectPicker() }
-                .accessibilityHidden(true)
-        }
-    }
-
-    /// 面板贴着左上角那个按钮展开，而不是从窗口边上推一条抽屉过来。
-    @ViewBuilder
-    private var fullscreenEffectPanel: some View {
-        if isWindowFullScreen, !isImmersiveStageActive, !isMusicVideoStageActive,
-           showsNativeFullscreenEffectPicker {
-            MacImmersiveEffectPicker(
-                selected: fullscreenPlayerEffect,
-                effects: FullscreenPlayerEffect.allCases,
-                palette: ImmersiveArtworkPalette(
-                    primary: theme.accentColor,
-                    secondary: theme.secondaryDarkAccent
-                ),
-                onSelect: { candidate in
-                    closeFullscreenEffectPicker()
-                    selectFullscreenEffect(candidate)
-                },
-                onClose: { closeFullscreenEffectPicker() }
-            )
-            .padding(.top, 58)
-            .padding(.leading, 22)
-            .transition(
-                .scale(scale: 0.96, anchor: .topLeading).combined(with: .opacity)
-            )
-        }
     }
 
     // MARK: - Sections
@@ -684,11 +619,7 @@ struct MacNowPlayingView: View {
                     Circle().fill(.red).frame(width: 9, height: 9)
                     Text("live_badge")
                         .font(.system(size: 13, weight: .bold))
-                    if player.currentTime > 0 {
-                        Text("·")
-                        Text(player.currentTime.formattedDuration)
-                            .monospacedDigit()
-                    }
+                    LiveRadioElapsedTime()
                 }
                 .foregroundStyle(playerSecondaryColor)
 
@@ -768,16 +699,6 @@ struct MacNowPlayingView: View {
             parts.append("\(bitRate / 1_000) kbps")
         }
         return parts.joined(separator: " · ")
-    }
-
-    private var radioFloatingControls: some View {
-        MacRadioFloatingControls(
-            radioDetailStationID: $radioDetailStationID,
-            showsRadioSleepTimer: $showsRadioSleepTimer,
-            isWindowFullScreen: isWindowFullScreen,
-            primaryColor: playerPrimaryColor,
-            onClose: onClose
-        )
     }
 
     /// 1.6 重设计后的 ambient backdrop — 由 ThemeService 的动态 accent (从封面提取)
@@ -953,8 +874,14 @@ struct MacNowPlayingView: View {
         .ignoresSafeArea()
     }
 
-    private var artworkPane: some View {
-        let coverSize: CGFloat = isWindowFullScreen ? 520 : 380
+    private func artworkPane(surfaceHeight: CGFloat) -> some View {
+        let visibility = controlsVisibility
+        let columnWidth = artworkColumnWidth
+        let coverSize = MacNowPlayingControlsPolicy.coverSide(
+            surfaceHeight: surfaceHeight,
+            isWindowFullScreen: isWindowFullScreen,
+            showsCoverTransport: visibility.showsCoverTransport
+        )
         let coverRadius: CGFloat = isWindowFullScreen ? 18 : 14
         let isShowingMusicVideo = player.isMusicVideoPlaybackActive && player.musicVideoPlayer != nil
         let mediaHeight = isShowingMusicVideo ? coverSize * 9 / 16 : coverSize
@@ -1061,9 +988,15 @@ struct MacNowPlayingView: View {
             )
             // 柔光样式下音乐封面的黑色投影换成封面色光晕(`ArtworkCardStaticLook`);MV、书封照旧。
             .shadow(color: .black.opacity(ArtworkCardLookPolicy.classicShadowOpacity(0.18, emphasis: ArtworkCardLookPolicy.emphasis(look: NowPlayingArtworkCardLook(storedValue: artworkCardLookRawValue), isCardSlot: !isSpokenWord && player.currentSong != nil, fillsSlot: false, isMusicVideo: isShowingMusicVideo))), radius: 20, y: 8)
+            .frame(width: columnWidth, height: mediaHeight, alignment: frameAlignment)
 
             if isSpokenWord {
-                spokenWordDetails(alignment: horizontalAlignment, frameAlignment: frameAlignment, width: coverSize)
+                spokenWordDetails(
+                    alignment: horizontalAlignment,
+                    frameAlignment: frameAlignment,
+                    width: columnWidth,
+                    showsRemainingLabel: !visibility.showsCoverTransport
+                )
             } else {
             VStack(alignment: horizontalAlignment, spacing: 0) {
                 audioInfoButton
@@ -1103,7 +1036,7 @@ struct MacNowPlayingView: View {
                         .pmFadeTransition()
                 }
             }
-            .frame(width: coverSize, alignment: frameAlignment)
+            .frame(width: columnWidth, alignment: frameAlignment)
             .contentTransition(.opacity)
             .pmAnimation(.trackChange, value: player.currentSong?.id)
 
@@ -1113,14 +1046,15 @@ struct MacNowPlayingView: View {
                     compact: true,
                     onArtwork: true
                 )
-                .frame(width: coverSize, alignment: frameAlignment)
+                .frame(width: columnWidth, alignment: frameAlignment)
             }
             }
 
-            if isWindowFullScreen {
-                VStack(spacing: 14) {
-                    MacNowPlayingProgressRow(width: coverSize, accent: theme.accentColor)
-                    MacNowPlayingFullScreenTransport(
+            if visibility.showsCoverTransport {
+                VStack(spacing: isWindowFullScreen ? 14 : 10) {
+                    MacNowPlayingProgressRow(width: columnWidth, accent: theme.accentColor)
+                    MacNowPlayingCoverTransport(
+                        isFullScreen: isWindowFullScreen,
                         isSpokenWord: isSpokenWord,
                         accent: theme.accentColor,
                         onAccent: theme.onAccent,
@@ -1129,8 +1063,10 @@ struct MacNowPlayingView: View {
                         glassFill: playerGlassFill,
                         glassBorder: playerGlassBorder
                     )
+                    .frame(width: columnWidth, alignment: .center)
                 }
-                .frame(width: coverSize)
+                .frame(width: columnWidth)
+                .pmFadeTransition()
             }
 
             Spacer(minLength: 0)
@@ -1148,7 +1084,8 @@ struct MacNowPlayingView: View {
     private func spokenWordDetails(
         alignment: HorizontalAlignment,
         frameAlignment: Alignment,
-        width: CGFloat
+        width: CGFloat,
+        showsRemainingLabel: Bool
     ) -> some View {
         VStack(alignment: alignment, spacing: isWindowFullScreen ? 18 : 12) {
             SpokenWordPlayerHeading(
@@ -1170,7 +1107,9 @@ struct MacNowPlayingView: View {
                 NowPlayingPodcastSheet(target: target)
             }
 
-            SpokenWordPartRemainingLabel(color: playerSecondaryColor)
+            if showsRemainingLabel {
+                SpokenWordPartRemainingLabel(color: playerSecondaryColor)
+            }
 
             SpokenWordActionTiles(
                 palette: spokenWordPalette,
@@ -1872,8 +1811,7 @@ struct MacNowPlayingView: View {
                 if let original = nowPlayingOriginalFileLine {
                     Text(verbatim: original).font(.caption).foregroundStyle(.tertiary)
                 }
-                Divider()
-                ReplayGainInfoView(info: player.replayGainPlaybackInfo, song: player.currentSong)
+                ReplayGainDetailsSection(info: player.replayGainPlaybackInfo, song: player.currentSong)
             }
             .padding(18).frame(width: 320)
         }
@@ -1910,273 +1848,6 @@ struct MacNowPlayingView: View {
     private var sourceLabel: String? {
         guard let song = player.currentSong else { return nil }
         return sourcesStore.source(id: song.sourceID)?.name
-    }
-
-    // MARK: - Floating controls (top-right of the window)
-
-    private var exitFullScreenPill: some View {
-        Button {
-            exitFullScreen()
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "arrow.down.right.and.arrow.up.left")
-                    .font(.system(size: 12, weight: .semibold))
-                Text("exit_full_screen")
-                    .font(.system(size: 13, weight: .semibold))
-            }
-            .foregroundStyle(playerPrimaryColor.opacity(0.88))
-            .padding(.horizontal, 14)
-            .frame(height: 30)
-            .background(playerGlassFill, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(playerGlassBorder, lineWidth: 0.5)
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .keyboardShortcut(showsNativeFullscreenEffectPicker ? nil : .cancelAction)
-        .pmGlassControl(Capsule())
-        .help(Text("exit_full_screen"))
-        .accessibilityLabel(Text("exit_full_screen"))
-    }
-
-    private var nativeFullscreenEffectButton: some View {
-        Button {
-            pmWithAnimation(.panel) {
-                showsNativeFullscreenEffectPicker.toggle()
-            }
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "viewfinder.rectangular")
-                    .font(.system(size: 12, weight: .semibold))
-                Text(verbatim: fullscreenPlayerEffect.localizedTitle)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-            }
-            .foregroundStyle(playerPrimaryColor.opacity(0.88))
-            .padding(.horizontal, 14)
-            .frame(height: 30)
-            .background(playerGlassFill, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(playerGlassBorder, lineWidth: 0.5)
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .pmPointingHand()
-        .fixedSize()
-        .pmGlassControl(Capsule())
-        .help(Text("fullscreen_effect_settings_title"))
-        .accessibilityLabel(Text("fullscreen_effect_settings_title"))
-        .accessibilityValue(Text(verbatim: fullscreenPlayerEffect.localizedTitle))
-    }
-
-    private var floatingControls: some View {
-        HStack(spacing: 8) {
-            // Heart —— 有声书的每个文件也能加进「我喜欢」;播客单集记在播客自己的喜欢里。
-            if player.currentSong != nil {
-                Button { toggleLikedCurrent() } label: {
-                    circleIcon(isCurrentLiked ? "heart.fill" : "heart",
-                               tint: isCurrentLiked ? theme.onAccent : nil,
-                               fill: isCurrentLiked ? theme.accentColor : nil)
-                        .contentTransition(.symbolEffect(.replace))
-                        .opacity(libraryActions.isBusy ? 0 : 1)
-                        .overlay {
-                            if libraryActions.isBusy { ProgressView().controlSize(.small) }
-                        }
-                }
-                .buttonStyle(.plain)
-                .pmGlassControl(Circle())
-                .help(Text(isCurrentLiked ? "a11y_unlike" : "a11y_like"))
-                .accessibilityLabel(Text(isCurrentLiked ? "a11y_unlike" : "a11y_like"))
-                .disabled(player.currentSong == nil || libraryActions.isBusy)
-            }
-
-            // 独立 MV 始终走视频管线, 模式开关对它无意义, 不显示
-            if player.canPlayMusicVideo, player.currentSong?.isStandaloneMusicVideo != true,
-               !PodcastPlaybackSong.isVideoEpisode(player.currentSong) {
-                Button { player.toggleMusicVideoMode() } label: {
-                    circleIcon(player.isMusicVideoModeEnabled ? "play.rectangle.fill" : "play.rectangle",
-                               tint: player.isMusicVideoModeEnabled ? theme.onAccent : nil,
-                               fill: player.isMusicVideoModeEnabled ? theme.accentColor.opacity(0.9) : nil)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .buttonStyle(.plain)
-                .pmGlassControl(Circle())
-                .help(Text("MV"))
-                .accessibilityLabel(Text("MV"))
-                .disabled(player.isLoading)
-            }
-
-            // 视频播客单集、当节目听的视频(#365):放画面还是只放声音。
-            if player.offersSpokenWordVideoToggle {
-                let videoShown = player.isSpokenWordVideoShown
-                Button { player.setShowsSpokenWordVideo(!videoShown) } label: {
-                    circleIcon(videoShown ? "play.rectangle.fill" : "play.rectangle",
-                               tint: videoShown ? theme.onAccent : nil,
-                               fill: videoShown ? theme.accentColor.opacity(0.9) : nil)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .buttonStyle(.plain)
-                .pmGlassControl(Circle())
-                .help(Text(videoShown ? "spoken_word_video_hide" : "spoken_word_video_show"))
-                .accessibilityLabel(Text(videoShown ? "spoken_word_video_hide" : "spoken_word_video_show"))
-                .disabled(player.isLoading)
-            }
-
-            // 评论入口：仅在配置并启用评论 API 服务且当前为音乐时展示。
-            if commentServerStore.hasEnabledServers, !isSpokenWord, !player.isLiveRadio, player.currentSong != nil {
-                Button {
-                    showComments = true
-                } label: {
-                    circleIcon("bubble.left.and.text.bubble.right")
-                }
-                .buttonStyle(.plain)
-                .pmGlassControl(Circle())
-                .help(Text("comments_view_action"))
-                .accessibilityLabel(Text("comments_view_action"))
-            }
-
-            if !isWindowFullScreen {
-                // This filled icon represents the lyrics view that is already
-                // active. A second click toggles it off, just like the down button.
-                Button {
-                    onClose()
-                } label: {
-                    circleIcon("text.bubble.fill",
-                               tint: theme.onAccent,
-                               fill: theme.accentColor.opacity(0.9))
-                }
-                .buttonStyle(.plain)
-                .pmGlassControl(Circle())
-                .help(Text("lyrics_word"))
-                .accessibilityLabel(Text("lyrics_word"))
-                .disabled(player.currentSong == nil)
-            }
-
-            Button {
-                // 全屏时标题栏没挂着,搜索框接不到这条通知:播放页交给主窗口收起(只收这一次,不切系统全屏),
-                // 标题栏装上以后由它补发聚焦(见 `MacContentView.focusSearchFromFullScreenPlayer`)。
-                // 这里先收的话,主窗口那边就看不出刚才还在全屏播放,聚焦又丢了。
-                if !(isWindowFullScreen || hostIsFullScreen) {
-                    onClose()
-                }
-                NotificationCenter.default.post(name: .primuseFocusSearch, object: nil)
-            } label: {
-                circleIcon("magnifyingglass")
-            }
-            .buttonStyle(.plain)
-            .pmGlassControl(Circle())
-            .help(Text("search_library_action"))
-            .accessibilityLabel(Text("search_library_action"))
-
-            // Font smaller
-            Button {
-                lyricsFontScale = max(Self.lyricsMinScale, lyricsFontScale - 0.15)
-            } label: {
-                Text(verbatim: "A-")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(playerPrimaryColor.opacity(0.88))
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .pmGlassControl(Circle())
-            .help(Text("lyrics_font_smaller"))
-            .accessibilityLabel(Text("lyrics_font_smaller"))
-            .disabled(lyrics.isEmpty)
-            .opacity(lyrics.isEmpty ? 0.38 : 1)
-
-            // Font larger
-            Button {
-                lyricsFontScale = min(Self.lyricsMaxScale, lyricsFontScale + 0.15)
-            } label: {
-                Text(verbatim: "A+")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(playerPrimaryColor.opacity(0.88))
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .pmGlassControl(Circle())
-            .help(Text("lyrics_font_larger"))
-            .accessibilityLabel(Text("lyrics_font_larger"))
-            .disabled(lyrics.isEmpty)
-            .opacity(lyrics.isEmpty ? 0.38 : 1)
-
-            // 复用底栏共享的 PlayerMoreMenu,确保两处菜单项一致。
-            PlayerMoreMenu {
-                circleIcon("ellipsis")
-            }
-            .frame(width: 36, height: 36)
-            .fixedSize()
-            .pmGlassControl(Circle())
-            .help(Text("more"))
-
-            if !isWindowFullScreen {
-                Button {
-                    onClose()
-                } label: {
-                    circleIcon("chevron.down")
-                }
-                .buttonStyle(.plain)
-                .pmGlassControl(Circle())
-                .help(Text("close"))
-                .accessibilityLabel(Text("close"))
-                .keyboardShortcut(.cancelAction)
-            }
-        }
-    }
-
-    private var fullscreenVolumeControl: some View {
-        HStack(spacing: 8) {
-            PMVolumeSymbol()
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(playerPrimaryColor.opacity(0.82))
-                .frame(width: 18)
-
-            PMPlaybackVolumeSlider(tint: theme.accentColor)
-            .frame(width: 118)
-
-            PMVolumePercentage()
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(playerSecondaryColor)
-                .frame(width: 28, alignment: .trailing)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 34)
-        .background(playerGlassFill, in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(playerGlassBorder, lineWidth: 0.5)
-        }
-        .pmGlassControl(Capsule())
-        .help(!player.isLiveRadio && player.playbackSettings.outputMode == .highFidelity
-            ? Text("volume_high_fidelity_system_hint")
-            : Text("volume"))
-    }
-
-    /// 关键: 把 36×36 frame + contentShape 放在 Button 的 label 内部
-    /// (而不是包在 Button 外面),这样整个圆形区域都是 Button 的有效点击
-    /// 区——之前 .frame 套在 Button 外面,Button 的实际命中区只跟图标
-    /// 一样大,玻璃外圈那一圈点了没反应。
-    private func circleIcon(_ symbol: String,
-                            tint: Color? = nil,
-                            fill: Color? = nil) -> some View {
-        ZStack {
-            if let fill {
-                Circle().fill(fill)
-            }
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(tint ?? playerPrimaryColor.opacity(0.85))
-        }
-        .frame(width: 36, height: 36)
-        .contentShape(Circle())
     }
 
     /// 有声内容右栏的文字稿那一页。没有文字稿时写明没有、能生成就给生成,生成中在这里看进度(#314)。
@@ -2218,7 +1889,7 @@ struct MacNowPlayingView: View {
     }
 
     /// 搜索里点播的 Apple Music 歌还不在曲库里:先加进资料库、同步进来,再标在那一行上。
-    private func toggleLikedCurrent() {
+    func toggleLikedCurrent() {
         guard let song = player.currentSong, !libraryActions.isBusy else { return }
         if PodcastPlaybackSong.isEpisode(song) {
             player.toggleLikeForCurrentPodcastEpisode()
@@ -2228,12 +1899,12 @@ struct MacNowPlayingView: View {
         Task { await libraryActions.perform(.like(desired), song: song, library: library) }
     }
 
-    private func selectFullscreenEffect(_ value: FullscreenPlayerEffect) {
+    func selectFullscreenEffect(_ value: FullscreenPlayerEffect) {
         fullscreenPlayerEffectRawValue = value.rawValue
         FullscreenPlayerEffectSync.shared.select(value)
     }
 
-    private func closeFullscreenEffectPicker() {
+    func closeFullscreenEffectPicker() {
         pmWithAnimation(.panel) {
             showsNativeFullscreenEffectPicker = false
         }
@@ -2262,7 +1933,7 @@ struct MacNowPlayingView: View {
         }
     }
 
-    private func exitFullScreen() {
+    func exitFullScreen() {
         // 宿主记得进来之前停在哪一页(从资料库进来的,退出时顺手收起播放页),交给它。
         if let onExitFullScreen {
             showsNativeFullscreenEffectPicker = false
@@ -2570,54 +2241,6 @@ private struct MacNowPlayingTimeObserver: View {
                 return
             }
         }
-    }
-}
-
-/// Owns the 0.5-second progress dependency so the large now-playing layout is
-/// not reevaluated for every playback tick.
-private struct MacNowPlayingProgressRow: View {
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(ThemeService.self) private var theme
-    @Environment(\.colorScheme) private var colorScheme
-    let width: CGFloat
-    let accent: Color
-    @AppStorage(PlayerAppearancePreferences.progressStyleKey)
-    private var progressStyleRawValue = NowPlayingProgressStyle.standard.rawValue
-    @AppStorage(PlayerAppearancePreferences.progressGlowKey)
-    private var progressGlows = PlayerAppearancePreferences.progressGlowByDefault
-    @AppStorage(PlayerAppearancePreferences.progressMotionKey)
-    private var progressMotionRawValue = NowPlayingProgressMotion.none.rawValue
-    @AppStorage(PlayerAppearancePreferences.progressArtworkColorsKey)
-    private var progressUsesArtworkColors = PlayerAppearancePreferences.progressArtworkColorsByDefault
-    @State private var preview: TimeInterval?
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text((preview ?? player.currentTime).formattedDuration)
-                .frame(width: 38, alignment: .trailing)
-            ProgressSlider(
-                value: player.currentTime,
-                total: player.duration,
-                interactionID: player.currentSong?.id,
-                fillTint: accent,
-                fillGradient: progressUsesArtworkColors
-                    ? theme.progressArtworkGradient.colors(isLight: colorScheme == .light)
-                    : [],
-                trackStyle: .forProgressStyle(
-                    PlayerAppearancePreferences.progressStyle(rawValue: progressStyleRawValue),
-                    glows: progressGlows,
-                    motion: PlayerAppearancePreferences.progressMotion(rawValue: progressMotionRawValue)
-                ),
-                isPlaying: player.isPlaying,
-                onPreview: { preview = $0 },
-                onSeek: { player.seek(to: $0) }
-            )
-            Text(player.duration.formattedDuration)
-                .frame(width: 38, alignment: .leading)
-        }
-        .font(.system(size: 11, weight: .medium, design: .monospaced))
-        .foregroundStyle(.primary.opacity(0.6))
-        .frame(width: width)
     }
 }
 
@@ -3077,7 +2700,7 @@ private struct MacNowPlayingMetadata: View {
                 }
                 .font(artistFont)
             }
-            if showsAlbumLine, let title = trimmed(song.albumTitle) {
+            if showsAlbumLine, let title = trimmed(song.albumDisplayTitle) {
                 albumLine(title)
                     .font(albumFont)
             }
@@ -3296,142 +2919,6 @@ private struct NowPlayingWindowResolver: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         DispatchQueue.main.async { onResolve(nsView.window) }
-    }
-}
-
-private struct MacNowPlayingFullScreenTransport: View {
-    let isSpokenWord: Bool
-    let accent: Color
-    let onAccent: Color
-    let primary: Color
-    let secondary: Color
-    let glassFill: Color
-    let glassBorder: Color
-
-    @Environment(AudioPlayerService.self) private var player
-
-    private var shuffleKey: ShuffleKeyState {
-        ShuffleKeyState(shuffleEnabled: player.shuffleEnabled, queueCount: player.queueCount)
-    }
-
-    var body: some View {
-        HStack(spacing: 16) {
-            if !isSpokenWord {
-                toggleButton(
-                    symbol: shuffleKey.symbolName,
-                    active: shuffleKey.isActive,
-                    label: "shuffle"
-                ) {
-                    player.shuffleEnabled.toggle()
-                }
-            }
-
-            if isSpokenWord {
-                iconButton(symbol: player.spokenWordSkipBackwardSymbol, label: "a11y_skip_backward") {
-                    player.skipSpokenWordBackward()
-                }
-            } else {
-                iconButton(symbol: "backward.fill", label: "a11y_previous_track") {
-                    Task { await player.previous() }
-                }
-                .disabled(player.currentSong == nil)
-            }
-
-            Button {
-                guard !player.isLoading else { return }
-                player.togglePlayPause()
-            } label: {
-                ZStack {
-                    Image(systemName: player.isPlaying || player.isLoading ? "pause.fill" : "play.fill")
-                        .font(.system(size: 20, weight: .semibold))
-                        .contentTransition(.symbolEffect(.replace))
-                        .opacity(player.showsLoadingIndicator ? 0 : 1)
-                    if player.showsLoadingIndicator {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(onAccent)
-                    }
-                }
-                .foregroundStyle(onAccent)
-                .frame(width: 52, height: 52)
-                .background(accent, in: Circle())
-                .shadow(color: accent.opacity(0.32), radius: 10, y: 4)
-                .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .pmPointingHand()
-            .disabled(player.currentSong == nil || player.showsLoadingIndicator)
-            .help(Text(player.isPlaying || player.isLoading ? "a11y_pause" : "a11y_play"))
-            .accessibilityLabel(Text(player.isPlaying || player.isLoading ? "a11y_pause" : "a11y_play"))
-            .accessibilityIdentifier("nowPlaying.fullScreenPlayPause")
-
-            if isSpokenWord {
-                iconButton(symbol: player.spokenWordSkipForwardSymbol, label: "a11y_skip_forward") {
-                    player.skipSpokenWordForward()
-                }
-            } else {
-                iconButton(symbol: "forward.fill", label: "a11y_next_track") {
-                    Task { await player.next() }
-                }
-                .disabled(player.currentSong == nil)
-            }
-
-            if !isSpokenWord {
-                toggleButton(
-                    symbol: player.repeatMode == .one ? "repeat.1" : "repeat",
-                    active: player.repeatMode != .off,
-                    label: "repeat"
-                ) {
-                    switch player.repeatMode {
-                    case .off: player.repeatMode = .all
-                    case .all: player.repeatMode = .one
-                    case .one: player.repeatMode = .off
-                    }
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    private func iconButton(
-        symbol: String,
-        label: LocalizedStringKey,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(primary.opacity(0.9))
-                .frame(width: 40, height: 40)
-                .background(glassFill, in: Circle())
-                .overlay { Circle().strokeBorder(glassBorder, lineWidth: 0.5) }
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .pmPointingHand()
-        .help(Text(label))
-        .accessibilityLabel(Text(label))
-    }
-
-    private func toggleButton(
-        symbol: String,
-        active: Bool,
-        label: LocalizedStringKey,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(active ? accent : secondary)
-                .frame(width: 34, height: 34)
-                .background(active ? accent.opacity(0.16) : Color.clear, in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .pmPointingHand()
-        .help(Text(label))
-        .accessibilityLabel(Text(label))
-        .accessibilityValue(Text(active ? "a11y_value_on" : "a11y_value_off"))
     }
 }
 

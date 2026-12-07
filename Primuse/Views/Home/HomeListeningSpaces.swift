@@ -352,8 +352,8 @@ struct SpokenWordContinueShelf: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 12) {
                 ForEach(entries) { entry in
-                    HomeBookCard(book: entry.book, songs: entry.songs, showsAuthor: false, showsListeningProgress: true,
-                                 coverSong: entry.coverSong)
+                    let _ = Self.noteBuilt(entry.id)
+                    HomeBookCard(book: entry.book, songs: entry.songs, showsAuthor: false, showsListeningProgress: true, coverSong: entry.coverSong)
                         .contextMenu { contextMenu?(entry) }
                 }
             }
@@ -497,23 +497,18 @@ struct HomeAudiobooksSection: View {
     /// 「在听的书」开着时,没挑过的情况下不再重复放听到一半的书。
     /// 挑过就完全照挑选来。
     var excludesInProgressWhenAutomatic = false
+    /// `snapshot` 是书架的第几份(`SpokenWordBooksModel.snapshotGeneration`):同一份时挑好的书直接沿用。
+    var snapshotGeneration: UInt? = nil
     var openSpace: (ListeningSpace) -> Void
 
     @AppStorage(HomeSpotlightSelection.booksStorageKey) private var selectionRawValue = ""
     @AppStorage("spokenWord.shelf.order") private var shelfOrderRawValue = ""
+    @State private var selectionCache = ObservedDerivation<SelectionInputs, [SpokenWordLibrarySnapshot.Entry]>()
 
     var body: some View {
-        let selection = HomeSpotlightSelection.decode(selectionRawValue)
-        let entries = snapshot.allEntries(shelfOrder: shelfOrderRawValue)
-        let candidates = selection.isAutomatic && excludesInProgressWhenAutomatic
-            ? entries.filter { !$0.book.isInProgress }
-            : entries
-        let resolved = selection.resolve(
-            candidates,
-            limit: limit,
-            id: \.id,
-            name: \.book.title,
-            lastListenedAt: \.book.lastListenedAt
+        let resolved = Self.resolvedEntries(
+            snapshot, generation: snapshotGeneration, cache: selectionCache, selectionRawValue: selectionRawValue,
+            shelfOrderRawValue: shelfOrderRawValue, limit: limit, excludesInProgressWhenAutomatic: excludesInProgressWhenAutomatic
         )
         if !resolved.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
@@ -1299,10 +1294,11 @@ struct RecentPlaybackSection: View {
     var limit = 12
     var rows = 2
     var startupSongs: [Song] = [] // crash-pattern: allow library-array-property bounded up to 30 startup recent songs
+    @AppStorage(HomeRecentlyPlayedFilter.songsOnlyKey) private var songsOnly = HomeRecentlyPlayedFilter.songsOnlyByDefault
     @Environment(MusicLibrary.self) private var library
     @Environment(AudioPlayerService.self) private var player
 
-    private enum Content {
+    enum Content {
         case song(Song), album(Album), playlist(Playlist), smartPlaylist(SmartPlaylist), artist(Artist)
 
         var title: String {
@@ -1324,12 +1320,12 @@ struct RecentPlaybackSection: View {
         }
     }
 
-    private struct Tile: Identifiable {
+    struct Tile: Identifiable {
         let id: String
         let content: Content
     }
 
-    private var tiles: [Tile] {
+    var tiles: [Tile] {
         if !library.isUsable { // 下面都按 id 取,模型不在内存里时由曲库目录作答;启动时还不可用才摆启动那一份
             return startupSongs.prefix(limit).filter {
                 $0.isPlayable && !library.disabledSourceIDs.contains($0.sourceID)
@@ -1342,12 +1338,11 @@ struct RecentPlaybackSection: View {
             guard let song = PlayHistoryStore.shared.resolvedSong(for: entry, in: library), song.isPlayable,
                   player.listeningSpace(of: song) == .music else { continue }
             items.append(.init(kind: .song, entityID: song.id, playedAt: entry.playedAt))
-            if let albumID = song.albumID {
-                items.append(.init(kind: .album, entityID: albumID, playedAt: entry.playedAt))
-            }
+            if let albumID = song.albumID { items.append(.init(kind: .album, entityID: albumID, playedAt: entry.playedAt)) }
         }
         let playlists = Dictionary(library.playlists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return Array(RecentPlaybackHistory.merging(items).compactMap { item -> Tile? in
+        // 只看歌曲时专辑、歌单、艺人都不排进来(`HomeRecentlyPlayedFilter`)。
+        return Array(RecentPlaybackHistory.merging(items).filter { !songsOnly || $0.kind == .song }.compactMap { item -> Tile? in
             let content: Content?
             switch item.kind {
             case .song:
@@ -1364,32 +1359,30 @@ struct RecentPlaybackSection: View {
         }.prefix(limit))
     }
 
-    var body: some View {
-        let tiles = tiles
-        if !tiles.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("recently_played").font(.title3.weight(.bold))
-                switch style {
-                case .carousel:
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHGrid(rows: Array(repeating: GridItem(.fixed(60), spacing: 10),
-                                              count: max(1, min(rows, tiles.count))), spacing: 10) {
-                            ForEach(tiles) { tile in link(tile).frame(width: 250, height: 60) }
-                        }
-                    }
-                    .pmStopsAtVerticalBar()
-                case .grid:
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
-                        ForEach(tiles) { tile in link(tile) }
-                    }
-                case .list:
-                    LazyVStack(spacing: 8) {
-                        ForEach(tiles) { tile in link(tile) }
+    /// 这些卡片排成一块(`body` 在 HomeOfflinePlayable.swift:离线模式下先滤掉放不了的单曲)。
+    func section(_ tiles: [Tile]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("recently_played").font(.title3.weight(.bold))
+            switch style {
+            case .carousel:
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHGrid(rows: Array(repeating: GridItem(.fixed(60), spacing: 10),
+                                          count: max(1, min(rows, tiles.count))), spacing: 10) {
+                        ForEach(tiles) { tile in link(tile).frame(width: 250, height: 60) }
                     }
                 }
+                .pmStopsAtVerticalBar()
+            case .grid:
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
+                    ForEach(tiles) { tile in link(tile) }
+                }
+            case .list:
+                LazyVStack(spacing: 8) {
+                    ForEach(tiles) { tile in link(tile) }
+                }
             }
-            .padding(.horizontal, horizontalInset)
         }
+        .padding(.horizontal, horizontalInset)
     }
 
     @ViewBuilder

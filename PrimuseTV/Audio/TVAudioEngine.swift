@@ -5,7 +5,6 @@ import Foundation
 import MediaPlayer
 import MediaToolbox
 import Observation
-import Network
 import os.lock
 import PrimuseKit
 
@@ -19,25 +18,15 @@ private enum TVSpectrumConfiguration {
 }
 
 enum TVPlaybackInput: CaseIterable, Equatable, Sendable {
-    case direction
-    case focusChanged
-    case menu
-    case modalDismissed
-    case systemPlay
-    case systemPause
-    case systemToggle
+    case direction, focusChanged, menu, modalDismissed, systemPlay, systemPause, systemToggle
 }
 
 enum TVPlaybackRoutingAction: Equatable, Sendable {
-    case none
-    case resume
-    case pause
-    case toggle
+    case none, resume, pause, toggle
 }
 
 enum TVPlaybackCommandOwner: Equatable, Sendable {
-    case swiftUIForeground
-    case mediaRemoteCommandCenter
+    case swiftUIForeground, mediaRemoteCommandCenter
 }
 
 enum TVPlaybackCommandRoutingPolicy {
@@ -87,16 +76,10 @@ final class TVAudioEngine {
     private(set) var isVideoMode = false
     private(set) var isLiveStream = false
     /// 32 个真实频段，供环形声谱与实时波形直接观察。没有采样时始终为零。
-    private(set) var spectrumLevels: [Float] = Array(
-        repeating: 0,
-        count: TVSpectrumConfiguration.bandCount
-    )
+    private(set) var spectrumLevels: [Float] = Array(repeating: 0, count: TVSpectrumConfiguration.bandCount)
     /// 同一份频段，读它不建立观察。自己按 TimelineView 定节奏的层（神经共鸣）用它：
     /// 读观察的那份，每发布一次频谱就多重画一遍，帧率上限形同虚设。
-    @ObservationIgnored private(set) var latestSpectrumLevels: [Float] = Array(
-        repeating: 0,
-        count: TVSpectrumConfiguration.bandCount
-    )
+    @ObservationIgnored private(set) var latestSpectrumLevels: [Float] = Array(repeating: 0, count: TVSpectrumConfiguration.bandCount)
 
     /// 挂频谱时发现没有音轨可读的那一项(部分直播流)。只对眼前这一项有效。
     private var spectrumUnavailableItemID: ObjectIdentifier?
@@ -139,16 +122,15 @@ final class TVAudioEngine {
     var onRemotePreviousTrack: (() -> Void)?
     var onRemoteNextTrack: (() -> Void)?
 
-    var player: AVPlayer
+    private var player: AVPlayer
     private var timeObserver: Any?
     private var timeObservationID: UUID?
     private var endObserver: NSObjectProtocol?
-    var stalledObserver: NSObjectProtocol?
-    @ObservationIgnored var failedToPlayToEndObserver: NSObjectProtocol?
+    private var stalledObserver: NSObjectProtocol?
     private var segmentBoundaryObserver: Any?
     private var itemStatusObs: NSKeyValueObservation?
-    var playerStatusObs: NSKeyValueObservation?
-    var playerTimeControlObs: NSKeyValueObservation?
+    private var playerStatusObs: NSKeyValueObservation?
+    private var playerTimeControlObs: NSKeyValueObservation?
     private var sessionCategoryConfigured = false
     private var sessionIsActive = false
     /// 会话启停是同步的跨进程调用。暂停时的停用要通知其他 app,实测在主线程卡 600ms 以上,
@@ -157,26 +139,25 @@ final class TVAudioEngine {
     @ObservationIgnored private var pendingSessionDeactivation: Task<Void, Never>?
     private var resourceLoader: TVStreamResourceLoader?   // 自定义播放头时强引用(delegate 弱持有)
     private var protocolLoader: TVProtocolResourceLoader?  // 协议直连(SMB/NFS/FTP/SFTP)时强引用
-    var activeItemID: ObjectIdentifier?
+    private var activeItemID: ObjectIdentifier?
     private var playbackSegment = TVPlaybackSegment(cueStartTime: nil, cueEndTime: nil, storedDuration: 0)
     private var segmentEndHandled = false
     private var pendingStartID: UUID?
     @ObservationIgnored private var pendingSeekID: UUID?
     private var failureReportedForSelection = false
-    @ObservationIgnored var liveStallTask: Task<Void, Never>?
+    @ObservationIgnored private var liveStallTask: Task<Void, Never>?
     /// Watches a requested song that is not producing audio: ends the wait
     /// once the device has been offline a few seconds, or the buffer has not
     /// grown for a while (see `startWaitWatchdog`).
-    @ObservationIgnored var waitWatchdogTask: Task<Void, Never>?
+    @ObservationIgnored private var waitWatchdogTask: Task<Void, Never>?
     /// Why the current selection failed, when the network was the reason.
     /// The store does not retry such a failure on its own: Play retries it.
     private(set) var lastRemoteFailure: RemoteReadFailure?
-    @ObservationIgnored var lastLiveFailureShouldReconnect = true
     @ObservationIgnored private var audioSessionObservers: [NSObjectProtocol] = []
-    var shouldResumeAfterInterruption = false
+    private(set) var shouldResumeAfterInterruption = false
     private var liveMetadataOutput: AVPlayerItemMetadataOutput?
     private var liveMetadataReceiver: TVLiveMetadataReceiver?
-    var liveStartedAt: Date?
+    private var liveStartedAt: Date?
     /// 这一次选歌(`prepareForSelection`)的时刻,出声后记一行用了多久就清掉;
     /// 真机日志靠它比较切歌之间的空白(#209)。
     @ObservationIgnored private var selectionRequestedAt: TimeInterval?
@@ -212,7 +193,7 @@ final class TVAudioEngine {
     private(set) var isKaraokeTapInstalled = false
     @ObservationIgnored private var remotePreviousTrackCommandEnabled = false
     @ObservationIgnored private var remoteNextTrackCommandEnabled = false
-    var liveRequest: LiveRequest?
+    private var liveRequest: LiveRequest?
 
     // 非原生格式(APE/WavPack/DSD 等 AVPlayer 解不了的)走 SFBAudioEngine。两引擎并列,
     // usingSFB 决定 play/pause/seek/时间读取走哪一个。
@@ -235,6 +216,11 @@ final class TVAudioEngine {
     @ObservationIgnored private var sfbStartedAtPhysicalTime: Double?
     @ObservationIgnored private var sfbTimer: Timer?
     @ObservationIgnored private var decodedTemporaryFileURL: URL?
+    @ObservationIgnored private var loadedMediaKey: String?
+    @ObservationIgnored private var parkedSameMediaKey: String?
+    @ObservationIgnored private var reusedCurrentItemForSelection = false
+    @ObservationIgnored private var activeSFBDecoder: TVLocalDecoder = .sfbAudioEngine
+    @ObservationIgnored private var parkedDecodedFile: (key: String, url: URL, decoder: TVLocalDecoder)?
     @ObservationIgnored private var radioLiveStreamSource: RadioLiveStreamSource?
     @ObservationIgnored private var radioLiveStreamTask: Task<Void, Never>?
     @ObservationIgnored private let radioFLACDecoder = RadioFLACAudioDecoder()
@@ -488,7 +474,7 @@ extension TVAudioEngine {
     /// 0 for an ordinary file. The karaoke tap sees file time.
     var playbackPhysicalStart: TimeInterval { playbackSegment.physicalStart }
 
-    struct LiveRequest: Sendable {
+    private struct LiveRequest: Sendable {
         let id: UUID
         let url: URL
         let headers: [String: String]
@@ -503,8 +489,8 @@ extension TVAudioEngine {
     }
 
     var isReadyForPreparedPlayback: Bool {
-        pendingStartID == nil && (usingSFB || player.currentItem?.status == .readyToPlay)
-            && status == .paused
+        pendingStartID == nil && parkedSameMediaKey == nil
+            && (usingSFB || player.currentItem?.status == .readyToPlay) && status == .paused
     }
 
     var wantsSpectrumAnalysis: Bool { spectrumAnalysisEnabled }
@@ -636,37 +622,96 @@ extension TVAudioEngine {
 
     func failPreparation(_ message: String) {
         guard status == .loading, !hasPreparedAudio else { return }
+        discardParkedMedia()
         downloadProgress = nil
         isPlaying = false
         status = .failed(message)
         updateNowPlayingInfo()
     }
 
+    private func discardParkedMedia(tearingDownItem: Bool = true) {
+        if let parked = parkedDecodedFile {
+            parkedDecodedFile = nil
+            _ = try? TVDecodedTemporaryFilePolicy.removeIfManaged(parked.url, in: FileManager.default.temporaryDirectory)
+        }
+        guard parkedSameMediaKey != nil else { return }
+        parkedSameMediaKey = nil
+        guard tearingDownItem else { return }
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        activeItemID = nil
+        loadedMediaKey = nil
+        resourceLoader = nil
+        protocolLoader = nil
+    }
+
+    func primeLoadingMetadata(title: String, artist: String, album: String, duration: Double) {
+        guard status == .loading, !isLiveStream else { return }
+        npTitle = title; npArtist = artist; npAlbum = album
+        if duration.isFinite, duration > 0 { self.duration = duration }
+        guard managesSystemPlayback, !title.isEmpty else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: title, MPMediaItemPropertyArtist: artist, MPMediaItemPropertyAlbumTitle: album,
+            MPNowPlayingInfoPropertyPlaybackRate: 0.0, MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+        ]
+        if self.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = self.duration }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
     /// Synchronously detaches the previous track before an asynchronous resolver
     /// starts. Keeping the audio session active avoids an avoidable route handoff
     /// between adjacent queue items, while all track-specific state is cleared.
-    func prepareForSelection(startAt seconds: Double, seekFloor: Double = 0) {
+    func prepareForSelection(startAt seconds: Double, seekFloor: Double = 0, preservingMediaKey: String? = nil) {
         setReplayGain(enabled: false, volume: 1)
         removePeriodicObserver()
         selectionRequestedAt = ProcessInfo.processInfo.systemUptime
         selectionStartRoute = ""
+        reusedCurrentItemForSelection = false
         playbackFloor = seekFloor.isFinite ? max(0, seekFloor) : 0
         downloadProgress = nil
         clearLiveState()
-        resetSFBIfNeeded()
-        itemStatusObs?.invalidate()
-        itemStatusObs = nil
-        playerTimeControlObs?.invalidate()
-        playerTimeControlObs = nil
+        let canPreserve = preservingMediaKey != nil && !isLiveStream && !isExternallyDriven
+            && !isVideoMode && !failureReportedForSelection
+        var preservedAVItem = false
+        if canPreserve, let key = preservingMediaKey, !key.isEmpty {
+            if usingSFB, loadedMediaKey == key, let url = decodedTemporaryFileURL {
+                discardParkedMedia()
+                parkedDecodedFile = (key, url, activeSFBDecoder)
+                decodedTemporaryFileURL = nil
+                loadedMediaKey = key
+            } else if parkedDecodedFile?.key == key {
+                if parkedSameMediaKey != nil { discardParkedMedia() }
+            } else if (loadedMediaKey == key || parkedSameMediaKey == key),
+                      let item = player.currentItem, item.status == .readyToPlay, player.status != .failed {
+                if let parked = parkedDecodedFile {
+                    parkedDecodedFile = nil
+                    _ = try? TVDecodedTemporaryFilePolicy.removeIfManaged(parked.url, in: FileManager.default.temporaryDirectory)
+                }
+                parkedSameMediaKey = key
+                loadedMediaKey = key
+                preservedAVItem = true
+            } else {
+                discardParkedMedia()
+            }
+        } else {
+            discardParkedMedia()
+        }
+        if preservedAVItem { suspendSpectrumPolling() } else { resetSFBIfNeeded() }
+        itemStatusObs?.invalidate(); itemStatusObs = nil
+        playerTimeControlObs?.invalidate(); playerTimeControlObs = nil
         removeEndObserver()
         removeSegmentBoundaryObserver()
         removeStalledObserver()
         pendingStartID = nil
         player.pause()
-        player.replaceCurrentItem(with: nil)
+        if !preservedAVItem {
+            player.replaceCurrentItem(with: nil)
+            resourceLoader = nil
+            protocolLoader = nil
+            if parkedDecodedFile == nil { loadedMediaKey = nil }
+        }
         activeItemID = nil
-        resourceLoader = nil
-        protocolLoader = nil
         isVideoMode = false
         isPlaying = false
         currentTime = seconds.isFinite ? max(0, seconds) : 0
@@ -675,12 +720,51 @@ extension TVAudioEngine {
         segmentEndHandled = false
         failureReportedForSelection = false
         lastRemoteFailure = nil
-        lastLiveFailureShouldReconnect = true
         status = .loading
         if managesSystemPlayback {
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            if var info = MPNowPlayingInfoCenter.default().nowPlayingInfo, !npTitle.isEmpty {
+                info[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            } else {
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            }
             disableRemoteTransportCommands()
         }
+    }
+
+    @discardableResult
+    func retargetParkedAVPlayerItem(
+        mediaKey: String, title: String, artist: String, album: String,
+        duration: Double, cueStartTime: Double?, cueEndTime: Double?
+    ) -> Bool {
+        guard !mediaKey.isEmpty, parkedSameMediaKey == mediaKey,
+              !isLiveStream, !isExternallyDriven, !isVideoMode, !usingSFB,
+              player.status != .failed,
+              let item = player.currentItem, item.status == .readyToPlay else {
+            discardParkedMedia()
+            return false
+        }
+        parkedSameMediaKey = nil
+        loadedMediaKey = mediaKey
+        npTitle = title; npArtist = artist; npAlbum = album
+        configurePlaybackSegment(cueStartTime: cueStartTime, cueEndTime: cueEndTime, storedDuration: duration)
+        currentTime = 0
+        status = .loading
+        failureReportedForSelection = false
+        lastRemoteFailure = nil
+        selectionStartRoute = "reused item"
+        finishLoad(item: item, reusingCurrentItem: true)
+        return true
+    }
+
+    func takeParkedDecodedFile(for mediaKey: String) -> (url: URL, decoder: TVLocalDecoder)? {
+        guard !mediaKey.isEmpty, let parked = parkedDecodedFile, parked.key == mediaKey,
+              FileManager.default.fileExists(atPath: parked.url.path) else {
+            discardParkedMedia()
+            return nil
+        }
+        parkedDecodedFile = nil
+        return (parked.url, parked.decoder)
     }
 
     func load(url: URL, headers: [String: String] = [:], fileExtension: String? = nil,
@@ -717,21 +801,18 @@ extension TVAudioEngine {
     func load(url: URL, headers: [String: String] = [:], fileExtension: String? = nil,
               title: String, artist: String, album: String, duration: Double, isVideo: Bool,
               cueStartTime: Double? = nil, cueEndTime: Double? = nil,
-              seed: TVPlaybackSeed? = nil, transferSourceID: String? = nil) {
+              seed: TVPlaybackSeed? = nil, transferSourceID: String? = nil, mediaKey: String? = nil) {
+        discardParkedMedia()
+        loadedMediaKey = mediaKey
         clearLiveState()
         resetSFBIfNeeded()
         isVideoMode = isVideo
         npTitle = title; npArtist = artist; npAlbum = album
-        configurePlaybackSegment(
-            cueStartTime: cueStartTime,
-            cueEndTime: cueEndTime,
-            storedDuration: duration
-        )
+        configurePlaybackSegment(cueStartTime: cueStartTime, cueEndTime: cueEndTime, storedDuration: duration)
         currentTime = 0
         status = .loading
         failureReportedForSelection = false
         lastRemoteFailure = nil
-        lastLiveFailureShouldReconnect = true
         let item: AVPlayerItem
         // 所有 http(s) 流都走 resource loader:它能接受自签证书(个人 NAS)、带自定义头
         // (UA/Bearer)、按 Range 取数支持 seek。裸 AVPlayerItem(url:) 对自签证书会
@@ -801,12 +882,13 @@ extension TVAudioEngine {
     }
 
     private func startLiveRadio(_ request: LiveRequest) {
+        discardParkedMedia(tearingDownItem: false)
+        loadedMediaKey = nil
+        reusedCurrentItemForSelection = false
         removePeriodicObserver()
         resetSFBIfNeeded()
-        itemStatusObs?.invalidate()
-        itemStatusObs = nil
-        playerTimeControlObs?.invalidate()
-        playerTimeControlObs = nil
+        itemStatusObs?.invalidate(); itemStatusObs = nil
+        playerTimeControlObs?.invalidate(); playerTimeControlObs = nil
         removeEndObserver()
         removeSegmentBoundaryObserver()
         removeStalledObserver()
@@ -818,22 +900,14 @@ extension TVAudioEngine {
         protocolLoader = nil
         isVideoMode = false
         isLiveStream = true
-        npTitle = request.title
-        npArtist = request.subtitle
-        npAlbum = request.format
-        duration = 0
-        currentTime = 0
+        npTitle = request.title; npArtist = request.subtitle; npAlbum = request.format
+        duration = 0; currentTime = 0
         isPlaying = false
         status = .loading
         liveStartedAt = nil
         failureReportedForSelection = false
         lastRemoteFailure = nil
-        lastLiveFailureShouldReconnect = true
-        playbackSegment = TVPlaybackSegment(
-            cueStartTime: nil,
-            cueEndTime: nil,
-            storedDuration: 0
-        )
+        playbackSegment = TVPlaybackSegment(cueStartTime: nil, cueEndTime: nil, storedDuration: 0)
         segmentEndHandled = false
 
         if RadioTransportRoutingPolicy.prefersDecodedTransport(
@@ -890,16 +964,15 @@ extension TVAudioEngine {
         liveMetadataReceiver = receiver
         liveMetadataOutput = output
         finishLoad(item: item)
-        _ = play()
-        if let expectedItemID = activeItemID {
-            scheduleLiveStallRecovery(expectedItemID: expectedItemID)
-        }
+        play()
     }
 
     private func startDecodedLiveRadio(_ request: LiveRequest) {
         activateAudioSession()
         let source = RadioLiveStreamSource(
-            url: request.url, headers: request.headers, allowsAnyFormat: true
+            url: request.url,
+            headers: request.headers,
+            allowsAnyFormat: true
         ) { [weak self] metadata in
             Task { @MainActor [weak self] in
                 guard let self,
@@ -921,63 +994,30 @@ extension TVAudioEngine {
                 guard !Task.isCancelled,
                       self.isLiveStream,
                       self.radioLiveStreamSource === source else { return }
-                guard let outputFormat = AVAudioFormat(
-                    standardFormatWithSampleRate: 44_100,
-                    channels: 2
-                ) else {
-                    throw NSError(
-                        domain: "com.welape.yuanyin.tv-radio",
-                        code: 1,
-                        userInfo: [
-                            NSLocalizedDescriptionKey: String(
-                                localized: "radio_live_error_output"
-                            )
-                        ]
-                    )
+                guard let outputFormat = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2) else {
+                    throw NSError(domain: "com.welape.yuanyin.tv-radio", code: 1,
+                                  userInfo: [NSLocalizedDescriptionKey: String(localized: "radio_live_error_output")])
                 }
-                let stream = self.radioFLACDecoder.decode(
-                    from: source,
-                    prepared: prepared,
-                    outputFormat: outputFormat
-                )
+                let stream = self.radioFLACDecoder.decode(from: source, prepared: prepared, outputFormat: outputFormat)
                 var iterator = stream.makeAsyncIterator()
                 guard let firstBuffer = try await iterator.next() else {
-                    throw NSError(
-                        domain: "com.welape.yuanyin.tv-radio",
-                        code: 2,
-                        userInfo: [
-                            NSLocalizedDescriptionKey: String(
-                                localized: "radio_live_error_no_frames"
-                            )
-                        ]
-                    )
+                    throw NSError(domain: "com.welape.yuanyin.tv-radio", code: 2,
+                                  userInfo: [NSLocalizedDescriptionKey: String(localized: "radio_live_error_no_frames")])
                 }
-                guard !Task.isCancelled,
-                      self.isLiveStream,
-                      self.radioLiveStreamSource === source else { return }
+                guard !Task.isCancelled, self.isLiveStream, self.radioLiveStreamSource === source else { return }
 
                 try self.configureLivePCM(format: outputFormat)
                 let gate = TVLivePCMBufferGate(limit: 6)
                 self.livePCMBufferGate = gate
-                guard await gate.acquire(),
-                      !Task.isCancelled,
-                      self.isLiveStream,
-                      self.liveRequest?.id == request.id,
-                      self.radioLiveStreamSource === source,
+                guard await gate.acquire(), !Task.isCancelled, self.isLiveStream,
+                      self.liveRequest?.id == request.id, self.radioLiveStreamSource === source,
                       self.usingLivePCM else { return }
                 self.scheduleLivePCM(firstBuffer, gate: gate)
                 // The engine can stop while the gate is awaited (an interruption
                 // or a route change); starting the node then must fail, not crash.
                 guard PrimuseStartPlayerNode(self.livePCMNode) else {
-                    throw NSError(
-                        domain: "com.welape.yuanyin.tv-radio",
-                        code: 3,
-                        userInfo: [
-                            NSLocalizedDescriptionKey: String(
-                                localized: "radio_live_error_output"
-                            )
-                        ]
-                    )
+                    throw NSError(domain: "com.welape.yuanyin.tv-radio", code: 3,
+                                  userInfo: [NSLocalizedDescriptionKey: String(localized: "radio_live_error_output")])
                 }
                 self.decodedRadioURLs.insert(request.url.absoluteString)
                 self.rejectedDecodedRadioURLs.remove(request.url.absoluteString)
@@ -1024,21 +1064,18 @@ extension TVAudioEngine {
 
     func load(reader: ByteRangeReader, fileExtension: String?,
               title: String, artist: String, album: String, duration: Double, isVideo: Bool,
-              cueStartTime: Double? = nil, cueEndTime: Double? = nil) {
+              cueStartTime: Double? = nil, cueEndTime: Double? = nil, mediaKey: String? = nil) {
+        discardParkedMedia()
+        loadedMediaKey = mediaKey
         clearLiveState()
         resetSFBIfNeeded()
         isVideoMode = isVideo
         npTitle = title; npArtist = artist; npAlbum = album
-        configurePlaybackSegment(
-            cueStartTime: cueStartTime,
-            cueEndTime: cueEndTime,
-            storedDuration: duration
-        )
+        configurePlaybackSegment(cueStartTime: cueStartTime, cueEndTime: cueEndTime, storedDuration: duration)
         currentTime = 0
         status = .loading
         failureReportedForSelection = false
         lastRemoteFailure = nil
-        lastLiveFailureShouldReconnect = true
         guard let url = TVProtocolResourceLoader.makeURL() else {
             reportFailure(PMString("ext.tv.playback.cannotBuildURL"))
             return
@@ -1053,31 +1090,40 @@ extension TVAudioEngine {
         finishLoad(item: AVPlayerItem(asset: asset))
     }
 
-    /// 挂 KVO 状态观察 + 上播放器 + 刷新 Now Playing。两条 load 路径共用。
-    private func finishLoad(item: AVPlayerItem) {
+    private func applySegmentEnd(to item: AVPlayerItem, expectedItemID: ObjectIdentifier) {
+        removeSegmentBoundaryObserver()
+        if let physicalEnd = playbackSegment.physicalEnd {
+            item.forwardPlaybackEndTime = CMTime(seconds: physicalEnd, preferredTimescale: 600)
+            installSegmentBoundaryObserver(expectedItemID: expectedItemID)
+        } else {
+            item.forwardPlaybackEndTime = .invalid
+        }
+    }
+
+    /// 挂 KVO 状态观察 + 上播放器 + 刷新 Now Playing。两条 load 路径与同文件复用路径共用。
+    private func finishLoad(item: AVPlayerItem, reusingCurrentItem: Bool = false) {
         removePeriodicObserver()
         removeEndObserver()
         removeSegmentBoundaryObserver()
         removeStalledObserver()
-        itemStatusObs?.invalidate()
-        itemStatusObs = nil
-        replaceFailedPlayerIfNeeded()
+        itemStatusObs?.invalidate(); itemStatusObs = nil
+        reusedCurrentItemForSelection = reusingCurrentItem
+        if !reusingCurrentItem { replaceFailedPlayerIfNeeded() }
         item.allowedAudioSpatializationFormats = .multichannel
-        if let physicalEnd = playbackSegment.physicalEnd {
-            item.forwardPlaybackEndTime = CMTime(
-                seconds: physicalEnd,
-                preferredTimescale: 600
-            )
-        }
+        if !isLiveStream, !isVideoMode { item.preferredForwardBufferDuration = 30 }
         let observedItemID = ObjectIdentifier(item)
         activeItemID = observedItemID
+        if reusingCurrentItem {
+            item.forwardPlaybackEndTime = .invalid
+        } else {
+            applySegmentEnd(to: item, expectedItemID: observedItemID)
+        }
         itemStatusObs = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             // KVO 回调在属性变更线程上同步执行,AVFoundation 不保证主线程投递(.failed 尤其常落后台队列),
             // 故显式跳主线程,不能用 assumeIsolated 假设隔离。
             let status = item.status
             let errorMessage = item.error?.localizedDescription
             let remoteFailure = TVRemoteFailureText.failure(for: item.error)
-            let shouldReconnectLive = RadioReconnectPolicy.shouldReconnect(error: item.error)
             let itemDuration = item.duration.seconds
             Task { @MainActor [weak self, weak item] in
                 guard let self, let item, self.player.currentItem === item,
@@ -1091,9 +1137,6 @@ extension TVAudioEngine {
                     if self.beginDecodedLiveRadioFallbackIfNeeded() {
                         return
                     }
-                    if self.isLiveStream {
-                        self.lastLiveFailureShouldReconnect = shouldReconnectLive
-                    }
                     if let remoteFailure, !self.isLiveStream {
                         self.reportRemoteFailure(remoteFailure)
                     } else {
@@ -1103,7 +1146,7 @@ extension TVAudioEngine {
                 }
             }
         }
-        player.replaceCurrentItem(with: item)
+        if !reusingCurrentItem { player.replaceCurrentItem(with: item) }
         playerStatusObs = player.observe(\.status, options: [.initial, .new]) { [weak self, weak item] observedPlayer, _ in
             guard observedPlayer.status == .failed else { return }
             let message = observedPlayer.error?.localizedDescription ?? PMString("ext.tv.playback.failed")
@@ -1121,7 +1164,7 @@ extension TVAudioEngine {
         }
         addPeriodicObserver(expectedItemID: observedItemID)
         if !isLiveStream { startWaitWatchdog(expectedItemID: observedItemID) }
-        loadChapters(from: item.asset, expectedItemID: observedItemID)
+        if !reusingCurrentItem { loadChapters(from: item.asset, expectedItemID: observedItemID) }
         playerTimeControlObs?.invalidate()
         playerTimeControlObs = player.observe(\.timeControlStatus, options: [.new]) {
             [weak self] player, _ in
@@ -1142,23 +1185,20 @@ extension TVAudioEngine {
                 case .waitingToPlayAtSpecifiedRate:
                     self.scheduleLiveStallRecovery(expectedItemID: observedItemID)
                 case .paused:
-                    self.liveStallTask?.cancel()
-                    self.liveStallTask = nil
+                    break
                 @unknown default:
                     self.scheduleLiveStallRecovery(expectedItemID: observedItemID)
                 }
             }
         }
-        installSegmentBoundaryObserver(expectedItemID: observedItemID)
         installStalledObserver(for: item, expectedItemID: observedItemID)
         let carriesSpectrumTap = spectrumUsedOnCurrentItem
         spectrumUsedOnCurrentItem = spectrumAnalysisEnabled
-        if spectrumAnalysisEnabled || karaokeTapWanted || replayGainEnabled || carriesSpectrumTap {
-            installAVPlayerSpectrumTap(
-                on: item,
-                expectedItemID: observedItemID,
-                carriesOver: carriesSpectrumTap
-            )
+        if reusingCurrentItem, currentItemHasTap {
+            applyAVPlayerMixVolume()
+            if spectrumAnalysisEnabled { startSpectrumPolling() }
+        } else if spectrumAnalysisEnabled || karaokeTapWanted || replayGainEnabled || carriesSpectrumTap {
+            installAVPlayerSpectrumTap(on: item, expectedItemID: observedItemID, carriesOver: carriesSpectrumTap)
         } else {
             isKaraokeTapInstalled = false
         }
@@ -1178,16 +1218,13 @@ extension TVAudioEngine {
 
     /// 非原生格式:用 SFBAudioEngine 或 FFmpeg 解码播放已下载到本地的文件(AVPlayer 解不了的格式)。
     func loadDecoded(
-        fileURL: URL,
-        decoder: TVLocalDecoder,
-        title: String,
-        artist: String,
-        album: String,
-        duration: Double,
-        cueStartTime: Double? = nil,
-        cueEndTime: Double? = nil,
-        startAt logicalTime: Double = 0
+        fileURL: URL, decoder: TVLocalDecoder, title: String, artist: String, album: String,
+        duration: Double, cueStartTime: Double? = nil, cueEndTime: Double? = nil,
+        startAt logicalTime: Double = 0, mediaKey: String? = nil
     ) throws {
+        discardParkedMedia()
+        loadedMediaKey = mediaKey
+        activeSFBDecoder = decoder
         removePeriodicObserver()
         clearLiveState()
         resetSFBIfNeeded()
@@ -1200,16 +1237,11 @@ extension TVAudioEngine {
         resourceLoader = nil
         protocolLoader = nil
         npTitle = title; npArtist = artist; npAlbum = album
-        configurePlaybackSegment(
-            cueStartTime: cueStartTime,
-            cueEndTime: cueEndTime,
-            storedDuration: duration
-        )
+        configurePlaybackSegment(cueStartTime: cueStartTime, cueEndTime: cueEndTime, storedDuration: duration)
         currentTime = 0
         status = .loading
         failureReportedForSelection = false
         lastRemoteFailure = nil
-        lastLiveFailureShouldReconnect = true
         decodedTemporaryFileURL = fileURL
         selectionStartRoute = "decoded"
         usingSFB = true
@@ -1234,6 +1266,7 @@ extension TVAudioEngine {
             sfb.stop()
             usingSFB = false
             stopSFBPolling()
+            loadedMediaKey = nil
             removeDecodedTemporaryFile()
             reportFailure(error.localizedDescription)
             plog("📺 TV engine: SFB decode FAILED — \(error.localizedDescription)")
@@ -1272,7 +1305,7 @@ extension TVAudioEngine {
             if sfbTimer == nil { startSFBPolling() }
             noteAudibleStart()
         } else {
-            guard player.currentItem != nil else {
+            guard player.currentItem != nil, parkedSameMediaKey == nil else {
                 isPlaying = false
                 if case .failed = status {
                     // Preserve the actionable transport error until a new load.
@@ -1334,16 +1367,30 @@ extension TVAudioEngine {
             return
         }
 
-        guard let activeItemID, player.currentItem != nil else {
+        guard let activeItemID, let item = player.currentItem else {
             reportFailure(PMString("ext.tv.playback.failed"))
             return
         }
-        guard target > 0 || forceSeek else {
-            if autoPlay { _ = play() } else { pause() }
+        let wasReusedItem = reusedCurrentItemForSelection
+        reusedCurrentItemForSelection = false
+        let currentPhysical = item.currentTime().seconds
+        let needsSeek = wasReusedItem
+            ? (forceSeek || !currentPhysical.isFinite || abs(currentPhysical - target) > 0.08)
+            : (target > 0 || forceSeek)
+        guard needsSeek else {
+            if wasReusedItem { applySegmentEnd(to: item, expectedItemID: activeItemID) }
+            if autoPlay {
+                _ = play()
+                if wasReusedItem { noteAudibleStart() }
+            } else {
+                pause()
+            }
             return
         }
 
         player.pause()
+        removeSegmentBoundaryObserver()
+        item.forwardPlaybackEndTime = .invalid
         pendingSeekID = nil
         let startID = UUID()
         pendingStartID = startID
@@ -1353,12 +1400,11 @@ extension TVAudioEngine {
             toleranceAfter: .zero
         ) { [weak self] finished in
             Task { @MainActor [weak self] in
-                guard let self,
-                      finished,
-                      self.pendingStartID == startID,
-                      self.activeItemID == activeItemID else { return }
+                guard let self, finished, self.pendingStartID == startID,
+                      self.activeItemID == activeItemID, let current = self.player.currentItem else { return }
                 self.pendingStartID = nil
                 self.currentTime = self.playbackSegment.logicalTime(forPhysicalTime: target)
+                self.applySegmentEnd(to: current, expectedItemID: activeItemID)
                 if autoPlay {
                     _ = self.play()
                 } else {
@@ -1447,10 +1493,13 @@ extension TVAudioEngine {
     }
 
     var hasPreparedAudio: Bool {
-        usingSFB || player.currentItem != nil
+        usingSFB || (player.currentItem != nil && parkedSameMediaKey == nil)
     }
 
     func stop() {
+        discardParkedMedia(tearingDownItem: false)
+        loadedMediaKey = nil
+        reusedCurrentItemForSelection = false
         removePeriodicObserver()
         if let externalTransport {
             self.externalTransport = nil
@@ -1466,8 +1515,11 @@ extension TVAudioEngine {
         player.pause()
         player.replaceCurrentItem(with: nil)
         activeItemID = nil
+        resourceLoader = nil
+        protocolLoader = nil
         isVideoMode = false
         clearLiveState()
+        npTitle = ""; npArtist = ""; npAlbum = ""
         isPlaying = false
         currentTime = 0
         playbackSegment = TVPlaybackSegment(cueStartTime: nil, cueEndTime: nil, storedDuration: 0)
@@ -2051,6 +2103,11 @@ extension TVAudioEngine {
     private func handleEnded() {
         plog("📺 TV engine: didPlayToEnd → advance")
         if usingSFB {
+            if let key = loadedMediaKey, !key.isEmpty, let url = decodedTemporaryFileURL {
+                discardParkedMedia()
+                parkedDecodedFile = (key, url, activeSFBDecoder)
+                decodedTemporaryFileURL = nil
+            }
             resetSFBIfNeeded()
         }
         pendingStartID = nil
@@ -2058,18 +2115,13 @@ extension TVAudioEngine {
         if !isLiveStream { currentTime = duration }
         status = .paused
         onEnded?()
+        if status != .loading, parkedDecodedFile != nil {
+            discardParkedMedia()
+        }
     }
 
-    private func configurePlaybackSegment(
-        cueStartTime: Double?,
-        cueEndTime: Double?,
-        storedDuration: Double
-    ) {
-        playbackSegment = TVPlaybackSegment(
-            cueStartTime: cueStartTime,
-            cueEndTime: cueEndTime,
-            storedDuration: storedDuration
-        )
+    private func configurePlaybackSegment(cueStartTime: Double?, cueEndTime: Double?, storedDuration: Double) {
+        playbackSegment = TVPlaybackSegment(cueStartTime: cueStartTime, cueEndTime: cueEndTime, storedDuration: storedDuration)
         duration = playbackSegment.logicalDuration
         segmentEndHandled = false
     }
@@ -2089,46 +2141,27 @@ extension TVAudioEngine {
             var bufferedAtLastProgress: Double = 0
             var sawProgress = false
             while !Task.isCancelled {
-                do {
-                    try await Task.sleep(for: .seconds(1))
-                } catch {
-                    return
-                }
-                guard let self,
-                      self.activeItemID == expectedItemID,
-                      let item = self.player.currentItem,
-                      ObjectIdentifier(item) == expectedItemID,
-                      !self.isLiveStream,
-                      !self.usingSFB else { return }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, self.activeItemID == expectedItemID, let item = self.player.currentItem,
+                      ObjectIdentifier(item) == expectedItemID, !self.isLiveStream, !self.usingSFB else { return }
                 // Waiting only counts once Play was asked for: a paused restore
                 // that has not started yet is not a stalled playback.
                 let wantsAudio = self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
-                    || (self.selectionRequestedAt != nil
-                        && (self.pendingStartID != nil || self.status == .loading))
-                guard wantsAudio else {
-                    waitStartedAt = nil
-                    continue
-                }
+                    || (self.selectionRequestedAt != nil && (self.pendingStartID != nil || self.status == .loading))
+                guard wantsAudio else { waitStartedAt = nil; continue }
                 let now = ProcessInfo.processInfo.systemUptime
                 let buffered = Self.bufferedSeconds(of: item)
                 guard let startedAt = waitStartedAt else {
-                    waitStartedAt = now
-                    lastProgressAt = now
-                    bufferedAtLastProgress = buffered
-                    sawProgress = false
+                    waitStartedAt = now; lastProgressAt = now
+                    bufferedAtLastProgress = buffered; sawProgress = false
                     continue
                 }
                 if buffered > bufferedAtLastProgress + 0.05 {
-                    bufferedAtLastProgress = buffered
-                    lastProgressAt = now
-                    sawProgress = true
+                    bufferedAtLastProgress = buffered; lastProgressAt = now; sawProgress = true
                 }
                 if RemoteReadFailurePolicy.classify(
-                    now: now,
-                    startedAt: startedAt,
-                    offlineSince: NetworkPathState.unavailableSince,
-                    lastConnectivityFailureAt: nil,
-                    lastSlowStallAt: nil,
+                    now: now, startedAt: startedAt, offlineSince: NetworkPathState.unavailableSince,
+                    lastConnectivityFailureAt: nil, lastSlowStallAt: nil,
                     lastTransferAt: sawProgress ? lastProgressAt : nil,
                     minimumOfflineDuration: RemoteReadFailurePolicy.sustainedOfflineInterval
                 ) == .noConnection {
@@ -2159,9 +2192,12 @@ extension TVAudioEngine {
         reportFailure(TVRemoteFailureText.message(for: failure))
     }
 
-    func reportFailure(_ message: String) {
+    private func reportFailure(_ message: String) {
         guard !failureReportedForSelection else { return }
         failureReportedForSelection = true
+        discardParkedMedia(tearingDownItem: false)
+        loadedMediaKey = nil
+        reusedCurrentItemForSelection = false
         removePeriodicObserver()
         pendingStartID = nil
         liveStallTask?.cancel()
@@ -2184,6 +2220,55 @@ extension TVAudioEngine {
         // Call out only after local state is terminal. The owner may
         // synchronously select a replacement item from this callback.
         onFailure?(message)
+    }
+
+    private func installStalledObserver(
+        for item: AVPlayerItem,
+        expectedItemID: ObjectIdentifier
+    ) {
+        guard isLiveStream else { return }
+        stalledObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.playbackStalledNotification,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.scheduleLiveStallRecovery(expectedItemID: expectedItemID)
+            }
+        }
+    }
+
+    private func scheduleLiveStallRecovery(expectedItemID: ObjectIdentifier) {
+        guard isLiveStream,
+              activeItemID == expectedItemID,
+              liveStallTask == nil else { return }
+        let requestID = liveRequest?.id
+        let delay: Duration = liveStartedAt == nil ? .seconds(20) : .seconds(8)
+        liveStallTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            guard let self,
+                  self.isLiveStream,
+                  self.liveRequest?.id == requestID,
+                  self.activeItemID == expectedItemID,
+                  self.player.currentItem.map(ObjectIdentifier.init) == expectedItemID,
+                  self.player.timeControlStatus != .playing else { return }
+            self.liveStallTask = nil
+            self.reportFailure(PMString("ext.tv.playback.failed"))
+        }
+    }
+
+    private func removeStalledObserver() {
+        liveStallTask?.cancel(); liveStallTask = nil
+        waitWatchdogTask?.cancel(); waitWatchdogTask = nil
+        playerTimeControlObs?.invalidate(); playerTimeControlObs = nil
+        playerStatusObs?.invalidate(); playerStatusObs = nil
+        guard let stalledObserver else { return }
+        NotificationCenter.default.removeObserver(stalledObserver)
+        self.stalledObserver = nil
     }
 
     private func setupAudioSessionObservers() {
@@ -2312,41 +2397,30 @@ extension TVAudioEngine {
 
     private func setupRemoteCommands() {
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.removeTarget(nil)
-        c.pauseCommand.removeTarget(nil)
-        c.togglePlayPauseCommand.removeTarget(nil)
-        c.changePlaybackPositionCommand.removeTarget(nil)
-        c.skipForwardCommand.removeTarget(nil)
-        c.skipBackwardCommand.removeTarget(nil)
-        c.previousTrackCommand.removeTarget(nil)
-        c.nextTrackCommand.removeTarget(nil)
-        c.playCommand.isEnabled = false
-        c.pauseCommand.isEnabled = false
-        c.togglePlayPauseCommand.isEnabled = false
-        c.previousTrackCommand.isEnabled = false
-        c.nextTrackCommand.isEnabled = false
+        [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand, c.changePlaybackPositionCommand,
+         c.skipForwardCommand, c.skipBackwardCommand, c.previousTrackCommand, c.nextTrackCommand].forEach {
+            $0.removeTarget(nil)
+        }
+        [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand, c.previousTrackCommand, c.nextTrackCommand].forEach {
+            $0.isEnabled = false
+        }
         c.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor in
-                self?.handleRemotePlaybackInput(.systemPlay)
-            }
+            Task { @MainActor in self?.handleRemotePlaybackInput(.systemPlay) }
             return .success
         }
         c.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in
-                self?.handleRemotePlaybackInput(.systemPause)
-            }
+            Task { @MainActor in self?.handleRemotePlaybackInput(.systemPause) }
             return .success
         }
         c.togglePlayPauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in
-                self?.handleRemotePlaybackInput(.systemToggle)
-            }
+            Task { @MainActor in self?.handleRemotePlaybackInput(.systemToggle) }
             return .success
         }
         c.changePlaybackPositionCommand.addTarget { [weak self] event in
-            guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            guard let e = event as? MPChangePlaybackPositionCommandEvent, self?.isLiveStream != true else {
+                return .commandFailed
+            }
             let position = e.positionTime
-            guard self?.isLiveStream != true else { return .commandFailed }
             Task { @MainActor in self?.seek(to: position) }
             return .success
         }
@@ -2361,75 +2435,52 @@ extension TVAudioEngine {
             return .success
         }
         c.previousTrackCommand.addTarget { [weak self] _ in
-            guard let self,
-                  self.remotePreviousTrackCommandEnabled,
-                  let onRemotePreviousTrack = self.onRemotePreviousTrack else {
+            guard let self, self.remotePreviousTrackCommandEnabled, let cb = self.onRemotePreviousTrack else {
                 return .noSuchContent
             }
-            Task { @MainActor in onRemotePreviousTrack() }
+            Task { @MainActor in cb() }
             return .success
         }
         c.nextTrackCommand.addTarget { [weak self] _ in
-            guard let self,
-                  self.remoteNextTrackCommandEnabled,
-                  let onRemoteNextTrack = self.onRemoteNextTrack else {
+            guard let self, self.remoteNextTrackCommandEnabled, let cb = self.onRemoteNextTrack else {
                 return .noSuchContent
             }
-            Task { @MainActor in onRemoteNextTrack() }
+            Task { @MainActor in cb() }
             return .success
         }
     }
 
     private func handleRemotePlaybackInput(_ input: TVPlaybackInput) {
         switch TVPlaybackCommandRoutingPolicy.action(for: input) {
-        case .resume:
-            if let onRemotePlay { onRemotePlay() } else { play() }
-        case .pause:
-            if let onRemotePause { onRemotePause() } else { pause() }
-        case .toggle:
-            if let onRemoteTogglePlayPause {
-                onRemoteTogglePlayPause()
-            } else {
-                togglePlayPause()
-            }
-        case .none:
-            break
+        case .resume: if let onRemotePlay { onRemotePlay() } else { play() }
+        case .pause: if let onRemotePause { onRemotePause() } else { pause() }
+        case .toggle: if let onRemoteTogglePlayPause { onRemoteTogglePlayPause() } else { togglePlayPause() }
+        case .none: break
         }
     }
 
     private func disableRemoteTransportCommands() {
-        let commands = MPRemoteCommandCenter.shared()
-        commands.playCommand.isEnabled = false
-        commands.pauseCommand.isEnabled = false
-        commands.togglePlayPauseCommand.isEnabled = false
-        commands.changePlaybackPositionCommand.isEnabled = false
-        commands.skipForwardCommand.isEnabled = false
-        commands.skipBackwardCommand.isEnabled = false
-        commands.previousTrackCommand.isEnabled = false
-        commands.nextTrackCommand.isEnabled = false
+        let c = MPRemoteCommandCenter.shared()
+        [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand, c.changePlaybackPositionCommand,
+         c.skipForwardCommand, c.skipBackwardCommand, c.previousTrackCommand, c.nextTrackCommand].forEach {
+            $0.isEnabled = false
+        }
     }
 
     private func clearLiveState() {
         removeStalledObserver()
-        radioLiveStreamTask?.cancel()
-        radioLiveStreamTask = nil
-        radioLiveStreamSource?.cancel()
-        radioLiveStreamSource = nil
+        radioLiveStreamTask?.cancel(); radioLiveStreamTask = nil
+        radioLiveStreamSource?.cancel(); radioLiveStreamSource = nil
         isLiveStream = false
-        liveRequest = nil
-        liveStartedAt = nil
-        liveMetadataOutput = nil
-        liveMetadataReceiver = nil
+        liveRequest = nil; liveStartedAt = nil
+        liveMetadataOutput = nil; liveMetadataReceiver = nil
         liveDidAttemptDecodedFallback = false
         liveDecodedFallbackNeedsValidation = false
-        lastLiveFailureShouldReconnect = true
         shouldResumeAfterInterruption = false
     }
 
     private func beginDecodedLiveRadioFallbackIfNeeded() -> Bool {
-        guard isLiveStream,
-              let request = liveRequest,
-              !liveDidAttemptDecodedFallback,
+        guard isLiveStream, let request = liveRequest, !liveDidAttemptDecodedFallback,
               request.streamFormat == .automatic,
               RadioStreamFormat.inferred(from: request.url) == .automatic,
               !rejectedDecodedRadioURLs.contains(request.url.absoluteString) else {
@@ -2437,17 +2488,14 @@ extension TVAudioEngine {
         }
         liveDidAttemptDecodedFallback = true
         liveDecodedFallbackNeedsValidation = true
-        itemStatusObs?.invalidate()
-        itemStatusObs = nil
-        playerTimeControlObs?.invalidate()
-        playerTimeControlObs = nil
+        itemStatusObs?.invalidate(); itemStatusObs = nil
+        playerTimeControlObs?.invalidate(); playerTimeControlObs = nil
         removeEndObserver()
         removeStalledObserver()
         player.pause()
         player.replaceCurrentItem(with: nil)
         activeItemID = nil
-        liveMetadataOutput = nil
-        liveMetadataReceiver = nil
+        liveMetadataOutput = nil; liveMetadataReceiver = nil
         status = .loading
         startDecodedLiveRadio(request)
         return true
@@ -2826,31 +2874,15 @@ private final class TVSpectrumFFTAnalyzer: @unchecked Sendable {
             guard let source = bytes.bindMemory(to: DSPComplex.self).baseAddress else { return }
             real.withUnsafeMutableBufferPointer { realBuffer in
                 imaginary.withUnsafeMutableBufferPointer { imaginaryBuffer in
-                    var split = DSPSplitComplex(
-                        realp: realBuffer.baseAddress!,
-                        imagp: imaginaryBuffer.baseAddress!
-                    )
+                    var split = DSPSplitComplex(realp: realBuffer.baseAddress!, imagp: imaginaryBuffer.baseAddress!)
                     vDSP_ctoz(source, 2, &split, 1, vDSP_Length(n / 2))
                 }
             }
         }
-
         real.withUnsafeMutableBufferPointer { realBuffer in
             imaginary.withUnsafeMutableBufferPointer { imaginaryBuffer in
-                var split = DSPSplitComplex(
-                    realp: realBuffer.baseAddress!,
-                    imagp: imaginaryBuffer.baseAddress!
-                )
+                var split = DSPSplitComplex(realp: realBuffer.baseAddress!, imagp: imaginaryBuffer.baseAddress!)
                 fft.forward(input: split, output: &split)
-            }
-        }
-
-        real.withUnsafeMutableBufferPointer { realBuffer in
-            imaginary.withUnsafeMutableBufferPointer { imaginaryBuffer in
-                var split = DSPSplitComplex(
-                    realp: realBuffer.baseAddress!,
-                    imagp: imaginaryBuffer.baseAddress!
-                )
                 vDSP_zvmags(&split, 1, &magnitudes, 1, vDSP_Length(n / 2))
             }
         }
@@ -2859,14 +2891,7 @@ private final class TVSpectrumFFTAnalyzer: @unchecked Sendable {
         var fftScale = Float(2) / Float(n)
         roots.withUnsafeMutableBufferPointer { buffer in
             guard let baseAddress = buffer.baseAddress else { return }
-            vDSP_vsmul(
-                baseAddress,
-                1,
-                &fftScale,
-                baseAddress,
-                1,
-                vDSP_Length(n / 2)
-            )
+            vDSP_vsmul(baseAddress, 1, &fftScale, baseAddress, 1, vDSP_Length(n / 2))
         }
 
         let binCount = n / 2
@@ -2949,4 +2974,5 @@ enum TVRemoteFailureText {
         return nil
     }
 }
+
 #endif

@@ -49,18 +49,3 @@ struct RadioVoiceEnhanceToggleButton: View {
         }
     }
 }
-
-struct LiveRadioElapsedTime: View {
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(\.playerSurfaceIsAwake) private var surfaceIsAwake
-    @State private var clock = PlayerClockSnapshot()
-
-    var body: some View {
-        let elapsed = clock.time(of: player, isAwake: surfaceIsAwake)
-        if elapsed > 0 {
-            Text("·")
-            Text(elapsed.formattedDuration)
-                .monospacedDigit()
-        }
-    }
-}

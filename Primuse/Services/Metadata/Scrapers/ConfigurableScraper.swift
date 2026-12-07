@@ -840,7 +840,7 @@ enum PlainHTTPClient {
         }
     }
 
-    private struct ParsedResponseHeader {
+    struct ParsedResponseHeader {
         let response: HTTPURLResponse
         let contentLength: Int?
         let isChunked: Bool
@@ -1370,14 +1370,14 @@ enum PlainHTTPClient {
     /// `URL.host` 在不同 Foundation 版本上对 IPv6 字面量带不带方括号并不一致,
     /// 而 `NWEndpoint.Host("[fd00::1]")` 会当成主机名去做一次永远解析不出来的
     /// DNS 查询。套接字统一拿裸字面量, Host 头统一拿带方括号的形式。
-    private static func socketHost(_ rawHost: String) -> NWEndpoint.Host {
+    static func socketHost(_ rawHost: String) -> NWEndpoint.Host {
         let literal = NetworkHostAuthority.canonicalHost(rawHost)
         if let ipv4 = IPv4Address(literal) { return .ipv4(ipv4) }
         if let ipv6 = IPv6Address(literal) { return .ipv6(ipv6) }
         return .name(literal, nil)
     }
 
-    private static func buildRequestData(for request: URLRequest) throws -> Data {
+    static func buildRequestData(for request: URLRequest) throws -> Data {
         guard let url = request.url,
               let host = url.host else {
             throw ScraperError.networkError("Invalid HTTP request URL")
@@ -1433,7 +1433,7 @@ enum PlainHTTPClient {
         return (body, parsedHeader.response)
     }
 
-    private static func parseResponseHeader(_ headerData: Data, for url: URL) throws -> ParsedResponseHeader {
+    static func parseResponseHeader(_ headerData: Data, for url: URL) throws -> ParsedResponseHeader {
         let headerText = String(data: headerData, encoding: .isoLatin1)
             ?? String(decoding: headerData, as: UTF8.self)
         let lines = headerText.components(separatedBy: "\r\n")

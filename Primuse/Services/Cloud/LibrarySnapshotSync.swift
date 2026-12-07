@@ -100,7 +100,7 @@ final class LibrarySnapshotSync: Sendable {
 
     let recordType = "LibrarySnapshot"
     private let recordName = "library-snapshot"
-    private let credRecordType = "CredentialSnapshot"
+    let credRecordType = "CredentialSnapshot"
     private let credRecordName = "credential-snapshot"
     private let fullUploadSingleFlight = SnapshotUploadSingleFlight()
     private let cloudMutationLock = SnapshotMutationLock()
@@ -120,7 +120,7 @@ final class LibrarySnapshotSync: Sendable {
         CloudKitRuntime.makeContainer()?.privateCloudDatabase
     }
     var recordID: CKRecord.ID { CKRecord.ID(recordName: recordName) }
-    private var credRecordID: CKRecord.ID { CKRecord.ID(recordName: credRecordName) }
+    var credRecordID: CKRecord.ID { CKRecord.ID(recordName: credRecordName) }
 
     /// 本机在账号里的曲库记录 id: 每台上传过曲库的设备各一条, 见 `LibrarySnapshotDeviceManifestPolicy`。
     private static let deviceIDKey = "primuse.librarySnapshot.deviceID"
@@ -700,7 +700,7 @@ final class LibrarySnapshotSync: Sendable {
         return (cloudError as NSError).userInfo[CKRecordChangedErrorServerRecordKey] as? CKRecord
     }
 
-    private func withCloudMutationLock<Result: Sendable>(
+    func withCloudMutationLock<Result: Sendable>(
         _ operation: @escaping @Sendable () async -> Result
     ) async -> Result {
         await cloudMutationLock.acquire()
@@ -1401,15 +1401,9 @@ final class LibrarySnapshotSync: Sendable {
     /// 因此不会把 LAN 配对凭据意外写进另一 Apple ID，也不会复活已被手机删除的凭据。
     /// 冲突时在服务器胜出包上重放同一个 source 的刷新，保留其它设备并发写入的条目。
     @discardableResult
-    func updateRefreshedCredential(
-        _ credential: SourceCredential,
-        forSourceID sourceID: String
-    ) async -> Bool {
+    func updateRefreshedCredential(_ credential: SourceCredential, forSourceID sourceID: String) async -> Bool {
         await withCloudMutationLock { [self] in
-            await performUpdateRefreshedCredential(
-                credential,
-                forSourceID: sourceID
-            )
+            await performUpdateRefreshedCredential(credential, forSourceID: sourceID)
         }
     }
 
@@ -1417,6 +1411,8 @@ final class LibrarySnapshotSync: Sendable {
         _ credential: SourceCredential,
         forSourceID sourceID: String
     ) async -> Bool {
+        guard CloudSyncChannel.isEnabled(.credentials),
+              !SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID) else { return false }
         guard let database else {
             plog("LibrarySnapshotSync: CloudKit unavailable, keep refreshed credential local source=\(sourceID.prefix(8))…")
             return false
@@ -1631,117 +1627,11 @@ final class LibrarySnapshotSync: Sendable {
         // 含手机上「停用」的源:Apple TV 可能本地启用某个手机上停用的源来播放,
         // 若只传已启用源的凭证,TV 上会「缺登录凭证」无法播。只排除已删除的。
         for source in sources where !source.isDeleted && !optedOutSourceIDs.contains(source.id) {
-            var entry = CredentialEntry(username: source.username)
-            if source.type.requiresCredentials, source.authType != .none {
-                switch KeychainService.passwordLookup(for: source.id) {
-                case .found(let password):
-                    entry.password = password
-                case .notFound:
-                    break
-                case .temporarilyUnavailable(let status):
-                    plog("⏳ LibrarySnapshotSync: skip credential snapshot; Keychain temporarily unavailable source=\(source.id.prefix(8))… status=\(status)")
-                    return .failure(.credentialReadFailed(
-                        sourceName: source.name,
-                        component: PMString("send_to_tv_credential_password"),
-                        status: status,
-                        temporary: true
-                    ))
-                case .failed(let status):
-                    plog("⛔ LibrarySnapshotSync: skip credential snapshot; Keychain read failed source=\(source.id.prefix(8))… status=\(status)")
-                    return .failure(.credentialReadFailed(
-                        sourceName: source.name,
-                        component: PMString("send_to_tv_credential_password"),
-                        status: status,
-                        temporary: false
-                    ))
-                }
+            switch await Self.credentialEntry(for: source, allSources: sources) {
+            case .success(let entry?): entries[source.id] = entry
+            case .success(nil): break
+            case .failure(let failure): return .failure(failure)
             }
-            // Access codes protect both LAN and relay routes; legacy mode may project the LAN route.
-            if source.type == .fnMusic {
-                let account = FnMusicAPIProtocol.fnConnectAccessCodeAccount(sourceID: source.id)
-                switch KeychainService.passwordLookup(for: account) {
-                case .found(let accessCode):
-                    if !accessCode.isEmpty {
-                        entry.extra[FnMusicAPIProtocol.fnConnectAccessCodeCredentialKey] = accessCode
-                    }
-                case .notFound:
-                    break
-                case .temporarilyUnavailable(let status):
-                    return .failure(.credentialReadFailed(
-                        sourceName: source.name,
-                        component: PMString("fnmusic_access_code"),
-                        status: status,
-                        temporary: true
-                    ))
-                case .failed(let status):
-                    return .failure(.credentialReadFailed(
-                        sourceName: source.name,
-                        component: PMString("fnmusic_access_code"),
-                        status: status,
-                        temporary: false
-                    ))
-                }
-            }
-            if let failure = Self.appendSecondaryCredentialExtras(for: source, to: &entry) { return .failure(failure) }
-            if source.type != .fnMusic,
-               let gatewayCredential = FnConnectGatewayCredentialStore.loadEffectiveCredential(
-                   for: source,
-                   allSources: sources
-               ),
-               let encodedGateway = gatewayCredential.encodedJSONString() {
-                entry.extra[FnConnectGatewayProtocol.credentialExtraKey] = encodedGateway
-            }
-            let tokenManager = CloudTokenManager(sourceID: source.id)
-            switch await tokenManager.lookupTokens() {
-            case .found(let tokens):
-                entry.token = tokens.accessToken
-                entry.refreshToken = tokens.refreshToken
-                if let tokenExtra = tokens.extra {
-                    entry.extra.merge(tokenExtra) { _, newValue in newValue }
-                }
-            case .notFound:
-                break
-            case .temporarilyUnavailable(let status):
-                plog("⏳ LibrarySnapshotSync: skip credential snapshot; cloud tokens temporarily unavailable source=\(source.id.prefix(8))… status=\(status)")
-                return .failure(.credentialReadFailed(
-                    sourceName: source.name,
-                    component: PMString("send_to_tv_credential_oauth_token"),
-                    status: status,
-                    temporary: true
-                ))
-            case .failed(let status):
-                plog("⛔ LibrarySnapshotSync: skip credential snapshot; cloud token read failed source=\(source.id.prefix(8))… status=\(status)")
-                return .failure(.credentialReadFailed(
-                    sourceName: source.name,
-                    component: PMString("send_to_tv_credential_oauth_token"),
-                    status: status,
-                    temporary: false
-                ))
-            }
-            switch await tokenManager.lookupAppCredentials() {
-            case .found(let creds):
-                entry.clientID = creds.clientId
-                entry.clientSecret = creds.clientSecret
-            case .notFound:
-                break
-            case .temporarilyUnavailable(let status):
-                plog("⏳ LibrarySnapshotSync: skip credential snapshot; cloud app credentials temporarily unavailable source=\(source.id.prefix(8))… status=\(status)")
-                return .failure(.credentialReadFailed(
-                    sourceName: source.name,
-                    component: PMString("send_to_tv_credential_app_credentials"),
-                    status: status,
-                    temporary: true
-                ))
-            case .failed(let status):
-                plog("⛔ LibrarySnapshotSync: skip credential snapshot; cloud app credential read failed source=\(source.id.prefix(8))… status=\(status)")
-                return .failure(.credentialReadFailed(
-                    sourceName: source.name,
-                    component: PMString("send_to_tv_credential_app_credentials"),
-                    status: status,
-                    temporary: false
-                ))
-            }
-            if !entry.isEmpty { entries[source.id] = entry }
         }
         var bundle = CredentialBundle(entries: entries)
         bundle.relay = PhoneRelayServer.shared.endpoint()   // iPhone 中继端点(开启时)

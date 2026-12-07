@@ -58,7 +58,7 @@ struct ArtistFeaturedReleaseCard: View {
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.72))
             }
-            Text(verbatim: album.title)
+            Text(verbatim: album.displayTitle)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
                 .lineLimit(expanded ? nil : 2)

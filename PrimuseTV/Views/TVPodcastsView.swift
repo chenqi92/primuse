@@ -461,7 +461,7 @@ struct TVPodcastsView: View {
         Button { podcasts.setLiked(!isLiked, episode: episode) } label: {
             Label(
                 String(localized: isLiked ? "a11y_unlike" : "a11y_like"),
-                systemImage: isLiked ? "heart.slash" : "heart"
+                systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: isLiked)
             )
         }
         let finished = podcasts.state(for: episode).isFinished
@@ -485,7 +485,7 @@ struct TVPodcastsView: View {
             Label(String(localized: "podcast_play"), systemImage: "play.fill")
         }
         Button { store.toggleLiked(song.id) } label: {
-            Label(String(localized: "a11y_unlike"), systemImage: "heart.slash")
+            Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.slash)
         }
         let finished = SpokenWordStore.shared.finishedDate(forSongID: song.id) != nil
         Button { SpokenWordStore.shared.markFinished(!finished, songIDs: [song.id]) } label: {

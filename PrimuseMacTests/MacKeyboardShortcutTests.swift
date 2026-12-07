@@ -382,7 +382,71 @@ final class MacKeyboardShortcutTests: XCTestCase {
 
         // Switching sidebar routes clears stale detail handlers from the previous navigationID.
         routeSwitch.resetDetailNavigation()
+        XCTAssertFalse(routeSwitch.canPopDetail)
         XCTAssertFalse(routeSwitch.popDetailIfPossible())
+    }
+
+    func testRouteSwitchCanPopDetailAndMainWindowNavigationNowPlayingPriority() {
+        let routeSwitch = MacRouteSwitch()
+        XCTAssertFalse(routeSwitch.canPopDetail)
+
+        var pathDepth = 0
+        routeSwitch.setDetailPathHandler(
+            navigationID: routeSwitch.navigationID,
+            depth: { pathDepth },
+            pop: {
+                guard pathDepth > 0 else { return false }
+                pathDepth -= 1
+                return true
+            }
+        )
+        XCTAssertFalse(routeSwitch.canPopDetail)
+
+        pathDepth = 1
+        XCTAssertTrue(routeSwitch.canPopDetail)
+        routeSwitch.isSwitching = true
+        XCTAssertFalse(routeSwitch.canPopDetail)
+        routeSwitch.isSwitching = false
+        XCTAssertTrue(routeSwitch.canPopDetail)
+
+        routeSwitch.recordTransition(from: .home, to: .section(.songs))
+        routeSwitch.requested = .section(.songs)
+        routeSwitch.shown = .section(.songs)
+
+        var closedNowPlaying = 0
+        var navigatedRoutes: [MacRoute] = []
+
+        let windowedNowPlaying = MacMainWindowNavigation.OverlayState(
+            isNowPlayingPresented: true,
+            isWindowFullScreen: false,
+            showsFullscreenEffectPicker: false
+        )
+        XCTAssertTrue(MacMainWindowNavigation.canGoBack(routeSwitch: routeSwitch, overlay: windowedNowPlaying))
+        XCTAssertFalse(MacMainWindowNavigation.canGoForward(routeSwitch: routeSwitch, overlay: windowedNowPlaying))
+        XCTAssertTrue(MacMainWindowNavigation.performBack(
+            routeSwitch: routeSwitch,
+            overlay: windowedNowPlaying,
+            closeNowPlaying: { closedNowPlaying += 1 },
+            navigateToRoute: { navigatedRoutes.append($0) }
+        ))
+        XCTAssertEqual(closedNowPlaying, 1)
+        XCTAssertEqual(pathDepth, 1)
+        XCTAssertTrue(navigatedRoutes.isEmpty)
+
+        let fullScreenNowPlaying = MacMainWindowNavigation.OverlayState(
+            isNowPlayingPresented: true,
+            isWindowFullScreen: true,
+            showsFullscreenEffectPicker: false
+        )
+        XCTAssertFalse(MacMainWindowNavigation.canGoBack(routeSwitch: routeSwitch, overlay: fullScreenNowPlaying))
+        XCTAssertFalse(MacMainWindowNavigation.performBack(
+            routeSwitch: routeSwitch,
+            overlay: fullScreenNowPlaying,
+            closeNowPlaying: { closedNowPlaying += 1 },
+            navigateToRoute: { navigatedRoutes.append($0) }
+        ))
+        XCTAssertEqual(closedNowPlaying, 1)
+        XCTAssertEqual(pathDepth, 1)
     }
 }
 

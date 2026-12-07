@@ -1021,8 +1021,6 @@ private struct LibraryDisplaySettingsView: View {
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore
-    @AppStorage(LibraryReviewPreferences.enabledKey)
-    private var ratingsAndCommentsEnabled = false
     @AppStorage(LibraryFolderMarksPolicy.writeEnabledKey)
     private var marksWriteEnabled = true
     @AppStorage(LibraryFolderMarksPolicy.commentsWriteEnabledKey)
@@ -1030,6 +1028,7 @@ private struct LibraryDisplaySettingsView: View {
     @State private var backupFlow = LibraryBackupFlow()
     @State private var showsBackupImporter = false
     @State private var confirmsDiscardingWaitingMarks = false
+    @State private var showsCommentServers = false
     @State private var showsArtistSections = false
     @AppStorage(QuickAccessCoverStyle.storageKey) private var quickAccessCoverStyle = QuickAccessCoverStyle.automatic
     #if os(iOS)
@@ -1037,7 +1036,6 @@ private struct LibraryDisplaySettingsView: View {
     @AppStorage(CollectionCoverWall.preferenceKey) private var usesPlaylistCoverWall = CollectionCoverWall.defaultEnabled
     @AppStorage(PlaylistDetailDisplayPreferences.coverTintKey)
     private var tintsPlaylistFromCover = PlaylistDetailDisplayPreferences.coverTintByDefault
-    @AppStorage(LibraryIconStyle.storageKey) private var libraryIconStyle = LibraryIconStyle.colorful
     @AppStorage(ArtistAppearancePreferences.colorStyleKey)
     private var artistColorStyle = ArtistAppearancePreferences.defaultColorStyle
     @AppStorage(ArtistAppearancePreferences.softensEdgesKey)
@@ -1071,14 +1069,7 @@ private struct LibraryDisplaySettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                Toggle(isOn: $ratingsAndCommentsEnabled) {
-                    SettingsInfoLabel("library_review_feature_title") {
-                        Text("library_review_feature_description")
-                    }
-                }
-                .settingsAnchor("library.ratingsAndComments")
-            }
+            LibraryReviewSettingsSection(showsCommentServers: $showsCommentServers)
 
             // 评分、评论与红心写进专辑文件夹的 album.nfo(和简介同一个文件),重装后扫描时读回。
             Section {
@@ -1159,20 +1150,8 @@ private struct LibraryDisplaySettingsView: View {
             #endif
 
             #if os(iOS)
-            // 分类图标的方块只画在 iPhone / iPad 的资料库总览上; Mac 侧栏本来就是单色图标。
-            Section {
-                Picker(selection: $libraryIconStyle) {
-                    ForEach(LibraryIconStyle.allCases) { style in
-                        Text(verbatim: style.localizedTitle).tag(style)
-                    }
-                } label: {
-                    SettingsInfoLabel("library_icon_style_title") {
-                        Text("library_icon_style_description")
-                    }
-                }
-                .pickerStyle(.menu)
-                .settingsAnchor("library.iconStyle")
-            }
+            // 资料库分类图标的样式,和「喜欢」画成心形还是五角星。
+            LibraryIconSettingsSections()
             #endif
 
             // 和资料库分类放在一起:关掉后「环境音」这一类整个不存在,里面的声音回到音乐。
@@ -1241,6 +1220,7 @@ private struct LibraryDisplaySettingsView: View {
         #if os(iOS)
         .environment(\.editMode, .constant(.active))
         #endif
+        .commentServersDestination(isPresented: $showsCommentServers)
         .navigationTitle("interface_editor_library")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -1634,6 +1614,7 @@ struct MetadataScrapingView: View {
     @AppStorage(MusicScraperService.sidecarWriteTimeoutKey) private var sidecarWriteTimeout = 30.0
     @State private var confirmsInsightComment = false
     @State private var showLyricsServers = false
+    @State private var showOpenSubsonicServers = false
     @State private var lyricsServerStore = LyricsAPIServerStore.shared
     @State private var libraryTidySongs: BatchSongSelection?
     @State private var showsMotionArtworkSourceEditor = false
@@ -1703,9 +1684,10 @@ struct MetadataScrapingView: View {
                             .buttonStyle(.plain)
                         }
 
-                        if source.type == .lyricsServer {
+                        if source.type == .lyricsServer || source.type == .openSubsonic {
                             Button {
-                                showLyricsServers = true
+                                if source.type == .openSubsonic { showOpenSubsonicServers = true }
+                                else { showLyricsServers = true }
                             } label: {
                                 Image(systemName: "slider.horizontal.3")
                                     .font(.callout)
@@ -1797,15 +1779,11 @@ struct MetadataScrapingView: View {
 
             Section {
                 Toggle(isOn: $settings.autoFetchOnlineLyrics) {
-                    SettingsInfoLabel("auto_online_lyrics") {
-                        Text("auto_online_lyrics_footer")
-                    }
+                    SettingsInfoLabel("auto_online_lyrics") { Text("auto_online_lyrics_footer") }
                 }
                 .settingsAnchor("scraping.autoOnlineLyrics")
-
-                Button("reset_scraper_defaults") {
-                    scraperSettings.resetToDefaults()
-                }
+                ArtistProfilesSettingsRow(settings: scraperSettings)
+                Button("reset_scraper_defaults") { scraperSettings.resetToDefaults() }
                 .settingsAnchor("scraping.reset")
                 .foregroundStyle(.red)
             } header: {
@@ -1952,6 +1930,9 @@ struct MetadataScrapingView: View {
         .navigationDestination(isPresented: $showLyricsServers) {
             LyricsAPIServersView()
         }
+        .navigationDestination(isPresented: $showOpenSubsonicServers) {
+            OpenSubsonicScraperSettingsView()
+        }
         // 挂在页面上而不是那一节上：Form 的节是懒加载的。
         .sheet(isPresented: $showsScrapeRules) {
             ScrapeRulesEditor(settings: scraperSettings)
@@ -2091,6 +2072,7 @@ struct MetadataScrapingView: View {
         if let notice = source.updateNotice { return notice }
         return switch source.type {
         case .lyricsServer: lyricsServerCountText
+        case .openSubsonic: OpenSubsonicScraperStatusSummary.subtitle()
         case .amll: source.type.localizedDescription
         default: nil
         }
@@ -2775,15 +2757,13 @@ struct PlaybackSettingsView: View {
                     }
                 }
                 .settingsAnchor("playback.medley")
+                MedleyListeningRecordToggle()
                 Toggle(isOn: $settings.medleyPrefersPlaybackRange) {
                     SettingsInfoLabel("medley_prefers_playback_range") {
                         Text("medley_prefers_playback_range_hint")
                     }
                 }
-                Toggle("medley_data_prompt_toggle", isOn: Binding(
-                    get: { !medleyDataPromptDisabled },
-                    set: { medleyDataPromptDisabled = !$0 }
-                ))
+                Toggle("medley_data_prompt_toggle", isOn: Binding(get: { !medleyDataPromptDisabled }, set: { medleyDataPromptDisabled = !$0 }))
             } header: {
                 SettingsInfoHeader("medley_title") {
                     Text("medley_settings_footer")
@@ -4456,9 +4436,4 @@ struct CompanionAssetDownloadAlerts: ViewModifier {
                 CompanionAssetDownloadFlow.limitLabel(flow.suggestedLimit)
             )
     }
-}
-
-extension EnvironmentValues {
-    /// 这份设置页只是启动后预先建出来又拆掉的副本，不是用户看到的那一份。
-    @Entry var isSettingsPrewarm = false
 }

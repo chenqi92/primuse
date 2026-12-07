@@ -504,6 +504,46 @@ extension AudioPlayerService {
         return false
     }
 
+    /// 换一张队列时从哪一首起播(`QueueStartSelectionPolicy`)。nil:点的那一首此刻放不了,原因已经说了,
+    /// 队列和正在放的都不动。`skippedSourceID`:没点具体哪一首、起点因为源连不上换到了后面那首,起播后说明跳过的源。
+    func resolveQueueStart(
+        in songs: [Song], requestedIndex: Int, startsAtChosenSong: Bool
+    ) async -> (index: Int, skippedSourceID: String?)? {
+        let decision = QueueStartSelectionPolicy.decide(
+            requestedIndex: requestedIndex, count: songs.count, startsAtChosenSong: startsAtChosenSong,
+            isBlocked: { isSongBlockedByUnreachableSource(songs[$0]) || appleMusicPlaybackRestriction(for: songs[$0]) != nil },
+            isAvailable: { isSongAvailableForNewPlayback(songs[$0]) }
+        )
+        switch decision {
+        case nil:
+            return nil
+        case .start(let index):
+            return (index, nil)
+        case .movedPastUnavailable(let from, let to):
+            let song = songs[from]
+            guard isSongBlockedByUnreachableSource(song) else {
+                plog("⏭️ Queue start moved past Apple Music subscription-only song index=\(from)→\(to)")
+                return (to, nil)
+            }
+            plog("⏭️ Queue start moved past unreachable source \(song.sourceID.prefix(8)) index=\(from)→\(to)")
+            // Picking the song was also a request to try again.
+            sourceManager?.recheckPlaybackSourceNow(song.sourceID)
+            return (to, song.sourceID)
+        case .refuseChosenSong(let index):
+            let song = songs[index]
+            if let restriction = appleMusicPlaybackRestriction(for: song) {
+                showPlaybackError(restriction.alertMessage)
+                return nil
+            }
+            // 点它也是一次重试:源回来了就照常从它放起;还是不行就说是哪个源,不换成别的歌。
+            guard await confirmSourceReachableForSelection(of: song) else {
+                plog("⛔️ Chosen queue start is unavailable; nothing installed (source \(song.sourceID.prefix(8)))")
+                return nil
+            }
+            return (index, nil)
+        }
+    }
+
     /// Says which source was stepped over. Starting a song opens a fresh error
     /// scope, so callers run this after the replacement song has started; a
     /// newer error from that song is left alone.
@@ -1010,20 +1050,20 @@ extension AudioPlayerService {
         forContinuousPreparation: Bool = false,
         transcodePlanOverride: SourceTranscodePlan? = nil
     ) async throws -> URL {
-        // DLNA renderer items are ephemeral and intentionally never registered
-        // with SourceManager. Their filePath is the controller-provided HTTP(S)
-        // URI, so seeking must reuse it directly instead of asking the library
-        // source resolver for a non-existent "dlna" source.
+        if !forContinuousPreparation { syncDLNAReceiverToneFilter(forDLNA: song.sourceID == "dlna") }
         if let podcastURL = resolvedPodcastURL(for: song) {
             plog("🔗 resolvedURL for '\(song.title)': podcast \(podcastURL.isFileURL ? "download" : "remote") → \(redactedURL(podcastURL))")
             return podcastURL
         }
-        if song.sourceID == "dlna",
-           let remoteURL = URL(string: song.filePath),
-           let scheme = remoteURL.scheme?.lowercased(),
-           scheme == "http" || scheme == "https" {
-            plog("🔗 resolvedURL for '\(song.title)': DLNA remote → \(redactedURL(remoteURL))")
-            return remoteURL
+        if song.sourceID == "dlna" {
+            if let prebuffered = DLNARendererPrebufferStore.shared.localFileURL(forURI: song.filePath) {
+                return prebuffered
+            }
+            if let remoteURL = URL(string: song.filePath),
+               let scheme = remoteURL.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                plog("🔗 resolvedURL for '\(song.title)': DLNA remote → \(redactedURL(remoteURL))")
+                return remoteURL
+            }
         }
         if let sourceManager {
             do {

@@ -263,8 +263,7 @@ public enum TVServerTrustPolicy {
 }
 
 public enum StreamResolverHTTPRedirectMode: Sendable {
-    case safe
-    case fnMusic
+    case safe, media, fnMusic
 }
 
 public enum StreamResolverHTTPEvent: @unchecked Sendable {
@@ -600,27 +599,19 @@ public enum StreamResolverHTTPTransport {
     }
 
     private static func redirectedRequest(
-        from original: URLRequest,
-        response: HTTPURLResponse,
-        mode: StreamResolverHTTPRedirectMode
+        from original: URLRequest, response: HTTPURLResponse, mode: StreamResolverHTTPRedirectMode
     ) -> URLRequest? {
         switch mode {
         case .safe:
-            return HTTPRedirectRequestPolicy.redirectedRequest(
-                from: original,
-                response: response
-            )
+            return HTTPRedirectRequestPolicy.redirectedRequest(from: original, response: response)
+        case .media:
+            return HTTPMediaRedirectRequestPolicy.redirectedRequest(from: original, response: response)
         case .fnMusic:
             guard [301, 302, 303, 307, 308].contains(response.statusCode),
                   let sourceURL = response.url ?? original.url,
                   let location = response.value(forHTTPHeaderField: "Location"),
-                  let destination = URL(string: location, relativeTo: sourceURL)?.absoluteURL else {
-                return nil
-            }
-            return FnMusicRedirectPolicy.redirectedRequest(
-                from: original,
-                to: URLRequest(url: destination)
-            )
+                  let destination = URL(string: location, relativeTo: sourceURL)?.absoluteURL else { return nil }
+            return FnMusicRedirectPolicy.redirectedRequest(from: original, to: URLRequest(url: destination))
         }
     }
 }
@@ -994,8 +985,7 @@ private final class TVPlainHTTPConnection: @unchecked Sendable {
 
 #if !os(tvOS)
 public enum StreamResolverHTTPRedirectMode: Sendable {
-    case safe
-    case fnMusic
+    case safe, media, fnMusic
 }
 
 public enum StreamResolverHTTPTransport {

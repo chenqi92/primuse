@@ -75,6 +75,23 @@ extension MusicLibrary {
         }
     }
 
+    /// `visibleAlbum(id:)`,但缓存里没有时在主线程外读(视图 body 里不同步按 id 读,理由同 `albumSongsOffTheMain`)。
+    /// nil:没有这张专辑,或目录此刻答不了。
+    func visibleAlbumOffTheMain(_ id: String) async -> Album? {
+        guard let host = catalogHost, host.pendingWrites.answersLikeMemory,
+              let catalog = host.mirror.caughtUpCatalog else { return nil }
+        let revision = catalogCollectionAlbumRevision(host)
+        if let cached = catalogCollectionLookups.album(id, revision: revision) { return cached }
+        do {
+            let album = try await Self.readOffTheMain { try catalog.visibleAlbum(id: id) }
+            if catalogCollectionAlbumRevision(host) == revision { catalogCollectionLookups.remember(album: album, id: id) }
+            return album
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
     /// 几张专辑各自的歌(同 `albumSongsOffTheMain`,一次在主线程外读完);键是专辑 id。nil 的意思同上。
     func albumSongsOffTheMain(_ albumIDs: [String]) async -> [String: [Song]]? {
         guard catalogHost != nil else { return [:] }
@@ -196,6 +213,23 @@ extension MusicLibrary {
             let values = sortOrder.criterion == .playCount
                 ? SongListSortValues(playCountsBySongID: PlayHistoryStore.shared.playCountsBySongID) : .empty
             return try await Self.readOffTheMain { order.arranged(songs, pinned: pinned, sortValues: values) }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
+    /// `ids` 里前 `limit` 首可见的歌,先后不变、不在的跳过;行在主线程外按 id 分批读,读够就停(车机的智能歌单页:
+    /// 命中的 id 可以是整个曲库,歌只取列得出来的这一截)。nil:目录此刻答不了(不是「一首都没有」)。
+    func visibleSongsOffTheMain(ids: [String], limit: Int = LibraryScale.maxMaterializedRows) async -> [Song]? {
+        guard limit > 0, !ids.isEmpty else { return [] }
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        let disabled = disabledPlaybackSourceIDs
+        do {
+            let rows = try await Self.readOffTheMain {
+                try Self.firstVisibleRows(ids, limit: min(limit, LibraryScale.maxMaterializedRows), disabled: disabled, lookup: lookup)
+            }
+            return admittingStoredSongs(rows).compactMap { $0.flatMap { isVisibleOutsideTheModel($0) ? $0 : nil } }
         } catch {
             noteCatalogByIDReadFailure(error)
             return nil
@@ -335,25 +369,24 @@ extension MusicLibrary {
         catalogScopedSongs(LibrarySongScope(kinds: [.podcast]), limit: limit)
     }
 
-    var localPodcastPreviewSongs: [Song] {
-        guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [] }
-        _ = host.revisions.books
-        _ = host.revisions.isReadable
-        guard let ids = try? catalog.firstSongIDs(LibrarySongScope(kinds: [.podcast]), limit: LibraryScale.maxMaterializedRows),
-              !ids.isEmpty,
-              let placements = try? catalog.visiblePodcastShowPlacements(songIDs: ids) else { return [] }
-        var seenShows = Set<String>()
-        var previewIDs: [String] = []
-        previewIDs.reserveCapacity(3)
-        for id in ids {
-            guard let showID = placements[id]?.showID, seenShows.insert(showID).inserted else { continue }
-            previewIDs.append(id)
-            if previewIDs.count >= 3 { break }
+    /// 资料库入口「播客」那一行的本机单集小封面:库内顺序里每档节目的第一集,至多 3 集(可见的)。读目录在全局队列上做,
+    /// 结果留在 `LibraryHubPodcastPreview` 里,视图求值时不读目录。nil:此刻答不了(目录还没跟上、读不出),调用方留着上一份。
+    func localPodcastPreviewSongsOffTheMain() async -> [Song]? {
+        guard let catalog = catalogHost?.mirror.caughtUpCatalog,
+              let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        do {
+            let stored = try await Self.readOffTheMain { () -> [Song?] in
+                let ids = try catalog.firstSongIDs(LibrarySongScope(kinds: [.podcast]), limit: LibraryScale.maxMaterializedRows)
+                guard !ids.isEmpty else { return [] }
+                let placements = try catalog.visiblePodcastShowPlacements(songIDs: ids)
+                let previewIDs = LocalPodcastPreviewPolicy.previewIDs(ids, showID: { placements[$0]?.showID })
+                return previewIDs.isEmpty ? [] : try lookup.songs(ids: previewIDs)
+            }
+            return admittingStoredSongs(stored).compactMap { song in song.flatMap { isVisibleOutsideTheModel($0) ? $0 : nil } }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
         }
-        guard !previewIDs.isEmpty,
-              let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel,
-              let songs = visibleSongsOutsideTheModel(ids: previewIDs, lookup: lookup) else { return [] }
-        return songs
     }
 
     var localPodcastBookIDs: [String: String] {
@@ -369,17 +402,12 @@ extension MusicLibrary {
         guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [:] }
         _ = host.revisions.books
         _ = host.revisions.isReadable
-        guard let ids = try? catalog.firstSongIDs(LibrarySongScope(kinds: [.spokenWord]), limit: LibraryScale.maxMaterializedRows) else {
+        // 归书按 id 一批批问按 id 读的连接(五千首十来句),不在主线程上逐首排在连接池后面。
+        guard let ids = try? catalog.firstSongIDs(LibrarySongScope(kinds: [.spokenWord]), limit: LibraryScale.maxMaterializedRows),
+              let placements = try? catalog.bookPlacementsAtPoint(songIDs: ids) else {
             return [:]
         }
-        var result: [String: String] = [:]
-        result.reserveCapacity(ids.count)
-        for id in ids {
-            if let placement = try? catalog.bookPlacement(songID: id), placement.kind == .spokenWord {
-                result[id] = placement.bookID
-            }
-        }
-        return result
+        return placements.compactMapValues { $0.kind == .spokenWord ? $0.bookID : nil }
     }
 
     func catalogMusicVideoSongs(limit: Int = LibraryScale.maxMaterializedRows) -> [Song] {

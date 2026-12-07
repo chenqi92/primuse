@@ -130,6 +130,10 @@ struct CarPlaySettingsView: View {
         }
         .fullScreenCover(isPresented: $fullScreen) { expandedPreview }
         .sheet(isPresented: $playbackOptions) { playbackSettings }
+        .onChange(of: playbackOptions) { _, shown in
+            // 打开时先给正在放的那一种:听着书改音乐那一排,车上看不出变化。
+            if shown { editingSpokenWordButtons = AppServices.shared.playerService.currentItemIsSpokenWord }
+        }
         .alert("carplay_save_preset", isPresented: $savingPreset) {
             TextField("carplay_preset_name", text: $presetName)
             Button("cancel", role: .cancel) {}
@@ -148,7 +152,8 @@ struct CarPlaySettingsView: View {
         .onChange(of: model.configuration.blocks) { updateFolderAccess() }
         .onChange(of: model.configuration.tabs) { updateFolderAccess() }
         .task(id: focusedAnchor) {
-            if ["carplay.onConnect", "carplay.afterPlay", "carplay.minimal"].contains(focusedAnchor ?? "") {
+            if ["carplay.onConnect", "carplay.afterPlay", "carplay.minimal", "carplay.buttons", "carplay.audioInfo"]
+                .contains(focusedAnchor ?? "") {
                 playbackOptions = true
             } else if focusedAnchor == "carplay.folders" || focusedAnchor == "carplay.playlists" {
                 addingContent = true
@@ -268,19 +273,16 @@ struct CarPlaySettingsView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
                 List {
+                    // 预览下面先放这一排按钮:改了什么,上面的预览立刻照着变。
+                    CarPlayNowPlayingButtonsEditor(model: model, isSpokenWord: $editingSpokenWordButtons)
                     Section {
-                        Picker("carplay_lyrics_position", selection: configurationBinding(\.lyricsPosition)) {
-                            ForEach(CarPlayLyricsPosition.allCases) { position in
-                                Text(LocalizedStringKey(position.titleKey)).tag(position)
-                            }
-                        }
-                        .accessibilityIdentifier("carplay.lyricsPosition")
                         Picker("carplay_top_action", selection: configurationBinding(\.topRightAction)) {
                             ForEach(CarPlayTopRightAction.allCases) { action in
                                 Text(LocalizedStringKey(action.titleKey)).tag(action)
                             }
                         }
                         .accessibilityIdentifier("carplay.topAction")
+                        .settingsAnchor("carplay.audioInfo")
                         if model.configuration.topRightAction == .audioInfo {
                             Picker("carplay_top_audioInfo_style", selection: configurationBinding(\.topRightAudioInfoStyle)) {
                                 ForEach(CarPlayTopRightAudioInfoStyle.allCases) { style in
@@ -289,6 +291,21 @@ struct CarPlaySettingsView: View {
                             }
                             .accessibilityIdentifier("carplay.topAudioInfoStyle")
                         }
+                    } footer: {
+                        // 三种写法各是什么样,拿一首 24bit/96kHz 的 FLAC 举例(无损写「无损」,有损写格式)。
+                        if model.configuration.topRightAction == .audioInfo {
+                            Text(verbatim: CarPlayTopRightAudioInfoStyle.allCases.map { style in
+                                CarPlayAudioInfoExampleText.labeled(NSLocalizedString(style.titleKey, comment: ""), style.example)
+                            }.joined(separator: "\n"))
+                        }
+                    }
+                    Section {
+                        Picker("carplay_lyrics_position", selection: configurationBinding(\.lyricsPosition)) {
+                            ForEach(CarPlayLyricsPosition.allCases) { position in
+                                Text(LocalizedStringKey(position.titleKey)).tag(position)
+                            }
+                        }
+                        .accessibilityIdentifier("carplay.lyricsPosition")
                         Picker("carplay_player_style", selection: configurationBinding(\.minimalNowPlaying)) {
                             Text("carplay_player_standard").tag(false)
                             Text("carplay_preset_focus").tag(true)
@@ -307,7 +324,6 @@ struct CarPlaySettingsView: View {
                     } footer: {
                         Text("carplay_lyrics_source_note")
                     }
-                    CarPlayNowPlayingButtonsEditor(model: model, isSpokenWord: $editingSpokenWordButtons)
                 }
                 .environment(\.editMode, .constant(.active))
                 .listStyle(.insetGrouped)
@@ -404,20 +420,64 @@ struct CarPlayNowPlayingButtonsEditor: View {
     @Binding var isSpokenWord: Bool
 
     private var actions: [CarPlayNowPlayingAction] {
-        model.configuration.nowPlayingButtons(isSpokenWord: isSpokenWord)
-            .filter { $0 != .queue || model.configuration.topRightAction != .queue }
+        model.configuration.editableNowPlayingButtons(isSpokenWord: isSpokenWord)
     }
 
     var body: some View {
-        Section("player_controls_bar_title") {
+        let focused = model.configuration.minimalNowPlaying
+        Section {
             Picker("player_controls_title", selection: $isSpokenWord) {
                 Text("listening_space_music").tag(false)
                 Text("listening_space_spoken_word").tag(true)
             }
             .pickerStyle(.segmented)
+            .settingsAnchor("carplay.buttons")
+            if focused {
+                // 专注播放时车上不摆这一排:照样能改,说清楚为什么看不到,并给一键换回标准。
+                Button { model.change { $0.minimalNowPlaying = false } } label: {
+                    Label("carplay_buttons_use_standard", systemImage: "rectangle.bottomthird.inset.filled")
+                }
+                .accessibilityIdentifier("carplay.buttonsUseStandard")
+            }
             ForEach(actions) { action in
-                Label(LocalizedStringKey(action.titleKey), systemImage: action.symbol)
-                    .accessibilityIdentifier("carplay.button.\(action.rawValue)")
+                // 点一颗就能换成别的:五颗摆满时不必先删一颗再加。
+                Menu {
+                    ForEach(model.configuration.nowPlayingButtonReplacements(for: action, isSpokenWord: isSpokenWord)) { choice in
+                        Button { replace(action, with: choice) } label: {
+                            Label(CarPlayAudioInfoExampleText.title(choice), systemImage: choice == action ? "checkmark" : (choice == .like ? LikeSymbolStyle.current.outline : choice.symbol))
+                        }
+                    }
+                    Divider()
+                    Button("delete", systemImage: "minus.circle", role: .destructive) {
+                        update(actions.filter { $0 != action })
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        // 菜单的标签整个染成主题色;字用固定的黑白(`Color.primary`,不是跟着染色走的 `.primary`),
+                        // 看起来和别的设置行一样,图标照旧是主题色。
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(LocalizedStringKey(action.titleKey)).foregroundStyle(Color.primary)
+                                if let example = action.audioInfoExample {
+                                    // 音频信息类的键车上写什么:举个例子,和「规格摘要」「音质标识」这些名字对得上。
+                                    Text(verbatim: example)
+                                        .font(.footnote.monospacedDigit())
+                                        .foregroundStyle(Color.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: action == .like ? LikeSymbolStyle.current.outline : action.symbol)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("carplay.button.\(action.rawValue)")
             }
             .onDelete { offsets in
                 var updated = actions
@@ -431,11 +491,9 @@ struct CarPlayNowPlayingButtonsEditor: View {
             }
             if actions.count < CarPlayLayoutConfiguration.maximumNowPlayingButtonCount {
                 Menu {
-                    ForEach(CarPlayNowPlayingAction.available(isSpokenWord: isSpokenWord).filter {
-                        !actions.contains($0) && ($0 != .queue || model.configuration.topRightAction != .queue)
-                    }) { action in
+                    ForEach(model.configuration.addableNowPlayingButtons(isSpokenWord: isSpokenWord)) { action in
                         Button { update(actions + [action]) } label: {
-                            Label(LocalizedStringKey(action.titleKey), systemImage: action.symbol)
+                            Label(CarPlayAudioInfoExampleText.title(action), systemImage: action == .like ? LikeSymbolStyle.current.outline : action.symbol)
                         }
                     }
                 } label: {
@@ -443,12 +501,31 @@ struct CarPlayNowPlayingButtonsEditor: View {
                 }
                 .accessibilityIdentifier("carplay.addButton")
             }
+        } header: {
+            Text("player_controls_bar_title")
+        } footer: {
+            Text(LocalizedStringKey(focused ? "carplay_buttons_focus_footer" : "carplay_buttons_footer"))
         }
-        .disabled(model.configuration.minimalNowPlaying)
     }
 
     private func update(_ actions: [CarPlayNowPlayingAction]) {
         model.change { $0.setNowPlayingButtons(actions, isSpokenWord: isSpokenWord) }
+    }
+
+    private func replace(_ action: CarPlayNowPlayingAction, with replacement: CarPlayNowPlayingAction) {
+        model.change { $0.replaceNowPlayingButton(action, with: replacement, isSpokenWord: isSpokenWord) }
+    }
+}
+
+/// 音频信息类选项后面带上车上的写法,例如「音质标识：Hi-Res」。
+enum CarPlayAudioInfoExampleText {
+    static func labeled(_ name: String, _ example: String) -> String {
+        String(format: String(localized: "carplay_option_example"), name, example)
+    }
+
+    static func title(_ action: CarPlayNowPlayingAction) -> String {
+        let name = NSLocalizedString(action.titleKey, comment: "")
+        return action.audioInfoExample.map { labeled(name, $0) } ?? name
     }
 }
 #endif
@@ -465,7 +542,7 @@ enum CarPlayPreviewWindow {
             // 画布自己按 14 的圆角裁,垫底的阴影跟着它。
             cornerRadius: { _ in 14 },
             defaultWidth: { min($0.width * 0.7, 320) },
-            maximumWidth: 720
+            maximumWidth: { _ in 720 }
         )
     }
 }

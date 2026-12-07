@@ -27,16 +27,26 @@ public enum SourceCardPresentationPolicy {
     }
 
     /// 卡片上写哪条线路:正在用的,其次上次连上的,再其次手动选定的,都没有时写第一条。
+    /// 当前网络不走私网(如蜂窝)或当前网络已证实内网不通时,未激活的内网不冒充当前/最近线路。
     public static func displayedRoute(
         candidates: [SourceConnectionCandidate],
         active: SourceConnectionCandidateKind?,
         lastSuccessful: SourceConnectionCandidateKind?,
-        selected: SourceConnectionCandidateKind?
+        selected: SourceConnectionCandidateKind?,
+        prefersLocalNetwork: Bool = true,
+        isLocalRouteUnavailable: Bool = false
     ) -> SourceConnectionCandidate? {
-        for kind in [active, lastSuccessful, selected].compactMap({ $0 }) {
+        let suppressesUnconfirmedLocal = !prefersLocalNetwork || isLocalRouteUnavailable
+        let effectiveLastSuccessful: SourceConnectionCandidateKind? =
+            (suppressesUnconfirmedLocal && lastSuccessful == .localAddress) ? nil : lastSuccessful
+        for kind in [active, effectiveLastSuccessful, selected].compactMap({ $0 }) {
             if let candidate = candidates.first(where: { $0.kind == kind }) {
                 return candidate
             }
+        }
+        if suppressesUnconfirmedLocal,
+           let nonLocal = candidates.first(where: { $0.kind != .localAddress }) {
+            return nonLocal
         }
         return candidates.first
     }
@@ -53,6 +63,10 @@ public enum SourceCardPresentationPolicy {
             break
         }
         if let route = displayedRoute {
+            // 这条线路没有自己的地址,写节点和服务,不能退回到源的其他地址上。
+            if route.kind == .palveniConnect, let binding = source.palveniConnect {
+                return binding.displayDescription
+            }
             if let endpoint = route.endpoint {
                 return compactEndpointDescription(endpoint)
             }

@@ -147,6 +147,7 @@ extension AudioPlayerService {
         stopMusicVideoPlayback(clearPlayer: true)
         stopTimeUpdater()
         radioPlaybackController.stop()
+        rememberCurrentPodcastQueue()
         rememberCurrentMusicQueue()
         remembersMusicQueue = false
 

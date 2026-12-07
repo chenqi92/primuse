@@ -25,6 +25,11 @@ LASTFM_API_SECRET =
 FANART_PROJECT_KEY =
 // Palveni 后台「诊断上传 → 接入密钥」给 Primuse 建的上传密钥(pvk_primuse_…)。留空时诊断报告仍传到 primuse-ai。
 PALVENI_UPLOAD_KEY =
+// Palveni Connect 控制端的默认地址。xcconfig 里「//」后面算注释，所以只写主机名(可带端口，按 https 连)，
+// 或写成 https:/$()/connect.example.com。用户可在设置里改成自己的控制端。
+PALVENI_CONNECT_URL = connect.palveni.com
+// 同一个默认控制端的备用入口，主地址连不上时 App 自动换用；空格隔开可写多个，写法同上。
+PALVENI_CONNECT_ALTERNATE_URLS = signal.netok.cn
 PRIMUSE_IOS_APP_STORE_ID = 6761675450
 PRIMUSE_MAC_APP_STORE_ID =
 

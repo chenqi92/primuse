@@ -327,8 +327,7 @@ struct NowPlayingAudioTagRow: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             }
-            Divider().padding(.vertical, 4)
-            ReplayGainInfoView(info: replayGain, song: song)
+            ReplayGainDetailsSection(info: replayGain, song: song, dividerPadding: 4)
         }
         .lineLimit(1)
         .padding(.horizontal, 18)

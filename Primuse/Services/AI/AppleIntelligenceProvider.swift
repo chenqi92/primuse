@@ -90,7 +90,7 @@ enum AppleIntelligenceRuntime {
 
     static func generateChapters(backend: AIProviderBackend, request: SpokenChapterGeneration.Request) async throws -> SpokenChapterGeneration.Answer {
         let input = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
-        let output = try await generate(backend: backend, instructions: SpokenChapterGeneration.instructions + "\nKeep the summary under 200 characters and each title under 60 characters.",
+        let output = try await generate(backend: backend, instructions: SpokenChapterGeneration.localizedInstructions(for: request) + "\nKeep the summary under 200 characters and each title under 60 characters.",
                                         input: input, maximumTokens: 4_000, chapterRequest: request)
         return try SpokenChapterGeneration.decode(output, for: request)
     }

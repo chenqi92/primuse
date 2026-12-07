@@ -80,7 +80,7 @@ final class TVSearchMemory {
 
 /// tvOS 搜索 — 左列查询框 + 实时结果(含歌词级匹配),右列常驻建议。对应 TVSearchArtboard。
 struct TVSearchView: View {
-    @Environment(TVStore.self) private var store
+    @Environment(TVStore.self) var store
     @Environment(MusicIntelligenceService.self) private var intelligence
     var openPlayer: () -> Void = {}
     var focusRequest: TVContentFocusRequest? = nil
@@ -109,11 +109,11 @@ struct TVSearchView: View {
     /// 要放回焦点的那张专辑在横排靠后、卡片还没建出来时,先把横排滚到它。
     @State private var albumScrollTarget: String?
     @FocusState private var inputActive: Bool
-    @FocusState private var focusedResultID: String?
+    @FocusState var focusedResultID: String?
 
-    @AppStorage(ServerSearchFeatureSettings.enabledKey) private var serverSearchEnabled = false
+    @AppStorage(ServerSearchFeatureSettings.enabledKey) var serverSearchEnabled = false
     private var appleMusic: TVAppleMusicCatalog { memory.appleMusic }
-    private var serverSearch: TVServerSearchCatalog { memory.serverSearch }
+    var serverSearch: TVServerSearchCatalog { memory.serverSearch }
 
     init(
         openPlayer: @escaping () -> Void = {},
@@ -135,7 +135,7 @@ struct TVSearchView: View {
         _lastFocusedResultID = State(initialValue: memory.lastFocusedResultID)
     }
 
-    private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
+    var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
 
     private var revisionToRefresh: Int? {
         guard !isSearching, !isSemanticSearching, let results,
@@ -166,15 +166,38 @@ struct TVSearchView: View {
         )
     }
 
-    private var serverSearchActive: Bool {
+    var hasSearchableServerSource: Bool {
+        ServerSearchAvailabilityPolicy.hasSearchableSource(in: store.sourcesStore.sources)
+    }
+
+    var serverSearchActive: Bool {
         ServerSearchAvailabilityPolicy.isEnabled(
             featureEnabled: serverSearchEnabled,
             sources: store.sourcesStore.sources
         )
     }
 
-    private var serverSearchResults: [ServerSearchHit] {
+    var serverSearchResults: [ServerSearchHit] {
         serverSearchActive ? serverSearch.hits : []
+    }
+
+    var serverSearchAlbumResults: [ServerSearchAlbumHit] {
+        serverSearchActive ? serverSearch.albumHits : []
+    }
+
+    var canOfferEnableServerSearch: Bool {
+        !trimmed.isEmpty && !isSearching && hasSearchableServerSource && !serverSearchEnabled && localAndAppleMusicEmpty
+    }
+
+    private var localAndAppleMusicEmpty: Bool {
+        artistResults.isEmpty
+            && albumResults.isEmpty
+            && primarySongResults.isEmpty
+            && intelligentSongResults.isEmpty
+            && appleMusic.artists.isEmpty
+            && appleMusic.albums.isEmpty
+            && appleMusicResults.isEmpty
+            && !canRequestAppleMusicAuthorization
     }
 
     private var resultFocusIDs: [String] {
@@ -186,7 +209,9 @@ struct TVSearchView: View {
             + appleMusic.albums.map(Self.appleMusicAlbumFocusID)
             + appleMusicResults.map(Self.appleMusicFocusID)
             + (canRequestAppleMusicAuthorization ? [Self.appleMusicAuthFocusID] : [])
+            + serverSearchAlbumResults.map(Self.serverSearchAlbumFocusID)
             + serverSearchResults.map(Self.serverSearchFocusID)
+            + (canOfferEnableServerSearch ? [Self.enableServerSearchFocusID] : [])
     }
 
     /// 未授权时用授权入口顶替内容。目录搜索不会主动弹授权框,这一行是
@@ -205,8 +230,8 @@ struct TVSearchView: View {
         !appleMusicResults.isEmpty || !appleMusic.albums.isEmpty || !appleMusic.artists.isEmpty
     }
 
-    private var hasServerSearchContent: Bool {
-        !serverSearchResults.isEmpty
+    var hasServerSearchContent: Bool {
+        !serverSearchResults.isEmpty || !serverSearchAlbumResults.isEmpty
     }
 
     private var hasResults: Bool { !resultFocusIDs.isEmpty }
@@ -227,7 +252,7 @@ struct TVSearchView: View {
     private static func appleMusicArtistFocusID(_ hit: AppleMusicCatalogArtistHit) -> String {
         "appleMusicArtist:" + hit.id
     }
-    private static func serverSearchFocusID(_ hit: ServerSearchHit) -> String {
+    static func serverSearchFocusID(_ hit: ServerSearchHit) -> String {
         "serverSearch:" + hit.id
     }
     private static let appleMusicAuthFocusID = "appleMusicAuth"
@@ -431,9 +456,17 @@ struct TVSearchView: View {
                                     .tvFont(.caption).foregroundStyle(TVColor.textFaint)
                             }
                             .padding(.vertical, 10)
-                        } else if !serverSearchResults.isEmpty {
-                            serverSearchList
+                        } else {
+                            if !serverSearchAlbumResults.isEmpty {
+                                serverSearchAlbumCarousel
+                            }
+                            if !serverSearchResults.isEmpty {
+                                serverSearchList
+                            }
                         }
+                    } else if canOfferEnableServerSearch {
+                        enableServerSearchPrompt
+                            .padding(.top, 18)
                     }
                     if showsNoMatch {
                         // 无匹配:纯文本(不可聚焦),焦点保持在输入框。
@@ -593,23 +626,6 @@ struct TVSearchView: View {
                     largestOrdinal: appleMusicResults.count,
                     focusedResultID: $focusedResultID,
                     focusID: Self.appleMusicFocusID(hit),
-                    action: openPlayer
-                )
-            }
-        }
-    }
-
-    private var serverSearchList: some View {
-        let hits = serverSearchResults
-        return VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
-                TVServerSearchRow(
-                    hit: hit,
-                    allHits: hits,
-                    ordinal: index + 1,
-                    largestOrdinal: hits.count,
-                    focusedResultID: $focusedResultID,
-                    focusID: Self.serverSearchFocusID(hit),
                     action: openPlayer
                 )
             }
@@ -905,7 +921,7 @@ struct TVSearchView: View {
 }
 
 private struct TVSearchSongRow: View {
-    @Environment(TVStore.self) private var store
+    @Environment(TVStore.self) var store
     let hit: TVStore.TVSearchHit
     let ordinal: Int
     let largestOrdinal: Int
@@ -941,7 +957,7 @@ private struct TVSearchSongRow: View {
                             .foregroundStyle(TVColor.brand.opacity(0.9))
                             .lineLimit(1)
                     } else {
-                        Text([song.artist, album?.title ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                        Text([song.artist, album?.displayTitle ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                             .tvFont(.caption).foregroundStyle(TVColor.textFaint).lineLimit(1)
                     }
                     if let path = song.displayPath {
@@ -969,7 +985,7 @@ private struct TVSearchSongRow: View {
 /// Apple Music 目录结果的一行。与曲库结果行外观一致,只是封面来自网络、
 /// 右侧带一个 Apple Music 角标,让用户知道这条不在自己的曲库里。
 private struct TVAppleMusicSearchRow: View {
-    @Environment(TVStore.self) private var store
+    @Environment(TVStore.self) var store
     let hit: AppleMusicCatalogHit
     let ordinal: Int
     let largestOrdinal: Int
@@ -1013,7 +1029,7 @@ private struct TVAppleMusicSearchRow: View {
             let liked = store.isAppleMusicLiked(target)
             Button(
                 PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
-                systemImage: liked ? "heart.fill" : "heart"
+                systemImage: LikeSymbolStyle.current.symbol(isLiked: liked)
             ) {
                 store.toggleAppleMusicLike(target)
             }
@@ -1040,67 +1056,6 @@ private struct TVAppleMusicSearchRow: View {
             }
             .frame(width: 56, height: 56)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-    }
-}
-
-/// 媒体服务器实时搜索到的未入库曲目行。点击直接流式起播。
-private struct TVServerSearchRow: View {
-    @Environment(TVStore.self) private var store
-    let hit: ServerSearchHit
-    let allHits: [ServerSearchHit]
-    let ordinal: Int
-    let largestOrdinal: Int
-    @FocusState.Binding var focusedResultID: String?
-    let focusID: String
-    var action: () -> Void = {}
-
-    var body: some View {
-        let song = hit.song
-        let subtitle = [song.artistName, song.albumTitle]
-            .compactMap { value -> String? in
-                let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                return trimmed.isEmpty ? nil : trimmed
-            }
-            .joined(separator: " · ")
-        TVFocusButton(radius: 10, scale: 1.0, lift: 0,
-                      action: { store.playServerSearchHit(hit, in: allHits); action() }) { focused in
-            HStack(spacing: 16) {
-                TVArtworkView(
-                    coverKey: "",
-                    artist: song.artistName ?? "",
-                    album: song.albumTitle ?? "",
-                    songID: song.id,
-                    coverRef: song.coverArtFileName,
-                    tint: TVColor.brand,
-                    tint2: .black,
-                    glyph: "♪",
-                    size: 56,
-                    radius: 6
-                )
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        TVSongOrdinal(number: ordinal, largestNumber: largestOrdinal)
-                        Text(verbatim: song.title).tvFont(.cardTitle)
-                            .foregroundStyle(TVColor.text).lineLimit(1)
-                    }
-                    if !subtitle.isEmpty {
-                        Text(verbatim: subtitle)
-                            .tvFont(.caption).foregroundStyle(TVColor.textFaint).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-                Text(verbatim: hit.sourceName)
-                    .tvFont(.meta, weight: .semibold)
-                    .foregroundStyle(TVColor.textMuted)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(TVColor.surface, in: Capsule())
-                Image(systemName: "play.fill").tvFont(.caption).foregroundStyle(TVColor.textFaint)
-            }
-            .padding(14).frame(maxWidth: .infinity)
-            .background(focused ? TVColor.surfaceStrong : TVColor.surfaceSubtle)
-        }
-        .focused($focusedResultID, equals: focusID)
-        .accessibilityLabel(Text(subtitle.isEmpty ? song.title : "\(song.title) · \(subtitle)"))
     }
 }
 #endif

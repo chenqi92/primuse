@@ -14,8 +14,14 @@ struct WordAlignmentModelSettingsRow: View {
 
     var body: some View {
         if shouldShow {
-            LabeledContent("word_alignment_model_title") {
+            LabeledContent {
                 control
+            } label: {
+                Text("word_alignment_model_title")
+                // 下载失败时写明原因(开发构建、系统一直没开始下、长时间没进展……),旁边是重新下载。
+                if service.modelState == .failed, let reason = service.modelFailureReason {
+                    Text(verbatim: reason)
+                }
             }
             .accessibilityIdentifier("wordAlignmentModelRow")
             .task { await service.refreshAvailability() }
@@ -46,8 +52,23 @@ struct WordAlignmentModelSettingsRow: View {
             }
             .buttonStyle(.borderless)
         case .downloading(let fraction):
-            ProgressView(value: fraction)
-                .frame(maxWidth: 110)
+            HStack(spacing: 8) {
+                // 系统还没报进度时转圈,不画一条一直空着的进度条。
+                if fraction > 0 {
+                    ProgressView(value: fraction)
+                        .frame(maxWidth: 110)
+                } else {
+                    ProgressView()
+                }
+                Button {
+                    service.cancelDownload()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text("cancel"))
+            }
         case .failed:
             Button("lyrics_translation_local_retry") {
                 service.downloadModel()

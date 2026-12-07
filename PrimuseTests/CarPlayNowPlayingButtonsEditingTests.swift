@@ -1,0 +1,154 @@
+#if os(iOS)
+@preconcurrency import CarPlay
+import PrimuseKit
+import SwiftUI
+import XCTest
+@testable import Primuse
+
+/// 手机上改 CarPlay 正在播放页最下面那一排:五颗摆满(默认就满)时点一颗直接换成别的,存下来、能撤销,
+/// 车机那边下一次刷新按钮就照新的摆;专注播放下照样能改,一键换回标准后出现。
+@MainActor
+final class CarPlayNowPlayingButtonsEditingTests: XCTestCase {
+    func testReplacingAButtonInTheFullRowPersistsUndoesAndReachesTheCar() throws {
+        let suite = "CarPlayButtonsEditing.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = CarPlayEditorModel(settings: CarPlaySettingsStore(defaults: defaults))
+        XCTAssertEqual(model.configuration.editableNowPlayingButtons(isSpokenWord: false).count,
+                       CarPlayLayoutConfiguration.maximumNowPlayingButtonCount, "the default row is already full")
+
+        model.change { $0.replaceNowPlayingButton(.audioBitRate, with: .audioBadge, isSpokenWord: false) }
+        model.flush()
+        let expected: [CarPlayNowPlayingAction] = [.shuffle, .repeatMode, .like, .audioQuality, .audioBadge]
+        XCTAssertEqual(CarPlaySettingsStore(defaults: defaults).configuration.nowPlayingButtons(isSpokenWord: false), expected)
+        XCTAssertNil(model.configuration.customSpokenWordButtons, "the spoken word row is saved separately")
+        model.undo()
+        XCTAssertEqual(model.configuration.nowPlayingButtons(isSpokenWord: false).last, .audioBitRate)
+        model.redo()
+        model.flush()
+
+        // 车机读的是共用的设置:换上去以后刷新一次,第五颗就是音质标识。
+        let settings = CarPlaySettingsStore.shared
+        let player = AppServices.shared.playerService
+        let original = settings.configuration
+        let originalSong = player.currentSong
+        let originalPlan = player.activeTranscodePlan
+        let delegate = CarPlaySceneDelegate()
+        defer {
+            player.currentSong = originalSong
+            player.activeTranscodePlan = originalPlan
+            settings.configuration = original
+            delegate.refreshNowPlayingButtons()
+        }
+        player.currentSong = Song(id: "carplay-buttons-editing", title: "晨间公路", artistName: "纸船乐队",
+                                  fileFormat: .flac, filePath: "fixture.flac", sourceID: "fixture",
+                                  bitRate: 2_304, sampleRate: 96_000, bitDepth: 24)
+        player.activeTranscodePlan = .original
+        settings.configuration = CarPlayLayoutConfiguration()
+        delegate.refreshNowPlayingButtons()
+        func png(_ button: CPNowPlayingButton?) -> Data? { (button as? CPNowPlayingImageButton)?.image?.pngData() }
+        let bitRateImage = png(delegate.makeNowPlayingButton(.audioBitRate))
+        XCTAssertEqual(png(CPNowPlayingTemplate.shared.nowPlayingButtons.last), bitRateImage)
+
+        settings.configuration = model.configuration
+        delegate.refreshNowPlayingButtons()
+        XCTAssertEqual(CPNowPlayingTemplate.shared.nowPlayingButtons.count, expected.count)
+        XCTAssertEqual(png(CPNowPlayingTemplate.shared.nowPlayingButtons.last), png(delegate.makeNowPlayingButton(.audioBadge)))
+        XCTAssertNotEqual(png(CPNowPlayingTemplate.shared.nowPlayingButtons.last), bitRateImage)
+    }
+
+    func testFocusedStyleKeepsEditsAndOneTapBringsTheRowBack() async throws {
+        let suite = "CarPlayButtonsEditingFocus.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = CarPlayEditorModel(settings: CarPlaySettingsStore(defaults: defaults))
+        try await render(model, name: "CarPlay-buttons-editor-full-row")
+
+        model.change { $0.apply(.focus) }
+        XCTAssertTrue(model.configuration.minimalNowPlaying)
+        model.change { $0.replaceNowPlayingButton(.repeatMode, with: .artist, isSpokenWord: false) }
+        XCTAssertTrue(model.configuration.visibleNowPlayingButtons(
+            isSpokenWord: false, isLiveRadio: false, supportsPlaybackRate: false).isEmpty)
+        try await render(model, name: "CarPlay-buttons-editor-focused")
+        // 「换回标准样式」那一行做的事。
+        model.change { $0.minimalNowPlaying = false }
+        XCTAssertEqual(model.configuration.visibleNowPlayingButtons(isSpokenWord: false, isLiveRadio: false, supportsPlaybackRate: false),
+                       [.shuffle, .artist, .like, .audioQuality, .audioBitRate])
+    }
+
+    /// 设置里搜「车机按钮」「bottom row」都能找到这一页,点进去直接打开播放页设置。
+    func testButtonsAreFoundBySettingsSearch() {
+        let id = "carplay.buttons"
+        XCTAssertEqual(SettingsCatalog.byID[id]?.page, .carplay)
+        for query in ["车机按钮", "CarPlay 按钮", "bottom row"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
+        }
+    }
+
+    /// 右上角选「音频信息」时默认写音质标识加规格:Hi-Res、无损这些字车上直接看得到;设置里搜 Hi-Res、无损能找到这一项。
+    func testTopRightAudioInfoShowsTheQualityBadgeByDefault() {
+        let settings = CarPlaySettingsStore.shared
+        let player = AppServices.shared.playerService
+        let original = settings.configuration
+        let originalSong = player.currentSong
+        let originalPlan = player.activeTranscodePlan
+        let delegate = CarPlaySceneDelegate()
+        defer {
+            player.currentSong = originalSong
+            player.activeTranscodePlan = originalPlan
+            settings.configuration = original
+            delegate.refreshNowPlayingButtons()
+        }
+        var configuration = CarPlayLayoutConfiguration()
+        configuration.topRightAction = .audioInfo
+        settings.configuration = configuration
+        player.activeTranscodePlan = .original
+        var song = Song(id: "carplay-badge-default-hires", title: "晨间公路", fileFormat: .flac, filePath: "hires.flac",
+                        sourceID: "fixture", bitRate: 2_304, sampleRate: 96_000, bitDepth: 24)
+        player.currentSong = song
+        delegate.refreshNowPlayingButtons()
+        XCTAssertEqual(CPNowPlayingTemplate.shared.upNextTitle, "Hi-Res · 24/96")
+        song.id = "carplay-badge-default-lossless"
+        song.sampleRate = 44_100
+        song.bitDepth = 16
+        song.bitRate = 1_411
+        player.currentSong = song
+        delegate.refreshNowPlayingButtons()
+        XCTAssertEqual(CPNowPlayingTemplate.shared.upNextTitle, "\(AudioQuality.lossless.displayName) · 16/44.1")
+
+        XCTAssertEqual(CarPlayAudioInfoExampleText.labeled("A", "B"),
+                       String(format: String(localized: "carplay_option_example"), "A", "B"))
+        XCTAssertTrue(CarPlayAudioInfoExampleText.title(.audioBadge).hasSuffix("Hi-Res"))
+        XCTAssertEqual(CarPlayAudioInfoExampleText.title(.like), String(localized: "player_controls_action_like"))
+        for query in ["Hi-Res", "无损", "quality badge"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == "carplay.audioInfo" }, query)
+        }
+    }
+
+    private func render(_ model: CarPlayEditorModel, name: String) async throws {
+        let size = CGSize(width: 390, height: 640)
+        let view = NavigationStack {
+            List { CarPlayNowPlayingButtonsEditor(model: model, isSpokenWord: .constant(false)) }
+                .environment(\.editMode, .constant(.active))
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: view.environment(\.locale, Locale(identifier: "zh-Hans")))
+        window.rootViewController = host
+        window.frame = CGRect(origin: .zero, size: size)
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+        host.view.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { host.view.layer.render(in: $0.cgContext) }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+#endif

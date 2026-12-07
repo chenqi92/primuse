@@ -3,21 +3,17 @@ import Foundation
 import PrimuseKit
 
 extension TVStore {
-    func scheduleRadioReconnect(immediate: Bool = false) {
-        guard isLiveRadio,
+    @discardableResult
+    func scheduleRadioReconnect(immediate: Bool = false) -> Bool {
+        guard isLiveRadio, radioReconnectAttempt < 6,
               let station = currentRadioStation,
-              let requestID = activePlaybackRequestID else { return }
-        if immediate {
-            radioReconnectTask?.cancel()
-            radioReconnectTask = nil
-            radioReconnectAttempt = 0
-        } else {
-            guard radioReconnectTask == nil else { return }
-            radioReconnectAttempt += 1
+              let requestID = activePlaybackRequestID else { return false }
+        if let pending = radioReconnectTask {
+            guard immediate else { return false }
+            pending.cancel()
         }
         startRadioNetworkRecoveryObserverIfNeeded()
-        let attempt = radioReconnectAttempt
-        guard immediate || attempt <= 6 else { return }
+        let attempt = radioReconnectAttempt + 1
         let delay = RadioReconnectPolicy.backoffDelaySeconds(attempt: attempt, immediate: immediate)
         radioReconnectTask = Task { @MainActor [weak self] in
             if delay > 0 {
@@ -29,8 +25,9 @@ extension TVStore {
             }
             guard !Task.isCancelled,
                   let self,
-                  self.isLiveRadio,
+                  self.isLiveRadio, self.activePlaybackRequestID == requestID,
                   self.currentRadioStationID == station.id else { return }
+            self.radioReconnectAttempt = attempt
             do {
                 let url = try await self.coordinator.resolveRadioStream(
                     for: station,
@@ -68,6 +65,7 @@ extension TVStore {
                 self.scheduleRadioReconnect()
             }
         }
+        return true
     }
 
     @discardableResult
@@ -80,32 +78,29 @@ extension TVStore {
                   isLiveRadio: isLiveRadio,
                   isNetworkReachable: isNetworkReachable,
                   playbackIntended: activePlaybackRequestID != nil,
-                  awaitingInterruptionEnd: engine.isAwaitingInterruptionEnd,
+                  awaitingInterruptionEnd: engine.shouldResumeAfterInterruption,
                   hasPendingReconnect: radioReconnectTask != nil,
                   isPlaying: engine.isPlaying
               ) else {
             return false
         }
-        plog("📺 TV network path recovered; reconnecting live radio immediately")
-        scheduleRadioReconnect(immediate: true)
-        return true
+        return scheduleRadioReconnect(immediate: true)
     }
 
     func startRadioNetworkRecoveryObserverIfNeeded() {
         guard radioNetworkRecoveryObserver == nil else { return }
         radioNetworkRecoveryObserver = NotificationCenter.default.addObserver(
-            forName: .primuseTVNetworkPathDidChange,
+            forName: .primuseTVRadioNetworkRecovered,
             object: nil,
             queue: .main
-        ) { [weak self] note in
-            let reachable = note.userInfo?["isReachable"] as? Bool ?? !NetworkPathState.isUnavailable
+        ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if !self.isLiveRadio || self.activePlaybackRequestID == nil {
                     self.stopRadioNetworkRecoveryObserver()
                     return
                 }
-                _ = self.handleRadioNetworkRecoveryIfNeeded(isNetworkReachable: reachable)
+                self.handleRadioNetworkRecoveryIfNeeded()
             }
         }
     }

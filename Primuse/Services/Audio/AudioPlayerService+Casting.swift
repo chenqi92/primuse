@@ -1338,7 +1338,7 @@ extension AudioPlayerService {
                     republishNowPlayingSurfaces()
                     return
                 }
-                try audioEngine.start()
+                try startOutputEngine(dsdMode: activeDSDPlaybackMode)
 
                 let settings = playbackSettings.snapshot()
                 if shouldApplyReplayGain(settings) {
@@ -1844,10 +1844,8 @@ extension AudioPlayerService {
                 plog("Seek error: \(error)")
                 guard !Task.isCancelled, playID == id else { return }
                 if error is PlaybackAudioSessionFailure {
-                    suspendPlaybackPreservingSelection(
-                        reason: "audio-session-unavailable-during-seek",
-                        resumeTime: targetTime
-                    )
+                    suspendPlaybackPreservingSelection(reason: "audio-session-unavailable-during-seek", resumeTime: targetTime)
+                    showAudioOutputUnavailable()
                     return
                 }
                 let remoteFailure = (error as? PlaybackConnectivityFailure)?.failure
@@ -2077,9 +2075,11 @@ extension AudioPlayerService {
     /// Replaces the visible queue and starts its selected item as one operation.
     /// The old transport is never rebuilt on the way to a different song, and a
     /// repeated selection of the active/loading item only updates queue context.
+    /// `startsAtChosenSong`:起点是用户点的那一首(不是「播放全部」),它放不了时不改放别的歌。
     func play(
         queue songs: [Song],
         startingAt index: Int = 0,
+        startsAtChosenSong: Bool = false,
         recentItem: RecentPlaybackItem? = nil,
         caller: String = #fileID,
         callerLine: Int = #line
@@ -2087,6 +2087,7 @@ extension AudioPlayerService {
         await play(
             queue: songs,
             startingAt: index,
+            startsAtChosenSong: startsAtChosenSong,
             preparedContinuation: nil,
             recentItem: recentItem,
             caller: caller,
@@ -2094,15 +2095,16 @@ extension AudioPlayerService {
         )
     }
 
-    func play(prepared: PreparedQueueRequest<Song>, recentItem: RecentPlaybackItem? = nil,
+    func play(prepared: PreparedQueueRequest<Song>, startsAtChosenSong: Bool = false, recentItem: RecentPlaybackItem? = nil,
               caller: String = #fileID, callerLine: Int = #line) async {
-        await play(queue: prepared.items, startingAt: prepared.selectedIndex, preparedContinuation: prepared.continuation,
-                   recentItem: recentItem, caller: caller, callerLine: callerLine)
+        await play(queue: prepared.items, startingAt: prepared.selectedIndex, startsAtChosenSong: startsAtChosenSong,
+                   preparedContinuation: prepared.continuation, recentItem: recentItem, caller: caller, callerLine: callerLine)
     }
 
     private func play(
         queue songs: [Song],
         startingAt index: Int,
+        startsAtChosenSong: Bool,
         preparedContinuation: QueueContinuation?,
         recentItem: RecentPlaybackItem? = nil,
         caller: String,
@@ -2114,36 +2116,13 @@ extension AudioPlayerService {
         }
         // 连不上的源里的歌, 别的源有同一首就先换过去, 剩下的才走下面的跳过逻辑。
         let songs = substitutingReachableCopies(in: songs, startingAt: index)
-        var selectedIndex = max(0, min(index, songs.count - 1))
-        var skippedSourceID: String?
-        // The requested start cannot play on this network. Begin at the first
-        // song that can instead of stopping the music to fail on this one; the
-        // queue keeps every song in place for when its source returns.
-        if isSongBlockedByUnreachableSource(songs[selectedIndex]),
-           let playableIndex = QueueTraversalPolicy.nextAvailableIndex(
-               queueCount: songs.count,
-               after: selectedIndex,
-               wraps: true,
-               isAvailable: { isSongAvailableForNewPlayback(songs[$0]) }
-           ) {
-            plog("⏭️ Queue start moved past unreachable source \(songs[selectedIndex].sourceID.prefix(8)) index=\(selectedIndex)→\(playableIndex)")
-            skippedSourceID = songs[selectedIndex].sourceID
-            // Picking the song was also a request to try again.
-            sourceManager?.recheckPlaybackSourceNow(songs[selectedIndex].sourceID)
-            selectedIndex = playableIndex
-        }
-        // 系统音乐库里没订阅放不了的歌(整张播放的第一首、随机抽到的)不拿来起播,
-        // 从后面第一首能放的开始;列表里点它本身会先弹说明,走不到这里。
-        if appleMusicPlaybackRestriction(for: songs[selectedIndex]) != nil,
-           let playableIndex = QueueTraversalPolicy.nextAvailableIndex(
-               queueCount: songs.count,
-               after: selectedIndex,
-               wraps: true,
-               isAvailable: { isSongAvailableForNewPlayback(songs[$0]) }
-           ) {
-            plog("⏭️ Queue start moved past Apple Music subscription-only song index=\(selectedIndex)→\(playableIndex)")
-            selectedIndex = playableIndex
-        }
+        // 起点那首放不了:点的那一首不换成别的歌(说明原因、什么也不装);「播放全部」这类从后面第一首能放的开始,
+        // 队列里每首都留着,源回来了还能放。系统音乐库里没订阅放不了的歌同样处理。
+        guard let start = await resolveQueueStart(
+            in: songs, requestedIndex: index, startsAtChosenSong: startsAtChosenSong
+        ) else { return }
+        let selectedIndex = start.index
+        let skippedSourceID = start.skippedSourceID
         let selectedSong = songs[selectedIndex]
         let transportCanBePreserved = !isAppleMusicMode || isPrimuseManagingAppleMusicQueue
         let decision = QueueSelectionPlaybackPolicy.decision(
@@ -2227,16 +2206,8 @@ extension AudioPlayerService {
         // 整库请求的 id 在映射文件里:比较、记下这张请求时都不读成数组。
         let requested = preparedContinuation.map(QueueRequestedSongs.continuation) ?? .ids(requestedSongs.map(\.id))
         if !keepsContinuation {
-            let isMusicQueue = !isInstallingMedleyQueue && requested.count > 1
-                && requestedSongs.indices.contains(requestedIndex)
-                && listeningSpace(of: requestedSongs[requestedIndex]) == .music
-            if remembersMusicQueue,
-               !isMusicQueue || activeQueueRequest != requested {
-                rememberCurrentMusicQueue()
-            }
-            queueIdentity = UUID()
-            remembersMusicQueue = isMusicQueue
-            if isMusicQueue { musicSessionMemoryStore.excludeActiveQueue(requested) }
+            let incomingSong = requestedSongs.indices.contains(requestedIndex) ? requestedSongs[requestedIndex] : nil
+            prepareQueueMemoryForReplacement(with: incomingSong, request: requested)
         }
         queueRequestToken &+= 1
         if !keepsContinuation { resetAutoContinuation() }

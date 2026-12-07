@@ -312,6 +312,31 @@ struct PlaybackSessionSnapshotTests {
         #expect(plan.pendingNextShuffleIndices == [2, 0, 1])
     }
 
+    @Test("A shuffle round continued from the library restores in its saved order, not in queue order")
+    func restoresRoundContinuedFromTheLibrary() throws {
+        // 前一轮放的是 0...3,放完以后从整库续上 4...7:这一轮只有放完时正在放的 2 和续进来的四首,正在放 6。
+        let ids = (0..<8).map { "s\($0)" }
+        let snapshot = PlaybackSessionSnapshot(
+            queueSongIDs: ids, currentSongID: "s6", currentIndex: 6,
+            currentTime: 30, duration: 180, wasPlaying: true,
+            shuffleEnabled: true, shuffledIndices: [2, 5, 6, 4, 7], shufflePosition: 2,
+            repeatMode: .off, isAtTrackEnd: false
+        )
+
+        let plan = try #require(PlaybackSessionRestorationPolicy.plan(snapshot: snapshot, availableSongIDs: Set(ids)))
+        #expect(plan.shuffleEnabled)
+        #expect(plan.shuffledIndices == [2, 5, 6, 4, 7])
+        #expect(plan.shufflePosition == 2)
+
+        // 续进来的歌少了一首:其余照存下的先后。
+        let trimmed = try #require(PlaybackSessionRestorationPolicy.plan(
+            snapshot: snapshot, availableSongIDs: Set(ids).subtracting(["s4"])
+        ))
+        #expect(trimmed.queueSongIDs == ["s0", "s1", "s2", "s3", "s5", "s6", "s7"])
+        #expect(trimmed.shuffledIndices == [2, 4, 5, 6])
+        #expect(trimmed.shufflePosition == 2)
+    }
+
     @Test("Music launch position preference defaults to true and resets only music progress when disabled")
     func musicPositionPreferenceControlsLaunchProgressByListeningSpace() throws {
         let suiteName = "primuse.test.launchPosition.\(UUID().uuidString)"

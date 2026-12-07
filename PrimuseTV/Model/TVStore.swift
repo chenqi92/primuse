@@ -12,54 +12,6 @@ extension Notification.Name {
     )
 }
 
-struct TVTrackNavigationAvailability: Equatable, Sendable {
-    let canGoPrevious: Bool
-    let canGoNext: Bool
-
-    static let unavailable = TVTrackNavigationAvailability(
-        canGoPrevious: false,
-        canGoNext: false
-    )
-}
-
-enum TVTrackNavigationAvailabilityPolicy {
-    static func availability(
-        hasNowPlaying: Bool,
-        isLiveRadio: Bool,
-        hasCurrentRadioStation: Bool,
-        radioStationCount: Int,
-        queueCount: Int,
-        currentIndex: Int,
-        wrapsNext: Bool,
-        isQueueItemAvailable: (Int) -> Bool
-    ) -> TVTrackNavigationAvailability {
-        guard hasNowPlaying else { return .unavailable }
-        if isLiveRadio {
-            let canChangeStation = hasCurrentRadioStation && radioStationCount > 1
-            return TVTrackNavigationAvailability(
-                canGoPrevious: canChangeStation,
-                canGoNext: canChangeStation
-            )
-        }
-
-        guard queueCount > 0, (0..<queueCount).contains(currentIndex) else {
-            return .unavailable
-        }
-        let nextIndex = QueueTraversalPolicy.nextAvailableIndex(
-            queueCount: queueCount,
-            after: currentIndex,
-            wraps: wrapsNext,
-            isAvailable: isQueueItemAvailable
-        )
-        // Previous remains actionable at the first item because it restarts
-        // the current track, matching TVStore.previous().
-        return TVTrackNavigationAvailability(
-            canGoPrevious: true,
-            canGoNext: nextIndex != nil
-        )
-    }
-}
-
 /// 点选单曲进入播放时的队列排布(纯函数,便于单测):
 /// - 未开随机:保持列表原顺序,停在被点选的位置;
 /// - 已开随机:被点选的那首排到队首,其余打乱跟随,避免它前面的歌被当成已播过;
@@ -221,6 +173,10 @@ struct TVAlbum: Identifiable, Hashable {
     var tint: Color
     var tint2: Color
     let glyph: String
+    /// 专辑版本(豪华版、黑胶版……);界面上的专辑名用 `displayTitle`。
+    var version: String? = nil
+
+    var displayTitle: String { AlbumVersionPolicy.displayTitle(title, version: version) }
 }
 
 struct TVSong: Identifiable, Hashable {
@@ -438,7 +394,7 @@ struct TVAlbumMapper: TVLibraryMapper {
                        year: a.year ?? 0,
                        tint: palette.map { TVLibraryTint.color($0.primary) } ?? fallback.0,
                        tint2: palette.map { TVLibraryTint.color($0.secondary) } ?? fallback.1,
-                       glyph: TVLibraryTint.glyph(a.title))
+                       glyph: TVLibraryTint.glyph(a.title), version: a.version)
     }
 }
 
@@ -482,7 +438,8 @@ enum TVLibraryTint {
 }
 
 /// `rated` 是按星级自动聚合的五星、四星、三星(看板 PRIM-36),不是存下来的歌单。
-enum TVPlaylistKind { case normal, smart, liked, rated }
+/// `disliked` 是系统歌单「不喜欢的歌」,排在「我喜欢」后面;藏不藏由歌单页按设置决定。
+enum TVPlaylistKind { case normal, smart, liked, rated, disliked }
 
 struct TVPlaylistArtworkCandidate: Identifiable, Hashable {
     let id: String
@@ -676,6 +633,16 @@ struct TVNowPlaying {
     var bitrate: Int
     var sampleRate: Double
     var sourcePath: String
+    /// 专辑版本。`album` 是原名(评论、上报、歌词按它查),界面上的专辑行用 `albumDisplayTitle`。
+    var albumVersion: String? = nil
+
+    var albumDisplayTitle: String { AlbumVersionPolicy.displayTitle(album, version: albumVersion) }
+
+    /// 换专辑名时连版本一起换,不留上一首的版本。
+    mutating func setAlbum(_ title: String, version: String?) {
+        album = title
+        albumVersion = version
+    }
 }
 
 /// 一次 Apple TV 同步引导的结果。失败原因必须能落到设置页上的一句话:无账号、
@@ -765,7 +732,7 @@ final class TVStore {
         },
         reportError: { [weak self] message in self?.playbackIssue = .failed(message) }
     )
-    @ObservationIgnored private lazy var cloudSync = CloudKitSyncService(
+    @ObservationIgnored lazy var cloudSync = CloudKitSyncService(
         library: library, sourcesStore: sourcesStore,
         radioStationsStore: radioStore, scraperSettingsStore: scraperSettings
     )
@@ -976,13 +943,10 @@ final class TVStore {
             Task { [weak self] in _ = await self?.retryPendingSnapshotImport() }
         }
         Task { [weak self] in
-            await StreamResolverRegistry.shared.setCloudCredentialRefreshHandler { [weak self] sourceID, refresh in
-                await self?.persistRefreshedCloudCredential(sourceID: sourceID, refresh: refresh)
-            }
-            // 115 的 refresh_token 单次有效:播放解析器和建库的 U115Source 走同一个刷新任务、同一份钥匙串。
-            await StreamResolverRegistry.shared.setCloudTokenRefreshProvider({ sourceID, rejected, synced in
-                try await U115Source.sharedTokenRefresh(sourceID: sourceID, rejectedAccessToken: rejected, synced: synced)
-            }, for: .pan115)
+            // Palveni Connect 线路的本机端口从端点池要(没登录时这条线路跳过)。
+            await StreamResolverRegistry.shared.setPalveniConnectPorts(PalveniConnectEndpointPool.shared)
+            await self?.configureCloudRefresh(on: .shared)
+            self?.installCloudTokenSyncHooks()
         }
     }
 
@@ -1062,7 +1026,7 @@ final class TVStore {
             refreshCustomHeaderRegistrations()
         }
     }
-    @ObservationIgnored private var cloudCredentialSourceIDs: Set<String> = []
+    @ObservationIgnored var cloudCredentialSourceIDs: Set<String> = []
     var sourcesRevision = 0 {   // 源启用/删除后 bump,强制 sources 视图重渲染(嵌套 store 观察传导不稳)
         didSet {
             credentialUsabilityMemo.removeAll(keepingCapacity: true)
@@ -1148,9 +1112,15 @@ final class TVStore {
     /// actor 的那一段要靠它确认自己仍然是当前这次安装。
     private var installGeneration = 0
     private var hasPendingSnapshotImport = false
-    private var hasPendingSnapshotRecovery = false
+    var hasPendingSnapshotRecovery = false
     @ObservationIgnored private var pendingImportTask: Task<Bool, Never>?
-    @ObservationIgnored private var syncTask: Task<TVSyncOutcome, Never>?
+    @ObservationIgnored var syncTask: Task<TVSyncOutcome, Never>?
+    /// 云端快照没拉成之后的重试账本、排着的那次、场景在不在前台(见 TVStore+CloudSnapshotRetry.swift)。
+    @ObservationIgnored var cloudSnapshotRetry = TVCloudSnapshotRetryState()
+    @ObservationIgnored var cloudSnapshotRetryTask: Task<Void, Never>?
+    @ObservationIgnored var cloudSnapshotRetrySceneActive = false
+    /// 曲库是空的、而且确定云端还没有快照:首页和设置页请用户先在 iPhone / Mac 上传。
+    var cloudSnapshotNeedsUpload = false
     private var locallyRemovedSourceIDs: Set<String>
     var locallyScannedSourceIDs: Set<String>
     /// 「服务端删掉的歌」选了「立即移除」的源。和手机、Mac 一样按源记在本机。
@@ -1162,7 +1132,7 @@ final class TVStore {
     /// 在电视上点了喜欢、已经加进 Apple Music 资料库,还在等 iPhone / Mac 同步进曲库的目录歌(按目录 ID)。
     private(set) var pendingAppleMusicLikes: [String: PendingAppleMusicLike] = [:]
     @ObservationIgnored var appleMusicIdentityIndexCache: (revision: Int, index: AppleMusicTrackIdentityIndex)?
-    private var sourceAuthenticationFailures: Set<String> = []
+    var sourceAuthenticationFailures: Set<String> = []
 
     // 内网自动发现(Bonjour),与 iOS/macOS 同一实现。
     @ObservationIgnored let discovery = NetworkDiscoveryService()
@@ -1421,7 +1391,7 @@ extension TVStore {
     private static let manualCredentialTypes: Set<MusicSourceType> = [
         .subsonic, .navidrome, .airsonic, .gonic, .zspace, .fnMusic, .daoliyu, .songloft, .audiobookshelf, .tingReader,
         .synology, .synologyAudioStation, .qnap, .ugreen,
-        .jellyfin, .emby, .plex,
+        .jellyfin, .emby, .plex, .infiniCloud,
     ]
 
     /// 判断一个源能否在 Apple TV 上播放(注册表支持类型 + 凭据/中继可用性)。
@@ -1431,8 +1401,8 @@ extension TVStore {
     /// 完成提示停留一会儿再收起,露出换新的二维码。
     /// 上一次装好的云端快照记录的 changeTag, 与上一次局域网直传装库的时刻:
     /// 引导时据此决定云端快照装不装(`TVCloudSnapshotInstallPolicy`)。
-    private static let installedCloudSnapshotTagKey = "tv.installedCloudSnapshotTag"
-    private static let lastLANInstallKey = "tv.lastLANInstallAt"
+    static let installedCloudSnapshotTagKey = "tv.installedCloudSnapshotTag"
+    static let lastLANInstallKey = "tv.lastLANInstallAt"
 
     #if DEBUG
     /// 截图用:直接注入一条「正在播放」+ 演示歌词,不走真实播放(模拟器无可达源)。
@@ -1511,7 +1481,7 @@ extension TVStore {
             format: song.format,
             bitrate: max(0, song.bitrate),
             sampleRate: max(0, song.sampleRate),
-            sourcePath: "")
+            sourcePath: "", albumVersion: usesImmersiveEvidence ? nil : rawSong.albumVersion)
         updateAutomaticThemePalette(albumPalette ?? songPalette)
         hasNowPlaying = true
         queueUpNextIDs = songs.lazy
@@ -1761,6 +1731,7 @@ extension TVStore {
         let connectionIdentity: String
         let roots: [String]
         let state: SourceScanResumeState
+        let localImportDate: Date?
     }
     /// 完整列表扫描里没再列到的歌各被看到过几次（`ServerCatalogDeletionConfirmationPolicy`），
     /// 按源存在扫描断点旁边。连接或扫描目录换了就作废。
@@ -1769,7 +1740,7 @@ extension TVStore {
         let roots: [String]
         let missingCounts: [String: Int]
     }
-    private var canMutateLibrary: Bool {
+    var canMutateLibrary: Bool {
         library.isReady && !isApplyingSnapshot && !hasPendingSnapshotRecovery && sourcesStore.hasCompleteSnapshot
     }
     /// 过滤掉打印机 / 路由器等噪声(_http/_https 猜成 webdav 的),但保留所有正常文件/NAS 源。
@@ -1999,7 +1970,7 @@ extension TVStore {
         let sorted = order.sorted(library.playlists.filter { byID[$0.id]?.kind == .normal }) {
             byID[$0]?.count ?? 0
         }
-        return normal.filter { $0.kind == .liked } + sorted.compactMap { byID[$0.id] } + smartPlaylists
+        return normal.filter { $0.kind == .liked || $0.kind == .disliked } + sorted.compactMap { byID[$0.id] } + smartPlaylists
     }
     /// 与 `playlists.count` 相同(两份缓存都是逐条映射),但不触发智能歌单的整库匹配:
     /// 设置页只显示个数,却会随每次播放记录变化重绘。
@@ -2474,7 +2445,9 @@ extension TVStore {
             )
         }
         let liked = normal.filter { $0.kind == .liked }
-        cachedNormalPlaylists = liked + normal.filter { $0.kind != .liked }
+        let disliked = library.dislikedPlaylistEntryCount > 0
+            ? [mapPlaylist(library.dislikedPlaylistForDisplay, kind: .disliked)] : []
+        cachedNormalPlaylists = liked + disliked + normal.filter { $0.kind != .liked }
         normalPlaylistCacheRevision = libraryContentRevision
         normalPlaylistCollectionRevision = playlistRevision
     }
@@ -2664,14 +2637,7 @@ extension TVStore {
 
     private func lookUpUsableCredential(for s: MusicSource) -> Bool {
         if s.type.requiresOAuth {
-            let credential = TVCredentialStore.credential(for: s, bundle: credentialBundle)
-            if credential.token?.isEmpty == false { return true }
-            if s.type == .pan123 {
-                return credential.clientID?.isEmpty == false
-                    && credential.clientSecret?.isEmpty == false
-            }
-            return credential.refreshToken?.isEmpty == false
-                && credential.clientID?.isEmpty == false
+            return lookUpUsableCloudCredential(for: s)
         }
         if s.type == .audiobookshelf {
             // API 密钥登录没有用户名,只看密钥在不在。
@@ -2746,6 +2712,9 @@ extension TVStore {
     /// 「测试连接」:用当前凭据尝试解析该源的一首歌,返回给用户看的结果文案。
     func testConnection(forSourceID id: String) async -> String {
         guard let source = sourcesStore.source(id: id) else { return PMString("ext.tv.test.sourceNotFound") }
+        if source.type.requiresOAuth, !hasUsableCredential(for: source) {
+            _ = await refreshCloudCredentialsIfNeeded(force: true)
+        }
         let credential = TVCredentialStore.credential(for: source, bundle: credentialBundle)
         let result = await testConnection(source: source, credential: credential)
         guard !Task.isCancelled, sourcesStore.source(id: id) == source else { return result }
@@ -2901,6 +2870,8 @@ extension TVStore {
             // Draft credentials must not reuse or replace the playback
             // registry's cached session for the saved source.
             let isolatedRegistry = StreamResolverRegistry()
+            await isolatedRegistry.setPalveniConnectPorts(PalveniConnectEndpointPool.shared)
+            if source.type.requiresOAuth { await configureCloudRefresh(on: isolatedRegistry) }
             let resolved = try await isolatedRegistry.resolve(for: song, source: source, credential: cred)
             return PMString("ext.tv.test.connectedPrefix") + (resolved.url.host ?? PMString("ext.tv.test.resolved"))
         } catch let e as StreamResolveError {
@@ -2950,92 +2921,6 @@ extension TVStore {
         return outcome
     }
 
-    private func performBootstrap() async -> TVSyncOutcome {
-        await library.whenReady()
-        // 这里必须在引擎起来之前就返回。本机快照事务没收尾时,`library-cache.json`
-        // 与 `tv-pending-library-import.json` 谁是真相还没定:此刻让 CKSyncEngine
-        // 跑起来,它拉回来的歌单会写进 library-cache.json,而下次启动
-        // `recoverTVSnapshot()` 会拿 pending 整份盖回去,刚同步下来的改动就没了;
-        // 它同样会把这台机器半残的 sources 推上云端。歌单/设置的同步要等导入收尾,
-        // 由下一次 bootstrap(或 reload() 里那次重试成功后的下一次)把引擎带起来。
-        guard await retryPendingSnapshotImport() else { return .localStorageUnavailable }
-        #if DEBUG
-        injectDebugCredential()   // 先注入,避免与自动播放钩子竞态(CloudKit await 期间)
-        #endif
-        await prepareLocalLibrary()
-        // 总开关关掉后就不该再向 iCloud 要东西 —— 整库快照不属于任何一个
-        // channel,`downloadTVPayload()` 自己不看这个开关,只能在这里挡。
-        // 局域网扫码直传走 `applyLANPayload`,不经过这里,不受影响。
-        guard CloudSyncChannel.isMasterEnabled(defaults: defaults) else {
-            refreshVisibility()
-            finishPendingRadioDeepLink()
-            return .syncDisabled
-        }
-        resumePendingSourceUpload()
-        let baselineTag = hasRealLibrary ? defaults.string(forKey: Self.installedCloudSnapshotTagKey) : nil
-        let lastLANInstallAt = hasRealLibrary ? (defaults.object(forKey: Self.lastLANInstallKey) as? Date) : nil
-        let downloadOutcome = await LibrarySnapshotSync.shared.downloadTVPayloadIfNeeded(
-            installedChangeTag: baselineTag,
-            lastLANInstallAt: lastLANInstallAt
-        )
-        var installed = false
-        var hadPayload = false
-        switch downloadOutcome {
-        case .payload(let payload):
-            hadPayload = true
-            switch TVCloudSnapshotInstallPolicy.disposition(
-                cloudChangeTag: payload.cloudChangeTag,
-                installedChangeTag: defaults.string(forKey: Self.installedCloudSnapshotTagKey),
-                cloudModifiedAt: payload.cloudModifiedAt,
-                lastLANInstallAt: defaults.object(forKey: Self.lastLANInstallKey) as? Date
-            ) {
-            case .install:
-                installed = await installSnapshot(payload, fromCloud: true)
-                if installed, let tag = payload.cloudChangeTag {
-                    defaults.set(tag, forKey: Self.installedCloudSnapshotTagKey)
-                }
-            case .alreadyInstalled, .olderThanLANTransfer:
-                installed = true
-            }
-        case .skipped:
-            installed = true
-        case .unavailable:
-            break
-        }
-        // `start()` 只有第一次会真的跑 fetch + send,之后凭 `engine != nil` 直接早退。
-        // 设置页的手动同步要想把 CKSyncEngine 那半边也拉一遍,只能在引擎已经起来的
-        // 情况下自己补一次 `syncNow()`;首次引导交给 `start()`,别重复拉两遍。
-        let engineWasRunning = cloudSync.isStarted
-        await cloudSync.start()
-        if engineWasRunning { await cloudSync.syncNow() }
-        refreshVisibility()
-        // `start()` 等 fetch 跑完才返回(账号不可用时直接返回、不会再有电台拉下来),
-        // 此刻电台列表已经到齐。
-        finishPendingRadioDeepLink()
-        if installed {
-            return hasRealLibrary ? .installed : .installedWithoutTransferableSongs
-        }
-        // 下载到了却装不上,是本机这一侧的问题(sources.json 残缺 / 事务没收尾),
-        // 与「云端没给出快照」是两回事。
-        if hadPayload { return .localStorageUnavailable }
-        return unreachableSnapshotOutcome()
-    }
-
-    /// 快照没拉下来时,用 CloudKit 引擎刚刷新过的账号状态把「没登录」「连不上」和
-    /// 「云端确实还没有快照」区分开 —— 这三种给用户的建议完全不同。状态要在
-    /// `cloudSync.start()` 之后再读:首次引导时下载跑在 `start()` 之前,那会儿
-    /// `status` 还停在 `.disabled`。
-    private func unreachableSnapshotOutcome() -> TVSyncOutcome {
-        switch cloudSync.status {
-        case .accountUnavailable, .unavailableInBuild:
-            return .accountUnavailable
-        case .networkUnavailable, .quotaExceeded, .error:
-            return .cloudUnreachable
-        case .disabled, .idle, .syncing, .upToDate:
-            return .noSnapshot
-        }
-    }
-
     /// 设置页的 iCloud 同步总开关。CloudKit 在账号退出 / 切换时会把
     /// `primuse.iCloudSyncEnabled` 强制关掉(`CloudKitSyncService.handleAccountChange`),
     /// 而 Apple TV 上原本没有任何入口能再打开它。与 iOS 的开关一样:改完偏好还要
@@ -3059,6 +2944,9 @@ extension TVStore {
         } else {
             await cloudSync.start()
         }
+        _ = await refreshCloudCredentialsIfNeeded()
+        // 别的设备有动静:上一次快照没拉成的话,合进下一次重试(见 TVStore+CloudSnapshotRetry.swift)。
+        noteCloudSnapshotRetryEvent()
     }
 
     /// 启动局域网「扫码直传」接收端(幂等)。源页出现时调用;收到载荷即落盘 + reload,
@@ -3334,7 +3222,7 @@ extension TVStore {
         if fromCloud { cloudCredentialSourceIDs = Set(incoming.entries.keys) }
     }
 
-    private func installSnapshot(_ payload: LANSyncPayload, fromCloud: Bool) async -> Bool {
+    func installSnapshot(_ payload: LANSyncPayload, fromCloud: Bool) async -> Bool {
         guard await retryPendingSnapshotImport() else { return false }
         guard !isApplyingSnapshot else { return false }
         guard sourcesStore.hasCompleteSnapshot else { return false }
@@ -3368,7 +3256,7 @@ extension TVStore {
         let prepared = await preparedSnapshotFiles(
             payload, credentialReference: reference, fromCloud: fromCloud,
             preservingSongs: before,
-            localSources: localSources, generation: generation
+            localSources: localSources, excluding: clearedSourceIDsExcludedFromSnapshots, generation: generation
         )
         let didInstall: Bool
         if let files = prepared?.files {
@@ -3387,6 +3275,9 @@ extension TVStore {
         if let staged, let incoming = payload.credentials {
             commitStagedCredentials(staged, incoming: incoming, previousReference: previousCredentialReference,
                                     fromCloud: fromCloud)
+            if fromCloud, let credTag = payload.cloudCredentialsChangeTag, !credTag.isEmpty {
+                defaults.set(credTag, forKey: Self.installedCredentialSnapshotTagKey)
+            }
         }
         let reloadSignpost = PrimuseSignposts.hitch.beginInterval("tv.reloadMerging")
         await reloadMerging(before: before, installed: prepared)
@@ -3420,7 +3311,7 @@ extension TVStore {
 
     private func preparedSnapshotFiles(
         _ payload: LANSyncPayload, credentialReference: Data?, fromCloud: Bool,
-        preservingSongs: [Song], localSources: [MusicSource], generation: Int
+        preservingSongs: [Song], localSources: [MusicSource], excluding excludedSourceIDs: Set<String>, generation: Int
     ) async -> LibrarySnapshotSync.TVPayloadInstallPlan? {
         let sync = LibrarySnapshotSync.shared
         for attempt in 0..<2 {
@@ -3432,7 +3323,7 @@ extension TVStore {
                     return nil
                 }
                 guard let plan = sync.prepareTVPayloadInstall(
-                    payload, credentialReference: credentialReference, fromCloud: fromCloud,
+                    payload, credentialReference: credentialReference, fromCloud: fromCloud, excludedSourceIDs: excludedSourceIDs,
                     preservingSongs: preservingSongs, localSources: localSources,
                     existingLibraryData: baseline.existingLibraryData,
                     existingSourcesData: baseline.existingSourcesData,
@@ -3553,7 +3444,7 @@ extension TVStore {
     }
 
     #if DEBUG
-    private func injectDebugCredential() {
+    func injectDebugCredential() {
         guard let raw = ProcessInfo.processInfo.environment["TV_DEMO_CRED"] else { return }
         let parts = raw.split(separator: ":", maxSplits: 2).map(String.init)
         guard parts.count == 3 else { return }
@@ -3901,10 +3792,6 @@ extension TVStore {
         publishTopShelf()
     }
 
-    private var activeCredentialSourceIDs: Set<String> {
-        Set(sourcesStore.allSources.map(\.id))
-    }
-
     private func pruneCredentialBundlesToActiveSources() {
         guard !hasPendingSnapshotRecovery, sourcesStore.hasCompleteSnapshot else { return }
         let activeSourceIDs = activeCredentialSourceIDs
@@ -3927,57 +3814,20 @@ extension TVStore {
         }
     }
 
-    @discardableResult
-    private func mergeCredentialBundle(
-        _ incoming: CredentialBundle,
-        persistAsPaired: Bool
-    ) -> Bool {
-        let activeSourceIDs = activeCredentialSourceIDs
-        let previous = credentialBundle ?? CredentialBundle()
-        let provenanceKey = persistAsPaired ? "tv.credentialSources.paired" : "tv.credentialSources.cloud"
-        let oldScope = Set(defaults.stringArray(forKey: provenanceKey) ?? [])
-        var baseline = previous
-        for sourceID in oldScope where incoming.entries[sourceID] == nil {
-            baseline.entries.removeValue(forKey: sourceID)
-        }
-        baseline.relay = incoming.relay
-        var persisted = true
-        if persistAsPaired {
-            var stored = TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
-            for sourceID in oldScope where incoming.entries[sourceID] == nil {
-                stored.entries.removeValue(forKey: sourceID)
-            }
-            stored.relay = incoming.relay
-            let paired = CredentialBundlePolicy.merging(
-                current: stored,
-                incoming: incoming,
-                activeSourceIDs: activeSourceIDs
-            )
-            persisted = TVCredentialStore.savePairedBundle(paired)
-        }
-        guard persisted else { return false }
-        let merged = CredentialBundlePolicy.merging(
-            current: baseline,
-            incoming: incoming,
-            activeSourceIDs: activeSourceIDs
-        )
-        credentialBundle = merged
-        defaults.set(Array(incoming.entries.keys), forKey: provenanceKey)
-        scanner.invalidateFnMusicClients()
-        for sourceID in activeSourceIDs where previous.entries[sourceID] != merged.entries[sourceID] {
-            MetadataAssetStore.shared.revalidateArtwork(sourceID: sourceID)
-            guard let source = sourcesStore.source(id: sourceID) else { continue }
-            Task { await StreamResolverRegistry.shared.invalidateSession(for: source) }
-        }
-        return persisted
-    }
-
     /// OAuth provider 成功刷新后先把轮换后的 token pair 落到本机，再异步窄化回写
     /// iCloud。CloudKit 不可用不会阻塞当前播放，下一次启动仍可用本地 Keychain 副本。
-    private func persistRefreshedCloudCredential(
+    func persistRefreshedCloudCredential(
         sourceID: String,
         refresh: CloudCredentialRefresh
     ) {
+        // 这台电视自己登录的那条链:新的一对只存本机(非同步)项,不进凭据包、不上传。
+        if CloudCredentialOwnership.ownsChain(sourceID: sourceID) {
+            if !TVCredentialStore.saveOAuthRefresh(sourceID: sourceID, refresh: refresh, synchronizable: false) {
+                plog("TVStore: refreshed device-owned OAuth credential not persisted source=\(sourceID.prefix(8))…")
+            }
+            sourcesRevision &+= 1
+            return
+        }
         let shouldUseSynchronizableKeychain = cloudCredentialSourceIDs.contains(sourceID)
             || TVCredentialStore.hasSynchronizableOAuthCredential(sourceID: sourceID)
         let keychainPersisted = TVCredentialStore.saveOAuthRefresh(
@@ -3985,14 +3835,19 @@ extension TVStore {
             refresh: refresh,
             synchronizable: shouldUseSynchronizableKeychain
         )
+        recordSharedCloudRefresh(sourceID: sourceID, credential: refresh.credential, keychainPersisted: keychainPersisted)
+    }
 
+    /// 共用那条链刷新之后:电视本机的凭据包副本跟着换,再窄更新 iCloud 凭据包,手机下一次被拒时读得到。
+    /// 连接器(扫描)刷新换来的一对已经在钥匙串里,只走这一半(`connectorRefreshedCloudTokens`)。
+    func recordSharedCloudRefresh(sourceID: String, credential: SourceCredential, keychainPersisted: Bool = true) {
         let current = credentialBundle
             ?? TVCredentialStore.loadPairedBundle()
             ?? CredentialBundle()
         let updated = CredentialBundlePolicy.pruning(
             CredentialBundlePolicy.refreshingOAuthCredential(
                 sourceID: sourceID,
-                credential: refresh.credential,
+                credential: credential,
                 in: current
             ),
             activeSourceIDs: activeCredentialSourceIDs
@@ -4003,8 +3858,6 @@ extension TVStore {
             plog("TVStore: refreshed OAuth credential kept in memory; durable persistence incomplete source=\(sourceID.prefix(8))…")
         }
         sourcesRevision &+= 1
-
-        let credential = refresh.credential
         Task {
             await LibrarySnapshotSync.shared.updateRefreshedCredential(
                 credential,
@@ -4150,8 +4003,11 @@ extension TVStore {
                          playbackProgress: fraction(stored, duration: entry.episode.duration), lastListenedAt: stored?.updatedAt,
                          playURL: link.string ?? Self.topShelfLink(host: "podcast", key: "id", entry.episode.id))
         }
+        // 节目归属整份读一次(每读一次要查一遍目录),不在判断每个有进度的单集时重读。
+        var podcastShows: [String: String]?
         func canResumeLibraryEpisode(_ id: String) -> Bool {
-            guard let showID = library.localPodcastBookIDs[id], !progress.isArchived(bookID: showID),
+            if podcastShows == nil { podcastShows = library.localPodcastBookIDs }
+            guard let showID = podcastShows?[id], !progress.isArchived(bookID: showID),
                   progress.finishedDate(forSongID: id) == nil else { return false }
             return library.unobservedVisibleSong(id: id)?.isPlayable == true
         }
@@ -4310,7 +4166,7 @@ extension TVStore {
     }
 
     /// 隐藏「停用 / 已删除」音乐源的歌曲——资料库只显示有效源的内容。
-    private func refreshVisibility() {
+    func refreshVisibility() {
         let startedAt = ProcessInfo.processInfo.systemUptime
         let signpost = PrimuseSignposts.hitch.beginInterval("tv.refreshVisibility")
         defer {
@@ -4550,12 +4406,20 @@ extension TVStore {
     /// 取底层 MusicSource(供编辑表单预填)。
     func source(id: String) -> MusicSource? { sourcesStore.source(id: id) }
 
-    /// 「最近删除」的源(回收站),供恢复。
+    /// 「最近删除」的源,供恢复;在这台电视上清除过的不再列出(`RecentlyDeletedSourceClearPolicy`)。
     var deletedSources: [TVSource] {
         _ = sourcesRevision
-        return sourcesStore.allSources.filter { $0.isDeleted || locallyRemovedSourceIDs.contains($0.id) }
-            .map { self.map($0) }
+        let cleared = recentlyDeletedClearMarks
+        return sourcesStore.allSources.filter {
+            ($0.isDeleted || locallyRemovedSourceIDs.contains($0.id))
+                && !RecentlyDeletedSourceClearPolicy.isCleared(
+                    sourceID: $0.id, deletedAt: $0.isDeleted ? $0.deletedAt : nil, marks: cleared
+                )
+        }.map { self.map($0) }
     }
+
+    /// 这个源是不是只在这台电视上移除的(别的设备上还在用)。
+    func isRemovedOnThisTVOnly(_ id: String) -> Bool { locallyRemovedSourceIDs.contains(id) }
 
     nonisolated static func canBuildLibraryOnTV(_ type: MusicSourceType) -> Bool {
         TVSourceLocalLibraryPolicy.capability(for: type) == .directScan
@@ -4972,17 +4836,6 @@ extension TVStore {
         return scanner.fnMusicClient(source: source, credential: credential)
     }
 
-    /// 供电视端搜索页向单个媒体服务器发起标准曲库实时搜索。
-    func searchServerSongs(source: MusicSource, query: String, limit: Int) async throws -> [Song] {
-        let credential = TVCredentialStore.credential(for: source, bundle: credentialBundle)
-        return try await scanner.searchServerSongs(
-            source: source,
-            credential: credential,
-            query: query,
-            limit: limit
-        )
-    }
-
     /// 走查选中目录扫描,落库(addSongs 按确定性 id 去重合并)+ 持久化 + 记录已扫目录 + 回传源。
     /// `directoryNames`:选目录时看到的目录名(目录 → 名字),随扫描目录一起存进源。
     @discardableResult
@@ -5359,18 +5212,25 @@ extension TVStore {
             try? JSONDecoder().decode(ScanCheckpoint.self, from: $0)
         }
         let checkpointModifiedAt = try? checkpointURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        let resumeState = saved.flatMap {
-            folder == nil && $0.connectionIdentity == connection && $0.roots == roots && $0.state.isUsable
-                && Self.canResumeScanCheckpoint(lastScannedAt: source.lastScannedAt,
-                                                checkpointModifiedAt: checkpointModifiedAt)
-                ? $0.state : nil
+        let checkpoint = saved.flatMap {
+            folder == nil && !rereadMetadata && $0.connectionIdentity == connection && $0.roots == roots
+                && $0.state.isUsable && !$0.state.pendingDirectories.isEmpty ? $0 : nil
         }
+        let resumeDirectories = Self.canResumeScanCheckpoint(lastScannedAt: source.lastScannedAt,
+                                                             checkpointModifiedAt: checkpointModifiedAt)
+        // An unfinished local batch can share its second with the previous completion. Rewalk ambiguous roots.
+        let lastCompleted = source.lastScannedAt.map(ServerSongCatalogMergePolicy.normalizedAddedDate) ?? .distantPast
+        let previousBatch = checkpoint?.localImportDate.flatMap { resumeDirectories || $0.timeIntervalSinceReferenceDate >= lastCompleted.timeIntervalSinceReferenceDate ? $0 : nil }
+        let scanStartedAt = ScanCheckpointPreparationPolicy.localImportDate(
+            startingAt: Date(), resuming: previousBatch, lastCheckpointAt: checkpointModifiedAt
+        )
         let saveCheckpoint: TVScanCheckpointHandler = { state in
             guard self.pendingScanSongs.isEmpty || state.pendingDirectories.isEmpty else { return }
             try await self.flushScanBatch(sourceID: source.id)
             try FileManager.default.createDirectory(at: checkpointURL.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
-            let checkpoint = ScanCheckpoint(connectionIdentity: connection, roots: roots, state: state)
+            let checkpoint = ScanCheckpoint(connectionIdentity: connection, roots: roots, state: state,
+                                            localImportDate: source.type == .local ? scanStartedAt : nil)
             try JSONEncoder().encode(checkpoint).write(to: checkpointURL, options: .atomic)
         }
         let result = await scanner.scan(
@@ -5382,7 +5242,7 @@ extension TVStore {
                 + library.locallyRemovedEntries(forSourceID: source.id).map(\.song).filter(SourceFileDeletionPolicy.isFileSegment),
             rereadMetadata: rereadMetadata,
             defersMetadata: !rereadMetadata,
-            resumeState: rereadMetadata ? nil : resumeState,
+            scanStartedAt: scanStartedAt, resumeState: resumeDirectories ? checkpoint?.state : nil,
             onCheckpoint: rereadMetadata || folder != nil ? nil : saveCheckpoint,
             onSkeletonBatch: { songs in
                 try await self.acceptScanBatch(songs, sourceID: source.id, generation: generation)
@@ -5583,7 +5443,7 @@ extension TVStore {
         Task { _ = await runServerCatalogScan(source: source) }
     }
 
-    private func setCatalogDeletionHold(_ hold: TVCatalogDeletionHold?, for sourceID: String) {
+    func setCatalogDeletionHold(_ hold: TVCatalogDeletionHold?, for sourceID: String) {
         guard catalogDeletionHolds[sourceID] != hold else { return }
         catalogDeletionHolds[sourceID] = hold
         defaults.set(try? JSONEncoder().encode(catalogDeletionHolds), forKey: Self.catalogDeletionHoldsKey)
@@ -5809,8 +5669,8 @@ extension TVStore {
             ) else { return }
             applier.finish()
             guard applyFence() else { return }
-            _ = ServerPlaylistMirror.apply(snapshot: snapshot, source: source, library: library,
-                                           readRevision: applier.readRevision)
+            _ = await ServerPlaylistMirror.applyOffMain(snapshot: snapshot, source: source, library: library,
+                                                        readRevision: applier.readRevision, fence: applyFence)
         } catch {
             if OperationCancellationPolicy.isCancellation(error) { return }
             // 歌单镜像是扫描的附加步骤,失败不能把已经成功的扫描算作失败。
@@ -5863,12 +5723,12 @@ extension TVStore {
                 plog("\(context) stage=apply result=skipped reason=stale-scan")
                 return
             }
-            _ = ServerPlaylistMirror.apply(
+            _ = await ServerPlaylistMirror.applyOffMain(
                 snapshot: ServerPlaylistSnapshot(
                     playlists: snapshot.playlists.map { Self.serverPlaylist($0, sourceID: source.id) },
                     failedPlaylistIDs: snapshot.failedPlaylistIDs,
                     isIndexComplete: snapshot.isIndexComplete
-                ), source: source, library: library
+                ), source: source, library: library, fence: applyFence
             )
         } catch {
             if OperationCancellationPolicy.isCancellation(error) {
@@ -6014,7 +5874,7 @@ extension TVStore {
         resumePendingSourceUpload()
     }
 
-    private func resumePendingSourceUpload() {
+    func resumePendingSourceUpload() {
         guard !hasPendingSnapshotRecovery, sourcesStore.hasCompleteSnapshot else { return }
         // 总开关关掉时不往云端回传。`tv.pendingSourceUpload` 标记原样留着,用户
         // 重新打开同步后的下一次引导会把它补发出去。
@@ -6355,7 +6215,7 @@ extension TVStore {
         pendingServerSpokenWordResume = nil
         sleepTimerPausedSongID = nil
         let isSpokenWord = library.spokenWordSongIDs.contains(song.id)
-            || (library.catalogHost?.mirror.readableCatalog.flatMap { try? $0.bookPlacement(songID: song.id) } != nil)
+            || (library.catalogHost?.mirror.readableCatalog.flatMap { try? $0.bookPlacementAtPoint(songID: song.id) } != nil)
         currentItemIsSpokenWord = isSpokenWord
         spokenWordPositionArmed = false
         pendingSpokenWordResume = nil
@@ -7343,7 +7203,7 @@ extension TVStore {
     }
 
     func play(album: TVAlbum) {
-        playResolvedQueue(songIDs: songIDs(forAlbum: album.id), shuffled: shuffleEnabled)
+        playResolvedQueue(songIDs: albumPlaybackSongIDs(album.id), shuffled: shuffleEnabled)
     }
 
     /// 首页「最近添加」那张播放卡片(#390):按这一排专辑的先后连着放最近加进来的歌,取法同手机首页。
@@ -7438,7 +7298,7 @@ extension TVStore {
         } else {
             ids = library.playlistSongs(playlist.id).map(\.id)
         }
-        return playResolvedQueue(songIDs: ids, shuffled: shuffleEnabled)
+        return playResolvedQueue(songIDs: ids.skippingDisliked(playlist.id == MusicLibrary.dislikedSongsPlaylistID ? [] : library.dislikedSongIDs), shuffled: shuffleEnabled)
     }
 
     /// 全部播放 / 随机播放整个可见曲库(库多为散曲、没有真正专辑,所以播放范围用整库)。
@@ -8369,16 +8229,17 @@ extension TVStore {
         currentRadioStationID = nil
         radioMetadataTitle = ""
         playbackTask?.cancel()
-        upcomingPrefetchTask?.cancel()
-        upcomingPrefetchTask = nil
-        preparedStreamRefreshTask?.cancel()
-        preparedStreamRefreshTask = nil
+        upcomingPrefetchTask?.cancel(); upcomingPrefetchTask = nil
+        preparedStreamRefreshTask?.cancel(); preparedStreamRefreshTask = nil
         endSourceQuotaSkip(showingReason: false)
         let requestID = UUID()
         activePlaybackRequestID = requestID
         loadingPlaybackIntent = (requestID, autoPlay)
         playbackIssue = nil
-        engine.prepareForSelection(startAt: startTime, seekFloor: playbackRange?.start ?? 0)
+        let rawTarget = rangedSong ?? transientServerSongs[song.id] ?? playableSong(id: song.id)
+        let preserveKey = (!isRecovery && embeddedKaraokeFile == nil && !isMusicVideoModeEnabled)
+            ? rawTarget.flatMap { TVLoadedMediaIdentity.key(for: $0) } : nil
+        engine.prepareForSelection(startAt: startTime, seekFloor: playbackRange?.start ?? 0, preservingMediaKey: preserveKey)
 
         presentSelection(song, startTime: startTime)
         if let rangedSong { nowPlaying.duration = rangedSong.duration }
@@ -8389,17 +8250,11 @@ extension TVStore {
         playbackTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.coordinator.play(
-                songID: song.id,
-                requestID: requestID,
-                preferMusicVideo: self.isMusicVideoModeEnabled,
-                startAt: startTime,
-                autoPlay: autoPlay,
+                songID: song.id, requestID: requestID, preferMusicVideo: self.isMusicVideoModeEnabled,
+                startAt: startTime, autoPlay: autoPlay,
                 playbackSongOverride: rangedSong ?? self.transientServerSongs[song.id]
             )
-            guard self.isCurrentPlaybackRequest(
-                requestID,
-                isCancelled: Task.isCancelled
-            ) else { return }
+            guard self.isCurrentPlaybackRequest(requestID, isCancelled: Task.isCancelled) else { return }
             self.playbackTask = nil
             self.handleDownloadQuotaFailure(requestID: requestID)
         }
@@ -8422,7 +8277,8 @@ extension TVStore {
             tint2: albumPalette?.secondary.color ?? songPalette?.secondary.color
                 ?? a?.tint2 ?? fallback.1,
             glyph: a?.glyph ?? "♪", duration: song.duration, currentTime: startTime,
-            format: song.format, bitrate: song.bitrate, sampleRate: song.sampleRate, sourcePath: "")
+            format: song.format, bitrate: song.bitrate, sampleRate: song.sampleRate, sourcePath: "",
+            albumVersion: rawSong?.albumVersion)
         updateAutomaticThemePalette(albumPalette ?? songPalette)
         hasNowPlaying = true
         lyrics = []
@@ -8628,7 +8484,8 @@ extension TVStore {
         return target ?? 0
     }
 
-    /// 取真实地址再交给引擎:先探一次(记下跳转后的 CDN 地址,之后的分段请求不再每次经过统计跳转),
+    /// 取地址交给引擎:探过的用跳转后的 CDN 地址;没探过就直接给原地址,系统播放器自己跟跳转,
+    /// 不为探测耽误起播(章节读取会在后台探一次,下次起播就用上)。
     /// 明文 http 先试 https,不行再按这台设备的明文许可问一次。
     private func loadPodcastEpisode(
         _ episode: PodcastEpisode,
@@ -8640,9 +8497,6 @@ extension TVStore {
         var url = episode.enclosureURL
         let cache = PodcastEnclosureProbeCache.shared
         if let probe = cache.probe(forEpisodeID: episode.id) {
-            url = probe.finalURL
-        } else if let probe = await PodcastNetwork.probeEnclosure(url) {
-            cache.store(probe, forEpisodeID: episode.id)
             url = probe.finalURL
         } else {
             do {
@@ -8702,7 +8556,7 @@ extension TVStore {
     /// 换到一集时找它的章节:feed 里直接写的立刻有,JSON 和音频文件里的取回来再换上。
     private func loadPodcastChapters(for episode: PodcastEpisode) {
         sourceChapterTask?.cancel()
-        sourceChapters = episode.chapters.map { MediaChapter(startTime: $0.start, title: $0.title) }
+        sourceChapters = episode.chapters.map(\.mediaChapter)
         guard sourceChapters.isEmpty else { return }
         let episodeID = episode.id
         sourceChapterTask = Task { @MainActor [weak self] in
@@ -8882,9 +8736,7 @@ extension TVStore {
     private func handlePlaybackFailure(_ message: String) {
         playbackIssue = .failed(message)
         if isLiveRadio {
-            if engine.lastLiveFailureShouldReconnect {
-                scheduleRadioReconnect()
-            }
+            scheduleRadioReconnect()
             return
         }
         finishListeningSession()
@@ -8935,11 +8787,8 @@ extension TVStore {
             rememberSpokenWordPosition(force: true)
             topShelfPlaybackRequestID = nil
         }
-        if engine.isPlaying, engine.status == .playing {
-            if isLiveRadio {
-                radioReconnectAttempt = 0
-                stopRadioNetworkRecoveryObserver()
-            }
+        if isLiveRadio, engine.isPlaying, engine.status == .playing {
+            cancelRadioReconnect(resetAttempt: true)
         }
         if engine.isPlaying, engine.status == .playing, let requestID = activePlaybackRequestID,
            topShelfPlaybackRequestID != requestID {
@@ -9150,8 +8999,10 @@ extension TVStore {
         ScrobbleService.shared.retryPendingNow()
         recoverReceivedMusicIfNeeded()
         serverCatalogSceneIsActive = true
+        noteCloudSnapshotSceneActive(true)
         // 启动那一轮还没开始前不抢;之后每次回到前台都问一遍,冷却按源计。
         if didStartServerCatalogChecks {
+            Task { @MainActor [weak self] in _ = await self?.refreshCloudCredentialsIfNeeded() }
             Task { @MainActor [weak self] in await self?.tingReaderProgressSync.refresh() }
             Task { @MainActor [weak self] in await self?.refreshPlexServerLinks() }
             scheduleServerCatalogCheck(after: .seconds(2))
@@ -9160,6 +9011,7 @@ extension TVStore {
 
     func persistForLifecycle() async {
         serverCatalogSceneIsActive = false
+        noteCloudSnapshotSceneActive(false)
         guard !hasPendingSnapshotRecovery else { return }
         // 切台时攒着没写的最近收听时间（和批末才写的远端电台）现在写掉。
         radioStore.flushPendingPersist()

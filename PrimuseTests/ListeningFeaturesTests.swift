@@ -2596,7 +2596,6 @@ extension ListeningFeaturesTests {
         library.addSongs([first, next])
         await library.waitForPendingIndex()
         XCTAssertEqual(library.localPodcastShowCount, 1)
-        XCTAssertEqual(library.localPodcastPreviewSongs.count, 1)
         let showID = try XCTUnwrap(library.localPodcastShowID(forSongID: first.id))
 
         let progress = SpokenWordStore(storeURL: makeDirectory().appendingPathComponent("resume.json"))

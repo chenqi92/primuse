@@ -60,6 +60,19 @@ struct SongStorageGoldenTests {
         #expect(exact == song)
     }
 
+    @Test("A local row with a fractional input uses the original snapshot bytes")
+    func fractionalLocalDateUsesOriginalEncoding() throws {
+        var song = SongGoldenFixtures.minimal()
+        song.dateAdded = song.dateAdded.addingTimeInterval(0.125)
+        let data = try SongGoldenFixtures.storeEncoder().encode(song)
+        let original = try #require(Self.golden["minimal"])
+        #expect(String(decoding: data, as: UTF8.self) == original.store)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        #expect(try decoder.decode(Song.self, from: data).dateAdded == Date(timeIntervalSince1970: 0))
+        #expect(try JSONDecoder().decode(Song.self, from: SongGoldenFixtures.exactEncoder().encode(song)).dateAdded == song.dateAdded)
+    }
+
     @Test("Field values read back exactly")
     func valuesReadBack() {
         let song = SongGoldenFixtures.subsonic()

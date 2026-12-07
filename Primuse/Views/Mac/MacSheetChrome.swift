@@ -49,6 +49,8 @@ struct MacSheetHeader<Accessory: View>: View {
         HStack(spacing: 12) {
             if let onBack {
                 MacSheetBackButton(action: onBack)
+                    .macSwipeBackHandler(priority: .detail, action: onBack)
+                    .macSwipeNavigationSurface(usesWindowBounds: true)
             }
             if let systemImage {
                 let tint = tint ?? PMColor.brand

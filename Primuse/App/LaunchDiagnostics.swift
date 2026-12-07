@@ -388,8 +388,8 @@ enum LaunchDiagnostics {
         return value.int64Value
     }
 
-    /// 与 `FileLogger` 的诊断采样同一份实现，区别是这份在 Release 里也在。
-    private nonisolated static func memoryFootprintBytes() -> UInt64? {
+    /// 与 `FileLogger` 的诊断采样同一份实现，区别是这份在 Release 里也在（内存告警的日志也用它）。
+    nonisolated static func memoryFootprintBytes() -> UInt64? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(
             MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size

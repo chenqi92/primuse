@@ -22,6 +22,9 @@ struct CloudResolverRequests: Sendable {
     private static let pan115 = service(id: "cloud.resolver.pan115",
                                         interval: Pan115APIProtocol.minimumRequestInterval,
                                         concurrency: Pan115APIProtocol.maximumConcurrentRequests)
+    private static let pan115Passport = service(id: "cloud.resolver.pan115.passport",
+                                                interval: Pan115APIProtocol.minimumRequestInterval,
+                                                concurrency: 1)
     private static let guangyaList = service(id: "cloud.resolver.guangya.list", interval: GuangYaAPIProtocol.fileListMinimumInterval)
     private static let guangyaBusiness = service(id: "cloud.resolver.guangya.business", interval: GuangYaAPIProtocol.defaultMinimumInterval)
 
@@ -38,6 +41,8 @@ struct CloudResolverRequests: Sendable {
         } else {
             if url.host == "pan.baidu.com" {
                 service = Self.baidu
+            } else if url.host?.lowercased() == Pan115APIProtocol.passportHost {
+                service = Self.pan115Passport
             } else if Pan115APIProtocol.isAPIHost(url.host) {
                 service = Self.pan115
             } else {

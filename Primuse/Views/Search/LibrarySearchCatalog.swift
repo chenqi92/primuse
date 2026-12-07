@@ -298,7 +298,7 @@ struct SearchCollectionDetailView: View {
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 guard let index = ids.firstIndex(of: songID) else { return }
-                                Task { await player.play(queueIDs: ids, startingAt: index, playableOnly: false) }
+                                Task { await player.play(queueIDs: ids, startingAt: index, playableOnly: false, startsAtChosenSong: true) }
                             }
                         Divider().padding(.leading, 66)
                     }

@@ -59,4 +59,19 @@ struct HTTPRangeProbePolicyTests {
             contentLength: 2
         ) == nil)
     }
+
+    @Test("Audio header 64 KB range probe validates exact and EOF-clipped responses")
+    func acceptsAudioHeaderPrefixRange() {
+        #expect(HTTPRangeProbePolicy.audioHeaderRequestValue == "bytes=0-65535")
+        #expect(HTTPRangeProbePolicy.validatedTotalLength(
+            contentRange: "bytes 0-65535/576044",
+            contentLength: 65_536,
+            requestedPrefixLength: HTTPRangeProbePolicy.audioHeaderProbeByteCount
+        ) == 576_044)
+        #expect(HTTPRangeProbePolicy.validatedTotalLength(
+            contentRange: "bytes 0-4095/4096",
+            contentLength: 4_096,
+            requestedPrefixLength: HTTPRangeProbePolicy.audioHeaderProbeByteCount
+        ) == 4_096)
+    }
 }

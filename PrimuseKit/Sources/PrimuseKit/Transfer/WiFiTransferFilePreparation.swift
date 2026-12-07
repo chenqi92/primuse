@@ -151,7 +151,8 @@ public struct WiFiTransferLibraryGroupID: Hashable, Sendable {
 
     public init(song: Song) {
         sourceID = song.sourceID
-        album = AlbumGroupingPolicy.identity(albumTitle: song.albumTitle, albumArtistName: song.albumArtistName,
+        album = AlbumGroupingPolicy.identity(albumTitle: song.albumTitle, albumVersion: song.albumVersion,
+                                             albumArtistName: song.albumArtistName,
                                              trackArtistName: song.artistName, unknownArtistName: "")
     }
 }

@@ -29,14 +29,14 @@ struct ScrollingControlSurfacePolicyTests {
         #expect(ScrollingControlSurfacePolicy.legacyOverrideEnvironmentKey == "PRIMUSE_DEBUG_LEGACY_POINTER_REGIONS")
     }
 
-    @Test("只有老系统在滚动期间暂停滚动内容的点按判定")
-    func pausesHitTestingOnlyOnLegacyMac() {
+    @Test("只有老系统首页启用按区块回收的列表容器")
+    func recyclesDashboardSectionsOnlyOnLegacyMac() {
         for major in [13, 14, 15, 16] {
-            #expect(ScrollingControlSurfacePolicy.pausesHitTestingWhileScrolling(macOSMajorVersion: major), "\(major)")
+            #expect(ScrollingControlSurfacePolicy.recyclesDashboardSections(macOSMajorVersion: major), "\(major)")
         }
         for major in [26, 27, 28] {
-            #expect(!ScrollingControlSurfacePolicy.pausesHitTestingWhileScrolling(macOSMajorVersion: major), "\(major)")
+            #expect(!ScrollingControlSurfacePolicy.recyclesDashboardSections(macOSMajorVersion: major), "\(major)")
         }
-        #expect(ScrollingControlSurfacePolicy.pausesHitTestingWhileScrolling(macOSMajorVersion: 27, forcesLegacy: true))
+        #expect(ScrollingControlSurfacePolicy.recyclesDashboardSections(macOSMajorVersion: 27, forcesLegacy: true))
     }
 }

@@ -106,6 +106,9 @@ func credentialProtectedConnector(
     if let blocked = SourceCustomHeaderCredentialStore.prepare(source) { return blocked }
     switch KeychainService.connectorCredential(for: source) {
     case .ready(let secret):
+        if source.type == .infiniCloud {
+            InfiniCloudAPIClient.noteSourceAccess(source: source, username: source.username, password: secret)
+        }
         return build(secret)
     case .temporarilyUnavailable(let status):
         plog("⏳ Source '\(source.id)' credential temporarily unavailable status=\(status)")

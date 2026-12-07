@@ -66,10 +66,11 @@ extension LibraryCatalogVersionRead {
             while let row = try cursor.next() {
                 let id: String = row[0]
                 let filePath: String = row[3]
+                let inferenceDirectory: String? = row[6]
                 let usesFolderParents: Int = row[7]
                 positions[id] = LibraryCatalogRegroupPosition(
                     rowid: row[1], sourceID: row[2], filePath: filePath, artistID: row[4],
-                    directory: usesFolderParents != 0 ? row[6] : AlbumArtistInferencePolicy.directory(ofPath: filePath)
+                    directory: usesFolderParents != 0 ? inferenceDirectory : AlbumArtistInferencePolicy.directory(ofPath: filePath)
                 )
             }
         }
@@ -142,9 +143,10 @@ extension LibraryCatalogVersionRead {
         var rows: [LibraryCatalogRegroupRow] = []
         while let row = try cursor.next() {
             let usesFolderParents: Int = row[extra + 3]
+            let inferenceDirectory: String? = row[extra + 2]
             let song = try LibraryCatalogSongCodec.decode(row)
             let directory: String? = usesFolderParents != 0
-                ? row[extra + 2]
+                ? inferenceDirectory
                 : AlbumArtistInferencePolicy.directory(ofPath: song.filePath)
             rows.append(LibraryCatalogRegroupRow(
                 rowid: row[LibraryCatalogSongCodec.Column.rowid], song: song,

@@ -267,6 +267,54 @@ struct HomeListeningRankingTests {
         }
     }
 
+    /// 重装后记录里的 ID 本机一个都没有，按 ID 读曲库得到的 `songs` 是空的；后台补认出的副本要并进这一名，
+    /// 封面和播放才有着落。名次、次数、升降都只看记录，不跟着变。
+    @Test func backgroundHistoryCandidatesRestoreArtworkWhenNoHistoryIDIsInTheLibrary() {
+        var local = song("reinstalled")
+        local.title = "Paper Moon"
+        local.coverArtFileName = "cover.jpg"
+        let events = [28, 1, 2].map { day in
+            HomeListeningEvent(
+                songID: "old", playedAt: date(day, month: day == 28 ? 8 : 9), listenedSeconds: 120,
+                songTitle: local.title, artistName: local.artistName, albumTitle: local.albumTitle
+            )
+        }
+        for category in [HomeListeningCategory.songs, .albums, .artists] {
+            let missing = HomeListeningRanking.ranks(events: events, songs: [:], folders: nil,
+                period: .week, category: category, now: date(5), calendar: calendar)
+            #expect(missing.first?.songIDs == ["old"])
+            let restored = HomeListeningRanking.ranks(events: events, songs: [:], folders: nil,
+                period: .week, category: category, now: date(5), calendar: calendar,
+                historyCandidates: ["old": ["reinstalled"], "unrelated": ["other"]])
+            #expect(restored.count == 1)
+            #expect(restored.first?.id == missing.first?.id)
+            #expect(restored.first?.playCount == missing.first?.playCount)
+            #expect(restored.first?.trend == missing.first?.trend)
+            #expect(restored.first?.songIDs == ["old", "reinstalled"])
+            let artwork = ListeningRankArtworkPolicy.candidates(
+                preferredSongID: restored.first?.artworkSongID,
+                songIDs: restored.first?.songGroups.flatMap { $0 } ?? [],
+                song: { $0 == local.id ? local : nil }
+            )
+            #expect(artwork.map(\.id) == ["reinstalled"])
+            #expect(restored.first?.distinctSongIDs(preferring: { $0 == "reinstalled" }) == ["reinstalled"])
+        }
+    }
+
+    @Test func backgroundHistoryCandidatesNeverRedirectSongsStillInTheLibrary() {
+        let events = [event("present", day: 1), event("gone", day: 2)]
+        let ranks = HomeListeningRanking.ranks(events: events, songs: ["present": song("present")], folders: nil,
+            period: .all, category: .songs, now: date(5), calendar: calendar,
+            historyCandidates: ["present": ["elsewhere"], "gone": ["copy", "copy"]])
+        #expect(ranks.first { $0.songIDs.contains("present") }?.songIDs == ["present"])
+        #expect(ranks.first { $0.songIDs.contains("gone") }?.songIDs == ["copy", "gone"])
+        let merged = HomeListeningRanking.mergingHistoryCandidates(
+            ["gone": ["a"]], ["gone": ["a", "b"], "present": ["x"], "empty": []],
+            presentIDs: ["present": song("present")]
+        )
+        #expect(merged == ["gone": ["a", "b"]])
+    }
+
     @Test func historyRecoveryRejectsWrongArtistVersionAlbumAndDuration() {
         var correct = song("correct")
         correct.title = "Paper Moon"

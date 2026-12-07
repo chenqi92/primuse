@@ -38,13 +38,13 @@ extension CarPlaySceneDelegate {
         return [button]
     }
 
-    func observeRadioControlLayoutChanges(generation: Int) {
+    func observeRadioControlLayoutChanges() {
         if let observer = radioControlLayoutObserver {
             NotificationCenter.default.removeObserver(observer)
         }
         radioControlLayoutObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
-            object: nil,
+            object: UserDefaults.standard,
             queue: nil
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -54,7 +54,6 @@ extension CarPlaySceneDelegate {
                 self.refreshNowPlayingButtonsIfNeeded()
             }
         }
-        _ = generation
     }
 
     func radioStationsSection() -> CPListSection {

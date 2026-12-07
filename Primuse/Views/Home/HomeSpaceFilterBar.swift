@@ -131,6 +131,7 @@ struct HomeSpaceFilterBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.spaceFilter")
         .accessibilityValue(appearance.rawValue)
+        .homeFilterSwitchProbe(spaces: spaces, selection: selection, onSelect: onSelect)
     }
 
     @ViewBuilder private var styledContent: some View {

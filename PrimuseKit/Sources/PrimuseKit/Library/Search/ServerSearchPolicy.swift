@@ -19,6 +19,7 @@ public enum ServerSearchFeatureSettings {
 public enum ServerSearchAvailabilityPolicy {
     public static let debounce: Duration = .milliseconds(400)
     public static let perSourceLimit = 25
+    public static let perSourceAlbumLimit = 8
     public static let perSourceTimeout: Duration = .seconds(8)
 
     public static func supportsServerSearch(_ type: MusicSourceType) -> Bool {
@@ -97,10 +98,62 @@ public struct ServerSearchHit: Identifiable, Hashable, Sendable {
     }
 }
 
-/// 将媒体服务器实时返回的曲目与本机资料库去重，只保留尚未入库的曲目并去除跨源/重复条目。
+/// 来自媒体服务器实时搜索的一张未入库候选专辑。
+public struct ServerSearchAlbumHit: Identifiable, Hashable, Sendable {
+    public let albumID: String
+    public let title: String
+    public let artistName: String?
+    public let year: Int?
+    public let songCount: Int?
+    public let coverArtReference: String?
+    public let sourceID: String
+    public let sourceName: String
+    public let sourceType: MusicSourceType
+
+    public var id: String { "\(sourceID):\(albumID)" }
+
+    public init(
+        albumID: String,
+        title: String,
+        artistName: String? = nil,
+        year: Int? = nil,
+        songCount: Int? = nil,
+        coverArtReference: String? = nil,
+        sourceID: String,
+        sourceName: String,
+        sourceType: MusicSourceType
+    ) {
+        self.albumID = albumID
+        self.title = title
+        self.artistName = artistName
+        self.year = year
+        self.songCount = songCount
+        self.coverArtReference = coverArtReference
+        self.sourceID = sourceID
+        self.sourceName = sourceName
+        self.sourceType = sourceType
+    }
+}
+
+/// 将媒体服务器实时返回的曲目与专辑与本机资料库去重，只保留尚未入库的条目并去除跨源/重复项。
 public enum ServerSearchResultDeduplicator {
     public static func sourcePathKey(sourceID: String, filePath: String) -> String {
         "\(sourceID)\0\(filePath)"
+    }
+
+    public static func sourceAlbumKey(sourceID: String, albumID: String) -> String {
+        "\(sourceID)\0\(albumID)"
+    }
+
+    public static func normalizedAlbumTitleArtistKey(title: String, artistName: String?) -> String? {
+        let normalizedTitle = title
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+        guard !normalizedTitle.isEmpty else { return nil }
+        let normalizedArtist = (artistName ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+        return "\(normalizedTitle)\0\(normalizedArtist)"
     }
 
     public static func filterUnindexed(
@@ -121,6 +174,32 @@ public enum ServerSearchResultDeduplicator {
             }
             seenIDs.insert(hit.song.id)
             seenSourcePaths.insert(pathKey)
+            result.append(hit)
+        }
+        return result
+    }
+
+    public static func filterUnindexedAlbums(
+        _ hits: [ServerSearchAlbumHit],
+        localSourceAlbumKeys: Set<String>,
+        localTitleArtistKeys: Set<String> = []
+    ) -> [ServerSearchAlbumHit] {
+        var seenSourceAlbums = localSourceAlbumKeys
+        var seenTitleArtists = localTitleArtistKeys
+        var result: [ServerSearchAlbumHit] = []
+        result.reserveCapacity(hits.count)
+
+        for hit in hits {
+            let sourceKey = sourceAlbumKey(sourceID: hit.sourceID, albumID: hit.albumID)
+            guard !seenSourceAlbums.contains(sourceKey) else { continue }
+            if let titleKey = normalizedAlbumTitleArtistKey(title: hit.title, artistName: hit.artistName),
+               seenTitleArtists.contains(titleKey) {
+                continue
+            }
+            seenSourceAlbums.insert(sourceKey)
+            if let titleKey = normalizedAlbumTitleArtistKey(title: hit.title, artistName: hit.artistName) {
+                seenTitleArtists.insert(titleKey)
+            }
             result.append(hit)
         }
         return result

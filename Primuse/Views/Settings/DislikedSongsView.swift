@@ -6,6 +6,9 @@ import SwiftUI
 struct DislikedSongsView: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @Environment(\.openLibraryDestination) private var openLibraryDestination
+    #endif
     /// Mac 以弹窗打开时给一个「完成」。
     var showsDoneButton = false
 
@@ -31,6 +34,16 @@ struct DislikedSongsView: View {
     private var list: some View {
         let songs = library.dislikedSongs
         return List {
+            Section {
+                DislikedPlaylistShowToggle()
+                if library.dislikedPlaylistEntryCount > 0, canOpenInPlaylists {
+                    Button("disliked_playlist_open_in_playlists", systemImage: "music.note.list") {
+                        openInPlaylists()
+                    }
+                }
+            } footer: {
+                Text("disliked_playlist_show_in_list_footer")
+            }
             if !songs.isEmpty {
                 Section {
                     ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
@@ -46,14 +59,14 @@ struct DislikedSongsView: View {
                 } footer: {
                     Text("disliked_songs_footer")
                 }
-            }
-        }
-        .overlay {
-            if songs.isEmpty {
-                ContentUnavailableView {
-                    Label("disliked_songs_empty", systemImage: "hand.thumbsdown")
-                } description: {
-                    Text("disliked_songs_footer")
+            } else {
+                // 上面有开关那一节,空态放进列表里,不再盖在整页上。
+                Section {
+                    ContentUnavailableView {
+                        Label("disliked_songs_empty", systemImage: "hand.thumbsdown")
+                    } description: {
+                        Text("disliked_songs_footer")
+                    }
                 }
             }
         }
@@ -67,6 +80,28 @@ struct DislikedSongsView: View {
                 }
             }
         }
+        #endif
+    }
+}
+
+extension DislikedSongsView {
+    /// iPhone / iPad 从资料库那一栏推进去;Mac 换到主窗口侧栏里的这一项。
+    private var canOpenInPlaylists: Bool {
+        #if os(iOS)
+        openLibraryDestination != nil
+        #else
+        true
+        #endif
+    }
+
+    private func openInPlaylists() {
+        let playlist = library.dislikedPlaylistForDisplay
+        #if os(iOS)
+        openLibraryDestination?(.playlist(playlist))
+        #elseif os(macOS)
+        dismiss()
+        PrimuseAppDelegate.shared?.openMainWindow()
+        NotificationCenter.default.post(name: .primuseSelectPlaylistRoute, object: playlist)
         #endif
     }
 }
@@ -144,3 +179,43 @@ struct DislikedSongsSettingsSection: View {
         }
     }
 }
+
+#if os(macOS)
+/// 不喜欢的歌曲(#193):几首、点「管理」弹出清单撤销,以及要不要列在歌单里。和 iPhone「设置 › 播放」里那一项对应。
+struct MacDislikedSongsSettings: View {
+    @Environment(MusicLibrary.self) private var library
+    @AppStorage(DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
+    private var showsInPlaylistList = DislikedSongsPlaylistPolicy.showsInPlaylistListByDefault
+    @State private var showsList = false
+
+    var body: some View {
+        MacSTSection {
+            MacSTGroup {
+                MacSTRow(
+                    String(localized: "playlist_disliked_name"),
+                    hint: String(localized: "disliked_songs_footer"),
+                    hintLineLimit: 3
+                ) {
+                    Text(verbatim: "\(library.dislikedSongs.count)")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    MacSTButton(title: String(localized: "disliked_songs_manage")) {
+                        showsList = true
+                    }
+                }
+                MacSTRow(
+                    String(localized: "disliked_playlist_show_in_list"),
+                    hint: String(localized: "disliked_playlist_show_in_list_footer"),
+                    hintLineLimit: 3,
+                    divider: false
+                ) {
+                    MacSTToggle(isOn: $showsInPlaylistList)
+                }
+            }
+        }
+        .sheet(isPresented: $showsList) {
+            DislikedSongsView(showsDoneButton: true)
+        }
+    }
+}
+#endif
