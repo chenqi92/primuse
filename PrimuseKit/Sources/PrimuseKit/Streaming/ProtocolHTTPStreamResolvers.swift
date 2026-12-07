@@ -28,6 +28,9 @@ public struct WebDavStreamResolver: StreamResolver {
             let token = Data("\(user):\(pass)".utf8).base64EncodedString()
             headers["Authorization"] = "Basic \(token)"
         }
+        if source.type == .infiniCloud {
+            InfiniCloudAPIClient.noteSourceAccess(source: source, username: user, password: pass)
+        }
         return ResolvedStream(url: url, headers: headers)
     }
 

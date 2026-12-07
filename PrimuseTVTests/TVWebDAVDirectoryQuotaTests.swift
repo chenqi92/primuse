@@ -85,6 +85,7 @@ final class TVWebDAVDirectoryQuotaTests: XCTestCase {
         XCTAssertEqual(request.url?.path, "/dav")
         XCTAssertEqual(request.httpMethod, "PROPFIND")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Basic " + Data("reader:fixture".utf8).base64EncodedString())
+        XCTAssertNil(request.value(forHTTPHeaderField: InfiniCloudAPIClient.apiKeyHeaderField))
         XCTAssertNil(request.value(forHTTPHeaderField: "X-InfiniCLOUD-API-KEY"))
         XCTAssertTrue(TVStore.addableTypes.contains(.infiniCloud))
         XCTAssertTrue(TVStore.canBuildLibraryOnTV(.infiniCloud))
