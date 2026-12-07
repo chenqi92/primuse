@@ -209,6 +209,7 @@ struct ImmersiveStageView<Artwork: View>: View {
     /// 「动态歌词」的导演：每首歌的编排和此刻的动静，背景与歌词共用一个。
     @State private var kineticDirector = ImmersiveKineticDirector()
     @State private var discFullTextHeight: CGFloat = 0 // 唱片场景完整版文字的高(见 vinylDeckScene)
+    @State private var discUsesCompactText = false
     /// 「动态歌词」的背景：默认每首歌随机，设置里可以固定成某一个。
     @AppStorage(ImmersiveKineticScenePreference.storageKey)
     private var kineticSceneRawValue = ImmersiveKineticScenePreference.automaticValue
@@ -1846,30 +1847,22 @@ struct ImmersiveStageView<Artwork: View>: View {
 
     private var vinylDeckScene: some View {
         let isCompactDisc = discStyle == .compactDisc
-        let layout = ImmersiveDiscGeometry.layout(
-            metrics: metrics, platform: platform, controlsInset: controlsInset, hasTonearm: true
-        )
+        let layout = ImmersiveDiscGeometry.layout(metrics: metrics, platform: platform, controlsInset: controlsInset, hasTonearm: true)
         let recordFrame = layout.frame(at: discPosition)
-        let compactText = discFullTextHeight > layout.textBounds.height + 0.5 // 完整版放不下才用紧凑版
+        let compactText = discUsesCompactText || discFullTextHeight > layout.textBounds.height + 1.5
         return ZStack(alignment: .topLeading) {
-            LinearGradient(
-                colors: [palette.secondary.opacity(0.96), ImmersiveStagePalette.obsidian],
-                startPoint: .top, endPoint: .bottom
-            )
-            RadialGradient(
-                colors: [palette.primary.opacity(0.34), .clear],
-                center: UnitPoint(x: recordFrame.midX / max(metrics.size.width, 1),
-                                  y: recordFrame.midY / max(metrics.size.height, 1)),
-                startRadius: 0, endRadius: layout.diameter * 1.1
-            )
+            LinearGradient(colors: [palette.secondary.opacity(0.96), ImmersiveStagePalette.obsidian], startPoint: .top, endPoint: .bottom)
+            RadialGradient(colors: [palette.primary.opacity(0.34), .clear],
+                           center: UnitPoint(x: recordFrame.midX / max(metrics.size.width, 1), y: recordFrame.midY / max(metrics.size.height, 1)),
+                           startRadius: 0, endRadius: layout.diameter * 1.1)
             ImmersiveVignette(color: .black, clearStop: 0.20, strength: 0.70)
             turntable(diameter: layout.diameter, isCompactDisc: isCompactDisc)
                 .position(x: recordFrame.midX, y: recordFrame.midY)
-            // 不用 ViewThatFits:Swift 6 异步排版在后台线程量候选会调 discText 里 ForEach 的闭包而断言闪退。紧凑时另藏一份完整版接着量高,放得下再换回。
+            // 紧凑时另藏一份完整版量高,带迟滞放得下再换回,避免亚像素高度抖动来回切换。
             discText(width: layout.textBounds.width, compact: compactText)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !compactText { discFullTextHeight = $0 } }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !compactText { updateDiscFullTextHeight($0, maxHeight: layout.textBounds.height) } }
                 .background { if compactText { discText(width: layout.textBounds.width, compact: false).hidden()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { discFullTextHeight = $0 } } }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { updateDiscFullTextHeight($0, maxHeight: layout.textBounds.height) } } }
                 .frame(width: layout.textBounds.width, height: layout.textBounds.height, alignment: metrics.isPortrait ? .topLeading : .leading)
                 .position(x: layout.textBounds.midX, y: layout.textBounds.midY)
         }
@@ -1916,6 +1909,12 @@ struct ImmersiveStageView<Artwork: View>: View {
         .frame(width: width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .immersiveRestingText(isResting)
+    }
+
+    private func updateDiscFullTextHeight(_ height: CGFloat, maxHeight: CGFloat) {
+        if abs(height - discFullTextHeight) > 0.5 { discFullTextHeight = height }
+        if !discUsesCompactText, height > maxHeight + 1.5 { discUsesCompactText = true }
+        else if discUsesCompactText, height <= maxHeight - 1.5 { discUsesCompactText = false }
     }
 
     private func turntable(diameter: CGFloat, isCompactDisc: Bool) -> some View {

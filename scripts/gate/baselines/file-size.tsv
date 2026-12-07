@@ -82,7 +82,7 @@ Primuse/Views/Home/HomeForYouSection.swift	1024
 Primuse/Views/Home/HomeHeroRecommendations.swift	1088
 Primuse/Views/Home/HomeListeningSpaces.swift	1478
 Primuse/Views/Home/HomeStartListeningSection.swift	1583
-Primuse/Views/Home/HomeView.swift	5881
+Primuse/Views/Home/HomeView.swift	5877
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2182
 Primuse/Views/Library/AlbumDetailView.swift	1707
 Primuse/Views/Library/AlbumGridView.swift	1116
@@ -112,7 +112,7 @@ Primuse/Views/NowPlaying/ImmersiveKineticShaderSource.swift	1378
 Primuse/Views/NowPlaying/ImmersivePlayerView.swift	2172
 Primuse/Views/NowPlaying/ImmersiveStageRenderers.swift	1136
 Primuse/Views/NowPlaying/ImmersiveStageScenery.swift	2274
-Primuse/Views/NowPlaying/ImmersiveStageView.swift	3099
+Primuse/Views/NowPlaying/ImmersiveStageView.swift	3098
 Primuse/Views/NowPlaying/ImmersiveWatercolorStoryScene.swift	1480
 Primuse/Views/NowPlaying/KaraokeStageView.swift	2104
 Primuse/Views/NowPlaying/LyricsTranslationTask.swift	1053

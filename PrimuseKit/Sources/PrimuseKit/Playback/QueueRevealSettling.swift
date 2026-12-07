@@ -15,6 +15,9 @@ public struct QueueRevealSettling: Equatable, Sendable {
     public static let window: Duration = .milliseconds(1_200)
     /// 小于这个差(点)的变化当作没变:浮点抖动不算一次变化。
     public static let tolerance: Double = 0.5
+    /// 同一轮打开最多重定位的次数上限:惰性列表若在两个估计高度之间来回抖动,同步回调里 `Task.sleep` 还没机会醒来,
+    /// 到上限或回到见过的几何就立刻停手,绝不在单次排版周期里死循环。
+    public static let maximumCorrections = 8
 
     /// 列表此刻的几何。高度、边距、位置都按点。
     public struct Geometry: Equatable, Sendable {
@@ -41,6 +44,8 @@ public struct QueueRevealSettling: Equatable, Sendable {
     /// 还在停稳的这一段里:几何一变就再定一次。
     public private(set) var isSettling: Bool
     private var lastGeometry: Geometry?
+    private var recentGeometries: [Geometry] = []
+    private var corrections = 0
 
     /// - Parameter revealsOnAppear: 打开时要不要定位到正在播放;不定位(上面没有已播放)时也就不用停稳。
     public init(revealsOnAppear: Bool) {
@@ -51,12 +56,23 @@ public struct QueueRevealSettling: Equatable, Sendable {
     /// 停稳以后不再记几何,滚动时每一帧都会来问,这里不改任何状态。
     public mutating func geometryChanged(to geometry: Geometry) -> Bool {
         guard isSettling else { return false }
-        let previous = lastGeometry
-        lastGeometry = geometry
         // 还没排出来(高度为 0)时定了也是白定,等排出来那一下。
         guard geometry.containerHeight > 0 else { return false }
-        guard let previous else { return true }
-        return geometry.differs(from: previous)
+        if let previous = lastGeometry, !geometry.differs(from: previous) {
+            return false
+        }
+        if corrections >= Self.maximumCorrections
+            || recentGeometries.dropLast().contains(where: { !geometry.differs(from: $0) }) {
+            isSettling = false
+            return false
+        }
+        lastGeometry = geometry
+        corrections += 1
+        recentGeometries.append(geometry)
+        if recentGeometries.count > 4 {
+            recentGeometries.removeFirst(recentGeometries.count - 4)
+        }
+        return true
     }
 
     /// 用户开始拖列表了:从这一刻起列表归用户。

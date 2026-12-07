@@ -3673,7 +3673,7 @@ struct NowPlayingView: View {
     ) -> some View {
         switch arrangement {
         case .split(let canSplit):
-            let showsSidePane = canSplit && !sidePaneHidden
+            let showsSidePane = canSplit && !sidePaneHidden && !isPlayerDormant
             PMHorizontalArrangement {
                 GeometryReader { pane in
                     // 铺满封面伸过左栏外面让出的竖栏,画到屏幕边(右栏收着时两边都是)。
@@ -4110,11 +4110,11 @@ struct NowPlayingView: View {
         )
         let bottom = TabletopColumnsPolicy.bottomHalf(
             width: Double(geo.size.width),
-            wantsList: !player.isMusicVideoPlaybackActive
+            wantsList: !isPlayerDormant && !player.isMusicVideoPlaybackActive
                 && (usesSpokenWordTransport || player.queueCount > 1)
         )
         #if os(iOS)
-        let showsQueueStrip = !bottom.hasListColumn
+        let showsQueueStrip = !isPlayerDormant && !bottom.hasListColumn
             && player.queueCount > 1 && !player.isMusicVideoPlaybackActive
         #else
         let showsQueueStrip = false

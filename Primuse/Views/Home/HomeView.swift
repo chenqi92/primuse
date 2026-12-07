@@ -780,11 +780,9 @@ private struct HomeQuickAccessCarousel<Item: Identifiable, Cell: View>: View {
         .contentMargins(.horizontal, CGFloat(HomeQuickAccessCarouselMetrics.inset), for: .scrollContent)
         .scrollTargetBehavior(.viewAligned)
         .pmStopsAtVerticalBar()
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { width in
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             HomeQuickAccessCarouselWidthMemo.lastViewportWidth = width
-            viewportWidth = width
+            if abs(width - viewportWidth) > 0.5 { viewportWidth = width }
         }
     }
 }
@@ -1987,10 +1985,8 @@ struct HomeView: View {
                 }
             }
         }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { size in
-            homeCanvasSize = size
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            if abs(size.width - homeCanvasSize.width) > 0.5 || abs(size.height - homeCanvasSize.height) > 0.5 { homeCanvasSize = size }
         }
     }
 

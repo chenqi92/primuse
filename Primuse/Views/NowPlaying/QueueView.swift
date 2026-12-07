@@ -868,7 +868,11 @@ private struct QueueRevealOnAppear: ViewModifier {
     let isActive: Bool
     let reveal: () -> Void
 
+    @Environment(\.playerSurfaceIsAwake) private var surfaceIsAwake
+    @Environment(\.scenePhase) private var scenePhase
     @State private var settling = QueueRevealSettling(revealsOnAppear: false)
+
+    private var canReveal: Bool { isActive && surfaceIsAwake && scenePhase == .active }
 
     func body(content: Content) -> some View {
         content
@@ -880,19 +884,28 @@ private struct QueueRevealOnAppear: ViewModifier {
                     offset: Double(geometry.contentOffset.y)
                 )
             } action: { _, geometry in
+                guard canReveal else {
+                    if scenePhase != .active { settling.windowElapsed() }
+                    return
+                }
                 if settling.geometryChanged(to: geometry) { reveal() }
             }
             .onScrollPhaseChange { _, phase in
                 if phase == .tracking || phase == .interacting { settling.userBeganScrolling() }
             }
-            .onAppear {
-                settling = QueueRevealSettling(revealsOnAppear: isActive)
-                if isActive { reveal() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { settling.windowElapsed() }
             }
-            .task {
-                guard isActive else { return }
+            .onAppear {
+                settling = QueueRevealSettling(revealsOnAppear: canReveal)
+                if canReveal { reveal() }
+            }
+            .task(id: canReveal) {
+                guard canReveal else { return }
+                settling = QueueRevealSettling(revealsOnAppear: true)
                 // 弹出页刚出现时第一下可能还没排好,下一轮再定一次;已经在那儿就不会动。
                 await Task.yield()
+                guard !Task.isCancelled, canReveal else { return }
                 reveal()
                 try? await Task.sleep(for: QueueRevealSettling.window)
                 settling.windowElapsed()
@@ -922,14 +935,16 @@ private struct QueueParkingReposition: View {
     let reposition: () -> Void
 
     @Environment(\.queueParksAtCurrent) private var parks
+    @Environment(\.playerSurfaceIsAwake) private var surfaceIsAwake
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Color.clear
             .onChange(of: parks) { _, parks in
-                if parks { reposition() }
+                if parks, surfaceIsAwake, scenePhase == .active { reposition() }
             }
             .onChange(of: currentEntryID) { _, _ in
-                if parks { reposition() }
+                if parks, surfaceIsAwake, scenePhase == .active { reposition() }
             }
     }
 }
