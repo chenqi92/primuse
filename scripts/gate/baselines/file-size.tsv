@@ -14,7 +14,7 @@ Primuse/Services/AppleMusic/AppleMusicService.swift	1708
 Primuse/Services/Audio/AudioCacheManager.swift	3774
 Primuse/Services/Audio/AudioCacheSyncService.swift	2055
 Primuse/Services/Audio/AudioEngine.swift	2738
-Primuse/Services/Audio/AudioPlayerService+Casting.swift	3108
+Primuse/Services/Audio/AudioPlayerService+Casting.swift	3106
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1166
 Primuse/Services/Audio/AudioPlayerService+SharedPlaybackState.swift	1102
 Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1856
@@ -77,13 +77,13 @@ Primuse/Views/Components/MinimalShell.swift	1253
 Primuse/Views/Components/SongPlaybackRangeEditor.swift	1113
 Primuse/Views/Components/SongRowView.swift	2792
 Primuse/Views/Components/StoredCoverArtView.swift	2301
-Primuse/Views/ContentView.swift	4444
+Primuse/Views/ContentView.swift	4442
 Primuse/Views/Home/HomeFoldersSection.swift	2427
 Primuse/Views/Home/HomeForYouSection.swift	1024
 Primuse/Views/Home/HomeHeroRecommendations.swift	1088
 Primuse/Views/Home/HomeListeningSpaces.swift	1478
 Primuse/Views/Home/HomeStartListeningSection.swift	1583
-Primuse/Views/Home/HomeView.swift	5887
+Primuse/Views/Home/HomeView.swift	5881
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2182
 Primuse/Views/Library/AlbumDetailView.swift	1707
 Primuse/Views/Library/AlbumGridView.swift	1116

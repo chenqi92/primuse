@@ -525,7 +525,9 @@ final class MacAlbumTableRowsCacheTests: XCTestCase {
                 artistName: "Artist \(idx / 5)", fileFormat: .flac, filePath: "/\(code).flac", sourceID: "local"
             )
         }
-        library.setSongsForTesting(songs)
+        await library.whenReady()
+        library.addSongs(songs, affectedSourceIDs: ["local"])
+        await library.waitForCatalogMirror()
         for _ in 0..<50 where library.catalogHost?.revisions.isReadable != true {
             try await Task.sleep(for: .milliseconds(20))
         }
