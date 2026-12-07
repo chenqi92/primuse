@@ -82,13 +82,11 @@ struct ImmersivePlayerView: View {
     @State private var hasEntered = false
     @State private var gallerySongs: [Song] = [] // crash-pattern: allow library-array-property bounded up to 12 sampled gallery songs for immersive backdrop
     @State private var flowNeighbors = AlbumFlowNeighbors()
-    /// 封面流(#191)的浏览：左右拖只是浏览，停住的那张抽出来，轻点才换歌、上拉排到下一首。
+    @AppStorage(AlbumFlowStyle.storageKey) private var flowStyle = AlbumFlowStyle.defaultValue
     @State private var flowBrowser = ImmersiveAlbumFlowBrowser(browseHint: .tapOrSwipeUp)
-    /// 「水彩小剧场」点角色：舞台每帧写进角色的位置，点按先问它点没点中。
+    @State private var lastFlowBackdropTap: TimeInterval = 0
     @State private var theaterPokes = ImmersiveTheaterPokeChannel()
-    /// 这一次拖动在封面流里做什么（横向起手是浏览、在浏览中的那张上往上拉是排到下一首）；nil 是还没定。
     @State private var flowDragMode: ImmersiveAlbumFlowDragMode?
-    /// 认定方向那一刻的位移：从这里起算，整排不会一上来先跳一截。
     @State private var flowDragOrigin: CGSize = .zero
     @State private var showsEffectPicker = false
     @State private var activeLyricIndex: Int?
@@ -254,7 +252,7 @@ struct ImmersivePlayerView: View {
                                         guard !isControlZone(value.location, in: geometry.size) else { return }
                                         if handleAlbumFlowTap(at: value.location, metrics: metrics) { return }
                                         if handleTheaterTap(at: value.location) { return }
-                                        handleSurfaceTap()
+                                        handleAlbumFlowBackdropOrSurfaceTap()
                                     }
                             )
                     )
@@ -264,6 +262,7 @@ struct ImmersivePlayerView: View {
                         onCancel: cancelSurfaceDrag
                     )
                     .simultaneousGesture(modeMagnification)
+                    .simultaneousGesture(flowStyleRotation)
 
                 if isAmbientRest {
                     ImmersiveAmbientRestOverlay(
@@ -566,7 +565,8 @@ struct ImmersivePlayerView: View {
                 guard let song = offset == 0 ? player.currentSong : flowNeighbors.song(at: offset) else { return nil }
                 return ImmersiveAlbumFlowCardInfo(
                     title: albumFlowTitle(for: song),
-                    tint: coverTintProvider.palette(forSongID: song.id)?.primary
+                    tint: coverTintProvider.palette(forSongID: song.id)?.primary,
+                    coverKey: song.coverArtFileName ?? song.albumID ?? song.albumTitle
                 )
             },
             flowCardSubtitle: { offset in
@@ -577,6 +577,7 @@ struct ImmersivePlayerView: View {
             flowSettle: flowBrowser.settle,
             flowQueueLift: flowBrowser.queueLift,
             flowHint: flowBrowser.hint,
+            flowStyle: flowStyle,
             isRenderingActive: isSceneActive,
             reduceMotion: reduceMotion,
             lyricsMotionEnabled: lyricsMotionEnabled,
@@ -714,10 +715,16 @@ struct ImmersivePlayerView: View {
                 Menu {
                     ImmersiveDiscMenu(style: $discStyle, position: discPosition)
                 } label: {
-                    ImmersiveGlassActionLabel(symbol: discStyle.symbol,
-                                              tint: chromeInk, diameter: 44)
+                    ImmersiveGlassActionLabel(symbol: discStyle.symbol, tint: chromeInk, diameter: 44)
                 }
                 .accessibilityLabel(Text("immersive_disc_settings"))
+            } else if presentationEffect == .albumFlow {
+                Menu {
+                    ImmersiveAlbumFlowStyleMenu(style: $flowStyle) { flowBrowser.announceStyle($0) }
+                } label: {
+                    ImmersiveGlassActionLabel(symbol: flowStyle.symbol, tint: chromeInk, diameter: 44)
+                }
+                .accessibilityLabel(Text(verbatim: PMString("immersive_flow_style_menu")))
             }
             topTrailingChromeControl
         }
@@ -1267,41 +1274,36 @@ struct ImmersivePlayerView: View {
     // MARK: - 数据
 
     private var artworkPalette: ImmersiveArtworkPalette {
-        ImmersiveArtworkPalette(primary: theme.accentColor, secondary: theme.secondaryDarkAccent)
+        if presentationEffect == .albumFlow, let song = player.currentSong,
+           let extracted = coverTintProvider.palette(forSongID: song.id) {
+            return extracted
+        }
+        return ImmersiveArtworkPalette(primary: theme.accentColor, secondary: theme.secondaryDarkAccent)
     }
 
     private func refreshArtworkInputs() {
-        if let song = player.currentSong {
-            coverTintProvider.prepare([song])
-        }
+        if let song = player.currentSong { coverTintProvider.prepare([song]) }
         refreshGallerySongs()
     }
 
-    /// 封面流两侧随播放队列走：换歌、加歌、调序、开关随机都重取一次。别的效果用不上，不取。
     private func refreshFlowNeighbors() {
         let updated = presentationEffect == .albumFlow
-            ? player.albumFlowNeighbors(perSide: AlbumFlowLayoutPolicy.maximumNeighborsPerSide)
-            : AlbumFlowNeighbors()
+            ? player.albumFlowNeighbors(perSide: AlbumFlowLayoutPolicy.maximumNeighborsPerSide) : AlbumFlowNeighbors()
         guard updated != flowNeighbors else { return }
         flowNeighbors = updated
-        // 书脊用每首歌自己的取色：在后台算、有缓存，算好了书脊换色。
         coverTintProvider.prepare((updated.before + updated.after).map(\.song))
-        // 换歌、调序落地：浏览中的那张按身份接住，正在播的这张换了就回到它，画面不跳。
         flowBrowser.reconcile(with: updated)
     }
 
-    /// 书脊与浏览时歌名一块写的歌名：和正在播的这首同一套规则（标签缺歌名才拿文件名顶上）。
     private func albumFlowTitle(for song: Song) -> String {
         PlayerDisplayTitlePolicy.title(
-            stored: song.title,
-            filePath: song.filePath,
-            sourceType: sourcesStore.source(id: song.sourceID)?.type
+            stored: song.title, filePath: song.filePath, sourceType: sourcesStore.source(id: song.sourceID)?.type
         )
     }
 
     private func albumFlowSubtitle(for song: Song) -> String {
         let artist = library.artistDisplayName(for: song)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let album = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let album = song.albumDisplayTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return [
             isPlaceholderMetadata(artist, localizedKey: "unknown_artist") ? "" : artist,
             isPlaceholderMetadata(album, localizedKey: "unknown_album") ? "" : album,
@@ -1571,7 +1573,7 @@ struct ImmersivePlayerView: View {
     }
 
     private var albumName: String {
-        let value = player.currentSong?.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let value = player.currentSong?.albumDisplayTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return isPlaceholderMetadata(value, localizedKey: "unknown_album") ? "" : value
     }
 
@@ -1673,37 +1675,21 @@ struct ImmersivePlayerView: View {
 
     private func albumFlowLayout(_ metrics: ImmersiveStageMetrics) -> AlbumFlowLayoutPolicy.Layout {
         ImmersiveAlbumFlowGeometry.layout(
-            metrics: metrics,
-            platform: .iOS,
-            controlsInset: controlsInset(metrics)
+            metrics: metrics, platform: .iOS, controlsInset: controlsInset(metrics), style: flowStyle
         )
     }
 
-    /// 封面流里定下这一次拖动做什么：横向起手是浏览，整排跟着手走；停在别的唱片上时、在抽出来的那张上
-    /// 往上拉是排到下一首。其余竖着起手的照旧交给上下滑（往上收起、往下缩小）。
-    private func updateAlbumFlowDrag(
-        _ value: DragGesture.Value,
-        in size: CGSize,
-        metrics: ImmersiveStageMetrics
-    ) {
+    private func updateAlbumFlowDrag(_ value: DragGesture.Value, in size: CGSize, metrics: ImmersiveStageMetrics) {
         if flowDragMode == nil {
-            guard presentationEffect == .albumFlow,
-                  !showsEffectPicker,
+            guard presentationEffect == .albumFlow, !showsEffectPicker,
                   !isControlZone(value.startLocation, in: size) else { return }
             let layout = albumFlowLayout(metrics)
-            let isHorizontal = abs(value.translation.width) > abs(value.translation.height)
-            if isHorizontal {
+            if abs(value.translation.width) > abs(value.translation.height) {
                 flowDragMode = .browse
                 flowBrowser.beginDrag()
                 exitAmbientRest()
-            } else if value.translation.height < 0,
-                      flowBrowser.isBrowsing,
-                      !isAmbientRest,
-                      layout.centerContains(
-                          x: Double(value.startLocation.x),
-                          y: Double(value.startLocation.y),
-                          tolerance: 12
-                      ) {
+            } else if value.translation.height < 0, flowBrowser.isBrowsing, !isAmbientRest,
+                      layout.centerContains(x: Double(value.startLocation.x), y: Double(value.startLocation.y), tolerance: 12) {
                 flowDragMode = .queueNext
             } else {
                 flowDragMode = .passThrough
@@ -1715,9 +1701,7 @@ struct ImmersivePlayerView: View {
         case .browse?:
             let crossed = flowBrowser.updateDrag(
                 translation: Double(value.translation.width - flowDragOrigin.width),
-                layout: albumFlowLayout(metrics),
-                before: flowNeighbors.before.count,
-                after: flowNeighbors.after.count
+                layout: albumFlowLayout(metrics), before: flowNeighbors.before.count, after: flowNeighbors.after.count
             )
             if crossed { PMHaptics.albumFlowDetent() }
         case .queueNext?:
@@ -1730,38 +1714,26 @@ struct ImmersivePlayerView: View {
         }
     }
 
-    /// 舞台上的拖动被系统接走(顶上拉通知中心、底边回主屏)时没有结束回调:唱片停在拖到的位置并记下,
-    /// 封面流就近停下，上拉到一半的那张落回去。
     private func cancelSurfaceDrag() {
-        if discPosition.isDragging {
-            discPosition.endDrag()
-            return
-        }
+        if discPosition.isDragging { discPosition.endDrag(); return }
         let mode = flowDragMode
         flowDragMode = nil
         switch mode {
-        case .browse?:
-            flowBrowser.cancelDrag(neighbors: flowNeighbors)
-        case .queueNext?:
-            _ = flowBrowser.endQueueLift(translation: 0, predictedTranslation: 0, centerSide: 1)
-        case .passThrough?, nil:
-            break
+        case .browse?: flowBrowser.cancelDrag(neighbors: flowNeighbors)
+        case .queueNext?: _ = flowBrowser.endQueueLift(translation: 0, predictedTranslation: 0, centerSide: 1)
+        case .passThrough?, nil: break
         }
     }
 
-    /// 松手：按势头吸附到最近的一张，把它抽出来。只是浏览，不换歌。
     private func finishAlbumFlowDrag(_ value: DragGesture.Value, metrics: ImmersiveStageMetrics) {
         flowDragMode = nil
         registerInteraction(revealControls: false)
         flowBrowser.endDrag(
             predictedTranslation: Double(value.predictedEndTranslation.width - flowDragOrigin.width),
-            layout: albumFlowLayout(metrics),
-            neighbors: flowNeighbors
+            layout: albumFlowLayout(metrics), neighbors: flowNeighbors
         )
     }
 
-    /// 上拉松手：拉够了就把浏览中的那首排到下一首（它本来就在接下来的队列里时挪到紧接着这首的位置），
-    /// 回到正在播的那张；没拉够就落回去。
     private func finishAlbumFlowQueueLift(_ value: DragGesture.Value, metrics: ImmersiveStageMetrics) {
         flowDragMode = nil
         registerInteraction(revealControls: false)
@@ -1771,39 +1743,57 @@ struct ImmersivePlayerView: View {
             centerSide: albumFlowLayout(metrics).centerSide
         )
         guard commits, let song = flowNeighbors.song(at: flowBrowser.browseIndex) else { return }
-        guard player.insertNextInQueue([song]) != nil else {
-            flowBrowser.returnToPlaying()
-            return
-        }
+        guard player.insertNextInQueue([song]) != nil else { flowBrowser.returnToPlaying(); return }
         PMHaptics.queued()
         refreshFlowNeighbors()
         flowBrowser.didQueueNext()
     }
 
-    /// 播放浏览中的那张：沿播放顺序跳过去；换歌落地时浏览中的那张就成了正在播的这张，没换成就回到原来那张。
     private func playBrowsedAlbumFlowCard() {
         guard let steps = flowBrowser.commitBrowsedCard() else { return }
         PMHaptics.transportTapped()
         Task { @MainActor in
-            let moved = await player.skipAlongQueue(by: steps)
-            if moved {
-                refreshFlowNeighbors()
-            } else {
-                flowBrowser.returnToPlaying()
-            }
+            if await player.skipAlongQueue(by: steps) { refreshFlowNeighbors() } else { flowBrowser.returnToPlaying() }
         }
     }
 
     private var modeMagnification: some Gesture {
         MagnifyGesture(minimumScaleDelta: 0.08)
             .onEnded { value in
-                // 抽屉就是用来挑效果的,此时再让捏合跳一档只会和转轮打架。
-                guard !showsEffectPicker else { return }
-                guard abs(value.magnification - 1) >= 0.10 else { return }
-                let offset = value.magnification > 1 ? 1 : -1
-                manualEffectSelection.wrappedValue = displayedEffect.advanced(by: offset)
+                guard !showsEffectPicker, abs(value.magnification - 1) >= 0.10 else { return }
+                manualEffectSelection.wrappedValue = displayedEffect.advanced(by: value.magnification > 1 ? 1 : -1)
                 registerInteraction(revealControls: true)
             }
+    }
+
+    private var flowStyleRotation: some Gesture {
+        RotateGesture(minimumAngleDelta: .degrees(10))
+            .onEnded { value in
+                guard presentationEffect == .albumFlow, !showsEffectPicker, !isAmbientRest,
+                      abs(value.rotation.degrees) >= 12 else { return }
+                cycleAlbumFlowStyle(by: value.rotation.degrees > 0 ? 1 : -1)
+            }
+    }
+
+    private func cycleAlbumFlowStyle(by steps: Int = 1) {
+        let next = flowStyle.advanced(by: steps)
+        flowStyle = next
+        PMHaptics.albumFlowDetent()
+        flowBrowser.announceStyle(next)
+        registerInteraction(revealControls: false)
+    }
+
+    private func handleAlbumFlowBackdropOrSurfaceTap() {
+        if presentationEffect == .albumFlow, !showsEffectPicker, !isAmbientRest {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastFlowBackdropTap <= 0.34 {
+                lastFlowBackdropTap = 0
+                cycleAlbumFlowStyle()
+                return
+            }
+            lastFlowBackdropTap = now
+        }
+        handleSurfaceTap()
     }
 
     /// 休憩层上的歌词行；没有可用歌词时为 nil，休憩层改用歌名顶上。

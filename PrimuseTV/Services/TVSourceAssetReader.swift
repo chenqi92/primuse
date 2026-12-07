@@ -351,10 +351,10 @@ actor TVSourceAssetReader {
         return client
     }
 
-    private func routedSources(for source: MusicSource) async -> [MusicSource] {
-        guard source.connectionConfiguration != nil else { return [source] }
-        let candidates = await SourceConnectionRuntime.shared.connectionAttemptCandidates(for: source)
-        return candidates.map(source.applyingConnectionCandidate)
+    /// 依次要试的线路;nil 表示不分线路,用源本身。隧道的端口到真要用那条线路时才去拿。
+    private func routeCandidates(for source: MusicSource) async -> [SourceConnectionCandidate?] {
+        guard source.usesConnectionRoutes else { return [nil] }
+        return await SourceConnectionRuntime.shared.connectionAttemptCandidates(for: source)
     }
 
     func artworkData(reference: String, source: MusicSource, credential: SourceCredential?, maximumBytes: Int, maximumPixels: Int = 480) async -> Data? {
@@ -381,7 +381,7 @@ actor TVSourceAssetReader {
                 return nil
             }
         }
-        let routes = await routedSources(for: source)
+        let routes = await routeCandidates(for: source)
         // A route that dropped the connection mid-transfer says nothing about
         // the cover; the loader asks again soon instead of in five minutes.
         var interrupted = false
@@ -392,7 +392,8 @@ actor TVSourceAssetReader {
                 SourceArtworkFailureRetention.shared.recordSettledLoad(sourceID: source.id, reference: reference)
             }
         }
-        for routed in routes {
+        for route in routes {
+            guard let routed = await source.reachableConnectionSource(for: route) else { continue }
             guard !Task.isCancelled else { return nil }
             do {
                 let data: Data?
@@ -430,8 +431,9 @@ actor TVSourceAssetReader {
     }
 
     func lyrics(path: String, source: MusicSource, credential: SourceCredential?) async -> ServerLyricsReadResult {
-        let routes = await routedSources(for: source)
-        for routed in routes {
+        let routes = await routeCandidates(for: source)
+        for route in routes {
+            guard let routed = await source.reachableConnectionSource(for: route) else { continue }
             guard !Task.isCancelled else { return .unavailable }
             let result: ServerLyricsReadResult
             if routed.type == .daoliyu {
@@ -526,8 +528,9 @@ actor TVSourceAssetReader {
         guard source.type.readsContainerCodecFromFileHeader,
               !song.isStreamDescriptor,
               song.fileFormat.holdsVariousCodecs else { return nil }
-        let routes = await routedSources(for: source)
-        for routed in routes {
+        let routes = await routeCandidates(for: source)
+        for route in routes {
+            guard let routed = await source.reachableConnectionSource(for: route) else { continue }
             guard !Task.isCancelled,
                   let connector = connector(for: routed, credential: credential) else { return nil }
             do {

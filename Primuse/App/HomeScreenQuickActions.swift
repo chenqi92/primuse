@@ -117,7 +117,7 @@ final class HomeScreenQuickActionCenter {
                 type: HomeScreenQuickAction.shuffleLiked.rawValue,
                 localizedTitle: HomeScreenQuickAction.shuffleLiked.localizedTitle(),
                 localizedSubtitle: String(localized: "shuffle"),
-                icon: UIApplicationShortcutIcon(systemImageName: "heart.fill")
+                icon: UIApplicationShortcutIcon(systemImageName: LikeSymbolStyle.current.filled)
             ))
         }
         items.append(UIApplicationShortcutItem(
@@ -270,7 +270,7 @@ final class SystemActivityRouter {
     private func playSongWithLibrary(id: String, caller: String) async {
         let library = AppServices.shared.musicLibrary
         let request = CatalogLibraryQueueRequest(
-            leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true
+            leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true, startsAtChosenSong: true
         )
         if await AppServices.shared.playerService.playLibraryFromCatalog(request, caller: caller) { return }
         guard library.visibleSong(id: id) != nil else {
@@ -330,7 +330,7 @@ final class SystemActivityRouter {
         let resumeTime = request.currentTime + elapsed
 
         if request.wasPlaying {
-            await player.play(queue: resolvedQueue, startingAt: songIndex, caller: "Handoff")
+            await player.play(queue: resolvedQueue, startingAt: songIndex, startsAtChosenSong: true, caller: "Handoff")
             // play(song:) starts at zero; seek to the publisher's live
             // position only for an explicitly playing Handoff.
             player.seek(to: resumeTime, startPlaying: true)

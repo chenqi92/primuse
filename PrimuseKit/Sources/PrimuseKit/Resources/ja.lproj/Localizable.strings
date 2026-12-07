@@ -254,21 +254,23 @@
 "ext.tv.sources.eyebrow"                   = "音楽ソース";
 "ext.tv.sources.title"                     = "音楽ソース · %d";
 "ext.tv.sources.emptyTitle"                = "音楽ソースがまだありません";
-"ext.tv.sources.emptyBody"                 = "QRコードをスキャンすると、iPhoneの完全なライブラリをローカルネットワーク経由で安全に転送できます。SMB、Feiniu Music、DaoLiYuはApple TVで直接追加してスキャンすることもできます。";
+"ext.tv.sources.emptyBody"                 = "NAS、メディアサーバー、クラウドドライブはこの Apple TV で直接追加できます(多くのクラウドドライブはスマートフォンでコードをスキャンしてサインインします)。右の QR コードを iPhone でスキャンすれば、ライブラリ、ソース、サインイン情報をまとめて転送することもできます。";
 "ext.tv.sources.addSource"                 = "ソースを追加";
 "ext.tv.sources.removeTitle"               = "ソースを削除しますか？";
 "ext.tv.sources.remove"                    = "削除";
 "ext.tv.sources.cancel"                    = "キャンセル";
-"ext.tv.sources.removeBody"                = "「%@」をApple TVから削除します。iPhone / Mac では引き続き有効です。完全に削除するにはスマートフォン/パソコンで操作してください。";
+"ext.tv.sources.removeBody"                = "「%@」をこの Apple TV から取り除いて「最近削除した項目」に移します。いつでも復元できます。iPhone と Mac のこのソースには影響しません。";
 "ext.tv.sources.testConnection"            = "接続をテスト";
 "ext.tv.sources.ok"                        = "OK";
 "ext.tv.sources.scanTitle"                 = "iPhoneからライブラリを転送";
 "ext.tv.sources.scanBody1"                 = "iPhoneでこのコードをスキャンすると、Primuseの現在のライブラリ、ソース、必要な認証情報がローカルネットワーク経由で暗号化され、このApple TVに送信されます。";
-"ext.tv.sources.scanBody2"                 = "クラウドドライブや多くのメディアサーバーなど、Apple TVで直接スキャンできないソースは、先にiPhoneまたはMacで追加してスキャンしてください。";
+"ext.tv.sources.scanBody2"                 = "転送しなくても、NAS、メディアサーバー、クラウドドライブはこの Apple TV で直接追加できます。多くのクラウドドライブはスマートフォンでコードをスキャンしてサインインします。";
 "ext.tv.sources.typeSongs"                 = "%1$@ · %2$@曲";
 "ext.tv.sources.enable"                    = "有効にする";
 "ext.tv.sources.disable"                   = "無効にする";
 "ext.tv.sources.enterCredentials"          = "ログイン情報を入力";
+"ext.tv.sources.signInAgain" = "もう一度サインイン";
+"ext.tv.sources.signInAgainBody" = "この Apple TV は、このクラウドドライブに新しいサインイン情報を単独で使います。ライブラリ、スキャン済みのフォルダ、再生履歴はそのまま残り、iPhone と Mac のサインインには影響しません。";
 "ext.tv.sources.removeFromTV"              = "Apple TVから削除";
 "ext.tv.sources.tag.noCredentials"         = "認証情報なし";
 "ext.tv.sources.tag.needsRelay"            = "iPhone中継が必要";
@@ -287,13 +289,13 @@
 "ext.tv.sources.cred.clearLocal"           = "ローカルの認証情報を消去";
 
 // tvOS — Components
-"ext.tv.components.emptySubtitle"          = "iPhoneまたはMacからライブラリを同期すると、ここに音楽が表示されます";
+"ext.tv.components.emptySubtitle"          = "ソースページでソースを追加するか、iPhoneまたはMacからライブラリを同期すると、ここに音楽が表示されます";
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "「%@」はまだApple TVで直接再生できません（スマートフォン / パソコンのみ）";
-"ext.tv.playback.missingCredential"        = "「%@」のログイン情報がありません — スマートフォンでiCloudキーチェーンをオンにしてログインしてください";
+"ext.tv.playback.missingCredential"        = "「%@」のサインイン情報がありません。ソースページで長押ししてサインインするか、コードをスキャンして iPhone から送ってください";
 "ext.tv.playback.songNotFound"             = "ライブラリにこの曲が見つかりません";
-"ext.tv.playback.authFailed"               = "認証に失敗しました。スマートフォンでこの音楽ソースに再ログインしてください";
+"ext.tv.playback.authFailed"               = "サインインの有効期限が切れました。ソースページでこのソースを長押しし、もう一度サインインするか接続を編集してください";
 "ext.tv.playback.httpError"                = "サーバーがHTTP %dを返しました";
 "ext.tv.playback.cannotBuildURL"           = "再生用のURLを作成できませんでした";
 "ext.tv.playback.relayUnavailable"         = "このソースはiPhone中継が必要です — スマートフォンでPrimuseを開いたまま、Apple TVと同じWi-Fiに接続してください";
@@ -317,7 +319,7 @@
 "ext.tv.topShelf.library"                  = "ライブラリ";
 "ext.tv.test.resultBody"                   = "「%1$@」\n%2$@";
 "ext.tv.sources.addOnTV"                  = "Apple TVで追加";
-"ext.tv.sources.recycleBin"               = "ゴミ箱";
+"ext.tv.sources.recycleBin"               = "最近削除した項目";
 "ext.tv.sources.confirmCode"              = "確認コード";
 "ext.tv.sources.confirmCodeHint"          = "送信する前に、電話に同じ短いコードが表示されていることを確認してください。";
 "ext.tv.sources.editConnection"           = "接続を編集";
@@ -472,7 +474,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "このラジオ局はもうリストにありません。";
 "ext.tv.radio.stationCount.one" = "1 局";
 "ext.tv.radio.playlistCleartext" = "このラジオ局のプレイリストリンクは暗号化されていない HTTP で、許可されなかったため Apple TV は読み込みませんでした。もう一度再生して許可するか、ストリームの直接のアドレスか https のリンクを使ってください。";
-"ext.tv.home.emptyWithRadio" = "iPhoneやMacからライブラリを同期するとここに音楽が表示されます。インターネットラジオを直接追加することもできます。";
+"ext.tv.home.emptyWithRadio" = "ソースページでソースを追加するか、iPhoneやMacからライブラリを同期するとここに音楽が表示されます。インターネットラジオを直接追加することもできます。";
 
 // MARK: - ソース名とローカライズ済みの実行時エラー
 "src.category.protocol" = "プロトコル";
@@ -540,10 +542,10 @@
 "ext.tv.error.fnMusicRange" = "Feiniu Music の Range 応答が無効です：%@";
 "ext.tv.sources.add.step1" = "ソースを追加 · ステップ 1";
 "ext.tv.sources.chooseType" = "サービスの種類を選択";
-"ext.tv.sources.chooseTypeBody" = "Apple TVはSMB、Feiniu Music、DaoLiYuから直接ライブラリを作成できます · その他のサービスは先にiPhoneまたはMacで追加してスキャンしてください";
+"ext.tv.sources.chooseTypeBody" = "NAS、メディアサーバー、クラウドドライブはすべて Apple TV で直接追加してスキャンできます。クラウドドライブは案内に従い、スマートフォンでコードをスキャンするかトークンを入力してサインインします。";
 "ext.tv.sources.discovered" = "ローカルネットワークで検出";
 "ext.tv.sources.allTypes" = "すべての種類";
-"ext.tv.sources.chooseTypeFooter" = "◯ Menu で戻る · Apple TVでローカルスキャンできるソースのみ選択できます";
+"ext.tv.sources.chooseTypeFooter" = "◯ Menu で戻る";
 "ext.tv.sources.form.share" = "共有名";
 "ext.tv.sources.form.exportPath" = "エクスポートパス";
 "ext.tv.sources.form.basePath" = "ベースパス（任意）";
@@ -568,6 +570,10 @@
 "ext.tv.sources.recycleTitle" = "最近削除した項目";
 "ext.tv.sources.recycleEmpty" = "最近削除した音楽ソースはありません。";
 "ext.tv.sources.restore" = "復元";
+"ext.tv.sources.recycleExplanation" = "この Apple TV から取り除いたソースと、ほかのデバイスで削除されたソースはここに保管されます。選択すると復元します。";
+"ext.tv.sources.recycleRemovedHere" = "この Apple TV から取り除きました";
+"ext.tv.sources.recycleDeletedElsewhere" = "ほかのデバイスで削除";
+"ext.tv.sources.clearAllMessage" = "この Apple TV から %d 個のソースと、この Apple TV 上のその曲とサインイン情報を完全に削除します。この操作は取り消せません。ソースにある元のメディアは削除されず、iPhone と Mac にも影響しません。";
 "ext.tv.search.clear" = "消去";
 "ext.tv.scan.fullLibrary" = "%@ · ライブラリ全体";
 "ext.tv.scan.serverCatalogTitle" = "サーバーの音楽ライブラリをスキャン";
@@ -645,6 +651,7 @@
 "source_connection_remote_optional" = "リモートアクセス（任意）";
 "source_connection_remote_method" = "リモート方式";
 "source_connection_public_direct" = "公開アドレス";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "公開アドレスまたはリバースプロキシ URL";
 "source_connection_public_port" = "公開ポート";
 "source_connection_public_hint" = "公開アドレスとリバースプロキシは同じ直接接続方式で、個別のポートと任意のパス接頭辞を使用できます。";
@@ -1147,3 +1154,11 @@
 "server_identity_diag_first_use" = "このアドレスへの初めての接続です。サインインに成功すると、Primuse はこのサーバーを記憶します。";
 "server_identity_diag_match" = "以前と同じサーバーです。";
 "server_identity_diag_mismatch_suggestion" = "サーバーを交換または再インストールした場合は、ソースで「このサーバーを信頼」を選んでください。それ以外の場合は、自分のネットワークから接続するか、公開アドレスを使ってください。";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "iCloudにまだライブラリがありません。iPhoneまたはMacでPrimuseを開いてライブラリのアップロードを完了すると、Apple TVが自動的に受け取ります。";
+"ext.tv.settings.snapshotMissing" = "iCloudにライブラリがありません。iPhoneかMacでPrimuseを開いてアップロードしてください";
+"search_enable_server_search" = "メディアサーバーも検索";
+"immersive_flow_style_menu" = "カバーフロースタイル";
+"immersive_flow_style_tilt" = "ガラスチルト";
+"immersive_flow_style_rack" = "クリスタルラック";
+"immersive_flow_style_fan" = "レイヤードファン";

@@ -1760,15 +1760,15 @@ struct LyricBilingualMixedDocumentPairingTests {
             == lines.map { $0.allManualTranslations.map(\.text) })
     }
 
-    /// 三行里有两行带逐字时间轴，更像多声部叠唱，吞掉任何一行都会丢内容。
-    @Test("三行里出现第二条逐字行时不配对")
+    /// 第二条逐字行起点对不上原文更像多声部叠唱，吞掉会丢内容（对得上的是读音，另有测试）。
+    @Test("三行里第二条逐字行起点对不上原文时不配对")
     func doesNotAbsorbASecondWordLevelRow() {
         let lines = LyricsContentParser.parse("""
         [00:12.00]<00:12.00>君の <00:12.50>声が
-        [00:12.00]<00:12.00>kimi no <00:12.50>koe ga
+        [00:12.00]<00:12.30>kimi no <00:12.80>koe ga
         [00:12.00]你的声音
         [00:15.00]<00:15.00>遠くに <00:15.40>消える
-        [00:15.00]<00:15.00>tooku ni <00:15.40>kieru
+        [00:15.00]<00:15.20>tooku ni <00:15.70>kieru
         [00:15.00]消失在远方
         """)
 

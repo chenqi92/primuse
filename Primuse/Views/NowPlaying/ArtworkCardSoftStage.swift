@@ -4,31 +4,26 @@ import UIKit
 import PrimuseKit
 
 /// iPhone 竖屏卡片封面的原生宿主(`NowPlayingCardArtworkStageView`)要画的柔光:
-/// 光晕、描边、羽化、浮动。nil 时宿主照经典画,一样不加。
+/// 光晕、边缘那一圈(含流光)、浮动。nil 时宿主照经典画,一样不加。
 struct ArtworkCardSoftStageInput {
     var subject: ArtworkCardGlowSubject?
-    /// 浮动开关开着、在播放、页面醒着、没打开减弱动态效果(还要停在卡片位,宿主按姿态再判断)。
-    var floatsWhenSettled: Bool
+    /// 停在卡片位时该不该浮动、流光该不该滑动(宿主按姿态再判断是不是停在卡片位)。
+    var motion: ArtworkCardMotion
     var sourceManager: SourceManager?
 }
 
 /// 柔光那几层 UIKit 视图。全部挂在宿主的移动层里,飞行时跟着同一个缩放走;透明度、圆角在宿主的
-/// `UIView.animate` 里一起插值,飞向歌词小封面时平滑收掉。浮动是一段 Core Animation 往返动画,
-/// 只在渲染服务里跑,不唤醒主线程、不让 SwiftUI 重算。
+/// `UIView.animate` 里一起插值,飞向歌词小封面时平滑收掉。浮动与流光都是 Core Animation 动画,
+/// 只在渲染服务里跑,不唤醒主线程、不让 SwiftUI 重算。封面本身不加蒙版(不羽化),不多一遍离屏绘制。
 @MainActor
 final class ArtworkCardSoftStageLayers {
     let glowView = UIImageView()
     let rimView = ArtworkCardRimView()
-    let featherMaskView = UIView()
-    private let featherImageView = UIImageView()
-    private let featherSolidView = UIView()
 
     private var glowKey: String?
     private var glowTask: Task<Void, Never>?
-    private var featherKey: String?
     private var renderSize: CGFloat = 1
     private var spec = ArtworkCardSoftLookSpec.spec(isLight: false)
-    private var displayScale: CGFloat = 2
     private var wantsFloat = false
 
     private static let floatKey = "primuse.cardFloat"
@@ -39,32 +34,24 @@ final class ArtworkCardSoftStageLayers {
         glowView.contentMode = .scaleToFill
         glowView.alpha = 0
         rimView.alpha = 0
-        featherMaskView.isUserInteractionEnabled = false
-        featherMaskView.backgroundColor = .clear
-        featherImageView.contentMode = .scaleToFill
-        featherSolidView.backgroundColor = .black
-        featherSolidView.alpha = 1
-        featherMaskView.addSubview(featherImageView)
-        featherMaskView.addSubview(featherSolidView)
     }
 
     deinit {
         glowTask?.cancel()
     }
 
-    /// 光晕垫在投影贴图下面;描边盖在封面上;羽化做成封面那一层的蒙版。
-    func install(moverView: UIView, shadowContainerView: UIView, floatView: UIView, clipView: UIView) {
+    /// 光晕垫在投影贴图下面;边缘那一圈盖在封面上,跟着封面浮动。
+    func install(moverView: UIView, shadowContainerView: UIView, floatView: UIView) {
         moverView.insertSubview(glowView, belowSubview: shadowContainerView)
         floatView.addSubview(rimView)
-        clipView.mask = featherMaskView
     }
 
-    func uninstall(floatView: UIView, clipView: UIView) {
+    func uninstall(floatView: UIView) {
         glowTask?.cancel()
         glowTask = nil
         glowView.removeFromSuperview()
+        rimView.setSweeping(false, delay: 0, animated: false)
         rimView.removeFromSuperview()
-        if clipView.mask === featherMaskView { clipView.mask = nil }
         stopFloating(floatView: floatView, animated: false)
     }
 
@@ -75,17 +62,12 @@ final class ArtworkCardSoftStageLayers {
         glowView.bounds = CGRect(x: 0, y: 0, width: extent, height: extent)
         glowView.center = CGPoint(x: bounds.midX, y: bounds.midY + self.renderSize * CGFloat(spec.glowOffsetY))
         rimView.frame = bounds
-        featherMaskView.frame = bounds
-        featherImageView.frame = bounds
-        featherSolidView.frame = bounds
     }
 
-    func updateAppearance(isLight: Bool, displayScale: CGFloat) {
-        self.displayScale = max(displayScale, 1)
+    func updateAppearance(isLight: Bool) {
         let next = ArtworkCardSoftLookSpec.spec(isLight: isLight)
         guard next != spec else { return }
         spec = next
-        featherKey = nil
         UIView.performWithoutAnimation {
             rimView.apply(spec: next)
         }
@@ -97,29 +79,11 @@ final class ArtworkCardSoftStageLayers {
         glowView.alpha = CGFloat(ArtworkCardLookPolicy.glowOpacity(spec: spec, emphasis: Double(amount)))
         rimView.alpha = amount
         rimView.setCornerRadius(unscaledCornerRadius)
-        featherSolidView.alpha = 1 - amount
-        // 停在卡片位时按这一位的圆角与缩放准备羽化和描边宽;飞行途中它们跟着淡掉,不重做。
+        // 停在卡片位时按这一位的缩放把那一圈折成屏幕上的宽度;飞行途中它跟着淡掉,不重做。
         if amount >= 1 {
             UIView.performWithoutAnimation {
                 rimView.setLineWidth(CGFloat(spec.rimWidth) / max(scale, 0.0001))
             }
-            prepareFeather(cornerRadius: unscaledCornerRadius)
-        }
-    }
-
-    private func prepareFeather(cornerRadius: CGFloat) {
-        let width = renderSize * CGFloat(spec.featherWidthFraction)
-        let key = "\((cornerRadius * 4).rounded())|\(width)|\(displayScale)|\(spec.featherEdgeAlpha)"
-        guard key != featherKey,
-              let slice = ArtworkCardFeatherMaskCache.slice(
-                cornerRadius: cornerRadius, featherWidth: width, edgeAlpha: spec.featherEdgeAlpha, scale: displayScale
-              ) else { return }
-        featherKey = key
-        let cap = CGFloat(slice.capInset)
-        let image = UIImage(cgImage: slice.image, scale: CGFloat(slice.scale), orientation: .up)
-            .resizableImage(withCapInsets: UIEdgeInsets(top: cap, left: cap, bottom: cap, right: cap), resizingMode: .stretch)
-        UIView.performWithoutAnimation {
-            featherImageView.image = image
         }
     }
 
@@ -197,6 +161,7 @@ final class ArtworkCardSoftStageLayers {
     }
 
     var isFloating: Bool { wantsFloat }
+    var isSweeping: Bool { rimView.isSweeping }
 }
 
 extension NowPlayingCardArtworkStageView {
@@ -209,16 +174,16 @@ extension NowPlayingCardArtworkStageView {
                 layers = existing
             } else {
                 layers = ArtworkCardSoftStageLayers()
-                layers.install(moverView: moverView, shadowContainerView: shadowContainerView, floatView: floatView, clipView: clipView)
+                layers.install(moverView: moverView, shadowContainerView: shadowContainerView, floatView: floatView)
                 softLayers = layers
             }
-            layers.updateAppearance(isLight: environment.colorScheme == .light, displayScale: environment.displayScale)
+            layers.updateAppearance(isLight: environment.colorScheme == .light)
             UIView.performWithoutAnimation {
                 layers.layout(renderSize: moverView.bounds.width)
             }
             layers.updateGlow(subject: input.subject, sourceManager: input.sourceManager)
         } else if let layers = softLayers {
-            layers.uninstall(floatView: floatView, clipView: clipView)
+            layers.uninstall(floatView: floatView)
             softLayers = nil
         }
         softCard = input
@@ -228,26 +193,40 @@ extension NowPlayingCardArtworkStageView {
             pose.cardEmphasis = input == nil ? 0 : emphasis
             UIView.performWithoutAnimation { applyPose(pose) }
             lastPose = pose
-            updateSoftFloat(pose: pose)
+            updateSoftMotion(pose: pose)
         }
     }
 
-    /// 摆完姿态后按此刻的位置与播放状态开关浮动:只在停在卡片位(`cardEmphasis` 为 1)时浮。
-    func updateSoftFloat(pose: Pose) {
+    /// 摆完姿态后按此刻的位置与播放状态开关浮动和流光:只在停在卡片位(`cardEmphasis` 为 1)时动。
+    func updateSoftMotion(pose: Pose) {
         guard let softLayers else { return }
-        let active = (softCard?.floatsWhenSettled ?? false) && pose.cardEmphasis >= 1
+        let settled = pose.cardEmphasis >= 1
+        let motion = softCard?.motion ?? .still
         let scale = max(pose.rect.width, 1) / max(pose.renderSize, 1)
-        softLayers.setFloating(active, floatView: floatView, scale: scale, delay: 0.5)
+        softLayers.setFloating(motion.floats && settled, floatView: floatView, scale: scale, delay: 0.5)
+        softLayers.rimView.setSweeping(motion.sweeps && settled, delay: softLayers.rimView.sheenSpec.startDelay)
     }
 }
 
-/// 上亮下暗的一圈描边:整块是一层竖向渐变,用一块只有边框的视图做蒙版。边框的圆角跟着封面的圆角在
-/// 动画块里一起变,宽度按停在卡片位时的缩放折成屏幕上 1 点。
+/// 卡片边缘那一圈:静止时是一层竖向渐变(浅色外观的暗下沿;深色外观全透明),流光是盖在上面的一张锥形渐变,
+/// 围着中心转。两样都用同一块只有边框的视图做蒙版;边框的圆角跟着封面的圆角在动画块里一起变,
+/// 宽度按停在卡片位时的缩放折成屏幕上的点。流光的转动与明暗是两段 Core Animation 关键帧(与 SwiftUI 那边的
+/// `ArtworkCardSheenSpec.frame(elapsed:)` 同一条曲线),限帧到每秒 `framesPerSecond` 帧。
 @MainActor
 final class ArtworkCardRimView: UIView {
     override class var layerClass: AnyClass { CAGradientLayer.self }
 
+    static let sweepTurnKey = "primuse.cardSheenTurn"
+    static let sweepOpacityKey = "primuse.cardSheenOpacity"
+    private static let sweepFadeKey = "primuse.cardSheenFade"
+
     private let ringMask = UIView()
+    /// 流光整道的显隐:停下时在原处淡出。
+    let sheenLayer = CALayer()
+    /// 转动的锥形渐变,比卡片大,转到哪个角度四角都盖得住。
+    let sheenGradient = CAGradientLayer()
+    private(set) var sheenSpec = ArtworkCardSoftLookSpec.spec(isLight: false).sheen
+    private(set) var isSweeping = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -262,6 +241,20 @@ final class ArtworkCardRimView: UIView {
             gradient.startPoint = CGPoint(x: 0.5, y: 0)
             gradient.endPoint = CGPoint(x: 0.5, y: 1)
         }
+        // 这两层不是视图自己的层:关掉隐式动画,摆位置、换颜色都当场生效。
+        let still: [String: CAAction] = [
+            "position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "opacity": NSNull(),
+            "transform": NSNull(), "colors": NSNull(), "locations": NSNull(),
+        ]
+        sheenLayer.actions = still
+        sheenGradient.actions = still
+        sheenGradient.type = .conic
+        sheenGradient.startPoint = CGPoint(x: 0.5, y: 0.5)
+        sheenGradient.endPoint = CGPoint(x: 1, y: 0.5)
+        sheenGradient.opacity = 0
+        sheenLayer.opacity = 0
+        sheenLayer.addSublayer(sheenGradient)
+        layer.addSublayer(sheenLayer)
         apply(spec: ArtworkCardSoftLookSpec.spec(isLight: false))
     }
 
@@ -273,11 +266,27 @@ final class ArtworkCardRimView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         ringMask.frame = bounds
+        let side = max(bounds.width, bounds.height) * 1.5
+        sheenLayer.frame = bounds
+        sheenGradient.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        sheenGradient.position = CGPoint(x: bounds.midX, y: bounds.midY)
     }
 
     func apply(spec: ArtworkCardSoftLookSpec) {
         guard let gradient = layer as? CAGradientLayer else { return }
         gradient.colors = [Self.color(spec.rimTop), Self.color(spec.rimBottom)]
+        let stops = spec.sheen.stops
+        sheenGradient.colors = stops.map { UIColor(white: 1, alpha: CGFloat($0.opacity)).cgColor }
+        sheenGradient.locations = stops.map { NSNumber(value: $0.location) }
+        var sameTiming = spec.sheen
+        sameTiming.peakOpacity = sheenSpec.peakOpacity
+        let timingChanged = sameTiming != sheenSpec
+        sheenSpec = spec.sheen
+        // 换深浅外观只换亮度(色标);节奏变了才按新的节奏重新开始。
+        if timingChanged, isSweeping {
+            setSweeping(false, delay: 0, animated: false)
+            setSweeping(true, delay: 0)
+        }
     }
 
     func setCornerRadius(_ radius: CGFloat) {
@@ -286,6 +295,51 @@ final class ArtworkCardRimView: UIView {
 
     func setLineWidth(_ width: CGFloat) {
         ringMask.layer.borderWidth = max(0, width)
+    }
+
+    /// 开始:过 `delay` 秒从左上角淡入、滑过一圈、淡出、停一会儿,一直重复。
+    /// 停下:停在此刻的位置,整道光 0.6 秒淡出(`animated` 为 false 时当场收掉)。
+    func setSweeping(_ active: Bool, delay: TimeInterval, animated: Bool = true) {
+        guard active != isSweeping else { return }
+        isSweeping = active
+        if active {
+            sheenLayer.removeAnimation(forKey: Self.sweepFadeKey)
+            sheenLayer.opacity = 1
+            let keyframes = sheenSpec.keyframes()
+            let keyTimes = keyframes.keyTimes.map { NSNumber(value: $0) }
+            let turn = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+            turn.values = keyframes.turns.map { $0 * 2 * Double.pi }
+            let opacity = CAKeyframeAnimation(keyPath: "opacity")
+            opacity.values = keyframes.opacities
+            let begin = CACurrentMediaTime() + max(0, delay)
+            let rate = Float(max(sheenSpec.framesPerSecond, 1))
+            for (animation, key) in [(turn, Self.sweepTurnKey), (opacity, Self.sweepOpacityKey)] {
+                animation.keyTimes = keyTimes
+                animation.calculationMode = .linear
+                animation.duration = sheenSpec.period
+                animation.repeatCount = .infinity
+                animation.beginTime = begin
+                animation.fillMode = .backwards
+                animation.preferredFrameRateRange = CAFrameRateRange(minimum: min(10, rate), maximum: rate, preferred: rate)
+                sheenGradient.add(animation, forKey: key)
+            }
+        } else {
+            let presentation = sheenGradient.presentation()
+            let transform = presentation?.transform ?? sheenGradient.transform
+            let current = presentation?.opacity ?? 0
+            sheenGradient.removeAnimation(forKey: Self.sweepTurnKey)
+            sheenGradient.removeAnimation(forKey: Self.sweepOpacityKey)
+            sheenGradient.transform = transform
+            sheenGradient.opacity = animated ? current : 0
+            sheenLayer.opacity = 0
+            guard animated, current > 0.01 else { return }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1
+            fade.toValue = 0
+            fade.duration = 0.6
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            sheenLayer.add(fade, forKey: Self.sweepFadeKey)
+        }
     }
 
     private static func color(_ stop: ArtworkCardSoftLookSpec.RimStop) -> CGColor {

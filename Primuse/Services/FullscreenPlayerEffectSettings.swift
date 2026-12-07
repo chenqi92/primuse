@@ -341,12 +341,10 @@ enum PlayerAppearancePreferences {
     /// 隔空播放键设备图标的不透明度（0.40…1.0，默认 0.72 与底栏其余图标和谐对齐）。
     static let airPlayIconOpacityKey = "playerAirPlayIconOpacity"
     static let airPlayIconOpacityByDefault = PlayerTrackOpacityPolicy.airPlayDefaultOpacity
-    /// 普通蓝牙耳机在隔空播放键上的默认图标形态（自动 / 入耳式 / 头戴式）。
+    /// 普通蓝牙设备在隔空播放键上的默认图标形态（自动 / 入耳式 / 头戴式 / 音箱）。
     static let airPlayBluetoothGlyphKey = "playerAirPlayBluetoothGlyph"
 
-    static func airPlayBluetoothGlyph(rawValue: String) -> EQOutputDevice.BluetoothGlyphPreference {
-        .resolved(rawValue: rawValue)
-    }
+    static func airPlayBluetoothGlyph(rawValue: String) -> EQOutputDevice.BluetoothGlyphPreference { .resolved(rawValue: rawValue) }
 
     /// 播放页标题栏右侧辅助键（收藏、更多菜单等）的按钮样式。
     static let headerButtonStyleKey = "playerHeaderButtonStyle"
@@ -474,7 +472,7 @@ enum PlayerAppearancePreferences {
     static let showsLyricsSourceKey = "playerShowsLyricsSource"
     static let showsLyricsSourceByDefault = true
     static let simulatesWordLyricsKey = "playerSimulatesWordLyrics"
-    static let simulatesWordLyricsByDefault = false
+    static let simulatesWordLyricsByDefault = true
 
     /// 播放页控件(进度条、开着的随机与循环、功能块里的强调色)跟主题色,还是单色(#189)。
     static let controlTintKey = "primuse.player.controlTint"
@@ -604,6 +602,7 @@ extension EQOutputDevice.BluetoothGlyphPreference {
         case .automatic: "player_airplay_bluetooth_glyph_auto"
         case .earbuds: "player_airplay_bluetooth_glyph_earbuds"
         case .headphones: "player_airplay_bluetooth_glyph_headphones"
+        case .speaker: "player_airplay_bluetooth_glyph_speaker"
         }
     }
 }

@@ -8,7 +8,8 @@ import PrimuseKit
 /// - 换歌时颜色用 1.8 秒从屏幕上此刻的颜色渐变过去,色块位置不重置。
 /// - 不做整屏高斯模糊:每团是从中心往外淡到透明的径向渐变,软边本身就够,重叠处自然融成一片。
 ///   每团半径约为长边的一半(Linx 是 55%),七团都盖满整屏时颜色会被平均成一片浑色。
-/// - 减弱动态效果、低电量模式、机身过热时停住不动;最多每秒 24 帧(偏热时 12 帧),Mac 与 Apple TV 上 60 帧(偏热时 30 帧)。
+/// - 减弱动态效果、机身过热时停住不动;最多每秒 24 帧(偏热、低电量模式时 12 帧),Mac 与 Apple TV 上 60 帧(30 帧),
+///   见 `PlayerBackdropPowerPolicy`。
 /// - 鲜明 Mesh 使用已限制亮度的封面色绘制流动网格，与光团共用动画时钟和换色过渡。
 /// - 普通光团由播放页的明暗遮罩保护文字；鲜明 Mesh 由传入调色板的亮度上限保护。
 struct LiquidArtworkBackdrop: View {
@@ -100,25 +101,21 @@ struct LiquidArtworkBackdrop: View {
 
     private var canAnimate: Bool {
         Self.allowsAnimation(isVisible: isVisible, isSceneActive: isSceneActive,
-                             reduceMotion: reduceMotion, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                             thermalState: ProcessInfo.processInfo.thermalState)
+                             reduceMotion: reduceMotion, power: PlayerBackdropPowerPolicy.current())
     }
 
     static func allowsAnimation(isVisible: Bool, isSceneActive: Bool, reduceMotion: Bool,
-                                lowPower: Bool, thermalState: ProcessInfo.ThermalState) -> Bool {
-        guard isVisible, isSceneActive, !reduceMotion, !lowPower else { return false }
-        switch thermalState {
-        case .nominal, .fair: return true
-        default: return false
-        }
+                                power: ArtworkThermalCondition) -> Bool {
+        isVisible && isSceneActive && !reduceMotion && power.permitsAnimation
     }
 
     private var frameInterval: TimeInterval {
+        let slowed = PlayerBackdropPowerPolicy.current() == .fair
         #if os(macOS) || os(tvOS)
         // 大屏幕上每秒 24 帧时整屏色团每帧挪好几个点，看着一顿一顿的。
-        ProcessInfo.processInfo.thermalState == .fair ? 1.0 / 30 : 1.0 / 60
+        return slowed ? 1.0 / 30 : 1.0 / 60
         #else
-        ProcessInfo.processInfo.thermalState == .fair ? 1.0 / 12 : 1.0 / 24
+        return slowed ? 1.0 / 12 : 1.0 / 24
         #endif
     }
 

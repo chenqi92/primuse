@@ -37,7 +37,7 @@ enum LibrarySection: String, CaseIterable, Codable, Hashable, Identifiable, Send
     var icon: String {
         switch self {
         case .recommendations: return "sparkles"
-        case .favorites: return "heart.fill"
+        case .favorites: return LikeSymbolStyle.current.filled
         case .folders: return "folder.fill"
         case .statistics: return "chart.bar.fill"
         case .playlists: return "music.note.list"
@@ -313,7 +313,7 @@ final class LibraryStartupPlaybackCoordinator {
                 guard !ids.isEmpty else { return }
                 let order: LargeQueueRequestOrder = shuffled ? .shuffled : .asGiven
                 player.shuffleEnabled = false
-                await player.play(queueIDs: ids, order: firstID != nil ? .shuffledAfterStart : order)
+                await player.play(queueIDs: ids, order: firstID != nil ? .shuffledAfterStart : order, startsAtChosenSong: firstID != nil)
             }
         }
     }
@@ -1469,7 +1469,7 @@ struct LibraryView: View {
                         endPoint: .bottomTrailing
                     )
                 )
-            Image(systemName: "heart.fill")
+            Image(systemName: LikeSymbolStyle.current.filled)
                 .font(.system(size: size * 0.33, weight: .semibold))
                 .foregroundStyle(.white)
         }
@@ -1536,7 +1536,7 @@ struct LibraryView: View {
             if let album = library.visibleAlbum(id: pin.itemID) {
                 NavigationLink(value: album) {
                     quickAccessLabel(
-                        title: album.title,
+                        title: album.displayTitle,
                         subtitle: album.artistName ?? String(localized: "unknown_artist")
                     ) { size in
                         QuickAccessArtworkView(item: .album(album), size: size, cornerRadius: 16, usesZoomSource: true) {
@@ -1825,7 +1825,7 @@ struct LibraryView: View {
     }
 
     private var podcastCovers: [LibraryPodcastCover] {
-        let episodes = library.localPodcastPreviewSongs
+        let episodes = LibraryHubPodcastPreview.shared(for: library).currentEpisodes
         let subscriptions = PodcastStore.shared.shows.prefix(episodes.isEmpty ? 3 : 2)
         return subscriptions.map(LibraryPodcastCover.subscription)
             + episodes.prefix(3 - subscriptions.count).map(LibraryPodcastCover.libraryEpisode)
@@ -2201,7 +2201,9 @@ struct LibraryView: View {
         case .radio:
             return countText(radioStationsStore.stations.count, unitKey: "radio_stations_count")
         case .podcasts:
-            let localShows = catalogHubCounts?.podcastShows ?? library.localPodcastShowCount
+            // 目录计数还没读到时用曲库记着的那个数,不在这里现数(主线程上读目录)。
+            let localShows = catalogHubCounts?.podcastShows
+                ?? (library.catalogHost == nil ? library.localPodcastShowCount : library.cachedLocalPodcastShowCount)
             return countText(PodcastStore.shared.shows.count + localShows, unitKey: "podcast_shows_count")
         case .ambient:
             return count(ambientCount, unitKey: "ambient_sounds_count")
@@ -2400,6 +2402,8 @@ struct LibraryView: View {
                 path.append(playlist)
             } else if itemID == MusicLibrary.likedSongsPlaylistID {
                 path.append(likedPlaylist)
+            } else if itemID == MusicLibrary.dislikedSongsPlaylistID, library.dislikedPlaylistEntryCount > 0 {
+                path.append(library.dislikedPlaylistForDisplay)
             } else {
                 persistedPageID = ""
                 return

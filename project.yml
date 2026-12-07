@@ -16,11 +16,13 @@ settings:
     SWIFT_VERSION: "6.0"
     # 全平台唯一版本号来源:iOS / macOS / tvOS / watchOS 及各扩展统一继承这里,
     # 各 target 不再单独覆盖,发版只改这一处,避免漏改导致版本不一致。
-    MARKETING_VERSION: "1.15.0"
-    CURRENT_PROJECT_VERSION: "139"
+    MARKETING_VERSION: "1.15.1"
+    CURRENT_PROJECT_VERSION: "142"
     DEVELOPMENT_TEAM: "2U97K3U27A"
     CODE_SIGN_STYLE: Automatic
     CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION: YES
+    # 随包自带的 Core ML 模型由手写服务直接按 .mlmodelc 加载, 不自动生成 Swift 包装类。
+    COREML_CODEGEN_LANGUAGE: None
   configs:
     Release:
       "ARCHS[sdk=macosx*]": arm64
@@ -47,6 +49,12 @@ packages:
   # libnfs 8.0.0 的源码随仓库(scripts/update-libnfs.sh 导入),由 Xcode 直接编译。
   LibNFS:
     path: Vendor/LibNFS
+  # Palveni Connect(到用户家里节点的隧道):Rust 核心是同版本 GitHub 发布里附带的 XCFramework,
+  # 包清单里写着下载地址和校验和。接口随版本变,只认确切版本。
+  # 只给 iOS、macOS、tvOS 三个 App 目标链接,PrimuseKit、扩展、小组件、Top Shelf 和手表都不链接。
+  PalveniConnect:
+    url: https://github.com/chenqi92/palveni-connect
+    exactVersion: "0.2.6"
   # 0.x 的小版本之间接口和行为都会变（0.14 起解码器在解码线程里打开），只跟进补丁版本。
   SFBAudioEngine:
     url: https://github.com/sbooth/SFBAudioEngine.git
@@ -158,6 +166,9 @@ targets:
           - "Resources-macOS/**"
           # 水彩小剧场的纸偶整个目录按文件夹拷进包里（见下面 resources），不按单个文件。
           - "Resources/WatercolorTheater/**"
+          # 随包轻量歌词对齐模型作为单个 Core ML 模型包交给 Xcode 编译为 .mlmodelc，不递归扫描内部文件。
+          - "Resources/PrimuseLyricAligner.mlpackage"
+          - "Resources/PrimuseLyricAligner.mlpackage/**"
           - "**/AppSecrets.example.swift"
           - "**/AppSecrets.local.swift*"
           - "**/*.intentdefinition"
@@ -172,6 +183,10 @@ targets:
       - path: Primuse/Resources/WatercolorTheater
         type: folder
         buildPhase: resources
+      # 随包自带的轻量歌词声学对齐模型（4.68 MB），编译为 PrimuseLyricAligner.mlmodelc 打包进 App。
+      - path: Primuse/Resources/PrimuseLyricAligner.mlpackage
+        type: file
+        buildPhase: sources
     dependencies:
       - sdk: DeviceCheck.framework
       - package: GRDB
@@ -187,6 +202,8 @@ targets:
         product: NIOCore
       - package: LibNFS
         product: LibNFS
+      - package: PalveniConnect
+        product: PalveniConnect
       - package: SFBAudioEngine
         product: SFBAudioEngine
       # SwiftDraw 栅格化 SVG 台标。0.29 起 tvOS 也能编，iOS / macOS / tvOS 三端都链接它。
@@ -289,6 +306,9 @@ targets:
         PrimuseLastFmAPIKey: "$(LASTFM_API_KEY)"
         PrimuseLastFmAPISecret: "$(LASTFM_API_SECRET)"
         PrimuseFanartProjectKey: "$(FANART_PROJECT_KEY)"
+        # Palveni Connect 控制端的默认地址;空着表示没配置,用户可在设置里自己填。
+        PrimusePalveniConnectURL: "$(PALVENI_CONNECT_URL)"
+        PrimusePalveniConnectAlternateURLs: "$(PALVENI_CONNECT_ALTERNATE_URLS)"
         UILaunchScreen: {}
         # 让 ProMotion iPhone 上的动画能到 120 帧；全屏效果「跟随屏幕」档靠它（iPad 不需要）。
         CADisableMinimumFrameDurationOnPhone: true
@@ -391,6 +411,7 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
+      - path: PrimuseTests/LocalFileAddedDateTests.swift
       - path: PrimuseTests/LocalReferenceFileChangeTests.swift
       - path: PrimuseTests/LocalVolumeRecoveryTests.swift
       - path: PrimuseTests/ServerRatingSyncTests.swift
@@ -401,19 +422,26 @@ targets:
       - path: PrimuseMacTests
       - path: PrimuseTests/MissingArtworkRenderingTests.swift
       - path: PrimuseTests/DirectoryScanCooldownTests.swift
+      - path: PrimuseTests/BackfillStatusReuseTests.swift
       - path: PrimuseTests/ScrobbleRequestTests.swift
       - path: PrimuseTests/ScrobbleCredentialHealthTests.swift
       - path: PrimuseTests/CloudRequestTests.swift
+      - path: PrimuseTests/CloudRequestTestFixtures.swift
       - path: PrimuseTests/BaiduWriteReplayTests.swift
       - path: PrimuseTests/MediaRemoteCommandTests.swift
       - path: PrimuseTests/SubsonicFavoriteWritebackTests.swift
+      - path: PrimuseTests/SubsonicCatalogEnrichmentTests.swift
+      - path: PrimuseTests/NonNASWiFiAnd115RegressionTests.swift
       - path: PrimuseTests/RemoteMediaHTTPErrorTests.swift
       - path: PrimuseTests/PlexSignInQuotaTests.swift
       - path: PrimuseTests/WebDAVDirectoryQuotaTests.swift
       - path: PrimuseTests/LastFmSimilarQuotaTests.swift
+      - path: PrimuseTests/ArtistMetadataStoreTests.swift
       - path: PrimuseTests/SimilarArtistsServiceTests.swift
       - path: PrimuseTests/PodcastRequestQuotaTests.swift
+      - path: PrimuseTests/PodcastChaptersClipsQueueStatsTests.swift
       - path: PrimuseTests/PodcastReliabilityTests.swift
+      - path: PrimuseTests/PodcastSmartPlaylistStoreTests.swift
       - path: PrimuseTests/CrossFeatureQuotaTests.swift
       - path: PrimuseTests/RadioDirectoryQuotaTests.swift
       - path: PrimuseTests/ExternalPlaylistQuotaTests.swift
@@ -422,6 +450,7 @@ targets:
       - path: PrimuseTests/AIRequestQuotaTests.swift
       - path: PrimuseTests/GeminiAudioQuotaTests.swift
       - path: PrimuseTests/YearlyReportArtworkServiceTests.swift
+      - path: PrimuseTests/BundledLyricAlignerServiceTests.swift
       - path: PrimuseTests/SpokenWordAudioEffectsTests.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
       - path: PrimuseTests/Support/LegacyIncrementalSongStoreTestWriter.swift
@@ -622,6 +651,9 @@ targets:
           - "Resources-iOS/**"
           # 水彩小剧场的纸偶整个目录按文件夹拷进包里（见下面 resources），不按单个文件。
           - "Resources/WatercolorTheater/**"
+          # 随包轻量歌词对齐模型作为单个 Core ML 模型包交给 Xcode 编译为 .mlmodelc，不递归扫描内部文件。
+          - "Resources/PrimuseLyricAligner.mlpackage"
+          - "Resources/PrimuseLyricAligner.mlpackage/**"
           - "**/AppSecrets.example.swift"
           - "**/AppSecrets.local.swift*"
           - "**/*.intentdefinition"
@@ -630,6 +662,10 @@ targets:
       - path: Primuse/Resources/WatercolorTheater
         type: folder
         buildPhase: resources
+      # 随包自带的轻量歌词声学对齐模型（4.68 MB），编译为 PrimuseLyricAligner.mlmodelc 打包进 App。
+      - path: Primuse/Resources/PrimuseLyricAligner.mlpackage
+        type: file
+        buildPhase: sources
       # 和 iPhone 共用同一份 Icon Composer 图标：macOS 26 起按系统图标样式切换深色/透明/着色，
       # 更早的系统用 actool 从它渲染的平面图标。
       - path: Primuse/Resources-iOS/AppIcons/AppIconPrimary.icon
@@ -649,6 +685,8 @@ targets:
         product: NIOCore
       - package: LibNFS
         product: LibNFS
+      - package: PalveniConnect
+        product: PalveniConnect
       - package: SFBAudioEngine
         product: SFBAudioEngine
       # SwiftDraw 栅格化 SVG 台标。0.29 起 tvOS 也能编，iOS / macOS / tvOS 三端都链接它。
@@ -812,6 +850,9 @@ targets:
         PrimuseLastFmAPIKey: "$(LASTFM_API_KEY)"
         PrimuseLastFmAPISecret: "$(LASTFM_API_SECRET)"
         PrimuseFanartProjectKey: "$(FANART_PROJECT_KEY)"
+        # Palveni Connect 控制端的默认地址;空着表示没配置,用户可在设置里自己填。
+        PrimusePalveniConnectURL: "$(PALVENI_CONNECT_URL)"
+        PrimusePalveniConnectAlternateURLs: "$(PALVENI_CONNECT_ALTERNATE_URLS)"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: "Primuse needs local network access to discover and connect to your NAS, media servers, music sources, and nearby Primuse devices."
@@ -868,6 +909,7 @@ targets:
       - path: Primuse/Services/Library/LibraryFavoritesStore.swift
       - path: Primuse/Services/Library/PlayHistoryStore.swift
       - path: Primuse/Services/Library/PlayHistoryStore+SongResolution.swift
+      - path: Primuse/Services/Library/PlayHistoryStore+SpokenWordStats.swift
       - path: Primuse/Services/Stats/PlayHistoryArchiver.swift
       - path: Primuse/Services/Library/ShuffleWeighting.swift
       # 情景推荐专辑:电视首页主视觉与手机、Mac 首页同一份推荐。
@@ -885,8 +927,14 @@ targets:
       - path: Primuse/Services/Playlist/PlaylistEntryMatcher.swift
       - path: Primuse/Services/Library/DuplicateDetector.swift
       - path: Primuse/Services/Cloud/CloudKitSyncService.swift
+      # 同步状态与账号不可用原因(从 CloudKitSyncService.swift 拆出),同步服务直接用到。
+      - path: Primuse/Services/Cloud/CloudSyncStatus.swift
       # 歌单与播放记录的冲突合并(S7c),`CloudKitSyncService.swift` 用到。
       - path: Primuse/Services/Cloud/CloudKitSyncService+ConflictMerges.swift
+      # 「不喜欢」那张歌单的 iCloud 记录带的成员元数据快照,`CloudKitSyncService.swift` 用到。
+      - path: Primuse/Services/Cloud/CloudKitSyncService+PlaylistMemberSnapshots.swift
+      - path: Primuse/Services/Cloud/CloudKitSyncService+UserLyrics.swift
+      - path: Primuse/Services/Cloud/UserLyricsSyncStore.swift
       - path: Primuse/Services/Radio/RadioStationsStore.swift
       # 电视端添加电台:按名称搜 radio-browser 目录,纯 Foundation,与 iOS / macOS 同一份。
       - path: Primuse/Services/Radio/RadioDirectoryClient.swift
@@ -907,6 +955,9 @@ targets:
       - path: Primuse/Services/Metadata/SVGArtworkRasterizer.swift
       - path: Primuse/Services/Metadata/TagMetadataWritebackTypes.swift
       - path: Primuse/Services/Sources/MusicSourceProtocol.swift
+      # 歌词旁路文件的目标与写回规则(从 MusicSourceProtocol.swift 拆出),连接器协议直接用到。
+      - path: Primuse/Services/Sources/LyricsSidecarTarget.swift
+      - path: Primuse/Services/Sources/ServerSearchProtocols.swift
       - path: Primuse/Services/Sources/WebDAVMultistatusParser.swift
       - path: Primuse/Services/Sources/LibNFSSession.swift
       - path: Primuse/Services/Sources/SourceErrors.swift
@@ -935,9 +986,16 @@ targets:
       - path: Primuse/Services/Sources/QnapAPI.swift
       - path: Primuse/Services/Sources/UgreenAPI.swift
       - path: Primuse/Services/Sources/SubsonicSource.swift
+      - path: Primuse/Services/Sources/SubsonicSource+ScanStatus.swift
+      - path: Primuse/Services/Sources/SubsonicSource+RecordingArtists.swift
+      - path: Primuse/Services/Sources/SubsonicSource+Search.swift
+      - path: Primuse/Services/Sources/SubsonicSource+Admin.swift
       - path: Primuse/Services/Sources/SongloftSource.swift
       - path: Primuse/Services/Sources/MediaServerSource.swift
+      - path: Primuse/Services/Sources/MediaServerArtistItem.swift
       - path: Primuse/Services/Sources/MediaServerSource+Kind.swift
+      # 服务器收藏按收藏先后交给「我喜欢」时读的时间(Plex、Subsonic 两个连接器用)。
+      - path: Primuse/Services/Sources/ServerFavoriteStamps.swift
       # 内网地址上的服务器身份核对:连接器的核对与记忆、提示状态,和提示文案(卡片电视另写)。
       - path: Primuse/Services/Sources/ServerIdentity
       - path: Primuse/Views/Sources/ServerIdentityNoticeView.swift
@@ -955,12 +1013,15 @@ targets:
       - path: Primuse/Services/Scrobble/AppSecrets.swift
       - path: Primuse/Services/Library/ArtistNameSettingsStore.swift
       - path: Primuse/Services/Sources/SourcesStore.swift
+      - path: Primuse/Services/Sources/RemoteSourceArrivalLedger.swift
       - path: Primuse/Services/Sources/SourceCloudSyncOptOutRegistry.swift
       # 云盘托管的本机源登记表:SourcesStore 读它决定「下载」按钮,电视端编的是同一份 SourcesStore。
       - path: Primuse/Services/Sources/CloudBackedLocalSourceRegistry.swift
       - path: Primuse/Services/Sources/MusicSourceSecurityRevision.swift
       - path: Primuse/Services/Metadata/MetadataAssetStore.swift
+      - path: Primuse/Services/Metadata/MetadataAssetStore+UserLyricsSync.swift
       - path: Primuse/Services/Metadata/FileMetadataReader.swift
+      - path: Primuse/Services/Metadata/FileMetadataReader+RecordingCredits.swift
       - path: Primuse/Services/Audio/ReplayGainAnalysisService.swift
       - path: Primuse/Views/Components/ReplayGainInfoView.swift
       - path: Primuse/Services/Metadata/EmbeddedMetadataWriter.swift
@@ -983,10 +1044,15 @@ targets:
       - path: Primuse/Services/AI/OpenAICompatibleProvider.swift
       - path: Primuse/Services/AI/AppleIntelligenceProvider.swift
       - path: Primuse/Services/AI/PrimuseAIRelayClient.swift
+      # Palveni Connect 一键登录要的 primuse-ai 票据。
+      - path: Primuse/Services/AI/PrimuseAIRelayClient+ConnectTicket.swift
+      # Palveni Connect 的账号、端点池与各路由器共用的小工具,与 iOS / macOS 同一份。
+      - path: Primuse/Services/PalveniConnect
       # 诊断报告打包与上传:电视的「诊断报告」页走同一套上传(Palveni,或没带密钥时的中转),不发邮件。
       - path: Primuse/Services/DiagnosticReportMailer.swift
       - path: Primuse/Services/PalveniDiagnosticsClient.swift
       - path: Primuse/Services/AI/LibraryInsightStore.swift
+      - path: Primuse/Services/Metadata/ArtistMetadataStore.swift
       - path: Primuse/Services/Discovery/LastFmSimilarAPI.swift
       - path: Primuse/Services/AI/SpokenChapterGenerator.swift
       - path: Primuse/Views/NowPlaying/SpokenChapterGenerationSheet.swift
@@ -1016,6 +1082,7 @@ targets:
       - path: Primuse/Services/Lyrics/LocalLyricsTranslationEngine.swift
       - path: Primuse/Services/Lyrics/LocalLyricsTranslationService.swift
       - path: Primuse/Services/Lyrics/WordLyricsAlignmentService.swift
+      - path: Primuse/Services/Lyrics/BundledLyricAlignerService.swift
       - path: Primuse/Services/Lyrics/LyricsTranslationCache.swift
       - path: Primuse/Services/Lyrics/LyricsTranslationSettings.swift
       # 歌词罗马音:设置、本机生成、结果缓存与 Google Cloud / 智能功能请求,与 iOS / macOS 同一份。
@@ -1067,6 +1134,10 @@ targets:
       - path: Primuse/Resources/WatercolorTheater
         type: folder
         buildPhase: resources
+      # 随包自带的轻量歌词声学对齐模型（4.68 MB），编译为 PrimuseLyricAligner.mlmodelc 打包进 App。
+      - path: Primuse/Resources/PrimuseLyricAligner.mlpackage
+        type: file
+        buildPhase: sources
       # 歌词字体(#332):可选字体、按需下载与环境注入,与 iOS / macOS 同一份
       - path: Primuse/Views/NowPlaying/PlayerTextFont.swift
       - path: SiriVocabulary
@@ -1098,6 +1169,8 @@ targets:
         embed: true
       - package: LibNFS
         product: LibNFS
+      - package: PalveniConnect
+        product: PalveniConnect
       # SFTP 直连:与 iOS / macOS 用同一套 Citadel + NIOSSH 客户端。
       - package: Citadel
         product: Citadel
@@ -1195,6 +1268,9 @@ targets:
         PrimuseLastFmAPIKey: "$(LASTFM_API_KEY)"
         PrimuseLastFmAPISecret: "$(LASTFM_API_SECRET)"
         PrimuseFanartProjectKey: "$(FANART_PROJECT_KEY)"
+        # Palveni Connect 控制端的默认地址;空着表示没配置,用户可在设置里自己填。
+        PrimusePalveniConnectURL: "$(PALVENI_CONNECT_URL)"
+        PrimusePalveniConnectAlternateURLs: "$(PALVENI_CONNECT_ALTERNATE_URLS)"
         NSSiriUsageDescription: "用 Siri 语音点播、控制 Primuse 播放。"
         INIntentsSupported:
           - INPlayMediaIntent
@@ -1242,6 +1318,9 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SWIFT_EMIT_LOC_STRINGS: YES
+        # Palveni Connect 的 tvOS 模拟器库只有 arm64(Rust 没有 x86_64 tvOS 模拟器的预编译标准库),
+        # 模拟器上只编 arm64;真机本来就只有 arm64。宿主测试跟着一起。
+        "EXCLUDED_ARCHS[sdk=appletvsimulator*]": x86_64
 
   PrimuseTVTests:
     type: bundle.unit-test
@@ -1259,6 +1338,7 @@ targets:
       - path: PrimuseTests/RadioDirectoryQuotaTests.swift
       - path: PrimuseTests/AIRequestQuotaTests.swift
       - path: PrimuseTests/GeminiAudioQuotaTests.swift
+      - path: PrimuseTests/BundledLyricAlignerServiceTests.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
     dependencies:
       - target: PrimuseTV
@@ -1266,6 +1346,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.welape.yuanyin.tvtests
         GENERATE_INFOPLIST_FILE: YES
+        "EXCLUDED_ARCHS[sdk=appletvsimulator*]": x86_64
 
   # Apple TV「顶部内容展示」扩展:独立进程,经 App Group 读主 app 预取的曲库数据 + 封面
   PrimuseTopShelf:

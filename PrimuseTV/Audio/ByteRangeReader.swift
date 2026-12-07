@@ -200,6 +200,9 @@ actor TVRoutedByteRangeReader: ByteRangeReader {
                     for: sourceID
                 )
                 return result
+            } catch where PalveniConnectRouteError.isRouteUnavailable(error) {
+                // 没登录 Palveni Connect:当作没有这条线路。
+                continue
             } catch {
                 lastError = error
                 if TVSourceConnectionFailoverPolicy.abandonsStalledPrivateRoute(

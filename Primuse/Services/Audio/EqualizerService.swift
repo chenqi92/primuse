@@ -67,6 +67,12 @@ final class EqualizerService {
             applySettings()
         }
     }
+    var dlnaTrebleRollOff: DLNAReceiverTrebleRollOff = .off {
+        didSet {
+            guard dlnaTrebleRollOff != oldValue else { return }
+            applySettings()
+        }
+    }
     @ObservationIgnored private var voiceBoostConfiguration: (base: EQRenderConfiguration, sampleRate: Double, result: EQRenderConfiguration)?
     @ObservationIgnored private var compiledPreset: EQPreset?
     @ObservationIgnored private var compiledRate: Double = 0
@@ -448,13 +454,24 @@ extension EqualizerService {
     /// 真正送进均衡单元的曲线。
     private var effectiveRenderConfiguration: EQRenderConfiguration {
         let base = renderConfiguration ?? .flat
-        guard voiceBoostActive else { return base }
         let rate = graphSampleRate
-        if let cached = voiceBoostConfiguration, cached.base == base, cached.sampleRate == rate {
-            return cached.result
+        var result = base
+        if voiceBoostActive {
+            if let cached = voiceBoostConfiguration, cached.base == base, cached.sampleRate == rate {
+                result = cached.result
+            } else {
+                let computed = SpokenWordVoiceBoostPolicy.equalizerConfiguration(adding: base, sampleRate: rate)
+                voiceBoostConfiguration = (base, rate, computed)
+                result = computed
+            }
         }
-        let result = SpokenWordVoiceBoostPolicy.equalizerConfiguration(adding: base, sampleRate: rate)
-        voiceBoostConfiguration = (base, rate, result)
+        if let filter = dlnaTrebleRollOff.peqFilter,
+           result.filters.count < ParametricEQ.maximumFilters,
+           rate > DLNAReceiverTrebleRollOff.shelfFrequencyHz * 2.02 {
+            var filters = result.filters
+            filters.append(EQBiquad(filter: filter, sampleRate: rate))
+            result = EQRenderConfiguration(filters: filters, preampDB: result.preampDB)
+        }
         return result
     }
 

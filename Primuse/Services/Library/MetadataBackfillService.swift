@@ -6965,7 +6965,7 @@ extension MetadataBackfillService {
             }
             if let extraTags {
                 let extra = await FileMetadataReader.RangeReadSession().read(from: extraTags, fileExtension: parserExtension)
-                metadata.mergeEmbeddedFields(extra.embeddedLyricFields, prepend: true)
+                metadata.mergeLeadingTags(from: extra)
             }
             if let fields = try? await FileMetadataReader.mediaLyricFields(extension: parserExtension, head: headData,
                 metadataFile: metadataInputData, tail: inspectedTagTail, fileSize: song.fileSize, fetch: fetchRange) {
@@ -7621,7 +7621,7 @@ extension MetadataBackfillService {
                     : nil),
             serverDateAdded: bare.serverDateAdded,
             serverAlbumDateAdded: bare.serverAlbumDateAdded,
-            contentMetadata: SongContentMetadata.merging(previous: bare.contentMetadata, incoming: metadata.contentMetadata),
+            contentMetadata: SongContentMetadata.mergingTrackMetadata(for: bare, incoming: metadata.contentMetadata),
             isExternal: bare.isExternal, serverFilePath: bare.serverFilePath
         )
         var preserved = SongUserMetadataPolicy.preservingUserEdits(from: bare, in: merged)

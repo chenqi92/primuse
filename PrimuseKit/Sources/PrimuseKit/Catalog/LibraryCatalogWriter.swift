@@ -387,9 +387,20 @@ struct SongWriteContext {
         try sourceEntry(for: sourceID).key
     }
 
+    /// 追加到库尾的下一行用的 `orderKey`:库尾那一行(行号最大)的加一,空表从 0 起。
+    ///
+    /// 新行一律接在库尾、键是库尾的加一,导入按 (orderKey, id) 的顺序写,所以 `orderKey` 随行号不减,库尾那一行的就是
+    /// 最大的。`orderKey` 没有索引,`max(orderKey)` 要把整张歌曲表读一遍:百万首的库里每写一批新歌(每批两千首)
+    /// 都整表读一次,后台限速时一批要好几秒,积压的几十万首写不完,在等它的主线程被系统结束。按行号取库尾只读一行。
+    static let nextOrderKeySQL = "SELECT orderKey + 1 FROM song WHERE rowid = (SELECT max(rowid) FROM song)"
+
+    static func nextOrderKey(in db: Database) throws -> Int64 {
+        try Int64.fetchOne(db, sql: nextOrderKeySQL) ?? 0
+    }
+
     private mutating func allocateOrderKey() throws -> Int64 {
         if nextOrderKey == nil {
-            nextOrderKey = (try Int64.fetchOne(db, sql: "SELECT max(orderKey) FROM song") ?? -1) + 1
+            nextOrderKey = try Self.nextOrderKey(in: db)
         }
         defer { nextOrderKey! += 1 }
         return nextOrderKey!

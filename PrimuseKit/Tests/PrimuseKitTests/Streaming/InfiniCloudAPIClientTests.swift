@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import PrimuseKit
 
@@ -10,7 +11,8 @@ struct InfiniCloudAPIClientTests {
         let request = try InfiniCloudAPIClient.userRequest(username: "  listener\n", password: " app password ", apiKey: apiKey)
         #expect(request.url?.absoluteString == "https://api.infini-cloud.net/v2/api/ba/user")
         #expect(request.httpMethod == "GET")
-        #expect(request.value(forHTTPHeaderField: "X-InfiniCLOUD-API-KEY") == apiKey)
+        #expect(request.value(forHTTPHeaderField: "X-TeraCLOUD-API-KEY") == apiKey)
+        #expect(request.value(forHTTPHeaderField: "X-InfiniCLOUD-API-KEY") == nil)
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Basic " + Data("listener: app password ".utf8).base64EncodedString())
         #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
         #expect(request.value(forHTTPHeaderField: "User-Agent")?.hasPrefix("Primuse/") == true)
@@ -102,5 +104,116 @@ struct InfiniCloudAPIClientTests {
                                                credential: SourceCredential(username: "listener", password: "app-password"))
         #expect(stream.url.absoluteString == "https://ise.infini-cloud.net/dav/Music/A%20B.flac")
         #expect(stream.headers == ["Authorization": "Basic " + Data("listener:app-password".utf8).base64EncodedString()])
+    }
+
+    @Test func parsesDecimalOrUnexpectedCapacityWithoutFailingDiscovery() throws {
+        let fractional = Data("""
+        {"result":0,"webdav_url":"https://ise.infini-cloud.net/dav/","user":"listener","capacity":25.5}
+        """.utf8)
+        let fractionalAccount = try InfiniCloudAPIClient.account(from: fractional, statusCode: 200)
+        #expect(fractionalAccount.webDAVURL.host == "ise.infini-cloud.net")
+        #expect(fractionalAccount.capacity == 25)
+
+        let nonNumeric = Data("""
+        {"result":0,"webdav_url":"https://ise.teracloud.jp/dav/","user":"listener","capacity":"25GB"}
+        """.utf8)
+        let fallbackAccount = try InfiniCloudAPIClient.account(from: nonNumeric, statusCode: 200)
+        #expect(fallbackAccount.webDAVURL.host == "ise.teracloud.jp")
+        #expect(fallbackAccount.capacity == nil)
+    }
+
+    @Test func keepaliveRefreshesOncePerDayAndBacksOffOnFailure() async throws {
+        struct State {
+            var clock: TimeInterval = 1_000_000
+            var stored: [String: TimeInterval] = [:]
+            var requests: [URLRequest] = []
+            var nextStatusCode: Int = 200
+        }
+        let state = OSAllocatedUnfairLock(initialState: State())
+        let store = InfiniCloudAPIClient.KeepaliveStore(
+            load: { key in state.withLock { $0.stored[key] } },
+            save: { key, value in state.withLock { $0.stored[key] = value } }
+        )
+        let coordinator = InfiniCloudAPIClient.KeepaliveCoordinator()
+        let okPayload = Data("""
+        {"result":0,"webdav_url":"https://ise.infini-cloud.net/dav/","user":"listener"}
+        """.utf8)
+
+        let runOnce: @Sendable (String) async -> Void = { user in
+            await InfiniCloudAPIClient.refreshLastLoginIfNeeded(
+                username: user,
+                password: "app-password",
+                apiKey: apiKey,
+                coordinator: coordinator,
+                store: store,
+                now: { state.withLock { $0.clock } },
+                send: { request in
+                    let code = state.withLock { state -> Int in
+                        state.requests.append(request)
+                        return state.nextStatusCode
+                    }
+                    let response = HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: code,
+                        httpVersion: nil,
+                        headerFields: nil
+                    )!
+                    return (code == 200 ? okPayload : Data(), response)
+                }
+            )
+        }
+
+        await runOnce("Listener")
+        #expect(state.withLock { $0.requests.count } == 1)
+        let firstHeader = state.withLock { $0.requests.first?.value(forHTTPHeaderField: "X-TeraCLOUD-API-KEY") }
+        #expect(firstHeader == apiKey)
+
+        // Within 24h (even with whitespace/case differences), no duplicate keepalive call is sent.
+        state.withLock { $0.clock += 3_600 }
+        await runOnce("  listener \n")
+        #expect(state.withLock { $0.requests.count } == 1)
+
+        // After 24h, a transient 503 failure does not throw and backs off for 1h.
+        state.withLock {
+            $0.clock += InfiniCloudAPIClient.keepaliveInterval
+            $0.nextStatusCode = 503
+        }
+        await runOnce("listener")
+        #expect(state.withLock { $0.requests.count } == 2)
+
+        state.withLock {
+            $0.clock += 600
+            $0.nextStatusCode = 200
+        }
+        await runOnce("listener")
+        #expect(state.withLock { $0.requests.count } == 2)
+
+        // Once the 1h failure cooldown elapses, the keepalive succeeds and resets the 24h window.
+        state.withLock { $0.clock += InfiniCloudAPIClient.keepaliveFailureCooldown }
+        await runOnce("listener")
+        #expect(state.withLock { $0.requests.count } == 3)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PRIMUSE_LIVE_INFINICLOUD_GATEWAY_TEST"] == "1"))
+    func liveGatewayAcceptsBundledHeaderAndDistinguishesUserCredentials() async throws {
+        let liveKey = try #require(ProcessInfo.processInfo.environment["PRIMUSE_TEST_INFINICLOUD_API_KEY"])
+        await #expect(throws: InfiniCloudAPIClient.Failure.authenticationFailed) {
+            _ = try await InfiniCloudAPIClient.fetchAccount(
+                username: "primuse_gateway_probe_nonexistent",
+                password: "invalid_app_password",
+                apiKey: liveKey
+            )
+        }
+        if let liveUser = ProcessInfo.processInfo.environment["PRIMUSE_TEST_INFINICLOUD_USER"],
+           let livePass = ProcessInfo.processInfo.environment["PRIMUSE_TEST_INFINICLOUD_APP_PASSWORD"],
+           !liveUser.isEmpty, !livePass.isEmpty {
+            let account = try await InfiniCloudAPIClient.fetchAccount(
+                username: liveUser,
+                password: livePass,
+                apiKey: liveKey
+            )
+            #expect(account.webDAVURL.scheme == "https")
+            #expect(account.webDAVURL.path == "/dav" || account.webDAVURL.path == "/dav/")
+        }
     }
 }

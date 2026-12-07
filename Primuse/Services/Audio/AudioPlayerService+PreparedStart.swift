@@ -19,6 +19,7 @@ final class PreparedPlaybackStart {
     let sourceStreamEpoch: UInt64
     let networkGeneration: UInt64
     let preparedWithAudioCache: Bool
+    let openingSkip: TimeInterval
     let preparedAt: TimeInterval
     /// Replays the first decoded buffer, then carries on with the decoder.
     let stream: AudioBufferStream
@@ -33,6 +34,7 @@ final class PreparedPlaybackStart {
         sourceStreamEpoch: UInt64,
         networkGeneration: UInt64,
         preparedWithAudioCache: Bool,
+        openingSkip: TimeInterval = 0,
         stream: AudioBufferStream,
         feed: Task<Void, Never>
     ) {
@@ -44,6 +46,7 @@ final class PreparedPlaybackStart {
         self.sourceStreamEpoch = sourceStreamEpoch
         self.networkGeneration = networkGeneration
         self.preparedWithAudioCache = preparedWithAudioCache
+        self.openingSkip = openingSkip
         self.preparedAt = ProcessInfo.processInfo.systemUptime
         self.stream = stream
         self.feed = feed
@@ -101,6 +104,40 @@ final class PreparedPlaybackStart {
 }
 
 extension AudioPlayerService {
+    /// Saved transition skip for `entrySong` when the current boundary will
+    /// crossfade into it; 0 when playback opens from the song's top.
+    func plannedPreparedOpeningSkip(for entrySong: Song) -> TimeInterval {
+        let settings = playbackSettings.snapshot()
+        guard shouldUseCrossfade(settings),
+              !isMedleyActive,
+              let current = currentSong,
+              let saved = savedBoundaryTransition(current: current, next: entrySong, settings: settings) else {
+            return 0
+        }
+        return savedTransitionOpeningSkip(saved.incomingStart, for: songApplyingPlaybackRange(entrySong))
+    }
+
+    func reschedulePreparedStartIfOpeningChanged() {
+        guard preparedStart != nil || preparedStartTask != nil else { return }
+        guard let entry = nextQueueEntryInQueue() else {
+            discardPreparedStart(reason: "no successor")
+            return
+        }
+        let plannedSkip = plannedPreparedOpeningSkip(for: entry.song)
+        if let prepared = preparedStart,
+           prepared.queueEntryID == entry.id,
+           prepared.song.id == entry.song.id,
+           abs(prepared.openingSkip - plannedSkip) < 0.01 {
+            return
+        }
+        if preparingStartEntryID == entry.id,
+           abs(transitionBoundary.preparingStartOpeningSkip - plannedSkip) < 0.01,
+           preparedStartTask != nil {
+            return
+        }
+        schedulePreparedStart()
+    }
+
     /// Opens the song after the current one, once its prefetched seed is in
     /// place. Runs while the current song plays; nothing here is on the path
     /// of the song the listener hears.
@@ -109,17 +146,23 @@ extension AudioPlayerService {
             discardPreparedStart(reason: "no successor")
             return
         }
+        let openingSkip = plannedPreparedOpeningSkip(for: entry.song)
         if let prepared = preparedStart {
-            if prepared.queueEntryID == entry.id, prepared.song.id == entry.song.id { return }
+            if prepared.queueEntryID == entry.id,
+               prepared.song.id == entry.song.id,
+               abs(prepared.openingSkip - openingSkip) < 0.01 { return }
             discardPreparedStart(reason: "successor changed")
         }
-        if preparingStartEntryID == entry.id, preparedStartTask != nil { return }
+        if preparingStartEntryID == entry.id,
+           abs(transitionBoundary.preparingStartOpeningSkip - openingSkip) < 0.01,
+           preparedStartTask != nil { return }
         preparedStartTask?.cancel()
         preparingStartEntryID = entry.id
         preparingStartSongID = entry.song.id
+        transitionBoundary.preparingStartOpeningSkip = openingSkip
         let ownerID = playID
         preparedStartTask = Task { [weak self] in
-            await self?.prepareStart(for: entry, ownerID: ownerID)
+            await self?.prepareStart(for: entry, ownerID: ownerID, openingSkip: openingSkip)
         }
     }
 
@@ -156,11 +199,15 @@ extension AudioPlayerService {
 
     /// Takes the prepared start for `song` when playback is about to start
     /// it, or drops a prepared start that no longer fits.
-    func takePreparedStart(for song: Song) -> PreparedPlaybackStart? {
+    func takePreparedStart(
+        for song: Song,
+        expectedOpeningSkip: TimeInterval = 0
+    ) -> PreparedPlaybackStart? {
         preparedStartTask?.cancel()
         preparedStartTask = nil
         preparingStartEntryID = nil
         preparingStartSongID = nil
+        transitionBoundary.preparingStartOpeningSkip = 0
         guard let prepared = preparedStart else { return nil }
         preparedStart = nil
         guard !spokenWordRequiresOpeningSeek(for: song) else {
@@ -178,7 +225,9 @@ extension AudioPlayerService {
             ),
             preparedWithAudioCache: prepared.preparedWithAudioCache,
             audioCacheEnabled: playbackSettings.audioCacheEnabled,
-            age: prepared.age
+            age: prepared.age,
+            preparedOpeningSkip: prepared.openingSkip,
+            requestedOpeningSkip: expectedOpeningSkip
         )
         switch verdict {
         case .adopt:
@@ -189,16 +238,22 @@ extension AudioPlayerService {
         }
     }
 
-    private func prepareStart(for entry: QueueEntry, ownerID: UUID?) async {
+    private func prepareStart(
+        for entry: QueueEntry,
+        ownerID: UUID?,
+        openingSkip: TimeInterval
+    ) async {
         defer {
             if preparingStartEntryID == entry.id {
                 preparingStartEntryID = nil
                 preparingStartSongID = nil
+                transitionBoundary.preparingStartOpeningSkip = 0
                 preparedStartTask = nil
             }
         }
         let song = songApplyingPlaybackRange(entry.song)
-        guard let manager = sourceManager, isStillPreparing(entry, ownerID: ownerID) else { return }
+        guard let manager = sourceManager,
+              isStillPreparing(entry, ownerID: ownerID, openingSkip: openingSkip) else { return }
         let hasMusicVideo = usesVideoPipeline(for: song)
         let startsMidFile = song.appliedPlaybackRange != nil
             || song.cueStartTime != nil
@@ -208,6 +263,7 @@ extension AudioPlayerService {
               !isLiveRadio,
               !isAppleMusicMode,
               !isMedleyActive,
+              !(song.isCueTrack && song.cueStartTime == nil),
               song.id != currentSong?.id,
               song.sourceID != AppleMusicLibraryService.systemSourceID,
               isSourceEnabledForPlayback(song.sourceID),
@@ -226,13 +282,13 @@ extension AudioPlayerService {
               ) else { return }
 
         guard await manager.queuePrefetchSeedsNextSong(song),
-              isStillPreparing(entry, ownerID: ownerID) else { return }
+              isStillPreparing(entry, ownerID: ownerID, openingSkip: openingSkip) else { return }
         let startedAt = ProcessInfo.processInfo.systemUptime
         let networkGeneration = NetworkMonitor.shared.pathGeneration
         // The reachability check runs here, while the current song plays,
         // instead of in front of this song's first sound.
         guard await manager.playbackSourceIsUnavailable(for: song) == false,
-              isStillPreparing(entry, ownerID: ownerID) else { return }
+              isStillPreparing(entry, ownerID: ownerID, openingSkip: openingSkip) else { return }
         let sourceStreamEpoch = CloudPlaybackSource.streamEpochTicket(sourceID: song.sourceID)
         let url: URL
         do {
@@ -241,14 +297,14 @@ extension AudioPlayerService {
             plog("🔥 Prepared start skipped for '\(song.title)': \(error.localizedDescription)")
             return
         }
-        guard isStillPreparing(entry, ownerID: ownerID) else { return }
+        guard isStillPreparing(entry, ownerID: ownerID, openingSkip: openingSkip) else { return }
         let kind = await decoderKind(for: song, url: url)
         guard kind == .cloudStream || kind == .httpStream else { return }
         // A multichannel M4A plays through the system player, which opens its
         // own stream; read its profile now, while the seed is still a seed.
         let prefersSystemPlayer = await preferredSystemAudioProfile(for: song, url: url) != nil
         guard !prefersSystemPlayer,
-              isStillPreparing(entry, ownerID: ownerID),
+              isStillPreparing(entry, ownerID: ownerID, openingSkip: openingSkip),
               let outputFormat = audioEngine.outputFormat else { return }
 
         let inputSource: InputSource?
@@ -268,7 +324,7 @@ extension AudioPlayerService {
             )
         }
         guard let inputSource else { return }
-        guard isStillPreparing(entry, ownerID: ownerID) else {
+        guard isStillPreparing(entry, ownerID: ownerID, openingSkip: openingSkip) else {
             manager.releaseStandbyStreamingSession(for: song)
             return
         }
@@ -276,6 +332,7 @@ extension AudioPlayerService {
         let decoded = nativeDecoder.decode(
             from: inputSource,
             outputFormat: outputFormat,
+            startingAt: openingSkip > 0 ? openingSkip : nil,
             onResolveSourceLength: makeResolveLengthCallback(for: song),
             lengthCanWait: song.duration > 0
         )
@@ -290,7 +347,7 @@ extension AudioPlayerService {
             first = nil
             plog("🔥 Prepared start for '\(song.title)' could not decode: \(error.localizedDescription)")
         }
-        guard let first, isStillPreparing(entry, ownerID: ownerID) else {
+        guard let first, isStillPreparing(entry, ownerID: ownerID, openingSkip: openingSkip) else {
             PreparedPlaybackStart.endDecoding(iterator)
             manager.releaseStandbyStreamingSession(for: song)
             return
@@ -305,6 +362,7 @@ extension AudioPlayerService {
             sourceStreamEpoch: sourceStreamEpoch,
             networkGeneration: networkGeneration,
             preparedWithAudioCache: playbackSettings.audioCacheEnabled,
+            openingSkip: openingSkip,
             stream: replay.stream,
             feed: replay.feed
         )
@@ -314,14 +372,239 @@ extension AudioPlayerService {
         }
         preparedStart = prepared
         let elapsed = Int(((ProcessInfo.processInfo.systemUptime - startedAt) * 1000).rounded())
-        plog("🔥 Prepared start ready for '\(song.title)' kind=\(kind) in \(elapsed)ms")
+        plog("🔥 Prepared start ready for '\(song.title)' kind=\(kind) skip=\(String(format: "%.2f", openingSkip))s in \(elapsed)ms")
     }
 
     /// The preparation still serves the song that will play next.
-    private func isStillPreparing(_ entry: QueueEntry, ownerID: UUID?) -> Bool {
+    private func isStillPreparing(
+        _ entry: QueueEntry,
+        ownerID: UUID?,
+        openingSkip: TimeInterval
+    ) -> Bool {
         !Task.isCancelled
             && playID == ownerID
             && preparingStartEntryID == entry.id
+            && abs(transitionBoundary.preparingStartOpeningSkip - openingSkip) < 0.01
             && nextQueueEntryInQueue()?.id == entry.id
+    }
+
+    enum CrossfadeStreamOrigin {
+        case preparedStart(PreparedPlaybackStart)
+        case streamingSession(Song)
+        case localFile
+    }
+
+    struct PreparedCrossfadeStream {
+        let url: URL
+        let decoderKind: DecoderKind
+        let stream: AudioBufferStream
+        let origin: CrossfadeStreamOrigin
+    }
+
+    enum CrossfadeStreamPreparation {
+        case ready(PreparedCrossfadeStream)
+        case ineligible
+        case openFailed
+    }
+
+    func hasCompletedAdaptiveTranscodeForPlayback(_ song: Song) async -> Bool {
+        guard let manager = sourceManager else { return false }
+        let plan = await manager.transcodePlan(for: song)
+        guard let bitRateKbps = plan.transcodedBitRateKbps else { return false }
+        return manager.completedAdaptiveTranscodeURL(
+            for: song,
+            bitRateKbps: bitRateKbps,
+            format: plan.transcodedFormat ?? .mp3
+        ) != nil
+    }
+
+    func prepareCrossfadeStream(
+        for nextSong: Song,
+        openingSkip: TimeInterval,
+        deadline: Date
+    ) async throws -> CrossfadeStreamPreparation {
+        let sliceStart = decoderStartTime(for: nextSong) + openingSkip
+        let canAdoptStandby = nextSong.id != currentSong?.id
+            && nextSong.appliedPlaybackRange == nil
+            && nextSong.cueStartTime == nil
+
+        if preparingStartSongID == nextSong.id, let inFlight = preparedStartTask {
+            if canAdoptStandby,
+               abs(transitionBoundary.preparingStartOpeningSkip - openingSkip) < 0.01 {
+                let remaining = deadline.timeIntervalSinceNow
+                if remaining > 0 {
+                    await Self.awaitStandbyTask(inFlight, timeout: remaining)
+                }
+                if preparedStartTask != nil, preparingStartSongID == nextSong.id {
+                    discardPreparedStart(reason: "crossfade preparation timed out")
+                }
+            } else {
+                discardPreparedStart(reason: "crossfade opening differs")
+            }
+        }
+
+        if canAdoptStandby,
+           let adopted = takePreparedStart(for: nextSong, expectedOpeningSkip: openingSkip) {
+            if let outputFormat = audioEngine.outputFormat,
+               adopted.outputFormat.isEqual(outputFormat) {
+                let wrapped = transitionPreparedStream(
+                    adopted.stream,
+                    for: nextSong,
+                    sourceStartTime: sliceStart
+                )
+                return .ready(PreparedCrossfadeStream(
+                    url: adopted.url,
+                    decoderKind: adopted.decoderKind,
+                    stream: wrapped,
+                    origin: .preparedStart(adopted)
+                ))
+            }
+            releasePreparedStart(adopted, reason: "crossfade output format mismatch")
+        } else if preparedStart?.song.id == nextSong.id {
+            discardPreparedStart(reason: "crossfade opening fresh stream")
+        }
+
+        if sourceManager?.cachedPlaybackURL(for: nextSong) == nil {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining > 0 {
+                let settleTask = Task<Void, Never> { [weak self] in
+                    _ = await self?.sourceManager?.settleBackgroundAudioCacheForPlayback(of: nextSong)
+                }
+                await Self.awaitStandbyTask(settleTask, timeout: remaining)
+                settleTask.cancel()
+            }
+        }
+        let sourceStreamEpoch = CloudPlaybackSource.streamEpochTicket(sourceID: nextSong.sourceID)
+        let nextURL = try await resolvedURL(for: nextSong, forContinuousPreparation: true)
+        if nextURL.isFileURL, await UbiquitousPlaybackFile.needsDownload(nextURL) {
+            _ = try? await UbiquitousPlaybackFile.requestDownloadIfNeeded(nextURL)
+            return .ineligible
+        }
+        let nextDecoderKind = await decoderKind(for: nextSong, url: nextURL)
+        guard let outputFormat = audioEngine.outputFormat else { return .ineligible }
+
+        var decodeURL = nextURL
+        switch nextDecoderKind {
+        case .native:
+            guard nativeDecoder.canDecode(url: nextURL) else { return .ineligible }
+        case .ffmpeg:
+            break
+        case .cloudStream, .httpStream:
+            let wavProbe = nextSong.fileFormat == .wav
+                ? await probeRemoteWAVPayload(for: nextSong, playbackURL: nextURL)
+                : nil
+            let prefersSystem = await preferredSystemAudioProfile(for: nextSong, url: nextURL) != nil
+            guard StreamCrossfadeAdmissionPolicy.allowsRangeStream(
+                isSameSongAsCurrent: nextSong.id == currentSong?.id,
+                format: nextSong.fileFormat,
+                fileSize: nextSong.fileSize,
+                requiresCompleteLocalFile: FileFormatRouter.requiresCompleteLocalFile(nextSong.fileFormat),
+                isDiscImageOrStreamDescriptor: nextSong.isDiscImageTrack || nextSong.isStreamDescriptor,
+                prefersSystemAudioPlayer: prefersSystem,
+                remoteWAVProbe: wavProbe
+            ) else {
+                return .ineligible
+            }
+        case .streaming:
+            let transcodePlan = AdaptiveStreamQualityPolicy.plan(fromResolvedURL: nextURL)
+            guard let bitRateKbps = transcodePlan.transcodedBitRateKbps,
+                  let manager = sourceManager else {
+                return .ineligible
+            }
+            let format = transcodePlan.transcodedFormat ?? .mp3
+            guard manager.completedAdaptiveTranscodeURL(
+                for: nextSong,
+                bitRateKbps: bitRateKbps,
+                format: format
+            ) != nil,
+            let localTranscode = await manager.materializeAdaptiveTranscode(
+                song: nextSong,
+                bitRateKbps: bitRateKbps,
+                streamURL: nextURL,
+                sourceStreamEpoch: sourceStreamEpoch
+            ),
+            nativeDecoder.canDecode(url: localTranscode) else {
+                return .ineligible
+            }
+            decodeURL = localTranscode
+        case .assetReader:
+            return .ineligible
+        }
+
+        let ownsStreamingSession = nextDecoderKind == .cloudStream || nextDecoderKind == .httpStream
+        guard let stream = await decodeStream(
+            for: nextSong,
+            url: decodeURL,
+            outputFormat: outputFormat,
+            sourceStreamEpoch: sourceStreamEpoch,
+            openingSkip: openingSkip
+        ) else {
+            if ownsStreamingSession, sourceManager?.hasLiveStreamingSession(for: nextSong) == true {
+                sourceManager?.finalizeStreamingSession(for: nextSong)
+            }
+            return .openFailed
+        }
+        return .ready(PreparedCrossfadeStream(
+            url: nextURL,
+            decoderKind: nextDecoderKind,
+            stream: stream,
+            origin: ownsStreamingSession ? .streamingSession(nextSong) : .localFile
+        ))
+    }
+
+    func abandonUncommittedCrossfadeStream(
+        _ origin: CrossfadeStreamOrigin,
+        iterator: BufferIteratorBox
+    ) {
+        PreparedPlaybackStart.endDecoding(iterator)
+        switch origin {
+        case .preparedStart(let prepared):
+            releasePreparedStart(prepared, reason: "crossfade aborted before commit")
+        case .streamingSession(let song):
+            sourceManager?.finalizeStreamingSession(for: song)
+        case .localFile:
+            break
+        }
+    }
+
+    func activateCommittedCrossfadeStream(
+        _ origin: CrossfadeStreamOrigin,
+        activatedSong: Song
+    ) {
+        if case .preparedStart = origin {
+            sourceManager?.resumeStandbyStreamingSession(for: activatedSong)
+        }
+    }
+
+    func finalizeOutgoingCrossfadeSession(
+        attemptID: UUID? = nil,
+        excludingSongID: String?
+    ) {
+        guard let outgoing = transitionBoundary.outgoingCrossfadeSong else { return }
+        if let attemptID, outgoing.attemptID != attemptID { return }
+        transitionBoundary.outgoingCrossfadeSong = nil
+        guard outgoing.song.id != excludingSongID else { return }
+        sourceManager?.finalizeStreamingSession(for: outgoing.song)
+    }
+
+    private static func awaitStandbyTask(_ task: Task<Void, Never>, timeout: TimeInterval) async {
+        let race = CancellableResultRace<Void>()
+        let waiter = Task {
+            await task.value
+            race.resolve(.success(()))
+        }
+        let timer = Task {
+            try? await Task.sleep(for: .seconds(timeout))
+            race.resolve(.success(()))
+        }
+        defer {
+            waiter.cancel()
+            timer.cancel()
+        }
+        _ = try? await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { race.install($0) }
+        } onCancel: {
+            race.cancel()
+        }
     }
 }

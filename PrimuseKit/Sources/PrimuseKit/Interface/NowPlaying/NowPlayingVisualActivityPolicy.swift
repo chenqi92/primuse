@@ -43,8 +43,8 @@ public struct NowPlayingVisualActivityPolicy: Equatable, Sendable {
 
 /// Controls the decorative, cover-driven color field used by the standard
 /// Now Playing screen. It is deliberately separate from playback so a paused,
-/// hidden, power-constrained, or thermally constrained app never keeps a
-/// decorative timeline alive.
+/// hidden, or thermally constrained app never keeps a decorative timeline
+/// alive. Low Power Mode only slows it down (`PlayerBackdropPowerPolicy`).
 public struct NowPlayingAmbientMotionPolicy: Equatable, Sendable {
     public let hasArtworkPalette: Bool
     public let isAmbientVisible: Bool
@@ -85,15 +85,18 @@ public struct NowPlayingAmbientMotionPolicy: Equatable, Sendable {
             && isSceneActive
             && isPlaying
             && !reduceMotion
-            && !isLowPowerModeEnabled
-            && thermalCondition.permitsAnimation
+            && powerCondition.permitsAnimation
     }
 
     /// The field moves slowly enough that 8–12 updates per second remain
     /// visually continuous while avoiding another display-rate render loop.
     public var minimumInterval: TimeInterval? {
         guard shouldAnimate else { return nil }
-        return thermalCondition == .fair ? 1.0 / 8.0 : 1.0 / 12.0
+        return powerCondition == .fair ? 1.0 / 8.0 : 1.0 / 12.0
+    }
+
+    private var powerCondition: ArtworkThermalCondition {
+        PlayerBackdropPowerPolicy.condition(thermal: thermalCondition, isLowPowerModeEnabled: isLowPowerModeEnabled)
     }
 
     public var cycleDuration: TimeInterval {

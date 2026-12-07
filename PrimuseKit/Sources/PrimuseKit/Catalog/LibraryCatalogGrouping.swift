@@ -41,7 +41,7 @@ public struct LibraryGroupingConfiguration: Sendable, Equatable {
             .joined(separator: ",")
         text += "\u{1}\(classification.itemFoldersFingerprint)\u{1}\(classification.separatesAmbient)"
         text += "\u{1}\(classification.folderRules.fingerprint)"
-        text += "\u{1}\(genreSeparators.rawValue)\u{1}albumGrouping:v2"
+        text += "\u{1}\(genreSeparators.rawValue)\u{1}albumGrouping:v2\u{1}structuredArtists:v1"
         return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 

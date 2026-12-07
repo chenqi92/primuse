@@ -60,6 +60,44 @@ public enum QueueUpcomingReorderPolicy {
         return reordered == upcomingOccurrences ? nil : reordered
     }
 
+    /// Translates SwiftUI `List`/`ForEach` `.onMove(fromOffsets:toOffset:)` into
+    /// ordered `moveUpcomingQueueEntry(_:over:)` pairs.
+    public static func moveSteps(
+        fromOffsets source: IndexSet,
+        toOffset destination: Int,
+        in occurrences: [QueueReorderOccurrenceID]
+    ) -> [(dragged: QueueReorderOccurrenceID, over: QueueReorderOccurrenceID)] {
+        let validSource = source.filter { occurrences.indices.contains($0) }.sorted()
+        guard !validSource.isEmpty, destination >= 0, destination <= occurrences.count else { return [] }
+        let movedItems = validSource.map { occurrences[$0] }
+        let removedBeforeDestination = validSource.count(where: { $0 < destination })
+        var desired = occurrences
+        for index in validSource.reversed() {
+            desired.remove(at: index)
+        }
+        let insertAt = min(max(0, destination - removedBeforeDestination), desired.count)
+        desired.insert(contentsOf: movedItems, at: insertAt)
+        guard desired != occurrences else { return [] }
+
+        if validSource.count == 1 {
+            let dragged = occurrences[validSource[0]]
+            let target = occurrences[insertAt]
+            return dragged == target ? [] : [(dragged: dragged, over: target)]
+        }
+
+        var working = occurrences
+        var steps: [(dragged: QueueReorderOccurrenceID, over: QueueReorderOccurrenceID)] = []
+        for targetIndex in desired.indices {
+            let item = desired[targetIndex]
+            guard let currentIndex = working.firstIndex(of: item), currentIndex != targetIndex else { continue }
+            let targetOccurrence = working[targetIndex]
+            steps.append((dragged: item, over: targetOccurrence))
+            let moved = working.remove(at: currentIndex)
+            working.insert(moved, at: targetIndex)
+        }
+        return steps
+    }
+
     /// Gapless and crossfade preparation only owns the first upcoming
     /// occurrence. Reordering later rows can keep that work intact; replacing
     /// the first occurrence must discard it without touching the current

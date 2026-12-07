@@ -15,6 +15,7 @@ actor UgreenSource: MusicSourceConnector {
     /// 同时调起时, actor 重入会让 N 路各自打一发 login, 触发 NAS 端封禁。
     /// 让首个发起的登录跑, 后面的全部 await 同一个 Task。
     private var loginTask: Task<Void, Error>?
+    private var verifiedRouteGeneration: UInt64?
 
     /// 长生命周期 session, fetchRange 复用 HTTP keep-alive。
     private lazy var rangeSession: URLSession = {
@@ -57,7 +58,20 @@ actor UgreenSource: MusicSourceConnector {
     }
 
     func connect() async throws {
-        guard await !api.isLoggedIn else { return }
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
+        if await api.isLoggedIn {
+            guard SourceSessionRouteValidation.needsRevalidation(
+                verifiedGeneration: verifiedRouteGeneration,
+                currentGeneration: routeGeneration
+            ) else { return }
+            do {
+                _ = try await api.listDirectory(path: "/")
+                verifiedRouteGeneration = routeGeneration
+                return
+            } catch SourceError.authenticationFailed {
+                // 会话也已过期,继续走下方重新登录。
+            }
+        }
 
         // 空密码 guard: keychain 暂不可读 (冷启动 + 锁屏) 时上层 fallback 成
         // 空字符串, 拿空密码反复撞 NAS 会触发账号/IP 锁定。直接抛错让 UI 弹
@@ -80,8 +94,10 @@ actor UgreenSource: MusicSourceConnector {
             let r = await api.login(account: username, password: password)
             guard r.success else {
                 let msg = r.errorMessage ?? "Ugreen login failed"
-                await MainActor.run {
-                    SourceAuthAlert.report(sourceID: sourceID, message: msg)
+                if r.underlyingError == nil, !r.needs2FA {
+                    await MainActor.run {
+                        SourceAuthAlert.report(sourceID: sourceID, message: msg)
+                    }
                 }
                 if let underlyingError = r.underlyingError {
                     throw underlyingError
@@ -95,9 +111,13 @@ actor UgreenSource: MusicSourceConnector {
         loginTask = task
         defer { loginTask = nil }
         try await task.value
+        verifiedRouteGeneration = await SourceConnectionRuntime.shared.routeGeneration()
     }
 
-    func disconnect() async { await api.logout() }
+    func disconnect() async {
+        verifiedRouteGeneration = nil
+        await api.logout()
+    }
 
     func listFiles(at path: String) async throws -> [RemoteFileItem] {
         try await connect()

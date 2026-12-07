@@ -79,6 +79,17 @@ enum ServerPlaylistMirror {
                      readRevision: readRevision)
     }
 
+    /// `apply(snapshot:)`,但对照在主线程外算(`prepareOffMain`),算好再过一次闸才落。电视端整轮同步收尾用:
+    /// 同步的那个要在主线程上冲洗目录、建整源对照、按标题走一遍歌,大曲库正在入库时主线程会被它卡住。
+    static func applyOffMain(
+        snapshot: ServerPlaylistSnapshot, source: MusicSource, library: MusicLibrary,
+        readRevision: UInt64? = nil, fence: @MainActor () -> Bool
+    ) async -> SyncResult {
+        let prepared = await prepareOffMain(snapshot: snapshot, source: source, library: library)
+        guard fence() else { return SyncResult() }
+        return apply(prepared, snapshot: snapshot, source: source, library: library, readRevision: readRevision)
+    }
+
     /// 整库建索引、逐首对照放到主线程外: 几万首的曲库加上几十个歌单, 在主线程上
     /// 要卡一百多毫秒, 正好赶上冷启动后首页出现。回来之后调用方要重新过闸。
     static func prepareOffMain(
@@ -88,7 +99,11 @@ enum ServerPlaylistMirror {
     ) async -> PreparedSnapshot {
         let sourceID = source.id
         let sourceType = source.type
-        library.catalogHost?.flushAuthoritativeWritesSync()
+        // 对照要对着刚扫进来的歌算; 在主线程外等目录写完, 等不到就这一轮不落, 下一轮再来。
+        if let host = library.catalogHost, await !host.catchUpWithQueuedWrites() {
+            plog("\(logContext(sourceID: sourceID, sourceType: sourceType)) catalog prepare deferred: queued writes not committed")
+            return PreparedSnapshot(entries: [], indexedTrackCount: 0, isMatched: false)
+        }
         if let reader = P2cCatalogAccess.reader(for: library) {
             do {
                 return try await prepareFromCatalog(
@@ -569,7 +584,8 @@ enum ServerPlaylistMirror {
     ) async -> [String] {
         let sourceID = source.id
         let sourceType = source.type
-        library.catalogHost?.flushAuthoritativeWritesSync()
+        // 等不到也照读: 对不上时调用方按「服务器上变了」处理, 不会照着它重写。
+        _ = await library.catalogHost?.catchUpWithQueuedWrites()
         if let reader = P2cCatalogAccess.reader(for: library) {
             do {
                 let index = try await reader.serverItemIndex(
@@ -600,8 +616,9 @@ enum ServerPlaylistMirror {
     }
 
     /// 整源对照(`ProgressiveApplier` 用)从曲库目录建:只读这个源的身份投影,不拍整库。
+    /// 目录等到上限还没写完时不建(给 nil): 对着缺歌的目录逐张落地会把成员换成占位, 交给收尾那次对照。
     fileprivate static func catalogServerItemIndex(sourceID: String, library: MusicLibrary) async -> [String: String]? {
-        library.catalogHost?.flushAuthoritativeWritesSync()
+        if let host = library.catalogHost, await !host.catchUpWithQueuedWrites() { return nil }
         guard let reader = P2cCatalogAccess.reader(for: library) else { return nil }
         do {
             return try await reader.serverItemIndex(sourceID: sourceID, wanting: nil)

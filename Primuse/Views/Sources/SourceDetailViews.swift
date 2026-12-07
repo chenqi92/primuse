@@ -160,14 +160,7 @@ struct SourceDetailHeader: View {
 
     private var subtitle: String? {
         var parts: [String] = []
-        let route = source.connectionConfiguration.flatMap { config in
-            SourceCardPresentationPolicy.displayedRoute(
-                candidates: source.connectionCandidates,
-                active: sourceManager.activeConnectionRoutes[source.id],
-                lastSuccessful: sourceManager.lastSuccessfulConnectionRoutes[source.id],
-                selected: config.effectiveSelectedRoute
-            )
-        }
+        let route = LocalRouteRejectionProjection.displayedRoute(for: source, in: sourceManager)
         if let address = SourceCardPresentationPolicy.compactAddress(for: source, displayedRoute: route) {
             parts.append(address)
         } else if source.connectionConfiguration == nil, let summary = source.connectionSummary {

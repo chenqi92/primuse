@@ -1,13 +1,8 @@
 import Foundation
 import PrimuseKit
 
-/// Same three-tier strategy as `NowPlayingView.loadLyrics()`, lifted into a
-/// reusable helper so the desktop lyrics window can share it without
-/// duplicating the (already non-trivial) sidecar / aux-connector logic.
-///
-/// Tier 1: in-process disk cache via `MetadataAssetStore`
-/// Tier 2: a supported lyrics sidecar next to the locally cached audio file
-/// Tier 3: fetch the source lyrics sidecar via an auxiliary connector
+/// Three-tier lyrics loader shared by NowPlayingView and desktop lyrics:
+/// Tier 1: MetadataAssetStore disk cache; Tier 2: local audio sidecar; Tier 3: source connector.
 @MainActor
 enum LyricsLoader {
     private static let sourceRefreshCoordinator = LyricsSourceRefreshCoordinator()
@@ -328,11 +323,10 @@ enum LyricsLoader {
     /// - Parameter allowsAutomaticOnlineLyrics: 普通源确实没有歌词时是否允许 Tier4 自动在线兜底。
     ///   播放类调用保持默认；歌词编辑器打开时传 false，免得多等一轮网络请求、把在线歌词预填成用户编辑。
     static func load(
-        for song: Song,
-        sourceManager: SourceManager,
-        sourceType: MusicSourceType? = nil,
+        for song: Song, sourceManager: SourceManager, sourceType: MusicSourceType? = nil,
         allowsAutomaticOnlineLyrics: Bool = true
     ) async -> [LyricLine] {
+        await UserLyricsSyncStore.shared.prepareForSong(song)
         // 用户清空过：播放页、桌面歌词、锁屏、小组件、车机都显示没有歌词，也不去源里或在线找。
         if await MetadataAssetStore.shared.hasUserClearedLyrics(forSongID: song.id) {
             plog("📜 LyricsLoader songID=\(song.id.prefix(8)) cleared by the listener")
@@ -388,6 +382,11 @@ enum LyricsLoader {
                 fetchEmbedded: { await AppServices.shared.appleMusicLibrary.fetchLyrics(for: song) },
                 fetchOnline: { await automaticOnlineLyrics(for: song, expectedFingerprint: nil) }
             )
+        }
+        if song.sourceID == "dlna" {
+            guard allowsAutomaticOnlineLyrics, let online = await automaticOnlineLyrics(for: song, expectedFingerprint: nil), !online.isEmpty else { return [] }
+            logLoaded(online, song: song, tier: "Tier4-dlna-online")
+            return online
         }
 
         if !isPinned,

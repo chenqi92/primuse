@@ -14,6 +14,7 @@ extension CarPlaySceneDelegate {
         let shuffle: Bool
         let repeatMode: RepeatMode
         let liked: Bool
+        let likeStyle: LikeSymbolStyle
         let rate: Float
         let voiceBoostEnabled: Bool
         let smartSpeedLevel: SmartSpeedLevel

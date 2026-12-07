@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 import MusicKit
 import PrimuseKit
 #if os(iOS)
@@ -8,34 +7,6 @@ import MediaPlayer
 #if os(macOS)
 import iTunesLibrary
 #endif
-
-struct AppleMusicLibrarySyncHistory: Codable, Equatable {
-    private static let defaultsKey = "primuse.appleMusic.syncHistory"
-
-    private(set) var songCount: Int = 0
-    private(set) var completedAt: Date?
-    private(set) var previousCompletedAt: Date?
-
-    static func load(from defaults: UserDefaults) -> Self {
-        guard let data = defaults.data(forKey: defaultsKey),
-              let history = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
-        return history
-    }
-
-    mutating func recordCompletion(songCount: Int, at date: Date, defaults: UserDefaults) {
-        previousCompletedAt = completedAt
-        completedAt = date
-        self.songCount = songCount
-        if let data = try? JSONEncoder().encode(self) {
-            defaults.set(data, forKey: Self.defaultsKey)
-        }
-    }
-
-    mutating func clear(defaults: UserDefaults) {
-        self = Self()
-        defaults.removeObject(forKey: Self.defaultsKey)
-    }
-}
 
 struct AppleMusicCatalogLibraryWriter: Sendable {
     var send: @Sendable (URLRequest) async throws -> Int = { request in
@@ -1321,6 +1292,19 @@ extension AppleMusicLibraryService {
         let lines = await AppleMusicLocalFileReader.lyrics(of: file)
         plog("📜 Apple Music imported-file lyrics '\(song.title)': \(lines?.count ?? 0) lines")
         return lines
+    }
+
+    /// 用户自己导入、不在云端也没有 DRM 的歌在本机的文件。Primuse 直接播放它:
+    /// 交给 MusicKit 时声音出自系统播放服务, 系统录屏录不到。
+    func importedFilePlaybackURL(for song: PrimuseKit.Song) async -> URL? {
+        await ensureLocalFileProvenanceLoaded()
+        return loadedImportedFilePlaybackURL(for: song)
+    }
+
+    /// 同上, 只查已经读进来的媒体库, 不触发读取。
+    func loadedImportedFilePlaybackURL(for song: PrimuseKit.Song) -> URL? {
+        guard song.sourceID == Self.systemSourceID else { return nil }
+        return localFile(for: song)?.assetURL
     }
 
     /// 先读导入封面缓存，再查系统媒体条目及已匹配的音频文件。能使用 ArtworkImage
@@ -2778,155 +2762,5 @@ extension AppleMusicLibraryService {
     nonisolated private static func uniquedMusicItems<Item: MusicKit.MusicItem>(_ items: [Item]) -> [Item] {
         var seen = Set<MusicItemID>()
         return items.filter { seen.insert($0.id).inserted }
-    }
-
-    /// MusicKit 的 `AudioVariant` → PrimuseKit 的同名枚举。MusicKit 那个类型不是
-    /// `CaseIterable` 也没有稳定 rawValue 可直接转，只能逐个对。将来 Apple 加了
-    /// 新档位会落到 nil 被丢掉，不会把未知值当成有损。
-    nonisolated static func mapAudioVariants(_ variants: [MusicKit.AudioVariant]?) -> [PrimuseKit.AudioVariant]? {
-        guard let variants, !variants.isEmpty else { return nil }
-        let mapped: [PrimuseKit.AudioVariant] = variants.compactMap { variant in
-            switch variant {
-            case .dolbyAtmos: .dolbyAtmos
-            case .dolbyAudio: .dolbyAudio
-            case .highResolutionLossless: .highResolutionLossless
-            case .lossless: .lossless
-            case .lossyStereo: .lossyStereo
-            default: nil
-            }
-        }
-        return mapped.isEmpty ? nil : mapped
-    }
-
-    /// MusicKit.Song → PrimuseKit.Song 映射。
-    /// - songID 用 sha256(sourceID + AppleMusicID) — 跟 NAS 歌的 id 算法一致,
-    ///   保证全局唯一且稳定 (同一首 Apple Music 歌每次 sync 都得到同一个 id)。
-    /// - fileFormat: 由 `audioVariants` 推出来 —— 有无损档就是 ALAC, 否则是 AAC,
-    ///   这一层归类是确定的。查不到 variants 时 (资料库曲目不带这个扩展属性,
-    ///   或者请求没带 `.properties = [.audioVariants]`) 仍回落到 `.aac`。
-    ///   采样率 / 位深一律留空:Apple 只公布档位的「最高」值,逐曲的真实数值拿不到,
-    ///   硬填会让规格行和排序变成另一种假话。
-    nonisolated static func toPrimuseSong(_ s: MusicKit.Song) -> PrimuseKit.Song {
-        let sourceID = Self.systemSourceID
-        let amID = s.id.rawValue
-        let songID = hashSongID(sourceID: sourceID, path: amID)
-        let albumArtist = AlbumGroupingPolicy.resolvedAlbumArtistName(
-            albumArtistName: s.albums?.first?.artistName,
-            trackArtistName: s.artistName
-        )
-        let sourceArtistNames = s.artists?.map(\.name).reduce(into: [String]()) {
-            result, name in
-            let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty,
-                  !result.contains(where: {
-                    $0.caseInsensitiveCompare(name) == .orderedSame
-                  }) else { return }
-            result.append(name)
-        } ?? []
-        let variants = Self.mapAudioVariants(s.audioVariants)
-        return PrimuseKit.Song(
-            id: songID,
-            title: s.title,
-            albumTitle: s.albumTitle,
-            artistName: s.artistName,
-            sourceArtistNames: sourceArtistNames.count > 1 ? sourceArtistNames : nil,
-            albumArtistName: albumArtist,
-            trackNumber: s.trackNumber,
-            discNumber: s.discNumber,
-            duration: s.duration ?? 0,
-            fileFormat: variants?.impliedFileFormat ?? .aac,
-            filePath: amID,
-            sourceID: sourceID,
-            fileSize: 0,
-            bitRate: nil,
-            sampleRate: nil,
-            bitDepth: nil,
-            genre: s.genreNames.first,
-            year: s.releaseDate.flatMap {
-                Calendar.current.component(.year, from: $0)
-            },
-            lastModified: nil,
-            dateAdded: s.libraryAddedDate ?? Date(),
-            // Apple Music 的封面是动态 CDN URL (mzstatic.com), 没有本地文件;
-            // CachedArtworkView 会识别 coverRef 里带 :// 走 URL 加载分支
-            // (见 CachedArtworkView.swift Case 1)。600×600 在大屏 / mini /
-            // accessory 都够清晰。
-            coverArtFileName: s.artwork?.url(width: 600, height: 600)?.absoluteString,
-            lyricsFileName: nil,
-            audioVariants: variants
-        )
-    }
-
-    /// 一个 MusicKit 条目投影成 Primuse 歌曲后的 ID(和 `toPrimuseSong` 同一算法)。
-    nonisolated static func primuseSongID(forItemID itemID: String) -> String {
-        hashSongID(sourceID: systemSourceID, path: itemID)
-    }
-
-    /// 跟项目里其他 scanner 一样的 song.id 算法 — sha256(sourceID:path) 前 16 字节 hex。
-    nonisolated private static func hashSongID(sourceID: String, path: String) -> String {
-        let hash = SHA256.hash(data: Data("\(sourceID):\(path)".utf8))
-        return hash.prefix(16).map { String(format: "%02x", $0) }.joined()
-    }
-}
-
-/// 系统媒体库 (MediaLibraryCore) 同一时刻只放一个人进去。
-///
-/// 资料库里的 MusicKit 条目 (`MusicLibraryRequest` 的结果、资料库歌单的曲目) 是懒加载的:
-/// 第一次读 `playParameters`、`artwork` 这些属性时, 才在读的那条线程上同步查媒体库。
-/// iOS 18.7 上列表冷启动, 四条后台线程同时这样读, MediaLibraryCore 拼 SQL 时空指针崩溃
-/// (1.11.3(100) `SQLBinaryExpression::sql`, 四条线程都停在 `EntityQueryResult::entityAtIndex`)。
-/// 离开主线程去碰媒体库的地方 (资料库查询、读资料库条目属性、`MPMediaQuery`) 都从这里排队;
-/// 主线程上的整库投影也排进来；请求初始化、配置与分页则通过 `run` 在后台执行。
-/// 只串行化不能防止主线程阻塞：MusicKit 在 `response()` 之前就可能同步等待 iTunesCloud。
-/// 整段 (含 `response()`) 都在门里: 查询本身也走同一个媒体库。
-actor AppleMusicMediaLibraryGate {
-    static let shared = AppleMusicMediaLibraryGate()
-
-    private var isLocked = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-
-    func acquire() async {
-        if !isLocked {
-            isLocked = true
-            return
-        }
-        await withCheckedContinuation { continuation in
-            waiters.append(continuation)
-        }
-    }
-
-    func release() {
-        if waiters.isEmpty {
-            isLocked = false
-        } else {
-            waiters.removeFirst().resume()
-        }
-    }
-
-    @MainActor
-    static func runOnMainActor<T>(_ operation: @MainActor () async throws -> T) async rethrows -> T {
-        await shared.acquire()
-        do {
-            let result = try await operation()
-            await shared.release()
-            return result
-        } catch {
-            await shared.release()
-            throw error
-        }
-    }
-
-    /// 包括第一个 await 之前的同步准备也在后台执行，不继承调用方的 MainActor。
-    @concurrent
-    nonisolated static func run<T: Sendable>(_ operation: @Sendable () async throws -> T) async rethrows -> T {
-        await shared.acquire()
-        do {
-            let result = try await operation()
-            await shared.release()
-            return result
-        } catch {
-            await shared.release()
-            throw error
-        }
     }
 }

@@ -2,17 +2,19 @@ import Foundation
 import GRDB
 
 extension LibraryCatalog {
+    public static let maxMatchingArtistCandidateLimit = 50
+
     /// 批量按候选艺人名在单次只读事务中查找曲库内的可见艺人（走 `artistRef.id` 唯一索引，零整库扫描），
     /// 保持候选先后顺序、排除指定艺人及占位署名，并限制最多处理 50 个候选。
     public func matchingVisibleArtists(
         candidateNames: [String],
         excludingArtistID: String? = nil,
         excludingArtistName: String? = nil,
-        limit: Int = SimilarArtistsPolicy.defaultResultLimit
+        limit: Int = maxMatchingArtistCandidateLimit
     ) throws -> [Artist] {
         guard limit > 0, !candidateNames.isEmpty else { return [] }
         let boundedLimit = min(limit, LibraryScaleGuard.admitMaterialization(count: limit))
-        let orderedIDs = SimilarArtistsPolicy.boundedCandidateLookupIDs(
+        let orderedIDs = Self.boundedMatchingArtistLookupIDs(
             from: candidateNames,
             excludingArtistID: excludingArtistID,
             excludingArtistName: excludingArtistName
@@ -54,5 +56,43 @@ extension LibraryCatalog {
             }
             return result
         }
+    }
+
+    static func boundedMatchingArtistLookupIDs(
+        from candidateNames: [String],
+        excludingArtistID: String? = nil,
+        excludingArtistName: String? = nil,
+        maxCandidates: Int = maxMatchingArtistCandidateLimit
+    ) -> [String] {
+        let cap = min(max(0, maxCandidates), maxMatchingArtistCandidateLimit)
+        guard cap > 0, !candidateNames.isEmpty else { return [] }
+
+        var seenKeys = Set<String>()
+        var seenIDs = Set<String>()
+        if let excludingArtistID, !excludingArtistID.isEmpty {
+            seenIDs.insert(excludingArtistID)
+        }
+        if let excludingArtistName {
+            let selfKey = ArtistIdentityPolicy.groupingKey(excludingArtistName)
+            if !selfKey.isEmpty {
+                seenKeys.insert(selfKey)
+                seenIDs.insert(LibraryGroupingReference.hashID(selfKey))
+            }
+        }
+
+        var orderedIDs: [String] = []
+        orderedIDs.reserveCapacity(min(candidateNames.count, cap))
+        for rawName in candidateNames.prefix(cap) {
+            let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  !PlaceholderArtistPolicy.isPlaceholder(trimmed),
+                  !TagCleanupPolicy.isPlaceholder(trimmed) else { continue }
+            let key = ArtistIdentityPolicy.groupingKey(trimmed)
+            guard !key.isEmpty, seenKeys.insert(key).inserted else { continue }
+            let id = LibraryGroupingReference.hashID(key)
+            guard seenIDs.insert(id).inserted else { continue }
+            orderedIDs.append(id)
+        }
+        return orderedIDs
     }
 }

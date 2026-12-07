@@ -82,6 +82,10 @@ public enum MusicSourceScopeFingerprint {
             components.append(source.port.map(String.init) ?? "")
             components.append(source.useSsl ? "tls" : "plain")
         }
+        // 只在有绑定时追加:没有绑定的源指纹逐字节不变,已存的指纹不会失效。
+        if let binding = source.palveniConnect {
+            components.append("palveniConnect=" + binding.scopeIdentity)
+        }
         if let directories {
             components.append(directories.sorted().joined(separator: "\u{1F}"))
         }
@@ -141,7 +145,7 @@ public enum MusicSourceScopeFingerprint {
 /// 是否仍描述同一份内容。
 ///
 /// 只把确知不碰内容的字段排除在比较之外：名称、访问线路（主机 / 端口 / TLS、
-/// 多线路配置、群晖与飞牛的连接方式）、显示与启用偏好，以及扫描回写的计数与时间。其余字段
+/// 多线路配置、群晖与飞牛的连接方式、Palveni Connect 绑定）、显示与启用偏好，以及扫描回写的计数与时间。其余字段
 /// 任何一个不同都按内容可能变了处理；账号与内容根另由 `credentialScope` 把关，
 /// 因为多线路配置里的路径前缀就是内容根。
 public enum SourceScanContentScopePolicy {
@@ -170,6 +174,7 @@ public enum SourceScanContentScopePolicy {
         fields.fnMusicConnectionMode = nil
         fields.connectionConfiguration = nil
         fields.fnConnectGateway = nil
+        fields.palveniConnect = nil
         fields.lastScannedAt = nil
         fields.songCount = 0
         fields.modifiedAt = .distantPast
@@ -250,7 +255,7 @@ public enum ServerSongCatalogMergePolicy {
 
     public static func normalizedAddedDate(_ date: Date) -> Date {
         // Library snapshots encode ISO 8601 dates with whole-second precision.
-        Date(timeIntervalSince1970: floor(date.timeIntervalSince1970))
+        Date(timeIntervalSinceReferenceDate: floor(date.timeIntervalSinceReferenceDate))
     }
 
     public static func mergingAddedDates(existing: Song, incoming: Song, into song: Song) -> Song {

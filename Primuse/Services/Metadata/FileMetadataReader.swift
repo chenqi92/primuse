@@ -468,6 +468,8 @@ enum FileMetadataReader {
                 }) { metadata.includeLyricTracks(fields) }
         }
 
+        metadata.finishReadingArtistCredits(fileExtension: fileExtension)
+
         // 注意: 不在这里用 url filename 兜底 title。
         // 调用方 (MetadataService) 自己决定 fallback 名 (走原始 NAS 文件名),
         // 这里要保持 metadata.title == nil 真实反映「文件里没有 TIT2」。
@@ -897,8 +899,8 @@ enum FileMetadataReader {
         }) {
             artists.append(artist)
         }
+        metadata.sourceArtistNames = artists.isEmpty ? nil : artists
         if artists.count > 1 {
-            metadata.sourceArtistNames = artists
             metadata.artist = artists.joined(separator: "; ")
         } else {
             metadata.artist = artists.first
@@ -1100,8 +1102,8 @@ enum FileMetadataReader {
                     break
                 }
             }
+            metadata.sourceArtistNames = commonArtists.isEmpty ? nil : commonArtists
             if commonArtists.count > 1 {
-                metadata.sourceArtistNames = commonArtists
                 metadata.artist = commonArtists.joined(separator: "; ")
             } else if let artist = commonArtists.first {
                 metadata.artist = artist
@@ -1361,7 +1363,7 @@ enum FileMetadataReader {
     private static let id3MetadataReadLimit = ISOBaseMediaRangeReader.maximumMetadataByteCount
     private static let waveHeaderReadLimit = 1024 * 1024
     private static let mpegHeaderReadLimit = 512 * 1024
-    private static let isoBaseMediaExtensions: Set<String> = [
+    static let isoBaseMediaExtensions: Set<String> = [
         "m4a", "m4b", "m4r", "mp4", "m4v", "mov", "alac",
     ]
     private static let boundedContainerTagExtensions: Set<String> = [
@@ -1404,26 +1406,6 @@ enum FileMetadataReader {
         metadata.languageTaggedTranslations.merge(payload.languageTaggedTranslations) {
             current, _ in current
         }
-    }
-
-    /// M4A files keep ReplayGain in iTunes freeform items; the AVFoundation
-    /// pass above only reads the ID3 form.
-    private static func applyISOBaseMediaReplayGainFallback(
-        to metadata: inout Metadata,
-        data: Data,
-        fileExtension: String
-    ) {
-        guard isoBaseMediaExtensions.contains(fileExtension.lowercased()) else { return }
-        if let content = ISOBaseMediaLyricsParser.contentMetadata(in: data) {
-            metadata.contentMetadata = content.fillingMissing(from: metadata.contentMetadata)
-        }
-        guard let tags = ISOBaseMediaLyricsParser.replayGainTags(in: data) else {
-            return
-        }
-        metadata.replayGainTrackGain = metadata.replayGainTrackGain ?? tags.trackGain
-        metadata.replayGainTrackPeak = metadata.replayGainTrackPeak ?? tags.trackPeak
-        metadata.replayGainAlbumGain = metadata.replayGainAlbumGain ?? tags.albumGain
-        metadata.replayGainAlbumPeak = metadata.replayGainAlbumPeak ?? tags.albumPeak
     }
 
     private static func readISOBaseMediaMetadataFile(
@@ -1659,14 +1641,12 @@ enum FileMetadataReader {
     }
 
     private static func apply(_ parsed: EmbeddedTagMetadata, to metadata: inout Metadata, preferringIncomingLyricOrder: Bool = true) {
-        if let type = parsed.releaseType {
-            var content = metadata.contentMetadata ?? SongContentMetadata()
-            content.releaseType = content.releaseType ?? type
-            metadata.contentMetadata = content
-        }
+        metadata.contentMetadata = SongContentMetadata.filling(
+            releaseType: parsed.releaseType, albumVersion: parsed.albumVersion, artistCredits: parsed.artistCredits.isEmpty ? nil : parsed.artistCredits, into: metadata.contentMetadata
+        )
         metadata.title = preferredMetadataText(current: metadata.title, rawID3: parsed.title)
         if let artists = parsed.artists, !artists.isEmpty {
-            metadata.sourceArtistNames = artists.count > 1 ? artists : nil
+            metadata.sourceArtistNames = artists
             metadata.artist = artists.count > 1
                 ? artists.joined(separator: "; ")
                 : preferredMetadataText(current: metadata.artist, rawID3: artists.first)
@@ -1735,7 +1715,7 @@ enum FileMetadataReader {
         // so a readable TIT2 still fell back to the filename.
         metadata.title = preferredMetadataText(current: metadata.title, rawID3: text?.title)
         if let artists = text?.artists {
-            metadata.sourceArtistNames = artists.count > 1 ? artists : nil
+            metadata.sourceArtistNames = artists
             if artists.count > 1 {
                 metadata.artist = artists.joined(separator: "; ")
             } else {
@@ -1760,11 +1740,9 @@ enum FileMetadataReader {
         metadata.genre = GenreTagValues.names(in: text?.genre).count > GenreTagValues.names(in: metadata.genre).count
             ? text?.genre
             : (metadata.genre ?? text?.genre)
-        if let type = text?.releaseType {
-            var content = metadata.contentMetadata ?? SongContentMetadata()
-            content.releaseType = content.releaseType ?? type
-            metadata.contentMetadata = content
-        }
+        metadata.contentMetadata = SongContentMetadata.filling(
+            releaseType: text?.releaseType, albumVersion: text?.albumVersion, artistCredits: text?.artistCredits.isEmpty == false ? text?.artistCredits : nil, into: metadata.contentMetadata
+        )
         if let copyright = text?.copyright {
             var content = metadata.contentMetadata ?? SongContentMetadata()
             content.copyright = content.copyright ?? copyright
@@ -2258,7 +2236,7 @@ enum FileMetadataReader {
         metadata.bitDepth = metadata.bitDepth ?? flac.bitDepth
         metadata.title = metadata.title ?? flac.title
         if let artists = flac.sourceArtistNames {
-            metadata.sourceArtistNames = artists.count > 1 ? artists : nil
+            metadata.sourceArtistNames = artists
             metadata.artist = artists.count > 1
                 ? artists.joined(separator: "; ")
                 : (metadata.artist ?? artists.first)
@@ -2267,11 +2245,9 @@ enum FileMetadataReader {
         }
         metadata.albumTitle = metadata.albumTitle ?? flac.albumTitle
         metadata.albumArtist = metadata.albumArtist ?? flac.albumArtist
-        if let type = flac.releaseType {
-            var content = metadata.contentMetadata ?? SongContentMetadata()
-            content.releaseType = content.releaseType ?? type
-            metadata.contentMetadata = content
-        }
+        metadata.contentMetadata = SongContentMetadata.filling(
+            releaseType: flac.releaseType, albumVersion: flac.albumVersion, artistCredits: flac.artistCredits, into: metadata.contentMetadata
+        )
         metadata.trackNumber = metadata.trackNumber ?? flac.trackNumber
         metadata.discNumber = metadata.discNumber ?? flac.discNumber
         metadata.year = metadata.year ?? flac.year
@@ -2395,6 +2371,8 @@ enum FileMetadataReader {
 
     private struct FLACNativeMetadata {
         var releaseType: String?
+        var albumVersion: String?
+        var artistCredits: [TrackArtistCredit]?
         var title: String?
         var artist: String?
         var sourceArtistNames: [String]?
@@ -2454,10 +2432,14 @@ enum FileMetadataReader {
             }
 
             cursor = bodyEnd
-            if isLastBlock { break }
+            if isLastBlock {
+                if result.artistCredits == nil { result.artistCredits = [] }
+                break
+            }
         }
 
         return result.duration != nil
+            || result.artistCredits != nil
             || result.title != nil
             || result.artist != nil
             || result.albumTitle != nil
@@ -2550,7 +2532,8 @@ enum FileMetadataReader {
             orderedComments.append((field.key, repairLegacyChineseMojibake(value)))
         }
         let tagMetadata = EmbeddedTagMetadataParser.metadata(fromOrderedTagValues: orderedComments)
-        result.releaseType = tagMetadata.releaseType
+        (result.releaseType, result.albumVersion) = (tagMetadata.releaseType, tagMetadata.albumVersion)
+        result.artistCredits = tagMetadata.artistCredits
 
         func first(_ keys: String...) -> String? {
             for key in keys {

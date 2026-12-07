@@ -853,7 +853,7 @@ struct GenreDetailView: View {
         let ids = songIDs
         guard let index = ids.firstIndex(of: song.id) else { return }
         SiriMediaInteractionDonor.donate(song: song)
-        Task { await player.play(queueIDs: ids, startingAt: index) }
+        Task { await player.play(queueIDs: ids, startingAt: index, startsAtChosenSong: true) }
     }
 }
 

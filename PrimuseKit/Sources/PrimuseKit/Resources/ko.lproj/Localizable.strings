@@ -254,21 +254,23 @@
 "ext.tv.sources.eyebrow"                   = "음악 소스";
 "ext.tv.sources.title"                     = "음악 소스 · %d";
 "ext.tv.sources.emptyTitle"                = "아직 음악 소스가 없습니다";
-"ext.tv.sources.emptyBody"                 = "QR 코드를 스캔하면 로컬 네트워크를 통해 iPhone의 전체 보관함을 안전하게 전송할 수 있습니다. SMB, Feiniu Music, DaoLiYu는 Apple TV에서 직접 추가하고 스캔할 수도 있습니다.";
+"ext.tv.sources.emptyBody"                 = "NAS, 미디어 서버, 클라우드 드라이브를 이 Apple TV에서 바로 추가할 수 있습니다. 대부분의 클라우드 드라이브는 휴대폰으로 코드를 스캔해 로그인합니다. 또는 iPhone으로 오른쪽 QR 코드를 스캔해 보관함, 소스, 로그인 정보를 한 번에 가져올 수 있습니다.";
 "ext.tv.sources.addSource"                 = "소스 추가";
 "ext.tv.sources.removeTitle"               = "소스를 제거하시겠습니까?";
 "ext.tv.sources.remove"                    = "제거";
 "ext.tv.sources.cancel"                    = "취소";
-"ext.tv.sources.removeBody"                = "「%@」이(가) Apple TV에서 제거됩니다. iPhone / Mac에서는 계속 유효합니다. 완전히 삭제하려면 휴대폰/컴퓨터에서 작업하세요.";
+"ext.tv.sources.removeBody"                = "「%@」이(가) 이 Apple TV에서 제거되어 '최근 삭제된 항목'으로 이동합니다. 언제든지 복원할 수 있으며, iPhone과 Mac의 이 소스에는 영향을 주지 않습니다.";
 "ext.tv.sources.testConnection"            = "연결 테스트";
 "ext.tv.sources.ok"                        = "확인";
 "ext.tv.sources.scanTitle"                 = "iPhone에서 보관함 전송";
 "ext.tv.sources.scanBody1"                 = "iPhone으로 이 코드를 스캔하면 로컬 네트워크를 통해 Primuse의 현재 보관함, 소스 및 필요한 자격 증명을 이 Apple TV로 암호화해 전송합니다.";
-"ext.tv.sources.scanBody2"                 = "클라우드 드라이브와 대부분의 미디어 서버처럼 Apple TV에서 직접 스캔할 수 없는 소스는 iPhone 또는 Mac에서 먼저 추가하고 스캔해야 합니다.";
+"ext.tv.sources.scanBody2"                 = "전송하지 않아도 NAS, 미디어 서버, 클라우드 드라이브를 이 Apple TV에서 바로 추가할 수 있으며, 대부분의 클라우드 드라이브는 휴대폰으로 코드를 스캔해 로그인합니다.";
 "ext.tv.sources.typeSongs"                 = "%1$@ · %2$@곡";
 "ext.tv.sources.enable"                    = "사용";
 "ext.tv.sources.disable"                   = "사용 안 함";
 "ext.tv.sources.enterCredentials"          = "로그인 정보 입력";
+"ext.tv.sources.signInAgain" = "다시 로그인";
+"ext.tv.sources.signInAgainBody" = "이 Apple TV는 이 클라우드 드라이브에 새 로그인 정보를 따로 사용합니다. 보관함, 스캔한 폴더, 재생 기록은 그대로 유지되며 iPhone과 Mac의 로그인에는 영향을 주지 않습니다.";
 "ext.tv.sources.removeFromTV"              = "Apple TV에서 제거";
 "ext.tv.sources.tag.noCredentials"         = "인증 정보 없음";
 "ext.tv.sources.tag.needsRelay"            = "iPhone 중계 필요";
@@ -287,13 +289,13 @@
 "ext.tv.sources.cred.clearLocal"           = "로컬 인증 정보 지우기";
 
 // tvOS — Components
-"ext.tv.components.emptySubtitle"          = "iPhone 또는 Mac에서 보관함을 동기화하면 여기에 음악이 표시됩니다";
+"ext.tv.components.emptySubtitle"          = "소스 페이지에서 소스를 추가하거나 iPhone 또는 Mac에서 보관함을 동기화하면 여기에 음악이 표시됩니다";
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "「%@」은(는) 아직 Apple TV에서 직접 재생할 수 없습니다 (휴대폰 / 컴퓨터 전용)";
-"ext.tv.playback.missingCredential"        = "「%@」의 로그인 정보가 없습니다 — 휴대폰에서 iCloud 키체인을 켜고 로그인하세요";
+"ext.tv.playback.missingCredential"        = "「%@」의 로그인 정보가 없습니다. 소스 페이지에서 길게 눌러 로그인하거나 코드를 스캔해 iPhone에서 보내세요";
 "ext.tv.playback.songNotFound"             = "보관함에서 이 노래를 찾을 수 없습니다";
-"ext.tv.playback.authFailed"               = "인증에 실패했습니다. 휴대폰에서 이 음악 소스에 다시 로그인하세요";
+"ext.tv.playback.authFailed"               = "로그인이 만료되었습니다. 소스 페이지에서 이 소스를 길게 눌러 다시 로그인하거나 연결을 편집하세요";
 "ext.tv.playback.httpError"                = "서버가 HTTP %d을(를) 반환했습니다";
 "ext.tv.playback.cannotBuildURL"           = "재생 주소를 만들 수 없습니다";
 "ext.tv.playback.relayUnavailable"         = "이 소스는 iPhone 중계가 필요합니다 — 휴대폰에서 Primuse를 열어 둔 채 Apple TV와 같은 Wi-Fi에 연결하세요";
@@ -317,7 +319,7 @@
 "ext.tv.topShelf.library"                  = "보관함";
 "ext.tv.test.resultBody"                   = "「%1$@」\n%2$@";
 "ext.tv.sources.addOnTV"                  = "Apple TV에서 추가";
-"ext.tv.sources.recycleBin"               = "휴지통";
+"ext.tv.sources.recycleBin"               = "최근 삭제된 항목";
 "ext.tv.sources.confirmCode"              = "확인 코드";
 "ext.tv.sources.confirmCodeHint"          = "전송하기 전에 휴대전화에 같은 짧은 코드가 표시되는지 확인하세요.";
 "ext.tv.sources.editConnection"           = "연결 편집";
@@ -472,7 +474,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "이 방송국은 더 이상 목록에 없습니다.";
 "ext.tv.radio.stationCount.one" = "방송국 1개";
 "ext.tv.radio.playlistCleartext" = "이 방송국의 재생 목록 링크는 암호화되지 않은 HTTP이고 허용되지 않아 Apple TV에서 읽어 오지 않았습니다. 다시 재생해서 허용하거나, 스트림 주소를 직접 쓰거나 https 링크를 사용하세요.";
-"ext.tv.home.emptyWithRadio" = "iPhone 또는 Mac에서 보관함을 동기화하면 여기에 음악이 표시됩니다. 인터넷 라디오 방송국을 직접 추가할 수도 있습니다.";
+"ext.tv.home.emptyWithRadio" = "소스 페이지에서 소스를 추가하거나 iPhone 또는 Mac에서 보관함을 동기화하면 여기에 음악이 표시됩니다. 인터넷 라디오 방송국을 직접 추가할 수도 있습니다.";
 
 // MARK: - 소스 이름과 현지화된 런타임 오류
 "src.category.protocol" = "프로토콜";
@@ -540,10 +542,10 @@
 "ext.tv.error.fnMusicRange" = "Feiniu Music Range 응답이 올바르지 않습니다: %@";
 "ext.tv.sources.add.step1" = "소스 추가 · 1단계";
 "ext.tv.sources.chooseType" = "서비스 유형 선택";
-"ext.tv.sources.chooseTypeBody" = "Apple TV는 SMB, Feiniu Music, DaoLiYu에서 직접 보관함을 만들 수 있습니다 · 다른 서비스는 iPhone 또는 Mac에서 먼저 추가하고 스캔하세요";
+"ext.tv.sources.chooseTypeBody" = "NAS, 미디어 서버, 클라우드 드라이브 모두 Apple TV에서 바로 추가하고 스캔할 수 있습니다. 클라우드 드라이브는 안내에 따라 휴대폰으로 코드를 스캔하거나 토큰을 입력해 로그인합니다.";
 "ext.tv.sources.discovered" = "로컬 네트워크에서 발견됨";
 "ext.tv.sources.allTypes" = "모든 유형";
-"ext.tv.sources.chooseTypeFooter" = "◯ Menu로 돌아가기 · Apple TV에서 로컬 스캔 가능한 소스만 선택할 수 있습니다";
+"ext.tv.sources.chooseTypeFooter" = "◯ Menu로 돌아가기";
 "ext.tv.sources.form.share" = "공유 이름";
 "ext.tv.sources.form.exportPath" = "내보내기 경로";
 "ext.tv.sources.form.basePath" = "기본 경로(선택 사항)";
@@ -568,6 +570,10 @@
 "ext.tv.sources.recycleTitle" = "최근 삭제됨";
 "ext.tv.sources.recycleEmpty" = "최근 삭제된 음악 소스가 없습니다.";
 "ext.tv.sources.restore" = "복원";
+"ext.tv.sources.recycleExplanation" = "이 Apple TV에서 제거한 소스와 다른 기기에서 삭제된 소스가 여기에 보관됩니다. 선택하면 복원됩니다.";
+"ext.tv.sources.recycleRemovedHere" = "이 Apple TV에서 제거됨";
+"ext.tv.sources.recycleDeletedElsewhere" = "다른 기기에서 삭제됨";
+"ext.tv.sources.clearAllMessage" = "이 Apple TV에서 소스 %d개와 이 Apple TV에 있는 해당 노래 및 로그인 정보를 영구적으로 삭제합니다. 이 작업은 취소할 수 없습니다. 소스에 있는 원본 미디어는 삭제되지 않으며 iPhone과 Mac에는 영향을 주지 않습니다.";
 "ext.tv.search.clear" = "지우기";
 "ext.tv.scan.fullLibrary" = "%@ · 전체 보관함";
 "ext.tv.scan.serverCatalogTitle" = "서버 음악 보관함 스캔";
@@ -645,6 +651,7 @@
 "source_connection_remote_optional" = "외부 접속(선택)";
 "source_connection_remote_method" = "외부 연결 방식";
 "source_connection_public_direct" = "공인 주소";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "공인 주소 또는 리버스 프록시 URL";
 "source_connection_public_port" = "공인 포트";
 "source_connection_public_hint" = "공인 주소와 리버스 프록시는 같은 직접 연결 방식이며, 별도 포트와 선택적 경로 접두사를 사용할 수 있습니다.";
@@ -1147,3 +1154,11 @@
 "server_identity_diag_first_use" = "이 주소에 처음 연결합니다. 로그인에 성공하면 Primuse가 이 서버를 기억합니다.";
 "server_identity_diag_match" = "이전과 같은 서버입니다.";
 "server_identity_diag_mismatch_suggestion" = "서버를 교체했거나 다시 설치했다면 소스에서 ‘이 서버 신뢰’를 선택하세요. 그렇지 않다면 내 네트워크에서 연결하거나 공용 주소를 사용하세요.";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "iCloud에 아직 보관함이 없습니다. iPhone 또는 Mac에서 Primuse를 열어 보관함 업로드를 완료하면 Apple TV가 자동으로 받아옵니다.";
+"ext.tv.settings.snapshotMissing" = "iCloud에 보관함이 없습니다. iPhone 또는 Mac에서 Primuse를 열어 업로드하세요";
+"search_enable_server_search" = "미디어 서버 함께 검색";
+"immersive_flow_style_menu" = "커버 플로우 진열 스타일";
+"immersive_flow_style_tilt" = "글래스 틸트";
+"immersive_flow_style_rack" = "크리스탈 책등";
+"immersive_flow_style_fan" = "레이어드 스택";

@@ -17,18 +17,6 @@ enum TVServerFeedbackPolicy {
     }
 }
 
-struct TVServerPlaybackFeedback: Sendable, Equatable {
-    enum Kind: Sendable, Equatable {
-        case nowPlaying
-        case scrobble
-    }
-
-    let id: UUID
-    let song: Song
-    let kind: Kind
-    let occurredAt: Date
-}
-
 protocol TVServerFeedbackClient: Sendable {
     func setFavorite(
         song: Song,
@@ -778,18 +766,24 @@ actor TVServerFeedbackHTTPClient: TVServerFeedbackClient {
         _ source: MusicSource,
         operation: (MusicSource) async throws -> T
     ) async throws -> T {
-        guard source.connectionConfiguration != nil else { return try await operation(source) }
+        guard source.usesConnectionRoutes else { return try await operation(source) }
         let candidates = await SourceConnectionRuntime.shared.connectionAttemptCandidates(for: source)
-        guard let last = candidates.last else { throw TVServerFeedbackError.invalidURL }
-        for candidate in candidates.dropLast() {
+        guard !candidates.isEmpty else { throw TVServerFeedbackError.invalidURL }
+        var lastError: (any Error)?
+        for (index, candidate) in candidates.enumerated() {
             do {
-                return try await operation(source.applyingConnectionCandidate(candidate))
-            } catch where SourceNetworkFailurePolicy.isNetworkFailure(error) || error is ServerIdentityMismatchError {
+                return try await operation(source.routedSource(for: candidate))
+            } catch where PalveniConnectRouteError.isRouteUnavailable(error) {
+                // 没登录 Palveni Connect:当作没有这条线路。
+                continue
+            } catch where index < candidates.count - 1
+                && (SourceNetworkFailurePolicy.isNetworkFailure(error) || error is ServerIdentityMismatchError) {
+                lastError = error
                 try Task.checkCancellation()
                 continue
             }
         }
-        return try await operation(source.applyingConnectionCandidate(last))
+        throw lastError ?? TVServerFeedbackError.invalidURL
     }
 
     func invalidate(source: MusicSource) async {

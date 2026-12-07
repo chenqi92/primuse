@@ -7,24 +7,17 @@ import SwiftUI
 // TVConnectSourceArtboard(协议选择)/ TVConnectFormArtboard(凭据表单)/ TVTwoFactorArtboard(OTP)。
 // 文案中文优先(TODO localize)。
 
-/// 表单的 Identifiable 载体:editing == nil 为新增(可带内网发现预填的 host/port/name)。
-struct TVSourceForm: Identifiable {
-    let id = UUID()
-    var editing: MusicSource?
-    var type: MusicSourceType
-    var prefillHost: String? = nil
-    var prefillPort: Int? = nil
-    var prefillName: String? = nil
-    var prefillUseSsl: Bool? = nil
-}
-
 enum TVSourceEditPolicy {
-    /// TV can safely edit address-backed sources represented by this form.
-    /// OAuth/cookie providers have provider-specific auth state not represented here.
+    /// TV can edit address-backed sources and cloud drives (name, iCloud sync, Drime token, 115 Refresh Token / QR).
     static func canEdit(_ source: MusicSource) -> Bool {
-        source.type.requiresHost
-            && !source.type.isAwaitingPublicAPI
-            && StreamResolverRegistry.tvSupportedTypes.contains(source.type)
+        guard !source.type.isAwaitingPublicAPI,
+              StreamResolverRegistry.tvSupportedTypes.contains(source.type) else {
+            return false
+        }
+        if TVCloudConnectorFactory.supportedTypes.contains(source.type) {
+            return true
+        }
+        return source.type.requiresHost
             && source.authType != .oauth
             && source.authType != .cookie
     }
@@ -220,6 +213,7 @@ struct TVSourceFormView: View {
     @State private var cloudClientID = ""
     @State private var cloudClientSecret = ""
     @State private var cloudAPIToken = ""
+    @State private var pan115Auth = TVPan115AuthState()
     @State private var cloudAuthRequest: CloudAuthRequest?
     @State private var newSourceID = UUID().uuidString
     @State private var otpDraft: MusicSource?
@@ -235,6 +229,7 @@ struct TVSourceFormView: View {
     @State private var addressRows: [TVSourceAddressRow] = [TVSourceAddressRow()]
     @State private var selectedAddressRowID: UUID?
     @State private var resolvedConfiguration: SourceConnectionConfiguration?
+    @State private var palveniConnectBinding: PalveniConnectBinding?
     /// 打开编辑页时回显出来的那一份。地址、手填端口、手选协议都没动过就不探测:
     /// 遥控器上改个名字、换个密码不该因为服务器此刻不在线而失败。
     @State private var addressBaseline: [SourceAddressFormPolicy.AddressDraft]?
@@ -252,15 +247,25 @@ struct TVSourceFormView: View {
 
     private var showsSSL: Bool { type.category == .mediaServer || type.category == .nas || type == .webdav }
     private var usesCloudAuthorization: Bool { type.requiresOAuth }
+    private var hasBuiltInCloudClient: Bool { BuiltInCloudCredentials.hasBuiltIn(for: type) }
+    private var effectivePan115Method: TVPan115AuthFormPolicy.Method {
+        pan115Auth.effectiveMethod(
+            isEditingSource: editing != nil,
+            hasClientID: hasBuiltInCloudClient
+                || !cloudClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        )
+    }
     /// Drime 用用户自建的 API token,没有授权页。
     private var usesCloudAPIToken: Bool { type == .drime }
-    /// 本机没有内置 client_id 的云盘(阿里云盘),要用户自己到开放平台申请后填进来。
+    /// 新增源时没有内置 client_id 的云盘(阿里云盘等),要用户自己到开放平台申请后填进来。
     private var needsCustomCloudClient: Bool {
-        usesCloudAuthorization && !usesCloudAPIToken && !BuiltInCloudCredentials.hasBuiltIn(for: type)
+        editing == nil && type != .pan115 && usesCloudAuthorization && !usesCloudAPIToken && !hasBuiltInCloudClient
     }
-    /// 该云盘是否走扫码 / 设备码授权。123 云盘直接用 clientID+Secret 换 token,不需要。
+    /// 该云盘本次提交是否走扫码 / 设备码授权。115 按当前选中的登录方式定;编辑其它已有网盘只存名称与同步开关。
     private var usesCloudDeviceAuth: Bool {
-        usesCloudAuthorization && CloudDeviceAuthSupport.providers.contains(type)
+        if type == .pan115 { return effectivePan115Method == .qrCode }
+        guard editing == nil else { return false }
+        return usesCloudAuthorization && CloudDeviceAuthSupport.providers.contains(type)
     }
     private var supportsAdaptiveConnections: Bool { type.supportsAdaptiveConnections }
     private var showsAuth: Bool { type.requiresCredentials }
@@ -309,13 +314,24 @@ struct TVSourceFormView: View {
         let hasName = !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard hasName else { return false }
         if usesCloudAuthorization {
+            if type == .pan115 {
+                return TVPan115AuthFormPolicy.canSubmit(
+                    method: effectivePan115Method,
+                    isEditingSource: editing != nil,
+                    refreshToken: pan115Auth.refreshToken,
+                    appID: cloudClientID,
+                    hasBuiltInClient: hasBuiltInCloudClient
+                )
+            }
             if usesCloudAPIToken {
                 // 编辑已有源时可以不重填 token(钥匙串里已经有了)。
                 return editing != nil || !cloudAPIToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
+            if editing != nil { return true }
             if needsCustomCloudClient {
-                return !cloudClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    && !cloudClientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                guard !cloudClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+                return !TVPan115AuthFormPolicy.requiresClientSecret(for: type)
+                    || !cloudClientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
             return true
         }
@@ -358,10 +374,16 @@ struct TVSourceFormView: View {
     }
     private var canTestConnection: Bool { type.requiresHost && canSave }
     /// 探测跑着的时候不让再按一次:第二轮会把上一轮刚定下来的端点丢掉。
-    private var canSubmitNow: Bool { canSave && !addressProbe.isProbing && !isResolvingInfiniCloud }
+    private var canSubmitNow: Bool {
+        canSave && !addressProbe.isProbing && !isResolvingInfiniCloud && !pan115Auth.isExchanging
+    }
     /// 取出来放在这里,免得按钮的 label 里出现三层嵌套三元 —— 那种表达式在
     /// Apple 端的类型检查里是超时常客。
     private var saveButtonTitle: String {
+        if type == .pan115 {
+            if effectivePan115Method == .qrCode { return PMString("ext.tv.sources.form.cloudSignIn") }
+            return editing == nil ? String(localized: "connect") : PMString("ext.tv.sources.form.save")
+        }
         if usesCloudDeviceAuth { return PMString("ext.tv.sources.form.cloudSignIn") }
         return editing == nil
             ? PMString("ext.tv.sources.form.add")
@@ -407,7 +429,7 @@ struct TVSourceFormView: View {
             HStack(alignment: .top, spacing: 90) {
                 ScrollView(.vertical, showsIndicators: false) {
                     leftFields
-                        .disabled(isResolvingInfiniCloud)
+                        .disabled(isResolvingInfiniCloud || pan115Auth.isExchanging)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         .padding(.horizontal, 14)
                         .padding(.top, 12)
@@ -479,6 +501,9 @@ struct TVSourceFormView: View {
                     clientSecret: request.clientSecret,
                     onAuthorized: {
                         cloudAuthRequest = nil
+                        if editing != nil {
+                            store.didSignInAgainOnThisTV(sourceID: request.source.id, googleDriveAccessMode: nil)
+                        }
                         commitCloudDrive(request.source)
                     }
                 )
@@ -534,7 +559,7 @@ struct TVSourceFormView: View {
                     TVEyebrow(
                         text: editing == nil
                             ? PMString("ext.tv.sources.add.step2")
-                            : PMString("ext.tv.sources.editConnection")
+                            : (type.requiresHost ? PMString("ext.tv.sources.editConnection") : String(localized: "edit_source"))
                     )
                     Text(PMString("ext.tv.sources.connectionTitle", type.displayName))
                         .tvFont(.pageTitle).foregroundStyle(TVColor.text)
@@ -662,17 +687,26 @@ struct TVSourceFormView: View {
         store.setSourceSyncsViaICloud(editing.id, syncsViaICloud)
     }
 
-    /// 云盘要填的东西:要么是 API token(Drime),要么是开放平台的 client 凭据
-    /// (内置缺位时,如阿里云盘)。其余都有内置 client,扫码即可,不用填。
+    /// 云盘要填的东西:115 支持 Refresh Token 与 App ID 扫码;Drime 填 API token;
+    /// 其它缺内置密钥的开放平台填 client 凭据。编辑已有网盘时允许只改源名和 iCloud 同步开关。
     @ViewBuilder
     private var cloudCredentialFields: some View {
-        if usesCloudAPIToken {
+        if type == .pan115 {
+            TVPan115AuthFieldsView(
+                state: $pan115Auth,
+                clientID: $cloudClientID,
+                isEditing: editing != nil,
+                hasBuiltInClient: hasBuiltInCloudClient
+            )
+        } else if usesCloudAPIToken {
             TVFormField(
-                label: PMString("ext.tv.sources.form.cloudAPIToken"),
+                label: editing != nil
+                    ? "\(PMString("ext.tv.sources.form.cloudAPIToken")) · \(PMString("ext.tv.sources.form.passwordKeep"))"
+                    : PMString("ext.tv.sources.form.cloudAPIToken"),
                 text: $cloudAPIToken,
                 secure: true
             )
-            Text(PMString("ext.tv.sources.form.cloudAPITokenHint"))
+            Text(editing != nil ? String(localized: "drime_token_edit_hint") : PMString("ext.tv.sources.form.cloudAPITokenHint"))
                 .tvFont(.meta).foregroundStyle(TVColor.textFaint)
         } else if needsCustomCloudClient {
             TVFormField(
@@ -680,15 +714,17 @@ struct TVSourceFormView: View {
                 text: $cloudClientID,
                 mono: true
             )
-            TVFormField(
-                label: PMString("ext.tv.sources.form.cloudClientSecret"),
-                text: $cloudClientSecret,
-                secure: true
-            )
+            if TVPan115AuthFormPolicy.requiresClientSecret(for: type) {
+                TVFormField(
+                    label: PMString("ext.tv.sources.form.cloudClientSecret"),
+                    text: $cloudClientSecret,
+                    secure: true
+                )
+            }
             Text(PMString("ext.tv.sources.form.cloudClientHint"))
                 .tvFont(.meta).foregroundStyle(TVColor.textFaint)
         }
-        if usesCloudDeviceAuth {
+        if type != .pan115, usesCloudDeviceAuth {
             HStack(spacing: 12) {
                 Image(systemName: "qrcode").font(.system(size: 20)).foregroundStyle(TVColor.brand)
                 Text(PMString("ext.tv.sources.form.cloudScanHint"))
@@ -696,7 +732,7 @@ struct TVSourceFormView: View {
             }
             .padding(.top, 4)
         }
-        if type == .googleDrive {
+        if type == .googleDrive, editing == nil {
             let phase = GoogleDriveAccessChangePolicy.phase()
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "calendar.badge.exclamationmark")
@@ -742,6 +778,7 @@ struct TVSourceFormView: View {
             connectionHintText(note)
         }
         connectionHint("source_address_section_footer")
+        TVPalveniConnectSourceField.row(binding: $palveniConnectBinding, sourceType: type)
     }
 
     /// 地址块下面那一排次要动作:添加备用地址、探测进行中(可取消)、探测不通时
@@ -886,7 +923,7 @@ struct TVSourceFormView: View {
                     // 探测期间按钮会变成不可用,焦点会被系统挪走 —— 所以进行中的
                     // 指示必须留在按钮自己身上,和「测试连接」一个样子。
                     Group {
-                        if addressProbe.isProbing { ProgressView().tint(TVColor.brand) }
+                        if addressProbe.isProbing || pan115Auth.isExchanging { ProgressView().tint(TVColor.brand) }
                         else { Text(saveButtonTitle) }
                     }
                         .tvFont(.meta, weight: .bold)
@@ -920,7 +957,13 @@ struct TVSourceFormView: View {
             username = e.username ?? ""
             authType = e.authType
             plexServerIdentifier = e.plexServerIdentifier
+            palveniConnectBinding = e.palveniConnect
             syncsViaICloud = store.sourceSyncsViaICloud(e.id)
+            if type == .pan115 {
+                cloudClientID = BuiltInCloudCredentials.credentials(for: .pan115)?.clientId
+                    ?? TVCredentialStore.credential(for: e, bundle: store.credentialBundle).clientID
+                    ?? ""
+            }
             if supportsAdaptiveConnections {
                 let configuration = e.effectiveConnectionConfiguration
                     ?? SourceConnectionConfiguration()
@@ -964,6 +1007,9 @@ struct TVSourceFormView: View {
             useSsl = prefillUseSsl ?? type.defaultSSL
             portText = String(prefillPort ?? type.defaultPort(useSsl: useSsl))
             name = prefillName ?? type.displayName
+            if type == .pan115 {
+                cloudClientID = BuiltInCloudCredentials.credentials(for: .pan115)?.clientId ?? ""
+            }
             if type == .s3 { s3Region = "us-east-1" }
             if supportsAdaptiveConnections, let prefillHost, !prefillHost.isEmpty {
                 addressRows = [TVSourceAddressRow(
@@ -1337,6 +1383,7 @@ struct TVSourceFormView: View {
             src.synologyConnectionMode = type.usesSynologyConnectionMode ? synologyConnectionMode : nil
             src.fnMusicConnectionMode = type == .fnMusic ? fnMusicConnectionMode : nil
             src = src.projectingPreferredConnectionForLegacy()
+            src = src.applyingPalveniConnectEdit(palveniConnectBinding, original: editing)
         } else if type.requiresHost {
             if type.usesSynologyConnectionMode, synologyConnectionMode == .quickConnect {
                 src.host = SynologyQuickConnectResolver.quickConnectID(from: trimmedHost)
@@ -1365,8 +1412,8 @@ struct TVSourceFormView: View {
             src.username = nil
             src.authType = .apiKey
         } else if type.requiresOAuth {
-            src.username = nil
-            src.authType = .oauth
+            src.username = editing?.username
+            src.authType = editing?.authType ?? .oauth
         } else if showsAuth {
             switch effectiveAuthType {
             case .password, .sshKey:
@@ -1432,10 +1479,36 @@ struct TVSourceFormView: View {
         dismiss()
     }
 
-    /// 云盘:先把 client 凭据 / API token 落进与 iPhone 同一份钥匙串,再决定
-    /// 是弹扫码授权页,还是(123 云盘 / Drime 这种不需要授权页的)直接落库。
+    /// 云盘:先把 client 凭据 / API token / 115 Refresh Token 落进与 iPhone 共用格式的钥匙串,
+    /// 再决定是弹扫码授权页,还是直接落库。
     private func saveCloudDrive(_ src: MusicSource) {
         Task { @MainActor in
+            if type == .pan115, effectivePan115Method == .refreshToken {
+                let trimmed = pan115Auth.refreshToken.trimmingCharacters(in: .whitespacesAndNewlines)
+                if editing != nil, trimmed.isEmpty {
+                    commitCloudDrive(src)
+                    return
+                }
+                guard await TVPan115AuthRunner.exchangeAndPersist(sourceID: src.id, state: $pan115Auth) else {
+                    return
+                }
+                if editing != nil {
+                    store.didSignInAgainOnThisTV(sourceID: src.id, googleDriveAccessMode: nil)
+                }
+                commitCloudDrive(src)
+                return
+            }
+            if editing != nil, type != .pan115 {
+                if type == .drime, !cloudAPIToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    await TVCloudConnectorFactory.stageCredentials(
+                        sourceID: src.id, type: type, apiToken: cloudAPIToken,
+                        clientID: cloudClientID, clientSecret: cloudClientSecret
+                    )
+                    store.didSignInAgainOnThisTV(sourceID: src.id, googleDriveAccessMode: nil)
+                }
+                commitCloudDrive(src)
+                return
+            }
             let client = await TVCloudConnectorFactory.stageCredentials(
                 sourceID: src.id,
                 type: type,
@@ -2068,255 +2141,6 @@ struct TVSourceAddressRowView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-// MARK: - 两步验证(6 格 OTP + 数字键盘)
-
-struct TVOTPEntryView: View {
-    @Environment(TVStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    let source: TVSource
-    /// 验证通过后回调,给调用方接着做下一步(继续浏览目录、重试扫描)。
-    var onVerified: () -> Void = {}
-    var verify: ((String) async -> String?)?
-
-    @State private var code = ""
-    @State private var error: String?
-    @State private var busy = false
-    /// 验证失败后这个界面会自己把输入框清空,好让用户重新输一遍。那次清空不能
-    /// 顺手把刚写上去的失败原因也清掉 —— 否则用户看到的就只是输入框莫名其妙
-    /// 变空,既不知道码错了还是凭据缺了,也不知道为什么没往下走。
-    @State private var keepsErrorOnNextChange = false
-    @FocusState private var fieldFocused: Bool
-
-    private let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "✓"]
-
-    var body: some View {
-        ZStack {
-            TVAmbientBackdrop(tint: TVColor.brand, tint2: TVColor.brandSecondary, strength: 0.45)
-            TVColor.bg.opacity(0.38).ignoresSafeArea()
-            HStack(alignment: .center, spacing: 100) {
-                leftPrompt
-                numberPad
-            }
-            .padding(.horizontal, 120).padding(.vertical, 90)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .onAppear { fieldFocused = true }
-        .onExitCommand { dismiss() }
-    }
-
-    private var leftPrompt: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Image(systemName: "lock.shield.fill").font(.system(size: 30, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 64, height: 64)
-                .background(LinearGradient(colors: [Color(hex: "#4d9a4d"), Color(hex: "#2a6a2a")],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .padding(.bottom, 24)
-            TVEyebrow(text: PMString("ext.tv.otp.title", source.name)).padding(.bottom, 8)
-            Text(PMString("ext.tv.otp.enterCode"))
-                .tvFont(size: 44, weight: .bold, relativeTo: .title)
-                .foregroundStyle(TVColor.text)
-                .padding(.bottom, 16)
-            Text(PMString("ext.tv.otp.body"))
-                .tvFont(.meta).foregroundStyle(TVColor.textMuted)
-                .frame(maxWidth: 520, alignment: .leading).lineSpacing(5).padding(.bottom, 28)
-
-            // 真正的输入框而不是六个只读方格:聚焦时 Apple TV 会推送输入提示到
-            // 已配对的 iPhone,在手机上打字比用遥控器点数字盘快得多。右侧数字盘
-            // 保留给只有遥控器的场景。
-            codeField.padding(.bottom, 18)
-
-            if let error {
-                Text(error).tvFont(.caption).foregroundStyle(TVColor.bad)
-                    .frame(maxWidth: 560, alignment: .leading).lineSpacing(4)
-            } else if busy {
-                HStack(spacing: 12) {
-                    ProgressView().tint(TVColor.brand)
-                    Text(PMString("ext.tv.otp.verifying")).foregroundStyle(TVColor.textFaint)
-                }
-            } else {
-                Text(PMString("ext.tv.otp.iphoneHint"))
-                    .tvFont(.meta).foregroundStyle(TVColor.textGhost)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var codeField: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TVTextFieldBox(mono: true) {
-                TextField("", text: $code)
-                    .keyboardType(.numberPad)
-                    .textContentType(.oneTimeCode)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .accessibilityLabel(Text(PMString("ext.tv.otp.enterCode")))
-                    .focused($fieldFocused)
-                    .onChange(of: code) { _, newValue in
-                        let digits = TVOneTimeCodePolicy.sanitized(newValue)
-                        if digits != newValue {
-                            // 这次赋值会再触发一轮,错误留给那一轮处理。
-                            code = digits
-                            return
-                        }
-                        guard !keepsErrorOnNextChange else {
-                            keepsErrorOnNextChange = false
-                            return
-                        }
-                        error = nil
-                    }
-                    .onSubmit(submit)
-            }
-            .frame(maxWidth: 520, alignment: .leading)
-        }
-    }
-
-    private var numberPad: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(100), spacing: 16), count: 3), spacing: 16) {
-            ForEach(keys, id: \.self) { k in
-                TVFocusButton(radius: 50, accent: k == "✓" ? TVColor.brand : TVColor.focusRing, scale: 1.12, lift: 6,
-                              action: { tap(k) }) { focused in
-                    Text(k)
-                        .font(.system(size: k.count > 1 ? 30 : 40, weight: .semibold))
-                        .foregroundStyle((focused || k == "✓") ? TVColor.onBrand : TVColor.text)
-                        .frame(width: 100, height: 100)
-                        .background((focused || k == "✓") ? TVColor.brand : TVColor.surface,
-                                    in: Circle())
-                }
-                .disabled(k == "✓" && !TVOneTimeCodePolicy.isSubmittable(code))
-            }
-        }
-        .frame(width: 332)
-    }
-
-    private func tap(_ k: String) {
-        error = nil
-        switch k {
-        case "⌫": if !code.isEmpty { code.removeLast() }
-        case "✓": submit()
-        default: code = TVOneTimeCodePolicy.appending(k, to: code)
-        }
-    }
-
-    private func submit() {
-        guard TVOneTimeCodePolicy.isSubmittable(code), !busy else { return }
-        busy = true; error = nil
-        Task {
-            let err: String?
-            if let verify { err = await verify(code) }
-            else { err = await store.login2FA(sourceID: source.id, otp: code) }
-            busy = false
-            if let err {
-                keepsErrorOnNextChange = !code.isEmpty
-                code = ""
-                error = err
-                fieldFocused = true
-            } else {
-                onVerified()
-                dismiss()
-            }
-        }
-    }
-}
-
-/// 一次性验证码的输入规则。抽出来是因为遥控器数字盘与 iPhone 键盘是两条输入
-/// 路径,长度与字符集必须由同一份规则约束,否则手机上能粘进字母或超长串。
-enum TVOneTimeCodePolicy {
-    /// 常见的 NAS / 服务端 OTP 都是 6 位数字;留到 8 位以容纳个别 8 位实现。
-    static let maximumLength = 8
-    static let minimumLength = 4
-
-    /// 只留 ASCII 数字。`Character.isNumber` 还会放过全角数字和其它文字体系的
-    /// 数字,那些直接发给服务端一定不匹配,不如在输入这一步就挡掉。
-    static func sanitized(_ raw: String) -> String {
-        String(raw.filter { $0.isASCII && $0.isNumber }.prefix(maximumLength))
-    }
-
-    static func appending(_ key: String, to code: String) -> String {
-        sanitized(code + key)
-    }
-
-    static func isSubmittable(_ code: String) -> Bool {
-        let digits = sanitized(code)
-        return digits.count >= minimumLength && digits == code
-    }
-}
-
-// MARK: - 回收站
-
-struct TVRecycleBinView: View {
-    @Environment(TVStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ZStack {
-            TVAmbientBackdrop(tint: TVColor.brand, tint2: TVColor.brandSecondary, strength: 0.35)
-            TVColor.bg.opacity(0.38).ignoresSafeArea()
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    TVEyebrow(text: PMString("ext.tv.sources.recycleBin"))
-                    Text(PMString("ext.tv.sources.recycleTitle"))
-                        .tvFont(.pageTitle)
-                        .foregroundStyle(TVColor.text)
-                        .padding(.bottom, 8)
-                    let deleted = store.deletedSources
-                    if deleted.isEmpty {
-                        TVEmptyState(
-                            icon: "trash",
-                            title: PMString("ext.tv.sources.recycleEmpty"),
-                            subtitle: ""
-                        )
-                        .frame(minHeight: 520)
-                    } else {
-                        ForEach(deleted) { s in
-                            TVFocusButton(radius: TVRadius.card, scale: 1.0, lift: 0,
-                                          action: { store.restoreSource(s.id) }) { focused in
-                                HStack(spacing: 18) {
-                                    Image(systemName: s.iconName).font(.system(size: 22, weight: .semibold))
-                                        .foregroundStyle(.white).frame(width: 46, height: 46)
-                                        .background(s.color, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(s.name).tvFont(.rowTitle).foregroundStyle(TVColor.text)
-                                        Text(s.type.uppercased()).tvFont(.meta, design: .monospaced).foregroundStyle(TVColor.textFaint)
-                                    }
-                                    Spacer(minLength: 0)
-                                    Label(PMString("ext.tv.sources.restore"), systemImage: "arrow.uturn.backward")
-                                        .tvFont(.caption, weight: .semibold)
-                                        .foregroundStyle(focused ? TVColor.ok : TVColor.textFaint)
-                                }
-                                .padding(.horizontal, 22).padding(.vertical, 16).frame(maxWidth: .infinity)
-                                .background(focused ? TVColor.surfaceStrong : TVColor.card)
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: 900, alignment: .leading)
-                .padding(.horizontal, 120).padding(.vertical, 80)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-        }
-    }
-}
-
-/// 编辑页里的「通过 iCloud 同步」开关,下面一行说明关掉之后会怎样。
-private struct TVSourceICloudSyncSwitch: View {
-    @Binding var isOn: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TVSwitchRow(icon: isOn ? "icloud" : "icloud.slash",
-                        title: PMString("source_syncs_via_icloud"),
-                        isOn: $isOn)
-            Text(PMString("source_syncs_via_icloud_tv_info"))
-                .tvFont(.meta)
-                .foregroundStyle(TVColor.textFaint)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 720, alignment: .leading)
-        }
-        .padding(.top, 8)
     }
 }
 #endif

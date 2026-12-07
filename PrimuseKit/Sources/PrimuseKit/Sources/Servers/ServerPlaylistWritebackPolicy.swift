@@ -39,6 +39,13 @@ public enum ServerPlaylistWritebackPolicy {
         }
     }
 
+    /// Sources that can take songs back out of a playlist: only the Subsonic
+    /// family (`updatePlaylist` with `songIndexToRemove`). The rest append only,
+    /// so a "keep in sync" link to them never deletes (`PlaylistServerLink`).
+    public static func supportsRemoving(_ sourceType: MusicSourceType) -> Bool {
+        sourceType.isSubsonicFamily
+    }
+
     /// Server playlist ID behind a local mirror of `sourceID`, or nil when the
     /// mirror belongs to another source or is the starred pseudo playlist.
     public static func serverPlaylistID(

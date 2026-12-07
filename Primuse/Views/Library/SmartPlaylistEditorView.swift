@@ -860,8 +860,8 @@ private struct MacSmartRuleRow: View {
     private var macValueControl: some View {
         if rule.field == .isFavorite {
             Menu {
-                Button { rule.value = "true" } label: { Label("smart_value_favorite_yes", systemImage: "heart.fill") }
-                Button { rule.value = "false" } label: { Label("smart_value_favorite_no", systemImage: "heart.slash") }
+                Button { rule.value = "true" } label: { Label("smart_value_favorite_yes", systemImage: LikeSymbolStyle.current.filled) }
+                Button { rule.value = "false" } label: { Label("smart_value_favorite_no", systemImage: LikeSymbolStyle.current.slash) }
             } label: {
                 let isFalse = rule.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "false"
                 MacSmartSelectControl(
@@ -1081,7 +1081,7 @@ private extension SmartPlaylistField {
         case .sourceID: "externaldrive"
         case .playCount: "play.circle"
         case .lastPlayedAt: "clock.arrow.circlepath"
-        case .isFavorite: "heart.fill"
+        case .isFavorite: LikeSymbolStyle.current.filled
         case .isInPlaylist: "music.note.list"
         }
     }
@@ -1118,8 +1118,8 @@ private struct SmartFavoritePicker: View {
             get: { isLikedSelected ? "true" : "false" },
             set: { value = $0 }
         )) {
-            Label("smart_value_favorite_yes", systemImage: "heart.fill").tag("true")
-            Label("smart_value_favorite_no", systemImage: "heart.slash").tag("false")
+            Label("smart_value_favorite_yes", systemImage: LikeSymbolStyle.current.filled).tag("true")
+            Label("smart_value_favorite_no", systemImage: LikeSymbolStyle.current.slash).tag("false")
         } label: {
             EmptyView()
         }

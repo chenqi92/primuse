@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import PrimuseKit
 
 enum TrustedHTTPTransportError: LocalizedError, Equatable {
@@ -859,5 +860,139 @@ private final class BoundedDownloadTaskDelegate: NSObject, URLSessionDataDelegat
             return
         }
         continuation.resume(returning: finalResponse)
+    }
+}
+
+extension TrustedHTTPTransport {
+    static func streamCleartextBody(
+        for rawRequest: URLRequest,
+        timeout: TimeInterval = 600,
+        maximumBodyBytes: Int?,
+        onResponse: @escaping @Sendable (HTTPURLResponse) throws -> Void,
+        onChunk: @escaping @Sendable (Data) throws -> Void
+    ) async throws {
+        try Task.checkCancellation()
+        let request = SourceCustomHeaderStore.shared.normalizing(rawRequest)
+        guard let url = request.url, url.scheme?.lowercased() == "http",
+              let host = url.host, let rawPort = UInt16(exactly: url.port ?? 80),
+              let port = NWEndpoint.Port(rawValue: rawPort) else { throw URLError(.badURL) }
+        if requiresPlainSocket(for: url) { plog("⚠️ Trusted cleartext HTTP stream host=\(try await trustedPublicHTTPHost(for: url))") }
+        let endpoint = NetworkEndpointIdentity(url: url)?.key ?? "\(host):\(rawPort)"
+        let permit = try await HTTPEndpointConnectionGate.shared.acquire(endpoint: endpoint, lane: .media)
+        defer { permit.release() }
+
+        let connection = NWConnection(host: PlainHTTPClient.socketHost(host), port: port, using: .tcp)
+        let queue = DispatchQueue(label: "Primuse.PlainHTTPStream.\(UUID().uuidString)")
+        let box = CleartextStreamBox(maximumBodyBytes: maximumBodyBytes, onResponse: onResponse, onChunk: onChunk)
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                @Sendable func finish(_ result: Result<Void, Error>) {
+                    guard box.markResumed() else { return }
+                    connection.cancel()
+                    continuation.resume(with: result)
+                }
+                queue.asyncAfter(deadline: .now() + max(15, timeout)) { finish(.failure(URLError(.timedOut))) }
+                @Sendable func receiveLoop() {
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, isComplete, error in
+                        if let error { finish(.failure(error)); return }
+                        do {
+                            if let data, !data.isEmpty, try box.consume(data, responseURL: url) {
+                                finish(Result { try box.finalize() }); return
+                            }
+                            if isComplete || data?.isEmpty == true { finish(Result { try box.finalize() }) }
+                            else { receiveLoop() }
+                        } catch { finish(.failure(error)) }
+                    }
+                }
+                connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        do {
+                            let payload = try PlainHTTPClient.buildRequestData(for: request)
+                            connection.send(content: payload, completion: .contentProcessed { err in
+                                if let err { finish(.failure(err)) } else { receiveLoop() }
+                            })
+                        } catch { finish(.failure(error)) }
+                    case .failed(let error): finish(.failure(error))
+                    case .cancelled: finish(.failure(CancellationError()))
+                    default: break
+                    }
+                }
+                connection.start(queue: queue)
+            }
+        } onCancel: { connection.cancel() }
+    }
+}
+
+private final class CleartextStreamBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var didResume = false
+    private var headerBuffer = Data()
+    private var parsedHeader: PlainHTTPClient.ParsedResponseHeader?
+    private var chunkedDecoder: HTTPChunkedBodyDecoder?
+    private var bodyBytes = 0
+    private let maximumBodyBytes: Int?
+    private let onResponse: @Sendable (HTTPURLResponse) throws -> Void
+    private let onChunk: @Sendable (Data) throws -> Void
+
+    init(maximumBodyBytes: Int?, onResponse: @escaping @Sendable (HTTPURLResponse) throws -> Void, onChunk: @escaping @Sendable (Data) throws -> Void) {
+        self.maximumBodyBytes = maximumBodyBytes; self.onResponse = onResponse; self.onChunk = onChunk
+    }
+
+    func markResumed() -> Bool {
+        lock.withLock { guard !didResume else { return false }; didResume = true; return true }
+    }
+
+    func consume(_ data: Data, responseURL: URL) throws -> Bool {
+        try lock.withLock {
+            if parsedHeader == nil {
+                headerBuffer.append(data)
+                guard let range = headerBuffer.range(of: Data("\r\n\r\n".utf8)) else {
+                    guard headerBuffer.count <= 64 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
+                    return false
+                }
+                let parsed = try PlainHTTPClient.parseResponseHeader(Data(headerBuffer[..<range.lowerBound]), for: responseURL)
+                try onResponse(parsed.response)
+                parsedHeader = parsed
+                if parsed.isChunked { chunkedDecoder = HTTPChunkedBodyDecoder() }
+                let rest = Data(headerBuffer[range.upperBound...])
+                headerBuffer.removeAll(keepingCapacity: false)
+                return try appendBody(rest, header: parsed)
+            }
+            return try appendBody(data, header: parsedHeader!)
+        }
+    }
+
+    private func appendBody(_ data: Data, header: PlainHTTPClient.ParsedResponseHeader) throws -> Bool {
+        guard !data.isEmpty else { return false }
+        if var decoder = chunkedDecoder {
+            try decoder.append(data) { decoded in _ = try writeSlice(decoded, header: header) }
+            chunkedDecoder = decoder
+            return decoder.isComplete
+        }
+        return try writeSlice(data, header: header)
+    }
+
+    private func writeSlice(_ data: Data, header: PlainHTTPClient.ParsedResponseHeader) throws -> Bool {
+        let slice = (header.contentLength != nil && !header.isChunked)
+            ? data.prefix(max(0, header.contentLength! - bodyBytes)) : data[...]
+        guard !slice.isEmpty else { return header.contentLength.map { bodyBytes >= $0 } ?? false }
+        if let maximumBodyBytes, bodyBytes + slice.count > maximumBodyBytes { throw URLError(.dataLengthExceedsMaximum) }
+        bodyBytes += slice.count
+        try onChunk(Data(slice))
+        return (!header.isChunked && header.contentLength != nil) ? bodyBytes >= header.contentLength! : false
+    }
+
+    func finalize() throws {
+        try lock.withLock {
+            guard let parsedHeader else { throw URLError(.badServerResponse) }
+            if let cl = parsedHeader.contentLength, !parsedHeader.isChunked, bodyBytes < cl {
+                throw ScraperError.networkError("Truncated HTTP response")
+            }
+            if parsedHeader.isChunked, chunkedDecoder?.isComplete != true {
+                throw ScraperError.networkError("Truncated chunked HTTP response")
+            }
+        }
     }
 }

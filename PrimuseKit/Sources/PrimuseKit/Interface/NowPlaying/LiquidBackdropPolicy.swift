@@ -87,23 +87,31 @@ public struct LiquidBackdropColor: Equatable, Hashable, Sendable {
 public enum MeshBackdropPalettePolicy {
     /// A compact palette for white player controls. Tone each stop separately so a
     /// pale highlight cannot force a black scrim over every other cover color.
+    ///
+    /// 封面的背景调色板按面积重复每种颜色(`LiquidBackdropPalettePolicy.backdropPalette`)。彩色占到四分之一以上时
+    /// 只留彩色;更少时灰调照样占它那几团,一小块彩色不会铺满整屏。和已选颜色相近的那几团跟着用已选的颜色,面积不丢。
     public static func vividPalette(from palette: [LiquidBackdropColor], usesIncreasedContrast: Bool = false) -> [LiquidBackdropColor] {
         let chromatic = palette.filter {
             $0.hsl.saturation >= 0.18 && max($0.red, $0.green, $0.blue) - min($0.red, $0.green, $0.blue) >= 0.07
         }
-        let candidates = chromatic.isEmpty ? palette : chromatic
+        let candidates = chromatic.isEmpty || chromatic.count * 4 < palette.count ? palette : chromatic
         var selected: [LiquidBackdropColor] = []
+        var slots: [LiquidBackdropColor] = []
         for color in candidates {
             let hsl = color.hsl
-            let distinct = !selected.contains { existing in
+            let match = selected.first { existing in
                 let other = existing.hsl
                 let hueDistance = min(abs(hsl.hue - other.hue), 1 - abs(hsl.hue - other.hue))
                 return hueDistance < 0.04 && abs(hsl.lightness - other.lightness) < 0.12
             }
-            if distinct { selected.append(color) }
-            if selected.count == 4 { break }
+            if let match {
+                slots.append(match)
+            } else if selected.count < 4 {
+                selected.append(color)
+                slots.append(color)
+            }
         }
-        return selected.map { color in
+        return slots.map { color in
             let hsl = color.hsl
             let toned = LiquidBackdropColor(hue: hsl.hue, saturation: hsl.saturation,
                                            lightness: min(max(hsl.lightness, 0.20), 0.60))
@@ -180,20 +188,23 @@ public enum MeshBackdropPalettePolicy {
     }
 }
 
-/// 从封面小图里挑出几个代表色:主色、鲜艳色、亮鲜艳、暗鲜艳、柔和色、亮柔和、暗柔和。
-/// 只在换歌、封面变了的时候算一次，Mesh 与流动色彩共用调色板。
+/// 从封面小图里挑出几个代表色:主色、鲜艳色、亮鲜艳、暗鲜艳、柔和色、亮柔和、暗柔和。小面积的点缀色也挑得出来,
+/// 进度条的封面取色用这一组;Mesh 与流动色彩用按面积排、往同一族靠的 `backdropPalette(fromRGB:)`。
+/// 只在换歌、封面变了的时候算一次。
 public enum LiquidBackdropPalettePolicy {
     /// 一块颜色最多这么亮(HSL 明度),免得整屏发白、压不住上面的字。
     public static let maximumLightness = 0.82
     /// 最暗不低于这个,免得在深色背景里看不见。
     public static let minimumLightness = 0.12
 
-    private struct Swatch {
+    struct Swatch {
         var color: LiquidBackdropColor
         var population: Int
         var hue: Double
         var saturation: Double
         var lightness: Double
+        /// 量化格的编号,面积相同时按它排,同一张封面每次挑出的颜色一样。
+        var key: Int
     }
 
     private struct Target {
@@ -222,29 +233,9 @@ public enum LiquidBackdropPalettePolicy {
     /// - Returns: 1…7 个颜色,主色在最前;像素太少时返回空数组。纯色封面保留原色。
     public static func palette(fromRGB pixels: [(UInt8, UInt8, UInt8)], maximumCount: Int = 7) -> [LiquidBackdropColor] {
         guard pixels.count >= 16 else { return [] }
-        // 每通道 4 位量化,同一格取平均。
-        var sums: [Int: (r: Int, g: Int, b: Int, count: Int)] = [:]
-        for (r, g, b) in pixels {
-            let key = (Int(r) >> 4) << 8 | (Int(g) >> 4) << 4 | (Int(b) >> 4)
-            var entry = sums[key] ?? (0, 0, 0, 0)
-            entry.r += Int(r)
-            entry.g += Int(g)
-            entry.b += Int(b)
-            entry.count += 1
-            sums[key] = entry
-        }
-        var swatches = sums.values.map { entry -> Swatch in
-            let color = LiquidBackdropColor(
-                red: Double(entry.r) / Double(entry.count) / 255,
-                green: Double(entry.g) / Double(entry.count) / 255,
-                blue: Double(entry.b) / Double(entry.count) / 255
-            )
-            let hsl = color.hsl
-            return Swatch(color: color, population: entry.count, hue: hsl.hue, saturation: hsl.saturation, lightness: hsl.lightness)
-        }
         // 太零碎的格子(不到千分之五)不算一种颜色。
         let minimumPopulation = max(1, pixels.count / 200)
-        swatches = swatches.filter { $0.population >= minimumPopulation }
+        let swatches = Self.swatches(fromRGB: pixels).filter { $0.population >= minimumPopulation }
         guard let dominant = swatches.max(by: { $0.population < $1.population }) else { return [] }
         let maxPopulation = Double(dominant.population)
         let significant = max(minimumPopulation, pixels.count * 3 / 100)
@@ -296,25 +287,30 @@ public enum LiquidBackdropPalettePolicy {
         return distinct
     }
 
-    /// 底色:前两个颜色混一下,压暗、降一点饱和度,铺在色块下面。
+    /// 底色:前两个颜色混一下,压暗、降一点饱和度,铺在色块下面。深色外观里两个颜色都暗、又带色相时(深色封面)
+    /// 底色跟着提亮一点,整屏是深色调而不是近黑;亮一些的封面和灰色封面照旧。
     public static func baseColor(for palette: [LiquidBackdropColor], isLight: Bool) -> LiquidBackdropColor {
         guard let first = palette.first else {
             return isLight ? LiquidBackdropColor(red: 0.96, green: 0.96, blue: 0.97) : LiquidBackdropColor(red: 0.05, green: 0.05, blue: 0.06)
         }
-        let mixed = palette.count > 1 ? first.mixed(with: palette[1], amount: 0.5) : first
-        let hsl = mixed.hsl
-        return isLight
-            ? LiquidBackdropColor(hue: hsl.hue, saturation: min(hsl.saturation, 0.35), lightness: 0.9)
-            : LiquidBackdropColor(hue: hsl.hue, saturation: min(hsl.saturation, 0.7), lightness: 0.14)
+        let second = palette.count > 1 ? palette[1] : first
+        let hsl = first.mixed(with: second, amount: 0.5).hsl
+        guard !isLight else {
+            return LiquidBackdropColor(hue: hsl.hue, saturation: min(hsl.saturation, 0.35), lightness: 0.9)
+        }
+        let saturation = min(hsl.saturation, 0.7)
+        let darkness = 1 - smoothstep(0.25...0.45, max(first.hsl.lightness, second.hsl.lightness))
+        let lift = (darkFloor(forSaturation: saturation) - minimumLightness) / 2 * darkness
+        return LiquidBackdropColor(hue: hsl.hue, saturation: saturation, lightness: 0.14 + lift)
     }
 
-    /// 七团色块各用哪个颜色:颜色不够七个时循环取用。
+    /// 七团色块各用哪个颜色:颜色不够七个时循环取用。封面的 `backdropPalette` 正好七个,一一对应。
     public static func blobColors(for palette: [LiquidBackdropColor], count: Int = LiquidBackdropMotion.blobCount) -> [LiquidBackdropColor] {
         guard !palette.isEmpty else { return [] }
         return (0..<count).map { palette[$0 % palette.count] }
     }
 
-    private static func isChromatic(_ swatch: Swatch) -> Bool {
+    static func isChromatic(_ swatch: Swatch) -> Bool {
         let chroma = max(swatch.color.red, swatch.color.green, swatch.color.blue)
             - min(swatch.color.red, swatch.color.green, swatch.color.blue)
         return swatch.saturation >= 0.16 && chroma >= 0.05
@@ -327,7 +323,7 @@ public enum LiquidBackdropPalettePolicy {
         return saturation * 0.30 + lightness * 0.36 + population * 0.34
     }
 
-    private static func isSimilar(_ lhs: Swatch, _ rhs: Swatch) -> Bool {
+    static func isSimilar(_ lhs: Swatch, _ rhs: Swatch) -> Bool {
         // 两个都带明显色度但色相明显不同（如暗橄榄绿 vs 暗棕色）时，即使在暗部 RGB 距离小也不应合并。
         if isChromatic(lhs), isChromatic(rhs) {
             let hueDistance = min(abs(lhs.hue - rhs.hue), 1 - abs(lhs.hue - rhs.hue))

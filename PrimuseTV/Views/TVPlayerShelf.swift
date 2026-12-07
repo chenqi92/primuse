@@ -40,7 +40,7 @@ enum TVPlayerShelfTab: String, CaseIterable, Identifiable, Hashable {
         case .albums: return "square.grid.2x2"
         case .artists: return "person.2"
         case .recent: return "clock.arrow.circlepath"
-        case .liked: return "heart"
+        case .liked: return LikeSymbolStyle.current.outline
         }
     }
 

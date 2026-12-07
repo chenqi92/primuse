@@ -1453,26 +1453,26 @@ final class LibraryPortableArtworkTests: XCTestCase {
                     _ = await library.persistNowAndWait()
                     try await Task.sleep(for: .milliseconds(300))
                 }
-                host.view.layoutIfNeeded()
-                let rendered = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
-                    host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+                let expected = (hasIntro ? summary : String(localized: "library_insight_add")).replacingOccurrences(of: " ", with: "")
+                var rendered = UIImage(), lines: [VNRecognizedTextObservation] = [] // 专辑与头像在后台读:截到两段字都认得出为止
+                func line(_ text: String) -> VNRecognizedTextObservation? { lines.first {
+                    $0.topCandidates(1).first?.string.replacingOccurrences(of: " ", with: "").localizedCaseInsensitiveContains(text) == true } }
+                for _ in 0..<20 where line(expected) == nil || line("TintAlbum") == nil {
+                    try await Task.sleep(for: .milliseconds(250))
+                    host.view.layoutIfNeeded()
+                    rendered = UIGraphicsImageRenderer(bounds: host.view.bounds)
+                        .image { _ in host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true) }
+                    let request = VNRecognizeTextRequest()
+                    request.recognitionLanguages = ["zh-Hans", "en-US"]
+                    try VNImageRequestHandler(cgImage: XCTUnwrap(rendered.cgImage)).perform([request])
+                    lines = request.results ?? []
                 }
                 let attachment = XCTAttachment(image: rendered)
                 attachment.name = "artist-intro-\(synopsisLayout == .compact ? "landscape" : "portrait")-\(hasIntro ? "saved" : "empty")"
                 attachment.lifetime = .keepAlways
                 add(attachment)
-                let request = VNRecognizeTextRequest()
-                request.recognitionLanguages = ["zh-Hans", "en-US"]
-                try VNImageRequestHandler(cgImage: XCTUnwrap(rendered.cgImage)).perform([request])
-                let lines = request.results ?? []
-                let expected = hasIntro ? summary : String(localized: "library_insight_add")
-                let intro = try XCTUnwrap(lines.first {
-                    $0.topCandidates(1).first?.string.replacingOccurrences(of: " ", with: "")
-                        .localizedCaseInsensitiveContains(expected.replacingOccurrences(of: " ", with: "")) == true
-                }, "The intro or its add entry must be readable without scrolling")
-                let release = try XCTUnwrap(lines.first {
-                    $0.topCandidates(1).first?.string.contains("Tint Album") == true
-                }, "The latest release must remain below the intro")
+                let intro = try XCTUnwrap(line(expected), "The intro or its add entry must be readable without scrolling")
+                let release = try XCTUnwrap(line("TintAlbum"), "The latest release must remain below the intro")
                 XCTAssertGreaterThan(intro.boundingBox.minY, release.boundingBox.maxY)
             }
             return

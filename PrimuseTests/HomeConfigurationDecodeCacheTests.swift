@@ -1,0 +1,32 @@
+import PrimuseKit
+import XCTest
+@testable import Primuse
+
+/// 首页几份设置的解码缓存：给的与直接解的一样，存档一变就换成新解出来的。
+@MainActor
+final class HomeConfigurationDecodeCacheTests: XCTestCase {
+    func testFilterBarMatchesDirectDecodingAndFollowsChanges() {
+        let reordered = HomeFilterBarConfiguration(order: [.radio, .music, .spokenWord, .podcast, .ambient], hidden: [.podcast])
+            .encoded()
+        for raw in ["", reordered, "", "not json", reordered] {
+            XCTAssertEqual(HomeConfigurationDecodeCache.filterBar(raw), HomeFilterBarConfiguration.decode(raw))
+        }
+    }
+
+    func testSectionLayoutMatchesDirectDecodingAndFollowsChanges() {
+        let grid = #"{"rows":{},"columns":{},"itemCounts":{"audiobooks":10},"coverSizes":{},"styles":{"forYou":"list"}}"#
+        for raw in ["", grid, grid, "", "{"] {
+            XCTAssertEqual(HomeConfigurationDecodeCache.sectionLayout(raw), HomeSectionLayoutConfiguration.decode(raw))
+        }
+        XCTAssertEqual(HomeConfigurationDecodeCache.sectionLayout(grid).style(for: .forYou), .list)
+    }
+
+    func testSectionOrderMatchesDirectDecodingAndFollowsChanges() {
+        let moved = HomeSectionConfiguration.encode([.folders, .forYou])
+        for raw in ["", moved, "", moved] {
+            XCTAssertEqual(HomeConfigurationDecodeCache.sectionOrder(raw), HomeSectionConfiguration.decode(raw))
+        }
+        let order = HomeConfigurationDecodeCache.sectionOrder(moved)
+        XCTAssertLessThan(order.firstIndex(of: .folders) ?? .max, order.firstIndex(of: .forYou) ?? .max)
+    }
+}

@@ -485,6 +485,8 @@ public enum ManualSkipCrossfadePolicy {
         /// A complete file is on this device, so no network sits between the
         /// tap and the first decoded buffer.
         public var neighbourHasLocalAudio: Bool
+        /// A standby range stream has already decoded the neighbour's opening.
+        public var neighbourHasPreparedStream: Bool
 
         public init(
             crossfadeIsEnabled: Bool,
@@ -493,7 +495,8 @@ public enum ManualSkipCrossfadePolicy {
             hasPendingTransportWork: Bool,
             neighbourIsCurrentSong: Bool,
             neighbourBypassesContinuousAudio: Bool,
-            neighbourHasLocalAudio: Bool
+            neighbourHasLocalAudio: Bool,
+            neighbourHasPreparedStream: Bool = false
         ) {
             self.crossfadeIsEnabled = crossfadeIsEnabled
             self.localEngineIsRendering = localEngineIsRendering
@@ -502,6 +505,7 @@ public enum ManualSkipCrossfadePolicy {
             self.neighbourIsCurrentSong = neighbourIsCurrentSong
             self.neighbourBypassesContinuousAudio = neighbourBypassesContinuousAudio
             self.neighbourHasLocalAudio = neighbourHasLocalAudio
+            self.neighbourHasPreparedStream = neighbourHasPreparedStream
         }
     }
 
@@ -512,7 +516,7 @@ public enum ManualSkipCrossfadePolicy {
             && !conditions.hasPendingTransportWork
             && !conditions.neighbourIsCurrentSong
             && !conditions.neighbourBypassesContinuousAudio
-            && conditions.neighbourHasLocalAudio
+            && (conditions.neighbourHasLocalAudio || conditions.neighbourHasPreparedStream)
     }
 
     public enum Outcome: Equatable, Sendable {
@@ -537,5 +541,39 @@ public enum ManualSkipCrossfadePolicy {
         if lastCommittedAttemptID == attemptID { return .committed }
         if lastFailedAttemptID == attemptID { return .failed }
         return .superseded
+    }
+}
+
+/// Admission rules for crossfading into a range-streamed track (`.cloudStream`
+/// or `.httpStream`) when no complete cached file is on disk yet.
+public enum StreamCrossfadeAdmissionPolicy {
+    public static func allowsRangeStream(
+        isSameSongAsCurrent: Bool,
+        format: AudioFormat,
+        fileSize: Int64,
+        requiresCompleteLocalFile: Bool,
+        isDiscImageOrStreamDescriptor: Bool,
+        prefersSystemAudioPlayer: Bool,
+        remoteWAVProbe: RemoteWAVPlaybackPolicy.ProbeOutcome?
+    ) -> Bool {
+        guard !isSameSongAsCurrent,
+              fileSize > 0,
+              !requiresCompleteLocalFile,
+              !isDiscImageOrStreamDescriptor,
+              !prefersSystemAudioPlayer else {
+            return false
+        }
+        switch format {
+        case .dsf, .dff, .sacdISO:
+            return false
+        case .wav:
+            guard let remoteWAVProbe else { return false }
+            return !RemoteWAVPlaybackPolicy.requiresCompleteFile(
+                persistedFormat: format,
+                probeOutcome: remoteWAVProbe
+            )
+        default:
+            return true
+        }
     }
 }

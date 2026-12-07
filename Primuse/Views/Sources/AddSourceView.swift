@@ -94,22 +94,15 @@ struct AddSourceView: View {
     @State private var plexSignIn = PlexAccountSignInModel()
     @State private var plexServerIdentifier: String?
     @State private var plexAccountToken = ""
-    /// 按库选「音乐 / 有声 / 不同步」(Jellyfin / Emby / Plex 这类按库组织的服务器,
-    /// 编辑已有源时才有连接器能列出库)。
-    @State private var serverLibraries: [ServerLibraryDescriptor] = []
-    @State private var serverLibraryChoices: [String: ServerLibraryChoice] = [:]
-    /// 打开时各库的选择,保存时比较哪些改过。
-    @State private var initialServerLibraryChoices: [String: ServerLibraryChoice] = [:]
-    @State private var serverLibrariesLoad: ServerLibrariesLoadState = .idle
-    @State private var wholeSourceKind: ListeningContentKind = .music
-    @State private var initialWholeSourceKind: ListeningContentKind = .music
-    @State private var initialWholeSourceStored: ListeningContentKind?
+    /// 编辑已有源时的「内容类型」:整源一行,按库组织的服务器有多个库时再按库各一行。
+    @State private var contentType = SourceContentTypeModel()
     /// 这个源在这台设备上是否经 iCloud 同步。编辑已有的、能跨设备同步的源时才显示;
     /// 保存时生效(关掉在写凭据之前,打开在保存之后)。
     @State private var syncsViaICloud = true
     @State private var addressRows: [SourceAddressRow] = [SourceAddressRow()]
     @State private var selectedAddressRowID: UUID?
     @State private var resolvedConfiguration: SourceConnectionConfiguration?
+    @State private var palveniConnectBinding: PalveniConnectBinding?
     /// 打开编辑页时回显出来的那一份。地址、手填端口、手选协议都没动过就不探测:
     /// 离线改个名字、换个密码不该因为服务器此刻不在线而失败。
     @State private var addressBaseline: [SourceAddressFormPolicy.AddressDraft]?
@@ -160,13 +153,9 @@ struct AddSourceView: View {
         return MusicSourceCloudSyncPolicy.isEligible(editingSource)
     }
 
-    private var showsServerLibrarySection: Bool {
-        isEditing && sourceType.organizesCatalogByServerLibrary
-    }
-    private var showsWholeSourceContentPicker: Bool {
-        guard isEditing, SpokenWordFolderTag.supportsWholeSourceContentChoice(for: sourceType) else { return false }
-        return !showsServerLibrarySection || initialWholeSourceStored != nil
-            || serverLibrariesLoad == .failed || (serverLibrariesLoad == .loaded && serverLibraries.isEmpty)
+    private var showsContentTypeSection: Bool {
+        isEditing && (SpokenWordFolderTag.supportsWholeSourceContentChoice(for: sourceType)
+            || sourceType.organizesCatalogByServerLibrary)
     }
     private var supportsAdaptiveConnections: Bool { sourceType.supportsAdaptiveConnections }
     private var supportsSSLToggle: Bool {
@@ -761,10 +750,9 @@ struct AddSourceView: View {
             }
         }
 
-        if showsServerLibrarySection {
-            macSection("server_libraries_section") {
-                macServerLibraryRows
-                macInfoRow("server_libraries_footer")
+        if showsContentTypeSection {
+            macSection(contentType.showsLibraryRows ? "server_libraries_section" : nil) {
+                MacSourceContentTypeRows(model: contentType)
             }
         }
 
@@ -783,11 +771,6 @@ struct AddSourceView: View {
             macToggleRow("auto_connect", isOn: $autoConnect)
             if sourceType.supports2FA {
                 macToggleRow("remember_device", isOn: $rememberDevice)
-            }
-            if showsWholeSourceContentPicker {
-                macCustomRow("carplay_content_type") {
-                    wholeSourceContentPicker.labelsHidden().fixedSize()
-                }
             }
             if showsICloudSyncToggle {
                 MacSourceICloudSyncRow(isOn: $syncsViaICloud)
@@ -948,6 +931,9 @@ struct AddSourceView: View {
                 macInfoText(note)
             }
             macInfoRow("source_address_section_footer")
+        }
+        if PalveniConnectSourceBindingSection.isOffered(for: sourceType) {
+            PalveniConnectSourceBindingSection(binding: $palveniConnectBinding, sourceType: sourceType)
         }
     }
 
@@ -1121,202 +1107,13 @@ struct AddSourceView: View {
             Rectangle().fill(PMColor.divider).frame(height: 0.5)
         }
     }
-    @ViewBuilder
-    private var macServerLibraryRows: some View {
-        switch serverLibrariesLoad {
-        case .idle, .loading:
-            macInfoRow("server_libraries_loading")
-        case .failed:
-            macInfoRow("server_libraries_unavailable")
-        case .loaded:
-            if serverLibraries.isEmpty {
-                macInfoRow("server_libraries_empty")
-            } else {
-                ForEach(serverLibraries) { library in
-                    HStack(spacing: 14) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: library.name)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(PMColor.text)
-                            Text(serverLibraryKindCaption(library.kind))
-                                .font(.system(size: 11))
-                                .foregroundStyle(PMColor.textFaint)
-                        }
-                        Spacer(minLength: 20)
-                        serverLibraryChoicePicker(library)
-                            .fixedSize()
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
-                    .overlay(alignment: .top) {
-                        Rectangle().fill(PMColor.divider).frame(height: 0.5)
-                    }
-                }
-            }
-        }
-    }
     #endif
 
-    // MARK: - Server libraries (音乐 / 有声 / 不同步)
+    // MARK: - Content type (整源与各库)
 
-    @ViewBuilder
-    private var serverLibraryRows: some View {
-        switch serverLibrariesLoad {
-        case .idle, .loading:
-            HStack(spacing: 10) {
-                ProgressView()
-                Text("server_libraries_loading")
-                    .foregroundStyle(.secondary)
-            }
-        case .failed:
-            Text("server_libraries_unavailable")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        case .loaded:
-            if serverLibraries.isEmpty {
-                Text("server_libraries_empty")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(serverLibraries) { library in
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: library.name)
-                            Text(serverLibraryKindCaption(library.kind))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 12)
-                        serverLibraryChoicePicker(library)
-                            .fixedSize()
-                    }
-                }
-            }
-        }
-    }
-
-    private var wholeSourceContentPicker: some View {
-        Picker("carplay_content_type", selection: $wholeSourceKind) {
-            Text("listening_space_music").tag(ListeningContentKind.music)
-            Text("listening_space_spoken_word").tag(ListeningContentKind.spokenWord)
-            Text("listening_space_podcast").tag(ListeningContentKind.podcast)
-            if SpokenWordStore.shared.separatesAmbient || wholeSourceKind == .ambient {
-                Text("listening_space_ambient").tag(ListeningContentKind.ambient)
-            }
-        }
-        .pickerStyle(.menu)
-    }
-
-    private func serverLibraryChoicePicker(_ library: ServerLibraryDescriptor) -> some View {
-        Picker("", selection: serverLibraryChoiceBinding(library.id)) {
-            if sourceType.declaredListeningContentKind == nil || serverLibraryChoices[library.id] == .music {
-                Text("library_kind_music").tag(ServerLibraryChoice.music)
-            }
-            Text("library_kind_spoken_word").tag(ServerLibraryChoice.spokenWord)
-            Text("listening_space_podcast").tag(ServerLibraryChoice.podcast)
-            if (sourceType.declaredListeningContentKind == nil && SpokenWordStore.shared.separatesAmbient)
-                || serverLibraryChoices[library.id] == .ambient {
-                Text("listening_space_ambient").tag(ServerLibraryChoice.ambient)
-            }
-            Text("library_kind_excluded").tag(ServerLibraryChoice.excluded)
-        }
-        .labelsHidden()
-        .pickerStyle(.menu)
-    }
-
-    private func serverLibraryChoiceBinding(_ libraryID: String) -> Binding<ServerLibraryChoice> {
-        Binding(
-            get: { serverLibraryChoices[libraryID] ?? .music },
-            set: { serverLibraryChoices[libraryID] = $0 }
-        )
-    }
-
-    private func serverLibraryKindCaption(_ kind: ServerLibraryContentKind) -> LocalizedStringKey {
-        switch kind {
-        case .music: return "library_kind_caption_music"
-        case .mixed: return "library_kind_caption_mixed"
-        case .audiobooks: return "library_kind_caption_audiobooks"
-        case .podcasts: return "library_kind_caption_podcasts"
-        case .other: return "library_kind_caption_other"
-        }
-    }
-
-    /// 编辑已有源时问服务器有哪些库,再按已存的标签和排除项填好每一行的选择。
     private func loadServerLibrariesIfNeeded() async {
-        guard showsServerLibrarySection, let editingSource, serverLibrariesLoad == .idle else { return }
-        serverLibrariesLoad = .loading
-        do {
-            let libraries = try await sourceManager.fetchServerLibraries(for: editingSource)
-            let store = SpokenWordStore.shared
-            let excluded = Set(editingSource.excludedServerLibraryIDs)
-            var choices: [String: ServerLibraryChoice] = [:]
-            for library in libraries {
-                choices[library.id] = ServerLibraryChoice.initialChoice(
-                    for: library,
-                    sourceType: sourceType,
-                    isExcluded: excluded.contains(library.id),
-                    storedKind: store.libraryKind(sourceID: editingSource.id, libraryID: library.id),
-                    hasExplicitDecision: store.hasSpokenWordLibraryDecision(sourceID: editingSource.id, libraryID: library.id),
-                    hasExplicitPodcastDecision: store.hasExplicitPodcastLibraryDecision(sourceID: editingSource.id, libraryID: library.id)
-                )
-            }
-            serverLibraries = libraries
-            serverLibraryChoices = choices
-            initialServerLibraryChoices = choices
-            serverLibrariesLoad = .loaded
-        } catch {
-            plog("⚠️ Server libraries could not be listed source=\(editingSource.id.prefix(8))… \(error.localizedDescription)")
-            serverLibrariesLoad = .failed
-        }
-    }
-
-    /// 保存时落整源与分库的内容类型标签。
-    private func applySpokenWordChoices(sourceID: String) {
-        let store = SpokenWordStore.shared
-        if showsWholeSourceContentPicker, wholeSourceKind != initialWholeSourceKind {
-            let defaultKind = sourceType.declaredListeningContentKind ?? .music
-            let target: ListeningContentKind? = showsServerLibrarySection && wholeSourceKind == defaultKind
-                ? nil : wholeSourceKind
-            store.setWholeSourceKind(target, sourceID: sourceID)
-        }
-        guard serverLibrariesLoad == .loaded else { return }
-        let whole = store.wholeSourceKind(sourceID: sourceID)
-        for library in serverLibraries {
-            let choice = serverLibraryChoices[library.id] ?? .music
-            guard choice != .excluded else { continue }
-            let existing = store.libraryKind(sourceID: sourceID, libraryID: library.id)
-            let stored = choice.storedLibraryKind(
-                for: library, sourceType: sourceType, existingStoredKind: existing, wholeSourceKind: whole
-            )
-            let marksPodcastDecision = library.kind == .podcasts && choice == .spokenWord
-            if stored != existing || marksPodcastDecision {
-                store.setLibraryKind(stored, sourceID: sourceID, libraryID: library.id, marksPodcastDecision: marksPodcastDecision)
-            }
-        }
-    }
-
-    /// Navidrome 的歌属于哪个库是扫描时按专辑对上的,之前扫进来的歌还没有;改了哪个库
-    /// 算有声就重走一遍,不然选了没反应。改了「不同步」的会因源内容变化自己重扫。
-    private func rescanIfLibraryStampsAreNeeded(_ source: MusicSource) {
-        guard sourceType == .navidrome, isEditing, serverLibrariesLoad == .loaded else { return }
-        let changed = serverLibraries.map(\.id).filter {
-            (serverLibraryChoices[$0] ?? .music) != (initialServerLibraryChoices[$0] ?? .music)
-        }
-        guard !changed.isEmpty,
-              !changed.contains(where: {
-                  serverLibraryChoices[$0] == .excluded || initialServerLibraryChoices[$0] == .excluded
-              }) else { return }
-        Task { @MainActor in
-            let services = AppServices.shared
-            services.scanService.scanSource(
-                source,
-                sourceManager: services.sourceManager,
-                library: services.musicLibrary,
-                sourceStore: services.sourcesStore,
-                scraperService: services.scraperService
-            )
-        }
+        guard let editingSource else { return }
+        await contentType.loadLibrariesIfNeeded(for: editingSource, sourceType: sourceType, sourceManager: sourceManager)
     }
 
     /// Form body extracted so iOS / macOS chrome can share it.
@@ -1480,14 +1277,8 @@ struct AddSourceView: View {
             }
         }
 
-        if showsServerLibrarySection {
-            Section {
-                serverLibraryRows
-            } header: {
-                Text("server_libraries_section")
-            } footer: {
-                Text("server_libraries_footer")
-            }
+        if showsContentTypeSection {
+            SourceContentTypeSection(model: contentType)
         }
 
         Section("advanced") {
@@ -1507,9 +1298,6 @@ struct AddSourceView: View {
             Toggle("auto_connect", isOn: $autoConnect)
             if sourceType.supports2FA {
                 Toggle("remember_device", isOn: $rememberDevice)
-            }
-            if showsWholeSourceContentPicker {
-                wholeSourceContentPicker
             }
             if showsICloudSyncToggle {
                 SourceICloudSyncToggle(isOn: $syncsViaICloud)
@@ -1563,6 +1351,10 @@ struct AddSourceView: View {
             addressActionRows
         } footer: {
             Text("source_address_section_footer")
+        }
+
+        if PalveniConnectSourceBindingSection.isOffered(for: sourceType) {
+            PalveniConnectSourceBindingSection(binding: $palveniConnectBinding, sourceType: sourceType)
         }
     }
 
@@ -1775,10 +1567,7 @@ struct AddSourceView: View {
             username = s.username ?? ""
             basePath = s.basePath ?? ""
             plexServerIdentifier = s.plexServerIdentifier
-            let storedWhole = SpokenWordStore.shared.wholeSourceKind(sourceID: s.id)
-            initialWholeSourceStored = storedWhole
-            wholeSourceKind = storedWhole ?? sourceType.declaredListeningContentKind ?? .music
-            initialWholeSourceKind = wholeSourceKind
+            contentType.prepare(sourceType: sourceType, editingSource: s)
             syncsViaICloud = AppServices.shared.sourcesStore.syncsViaICloud(s.id)
             if supportsAdaptiveConnections {
                 loadAdaptiveConnectionFields(from: s)
@@ -1814,6 +1603,7 @@ struct AddSourceView: View {
             ftpEncryption = s.ftpEncryption ?? .none; nfsVersion = s.nfsVersion ?? .auto
             ftpDataConnectionMode = s.ftpDataConnectionMode ?? .automatic
             editingSourceHasStoredSecret = Self.readStoredSecretExists(for: s.id)
+            palveniConnectBinding = s.palveniConnect
             if let binding = s.fnConnectGateway {
                 gatewayUsername = binding.username
                 switch binding.scope {
@@ -1935,7 +1725,8 @@ struct AddSourceView: View {
             },
             selectedAddressRowID: selectedAddressRowID,
             fnConnectGatewayScope: gatewayAccountMode.rawValue,
-            fnConnectGatewayUsername: gatewayUsername
+            fnConnectGatewayUsername: gatewayUsername,
+            palveniConnect: AddSourceDraft.PalveniConnectChoice(binding: palveniConnectBinding)
         )
     }
 
@@ -2010,6 +1801,9 @@ struct AddSourceView: View {
         }
         if let savedGatewayUsername = draft.fnConnectGatewayUsername {
             gatewayUsername = savedGatewayUsername
+        }
+        if let choice = draft.palveniConnect {
+            palveniConnectBinding = choice.binding
         }
         gatewayPassword = restored.secrets.fnConnectGatewayPassword
         gatewayAccessCode = restored.secrets.fnConnectGatewayAccessCode
@@ -2688,14 +2482,15 @@ struct AddSourceView: View {
             restoredAt: editingSource?.restoredAt,
             cloudAccountID: editingSource?.cloudAccountID,
             plexServerIdentifier: sourceType == .plex ? plexServerIdentifier : nil,
-            excludedServerLibraryIDs: serverLibrariesLoad == .loaded
-                ? serverLibraryChoices.filter { $0.value == .excluded }.keys.sorted()
-                : (editingSource?.excludedServerLibraryIDs ?? []),
+            excludedServerLibraryIDs: contentType.excludedLibraryIDs(fallback: editingSource?.excludedServerLibraryIDs ?? []),
             googleDriveAccessMode: editingSource?.googleDriveAccessMode
         )
         if supportsAdaptiveConnections {
             source = source.projectingPreferredConnectionForLegacy()
         }
+        source = source.applyingPalveniConnectEdit(
+            supportsAdaptiveConnections ? palveniConnectBinding : nil, original: editingSource
+        )
 
         // Validate against the edited address and account before replacing the
         // stored password. The shared flow also handles DSM two-step sign-in.
@@ -2970,13 +2765,13 @@ struct AddSourceView: View {
     }
 
     private func completeSave(_ source: MusicSource) {
-        applySpokenWordChoices(sourceID: source.id)
+        contentType.apply(sourceID: source.id)
         onSave(source)
         // 重新打开放在保存之后:刚存下的这份就是本机最新的,合并时按较新的为准传上去。
         if let editingSource, showsICloudSyncToggle, syncsViaICloud {
             AppServices.shared.sourcesStore.setSyncsViaICloud(true, for: editingSource.id)
         }
-        rescanIfLibraryStampsAreNeeded(source)
+        if isEditing { contentType.rescanIfLibraryStampsAreNeeded(source) }
         // The main Sources flow keeps this sheet alive and replaces the form
         // with the existing connection / OTP / directory UI. Sources whose
         // creation is transactional decide there whether to commit or roll
@@ -3015,73 +2810,6 @@ struct AddSourceView: View {
 struct AddSourceDraftBaseline {
     let draft: AddSourceDraft
     let secrets: AddSourceDraftSecrets
-}
-
-/// 没填完的添加 / 编辑音乐源表单。普通字段进 UserDefaults; 密码、私钥、
-/// FN Connect 访问码只进不同步的本机钥匙串, 表单关掉或草稿过期就一起删掉。
-@MainActor
-enum AddSourceDraftStore {
-    private static let recordKey = "primuse.addSourceDraft.v1"
-    private static let passwordItem = "primuse.addSourceDraft.password"
-    private static let sshKeyItem = "primuse.addSourceDraft.sshKey"
-    private static let accessCodeItem = "primuse.addSourceDraft.fnAccessCode"
-    private static let gatewayPasswordItem = "primuse.addSourceDraft.fnGatewayPassword"
-    private static let gatewayAccessCodeItem = "primuse.addSourceDraft.fnGatewayAccessCode"
-
-    /// 先写记录再写密钥, 清除时反过来: 有密钥就一定有记录, 清除只看记录在不在,
-    /// 不用每次关表单都去敲三次钥匙串。
-    static func save(_ draft: AddSourceDraft, secrets: AddSourceDraftSecrets, now: Date = Date()) {
-        guard let data = AddSourceDraftPolicy.encode(draft, savedAt: now) else { return }
-        UserDefaults.standard.set(data, forKey: recordKey)
-        storeSecret(secrets.password, item: passwordItem)
-        storeSecret(secrets.sshKey, item: sshKeyItem)
-        storeSecret(secrets.fnConnectAccessCode, item: accessCodeItem)
-        storeSecret(secrets.fnConnectGatewayPassword, item: gatewayPasswordItem)
-        storeSecret(secrets.fnConnectGatewayAccessCode, item: gatewayAccessCodeItem)
-    }
-
-    /// 还值得接着填的那份; 过期或读不出来的当场连密钥一起删掉。
-    static func restorable(now: Date = Date()) -> AddSourceDraftRestoration.Pending? {
-        guard let data = UserDefaults.standard.data(forKey: recordKey) else { return nil }
-        guard let draft = AddSourceDraftPolicy.restorableDraft(from: data, now: now),
-              MusicSourceType(rawValue: draft.sourceType) != nil else {
-            clear()
-            return nil
-        }
-        return AddSourceDraftRestoration.Pending(
-            draft: draft,
-            secrets: AddSourceDraftSecrets(
-                password: readSecret(passwordItem),
-                sshKey: readSecret(sshKeyItem),
-                fnConnectAccessCode: readSecret(accessCodeItem),
-                fnConnectGatewayPassword: readSecret(gatewayPasswordItem),
-                fnConnectGatewayAccessCode: readSecret(gatewayAccessCodeItem)
-            )
-        )
-    }
-
-    static func clear() {
-        guard UserDefaults.standard.object(forKey: recordKey) != nil else { return }
-        for item in [passwordItem, sshKeyItem, accessCodeItem, gatewayPasswordItem, gatewayAccessCodeItem] {
-            _ = KeychainService.deletePassword(for: item)
-        }
-        UserDefaults.standard.removeObject(forKey: recordKey)
-    }
-
-    private static func storeSecret(_ value: String, item: String) {
-        if value.isEmpty {
-            _ = KeychainService.deletePassword(for: item)
-        } else {
-            KeychainService.setLocalOnlyPassword(value, for: item)
-        }
-    }
-
-    private static func readSecret(_ item: String) -> String {
-        if case .found(let value) = KeychainService.localOnlyPasswordLookup(for: item) {
-            return value
-        }
-        return ""
-    }
 }
 
 /// 启动时把上次没填完的表单交给「设置 › 音乐源」: 新建的经选类型页直接打开

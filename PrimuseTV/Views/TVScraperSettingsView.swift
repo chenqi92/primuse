@@ -83,6 +83,15 @@ struct TVScraperSettingsView: View {
                     set: { settings.autoFetchOnlineLyrics = $0 }
                 )
             )
+            TVAIDivider()
+            TVAIToggleRow(
+                icon: "person.text.rectangle",
+                title: String(localized: "artist_profile_setting_title"),
+                isOn: Binding(
+                    get: { settings.artistProfilesEnabled },
+                    set: { settings.artistProfilesEnabled = $0 }
+                )
+            )
         }
     }
 
@@ -204,6 +213,10 @@ struct TVScraperSettingsView: View {
            LyricsAPIServerSettings.load().servers.isEmpty {
             return String(localized: "tv_scrape_lyrics_server_unset")
         }
+        if source.type == .openSubsonic,
+           !OpenSubsonicScraperTargetResolver.hasUsableTargets() {
+            return String(localized: "tv_scrape_lyrics_server_unset")
+        }
         var capabilities: [String] = []
         if source.type.supportsMetadata { capabilities.append(String(localized: "metadata")) }
         if source.type.supportsCover { capabilities.append(String(localized: "cover")) }
@@ -232,6 +245,7 @@ struct TVScraperSettingsView: View {
             TVAIDivider()
             Text(String(localized: "tv_scrape_order_hint")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
             Text(String(localized: "auto_online_lyrics_footer")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
+            Text(String(localized: "artist_profile_setting_footer")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
             Text(String(localized: "tv_scrape_local_only_note")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
             Text(String(localized: "tv_scrape_phone_only_note")).tvFont(.meta).foregroundStyle(TVColor.textFaint)
         }

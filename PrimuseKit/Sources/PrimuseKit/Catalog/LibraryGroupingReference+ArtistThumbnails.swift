@@ -81,7 +81,7 @@ extension LibraryGroupingReference {
         }
 
         private mutating func artistNames(for song: Song) -> [String] {
-            let key = DerivedIDMemo.ArtistNames(artistName: song.artistName, sourceArtistNames: song.sourceArtistNames)
+            let key = DerivedIDMemo.ArtistNames(song)
             if let names = namesByFields[key] { return names }
             let names = LibraryGroupingReference.resolvedArtistNames(
                 for: song, configuration: configuration, unknownArtist: unknownArtist

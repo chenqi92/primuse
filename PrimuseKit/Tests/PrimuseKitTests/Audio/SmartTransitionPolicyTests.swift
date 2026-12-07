@@ -338,6 +338,46 @@ struct SmartTransitionPolicyTests {
         #expect(!ManualSkipCrossfadePolicy.isEligible(manualSkipConditions { $0.neighbourIsCurrentSong = true }))
         #expect(!ManualSkipCrossfadePolicy.isEligible(manualSkipConditions { $0.neighbourBypassesContinuousAudio = true }))
         #expect(!ManualSkipCrossfadePolicy.isEligible(manualSkipConditions { $0.neighbourHasLocalAudio = false }))
+        #expect(ManualSkipCrossfadePolicy.isEligible(manualSkipConditions {
+            $0.neighbourHasLocalAudio = false
+            $0.neighbourHasPreparedStream = true
+        }))
+    }
+
+    @Test("Range-streamed neighbours enter crossfade only when safe for the local audio engine")
+    func streamCrossfadeAdmission() {
+        func allows(
+            sameSong: Bool = false,
+            format: AudioFormat = .flac,
+            fileSize: Int64 = 24_000_000,
+            requiresComplete: Bool = false,
+            discOrDescriptor: Bool = false,
+            systemPlayer: Bool = false,
+            wavProbe: RemoteWAVPlaybackPolicy.ProbeOutcome? = nil
+        ) -> Bool {
+            StreamCrossfadeAdmissionPolicy.allowsRangeStream(
+                isSameSongAsCurrent: sameSong,
+                format: format,
+                fileSize: fileSize,
+                requiresCompleteLocalFile: requiresComplete,
+                isDiscImageOrStreamDescriptor: discOrDescriptor,
+                prefersSystemAudioPlayer: systemPlayer,
+                remoteWAVProbe: wavProbe
+            )
+        }
+        #expect(allows(format: .flac))
+        #expect(allows(format: .mp3))
+        #expect(allows(format: .m4a))
+        #expect(allows(format: .wav, wavProbe: .pcm))
+        #expect(!allows(format: .wav, wavProbe: nil))
+        #expect(!allows(format: .wav, wavProbe: .dts))
+        #expect(!allows(format: .wav, wavProbe: .unavailable))
+        #expect(!allows(format: .dsf))
+        #expect(!allows(sameSong: true))
+        #expect(!allows(fileSize: 0))
+        #expect(!allows(requiresComplete: true))
+        #expect(!allows(discOrDescriptor: true))
+        #expect(!allows(systemPlayer: true))
     }
 
     @Test("A manual skip stays short and never waits on the network")

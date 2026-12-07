@@ -251,21 +251,23 @@
 "ext.tv.sources.eyebrow"                   = "音乐源";
 "ext.tv.sources.title"                     = "音乐源 · %d 个";
 "ext.tv.sources.emptyTitle"                = "还没有音乐源";
-"ext.tv.sources.emptyBody"                 = "扫右侧二维码，可通过同一局域网从 iPhone 安全传入完整曲库、音乐源和所需凭据；SMB、飞牛音乐和道理鱼也可直接在 Apple TV 添加并扫描。";
+"ext.tv.sources.emptyBody"                 = "可以直接在这台 Apple TV 上添加 NAS、媒体服务器或网盘，多数网盘用手机扫码登录；也可以用 iPhone 扫右侧二维码，把曲库、音乐源和登录信息一起传过来。";
 "ext.tv.sources.addSource"                 = "添加音乐源";
 "ext.tv.sources.removeTitle"               = "删除音乐源?";
 "ext.tv.sources.remove"                    = "删除";
 "ext.tv.sources.cancel"                    = "取消";
-"ext.tv.sources.removeBody"                = "「%@」将从 Apple TV 移除。它在 iPhone / Mac 上仍是权威方,彻底删除请在手机/电脑上操作。";
+"ext.tv.sources.removeBody"                = "「%@」会从这台 Apple TV 上移除，放进「最近删除」，随时可以恢复；iPhone 和 Mac 上的这个音乐源不受影响。";
 "ext.tv.sources.testConnection"            = "测试连接";
 "ext.tv.sources.ok"                        = "好";
 "ext.tv.sources.scanTitle"                 = "从 iPhone 传入曲库";
 "ext.tv.sources.scanBody1"                 = "用 iPhone 扫码，可通过同一局域网把 Primuse 当前的完整曲库、音乐源和所需凭据加密传到这台 Apple TV。";
-"ext.tv.sources.scanBody2"                 = "云盘和多数媒体服务器等 Apple TV 无法自行扫描的来源，需先在 iPhone 或 Mac 完成添加与扫描，再传入或同步完整曲库。";
+"ext.tv.sources.scanBody2"                 = "不传也可以：NAS、媒体服务器和网盘都能在这台 Apple TV 上直接添加，多数网盘用手机扫码登录。";
 "ext.tv.sources.typeSongs"                 = "%1$@ · %2$@ 首";
 "ext.tv.sources.enable"                    = "启用";
 "ext.tv.sources.disable"                   = "停用";
 "ext.tv.sources.enterCredentials"          = "输入登录凭据";
+"ext.tv.sources.signInAgain" = "重新登录";
+"ext.tv.sources.signInAgainBody" = "这台 Apple TV 会用新的登录信息单独连这个网盘，曲库、扫描目录和播放记录都保留，iPhone 和 Mac 上的登录不受影响。";
 "ext.tv.sources.removeFromTV"              = "从 Apple TV 移除";
 "ext.tv.sources.tag.noCredentials"         = "缺凭据";
 "ext.tv.sources.tag.needsRelay"            = "需 iPhone 中继";
@@ -284,13 +286,13 @@
 "ext.tv.sources.cred.clearLocal"           = "清除本地凭据";
 
 // tvOS — Components
-"ext.tv.components.emptySubtitle"          = "在 iPhone / Mac 上同步曲库后,这里会显示你的音乐";
+"ext.tv.components.emptySubtitle"          = "在音乐源页添加音乐源，或从 iPhone / Mac 同步曲库后，这里会显示你的音乐";
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "「%@」类型暂不支持在 Apple TV 直接播放(仅手机 / 电脑)";
-"ext.tv.playback.missingCredential"        = "缺少「%@」的登录凭据 —— 请确认手机已登录且开启 iCloud 钥匙串";
+"ext.tv.playback.missingCredential"        = "缺少「%@」的登录信息：在「音乐源」页长按它重新登录，或用 iPhone 扫码直传";
 "ext.tv.playback.songNotFound"             = "曲库中找不到这首歌";
-"ext.tv.playback.authFailed"               = "鉴权失败,请在手机上重新登录该音乐源";
+"ext.tv.playback.authFailed"               = "登录已失效：在「音乐源」页长按这个音乐源，重新登录或编辑连接";
 "ext.tv.playback.httpError"                = "服务器返回 HTTP %d";
 "ext.tv.playback.cannotBuildURL"           = "无法构造播放地址";
 "ext.tv.playback.relayUnavailable"         = "此来源需经 iPhone 中继播放——请在手机上保持 Primuse 打开、与 Apple TV 同一局域网";
@@ -314,7 +316,7 @@
 "ext.tv.topShelf.library"                  = "资料库";
 "ext.tv.test.resultBody"                   = "「%1$@」\n%2$@";
 "ext.tv.sources.addOnTV"                  = "在 Apple TV 上手动添加";
-"ext.tv.sources.recycleBin"               = "回收站";
+"ext.tv.sources.recycleBin"               = "最近删除";
 "ext.tv.sources.confirmCode"              = "确认码";
 "ext.tv.sources.confirmCodeHint"          = "请确认手机上显示相同短码后再发送。";
 "ext.tv.sources.editConnection"           = "编辑连接";
@@ -469,7 +471,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "这个电台已不在列表里。";
 "ext.tv.radio.stationCount.one" = "1 个电台";
 "ext.tv.radio.playlistCleartext" = "这个电台的播放清单链接是明文 HTTP，没有得到允许，Apple TV 没有读取。可以重新播放并选择允许，或改用直接的流地址或 https 链接。";
-"ext.tv.home.emptyWithRadio" = "在 iPhone / Mac 上同步曲库后，这里会显示你的音乐；也可以直接添加网络电台。";
+"ext.tv.home.emptyWithRadio" = "在音乐源页添加音乐源，或从 iPhone / Mac 同步曲库后，这里会显示你的音乐；也可以直接添加网络电台。";
 
 // MARK: - 音源标签与本地化运行时错误
 "src.category.protocol" = "协议";
@@ -537,10 +539,10 @@
 "ext.tv.error.fnMusicRange" = "飞牛音乐 Range 响应无效：%@";
 "ext.tv.sources.add.step1" = "添加音源 · 第 1 步";
 "ext.tv.sources.chooseType" = "选择服务类型";
-"ext.tv.sources.chooseTypeBody" = "Apple TV 可直接为 SMB、飞牛音乐和道理鱼建立曲库；其他服务需先在 iPhone 或 Mac 完成添加与扫描";
+"ext.tv.sources.chooseTypeBody" = "NAS、媒体服务器和网盘都能直接在 Apple TV 上添加并扫描；网盘按提示用手机扫码或填写令牌登录。";
 "ext.tv.sources.discovered" = "在本地网络发现";
 "ext.tv.sources.allTypes" = "全部类型";
-"ext.tv.sources.chooseTypeFooter" = "◯ 按 Menu 返回 · 此处只可选择 Apple TV 能在本机扫描的来源";
+"ext.tv.sources.chooseTypeFooter" = "◯ 按 Menu 返回";
 "ext.tv.sources.form.share" = "共享名";
 "ext.tv.sources.form.exportPath" = "导出路径";
 "ext.tv.sources.form.basePath" = "基础路径（可选）";
@@ -565,6 +567,10 @@
 "ext.tv.sources.recycleTitle" = "最近删除";
 "ext.tv.sources.recycleEmpty" = "没有最近删除的音乐源。";
 "ext.tv.sources.restore" = "恢复";
+"ext.tv.sources.recycleExplanation" = "在这台 Apple TV 上移除的音乐源，和在其他设备上删除后同步过来的音乐源，都会先放在这里。按一下就能恢复。";
+"ext.tv.sources.recycleRemovedHere" = "在这台 Apple TV 上移除";
+"ext.tv.sources.recycleDeletedElsewhere" = "在其他设备上删除";
+"ext.tv.sources.clearAllMessage" = "将从这台 Apple TV 永久清除 %d 个音乐源及其在这台 Apple TV 上的歌曲和登录信息，此操作无法撤销。不会删除来源里的原始媒体，也不影响 iPhone 和 Mac。";
 "ext.tv.search.clear" = "清除";
 "ext.tv.scan.fullLibrary" = "%@ · 完整曲库";
 "ext.tv.scan.serverCatalogTitle" = "扫描服务器音乐曲库";
@@ -642,6 +648,7 @@
 "source_connection_remote_optional" = "外网访问（可选）";
 "source_connection_remote_method" = "外网方式";
 "source_connection_public_direct" = "公网直连";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "公网地址或反向代理 URL";
 "source_connection_public_port" = "公网端口";
 "source_connection_public_hint" = "公网地址与反向代理属于同一种直连方式，可使用独立端口和路径前缀。";
@@ -1144,3 +1151,11 @@
 "server_identity_diag_first_use" = "第一次连接这个地址，登录成功后 Primuse 会记住这台服务器。";
 "server_identity_diag_match" = "和之前连接的是同一台服务器。";
 "server_identity_diag_mismatch_suggestion" = "如果换过或重装过服务器，请在音乐源上选择「信任这台服务器」；否则请回到自己的网络，或改用公网地址。";
+"album_title_with_version" = "%1$@（%2$@）";
+"ext.tv.home.snapshotMissing" = "iCloud 里还没有曲库。请先在 iPhone 或 Mac 上打开 Primuse 完成曲库上传，Apple TV 会自动接收。";
+"ext.tv.settings.snapshotMissing" = "iCloud 里还没有曲库，请先在 iPhone 或 Mac 上打开 Primuse 上传";
+"search_enable_server_search" = "同时搜索媒体服务器";
+"immersive_flow_style_menu" = "封面流陈列样式";
+"immersive_flow_style_tilt" = "晶透斜立";
+"immersive_flow_style_rack" = "水晶书脊";
+"immersive_flow_style_fan" = "错落叠影";

@@ -57,7 +57,12 @@ public enum SourceFileBrowserPolicy {
 
     public static func isHidden(_ entry: Entry) -> Bool {
         if entry.name.hasPrefix(".") { return true }
-        return entry.isDirectory && hiddenFolderNames.contains(entry.name.lowercased())
+        return entry.isDirectory && isSystemFolderName(entry.name)
+    }
+
+    /// 文件夹名是不是上面这些系统目录(不分大小写)。扫描也不进这些目录(见 `ScanSystemFolderPolicy`)。
+    public static func isSystemFolderName(_ name: String) -> Bool {
+        hiddenFolderNames.contains(name.lowercased())
     }
 
     public static func isAudioFileName(_ name: String) -> Bool {

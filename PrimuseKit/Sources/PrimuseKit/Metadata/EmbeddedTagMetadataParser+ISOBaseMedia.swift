@@ -1,6 +1,6 @@
 import Foundation
 
-// MP4 / ISO base media (`moov` > `udta`/`meta` > `ilst`) comment, mood, language, composer and BPM items.
+// MP4 / ISO base media (`moov` > `udta`/`meta` > `ilst`) comment, mood, language, composer, BPM and album version items.
 extension EmbeddedTagMetadataParser {
     static func parseISOBaseMediaTags(head: Data, tail: Data?) -> EmbeddedTagMetadata? {
         var out = EmbeddedTagMetadata()
@@ -57,12 +57,20 @@ extension EmbeddedTagMetadataParser {
     private static func applyKeyedISOTexts(name: String, texts: [String], to out: inout EmbeddedTagMetadata) {
         guard !texts.isEmpty, !isIgnoredCommentDescriptor(name) else { return }
         switch normalizedKey(name) {
+        case "FEATURING", "PERSONNEL":
+            for text in texts {
+                if let credit = TrackArtistCredit(tag: normalizedKey(name), value: text), !out.artistCredits.contains(credit) {
+                    out.artistCredits.append(credit)
+                }
+            }
         case "MOOD": out.mood = out.mood ?? texts.joined(separator: "; ")
         case "LANGUAGE": out.language = out.language ?? texts.joined(separator: "; ")
         case "COMPOSER": out.composer = out.composer ?? texts.joined(separator: "; ")
         case "COMMENT", "DESCRIPTION":
             if let c = cleanComment(texts[0]) { out.comment = out.comment ?? c }
         case "BPM", "TEMPO": out.bpm = out.bpm ?? parsedBPM(texts[0])
+        case let key where AlbumVersionPolicy.tagKeys.contains(key):
+            out.albumVersion = out.albumVersion ?? AlbumVersionPolicy.normalized(texts[0])
         default: break
         }
     }

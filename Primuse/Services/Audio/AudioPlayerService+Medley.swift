@@ -188,7 +188,10 @@ extension AudioPlayerService {
         }
         isMedleyActive = true
         PlayHistoryStore.shared.endSession()
-        PlayHistoryStore.shared.isRecordingSuspended = true
+        // 默认片段不算听过;设了「记录串烧收听时长」时照记(`MedleyListeningRecordPolicy`)。scrobble 一律不报片段。
+        let recordsSlices = MedleyListeningRecordPolicy.recordsListening(in: .standard)
+        PlayHistoryStore.shared.recordsMedleySlices = recordsSlices
+        PlayHistoryStore.shared.isRecordingSuspended = !recordsSlices
         ScrobbleService.shared.isSuspended = true
         // Repeat-one would hold the first slice forever, and never crossfade.
         if repeatMode == .one { repeatMode = .off }
@@ -208,6 +211,8 @@ extension AudioPlayerService {
         medleyAudioCheckedSongIDs = []
         medleyHighlightTask?.cancel()
         medleyHighlightTask = nil
+        // 正在放的这一段不结算:「完整播放这首歌」接着放时,这一首按平常的规则整首算。
+        PlayHistoryStore.shared.recordsMedleySlices = false
         PlayHistoryStore.shared.isRecordingSuspended = false
         ScrobbleService.shared.isSuspended = false
         plog("🎛️ Medley ended")

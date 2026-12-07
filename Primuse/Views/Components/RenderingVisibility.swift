@@ -121,3 +121,16 @@ struct LazyItemCell<Content: View>: View {
 
     var body: some View { make() }
 }
+
+private struct TracksArtworkScrollVisibilityKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// 封面是否按视口滚动可见性(`onScrollVisibilityChange`)在滚出屏幕时释放静态位图、滚回时重挂淡入过渡。
+    /// 万级曲库网格保持开启以控内存;卡片总数固定的首页看板设为 `false`,省去几十张卡逐帧做多层滚动坐标换算与状态写回。
+    var tracksArtworkScrollVisibility: Bool {
+        get { self[TracksArtworkScrollVisibilityKey.self] }
+        set { self[TracksArtworkScrollVisibilityKey.self] = newValue }
+    }
+}

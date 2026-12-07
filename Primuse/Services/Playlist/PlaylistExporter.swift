@@ -5,23 +5,27 @@ import AppKit
 import UniformTypeIdentifiers
 #endif
 
-/// 把歌单序列化成可分享的文件 — 两种格式:
+/// 把歌单序列化成可分享的文件 — 三种格式:
 ///
 /// - **m3u8** (`.m3u8`): 通用文本格式, 几乎所有播放器都认。文件路径用
 ///   `source_name/relative_path` 拼成 (类似 NAS 路径), 让另一端用 basename
 ///   也能模糊匹配, 跨机/跨平台 OK。
 /// - **JSON** (`.json`): Primuse 自己的格式, 带 song.id 完整匹配 + 元数据
 ///   (artist / album / duration / format), 同 Primuse 用户互发能完美还原。
+/// - **CSV** (`.csv`): 表格, 列是歌名、艺人、专辑、时长(秒)、ISRC(`PlaylistCSVExport`)。表格软件能打开,
+///   歌单迁移工具也认, 可以借它们导到别的音乐平台。歌单里置灰的占位也写进去。
 @MainActor
 enum PlaylistExporter {
     enum Format {
         case m3u8
         case json
+        case csv
 
         var fileExtension: String {
             switch self {
             case .m3u8: return "m3u8"
             case .json: return "json"
+            case .csv: return "csv"
             }
         }
 
@@ -29,6 +33,7 @@ enum PlaylistExporter {
             switch self {
             case .m3u8: return "audio/x-mpegurl"
             case .json: return "application/json"
+            case .csv: return "text/csv"
             }
         }
     }
@@ -56,10 +61,13 @@ enum PlaylistExporter {
 
     /// 分批导出:`batches` 把歌一批一批交给 `visit`(返回 `false` 表示读不出来),每一批写进文件就放掉,
     /// 整张歌单不在内存里。读失败时抛 `ExportError.unreadable` 并删掉写了一半的文件。
+    /// CSV 那一种另外可以带上:每首歌的 ISRC(`csvISRC`,按歌曲 id 查),以及接在最后的几行(歌单里的置灰占位)。
     static func export(
         playlist: Playlist,
         format: Format,
         sourcesStore: SourcesStore,
+        csvISRC: @escaping (String) -> String? = { _ in nil },
+        csvTrailingRows: [PlaylistCSVExport.Row] = [],
         batches: (_ visit: ([Song]) -> Bool) -> Bool
     ) throws -> URL {
         let safeName = sanitizeFileName(playlist.name)
@@ -110,6 +118,15 @@ enum PlaylistExporter {
             }
             guard complete else { throw ExportError.unreadable }
             write("\n  ],\n  \"version\" : 1\n}")
+        case .csv:
+            do { try handle.write(contentsOf: PlaylistCSVExport.byteOrderMark) } catch { failure = error }
+            write(PlaylistCSVExport.headerLine)
+            let complete = batches { songs in
+                for song in songs { write(PlaylistCSVExport.line(for: csvRow(for: song, isrc: csvISRC(song.id)))) }
+                return failure == nil
+            }
+            guard complete else { throw ExportError.unreadable }
+            for row in csvTrailingRows { write(PlaylistCSVExport.line(for: row)) }
         }
         if let failure { throw failure }
         succeeded = true
@@ -176,6 +193,31 @@ enum PlaylistExporter {
             lines.append(exportedPath.hasPrefix("#") ? "./\(exportedPath)" : exportedPath)
         }
         return lines
+    }
+
+    // MARK: - CSV
+
+    /// 按给好的行写 CSV(歌与置灰占位已经按歌单里的先后排好)。
+    static func exportCSV(playlist: Playlist, rows: [PlaylistCSVExport.Row]) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(sanitizeFileName(playlist.name)).\(Format.csv.fileExtension)")
+        try? FileManager.default.removeItem(at: url)
+        try PlaylistCSVExport.document(rows).write(to: url, options: .atomic)
+        return url
+    }
+
+    static func csvRow(for song: Song, isrc: String?) -> PlaylistCSVExport.Row {
+        PlaylistCSVExport.Row(
+            title: song.title, artist: song.artistName, album: song.albumTitle,
+            duration: song.duration > 0 ? song.duration : nil, isrc: isrc
+        )
+    }
+
+    static func csvRow(for pending: PlaylistPendingEntry) -> PlaylistCSVExport.Row {
+        PlaylistCSVExport.Row(
+            title: pending.title, artist: pending.artists.isEmpty ? nil : pending.artistLine,
+            album: pending.album, duration: pending.duration, isrc: pending.isrc
+        )
     }
 
     // MARK: - JSON

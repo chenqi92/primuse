@@ -67,38 +67,4 @@ public enum SimilarArtistsPolicy {
         return key.isEmpty ? nil : key
     }
 
-    public static func boundedCandidateLookupIDs(
-        from candidateNames: [String],
-        excludingArtistID: String? = nil,
-        excludingArtistName: String? = nil,
-        maxCandidates: Int = maxCandidateLimit
-    ) -> [String] {
-        let cap = min(max(0, maxCandidates), maxCandidateLimit)
-        guard cap > 0, !candidateNames.isEmpty else { return [] }
-
-        var seenKeys = Set<String>()
-        var seenIDs = Set<String>()
-        if let excludingArtistID, !excludingArtistID.isEmpty {
-            seenIDs.insert(excludingArtistID)
-        }
-        if let excludingArtistName {
-            let selfKey = ArtistIdentityPolicy.groupingKey(excludingArtistName)
-            if !selfKey.isEmpty {
-                seenKeys.insert(selfKey)
-                seenIDs.insert(LibraryGroupingReference.hashID(selfKey))
-            }
-        }
-
-        var orderedIDs: [String] = []
-        orderedIDs.reserveCapacity(min(candidateNames.count, cap))
-        for rawName in candidateNames.prefix(cap) {
-            guard let normalized = normalizedArtistName(rawName) else { continue }
-            let key = ArtistIdentityPolicy.groupingKey(normalized)
-            guard !key.isEmpty, seenKeys.insert(key).inserted else { continue }
-            let id = LibraryGroupingReference.hashID(key)
-            guard seenIDs.insert(id).inserted else { continue }
-            orderedIDs.append(id)
-        }
-        return orderedIDs
-    }
 }

@@ -9,6 +9,8 @@ enum MusicScraperType: Sendable, Identifiable, Hashable {
     case itunes
     /// 用户自填的歌词 API 服务器（地址列表存在 LyricsAPIServerSettings）
     case lyricsServer
+    /// OpenSubsonic / Navidrome 服务（自动复用已启用的 Subsonic 族音乐源或独立配置地址）
+    case openSubsonic
     case custom(String)  // config ID
 
     var id: String {
@@ -18,6 +20,7 @@ enum MusicScraperType: Sendable, Identifiable, Hashable {
         case .amll: "amll"
         case .itunes: "itunes"
         case .lyricsServer: "lyricsServer"
+        case .openSubsonic: "openSubsonic"
         case .custom(let configId): "custom_\(configId)"
         }
     }
@@ -30,6 +33,7 @@ enum MusicScraperType: Sendable, Identifiable, Hashable {
         case .amll: "amll"
         case .itunes: "itunes"
         case .lyricsServer: "lyricsServer"
+        case .openSubsonic: "openSubsonic"
         case .custom(let configId): "custom:\(configId)"
         }
     }
@@ -41,6 +45,7 @@ enum MusicScraperType: Sendable, Identifiable, Hashable {
         case "amll": self = .amll
         case "itunes": self = .itunes
         case "lyricsServer": self = .lyricsServer
+        case "openSubsonic": self = .openSubsonic
         default:
             if rawValue.hasPrefix("custom:") {
                 self = .custom(String(rawValue.dropFirst(7)))
@@ -58,6 +63,7 @@ enum MusicScraperType: Sendable, Identifiable, Hashable {
         case .amll: "AMLL TTML DB"
         case .itunes: "Apple Music"
         case .lyricsServer: String(localized: "scraper_lyrics_server_name")
+        case .openSubsonic: "OpenSubsonic / Navidrome"
         case .custom(let configId):
             Self.localizedCustomDisplayName(ScraperConfigStore.shared.config(for: configId)?.name ?? configId)
         }
@@ -90,6 +96,7 @@ enum MusicScraperType: Sendable, Identifiable, Hashable {
         case .amll: "quote.bubble"
         case .itunes: "applelogo"
         case .lyricsServer: "server.rack"
+        case .openSubsonic: "music.note.house"
         case .custom(let configId):
             ScraperConfigStore.shared.config(for: configId)?.icon ?? "puzzlepiece"
         }
@@ -102,6 +109,7 @@ enum MusicScraperType: Sendable, Identifiable, Hashable {
         case .amll: Color(red: 0.93, green: 0.45, blue: 0.24)
         case .itunes: Color(red: 0.98, green: 0.18, blue: 0.36)
         case .lyricsServer: Color(red: 0.16, green: 0.62, blue: 0.56)
+        case .openSubsonic: Color(red: 0.21, green: 0.52, blue: 0.88)
         case .custom(let configId):
             if let hex = ScraperConfigStore.shared.config(for: configId)?.color {
                 Color(hex: hex)
@@ -118,6 +126,7 @@ enum MusicScraperType: Sendable, Identifiable, Hashable {
         case .amll: return String(localized: "scraper_amll_desc")
         case .itunes: return String(localized: "scraper_itunes_desc")
         case .lyricsServer: return String(localized: "scraper_lyrics_server_desc")
+        case .openSubsonic: return String(localized: "scraper_opensubsonic_desc")
         case .custom(let configId):
             let caps = ScraperConfigStore.shared.config(for: configId)?.capabilities.joined(separator: ", ") ?? ""
             return String(localized: "custom_scraper_desc") + " (\(caps))"
@@ -126,39 +135,33 @@ enum MusicScraperType: Sendable, Identifiable, Hashable {
 
     var supportsMetadata: Bool {
         switch self {
-        case .musicBrainz: true
-        case .lrclib, .amll: false
-        case .itunes: true
-        case .lyricsServer: false
+        case .musicBrainz, .itunes, .openSubsonic: true
+        case .lrclib, .amll, .lyricsServer: false
         case .custom(let id): ScraperConfigStore.shared.config(for: id)?.supportsMetadata ?? false
         }
     }
 
     var supportsCover: Bool {
         switch self {
-        case .musicBrainz: true
-        case .lrclib, .amll: false
-        case .itunes: true
-        case .lyricsServer: false
+        case .musicBrainz, .itunes, .openSubsonic: true
+        case .lrclib, .amll, .lyricsServer: false
         case .custom(let id): ScraperConfigStore.shared.config(for: id)?.supportsCover ?? false
         }
     }
 
     var supportsLyrics: Bool {
         switch self {
-        case .musicBrainz: false
-        case .lrclib, .amll: true
-        case .itunes: false
-        case .lyricsServer: true
+        case .musicBrainz, .itunes: false
+        case .lrclib, .amll, .lyricsServer, .openSubsonic: true
         case .custom(let id): ScraperConfigStore.shared.config(for: id)?.supportsLyrics ?? false
         }
     }
 
     /// 是否支持逐字（word-level / karaoke）歌词。
-    /// 内置源里 AMLL 全是逐字；lrclib 偶发，但默认按行级处理；自定义源由 capabilities 声明。
+    /// 内置源里 AMLL 全是逐字，OpenSubsonic 支持 enhanced cue 逐字；lrclib 默认按行级处理；自定义源由 capabilities 声明。
     var supportsWordLevelLyrics: Bool {
         switch self {
-        case .amll: true
+        case .amll, .openSubsonic: true
         case .musicBrainz, .lrclib, .itunes, .lyricsServer: false
         case .custom(let id): ScraperConfigStore.shared.config(for: id)?.supportsWordLevelLyrics ?? false
         }
@@ -171,14 +174,14 @@ enum MusicScraperType: Sendable, Identifiable, Hashable {
 
     var supportsCookie: Bool {
         switch self {
-        case .musicBrainz, .lrclib, .amll, .itunes, .lyricsServer: false
+        case .musicBrainz, .lrclib, .amll, .itunes, .lyricsServer, .openSubsonic: false
         case .custom(let id): ScraperConfigStore.shared.config(for: id)?.supportsCookie ?? false
         }
     }
 
     var isBuiltIn: Bool {
         switch self {
-        case .musicBrainz, .lrclib, .amll, .itunes, .lyricsServer: true
+        case .musicBrainz, .lrclib, .amll, .itunes, .lyricsServer, .openSubsonic: true
         case .custom(let id): ScraperConfig.builtInConfigs.contains { $0.id == id }
         }
     }
@@ -192,18 +195,18 @@ enum MusicScraperType: Sendable, Identifiable, Hashable {
     var usesDirectLyricsLookup: Bool {
         switch self {
         case .lrclib, .amll, .lyricsServer: true
-        case .musicBrainz, .itunes, .custom: false
+        case .musicBrainz, .itunes, .openSubsonic, .custom: false
         }
     }
 
     var supportsManualLyricsCandidates: Bool {
-        self == .amll || self == .lrclib || self == .lyricsServer
+        self == .amll || self == .lrclib || self == .lyricsServer || self == .openSubsonic
     }
 
     /// Built-in scrapers in default order. AMLL 排在 LRCLIB 前面：歌词按顺序问，先拿到
     /// 逐字的就不再往后问；不是逐字时最多再问后面两个源（`OnlineLyricsTimingPick`）。
     static var builtInOrder: [MusicScraperType] {
-        [.itunes, .musicBrainz, .amll, .lrclib, .lyricsServer] + ScraperConfig.builtInConfigs.map { .custom($0.id) }
+        [.itunes, .musicBrainz, .amll, .lrclib, .lyricsServer, .openSubsonic] + ScraperConfig.builtInConfigs.map { .custom($0.id) }
     }
 }
 

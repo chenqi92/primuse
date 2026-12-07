@@ -208,10 +208,12 @@ struct ArtistSimilarArtistsSectionView: View {
     #endif
 }
 
-struct SimilarArtistsSettingsRow: View {
+struct ArtistDiscoverySettingsRows: View {
+    let settings: ScraperSettingsStore
     @AppStorage(SimilarArtistsPreferences.enabledKey) private var similarArtistsEnabled = SimilarArtistsPreferences.defaultEnabled
 
     var body: some View {
+        ArtistProfilesSettingsRow(settings: settings)
         #if os(macOS)
         MacSTRow(String(localized: "artist_similar_artists_setting"), hint: String(localized: "artist_similar_artists_setting_footer"), hintLineLimit: 3) {
             MacSTToggle(isOn: $similarArtistsEnabled)

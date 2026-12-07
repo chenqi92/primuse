@@ -327,4 +327,73 @@ struct SourceRouteMemoryTests {
         #expect(stabilizer.finishCooldown(token: offlineToken) == .settled)
         #expect(stabilizer.activeCooldownToken == nil)
     }
+
+    @Test func failedLocalProbeMarksLocalRouteRejectedAndExcludesItFromAdditionalRouteRaces() async {
+        let runtime = SourceConnectionRuntime()
+        let now = Date(timeIntervalSince1970: 2_000)
+        await runtime.recordFailure(of: .localAddress, for: "nas", reason: .timedOut, now: now)
+        #expect(await runtime.isLocalRouteRejected(for: "nas", now: now.addingTimeInterval(1)))
+
+        let ddnsID = UUID()
+        let candidates = [
+            SourceConnectionCandidate(
+                kind: .localAddress,
+                endpoint: SourceConnectionEndpoint(host: "192.168.1.20", port: 8000, useSsl: false)
+            ),
+            SourceConnectionCandidate(
+                kind: .alternative(ddnsID),
+                endpoint: SourceConnectionEndpoint(host: "nas.example.com", port: 8443, useSsl: true)
+            )
+        ]
+        // Even if a local device or VPN later answers 192.168.1.20 inside the cooldown,
+        // probeAdditionalRoutes skips the rejected LAN candidate and picks the remote route.
+        let winner = await runtime.probeAdditionalRoutes(candidates, for: "nas", now: now.addingTimeInterval(1)) { _ in }
+        #expect(winner == .alternative(ddnsID))
+
+        await runtime.invalidate(sourceID: "nas")
+        #expect(await !runtime.isLocalRouteRejected(for: "nas", now: now.addingTimeInterval(1)))
+    }
+
+    @Test func fingerprintObservationDeduplicatesMonitorsAndDetectsSameGatewaySSIDSwitch() async {
+        let runtime = SourceConnectionRuntime()
+        let homeCondition = SourceRoutePathCondition(interfaceClass: .directLocal)
+        let homeFingerprint = SourceNetworkPathFingerprint(
+            status: "satisfied",
+            interfaces: ["wifi:en0"],
+            gateways: ["192.168.1.1"],
+            supportsIPv4: true,
+            supportsIPv6: true,
+            isExpensive: false,
+            isConstrained: false,
+            usedInterfaceTypes: [.wifi],
+            localIPv4Addresses: [0xC0A8_0132]
+        )
+        let initialGeneration = await runtime.routeGeneration()
+        await runtime.observeNetworkPath(fingerprint: homeFingerprint, condition: homeCondition)
+        // First ever fingerprint establishes baseline without incrementing generation.
+        #expect(await runtime.routeGeneration() == initialGeneration)
+
+        // Second monitor reporting the exact same fingerprint does not reset active routes.
+        await runtime.record(.localAddress, for: "nas")
+        await runtime.observeNetworkPath(fingerprint: homeFingerprint, condition: homeCondition)
+        #expect(await runtime.routeGeneration() == initialGeneration)
+        #expect(await runtime.activeKind(for: "nas") == .localAddress)
+
+        // Switching to another Wi-Fi that also uses 192.168.1.1 as gateway but assigns a different IPv4
+        // address advances routeGeneration once and clears the stale active LAN route.
+        let officeFingerprint = SourceNetworkPathFingerprint(
+            status: "satisfied",
+            interfaces: ["wifi:en0"],
+            gateways: ["192.168.1.1"],
+            supportsIPv4: true,
+            supportsIPv6: true,
+            isExpensive: false,
+            isConstrained: false,
+            usedInterfaceTypes: [.wifi],
+            localIPv4Addresses: [0xC0A8_0180]
+        )
+        await runtime.observeNetworkPath(fingerprint: officeFingerprint, condition: homeCondition)
+        #expect(await runtime.routeGeneration() == initialGeneration &+ 1)
+        #expect(await runtime.activeKind(for: "nas") == nil)
+    }
 }

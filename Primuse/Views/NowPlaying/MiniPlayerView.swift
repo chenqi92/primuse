@@ -137,14 +137,18 @@ struct MiniPlayerSwipeContent: View {
     var contentHeight: CGFloat = 44
     /// 极简停靠条：字底下一道进度线，电台这一行写「正在直播」。
     var showsProgress = false
+    /// 横滑的跟手反馈;nil 时用自己的一份(测量拖动每帧工作量的测试从外面传进来)。
+    var swipeFeedback: MiniPlayerSwipeFeedback? = nil
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(MusicLibrary.self) private var library
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.scenePhase) private var scenePhase
-    @State private var feedbackOffset: CGFloat = 0
-    @State private var directionHint: MiniPlayerSwipeAction?
+    /// 拖动时每一帧都在变的位移与方向提示放在引用模型里,只由位移修饰符和提示图标读:
+    /// 每帧只刷新那两处,封面、标题、副标题、读屏标签和长按菜单不跟着重算。
+    @State private var ownSwipeFeedback = MiniPlayerSwipeFeedback()
+    private var feedback: MiniPlayerSwipeFeedback { swipeFeedback ?? ownSwipeFeedback }
     @State private var contentWidth: CGFloat = 0
     @Environment(NowPlayingLibraryActions.self) private var sharedLibraryActions: NowPlayingLibraryActions?
     /// 长按菜单收起后保存还在进行(Apple Music 歌加进资料库),所以放在迷你条上,不放在菜单里。
@@ -152,6 +156,9 @@ struct MiniPlayerSwipeContent: View {
     private var libraryActions: NowPlayingLibraryActions { sharedLibraryActions ?? fallbackLibraryActions }
 
     var body: some View {
+        #if DEBUG
+        let _ = MiniPlayerSwipeProbe.contentBodyEvaluated(feedback)
+        #endif
         ZStack {
             HStack(spacing: 0) {
                 if player.currentItemIsAudiobook {
@@ -259,18 +266,9 @@ struct MiniPlayerSwipeContent: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .pmAnimation(.trackChange, value: player.currentSong?.id)
             }
-            .offset(x: feedbackOffset)
+            .modifier(MiniPlayerSwipeOffset(feedback: feedback))
 
-            if let directionHint {
-                Image(systemName: directionHint == .next ? "forward.fill" : "backward.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity, alignment: directionHint == .next ? .trailing : .leading)
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+            MiniPlayerSwipeHint(feedback: feedback)
         }
         .frame(maxWidth: .infinity, minHeight: contentHeight, maxHeight: contentHeight)
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -281,7 +279,9 @@ struct MiniPlayerSwipeContent: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
         // 贴着底边横滑时上滑回主屏会接走手势,没有结束回调:提示与位移照松手收回。
-        .pmGesture(swipeGesture(containerWidth: contentWidth), attachment: .simultaneous, onCancel: resetFeedback)
+        .pmGesture(swipeGesture(containerWidth: contentWidth), attachment: .simultaneous) {
+            feedback.settle(reduceMotion: reduceMotion)
+        }
         // 长按:不点开播放页也能喜欢 / 不喜欢这首、去它的专辑或艺人、设睡眠定时。
         .contextMenu { MiniPlayerMenuItems(libraryActions: libraryActions) }
         .nowPlayingLibraryActionAlert(fallbackLibraryActions)
@@ -340,24 +340,23 @@ struct MiniPlayerSwipeContent: View {
     }
 
     private func swipeGesture(containerWidth: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: MiniPlayerSwipePolicy.minimumGestureDistance)
+        let feedback = feedback
+        // 有声书不滑动换条目:下一条是另一集甚至另一本,误触代价太大(播客除外)。
+        // 这要读播放器和分类,一次拖动只在手指第一次动时问一次(`MiniPlayerSwipeTracker`)。
+        return DragGesture(minimumDistance: MiniPlayerSwipePolicy.minimumGestureDistance)
             .onChanged { value in
-                // 有声书不滑动换条目:下一条是另一集甚至另一本,误触代价太大(播客除外)。
-                guard allowsSwipe else { return }
-                let sample = swipeSample(value, containerWidth: containerWidth)
-                directionHint = MiniPlayerSwipePolicy.directionHint(for: sample)
-                feedbackOffset = MiniPlayerSwipePolicy.feedbackOffset(
-                    for: sample,
-                    reduceMotion: reduceMotion
+                feedback.track(
+                    swipeSample(value, containerWidth: containerWidth),
+                    reduceMotion: reduceMotion,
+                    allowsSwipe: { allowsSwipe }
                 )
             }
             .onEnded { value in
-                guard allowsSwipe else { return }
-                let action = MiniPlayerSwipePolicy.action(
-                    for: swipeSample(value, containerWidth: containerWidth)
-                )
-                resetFeedback()
-                if let action {
+                if let action = feedback.finish(
+                    swipeSample(value, containerWidth: containerWidth),
+                    reduceMotion: reduceMotion,
+                    allowsSwipe: { allowsSwipe }
+                ) {
                     perform(action)
                 }
             }
@@ -378,19 +377,10 @@ struct MiniPlayerSwipeContent: View {
         )
     }
 
-    private func resetFeedback() {
-        if reduceMotion {
-            feedbackOffset = 0
-            directionHint = nil
-        } else {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                feedbackOffset = 0
-                directionHint = nil
-            }
-        }
-    }
-
     private func perform(_ action: MiniPlayerSwipeAction) {
+        #if DEBUG
+        PlayerUIUpdateDiagnostics.begin(action == .next ? "miniSwipeNext" : "miniSwipePrevious")
+        #endif
         Task { @MainActor in
             let didAdvance = switch action {
             case .previous:
@@ -405,6 +395,104 @@ struct MiniPlayerSwipeContent: View {
     }
 }
 
+/// 迷你条横滑的跟手位移与方向提示。拖动时每一帧都在变:只有 `MiniPlayerSwipeOffset` 与 `MiniPlayerSwipeHint`
+/// 读它,迷你条本身(封面、标题、副标题、读屏标签、长按菜单)不因拖动重算。
+@MainActor
+@Observable
+final class MiniPlayerSwipeFeedback {
+    private(set) var offset: CGFloat = 0
+    private(set) var hint: MiniPlayerSwipeAction?
+    @ObservationIgnored private var tracker: MiniPlayerSwipeTracker
+
+    /// 播放页封面横滑切歌也用它(`NowPlayingArtworkSwipe`),只是门槛不同。
+    init(metrics: TrackSwipeMetrics = .miniPlayer) {
+        tracker = MiniPlayerSwipeTracker(metrics: metrics)
+    }
+}
+
+extension MiniPlayerSwipeFeedback {
+    /// 拖动中的一帧:画面没变(位移已顶到上限)就什么也不写。
+    func track(_ sample: MiniPlayerSwipeSample, reduceMotion: Bool, allowsSwipe: () -> Bool) {
+        guard tracker.track(sample, reduceMotion: reduceMotion, allowsSwipe: allowsSwipe) else { return }
+        if hint != tracker.hint { hint = tracker.hint }
+        let next = CGFloat(tracker.offset)
+        if offset != next { offset = next }
+    }
+
+    /// 松手:收回反馈,返回该切到哪一首(不切为 nil)。
+    func finish(_ sample: MiniPlayerSwipeSample, reduceMotion: Bool, allowsSwipe: () -> Bool) -> MiniPlayerSwipeAction? {
+        let action = tracker.finish(sample, allowsSwipe: allowsSwipe)
+        settle(reduceMotion: reduceMotion)
+        return action
+    }
+
+    /// 回到原位:松手或被系统接走(贴着底边上滑回主屏,没有结束回调)。
+    func settle(reduceMotion: Bool) {
+        tracker.reset()
+        guard offset != 0 || hint != nil else { return }
+        if reduceMotion {
+            offset = 0
+            hint = nil
+        } else {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                offset = 0
+                hint = nil
+            }
+        }
+    }
+}
+
+private struct MiniPlayerSwipeOffset: ViewModifier {
+    let feedback: MiniPlayerSwipeFeedback
+
+    func body(content: Content) -> some View {
+        content.offset(x: feedback.offset)
+    }
+}
+
+private struct MiniPlayerSwipeHint: View {
+    let feedback: MiniPlayerSwipeFeedback
+
+    var body: some View {
+        if let hint = feedback.hint {
+            Image(systemName: hint == .next ? "forward.fill" : "backward.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, alignment: hint == .next ? .trailing : .leading)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+#if DEBUG
+/// 测量用(只在调试构建):迷你条本身的 body 求值了几次。拖动每一帧都不该让它变。
+/// `readsFeedbackInContentBody` 打开时 body 自己读位移与提示,和反馈放在迷你条自己的状态里时一样每帧重算,
+/// 测试拿它和现在的做法在同一个构建里对照每帧的工作量。
+@MainActor
+enum MiniPlayerSwipeProbe {
+    private(set) static var contentBodyEvaluations = 0
+    /// 长按菜单的 body(读喜欢状态、按 id 查专辑与艺人)求值了几次:菜单没弹出时应当一直不动。
+    private(set) static var menuBodyEvaluations = 0
+    static var readsFeedbackInContentBody = false
+
+    static func menuBodyEvaluated() {
+        menuBodyEvaluations &+= 1
+    }
+
+    static func contentBodyEvaluated(_ feedback: MiniPlayerSwipeFeedback) {
+        contentBodyEvaluations &+= 1
+        PlayerUIUpdateDiagnostics.body("mini")
+        if readsFeedbackInContentBody {
+            _ = feedback.offset
+            _ = feedback.hint
+        }
+    }
+}
+#endif
+
 /// 迷你条的长按菜单。单独一个视图:菜单弹出时才读喜欢状态、找专辑和艺人,
 /// 迷你条平时跟着播放器刷新不用顺带算这些。
 private struct MiniPlayerMenuItems: View {
@@ -415,15 +503,18 @@ private struct MiniPlayerMenuItems: View {
     @Environment(\.presentSleepTimer) private var presentSleepTimer
 
     var body: some View {
+        #if DEBUG
+        let _ = MiniPlayerSwipeProbe.menuBodyEvaluated()
+        #endif
         if let song = player.currentSong {
             Section { FloatingLyricsMenuItems() }
             Section {
                 if !player.isLiveRadio {
                     Button { toggleLike(song) } label: {
                         if isLiked(song) {
-                            Label(String(localized: "a11y_unlike"), systemImage: "heart.fill")
+                            Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.filled)
                         } else {
-                            Label(String(localized: "a11y_like"), systemImage: "heart")
+                            Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
                         }
                     }
                     .disabled(libraryActions.isBusy)

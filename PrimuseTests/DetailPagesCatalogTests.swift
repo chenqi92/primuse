@@ -257,6 +257,56 @@ final class DetailPagesCatalogTests: LibraryReadyCatalogFixture {
                        "Default AlbumCardView must not replace artist with year, got: \(defaultCardText)")
     }
 
+    func testArtistDetailShowsPopularSongsAfterCatalogLoads() async throws {
+        let songID = "popular-song-\(UUID().uuidString)"
+        let playedSong = Song(
+            id: songID, title: "港湾夜行", albumTitle: "潮汐集", artistName: "林岸",
+            albumArtistName: "林岸", trackNumber: 1, duration: 210, fileFormat: .flac,
+            filePath: "/Music/林岸/潮汐集/01.flac", sourceID: Self.sourceA, year: 2025
+        )
+        let (library, _) = try makeLaunchedTwin("artist-popular", songs: [playedSong])
+        _ = try await releaseForReal(library)
+        let artist = try XCTUnwrap(library.visibleArtists.first { $0.name == "林岸" })
+
+        let tempStoreDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let previousLayout = UserDefaults.standard.object(forKey: ArtistPageSectionLayout.storageKey)
+        UserDefaults.standard.removeObject(forKey: ArtistPageSectionLayout.storageKey)
+        let previousEntries = PlayHistoryStore.shared.entriesForSync
+        PlayHistoryStore.shared.record(song: playedSong, startedAt: Date(), listenedSec: 180)
+        defer {
+            try? FileManager.default.removeItem(at: tempStoreDir)
+            if let previousLayout {
+                UserDefaults.standard.set(previousLayout, forKey: ArtistPageSectionLayout.storageKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: ArtistPageSectionLayout.storageKey)
+            }
+            PlayHistoryStore.shared.clearFromRemote()
+            if !previousEntries.isEmpty { PlayHistoryStore.shared.mergeRemoteEntries(previousEntries) }
+        }
+
+        let services = AppServices.shared
+        let image = try await renderHosted(
+            NavigationStack {
+                ArtistDetailView(artist: artist)
+            }
+            .environment(library)
+            .environment(SourceManager(sourcesProvider: { [] }))
+            .environment(SourcesStore(storageDirectoryURL: tempStoreDir))
+            .environment(services.playerService)
+            .environment(services.metadataBackfill)
+            .environment(services.musicIntelligence)
+            .environment(services.scraperService)
+            .environment(services.scraperSettingsStore)
+            .environment(services.playbackSettingsStore)
+            .environment(services.themeService)
+            .environment(CoverTintProvider())
+            .environment(services.batchRemoval),
+            size: CGSize(width: 390, height: 1100)
+        )
+        let text = try recognizeText(image)
+        XCTAssertTrue(text.contains("港湾夜行"), "Expected popular song row after async catalog load, got: \(text)")
+    }
+
     private func renderHosted<V: View>(_ view: V, size: CGSize) async throws -> UIImage {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

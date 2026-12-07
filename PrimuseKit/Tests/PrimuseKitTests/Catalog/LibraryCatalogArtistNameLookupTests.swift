@@ -3,8 +3,8 @@ import GRDB
 import Testing
 @testable import PrimuseKit
 
-@Suite("Library catalog similar artist batched lookup", .serialized)
-struct LibraryCatalogSimilarArtistsTests {
+@Suite("Library catalog artist name batched lookup", .serialized)
+struct LibraryCatalogArtistNameLookupTests {
     private final class RecordedSQL: @unchecked Sendable {
         private let lock = NSLock()
         private var statements: [String] = []
@@ -36,53 +36,55 @@ struct LibraryCatalogSimilarArtistsTests {
         )
     }
 
-    @Test("Batched lookup preserves candidate order, matches folded names, and filters disabled/non-music artists")
+    @Test("Batched lookup preserves candidate order, normalizes case/diacritics/whitespace, and filters disabled/non-music/placeholder artists")
     func batchedLookupMatchesVisibleArtistsInOrder() throws {
         let temporary = try TemporaryCatalog()
         try temporary.catalog.apply(upserts: [
-            Self.makeSong(id: "s1", artist: "Radiohead"),
+            Self.makeSong(id: "s1", artist: "Nirvana"),
             Self.makeSong(id: "s2", artist: "Björk"),
-            Self.makeSong(id: "s3", artist: "Portishead"),
-            Self.makeSong(id: "s4", artist: "Massive Attack"),
+            Self.makeSong(id: "s3", artist: "Kurt Cobain"),
+            Self.makeSong(id: "s4", artist: "Dave Grohl"),
             Self.makeSong(id: "s5", artist: "Hidden Band", sourceID: "B"),
             Self.makeSong(id: "s6", artist: "Podcast Host", sourceID: "A", genre: "Podcast"),
             Self.makeSong(id: "s7", artist: "Various Artists"),
+            Self.makeSong(id: "s8", artist: "Unknown Artist"),
         ])
         try temporary.catalog.setSourceEnabled(false, sourceID: "B")
 
         let seed = try #require(try temporary.catalog.visibleArtist(
-            id: LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("Radiohead"))
+            id: LibraryGroupingReference.hashID(ArtistIdentityPolicy.groupingKey("Nirvana"))
         ))
 
         let matches = try temporary.catalog.matchingVisibleArtists(
             candidateNames: [
-                "Radiohead",
+                "Nirvana",
                 "Not In Library",
-                "Portishead",
+                "  kurt   cobain  ",
                 "Hidden Band",
                 "Podcast Host",
                 "Various Artists",
+                "Unknown Artist",
                 "bjork",
                 "BJÖRK",
-                "Massive Attack",
+                "DAVE GROHL",
             ],
             excludingArtistID: seed.id,
             excludingArtistName: seed.name,
             limit: 12
         )
 
-        #expect(matches.map(\.name) == ["Portishead", "Björk", "Massive Attack"])
+        #expect(matches.map(\.name) == ["Kurt Cobain", "Björk", "Dave Grohl"])
         for artist in matches {
             #expect(try temporary.catalog.visibleArtist(id: artist.id) == artist)
         }
 
         let limited = try temporary.catalog.matchingVisibleArtists(
-            candidateNames: ["Portishead", "bjork", "Massive Attack"],
+            candidateNames: ["Kurt Cobain", "bjork", "Dave Grohl"],
             excludingArtistID: seed.id,
             excludingArtistName: seed.name,
             limit: 2
         )
-        #expect(limited.map(\.name) == ["Portishead", "Björk"])
+        #expect(limited.map(\.name) == ["Kurt Cobain", "Björk"])
     }
 
     @Test("Batched lookup caps candidate processing at 50 and runs a single index-backed query")

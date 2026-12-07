@@ -199,14 +199,17 @@ struct ImmersiveStageView<Artwork: View>: View {
     var flowSettle: Double = 1
     /// 上拉排到下一首时，抽出的那张跟着手往上抬了多少点。
     var flowQueueLift: Double = 0
-    /// 舞台上那行小提示（怎么选、排好了）。
+    /// 舞台上那行小提示（怎么选、排好了、切换样式）。
     var flowHint: ImmersiveAlbumFlowHint? = nil
+    /// 封面流的陈列样式：晶透斜立、水晶书脊、错落叠影。
+    var flowStyle: AlbumFlowStyle = .defaultValue
     var isRenderingActive = true
     var reduceMotion = false
     var lyricsMotionEnabled = ImmersiveLyricsMotionSettings.defaultValue
     /// 「动态歌词」的导演：每首歌的编排和此刻的动静，背景与歌词共用一个。
     @State private var kineticDirector = ImmersiveKineticDirector()
     @State private var discFullTextHeight: CGFloat = 0 // 唱片场景完整版文字的高(见 vinylDeckScene)
+    @State private var discUsesCompactText = false
     /// 「动态歌词」的背景：默认每首歌随机，设置里可以固定成某一个。
     @AppStorage(ImmersiveKineticScenePreference.storageKey)
     private var kineticSceneRawValue = ImmersiveKineticScenePreference.automaticValue
@@ -461,67 +464,77 @@ struct ImmersiveStageView<Artwork: View>: View {
 
     // MARK: - 8. 封面流(#191)
 
-    /// 唱片架：选中的那张（没在浏览时就是正在播的这首）从架子里抽出来、正对着人，播放队列里刚放过的
-    /// 竖插在左边、接下来的竖插在右边，只露书脊；都立在一面映着专辑色的台面上。背景铺专辑色，歌名在
-    /// 上面，歌词在架子下面；浏览时歌名换成浏览中的那首，歌词让给那行提示。几何与全屏页的拖动、点按
-    /// 判定共用 `ImmersiveAlbumFlowGeometry`。
+    /// 封面流舞台：三种陈列样式（晶透斜立 / 水晶书脊 / 错落叠影）共用流光底色、镜面倒影与连续浏览坐标；
+    /// 短队列自动用流光虚影槽补齐视野，同专辑连排自动做错位全景局部切片。
     private var albumFlowScene: some View {
         let layout = ImmersiveAlbumFlowGeometry.layout(
             metrics: metrics,
             platform: platform,
-            controlsInset: controlsInset
+            controlsInset: controlsInset,
+            style: flowStyle
         )
         let lyricFonts = ImmersiveAlbumFlowGeometry.lyricFonts(metrics: metrics, platform: platform)
         let centerSide = CGFloat(layout.centerSide)
         let baseline = CGFloat(layout.baseline)
-        let radius = metrics.f(platform == .tvOS ? 10 : 6)
+        let radius = metrics.f(platform == .tvOS ? 12 : 8)
         let before = min(flowBeforeCount, AlbumFlowLayoutPolicy.maximumNeighborsPerSide)
         let after = min(flowAfterCount, AlbumFlowLayoutPolicy.maximumNeighborsPerSide)
-        let slots = albumFlowSlots(before: before, after: after)
-        let textWidth = metrics.size.width - leadingInset - trailingInset
         let browseIndex = min(max(Int(flowShift.rounded()), -before), after)
+        let slots = ImmersiveAlbumFlowSlot.build(
+            before: before,
+            after: after,
+            isLandscape: metrics.size.width > metrics.size.height,
+            style: flowStyle,
+            itemID: flowItemID,
+            cardInfo: flowCardInfo
+        )
+        let textWidth = metrics.size.width - leadingInset - trailingInset
         let hidesLyrics = browseIndex != 0 || flowHint != nil
         let hintSize = metrics.font(platform == .tvOS ? 22 : 13, minimum: platform == .tvOS ? 20 : 12)
+        let activeTint = flowCardInfo(browseIndex)?.tint ?? palette.primary
+        let leftTint = flowCardInfo(max(browseIndex - 1, -before))?.tint ?? palette.primary
+        let rightTint = flowCardInfo(min(browseIndex + 1, after))?.tint ?? palette.secondary
+        let activeKey = "\(flowItemID(browseIndex) ?? "center")#\(track.title)#\(browseIndex)"
         let card = ImmersiveAlbumFlowCardStyle(
             layout: layout,
             radius: radius,
             spineFont: ImmersiveAlbumFlowGeometry.spineFontSize(layout: layout, platform: platform),
-            browseIndex: browseIndex
+            browseIndex: browseIndex,
+            ambientTint: activeTint
         )
 
         return ZStack(alignment: .topLeading) {
-            LinearGradient(
-                colors: [palette.primary.opacity(0.92), palette.secondary],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            ImmersiveAlbumFlowAmbience(
-                tint: palette.primary,
+            ImmersiveAlbumFlowBackdrop(
+                activeCover: flowArtwork(browseIndex, 220),
+                activeKey: activeKey,
+                primaryTint: activeTint,
+                secondaryTint: palette.secondary,
+                leftTint: leftTint,
+                rightTint: rightTint,
                 glowCenter: UnitPoint(
                     x: 0.5,
                     y: Double(layout.centerMidY) / Double(max(metrics.size.height, 1))
                 ),
-                glowRadius: centerSide * 1.5,
+                glowRadius: centerSide * 1.55,
                 baseline: baseline,
                 shelfHeight: CGFloat(layout.shelfDepth),
-                isAnimating: sceneIsAnimating
+                isAnimating: sceneIsAnimating,
+                isLowPower: isLowPower,
+                reduceMotion: reduceMotion
             )
-            ImmersiveVignette(color: .black, clearStop: 0.18, strength: 0.42)
 
-            // 抽出那张落在台面上的影子：拖动时架子合拢、影子淡掉。
-            ImmersiveAlbumFlowFloorShadow(width: centerSide * 0.92)
+            ImmersiveAlbumFlowFloorShadow(width: centerSide * 0.90, tint: activeTint)
                 .opacity(flowSettle)
-                .position(x: CGFloat(layout.centerMidX), y: baseline - centerSide * 0.012)
+                .position(x: CGFloat(layout.centerMidX), y: baseline - centerSide * 0.01)
 
-            // 每张按队列条目的身份画：换歌时整排滑过一格（浏览中的那张按身份接住，画面不跳），
-            // 离得远的跳转就淡入淡出。拖动、浏览时按 `flowShift` / `flowSettle` 一帧帧插值。
             ZStack(alignment: .topLeading) {
                 ForEach(slots) { slot in
                     albumFlowCard(slot: slot, style: card)
                 }
             }
             .frame(width: metrics.size.width, height: metrics.size.height, alignment: .topLeading)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.55), value: slots.map(\.id))
+            .animation(reduceMotion ? nil : .smooth(duration: 0.68), value: slots.map(\.id))
+            .animation(reduceMotion ? nil : .spring(response: 0.62, dampingFraction: 0.86), value: flowStyle)
 
             albumFlowTitle(width: textWidth, browseIndex: browseIndex)
                 .frame(
@@ -534,7 +547,6 @@ struct ImmersiveStageView<Artwork: View>: View {
                     y: CGFloat(layout.titleOriginY) + CGFloat(layout.titleHeight) / 2
                 )
 
-            // 歌词另起一个视图包住（和提示一起），不在这条长修饰链上再往深里叠。
             ImmersiveAlbumFlowLyricBand(
                 lyrics: AnyView(albumFlowLyrics(fonts: lyricFonts, width: textWidth)),
                 hint: flowHint,
@@ -554,38 +566,41 @@ struct ImmersiveStageView<Artwork: View>: View {
         .environment(\.layoutDirection, .leftToRight)
     }
 
-    /// 架子上每张唱片都一样的那几样：几何、圆角、书脊字号、停在哪一张。
     private struct ImmersiveAlbumFlowCardStyle {
         let layout: AlbumFlowLayoutPolicy.Layout
         let radius: CGFloat
         let spineFont: CGFloat
         let browseIndex: Int
+        let ambientTint: Color
     }
 
-    /// 架子上的一张。正在播的那张叠上舞台通用的封面卡片（动态封面、玻璃描边、斜向高光与专辑色投影），
-    /// 没在浏览时随音乐轻轻起伏；浏览中的那张上拉时跟着手往上抬。
-    private func albumFlowCard(slot: AlbumFlowSlot, style: ImmersiveAlbumFlowCardStyle) -> some View {
+    private func albumFlowCard(slot: ImmersiveAlbumFlowSlot, style: ImmersiveAlbumFlowCardStyle) -> some View {
         let centerSide = CGFloat(style.layout.centerSide)
         let position = Double(slot.offset) - flowShift
-        let info = flowCardInfo(slot.offset)
-        let isPlaying = slot.offset == 0
-        let isLifted = slot.offset == style.browseIndex && style.browseIndex != 0
+        let info = flowCardInfo(slot.sourceOffset)
+        let isPlaying = !slot.isEcho && slot.offset == 0
+        let isLifted = !slot.isEcho && slot.offset == style.browseIndex && style.browseIndex != 0
         return ImmersiveAlbumFlowRackCard(
             layout: style.layout,
             position: position,
             settle: flowSettle,
             cornerRadius: style.radius,
+            slicePhase: slot.slicePhase,
+            usesPanoramaSlice: slot.usesPanoramaSlice,
+            isEcho: slot.isEcho,
+            ambientTint: style.ambientTint,
             spine: ImmersiveAlbumFlowSpine(
-                title: info?.title ?? "",
-                tint: info?.tint ?? palette.primary,
+                title: slot.isEcho ? "" : (info?.title ?? ""),
+                tint: info?.tint ?? style.ambientTint,
+                ambientTint: style.ambientTint,
                 width: centerSide * CGFloat(style.layout.spineFaceShare),
                 height: centerSide,
                 fontSize: style.spineFont,
-                cornerRadius: max(style.radius * 0.6, 2),
-                isPlaying: isPlaying
+                cornerRadius: max(style.radius * 0.65, 3),
+                isPlaying: isPlaying,
+                isEcho: slot.isEcho
             ),
-            // 统一按抽出那张的尺寸取图再整张缩放：抽出、插回都是同一张图，不重新取、不闪。
-            cover: flowArtwork(slot.offset, centerSide),
+            cover: flowArtwork(slot.sourceOffset, centerSide),
             hero: isPlaying ? AnyView(artworkPlate(side: centerSide, radius: style.radius)) : nil
         )
         .modifier(ImmersiveAlbumFlowBob(
@@ -593,25 +608,8 @@ struct ImmersiveStageView<Artwork: View>: View {
             isAnimating: isPlaying && sceneIsAnimating && style.browseIndex == 0 && flowSettle > 0.99
         ))
         .offset(y: isLifted ? -CGFloat(flowQueueLift) : 0)
-        // 外侧的压在下面，越靠中间的越在上面。
-        .zIndex(-abs(position))
+        .zIndex(-abs(position) - (slot.isEcho ? 20 : 0))
         .transition(.opacity)
-    }
-
-    private struct AlbumFlowSlot: Identifiable {
-        let id: String
-        let offset: Int
-    }
-
-    /// 中间加两侧要画的几张。身份重复（容器没给、或同一条目出现两次）时退回按偏移量区分。
-    private func albumFlowSlots(before: Int, after: Int) -> [AlbumFlowSlot] {
-        var seen = Set<String>()
-        return (-before ... after).map { offset in
-            let candidate = flowItemID(offset) ?? "offset:\(offset)"
-            let id = seen.insert(candidate).inserted ? candidate : "\(candidate)#\(offset)"
-            seen.insert(id)
-            return AlbumFlowSlot(id: id, offset: offset)
-        }
     }
 
     /// 封面流的歌词：当前这句（逐字歌词照样扫光），下面再带一句淡一些的下一句；当前这句带译文时
@@ -1849,30 +1847,22 @@ struct ImmersiveStageView<Artwork: View>: View {
 
     private var vinylDeckScene: some View {
         let isCompactDisc = discStyle == .compactDisc
-        let layout = ImmersiveDiscGeometry.layout(
-            metrics: metrics, platform: platform, controlsInset: controlsInset, hasTonearm: true
-        )
+        let layout = ImmersiveDiscGeometry.layout(metrics: metrics, platform: platform, controlsInset: controlsInset, hasTonearm: true)
         let recordFrame = layout.frame(at: discPosition)
-        let compactText = discFullTextHeight > layout.textBounds.height + 0.5 // 完整版放不下才用紧凑版
+        let compactText = discUsesCompactText || discFullTextHeight > layout.textBounds.height + 1.5
         return ZStack(alignment: .topLeading) {
-            LinearGradient(
-                colors: [palette.secondary.opacity(0.96), ImmersiveStagePalette.obsidian],
-                startPoint: .top, endPoint: .bottom
-            )
-            RadialGradient(
-                colors: [palette.primary.opacity(0.34), .clear],
-                center: UnitPoint(x: recordFrame.midX / max(metrics.size.width, 1),
-                                  y: recordFrame.midY / max(metrics.size.height, 1)),
-                startRadius: 0, endRadius: layout.diameter * 1.1
-            )
+            LinearGradient(colors: [palette.secondary.opacity(0.96), ImmersiveStagePalette.obsidian], startPoint: .top, endPoint: .bottom)
+            RadialGradient(colors: [palette.primary.opacity(0.34), .clear],
+                           center: UnitPoint(x: recordFrame.midX / max(metrics.size.width, 1), y: recordFrame.midY / max(metrics.size.height, 1)),
+                           startRadius: 0, endRadius: layout.diameter * 1.1)
             ImmersiveVignette(color: .black, clearStop: 0.20, strength: 0.70)
             turntable(diameter: layout.diameter, isCompactDisc: isCompactDisc)
                 .position(x: recordFrame.midX, y: recordFrame.midY)
-            // 不用 ViewThatFits:Swift 6 异步排版在后台线程量候选会调 discText 里 ForEach 的闭包而断言闪退。紧凑时另藏一份完整版接着量高,放得下再换回。
+            // 紧凑时另藏一份完整版量高,带迟滞放得下再换回,避免亚像素高度抖动来回切换。
             discText(width: layout.textBounds.width, compact: compactText)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !compactText { discFullTextHeight = $0 } }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !compactText { updateDiscFullTextHeight($0, maxHeight: layout.textBounds.height) } }
                 .background { if compactText { discText(width: layout.textBounds.width, compact: false).hidden()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { discFullTextHeight = $0 } } }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { updateDiscFullTextHeight($0, maxHeight: layout.textBounds.height) } } }
                 .frame(width: layout.textBounds.width, height: layout.textBounds.height, alignment: metrics.isPortrait ? .topLeading : .leading)
                 .position(x: layout.textBounds.midX, y: layout.textBounds.midY)
         }
@@ -1919,6 +1909,12 @@ struct ImmersiveStageView<Artwork: View>: View {
         .frame(width: width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .immersiveRestingText(isResting)
+    }
+
+    private func updateDiscFullTextHeight(_ height: CGFloat, maxHeight: CGFloat) {
+        if abs(height - discFullTextHeight) > 0.5 { discFullTextHeight = height }
+        if !discUsesCompactText, height > maxHeight + 1.5 { discUsesCompactText = true }
+        else if discUsesCompactText, height <= maxHeight - 1.5 { discUsesCompactText = false }
     }
 
     private func turntable(diameter: CGFloat, isCompactDisc: Bool) -> some View {
@@ -2831,15 +2827,11 @@ private enum ImmersivePlaybackClock {
 
 // MARK: - 封面流(#191)
 
-/// 封面流的几何：舞台画面与全屏页的拖动、点按判定（点抽出来的那张 = 播放 / 暂停或播放浏览中的那首，
-/// 点书脊 = 把它抽出来）共用这一份，算法本身在 `AlbumFlowLayoutPolicy`。左右边距与舞台其他场景同一套取值。
 enum ImmersiveAlbumFlowGeometry {
-    /// 架子下面那块歌词的字号与行数。歌词区的高度按它固定下来，换句时唱片不跟着上下跳。
     struct LyricFonts {
         let current: CGFloat
         let next: CGFloat
         let currentLineLimit: Int
-        /// 手机横屏高度紧，只放当前这句。
         let showsNextLine: Bool
         let spacing: CGFloat
 
@@ -2854,7 +2846,6 @@ enum ImmersiveAlbumFlowGeometry {
         case .phonePortrait:
             LyricFonts(current: metrics.s(17), next: metrics.s(13), currentLineLimit: 2, showsNextLine: true, spacing: metrics.s(6))
         case .phoneLandscape:
-            // Duo 内屏横握比手机横屏高出一大截，放得下两行当前句和下一句。
             metrics.isHandheldLandscape
                 ? LyricFonts(current: metrics.s(17), next: metrics.s(13), currentLineLimit: 2, showsNextLine: true, spacing: metrics.s(6))
                 : LyricFonts(current: metrics.font(15, minimum: 14), next: metrics.font(11, minimum: 11), currentLineLimit: 1, showsNextLine: false, spacing: 0)
@@ -2873,20 +2864,18 @@ enum ImmersiveAlbumFlowGeometry {
         max(titleSize(metrics: metrics, platform: platform) * 0.6, metrics.font(12, minimum: 12))
     }
 
-    /// 书脊上歌名的字号。按抽出那张的边长画、随整张缩放，所以这里给的是缩放前的字号：
-    /// 电视上缩进架子、再往外三张也不小于 20 点（电视文字的可读下限），别处不小于 9 点；
-    /// 也不超过书脊宽，竖排的一行字放得下。
     static func spineFontSize(layout: AlbumFlowLayoutPolicy.Layout, platform: ImmersiveStagePlatform) -> CGFloat {
         let spineWidth = CGFloat(layout.centerSide * layout.spineFaceShare)
         let rackScale = CGFloat(layout.rackSide / max(layout.centerSide, 1))
-        let floor: CGFloat = platform == .tvOS ? 20 / (rackScale * 0.9) : 9 / rackScale
-        return min(max(spineWidth * 0.4, floor), spineWidth * 0.62)
+        let floor: CGFloat = platform == .tvOS ? 20 / (rackScale * 0.9) : 9.5 / rackScale
+        return min(max(spineWidth * 0.34, floor), spineWidth * 0.54)
     }
 
     static func layout(
         metrics: ImmersiveStageMetrics,
         platform: ImmersiveStagePlatform,
-        controlsInset: CGFloat
+        controlsInset: CGFloat,
+        style: AlbumFlowStyle = .defaultValue
     ) -> AlbumFlowLayoutPolicy.Layout {
         let baseHorizontalInset: CGFloat = switch metrics.layout {
         case .phonePortrait: metrics.s(24)
@@ -2906,12 +2895,12 @@ enum ImmersiveAlbumFlowGeometry {
             titleHeight: Double(titleHeight),
             titleSpacing: Double(metrics.s(platform == .tvOS ? 26 : 12)),
             lyricHeight: Double(lyricFonts(metrics: metrics, platform: platform).height),
-            lyricSpacing: Double(metrics.s(platform == .tvOS ? 14 : 8))
+            lyricSpacing: Double(metrics.s(platform == .tvOS ? 14 : 8)),
+            style: style
         )
     }
 }
 
-/// 架子下面那一块：歌词；停在别的唱片上、或提示露着时，歌词淡出，让给那行提示。
 private struct ImmersiveAlbumFlowLyricBand: View {
     let lyrics: AnyView
     let hint: ImmersiveAlbumFlowHint?
@@ -2937,125 +2926,6 @@ private struct ImmersiveAlbumFlowLyricBand: View {
         }
         .frame(width: width, height: height, alignment: .top)
         .animation(.easeOut(duration: reduceMotion ? 0.01 : 0.25), value: hidesLyrics)
-    }
-}
-
-/// 封面流的光与台面：抽出那张后面一团专辑色的光慢慢呼吸，唱片架底板上沿有一点高光从左往右缓缓扫过，
-/// 像灯光掠过亚克力。和封面墙、唱片一组，只按时间走、不读频谱；暂停或减少动态效果时停成静止的样子。
-private struct ImmersiveAlbumFlowAmbience: View {
-    @Environment(\.immersiveFrameRate) private var frameRate
-    @Environment(\.immersiveMotionIntensity) private var motion
-    let tint: Color
-    let glowCenter: UnitPoint
-    let glowRadius: CGFloat
-    /// 唱片架台面（书脊底边）在画布里的纵坐标。
-    let baseline: CGFloat
-    /// 台面下面那块底板有多厚。
-    let shelfHeight: CGFloat
-    let isAnimating: Bool
-
-    /// 呼吸一次、高光扫过一趟各要几秒。
-    private static let breathPeriod = 9.0
-    private static let sweepPeriod = 14.0
-
-    var body: some View {
-        // 这层铺满整屏，它一动整屏都要重新合成（唱片的投影、光晕跟着重算）；
-        // 电视上最快每秒 30 次，九秒一次的呼吸看不出差别。
-        TimelineView(.animation(
-            minimumInterval: frameRate.minimumInterval(base: 1.0 / 20, televisionFloor: 1.0 / 30),
-            paused: !isAnimating
-        )) { context in
-            let time = context.date.timeIntervalSinceReferenceDate * motion.speed
-            let breath = isAnimating ? sin(time / Self.breathPeriod * 2 * .pi) * motion.amplitude : 0
-            let sweep = (time / Self.sweepPeriod).truncatingRemainder(dividingBy: 1)
-            GeometryReader { geometry in
-                ZStack(alignment: .topLeading) {
-                    RadialGradient(
-                        colors: [tint.opacity(0.55 + 0.12 * breath), .clear],
-                        center: glowCenter,
-                        startRadius: 0,
-                        endRadius: glowRadius * (1 + 0.06 * breath)
-                    )
-                    ImmersiveAlbumFlowFloor(tint: tint, shelfHeight: shelfHeight, glint: isAnimating ? sweep : nil)
-                        .frame(
-                            width: geometry.size.width,
-                            height: max(geometry.size.height - baseline, 0)
-                        )
-                        .offset(y: baseline)
-                }
-            }
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-/// 唱片立着的那块台面：上沿一道细高光，下面一块亚克力底板（两头淡出），再往下是渐淡的专辑色。
-private struct ImmersiveAlbumFlowFloor: View {
-    let tint: Color
-    var shelfHeight: CGFloat = 0
-    /// 扫过上沿的那点高光走到哪儿：0 在左边外面，1 在右边外面；nil 不画。
-    var glint: Double? = nil
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .top) {
-                LinearGradient(
-                    colors: [tint.opacity(0.34), tint.opacity(0.10), .clear],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                if shelfHeight > 0 {
-                    LinearGradient(
-                        colors: [.white.opacity(0.16), .white.opacity(0.05), .black.opacity(0.14)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: shelfHeight)
-                    .mask {
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0),
-                                .init(color: .black, location: 0.22),
-                                .init(color: .black, location: 0.78),
-                                .init(color: .clear, location: 1),
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    }
-                }
-                LinearGradient(
-                    colors: [.white.opacity(0), .white.opacity(0.22), .white.opacity(0)],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(height: 1)
-                if let glint {
-                    let width = geometry.size.width * 0.32
-                    // 从左边外面进来、右边外面出去，回到起点那一下看不见。
-                    let x = (glint * 1.4 - 0.2) * geometry.size.width
-                    Ellipse()
-                        .fill(
-                            RadialGradient(
-                                colors: [.white.opacity(0.14), .clear],
-                                center: .center,
-                                startRadius: 0,
-                                endRadius: width / 2
-                            )
-                        )
-                        .frame(width: width, height: width * 0.16)
-                        .position(x: x, y: 0)
-                    LinearGradient(
-                        colors: [.white.opacity(0), .white.opacity(0.5), .white.opacity(0)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: width, height: 1)
-                    .position(x: x, y: 0.5)
-                }
-            }
-        }
-        .allowsHitTesting(false)
     }
 }
 
