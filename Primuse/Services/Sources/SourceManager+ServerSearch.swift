@@ -55,3 +55,52 @@ extension RoutedSubsonicConnector: ServerAlbumSearchingConnector {
         }
     }
 }
+
+struct ResolvedServerCueTrackWindow: Sendable, Equatable {
+    let songID: String
+    let cueStartTime: TimeInterval
+    let cueEndTime: TimeInterval?
+}
+
+protocol ServerCueWindowResolvingConnector: MusicSourceConnector {
+    func resolveServerCueWindows(for path: String) async throws -> [ResolvedServerCueTrackWindow]
+}
+
+protocol RoutedServerCueWindowForwarding: RoutedConnectorProxy, ServerCueWindowResolvingConnector {}
+
+extension RoutedServerCueWindowForwarding {
+    func resolveServerCueWindows(for path: String) async throws -> [ResolvedServerCueTrackWindow] {
+        try await routing.withRead { connector in
+            guard let provider = connector as? any ServerCueWindowResolvingConnector else { return [] }
+            return try await provider.resolveServerCueWindows(for: path)
+        }
+    }
+}
+
+extension RoutedFnMusicConnector: RoutedServerCueWindowForwarding {}
+
+extension SourceManager {
+    /// 未定位的服务端 CUE 分轨起播前按需查一次所属专辑时间线，返回同一整轨镜像全部已定位歌曲的起止区间。
+    func resolveMissingServerCueWindows(for song: Song) async -> [String: (start: TimeInterval, end: TimeInterval?)] {
+        guard song.isCueTrack,
+              song.cueStartTime == nil,
+              FnMusicAPIProtocol.trackGUID(from: song.filePath) != nil,
+              !isSourceManuallyOffline(song.sourceID),
+              let source = (try? await sourcesProvider())?.first(where: {
+                  $0.id == song.sourceID && !$0.isDeleted && $0.isEnabled
+              }),
+              let provider = connector(for: source) as? any ServerCueWindowResolvingConnector else {
+            return [:]
+        }
+        guard let windows = try? await provider.resolveServerCueWindows(for: song.filePath),
+              !windows.isEmpty else {
+            return [:]
+        }
+        var bySongID: [String: (start: TimeInterval, end: TimeInterval?)] = [:]
+        bySongID.reserveCapacity(windows.count)
+        for window in windows {
+            bySongID[window.songID] = (window.cueStartTime, window.cueEndTime)
+        }
+        return bySongID
+    }
+}

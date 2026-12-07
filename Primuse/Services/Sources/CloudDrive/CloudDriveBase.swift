@@ -175,7 +175,7 @@ final class CloudRequestScheduler: @unchecked Sendable {
 
     func executor(sourceID: String, url: URL) -> RequestExecutor {
         lock.withLock {
-            let host = (url.host ?? "").lowercased() + ":\(url.port ?? (url.scheme == "https" ? 443 : 80))"
+            var host = (url.host ?? "").lowercased() + ":\(url.port ?? (url.scheme == "https" ? 443 : 80))"
             var owner = accounts[sourceID] ?? "source:\(sourceID)"
             var endpoint = "requests"
             var interval: TimeInterval = 0
@@ -191,6 +191,12 @@ final class CloudRequestScheduler: @unchecked Sendable {
                 // 115 接口按账号限频:列目录、换直链、用户信息排队走,间隔不小于 0.5 秒、最多两路。
                 interval = Pan115APIProtocol.minimumRequestInterval
                 concurrency = Pan115APIProtocol.maximumConcurrentRequests
+            } else if Pan115APIProtocol.isCDNHost(url.host) {
+                // 115 下载节点按账号共享并发与最小间隔,避免扫描 CUE、封面与回填并发把 CDN 打成连续 403。
+                host = "115cdn"
+                endpoint = "115-cdn"
+                interval = Pan115APIProtocol.cdnMinimumRequestInterval
+                concurrency = Pan115APIProtocol.cdnMaximumConcurrentRequests
             }
             let key = "\(owner)|\(host)|\(endpoint)"
             if let executor = executors[key] { return executor }
@@ -397,6 +403,15 @@ struct CloudDriveHelper: Sendable {
                 forceTCP: forceTCP, session: session
             )
         })
+    }
+
+    func scheduledOperation<T: Sendable>(
+        url: URL,
+        timeoutSeconds: TimeInterval = 60,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let executor = requests.executor(sourceID: sourceID, url: url)
+        return try await executor.execute(timeout: timeoutSeconds, operation: operation)
     }
 
     private func performRangeRequest(

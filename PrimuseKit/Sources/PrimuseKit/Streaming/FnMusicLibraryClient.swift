@@ -143,27 +143,31 @@ public struct FnMusicCueTrackGroups: Sendable {
             }
         }
         var extraAlbumTracks: [FnMusicCatalogTrack] = []
+        var failedAlbums = Set<String>()
         var complete = true
         for album in albums.sorted() {
             try Task.checkCancellation()
             do {
-                for detailTrack in try await library.albumTracks(id: album) where detailTrack.isCue {
+                let detailCueTracks = try await library.albumTracks(id: album).filter(\.isCue)
+                for detailTrack in detailCueTracks {
                     if let existing = bufferedByID[detailTrack.guid] {
                         bufferedByID[detailTrack.guid] = Self.merging(existing: existing, detail: detailTrack)
-                    } else {
-                        let matchesSeedImage = orderedSeedIDs.contains { id in
-                            guard let seed = bufferedByID[id], seed.albumGUID == album else { return false }
-                            guard let seedPath = seed.imagePath, let detailPath = detailTrack.imagePath else { return true }
-                            return seedPath == detailPath
-                        }
-                        if matchesSeedImage {
-                            bufferedByID[detailTrack.guid] = detailTrack
-                            extraAlbumTracks.append(detailTrack)
-                        }
+                    }
+                }
+                for detailTrack in detailCueTracks where bufferedByID[detailTrack.guid] == nil {
+                    let matchesSeedImage = orderedSeedIDs.contains { id in
+                        guard let seed = bufferedByID[id], seed.albumGUID == album else { return false }
+                        guard let seedPath = seed.imagePath, let detailPath = detailTrack.imagePath else { return true }
+                        return seedPath == detailPath
+                    }
+                    if matchesSeedImage {
+                        bufferedByID[detailTrack.guid] = detailTrack
+                        extraAlbumTracks.append(detailTrack)
                     }
                 }
             } catch {
                 if OperationCancellationPolicy.isCancellation(error) { throw CancellationError() }
+                failedAlbums.insert(album)
                 complete = false
             }
         }
@@ -173,17 +177,28 @@ public struct FnMusicCueTrackGroups: Sendable {
         for track in extraAlbumTracks {
             _ = merged.buffer(track)
         }
-        return (merged.resolvedTracks(estimatingUnmatched: true), complete)
+        return (merged.resolvedTracks(estimatingUnmatched: true, failedAlbums: failedAlbums), complete)
     }
 
     /// `estimatingUnmatched` 为假时只认严格对上的时间线（时长之和与整轨相符，或只差首轨前隙）；
     /// 为真时，严格校验没过的整轨再按 `sequentialTimeline` 估一次。
     public func resolvedTracks(estimatingUnmatched: Bool = false) -> [FnMusicCatalogTrack] {
+        resolvedTracks(estimatingUnmatched: estimatingUnmatched, failedAlbums: [])
+    }
+
+    private func resolvedTracks(
+        estimatingUnmatched: Bool,
+        failedAlbums: Set<String>
+    ) -> [FnMusicCatalogTrack] {
         imageOrder.flatMap { key -> [FnMusicCatalogTrack] in
             let tracks = images[key] ?? []
             guard tracks.contains(where: { $0.cueStartTime == nil }) else { return tracks }
+            let authoritativeAlbumSet = failedAlbums.isEmpty
+                || tracks.allSatisfy { track in track.albumGUID.map { !failedAlbums.contains($0) } ?? false }
             return Self.matchedTimeline(tracks)
-                ?? (estimatingUnmatched ? Self.sequentialTimeline(tracks) : nil)
+                ?? (estimatingUnmatched
+                    ? Self.sequentialTimeline(tracks, authoritativeAlbumSet: authoritativeAlbumSet)
+                    : nil)
                 ?? tracks
         }
     }
@@ -271,25 +286,103 @@ public struct FnMusicCueTrackGroups: Sendable {
         return resolved
     }
 
-    /// 严格校验对不上时的估算：曲号从 1 起连续、各轨时长都有、整轨时长一致或未知时，按曲号顺序
-    /// 把各轨时长首尾相接，从整轨 0:00 排起（其他飞牛客户端也按专辑内前序时长累加定位）。
-    /// 首轨前隙超过上限、列表缺了末尾几首这类情形，起点会整体偏几秒，但比每首都从 0:00
-    /// 放整张碟好。曲号缺了前面几首、整轨时长互相矛盾（多文件 CUE 每轨各是一个文件）、
-    /// 起点落到整轨之外时不定位。
-    private static func sequentialTimeline(_ tracks: [FnMusicCatalogTrack]) -> [FnMusicCatalogTrack]? {
+    /// 严格校验对不上时的估算：专辑详情已凑齐同一整轨镜像的分轨且各轨时长、曲号都有时，
+    /// 按（碟号、曲号）顺序把各轨时长首尾相接，从整轨 0:00 排起，兼容多碟连号（如 CD2 16..30）、
+    /// 首轨 DATA 跳过（2..N）、0 起始曲号、刮削跳号及同目录双编码 CUE 重复索引。
+    /// 若专辑详情拉取失败（仅握有歌单/收藏的局部子集），仍要求从曲号 1 起连续才估算，避免缺前序曲目时错位。
+    private static func sequentialTimeline(
+        _ tracks: [FnMusicCatalogTrack],
+        authoritativeAlbumSet: Bool = true
+    ) -> [FnMusicCatalogTrack]? {
         let imageSeconds: TimeInterval?
         switch wholeImageDuration(for: tracks) {
         case .known(let ms): imageSeconds = Double(ms) / 1_000
         case .unknown: imageSeconds = nil
         case .conflicting: return nil
         }
-        let ordered = tracks.sorted {
-            ($0.cueTrackIndex ?? $0.trackNumber ?? 0) < ($1.cueTrackIndex ?? $1.trackNumber ?? 0)
+        guard !tracks.isEmpty,
+              tracks.allSatisfy({ ($0.durationMilliseconds ?? 0) > 0 && ($0.cueTrackIndex ?? $0.trackNumber ?? -1) >= 0 })
+        else { return nil }
+
+        let ordered = tracks.enumerated().sorted { lhs, rhs in
+            let lDisc = lhs.element.discNumber ?? 1
+            let rDisc = rhs.element.discNumber ?? 1
+            if lDisc != rDisc { return lDisc < rDisc }
+            let lNum = lhs.element.cueTrackIndex ?? lhs.element.trackNumber ?? 0
+            let rNum = rhs.element.cueTrackIndex ?? rhs.element.trackNumber ?? 0
+            return lNum != rNum ? lNum < rNum : lhs.offset < rhs.offset
+        }.map(\.element)
+
+        if ordered.count == 1 {
+            guard (ordered[0].cueTrackIndex ?? ordered[0].trackNumber) == 1 else { return nil }
+            return placeSequentially(ordered, imageSeconds: imageSeconds)
         }
         let numberedFromOne = ordered.enumerated().allSatisfy { offset, track in
-            (track.cueTrackIndex ?? track.trackNumber) == offset + 1 && (track.durationMilliseconds ?? 0) > 0
+            (track.cueTrackIndex ?? track.trackNumber) == offset + 1
         }
-        guard numberedFromOne else { return nil }
+        if !authoritativeAlbumSet {
+            guard numberedFromOne else { return nil }
+            return placeSequentially(ordered, imageSeconds: imageSeconds)
+        }
+        if let deduplicated = parallelCueSheetTimeline(ordered, imageSeconds: imageSeconds) {
+            return deduplicated
+        }
+        return placeSequentially(ordered, imageSeconds: imageSeconds)
+    }
+
+    private static func slotKey(for track: FnMusicCatalogTrack) -> (disc: Int, number: Int) {
+        (track.discNumber ?? 1, track.cueTrackIndex ?? track.trackNumber ?? 0)
+    }
+
+    private static func parallelCueSheetTimeline(
+        _ ordered: [FnMusicCatalogTrack],
+        imageSeconds: TimeInterval?
+    ) -> [FnMusicCatalogTrack]? {
+        struct SlotKey: Hashable { let disc: Int; let number: Int }
+        var lanes: [[FnMusicCatalogTrack]] = []
+        for track in ordered {
+            let pair = slotKey(for: track)
+            if let laneIndex = lanes.firstIndex(where: { lane in
+                lane.last.map { slotKey(for: $0) < pair } ?? true
+            }) {
+                lanes[laneIndex].append(track)
+            } else {
+                lanes.append([track])
+            }
+        }
+        guard lanes.count >= 2, lanes[0].count >= 2 else { return nil }
+        let primaryByKey = Dictionary(uniqueKeysWithValues: lanes[0].map {
+            let p = slotKey(for: $0); return (SlotKey(disc: p.disc, number: p.number), $0)
+        })
+        let isDuplicateSheet = lanes.dropFirst().allSatisfy { lane in
+            !lane.isEmpty && lane.allSatisfy { track in
+                let p = slotKey(for: track)
+                guard let primary = primaryByKey[SlotKey(disc: p.disc, number: p.number)],
+                      let lhs = primary.durationMilliseconds, let rhs = track.durationMilliseconds else { return false }
+                return abs(lhs - rhs) <= 2_000
+            }
+        }
+        guard isDuplicateSheet, let resolvedPrimary = placeSequentially(lanes[0], imageSeconds: imageSeconds) else {
+            return nil
+        }
+        let windowsByKey = Dictionary(uniqueKeysWithValues: resolvedPrimary.map {
+            let p = slotKey(for: $0); return (SlotKey(disc: p.disc, number: p.number), ($0.cueStartTime, $0.cueEndTime))
+        })
+        var resolved = resolvedPrimary
+        for var track in lanes.dropFirst().joined() {
+            let p = slotKey(for: track)
+            guard let window = windowsByKey[SlotKey(disc: p.disc, number: p.number)] else { return nil }
+            track.cueStartTime = track.cueStartTime ?? window.0
+            track.cueEndTime = track.cueEndTime ?? window.1
+            resolved.append(track)
+        }
+        return resolved
+    }
+
+    private static func placeSequentially(
+        _ ordered: [FnMusicCatalogTrack],
+        imageSeconds: TimeInterval?
+    ) -> [FnMusicCatalogTrack]? {
         let roundingTolerance = max(1.5, Double(ordered.count) * 0.025)
         var resolved: [FnMusicCatalogTrack] = []
         resolved.reserveCapacity(ordered.count)
@@ -327,18 +420,12 @@ public struct FnMusicCueTrackGroups: Sendable {
         return resolved
     }
 
-    public static func resolveInMemory(
-        _ catalog: [String: FnMusicCatalogTrack]
-    ) -> [String: FnMusicCatalogTrack] {
+    public static func resolveInMemory(_ catalog: [String: FnMusicCatalogTrack]) -> [String: FnMusicCatalogTrack] {
         guard catalog.values.contains(where: { $0.isCue && $0.cueStartTime == nil }) else { return catalog }
         var groups = FnMusicCueTrackGroups()
-        for track in catalog.values where track.isCue {
-            _ = groups.buffer(track)
-        }
+        for track in catalog.values where track.isCue { _ = groups.buffer(track) }
         var updated = catalog
-        for track in groups.resolvedTracks() where updated[track.guid] != nil {
-            updated[track.guid] = track
-        }
+        for track in groups.resolvedTracks() where updated[track.guid] != nil { updated[track.guid] = track }
         return updated
     }
 
@@ -348,9 +435,7 @@ public struct FnMusicCueTrackGroups: Sendable {
     ) async throws -> [FnMusicCatalogTrack] {
         guard tracks.contains(where: { $0.isCue && $0.cueStartTime == nil }) else { return tracks }
         var groups = FnMusicCueTrackGroups()
-        for track in tracks where track.isCue {
-            _ = groups.buffer(track)
-        }
+        for track in tracks where track.isCue { _ = groups.buffer(track) }
         let resolvedByID = Dictionary(
             uniqueKeysWithValues: try await groups.resolvedCatalog(using: library).tracks.map { ($0.guid, $0) }
         )
@@ -391,11 +476,13 @@ public struct FnMusicCueTrackGroups: Sendable {
     ) -> FnMusicCatalogTrack {
         if detail.cueStartTime != nil && existing.cueStartTime == nil { return detail }
         if existing.imagePath == nil && detail.imagePath != nil { return detail }
+        if existing.imagePath?.contains("\u{1F}") == true, detail.imagePath?.contains("\u{1F}") == false { return detail }
         if existing.rawAudioDurationMilliseconds == nil && detail.rawAudioDurationMilliseconds != nil { return detail }
         if existing.fileSize <= 0 && detail.fileSize > 0 { return detail }
+        if existing.discNumber == nil && detail.discNumber != nil { return detail }
         // 精简的曲目行（搜索等）可能不带曲号，没有曲号就排不进时间线。
-        if (existing.cueTrackIndex ?? existing.trackNumber) == nil,
-           (detail.cueTrackIndex ?? detail.trackNumber) != nil { return detail }
+        if (existing.cueTrackIndex ?? existing.trackNumber ?? 0) <= 0,
+           (detail.cueTrackIndex ?? detail.trackNumber ?? 0) > 0 { return detail }
         return existing
     }
 }
@@ -426,9 +513,7 @@ public struct FnMusicLibraryClient: Sendable {
     ) async throws -> FnMusicPlaylistSnapshot {
         let runID = String(UUID().uuidString.prefix(8))
         let startedAt = Date()
-        let log: @Sendable (String) -> Void = { message in
-            diagnosticLogger?("FN playlists run=\(runID) \(message)")
-        }
+        let log: @Sendable (String) -> Void = { diagnosticLogger?("FN playlists run=\(runID) \($0)") }
         var stage = "index"
         log("stage=index result=started")
         do {
@@ -439,8 +524,6 @@ public struct FnMusicLibraryClient: Sendable {
             log("stage=index result=\(result) listed=\(index.listedCount) usable=\(summaries.count) invalid=\(index.invalidCount)")
             stage = "detail"
             var trackIDs: [String: PlaylistTracks] = [:]
-            // Exhausted HTTP failures must not restart their request budget.
-            // A later reconciliation pass can recover a replaced session or connection.
             var exhaustedRequests = Set<String>()
             for attempt in 1...2 {
                 for summary in summaries where trackIDs[summary.id] == nil && !exhaustedRequests.contains(summary.id) {
@@ -448,14 +531,10 @@ public struct FnMusicLibraryClient: Sendable {
                     let context = "playlist=\(LogRedactionPolicy.digest(summary.id)) attempt=\(attempt) expected=\(summary.trackCount.map(String.init) ?? "unknown")"
                     let tracks: PlaylistTracks
                     do {
-                        tracks = try await playlistTracks(summary, diagnosticLogger: {
-                            log("stage=detail-page \(context) \($0)")
-                        })
+                        tracks = try await playlistTracks(summary, diagnosticLogger: { log("stage=detail-page \(context) \($0)") })
                     } catch {
                         if OperationCancellationPolicy.isCancellation(error) { throw CancellationError() }
-                        if error is HTTPResponseFailure {
-                            exhaustedRequests.insert(summary.id)
-                        }
+                        if error is HTTPResponseFailure { exhaustedRequests.insert(summary.id) }
                         log("stage=detail result=failed \(context) \(LogRedactionPolicy.errorSummary(error))")
                         continue
                     }
@@ -464,9 +543,7 @@ public struct FnMusicLibraryClient: Sendable {
                     await onPlaylist?(FnMusicPlaylist(summary: summary, tracks: tracks))
                 }
             }
-            let playlists = summaries.compactMap { summary in
-                trackIDs[summary.id].map { FnMusicPlaylist(summary: summary, tracks: $0) }
-            }
+            let playlists = summaries.compactMap { s in trackIDs[s.id].map { FnMusicPlaylist(summary: s, tracks: $0) } }
             let failed = Set(summaries.map(\.id).filter { trackIDs[$0] == nil }).union(index.failedIDs)
             log("stage=fetch result=\(result) listed=\(index.listedCount) detailed=\(playlists.count) failed=\(failed.count) index_complete=\(index.isComplete) invalid=\(index.invalidCount) elapsed_ms=\(Int(Date().timeIntervalSince(startedAt) * 1_000))")
             return FnMusicPlaylistSnapshot(playlists: playlists, failedPlaylistIDs: failed, isIndexComplete: index.isComplete)
@@ -531,9 +608,29 @@ public struct FnMusicLibraryClient: Sendable {
         return catalog
     }
 
+    /// 单首未定位 CUE 分轨起播前按需查曲目元数据与所属专辑详情，返回同一整轨镜像全部已定位分轨。
+    public func resolvedCueTracks(forTrackGUID trackGUID: String) async throws -> [FnMusicCatalogTrack] {
+        let data = try await load(FnMusicLibraryRequest(
+            method: "GET", path: "/track/metadata",
+            queryItems: [URLQueryItem(name: "guid", value: trackGUID)], body: nil
+        ))
+        guard let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        var trackJSON = (payload["track"] as? [String: Any]) ?? payload
+        if trackJSON["audioSpec"] == nil, let topAudioSpec = payload["audioSpec"] {
+            trackJSON["audioSpec"] = topAudioSpec
+        }
+        if trackJSON["isCue"] == nil { trackJSON["isCue"] = true }
+        guard let seed = FnMusicCatalogTrack(json: trackJSON), seed.guid == trackGUID, seed.isCue else { return [] }
+        if seed.cueStartTime != nil { return [seed] }
+        var groups = FnMusicCueTrackGroups()
+        guard groups.buffer(seed) else { return [] }
+        return try await groups.resolvedCatalog(using: self).tracks.filter { $0.cueStartTime != nil }
+    }
+
     func albumTracks(id: String) async throws -> [FnMusicCatalogTrack] {
         let rows: Rows<Track> = try await pages(
-            path: "/track/album-detail/list", query: [URLQueryItem(name: "albumGUID", value: id)],
+            path: "/track/album-detail/list",
+            query: [URLQueryItem(name: "albumGUID", value: id), URLQueryItem(name: "sort", value: "trackNo,asc")],
             parse: Track.init
         )
         guard rows.listed == rows.items.count else { throw Self.invalidResponse("Incomplete album track list") }
@@ -744,24 +841,13 @@ public struct FnMusicLibraryClient: Sendable {
         }
     }
 
-    private struct Rows<Item> {
-        var items: [Item]
-        /// 服务端给出的行数，含认不出而跳过的。
-        var listed: Int
-    }
-
-    private struct Page {
-        var list: [Any]
-        var total: Int?
-    }
+    private struct Rows<Item> { var items: [Item]; var listed: Int }
+    private struct Page { var list: [Any]; var total: Int? }
 
     private static func playlistFieldStates(_ json: [String: Any]) -> String {
-        "guid=\(fieldState(json["guid"], playlistIdentifier: true)) "
-            + "name=\(fieldState(json["name"])) "
-            + "id=\(fieldState(json["id"], identifier: true)) "
-            + "playlistGUID=\(fieldState(json["playlistGUID"], identifier: true)) "
-            + "title=\(fieldState(json["title"])) "
-            + "trackCount=\(fieldState(json["trackCount"]))"
+        "guid=\(fieldState(json["guid"], playlistIdentifier: true)) name=\(fieldState(json["name"])) "
+            + "id=\(fieldState(json["id"], identifier: true)) playlistGUID=\(fieldState(json["playlistGUID"], identifier: true)) "
+            + "title=\(fieldState(json["title"])) trackCount=\(fieldState(json["trackCount"]))"
     }
 
     private static func fieldState(_ value: Any?, identifier: Bool = false, playlistIdentifier: Bool = false) -> String {
@@ -801,32 +887,25 @@ public struct FnMusicLibraryClient: Sendable {
 
     private static func accessState(_ value: Any?) -> String {
         switch integer(value) {
-        case 0: return "available"
-        case 1, 3: return "missing"
-        case 2, 4: return "permission-denied"
-        default: return "unknown"
+        case 0: "available"
+        case 1, 3: "missing"
+        case 2, 4: "permission-denied"
+        default: "unknown"
         }
     }
 
-    /// 飞牛的分页对象是 `{list, total}`。空集合时 `list` 是 `null`（服务端把空切片
-    /// 序列化成 null），命令类接口连整个 `data` 都是 null；歌单清单这种不分页的接口
-    /// 可以不带 `total`。社区客户端 fn-music-tv 的 DTO 就是 `list = emptyList()`、
-    /// `total = list.size` 并开着 `coerceInputValues`。这里按同一套规则读，其余都算坏响应。
+    /// 飞牛的分页对象是 `{list, total}`；空集合时 `list` 为 `null`，不分页清单可省略 `total`。
     private static func page(path: String, data: Data) throws -> Page {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw invalidResponse("\(path): page is not an object")
         }
         var page = Page(list: [], total: nil)
         if let raw = object["list"], !(raw is NSNull) {
-            guard let list = raw as? [Any] else {
-                throw invalidResponse("\(path): list is not an array")
-            }
+            guard let list = raw as? [Any] else { throw invalidResponse("\(path): list is not an array") }
             page.list = list
         }
         if let raw = object["total"], !(raw is NSNull) {
-            guard let total = integer(raw), total >= 0 else {
-                throw invalidResponse("\(path): total is not a count")
-            }
+            guard let total = integer(raw), total >= 0 else { throw invalidResponse("\(path): total is not a count") }
             page.total = total
         }
         return page

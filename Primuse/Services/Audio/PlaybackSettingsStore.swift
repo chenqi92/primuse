@@ -93,6 +93,9 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
     var queueKeepsOrder: Bool = false
     /// 随机播放怎么抽歌(#332): 完全随机, 或按播放次数让常听 / 少听的歌、歌手更常排在前面。
     var shufflePreference: ShufflePreference = .defaultValue
+    /// 随机播放时按存下的过渡往下接(#519):放到存过过渡的歌,就把它接的那首排在后面。完全随机不接;
+    /// 存的过渡只在淡入淡出开着(音效输出)时用得上,别的时候也不接。默认开。
+    var shuffleFollowsSavedTransitions: Bool = true
     /// Uses the current synchronized lyric as the system Now Playing title.
     /// Users can still opt out because the remapped metadata is also visible
     /// to Control Center, Bluetooth receivers and in-car Now Playing surfaces.
@@ -202,6 +205,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         queueKeepsOrder = try c.decodeIfPresent(Bool.self, forKey: .queueKeepsOrder) ?? false
         // 新版本加的档位旧版本解不出来: 不认识的值按完全随机, 不让整包设置解码失败。
         shufflePreference = (try? c.decodeIfPresent(ShufflePreference.self, forKey: .shufflePreference)) ?? .defaultValue
+        shuffleFollowsSavedTransitions = try c.decodeIfPresent(Bool.self, forKey: .shuffleFollowsSavedTransitions) ?? true
         lockScreenLyricsEnabled = try c.decodeIfPresent(Bool.self, forKey: .lockScreenLyricsEnabled) ?? true
         musicLockScreenUsesSkip = try c.decodeIfPresent(Bool.self, forKey: .musicLockScreenUsesSkip) ?? false
         lockScreenShowsLike = try c.decodeIfPresent(Bool.self, forKey: .lockScreenShowsLike) ?? true
@@ -272,6 +276,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         previousRestartsCurrentSong: Bool = true,
         queueKeepsOrder: Bool = false,
         shufflePreference: ShufflePreference = .defaultValue,
+        shuffleFollowsSavedTransitions: Bool = true,
         lockScreenLyricsEnabled: Bool = true,
         musicLockScreenUsesSkip: Bool = false,
         lockScreenShowsLike: Bool = true,
@@ -340,6 +345,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         self.previousRestartsCurrentSong = previousRestartsCurrentSong
         self.queueKeepsOrder = queueKeepsOrder
         self.shufflePreference = shufflePreference
+        self.shuffleFollowsSavedTransitions = shuffleFollowsSavedTransitions
         self.lockScreenLyricsEnabled = lockScreenLyricsEnabled
         self.musicLockScreenUsesSkip = musicLockScreenUsesSkip
         self.lockScreenShowsLike = lockScreenShowsLike
@@ -611,6 +617,7 @@ final class PlaybackSettingsStore {
     var previousRestartsCurrentSong: Bool { didSet { persist() } }
     var queueKeepsOrder: Bool { didSet { persist() } }
     var shufflePreference: ShufflePreference { didSet { persist() } }
+    var shuffleFollowsSavedTransitions: Bool { didSet { persist() } }
     var lockScreenLyricsEnabled: Bool { didSet { persist() } }
     var musicLockScreenUsesSkip: Bool { didSet { persist() } }
     var lockScreenShowsLike: Bool { didSet { persist() } }
@@ -696,6 +703,7 @@ final class PlaybackSettingsStore {
         self.previousRestartsCurrentSong = s.previousRestartsCurrentSong
         self.queueKeepsOrder = s.queueKeepsOrder
         self.shufflePreference = s.shufflePreference
+        self.shuffleFollowsSavedTransitions = s.shuffleFollowsSavedTransitions
         self.lockScreenLyricsEnabled = s.lockScreenLyricsEnabled
         self.musicLockScreenUsesSkip = s.musicLockScreenUsesSkip
         self.lockScreenShowsLike = s.lockScreenShowsLike
@@ -831,6 +839,7 @@ extension PlaybackSettingsStore {
         previousRestartsCurrentSong = s.previousRestartsCurrentSong
         queueKeepsOrder = s.queueKeepsOrder
         shufflePreference = s.shufflePreference
+        shuffleFollowsSavedTransitions = s.shuffleFollowsSavedTransitions
         lockScreenLyricsEnabled = s.lockScreenLyricsEnabled
         musicLockScreenUsesSkip = s.musicLockScreenUsesSkip
         lockScreenShowsLike = s.lockScreenShowsLike
@@ -910,6 +919,7 @@ extension PlaybackSettingsStore {
             previousRestartsCurrentSong: previousRestartsCurrentSong,
             queueKeepsOrder: queueKeepsOrder,
             shufflePreference: shufflePreference,
+            shuffleFollowsSavedTransitions: shuffleFollowsSavedTransitions,
             lockScreenLyricsEnabled: lockScreenLyricsEnabled,
             musicLockScreenUsesSkip: musicLockScreenUsesSkip,
             lockScreenShowsLike: lockScreenShowsLike,

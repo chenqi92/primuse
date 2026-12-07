@@ -815,6 +815,8 @@
 "saved_transitions" = "저장한 전환";
 "saved_transitions_empty" = "저장한 전환이 없습니다. 재생 화면의 더 보기 메뉴에서 저장할 수 있습니다.";
 "saved_transitions_footer" = "크로스페이드가 켜져 있을 때 사용되며 iCloud로 다른 기기와 동기화됩니다.";
+"saved_transitions_in_shuffle" = "셔플에서 이어 재생";
+"saved_transitions_in_shuffle_footer" = "셔플 중 저장한 전환이 있는 곡이 나오면 그 전환으로 이어지는 곡을 다음에 재생합니다. 여러 곡이 있으면 그중 하나를 무작위로 고릅니다. '완전 무작위'에서는 쓰지 않습니다.";
 "Crossfade Mode" = "크로스페이드 모드";
 "Energy-aware song boundaries" = "에너지 기반 곡 경계";
 "Fixed overlap" = "고정 겹침";
@@ -1173,6 +1175,7 @@
 "playlist_unreachable_notice" = "일부 곡은 현재 네트워크에서 연결할 수 없는 소스의 곡입니다. 이 기기에 다운로드하지 않은 곡은 당분간 재생할 수 없습니다.";
 "playlist_unreachable_offline_hint_format" = "‘%@’ 옵션을 켜면 소스에 연결되는 즉시 자동으로 다운로드되어 어떤 네트워크에서도 재생할 수 있습니다.";
 "playback_error_decode" = "이 곡을 재생할 수 없습니다";
+"playback_error_audio_output" = "지금은 오디오 출력을 시작할 수 없습니다. 통화나 다른 앱이 사용 중이거나 헤드폰이 제대로 연결되지 않았을 수 있습니다. 헤드폰을 다시 연결하거나 잠시 후 다시 시도하세요.";
 "playback_error_format" = "지원되지 않는 오디오 포맷";
 "playback_error_apple_music_generic" = "지금은 Apple Music에서 재생을 시작할 수 없습니다. 잠시 후 다시 시도하세요. 문제가 계속되면 음악 앱에서 해당 곡이 재생되는지 확인하세요.";
 "playback_error_apple_music_authentication" = "Apple Music 재생 세션을 인증하지 못했습니다. 음악 앱에서 계정으로 음악을 재생할 수 있는지 확인한 후 Primuse를 완전히 종료하고 다시 여세요.";
@@ -8822,3 +8825,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "메들리 감상 기록";
 "medley_records_listening_hint" = "켜면 메들리로 재생된 각 구간을 실제로 들은 시간만큼 감상 기록에 남기고, 감상 시간·재생 횟수·차트에 반영합니다. 기본값은 꺼짐입니다.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "고음 부드럽게";
+"settings_dlna_treble_rolloff_info" = "DLNA 수신 재생 중에만 단일 64-bit 8 kHz 하이셸프 감쇠를 적용하며, 외장 DAC 샘플레이트 추종을 유지하고 믹서와 기타 효과를 우회합니다. 끄면 1:1 비트퍼펙트로 출력되며 DSD DoP는 자동 우회됩니다.";
+"settings_dlna_treble_rolloff_tip" = "팁: 리샘플링 없이 다중 대역 조정이나 USB DAC별 프리셋 자동 연동을 쓰려면 재생 설정에서 효과 출력과 출력 샘플레이트 일치를 켜고 이퀄라이저에서 8 kHz / 16 kHz 대역을 낮추세요.";
+"settings_dlna_rolloff_off" = "끔 (비트퍼펙트)";
+"settings_dlna_rolloff_gentle" = "부드럽게 (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "따뜻하게 (-3.0 dB)";
+"settings_dlna_path_source" = "소스";
+"settings_dlna_path_processing" = "처리";
+"settings_dlna_path_output" = "출력";
+"settings_dlna_path_bit_perfect" = "고음질 직통 (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP 직통";
+"settings_dlna_path_direct_gentle" = "직통 레이트 · 고음 -1.5 dB";
+"settings_dlna_path_direct_warm" = "직통 레이트 · 고음 -3.0 dB";
+"settings_dlna_path_effects_matched" = "효과 출력 · 레이트 일치";
+"settings_dlna_path_effects" = "효과 출력";
+"settings_dlna_path_system_output" = "시스템 출력";

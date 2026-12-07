@@ -142,7 +142,9 @@ struct ServerCatalogAutoRefreshPolicyTests {
 
     @Test func subsonicLibrariesWithOnlyReplayGainRefreshForReleaseTypes() {
         for type in MusicSourceType.allCases {
-            let expected: Int = if type.isSubsonicFamily || type == .fnMusic {
+            let expected: Int = if type == .fnMusic {
+                3
+            } else if type.isSubsonicFamily {
                 2
             } else if type == .audiobookshelf {
                 1
@@ -153,11 +155,11 @@ struct ServerCatalogAutoRefreshPolicyTests {
         }
     }
 
-    /// 飞牛升到字段版本 1 后，之前按范围指纹记下的身份对不上，已有曲库刷新一次补上 CUE 分轨起点；
+    /// 飞牛升到字段版本 3 后，之前按旧指纹记下的身份对不上，已有曲库刷新一次补上非 1 起始 CUE 分轨起点；
     /// 字段版本为 0 的源身份原样不变，不会被无故重扫。
     @Test func fieldRevisionChangesTheRecordedIdentityOnlyForBumpedConnectors() {
         let scope = "scope-digest"
-        #expect(ServerCatalogAutoRefreshPolicy.identityFingerprint(scope: scope, type: .fnMusic) == "scope-digest|fields2")
+        #expect(ServerCatalogAutoRefreshPolicy.identityFingerprint(scope: scope, type: .fnMusic) == "scope-digest|fields3")
         #expect(ServerCatalogAutoRefreshPolicy.identityFingerprint(scope: scope, type: .navidrome) == "scope-digest|fields2")
         for type in MusicSourceType.allCases where ServerCatalogAutoRefreshPolicy.catalogFieldRevision(for: type) == 0 {
             #expect(ServerCatalogAutoRefreshPolicy.identityFingerprint(scope: scope, type: type) == scope)

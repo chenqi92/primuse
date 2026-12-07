@@ -57,6 +57,12 @@ extension EmbeddedTagMetadataParser {
     private static func applyKeyedISOTexts(name: String, texts: [String], to out: inout EmbeddedTagMetadata) {
         guard !texts.isEmpty, !isIgnoredCommentDescriptor(name) else { return }
         switch normalizedKey(name) {
+        case "FEATURING", "PERSONNEL":
+            for text in texts {
+                if let credit = TrackArtistCredit(tag: normalizedKey(name), value: text), !out.artistCredits.contains(credit) {
+                    out.artistCredits.append(credit)
+                }
+            }
         case "MOOD": out.mood = out.mood ?? texts.joined(separator: "; ")
         case "LANGUAGE": out.language = out.language ?? texts.joined(separator: "; ")
         case "COMPOSER": out.composer = out.composer ?? texts.joined(separator: "; ")

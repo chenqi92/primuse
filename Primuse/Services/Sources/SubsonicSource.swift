@@ -111,87 +111,6 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     static let transcodeBitRate = 320
     private static let catalogSnapshotMaximumAttempts = 2
 
-    func fetchServerCatalogScanStatus(changedSince: Date?) async throws -> ServerCatalogScanStatus {
-        let container: ScanStatusContainer = try await requestJSON("getScanStatus")
-        try Self.rejectFailedServerScan(container.scanStatus)
-        return Self.scanStatus(from: container)
-    }
-
-    func requestServerCatalogScan() async throws -> ServerCatalogScanRequestResult {
-        try await connect()
-        do {
-            let container: ScanStatusContainer = try await responseJSON(
-                "startScan",
-                query: [URLQueryItem(name: "fullScan", value: "true")]
-            )
-            guard container.status == "ok" else {
-                if container.error?.code == 50 {
-                    return .permissionDenied
-                }
-                if Self.isServerScanAPIUnavailable(container.error?.message ?? "") {
-                    return .unsupported
-                }
-                throw Self.error(from: container.error)
-            }
-            return .accepted(Self.scanStatus(from: container))
-        } catch let statusError as SubsonicHTTPStatusError {
-            switch statusError.statusCode {
-            case 403:
-                return .permissionDenied
-            case 404, 405, 410, 501:
-                return .unsupported
-            case 401:
-                throw SourceError.authenticationFailed
-            default:
-                throw SourceError.connectionFailed("HTTP \(statusError.statusCode)")
-            }
-        } catch let sourceError as SourceError {
-            if case .connectionFailed(let detail) = sourceError,
-               Self.isServerScanAPIUnavailable(detail) {
-                return .unsupported
-            }
-            throw sourceError
-        }
-    }
-
-    func stableSongCatalogRevision() async throws -> String? {
-        try await connect()
-        guard SubsonicCatalogPagingPolicy.shouldUseDirectSongSearch(
-            isOpenSubsonic: isOpenSubsonic,
-            serverType: serverType
-        ) else {
-            throw PagedSongCatalogError.unavailable
-        }
-        let container: ScanStatusContainer
-        do {
-            container = try await responseJSON("getScanStatus")
-        } catch let statusError as SubsonicHTTPStatusError {
-            switch statusError.statusCode {
-            case 403, 404, 405, 410, 501:
-                throw PagedSongCatalogError.unavailable
-            case 401:
-                throw SourceError.authenticationFailed
-            default:
-                throw SourceError.connectionFailed("HTTP \(statusError.statusCode)")
-            }
-        }
-        guard container.status == "ok" else {
-            if container.error?.code == 50
-                || Self.isDirectCatalogUnavailable(container.error?.message ?? "") {
-                throw PagedSongCatalogError.unavailable
-            }
-            throw Self.error(from: container.error)
-        }
-        guard container.scanStatus?.scanning != true else {
-            throw PagedSongCatalogError.serverScanInProgress
-        }
-        try Self.rejectFailedServerScan(container.scanStatus)
-        let lastScan = container.scanStatus?.lastScan ?? ""
-        let count = container.scanStatus?.count.map(String.init) ?? ""
-        guard !lastScan.isEmpty else { return nil }
-        return "\(lastScan)|\(count)"
-    }
-
     func songCatalogPage(from path: String, offset: Int) async throws -> PagedSongCatalogPage {
         let pageSize = try await preferredSongCatalogPageSize()
         return try await songCatalogPage(from: path, offset: offset, pageSize: pageSize)
@@ -2208,7 +2127,11 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         request.httpBody = Data((FormSafeQueryURLBuilder.percentEncodedQuery(from: components) ?? "").utf8)
         let (data, response) = try await TrustedHTTPTransport.data(for: request, session: session)
         try validateHTTPStatus(response)
-        return try Self.decodedResponse(data)
+        do {
+            return try Self.decodedResponse(data)
+        } catch is DecodingError where method == "search3" && !SubsonicEnvelopePresence.hasSubsonicEnvelope(data) {
+            throw SubsonicCompatibilityError.directCatalogUnavailable
+        }
     }
 
     func updateServerPlaylistDescription(id: String, description: String) async throws -> ServerPlaylist {
@@ -2626,6 +2549,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         // 专辑艺术家。真正全空的归一成 nil, 让 Primuse 走自己的"未知"处理,
         // 而不是显示字面量 "[Unknown Artist]"。专辑名同理。
         let sourceArtistNames = Self.distinctArtistNames(from: child.artists)
+        let sourceCredits = child.recordingArtistCredits
         let artist = Self.cleaned(child.displayArtist, unknown: "[Unknown Artist]")
             ?? (sourceArtistNames.count > 1
                 ? sourceArtistNames.joined(separator: "; ")
@@ -2680,7 +2604,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             artistID: child.artistId,
             albumTitle: albumTitle,
             artistName: artist,
-            sourceArtistNames: sourceArtistNames.count > 1 ? sourceArtistNames : nil,
+            sourceArtistNames: sourceArtistNames.isEmpty ? sourceCredits.first.map { [$0.name] } : sourceArtistNames,
             albumArtistName: albumArtist,
             trackNumber: child.track,
             discNumber: child.discNumber,
@@ -2715,23 +2639,13 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             ),
             serverDateAdded: added,
             serverAlbumDateAdded: albumCreated,
-            contentMetadata: SongContentMetadata.filling(releaseType: releaseType, albumVersion: albumVersion, into: nil),
+            contentMetadata: SongContentMetadata.filling(releaseType: releaseType, albumVersion: albumVersion,
+                artistCredits: sourceCredits.isEmpty ? nil : sourceCredits, into: nil),
             serverCatalogAlbum: (child.albumId ?? album?.id).map { ServerCatalogAlbumReference(id: $0, taggedArtist: taggedAlbumArtist) },
             isExternal: child.isExternal,
             serverFilePath: child.path,
             sourceAlbumArtistNames: sourceAlbumArtistNames
         )
-    }
-
-    private static func distinctArtistNames(from artists: [SubsonicArtistID3]?) -> [String] {
-        artists?.compactMap {
-            cleaned($0.name, unknown: "[Unknown Artist]")
-        }.reduce(into: [String]()) { result, name in
-            guard !result.contains(where: {
-                $0.caseInsensitiveCompare(name) == .orderedSame
-            }) else { return }
-            result.append(name)
-        } ?? []
     }
 
     private func libraryFolderLocation(
@@ -3137,7 +3051,11 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             (data, response) = try await TrustedHTTPTransport.data(from: url, session: session)
         }
         try validateHTTPStatus(response)
-        return try Self.decodedResponse(data)
+        do {
+            return try Self.decodedResponse(data)
+        } catch is DecodingError where method == "search3" && !SubsonicEnvelopePresence.hasSubsonicEnvelope(data) {
+            throw SubsonicCompatibilityError.directCatalogUnavailable
+        }
     }
 
     private static func decodedResponse<C: SubsonicResponseContainer>(_ data: Data) throws -> C {
@@ -3269,29 +3187,12 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         SHA256.hash(data: Data(value.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func parseDate(_ value: String) -> Date? {
+    static func parseDate(_ value: String) -> Date? {
         SubsonicCatalogDateParser.shared.date(from: value)
     }
 
     private static func parseCatalogDate(_ value: String) -> Date? {
         parseDate(value).map(ServerSongCatalogMergePolicy.normalizedAddedDate)
-    }
-
-    private static func scanStatus(from container: ScanStatusContainer) -> ServerCatalogScanStatus {
-        ServerCatalogScanStatus(
-            isScanning: container.scanStatus?.scanning ?? false,
-            itemCount: container.scanStatus?.count,
-            lastCompletedScanAt: container.scanStatus?.lastScan.flatMap(parseDate)
-        )
-    }
-
-    private static func rejectFailedServerScan(
-        _ status: SubsonicScanStatus?
-    ) throws {
-        guard let detail = status?.error?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-              !detail.isEmpty else { return }
-        throw SourceError.connectionFailed("Navidrome server scan failed: \(detail)")
     }
 
     private static func mediaResponseError(in data: Data) -> SourceError? {
@@ -3325,7 +3226,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         return .connectionFailed(error.message ?? "Subsonic error \(error.code)")
     }
 
-    private static func isDirectCatalogUnavailable(_ message: String) -> Bool {
+    static func isDirectCatalogUnavailable(_ message: String) -> Bool {
         let normalized = message.lowercased()
         return normalized == "http 404"
             || normalized == "http 405"
@@ -3335,6 +3236,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             || normalized.contains("not implemented")
             || normalized.contains("unknown api")
             || normalized.contains("unknown method")
+            || normalized.contains("unsupported method")
     }
 
     private static func isInternetRadioAPIUnavailable(_ error: Error) -> Bool {
@@ -3360,7 +3262,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             || normalized.contains("unsupported method")
     }
 
-    private static func isServerScanAPIUnavailable(_ message: String) -> Bool {
+    static func isServerScanAPIUnavailable(_ message: String) -> Bool {
         let normalized = message.lowercased()
         return normalized == "http 404"
             || normalized == "http 405"
@@ -3521,19 +3423,6 @@ private struct MediaSharesContainer: SubsonicResponseContainer {
     let status: String
     let error: SubsonicError?
     let shares: OpenSubsonicMediaShareList?
-}
-
-private struct ScanStatusContainer: SubsonicResponseContainer {
-    let status: String
-    let error: SubsonicError?
-    let scanStatus: SubsonicScanStatus?
-}
-
-private struct SubsonicScanStatus: Decodable {
-    let scanning: Bool
-    let count: Int64?
-    let lastScan: String?
-    let error: String?
 }
 
 struct GetSongContainer: SubsonicResponseContainer {

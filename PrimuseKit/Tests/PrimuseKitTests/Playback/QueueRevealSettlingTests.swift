@@ -87,4 +87,37 @@ struct QueueRevealSettlingTests {
         let answers = [settling.geometryChanged(to: Self.first), settling.geometryChanged(to: changed)]
         #expect(answers == [false, false])
     }
+
+    @Test("Oscillating lazy-stack geometries stop immediately instead of looping synchronously")
+    func stopsOnTwoStateOscillation() {
+        var settling = QueueRevealSettling(revealsOnAppear: true)
+        let stateA = Geometry(containerHeight: 783, contentHeight: 52_000, topInset: 0, offset: 1_200)
+        let stateB = Geometry(containerHeight: 783, contentHeight: 52_048, topInset: 0, offset: 1_218)
+        let answers = [
+            settling.geometryChanged(to: stateA),
+            settling.geometryChanged(to: stateB),
+            settling.geometryChanged(to: stateA),
+            settling.geometryChanged(to: stateB),
+        ]
+        #expect(answers == [true, true, false, false])
+        #expect(!settling.isSettling)
+    }
+
+    @Test("Monotonic drift caps out at maximumCorrections when main actor cannot yield")
+    func stopsAtMaximumCorrections() {
+        var settling = QueueRevealSettling(revealsOnAppear: true)
+        var answers: [Bool] = []
+        for step in 0..<(QueueRevealSettling.maximumCorrections + 3) {
+            let g = Geometry(
+                containerHeight: 783,
+                contentHeight: 40_000 + Double(step * 20),
+                topInset: 0,
+                offset: 1_000 + Double(step * 10)
+            )
+            answers.append(settling.geometryChanged(to: g))
+        }
+        #expect(answers.prefix(QueueRevealSettling.maximumCorrections).allSatisfy { $0 })
+        #expect(answers.suffix(3) == [false, false, false])
+        #expect(!settling.isSettling)
+    }
 }

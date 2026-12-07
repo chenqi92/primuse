@@ -534,6 +534,8 @@
 "saved_transitions" = "Saved Transitions";
 "saved_transitions_empty" = "No saved transitions yet. Save one from the More menu in Now Playing.";
 "saved_transitions_footer" = "Used whenever crossfade is on, and synced to your other devices through iCloud.";
+"saved_transitions_in_shuffle" = "Use in Shuffle";
+"saved_transitions_in_shuffle_footer" = "When shuffle reaches a song with saved transitions, the song it leads into plays next; if there are several, one is picked at random. Not used with Fully Random.";
 "Crossfade Mode" = "Crossfade Mode";
 "Energy-aware song boundaries" = "Energy-aware song boundaries";
 "Fixed overlap" = "Fixed overlap";
@@ -908,6 +910,7 @@
 "playlist_unreachable_notice" = "Some songs come from a source that can’t be reached on the current network. Those not downloaded to this device can’t play for now.";
 "playlist_unreachable_offline_hint_format" = "Turn on “%@” and the songs download automatically once the source is reachable, so they play on any network.";
 "playback_error_decode" = "Cannot play this track";
+"playback_error_audio_output" = "Audio output can't start right now. A call or another app may be using it, or your headphones may not be connected properly. Reconnect your headphones or try again shortly.";
 "playback_error_format" = "Unsupported audio format";
 "playback_error_apple_music_generic" = "Apple Music couldn't start playback right now. Try again shortly. If the problem persists, check that the song plays in the Music app.";
 "playback_error_apple_music_authentication" = "Apple Music could not authenticate the playback session. Confirm that your account can play music in the Music app, then fully close and reopen Primuse.";
@@ -8584,3 +8587,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "Record Medley Listening";
 "medley_records_listening_hint" = "Each medley segment is added to your listening history for the time you actually heard it, so it counts toward listening time, play counts and charts. Off by default.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "Treble Roll-Off";
+"settings_dlna_treble_rolloff_info" = "Applies a single 64-bit 8 kHz high-shelf cut during DLNA playback while preserving hardware sample-rate following and bypassing the mixer and effects chain. Off keeps 1:1 bit-perfect output; DSD DoP streams bypass automatically.";
+"settings_dlna_treble_rolloff_tip" = "Tip: For multi-band or per-DAC auto-bound tuning without resampling, switch Output Mode in Playback Settings to Effects Output, enable Match Output Sample Rate, and adjust the 8 kHz / 16 kHz bands in Equalizer.";
+"settings_dlna_rolloff_off" = "Off (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "Gentle (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "Warm (-3.0 dB)";
+"settings_dlna_path_source" = "Source";
+"settings_dlna_path_processing" = "Pipeline";
+"settings_dlna_path_output" = "Output";
+"settings_dlna_path_bit_perfect" = "High-Fidelity Direct (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP Direct";
+"settings_dlna_path_direct_gentle" = "Direct Rate · Treble -1.5 dB";
+"settings_dlna_path_direct_warm" = "Direct Rate · Treble -3.0 dB";
+"settings_dlna_path_effects_matched" = "Effects · Rate Matched";
+"settings_dlna_path_effects" = "Effects Output";
+"settings_dlna_path_system_output" = "System Output";

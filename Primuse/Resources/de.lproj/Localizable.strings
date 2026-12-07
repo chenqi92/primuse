@@ -815,6 +815,8 @@
 "saved_transitions" = "Gespeicherte Übergänge";
 "saved_transitions_empty" = "Noch keine gespeicherten Übergänge. Speichere einen über das Menü „Mehr“ in der aktuellen Wiedergabe.";
 "saved_transitions_footer" = "Werden verwendet, wenn Überblenden an ist, und über iCloud mit deinen anderen Geräten synchronisiert.";
+"saved_transitions_in_shuffle" = "Beim Zufallsmodus nutzen";
+"saved_transitions_in_shuffle_footer" = "Erreicht die Zufallswiedergabe einen Song mit gespeicherten Übergängen, folgt als Nächstes der Song, in den er übergeht; gibt es mehrere, wird einer zufällig gewählt. Nicht bei „Völlig zufällig“.";
 "Crossfade Mode" = "Überblendmodus";
 "Energy-aware song boundaries" = "Energieabhängige Titelgrenzen";
 "Fixed overlap" = "Feste Überlappung";
@@ -1173,6 +1175,7 @@
 "playlist_unreachable_notice" = "Einige Titel stammen aus einer Quelle, die im aktuellen Netzwerk nicht erreichbar ist. Nicht auf dieses Gerät geladene Titel lassen sich vorerst nicht abspielen.";
 "playlist_unreachable_offline_hint_format" = "Aktiviere „%@“, dann werden die Titel automatisch geladen, sobald die Quelle erreichbar ist, und lassen sich in jedem Netzwerk abspielen.";
 "playback_error_decode" = "Dieser Titel kann nicht wiedergegeben werden";
+"playback_error_audio_output" = "Die Audioausgabe kann gerade nicht starten. Vielleicht wird sie von einem Anruf oder einer anderen App genutzt, oder die Kopfhörer sind nicht richtig verbunden. Verbinde die Kopfhörer neu oder versuche es in Kürze erneut.";
 "playback_error_format" = "Nicht unterstütztes Audioformat";
 "playback_error_apple_music_generic" = "Apple Music kann die Wiedergabe gerade nicht starten. Versuche es in Kürze erneut. Falls das Problem weiterhin besteht, prüfe, ob der Titel in der Musik-App abgespielt werden kann.";
 "playback_error_apple_music_authentication" = "Die Apple Music-Wiedergabesitzung konnte nicht authentifiziert werden. Prüfe, ob dein Account in der Musik-App Musik abspielen kann, und beende und öffne Primuse dann vollständig neu.";
@@ -8822,3 +8825,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "Medley-Wiedergabe erfassen";
 "medley_records_listening_hint" = "Jeder Medley-Abschnitt wird mit der tatsächlich gehörten Zeit im Hörverlauf erfasst und zählt für Hörzeit, Wiedergaben und Charts. Standardmäßig aus.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "Höhenabsenkung";
+"settings_dlna_treble_rolloff_info" = "Wendet bei DLNA-Wiedergabe einen einzelnen 64-Bit-8-kHz-High-Shelf-Filter an, behält die native Abtastratenanpassung bei und umgeht Mixer sowie Effektkette. Aus erhält 1:1 Bit-Perfect; DSD DoP wird automatisch umgangen.";
+"settings_dlna_treble_rolloff_tip" = "Tipp: Für Mehrband-Feinabstimmung pro USB-DAC ohne Resampling in den Wiedergabeeinstellungen auf Effektausgabe wechseln, Abtastrate anpassen aktivieren und 8 kHz / 16 kHz im Equalizer absenken.";
+"settings_dlna_rolloff_off" = "Aus (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "Sanft (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "Warm (-3.0 dB)";
+"settings_dlna_path_source" = "Quelle";
+"settings_dlna_path_processing" = "Signalweg";
+"settings_dlna_path_output" = "Ausgabe";
+"settings_dlna_path_bit_perfect" = "High-Fidelity Direkt (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP Direkt";
+"settings_dlna_path_direct_gentle" = "Direkt · Höhen -1.5 dB";
+"settings_dlna_path_direct_warm" = "Direkt · Höhen -3.0 dB";
+"settings_dlna_path_effects_matched" = "Effekte · Rate angepasst";
+"settings_dlna_path_effects" = "Effektausgabe";
+"settings_dlna_path_system_output" = "Systemausgabe";

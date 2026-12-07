@@ -107,7 +107,7 @@ extension Song {
         try container.encodeIfPresent(coverArtFileName, forKey: .coverArtFileName)
         try container.encodeIfPresent(artistArtworkFileName, forKey: .artistArtworkFileName)
         try container.encodeIfPresent(lyricsFileName, forKey: .lyricsFileName)
-        try container.encodeIfPresent(contentMetadata, forKey: .contentMetadata)
+        try container.encodeIfPresent(contentMetadata?.snapshotValue, forKey: .contentMetadata)
         try container.encodeIfPresent(referencedMusicVideoPath, forKey: .mvPath)
         try container.encodeIfPresent(replayGainTrackGain, forKey: .replayGainTrackGain)
         try container.encodeIfPresent(replayGainTrackPeak, forKey: .replayGainTrackPeak)

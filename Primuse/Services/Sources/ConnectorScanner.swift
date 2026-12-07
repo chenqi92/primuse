@@ -1552,7 +1552,7 @@ actor ConnectorScanner {
     private func cueSheetData(for item: RemoteFileItem) async throws -> Data {
         let version = CueSheetScanCache.FileVersion(size: item.size, modifiedDate: item.modifiedDate, revision: item.revision)
         if let cached = await cueSheetCache.sheet(path: item.path, version: version) { return cached }
-        let requestedLength = min(max(item.size, 64 * 1024), Int64(CueSheetScanCache.maximumSheetBytes))
+        let requestedLength = min(item.size > 0 ? item.size : 64 * 1024, Int64(CueSheetScanCache.maximumSheetBytes))
         let data = try await fetchScanRange(path: item.path, offset: 0, length: requestedLength)
         await cueSheetCache.storeSheet(data, path: item.path, version: version, requestedLength: requestedLength)
         return data

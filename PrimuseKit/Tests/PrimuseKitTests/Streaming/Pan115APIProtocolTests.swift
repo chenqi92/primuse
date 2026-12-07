@@ -306,6 +306,16 @@ struct Pan115FileUploadTests {
         #expect(await trace.parts == Array(1...9))
     }
 
+    @Test func cdnHostClassificationMatches115DownloadEdgesOnly() {
+        #expect(Pan115APIProtocol.isCDNHost("cdnfhnfile.115cdn.net"))
+        #expect(Pan115APIProtocol.isCDNHost("CDNFHNFDFS.115CDN.NET"))
+        #expect(Pan115APIProtocol.isCDNHost("115cdn.net"))
+        #expect(Pan115APIProtocol.isCDNHost("dl.115cdn.com"))
+        #expect(!Pan115APIProtocol.isCDNHost("proapi.115.com"))
+        #expect(!Pan115APIProtocol.isCDNHost("fake115cdn.net"))
+        #expect(!Pan115APIProtocol.isCDNHost(nil))
+    }
+
     private actor UploadTrace {
         var attempts = 0
         func nextAttempt() -> Int { attempts += 1; return attempts }

@@ -16,8 +16,8 @@ settings:
     SWIFT_VERSION: "6.0"
     # 全平台唯一版本号来源:iOS / macOS / tvOS / watchOS 及各扩展统一继承这里,
     # 各 target 不再单独覆盖,发版只改这一处,避免漏改导致版本不一致。
-    MARKETING_VERSION: "1.15.0"
-    CURRENT_PROJECT_VERSION: "141"
+    MARKETING_VERSION: "1.15.1"
+    CURRENT_PROJECT_VERSION: "142"
     DEVELOPMENT_TEAM: "2U97K3U27A"
     CODE_SIGN_STYLE: Automatic
     CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION: YES
@@ -422,12 +422,16 @@ targets:
       - path: PrimuseMacTests
       - path: PrimuseTests/MissingArtworkRenderingTests.swift
       - path: PrimuseTests/DirectoryScanCooldownTests.swift
+      - path: PrimuseTests/BackfillStatusReuseTests.swift
       - path: PrimuseTests/ScrobbleRequestTests.swift
       - path: PrimuseTests/ScrobbleCredentialHealthTests.swift
       - path: PrimuseTests/CloudRequestTests.swift
+      - path: PrimuseTests/CloudRequestTestFixtures.swift
       - path: PrimuseTests/BaiduWriteReplayTests.swift
       - path: PrimuseTests/MediaRemoteCommandTests.swift
       - path: PrimuseTests/SubsonicFavoriteWritebackTests.swift
+      - path: PrimuseTests/SubsonicCatalogEnrichmentTests.swift
+      - path: PrimuseTests/NonNASWiFiAnd115RegressionTests.swift
       - path: PrimuseTests/RemoteMediaHTTPErrorTests.swift
       - path: PrimuseTests/PlexSignInQuotaTests.swift
       - path: PrimuseTests/WebDAVDirectoryQuotaTests.swift
@@ -922,6 +926,8 @@ targets:
       - path: Primuse/Services/Playlist/PlaylistEntryMatcher.swift
       - path: Primuse/Services/Library/DuplicateDetector.swift
       - path: Primuse/Services/Cloud/CloudKitSyncService.swift
+      # 同步状态与账号不可用原因(从 CloudKitSyncService.swift 拆出),同步服务直接用到。
+      - path: Primuse/Services/Cloud/CloudSyncStatus.swift
       # 歌单与播放记录的冲突合并(S7c),`CloudKitSyncService.swift` 用到。
       - path: Primuse/Services/Cloud/CloudKitSyncService+ConflictMerges.swift
       # 「不喜欢」那张歌单的 iCloud 记录带的成员元数据快照,`CloudKitSyncService.swift` 用到。
@@ -948,6 +954,8 @@ targets:
       - path: Primuse/Services/Metadata/SVGArtworkRasterizer.swift
       - path: Primuse/Services/Metadata/TagMetadataWritebackTypes.swift
       - path: Primuse/Services/Sources/MusicSourceProtocol.swift
+      # 歌词旁路文件的目标与写回规则(从 MusicSourceProtocol.swift 拆出),连接器协议直接用到。
+      - path: Primuse/Services/Sources/LyricsSidecarTarget.swift
       - path: Primuse/Services/Sources/ServerSearchProtocols.swift
       - path: Primuse/Services/Sources/WebDAVMultistatusParser.swift
       - path: Primuse/Services/Sources/LibNFSSession.swift
@@ -977,10 +985,13 @@ targets:
       - path: Primuse/Services/Sources/QnapAPI.swift
       - path: Primuse/Services/Sources/UgreenAPI.swift
       - path: Primuse/Services/Sources/SubsonicSource.swift
+      - path: Primuse/Services/Sources/SubsonicSource+ScanStatus.swift
+      - path: Primuse/Services/Sources/SubsonicSource+RecordingArtists.swift
       - path: Primuse/Services/Sources/SubsonicSource+Search.swift
       - path: Primuse/Services/Sources/SubsonicSource+Admin.swift
       - path: Primuse/Services/Sources/SongloftSource.swift
       - path: Primuse/Services/Sources/MediaServerSource.swift
+      - path: Primuse/Services/Sources/MediaServerArtistItem.swift
       - path: Primuse/Services/Sources/MediaServerSource+Kind.swift
       # 服务器收藏按收藏先后交给「我喜欢」时读的时间(Plex、Subsonic 两个连接器用)。
       - path: Primuse/Services/Sources/ServerFavoriteStamps.swift
@@ -1009,6 +1020,7 @@ targets:
       - path: Primuse/Services/Metadata/MetadataAssetStore.swift
       - path: Primuse/Services/Metadata/MetadataAssetStore+UserLyricsSync.swift
       - path: Primuse/Services/Metadata/FileMetadataReader.swift
+      - path: Primuse/Services/Metadata/FileMetadataReader+RecordingCredits.swift
       - path: Primuse/Services/Audio/ReplayGainAnalysisService.swift
       - path: Primuse/Views/Components/ReplayGainInfoView.swift
       - path: Primuse/Services/Metadata/EmbeddedMetadataWriter.swift

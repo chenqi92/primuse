@@ -21,6 +21,7 @@ final class NetworkMonitor {
     /// The full classification of the active path, shared with the source
     /// router so both agree on what a tunnel means.
     private(set) var routePathCondition: SourceRoutePathCondition = .unknown
+    @ObservationIgnored private(set) var latestPathFingerprint: SourceNetworkPathFingerprint?
 
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private let queue = DispatchQueue(label: "com.welape.primuse.network-monitor")
@@ -130,6 +131,13 @@ extension NetworkMonitor {
         condition: SourceRoutePathCondition,
         unsatisfiedReason: String?
     ) {
+        latestPathFingerprint = fingerprint
+        Task {
+            await SourceConnectionRuntime.shared.observeNetworkPath(
+                fingerprint: fingerprint,
+                condition: condition
+            )
+        }
         pathGeneration &+= 1
         let reason = unsatisfiedReason.map { " unsatisfiedReason=\($0)" } ?? ""
         plog("🌐 Network path \(transition == .initial ? "initial" : "changed") generation=\(pathGeneration) \(fingerprint.diagnosticSummary(condition: condition))\(reason)")

@@ -381,6 +381,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "cacheSync.stop", titleKey: "cache_sync_stop", table: "CacheSync", iosPage: .cacheSync, macPage: .cacheSync, anchor: "page.cacheSync", macAnchor: "cacheSync.stop", hint: "Select a nearby device to view its available transfer actions."),
         SettingDefinition(id: "cacheSync.retry", titleKey: "cache_sync_retry", table: "CacheSync", iosPage: .cacheSync, macPage: .cacheSync, anchor: "page.cacheSync", macAnchor: "cacheSync.retry", hint: "Select a nearby device to view its available transfer actions."),
         SettingDefinition(id: "dlna.enabled", titleKey: "settings_dlna_enable", iosPage: .dlna, macPage: nil),
+        SettingDefinition(id: "dlna.trebleRollOff", titleKey: "settings_dlna_treble_rolloff", iosPage: .dlna, macPage: nil),
         SettingDefinition(id: "dlna.keepAlive", titleKey: "settings_dlna_keepalive", iosPage: .dlna, macPage: nil),
         SettingDefinition(id: "dlna.devices", titleKey: "settings_dlna_devices_section", iosPage: .dlna, macPage: nil),
         SettingDefinition(id: "relay.enabled", titleKey: "settings_relay_enable", iosPage: .relay, macPage: nil),

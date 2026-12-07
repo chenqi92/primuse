@@ -1575,20 +1575,14 @@ actor SourceConnectionRouter {
                 do {
                     try await connectCandidate(at: preferredIndex)
                     activeIndex = preferredIndex
-                    await runtime.record(
-                        preferredKind,
-                        for: sourceID
-                    )
+                    await runtime.record(preferredKind, for: sourceID)
                     await routeDidChange(preferredKind)
                     return preferredIndex
                 } catch where PalveniConnectRouteError.isRouteUnavailable(error) {
                     // 隧道此刻走不了(没登录):留在现在这条线路上。
                 } catch {
                     try await prepareConnectionFallback(after: error, at: preferredIndex)
-                    await runtime.record(
-                        candidates[currentIndex].kind,
-                        for: sourceID
-                    )
+                    await runtime.record(candidates[currentIndex].kind, for: sourceID)
                 }
             }
             try await refreshActiveConnectorIfNeeded(at: currentIndex)
@@ -1612,10 +1606,7 @@ actor SourceConnectionRouter {
             do {
                 try await connectCandidate(at: index)
                 activeIndex = index
-                await runtime.record(
-                    kind,
-                    for: sourceID
-                )
+                await runtime.record(kind, for: sourceID)
                 await routeDidChange(kind)
                 return index
             } catch where PalveniConnectRouteError.isRouteUnavailable(error) {
@@ -1647,7 +1638,7 @@ actor SourceConnectionRouter {
         // A private route inside its handshake cooldown already won TCP races
         // it could not follow through on — a VPN or proxy answers that
         // handshake on the device itself. It stays only as the last resort.
-        let localBackedOff = await runtime.isLocalRouteBackedOff(for: sourceID)
+        let localBackedOff = await runtime.isLocalRouteRejected(for: sourceID)
         func isBackedOff(_ index: Int) -> Bool {
             localBackedOff && candidates[index].kind == .localAddress
         }
@@ -1706,20 +1697,11 @@ actor SourceConnectionRouter {
                 let delay = Double(offset) * headStart
                 group.addTask {
                     if delay > 0 {
-                        do {
-                            try await Task.sleep(
-                                nanoseconds: (delay * 1_000_000_000).finiteUInt64(or: 300_000_000)
-                            )
-                        } catch {
-                            return nil
-                        }
+                        let ns = (delay * 1_000_000_000).finiteUInt64(or: 300_000_000)
+                        guard (try? await Task.sleep(nanoseconds: ns)) != nil else { return nil }
                     }
-                    do {
-                        try await probe(target.endpoint)
-                        return target.index
-                    } catch {
-                        return nil
-                    }
+                    guard (try? await probe(target.endpoint)) != nil else { return nil }
+                    return target.index
                 }
             }
             for await result in group {
@@ -1761,6 +1743,7 @@ actor SourceConnectionRouter {
                 // receives must already find the verdict in the runtime.
                 if candidate.kind == .localAddress, candidates.count > 1 {
                     let interval = await runtime.recordLocalHandshakeFailure(for: sourceID)
+                    noteLocalProjectionRejected()
                     plog("Source local handshake failed; using alternative route source=\(sourceID.prefix(8)) reason=deadline backoff=\(Int(interval))s")
                 }
                 await connector(at: index).disconnect()
@@ -1821,7 +1804,7 @@ actor SourceConnectionRouter {
             let nsError = error as NSError
             if error is CancellationError
                 || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled),
-               await runtime.isLocalRouteBackedOff(for: sourceID) {
+               await runtime.isLocalRouteRejected(for: sourceID) {
                 return
             }
         }
@@ -1833,16 +1816,14 @@ actor SourceConnectionRouter {
             plog("Source route handshake failed; trying next route source=\(sourceID.prefix(8)) kind=\(candidate.kind.rawValue) error=\(failure.domain)/\(failure.code)")
             // Remote routes: only forget this route as the active one. Their
             // ordering is not throttled by a cooldown.
-            await runtime.recordFailure(
-                of: candidate.kind,
-                for: sourceID,
-                reason: SourceRouteFailureReason.classify(error)
-            )
+            await runtime.recordFailure(of: candidate.kind, for: sourceID, reason: SourceRouteFailureReason.classify(error))
+            if candidate.kind == .localAddress { noteLocalProjectionRejected() }
         }
     }
 
     private func noteLocalHandshakeStall(at index: Int, error: Error) async {
         let interval = await runtime.recordLocalHandshakeFailure(for: sourceID)
+        noteLocalProjectionRejected()
         await connector(at: index).disconnect()
         let failure = error as NSError
         let reason = "\(failure.domain)/\(failure.code)"
@@ -1948,6 +1929,12 @@ actor SourceConnectionRouter {
         let reason = SourceRouteFailureReason.classify(error)
         plog("Source route network failure source=\(sourceID.prefix(8)) kind=\(kind.rawValue) error=\(failure.domain)/\(failure.code) reason=\(reason.rawValue) endpointProbe=unreachable")
         await runtime.recordFailure(of: kind, for: sourceID, reason: reason)
+        if kind == .localAddress, candidates.count > 1 { noteLocalProjectionRejected() }
+    }
+
+    private nonisolated func noteLocalProjectionRejected() {
+        let id = sourceID
+        Task { @MainActor in LocalRouteRejectionProjection.shared.recordLocalFailure(sourceID: id) }
     }
 
     /// Request-stage decision. A private route with an alternative leaves on
@@ -1961,6 +1948,7 @@ actor SourceConnectionRouter {
     private func canLeaveRoute(after error: Error, at index: Int) async -> Bool {
         if isStalledLocalRequest(error, at: index) {
             let interval = await runtime.recordLocalHandshakeFailure(for: sourceID)
+            noteLocalProjectionRejected()
             let failure = error as NSError
             plog("Source local route stalled; using alternative route source=\(sourceID.prefix(8)) error=\(failure.domain)/\(failure.code) backoff=\(Int(interval))s")
             return true
@@ -3701,7 +3689,7 @@ final class SourceManager {
     /// process exits; normal playback and scrape paths remain bounded at one
     /// active connector per source.
     @ObservationIgnored private var retiredSMBSidecarConnectors: [any MusicSourceConnector] = []
-    private let sourcesProvider: @Sendable () async throws -> [MusicSource]
+    let sourcesProvider: @Sendable () async throws -> [MusicSource]
     private let songsProvider: @MainActor () -> [Song]
     /// 曲库目录此刻可读时的读接口(P2d);nil 时照旧用 `songsProvider` 的整库数组。
     /// 由 `AppServices` 接上 `MusicLibrary.catalogHost`。
@@ -3863,8 +3851,7 @@ final class SourceManager {
     ) {
         let initialCacheScopeState = Self.loadInitialAudioCacheScopeState()
         self.recordedAudioCacheScopeSignatures = initialCacheScopeState.signatures
-        self.recordedAudioCacheCredentialScopeSignatures =
-            initialCacheScopeState.credentialSignatures
+        self.recordedAudioCacheCredentialScopeSignatures = initialCacheScopeState.credentialSignatures
         self.legacyAudioCacheAdoptionSourceIDs = initialCacheScopeState.legacyAdoptionSourceIDs
         self.needsLegacyAudioCacheAdoptionDiscovery = initialCacheScopeState.needsLegacyDiscovery
         self.audioCacheScopeStateAwaitingRead = initialCacheScopeState.awaitingRead
@@ -3906,14 +3893,12 @@ final class SourceManager {
     /// 上一轮转换的结果, 设置页拿它显示「已转换 N 首, 省下 X」。
     private(set) var lastOfflineCompactionSweepResult: OfflineCompactionSweepProgress?
     @ObservationIgnored private var offlineCompactionSweepTask: Task<Void, Never>?
-
-
     @ObservationIgnored private var playingArtworkRefreshTask: Task<Void, Never>?
 }
 
 extension SourceManager {
     /// 体检时要单独试一次下载的源(见 `SourceDiagnosticDownloadProbing`)。
-    nonisolated static let diagnosticDownloadProbeTypes: Set<MusicSourceType> = [.pan123]
+    nonisolated static let diagnosticDownloadProbeTypes: Set<MusicSourceType> = [.pan123, .pan115]
 
     /// Custom URL scheme that signals "play this song via streaming
     /// SFBInputSource" — AudioPlayerService intercepts it and routes to
@@ -4956,6 +4941,11 @@ extension SourceManager {
         if !wasCancelled, !Task.isCancelled,
            let verdict = SourceDiagnosedRoutePolicy.verdict(results: routeResults) {
             await SourceConnectionRuntime.shared.recordDiagnosis(verdict, for: source.id)
+            if verdict.workingKind == .localAddress {
+                LocalRouteRejectionProjection.shared.clear(sourceID: source.id)
+            } else if verdict.localFailed {
+                LocalRouteRejectionProjection.shared.recordLocalFailure(sourceID: source.id)
+            }
             plog("🧭 Route verdict for \(source.id.prefix(8)): use \(verdict.workingKind.rawValue), LAN failed=\(verdict.localFailed)")
         }
         return SourceDiagnosticReport(
@@ -8065,9 +8055,10 @@ extension SourceManager {
         let preservesExistingArtifact = preservingAutomaticRefreshPaths.contains(relativePath)
             || contentChangeProtectionPendingPaths.contains(relativePath)
             || (activePlaybackAudioCachePaths[relativePath] ?? 0) > 0
+        let expectedSize = ExternalProgressiveStreamPolicy.expectedOriginalCacheByteCount(for: song)
         let downloads = AudioCacheManager.shared.downloadStore
         if let downloaded = downloads.fileURL(for: relativePath, kind: .original) {
-            guard Self.isUsableCacheFile(at: downloaded, expectedSize: preservesExistingArtifact ? 0 : song.fileSize) else {
+            guard Self.isUsableCacheFile(at: downloaded, expectedSize: preservesExistingArtifact ? 0 : expectedSize) else {
                 return nil
             }
             Task { await AudioCacheManager.shared.recordAccess(path: relativePath) }
@@ -8077,19 +8068,14 @@ extension SourceManager {
         let fileURL = audioCacheDirectory(for: song.sourceID).appendingPathComponent(sanitized)
         migrateLegacyAudioCacheIfUnambiguous(for: song, destination: fileURL)
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
-        // 完整性校验: 云盘断流 / 用户中途切歌时会留下 partial 文件
-        // (比如 1MB 但实际应该 9MB)。命中后 SFBDecoder 只能解码前面那段,
-        // 引擎播完触发 gapless boundary → 队列死循环。这里把不完整的
-        // 缓存当作未命中, 删掉强制重下。 song.fileSize<=0 表示元数据没拿到,
-        // 跳过校验避免误删。
+        // 完整性校验: 不完整的 partial 缓存删掉强制重下; 未知或外部虚报长度(expectedSize<=0)跳过校验。
         if !preservesExistingArtifact,
-           song.fileSize > 0,
+           expectedSize > 0,
            let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
            let actual = attrs[.size] as? Int64 {
-            // 5% tolerance: 部分 sidecar / tag 改写后大小会差几 KB
-            let minAcceptable = Int64(Double(song.fileSize) * 0.95)
+            let minAcceptable = Int64(Double(expectedSize) * 0.95)
             if actual < minAcceptable {
-                plog("🗑 cachedURL: 缓存不完整 '\(song.title)' actual=\(actual / 1024)KB expected=\(song.fileSize / 1024)KB — 删除并强制重下")
+                plog("🗑 cachedURL: 缓存不完整 '\(song.title)' actual=\(actual / 1024)KB expected=\(expectedSize / 1024)KB — 删除并强制重下")
                 try? FileManager.default.removeItem(at: fileURL)
                 Task {
                     await AudioCacheManager.shared.refreshPathFamily(path: relativePath)
@@ -9017,6 +9003,7 @@ extension SourceManager {
         if next.isGlobalOffline || !next.offlineSourceIDs.isEmpty {
             cancelBackgroundAudioCaching(keeping: [])
         }
+        if !next.isGlobalOffline { scheduleAdaptiveRouteRefreshIfNeeded(forceUnresolvedRecheck: true) }
         plog("✈️ Offline mode updated (\(reason)) global=\(next.isGlobalOffline) perSource=\(next.offlineSourceIDs.count)")
         onPlaybackSourceAvailabilityChange?()
     }
@@ -11517,7 +11504,7 @@ extension SourceManager {
         if refreshDisposition == .preserveExisting || (refreshDisposition == .none && fallback.state == .notCached),
            let existing = Self.usableCacheArtifactURL(
                at: canonicalTarget,
-               expectedSize: song.fileSize,
+               expectedSize: ExternalProgressiveStreamPolicy.expectedOriginalCacheByteCount(for: song),
                preservesExisting: refreshDisposition == .preserveExisting
            ) {
             let version = offlineAudioSnapshotVersions[song.id]
@@ -14358,8 +14345,8 @@ extension SourceManager {
                 await prefetchAdaptiveTranscode(song: song, source: source, bitRateKbps: bitRateKbps, format: format)
                 return
             }
-            // 旧式服务端转码流(CUE 里的 WMA 等): 播放用的是转码产物, 预取原文件没用。
-            guard !usesServerTranscodedStream(source: source, song: song, plan: plan) else { return }
+            guard !usesServerTranscodedStream(source: source, song: song, plan: plan),
+                  !ExternalProgressiveStreamPolicy.shouldSuppressSpeculativeRangePrewarm(song: song) else { return }
 
             let transport = upcomingPlaybackTransport(for: song, source: source, plan: plan)
             let mode = RangeStreamingPrefetchPolicy.upcomingPrefetchMode(
@@ -14448,7 +14435,8 @@ extension SourceManager {
               source.type != .local else { return false }
         let plan = transcodePlan(for: song, source: source)
         if case .transcode = plan { return false }
-        guard !usesServerTranscodedStream(source: source, song: song, plan: plan) else { return false }
+        guard !usesServerTranscodedStream(source: source, song: song, plan: plan),
+              !ExternalProgressiveStreamPolicy.shouldSuppressSpeculativeRangePrewarm(song: song) else { return false }
         let mode = RangeStreamingPrefetchPolicy.upcomingPrefetchMode(
             sourceType: source.type,
             transport: upcomingPlaybackTransport(for: song, source: source, plan: plan),
@@ -14524,12 +14512,7 @@ extension SourceManager {
         )
     }
 
-    /// Seeds `song`'s sparse cache: first the head chunk and tail a decoder
-    /// needs to open the file (published immediately), then, for the next
-    /// song, the rest of a head worth about twenty seconds, one chunk per
-    /// quiet gap in current playback. Every response is bounded, so a server
-    /// or proxy that ignores `Range` costs one chunk, after which seeds for
-    /// that source stop.
+    /// Seeds `song`'s sparse cache with bounded head and tail reads.
     private func seedUpcomingSong(
         _ song: Song,
         rank: Int,
@@ -14674,6 +14657,14 @@ extension SourceManager {
             if Self.isRangeIgnoredFailure(error) {
                 speculativeRangeUnsupportedKeys.insert(seedKey)
                 plog("⏭ Prefetch: source \(song.sourceID.prefix(8)) ignored Range for '\(song.title)'; queue seeds for it stop until relaunch")
+            } else if ExternalProgressiveStreamPolicy.isStreamConflictOrBrokenRangeError(error) {
+                ExternalSingleStreamSourceTracker.shared.recordRangeConflict(
+                    sourceID: song.sourceID, songID: song.id, hasServerFilePath: song.serverFilePath != nil
+                )
+                plog("⏭ Prefetch: source \(song.sourceID.prefix(8)) rejected concurrent Range for '\(song.title)'; suppressing prewarm")
+            } else if ExternalProgressiveStreamPolicy.isPrewarmContentionError(error) {
+                ExternalSingleStreamSourceTracker.shared.recordPrewarmContention(sourceID: song.sourceID)
+                plog("⏭ Prefetch: source \(song.sourceID.prefix(8)) busy during prewarm for '\(song.title)'; suppressing prewarm")
             } else if Task.isCancelled || (error as? URLError)?.code == .cancelled {
                 plog("↩️ Prewarm cancelled for '\(song.title)'")
             } else {
@@ -15919,10 +15910,10 @@ extension SourceManager {
             }
         }
         observePlaybackNetworkPath()
-        // Before the first path arrives there is nothing to key a verdict to;
-        // that first callback starts the pass instead.
+        // Before the first path arrives there is nothing to key a verdict to; that first callback starts the pass instead.
         if NetworkMonitor.shared.hasDeterminedPath {
             schedulePlaybackAvailabilityPathPass()
+            scheduleAdaptiveRouteRefreshIfNeeded()
         }
     }
 
@@ -15977,15 +15968,18 @@ extension SourceManager {
     }
 
     private func observePlaybackNetworkPath() {
-        withObservationTracking {
-            _ = NetworkMonitor.shared.pathGeneration
-        } onChange: { [weak self] in
+        withObservationTracking { _ = NetworkMonitor.shared.pathGeneration } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.isMonitoringPlaybackSourceAvailability else { return }
+                self.handleObservedNetworkPathChangeForAdaptiveRoutes()
                 self.schedulePlaybackAvailabilityPathPass()
                 self.observePlaybackNetworkPath()
             }
         }
+    }
+
+    func clearActiveConnectionRoutesForNetworkChange() {
+        if !activeConnectionRoutes.isEmpty { activeConnectionRoutes.removeAll() }
     }
 
     /// Path callbacks arrive in bursts and can precede a usable route. A probe
@@ -18232,6 +18226,7 @@ extension SourceManager {
         activeConnectionRoutes.removeAll()
         await FnConnectGatewaySessionStore.shared.invalidateAll()
         lastSuccessfulConnectionRoutes.removeAll()
+        LocalRouteRejectionProjection.shared.clearAll()
         connectionRouteOwners.removeAll()
         playbackSourceAvailability = PlaybackSourceAvailabilityPolicy()
         playbackSourceConfigurationChanged(Set(unreachablePlaybackSourceIDs))
@@ -18249,14 +18244,13 @@ extension SourceManager {
             currentOwner: connectionRouteOwners[sourceID]
         ) else { return }
         if let kind {
-            // 路由没换就别写。Observation 不比较新旧值, 而音乐源卡片读着这两张
-            // 表 —— 一轮扫描里连接器反复报同一条路由, 照写就会让整张来源列表
-            // 一次次重建。
-            guard activeConnectionRoutes[sourceID] != kind
-                || lastSuccessfulConnectionRoutes[sourceID] != kind else { return }
+            LocalRouteRejectionProjection.shared.noteActiveRoute(kind, sourceID: sourceID)
+            // 路由没换就别写。Observation 不比较新旧值, 而音乐源卡片读着这两张表 —— 一轮扫描里连接器反复报同一条路由, 照写会让整张来源列表一次次重建。
+            guard activeConnectionRoutes[sourceID] != kind || lastSuccessfulConnectionRoutes[sourceID] != kind else { return }
             activeConnectionRoutes[sourceID] = kind
             lastSuccessfulConnectionRoutes[sourceID] = kind
         } else {
+            LocalRouteRejectionProjection.shared.noteActiveRoute(nil, sourceID: sourceID)
             guard activeConnectionRoutes[sourceID] != nil else { return }
             activeConnectionRoutes.removeValue(forKey: sourceID)
         }

@@ -2703,6 +2703,7 @@
 "playback_icloud_error_offline" = "เพลงนี้ยังอยู่ใน iCloud และดาวน์โหลดไม่ได้เมื่อไม่มีการเชื่อมต่อเครือข่าย";
 "playback_icloud_error_download" = "ดาวน์โหลดเพลงนี้จาก iCloud ไม่ได้ ลองอีกครั้งภายหลัง หรือดาวน์โหลดจาก iCloud Drive ก่อน";
 "playback_error_decode" = "ไม่สามารถเล่นแทร็กนี้ได้";
+"playback_error_audio_output" = "ไม่สามารถเริ่มเอาต์พุตเสียงได้ในขณะนี้ อาจมีการโทรหรือแอปอื่นใช้งานอยู่ หรือหูฟังเชื่อมต่อไม่ถูกต้อง โปรดเชื่อมต่อหูฟังใหม่หรือลองอีกครั้งในอีกสักครู่";
 "playback_error_format" = "รูปแบบเสียงที่ไม่รองรับ";
 "playback_error_source_disabled" = "แหล่งเพลงนี้ถูกปิดใช้งาน";
 "playback_error_source_unreachable_format" = "ไม่สามารถเชื่อมต่อ “%@” บนเครือข่ายนี้ได้";
@@ -3608,6 +3609,8 @@
 "saved_transitions" = "การเชื่อมที่บันทึกไว้";
 "saved_transitions_empty" = "ยังไม่มีการเชื่อมที่บันทึกไว้ บันทึกได้จากเมนูเพิ่มเติมในหน้ากำลังเล่น";
 "saved_transitions_footer" = "ใช้เมื่อเปิดครอสเฟด และซิงค์กับอุปกรณ์อื่นของคุณผ่าน iCloud";
+"saved_transitions_in_shuffle" = "ใช้ตอนเล่นแบบสุ่ม";
+"saved_transitions_in_shuffle_footer" = "เมื่อการเล่นแบบสุ่มมาถึงเพลงที่มีทรานซิชันที่บันทึกไว้ จะเล่นเพลงที่ต่อจากทรานซิชันนั้นถัดไป ถ้ามีหลายเพลงจะสุ่มเลือกหนึ่งเพลง ไม่ใช้กับ “สุ่มทั้งหมด”";
 "similar_empty" = "ไม่มีเพลงที่คล้ายกันในคลังเพลงของคุณ";
 "similar_empty_hint" = "ไม่มีคำแนะนำของ Last.fm ที่ตรงกับคลังเพลงของคุณ";
 "similar_failed" = "โหลดไม่สำเร็จ";
@@ -8728,3 +8731,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "บันทึกการฟังเมดเลย์";
 "medley_records_listening_hint" = "เมื่อเปิด ทุกช่วงของเมดเลย์จะถูกบันทึกลงประวัติการฟังตามเวลาที่ฟังจริง และนับรวมในเวลาฟัง จำนวนครั้งที่เล่น และชาร์ต ค่าเริ่มต้นคือปิด";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "ลดความคมเสียงแหลม";
+"settings_dlna_treble_rolloff_info" = "ใช้ฟิลเตอร์ไฮเชลฟ์ 64-bit ที่ 8 kHz ขณะรับสตรีม DLNA โดยคงการติดตามอัตราสุ่มสัญญาณของ DAC และข้ามมิกเซอร์กับเอฟเฟกต์อื่น ปิดเพื่อส่งออก Bit-Perfect 1:1 และข้ามอัตโนมัติสำหรับ DSD DoP";
+"settings_dlna_treble_rolloff_tip" = "เคล็ดลับ: หากต้องการปรับหลายย่านความถี่ผูกตาม USB DAC โดยไม่รีแซมเปิล ให้เปลี่ยนโหมดเอาต์พุตในตั้งค่าการเล่นเป็นเอาต์พุตเอฟเฟกต์ เปิดจับคู่อัตราสุ่มสัญญาณ แล้วลดย่าน 8 kHz / 16 kHz ในอีควอไลเซอร์";
+"settings_dlna_rolloff_off" = "ปิด (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "นุ่มนวล (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "อบอุ่น (-3.0 dB)";
+"settings_dlna_path_source" = "ต้นทาง";
+"settings_dlna_path_processing" = "การประมวลผล";
+"settings_dlna_path_output" = "เอาต์พุต";
+"settings_dlna_path_bit_perfect" = "ส่งตรงคุณภาพสูง (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP ส่งตรง";
+"settings_dlna_path_direct_gentle" = "ส่งตรง · แหลม -1.5 dB";
+"settings_dlna_path_direct_warm" = "ส่งตรง · แหลม -3.0 dB";
+"settings_dlna_path_effects_matched" = "เอฟเฟกต์ · อัตราตรงกัน";
+"settings_dlna_path_effects" = "เอาต์พุตเอฟเฟกต์";
+"settings_dlna_path_system_output" = "เอาต์พุตระบบ";

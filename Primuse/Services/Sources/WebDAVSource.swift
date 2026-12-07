@@ -23,6 +23,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     private let quotaRegistry: RequestQuotaRegistry
     private let directoryTiming: RequestExecutor.Timing
     private var isConnected = false
+    private var verifiedRouteGeneration: UInt64?
     private var connectionGeneration = UUID()
     /// 哪一次连接已经用这套账号密码成功列过目录(那之后列目录的 401 先当成服务器一时拒绝,见 `WebDAVDirectoryRejectionPolicy`)。
     private var directoryCredentialsAccepted: UUID?
@@ -88,22 +89,12 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         self.cacheDirectory = cacheDir
         self.directorySession = Self.makeRangeSession(
-            host: host,
-            port: port,
-            useSsl: useSsl,
-            username: username,
-            password: password,
-            alternateTLSValidationHostname: alternateTLSValidationHostname,
-            configuration: sessionConfiguration()
+            host: host, port: port, useSsl: useSsl, username: username, password: password,
+            alternateTLSValidationHostname: alternateTLSValidationHostname, configuration: sessionConfiguration()
         )
         self.rangeSession = Self.makeRangeSession(
-            host: host,
-            port: port,
-            useSsl: useSsl,
-            username: username,
-            password: password,
-            alternateTLSValidationHostname: alternateTLSValidationHostname,
-            configuration: sessionConfiguration()
+            host: host, port: port, useSsl: useSsl, username: username, password: password,
+            alternateTLSValidationHostname: alternateTLSValidationHostname, configuration: sessionConfiguration()
         )
         self.redirectedMediaSession = Self.makeRangeSession(
             host: host, port: port, useSsl: useSsl,
@@ -159,12 +150,14 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             guard connectionGeneration == generation else { throw CancellationError() }
             return
         }
-        if isConnected {
-            return
-        }
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
+        if isConnected, !SourceSessionRouteValidation.needsRevalidation(
+            verifiedGeneration: verifiedRouteGeneration,
+            currentGeneration: routeGeneration
+        ) { return }
         let task = Task { [weak self] in
             guard let self else { throw CancellationError() }
-            try await self.establishConnection(generation: generation)
+            try await self.establishConnection(generation: generation, routeGeneration: routeGeneration)
         }
         connectTask = task
         defer {
@@ -174,7 +167,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         guard connectionGeneration == generation else { throw CancellationError() }
     }
 
-    private func establishConnection(generation: UUID) async throws {
+    private func establishConnection(generation: UUID, routeGeneration: UInt64) async throws {
         guard connectionGeneration == generation else { throw CancellationError() }
         // All WebDAV transports use per-connector sessions.
         do {
@@ -182,6 +175,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             try Task.checkCancellation()
             guard connectionGeneration == generation else { throw CancellationError() }
             isConnected = true
+            verifiedRouteGeneration = routeGeneration
         } catch {
             guard connectionGeneration == generation else { throw CancellationError() }
             if useSsl, SSLTrustStore.sslErrorDomain(from: error) != nil {
@@ -194,6 +188,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     func disconnect() async {
         connectionGeneration = UUID()
         isConnected = false
+        verifiedRouteGeneration = nil
         await directoryListingTurns?.cancelAll()
         directoryListingTurns = nil
         connectTask?.cancel()

@@ -30,9 +30,13 @@ struct DLNARendererAdvertisementTests {
 
     @Test func targetedSearchDoesNotReturnUnrelatedServices() {
         let type = "urn:schemas-upnp-org:device:MediaRenderer:1"
+        let openHomePlaylist = "urn:av-openhome-org:service:Playlist:1"
         #expect(DLNARendererAdvertisement.responseTypes(searchTarget: type, uuid: "receiver") == [type])
+        #expect(DLNARendererAdvertisement.responseTypes(searchTarget: openHomePlaylist, uuid: "receiver") == [openHomePlaylist])
         #expect(DLNARendererAdvertisement.responseTypes(searchTarget: "uuid:receiver", uuid: "receiver") == ["uuid:receiver"])
-        #expect(DLNARendererAdvertisement.responseTypes(searchTarget: "ssdp:all", uuid: "receiver").count == 6)
+        #expect(DLNARendererAdvertisement.responseTypes(searchTarget: "ssdp:all", uuid: "receiver").count == 11)
+        let xml = DLNARendererAdvertisement.deviceDescriptionXML(friendlyName: "Primuse", deviceUUID: "receiver")
+        #expect(xml.contains("/OpenHome/Playlist.xml"))
     }
 
     @Test(arguments: ["", "urn:schemas-upnp-org:device:MediaRenderer:2", "prefix-ssdp:all", "uuid:another"])
@@ -258,6 +262,42 @@ struct DLNARendererTransportPolicyTests {
                 isAtTrackEnd: true,
                 currentSongFilePath: uri
             )
+        )
+    }
+
+    @Test("DIDL res 属性提取采样率/位深/码率、稳定 SongID 生成与音频规格徽章格式化")
+    func parsesResAudioAttributesAndFormatsAudioBadges() {
+        let didl = """
+        <DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <item id="1"><dc:title>Nocturne</dc:title>
+        <res protocolInfo="http-get:*:audio/flac:*" sampleFrequency="96000" bitsPerSample="24" bitrate="345600">http://192.168.1.5:8200/1.flac</res>
+        </item></DIDL-Lite>
+        """
+        let body = "<u:SetAVTransportURI><CurrentURI>http://192.168.1.5:8200/1.flac</CurrentURI><CurrentURIMetaData><![CDATA[\(didl)]]></CurrentURIMetaData></u:SetAVTransportURI>"
+        guard case .load(let media) = DLNARendererTransportPolicy.parseTransportURIRequest(
+            uriTag: "CurrentURI", metadataTag: "CurrentURIMetaData", from: body, fallbackTitle: "Stream"
+        ) else {
+            Issue.record("Expected .load")
+            return
+        }
+        #expect(media.sampleRate == 96_000)
+        #expect(media.bitDepth == 24)
+        #expect(media.bitRateKbps == 2_765)
+
+        let id1 = DLNARendererTransportPolicy.stableSongID(for: media, fallbackTitle: "Stream")
+        let id2 = DLNARendererTransportPolicy.stableSongID(for: media, fallbackTitle: "Stream")
+        #expect(id1 == id2)
+        #expect(id1.hasPrefix("dlna:"))
+
+        #expect(
+            DLNARendererTransportPolicy.audioSpecBadgeText(
+                format: .flac, audioCodec: .flac, sampleRate: 96_000, bitDepth: 24
+            ) == "FLAC · 24-bit / 96 kHz"
+        )
+        #expect(
+            DLNARendererTransportPolicy.audioSpecBadgeText(
+                format: .dsf, audioCodec: nil, sampleRate: 2_822_400, bitDepth: 1
+            ) == "DSD (DSF) · DSD64"
         )
     }
 }

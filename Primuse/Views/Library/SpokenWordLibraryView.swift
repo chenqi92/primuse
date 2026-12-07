@@ -764,7 +764,7 @@ struct SpokenWordShelfContent: View {
             if !listening.isEmpty {
                 let configuration = HomeSectionLayoutConfiguration.decode(homeLayoutRawValue)
                 let menu: ((SpokenWordLibrarySnapshot.Entry) -> AnyView)? = isStartupPreview
-                    ? nil : { AnyView(bookMenu($0.book, songs: $0.songs)) }
+                    ? nil : { entry in AnyView(DeferredMenuItems { bookMenu(entry.book, songs: entry.songs) }) }
                 SpokenWordContinueShelf(
                     entries: listening,
                     style: configuration.booksInProgressStyle,
@@ -1017,7 +1017,7 @@ struct SpokenWordShelfContent: View {
                 .padding(.trailing, layout == .list ? 36 : 0)
                 #if os(iOS)
                 // 长按菜单挂在书本身上, 排序时被拖动层整个盖住, 按住只会拖。
-                .contextMenu { if !isStartupPreview { bookMenu(entry.book, songs: entry.songs, entries: entries) } }
+                .contextMenu { if !isStartupPreview { DeferredMenuItems { bookMenu(entry.book, songs: entry.songs, entries: entries) } } }
                 #endif
         }
         .modifier(SpokenWordBookMenuOverlay(
@@ -1194,19 +1194,19 @@ private struct SpokenWordShelfDragCell<Content: View>: View {
     private static var prefix: String { "primuse-spoken-word-book:" }
 
     var body: some View {
-        Group {
-            #if os(macOS)
-            dragSource(content())
-            #else
-            if isArranging {
-                // 排序时整本书只用来拖: 盖一层接住点按与长按, 不进书, 也不弹菜单。
-                dragSource(content().overlay { Color.clear.contentShape(Rectangle()) })
-            } else {
-                content()
-            }
-            #endif
-        }
-        .dropDestination(for: String.self) { values, _ in
+        // 放下的接收区跟着拖动走: 不排序时书拖不起来就不挂, 一屏十几本书各省一个系统拖放交互(切到这一面时都要现建)。
+        #if os(macOS)
+        dropTarget(dragSource(content()))
+        #else
+        if isArranging {
+            // 排序时整本书只用来拖: 盖一层接住点按与长按, 不进书, 也不弹菜单。
+            dropTarget(dragSource(content().overlay { Color.clear.contentShape(Rectangle()) }))
+        } else { content() }
+        #endif
+    }
+
+    private func dropTarget(_ view: some View) -> some View {
+        view.dropDestination(for: String.self) { values, _ in
             guard values.count == 1, let value = values.first, value.hasPrefix(Self.prefix) else { return false }
             return move(String(value.dropFirst(Self.prefix.count)))
         } isTargeted: { isTargeted = $0 }
@@ -2224,7 +2224,7 @@ private struct SpokenWordBookMenuOverlay<MenuItems: View>: ViewModifier {
                 if isHovered, showsMenuButton, !isInert { badge }
             }
             .onHover { isHovered = $0 }
-            .contextMenu { menuItems() }
+            .contextMenu { DeferredMenuItems(items: menuItems) }
         #else
         // 长按菜单挂在书本身上(见 `reorderableBookCell`), 托起的预览只有这本书, 不连着这颗键。
         content
@@ -2247,7 +2247,7 @@ private struct SpokenWordBookMenuOverlay<MenuItems: View>: ViewModifier {
     /// 外面: 玻璃放进 `Menu` 的标签会被撑满整个标签, 画成 44pt 的大圆。
     private var badge: some View {
         Menu {
-            menuItems()
+            DeferredMenuItems(items: menuItems)
         } label: {
             SpokenWordBookMenuBadge.symbolImage("ellipsis")
                 .padding(6)

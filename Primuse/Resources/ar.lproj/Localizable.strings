@@ -2703,6 +2703,7 @@
 "playback_icloud_error_offline" = "هذه الأغنية ما زالت في iCloud ولا يمكن تنزيلها دون اتصال بالشبكة.";
 "playback_icloud_error_download" = "تعذّر تنزيل هذه الأغنية من iCloud. حاول مرة أخرى لاحقًا أو نزّلها أولًا من iCloud Drive.";
 "playback_error_decode" = "لا يمكن تشغيل هذا المسار";
+"playback_error_audio_output" = "يتعذّر بدء إخراج الصوت الآن. قد تكون مكالمة أو تطبيق آخر يستخدمه، أو قد تكون السماعات غير متصلة بشكل صحيح. أعد توصيل السماعات أو حاول مجددًا بعد قليل.";
 "playback_error_format" = "تنسيق الصوت غير مدعوم";
 "playback_error_source_disabled" = "تم تعطيل مصدر الموسيقى هذا";
 "playback_error_source_unreachable_format" = "يتعذر الوصول إلى «%@» على هذه الشبكة";
@@ -3608,6 +3609,8 @@
 "saved_transitions" = "الانتقالات المحفوظة";
 "saved_transitions_empty" = "لا توجد انتقالات محفوظة بعد. احفظ انتقالًا من قائمة المزيد في شاشة قيد التشغيل الآن.";
 "saved_transitions_footer" = "تُستخدم عند تشغيل التلاشي المتداخل، وتُزامَن مع أجهزتك الأخرى عبر iCloud.";
+"saved_transitions_in_shuffle" = "استخدام في التشغيل العشوائي";
+"saved_transitions_in_shuffle_footer" = "عندما يصل التشغيل العشوائي إلى أغنية لها انتقالات محفوظة، تُشغَّل بعدها الأغنية التي تنتقل إليها؛ وإن وُجدت عدة أغانٍ يُختار منها واحدة عشوائيًا. لا يُستخدم مع «عشوائي تمامًا».";
 "similar_empty" = "لا توجد مسارات مماثلة في مكتبتك";
 "similar_empty_hint" = "لم تتطابق أي من توصيات Last.fm مع مكتبتك.";
 "similar_failed" = "فشل التحميل";
@@ -8728,3 +8731,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "تسجيل الاستماع إلى الميدلي";
 "medley_records_listening_hint" = "تُضاف كل مقطوعة من الميدلي إلى سجل الاستماع بمدة استماعك الفعلية، فتُحتسب ضمن وقت الاستماع وعدد مرات التشغيل والقوائم. متوقف افتراضيًا.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "تلطيف الترددات العالية";
+"settings_dlna_treble_rolloff_info" = "يطبّق مرشح رفّ عالٍ بدقة 64-بت عند 8 كيلوهرتز أثناء استقبال DLNA مع الحفاظ على مطابقة معدل العينة وتجاوز المازج والمؤثرات. إيقاف يحافظ على Bit-Perfect 1:1 ويتم تجاوز DSD DoP تلقائياً.";
+"settings_dlna_treble_rolloff_tip" = "نصيحة: لضبط متعدد النطاقات مرتبط بكل USB DAC دون إعادة تشكيل العينات، اختر إخراج المؤثرات في إعدادات التشغيل وفعّل مطابقة معدل العينة ثم خفّض نطاقي 8 و16 كيلوهرتز في المعادل.";
+"settings_dlna_rolloff_off" = "إيقاف (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "لطيف (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "دافئ (-3.0 dB)";
+"settings_dlna_path_source" = "المصدر";
+"settings_dlna_path_processing" = "المسار";
+"settings_dlna_path_output" = "الإخراج";
+"settings_dlna_path_bit_perfect" = "مباشر عالي الدقة (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP مباشر";
+"settings_dlna_path_direct_gentle" = "مباشر · تردد عالٍ -1.5 dB";
+"settings_dlna_path_direct_warm" = "مباشر · تردد عالٍ -3.0 dB";
+"settings_dlna_path_effects_matched" = "مؤثرات · معدل مطابق";
+"settings_dlna_path_effects" = "إخراج المؤثرات";
+"settings_dlna_path_system_output" = "إخراج النظام";

@@ -23,7 +23,25 @@ final class CloudStreamTailPrefetchTests: XCTestCase {
         XCTAssertEqual(connector.offsets(), [], "formats that do not read the tail on open fetch nothing until read")
     }
 
-    private func makeStream(format: AudioFormat, fileExtension: String) throws -> (TailRecordingConnector, Int64) {
+    func testExternalBridgeMP3StreamSkipsTailPrefetch() async throws {
+        let (connector, _) = try makeStream(
+            format: .mp3,
+            fileExtension: "mp3",
+            songID: "subsonic:tr_1BGPAFjhIWzIKti7PSQb3L",
+            filePath: "tr_1BGPAFjhIWzIKti7PSQb3L.mp3",
+            isExternal: true
+        )
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(connector.offsets(), [], "external single-stream transcode sources must not open a tail Range probe")
+    }
+
+    private func makeStream(
+        format: AudioFormat,
+        fileExtension: String,
+        songID: String? = nil,
+        filePath: String? = nil,
+        isExternal: Bool = false
+    ) throws -> (TailRecordingConnector, Int64) {
         let sourceID = UUID().uuidString
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tail-\(sourceID)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -34,8 +52,9 @@ final class CloudStreamTailPrefetchTests: XCTestCase {
             CloudPlaybackSource.cancelSessions(sourceID: sourceID)
             try? FileManager.default.removeItem(at: directory)
         }
-        let song = Song(id: sourceID, title: "Tail", fileFormat: format,
-                        filePath: "/episode.\(fileExtension)", sourceID: sourceID, fileSize: total)
+        var song = Song(id: songID ?? sourceID, title: "Tail", fileFormat: format,
+                        filePath: filePath ?? "/episode.\(fileExtension)", sourceID: sourceID, fileSize: total)
+        song.isExternal = isExternal
         let input = CloudPlaybackSource.makeInputSource(
             song: song, totalLength: total, connector: connector,
             cacheURL: directory.appendingPathComponent("episode.\(fileExtension)"),

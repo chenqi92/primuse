@@ -16,6 +16,8 @@ final class SavedSongTransitionStore {
     private(set) var revision = 0
     /// 一对歌的认法 → 记录,找别的设备上同一对歌用;和 `records` 一样有上限。
     @ObservationIgnored private var pairsByMatchKey: [String: [SavedTransitionPair]] = [:]
+    /// 随机播放往下接用的「哪首能接哪首」(#519 第三步):只收还在的过渡,和 `records` 一起重建;试听草稿不算。
+    @ObservationIgnored private(set) var shuffleLinks = SavedTransitionLinks.empty
     /// 编辑器「试听」时临时用的草稿:不落盘、不同步,编辑器关掉就清掉。
     @ObservationIgnored private(set) var preview: SavedSongTransitionRecord?
 
@@ -200,6 +202,7 @@ extension SavedSongTransitionStore {
             index[SavedSongTransitionPolicy.matchKey(from: record.from, to: record.to), default: []].append(pair)
         }
         pairsByMatchKey = index
+        shuffleLinks = records.isEmpty ? .empty : SavedTransitionLinks(records: listed)
     }
 
     // MARK: - iCloud

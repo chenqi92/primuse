@@ -17,6 +17,7 @@ actor QnapSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     /// (qnapError code 7 "IP 已被封锁" / code 4 "连接数已满")。让首个发起的
     /// 登录跑, 后面的全部 await 同一个 Task。
     private var loginTask: Task<Void, Error>?
+    private var verifiedRouteGeneration: UInt64?
 
     /// 长生命周期 session, fetchRange 复用 HTTP keep-alive。
     private lazy var rangeSession: URLSession = {
@@ -59,7 +60,20 @@ actor QnapSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     }
 
     func connect() async throws {
-        guard await !api.isLoggedIn else { return }
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
+        if await api.isLoggedIn {
+            guard SourceSessionRouteValidation.needsRevalidation(
+                verifiedGeneration: verifiedRouteGeneration,
+                currentGeneration: routeGeneration
+            ) else { return }
+            do {
+                _ = try await api.listDirectory(path: "/")
+                verifiedRouteGeneration = routeGeneration
+                return
+            } catch SourceError.authenticationFailed {
+                // 会话也已过期,继续走下方重新登录。
+            }
+        }
 
         // 空密码 guard: keychain 暂不可读 (冷启动 + 锁屏) 时上层 fallback 成
         // 空字符串, 拿空密码反复撞 NAS 会触发账号/IP 锁定。直接抛错让 UI 弹
@@ -99,9 +113,13 @@ actor QnapSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         loginTask = task
         defer { loginTask = nil }
         try await task.value
+        verifiedRouteGeneration = await SourceConnectionRuntime.shared.routeGeneration()
     }
 
-    func disconnect() async { await api.logout() }
+    func disconnect() async {
+        verifiedRouteGeneration = nil
+        await api.logout()
+    }
 
     func listFiles(at path: String) async throws -> [RemoteFileItem] {
         try await connect()

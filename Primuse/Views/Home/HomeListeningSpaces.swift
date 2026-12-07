@@ -352,8 +352,8 @@ struct SpokenWordContinueShelf: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 12) {
                 ForEach(entries) { entry in
-                    HomeBookCard(book: entry.book, songs: entry.songs, showsAuthor: false, showsListeningProgress: true,
-                                 coverSong: entry.coverSong)
+                    let _ = Self.noteBuilt(entry.id)
+                    HomeBookCard(book: entry.book, songs: entry.songs, showsAuthor: false, showsListeningProgress: true, coverSong: entry.coverSong)
                         .contextMenu { contextMenu?(entry) }
                 }
             }

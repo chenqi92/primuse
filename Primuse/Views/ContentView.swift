@@ -1765,13 +1765,10 @@ struct ContentView: View {
         }
         .environment(\.hiddenTabSettingsAction, hiddenSettingsAction)
         .softNavigationScrollEdges()
-        .environment(\.minimalNavigationDetailTransitionHandler) {
-            transitionID, detailScope, event in
-            updateMinimalNavigationDetailTransition(
-                id: transitionID,
-                scope: detailScope,
-                event: event
-            )
+        // 系统的标签页换页没有过渡：点底部标签时旧页淡出、新页淡入放大（`TabSwitchFadeThrough`）。
+        .tabSwitchFadeThroughAnchor()
+        .environment(\.minimalNavigationDetailTransitionHandler) { transitionID, detailScope, event in
+            updateMinimalNavigationDetailTransition(id: transitionID, scope: detailScope, event: event)
         }
         .environment(\.minimalNavigationRootSettledHandler) { scope in
             settleMinimalNavigationRoot(scope: scope)
@@ -2619,6 +2616,7 @@ struct ContentView: View {
                    !searchTabHostsSearchField {
                     searchFieldActivationRequested = true
                 }
+                TabSwitchFadeThrough.begin(from: selectedTab, to: AppTabSelectionPolicy.resolve(tab))
                 selectTab(tab)
             }
         )

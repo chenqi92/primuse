@@ -2703,6 +2703,7 @@
 "playback_icloud_error_offline" = "Esta canción todavía está en iCloud y no se puede descargar sin conexión a la red.";
 "playback_icloud_error_download" = "No se pudo descargar esta canción de iCloud. Inténtalo más tarde o descárgala primero desde iCloud Drive.";
 "playback_error_decode" = "No se puede reproducir esta pista";
+"playback_error_audio_output" = "La salida de audio no puede iniciarse en este momento. Es posible que una llamada u otra app la esté usando, o que tus audífonos no estén bien conectados. Vuelve a conectarlos o inténtalo de nuevo en unos instantes.";
 "playback_error_format" = "Formato de audio no compatible";
 "playback_error_source_disabled" = "Esta fuente de música está deshabilitada";
 "playback_error_source_unreachable_format" = "No se puede conectar con “%@” en esta red";
@@ -3608,6 +3609,8 @@
 "saved_transitions" = "Transiciones guardadas";
 "saved_transitions_empty" = "Aún no hay transiciones guardadas. Guarda una desde el menú Más en En reproducción.";
 "saved_transitions_footer" = "Se usan cuando el fundido cruzado está activado y se sincronizan con tus otros dispositivos mediante iCloud.";
+"saved_transitions_in_shuffle" = "Usar en aleatorio";
+"saved_transitions_in_shuffle_footer" = "Cuando el modo aleatorio llega a una canción con transiciones guardadas, a continuación suena la canción a la que enlaza; si hay varias, se elige una al azar. No se usa con «Totalmente aleatorio».";
 "similar_empty" = "No hay pistas similares en tu biblioteca";
 "similar_empty_hint" = "Ninguna de las recomendaciones de Last.fm coincidió con su biblioteca.";
 "similar_failed" = "Error al cargar";
@@ -8728,3 +8731,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "Registrar la escucha del popurrí";
 "medley_records_listening_hint" = "Cada fragmento del popurrí se agrega al historial de escucha por el tiempo que realmente lo oíste y cuenta para el tiempo de escucha, las reproducciones y las listas. Desactivado de forma predeterminada.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "Suavizado de agudos";
+"settings_dlna_treble_rolloff_info" = "Aplica una atenuación high-shelf de 64 bits a 8 kHz durante la recepción DLNA manteniendo la frecuencia de muestreo nativa y omitiendo el mezclador y demás efectos. Desactivado conserva salida Bit-Perfect 1:1; DSD DoP se omite automáticamente.";
+"settings_dlna_treble_rolloff_tip" = "Consejo: Para ajuste multibanda vinculado a cada DAC USB sin remuestreo, cambia el modo de salida a Efectos en Reproducción, activa Igualar frecuencia de muestreo y baja 8 kHz / 16 kHz en el ecualizador.";
+"settings_dlna_rolloff_off" = "Desactivado (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "Suave (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "Cálido (-3.0 dB)";
+"settings_dlna_path_source" = "Fuente";
+"settings_dlna_path_processing" = "Proceso";
+"settings_dlna_path_output" = "Salida";
+"settings_dlna_path_bit_perfect" = "Directo alta fidelidad (Bit-Perfect)";
+"settings_dlna_path_dop" = "Directo DSD DoP";
+"settings_dlna_path_direct_gentle" = "Directo · Agudos -1.5 dB";
+"settings_dlna_path_direct_warm" = "Directo · Agudos -3.0 dB";
+"settings_dlna_path_effects_matched" = "Efectos · Frecuencia igualada";
+"settings_dlna_path_effects" = "Salida con efectos";
+"settings_dlna_path_system_output" = "Salida del sistema";

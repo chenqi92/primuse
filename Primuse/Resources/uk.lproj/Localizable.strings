@@ -851,6 +851,8 @@
 "saved_transitions" = "Збережені переходи";
 "saved_transitions_empty" = "Збережених переходів ще немає. Збережіть перехід у меню «Більше» на екрані «Зараз грає».";
 "saved_transitions_footer" = "Використовуються з увімкненим кроссфейдом і синхронізуються з іншими вашими пристроями через iCloud.";
+"saved_transitions_in_shuffle" = "Використовувати в перемішуванні";
+"saved_transitions_in_shuffle_footer" = "Коли під час перемішування грає трек зі збереженими переходами, наступним звучить трек, у який він переходить; якщо таких кілька, один вибирається випадково. Не використовується в режимі «Повністю випадково».";
 "a11y_enable_music_video" = "Увімкнути музичне відео";
 "theme_color_palette_footer" = "Вибраний колір використовується в програмі та у віджетах, а обкладинка більше не змінює його.";
 "ai_path_mode_automatic" = "Автоматично";
@@ -2144,6 +2146,7 @@
 "initial_path" = "Початковий шлях";
 "directory_cover_count_format" = "%d";
 "playback_error_decode" = "Не вдається відтворити цей трек";
+"playback_error_audio_output" = "Зараз не вдається запустити виведення звуку. Можливо, його займає дзвінок або інший застосунок чи навушники підключено неправильно. Перепідключіть навушники або спробуйте ще раз трохи згодом.";
 "Click to switch · Drag the slider below to make it custom" = "Клацніть, щоб переключитися · Перетягніть повзунок нижче, щоб налаштувати його";
 "yearly_wrapped_brand" = "Primuse Загорнуто";
 "relay_import_ready" = "Оригінальне аудіо буде додано до локальної музики на цьому пристрої.";
@@ -8728,3 +8731,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "Записувати прослуховування попурі";
 "medley_records_listening_hint" = "Кожен фрагмент попурі потрапляє в історію прослуховування на фактично прослухований час і враховується в часі прослуховування, кількості відтворень і чартах. Типово вимкнено.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "Пом’якшення ВЧ";
+"settings_dlna_treble_rolloff_info" = "Застосовує 64-бітний шельфовий фільтр 8 кГц під час прийому DLNA зі збереженням нативної частоти дискретизації без мікшера й ефектів. «Вимк.» зберігає 1:1 Bit-Perfect; DSD DoP оминається автоматично.";
+"settings_dlna_treble_rolloff_tip" = "Порада: для багатосмугового налаштування з прив’язкою до USB-ЦАП без ресемплінгу увімкніть «Вивід з ефектами» та узгодження частоти дискретизації й послабте 8 / 16 кГц в еквалайзері.";
+"settings_dlna_rolloff_off" = "Вимк. (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "М’яко (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "Тепло (-3.0 dB)";
+"settings_dlna_path_source" = "Джерело";
+"settings_dlna_path_processing" = "Тракт";
+"settings_dlna_path_output" = "Вихід";
+"settings_dlna_path_bit_perfect" = "Прямий тракт (Bit-Perfect)";
+"settings_dlna_path_dop" = "Прямий DSD DoP";
+"settings_dlna_path_direct_gentle" = "Прямий · ВЧ -1.5 dB";
+"settings_dlna_path_direct_warm" = "Прямий · ВЧ -3.0 dB";
+"settings_dlna_path_effects_matched" = "Ефекти · Частоту узгоджено";
+"settings_dlna_path_effects" = "Вивід з ефектами";
+"settings_dlna_path_system_output" = "Системний вихід";

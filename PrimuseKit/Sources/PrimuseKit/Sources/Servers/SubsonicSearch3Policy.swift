@@ -203,6 +203,57 @@ public enum SubsonicFlexibleValue {
     }
 }
 
+/// 兼容不同 Subsonic / OpenSubsonic 实现的 `getScanStatus.scanStatus` 字段形态：
+/// 部分轻量服务或 JS 插件把 `count` / `lastScan` 返回为数字或字符串、省略 `scanning`，或未附带 `scanStatus`。
+public struct SubsonicScanStatusPayload: Decodable, Equatable, Sendable {
+    public let scanning: Bool
+    public let count: Int64?
+    public let lastScan: String?
+    public let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case scanning, count, lastScan, error
+    }
+
+    public init(
+        scanning: Bool = false,
+        count: Int64? = nil,
+        lastScan: String? = nil,
+        error: String? = nil
+    ) {
+        self.scanning = scanning
+        self.count = count
+        self.lastScan = lastScan
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        scanning = SubsonicFlexibleValue.optionalBool(c, forKey: .scanning) ?? false
+        count = SubsonicFlexibleValue.optionalInt64(c, forKey: .count)
+        lastScan = SubsonicFlexibleValue.optionalString(c, forKey: .lastScan)
+        if let message = try? c.decodeIfPresent(String.self, forKey: .error) {
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            error = trimmed.isEmpty ? nil : trimmed
+        } else {
+            error = nil
+        }
+    }
+}
+
+public enum SubsonicEnvelopePresence {
+    /// 判断 HTTP 200 响应体是否真是 Subsonic JSON 包络（`{"subsonic-response": {...}}`）。
+    /// 未实现某接口的插件或反代常以 HTTP 200 返回 HTML / `{}`，借此与「包络有效但单条曲目字段损坏」区分。
+    public static func hasSubsonicEnvelope(_ data: Data) -> Bool {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let body = root["subsonic-response"] as? [String: Any] else {
+            return false
+        }
+        return (body["status"] as? String)?.isEmpty == false
+            || (body["_attributes"] as? [String: Any])?["status"] is String
+    }
+}
+
 /// 严格列表解码：兼容 XML→JSON 网关把单元素数组写成单个对象，但任何元素本身损坏仍原样抛错。
 /// 用于整库目录走查（`scanSongs` / `songCatalogPage`），防止坏行被静默跳过后触发误删。
 public struct SubsonicStrictList<Element: Decodable & Sendable>: Decodable, Sendable {

@@ -522,6 +522,8 @@
 "saved_transitions" = "儲存的過渡";
 "saved_transitions_empty" = "還沒有儲存的過渡。可以在播放頁的「更多」裡儲存。";
 "saved_transitions_footer" = "淡入淡出開啟時使用，並透過 iCloud 同步到你的其他裝置。";
+"saved_transitions_in_shuffle" = "隨機播放時接上";
+"saved_transitions_in_shuffle_footer" = "隨機播放放到存過轉場的歌時，接著放它接的那首；能接好幾首時隨機挑一首。「完全隨機」不接。";
 "Crossfade Mode" = "轉場模式";
 "Energy-aware song boundaries" = "感知歌曲能量邊界";
 "Fixed overlap" = "固定重疊時長";
@@ -887,6 +889,7 @@
 "playlist_unreachable_notice" = "部分歌曲來自目前網路無法連線的音樂來源，沒有下載到本機的暫時無法播放。";
 "playlist_unreachable_offline_hint_format" = "開啟「%@」，連上之後會自動下載，以後在任何網路都能播放。";
 "playback_error_decode" = "無法播放此曲目";
+"playback_error_audio_output" = "音訊輸出暫時無法啟動，可能正被通話或其他 App 佔用，或耳機連接異常。請重新連接耳機或稍後再試。";
 "playback_error_format" = "不支援的音訊格式";
 "playback_error_apple_music_generic" = "Apple Music 暫時無法播放，請稍後再試。若問題持續，請在「音樂」App 中確認該歌曲可以播放。";
 "playback_error_apple_music_authentication" = "Apple Music 播放工作階段驗證失敗。請在「音樂」App 中確認帳號能正常播放，然後完全結束並重新開啟 Primuse。";
@@ -8799,3 +8802,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "記錄串燒收聽時長";
 "medley_records_listening_hint" = "打開後串燒放過的每一段都按實際聽的時長記進聽歌記錄，收聽時長、播放次數和排行都會算上。預設不記。";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "高頻柔化";
+"settings_dlna_treble_rolloff_info" = "僅在 DLNA 接收播放時啟用單級 64-bit 8 kHz 高架衰減，保持外接 DAC 取樣率原生跟隨並繞過混音器與其餘音效。設為「關閉」時保持 1:1 逐位元直通；DSD DoP 原碼輸出自動旁路。";
+"settings_dlna_treble_rolloff_tip" = "調音提示：若需多頻段精細調音並按外接 USB DAC 自動記憶預設，可在「播放設定」切換為「音效輸出」並開啟「匹配輸出取樣率」，再於等化器微降 8 kHz / 16 kHz 頻段。";
+"settings_dlna_rolloff_off" = "關閉（逐位元直通）";
+"settings_dlna_rolloff_gentle" = "柔和 (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "溫暖 (-3.0 dB)";
+"settings_dlna_path_source" = "音源";
+"settings_dlna_path_processing" = "處理";
+"settings_dlna_path_output" = "輸出";
+"settings_dlna_path_bit_perfect" = "高傳真直通 (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP 原碼直通";
+"settings_dlna_path_direct_gentle" = "直通取樣 · 高頻柔化 -1.5 dB";
+"settings_dlna_path_direct_warm" = "直通取樣 · 高頻柔化 -3.0 dB";
+"settings_dlna_path_effects_matched" = "音效輸出 · 取樣率已匹配";
+"settings_dlna_path_effects" = "音效輸出";
+"settings_dlna_path_system_output" = "系統輸出";

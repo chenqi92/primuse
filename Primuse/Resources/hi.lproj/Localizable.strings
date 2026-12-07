@@ -2703,6 +2703,7 @@
 "playback_icloud_error_offline" = "यह गाना अभी iCloud में है और नेटवर्क कनेक्शन के बिना डाउनलोड नहीं हो सकता।";
 "playback_icloud_error_download" = "इस गाने को iCloud से डाउनलोड नहीं किया जा सका। बाद में फिर से कोशिश करें या पहले iCloud Drive से इसे डाउनलोड करें।";
 "playback_error_decode" = "यह ट्रैक नहीं चलाया जा सकता";
+"playback_error_audio_output" = "अभी ऑडियो आउटपुट शुरू नहीं हो पा रहा है। हो सकता है कोई कॉल या दूसरा ऐप इसका उपयोग कर रहा हो, या हेडफ़ोन ठीक से कनेक्ट न हों। हेडफ़ोन फिर से कनेक्ट करें या थोड़ी देर बाद फिर कोशिश करें।";
 "playback_error_format" = "असमर्थित ऑडियो प्रारूप";
 "playback_error_source_disabled" = "यह संगीत स्रोत अक्षम है";
 "playback_error_source_unreachable_format" = "इस नेटवर्क पर “%@” से कनेक्ट नहीं हो पा रहा";
@@ -3608,6 +3609,8 @@
 "saved_transitions" = "सहेजे गए ट्रांज़िशन";
 "saved_transitions_empty" = "अभी कोई ट्रांज़िशन सहेजा नहीं गया है। अभी चल रहा है स्क्रीन के और मेनू से सहेजें।";
 "saved_transitions_footer" = "क्रॉसफ़ेड चालू होने पर इस्तेमाल होते हैं और iCloud से आपके दूसरे डिवाइस पर सिंक होते हैं।";
+"saved_transitions_in_shuffle" = "शफ़ल में इस्तेमाल करें";
+"saved_transitions_in_shuffle_footer" = "शफ़ल में जब सहेजे गए ट्रांज़िशन वाला गाना आता है, तो उसके बाद वही गाना बजता है जिसमें वह ट्रांज़िशन जाता है; कई हों तो उनमें से एक रैंडम चुना जाता है। “पूरी तरह रैंडम” में इस्तेमाल नहीं होता।";
 "similar_empty" = "आपकी लाइब्रेरी में कोई समान ट्रैक नहीं";
 "similar_empty_hint" = "Last.fm की कोई भी अनुशंसा आपकी लाइब्रेरी से मेल नहीं खाती।";
 "similar_failed" = "लोड करने में विफल";
@@ -8728,3 +8731,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "मेडली सुनना रिकॉर्ड करें";
 "medley_records_listening_hint" = "मेडली का हर हिस्सा उतनी ही देर के लिए सुनने के इतिहास में जुड़ता है जितना आपने सच में सुना, और सुनने के समय, प्ले की गिनती व चार्ट में गिना जाता है। डिफ़ॉल्ट रूप से बंद।";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "ट्रेबल रोल-ऑफ़";
+"settings_dlna_treble_rolloff_info" = "DLNA प्लेबैक के दौरान मिक्सर और इफ़ेक्ट चेन को बायपास करते हुए नेटिव सैंपल-रेट फ़ॉलोइंग के साथ 64-बिट 8 kHz हाई-शेल्फ़ कट लागू करता है। बंद रखने पर 1:1 Bit-Perfect आउटपुट रहता है; DSD DoP अपने-आप बायपास होता है।";
+"settings_dlna_treble_rolloff_tip" = "सुझाव: बिना रीसैंपलिंग प्रति USB DAC मल्टी-बैंड ट्यूनिंग के लिए प्लेबैक सेटिंग्स में इफ़ेक्ट आउटपुट चुनें, आउटपुट सैंपल रेट मिलान चालू करें और इक्वलाइज़र में 8 kHz / 16 kHz कम करें।";
+"settings_dlna_rolloff_off" = "बंद (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "सौम्य (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "वॉर्म (-3.0 dB)";
+"settings_dlna_path_source" = "स्रोत";
+"settings_dlna_path_processing" = "पाइपलाइन";
+"settings_dlna_path_output" = "आउटपुट";
+"settings_dlna_path_bit_perfect" = "हाई-फ़िडेलिटी डायरेक्ट (Bit-Perfect)";
+"settings_dlna_path_dop" = "DSD DoP डायरेक्ट";
+"settings_dlna_path_direct_gentle" = "डायरेक्ट · ट्रेबल -1.5 dB";
+"settings_dlna_path_direct_warm" = "डायरेक्ट · ट्रेबल -3.0 dB";
+"settings_dlna_path_effects_matched" = "इफ़ेक्ट · रेट मिलान";
+"settings_dlna_path_effects" = "इफ़ेक्ट आउटपुट";
+"settings_dlna_path_system_output" = "सिस्टम आउटपुट";

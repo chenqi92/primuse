@@ -46,6 +46,9 @@ actor TVWebDAVDirectoryLister: TVDirectoryLister {
         session = URLSession(configuration: configuration,
                              delegate: TVWebDAVSessionDelegate(baseURL: url, credential: credential),
                              delegateQueue: nil)
+        if source.type == .infiniCloud {
+            InfiniCloudAPIClient.noteSourceAccess(source: source, username: username, password: password)
+        }
     }
 
     deinit { session.invalidateAndCancel() }

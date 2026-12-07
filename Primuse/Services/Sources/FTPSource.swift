@@ -41,6 +41,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     private let cacheDirectory: URL
     private let activeRequests = ConnectionScopedOperationRegistry()
     private var connectionGeneration: ConnectionScopedOperationRegistry.Generation?
+    private var verifiedRouteGeneration: UInt64?
     private var fileSizeCache: [String: Int64] = [:]
 
     init(
@@ -71,8 +72,13 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     }
 
     func connect() async throws {
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
         if pool != nil {
-            return
+            guard SourceSessionRouteValidation.needsRevalidation(
+                verifiedGeneration: verifiedRouteGeneration,
+                currentGeneration: routeGeneration
+            ) else { return }
+            invalidateConnectionState()
         }
 
         let pool = FTPSessionPool(configuration: try sessionConfiguration())
@@ -83,6 +89,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         do {
             _ = try await listFiles(at: "/")
             try ensureConnected(generation)
+            verifiedRouteGeneration = routeGeneration
         } catch {
             if connectionGeneration == generation {
                 connectionGeneration = nil
@@ -212,6 +219,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         metadataPool = nil
         metadataPoolUnavailable = false
         connectionGeneration = nil
+        verifiedRouteGeneration = nil
         if let disconnectedGeneration {
             _ = activeRequests.close(disconnectedGeneration)
         }

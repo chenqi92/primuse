@@ -27,6 +27,71 @@ extension AudioPlayerService {
         return whole.playing(SongPlaybackRangeStore.shared.applied(for: measured))
     }
 
+    func prepareSongBeforePlayback(_ song: Song) async -> Song {
+        let prepared = await preparePodcastEpisodeForPlayback(song)
+        return await backfillMissingServerCueWindow(for: prepared)
+    }
+
+    /// 升级后尚未重新扫描曲库时，已入库的飞牛 CUE 分轨可能仍缺 `cueStartTime`。
+    /// 起播前按需查一次所属专辑时间线，补齐本次播放曲目并顺带写回同碟分轨与当前队列。
+    func backfillMissingServerCueWindow(for song: Song) async -> Song {
+        guard !medleySongIDs.contains(song.id),
+              song.isCueTrack,
+              song.cueStartTime == nil,
+              FnMusicAPIProtocol.trackGUID(from: song.filePath) != nil,
+              let sourceManager else {
+            return song
+        }
+        let windows = await sourceManager.resolveMissingServerCueWindows(for: song)
+        guard !Task.isCancelled, !windows.isEmpty else { return song }
+
+        if let library {
+            var updatedRows: [Song] = []
+            for (songID, window) in windows {
+                guard var stored = library.storedSong(id: songID),
+                      stored.cueStartTime != window.start || stored.cueEndTime != window.end else { continue }
+                stored.cueStartTime = window.start
+                stored.cueEndTime = window.end
+                if window.start >= 0, let end = window.end, end > window.start {
+                    stored.duration = end - window.start
+                }
+                updatedRows.append(stored)
+            }
+            if !updatedRows.isEmpty {
+                library.replaceSongs(updatedRows)
+            }
+        }
+
+        for index in queueEntries.indices {
+            let queuedID = queueEntries[index].song.id
+            guard !medleySongIDs.contains(queuedID), let window = windows[queuedID] else { continue }
+            var queued = queueEntries[index].song.withoutAppliedPlaybackRange
+            if queued.cueStartTime != window.start || queued.cueEndTime != window.end {
+                queued.cueStartTime = window.start
+                queued.cueEndTime = window.end
+                if window.start >= 0, let end = window.end, end > window.start {
+                    queued.duration = end - window.start
+                }
+                queueEntries[index].song = songApplyingPlaybackRange(queued)
+            }
+        }
+
+        guard let targetWindow = windows[song.id] else { return song }
+        var whole = song.withoutAppliedPlaybackRange
+        whole.cueStartTime = targetWindow.start
+        whole.cueEndTime = targetWindow.end
+        if targetWindow.start >= 0, let end = targetWindow.end, end > targetWindow.start {
+            whole.duration = end - targetWindow.start
+        }
+        let updated = songApplyingPlaybackRange(whole)
+        if currentSong?.id == updated.id {
+            currentSong = updated
+            duration = updated.duration.sanitizedDuration
+            updateNowPlayingInfo()
+        }
+        return updated
+    }
+
     /// Ranges apply to songs this player decodes itself; a song's music
     /// video and casting play through players that know nothing of them.
     func canApplyPlaybackRange(to song: Song) -> Bool {

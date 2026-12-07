@@ -4,10 +4,13 @@ import Foundation
 /// 收到 N 个相同弹窗。每个 sourceID 默认 60s 内只发一次。
 @MainActor
 enum SourceAuthAlert {
+    @TaskLocal nonisolated static var suppressesAlerts = false
+
     private static var lastReport: [String: Date] = [:]
     private static let throttle: TimeInterval = 60
 
     static func report(sourceID: String, message: String) {
+        guard !suppressesAlerts else { return }
         let now = Date()
         if let last = lastReport[sourceID], now.timeIntervalSince(last) < throttle {
             return

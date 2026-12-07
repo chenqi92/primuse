@@ -815,6 +815,8 @@
 "saved_transitions" = "Transitions enregistrées";
 "saved_transitions_empty" = "Aucune transition enregistrée. Enregistrez-en une depuis le menu Plus de l’écran En cours de lecture.";
 "saved_transitions_footer" = "Utilisées quand le fondu enchaîné est activé, et synchronisées avec vos autres appareils via iCloud.";
+"saved_transitions_in_shuffle" = "Utiliser en lecture aléatoire";
+"saved_transitions_in_shuffle_footer" = "Quand la lecture aléatoire atteint un morceau avec des transitions enregistrées, le morceau vers lequel il enchaîne passe ensuite ; s’il y en a plusieurs, l’un est choisi au hasard. Non utilisé avec « Entièrement aléatoire ».";
 "Crossfade Mode" = "Mode de fondu";
 "Energy-aware song boundaries" = "Limites basées sur l’énergie";
 "Fixed overlap" = "Chevauchement fixe";
@@ -1173,6 +1175,7 @@
 "playlist_unreachable_notice" = "Certains morceaux proviennent d’une source injoignable sur le réseau actuel. Ceux qui ne sont pas téléchargés sur cet appareil ne peuvent pas être lus pour le moment.";
 "playlist_unreachable_offline_hint_format" = "Activez « %@ » : les morceaux seront téléchargés automatiquement dès que la source sera joignable et pourront être lus sur n’importe quel réseau.";
 "playback_error_decode" = "Lecture de ce morceau impossible";
+"playback_error_audio_output" = "La sortie audio ne peut pas démarrer pour le moment. Un appel ou une autre app l’utilise peut-être, ou votre casque est mal connecté. Reconnectez votre casque ou réessayez dans un instant.";
 "playback_error_format" = "Format audio non pris en charge";
 "playback_error_apple_music_generic" = "Apple Music ne peut pas lancer la lecture pour le moment. Réessayez dans un instant. Si le problème persiste, vérifiez que le morceau peut être lu dans l’app Musique.";
 "playback_error_apple_music_authentication" = "Apple Music n’a pas pu authentifier la session de lecture. Vérifiez que votre compte peut lire de la musique dans l’app Musique, puis fermez complètement Primuse et rouvrez-la.";
@@ -8822,3 +8825,21 @@
 /* Medley: record listening */
 "medley_records_listening" = "Enregistrer l’écoute des medleys";
 "medley_records_listening_hint" = "Chaque passage d’un medley est ajouté à l’historique d’écoute pour la durée réellement écoutée et compte dans le temps d’écoute, les lectures et les classements. Désactivé par défaut.";
+
+/* DLNA Receiver: Treble Roll-Off & Signal Path */
+"settings_dlna_treble_rolloff" = "Atténuation des aigus";
+"settings_dlna_treble_rolloff_info" = "Applique un filtre plateau aigu 64 bits à 8 kHz lors de la réception DLNA tout en conservant le suivi natif de la fréquence d’échantillonnage sans mixeur ni chaîne d’effets. Désactivé conserve le Bit-Perfect 1:1 ; le DSD DoP est contourné.";
+"settings_dlna_treble_rolloff_tip" = "Astuce : pour un réglage multibande mémorisé par DAC USB sans rééchantillonnage, passez en sortie avec effets dans Lecture, activez l’adaptation de fréquence et réduisez 8 kHz / 16 kHz dans l’égaliseur.";
+"settings_dlna_rolloff_off" = "Désactivé (Bit-Perfect)";
+"settings_dlna_rolloff_gentle" = "Doux (-1.5 dB)";
+"settings_dlna_rolloff_warm" = "Chaud (-3.0 dB)";
+"settings_dlna_path_source" = "Source";
+"settings_dlna_path_processing" = "Traitement";
+"settings_dlna_path_output" = "Sortie";
+"settings_dlna_path_bit_perfect" = "Direct haute fidélité (Bit-Perfect)";
+"settings_dlna_path_dop" = "Direct DSD DoP";
+"settings_dlna_path_direct_gentle" = "Direct · Aigus -1.5 dB";
+"settings_dlna_path_direct_warm" = "Direct · Aigus -3.0 dB";
+"settings_dlna_path_effects_matched" = "Effets · Fréquence adaptée";
+"settings_dlna_path_effects" = "Sortie avec effets";
+"settings_dlna_path_system_output" = "Sortie système";

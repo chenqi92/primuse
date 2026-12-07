@@ -307,6 +307,144 @@ struct SplitTrackAllSourcesTests {
         #expect(locatedSubset.first?.cueEndTime == 834.226)
     }
 
+    @Test("Feiniu 1.1.19 single-image CUE resolves continuous CD2 numbering, DATA track skip, scraped gaps, duplicate sheets, and single-track lookup")
+    func fnMusicNonOneBasedAndMultiDiscCueTimelines() async throws {
+        func cue119Row(
+            guid: String, trackNo: Int, durationMs: Int,
+            path: String = "/vol1/1000/Music/精典合集/CD2.ape",
+            fileName: String? = nil, size: Int64 = 412_000_000,
+            albumGUID: String = "album-cd2", discNo: Int? = 2
+        ) throws -> FnMusicCatalogTrack {
+            var audioSpec: [String: Any] = ["format": "ape", "codec": "ape", "duration": durationMs, "size": size]
+            if !path.isEmpty { audioSpec["path"] = path }
+            var json: [String: Any] = [
+                "guid": guid, "title": "Track \(trackNo)", "isCue": true,
+                "trackNo": trackNo, "duration": durationMs,
+                "album": ["guid": albumGUID, "name": "精典合集"],
+                "audioSpec": audioSpec,
+            ]
+            if let discNo { json["discNo"] = discNo }
+            if let fileName { json["filename"] = fileName }
+            return try #require(FnMusicCatalogTrack(json: json))
+        }
+
+        // 1) 多碟连号 CD2（曲号 16..18）+ 飞牛 1.1.19 回显分轨时长：按专辑详情完整集合推算起点。
+        let cd2Rows = try [
+            cue119Row(guid: "cd2-16", trackNo: 16, durationMs: 245_000),
+            cue119Row(guid: "cd2-17", trackNo: 17, durationMs: 218_500),
+            cue119Row(guid: "cd2-18", trackNo: 18, durationMs: 263_250),
+        ]
+        let cd2Library = FnMusicLibraryClient { request in
+            switch request.path {
+            case "/track/metadata":
+                let guid = request.queryItems.first(where: { $0.name == "guid" })?.value ?? ""
+                #expect(guid == "cd2-17")
+                let payload: [String: Any] = [
+                    "track": [
+                        "guid": "cd2-17", "title": "Track 17", "isCue": true,
+                        "trackNo": 17, "discNo": 2, "duration": 218_500,
+                        "album": ["guid": "album-cd2", "name": "精典合集"],
+                    ],
+                    "audioSpec": [
+                        "format": "ape", "codec": "ape", "duration": 218_500,
+                        "path": "/vol1/1000/Music/精典合集/CD2.ape", "size": 412_000_000,
+                    ],
+                ]
+                return try JSONSerialization.data(withJSONObject: payload)
+            case "/track/album-detail/list":
+                let list: [[String: Any]] = [(16, 245_000), (17, 218_500), (18, 263_250)].map { no, ms in
+                    [
+                        "guid": "cd2-\(no)", "title": "Track \(no)", "isCue": true,
+                        "trackNo": no, "discNo": 2, "duration": ms,
+                        "album": ["guid": "album-cd2", "name": "精典合集"],
+                        "audioSpec": [
+                            "format": "ape", "codec": "ape", "duration": ms,
+                            "path": "/vol1/1000/Music/精典合集/CD2.ape", "size": 412_000_000,
+                        ],
+                    ]
+                }
+                return try JSONSerialization.data(withJSONObject: ["list": list, "total": list.count])
+            default:
+                throw URLError(.badURL)
+            }
+        }
+        var cd2Groups = FnMusicCueTrackGroups()
+        for row in [cd2Rows[2], cd2Rows[0], cd2Rows[1]] { _ = cd2Groups.buffer(row) }
+        let cd2Resolved = try await cd2Groups.resolvedCatalog(using: cd2Library)
+        #expect(cd2Resolved.complete)
+        #expect(cd2Resolved.tracks.map(\.guid) == ["cd2-16", "cd2-17", "cd2-18"])
+        #expect(cd2Resolved.tracks.map(\.cueStartTime) == [0, 245.0, 463.5])
+        #expect(cd2Resolved.tracks.map(\.cueEndTime) == [245.0, 463.5, 726.75])
+        #expect(FnMusicCueTrackGroups.unlocatedSummary(cd2Resolved.tracks) == nil)
+
+        // 起播前按单曲 GUID 即时反查整张碟所有分轨起止时间。
+        let onDemand = try await cd2Library.resolvedCueTracks(forTrackGUID: "cd2-17")
+        let onDemandByID = Dictionary(uniqueKeysWithValues: onDemand.map { ($0.guid, $0) })
+        #expect(onDemandByID["cd2-16"]?.cueStartTime == 0)
+        #expect(onDemandByID["cd2-17"]?.cueStartTime == 245.0)
+        #expect(onDemandByID["cd2-17"]?.cueEndTime == 463.5)
+        #expect(onDemandByID["cd2-18"]?.cueStartTime == 463.5)
+
+        // 2) 首轨 DATA 被跳过（2..4）与刮削跳号（1, 2, 4）在专辑详情可用时照常定位，
+        // 但专辑详情离线失败且仅握有非 1 起始子集（[3, 6]）时拒绝从 0:00 误估。
+        var skippedData = FnMusicCueTrackGroups()
+        for row in try [
+            cue119Row(guid: "data-2", trackNo: 2, durationMs: 180_000, path: "/music/Enhanced.flac", discNo: 1),
+            cue119Row(guid: "data-3", trackNo: 3, durationMs: 210_000, path: "/music/Enhanced.flac", discNo: 1),
+            cue119Row(guid: "data-4", trackNo: 4, durationMs: 195_000, path: "/music/Enhanced.flac", discNo: 1),
+        ] { _ = skippedData.buffer(row) }
+        #expect(skippedData.resolvedTracks(estimatingUnmatched: true).map(\.cueStartTime) == [0, 180.0, 390.0])
+
+        var gapped = FnMusicCueTrackGroups()
+        for row in try [
+            cue119Row(guid: "gap-1", trackNo: 1, durationMs: 120_000, path: "/music/Scraped.flac", discNo: 1),
+            cue119Row(guid: "gap-2", trackNo: 2, durationMs: 150_000, path: "/music/Scraped.flac", discNo: 1),
+            cue119Row(guid: "gap-4", trackNo: 4, durationMs: 170_000, path: "/music/Scraped.flac", discNo: 1),
+        ] { _ = gapped.buffer(row) }
+        #expect(gapped.resolvedTracks(estimatingUnmatched: true).map(\.cueStartTime) == [0, 120.0, 270.0])
+
+        let offlineLibrary = FnMusicLibraryClient { _ in throw URLError(.notConnectedToInternet) }
+        var offlineSubset = FnMusicCueTrackGroups()
+        for row in try [
+            cue119Row(guid: "sub-3", trackNo: 3, durationMs: 200_000, path: "/music/Offline.ape", albumGUID: "offline-album"),
+            cue119Row(guid: "sub-6", trackNo: 6, durationMs: 210_000, path: "/music/Offline.ape", albumGUID: "offline-album"),
+        ] { _ = offlineSubset.buffer(row) }
+        let offlineResult = try await offlineSubset.resolvedCatalog(using: offlineLibrary)
+        #expect(!offlineResult.complete)
+        #expect(offlineResult.tracks.allSatisfy { $0.cueStartTime == nil })
+
+        // 3) 同目录双编码 CUE 重复索引同一整轨（如 Album.cue + Album.utf8.cue）：两份曲号各自从 0:00 对齐。
+        var duplicateSheets = FnMusicCueTrackGroups()
+        for row in try [
+            cue119Row(guid: "gbk-1", trackNo: 1, durationMs: 200_000, path: "/music/Dup.ape", discNo: 1),
+            cue119Row(guid: "gbk-2", trackNo: 2, durationMs: 220_000, path: "/music/Dup.ape", discNo: 1),
+            cue119Row(guid: "utf8-1", trackNo: 1, durationMs: 200_000, path: "/music/Dup.ape", discNo: 1),
+            cue119Row(guid: "utf8-2", trackNo: 2, durationMs: 220_000, path: "/music/Dup.ape", discNo: 1),
+        ] { _ = duplicateSheets.buffer(row) }
+        let dupByID = Dictionary(
+            uniqueKeysWithValues: duplicateSheets.resolvedTracks(estimatingUnmatched: true).map { ($0.guid, $0) }
+        )
+        #expect(dupByID["gbk-1"]?.cueStartTime == 0)
+        #expect(dupByID["gbk-2"]?.cueStartTime == 200.0)
+        #expect(dupByID["utf8-1"]?.cueStartTime == 0)
+        #expect(dupByID["utf8-2"]?.cueStartTime == 200.0)
+
+        // 4) 仅带裸文件名的多碟整轨（如 CDImage.ape）按碟号隔离，不混成同一镜像。
+        var bareFilenameMultiDisc = FnMusicCueTrackGroups()
+        for row in try [
+            cue119Row(guid: "d1-1", trackNo: 1, durationMs: 180_000, path: "", fileName: "CDImage.ape", size: 350_000_000, discNo: 1),
+            cue119Row(guid: "d1-2", trackNo: 2, durationMs: 200_000, path: "", fileName: "CDImage.ape", size: 350_000_000, discNo: 1),
+            cue119Row(guid: "d2-1", trackNo: 1, durationMs: 210_000, path: "", fileName: "CDImage.ape", size: 360_000_000, discNo: 2),
+            cue119Row(guid: "d2-2", trackNo: 2, durationMs: 190_000, path: "", fileName: "CDImage.ape", size: 360_000_000, discNo: 2),
+        ] { _ = bareFilenameMultiDisc.buffer(row) }
+        let bareByID = Dictionary(
+            uniqueKeysWithValues: bareFilenameMultiDisc.resolvedTracks().map { ($0.guid, $0) }
+        )
+        #expect(bareByID["d1-2"]?.cueStartTime == 180.0)
+        #expect(bareByID["d2-1"]?.cueStartTime == 0)
+        #expect(bareByID["d2-2"]?.cueStartTime == 210.0)
+    }
+
     @Test("Feiniu inline cueSheet text and millisecond offsets resolve per-track windows")
     func fnMusicInlineSheetAndMillisecondOffsets() throws {
         let sheet = """

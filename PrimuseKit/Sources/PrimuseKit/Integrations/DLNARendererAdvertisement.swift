@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Keeps discovery URLs tied to a listener that has actually become ready.
@@ -31,7 +32,7 @@ public struct DLNARendererAdvertisement: Sendable {
             "urn:schemas-upnp-org:service:AVTransport:1",
             "urn:schemas-upnp-org:service:RenderingControl:1",
             "urn:schemas-upnp-org:service:ConnectionManager:1",
-        ]
+        ] + DLNAOpenHomeProtocol.serviceTypes
     }
 
     public static func responseTypes(searchTarget: String, uuid: String) -> [String] {
@@ -88,6 +89,41 @@ public struct DLNARendererAdvertisement: Sendable {
                 <SCPDURL>/ConnectionManager.xml</SCPDURL>
                 <controlURL>/control/ConnectionManager</controlURL>
                 <eventSubURL>/event/ConnectionManager</eventSubURL>
+              </service>
+              <service>
+                <serviceType>urn:av-openhome-org:service:Product:1</serviceType>
+                <serviceId>urn:av-openhome-org:serviceId:Product</serviceId>
+                <SCPDURL>/OpenHome/Product.xml</SCPDURL>
+                <controlURL>/control/OpenHome/Product</controlURL>
+                <eventSubURL>/event/OpenHome/Product</eventSubURL>
+              </service>
+              <service>
+                <serviceType>urn:av-openhome-org:service:Playlist:1</serviceType>
+                <serviceId>urn:av-openhome-org:serviceId:Playlist</serviceId>
+                <SCPDURL>/OpenHome/Playlist.xml</SCPDURL>
+                <controlURL>/control/OpenHome/Playlist</controlURL>
+                <eventSubURL>/event/OpenHome/Playlist</eventSubURL>
+              </service>
+              <service>
+                <serviceType>urn:av-openhome-org:service:Time:1</serviceType>
+                <serviceId>urn:av-openhome-org:serviceId:Time</serviceId>
+                <SCPDURL>/OpenHome/Time.xml</SCPDURL>
+                <controlURL>/control/OpenHome/Time</controlURL>
+                <eventSubURL>/event/OpenHome/Time</eventSubURL>
+              </service>
+              <service>
+                <serviceType>urn:av-openhome-org:service:Info:1</serviceType>
+                <serviceId>urn:av-openhome-org:serviceId:Info</serviceId>
+                <SCPDURL>/OpenHome/Info.xml</SCPDURL>
+                <controlURL>/control/OpenHome/Info</controlURL>
+                <eventSubURL>/event/OpenHome/Info</eventSubURL>
+              </service>
+              <service>
+                <serviceType>urn:av-openhome-org:service:Volume:1</serviceType>
+                <serviceId>urn:av-openhome-org:serviceId:Volume</serviceId>
+                <SCPDURL>/OpenHome/Volume.xml</SCPDURL>
+                <controlURL>/control/OpenHome/Volume</controlURL>
+                <eventSubURL>/event/OpenHome/Volume</eventSubURL>
               </service>
             </serviceList>
           </device>
@@ -369,7 +405,7 @@ public struct DLNARendererAdvertisement: Sendable {
 
 // MARK: - DLNA Renderer Transport & Metadata Policy
 
-/// 解析自控制点 `SetAVTransportURI` / `SetNextAVTransportURI` 的单曲描述。
+/// 解析自控制点 `SetAVTransportURI` / `SetNextAVTransportURI` / OpenHome `Insert` 的单曲描述。
 public struct DLNARendererMediaItem: Sendable, Equatable {
     public var uri: String
     public var url: URL
@@ -380,6 +416,10 @@ public struct DLNARendererMediaItem: Sendable, Equatable {
     public var artworkURI: String?
     public var duration: TimeInterval?
     public var fileFormat: AudioFormat
+    public var audioCodec: AudioFormat?
+    public var sampleRate: Int?
+    public var bitDepth: Int?
+    public var bitRateKbps: Int?
 
     public init(
         uri: String,
@@ -390,7 +430,11 @@ public struct DLNARendererMediaItem: Sendable, Equatable {
         album: String? = nil,
         artworkURI: String? = nil,
         duration: TimeInterval? = nil,
-        fileFormat: AudioFormat = .mp3
+        fileFormat: AudioFormat = .mp3,
+        audioCodec: AudioFormat? = nil,
+        sampleRate: Int? = nil,
+        bitDepth: Int? = nil,
+        bitRateKbps: Int? = nil
     ) {
         self.uri = uri
         self.url = url
@@ -401,6 +445,34 @@ public struct DLNARendererMediaItem: Sendable, Equatable {
         self.artworkURI = artworkURI
         self.duration = duration
         self.fileFormat = fileFormat
+        self.audioCodec = audioCodec
+        self.sampleRate = sampleRate
+        self.bitDepth = bitDepth
+        self.bitRateKbps = bitRateKbps
+    }
+
+    public func merging(probed: DLNAProbedAudioInfo?) -> DLNARendererMediaItem {
+        guard let probed else { return self }
+        var copy = self
+        if let probedFormat = probed.format, url.pathExtension.isEmpty || copy.fileFormat == .mp3 {
+            copy.fileFormat = probedFormat
+        }
+        if let codec = probed.audioCodec {
+            copy.audioCodec = codec
+        }
+        if let sr = probed.sampleRate, sr > 0 {
+            copy.sampleRate = sr
+        }
+        if let bits = probed.bitDepth, bits > 0 {
+            copy.bitDepth = bits
+        }
+        if let kbps = probed.bitRateKbps, kbps > 0 {
+            copy.bitRateKbps = kbps
+        }
+        if let dur = probed.duration, dur.isFinite, dur > 0 {
+            copy.duration = dur
+        }
+        return copy
     }
 }
 
@@ -506,6 +578,12 @@ public enum DLNARendererTransportPolicy {
             let parsed = DLNADIDLLiteBuilder.parseTime(raw)
             return parsed.isFinite && parsed > 0 ? parsed : nil
         }
+        let sampleRate = resAttributes["samplefrequency"].flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
+        let bitDepth = resAttributes["bitspersample"].flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
+        let bitRateKbps = resAttributes["bitrate"].flatMap { Int64($0) }.flatMap { bytesPerSec -> Int? in
+            guard bytesPerSec > 0 else { return nil }
+            return Int((Double(bytesPerSec) * 8 / 1_000).rounded())
+        }
         let mimeType = resAttributes["protocolinfo"].flatMap(extractProtocolInfoMIMEType)
         let format = inferredAudioFormat(pathExtension: url.pathExtension, mimeType: mimeType)
 
@@ -519,9 +597,63 @@ public enum DLNARendererTransportPolicy {
                 album: album,
                 artworkURI: validatedArtworkURI,
                 duration: duration,
-                fileFormat: format
+                fileFormat: format,
+                sampleRate: sampleRate,
+                bitDepth: bitDepth,
+                bitRateKbps: bitRateKbps
             )
         )
+    }
+
+    /// 为同一首投屏曲目生成稳定的临时 ID，使重播或无缝切歌时能复用已缓存的在线歌词与封面。
+    public static func stableSongID(for item: DLNARendererMediaItem, fallbackTitle: String) -> String {
+        let normalizedTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalizedArtist = (item.artist ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalizedAlbum = (item.album ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let seed: String
+        if !normalizedTitle.isEmpty, normalizedTitle != fallbackTitle.lowercased(),
+           !normalizedArtist.isEmpty || !normalizedAlbum.isEmpty {
+            seed = "meta|\(normalizedTitle)|\(normalizedArtist)|\(normalizedAlbum)"
+        } else {
+            let host = item.url.host?.lowercased() ?? ""
+            let path = item.url.path
+            seed = path.isEmpty ? "uri|\(item.uri)" : "url|\(host)\(path)"
+        }
+        let digest = SHA256.hash(data: Data(seed.utf8))
+        let hex = digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+        return "dlna:\(hex)"
+    }
+
+    public static func audioSpecBadgeText(
+        format: AudioFormat,
+        audioCodec: AudioFormat?,
+        sampleRate: Int?,
+        bitDepth: Int?
+    ) -> String {
+        let displayFormat = (audioCodec ?? format).displayName
+        var parts: [String] = [displayFormat]
+        if format == .dsf || format == .dff {
+            if let sampleRate, sampleRate >= 2_822_400 {
+                let multiple = Int((Double(sampleRate) / 44_100).rounded())
+                parts.append("DSD\(multiple)")
+            }
+            return parts.joined(separator: " · ")
+        }
+        var detail: [String] = []
+        if let bitDepth, bitDepth > 0 {
+            detail.append("\(bitDepth)-bit")
+        }
+        if let sampleRate, sampleRate > 0 {
+            let khz = Double(sampleRate) / 1_000
+            let khzText = khz.truncatingRemainder(dividingBy: 1) == 0
+                ? String(format: "%.0f kHz", khz)
+                : String(format: "%.1f kHz", khz)
+            detail.append(khzText)
+        }
+        if !detail.isEmpty {
+            parts.append(detail.joined(separator: " / "))
+        }
+        return parts.joined(separator: " · ")
     }
 
     public static func inferredAudioFormat(pathExtension: String, mimeType: String?) -> AudioFormat {
