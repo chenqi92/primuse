@@ -8847,3 +8847,7 @@
 "song_row_click_select" = "선택(이중 클릭으로 재생)";
 "song_row_click_play" = "재생";
 "song_row_click_hint" = "선택으로 설정하면 ⌘-클릭이나 ⇧-클릭으로 여러 곡을 선택할 수 있고, 번호에 포인터를 올리면 재생 버튼이 나타납니다.";
+"playlist_quick_add_new" = "새로운 재생 목록…";
+"playlist_quick_add_more" = "다른 재생 목록…";
+"playlist_quick_added_format" = "‘%@’에 추가했습니다";
+"playlist_quick_add_failed_format" = "‘%1$@’에 추가하지 못했습니다: %2$@";

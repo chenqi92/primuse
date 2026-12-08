@@ -8753,3 +8753,7 @@
 "song_row_click_select" = "Выбирает (двойной щелчок — воспроизведение)";
 "song_row_click_play" = "Воспроизводит";
 "song_row_click_hint" = "В режиме выбора ⌘-щелчок или ⇧-щелчок выбирают несколько песен; при наведении указателя на номер появляется кнопка воспроизведения.";
+"playlist_quick_add_new" = "Новый плейлист…";
+"playlist_quick_add_more" = "Другие плейлисты…";
+"playlist_quick_added_format" = "Добавлено в «%@»";
+"playlist_quick_add_failed_format" = "Не удалось добавить в «%1$@»: %2$@";

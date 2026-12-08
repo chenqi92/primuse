@@ -70,6 +70,8 @@ enum SongBatchCommand: Hashable, CaseIterable, Sendable {
 struct SongBatchCommandHandler {
     let token: UUID
     let available: Set<SongBatchCommand>
+    /// Mac 右键菜单「添加到歌单」直接展开歌单时,点一个歌单把选中的歌加进去。
+    var quickAdd: SongBatchQuickAdd?
     let perform: @MainActor (SongBatchCommand) -> Void
 }
 
@@ -199,7 +201,10 @@ struct SongBatchCommandRouting {
 
     func handler(token: UUID) -> SongBatchCommandHandler {
         SongBatchCommandHandler(
-            token: token, available: Self.availableCommands(removesFromPlaylist: removeFromPlaylist != nil)
+            token: token, available: Self.availableCommands(removesFromPlaylist: removeFromPlaylist != nil),
+            quickAdd: SongBatchQuickAdd(library: library) { [selection, orderedIDs, library] playlist in
+                PlaylistQuickAdd.add(songIDs: selection.orderedSelectedIDs(in: orderedIDs()), to: playlist, library: library)
+            }
         ) { command in perform(command) }
     }
 
@@ -437,12 +442,17 @@ struct SongSelectionContextMenuItems: View {
         }
     }
 
+    @ViewBuilder
     private func button(_ command: SongBatchCommand) -> some View {
-        Button(role: command == .removeFromPlaylist ? .destructive : nil) {
-            selection.performBatchCommand(command)
-        } label: {
-            Label(command.titleKey, systemImage: command.systemImage)
-                .labelStyle(.titleAndIcon)
+        if command == .addToPlaylist, let quickAdd = selection.batchCommandHandler?.quickAdd {
+            MacBatchPlaylistQuickAddMenuContent(quickAdd: quickAdd) { selection.performBatchCommand(.addToPlaylist) }
+        } else {
+            Button(role: command == .removeFromPlaylist ? .destructive : nil) {
+                selection.performBatchCommand(command)
+            } label: {
+                Label(command.titleKey, systemImage: command.systemImage)
+                    .labelStyle(.titleAndIcon)
+            }
         }
     }
 }
@@ -463,6 +473,12 @@ enum SongSelectionBatchMenu {
         for command in selection.availableBatchCommands {
             if let section, section != command.menuSection { menu.addItem(.separator()) }
             section = command.menuSection
+            if command == .addToPlaylist, let quickAdd = selection.batchCommandHandler?.quickAdd {
+                menu.addItem(MacPlaylistQuickAddMenu.batchItem(quickAdd: quickAdd) {
+                    [weak selection] in selection?.performBatchCommand(.addToPlaylist)
+                })
+                continue
+            }
             let item = SongSelectionBatchMenuItem(command: command, selection: selection)
             menu.addItem(item)
         }

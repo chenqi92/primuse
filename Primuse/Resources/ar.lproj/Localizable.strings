@@ -8753,3 +8753,7 @@
 "song_row_click_select" = "تحديدها (النقر المزدوج للتشغيل)";
 "song_row_click_play" = "تشغيلها";
 "song_row_click_hint" = "عند التحديد، استخدم ⌘-نقر أو ⇧-نقر لتحديد عدة أغانٍ، ومرّر المؤشر فوق الرقم لإظهار زر التشغيل.";
+"playlist_quick_add_new" = "قائمة تشغيل جديدة…";
+"playlist_quick_add_more" = "قوائم تشغيل أخرى…";
+"playlist_quick_added_format" = "تمت الإضافة إلى “%@”";
+"playlist_quick_add_failed_format" = "تعذّرت الإضافة إلى “%1$@”: %2$@";

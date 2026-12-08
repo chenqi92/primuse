@@ -652,14 +652,16 @@ final class MacSongScrollAuditOptimizationTests: XCTestCase {
             try trigger("scrape_song")
             try trigger("tag_editor_menu")
             try trigger("lyrics_editor_menu")
-            try trigger("add_to_playlist")
+            // 「添加到歌单」直接展开歌单子菜单(最上面「新建歌单…」),不再先弹那张表。
+            let addSubmenu = try XCTUnwrap(menu.items.first { $0.title == String(localized: "add_to_playlist") }?.submenu)
+            XCTAssertEqual(addSubmenu.items.first?.title, String(localized: "playlist_quick_add_new"))
             try trigger("share")
             XCTAssertEqual(playedIDs.last, targetID)
             XCTAssertEqual(infoIDs, [targetID])
             XCTAssertEqual(scrapedIDs, [targetID])
             XCTAssertEqual(editedTagIDs, [targetID])
             XCTAssertEqual(editedLyricsIDs, [targetID])
-            XCTAssertEqual(addedPlaylistIDs, [targetID])
+            XCTAssertTrue(addedPlaylistIDs.isEmpty)
             XCTAssertEqual(sharedIDs, [targetID])
         }
     }

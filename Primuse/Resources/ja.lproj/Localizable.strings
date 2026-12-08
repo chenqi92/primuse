@@ -8848,3 +8848,7 @@
 "song_row_click_select" = "選択（ダブルクリックで再生）";
 "song_row_click_play" = "再生";
 "song_row_click_hint" = "「選択」のときは、⌘クリックや⇧クリックで複数の曲を選択できます。番号にポインタを合わせると再生ボタンが表示されます。";
+"playlist_quick_add_new" = "新規プレイリスト…";
+"playlist_quick_add_more" = "ほかのプレイリスト…";
+"playlist_quick_added_format" = "「%@」に追加しました";
+"playlist_quick_add_failed_format" = "「%1$@」に追加できませんでした：%2$@";

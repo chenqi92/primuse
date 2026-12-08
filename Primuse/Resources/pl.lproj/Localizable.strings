@@ -8753,3 +8753,7 @@
 "song_row_click_select" = "Zaznacza (dwukrotne kliknięcie odtwarza)";
 "song_row_click_play" = "Odtwarza";
 "song_row_click_hint" = "Przy zaznaczaniu ⌘-kliknięcie lub ⇧-kliknięcie zaznacza kilka utworów; po wskazaniu numeru pojawia się przycisk odtwarzania.";
+"playlist_quick_add_new" = "Nowa lista odtwarzania…";
+"playlist_quick_add_more" = "Inne listy odtwarzania…";
+"playlist_quick_added_format" = "Dodano do „%@”";
+"playlist_quick_add_failed_format" = "Nie udało się dodać do „%1$@”: %2$@";

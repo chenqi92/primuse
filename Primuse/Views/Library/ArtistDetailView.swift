@@ -1047,11 +1047,8 @@ struct ArtistDetailView: View {
                 macSongAction = SongRowActionRequest(song: library.song(id: song.id) ?? latest, action: action)
             }
 
-            Button {
+            MacPlaylistQuickAddMenuContent(song: latest) {
                 macSongAction = SongRowActionRequest(song: latest, action: .addToPlaylist)
-            } label: {
-                Label(String(localized: "add_to_playlist"), systemImage: "text.badge.plus")
-                    .labelStyle(.titleAndIcon)
             }
 
             Button {

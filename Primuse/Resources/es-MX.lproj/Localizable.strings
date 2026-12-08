@@ -8753,3 +8753,7 @@
 "song_row_click_select" = "Seleccionarla (doble clic para reproducir)";
 "song_row_click_play" = "Reproducirla";
 "song_row_click_hint" = "Al seleccionar, usa ⌘-clic o ⇧-clic para elegir varias canciones; pasa el puntero sobre el número para ver un botón de reproducción.";
+"playlist_quick_add_new" = "Nueva lista de reproducción…";
+"playlist_quick_add_more" = "Otras listas de reproducción…";
+"playlist_quick_added_format" = "Se agregó a “%@”";
+"playlist_quick_add_failed_format" = "No se pudo agregar a “%1$@”: %2$@";

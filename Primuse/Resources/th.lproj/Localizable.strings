@@ -8753,3 +8753,7 @@
 "song_row_click_select" = "เลือก (ดับเบิลคลิกเพื่อเล่น)";
 "song_row_click_play" = "เล่น";
 "song_row_click_hint" = "เมื่อตั้งเป็นเลือก ใช้ ⌘-คลิกหรือ ⇧-คลิกเพื่อเลือกหลายเพลง และชี้ที่หมายเลขเพื่อแสดงปุ่มเล่น";
+"playlist_quick_add_new" = "เพลย์ลิสต์ใหม่…";
+"playlist_quick_add_more" = "เพลย์ลิสต์อื่น…";
+"playlist_quick_added_format" = "เพิ่มไปยัง “%@” แล้ว";
+"playlist_quick_add_failed_format" = "เพิ่มไปยัง “%1$@” ไม่ได้: %2$@";

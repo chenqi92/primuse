@@ -8940,3 +8940,7 @@
 "song_row_click_select" = "选中（双击播放）";
 "song_row_click_play" = "播放";
 "song_row_click_hint" = "设为选中时，⌘ 点、⇧ 点可以选多首；指针停在序号上会出现播放键。";
+"playlist_quick_add_new" = "新建歌单…";
+"playlist_quick_add_more" = "其他歌单…";
+"playlist_quick_added_format" = "已添加到「%@」";
+"playlist_quick_add_failed_format" = "未能加入「%1$@」：%2$@";

@@ -8609,3 +8609,7 @@
 "song_row_click_select" = "Selects It (Double-Click Plays)";
 "song_row_click_play" = "Plays It";
 "song_row_click_hint" = "When it selects, ⌘-click or ⇧-click to select several songs, and point at a song’s number to show a play button.";
+"playlist_quick_add_new" = "New Playlist…";
+"playlist_quick_add_more" = "Other Playlists…";
+"playlist_quick_added_format" = "Added to “%@”";
+"playlist_quick_add_failed_format" = "Couldn’t add to “%1$@”: %2$@";

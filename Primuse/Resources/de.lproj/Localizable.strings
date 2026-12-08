@@ -8847,3 +8847,7 @@
 "song_row_click_select" = "Auswählen (Doppelklick spielt ab)";
 "song_row_click_play" = "Abspielen";
 "song_row_click_hint" = "Beim Auswählen markierst du mit ⌘-Klick oder ⇧-Klick mehrere Titel; zeigst du auf die Nummer, erscheint eine Wiedergabetaste.";
+"playlist_quick_add_new" = "Neue Wiedergabeliste …";
+"playlist_quick_add_more" = "Andere Wiedergabelisten …";
+"playlist_quick_added_format" = "Zu „%@“ hinzugefügt";
+"playlist_quick_add_failed_format" = "Konnte nicht zu „%1$@“ hinzugefügt werden: %2$@";

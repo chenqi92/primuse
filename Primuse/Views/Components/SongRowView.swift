@@ -865,13 +865,13 @@ struct SongRowView: View {
                 }
             }
 
+            #if os(macOS)
+            MacPlaylistQuickAddMenuContent(song: song) { showAddToPlaylist = true }
+            #else
             PMMenuQuickActionButton(
-                shortKey: "add_to_playlist_short",
-                fullKey: "add_to_playlist",
-                systemImage: "text.badge.plus"
-            ) {
-                showAddToPlaylist = true
-            }
+                shortKey: "add_to_playlist_short", fullKey: "add_to_playlist", systemImage: "text.badge.plus"
+            ) { showAddToPlaylist = true }
+            #endif
 
             Button {
                 presentedShareSong = song

@@ -8847,3 +8847,7 @@
 "song_row_click_select" = "Sélectionne (double-clic pour lire)";
 "song_row_click_play" = "Lance la lecture";
 "song_row_click_hint" = "En mode sélection, ⌘-clic ou ⇧-clic pour sélectionner plusieurs morceaux ; survolez le numéro pour afficher un bouton de lecture.";
+"playlist_quick_add_new" = "Nouvelle liste de lecture…";
+"playlist_quick_add_more" = "Autres listes de lecture…";
+"playlist_quick_added_format" = "Ajouté à « %@ »";
+"playlist_quick_add_failed_format" = "Impossible d’ajouter à « %1$@ » : %2$@";

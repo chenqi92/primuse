@@ -8753,3 +8753,7 @@
 "song_row_click_select" = "चुनें (डबल-क्लिक से चलाएँ)";
 "song_row_click_play" = "चलाएँ";
 "song_row_click_hint" = "चुनें सेट होने पर ⌘-क्लिक या ⇧-क्लिक से कई गाने चुनें; नंबर पर पॉइंटर ले जाने पर चलाएँ बटन दिखता है।";
+"playlist_quick_add_new" = "नई प्लेलिस्ट…";
+"playlist_quick_add_more" = "दूसरी प्लेलिस्ट…";
+"playlist_quick_added_format" = "“%@” में जोड़ा गया";
+"playlist_quick_add_failed_format" = "“%1$@” में नहीं जोड़ा जा सका: %2$@";

@@ -8753,3 +8753,7 @@
 "song_row_click_select" = "Seçer (çift tıklama çalar)";
 "song_row_click_play" = "Çalar";
 "song_row_click_hint" = "Seç olarak ayarlıyken ⌘-tıklama veya ⇧-tıklama ile birden çok şarkı seçebilirsiniz; işaretçiyi numaranın üzerine getirince oynat düğmesi görünür.";
+"playlist_quick_add_new" = "Yeni Çalma Listesi…";
+"playlist_quick_add_more" = "Diğer Çalma Listeleri…";
+"playlist_quick_added_format" = "“%@” listesine eklendi";
+"playlist_quick_add_failed_format" = "“%1$@” listesine eklenemedi: %2$@";

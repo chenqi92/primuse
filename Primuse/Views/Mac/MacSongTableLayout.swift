@@ -743,7 +743,9 @@ enum MacSongContextMenuBuilder {
         menu.addItem(item(String(localized: "scrape_song"), symbol: "wand.and.stars") { actions.scrape(song) })
         menu.addItem(item(String(localized: "tag_editor_menu"), symbol: "tag") { actions.editTags(song) })
         menu.addItem(item(String(localized: "lyrics_editor_menu"), symbol: "quote.bubble") { actions.editLyrics(latest) })
-        menu.addItem(item(String(localized: "add_to_playlist"), symbol: "text.badge.plus") { actions.addToPlaylist(song) })
+        menu.addItem(MacPlaylistQuickAddMenu.item(
+            songs: [latest], library: library, sourcesStore: sourcesStore, sourceManager: sourceManager
+        ) { actions.addToPlaylist(song) })
 
         let currentKind = SpokenWordStore.shared.kind(for: song)
         for kind in ListeningKindMoveButtons.targets(from: currentKind, separatesAmbient: SpokenWordStore.shared.separatesAmbient) {
