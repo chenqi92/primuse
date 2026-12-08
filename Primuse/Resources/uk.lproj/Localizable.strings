@@ -2963,6 +2963,8 @@
 "source_cache_progress_with_failed_format" = "Завантажено: %@, залишилося: %@, помилок: %d";
 "library_title" = "Медіатека";
 "error_lastfm_api_key_missing" = "Ключ Last.fm API не налаштовано.";
+"error_lastfm_pro_required" = "Тепер Last.fm надає схожі треки й біографії лише API-ключам із підпискою Pro, тому вбудований ключ застосунку поки не може їх отримати. Скроблінг це не зачіпає.";
+"error_lastfm_pro_required_own_key" = "Тепер Last.fm надає схожі треки й біографії лише API-ключам із підпискою Pro. Обліковому запису, якому належить введений вами API-ключ, потрібна підписка Last.fm Pro. Скроблінг це не зачіпає.";
 "lyrics_editor_nudge_later" = "На 0,1 с пізніше";
 "toggle_desktop_lyrics_lock" = "Блокування/розблокування текстів пісень для робочого столу";
 "Points to scraper.json manifest · downloads manifest and referenced JS scripts" = "Указує на маніфест scraper.json · Завантажує маніфест і вказані в ньому скрипти JS";

@@ -2675,6 +2675,8 @@
 "error_audio_seek_requires_local_file" = "Random access requires a complete local audio file.";
 "error_cloudkit_record_upload %@" = "CloudKit record upload failed: %@";
 "error_lastfm_api_key_missing" = "The Last.fm API key is not configured.";
+"error_lastfm_pro_required" = "Last.fm now offers similar tracks and bios only to API keys with a Pro subscription, so the app’s built-in key can’t get them for now. Scrobbling is not affected.";
+"error_lastfm_pro_required_own_key" = "Last.fm now offers similar tracks and bios only to API keys with a Pro subscription. The account that owns the API key you entered needs Last.fm Pro. Scrobbling is not affected.";
 "error_lastfm_http %@" = "Last.fm returned HTTP %@.";
 "error_lastfm_decode %@" = "The Last.fm response could not be decoded: %@";
 "error_metadata_tag_read_timeout %@" = "Reading tags timed out after %@ seconds.";

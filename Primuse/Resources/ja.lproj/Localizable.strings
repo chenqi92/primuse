@@ -2858,6 +2858,8 @@
 "error_audio_seek_requires_local_file" = "任意の位置へ移動するには、完全なローカル音声ファイルが必要です。";
 "error_cloudkit_record_upload %@" = "CloudKit レコードのアップロードに失敗しました：%@";
 "error_lastfm_api_key_missing" = "Last.fm API キーが設定されていません。";
+"error_lastfm_pro_required" = "Last.fm は現在、Pro を購読している API キーにのみ類似曲と紹介文を提供しています。アプリ内蔵のキーでは当面取得できません。Scrobble には影響しません。";
+"error_lastfm_pro_required_own_key" = "Last.fm は現在、Pro を購読している API キーにのみ類似曲と紹介文を提供しています。入力した API キーを所有するアカウントで Last.fm Pro の購読が必要です。Scrobble には影響しません。";
 "error_lastfm_http %@" = "Last.fm が HTTP %@ を返しました。";
 "error_lastfm_decode %@" = "Last.fm の応答をデコードできませんでした：%@";
 "error_metadata_tag_read_timeout %@" = "タグの読み取りが %@ 秒後にタイムアウトしました。";

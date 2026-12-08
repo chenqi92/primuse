@@ -2857,6 +2857,8 @@
 "error_audio_seek_requires_local_file" = "임의 위치 이동에는 완전한 로컬 오디오 파일이 필요합니다.";
 "error_cloudkit_record_upload %@" = "CloudKit 레코드 업로드 실패: %@";
 "error_lastfm_api_key_missing" = "Last.fm API 키가 설정되지 않았습니다.";
+"error_lastfm_pro_required" = "Last.fm은 이제 Pro를 구독한 API 키에만 비슷한 곡과 소개를 제공합니다. 앱에 내장된 키로는 당분간 가져올 수 없습니다. Scrobble에는 영향이 없습니다.";
+"error_lastfm_pro_required_own_key" = "Last.fm은 이제 Pro를 구독한 API 키에만 비슷한 곡과 소개를 제공합니다. 입력한 API 키를 소유한 계정에 Last.fm Pro 구독이 필요합니다. Scrobble에는 영향이 없습니다.";
 "error_lastfm_http %@" = "Last.fm에서 HTTP %@을(를) 반환했습니다.";
 "error_lastfm_decode %@" = "Last.fm 응답을 디코딩하지 못했습니다: %@";
 "error_metadata_tag_read_timeout %@" = "태그 읽기가 %@초 후 시간 초과되었습니다.";

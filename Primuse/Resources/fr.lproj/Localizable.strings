@@ -2857,6 +2857,8 @@
 "error_audio_seek_requires_local_file" = "L’accès aléatoire nécessite un fichier audio local complet.";
 "error_cloudkit_record_upload %@" = "Échec de l’envoi de l’enregistrement CloudKit : %@";
 "error_lastfm_api_key_missing" = "La clé API Last.fm n’est pas configurée.";
+"error_lastfm_pro_required" = "Last.fm ne fournit plus les titres similaires et les biographies qu’aux clés API dotées d’un abonnement Pro ; la clé intégrée de l’app ne peut donc pas les obtenir pour le moment. Le scrobbling n’est pas concerné.";
+"error_lastfm_pro_required_own_key" = "Last.fm ne fournit plus les titres similaires et les biographies qu’aux clés API dotées d’un abonnement Pro. Le compte propriétaire de la clé API que vous avez saisie doit souscrire à Last.fm Pro. Le scrobbling n’est pas concerné.";
 "error_lastfm_http %@" = "Last.fm a renvoyé HTTP %@.";
 "error_lastfm_decode %@" = "Impossible de décoder la réponse Last.fm : %@";
 "error_metadata_tag_read_timeout %@" = "La lecture des tags a expiré après %@ secondes.";

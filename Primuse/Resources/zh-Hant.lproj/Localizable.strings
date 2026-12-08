@@ -2847,6 +2847,8 @@
 "error_audio_seek_requires_local_file" = "隨機定位需要完整的本機音訊檔案。";
 "error_cloudkit_record_upload %@" = "CloudKit 記錄上傳失敗：%@";
 "error_lastfm_api_key_missing" = "尚未設定 Last.fm API Key。";
+"error_lastfm_pro_required" = "Last.fm 現在只向訂閱了 Pro 的 API Key 提供相似歌曲和簡介，App 內建的 Key 暫時取不到。聽歌記錄上報不受影響。";
+"error_lastfm_pro_required_own_key" = "Last.fm 現在只向訂閱了 Pro 的 API Key 提供相似歌曲和簡介，你填寫的 Key 所屬帳號需要訂閱 Last.fm Pro。聽歌記錄上報不受影響。";
 "error_lastfm_http %@" = "Last.fm 傳回了 HTTP %@。";
 "error_lastfm_decode %@" = "無法解析 Last.fm 的回應：%@";
 "error_metadata_tag_read_timeout %@" = "讀取標籤超過 %@ 秒後逾時。";

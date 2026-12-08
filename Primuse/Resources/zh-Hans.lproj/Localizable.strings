@@ -2963,6 +2963,8 @@
 "error_audio_seek_requires_local_file" = "随机定位需要完整的本地音频文件。";
 "error_cloudkit_record_upload %@" = "CloudKit 记录上传失败：%@";
 "error_lastfm_api_key_missing" = "尚未配置 Last.fm API Key。";
+"error_lastfm_pro_required" = "Last.fm 现在只向订阅了 Pro 的 API Key 提供相似歌曲和简介，App 自带的 Key 暂时取不到。听歌记录上报不受影响。";
+"error_lastfm_pro_required_own_key" = "Last.fm 现在只向订阅了 Pro 的 API Key 提供相似歌曲和简介，你填写的 Key 所属账号需要订阅 Last.fm Pro。听歌记录上报不受影响。";
 "error_lastfm_http %@" = "Last.fm 返回了 HTTP %@。";
 "error_lastfm_decode %@" = "无法解析 Last.fm 的响应：%@";
 "error_metadata_tag_read_timeout %@" = "读取标签超过 %@ 秒后超时。";

@@ -2857,6 +2857,8 @@
 "error_audio_seek_requires_local_file" = "Der Direktzugriff erfordert eine vollständige lokale Audiodatei.";
 "error_cloudkit_record_upload %@" = "Der Upload des CloudKit-Datensatzes ist fehlgeschlagen: %@";
 "error_lastfm_api_key_missing" = "Der Last.fm-API-Schlüssel ist nicht konfiguriert.";
+"error_lastfm_pro_required" = "Last.fm liefert ähnliche Titel und Biografien jetzt nur noch für API-Schlüssel mit Pro-Abo, daher kann der integrierte Schlüssel der App sie derzeit nicht abrufen. Scrobbeln ist nicht betroffen.";
+"error_lastfm_pro_required_own_key" = "Last.fm liefert ähnliche Titel und Biografien jetzt nur noch für API-Schlüssel mit Pro-Abo. Das Konto, dem dein eingegebener API-Schlüssel gehört, braucht Last.fm Pro. Scrobbeln ist nicht betroffen.";
 "error_lastfm_http %@" = "Last.fm hat HTTP %@ zurückgegeben.";
 "error_lastfm_decode %@" = "Die Last.fm-Antwort konnte nicht dekodiert werden: %@";
 "error_metadata_tag_read_timeout %@" = "Beim Lesen der Tags wurde nach %@ Sekunden das Zeitlimit erreicht.";

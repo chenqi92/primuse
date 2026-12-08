@@ -1343,6 +1343,8 @@
 "error_file_not_found %@" = "ไม่พบไฟล์: %@";
 "error_invalid_response" = "เซิร์ฟเวอร์ส่งคืนการตอบกลับที่ไม่ถูกต้อง";
 "error_lastfm_api_key_missing" = "ยังไม่ได้ตั้งค่าคีย์ API ของ Last.fm";
+"error_lastfm_pro_required" = "ตอนนี้ Last.fm ให้เพลงที่คล้ายกันและประวัติศิลปินเฉพาะคีย์ API ที่สมัคร Pro เท่านั้น คีย์ที่มากับแอปจึงยังดึงข้อมูลเหล่านี้ไม่ได้ในตอนนี้ การส่ง Scrobbling ไม่ได้รับผลกระทบ";
+"error_lastfm_pro_required_own_key" = "ตอนนี้ Last.fm ให้เพลงที่คล้ายกันและประวัติศิลปินเฉพาะคีย์ API ที่สมัคร Pro เท่านั้น บัญชีที่เป็นเจ้าของคีย์ API ที่คุณกรอกต้องสมัคร Last.fm Pro การส่ง Scrobbling ไม่ได้รับผลกระทบ";
 "error_lastfm_decode %@" = "การตอบสนอง Last.fm ไม่สามารถถอดรหัสได้: %@";
 "error_lastfm_http %@" = "Last.fm ส่งคืน HTTP %@";
 "error_metadata_tag_read_timeout %@" = "การอ่านแท็กหมดเวลาหลังจาก %@ วินาที";

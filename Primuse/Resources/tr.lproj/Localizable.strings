@@ -2963,6 +2963,8 @@
 "source_cache_progress_with_failed_format" = "%@ indirildi, %@ kaldı, %d başarısız";
 "library_title" = "Arşiv";
 "error_lastfm_api_key_missing" = "Last.fm API anahtarı yapılandırılmamış.";
+"error_lastfm_pro_required" = "Last.fm artık benzer şarkıları ve biyografileri yalnızca Pro aboneliği olan API anahtarlarına sunuyor; bu yüzden uygulamanın yerleşik anahtarı şimdilik bunları alamıyor. Scrobble işlemi etkilenmez.";
+"error_lastfm_pro_required_own_key" = "Last.fm artık benzer şarkıları ve biyografileri yalnızca Pro aboneliği olan API anahtarlarına sunuyor. Girdiğiniz API anahtarının sahibi olan hesabın Last.fm Pro aboneliğine ihtiyacı var. Scrobble işlemi etkilenmez.";
 "lyrics_editor_nudge_later" = "0,1 sn sonraya al";
 "toggle_desktop_lyrics_lock" = "Masaüstü şarkı sözlerini kilitleme / kilidini açma";
 "Points to scraper.json manifest · downloads manifest and referenced JS scripts" = "scraper.json bildirim dosyasını gösterir · Bildirimi ve başvurulan JS betiklerini indirir";

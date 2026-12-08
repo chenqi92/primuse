@@ -1343,6 +1343,8 @@
 "error_file_not_found %@" = "الملف غير موجود: %@";
 "error_invalid_response" = "قام الخادم بإرجاع استجابة غير صالحة.";
 "error_lastfm_api_key_missing" = "لم يُضبط مفتاح API لخدمة Last.fm.";
+"error_lastfm_pro_required" = "أصبح Last.fm يقدّم الأغاني المشابهة والنبذات فقط لمفاتيح API المشتركة في Pro، لذا لا يستطيع المفتاح المدمج في التطبيق جلبها حاليًا. لا يتأثر تسجيل الاستماع (Scrobble).";
+"error_lastfm_pro_required_own_key" = "أصبح Last.fm يقدّم الأغاني المشابهة والنبذات فقط لمفاتيح API المشتركة في Pro. يحتاج الحساب المالك لمفتاح API الذي أدخلته إلى اشتراك Last.fm Pro. لا يتأثر تسجيل الاستماع (Scrobble).";
 "error_lastfm_decode %@" = "لا يمكن فك تشفير الرد Last.fm: %@";
 "error_lastfm_http %@" = "Last.fm عاد HTTP %@.";
 "error_metadata_tag_read_timeout %@" = "انتهت مهلة قراءة الوسوم بعد %@ ثانية.";

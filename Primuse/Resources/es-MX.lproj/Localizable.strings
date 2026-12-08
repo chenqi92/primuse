@@ -1343,6 +1343,8 @@
 "error_file_not_found %@" = "Archivo no encontrado: %@";
 "error_invalid_response" = "El servidor devolvió una respuesta no válida.";
 "error_lastfm_api_key_missing" = "La clave Last.fm API no está configurada.";
+"error_lastfm_pro_required" = "Last.fm ahora solo ofrece canciones similares y biografías a claves API con suscripción Pro, así que la clave integrada de la app no puede obtenerlas por ahora. El scrobbling no se ve afectado.";
+"error_lastfm_pro_required_own_key" = "Last.fm ahora solo ofrece canciones similares y biografías a claves API con suscripción Pro. La cuenta dueña de la clave API que ingresaste necesita Last.fm Pro. El scrobbling no se ve afectado.";
 "error_lastfm_decode %@" = "No se pudo decodificar la respuesta Last.fm: %@";
 "error_lastfm_http %@" = "Last.fm devolvió HTTP %@.";
 "error_metadata_tag_read_timeout %@" = "Se agotó el tiempo de lectura de etiquetas después de %@ segundos.";

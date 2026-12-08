@@ -1343,6 +1343,8 @@
 "error_file_not_found %@" = "फ़ाइल नहीं मिली: %@";
 "error_invalid_response" = "सर्वर ने एक अमान्य प्रतिक्रिया दी।";
 "error_lastfm_api_key_missing" = "Last.fm API कुंजी सेट नहीं की गई है।";
+"error_lastfm_pro_required" = "Last.fm अब मिलते-जुलते गाने और परिचय सिर्फ़ Pro सदस्यता वाली API कुंजियों को देता है, इसलिए ऐप की अंतर्निहित कुंजी अभी इन्हें नहीं ला सकती। स्क्रोब्लिंग पर कोई असर नहीं है।";
+"error_lastfm_pro_required_own_key" = "Last.fm अब मिलते-जुलते गाने और परिचय सिर्फ़ Pro सदस्यता वाली API कुंजियों को देता है। आपकी दर्ज की गई API कुंजी जिस खाते की है, उसे Last.fm Pro की ज़रूरत है। स्क्रोब्लिंग पर कोई असर नहीं है।";
 "error_lastfm_decode %@" = "Last.fm प्रतिक्रिया को डिकोड नहीं किया जा सका: %@";
 "error_lastfm_http %@" = "Last.fm लौटा HTTP %@।";
 "error_metadata_tag_read_timeout %@" = "%@ सेकंड के बाद टैग पढ़ने का समय समाप्त हो गया।";
