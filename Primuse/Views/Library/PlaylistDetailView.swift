@@ -108,7 +108,7 @@ struct PlaylistDetailView: View {
     }
 
     /// 能拖动排序、置顶: 用户歌单在本机改, 服务器歌单写回服务器。
-    private var allowsReordering: Bool {
+    var allowsReordering: Bool {
         allowsManualMembership || reorderSource != nil
     }
 
@@ -158,7 +158,7 @@ struct PlaylistDetailView: View {
         library.playlistSongs(playlist.id)
     }
 
-    private var isReorderingSongs: Bool { songOrderDraft != nil }
+    var isReorderingSongs: Bool { songOrderDraft != nil }
 
     private var reorderEntries: [MusicLibrary.PlaylistEntry] {
         guard let songOrderDraft else { return [] }
@@ -240,11 +240,11 @@ struct PlaylistDetailView: View {
         return songs.map { MusicLibrary.PlaylistEntry.song($0) } + pending
     }
 
-    private var findQuery: LibraryFindPolicy.Query? {
+    var findQuery: LibraryFindPolicy.Query? {
         LibraryFindPolicy.query(findText)
     }
 
-    private var effectiveOfflineOnly: Bool {
+    var effectiveOfflineOnly: Bool {
         showsOfflineOnly || sourceManager.isGlobalOfflineMode
     }
 
@@ -268,7 +268,7 @@ struct PlaylistDetailView: View {
     }
 
     /// 列表里的行: 在歌单里找歌或开启离线筛选时只留命中的, 顺序不变。
-    private var displayEntries: [MusicLibrary.PlaylistEntry] {
+    var displayEntries: [MusicLibrary.PlaylistEntry] {
         var entries = orderedEntries
         if effectiveOfflineOnly, let ids = offlineSongIDs {
             entries = entries.filter { entry in
@@ -316,7 +316,7 @@ struct PlaylistDetailView: View {
     }
 
     /// nil = 保持歌单自己的顺序。
-    private var displaySortOrder: LibrarySongSortOrder? {
+    var displaySortOrder: LibrarySongSortOrder? {
         PlaylistSongSortOrderPreference.resolve(
             displaySortRawValue,
             isLikedSongs: playlist.id == MusicLibrary.likedSongsPlaylistID
@@ -2022,6 +2022,7 @@ struct PlaylistDetailView: View {
                         .frame(height: CGFloat(table.offsets.top(of: window.lowerBound)))
                         .accessibilityHidden(true)
 
+                    let dragReorder = allowsDragReorder
                     ForEach(table.rows[window]) { row in
                         Group {
                             switch row.entry {
@@ -2041,6 +2042,7 @@ struct PlaylistDetailView: View {
                                         orderedIDs: { selectableSongIDs },
                                         defaultAction: { playSong(song) }
                                     )
+                                    .modifier(MacPlaylistRowReorderDrop(isEnabled: dragReorder) { dropReorder($0, onto: song.id, after: $1) })
                                     .contextMenu {
                                         // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
                                         SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
