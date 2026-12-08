@@ -1637,10 +1637,19 @@ actor SourceConnectionRouter {
     ) async -> [Int] {
         // A private route inside its handshake cooldown already won TCP races
         // it could not follow through on — a VPN or proxy answers that
-        // handshake on the device itself. It stays only as the last resort.
+        // handshake on the device itself. Failed public/alternative routes also
+        // cool down briefly so sibling connectors can reach working routes/tunnels.
         let localBackedOff = await runtime.isLocalRouteRejected(for: sourceID)
+        var rejectedDirectBuilder: Set<Int> = []
+        for index in candidates.indices where !excluded.contains(index) {
+            let kind = candidates[index].kind
+            if await runtime.isDirectRouteRejected(kind, for: sourceID) {
+                rejectedDirectBuilder.insert(index)
+            }
+        }
+        let rejectedDirect = rejectedDirectBuilder
         func isBackedOff(_ index: Int) -> Bool {
-            localBackedOff && candidates[index].kind == .localAddress
+            (localBackedOff && candidates[index].kind == .localAddress) || rejectedDirect.contains(index)
         }
         let baseline = candidates.indices
             .filter { excluded.contains($0) == false }
@@ -1651,34 +1660,51 @@ actor SourceConnectionRouter {
                 return lhs < rhs
             }
         let probeable = baseline.filter {
-            candidates[$0].endpoint?.normalized.isUsable == true && !isBackedOff($0)
+            !candidates[$0].kind.skipsTCPReachabilityProbe
+                && candidates[$0].endpoint?.normalized.isUsable == true
+                && !isBackedOff($0)
         }
         if baseline.contains(where: { candidates[$0].kind.isAlternative }) {
             let routes = baseline.map { SourceConnectionCandidate(kind: candidates[$0].kind, endpoint: candidates[$0].endpoint) }
-            if let kind = await runtime.probeAdditionalRoutes(routes, for: sourceID, probe: endpointProbe),
-               let winner = baseline.first(where: { candidates[$0].kind == kind }) {
-                probeVerifiedIndex = winner
-                return [winner] + baseline.filter { $0 != winner }
-            }
-            return baseline
+            let winnerKind = await runtime.probeAdditionalRoutes(routes, for: sourceID, probe: endpointProbe)
+            let winner = winnerKind.flatMap { kind in baseline.first(where: { candidates[$0].kind == kind }) }
+            if let winner { probeVerifiedIndex = winner }
+            return SourceRouteFailoverPolicy.orderAfterDirectProbeRace(
+                baseline: baseline,
+                skipsProbe: { candidates[$0].kind.skipsTCPReachabilityProbe },
+                winner: winner,
+                probedIndices: Set(probeable)
+            )
         }
         if let backedOffIndex = baseline.first(where: isBackedOff) {
             guard !probeable.isEmpty, !Task.isCancelled else { return baseline }
             if let winner = await firstReachableCandidate(among: probeable, minimumTargets: 1) {
+                probeVerifiedIndex = winner
                 return [winner] + baseline.filter { $0 != winner }
             }
-            // Nothing else answers either (at home without NAT hairpinning, for
-            // example). Then the private route is still the best bet.
             let unprobeable = baseline.filter {
-                $0 != backedOffIndex && candidates[$0].endpoint?.normalized.isUsable != true
+                $0 != backedOffIndex && candidates[$0].kind.skipsTCPReachabilityProbe
             }
-            guard unprobeable.isEmpty, !Task.isCancelled else { return baseline }
+            if !unprobeable.isEmpty {
+                return SourceRouteFailoverPolicy.orderAfterDirectProbeRace(
+                    baseline: baseline,
+                    skipsProbe: { candidates[$0].kind.skipsTCPReachabilityProbe },
+                    winner: nil,
+                    probedIndices: Set(probeable)
+                )
+            }
+            guard !Task.isCancelled else { return baseline }
             return [backedOffIndex] + baseline.filter { $0 != backedOffIndex }
         }
         guard probeable.count > 1, !Task.isCancelled else { return baseline }
-        guard let winner = await firstReachableCandidate(among: probeable) else { return baseline }
-        probeVerifiedIndex = winner
-        return [winner] + baseline.filter { $0 != winner }
+        let winner = await firstReachableCandidate(among: probeable)
+        if let winner { probeVerifiedIndex = winner }
+        return SourceRouteFailoverPolicy.orderAfterDirectProbeRace(
+            baseline: baseline,
+            skipsProbe: { candidates[$0].kind.skipsTCPReachabilityProbe },
+            winner: winner,
+            probedIndices: Set(probeable)
+        )
     }
 
     /// A TCP probe carries no credentials and no service side effects, so racing
@@ -1719,7 +1745,9 @@ actor SourceConnectionRouter {
         let candidate = candidates[index]
         let provenReachable = probeVerifiedIndex == index
         probeVerifiedIndex = nil
-        if candidate.kind == .localAddress, let endpoint = candidate.endpoint, !provenReachable {
+        if !candidate.kind.skipsTCPReachabilityProbe,
+           (candidate.kind == .localAddress || candidates.count > 1),
+           let endpoint = candidate.endpoint, !provenReachable {
             let revision = selectionRevision
             let generation = await runtime.routeGeneration()
             do {
@@ -1808,14 +1836,24 @@ actor SourceConnectionRouter {
                 return
             }
         }
-        guard isTransportFailure(error) else { throw error }
+        let httpStatusCode = (error as? RemoteMediaHTTPError)?.statusCode
+            ?? (error as? HTTPResponseFailure)?.statusCode
+        let isConnectionFailed: Bool = if case .connectionFailed = error as? SourceError { true } else { false }
+        let canFailOverDirectHandshake = hasAlternative
+            && !candidate.kind.skipsTCPReachabilityProbe
+            && SourceRouteFailoverPolicy.isHandshakeFailoverError(
+                isCancelled: Task.isCancelled,
+                isTransportFailure: isTransportFailure(error),
+                isStalledHandshake: isStalledHandshake(error),
+                httpStatusCode: httpStatusCode,
+                isConnectionFailed: isConnectionFailed
+            )
+        guard isTransportFailure(error) || canFailOverDirectHandshake else { throw error }
         try Task.checkCancellation()
         await connector(at: index).disconnect()
         if hasAlternative {
             let failure = error as NSError
             plog("Source route handshake failed; trying next route source=\(sourceID.prefix(8)) kind=\(candidate.kind.rawValue) error=\(failure.domain)/\(failure.code)")
-            // Remote routes: only forget this route as the active one. Their
-            // ordering is not throttled by a cooldown.
             await runtime.recordFailure(of: candidate.kind, for: sourceID, reason: SourceRouteFailureReason.classify(error))
             if candidate.kind == .localAddress { noteLocalProjectionRejected() }
         }
@@ -1952,6 +1990,20 @@ actor SourceConnectionRouter {
             let failure = error as NSError
             plog("Source local route stalled; using alternative route source=\(sourceID.prefix(8)) error=\(failure.domain)/\(failure.code) backoff=\(Int(interval))s")
             return true
+        }
+        if !Task.isCancelled,
+           candidates.indices.contains(where: { $0 != index }),
+           candidates[index].kind == .publicAddress || candidates[index].kind.isAlternative {
+            let httpStatusCode = (error as? RemoteMediaHTTPError)?.statusCode
+                ?? (error as? HTTPResponseFailure)?.statusCode
+            if let httpStatusCode,
+               SourceRouteFailoverPolicy.isGatewayOrOriginFailure(statusCode: httpStatusCode) {
+                return true
+            }
+            let nsError = error as NSError
+            if nsError.domain == NSURLErrorDomain, nsError.code == URLError.Code.secureConnectionFailed.rawValue {
+                return true
+            }
         }
         return await canFailOver(after: error, at: index)
     }

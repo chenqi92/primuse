@@ -100,6 +100,7 @@ struct AddSourceView: View {
     /// 保存时生效(关掉在写凭据之前,打开在保存之后)。
     @State private var syncsViaICloud = true
     @State private var addressRows: [SourceAddressRow] = [SourceAddressRow()]
+    private static let palveniConnectSelectionID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
     @State private var selectedAddressRowID: UUID?
     @State private var resolvedConfiguration: SourceConnectionConfiguration?
     @State private var palveniConnectBinding: PalveniConnectBinding?
@@ -182,6 +183,9 @@ struct AddSourceView: View {
         let reading = addressReading
         guard reading.isSubmittable, !addressRows.contains(where: \.hasInvalidManualPort) else { return false }
         guard let selectedAddressRowID else { return true }
+        if selectedAddressRowID == Self.palveniConnectSelectionID {
+            return palveniConnectBinding?.isUsable == true
+        }
         guard let index = addressRows.firstIndex(where: { $0.id == selectedAddressRowID }) else { return false }
         return reading.placement.slots[index] != nil
     }
@@ -420,6 +424,11 @@ struct AddSourceView: View {
                     }
                 }
             )
+        }
+        .onChange(of: palveniConnectBinding?.isUsable ?? false) { _, usable in
+            if !usable, selectedAddressRowID == Self.palveniConnectSelectionID {
+                selectedAddressRowID = nil
+            }
         }
         .onDisappear {
             addressSubmitTask?.cancel()
@@ -921,7 +930,7 @@ struct AddSourceView: View {
                     onRemove: { removeAddressRow(row.id) }
                 )
             }
-            if addressRows.count > 1 || selectedAddressRowID != nil {
+            if addressRows.count > 1 || selectedAddressRowID != nil || palveniConnectBinding?.isUsable == true {
                 macCustomRow("source_connection_route") {
                     routePicker(reading).labelsHidden()
                 }
@@ -1345,7 +1354,7 @@ struct AddSourceView: View {
         }
 
         Section {
-            if addressRows.count > 1 || selectedAddressRowID != nil {
+            if addressRows.count > 1 || selectedAddressRowID != nil || palveniConnectBinding?.isUsable == true {
                 routePicker(reading)
             }
             addressActionRows
@@ -1851,8 +1860,12 @@ struct AddSourceView: View {
         // 端点。留一份基线:这几行没被动过就不重新探测。
         let drafts = SourceAddressFormPolicy.drafts(for: configuration, sourceType: sourceType)
         addressRows = drafts.isEmpty ? [SourceAddressRow()] : drafts.map(SourceAddressRow.init(draft:))
-        selectedAddressRowID = configuration.effectiveSelectedRoute.flatMap { selection in
-            addressRows.first { $0.savedRoute == selection }?.id
+        if configuration.effectiveSelectedRoute == .palveniConnect {
+            selectedAddressRowID = Self.palveniConnectSelectionID
+        } else {
+            selectedAddressRowID = configuration.effectiveSelectedRoute.flatMap { selection in
+                addressRows.first { $0.savedRoute == selection }?.id
+            }
         }
         resolvedConfiguration = configuration
         addressBaseline = drafts.isEmpty ? nil : drafts
@@ -1968,6 +1981,9 @@ struct AddSourceView: View {
                 } else if row.id == selectedAddressRowID {
                     Text("source_connection_no_route").tag(Optional(row.id))
                 }
+            }
+            if palveniConnectBinding?.isUsable == true || selectedAddressRowID == Self.palveniConnectSelectionID {
+                Text("palveni_connect_title").tag(Optional(Self.palveniConnectSelectionID))
             }
         }
         .pickerStyle(.menu)
@@ -2238,10 +2254,14 @@ struct AddSourceView: View {
         _ reading: SourceAddressFormPolicy.FormReading,
         selected: [UUID: SourceConnectionCandidatePlanner.Candidate]
     ) {
-        let configuration = SourceAddressFormPolicy.configuration(
+        var configuration = SourceAddressFormPolicy.configuration(
             for: reading, rowIDs: addressRows.map(\.id), selectedCandidates: selected,
-            selectedRowID: selectedAddressRowID, sourceType: sourceType
+            selectedRowID: selectedAddressRowID == Self.palveniConnectSelectionID ? nil : selectedAddressRowID,
+            sourceType: sourceType
         )
+        if selectedAddressRowID == Self.palveniConnectSelectionID, palveniConnectBinding?.isUsable == true {
+            configuration.selectedRoute = .palveniConnect
+        }
         resolvedConfiguration = configuration
         let localEndpoint = configuration.localEndpoint
         let publicEndpoint = configuration.publicEndpoint

@@ -396,4 +396,21 @@ struct SourceRouteMemoryTests {
         #expect(await runtime.routeGeneration() == initialGeneration &+ 1)
         #expect(await runtime.activeKind(for: "nas") == nil)
     }
+
+    @Test func failedPublicRoutesCoolDownAndPromotePalveniConnect() async {
+        let alt1 = SourceConnectionCandidateKind.alternative(UUID())
+        let alt2 = SourceConnectionCandidateKind.alternative(UUID())
+        let kinds: [SourceConnectionCandidateKind] = [.localAddress, .publicAddress, alt1, alt2, .palveniConnect]
+        let runtime = SourceConnectionRuntime()
+        let now = Date(timeIntervalSince1970: 3_000)
+
+        await runtime.recordFailure(of: .localAddress, for: "nas", reason: .refused, now: now)
+        await runtime.recordFailure(of: .publicAddress, for: "nas", reason: .timedOut, now: now)
+        await runtime.recordFailure(of: alt1, for: "nas", reason: .refused, now: now)
+        #expect(await runtime.isDirectRouteRejected(.publicAddress, for: "nas", now: now.addingTimeInterval(5)))
+        #expect(await runtime.preferredKind(for: "nas", availableKinds: kinds, prefersLocalNetwork: true, now: now.addingTimeInterval(5)) == alt2)
+
+        await runtime.recordFailure(of: alt2, for: "nas", reason: .refused, now: now)
+        #expect(await runtime.preferredKind(for: "nas", availableKinds: kinds, prefersLocalNetwork: true, now: now.addingTimeInterval(5)) == .palveniConnect)
+    }
 }

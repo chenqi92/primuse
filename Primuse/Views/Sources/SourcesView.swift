@@ -77,7 +77,7 @@ struct SourceUnreachableNotice: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("source_card_unreachable")
-                if guidance == .addRemoteRoute, source.connectionConfiguration?.effectiveSelectedRoute == nil {
+                if guidance == .addRemoteRoute, source.effectiveConnectionConfiguration?.effectiveSelectedRoute == nil {
                     Text("source_card_unreachable_add_route_hint")
                         .foregroundStyle(.secondary)
                 }
@@ -107,7 +107,7 @@ struct SourceConnectionRouteStrip: View {
 
     var body: some View {
         let candidates = source.configuredConnectionCandidates
-        let selectedKind = source.connectionConfiguration?.effectiveSelectedRoute
+        let selectedKind = source.effectiveConnectionConfiguration?.effectiveSelectedRoute
         VStack(alignment: .leading, spacing: 8) {
             if candidates.count > 1 || selectedKind != nil {
                 HStack(spacing: 8) {

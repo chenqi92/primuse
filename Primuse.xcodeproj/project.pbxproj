@@ -1081,6 +1081,7 @@
 		428F1C212B6B8C0140E7E7B6 /* CloudTokenSyncHooks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BB7A6844AEF1C619D95FE2B /* CloudTokenSyncHooks.swift */; };
 		42A5072E10CA6C87800F458D /* MediaServerArtistItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AE9614117F91799BD5E2499 /* MediaServerArtistItem.swift */; };
 		42AA82A4085E293D418B1045 /* KaraokeCompanionPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD41CAD053387A5B53D28E64 /* KaraokeCompanionPolicy.swift */; };
+		42AB8C3DE879FB4FD03939A0 /* SourceRouteFailoverPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62B7D38CA5FF007AE43943C1 /* SourceRouteFailoverPolicy.swift */; };
 		42B5D3F6B1CB47B6CC2F4753 /* EmbeddedKaraokePlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C791B262902DB6F5DDC40DAC /* EmbeddedKaraokePlaybackTests.swift */; };
 		42BA5B05C09085E42800E055 /* ReplayGainInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBEAD7284D43EF21A7365CB5 /* ReplayGainInfoView.swift */; };
 		42D05876F5ECEE755F4FBB07 /* ScanCheckpointPreparationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C967296F4517277CFF7C23EA /* ScanCheckpointPreparationPolicy.swift */; };
@@ -5654,6 +5655,7 @@
 		626D094955E376EA6D21F83C /* AppIcon23.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon23.icon; sourceTree = "<group>"; };
 		62A323DB607FAB5DFC8100D0 /* KaraokeRemoteMicView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaraokeRemoteMicView.swift; sourceTree = "<group>"; };
 		62AB08293899C9161D4514BA /* AlbumArtistInferencePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumArtistInferencePolicy.swift; sourceTree = "<group>"; };
+		62B7D38CA5FF007AE43943C1 /* SourceRouteFailoverPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceRouteFailoverPolicy.swift; sourceTree = "<group>"; };
 		62D6E69627D9C8F06B3BC8AC /* PrimuseListeningAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrimuseListeningAppIntents.swift; sourceTree = "<group>"; };
 		62DEF619469BFB99247669CD /* M4ATagWritebackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = M4ATagWritebackTests.swift; sourceTree = "<group>"; };
 		62F127E3487007D091F5F3C9 /* ExternalDisplayContentMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalDisplayContentMode.swift; sourceTree = "<group>"; };
@@ -8875,6 +8877,7 @@
 				D1B9AB22BDEB6199C2B3A95E /* SourceNetworkFailurePolicy.swift */,
 				3A1F424E56B4FAF0303325DD /* SourcePermanentDeletionPolicy.swift */,
 				B89E616E2C6EDE5A6980BD6D /* SourcePersistCoalescingPolicy.swift */,
+				62B7D38CA5FF007AE43943C1 /* SourceRouteFailoverPolicy.swift */,
 				F3DB97E24AD741FFADCCF8F2 /* SourceRoutePathCondition.swift */,
 				12C3B111AE5C7E8962E721E3 /* SourceServiceFingerprint.swift */,
 				5D76C1D31488F79568CFA7C8 /* SourceWriteProbeFailure.swift */,
@@ -13001,6 +13004,7 @@
 				4EA49EC0C4EF6D52BC207155 /* SourceNetworkFailurePolicy.swift in Sources */,
 				FA258C1AD4E4B65FC83AAE78 /* SourcePermanentDeletionPolicy.swift in Sources */,
 				45B6A5CD3CBE210A2551ECDA /* SourcePersistCoalescingPolicy.swift in Sources */,
+				42AB8C3DE879FB4FD03939A0 /* SourceRouteFailoverPolicy.swift in Sources */,
 				C963842EF2DE16FDF83025F6 /* SourceRoutePathCondition.swift in Sources */,
 				CD66C71038156C18ACF94A69 /* SourceScanWalkLog.swift in Sources */,
 				E52F488A6E8B48AA07BA6163 /* SourceServiceFingerprint.swift in Sources */,
