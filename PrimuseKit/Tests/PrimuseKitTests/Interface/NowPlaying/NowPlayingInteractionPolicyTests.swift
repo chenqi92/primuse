@@ -135,6 +135,26 @@ struct NowPlayingInteractionPolicyTests {
             location: -30, trackWidth: 100, duration: 200) == 170)
     }
 
+    @Test func swipeFromTheLeadingEdgeAcrossTheTrackNeverSeeks() {
+        var session = ProgressScrubSession(interactionID: "song-a", startsAtLeadingEdge: true)
+        session.update(horizontalTranslation: 0, verticalTranslation: 0,
+                       location: 4, trackWidth: 300, duration: 200)
+        session.update(horizontalTranslation: 120, verticalTranslation: 3,
+                       location: 124, trackWidth: 300, duration: 200)
+        #expect(session.preview == nil)
+        #expect(session.committedValue(currentInteractionID: "song-a",
+            horizontalTranslation: 200, verticalTranslation: 4,
+            location: 204, trackWidth: 300, duration: 200) == nil)
+    }
+
+    @Test func leadingEdgeGuardFollowsLayoutDirection() {
+        #expect(NowPlayingInteractionPolicy.startsAtLeadingEdge(startX: 30, containerWidth: 390, layoutIsRightToLeft: false))
+        #expect(!NowPlayingInteractionPolicy.startsAtLeadingEdge(startX: 60, containerWidth: 390, layoutIsRightToLeft: false))
+        #expect(NowPlayingInteractionPolicy.startsAtLeadingEdge(startX: 370, containerWidth: 390, layoutIsRightToLeft: true))
+        #expect(!NowPlayingInteractionPolicy.startsAtLeadingEdge(startX: 30, containerWidth: 390, layoutIsRightToLeft: true))
+        #expect(!NowPlayingInteractionPolicy.startsAtLeadingEdge(startX: 10, containerWidth: 0, layoutIsRightToLeft: false))
+    }
+
     @Test func downwardSwipeCannotSeekEvenWhenTheTrackMovesUnderTheTouch() {
         var session = ProgressScrubSession(interactionID: "song-a")
         session.update(horizontalTranslation: 0, verticalTranslation: 0,

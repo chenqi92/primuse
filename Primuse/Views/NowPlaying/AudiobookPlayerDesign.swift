@@ -360,6 +360,8 @@ struct AudiobookTitleBlock: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // 下拉收起常从书名这里起手:拖起来就不算点书名。
+        .modifier(NowPlayingControlDragCancellation())
         .contentTransition(.opacity)
         .pmAnimation(.trackChange, value: player.currentSong?.id)
         .accessibilityElement(children: .combine)
@@ -456,6 +458,8 @@ struct AudiobookCurrentPartRow<Accessory: View>: View {
                 .padding(.trailing, -13)
             }
         }
+        // 章节名和上一章 / 下一章:上下滑着经过这一行时不按下去。
+        .modifier(NowPlayingControlDragCancellation())
         .contentTransition(.opacity)
         .pmAnimation(.trackChange, value: label)
         .pmAnimation(.control, value: showsRepeatBadge)

@@ -5243,6 +5243,8 @@ struct NowPlayingView: View {
                     // 横屏锁上、或者效果抽屉开着的时候，整页不再响应最小化手势：
                     // 前者是锁的语义，后者是抽屉之外的一切都只该用来收起抽屉。
                     // 拉到一半碰到状态栏、被通知中心接走时手势没有结束回调,照松手没收起弹回去。
+                    .environment(\.nowPlayingEdgeSwipeZone, suppressesPlayerMinimizeGesture ? nil
+                        : NowPlayingEdgeSwipeZone(containerWidth: geo.size.width, isRightToLeft: layoutDirection == .rightToLeft))
                     .pmGesture(
                         playerMinimizeDragGesture(
                             containerWidth: geo.size.width,
@@ -9138,6 +9140,7 @@ struct NowPlayingView: View {
             .pmAnimation(.control, value: controls.headerShowsMore)
         }
         .frame(height: 44)
+        .modifier(NowPlayingControlDragCancellation())
     }
 
     /// 正方形的书封。方的原图正好铺满,竖的、横的整张放进来,空出的边用它自己的模糊放大垫上。
@@ -12073,6 +12076,7 @@ struct NowPlayingView: View {
                 // 再留 28pt 就显得这一块从上文飘走了。
                 topSpacing: 14
             )
+            .modifier(NowPlayingControlDragCancellation())
         }
     }
 
@@ -14860,6 +14864,7 @@ struct ProgressSlider: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.playerSurfaceIsAwake) private var surfaceIsAwake
     @Environment(ThemeService.self) private var theme
+    @Environment(\.nowPlayingEdgeSwipeZone) private var edgeSwipeZone
 
     @State private var scrubSession: ProgressScrubSession?
     /// 上一次落到填充条上的比例。只用来判断这次变化是不是一次普通的时钟推进。
@@ -15115,8 +15120,8 @@ struct ProgressSlider: View {
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .updating($isPressing) { _, pressing, _ in pressing = true }
                     .onChanged { gesture in
-                        var session = scrubSession
-                            ?? ProgressScrubSession(interactionID: interactionID)
+                        var session = scrubSession ?? ProgressScrubSession(
+                            interactionID: interactionID, startsAtLeadingEdge: edgeSwipeZone?.contains(globalX: gesture.startLocation.x) == true)
                         session.update(
                             horizontalTranslation: Double(gesture.translation.width),
                             verticalTranslation: Double(gesture.translation.height),
@@ -21568,19 +21573,7 @@ extension MusicLibrary {
     }
 }
 
-// MARK: - 下拉收起与控件点按
-
-/// 控件跟着整页移动，松手仍可能落在原按钮里。拖动先取消子控件的点击，
-/// 外层的 simultaneousGesture 继续收起页面；不延迟下一次独立点按。
-struct NowPlayingControlDragCancellation: ViewModifier {
-    static let minimumDistance: CGFloat = 12
-
-    func body(content: Content) -> some View {
-        content.highPriorityGesture(
-            DragGesture(minimumDistance: Self.minimumDistance, coordinateSpace: .global)
-        )
-    }
-}
+// MARK: - 下拉收起与控件点按（拖动取消点按、左边沿见 NowPlayingGestureGuards.swift）
 
 /// 播放页下拉收起手势的起点与认出的方向。不可观察：拖动时每一帧都写。
 @MainActor
