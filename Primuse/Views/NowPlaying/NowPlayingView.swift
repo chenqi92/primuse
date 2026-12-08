@@ -5243,6 +5243,10 @@ struct NowPlayingView: View {
                     // 横屏锁上、或者效果抽屉开着的时候，整页不再响应最小化手势：
                     // 前者是锁的语义，后者是抽屉之外的一切都只该用来收起抽屉。
                     // 拉到一半碰到状态栏、被通知中心接走时手势没有结束回调,照松手没收起弹回去。
+                    #if os(iOS)
+                    // 歌词对不上时顶上那一句(设置 › 歌词设置 ›「歌词对不上时」)。
+                    .modifier(NowPlayingLyricsCheck(song: player.currentSong, lines: lyrics, linesSongID: lyricsSongID, topInset: topSafeArea + 28))
+                    #endif
                     .environment(\.nowPlayingEdgeSwipeZone, suppressesPlayerMinimizeGesture ? nil
                         : NowPlayingEdgeSwipeZone(containerWidth: geo.size.width, isRightToLeft: layoutDirection == .rightToLeft))
                     .pmGesture(
@@ -9870,9 +9874,9 @@ struct NowPlayingView: View {
         topSafeArea + 21
     }
 
-    /// 铺满封面从屏幕顶端最多画到屏宽的这么多倍高。高屏上歌名挪去贴着进度条后,封面往下多伸这一截、
-    /// 左右各裁掉约一成(#329);再高的屏多出来的高度留在封面与歌名之间。
-    static let fullBleedArtworkMaxAspect: CGFloat = 1.25
+    /// 铺满封面从屏幕顶端最多画到屏宽的这么多倍高。高屏上歌名挪去贴着进度条后,封面往下多伸这一截(#329)；
+    /// 1.25 倍时大屏手机封面与歌名之间还空着一大截,放到 1.4 倍:放得下就伸到这里,方封面左右各裁约一成半。
+    static let fullBleedArtworkMaxAspect: CGFloat = 1.4
 
     /// 铺满封面那一块(把手以下)最高多少。`extendsBelowSquare` 为假时(封面下的歌词选了「自动」)
     /// 照旧最多画成正方形,空白留给歌词。设置里的预览按同一个算法排。

@@ -4228,6 +4228,7 @@ private struct MacSTScrapingView: View {
                     MacSTToggle(isOn: Binding(snapshot: scraperSettings.autoFetchOnlineLyrics, set: { scraperSettings.autoFetchOnlineLyrics = $0 }))
                 }
                 .settingsAnchor("scraping.autoOnlineLyrics")
+                PlaybackArtworkAutoFillRow()
                 ArtistProfilesSettingsRow(settings: scraperSettings)
                 MacSTRow(Lz("Enabled Sources")) {
                     MacSTInfoText(text: "\(scraperSettings.enabledSources.count) / \(scraperSettings.sources.count)")

@@ -42,6 +42,7 @@ enum OfflineSettingsCatalog {
         AppleMusicFeatureSettings.autoAddToSmartPlaylistsKey,
         AppleMusicFeatureSettings.catalogSearchEnabledKey, AppleMusicFeatureSettings.syncUserLibraryKey,
         ServerSearchFeatureSettings.enabledKey,
+        PlaybackArtworkAutoFill.enabledKey, LyricsPlaybackCheckPolicy.modeKey,
         MusicScraperService.sidecarCoverWriteEnabledKey, MusicScraperService.sidecarLyricsWriteEnabledKey,
         MusicScraperService.sidecarWriteTimeoutKey, UserNotificationService.notifyLongTasksKey,
         "primuse.lyrics.translation.settings.v1", "primuse.scrobble.settings.v1",
