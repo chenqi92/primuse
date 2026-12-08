@@ -53,7 +53,7 @@ struct PlaylistDetailView: View {
     @State private var showExportFormats = false
     @State private var pendingOfflineRemoval: PlaylistOfflineRemoval?
     @State private var showsNoOfflineDownloads = false
-    @State private var songOrderDraft: PlaylistSongOrderDraft?
+    @State var songOrderDraft: PlaylistSongOrderDraft?
     @State private var pendingPlaylistRemoval: PlaylistRemovalRequest?
     /// 置顶、刮削开始 / 取消 / 完成的那一句提示。跟着这一页走，页面在弹出层里也看得见。
     @State private var feedbackToasts = PMToastPresenter()
@@ -67,7 +67,7 @@ struct PlaylistDetailView: View {
     @State private var songLocation = SongListLocation()
     @State private var sortedSongsCache = PlaylistSortedSongsCache()
     /// nil = 尚未选择；空串 = 用户选择了歌单顺序，不能用默认排序覆盖。
-    @AppStorage private var displaySortRawValue: String?
+    @AppStorage var displaySortRawValue: String?
     /// 收藏的顺序就是收藏歌单的账：头部那颗心看它。
     @AppStorage(LibraryPinStorage.defaultsKey) private var favoritesRawValue = ""
     @State private var serverMediaShareTarget: ServerMediaShareTarget?
@@ -103,7 +103,7 @@ struct PlaylistDetailView: View {
     }
 
     /// Subsonic 系服务器上的歌单: 拖动排序、置顶写回服务器(#449)。
-    private var reorderSource: MusicSource? {
+    var reorderSource: MusicSource? {
         allowsManualMembership ? nil : ServerPlaylistReorderService.source(for: playlist.id, sourcesStore: sourcesStore)
     }
 
@@ -114,7 +114,7 @@ struct PlaylistDetailView: View {
 
     /// 服务器歌单换先后: 本机先按新先后显示, 写服务器没成就换回来并说明原因。返回有没有开始写。
     @discardableResult
-    private func reorderOnServer(_ listedOrder: [String]) -> Bool {
+    func reorderOnServer(_ listedOrder: [String]) -> Bool {
         guard let request = ServerPlaylistReorderService.begin(
             playlistID: playlist.id, listedOrder: listedOrder, library: library, sourcesStore: sourcesStore
         ) else { return false }
@@ -149,7 +149,7 @@ struct PlaylistDetailView: View {
         }
     }
 
-    private var currentPlaylist: Playlist? {
+    var currentPlaylist: Playlist? {
         library.playlist(id: playlist.id)
     }
 
@@ -176,20 +176,6 @@ struct PlaylistDetailView: View {
         selection.deactivate()
         songLocation.cancel()
         songOrderDraft = PlaylistSongOrderDraft(entries.map(\.id))
-    }
-
-    private func finishSongReordering() {
-        defer { songOrderDraft = nil }
-        guard let songOrderDraft, let currentPlaylist,
-              let order = songOrderDraft.changedOrder(
-                availableIDs: Set(library.entries(forPlaylist: playlist.id).map(\.id))
-              ) else { return }
-        if currentPlaylist.allowsManualSongMembership {
-            library.reorderPlaylistSongs(playlistID: playlist.id, listedOrder: order)
-        } else if reorderSource == nil || !reorderOnServer(order) {
-            return
-        }
-        displaySortRawValue = ""
     }
 
     private func moveDraftEntries(from offsets: IndexSet, to destination: Int) {
