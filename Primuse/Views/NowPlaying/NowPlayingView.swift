@@ -9141,7 +9141,7 @@ struct NowPlayingView: View {
     }
 
     /// 正方形的书封。方的原图正好铺满,竖的、横的整张放进来,空出的边用它自己的模糊放大垫上。
-    /// 和文字稿顶上那张小封面是同一个匹配几何身份,切换时飞过去。点开是文字稿那一页。
+    /// 和文字稿顶上那张小封面是同一个匹配几何身份,切换时飞过去。点开是这本书的简介(播客照旧翻到文字稿)。
     private func audiobookCover(style: AudiobookPlayerStyle) -> some View {
         let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
         // 外面这层量的是版面给封面的那一格,不随飞行变;阴影贴图按它画。
@@ -9179,11 +9179,11 @@ struct NowPlayingView: View {
                 isSource: !isLyricsCompactArtworkVisible
             )
             .contentShape(shape)
-            .onTapGesture { openTextFromArtwork() }
             .accessibilityElement()
             .accessibilityLabel(Text(verbatim: SpokenWordPlayerText.bookTitle(player)))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint(Text("spoken_word_text_tab"))
+            .modifier(SpokenWordBookIntroTap.player(player, fallback: openTextFromArtwork, openBook: presentCurrentBook) {
+                if isPlayerSplit { showSpokenWordTextPane() } else { setStandardLyricsVisible(true) }
+            })
         }
     }
 

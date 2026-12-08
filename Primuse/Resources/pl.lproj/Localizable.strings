@@ -1500,7 +1500,7 @@
 "previous_restarts_current_song" = "Wstecz najpierw od początku utworu";
 "previous_restarts_current_song_footer" = "Gdy utwór gra dłużej niż 3 sekundy, Wstecz najpierw odtwarza go od początku, a drugie naciśnięcie przechodzi do poprzedniego. Po wyłączeniu Wstecz zawsze od razu przechodzi do poprzedniego utworu.";
 "player_tap_artwork_opens_lyrics" = "Stuknięcie okładki pokazuje tekst";
-"player_tap_artwork_opens_lyrics_footer" = "Stuknięcie dużej okładki w odtwarzaczu przełącza na tekst utworu, a w audiobookach i podcastach na transkrypcję. Po wyłączeniu stuknięcie okładki nic nie robi; przełączaj przyciskiem tekstu. Gdy utwór nie ma tekstu, stuknięcie pustego miejsca na stronie tekstu też wraca do okładki.";
+"player_tap_artwork_opens_lyrics_footer" = "Stuknięcie dużej okładki w odtwarzaczu przełącza na tekst utworu, a w podcastach na transkrypcję. W audiobookach stuknięcie okładki zawsze pokazuje opis książki, niezależnie od tego ustawienia. Po wyłączeniu stuknięcie okładki nic nie robi; przełączaj przyciskiem tekstu. Gdy utwór nie ma tekstu, stuknięcie pustego miejsca na stronie tekstu też wraca do okładki.";
 "queue_autoplay_section" = "Autoodtwarzanie · Podobne";
 "gapless_not_available" = "Odtwarzanie bez przerw jest dostępne dla utworów znajdujących się w kolejce. Crossfade wyłącza to.";
 "gapless_playback" = "Odtwarzanie bez przerw";
@@ -5099,6 +5099,9 @@
 "spoken_word_bookmarks_empty" = "Stuknij zakładkę podczas słuchania, aby zaznaczyć miejsce, do którego chcesz wrócić.";
 "spoken_word_chapters_and_bookmarks" = "Rozdziały i zakładki";
 "spoken_word_go_to_book" = "Przejdź do książki";
+"spoken_word_book_intro" = "O książce";
+"spoken_word_book_intro_empty" = "Nie znaleziono opisu tej książki";
+"spoken_word_book_intro_empty_hint" = "Opis można zapisać w tagu komentarza pliku audio, a w plikach M4B także w tagu opisu. Przy książkach w folderze na tym urządzeniu można też dodać plik desc.txt do folderu książki.";
 "spoken_word_delete_bookmark" = "Usuń zakładkę";
 "spoken_word_continue" = "Kontynuuj";
 "spoken_word_start" = "Zacznij";

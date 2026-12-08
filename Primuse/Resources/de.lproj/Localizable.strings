@@ -780,7 +780,7 @@
 "previous_restarts_current_song" = "Zurück startet den Titel zuerst neu";
 "previous_restarts_current_song_footer" = "Läuft ein Titel schon länger als 3 Sekunden, startet „Zurück“ ihn zuerst neu; ein zweiter Druck springt zum vorherigen Titel. Ausgeschaltet springt „Zurück“ immer direkt zum vorherigen Titel.";
 "player_tap_artwork_opens_lyrics" = "Tippen aufs Cover zeigt Liedtext";
-"player_tap_artwork_opens_lyrics_footer" = "Ein Tippen auf das große Cover im Player wechselt zum Liedtext, bei Hörbüchern und Podcasts zum Transkript. Ausgeschaltet bewirkt ein Tippen aufs Cover nichts; gewechselt wird mit der Liedtext-Taste. Hat ein Titel keinen Liedtext, führt auch ein Tippen auf eine leere Stelle der Liedtextseite zurück zum Cover.";
+"player_tap_artwork_opens_lyrics_footer" = "Ein Tippen auf das große Cover im Player wechselt zum Liedtext, bei Podcasts zum Transkript. Bei Hörbüchern zeigt ein Tippen aufs Cover immer die Beschreibung des Buchs, unabhängig von dieser Einstellung. Ausgeschaltet bewirkt ein Tippen aufs Cover nichts; gewechselt wird mit der Liedtext-Taste. Hat ein Titel keinen Liedtext, führt auch ein Tippen auf eine leere Stelle der Liedtextseite zurück zum Cover.";
 "queue_autoplay_section" = "Autoplay · Ähnliche Titel";
 "crossfade" = "Überblenden";
 "crossfade_duration" = "Überblenddauer";
@@ -5193,6 +5193,9 @@
 "spoken_word_bookmarks_empty" = "Tippe beim Hören auf das Lesezeichen, um eine Stelle für später zu markieren.";
 "spoken_word_chapters_and_bookmarks" = "Kapitel & Lesezeichen";
 "spoken_word_go_to_book" = "Zum Buch";
+"spoken_word_book_intro" = "Über dieses Buch";
+"spoken_word_book_intro_empty" = "Keine Beschreibung für dieses Buch gefunden";
+"spoken_word_book_intro_empty_hint" = "Die Beschreibung kann im Kommentar-Tag der Audiodatei stehen, bei M4B-Dateien auch im Beschreibungs-Tag. Bei Büchern in einem Ordner auf diesem Gerät kann auch eine Datei desc.txt im Buchordner liegen.";
 "spoken_word_delete_bookmark" = "Lesezeichen löschen";
 "spoken_word_continue" = "Weiterhören";
 "spoken_word_start" = "Anhören";

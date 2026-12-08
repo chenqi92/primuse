@@ -780,7 +780,7 @@
 "previous_restarts_current_song" = "Précédent revient d’abord au début";
 "previous_restarts_current_song_footer" = "Quand un morceau joue depuis plus de 3 secondes, Précédent le reprend d’abord au début ; un second appui passe au morceau précédent. Désactivez l’option pour toujours passer directement au morceau précédent.";
 "player_tap_artwork_opens_lyrics" = "Toucher la pochette pour les paroles";
-"player_tap_artwork_opens_lyrics_footer" = "Toucher la grande pochette du lecteur affiche les paroles, ou la transcription pour les livres audio et les podcasts. Désactivez l’option pour qu’un toucher sur la pochette ne fasse rien ; utilisez le bouton des paroles. Quand un morceau n’a pas de paroles, toucher un endroit vide de la page des paroles ramène aussi à la pochette.";
+"player_tap_artwork_opens_lyrics_footer" = "Toucher la grande pochette du lecteur affiche les paroles, ou la transcription pour les podcasts. Pour les livres audio, toucher la couverture affiche toujours la description du livre, quel que soit ce réglage. Désactivez l’option pour qu’un toucher sur la pochette ne fasse rien ; utilisez le bouton des paroles. Quand un morceau n’a pas de paroles, toucher un endroit vide de la page des paroles ramène aussi à la pochette.";
 "queue_autoplay_section" = "Lecture automatique · Titres similaires";
 "crossfade" = "Fondu enchaîné";
 "crossfade_duration" = "Durée du fondu enchaîné";
@@ -5193,6 +5193,9 @@
 "spoken_word_bookmarks_empty" = "Touchez le signet pendant l’écoute pour marquer un passage où revenir.";
 "spoken_word_chapters_and_bookmarks" = "Chapitres et signets";
 "spoken_word_go_to_book" = "Aller au livre";
+"spoken_word_book_intro" = "À propos du livre";
+"spoken_word_book_intro_empty" = "Aucune description trouvée pour ce livre";
+"spoken_word_book_intro_empty_hint" = "La description peut figurer dans la balise commentaire du fichier audio et, pour les fichiers M4B, aussi dans la balise description. Pour les livres rangés dans un dossier de cet appareil, vous pouvez aussi ajouter un fichier desc.txt dans le dossier du livre.";
 "spoken_word_delete_bookmark" = "Supprimer le signet";
 "spoken_word_continue" = "Reprendre";
 "spoken_word_start" = "Commencer";

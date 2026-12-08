@@ -1500,7 +1500,7 @@
 "previous_restarts_current_song" = "Anterior vuelve primero al inicio";
 "previous_restarts_current_song_footer" = "Cuando una canción lleva más de 3 segundos, Anterior primero la reinicia y una segunda pulsación pasa a la canción anterior. Desactívalo para ir siempre directo a la canción anterior.";
 "player_tap_artwork_opens_lyrics" = "Tocar la portada muestra la letra";
-"player_tap_artwork_opens_lyrics_footer" = "Al tocar la portada grande del reproductor se muestra la letra, o la transcripción en audiolibros y podcasts. Desactívalo para que tocar la portada no haga nada; usa el botón de letra. Si una canción no tiene letra, tocar un espacio vacío de la página de letra también regresa a la portada.";
+"player_tap_artwork_opens_lyrics_footer" = "Al tocar la portada grande del reproductor se muestra la letra, o la transcripción en podcasts. En audiolibros, tocar la portada siempre muestra la descripción del libro, sin importar este ajuste. Desactívalo para que tocar la portada no haga nada; usa el botón de letra. Si una canción no tiene letra, tocar un espacio vacío de la página de letra también regresa a la portada.";
 "queue_autoplay_section" = "Reproducción automática · Similares";
 "gapless_not_available" = "La reproducción sin pausas está disponible para pistas en cola. El fundido cruzado lo desactiva.";
 "gapless_playback" = "Reproducción sin pausas";
@@ -5099,6 +5099,9 @@
 "spoken_word_bookmarks_empty" = "Toca el marcador mientras escuchas para señalar un punto al que quieras volver.";
 "spoken_word_chapters_and_bookmarks" = "Capítulos y marcadores";
 "spoken_word_go_to_book" = "Ir al libro";
+"spoken_word_book_intro" = "Acerca del libro";
+"spoken_word_book_intro_empty" = "No se encontró la descripción de este libro";
+"spoken_word_book_intro_empty_hint" = "La descripción puede ir en la etiqueta de comentario del archivo de audio y, en archivos M4B, también en la etiqueta de descripción. Para libros en una carpeta de este dispositivo, también puedes poner un archivo desc.txt en la carpeta del libro.";
 "spoken_word_delete_bookmark" = "Eliminar marcador";
 "spoken_word_continue" = "Continuar";
 "spoken_word_start" = "Empezar";

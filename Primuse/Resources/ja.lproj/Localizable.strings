@@ -781,7 +781,7 @@
 "previous_restarts_current_song" = "前の曲ボタンでまず曲の頭に戻る";
 "previous_restarts_current_song_footer" = "曲が 3 秒以上再生されているときに前の曲を押すと、まずその曲を最初から再生し、もう一度押すと前の曲に戻ります。オフにすると常に前の曲へ直接移動します。";
 "player_tap_artwork_opens_lyrics" = "アートワークをタップして歌詞を表示";
-"player_tap_artwork_opens_lyrics_footer" = "プレーヤーの大きなアートワークをタップすると歌詞に切り替わります（オーディオブックとポッドキャストではテキスト）。オフにするとアートワークをタップしても切り替わらず、下の歌詞ボタンで切り替えます。歌詞がない曲では、歌詞画面の空いている所をタップするとアートワークに戻ります。";
+"player_tap_artwork_opens_lyrics_footer" = "プレーヤーの大きなアートワークをタップすると歌詞に切り替わります（ポッドキャストではテキスト）。オーディオブックでは、この設定に関係なく表紙をタップすると本の紹介が開きます。オフにするとアートワークをタップしても切り替わらず、下の歌詞ボタンで切り替えます。歌詞がない曲では、歌詞画面の空いている所をタップするとアートワークに戻ります。";
 "queue_autoplay_section" = "自動再生 · 似た曲";
 "crossfade" = "クロスフェード";
 "crossfade_duration" = "クロスフェードの長さ";
@@ -5194,6 +5194,9 @@
 "spoken_word_bookmarks_empty" = "聴きながらブックマークボタンをタップすると、あとで戻りたい位置を記録できます。";
 "spoken_word_chapters_and_bookmarks" = "チャプターとブックマーク";
 "spoken_word_go_to_book" = "ブックへ移動";
+"spoken_word_book_intro" = "この本について";
+"spoken_word_book_intro_empty" = "この本の紹介が見つかりません";
+"spoken_word_book_intro_empty_hint" = "紹介文は音声ファイルのコメントタグに、M4B ファイルなら説明タグにも書けます。このデバイスのフォルダにある本は、本のフォルダに desc.txt を置いても表示できます。";
 "spoken_word_delete_bookmark" = "ブックマークを削除";
 "spoken_word_continue" = "続きから再生";
 "spoken_word_start" = "最初から再生";

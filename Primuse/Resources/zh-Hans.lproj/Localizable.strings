@@ -499,7 +499,7 @@
 "previous_restarts_current_song" = "上一首先回到开头";
 "previous_restarts_current_song_footer" = "一首歌放过 3 秒后按上一首，先从头播放这首，再按一次才回到上一首。关掉后按上一首一律直接切到上一首。";
 "player_tap_artwork_opens_lyrics" = "点封面切到歌词";
-"player_tap_artwork_opens_lyrics_footer" = "点播放页的大封面切到歌词，有声书和播客切到文字稿。关掉后点封面不再换页，用底部的歌词键切换。没有歌词时，点歌词页的空白处也会回到封面。";
+"player_tap_artwork_opens_lyrics_footer" = "点播放页的大封面切到歌词，播客切到文字稿；有声书点书封总是打开这本书的简介，不受这一项影响。关掉后点封面不再换页，用底部的歌词键切换。没有歌词时，点歌词页的空白处也会回到封面。";
 "queue_autoplay_section" = "以下为自动续播";
 "crossfade" = "淡入淡出";
 "crossfade_duration" = "淡入淡出时长";
@@ -5286,6 +5286,9 @@
 "spoken_word_bookmarks_empty" = "收听时点书签按钮，就能记下想再回来听的位置。";
 "spoken_word_chapters_and_bookmarks" = "章节与书签";
 "spoken_word_go_to_book" = "前往这本书";
+"spoken_word_book_intro" = "简介";
+"spoken_word_book_intro_empty" = "没有找到这本书的简介";
+"spoken_word_book_intro_empty_hint" = "简介可以写进音频文件的注释，m4b 文件也可以写在「描述」里；放在本机文件夹里的书，还可以在书的文件夹里放一个 desc.txt。";
 "spoken_word_delete_bookmark" = "删除书签";
 "spoken_word_continue" = "继续";
 "spoken_word_start" = "开始";

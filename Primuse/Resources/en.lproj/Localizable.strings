@@ -499,7 +499,7 @@
 "previous_restarts_current_song" = "Previous Restarts the Song First";
 "previous_restarts_current_song_footer" = "After a song has played for 3 seconds, Previous first starts it over and a second press goes to the previous song. Turn this off to always go straight to the previous song.";
 "player_tap_artwork_opens_lyrics" = "Tap Artwork for Lyrics";
-"player_tap_artwork_opens_lyrics_footer" = "Tapping the large artwork in the player switches to lyrics, or to the transcript for audiobooks and podcasts. Turn this off so a tap on the artwork does nothing; use the lyrics button instead. When a song has no lyrics, tapping an empty spot on the lyrics page also goes back to the artwork.";
+"player_tap_artwork_opens_lyrics_footer" = "Tapping the large artwork in the player switches to lyrics, or to the transcript for podcasts. Tapping an audiobook’s cover always shows the book’s description, whatever this setting. Turn this off so a tap on the artwork does nothing; use the lyrics button instead. When a song has no lyrics, tapping an empty spot on the lyrics page also goes back to the artwork.";
 "queue_autoplay_section" = "Autoplay · Similar Songs";
 "crossfade" = "Crossfade";
 "crossfade_duration" = "Crossfade Duration";
@@ -4958,6 +4958,9 @@
 "spoken_word_bookmarks_empty" = "Tap the bookmark button while listening to mark a place you want to come back to.";
 "spoken_word_chapters_and_bookmarks" = "Chapters & Bookmarks";
 "spoken_word_go_to_book" = "Go to Book";
+"spoken_word_book_intro" = "About This Book";
+"spoken_word_book_intro_empty" = "No description found for this book";
+"spoken_word_book_intro_empty_hint" = "Put the description in the audio file’s comment tag, or for M4B files in the description tag. For books in a folder on this device, you can also add a desc.txt file to the book’s folder.";
 "spoken_word_delete_bookmark" = "Delete Bookmark";
 "spoken_word_continue" = "Continue";
 "spoken_word_start" = "Start";

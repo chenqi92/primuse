@@ -1315,7 +1315,7 @@
 "previous_restarts_current_song" = "Önceki önce şarkıyı baştan başlatır";
 "previous_restarts_current_song_footer" = "Şarkı 3 saniyeden uzun çaldıysa Önceki önce onu baştan başlatır, ikinci basış önceki şarkıya geçer. Kapatırsanız Önceki her zaman doğrudan önceki şarkıya geçer.";
 "player_tap_artwork_opens_lyrics" = "Kapağa dokununca şarkı sözleri";
-"player_tap_artwork_opens_lyrics_footer" = "Oynatıcıdaki büyük kapağa dokunmak şarkı sözlerine, sesli kitap ve podcast’lerde metne geçer. Kapatırsanız kapağa dokunmak bir şey yapmaz; sözler düğmesini kullanın. Şarkının sözü yoksa sözler sayfasında boş bir yere dokunmak da kapağa geri döner.";
+"player_tap_artwork_opens_lyrics_footer" = "Oynatıcıdaki büyük kapağa dokunmak şarkı sözlerine, podcast’lerde metne geçer. Sesli kitaplarda kapağa dokunmak, bu ayardan bağımsız olarak her zaman kitabın tanıtımını açar. Kapatırsanız kapağa dokunmak bir şey yapmaz; sözler düğmesini kullanın. Şarkının sözü yoksa sözler sayfasında boş bir yere dokunmak da kapağa geri döner.";
 "queue_autoplay_section" = "Otomatik oynatma · Benzer";
 "baidu_error_invalid_scope" = "Access_token geçersiz veya netdisk kapsamına sahip değil (hata -6).";
 "carplay_search_no_results" = "Sonuç yok";
@@ -5099,6 +5099,9 @@
 "spoken_word_bookmarks_empty" = "Dinlerken geri dönmek istediğin yeri işaretlemek için yer imi düğmesine dokun.";
 "spoken_word_chapters_and_bookmarks" = "Bölümler ve yer imleri";
 "spoken_word_go_to_book" = "Kitaba Git";
+"spoken_word_book_intro" = "Kitap Hakkında";
+"spoken_word_book_intro_empty" = "Bu kitabın tanıtımı bulunamadı";
+"spoken_word_book_intro_empty_hint" = "Tanıtım, ses dosyasının yorum etiketine, M4B dosyalarında açıklama etiketine de yazılabilir. Bu cihazdaki bir klasörde duran kitaplar için kitabın klasörüne bir desc.txt dosyası da koyabilirsiniz.";
 "spoken_word_delete_bookmark" = "Yer imini sil";
 "spoken_word_continue" = "Devam et";
 "spoken_word_start" = "Başla";

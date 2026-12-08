@@ -487,7 +487,7 @@
 "previous_restarts_current_song" = "上一首先回到開頭";
 "previous_restarts_current_song_footer" = "一首歌播過 3 秒後按上一首，先從頭播放這首，再按一次才回到上一首。關掉後按上一首一律直接切到上一首。";
 "player_tap_artwork_opens_lyrics" = "點封面切到歌詞";
-"player_tap_artwork_opens_lyrics_footer" = "點播放頁的大封面切到歌詞，有聲書和播客切到文字稿。關掉後點封面不再換頁，用底部的歌詞鍵切換。沒有歌詞時，點歌詞頁的空白處也會回到封面。";
+"player_tap_artwork_opens_lyrics_footer" = "點播放頁的大封面切到歌詞，播客切到文字稿；有聲書點書封總是打開這本書的簡介，不受這一項影響。關掉後點封面不再換頁，用底部的歌詞鍵切換。沒有歌詞時，點歌詞頁的空白處也會回到封面。";
 "queue_autoplay_section" = "以下為自動續播";
 "crossfade" = "淡入淡出";
 "crossfade_duration" = "淡入淡出時長";
@@ -5170,6 +5170,9 @@
 "spoken_word_bookmarks_empty" = "收聽時點書籤按鈕，就能記下想再回來聽的位置。";
 "spoken_word_chapters_and_bookmarks" = "章節與書籤";
 "spoken_word_go_to_book" = "前往這本書";
+"spoken_word_book_intro" = "簡介";
+"spoken_word_book_intro_empty" = "沒有找到這本書的簡介";
+"spoken_word_book_intro_empty_hint" = "簡介可以寫進音訊檔案的註解，m4b 檔案也可以寫在「描述」裡；放在本機資料夾裡的書，還可以在書的資料夾裡放一個 desc.txt。";
 "spoken_word_delete_bookmark" = "刪除書籤";
 "spoken_word_continue" = "繼續";
 "spoken_word_start" = "開始";

@@ -1500,7 +1500,7 @@
 "previous_restarts_current_song" = "Anterior volta primeiro ao início";
 "previous_restarts_current_song_footer" = "Quando uma música já tocou mais de 3 segundos, Anterior primeiro a recomeça e um segundo toque vai para a música anterior. Desative para ir sempre direto para a música anterior.";
 "player_tap_artwork_opens_lyrics" = "Tocar na capa mostra a letra";
-"player_tap_artwork_opens_lyrics_footer" = "Tocar na capa grande do player mostra a letra, ou a transcrição em audiolivros e podcasts. Desative para que tocar na capa não faça nada; use o botão de letra. Quando a música não tem letra, tocar num espaço vazio da página de letra também volta para a capa.";
+"player_tap_artwork_opens_lyrics_footer" = "Tocar na capa grande do player mostra a letra, ou a transcrição em podcasts. Em audiolivros, tocar na capa sempre mostra a descrição do livro, independentemente deste ajuste. Desative para que tocar na capa não faça nada; use o botão de letra. Quando a música não tem letra, tocar num espaço vazio da página de letra também volta para a capa.";
 "queue_autoplay_section" = "Reprodução automática · Parecidas";
 "gapless_not_available" = "A reprodução contínua está disponível para faixas na fila. Crossfade desliga.";
 "gapless_playback" = "Reprodução sem intervalos";
@@ -5099,6 +5099,9 @@
 "spoken_word_bookmarks_empty" = "Toque no marcador enquanto ouve para marcar um trecho ao qual quer voltar.";
 "spoken_word_chapters_and_bookmarks" = "Capítulos e marcadores";
 "spoken_word_go_to_book" = "Ir para o livro";
+"spoken_word_book_intro" = "Sobre o livro";
+"spoken_word_book_intro_empty" = "Nenhuma descrição encontrada para este livro";
+"spoken_word_book_intro_empty_hint" = "A descrição pode ficar na tag de comentário do arquivo de áudio e, em arquivos M4B, também na tag de descrição. Para livros numa pasta deste dispositivo, você também pode colocar um arquivo desc.txt na pasta do livro.";
 "spoken_word_delete_bookmark" = "Apagar marcador";
 "spoken_word_continue" = "Continuar";
 "spoken_word_start" = "Começar";
