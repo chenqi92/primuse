@@ -8843,3 +8843,7 @@
 "settings_dlna_path_effects_matched" = "Effekte · Rate angepasst";
 "settings_dlna_path_effects" = "Effektausgabe";
 "settings_dlna_path_system_output" = "Systemausgabe";
+"song_row_click_title" = "Klick auf einen Titel";
+"song_row_click_select" = "Auswählen (Doppelklick spielt ab)";
+"song_row_click_play" = "Abspielen";
+"song_row_click_hint" = "Beim Auswählen markierst du mit ⌘-Klick oder ⇧-Klick mehrere Titel; zeigst du auf die Nummer, erscheint eine Wiedergabetaste.";

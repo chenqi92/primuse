@@ -8749,3 +8749,7 @@
 "settings_dlna_path_effects_matched" = "เอฟเฟกต์ · อัตราตรงกัน";
 "settings_dlna_path_effects" = "เอาต์พุตเอฟเฟกต์";
 "settings_dlna_path_system_output" = "เอาต์พุตระบบ";
+"song_row_click_title" = "การคลิกเพลง";
+"song_row_click_select" = "เลือก (ดับเบิลคลิกเพื่อเล่น)";
+"song_row_click_play" = "เล่น";
+"song_row_click_hint" = "เมื่อตั้งเป็นเลือก ใช้ ⌘-คลิกหรือ ⇧-คลิกเพื่อเลือกหลายเพลง และชี้ที่หมายเลขเพื่อแสดงปุ่มเล่น";

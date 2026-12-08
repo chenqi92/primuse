@@ -445,6 +445,10 @@ final class MacSongScrollAuditOptimizationTests: XCTestCase {
             )
         }
 
+        let previousClickBehavior = UserDefaults.standard.string(forKey: SongRowClickBehavior.storageKey)
+        UserDefaults.standard.set(SongRowClickBehavior.select.rawValue, forKey: SongRowClickBehavior.storageKey)
+        defer { UserDefaults.standard.set(previousClickBehavior, forKey: SongRowClickBehavior.storageKey) }
+
         for modeIsCompact in [false, true] {
             let chromeModel = MacSongScrollChromeModel()
             let tableLayout = MacSongTableLayout(scope: .library, defaults: defaults)
@@ -536,6 +540,8 @@ final class MacSongScrollAuditOptimizationTests: XCTestCase {
             tableView.keyDown(with: try makeKeyEvent(keyCode: 125)) // Down -> row 1
             XCTAssertFalse(selection.isActive)
             XCTAssertEqual(tableView.focusedRow, 1)
+            // 上下键移动单击选中的那一首,不进多选。
+            XCTAssertEqual(selection.selectedIDs, ["verify-1"])
 
             // Even if catalog orderedSongIDs hasn't populated synchronously yet, Shift+Down still selects range.
             returnEmptySyncOrderedIDs = true
@@ -570,15 +576,44 @@ final class MacSongScrollAuditOptimizationTests: XCTestCase {
             XCTAssertFalse(selection.isActive)
             XCTAssertTrue(selection.isEmpty)
 
-            // Cmd+Click enters selection without starting playback; Shift+Click extends range.
+            // 「单击歌曲」设为选中(默认):⌘ 点只选中这一首、不进多选也不播放;⇧ 点连到第 12 首,选到多首才进多选。
             returnEmptySyncOrderedIDs = false
-            tableView.onClickRow?(10, .command, 1)
-            XCTAssertTrue(selection.isActive)
+            tableView.onClickRow?(10, .command, 1, false)
+            XCTAssertFalse(selection.isActive)
             XCTAssertEqual(selection.selectedIDs, ["verify-10"])
-            tableView.onClickRow?(12, .shift, 1)
+            tableView.onClickRow?(12, .shift, 1, false)
+            XCTAssertTrue(selection.isActive)
             XCTAssertEqual(selection.selectedIDs, ["verify-10", "verify-11", "verify-12"])
             tableView.cancelOperation(nil)
             XCTAssertFalse(selection.isActive)
+
+            // 单击只选中,不播放;双击播放;点在序号那一格(悬停时的播放键)直接播放;Esc 取消单击选中。
+            let playedBefore = playedIDs.count
+            tableView.onClickRow?(20, [], 1, false)
+            XCTAssertFalse(selection.isActive)
+            XCTAssertEqual(selection.selectedIDs, ["verify-20"])
+            XCTAssertEqual(playedIDs.count, playedBefore)
+            tableView.onClickRow?(20, [], 2, false)
+            XCTAssertEqual(playedIDs.last, "verify-20")
+            tableView.onClickRow?(22, [], 1, true)
+            XCTAssertEqual(playedIDs.last, "verify-22")
+            XCTAssertEqual(selection.selectedIDs, ["verify-20"])
+            tableView.cancelOperation(nil)
+            XCTAssertFalse(selection.hasSelection)
+
+            // 设为播放:单击就播放,双击的第二下不再播一遍;⌘ 点照旧进入多选。
+            UserDefaults.standard.set(SongRowClickBehavior.play.rawValue, forKey: SongRowClickBehavior.storageKey)
+            let playedBeforeLegacy = playedIDs.count
+            tableView.onClickRow?(30, [], 1, false)
+            tableView.onClickRow?(30, [], 2, false)
+            XCTAssertEqual(playedIDs.count, playedBeforeLegacy + 1)
+            XCTAssertEqual(playedIDs.last, "verify-30")
+            XCTAssertFalse(selection.hasSelection)
+            tableView.onClickRow?(31, .command, 1, false)
+            XCTAssertTrue(selection.isActive)
+            XCTAssertEqual(selection.selectedIDs, ["verify-31"])
+            tableView.cancelOperation(nil)
+            UserDefaults.standard.set(SongRowClickBehavior.select.rawValue, forKey: SongRowClickBehavior.storageKey)
 
             // 2. Locate current track: top row keeps hero open; far row collapses hero, scrolls, and reveals.
             state.locateRequest = MacSongNativeLocateRequest(requestID: UUID(), songID: "verify-1", rowIndex: 1)

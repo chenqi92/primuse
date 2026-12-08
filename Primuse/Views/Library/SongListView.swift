@@ -2721,7 +2721,7 @@ struct SongListView: View {
                             song,
                             ordinal: position + 1,
                             isCurrent: player.currentSong?.id == song.id,
-                            isLocated: locatedSongID == song.id
+                            isLocated: locatedSongID == song.id, orderedIDs: { selectableOrderedSongIDs }
                         )
                         .songLocationRow(song.id, assignsScrollID: false)
                         .songSelectable(
@@ -3205,7 +3205,7 @@ struct SongListView: View {
                             song,
                             ordinal: row.offset + 1,
                             isCurrent: player.currentSong?.id == song.id,
-                            isLocated: locatedSongID == song.id
+                            isLocated: locatedSongID == song.id, orderedIDs: { filteredSongIDs }
                         )
                         .songLocationRow(song.id, assignsScrollID: false)
                         .songSelectable(
@@ -3228,9 +3228,9 @@ struct SongListView: View {
         .padding(.top, 12)
     }
 
-    private func songGridTile(_ song: Song, ordinal: Int, isCurrent: Bool, isLocated: Bool) -> some View {
+    private func songGridTile(_ song: Song, ordinal: Int, isCurrent: Bool, isLocated: Bool, orderedIDs: @escaping () -> [String]) -> some View {
         let isEmphasized = isCurrent || isLocated
-        return PMScrollingButton { playSong(song) } label: {
+        return PMScrollingButton { selection.performRowPrimaryAction(songID: song.id, orderedIDs: orderedIDs) { playSong(song) } } label: {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack(alignment: .bottomTrailing) {
                     CachedArtworkView(
@@ -6095,7 +6095,7 @@ private struct LibraryFolderSongRow: View {
                 .padding(.horizontal, appearance == .list ? 8 : 0)
                 .padding(.vertical, appearance == .list ? 5 : 0)
             #else
-            IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: onPlay)
+            IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: { song in selection.performRowPrimaryAction(songID: songID, orderedIDs: orderedIDs) { onPlay(song) } })
                 .songSelectable(
                     songID: songID,
                     selection: selection,
@@ -6153,7 +6153,7 @@ private struct IOSSongListPositionRow: View {
                     // while VoiceOver tracks the song currently occupying it.
                     .accessibilityIdentifier("songRow.\(row.id)")
                 #else
-                IOSSongListRow(model: model, ordinal: position + 1, totalCount: cache.positionCount, selection: selection, onPlay: onPlay)
+                IOSSongListRow(model: model, ordinal: position + 1, totalCount: cache.positionCount, selection: selection, onPlay: { song in selection.performRowPrimaryAction(songID: row.id, orderedIDs: { cache.orderedSongIDs }) { onPlay(song) } })
                     .songSelectable(
                         songID: row.id,
                         selection: selection,

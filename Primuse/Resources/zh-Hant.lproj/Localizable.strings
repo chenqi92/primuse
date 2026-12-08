@@ -8820,3 +8820,7 @@
 "settings_dlna_path_effects_matched" = "音效輸出 · 取樣率已匹配";
 "settings_dlna_path_effects" = "音效輸出";
 "settings_dlna_path_system_output" = "系統輸出";
+"song_row_click_title" = "單擊歌曲";
+"song_row_click_select" = "選取（按兩下播放）";
+"song_row_click_play" = "播放";
+"song_row_click_hint" = "設為選取時，⌘ 點、⇧ 點可以選多首；指標停在序號上會出現播放鍵。";

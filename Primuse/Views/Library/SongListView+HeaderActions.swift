@@ -203,10 +203,10 @@ final class MacSongNativeRowView: NSTableRowView {
 
         if isEmphasizedRow || isBatchSelectedRow || isHoveredRow {
             let color: NSColor
-            if isEmphasizedRow {
+            if isBatchSelectedRow {
+                color = NSColor(PMColor.rowSelected)
+            } else if isEmphasizedRow {
                 color = NSColor(PMColor.brand).withAlphaComponent(0.22)
-            } else if isBatchSelectedRow {
-                color = NSColor(PMColor.brand).withAlphaComponent(0.16)
             } else {
                 color = NSColor(PMColor.rowHover)
             }
@@ -266,10 +266,16 @@ final class MacSongOrdinalCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(ordinalText: String?, isCurrent: Bool, isCompact: Bool) {
-        if isCurrent {
+    private var isCurrent = false
+    private var hasOrdinalText = false
+
+    /// `showsPlayButton`:「单击歌曲」设为选中时,指针停在这一行上,序号这一格换成播放键(点它直接播放)。
+    func configure(ordinalText: String?, isCurrent: Bool, isCompact: Bool, showsPlayButton: Bool = false) {
+        self.isCurrent = isCurrent
+        hasOrdinalText = ordinalText != nil
+        if isCurrent || showsPlayButton {
             playIcon.isHidden = false
-            playIcon.contentTintColor = NSColor(PMColor.brand)
+            playIcon.contentTintColor = isCurrent ? NSColor(PMColor.brand) : NSColor(PMColor.text)
             label.isHidden = true
         } else {
             playIcon.isHidden = true
@@ -281,6 +287,14 @@ final class MacSongOrdinalCellView: NSTableCellView {
             }
         }
         needsLayout = true
+    }
+
+    /// 指针移进、移出这一行时只换播放键,不重算序号。
+    func setPlayButtonShown(_ shown: Bool) {
+        guard !isCurrent else { return }
+        playIcon.isHidden = !shown
+        playIcon.contentTintColor = NSColor(PMColor.text)
+        label.isHidden = shown || !hasOrdinalText
     }
 
     override func layout() {

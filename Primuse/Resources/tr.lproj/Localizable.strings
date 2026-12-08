@@ -8749,3 +8749,7 @@
 "settings_dlna_path_effects_matched" = "Efektler · Hız Eşleşti";
 "settings_dlna_path_effects" = "Efekt Çıkışı";
 "settings_dlna_path_system_output" = "Sistem Çıkışı";
+"song_row_click_title" = "Şarkıya tıklama";
+"song_row_click_select" = "Seçer (çift tıklama çalar)";
+"song_row_click_play" = "Çalar";
+"song_row_click_hint" = "Seç olarak ayarlıyken ⌘-tıklama veya ⇧-tıklama ile birden çok şarkı seçebilirsiniz; işaretçiyi numaranın üzerine getirince oynat düğmesi görünür.";

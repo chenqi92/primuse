@@ -64,17 +64,22 @@ private struct SongSelectableModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         let isActive = selection.isActive
-        let isSelected = isActive ? selection.membership(for: songID).isSelected : false
 
         #if os(iOS)
+        let isSelected = isActive ? selection.membership(for: songID).isSelected : false
         // Keep the row and its context-menu host alive while a menu action
         // enters selection; replacing the subtree races menu dismissal.
         iosContent(content, isActive: isActive, isSelected: isSelected)
         #else
+        // Mac 上单击选中的那一首不进多选(`selectQuietly`),也要画选中底色。
+        let isSelected = isActive || selection.hasSelection
+            ? selection.membership(for: songID).isSelected
+            : false
         if isActive {
             activeContent(content, isSelected: isSelected)
         } else {
             inactiveContent(content)
+                .modifier(MacSongSelectionHighlight(isSelected: isSelected))
         }
         #endif
     }
@@ -144,7 +149,8 @@ private struct SongSelectableModifier: ViewModifier {
                 selection.activate(seed: songID)
             }
         #if os(macOS)
-        // ⌘ 点、⇧ 点进入多选并选中这一行;不按修饰键时这层手势认不出来,单击、双击、拖动、右键照旧交给行自己。
+        // ⌘ 点、⇧ 点加选、连选(「单击歌曲」设为播放时进入多选);不按修饰键时这层手势认不出来,
+        // 单击、双击、拖动、右键照旧交给行自己(行的点按走 `performRowPrimaryAction`)。
         let modifierClick = TapGesture().modifiers(.command).onEnded { beginSelectionFromModifierClick() }
             .exclusively(before: TapGesture().modifiers(.shift).onEnded { beginSelectionFromModifierClick() })
         if let defaultAction {
@@ -164,11 +170,16 @@ private struct SongSelectableModifier: ViewModifier {
     #if os(macOS)
     private func beginSelectionFromModifierClick() {
         let flags = NSEvent.modifierFlags
-        let click = SongSelectionDesktopClick.resolve(
-            isSelecting: selection.isActive, command: flags.contains(.command), shift: flags.contains(.shift)
+        let clickSelects = SongRowClickBehavior.current().clickSelects
+        var click = SongSelectionDesktopClick.resolve(
+            isSelecting: selection.isActive, command: flags.contains(.command), shift: flags.contains(.shift),
+            clickSelects: clickSelects
         )
-        // 手势认出来时按键可能已经松开:照「进入多选」处理。
-        selection.apply(click == .rowAction ? .beginSelection : click, songID: songID, orderedIDs: orderedIDs)
+        // 手势认出来时按键可能已经松开:照 ⌘ 点处理。
+        if click == .rowAction || click == .selectQuietly {
+            click = clickSelects ? .toggle : .beginSelection
+        }
+        selection.apply(click, songID: songID, orderedIDs: orderedIDs)
     }
     #endif
 
@@ -176,27 +187,18 @@ private struct SongSelectableModifier: ViewModifier {
     private func activeContent(_ content: Content, isSelected: Bool) -> some View {
         #if os(macOS)
         content
-            .background {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isSelected ? PMColor.brand.opacity(0.16) : .clear)
-            }
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    Capsule()
-                        .fill(PMColor.brand)
-                        .frame(width: 3)
-                        .padding(.vertical, 5)
-                        .allowsHitTesting(false)
-                }
-            }
+            .modifier(MacSongSelectionHighlight(isSelected: isSelected))
             .overlay {
+                // 一个点按手势按点了几下分:单击立刻选中,不用等双击超时;双击的第二下播放。
                 Color.clear
                     .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        defaultAction?()
-                    }
                     .onTapGesture {
-                        handleTap()
+                        if let click = SongRowPointerClick.current(), click.clickCount >= 2,
+                           !click.command, !click.shift {
+                            defaultAction?()
+                        } else {
+                            handleTap()
+                        }
                     }
             }
             .contentShape(Rectangle())
@@ -285,6 +287,30 @@ private struct SongSelectableModifier: ViewModifier {
         #endif
     }
 }
+
+#if os(macOS)
+/// Mac 上选中的那一行:中性底色加左边一道品牌色,和正在播放那一行的品牌色底色分得开。
+struct MacSongSelectionHighlight: ViewModifier {
+    let isSelected: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isSelected ? PMColor.rowSelected : .clear)
+            }
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Capsule()
+                        .fill(PMColor.brand)
+                        .frame(width: 3)
+                        .padding(.vertical, 5)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+#endif
 
 /// 给 `songSelectable(defaultAction:)` 用：只在 Mac 上给默认动作。
 /// iPhone 的多选靠不传默认动作时盖在整行上的勾选层（行尾的「⋯」也被它盖住），传了就没有这一层。

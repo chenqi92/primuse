@@ -8749,3 +8749,7 @@
 "settings_dlna_path_effects_matched" = "Ефекти · Частоту узгоджено";
 "settings_dlna_path_effects" = "Вивід з ефектами";
 "settings_dlna_path_system_output" = "Системний вихід";
+"song_row_click_title" = "Клацання на пісні";
+"song_row_click_select" = "Вибирає (подвійне клацання — відтворення)";
+"song_row_click_play" = "Відтворює";
+"song_row_click_hint" = "У режимі вибору ⌘-клацання або ⇧-клацання вибирають кілька пісень; якщо навести вказівник на номер, з’явиться кнопка відтворення.";

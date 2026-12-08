@@ -3273,7 +3273,7 @@ struct SearchView: View {
     private func macSemanticResultRow(_ result: SemanticLibrarySearchResult, ordinal: Int, totalCount: Int) -> some View {
         HStack(spacing: 0) {
             Button {
-                playSong(result.song, lyricsHint: result.lyricSnippet, matchKind: result.matchKind)
+                selection.performRowPrimaryAction(songID: result.song.id, orderedIDs: { selectableSongIDs }) { playSong(result.song, lyricsHint: result.lyricSnippet, matchKind: result.matchKind) }
             } label: {
                 HStack(spacing: 12) {
                     CachedArtworkView(
@@ -3380,7 +3380,7 @@ struct SearchView: View {
     private func macSongResultRow(_ result: LibrarySearchResult, ordinal: Int, totalCount: Int) -> some View {
         HStack(spacing: 0) {
             Button {
-                playSong(result.song, lyricsHint: result.lyricSnippet, matchKind: result.matchKind)
+                selection.performRowPrimaryAction(songID: result.song.id, orderedIDs: { selectableSongIDs }) { playSong(result.song, lyricsHint: result.lyricSnippet, matchKind: result.matchKind) }
             } label: {
                 HStack(spacing: 12) {
                     CachedArtworkView(coverRef: result.song.coverArtFileName,
@@ -3433,7 +3433,7 @@ struct SearchView: View {
     private func macLyricsResultCard(result: LibrarySearchResult, snippet: String, ordinal: Int, totalCount: Int) -> some View {
         HStack(spacing: 0) {
             Button {
-                playSong(result.song, lyricsHint: snippet, matchKind: .lyrics)
+                selection.performRowPrimaryAction(songID: result.song.id, orderedIDs: { selectableSongIDs }) { playSong(result.song, lyricsHint: snippet, matchKind: .lyrics) }
             } label: {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 6) {

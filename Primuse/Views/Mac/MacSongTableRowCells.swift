@@ -404,9 +404,12 @@ struct MacSongTableOrdinalCell: View {
 
     let number: Int
     let isCurrent: Bool
+    var isSelectionActive = false
+    /// 悬停时换成的播放键点下去做什么;nil 时不换(`MacSongRowPlayButtonSlot`)。
+    var onPlay: (() -> Void)?
 
     var body: some View {
-        ZStack(alignment: .leading) {
+        MacSongRowPlayButtonSlot(isSelectionActive: isSelectionActive, onPlay: onPlay) {
             if isCurrent {
                 SongRowPlayingWaveform(tint: PMColor.brand)
                     .pmFadeTransition()
@@ -815,11 +818,17 @@ struct MacSongTableRowButton: View {
     let rowWidth: CGFloat
     let rowHeight: CGFloat
     let cells: MacSongTableRowCells
+    /// 序号那一格悬停时的播放键(「单击歌曲」设为选中时);nil 时不显示。
+    var playButtonAction: (() -> Void)?
+    /// 点这一行。能多选的行传 `SongSelectionModel.performRowPrimaryAction`,按设置选中或播放。
     let action: () -> Void
 
     var body: some View {
         HStack(spacing: MacSongTableLayout.spacing) {
-            MacSongTableOrdinalCell(number: number, isCurrent: isCurrent)
+            MacSongTableOrdinalCell(
+                number: number, isCurrent: isCurrent,
+                isSelectionActive: cells.isSelectionActive, onPlay: playButtonAction
+            )
                 .frame(width: ordinalWidth, alignment: .leading)
             cells.equatable()
         }

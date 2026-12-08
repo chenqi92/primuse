@@ -233,7 +233,7 @@ final class MacAlbumTableRowsCacheTests: XCTestCase {
 
         var clickedRows: [Int] = []
         var menuRequestedRows: [Int] = []
-        tableView.onClickRow = { row, _, _ in clickedRows.append(row) }
+        tableView.onClickRow = { row, _, _, _ in clickedRows.append(row) }
         tableView.onBuildMenuForRow = { row in
             menuRequestedRows.append(row)
             return nil

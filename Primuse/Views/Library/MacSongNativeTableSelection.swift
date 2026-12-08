@@ -30,6 +30,7 @@ extension MacSongNativeTableView.Coordinator {
                 config.selection.activate(seed: seed)
             }
             config.selection.selectRange(to: targetSong.id, in: ordered)
+            config.selection.promoteToBatchIfNeeded()
             selectionAnchorRow = targetRow
             selectionAnchorSongID = targetSong.id
             refreshVisibleRowSelectionStates()
@@ -46,7 +47,7 @@ extension MacSongNativeTableView.Coordinator {
         config.resolveRangeSongIDs(lower...upper) { [weak self] rangeIDs in
             guard let self,
                   self.rangeSelectionGeneration == generation,
-                  self.config.selection.isActive,
+                  self.config.selection.isActive || self.config.selection.hasSelection,
                   !rangeIDs.isEmpty else { return }
             if wasInactive {
                 let resolvedAnchor = anchor <= targetRow ? rangeIDs.first : rangeIDs.last
@@ -55,80 +56,100 @@ extension MacSongNativeTableView.Coordinator {
                 }
             }
             self.config.selection.selectRange(to: targetSong.id, in: rangeIDs)
+            self.config.selection.promoteToBatchIfNeeded()
             self.refreshVisibleRowSelectionStates()
         }
     }
 
-    func handleRowClick(row: Int, modifiers: NSEvent.ModifierFlags, clickCount: Int) {
+    /// 指针停在哪一行时,序号这一格换成播放键:「单击歌曲」设为选中、又没在多选时才换。
+    var showsHoverPlayButton: Bool {
+        !config.selection.isActive && SongRowClickBehavior.current().clickSelects
+    }
+
+    /// 点一行(`SongSelectionDesktopClick`)。`onPlayButton`:点在序号那一格的播放键上,直接播放。
+    func handleRowClick(row: Int, modifiers: NSEvent.ModifierFlags, clickCount: Int, onPlayButton: Bool = false) {
         guard let song = config.cachedSongAt(row) ?? config.songAt(row) else { return }
-        if config.selection.isActive {
-            if clickCount >= 2 {
-                config.onPlay(song)
-            } else if modifiers.contains(.shift) {
-                let anchor = selectionAnchorRow ?? row
-                applyRangeSelection(from: anchor, to: row, targetSong: song, activatingIfNeeded: false)
-            } else if modifiers.contains(.command) {
-                rangeSelectionGeneration &+= 1
-                config.selection.toggle(song.id)
-                selectionAnchorRow = row
-                selectionAnchorSongID = song.id
-                refreshVisibleRowSelectionStates()
-            } else {
-                rangeSelectionGeneration &+= 1
-                config.selection.selectOnly(song.id)
-                selectionAnchorRow = row
-                selectionAnchorSongID = song.id
-                refreshVisibleRowSelectionStates()
-            }
-        } else if clickCount == 1, modifiers.contains(.command) {
-            rangeSelectionGeneration &+= 1
-            config.selection.activate(seed: song.id)
-            selectionAnchorRow = row
-            selectionAnchorSongID = song.id
-            refreshVisibleRowSelectionStates()
-        } else if clickCount == 1, modifiers.contains(.shift) {
-            if let anchor = selectionAnchorRow, anchor != row {
-                applyRangeSelection(from: anchor, to: row, targetSong: song, activatingIfNeeded: true)
-            } else {
-                rangeSelectionGeneration &+= 1
-                config.selection.activate(seed: song.id)
-                selectionAnchorRow = row
-                selectionAnchorSongID = song.id
-                refreshVisibleRowSelectionStates()
-            }
-        } else {
+        let selection = config.selection
+        let command = modifiers.contains(.command)
+        let shift = modifiers.contains(.shift)
+        if onPlayButton, !command, !shift, showsHoverPlayButton {
+            if clickCount == 1 { config.onPlay(song) }
+            return
+        }
+        let clickSelects = SongRowClickBehavior.current().clickSelects
+        let click = SongSelectionDesktopClick.resolve(
+            isSelecting: selection.isActive, command: command, shift: shift,
+            clickSelects: clickSelects, clickCount: clickCount
+        )
+        switch click {
+        case .rowAction:
             selectionAnchorRow = row
             selectionAnchorSongID = song.id
             config.onPlay(song)
+        case .ignore:
+            break
+        case .extendRange:
+            if selection.isActive {
+                applyRangeSelection(from: selectionAnchorRow ?? row, to: row, targetSong: song, activatingIfNeeded: false)
+            } else if let anchor = selectionAnchorRow, anchor != row, !clickSelects || selection.hasSelection {
+                // 单击选中一首之后 ⇧ 点:从它连到这一首,选到两首就进多选。「单击就播放」时从上一次点的那一行连,并进入多选。
+                applyRangeSelection(from: anchor, to: row, targetSong: song, activatingIfNeeded: !clickSelects)
+            } else {
+                selectSingleRow(row, song: song, as: clickSelects ? .selectQuietly : .beginSelection)
+            }
+        case .beginSelection, .selectOnly, .selectQuietly, .toggle:
+            selectSingleRow(row, song: song, as: click)
         }
+    }
+
+    private func selectSingleRow(_ row: Int, song: Song, as click: SongSelectionDesktopClick) {
+        rangeSelectionGeneration &+= 1
+        config.selection.apply(click, songID: song.id, orderedIDs: { [] })
+        selectionAnchorRow = row
+        selectionAnchorSongID = song.id
+        refreshVisibleRowSelectionStates()
+    }
+
+    /// 右键点在没选中的行上:「单击歌曲」设为选中、又没在多选时,先选中这一行(同 Finder),菜单作用于谁一眼看得出。
+    func selectRowForContextMenu(_ row: Int, song: Song) {
+        let selection = config.selection
+        guard !selection.isActive, !selection.contains(song.id),
+              SongRowClickBehavior.current().clickSelects else { return }
+        selectSingleRow(row, song: song, as: .selectQuietly)
+    }
+
+    /// 点在最后一行下面的空白处:单击选中的那一首取消选中(多选不动,同 Finder)。
+    func handleEmptyAreaClick() {
+        guard !config.selection.isActive, config.selection.hasSelection else { return }
+        config.selection.clear()
+        selectionAnchorRow = nil
+        selectionAnchorSongID = nil
+        refreshVisibleRowSelectionStates()
     }
 
     func handleKeyNavigate(previousRow: Int?, nextRow: Int, modifiers: NSEvent.ModifierFlags) {
         updateHoveredRow(nextRow)
         guard let song = config.cachedSongAt(nextRow) ?? config.songAt(nextRow) else { return }
+        let selection = config.selection
+        let clickSelects = SongRowClickBehavior.current().clickSelects
         if modifiers.contains(.shift) {
-            if !config.selection.isActive {
-                if let prev = previousRow, prev != nextRow {
+            if !selection.isActive, !clickSelects || !selection.hasSelection {
+                if let prev = previousRow, prev != nextRow, !clickSelects {
                     applyRangeSelection(from: prev, to: nextRow, targetSong: song, activatingIfNeeded: true)
                 } else {
-                    rangeSelectionGeneration &+= 1
-                    config.selection.activate(seed: song.id)
-                    selectionAnchorRow = nextRow
-                    selectionAnchorSongID = song.id
-                    refreshVisibleRowSelectionStates()
+                    selectSingleRow(nextRow, song: song, as: clickSelects ? .selectQuietly : .beginSelection)
                 }
             } else {
                 let anchor = selectionAnchorRow ?? previousRow ?? nextRow
                 applyRangeSelection(from: anchor, to: nextRow, targetSong: song, activatingIfNeeded: false)
             }
-        } else if config.selection.isActive {
+        } else if selection.isActive {
             if !modifiers.contains(.command) {
-                rangeSelectionGeneration &+= 1
-                config.selection.selectOnly(song.id)
-                selectionAnchorRow = nextRow
-                selectionAnchorSongID = song.id
-                refreshVisibleRowSelectionStates()
+                selectSingleRow(nextRow, song: song, as: .selectOnly)
             }
+        } else if clickSelects, !modifiers.contains(.command) {
+            // 「单击歌曲」设为选中时,上下键移动选中的那一首(同 Finder)。
+            selectSingleRow(nextRow, song: song, as: .selectQuietly)
         }
     }
 
@@ -166,7 +187,10 @@ extension MacSongNativeTableView.Coordinator {
     }
 
     func handleCancelSelection() {
-        guard config.selection.isActive else { return }
+        guard config.selection.isActive else {
+            handleEmptyAreaClick()
+            return
+        }
         config.selection.deactivate()
         selectionAnchorRow = nil
         selectionAnchorSongID = nil

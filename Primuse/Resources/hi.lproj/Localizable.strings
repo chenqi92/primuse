@@ -8749,3 +8749,7 @@
 "settings_dlna_path_effects_matched" = "इफ़ेक्ट · रेट मिलान";
 "settings_dlna_path_effects" = "इफ़ेक्ट आउटपुट";
 "settings_dlna_path_system_output" = "सिस्टम आउटपुट";
+"song_row_click_title" = "गाने पर क्लिक करने पर";
+"song_row_click_select" = "चुनें (डबल-क्लिक से चलाएँ)";
+"song_row_click_play" = "चलाएँ";
+"song_row_click_hint" = "चुनें सेट होने पर ⌘-क्लिक या ⇧-क्लिक से कई गाने चुनें; नंबर पर पॉइंटर ले जाने पर चलाएँ बटन दिखता है।";

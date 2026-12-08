@@ -8843,3 +8843,7 @@
 "settings_dlna_path_effects_matched" = "Effets · Fréquence adaptée";
 "settings_dlna_path_effects" = "Sortie avec effets";
 "settings_dlna_path_system_output" = "Sortie système";
+"song_row_click_title" = "Clic sur un morceau";
+"song_row_click_select" = "Sélectionne (double-clic pour lire)";
+"song_row_click_play" = "Lance la lecture";
+"song_row_click_hint" = "En mode sélection, ⌘-clic ou ⇧-clic pour sélectionner plusieurs morceaux ; survolez le numéro pour afficher un bouton de lecture.";

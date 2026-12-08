@@ -8749,3 +8749,7 @@
 "settings_dlna_path_effects_matched" = "مؤثرات · معدل مطابق";
 "settings_dlna_path_effects" = "إخراج المؤثرات";
 "settings_dlna_path_system_output" = "إخراج النظام";
+"song_row_click_title" = "النقر على أغنية";
+"song_row_click_select" = "تحديدها (النقر المزدوج للتشغيل)";
+"song_row_click_play" = "تشغيلها";
+"song_row_click_hint" = "عند التحديد، استخدم ⌘-نقر أو ⇧-نقر لتحديد عدة أغانٍ، ومرّر المؤشر فوق الرقم لإظهار زر التشغيل.";

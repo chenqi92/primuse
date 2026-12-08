@@ -8749,3 +8749,7 @@
 "settings_dlna_path_effects_matched" = "Efeitos · Taxa igualada";
 "settings_dlna_path_effects" = "Saída com efeitos";
 "settings_dlna_path_system_output" = "Saída do sistema";
+"song_row_click_title" = "Ao clicar em uma música";
+"song_row_click_select" = "Selecionar (clique duplo reproduz)";
+"song_row_click_play" = "Reproduzir";
+"song_row_click_hint" = "Ao selecionar, use ⌘-clique ou ⇧-clique para escolher várias músicas; passe o ponteiro sobre o número para ver um botão de reprodução.";

@@ -797,7 +797,7 @@ struct GenreDetailView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .contentShape(Rectangle())
-                        .onTapGesture { playSong(song) }
+                        .onTapGesture { selection.performRowPrimaryAction(songID: song.id, orderedIDs: { songIDs }) { playSong(song) } }
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("genreSong.\(song.id)")
                         .songSelectable(

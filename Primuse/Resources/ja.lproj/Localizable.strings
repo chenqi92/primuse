@@ -8844,3 +8844,7 @@
 "settings_dlna_path_effects_matched" = "エフェクト · レート一致";
 "settings_dlna_path_effects" = "エフェクト出力";
 "settings_dlna_path_system_output" = "システム出力";
+"song_row_click_title" = "曲をクリックしたとき";
+"song_row_click_select" = "選択（ダブルクリックで再生）";
+"song_row_click_play" = "再生";
+"song_row_click_hint" = "「選択」のときは、⌘クリックや⇧クリックで複数の曲を選択できます。番号にポインタを合わせると再生ボタンが表示されます。";

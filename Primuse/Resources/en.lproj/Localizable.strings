@@ -8605,3 +8605,7 @@
 "settings_dlna_path_effects_matched" = "Effects · Rate Matched";
 "settings_dlna_path_effects" = "Effects Output";
 "settings_dlna_path_system_output" = "System Output";
+"song_row_click_title" = "Clicking a Song";
+"song_row_click_select" = "Selects It (Double-Click Plays)";
+"song_row_click_play" = "Plays It";
+"song_row_click_hint" = "When it selects, ⌘-click or ⇧-click to select several songs, and point at a song’s number to show a play button.";

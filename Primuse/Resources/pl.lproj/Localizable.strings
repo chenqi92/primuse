@@ -8749,3 +8749,7 @@
 "settings_dlna_path_effects_matched" = "Efekty · Próbkowanie zgodne";
 "settings_dlna_path_effects" = "Wyjście z efektami";
 "settings_dlna_path_system_output" = "Wyjście systemowe";
+"song_row_click_title" = "Kliknięcie utworu";
+"song_row_click_select" = "Zaznacza (dwukrotne kliknięcie odtwarza)";
+"song_row_click_play" = "Odtwarza";
+"song_row_click_hint" = "Przy zaznaczaniu ⌘-kliknięcie lub ⇧-kliknięcie zaznacza kilka utworów; po wskazaniu numeru pojawia się przycisk odtwarzania.";

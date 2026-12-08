@@ -1437,8 +1437,8 @@ struct AlbumDetailView: View {
                 sourceName: source.map(MacSongTableLayout.sourceDisplayName(for:)),
                 sourceDotColor: source.map(MacSongTableLayout.sourceDotColor(for:)),
                 nextSongID: nextSongID, currentAlbumID: album.id, columns: columns, columnWidths: columnWidths
-            )
-        ) { playSong(song) }
+            ), playButtonAction: catalogOnly ? nil : { playSong(song) }
+        ) { if catalogOnly { playSong(song) } else { selection.performRowPrimaryAction(songID: song.id, orderedIDs: { orderedSongIDs }) { playSong(song) } } }
     }
     #endif
 

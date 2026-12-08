@@ -956,7 +956,7 @@ struct ArtistDetailView: View {
                             playCount: listeningSnapshot.playCountsBySongID[song.id, default: 0],
                             isCurrent: player.currentSong?.id == song.id,
                             showsRowNumbers: showsRowNumbers
-                        ) { playSong(song) }
+                        ) { selection.performRowPrimaryAction(songID: song.id, orderedIDs: { selectableSongIDs }) { playSong(song) } }
                         .songLocationRow(song.id)
                         .songSelectable(
                             songID: song.id,

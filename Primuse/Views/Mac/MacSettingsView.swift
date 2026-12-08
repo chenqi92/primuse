@@ -7629,8 +7629,6 @@ private struct MacSTThemeView: View {
         }
         themeService.reloadCustomBackdrop()
     }
-    @AppStorage(LibraryRowNumberPreferences.storageKey)
-    private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @AppStorage(WidgetColorStyle.storageKey) private var widgetColorStyle = WidgetColorStyle.defaultValue
     @State private var preferences = MacUIPreferences.shared
     @State private var iconForFinderSetup: MacAppIcon?
@@ -8445,11 +8443,7 @@ private struct MacSTThemeView: View {
                         .accessibilityHint(Text("library_default_flat_view_description"))
                 }
                 .settingsAnchor("library.flatBrowse")
-                MacSTRow(String(localized: "library_show_row_numbers")) {
-                    MacSTToggle(isOn: $showsRowNumbers)
-                }
-                .settingsAnchor("library.showRowNumbers")
-                .accessibilityIdentifier("library.showRowNumbers")
+                MacSongListSettingsRows()
                 MacSTRow(
                     String(localized: "ambient_separate_setting_title"),
                     help: String(localized: "ambient_separate_setting_description")

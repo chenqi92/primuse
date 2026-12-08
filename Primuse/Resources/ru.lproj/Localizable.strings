@@ -8749,3 +8749,7 @@
 "settings_dlna_path_effects_matched" = "Эффекты · Частота синхр.";
 "settings_dlna_path_effects" = "Вывод с эффектами";
 "settings_dlna_path_system_output" = "Системный выход";
+"song_row_click_title" = "Щелчок по песне";
+"song_row_click_select" = "Выбирает (двойной щелчок — воспроизведение)";
+"song_row_click_play" = "Воспроизводит";
+"song_row_click_hint" = "В режиме выбора ⌘-щелчок или ⇧-щелчок выбирают несколько песен; при наведении указателя на номер появляется кнопка воспроизведения.";

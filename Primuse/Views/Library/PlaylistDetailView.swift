@@ -2114,11 +2114,10 @@ struct PlaylistDetailView: View {
             : nil
         return HStack(spacing: 12) {
             MacPlaylistSelectionIndexCell(
-                index: index,
-                isPinned: isPinned == true,
-                isCurrent: isCurrent,
-                isSelectionActive: selection.isActive,
-                membership: selection.membership(for: song.id)
+                index: index, isPinned: isPinned == true,
+                isCurrent: isCurrent, isSelectionActive: selection.isActive,
+                membership: selection.membership(for: song.id),
+                onPlay: { playSong(song) }
             )
             .frame(
                 width: indexColumnWidth,
@@ -2144,7 +2143,7 @@ struct PlaylistDetailView: View {
         .padding(.vertical, 6)
         .frame(minHeight: 44)
         .macSongScrollingRowSurface(selected: isCurrent)
-        .onTapGesture { playSong(song) }
+        .onTapGesture { selection.performRowPrimaryAction(songID: song.id, orderedIDs: { selectableSongIDs }) { playSong(song) } }
         .accessibilityElement(children: .combine)
     }
 
@@ -2274,11 +2273,12 @@ struct PlaylistDetailView: View {
         let isCurrent: Bool
         let isSelectionActive: Bool
         let membership: SongSelectionMembership
+        var onPlay: (() -> Void)?
 
         var body: some View {
             // 过渡自带曲线, 并且只在这一格里做 —— 进出多选态时整张表的每一行
-            // 都会经过这里, 不能靠外层包一次事务来驱动。
-            ZStack {
+            // 都会经过这里, 不能靠外层包一次事务来驱动。悬停时换成播放键见 `MacSongRowPlayButtonSlot`。
+            MacSongRowPlayButtonSlot(isSelectionActive: isSelectionActive, onPlay: onPlay) {
                 if isSelectionActive {
                     SongSelectionCheckmark(isSelected: membership.isSelected)
                         .pmFadeTransition(motion: .list)

@@ -6,7 +6,10 @@ import SwiftUI
 final class MacSongNativeTableNSView: NSTableView {
     var onPreparedRange: (@MainActor (Range<Int>) -> Void)?
     var onBuildMenuForRow: (@MainActor (Int) -> NSMenu?)?
-    var onClickRow: (@MainActor (Int, NSEvent.ModifierFlags, Int) -> Void)?
+    /// 点了哪一行、修饰键、点了几下、是不是点在序号那一格(悬停时那里是播放键)。
+    var onClickRow: (@MainActor (Int, NSEvent.ModifierFlags, Int, Bool) -> Void)?
+    /// 点在最后一行下面的空白处。
+    var onClickEmptyArea: (@MainActor () -> Void)?
     var onKeyNavigateRow: (@MainActor (_ previousRow: Int?, _ nextRow: Int, _ modifiers: NSEvent.ModifierFlags) -> Void)?
     var onKeyActivateRow: (@MainActor (_ row: Int, _ isSpace: Bool) -> Void)?
     var isSelectionActive: (@MainActor () -> Bool)?
@@ -112,11 +115,15 @@ final class MacSongNativeTableNSView: NSTableView {
         let point = convert(event.locationInWindow, from: nil)
         let clicked = self.row(at: point)
         guard clicked >= 0 else {
+            onClickEmptyArea?()
             super.mouseDown(with: event)
             return
         }
         focusedRow = clicked
-        onClickRow?(clicked, event.modifierFlags, event.clickCount)
+        let column = self.column(at: point)
+        let onOrdinal = column >= 0 && column < tableColumns.count
+            && tableColumns[column].identifier == MacSongNativeColumnID.ordinal
+        onClickRow?(clicked, event.modifierFlags, event.clickCount, onOrdinal)
     }
 
     private func revealRowEnsuringUnobscured(_ row: Int) {
