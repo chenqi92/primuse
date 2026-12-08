@@ -308,6 +308,10 @@ struct MacSongNativeTableView: NSViewRepresentable {
                 self?.handleRowClick(row: row, modifiers: modifiers, clickCount: clickCount, onPlayButton: onOrdinal)
             }
             tableView.onClickEmptyArea = { [weak self] in self?.handleEmptyAreaClick() }
+            tableView.shouldDeferClick = { [weak self] row, modifiers, clickCount in
+                self?.shouldDeferRowClick(row: row, modifiers: modifiers, clickCount: clickCount) == true
+            }
+            tableView.dragSongIDs = { [weak self] row in self?.dragSongIDs(forRow: row) }
             tableView.onKeyNavigateRow = { [weak self] previousRow, nextRow, modifiers in
                 self?.handleKeyNavigate(previousRow: previousRow, nextRow: nextRow, modifiers: modifiers)
             }

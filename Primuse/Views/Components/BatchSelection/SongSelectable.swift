@@ -75,11 +75,14 @@ private struct SongSelectableModifier: ViewModifier {
         let isSelected = isActive || selection.hasSelection
             ? selection.membership(for: songID).isSelected
             : false
+        let drag = MacSongRowDragSource(songID: songID, selection: selection, orderedIDs: orderedIDs)
         if isActive {
             activeContent(content, isSelected: isSelected)
+                .modifier(drag)
         } else {
             inactiveContent(content)
                 .modifier(MacSongSelectionHighlight(isSelected: isSelected))
+                .modifier(drag)
         }
         #endif
     }

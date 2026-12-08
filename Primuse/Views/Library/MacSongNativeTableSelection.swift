@@ -110,6 +110,23 @@ extension MacSongNativeTableView.Coordinator {
         refreshVisibleRowSelectionStates()
     }
 
+    /// 按下时先不处理、松开才算的单击(按住拖走就不算):「单击就播放」时的单击(拖走不开播),
+    /// 和点在已选中的几首之一上的单击(拖走的是选中的几首,松开才只选这一首)。
+    func shouldDeferRowClick(row: Int, modifiers: NSEvent.ModifierFlags, clickCount: Int) -> Bool {
+        guard clickCount == 1, !modifiers.contains(.command), !modifiers.contains(.shift) else { return false }
+        let selection = config.selection
+        if !selection.isActive, !SongRowClickBehavior.current().clickSelects { return true }
+        guard let songID = (config.cachedSongAt(row) ?? config.songAt(row))?.id else { return false }
+        return selection.count > 1 && selection.contains(songID)
+    }
+
+    /// 从这一行拖出去的歌:这一首,或拖的是选中的几首之一时全部选中的;超过上限就不让拖。
+    func dragSongIDs(forRow row: Int) -> [String]? {
+        guard let song = config.cachedSongAt(row) ?? config.songAt(row) else { return nil }
+        let ids = SongDragPayload.songIDs(dragging: song.id, selection: config.selection, orderedIDs: config.orderedSongIDs)
+        return ids.count <= SongDragPayload.maxSongs ? ids : nil
+    }
+
     /// 右键点在没选中的行上:「单击歌曲」设为选中、又没在多选时,先选中这一行(同 Finder),菜单作用于谁一眼看得出。
     func selectRowForContextMenu(_ row: Int, song: Song) {
         let selection = config.selection

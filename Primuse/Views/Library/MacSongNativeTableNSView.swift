@@ -16,6 +16,10 @@ final class MacSongNativeTableNSView: NSTableView {
     var onSelectAllRows: (@MainActor () -> Void)?
     var onCancelSelection: (@MainActor () -> Void)?
     var onHoverRowChanged: (@MainActor (Int?) -> Void)?
+    /// 按下时先不处理、等松开再算的点按(拖走就不算):「单击就播放」的单击,和点在已选中的几首之一上的单击。
+    var shouldDeferClick: (@MainActor (Int, NSEvent.ModifierFlags, Int) -> Bool)?
+    /// 从这一行拖出去的歌(`SongDragPayload`);nil 时这一行拖不动。
+    var dragSongIDs: (@MainActor (Int) -> [String]?)?
     var isLiveScrolling = false {
         didSet {
             if isLiveScrolling { clearHoverForScroll() }
@@ -23,6 +27,10 @@ final class MacSongNativeTableNSView: NSTableView {
     }
 
     private var hoverTrackingArea: NSTrackingArea?
+    private var mouseDownEvent: NSEvent?
+    private var mouseDownRow: Int?
+    private var pendingClick: (row: Int, modifiers: NSEvent.ModifierFlags, clickCount: Int, onOrdinal: Bool)?
+    private var dragStarted = false
     private(set) var hoveredRow: Int?
     var focusedRow: Int?
 
@@ -123,7 +131,78 @@ final class MacSongNativeTableNSView: NSTableView {
         let column = self.column(at: point)
         let onOrdinal = column >= 0 && column < tableColumns.count
             && tableColumns[column].identifier == MacSongNativeColumnID.ordinal
-        onClickRow?(clicked, event.modifierFlags, event.clickCount, onOrdinal)
+        mouseDownEvent = event
+        mouseDownRow = clicked
+        dragStarted = false
+        if !onOrdinal, shouldDeferClick?(clicked, event.modifierFlags, event.clickCount) == true {
+            pendingClick = (clicked, event.modifierFlags, event.clickCount, onOrdinal)
+        } else {
+            pendingClick = nil
+            onClickRow?(clicked, event.modifierFlags, event.clickCount, onOrdinal)
+        }
+    }
+
+    /// 按住一行拖开几个点:把这一行(或选中的几首)拖出去,放到侧栏歌单或在歌单里调先后。
+    override func mouseDragged(with event: NSEvent) {
+        guard !dragStarted, let down = mouseDownEvent, let row = mouseDownRow else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let start = convert(down.locationInWindow, from: nil)
+        let now = convert(event.locationInWindow, from: nil)
+        let dx = now.x - start.x, dy = now.y - start.y
+        guard (dx * dx + dy * dy).squareRoot() >= 4,
+              let ids = dragSongIDs?(row), let payload = SongDragPayload.encode(ids) else { return }
+        dragStarted = true
+        pendingClick = nil
+        setDraggingSourceOperationMask(.copy, forLocal: true)
+        setDraggingSourceOperationMask([], forLocal: false)
+        let item = NSDraggingItem(pasteboardWriter: payload as NSString)
+        let image = dragImage(count: ids.count)
+        item.setDraggingFrame(NSRect(origin: NSPoint(x: start.x - 12, y: start.y - image.size.height / 2), size: image.size), contents: image)
+        beginDraggingSession(with: [item], event: down, source: self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer {
+            mouseDownEvent = nil
+            mouseDownRow = nil
+            pendingClick = nil
+        }
+        if !dragStarted, let click = pendingClick {
+            onClickRow?(click.row, click.modifiers, click.clickCount, click.onOrdinal)
+        }
+    }
+
+    /// 拖动时跟着指针的那一小块:音符加几首。
+    private func dragImage(count: Int) -> NSImage {
+        let text = String(format: String(localized: "carplay_playlist_song_count_format"), count) as NSString
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let textSize = text.size(withAttributes: [.font: font])
+        let size = NSSize(width: ceil(textSize.width) + 40, height: 26)
+        let scale = window?.backingScaleFactor ?? 2
+        let image = NSImage(size: size)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return image }
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let rect = NSRect(origin: .zero, size: size)
+            NSColor.windowBackgroundColor.withAlphaComponent(0.92).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+            let symbol = NSImage(systemSymbolName: count > 1 ? "music.note.list" : "music.note", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+            symbol?.draw(in: NSRect(x: 10, y: (rect.height - 13) / 2, width: 13, height: 13))
+            text.draw(at: NSPoint(x: 28, y: (rect.height - textSize.height) / 2),
+                      withAttributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        image.addRepresentation(rep)
+        return image
     }
 
     private func revealRowEnsuringUnobscured(_ row: Int) {
