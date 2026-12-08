@@ -8968,3 +8968,11 @@
 "playlist_quick_add_more" = "其他歌单…";
 "playlist_quick_added_format" = "已添加到「%@」";
 "playlist_quick_add_failed_format" = "未能加入「%1$@」：%2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "当前形态";
+"duo_posture_outer_portrait" = "外屏竖握";
+"duo_posture_outer_landscape" = "外屏横握";
+"duo_posture_inner_landscape" = "内屏横握";
+"duo_posture_inner_portrait" = "内屏竖握";
+"duo_posture_tabletop" = "桌面半折";

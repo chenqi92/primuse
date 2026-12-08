@@ -8781,3 +8781,11 @@
 "playlist_quick_add_more" = "Інші списки відтворення…";
 "playlist_quick_added_format" = "Додано до «%@»";
 "playlist_quick_add_failed_format" = "Не вдалося додати до «%1$@»: %2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "Поточний режим";
+"duo_posture_outer_portrait" = "Зовнішній екран вертикально";
+"duo_posture_outer_landscape" = "Зовнішній екран горизонтально";
+"duo_posture_inner_landscape" = "Розкладений горизонтально";
+"duo_posture_inner_portrait" = "Розкладений вертикально";
+"duo_posture_tabletop" = "Настільний режим";

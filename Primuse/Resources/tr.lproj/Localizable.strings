@@ -8781,3 +8781,11 @@
 "playlist_quick_add_more" = "Diğer Çalma Listeleri…";
 "playlist_quick_added_format" = "“%@” listesine eklendi";
 "playlist_quick_add_failed_format" = "“%1$@” listesine eklenemedi: %2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "Mevcut Konum";
+"duo_posture_outer_portrait" = "Kapak Dikey";
+"duo_posture_outer_landscape" = "Kapak Yatay";
+"duo_posture_inner_landscape" = "Açık Yatay";
+"duo_posture_inner_portrait" = "Açık Dikey";
+"duo_posture_tabletop" = "Masa Üstü";

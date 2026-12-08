@@ -114,6 +114,7 @@ struct NowPlayingControlsEditorView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     /// 开合、转屏、分屏、半折时量到的窗口(预览跟着重新取画布)。
     @State private var windowProbe = NowPlayingPreviewWindowProbe()
+    @State private var previewPosture: NowPlayingPreviewCanvasPolicy.DuoPosture = .automatic
 
     #if DEBUG
     /// 取证用:`PRIMUSE_DEBUG_PLAYER_CONTROLS=music|audiobook|podcast|radio`(音乐可以接界面,
@@ -213,7 +214,9 @@ struct NowPlayingControlsEditorView: View {
                         PreviewSurfaceStrip(
                             surfaces: switchableSurfaces,
                             selection: previewSurfaceBinding,
-                            kindTitle: page.titleKey
+                            kindTitle: page.titleKey,
+                            showsPosturePicker: canvas.policy.shape == .foldable,
+                            posture: $previewPosture
                         ) {
                             showsActualSizePreview = true
                         }
@@ -221,6 +224,7 @@ struct NowPlayingControlsEditorView: View {
                 }
         }
         .nowPlayingPreviewWindowProbe($windowProbe)
+        .onChange(of: windowProbe.size) { _, _ in previewPosture = .automatic }
         .navigationTitle("player_style_editor_title")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -309,7 +313,12 @@ struct NowPlayingControlsEditorView: View {
 
     /// 此刻打开播放页时那块画布(普通 iPhone 按竖屏,iPhone Duo、iPad 按窗口此刻的样子)。
     private var previewCanvas: NowPlayingPreviewCanvas {
-        NowPlayingPreviewCanvas.current(verticalBar: verticalBarEdge, layoutDirection: layoutDirection, probe: windowProbe)
+        NowPlayingPreviewCanvas.current(
+            verticalBar: verticalBarEdge,
+            layoutDirection: layoutDirection,
+            probe: windowProbe,
+            posture: previewPosture
+        )
     }
 
     /// 最下面那一排放得下几颗(有声书、播客那排功能块也按这个数):普通 iPhone 按竖屏的屏宽,
@@ -1394,6 +1403,8 @@ private struct PreviewSurfaceStrip: View {
     let surfaces: [NowPlayingPreviewSurface]
     @Binding var selection: NowPlayingPreviewSurface
     let kindTitle: LocalizedStringKey
+    var showsPosturePicker = false
+    @Binding var posture: NowPlayingPreviewCanvasPolicy.DuoPosture
     let onActualSize: () -> Void
 
     var body: some View {
@@ -1427,6 +1438,27 @@ private struct PreviewSurfaceStrip: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity)
+            }
+            if showsPosturePicker {
+                Divider()
+                    .frame(height: 18)
+                    .padding(.horizontal, 2)
+                Menu {
+                    Picker(selection: $posture) {
+                        ForEach(NowPlayingPreviewCanvasPolicy.DuoPosture.allCases) { item in
+                            Label(item.titleKey, systemImage: item.symbol).tag(item)
+                        }
+                    } label: { EmptyView() }
+                } label: {
+                    Image(systemName: posture.symbol)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(posture == .automatic ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                        .frame(width: 32)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(posture.titleKey))
             }
             Divider()
                 .frame(height: 18)

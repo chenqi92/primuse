@@ -8852,3 +8852,11 @@
 "playlist_quick_add_more" = "其他播放清單…";
 "playlist_quick_added_format" = "已加入「%@」";
 "playlist_quick_add_failed_format" = "無法加入「%1$@」：%2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "目前形態";
+"duo_posture_outer_portrait" = "外螢幕直向";
+"duo_posture_outer_landscape" = "外螢幕橫向";
+"duo_posture_inner_landscape" = "內螢幕橫向";
+"duo_posture_inner_portrait" = "內螢幕直向";
+"duo_posture_tabletop" = "桌面半摺";

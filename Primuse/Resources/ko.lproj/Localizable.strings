@@ -8875,3 +8875,11 @@
 "playlist_quick_add_more" = "다른 재생 목록…";
 "playlist_quick_added_format" = "‘%@’에 추가했습니다";
 "playlist_quick_add_failed_format" = "‘%1$@’에 추가하지 못했습니다: %2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "현재 형태";
+"duo_posture_outer_portrait" = "커버 세로";
+"duo_posture_outer_landscape" = "커버 가로";
+"duo_posture_inner_landscape" = "펼침 가로";
+"duo_posture_inner_portrait" = "펼침 세로";
+"duo_posture_tabletop" = "테이블탑";

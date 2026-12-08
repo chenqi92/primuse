@@ -90,7 +90,8 @@ struct NowPlayingPreviewCanvas: Equatable {
     static func current(
         verticalBar: HorizontalEdge? = nil,
         layoutDirection: LayoutDirection = .leftToRight,
-        probe: NowPlayingPreviewWindowProbe = NowPlayingPreviewWindowProbe()
+        probe: NowPlayingPreviewWindowProbe = NowPlayingPreviewWindowProbe(),
+        posture: NowPlayingPreviewCanvasPolicy.DuoPosture = .automatic
     ) -> NowPlayingPreviewCanvas {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
@@ -117,8 +118,9 @@ struct NowPlayingPreviewCanvas: Equatable {
             verticalBar: verticalBar.map(NowPlayingBarToolColumnPolicy.Side.init),
             arrangementAvailable: PMArrangement.isAvailable,
             hasHorizontalFold: probe.hasHorizontalFold,
+            hasVerticalFold: probe.hasVerticalFold,
             fillsScreen: fillsScreen
-        ))
+        ), posture: posture)
         return NowPlayingPreviewCanvas(
             size: CGSize(width: policy.width, height: policy.height),
             topSafeArea: CGFloat(policy.safeArea.top),
@@ -126,8 +128,32 @@ struct NowPlayingPreviewCanvas: Equatable {
             isPhone: policy.isPhone,
             cornerRadius: CGFloat(policy.cornerRadius),
             policy: policy,
-            occlusions: policy.shape == .foldable ? probe.occlusions : []
+            occlusions: policy.shape == .foldable && policy.matchesLiveWindow ? probe.occlusions : []
         )
+    }
+}
+
+extension NowPlayingPreviewCanvasPolicy.DuoPosture {
+    var titleKey: LocalizedStringKey {
+        switch self {
+        case .automatic: "duo_posture_automatic"
+        case .outerPortrait: "duo_posture_outer_portrait"
+        case .outerLandscape: "duo_posture_outer_landscape"
+        case .innerLandscape: "duo_posture_inner_landscape"
+        case .innerPortrait: "duo_posture_inner_portrait"
+        case .tabletop: "duo_posture_tabletop"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .automatic: "rectangle.on.rectangle.angled"
+        case .outerPortrait: "iphone"
+        case .outerLandscape: "iphone.landscape"
+        case .innerLandscape: "rectangle.split.2x1"
+        case .innerPortrait: "rectangle.portrait"
+        case .tabletop: "rectangle.split.1x2"
+        }
     }
 }
 
@@ -153,6 +179,7 @@ struct NowPlayingPreviewWindowProbe: Equatable {
     var size: CGSize = .zero
     var occlusions: [OcclusionAvoidancePolicy.Region] = []
     var hasHorizontalFold = false
+    var hasVerticalFold = false
 }
 
 extension View {
@@ -161,6 +188,7 @@ extension View {
         background {
             GeometryReader { proxy in
                 let origin = proxy.frame(in: .global).origin
+                let divisions = PMReservedRegions.activeDivisions(in: proxy)
                 let value = NowPlayingPreviewWindowProbe(
                     size: proxy.size,
                     occlusions: PMReservedRegions.activeOcclusions(in: proxy).map {
@@ -171,7 +199,8 @@ extension View {
                             height: $0.height
                         )
                     },
-                    hasHorizontalFold: PMReservedRegions.activeDivisions(in: proxy).contains { $0.width > $0.height }
+                    hasHorizontalFold: divisions.contains { $0.width > $0.height },
+                    hasVerticalFold: divisions.contains { $0.height > $0.width }
                 )
                 Color.clear
                     .onChange(of: value, initial: true) { _, newValue in

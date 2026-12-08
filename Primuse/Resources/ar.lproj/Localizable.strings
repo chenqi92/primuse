@@ -8781,3 +8781,11 @@
 "playlist_quick_add_more" = "قوائم تشغيل أخرى…";
 "playlist_quick_added_format" = "تمت الإضافة إلى “%@”";
 "playlist_quick_add_failed_format" = "تعذّرت الإضافة إلى “%1$@”: %2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "الوضع الحالي";
+"duo_posture_outer_portrait" = "الشاشة الخارجية عموديًا";
+"duo_posture_outer_landscape" = "الشاشة الخارجية أفقيًا";
+"duo_posture_inner_landscape" = "الشاشة المفتوحة أفقيًا";
+"duo_posture_inner_portrait" = "الشاشة المفتوحة عموديًا";
+"duo_posture_tabletop" = "وضع الطاولة";

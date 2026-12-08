@@ -8781,3 +8781,11 @@
 "playlist_quick_add_more" = "Otras listas de reproducción…";
 "playlist_quick_added_format" = "Se agregó a “%@”";
 "playlist_quick_add_failed_format" = "No se pudo agregar a “%1$@”: %2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "Postura actual";
+"duo_posture_outer_portrait" = "Cubierta vertical";
+"duo_posture_outer_landscape" = "Cubierta horizontal";
+"duo_posture_inner_landscape" = "Desplegado horizontal";
+"duo_posture_inner_portrait" = "Desplegado vertical";
+"duo_posture_tabletop" = "Modo mesa";

@@ -8781,3 +8781,11 @@
 "playlist_quick_add_more" = "दूसरी प्लेलिस्ट…";
 "playlist_quick_added_format" = "“%@” में जोड़ा गया";
 "playlist_quick_add_failed_format" = "“%1$@” में नहीं जोड़ा जा सका: %2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "वर्तमान मुद्रा";
+"duo_posture_outer_portrait" = "कवर पोर्ट्रेट";
+"duo_posture_outer_landscape" = "कवर लैंडस्केप";
+"duo_posture_inner_landscape" = "अनफ़ोल्ड लैंडस्केप";
+"duo_posture_inner_portrait" = "अनफ़ोल्ड पोर्ट्रेट";
+"duo_posture_tabletop" = "टेबलटॉप";

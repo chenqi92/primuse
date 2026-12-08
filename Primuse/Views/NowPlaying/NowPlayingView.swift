@@ -3611,15 +3611,16 @@ struct NowPlayingView: View {
               !player.isMusicVideoPlaybackActive,
               landscapeMode == .none || landscapeMode == .standardLyrics
         else { return nil }
+        let folds = activeFolds(in: geo)
         // 桌面半折:折痕横在屏幕中间(上半屏立着、下半屏平放在桌上)。
-        if let fold = activeFolds(in: geo).first(where: { $0.width > $0.height }),
+        if let fold = folds.first(where: { $0.width > $0.height }),
            geo.size.height > geo.size.width {
             return .tabletop(foldMinY: CGFloat(fold.minY), foldMaxY: CGFloat(fold.maxY))
         }
         let canSplit = geo.size.width > geo.size.height
-        // 右栏收起时不留分栏:`ArrangementView` 次视图为空也照样占着半屏,播放器会停在左半边。
-        // 改走内屏不分栏时那副按内屏放大的横屏骨架,整屏排开;歌词、接下来播放键照旧打开右栏。
-        if canSplit && sidePaneHidden { return nil }
+        let hasVerticalFold = folds.contains { $0.height > $0.width }
+        // 右栏收起时不留分栏（书本竖向半折除外：始终沿折痕左右分栏，避免封面或控件跨折痕）。
+        if canSplit && sidePaneHidden && !hasVerticalFold { return nil }
         return .split(canSplit: canSplit)
     }
 
@@ -3673,7 +3674,8 @@ struct NowPlayingView: View {
     ) -> some View {
         switch arrangement {
         case .split(let canSplit):
-            let showsSidePane = canSplit && !sidePaneHidden && !isPlayerDormant
+            let hasVerticalFold = activeFolds(in: geo).contains { $0.height > $0.width }
+            let showsSidePane = canSplit && (hasVerticalFold || !sidePaneHidden) && !isPlayerDormant
             PMHorizontalArrangement {
                 GeometryReader { pane in
                     // 铺满封面伸过左栏外面让出的竖栏,画到屏幕边(右栏收着时两边都是)。

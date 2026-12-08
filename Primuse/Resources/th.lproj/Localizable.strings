@@ -8781,3 +8781,11 @@
 "playlist_quick_add_more" = "เพลย์ลิสต์อื่น…";
 "playlist_quick_added_format" = "เพิ่มไปยัง “%@” แล้ว";
 "playlist_quick_add_failed_format" = "เพิ่มไปยัง “%1$@” ไม่ได้: %2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "รูปแบบปัจจุบัน";
+"duo_posture_outer_portrait" = "จอนอกแนวตั้ง";
+"duo_posture_outer_landscape" = "จอนอกแนวนอน";
+"duo_posture_inner_landscape" = "กางจอแนวนอน";
+"duo_posture_inner_portrait" = "กางจอแนวตั้ง";
+"duo_posture_tabletop" = "โหมดวางโต๊ะ";
