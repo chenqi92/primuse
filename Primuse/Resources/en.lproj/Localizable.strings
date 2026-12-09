@@ -4347,7 +4347,7 @@
 "library_quick_access_cover_circle" = "Uniform Circles";
 "library_quick_access_cover_square" = "Uniform Squares";
 "library_quick_access_cover_collage" = "Uniform Collages";
-"library_quick_access_cover_description" = "Applies to Favorites in Home and Library. Default keeps existing styles. Uniform styles use song artwork for Liked Songs; collages repeat available images to fill four tiles.";
+"library_quick_access_cover_description" = "Applies to Favorites in Home and Library. Default keeps existing styles. Uniform styles use song artwork for Liked Songs; single albums and items with fewer than four distinct covers show a single cover.";
 
 "playback_error_local_audio" = "This audio file could not be decoded. It may be damaged or use an unsupported encoding.";
 "apple_music_subscription_check_failed" = "Apple Music playback access could not be verified. Check your connection and try again.";

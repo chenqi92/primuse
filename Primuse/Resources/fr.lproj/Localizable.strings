@@ -4569,7 +4569,7 @@
 "library_quick_access_cover_circle" = "Cercles uniformes";
 "library_quick_access_cover_square" = "Carrés uniformes";
 "library_quick_access_cover_collage" = "Collages uniformes";
-"library_quick_access_cover_description" = "S’applique aux favoris de l’accueil et de la bibliothèque. Le style par défaut conserve l’apparence actuelle. Les styles uniformes utilisent des pochettes pour les titres aimés ; les collages répètent les images disponibles pour remplir quatre cases.";
+"library_quick_access_cover_description" = "S’applique aux favoris de l’accueil et de la bibliothèque. Le style par défaut conserve l’apparence actuelle. Les styles uniformes utilisent des pochettes pour les titres aimés ; les albums individuels et les éléments ayant moins de quatre pochettes distinctes affichent une seule pochette.";
 
 "playback_error_local_audio" = "Ce fichier audio n’a pas pu être décodé. Il est peut-être endommagé ou utilise un encodage non pris en charge.";
 "apple_music_subscription_check_failed" = "Impossible de vérifier les droits de lecture Apple Music. Vérifiez votre connexion, puis réessayez.";

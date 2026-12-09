@@ -4569,7 +4569,7 @@
 "library_quick_access_cover_circle" = "모두 원형";
 "library_quick_access_cover_square" = "모두 정사각형";
 "library_quick_access_cover_collage" = "모두 콜라주";
-"library_quick_access_cover_description" = "홈과 보관함의 즐겨찾기에 적용됩니다. 기본값은 기존 스타일을 유지합니다. 통일된 스타일은 좋아요 표시한 곡에 노래 이미지를 사용하며, 콜라주는 사용 가능한 이미지를 반복하여 네 칸을 채웁니다.";
+"library_quick_access_cover_description" = "홈과 보관함의 즐겨찾기에 적용됩니다. 기본값은 기존 스타일을 유지합니다. 통일된 스타일은 좋아요 표시한 곡에 노래 이미지를 사용하며, 단일 앨범과 서로 다른 커버가 네 장 미만인 항목은 단일 커버로 표시합니다.";
 
 "playback_error_local_audio" = "이 오디오 파일을 디코딩할 수 없습니다. 파일이 손상되었거나 지원하지 않는 인코딩을 사용했을 수 있습니다.";
 "apple_music_subscription_check_failed" = "Apple Music 재생 권한을 확인할 수 없습니다. 네트워크 연결을 확인한 후 다시 시도하세요.";

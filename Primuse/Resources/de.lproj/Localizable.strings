@@ -4569,7 +4569,7 @@
 "library_quick_access_cover_circle" = "Einheitlich rund";
 "library_quick_access_cover_square" = "Einheitlich quadratisch";
 "library_quick_access_cover_collage" = "Einheitliche Collagen";
-"library_quick_access_cover_description" = "Gilt für die Favoriten auf der Startseite und in der Mediathek. Standard behält die bisherigen Stile bei. Einheitliche Stile verwenden Songcover für Lieblingstitel; Collagen wiederholen verfügbare Bilder für vier Kacheln.";
+"library_quick_access_cover_description" = "Gilt für die Favoriten auf der Startseite und in der Mediathek. Standard behält die bisherigen Stile bei. Einheitliche Stile verwenden Songcover für Lieblingstitel; einzelne Alben und Einträge mit weniger als vier verschiedenen Covern zeigen ein einzelnes Cover.";
 
 "playback_error_local_audio" = "Diese Audiodatei konnte nicht dekodiert werden. Sie ist möglicherweise beschädigt oder verwendet eine nicht unterstützte Kodierung.";
 "apple_music_subscription_check_failed" = "Die Wiedergabeberechtigung für Apple Music konnte nicht geprüft werden. Prüfe deine Verbindung und versuche es erneut.";

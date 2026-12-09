@@ -4475,7 +4475,7 @@
 "library_quick_access_cover_circle" = "Círculos uniformes";
 "library_quick_access_cover_square" = "Quadrados uniformes";
 "library_quick_access_cover_collage" = "Colagens uniformes";
-"library_quick_access_cover_description" = "Aplica-se aos favoritos no Início e na Biblioteca. O padrão mantém os estilos atuais. Os estilos uniformes usam capas de músicas nas curtidas; as colagens repetem as imagens disponíveis para preencher quatro espaços.";
+"library_quick_access_cover_description" = "Aplica-se aos favoritos no Início e na Biblioteca. O padrão mantém os estilos atuais. Os estilos uniformes usam capas de músicas nas curtidas; álbuns individuais e itens com menos de quatro capas distintas mostram uma única capa.";
 
 "playback_error_local_audio" = "Não foi possível decodificar este arquivo de áudio. Ele pode estar danificado ou usar uma codificação incompatível.";
 "apple_music_subscription_check_failed" = "Não foi possível verificar a permissão de reprodução do Apple Music. Verifique a conexão e tente novamente.";

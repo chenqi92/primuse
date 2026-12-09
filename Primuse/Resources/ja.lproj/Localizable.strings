@@ -4570,7 +4570,7 @@
 "library_quick_access_cover_circle" = "すべて円形";
 "library_quick_access_cover_square" = "すべて正方形";
 "library_quick_access_cover_collage" = "すべてコラージュ";
-"library_quick_access_cover_description" = "ホームとライブラリのお気に入りに適用します。デフォルトは現在のスタイルを維持します。統一スタイルでは「好きな曲」に曲の画像を使用し、コラージュは画像を繰り返して4枠を埋めます。";
+"library_quick_access_cover_description" = "ホームとライブラリのお気に入りに適用します。デフォルトは現在のスタイルを維持します。統一スタイルでは「好きな曲」に曲の画像を使用し、単一のアルバムや異なる画像が4枚未満の項目は1枚の画像で表示します。";
 
 "playback_error_local_audio" = "この音声ファイルをデコードできませんでした。ファイルが破損しているか、非対応のエンコードが使用されている可能性があります。";
 "apple_music_subscription_check_failed" = "Apple Music の再生権限を確認できませんでした。ネットワーク接続を確認して、もう一度お試しください。";

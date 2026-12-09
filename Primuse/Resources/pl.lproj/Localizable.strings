@@ -4475,7 +4475,7 @@
 "library_quick_access_cover_circle" = "Wszystkie okrągłe";
 "library_quick_access_cover_square" = "Wszystkie kwadratowe";
 "library_quick_access_cover_collage" = "Wszystkie kolaże";
-"library_quick_access_cover_description" = "Dotyczy ulubionych na stronie głównej i w bibliotece. Styl domyślny zachowuje obecny wygląd. Jednolite style używają okładek utworów dla polubionych utworów; kolaże powtarzają dostępne obrazy, aby wypełnić cztery pola.";
+"library_quick_access_cover_description" = "Dotyczy ulubionych na stronie głównej i w bibliotece. Styl domyślny zachowuje obecny wygląd. Jednolite style używają okładek utworów dla polubionych utworów; pojedyncze albumy oraz elementy z mniej niż czterema różnymi okładkami wyświetlają jedną okładkę.";
 
 "playback_error_local_audio" = "Nie udało się zdekodować tego pliku audio. Może być uszkodzony lub używać nieobsługiwanego kodowania.";
 "apple_music_subscription_check_failed" = "Nie udało się zweryfikować uprawnień do odtwarzania Apple Music. Sprawdź połączenie i spróbuj ponownie.";

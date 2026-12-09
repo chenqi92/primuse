@@ -4559,7 +4559,7 @@
 "library_quick_access_cover_circle" = "統一圓形";
 "library_quick_access_cover_square" = "統一方形";
 "library_quick_access_cover_collage" = "統一多圖合併";
-"library_quick_access_cover_description" = "套用至首頁和資料庫的收藏。預設保留現有樣式；統一樣式會為「我喜歡的」使用歌曲封面，多圖不足四張時重複補齊。";
+"library_quick_access_cover_description" = "套用至首頁和資料庫的收藏。預設保留現有樣式；統一樣式會為「我喜歡的」使用歌曲封面，單張專輯與不足四張不同封面時顯示單張封面。";
 
 "playback_error_local_audio" = "無法解碼此音訊檔案，檔案可能已損壞或使用不支援的編碼。";
 "apple_music_subscription_check_failed" = "暫時無法確認 Apple Music 播放權限。請檢查網路後再試。";

@@ -4475,7 +4475,7 @@
 "library_quick_access_cover_circle" = "Tümü yuvarlak";
 "library_quick_access_cover_square" = "Tümü kare";
 "library_quick_access_cover_collage" = "Tümü kolaj";
-"library_quick_access_cover_description" = "Ana Sayfa ve Arşivdeki Favorilere uygulanır. Varsayılan, mevcut stilleri korur. Tek tip stiller beğenilen şarkılar için şarkı görsellerini kullanır; kolajlar dört kutuyu doldurmak için mevcut görselleri tekrarlar.";
+"library_quick_access_cover_description" = "Ana Sayfa ve Arşivdeki Favorilere uygulanır. Varsayılan, mevcut stilleri korur. Tek tip stiller beğenilen şarkılar için şarkı görsellerini kullanır; tekli albümler ve dört farklı kapaktan azına sahip öğeler tek kapak gösterir.";
 
 "playback_error_local_audio" = "Bu ses dosyasının kodu çözülemedi. Dosya bozuk olabilir veya desteklenmeyen bir kodlama kullanıyor olabilir.";
 "apple_music_subscription_check_failed" = "Apple Music çalma izni doğrulanamadı. Bağlantınızı kontrol edip tekrar deneyin.";

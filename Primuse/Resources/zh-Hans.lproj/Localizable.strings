@@ -4675,7 +4675,7 @@
 "library_quick_access_cover_circle" = "统一圆形";
 "library_quick_access_cover_square" = "统一方形";
 "library_quick_access_cover_collage" = "统一多图合并";
-"library_quick_access_cover_description" = "应用于首页和资料库的收藏。默认保留现有样式；统一样式会为“我喜欢的”使用歌曲封面，多图不足四张时重复补齐。";
+"library_quick_access_cover_description" = "应用于首页和资料库的收藏。默认保留现有样式；统一样式会为“我喜欢的”使用歌曲封面，单张专辑和不足四张不同封面时显示单张封面。";
 
 "playback_error_local_audio" = "无法解码此音频文件，文件可能已损坏或使用了不支持的编码。";
 "apple_music_subscription_check_failed" = "暂时无法确认 Apple Music 播放权限。请检查网络后重试。";
