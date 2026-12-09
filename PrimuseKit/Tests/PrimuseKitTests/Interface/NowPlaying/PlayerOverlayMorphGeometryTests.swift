@@ -94,4 +94,39 @@ struct PlayerOverlayMorphGeometryTests {
     private func screenRadius(_ geometry: PlayerOverlayMorphGeometry) -> CGFloat {
         geometry.cornerRadius * geometry.transform.a
     }
+
+    @Test("Full-width legacy mini-player bar rises as a top-rounded sheet with backdrop depth")
+    func fullWidthBarSheetMorph() {
+        let fullBar = CGRect(x: 0, y: 705, width: 390, height: 56)
+        #expect(PlayerOverlayMorphGeometry.isFullWidthBar(capsule: fullBar, container: container))
+        #expect(!PlayerOverlayMorphGeometry.isFullWidthBar(capsule: capsule, container: container))
+
+        let collapsed = PlayerOverlayMorphGeometry(progress: 0, offset: .zero, capsule: fullBar, container: container)
+        #expect(collapsed.cornerRadius == 0)
+        #expect(collapsed.roundsTopCornersOnly)
+        #expect(collapsed.overallOpacity == 0)
+        #expect(collapsed.backdropOpacity == 0)
+
+        let mid = PlayerOverlayMorphGeometry(progress: 0.45, offset: .zero, capsule: fullBar, container: container)
+        #expect(mid.roundsTopCornersOnly)
+        #expect(mid.cornerRadius >= 30)
+        #expect(mid.transform.ty + mid.clipHeight >= container.height - 0.5)
+        #expect(mid.contentOpacity > 0.99)
+        #expect(mid.contentScale > 0.94 && mid.contentScale < 1.0)
+        #expect(mid.backdropOpacity > 0.05)
+
+        let settled = PlayerOverlayMorphGeometry(progress: 1, offset: .zero, capsule: fullBar, container: container)
+        #expect(settled.cornerRadius == 0)
+        #expect(settled.contentScale == 1)
+        #expect(settled.coversContainerOpaque)
+        #expect(settled.backdropOpacity == 0)
+
+        let dragOffset = CGSize(width: 0, height: 60)
+        var previous = PlayerOverlayMorphGeometry(progress: 1, offset: dragOffset, capsule: fullBar, container: container)
+        for progress in stride(from: 0.999, through: 0.85, by: -0.001) {
+            let current = PlayerOverlayMorphGeometry(progress: progress, offset: dragOffset, capsule: fullBar, container: container)
+            #expect(abs(screenRadius(current) - screenRadius(previous)) < 2)
+            previous = current
+        }
+    }
 }

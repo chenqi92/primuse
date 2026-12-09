@@ -3119,6 +3119,9 @@ struct PlayerOverlay: View {
                 }
             )
                 .equatable(),
+                motion: motion,
+                capsule: capsuleRect(in: geometry),
+                containerSize: geometry.size,
                 isShowing: presentationPhase != .dormant,
                 prefersLightStatusBar: usesDarkPlayer && systemColorScheme == .light && presentationPhase == .visible,
                 isInteractive: PlayerOverlayCoveragePolicy.isSurfaceInteractive(
@@ -3126,34 +3129,13 @@ struct PlayerOverlay: View {
                 ),
                 coversUnderlyingContent: coversUnderlying
             )
-                // 「播放页始终用深色」(#313):只给播放页这一层换成深色,底下的 App 不跟着变。
-                // 状态栏白字由 `PlayerRenderHostController` 在同一主窗口内驱动,不抢下层状态栏归属。
                 .environment(\.colorScheme, usesDarkPlayer ? .dark : systemColorScheme)
-                // 全屏文稿等页面「跟随系统」时看这个:播放页上面那行可能已把 colorScheme 换成深色。
                 .environment(\.appColorScheme, systemColorScheme)
-                // 播放页里弹出的页面据此整页换成深色(`playerPresentationColorScheme`),不然白字压在浅色底上。
                 .environment(\.playerForcesDarkAppearance, usesDarkPlayer)
                 .frame(width: geometry.size.width, height: geometry.size.height)
-                // Keep eagerly decoded artwork and its shadow inside the same
-                // off-screen presentation surface as the rest of the player.
-                .clipped()
-                // Move the live player as one presentation layer. Without this,
-                // image-backed descendants can commit at their final position
-                // while the background is still entering from the bottom.
-                .compositingGroup()
-                // 合成组只管绘制，入场位移仍会逐个传到子视图：进度时间、播放键这类挂着
-                // 自己动画的零件，在第一首歌刚起播、秒数正变的那次展开里会换用自己的弹簧抢先到位。
-                // 几何组让位移只作用在整页上，子视图的动画只管它们自己的变化。
-                .geometryGroup()
-                .modifier(PlayerOverlayOffsetModifier(
-                    motion: motion,
-                    capsule: capsuleRect(in: geometry),
-                    containerSize: geometry.size,
-                    cardFill: Color(uiColor: .secondarySystemBackground)
-                ))
-                // 整屏尺寸（含安全区），横滑收起的距离按它算；只在转屏、换窗口大小时变。
                 .onChange(of: geometry.size, initial: true) { _, size in
                     motion.containerSize = size
+                    motion.capsule = capsuleRect(in: geometry)
                 }
         }
         .ignoresSafeArea()
@@ -3279,19 +3261,18 @@ struct PlayerOverlay: View {
             }
             guard !Task.isCancelled, isPresented else { return }
             capsuleFrame = NowPlayingCapsuleGeometry.shared.frameInWindow()
+            if let capsuleFrame { motion.capsule = capsuleFrame }
             presentationPhase = .visible
             if reduceMotion {
                 motion.setOffset(.zero)
                 motion.setProgress(1)
                 completeEntranceIfPossible()
             } else {
+                let spring = activeEntranceSpring
                 if motion.offset != .zero {
-                    motion.animateOffset(to: .zero, spring: Self.entranceSpring)
+                    motion.animateOffset(to: .zero, spring: spring)
                 }
-                // 从迷你条胶囊长成整页，带一点回弹：冲过头时卡片略大于屏幕，不会露出下面的界面。
-                // 动作完全停住才放行歌词这些推迟的活：落定那一下要整页重算，放在回弹尾巴上就是
-                // 一次看得见的顿挫。大封面不靠这里，迷你条状态下已经预先解码好了。
-                motion.animateProgress(to: 1, spring: Self.entranceSpring) {
+                motion.animateProgress(to: 1, spring: spring) {
                     completeEntranceIfPossible()
                 }
             }
@@ -3319,6 +3300,8 @@ struct PlayerOverlay: View {
     }
 
     private func syncCoverageState() {
+        // 收起动画进行中不提前唤醒首页环境与后台推荐刷新，避免收起首帧掉帧；待进入休眠再一次性释放。
+        if dismissalState.isDismissing { return }
         let covered = coversUnderlying
         if isCoveringContent != covered { isCoveringContent = covered }
     }
@@ -3402,29 +3385,30 @@ struct PlayerOverlay: View {
         }
 
         if phase == .dismissingDown, let frame = NowPlayingCapsuleGeometry.shared.frameInWindow() {
-            // 转过屏、换过版面后胶囊不在原处了，收的时候按它现在的位置。
             capsuleFrame = frame
+            motion.capsule = frame
         }
+        let usesFullWidthSheet = usesFullWidthBarGeometry
+        let spring = usesFullWidthSheet ? Self.fullWidthDismissalSpring : Self.dismissalSpring
         presentationPhase = phase
         syncCoverageState()
         switch phase {
         case .dismissingDown:
-            // 收进胶囊时从松手那个位置缩过去，拖动位移不归零。
-            motion.animateProgress(to: 0, spring: Self.dismissalSpring)
+            motion.animateProgress(to: 0, spring: spring)
         case .dismissingLeading:
-            // 横滑收起是整页平移出去。
             let direction: CGFloat = layoutDirection == .rightToLeft ? -1 : 1
             let travel = max(motion.containerSize.width, motion.containerSize.height) + 1
-            motion.animateOffset(to: CGSize(width: travel * direction, height: 0), spring: Self.dismissalSpring)
+            motion.animateOffset(to: CGSize(width: travel * direction, height: 0), spring: spring)
         case .dormant, .staging, .visible:
             break
         }
         dismissalTask = Task { @MainActor in
             do {
-                // 约 0.24 秒时整页已经缩到胶囊上，迷你条在这时接住它。
-                try await Task.sleep(for: .milliseconds(240))
+                let landMs = usesFullWidthSheet ? 200 : 240
+                let settleMs = usesFullWidthSheet ? 160 : 220
+                try await Task.sleep(for: .milliseconds(landMs))
                 if phase == .dismissingDown { NowPlayingCollapseSignal.shared.landed() }
-                try await Task.sleep(for: .milliseconds(220))
+                try await Task.sleep(for: .milliseconds(settleMs))
             } catch {
                 return
             }
@@ -3432,10 +3416,20 @@ struct PlayerOverlay: View {
         }
     }
 
-    /// 和收起同一组参数：约 0.35 秒就停在离终点几个点以内，冲过头不到 3pt。回弹大了铺满之后
-    /// 整页还要往下溜一截才停，时长拉长了收尾又会慢慢往上爬。
+    private var usesFullWidthBarGeometry: Bool {
+        guard let capsuleFrame, motion.containerSize.width > 0 else { return false }
+        return PlayerOverlayMorphGeometry.isFullWidthBar(capsule: capsuleFrame, container: motion.containerSize)
+    }
+
+    private var activeEntranceSpring: Spring {
+        usesFullWidthBarGeometry ? Self.fullWidthEntranceSpring : Self.entranceSpring
+    }
+
     private static let entranceSpring = Spring(duration: 0.42, bounce: 0.12)
     private static let dismissalSpring = Spring(duration: 0.42, bounce: 0.12)
+    /// 全宽底栏抽屉（iOS 18 标准标签栏）：临界阻尼无越界回溜，起落干脆顺滑。
+    private static let fullWidthEntranceSpring = Spring(duration: 0.36, bounce: 0.0)
+    private static let fullWidthDismissalSpring = Spring(duration: 0.34, bounce: 0.0)
     private static let verticalSnapBackSpring = Spring(duration: 0.42, bounce: 0.3)
 
     private func completeDismissal(generation: UInt64) {
@@ -3540,277 +3534,6 @@ private struct PlayerOverlayContent: View, @MainActor Equatable {
         )
         // 收进休眠(第一次停稳过、现在不是展示面)时告诉里面自己走钟的零件停下(#322)。
         .environment(\.playerSurfaceIsAwake, isPresentationActive || !isPresentationSettled)
-    }
-}
-
-/// 播放页变形的进度与位移。
-///
-/// 展开、收起、横滑收起和拉回都不走 withAnimation：SwiftUI 只有版面上的位置、尺寸动得够快时
-/// 才向显示链接要 80/120Hz，动画这种自定义进度、变换、透明度一律用默认帧率范围，iPhone 上就是
-/// 60Hz，开不开低电量模式看着一样（iOS 26.5 / 27 的 SwiftUICore：AnimatorState 的帧间隔只取自
-/// Transaction 里不公开的字段，没设就是默认）。这里自己开一个要 80–120Hz 的 CADisplayLink，
-/// 按 SwiftUI 同一条 `Spring` 曲线逐帧写值；换目标时从当前的值和速度接着走。手指拖动直接写位移。
-@MainActor
-@Observable
-private final class PlayerOverlayMotion {
-    /// 0 = 缩在迷你条胶囊里, 1 = 铺满全屏。
-    private(set) var progress: CGFloat = 0
-    /// 拖动、横滑收起的整页平移。
-    private(set) var offset = CGSize.zero
-    /// 横滑收起要移出去的距离按它算。
-    @ObservationIgnored var containerSize = CGSize.zero
-
-    @ObservationIgnored private var progressRun: PlayerOverlayMotionRun<CGFloat>?
-    @ObservationIgnored private var offsetRun: PlayerOverlayMotionRun<AnimatablePair<CGFloat, CGFloat>>?
-    @ObservationIgnored private var link: CADisplayLink?
-    /// 最近一帧的显示时刻；中途换目标时按这一刻的速度接着走。
-    @ObservationIgnored private var lastFrameTime: CFTimeInterval?
-    #if DEBUG
-    @ObservationIgnored private var linkStats: (start: CFTimeInterval, frames: Int)?
-    #endif
-
-    func setProgress(_ value: CGFloat) {
-        progressRun = nil
-        progress = value
-        stopLinkIfIdle()
-    }
-
-    func setOffset(_ value: CGSize) {
-        offsetRun = nil
-        offset = value
-        stopLinkIfIdle()
-    }
-
-    /// 停稳后调 `completion`；被新的目标接走时不调。离终点不到 0.001 算到位，和变形几何
-    /// 把进度差 0.001 以内当作铺满是同一条线。
-    func animateProgress(to target: CGFloat, spring: Spring, completion: (@MainActor () -> Void)? = nil) {
-        progressRun = PlayerOverlayMotionRun(
-            from: progress,
-            to: target,
-            initialVelocity: lastFrameTime.flatMap { progressRun?.velocity(at: $0) } ?? 0,
-            spring: spring,
-            valueEpsilon: 0.001,
-            velocityEpsilon: 0.05,
-            completion: completion
-        )
-        startLink()
-    }
-
-    func animateOffset(to target: CGSize, spring: Spring) {
-        offsetRun = PlayerOverlayMotionRun(
-            from: offset.animatableData,
-            to: target.animatableData,
-            initialVelocity: lastFrameTime.flatMap { offsetRun?.velocity(at: $0) } ?? .zero,
-            spring: spring,
-            valueEpsilon: 0.25,
-            velocityEpsilon: 5,
-            completion: nil
-        )
-        startLink()
-    }
-
-    /// 播放页拿掉时停掉链接，未完成的回调不再调。
-    func stop() {
-        progressRun = nil
-        offsetRun = nil
-        stopLinkIfIdle()
-    }
-
-    fileprivate func advance(_ link: CADisplayLink) {
-        let time = link.targetTimestamp
-        lastFrameTime = time
-        #if DEBUG
-        if let stats = linkStats { linkStats = (stats.start, stats.frames + 1) }
-        #endif
-        var completions: [@MainActor () -> Void] = []
-        if var run = progressRun {
-            // 第一帧从上一次上屏的时刻起算，挂载那一下慢了也不会跳过开头。
-            if run.startTime == nil { run.startTime = link.timestamp }
-            let sample = run.sample(at: time)
-            if sample.isSettled {
-                progress = run.target
-                progressRun = nil
-                if let completion = run.completion { completions.append(completion) }
-            } else {
-                progress = sample.value
-                progressRun = run
-            }
-        }
-        if var run = offsetRun {
-            if run.startTime == nil { run.startTime = link.timestamp }
-            let sample = run.sample(at: time)
-            let value = sample.isSettled ? run.target : sample.value
-            offset = CGSize(width: value.first, height: value.second)
-            offsetRun = sample.isSettled ? nil : run
-        }
-        stopLinkIfIdle()
-        completions.forEach { $0() }
-    }
-
-    private func startLink() {
-        guard link == nil else { return }
-        let link = CADisplayLink(target: PlayerOverlayDisplayLinkTarget(motion: self), selector: #selector(PlayerOverlayDisplayLinkTarget.tick(_:)))
-        // Info.plist 已开 CADisableMinimumFrameDurationOnPhone；低电量、发热时系统自己往下压。
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
-        link.add(to: .main, forMode: .common)
-        self.link = link
-        #if DEBUG
-        linkStats = (CACurrentMediaTime(), 0)
-        #endif
-    }
-
-    private func stopLinkIfIdle() {
-        guard progressRun == nil, offsetRun == nil, let link else { return }
-        link.invalidate()
-        self.link = nil
-        lastFrameTime = nil
-        #if DEBUG
-        // 诊断模式下记一行实际帧率，真机上对照低电量模式开关。
-        if let stats = linkStats, FrameHitchMonitor.shared.isRunning {
-            let elapsed = CACurrentMediaTime() - stats.start
-            if elapsed > 0.1 {
-                plog(String(format: "🩺 player motion %.0f fps (%d frames / %.2fs)", Double(stats.frames) / elapsed, stats.frames, elapsed))
-            }
-        }
-        linkStats = nil
-        #endif
-    }
-}
-
-/// 一段弹簧：从 `from` 走到 `from + delta`，`startTime` 在第一帧上填。
-///
-/// 离终点与速度都小于阈值就算停稳。`Spring.settlingDuration` 把速度也压到同一个阈值，
-/// 进度上要多等约 0.25 秒，停稳才放行的歌词、大图跟着晚到；它只当兜底的上限。
-private struct PlayerOverlayMotionRun<Value: VectorArithmetic> {
-    let spring: Spring
-    let from: Value
-    let delta: Value
-    let initialVelocity: Value
-    let valueEpsilon: Double
-    let velocityEpsilon: Double
-    let maximumDuration: TimeInterval
-    let completion: (@MainActor () -> Void)?
-    var startTime: CFTimeInterval?
-
-    init(
-        from: Value,
-        to target: Value,
-        initialVelocity: Value,
-        spring: Spring,
-        valueEpsilon: Double,
-        velocityEpsilon: Double,
-        completion: (@MainActor () -> Void)?
-    ) {
-        self.spring = spring
-        self.from = from
-        self.delta = target - from
-        self.initialVelocity = initialVelocity
-        self.valueEpsilon = valueEpsilon
-        self.velocityEpsilon = velocityEpsilon
-        self.maximumDuration = spring.settlingDuration(target: delta, initialVelocity: initialVelocity, epsilon: valueEpsilon)
-        self.completion = completion
-    }
-
-    var target: Value { from + delta }
-
-    func sample(at time: CFTimeInterval) -> (value: Value, isSettled: Bool) {
-        let elapsed = elapsed(at: time)
-        let travelled = spring.value(target: delta, initialVelocity: initialVelocity, time: elapsed)
-        let remaining = delta - travelled
-        let velocity = spring.velocity(target: delta, initialVelocity: initialVelocity, time: elapsed)
-        let isSettled = elapsed >= maximumDuration
-            || (remaining.magnitudeSquared < valueEpsilon * valueEpsilon
-                && velocity.magnitudeSquared < velocityEpsilon * velocityEpsilon)
-        return (from + travelled, isSettled)
-    }
-
-    func velocity(at time: CFTimeInterval) -> Value {
-        spring.velocity(target: delta, initialVelocity: initialVelocity, time: elapsed(at: time))
-    }
-
-    private func elapsed(at time: CFTimeInterval) -> TimeInterval {
-        startTime.map { max(0, time - $0) } ?? 0
-    }
-}
-
-/// CADisplayLink 强引用 target；经这层弱引用转发，播放页没了链接自己停。
-@MainActor
-private final class PlayerOverlayDisplayLinkTarget: NSObject {
-    weak var motion: PlayerOverlayMotion?
-
-    init(motion: PlayerOverlayMotion) {
-        self.motion = motion
-    }
-
-    @objc func tick(_ link: CADisplayLink) {
-        guard let motion else {
-            link.invalidate()
-            return
-        }
-        motion.advance(link)
-    }
-}
-
-/// 只有这里读变形进度与拖动位移, 所以每帧失效的是这个修饰符而不是整个播放页。
-private struct PlayerOverlayOffsetModifier: ViewModifier {
-    let motion: PlayerOverlayMotion
-    let capsule: CGRect
-    let containerSize: CGSize
-    let cardFill: Color
-
-    func body(content: Content) -> some View {
-        content.modifier(PlayerOverlayMorph(
-            progress: motion.progress,
-            offset: motion.offset,
-            capsule: capsule,
-            containerSize: containerSize,
-            cardFill: cardFill
-        ))
-    }
-}
-
-/// 播放页在全屏与迷你条胶囊之间变形：卡片四条边在两者之间插值，页面按卡片宽度等比缩放、
-/// 顶边对齐、超出卡片高度的部分裁掉；内容在中段淡出露出底卡，最后一小段整张淡掉，交给下面
-/// 真的胶囊。进度到 1 之后只剩平移（拖动、横滑收起）；往上越过停靠位置（下拉松手弹回）
-/// 改成以底边为锚的拉伸，底边不离开屏幕底。
-///
-/// 进度与位移由 `PlayerOverlayMotion` 逐帧给出，这里不做插值。每帧只重算这个修饰符的 body，
-/// 播放页本身不重建；所有分支都套同样几层修饰，结构不变，播放页的状态不会因为换分支被重置。
-private struct PlayerOverlayMorph: ViewModifier {
-    let progress: CGFloat
-    let offset: CGSize
-    let capsule: CGRect
-    let containerSize: CGSize
-    let cardFill: Color
-
-    func body(content: Content) -> some View {
-        let geometry = PlayerOverlayMorphGeometry(
-            progress: progress,
-            offset: offset,
-            capsule: capsule,
-            container: containerSize
-        )
-        content
-            .opacity(geometry.contentOpacity)
-            .background(cardFill.opacity(geometry.cardFillOpacity))
-            .clipShape(PlayerOverlayCardShape(
-                height: geometry.clipHeight,
-                cornerRadius: geometry.cornerRadius
-            ))
-            .transformEffect(geometry.transform)
-            .opacity(geometry.overallOpacity)
-    }
-}
-
-/// 顶边对齐、只保留 `height` 那么高的圆角矩形。
-private struct PlayerOverlayCardShape: Shape {
-    var height: CGFloat
-    var cornerRadius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let card = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(height, rect.height))
-        let radius = min(cornerRadius, card.height / 2, card.width / 2)
-        return Path(roundedRect: card, cornerRadius: max(radius, 0), style: .continuous)
     }
 }
 

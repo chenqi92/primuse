@@ -64,7 +64,6 @@ Primuse/Views/Components/PMToast.swift	PMToastPresenter	8
 Primuse/Views/Components/PMToast.swift	QueueReceiptSignal	2
 Primuse/Views/Components/ReplayGainInfoView.swift	ReplayGainAnalysisPresentation	4
 Primuse/Views/Components/ServerCatalogRefreshFeedback.swift	HomePullToOverviewState	3
-Primuse/Views/ContentView.swift	PlayerOverlayMotion	8
 Primuse/Views/Home/HomeFoldersSection.swift	HomeFolderCacheAction	2
 Primuse/Views/Home/HomeForYouSection.swift	HomeForYouAIFeed	13
 Primuse/Views/Home/HomeHeroCardAppearance.swift	HomeHeroCardAppearanceStore	3
