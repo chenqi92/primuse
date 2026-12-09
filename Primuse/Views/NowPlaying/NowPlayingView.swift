@@ -20941,34 +20941,31 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 : isPastRow(index)
                     ? appearance.primary.opacity(appearance.pastLyricOpacity * 0.72)
                     : appearance.primary.opacity(appearance.futureLyricOpacity * 0.72))
-        if item.isWordLevel, highlightsWords {
-            let companionLine = item.lyricLine(for: parent, slot: slot)
-            let animatesWords = shouldRenderWordTimeline(
-                line: companionLine,
-                index: index,
-                isActive: isActive,
-                dimmedByAmbient: dimmedByAmbient
-            )
-            let usesLiveTimeline = animatesWords && visualActivityPolicy.shouldRunWordTimeline
+        if item.isWordLevel, highlightsWords,
+           case let companionLine = item.lyricLine(for: parent, slot: slot),
+           shouldRenderWordTimeline(
+               line: companionLine,
+               index: index,
+               isActive: isActive,
+               dimmedByAmbient: dimmedByAmbient
+           ) {
+            let usesLiveTimeline = visualActivityPolicy.shouldRunWordTimeline
             let fixedPlaybackTime = usesLiveTimeline
                 ? timelineTime
                 : (timelineTime ?? visualPlaybackTime)
-            let inactiveColor: Color = (dimmedByAmbient || isActive)
-                ? appearance.primary.opacity(appearance.inactiveSyllableOpacity * 0.72)
-                : staticColor
             KaraokeLineView(
                 line: companionLine,
                 isDuet: isDuetLyrics,
                 fontSize: fontSize,
                 weight: .medium,
                 activeStyle: AnyShapeStyle(staticColor),
-                inactiveColor: inactiveColor,
+                inactiveColor: staticColor.opacity(0.62),
                 textAlignment: textAlignment,
                 writingDirection: lyricsWritingDirection,
                 timeAt: { date in player.interpolatedTime(at: date) },
                 fixedTime: fixedPlaybackTime,
                 isPlaybackActive: usesLiveTimeline,
-                isAnimationEnabled: animatesWords,
+                isAnimationEnabled: true,
                 animatesSyllableBounce: false,
                 isolatesAnimatedProgressFromLayout: true,
                 minimumProgressInterval: isSpokenWordTranscript ? Self.spokenWordProgressInterval : nil,

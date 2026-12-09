@@ -1882,48 +1882,47 @@ public enum LyricBilingualPairingPolicy {
         }
     }
 
-    /// Older caches may already have paired most of a document while leaving
-    /// mixed-script rows separate. Those established pairs still provide the
-    /// document structure needed to recognize a single remaining cluster.
+    /// Older caches may have paired only part of a document or stored unpaired LRC/OpenSubsonic rows.
     public static func normalizingCachedLines(_ cached: [LyricLine]) -> [LyricLine] {
-        let lines = LyricWordTimedReadingPolicy.removingPlaceholderRows(from: cached)
-        // LRC inference must not reinterpret authored TTML/subtitle boundaries,
-        // language fields, readings, or voice structure during cache loading.
+        var lines = LyricWordTimedReadingPolicy.removingPlaceholderRows(from: cached)
+        // LRC inference must not reinterpret authored TTML/subtitle boundaries, language fields, readings, or voices.
         guard lines.allSatisfy({ line in
             !line.documentIsLocalOverride
-                && line.endTimestamp == nil
-                && line.languageCode == nil
-                && line.romanization == nil
-                && line.voice == .primary
-                && line.background?.isEmpty != false
+                && (line.endTimestamp == nil || line.syllables?.isEmpty == false)
+                && line.languageCode == nil && line.romanization == nil
+                && line.voice == .primary && line.background?.isEmpty != false
                 && line.syllables?.contains(where: { $0.languageCode != nil }) != true
                 && line.allManualTranslations.allSatisfy { $0.source == .bilingualLRC }
         }) else { return lines }
+        let docSource = LyricsDocumentSource.of(lines)
+        let isExternalLRCCache: Bool = switch docSource?.kind {
+        case .server, .embedded, .online: true
+        case .file: ["lrc", "elrc", nil].contains(docSource?.identifier?.lowercased())
+        default: false
+        }
         let evidence = lines.compactMap { line -> PairCandidate? in
             let translations = line.allManualTranslations
-            guard !translations.isEmpty,
-                  translations.allSatisfy({ $0.source == .bilingualLRC }) else { return nil }
-            var source = line
-            source.manualTranslation = nil
-            source.alternateManualTranslations = []
-            let rows = [source] + translations.map {
-                LyricLine(timestamp: line.timestamp, text: $0.text, isSynchronized: line.isSynchronized)
-            }
-            guard var candidate = makeCandidate(cluster: Array(rows.indices), in: rows) else {
-                return nil
-            }
-            // Evidence votes on structure but never replaces a stored row.
+            guard !translations.isEmpty, translations.allSatisfy({ $0.source == .bilingualLRC }) else { return nil }
+            var source = line; source.manualTranslation = nil; source.alternateManualTranslations = []
+            let rows = [source] + translations.map { LyricLine(timestamp: line.timestamp, text: $0.text, isSynchronized: line.isSynchronized) }
+            guard var candidate = makeCandidate(cluster: Array(rows.indices), in: rows) else { return nil }
             candidate.sourceIndex = -1
             return candidate
         }
-        // Literal source edits deliberately keep independent rows and carry no
-        // inferred pairs. Reinterpreting them would also change save fingerprints.
-        // 例外：旧版本把整句一个时间块的译文当成逐字行、没有配对就存进了缓存，
-        // 这种形态只能来自那次误判，照常重新配对。
-        // 旧版本也没把逐字起点对得上的读音行并进原文。
-        guard !evidence.isEmpty || containsLineTimedCompanion(lines)
+        // Literal editor buffers carry no external documentSource and keep independent rows so save fingerprints hold.
+        guard !evidence.isEmpty || isExternalLRCCache || containsLineTimedCompanion(lines)
             || LyricWordTimedReadingPolicy.containsUnpairedReading(in: lines) else { return lines }
-        return pair(lines, enabled: true, timestampTolerance: 0.002, storedEvidence: evidence)
+        if isExternalLRCCache, lines.allSatisfy(\.isSynchronized) {
+            let headMeta = lines.first?.metadataLines
+            lines = lines.enumerated().sorted {
+                $0.element.timestamp == $1.element.timestamp ? $0.offset < $1.offset : $0.element.timestamp < $1.element.timestamp
+            }.map(\.element)
+            if let docSource { lines = docSource.stamped(lines) }
+            if let headMeta, lines.first?.metadataLines == nil { lines[0].metadataLines = headMeta }
+        }
+        var paired = pair(lines, enabled: true, timestampTolerance: 0.002, storedEvidence: evidence)
+        if let docSource, LyricsDocumentSource.of(paired) == nil { paired = docSource.stamped(paired) }
+        return paired
     }
 
     private static func pair(
