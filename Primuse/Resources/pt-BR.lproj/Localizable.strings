@@ -1181,7 +1181,7 @@
 "delete_song_failed_title" = "Falha na exclusão";
 "delete_song_message" = "Quando a fonte suporta exclusão, o arquivo de música de origem será removido. Arquivos de capa/letras com o mesmo nome são removidos somente quando nenhuma outra música os utiliza e os caches locais são limpos.";
 "delete_entire_file" = "Excluir o arquivo inteiro";
-"cue_remove_track_from_device" = "Remover esta faixa deste dispositivo";
+"cue_remove_track_from_device" = "Remover faixa";
 "cue_remove_track_message" = "Apenas a faixa selecionada será removida. Você poderá restaurá-la na página da origem. O arquivo de áudio, o arquivo CUE e as outras faixas serão mantidos.";
 "delete_segment_file_count_message_format" = "Excluir permanentemente o arquivo de origem “%@” por inteiro? Faixas da biblioteca que usam esse arquivo: %lld. Nenhuma delas poderá ser reproduzida a partir desta origem.";
 "batch_delete_segment_files_count_format" = "Excluir permanentemente estes arquivos de origem? Faixas da biblioteca que usam esses arquivos: %lld. Nenhuma delas poderá ser reproduzida a partir desta origem, mesmo que não esteja selecionada.";
@@ -2130,7 +2130,7 @@
 "lyrics_editor_menu" = "Editar letras";
 "lyrics_export_menu" = "Exportar letra";
 "transcript_export_menu" = "Exportar transcrição";
-"lyrics_export_menu_item" = "Exportar letra ou transcrição";
+"lyrics_export_menu_item" = "Exportar letra";
 "lyrics_export_format_lrc" = "Letra LRC (com tempos)";
 "lyrics_export_format_srt" = "Legendas SRT";
 "lyrics_export_format_text" = "Texto simples";
@@ -2196,7 +2196,7 @@
 "lyrics_offset" = "Deslocamento das letras";
 "lyrics_offset_desc" = "Compensa a latência da saída de áudio (algumas centenas de ms no Bluetooth e cerca de 30 ms no alto-falante integrado). Se as letras aparecerem antes da voz, aumente o valor positivo; se aparecerem depois, diminua-o ou use um valor negativo.";
 "lyrics_offset_hint" = "Positivo = atraso";
-"lyrics_reload_from_source" = "Recarregar letras da origem";
+"lyrics_reload_from_source" = "Recarregar letra";
 "lyrics_settings_title" = "Ajustes de letras";
 "lyrics_source_reload_empty_kept" = "A origem de música não retornou letras. As letras atuais não foram alteradas.";
 "lyrics_source_reload_failed_kept" = "Não foi possível recarregar as letras da origem. As letras atuais não foram alteradas.";
@@ -3610,7 +3610,7 @@
 "silence_skipping_desc" = "As transições inteligentes analisam automaticamente os limites audíveis. Essas opções também ignoram o silêncio limite durante a reprodução normal. O modo de alta fidelidade deixa os limites de áudio inalterados.";
 "keep_albums_as_mastered" = "Manter álbuns como masterizados";
 "keep_albums_as_mastered_desc" = "Faixas consecutivas de um álbum tocam sem pausa e sem fade.";
-"saved_transition_menu" = "Salvar transição para a próxima música";
+"saved_transition_menu" = "Transição";
 "saved_transition_editor_title" = "Transição para a próxima música";
 "saved_transition_blend_start" = "A mixagem começa em";
 "saved_transition_before_end %@" = "%@ antes do fim desta música";
@@ -3977,7 +3977,7 @@
 "ssl_trust_unknown" = "Indisponível";
 "start_scrape" = "Iniciar";
 "start_similar_mix" = "Iniciar mix semelhante";
-"start_song_radio" = "Iniciar rádio de música";
+"start_song_radio" = "Rádio da música";
 "stats_active_days" = "Dias Ativos";
 "stats_all_time_total" = "Total de todos os tempos";
 "stats_clear_action" = "Limpar todo o histórico";
@@ -5150,11 +5150,11 @@
 "minutes_value_format" = "%lld min";
 "medley_title" = "Medley";
 "medley_start_queue" = "Tocar fila como medley";
-"medley_play_queue_format" = "Tocar como medley (%lld s)";
+"medley_play_queue_format" = "Medley (%lld s)";
 "medley_play_selection" = "Tocar como medley";
 "medley_segment_length" = "Duração por música";
 "medley_settings_footer" = "Um medley encontra o refrão de cada música — pelas linhas mais repetidas quando a letra é sincronizada, senão analisando o áudio —, entra com uma transição pouco antes e sai quando ele termina. Em Automática, cada trecho dura o mesmo que seu refrão. Não entra no histórico nem nos scrobbles.";
-"medley_continue_full" = "Ouvir esta música inteira";
+"medley_continue_full" = "Ouvir inteira";
 "medley_continue_full_short" = "Inteira";
 "medley_badge_format" = "Medley · %lld s cada";
 "medley_data_title" = "Você está usando dados móveis";
@@ -5166,7 +5166,7 @@
 "medley_segment_automatic" = "Automática (refrão inteiro)";
 "medley_prefers_playback_range" = "Preferir o intervalo de cada música";
 "medley_prefers_playback_range_hint" = "Quando uma música tem um intervalo de reprodução ativado, o medley toca exatamente esse intervalo em vez de procurar o refrão.";
-"medley_play_queue_automatic" = "Tocar como medley (refrões)";
+"medley_play_queue_automatic" = "Medley (refrões)";
 "medley_badge_automatic" = "Medley · refrões";
 "smart_nudge_section" = "Sugestões durante a reprodução";
 "smart_nudge_enabled" = "Mostrar sugestões";
@@ -6499,7 +6499,8 @@
 "player_controls_bar_position %lld" = "Fileira de baixo, botão %lld";
 "player_controls_bar_remove" = "Remover da fileira";
 "player_controls_bar_add_footer" = "Escolher um botão que já está em outro lugar o leva para o fim desta fileira e deixa o lugar anterior vazio.";
-"player_controls_action_like" = "Curtir";
+"player_controls_action_like" = "Curtir";"player_menu_unlike" = "Descurtir";
+
 "player_controls_action_lyrics" = "Letra";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "Só músicas da sua biblioteca podem ser marcadas com Não curti.";
@@ -8110,7 +8111,7 @@
 "artwork_apply_to_songs_kept_local_format" = "A nova capa não foi gravada nos arquivos de %d músicas; ela está salva só no Primuse.";
 "server_playlist_reorder_read_only" = "Esta playlist é inteligente ou pertence a outro usuário, então o servidor não permite mudar a ordem.";
 "server_playlist_reorder_changed" = "Esta playlist acabou de mudar no servidor. Agora ela mostra a versão mais recente; reordene de novo.";
-"transcript_reload_from_server" = "Recarregar transcrição do servidor";
+"transcript_reload_from_server" = "Recarregar transcrição";
 "transcript_server_reload_success" = "A transcrição foi carregada do servidor.";
 "transcript_server_reload_unchanged" = "A transcrição do servidor é igual à exibida.";
 "transcript_server_reload_unreadable" = "O servidor registra um arquivo de transcrição, mas não foi possível lê-lo (está vazio, tem formato não reconhecido ou passa de 32 MB). A transcrição atual não foi alterada.";

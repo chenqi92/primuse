@@ -618,7 +618,7 @@
 "disabled" = "Deaktiviert";
 "delete_song_message" = "Wenn die Quelle das Löschen unterstützt, wird die Titeldatei in der Quelle entfernt. Gleichnamige Cover-/Liedtextdateien werden nur entfernt, wenn kein anderer Titel sie verwendet, und lokale Caches werden geleert.";
 "delete_entire_file" = "Ganze Datei löschen";
-"cue_remove_track_from_device" = "Titel von diesem Gerät entfernen";
+"cue_remove_track_from_device" = "Titel entfernen";
 "cue_remove_track_message" = "Nur der ausgewählte Titel wird entfernt. Auf der Quellenseite kannst du ihn wiederherstellen. Die Audiodatei, die CUE-Datei und die anderen Titel bleiben erhalten.";
 "delete_segment_file_count_message_format" = "Die gesamte Quelldatei „%@“ endgültig löschen? Anzahl der Titel in deiner Mediathek, die diese Datei nutzen: %lld. Sie lassen sich dann aus dieser Quelle nicht mehr abspielen.";
 "batch_delete_segment_files_count_format" = "Diese Quelldateien endgültig löschen? Anzahl der betroffenen Titel in deiner Mediathek: %lld. Auch nicht ausgewählte Titel aus diesen Dateien lassen sich dann aus dieser Quelle nicht mehr abspielen.";
@@ -795,7 +795,7 @@
 "silence_skipping_desc" = "Intelligente Übergänge analysieren hörbare Grenzen automatisch. Diese Schalter überspringen Stille auch bei normaler Wiedergabe. Im High-Fidelity-Modus bleiben Audiogrenzen unverändert.";
 "keep_albums_as_mastered" = "Alben wie gemastert belassen";
 "keep_albums_as_mastered_desc" = "Aufeinanderfolgende Titel eines Albums laufen lückenlos, ohne Überblendung.";
-"saved_transition_menu" = "Übergang zum nächsten Titel speichern";
+"saved_transition_menu" = "Titelübergang";
 "saved_transition_editor_title" = "Übergang zum nächsten Titel";
 "saved_transition_blend_start" = "Überblendung beginnt bei";
 "saved_transition_before_end %@" = "%@ vor dem Ende dieses Titels";
@@ -1716,7 +1716,7 @@
 "home_edit_move_down" = "Nach unten";
 "home_settings_restore_all" = "Standardanordnung wiederherstellen";
 "home_settings_restore_all_message" = "Reihenfolge, Darstellung und Sichtbarkeit der Bereiche werden zurückgesetzt. Wenn du „Favoriten“ (deine gelikten Titel) aus den Favoriten entfernt hast, steht es wieder vorne; alle anderen Favoriten bleiben unverändert.";
-"start_song_radio" = "Titelradio starten";
+"start_song_radio" = "Titelradio";
 "start_similar_mix" = "Ähnlichen Mix starten";
 "similar_songs_empty" = "Noch keine ähnlichen Titel";
 "similar_songs_empty_desc" = "Füge Tags für Künstler, Album, Genre oder Jahr hinzu, damit Primuse passende Titel finden kann.";
@@ -3312,7 +3312,7 @@
 "lyrics_editor_menu" = "Songtext bearbeiten";
 "lyrics_export_menu" = "Songtext exportieren";
 "transcript_export_menu" = "Transkript exportieren";
-"lyrics_export_menu_item" = "Songtext oder Transkript exportieren";
+"lyrics_export_menu_item" = "Songtext exportieren";
 "lyrics_export_format_lrc" = "LRC-Songtext (mit Zeiten)";
 "lyrics_export_format_srt" = "SRT-Untertitel";
 "lyrics_export_format_text" = "Reiner Text";
@@ -4326,7 +4326,7 @@
 "minimal_radio_on_air" = "Live";
 
 // MARK: - Authoritative lyrics refresh
-"lyrics_reload_from_source" = "Liedtext aus Musikquelle neu laden";
+"lyrics_reload_from_source" = "Liedtext neu laden";
 "lyrics_source_reload_success" = "Der Liedtext wurde aus der Musikquelle aktualisiert.";
 "lyrics_source_reload_unchanged" = "Der Liedtext der Quelle stimmt bereits mit dem zwischengespeicherten Liedtext überein.";
 "lyrics_source_reload_empty_kept" = "Die Musikquelle hat keinen Liedtext zurückgegeben. Der aktuelle Liedtext blieb unverändert.";
@@ -5244,11 +5244,11 @@
 "minutes_value_format" = "%lld Min.";
 "medley_title" = "Medley";
 "medley_start_queue" = "Warteschlange als Medley";
-"medley_play_queue_format" = "Als Medley abspielen (%lld s)";
+"medley_play_queue_format" = "Medley (%lld s)";
 "medley_play_selection" = "Als Medley abspielen";
 "medley_segment_length" = "Länge pro Song";
 "medley_settings_footer" = "Ein Medley findet den Refrain jedes Songs – bei synchronisierten Songtexten an den am häufigsten wiederholten Zeilen, sonst am Audio –, blendet kurz davor ein und danach aus. Mit „Automatisch“ dauert jeder Teil so lange wie sein Refrain. Es zählt nicht zum Hörverlauf und wird nicht gescrobbelt.";
-"medley_continue_full" = "Diesen Song ganz weiterhören";
+"medley_continue_full" = "Ganz abspielen";
 "medley_continue_full_short" = "Ganz hören";
 "medley_badge_format" = "Medley · je %lld s";
 "medley_data_title" = "Mobile Daten aktiv";
@@ -5260,7 +5260,7 @@
 "medley_segment_automatic" = "Automatisch (ganzer Refrain)";
 "medley_prefers_playback_range" = "Eigene Wiedergabebereiche bevorzugen";
 "medley_prefers_playback_range_hint" = "Hat ein Song einen eingeschalteten Wiedergabebereich, spielt das Medley genau diesen Bereich, statt den Refrain zu suchen.";
-"medley_play_queue_automatic" = "Als Medley abspielen (Refrains)";
+"medley_play_queue_automatic" = "Medley (Refrains)";
 "medley_badge_automatic" = "Medley · Refrains";
 "smart_nudge_section" = "Vorschläge beim Hören";
 "smart_nudge_enabled" = "Vorschläge anzeigen";
@@ -6593,7 +6593,8 @@
 "player_controls_bar_position %lld" = "Untere Reihe, Taste %lld";
 "player_controls_bar_remove" = "Aus der Reihe entfernen";
 "player_controls_bar_add_footer" = "Wählst du eine Taste, die schon woanders liegt, wandert sie ans Ende dieser Reihe und ihr alter Platz bleibt leer.";
-"player_controls_action_like" = "Gefällt mir";
+"player_controls_action_like" = "Gefällt mir";"player_menu_unlike" = "„Gefällt mir“ aufheben";
+
 "player_controls_action_lyrics" = "Liedtext";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "Nur Titel aus deiner Mediathek können mit „Gefällt mir nicht“ markiert werden.";
@@ -6713,7 +6714,7 @@
 "player_menu_group_playback" = "Wiedergabe & Liedtext";
 "player_menu_item_medley" = "Medley";
 "player_menu_item_lyrics_display" = "Textgröße & Übersetzung";
-"player_menu_item_immersive_face" = "Vollbild: Cover/Liedtext wechseln";
+"player_menu_item_immersive_face" = "Vollbild: Cover/Text";
 "player_lyrics_interlude_dots" = "Zwischenspiel-Punkte";
 "player_lyrics_interlude_dots_description" = "Im Intro vor der ersten Zeile und bei langen Zwischenspielen erscheinen drei Punkte, die nacheinander aufleuchten, kurz vor der nächsten Zeile zweimal sanft pulsieren und sich an der Ausrichtung des Liedtexts orientieren. Bei wortgenauen Liedtexten zählen auch kürzere Pausen.";
 "player_lyrics_interlude_always" = "Punkte immer zeigen";
@@ -8204,7 +8205,7 @@
 "artwork_apply_to_songs_kept_local_format" = "Das neue Cover wurde bei %d Songs nicht in die Dateien geschrieben und ist nur in Primuse gesichert.";
 "server_playlist_reorder_read_only" = "Diese Playlist ist eine intelligente Playlist oder gehört einem anderen Benutzer, daher erlaubt der Server keine neue Reihenfolge.";
 "server_playlist_reorder_changed" = "Diese Playlist wurde gerade auf dem Server geändert. Jetzt wird der neueste Stand angezeigt – bitte ordne sie erneut.";
-"transcript_reload_from_server" = "Transkript vom Server neu laden";
+"transcript_reload_from_server" = "Transkript neu laden";
 "transcript_server_reload_success" = "Das Transkript wurde vom Server geladen.";
 "transcript_server_reload_unchanged" = "Das Transkript auf dem Server entspricht dem angezeigten.";
 "transcript_server_reload_unreadable" = "Auf dem Server ist eine Transkriptdatei eingetragen, sie ließ sich aber nicht lesen (leer, unbekanntes Format oder größer als 32 MB). Das aktuelle Transkript bleibt unverändert.";

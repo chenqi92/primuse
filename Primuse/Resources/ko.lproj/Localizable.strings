@@ -618,7 +618,7 @@
 "disabled" = "사용 안 함";
 "delete_song_message" = "삭제를 지원하는 소스에서는 소스의 곡 파일이 제거됩니다. 같은 이름의 커버/가사 파일은 다른 곡이 사용하지 않을 때만 제거되며 로컬 캐시도 지워집니다.";
 "delete_entire_file" = "파일 전체 삭제";
-"cue_remove_track_from_device" = "이 기기에서 이 트랙 제거";
+"cue_remove_track_from_device" = "이 트랙 제거";
 "cue_remove_track_message" = "선택한 트랙만 제거합니다. 소스 페이지에서 복원할 수 있습니다. 오디오 파일, CUE 파일 및 다른 트랙은 유지됩니다.";
 "delete_segment_file_count_message_format" = "원본 파일 “%@” 전체를 영구적으로 삭제할까요? 보관함에서 이 파일을 사용하는 트랙은 %lld개이며, 모두 이 소스에서 재생할 수 없게 됩니다.";
 "batch_delete_segment_files_count_format" = "이 원본 파일들을 영구적으로 삭제할까요? 보관함에서 이 파일들을 사용하는 트랙은 %lld개입니다. 선택하지 않은 트랙도 이 소스에서 재생할 수 없게 됩니다.";
@@ -795,7 +795,7 @@
 "silence_skipping_desc" = "스마트 전환은 들리는 경계를 자동으로 분석합니다. 이 옵션은 일반 재생에서도 앞뒤 무음을 건너뜁니다. 하이파이 모드에서는 오디오 경계를 변경하지 않습니다.";
 "keep_albums_as_mastered" = "앨범 원본 그대로 유지";
 "keep_albums_as_mastered_desc" = "앨범의 연속된 곡은 페이드 없이 끊김 없이 재생합니다.";
-"saved_transition_menu" = "다음 곡으로의 전환 저장";
+"saved_transition_menu" = "곡 전환";
 "saved_transition_editor_title" = "다음 곡으로의 전환";
 "saved_transition_blend_start" = "믹스 시작 위치";
 "saved_transition_before_end %@" = "이 곡이 끝나기 %@ 전";
@@ -1716,7 +1716,7 @@
 "home_edit_move_down" = "아래로 이동";
 "home_settings_restore_all" = "기본 레이아웃으로 복원";
 "home_settings_restore_all_message" = "섹션 순서, 스타일, 표시할 섹션이 기본값으로 돌아갑니다. 즐겨찾기에서 좋아요 표시한 곡을 뺐다면 맨 앞에 다시 놓이고, 다른 즐겨찾기는 그대로입니다.";
-"start_song_radio" = "곡 라디오 시작";
+"start_song_radio" = "곡 라디오";
 "start_similar_mix" = "비슷한 곡 믹스 시작";
 "similar_songs_empty" = "아직 비슷한 곡이 없습니다";
 "similar_songs_empty_desc" = "아티스트, 앨범, 장르, 연도 태그를 추가하면 Primuse가 비슷한 곡을 찾는 데 도움이 됩니다.";
@@ -3312,7 +3312,7 @@
 "lyrics_editor_menu" = "가사 편집";
 "lyrics_export_menu" = "가사 내보내기";
 "transcript_export_menu" = "텍스트 내보내기";
-"lyrics_export_menu_item" = "가사 또는 텍스트 내보내기";
+"lyrics_export_menu_item" = "가사 내보내기";
 "lyrics_export_format_lrc" = "LRC 가사(타이밍 포함)";
 "lyrics_export_format_srt" = "SRT 자막";
 "lyrics_export_format_text" = "일반 텍스트";
@@ -4326,7 +4326,7 @@
 "minimal_radio_on_air" = "생방송 중";
 
 // MARK: - Authoritative lyrics refresh
-"lyrics_reload_from_source" = "음악 소스에서 가사 다시 불러오기";
+"lyrics_reload_from_source" = "가사 다시 불러오기";
 "lyrics_source_reload_success" = "음악 소스에서 가사를 새로 고쳤습니다.";
 "lyrics_source_reload_unchanged" = "소스 가사가 캐시된 가사와 이미 일치합니다.";
 "lyrics_source_reload_empty_kept" = "음악 소스에서 가사를 반환하지 않았습니다. 현재 가사는 변경되지 않았습니다.";
@@ -5244,11 +5244,11 @@
 "minutes_value_format" = "%lld분";
 "medley_title" = "메들리";
 "medley_start_queue" = "대기열을 메들리로 재생";
-"medley_play_queue_format" = "메들리로 재생 (%lld초)";
+"medley_play_queue_format" = "메들리 (%lld초)";
 "medley_play_selection" = "메들리로 재생";
 "medley_segment_length" = "곡당 길이";
 "medley_settings_footer" = "메들리는 각 곡의 후렴을 찾아(싱크 가사가 있으면 가장 많이 반복되는 부분, 없으면 오디오 분석) 후렴 직전에 페이드인하고 끝나면 페이드아웃하며 다음 곡으로 이어 줍니다. '자동'에서는 곡마다 후렴 길이만큼 재생합니다. 감상 기록과 스크로블에는 포함되지 않습니다.";
-"medley_continue_full" = "이 곡 전체 듣기";
+"medley_continue_full" = "끝까지 듣기";
 "medley_continue_full_short" = "전체 듣기";
 "medley_badge_format" = "메들리 · 곡당 %lld초";
 "medley_data_title" = "모바일 데이터 사용 중";
@@ -5260,7 +5260,7 @@
 "medley_segment_automatic" = "자동 (후렴 전체)";
 "medley_prefers_playback_range" = "곡별 재생 구간 우선";
 "medley_prefers_playback_range_hint" = "곡에 '재생 구간'이 설정되어 켜져 있으면 후렴을 찾지 않고 그 구간을 그대로 재생합니다.";
-"medley_play_queue_automatic" = "메들리로 재생 (후렴)";
+"medley_play_queue_automatic" = "메들리 (후렴)";
 "medley_badge_automatic" = "메들리 · 곡별 후렴";
 "smart_nudge_section" = "재생 중 제안";
 "smart_nudge_enabled" = "제안 표시";
@@ -6593,7 +6593,8 @@
 "player_controls_bar_position %lld" = "아래 줄 %lld번째";
 "player_controls_bar_remove" = "이 줄에서 빼기";
 "player_controls_bar_add_footer" = "이미 다른 자리에 있는 버튼을 고르면 이 줄의 맨 끝으로 옮겨지고 원래 자리는 비워집니다.";
-"player_controls_action_like" = "좋아요";
+"player_controls_action_like" = "좋아요";"player_menu_unlike" = "좋아요 취소";
+
 "player_controls_action_lyrics" = "가사";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "보관함에 있는 곡만 '싫어요'로 표시할 수 있습니다.";
@@ -6713,7 +6714,7 @@
 "player_menu_group_playback" = "재생 및 가사";
 "player_menu_item_medley" = "메들리 재생";
 "player_menu_item_lyrics_display" = "가사 크기 및 번역";
-"player_menu_item_immersive_face" = "전체 화면 앨범 아트/가사 전환";
+"player_menu_item_immersive_face" = "전체 화면 커버/가사";
 "player_lyrics_interlude_dots" = "간주 점";
 "player_lyrics_interlude_dots_description" = "첫 줄 전의 전주나 가사 사이의 긴 간주에 점 세 개가 나타나 진행에 따라 차례로 켜지고, 다음 줄 직전에 가볍게 두 번 뜁니다. 점은 가사와 같은 쪽으로 정렬됩니다. 단어 단위 가사에서는 더 짧은 간주에도 표시됩니다.";
 "player_lyrics_interlude_always" = "점 항상 표시";
@@ -8204,7 +8205,7 @@
 "artwork_apply_to_songs_kept_local_format" = "%d곡의 새 커버를 파일에 기록하지 못해 Primuse에만 저장했습니다.";
 "server_playlist_reorder_read_only" = "스마트 플레이리스트이거나 다른 사용자의 플레이리스트이므로 서버에서 순서 변경을 허용하지 않습니다.";
 "server_playlist_reorder_changed" = "서버에서 이 플레이리스트가 방금 바뀌었습니다. 최신 내용으로 바꿨으니 순서를 다시 정해 주세요.";
-"transcript_reload_from_server" = "서버 텍스트 다시 불러오기";
+"transcript_reload_from_server" = "텍스트 다시 불러오기";
 "transcript_server_reload_success" = "서버에서 텍스트를 불러왔습니다.";
 "transcript_server_reload_unchanged" = "서버의 텍스트가 지금 표시된 것과 같습니다.";
 "transcript_server_reload_unreadable" = "서버에 텍스트 파일이 등록되어 있지만 내용을 읽을 수 없습니다(빈 파일이거나 인식할 수 없는 형식이거나 32MB를 넘습니다). 현재 텍스트는 바뀌지 않았습니다.";

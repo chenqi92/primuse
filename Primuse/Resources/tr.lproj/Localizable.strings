@@ -831,7 +831,7 @@
 "silence_skipping_desc" = "Akıllı geçişler duyulabilir sınırları otomatik olarak analiz eder. Bu anahtarlar aynı zamanda sıradan oynatma sırasında sınır sessizliğini de atlar. Yüksek Doğruluk modu ses sınırlarını değiştirmeden bırakır.";
 "keep_albums_as_mastered" = "Albümleri olduğu gibi koru";
 "keep_albums_as_mastered_desc" = "Bir albümün ardışık parçaları, geçiş efekti olmadan kesintisiz çalar.";
-"saved_transition_menu" = "Sonraki Şarkıya Geçişi Kaydet";
+"saved_transition_menu" = "Şarkı Geçişi";
 "saved_transition_editor_title" = "Sonraki Şarkıya Geçiş";
 "saved_transition_blend_start" = "Karışım Başlangıcı";
 "saved_transition_before_end %@" = "Bu şarkının bitmesine %@ kala";
@@ -1752,7 +1752,7 @@
 "Sleep Timer" = "Uyku Zamanlayıcısı";
 "delete_song_message" = "Kaynak silmeyi desteklediğinde kaynak şarkı dosyası kaldırılacaktır. Aynı isimli cover/şarkı sözü dosyaları yalnızca başka hiçbir şarkı bunları kullanmadığında kaldırılır ve yerel önbellekler temizlenir.";
 "delete_entire_file" = "Dosyanın Tamamını Sil";
-"cue_remove_track_from_device" = "Bu Parçayı Bu Aygıttan Kaldır";
+"cue_remove_track_from_device" = "Parçayı Kaldır";
 "cue_remove_track_message" = "Yalnızca seçili parça kaldırılır. Parçayı kaynak sayfasından geri yükleyebilirsiniz. Ses dosyası, CUE dosyası ve diğer parçalar korunur.";
 "delete_segment_file_count_message_format" = "“%@” adlı kaynak dosyanın tamamı kalıcı olarak silinsin mi? Arşivinizde bu dosyayı kullanan parça sayısı %lld. Bu parçalar artık bu kaynaktan çalınamayacak.";
 "batch_delete_segment_files_count_format" = "Bu kaynak dosyalar kalıcı olarak silinsin mi? Arşivinizde bu dosyaları kullanan parça sayısı %lld. Seçilmemiş olanlar da dahil olmak üzere bu parçalar artık bu kaynaktan çalınamayacak.";
@@ -2304,7 +2304,7 @@
 "lyrics_editor_menu" = "Şarkı sözlerini düzenle";
 "lyrics_export_menu" = "Şarkı sözlerini dışa aktar";
 "transcript_export_menu" = "Metni dışa aktar";
-"lyrics_export_menu_item" = "Şarkı sözlerini veya metni dışa aktar";
+"lyrics_export_menu_item" = "Şarkı Sözlerini Dışa Aktar";
 "lyrics_export_format_lrc" = "LRC sözleri (zamanlı)";
 "lyrics_export_format_srt" = "SRT altyazı";
 "lyrics_export_format_text" = "Düz metin";
@@ -3451,7 +3451,7 @@
 "sort_newest_to_oldest" = "En Yeniden En Eskiye";
 "dup_keep_largest_file" = "En Büyük Dosyayı Sakla";
 "desktop_widget_sync_status_disabled" = "Devre Dışı";
-"start_song_radio" = "Şarkı Radyosunu Başlat";
+"start_song_radio" = "Şarkı Radyosu";
 "local_import_cancelled" = "İçe aktarma iptal edildi";
 "import_mode" = "İçe Aktarma Modu";
 "lyrics_converter_choose_file" = "Dosya Seç";
@@ -3547,7 +3547,7 @@
 "stats_empty_title" = "Henüz Geçmiş Yok";
 "offline_clear_failed_download" = "Başarısız İndirmeyi Temizle";
 "onboarding_sources_apple_music" = "İsteğe bağlı olarak Apple Music'yi bağlayın ve arşivinizin yanında ona göz atın";
-"lyrics_reload_from_source" = "Şarkı Sözlerini Müzik Kaynağından Yeniden Yükle";
+"lyrics_reload_from_source" = "Sözleri Yeniden Yükle";
 "error_oauth_configuration %@" = "Yetkilendirme yapılandırma hatası: %@";
 "intent_playing_playlist_format" = "%@ çalma listesi çalınıyor.";
 "scraper_review_capabilities" = "Yetenekler";
@@ -5150,11 +5150,11 @@
 "minutes_value_format" = "%lld dk";
 "medley_title" = "Medley";
 "medley_start_queue" = "Sırayı medley olarak çal";
-"medley_play_queue_format" = "Medley olarak çal (%lld sn)";
+"medley_play_queue_format" = "Medley (%lld sn)";
 "medley_play_selection" = "Medley olarak çal";
 "medley_segment_length" = "Şarkı başına süre";
 "medley_settings_footer" = "Medley her şarkının nakaratını bulur — senkron şarkı sözü varsa en çok tekrarlanan dizelerden, yoksa sesi analiz ederek — hemen öncesinde yavaşça girer ve bitince yavaşça çıkar. Otomatik'te her parça nakaratı kadar sürer. Dinleme geçmişine ve scrobble'a sayılmaz.";
-"medley_continue_full" = "Bu şarkıyı tamamını dinle";
+"medley_continue_full" = "Tamamını Çal";
 "medley_continue_full_short" = "Tamamı";
 "medley_badge_format" = "Medley · her biri %lld sn";
 "medley_data_title" = "Mobil veri kullanılıyor";
@@ -5166,7 +5166,7 @@
 "medley_segment_automatic" = "Otomatik (nakaratın tamamı)";
 "medley_prefers_playback_range" = "Şarkının kendi aralığını tercih et";
 "medley_prefers_playback_range_hint" = "Bir şarkıda çalma aralığı açıksa medley nakaratı aramak yerine tam olarak o aralığı çalar.";
-"medley_play_queue_automatic" = "Medley olarak çal (nakaratlar)";
+"medley_play_queue_automatic" = "Medley (nakaratlar)";
 "medley_badge_automatic" = "Medley · nakaratlar";
 "smart_nudge_section" = "Dinlerken öneriler";
 "smart_nudge_enabled" = "Önerileri göster";
@@ -6499,7 +6499,8 @@
 "player_controls_bar_position %lld" = "Alt Sıra, %lld. düğme";
 "player_controls_bar_remove" = "Sıradan Kaldır";
 "player_controls_bar_add_footer" = "Başka bir yerde olan bir düğmeyi seçerseniz bu sıranın sonuna taşınır ve eski yeri boş kalır.";
-"player_controls_action_like" = "Beğen";
+"player_controls_action_like" = "Beğen";"player_menu_unlike" = "Beğeniyi Kaldır";
+
 "player_controls_action_lyrics" = "Sözler";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "Yalnızca arşivinizdeki şarkılar Beğenmedim olarak işaretlenebilir.";
@@ -6619,7 +6620,7 @@
 "player_menu_group_playback" = "Çalma ve Sözler";
 "player_menu_item_medley" = "Potpuri";
 "player_menu_item_lyrics_display" = "Söz Boyutu ve Çevirisi";
-"player_menu_item_immersive_face" = "Tam ekran: kapak/sözler";
+"player_menu_item_immersive_face" = "Tam Ekran: Kapak/Sözler";
 "player_lyrics_interlude_dots" = "Ara Bölüm Noktaları";
 "player_lyrics_interlude_dots_description" = "İlk satırdan önceki girişte ve uzun enstrümantal aralarda üç nokta belirir, sırayla yanar, sonraki satırdan hemen önce iki kez hafifçe atar ve sözlerle aynı tarafa hizalanır. Kelime kelime senkronize sözlerde daha kısa aralar da sayılır.";
 "player_lyrics_interlude_always" = "Noktaları Her Zaman Göster";
@@ -8110,7 +8111,7 @@
 "artwork_apply_to_songs_kept_local_format" = "Yeni kapak %d şarkının dosyalarına yazılamadı; yalnızca Primuse'da kayıtlı.";
 "server_playlist_reorder_read_only" = "Bu akıllı bir çalma listesi veya başka bir kullanıcıya ait, bu yüzden sunucu sırasının değiştirilmesine izin vermiyor.";
 "server_playlist_reorder_changed" = "Bu çalma listesi sunucuda az önce değişti. Artık en son hali gösteriliyor; lütfen yeniden sıralayın.";
-"transcript_reload_from_server" = "Metni sunucudan yeniden yükle";
+"transcript_reload_from_server" = "Metni Yeniden Yükle";
 "transcript_server_reload_success" = "Metin sunucudan yüklendi.";
 "transcript_server_reload_unchanged" = "Sunucudaki metin gösterilenle aynı.";
 "transcript_server_reload_unreadable" = "Sunucuda bir metin dosyası kayıtlı ancak okunamadı (boş, tanınmayan biçimde ya da 32 MB'tan büyük). Mevcut metin değişmedi.";

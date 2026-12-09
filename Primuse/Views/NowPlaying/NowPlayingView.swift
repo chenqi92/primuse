@@ -10953,7 +10953,7 @@ struct NowPlayingView: View {
             isCurrentDisliked: isCurrentDisliked,
             playbackRangeSong: player.isAppleMusicMode || player.isLiveRadio
                 || (!shows(.playbackRange) && !shows(.clipExport)) ? nil : player.currentSong?.withoutAppliedPlaybackRange,
-            savedTransitionRequest: isSpokenWord ? nil : player.savedTransitionEditorRequest(),
+            savedTransitionRequest: isSpokenWord || !shows(.savedTransition) ? nil : player.savedTransitionEditorRequest(),
             showsPlaybackRange: shows(.playbackRange),
             showsClipExport: shows(.clipExport),
             shuffleLink: isSpokenWord || player.isAppleMusicMode || player.isLiveRadio || !shows(.shuffleLink)
@@ -17531,9 +17531,9 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
         case .like:
             Button(action: onToggleLike) {
                 if snapshot.isCurrentLiked {
-                    Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.filled)
+                    Label(String(localized: "player_menu_unlike"), systemImage: LikeSymbolStyle.current.filled)
                 } else {
-                    Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
+                    Label(String(localized: "player_controls_action_like"), systemImage: LikeSymbolStyle.current.outline)
                 }
             }
             .disabled(!snapshot.hasSong || snapshot.isSavingLibrarySong)
@@ -17778,9 +17778,9 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                     if snapshot.columnOverflow.like {
                         Button(action: onToggleLike) {
                             if snapshot.isCurrentLiked {
-                                Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.filled)
+                                Label(String(localized: "player_menu_unlike"), systemImage: LikeSymbolStyle.current.filled)
                             } else {
-                                Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
+                                Label(String(localized: "player_controls_action_like"), systemImage: LikeSymbolStyle.current.outline)
                             }
                         }
                         .disabled(!snapshot.hasSong)

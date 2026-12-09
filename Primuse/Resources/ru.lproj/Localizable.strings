@@ -831,7 +831,7 @@
 "silence_skipping_desc" = "Интеллектуальные переходы автоматически анализируют границы слышимости. Эти переключатели также пропускают граничную тишину во время обычного воспроизведения. Режим High Fidelity оставляет границы звука неизменными.";
 "keep_albums_as_mastered" = "Сохранять альбомы как есть";
 "keep_albums_as_mastered_desc" = "Подряд идущие треки альбома играют без пауз и без плавного перехода.";
-"saved_transition_menu" = "Сохранить переход к следующей песне";
+"saved_transition_menu" = "Переход";
 "saved_transition_editor_title" = "Переход к следующей песне";
 "saved_transition_blend_start" = "Начало сведения";
 "saved_transition_before_end %@" = "За %@ до конца этой песни";
@@ -1752,7 +1752,7 @@
 "Sleep Timer" = "Таймер сна";
 "delete_song_message" = "Если источник поддерживает удаление, исходный файл песни будет удален. Одноименные файлы каверов/текстов удаляются только в том случае, если они не используются в других песнях, а локальные кэши очищаются.";
 "delete_entire_file" = "Удалить файл целиком";
-"cue_remove_track_from_device" = "Убрать дорожку с этого устройства";
+"cue_remove_track_from_device" = "Убрать дорожку";
 "cue_remove_track_message" = "Будет убрана только выбранная дорожка. Её можно восстановить на странице источника. Аудиофайл, файл CUE и остальные дорожки сохранятся.";
 "delete_segment_file_count_message_format" = "Безвозвратно удалить исходный файл «%@» целиком? Дорожек в медиатеке, использующих этот файл: %lld. Они больше не будут воспроизводиться из этого источника.";
 "batch_delete_segment_files_count_format" = "Безвозвратно удалить эти исходные файлы? Дорожек в медиатеке, использующих эти файлы: %lld. Все они, включая невыбранные, больше не будут воспроизводиться из этого источника.";
@@ -2304,7 +2304,7 @@
 "lyrics_editor_menu" = "Редактировать текст песни";
 "lyrics_export_menu" = "Экспортировать текст песни";
 "transcript_export_menu" = "Экспортировать текст";
-"lyrics_export_menu_item" = "Экспорт текста песни или расшифровки";
+"lyrics_export_menu_item" = "Экспорт текста песни";
 "lyrics_export_format_lrc" = "LRC (с таймингом)";
 "lyrics_export_format_srt" = "Субтитры SRT";
 "lyrics_export_format_text" = "Обычный текст";
@@ -3451,7 +3451,7 @@
 "sort_newest_to_oldest" = "От нового к самому старому";
 "dup_keep_largest_file" = "Сохранить самый большой файл";
 "desktop_widget_sync_status_disabled" = "Отключено";
-"start_song_radio" = "Запустить песенное радио";
+"start_song_radio" = "Радио по песне";
 "local_import_cancelled" = "Импорт отменен.";
 "import_mode" = "Режим импорта";
 "lyrics_converter_choose_file" = "Выберите файл.";
@@ -3547,7 +3547,7 @@
 "stats_empty_title" = "Пока нет истории";
 "offline_clear_failed_download" = "Очистить неудачную загрузку";
 "onboarding_sources_apple_music" = "При желании подключите Apple Music и просматривайте его вместе со своей медиатекой.";
-"lyrics_reload_from_source" = "Обновить текст из музыкального источника";
+"lyrics_reload_from_source" = "Обновить текст песни";
 "error_oauth_configuration %@" = "Ошибка конфигурации авторизации: %@.";
 "intent_playing_playlist_format" = "Воспроизвожу плейлист %@.";
 "scraper_review_capabilities" = "Возможности";
@@ -5150,11 +5150,11 @@
 "minutes_value_format" = "%lld мин";
 "medley_title" = "Попурри";
 "medley_start_queue" = "Воспроизвести очередь попурри";
-"medley_play_queue_format" = "Воспроизвести попурри (%lld с)";
+"medley_play_queue_format" = "Попурри (%lld с)";
 "medley_play_selection" = "Воспроизвести попурри";
 "medley_segment_length" = "Длина фрагмента";
 "medley_settings_footer" = "Попурри находит припев каждой песни — по самым повторяющимся строкам, если есть синхронизированный текст, иначе по звуку, — плавно входит перед ним и уходит, когда он закончится. В режиме «Автоматически» каждая часть длится столько, сколько её припев. Попурри не попадает в историю прослушивания и скробблинг.";
-"medley_continue_full" = "Дослушать эту песню целиком";
+"medley_continue_full" = "Дослушать";
 "medley_continue_full_short" = "Целиком";
 "medley_badge_format" = "Попурри · по %lld с";
 "medley_data_title" = "Используется мобильный интернет";
@@ -5166,7 +5166,7 @@
 "medley_segment_automatic" = "Автоматически (весь припев)";
 "medley_prefers_playback_range" = "Предпочитать свой фрагмент песни";
 "medley_prefers_playback_range_hint" = "Если у песни включён фрагмент воспроизведения, попурри играет именно его, а не ищет припев.";
-"medley_play_queue_automatic" = "Воспроизвести попурри (припевы)";
+"medley_play_queue_automatic" = "Попурри (припевы)";
 "medley_badge_automatic" = "Попурри · припевы";
 "smart_nudge_section" = "Подсказки во время прослушивания";
 "smart_nudge_enabled" = "Показывать подсказки";
@@ -6499,7 +6499,8 @@
 "player_controls_bar_position %lld" = "Нижний ряд, кнопка %lld";
 "player_controls_bar_remove" = "Убрать из ряда";
 "player_controls_bar_add_footer" = "Если выбрать кнопку, которая уже стоит в другом месте, она переедет в конец этого ряда, а прежнее место останется пустым.";
-"player_controls_action_like" = "Нравится";
+"player_controls_action_like" = "Нравится";"player_menu_unlike" = "Убрать «Нравится»";
+
 "player_controls_action_lyrics" = "Текст";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "Отметить «Не нравится» можно только песни из медиатеки.";
@@ -8110,7 +8111,7 @@
 "artwork_apply_to_songs_kept_local_format" = "Новую обложку не удалось записать в файлы %d треков; она сохранена только в Primuse.";
 "server_playlist_reorder_read_only" = "Это умный плейлист или плейлист другого пользователя, поэтому сервер не разрешает менять порядок треков.";
 "server_playlist_reorder_changed" = "Этот плейлист только что изменился на сервере. Теперь показана последняя версия — измените порядок ещё раз.";
-"transcript_reload_from_server" = "Заново загрузить текст с сервера";
+"transcript_reload_from_server" = "Обновить расшифровку";
 "transcript_server_reload_success" = "Текст загружен с сервера.";
 "transcript_server_reload_unchanged" = "Текст на сервере совпадает с показанным.";
 "transcript_server_reload_unreadable" = "На сервере зарегистрирован файл текста, но прочитать его не удалось (он пустой, в нераспознанном формате или больше 32 МБ). Текущий текст не изменён.";

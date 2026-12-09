@@ -334,7 +334,7 @@
 "delete_song" = "Delete from Library";
 "delete_song_message" = "When the source supports deletion, the source song file will be removed. Same-name cover/lyrics files are removed only when no other song uses them, and local caches are cleared.";
 "delete_entire_file" = "Delete Entire File";
-"cue_remove_track_from_device" = "Remove Track from This Device";
+"cue_remove_track_from_device" = "Remove Track";
 "cue_remove_track_message" = "Only the selected track will be removed. You can restore it from the source page. The audio file, CUE sheet and other tracks will be kept.";
 "delete_segment_file_count_message_format" = "Permanently delete the entire source file “%@”? Tracks in your library that use this file: %lld. They will all lose access to it.";
 "batch_delete_segment_files_count_format" = "Permanently delete these source files? Tracks in your library that use them: %lld. All will lose access to the files, including unselected tracks.";
@@ -514,7 +514,7 @@
 "silence_skipping_desc" = "Smart transitions analyze audible boundaries automatically. These switches also skip boundary silence during ordinary playback. High Fidelity mode leaves audio boundaries unchanged.";
 "keep_albums_as_mastered" = "Keep albums as mastered";
 "keep_albums_as_mastered_desc" = "Consecutive tracks of an album play gapless, without a fade.";
-"saved_transition_menu" = "Save Transition to Next Song";
+"saved_transition_menu" = "Song Transition";
 "saved_transition_editor_title" = "Transition to Next Song";
 "saved_transition_blend_start" = "Blend Starts At";
 "saved_transition_before_end %@" = "%@ before this song ends";
@@ -1495,7 +1495,7 @@
 "home_settings_restore_all" = "Restore default layout";
 "home_settings_restore_all_message" = "Section order, styles, and which sections are shown go back to the defaults. If you removed Liked Songs from Favorites, it returns to the front; your other favorites stay as they are.";
 "similar_songs" = "Similar Songs";
-"start_song_radio" = "Start Song Radio";
+"start_song_radio" = "Song Radio";
 "start_similar_mix" = "Start Similar Mix";
 "similar_songs_empty" = "No similar songs yet";
 "similar_songs_empty_desc" = "Add artist, album, genre, or year tags to help Primuse find nearby tracks.";
@@ -3130,7 +3130,7 @@
 "lyrics_editor_menu" = "Edit Lyrics";
 "lyrics_export_menu" = "Export Lyrics";
 "transcript_export_menu" = "Export Transcript";
-"lyrics_export_menu_item" = "Export Lyrics or Transcript";
+"lyrics_export_menu_item" = "Export Lyrics";
 "lyrics_export_format_lrc" = "LRC Lyrics (Timed)";
 "lyrics_export_format_srt" = "SRT Subtitles";
 "lyrics_export_format_text" = "Plain Text";
@@ -4103,7 +4103,7 @@
 "minimal_radio_on_air" = "Live";
 
 // MARK: - Authoritative lyrics refresh
-"lyrics_reload_from_source" = "Reload Lyrics from Music Source";
+"lyrics_reload_from_source" = "Reload Lyrics";
 "lyrics_source_reload_success" = "Lyrics were refreshed from the music source.";
 "lyrics_source_reload_unchanged" = "The source lyrics already match the cached lyrics.";
 "lyrics_source_reload_empty_kept" = "The music source returned no lyrics. Current lyrics were unchanged.";
@@ -5009,11 +5009,11 @@
 "minutes_value_format" = "%lld min";
 "medley_title" = "Medley";
 "medley_start_queue" = "Play Queue as Medley";
-"medley_play_queue_format" = "Play as Medley (%llds)";
+"medley_play_queue_format" = "Medley (%llds)";
 "medley_play_selection" = "Play as Medley";
 "medley_segment_length" = "Length per Song";
 "medley_settings_footer" = "A medley finds each song's chorus — from its most repeated lines when it has synced lyrics, otherwise from the audio — fades in just before it and fades out once it ends. With Automatic, each part lasts as long as its chorus. It does not count toward listening history or scrobbles.";
-"medley_continue_full" = "Keep Playing This Song in Full";
+"medley_continue_full" = "Play in Full";
 "medley_continue_full_short" = "Play in Full";
 "medley_badge_format" = "Medley · %lld s each";
 "medley_data_title" = "You're on Mobile Data";
@@ -5025,7 +5025,7 @@
 "medley_segment_automatic" = "Automatic (Whole Chorus)";
 "medley_prefers_playback_range" = "Prefer Songs' Own Play Ranges";
 "medley_prefers_playback_range_hint" = "When a song has a Play Range turned on, the medley plays exactly that range instead of finding its chorus.";
-"medley_play_queue_automatic" = "Play as Medley (Choruses)";
+"medley_play_queue_automatic" = "Medley (Choruses)";
 "medley_badge_automatic" = "Medley · Choruses";
 "smart_nudge_section" = "Suggestions While Playing";
 "smart_nudge_enabled" = "Show Suggestions";
@@ -6355,7 +6355,8 @@
 "player_controls_bar_position %lld" = "Bottom Row, Button %lld";
 "player_controls_bar_remove" = "Remove from Row";
 "player_controls_bar_add_footer" = "Choosing a button that’s already elsewhere moves it to the end of this row and leaves its old spot empty.";
-"player_controls_action_like" = "Like";
+"player_controls_action_like" = "Like";"player_menu_unlike" = "Unlike";
+
 "player_controls_action_lyrics" = "Lyrics";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "Only songs in your library can be marked as disliked.";
@@ -6475,7 +6476,7 @@
 "player_menu_group_playback" = "Playback & Lyrics";
 "player_menu_item_medley" = "Medley";
 "player_menu_item_lyrics_display" = "Lyrics Size & Translation";
-"player_menu_item_immersive_face" = "Full-Screen Artwork/Lyrics Switch";
+"player_menu_item_immersive_face" = "Full-Screen Cover/Lyrics";
 "player_lyrics_interlude_dots" = "Interlude Dots";
 "player_lyrics_interlude_dots_description" = "Before the first line and during long instrumental breaks, three dots appear, light up in turn as the break plays, give a gentle double beat just before the next line, and line up with your lyrics alignment. With word-synced lyrics, shorter breaks count too.";
 "player_lyrics_interlude_always" = "Always Show Dots";
@@ -7966,7 +7967,7 @@
 "artwork_apply_to_songs_kept_local_format" = "The new artwork wasn’t written to the files of %d songs; it’s saved only in Primuse.";
 "server_playlist_reorder_read_only" = "This playlist is a smart playlist or belongs to another user, so the server doesn't allow reordering it.";
 "server_playlist_reorder_changed" = "This playlist just changed on the server. It now shows the latest version, so please reorder it again.";
-"transcript_reload_from_server" = "Reload Transcript from Server";
+"transcript_reload_from_server" = "Reload Transcript";
 "transcript_server_reload_success" = "Loaded the transcript from the server.";
 "transcript_server_reload_unchanged" = "The transcript on the server matches the one shown.";
 "transcript_server_reload_unreadable" = "The server lists a transcript file, but it couldn’t be read (it’s empty, in a format Primuse doesn’t recognize, or larger than 32 MB). The current transcript is unchanged.";

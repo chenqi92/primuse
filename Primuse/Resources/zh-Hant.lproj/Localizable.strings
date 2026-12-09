@@ -322,7 +322,7 @@
 "delete_song" = "從資料庫刪除";
 "delete_song_message" = "支援刪除的音樂來源會同步刪除來源歌曲；同名封面/歌詞沒有其他歌曲使用時才會刪除，並清除本機快取。";
 "delete_entire_file" = "刪除整個檔案";
-"cue_remove_track_from_device" = "從本機資料庫移除此分軌";
+"cue_remove_track_from_device" = "移除此分軌";
 "cue_remove_track_message" = "只移除所選分軌，可在來源頁面還原。音訊檔案、CUE 檔案及其他分軌都會保留。";
 "delete_segment_file_count_message_format" = "要永久刪除整個來源檔案「%@」嗎？資料庫中有 %lld 首曲目使用此檔案，刪除後都將無法從此來源播放。";
 "batch_delete_segment_files_count_format" = "要永久刪除這些來源檔案嗎？資料庫中共有 %lld 首曲目使用這些檔案，即使未選取的分軌也將無法從此來源播放。";
@@ -502,7 +502,7 @@
 "silence_skipping_desc" = "智慧轉場會自動分析可聽邊界；這些開關也會在一般播放時略過首尾靜音。高傳真模式不會修改音訊邊界。";
 "keep_albums_as_mastered" = "按原樣保留專輯";
 "keep_albums_as_mastered_desc" = "專輯裡相鄰的曲目無縫銜接，不做淡入淡出。";
-"saved_transition_menu" = "儲存到下一首的過渡";
+"saved_transition_menu" = "接歌過渡";
 "saved_transition_editor_title" = "到下一首的過渡";
 "saved_transition_blend_start" = "從這裡開始混合";
 "saved_transition_before_end %@" = "距這首結束還有 %@";
@@ -1430,7 +1430,7 @@
 "home_edit_move_down" = "下移";
 "home_settings_restore_all" = "恢復預設版面";
 "home_settings_restore_all_message" = "區塊的順序、樣式和顯示哪些區塊都回到預設；收藏裡刪掉的「我喜歡的」會放回最前，其他收藏不變。";
-"start_song_radio" = "啟動歌曲電台";
+"start_song_radio" = "歌曲電台";
 "start_similar_mix" = "播放相似歌曲";
 "similar_songs_empty" = "暫時沒有相似歌曲";
 "similar_songs_empty_desc" = "補充演出者、專輯、類型或年份標籤後，Primuse 就能找到更接近的歌曲。";
@@ -3302,7 +3302,7 @@
 "lyrics_editor_menu" = "編輯歌詞";
 "lyrics_export_menu" = "匯出歌詞";
 "transcript_export_menu" = "匯出文字稿";
-"lyrics_export_menu_item" = "匯出歌詞或文字稿";
+"lyrics_export_menu_item" = "匯出歌詞";
 "lyrics_export_format_lrc" = "LRC 歌詞（含時間）";
 "lyrics_export_format_srt" = "SRT 字幕";
 "lyrics_export_format_text" = "純文字";
@@ -4316,7 +4316,7 @@
 "minimal_radio_on_air" = "正在直播";
 
 // MARK: - Authoritative lyrics refresh
-"lyrics_reload_from_source" = "從音樂來源重新載入歌詞";
+"lyrics_reload_from_source" = "重載歌詞";
 "lyrics_source_reload_success" = "已從音樂來源重新整理歌詞。";
 "lyrics_source_reload_unchanged" = "音樂來源歌詞已與快取歌詞一致。";
 "lyrics_source_reload_empty_kept" = "音樂來源未傳回歌詞，目前歌詞未變更。";
@@ -5221,11 +5221,11 @@
 "minutes_value_format" = "%lld 分鐘";
 "medley_title" = "串燒";
 "medley_start_queue" = "把目前佇列串燒播放";
-"medley_play_queue_format" = "串燒播放（%llds）";
+"medley_play_queue_format" = "串燒（%llds）";
 "medley_play_selection" = "串燒播放";
 "medley_segment_length" = "每首時長";
 "medley_settings_footer" = "串燒會找出每首歌的高潮（有帶時間軸的歌詞時按重複最多的段落，否則分析音訊），在高潮前淡入、唱完再淡出接下一首；選「自動」時每首長短跟著高潮走。串燒不計入收聽紀錄，也不會回報 Scrobble。";
-"medley_continue_full" = "完整播放這首歌";
+"medley_continue_full" = "播完這首";
 "medley_continue_full_short" = "聽完整版";
 "medley_badge_format" = "串燒 · 每首 %lld 秒";
 "medley_data_title" = "正在使用行動網路";
@@ -5237,7 +5237,7 @@
 "medley_segment_automatic" = "自動（整段高潮）";
 "medley_prefers_playback_range" = "優先播放自己設的時間段";
 "medley_prefers_playback_range_hint" = "歌曲設過「播放時間段」並且開著時，串燒直接播這一段，不再自動找高潮。";
-"medley_play_queue_automatic" = "串燒播放（高潮）";
+"medley_play_queue_automatic" = "串燒（高潮）";
 "medley_badge_automatic" = "串燒 · 每首高潮";
 "smart_nudge_section" = "播放時的智慧提示";
 "smart_nudge_enabled" = "顯示智慧提示";
@@ -6570,7 +6570,8 @@
 "player_controls_bar_position %lld" = "最下面那一排第 %lld 個";
 "player_controls_bar_remove" = "從這一排移除";
 "player_controls_bar_add_footer" = "選已經在別處的按鈕，會挪到這一排最後，原處留空。";
-"player_controls_action_like" = "喜歡";
+"player_controls_action_like" = "喜歡";"player_menu_unlike" = "取消喜歡";
+
 "player_controls_action_lyrics" = "歌詞";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "只有資料庫裡的歌曲可以標為不喜歡。";
@@ -6690,7 +6691,7 @@
 "player_menu_group_playback" = "播放與歌詞";
 "player_menu_item_medley" = "串燒播放";
 "player_menu_item_lyrics_display" = "歌詞字級與翻譯";
-"player_menu_item_immersive_face" = "全螢幕裡的封面與歌詞切換";
+"player_menu_item_immersive_face" = "全螢幕封面/歌詞";
 "player_lyrics_interlude_dots" = "間奏提示點";
 "player_lyrics_interlude_dots_description" = "第一句之前的前奏和兩句之間較長的間奏裡顯示三個點，跟著時間依序亮起，下一句開唱前輕輕跳兩下，並和歌詞同一側對齊。逐字歌詞的間奏短一些也會顯示。";
 "player_lyrics_interlude_always" = "沒輪到也顯示";
@@ -8181,7 +8182,7 @@
 "artwork_apply_to_songs_kept_local_format" = "%d 首歌的新封面沒寫進檔案，只儲存在 Primuse。";
 "server_playlist_reorder_read_only" = "這是智慧型播放列表或其他使用者的播放列表，伺服器不允許調整順序。";
 "server_playlist_reorder_changed" = "伺服器上的這個播放列表剛有變動，已換成最新內容，請重新調整順序。";
-"transcript_reload_from_server" = "重新讀取伺服器文字稿";
+"transcript_reload_from_server" = "重載文字稿";
 "transcript_server_reload_success" = "已從伺服器讀入文字稿。";
 "transcript_server_reload_unchanged" = "伺服器上的文字稿和現在顯示的一樣。";
 "transcript_server_reload_unreadable" = "伺服器上登記著文字稿檔案，但讀不出內容（檔案是空的、格式無法辨識或超過 32 MB）。現在的文字稿沒有變動。";

@@ -1181,7 +1181,7 @@
 "delete_song_failed_title" = "فشل الحذف";
 "delete_song_message" = "إذا كان المصدر يدعم الحذف، فسيُحذف ملف الأغنية الأصلي. لا تُحذف ملفات الغلاف والكلمات ذات الاسم نفسه إلا إذا لم تستخدمها أغنية أخرى، وتُمسح الذاكرة المؤقتة المحلية.";
 "delete_entire_file" = "حذف الملف بالكامل";
-"cue_remove_track_from_device" = "إزالة المقطع من هذا الجهاز";
+"cue_remove_track_from_device" = "إزالة المقطع";
 "cue_remove_track_message" = "ستتم إزالة المقطع المحدد فقط. يمكنك استعادته من صفحة المصدر. سيبقى ملف الصوت وملف CUE والمقاطع الأخرى.";
 "delete_segment_file_count_message_format" = "هل تريد حذف ملف المصدر «%@» بالكامل وبشكل دائم؟ عدد المقاطع التي تستخدمه في المكتبة هو %lld. سيتعذّر تشغيلها جميعًا من هذا المصدر.";
 "batch_delete_segment_files_count_format" = "هل تريد حذف ملفات المصدر هذه بشكل دائم؟ عدد المقاطع التي تستخدمها في المكتبة هو %lld. سيتعذّر تشغيلها من هذا المصدر، بما في ذلك المقاطع غير المحددة.";
@@ -2130,7 +2130,7 @@
 "lyrics_editor_menu" = "تحرير كلمات الأغاني";
 "lyrics_export_menu" = "تصدير كلمات الأغنية";
 "transcript_export_menu" = "تصدير النص";
-"lyrics_export_menu_item" = "تصدير الكلمات أو النص";
+"lyrics_export_menu_item" = "تصدير الكلمات";
 "lyrics_export_format_lrc" = "كلمات LRC (مع التوقيت)";
 "lyrics_export_format_srt" = "ترجمة SRT";
 "lyrics_export_format_text" = "نص عادي";
@@ -2196,7 +2196,7 @@
 "lyrics_offset" = "إزاحة الكلمات";
 "lyrics_offset_desc" = "يعوض زمن انتقال إخراج الصوت (بضع مئات مللي ثانية للبلوتوث، ~ 30 مللي ثانية للسماعات المدمجة). إذا ظهرت كلمات الأغاني قبل الغناء، قم بزيادة القيمة الإيجابية؛ إذا تأخرت، قلل أو استخدم سلبيًا.";
 "lyrics_offset_hint" = "موجب = تأخير";
-"lyrics_reload_from_source" = "إعادة تحميل الأغاني من مصدر الموسيقى";
+"lyrics_reload_from_source" = "إعادة تحميل الكلمات";
 "lyrics_settings_title" = "إعدادات كلمات الأغاني";
 "lyrics_source_reload_empty_kept" = "لم يُرجع مصدر الموسيقى أي كلمات. الكلمات الحالية لم تتغير.";
 "lyrics_source_reload_failed_kept" = "لا يمكن إعادة تحميل الكلمات من مصدر الموسيقى. الكلمات الحالية لم تتغير.";
@@ -3610,7 +3610,7 @@
 "silence_skipping_desc" = "تقوم التحولات الذكية بتحليل الحدود المسموعة تلقائيًا. تتخطى رموز التبديل هذه أيضًا صمت الحدود أثناء التشغيل العادي. وضع الدقة العالية يترك حدود الصوت دون تغيير.";
 "keep_albums_as_mastered" = "الإبقاء على الألبومات كما هي";
 "keep_albums_as_mastered_desc" = "تُشغَّل المقاطع المتتالية في الألبوم بلا انقطاع ودون تلاشٍ.";
-"saved_transition_menu" = "حفظ الانتقال إلى الأغنية التالية";
+"saved_transition_menu" = "انتقال الأغنية";
 "saved_transition_editor_title" = "الانتقال إلى الأغنية التالية";
 "saved_transition_blend_start" = "يبدأ المزج عند";
 "saved_transition_before_end %@" = "قبل نهاية هذه الأغنية بـ %@";
@@ -3977,7 +3977,7 @@
 "ssl_trust_unknown" = "غير متوفر";
 "start_scrape" = "البدء";
 "start_similar_mix" = "ابدأ المزيج المماثل";
-"start_song_radio" = "تشغيل راديو الأغنية";
+"start_song_radio" = "راديو الأغنية";
 "stats_active_days" = "أيام النشاط";
 "stats_all_time_total" = "المجموع على الإطلاق";
 "stats_clear_action" = "مسح كل المحفوظات";
@@ -5150,11 +5150,11 @@
 "minutes_value_format" = "%lld د";
 "medley_title" = "ميدلي";
 "medley_start_queue" = "تشغيل القائمة كميدلي";
-"medley_play_queue_format" = "تشغيل كميدلي (%lld ث)";
+"medley_play_queue_format" = "ميدلي (%lld ث)";
 "medley_play_selection" = "تشغيل كميدلي";
 "medley_segment_length" = "المدة لكل أغنية";
 "medley_settings_footer" = "يعثر الميدلي على لازمة كل أغنية — من أكثر الأسطر تكرارًا إذا كانت الكلمات متزامنة، وإلا بتحليل الصوت — فيبدأ بتلاشٍ قبلها بقليل وينتهي بتلاشٍ بعد انتهائها. في الوضع التلقائي تستمر كل أغنية بطول لازمتها. لا يُحسب في سجل الاستماع ولا يُرسل كـ Scrobble.";
-"medley_continue_full" = "متابعة هذه الأغنية كاملة";
+"medley_continue_full" = "تشغيل كاملة";
 "medley_continue_full_short" = "كاملة";
 "medley_badge_format" = "ميدلي · %lld ث لكل أغنية";
 "medley_data_title" = "أنت تستخدم بيانات الجوال";
@@ -5166,7 +5166,7 @@
 "medley_segment_automatic" = "تلقائي (اللازمة كاملة)";
 "medley_prefers_playback_range" = "تفضيل نطاق التشغيل الخاص بالأغنية";
 "medley_prefers_playback_range_hint" = "إذا كان للأغنية نطاق تشغيل مفعّل، يشغّل الميدلي هذا النطاق كما هو بدلًا من البحث عن اللازمة.";
-"medley_play_queue_automatic" = "تشغيل كميدلي (اللوازم)";
+"medley_play_queue_automatic" = "ميدلي (اللوازم)";
 "medley_badge_automatic" = "ميدلي · اللوازم";
 "smart_nudge_section" = "اقتراحات أثناء التشغيل";
 "smart_nudge_enabled" = "إظهار الاقتراحات";
@@ -6499,7 +6499,8 @@
 "player_controls_bar_position %lld" = "الصف السفلي، الزر %lld";
 "player_controls_bar_remove" = "إزالة من الصف";
 "player_controls_bar_add_footer" = "اختيار زر موجود في مكان آخر ينقله إلى نهاية هذا الصف ويترك مكانه السابق فارغًا.";
-"player_controls_action_like" = "إعجاب";
+"player_controls_action_like" = "إعجاب";"player_menu_unlike" = "إلغاء الإعجاب";
+
 "player_controls_action_lyrics" = "كلمات الأغنية";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "يمكن وضع علامة «لا يعجبني» على أغاني مكتبتك فقط.";
@@ -6619,7 +6620,7 @@
 "player_menu_group_playback" = "التشغيل وكلمات الأغنية";
 "player_menu_item_medley" = "ميدلي";
 "player_menu_item_lyrics_display" = "حجم الكلمات وترجمتها";
-"player_menu_item_immersive_face" = "شاشة كاملة: الغلاف/الكلمات";
+"player_menu_item_immersive_face" = "ملء الشاشة: الغلاف/الكلمات";
 "player_lyrics_interlude_dots" = "نقاط الفاصل";
 "player_lyrics_interlude_dots_description" = "في المقدمة قبل السطر الأول وأثناء الفواصل الموسيقية الطويلة تظهر ثلاث نقاط تضيء تباعًا، وتنبض نبضتين خفيفتين قبل السطر التالي مباشرة، وتصطف في جهة الكلمات نفسها. مع الكلمات المتزامنة كلمةً بكلمة تُحتسب الفواصل الأقصر أيضًا.";
 "player_lyrics_interlude_always" = "إظهار النقاط دائمًا";
@@ -8110,7 +8111,7 @@
 "artwork_apply_to_songs_kept_local_format" = "لم تُكتب صورة الغلاف الجديدة في ملفات %d أغنية؛ وهي محفوظة في Primuse فقط.";
 "server_playlist_reorder_read_only" = "قائمة التشغيل هذه ذكية أو تخص مستخدمًا آخر، لذا لا يسمح الخادم بتغيير ترتيبها.";
 "server_playlist_reorder_changed" = "تغيّرت قائمة التشغيل هذه على الخادم للتو. تُعرض الآن أحدث نسخة منها، لذا أعد ترتيبها من جديد.";
-"transcript_reload_from_server" = "إعادة تحميل النص من الخادم";
+"transcript_reload_from_server" = "إعادة تحميل النص";
 "transcript_server_reload_success" = "تم تحميل النص من الخادم.";
 "transcript_server_reload_unchanged" = "النص على الخادم مطابق للنص المعروض.";
 "transcript_server_reload_unreadable" = "يسجّل الخادم ملف نص، لكن تعذّرت قراءته (فارغ أو بتنسيق غير معروف أو أكبر من 32 ميغابايت). لم يتغيّر النص الحالي.";

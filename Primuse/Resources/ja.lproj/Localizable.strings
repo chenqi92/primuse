@@ -619,7 +619,7 @@
 "disabled" = "無効";
 "delete_song_message" = "削除に対応したソースでは、ソースの曲ファイルが削除されます。同名のカバー／歌詞ファイルは、ほかの曲で使用されていない場合にのみ削除され、ローカルキャッシュも消去されます。";
 "delete_entire_file" = "ファイル全体を削除";
-"cue_remove_track_from_device" = "このデバイスからこのトラックを取り除く";
+"cue_remove_track_from_device" = "このトラックを削除";
 "cue_remove_track_message" = "選択したトラックだけを取り除きます。ソースのページで復元できます。音声ファイル、CUE ファイル、他のトラックは保持されます。";
 "delete_segment_file_count_message_format" = "元のファイル「%@」全体を完全に削除しますか？ ライブラリでは %lld 曲がこのファイルを使用しており、すべてこのソースから再生できなくなります。";
 "batch_delete_segment_files_count_format" = "これらの元ファイルを完全に削除しますか？ ライブラリでは %lld 曲がこれらのファイルを使用しています。選択していない曲もこのソースから再生できなくなります。";
@@ -796,7 +796,7 @@
 "silence_skipping_desc" = "スマートトランジションは可聴境界を自動分析します。これらの設定は通常再生でも前後の無音をスキップします。高音質モードでは音声境界を変更しません。";
 "keep_albums_as_mastered" = "アルバムをそのまま保つ";
 "keep_albums_as_mastered_desc" = "アルバムの連続する曲はフェードせず、つなぎ目なく再生します。";
-"saved_transition_menu" = "次の曲へのつなぎを保存";
+"saved_transition_menu" = "曲間のつなぎ";
 "saved_transition_editor_title" = "次の曲へのつなぎ";
 "saved_transition_blend_start" = "ミックス開始位置";
 "saved_transition_before_end %@" = "この曲の終わりまで %@";
@@ -1717,7 +1717,7 @@
 "home_edit_move_down" = "下へ移動";
 "home_settings_restore_all" = "レイアウトを既定に戻す";
 "home_settings_restore_all_message" = "セクションの並び順、表示スタイル、表示するセクションが既定に戻ります。お気に入りから「お気に入りの曲」を外していた場合は先頭に戻り、ほかのお気に入りはそのままです。";
-"start_song_radio" = "曲のラジオを開始";
+"start_song_radio" = "曲のラジオ";
 "start_similar_mix" = "似た曲のミックスを開始";
 "similar_songs_empty" = "似た曲はまだありません";
 "similar_songs_empty_desc" = "アーティスト、アルバム、ジャンル、年のタグを追加すると、Primuse が近い曲を見つけやすくなります。";
@@ -3313,7 +3313,7 @@
 "lyrics_editor_menu" = "歌詞を編集";
 "lyrics_export_menu" = "歌詞を書き出す";
 "transcript_export_menu" = "テキストを書き出す";
-"lyrics_export_menu_item" = "歌詞・テキストを書き出す";
+"lyrics_export_menu_item" = "歌詞を書き出す";
 "lyrics_export_format_lrc" = "LRC歌詞（タイミング付き）";
 "lyrics_export_format_srt" = "SRT字幕";
 "lyrics_export_format_text" = "プレーンテキスト";
@@ -4327,7 +4327,7 @@
 "minimal_radio_on_air" = "ライブ配信中";
 
 // MARK: - Authoritative lyrics refresh
-"lyrics_reload_from_source" = "音楽ソースから歌詞を再読み込み";
+"lyrics_reload_from_source" = "歌詞を再読み込み";
 "lyrics_source_reload_success" = "音楽ソースから歌詞を更新しました。";
 "lyrics_source_reload_unchanged" = "ソースの歌詞はキャッシュ済みの歌詞と一致しています。";
 "lyrics_source_reload_empty_kept" = "音楽ソースから歌詞が返されませんでした。現在の歌詞は変更されていません。";
@@ -5245,11 +5245,11 @@
 "minutes_value_format" = "%lld 分";
 "medley_title" = "メドレー";
 "medley_start_queue" = "再生キューをメドレーで";
-"medley_play_queue_format" = "メドレーで再生（%lld秒）";
+"medley_play_queue_format" = "メドレー（%lld秒）";
 "medley_play_selection" = "メドレーで再生";
 "medley_segment_length" = "1曲あたりの長さ";
 "medley_settings_footer" = "メドレーは各曲のサビを見つけ（同期歌詞があれば最も繰り返される部分、なければ音声を解析）、その少し前からフェードインし、歌い終わったらフェードアウトして次の曲へつなぎます。「自動」では各曲の長さがサビに合わせて決まります。再生履歴や Scrobble には記録されません。";
-"medley_continue_full" = "この曲を最後まで聴く";
+"medley_continue_full" = "最後まで聴く";
 "medley_continue_full_short" = "全部聴く";
 "medley_badge_format" = "メドレー・各 %lld 秒";
 "medley_data_title" = "モバイルデータ通信を使用中";
@@ -5261,7 +5261,7 @@
 "medley_segment_automatic" = "自動（サビ全体）";
 "medley_prefers_playback_range" = "曲ごとの再生範囲を優先";
 "medley_prefers_playback_range_hint" = "曲に「再生範囲」が設定されオンになっているときは、サビを探さずにその範囲をそのまま再生します。";
-"medley_play_queue_automatic" = "メドレーで再生（サビ）";
+"medley_play_queue_automatic" = "メドレー（サビ）";
 "medley_badge_automatic" = "メドレー・各曲のサビ";
 "smart_nudge_section" = "再生中の提案";
 "smart_nudge_enabled" = "提案を表示";
@@ -6594,7 +6594,8 @@
 "player_controls_bar_position %lld" = "下段の %lld 番目";
 "player_controls_bar_remove" = "この列から外す";
 "player_controls_bar_add_footer" = "ほかの場所にあるボタンを選ぶと、この列の最後に移り、元の場所は空きます。";
-"player_controls_action_like" = "好き";
+"player_controls_action_like" = "好き";"player_menu_unlike" = "好きを解除";
+
 "player_controls_action_lyrics" = "歌詞";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "「好みではない」にできるのはライブラリ内の曲だけです。";
@@ -6714,7 +6715,7 @@
 "player_menu_group_playback" = "再生と歌詞";
 "player_menu_item_medley" = "メドレー再生";
 "player_menu_item_lyrics_display" = "歌詞のサイズと翻訳";
-"player_menu_item_immersive_face" = "フルスクリーンのアートワーク／歌詞切り替え";
+"player_menu_item_immersive_face" = "全画面のカバー／歌詞";
 "player_lyrics_interlude_dots" = "間奏のドット";
 "player_lyrics_interlude_dots_description" = "最初の行の前の前奏や歌詞の間の長い間奏で 3 つのドットを表示し、進み具合に合わせて順に点灯して、次の行の直前に軽く 2 回脈打ちます。ドットは歌詞と同じ側にそろいます。単語単位の歌詞では短めの間奏でも表示されます。";
 "player_lyrics_interlude_always" = "常にドットを表示";
@@ -8205,7 +8206,7 @@
 "artwork_apply_to_songs_kept_local_format" = "%d 曲の新しいカバーはファイルに書き込めず、Primuse にのみ保存されました。";
 "server_playlist_reorder_read_only" = "スマートプレイリストまたは他のユーザーのプレイリストのため、サーバーが並べ替えを許可していません。";
 "server_playlist_reorder_changed" = "このプレイリストはサーバー上で変更されたばかりです。最新の内容に更新したので、もう一度並べ替えてください。";
-"transcript_reload_from_server" = "サーバのテキストを再読み込み";
+"transcript_reload_from_server" = "テキストを再読み込み";
 "transcript_server_reload_success" = "サーバからテキストを読み込みました。";
 "transcript_server_reload_unchanged" = "サーバのテキストは表示中のものと同じです。";
 "transcript_server_reload_unreadable" = "サーバにテキストファイルが登録されていますが、内容を読み取れませんでした（空のファイル、認識できない形式、または 32 MB 超）。現在のテキストは変更していません。";
