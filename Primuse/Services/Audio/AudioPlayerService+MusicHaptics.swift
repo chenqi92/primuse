@@ -22,15 +22,19 @@ extension AudioPlayerService {
     func configureMusicHaptics() {
         musicHapticsEngine.attach(to: audioEngine)
         musicHapticsEngine.updateConfiguration(playbackSettings.musicHapticsConfiguration)
+        musicHapticsEngine.updateTrackGenre(currentSong?.genre)
         syncMusicHapticsState()
         observeMusicHapticsSettings()
+        observeMusicHapticsTrackGenre()
     }
 
     func syncMusicHapticsState() {
+        musicHapticsEngine.updateTrackGenre(currentSong?.genre)
         musicHapticsEngine.setPlaybackEligible(canRunMusicHaptics)
     }
 
     func notifyMusicHapticsTrackChanged() {
+        musicHapticsEngine.updateTrackGenre(currentSong?.genre)
         musicHapticsEngine.handleDiscontinuity()
         syncMusicHapticsState()
     }
@@ -48,6 +52,18 @@ extension AudioPlayerService {
                 self.syncEffectsGraphExtras()
                 self.reconcileAirPlaySampleBufferBackend()
                 self.observeMusicHapticsSettings()
+            }
+        }
+    }
+
+    private func observeMusicHapticsTrackGenre() {
+        withObservationTracking {
+            _ = currentSong?.genre
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.musicHapticsEngine.updateTrackGenre(self.currentSong?.genre)
+                self.observeMusicHapticsTrackGenre()
             }
         }
     }
