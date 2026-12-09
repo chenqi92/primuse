@@ -91,11 +91,11 @@ Primuse/Views/Library/LibraryInsightCard.swift	1054
 Primuse/Views/Library/LibraryView.swift	2432
 Primuse/Views/Library/LyricsEditorView.swift	3952
 Primuse/Views/Library/LyricsSourcesView.swift	1070
-Primuse/Views/Library/PlaylistDetailView.swift	3319
+Primuse/Views/Library/PlaylistDetailView.swift	3312
 Primuse/Views/Library/PlaylistListView.swift	1767
-Primuse/Views/Library/SmartPlaylistDetailView.swift	1153
+Primuse/Views/Library/SmartPlaylistDetailView.swift	1152
 Primuse/Views/Library/SmartPlaylistEditorView.swift	1292
-Primuse/Views/Library/SongListView.swift	7322
+Primuse/Views/Library/SongListView.swift	7240
 Primuse/Views/Library/SpokenWordLibraryView.swift	3190
 Primuse/Views/Library/TagEditorView.swift	2730
 Primuse/Views/Mac/DesktopLyricsIslandView.swift	1159

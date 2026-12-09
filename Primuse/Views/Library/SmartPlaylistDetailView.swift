@@ -261,7 +261,9 @@ struct SmartPlaylistDetailView: View {
                 .toolbar {
                     let locate = locateCurrentButton(matched)
                     let locateTarget = locate.targetID(player: player, library: library)
-                    PMCollapsibleToolbar(actionCount: locateTarget == nil ? 3 : 4, pinned: { locate }) {
+                    PMCollapsibleToolbar(actionCount: locateTarget == nil ? 3 : 4, showsPinned: locateTarget != nil, pinned: {
+                        if let locateTarget { locate.toolbarButton(target: locateTarget, filteredTarget: $filteredLocationTarget) }
+                    }) {
                         Button {
                             pmWithAnimation(.control) { isFindPresented = true }
                         } label: {
