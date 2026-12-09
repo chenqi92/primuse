@@ -131,8 +131,13 @@ public enum ProgressiveDownloadStartPolicy {
     /// …unless this much audio has already arrived, which only a fast
     /// server delivers within that time.
     public static let fastStartLeadSeconds: Double = 8
-    /// Headroom the download rate needs over the audio bit rate.
+    /// Headroom the download rate needs over the audio bit rate for the normal 2 s lead.
     public static let rateSafetyFactor: Double = 1.25
+    /// Online bridge / paced streams often shape throughput to ~1.1× real time;
+    /// once net buffer growth is positive and a 4 s cushion is on disk, start
+    /// instead of buffering ~1 MiB+ for a non-existent song-wide shortfall.
+    public static let pacedStreamSafetyFactor: Double = 1.08
+    public static let pacedStreamLeadSeconds: Double = 4
 
     /// - Parameters:
     ///   - bufferedAudioBytes: audio payload received so far, without the
@@ -161,6 +166,11 @@ public enum ProgressiveDownloadStartPolicy {
         let downloadRate = Double(max(0, downloadedBytes)) / elapsedSeconds
         let requiredRate = audioBytesPerSecond * rateSafetyFactor
         if downloadRate >= requiredRate { return true }
+        if elapsedSeconds >= minimumObservationSeconds,
+           bufferedSeconds >= pacedStreamLeadSeconds,
+           downloadRate >= audioBytesPerSecond * pacedStreamSafetyFactor {
+            return true
+        }
         guard let expectedDuration, expectedDuration.isFinite, expectedDuration > 0 else { return false }
         return buffered >= (requiredRate - downloadRate) * expectedDuration
     }

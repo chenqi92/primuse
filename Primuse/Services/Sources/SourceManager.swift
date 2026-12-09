@@ -15440,7 +15440,7 @@ extension SourceManager {
             prefetchAhead: prefetchAhead,
             allowsTrailingFill: allowsTrailingFill,
             sequentialFetch: sequentialFetch,
-            readAheadSuspended: readAheadSuspended
+            readAheadSuspended: readAheadSuspended, startupChunkBytes: CloudStartupChunkPolicy.startupChunkBytes
         )
         // A session opened ahead of playback is refused when playback has
         // meanwhile opened the song itself; the lease is that session's now.
