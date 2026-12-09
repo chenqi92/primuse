@@ -1032,6 +1032,7 @@ targets:
       - path: Primuse/Services/Metadata/LyricsParser.swift
       - path: Primuse/Services/Cloud/CloudKitRuntime.swift
       - path: Primuse/Services/Cloud/LibrarySnapshotSync.swift
+      - path: Primuse/Services/Cloud/LibrarySnapshotSync+SecondaryCredentials.swift
       # 整库上传的记账、留着的那份与 CloudKit 接缝(DL6),`LibrarySnapshotSync.swift` 用到。
       - path: Primuse/Services/Cloud/SnapshotUpload
       # 接收端的逐页流式解码、合并与落盘(`LibrarySnapshotSync+StreamingReceive/Install`)。

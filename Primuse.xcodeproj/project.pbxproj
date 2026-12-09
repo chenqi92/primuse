@@ -1880,6 +1880,7 @@
 		70ACE1BE22983DCBE0C35708 /* CompanionAssetDownloadFlow+Planning.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7F5E7E1326370C89E955888 /* CompanionAssetDownloadFlow+Planning.swift */; };
 		70CA13D65306908C0E27527C /* LibraryPreviewSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C14C6A1A8A4E15C1A2438D /* LibraryPreviewSessionTests.swift */; };
 		70CD01C3C46C309FFB5777BA /* ArtistHeroArtworkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D7421EBB92BAD4F1B7F9C9 /* ArtistHeroArtworkView.swift */; };
+		70DA1B7D72102590E603D0BF /* LibrarySnapshotSync+SecondaryCredentials.swift in Sources */ = {isa = PBXBuildFile; fileRef = B28217C0F5A41387B7BDB4B9 /* LibrarySnapshotSync+SecondaryCredentials.swift */; };
 		70F7EE3E7CD30BEBC7E82065 /* SpokenWordBookCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1586B5EB4040E35DC0F986E6 /* SpokenWordBookCover.swift */; };
 		7104EF6AC5485B6788FB8FFF /* MacSongRowPlayButtonSlot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31C71C6E490002FDEA3764CC /* MacSongRowPlayButtonSlot.swift */; };
 		711818FFF1497567597A88FE /* MusicHapticsPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7476167431E445FE6C33138 /* MusicHapticsPipeline.swift */; };
@@ -14646,6 +14647,7 @@
 				F5711071F105A36045392DE7 /* LibrarySnapshotSync+KeptStages.swift in Sources */,
 				39CCF5FE9887289481802ABE /* LibrarySnapshotSync+KeptUpload.swift in Sources */,
 				677455302ECA84391764846D /* LibrarySnapshotSync+LongLivedTransfer.swift in Sources */,
+				70DA1B7D72102590E603D0BF /* LibrarySnapshotSync+SecondaryCredentials.swift in Sources */,
 				B9BCEE24C2BCAF0F59F66FFF /* LibrarySnapshotSync+StagedPreparation.swift in Sources */,
 				B5C617F8C2D9B4FAC8EC2D55 /* LibrarySnapshotSync+StreamingInstall.swift in Sources */,
 				5B559BB715304A0DF94BD604 /* LibrarySnapshotSync+StreamingReceive.swift in Sources */,
