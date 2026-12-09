@@ -8797,3 +8797,9 @@
 "fps_hud_main_format" = "Основний %d";
 "fps_hud_render_format" = "Рендер %d";
 "fps_hud_render_unavailable" = "Рендер –";
+
+"yearly_artwork_title" = "Ілюстрації «Року в музиці»";
+"yearly_artwork_download_inline_format" = "Завантажити ілюстрації (%@)";
+"yearly_artwork_remove" = "Видалити ілюстрації";
+"yearly_artwork_remove_confirm" = "Видалити ілюстрації «Року в музиці»?";
+"yearly_artwork_download_dev_build" = "Збірки для розробки не можуть завантажити пакет ресурсів з App Store. Використовуйте версію з TestFlight або App Store.";

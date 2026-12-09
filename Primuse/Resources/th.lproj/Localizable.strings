@@ -8797,3 +8797,9 @@
 "fps_hud_main_format" = "หลัก %d";
 "fps_hud_render_format" = "เรนเดอร์ %d";
 "fps_hud_render_unavailable" = "เรนเดอร์ –";
+
+"yearly_artwork_title" = "ภาพประกอบปีแห่งดนตรี";
+"yearly_artwork_download_inline_format" = "ดาวน์โหลดภาพประกอบ (%@)";
+"yearly_artwork_remove" = "ลบภาพประกอบ";
+"yearly_artwork_remove_confirm" = "ลบภาพประกอบปีแห่งดนตรีหรือไม่?";
+"yearly_artwork_download_dev_build" = "บิลด์สำหรับพัฒนาไม่สามารถดาวน์โหลดชุดทรัพยากรจาก App Store ได้ โปรดใช้เวอร์ชัน TestFlight หรือ App Store";

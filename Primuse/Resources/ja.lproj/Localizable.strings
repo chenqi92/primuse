@@ -8892,3 +8892,9 @@
 "fps_hud_main_format" = "メイン %d";
 "fps_hud_render_format" = "描画 %d";
 "fps_hud_render_unavailable" = "描画 –";
+
+"yearly_artwork_title" = "年間レポートのイラスト";
+"yearly_artwork_download_inline_format" = "イラストをダウンロード（%@）";
+"yearly_artwork_remove" = "イラストを削除";
+"yearly_artwork_remove_confirm" = "年間レポートのイラストを削除しますか？";
+"yearly_artwork_download_dev_build" = "開発ビルドでは App Store からアセットパックをダウンロードできません。TestFlight 版または App Store 版をご利用ください。";

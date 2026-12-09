@@ -8891,3 +8891,9 @@
 "fps_hud_main_format" = "Haupt %d";
 "fps_hud_render_format" = "Render %d";
 "fps_hud_render_unavailable" = "Render –";
+
+"yearly_artwork_title" = "Illustrationen für „Dein Musikjahr“";
+"yearly_artwork_download_inline_format" = "Illustrationen laden (%@)";
+"yearly_artwork_remove" = "Illustrationen entfernen";
+"yearly_artwork_remove_confirm" = "Illustrationen für „Dein Musikjahr“ entfernen?";
+"yearly_artwork_download_dev_build" = "Entwicklungs-Builds können das Ressourcenpaket nicht aus dem App Store laden. Verwende die TestFlight- oder App-Store-Version.";

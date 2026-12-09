@@ -8868,3 +8868,9 @@
 "fps_hud_main_format" = "主執行緒 %d";
 "fps_hud_render_format" = "算繪 %d";
 "fps_hud_render_unavailable" = "算繪 –";
+
+"yearly_artwork_title" = "年度報告插畫";
+"yearly_artwork_download_inline_format" = "下載插畫（%@）";
+"yearly_artwork_remove" = "移除插畫";
+"yearly_artwork_remove_confirm" = "移除年度報告插畫？";
+"yearly_artwork_download_dev_build" = "開發版本無法從 App Store 下載資源包，請使用 TestFlight 或 App Store 版本。";

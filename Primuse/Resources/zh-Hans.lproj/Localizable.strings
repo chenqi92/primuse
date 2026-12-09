@@ -8984,3 +8984,9 @@
 "fps_hud_main_format" = "主线程 %d";
 "fps_hud_render_format" = "渲染 %d";
 "fps_hud_render_unavailable" = "渲染 –";
+
+"yearly_artwork_title" = "年度报告插画";
+"yearly_artwork_download_inline_format" = "下载插画（%@）";
+"yearly_artwork_remove" = "移除插画";
+"yearly_artwork_remove_confirm" = "移除年度报告插画？";
+"yearly_artwork_download_dev_build" = "开发构建无法从 App Store 下载资源包，请使用 TestFlight 或 App Store 版本。";

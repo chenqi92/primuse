@@ -8797,3 +8797,9 @@
 "fps_hud_main_format" = "الرئيسي %d";
 "fps_hud_render_format" = "العرض %d";
 "fps_hud_render_unavailable" = "العرض –";
+
+"yearly_artwork_title" = "رسومات سنة في الموسيقى";
+"yearly_artwork_download_inline_format" = "تنزيل الرسومات (%@)";
+"yearly_artwork_remove" = "إزالة الرسومات";
+"yearly_artwork_remove_confirm" = "هل تريد إزالة رسومات سنة في الموسيقى؟";
+"yearly_artwork_download_dev_build" = "لا يمكن لإصدارات التطوير تنزيل حزمة الموارد من App Store. استخدم إصدار TestFlight أو App Store.";

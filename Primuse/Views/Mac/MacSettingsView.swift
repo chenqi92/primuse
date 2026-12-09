@@ -680,6 +680,7 @@ private struct MacSTStorageView: View {
                         }
                     }
                     .settingsAnchor("storage.downloadCompanions")
+                    YearlyReportArtworkMacSettingsRow()
                 }
             }
             .modifier(CompanionAssetDownloadAlerts(flow: companionAssetFlow))

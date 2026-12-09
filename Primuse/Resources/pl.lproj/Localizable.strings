@@ -8797,3 +8797,9 @@
 "fps_hud_main_format" = "Główny %d";
 "fps_hud_render_format" = "Render %d";
 "fps_hud_render_unavailable" = "Render –";
+
+"yearly_artwork_title" = "Ilustracje Roku w muzyce";
+"yearly_artwork_download_inline_format" = "Pobierz ilustracje (%@)";
+"yearly_artwork_remove" = "Usuń ilustracje";
+"yearly_artwork_remove_confirm" = "Usunąć ilustracje Roku w muzyce?";
+"yearly_artwork_download_dev_build" = "Wersje deweloperskie nie mogą pobrać pakietu zasobów z App Store. Użyj wersji z TestFlight lub App Store.";

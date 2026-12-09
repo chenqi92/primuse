@@ -8891,3 +8891,9 @@
 "fps_hud_main_format" = "Principal %d";
 "fps_hud_render_format" = "Rendu %d";
 "fps_hud_render_unavailable" = "Rendu –";
+
+"yearly_artwork_title" = "Illustrations du Bilan musical";
+"yearly_artwork_download_inline_format" = "Télécharger les illustrations (%@)";
+"yearly_artwork_remove" = "Supprimer les illustrations";
+"yearly_artwork_remove_confirm" = "Supprimer les illustrations du Bilan musical ?";
+"yearly_artwork_download_dev_build" = "Les versions de développement ne peuvent pas télécharger le pack de ressources depuis l’App Store. Utilisez la version TestFlight ou App Store.";

@@ -8891,3 +8891,9 @@
 "fps_hud_main_format" = "메인 %d";
 "fps_hud_render_format" = "렌더 %d";
 "fps_hud_render_unavailable" = "렌더 –";
+
+"yearly_artwork_title" = "올해의 음악 일러스트";
+"yearly_artwork_download_inline_format" = "일러스트 다운로드(%@)";
+"yearly_artwork_remove" = "일러스트 제거";
+"yearly_artwork_remove_confirm" = "올해의 음악 일러스트를 제거하시겠습니까?";
+"yearly_artwork_download_dev_build" = "개발 빌드에서는 App Store에서 리소스 팩을 다운로드할 수 없습니다. TestFlight 또는 App Store 버전을 사용하세요.";

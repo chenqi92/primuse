@@ -8797,3 +8797,9 @@
 "fps_hud_main_format" = "Ana %d";
 "fps_hud_render_format" = "Çizim %d";
 "fps_hud_render_unavailable" = "Çizim –";
+
+"yearly_artwork_title" = "Müzikte Yıl İllüstrasyonları";
+"yearly_artwork_download_inline_format" = "İllüstrasyonları İndir (%@)";
+"yearly_artwork_remove" = "İllüstrasyonları Kaldır";
+"yearly_artwork_remove_confirm" = "Müzikte Yıl illüstrasyonları kaldırılsın mı?";
+"yearly_artwork_download_dev_build" = "Geliştirme sürümleri kaynak paketini App Store'dan indiremez. TestFlight veya App Store sürümünü kullanın.";

@@ -8797,3 +8797,9 @@
 "fps_hud_main_format" = "Principal %d";
 "fps_hud_render_format" = "Render %d";
 "fps_hud_render_unavailable" = "Render –";
+
+"yearly_artwork_title" = "Ilustrações do Ano na Música";
+"yearly_artwork_download_inline_format" = "Baixar ilustrações (%@)";
+"yearly_artwork_remove" = "Remover ilustrações";
+"yearly_artwork_remove_confirm" = "Remover as ilustrações do Ano na Música?";
+"yearly_artwork_download_dev_build" = "Builds de desenvolvimento não podem baixar o pacote de recursos da App Store. Use a versão do TestFlight ou da App Store.";

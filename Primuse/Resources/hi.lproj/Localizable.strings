@@ -8797,3 +8797,9 @@
 "fps_hud_main_format" = "मुख्य %d";
 "fps_hud_render_format" = "रेंडर %d";
 "fps_hud_render_unavailable" = "रेंडर –";
+
+"yearly_artwork_title" = "संगीत में वर्ष चित्रण";
+"yearly_artwork_download_inline_format" = "चित्रण डाउनलोड करें (%@)";
+"yearly_artwork_remove" = "चित्रण हटाएँ";
+"yearly_artwork_remove_confirm" = "क्या संगीत में वर्ष चित्रण हटाएँ?";
+"yearly_artwork_download_dev_build" = "डेवलपमेंट बिल्ड App Store से संसाधन पैक डाउनलोड नहीं कर सकते। TestFlight या App Store संस्करण का उपयोग करें।";

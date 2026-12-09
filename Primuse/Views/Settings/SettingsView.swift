@@ -3386,6 +3386,8 @@ struct StorageManagementView: View {
 
                 companionAssetDownloadRow
                     .settingsAnchor("storage.downloadCompanions")
+                YearlyReportArtworkSettingsRow()
+                    .settingsAnchor("storage.yearlyArtwork")
             } header: {
                 SettingsInfoHeader("persistent_data") {
                     Text("metadata_clear_footer")
