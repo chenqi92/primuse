@@ -143,4 +143,77 @@ public enum MetadataTitleResolutionPolicy {
             ) == .orderedSame
         }
     }
+
+    public struct LocalTitleRepairPlan: Equatable, Sendable {
+        public let runsRepair: Bool
+        public let marksCompletedImmediately: Bool
+        public let marksCompletedAfterScan: Bool
+
+        public init(
+            runsRepair: Bool,
+            marksCompletedImmediately: Bool,
+            marksCompletedAfterScan: Bool
+        ) {
+            self.runsRepair = runsRepair
+            self.marksCompletedImmediately = marksCompletedImmediately
+            self.marksCompletedAfterScan = marksCompletedAfterScan
+        }
+    }
+
+    /// Plans the one-time legacy format-title migration for a local directory scan.
+    /// A brand-new directory (`existingRegularCount == 0`) has no pre-migration rows;
+    /// marking it completed up front keeps follow-up watcher rescans from parsing
+    /// every track a second time alongside `MetadataBackfillService`.
+    public static func localTitleRepairPlan(
+        regularFileCount: Int,
+        existingRegularCount: Int,
+        alreadyCompleted: Bool
+    ) -> LocalTitleRepairPlan {
+        guard !alreadyCompleted, regularFileCount > 0 else {
+            return LocalTitleRepairPlan(
+                runsRepair: false,
+                marksCompletedImmediately: false,
+                marksCompletedAfterScan: false
+            )
+        }
+        if existingRegularCount <= 0 {
+            return LocalTitleRepairPlan(
+                runsRepair: false,
+                marksCompletedImmediately: true,
+                marksCompletedAfterScan: false
+            )
+        }
+        if existingRegularCount < regularFileCount {
+            return LocalTitleRepairPlan(
+                runsRepair: false,
+                marksCompletedImmediately: false,
+                marksCompletedAfterScan: false
+            )
+        }
+        return LocalTitleRepairPlan(
+            runsRepair: true,
+            marksCompletedImmediately: false,
+            marksCompletedAfterScan: true
+        )
+    }
+
+    /// Bare non-video rows (`duration <= 0`) were created by bare discovery and
+    /// still await `MetadataBackfillService`; legacy pre-backfill rows always
+    /// recorded a positive duration.
+    public static func shouldRepairLegacyLocalFileTitle(
+        currentTitle: String,
+        filePath: String,
+        duration: TimeInterval,
+        isStandaloneVideo: Bool,
+        userEdited: Bool,
+        isCueTrack: Bool
+    ) -> Bool {
+        guard isStandaloneVideo || duration > 0 else { return false }
+        return shouldReinspectFileNameFallback(
+            currentTitle: currentTitle,
+            filePath: filePath,
+            userEdited: userEdited,
+            isCueTrack: isCueTrack
+        )
+    }
 }

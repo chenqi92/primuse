@@ -3230,8 +3230,8 @@ extension MetadataBackfillService {
         let now = Date()
         guard albumArtistVerdictSongGeneration != generation else { return }
         guard albumArtistVerdictSongGeneration == nil || now.timeIntervalSince(albumArtistVerdictComputedAt) >= Self.albumArtistVerdictInterval else { return }
-        let (folders, store) = (library.albumArtistFolders, maintenance)
-        let verdict = await Task.detached(priority: .utility) { () -> Set<String>? in
+        let (folders, store, unconfirmedSet) = (library.albumArtistFolders, maintenance, albumArtistUnconfirmedIDs)
+        let outcome = await Task.detached(priority: .utility) { () -> (verdict: Set<String>, changed: Bool)? in
             var streamFailed = false
             let unconfirmed = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs { body in
                 do {
@@ -3252,12 +3252,10 @@ extension MetadataBackfillService {
                     result.insert(id)
                 }
             }
-            return result
+            return (result, unconfirmedSet.members() != result)
         }.value
-        guard let verdict else { return }
-        if albumArtistUnconfirmedIDs.members() != verdict {
-            albumArtistUnconfirmedIDs.replace(with: verdict)
-        }
+        guard let outcome, libraryRowsGeneration == generation else { return }
+        if outcome.changed { albumArtistUnconfirmedIDs.replace(with: outcome.verdict) }
         albumArtistVerdictSongGeneration = generation
         albumArtistVerdictComputedAt = now
     }
