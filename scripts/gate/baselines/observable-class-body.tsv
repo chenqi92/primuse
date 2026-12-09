@@ -79,7 +79,6 @@ Primuse/Views/Library/SpokenWordLibraryView.swift	SpokenWordBooksModel	5
 Primuse/Views/Library/SpokenWordLibraryView.swift	SpokenWordChapterScrollState	1
 Primuse/Views/Mac/MacContentView.swift	MacSystemActivityRouter	8
 Primuse/Views/Mac/MacHomeView.swift	MacHomeView.Model	1
-Primuse/Views/Mac/MacRoute.swift	MacRouteSwitch	2
 Primuse/Views/Mac/MacSettingsView.swift	MacSettingsNavigationModel	2
 Primuse/Views/NowPlaying/ImmersiveStageScenery.swift	ImmersiveDiscPosition	7
 Primuse/Views/NowPlaying/MiniPlayerView.swift	NowPlayingCollapseSignal	2

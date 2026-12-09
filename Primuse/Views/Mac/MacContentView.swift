@@ -143,7 +143,7 @@ final class MacSystemActivityRouter {
 struct MacContentView: View {
     @State private var homeModel = MacHomeView.Model()
     @State private var listeningStatsModel = ListeningStatsScreen.Model()
-    @State var routeSwitch = MacRouteSwitch()
+    @State var routeSwitch = MacRouteSwitch(initial: MacPersistedRouteCodec.initialStaticRoute())
     @State private var sidebarCollapsed: Bool = false
     @State private var savedSidebarCollapsed: Bool = false
     @State var nowPlayingPresented = false
@@ -193,8 +193,6 @@ struct MacContentView: View {
     @Environment(MusicIntelligenceService.self) private var intelligence
     @Environment(ThemeService.self) private var theme
     @AppStorage("primuse.hasSeenOnboarding") private var hasSeenOnboarding = false
-    /// 上次停在哪一页。直接读写偏好, 不挂 `@AppStorage`: 那样每换一页写一次, 整个主窗口就跟着重算一遍。
-    private static let persistedRouteKey = "primuse.navigation.macRoute.v1"
     @AppStorage(FullscreenPlayerEffect.storageKey)
     private var fullscreenPlayerEffectRawValue = FullscreenPlayerEffect.defaultValue.rawValue
 
@@ -300,7 +298,10 @@ struct MacContentView: View {
                         // 调试脚本的 `route:<页面>`: 锁屏的编译机上按不了侧栏, 由这里换页。
                         .onReceive(NotificationCenter.default.publisher(for: .primuseDebugSelectRoute)) { note in
                             // 和在侧栏点一下走同一条路, 量出来的就是点侧栏的耗时。
-                            requestRoute((note.object as? String).flatMap(route(for:)) ?? .home)
+                            let target = (note.object as? String).flatMap {
+                                MacPersistedRouteCodec.route(for: $0, library: library, sourcesStore: sourcesStore)
+                            } ?? .home
+                            requestRoute(target)
                         }
                         #endif
 
@@ -1046,7 +1047,10 @@ struct MacContentView: View {
             // 直接目标 NavigationLink 的展示状态不在 path 内，侧栏导航需重建整栈。
             routeSwitch.resetDetailNavigation()
         }
-        UserDefaults.standard.set(persistenceID(for: route), forKey: Self.persistedRouteKey)
+        UserDefaults.standard.set(
+            MacPersistedRouteCodec.persistenceID(for: route),
+            forKey: MacPersistedRouteCodec.persistedRouteKey
+        )
     }
 
     /// 在搜索栏里接着搜时, 盖在结果上的播放页先收起来, 和从别的栏开始搜一样。
@@ -1093,70 +1097,9 @@ struct MacContentView: View {
     private func restorePersistedRouteIfNeeded() {
         guard !didRestorePersistedRoute else { return }
         didRestorePersistedRoute = true
-        // 听歌统计、智能推荐挪到了标题栏, 上次停在那两页的从首页开始。
-        let restored = UserDefaults.standard.string(forKey: Self.persistedRouteKey).flatMap(route(for:)) ?? .home
-        switch restored {
-        case .stats, .section(.statistics), .section(.recommendations):
-            selectRoute(.home, recordsHistory: false)
-        default:
-            selectRoute(restored, recordsHistory: false)
-        }
-    }
-
-    private func persistenceID(for route: MacRoute) -> String {
-        switch route {
-        case .home: return "home"
-        case .stats: return "stats"
-        case .search: return "search"
-        case .sources: return "sources"
-        case .section(let section): return "section:\(section.rawValue)"
-        case .liked: return "liked"
-        case .playlist(let playlist): return "playlist:\(playlist.id)"
-        case .smartPlaylist(let smartPlaylist): return "smart:\(smartPlaylist.id)"
-        case .source(let sourceID): return "source:\(sourceID)"
-        }
-    }
-
-    private func route(for persistedID: String) -> MacRoute? {
-        switch persistedID {
-        case "home": return .home
-        case "stats": return .stats
-        case "search": return .search
-        case "sources": return .sources
-        case "liked": return .liked
-        default: break
-        }
-
-        if let rawValue = identifier(in: persistedID, after: "section:"),
-           let section = LibrarySection(rawValue: rawValue) {
-            return .section(section)
-        }
-        if let playlistID = identifier(in: persistedID, after: "playlist:") {
-            if playlistID == MusicLibrary.dislikedSongsPlaylistID, library.dislikedPlaylistEntryCount > 0 {
-                return .playlist(library.dislikedPlaylistForDisplay)
-            }
-            guard let playlist = library.playlists.first(where: { $0.id == playlistID }) else {
-                return .section(.playlists)
-            }
-            return .playlist(playlist)
-        }
-        if let smartPlaylistID = identifier(in: persistedID, after: "smart:") {
-            guard let smartPlaylist = library.smartPlaylists.first(where: { $0.id == smartPlaylistID }) else {
-                return .section(.playlists)
-            }
-            return .smartPlaylist(smartPlaylist)
-        }
-        if let sourceID = identifier(in: persistedID, after: "source:") {
-            return sourcesStore.sources.contains(where: { $0.id == sourceID })
-                ? .source(sourceID)
-                : .sources
-        }
-        return nil
-    }
-
-    private func identifier(in value: String, after prefix: String) -> String? {
-        guard value.hasPrefix(prefix) else { return nil }
-        return String(value.dropFirst(prefix.count))
+        let target = MacPersistedRouteCodec.resolvedLaunchRoute(library: library, sourcesStore: sourcesStore)
+        guard target != routeSwitch.shown || target != routeSwitch.requested else { return }
+        selectRoute(target, recordsHistory: false)
     }
 }
 
