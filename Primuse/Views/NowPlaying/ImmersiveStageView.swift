@@ -2001,7 +2001,7 @@ struct ImmersiveStageView<Artwork: View>: View {
                     ? min(metrics.size.height * 0.40, metrics.size.width * 0.28)
                     : min(metrics.size.height * 0.34, metrics.size.width * 0.22))
                 : min(metrics.size.height * 0.40, metrics.size.width * 0.26))
-        let barHeight = metrics.size.height * (metrics.isPortrait ? 0.20 : 0.24)
+        let barHeight = min(max(1, horizonY - topInset), metrics.size.height * (metrics.isPortrait ? 0.34 : 0.42) * CGFloat(motionIntensity.barSpanScale))
         let textRegionTop = topInset
         let textRegionHeight = max(1, horizonY - side - metrics.s(16) - textRegionTop)
         let textWidth = metrics.isPortrait ? nil : metrics.size.width * 0.64

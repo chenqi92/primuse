@@ -1923,7 +1923,7 @@ struct ImmersiveSpectrumRing: View {
                     let level = levels.isEmpty
                         ? 0
                         : mirroredLevel(at: index, outputCount: barCount, source: levels)
-                    let length = span * (0.08 + level * 0.92)
+                    let length = span * (0.03 + level * 0.97)
                     let bar = Path(
                         roundedRect: CGRect(
                             x: -barWidth / 2,

@@ -319,53 +319,23 @@ final class FFTAnalyzer: @unchecked Sendable {
         let n = size
         var count = Int32(n / 2)
         vvsqrtf(&roots, magnitudes, &count)
-        var fftScale = Float(2) / Float(n)
+        var fftScale = ImmersiveSpectrumDynamics.fftAmplitudeScale(windowSize: n)
         roots.withUnsafeMutableBufferPointer { buffer in
             guard let baseAddress = buffer.baseAddress else { return }
             vDSP_vsmul(baseAddress, 1, &fftScale, baseAddress, 1, vDSP_Length(n / 2))
         }
-
-        let binCount = n / 2
-        let binWidth = sampleRate > 0 ? Float(sampleRate) / Float(n) : 0
-        let minBin = binWidth > 0 ? max(1, Int((94 / binWidth).rounded())) : 2
-        let maxBin = binWidth > 0
-            ? min(binCount - 1, max(minBin + bandCount, Int(20_000 / binWidth)))
-            : binCount - 1
-        let logMin = log(Float(minBin))
-        let logMax = log(Float(maxBin))
-        let step = (logMax - logMin) / Float(bandCount)
-        for b in 0..<bandCount {
-            let lo = Int(exp(logMin + Float(b) * step))
-            let hi = max(lo + 1, Int(exp(logMin + Float(b + 1) * step)))
-            let upper = min(hi, binCount)
-            var sum: Float = 0
-            for i in lo..<upper { sum += roots[i] }
-            let avg = sum / Float(max(1, upper - lo))
-            let db = 20 * log10f(max(1e-7, avg))
-            let normalized = min(max((db + 72) / 64, 0), 1)
-            bands[b] = normalized < 0.035 ? 0 : powf(normalized, 0.72)
-        }
-
-        if bandCount > 2 {
-            spectrallySmoothed[0] = bands[0]
-            spectrallySmoothed[bandCount - 1] = bands[bandCount - 1]
-            for index in 1..<(bandCount - 1) {
-                spectrallySmoothed[index] = bands[index - 1] * 0.18
-                    + bands[index] * 0.64
-                    + bands[index + 1] * 0.18
-            }
-        } else {
-            for index in 0..<bandCount { spectrallySmoothed[index] = bands[index] }
-        }
-
-        let reference = AudioVisualizerService.smoothingReferenceInterval
-        let attack = SpectrumTemporalSmoothing.blend(base: 0.72, elapsed: elapsed, reference: reference)
-        let decay = SpectrumTemporalSmoothing.blend(base: 0.18, elapsed: elapsed, reference: reference)
-        for index in 0..<bandCount {
-            let old = temporallySmoothed[index]
-            let target = spectrallySmoothed[index]
-            let response: Float = target >= old ? attack : decay
-            temporallySmoothed[index] = old + (target - old) * response
+        roots.withUnsafeBufferPointer { buffer in
+            ImmersiveSpectrumDynamics.updateBands(
+                roots: buffer,
+                fftSize: n,
+                sampleRate: sampleRate,
+                bandCount: bandCount,
+                elapsed: elapsed,
+                referenceInterval: AudioVisualizerService.smoothingReferenceInterval,
+                bands: &bands,
+                spectrallySmoothed: &spectrallySmoothed,
+                temporallySmoothed: &temporallySmoothed
+            )
         }
         return temporallySmoothed.withUnsafeBufferPointer { Array($0) }
     }

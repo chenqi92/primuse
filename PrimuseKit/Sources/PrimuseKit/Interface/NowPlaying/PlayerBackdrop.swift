@@ -536,16 +536,15 @@ public enum PlayerVisualizerGeometry {
         return min(max(Int(width / 16), 24), 64)
     }
 
-    /// 把频段摊到 `count` 根柱子上：低频在中间，往两边是高频，左右对称。高频本来就弱，越往外越抬一点，
-    /// 再整体开个方，安静段落里也看得出起伏。
+    /// 把频段摊到 `count` 根柱子上：低频在中间，往两边是高频，左右对称；保留高潮与安静段落之间的真实动态对比。
     public static func barLevels(bands: [Double], count: Int) -> [Double] {
         guard count > 0 else { return [] }
         guard !bands.isEmpty else { return Array(repeating: 0, count: count) }
         return (0..<count).map { index in
             let x = count == 1 ? 0.5 : Double(index) / Double(count - 1)
             let folded = abs(x - 0.5) * 2
-            let value = sample(bands, at: pow(folded, 1.1))
-            return pow(clamp(value * (0.9 + folded * 0.35)), 0.7)
+            let value = sample(bands, at: pow(folded, 1.08))
+            return clamp(value * (0.95 + folded * 0.12))
         }
     }
 

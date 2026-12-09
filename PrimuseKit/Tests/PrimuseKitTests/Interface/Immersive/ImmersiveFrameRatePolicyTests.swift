@@ -323,3 +323,87 @@ struct SpectrumTemporalSmoothingTests {
         #expect(step < 0.18)
     }
 }
+
+
+@Suite("Spectrum dynamic range and fast EDM rhythm")
+struct ImmersiveSpectrumDynamicsTests {
+    /// 生成给定宽频粉红能量（dBFS）与可选底鼓（58 Hz）、军鼓（220 Hz + 宽频瞬态）的频点幅值。
+    private func makeNormalizedRoots(
+        fftSize: Int = 1024,
+        sampleRate: Double = 48_000,
+        pinkDecibels: Float,
+        kickDecibels: Float? = nil,
+        snareDecibels: Float? = nil
+    ) -> [Float] {
+        let binCount = fftSize / 2
+        let binWidth = Float(sampleRate) / Float(fftSize)
+        var roots = [Float](repeating: 0, count: binCount)
+        let pinkLinear = powf(10, pinkDecibels / 20)
+        for index in 2..<binCount {
+            let frequency = Float(index) * binWidth
+            roots[index] = pinkLinear * 3.4 / powf(max(frequency, 50), 0.62)
+        }
+        if let kickDecibels {
+            let kick = powf(10, kickDecibels / 20)
+            roots[1] = hypotf(roots[1], kick * 0.92)
+            roots[2] = hypotf(roots[2], kick * 0.45)
+        }
+        if let snareDecibels {
+            let snare = powf(10, snareDecibels / 20)
+            for index in 4..<12 {
+                roots[index] = hypotf(roots[index], snare * (index == 5 ? 0.80 : 0.24))
+            }
+            for index in 36..<180 {
+                roots[index] = hypotf(roots[index], snare * 0.095)
+            }
+        }
+        return roots
+    }
+
+    private func steadyBands(roots: [Float], sampleRate: Double = 48_000, bandCount: Int = 32) -> [Float] {
+        var bands = [Float](repeating: 0, count: bandCount)
+        var spectral = [Float](repeating: 0, count: bandCount)
+        var temporal = [Float](repeating: 0, count: bandCount)
+        roots.withUnsafeBufferPointer { buffer in
+            for _ in 0..<12 {
+                ImmersiveSpectrumDynamics.updateBands(
+                    roots: buffer,
+                    fftSize: roots.count * 2,
+                    sampleRate: sampleRate,
+                    bandCount: bandCount,
+                    elapsed: 1.0 / 60.0,
+                    referenceInterval: 0.1,
+                    bands: &bands,
+                    spectrallySmoothed: &spectral,
+                    temporallySmoothed: &temporal
+                )
+            }
+        }
+        return temporal
+    }
+
+    @Test("Quiet intros stay low while chorus synths leave vertical headroom for drum drops")
+    func dynamicRangeLeavesHeadroomAcrossProfiles() {
+        let intro = steadyBands(roots: makeNormalizedRoots(pinkDecibels: -30))
+        let dropSynths = steadyBands(roots: makeNormalizedRoots(pinkDecibels: -10))
+        let dropKick = steadyBands(roots: makeNormalizedRoots(pinkDecibels: -10, kickDecibels: -2))
+
+        let introMean = Double(intro.reduce(0, +)) / Double(intro.count)
+        let synthBass = Double(dropSynths.prefix(6).reduce(0, +)) / 6.0
+        let kickBass = Double(dropKick.prefix(6).reduce(0, +)) / 6.0
+
+        #expect(introMean < 0.26)
+        #expect(synthBass < 0.72)
+        #expect(kickBass - synthBass > 0.18)
+
+        for intensity in [ImmersiveMotionIntensity.vivid, .maximum] {
+            let shapedIntro = intensity.shapedLevel(introMean)
+            let shapedValley = intensity.shapedLevel(synthBass)
+            let shapedPeak = intensity.shapedLevel(kickBass)
+            #expect(shapedIntro < 0.45)
+            #expect(shapedValley < 0.88)
+            #expect(shapedPeak - shapedValley > 0.09)
+        }
+    }
+
+}

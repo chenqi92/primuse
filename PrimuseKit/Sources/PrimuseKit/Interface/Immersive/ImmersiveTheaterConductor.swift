@@ -356,10 +356,9 @@ public struct ImmersiveTheaterConductor: Sendable {
 
     public var current: ImmersiveTheaterState { state }
 
-    /// 分贝的近似：频谱条把 -72…-8 dB 线性压到 0…1 再取 0.72 次方，这里倒过来。
+    /// 分贝的近似：与实时频谱分析器（`ImmersiveSpectrumDynamics`）的对数幅度曲线严格互逆。
     public static func decibels(fromLevel level: Double) -> Double {
-        let clamped = min(max(level.isFinite ? level : 0, 0), 1)
-        return 64 * pow(clamped, 1 / 0.72) - 72
+        ImmersiveSpectrumDynamics.decibels(fromLevel: level)
     }
 
     /// 从这一帧的输入推出下一份状态。
