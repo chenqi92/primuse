@@ -11,11 +11,65 @@ struct SpokenWordBookIntroTextTests {
         #expect(SpokenWordBookIntroText.fromChapterComments(comments) == intro)
     }
 
-    @Test("各章注释都不一样时取第一章的，空白注释不算")
+    @Test("各章注释都不一样时取第一章的，空白注释和纯集号不算")
     func distinctCommentsFallBackToFirstChapter() {
         #expect(SpokenWordBookIntroText.fromChapterComments(["  ", "第一章说明", "第二章说明"]) == "第一章说明")
+        #expect(SpokenWordBookIntroText.fromChapterComments(["第1集", "第2集", "第92集"]) == nil)
+        #expect(SpokenWordBookIntroText.fromChapterComments(["Episode 1", "Chapter 2", "03", "1/92"]) == nil)
+        #expect(SpokenWordBookIntroText.fromChapterComments(["第1集", "第一章说明"]) == "第一章说明")
         #expect(SpokenWordBookIntroText.fromChapterComments([nil, " \n "]) == nil)
         #expect(SpokenWordBookIntroText.fromChapterComments([]) == nil)
+    }
+
+    @Test("独占一行的海报图片直链、BBCode 和 Markdown 图片标记会被洗掉")
+    func stripsStandalonePosterImageURLs() {
+        let raw = """
+        《24个比利》是美国作家丹尼尔·凯斯创作的长篇小说。
+
+        https://fra.pts.red/assets/2024/06/23/667709a95e704.jpg
+
+        [img]https://example.com/poster.png[/img]
+        ![封面](https://example.com/cover.webp?size=large)
+
+        内容简介：
+
+        1977年，美国俄亥俄州连续强暴案嫌犯被警方逮捕。
+        """
+        let expected = "《24个比利》是美国作家丹尼尔·凯斯创作的长篇小说。\n\n内容简介：\n\n1977年，美国俄亥俄州连续强暴案嫌犯被警方逮捕。"
+        #expect(SpokenWordBookIntroText.cleaned(raw) == expected)
+    }
+
+    @Test("包含发刊词、彩蛋、第一部与第二部重新计集的 92 章有声书合并为同一本并严格按 1..92 排序")
+    func groupsMultiPart92EpisodeAudiobookIntoSingleOrderedBook() {
+        var titles = [
+            "01-【发刊词】《24个比利》（悬疑经典新品上线，“订阅”节目领取限免礼包）",
+            "02-【彩蛋】一人分饰24重人格（比《隐秘的角落》更真实，预告抢先听）",
+        ]
+        for ep in 1...41 {
+            titles.append(String(format: "%02d-《24个比利》第一部 第%d集 章节%02d", ep + 2, ep, ep))
+        }
+        for ep in 1...49 {
+            titles.append(String(format: "%02d-《24个比利》第二部 第%d集 章节%02d", ep + 43, ep, ep))
+        }
+        let items = titles.enumerated().map { idx, title in
+            SpokenWordBookItem(
+                id: "s-\(idx + 1)",
+                title: title,
+                albumTitle: "【白夜剧场】24个比利·比利战争",
+                albumArtist: "白夜剧场",
+                artist: "白夜剧场",
+                discNumber: 1,
+                trackNumber: idx + 1,
+                duration: 600,
+                fileName: "/Books/24个比利·比利战争.丹尼尔·凯斯.演播/\(title).m4a",
+                sourceID: "nas"
+            )
+        }
+        let books = SpokenWordBookGrouping.books(from: items.shuffled())
+        #expect(books.count == 1)
+        #expect(books.first?.title == "【白夜剧场】24个比利·比利战争")
+        #expect(books.first?.chapterCount == 92)
+        #expect(books.first?.items.map(\.trackNumber) == Array(1...92))
     }
 
     @Test("HTML 洗成分段的纯文字，书名号照原样留着")
@@ -61,11 +115,240 @@ struct SpokenWordBookIntroTextTests {
         #expect(SpokenWordBookIntroText.sidecarText(opf, fileName: "metadata.OPF") == "OPF 简介")
     }
 
+    @Test("Audiobookshelf metadata.abs 取 [DESCRIPTION] 段落，遇到 [CHAPTER] 结束且不误把正文方括号截断")
+    func readsABMetadataDescription() {
+        let abs = [
+            ";ABMETADATA2",
+            "#audiobookshelf v2.2.18",
+            "",
+            "media=book",
+            "title=【白夜剧场】24个比利·比利战争",
+            "authors=丹尼尔·凯斯",
+            "",
+            "[DESCRIPTION]",
+            "《24个比利》是美国作家丹尼尔·凯斯创作的长篇小说。",
+            "",
+            "[注] 正文里的注释不应截断简介。",
+            "24 “老师”（The Teacher），26 岁。",
+            "",
+            "[CHAPTER]",
+            "start=0",
+            "end=211.544",
+            "title=01-【发刊词】《24个比利》",
+        ].joined(separator: "\r\n")
+        let expected = "《24个比利》是美国作家丹尼尔·凯斯创作的长篇小说。\n\n[注] 正文里的注释不应截断简介。\n24 “老师”（The Teacher），26 岁。"
+        #expect(SpokenWordBookIntroText.sidecarText(Data(abs.utf8), fileName: "metadata.abs") == expected)
+
+        let legacyHeader = ";ABMETADATA1\ndescription=第一段\\n\\n<p>第二段</p>\n[CHAPTER]\nstart=0\n"
+        #expect(SpokenWordBookIntroText.sidecarText(Data(legacyHeader.utf8), fileName: "METADATA.ABS") == "第一段\n\n第二段")
+
+        let noDescription = ";ABMETADATA2\ntitle=无简介\n[CHAPTER]\nstart=0\ntitle=第一章\n"
+        #expect(SpokenWordBookIntroText.sidecarText(Data(noDescription.utf8), fileName: "metadata.abs") == nil)
+    }
+
+    @Test("Audiobookshelf metadata.json 取 description 字段，没有简介返回 nil")
+    func readsMetadataJSONDescription() {
+        let json = #"{"title":"24个比利","chapters":[{"id":0,"start":0,"end":10,"title":"01"}],"description":"<p>第一段</p>\n\n第二段"}"#
+        #expect(SpokenWordBookIntroText.sidecarText(Data(json.utf8), fileName: "metadata.json") == "第一段\n\n第二段")
+        #expect(SpokenWordBookIntroText.sidecarText(Data(#"{"title":"无简介","description":"  "}"#.utf8), fileName: "metadata.json") == nil)
+    }
+
+    @Test("目录候选按优先级排序，原样大小写优先于不同大小写")
+    func ordersSidecarCandidatesByPriorityAndCase() {
+        let names = ["01.m4a", "metadata.opf", "METADATA.ABS", "Desc.txt", "metadata.json", "desc.txt"]
+        let ordered = SpokenWordBookIntroText.orderedSidecarIndices(in: names).map { names[$0] }
+        #expect(ordered == ["desc.txt", "Desc.txt", "METADATA.ABS", "metadata.json", "metadata.opf"])
+    }
+
     @Test("太长的简介截断并加省略号")
     func truncatesVeryLongIntro() throws {
         let long = String(repeating: "长", count: SpokenWordBookIntroText.maximumCharacters + 10)
         let cleaned = try #require(SpokenWordBookIntroText.cleaned(long))
         #expect(cleaned.count == SpokenWordBookIntroText.maximumCharacters + 1)
         #expect(cleaned.hasSuffix("…"))
+    }
+
+    @Test("解析并合并 metadata.abs、metadata.json、metadata.opf 与 reader.txt 的结构化书目")
+    func parsesAndMergesStructuredSidecarMetadata() throws {
+        let abs = [
+            ";ABMETADATA2",
+            "title=【白夜剧场】24个比利·比利战争",
+            "subtitle=狂销千万册纪实经典，多重人格分裂的另类体验",
+            "authors=丹尼尔·凯斯",
+            "publishedYear=2022",
+            "genres=Audiobook, 灵异悬疑",
+            "tags=人格分裂, 影视原著, 心理, 新品限免, 24个, 悬疑, 谋杀, 犯罪, 有声图书其他, 影视",
+            "",
+            "[DESCRIPTION]",
+            "来自 metadata.abs 的简介。",
+            "[CHAPTER]",
+            "start=0",
+        ].joined(separator: "\r\n")
+
+        let descOnly = try #require(SpokenWordBookIntroText.sidecarMetadata(
+            Data("来自 desc.txt 的简介。".utf8),
+            fileName: "desc.txt"
+        ))
+        let absMeta = try #require(SpokenWordBookIntroText.sidecarMetadata(Data(abs.utf8), fileName: "metadata.abs"))
+        let readerMeta = try #require(SpokenWordBookIntroText.sidecarMetadata(Data("白夜剧场\r\n".utf8), fileName: "reader.txt"))
+
+        let merged = descOnly.merging(absMeta).merging(readerMeta)
+        #expect(merged.intro == "来自 desc.txt 的简介。")
+        #expect(merged.title == "【白夜剧场】24个比利·比利战争")
+        #expect(merged.subtitle == "狂销千万册纪实经典，多重人格分裂的另类体验")
+        #expect(merged.authors == ["丹尼尔·凯斯"])
+        #expect(merged.narrators == ["白夜剧场"])
+        #expect(merged.publishedYear == 2022)
+        #expect(merged.genres == ["Audiobook", "灵异悬疑"])
+        #expect(merged.tags.contains("人格分裂"))
+
+        let json = #"""
+        {
+          "title": "【白夜剧场】24个比利·比利战争",
+          "subtitle": "狂销千万册纪实经典，多重人格分裂的另类体验",
+          "authors": ["丹尼尔·凯斯"],
+          "narrators": ["白夜剧场"],
+          "publishedYear": "2022",
+          "genres": ["Audiobook", "灵异悬疑"],
+          "tags": ["人格分裂", "悬疑"],
+          "description": "JSON 简介"
+        }
+        """#
+        let jsonMeta = try #require(SpokenWordBookIntroText.sidecarMetadata(Data(json.utf8), fileName: "metadata.json"))
+        #expect(jsonMeta.authors == ["丹尼尔·凯斯"])
+        #expect(jsonMeta.narrators == ["白夜剧场"])
+        #expect(jsonMeta.publishedYear == 2022)
+        #expect(jsonMeta.intro == "JSON 简介")
+
+        let opf = """
+        <package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+          <dc:title>24个比利</dc:title>
+          <dc:creator opf:role="aut">丹尼尔·凯斯</dc:creator>
+          <dc:creator opf:role="nrt">白夜剧场</dc:creator>
+          <dc:date>2022-05-01</dc:date>
+          <dc:subject>悬疑</dc:subject>
+          <dc:description>OPF 简介</dc:description>
+        </metadata></package>
+        """
+        let opfMeta = try #require(SpokenWordBookIntroText.sidecarMetadata(Data(opf.utf8), fileName: "metadata.opf"))
+        #expect(opfMeta.authors == ["丹尼尔·凯斯"])
+        #expect(opfMeta.narrators == ["白夜剧场"])
+        #expect(opfMeta.publishedYear == 2022)
+        #expect(opfMeta.genres == ["悬疑"])
+    }
+
+    @Test("头部展示剥除与署名重复的书名前缀、组合原著与演播者双署名并清洗噪声标签")
+    func buildsHeaderPresentationWithDualCreditAndFilteredTags() {
+        let meta = SpokenWordBookMetadata(
+            title: "【白夜剧场】24个比利·比利战争",
+            subtitle: "狂销千万册纪实经典，多重人格分裂的另类体验",
+            authors: ["丹尼尔·凯斯"],
+            narrators: ["白夜剧场"],
+            publishedYear: 2022,
+            genres: ["Audiobook", "灵异悬疑"],
+            tags: ["人格分裂", "影视原著", "心理", "新品限免", "24个", "悬疑", "谋杀", "犯罪", "有声图书其他", "影视"]
+        )
+        let header = SpokenWordBookHeaderPresentation.make(
+            bookTitle: "【白夜剧场】24个比利·比利战争",
+            bookAuthor: "白夜剧场",
+            songArtists: ["白夜剧场"],
+            songYears: [2022],
+            songGenres: ["Audiobook"],
+            metadata: meta
+        )
+        #expect(header.displayTitle == "24个比利·比利战争")
+        #expect(header.subtitle == "狂销千万册纪实经典，多重人格分裂的另类体验")
+        #expect(header.creditLine == "丹尼尔·凯斯 · 白夜剧场")
+        #expect(header.yearText == "2022")
+        #expect(header.genreText == "灵异悬疑")
+        #expect(header.factLine(bookSummary: "92 章 · 31:16:07") == "2022 · 灵异悬疑 · 92 章 · 31:16:07")
+        #expect(header.cleanTags == ["人格分裂", "影视原著", "心理", "悬疑", "谋杀", "犯罪"])
+
+        // 尚未加载旁路元数据时，仅凭音轨歌手名也能剥除书名里冗余的【白夜剧场】角标，非重名角标保持不变。
+        let shelfOnly = SpokenWordBookHeaderPresentation.make(
+            bookTitle: "【白夜剧场】24个比利·比利战争",
+            bookAuthor: "白夜剧场",
+            metadata: nil
+        )
+        #expect(shelfOnly.displayTitle == "24个比利·比利战争")
+        #expect(shelfOnly.creditLine == "白夜剧场")
+
+        let nonMatchingBadge = SpokenWordBookHeaderPresentation.make(
+            bookTitle: "【精校版】三体",
+            bookAuthor: "刘慈欣",
+            metadata: nil
+        )
+        #expect(nonMatchingBadge.displayTitle == "【精校版】三体")
+    }
+
+    @Test("章节展示剥除重复序号、重复书名和平台拉新广告，提炼连续分卷组头并保留完结篇标注")
+    func cleansChapterTitlesAndExtractsVolumeHeaders() {
+        var rawTitles = [
+            "01-【发刊词】《24个比利》（悬疑经典新品上线，“订阅”节目领取限免礼包）",
+            "02-【彩蛋】一人分饰24重人格（比《隐秘的角落》更真实，预告抢先听）",
+            "03-《24个比利》第一部 第1集 强奸案01（新品上线，邀请好友免费畅听）",
+            "04-《24个比利》第一部 第2集 强奸案02",
+        ]
+        for ep in 3...41 {
+            rawTitles.append(String(format: "%02d-《24个比利》第一部 第%d集 强奸案%02d", ep + 2, ep, ep))
+        }
+        rawTitles.append("44-《24个比利》第二部 第1集 序幕")
+        for ep in 2...48 {
+            rawTitles.append(String(format: "%02d-《24个比利》第二部 第%d集 正文%02d", ep + 43, ep, ep))
+        }
+        rawTitles.append("92-《24个比利》第二部 第49集 尾声“魔鬼来了”（完结篇）")
+
+        let chapters = SpokenWordChapterPresentation.present(
+            titles: rawTitles,
+            displayBookTitle: "24个比利·比利战争",
+            rawBookTitle: "【白夜剧场】24个比利·比利战争"
+        )
+        #expect(chapters.count == 92)
+        #expect(chapters[0] == .init(displayTitle: "【发刊词】《24个比利》", volumeHeader: nil))
+        #expect(chapters[1] == .init(displayTitle: "【彩蛋】一人分饰24重人格（比《隐秘的角落》更真实，预告抢先听）", volumeHeader: nil))
+        #expect(chapters[2] == .init(displayTitle: "第1集 强奸案01", volumeHeader: "第一部"))
+        #expect(chapters[3] == .init(displayTitle: "第2集 强奸案02", volumeHeader: nil))
+        #expect(chapters[43] == .init(displayTitle: "第1集 序幕", volumeHeader: "第二部"))
+        #expect(chapters[91] == .init(displayTitle: "第49集 尾声“魔鬼来了”（完结篇）", volumeHeader: nil))
+    }
+
+    @Test("简介拆分为章节小标题、编号人物条目与正文段落，摘要跳过首行标题直取正文")
+    func parsesIntroEditorialBlocksAndTeaser() {
+        let intro = """
+        《24个比利》是美国作家丹尼尔·凯斯创作的长篇小说。
+
+        内容简介：
+
+        1977年，美国俄亥俄州连续强暴案嫌犯比利·米利根被警方逮捕。
+
+        创作背景：
+        本书依据真实事件采写而成。
+
+        人物介绍：
+
+        1 威廉·斯坦利·米利根（比利，William Stanley Milligan），26 岁
+
+        核心人格，身高 6 英尺，体重 190 磅，蓝眼睛，棕色头发。
+
+        24 “老师”（The Teacher），26 岁。
+
+        23 个自我融合为一体的完整人格，拥有几乎全部记忆。
+        """
+        let blocks = SpokenWordBookIntroText.blocks(from: intro)
+        #expect(blocks == [
+            .paragraph("《24个比利》是美国作家丹尼尔·凯斯创作的长篇小说。"),
+            .sectionHeading("内容简介"),
+            .paragraph("1977年，美国俄亥俄州连续强暴案嫌犯比利·米利根被警方逮捕。"),
+            .sectionHeading("创作背景"),
+            .paragraph("本书依据真实事件采写而成。"),
+            .sectionHeading("人物介绍"),
+            .itemHeading("1 威廉·斯坦利·米利根（比利，William Stanley Milligan），26 岁"),
+            .paragraph("核心人格，身高 6 英尺，体重 190 磅，蓝眼睛，棕色头发。"),
+            .itemHeading("24 “老师”（The Teacher），26 岁。"),
+            .paragraph("23 个自我融合为一体的完整人格，拥有几乎全部记忆。"),
+        ])
+        #expect(SpokenWordBookIntroText.teaser(from: intro)
+            == "《24个比利》是美国作家丹尼尔·凯斯创作的长篇小说。 1977年，美国俄亥俄州连续强暴案嫌犯比利·米利根被警方逮捕。")
+        #expect(SpokenWordBookIntroText.teaser(from: "内容简介：\n第一段正文。") == "第一段正文。")
     }
 }

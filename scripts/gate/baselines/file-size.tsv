@@ -96,7 +96,7 @@ Primuse/Views/Library/PlaylistListView.swift	1767
 Primuse/Views/Library/SmartPlaylistDetailView.swift	1152
 Primuse/Views/Library/SmartPlaylistEditorView.swift	1292
 Primuse/Views/Library/SongListView.swift	7240
-Primuse/Views/Library/SpokenWordLibraryView.swift	3190
+Primuse/Views/Library/SpokenWordLibraryView.swift	3186
 Primuse/Views/Library/TagEditorView.swift	2730
 Primuse/Views/Mac/DesktopLyricsIslandView.swift	1159
 Primuse/Views/Mac/MacContentView.swift	1583
@@ -177,7 +177,7 @@ PrimuseKit/Sources/PrimuseKit/Sources/Servers/SubsonicCatalogPagingPolicy.swift	
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordBookGroupingRules.swift	1215
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordContentPolicy.swift	1026
 PrimuseKit/Sources/PrimuseKit/Storage/ScanCheckpointStore.swift	1017
-PrimuseKit/Sources/PrimuseKit/Streaming/AudiobookshelfServiceClient.swift	1603
+PrimuseKit/Sources/PrimuseKit/Streaming/AudiobookshelfServiceClient.swift	1599
 PrimuseKit/Sources/PrimuseKit/Streaming/FTPClient.swift	1386
 PrimuseKit/Sources/PrimuseKit/Streaming/FnConnectGateway.swift	1733
 PrimuseKit/Sources/PrimuseKit/Streaming/FnMusicAPIProtocol.swift	1139

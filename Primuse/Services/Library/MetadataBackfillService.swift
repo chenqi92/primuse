@@ -6941,7 +6941,7 @@ extension MetadataBackfillService {
         }
 
         // 歌旁边有同名图片时用它, 读到的内嵌封面不顶替它, 也不另存一份。
-        if SourceImageCoverPrecedencePolicy.isSongNamedImage(song.coverArtFileName, songFilePath: song.filePath) {
+        if SourceImageCoverPrecedencePolicy.preservesSourceCover(song.coverArtFileName, songFilePath: song.filePath, genre: metadata.genre ?? song.genre, embeddedCoverData: metadata.coverArtData) {
             metadata.coverArtData = nil
             metadata.coverArtFileName = nil
         }

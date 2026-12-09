@@ -1393,6 +1393,7 @@ private struct SpokenWordNowListeningCard: View {
 
     @ViewBuilder
     private var details: some View {
+        let info = SpokenWordBookPresentationResolver.shelfHeader(for: book, coverSong: coverSong ?? songs.first)
         let content = HStack(alignment: .top, spacing: 14) {
             SpokenWordBookCover(song: coverSong ?? songs.first, width: coverWidth, cornerRadius: 10)
                 .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
@@ -1406,13 +1407,13 @@ private struct SpokenWordNowListeningCard: View {
                     .foregroundStyle(tint)
                     .accessibilityAddTraits(.isHeader)
                 #endif
-                Text(book.title)
+                Text(verbatim: info.displayTitle)
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                if let author = book.author {
-                    Text(author)
+                if let author = info.creditLine {
+                    Text(verbatim: author)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -1513,6 +1514,8 @@ struct SpokenWordBookDetailView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var shareSelection: ListeningShareSelection?
     @State private var shownChapterIDs: Set<String> = []
+    @State private var loadedBookMetadata: SpokenWordBookMetadata?
+    @State private var loadedMetadataBookID: String?
 
     private var store: SpokenWordStore { SpokenWordStore.shared }
 
@@ -1567,28 +1570,53 @@ struct SpokenWordBookDetailView: View {
             } else if let entry = resolved {
                 let book = entry.book
                 let songs = entry.songs
+                let activeMetadata: SpokenWordBookMetadata? = collection == .books
+                    ? ((loadedMetadataBookID == book.id ? loadedBookMetadata : nil)
+                        ?? (SpokenWordBookIntroLoader.rememberedMetadata(bookID: book.id) ?? nil))
+                    : nil
+                let headerInfo = SpokenWordBookPresentationResolver.header(for: book, songs: songs, metadata: activeMetadata)
+                let presentedChapters = collection == .books
+                    ? SpokenWordChapterPresentation.present(
+                        titles: book.items.map(\.title), displayBookTitle: headerInfo.displayTitle, rawBookTitle: book.title
+                    )
+                    : []
                 let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 Group {
                     if book.items.count == 1, let singleItem = book.items.first, let singleSong = songs.first {
                         SpokenWordSingleFileDetailBody(book: book, item: singleItem, song: singleSong) {
-                            header(book, songs: songs)
+                            header(book, songs: songs, headerInfo: headerInfo, metadata: activeMetadata)
                         } fallbackRow: {
                             SpokenWordBookChapterRowButton(
-                                book: book, songs: songs, song: singleSong, index: 0, item: singleItem
+                                book: book, songs: songs, song: singleSong, index: 0, item: singleItem,
+                                presentedChapter: presentedChapters.first
                             )
                         }
                     } else {
-                        SpokenWordChapterList(items: book.items) {
-                            header(book, songs: songs)
+                        SpokenWordChapterList(
+                            items: book.items,
+                            scrubberTitle: { index in
+                                index < presentedChapters.count ? presentedChapters[index].displayTitle : book.items[index].title
+                            }
+                        ) {
+                            header(book, songs: songs, headerInfo: headerInfo, metadata: activeMetadata)
                         } row: { index, item in
                             SpokenWordBookChapterRowButton(
-                                book: book, songs: songs, song: songsByID[item.id], index: index, item: item
+                                book: book, songs: songs, song: songsByID[item.id], index: index, item: item,
+                                presentedChapter: index < presentedChapters.count ? presentedChapters[index] : nil
                             )
                         }
                     }
                 }
+                .task(id: "\(book.id)|\(songs.first?.id ?? "")") {
+                    guard collection == .books, !songs.isEmpty else { return }
+                    let chapters = Array(songs.prefix(SpokenWordBookIntroText.maximumChapterComments))
+                    let meta = await SpokenWordBookIntroLoader.loadMetadata(bookID: book.id, songs: chapters)
+                    guard !Task.isCancelled else { return }
+                    loadedMetadataBookID = book.id
+                    loadedBookMetadata = meta
+                }
                 #if os(iOS)
-                .navigationTitle(book.title)
+                .navigationTitle(headerInfo.displayTitle)
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
                         bookShareButton(book, songs: songs)
@@ -1619,12 +1647,17 @@ struct SpokenWordBookDetailView: View {
         }
     }
 
-    private func header(_ book: SpokenWordBook, songs: [Song]) -> some View {
+    private func header(
+        _ book: SpokenWordBook,
+        songs: [Song],
+        headerInfo: SpokenWordBookHeaderPresentation,
+        metadata: SpokenWordBookMetadata?
+    ) -> some View {
         Group {
             #if os(macOS)
-            macHeader(book, songs: songs)
+            macHeader(book, songs: songs, headerInfo: headerInfo, metadata: metadata)
             #else
-            phoneHeader(book, songs: songs)
+            phoneHeader(book, songs: songs, headerInfo: headerInfo, metadata: metadata)
             #endif
         }
         // 语速键、「始终保持离线」开关这类系统控件也跟有声书的颜色,不落回 App 主题色(#313)。
@@ -1633,78 +1666,92 @@ struct SpokenWordBookDetailView: View {
 
     #if os(macOS)
     /// 和专辑、歌单详情页同一个排法: 封面在左, 标题、作者、进度与操作贴底排在右边, 返回在右上。
-    private func macHeader(_ book: SpokenWordBook, songs: [Song]) -> some View {
+    private func macHeader(
+        _ book: SpokenWordBook,
+        songs: [Song],
+        headerInfo: SpokenWordBookHeaderPresentation,
+        metadata: SpokenWordBookMetadata?
+    ) -> some View {
         let tint = ListeningSpace.spokenWord.tint
-        return HStack(alignment: .bottom, spacing: PMSpace.l24) {
-            SpokenWordBookCover(song: songs.first, width: 132, cornerRadius: PMRadius.m10)
-                .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-                .spokenWordBookIntroOnTap(book, songs: songs, isEnabled: collection == .books)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .bottom, spacing: PMSpace.l24) {
+                SpokenWordBookCover(song: songs.first, width: 132, cornerRadius: PMRadius.m10)
+                    .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+                    .spokenWordBookIntroOnTap(book, songs: songs, isEnabled: collection == .books)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("tab_spoken_word")
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(0.8)
-                    .textCase(.uppercase)
-                    .foregroundStyle(PMColor.textMuted)
-                Text(book.title)
-                    .font(.system(size: 28, weight: .bold))
-                    .tracking(-0.4)
-                    .foregroundStyle(PMColor.text)
-                    .lineLimit(2)
-                if let author = book.author {
-                    Text(author)
-                        .font(.system(size: 13))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("tab_spoken_word")
+                        .font(.system(size: 11, weight: .semibold))
+                        .tracking(0.8)
+                        .textCase(.uppercase)
                         .foregroundStyle(PMColor.textMuted)
-                        .lineLimit(1)
-                }
-                Text(SpokenWordBookSupport.summary(book))
-                    .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(PMColor.textFaint)
-                if book.lastListenedAt != nil {
-                    SpokenWordProgressBar(value: book.fractionComplete, tint: tint)
-                        .frame(maxWidth: 320)
-                }
-                HStack(spacing: 8) {
-                    let isPlayingBook = isPlaying(songs)
-                    Button {
-                        continueOrPause(book, songs: songs)
-                    } label: {
-                        Label(
-                            continueTitle(book, isPlayingBook: isPlayingBook),
-                            systemImage: isPlayingBook ? "pause.fill" : "play.fill"
-                        )
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 18)
-                        .frame(height: 32)
-                        .background(tint, in: .rect(cornerRadius: PMRadius.m))
-                        .fixedSize()
+                    Text(verbatim: headerInfo.displayTitle)
+                        .font(.system(size: 28, weight: .bold))
+                        .tracking(-0.4)
+                        .foregroundStyle(PMColor.text)
+                        .lineLimit(2)
+                    if let subtitle = headerInfo.subtitle {
+                        Text(verbatim: subtitle)
+                            .font(.system(size: 13))
+                            .foregroundStyle(PMColor.textMuted)
+                            .lineLimit(2)
                     }
-                    .buttonStyle(.pmPressable)
-                    .pmHoverLift()
+                    if let creditLine = headerInfo.creditLine {
+                        Text(verbatim: creditLine)
+                            .font(.system(size: 13))
+                            .foregroundStyle(PMColor.textMuted)
+                            .lineLimit(1)
+                    }
+                    Text(verbatim: headerInfo.factLine(bookSummary: SpokenWordBookSupport.summary(book)))
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(PMColor.textFaint)
+                    if book.lastListenedAt != nil {
+                        SpokenWordProgressBar(value: book.fractionComplete, tint: tint)
+                            .frame(maxWidth: 320)
+                    }
+                    HStack(spacing: 8) {
+                        let isPlayingBook = isPlaying(songs)
+                        Button {
+                            continueOrPause(book, songs: songs)
+                        } label: {
+                            Label(
+                                continueTitle(book, isPlayingBook: isPlayingBook),
+                                systemImage: isPlayingBook ? "pause.fill" : "play.fill"
+                            )
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .frame(height: 32)
+                            .background(tint, in: .rect(cornerRadius: PMRadius.m))
+                            .fixedSize()
+                        }
+                        .buttonStyle(.pmPressable)
+                        .pmHoverLift()
 
-                    SpokenWordBookSpeedMenu(bookID: book.id)
-                    // 和左边的「继续」、语速同一档 32 高的玻璃键, 不是系统的描边按钮。
-                    MacControlIconButton(systemImage: "square.and.arrow.up", help: Text(ListeningShareText.string("share"))) {
-                        shareSelection = .init(title: book.title, bookSongs: songs)
+                        SpokenWordBookSpeedMenu(bookID: book.id)
+                        MacControlIconButton(systemImage: "square.and.arrow.up", help: Text(ListeningShareText.string("share"))) {
+                            shareSelection = .init(title: book.title, bookSongs: songs)
+                        }
+                        .disabled(songs.isEmpty)
+                        .accessibilityIdentifier("spokenWord.book.share")
                     }
-                    .disabled(songs.isEmpty)
-                    .accessibilityIdentifier("spokenWord.book.share")
-                }
-                .padding(.top, 6)
-                if collection == .books {
-                    if let song = songs.first {
-                        // 设置类的一行, 比上面的「继续」那一排矮一档(`MacControlTier.toolbar`), 同一种玻璃键。
-                        SpokenWordIntroOutroMenu(bookID: book.id, song: song, macControlLabel: true)
-                            .macControlMenuStyle()
-                            .macControlTier(.toolbar)
+                    .padding(.top, 6)
+                    if collection == .books {
+                        if let song = songs.first {
+                            SpokenWordIntroOutroMenu(bookID: book.id, song: song, macControlLabel: true)
+                                .macControlMenuStyle()
+                                .macControlTier(.toolbar)
+                        }
+                        SpokenWordBookOfflineRow(book: book, songs: songs)
+                            .frame(maxWidth: 380, alignment: .leading)
+                            .padding(.top, 4)
                     }
-                    SpokenWordBookOfflineRow(book: book, songs: songs)
-                        .frame(maxWidth: 380, alignment: .leading)
-                        .padding(.top, 4)
                 }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            if collection == .books {
+                SpokenWordBookIntroTeaser(book: book, songs: songs, intro: metadata?.intro)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .topTrailing) { macBackButton }
@@ -1738,19 +1785,31 @@ struct SpokenWordBookDetailView: View {
         return String(localized: book.canContinue ? "spoken_word_continue" : "spoken_word_start")
     }
 
-    private func phoneHeader(_ book: SpokenWordBook, songs: [Song]) -> some View {
+    private func phoneHeader(
+        _ book: SpokenWordBook,
+        songs: [Song],
+        headerInfo: SpokenWordBookHeaderPresentation,
+        metadata: SpokenWordBookMetadata?
+    ) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            phoneHeaderTop(book, songs: songs)
+            phoneHeaderTop(book, songs: songs, headerInfo: headerInfo)
             // 「跳过片头片尾」不常用:放在封面那一行下面,不和书名、进度挤在最上面(#413)。
             if collection == .books, let song = songs.first {
                 SpokenWordIntroOutroMenu(bookID: book.id, song: song)
                     .font(.footnote.weight(.medium))
             }
+            if collection == .books {
+                SpokenWordBookIntroTeaser(book: book, songs: songs, intro: metadata?.intro)
+            }
         }
         .padding(.vertical, 8)
     }
 
-    private func phoneHeaderTop(_ book: SpokenWordBook, songs: [Song]) -> some View {
+    private func phoneHeaderTop(
+        _ book: SpokenWordBook,
+        songs: [Song],
+        headerInfo: SpokenWordBookHeaderPresentation
+    ) -> some View {
         // 封面顶边对齐书名、底边对齐「继续」和语速两颗键(#320);书名折成几行、右栏变高时封面跟着长。
         SpokenWordHeaderRowLayout(preferredSide: 120, maximumSide: 170) {
             SpokenWordHeaderArtworkSlot { side in
@@ -1761,10 +1820,10 @@ struct SpokenWordBookDetailView: View {
             // 本机下载的播客节目不在「自动下载」的范围里,只给书。
             if collection == .books {
                 SpokenWordBookOfflineTracker(book: book, songs: songs) { offline in
-                    phoneHeaderColumn(book, songs: songs, offline: offline)
+                    phoneHeaderColumn(book, songs: songs, headerInfo: headerInfo, offline: offline)
                 }
             } else {
-                phoneHeaderColumn(book, songs: songs, offline: nil)
+                phoneHeaderColumn(book, songs: songs, headerInfo: headerInfo, offline: nil)
             }
         }
     }
@@ -1772,19 +1831,26 @@ struct SpokenWordBookDetailView: View {
     private func phoneHeaderColumn(
         _ book: SpokenWordBook,
         songs: [Song],
+        headerInfo: SpokenWordBookHeaderPresentation,
         offline: SpokenWordBookOfflineStatus?
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(book.title)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(verbatim: headerInfo.displayTitle)
                 .font(.title3.weight(.semibold))
                 .lineLimit(3)
-            if let author = book.author {
-                Text(author)
+            if let subtitle = headerInfo.subtitle {
+                Text(verbatim: subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            if let creditLine = headerInfo.creditLine {
+                Text(verbatim: creditLine)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Text(SpokenWordBookSupport.summary(book))
+            Text(verbatim: headerInfo.factLine(bookSummary: SpokenWordBookSupport.summary(book)))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
             if book.lastListenedAt != nil {
@@ -2224,16 +2290,17 @@ private struct SpokenWordBookListRow: View {
     let tint: Color
 
     var body: some View {
+        let info = SpokenWordBookPresentationResolver.shelfHeader(for: book, coverSong: coverSong)
         HStack(spacing: 12) {
             SpokenWordBookCover(song: coverSong, width: 54, cornerRadius: 6, decodeSize: 160)
                 .mediaZoomSource(.spokenWordBook, id: book.id, shape: .roundedRect(6))
             VStack(alignment: .leading, spacing: 5) {
-                Text(book.title)
+                Text(verbatim: info.displayTitle)
                     .font(.body.weight(.medium))
                     .foregroundStyle(isPlaying ? tint : .primary)
                     .lineLimit(2)
-                if let author = book.author {
-                    Text(author)
+                if let author = info.creditLine {
+                    Text(verbatim: author)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -2438,13 +2505,14 @@ private struct SpokenWordBookCoverCell: View {
                 .accessibilityHidden(book.lastListenedAt == nil || book.isFinished)
 
             if showsText {
+                let info = SpokenWordBookPresentationResolver.shelfHeader(for: book, coverSong: coverSong)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(book.title)
+                    Text(verbatim: info.displayTitle)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(isPlaying ? tint : .primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    Text(SpokenWordBookSupport.subtitle(book))
+                    Text(SpokenWordBookSupport.subtitle(book, authorOverride: info.creditLine))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -2483,6 +2551,7 @@ private struct SpokenWordCoverOnlyAccessibility: ViewModifier {
 
 struct SpokenWordChapterList<Header: View, Row: View>: View {
     let items: [SpokenWordBookItem]
+    var scrubberTitle: ((Int) -> String)? = nil
     @ViewBuilder var header: () -> Header
     @ViewBuilder var row: (Int, SpokenWordBookItem) -> Row
 
@@ -2536,7 +2605,11 @@ struct SpokenWordChapterList<Header: View, Row: View>: View {
         .accessibilityIdentifier("spokenWord.chapters")
         .overlay(alignment: .trailing) {
             if showsScrubber {
-                SpokenWordChapterScrubber(scroll: scroll, count: items.count, title: { items[$0].title }) { index in
+                SpokenWordChapterScrubber(
+                    scroll: scroll,
+                    count: items.count,
+                    title: { scrubberTitle?($0) ?? items[$0].title }
+                ) { index in
                     var transaction = Transaction()
                     transaction.disablesAnimations = true
                     withTransaction(transaction) {
@@ -2781,83 +2854,6 @@ struct SpokenWordChapterScrubber: View {
     }
 }
 
-struct SpokenWordChapterItemRow: View {
-    let item: SpokenWordBookItem
-    let number: Int
-    let isResumeItem: Bool
-    let isPlaying: Bool
-    var isRepeating = false
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                if item.isFinished {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                } else if isPlaying {
-                    Image(systemName: "waveform")
-                        .foregroundStyle(ListeningSpace.spokenWord.tint)
-                } else {
-                    Text("\(number)")
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            // 序号、对勾、波形三种记号在这一栏里居中,上下对成一条线。
-            .frame(minWidth: 28, alignment: .center)
-
-            VStack(alignment: .leading, spacing: 4) {
-                let titleLayout = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-                titleLayout {
-                    Text(item.title)
-                        .font(.body)
-                        .foregroundStyle(isPlaying ? ListeningSpace.spokenWord.tint : (item.isFinished ? .secondary : .primary))
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if isRepeating {
-                        Image(systemName: "repeat.1")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(ListeningSpace.spokenWord.tint)
-                            .accessibilityLabel(Text("spoken_word_repeat_chapter"))
-                    }
-                    if !detail.isEmpty {
-                        Text(detail)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                }
-                if isResumeItem {
-                    Text("spoken_word_resume_here")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(ListeningSpace.spokenWord.tint)
-                }
-                if item.isInProgress {
-                    SpokenWordProgressBar(value: item.fractionComplete, tint: ListeningSpace.spokenWord.tint)
-                        .frame(maxWidth: 200)
-                }
-            }
-        }
-        .padding(.vertical, 8)
-        .frame(minHeight: 48)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-
-    private var detail: String {
-        if item.isInProgress, let position = item.position, item.duration > 0 {
-            return String(
-                format: String(localized: "spoken_word_remaining_format"),
-                ChapterTimeFormatter.string(from: max(0, item.duration - position))
-            )
-        }
-        return item.duration > 0 ? ChapterTimeFormatter.string(from: item.duration) : ""
-    }
-}
-
 #if !os(macOS)
 /// 语速键给了固定高度时的样子:染色的字压在浅灰胶囊上,和 `PodcastCircleKey` 同一种底。
 private struct SpokenWordSpeedKeyFace: ViewModifier {
@@ -3053,9 +3049,9 @@ enum SpokenWordBookSupport {
         )
     }
 
-    static func subtitle(_ book: SpokenWordBook) -> String {
+    static func subtitle(_ book: SpokenWordBook, authorOverride: String? = nil) -> String {
         var parts: [String] = []
-        if let author = book.author { parts.append(author) }
+        if let author = authorOverride ?? book.author { parts.append(author) }
         if book.chapterCount > 1 {
             parts.append(String(
                 format: String(localized: "spoken_word_book_progress_format"),

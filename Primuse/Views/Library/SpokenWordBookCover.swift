@@ -68,7 +68,7 @@ struct SpokenWordBookCover: View {
 
     private func artwork(size: CGFloat) -> some View {
         CachedArtworkView(
-            coverRef: song?.coverArtFileName,
+            coverRef: SpokenWordBookIntroLoader.effectiveCoverReference(for: song),
             songID: song?.id,
             size: size,
             cornerRadius: 0,

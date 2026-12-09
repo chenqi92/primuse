@@ -22,7 +22,76 @@ struct SpokenWordBookIntroTarget: Identifiable {
     }
 }
 
-/// 点书封打开的简介：书封、书名、作者、进度与总时长，下面是简介（找法见 `SpokenWordBookIntroLoader`）。
+enum SpokenWordBookPresentationResolver {
+    static func header(
+        for book: SpokenWordBook,
+        songs: [Song],
+        metadata: SpokenWordBookMetadata?
+    ) -> SpokenWordBookHeaderPresentation {
+        let sample = songs.prefix(8)
+        return SpokenWordBookHeaderPresentation.make(
+            bookTitle: book.title,
+            bookAuthor: book.author,
+            songArtists: sample.map(\.artistName),
+            songYears: sample.map(\.year),
+            songGenres: sample.map(\.genre),
+            metadata: metadata
+        )
+    }
+
+    @MainActor
+    static func shelfHeader(for book: SpokenWordBook, coverSong: Song? = nil) -> SpokenWordBookHeaderPresentation {
+        let known = SpokenWordBookIntroLoader.rememberedMetadata(bookID: book.id) ?? nil
+        return SpokenWordBookHeaderPresentation.make(
+            bookTitle: book.title,
+            bookAuthor: book.author,
+            songArtists: coverSong.map { [$0.artistName] } ?? [],
+            songYears: coverSong.map { [$0.year] } ?? [],
+            songGenres: coverSong.map { [$0.genre] } ?? [],
+            metadata: known
+        )
+    }
+}
+
+/// 书详情页操作栏下方的两行无标签简介摘要：没有简介时不占位，点按展开完整导读面板。
+struct SpokenWordBookIntroTeaser: View {
+    let book: SpokenWordBook
+    let songs: [Song] // crash-pattern: allow library-array-property bounded chapters of a single displayed audiobook
+    let intro: String?
+
+    @State private var presented: SpokenWordBookIntroTarget?
+
+    var body: some View {
+        if let teaser = SpokenWordBookIntroText.teaser(from: intro) {
+            Button {
+                let chapters = Array(songs.prefix(SpokenWordBookIntroText.maximumChapterComments))
+                presented = SpokenWordBookIntroTarget(book: book, songs: chapters)
+            } label: {
+                Text(verbatim: teaser)
+                    #if os(macOS)
+                    .font(.system(size: 13))
+                    .foregroundStyle(PMColor.textMuted)
+                    #else
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    #endif
+                    .lineSpacing(3)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: 620, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(Text("spoken_word_book_intro"))
+            .accessibilityIdentifier("spokenWord.book.introTeaser")
+            .sheet(item: $presented) { target in
+                SpokenWordBookIntroSheet(target: target)
+            }
+        }
+    }
+}
+
+/// 点书封或简介摘要打开的导读面板：书封、书名、副标题、双署名、年份类型与总时长，下面是分段排版的简介。
 /// 播放页里打开时底下还有「文字稿」「前往这本书」两颗键。
 struct SpokenWordBookIntroSheet: View {
     let target: SpokenWordBookIntroTarget
@@ -30,7 +99,7 @@ struct SpokenWordBookIntroSheet: View {
     var onOpenBook: (@MainActor () -> Void)?
 
     @Environment(\.dismiss) private var dismiss
-    @State private var intro: String?
+    @State private var metadata: SpokenWordBookMetadata?
     @State private var isLoading: Bool
 
     init(
@@ -42,9 +111,13 @@ struct SpokenWordBookIntroSheet: View {
         self.onOpenText = onOpenText
         self.onOpenBook = onOpenBook
         // 这次运行里找过的直接显示，不先闪一下转圈。
-        let known = SpokenWordBookIntroLoader.remembered(bookID: target.id)
-        _intro = State(initialValue: known ?? nil)
+        let known = SpokenWordBookIntroLoader.rememberedMetadata(bookID: target.id)
+        _metadata = State(initialValue: known ?? nil)
         _isLoading = State(initialValue: known == nil)
+    }
+
+    private var headerInfo: SpokenWordBookHeaderPresentation {
+        SpokenWordBookPresentationResolver.header(for: target.book, songs: target.songs, metadata: metadata)
     }
 
     var body: some View {
@@ -66,34 +139,41 @@ struct SpokenWordBookIntroSheet: View {
         }
         .tint(ListeningSpace.spokenWord.tint)
         #if os(macOS)
-        .frame(minWidth: 420, idealWidth: 480, minHeight: 320, idealHeight: 520)
+        .frame(minWidth: 440, idealWidth: 500, minHeight: 340, idealHeight: 560)
         #else
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         #endif
         .task(id: target.id) {
             guard isLoading else { return }
-            intro = await SpokenWordBookIntroLoader.load(bookID: target.id, songs: target.songs)
+            metadata = await SpokenWordBookIntroLoader.loadMetadata(bookID: target.id, songs: target.songs)
             isLoading = false
         }
         .accessibilityIdentifier("spokenWord.book.intro")
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 14) {
+        let info = headerInfo
+        return HStack(alignment: .top, spacing: 14) {
             SpokenWordBookCover(song: target.songs.first, width: 88, cornerRadius: 6, decodeSize: 176)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: target.book.title)
+                Text(verbatim: info.displayTitle)
                     .font(.headline)
                     .lineLimit(3)
-                if let author = target.book.author, !author.isEmpty {
-                    Text(verbatim: author)
+                if let subtitle = info.subtitle {
+                    Text(verbatim: subtitle)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                if let creditLine = info.creditLine {
+                    Text(verbatim: creditLine)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
-                Text(verbatim: SpokenWordBookSupport.summary(target.book))
+                Text(verbatim: info.factLine(bookSummary: SpokenWordBookSupport.summary(target.book)))
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(.tertiary)
             }
@@ -110,22 +190,57 @@ struct SpokenWordBookIntroSheet: View {
         }
     }
 
+    @ViewBuilder
     private var introSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("spoken_word_book_intro")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-            if let intro {
-                Text(verbatim: intro)
-                    .font(.body)
-                    .lineSpacing(4)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else if isLoading {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-            } else {
+        if let intro = metadata?.intro {
+            let blocks = SpokenWordBookIntroText.blocks(from: intro)
+            let tags = headerInfo.cleanTags
+            VStack(alignment: .leading, spacing: 0) {
+                if !tags.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(tags, id: \.self) { tag in
+                                Text(verbatim: tag)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(Color.secondary.opacity(0.10), in: Capsule())
+                            }
+                        }
+                    }
+                    .padding(.bottom, 14)
+                }
+                ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                    let previous = index > 0 ? blocks[index - 1] : nil
+                    switch block {
+                    case .sectionHeading(let heading):
+                        Text(verbatim: heading)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .padding(.top, index == 0 ? 0 : 18)
+                    case .itemHeading(let heading):
+                        Text(verbatim: heading)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .padding(.top, index == 0 ? 0 : (isHeading(previous) ? 8 : 14))
+                    case .paragraph(let text):
+                        Text(verbatim: text)
+                            .font(.body)
+                            .lineSpacing(4)
+                            .foregroundStyle(.primary)
+                            .padding(.top, index == 0 ? 0 : (isHeading(previous) ? 4 : 11))
+                    }
+                }
+            }
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if isLoading {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("spoken_word_book_intro_empty")
                     .font(.subheadline.weight(.semibold))
                 Text("spoken_word_book_intro_empty_hint")
@@ -133,6 +248,13 @@ struct SpokenWordBookIntroSheet: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    private func isHeading(_ block: SpokenWordBookIntroText.IntroBlock?) -> Bool {
+        switch block {
+        case .sectionHeading, .itemHeading: true
+        case .paragraph, nil: false
         }
     }
 

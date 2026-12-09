@@ -5,12 +5,104 @@ protocol ServerPodcastNotesConnector: MusicSourceConnector {
     func podcastNotes(for path: String) async throws -> String?
 }
 
+protocol ServerBookIntroConnector: MusicSourceConnector {
+    func bookMetadata(for path: String) async throws -> SpokenWordBookMetadata?
+    func bookIntro(for path: String) async throws -> String?
+}
+
+extension ServerBookIntroConnector {
+    func bookIntro(for path: String) async throws -> String? {
+        try await bookMetadata(for: path)?.intro
+    }
+}
+
 extension AudiobookshelfSource: ServerPodcastNotesConnector {
     func podcastNotes(for path: String) async throws -> String? {
         guard let reference = AudiobookshelfAPIProtocol.trackReference(from: path),
               case .episode(let episodeID) = reference.kind else { return nil }
         let item = try await catalogItem(id: reference.itemID)
         return item?.episodes.first { $0.id == episodeID }?.showNotes
+    }
+}
+
+extension AudiobookshelfSource: ServerBookIntroConnector {
+    private static func catalogBookMetadata(from item: AudiobookshelfCatalogItem) -> SpokenWordBookMetadata {
+        SpokenWordBookMetadata(
+            title: item.title,
+            subtitle: item.subtitle,
+            authors: item.authors,
+            narrators: item.narrators,
+            publishedYear: item.publishedYear,
+            genres: item.genres,
+            intro: item.description.flatMap(SpokenWordBookIntroText.cleaned)
+        )
+    }
+
+    func bookMetadata(for path: String) async throws -> SpokenWordBookMetadata? {
+        guard let reference = AudiobookshelfAPIProtocol.trackReference(from: path),
+              case .file = reference.kind else { return nil }
+        if let cached = itemCache[reference.itemID], cached.listsLibraryFiles {
+            let meta = Self.catalogBookMetadata(from: cached)
+            if meta.intro != nil, !meta.authors.isEmpty {
+                return meta
+            }
+        }
+        try await connect()
+        let resolved = try await transcriptItem(id: reference.itemID)
+        guard let item = resolved.item else { return nil }
+        var metadata = Self.catalogBookMetadata(from: item)
+        guard !item.isSingleFileItem,
+              metadata.intro == nil || metadata.subtitle == nil || metadata.authors.isEmpty || metadata.narrators.isEmpty else {
+            return metadata.isEmpty ? nil : metadata
+        }
+        let audioDirectory = item.audioFile(for: reference.kind).map {
+            AudiobookshelfLibraryFile(ino: $0.ino, fileName: $0.fileName ?? "", relPath: $0.relPath).directory
+        } ?? ""
+        var folders = [audioDirectory]
+        if !audioDirectory.isEmpty { folders.append("") }
+        for folder in folders {
+            let candidates = item.libraryFiles.filter {
+                $0.directory.compare(folder, options: [.caseInsensitive]) == .orderedSame
+            }
+            let names = candidates.map(\.fileName)
+            var visited: Set<Int> = []
+            let ordered = SpokenWordBookIntroText.orderedSidecarIndices(in: names)
+                + SpokenWordBookIntroText.orderedStructuredMetadataIndices(in: names)
+                + SpokenWordBookIntroText.orderedNarratorIndices(in: names)
+            for index in ordered where visited.insert(index).inserted {
+                if metadata.intro != nil, metadata.subtitle != nil,
+                   !metadata.authors.isEmpty, !metadata.narrators.isEmpty {
+                    break
+                }
+                let file = candidates[index]
+                let lower = file.fileName.lowercased()
+                if lower == "reader.txt", !metadata.narrators.isEmpty { continue }
+                if !SpokenWordBookIntroText.structuredMetadataFileNames.contains(lower),
+                   lower != "reader.txt", metadata.intro != nil {
+                    continue
+                }
+                guard file.size > 0,
+                      file.size <= Int64(SpokenWordBookIntroText.maximumSidecarBytes),
+                      let data = try await client.libraryFileData(
+                          itemID: item.id,
+                          ino: file.ino,
+                          maximumBytes: SpokenWordBookIntroText.maximumSidecarBytes
+                      ),
+                      let parsed = SpokenWordBookIntroText.sidecarMetadata(data, fileName: file.fileName) else {
+                    continue
+                }
+                metadata = metadata.merging(parsed)
+            }
+        }
+        return metadata.isEmpty ? nil : metadata
+    }
+}
+
+extension RoutedAudiobookshelfConnector: ServerBookIntroConnector {
+    func bookMetadata(for path: String) async throws -> SpokenWordBookMetadata? {
+        try await routing.withRead { connector in
+            try await (connector as? any ServerBookIntroConnector)?.bookMetadata(for: path)
+        }
     }
 }
 

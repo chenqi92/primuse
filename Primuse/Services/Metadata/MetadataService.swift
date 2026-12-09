@@ -196,12 +196,19 @@ actor MetadataService {
             hasCompleteFileAccess: true
         )
 
-        // 2. Verified sidecars fill fields absent from embedded metadata.
-        if discoverSidecars,
-           result.coverArtData == nil,
-           let coverURL = SidecarMetadataLoader.findCoverArt(for: url, albumTitle: result.albumTitle) {
-            result.coverArtFileName = coverURL.lastPathComponent
-            if let data = try? Data(contentsOf: coverURL) {
+        // 2. Verified sidecars fill fields absent from embedded metadata, and for
+        // audiobooks a high-resolution folder cover replaces a low-resolution embedded thumbnail.
+        if discoverSidecars {
+            let isAudiobook = SpokenWordContentPolicy.classify(filePath: url.path, genre: result.genre) == .spokenWord
+            if (result.coverArtData == nil || isAudiobook),
+               let coverURL = SidecarMetadataLoader.findCoverArt(for: url, albumTitle: result.albumTitle),
+               let data = try? Data(contentsOf: coverURL),
+               result.coverArtData == nil
+                || SourceImageCoverPrecedencePolicy.prefersFolderCoverOverEmbedded(
+                    embeddedData: result.coverArtData,
+                    folderData: data
+                ) {
+                result.coverArtFileName = coverURL.lastPathComponent
                 result.coverArtData = data
                 result.artworkOrigin = .sidecar
                 result.hasVerifiedSidecarMetadata = true

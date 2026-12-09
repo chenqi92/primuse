@@ -234,9 +234,13 @@ struct AudiobookshelfServiceTests {
     func minifiedRow() throws {
         let json: [String: Any] = [
             "id": "li_min", "libraryId": "lib", "mediaType": "book",
-            "media": ["metadata": ["title": "Short"], "numAudioFiles": 3, "duration": 10.0],
+            "media": [
+                "metadata": ["title": "Short", "description": "Book synopsis from server"],
+                "numAudioFiles": 3, "duration": 10.0,
+            ],
         ]
         let item = try #require(AudiobookshelfCatalogItem(json: json))
+        #expect(item.description == "Book synopsis from server")
         #expect(!item.mediaIsComplete)
         #expect(item.needsExpandedFetch)
         #expect(item.makeSongs(sourceID: "src").isEmpty)

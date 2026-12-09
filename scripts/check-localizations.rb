@@ -345,7 +345,7 @@ HAN_LITERAL_ALLOWLIST = {
   ],
   # On-disk sidecar file name probed in audiobook folders, never shown as UI copy.
   "PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordBookIntroText.swift" => [
-    /\A\s*public static let sidecarFileNames = \["desc\.txt", "description\.txt", "简介\.txt", "metadata\.opf"\]\s*\z/
+    /\A\s*public static let sidecarFileNames = \["desc\.txt", "description\.txt", "简介\.txt", "metadata\.abs", "metadata\.json", "metadata\.opf"\]\s*\z/
   ],
   # Probe strings hashed into the collation fingerprint to detect OS
   # transliteration changes; never shown as UI copy.
