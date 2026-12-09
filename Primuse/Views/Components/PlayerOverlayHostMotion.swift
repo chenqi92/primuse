@@ -183,6 +183,7 @@ final class PlayerOverlayMotion {
     private weak var stageView: PlayerOverlayMorphStageView?
     private var progressRun: PlayerOverlayMotionRun<CGFloat>?
     private var offsetRun: PlayerOverlayMotionRun<AnimatablePair<CGFloat, CGFloat>>?
+    private var dragSamples: [(time: CFTimeInterval, offset: CGSize)] = [] // bounded: <= 6 touch samples (~0.1s gesture window)
     private var link: CADisplayLink?
     private var lastFrameTime: CFTimeInterval?
     #if DEBUG
@@ -206,35 +207,161 @@ final class PlayerOverlayMotion {
         stopLinkIfIdle()
     }
 
-    func setOffset(_ value: CGSize) {
+    func setOffset(_ value: CGSize, timestamp: CFTimeInterval = CACurrentMediaTime()) {
         offsetRun = nil
+        if value == .zero {
+            dragSamples.removeAll(keepingCapacity: true)
+        } else {
+            recordDragSample(offset: value, timestamp: timestamp)
+        }
         offset = value
         syncStage()
         stopLinkIfIdle()
     }
 
-    func animateProgress(to target: CGFloat, spring: Spring, completion: (@MainActor () -> Void)? = nil) {
+    func recordDragSample(offset: CGSize, timestamp: CFTimeInterval) {
+        if let last = dragSamples.last, timestamp - last.time > 0.15 {
+            dragSamples.removeAll(keepingCapacity: true)
+        }
+        dragSamples.append((time: timestamp, offset: offset))
+        if dragSamples.count > 6 {
+            dragSamples.removeFirst(dragSamples.count - 6)
+        }
+    }
+
+    func interactiveOffsetVelocity(at now: CFTimeInterval = CACurrentMediaTime()) -> CGSize {
+        guard dragSamples.count >= 2, let latest = dragSamples.last, now - latest.time <= 0.09 else {
+            return .zero
+        }
+        var anchor = dragSamples[dragSamples.count - 2]
+        for candidate in dragSamples.dropLast() where latest.time - candidate.time <= 0.085 {
+            anchor = candidate
+            break
+        }
+        let dt = latest.time - anchor.time
+        guard dt >= 0.002 else { return .zero }
+        return CGSize(
+            width: (latest.offset.width - anchor.offset.width) / dt,
+            height: (latest.offset.height - anchor.offset.height) / dt
+        )
+    }
+
+    func clearInteractiveVelocity() {
+        dragSamples.removeAll(keepingCapacity: true)
+    }
+
+    func animateProgress(
+        to target: CGFloat,
+        spring: Spring,
+        initialVelocity: CGFloat? = nil,
+        completion: (@MainActor () -> Void)? = nil
+    ) {
+        startProgressRun(
+            to: target,
+            spring: spring,
+            initialVelocity: initialVelocity,
+            isCompleteAt: nil,
+            completion: completion
+        )
+    }
+
+    private func startProgressRun(
+        to target: CGFloat,
+        spring: Spring,
+        initialVelocity: CGFloat?,
+        isCompleteAt: ((CGFloat) -> Bool)?,
+        completion: (@MainActor () -> Void)?
+    ) {
+        clearInteractiveVelocity()
+        let velocity = initialVelocity ?? (lastFrameTime.flatMap { progressRun?.velocity(at: $0) } ?? 0)
         progressRun = PlayerOverlayMotionRun(
             from: progress,
             to: target,
-            initialVelocity: lastFrameTime.flatMap { progressRun?.velocity(at: $0) } ?? 0,
+            initialVelocity: velocity,
             spring: spring,
             valueEpsilon: 0.001,
             velocityEpsilon: 0.05,
+            isCompleteAt: isCompleteAt,
             completion: completion
         )
         startLink()
     }
 
-    func animateOffset(to target: CGSize, spring: Spring) {
+    /// 全宽底栏模态抽屉下滑收起：将松手瞬间的真实纵向手势速度（pt/s）换算为进度初速度，平滑滑出屏幕底边并在越过底沿那一帧立即收尾。
+    func animateFullWidthSheetDismissal(
+        spring: Spring,
+        now: CFTimeInterval = CACurrentMediaTime(),
+        completion: (@MainActor () -> Void)? = nil
+    ) {
+        let downwardVelocity = max(0, interactiveOffsetVelocity(at: now).height)
+        let remainingDistance = max(containerSize.height - offset.height, 1)
+        let gestureProgressVelocity = -min(downwardVelocity / remainingDistance, 14)
+        let inherited = lastFrameTime.flatMap { progressRun?.velocity(at: $0) } ?? 0
+        let initialVelocity = abs(gestureProgressVelocity) >= abs(inherited) ? gestureProgressVelocity : inherited
+        startProgressRun(
+            to: 0,
+            spring: spring,
+            initialVelocity: initialVelocity,
+            isCompleteAt: { $0 <= 0.001 },
+            completion: completion
+        )
+    }
+
+    func animateOffset(
+        to target: CGSize,
+        spring: Spring,
+        inheritingInteractiveVelocity: Bool = false,
+        now: CFTimeInterval = CACurrentMediaTime(),
+        completion: (@MainActor () -> Void)? = nil
+    ) {
+        startOffsetRun(
+            to: target,
+            spring: spring,
+            inheritingInteractiveVelocity: inheritingInteractiveVelocity,
+            now: now,
+            isCompleteAt: nil,
+            completion: completion
+        )
+    }
+
+    func animateLeadingSheetDismissal(
+        direction: CGFloat,
+        spring: Spring,
+        now: CFTimeInterval = CACurrentMediaTime(),
+        completion: (@MainActor () -> Void)? = nil
+    ) {
+        let travel = max(containerSize.width, containerSize.height) + 1
+        startOffsetRun(
+            to: CGSize(width: travel * direction, height: 0),
+            spring: spring,
+            inheritingInteractiveVelocity: true,
+            now: now,
+            isCompleteAt: { direction > 0 ? $0.first >= travel - 0.5 : $0.first <= -travel + 0.5 },
+            completion: completion
+        )
+    }
+
+    private func startOffsetRun(
+        to target: CGSize,
+        spring: Spring,
+        inheritingInteractiveVelocity: Bool,
+        now: CFTimeInterval,
+        isCompleteAt: ((AnimatablePair<CGFloat, CGFloat>) -> Bool)?,
+        completion: (@MainActor () -> Void)?
+    ) {
+        let gestureVelocity = inheritingInteractiveVelocity ? interactiveOffsetVelocity(at: now) : .zero
+        clearInteractiveVelocity()
+        let activeVelocity = lastFrameTime.flatMap { offsetRun?.velocity(at: $0) }
+        let velocity = activeVelocity ?? gestureVelocity.animatableData
         offsetRun = PlayerOverlayMotionRun(
             from: offset.animatableData,
             to: target.animatableData,
-            initialVelocity: lastFrameTime.flatMap { offsetRun?.velocity(at: $0) } ?? .zero,
+            initialVelocity: velocity,
             spring: spring,
             valueEpsilon: 0.25,
             velocityEpsilon: 5,
-            completion: nil
+            isCompleteAt: isCompleteAt,
+            completion: completion
         )
         startLink()
     }
@@ -242,6 +369,7 @@ final class PlayerOverlayMotion {
     func stop() {
         progressRun = nil
         offsetRun = nil
+        clearInteractiveVelocity()
         stopLinkIfIdle()
     }
 
@@ -267,9 +395,14 @@ final class PlayerOverlayMotion {
         if var run = offsetRun {
             if run.startTime == nil { run.startTime = link.timestamp }
             let sample = run.sample(at: time)
-            let value = sample.isSettled ? run.target : sample.value
-            offset = CGSize(width: value.first, height: value.second)
-            offsetRun = sample.isSettled ? nil : run
+            if sample.isSettled {
+                offset = CGSize(width: run.target.first, height: run.target.second)
+                offsetRun = nil
+                if let completion = run.completion { completions.append(completion) }
+            } else {
+                offset = CGSize(width: sample.value.first, height: sample.value.second)
+                offsetRun = run
+            }
         }
         syncStage()
         stopLinkIfIdle()
@@ -318,6 +451,7 @@ private struct PlayerOverlayMotionRun<Value: VectorArithmetic> {
     let valueEpsilon: Double
     let velocityEpsilon: Double
     let maximumDuration: TimeInterval
+    let isCompleteAt: ((Value) -> Bool)?
     let completion: (@MainActor () -> Void)?
     var startTime: CFTimeInterval?
 
@@ -328,6 +462,7 @@ private struct PlayerOverlayMotionRun<Value: VectorArithmetic> {
         spring: Spring,
         valueEpsilon: Double,
         velocityEpsilon: Double,
+        isCompleteAt: ((Value) -> Bool)? = nil,
         completion: (@MainActor () -> Void)?
     ) {
         self.spring = spring
@@ -337,6 +472,7 @@ private struct PlayerOverlayMotionRun<Value: VectorArithmetic> {
         self.valueEpsilon = valueEpsilon
         self.velocityEpsilon = velocityEpsilon
         self.maximumDuration = spring.settlingDuration(target: delta, initialVelocity: initialVelocity, epsilon: valueEpsilon)
+        self.isCompleteAt = isCompleteAt
         self.completion = completion
     }
 
@@ -345,12 +481,16 @@ private struct PlayerOverlayMotionRun<Value: VectorArithmetic> {
     func sample(at time: CFTimeInterval) -> (value: Value, isSettled: Bool) {
         let elapsed = elapsed(at: time)
         let travelled = spring.value(target: delta, initialVelocity: initialVelocity, time: elapsed)
+        let current = from + travelled
+        if elapsed > 0, let isCompleteAt, isCompleteAt(current) {
+            return (target, true)
+        }
         let remaining = delta - travelled
         let velocity = spring.velocity(target: delta, initialVelocity: initialVelocity, time: elapsed)
         let isSettled = elapsed >= maximumDuration
             || (remaining.magnitudeSquared < valueEpsilon * valueEpsilon
                 && velocity.magnitudeSquared < velocityEpsilon * velocityEpsilon)
-        return (from + travelled, isSettled)
+        return (current, isSettled)
     }
 
     func velocity(at time: CFTimeInterval) -> Value {

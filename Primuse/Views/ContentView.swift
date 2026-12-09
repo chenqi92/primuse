@@ -3242,7 +3242,7 @@ struct PlayerOverlay: View {
             let snapBack = phase == .dismissingDown
                 ? Self.verticalSnapBackSpring
                 : Spring(response: 0.34, dampingRatio: 0.86)
-            motion.animateOffset(to: .zero, spring: snapBack)
+            motion.animateOffset(to: .zero, spring: snapBack, inheritingInteractiveVelocity: true)
             // 拉回去时顶上的柔化跟着整页回弹一起淡回来。
             if surfaceMotion.pullDistance != 0 {
                 withAnimation(.spring(Self.verticalSnapBackSpring)) { surfaceMotion.pullDistance = 0 }
@@ -3272,22 +3272,31 @@ struct PlayerOverlay: View {
         presentationPhase = phase
         syncCoverageState()
         switch phase {
+        case .dismissingDown where usesFullWidthSheet:
+            motion.animateFullWidthSheetDismissal(spring: spring) {
+                dismissalTask?.cancel()
+                completeDismissal(generation: generation)
+            }
         case .dismissingDown:
             motion.animateProgress(to: 0, spring: spring)
         case .dismissingLeading:
             let direction: CGFloat = layoutDirection == .rightToLeft ? -1 : 1
-            let travel = max(motion.containerSize.width, motion.containerSize.height) + 1
-            motion.animateOffset(to: CGSize(width: travel * direction, height: 0), spring: spring)
+            motion.animateLeadingSheetDismissal(direction: direction, spring: spring) {
+                dismissalTask?.cancel()
+                completeDismissal(generation: generation)
+            }
         case .dormant, .staging, .visible:
             break
         }
         dismissalTask = Task { @MainActor in
             do {
-                let landMs = usesFullWidthSheet ? 200 : 240
-                let settleMs = usesFullWidthSheet ? 160 : 220
-                try await Task.sleep(for: .milliseconds(landMs))
-                if phase == .dismissingDown { NowPlayingCollapseSignal.shared.landed() }
-                try await Task.sleep(for: .milliseconds(settleMs))
+                if usesFullWidthSheet || phase == .dismissingLeading {
+                    try await Task.sleep(for: .milliseconds(520))
+                } else {
+                    try await Task.sleep(for: .milliseconds(240))
+                    if phase == .dismissingDown { NowPlayingCollapseSignal.shared.landed() }
+                    try await Task.sleep(for: .milliseconds(220))
+                }
             } catch {
                 return
             }
@@ -3306,9 +3315,9 @@ struct PlayerOverlay: View {
 
     private static let entranceSpring = Spring(duration: 0.42, bounce: 0.12)
     private static let dismissalSpring = Spring(duration: 0.42, bounce: 0.12)
-    /// 全宽底栏抽屉（iOS 18 标准标签栏）：临界阻尼无越界回溜，起落干脆顺滑。
-    private static let fullWidthEntranceSpring = Spring(duration: 0.36, bounce: 0.0)
-    private static let fullWidthDismissalSpring = Spring(duration: 0.34, bounce: 0.0)
+    /// 全宽底栏模态抽屉（iOS 18 标准标签栏）：临界阻尼无越界整卡推拉。
+    private static let fullWidthEntranceSpring = Spring(duration: 0.38, bounce: 0.0)
+    private static let fullWidthDismissalSpring = Spring(duration: 0.32, bounce: 0.0)
     private static let verticalSnapBackSpring = Spring(duration: 0.42, bounce: 0.3)
 
     private func completeDismissal(generation: UInt64) {

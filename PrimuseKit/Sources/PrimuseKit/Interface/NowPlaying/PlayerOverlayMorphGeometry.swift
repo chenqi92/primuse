@@ -23,6 +23,41 @@ public struct PlayerOverlayMorphGeometry {
         let height = max(container.height, 1)
         let fullWidthBar = Self.isFullWidthBar(capsule: capsule, container: container)
 
+        if fullWidthBar {
+            // iOS 18 标准标签栏全宽迷你条：标准全宽模态抽屉整卡推拉。
+            // 全程保持 100% 屏宽与整屏高度，不做高度卷帘裁底、宿主内缩或灰底板交叉淡变；
+            // 展开从屏幕底沿完整上推至顶，下拉跟手与松手收起共享同一纵向平移轨迹滑出屏幕底边。
+            let isCollapsed = t <= 0.0001
+            let tx = isCollapsed ? 0 : offset.width * t
+            let ty = isCollapsed ? height : height + (offset.height - height) * t
+            let stretch = ty < 0 ? (height - ty) / height : 1
+            let frame = CGRect(x: tx, y: ty, width: width, height: height * stretch)
+
+            transform = CGAffineTransform(a: 1, b: 0, c: 0, d: stretch, tx: tx, ty: ty)
+            clipHeight = height
+            cornerRadius = isCollapsed ? 0 : Self.exposedCornerRadius(
+                frame: frame,
+                container: CGSize(width: width, height: height),
+                preferredRadius: 40
+            )
+            roundsTopCornersOnly = abs(tx) < 0.5 && ty >= 0
+            contentScale = 1
+            contentOpacity = 1
+            cardFillOpacity = 0
+            overallOpacity = isCollapsed ? 0 : 1
+            let covers = !isCollapsed
+                && frame.minX <= 0.5 && frame.minY <= 0.5
+                && frame.maxX >= width - 0.5 && frame.maxY >= height - 0.5
+            coversContainerOpaque = covers
+            if isCollapsed || covers {
+                backdropOpacity = 0
+            } else {
+                let openness = Self.screenOpenness(frame: frame, width: width, height: height)
+                backdropOpacity = Double(0.28 * openness)
+            }
+            return
+        }
+
         if abs(t - 1) < 0.001 {
             // 铺满之后：拖动、横滑收起是平移；往上越过停靠位置时底边钉住、往上拉伸。
             // 展开冲过头（t > 1）不走这里，按下面的插值让卡片略大于屏幕。
@@ -35,62 +70,19 @@ public struct PlayerOverlayMorphGeometry {
                 container: CGSize(width: width, height: height),
                 preferredRadius: 40
             )
-            roundsTopCornersOnly = fullWidthBar && abs(offset.width) < 0.5 && offset.height >= 0
+            roundsTopCornersOnly = false
             contentScale = 1
             contentOpacity = 1
             cardFillOpacity = 0
             overallOpacity = 1
-            let covers = frame.minX <= 0.5 && frame.minY <= 0.5
+            coversContainerOpaque = frame.minX <= 0.5 && frame.minY <= 0.5
                 && frame.maxX >= width - 0.5 && frame.maxY >= height - 0.5
-            coversContainerOpaque = covers
-            if fullWidthBar, !covers {
-                let openness = Self.screenOpenness(frame: frame, width: width, height: height)
-                backdropOpacity = Double(0.28 * openness)
-            } else {
-                backdropOpacity = 0
-            }
+            backdropOpacity = 0
             return
         }
 
         func lerp(_ a: CGFloat, _ b: CGFloat, _ p: CGFloat) -> CGFloat { a + (b - a) * p }
         let clamped = min(max(t, 0), 1)
-
-        if fullWidthBar {
-            // iOS 18 标准标签栏全宽迷你条：对标经典 Apple Music 全宽底栏抽屉展开。
-            // 顶边从迷你条顶沿顺滑上推并带连续大圆角，底边在前段迅速向下覆住标签栏，
-            // 播放页内容与封面立即浮现并由 0.94 微缩舒展至 1.0，下层页面叠加轻量暗化景深。
-            let vertical = Self.fullWidthVerticalProgress(t)
-            let minX = lerp(capsule.minX, offset.width, t)
-            let maxX = lerp(capsule.maxX, offset.width + width, t)
-            let minY = lerp(capsule.minY, offset.height, vertical)
-            let bottomCover = Self.smoothstep(min(max(t / 0.28, 0), 1))
-            let maxY = lerp(capsule.maxY, offset.height + height, max(vertical, bottomCover))
-            let scale = max((maxX - minX) / width, 0.01)
-            let frame = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-
-            transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: minX, ty: minY)
-            clipHeight = max(maxY - minY, 0) / scale
-            let liftRadius = 40 * Self.smoothstep(clamped / 0.14)
-            cornerRadius = Self.exposedCornerRadius(
-                frame: frame,
-                container: CGSize(width: width, height: height),
-                preferredRadius: liftRadius
-            ) / scale
-            roundsTopCornersOnly = abs(offset.width) < 0.5
-            contentScale = 0.94 + 0.06 * min(max(vertical, 0), 1)
-            let revealed = Double(Self.smoothstep((clamped - 0.02) / 0.28))
-            contentOpacity = revealed
-            cardFillOpacity = 1 - revealed
-            let overall = Double(min(max(t / 0.08, 0), 1))
-            overallOpacity = overall
-            let covers = frame.minX <= 0.5 && frame.minY <= 0.5
-                && frame.maxX >= width - 0.5 && frame.maxY >= height - 0.5
-                && overall >= 0.999 && revealed >= 0.999
-            coversContainerOpaque = covers
-            let openness = Self.screenOpenness(frame: frame, width: width, height: height)
-            backdropOpacity = covers ? 0 : Double(0.28 * openness * min(max(t / 0.12, 0), 1))
-            return
-        }
 
         let vertical = Self.verticalProgress(t)
         let minX = lerp(capsule.minX, offset.width, t)
@@ -139,14 +131,6 @@ public struct PlayerOverlayMorphGeometry {
 
     private static func verticalProgress(_ t: CGFloat) -> CGFloat {
         let easeIn: CGFloat = 0.25
-        let slope = 1 / (1 - easeIn / 2)
-        let p = max(t, 0)
-        return p < easeIn ? slope * p * p / (2 * easeIn) : slope * (p - easeIn / 2)
-    }
-
-    /// 全宽底栏起步更快（前 8% 短缓入后接直线），点按迷你条第一拍即有清晰上推响应，同时斜率连续。
-    private static func fullWidthVerticalProgress(_ t: CGFloat) -> CGFloat {
-        let easeIn: CGFloat = 0.08
         let slope = 1 / (1 - easeIn / 2)
         let p = max(t, 0)
         return p < easeIn ? slope * p * p / (2 * easeIn) : slope * (p - easeIn / 2)

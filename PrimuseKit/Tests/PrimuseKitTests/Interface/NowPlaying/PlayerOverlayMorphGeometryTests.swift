@@ -95,38 +95,77 @@ struct PlayerOverlayMorphGeometryTests {
         geometry.cornerRadius * geometry.transform.a
     }
 
-    @Test("Full-width legacy mini-player bar rises as a top-rounded sheet with backdrop depth")
-    func fullWidthBarSheetMorph() {
+    @Test("Full-width legacy mini-player bar slides as a 100%-sized modal sheet without clipping or gray fill")
+    func fullWidthBarSheetSlide() {
         let fullBar = CGRect(x: 0, y: 705, width: 390, height: 56)
         #expect(PlayerOverlayMorphGeometry.isFullWidthBar(capsule: fullBar, container: container))
         #expect(!PlayerOverlayMorphGeometry.isFullWidthBar(capsule: capsule, container: container))
 
         let collapsed = PlayerOverlayMorphGeometry(progress: 0, offset: .zero, capsule: fullBar, container: container)
+        #expect(collapsed.transform.tx == 0)
+        #expect(collapsed.transform.ty == container.height)
+        #expect(collapsed.clipHeight == container.height)
         #expect(collapsed.cornerRadius == 0)
         #expect(collapsed.roundsTopCornersOnly)
+        #expect(collapsed.contentScale == 1)
+        #expect(collapsed.cardFillOpacity == 0)
         #expect(collapsed.overallOpacity == 0)
         #expect(collapsed.backdropOpacity == 0)
 
+        var previousY = container.height
+        for step in 1...19 {
+            let p = CGFloat(step) / 20
+            let sample = PlayerOverlayMorphGeometry(progress: p, offset: .zero, capsule: fullBar, container: container)
+            #expect(sample.transform.a == 1)
+            #expect(sample.transform.d == 1)
+            #expect(sample.transform.tx == 0)
+            #expect(sample.transform.ty < previousY)
+            #expect(sample.clipHeight == container.height)
+            #expect(sample.contentScale == 1)
+            #expect(sample.contentOpacity == 1)
+            #expect(sample.cardFillOpacity == 0)
+            #expect(sample.overallOpacity == 1)
+            #expect(sample.roundsTopCornersOnly)
+            if sample.transform.ty >= 40 {
+                #expect(abs(sample.cornerRadius - 40) < 0.01)
+            }
+            previousY = sample.transform.ty
+        }
+
         let mid = PlayerOverlayMorphGeometry(progress: 0.45, offset: .zero, capsule: fullBar, container: container)
-        #expect(mid.roundsTopCornersOnly)
-        #expect(mid.cornerRadius >= 30)
-        #expect(mid.transform.ty + mid.clipHeight >= container.height - 0.5)
-        #expect(mid.contentOpacity > 0.99)
-        #expect(mid.contentScale > 0.94 && mid.contentScale < 1.0)
         #expect(mid.backdropOpacity > 0.05)
 
         let settled = PlayerOverlayMorphGeometry(progress: 1, offset: .zero, capsule: fullBar, container: container)
+        #expect(settled.transform == .identity)
         #expect(settled.cornerRadius == 0)
         #expect(settled.contentScale == 1)
         #expect(settled.coversContainerOpaque)
         #expect(settled.backdropOpacity == 0)
 
-        let dragOffset = CGSize(width: 0, height: 60)
+        // Interactive vertical drag -> release into dismissal is C0/C1 continuous with zero scale/fill/clip jump.
+        let dragOffset = CGSize(width: 0, height: 180)
         var previous = PlayerOverlayMorphGeometry(progress: 1, offset: dragOffset, capsule: fullBar, container: container)
-        for progress in stride(from: 0.999, through: 0.85, by: -0.001) {
+        for progress in stride(from: 0.999, through: 0.05, by: -0.005) {
             let current = PlayerOverlayMorphGeometry(progress: progress, offset: dragOffset, capsule: fullBar, container: container)
+            #expect(current.transform.ty > previous.transform.ty)
+            #expect(current.transform.ty - previous.transform.ty < 5)
             #expect(abs(screenRadius(current) - screenRadius(previous)) < 2)
+            #expect(abs(current.backdropOpacity - previous.backdropOpacity) < 0.01)
+            #expect(current.clipHeight == container.height)
+            #expect(current.contentScale == 1)
+            #expect(current.contentOpacity == 1)
+            #expect(current.cardFillOpacity == 0)
             previous = current
         }
+
+        // Upward snap-back stretch keeps the bottom edge pinned to the bottom of the screen.
+        let stretched = PlayerOverlayMorphGeometry(progress: 1, offset: CGSize(width: 0, height: -24), capsule: fullBar, container: container)
+        #expect(stretched.cornerRadius < 0.001)
+        #expect(abs(container.height * stretched.transform.d + stretched.transform.ty - container.height) < 0.001)
+
+        // Leading-edge horizontal swipe rounds both top and bottom exposed corners.
+        let leadingSwipe = PlayerOverlayMorphGeometry(progress: 1, offset: CGSize(width: 60, height: 0), capsule: fullBar, container: container)
+        #expect(!leadingSwipe.roundsTopCornersOnly)
+        #expect(leadingSwipe.cornerRadius >= 35)
     }
 }
