@@ -334,30 +334,37 @@ public enum AdaptiveStreamQualityPolicy {
         case rejectedContentType(String)
         case rejectedTooSmall(Int64)
         case rejectedTextualBody
+        case rejectedUnexpectedContainer(String)
     }
 
     /// 合法音频的下限。Subsonic 的错误 body 通常只有几百字节；
     /// 128 kbps 下 4 KiB 才 0.25 秒，真实音频不会比这更短。
     public static let minimumTranscodedPayloadBytes: Int64 = 4 * 1024
 
-    public static func verifyTranscodedPayload(
+    /// 在响应头刚到达或收到前几十字节时即刻判定服务端是否忽略了转码参数、直接吐出原无损容器或错误文本。
+    /// 命中时下载端当场断流回退 `.original`，不等下载满 15 MB 撞 `-1103` 或播到半途截断。
+    public static func verifyTranscodedStreamPrefix(
         contentType: String?,
-        byteCount: Int64,
-        leadingBytes: [UInt8]
+        leadingBytes: [UInt8],
+        expectedFormat: StreamTranscodeFormat? = nil
     ) -> TranscodedPayloadVerdict {
         if let contentType {
-            let normalized = contentType.lowercased()
-            if normalized.contains("json")
-                || normalized.contains("xml")
-                || normalized.contains("html")
-                || normalized.hasPrefix("text/") {
-                return .rejectedContentType(normalized)
+            let rawLowercased = contentType.lowercased()
+            if rawLowercased.contains("json")
+                || rawLowercased.contains("xml")
+                || rawLowercased.contains("html")
+                || rawLowercased.hasPrefix("text/") {
+                return .rejectedContentType(rawLowercased)
+            }
+            let normalized = normalizedMimeType(rawLowercased)
+            if let expectedFormat,
+               let mismatch = mismatchedContainerFromMimeType(normalized, expectedFormat: expectedFormat) {
+                return .rejectedUnexpectedContainer(mismatch)
             }
         }
-        guard byteCount >= minimumTranscodedPayloadBytes else {
-            return .rejectedTooSmall(byteCount)
-        }
-        // 跳过 BOM 与前导空白后的第一个字节: `{` 是 JSON，`<` 是 XML / HTML。
+        guard !leadingBytes.isEmpty else { return .accepted }
+
+        // 跳过 UTF-8 BOM 与前导空白后的第一个字节: `{` 是 JSON，`<` 是 XML / HTML。
         var index = 0
         if leadingBytes.count >= 3,
            leadingBytes[0] == 0xEF, leadingBytes[1] == 0xBB, leadingBytes[2] == 0xBF {
@@ -369,6 +376,15 @@ public enum AdaptiveStreamQualityPolicy {
             if !isWhitespace { break }
             index += 1
         }
+        // 仅当前导全为空白 + `{` / `<`(或首字节即 `{` / `<` 且不是合法帧同步)时判为文本错误体;
+        // 先检查明确的二进制音频容器魔数避免误伤。
+        if let detected = sniffAudioContainer(leadingBytes) {
+            if let expectedFormat,
+               !isContainerCompatible(detected, with: expectedFormat) {
+                return .rejectedUnexpectedContainer(detected)
+            }
+            return .accepted
+        }
         if index < leadingBytes.count {
             let first = leadingBytes[index]
             if first == 0x7B || first == 0x3C {
@@ -378,16 +394,149 @@ public enum AdaptiveStreamQualityPolicy {
         return .accepted
     }
 
+    public static func verifyTranscodedPayload(
+        contentType: String?,
+        byteCount: Int64,
+        leadingBytes: [UInt8],
+        expectedFormat: StreamTranscodeFormat? = nil
+    ) -> TranscodedPayloadVerdict {
+        let prefixVerdict = verifyTranscodedStreamPrefix(
+            contentType: contentType,
+            leadingBytes: [],
+            expectedFormat: expectedFormat
+        )
+        if prefixVerdict != .accepted {
+            return prefixVerdict
+        }
+        guard byteCount >= minimumTranscodedPayloadBytes else {
+            return .rejectedTooSmall(byteCount)
+        }
+        return verifyTranscodedStreamPrefix(
+            contentType: contentType,
+            leadingBytes: leadingBytes,
+            expectedFormat: expectedFormat
+        )
+    }
+
     public static func acceptsTranscodedPayload(
         contentType: String?,
         byteCount: Int64,
-        leadingBytes: [UInt8]
+        leadingBytes: [UInt8],
+        expectedFormat: StreamTranscodeFormat? = nil
     ) -> Bool {
         verifyTranscodedPayload(
             contentType: contentType,
             byteCount: byteCount,
-            leadingBytes: leadingBytes
+            leadingBytes: leadingBytes,
+            expectedFormat: expectedFormat
         ) == .accepted
+    }
+
+    private static func normalizedMimeType(_ raw: String) -> String {
+        raw.split(separator: ";", maxSplits: 1).first
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            ?? raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func mismatchedContainerFromMimeType(
+        _ mime: String,
+        expectedFormat: StreamTranscodeFormat
+    ) -> String? {
+        if mime.isEmpty || mime == "application/octet-stream" || mime == "binary/octet-stream" {
+            return nil
+        }
+        if mime == "audio/flac" || mime == "audio/x-flac" { return "flac" }
+        if mime == "audio/wav" || mime == "audio/x-wav" || mime == "audio/wave" || mime == "audio/vnd.wave" { return "wav" }
+        if mime == "audio/aiff" || mime == "audio/x-aiff" { return "aiff" }
+        if mime == "audio/wavpack" || mime == "audio/x-wavpack" { return "wavpack" }
+        if mime == "audio/ape" || mime == "audio/x-ape" || mime == "audio/monkeys-audio" { return "ape" }
+        if mime == "audio/dsd" || mime == "audio/x-dsf" || mime == "audio/x-dff" { return "dsd" }
+
+        switch expectedFormat {
+        case .mp3:
+            if mime == "audio/mp4" || mime == "audio/x-m4a" || mime == "audio/m4a" || mime == "video/mp4" {
+                return "mp4"
+            }
+            if mime == "audio/ogg" || mime == "application/ogg" || mime == "audio/opus" || mime == "audio/vorbis" {
+                return "ogg"
+            }
+        case .aac:
+            if mime == "audio/ogg" || mime == "application/ogg" || mime == "audio/opus" || mime == "audio/vorbis" {
+                return "ogg"
+            }
+            if mime == "audio/mpeg" || mime == "audio/mp3" || mime == "audio/x-mp3" {
+                return "mp3"
+            }
+        case .opus:
+            if mime == "audio/mp4" || mime == "audio/x-m4a" || mime == "audio/m4a" || mime == "video/mp4" {
+                return "mp4"
+            }
+            if mime == "audio/mpeg" || mime == "audio/mp3" || mime == "audio/x-mp3" {
+                return "mp3"
+            }
+        }
+        return nil
+    }
+
+    private static func sniffAudioContainer(_ bytes: [UInt8]) -> String? {
+        if bytes.count >= 4 {
+            // "fLaC"
+            if bytes[0] == 0x66, bytes[1] == 0x4C, bytes[2] == 0x61, bytes[3] == 0x43 {
+                return "flac"
+            }
+            // "OggS"
+            if bytes[0] == 0x4F, bytes[1] == 0x67, bytes[2] == 0x67, bytes[3] == 0x53 {
+                return "ogg"
+            }
+            // "wvpk"
+            if bytes[0] == 0x77, bytes[1] == 0x76, bytes[2] == 0x70, bytes[3] == 0x6B {
+                return "wavpack"
+            }
+            // "MAC "
+            if bytes[0] == 0x4D, bytes[1] == 0x41, bytes[2] == 0x43, bytes[3] == 0x20 {
+                return "ape"
+            }
+            // "DSD " or "FRM8"
+            if (bytes[0] == 0x44 && bytes[1] == 0x53 && bytes[2] == 0x44 && bytes[3] == 0x20)
+                || (bytes[0] == 0x46 && bytes[1] == 0x52 && bytes[2] == 0x4D && bytes[3] == 0x38) {
+                return "dsd"
+            }
+            // EBML / WebM / Matroska (0x1A 0x45 0xDF 0xA3)
+            if bytes[0] == 0x1A, bytes[1] == 0x45, bytes[2] == 0xDF, bytes[3] == 0xA3 {
+                return "webm"
+            }
+        }
+        if bytes.count >= 8 {
+            // ISO-BMFF "...ftyp" at offset 4..7 (M4A / ALAC / MP4)
+            if bytes[4] == 0x66, bytes[5] == 0x74, bytes[6] == 0x79, bytes[7] == 0x70 {
+                return "mp4"
+            }
+        }
+        if bytes.count >= 12 {
+            // "RIFF....WAVE"
+            if bytes[0] == 0x52, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x46,
+               bytes[8] == 0x57, bytes[9] == 0x41, bytes[10] == 0x56, bytes[11] == 0x45 {
+                return "wav"
+            }
+            // "FORM....AIFF" or "FORM....AIFC"
+            if bytes[0] == 0x46, bytes[1] == 0x4F, bytes[2] == 0x52, bytes[3] == 0x4D,
+               bytes[8] == 0x41, bytes[9] == 0x49, bytes[10] == 0x46,
+               (bytes[11] == 0x46 || bytes[11] == 0x43) {
+                return "aiff"
+            }
+        }
+        return nil
+    }
+
+    private static func isContainerCompatible(_ container: String, with expectedFormat: StreamTranscodeFormat) -> Bool {
+        switch expectedFormat {
+        case .mp3:
+            return false
+        case .aac:
+            return container == "mp4"
+        case .opus:
+            return container == "ogg" || container == "webm"
+        }
     }
 
     /// 读多少前导字节就够判断了。

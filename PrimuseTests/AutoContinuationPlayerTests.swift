@@ -284,4 +284,69 @@ final class AutoContinuationPlayerTests: XCTestCase {
         player.setQueue([rock0, rock1], startAt: 0)
         XCTAssertTrue(player.currentShuffleSessionFeedback().isEmpty)
     }
+
+    @MainActor
+    func testAutoContinuationExcludesDuplicateTitleAndArtistEditions() async throws {
+        // REQ-256 regression: another copy of the playing song (different song.id / format / bracketed
+        // edition suffix, same title + artist) must not be queued by auto-continuation, where it would
+        // be prefetched/transcoded and then immediately skipped by `skipsAdjacentDuplicate`.
+        let player = try await makePlayer()
+        let seed = try XCTUnwrap(player.library?.unobservedVisibleSong(id: "faye0"))
+        let duplicateLossy = Song(
+            id: "faye0-mp3-copy",
+            title: seed.title,
+            albumID: "album-Blue-MP3",
+            albumTitle: "Blue",
+            artistName: seed.artistName,
+            trackNumber: 1,
+            duration: 200,
+            fileFormat: .mp3,
+            filePath: "/NAS2/Faye/Blue/faye0.mp3",
+            sourceID: "nas-2",
+            genre: "Jazz",
+            year: 2001
+        )
+        let remasteredEdition = Song(
+            id: "faye0-remaster",
+            title: "\(seed.title) (Remastered 2024)",
+            albumID: "album-Blue-Remaster",
+            albumTitle: "Blue (Deluxe)",
+            artistName: seed.artistName,
+            trackNumber: 1,
+            duration: 201,
+            fileFormat: .flac,
+            filePath: "/NAS2/Faye/Blue/faye0-remaster.flac",
+            sourceID: "nas-2",
+            genre: "Jazz",
+            year: 2024
+        )
+        let distinctNext = try XCTUnwrap(player.library?.unobservedVisibleSong(id: "faye1"))
+        let batchDuplicate = Song(
+            id: "faye1-alt-copy",
+            title: distinctNext.title,
+            albumID: "album-Blue-MP3",
+            albumTitle: "Blue",
+            artistName: distinctNext.artistName,
+            trackNumber: 2,
+            duration: 200,
+            fileFormat: .mp3,
+            filePath: "/NAS2/Faye/Blue/faye1.mp3",
+            sourceID: "nas-2",
+            genre: "Jazz",
+            year: 2001
+        )
+
+        player.setQueue([seed], startAt: 0)
+        XCTAssertFalse(
+            player.appendAutoContinuation(songs: [duplicateLossy, remasteredEdition]),
+            "Copies matching an already-queued song's normalized title+artist must be rejected"
+        )
+        XCTAssertEqual(player.queueCount, 1)
+
+        XCTAssertTrue(
+            player.appendAutoContinuation(songs: [duplicateLossy, distinctNext, batchDuplicate]),
+            "Distinct song should append while filtering both queued and intra-batch title+artist duplicates"
+        )
+        XCTAssertEqual(player.queueEntries.map(\.song.id), [seed.id, distinctNext.id])
+    }
 }

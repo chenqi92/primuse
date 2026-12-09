@@ -18,7 +18,7 @@ Primuse/Services/Audio/AudioPlayerService+Casting.swift	3106
 Primuse/Services/Audio/AudioPlayerService+Helpers.swift	1166
 Primuse/Services/Audio/AudioPlayerService+SharedPlaybackState.swift	1102
 Primuse/Services/Audio/AudioPlayerService+SpokenWord.swift	1856
-Primuse/Services/Audio/AudioPlayerService.swift	9578
+Primuse/Services/Audio/AudioPlayerService.swift	9575
 Primuse/Services/Audio/CloudPlaybackSource.swift	3321
 Primuse/Services/Audio/KaraokeSeparationService.swift	1054
 Primuse/Services/Audio/KaraokeSession.swift	2071
@@ -60,7 +60,7 @@ Primuse/Services/Sources/MusicSourceProtocol.swift	2652
 Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SMBSource.swift	1448
 Primuse/Services/Sources/SSLTrustStore.swift	1497
-Primuse/Services/Sources/SourceManager.swift	18550
+Primuse/Services/Sources/SourceManager.swift	18316
 Primuse/Services/Sources/SourcesStore.swift	1512
 Primuse/Services/Sources/SubsonicSource.swift	4336
 Primuse/Services/Sources/SynologyScanner.swift	1343

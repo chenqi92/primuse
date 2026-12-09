@@ -1,4 +1,6 @@
+import AVFoundation
 import Foundation
+import Network
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -597,6 +599,109 @@ final class DiagnosticStorageRegressionTests: XCTestCase {
 }
 
 final class CrossPlatformRequirementRegressionTests: XCTestCase {
+    func testProgressiveDecoderRejectsLinearPCMPayloadWithoutCrashingAndFallsBackToWholeFileDecode() async throws {
+        let sampleRate: UInt32 = 44_100
+        let channels: UInt16 = 2
+        let frameCount = Int(sampleRate)
+        let dataBytes = UInt32(frameCount * Int(channels) * 2)
+        var wav = Data()
+        func appendU32(_ v: UInt32) { var le = v.littleEndian; wav.append(Data(bytes: &le, count: 4)) }
+        func appendU16(_ v: UInt16) { var le = v.littleEndian; wav.append(Data(bytes: &le, count: 2)) }
+        wav.append(contentsOf: "RIFF".utf8)
+        appendU32(36 + dataBytes)
+        wav.append(contentsOf: "WAVEfmt ".utf8)
+        appendU32(16)
+        appendU16(1)
+        appendU16(channels)
+        appendU32(sampleRate)
+        appendU32(sampleRate * UInt32(channels) * 2)
+        appendU16(channels * 2)
+        appendU16(16)
+        wav.append(contentsOf: "data".utf8)
+        appendU32(dataBytes)
+        var samples = [Int16](repeating: 0, count: frameCount * Int(channels))
+        for frame in 0..<frameCount {
+            let s = Int16(sin(2.0 * Double.pi * 440.0 * Double(frame) / Double(sampleRate)) * 6_000.0)
+            samples[frame * 2] = s
+            samples[frame * 2 + 1] = s
+        }
+        samples.withUnsafeBytes { wav.append(contentsOf: $0) }
+
+        let pcmFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
+        XCTAssertFalse(
+            ProgressiveAudioFrameDecoder.supportsCompressedPacketBuffer(pcmFormat.streamDescription.pointee, format: pcmFormat)
+        )
+        let frameDecoder = try ProgressiveAudioFrameDecoder(outputFormat: pcmFormat, fileExtension: "mp3")
+        XCTAssertThrowsError(try frameDecoder.decode(wav))
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("req272-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: params)
+        let queue = DispatchQueue(label: "req272.http")
+        listener.newConnectionHandler = { conn in
+            conn.start(queue: queue)
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 4_096) { _, _, _, _ in
+                var resp = Data("HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: \(wav.count)\r\nConnection: close\r\n\r\n".utf8)
+                resp.append(wav)
+                conn.send(content: resp, completion: .contentProcessed { _ in conn.cancel() })
+            }
+        }
+        listener.start(queue: queue)
+        defer { listener.cancel() }
+        var portValue: UInt16 = 0
+        for _ in 0..<200 {
+            if let p = listener.port, p.rawValue != 0 { portValue = p.rawValue; break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let httpURL = try XCTUnwrap(URL(string: "http://127.0.0.1:\(portValue)/disguised.mp3"))
+        let cacheURL = tempDir.appendingPathComponent("cache.mp3")
+        let control = StreamingDownloadSessionControl()
+        var totalDecodedFrames: AVAudioFrameCount = 0
+        for try await buffer in StreamingDownloadDecoder().decode(
+            from: httpURL,
+            outputFormat: pcmFormat,
+            cacheFileURL: cacheURL,
+            fileExtension: "mp3",
+            sessionControl: control,
+            allowsProgressiveDecoding: true
+        ) {
+            totalDecodedFrames += buffer.frameLength
+        }
+        await control.waitForTermination()
+        XCTAssertEqual(Int(totalDecodedFrames), frameCount, accuracy: 512)
+    }
+
+    @MainActor
+    func testAutoContinuationExcludesDuplicateTitleAndArtistEditions() async throws {
+        let suite = "req256-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let musicLibrary = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        let player = AudioPlayerService(
+            library: musicLibrary,
+            playbackSettings: PlaybackSettingsStore(defaults: defaults),
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            activateAudioSession: { _ in }
+        )
+        let seed = Song(id: "outro-flac", title: "Outro", albumID: "a1", albumTitle: "Hurry Up", artistName: "M83", duration: 240, fileFormat: .flac, filePath: "/nas1/Outro.flac", sourceID: "s1")
+        let dupLossy = Song(id: "outro-mp3", title: "Outro", albumID: "a2", albumTitle: "Hurry Up", artistName: "M83", duration: 240, fileFormat: .mp3, filePath: "/nas2/Outro.mp3", sourceID: "s2")
+        let dupRemaster = Song(id: "outro-remaster", title: "Outro (Remastered)", albumID: "a3", albumTitle: "Hurry Up", artistName: "M83", duration: 241, fileFormat: .flac, filePath: "/nas2/Outro2.flac", sourceID: "s2")
+        let distinct = Song(id: "midnight-city", title: "Midnight City", albumID: "a1", albumTitle: "Hurry Up", artistName: "M83", duration: 243, fileFormat: .flac, filePath: "/nas1/Midnight.flac", sourceID: "s1")
+
+        player.setQueue([seed], startAt: 0)
+        XCTAssertFalse(player.appendAutoContinuation(songs: [dupLossy, dupRemaster]))
+        XCTAssertEqual(player.queueCount, 1)
+
+        XCTAssertTrue(player.appendAutoContinuation(songs: [dupLossy, distinct, dupRemaster]))
+        XCTAssertEqual(player.queueEntries.map(\.song.id), [seed.id, distinct.id])
+        await musicLibrary.catalogHost?.mirror.stop()
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+    }
+
     @MainActor
     func testSettledCatalogReadForPagedCommitWaitsWhilePendingWritesTemporarilyHideLookup() async throws {
         XCTAssertEqual(LibraryCatalogReaderError.unavailable.errorDescription, String(localized: "library_preparing"))
