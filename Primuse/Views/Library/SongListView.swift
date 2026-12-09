@@ -3496,7 +3496,7 @@ struct SongListView: View {
             let canShuffle = toolbarCanShuffle
             PMCollapsibleToolbar(
                 actionCount: sectionRailActive || locateTarget != nil ? 4 : 3,
-                showsPinned: locateTarget != nil,
+                showsPinned: locateTarget != nil && !sectionRailActive,
                 pinned: {
                     if let locateTarget {
                         locate.toolbarButton(target: locateTarget, filteredTarget: $filteredLocationTarget)
@@ -3509,29 +3509,27 @@ struct SongListView: View {
                     explainBlocker: explainFolderBrowseBlocker, titled: verticalBarEdge != nil
                 )
             } primary: { collapsesActions in
-                moreMenu(collapsesActions: collapsesActions, canShuffle: canShuffle)
+                moreMenu(
+                    collapsesActions: collapsesActions, canShuffle: canShuffle,
+                    locate: sectionRailActive ? locate : nil, locateTarget: sectionRailActive ? locateTarget : nil
+                )
             }
         }
     }
 
     /// 工具栏里那颗「⋯」。收起与否都是这一颗系统菜单，推入的第一帧就画好、不改宽度：从一开始就在最后的位置上。
     /// 四颗键时顶栏只剩它，定位、随机、目录 / 平铺排在菜单顶上一行。
-    private func moreMenu(collapsesActions: Bool, canShuffle: Bool) -> some View {
-        PMToolbarMoreMenu(
-            collapsesShortcuts: collapsesActions,
-            identifier: "songList.more",
-            titled: verticalBarEdge != nil
-        ) {
+    private func moreMenu(
+        collapsesActions: Bool, canShuffle: Bool,
+        locate: LocateCurrentSongButton? = nil, locateTarget: String? = nil
+    ) -> some View {
+        PMToolbarMoreMenu(collapsesShortcuts: collapsesActions, identifier: "songList.more", titled: verticalBarEdge != nil) {
+            locate?.menuItem(target: locateTarget, filteredTarget: $filteredLocationTarget)
             SongListMenuQuickActions(
-                canShuffle: canShuffle,
-                shuffle: shuffleVisibleSongs,
-                browseMode: $browseMode,
-                folderBlocker: folderBrowseBlocker,
-                explainBlocker: explainFolderBrowseBlocker
+                canShuffle: canShuffle, shuffle: shuffleVisibleSongs,
+                browseMode: $browseMode, folderBlocker: folderBrowseBlocker, explainBlocker: explainFolderBrowseBlocker
             )
-        } items: {
-            moreMenuItems
-        }
+        } items: { moreMenuItems }
     }
     #endif
 

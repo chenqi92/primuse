@@ -28,8 +28,8 @@ public enum LibrarySectionRailLayoutPolicy {
     public static let minimumPitch = 30.0
     /// 放得下时的格距,和系统竖栏里标签栏那几格差不多。
     public static let preferredPitch = 38.0
-    /// 至少露几格才值得摆在竖栏里;更少时资料库照旧在顶上摆一排页签。
-    public static let minimumVisibleCount = 3
+    /// 空当再挤(外屏竖握展开灵动岛或录屏、内屏横握),只要放得下一格就继续留在竖栏里上下滑。
+    public static let minimumVisibleCount = 1
 
     /// `available` 是竖栏空当扣掉上下与系统胶囊之间的间距后剩下的高度。放不下时为 nil。
     public static func layout(available: Double, itemCount: Int) -> Layout? {

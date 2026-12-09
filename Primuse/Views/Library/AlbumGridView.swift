@@ -7,6 +7,7 @@ struct AlbumGridView: View {
     @Environment(MusicIntelligenceService.self) private var intelligence
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) private var sourcesStore
+    @Environment(\.librarySectionRailActive) private var sectionRailActive
     @State private var albumFilter = ""
     @AppStorage("library.albumReleaseFilter") private var releaseCategory = ""
     /// 右上角菜单里点了「补全缺少的简介」。
@@ -241,46 +242,24 @@ struct AlbumGridView: View {
                 .pmExtendsUnderVerticalBar()
                 .libraryPageFind(text: $albumFilter, prompt: "filter_albums_placeholder")
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        AlbumReleaseCategoryPicker(selection: $releaseCategory)
+                    if !sectionRailActive {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            AlbumReleaseCategoryPicker(selection: $releaseCategory)
+                        }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        AlbumGridDisplayMenu(
-                            order: albumOrderBinding,
-                            showsLikedOnly: $showsLikedOnly,
-                            showsOfflineOnly: $showsOfflineOnly,
-                            isGlobalOfflineMode: sourceManager.isGlobalOfflineMode,
-                            hidesSingleSongAlbums: $hidesSingleSongAlbums,
-                            mergesCollaborative: artistNameSettings.menuMergesCollaborativeBinding,
-                            mergesSameNamed: artistNameSettings.menuMergesSameNamedBinding,
-                            offersLikedFilter: showsLikedFilter,
-                            offersIntroFill: offersIntroFill,
-                            fillIntros: { requestsIntroFill = true }
-                        )
+                        displayMenu(releaseCategory: sectionRailActive ? $releaseCategory : nil)
                     }
                 }
                 // 极简模式根页没有导航栏：专辑数与排序、显示选项排成页头。
                 .minimalPageHeader {
                     HStack(spacing: 4) {
-                        MinimalHeaderCount(
-                            text: LibraryCountText.formattedAlbums(displayedAlbumCount)
-                        )
+                        MinimalHeaderCount(text: LibraryCountText.formattedAlbums(displayedAlbumCount))
                         Spacer(minLength: 8)
                         MinimalHeaderActions {
                             MinimalPageFindButton()
                             AlbumReleaseCategoryPicker(selection: $releaseCategory)
-                            AlbumGridDisplayMenu(
-                                order: albumOrderBinding,
-                                showsLikedOnly: $showsLikedOnly,
-                                showsOfflineOnly: $showsOfflineOnly,
-                                isGlobalOfflineMode: sourceManager.isGlobalOfflineMode,
-                                hidesSingleSongAlbums: $hidesSingleSongAlbums,
-                                mergesCollaborative: artistNameSettings.menuMergesCollaborativeBinding,
-                                mergesSameNamed: artistNameSettings.menuMergesSameNamedBinding,
-                                offersLikedFilter: showsLikedFilter,
-                                offersIntroFill: offersIntroFill,
-                                fillIntros: { requestsIntroFill = true }
-                            )
+                            displayMenu()
                         }
                     }
                 }
@@ -300,6 +279,18 @@ struct AlbumGridView: View {
     }
 
     #if !os(macOS)
+    private func displayMenu(releaseCategory: Binding<String>? = nil) -> AlbumGridDisplayMenu {
+        AlbumGridDisplayMenu(
+            releaseCategory: releaseCategory, order: albumOrderBinding,
+            showsLikedOnly: $showsLikedOnly, showsOfflineOnly: $showsOfflineOnly,
+            isGlobalOfflineMode: sourceManager.isGlobalOfflineMode, hidesSingleSongAlbums: $hidesSingleSongAlbums,
+            mergesCollaborative: artistNameSettings.menuMergesCollaborativeBinding,
+            mergesSameNamed: artistNameSettings.menuMergesSameNamedBinding,
+            offersLikedFilter: showsLikedFilter, offersIntroFill: offersIntroFill,
+            fillIntros: { requestsIntroFill = true }
+        )
+    }
+
     /// 按标题、艺术家排时右缘有字母条（搜索时收起）：拖动跳到那个字母，卡片里是这一段的前几张封面。
     /// 网格按行摆：一行一个滚动目标，字母条按行号跳过去。
     private func iosGrid(_ result: AlbumGridFilteredAlbums?, isPreparing: Bool) -> some View {
@@ -1037,6 +1028,7 @@ struct AlbumGridFilteredAlbums: Sendable {
 #if !os(macOS)
 /// 工具栏条目跑在自己的视图图里，只收 Binding 与闭包、不读环境。
 private struct AlbumGridDisplayMenu: View {
+    var releaseCategory: Binding<String>?
     @Binding var order: AlbumGridOrder
     @Binding var showsLikedOnly: Bool
     @Binding var showsOfflineOnly: Bool
@@ -1051,6 +1043,14 @@ private struct AlbumGridDisplayMenu: View {
     var body: some View {
         let effectiveOffline = showsOfflineOnly || isGlobalOfflineMode
         Menu {
+            if let releaseCategory {
+                Picker("release_category", selection: releaseCategory) {
+                    Text("release_category_all").tag("")
+                    ForEach(AlbumReleaseCategory.allCases) { category in
+                        Text(LocalizedStringKey(category.titleKey)).tag(category.rawValue)
+                    }
+                }
+            }
             Picker("sort_by", selection: $order) {
                 ForEach(AlbumGridOrder.menuCases, id: \.self) { option in
                     Label(option.label, systemImage: option.systemImage).tag(option)
@@ -1083,12 +1083,13 @@ private struct AlbumGridDisplayMenu: View {
                 Section { LibraryInsightBatchMenuItem(start: fillIntros) }
             }
         } label: {
-            Label(
-                "songs_display_mode",
-                systemImage: showsLikedOnly || hidesSingleSongAlbums || effectiveOffline
-                    ? "line.3.horizontal.decrease.circle.fill"
-                    : "line.3.horizontal.decrease.circle"
-            )
+            if releaseCategory != nil {
+                PMToolbarItemLabel("a11y_more_actions", systemImage: "ellipsis", titled: true)
+            } else {
+                let icon = showsLikedOnly || hidesSingleSongAlbums || effectiveOffline
+                    ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
+                Label("songs_display_mode", systemImage: icon)
+            }
         }
         .accessibilityIdentifier("albumGrid.sort")
     }
@@ -1098,8 +1099,7 @@ private struct AlbumGridDisplayMenu: View {
 #if os(macOS)
 /// One measurement per viewport; all cards in a row share an exact square size.
 struct MacAlbumGridMetrics {
-    let artworkSize: CGFloat
-    let columnCount: Int
+    let artworkSize: CGFloat, columnCount: Int
     private let spacing: CGFloat = 24
 
     init(viewportWidth: CGFloat) {
@@ -1109,8 +1109,7 @@ struct MacAlbumGridMetrics {
     }
 
     var columns: [GridItem] {
-        Array(repeating: GridItem(.fixed(artworkSize), spacing: spacing, alignment: .top),
-              count: columnCount)
+        Array(repeating: GridItem(.fixed(artworkSize), spacing: spacing, alignment: .top), count: columnCount)
     }
 }
 #endif
