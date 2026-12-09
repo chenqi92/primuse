@@ -101,7 +101,7 @@ Primuse/Views/Library/TagEditorView.swift	2730
 Primuse/Views/Mac/DesktopLyricsIslandView.swift	1159
 Primuse/Views/Mac/MacContentView.swift	1640
 Primuse/Views/Mac/MacHomeView.swift	2474
-Primuse/Views/Mac/MacImmersivePlayerView.swift	2359
+Primuse/Views/Mac/MacImmersivePlayerView.swift	2349
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
 Primuse/Views/Mac/MacNowPlayingView.swift	2937
 Primuse/Views/Mac/MacSettingsView.swift	10956
@@ -109,7 +109,7 @@ Primuse/Views/Mac/MacSourcesView.swift	1401
 Primuse/Views/Mac/PlayerMoreMenu.swift	2279
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2390
 Primuse/Views/NowPlaying/ImmersiveKineticShaderSource.swift	1378
-Primuse/Views/NowPlaying/ImmersivePlayerView.swift	2172
+Primuse/Views/NowPlaying/ImmersivePlayerView.swift	2159
 Primuse/Views/NowPlaying/ImmersiveStageRenderers.swift	1136
 Primuse/Views/NowPlaying/ImmersiveStageScenery.swift	2274
 Primuse/Views/NowPlaying/ImmersiveStageView.swift	3098

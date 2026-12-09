@@ -133,12 +133,7 @@ struct MacImmersivePlayerView: View {
 
     /// 这首歌拿不到声音数据:Apple Music、电台、MV、投放一开始就知道;别的要挂过两次才知道。
     private var lacksSpectrumFeed: Bool {
-        if player.isAppleMusicMode || player.isLiveRadio || player.isCastingMode
-            || player.isSystemMediaPlaybackActive {
-            return true
-        }
-        guard let songID = player.currentSong?.id else { return false }
-        return spectrumFeedMissingSongID == songID
+        player.lacksRealtimeVisualizerFeed(missingSongID: spectrumFeedMissingSongID)
     }
 
     /// 顶部说明:跟着声音动的效果这首没有频谱、因低电量或发热临时降了档。
@@ -1786,19 +1781,14 @@ struct MacImmersivePlayerView: View {
             visualizer.release(owner: visualizerOwnerID)
             return
         }
-        guard let audioEngine = player.audioEngine.engineForVisualizer,
-              let tapNode = player.audioEngine.visualizerTapNode else {
-            visualizer.release(owner: visualizerOwnerID)
-            handleVisualizerAttachFailure(for: value, allowRetry: allowRetry)
-            return
-        }
-        visualizer.setPacing(renderBudget.frameRate.spectrumPacing(
+        let pacing = renderBudget.frameRate.spectrumPacing(
             displayMaximumFramesPerSecond: ImmersiveDisplayRefresh.maximumFramesPerSecond
-        ))
-        guard visualizer.acquire(
+        )
+        guard player.attachRealtimeVisualizer(
+            visualizer,
             owner: visualizerOwnerID,
-            engine: audioEngine,
-            on: tapNode
+            pacing: pacing,
+            onAssetUnreadable: { songID in spectrumFeedMissingSongID = songID }
         ) else {
             visualizer.release(owner: visualizerOwnerID)
             handleVisualizerAttachFailure(for: value, allowRetry: allowRetry)

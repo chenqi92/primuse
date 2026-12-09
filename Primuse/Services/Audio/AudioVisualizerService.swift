@@ -4,49 +4,49 @@ import Dispatch
 import Foundation
 import PrimuseKit
 
-/// 实时音频频谱可视化器 —— 在 AudioEngine 的 mainMixerNode 上挂 tap, 拿到
-/// 输出 buffer 做 FFT, 把 1024 点频谱压成 32 个频段强度发布给 UI。
-///
-/// **音频线程安全**:
-/// tap callback 跑在音频实时线程, 严格限制只做 memcpy + trylock,
-/// 不允许 Swift Array 分配 / 类型绑定 / FFT / MainActor hop ── 这些都会把
-/// 音频线程拖慢甚至抢占,在 iOS 26 上会触发硬崩溃。FFT + 发布到 UI 全部
-/// 在另起的 background Task 里跑。
-///
-/// **发布节奏**: tap 不管请求多大, 实测 macOS 都是 100 ms 才回调一次 (4800 帧)。
-/// 整批写进采样环, 「省电」档每到一批分析最新一窗; 其余档由
-/// `SpectrumPlayoutCursor` 在两批之间匀速推进读取位置, 按所选帧率发布。
-///
-/// 启停语义:
-/// - iOS 沉浸式视图通过 owner lease 获取和释放频谱，最后一个 owner 离开时
-///   才卸 tap，避免一个 inactive Scene 停掉另一个 active Scene 的频谱。
-/// - `start(engine:on:)` / `stop()` 保留为单 owner 兼容入口。
+/// 实时音频频谱可视化器 —— 支持两路输入：
+/// 1) `AVAudioEngine` 的 `mainMixerNode` 实时 tap；
+/// 2) 系统媒体库本地非 DRM 曲目（`ipod-library://` / `file://`，经 `AVPlayer` 或系统播放器输出）的时间同步 `AVAssetReader` 旁路采样。
 @MainActor
 @Observable
 final class AudioVisualizerService {
-    // nonisolated 让 detached Task 和 SwiftUI 视图都能直接读, 不用 hop main actor。
+    var bandLevels: [Float] = Array(repeating: 0, count: 32)
+    var bassPulse = PlayerBackdropBassPulse()
+
+    @ObservationIgnored weak var engine: AVAudioEngine?
+    @ObservationIgnored weak var tappedNode: AVAudioNode?
+    @ObservationIgnored var ring: SpectrumSampleRing?
+    @ObservationIgnored var sampleRate: Double = 0
+    @ObservationIgnored var pacing = ImmersiveFrameRateMode.defaultValue
+        .spectrumPacing(displayMaximumFramesPerSecond: 60)
+    @ObservationIgnored var pollTask: Task<Void, Never>?
+    @ObservationIgnored var assetURL: URL?
+    @ObservationIgnored var assetPositionProvider: (@MainActor @Sendable () -> AssetPlaybackPosition)?
+    @ObservationIgnored var assetFailureHandler: (@MainActor @Sendable (URL) -> Void)?
+    @ObservationIgnored var owners: [UUID: Feed] = [:]
+    @ObservationIgnored let compatibilityOwnerID = UUID()
+    @ObservationIgnored var pollGeneration: UInt64 = 0
+
+    init() {}
+}
+
+extension AudioVisualizerService {
     nonisolated static let bandCount = 32
     nonisolated static let spectrumFFTExponent = 10
-    /// 时间平滑系数是按「每 100 ms 分析一次」调出来的, 分析更勤时按真实间隔折算。
+    /// 时间平滑系数按「每 100 ms 分析一次」标定，分析更勤时按真实间隔折算。
     nonisolated static let smoothingReferenceInterval: TimeInterval = 0.1
 
-    /// 0...1 归一化的频段强度。bandLevels.count == bandCount 永远成立。
-    /// UI 用 .animation(.linear(duration: 0.07), value: bandLevels) 即可平滑过渡。
-    private(set) var bandLevels: [Float] = Array(repeating: 0, count: bandCount)
+    enum Feed: Hashable, Sendable {
+        case spectrum
+        case bassPulse
+    }
 
-    enum Feed: Hashable { case spectrum, bassPulse }
-    private(set) var bassPulse = PlayerBackdropBassPulse()
+    struct AssetPlaybackPosition: Equatable, Sendable {
+        let time: TimeInterval
+        let isPlaying: Bool
 
-    private weak var engine: AVAudioEngine?
-    private weak var tappedNode: AVAudioNode?
-    private var ring: SpectrumSampleRing?
-    private var sampleRate: Double = 0
-    private var pacing = ImmersiveFrameRateMode.defaultValue
-        .spectrumPacing(displayMaximumFramesPerSecond: 60)
-    private var pollTask: Task<Void, Never>?
-    private var owners: [UUID: Feed] = [:]
-    private let compatibilityOwnerID = UUID()
-    private var pollGeneration: UInt64 = 0
+        static let paused = AssetPlaybackPosition(time: 0, isPlaying: false)
+    }
 
     func start(engine: AVAudioEngine, on node: AVAudioMixerNode) {
         _ = acquire(owner: compatibilityOwnerID, engine: engine, on: node)
@@ -61,7 +61,7 @@ final class AudioVisualizerService {
         guard pacing != value else { return }
         pacing = value
         guard pollTask != nil else { return }
-        startPolling()
+        restartActivePolling()
     }
 
     @discardableResult
@@ -71,6 +71,7 @@ final class AudioVisualizerService {
         if let currentEngine = self.engine,
            currentEngine === engine,
            tappedNode === node,
+           assetURL == nil,
            pollTask != nil {
             if owners[owner] != feed {
                 let previous = Set(owners.values)
@@ -88,11 +89,11 @@ final class AudioVisualizerService {
             return false
         }
 
+        let retainedOwners = owners
         stopPipeline()
         guard engine.isRunning, node.engine === engine else { return false }
         let activeRing = SpectrumSampleRing()
 
-        // tap 闭包只 memcpy + trylock, 完全不 alloc 不 hop actor。
         guard AudioVisualizerTap.install(
             on: node,
             bufferSize: AVAudioFrameCount(1 << Self.spectrumFFTExponent),
@@ -101,6 +102,7 @@ final class AudioVisualizerService {
         ) else {
             return false
         }
+        owners = retainedOwners
         owners[owner] = feed
         self.engine = engine
         ring = activeRing
@@ -115,13 +117,18 @@ final class AudioVisualizerService {
         if owners.isEmpty {
             stopPipeline()
         } else if !owners.values.contains(removed) {
+            restartActivePolling()
+        }
+    }
+
+    func restartActivePolling() {
+        if assetURL != nil {
+            startAssetPolling()
+        } else {
             startPolling()
         }
     }
 
-    /// 用 detached Task 周期性取窗做 FFT, 跟音频线程完全解耦；落到 main actor
-    /// 才更新 @Observable bandLevels。换节奏时整个任务连同分析器重建, 旧任务
-    /// 可能还没退出, 两个任务不能共用一个分析器。
     private func startPolling() {
         pollTask?.cancel()
         pollGeneration &+= 1
@@ -182,7 +189,7 @@ final class AudioVisualizerService {
         }
     }
 
-    private func stopPipeline() {
+    func stopPipeline() {
         pollGeneration &+= 1
         pollTask?.cancel()
         pollTask = nil
@@ -192,15 +199,14 @@ final class AudioVisualizerService {
         tappedNode = nil
         engine = nil
         ring = nil
+        assetURL = nil
+        assetPositionProvider = nil
+        assetFailureHandler = nil
         bassPulse = PlayerBackdropBassPulse()
         bandLevels = Array(repeating: 0, count: Self.bandCount)
     }
 }
 
-/// `installTap` must be created outside the `@MainActor` visualizer service.
-/// Otherwise Swift can inherit MainActor isolation for the tap closure, and
-/// AVAudioEngine will trip the iOS 26 concurrency runtime when it invokes the
-/// closure on Core Audio's realtime queue.
 private enum AudioVisualizerTap {
     static func install(
         on node: AVAudioNode,
@@ -210,7 +216,6 @@ private enum AudioVisualizerTap {
     ) -> Bool {
         var error: NSError?
         return PrimuseInstallNodeTap(node, 0, bufferSize, format, { audioBuffer, _ in
-            // 第 0 声道整批写进采样环；锁忙就丢这一批, 不在音频线程上等。
             guard let channels = audioBuffer.floatChannelData else { return }
             ring.write(channels[0], frameCount: Int(audioBuffer.frameLength), stride: audioBuffer.stride)
         }, &error)
@@ -251,7 +256,6 @@ final class FFTAnalyzer: @unchecked Sendable {
     }
 
     static func forBass(sampleRate: Double) -> FFTAnalyzer {
-        // About 45 ms at every output rate resolves sub-bass as well as the kick.
         let exponent = Int(log2(min(max(sampleRate, 8_000), 768_000) * 0.045).rounded())
         return FFTAnalyzer(log2n: exponent, bandCount: 0)
     }
@@ -292,7 +296,6 @@ final class FFTAnalyzer: @unchecked Sendable {
 
     func bassPower(sampleRate: Double) -> Double {
         let binWidth = sampleRate / Double(size)
-        // Index zero packs DC and Nyquist in vDSP's real FFT.
         let lower = max(1, Int((30 / binWidth).rounded()))
         let upper = min(magnitudes.count - 1, Int((160 / binWidth).rounded()))
         guard lower <= upper else { return 0 }
@@ -316,25 +319,13 @@ final class FFTAnalyzer: @unchecked Sendable {
         let n = size
         var count = Int32(n / 2)
         vvsqrtf(&roots, magnitudes, &count)
-        // vDSP 的正向 FFT 不会替我们按 N 归一化。少这一步时大部分音乐内容
-        // 都会超过 0 dB 后被夹成 1，表现成整排音符同时顶满、毫无层次。
         var fftScale = Float(2) / Float(n)
         roots.withUnsafeMutableBufferPointer { buffer in
             guard let baseAddress = buffer.baseAddress else { return }
-            vDSP_vsmul(
-                baseAddress,
-                1,
-                &fftScale,
-                baseAddress,
-                1,
-                vDSP_Length(n / 2)
-            )
+            vDSP_vsmul(baseAddress, 1, &fftScale, baseAddress, 1, vDSP_Length(n / 2))
         }
 
         let binCount = n / 2
-        // 频段按可听范围映射。直通图的 tap 拿到的是 88.2 / 96 kHz 的原样采样,
-        // 若仍按 bin 序号等分,近一半频段会落在 20 kHz 以上的空白区,
-        // 画面只剩左侧几根柱子在动。
         let binWidth = sampleRate > 0 ? Float(sampleRate) / Float(n) : 0
         let minBin = binWidth > 0 ? max(1, Int((94 / binWidth).rounded())) : 2
         let maxBin = binWidth > 0
@@ -352,8 +343,6 @@ final class FFTAnalyzer: @unchecked Sendable {
             let avg = sum / Float(max(1, upper - lo))
             let db = 20 * log10f(max(1e-7, avg))
             let normalized = min(max((db + 72) / 64, 0), 1)
-            // 低电平适度展开、底噪直接归零；既保留弱乐器，又避免静音时
-            // 一圈短柱不停颤动。
             bands[b] = normalized < 0.035 ? 0 : powf(normalized, 0.72)
         }
 
