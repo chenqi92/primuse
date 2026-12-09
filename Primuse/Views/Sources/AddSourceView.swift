@@ -85,6 +85,7 @@ struct AddSourceView: View {
     /// 这个答案在表单打开期间不会变,而 `canSave` 是被 body 反复求值的。
     @State private var editingSourceHasStoredSecret = false
     @State private var showCredentialSaveError = false
+    @State private var showCloudReauthorization = false
     @State private var isResolvingInfiniCloud = false
     @State private var infiniCloudError: String?
     @State private var credentialValidationSource: MusicSource?
@@ -178,14 +179,19 @@ struct AddSourceView: View {
         SourceAddressFormPolicy.read(addressRows.map(\.draft), sourceType: sourceType)
     }
 
-    /// 至少有一条能用的地址,而且没有哪一行写坏了(含高级选项里的端口)。
+    private var hasUsablePalveniConnectRoute: Bool {
+        PalveniConnectSourceBindingSection.isOffered(for: sourceType)
+            && (sourceType != .nfs || nfsVersion != .v3)
+            && palveniConnectBinding?.isUsable == true
+    }
+
+    /// 至少有一条能用的线路(地址或 Palveni Connect),且没有哪一行写坏了(含高级选项里的端口)。
     private var addressFormIsValid: Bool {
         let reading = addressReading
-        guard reading.isSubmittable, !addressRows.contains(where: \.hasInvalidManualPort) else { return false }
+        let submittable = reading.isSubmittable(hasUsablePalveniConnect: hasUsablePalveniConnectRoute)
+        guard submittable, !addressRows.contains(where: \.hasInvalidManualPort) else { return false }
         guard let selectedAddressRowID else { return true }
-        if selectedAddressRowID == Self.palveniConnectSelectionID {
-            return palveniConnectBinding?.isUsable == true
-        }
+        if selectedAddressRowID == Self.palveniConnectSelectionID { return hasUsablePalveniConnectRoute }
         guard let index = addressRows.firstIndex(where: { $0.id == selectedAddressRowID }) else { return false }
         return reading.placement.slots[index] != nil
     }
@@ -370,6 +376,7 @@ struct AddSourceView: View {
                 validatedCredentialSource = updated
             }
         }
+        .sheet(isPresented: $showCloudReauthorization) { if let s = editingSource { CloudDriveConnectionView.reauthorizationSheet(for: s) } }
         .alert(
             mediaServerCreationTransaction.failure?.title ?? String(localized: "connection_failed"),
             isPresented: Binding(
@@ -472,6 +479,10 @@ struct AddSourceView: View {
         let trimmed = port.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.isEmpty || trimmed == String(oldDefault) else { return }
         port.wrappedValue = String(newDefault)
+    }
+
+    private var hasUnsavedCustomOAuthCredentials: Bool {
+        CloudAppCredentialsEditPolicy.hasUnsavedChanges(savedClientID: editingSource?.username, enteredClientID: username, enteredClientSecret: password)
     }
 
     private var connectionHostLabel: LocalizedStringKey {
@@ -904,10 +915,24 @@ struct AddSourceView: View {
                     macTextRow("cloud_client_id_or_app_key", text: $username, focus: .username)
                     macCustomRow("cloud_client_secret") {
                         RevealableSecureField(title: "cloud_client_secret_optional", text: $password)
-                            .focused($focusedField, equals: .password)
-                            .frame(maxWidth: 280)
+                            .focused($focusedField, equals: .password).frame(maxWidth: 280)
                     }
                     macInfoRow("cloud_oauth_hint")
+                    if isEditing {
+                        macCustomRow("audio_station_sign_in") {
+                            Button { showCloudReauthorization = true } label: {
+                                Label("audio_station_sign_in", systemImage: "person.badge.key")
+                            }.buttonStyle(.bordered).disabled(hasUnsavedCustomOAuthCredentials)
+                        }
+                    }
+                }
+            } else if isEditing {
+                macSection("cloud_oauth_config") {
+                    macCustomRow("audio_station_sign_in") {
+                        Button { showCloudReauthorization = true } label: {
+                            Label("audio_station_sign_in", systemImage: "person.badge.key")
+                        }.buttonStyle(.bordered)
+                    }
                 }
             }
         default:
@@ -1548,14 +1573,21 @@ struct AddSourceView: View {
             if sourceType != .pan115 && !BuiltInCloudCredentials.hasBuiltIn(for: sourceType) {
                 Section("cloud_oauth_config") {
                     TextField("cloud_client_id_or_app_key", text: $username)
-                        .focused($focusedField, equals: .username)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+                        .focused($focusedField, equals: .username).autocorrectionDisabled().textInputAutocapitalization(.never)
                     RevealableSecureField(title: "cloud_client_secret_optional", text: $password)
                         .focused($focusedField, equals: .password)
-                    Label("cloud_oauth_hint", systemImage: "info.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Label("cloud_oauth_hint", systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+                    if isEditing {
+                        Button { showCloudReauthorization = true } label: {
+                            Label("audio_station_sign_in", systemImage: "person.badge.key")
+                        }.disabled(hasUnsavedCustomOAuthCredentials)
+                    }
+                }
+            } else if isEditing {
+                Section {
+                    Button { showCloudReauthorization = true } label: {
+                        Label("audio_station_sign_in", systemImage: "person.badge.key")
+                    }
                 }
             }
         default: EmptyView()
@@ -2025,22 +2057,14 @@ struct AddSourceView: View {
         }
 
         let reading = addressReading
-        guard reading.isSubmittable else { return }
+        guard reading.isSubmittable(hasUsablePalveniConnect: hasUsablePalveniConnectRoute) else { return }
 
-        // 逐行判断要不要探:编辑已有源时没动过的那几行原样留着 —— 否则在外网
-        // 给源补一条备用地址,会连带去探那条此刻动不了的内网地址。
-        let probing = Set<UUID>(
-            zip(
-                addressRows,
-                SourceAddressFormPolicy.rowsRequiringProbe(
-                    drafts: addressRows.map(\.draft),
-                    baseline: addressBaseline
-                )
-            ).compactMap { row, needsProbe in
-                guard needsProbe, selectedAddressRowID == nil || selectedAddressRowID == row.id else { return nil }
-                return row.id
-            }
-        )
+        // 逐行判断要不要探:编辑已有源时没动过的行原样留着,避免在外网连带探测此刻不可达的内网地址。
+        let requiresProbe = SourceAddressFormPolicy.rowsRequiringProbe(drafts: addressRows.map(\.draft), baseline: addressBaseline)
+        let probing = Set<UUID>(zip(addressRows, requiresProbe).compactMap { row, needsProbe in
+            guard needsProbe, selectedAddressRowID == nil || selectedAddressRowID == row.id else { return nil }
+            return row.id
+        })
         plog(
             "🔎 Source address submit type=\(sourceType.rawValue) editing=\(editingSource != nil) "
                 + "rows=\(addressRows.count) probing=\(probing.count)"
@@ -2207,13 +2231,13 @@ struct AddSourceView: View {
                 plog("🔎 Source address submit cancelled")
                 return
             }
-            // 内网地址在外网探不通是实话而不是错。只要还有一行给出了结论,这次
-            // 保存就照常进行:探不通的那一行按它自己的解读存回去(没动过的行读
-            // 回来只有一个候选,就是它原来那个端点)。
-            //
-            // 一行都没应答才停下来 —— 尝试清单已经内联列在地址下面了,让用户
-            // 接着改,或者按「仍然保存」坚持用第一个候选,不弹模态框打断。
-            guard outcome.selected.isEmpty == false || outcome.unresolvedRowIDs.isEmpty else {
+            // 内网地址在外网探不通不是错误:只要任一行已探通,或已绑定可用的 Palveni Connect 隧道供后续预检走隧道验证,即保存。
+            guard reading.allowsSavingAfterProbe(
+                rowIDs: addressRows.map(\.id),
+                resolvedCount: outcome.selected.count,
+                unresolvedRowIDs: Set(outcome.unresolvedRowIDs),
+                hasUsablePalveniConnect: hasUsablePalveniConnectRoute
+            ) else {
                 plog("🔎 Source address submit halted: no address responded rows=\(outcome.unresolvedRowIDs.count)")
                 return
             }
@@ -2400,8 +2424,9 @@ struct AddSourceView: View {
         // S3 special mapping: host=endpoint, basePath=bucket, shareName→basePath,
         // extraConfig=JSON{region, dirs} (region + scanned-directory list).
         let finalHost: String?, finalBasePath: String?, finalShareName: String?, finalUsername: String?
+        let latestEditingSource = editingSource.flatMap { AppServices.shared.sourcesStore.source(id: $0.id) } ?? editingSource
         let adaptiveConfiguration = supportsAdaptiveConnections ? resolvedConfiguration : nil
-        var extraConfig = editingSource?.extraConfig
+        var extraConfig = latestEditingSource?.extraConfig
         if sourceType == .local, MusicSource.decodeScannedDirectories(extraConfig, type: .local).isEmpty {
             extraConfig = MusicSource.encodeScannedDirectories(["/"], into: extraConfig, type: .local)
         }
@@ -2413,17 +2438,16 @@ struct AddSourceView: View {
             let region = basePath.isEmpty ? "us-east-1" : basePath
             // Merge into the existing config so the scanned-directory list that
             // shares this slot survives an edit instead of being overwritten.
-            extraConfig = MusicSource.encodeS3Region(region, into: editingSource?.extraConfig)
+            extraConfig = MusicSource.encodeS3Region(region, into: latestEditingSource?.extraConfig)
         } else if sourceType == .infiniCloud {
             finalHost = host
             finalBasePath = basePath
             finalShareName = nil
             finalUsername = username
         } else if sourceType.requiresOAuth {
-            finalHost = nil
-            finalBasePath = basePath.isEmpty ? nil : basePath
-            finalShareName = nil
-            finalUsername = sourceType == .drime ? nil : (username.isEmpty ? nil : username)  // client_id
+            let trimmedClientID = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            finalHost = nil; finalBasePath = basePath.isEmpty ? nil : basePath; finalShareName = nil
+            finalUsername = sourceType == .drime || trimmedClientID.isEmpty ? nil : trimmedClientID  // client_id
         } else if supportsAdaptiveConnections {
             finalHost = nil
             if sourceType.supportsEndpointSpecificPath {
@@ -2489,21 +2513,20 @@ struct AddSourceView: View {
                 ? ftpDataConnectionMode : nil,
             nfsVersion: sourceType == .nfs ? nfsVersion : nil,
             autoConnect: autoConnect, rememberDevice: rememberDevice,
-            deviceId: editingSource?.deviceId,
-            // 编辑时透传表单未覆盖的字段: 否则整体写回会把扫描计数/启用状态/
-            // 云盘账号绑定/上次扫描时间静默重置成 init 默认值。
-            lastScannedAt: editingSource?.lastScannedAt,
-            isEnabled: editingSource?.isEnabled ?? true,
-            songCount: editingSource?.songCount ?? 0,
+            deviceId: latestEditingSource?.deviceId,
+            // 编辑时透传表单未覆盖的字段(取 store 最新快照，避免弹窗内重新登录后被旧快照盖回)。
+            lastScannedAt: latestEditingSource?.lastScannedAt,
+            isEnabled: latestEditingSource?.isEnabled ?? true,
+            songCount: latestEditingSource?.songCount ?? 0,
             extraConfig: extraConfig,
-            scannedDirectoryDisplayNames: editingSource?.scannedDirectoryDisplayNames ?? [:],
-            isDeleted: editingSource?.isDeleted ?? false,
-            deletedAt: editingSource?.deletedAt,
-            restoredAt: editingSource?.restoredAt,
-            cloudAccountID: editingSource?.cloudAccountID,
+            scannedDirectoryDisplayNames: latestEditingSource?.scannedDirectoryDisplayNames ?? [:],
+            isDeleted: latestEditingSource?.isDeleted ?? false,
+            deletedAt: latestEditingSource?.deletedAt,
+            restoredAt: latestEditingSource?.restoredAt,
+            cloudAccountID: latestEditingSource?.cloudAccountID,
             plexServerIdentifier: sourceType == .plex ? plexServerIdentifier : nil,
-            excludedServerLibraryIDs: contentType.excludedLibraryIDs(fallback: editingSource?.excludedServerLibraryIDs ?? []),
-            googleDriveAccessMode: editingSource?.googleDriveAccessMode
+            excludedServerLibraryIDs: contentType.excludedLibraryIDs(fallback: latestEditingSource?.excludedServerLibraryIDs ?? []),
+            googleDriveAccessMode: latestEditingSource?.googleDriveAccessMode
         )
         if supportsAdaptiveConnections {
             source = source.projectingPreferredConnectionForLegacy()
@@ -2636,43 +2659,17 @@ struct AddSourceView: View {
             completeSave(source)
             return
         } else if sourceType.requiresOAuth {
-            // Store client_id + client_secret via CloudTokenManager
-            let tm = CloudTokenManager(sourceID: source.id)
-            let changesCredential = !BuiltInCloudCredentials.hasBuiltIn(for: sourceType)
-            if changesCredential {
-                guard prepareCredentialChange() else { return }
-            }
+            if BuiltInCloudCredentials.hasBuiltIn(for: sourceType) { completeSave(source); return }
+            let tm = CloudTokenManager(sourceID: source.id), manager = sourceManager, sourceID = source.id
+            let isEditingSource = editingSource != nil, clientID = username, clientSecret = password
             Task { @MainActor in
-                let persisted: Bool
-                if BuiltInCloudCredentials.hasBuiltIn(for: sourceType) {
-                    // Built-in providers hide this configuration entirely.
-                    // Preserve any legacy per-source override instead of
-                    // rewriting its hidden secret during an unrelated edit.
-                    persisted = true
-                } else if !username.isEmpty {
-                    persisted = await tm.saveAppCredentials(.init(
-                        clientId: username,
-                        clientSecret: password.isEmpty ? nil : password
-                    ))
-                } else {
-                    persisted = await tm.deleteAppCredentials()
-                }
-                guard persisted else {
-                    if changesCredential {
-                        sourceManager.credentialsChangeOutcomeUncertain(for: source.id)
-                    }
-                    showCredentialSaveError = true
-                    return
-                }
-                if changesCredential {
-                    do {
-                        try sourceManager.credentialsDidChange(for: source.id)
-                    } catch {
-                        sourceManager.credentialsChangeOutcomeUncertain(for: source.id)
-                        showCredentialSaveError = true
-                        return
-                    }
-                }
+                let outcome = await tm.applyEditedAppCredentials(
+                    isEditing: isEditingSource, enteredClientID: clientID, enteredClientSecret: clientSecret,
+                    willChange: { try manager.credentialsWillChange(for: sourceID) },
+                    didChange: { try manager.credentialsDidChange(for: sourceID) },
+                    markUncertain: { manager.credentialsChangeOutcomeUncertain(for: sourceID) }
+                )
+                guard outcome != .failed else { showCredentialSaveError = true; return }
                 completeSave(source)
             }
             return

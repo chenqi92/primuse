@@ -4,6 +4,65 @@ import PrimuseKit
 
 /// 云盘连接页里不碰页面状态的那部分:安装指引、授权中页面、OAuth 地址与配置、凭据读取。
 extension CloudDriveConnectionView {
+    /// 选择器回来、还没存下的一次 Google Drive 授权。
+    struct PendingGoogleDriveAuthorization {
+        let tokens: CloudTokenManager.Tokens
+        let credentials: CloudTokenManager.AppCredentials
+        let identity: GoogleDriveSource.AccountIdentity
+        let loginIntent: CloudOAuthLoginIntent
+        /// 这个整盘源里不在所选文件中的歌数与总数;nil 表示此刻数不出来。
+        var outsideSongCount: Int?
+        var totalSongCount: Int?
+
+        var migrationMessage: String {
+            guard let outsideSongCount, let totalSongCount else {
+                return String(localized: "gdrive_migration_confirm_message_unknown")
+            }
+            return String(
+                format: String(localized: "gdrive_migration_confirm_message_format"),
+                outsideSongCount,
+                totalSongCount
+            )
+        }
+    }
+
+    var googleDriveAccessChangeNotice: some View {
+        GoogleDriveAccessChangeNotice()
+            .frame(maxWidth: 430, alignment: .leading)
+            .padding(.horizontal, 24)
+    }
+
+    /// 供全局认证失败弹窗与编辑页直接拉起的云盘「重新登录」弹框，自带所需环境对象与 macOS 尺寸。
+    @MainActor
+    static func reauthorizationSheet(for source: MusicSource) -> some View {
+        let services = AppServices.shared
+        let latest = services.sourcesStore.source(id: source.id) ?? source
+        let onFilesPicked: (() -> Void)? = latest.type.usesExternalFilePicker ? {
+            Task {
+                await services.scanService.scanAfterPickedFilesChange(
+                    sourceID: latest.id,
+                    sourceManager: services.sourceManager,
+                    library: services.musicLibrary,
+                    sourceStore: services.sourcesStore,
+                    scraperService: services.scraperService
+                )
+            }
+        } : nil
+        return CloudDriveConnectionView(
+            source: latest,
+            selectedDirectories: .constant(latest.scannedDirectories),
+            requestReauthorization: true,
+            onFilesPicked: onFilesPicked
+        )
+        .environment(services.sourceManager)
+        .environment(services.sourcesStore)
+        .environment(services.musicLibrary)
+        .environment(services.themeService)
+        #if os(macOS)
+        .frame(minWidth: 560, idealWidth: 620, minHeight: 500, idealHeight: 560)
+        #endif
+    }
+
     var checkingView: some View {
         VStack(spacing: 20) {
             Spacer()

@@ -367,6 +367,73 @@ actor CloudTokenManager {
         Self.keychainDelete(key: appCredentialsKey)
     }
 
+    enum AppCredentialsEditOutcome: Sendable, Equatable {
+        case unchanged
+        case saved
+        case failed
+    }
+
+    /// 编辑自定义 OAuth 凭据时的安全落盘：同 `client_id` 留空密钥时保留原 Keychain 项，
+    /// 钥匙串临时不可读时中止而不静默清空。
+    func applyEditedAppCredentials(
+        isEditing: Bool,
+        enteredClientID: String,
+        enteredClientSecret: String,
+        willChange: @MainActor @Sendable () throws -> Void,
+        didChange: @MainActor @Sendable () throws -> Void,
+        markUncertain: @MainActor @Sendable () -> Void
+    ) async -> AppCredentialsEditOutcome {
+        let existing: CloudAppCredentialsEditPolicy.ExistingCredentials
+        if CloudAppCredentialsEditPolicy.needsExistingLookup(
+            isEditing: isEditing,
+            enteredClientID: enteredClientID,
+            enteredClientSecret: enteredClientSecret
+        ) {
+            switch lookupAppCredentials() {
+            case .found(let creds): existing = .found(clientID: creds.clientId, clientSecret: creds.clientSecret)
+            case .notFound: existing = .notFound
+            case .temporarilyUnavailable, .failed: existing = .unavailable
+            }
+        } else {
+            existing = .notFound
+        }
+
+        let resolution = CloudAppCredentialsEditPolicy.resolve(
+            isEditing: isEditing,
+            enteredClientID: enteredClientID,
+            enteredClientSecret: enteredClientSecret,
+            existing: existing
+        )
+        switch resolution {
+        case .keepExisting:
+            return .unchanged
+        case .abortUnavailable:
+            return .failed
+        case .save(let clientID, let clientSecret):
+            do { try await willChange() } catch { return .failed }
+            guard saveAppCredentials(.init(clientId: clientID, clientSecret: clientSecret)) else {
+                await markUncertain()
+                return .failed
+            }
+            do { try await didChange() } catch {
+                await markUncertain()
+                return .failed
+            }
+            return .saved
+        case .delete:
+            do { try await willChange() } catch { return .failed }
+            guard deleteAppCredentials() else {
+                await markUncertain()
+                return .failed
+            }
+            do { try await didChange() } catch {
+                await markUncertain()
+                return .failed
+            }
+            return .saved
+        }
+    }
+
     /// Used by source tombstone pruning, where deletion must finish before the
     /// row is removed so a Keychain failure still has a retry target.
     nonisolated static func deleteStoredCredentials(for sourceID: String) -> Bool {

@@ -688,4 +688,35 @@ struct SourceAddressFormPolicyTests {
         #expect(SourceAddressFormPolicy.hostClass(ofHost: "192-168-1-10.\(hash).plex.direct") == .lan)
         #expect(SourceAddressFormPolicy.hostClass(ofHost: "203-0-113-7.\(hash).plex.direct") == .public)
     }
+
+    @Test func externalNetworkAllowsSavingUnreachableLANOrEmptyAddressWhenPalveniConnectIsBound() {
+        let emptyReading = SourceAddressFormPolicy.read([draft("")], sourceType: .navidrome)
+        #expect(emptyReading.isSubmittable == false)
+        #expect(emptyReading.isSubmittable(hasUsablePalveniConnect: true))
+        #expect(SourceAddressFormPolicy.rowsRequiringProbe(drafts: [draft("")], baseline: nil) == [false])
+
+        let lanID = UUID()
+        let lanReading = SourceAddressFormPolicy.read([draft("192.168.0.50:4533")], sourceType: .navidrome)
+        #expect(lanReading.allowsSavingAfterProbe(
+            rowIDs: [lanID],
+            resolvedCount: 0,
+            unresolvedRowIDs: [lanID],
+            hasUsablePalveniConnect: false
+        ) == false)
+        #expect(lanReading.allowsSavingAfterProbe(
+            rowIDs: [lanID],
+            resolvedCount: 0,
+            unresolvedRowIDs: [lanID],
+            hasUsablePalveniConnect: true
+        ))
+
+        let publicID = UUID()
+        let publicReading = SourceAddressFormPolicy.read([draft("https://broken.example.com")], sourceType: .navidrome)
+        #expect(publicReading.allowsSavingAfterProbe(
+            rowIDs: [publicID],
+            resolvedCount: 0,
+            unresolvedRowIDs: [publicID],
+            hasUsablePalveniConnect: true
+        ) == false)
+    }
 }

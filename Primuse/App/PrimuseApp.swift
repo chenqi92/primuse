@@ -1682,16 +1682,15 @@ private struct SourceAuthenticationPresentationModifier: ViewModifier {
                 item: $reauthSource,
                 onDismiss: { AppAlertCoordinator.shared.resumeAfterModal() }
             ) { source in
-                if source.type.usesSynologyConnectionMode {
+                switch CloudReauthorizationPolicy.authAlertRecoveryTarget(for: source.type) {
+                case .synologyRecovery:
                     SynologyCredentialRecoveryView(source: source) { updated in
-                        sourcesStore.update(updated.id) {
-                            $0.rememberDevice = updated.rememberDevice
-                            $0.deviceId = updated.deviceId
-                        }
+                        sourcesStore.update(updated.id) { $0.rememberDevice = updated.rememberDevice; $0.deviceId = updated.deviceId }
                         scanService.removeSynologyAPI(for: updated.id)
                         Task { await sourceManager.refreshConnector(for: updated.id, force: true) }
                     }
-                } else {
+                case .cloudReauthorization: CloudDriveConnectionView.reauthorizationSheet(for: source)
+                case .editSource:
                     AddSourceView(sourceType: source.type, editingSource: source) { updated in
                         sourcesStore.update(updated.id) { $0 = updated }
                         scanService.removeSynologyAPI(for: updated.id)
