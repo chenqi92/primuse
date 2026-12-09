@@ -17,6 +17,7 @@ public enum ScanCheckpointPreparationPolicy {
         mode: SourceSyncMode,
         scopeFingerprint: String? = nil,
         localImportDate: Date? = nil,
+        priorAutomaticResumeFailureCount: Int = 0,
         now: Date = Date()
     ) -> ScanCheckpoint {
         if var existing,
@@ -53,7 +54,8 @@ public enum ScanCheckpointPreparationPolicy {
             updatedAt: now,
             localImportDate: localImportDate.map(ServerSongCatalogMergePolicy.normalizedAddedDate),
             scopeFingerprint: scopeFingerprint,
-            directoryState: SourceScanResumeState(pendingDirectories: directories)
+            directoryState: SourceScanResumeState(pendingDirectories: directories),
+            automaticResumeFailureCount: max(0, priorAutomaticResumeFailureCount)
         )
     }
 }

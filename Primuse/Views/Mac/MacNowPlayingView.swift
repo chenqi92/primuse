@@ -2751,8 +2751,7 @@ private struct MacNowPlayingMetadata: View {
 
     private var matchingAlbum: Album? {
         library.linkedAlbum(for: song)
-            // 曲库里一首都没有的 Apple Music 专辑按目录现拼一张。
-            ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: song)
+            ?? CatalogAlbumNavigation.fallbackCatalogAlbum(for: song, in: library)
     }
 
     private func trimmed(_ value: String?) -> String? {

@@ -567,8 +567,8 @@ struct SearchView: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(AppleMusicFeatureSettings.catalogSearchEnabledKey)
     private var appleMusicCatalogSearchEnabled = true
-    @AppStorage(ServerSearchFeatureSettings.enabledKey)
-    var serverSearchEnabled = false
+    @AppStorage(ServerSearchFeatureSettings.enabledKey) var serverSearchEnabled = false
+    @AppStorage(ServerSearchFeatureSettings.sourceOverridesKey) var serverSearchSourceOverrides = ""
     @State var serverSearch = ServerSongSearchService()
     @AppStorage(SearchResultSectionLayout.orderKey)
     private var resultSectionOrderRawValue = ""
@@ -720,32 +720,7 @@ struct SearchView: View {
         visibleAppleMusicSearchResults.count + visibleAppleMusicArtists.count + visibleAppleMusicAlbums.count
     }
 
-    var hasSearchableServerSource: Bool {
-        ServerSearchAvailabilityPolicy.hasSearchableSource(
-            in: sourcesStore.sources,
-            disabledSourceIDs: library.disabledSourceIDs
-        )
-    }
-
-    var serverSearchActive: Bool {
-        scope == nil && ServerSearchAvailabilityPolicy.isEnabled(
-            featureEnabled: serverSearchEnabled,
-            sources: sourcesStore.sources,
-            disabledSourceIDs: library.disabledSourceIDs
-        )
-    }
-
-    var visibleServerSearchHits: [ServerSearchHit] {
-        serverSearchActive ? serverSearch.hits : []
-    }
-
-    var visibleServerSearchAlbumHits: [ServerSearchAlbumHit] {
-        serverSearchActive ? serverSearch.albumHits : []
-    }
-
-    var visibleServerSearchTotalCount: Int {
-        visibleServerSearchHits.count + visibleServerSearchAlbumHits.count
-    }
+    var isUnscopedSearch: Bool { scope == nil }
 
     private var resultLayout: SearchResultLayout {
         SearchResultLayout(
@@ -760,7 +735,7 @@ struct SearchView: View {
         return layout.order.filter { section in
             switch section {
             case .appleMusic: appleMusicSearchEnabled
-            case .serverSearch: serverSearchActive
+            case .serverSearch: showsServerSearchSection
             case .radio: showsSpace(.radio)
             case .spokenWord: showsSpace(.spokenWord)
             case .ambient: showsSpace(.ambient)
@@ -795,7 +770,7 @@ struct SearchView: View {
             case .intelligent:
                 semanticSearchFeedback.isVisible || !visibleSemanticResults.isEmpty || !visibleSemanticAlbums.isEmpty
             case .appleMusic: appleMusicSearchEnabled
-            case .serverSearch: serverSearchActive && (visibleServerSearchTotalCount > 0 || serverSearch.isSearching)
+            case .serverSearch: serverSearchHasVisibleSectionContent
             case .radio: !radioHits.isEmpty
             case .spokenWord: !bookHits.isEmpty
             case .ambient: !ambientHits.isEmpty
@@ -930,7 +905,7 @@ struct SearchView: View {
             && visibleSemanticResults.isEmpty
             && visibleAppleMusicResultCount == 0
             && visibleServerSearchTotalCount == 0
-            && !(serverSearchActive && serverSearch.isSearching)
+            && !serverSearchHasActiveStatusContent
             && !semanticSearchFeedback.isVisible)
     }
 
@@ -1440,12 +1415,9 @@ struct SearchView: View {
             }
         }
         .onChange(of: serverSearchActive) { _, isEnabled in
-            if isEnabled {
-                performServerSearch(query: searchText)
-            } else {
-                serverSearch.clear()
-            }
+            if isEnabled { performServerSearch(query: searchText) } else { serverSearch.clear() }
         }
+        .onChange(of: serverSearchSourceOverrides) { _, _ in performServerSearch(query: searchText) }
         .background {
             SearchLibraryRevisionObserver {
                 workCoordinator.lyricsCache = LibrarySearchCache()
@@ -1734,7 +1706,7 @@ struct SearchView: View {
                     SearchNoMatchesView(
                         text: searchText,
                         failed: localSearchFailedQuery == searchText,
-                        canEnableServerSearch: scope == nil && hasSearchableServerSource && !serverSearchEnabled,
+                        canEnableServerSearch: scope == nil && hasSearchableServerSource && !serverSearchActive,
                         enableServerSearch: enableAndRunServerSearch
                     ) { performSearch(query: searchText) }
                         .pmAppearFade(.contentAppear)
@@ -1906,7 +1878,7 @@ struct SearchView: View {
                 SearchNoMatchesView(
                     text: searchText,
                     failed: localSearchFailedQuery == searchText,
-                    canEnableServerSearch: scope == nil && hasSearchableServerSource && !serverSearchEnabled,
+                    canEnableServerSearch: scope == nil && hasSearchableServerSource && !serverSearchActive,
                     enableServerSearch: enableAndRunServerSearch
                 ) { performSearch(query: searchText) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2040,7 +2012,7 @@ struct SearchView: View {
             if macItemCount(section, artists: artists, excluding: nil) > 0 {
                 present.insert(section)
             } else if section == .appleMusic
-                        || (section == .serverSearch && serverSearch.isSearching)
+                        || (section == .serverSearch && serverSearchShowsStatusCard)
                         || (section == .intelligent && semanticSearchFeedback.isVisible) {
                 // Apple Music 没结果时有一张状态卡, 智能补充与媒体服务器搜索中也有进度提示。
                 present.insert(section)
@@ -3621,7 +3593,7 @@ struct SearchView: View {
         case .appleMusic:
             return appleMusicSearchEnabled
         case .serverSearch:
-            return serverSearchActive && (visibleServerSearchTotalCount > 0 || serverSearch.isSearching)
+            return serverSearchActive && (visibleServerSearchTotalCount > 0 || serverSearch.isSearching || serverSearchShowsFailure)
         }
     }
 
@@ -4572,20 +4544,6 @@ struct SearchView: View {
             return
         }
         appleMusic.search(query: query)
-    }
-
-    func performServerSearch(query: String) {
-        guard serverSearchActive else {
-            serverSearch.clear()
-            return
-        }
-        serverSearch.search(
-            query: query,
-            sources: sourcesStore.sources,
-            disabledSourceIDs: library.disabledSourceIDs,
-            library: library,
-            sourceManager: sourceManager
-        )
     }
 
     private func performSearch(query: String) {

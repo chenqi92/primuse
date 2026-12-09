@@ -8804,3 +8804,6 @@
 "yearly_artwork_remove" = "Eliminar ilustraciones";
 "yearly_artwork_remove_confirm" = "¿Eliminar las ilustraciones de Año en la Música?";
 "yearly_artwork_download_dev_build" = "Las compilaciones de desarrollo no pueden descargar el paquete de recursos desde la App Store. Usa la versión de TestFlight o de la App Store.";
+
+"source_server_search_toggle" = "Búsqueda en línea del servidor";
+"source_server_search_description" = "Busca directamente en este servidor desde la pestaña Buscar para reproducir pistas no indexadas y ver álbumes completos del servidor.";

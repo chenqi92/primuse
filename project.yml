@@ -991,6 +991,9 @@ targets:
       - path: Primuse/Services/Sources/SubsonicSource+Admin.swift
       - path: Primuse/Services/Sources/SongloftSource.swift
       - path: Primuse/Services/Sources/MediaServerSource.swift
+      - path: Primuse/Services/Sources/MediaServerFlexibleDecoding.swift
+      - path: Primuse/Services/Sources/MediaServerSource+CollectionPlayableSongs.swift
+      - path: Primuse/Services/Sources/MediaServerSource+ServerSearch.swift
       - path: Primuse/Services/Sources/MediaServerArtistItem.swift
       - path: Primuse/Services/Sources/MediaServerSource+Kind.swift
       # 服务器收藏按收藏先后交给「我喜欢」时读的时间(Plex、Subsonic 两个连接器用)。

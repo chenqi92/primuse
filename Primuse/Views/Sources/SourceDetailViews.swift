@@ -378,6 +378,12 @@ struct SourceOverviewPage: View {
                 }
             }
 
+            if ServerSearchAvailabilityPolicy.supportsServerSearch(source.type) {
+                Section {
+                    SourceServerSearchControl(source: source)
+                }
+            }
+
             SourceStorageSection(model: storage) { toasts.show($0) }
 
             Section {

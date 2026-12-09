@@ -88,13 +88,14 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
 
     private func makeRig(
         _ label: String, items: [EnrichingPagedServerCatalogConnector.Entry], enriches: Bool, library: MusicLibrary,
-        server: MusicSource
+        server: MusicSource, reportsExpectedCount: Bool = true
     ) -> (scan: ScanService, store: SourcesStore, manager: SourceManager) {
         let root = directory.appendingPathComponent("\(label)-paged-\(UUID().uuidString.prefix(6))", isDirectory: true)
         let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
         store.add(server)
         let connector = EnrichingPagedServerCatalogConnector(
-            sourceID: server.id, entries: items, pageWidth: 5, enriches: enriches
+            sourceID: server.id, entries: items, pageWidth: 5, enriches: enriches,
+            reportsExpectedCount: reportsExpectedCount
         )
         let manager = SourceManager(sourcesProvider: { [server] }, connectorFactory: { _ in connector })
         let scan = ScanService(
@@ -350,7 +351,72 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         XCTAssertEqual(library.songCountsBySourceID()[server.id] ?? 0, scenario.nextItems.count, "the next scan converges")
         XCTAssertNil(rig.scan.scanStates[server.id]?.failureMessage)
     }
+
+    func testBatchedCommitFeedsContinuationWatchdogPreservesStatusTextAndSeedsSyncMarkerWithoutExpectedCount() async throws {
+        let scenario = try await makeScenario("s2-watchdog")
+        let trio = try await launchTrio(scenario.storage, "s2-watchdog")
+        let library = trio.released
+        try await waitUntilSmallStateIsWritable(library)
+        let server = scenario.server
+        let exactMultipleItems = Array(scenario.nextItems.prefix(10))
+
+        ScanService.pagedBatchedCommitThresholdForTesting = 0
+        ScanService.pagedCommitBatchSizeForTesting = 4
+        let rig = makeRig(
+            "s2-watchdog-run",
+            items: exactMultipleItems,
+            enriches: true,
+            library: library,
+            server: server,
+            reportsExpectedCount: false
+        )
+        #if os(iOS)
+        let continuation = RecordingContinuation()
+        #endif
+        var observedFinalizingFiles: [String] = []
+        ScanService.pagedCommitEventsForTesting = { event in
+            if event.hasPrefix("batch ") {
+                observedFinalizingFiles.append(rig.scan.scanStates[server.id]?.currentFile ?? "")
+            }
+        }
+        XCTAssertTrue(rig.scan.scanSource(
+            server, mode: .deep, sourceManager: rig.manager, library: library, sourceStore: rig.store,
+            requestsContinuedProcessing: false
+        ))
+        #if os(iOS)
+        rig.scan.continuedScanSessions[server.id] = continuation
+        #endif
+        await rig.scan.waitForActiveScansToComplete()
+        let deadline = ContinuousClock.now + .seconds(30)
+        while rig.scan.postScanMaintenance.pendingSourceIDs.contains(server.id), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await library.waitForPendingIndex()
+
+        XCTAssertFalse(observedFinalizingFiles.isEmpty)
+        XCTAssertTrue(observedFinalizingFiles.allSatisfy { !$0.isEmpty }, "empty terminal probe page must not blank currentFile")
+        #if os(iOS)
+        XCTAssertGreaterThan(continuation.activityCalls + continuation.auxiliaryCounts.count, 0)
+        #endif
+        let marker = rig.scan.syncStates[server.id]?.catalogSyncMarker
+        XCTAssertNotNil(marker?.catalogRevision)
+        XCTAssertEqual(marker?.itemCount, exactMultipleItems.count)
+    }
 }
+
+#if os(iOS)
+@MainActor
+private final class RecordingContinuation: ScanBackgroundContinuation {
+    let identifier = UUID()
+    var isGranted = true
+    var activityCalls = 0
+    var auxiliaryCounts: [Int] = []
+    func update(scannedCount: Int, totalCount: Int) {}
+    func updateAuxiliaryProgress(_ count: Int) { auxiliaryCounts.append(count) }
+    func noteActivity() { activityCalls += 1 }
+    func finish(scanCompleted: Bool) { isGranted = false }
+}
+#endif
 
 private final class CompareCounter: @unchecked Sendable {
     private let lock = NSLock()
@@ -372,12 +438,14 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
     private let entries: [Entry]
     private let pageWidth: Int
     private let enriches: Bool
+    private let reportsExpectedCount: Bool
 
-    init(sourceID: String, entries: [Entry], pageWidth: Int, enriches: Bool) {
+    init(sourceID: String, entries: [Entry], pageWidth: Int, enriches: Bool, reportsExpectedCount: Bool = true) {
         self.sourceID = sourceID
         self.entries = entries
         self.pageWidth = pageWidth
         self.enriches = enriches
+        self.reportsExpectedCount = reportsExpectedCount
     }
 
     func connect() async throws {}
@@ -391,7 +459,7 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
     func stableSongCatalogRevision() async throws -> String? {
         "rev-\(entries.map { "\($0.itemID):\($0.title)" }.joined(separator: ","))"
     }
-    func expectedSongCatalogCount() async throws -> Int? { entries.count }
+    func expectedSongCatalogCount() async throws -> Int? { reportsExpectedCount ? entries.count : nil }
 
     func songCatalogPage(from path: String, offset: Int) async throws -> PagedSongCatalogPage {
         try await songCatalogPage(from: path, offset: offset, pageSize: pageWidth)
@@ -412,7 +480,10 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
             song.serverCatalogAlbum = ServerCatalogAlbumReference(id: "al-\(entry.album)", taggedArtist: nil)
             return ConnectorScannedSong(song: song, displayName: entry.title, titleMetadataInspected: true)
         }
-        let nextOffset = offset + slice.count < entries.count ? offset + slice.count : nil
+        let hasMore = reportsExpectedCount
+            ? (offset + slice.count < entries.count)
+            : (slice.count == pageSize)
+        let nextOffset = hasMore ? offset + slice.count : nil
         return PagedSongCatalogPage(songs: scanned, itemIDs: slice.map(\.itemID), nextOffset: nextOffset)
     }
 

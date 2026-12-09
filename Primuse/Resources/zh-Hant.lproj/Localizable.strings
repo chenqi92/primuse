@@ -8875,3 +8875,6 @@
 "yearly_artwork_remove" = "移除插畫";
 "yearly_artwork_remove_confirm" = "移除年度報告插畫？";
 "yearly_artwork_download_dev_build" = "開發版本無法從 App Store 下載資源包，請使用 TestFlight 或 App Store 版本。";
+
+"source_server_search_toggle" = "伺服器線上搜尋";
+"source_server_search_description" = "在搜尋頁直接向此伺服器發起即時搜尋，可播放未同步至本機資料庫的單曲並查看伺服器上的完整專輯曲目。";

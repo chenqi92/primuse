@@ -8804,3 +8804,6 @@
 "yearly_artwork_remove" = "ลบภาพประกอบ";
 "yearly_artwork_remove_confirm" = "ลบภาพประกอบปีแห่งดนตรีหรือไม่?";
 "yearly_artwork_download_dev_build" = "บิลด์สำหรับพัฒนาไม่สามารถดาวน์โหลดชุดทรัพยากรจาก App Store ได้ โปรดใช้เวอร์ชัน TestFlight หรือ App Store";
+
+"source_server_search_toggle" = "ค้นหาออนไลน์จากเซิร์ฟเวอร์";
+"source_server_search_description" = "ค้นหาเซิร์ฟเวอร์นี้โดยตรงจากแท็บค้นหา เพื่อเล่นเพลงที่ยังไม่อยู่ในคลังและดูเพลงทั้งหมดในอัลบั้มบนเซิร์ฟเวอร์";

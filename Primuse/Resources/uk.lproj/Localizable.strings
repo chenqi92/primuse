@@ -8804,3 +8804,6 @@
 "yearly_artwork_remove" = "Видалити ілюстрації";
 "yearly_artwork_remove_confirm" = "Видалити ілюстрації «Року в музиці»?";
 "yearly_artwork_download_dev_build" = "Збірки для розробки не можуть завантажити пакет ресурсів з App Store. Використовуйте версію з TestFlight або App Store.";
+
+"source_server_search_toggle" = "Онлайн-пошук на сервері";
+"source_server_search_description" = "Шукайте безпосередньо на цьому сервері з вкладки «Пошук», щоб відтворювати відсутні в медіатеці треки й переглядати повні альбоми на сервері.";

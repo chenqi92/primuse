@@ -2765,7 +2765,7 @@ struct NowPlayingView: View {
         let linked = library.catalogHost == nil
             ? library.linkedAlbum(for: song)
             : (resolvedSongLinks.identity == NowPlayingSongLinkIdentity(song: song) ? resolvedSongLinks.album : nil)
-        return linked ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: song)
+        return linked ?? CatalogAlbumNavigation.fallbackCatalogAlbum(for: song, in: library)
     }
 
     private var lyricsArtworkTransitionID: String {
@@ -22447,7 +22447,7 @@ private struct NowPlayingAlbumTransitionSourceHost: View, @MainActor Equatable {
     var body: some View {
         let albumID = song.flatMap { track in
             library.linkedAlbum(for: track)?.id
-                ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: track)?.id
+                ?? CatalogAlbumNavigation.fallbackCatalogAlbum(for: track, in: library)?.id
         }
         if let albumID {
             Color.clear

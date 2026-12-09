@@ -8804,3 +8804,6 @@
 "yearly_artwork_remove" = "İllüstrasyonları Kaldır";
 "yearly_artwork_remove_confirm" = "Müzikte Yıl illüstrasyonları kaldırılsın mı?";
 "yearly_artwork_download_dev_build" = "Geliştirme sürümleri kaynak paketini App Store'dan indiremez. TestFlight veya App Store sürümünü kullanın.";
+
+"source_server_search_toggle" = "Sunucu Çevrimiçi Araması";
+"source_server_search_description" = "Yerel arşivde olmayan parçaları çalmak ve sunucudaki tam albümleri görüntülemek için Arama sekmesinden doğrudan bu sunucuda arama yapın.";

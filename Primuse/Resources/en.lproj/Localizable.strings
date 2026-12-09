@@ -8660,3 +8660,6 @@
 "yearly_artwork_remove" = "Remove Illustrations";
 "yearly_artwork_remove_confirm" = "Remove Year in Music Illustrations?";
 "yearly_artwork_download_dev_build" = "Development builds can't download the asset pack from the App Store. Use the TestFlight or App Store version.";
+
+"source_server_search_toggle" = "Server Online Search";
+"source_server_search_description" = "Search this server directly from the Search tab to stream unindexed tracks and browse full server albums.";

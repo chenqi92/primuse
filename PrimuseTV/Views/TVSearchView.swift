@@ -112,6 +112,7 @@ struct TVSearchView: View {
     @FocusState var focusedResultID: String?
 
     @AppStorage(ServerSearchFeatureSettings.enabledKey) var serverSearchEnabled = false
+    @AppStorage(ServerSearchFeatureSettings.sourceOverridesKey) var serverSearchSourceOverrides = ""
     private var appleMusic: TVAppleMusicCatalog { memory.appleMusic }
     var serverSearch: TVServerSearchCatalog { memory.serverSearch }
 
@@ -166,27 +167,9 @@ struct TVSearchView: View {
         )
     }
 
-    var hasSearchableServerSource: Bool {
-        ServerSearchAvailabilityPolicy.hasSearchableSource(in: store.sourcesStore.sources)
-    }
-
-    var serverSearchActive: Bool {
-        ServerSearchAvailabilityPolicy.isEnabled(
-            featureEnabled: serverSearchEnabled,
-            sources: store.sourcesStore.sources
-        )
-    }
-
-    var serverSearchResults: [ServerSearchHit] {
-        serverSearchActive ? serverSearch.hits : []
-    }
-
-    var serverSearchAlbumResults: [ServerSearchAlbumHit] {
-        serverSearchActive ? serverSearch.albumHits : []
-    }
-
     var canOfferEnableServerSearch: Bool {
-        !trimmed.isEmpty && !isSearching && hasSearchableServerSource && !serverSearchEnabled && localAndAppleMusicEmpty
+        !trimmed.isEmpty && !isSearching && hasSearchableServerSource && !serverSearchActive
+            && (localAndAppleMusicEmpty || !ServerSearchFeatureSettings.hasExplicitDisableDecision(overridesRawValue: serverSearchSourceOverrides))
     }
 
     private var localAndAppleMusicEmpty: Bool {
@@ -211,6 +194,7 @@ struct TVSearchView: View {
             + (canRequestAppleMusicAuthorization ? [Self.appleMusicAuthFocusID] : [])
             + serverSearchAlbumResults.map(Self.serverSearchAlbumFocusID)
             + serverSearchResults.map(Self.serverSearchFocusID)
+            + (serverSearchShowsFailure ? [Self.retryServerSearchFocusID] : [])
             + (canOfferEnableServerSearch ? [Self.enableServerSearchFocusID] : [])
     }
 
@@ -297,11 +281,10 @@ struct TVSearchView: View {
         }
         .onChange(of: query) { _, value in memory.query = value }
         .onChange(of: serverSearchActive) { _, isActive in
-            if isActive {
-                serverSearch.search(trimmed, store: store)
-            } else {
-                serverSearch.clear()
-            }
+            if isActive { performTVServerSearch(trimmed) } else { serverSearch.clear() }
+        }
+        .onChange(of: serverSearchSourceOverrides) { _, _ in
+            performTVServerSearch(trimmed)
         }
         .onChange(of: inputActive) { _, active in
             if active { focusZone = .field }
@@ -445,7 +428,7 @@ struct TVSearchView: View {
                             if !appleMusicResults.isEmpty { appleMusicList }
                         }
                     }
-                    if serverSearchActive && (hasServerSearchContent || serverSearch.isSearching) {
+                    if serverSearchActive && (hasServerSearchContent || serverSearch.isSearching || serverSearchShowsFailure) {
                         TVEyebrow(text: PMString("ext.tv.search.server"))
                             .padding(.top, 22)
                             .padding(.bottom, 8)
@@ -456,6 +439,8 @@ struct TVSearchView: View {
                                     .tvFont(.caption).foregroundStyle(TVColor.textFaint)
                             }
                             .padding(.vertical, 10)
+                        } else if serverSearchShowsFailure {
+                            retryServerSearchCard
                         } else {
                             if !serverSearchAlbumResults.isEmpty {
                                 serverSearchAlbumCarousel
@@ -728,11 +713,7 @@ struct TVSearchView: View {
         // 目录搜索与曲库搜索并行:它自带防抖,未授权时直接不发请求,
         // 所以每次输入变化交给它即可。
         appleMusic.search(requestedQuery)
-        if serverSearchActive {
-            serverSearch.search(requestedQuery, store: store)
-        } else {
-            serverSearch.clear()
-        }
+        performTVServerSearch(requestedQuery)
         guard !requestedQuery.isEmpty else {
             results = nil
             isSearching = false

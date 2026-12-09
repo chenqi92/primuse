@@ -8898,3 +8898,6 @@
 "yearly_artwork_remove" = "일러스트 제거";
 "yearly_artwork_remove_confirm" = "올해의 음악 일러스트를 제거하시겠습니까?";
 "yearly_artwork_download_dev_build" = "개발 빌드에서는 App Store에서 리소스 팩을 다운로드할 수 없습니다. TestFlight 또는 App Store 버전을 사용하세요.";
+
+"source_server_search_toggle" = "서버 온라인 검색";
+"source_server_search_description" = "검색 탭에서 이 서버를 직접 검색하여 보관함에 없는 곡을 스트리밍하고 서버 앨범의 전체 수록곡을 봅니다.";

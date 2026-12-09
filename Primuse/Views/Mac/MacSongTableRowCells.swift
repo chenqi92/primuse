@@ -15,8 +15,10 @@ enum MacSongTableNavigation {
     }
 
     static func hasAlbumID(for song: Song) -> Bool {
-        guard let id = song.albumID?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
-        return !id.isEmpty
+        if let id = song.albumID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+            return true
+        }
+        return ServerCatalogAlbumIdentity.serverAlbumID(for: song) != nil
     }
 
     static func targetArtist(for song: Song, in library: MusicLibrary) -> Artist? {
@@ -56,8 +58,7 @@ enum MacSongTableNavigation {
         if let album = library.linkedAlbum(for: song) {
             return album
         }
-        guard song.sourceID == AppleMusicLibraryService.systemSourceID else { return nil }
-        return AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: song)
+        return CatalogAlbumNavigation.fallbackCatalogAlbum(for: song, in: library)
     }
 
     @discardableResult

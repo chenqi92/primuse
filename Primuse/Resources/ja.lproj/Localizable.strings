@@ -8899,3 +8899,6 @@
 "yearly_artwork_remove" = "イラストを削除";
 "yearly_artwork_remove_confirm" = "年間レポートのイラストを削除しますか？";
 "yearly_artwork_download_dev_build" = "開発ビルドでは App Store からアセットパックをダウンロードできません。TestFlight 版または App Store 版をご利用ください。";
+
+"source_server_search_toggle" = "サーバーオンライン検索";
+"source_server_search_description" = "検索タブからこのサーバーを直接検索し、ローカル未登録の曲の再生やサーバー上のアルバム全曲の表示を行えます。";

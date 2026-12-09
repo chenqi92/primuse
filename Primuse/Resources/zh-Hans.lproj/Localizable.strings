@@ -8991,3 +8991,6 @@
 "yearly_artwork_remove" = "移除插画";
 "yearly_artwork_remove_confirm" = "移除年度报告插画？";
 "yearly_artwork_download_dev_build" = "开发构建无法从 App Store 下载资源包，请使用 TestFlight 或 App Store 版本。";
+
+"source_server_search_toggle" = "服务器在线搜索";
+"source_server_search_description" = "在搜索页直接向该服务器发起实时搜索，可播放未同步到本地曲库的单曲并查看服务器上的完整专辑曲目。";

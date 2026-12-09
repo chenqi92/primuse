@@ -9,8 +9,11 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
     NetworkAdaptiveTranscodingConnector,
     IncrementalSongCatalogConnector, ServerLibraryListingConnector {
     typealias RequestDataLoader = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    typealias Library = MediaServerLibraryRecord
+    typealias AudioItem = MediaServerAudioItem
+    typealias ItemResponse = MediaServerItemResponse
 
-    private static let maximumCatalogTracks = 10_000_000
+    static let maximumCatalogTracks = 10_000_000
     private static let maximumPlaylistCount = 100_000
     private static let playlistPageSize = 200
     private static let maximumLyricsResponseBytes = 2 * 1024 * 1024
@@ -24,7 +27,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
     let sourceID: String
     nonisolated let serverLyricsCapabilities: ServerLyricsCapabilities
 
-    private let kind: Kind
+    let kind: Kind
     private let baseURL: URL
     private let username: String
     private let secret: String
@@ -46,17 +49,17 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
     /// 被服务端拒绝过的 token：下次登录前先让共用会话作废它。
     private var rejectedToken: String?
 
-    private var accessToken: String?
+    var accessToken: String?
     /// Route generation on which the session was last proven.
     private var verifiedRouteGeneration: UInt64?
-    private var userID: String?
+    var userID: String?
     private var loginTask: Task<Void, Error>?
-    private var plexItems: [String: PlexAudioItem] = [:]
+    var plexItems: [String: PlexAudioItem] = [:]
     private var plexAPIVersion: String?
     private var plexSigninState: String?
     private var plexMachineIdentifier: String?
-    private var embyLyricsStreams: [String: EmbyLyricsStreamDescriptor] = [:]
-    private var embyLyricsProbedItemIDs: Set<String> = []
+    var embyLyricsStreams: [String: EmbyLyricsStreamDescriptor] = [:]
+    var embyLyricsProbedItemIDs: Set<String> = []
     /// Flattened offset space for the resumable paged catalogue. Jellyfin and
     /// Emby page per library, so the walk needs one deterministic order and the
     /// per-library counts to translate a global offset into a request.
@@ -64,7 +67,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
     /// Set by `scanSongs` when a library moved while it was being paged.
     private var catalogDriftInLastWalk = false
     /// 用户在源设置里选了「不同步」的库。
-    private let excludedLibraryIDs: Set<String>
+    let excludedLibraryIDs: Set<String>
     /// 上一次整库走查读过的库,扫描收尾时取走(`ServerLibraryListingConnector`)。
     private var observedLibraries: [ServerLibraryDescriptor]?
     /// 各库的内容类型,按 `fetchLibraries` 最近一次的结果。有声书库的条目是 `AudioBook`
@@ -811,7 +814,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
     }
 
     /// 取流、转码与封面地址里带的令牌:Jellyfin 新旧版本认的参数名不同,两个都带;Emby 只带 `api_key`。
-    private var tokenQueryItems: [URLQueryItem] {
+    var tokenQueryItems: [URLQueryItem] {
         MediaServerStreamResolver.tokenQueryNames(emby: kind == .emby)
             .map { URLQueryItem(name: $0, value: accessToken) }
     }
@@ -926,18 +929,27 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         try await connect()
 
         let normalizedPath = normalize(path)
-        let libraries: [Library]
+        let availableLibraries: [Library]
+        let initialLibraries: [Library]
         if normalizedPath == "/" {
-            // Media-server sources are whole-library sources. ScanService uses
-            // "/" as the shared sentinel for that contract, so resolve it to
-            // every visible music library before enumerating tracks.
-            libraries = preferredLibraries(from: try await fetchLibraries())
+            availableLibraries = try await fetchLibraries()
+            initialLibraries = preferredLibraries(from: availableLibraries)
         } else if let libraryID = libraryID(from: normalizedPath) {
-            let available = try await fetchLibraries()
-            libraries = available.filter { $0.id == libraryID }
-            guard !libraries.isEmpty else { throw SourceError.pathNotFound(path) }
+            availableLibraries = try await fetchLibraries()
+            initialLibraries = availableLibraries.filter { $0.id == libraryID }
+            guard !initialLibraries.isEmpty else { throw SourceError.pathNotFound(path) }
         } else {
             throw SourceError.pathNotFound(path)
+        }
+        let libraries: [Library]
+        if normalizedPath == "/", kind != .plex {
+            let fallbackMixed = unexcludedVirtualMixedFallbackLibraries(
+                from: availableLibraries,
+                alreadySelected: initialLibraries
+            )
+            libraries = initialLibraries.isEmpty ? fallbackMixed : initialLibraries
+        } else {
+            libraries = initialLibraries
         }
         if normalizedPath == "/" {
             observedLibraries = libraries.map(\.descriptor)
@@ -1167,34 +1179,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
     private func fetchAudioCatalogProbe(
         parentID: String
     ) async throws -> (totalCount: Int, newestCreatedMarker: String) {
-        guard let userID else { throw SourceError.authenticationFailed }
-        let data = try await performRequest(
-            path: "/Users/\(userID)/Items",
-            queryItems: [
-                URLQueryItem(name: "ParentId", value: parentID),
-                URLQueryItem(name: "IncludeItemTypes", value: includeItemTypes(forParentID: parentID)),
-                URLQueryItem(name: "Recursive", value: "true"),
-                URLQueryItem(name: "SortBy", value: "DateCreated"),
-                URLQueryItem(name: "SortOrder", value: "Descending"),
-                URLQueryItem(name: "Fields", value: "DateCreated"),
-                URLQueryItem(name: "EnableImages", value: "false"),
-                URLQueryItem(name: "EnableUserData", value: "false"),
-                URLQueryItem(name: "StartIndex", value: "0"),
-                URLQueryItem(name: "Limit", value: "1")
-            ]
-        )
-        let response = try decoder.decode(ItemResponse.self, from: data)
-        // Without a server-reported total there is no offset space to page
-        // over. The compatibility walk still works, so hand the scan back to it.
-        guard let total = response.totalRecordCount else {
-            throw PagedSongCatalogError.unavailable
-        }
-        guard total >= 0, total <= Self.maximumCatalogTracks else {
-            throw SourceError.connectionFailed(PMString("error.catalog.invalidTotal"))
-        }
-        let newest = response.items.first?.dateCreated
-        let marker = newest.map { String(Int64($0.timeIntervalSince1970)) } ?? "-"
-        return (total, marker)
+        try await fetchCompatibleAudioCatalogProbe(parentID: parentID)
     }
 
     /// The same probe against a Plex section: one track sorted newest-first
@@ -1246,17 +1231,26 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         // offset space has to mean the same thing after an app relaunch for a
         // staged page to still line up.
         let available = try await fetchLibraries()
-        let libraries = preferredLibraries(from: available)
+        var libraries = preferredLibraries(from: available)
             .sorted { $0.id < $1.id }
         var segments: [CatalogSegment] = []
-        // v2: v1 markers could come from walks that believed an understated
-        // total without asking past it. A changed marker makes the next
-        // incremental sync list every id once, which runs the end check.
         var marker = "\(serviceIdentifier):catalog:v2"
         for library in libraries {
             let probe = try await catalogProbe(for: library)
             segments.append(CatalogSegment(library: library, count: probe.totalCount))
             marker += "|\(library.id)=\(probe.totalCount)@\(probe.newestCreatedMarker)"
+        }
+        if kind != .plex, MediaServerCatalogPagingPolicy.totalCount(segmentCounts: segments.map(\.count)) == 0 {
+            let fallback = unexcludedVirtualMixedFallbackLibraries(from: available, alreadySelected: libraries)
+                .sorted { $0.id < $1.id }
+            if !fallback.isEmpty {
+                libraries.append(contentsOf: fallback)
+                for library in fallback {
+                    let probe = try await catalogProbe(for: library)
+                    segments.append(CatalogSegment(library: library, count: probe.totalCount))
+                    marker += "|\(library.id)=\(probe.totalCount)@\(probe.newestCreatedMarker)"
+                }
+            }
         }
         if marker != lastLoggedCatalogRevision {
             lastLoggedCatalogRevision = marker
@@ -2631,12 +2625,16 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
             do {
                 let itemsResponse = try await fetchAllJellyfinOrEmbyPages(
                     path: "/Playlists/\(summary.id)/Items",
-                    baseQueryItems: [URLQueryItem(name: "UserId", value: userID)],
+                    baseQueryItems: [
+                        URLQueryItem(name: "UserId", value: userID),
+                        URLQueryItem(name: "Fields", value: Self.catalogItemFields),
+                        URLQueryItem(name: "EnableUserData", value: "true"),
+                    ],
                     maximumCount: Self.maximumCatalogTracks,
                     deduplicatesItems: false,
-                    as: MediaServerPlaylistEntry.self
+                    as: MediaServerCollectionAudioEntry.self
                 )
-                let trackIDs = itemsResponse.items.compactMap(\.id)
+                let trackIDs = itemsResponse.items.compactMap(\.summary.id)
                 if trackIDs.count < itemsResponse.items.count {
                     plog("⚠️ \(kind == .jellyfin ? "Jellyfin" : "Emby") playlist '\(name)' skipped \(itemsResponse.items.count - trackIDs.count) unreadable item(s)")
                 }
@@ -2645,8 +2643,9 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                     name: name,
                     coverArtReference: playlistCoverArtReference(for: summary.entry, id: summary.id),
                     trackIDs: trackIDs,
-                    tracks: itemsResponse.items.compactMap(\.playlistTrack),
+                    tracks: itemsResponse.items.compactMap(\.summary.playlistTrack),
                     reportedTrackCount: itemsResponse.totalCount,
+                    playableSongs: buildPlayableSongs(from: itemsResponse.items),
                     descriptionText: summary.entry.overview ?? ""
                 )
                 result.append(playlist)
@@ -2750,18 +2749,23 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         let summary = try decoder.decode(MediaServerPlaylistEntry.self, from: summaryData)
         let response = try await fetchAllJellyfinOrEmbyPages(
             path: "/Playlists/\(id)/Items",
-            baseQueryItems: [URLQueryItem(name: "UserId", value: userID)],
+            baseQueryItems: [
+                URLQueryItem(name: "UserId", value: userID),
+                URLQueryItem(name: "Fields", value: Self.catalogItemFields),
+                URLQueryItem(name: "EnableUserData", value: "true"),
+            ],
             maximumCount: Self.maximumCatalogTracks,
             deduplicatesItems: false,
-            as: MediaServerPlaylistEntry.self
+            as: MediaServerCollectionAudioEntry.self
         )
         return ServerPlaylist(
             id: id,
             name: summary.displayName ?? "",
             coverArtReference: playlistCoverArtReference(for: summary, id: id),
-            trackIDs: response.items.compactMap(\.id),
-            tracks: response.items.compactMap(\.playlistTrack),
+            trackIDs: response.items.compactMap(\.summary.id),
+            tracks: response.items.compactMap(\.summary.playlistTrack),
             reportedTrackCount: response.totalCount,
+            playableSongs: buildPlayableSongs(from: response.items),
             descriptionText: summary.overview ?? ""
         )
     }
@@ -2826,28 +2830,32 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
 
     private func fetchEmbyFavoriteSnapshot() async throws -> ServerFavoriteSnapshot {
         guard let userID else { throw SourceError.authenticationFailed }
-        // 只要 Id，逐条读：一首收藏的别的字段写怪了不该让整份收藏读不出来。不记收藏时间，按入库先后、早的在前（`ServerFavoriteOrderPolicy`）。
         let response = try await fetchAllJellyfinOrEmbyPages(
             path: "/Users/\(userID)/Items",
             baseQueryItems: [
                 URLQueryItem(name: "Filters", value: "IsFavorite"),
                 URLQueryItem(name: "IncludeItemTypes", value: "Audio"),
                 URLQueryItem(name: "Recursive", value: "true"),
+                URLQueryItem(name: "Fields", value: Self.catalogItemFields),
                 URLQueryItem(name: "EnableUserData", value: "true"),
                 URLQueryItem(name: "SortBy", value: "DateCreated,SortName"),
                 URLQueryItem(name: "SortOrder", value: "Ascending")
             ],
             maximumCount: Self.maximumCatalogTracks,
             deduplicatesItems: false,
-            as: MediaServerPlaylistEntry.self
+            as: MediaServerCollectionAudioEntry.self
         )
         var seen = Set<String>()
-        let itemIDs = response.items.compactMap(\.id).filter { seen.insert($0).inserted }
-        let unreadable = response.items.filter { $0.id == nil }.count
+        let itemIDs = response.items.compactMap(\.summary.id).filter { seen.insert($0).inserted }
+        let unreadable = response.items.filter { $0.summary.id == nil }.count
         if unreadable > 0 {
             plog("⚠️ \(kind == .jellyfin ? "Jellyfin" : "Emby") favorites skipped \(unreadable) unreadable item(s)")
         }
-        return ServerFavoriteSnapshot(itemIDs: itemIDs, isComplete: unreadable == 0)
+        return ServerFavoriteSnapshot(
+            itemIDs: itemIDs,
+            isComplete: unreadable == 0,
+            playableSongs: buildPlayableSongs(from: response.items)
+        )
     }
 
     /// Plex 没有布尔型的「收藏」,曲目上只有 0–10 的 `userRating`;Plex 自家客户端
@@ -3225,7 +3233,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         expectedTotal = total
     }
 
-    private func fetchLibraries() async throws -> [Library] {
+    func fetchLibraries() async throws -> [Library] {
         let libraries = try await loadLibraries()
         for library in libraries {
             libraryKindsByID[library.id] = library.contentKind
@@ -3234,7 +3242,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
     }
 
     /// Jellyfin 书籍库 / Emby 有声书库里的有声书是 `AudioBook` 类型,要连 `Audio` 一起问。
-    private func includeItemTypes(forParentID parentID: String) -> String {
+    func includeItemTypes(forParentID parentID: String) -> String {
         libraryKindsByID[parentID] == .audiobooks ? "Audio,AudioBook" : "Audio"
     }
 
@@ -3344,26 +3352,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         startIndex: Int,
         limit: Int
     ) async throws -> ItemResponse {
-        guard let userID else { throw SourceError.authenticationFailed }
-
-        let fields = Self.catalogItemFields
-
-        let data = try await performRequest(
-            path: "/Users/\(userID)/Items",
-            queryItems: [
-                URLQueryItem(name: "ParentId", value: parentID),
-                URLQueryItem(name: "IncludeItemTypes", value: includeItemTypes(forParentID: parentID)),
-                URLQueryItem(name: "Recursive", value: "true"),
-                URLQueryItem(name: "SortBy", value: "SortName"),
-                URLQueryItem(name: "SortOrder", value: "Ascending"),
-                URLQueryItem(name: "Fields", value: fields),
-                URLQueryItem(name: "EnableUserData", value: "true"),
-                URLQueryItem(name: "StartIndex", value: String(startIndex)),
-                URLQueryItem(name: "Limit", value: String(limit))
-            ]
-        )
-
-        return try decoder.decode(ItemResponse.self, from: data)
+        try await fetchCompatibleAudioItemsPage(parentID: parentID, startIndex: startIndex, limit: limit)
     }
 
     private func fetchCurrentUserID() async throws -> String {
@@ -3389,7 +3378,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         }
     }
 
-    private func performRequest(
+    func performRequest(
         path: String,
         method: String = "GET",
         queryItems: [URLQueryItem] = [],
@@ -4046,7 +4035,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         return parts.joined(separator: ", ")
     }
 
-    private func buildURL(path: String, queryItems: [URLQueryItem] = []) -> URL {
+    func buildURL(path: String, queryItems: [URLQueryItem] = []) -> URL {
         let url = ProxyPrefixedBasePathPolicy.appending(path, to: baseURL)
 
         guard queryItems.isEmpty == false,
@@ -4071,7 +4060,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         }
     }
 
-    private func preferredLibraries(from libraries: [Library]) -> [Library] {
+    func preferredLibraries(from libraries: [Library]) -> [Library] {
         // 先按类型挑,再去掉用户不同步的:要是先去掉,用户排除了唯一的音乐库之后,
         // 「没有音乐库就什么都读」的兜底会把电影库也读进来。
         MediaServerLibrarySelectionPolicy.select(
@@ -4098,9 +4087,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
     }
 
     private func itemID(from path: String) -> String? {
-        let lastComponent = (path as NSString).lastPathComponent
-        guard lastComponent.isEmpty == false else { return nil }
-        return (lastComponent as NSString).deletingPathExtension
+        MediaServerFlexibleJSON.itemID(from: path)
     }
 
     private func normalize(_ path: String) -> String {
@@ -4114,7 +4101,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         return normalized
     }
 
-    private func buildSong(
+    func buildSong(
         from item: AudioItem,
         dateAddedFallback: Date,
         library: Library
@@ -4203,19 +4190,20 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
             serverPlayCount: item.userData?.playCount,
             coverArtFileName: coverArtFileName,
             artistArtworkFileName: artistArtworkFileName,
-            serverLibraryID: library.id,
+            serverLibraryID: library.id.isEmpty ? nil : library.id,
             audioCodec: ContainerAudioCodecPolicy.storedCodec(
                 ContainerAudioCodecPolicy.codec(named: audioStream?.codec), container: format
             ),
             serverDateAdded: serverDateAdded,
             contentMetadata: sourceCredits.isEmpty ? nil : SongContentMetadata(artistCredits: sourceCredits),
             serverCatalogAlbum: albumID.map { ServerCatalogAlbumReference(id: $0, taggedArtist: explicitAlbumArtist) },
+            isExternal: item.isRemoteOrBridgeStream ? true : nil,
             serverFilePath: SongPathPresentationPolicy.providerPath(item.path) ?? item.mediaSources?.first?.path,
             sourceAlbumArtistNames: sourceAlbumArtistNames.count > 1 ? sourceAlbumArtistNames : nil
         )
     }
 
-    private func buildSong(from item: PlexAudioItem, library: Library) -> Song {
+    func buildSong(from item: PlexAudioItem, library: Library) -> Song {
         let serverDateAdded = item.addedAt.flatMap { timestamp -> Date? in
             guard timestamp > 0 else { return nil }
             return Date(timeIntervalSince1970: TimeInterval(timestamp))
@@ -4261,7 +4249,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
             serverPlayCount: item.viewCount,
             coverArtFileName: coverArtURL(for: item)?.absoluteString,
             artistArtworkFileName: artistArtworkReference(for: item, artistName: artist),
-            serverLibraryID: library.id,
+            serverLibraryID: library.id.isEmpty ? nil : library.id,
             audioCodec: ContainerAudioCodecPolicy.storedCodec(
                 ContainerAudioCodecPolicy.codec(named: audioStream?.codec ?? item.media?.first?.audioCodec),
                 container: format
@@ -4664,34 +4652,31 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         )
     }
 
-    private func hash(_ value: String) -> String {
+    func hash(_ value: String) -> String {
         let digest = SHA256.hash(data: Data(value.utf8))
         return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
-    private var decoder: JSONDecoder {
+    var decoder: JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
-            let value = try container.decode(String.self)
-            if let date = Self.parseDate(value) {
+            if let value = try? container.decode(String.self),
+               let date = Self.parseDate(value) {
                 return date
             }
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid date: \(value)")
+            if let timestamp = try? container.decode(Double.self),
+               timestamp.isFinite, timestamp > 0 {
+                let seconds = timestamp > 10_000_000_000 ? timestamp / 1_000 : timestamp
+                return Date(timeIntervalSince1970: seconds)
+            }
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid date")
         }
         return decoder
     }
 
     private static func parseDate(_ value: String) -> Date? {
-        let fractionalFormatter = ISO8601DateFormatter()
-        fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractionalFormatter.date(from: value) {
-            return date
-        }
-
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: value)
+        MediaServerFlexibleJSON.parseDate(value)
     }
 
     private static func catalogPageSignature(_ ids: [String]) -> String {
@@ -4768,17 +4753,33 @@ private struct User: Decodable {
     enum CodingKeys: String, CodingKey {
         case id = "Id"
     }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard let resolved = MediaServerFlexibleJSON.stringID(container, forKey: .id) else {
+            throw DecodingError.keyNotFound(
+                CodingKeys.id,
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Missing User.Id")
+            )
+        }
+        id = resolved
+    }
 }
 
 private struct LibraryResponse: Decodable {
-    let items: [Library]
+    let items: [MediaServerLibraryRecord]
 
     enum CodingKeys: String, CodingKey {
         case items = "Items"
     }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        items = MediaServerFlexibleJSON.lossyElements(container, forKey: .items, as: MediaServerLibraryRecord.self)
+    }
 }
 
-private struct Library: Decodable {
+struct MediaServerLibraryRecord: Decodable {
     let id: String
     let name: String
     let collectionType: String?
@@ -4791,6 +4792,29 @@ private struct Library: Decodable {
         case collectionType = "CollectionType"
         case childCount = "ChildCount"
         case locations = "Locations"
+    }
+
+    init(id: String, name: String, collectionType: String?, childCount: Int?, locations: [String]?) {
+        self.id = id
+        self.name = name
+        self.collectionType = collectionType
+        self.childCount = childCount
+        self.locations = locations
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard let resolvedID = MediaServerFlexibleJSON.stringID(container, forKey: .id) else {
+            throw DecodingError.keyNotFound(
+                CodingKeys.id,
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Missing Library.Id")
+            )
+        }
+        id = resolvedID
+        name = MediaServerFlexibleJSON.string(container, forKey: .name) ?? resolvedID
+        collectionType = MediaServerFlexibleJSON.string(container, forKey: .collectionType)
+        childCount = MediaServerFlexibleJSON.int(container, forKey: .childCount)
+        locations = try? container.decodeIfPresent([String].self, forKey: .locations)
     }
 
     var contentKind: ServerLibraryContentKind {
@@ -4813,17 +4837,18 @@ private struct MediaServerVirtualFolderResponse: Decodable {
         if var array = try? decoder.unkeyedContainer() {
             var items: [MediaServerVirtualFolder] = []
             while !array.isAtEnd {
-                items.append(try array.decode(MediaServerVirtualFolder.self))
+                if let folder = try? array.decode(MediaServerVirtualFolder.self) {
+                    items.append(folder)
+                } else {
+                    break
+                }
             }
             self.items = items
             return
         }
 
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        items = try container.decodeIfPresent(
-            [MediaServerVirtualFolder].self,
-            forKey: .items
-        ) ?? []
+        items = MediaServerFlexibleJSON.lossyElements(container, forKey: .items, as: MediaServerVirtualFolder.self)
     }
 }
 
@@ -4838,13 +4863,13 @@ private struct MediaServerVirtualFolder: Decodable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        itemID = try container.decodeIfPresent(String.self, forKey: .itemID)
-        locations = try container.decodeIfPresent([String].self, forKey: .locations) ?? []
+        itemID = MediaServerFlexibleJSON.stringID(container, forKey: .itemID)
+        locations = (try? container.decodeIfPresent([String].self, forKey: .locations)) ?? []
     }
 }
 
-private struct ItemResponse: Decodable {
-    let items: [AudioItem]
+struct MediaServerItemResponse: Decodable {
+    let items: [MediaServerAudioItem]
     let totalRecordCount: Int?
 
     enum CodingKeys: String, CodingKey {
@@ -4852,14 +4877,24 @@ private struct ItemResponse: Decodable {
         case totalRecordCount = "TotalRecordCount"
     }
 
+    init(items: [MediaServerAudioItem], totalRecordCount: Int?) {
+        self.items = items
+        self.totalRecordCount = totalRecordCount
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        items = MediaServerFlexibleJSON.lossyElements(container, forKey: .items, as: MediaServerAudioItem.self)
+        totalRecordCount = MediaServerFlexibleJSON.int(container, forKey: .totalRecordCount)
+    }
 }
 
 /// 翻页时用来判重的条目 id。读不出 id 的宽松条目给空字符串。
-private protocol MediaServerPagedItem: Decodable {
+protocol MediaServerPagedItem: Decodable {
     var pagingID: String { get }
 }
 
-extension AudioItem: MediaServerPagedItem {
+extension MediaServerAudioItem: MediaServerPagedItem {
     var pagingID: String { id }
 }
 
@@ -4871,11 +4906,17 @@ private struct MediaServerItemPage<Item: Decodable>: Decodable {
         case items = "Items"
         case totalRecordCount = "TotalRecordCount"
     }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        items = MediaServerFlexibleJSON.lossyElements(container, forKey: .items, as: Item.self)
+        totalRecordCount = MediaServerFlexibleJSON.int(container, forKey: .totalRecordCount)
+    }
 }
 
 /// 歌单列表或歌单明细里的一条, 只读镜像要用的字段, 解码从不失败: 读不出 Id 的
 /// 那条记为 `id == nil` 由调用方计数, 不让一条记录作废整页。Id 写成数字也认。
-private struct MediaServerPlaylistEntry: MediaServerPagedItem {
+struct MediaServerPlaylistEntry: MediaServerPagedItem {
     let id: String?
     let name: String?
     let overview: String?
@@ -4930,7 +4971,7 @@ private struct MediaServerPlaylistEntry: MediaServerPagedItem {
     }
 }
 
-private struct AudioItem: Decodable {
+struct MediaServerAudioItem: Decodable {
     var statisticsLibraryID: String? = nil
     let id: String
     let name: String
@@ -4947,9 +4988,6 @@ private struct AudioItem: Decodable {
     let parentIndexNumber: Int?
     let productionYear: Int?
     let dateCreated: Date?
-    /// Server-clock time of the last write to this record. It is the watermark
-    /// an incremental pass advances, so it must never be replaced by this
-    /// device's clock.
     let dateLastSaved: Date?
     let runTimeTicks: Int?
     let genres: [String]?
@@ -4986,6 +5024,44 @@ private struct AudioItem: Decodable {
         case parentId = "ParentId"
         case channelType = "ChannelType"
         case userData = "UserData"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let resolvedID = MediaServerFlexibleJSON.stringID(c, forKey: .id) else {
+            throw DecodingError.keyNotFound(
+                CodingKeys.id,
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Missing AudioItem.Id")
+            )
+        }
+        id = resolvedID
+        name = MediaServerFlexibleJSON.string(c, forKey: .name) ?? ""
+        type = MediaServerFlexibleJSON.string(c, forKey: .type)
+        album = MediaServerFlexibleJSON.string(c, forKey: .album)
+        albumArtist = MediaServerFlexibleJSON.string(c, forKey: .albumArtist)
+        let decodedAlbumArtists = MediaServerFlexibleJSON.lossyElements(c, forKey: .albumArtists, as: MediaServerArtistItem.self)
+        albumArtists = decodedAlbumArtists.isEmpty ? nil : decodedAlbumArtists
+        let decodedArtistItems = MediaServerFlexibleJSON.lossyElements(c, forKey: .artistItems, as: MediaServerArtistItem.self)
+        artistItems = decodedArtistItems.isEmpty ? nil : decodedArtistItems
+        artists = try? c.decodeIfPresent([String].self, forKey: .artists)
+        albumId = MediaServerFlexibleJSON.stringID(c, forKey: .albumId)
+        albumPrimaryImageTag = MediaServerFlexibleJSON.string(c, forKey: .albumPrimaryImageTag)
+        indexNumber = MediaServerFlexibleJSON.int(c, forKey: .indexNumber)
+        parentIndexNumber = MediaServerFlexibleJSON.int(c, forKey: .parentIndexNumber)
+        productionYear = MediaServerFlexibleJSON.int(c, forKey: .productionYear)
+        dateCreated = MediaServerFlexibleJSON.date(c, forKey: .dateCreated)
+        dateLastSaved = MediaServerFlexibleJSON.date(c, forKey: .dateLastSaved)
+        runTimeTicks = MediaServerFlexibleJSON.int(c, forKey: .runTimeTicks)
+        genres = try? c.decodeIfPresent([String].self, forKey: .genres)
+        let decodedStreams = MediaServerFlexibleJSON.lossyElements(c, forKey: .mediaStreams, as: AudioStream.self)
+        mediaStreams = decodedStreams.isEmpty ? nil : decodedStreams
+        let decodedSources = MediaServerFlexibleJSON.lossyElements(c, forKey: .mediaSources, as: AudioMediaSource.self)
+        mediaSources = decodedSources.isEmpty ? nil : decodedSources
+        imageTags = try? c.decodeIfPresent([String: String].self, forKey: .imageTags)
+        path = MediaServerFlexibleJSON.string(c, forKey: .path)
+        parentId = MediaServerFlexibleJSON.stringID(c, forKey: .parentId)
+        channelType = MediaServerFlexibleJSON.string(c, forKey: .channelType)
+        userData = try? c.decodeIfPresent(UserItemData.self, forKey: .userData)
     }
 
     var embyLyricsStream: EmbyLyricsStreamDescriptor? {
@@ -5028,7 +5104,7 @@ private struct AudioItem: Decodable {
     }
 }
 
-private struct UserItemData: Decodable {
+struct UserItemData: Decodable {
     let playCount: Int?
     let lastPlayedDate: Date?
     let isFavorite: Bool?
@@ -5038,14 +5114,21 @@ private struct UserItemData: Decodable {
         case lastPlayedDate = "LastPlayedDate"
         case isFavorite = "IsFavorite"
     }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        playCount = MediaServerFlexibleJSON.int(c, forKey: .playCount)
+        lastPlayedDate = MediaServerFlexibleJSON.date(c, forKey: .lastPlayedDate)
+        isFavorite = MediaServerFlexibleJSON.bool(c, forKey: .isFavorite)
+    }
 }
 
-private struct EmbyLyricsStreamDescriptor: Sendable {
+struct EmbyLyricsStreamDescriptor: Sendable {
     let mediaSourceID: String
     let streamIndex: Int
 }
 
-private struct AudioStream: Decodable {
+struct AudioStream: Decodable {
     let type: String?
     let index: Int?
     let codec: String?
@@ -5063,13 +5146,26 @@ private struct AudioStream: Decodable {
         case sampleRate = "SampleRate"
         case bitDepth = "BitDepth"
     }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = MediaServerFlexibleJSON.string(c, forKey: .type)
+        index = MediaServerFlexibleJSON.int(c, forKey: .index)
+        codec = MediaServerFlexibleJSON.string(c, forKey: .codec)
+        isTextSubtitleStream = MediaServerFlexibleJSON.bool(c, forKey: .isTextSubtitleStream)
+        bitRate = MediaServerFlexibleJSON.int(c, forKey: .bitRate)
+        sampleRate = MediaServerFlexibleJSON.int(c, forKey: .sampleRate)
+        bitDepth = MediaServerFlexibleJSON.int(c, forKey: .bitDepth)
+    }
 }
 
-private struct AudioMediaSource: Decodable {
+struct AudioMediaSource: Decodable {
     let id: String?
     let size: Int64?
     let container: String?
     let path: String?
+    let isRemote: Bool?
+    let streamProtocol: String?
     let defaultSubtitleStreamIndex: Int?
     let mediaStreams: [AudioStream]?
 
@@ -5078,8 +5174,23 @@ private struct AudioMediaSource: Decodable {
         case size = "Size"
         case container = "Container"
         case path = "Path"
+        case isRemote = "IsRemote"
+        case streamProtocol = "Protocol"
         case defaultSubtitleStreamIndex = "DefaultSubtitleStreamIndex"
         case mediaStreams = "MediaStreams"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = MediaServerFlexibleJSON.stringID(c, forKey: .id)
+        size = MediaServerFlexibleJSON.int64(c, forKey: .size)
+        container = MediaServerFlexibleJSON.string(c, forKey: .container)
+        path = MediaServerFlexibleJSON.string(c, forKey: .path)
+        isRemote = MediaServerFlexibleJSON.bool(c, forKey: .isRemote)
+        streamProtocol = MediaServerFlexibleJSON.string(c, forKey: .streamProtocol)
+        defaultSubtitleStreamIndex = MediaServerFlexibleJSON.int(c, forKey: .defaultSubtitleStreamIndex)
+        let streams = MediaServerFlexibleJSON.lossyElements(c, forKey: .mediaStreams, as: AudioStream.self)
+        mediaStreams = streams.isEmpty ? nil : streams
     }
 }
 
@@ -5273,7 +5384,7 @@ private struct PlexLibraryLocation: Decodable {
     let path: String
 }
 
-private struct PlexTrackResponse: Decodable {
+struct PlexTrackResponse: Decodable {
     let mediaContainer: PlexTrackContainer
 
     enum CodingKeys: String, CodingKey {
@@ -5284,7 +5395,7 @@ private struct PlexTrackResponse: Decodable {
     var totalCount: Int? { mediaContainer.totalSize }
 }
 
-private struct PlexTrackContainer: Decodable {
+struct PlexTrackContainer: Decodable {
     let metadata: [PlexAudioItem]
     let totalSize: Int?
 
@@ -5379,7 +5490,7 @@ private struct PlexHistoryItem: Decodable {
     }
 }
 
-private struct PlexAudioItem: Decodable {
+struct PlexAudioItem: Decodable {
     var statisticsLibraryID: String? = nil
     let librarySectionID: String?
     let ratingKey: String
@@ -5400,7 +5511,7 @@ private struct PlexAudioItem: Decodable {
     let thumb: String?
     let grandparentThumb: String?
     let genres: [String]?
-    let media: [PlexMedia]?
+    fileprivate let media: [PlexMedia]?
     let viewCount: Int?
     let lastViewedAt: Int?
 
@@ -6132,7 +6243,7 @@ extension MediaServerSource: ServerAdminConnector {
     }
 }
 
-private struct PlexHubSearchResponse: Decodable {
+struct PlexHubSearchResponse: Decodable {
     struct Container: Decodable {
         let hubs: [Hub]
 
@@ -6166,126 +6277,6 @@ private struct PlexHubSearchResponse: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case mediaContainer = "MediaContainer"
-    }
-}
-
-extension MediaServerSource: ServerSongSearchingConnector {
-    func searchServerSongs(query: String, limit: Int) async throws -> [Song] {
-        guard let trimmed = ServerSearchAvailabilityPolicy.normalizedQuery(query) else { return [] }
-        let capped = max(1, min(limit, 500))
-        try await connect()
-
-        let libraries = preferredLibraries(from: try await fetchLibraries())
-            .filter { $0.contentKind != .audiobooks }
-        guard !libraries.isEmpty else { return [] }
-
-        switch kind {
-        case .jellyfin, .emby:
-            return try await searchJellyfinOrEmbySongs(query: trimmed, libraries: libraries, limit: capped)
-        case .plex:
-            return try await searchPlexSongs(query: trimmed, libraries: libraries, limit: capped)
-        }
-    }
-
-    private func searchJellyfinOrEmbySongs(
-        query: String,
-        libraries: [Library],
-        limit: Int
-    ) async throws -> [Song] {
-        guard let userID else { throw SourceError.authenticationFailed }
-        var songs: [Song] = []
-        var seenIDs = Set<String>()
-
-        for library in libraries {
-            try Task.checkCancellation()
-            let remaining = limit - songs.count
-            guard remaining > 0 else { break }
-            let data = try await performRequest(
-                path: "/Users/\(userID)/Items",
-                queryItems: [
-                    URLQueryItem(name: "ParentId", value: library.id),
-                    URLQueryItem(name: "IncludeItemTypes", value: "Audio"),
-                    URLQueryItem(name: "Recursive", value: "true"),
-                    URLQueryItem(name: "searchTerm", value: query),
-                    URLQueryItem(name: "Fields", value: Self.catalogItemFields),
-                    URLQueryItem(name: "EnableUserData", value: "true"),
-                    URLQueryItem(name: "Limit", value: String(remaining)),
-                ]
-            )
-            let response = try decoder.decode(ItemResponse.self, from: data)
-            for item in response.items {
-                guard seenIDs.insert(item.id).inserted else { continue }
-                songs.append(buildSong(from: item, dateAddedFallback: Date(), library: library))
-                if songs.count >= limit { break }
-            }
-        }
-        return songs
-    }
-
-    private func searchPlexSongs(
-        query: String,
-        libraries: [Library],
-        limit: Int
-    ) async throws -> [Song] {
-        let librariesByID = Dictionary(libraries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var songs: [Song] = []
-        var seenIDs = Set<String>()
-
-        do {
-            let data = try await performRequest(
-                path: "/hubs/search",
-                queryItems: [
-                    URLQueryItem(name: "query", value: query),
-                    URLQueryItem(name: "limit", value: String(limit)),
-                ]
-            )
-            let response = try decoder.decode(PlexHubSearchResponse.self, from: data)
-            for hub in response.mediaContainer.hubs where hub.type?.lowercased() == "track" {
-                for item in hub.metadata {
-                    guard seenIDs.insert(item.ratingKey).inserted else { continue }
-                    let resolvedLibrary: Library?
-                    if let sectionID = item.librarySectionID, !sectionID.isEmpty {
-                        resolvedLibrary = librariesByID[sectionID]
-                    } else {
-                        resolvedLibrary = libraries.first
-                    }
-                    guard let library = resolvedLibrary else { continue }
-                    plexItems[item.ratingKey] = item
-                    songs.append(buildSong(from: item, library: library))
-                    if songs.count >= limit { return songs }
-                }
-            }
-            return songs
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch SourceError.authenticationFailed {
-            throw SourceError.authenticationFailed
-        } catch {
-            // Fall back to per-section title search when /hubs/search is unavailable.
-        }
-
-        for library in libraries {
-            try Task.checkCancellation()
-            let remaining = limit - songs.count
-            guard remaining > 0 else { break }
-            let data = try await performRequest(
-                path: "/library/sections/\(library.id)/all",
-                queryItems: [
-                    URLQueryItem(name: "type", value: "10"),
-                    URLQueryItem(name: "title", value: query),
-                    URLQueryItem(name: "X-Plex-Container-Start", value: "0"),
-                    URLQueryItem(name: "X-Plex-Container-Size", value: String(remaining)),
-                ]
-            )
-            let response = try decoder.decode(PlexTrackResponse.self, from: data)
-            for item in response.mediaContainer.metadata {
-                guard seenIDs.insert(item.ratingKey).inserted else { continue }
-                plexItems[item.ratingKey] = item
-                songs.append(buildSong(from: item, library: library))
-                if songs.count >= limit { break }
-            }
-        }
-        return songs
     }
 }
 

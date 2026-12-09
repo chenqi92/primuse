@@ -130,4 +130,62 @@ struct SubsonicSearch3PolicyTests {
         #expect(!SubsonicEnvelopePresence.hasSubsonicEnvelope(Data(#"{"code":404,"msg":"not implemented"}"#.utf8)))
         #expect(!SubsonicEnvelopePresence.hasSubsonicEnvelope(Data("<html>404</html>".utf8)))
     }
+
+    @Test("Realtime payload normalizer handles bridge XML envelopes, string-array artists, plural keys, and slash song IDs")
+    func realtimePayloadNormalizerAndSlashSongIDs() throws {
+        let xmlSearch = Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <subsonic-response xmlns="http://subsonic.org/restapi" status="ok" version="1.16.1">
+          <searchResult3>
+            <album id="netease/alb-1" name="叶惠美" artist="周杰伦" songCount="11" year="2003"/>
+            <song id="netease/1974443814" title="晴天" album="叶惠美" artist="周杰伦" duration="269" suffix="flac" isDir="false"/>
+          </searchResult3>
+        </subsonic-response>
+        """.utf8)
+        let normalizedXML = SubsonicRealtimePayloadNormalizer.normalizeData(xmlSearch)
+        let xmlObj = try JSONSerialization.jsonObject(with: normalizedXML) as? [String: Any]
+        let xmlResp = xmlObj?["subsonic-response"] as? [String: Any]
+        let xmlResult3 = xmlResp?["searchResult3"] as? [String: Any]
+        #expect(xmlResp?["status"] as? String == "ok")
+        #expect((xmlResult3?["album"] as? [[String: Any]])?.first?["id"] as? String == "netease/alb-1")
+        #expect((xmlResult3?["song"] as? [[String: Any]])?.first?["id"] as? String == "netease/1974443814")
+
+        let quirkyJSON = Data("""
+        {
+          "subsonic-response": {
+            "status": "ok",
+            "searchResult3": {
+              "albums": [{"id": 77, "name": 1989, "artists": ["Taylor Swift"], "created": 1715000000}],
+              "songs": [{"id": "qq/99.1", "title": 1989, "artists": ["Taylor Swift"], "duration": 231.8, "created": 1715000000}]
+            }
+          }
+        }
+        """.utf8)
+        let normalizedJSON = SubsonicRealtimePayloadNormalizer.normalizeData(quirkyJSON)
+        let jsonObj = try JSONSerialization.jsonObject(with: normalizedJSON) as? [String: Any]
+        let jsonResp = jsonObj?["subsonic-response"] as? [String: Any]
+        let result3 = jsonResp?["searchResult3"] as? [String: Any]
+        let firstSong = (result3?["song"] as? [[String: Any]])?.first
+        #expect(firstSong?["title"] as? String == "1989")
+        #expect(firstSong?["created"] as? String == "1715000000")
+        let normalizedArtists = firstSong?["artists"] as? [[String: Any]]
+        #expect(normalizedArtists?.first?["name"] as? String == "Taylor Swift")
+
+        struct FloatHolder: Decodable {
+            let duration: Int?
+            let size: Int64?
+            enum CodingKeys: String, CodingKey { case duration, size }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                duration = SubsonicFlexibleValue.optionalInt(c, forKey: .duration)
+                size = SubsonicFlexibleValue.optionalInt64(c, forKey: .size)
+            }
+        }
+        let floatDecoded = try JSONDecoder().decode(FloatHolder.self, from: Data(#"{"duration":231.8,"size":1048576.0}"#.utf8))
+        #expect(floatDecoded.duration == 232)
+        #expect(floatDecoded.size == 1_048_576)
+
+        #expect(SubsonicStreamResolver.songID(from: "/songs/netease/1974443814.flac") == "netease/1974443814")
+        #expect(SubsonicStreamResolver.songID(from: "/songs/qq:0039MnYb.v1.mp3") == "qq:0039MnYb.v1")
+    }
 }

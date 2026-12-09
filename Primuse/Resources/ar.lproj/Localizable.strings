@@ -8804,3 +8804,6 @@
 "yearly_artwork_remove" = "إزالة الرسومات";
 "yearly_artwork_remove_confirm" = "هل تريد إزالة رسومات سنة في الموسيقى؟";
 "yearly_artwork_download_dev_build" = "لا يمكن لإصدارات التطوير تنزيل حزمة الموارد من App Store. استخدم إصدار TestFlight أو App Store.";
+
+"source_server_search_toggle" = "البحث عبر الخادم";
+"source_server_search_description" = "ابحث في هذا الخادم مباشرةً من صفحة البحث وشغّل المقاطع والألبومات الكاملة غير المضافة إلى مكتبتك المحلية.";

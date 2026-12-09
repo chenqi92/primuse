@@ -1580,8 +1580,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
 
     private func matchingAlbum(for song: Song) -> Album? {
         library.linkedAlbum(for: song)
-            // 曲库里一首都没有的 Apple Music 专辑按目录现拼一张。
-            ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: song)
+            ?? CatalogAlbumNavigation.fallbackCatalogAlbum(for: song, in: library)
     }
 
     private func matchingArtist(for song: Song) -> Artist? {

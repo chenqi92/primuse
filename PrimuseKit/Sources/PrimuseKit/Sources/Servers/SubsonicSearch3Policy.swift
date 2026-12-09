@@ -39,15 +39,19 @@ public enum SubsonicSearch3Policy {
         )
     }
 
+    public static func queryRequiresFormPostCandidate(_ query: String) -> Bool {
+        query.utf8.count >= formPostQueryLengthThreshold
+            || query.contains("&")
+            || query.contains("+")
+            || query.contains("#")
+    }
+
     public static func prefersFormPost(
         query: String,
         supportsFormPost: Bool
     ) -> Bool {
         guard supportsFormPost else { return false }
-        return query.utf8.count >= formPostQueryLengthThreshold
-            || query.contains("&")
-            || query.contains("+")
-            || query.contains("#")
+        return queryRequiresFormPostCandidate(query)
     }
 
     public static func realtimeQueryItems(
@@ -149,6 +153,12 @@ public enum SubsonicFlexibleValue {
         if let uintValue = try? container.decode(UInt64.self, forKey: key) {
             return String(uintValue)
         }
+        if let doubleValue = try? container.decode(Double.self, forKey: key), doubleValue.isFinite {
+            if doubleValue.rounded() == doubleValue {
+                return String(Int64(doubleValue))
+            }
+            return String(doubleValue)
+        }
         return nil
     }
 
@@ -160,8 +170,15 @@ public enum SubsonicFlexibleValue {
         if let value = try? container.decode(Int.self, forKey: key) {
             return value
         }
+        if let doubleValue = try? container.decode(Double.self, forKey: key), doubleValue.isFinite {
+            return Int(doubleValue.rounded())
+        }
         if let text = try? container.decode(String.self, forKey: key) {
-            return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let direct = Int(trimmed) { return direct }
+            if let doubleValue = Double(trimmed), doubleValue.isFinite {
+                return Int(doubleValue.rounded())
+            }
         }
         return nil
     }
@@ -174,8 +191,15 @@ public enum SubsonicFlexibleValue {
         if let value = try? container.decode(Int64.self, forKey: key) {
             return value
         }
+        if let doubleValue = try? container.decode(Double.self, forKey: key), doubleValue.isFinite {
+            return Int64(doubleValue.rounded())
+        }
         if let text = try? container.decode(String.self, forKey: key) {
-            return Int64(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let direct = Int64(trimmed) { return direct }
+            if let doubleValue = Double(trimmed), doubleValue.isFinite {
+                return Int64(doubleValue.rounded())
+            }
         }
         return nil
     }
@@ -315,5 +339,182 @@ public struct SubsonicLossyList<Element: Decodable & Sendable>: Decodable, Senda
             return
         }
         self.values = []
+    }
+}
+
+/// 实时搜索与远端专辑读取的异构响应归一化：
+/// 1. 兼容忽略 `f=json` 直接返回 XML 的非典型 Subsonic 桥接服务；
+/// 2. 兼容 XML→JSON 网关把空节点序列化为 `""`、把 `artists`/`albumArtists` 序列化为字符串数组、
+///    把复数键写成 `songs`/`tracks`/`albums`、或把 `title`/`album`/`created` 等文本字段写成数字。
+public enum SubsonicRealtimePayloadNormalizer {
+    private static let stringScalarKeys: Set<String> = [
+        "title", "name", "album", "artist", "displayArtist", "displayAlbumArtist",
+        "genre", "suffix", "path", "created", "played", "artistImageUrl",
+    ]
+
+    public static func normalizeData(_ data: Data) -> Data {
+        if looksLikeXML(data), let converted = xmlToSubsonicJSONData(data) {
+            return converted
+        }
+        guard let root = try? JSONSerialization.jsonObject(with: data) else {
+            return data
+        }
+        let normalized = normalizeJSONValue(root)
+        return (try? JSONSerialization.data(withJSONObject: normalized)) ?? data
+    }
+
+    private static func looksLikeXML(_ data: Data) -> Bool {
+        let prefix = Data(data.prefix(256))
+        guard let text = String(data: prefix, encoding: .utf8) else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}")))
+        return trimmed.hasPrefix("<?xml") || trimmed.hasPrefix("<subsonic-response")
+    }
+
+    private static func normalizeJSONValue(_ value: Any) -> Any {
+        if let array = value as? [Any] {
+            return array.map(normalizeJSONValue)
+        }
+        guard let dict = value as? [String: Any] else {
+            return value
+        }
+
+        var merged: [String: Any] = [:]
+        if let attributes = dict["_attributes"] as? [String: Any] {
+            for (k, v) in attributes {
+                merged[k] = v
+            }
+        }
+        for (k, v) in dict where k != "_attributes" {
+            merged[k] = v
+        }
+
+        // Alias plural keys produced by custom JS/Python Subsonic bridges.
+        if merged["song"] == nil, let plural = merged["songs"] ?? merged["tracks"] {
+            merged["song"] = plural
+        }
+        if merged["album"] == nil, let plural = merged["albums"] {
+            merged["album"] = plural
+        }
+        if merged["artist"] == nil, let plural = merged["artists"],
+           merged["id"] == nil, merged["title"] == nil, merged["name"] == nil {
+            merged["artist"] = plural
+        }
+
+        var result: [String: Any] = [:]
+        for (key, rawChild) in merged {
+            if (key == "searchResult3" || key == "searchResult2" || key == "album"),
+               let emptyText = rawChild as? String,
+               emptyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                result[key] = [String: Any]()
+                continue
+            }
+            if key == "artists" || key == "albumArtists" {
+                result[key] = normalizeArtistEntries(rawChild)
+                continue
+            }
+            if stringScalarKeys.contains(key) {
+                if let number = rawChild as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+                    result[key] = number.stringValue
+                    continue
+                }
+            }
+            result[key] = normalizeJSONValue(rawChild)
+        }
+        return result
+    }
+
+    private static func normalizeArtistEntries(_ raw: Any) -> Any {
+        if let text = raw as? String {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? [] : [["name": trimmed]]
+        }
+        if let array = raw as? [Any] {
+            return array.compactMap { item -> Any? in
+                if let text = item as? String {
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : ["name": trimmed]
+                }
+                return normalizeJSONValue(item)
+            }
+        }
+        return normalizeJSONValue(raw)
+    }
+
+    private static func xmlToSubsonicJSONData(_ data: Data) -> Data? {
+        let builder = SubsonicRealtimeXMLParser()
+        let parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = true
+        parser.shouldResolveExternalEntities = false
+        parser.externalEntityResolvingPolicy = .never
+        parser.delegate = builder
+        guard parser.parse(), let root = builder.rootResponse else { return nil }
+        let normalized = normalizeJSONValue(["subsonic-response": root])
+        return try? JSONSerialization.data(withJSONObject: normalized)
+    }
+}
+
+private final class SubsonicRealtimeXMLParser: NSObject, XMLParserDelegate {
+    private final class Node {
+        let name: String
+        var attributes: [String: Any]
+        var children: [String: [Node]] = [:]
+        var text = ""
+
+        init(name: String, attributes: [String: String]) {
+            self.name = name
+            self.attributes = attributes
+        }
+
+        func toJSONObject() -> Any {
+            let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if attributes.isEmpty, children.isEmpty {
+                return trimmedText
+            }
+            var dict = attributes
+            for (childName, nodes) in children {
+                let mapped = nodes.map { $0.toJSONObject() }
+                if ["song", "album", "artist"].contains(childName), name != "subsonic-response" {
+                    dict[childName] = mapped
+                } else {
+                    dict[childName] = mapped.count == 1 ? mapped[0] : mapped
+                }
+            }
+            if !trimmedText.isEmpty, dict["value"] == nil {
+                dict["value"] = trimmedText
+            }
+            return dict
+        }
+    }
+
+    private var stack: [Node] = []
+    private(set) var rootResponse: [String: Any]?
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?,
+        attributes attributeDict: [String: String] = [:]
+    ) {
+        let localName = elementName.split(separator: ":").last.map(String.init) ?? elementName
+        stack.append(Node(name: localName, attributes: attributeDict))
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        stack.last?.text.append(string)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didEndElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?
+    ) {
+        guard let finished = stack.popLast() else { return }
+        if let parent = stack.last {
+            parent.children[finished.name, default: []].append(finished)
+        } else if finished.name == "subsonic-response" {
+            rootResponse = finished.toJSONObject() as? [String: Any]
+        }
     }
 }

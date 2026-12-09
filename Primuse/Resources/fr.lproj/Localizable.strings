@@ -8898,3 +8898,6 @@
 "yearly_artwork_remove" = "Supprimer les illustrations";
 "yearly_artwork_remove_confirm" = "Supprimer les illustrations du Bilan musical ?";
 "yearly_artwork_download_dev_build" = "Les versions de développement ne peuvent pas télécharger le pack de ressources depuis l’App Store. Utilisez la version TestFlight ou App Store.";
+
+"source_server_search_toggle" = "Recherche en ligne sur le serveur";
+"source_server_search_description" = "Recherche directement sur ce serveur depuis l’onglet Recherche pour écouter des titres non indexés et parcourir les albums complets du serveur.";

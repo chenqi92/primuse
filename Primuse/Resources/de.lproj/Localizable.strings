@@ -8898,3 +8898,6 @@
 "yearly_artwork_remove" = "Illustrationen entfernen";
 "yearly_artwork_remove_confirm" = "Illustrationen für „Dein Musikjahr“ entfernen?";
 "yearly_artwork_download_dev_build" = "Entwicklungs-Builds können das Ressourcenpaket nicht aus dem App Store laden. Verwende die TestFlight- oder App-Store-Version.";
+
+"source_server_search_toggle" = "Online-Serversuche";
+"source_server_search_description" = "Durchsucht diesen Server direkt auf der Suchseite und spielt Titel sowie vollständige Alben ab, die noch nicht in der lokalen Mediathek sind.";
