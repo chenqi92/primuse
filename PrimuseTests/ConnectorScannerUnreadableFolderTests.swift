@@ -54,6 +54,52 @@ final class ConnectorScannerUnreadableFolderTests: XCTestCase {
         XCTAssertFalse(listed.contains("/Music/link/link/link"))
         XCTAssertTrue(songs.contains { $0.filePath == "/Music/A.flac" })
     }
+
+    func testAppleDoubleFilesAndHiddenSystemFoldersAreSkipped() async throws {
+        let connector = HiddenArtifactsConnector()
+        let scanner = ConnectorScanner(connector: connector, sourceID: connector.sourceID)
+        var songs: [Song] = []
+        for try await update in await scanner.scan(directories: ["/Music"]) where update.carriesFullSnapshot {
+            songs = update.songs
+        }
+        let listed = await connector.listed
+        XCTAssertEqual(Set(songs.map(\.filePath)), ["/Music/01.flac", "/Music/...And Justice for All/01.flac"])
+        XCTAssertFalse(listed.contains("/Music/.Trash"))
+        XCTAssertFalse(listed.contains("/Music/.dropbox.cache"))
+    }
+}
+
+private actor HiddenArtifactsConnector: MusicSourceConnector {
+    nonisolated let sourceID = "hidden-artifacts-" + UUID().uuidString
+    private(set) var listed: [String] = []
+    func connect() async throws { }
+    func disconnect() async { }
+    func listFiles(at path: String) async throws -> [RemoteFileItem] {
+        listed.append(path)
+        let date = Date(timeIntervalSince1970: 1_761_819_630)
+        if path == "/Music" {
+            return [
+                RemoteFileItem(name: "01.flac", path: "/Music/01.flac", isDirectory: false, size: 10_000_000, modifiedDate: date, parentPath: "/Music"),
+                RemoteFileItem(name: "._01.flac", path: "/Music/._01.flac", isDirectory: false, size: 4_096, modifiedDate: date, parentPath: "/Music"),
+                RemoteFileItem(name: "._Album.cue", path: "/Music/._Album.cue", isDirectory: false, size: 4_096, modifiedDate: date, parentPath: "/Music"),
+                RemoteFileItem(name: "._bonus.mp4", path: "/Music/._bonus.mp4", isDirectory: false, size: 4_096, modifiedDate: date, parentPath: "/Music"),
+                RemoteFileItem(name: ".Trash", path: "/Music/.Trash", isDirectory: true, size: 0, modifiedDate: nil, parentPath: "/Music"),
+                RemoteFileItem(name: ".dropbox.cache", path: "/Music/.dropbox.cache", isDirectory: true, size: 0, modifiedDate: nil, parentPath: "/Music"),
+                RemoteFileItem(name: "...And Justice for All", path: "/Music/...And Justice for All", isDirectory: true, size: 0, modifiedDate: nil, parentPath: "/Music"),
+            ]
+        }
+        if path == "/Music/...And Justice for All" {
+            return [
+                RemoteFileItem(name: "01.flac", path: "/Music/...And Justice for All/01.flac", isDirectory: false, size: 10_000_000, modifiedDate: date, parentPath: path),
+            ]
+        }
+        return [
+            RemoteFileItem(name: "deleted.flac", path: "\(path)/deleted.flac", isDirectory: false, size: 10_000_000, modifiedDate: date, parentPath: path),
+        ]
+    }
+    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
 }
 
 /// 「/Music/link」是指回 /Music 的链接：服务端把它当普通文件夹给出来，列出来的东西和 /Music 一样。

@@ -3758,9 +3758,7 @@ struct SongListView: View {
                 if let sourceType = sourcesStore.allSources.first(where: {
                     $0.id == song.sourceID
                 })?.type,
-                   sourceType.isCloudDrive
-                    || sourceType.isServerLibrary
-                    || sourceType == .upnp {
+                   sourceType.usesProviderFolderHierarchy {
                     continue
                 }
             }
@@ -3843,12 +3841,10 @@ struct SongListView: View {
             guard let sourceType = sourcesStore.allSources.first(where: {
                 $0.id == descriptor.sourceID
             })?.type,
-                  sourceType.isCloudDrive
-                    || sourceType.isServerLibrary
-                    || sourceType == .upnp else { continue }
+                  sourceType.usesProviderFolderHierarchy else { continue }
             providerHierarchyInputs[descriptor.sourceID] = ProviderFolderHierarchyInput(
                 syncIndex: scanService.libraryFolderSyncIndex(for: descriptor.sourceID),
-                rootDisplayNames: sourceType.isCloudDrive
+                rootDisplayNames: sourceType.usesOpaqueDirectoryIdentifiers
                     ? CloudDirectoryNameStore.displayNames(for: descriptor.sourceID)
                     : [:],
                 usesIndexedRoots: sourceType.isServerLibrary || sourceType == .upnp

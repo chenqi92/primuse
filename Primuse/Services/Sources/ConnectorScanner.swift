@@ -1472,7 +1472,7 @@ actor ConnectorScanner {
 
     private func loadCueTracks(from siblings: [RemoteFileItem]) async throws -> CueListing {
         var result = CueListing()
-        let regularSiblings = siblings.filter { !$0.isDirectory }
+        let regularSiblings = siblings.filter { !$0.isDirectory && !ScanSystemFolderPolicy.skipsFile(fileName: $0.name) }
         let siblingNames = regularSiblings.map(\.name)
         var externalSheets: [ISOAlbumMetadataPolicy.Sidecar] = []
         let ordered = regularSiblings.filter {

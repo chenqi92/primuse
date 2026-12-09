@@ -746,7 +746,7 @@ struct CloudDriveHelper: Sendable {
 
         // 找当前目录里的封面/歌词/MV 文件，作为 sidecar 候选
         let nonAudio = items.filter {
-            guard !$0.isDirectory else { return false }
+            guard !$0.isDirectory, !ScanSystemFolderPolicy.skipsFile(fileName: $0.name) else { return false }
             let ext = ($0.name as NSString).pathExtension.lowercased()
             return !PrimuseConstants.supportedAudioExtensions.contains(ext)
                 && !EmbeddedMediaTrackInventory.isStemFileName($0.name)
@@ -765,7 +765,7 @@ struct CloudDriveHelper: Sendable {
 
         // 先把当前目录的音频文件 yield 出去，避免 ConnectorScanner 等子树扫完才开始处理
         var audioBasenames = Set<String>()
-        for item in items where !item.isDirectory {
+        for item in items where !item.isDirectory && !ScanSystemFolderPolicy.skipsFile(fileName: item.name) {
             try Task.checkCancellation()
             let ext = (item.name as NSString).pathExtension.lowercased()
             if PrimuseConstants.supportedAudioExtensions.contains(ext)
@@ -802,7 +802,7 @@ struct CloudDriveHelper: Sendable {
         // 独立 MV: 无同名音频的视频文件也 yield 成曲目, mvPath 指向自身
         // (Song.isStandaloneMusicVideo)。有同名音频的视频仍由上面的
         // sidecar 逻辑挂到那首歌上, 不重复成曲。
-        for item in items where !item.isDirectory {
+        for item in items where !item.isDirectory && !ScanSystemFolderPolicy.skipsFile(fileName: item.name) {
             try Task.checkCancellation()
             let ext = (item.name as NSString).pathExtension.lowercased()
             guard PrimuseConstants.supportedMusicVideoExtensions.contains(ext) else { continue }
@@ -823,7 +823,7 @@ struct CloudDriveHelper: Sendable {
             ))
         }
 
-        return items.filter(\.isDirectory).map(\.path)
+        return items.filter { $0.isDirectory && !ScanSystemFolderPolicy.skips(folderName: $0.name) }.map(\.path)
     }
 
     // MARK: - Sidecar lookup helpers

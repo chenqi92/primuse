@@ -571,8 +571,8 @@ struct HomeDiscoveryObserver: View {
                     pendingMetadataIDs.insert(id)
                     guard let song = library.unobservedVisibleSong(id: id) else { continue }
                     if let source = sources[song.sourceID],
-                       !source.type.isCloudDrive, !source.type.isServerLibrary,
-                       source.type != .upnp, song.sourceID != AppleMusicLibraryIdentity.sourceID,
+                       !source.type.usesProviderFolderHierarchy,
+                       song.sourceID != AppleMusicLibraryIdentity.sourceID,
                        LibraryFolderSourceDescriptor(source: source).placementNodeID(for: song)
                         != currentNodes[id] {
                         structureChanged = true
@@ -626,7 +626,7 @@ struct HomeDiscoveryObserver: View {
         guard !Task.isCancelled else { return }
         let request = request
         let directoryNames = Dictionary(
-            sourcesStore.allSources.filter { $0.type.isCloudDrive }.map {
+            sourcesStore.allSources.filter { $0.type.usesOpaqueDirectoryIdentifiers }.map {
                 ($0.id, CloudDirectoryNameStore.displayNames(for: $0.id))
             },
             uniquingKeysWith: { first, _ in first }
@@ -664,7 +664,7 @@ struct HomeDiscoveryObserver: View {
         let sourceName = String(localized: "source_label")
         var providers: [String: ProviderInput] = [:]
         for source in sourcesStore.allSources {
-            guard source.type.isCloudDrive || source.type.isServerLibrary || source.type == .upnp else { continue }
+            guard source.type.usesProviderFolderHierarchy else { continue }
             providers[source.id] = ProviderInput(
                 items: scanService.libraryFolderSyncIndex(for: source.id),
                 rootNames: directoryNames[source.id] ?? [:],

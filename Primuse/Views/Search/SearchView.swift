@@ -5120,8 +5120,8 @@ struct SearchView: View {
             let providers = sources.map { source in
                 SearchFolderProviderInput(
                     descriptor: LibraryFolderSourceDescriptor(source: source),
-                    items: scanService.libraryFolderSyncIndex(for: source.id),
-                    rootNames: CloudDirectoryNameStore.displayNames(for: source.id),
+                    items: source.type.usesProviderFolderHierarchy ? scanService.libraryFolderSyncIndex(for: source.id) : SourceSyncIndex(),
+                    rootNames: source.type.usesOpaqueDirectoryIdentifiers ? CloudDirectoryNameStore.displayNames(for: source.id) : [:],
                     usesIndexedRoots: source.type.isServerLibrary || source.type == .upnp
                 )
             }

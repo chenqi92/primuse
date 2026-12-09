@@ -610,7 +610,7 @@ enum SidecarHintResolver {
     /// 视频文件(mp4/m4v/mov)返回 mvPath 指向自身的 item —— 上层把它当曲目
     /// yield, 建出的 Song 即独立 MV(isStandaloneMusicVideo)。其余返回 nil。
     static func scannableItem(_ item: RemoteFileItem, index: DirectoryIndex) -> RemoteFileItem? {
-        guard item.isDirectory == false else { return nil }
+        guard item.isDirectory == false, !ScanSystemFolderPolicy.skipsFile(fileName: item.name) else { return nil }
         let ext = (item.name as NSString).pathExtension.lowercased()
         if PrimuseConstants.supportedAudioExtensions.contains(ext)
             || EmbeddedMediaTrackInventory.isStemFileName(item.name)
@@ -658,12 +658,12 @@ enum SidecarHintResolver {
             let index = indexes[bucketKey] ?? DirectoryIndex([item])
             let decorated: RemoteFileItem
             let ext = (item.name as NSString).pathExtension.lowercased()
-            if !item.isDirectory,
+            if !item.isDirectory, !ScanSystemFolderPolicy.skipsFile(fileName: item.name),
                PrimuseConstants.supportedAudioExtensions.contains(ext)
                 || EmbeddedMediaTrackInventory.isStemFileName(item.name)
                 || PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext) {
                 decorated = decoratedAudioItem(item, index: index)
-            } else if !item.isDirectory,
+            } else if !item.isDirectory, !ScanSystemFolderPolicy.skipsFile(fileName: item.name),
                       PrimuseConstants.supportedMusicVideoExtensions.contains(ext) {
                 if let standalone = standaloneVideoItem(item, index: index) {
                     decorated = standalone
