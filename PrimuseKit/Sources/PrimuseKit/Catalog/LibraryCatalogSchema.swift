@@ -452,9 +452,23 @@ enum LibraryCatalogSchema {
         sql: "CREATE INDEX IF NOT EXISTS song_kind_rowid ON song(kind, rowid, sourceKey)"
     )
 
+    static let albumTitleKeyIndexName = "album_titleKey"
+    static let albumTitleKeyIndex = (
+        name: albumTitleKeyIndexName,
+        sql: "CREATE INDEX IF NOT EXISTS album_titleKey ON album(titleKey)"
+    )
+
+    static let artistNameKeyIndexName = "artist_nameKey"
+    static let artistNameKeyIndex = (
+        name: artistNameKeyIndexName,
+        sql: "CREATE INDEX IF NOT EXISTS artist_nameKey ON artist(nameKey)"
+    )
+
     /// 「普通的后台索引」:没有本地化比较,不验证、不隔离、不重验;旧目录打开时不建(要整表扫一遍),
     /// 记成待建,由 `LibraryCatalog.buildPendingSortIndexes` 在后台补;补建之前对应的查询照旧答,结果一样。
-    static let plainBackgroundIndexes: [(name: String, sql: String)] = [musicVideoIndex, sourceFlagsIndex, kindRowidIndex]
+    static let plainBackgroundIndexes: [(name: String, sql: String)] = [
+        musicVideoIndex, sourceFlagsIndex, kindRowidIndex, albumTitleKeyIndex, artistNameKeyIndex,
+    ]
     static let plainBackgroundIndexNames: Set<String> = Set(plainBackgroundIndexes.map(\.name))
 
     /// 迁移时不建、迁移完后由 `LibraryCatalog.buildPendingSortIndexes` 在后台补的排序索引(只管迁移;

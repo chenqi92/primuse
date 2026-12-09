@@ -63,7 +63,7 @@ enum SpokenWordBookGroupingRules {
         var display: String
     }
 
-    private struct Folder {
+    struct Folder {
         var key: String
         var name: String
         var disc: Int?
@@ -567,7 +567,7 @@ enum SpokenWordBookGroupingRules {
         options: [.caseInsensitive]
     )
 
-    private static func folder(of item: SpokenWordBookItem, catalogSourceIDs: Set<String>) -> Folder? {
+    static func folder(of item: SpokenWordBookItem, catalogSourceIDs: Set<String>) -> Folder? {
         guard !catalogSourceIDs.contains(item.sourceID) else { return nil }
         var components = item.fileName
             .split(separator: "/", omittingEmptySubsequences: true)

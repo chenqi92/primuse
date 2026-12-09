@@ -2173,6 +2173,7 @@ struct NowPlayingView: View {
     /// 目录面板(sheet 或右栏)该翻到哪一页;播客的「接下来」块与队列键用它。
     @State private var contentsRequestedTab: SpokenWordContentsView.Tab?
     @State private var bookmarkFeedbackToken = 0
+    @State private var resolvedSongLinks = NowPlayingResolvedSongLinks()
     @Environment(AudioPlayerService.self) private var player
     @Environment(SongBatchRemovalService.self) private var batchRemoval
     @Environment(MusicLibrary.self) private var library
@@ -2746,7 +2747,8 @@ struct NowPlayingView: View {
     /// 正在播的歌在曲库里对应的艺人(见 `MusicLibrary.linkedArtists(for:)`)。
     private var currentArtists: [Artist] {
         guard let song = player.currentSong else { return [] }
-        return library.linkedArtists(for: song)
+        if library.catalogHost == nil { return library.linkedArtists(for: song) }
+        return resolvedSongLinks.identity == NowPlayingSongLinkIdentity(song: song) ? resolvedSongLinks.artists : []
     }
 
     private var currentArtist: Artist? {
@@ -2760,9 +2762,10 @@ struct NowPlayingView: View {
 
     private var currentAlbum: Album? {
         guard let song = player.currentSong else { return nil }
-        // 曲库里一首都没有的 Apple Music 专辑按目录现拼一张(见 AppleMusicCatalogAlbumIdentity)。
-        return library.linkedAlbum(for: song)
-            ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: song)
+        let linked = library.catalogHost == nil
+            ? library.linkedAlbum(for: song)
+            : (resolvedSongLinks.identity == NowPlayingSongLinkIdentity(song: song) ? resolvedSongLinks.album : nil)
+        return linked ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: song)
     }
 
     private var lyricsArtworkTransitionID: String {
@@ -5868,6 +5871,7 @@ struct NowPlayingView: View {
         .cueTrackRemovalConfirmation($cueRemovalTarget, using: batchRemoval)
         .songFileDeletionConfirmation($deletionTarget, using: batchRemoval, perform: confirmDeleteCurrentSong)
         .serverSongDeletionConfirmation($serverDeletionRequest)
+        .nowPlayingResolvedSongLinks($resolvedSongLinks, song: player.currentSong, in: library)
         .alert(
             String(localized: "delete_song_failed_title"),
             isPresented: Binding(
@@ -21540,45 +21544,6 @@ private struct LyricsTranslationStatusChip: View {
 /// 两个时间中间可以放一组标签(`centerAccessory`,音质与来源)。标签叠在时间那一行上、不占
 /// 高度 —— 手机横屏是按这一行原本的高度排版的。有声内容那里写本章还剩多久,标签只在等
 /// iCloud 下载时借这个位置。
-// MARK: - 正在播的歌对应的专辑与艺人
-
-extension MusicLibrary {
-    /// Resolve a playing song back to the library entities used by the detail
-    /// screens. Older scans may not have persisted artistID/albumID, so retain a
-    /// normalized-name fallback instead of silently hiding links.
-    /// 播放页、迷你条的「前往艺人」都走这里。
-    func linkedArtists(for song: Song) -> [Artist] {
-        // 播放页每次更新都会读几遍, 按 id 走曲库的 O(1) 索引, 别整库建字典。
-        func byID(_ name: String) -> Artist? {
-            visibleArtist(id: MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey(name)))
-        }
-        var artists: [Artist] = []
-        for name in artistNames(for: song) {
-            if let artist = byID(name) ?? visibleArtist(named: name) {
-                artists.append(artist)
-            } else {
-                // 曲库没拆开的合唱署名(A & B、feat.)再按展示写法拆一次;各段只按 id 查。
-                artists += ArtistLinkResolutionPolicy.fallbackPieces(of: name).compactMap(byID)
-            }
-        }
-        var seen = Set<String>()
-        return artists.filter { seen.insert($0.id).inserted }
-    }
-
-    /// 播放页、迷你条的「前往专辑」都走这里。
-    func linkedAlbum(for song: Song) -> Album? {
-        if let albumID = song.albumID,
-           let album = visibleAlbum(id: albumID) {
-            return album
-        }
-        let albumTitle = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !albumTitle.isEmpty else { return nil }
-        let artistName = (song.albumArtistName ?? artistNames(for: song).first)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return visibleAlbum(titled: albumTitle, artistName: artistName)
-    }
-}
-
 // MARK: - 下拉收起与控件点按（拖动取消点按、左边沿见 NowPlayingGestureGuards.swift）
 
 /// 播放页下拉收起手势的起点与认出的方向。不可观察：拖动时每一帧都写。

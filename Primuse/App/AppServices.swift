@@ -686,7 +686,8 @@ extension ServerCatalogAutoRefreshCoordinator {
                 localSongCount: currentSource.songCount,
                 lastAppliedContentRevision: lastAppliedContentRevision,
                 serverContentRevision: status.contentRevision,
-                serverChangedItemCount: status.changedItemCount
+                serverChangedItemCount: status.changedItemCount,
+                serverItemCountMatchesLocalSongs: ServerCatalogAutoRefreshPolicy.statusItemCountMatchesLocalSongs(currentSource.type)
             )
             guard decision != .deferWhileScanning else {
                 scheduleRetry(
@@ -1114,11 +1115,6 @@ private final class CheckCollector {
     }
 }
 
-private struct SiriCatalogBookInputs: Equatable {
-    let libraryRevision: UInt64
-    let storeRevision: Int
-}
-
 @MainActor
 final class AppServices {
     static let shared = AppServices()
@@ -1180,7 +1176,7 @@ final class AppServices {
     private var pendingDisabledSourceIDs: Set<String>?
     /// 交给 Siri 的书单(按「接着听」排好的前 50 本,只留 id 与标题,不留整本书成百上千章)和分它时的输入:
     /// 曲库里有声内容与有声内容那份账都没变就沿用,不再整库分组。
-    private var siriCatalogBooks: (inputs: SiriCatalogBookInputs, books: [(id: String, title: String)])?
+    var siriCatalogBookSummaries: SiriSpokenWordBookSummaryMemo?
     /// 歌曲模型在内存里时算出的 Siri 播客清单(前 50 档)和本机播客节目数:这两样读的是整库数组与分节目的表,
     /// 模型不在内存里时沿用,不拿空数组重算。
     var siriCatalogPodcastShowsWhileLoaded: [SiriPodcastShow]?
@@ -2854,42 +2850,6 @@ final class AppServices {
     }
     #endif
 
-    /// 按「接着听」排好的前 50 本书(只留 id 与标题);任务取消时返回 nil。
-    private func siriCatalogBookList() async -> [(id: String, title: String)]? {
-        let store = SpokenWordStore.shared
-        let inputs = SiriCatalogBookInputs(
-            libraryRevision: musicLibrary.spokenWordContentRevision,
-            storeRevision: store.revision
-        )
-        if let cached = siriCatalogBooks, cached.inputs == inputs { return cached.books }
-        let chapters = await Self.songsOutsideTheModel(kind: .spokenWord, library: musicLibrary)
-        guard let songs = chapters, !Task.isCancelled else { return siriCatalogBooks?.books }
-        let positions = store.positions
-        let finishedAt = store.finishedAt
-        let worker = Task.detached(priority: .utility) { () throws -> [(id: String, title: String)] in
-            let items = try songs.map { song in
-                try Task.checkCancellation()
-                let stored = positions[song.id]
-                return SpokenWordBookItem(
-                    song: song,
-                    knownDuration: stored?.duration,
-                    position: stored?.position,
-                    positionUpdatedAt: stored?.updatedAt,
-                    finishedAt: finishedAt[song.id]
-                )
-            }
-            return SpokenWordBookGrouping.books(from: items).prefix(50).map { (id: $0.id, title: $0.title) }
-        }
-        let books = await withTaskCancellationHandler {
-            try? await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-        guard let books, !Task.isCancelled else { return nil }
-        siriCatalogBooks = (inputs, books)
-        return books
-    }
-
     private func observeSiriRadioCatalog() {
         let center = NotificationCenter.default
         let refresh: @MainActor () -> Void = { [weak self] in
@@ -2944,7 +2904,7 @@ final class AppServices {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    self.siriCatalogBooks = nil
+                    self.siriCatalogBookSummaries = nil
                     self.siriCatalogRefreshTask?.cancel()
                     if self.metadataBackfill.executionMode == .background
                         || self.metadataBackfill.executionMode == .backgroundDuringPlayback {
@@ -3364,7 +3324,22 @@ final class AppServices {
             }
             guard let self, !Task.isCancelled else { return }
             self.sourceCountReconciliationTask = nil
-            self.reconcileSourceSongCounts()
+            await self.reconcileSourceSongCountsAsync()
         }
+    }
+
+    private func reconcileSourceSongCountsAsync() async {
+        guard musicLibrary.isReady else { return }
+        if let ledgerCounts = musicLibrary.ledgerSongCountsBySourceID(allowingStale: false) {
+            sourcesStore.reconcileLocalSongCounts(ledgerCounts)
+            return
+        }
+        if let reader = musicLibrary.readableCatalogReader,
+           let counts = try? await reader.songCountsBySource(.everything) {
+            guard !Task.isCancelled, musicLibrary.isReady else { return }
+            sourcesStore.reconcileLocalSongCounts(counts)
+            return
+        }
+        reconcileSourceSongCounts()
     }
 }

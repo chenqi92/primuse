@@ -378,6 +378,90 @@ public enum SpokenWordBookGrouping {
         return books.sorted(by: shelfOrder)
     }
 
+    public struct PreplacedItem: Sendable {
+        public var item: SpokenWordBookItem
+        public var bookID: String
+        public var displayTitle: String?
+        public var bookTitle: String?
+
+        public init(
+            item: SpokenWordBookItem,
+            bookID: String,
+            displayTitle: String? = nil,
+            bookTitle: String? = nil
+        ) {
+            self.item = item
+            self.bookID = bookID
+            self.displayTitle = displayTitle
+            self.bookTitle = bookTitle
+        }
+    }
+
+    /// Builds books directly from precomputed catalog book placement (`songBook` + `book`)
+    /// without re-running `SpokenWordBookGroupingRules.assign` across the library.
+    public static func books(
+        fromPreplaced entries: [PreplacedItem],
+        catalogSourceIDs: Set<String> = SpokenWordBookSourcePaths.catalogSourceIDs
+    ) -> [SpokenWordBook] {
+        guard !entries.isEmpty else { return [] }
+        var groups: [String: [SpokenWordBookItem]] = [:]
+        var order: [String] = []
+        var titles: [String: String] = [:]
+        var pathOrderedBookIDs: Set<String> = []
+        for entry in entries {
+            let key = entry.bookID
+            if groups[key] == nil { order.append(key) }
+            if let bookTitle = entry.bookTitle, titles[key] == nil {
+                titles[key] = bookTitle
+            }
+            if let displayTitle = entry.displayTitle {
+                pathOrderedBookIDs.insert(key)
+                var renamed = entry.item
+                renamed.title = displayTitle
+                groups[key, default: []].append(renamed)
+            } else {
+                groups[key, default: []].append(entry.item)
+            }
+        }
+
+        let books = order.map { key -> SpokenWordBook in
+            let group = groups[key] ?? []
+            let members: [SpokenWordBookItem]
+            if pathOrderedBookIDs.contains(key) {
+                members = group.sorted(by: pathOrder)
+            } else {
+                var derivedDiscs: [String: Int] = [:]
+                var derivedRanges: [String: Int] = [:]
+                for item in group where !catalogSourceIDs.contains(item.sourceID) {
+                    if let folder = SpokenWordBookGroupingRules.folder(of: item, catalogSourceIDs: catalogSourceIDs) {
+                        if let disc = folder.disc { derivedDiscs[item.id] = disc }
+                        if let start = folder.rangeStart { derivedRanges[item.id] = start }
+                    }
+                }
+                var assignment = SpokenWordBookGroupingRules.Assignment()
+                assignment.derivedDiscs = derivedDiscs
+                assignment.derivedRanges = derivedRanges
+                if goesByName(group, assignment: assignment, catalogSourceIDs: catalogSourceIDs) {
+                    members = group.sorted {
+                        folderThenNameOrder(
+                            $0, $1, discs: derivedDiscs, ranges: derivedRanges,
+                            catalogSourceIDs: catalogSourceIDs
+                        )
+                    }
+                } else {
+                    members = group.sorted {
+                        chapterOrder(
+                            $0, $1, discs: derivedDiscs, ranges: derivedRanges,
+                            catalogSourceIDs: catalogSourceIDs
+                        )
+                    }
+                }
+            }
+            return makeBook(id: key, items: members, title: titles[key])
+        }
+        return books.sorted(by: shelfOrder)
+    }
+
     /// `book` with its items' listening progress brought up to date, as
     /// `books(from:)` would build it from the updated items. Grouping and
     /// chapter order never read progress, so the items keep their places and
@@ -647,6 +731,29 @@ public struct SpokenWordBookProgressIndex: Sendable {
         }, uniquingKeysWith: { first, _ in first })
         self.durations = Dictionary(items.map { ($0.id, $0.duration) }, uniquingKeysWith: { first, _ in first })
         self.progress = Dictionary(items.compactMap { item in
+            guard item.position != nil || item.finishedAt != nil || item.positionUpdatedAt != nil else { return nil }
+            return (item.id, Progress(position: item.position, updatedAt: item.positionUpdatedAt, finishedAt: item.finishedAt))
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    public init(
+        preplaced entries: [SpokenWordBookGrouping.PreplacedItem],
+        rawDurations: [String: TimeInterval]? = nil,
+        catalogSourceIDs: Set<String> = SpokenWordBookSourcePaths.catalogSourceIDs
+    ) {
+        let grouped = SpokenWordBookGrouping.books(fromPreplaced: entries, catalogSourceIDs: catalogSourceIDs)
+        self.grouped = grouped
+        self.books = grouped
+        self.bookIndexByItemID = Dictionary(grouped.enumerated().flatMap { index, book in
+            book.items.map { ($0.id, index) }
+        }, uniquingKeysWith: { first, _ in first })
+        if let rawDurations {
+            self.durations = rawDurations
+        } else {
+            self.durations = Dictionary(entries.map { ($0.item.id, $0.item.duration) }, uniquingKeysWith: { first, _ in first })
+        }
+        self.progress = Dictionary(entries.compactMap { entry in
+            let item = entry.item
             guard item.position != nil || item.finishedAt != nil || item.positionUpdatedAt != nil else { return nil }
             return (item.id, Progress(position: item.position, updatedAt: item.positionUpdatedAt, finishedAt: item.finishedAt))
         }, uniquingKeysWith: { first, _ in first })

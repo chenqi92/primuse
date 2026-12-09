@@ -759,19 +759,19 @@ extension LibraryCatalog {
                     """,
                 arguments: arguments
             ) ?? 0
-            var chapters = 0
-            let rows = try Row.fetchCursor(db, sql: "SELECT s.extra FROM song s WHERE \(sql)", arguments: arguments)
+            var chapters = try Int.fetchOne(db, sql: "SELECT count(*) FROM song s WHERE \(sql)", arguments: arguments) ?? 0
+            let rows = try Row.fetchCursor(
+                db, sql: "SELECT s.extra FROM song s WHERE \(sql) AND s.extra IS NOT NULL", arguments: arguments
+            )
             while let row = try rows.next() {
-                var embedded: Int?
                 if let blob = row.dataNoCopy(atIndex: 0) {
                     var extra = ExtraReader(blob)
                     var strings: [Int: String] = [:]
                     var doubles: [Int: UInt64] = [:]
                     var rare = LibraryCatalogSongCodec.RareFields()
                     try LibraryCatalogSongCodec.decodeRareFields(&extra, into: &rare, strings: &strings, doubles: &doubles)
-                    embedded = rare.contentMetadata?.embeddedChapterCount
+                    chapters += SpokenWordChapterTally.chapters(embeddedChapterCount: rare.contentMetadata?.embeddedChapterCount) - 1
                 }
-                chapters += SpokenWordChapterTally.chapters(embeddedChapterCount: embedded)
             }
             return (books, chapters)
         }

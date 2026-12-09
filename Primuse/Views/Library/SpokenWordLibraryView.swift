@@ -74,7 +74,7 @@ struct SpokenWordLibrarySnapshot: Sendable {
         let all = books.map { book in
             Entry(book: book, songs: previous?.entriesByID[book.id]?.songs
                 ?? book.items.compactMap { songsByID[$0.id] },
-                previewCover: previewCovers[book.id])
+                previewCover: previewCovers[book.id] ?? previous?.entriesByID[book.id]?.previewCover)
         }
         entriesByID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         archived = all.filter { archivedBookIDs.contains($0.id) }
@@ -231,6 +231,42 @@ final class SpokenWordBooksModel {
 extension SpokenWordBooksModel {
     /// 分好的书架是按哪份输入分的;还没分好(或分的是曲库还在读时那份空书架)时 nil。
     var settledInputs: Inputs? { isSettled ? preparedInputs : nil }
+
+    /// 直接按目录里预分好的 `book` + `songBook` 结果生成书架快照(大库不物化整库 `Song`,只留首章封面歌)。
+    func refresh(
+        catalogShelf: LibraryCatalog.SpokenWordCatalogShelfResult,
+        positions: [String: SpokenWordStore.StoredPosition],
+        finishedAt: [String: Date],
+        archived: Set<String> = [],
+        inputs: Inputs? = nil
+    ) async {
+        guard !Task.isCancelled else { return }
+        if let inputs, inputs == preparedInputs, snapshot.isPrepared { return }
+        requestRevision &+= 1
+        let revision = requestRevision
+        let worker = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            var index = catalogShelf.index
+            index.update(SpokenWordBookProgressIndex.storedProgress(positions: positions, finishedAt: finishedAt))
+            try Task.checkCancellation()
+            let snapshot = SpokenWordLibrarySnapshot(
+                books: index.books,
+                songsByID: catalogShelf.songsByID,
+                archivedBookIDs: archived,
+                previewCovers: catalogShelf.coverSongsByBookID
+            )
+            return (snapshot, index)
+        }
+        let result = await withTaskCancellationHandler {
+            try? await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        guard !Task.isCancelled, revision == requestRevision, let result else { return }
+        snapshot = result.0
+        progressIndex = result.1
+        markPrepared(for: inputs)
+    }
 }
 
 /// 按书分组的有声内容:书架上的书,或者播客那边本机下载的节目(按节目分组,一集是一章)。
@@ -710,14 +746,25 @@ struct SpokenWordShelfContent: View {
         return Toggle(isOn: Binding(
             get: { coordinator.isEnabled(forBook: book.id) },
             set: { enabled in
-                if enabled {
-                    let availability = AudiobookOfflinePolicy.availability(coordinator.chapterKinds(for: songs))
-                    guard availability == .available else {
-                        offlineUnavailable = availability
-                        return
+                let apply: ([Song]) -> Void = { resolved in
+                    if enabled {
+                        let availability = AudiobookOfflinePolicy.availability(coordinator.chapterKinds(for: resolved))
+                        guard availability == .available else {
+                            offlineUnavailable = availability
+                            return
+                        }
+                    }
+                    coordinator.setEnabled(enabled, forBook: book.id, title: book.title, songIDs: resolved.map(\.id))
+                }
+                if !songs.isEmpty {
+                    apply(songs)
+                } else {
+                    Task { @MainActor in
+                        if let found = await SpokenWordCatalogShelf.resolveBookSongs(id: book.id, in: library) {
+                            apply(found.songs)
+                        }
                     }
                 }
-                coordinator.setEnabled(enabled, forBook: book.id, title: book.title, songIDs: songs.map(\.id))
             }
         )) {
             Label("playlist_always_download", systemImage: "arrow.down.circle")
@@ -758,13 +805,13 @@ struct SpokenWordShelfContent: View {
             #if os(macOS)
             if let current = nowListening {
                 SpokenWordNowListeningCard(book: current.book, songs: current.songs, tint: tint, coverSong: current.coverSong)
-                    .contextMenu { if !isStartupPreview { bookMenu(current.book, songs: current.songs) } }
+                    .contextMenu { if !isStartupPreview { bookMenu(current.book, songs: current.songs, coverSong: current.coverSong) } }
             }
             #else
             if !listening.isEmpty {
                 let configuration = HomeSectionLayoutConfiguration.decode(homeLayoutRawValue)
                 let menu: ((SpokenWordLibrarySnapshot.Entry) -> AnyView)? = isStartupPreview
-                    ? nil : { entry in AnyView(DeferredMenuItems { bookMenu(entry.book, songs: entry.songs) }) }
+                    ? nil : { entry in AnyView(DeferredMenuItems { bookMenu(entry.book, songs: entry.songs, coverSong: entry.coverSong) }) }
                 SpokenWordContinueShelf(
                     entries: listening,
                     style: configuration.booksInProgressStyle,
@@ -1017,7 +1064,7 @@ struct SpokenWordShelfContent: View {
                 .padding(.trailing, layout == .list ? 36 : 0)
                 #if os(iOS)
                 // 长按菜单挂在书本身上, 排序时被拖动层整个盖住, 按住只会拖。
-                .contextMenu { if !isStartupPreview { DeferredMenuItems { bookMenu(entry.book, songs: entry.songs, entries: entries) } } }
+                .contextMenu { if !isStartupPreview { DeferredMenuItems { bookMenu(entry.book, songs: entry.songs, coverSong: entry.coverSong, entries: entries) } } }
                 #endif
         }
         .modifier(SpokenWordBookMenuOverlay(
@@ -1027,7 +1074,7 @@ struct SpokenWordShelfContent: View {
             showsMenuButton: layout != .covers,
             isInert: isStartupPreview
         ) {
-            if !isStartupPreview { bookMenu(entry.book, songs: entry.songs, entries: entries) }
+            if !isStartupPreview { bookMenu(entry.book, songs: entry.songs, coverSong: entry.coverSong, entries: entries) }
         })
         .accessibilityAction(named: Text("home_edit_move_up")) { moveBook(entry.id, by: -1, entries: entries) }
         .accessibilityAction(named: Text("home_edit_move_down")) { moveBook(entry.id, by: 1, entries: entries) }
@@ -1062,11 +1109,22 @@ struct SpokenWordShelfContent: View {
     }
 
     @ViewBuilder
-    private func bookMenu(_ book: SpokenWordBook, songs: [Song], entries: [SpokenWordLibrarySnapshot.Entry] = []) -> some View {
+    private func bookMenu(_ book: SpokenWordBook, songs: [Song], coverSong: Song? = nil, entries: [SpokenWordLibrarySnapshot.Entry] = []) -> some View {
+        let withBookSongs: (@escaping ([Song]) -> Void) -> Void = { action in
+            if !songs.isEmpty {
+                action(songs)
+            } else {
+                Task { @MainActor in
+                    if let found = await SpokenWordCatalogShelf.resolveBookSongs(id: book.id, in: library) {
+                        action(found.songs)
+                    }
+                }
+            }
+        }
         Button(ListeningShareText.string("share"), systemImage: "square.and.arrow.up") {
-            shareSelection = .init(title: book.title, bookSongs: songs)
-        }.disabled(songs.isEmpty)
-        if let song = songs.first, store.kind(for: song) == .spokenWord {
+            withBookSongs { shareSelection = .init(title: book.title, bookSongs: $0) }
+        }.disabled(book.chapterCount == 0)
+        if let song = songs.first ?? coverSong, store.kind(for: song) == .spokenWord {
             SpokenWordIntroOutroMenu(bookID: book.id, song: song)
             Divider()
         }
@@ -1111,20 +1169,22 @@ struct SpokenWordShelfContent: View {
             )
         }
         Button {
-            playlistTarget = SpokenWordLibrarySnapshot.Entry(book: book, songs: songs)
+            withBookSongs { playlistTarget = SpokenWordLibrarySnapshot.Entry(book: book, songs: $0) }
         } label: {
             Label(String(localized: "add_to_playlist"), systemImage: "text.badge.plus")
         }
-        .disabled(songs.isEmpty)
+        .disabled(book.chapterCount == 0)
         Button {
-            transcriptImportTarget = SpokenTranscriptImportRequest(
-                title: book.title,
-                songs: SpokenTranscriptImportRequest.readingOrder(songs, of: book)
-            )
+            withBookSongs {
+                transcriptImportTarget = SpokenTranscriptImportRequest(
+                    title: book.title,
+                    songs: SpokenTranscriptImportRequest.readingOrder($0, of: book)
+                )
+            }
         } label: {
             Label(String(localized: "transcript_import_menu"), systemImage: "square.and.arrow.down.on.square")
         }
-        .disabled(songs.isEmpty)
+        .disabled(book.chapterCount == 0)
         keepOfflineToggle(book, songs: songs)
         // 归档的书不上首页,也就不给「放到首页」。
         let isArchived = store.isArchived(bookID: book.id)
@@ -1155,17 +1215,19 @@ struct SpokenWordShelfContent: View {
         Button {
             // 和单曲、批量菜单同一语义:目录或文件已经说是音乐的只清掉手动记录。收听进度留着,
             // 标错了再从专辑菜单标回有声书,接着原来的地方听。
-            store.move(songs, to: .music)
-            library.refreshContentClassification()
+            withBookSongs {
+                store.move($0, to: .music)
+                library.refreshContentClassification()
+            }
         } label: {
             Label(String(localized: "mark_as_music"), systemImage: "music.note")
         }
         Button(role: .destructive) {
-            cacheRemovalTarget = SpokenWordLibrarySnapshot.Entry(book: book, songs: songs)
+            withBookSongs { cacheRemovalTarget = SpokenWordLibrarySnapshot.Entry(book: book, songs: $0) }
         } label: {
             Label("spoken_word_auto_download_remove_all", systemImage: "trash")
         }
-        .disabled(songs.isEmpty)
+        .disabled(book.chapterCount == 0)
         .accessibilityIdentifier("spokenWord.book.removeAllCaches")
         if book.lastListenedAt != nil {
             Button(role: .destructive) {
@@ -1463,7 +1525,7 @@ struct SpokenWordBookDetailView: View {
     }
 
     var body: some View {
-        SpokenWordLibraryContent(collection: collection) { snapshot in
+        SpokenWordBookDetailCatalogHost(bookID: followedBookID ?? bookID, shownChapterIDs: shownChapterIDs, collection: collection) { snapshot in
             detailContent(snapshot)
         }
         .sheet(item: $shareSelection) { ListeningShareExportView(selection: $0) }
@@ -2940,6 +3002,14 @@ enum SpokenWordBookSupport {
         at position: TimeInterval? = nil,
         player: AudioPlayerService
     ) {
+        if songs.isEmpty, let library = player.library {
+            Task { @MainActor in
+                guard let resolved = await SpokenWordCatalogShelf.resolveBookSongs(id: book.id, in: library),
+                      !resolved.songs.isEmpty else { return }
+                play(resolved.book, songs: resolved.songs, from: itemID, at: position, player: player)
+            }
+            return
+        }
         guard let index = prepareStart(of: book, songs: songs, from: itemID) else { return }
         let target = songs[index]
         if let position, player.currentSong?.id == target.id {

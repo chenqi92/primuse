@@ -501,7 +501,8 @@ extension ScanService {
                 if waited { plog("📚 Paged commit: the catalog settled source=\(LogRedactionPolicy.digest(sourceID))") }
                 return token
             }
-            guard scanCatalogLookup(library) != nil, ContinuousClock.now < deadline, !Task.isCancelled,
+            guard library.catalogHost != nil || scanCatalogLookup(library) != nil,
+                  ContinuousClock.now < deadline, !Task.isCancelled,
                   isCurrentScan(sourceID, generation: generation) else { return nil }
             if !waited {
                 waited = true

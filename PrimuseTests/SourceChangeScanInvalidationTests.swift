@@ -532,13 +532,23 @@ final class ServerCatalogDeletionScanTests: XCTestCase {
         XCTAssertEqual(fixture.songIDs(), ["song-000", "song-001"])
     }
 
-    /// 提交那一步赶上目录一时答不了(为配置变更冻结着读取):等它,不把整轮扫描报成「音乐源响应异常」。
+    /// 提交那一步赶上目录一时答不了(为配置变更冻结着读取或替换写入未追平使 `songLookup()` 暂时为 nil):
+    /// 等它,不把整轮扫描报成「音乐源响应异常」。
     func testCommitWaitsOutAMomentInWhichTheCatalogCannotAnswer() async throws {
         let fixture = try makeFixture(songCount: 3)
+        XCTAssertEqual(LibraryCatalogReaderError.unavailable.errorDescription, String(localized: "library_preparing"))
+        let pendingWrites = try XCTUnwrap(fixture.library.catalogHost?.pendingWrites)
+        let barrierRev: Int64 = 999_999
+        pendingWrites.bindReplacement(throughSequence: pendingWrites.lastSequence, storeRevision: barrierRev)
+        XCTAssertNil(fixture.scan.scanCatalogLookup(fixture.library))
         MusicLibrary.serverSyncReadsCannotAnswerForTesting = true
-        defer { MusicLibrary.serverSyncReadsCannotAnswerForTesting = false }
+        defer {
+            pendingWrites.catalogMirrored(storeRevision: barrierRev)
+            MusicLibrary.serverSyncReadsCannotAnswerForTesting = false
+        }
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(800))
+            try? await Task.sleep(for: .milliseconds(500))
+            pendingWrites.catalogMirrored(storeRevision: barrierRev)
             MusicLibrary.serverSyncReadsCannotAnswerForTesting = false
         }
         try await fixture.scanOnce()

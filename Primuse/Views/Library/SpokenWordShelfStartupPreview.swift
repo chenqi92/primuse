@@ -64,10 +64,12 @@ struct SpokenWordShelfStartupHost<Content: View>: View {
             order: savedOrder, playingBookID: player.currentBookID
         )) {
             guard books.isSettled else { return }
-            // 分组结果一阵一阵地来(扫描、补读标签、听书存进度), 停两秒再记; 记的时候在后台比一比,
-            // 只是进度往前走了就不写。
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
+            // 首次还没有落盘快照时立刻记一份, 否则用户滑两秒就退走会一直留不出首屏快照;
+            // 已有快照后分组结果一阵一阵地来(扫描、补读标签、听书存进度), 停两秒再记。
+            if FileManager.default.fileExists(atPath: SpokenWordShelfStartupFile.url.path) {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+            }
             record(includingProgress: false)
         }
         .onAppear { isVisible = true }
@@ -235,15 +237,18 @@ final class SpokenWordShelfStartupStore {
     }
 
     private func observeSpokenWordContent(in library: MusicLibrary) {
-        let hasContent = withObservationTracking {
-            library.hasSpokenWordContent
+        let state = withObservationTracking {
+            let authoritative = library.catalogHost == nil
+                ? library.isReady
+                : (library.isReady || library.hasCountedCatalogSpokenWord)
+            return (authoritative: authoritative, hasContent: library.hasSpokenWordContent)
         } onChange: { [weak self, weak library] in
             Task { @MainActor [weak self, weak library] in
                 guard let self, let library else { return }
                 self.observeSpokenWordContent(in: library)
             }
         }
-        if !hasContent { clear() }
+        if state.authoritative, !state.hasContent { clear() }
     }
 
     /// 记下分好组的书架。挑书、比较、写盘都在后台; `includingProgress` 为 false 时只在书的集合、

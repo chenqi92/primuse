@@ -335,7 +335,8 @@ extension ManualCatalogRefreshController {
                 localSongCount: currentSource.songCount,
                 lastAppliedContentRevision: lastRevision,
                 serverContentRevision: status.contentRevision,
-                serverChangedItemCount: status.changedItemCount
+                serverChangedItemCount: status.changedItemCount,
+                serverItemCountMatchesLocalSongs: ServerCatalogAutoRefreshPolicy.statusItemCountMatchesLocalSongs(currentSource.type)
             )
             guard decision != .deferWhileScanning else { return .postponed }
             let nextWindowStart = ServerCatalogChangeWindowPolicy.nextWindowStart(

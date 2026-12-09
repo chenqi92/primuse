@@ -2605,7 +2605,7 @@ struct HomeView: View {
         switch section {
         case .continueSpaces:
             if showContinueSpaces, showsCrossSpace {
-                HomeContinueSpacesRow(books: books.inProgress, openSpace: openSpace)
+                HomeContinueSpacesRow(books: books.listeningEntries, openSpace: openSpace)
             }
             if showContinueSpaces, activeHomeFilter == nil || activeHomeFilter == .music {
                 QueueBookmarksSection()
@@ -5176,7 +5176,7 @@ struct HomeView: View {
                     SpokenWordBookDetailView(bookID: entry.id).mediaZoomDestination(.spokenWordBook, id: entry.id)
                 } label: {
                     quickAccessDockLabel(title: entry.book.title) {
-                        FavoriteBookArtwork(song: entry.songs.first, size: 52, cornerRadius: 9)
+                        FavoriteBookArtwork(song: entry.coverSong, size: 52, cornerRadius: 9)
                             .mediaZoomSource(.spokenWordBook, id: entry.id, shape: .roundedRect(9))
                     }
                 }

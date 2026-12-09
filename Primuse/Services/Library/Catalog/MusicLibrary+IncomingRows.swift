@@ -743,32 +743,38 @@ extension MusicLibrary {
         let titleChunkSize = 64
         var anyCorrected = false
         while start < titles.count {
+            guard !Task.isCancelled else { return }
             let chunk = Set(titles[start..<min(titles.count, start + titleChunkSize)])
             start += titleChunkSize
-            guard let (rows, authority) = try? catalog.readingOneVersion({ version -> ([LibraryCatalogRegroupRow], Set<String>)? in
-                guard let fetched = try version.regroupRows(albumTitles: chunk, limit: LibraryScale.maxMaterializedRows) else {
-                    return nil
-                }
-                let sources = Set(fetched.map(\.song.sourceID))
-                return (fetched, try version.directoryAuthoritativeSourceIDs(among: sources))
-            }).value else { continue }
+            guard let (rows, authority) = try? await host.reader.read({ _ -> ([LibraryCatalogRegroupRow], Set<String>)? in
+                try catalog.readingOneVersion({ version -> ([LibraryCatalogRegroupRow], Set<String>)? in
+                    guard let rows = try version.regroupRows(albumTitles: chunk, limit: LibraryScale.maxMaterializedRows) else {
+                        return nil
+                    }
+                    let sources = Set(rows.map(\.song.sourceID))
+                    return (rows, try version.directoryAuthoritativeSourceIDs(among: sources))
+                }).value
+            }) else { continue }
             let admitted = deviceLocalExcludedSongIdentities.isEmpty
                 ? rows : rows.filter { admittedOutsideTheModel($0.song) != nil }
             guard admitted.count > 1 else { continue }
-            let expected = LibraryGroupingReference.expectedAlbumIDs(
-                songs: admitted.map(\.song),
-                tracks: admitted.map { AlbumArtistInferencePolicy.Track(song: $0.song, directory: $0.directory) },
-                directoryAuthoritativeSourceIDs: authority,
-                configuration: config,
-                unknownArtist: unknown
-            )
-            var corrections: [Song] = []
-            for (row, albumID) in zip(admitted, expected) {
-                guard let albumID, row.song.albumID != albumID else { continue }
-                var corrected = row.song
-                corrected.albumID = albumID
-                corrections.append(corrected)
-            }
+            let corrections = await Task.detached(priority: .utility) { () -> [Song] in
+                let expected = LibraryGroupingReference.expectedAlbumIDs(
+                    songs: admitted.map(\.song),
+                    tracks: admitted.map { AlbumArtistInferencePolicy.Track(song: $0.song, directory: $0.directory) },
+                    directoryAuthoritativeSourceIDs: authority,
+                    configuration: config,
+                    unknownArtist: unknown
+                )
+                var updates: [Song] = []
+                for (row, albumID) in zip(admitted, expected) {
+                    guard let albumID, row.song.albumID != albumID else { continue }
+                    var corrected = row.song
+                    corrected.albumID = albumID
+                    updates.append(corrected)
+                }
+                return updates
+            }.value
             if !corrections.isEmpty {
                 anyCorrected = true
                 persistSongChanges(upserts: corrections, withoutTheModel: true)

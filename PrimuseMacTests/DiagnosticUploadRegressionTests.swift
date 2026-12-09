@@ -595,3 +595,49 @@ final class DiagnosticStorageRegressionTests: XCTestCase {
         ))
     }
 }
+
+final class CrossPlatformRequirementRegressionTests: XCTestCase {
+    @MainActor
+    func testSettledCatalogReadForPagedCommitWaitsWhilePendingWritesTemporarilyHideLookup() async throws {
+        XCTAssertEqual(LibraryCatalogReaderError.unavailable.errorDescription, String(localized: "library_preparing"))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("req257-\(UUID().uuidString)")
+        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        let seed = Song(id: "s0", title: "Track", albumTitle: "Album", artistName: "Artist", duration: 180, fileFormat: .flac, filePath: "/m/s0.flac", sourceID: "emby-1")
+        library.addSongs([seed], affectedSourceIDs: ["emby-1"])
+        for _ in 0..<400 where library.unobservedVisibleSong(id: "s0") == nil || library.catalogHost?.songLookup() == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let pendingWrites = try XCTUnwrap(library.catalogHost?.pendingWrites)
+        let scan = ScanService()
+        let barrierRev: Int64 = 888_888
+        pendingWrites.bindReplacement(throughSequence: pendingWrites.lastSequence, storeRevision: barrierRev)
+        XCTAssertNil(scan.scanCatalogLookup(library), "Replacement barrier temporarily hides songLookup while catalogHost exists")
+
+        let nonCurrentToken = await scan.settledCatalogReadForPagedCommit(
+            sourceID: "not-running",
+            generation: 1,
+            library: library,
+            patience: .milliseconds(300)
+        )
+        XCTAssertNil(nonCurrentToken, "Non-current scan generation must abort cleanly when catalog is unsettled")
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            pendingWrites.catalogMirrored(storeRevision: barrierRev)
+        }
+        var recovered = false
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < deadline {
+            if await library.settledAuthoritativeServerSyncRead() != nil {
+                recovered = true
+                break
+            }
+            guard library.catalogHost != nil || scan.scanCatalogLookup(library) != nil else { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        pendingWrites.catalogMirrored(storeRevision: barrierRev)
+        XCTAssertTrue(recovered, "Catalog commit wait loop must survive temporary songLookup == nil while catalogHost is attached")
+        await library.catalogHost?.mirror.stop()
+        try? FileManager.default.removeItem(at: directory)
+    }
+}

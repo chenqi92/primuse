@@ -3461,14 +3461,14 @@ final class MusicLibrary {
     private(set) var serverRatingErrorMessage: String?
     var disabledSourceIDs: Set<String> = []
     @ObservationIgnored var disabledSourceIDsRequestGeneration: UInt64 = 0
-    private(set) var appleMusicLibrarySyncEnabled =
-        AppleMusicLibraryPreferences.syncUserLibraryEnabled
+    private(set) var appleMusicLibrarySyncEnabled = AppleMusicLibraryPreferences.syncUserLibraryEnabled
     private(set) var appleMusicSourceInstalled = true
     @ObservationIgnored var visibleCacheGeneration: UInt64 = 0
     @ObservationIgnored var visibleLookupGeneration: UInt64 = 0
     @ObservationIgnored var musicSongsRevision: UInt64 = 0
     var spokenWordContentRevision: UInt64 = 0
     var hasSpokenWordContent = false
+    var hasCountedCatalogSpokenWord = false
     var spokenWordSongCount = 0
     @ObservationIgnored var cachedSpokenWordChapterCount = 0
     // crash-pattern: allow song-id-collection-property 有声书与本地播客分类结果缓存

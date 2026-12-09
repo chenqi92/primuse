@@ -755,6 +755,7 @@ extension MusicLibrary {
         guard let catalog = catalogHost?.mirror.readableCatalog else { return }
         let isSmall = ((try? catalog.songCount(.everything)) ?? .max) <= LibraryScale.maxMaterializedRows
         if let spokenWord = try? catalog.songCount(LibrarySongScope(kinds: [.spokenWord])) {
+            if !hasCountedCatalogSpokenWord { hasCountedCatalogSpokenWord = true }
             if hasSpokenWordContent != (spokenWord > 0) { hasSpokenWordContent = spokenWord > 0 }
             if spokenWordSongCount != spokenWord { spokenWordSongCount = spokenWord }
         }
@@ -771,10 +772,10 @@ extension MusicLibrary {
             if let ambientIDs = try? catalog.songIDSet(LibrarySongScope(kinds: [.ambient])) {
                 if ambientSongIDs != ambientIDs { ambientSongIDs = ambientIDs }
             }
-        }
-        if let totals = try? catalog.spokenWordTotals() {
-            if cachedSpokenWordBookCount != totals.books { cachedSpokenWordBookCount = totals.books }
-            if cachedSpokenWordChapterCount != totals.chapters { cachedSpokenWordChapterCount = totals.chapters }
+            if let totals = try? catalog.spokenWordTotals() {
+                if cachedSpokenWordBookCount != totals.books { cachedSpokenWordBookCount = totals.books }
+                if cachedSpokenWordChapterCount != totals.chapters { cachedSpokenWordChapterCount = totals.chapters }
+            }
         }
         if let shows = try? catalog.podcastShowCount(), cachedLocalPodcastShowCount != shows {
             cachedLocalPodcastShowCount = shows
@@ -875,6 +876,7 @@ extension MusicLibrary {
         let spokenCount = spokenOnly.count
         let classificationSetsChanged = spokenWordSongIDs != spokenAll || ambientSongIDs != ambient
 
+        if !hasCountedCatalogSpokenWord { hasCountedCatalogSpokenWord = true }
         if spokenWordSongIDs != spokenAll { spokenWordSongIDs = spokenAll }
         if lastCatalogSpokenDigest != spokenDigest
             || spokenWordSongCount != spokenCount
@@ -950,6 +952,7 @@ extension MusicLibrary {
             return
         }
         let classificationSetsChanged = spokenWordSongIDs != state.spokenAll || ambientSongIDs != state.ambient
+        if !hasCountedCatalogSpokenWord { hasCountedCatalogSpokenWord = true }
         if spokenWordSongIDs != state.spokenAll { spokenWordSongIDs = state.spokenAll }
         if lastCatalogSpokenDigest != state.spokenDigest
             || spokenWordSongCount != state.spokenCount
