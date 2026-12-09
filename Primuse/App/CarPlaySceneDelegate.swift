@@ -747,7 +747,7 @@ extension CarPlaySceneDelegate {
         // lists above leave them out. 模型不在内存里时问目录(C2);还答不出时给入口,不当成没有。
         let lists = CarPlayCatalogLists.shared
         let library = AppServices.shared.musicLibrary
-        let spokenWord: [CollectionEntry] = lists.shelfSongs(.books, in: library)?.isEmpty == true ? [] : [
+        let spokenWord: [CollectionEntry] = lists.spokenWordShelf(.books, in: library)?.books.isEmpty == true ? [] : [
             CollectionEntry(
                 title: String(localized: "listening_space_spoken_word"),
                 symbol: CarPlayMainTab.Kind.spokenWord.symbol
@@ -766,7 +766,7 @@ extension CarPlaySceneDelegate {
         ] : []
         // 订了播客、或资料库里有自己下载的节目才给入口:继续收听、最新单集、本地节目、各档节目。
         let hasPodcasts = !PodcastStore.shared.shows.isEmpty
-            || lists.shelfSongs(.localPodcasts, in: library)?.isEmpty != true
+            || lists.spokenWordShelf(.localPodcasts, in: library)?.books.isEmpty != true
         let podcasts: [CollectionEntry] = !hasPodcasts ? [] : [
             CollectionEntry(
                 title: String(localized: "listening_space_podcast"),
@@ -1642,30 +1642,22 @@ extension CarPlaySceneDelegate {
     /// position, and the book plays as the queue in reading order — there
     /// is deliberately no shuffle here.
     fileprivate func spokenWordSections() -> [CPListSection] {
-        let library = AppServices.shared.musicLibrary
-        let store = SpokenWordStore.shared
-        // 模型不在内存里时书架的歌从目录取,分书照旧在这里;还答不出时摆一行「正在准备」(C2)。
-        guard let spoken = CarPlayCatalogLists.shared.shelfSongs(.books, in: library) else {
+        // 与手机书架同一份目录里分好的书,章节再多也不截断;还答不出时摆一行「正在准备」(C2)。
+        guard let shelf = CarPlayCatalogLists.shared.spokenWordShelf(.books, in: AppServices.shared.musicLibrary) else {
             return CarPlayArtistLists.preparingSections
         }
-        guard !spoken.isEmpty else { return [] }
-        let songsByID = Dictionary(spoken.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let books = SpokenWordBookGrouping.books(
-            from: spoken.map { SpokenWordBookSupport.item(for: $0, store: store) }
-        )
         let currentBookID = AppServices.shared.playerService.currentBookID
         var artworkIndex = 0
         return SpokenWordCarPlayShelfPolicy.sections(
-            from: books,
-            archivedBookIDs: store.archivedBookIDs,
+            from: shelf.books,
+            archivedBookIDs: SpokenWordStore.shared.archivedBookIDs,
             limit: CPListTemplate.maximumItemCount
         ).map { section, books in
             let items = books.map { book -> CPListItem in
-                let songs = book.items.compactMap { songsByID[$0.id] }
                 defer { artworkIndex += 1 }
                 return spokenWordBookItem(
                     book,
-                    songs: songs,
+                    coverSong: shelf.coverSongsByBookID[book.id],
                     isCurrent: book.id == currentBookID,
                     loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: artworkIndex)
                 )
@@ -1682,7 +1674,7 @@ extension CarPlaySceneDelegate {
 
     private func spokenWordBookItem(
         _ book: SpokenWordBook,
-        songs: [Song],
+        coverSong: Song?,
         isCurrent: Bool,
         loadsArtwork: Bool,
         isLocalPodcast: Bool = false
@@ -1699,7 +1691,7 @@ extension CarPlaySceneDelegate {
             if !subtitle.isEmpty { details.append(subtitle) }
         }
         let pixelSize = Int(CarPlayTemplateImages.listSide * artworkScale)
-        let cover = loadsArtwork ? songs.first : nil
+        let cover = loadsArtwork ? coverSong : nil
         let cached = cover.flatMap { initialArtwork(.song($0), pixelSize: pixelSize) }
         let item = CPListItem(
             text: book.title,
@@ -1716,16 +1708,21 @@ extension CarPlaySceneDelegate {
         if let cover { loadArtwork(for: cover, into: item, skipInitialLoad: cached != nil) }
         item.handler = { [weak self] _, completion in
             Task { @MainActor in
-                if isLocalPodcast {
+                // 列表只带书不带章节:点了再按书 id 读这一本(或这一档)的全部章节。
+                let found = await SpokenWordCatalogShelf.resolveBookSongs(
+                    id: book.id, preferred: isLocalPodcast ? .localPodcasts : .books, in: AppServices.shared.musicLibrary
+                )
+                if let found, isLocalPodcast {
                     // 本地节目照手机上为这档节目选的排法:从该听的那集起,接着放没听完的。
                     let queue = LocalPodcastPlayback.queue(
-                        for: book,
-                        songs: songs,
+                        for: found.book,
+                        songs: found.songs,
                         settings: LocalPodcastShowSettingsStore.shared.settings(for: book.id)
                     )
                     if !queue.isEmpty { self?.play(queue: queue, startAt: 0) }
-                } else if let index = SpokenWordBookSupport.prepareStart(of: book, songs: songs, from: nil) {
-                    self?.play(queue: songs, startAt: index)
+                } else if let found,
+                          let index = SpokenWordBookSupport.prepareStart(of: found.book, songs: found.songs, from: nil) {
+                    self?.play(queue: found.songs, startAt: index)
                 }
                 completion()
             }
@@ -1784,24 +1781,20 @@ extension CarPlaySceneDelegate {
         }
 
         // 资料库里自己下载的节目:按节目分组,和有声书一样整档放进队列、从听到的那一集接着。
-        // 模型不在内存里时本机节目的歌从目录取(C2);还答不出时这一块摆一行「正在准备」。
-        let localSongs = CarPlayCatalogLists.shared.shelfSongs(.localPodcasts, in: AppServices.shared.musicLibrary)
-        if localSongs == nil, budget > 0 {
+        // 与手机同一份目录里分好的节目,集数再多也不截断;还答不出时这一块摆一行「正在准备」(C2)。
+        let localShelf = CarPlayCatalogLists.shared.spokenWordShelf(.localPodcasts, in: AppServices.shared.musicLibrary)
+        if localShelf == nil, budget > 0 {
             sections += CarPlayArtistLists.preparingSections
             budget -= 1
         }
-        if let localSongs, !localSongs.isEmpty, budget > 0 {
-            let spokenStore = SpokenWordStore.shared
-            let songsByID = Dictionary(localSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if let localShelf, !localShelf.books.isEmpty, budget > 0 {
             let currentBookID = AppServices.shared.playerService.currentBookID
-            let localShows = SpokenWordBookGrouping.books(
-                from: localSongs.map { SpokenWordBookSupport.item(for: $0, store: spokenStore) }
-            ).prefix(budget)
+            let localShows = localShelf.books.prefix(budget)
             let items = localShows.map { book -> CPListItem in
                 defer { artworkIndex += 1 }
                 return spokenWordBookItem(
                     book,
-                    songs: book.items.compactMap { songsByID[$0.id] },
+                    coverSong: localShelf.coverSongsByBookID[book.id],
                     isCurrent: book.id == currentBookID,
                     loadsArtwork: CarPlayArtworkLoadPolicy.shouldLoad(index: artworkIndex),
                     isLocalPodcast: true

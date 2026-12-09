@@ -237,10 +237,10 @@ struct CarPlayEditorCanvas: View {
     /// Book titles in the order the car lists them.
     @ViewBuilder private var spokenWordRows: some View {
         let library = AppServices.shared.musicLibrary
-        let books = SpokenWordBookGrouping.books(
-            from: (CarPlayCatalogLists.shared.shelfSongs(.books, in: library) ?? library.catalogSpokenWordSongs())
-                .map { SpokenWordBookSupport.item(for: $0, store: .shared) }
-        )
+        let books = CarPlayCatalogLists.shared.spokenWordShelf(.books, in: library)?.books
+            ?? SpokenWordBookGrouping.books(
+                from: library.catalogSpokenWordSongs().map { SpokenWordBookSupport.item(for: $0, store: .shared) }
+            )
         let listed = SpokenWordCarPlayShelfPolicy.sections(
             from: books,
             archivedBookIDs: SpokenWordStore.shared.archivedBookIDs,
