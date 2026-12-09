@@ -33,6 +33,7 @@ struct GuangYaAPIProtocolTests {
             date: Date(timeIntervalSince1970: 1_789_353_678)
         )
         #expect(headers["Authorization"] == "Bearer at")
+        #expect(headers["x-client-id"] == "primuse-openapi-demo")
         #expect(headers["client_id"] == "primuse-openapi-demo")
         #expect(headers["timestamp"] == "1789353678")
         #expect(headers["sign"] == "d14d6f108a28660eda4f029cf04f803b")
@@ -43,6 +44,30 @@ struct GuangYaAPIProtocolTests {
         #expect(parts[0] == "00")
         #expect(parts[1].count == 32)
         #expect(parts[2].count == 16)
+    }
+
+    @Test("Token 与设备码请求头始终携带相同的 x-device-id")
+    func tokenAndDeviceAuthHeadersCarryStableDeviceID() {
+        let config = GuangYaAPIProtocol.AppConfig(
+            clientID: "primuse-openapi-demo",
+            projectID: "demo-project",
+            signSecret: "demo-sign-secret"
+        )
+        let deviceID = "0123456789abcdef0123456789abcdef"
+        let deviceHeaders = GuangYaAPIProtocol.deviceAuthHeaders(config: config, deviceID: deviceID)
+        let refreshHeaders = GuangYaAPIProtocol.tokenHeaders(
+            clientID: config.clientID,
+            projectID: config.projectID,
+            deviceID: deviceID
+        )
+        #expect(deviceHeaders["x-client-id"] == "primuse-openapi-demo")
+        #expect(deviceHeaders["x-project-id"] == "demo-project")
+        #expect(deviceHeaders["x-device-id"] == deviceID)
+        #expect(deviceHeaders["traceparent"] != nil)
+        #expect(refreshHeaders["x-client-id"] == "primuse-openapi-demo")
+        #expect(refreshHeaders["x-project-id"] == "demo-project")
+        #expect(refreshHeaders["x-device-id"] == deviceID)
+        #expect(refreshHeaders["Content-Type"] == "application/json")
     }
 
     // MARK: - URL 构造
@@ -80,6 +105,22 @@ struct GuangYaAPIProtocolTests {
 
         let detail = try #require(GuangYaAPIProtocol.fileDetailURL(fileID: "abc"))
         #expect(detail.path == "/openapi/v1/file/get_file_detail")
+
+        let vodInitial = try #require(GuangYaAPIProtocol.vodDownloadURL(fileID: "f-1", bizID: "b-720"))
+        #expect(vodInitial.path == "/openapi/v1/file/get_vod_download_url")
+        let vodQuery = URLComponents(url: vodInitial, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(vodQuery == [
+            URLQueryItem(name: "fileId", value: "f-1"),
+            URLQueryItem(name: "bizId", value: "b-720"),
+        ])
+
+        let vodResume = try #require(
+            GuangYaAPIProtocol.vodDownloadURL(fileID: "f-1", bizID: "b-720", requestID: "req-9")
+        )
+        let resumeQuery = URLComponents(url: vodResume, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(resumeQuery.contains(URLQueryItem(name: "requestId", value: "req-9")))
+        #expect(GuangYaAPIProtocol.vodDownloadURL(fileID: " ", bizID: "b-720") == nil)
+        #expect(GuangYaAPIProtocol.vodDownloadURL(fileID: "f-1", bizID: " ") == nil)
     }
 
     // MARK: - 应答解析
@@ -217,12 +258,24 @@ struct GuangYaAPIProtocolTests {
         ))
     }
 
-    @Test("限频间隔比厂商上限更慢,给并发留出余量")
-    func throttleIntervalsLeaveHeadroom() {
-        // 文档:列表 5 次/秒、其余业务接口 2 次/秒,并明确要求不要贴着上限发。
+    @Test("限频间隔与接口分桶遵守出口 IP 配额")
+    func throttleIntervalsLeaveHeadroom() throws {
+        // 文档:列表 5 次/秒/IP、文件详情与视频点播等各 2 次/秒/IP,并控制并发。
         #expect(GuangYaAPIProtocol.fileListMinimumInterval > 1.0 / 5.0)
         #expect(GuangYaAPIProtocol.defaultMinimumInterval > 1.0 / 2.0)
         #expect(GuangYaAPIProtocol.rateLimitCooldown > GuangYaAPIProtocol.defaultMinimumInterval)
+        #expect(GuangYaAPIProtocol.QuotaBucket.fileList.maximumConcurrentRequests == 2)
+        #expect(GuangYaAPIProtocol.QuotaBucket.fileDetail.maximumConcurrentRequests == 1)
+        #expect(GuangYaAPIProtocol.QuotaBucket.vodURL.maximumConcurrentRequests == 1)
+
+        let listURL = try #require(GuangYaAPIProtocol.fileListURL(parentID: nil, page: 0))
+        let detailURL = try #require(GuangYaAPIProtocol.fileDetailURL(fileID: "1"))
+        let vodURL = try #require(GuangYaAPIProtocol.vodDownloadURL(fileID: "1", bizID: "b1"))
+        let downloadURL = try #require(GuangYaAPIProtocol.downloadURL(fileID: "1"))
+        #expect(GuangYaAPIProtocol.quotaBucket(for: listURL) == .fileList)
+        #expect(GuangYaAPIProtocol.quotaBucket(for: detailURL) == .fileDetail)
+        #expect(GuangYaAPIProtocol.quotaBucket(for: vodURL) == .vodURL)
+        #expect(GuangYaAPIProtocol.quotaBucket(for: downloadURL) == .downloadURL)
     }
 
     @Test("业务码非 0 时不产出数据")
@@ -253,6 +306,42 @@ struct GuangYaAPIProtocolTests {
             Data(#"{"code":0,"msg":"success[0]","data":{"downloadUrl":"https://cdn.example/b.flac"}}"#.utf8)
         ))
         #expect(fallback.url.absoluteString == "https://cdn.example/b.flac")
+
+        let vod = try #require(GuangYaAPIProtocol.parseVODTicket(
+            Data(#"{"code":0,"msg":"success[0]","data":{"signedURL":"https://vod.example/720.m3u8","urlDuration":3600,"requestId":"req-42","speedupSignature":"sig-1"}}"#.utf8)
+        ))
+        #expect(vod.url.absoluteString == "https://vod.example/720.m3u8")
+        #expect(vod.duration == 3_600)
+        #expect(vod.requestID == "req-42")
+        #expect(vod.speedupSignature == "sig-1")
+    }
+
+    @Test("文件详情解析 videoResource 的 bitRate、resolutionName 与 bizId")
+    func parsesFileDetailVideoResources() throws {
+        let json = """
+        {"code":0,"msg":"success[0]","data":{
+          "fileInfo":{"fileId":"f-1","fileName":"movie.mkv","fileSize":2438173414,"bizId":"biz-raw",
+                      "parentId":"p-1","fileType":2,"resType":1,"ext":".mkv","ctime":1768888656},
+          "videoResource":[
+            {"info":{"resolution":{"width":1920,"height":1080},"duration":1696,"bitRate":11497130,
+                     "frameRate":23,"videoCodec":"h264","audioCodec":"eac3","videoType":"matroska,webm",
+                     "defaultResolution":true,"resolutionName":"1080P"},"bizId":"biz-1080"},
+            {"info":{"resolution":{"width":1280,"height":720},"duration":1696,"bitRate":3200000,
+                     "videoCodec":"h264","audioCodec":"aac","videoType":"mp4",
+                     "defaultResolution":false,"resolutionName":"720P"},"bizId":"biz-720"}
+          ]
+        }}
+        """
+        let detail = try #require(GuangYaAPIProtocol.parseFileDetailResponse(Data(json.utf8)))
+        #expect(detail.file.fileID == "f-1")
+        #expect(detail.videoResources.count == 2)
+        #expect(detail.videoResources[0].bizID == "biz-1080")
+        #expect(detail.videoResources[0].bitRate == 11_497_130)
+        #expect(detail.videoResources[0].resolutionName == "1080P")
+        #expect(detail.videoResources[0].isDefaultResolution)
+        #expect(detail.videoResources[0].displayLabel == "1080P · 11.5 Mbps")
+        #expect(detail.videoResources[1].bizID == "biz-720")
+        #expect(detail.videoResources[1].displayLabel == "720P · 3.2 Mbps")
     }
 
     @Test("用户信息取 userId 作为账号标识")
@@ -288,14 +377,16 @@ struct GuangYaAPIProtocolTests {
         #expect(start.verificationURLComplete?.contains("user_code=uc-1") == true)
     }
 
-    /// 未授权时服务端回 HTTP 400 + `authorization_pending`,不能当失败。
-    @Test("轮询未授权状态解成 pending")
+    /// 未授权时服务端既可能回 HTTP 400 JSON `authorization_pending`,也可能按开放平台文档 4.4 回纯文本 `authorization_pending`。
+    @Test("轮询未授权状态同时兼容 JSON 与纯文本")
     func deviceCodePendingIsNotAFailure() {
         let json = Data("""
         {"error":"authorization_pending","error_code":4050,
          "error_description":"Precondition Required"}
         """.utf8)
         #expect(CloudDeviceAuthParsing.parseDeviceCodePoll(json) == .pending)
+        #expect(CloudDeviceAuthParsing.parseDeviceCodePoll(Data("authorization_pending\n".utf8)) == .pending)
+        #expect(CloudDeviceAuthParsing.parseDeviceCodePoll(Data("slow_down".utf8)) == .slowDown)
     }
 
     @Test("光鸭走设备码通道,且不需要 client_secret")

@@ -31,9 +31,10 @@ public struct OAuthTokenRequests: Sendable {
     }
 
     public static func quota(for url: URL, clientID: String) -> RequestQuota? {
-        // 115 refresh only carries a token. Do not add an optional keychain
-        // lookup that could change its quota identity while credentials are locked.
-        let account: RequestQuota.Account = url.host?.lowercased() == "passportapi.115.com"
+        // 115 refresh only carries a token. GuangYa enforces egress-IP limits across
+        // device-code and token endpoints, so all GuangYa clients share one IP bucket.
+        let host = url.host?.lowercased()
+        let account: RequestQuota.Account = (host == "passportapi.115.com" || GuangYaAPIProtocol.isGuangYaHost(host))
             ? .anonymous : .init(stableID: clientID)
         return RequestQuota(service: .oauthToken, url: url, account: account)
     }

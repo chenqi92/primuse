@@ -180,11 +180,14 @@ final class CloudRequestScheduler: @unchecked Sendable {
             var endpoint = "requests"
             var interval: TimeInterval = 0
             var concurrency = 6
-            if url.host == "openapi.guangyapan.com" {
+            var cooldown: TimeInterval = 2
+            if GuangYaAPIProtocol.isBusinessAPIHost(url.host) {
                 owner = "guangya-ip"
-                let isList = url.path.hasSuffix(GuangYaAPIProtocol.fileListPath)
-                endpoint = isList ? "file-list" : "business"
-                interval = isList ? GuangYaAPIProtocol.fileListMinimumInterval : GuangYaAPIProtocol.defaultMinimumInterval
+                let bucket = GuangYaAPIProtocol.quotaBucket(for: url)
+                endpoint = bucket.rawValue
+                interval = bucket.minimumInterval
+                concurrency = bucket.maximumConcurrentRequests
+                cooldown = GuangYaAPIProtocol.rateLimitCooldown
             } else if url.host == "pan.baidu.com" {
                 interval = 0.1
             } else if Pan115APIProtocol.isAPIHost(url.host) {
@@ -203,7 +206,7 @@ final class CloudRequestScheduler: @unchecked Sendable {
             let executor = RequestExecutor(policy: .init(
                 minimumInterval: interval, maximumConcurrentRequests: concurrency,
                 maximumAttempts: 5, maximumRetryWait: 8,
-                timeout: 3600, rateLimitStatusCodes: [429], defaultCooldown: 2
+                timeout: 3600, rateLimitStatusCodes: [429], defaultCooldown: cooldown
             ), timing: timing, jitter: jitter)
             executors[key] = executor
             return executor

@@ -265,6 +265,17 @@ public actor CloudDriveStreamResolver: StreamResolver {
         if type == .pan115 {
             try validatePan115Envelope(data, http: http)
         }
+        if type == .guangya, GuangYaAPIProtocol.isBusinessAPIHost(http.url?.host),
+           let envelope = GuangYaAPIProtocol.parseEnvelope(data), !envelope.isSuccess {
+            if GuangYaAPIProtocol.indicatesRateLimited(code: envelope.code) {
+                throw HTTPResponseFailure(statusCode: http.statusCode, body: data,
+                    retryAfter: HTTPResponseFailure.retryDelay(from: http), isRateLimited: true)
+            }
+            if envelope.code == GuangYaAPIProtocol.ResultCode.internalError {
+                throw HTTPResponseFailure(statusCode: http.statusCode, body: data,
+                    retryAfter: HTTPResponseFailure.retryDelay(from: http), isRetryable: true)
+            }
+        }
     }
 
     /// 115 的业务错误是 HTTP 200 + `state:false`:token 失效交给 read 的刷新重试,限流进冷却,
@@ -652,11 +663,18 @@ public actor CloudDriveStreamResolver: StreamResolver {
             req = Self.formRequest(url: URL(string: "https://oauth2.googleapis.com/token")!,
                                    fields: ["grant_type": "refresh_token", "refresh_token": rt, "client_id": cid])
         case .guangya:
-            req = Self.jsonRequest(
-                url: GuangYaAPIProtocol.tokenURL,
-                token: nil,
-                body: ["client_id": cid, "grant_type": "refresh_token", "refresh_token": rt]
+            var guangyaReq = URLRequest(url: GuangYaAPIProtocol.tokenURL)
+            guangyaReq.httpMethod = "POST"
+            for (field, value) in GuangYaAPIProtocol.tokenHeaders(
+                clientID: cid,
+                projectID: GuangYaAPIProtocol.bundledAppConfig()?.projectID
+            ) {
+                guangyaReq.setValue(value, forHTTPHeaderField: field)
+            }
+            guangyaReq.httpBody = try? SafeJSONSerialization.data(
+                withJSONObject: GuangYaAPIProtocol.refreshTokenBody(clientID: cid, refreshToken: rt)
             )
+            req = guangyaReq
         default:
             throw StreamResolveError.unsupportedSourceType(type)
         }
