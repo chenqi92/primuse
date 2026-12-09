@@ -324,25 +324,23 @@ struct ImmersiveStageView<Artwork: View>: View {
         }
     }
 
-    /// 未提供闭包时退回静态数组，与旧的 levels 输入行为一致。
-    /// 动效强度不是「标准」时，频段先按那一档重塑（`ImmersiveMotionIntensity.shaped`）再交给各层。
-    private var spectrumProvider: @MainActor () -> [CGFloat] {
-        let source: @MainActor () -> [CGFloat]
-        if let levelsProvider {
-            source = levelsProvider
-        } else {
-            let snapshot = levels
-            source = { snapshot }
-        }
-        return shapedByIntensity(source)
+    private var rawSpectrumProvider: @MainActor () -> [CGFloat] {
+        if let levelsProvider { return levelsProvider }
+        let snapshot = levels
+        return { snapshot }
     }
 
-    /// TimelineView 定节奏的层读这一份：读观察的那份，每发布一次频谱就在时间表之外多画一遍，
-    /// 帧率档位管不住（神经共鸣在电视 60 帧档因此只有 35 帧左右）。靠发布驱动重画的层（频谱环、能量光晕、
-    /// 天际线、脉动封面）没有时间表，照旧读 `spectrumProvider`。
+    private var spectrumProvider: @MainActor () -> [CGFloat] {
+        shapedByIntensity(rawSpectrumProvider)
+    }
+
+    /// 节拍检测与神经/物理模拟层直接读取未经强度曲线压缩的非观察频谱，避免高强度档把瞬态余量压扁。
+    private var unshapedScheduledSpectrumProvider: @MainActor () -> [CGFloat] {
+        scheduledLevelsProvider ?? rawSpectrumProvider
+    }
+
     private var scheduledSpectrumProvider: @MainActor () -> [CGFloat] {
-        guard let scheduledLevelsProvider else { return spectrumProvider }
-        return shapedByIntensity(scheduledLevelsProvider)
+        shapedByIntensity(unshapedScheduledSpectrumProvider)
     }
 
     private func shapedByIntensity(
@@ -738,7 +736,7 @@ struct ImmersiveStageView<Artwork: View>: View {
 
     private func chladniPlate(side: CGFloat) -> some View {
         ImmersiveChladniPlate(
-            levelsProvider: scheduledSpectrumProvider,
+            levelsProvider: unshapedScheduledSpectrumProvider,
             palette: palette,
             isAnimating: sceneIsAnimating,
             songKey: "\(track.title)\u{1F}\(track.artist)\u{1F}\(track.album)",
@@ -758,7 +756,7 @@ struct ImmersiveStageView<Artwork: View>: View {
 
         return ZStack {
             ImmersiveFireflyMeadow(
-                levelsProvider: scheduledSpectrumProvider,
+                levelsProvider: unshapedScheduledSpectrumProvider,
                 palette: palette,
                 isAnimating: sceneIsAnimating,
                 count: metrics.layout == .wide ? 360 : 220,
@@ -842,7 +840,7 @@ struct ImmersiveStageView<Artwork: View>: View {
                 endRadius: halfWidth * 0.9
             )
             ImmersiveFlyBrain(
-                levelsProvider: scheduledSpectrumProvider,
+                levelsProvider: unshapedScheduledSpectrumProvider,
                 palette: palette,
                 isAnimating: sceneIsAnimating,
                 center: center,
@@ -950,7 +948,7 @@ struct ImmersiveStageView<Artwork: View>: View {
             for: track,
             fixedScene: ImmersiveKineticScenePreference.fixedScene(storedValue: kineticSceneRawValue)
         )
-        director.levelsProvider = scheduledSpectrumProvider
+        director.levelsProvider = unshapedScheduledSpectrumProvider
         let clock = playbackTime
         let elapsed = track.elapsed
         director.playbackTime = { clock?() ?? elapsed }
@@ -1517,7 +1515,7 @@ struct ImmersiveStageView<Artwork: View>: View {
             hasLyrics: hasStageLyrics,
             isAnimating: sceneIsAnimating,
             isResting: isResting,
-            levelsProvider: scheduledSpectrumProvider,
+            levelsProvider: unshapedScheduledSpectrumProvider,
             lyrics: { fonts, width in albumFlowLyrics(fonts: fonts, width: width) },
             artwork: artwork
         )
@@ -1539,7 +1537,7 @@ struct ImmersiveStageView<Artwork: View>: View {
         if levelsProvider == nil {
             theaterLevels = { [] }
         } else {
-            theaterLevels = scheduledSpectrumProvider
+            theaterLevels = unshapedScheduledSpectrumProvider
         }
         return ImmersiveWatercolorTheaterScene(
             metrics: metrics,
@@ -2001,7 +1999,8 @@ struct ImmersiveStageView<Artwork: View>: View {
                     ? min(metrics.size.height * 0.40, metrics.size.width * 0.28)
                     : min(metrics.size.height * 0.34, metrics.size.width * 0.22))
                 : min(metrics.size.height * 0.40, metrics.size.width * 0.26))
-        let barHeight = min(max(1, horizonY - topInset), metrics.size.height * (metrics.isPortrait ? 0.34 : 0.42) * CGFloat(motionIntensity.barSpanScale))
+        let baseBarRatio: CGFloat = metrics.isPortrait ? 0.34 : 0.42
+        let barHeight = min(max(1, horizonY - topInset), metrics.size.height * baseBarRatio * CGFloat(motionIntensity.barSpanScale))
         let textRegionTop = topInset
         let textRegionHeight = max(1, horizonY - side - metrics.s(16) - textRegionTop)
         let textWidth = metrics.isPortrait ? nil : metrics.size.width * 0.64

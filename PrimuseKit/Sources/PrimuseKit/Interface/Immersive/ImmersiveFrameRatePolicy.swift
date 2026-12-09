@@ -622,3 +622,57 @@ public enum ImmersiveSpectrumDynamics {
     }
 }
 
+/// 「水彩绘本」封面随节拍弹跳的连续二阶弹簧：新鼓点只叠加瞬时速度冲量，不重置相位，
+/// 高速连击（DnB / Glitch-Hop）时位移连续叠加而不会瞬移跳帧。
+public struct ImmersiveWatercolorBounceSpring: Equatable, Sendable {
+    public private(set) var squash: Double = 0
+    public private(set) var hop: Double = 0
+    private var squashVelocity: Double = 0
+    private var hopVelocity: Double = 0
+
+    public init() {}
+
+    public mutating func reset() {
+        squash = 0
+        hop = 0
+        squashVelocity = 0
+        hopVelocity = 0
+    }
+
+    /// 注入一次节拍冲量（`strength` 0…1，`amplitude` 来自动效强度档位）。
+    public mutating func kick(strength: Double, amplitude: Double = 1.0) {
+        let clamped = min(max(strength.isFinite ? strength : 0, 0), 1)
+        guard clamped > 0 else { return }
+        let scale = min(max(amplitude.isFinite ? amplitude : 1, 0.5), 1.6)
+        let drive = (0.35 + 0.65 * clamped) * scale
+        // 先向下压扁，靠欠阻尼弹簧自然回弹拉长并腾空，避免连击时速度无界累加。
+        squashVelocity = max(squashVelocity - 2.2 * drive, -3.4)
+        hopVelocity = min(hopVelocity + 0.78 * drive, 1.35)
+    }
+
+    /// 推进 `dt` 秒（自动做小步细分，保证 12…120 fps 下阻尼与振幅一致）。
+    public mutating func step(dt rawDT: TimeInterval) {
+        let dt = min(max(rawDT.isFinite ? rawDT : 0, 0), 0.12)
+        guard dt > 0 else { return }
+        let maxStep = 1.0 / 120.0
+        let count = max(1, Int((dt / maxStep).rounded(.up)))
+        let sub = dt / Double(count)
+        for _ in 0..<count {
+            let squashAcc = -360.0 * squash - 15.0 * squashVelocity
+            squashVelocity += squashAcc * sub
+            squash = min(max(squash + squashVelocity * sub, -0.14), 0.14)
+
+            let hopAcc = -260.0 * hop - 14.0 * hopVelocity
+            hopVelocity += hopAcc * sub
+            hop = min(max(hop + hopVelocity * sub, -0.015), 0.065)
+        }
+        if abs(squash) < 1e-4, abs(squashVelocity) < 1e-3 {
+            squash = 0
+            squashVelocity = 0
+        }
+        if abs(hop) < 1e-4, abs(hopVelocity) < 1e-3 {
+            hop = 0
+            hopVelocity = 0
+        }
+    }
+}

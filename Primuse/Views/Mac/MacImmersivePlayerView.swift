@@ -527,21 +527,16 @@ struct MacImmersivePlayerView: View {
             nextLyric: nextLyric,
             lyricsWritingDirection: LyricWritingDirectionPolicy.resolve(in: lyrics),
             levelsProvider: { spectrumLevels },
+            scheduledLevelsProvider: { scheduledSpectrumLevels },
             galleryArtworkCount: gallerySongs.count,
             galleryArtwork: { index, side in
                 guard gallerySongs.indices.contains(index) else { return AnyView(Color.clear) }
                 let song = gallerySongs[index]
                 return AnyView(
                     CachedArtworkView(
-                        coverRef: song.coverArtFileName,
-                        songID: song.id,
-                        size: min(side, 320),
-                        cornerRadius: 0,
-                        sourceID: song.sourceID,
-                        filePath: song.filePath,
-                        fileFormat: song.fileFormat,
-                        showsPlaceholder: false,
-                        fillsProposedSize: true
+                        coverRef: song.coverArtFileName, songID: song.id, size: min(side, 320), cornerRadius: 0,
+                        sourceID: song.sourceID, filePath: song.filePath, fileFormat: song.fileFormat,
+                        showsPlaceholder: false, fillsProposedSize: true
                     )
                     .frame(width: side, height: side)
                 )
@@ -567,16 +562,11 @@ struct MacImmersivePlayerView: View {
             flowItemID: { flowNeighbors.itemID(at: $0) },
             flowCardInfo: { offset in
                 guard let song = offset == 0 ? player.currentSong : flowNeighbors.song(at: offset) else { return nil }
-                return ImmersiveAlbumFlowCardInfo(
-                    title: albumFlowTitle(for: song),
-                    tint: coverTintProvider.palette(forSongID: song.id)?.primary,
-                    coverKey: song.coverArtFileName ?? song.albumID ?? song.albumTitle
-                )
+                return ImmersiveAlbumFlowCardInfo(title: albumFlowTitle(for: song),
+                                                  tint: coverTintProvider.palette(forSongID: song.id)?.primary,
+                                                  coverKey: song.coverArtFileName ?? song.albumID ?? song.albumTitle)
             },
-            flowCardSubtitle: { offset in
-                guard let song = flowNeighbors.song(at: offset) else { return "" }
-                return albumFlowSubtitle(for: song)
-            },
+            flowCardSubtitle: { flowNeighbors.song(at: $0).map(albumFlowSubtitle(for:)) ?? "" },
             flowShift: flowBrowser.position,
             flowSettle: flowBrowser.settle,
             flowQueueLift: flowBrowser.queueLift,
@@ -1622,6 +1612,16 @@ struct MacImmersivePlayerView: View {
         #endif
         guard visualActivityPolicy.shouldRunVisualizer else { return [] }
         return visualizer.bandLevels.map { min(max(CGFloat($0), 0), 1) }
+    }
+
+    private var scheduledSpectrumLevels: [CGFloat] {
+        #if DEBUG
+        if usesDemoEvidenceContent, ImmersiveEvidenceClock.isRunning {
+            return ImmersiveDemoStage.beatLevels(at: ImmersiveEvidenceClock.now)
+        }
+        #endif
+        guard visualActivityPolicy.shouldRunVisualizer else { return [] }
+        return visualizer.latestBandLevels.map { min(max(CGFloat($0), 0), 1) }
     }
 
     // 真实歌曲缺标签时空着或退回文件名，不拿演示艺人、专辑顶上（那套只给设置里的预览和取证用）。

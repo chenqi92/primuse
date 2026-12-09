@@ -115,29 +115,42 @@ struct ImmersiveDynamicRange: Sendable {
     }
 }
 
-/// 一段频率上的起音：正向变化量高过最近一段的均值加 1.4 个标准差就算一次。
+/// 一段频率上的起音：快慢包络差高过最近一段的均值加自适应标准差，且回落重装后才触发下一次。
 struct ImmersiveOnsetDetector: Sendable {
     let refractory: TimeInterval
     private var mean = 0.0
     private var variance = 0.0
     private var lastOnset = -Double.infinity
+    private var armed = true
 
     init(refractory: TimeInterval) {
         self.refractory = refractory
     }
 
+    mutating func reset() {
+        lastOnset = -.infinity
+        armed = true
+    }
+
     /// 返回这一帧的起音力度（0 是没有）。
     mutating func update(flux: Double, at time: TimeInterval, dt: TimeInterval, audible: Bool) -> Double {
         let deviation = variance.squareRoot()
-        let threshold = mean + 1.4 * deviation + 0.012
-        var strength = 0.0
-        if flux > threshold, audible, time - lastOnset >= refractory {
-            strength = min(max((flux - mean) / (3 * deviation + 0.03), 0.15), 1)
-            lastOnset = time
+        let threshold = mean + 1.15 * deviation + 0.014
+        if !armed, flux <= mean + 0.55 * deviation + 0.008 {
+            armed = true
         }
-        let follow = 1 - ImmersiveBeatTracker.decay(dt, halfLife: 1.0)
-        mean += (flux - mean) * follow
-        variance += ((flux - mean) * (flux - mean) - variance) * follow
+        var strength = 0.0
+        if flux > threshold, audible, time - lastOnset >= refractory,
+           armed || time - lastOnset >= refractory * 2.2 {
+            strength = min(max((flux - mean) / (2.6 * deviation + 0.035), 0.18), 1)
+            lastOnset = time
+            armed = false
+        }
+        // 大峰值限幅后再更新底噪统计，避免一记重拍把阈值顶高导致接下来漏掉一两拍。
+        let capped = min(flux, threshold * 1.35)
+        let follow = 1 - ImmersiveBeatTracker.decay(dt, halfLife: 0.85)
+        mean += (capped - mean) * follow
+        variance += ((capped - mean) * (capped - mean) - variance) * follow
         return strength
     }
 }
@@ -147,40 +160,59 @@ struct ImmersiveOnsetDetector: Sendable {
 public struct ImmersiveBeatTracker: Sendable {
     public static let restingCentroid = 0.35
 
-    /// 两个鼓点之间至少隔这么久，免得一记重拍的上升沿被数成两拍。
-    static let refractoryInterval: TimeInterval = 0.2
+    /// 两个鼓点之间的最短不应期（配合回谷重装，既挡住单次上升沿双触发，也放行 174+ BPM DnB 与 Glitch-Hop 切分双踩）。
+    static let refractoryInterval: TimeInterval = 0.115
+    /// 同一时刻（或不足 4 ms 的同帧重复重绘）不重复推进内部包络，避免把刚到的瞬态吞掉。
+    public static let minimumStepInterval: TimeInterval = 0.004
     /// 低于这个整体能量（几乎静音）不找鼓点。
-    static let silenceFloor = 0.04
+    static let silenceFloor = 0.035
     /// 只拿最近这些拍算拍速。
-    static let onsetMemory = 10
+    static let onsetMemory = 12
     /// 折算拍间隔的那个八度：0.385…0.77 秒，也就是每分钟 78…156 拍。
     static let foldedIntervalRange = 0.385..<0.77
 
     private var lastTime: TimeInterval?
-    private var previousLevels: [Double] = []
+    /// 追踪持续伴奏（合成器铺底、Reese 贝斯）的慢攻快放基线包络：持续音被减掉，鼓与军鼓瞬态凸显出来，且对 24…120 fps 帧率不敏感。
+    private var trailLevels: [Double] = []
     private var fluxMean = 0.0
     private var fluxVariance = 0.0
     private var lastBeatTime = -Double.infinity
+    private var beatArmed = true
     private var onsets: [TimeInterval] = []
     private var centroid = restingCentroid
     private var pulse = 0.0
-    private var midOnsets = ImmersiveOnsetDetector(refractory: 0.14)
-    private var highOnsets = ImmersiveOnsetDetector(refractory: 0.1)
+    private var lowOnsets = ImmersiveOnsetDetector(refractory: 0.115)
+    private var midOnsets = ImmersiveOnsetDetector(refractory: 0.105)
+    private var highOnsets = ImmersiveOnsetDetector(refractory: 0.085)
     private var loudness = ImmersiveDynamicRange()
     private var registerLoudness = Array(repeating: ImmersiveDynamicRange(), count: 3)
     private var centroidMean = restingCentroid
     private var centroidVariance = 0.0
     private var centroidPrimed = false
+    private var cachedFeatures = ImmersiveAudioFeatures()
 
     public init() {}
 
     public mutating func update(levels: [Double], at time: TimeInterval) -> ImmersiveAudioFeatures {
+        if let previousTime = lastTime {
+            let rawElapsed = time - previousTime
+            if rawElapsed >= 0, rawElapsed < Self.minimumStepInterval {
+                var repeated = cachedFeatures
+                repeated.beat = 0
+                repeated.onsets = [0, 0, 0]
+                return repeated
+            }
+        }
         let elapsed = lastTime.map { time - $0 } ?? 0
         lastTime = time
         // 暂停、切后台回来时间会跳一大截：旧的拍子已经不算数了。
         if elapsed > 1.5 || elapsed < 0 {
             onsets.removeAll()
-            previousLevels.removeAll()
+            trailLevels.removeAll()
+            beatArmed = true
+            lowOnsets.reset()
+            midOnsets.reset()
+            highOnsets.reset()
         }
         // 停了半分钟以上多半已经换了歌：按新的起伏重新展开。
         if elapsed > 30 {
@@ -193,17 +225,20 @@ public struct ImmersiveBeatTracker: Sendable {
         var features = ImmersiveAudioFeatures()
         let clamped = levels.map { min(max($0.isFinite ? $0 : 0, 0), 1) }
         guard !clamped.isEmpty else {
-            pulse *= Self.decay(dt, halfLife: 0.2)
-            previousLevels.removeAll()
+            pulse *= Self.decay(dt, halfLife: 0.18)
+            trailLevels.removeAll()
             features.pulse = pulse
             features.centroid = centroid
+            cachedFeatures = features
             return features
         }
 
         let count = clamped.count
         let energy = clamped.reduce(0, +) / Double(count)
-        let lowCount = max(1, min(count, max(2, count / 6)))
-        let bass = clamped.prefix(lowCount).reduce(0, +) / Double(lowCount)
+        let lowRange = ImmersiveAudioRegister.range(.low, count: count)
+        let midRange = ImmersiveAudioRegister.range(.mid, count: count)
+        let highRange = ImmersiveAudioRegister.range(.high, count: count)
+        let bass = lowRange.isEmpty ? energy : clamped[lowRange].reduce(0, +) / Double(lowRange.count)
         features.energy = energy
         features.bass = bass
 
@@ -239,52 +274,93 @@ public struct ImmersiveBeatTracker: Sendable {
                 .update(level, dt: dt, audible: audible)
         }
 
-        // 鼓点：低三分之一频段的正向变化量，高过最近一段的均值加 1.4 个标准差。
-        var flux = 0.0
+        // 瞬态提取：对比当前电平与「慢升快降」伴奏基线，滤除持续高能合成器与侧链慢回弹，同时在 24…120 fps 下保持同一量级。
+        var beatFlux = 0.0
         var registerFlux = [0.0, 0.0, 0.0]
-        if previousLevels.count == count {
-            let fluxCount = max(1, count / 3)
-            for index in 0..<fluxCount {
-                let rise = clamped[index] - previousLevels[index]
-                if rise > 0 { flux += rise * (index < lowCount ? 1.5 : 1) }
-            }
-            flux /= Double(fluxCount)
-            for register in [ImmersiveAudioRegister.mid, .high] {
-                let range = ImmersiveAudioRegister.range(register, count: count)
-                guard !range.isEmpty else { continue }
-                var rise = 0.0
-                for index in range where clamped[index] > previousLevels[index] {
-                    rise += clamped[index] - previousLevels[index]
+        if trailLevels.count == count {
+            let effectiveDT = dt > 0 ? dt : 1.0 / 30.0
+            let riseFollow = 1 - Self.decay(effectiveDT, halfLife: 0.095)
+            let fallFollow = 1 - Self.decay(effectiveDT, halfLife: 0.030)
+
+            var lowSum = 0.0
+            var midSum = 0.0
+            var highSum = 0.0
+            let punchEnd = max(lowRange.upperBound + 1, min(midRange.upperBound, count / 2))
+            let punchRange = lowRange.upperBound..<punchEnd
+            var punchSum = 0.0
+            var punchActive = 0
+
+            for index in 0..<count {
+                let current = clamped[index]
+                let baseline = trailLevels[index]
+                let excess = max(0, current - baseline)
+                if lowRange.contains(index) {
+                    lowSum += excess
+                } else if midRange.contains(index) {
+                    midSum += excess
+                    if punchRange.contains(index) {
+                        punchSum += excess
+                        if excess > 0.024 { punchActive += 1 }
+                    }
+                } else if highRange.contains(index) {
+                    highSum += excess
                 }
-                registerFlux[register.rawValue] = rise / Double(range.count)
+                let follow = current >= baseline ? riseFollow : fallFollow
+                trailLevels[index] = baseline + (current - baseline) * follow
             }
+
+            let lowFlux = lowRange.isEmpty ? 0 : lowSum / Double(lowRange.count)
+            let midFlux = midRange.isEmpty ? 0 : midSum / Double(midRange.count)
+            let highFlux = highRange.isEmpty ? 0 : highSum / Double(highRange.count)
+            registerFlux = [lowFlux, midFlux, highFlux]
+
+            // 鼓点融合底鼓（low）与军鼓击打（punch 宽频瞬态 + 高频脆响）；纯镲片（punch == 0）不会误触发重拍。
+            let punchFlux = punchRange.isEmpty ? 0 : punchSum / Double(punchRange.count)
+            let punchSpread = punchRange.isEmpty ? 0 : Double(punchActive) / Double(punchRange.count)
+            let snareFlux = punchFlux * (0.45 + 0.55 * punchSpread) + min(punchFlux, highFlux) * 0.45
+            beatFlux = lowFlux * 1.25 + snareFlux * 0.85
+        } else {
+            trailLevels = clamped
         }
-        previousLevels = clamped
+
+        let effectiveStep = dt > 0 ? dt : 1.0 / 30.0
+        features.onsets[ImmersiveAudioRegister.low.rawValue] = lowOnsets.update(
+            flux: registerFlux[ImmersiveAudioRegister.low.rawValue], at: time, dt: effectiveStep, audible: audible
+        )
         features.onsets[ImmersiveAudioRegister.mid.rawValue] = midOnsets.update(
-            flux: registerFlux[ImmersiveAudioRegister.mid.rawValue], at: time, dt: dt, audible: audible
+            flux: registerFlux[ImmersiveAudioRegister.mid.rawValue], at: time, dt: effectiveStep, audible: audible
         )
         features.onsets[ImmersiveAudioRegister.high.rawValue] = highOnsets.update(
-            flux: registerFlux[ImmersiveAudioRegister.high.rawValue], at: time, dt: dt, audible: audible
+            flux: registerFlux[ImmersiveAudioRegister.high.rawValue], at: time, dt: effectiveStep, audible: audible
         )
 
         let deviation = fluxVariance.squareRoot()
-        let threshold = fluxMean + 1.4 * deviation + 0.012
-        if flux > threshold,
-           energy > Self.silenceFloor,
-           time - lastBeatTime >= Self.refractoryInterval {
-            let strength = min(max((flux - fluxMean) / (3 * deviation + 0.03), 0.15), 1)
+        let threshold = fluxMean + 1.12 * deviation + 0.015
+        if !beatArmed, beatFlux <= fluxMean + 0.55 * deviation + 0.008 {
+            beatArmed = true
+        }
+        if beatFlux > threshold,
+           audible,
+           time - lastBeatTime >= Self.refractoryInterval,
+           beatArmed || time - lastBeatTime >= Self.refractoryInterval * 2.2 {
+            let strength = min(max((beatFlux - fluxMean) / (2.6 * deviation + 0.035), 0.18), 1)
             features.beat = strength
             lastBeatTime = time
+            beatArmed = false
             onsets.append(time)
             if onsets.count > Self.onsetMemory { onsets.removeFirst(onsets.count - Self.onsetMemory) }
             pulse = max(pulse, strength)
-            features.onsets[ImmersiveAudioRegister.low.rawValue] = strength
+            if features.onsets[ImmersiveAudioRegister.low.rawValue] == 0,
+               registerFlux[ImmersiveAudioRegister.low.rawValue] > 0.02 {
+                features.onsets[ImmersiveAudioRegister.low.rawValue] = strength * 0.75
+            }
         }
-        let follow = 1 - Self.decay(dt, halfLife: 1.0)
-        fluxMean += (flux - fluxMean) * follow
-        fluxVariance += ((flux - fluxMean) * (flux - fluxMean) - fluxVariance) * follow
+        let cappedBeatFlux = min(beatFlux, threshold * 1.35)
+        let follow = 1 - Self.decay(effectiveStep, halfLife: 0.85)
+        fluxMean += (cappedBeatFlux - fluxMean) * follow
+        fluxVariance += ((cappedBeatFlux - fluxMean) * (cappedBeatFlux - fluxMean) - fluxVariance) * follow
 
-        if features.beat == 0 { pulse *= Self.decay(dt, halfLife: 0.2) }
+        if features.beat == 0 { pulse *= Self.decay(dt, halfLife: 0.16) }
         features.pulse = pulse
 
         // 太久没拍子就不再报拍速。
@@ -292,26 +368,96 @@ public struct ImmersiveBeatTracker: Sendable {
         let tempo = Self.tempo(onsets: onsets)
         features.beatsPerSecond = tempo.map { 1 / $0.interval }
         features.steadiness = tempo?.steadiness ?? 0
+        cachedFeatures = features
         return features
     }
 
-    /// 把相邻鼓点的间隔折进同一个八度后取中位数；整齐度看偏离中位数的平均幅度。
+    /// 用多跳配对间隔折进同一八度做核密度聚类：既兼容稳拍 4/4，又能在 DnB 两步拍（1、2、3.5、4）与 Glitch-Hop 切分音里滤掉附点伪拍速。
     static func tempo(onsets: [TimeInterval]) -> (interval: Double, steadiness: Double)? {
         guard onsets.count >= 4 else { return nil }
-        var folded: [Double] = []
-        for index in 1..<onsets.count {
-            var interval = onsets[index] - onsets[index - 1]
-            guard interval > 0.12, interval < 2.4 else { continue }
-            while interval < foldedIntervalRange.lowerBound { interval *= 2 }
-            while interval >= foldedIntervalRange.upperBound { interval /= 2 }
-            folded.append(interval)
+        var folded: [(value: Double, weight: Double)] = []
+        for start in 0..<onsets.count {
+            let limit = min(onsets.count - 1, start + 6)
+            guard start + 1 <= limit else { continue }
+            for end in (start + 1)...limit {
+                let rawInterval = onsets[end] - onsets[start]
+                guard rawInterval > 0.12, rawInterval < 3.2 else { continue }
+                var interval = rawInterval
+                var folds = 0
+                while interval < foldedIntervalRange.lowerBound {
+                    interval *= 2
+                    folds += 1
+                }
+                while interval >= foldedIntervalRange.upperBound {
+                    interval *= 0.5
+                }
+                // 半拍/四分拍往上翻倍会把 30fps 离散帧抖动同步放大 2–4 倍；跨 1–4 拍的整拍对相对抖动最小，赋予更高权重。
+                let jitterPenalty = folds >= 2 ? 0.35 : (folds == 1 ? 0.75 : 1.0)
+                let hopWeight = 1.0 / Double(1 + (end - start - 1) / 2)
+                folded.append((interval, jitterPenalty * hopWeight))
+            }
         }
         guard folded.count >= 3 else { return nil }
-        let sorted = folded.sorted()
-        let median = sorted[sorted.count / 2]
-        let spread = folded.reduce(0) { $0 + abs($1 - median) } / Double(folded.count)
-        let steadiness = min(max(1 - spread / median * 5, 0), 1)
-        return (median, steadiness)
+
+        var bestCenter = folded[0].value
+        var bestScore = -1.0
+        for candidate in folded {
+            let center = candidate.value
+            let bandwidth = center * 0.085
+            var score = 0.0
+            for item in folded {
+                let direct = abs(item.value - center)
+                let wrapped = min(abs(item.value * 2 - center), abs(item.value - center * 2))
+                let distance = min(direct, wrapped)
+                if distance < bandwidth {
+                    score += item.weight * (1 - distance / bandwidth)
+                }
+            }
+            if score > bestScore {
+                bestScore = score
+                bestCenter = center
+            }
+        }
+
+        let tolerance = bestCenter * 0.10
+        let harmonicCenter = bestCenter * 0.75
+        let harmonicTolerance = bestCenter * 0.06
+        var weightedSum = 0.0
+        var periodWeight = 0.0
+        var steadinessWeight = 0.0
+        var totalWeight = 0.0
+        var relativeSpreadSum = 0.0
+        for item in folded {
+            totalWeight += item.weight
+            var aligned = item.value
+            if abs(aligned * 2 - bestCenter) < abs(aligned - bestCenter) {
+                aligned *= 2
+            } else if abs(aligned * 0.5 - bestCenter) < abs(aligned - bestCenter) {
+                aligned *= 0.5
+            }
+            let distance = abs(aligned - bestCenter)
+            let harmonicDistance = abs(aligned - harmonicCenter)
+            if distance <= tolerance {
+                weightedSum += aligned * item.weight
+                periodWeight += item.weight
+                steadinessWeight += item.weight
+                relativeSpreadSum += (distance / bestCenter) * item.weight
+            } else if harmonicDistance <= harmonicTolerance {
+                // 3 拍跨跳与 1.5 拍两步切分经八度折叠后都落在 0.75 * bestCenter：计入稳态置信度，但不拉偏主周期均值。
+                let credit = item.weight * 0.75
+                steadinessWeight += credit
+                relativeSpreadSum += (harmonicDistance / harmonicCenter) * credit
+            }
+        }
+        guard periodWeight > 0, steadinessWeight > 0, totalWeight > 0 else { return nil }
+        var period = weightedSum / periodWeight
+        while period < foldedIntervalRange.lowerBound { period *= 2 }
+        while period >= foldedIntervalRange.upperBound { period *= 0.5 }
+        let inlierShare = steadinessWeight / totalWeight
+        let shareScore = min(max((inlierShare - 0.34) / 0.38, 0), 1)
+        let meanRelativeSpread = relativeSpreadSum / steadinessWeight
+        let tightness = min(max(1 - meanRelativeSpread * 4.2, 0), 1)
+        return (period, min(max(shareScore * tightness, 0), 1))
     }
 
     /// 经过 `dt` 秒后剩下的比例。

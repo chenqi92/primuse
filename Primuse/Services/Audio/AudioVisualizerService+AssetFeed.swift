@@ -116,7 +116,10 @@ extension AudioVisualizerService {
                         let currentPulse = bass == nil ? nil : pulse
                         await MainActor.run { [weak self] in
                             guard let self, self.pollGeneration == generation else { return }
-                            if let levels { self.bandLevels = levels }
+                            if let levels {
+                                self.latestBandLevels = levels
+                                self.bandLevels = levels
+                            }
                             if let currentPulse { self.bassPulse = currentPulse }
                         }
                     }

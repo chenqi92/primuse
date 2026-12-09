@@ -513,20 +513,15 @@ struct ImmersivePlayerView: View {
             nextLyric: nextLyricText,
             lyricsWritingDirection: lyricsWritingDirection,
             levelsProvider: { spectrumLevels },
+            scheduledLevelsProvider: { scheduledSpectrumLevels },
             galleryArtworkCount: gallerySongs.count,
             galleryArtwork: { index, side in
                 guard gallerySongs.indices.contains(index) else { return AnyView(Color.clear) }
                 let song = gallerySongs[index]
                 return AnyView(
                     CachedArtworkView(
-                        coverRef: song.coverArtFileName,
-                        songID: song.id,
-                        size: side,
-                        cornerRadius: 0,
-                        sourceID: song.sourceID,
-                        filePath: song.filePath,
-                        fileFormat: song.fileFormat,
-                        showsPlaceholder: false
+                        coverRef: song.coverArtFileName, songID: song.id, size: side, cornerRadius: 0,
+                        sourceID: song.sourceID, filePath: song.filePath, fileFormat: song.fileFormat, showsPlaceholder: false
                     )
                     .frame(width: side, height: side)
                 )
@@ -1544,6 +1539,11 @@ struct ImmersivePlayerView: View {
     private var spectrumLevels: [CGFloat] {
         guard visualActivityPolicy.shouldRunVisualizer else { return [] }
         return visualizer.bandLevels.map { min(max(CGFloat($0), 0), 1) }
+    }
+
+    private var scheduledSpectrumLevels: [CGFloat] {
+        guard visualActivityPolicy.shouldRunVisualizer else { return [] }
+        return visualizer.latestBandLevels.map { min(max(CGFloat($0), 0), 1) }
     }
 
     // 真实歌曲缺标签时空着或退回文件名，不拿演示艺人、专辑顶上（那套只给设置里的预览用）。

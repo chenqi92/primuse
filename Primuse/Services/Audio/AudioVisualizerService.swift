@@ -13,6 +13,8 @@ final class AudioVisualizerService {
     var bandLevels: [Float] = Array(repeating: 0, count: 32)
     var bassPulse = PlayerBackdropBassPulse()
 
+    /// 供 `TimelineView` 定节奏的模拟层按帧拉取，不触发 `@Observable` 视图额外重算（避免 `dt == 0` 吞掉节拍瞬态）。
+    @ObservationIgnored var latestBandLevels: [Float] = Array(repeating: 0, count: 32)
     @ObservationIgnored weak var engine: AVAudioEngine?
     @ObservationIgnored weak var tappedNode: AVAudioNode?
     @ObservationIgnored var ring: SpectrumSampleRing?
@@ -182,7 +184,10 @@ extension AudioVisualizerService {
                 let currentPulse = bass == nil ? nil : pulse
                 await MainActor.run { [weak self] in
                     guard let self, self.pollGeneration == generation else { return }
-                    if let levels { self.bandLevels = levels }
+                    if let levels {
+                        self.latestBandLevels = levels
+                        self.bandLevels = levels
+                    }
                     if let currentPulse { self.bassPulse = currentPulse }
                 }
             }
@@ -203,7 +208,9 @@ extension AudioVisualizerService {
         assetPositionProvider = nil
         assetFailureHandler = nil
         bassPulse = PlayerBackdropBassPulse()
-        bandLevels = Array(repeating: 0, count: Self.bandCount)
+        let empty = Array(repeating: Float(0), count: Self.bandCount)
+        latestBandLevels = empty
+        bandLevels = empty
     }
 }
 
