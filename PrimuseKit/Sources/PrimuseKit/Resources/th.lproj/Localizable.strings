@@ -631,6 +631,7 @@
 "send_to_tv_credential_password" = "รหัสผ่าน";
 "send_to_tv_error_cancelled" = "การโอนถูกยกเลิก";
 "send_to_tv_error_cloud_conflict" = "บันทึกคลังเพลง CloudKit เปลี่ยนแปลงบนอุปกรณ์อื่นและยังคงขัดแย้งกันหลังจากลองอีกครั้ง";
+"send_to_tv_error_cloud_quota" = "พื้นที่จัดเก็บข้อมูล iCloud เต็ม จึงไม่สามารถส่งผ่าน iCloud ได้ โปรดเพิ่มพื้นที่ว่างใน iCloud หรือสแกนคิวอาร์โค้ดในหน้าแหล่งที่มาบน Apple TV เพื่อส่งผ่านเครือข่ายภายใน";
 "send_to_tv_error_cloud_schema" = "ช่องทางการถ่ายโอน iCloud ไม่ได้เปิดใช้งานในรุ่นนี้ (เซิร์ฟเวอร์หายไป “%@”) ดังนั้นการลองอีกครั้งจะไม่ช่วยอะไร ใช้การโอนโดยตรงด้วยรหัส QR บนหน้าจอแหล่งที่มาของเพลง Apple TV แทน";
 "send_to_tv_error_cloud_unavailable" = "CloudKit ไม่พร้อมใช้งาน ตรวจสอบการลงชื่อเข้าใช้ iCloud iCloud ซิงค์ และการเข้าถึง iCloud ของแอป";
 "send_to_tv_error_cloud_upload" = "CloudKit การอัปโหลดคลังเพลงล้มเหลว: %@";
@@ -891,6 +892,7 @@
 "send_to_tv_step_sources" = "แหล่งเพลงและข้อมูลการลงชื่อเข้าใช้";
 "send_to_tv_step_library" = "คลังเพลง";
 "send_to_tv_step_artwork" = "ภาพปก";
+"send_to_tv_step_settings" = "การตั้งค่า";
 "send_to_tv_step_everything" = "คลังเพลง แหล่งเพลง และข้อมูลการลงชื่อเข้าใช้";
 "send_to_tv_progress_waiting" = "กำลังรอ";
 "send_to_tv_progress_done" = "เสร็จแล้ว";

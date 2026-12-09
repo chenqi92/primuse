@@ -195,17 +195,28 @@ extension LibrarySnapshotSync {
             } else {
                 localSourceData = nil
             }
+            let keepsExistingSources = !fromCloud && payload.keepsExistingSources == true
             guard let libraryGz = payload.libraryGz,
-                  let sourcesGz = payload.sourcesGz,
-                  let incomingRaw = Self.gunzipToMappedData(libraryGz, maxOutputBytes: Self.maxLibraryRawBytes),
-                  let sourceData = Self.gunzip(sourcesGz, maxOutputBytes: Self.maxSourcesRawBytes),
-                  let merged = mergeSourcesJSON(
-                      localData: localSourceData,
-                      incomingData: sourceData,
-                      pinnedLocalSourceIDs: Self.deviceSettings(in: root).optedOutSourceIDs
-                  ) else { return nil }
-
-            let knownSourceIDs = Set(try decoder.decode([MusicSource].self, from: merged.data).map(\.id))
+                  let incomingRaw = Self.gunzipToMappedData(libraryGz, maxOutputBytes: Self.maxLibraryRawBytes) else {
+                return nil
+            }
+            let mergedSourcesData: Data?
+            let knownSourceIDs: Set<String>
+            if keepsExistingSources {
+                mergedSourcesData = nil
+                let existingSources = try localSourceData.map { try decoder.decode([MusicSource].self, from: $0) } ?? []
+                knownSourceIDs = Set(existingSources.map(\.id))
+            } else {
+                guard let sourcesGz = payload.sourcesGz,
+                      let sourceData = Self.gunzip(sourcesGz, maxOutputBytes: Self.maxSourcesRawBytes),
+                      let merged = mergeSourcesJSON(
+                          localData: localSourceData,
+                          incomingData: sourceData,
+                          pinnedLocalSourceIDs: Self.deviceSettings(in: root).optedOutSourceIDs
+                      ) else { return nil }
+                mergedSourcesData = merged.data
+                knownSourceIDs = Set(try decoder.decode([MusicSource].self, from: merged.data).map(\.id))
+            }
             let admittedSourceIDs = knownSourceIDs.subtracting(excludedSourceIDs)
             let incomingReader = try TopLevelJSONArrayReader(data: incomingRaw, key: "songs")
             var incomingHead = try decoder.decode(MusicLibrary.Snapshot.self, from: incomingReader.objectWithEmptyArray())
@@ -224,7 +235,7 @@ extension LibrarySnapshotSync {
                         allIncomingIDs.insert(song.id)
                         if admittedSourceIDs.contains(song.sourceID) {
                             keptIncomingIDs.insert(song.id)
-                        } else if !fromCloud, !excludedSourceIDs.contains(song.sourceID) {
+                        } else if !fromCloud, !keepsExistingSources, !excludedSourceIDs.contains(song.sourceID) {
                             return .rejected
                         } else {
                             droppedIncoming = true
@@ -358,9 +369,11 @@ extension LibrarySnapshotSync {
 
             var files: [URL: Data] = [
                 root.appendingPathComponent("library-cache.json"): finalLibraryData,
-                sourceDestination: merged.data,
                 root.appendingPathComponent("tv-pending-library-import.json"): finalLibraryData,
             ]
+            if let mergedSourcesData {
+                files[sourceDestination] = mergedSourcesData
+            }
             if let credentialReference {
                 files[root.appendingPathComponent("paired-credential-reference.json")] = credentialReference
             }

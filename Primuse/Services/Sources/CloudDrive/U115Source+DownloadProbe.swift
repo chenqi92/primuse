@@ -105,4 +105,56 @@ extension U115Source {
             return data
         }
     }
+
+    /// 电视端解析器与扫描共用的刷新入口(见 `CloudTokenRefreshProvider`):按 sourceID 走同一个
+    /// `CloudTokenManager` 去重任务,用钥匙串里最新的那一对。钥匙串里没有这个源的 token 时返回 nil,
+    /// 解析器改用同步来的凭据自己刷新。`didRefresh` 仅在本次真的换出了新一对令牌时为 `true`,
+    /// 避免把钥匙串里未经校验的旧值反向回写到凭据包。
+    static func sharedTokenRefresh(
+        sourceID: String,
+        rejectedAccessToken: String?,
+        synced: SourceCredential
+    ) async throws -> CloudCredentialRefresh? {
+        let helper = CloudDriveHelper(sourceID: sourceID)
+        let manager = helper.tokenManager
+        let initialTokens: CloudTokenManager.Tokens
+        switch await manager.lookupTokens() {
+        case .found(let existing):
+            initialTokens = existing
+        case .temporarilyUnavailable(let status):
+            // 钥匙串暂时读不了时不拿凭据包里可能已经作废的那个去换。
+            throw CloudDriveError.credentialTemporarilyUnavailable(status)
+        case .notFound, .failed:
+            return nil
+        }
+        let refresh: @Sendable (CloudTokenManager.Tokens) async throws -> CloudTokenManager.Tokens = { tokens in
+            try await refreshTokens(tokens, helper: helper, session: .shared)
+        }
+        let trigger = rejectedAccessToken.map { CloudTokenManager.RefreshTrigger.ifMatches($0) } ?? .ifExpired
+        let tokens: CloudTokenManager.Tokens
+        var didRotate = false
+        do {
+            tokens = try await manager.refreshDeduped(trigger, refresh: refresh)
+            didRotate = tokens.accessToken != initialTokens.accessToken
+                || tokens.refreshToken != initialTokens.refreshToken
+        } catch CloudDriveError.tokenRefreshFailed(let reason) {
+            // 钥匙串里那个被拒了,同步来的凭据里却是另一个(别的设备刷新后经凭据包或扫码先到了):用它再换一次。
+            let storedRefresh = await manager.getTokens()?.refreshToken
+            guard let syncedRefresh = synced.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !syncedRefresh.isEmpty, syncedRefresh != storedRefresh else {
+                throw CloudDriveError.tokenRefreshFailed(reason)
+            }
+            let candidate = CloudTokenManager.Tokens(accessToken: synced.token ?? "", refreshToken: syncedRefresh)
+            tokens = try await manager.refreshDeduped(.force) { _ in
+                try await refreshTokens(candidate, helper: helper, session: .shared)
+            }
+            didRotate = true
+        }
+        return CloudCredentialRefresh(
+            credential: SourceCredential(token: tokens.accessToken, refreshToken: tokens.refreshToken),
+            expiresAt: tokens.expiresAt,
+            tokenType: tokens.tokenType,
+            didRefresh: didRotate
+        )
+    }
 }

@@ -187,8 +187,10 @@ enum TVCredentialStore {
         refresh: CloudCredentialRefresh,
         synchronizable: Bool
     ) -> Bool {
-        guard let accessToken = refresh.credential.token?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !accessToken.isEmpty else { return false }
+        let accessToken = refresh.credential.token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let incomingRefresh = refresh.credential.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasIncomingRefresh = incomingRefresh?.isEmpty == false
+        guard !accessToken.isEmpty || hasIncomingRefresh else { return false }
         let account = CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID)
         // 写本机项(包括这台电视自己的那条链)时只拿本机项补字段,不把可同步项里另一条链的值带进来。
         let existing: OAuthTokens? = synchronizable
@@ -201,13 +203,13 @@ enum TVCredentialStore {
         for (key, value) in refresh.credential.extra where !value.isEmpty {
             extra[key] = value
         }
+        let sameTokenPair = existing?.accessToken == accessToken
+            && (!hasIncomingRefresh || existing?.refreshToken == incomingRefresh)
         let tokens = OAuthTokens(
             accessToken: accessToken,
-            refreshToken: refresh.credential.refreshToken?.isEmpty == false
-                ? refresh.credential.refreshToken
-                : existing?.refreshToken,
-            expiresAt: refresh.expiresAt ?? existing?.expiresAt,
-            tokenType: refresh.tokenType ?? existing?.tokenType,
+            refreshToken: hasIncomingRefresh ? incomingRefresh : existing?.refreshToken,
+            expiresAt: refresh.expiresAt ?? (sameTokenPair ? existing?.expiresAt : nil),
+            tokenType: refresh.tokenType ?? (sameTokenPair ? existing?.tokenType : nil),
             extra: extra.isEmpty ? nil : extra
         )
         guard let data = try? JSONEncoder().encode(tokens) else { return false }
@@ -219,6 +221,29 @@ enum TVCredentialStore {
             return true
         }
         return upsertCloudKeychain(data: data, account: account, synchronizable: false)
+    }
+
+    /// 扫码直传或云端凭据包带回某个源的新 OAuth 令牌后,同步写进 `CloudTokenManager` 共用的钥匙串项,
+    /// 使 115 等经 `CloudTokenManager` 读令牌的连接器与播放解析器立刻拿到最新一对,不会读出旧钥匙串值。
+    @discardableResult
+    static func syncIncomingOAuthCredential(
+        sourceID: String,
+        entry: CredentialEntry,
+        synchronizable: Bool
+    ) -> Bool {
+        let token = entry.token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let refreshToken = entry.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !token.isEmpty || !refreshToken.isEmpty else { return false }
+        let credential = SourceCredential(
+            token: token.isEmpty ? nil : token,
+            refreshToken: refreshToken.isEmpty ? nil : refreshToken,
+            extra: entry.extra
+        )
+        return saveOAuthRefresh(
+            sourceID: sourceID,
+            refresh: CloudCredentialRefresh(credential: credential, expiresAt: nil, tokenType: nil),
+            synchronizable: synchronizable
+        )
     }
 
     /// 读哪一份令牌:自有链只看本机项,重试共用链时只看可同步项,平时可同步项优先。

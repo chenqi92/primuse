@@ -676,6 +676,7 @@ extension LibrarySnapshotSync {
                 var payload = LANSyncPayload(libraryGz: libraryGz, sourcesGz: sourcesGz,
                                              credentials: credentialSnapshot?.bundle)
                 payload.cloudCredentialsChangeTag = credentialSnapshot?.changeTag
+                payload.cloudCredentialsModifiedAt = credentialSnapshot?.modifiedAt
                 if let gz = record["radioStationsGz"] as? Data {
                     payload.radioStationsGz = gz
                 } else if let url = (record["radioStations"] as? CKAsset)?.fileURL {

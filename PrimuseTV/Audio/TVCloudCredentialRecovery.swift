@@ -24,7 +24,9 @@ enum TVCloudCredentialRecovery {
             }
         }
         if CloudSyncChannel.isEnabled(.credentials, defaults: store.defaults),
-           let snapshot = await LibrarySnapshotSync.shared.downloadCredentialSnapshot() {
+           let snapshot = await LibrarySnapshotSync.shared.downloadCredentialSnapshot(
+               notOlderThan: store.lastLANCredentialInstallAt
+           ) {
             _ = store.applyIncomingCloudCredentialBundle(snapshot.bundle, changeTag: snapshot.changeTag)
         } else if store.credentialBundle == nil {
             store.credentialBundle = TVCredentialStore.loadPairedBundle()

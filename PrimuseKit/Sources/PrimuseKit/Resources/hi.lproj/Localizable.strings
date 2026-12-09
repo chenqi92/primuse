@@ -631,6 +631,7 @@
 "send_to_tv_credential_password" = "पासवर्ड";
 "send_to_tv_error_cancelled" = "स्थानांतरण रद्द कर दिया गया।";
 "send_to_tv_error_cloud_conflict" = "CloudKit लाइब्रेरी रिकॉर्ड किसी अन्य डिवाइस पर बदल गया और पुनः प्रयास करने के बाद भी विवादित रहा।";
+"send_to_tv_error_cloud_quota" = "iCloud स्टोरेज भरा हुआ है, इसलिए iCloud के ज़रिए भेजा नहीं जा सका। iCloud स्टोरेज खाली करें या लोकल नेटवर्क से भेजने के लिए Apple TV की सोर्स स्क्रीन पर QR कोड स्कैन करें।";
 "send_to_tv_error_cloud_schema" = "इस रिलीज़ में iCloud ट्रांसफर चैनल सक्षम नहीं है (सर्वर में \"%@\" गायब है), इसलिए पुनः प्रयास करने से मदद नहीं मिलेगी। इसके बजाय Apple TV संगीत स्रोत स्क्रीन पर क्यूआर-कोड डायरेक्ट ट्रांसफर का उपयोग करें।";
 "send_to_tv_error_cloud_unavailable" = "CloudKit उपलब्ध नहीं है। iCloud साइन-इन, iCloud सिंक और ऐप की iCloud एक्सेस जांचें।";
 "send_to_tv_error_cloud_upload" = "CloudKit लाइब्रेरी अपलोड विफल: %@";
@@ -891,6 +892,7 @@
 "send_to_tv_step_sources" = "स्रोत और साइन-इन जानकारी";
 "send_to_tv_step_library" = "लाइब्रेरी";
 "send_to_tv_step_artwork" = "कवर आर्ट";
+"send_to_tv_step_settings" = "सेटिंग्स";
 "send_to_tv_step_everything" = "लाइब्रेरी, स्रोत और साइन-इन जानकारी";
 "send_to_tv_progress_waiting" = "प्रतीक्षा में";
 "send_to_tv_progress_done" = "पूरा हुआ";

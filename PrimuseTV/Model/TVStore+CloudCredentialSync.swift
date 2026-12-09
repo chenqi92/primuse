@@ -17,7 +17,10 @@ enum TVCloudCredentialSyncSource {
         overridePuller.withLock { $0 = puller }
     }
 
-    static func pull(installedChangeTag: String?) async -> LibrarySnapshotSync.CredentialSnapshotRefreshOutcome {
+    static func pull(
+        installedChangeTag: String?,
+        notOlderThan lastLANInstallAt: Date? = nil
+    ) async -> LibrarySnapshotSync.CredentialSnapshotRefreshOutcome {
         if let custom = overridePuller.withLock({ $0 }) {
             return await custom(installedChangeTag)
         }
@@ -25,13 +28,100 @@ enum TVCloudCredentialSyncSource {
             return .unavailable
         }
         return await LibrarySnapshotSync.shared.downloadCredentialsIfChanged(
-            installedChangeTag: installedChangeTag
+            installedChangeTag: installedChangeTag,
+            notOlderThan: lastLANInstallAt
         )
     }
 }
 
 extension TVStore {
     static let installedCredentialSnapshotTagKey = "tv.installedCredentialSnapshotTag"
+    static let lastLANCredentialInstallKey = "tv.lastLANCredentialInstallAt"
+
+    var lastLANCredentialInstallAt: Date? {
+        defaults.object(forKey: Self.lastLANCredentialInstallKey) as? Date
+    }
+
+    struct StagedCredentials {
+        let reference: Data
+        let bundle: CredentialBundle
+    }
+
+    /// 把收到的凭据并进现有凭据包,先写进一条独立的钥匙串项;只有事务落盘了它的引用才生效。
+    func stageIncomingCredentials(_ incoming: CredentialBundle, fromCloud: Bool) -> StagedCredentials? {
+        let key = fromCloud ? "tv.credentialSources.cloud" : "tv.credentialSources.paired"
+        let oldScope = Set(defaults.stringArray(forKey: key) ?? [])
+        var baseline = credentialBundle ?? TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
+        for id in oldScope where incoming.entries[id] == nil { baseline.entries.removeValue(forKey: id) }
+        baseline.relay = incoming.relay
+        for (id, entry) in incoming.entries { baseline.entries[id] = entry }
+        guard let reference = TVCredentialStore.stagePairedBundle(baseline) else { return nil }
+        return StagedCredentials(reference: reference, bundle: baseline)
+    }
+
+    func commitStagedCredentials(
+        _ staged: StagedCredentials,
+        incoming: CredentialBundle,
+        previousReference: Data?,
+        fromCloud: Bool
+    ) {
+        let previous = credentialBundle ?? TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
+        if let previousReference {
+            TVCredentialStore.discardInactiveStagedBundle(reference: previousReference)
+        }
+        credentialBundle = staged.bundle
+        defaults.set(
+            Array(incoming.entries.keys),
+            forKey: fromCloud ? "tv.credentialSources.cloud" : "tv.credentialSources.paired"
+        )
+        if fromCloud {
+            cloudCredentialSourceIDs = Set(incoming.entries.keys)
+        } else {
+            defaults.set(Date(), forKey: Self.lastLANCredentialInstallKey)
+        }
+        reconcileInstalledCredentials(
+            previous: previous,
+            current: staged.bundle,
+            incoming: incoming,
+            fromCloud: fromCloud
+        )
+    }
+
+    /// 凭据包落地(扫码直传或云端同步)后对齐本机钥匙串与播放会话:
+    /// - 扫码直传是用户显式把手机上的源登录推给电视,释放该源的旧自有链归属并更新 OAuth 钥匙串项;
+    /// - 云端凭据包在不属于电视自有链时同样跟上钥匙串,避免 `CloudTokenManager` 继续读出过期旧令牌;
+    /// - 清掉已变更源的失败标记并作废解析器缓存会话。
+    func reconcileInstalledCredentials(
+        previous: CredentialBundle,
+        current: CredentialBundle,
+        incoming: CredentialBundle,
+        fromCloud: Bool
+    ) {
+        scanner.invalidateFnMusicClients()
+        for (sourceID, entry) in incoming.entries {
+            let changed = !fromCloud || previous.entries[sourceID] != current.entries[sourceID]
+            if !fromCloud, CloudCredentialOwnership.ownsChain(sourceID: sourceID) {
+                CloudCredentialOwnership.setOwnsChain(false, sourceID: sourceID)
+            }
+            if changed, !CloudCredentialOwnership.ownsChain(sourceID: sourceID) {
+                let useSynchronizable = fromCloud
+                    ? (CloudSyncChannel.usesSynchronizableKeychain(defaults: defaults)
+                        || TVCredentialStore.hasSynchronizableOAuthCredential(sourceID: sourceID))
+                    : TVCredentialStore.hasSynchronizableOAuthCredential(sourceID: sourceID)
+                TVCredentialStore.syncIncomingOAuthCredential(
+                    sourceID: sourceID,
+                    entry: entry,
+                    synchronizable: useSynchronizable
+                )
+            }
+            guard changed else { continue }
+            _ = sourceAuthenticationFailures.remove(sourceID)
+            MetadataAssetStore.shared.revalidateArtwork(sourceID: sourceID)
+            if let source = sourcesStore.source(id: sourceID) {
+                Task { await StreamResolverRegistry.shared.invalidateSession(for: source) }
+            }
+        }
+    }
 
     var activeCredentialSourceIDs: Set<String> {
         Set(sourcesStore.allSources.map(\.id))
@@ -66,7 +156,10 @@ extension TVStore {
         let installedTag = (!force && hasLocalBundle)
             ? defaults.string(forKey: Self.installedCredentialSnapshotTagKey)
             : nil
-        switch await TVCloudCredentialSyncSource.pull(installedChangeTag: installedTag) {
+        switch await TVCloudCredentialSyncSource.pull(
+            installedChangeTag: installedTag,
+            notOlderThan: lastLANCredentialInstallAt
+        ) {
         case .unchanged, .unavailable:
             return false
         case .updated(let incoming, let changeTag):
@@ -134,7 +227,16 @@ extension TVStore {
         defaults.set(Array(incoming.entries.keys), forKey: provenanceKey)
         scanner.invalidateFnMusicClients()
         var clearedFailure = false
-        for sourceID in merged.entries.keys where previous.entries[sourceID] != merged.entries[sourceID] {
+        for (sourceID, entry) in merged.entries where previous.entries[sourceID] != entry {
+            if !CloudCredentialOwnership.ownsChain(sourceID: sourceID) {
+                let useSynchronizable = CloudSyncChannel.usesSynchronizableKeychain(defaults: defaults)
+                    || TVCredentialStore.hasSynchronizableOAuthCredential(sourceID: sourceID)
+                TVCredentialStore.syncIncomingOAuthCredential(
+                    sourceID: sourceID,
+                    entry: entry,
+                    synchronizable: useSynchronizable
+                )
+            }
             if sourceAuthenticationFailures.remove(sourceID) != nil {
                 clearedFailure = true
             }
