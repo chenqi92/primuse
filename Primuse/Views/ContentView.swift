@@ -538,19 +538,6 @@ extension View {
         }
     }
 
-    /// iOS 26.1 之前的迷你条叠在标签栏上方、不进安全区（见 `BottomChromeClearancePolicy`）。
-    /// 挂在标签页内容上，整个标签页（推进去的详情页、设置里的表单）都滚到迷你条上面为止，
-    /// 不必每个页面各留一段底部空白。
-    fileprivate func legacyMiniPlayerClearance(_ height: CGFloat) -> some View {
-        modifier(LegacyMiniPlayerClearance(height: height))
-    }
-
-    /// 给所在的导航栈（根页和推进去的每一页）在底部让出 `height`。iPad 侧栏布局的详情栏用它
-    /// 给浮在外层的迷你条让位。
-    fileprivate func navigationStackBottomReserve(_ height: CGFloat) -> some View {
-        background(BottomSafeAreaReserve(height: height, container: .navigationStack))
-    }
-
     /// 极简模式的根页：头上是顶栏，底下是停靠条，系统导航栏藏起来。
     /// `showsTopChrome` 为 false 的根页（设置）保留系统导航栏，只在底下挂停靠条。
     /// `page` 是这一页在顶栏上对应的去处：点顶栏换到这一页时，页面从那一侧轻推进来。
@@ -569,118 +556,6 @@ extension View {
 
     func minimalNavigationDetail(isDetail: Bool = true) -> some View {
         modifier(MinimalNavigationDetailModifier(isDetail: isDetail))
-    }
-}
-
-private struct LegacyMiniPlayerClearance: ViewModifier {
-    let height: CGFloat
-
-    func body(content: Content) -> some View {
-        if LegacyBottomChromeDebug.isForced {
-            content.background(BottomSafeAreaReserve(height: height, container: .tabChild))
-        } else if #available(iOS 26.1, *) {
-            content
-        } else {
-            content.background(BottomSafeAreaReserve(height: height, container: .tabChild))
-        }
-    }
-}
-
-/// 给所在的容器控制器加一段 `additionalSafeAreaInsets.bottom`。SwiftUI 的 `safeAreaInset`
-/// 挂在 NavigationStack 外面传不进它的页面（10-19 模拟器实测：标签页里根页、推进去的详情页、
-/// 表单的最后一行照样压在浮条下面；iPad 详情栏的 NavigationStack 并进分栏自己的导航控制器，
-/// 外层 inset 只落在根页上，推一页就连迷你条一起被盖住）；UIKit 的安全区沿控制器树往下传，
-/// 容器里每一页都一起让位。
-private struct BottomSafeAreaReserve: UIViewControllerRepresentable {
-    enum Container {
-        /// 挂在 UITabBarController 下的那个标签子控制器。
-        case tabChild
-        /// 最近的导航控制器（iPad 分栏的详情栏）。
-        case navigationStack
-    }
-
-    let height: CGFloat
-    let container: Container
-
-    func makeUIViewController(context: Context) -> ReserveController {
-        ReserveController(container: container)
-    }
-
-    func updateUIViewController(_ controller: ReserveController, context: Context) {
-        controller.height = height
-        controller.apply()
-    }
-
-    static func dismantleUIViewController(_ controller: ReserveController, coordinator: ()) {
-        controller.height = 0
-        controller.apply()
-    }
-
-    final class ReserveController: UIViewController {
-        let container: Container
-        var height: CGFloat = 0
-        /// 已经加到容器上的那一份。只增减自己这份，不动别处设的值。
-        private var applied: CGFloat = 0
-        private weak var target: UIViewController?
-
-        init(container: Container) {
-            self.container = container
-            super.init(nibName: nil, bundle: nil)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-
-        override func loadView() {
-            let view = UIView(frame: .zero)
-            view.isUserInteractionEnabled = false
-            view.backgroundColor = .clear
-            self.view = view
-        }
-
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            apply()
-        }
-
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            apply()
-        }
-
-        func apply() {
-            let current = Self.container(of: self, kind: container)
-            if let previous = target, previous !== current {
-                // 换了容器（侧栏切到另一页、页面树重建）：先把加在旧容器上的那份收回。
-                previous.additionalSafeAreaInsets.bottom -= applied
-                applied = 0
-            }
-            target = current
-            guard let current else {
-                applied = 0
-                return
-            }
-            let delta = height - applied
-            guard delta != 0 else { return }
-            current.additionalSafeAreaInsets.bottom += delta
-            applied = height
-        }
-
-        private static func container(of controller: UIViewController, kind: Container) -> UIViewController? {
-            var current = controller
-            while let parent = current.parent {
-                switch kind {
-                case .tabChild:
-                    if parent is UITabBarController { return current }
-                case .navigationStack:
-                    if parent is UINavigationController { return parent }
-                }
-                current = parent
-            }
-            return nil
-        }
     }
 }
 
@@ -1482,7 +1357,7 @@ struct ContentView: View {
     @AppStorage(LibraryDisplayConfiguration.hiddenSectionsKey)
     private var hiddenLibrarySectionsRawValue = ""
     @State var showInitialOnboarding = false
-    private let legacyTabBarClearance: CGFloat = 49
+    @State private var legacyTabBarClearance: CGFloat = 49
     /// 叠加式迷你条的实测高度（随字号变），标签页外层照它垫出底部空白。
     @State private var legacyAccessoryHeight: CGFloat = 0
     /// iPad 侧栏布局：侧栏在窗口里的位置（从左量；收起时为空）与分栏的宽度，
@@ -1740,7 +1615,11 @@ struct ContentView: View {
         if tabConfiguration.isVisible(tab) {
             tabPage(tab)
                 .systemTabBarChrome(systemTabBarVisibility)
-                .legacyMiniPlayerClearance(legacyMiniPlayerInset)
+                .legacyMiniPlayerClearance(legacyMiniPlayerInset) { clearance in
+                    if abs(legacyTabBarClearance - clearance) > 0.5 {
+                        legacyTabBarClearance = clearance
+                    }
+                }
         }
     }
 
@@ -3538,17 +3417,6 @@ private struct PlayerOverlayContent: View, @MainActor Equatable {
 }
 
 // MARK: - Now Playing Accessory (adapts to inline/expanded)
-
-struct LegacyNowPlayingAccessory: View {
-    var onTap: () -> Void
-
-    var body: some View {
-        MiniPlayerView(onTap: onTap)
-            .frame(maxWidth: .infinity)
-            .background(.ultraThinMaterial)
-            .background(NowPlayingCapsuleProbe())
-    }
-}
 
 /// iPad 自绘迷你播放条的底板。iPad 侧栏(普通与极简模式共用这块板)挂不了系统的 tabViewBottomAccessory,
 /// iOS 26 起用 Liquid Glass 与系统附件保持一致(降低透明度由系统自己处理);

@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 import PrimuseKit
 @testable import Primuse
@@ -101,4 +103,421 @@ final class LibraryInsightRecordStoreTests: XCTestCase {
             "Rewritten elsewhere"
         )
     }
+
+    func testArtistIntroImportWaitsForAsyncSongsInsteadOfLockingEmptyAttempt() async throws {
+        LibraryInsightWriteback.resetImportAttemptsForTesting()
+        defer { LibraryInsightWriteback.resetImportAttemptsForTesting() }
+
+        let directory = try Self.makeIsolatedStorageDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        await library.whenReady()
+        let sourcesStore = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
+
+        let subsonicSource = MusicSource(id: "navidrome-1", name: "Navidrome", type: .navidrome, host: "music.invalid")
+        sourcesStore.add(subsonicSource)
+        let connector = StubInsightConnector(
+            sourceID: subsonicSource.id,
+            subsonicBiography: "<p>宇多田光，创作歌手。</p><a href=\"https://www.last.fm\">Read more on Last.fm</a>"
+        )
+        let sourceManager = SourceManager(
+            sourcesProvider: { [subsonicSource] },
+            connectorFactory: { _ in connector }
+        )
+
+        let subject = LibraryInsightSubject.artist(name: "宇多田ヒカル", genres: [], albums: [], tracks: [])
+        let store = LibraryInsightStore.shared
+        let emptyKey = LibraryInsightWriteback.importTaskKey(for: subject, store: store, songs: [])
+
+        // First render before CatalogGroupSongs finishes loading off-main: songs is empty.
+        await LibraryInsightWriteback.importIfAvailable(
+            subject: subject,
+            songs: [],
+            library: library,
+            sourceManager: sourceManager,
+            sourcesStore: sourcesStore,
+            persistAfter: 5
+        )
+        XCTAssertNil(store.record(for: subject, in: library))
+        let earlyReads = await connector.subsonicReadCount
+        XCTAssertEqual(earlyReads, 0)
+
+        // Off-main song read completes and delivers the artist's tracks.
+        let song = Song(
+            id: "song-utada-1",
+            title: "First Love",
+            artistName: "宇多田ヒカル",
+            duration: 257,
+            fileFormat: .flac,
+            filePath: "subsonic://track-1",
+            sourceID: subsonicSource.id
+        )
+        let loadedKey = LibraryInsightWriteback.importTaskKey(for: subject, store: store, songs: [song])
+        XCTAssertNotEqual(emptyKey, loadedKey, "Task identity must advance once async songs arrive")
+
+        await LibraryInsightWriteback.importIfAvailable(
+            subject: subject,
+            songs: [song],
+            library: library,
+            sourceManager: sourceManager,
+            sourcesStore: sourcesStore,
+            persistAfter: 5
+        )
+
+        let imported = try XCTUnwrap(store.record(for: subject, in: library))
+        XCTAssertEqual(imported.summary, "宇多田光，创作歌手。")
+        XCTAssertEqual(imported.importedFrom, "Navidrome")
+        let finalReads = await connector.subsonicReadCount
+        XCTAssertEqual(finalReads, 1)
+    }
+
+    func testCancelledArtistIntroImportRollsBackAttemptAndSucceedsOnReentry() async throws {
+        LibraryInsightWriteback.resetImportAttemptsForTesting()
+        defer { LibraryInsightWriteback.resetImportAttemptsForTesting() }
+
+        let directory = try Self.makeIsolatedStorageDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        await library.whenReady()
+        let sourcesStore = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
+
+        let source = MusicSource(id: "jellyfin-1", name: "Jellyfin", type: .jellyfin, host: "jf.invalid")
+        sourcesStore.add(source)
+        let connector = StubInsightConnector(
+            sourceID: source.id,
+            mediaServerOverview: "日本摇滚乐队。",
+            blocksFirstReadUntilCancelled: true
+        )
+        let sourceManager = SourceManager(
+            sourcesProvider: { [source] },
+            connectorFactory: { _ in connector }
+        )
+        let subject = LibraryInsightSubject.artist(name: "サカナクション", genres: [], albums: [], tracks: [])
+        let song = Song(
+            id: "song-sakanaction-1",
+            title: "新宝島",
+            artistName: "サカナクション",
+            duration: 305,
+            fileFormat: .flac,
+            filePath: "jellyfin://item-1",
+            sourceID: source.id
+        )
+
+        let firstTask = Task { @MainActor in
+            await LibraryInsightWriteback.importIfAvailable(
+                subject: subject,
+                songs: [song],
+                library: library,
+                sourceManager: sourceManager,
+                sourcesStore: sourcesStore,
+                persistAfter: 5
+            )
+        }
+        await connector.waitForBlockedRead()
+        firstTask.cancel()
+        await firstTask.value
+        XCTAssertNil(LibraryInsightStore.shared.record(for: subject, in: library))
+
+        await LibraryInsightWriteback.importIfAvailable(
+            subject: subject,
+            songs: [song],
+            library: library,
+            sourceManager: sourceManager,
+            sourcesStore: sourcesStore,
+            persistAfter: 5
+        )
+        XCTAssertEqual(LibraryInsightStore.shared.record(for: subject, in: library)?.summary, "日本摇滚乐队。")
+    }
+
+    func testArtistIntroImportChecksLaterSourceAfterFirstSourceHasNoBiography() async throws {
+        LibraryInsightWriteback.resetImportAttemptsForTesting()
+        defer { LibraryInsightWriteback.resetImportAttemptsForTesting() }
+
+        let directory = try Self.makeIsolatedStorageDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        await library.whenReady()
+        let sourcesStore = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
+
+        let emptySource = MusicSource(id: "a-empty-navidrome", name: "EmptyNavidrome", type: .navidrome, host: "a.invalid")
+        let richSource = MusicSource(id: "b-rich-navidrome", name: "RichNavidrome", type: .navidrome, host: "b.invalid")
+        sourcesStore.add(emptySource)
+        sourcesStore.add(richSource)
+
+        let emptyConnector = StubInsightConnector(sourceID: emptySource.id, subsonicBiography: nil)
+        let richConnector = StubInsightConnector(sourceID: richSource.id, subsonicBiography: "来自第二个音乐源的歌手简介。")
+        let sourceManager = SourceManager(
+            sourcesProvider: { [emptySource, richSource] },
+            connectorFactory: { $0.id == emptySource.id ? emptyConnector : richConnector }
+        )
+
+        let subject = LibraryInsightSubject.artist(name: "椎名林檎", genres: [], albums: [], tracks: [])
+        let firstSong = Song(
+            id: "song-ringo-1",
+            title: "丸の内サディスティック",
+            artistName: "椎名林檎",
+            duration: 235,
+            fileFormat: .flac,
+            filePath: "subsonic://a-1",
+            sourceID: emptySource.id
+        )
+        await LibraryInsightWriteback.importIfAvailable(
+            subject: subject,
+            songs: [firstSong],
+            library: library,
+            sourceManager: sourceManager,
+            sourcesStore: sourcesStore,
+            persistAfter: 5
+        )
+        XCTAssertNil(LibraryInsightStore.shared.record(for: subject, in: library))
+
+        let secondSong = Song(
+            id: "song-ringo-2",
+            title: "ギブス",
+            artistName: "椎名林檎",
+            duration: 328,
+            fileFormat: .flac,
+            filePath: "subsonic://b-1",
+            sourceID: richSource.id
+        )
+        await LibraryInsightWriteback.importIfAvailable(
+            subject: subject,
+            songs: [firstSong, secondSong],
+            library: library,
+            sourceManager: sourceManager,
+            sourcesStore: sourcesStore,
+            persistAfter: 5
+        )
+        XCTAssertEqual(LibraryInsightStore.shared.record(for: subject, in: library)?.summary, "来自第二个音乐源的歌手简介。")
+        let emptyReads = await emptyConnector.subsonicReadCount
+        let richReads = await richConnector.subsonicReadCount
+        XCTAssertEqual(emptyReads, 1, "Already-checked source must not be polled again")
+        XCTAssertEqual(richReads, 1)
+    }
+
+    func testDualRouteServerConnectorsRetainInsightCapabilities() {
+        let dualEndpoints = SourceConnectionConfiguration(
+            localEndpoint: .init(host: "lan.invalid", port: 8096, useSsl: false),
+            publicEndpoint: .init(host: "wan.invalid", port: 443, useSsl: true)
+        )
+        for type in [MusicSourceType.jellyfin, .emby, .plex] {
+            var source = MusicSource(id: "dual-\(type.rawValue)", name: "Dual \(type.rawValue)", type: type)
+            source.connectionConfiguration = dualEndpoints
+            let snapshot = source
+            let stub = StubInsightConnector(sourceID: source.id, mediaServerOverview: "Overview")
+            let manager = SourceManager(sourcesProvider: { [snapshot] }, connectorFactory: { _ in stub })
+            let routed = manager.connector(for: source)
+            XCTAssertFalse(routed is StubInsightConnector)
+            XCTAssertTrue(routed is any LibraryInsightServerConnector, "\(type) dual-route wrapper dropped LibraryInsightServerConnector")
+        }
+        for type in [MusicSourceType.navidrome, .subsonic, .airsonic, .gonic, .zspace] {
+            var source = MusicSource(id: "dual-\(type.rawValue)", name: "Dual \(type.rawValue)", type: type)
+            source.connectionConfiguration = dualEndpoints
+            let snapshot = source
+            let stub = StubInsightConnector(sourceID: source.id, subsonicBiography: "Bio")
+            let manager = SourceManager(sourcesProvider: { [snapshot] }, connectorFactory: { _ in stub })
+            let routed = manager.connector(for: source)
+            XCTAssertFalse(routed is StubInsightConnector)
+            XCTAssertTrue(routed is any ServerInsightReadingConnector, "\(type) dual-route wrapper dropped ServerInsightReadingConnector")
+        }
+    }
+
+    func testAlbumInsightImportsAfterDeferredTrackLoad() async throws {
+        LibraryInsightWriteback.resetImportAttemptsForTesting()
+        defer { LibraryInsightWriteback.resetImportAttemptsForTesting() }
+
+        let directory = try Self.makeIsolatedStorageDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        await library.whenReady()
+        let source = MusicSource(id: "jellyfin-album-1", name: "Home Jellyfin", type: .jellyfin, host: "jf.invalid")
+        let sourcesStore = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
+        sourcesStore.add(source)
+
+        let connector = StubInsightConnector(
+            sourceID: source.id,
+            mediaServerOverview: "Utada Hikaru's debut studio album released in 1999."
+        )
+        let sourceManager = SourceManager(
+            sourcesProvider: { [source] },
+            connectorFactory: { _ in connector }
+        )
+
+        let subject = LibraryInsightBatchItem.album(
+            Album(id: "album-first-love", title: "First Love", artistName: "Utada")
+        ).subject
+        let track = Song(
+            id: "jf-album-track-1",
+            title: "Automatic",
+            albumTitle: "First Love",
+            artistName: "Utada",
+            albumArtistName: "Utada",
+            duration: 312,
+            fileFormat: .flac,
+            filePath: "item-album-track-1",
+            sourceID: source.id
+        )
+
+        let emptyKey = LibraryInsightWriteback.importTaskKey(for: subject, store: .shared, songs: [])
+        let loadedKey = LibraryInsightWriteback.importTaskKey(for: subject, store: .shared, songs: [track])
+        XCTAssertNotEqual(emptyKey, loadedKey)
+
+        await LibraryInsightWriteback.importIfAvailable(
+            subject: subject,
+            songs: [],
+            library: library,
+            sourceManager: sourceManager,
+            sourcesStore: sourcesStore,
+            persistAfter: 0
+        )
+        let earlyReads = await connector.mediaServerReadCount
+        XCTAssertEqual(earlyReads, 0)
+
+        await LibraryInsightWriteback.importIfAvailable(
+            subject: subject,
+            songs: [track],
+            library: library,
+            sourceManager: sourceManager,
+            sourcesStore: sourcesStore,
+            persistAfter: 0
+        )
+
+        let recordID = LibraryInsightStore.shared.recordID(for: subject)
+        XCTAssertEqual(
+            library.storedLibraryInsightRecord(id: recordID)?.summary,
+            "Utada Hikaru's debut studio album released in 1999."
+        )
+        await library.catalogHost?.mirror.stop()
+    }
+
+    func testNowPlayingResolvedSongLinksRecoversAlbumAndArtistAfterColdStartMiss() async throws {
+        let directory = try Self.makeIsolatedStorageDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let library = MusicLibrary(storageDirectory: directory)
+        let playingSong = Song(
+            id: "restored-song-1",
+            title: "First Love",
+            albumTitle: "First Love",
+            artistName: "Utada",
+            albumArtistName: "Utada",
+            duration: 257,
+            fileFormat: .flac,
+            filePath: "/music/first-love.flac",
+            sourceID: "local-1"
+        )
+
+        let recorder = ResolvedLinksRecorder()
+        let hosting = UIHostingController(
+            rootView: ResolvedLinksProbeView(song: playingSong, library: library, recorder: recorder)
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 120))
+        window.rootViewController = hosting
+        window.isHidden = false
+        hosting.view.layoutIfNeeded()
+        addTeardownBlock {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        // 冷启动首帧曲库尚未收录该曲目（或目录尚未完成准备）时挂载播放页，随后入库发布专辑与艺人。
+        try await Task.sleep(for: .milliseconds(80))
+        library.addSongs([playingSong], affectedSourceIDs: [playingSong.sourceID])
+
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline {
+            if recorder.links.album != nil, !recorder.links.artists.isEmpty {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        XCTAssertEqual(recorder.links.album?.title, "First Love")
+        XCTAssertEqual(recorder.links.artists.map(\.name), ["Utada"])
+        await library.catalogHost?.mirror.stop()
+    }
+}
+
+@MainActor
+private final class ResolvedLinksRecorder {
+    var links = NowPlayingResolvedSongLinks()
+}
+
+private struct ResolvedLinksProbeView: View {
+    let song: Song?
+    let library: MusicLibrary
+    let recorder: ResolvedLinksRecorder
+    @State private var links = NowPlayingResolvedSongLinks()
+
+    var body: some View {
+        Color.clear
+            .nowPlayingResolvedSongLinks($links, song: song, in: library)
+            .onChange(of: links, initial: true) { _, updated in
+                recorder.links = updated
+            }
+    }
+}
+
+private actor StubInsightConnector: MusicSourceConnector, ServerInsightReadingConnector, LibraryInsightServerConnector {
+    let sourceID: String
+    private let subsonicBiography: String?
+    private let mediaServerOverview: String?
+    private var blocksFirstReadUntilCancelled: Bool
+    private var blockedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var didEnterBlockedRead = false
+    private(set) var subsonicReadCount = 0
+    private(set) var mediaServerReadCount = 0
+
+    init(
+        sourceID: String,
+        subsonicBiography: String? = nil,
+        mediaServerOverview: String? = nil,
+        blocksFirstReadUntilCancelled: Bool = false
+    ) {
+        self.sourceID = sourceID
+        self.subsonicBiography = subsonicBiography
+        self.mediaServerOverview = mediaServerOverview
+        self.blocksFirstReadUntilCancelled = blocksFirstReadUntilCancelled
+    }
+
+    func waitForBlockedRead() async {
+        if didEnterBlockedRead { return }
+        await withCheckedContinuation { blockedWaiters.append($0) }
+    }
+
+    func serverInsightOverview(
+        _ kind: LibraryInsightKind,
+        subjectName: String,
+        for song: Song
+    ) async throws -> String? {
+        subsonicReadCount += 1
+        return subsonicBiography
+    }
+
+    func collectionOverview(_ collection: LibraryInsightKind, for song: Song) async throws -> String? {
+        mediaServerReadCount += 1
+        if blocksFirstReadUntilCancelled {
+            blocksFirstReadUntilCancelled = false
+            didEnterBlockedRead = true
+            blockedWaiters.forEach { $0.resume() }
+            blockedWaiters.removeAll()
+            try await Task.sleep(for: .seconds(10))
+        }
+        return mediaServerOverview
+    }
+
+    func writeCollectionOverview(
+        _ summary: String,
+        tags: [String],
+        collection: LibraryInsightKind,
+        for song: Song
+    ) async throws {}
+
+    func connect() async throws {}
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+    func localURL(for path: String) async throws -> URL { URL(fileURLWithPath: path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
 }

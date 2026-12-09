@@ -6,6 +6,7 @@ struct NowPlayingSongLinkIdentity: Equatable, Sendable {
     let songID: String
     let albumID: String?
     let albumTitle: String?
+    let albumVersion: String?
     let albumArtistName: String?
     let artistName: String?
     let sourceArtistNames: [String]?
@@ -15,9 +16,35 @@ struct NowPlayingSongLinkIdentity: Equatable, Sendable {
         songID = song.id
         albumID = song.albumID
         albumTitle = song.albumTitle
+        albumVersion = song.albumVersion
         albumArtistName = song.albumArtistName
         artistName = song.artistName
         sourceArtistNames = song.sourceArtistNames
+    }
+}
+
+struct NowPlayingSongLinkTaskKey: Equatable, Sendable {
+    let identity: NowPlayingSongLinkIdentity?
+    let hasCatalogHost: Bool
+    let isCatalogReadable: Bool
+    let visibleAlbumsRevision: Int
+    let visibleSongsRevision: Int
+    let catalogAlbumsRevision: UInt64
+    let catalogArtistsRevision: UInt64
+    let catalogEverythingRevision: UInt64
+
+    @MainActor
+    init(song: Song?, library: MusicLibrary) {
+        identity = NowPlayingSongLinkIdentity(song: song)
+        let host = library.catalogHost
+        let revisions = host?.revisions
+        hasCatalogHost = host != nil
+        isCatalogReadable = revisions?.isReadable == true
+        visibleAlbumsRevision = library.visibleAlbumsRevision
+        visibleSongsRevision = library.visibleSongCollectionRevision
+        catalogAlbumsRevision = revisions?.albums ?? 0
+        catalogArtistsRevision = revisions?.artists ?? 0
+        catalogEverythingRevision = revisions?.everything ?? 0
     }
 }
 
@@ -41,18 +68,33 @@ private struct NowPlayingResolvedSongLinksModifier: ViewModifier {
     @Binding var links: NowPlayingResolvedSongLinks
     let song: Song?
     let library: MusicLibrary
+    @State private var lastResolvedKey: NowPlayingSongLinkTaskKey?
 
     func body(content: Content) -> some View {
-        let identity = NowPlayingSongLinkIdentity(song: song)
-        content.task(id: identity) {
-            guard library.catalogHost != nil else { return }
-            guard let song, let identity else {
-                if links.identity != nil { links = NowPlayingResolvedSongLinks() }
+        let taskKey = NowPlayingSongLinkTaskKey(song: song, library: library)
+        content.task(id: taskKey) {
+            guard let song, let identity = taskKey.identity else {
+                lastResolvedKey = taskKey
+                if links != NowPlayingResolvedSongLinks() { links = NowPlayingResolvedSongLinks() }
                 return
             }
-            guard links.identity != identity else { return }
-            let resolved = await library.linkedMetadataEntitiesOffMainActor(for: song)
-            guard !Task.isCancelled else { return }
+            guard taskKey.hasCatalogHost else {
+                lastResolvedKey = taskKey
+                let next = NowPlayingResolvedSongLinks(
+                    identity: identity,
+                    artists: library.linkedArtists(for: song),
+                    album: library.linkedAlbum(for: song)
+                )
+                if links != next { links = next }
+                return
+            }
+            guard lastResolvedKey != taskKey else { return }
+            guard let resolved = await library.untilTheCatalogAnswers({
+                await library.linkedMetadataEntitiesWhenAvailable(for: song)
+            }), !Task.isCancelled else {
+                return
+            }
+            lastResolvedKey = taskKey
             let next = NowPlayingResolvedSongLinks(
                 identity: identity,
                 artists: resolved.artists,
@@ -99,12 +141,13 @@ extension MusicLibrary {
 
     /// 在主线程外通过 `LibraryCatalogReader` 解析播放曲目关联的艺人与专辑,避免 `NowPlayingView.body`
     /// 在后台入库/分组锁竞争期间在 `@MainActor` 同步查 SQLite(`PM-R0AFH5` diagnostic-04..07)。
-    func linkedMetadataEntitiesOffMainActor(for song: Song) async -> (artists: [Artist], album: Album?) {
+    /// 目录尚未就绪或正处于短暂不可读窗口时返回 `nil`,供调用方等待目录就绪后再落账,不把暂态未就绪锁死成「无专辑/无艺人」。
+    func linkedMetadataEntitiesWhenAvailable(for song: Song) async -> (artists: [Artist], album: Album?)? {
         guard let reader = readableCatalogReader else {
             if catalogHost == nil {
                 return (linkedArtists(for: song), linkedAlbum(for: song))
             }
-            return ([], nil)
+            return nil
         }
         let names = artistNames(for: song)
         let albumID = song.albumID
@@ -151,8 +194,14 @@ extension MusicLibrary {
                 }
                 return (uniqueArtists, resolvedAlbum)
             }
+        } catch is LibraryCatalogReaderError {
+            return nil
         } catch {
             return ([], nil)
         }
+    }
+
+    func linkedMetadataEntitiesOffMainActor(for song: Song) async -> (artists: [Artist], album: Album?) {
+        await linkedMetadataEntitiesWhenAvailable(for: song) ?? ([], nil)
     }
 }
