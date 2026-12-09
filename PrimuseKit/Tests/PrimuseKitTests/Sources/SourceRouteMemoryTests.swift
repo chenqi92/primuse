@@ -413,4 +413,91 @@ struct SourceRouteMemoryTests {
         await runtime.recordFailure(of: alt2, for: "nas", reason: .refused, now: now)
         #expect(await runtime.preferredKind(for: "nas", availableKinds: kinds, prefersLocalNetwork: true, now: now.addingTimeInterval(5)) == .palveniConnect)
     }
+
+    @Test func standbyCellularRadioFlapOnIPv4OnlyWiFiKeepsStableRouteSignatureWhileSameGatewaySSIDSwitchAdvancesIt() {
+        let en0WiFiA = SourceInterfaceAddressSummary(
+            hasRoutableIPv4: true,
+            hasGlobalIPv6: false,
+            routableIPv4Addresses: [0xC0A8_0058] // 192.168.0.88
+        )
+        let pdpSleeping = SourceInterfaceAddressSummary(
+            hasRoutableIPv4: true,
+            hasGlobalIPv6: false,
+            routableIPv4Addresses: [0x0A12_3456]
+        )
+        let pdpAwakeIPv6 = SourceInterfaceAddressSummary(
+            hasRoutableIPv4: true,
+            hasGlobalIPv6: true,
+            routableIPv4Addresses: [0x0A99_8877]
+        )
+
+        let projectionIdle = SourceNetworkPathFingerprint.activeRouteProjection(
+            availableInterfaces: [(.cellular, "pdp_ip0"), (.wifi, "en0")],
+            usedInterfaceTypes: [.wifi],
+            gateways: ["192.168.0.1:0"],
+            supportsIPv6: false,
+            interfaceAddresses: ["en0": en0WiFiA, "pdp_ip0": pdpSleeping]
+        )
+        let projectionCellularFlap = SourceNetworkPathFingerprint.activeRouteProjection(
+            availableInterfaces: [(.cellular, "pdp_ip0"), (.wifi, "en0")],
+            usedInterfaceTypes: [.wifi],
+            gateways: ["192.168.0.1:0", "fe80::1%pdp_ip0", "[240e:3a0::1]:0"],
+            supportsIPv6: true,
+            interfaceAddresses: ["en0": en0WiFiA, "pdp_ip0": pdpAwakeIPv6]
+        )
+
+        let fpIdle = SourceNetworkPathFingerprint(
+            status: "satisfied",
+            interfaces: projectionIdle.interfaces.map { "\($0.type):\($0.name)" },
+            gateways: projectionIdle.gateways,
+            supportsIPv4: true,
+            supportsIPv6: projectionIdle.supportsIPv6,
+            isExpensive: false,
+            isConstrained: false,
+            usedInterfaceTypes: [.wifi],
+            localIPv4Addresses: projectionIdle.localIPv4Addresses
+        )
+        let fpCellularFlap = SourceNetworkPathFingerprint(
+            status: "satisfied",
+            interfaces: projectionCellularFlap.interfaces.map { "\($0.type):\($0.name)" },
+            gateways: projectionCellularFlap.gateways,
+            supportsIPv4: true,
+            supportsIPv6: projectionCellularFlap.supportsIPv6,
+            isExpensive: true,
+            isConstrained: false,
+            usedInterfaceTypes: [.wifi],
+            localIPv4Addresses: projectionCellularFlap.localIPv4Addresses
+        )
+        #expect(projectionIdle.supportsIPv6 == false)
+        #expect(projectionCellularFlap.supportsIPv6 == false)
+        #expect(projectionCellularFlap.gateways == ["192.168.0.1:0"])
+        #expect(fpIdle.routeSignature == fpCellularFlap.routeSignature)
+
+        // Moving to another Wi-Fi that shares gateway 192.168.0.1 but assigns 192.168.0.105 MUST change signature.
+        let en0WiFiB = SourceInterfaceAddressSummary(
+            hasRoutableIPv4: true,
+            hasGlobalIPv6: false,
+            routableIPv4Addresses: [0xC0A8_0069] // 192.168.0.105
+        )
+        let projectionOtherWiFi = SourceNetworkPathFingerprint.activeRouteProjection(
+            availableInterfaces: [(.cellular, "pdp_ip0"), (.wifi, "en0")],
+            usedInterfaceTypes: [.wifi],
+            gateways: ["192.168.0.1:0"],
+            supportsIPv6: false,
+            interfaceAddresses: ["en0": en0WiFiB, "pdp_ip0": pdpSleeping]
+        )
+        let fpOtherWiFi = SourceNetworkPathFingerprint(
+            status: "satisfied",
+            interfaces: projectionOtherWiFi.interfaces.map { "\($0.type):\($0.name)" },
+            gateways: projectionOtherWiFi.gateways,
+            supportsIPv4: true,
+            supportsIPv6: projectionOtherWiFi.supportsIPv6,
+            isExpensive: false,
+            isConstrained: false,
+            usedInterfaceTypes: [.wifi],
+            localIPv4Addresses: projectionOtherWiFi.localIPv4Addresses
+        )
+        #expect(fpIdle.routeSignature != fpOtherWiFi.routeSignature)
+        #expect(SourceNetworkPathFingerprint.transition(from: fpIdle, to: fpOtherWiFi) == .changed)
+    }
 }

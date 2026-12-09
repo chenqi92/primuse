@@ -420,6 +420,106 @@ import Testing
         #expect(await registry.sessionEpoch(for: source.id) > initialEpoch)
     }
 
+    @Test func unprovenLocalCollisionOrTUNTimedOutFailsOverToPalveniConnectAndBacksOffLAN() async throws {
+        let localErrors: [any Error] = [
+            URLError(.timedOut),
+            HTTPResponseFailure(statusCode: 404),
+            HTTPResponseFailure(statusCode: 401),
+            StreamResolveError.authFailed,
+            DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "captive portal HTML")),
+        ]
+        for localError in localErrors {
+            let runtime = SourceConnectionRuntime()
+            await runtime.observeNetworkPath(prefersLocalNetwork: true, pathChanged: false)
+            let ports = RebindingPalveniPorts(ports: [54321])
+            let registry = StreamResolverRegistry(runtime: runtime, endpointProbe: { _ in })
+            await registry.setPalveniConnectPorts(ports)
+            let resolver = RoutingResolver()
+            await resolver.failNext(localError)
+            await registry.register(resolver, for: [.navidrome])
+            let source = MusicSource(
+                id: UUID().uuidString,
+                name: "Home Navidrome",
+                type: .navidrome,
+                connectionConfiguration: .init(
+                    localEndpoint: .init(host: "192.168.0.50", port: 4533, useSsl: false)
+                ),
+                palveniConnect: PalveniConnectBinding(
+                    controlURL: "https://signal.netok.cn",
+                    nodeID: "d_home",
+                    nodeName: "Home Node",
+                    serviceID: "navidrome",
+                    serviceName: "Navidrome",
+                    scheme: "http"
+                )
+            )
+            let song = Song(id: "song", title: "T", fileFormat: .flac, filePath: "/s.flac", sourceID: source.id)
+
+            let first = try await registry.streamURL(for: song, source: source, credential: nil)
+            #expect(first.host == "127.0.0.1")
+            #expect(await runtime.activeKind(for: source.id) == .palveniConnect)
+            #expect(await runtime.isLocalRouteBackedOff(for: source.id))
+            #expect(await resolver.hosts == ["192.168.0.50", "127.0.0.1"])
+
+            // Subsequent resolution on the same external Wi-Fi skips the colliding LAN host completely.
+            let second = try await registry.streamURL(for: song, source: source, credential: nil)
+            #expect(second.host == "127.0.0.1")
+            #expect(await resolver.hosts == ["192.168.0.50", "127.0.0.1", "127.0.0.1"])
+        }
+    }
+
+    @Test func unanchoredOrAlreadyProvenLocalAuthFailureStopsImmediatelyWithoutRetrying() async {
+        // 1. Source without Palveni Connect (LAN + DDNS only): 401 on LAN must NOT replay credentials against WAN.
+        let unanchoredRuntime = SourceConnectionRuntime()
+        await unanchoredRuntime.observeNetworkPath(prefersLocalNetwork: true, pathChanged: false)
+        let unanchoredRegistry = StreamResolverRegistry(runtime: unanchoredRuntime, endpointProbe: { _ in })
+        let unanchoredResolver = RoutingResolver()
+        await unanchoredResolver.failNext(HTTPResponseFailure(statusCode: 401))
+        await unanchoredRegistry.register(unanchoredResolver, for: [.navidrome])
+        let ddnsSource = makeSource(type: .navidrome)
+        let song = Song(id: "s", title: "T", fileFormat: .flac, filePath: "/s.flac", sourceID: ddnsSource.id)
+
+        await #expect(throws: HTTPResponseFailure.self) {
+            _ = try await unanchoredRegistry.streamURL(for: song, source: ddnsSource, credential: nil)
+        }
+        #expect(await unanchoredResolver.hosts == ["lan.invalid"])
+
+        // 2. Source with Palveni Connect whose LAN route was ALREADY proven active on this Wi-Fi: 401 stops immediately.
+        let provenRuntime = SourceConnectionRuntime()
+        await provenRuntime.observeNetworkPath(prefersLocalNetwork: true, pathChanged: false)
+        let ports = RebindingPalveniPorts(ports: [54322])
+        let provenRegistry = StreamResolverRegistry(runtime: provenRuntime, endpointProbe: { _ in })
+        await provenRegistry.setPalveniConnectPorts(ports)
+        let provenResolver = RoutingResolver()
+        await provenRegistry.register(provenResolver, for: [.navidrome])
+        let anchoredSource = MusicSource(
+            id: UUID().uuidString,
+            name: "Home Navidrome",
+            type: .navidrome,
+            connectionConfiguration: .init(
+                localEndpoint: .init(host: "192.168.0.50", port: 4533, useSsl: false)
+            ),
+            palveniConnect: PalveniConnectBinding(
+                controlURL: "https://signal.netok.cn",
+                nodeID: "d_home",
+                nodeName: "Home Node",
+                serviceID: "navidrome",
+                serviceName: "Navidrome",
+                scheme: "http"
+            )
+        )
+        let anchoredSong = Song(id: "s2", title: "T", fileFormat: .flac, filePath: "/s.flac", sourceID: anchoredSource.id)
+        let initial = try? await provenRegistry.streamURL(for: anchoredSong, source: anchoredSource, credential: nil)
+        #expect(initial?.host == "192.168.0.50")
+        #expect(await provenRuntime.activeKind(for: anchoredSource.id) == .localAddress)
+
+        await provenResolver.failNext(HTTPResponseFailure(statusCode: 401))
+        await #expect(throws: HTTPResponseFailure.self) {
+            _ = try await provenRegistry.streamURL(for: anchoredSong, source: anchoredSource, credential: nil)
+        }
+        #expect(await provenResolver.hosts == ["192.168.0.50", "192.168.0.50"])
+    }
+
     private func makeSource(type: MusicSourceType = .smb) -> MusicSource {
         MusicSource(id: UUID().uuidString, name: "NAS", type: type,
                     connectionConfiguration: .init(

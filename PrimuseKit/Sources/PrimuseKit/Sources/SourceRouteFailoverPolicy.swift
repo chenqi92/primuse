@@ -31,6 +31,86 @@ public enum SourceRouteFailoverPolicy {
         return false
     }
 
+    /// 尚未确认身份的私网候选（`.localAddress`）在握手或首次解析阶段撞上外部同网段其他设备、
+    /// 路由器管理页、Captive Portal 或代理拦截页时，若存在备选远程线路（如 Palveni Connect / 公网），
+    /// 允许把该私网线路记入握手退避并继续尝试下一条线路。
+    ///
+    /// 当源同时绑定了由节点公钥锚定的隧道（`hasAnchoredTunnelRoute == true`）且私网线路尚未证实时，
+    /// 外部同网段其他设备返回的 401/403 或认证拒绝也允许切到隧道核验一次真身；仅配普通公网地址的源仍立即终止以避免重复撞库锁号。
+    /// 显式代理鉴权（407）、限流（429）、两步验证、证书信任决策与用户取消始终立即终止。
+    public static func isUnverifiedLocalServiceMismatch(
+        _ error: any Error,
+        httpStatusCode: Int? = nil,
+        hasAnchoredTunnelRoute: Bool = false
+    ) -> Bool {
+        if error is CancellationError { return false }
+        if let httpFailure = error as? HTTPResponseFailure, httpFailure.isRateLimitFailure { return false }
+        let status = httpStatusCode ?? (error as? HTTPResponseFailure)?.statusCode
+        if let status {
+            if (200...299).contains(status) || [407, 429].contains(status) { return false }
+            if [401, 403].contains(status) { return hasAnchoredTunnelRoute }
+            return true
+        }
+        if let resolveError = error as? StreamResolveError {
+            switch resolveError {
+            case .authFailed:
+                return hasAnchoredTunnelRoute
+            case .badServerResponse(let code):
+                if (200...299).contains(code) || [407, 429].contains(code) { return false }
+                if [401, 403].contains(code) { return hasAnchoredTunnelRoute }
+                return true
+            default:
+                return false
+            }
+        }
+        if error is DecodingError { return true }
+        return containsLocalMismatchURLError(error, hasAnchoredTunnelRoute: hasAnchoredTunnelRoute, depth: 0)
+    }
+
+    private static func containsLocalMismatchURLError(
+        _ error: any Error,
+        hasAnchoredTunnelRoute: Bool,
+        depth: Int
+    ) -> Bool {
+        guard depth < 8, !(error is CancellationError) else { return false }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            switch URLError.Code(rawValue: nsError.code) {
+            case .userAuthenticationRequired:
+                return hasAnchoredTunnelRoute
+            case .cancelled,
+                 .serverCertificateUntrusted,
+                 .serverCertificateHasBadDate,
+                 .serverCertificateHasUnknownRoot,
+                 .serverCertificateNotYetValid,
+                 .clientCertificateRejected,
+                 .clientCertificateRequired,
+                 .secureConnectionFailed,
+                 .userCancelledAuthentication:
+                return false
+            case .cannotParseResponse,
+                 .badServerResponse,
+                 .cannotDecodeRawData,
+                 .cannotDecodeContentData,
+                 .zeroByteResource,
+                 .resourceUnavailable,
+                 .redirectToNonExistentLocation,
+                 .httpTooManyRedirects:
+                return true
+            default:
+                break
+            }
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? any Error {
+            return containsLocalMismatchURLError(
+                underlying,
+                hasAnchoredTunnelRoute: hasAnchoredTunnelRoute,
+                depth: depth + 1
+            )
+        }
+        return false
+    }
+
     /// 并发 TCP 探测结束后的最终尝试顺序：
     /// - 某条直连线路抢先连通时，优先尝试它；
     /// - 参与探测的直连线路全部不可达时，把免 TCP 探测的线路（Palveni Connect / 厂商中转）排在失败直连之前，

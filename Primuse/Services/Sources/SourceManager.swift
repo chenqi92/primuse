@@ -1794,19 +1794,12 @@ actor SourceConnectionRouter {
     }
 
     /// Decides whether a failed handshake may move on to the next candidate.
-    ///
-    /// A handshake is not a business operation, so trying another route cannot
-    /// replay anything. A private route that stalled, dropped or failed TLS
-    /// while an alternative exists moves on whatever a TCP probe says — a VPN
-    /// or proxy in TUN mode completes that probe on the device itself — and
-    /// its cooldown is recorded in the shared runtime so the playback, scan
-    /// and write-back connectors all skip it. Authentication, trust decisions
-    /// and cancellation still end the attempt.
+    /// Stalled or colliding unproven private routes record shared runtime cooldown and fail over;
+    /// trust decisions, explicit cancellation and unanchored auth failures still end the attempt.
     private func prepareConnectionFallback(after error: Error, at index: Int) async throws {
         try Task.checkCancellation()
         let candidate = candidates[index]
         let hasAlternative = candidates.indices.contains { $0 != index }
-        // The deadline path recorded its cooldown and disconnected already.
         if error is HandshakeDeadlineExceeded { return }
         if let probeFailure = error as? EndpointProbeFailure {
             let underlying = probeFailure.underlying
@@ -1822,13 +1815,16 @@ actor SourceConnectionRouter {
             await recordNetworkFailure(of: candidate.kind, error: underlying)
             return
         }
+        let httpStatusCode = (error as? RemoteMediaHTTPError)?.statusCode ?? (error as? HTTPResponseFailure)?.statusCode
+        let isConnectionFailed: Bool = if case .connectionFailed = error as? SourceError { true } else { false }
         if candidate.kind == .localAddress, hasAlternative {
-            if isStalledHandshake(error) {
+            let hasAnchoredTunnel = await runtime.activeKind(for: sourceID) != .localAddress && candidates.contains(where: { $0.kind == .palveniConnect })
+            let isLocalAuthOrPathCollision = switch error as? SourceError { case .pathNotFound: true; case .authenticationFailed: hasAnchoredTunnel; default: false }
+            if isStalledHandshake(error) || isConnectionFailed || isLocalAuthOrPathCollision
+                || SourceRouteFailoverPolicy.isUnverifiedLocalServiceMismatch(error, httpStatusCode: httpStatusCode, hasAnchoredTunnelRoute: hasAnchoredTunnel) {
                 await noteLocalHandshakeStall(at: index, error: error)
                 return
             }
-            // Another caller's handshake deadline tears down a login this
-            // caller had joined; that cancellation is its verdict, not ours.
             let nsError = error as NSError
             if error is CancellationError
                 || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled),
@@ -1836,9 +1832,6 @@ actor SourceConnectionRouter {
                 return
             }
         }
-        let httpStatusCode = (error as? RemoteMediaHTTPError)?.statusCode
-            ?? (error as? HTTPResponseFailure)?.statusCode
-        let isConnectionFailed: Bool = if case .connectionFailed = error as? SourceError { true } else { false }
         let canFailOverDirectHandshake = hasAlternative
             && !candidate.kind.skipsTCPReachabilityProbe
             && SourceRouteFailoverPolicy.isHandshakeFailoverError(

@@ -8,15 +8,37 @@ private final class AdaptiveRouteRefreshCoordinator {
     static let shared = AdaptiveRouteRefreshCoordinator()
 
     private struct ManagerState {
+        weak var manager: SourceManager?
         var scheduledTask: Task<Void, Never>?
         var inFlightSourceIDs: Set<String> = []
         var settledGenerationBySourceID: [String: UInt64] = [:]
     }
 
     private var states: [ObjectIdentifier: ManagerState] = [:]
+    private var sessionObserver: (any NSObjectProtocol)?
+
+    private init() {
+        sessionObserver = NotificationCenter.default.addObserver(
+            forName: PalveniConnectService.sessionDidBecomeReadyNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handlePalveniConnectSessionReady()
+            }
+        }
+    }
+
+    private func handlePalveniConnectSessionReady() {
+        let managers = states.values.compactMap(\.manager)
+        for manager in managers {
+            scheduleIfNeeded(for: manager, forceUnresolvedRecheck: true, delay: .milliseconds(50))
+        }
+    }
 
     func handleNetworkPathChange(for manager: SourceManager) {
         let id = ObjectIdentifier(manager)
+        states[id, default: ManagerState()].manager = manager
         states[id]?.scheduledTask?.cancel()
         states[id]?.scheduledTask = nil
         states[id]?.settledGenerationBySourceID.removeAll()
@@ -31,6 +53,7 @@ private final class AdaptiveRouteRefreshCoordinator {
         delay: Duration = .milliseconds(100)
     ) {
         let id = ObjectIdentifier(manager)
+        states[id, default: ManagerState()].manager = manager
         if forceUnresolvedRecheck {
             states[id]?.settledGenerationBySourceID.removeAll()
         }
@@ -108,6 +131,9 @@ private final class AdaptiveRouteRefreshCoordinator {
             (source.id, manager.connector(for: source))
         }
 
+        let palveniSessionWasSettling = PalveniConnectService.shared.isSettlingSession
+        let palveniSourceIDs = Set(targets.filter { $0.usablePalveniConnectBinding != nil }.map(\.id))
+
         await SourceAuthAlert.$suppressesAlerts.withValue(true) {
             await withTaskGroup(of: Void.self) { group in
                 for pair in pairs {
@@ -119,9 +145,20 @@ private final class AdaptiveRouteRefreshCoordinator {
         }
 
         var updated = states[id] ?? ManagerState()
+        updated.manager = manager
         updated.inFlightSourceIDs.subtract(targetIDs)
         if !Task.isCancelled, NetworkMonitor.shared.pathGeneration == targetGeneration {
+            let awaitPalveniReady = palveniSessionWasSettling || PalveniConnectService.shared.isSettlingSession
             for sourceID in targetIDs {
+                if awaitPalveniReady,
+                   palveniSourceIDs.contains(sourceID),
+                   LocalRouteRejectionProjection.effectiveActiveRoute(
+                       manager.activeConnectionRoutes[sourceID],
+                       for: sourceID,
+                       networkGeneration: targetGeneration
+                   ) == nil {
+                    continue
+                }
                 updated.settledGenerationBySourceID[sourceID] = targetGeneration
             }
         }

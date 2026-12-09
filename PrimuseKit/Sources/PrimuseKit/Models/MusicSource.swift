@@ -1893,24 +1893,21 @@ public actor SourceConnectionRuntime {
 
 private final class SourceConnectionNetworkObserver: @unchecked Sendable {
     static let shared = SourceConnectionNetworkObserver()
-
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "com.primuse.connection-routes.network")
-
-    private init() {
-        monitor.pathUpdateHandler = { [weak self] path in self?.handle(path) }
-        monitor.start(queue: queue)
+    private lazy var driver = SourceQueuedPathStabilizer(queue: queue) { fingerprint, condition in
+        Task { await SourceConnectionRuntime.shared.observeNetworkPath(fingerprint: fingerprint, condition: condition) }
     }
 
-    private func handle(_ path: NWPath) {
-        // Include interface addresses so switching between two Wi-Fi networks that share a common
-        // gateway (such as 192.168.1.1) still invalidates stale LAN verdicts and re-proves routes.
-        let interfaces = SourceInterfaceAddressSummary.currentInterfaces()
-        let fingerprint = SourceNetworkPathFingerprint(path: path, interfaceAddresses: interfaces)
-        let condition = SourceRoutePathCondition(path: path, interfaceAddresses: interfaces)
-        Task {
-            await SourceConnectionRuntime.shared.observeNetworkPath(fingerprint: fingerprint, condition: condition)
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let interfaces = SourceInterfaceAddressSummary.currentInterfaces()
+            self?.driver.observe(
+                fingerprint: SourceNetworkPathFingerprint(path: path, interfaceAddresses: interfaces),
+                condition: SourceRoutePathCondition(path: path, interfaceAddresses: interfaces)
+            )
         }
+        monitor.start(queue: queue)
     }
 }
 
