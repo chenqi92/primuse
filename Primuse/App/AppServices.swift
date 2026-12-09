@@ -3069,33 +3069,22 @@ final class AppServices {
 
     private func schedulePendingSourceCloudCleanupPropagation(delay: Duration) {
         guard !pendingSourceCloudCleanups.isEmpty,
+              !LibrarySnapshotSync.shared.isAccountAccessDenied,
               sourceCloudCleanupPropagationTask == nil else { return }
         sourceCloudCleanupPropagationTask = Task { [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                return
-            }
+            do { try await Task.sleep(for: delay) } catch { return }
             guard let self, !Task.isCancelled else { return }
             let madeProgress = await self.propagatePendingSourceCloudCleanups()
             self.sourceCloudCleanupPropagationTask = nil
-            if !self.pendingSourceCloudCleanups.isEmpty {
+            if !self.pendingSourceCloudCleanups.isEmpty, !LibrarySnapshotSync.shared.isAccountAccessDenied {
                 if madeProgress {
                     self.sourceCloudCleanupFailureStreak = 0
                 } else {
-                    self.sourceCloudCleanupFailureStreak = min(
-                        self.sourceCloudCleanupFailureStreak + 1,
-                        6
-                    )
+                    self.sourceCloudCleanupFailureStreak = min(self.sourceCloudCleanupFailureStreak + 1, 6)
                 }
-                let retrySeconds = min(
-                    30 * 60,
-                    30 * (1 << self.sourceCloudCleanupFailureStreak)
-                )
-                self.schedulePendingSourceCloudCleanupPropagation(
-                    delay: .seconds(retrySeconds)
-                )
-            } else {
+                let retrySeconds = min(30 * 60, 30 * (1 << self.sourceCloudCleanupFailureStreak))
+                self.schedulePendingSourceCloudCleanupPropagation(delay: .seconds(retrySeconds))
+            } else if self.pendingSourceCloudCleanups.isEmpty {
                 self.sourceCloudCleanupFailureStreak = 0
             }
         }

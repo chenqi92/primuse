@@ -1348,21 +1348,21 @@ final class LibrarySnapshotSync: Sendable {
         )
     }
 
-    /// Best-effort privacy cleanup used by source soft-delete. This is a
-    /// targeted read-modify-write instead of uploading the caller's in-memory
-    /// bundle: a TV whose CloudKit download is temporarily unavailable must not
-    /// replace credentials belonging to other active devices/sources with an
-    /// incomplete local value.
+    /// Best-effort privacy cleanup on source soft-delete: targeted read-modify-write so a device
+    /// with unavailable CloudKit state never overwrites active credentials of other devices/sources.
     @discardableResult
     func removeCredentialFromCloud(forSourceID sourceID: String) async -> Bool {
-        await withCloudMutationLock { [self] in
+        guard !isAccountAccessDenied else { return false }
+        return await withCloudMutationLock { [self] in
             await performRemoveCredentialFromCloud(forSourceID: sourceID)
         }
     }
 
     private func performRemoveCredentialFromCloud(forSourceID sourceID: String) async -> Bool {
-        guard let database else {
-            plog("LibrarySnapshotSync: CloudKit unavailable, skip credential removal source=\(sourceID.prefix(8))…")
+        guard !isAccountAccessDenied, let database else {
+            if !isAccountAccessDenied {
+                plog("LibrarySnapshotSync: CloudKit unavailable, skip credential removal source=\(sourceID.prefix(8))…")
+            }
             return false
         }
 
@@ -1372,15 +1372,13 @@ final class LibrarySnapshotSync: Sendable {
         } catch let error as CKError where error.code == .unknownItem {
             return true
         } catch {
+            _ = noteAccountAccessDeniedIfNeeded(error)
             plog("LibrarySnapshotSync: credential removal fetch failed source=\(sourceID.prefix(8))… — \(error)")
             return false
         }
-
         guard let data = record.encryptedValues["credentials"] as? Data,
               let current = CredentialBundle.decode(data) else {
-            // An unreadable/missing payload is not an empty authority signal.
-            // Keep it untouched so a transient/schema issue cannot erase other
-            // devices' still-valid credentials.
+            // Unreadable payload is not an empty authority signal; preserve other devices' credentials.
             plog("LibrarySnapshotSync: credential removal skipped; cloud payload unavailable source=\(sourceID.prefix(8))…")
             return false
         }
