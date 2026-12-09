@@ -719,62 +719,41 @@ extension LibraryCatalog {
     /// 可见音乐里带 MV 的歌有几首,同内存里的 `musicVideoSongs.count`(可见集里的音乐、有 MV 路径的那些)。
     /// 读 `flags` 里的 MV 位,不逐首解码;资料库入口与 Mac 侧栏的 MV 计数用它,歌曲模型不在内存里时照样答。
     public func musicVideoSongCount() throws -> Int {
-        try reader.read { db in
-            // 范围只当过滤用(`filterOnly`):优化器没有统计信息,会拿类别、源的条件去挑以它们打头的索引,把整张表的音乐行逐行
-            // 回表看标志位;只过滤时能用的只剩 MV 的部分索引(`song_mv`,一页),没有它就顺序扫表。
-            let (sql, arguments) = try LibrarySongScope.visibleMusic.whereClause(in: db, filterOnly: true)
-            return try Int.fetchOne(
-                db,
-                sql: "SELECT count(*) FROM song s WHERE \(sql) AND (s.flags & \(LibraryCatalogSongFlags.hasMusicVideo)) != 0",
-                arguments: arguments
-            ) ?? 0
-        }
+        try reader.read { db in try Self.musicVideoSongCount(in: db) }
+    }
+
+    static func musicVideoSongCount(in db: Database) throws -> Int {
+        // 范围只当过滤用(`filterOnly`):优化器没有统计信息,会拿类别、源的条件去挑以它们打头的索引,把整张表的音乐行逐行
+        // 回表看标志位;只过滤时能用的只剩 MV 的部分索引(`song_mv`,一页),没有它就顺序扫表。
+        let (sql, arguments) = try LibrarySongScope.visibleMusic.whereClause(in: db, filterOnly: true)
+        return try Int.fetchOne(
+            db,
+            sql: "SELECT count(*) FROM song s WHERE \(sql) AND (s.flags & \(LibraryCatalogSongFlags.hasMusicVideo)) != 0",
+            arguments: arguments
+        ) ?? 0
     }
 
     /// 本机播客有几档节目(可见的播客单集分到的节目 id 有几个),同内存里的 `localPodcastShowCount`。
     public func podcastShowCount() throws -> Int {
-        try reader.read { db in
-            let (sql, arguments) = try LibrarySongScope(kinds: [.podcast]).whereClause(in: db)
-            return try Int.fetchOne(
-                db,
-                sql: """
-                    SELECT count(DISTINCT b.bookID) FROM song s JOIN songBook b ON b.songRowid = s.rowid
-                    WHERE \(sql) AND b.kind = \(LibraryCatalogContentKind.podcast.rawValue) AND b.bookID IS NOT NULL
-                    """,
-                arguments: arguments
-            ) ?? 0
-        }
+        try reader.read { db in try Self.podcastShowCount(in: db) }
+    }
+
+    static func podcastShowCount(in db: Database) throws -> Int {
+        let (sql, arguments) = try LibrarySongScope(kinds: [.podcast]).whereClause(in: db)
+        return try Int.fetchOne(
+            db,
+            sql: """
+                SELECT count(DISTINCT b.bookID) FROM song s JOIN songBook b ON b.songRowid = s.rowid
+                WHERE \(sql) AND b.kind = \(LibraryCatalogContentKind.podcast.rawValue) AND b.bookID IS NOT NULL
+                """,
+            arguments: arguments
+        ) ?? 0
     }
 
     /// 有声书有几本、几章(同内存里的 `spokenWordBookCount` / `spokenWordChapterCount`):本数是可见有声条目分到的书
     /// id 有几个,章数按 `SpokenWordChapterTally`(带内嵌章节的文件按章节数,其余一个文件一章)。
     public func spokenWordTotals() throws -> (books: Int, chapters: Int) {
-        try reader.read { db in
-            let (sql, arguments) = try LibrarySongScope(kinds: [.spokenWord]).whereClause(in: db)
-            let books = try Int.fetchOne(
-                db,
-                sql: """
-                    SELECT count(DISTINCT b.bookID) FROM song s JOIN songBook b ON b.songRowid = s.rowid
-                    WHERE \(sql) AND b.kind = \(LibraryCatalogContentKind.spokenWord.rawValue) AND b.bookID IS NOT NULL
-                    """,
-                arguments: arguments
-            ) ?? 0
-            var chapters = try Int.fetchOne(db, sql: "SELECT count(*) FROM song s WHERE \(sql)", arguments: arguments) ?? 0
-            let rows = try Row.fetchCursor(
-                db, sql: "SELECT s.extra FROM song s WHERE \(sql) AND s.extra IS NOT NULL", arguments: arguments
-            )
-            while let row = try rows.next() {
-                if let blob = row.dataNoCopy(atIndex: 0) {
-                    var extra = ExtraReader(blob)
-                    var strings: [Int: String] = [:]
-                    var doubles: [Int: UInt64] = [:]
-                    var rare = LibraryCatalogSongCodec.RareFields()
-                    try LibraryCatalogSongCodec.decodeRareFields(&extra, into: &rare, strings: &strings, doubles: &doubles)
-                    chapters += SpokenWordChapterTally.chapters(embeddedChapterCount: rare.contentMetadata?.embeddedChapterCount) - 1
-                }
-            }
-            return (books, chapters)
-        }
+        try reader.read { db in try Self.spokenWordTotals(in: db, memoLock: spokenWordTotalsMemo) }
     }
 
     /// 一个范围里按库内顺序的头几首的 id(资料库入口上 MV、有声书、环境音那几张小封面,同数组的 `prefix`)。

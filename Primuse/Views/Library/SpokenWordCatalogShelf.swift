@@ -37,6 +37,17 @@ enum SpokenWordCatalogShelf {
 
     /// 书架上的书,带此刻的进度,与书架页(`SpokenWordBooksModel`)分出来的相同。
     /// 直接读目录里预分好的 `book` + `songBook`,不解码整库 `Song`、不重跑 `SpokenWordBookGroupingRules.assign`。
+    /// 相同目录修订号与进度版本的并发调用合并为单次读取,避免 Siri 与界面同时占满两条读连接。
+    private struct InFlightBooksKey: Hashable {
+        let libraryID: ObjectIdentifier
+        let kind: LibraryCatalogContentKind
+        let booksRevision: UInt64?
+        let storeRevision: Int
+    }
+
+    @MainActor
+    private static var inFlightBooksTasks: [InFlightBooksKey: Task<[SpokenWordBook]?, Never>] = [:]
+
     @MainActor
     static func books(
         _ collection: SpokenWordCollection = .books,
@@ -45,18 +56,35 @@ enum SpokenWordCatalogShelf {
     ) async -> [SpokenWordBook]? {
         guard let reader = library.readableCatalogReader else { return nil }
         let kind = kind(collection)
+        let key = InFlightBooksKey(
+            libraryID: ObjectIdentifier(library),
+            kind: kind,
+            booksRevision: catalogBooksRevision(in: library),
+            storeRevision: store.revision
+        )
+        if let existing = inFlightBooksTasks[key] {
+            return await existing.value
+        }
         let progress = SpokenWordBookProgressIndex.storedProgress(
             positions: store.positions,
             finishedAt: store.finishedAt
         )
-        do {
-            return try await reader.read { catalog in
-                try catalog.spokenWordBooks(kind: kind, progress: progress)
+        let task = Task { () -> [SpokenWordBook]? in
+            do {
+                return try await reader.read { catalog in
+                    try catalog.spokenWordBooks(kind: kind, progress: progress)
+                }
+            } catch {
+                plog("📚 spoken-word books from the catalog failed: \(error)")
+                return nil
             }
-        } catch {
-            plog("📚 spoken-word books from the catalog failed: \(error)")
-            return nil
         }
+        inFlightBooksTasks[key] = task
+        let result = await task.value
+        if inFlightBooksTasks[key] == task {
+            inFlightBooksTasks.removeValue(forKey: key)
+        }
+        return result
     }
 
     /// 书架分组快照所需的索引与封面歌(小库含章节歌字典,大库只物化每本书首章封面歌)。

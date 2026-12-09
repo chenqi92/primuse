@@ -300,6 +300,7 @@ extension AppServices {
     }
 
     static func siriSpokenWordBooks(in library: MusicLibrary) -> [SpokenWordBook] {
+        guard !library.sourceCountLedgerIsLarge else { return [] }
         let store = SpokenWordStore.shared
         if let host = library.catalogHost {
             host.flushAuthoritativeWritesSync()
@@ -329,16 +330,21 @@ extension AppServices {
         let deadline = ContinuousClock.now + .seconds(8)
         _ = await library.whenUsable(timeout: .seconds(8))
         await waitForReadableCatalog(library, until: deadline)
-        return await siriSpokenWordBooksOutsideTheModel(library: library) ?? siriSpokenWordBooks(in: library)
+        if let books = await siriSpokenWordBooksOutsideTheModel(library: library) {
+            return books
+        }
+        return library.sourceCountLedgerIsLarge ? [] : siriSpokenWordBooks(in: library)
     }
 
     static func syncCatalogKindSongs(_ kind: LibraryCatalogContentKind, in library: MusicLibrary) -> [Song] {
+        guard !library.sourceCountLedgerIsLarge else { return [] }
         if let host = library.catalogHost {
             host.flushAuthoritativeWritesSync()
             if let catalog = host.mirror.caughtUpCatalog {
                 var songs: [Song] = []
                 let disabled = library.disabledPlaybackSourceIDs
                 try? catalog.forEachSong(LibrarySongScope(kinds: [kind])) { _, song in
+                    guard songs.count < LibraryScale.maxMaterializedRows else { return false }
                     guard !disabled.contains(song.sourceID),
                           let admitted = library.admittedOutsideTheModel(song) else { return true }
                     songs.append(admitted)
@@ -367,24 +373,11 @@ extension AppServices {
     /// 全部有声书(书架的分书),直接在主线程外从曲库目录 `book` + `songBook` 聚合(与 `spokenWordSongs` 分书完全一致),
     /// 不在 `@MainActor` 跑整库 `SpokenWordBookGroupingRules.assign`。目录答不了时为 nil。
     static func siriSpokenWordBooksOutsideTheModel(library: MusicLibrary) async -> [SpokenWordBook]? {
-        guard let reader = library.readableCatalogReader else { return nil }
-        let store = SpokenWordStore.shared
-        let progress = SpokenWordBookProgressIndex.storedProgress(
-            positions: store.positions,
-            finishedAt: store.finishedAt
-        )
-        do {
-            return try await reader.read { catalog in
-                try catalog.spokenWordBooks(kind: .spokenWord, progress: progress)
-            }
-        } catch {
-            plog("🎙️ Siri catalog: spoken-word books from the catalog failed (\(error))")
-            return nil
-        }
+        await SpokenWordCatalogShelf.books(.books, in: library)
     }
 
     /// 一类可见的有声内容(有声书章节 = `spokenWordSongs`,本机播客单集 = `localPodcastSongs`),从曲库目录流式取,
-    /// 库内顺序。目录答不了时为 nil。
+    /// 库内顺序,受 `LibraryScale.maxMaterializedRows` 物化上限保护。目录答不了时为 nil。
     static func songsOutsideTheModel(kind: LibraryCatalogContentKind, library: MusicLibrary) async -> [Song]? {
         guard let reader = library.readableCatalogReader else { return nil }
         do {
@@ -392,6 +385,7 @@ extension AppServices {
                 var songs: [Song] = []
                 try catalog.forEachSong(LibrarySongScope(kinds: [kind])) { _, song in
                     guard !Task.isCancelled else { throw CancellationError() }
+                    guard songs.count < LibraryScale.maxMaterializedRows else { return false }
                     songs.append(song)
                     return true
                 }

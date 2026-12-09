@@ -3,21 +3,7 @@ import Observation
 import PrimuseKit
 
 /// 曲库目录上的聚合计数快照,供资料库入口、侧栏、首页与播放器表面共用。
-struct LibraryCatalogCountsSnapshot: Sendable, Equatable {
-    var musicCount = 0
-    var visibleSongCount = 0
-    var albumCount = 0
-    var artistCount = 0
-    var genreCount = 0
-    var ambientCount = 0
-    var podcastEpisodeCount = 0
-    var podcastShowCount = 0
-    var spokenWordBookCount = 0
-    var spokenWordChapterCount = 0
-    var musicVideoCount = 0
-    var visibleCountBySource: [String: Int] = [:]
-    var hasPlayableVisibleSong = false
-}
+typealias LibraryCatalogCountsSnapshot = LibraryCatalogCountsOverview
 
 /// 每个 `LibraryCatalogHost` 共用一份的节流目录计数模型(跨 iOS、macOS、tvOS):
 /// 目录空闲时立即在主线程外刷新,连续写入期间最多每秒刷新一次,并在收尾时补刷一次确保最终状态精确。
@@ -103,21 +89,8 @@ extension LibraryCountsModel {
     private func refresh() async {
         guard let host, host.revisions.isReadable else { return }
         do {
-            let next = try await host.reader.read { catalog -> LibraryCatalogCountsSnapshot in
-                var snapshot = LibraryCatalogCountsSnapshot()
-                snapshot.musicCount = try catalog.songCount(.visibleMusic)
-                snapshot.visibleSongCount = try catalog.songCount(.visible)
-                snapshot.albumCount = try catalog.albumKeys(visibleOnly: true).count
-                snapshot.artistCount = try catalog.artistKeys(visibleOnly: true).count
-                snapshot.genreCount = try catalog.genres().count
-                snapshot.ambientCount = try catalog.songCount(LibrarySongScope(kinds: [.ambient]))
-                snapshot.podcastEpisodeCount = try catalog.songCount(LibrarySongScope(kinds: [.podcast]))
-                snapshot.podcastShowCount = try catalog.podcastShowCount()
-                (snapshot.spokenWordBookCount, snapshot.spokenWordChapterCount) = try catalog.spokenWordTotals()
-                snapshot.musicVideoCount = try catalog.musicVideoSongCount()
-                snapshot.visibleCountBySource = try catalog.songCountsBySource(.visible)
-                snapshot.hasPlayableVisibleSong = try catalog.containsSongs(LibrarySongScope(playableOnly: true))
-                return snapshot
+            let next = try await host.reader.read { catalog in
+                try catalog.countsOverview()
             }
             if counts != next { counts = next }
         } catch {

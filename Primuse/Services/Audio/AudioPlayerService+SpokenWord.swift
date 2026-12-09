@@ -1191,13 +1191,12 @@ extension AudioPlayerService {
             return []
         }
         do {
-            let rows = try catalog.bookRowList(bookID: bookID)
-            guard rows.count <= LibraryScale.maxMaterializedRows else {
-                plog("📖 Book \(bookID) has \(rows.count) items; not read from the catalog in one piece")
+            guard let songs = try catalog.bookSongsAtPoint(bookID: bookID) else {
+                plog("📖 Book \(bookID) exceeds \(LibraryScale.maxMaterializedRows) items; not read in one piece")
                 return nil
             }
             let disabled = library.disabledPlaybackSourceIDs
-            return try catalog.songs(rowids: rows.rowids).filter { !disabled.contains($0.sourceID) }
+            return songs.filter { !disabled.contains($0.sourceID) }
         } catch {
             plog("📖 Book members catalog read failed (\(error))")
             return nil

@@ -195,16 +195,16 @@ extension LibraryCatalog {
         var rowids: [Int64] = []
         var rowidBySongID: [String: Int64] = [:]
         var rawDurations: [String: TimeInterval] = [:]
+        var stringOverrides: [Int: String] = [:]
+        var doubleOverrides: [Int: UInt64] = [:]
 
         while let row = try rows.next() {
-            var stringOverrides: [Int: String] = [:]
-            var doubleOverrides: [Int: UInt64] = [:]
+            stringOverrides.removeAll(keepingCapacity: true)
+            doubleOverrides.removeAll(keepingCapacity: true)
             if let blob = row.dataNoCopy(atIndex: 16) {
                 var extra = ExtraReader(blob)
-                var rare = LibraryCatalogSongCodec.RareFields()
-                try LibraryCatalogSongCodec.decodeRareFields(
+                try LibraryCatalogSongCodec.decodeOverrides(
                     &extra,
-                    into: &rare,
                     strings: &stringOverrides,
                     doubles: &doubleOverrides
                 )

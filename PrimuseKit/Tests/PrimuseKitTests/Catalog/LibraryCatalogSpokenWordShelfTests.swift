@@ -202,4 +202,83 @@ final class LibraryCatalogSpokenWordShelfTests: XCTestCase {
             .refresh
         )
     }
+
+    func testCountsOverviewNonMusicSnapshotAndEmbeddedChaptersMatchReference() throws {
+        var rng = CatalogTestRandom(seed: 109)
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        let configuration = LibraryGroupingConfiguration(unknownArtist: LibraryGroupingDifferentialTests.unknownArtist)
+        try catalog.setGroupingConfiguration(configuration)
+
+        var items = (0..<240).map {
+            LibraryGroupingDifferentialTests.makeSong(&rng, serial: $0, configuration: configuration)
+        }
+        var multiChapterBook = Song(
+            id: "embedded-m4b-1",
+            title: "全本合集",
+            albumTitle: "合集书",
+            artistName: "朗读者",
+            albumArtistName: "原作者",
+            trackNumber: 1,
+            duration: 7_200,
+            fileFormat: .m4a,
+            filePath: "/Books/合集书/full.m4b",
+            sourceID: "src-books",
+            genre: "Audiobook",
+            contentMetadata: SongContentMetadata(
+                iTunesAdvisory: 1,
+                copyright: "Test Notice",
+                isFileInspectionComplete: true,
+                releaseType: "audiobook",
+                embeddedChapterCount: 6,
+                comment: "multi-chapter file"
+            )
+        )
+        multiChapterBook.replayGainTrackGain = -3.5
+        items.append(multiChapterBook)
+        try catalog.apply(upserts: items)
+
+        func verifyParity() throws {
+            XCTAssertEqual(try catalog.albumCount(visibleOnly: true), try catalog.albumKeys(visibleOnly: true).count)
+            XCTAssertEqual(try catalog.albumCount(visibleOnly: false), try catalog.albumKeys(visibleOnly: false).count)
+            XCTAssertEqual(try catalog.artistCount(visibleOnly: true), try catalog.artistKeys(visibleOnly: true).count)
+            XCTAssertEqual(try catalog.artistCount(visibleOnly: false), try catalog.artistKeys(visibleOnly: false).count)
+            XCTAssertEqual(try catalog.genreCount(), try catalog.genres().count)
+
+            let overview = try catalog.countsOverview()
+            let totalsFirst = try catalog.spokenWordTotals()
+            let totalsCached = try catalog.spokenWordTotals()
+            XCTAssertEqual(totalsFirst.books, totalsCached.books)
+            XCTAssertEqual(totalsFirst.chapters, totalsCached.chapters)
+            XCTAssertEqual(overview.musicCount, try catalog.songCount(.visibleMusic))
+            XCTAssertEqual(overview.visibleSongCount, try catalog.songCount(.visible))
+            XCTAssertEqual(overview.albumCount, try catalog.albumKeys(visibleOnly: true).count)
+            XCTAssertEqual(overview.artistCount, try catalog.artistKeys(visibleOnly: true).count)
+            XCTAssertEqual(overview.genreCount, try catalog.genres().count)
+            XCTAssertEqual(overview.ambientCount, try catalog.songCount(LibrarySongScope(kinds: [.ambient])))
+            XCTAssertEqual(overview.podcastEpisodeCount, try catalog.songCount(LibrarySongScope(kinds: [.podcast])))
+            XCTAssertEqual(overview.podcastShowCount, try catalog.podcastShowCount())
+            XCTAssertEqual(overview.spokenWordBookCount, totalsFirst.books)
+            XCTAssertEqual(overview.spokenWordChapterCount, totalsFirst.chapters)
+            XCTAssertEqual(overview.musicVideoCount, try catalog.musicVideoSongCount())
+            XCTAssertEqual(overview.visibleCountBySource, try catalog.songCountsBySource(.visible))
+            XCTAssertEqual(overview.hasPlayableVisibleSong, try catalog.containsSongs(LibrarySongScope(playableOnly: true)))
+
+            let nonMusic = try catalog.nonMusicClassificationSnapshot()
+            XCTAssertEqual(nonMusic.spokenOnlyIDs, try catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord])))
+            XCTAssertEqual(nonMusic.podcastOnlyIDs, try catalog.songIDSet(LibrarySongScope(kinds: [.podcast])))
+            XCTAssertEqual(nonMusic.ambientIDs, try catalog.songIDSet(LibrarySongScope(kinds: [.ambient])))
+            XCTAssertEqual(nonMusic.spokenWordBookCount, totalsFirst.books)
+            XCTAssertEqual(nonMusic.spokenWordChapterCount, totalsFirst.chapters)
+            XCTAssertEqual(nonMusic.podcastShowCount, overview.podcastShowCount)
+            XCTAssertEqual(nonMusic.musicVideoCount, overview.musicVideoCount)
+        }
+
+        try verifyParity()
+        let beforeDisable = try catalog.spokenWordTotals()
+        try catalog.setSourceEnabled(false, sourceID: "src-books")
+        let afterDisable = try catalog.spokenWordTotals()
+        XCTAssertEqual(afterDisable.chapters, beforeDisable.chapters - 6)
+        try verifyParity()
+    }
 }

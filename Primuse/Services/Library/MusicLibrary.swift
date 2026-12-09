@@ -12670,7 +12670,7 @@ extension MusicLibrary {
         let pendingSongStoreWrite = songStoreWriteTask
         let activeCatalogHost = catalogHost
         let capturedStoreRevision = pendingSongStoreWrite == nil
-            ? (try? catalogHost?.mirror.caughtUpCatalog?.songsContentRevision())
+            ? (try? catalogHost?.mirror.caughtUpCatalog?.songsContentRevisionAtPoint())
             : nil
         let persistenceState = snapshotPersistenceState
         let currentDeletedIdentities = deletedSongIdentities
@@ -12682,7 +12682,7 @@ extension MusicLibrary {
             var songStoreRevision = await pendingSongStoreWrite?.value ?? capturedStoreRevision
             if songStoreRevision == nil, let activeCatalogHost {
                 _ = await activeCatalogHost.waitUntilAuthoritativeWritesCommitted()
-                songStoreRevision = try? activeCatalogHost.mirror.caughtUpCatalog?.songsContentRevision()
+                songStoreRevision = try? activeCatalogHost.mirror.caughtUpCatalog?.songsContentRevisionAtPoint()
             }
             do {
                 _ = try autoreleasepool {

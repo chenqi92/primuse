@@ -700,6 +700,11 @@ struct ExtraReader {
     init(_ data: Data) { bytes = [UInt8](data) }
 
     var isAtEnd: Bool { offset >= bytes.count }
+    var currentOffset: Int { offset }
+
+    mutating func skipTo(_ targetOffset: Int) throws {
+        try skip(targetOffset - offset)
+    }
 
     mutating func byte() throws -> UInt8 {
         guard offset < bytes.count else { throw LibraryCatalogError.corruptRow }

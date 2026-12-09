@@ -29,6 +29,14 @@ public final class LibraryCatalog: @unchecked Sendable {
     /// 实时目录。要长期留着句柄(维护记账等)时留它:留着冻结视图会一直拖住检查点,读到的也一直是旧的。
     public var live: LibraryCatalog { frozenFrom ?? self }
     let songListCache = LibrarySongListCache()
+    struct SpokenWordTotalsMemo: Equatable {
+        let revision: Int64
+        let groupingGeneration: Int64
+        let enabledSources: [Int64]
+        let books: Int
+        let chapters: Int
+    }
+    let spokenWordTotalsMemo = OSAllocatedUnfairLock<SpokenWordTotalsMemo?>(initialState: nil)
     private let groupingState = OSAllocatedUnfairLock(initialState: LibraryGroupingConfiguration())
     let writeWorkState = OSAllocatedUnfairLock(initialState: LibraryCatalogWriteWorkState())
     /// `bulkInsert` 跨批复用的整数引用与艺人解析结果(写事务串行,不会并发用)。
@@ -239,6 +247,7 @@ public final class LibraryCatalog: @unchecked Sendable {
     /// 前后台切换、内存告警时调用:放掉各连接的页缓存。
     public func releaseMemory() {
         songListCache.removeAll()
+        spokenWordTotalsMemo.withLock { $0 = nil }
         pool.releaseMemory()
         live.pointReaderLock.withLock { live.pointReader }?.releaseMemory()
     }
@@ -246,6 +255,7 @@ public final class LibraryCatalog: @unchecked Sendable {
     /// 关闭底层数据库连接池与按 id 专用读连接,供目录停止或临时读取结束时立即释放文件句柄。
     public func close() {
         songListCache.removeAll()
+        spokenWordTotalsMemo.withLock { $0 = nil }
         let point = live.pointReaderLock.withLock { () -> DatabaseQueue? in
             let current = live.pointReader
             live.pointReader = nil
