@@ -8883,3 +8883,11 @@
 "duo_posture_inner_landscape" = "Déplié paysage";
 "duo_posture_inner_portrait" = "Déplié portrait";
 "duo_posture_tabletop" = "Mode table";
+
+"fps_hud_title" = "Indicateur d’images par seconde";
+"fps_hud_toggle" = "Afficher l’indicateur d’images par seconde";
+"fps_hud_footer" = "Affiche un petit panneau flottant. Le grand chiffre indique combien de nouvelles images ont réellement atteint l’écran pendant la dernière seconde (la fréquence de rafraîchissement moins les rafraîchissements manqués) ; dessous, la durée d’affichage de chaque nouvelle image sur les deux dernières secondes, puis le nombre de rafraîchissements manqués de chaque côté sur les 10 dernières secondes — « Principal » quand l’app a rendu une image en retard ou que son fil principal était occupé, « Rendu » quand le système n’a pas pu composer l’image à temps (flou, ombres ou masques trop lourds) — et l’image restée le plus longtemps à l’écran pendant la dernière seconde. Faites-le glisser pour le déplacer. Tant qu’il est activé, un résumé est écrit dans le journal toutes les 10 secondes et chaque image restée 100 ms ou plus à l’écran est consignée aussitôt ; cochez « Journaux » en envoyant à l’auteur pour les joindre. L’écran reste à sa fréquence maximale pendant ce temps, ce qui consomme un peu plus de batterie.";
+"fps_hud_worst_format" = "Max %d ms";
+"fps_hud_main_format" = "Principal %d";
+"fps_hud_render_format" = "Rendu %d";
+"fps_hud_render_unavailable" = "Rendu –";

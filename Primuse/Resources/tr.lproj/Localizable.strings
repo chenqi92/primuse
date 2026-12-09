@@ -8789,3 +8789,11 @@
 "duo_posture_inner_landscape" = "Açık Yatay";
 "duo_posture_inner_portrait" = "Açık Dikey";
 "duo_posture_tabletop" = "Masa Üstü";
+
+"fps_hud_title" = "Kare Hızı Göstergesi";
+"fps_hud_toggle" = "Kare Hızı Göstergesini Göster";
+"fps_hud_footer" = "Ekranda küçük, yüzen bir panel açar. Büyük sayı, son bir saniyede ekrana gerçekten ulaşan yeni kare sayısıdır (yenileme hızından kaçırılan yenilemeler düşülür); altında son iki saniyede her yeni karenin ekranda ne kadar kaldığı, ardından son 10 saniyede iki tarafta kaçırılan yenileme sayısı gösterilir — “Ana”: uygulama kareyi geç teslim etti ya da ana iş parçacığı meşguldü; “Çizim”: sistem kareyi zamanında birleştiremedi (ağır bulanıklık, gölge ya da maske) — ve son bir saniyede ekranda en uzun kalan kare. Taşımak için sürükleyin. Açıkken her 10 saniyede bir günlüğe özet yazılır ve ekranda 100 ms ya da daha uzun kalan her kare anında kaydedilir; eklenmeleri için yazara gönderirken “Günlükler”i seçin. Gösterge açıkken ekran en yüksek yenileme hızında kalır, bu da biraz daha fazla pil kullanır.";
+"fps_hud_worst_format" = "En uzun %d ms";
+"fps_hud_main_format" = "Ana %d";
+"fps_hud_render_format" = "Çizim %d";
+"fps_hud_render_unavailable" = "Çizim –";

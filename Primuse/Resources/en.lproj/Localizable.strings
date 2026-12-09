@@ -8645,3 +8645,11 @@
 "duo_posture_inner_landscape" = "Unfolded Landscape";
 "duo_posture_inner_portrait" = "Unfolded Portrait";
 "duo_posture_tabletop" = "Tabletop";
+
+"fps_hud_title" = "Frame Rate Overlay";
+"fps_hud_toggle" = "Show Frame Rate Overlay";
+"fps_hud_footer" = "Shows a small floating panel. The big number is how many new frames actually reached the screen in the last second (the refresh rate minus the refreshes that were missed); below it, how long each new frame stayed on screen over the last two seconds, then how many refreshes were missed in the last 10 seconds on each side — “Main” when the app handed a frame in late or its main thread was busy, “Render” when the system could not composite the frame in time (heavy blur, shadows or masks) — and the longest frame in the last second. Drag it to move it. While it is on, a summary is written to the log every 10 seconds and every frame that stays on screen for 100 ms or longer is logged right away; tick “Logs” when sending to the author to include them. The screen stays at its highest refresh rate while the overlay is on, which uses a little more battery.";
+"fps_hud_worst_format" = "Max %d ms";
+"fps_hud_main_format" = "Main %d";
+"fps_hud_render_format" = "Render %d";
+"fps_hud_render_unavailable" = "Render –";

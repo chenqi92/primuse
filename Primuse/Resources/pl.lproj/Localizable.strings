@@ -8789,3 +8789,11 @@
 "duo_posture_inner_landscape" = "Rozłożony poziomo";
 "duo_posture_inner_portrait" = "Rozłożony pionowo";
 "duo_posture_tabletop" = "Tryb stołowy";
+
+"fps_hud_title" = "Wskaźnik liczby klatek";
+"fps_hud_toggle" = "Pokaż wskaźnik liczby klatek";
+"fps_hud_footer" = "Wyświetla mały pływający panel. Duża liczba to liczba nowych klatek, które naprawdę trafiły na ekran w ostatniej sekundzie (częstotliwość odświeżania minus przegapione odświeżenia); pod nią czas, przez jaki każda nowa klatka była na ekranie w ostatnich dwóch sekundach, dalej liczba odświeżeń przegapionych w ostatnich 10 sekundach po każdej stronie — „Główny”, gdy aplikacja oddała klatkę za późno lub jej wątek główny był zajęty, „Render”, gdy system nie zdążył złożyć obrazu (ciężkie rozmycia, cienie lub maski) — oraz najdłuższa klatka z ostatniej sekundy. Przeciągnij, aby go przesunąć. Gdy jest włączony, co 10 sekund do dziennika trafia podsumowanie, a każda klatka, która została na ekranie 100 ms lub dłużej, jest zapisywana od razu; przy wysyłaniu do autora zaznacz „Dzienniki”, aby je dołączyć. Ekran pozostaje wtedy przy najwyższej częstotliwości odświeżania, co zużywa trochę więcej baterii.";
+"fps_hud_worst_format" = "Maks. %d ms";
+"fps_hud_main_format" = "Główny %d";
+"fps_hud_render_format" = "Render %d";
+"fps_hud_render_unavailable" = "Render –";

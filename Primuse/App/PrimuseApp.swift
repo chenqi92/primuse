@@ -35,6 +35,7 @@ final class PrimuseAppDelegate: NSObject, UIApplicationDelegate {
         application.shortcutItems = HomeScreenQuickAction.localizedShortcutItems(application.shortcutItems ?? [])
         application.registerForRemoteNotifications()
         BackgroundScanResumeTask.register()
+        FrameRateHUDWindow.install()
         // 年度报告: 启动时把 PlayHistoryStore 按年份归档, 防止 5000 条 FIFO
         // 上限把跨年的早期月份裁掉。详见 Docs/YearlyReport.md §二。
         Task { @MainActor in
@@ -50,7 +51,6 @@ final class PrimuseAppDelegate: NSObject, UIApplicationDelegate {
                      userDidAcceptCloudKitShareWith cloudKitShareMetadata: CKShare.Metadata) {
         FamilyShareInvitationHandler.accept(cloudKitShareMetadata)
     }
-
 
     func application(
         _ application: UIApplication,

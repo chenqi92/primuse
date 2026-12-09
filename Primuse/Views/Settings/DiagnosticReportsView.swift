@@ -96,6 +96,9 @@ struct DiagnosticReportsView: View {
                 }
             }
             diagnosticModeSection
+            #if os(iOS)
+            FrameRateHUDSettingsSection()
+            #endif
             logSection
         }
         .navigationTitle(String(localized: "diagnostics_title"))

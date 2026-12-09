@@ -8789,3 +8789,11 @@
 "duo_posture_inner_landscape" = "Aberto paisagem";
 "duo_posture_inner_portrait" = "Aberto retrato";
 "duo_posture_tabletop" = "Modo mesa";
+
+"fps_hud_title" = "Indicador de quadros por segundo";
+"fps_hud_toggle" = "Mostrar indicador de quadros por segundo";
+"fps_hud_footer" = "Mostra um pequeno painel flutuante. O número grande indica quantos quadros novos realmente chegaram à tela no último segundo (a taxa de atualização menos as atualizações perdidas); abaixo, quanto tempo cada quadro novo ficou na tela nos últimos dois segundos, depois quantas atualizações foram perdidas de cada lado nos últimos 10 segundos — “Principal” quando o app entregou um quadro atrasado ou a thread principal estava ocupada, “Render” quando o sistema não conseguiu compor o quadro a tempo (desfoques, sombras ou máscaras pesadas) — e o quadro que mais durou no último segundo. Arraste para movê-lo. Enquanto estiver ativado, um resumo é gravado no registro a cada 10 segundos e cada quadro que fica 100 ms ou mais na tela é registrado na hora; marque “Registros” ao enviar ao autor para incluí-los. A tela fica na taxa de atualização mais alta enquanto ele estiver ativado, o que gasta um pouco mais de bateria.";
+"fps_hud_worst_format" = "Máx. %d ms";
+"fps_hud_main_format" = "Principal %d";
+"fps_hud_render_format" = "Render %d";
+"fps_hud_render_unavailable" = "Render –";

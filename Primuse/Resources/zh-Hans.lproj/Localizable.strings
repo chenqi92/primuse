@@ -8976,3 +8976,11 @@
 "duo_posture_inner_landscape" = "内屏横握";
 "duo_posture_inner_portrait" = "内屏竖握";
 "duo_posture_tabletop" = "桌面半折";
+
+"fps_hud_title" = "帧率浮层";
+"fps_hud_toggle" = "显示帧率浮层";
+"fps_hud_footer" = "在屏幕上浮一块小窗：大字是最近一秒真正出了几帧新画面（屏幕刷新率减去没赶上的刷新）；下面是最近两秒每一帧新画面在屏幕上停了多久；再下面是最近 10 秒两边各没赶上几次刷新——「主线程」是 App 交晚了或主线程被占住，「渲染」是系统合成画面时没赶上（模糊、阴影、遮罩这类太重的图层）——以及最近一秒停得最久的一帧。按住可以拖到别处。打开期间每 10 秒在日志里记一行汇总，在屏幕上停了 100 毫秒以上的帧当场记一行，发送给作者时勾选「日志」就会带上。打开时屏幕保持最高刷新率，会多耗一点电。";
+"fps_hud_worst_format" = "最长 %d ms";
+"fps_hud_main_format" = "主线程 %d";
+"fps_hud_render_format" = "渲染 %d";
+"fps_hud_render_unavailable" = "渲染 –";

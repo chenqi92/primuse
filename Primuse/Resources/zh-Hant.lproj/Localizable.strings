@@ -8860,3 +8860,11 @@
 "duo_posture_inner_landscape" = "內螢幕橫向";
 "duo_posture_inner_portrait" = "內螢幕直向";
 "duo_posture_tabletop" = "桌面半摺";
+
+"fps_hud_title" = "影格率浮層";
+"fps_hud_toggle" = "顯示影格率浮層";
+"fps_hud_footer" = "在螢幕上浮出一個小視窗：大字是最近一秒真正出了幾格新畫面（螢幕更新率減去沒趕上的更新）；下面是最近兩秒每一格新畫面在螢幕上停了多久；再下面是最近 10 秒兩邊各沒趕上幾次更新——「主執行緒」是 App 交晚了或主執行緒被佔住，「算繪」是系統合成畫面時沒趕上（模糊、陰影、遮罩這類太重的圖層）——以及最近一秒停得最久的一格。按住可以拖到別處。開啟期間每 10 秒在日誌裡記一行摘要，在螢幕上停了 100 毫秒以上的影格會立即記一行，傳送給作者時勾選「日誌」就會附上。開啟時螢幕保持最高更新率，會多耗一點電。";
+"fps_hud_worst_format" = "最長 %d ms";
+"fps_hud_main_format" = "主執行緒 %d";
+"fps_hud_render_format" = "算繪 %d";
+"fps_hud_render_unavailable" = "算繪 –";

@@ -8883,3 +8883,11 @@
 "duo_posture_inner_landscape" = "Aufgeklappt Querformat";
 "duo_posture_inner_portrait" = "Aufgeklappt Hochformat";
 "duo_posture_tabletop" = "Tischmodus";
+
+"fps_hud_title" = "Bildraten-Anzeige";
+"fps_hud_toggle" = "Bildraten-Anzeige einblenden";
+"fps_hud_footer" = "Blendet ein kleines schwebendes Feld ein. Die große Zahl zeigt, wie viele neue Bilder in der letzten Sekunde tatsächlich auf dem Display ankamen (die Bildwiederholrate abzüglich verpasster Aktualisierungen); darunter, wie lange jedes neue Bild in den letzten zwei Sekunden zu sehen war, dann wie viele Aktualisierungen in den letzten 10 Sekunden auf jeder Seite verpasst wurden – „Haupt“, wenn die App ein Bild zu spät abgegeben hat oder ihr Haupt-Thread belegt war, „Render“, wenn das System das Bild nicht rechtzeitig zusammensetzen konnte (aufwendige Unschärfe, Schatten oder Masken) – und das längste Bild der letzten Sekunde. Zum Verschieben ziehen. Solange sie an ist, wird alle 10 Sekunden eine Zusammenfassung ins Protokoll geschrieben und jedes Bild, das 100 ms oder länger stehen bleibt, sofort protokolliert; wähle beim Senden an den Autor „Protokolle“ aus, damit sie mitgeschickt werden. Das Display bleibt dabei auf der höchsten Bildwiederholrate, was etwas mehr Akku braucht.";
+"fps_hud_worst_format" = "Max. %d ms";
+"fps_hud_main_format" = "Haupt %d";
+"fps_hud_render_format" = "Render %d";
+"fps_hud_render_unavailable" = "Render –";
