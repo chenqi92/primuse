@@ -4,134 +4,6 @@ import Foundation
 import Observation
 import PrimuseKit
 import SFBAudioEngine
-#if canImport(BackgroundAssets)
-import BackgroundAssets
-import System
-#endif
-#if canImport(UIKit)
-import UIKit
-#endif
-
-// MARK: - Apple-Hosted Background Assets Model
-
-/// Where the optional high-accuracy CTC lyrics alignment model comes from.
-/// Hosted via Apple Background Assets (`onDemand`, iOS / macOS / tvOS 26.4+),
-/// sharing `PrimuseKaraokeModelDownloader` with the karaoke vocal and offline
-/// translation packs. Debug builds can point at a local directory via
-/// `PRIMUSE_LYRICS_ALIGNMENT_MODEL`.
-enum LyricsAlignmentModel {
-    static let assetPackID = "LyricsAlignmentModel"
-    static let manifestFile = "alignment-model.json"
-    static let requiredModelFiles = ["coremldata.bin", "model.mil"]
-    /// Approximate download size of INT8-quantized omniASR-CTC-300M (~320 MB).
-    static let approximateDownloadBytes: Int64 = 320_000_000
-
-    static var formattedDownloadSize: String {
-        ByteCountFormatter.string(fromByteCount: approximateDownloadBytes, countStyle: .file)
-    }
-
-    #if DEBUG
-    static var debugOverrideDirectory: URL? {
-        ProcessInfo.processInfo.environment["PRIMUSE_LYRICS_ALIGNMENT_MODEL"]
-            .map { URL(fileURLWithPath: $0, isDirectory: true) }
-    }
-    #endif
-
-    static var isSystemSupported: Bool {
-        #if DEBUG
-        if debugOverrideDirectory != nil { return true }
-        #endif
-        if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *) {
-            return BackgroundAssetsPrerequisites.isSatisfied
-        }
-        return false
-    }
-
-    struct Located: Sendable, Equatable {
-        let manifest: WordLyricsAlignmentManifest
-        let modelURL: URL
-        let vocabularyURL: URL
-    }
-
-    /// Returns the locally installed, verified model pack, or nil when missing/incomplete.
-    nonisolated static func locate() -> Located? {
-        guard let manifestURL = fileURL(manifestFile),
-              let data = try? Data(contentsOf: manifestURL),
-              let manifest = WordLyricsAlignmentManifest.decode(data),
-              let vocabURL = fileURL(manifest.vocabulary),
-              FileManager.default.fileExists(atPath: vocabURL.path),
-              let modelURL = fileURL(manifest.model) else {
-            return nil
-        }
-        let fm = FileManager.default
-        let missing = requiredModelFiles.filter {
-            !fm.fileExists(atPath: modelURL.appendingPathComponent($0).path)
-        }
-        guard missing.isEmpty else {
-            plog("⚠️ WordAlign: model incomplete missing=\(missing)")
-            return nil
-        }
-        return Located(manifest: manifest, modelURL: modelURL, vocabularyURL: vocabURL)
-    }
-
-    private nonisolated static func fileURL(_ path: String) -> URL? {
-        #if DEBUG
-        if let dir = debugOverrideDirectory {
-            return dir.appendingPathComponent(path)
-        }
-        #endif
-        #if canImport(BackgroundAssets)
-        if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *),
-           let manager = BackgroundAssetsPrerequisites.manager,
-           manager.assetPackIsAvailableLocally(withID: assetPackID) {
-            return try? manager.url(for: FilePath(path))
-        }
-        #endif
-        return nil
-    }
-
-    static func download(progress: @escaping @Sendable (Double) -> Void) async throws -> Located {
-        if let located = locate() { return located }
-        #if canImport(BackgroundAssets)
-        if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            try await AppleHostedAssetPackResolver.ensureLocalAvailability(ofAssetPackWithID: assetPackID, manager: manager, progress: progress)
-            if let located = locate() { return located }
-        }
-        #endif
-        throw WordLyricsAlignmentError.modelUnavailable
-    }
-
-    static func remove() async {
-        #if canImport(BackgroundAssets)
-        if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            try? await manager.remove(assetPackWithID: assetPackID)
-        }
-        #endif
-    }
-}
-
-private enum WordLyricsAlignmentModelLoadGuard {
-    static let keys = WordLyricsCoreMLGuardKeys(
-        pendingKey: "wordAlignModelLoadPending",
-        cpuOnlySystemKey: "wordAlignModelCPUOnlySystem"
-    )
-    static let processToken = UUID().uuidString
-
-    static func mapUnits(_ choice: WordLyricsComputeUnitChoice) -> MLComputeUnits {
-        switch choice {
-        case .cpuOnly: .cpuOnly
-        case .cpuAndNeuralEngine: .cpuAndNeuralEngine
-        }
-    }
-}
-
-enum WordLyricsAlignmentError: Error {
-    case modelUnavailable
-    case invalidVocabulary
-    case unexpectedOutput
-    case unreadableAudio
-    case tooLong
-}
 
 // MARK: - Core ML CTC Predictor
 
@@ -197,7 +69,9 @@ private actor WordLyricsAlignmentPredictor {
                 let provider = try MLDictionaryFeatureProvider(dictionary: [
                     "waveform": MLFeatureValue(multiArray: inputArray),
                 ])
-                let output = try activeModel.prediction(from: provider)
+                let output = try WordLyricsAlignmentRuntimeGate.shared.performCoreMLPrediction {
+                    try activeModel.prediction(from: provider)
+                }
                 guard let logProbs = output.featureValue(for: "log_probs")?.multiArrayValue
                     ?? output.featureNames.compactMap({ output.featureValue(for: $0)?.multiArrayValue }).first else {
                     throw WordLyricsAlignmentError.unexpectedOutput
@@ -287,8 +161,11 @@ private actor WordLyricsAlignmentPredictor {
                 )
             }
             return slice
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
-            if !entry.completedFirstPrediction, entry.unitsChoice != .cpuOnly {
+            if !entry.completedFirstPrediction, entry.unitsChoice != .cpuOnly,
+               WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted {
                 let sys = ProcessInfo.processInfo.operatingSystemVersionString
                 WordLyricsCoreMLGuardPolicy.clearPending(
                     keys: WordLyricsAlignmentModelLoadGuard.keys,
@@ -678,6 +555,7 @@ final class WordLyricsAlignmentService {
     @ObservationIgnored private var memoryCache: [OverlayKey: WordLyricsTimingOverlay] = [:]
     @ObservationIgnored private var memoryOrder: [OverlayKey] = []
     @ObservationIgnored private var activeJobs: [OverlayKey: (tier: WordTimingTier, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var deferredForegroundResume = false
 
     private init() {
         let supported = LyricsAlignmentModel.isSystemSupported
@@ -812,6 +690,11 @@ extension WordLyricsAlignmentService {
               lines.contains(where: { $0.isSynchronized && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
             return
         }
+        WordLyricsAlignmentRuntimeGate.shared.ensureObservingLifecycle()
+        guard WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else {
+            deferredForegroundResume = true
+            return
+        }
         StreamingLyricsProgressRelay.shared.ensureObserving()
         if !hasRequestedAvailability {
             hasRequestedAvailability = true
@@ -868,6 +751,13 @@ extension WordLyricsAlignmentService {
                 return
             }
 
+            guard !Task.isCancelled, WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else {
+                if !WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted {
+                    self.deferredForegroundResume = true
+                }
+                return
+            }
+
             // 2. Resolve audio file (only if no separated HTDemucs stem already exists on disk).
             let resolvedFile: KaraokeAudioFile?
             if hasStem {
@@ -875,7 +765,10 @@ extension WordLyricsAlignmentService {
             } else {
                 resolvedFile = await audioFile()
             }
-            guard !Task.isCancelled else {
+            guard !Task.isCancelled, WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else {
+                if !WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted {
+                    self.deferredForegroundResume = true
+                }
                 if let resolvedFile, resolvedFile.removeAfterDecoding {
                     try? FileManager.default.removeItem(at: resolvedFile.url)
                 }
@@ -885,11 +778,19 @@ extension WordLyricsAlignmentService {
             // 3. Decode to 16 kHz mono vocal & extract neural/DSP acoustic profile off the main actor.
             let prepared: (audio: WordLyricsAudioLoader.PreparedAudio, profile: VocalAcousticProfile, usedNeuralModel: Bool)? =
                 await Task.detached(priority: .utility) {
-                    guard let audio = try? WordLyricsAudioLoader.load(song: song, audioFile: resolvedFile), !Task.isCancelled else { return nil }
+                    guard WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted,
+                          let audio = try? WordLyricsAudioLoader.load(song: song, audioFile: resolvedFile),
+                          !Task.isCancelled,
+                          WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else { return nil }
                     let analysis = await BundledLyricAlignerService.shared.analyzeVocalProfile(samples: audio.samples, sampleRate: audio.sampleRate)
                     return (audio, analysis.profile, analysis.usedNeuralModel)
                 }.value
-            guard !Task.isCancelled, let prepared else { return }
+            guard !Task.isCancelled, WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted, let prepared else {
+                if !WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted {
+                    self.deferredForegroundResume = true
+                }
+                return
+            }
 
             let dspTier: WordTimingTier = prepared.audio.isSeparatedVocal ? .audioDSPVocal : .audioDSP
             let covered = Double(prepared.audio.samples.count) / prepared.audio.sampleRate
@@ -945,7 +846,22 @@ extension WordLyricsAlignmentService {
     }
 
     func handleBufferedAudioProgress() {
+        guard WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else { return }
         if activeJobs.isEmpty { alignmentRevision &+= 1 }
+    }
+
+    func handleAppDidLeaveActiveForeground() {
+        if !activeJobs.isEmpty {
+            deferredForegroundResume = true
+            for (_, entry) in activeJobs { entry.task.cancel() }
+            activeJobs.removeAll()
+        }
+    }
+
+    func handleAppDidBecomeActiveForeground() {
+        guard deferredForegroundResume else { return }
+        deferredForegroundResume = false
+        alignmentRevision &+= 1
     }
 
     #if !os(tvOS)
@@ -1060,18 +976,13 @@ extension WordLyricsAlignmentService {
     }
 
     private func holdWhileThermallyOrBackgroundPaused() async throws {
-        while Self.shouldPauseHeavyInference() {
+        while WordLyricsAlignmentRuntimeGate.shared.shouldPauseHeavyInference {
+            guard WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else {
+                deferredForegroundResume = true
+                throw CancellationError()
+            }
             try await Task.sleep(for: .seconds(2))
         }
-    }
-
-    private static func shouldPauseHeavyInference() -> Bool {
-        let thermal = ProcessInfo.processInfo.thermalState
-        if thermal == .serious || thermal == .critical { return true }
-        #if canImport(UIKit) && !os(tvOS)
-        if UIApplication.shared.applicationState != .active { return true }
-        #endif
-        return false
     }
 
     private func storeOverlay(_ overlay: WordLyricsTimingOverlay, for key: OverlayKey) {

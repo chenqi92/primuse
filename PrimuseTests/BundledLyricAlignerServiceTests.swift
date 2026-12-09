@@ -130,4 +130,82 @@ final class BundledLyricAlignerServiceTests: XCTestCase {
         XCTAssertLessThan(decodedSec, 3.0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: tempURL.path), "Temporary prefix snapshot must be deleted after decoding")
     }
+
+    func testBackgroundGateSuppressesCoreMLPredictionAndPrefixSnapshotThrottleLimitsDiskChurn() async throws {
+        defer {
+            WordLyricsAlignmentRuntimeGate.shared.setTestingForegroundOverride(nil)
+            WordLyricsAlignmentRuntimeGate.shared.setTestingThermalOverride(nil)
+        }
+
+        // 1. Background state on iOS must suppress Core ML submission to avoid Metal SIGABRT & background CPU kills.
+        WordLyricsAlignmentRuntimeGate.shared.setTestingForegroundOverride(false)
+        XCTAssertFalse(WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted)
+        XCTAssertThrowsError(try WordLyricsAlignmentRuntimeGate.shared.checkCanSubmitCoreMLPrediction())
+
+        let silence = [Float](repeating: 0, count: 32_000)
+        let suppressed = await BundledLyricAlignerService.shared.predictTrack(samples: silence, sampleRate: 16_000)
+        XCTAssertNil(suppressed, "Core ML prediction must not run while foreground gate is closed")
+
+        WordLyricsAlignmentRuntimeGate.shared.setTestingForegroundOverride(true)
+        XCTAssertTrue(WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted)
+        let restored = await BundledLyricAlignerService.shared.predictTrack(samples: silence, sampleRate: 16_000)
+        XCTAssertNotNil(restored, "Core ML prediction must resume once foreground gate reopens")
+
+        // 2. Progressive prefix snapshot throttle must reject rapid/tiny growth and allow large growth or whole-file completion.
+        let maxBytes: Int64 = 32 * 1024 * 1024
+        XCTAssertTrue(
+            StreamingLyricsPrefixThrottlePolicy.shouldMaterializeSnapshot(
+                isWholeFile: false,
+                copyBytes: 512 * 1024,
+                maxBytes: maxBytes,
+                nowUptime: 100.0,
+                previous: nil
+            )
+        )
+        let firstPass = StreamingLyricsPrefixThrottlePolicy.SnapshotRecord(
+            copiedBytes: 512 * 1024,
+            uptime: 100.0,
+            isWholeFile: false
+        )
+        XCTAssertFalse(
+            StreamingLyricsPrefixThrottlePolicy.shouldMaterializeSnapshot(
+                isWholeFile: false,
+                copyBytes: 8 * 1024 * 1024,
+                maxBytes: maxBytes,
+                nowUptime: 103.0,
+                previous: firstPass
+            ),
+            "Prefix pass within 12s cooldown must be skipped"
+        )
+        XCTAssertFalse(
+            StreamingLyricsPrefixThrottlePolicy.shouldMaterializeSnapshot(
+                isWholeFile: false,
+                copyBytes: 1024 * 1024,
+                maxBytes: maxBytes,
+                nowUptime: 120.0,
+                previous: firstPass
+            ),
+            "Prefix pass with < 4 MiB growth must be skipped"
+        )
+        XCTAssertTrue(
+            StreamingLyricsPrefixThrottlePolicy.shouldMaterializeSnapshot(
+                isWholeFile: false,
+                copyBytes: 5 * 1024 * 1024,
+                maxBytes: maxBytes,
+                nowUptime: 115.0,
+                previous: firstPass
+            ),
+            "Prefix pass after >= 12s and >= 4 MiB new audio should run"
+        )
+        XCTAssertTrue(
+            StreamingLyricsPrefixThrottlePolicy.shouldMaterializeSnapshot(
+                isWholeFile: true,
+                copyBytes: 6 * 1024 * 1024,
+                maxBytes: maxBytes,
+                nowUptime: 102.0,
+                previous: firstPass
+            ),
+            "Whole-file completion must upgrade immediately without waiting for prefix cooldown"
+        )
+    }
 }
