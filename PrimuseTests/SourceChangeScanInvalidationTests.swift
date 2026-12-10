@@ -143,15 +143,24 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
         await fixture.connector.release()
     }
 
-    func testLocalEditStillCancelsRunningScan() async throws {
+    func testRenameKeepsTheCheckpointButAnAddressEditDropsIt() async throws {
         let fixture = try makeFixture(pausedPaths: ["/Music"])
+        var resumedSourceIDs: [String] = []
+        fixture.scan.contentNeutralEditResumeHandler = { resumedSourceIDs.append($0) }
         XCTAssertTrue(fixture.start())
         try await fixture.waitUntilConnectorIsWaiting()
 
-        // 本机编辑会改 modifiedAt, 哪怕目录没动也算作用域变了。
+        // 改名: 正在跑的扫描照旧取消, 检查点换到新作用域下留着并请求续扫。
         fixture.store.update(fixture.source.id) { $0.name = "Renamed" }
         try await waitUntil { fixture.scan.scanStates[fixture.source.id]?.isScanning != true }
-        XCTAssertFalse(fixture.scan.hasResumableScanWork)
+        let renamed = try XCTUnwrap(fixture.store.source(id: fixture.source.id))
+        XCTAssertEqual(fixture.scan.checkpoints[renamed.id]?.scopeFingerprint,
+                       ScanService.scopeFingerprint(for: renamed, directories: ["/Music"]))
+        try await waitUntil { resumedSourceIDs == [renamed.id] }
+
+        // 改了地址可能是换了一台服务器: 半截进度不能拼到另一份曲库上。
+        fixture.store.update(fixture.source.id) { $0.host = "nas.example.com" }
+        try await waitUntil { !fixture.scan.hasResumableScanWork }
         await fixture.connector.release()
     }
 

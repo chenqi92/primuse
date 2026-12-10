@@ -4392,8 +4392,10 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         return buildURL(path: thumb).absoluteString
     }
 
+    /// 歌曲行存的封面网址不带令牌: `imageURL(for:)` 取图时按当前线路改写地址、补上当前令牌。
+    /// 令牌和线路写进行里, 换一次线路或重新登录, 下一次整库扫描就把每首歌都当成改过。
     private func coverArtURL(for item: AudioItem) -> URL? {
-        guard let accessToken else { return nil }
+        guard accessToken != nil else { return nil }
 
         if let albumID = item.albumId, let albumPrimaryImageTag = item.albumPrimaryImageTag {
             return buildURL(
@@ -4402,7 +4404,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                     URLQueryItem(name: "maxWidth", value: "480"),
                     URLQueryItem(name: "format", value: "png"),
                     URLQueryItem(name: "tag", value: albumPrimaryImageTag),
-                ] + tokenQueryItems
+                ]
             )
         }
 
@@ -4412,7 +4414,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                 queryItems: [
                     URLQueryItem(name: "maxWidth", value: "480"),
                     URLQueryItem(name: "format", value: "png"),
-                ] + tokenQueryItems
+                ]
             )
         }
 
@@ -4451,11 +4453,8 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
     }
 
     private func coverArtURL(for item: PlexAudioItem) -> URL? {
-        guard let thumb = item.thumb, let accessToken else { return nil }
-        return buildURL(
-            path: thumb,
-            queryItems: [URLQueryItem(name: "X-Plex-Token", value: accessToken)]
-        )
+        guard let thumb = item.thumb, accessToken != nil else { return nil }
+        return buildURL(path: thumb)
     }
 
     private func audioFileExtension(for item: AudioItem) -> String {

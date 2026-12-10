@@ -175,6 +175,7 @@ extension SourceManager {
             && source.usesConnectionRoutes
             && source.connectionCandidates.count > 1
             && source.connectionConfiguration?.effectiveSelectedRoute == nil
+            && catalogScanIsActive?(source.id) != true
     }
 
     func handleObservedNetworkPathChangeForAdaptiveRoutes() {

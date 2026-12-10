@@ -119,6 +119,36 @@ final class SubsonicArtworkPolicyTests: XCTestCase {
         }
     }
 
+    func testRouteOrTokenChangeKeepsTheStoredMediaServerCover() {
+        let lan = "http://192.168.1.20:8096/Items/album1/Images/Primary?maxWidth=480&format=png&tag=abc&api_key=old"
+        let wan = "https://music.example.com/emby/Items/album1/Images/Primary?format=png&maxWidth=480&tag=abc"
+        let relay = "http://127.0.0.1:53111/emby/Items/album1/Images/Primary?maxWidth=480&format=png&tag=abc&X-Emby-Token=new"
+        XCTAssertTrue(SourceArtworkPolicy.refersToSameServerAsset(lan, wan))
+        XCTAssertTrue(SourceArtworkPolicy.refersToSameServerAsset(lan, relay))
+        XCTAssertFalse(SourceArtworkPolicy.shouldAdoptServerReference(existing: lan, incoming: wan))
+
+        var existing = Song(id: "song", title: "Song", fileFormat: .flac, filePath: "item1.flac",
+                            sourceID: "emby", coverArtFileName: lan)
+        var incoming = existing
+        incoming.coverArtFileName = relay
+        XCTAssertEqual(ServerSongCatalogMergePolicy.merged(existing: existing, incoming: incoming).coverArtFileName, lan)
+
+        // 服务端真换了封面(图片标签变了)或换成另一张图: 照收新引用。
+        let newTag = "https://music.example.com/emby/Items/album1/Images/Primary?maxWidth=480&format=png&tag=def"
+        let otherItem = "https://music.example.com/emby/Items/album2/Images/Primary?maxWidth=480&format=png&tag=abc"
+        XCTAssertFalse(SourceArtworkPolicy.refersToSameServerAsset(lan, newTag))
+        XCTAssertFalse(SourceArtworkPolicy.refersToSameServerAsset(lan, otherItem))
+        incoming.coverArtFileName = newTag
+        XCTAssertEqual(ServerSongCatalogMergePolicy.merged(existing: existing, incoming: incoming).coverArtFileName, newTag)
+
+        // Plex 的令牌在查询参数里, 路径从 /library/ 起比。
+        let plexLAN = "http://10.0.0.5:32400/library/metadata/7/thumb/1700000000?X-Plex-Token=a"
+        let plexRelay = "https://10-0-0-5.abc.plex.direct:32400/library/metadata/7/thumb/1700000000?X-Plex-Token=b"
+        XCTAssertTrue(SourceArtworkPolicy.refersToSameServerAsset(plexLAN, plexRelay))
+        existing.coverArtFileName = "selected-" + String(repeating: "a", count: 64) + ".jpg"
+        XCTAssertFalse(SourceArtworkPolicy.refersToSameServerAsset(existing.coverArtFileName, plexRelay))
+    }
+
     func testHasReferenceMatchesCacheIDPresenceWithoutHashing() {
         let cases: [(sourceID: String?, reference: String?)] = [
             (nil, nil),

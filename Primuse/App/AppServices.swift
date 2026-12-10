@@ -527,12 +527,11 @@ extension ServerCatalogAutoRefreshCoordinator {
         }
 
         let identityFingerprint = Self.identityFingerprint(for: source)
-        let identityChanged = markers[source.id].map {
-            $0.identityFingerprint != identityFingerprint
-        } ?? false
-        let existingMarker = markers[source.id].flatMap {
-            $0.identityFingerprint == identityFingerprint ? $0 : nil
-        }
+        // 旧版本记下的标记带着线路; 线路没动时照认, 下一次写入就换成新算法。
+        let legacyFingerprint = Self.identityFingerprint(for: source, includingRoutes: true)
+        let markerMatches: (SourceMarker) -> Bool = { [identityFingerprint, legacyFingerprint].contains($0.identityFingerprint) }
+        let identityChanged = markers[source.id].map { !markerMatches($0) } ?? false
+        let existingMarker = markers[source.id].flatMap { markerMatches($0) ? $0 : nil }
         let hasPendingLaunchScanRequest = isServerScanOnLaunchEnabled(for: source.id)
             && ServerCatalogAutoRefreshPolicy.supportsServerScanRequest(source.type)
             && serverScanRequestFingerprints[source.id] != identityFingerprint
@@ -1061,9 +1060,12 @@ extension ServerCatalogAutoRefreshCoordinator {
 
     /// Includes the connector's catalogue field revision, so a source last
     /// checked before its connector kept a new field reads as changed once.
-    private static func identityFingerprint(for source: MusicSource) -> String {
+    /// 不含线路: 换一条线路(手点卡片上的线路、地址刷新)连的还是同一份曲库, 不该当成换了源整库重扫。
+    private static func identityFingerprint(for source: MusicSource, includingRoutes: Bool = false) -> String {
         ServerCatalogAutoRefreshPolicy.identityFingerprint(
-            scope: MusicSourceSecurityRevision.scopedFingerprint(for: source), type: source.type
+            scope: includingRoutes ? MusicSourceSecurityRevision.scopedFingerprint(for: source)
+                : MusicSourceSecurityRevision.credentialScopedFingerprint(for: source),
+            type: source.type
         )
     }
 
@@ -1550,6 +1552,15 @@ final class AppServices {
         }
         scanService.automaticRefreshDidStartHandler = { [weak serverCatalogAutoRefresh] sourceID in
             serverCatalogAutoRefresh?.automaticRefreshDidStart(sourceID: sourceID)
+        }
+        manager.catalogScanIsActive = { [weak scanService] in scanService?.activeTasks[$0] != nil }
+        scanService.contentNeutralEditResumeHandler = { [weak scanService, weak manager, weak library, weak store, weak scraper] sourceID in
+            #if os(iOS)
+            guard UIApplication.shared.applicationState == .active else { return }
+            #endif
+            guard let scanService, let manager, let library, let store, let source = store.source(id: sourceID) else { return }
+            _ = scanService.scanSource(source, snapshotExecutionContext: .foregroundResume, sourceManager: manager,
+                                       library: library, sourceStore: store, scraperService: scraper)
         }
         scanService.serverCatalogRemovalModeHandler = {
             [weak serverCatalogAutoRefresh] sourceID in

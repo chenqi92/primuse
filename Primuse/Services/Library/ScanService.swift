@@ -463,6 +463,8 @@ final class ScanService {
     @ObservationIgnored var automaticRefreshEnabledHandler: ((String) -> Bool)?
     @ObservationIgnored var automaticRefreshIntervalHandler: ((String) -> SourceAutomaticRefreshInterval)?
     @ObservationIgnored var automaticRefreshDidStartHandler: ((String) -> Void)?
+    /// 只改线路、名称的编辑取消了正在跑的扫描后, 请应用层从检查点续扫这个源。
+    @ObservationIgnored var contentNeutralEditResumeHandler: ((String) -> Void)?
     /// 用户给这个源选的「服务端删掉的歌」移除方式（来源卡片上的选项，AppServices 接到
     /// `ServerCatalogAutoRefreshCoordinator`）。没接上时按默认的「确认后移除」。
     @ObservationIgnored var serverCatalogRemovalModeHandler: ((String) -> ServerCatalogRemovalMode)?
@@ -951,19 +953,12 @@ extension ScanService {
     }
 
     /// Any persisted source edit can also represent a credential-only change
-    /// whose secret is stored outside `MusicSource`. Cancel the active
-    /// generation synchronously so an old authenticated request cannot commit
-    /// after the source row has switched accounts with an otherwise identical
-    /// public fingerprint.
+    /// whose secret is stored outside `MusicSource`, so the active generation is
+    /// cancelled synchronously before an old authenticated request can commit.
     ///
-    /// 同一条通知也会由 iCloud 拉回来的记录触发 —— 包括本机几分钟前刚推上去的
-    /// 那一份。那种回写一个字段都没改, 以前却照样把正在跑的扫描连同检查点、
-    /// 同步状态一起清掉: 改完目录后的那次深度重扫就这样半路没了, 删除对账
-    /// 只在扫描收尾做, 被取消勾选的目录里的歌于是一直留在资料库里。所以云端
-    /// 来的记录先拿这一行算一次扫描作用域指纹, 跟检查点 / 同步状态记着的那份
-    /// 一样就什么都不动; 指纹的算法与 `scanSource` 相同, 目录、连接身份、
-    /// `modifiedAt`、凭据版本任何一样变了都会不同。本机的编辑照旧一律取消 ——
-    /// 指纹里的 `modifiedAt` 只精确到秒, 不拿它替本机编辑做判断。
+    /// iCloud 拉回来的记录(包括本机刚推上去的那份)先拿这一行算一次扫描作用域指纹, 跟检查点 /
+    /// 同步状态记着的一样就什么都不动, 否则改完目录后的深度重扫会半路没了。只换了走哪条线路或
+    /// 改了名时, 检查点与暂存换到新作用域下、被取消的扫描接着走; 其余编辑清掉检查点。
     private func observeSourceConfigurationChanges() {
         NotificationCenter.default.addObserver(
             forName: .primuseSourcesDidChange,
@@ -983,19 +978,26 @@ extension ScanService {
                        self.scanScopeIsCurrent(for: source) {
                         continue
                     }
-                    if self.activeTasks[sourceID] != nil {
+                    let wasScanning = self.activeTasks[sourceID] != nil
+                    if wasScanning {
                         self.cancelScan(for: sourceID)
                     }
-                    self.removeCheckpoint(for: sourceID)
-                    if let previous = previousSources[sourceID],
-                       let current = changedSources[sourceID],
-                       self.carrySyncStateAcrossContentNeutralEdit(
-                           previous: previous,
-                           current: current
-                       ) {
+                    guard let previous = previousSources[sourceID], let current = changedSources[sourceID] else {
+                        self.removeCheckpoint(for: sourceID)
+                        self.invalidateSyncState(for: sourceID)
                         continue
                     }
-                    self.invalidateSyncState(for: sourceID)
+                    // 只换了走哪条线路或改了名(手点卡片上的线路、改名): 检查点与分页暂存换到新作用域下
+                    // 留着, 被取消的扫描换新连接接着走, 不从头再来。
+                    if !(SourceScanContentScopePolicy.onlyRouteChoiceChanged(previous: previous, current: current)
+                        && self.rescopeCheckpointAcrossContentNeutralEdit(
+                            previous: previous, current: current, resumes: wasScanning
+                        )) {
+                        self.removeCheckpoint(for: sourceID)
+                    }
+                    if !self.carrySyncStateAcrossContentNeutralEdit(previous: previous, current: current) {
+                        self.invalidateSyncState(for: sourceID)
+                    }
                 }
             }
         }
@@ -1030,6 +1032,32 @@ extension ScanService {
             }
         }
         plog("🛡️ Source edit kept folder topology source=\(current.id.prefix(8)) scope=content-unchanged")
+        return true
+    }
+
+    /// 检查点(连同分页暂存)是为编辑前那一行建的、地址又没动: 换到新行的作用域指纹下留着。`resumes`
+    /// 时等暂存换好再请应用层续扫, 免得续扫先读到旧作用域的暂存而从第一页重来。
+    private func rescopeCheckpointAcrossContentNeutralEdit(previous: MusicSource, current: MusicSource, resumes: Bool) -> Bool {
+        guard var checkpoint = checkpoints[current.id],
+              let directories = scanDirectories(for: current),
+              checkpoint.directories == directories,
+              let previousScope = checkpoint.scopeFingerprint,
+              previousScope == Self.scopeFingerprint(for: previous, directories: directories) else { return false }
+        let scope = Self.scopeFingerprint(for: current, directories: directories)
+        checkpoint.scopeFingerprint = scope
+        checkpoints[current.id] = checkpoint
+        persistCheckpoints(force: true)
+        let (sourceID, stageSessionID, store) = (current.id, checkpoint.subsonicCatalogState?.stageSessionID, pagedCatalogStore)
+        Task { @MainActor [weak self] in
+            if let stageSessionID, let store {
+                let moved = await Task.detached(priority: .utility) {
+                    (try? store.rescope(sourceID: sourceID, stageSessionID: stageSessionID, from: previousScope, to: scope)) ?? false
+                }.value
+                if !moved { plog("⚠️ Paged stage kept its old scope source=\(sourceID.prefix(8)); the walk restarts") }
+            }
+            if resumes { self?.contentNeutralEditResumeHandler?(sourceID) }
+        }
+        plog("🛡️ Source edit kept scan checkpoint source=\(sourceID.prefix(8)) scope=content-unchanged")
         return true
     }
 
@@ -4428,6 +4456,11 @@ extension ScanService {
             // which reports its own outcome. An incremental shortcut must never
             // be the reason a scan fails.
             guard fenceIsValid() else { return true }
+            // 断线、超时、换线路时连接被断开: 停在这一轮, 稍后照样走增量, 不在连不上的线路上从第一页重走。
+            if SourceManager.isTransientScanFailure(error) {
+                recordScanFailure(sourceID: source.id, message: sourceManager.scanFailureMessage(for: error, source: source), error: error)
+                return true
+            }
             plog("↷ \(source.name): incremental catalogue sync failed (\(error.localizedDescription)); walking the catalogue")
             return false
         }
