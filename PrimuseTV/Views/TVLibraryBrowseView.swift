@@ -621,8 +621,12 @@ struct TVBrowseSongArtwork: View {
 }
 
 extension TVStore {
+    /// 文件夹页和资料库一样不列这台电视上移除的源(源记录还在、别的设备照常用)和电视放不了的类型:
+    /// 它们的歌都藏着,列出来只剩一个没有歌、在这里又删不掉的源和扫描根目录。停用、删除的源由描述里的开关排除。
     func makeFolderIndex() async -> LibraryFolderIndex {
-        let sources = sourcesStore.allSources.map { LibraryFolderSourceDescriptor(source: $0) }
+        let sources = sourcesStore.allSources
+            .filter { !isRemovedOnThisTVOnly($0.id) && StreamResolverRegistry.tvSupportedTypes.contains($0.type) }
+            .map { LibraryFolderSourceDescriptor(source: $0) }
         if let reader = library.readableCatalogReader {
             // 目录可读:按目录建(音乐,与 `songIDs` 同一口径),索引里每首歌只留行号,也不先按 id 物化整库。
             do {

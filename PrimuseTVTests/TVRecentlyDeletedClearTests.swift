@@ -87,6 +87,28 @@ final class TVRecentlyDeletedClearTests: XCTestCase {
         XCTAssertTrue(fixture.store().deletedSources.isEmpty)
     }
 
+    /// 在这台电视上移除的源不在文件夹页里留一个空的源和扫描根目录:清除之后也不会再出现,恢复之后照常列出。
+    func testFolderPageDoesNotListSourcesRemovedOnThisTV() async throws {
+        var active = MusicSource(id: "active", name: "Active", type: .smb, host: "nas.invalid")
+        active.extraConfig = MusicSource.encodeScannedDirectories(["/Music"], into: nil, type: .smb)
+        var removedHere = MusicSource(id: "removed-here", name: "Removed", type: .smb, host: "nas2.invalid")
+        removedHere.extraConfig = MusicSource.encodeScannedDirectories(["/Music"], into: nil, type: .smb)
+        let fixture = try await makeFixture(sources: [active, removedHere], removedHere: ["removed-here"])
+        defer { fixture.cleanup() }
+        let store = fixture.store()
+        await fixture.library.whenReady()
+
+        let beforeClear = await store.makeFolderIndex().sourceNodes.map(\.id.sourceID)
+        XCTAssertEqual(beforeClear, ["active"])
+        _ = await store.clearRecentlyDeletedSources()
+        let afterClear = await store.makeFolderIndex().sourceNodes.map(\.id.sourceID)
+        XCTAssertEqual(afterClear, ["active"])
+
+        store.restoreSource("removed-here")
+        let afterRestore = await store.makeFolderIndex().sourceNodes.map(\.id.sourceID)
+        XCTAssertEqual(Set(afterRestore), ["active", "removed-here"])
+    }
+
     func testOnlyTombstonesOlderThanTheRetentionWindowAreClearedAutomatically() async throws {
         let removedHere = MusicSource(id: "removed-here", name: "Removed", type: .smb, host: "nas2.invalid")
         let fixture = try await makeFixture(
