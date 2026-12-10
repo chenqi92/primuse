@@ -1522,17 +1522,17 @@ final class AudioPlayerService {
         guard let song = currentSong else {
             return NowPlayingLyricsMetadataPresentation(title: "", artist: "", lyricLineID: nil)
         }
-        let lyrics = systemLyricsSongID == song.id ? systemSynchronizedLyrics : []
         let carTitle = publishesCarTitleLyrics
-        return NowPlayingLyricsMetadataPolicy.presentation(
+        return CarTitleLyricsPresentationPolicy.presentation(
             canonicalTitle: song.title,
             artistName: displayedArtistName(for: song),
-            synchronizedLyrics: lyrics,
+            synchronizedLyrics: systemLyricsSongID == song.id ? systemSynchronizedLyrics : [],
             playbackTime: playbackTime ?? systemLyricsPlaybackTime(),
             isEnabled: systemNowPlayingLyricsEnabled,
             isLiveStream: isLiveRadio,
             prefersStableTitle: shouldForceAudioOnly && CarPlaySettingsStore.shared.configuration.lyricsPosition != .title,
-            lookahead: carTitle ? carTitleLyricsLookahead : 0
+            lookahead: carTitle ? carTitleLyricsLookahead : 0,
+            carTitle: carTitle ? CarTitleLyricsPresentationPolicy.Context(previous: lastPublishedLockScreenLyricsPresentation, marksLineChanges: isCarPlaySceneActive) : nil
         )
     }
 
