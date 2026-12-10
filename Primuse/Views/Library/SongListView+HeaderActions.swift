@@ -473,6 +473,9 @@ final class MacSongTitleCellView: NSTableCellView {
         }
         return symbols
     }()
+    /// 标了「不喜欢」的歌标题后面那枚(喜欢那颗的位置),标题跟着压暗(#584)。
+    private static let dislikeSymbol = NSImage(systemSymbolName: "hand.thumbsdown.fill", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 9.5, weight: .regular))
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -485,7 +488,7 @@ final class MacSongTitleCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(title: String, isEmphasized: Bool, isExplicit: Bool, isLiked: Bool, isCompact: Bool) {
+    func configure(title: String, isEmphasized: Bool, isExplicit: Bool, isLiked: Bool, isCompact: Bool, isDisliked: Bool = false) {
         let size: CGFloat = isCompact ? 12 : 12.5
         let fontChanged = measuredFontSize != size || measuredIsEmphasized != isEmphasized
         if fontChanged {
@@ -493,17 +496,21 @@ final class MacSongTitleCellView: NSTableCellView {
             measuredIsEmphasized = isEmphasized
             titleLabel.font = .systemFont(ofSize: size, weight: isEmphasized ? .semibold : .medium)
         }
-        titleLabel.textColor = isEmphasized ? NSColor(PMColor.brand) : NSColor(PMColor.text)
+        let marksDisliked = isDisliked && !isLiked
+        titleLabel.textColor = isEmphasized ? NSColor(PMColor.brand) : NSColor(marksDisliked ? PMColor.textFaint : PMColor.text)
         let textChanged = titleLabel.stringValue != title
         if textChanged { titleLabel.stringValue = title }
         if fontChanged || textChanged { measuredNaturalWidth = nil }
         showsExplicit = isExplicit && !isCompact
-        showsHeart = isLiked
+        showsHeart = isLiked || marksDisliked
         explicitIcon.isHidden = !showsExplicit
         heartIcon.isHidden = !showsHeart
-        if showsHeart {
+        if isLiked {
             heartIcon.image = Self.likeSymbols[LikeSymbolStyle.current]
             heartIcon.contentTintColor = NSColor(PMColor.brand)
+        } else if marksDisliked {
+            heartIcon.image = Self.dislikeSymbol
+            heartIcon.contentTintColor = NSColor(PMColor.textFaint)
         }
         needsLayout = true
     }

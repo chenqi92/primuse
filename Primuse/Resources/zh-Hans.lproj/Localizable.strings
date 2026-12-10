@@ -1784,6 +1784,7 @@
 "playlist_liked_name" = "我喜欢";
 "song_dislike" = "不喜欢";
 "song_undislike" = "取消不喜欢";
+"song_disliked_badge" = "已标为不喜欢";
 "playlist_disliked_name" = "不喜欢的歌曲";
 "shuffle_link_menu" = "随机时连播";
 "shuffle_link_menu_header" = "随机播放时，和专辑里相邻的那首连着放";

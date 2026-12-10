@@ -1756,6 +1756,7 @@
 "playlist_liked_name" = "좋아하는 곡";
 "song_dislike" = "싫어요";
 "song_undislike" = "싫어요 취소";
+"song_disliked_badge" = "싫어요 표시됨";
 "playlist_disliked_name" = "싫어요 표시한 곡";
 "shuffle_link_menu" = "셔플 시 이어서 재생";
 "shuffle_link_menu_header" = "셔플 재생 시 앨범에서 인접한 곡과 이어서 재생합니다";

@@ -474,8 +474,7 @@ struct PlaylistDetailView: View {
     }
 
     private var isCurrentPlaylistScraping: Bool {
-        guard scraperService.isScraping,
-              scraperService.activeOriginPlaylistID == playlist.id,
+        guard scraperService.isScraping, scraperService.activeOriginPlaylistID == playlist.id,
               let activeRunID = scraperService.activeRunID else { return false }
         return trackedScrapeRunID == nil || trackedScrapeRunID == activeRunID
     }
@@ -499,6 +498,7 @@ struct PlaylistDetailView: View {
         #endif
             }
         }
+        .environment(\.songRowListsDislikedSongs, playlist.id == MusicLibrary.dislikedSongsPlaylistID)
         #if os(macOS)
         .environment(\.songListLocation, songLocation)
         #else

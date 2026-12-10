@@ -2916,6 +2916,7 @@
 "playlist_liked_name" = "Músicas curtidas";
 "song_dislike" = "Não curti";
 "song_undislike" = "Remover “Não curti”";
+"song_disliked_badge" = "Marcada como Não curti";
 "playlist_disliked_name" = "Músicas que não curti";
 "shuffle_link_menu" = "Manter juntas no aleatório";
 "shuffle_link_menu_header" = "No modo aleatório, toca junto com a faixa vizinha do álbum";

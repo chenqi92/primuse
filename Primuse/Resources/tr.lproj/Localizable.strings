@@ -3108,6 +3108,7 @@
 "playlist_liked_name" = "Beğenilen Şarkılar";
 "song_dislike" = "Beğenmedim";
 "song_undislike" = "Beğenmemeyi Kaldır";
+"song_disliked_badge" = "Beğenmedim olarak işaretlendi";
 "playlist_disliked_name" = "Beğenilmeyen Şarkılar";
 "shuffle_link_menu" = "Karışıkta Birlikte Çal";
 "shuffle_link_menu_header" = "Karışık çalarken albümdeki komşu parçayla birlikte çalar";

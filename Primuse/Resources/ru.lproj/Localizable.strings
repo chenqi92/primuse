@@ -3108,6 +3108,7 @@
 "playlist_liked_name" = "Понравившиеся песни";
 "song_dislike" = "Не нравится";
 "song_undislike" = "Убрать «Не нравится»";
+"song_disliked_badge" = "Отмечено как «Не нравится»";
 "playlist_disliked_name" = "Непонравившиеся треки";
 "shuffle_link_menu" = "Вместе при перемешивании";
 "shuffle_link_menu_header" = "При перемешивании играет вместе с соседним треком альбома";

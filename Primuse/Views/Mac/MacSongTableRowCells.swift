@@ -481,6 +481,8 @@ struct MacSongTableRowCells: View, Equatable {
     var enablesMetadataLinks = false
     var isSelectionActive = false
     let liked: Bool
+    /// 标了「不喜欢」:标题与封面压暗,标题后面带一枚标记(#584)。不挪位置。
+    var disliked = false
     let plays: Int
     let artistName: String?
     let sourceName: String?
@@ -503,7 +505,7 @@ struct MacSongTableRowCells: View, Equatable {
                     filePath: song.filePath,
                     fileFormat: song.fileFormat
                 )
-                .opacity(isCatalogOnly ? 0.7 : 1)
+                .opacity(isCatalogOnly ? 0.7 : (disliked ? DislikedSongsPlaylistPolicy.dimmedRowOpacity : 1))
                 .frame(width: MacSongTableLayout.artworkWidth, alignment: .leading)
             }
 
@@ -521,7 +523,7 @@ struct MacSongTableRowCells: View, Equatable {
             HStack(spacing: 5) {
                 Text(verbatim: song.title)
                     .font(.system(size: 12.5, weight: isEmphasized ? .semibold : .medium))
-                    .foregroundStyle(isEmphasized ? PMColor.brand : (isCatalogOnly ? PMColor.textMuted : PMColor.text))
+                    .foregroundStyle(isEmphasized ? PMColor.brand : (disliked ? PMColor.textFaint : (isCatalogOnly ? PMColor.textMuted : PMColor.text)))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 SongContentRatingBadge(song: song)
@@ -529,6 +531,11 @@ struct MacSongTableRowCells: View, Equatable {
                     Image(systemName: LikeSymbolStyle.current.filled)
                         .font(.system(size: 9.5))
                         .foregroundStyle(PMColor.brand)
+                } else if disliked {
+                    Image(systemName: "hand.thumbsdown.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(PMColor.textFaint)
+                        .accessibilityLabel(Text("song_disliked_badge"))
                 }
                 if let nextSongID {
                     MacSongTableShuffleLinkGlyph(songID: song.id, nextSongID: nextSongID)

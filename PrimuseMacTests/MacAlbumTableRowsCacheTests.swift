@@ -109,6 +109,20 @@ final class MacAlbumTableRowsCacheTests: XCTestCase {
         XCTAssertEqual(narrow.titleLabelFrame.width, 72 - (13 + 5 + 11 + 5), accuracy: 0.01)
     }
 
+    func testSongTitleCellMarksDislikedSongWhereTheLikeMarkGoes() {
+        _ = NSApplication.shared
+        let cell = MacSongTitleCellView(frame: NSRect(x: 0, y: 0, width: 240, height: 36))
+        cell.appearance = NSAppearance(named: .aqua)
+        cell.configure(title: "潮汐", isEmphasized: false, isExplicit: false, isLiked: false, isCompact: false, isDisliked: true)
+        cell.layoutSubtreeIfNeeded()
+        XCTAssertLessThan(cell.titleLabelFrame.width, 240, "A disliked title leaves room for its mark")
+        XCTAssertEqual(cell.heartIconFrame.minX, cell.titleLabelFrame.maxX + 5, accuracy: 0.5)
+
+        cell.configure(title: "潮汐", isEmphasized: false, isExplicit: false, isLiked: false, isCompact: false, isDisliked: false)
+        cell.layoutSubtreeIfNeeded()
+        XCTAssertEqual(cell.titleLabelFrame.width, 240, accuracy: 0.01, "An ordinary title takes the whole cell again")
+    }
+
     func testNativeTableHeaderAndBottomInsetGeometryOnResetVisibilityAndLocate() throws {
         _ = NSApplication.shared
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("NativeTableGeom-\(UUID().uuidString)")

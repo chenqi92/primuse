@@ -1757,6 +1757,7 @@
 "playlist_liked_name" = "好きな曲";
 "song_dislike" = "好みではない";
 "song_undislike" = "「好みではない」を取り消す";
+"song_disliked_badge" = "好みではないに設定済み";
 "playlist_disliked_name" = "好みではない曲";
 "shuffle_link_menu" = "シャッフル時に続けて再生";
 "shuffle_link_menu_header" = "シャッフル再生時、アルバムで隣り合う曲と続けて再生します";

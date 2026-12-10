@@ -1768,6 +1768,7 @@
 "playlist_liked_name" = "Liked Songs";
 "song_dislike" = "Dislike";
 "song_undislike" = "Remove Dislike";
+"song_disliked_badge" = "Marked as Disliked";
 "playlist_disliked_name" = "Disliked Songs";
 "shuffle_link_menu" = "Keep Together in Shuffle";
 "shuffle_link_menu_header" = "In shuffle, play with the adjacent track on the album";

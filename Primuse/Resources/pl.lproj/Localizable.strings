@@ -2916,6 +2916,7 @@
 "playlist_liked_name" = "Polubione utwory";
 "song_dislike" = "Nie podoba mi się";
 "song_undislike" = "Usuń „Nie podoba mi się”";
+"song_disliked_badge" = "Oznaczono jako „Nie podoba mi się”";
 "playlist_disliked_name" = "Odrzucone utwory";
 "shuffle_link_menu" = "Razem w trybie losowym";
 "shuffle_link_menu_header" = "W trybie losowym odtwarza razem z sąsiednim utworem z albumu";

@@ -2916,6 +2916,7 @@
 "playlist_liked_name" = "पसंदीदा गाने";
 "song_dislike" = "नापसंद";
 "song_undislike" = "नापसंद हटाएँ";
+"song_disliked_badge" = "नापसंद के रूप में चिह्नित";
 "playlist_disliked_name" = "नापसंद गाने";
 "shuffle_link_menu" = "शफ़ल में साथ चलाएँ";
 "shuffle_link_menu_header" = "शफ़ल में एल्बम के पास वाले ट्रैक के साथ चलता है";

@@ -2916,6 +2916,7 @@
 "playlist_liked_name" = "الأغاني التي أعجبتني";
 "song_dislike" = "لا يعجبني";
 "song_undislike" = "إلغاء «لا يعجبني»";
+"song_disliked_badge" = "مُعلَّمة بـ«لا يعجبني»";
 "playlist_disliked_name" = "الأغاني التي لا تعجبني";
 "shuffle_link_menu" = "معًا في التشغيل العشوائي";
 "shuffle_link_menu_header" = "في التشغيل العشوائي، يُشغَّل مع المقطع المجاور في الألبوم";

@@ -477,6 +477,7 @@ struct SongRowView: View {
                 }
                 .frame(width: style.artworkSize, height: style.artworkSize)
                 .opacity(isReadingDetails ? 0.65 : unreachableDimming)
+                .songRowDislikeDimming(song.id)
             }
 
             // Song info — title and subtitle only, no format/duration clutter
@@ -510,17 +511,14 @@ struct SongRowView: View {
                     if showsDetailsStatus {
                         switch detailsState {
                         case .reading:
-                            ProgressView()
-                                .scaleEffect(0.55)
-                                .frame(width: 12, height: 12)
+                            ProgressView().scaleEffect(0.55).frame(width: 12, height: 12)
                             if backfill.isDeferredRetry(songID: song.id) {
                                 Text("backfill_retry_in_progress")
                             } else {
                                 Text("backfill_in_progress")
                             }
                         case .waitingForSource:
-                            Image(systemName: "wifi.exclamationmark")
-                                .font(.caption2)
+                            Image(systemName: "wifi.exclamationmark").font(.caption2)
                             Text("song_details_waiting_source")
                         case .playableIncomplete:
                             Image(systemName: "info.circle")
@@ -592,6 +590,7 @@ struct SongRowView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             }
+            .songRowDislikeDimming(song.id)
 
             Spacer()
 
@@ -616,6 +615,7 @@ struct SongRowView: View {
                     .accessibilityHidden(true)
             }
 
+            SongRowDislikeMarker(songID: song.id)
             SongRowOfflineStatusBadge(song: song, reservesSpace: columns.isActive)
 
             #if !os(macOS)

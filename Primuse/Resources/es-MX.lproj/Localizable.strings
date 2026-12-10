@@ -2916,6 +2916,7 @@
 "playlist_liked_name" = "Canciones que me gustan";
 "song_dislike" = "No me gusta";
 "song_undislike" = "Quitar “No me gusta”";
+"song_disliked_badge" = "Marcada como No me gusta";
 "playlist_disliked_name" = "Canciones que no me gustan";
 "shuffle_link_menu" = "Mantener juntas en aleatorio";
 "shuffle_link_menu_header" = "En aleatorio, se reproduce junto con la canción contigua del álbum";

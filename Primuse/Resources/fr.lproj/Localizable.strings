@@ -1756,6 +1756,7 @@
 "playlist_liked_name" = "Morceaux aimés";
 "song_dislike" = "Je n’aime pas";
 "song_undislike" = "Annuler « Je n’aime pas »";
+"song_disliked_badge" = "Marqué « Je n’aime pas »";
 "playlist_disliked_name" = "Morceaux écartés";
 "shuffle_link_menu" = "Enchaîner en lecture aléatoire";
 "shuffle_link_menu_header" = "En lecture aléatoire, enchaîner avec le morceau voisin de l’album";

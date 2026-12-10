@@ -22,4 +22,13 @@ public enum DislikedSongsPlaylistPolicy {
     public static func isListed(entryCount: Int, showsInPlaylistList: Bool) -> Bool {
         showsInPlaylistList && entryCount > 0
     }
+
+    /// 歌曲列表里标了「不喜欢」的歌(整张专辑、整个歌单播放时会跳过)压暗到这个不透明度,并带一枚标记。
+    /// 只压暗,不挪位置:专辑曲目的先后、艺人页按播放次数等排出的先后都不动(#584)。
+    public static let dimmedRowOpacity = 0.5
+
+    /// 这一行要不要按「不喜欢」压暗、带标记。列出来的就是「不喜欢的歌」时不标:每一首都是,全压暗只是看不清。
+    public static func marksRow(isDisliked: Bool, listsDislikedSongs: Bool) -> Bool {
+        isDisliked && !listsDislikedSongs
+    }
 }

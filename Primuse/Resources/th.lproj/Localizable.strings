@@ -2916,6 +2916,7 @@
 "playlist_liked_name" = "เพลงที่ชอบ";
 "song_dislike" = "ไม่ชอบ";
 "song_undislike" = "เลิกไม่ชอบ";
+"song_disliked_badge" = "ทำเครื่องหมายว่าไม่ชอบแล้ว";
 "playlist_disliked_name" = "เพลงที่ไม่ชอบ";
 "shuffle_link_menu" = "เล่นต่อกันเมื่อสุ่ม";
 "shuffle_link_menu_header" = "เมื่อเล่นแบบสุ่ม จะเล่นต่อกับเพลงที่อยู่ติดกันในอัลบั้ม";

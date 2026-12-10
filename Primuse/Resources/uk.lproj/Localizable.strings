@@ -3108,6 +3108,7 @@
 "playlist_liked_name" = "Сподобалися пісні";
 "song_dislike" = "Не подобається";
 "song_undislike" = "Прибрати «Не подобається»";
+"song_disliked_badge" = "Позначено як «Не подобається»";
 "playlist_disliked_name" = "Треки, що не подобаються";
 "shuffle_link_menu" = "Разом під час перемішування";
 "shuffle_link_menu_header" = "Під час перемішування грає разом із сусіднім треком альбому";

@@ -1423,7 +1423,7 @@ struct AlbumDetailView: View {
                 catalogOrigin: catalogOnly ? CatalogTrackOrigin.of(song, source: source ?? sourcesStore.source(id: song.sourceID)) : nil,
                 showsArtwork: showsTrackArtwork, enablesMetadataLinks: tableLayout.enablesMetadataLinks,
                 isSelectionActive: selection.isActive, liked: !catalogOnly && library.isLiked(songID: song.id),
-                plays: playCount, artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
+                disliked: !catalogOnly && library.isDisliked(songID: song.id), plays: playCount, artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
                 sourceName: source.map(MacSongTableLayout.sourceDisplayName(for:)),
                 sourceDotColor: source.map(MacSongTableLayout.sourceDotColor(for:)),
                 nextSongID: nextSongID, currentAlbumID: album.id, columns: columns, columnWidths: columnWidths

@@ -1703,6 +1703,7 @@
 "playlist_liked_name" = "我的最愛";
 "song_dislike" = "不喜歡";
 "song_undislike" = "取消不喜歡";
+"song_disliked_badge" = "已標為不喜歡";
 "playlist_disliked_name" = "不喜歡的歌曲";
 "shuffle_link_menu" = "隨機時連播";
 "shuffle_link_menu_header" = "隨機播放時，和專輯裡相鄰的那首連著放";

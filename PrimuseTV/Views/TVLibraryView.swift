@@ -2307,6 +2307,7 @@ struct TVAlbumDetailView: View {
     ) -> some View {
         let song = track.song
         let isCurrent = store.hasNowPlaying && store.currentSongID == song.id
+        let disliked = store.isDisliked(song.id)
         let showsArtist = !song.artist.isEmpty
             && song.artist.localizedCaseInsensitiveCompare(albumArtist) != .orderedSame
         return TVFocusButton(
@@ -2328,7 +2329,7 @@ struct TVAlbumDetailView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(song.title).tvFont(.rowTitle)
-                            .foregroundStyle(isCurrent ? TVColor.brand : TVColor.text)
+                            .foregroundStyle(isCurrent ? TVColor.brand : (disliked ? TVColor.textFaint : TVColor.text))
                             .lineLimit(1)
                         TVContentRatingBadge(songID: song.id)
                     }
@@ -2346,9 +2347,8 @@ struct TVAlbumDetailView: View {
                         .accessibilityLabel(Text("shuffle_link_joined_a11y"))
                 }
                 if store.isLiked(song.id) {
-                    Image(systemName: LikeSymbolStyle.current.filled).font(.system(size: 22))
-                        .foregroundStyle(TVColor.brand)
-                }
+                    Image(systemName: LikeSymbolStyle.current.filled).font(.system(size: 22)).foregroundStyle(TVColor.brand)
+                } else if disliked { TVSongDislikedMark() }
                 Text(TVFmt.time(song.duration))
                     .tvFont(.meta, design: .monospaced)
                     .foregroundStyle(TVColor.textFaint)
@@ -2456,6 +2456,7 @@ struct TVSongRow: View {
     var body: some View {
         let album = store.albumOf(song)
         let isCurrent = store.hasNowPlaying && store.currentSongID == song.id
+        let disliked = store.isDisliked(song.id)
         TVFocusButton(radius: TVRadius.card, scale: 1.02, lift: 0,
                       action: {
                           // 列表内点歌保持该列表为队列,并沿用当前随机开关;
@@ -2481,7 +2482,7 @@ struct TVSongRow: View {
                               album: album?.title ?? "", songID: song.id, coverRef: song.coverRef,
                               tint: album?.tint ?? TVColor.brand,
                               tint2: album?.tint2 ?? .black, glyph: album?.glyph ?? "♪", size: 64, radius: 8)
-                    .overlay {
+                    .opacity(disliked ? DislikedSongsPlaylistPolicy.dimmedRowOpacity : 1).overlay {
                         if isCurrent {
                             ZStack {
                                 Color.black.opacity(0.42)
@@ -2502,16 +2503,15 @@ struct TVSongRow: View {
                             TVSongOrdinal(number: ordinal, largestNumber: largestOrdinal)
                         }
                         Text(song.title).tvFont(.cardTitle)
-                            .foregroundStyle(isCurrent ? TVColor.brand : TVColor.text).lineLimit(2)
+                            .foregroundStyle(isCurrent ? TVColor.brand : (disliked ? TVColor.textFaint : TVColor.text)).lineLimit(2)
                         TVContentRatingBadge(songID: song.id)
                     }
-                    Text(song.artist).tvFont(.caption)
-                        .foregroundStyle(TVColor.textFaint).lineLimit(1)
+                    Text(song.artist).tvFont(.caption).foregroundStyle(TVColor.textFaint).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if store.isLiked(song.id) {
                     Image(systemName: LikeSymbolStyle.current.filled).font(.system(size: 22)).foregroundStyle(TVColor.brand).accessibilityLabel(Text("liked_songs"))
-                }
+                } else if disliked { TVSongDislikedMark() }
                 Text(song.format).tvFont(.meta, weight: .semibold).foregroundStyle(TVColor.textGhost)
                 Text(TVFmt.time(song.duration)).tvFont(.caption, design: .monospaced).foregroundStyle(TVColor.textFaint)
             }

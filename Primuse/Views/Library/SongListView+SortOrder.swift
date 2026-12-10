@@ -703,7 +703,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
                     isExplicit: song.contentMetadata?.isExplicit == true,
                     isLiked: (config.isCompact || !config.columns.contains(.liked))
                         && config.library.isLiked(songID: song.id),
-                    isCompact: config.isCompact
+                    isCompact: config.isCompact, isDisliked: config.library.isDisliked(songID: song.id)
                 )
                 return cell
 
