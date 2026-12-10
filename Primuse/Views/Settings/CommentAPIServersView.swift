@@ -427,6 +427,7 @@ private struct CommentAPIServerEditorSheet: View {
     @State private var name: String
     @State private var address: String
     @State private var authorization: String
+    @State private var palveniConnect: PalveniConnectBinding?
     @State private var probeResult: SongCommentProbeResult?
     @State private var isProbing = false
     @State private var probeTask: Task<Void, Never>?
@@ -438,6 +439,7 @@ private struct CommentAPIServerEditorSheet: View {
         _name = State(initialValue: original?.name ?? "")
         _address = State(initialValue: original?.address ?? "")
         _authorization = State(initialValue: original?.authorization ?? "")
+        _palveniConnect = State(initialValue: original?.palveniConnect)
     }
 
     private var normalizedAddress: String? {
@@ -474,7 +476,7 @@ private struct CommentAPIServerEditorSheet: View {
                     .disabled(normalizedAddress == nil)
             }
         }
-        .frame(width: 520, height: 470)
+        .frame(width: 520, height: 560)
         .background(PMColor.bg)
         .onDisappear { probeTask?.cancel() }
         #else
@@ -545,6 +547,8 @@ private struct CommentAPIServerEditorSheet: View {
                 #endif
             }
 
+            CommentServerPalveniConnectSection(binding: $palveniConnect, address: address)
+
             Section {
                 Button {
                     runProbe()
@@ -601,7 +605,8 @@ private struct CommentAPIServerEditorSheet: View {
             id: original?.id ?? UUID().uuidString,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             address: normalized,
-            authorization: trimmedAuthorization
+            authorization: trimmedAuthorization,
+            palveniConnect: palveniConnect
         )
         let query = SongCommentQuery(song: song)
         probeTask?.cancel()
@@ -623,13 +628,15 @@ private struct CommentAPIServerEditorSheet: View {
                 id: original.id,
                 name: name,
                 address: normalized,
-                authorization: trimmedAuthorization
+                authorization: trimmedAuthorization,
+                palveniConnect: palveniConnect
             )
         } else {
             saved = store.add(
                 name: name,
                 address: normalized,
-                authorization: trimmedAuthorization
+                authorization: trimmedAuthorization,
+                palveniConnect: palveniConnect
             )
         }
         if saved { close() }

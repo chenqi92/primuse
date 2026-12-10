@@ -8819,3 +8819,7 @@
 
 "source_server_search_toggle" = "Sunucu Çevrimiçi Araması";
 "source_server_search_description" = "Yerel arşivde olmayan parçaları çalmak ve sunucudaki tam albümleri görüntülemek için Arama sekmesinden doğrudan bu sunucuda arama yapın.";
+"comments_server_connect_sign_in_hint" = "Burada evdeki düğümünüzden bir hizmet seçip dışarıdayken de yorumları okumak için Kaynaklar sayfasında Palveni Connect’e giriş yapın.";
+"comments_server_connect_footer" = "Bir hizmet seçildiğinde yorum istekleri Palveni Connect üzerinden o hizmete gider; adresin yolu ve parametreleri korunur. Giriş yapılmadığında veya tünel bağlanamadığında adres doğrudan kullanılır.";
+"comments_server_connect_https_footer" = "Hizmetin kendisi HTTPS kullanıyorsa açın. Sertifikası yorum adresinin ana makine adıyla doğrulanır.";
+"comments_server_connect_no_services" = "Bu düğümde henüz hizmet yok.";

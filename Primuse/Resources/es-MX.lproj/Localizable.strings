@@ -8819,3 +8819,7 @@
 
 "source_server_search_toggle" = "Búsqueda en línea del servidor";
 "source_server_search_description" = "Busca directamente en este servidor desde la pestaña Buscar para reproducir pistas no indexadas y ver álbumes completos del servidor.";
+"comments_server_connect_sign_in_hint" = "Inicia sesión en Palveni Connect en la página Orígenes para elegir aquí un servicio de tu nodo en casa y leer comentarios cuando estés fuera.";
+"comments_server_connect_footer" = "Con un servicio elegido, las solicitudes de comentarios llegan a ese servicio a través de Palveni Connect y conservan la ruta y los parámetros de la dirección. Si no has iniciado sesión o el túnel no conecta, se usa la dirección directamente.";
+"comments_server_connect_https_footer" = "Actívalo si el propio servicio usa HTTPS. Su certificado se verifica con el nombre de host de la dirección de comentarios.";
+"comments_server_connect_no_services" = "Este nodo aún no tiene servicios.";

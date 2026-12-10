@@ -8913,3 +8913,7 @@
 
 "source_server_search_toggle" = "서버 온라인 검색";
 "source_server_search_description" = "검색 탭에서 이 서버를 직접 검색하여 보관함에 없는 곡을 스트리밍하고 서버 앨범의 전체 수록곡을 봅니다.";
+"comments_server_connect_sign_in_hint" = "소스 페이지의 Palveni Connect에 로그인하면 여기서 집에 있는 노드의 서비스를 골라 밖에서도 댓글을 볼 수 있습니다.";
+"comments_server_connect_footer" = "노드의 서비스를 고르면 댓글 요청이 Palveni Connect를 거쳐 그 서비스로 가며, 주소의 경로와 매개변수는 그대로 사용합니다. 로그인하지 않았거나 터널에 연결할 수 없으면 주소로 바로 연결합니다.";
+"comments_server_connect_https_footer" = "서비스 자체가 HTTPS를 사용할 때 켜십시오. 인증서는 댓글 주소의 호스트 이름으로 확인합니다.";
+"comments_server_connect_no_services" = "이 노드에는 아직 서비스가 없습니다.";

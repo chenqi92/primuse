@@ -8677,3 +8677,7 @@
 
 "source_server_search_toggle" = "Server Online Search";
 "source_server_search_description" = "Search this server directly from the Search tab to stream unindexed tracks and browse full server albums.";
+"comments_server_connect_sign_in_hint" = "Sign in to Palveni Connect on the Sources page to pick a service on your home node here and read comments while you’re away.";
+"comments_server_connect_footer" = "With a node service selected, comment requests reach that service through Palveni Connect, keeping the path and parameters of the address. When you’re signed out or the tunnel can’t connect, the address is used directly.";
+"comments_server_connect_https_footer" = "Turn this on if the service itself uses HTTPS. Its certificate is checked against the comment address’s host name.";
+"comments_server_connect_no_services" = "This node has no services yet.";

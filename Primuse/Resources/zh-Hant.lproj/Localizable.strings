@@ -8890,3 +8890,7 @@
 
 "source_server_search_toggle" = "伺服器線上搜尋";
 "source_server_search_description" = "在搜尋頁直接向此伺服器發起即時搜尋，可播放未同步至本機資料庫的單曲並查看伺服器上的完整專輯曲目。";
+"comments_server_connect_sign_in_hint" = "在「音樂來源」頁的 Palveni Connect 登入後，可以在這裡選家裡節點上的服務，在外面也能看評論。";
+"comments_server_connect_footer" = "選了節點上的服務後，評論請求會經 Palveni Connect 送到這個服務，地址裡的路徑和參數照用；沒登入或隧道連不上時照地址直接連線。";
+"comments_server_connect_https_footer" = "服務本身使用 HTTPS 時開啟。憑證會以評論地址的主機名稱驗證。";
+"comments_server_connect_no_services" = "這個節點上還沒有服務。";

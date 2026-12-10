@@ -149,7 +149,10 @@ actor SongCommentService {
         let cacheKey = CacheKey(songID: query.songID, serverID: preferredServerID, sort: sort)
         if !forceRefresh, let cached = cachedResult(for: cacheKey) {
             // 确保命中的缓存源仍在当前启用列表中且地址未改。
-            if candidates.contains(where: { $0.id == cached.server.id && $0.address == cached.server.address }) {
+            if candidates.contains(where: {
+                $0.id == cached.server.id && $0.address == cached.server.address
+                    && $0.palveniConnect == cached.server.palveniConnect
+            }) {
                 return cached
             }
         }
@@ -289,7 +292,7 @@ actor SongCommentService {
         }
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await Self.data(for: request, server: server, session: session)
             guard let http = response as? HTTPURLResponse else {
                 return .failed(SongCommentClientError.invalidFormat)
             }

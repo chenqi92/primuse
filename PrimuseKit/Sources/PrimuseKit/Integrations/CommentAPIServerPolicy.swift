@@ -9,23 +9,27 @@ public struct CommentAPIServer: Codable, Sendable, Identifiable, Hashable {
     public var address: String
     public var authorization: String?
     public var isEnabled: Bool
+    /// 选了 Palveni Connect 节点上的服务时,请求经隧道发到这个服务,地址里只用路径和参数。
+    public var palveniConnect: PalveniConnectBinding?
 
     public init(
         id: String = UUID().uuidString,
         name: String = "",
         address: String,
         authorization: String? = nil,
-        isEnabled: Bool = true
+        isEnabled: Bool = true,
+        palveniConnect: PalveniConnectBinding? = nil
     ) {
         self.id = id
         self.name = name
         self.address = address
         self.authorization = authorization
         self.isEnabled = isEnabled
+        self.palveniConnect = palveniConnect
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, address, authorization, isEnabled
+        case id, name, address, authorization, isEnabled, palveniConnect
     }
 
     public init(from decoder: Decoder) throws {
@@ -35,6 +39,8 @@ public struct CommentAPIServer: Codable, Sendable, Identifiable, Hashable {
         address = try container.decode(String.self, forKey: .address)
         authorization = try container.decodeIfPresent(String.self, forKey: .authorization)
         isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        // 绑定读不出来只丢掉绑定,服务照常可用(和音乐源的绑定一样)。
+        palveniConnect = (try? container.decodeIfPresent(PalveniConnectBinding.self, forKey: .palveniConnect)) ?? nil
     }
 
     /// 展示名：用户填写了名称用名称，否则退回主机名，再退回完整地址。

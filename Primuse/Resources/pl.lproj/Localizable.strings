@@ -8819,3 +8819,7 @@
 
 "source_server_search_toggle" = "Wyszukiwanie online na serwerze";
 "source_server_search_description" = "Przeszukuj ten serwer bezpośrednio na karcie Szukaj, aby odtwarzać nieindeksowane utwory i przeglądać pełne albumy z serwera.";
+"comments_server_connect_sign_in_hint" = "Zaloguj się do Palveni Connect na stronie Źródła, aby wybrać tu usługę z domowego węzła i czytać komentarze poza domem.";
+"comments_server_connect_footer" = "Po wybraniu usługi żądania komentarzy trafiają do niej przez Palveni Connect, a ścieżka i parametry adresu pozostają bez zmian. Gdy nie jesteś zalogowany lub tunel nie może się połączyć, adres jest używany bezpośrednio.";
+"comments_server_connect_https_footer" = "Włącz, jeśli sama usługa używa HTTPS. Jej certyfikat jest sprawdzany według nazwy hosta adresu komentarzy.";
+"comments_server_connect_no_services" = "Ten węzeł nie ma jeszcze usług.";

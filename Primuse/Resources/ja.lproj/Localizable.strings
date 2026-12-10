@@ -8914,3 +8914,7 @@
 
 "source_server_search_toggle" = "サーバーオンライン検索";
 "source_server_search_description" = "検索タブからこのサーバーを直接検索し、ローカル未登録の曲の再生やサーバー上のアルバム全曲の表示を行えます。";
+"comments_server_connect_sign_in_hint" = "「ソース」ページの Palveni Connect にサインインすると、ここで自宅のノードのサービスを選び、外出先でもコメントを読めます。";
+"comments_server_connect_footer" = "ノードのサービスを選ぶと、コメントのリクエストは Palveni Connect 経由でそのサービスに届きます。アドレスのパスとパラメータはそのまま使います。サインインしていないときやトンネルに接続できないときは、アドレスに直接接続します。";
+"comments_server_connect_https_footer" = "サービス自体が HTTPS を使用している場合はオンにします。証明書はコメントアドレスのホスト名で検証されます。";
+"comments_server_connect_no_services" = "このノードにはまだサービスがありません。";

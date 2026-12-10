@@ -223,6 +223,55 @@ final class SongCommentServiceTests: XCTestCase {
         }
     }
 
+    /// 选了 Palveni Connect 服务、但这台设备没登录绑定所在的控制端时,照评论地址直接发,不报错。
+    func testPalveniConnectBoundServerFallsBackToItsAddressWhenTheTunnelIsUnavailable() async throws {
+        let host = "comments-connect-\(UUID().uuidString.lowercased()).local"
+        let recorder = CommentRequestRecorder()
+        let session = makeMockSession(host: host) { request in
+            recorder.record(request)
+            let body = #"{"total":1,"comments":[{"id":"t1","author":"Tunnel","content":"Direct"}]}"#
+            return (200, Data(body.utf8), ["Content-Type": "application/json"])
+        }
+        let binding = PalveniConnectBinding(
+            controlURL: "https://connect.invalid",
+            nodeID: "node-1",
+            nodeName: "NAS",
+            serviceID: "comments",
+            serviceName: "Comments",
+            scheme: "http"
+        )
+        let server = CommentAPIServer(id: "s-connect", name: "Home", address: "https://\(host)/comments", palveniConnect: binding)
+        let result = await SongCommentService.probe(server: server, query: SongCommentQuery(song: sampleSong()), session: session)
+        XCTAssertEqual(result, .found(total: 1, loadedCount: 1))
+        XCTAssertEqual(recorder.lastRequest?.url?.host, host)
+    }
+
+    /// 绑定随服务保存和同步;编辑时不传就保留,传 nil 就去掉;换了绑定算配置变了。
+    func testStoreKeepsAndClearsPalveniConnectBinding() throws {
+        let defaults = makeDefaults()
+        let store = CommentAPIServerStore(defaults: defaults, registersCloudSync: false)
+        let binding = PalveniConnectBinding(
+            controlURL: "https://connect.invalid",
+            nodeID: "node-1",
+            nodeName: "NAS",
+            serviceID: "comments",
+            serviceName: "Comments",
+            scheme: "http"
+        )
+        XCTAssertTrue(store.add(name: "Home", address: "http://192.168.1.5:3000/c", authorization: nil, palveniConnect: binding))
+        let id = try XCTUnwrap(store.servers.first?.id)
+        let before = CommentAPIServerSettings.load(defaults: defaults)
+        XCTAssertEqual(before.servers.first?.palveniConnect, binding)
+        XCTAssertEqual(CommentAPIServerStore(defaults: defaults, registersCloudSync: false).servers.first?.palveniConnect, binding)
+
+        XCTAssertTrue(store.update(id: id, name: "Home", address: "http://192.168.1.5:3000/c", authorization: nil))
+        XCTAssertEqual(store.servers.first?.palveniConnect, binding)
+
+        XCTAssertTrue(store.update(id: id, name: "Home", address: "http://192.168.1.5:3000/c", authorization: nil, palveniConnect: .some(nil)))
+        XCTAssertNil(store.servers.first?.palveniConnect)
+        XCTAssertNotEqual(CommentAPIServerSettings.load(defaults: defaults).fingerprint, before.fingerprint)
+    }
+
     // MARK: - Persistence, Redaction, Moderation, Settings Discovery
 
     func testCommentServerSettingsStripCredentialsAndOfflineBackupRedactsSecrets() throws {

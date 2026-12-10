@@ -8913,3 +8913,7 @@
 
 "source_server_search_toggle" = "Online-Serversuche";
 "source_server_search_description" = "Durchsucht diesen Server direkt auf der Suchseite und spielt Titel sowie vollständige Alben ab, die noch nicht in der lokalen Mediathek sind.";
+"comments_server_connect_sign_in_hint" = "Melde dich auf der Seite „Quellen“ bei Palveni Connect an, um hier einen Dienst auf deinem Knoten zu Hause auszuwählen und Kommentare auch unterwegs zu lesen.";
+"comments_server_connect_footer" = "Mit einem ausgewählten Dienst gehen Kommentaranfragen über Palveni Connect an diesen Dienst; Pfad und Parameter der Adresse bleiben erhalten. Wenn du abgemeldet bist oder der Tunnel keine Verbindung bekommt, wird die Adresse direkt verwendet.";
+"comments_server_connect_https_footer" = "Aktiviere dies, wenn der Dienst selbst HTTPS verwendet. Sein Zertifikat wird mit dem Hostnamen der Kommentaradresse geprüft.";
+"comments_server_connect_no_services" = "Auf diesem Knoten gibt es noch keine Dienste.";
