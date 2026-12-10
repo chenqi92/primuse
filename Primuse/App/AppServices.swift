@@ -168,38 +168,6 @@ final class ServerCatalogAutoRefreshCoordinator {
 }
 
 extension ServerCatalogAutoRefreshCoordinator {
-    private struct SourceMarker: Codable, Sendable {
-        var identityFingerprint: String
-        var lastAppliedServerScanAt: Date?
-        var itemCount: Int64?
-        var lastCheckedAt: Date
-        /// Content fingerprint for servers that keep no scan clock.
-        var contentRevision: String?
-        /// Where the next "saved since" count starts, on the server's clock
-        /// when the server told us its time.
-        var changeWindowStart: Date?
-    }
-
-    private struct PersistedState: Codable, Sendable {
-        var disabledSourceIDs: Set<String> = []
-        var optedInSourceIDs: Set<String>?
-        var lastFileRefreshAttemptAt: [String: Date]?
-        var fileRefreshIntervalHours: [String: Int]?
-        var lastProbeStartedAt: [String: Date]?
-        var serverScanOnLaunchSourceIDs: Set<String>?
-        var markers: [String: SourceMarker] = [:]
-        /// 「服务端删掉的歌」选了「立即移除」的源。可选：旧版本存下的没有这个键。
-        var immediateCatalogRemovalSourceIDs: Set<String>?
-    }
-
-    private struct PendingMarker: Sendable {
-        let identityFingerprint: String
-        let serverScanAt: Date?
-        let itemCount: Int64?
-        let contentRevision: String?
-        let changeWindowStart: Date?
-    }
-
     /// What one check concluded.
     enum CheckOutcome: Sendable, Equatable {
         case upToDate
@@ -452,7 +420,9 @@ extension ServerCatalogAutoRefreshCoordinator {
             itemCount: pending.itemCount,
             lastCheckedAt: Date(),
             contentRevision: pending.contentRevision,
-            changeWindowStart: pending.changeWindowStart
+            changeWindowStart: pending.changeWindowStart,
+            albumDigest: pending.albumDigest,
+            albumDigestRecordedAt: pending.albumDigest == nil ? nil : Date()
         )
         retryTasks.removeValue(forKey: sourceID)?.cancel()
         deferredSourceIDs.remove(sourceID)
@@ -702,7 +672,23 @@ extension ServerCatalogAutoRefreshCoordinator {
                 deviceCheckedAt: checkedAt
             )
 
-            let needsRefresh = identityChanged || decision == .refresh
+            var needsRefresh = identityChanged || decision == .refresh
+            // Subsonic 系只认 lastScan: 服务器每扫一次(文件监视、重启、启动时请求的完整扫描)就要整库重走。
+            // 先比整库专辑的指纹, 一张没变、上次完整走查也不久, 这一轮就不走; 手动下拉刷新照走。
+            let albumDigest = needsRefresh && currentSource.type.isSubsonicFamily
+                ? await sourceManager.catalogAlbumDigest(for: currentSource) : nil
+            guard applicationIsActive else {
+                deferredSourceIDs.insert(source.id)
+                return .postponed
+            }
+            if needsRefresh, !identityChanged, !trigger.isUserInitiated,
+               SubsonicAlbumDigestRefreshPolicy.skipsWalk(
+                   recorded: existingMarker?.albumDigest, recordedAt: existingMarker?.albumDigestRecordedAt,
+                   current: albumDigest, now: checkedAt
+               ) {
+                plog("🔄 \(source.name): server rescanned but its \(albumDigest?.albumCount ?? 0) album(s) are unchanged; no catalogue walk")
+                needsRefresh = false
+            }
             guard needsRefresh else {
                 markers[source.id] = SourceMarker(
                     identityFingerprint: identityFingerprint,
@@ -710,7 +696,9 @@ extension ServerCatalogAutoRefreshCoordinator {
                     itemCount: status.itemCount,
                     lastCheckedAt: checkedAt,
                     contentRevision: status.contentRevision,
-                    changeWindowStart: changeWindowStart
+                    changeWindowStart: changeWindowStart,
+                    albumDigest: existingMarker?.albumDigest,
+                    albumDigestRecordedAt: existingMarker?.albumDigestRecordedAt
                 )
                 retryTasks.removeValue(forKey: source.id)?.cancel()
                 deferredSourceIDs.remove(source.id)
@@ -724,7 +712,8 @@ extension ServerCatalogAutoRefreshCoordinator {
                 serverScanAt: status.lastCompletedScanAt,
                 itemCount: status.itemCount,
                 contentRevision: status.contentRevision,
-                changeWindowStart: changeWindowStart
+                changeWindowStart: changeWindowStart,
+                albumDigest: albumDigest
             )
             if trigger.isUserInitiated {
                 userRequestedRefreshes[source.id] = UserRequestedRefresh(
