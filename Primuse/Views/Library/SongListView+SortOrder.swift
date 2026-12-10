@@ -159,7 +159,7 @@ extension LibrarySongSortCriterion {
 }
 
 #if os(macOS)
-private enum MacSongNativeColumnID {
+enum MacSongNativeColumnID {
     static let leadingPad = NSUserInterfaceItemIdentifier("pm.col.leadingPad")
     static let ordinal = NSUserInterfaceItemIdentifier("pm.col.ordinal")
     static let artwork = NSUserInterfaceItemIdentifier("pm.col.artwork")
@@ -297,15 +297,21 @@ struct MacSongNativeTableView: NSViewRepresentable {
             }
             tableView.onBuildMenuForRow = { [weak self] row in
                 guard let self, let song = self.config.cachedSongAt(row) ?? self.config.songAt(row) else { return nil }
+                self.selectRowForContextMenu(row, song: song)
                 // 多选中右键点在选中的行上:菜单作用于全部选中的歌(`SongSelectionBatchMenu`)。
                 if self.config.selection.batchMenuApplies(to: song.id) {
                     return SongSelectionBatchMenu.make(selection: self.config.selection)
                 }
                 return self.config.buildContextMenu(song)
             }
-            tableView.onClickRow = { [weak self] row, modifiers, clickCount in
-                self?.handleRowClick(row: row, modifiers: modifiers, clickCount: clickCount)
+            tableView.onClickRow = { [weak self] row, modifiers, clickCount, onOrdinal in
+                self?.handleRowClick(row: row, modifiers: modifiers, clickCount: clickCount, onPlayButton: onOrdinal)
             }
+            tableView.onClickEmptyArea = { [weak self] in self?.handleEmptyAreaClick() }
+            tableView.shouldDeferClick = { [weak self] row, modifiers, clickCount in
+                self?.shouldDeferRowClick(row: row, modifiers: modifiers, clickCount: clickCount) == true
+            }
+            tableView.dragSongIDs = { [weak self] row in self?.dragSongIDs(forRow: row) }
             tableView.onKeyNavigateRow = { [weak self] previousRow, nextRow, modifiers in
                 self?.handleKeyNavigate(previousRow: previousRow, nextRow: nextRow, modifiers: modifiers)
             }
@@ -674,7 +680,8 @@ struct MacSongNativeTableView: NSViewRepresentable {
                 let cell = (tableView.makeView(withIdentifier: MacSongTableCellID.ordinal, owner: nil) as? MacSongOrdinalCellView)
                     ?? { let v = MacSongOrdinalCellView(); v.identifier = MacSongTableCellID.ordinal; return v }()
                 let ordText = config.showsRowNumbers ? ordinalFormatter.string(from: NSNumber(value: row + 1)) : nil
-                cell.configure(ordinalText: ordText, isCurrent: isCurrent, isCompact: config.isCompact)
+                cell.configure(ordinalText: ordText, isCurrent: isCurrent, isCompact: config.isCompact,
+                               showsPlayButton: row == lastHoveredRow && showsHoverPlayButton)
                 return cell
             }
 
@@ -899,7 +906,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
             let isLocated = songID != nil && songID == config.locatedSongID
             rowView.isEmphasizedRow = isCurrent || isLocated
             rowView.isLocatedRow = isLocated
-            rowView.isBatchSelectedRow = config.selectionIsActive && songID.map { config.selection.contains($0) } == true
+            rowView.isBatchSelectedRow = songID.map { config.selection.contains($0) } == true
             rowView.isHoveredRow = row == lastHoveredRow
             rowView.isCompactStyle = config.isCompact
             if rowView.isEmphasizedRow || rowView.isBatchSelectedRow || rowView.isLocatedRow {
@@ -923,10 +930,16 @@ struct MacSongNativeTableView: NSViewRepresentable {
             lastHoveredRow = nextRow
             guard let tableView else { return }
             let likedColIdx = tableView.column(withIdentifier: .init(MacSongsColumn.liked.rawValue))
+            let ordinalColIdx = tableView.column(withIdentifier: MacSongNativeColumnID.ordinal)
+            let showsPlayButton = nextRow != nil && showsHoverPlayButton
             for row in [previous, nextRow].compactMap({ $0 }) where row >= 0 && row < tableView.numberOfRows {
                 let hovered = row == nextRow
                 if let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) as? MacSongNativeRowView {
                     rowView.isHoveredRow = hovered
+                }
+                if ordinalColIdx >= 0,
+                   let ordinalCell = tableView.view(atColumn: ordinalColIdx, row: row, makeIfNecessary: false) as? MacSongOrdinalCellView {
+                    ordinalCell.setPlayButtonShown(hovered && showsPlayButton)
                 }
                 if likedColIdx >= 0,
                    let likedCell = tableView.view(atColumn: likedColIdx, row: row, makeIfNecessary: false) as? MacSongLikedCellView {

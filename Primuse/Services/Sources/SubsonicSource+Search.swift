@@ -1,22 +1,87 @@
 import Foundation
 import PrimuseKit
 
+private struct RealtimeSearchEnvelope<Payload: SubsonicResponseContainer>: Decodable {
+    let subsonicResponse: Payload
+
+    enum CodingKeys: String, CodingKey {
+        case subsonicResponse = "subsonic-response"
+    }
+}
+
 private struct RealtimeSearch3Container: SubsonicResponseContainer {
     let status: String
     let error: SubsonicError?
     let searchResult3: RealtimeSearchResult3?
+    let searchResult2: RealtimeSearchResult3?
+
+    var effectiveResult: RealtimeSearchResult3? {
+        searchResult3 ?? searchResult2
+    }
 }
 
 private struct RealtimeSearch2Container: SubsonicResponseContainer {
     let status: String
     let error: SubsonicError?
     let searchResult2: RealtimeSearchResult3?
+    let searchResult3: RealtimeSearchResult3?
+
+    var effectiveResult: RealtimeSearchResult3? {
+        searchResult2 ?? searchResult3
+    }
 }
 
 private struct RealtimeSearchResult3: Decodable, Sendable {
     let artist: SubsonicLossyList<SubsonicArtistID3>?
     let album: SubsonicLossyList<AlbumSummary>?
     let song: SubsonicLossyList<SubsonicChild>?
+
+    var isEmpty: Bool {
+        (song?.values.isEmpty ?? true)
+            && (album?.values.isEmpty ?? true)
+            && (artist?.values.isEmpty ?? true)
+    }
+}
+
+/// 远端专辑详情的宽松解码容器：在线转 Subsonic 桥接源若单首曲目字段异常，仅跳过该条，
+/// 不影响整张远端专辑其余曲目的展示与起播（整库严格走查仍用 `AlbumContainer`）。
+private struct RealtimeAlbumContainer: SubsonicResponseContainer {
+    struct LenientAlbumWithSongs: Decodable, Sendable {
+        let releaseTypes: SubsonicReleaseTypes?
+        let version: OpenSubsonicAlbumVersion?
+        let id: String?
+        let name: String?
+        let artist: String?
+        let coverArt: String?
+        let created: String?
+        let year: Int?
+        let songCount: Int?
+        let song: [SubsonicChild]?
+        let artists: [SubsonicArtistID3]?
+
+        enum CodingKeys: String, CodingKey {
+            case releaseTypes, version, id, name, artist, coverArt, created, year, songCount, song, artists
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            releaseTypes = try? c.decodeIfPresent(SubsonicReleaseTypes.self, forKey: .releaseTypes)
+            version = try? c.decodeIfPresent(OpenSubsonicAlbumVersion.self, forKey: .version)
+            id = SubsonicFlexibleValue.optionalString(c, forKey: .id)
+            name = SubsonicFlexibleValue.optionalString(c, forKey: .name)
+            artist = SubsonicFlexibleValue.optionalString(c, forKey: .artist)
+            coverArt = SubsonicFlexibleValue.optionalString(c, forKey: .coverArt)
+            created = SubsonicFlexibleValue.optionalString(c, forKey: .created)
+            year = SubsonicFlexibleValue.optionalInt(c, forKey: .year)
+            songCount = SubsonicFlexibleValue.optionalInt(c, forKey: .songCount)
+            song = try c.decodeIfPresent(SubsonicLossyList<SubsonicChild>.self, forKey: .song)?.values
+            artists = try c.decodeIfPresent(SubsonicLossyList<SubsonicArtistID3>.self, forKey: .artists)?.values
+        }
+    }
+
+    let status: String
+    let error: SubsonicError?
+    let album: LenientAlbumWithSongs?
 }
 
 extension SubsonicSource: ServerAlbumSearchingConnector {
@@ -74,43 +139,18 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
                 artistLimit: SubsonicSearch3Policy.defaultRealtimeArtistCount,
                 musicFolderID: folderID
             )
-
-            for child in result.song?.values ?? [] {
-                guard child.isVideo != true, child.isDir != true else { continue }
-                guard seenSongIDs.insert(child.id).inserted else { continue }
-                if songs.count < cappedSongs {
-                    songs.append(buildSong(from: child))
-                }
-            }
-
-            for summary in result.album?.values ?? [] {
-                guard !summary.id.isEmpty else { continue }
-                if fallbackAlbums.count < SubsonicSearch3Policy.fallbackAlbumExpansionLimit,
-                   !fallbackAlbums.contains(where: { $0.id == summary.id }) {
-                    fallbackAlbums.append(summary)
-                }
-                guard cappedAlbums > 0, albums.count < cappedAlbums else { continue }
-                guard seenAlbumIDs.insert(summary.id).inserted else { continue }
-                let title = Self.cleaned(summary.name, unknown: "[Unknown Album]") ?? summary.id
-                let artist = Self.cleaned(summary.artist, unknown: "[Unknown Artist]")
-                albums.append(
-                    ServerCatalogSearchPayload.AlbumCandidate(
-                        albumID: summary.id,
-                        title: title,
-                        artistName: artist,
-                        year: summary.year,
-                        songCount: summary.songCount,
-                        coverArtReference: summary.coverArt.flatMap { coverArtURLString(for: $0) }
-                    )
-                )
-            }
-
-            for artist in result.artist?.values ?? [] {
-                guard let id = artist.id, !id.isEmpty, seenArtistIDs.insert(id).inserted else { continue }
-                if fallbackArtistIDs.count < SubsonicSearch3Policy.fallbackAlbumExpansionLimit {
-                    fallbackArtistIDs.append(id)
-                }
-            }
+            collectRealtimeMatches(
+                from: result,
+                cappedSongs: cappedSongs,
+                cappedAlbums: cappedAlbums,
+                songs: &songs,
+                albums: &albums,
+                fallbackAlbums: &fallbackAlbums,
+                fallbackArtistIDs: &fallbackArtistIDs,
+                seenSongIDs: &seenSongIDs,
+                seenAlbumIDs: &seenAlbumIDs,
+                seenArtistIDs: &seenArtistIDs
+            )
         }
 
         // 部分 OpenSubsonic 服务（如 Ampache）的 `search3.song` 只匹配曲目标题，搜艺人或专辑名时
@@ -127,16 +167,75 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
         return ServerCatalogSearchPayload(songs: songs, albums: albums)
     }
 
+    private func collectRealtimeMatches(
+        from result: RealtimeSearchResult3,
+        cappedSongs: Int,
+        cappedAlbums: Int,
+        songs: inout [Song],
+        albums: inout [ServerCatalogSearchPayload.AlbumCandidate],
+        fallbackAlbums: inout [AlbumSummary],
+        fallbackArtistIDs: inout [String],
+        seenSongIDs: inout Set<String>,
+        seenAlbumIDs: inout Set<String>,
+        seenArtistIDs: inout Set<String>
+    ) {
+        for child in result.song?.values ?? [] {
+            guard child.isVideo != true, child.isDir != true else { continue }
+            guard seenSongIDs.insert(child.id).inserted else { continue }
+            if songs.count < cappedSongs {
+                songs.append(buildSong(from: child))
+            }
+        }
+
+        for summary in result.album?.values ?? [] {
+            guard !summary.id.isEmpty else { continue }
+            if fallbackAlbums.count < SubsonicSearch3Policy.fallbackAlbumExpansionLimit,
+               !fallbackAlbums.contains(where: { $0.id == summary.id }) {
+                fallbackAlbums.append(summary)
+            }
+            guard cappedAlbums > 0, albums.count < cappedAlbums else { continue }
+            guard seenAlbumIDs.insert(summary.id).inserted else { continue }
+            let title = Self.cleaned(summary.name, unknown: "[Unknown Album]") ?? summary.id
+            let artist = Self.cleaned(summary.artist, unknown: "[Unknown Artist]")
+                ?? summary.artists?.lazy.compactMap { Self.cleaned($0.name, unknown: "[Unknown Artist]") }.first
+            albums.append(
+                ServerCatalogSearchPayload.AlbumCandidate(
+                    albumID: summary.id,
+                    title: title,
+                    artistName: artist,
+                    year: summary.year,
+                    songCount: summary.songCount,
+                    coverArtReference: summary.coverArt.flatMap { coverArtURLString(for: $0) }
+                )
+            )
+        }
+
+        for artist in result.artist?.values ?? [] {
+            guard let id = artist.id, !id.isEmpty, seenArtistIDs.insert(id).inserted else { continue }
+            if fallbackArtistIDs.count < SubsonicSearch3Policy.fallbackAlbumExpansionLimit {
+                fallbackArtistIDs.append(id)
+            }
+        }
+    }
+
     func fetchServerAlbumSongs(albumID: String) async throws -> [Song] {
         let trimmedID = albumID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedID.isEmpty else { return [] }
         try await connect()
-        let container: AlbumContainer = try await requestJSON(
-            "getAlbum",
-            query: [URLQueryItem(name: "id", value: trimmedID)]
-        )
+        let query = [URLQueryItem(name: "id", value: trimmedID)]
+        let container: RealtimeAlbumContainer
+        if let primary: RealtimeAlbumContainer = try? await sendRealtimeGET(method: "getAlbum", query: query, includeViewSuffix: true),
+           let tracks = primary.album?.song, !tracks.isEmpty {
+            container = primary
+        } else if let extensionless: RealtimeAlbumContainer = try? await sendRealtimeGET(method: "getAlbum", query: query, includeViewSuffix: false),
+                  let tracks = extensionless.album?.song, !tracks.isEmpty {
+            container = extensionless
+        } else {
+            container = try await sendRealtimeGET(method: "getAlbum", query: query, includeViewSuffix: true)
+        }
+
         guard let detail = container.album else { return [] }
-        let summary = makeSummary(from: detail, fallbackID: trimmedID)
+        let summary = makeSummary(from: detail, fallbackSummary: nil)
         var seen = Set<String>()
         return (detail.song ?? []).compactMap { child -> Song? in
             guard child.isVideo != true, child.isDir != true,
@@ -153,9 +252,10 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
     ) async throws -> [Song] {
         var candidateAlbums = matchedAlbums
         if candidateAlbums.isEmpty, let firstArtistID = matchedArtistIDs.first {
-            if let artistDetail: SubsonicArtistAlbumsContainer = try? await requestJSON(
-                "getArtist",
-                query: [URLQueryItem(name: "id", value: firstArtistID)]
+            let artistQuery = [URLQueryItem(name: "id", value: firstArtistID)]
+            if let artistDetail: SubsonicArtistAlbumsContainer = try? await sendRealtimeGETWithExtensionlessFallback(
+                method: "getArtist",
+                query: artistQuery
             ) {
                 candidateAlbums = Array(
                     (artistDetail.artist?.album?.values ?? [])
@@ -168,10 +268,12 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
         for summary in candidateAlbums.prefix(SubsonicSearch3Policy.fallbackAlbumExpansionLimit) {
             try Task.checkCancellation()
             guard collected.count < limit else { break }
-            guard let detail: AlbumContainer = try? await requestJSON(
-                "getAlbum",
-                query: [URLQueryItem(name: "id", value: summary.id)]
-            ), let album = detail.album else { continue }
+            let albumQuery = [URLQueryItem(name: "id", value: summary.id)]
+            guard let detail: RealtimeAlbumContainer = try? await sendRealtimeGETWithExtensionlessFallback(
+                method: "getAlbum",
+                query: albumQuery
+            ),
+                  let album = detail.album else { continue }
 
             let mergedSummary = makeSummary(from: album, fallbackSummary: summary)
             for child in album.song ?? [] {
@@ -185,9 +287,8 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
     }
 
     private func makeSummary(
-        from detail: AlbumWithSongs,
-        fallbackID: String = "",
-        fallbackSummary: AlbumSummary? = nil
+        from detail: RealtimeAlbumContainer.LenientAlbumWithSongs,
+        fallbackSummary: AlbumSummary?
     ) -> AlbumSummary? {
         if var summary = fallbackSummary {
             if detail.releaseTypes?.value != nil { summary.releaseTypes = detail.releaseTypes }
@@ -212,10 +313,16 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
             artistLimit: artistLimit,
             musicFolderID: musicFolderID
         )
-        let useFormPost = SubsonicSearch3Policy.prefersFormPost(
-            query: query,
-            supportsFormPost: await supportsFormPost()
-        )
+        // 仅在查询词确实超长或含特殊分隔符时才探测 `formPost`，省去普通查询额外的 `getOpenSubsonicExtensions` 往返。
+        let useFormPost: Bool
+        if SubsonicSearch3Policy.queryRequiresFormPostCandidate(query) {
+            useFormPost = SubsonicSearch3Policy.prefersFormPost(
+                query: query,
+                supportsFormPost: await supportsFormPost()
+            )
+        } else {
+            useFormPost = false
+        }
 
         do {
             let container: RealtimeSearch3Container = try await sendRealtimeSearchRequest(
@@ -223,14 +330,24 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
                 query: items,
                 useFormPost: useFormPost
             )
-            if let result = container.searchResult3 {
+            if let result = container.effectiveResult, !result.isEmpty {
                 return result
             }
-            if !SubsonicSearch3Policy.shouldFallbackToSearch2(
-                isOpenSubsonic: isOpenSubsonic,
-                serverType: serverType
-            ) {
-                return RealtimeSearchResult3(artist: nil, album: nil, song: nil)
+            // 部分在线桥接代理（如 octo-fiesta 或自建反代网关）仅拦截不带 `.view` 的 `/rest/search3`，
+            // 而把 `/rest/search3.view` 透传给本地空库或忽略 POST 表单体；为空时补试一次无 `.view` 的 GET。
+            if let extensionless: RealtimeSearch3Container = try? await sendRealtimeGET(
+                method: "search3",
+                query: items,
+                includeViewSuffix: false
+            ), let result = extensionless.effectiveResult, !result.isEmpty {
+                return result
+            }
+            if container.effectiveResult != nil
+                || !SubsonicSearch3Policy.shouldFallbackToSearch2(
+                    isOpenSubsonic: isOpenSubsonic,
+                    serverType: serverType
+                ) {
+                return container.effectiveResult ?? RealtimeSearchResult3(artist: nil, album: nil, song: nil)
             }
         } catch is CancellationError {
             throw CancellationError()
@@ -238,41 +355,53 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
             throw CancellationError()
         } catch SourceError.authenticationFailed {
             throw SourceError.authenticationFailed
-        } catch let failure as HTTPResponseFailure {
-            guard SubsonicSearch3Policy.shouldFallbackToSearch2(
-                isOpenSubsonic: isOpenSubsonic,
-                serverType: serverType,
-                httpStatusCode: failure.statusCode
-            ) else {
-                throw failure
-            }
-        } catch let statusError as SubsonicHTTPStatusError {
-            if [401, 403].contains(statusError.statusCode) {
-                throw SourceError.authenticationFailed
-            }
-            guard SubsonicSearch3Policy.shouldFallbackToSearch2(
-                isOpenSubsonic: isOpenSubsonic,
-                serverType: serverType,
-                httpStatusCode: statusError.statusCode
-            ) else {
-                throw statusError.failure ?? SourceError.connectionFailed("HTTP \(statusError.statusCode)")
-            }
-        } catch let SourceError.connectionFailed(message) {
-            guard SubsonicSearch3Policy.shouldFallbackToSearch2(
-                isOpenSubsonic: isOpenSubsonic,
-                serverType: serverType,
-                errorMessage: message
-            ) else {
-                throw SourceError.connectionFailed(message)
-            }
         } catch {
-            guard !isOpenSubsonic, !SubsonicSearch3Policy.isNavidromeServer(serverType) else {
-                throw error
+            // 若 `.view` 或 `POST` 因网关只认 `/rest/search3` (GET) 报 404/405/非包络错误，先试无 `.view` 的 GET `search3`。
+            if let extensionless: RealtimeSearch3Container = try? await sendRealtimeGET(
+                method: "search3",
+                query: items,
+                includeViewSuffix: false
+            ), let result = extensionless.effectiveResult {
+                return result
+            }
+            guard shouldFallbackRealtimeSearchErrorToSearch2(error) else {
+                throw mapRealtimeSearchError(error)
             }
         }
 
-        let fallback: RealtimeSearch2Container = try await requestJSON("search2", query: items)
-        return fallback.searchResult2 ?? RealtimeSearchResult3(artist: nil, album: nil, song: nil)
+        let fallback: RealtimeSearch2Container = try await sendRealtimeGETWithExtensionlessFallback(
+            method: "search2",
+            query: items
+        )
+        return fallback.effectiveResult ?? RealtimeSearchResult3(artist: nil, album: nil, song: nil)
+    }
+
+    private func shouldFallbackRealtimeSearchErrorToSearch2(_ error: Error) -> Bool {
+        if let failure = error as? HTTPResponseFailure {
+            return SubsonicSearch3Policy.shouldFallbackToSearch2(
+                isOpenSubsonic: isOpenSubsonic,
+                serverType: serverType,
+                httpStatusCode: failure.statusCode
+            )
+        }
+        if case let SourceError.connectionFailed(message) = error {
+            return SubsonicSearch3Policy.shouldFallbackToSearch2(
+                isOpenSubsonic: isOpenSubsonic,
+                serverType: serverType,
+                errorMessage: message
+            )
+        }
+        return !isOpenSubsonic && !SubsonicSearch3Policy.isNavidromeServer(serverType)
+    }
+
+    private func mapRealtimeSearchError(_ error: Error) -> Error {
+        if let failure = error as? HTTPResponseFailure {
+            if [401, 403].contains(failure.statusCode) {
+                return SourceError.authenticationFailed
+            }
+            return SourceError.connectionFailed("HTTP \(failure.statusCode)")
+        }
+        return error
     }
 
     private func sendRealtimeSearchRequest<C: SubsonicResponseContainer>(
@@ -281,13 +410,62 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
         useFormPost: Bool
     ) async throws -> C {
         if useFormPost {
-            let container: C = try await formPostResponseJSON(method, form: query)
-            guard container.status == "ok" else {
-                throw Self.error(from: container.error)
+            if let posted: C = try? await formPostResponseJSON(method, form: query), posted.status == "ok" {
+                return posted
             }
-            return container
         }
-        return try await requestJSON(method, query: query)
+        return try await sendRealtimeGET(method: method, query: query, includeViewSuffix: true)
+    }
+
+    private func sendRealtimeGETWithExtensionlessFallback<C: SubsonicResponseContainer>(
+        method: String,
+        query: [URLQueryItem]
+    ) async throws -> C {
+        do {
+            return try await sendRealtimeGET(method: method, query: query, includeViewSuffix: true)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch SourceError.authenticationFailed {
+            throw SourceError.authenticationFailed
+        } catch {
+            if let fallback: C = try? await sendRealtimeGET(method: method, query: query, includeViewSuffix: false) {
+                return fallback
+            }
+            throw error
+        }
+    }
+
+    private func sendRealtimeGET<C: SubsonicResponseContainer>(
+        method: String,
+        query: [URLQueryItem],
+        includeViewSuffix: Bool
+    ) async throws -> C {
+        guard let viewURL = buildRESTURL(method: method, query: query) else {
+            throw SourceError.connectionFailed("Invalid URL for \(method)")
+        }
+        let targetURL: URL
+        if includeViewSuffix {
+            targetURL = viewURL
+        } else if var components = URLComponents(url: viewURL, resolvingAgainstBaseURL: false),
+                  components.path.hasSuffix("/\(method).view") {
+            components.path = String(components.path.dropLast(".view".count))
+            targetURL = FormSafeQueryURLBuilder.url(from: components) ?? viewURL
+        } else {
+            targetURL = viewURL
+        }
+
+        let executor = ServerRequestScheduler.shared.executor(baseURL: baseURL, account: "subsonic:" + username)
+        let (data, response) = try await executor.execute(replay: .idempotent) { [session] in
+            try await TrustedHTTPTransport.data(from: targetURL, session: session)
+        }
+        try validate(response)
+        let normalized = SubsonicRealtimePayloadNormalizer.normalizeData(data)
+        let envelope = try JSONDecoder().decode(RealtimeSearchEnvelope<C>.self, from: normalized)
+        let container = envelope.subsonicResponse
+        guard container.status == "ok" else {
+            throw Self.error(from: container.error)
+        }
+        return container
     }
 }
 
@@ -302,7 +480,7 @@ private struct SubsonicArtistAlbumsContainer: SubsonicResponseContainer {
 
 extension SubsonicSource: ServerSongPathProvidingConnector {
     func fetchServerFilePath(for path: String) async throws -> String? {
-        guard let id = songID(from: path) else { return nil }
+        guard let id = SubsonicStreamResolver.songID(from: path) else { return nil }
         try await connect()
         let response: GetSongContainer = try await requestJSON(
             "getSong",

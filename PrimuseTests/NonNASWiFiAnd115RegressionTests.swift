@@ -222,6 +222,98 @@ final class NonNASWiFiAnd115RegressionTests: XCTestCase {
         XCTAssertEqual(manager.activeConnectionRoutes[source.id], .localAddress)
         XCTAssertEqual(LocalRouteRejectionProjection.displayedRoute(for: source, in: manager)?.kind, .localAddress)
     }
+
+    func testExternalSameSubnetWiFiCollisionFailsOverToPalveniConnectAndBacksOffLAN() async throws {
+        let lanListener = try LoopbackTCPAcceptServer()
+        let tunnelListener = try LoopbackTCPAcceptServer()
+        defer {
+            lanListener.stop()
+            tunnelListener.stop()
+        }
+        let lanPort = try await lanListener.start()
+        let tunnelPort = try await tunnelListener.start()
+
+        let collisionErrors: [any Error] = [
+            HTTPResponseFailure(statusCode: 404),
+            HTTPResponseFailure(statusCode: 401),
+            SourceError.authenticationFailed,
+        ]
+        for collisionError in collisionErrors {
+            let runtime = SourceConnectionRuntime()
+            await runtime.observeNetworkPath(prefersLocalNetwork: true, pathChanged: true)
+            let sourceID = "same-subnet-palveni-\(UUID().uuidString)"
+            let localConnector = SameSubnetCollisionStubConnector(
+                sourceID: sourceID,
+                connectError: collisionError
+            )
+            let tunnelConnector = SameSubnetCollisionStubConnector(sourceID: sourceID, connectError: nil)
+            let observedRoutes = LockedRoutes()
+
+            let router = SourceConnectionRouter(
+                sourceID: sourceID,
+                candidates: [
+                    .init(
+                        kind: .localAddress,
+                        endpoint: SourceConnectionEndpoint(host: "127.0.0.1", port: Int(lanPort), useSsl: false),
+                        connector: localConnector
+                    ),
+                    .init(
+                        kind: .palveniConnect,
+                        endpoint: nil,
+                        connector: SameSubnetCollisionStubConnector(sourceID: sourceID, connectError: URLError(.badURL)),
+                        resolve: {
+                            XCTAssertGreaterThan(tunnelPort, 0)
+                            return tunnelConnector
+                        }
+                    ),
+                ],
+                runtime: runtime
+            ) { kind in
+                observedRoutes.append(kind)
+            }
+
+            try await router.connect()
+            XCTAssertEqual(observedRoutes.values, [.palveniConnect])
+            let activeKind = await runtime.activeKind(for: sourceID)
+            XCTAssertEqual(activeKind, .palveniConnect)
+            let lanBackedOff = await runtime.isLocalRouteBackedOff(for: sourceID)
+            XCTAssertTrue(lanBackedOff)
+            XCTAssertTrue(LocalRouteRejectionProjection.shared.isRejected(sourceID: sourceID))
+            let localAttempts = await localConnector.connectAttempts
+            let tunnelAttempts = await tunnelConnector.connectAttempts
+            XCTAssertEqual(localAttempts, 1)
+            XCTAssertEqual(tunnelAttempts, 1)
+        }
+    }
+}
+
+private final class LockedRoutes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [SourceConnectionCandidateKind?] = []
+    func append(_ kind: SourceConnectionCandidateKind?) { lock.withLock { storage.append(kind) } }
+    var values: [SourceConnectionCandidateKind?] { lock.withLock { storage } }
+}
+
+private actor SameSubnetCollisionStubConnector: MusicSourceConnector {
+    let sourceID: String
+    private let connectError: (any Error)?
+    private(set) var connectAttempts = 0
+
+    init(sourceID: String, connectError: (any Error)?) {
+        self.sourceID = sourceID
+        self.connectError = connectError
+    }
+
+    func connect() async throws {
+        connectAttempts += 1
+        if let connectError { throw connectError }
+    }
+
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
 }
 
 private actor RouteSwitchStubConnector: MusicSourceConnector {

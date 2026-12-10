@@ -39,6 +39,8 @@ public enum NowPlayingPreviewCanvasPolicy {
         public var arrangementAvailable: Bool
         /// 内屏半折、折痕横在屏幕中间(桌面半折)。
         public var hasHorizontalFold: Bool
+        /// 内屏半折、折痕竖在屏幕中间(书本半折)。
+        public var hasVerticalFold: Bool
         /// 窗口铺满整块屏(不是分屏、台前调度的小窗)。
         public var fillsScreen: Bool
 
@@ -52,6 +54,7 @@ public enum NowPlayingPreviewCanvasPolicy {
             verticalBar: NowPlayingBarToolColumnPolicy.Side? = nil,
             arrangementAvailable: Bool = false,
             hasHorizontalFold: Bool = false,
+            hasVerticalFold: Bool = false,
             fillsScreen: Bool = true
         ) {
             self.width = width
@@ -63,6 +66,7 @@ public enum NowPlayingPreviewCanvasPolicy {
             self.verticalBar = verticalBar
             self.arrangementAvailable = arrangementAvailable
             self.hasHorizontalFold = hasHorizontalFold
+            self.hasVerticalFold = hasVerticalFold
             self.fillsScreen = fillsScreen
         }
     }
@@ -77,6 +81,18 @@ public enum NowPlayingPreviewCanvasPolicy {
         case tablet
     }
 
+    /// iPhone Duo 预览形态切换：默认随真机当前窗口实时变化，也可不折合机身直接预览外屏、内屏分栏、内屏竖握与桌面半折。
+    public enum DuoPosture: String, CaseIterable, Identifiable, Equatable, Sendable {
+        case automatic
+        case outerPortrait
+        case outerLandscape
+        case innerLandscape
+        case innerPortrait
+        case tabletop
+
+        public var id: String { rawValue }
+    }
+
     public struct Canvas: Equatable, Sendable {
         public var width: Double
         public var height: Double
@@ -88,6 +104,9 @@ public enum NowPlayingPreviewCanvasPolicy {
         public var verticalBar: NowPlayingBarToolColumnPolicy.Side?
         public var arrangementAvailable: Bool
         public var hasHorizontalFold: Bool
+        public var hasVerticalFold: Bool
+        /// 预览是否对应此刻真实物理窗口（只有为 true 时才沿用实时读到的遮挡区矩形）。
+        public var matchesLiveWindow: Bool
 
         public var isPhone: Bool { shape != .tablet }
         public var isLandscape: Bool { width > height }
@@ -107,7 +126,7 @@ public enum NowPlayingPreviewCanvasPolicy {
     /// 普通 iPhone 竖屏底部 Home 指示条那一截。
     public static let phoneHomeIndicatorInset = 34.0
 
-    public static func canvas(for window: Window) -> Canvas {
+    public static func canvas(for window: Window, posture: DuoPosture = .automatic) -> Canvas {
         let safe = window.safeArea
         let foldable = window.isPhone
             && (window.verticalBar != nil || (window.isRegularWidth && !window.isCompactHeight))
@@ -127,7 +146,9 @@ public enum NowPlayingPreviewCanvasPolicy {
                     isCompactHeight: false,
                     verticalBar: nil,
                     arrangementAvailable: false,
-                    hasHorizontalFold: false
+                    hasHorizontalFold: false,
+                    hasVerticalFold: false,
+                    matchesLiveWindow: true
                 )
             }
             return Canvas(
@@ -145,8 +166,13 @@ public enum NowPlayingPreviewCanvasPolicy {
                 isCompactHeight: window.isCompactHeight,
                 verticalBar: nil,
                 arrangementAvailable: false,
-                hasHorizontalFold: false
+                hasHorizontalFold: false,
+                hasVerticalFold: false,
+                matchesLiveWindow: true
             )
+        }
+        if posture != .automatic {
+            return simulatedFoldableCanvas(for: posture, arrangementAvailable: window.arrangementAvailable)
         }
         let isInner = window.isRegularWidth && !window.isCompactHeight
         return Canvas(
@@ -161,8 +187,68 @@ public enum NowPlayingPreviewCanvasPolicy {
             isCompactHeight: window.isCompactHeight,
             verticalBar: window.verticalBar,
             arrangementAvailable: window.arrangementAvailable,
-            hasHorizontalFold: window.hasHorizontalFold
+            hasHorizontalFold: window.hasHorizontalFold,
+            hasVerticalFold: window.hasVerticalFold,
+            matchesLiveWindow: true
         )
+    }
+
+    private static func simulatedFoldableCanvas(
+        for posture: DuoPosture,
+        arrangementAvailable: Bool
+    ) -> Canvas {
+        switch posture {
+        case .automatic, .outerPortrait:
+            return Canvas(
+                width: 466, height: 678,
+                safeArea: Insets(top: 0, leading: 0, bottom: 20, trailing: 84),
+                cornerRadius: foldableOuterCornerRadius,
+                shape: .foldable,
+                isRegularWidth: false, isCompactHeight: false,
+                verticalBar: .trailing, arrangementAvailable: arrangementAvailable,
+                hasHorizontalFold: false, hasVerticalFold: false, matchesLiveWindow: false
+            )
+        case .outerLandscape:
+            return Canvas(
+                width: 678, height: 466,
+                safeArea: Insets(top: 0, leading: 84, bottom: 20, trailing: 0),
+                cornerRadius: foldableOuterCornerRadius,
+                shape: .foldable,
+                isRegularWidth: false, isCompactHeight: true,
+                verticalBar: .leading, arrangementAvailable: arrangementAvailable,
+                hasHorizontalFold: false, hasVerticalFold: false, matchesLiveWindow: false
+            )
+        case .innerLandscape:
+            return Canvas(
+                width: 890, height: 626,
+                safeArea: Insets(top: 0, leading: 0, bottom: 20, trailing: 84),
+                cornerRadius: foldableInnerCornerRadius,
+                shape: .foldable,
+                isRegularWidth: true, isCompactHeight: false,
+                verticalBar: .trailing, arrangementAvailable: arrangementAvailable,
+                hasHorizontalFold: false, hasVerticalFold: false, matchesLiveWindow: false
+            )
+        case .innerPortrait:
+            return Canvas(
+                width: 626, height: 890,
+                safeArea: Insets(top: 0, leading: 0, bottom: 20, trailing: 84),
+                cornerRadius: foldableInnerCornerRadius,
+                shape: .foldable,
+                isRegularWidth: true, isCompactHeight: false,
+                verticalBar: .trailing, arrangementAvailable: arrangementAvailable,
+                hasHorizontalFold: false, hasVerticalFold: false, matchesLiveWindow: false
+            )
+        case .tabletop:
+            return Canvas(
+                width: 626, height: 890,
+                safeArea: Insets(top: 0, leading: 0, bottom: 20, trailing: 0),
+                cornerRadius: foldableInnerCornerRadius,
+                shape: .foldable,
+                isRegularWidth: true, isCompactHeight: false,
+                verticalBar: nil, arrangementAvailable: arrangementAvailable,
+                hasHorizontalFold: true, hasVerticalFold: false, matchesLiveWindow: false
+            )
+        }
     }
 
     // MARK: - 构图

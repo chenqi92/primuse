@@ -50,8 +50,10 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
     private var warming: [Key: Task<Void, any Error>] = [:]
     /// 控制端说会话失效了:交给账号那边改状态。
     private var onUnauthorized: (@Sendable () -> Void)?
-    /// 登录着时看网络换没换(Wi-Fi ↔ 蜂窝、换了网络):换了就告诉 SDK,让开着的隧道重新找路。
+    /// 登录着时看网络换没换(Wi-Fi ↔ 蜂窝、换了同网关的不同 Wi-Fi):换了就回收旧网络死隧道并重新找路。
     private var pathMonitor: NWPathMonitor?
+    private var pathStabilizer = SourceNetworkPathStabilizer()
+    private var pathCooldownTask: Task<Void, Never>?
     private var lastPathSignature: String?
     /// 哪些节点在当前网络下打不通直连。
     private var directPaths = PalveniConnectDirectPathMemo()
@@ -91,12 +93,15 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
         for endpoint in retired { endpoint.stop() }
         pathMonitor?.cancel()
         pathMonitor = nil
+        pathCooldownTask?.cancel()
+        pathCooldownTask = nil
+        pathStabilizer = SourceNetworkPathStabilizer()
         lastPathSignature = nil
         guard client != nil else { return }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
-            let signature = Self.signature(of: path)
-            Task { await self?.pathDidChange(signature) }
+            let fingerprint = SourceNetworkPathFingerprint(path: path)
+            Task { await self?.observeNetworkPath(fingerprint) }
         }
         monitor.start(queue: DispatchQueue(label: "com.welape.primuse.palveni-connect.path"))
         pathMonitor = monitor
@@ -254,13 +259,56 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
         warmedUp.insert(key)
     }
 
+    func observeNetworkPath(_ fingerprint: SourceNetworkPathFingerprint) async {
+        switch pathStabilizer.observe(fingerprint) {
+        case .none:
+            break
+        case .publishImmediately(_, let cooldownToken, let cooldownSeconds):
+            pathCooldownTask?.cancel()
+            pathCooldownTask = nil
+            await pathDidChange(Self.signature(of: fingerprint))
+            if let cooldownToken, cooldownSeconds > 0 {
+                armPathCooldown(token: cooldownToken, seconds: cooldownSeconds)
+            }
+        }
+    }
+
+    private func armPathCooldown(token: UInt64, seconds: TimeInterval) {
+        pathCooldownTask?.cancel()
+        pathCooldownTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(Int((seconds * 1000).rounded())))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            await self.handlePathCooldownExpiry(token: token)
+        }
+    }
+
+    private func handlePathCooldownExpiry(token: UInt64) async {
+        switch pathStabilizer.finishCooldown(token: token) {
+        case .settled:
+            pathCooldownTask = nil
+        case .publishTrailing(let committed, let nextToken, let nextSeconds):
+            await pathDidChange(Self.signature(of: committed))
+            armPathCooldown(token: nextToken, seconds: nextSeconds)
+        }
+    }
+
     private func pathDidChange(_ signature: String) async {
         let previous = lastPathSignature
         lastPathSignature = signature
         directPaths.networkChanged(to: signature)
-        if prewarmPending || (previous != nil && previous != signature) { prewarmIfUseful() }
-        guard let previous, previous != signature else { return }
-        await networkChanged()
+        if let previous, previous != signature {
+            for task in warming.values { task.cancel() }
+            warming.removeAll()
+            warmedUp.removeAll()
+            await networkChanged()
+            prewarmIfUseful()
+            return
+        }
+        if prewarmPending { prewarmIfUseful() }
     }
 
     // MARK: - 预热
@@ -333,11 +381,9 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
         UserDefaults.standard.set(data, forKey: Self.prewarmLedgerKey)
     }
 
-    /// 网络的标识:状态、接口和网关。换了 Wi-Fi(网关变了)也算换了网络。
-    private nonisolated static func signature(of path: NWPath) -> String {
-        let interfaces = path.availableInterfaces.map { "\($0.type)-\($0.name)" }.joined(separator: ",")
-        let gateways = path.gateways.map { "\($0)" }.sorted().joined(separator: ",")
-        return "\(path.status)|\(interfaces)|\(gateways)"
+    /// 网络的标识:按活动路由指纹区分两个同网关(如 192.168.0.1 / 192.168.1.1)的不同 Wi-Fi,并屏蔽待机蜂窝抖动。
+    nonisolated static func signature(of fingerprint: SourceNetworkPathFingerprint) -> String {
+        fingerprint.routeSignature
     }
 
     private func translated(_ error: any Error) -> any Error {

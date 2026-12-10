@@ -2036,15 +2036,15 @@ public enum LyricsContentParser {
             // gone before same-time rows are paired as translations.
             lines = LRCWordTimingCompanion.applying(companionRows, to: lines)
         }
-        if options.detectBilingualLRC {
-            lines = LyricBilingualPairingPolicy.pair(LyricWordTimedReadingPolicy.removingPlaceholderRows(from: lines))
-        }
         lines = lines.enumerated().sorted { lhs, rhs in
             if lhs.element.timestamp == rhs.element.timestamp {
                 return lhs.offset < rhs.offset
             }
             return lhs.element.timestamp < rhs.element.timestamp
         }.map(\.element)
+        if options.detectBilingualLRC {
+            lines = LyricBilingualPairingPolicy.pair(LyricWordTimedReadingPolicy.removingPlaceholderRows(from: lines))
+        }
         if !metadataLines.isEmpty, !lines.isEmpty {
             // `[offset:]` belongs to the document's timeline, not to playback
             // preferences. Applying it here keeps every surface — rendering,

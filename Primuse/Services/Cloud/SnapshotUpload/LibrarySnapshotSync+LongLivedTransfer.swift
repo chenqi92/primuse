@@ -16,6 +16,7 @@ struct LongLivedUploadSaveFailure: Sendable, Equatable {
     var detail: String
     var isCancellation: Bool
     var isConflict: Bool
+    var isQuotaExceeded: Bool
     var schemaGap: CloudSchemaDeploymentPolicy.Gap?
 
     init(_ error: Error?) {
@@ -25,6 +26,7 @@ struct LongLivedUploadSaveFailure: Sendable, Equatable {
             ?? "no per-record result"
         isCancellation = cloudError?.code == .operationCancelled || error is CancellationError
         isConflict = cloudError?.code == .serverRecordChanged
+        isQuotaExceeded = error.map { CloudSchemaDeploymentPolicy.isQuotaExceeded(in: $0) } ?? false
         schemaGap = error.flatMap { CloudSchemaDeploymentPolicy.gap(in: $0) }
     }
 }
@@ -510,6 +512,7 @@ extension LibrarySnapshotSync {
                 return .failure(.cancelled)
             }
             if failure.isCancellation { return .failure(.cancelled) }
+            if failure.isQuotaExceeded { return .failure(.cloudQuotaExceeded) }
             if let gap = failure.schemaGap { return .failure(.cloudSchemaNotDeployed(gap: gap)) }
             return .failure(.cloudUploadFailed(detail: failure.detail))
         }

@@ -261,7 +261,9 @@ struct SmartPlaylistDetailView: View {
                 .toolbar {
                     let locate = locateCurrentButton(matched)
                     let locateTarget = locate.targetID(player: player, library: library)
-                    PMCollapsibleToolbar(actionCount: locateTarget == nil ? 3 : 4, pinned: { locate }) {
+                    PMCollapsibleToolbar(actionCount: locateTarget == nil ? 3 : 4, showsPinned: locateTarget != nil, pinned: {
+                        if let locateTarget { locate.toolbarButton(target: locateTarget, filteredTarget: $filteredLocationTarget) }
+                    }) {
                         Button {
                             pmWithAnimation(.control) { isFindPresented = true }
                         } label: {
@@ -885,7 +887,7 @@ struct SmartPlaylistDetailView: View {
                     .accessibilityHidden(true)
 
                 ForEach(Array(rows[window].enumerated()), id: \.element.id) { offset, row in
-                    macSongRow(row.song, index: window.lowerBound + offset, ordinalWidth: ordinalWidth)
+                    macSongRow(row.song, index: window.lowerBound + offset, ordinalWidth: ordinalWidth, orderedIDs: { rows.map(\.id) })
                         .songLocationRow(row.song.id)
                         .songSelectable(
                             songID: row.song.id, selection: selection, orderedIDs: { rows.map(\.id) },
@@ -915,9 +917,9 @@ struct SmartPlaylistDetailView: View {
         }
     }
 
-    private func macSongRow(_ song: Song, index: Int, ordinalWidth: CGFloat) -> some View {
+    private func macSongRow(_ song: Song, index: Int, ordinalWidth: CGFloat, orderedIDs: @escaping () -> [String]) -> some View {
         let isCurrent = player.currentSong?.id == song.id
-        return Button { playSong(song) } label: {
+        return Button { selection.performRowPrimaryAction(songID: song.id, orderedIDs: orderedIDs) { playSong(song) } } label: {
             HStack(spacing: PMSpace.s10) {
                 ZStack {
                     if isCurrent {
@@ -1018,11 +1020,8 @@ struct SmartPlaylistDetailView: View {
                 macSongAction = SongRowActionRequest(song: library.song(id: song.id) ?? latest, action: action)
             }
 
-            Button {
+            MacPlaylistQuickAddMenuContent(song: latest) {
                 macSongAction = SongRowActionRequest(song: latest, action: .addToPlaylist)
-            } label: {
-                Label(String(localized: "add_to_playlist"), systemImage: "text.badge.plus")
-                    .labelStyle(.titleAndIcon)
             }
 
             Button {

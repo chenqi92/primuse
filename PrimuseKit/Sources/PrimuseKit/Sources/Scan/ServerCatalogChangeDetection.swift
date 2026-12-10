@@ -27,7 +27,8 @@ public enum ServerCatalogRefreshPolicy {
         localSongCount: Int,
         lastAppliedContentRevision: String? = nil,
         serverContentRevision: String? = nil,
-        serverChangedItemCount: Int? = nil
+        serverChangedItemCount: Int? = nil,
+        serverItemCountMatchesLocalSongs: Bool = true
     ) -> ServerCatalogRefreshDecision {
         guard !serverIsScanning else { return .deferWhileScanning }
 
@@ -53,9 +54,13 @@ public enum ServerCatalogRefreshPolicy {
         }
 
         if let serverItemCount {
-            return serverItemCount != (lastAppliedItemCount ?? Int64(localSongCount))
-                ? .refresh
-                : .noChanges
+            if let lastAppliedItemCount {
+                return serverItemCount != lastAppliedItemCount ? .refresh : .noChanges
+            }
+            if serverItemCountMatchesLocalSongs {
+                return serverItemCount != Int64(localSongCount) ? .refresh : .noChanges
+            }
+            return baselineScanAt == nil ? .refresh : .noChanges
         }
         return baselineScanAt == nil ? .refresh : .noChanges
     }
@@ -172,6 +177,12 @@ public enum ServerCatalogAutoRefreshPolicy {
     /// one-row page.
     public static func supportsStatusProbe(_ type: MusicSourceType) -> Bool {
         type.isServerLibrary
+    }
+
+    /// Audiobookshelf reports book and podcast item totals rather than expanded chapter songs,
+    /// so an unseeded marker must not compare `serverItemCount` against `localSongCount`.
+    public static func statusItemCountMatchesLocalSongs(_ type: MusicSourceType) -> Bool {
+        type != .audiobookshelf
     }
 
     /// `startScan` is a server mutation, so it stays opt-in per source. Servers

@@ -10,14 +10,30 @@ public enum ExternalProgressiveStreamPolicy {
 
     private static let bridgeTrackIDPrefixes = [
         "tr_", "ext-", "ext_", "sp:", "dz:", "td:", "yt:", "sc:", "qb:",
+        "ncm_", "ncm-", "netease:", "netease_", "qq_", "qq-", "qm_", "kw_", "kg_", "mg_", "bili_", "online_", "bridge_",
     ]
 
+    /// Returns true when a raw provider `Path` or `MediaSource.Path` points to
+    /// a remote HTTP(S) upstream or `.strm` redirect rather than a local file.
+    /// `Song.serverFilePath` intentionally strips URLs for credential safety,
+    /// so server connectors map this signal onto `Song.isExternal = true`.
+    public static func isRemoteStreamPath(_ rawPath: String?) -> Bool {
+        guard let trimmed = rawPath?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !trimmed.isEmpty else {
+            return false
+        }
+        return trimmed.hasPrefix("http://")
+            || trimmed.hasPrefix("https://")
+            || trimmed.hasSuffix(".strm")
+    }
+
     /// Identifies tracks served by an external/on-the-fly streaming bridge
-    /// whose catalog `fileSize` is an estimate and whose stream endpoint does
-    /// not support concurrent or tail `Range` reads.
+    /// (OpenSubsonic `/songs/…` or Emby/Jellyfin `/items/…`) whose catalog
+    /// `fileSize` is an estimate or absent and whose stream endpoint does not
+    /// support concurrent or tail `Range` reads.
     public static func isBridgeOrExternalSong(_ song: Song) -> Bool {
         if song.isExternal == true { return true }
-        guard song.filePath.hasPrefix("/songs/") else { return false }
+        guard song.filePath.hasPrefix("/songs/") || song.filePath.hasPrefix("/items/") else { return false }
         let fileName = (song.filePath as NSString).lastPathComponent
         let stem = (fileName as NSString).deletingPathExtension.lowercased()
         if bridgeTrackIDPrefixes.contains(where: { stem.hasPrefix($0) }) {

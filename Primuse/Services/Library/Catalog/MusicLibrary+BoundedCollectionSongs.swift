@@ -75,6 +75,56 @@ extension MusicLibrary {
         }
     }
 
+    /// 收藏多图拼图抽样艺人的可见歌曲:在主线程外按跨度抽样至多 `limit` 首,跨越名下不同专辑,
+    /// 避免为挑 4 张封面把几千首整批反序列化与主线程过滤。nil:目录此刻答不了。
+    func collageCandidateSongsOffTheMain(forArtist artistID: String, limit: Int = 128) async -> [Song]? {
+        guard limit > 0, catalogHost != nil else { return [] }
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        let pending = lookup.pendingWrites.pendingLookups()
+        let catalog = lookup.catalog, cap = min(limit, LibraryScale.maxMaterializedRows)
+        do {
+            let read = try await Self.readOffTheMain { () throws -> (direct: [Song], albums: [(id: String, rows: [Song])]) in
+                let rowids = try catalog.artistSongRowList(artistID: artistID).rowids
+                if !rowids.isEmpty {
+                    let sampled = QuickAccessArtworkPolicy.sampledIndices(count: rowids.count, limit: cap).map { rowids[$0] }
+                    return (try catalog.songs(rowids: sampled), [])
+                }
+                let albumIDs = try catalog.albumOnlyArtistAlbumIDs(id: artistID)
+                guard !albumIDs.isEmpty else { return ([], []) }
+                let albumIndices = QuickAccessArtworkPolicy.sampledIndices(count: albumIDs.count, limit: min(cap, 32))
+                let perAlbum = max(1, cap / max(1, albumIndices.count))
+                var albums: [(id: String, rows: [Song])] = []
+                var count = 0
+                for index in albumIndices where count < cap {
+                    let albumID = albumIDs[index]
+                    let slice = try catalog.albumSongRowList(albumID: albumID).rowids.prefix(min(perAlbum, cap - count))
+                    let rows = try catalog.songs(rowids: slice)
+                    albums.append((albumID, rows))
+                    count += rows.count
+                }
+                return ([], albums)
+            }
+            if !read.direct.isEmpty {
+                return currentSongs(fromRows: read.direct, pending: pending) { self.song($0, includesArtistID: artistID) }.songs
+            }
+            let songs = read.albums.flatMap { albumSongs(fromRows: $0.rows, albumID: $0.id, pending: pending) }
+            return Array(songs.prefix(cap))
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
+    /// 收藏多图拼图抽样歌单的可见歌曲:成员超过 `limit` 首时按跨度抽样并在主线程外按 id 读取。nil:目录此刻答不了。
+    func collageCandidateSongsOffTheMain(forPlaylist playlistID: String, limit: Int = 128) async -> [Song]? {
+        guard limit > 0 else { return [] }
+        let members = playlistMemberIDs(playlistID)
+        guard !members.isEmpty else { return [] }
+        let cap = min(limit, LibraryScale.maxMaterializedRows)
+        let sampled = QuickAccessArtworkPolicy.sampledIndices(count: members.count, limit: cap).map { members[$0] }
+        return await visibleSongsOffTheMain(ids: sampled, limit: cap)
+    }
+
     /// `visibleAlbum(id:)`,但缓存里没有时在主线程外读(视图 body 里不同步按 id 读,理由同 `albumSongsOffTheMain`)。
     /// nil:没有这张专辑,或目录此刻答不了。
     func visibleAlbumOffTheMain(_ id: String) async -> Album? {

@@ -151,6 +151,9 @@ struct MetadataBackfillExecutionPolicyTests {
                     let lowPower = limits(.automatic, .init(lowPowerMode: true, offlineSource: offline, device: device))
                     #expect(lowPower.workerCount == 1)
                     #expect(lowPower.interRequestDelay > 0)
+                    let playing = limits(.automatic, .init(playbackActive: true, offlineSource: offline, device: device))
+                    #expect(playing.workerCount <= (offline || mode == .foregroundDeviceLocal ? 2 : 1))
+                    #expect(playing.interRequestDelay > 0)
                     // 节能档始终预留余量。
                     let gentle = limits(.energySaving, .init(offlineSource: offline, device: device))
                     #expect(gentle.interRequestDelay > 0)

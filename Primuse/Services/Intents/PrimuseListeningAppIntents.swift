@@ -18,6 +18,12 @@ struct PrimuseSpokenWordBookEntity: AppEntity, Identifiable, Hashable {
         author = book.author
     }
 
+    init(_ summary: SiriSpokenWordBookSummary) {
+        id = summary.id
+        title = summary.title
+        author = summary.author
+    }
+
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(title: "\(title)", subtitle: author.map { "\($0)" })
     }
@@ -25,17 +31,24 @@ struct PrimuseSpokenWordBookEntity: AppEntity, Identifiable, Hashable {
 
 struct PrimuseSpokenWordBookQuery: EntityStringQuery {
     func entities(for identifiers: [String]) async throws -> [PrimuseSpokenWordBookEntity] {
-        let books = await AppServices.shared.siriSpokenWordBooksWhenReady()
+        let books = await AppServices.shared.siriSpokenWordBookSummariesWhenReady()
         let byID = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return identifiers.compactMap { byID[$0].map(PrimuseSpokenWordBookEntity.init) }
     }
 
     func entities(matching string: String) async throws -> [PrimuseSpokenWordBookEntity] {
-        let books = await AppServices.shared.siriSpokenWordBooksWhenReady()
+        let books = await AppServices.shared.siriSpokenWordBookSummariesWhenReady()
+        let named = books.map { book in
+            SiriNamedMediaItem(
+                id: book.id,
+                name: book.title,
+                aliases: book.author.map { ["\(book.title) \($0)", "\($0) \(book.title)"] } ?? []
+            )
+        }
         guard let result = SiriNamedMediaResolver.resolve(
             query: string,
             namespace: "audiobook",
-            items: SiriListeningCatalog.namedItems(books: books)
+            items: named
         ) else { return [] }
         let byID = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return result.candidates.compactMap { byID[$0.id].map(PrimuseSpokenWordBookEntity.init) }
@@ -43,9 +56,11 @@ struct PrimuseSpokenWordBookQuery: EntityStringQuery {
 
     /// The values of "用 Primuse 继续听<书名>".
     func suggestedEntities() async throws -> [PrimuseSpokenWordBookEntity] {
-        let books = await AppServices.shared.siriSpokenWordBooksWhenReady()
+        let books = await AppServices.shared.siriSpokenWordBookSummariesWhenReady()
         let archived = await MainActor.run { SpokenWordStore.shared.archivedBookIDs }
-        return SiriListeningCatalog.shortcutBooks(books, archivedBookIDs: archived)
+        return books.lazy
+            .filter { !archived.contains($0.id) }
+            .prefix(SiriListeningCatalog.bookLimit)
             .map(PrimuseSpokenWordBookEntity.init)
     }
 }
@@ -64,19 +79,19 @@ struct PrimuseContinueListeningIntent: AudioPlaybackIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let services = AppServices.shared
-        let books = await services.siriSpokenWordBooksWhenReady()
+        let books = await services.siriSpokenWordBookSummariesWhenReady()
         plog("🎙️ AppIntent continue book named=\(book != nil) books=\(books.count)")
-        let candidate: SpokenWordBook?
+        let candidate: SiriSpokenWordBookSummary?
         if let book {
             candidate = books.first { $0.id == book.id }
             guard candidate != nil else {
                 return .result(dialog: IntentDialog("intent_book_not_found"))
             }
         } else {
-            candidate = SiriListeningCatalog.bookToContinue(
-                books,
-                archivedBookIDs: SpokenWordStore.shared.archivedBookIDs
-            )
+            let archived = SpokenWordStore.shared.archivedBookIDs
+            candidate = books
+                .filter { $0.isInProgress && !archived.contains($0.id) }
+                .max { ($0.lastListenedAt ?? .distantPast) < ($1.lastListenedAt ?? .distantPast) }
         }
         guard let chosen = candidate else {
             if books.isEmpty {
@@ -84,7 +99,7 @@ struct PrimuseContinueListeningIntent: AudioPlaybackIntent {
             }
             throw $book.needsValueError(IntentDialog("intent_book_which"))
         }
-        guard await services.startSpokenWordBookForIntentAnswering(chosen) else {
+        guard await services.startSpokenWordBookForIntentAnswering(bookID: chosen.id) else {
             return .result(dialog: IntentDialog("intent_book_not_found"))
         }
         let message = String(format: String(localized: "intent_book_playing_format"), chosen.title)
@@ -285,7 +300,20 @@ extension AppServices {
     }
 
     static func siriSpokenWordBooks(in library: MusicLibrary) -> [SpokenWordBook] {
+        guard !library.sourceCountLedgerIsLarge else { return [] }
         let store = SpokenWordStore.shared
+        if let host = library.catalogHost {
+            host.flushAuthoritativeWritesSync()
+            if let catalog = host.mirror.caughtUpCatalog {
+                let progress = SpokenWordBookProgressIndex.storedProgress(
+                    positions: store.positions,
+                    finishedAt: store.finishedAt
+                )
+                if let books = try? catalog.spokenWordBooks(kind: .spokenWord, progress: progress) {
+                    return books
+                }
+            }
+        }
         let chapters = syncCatalogKindSongs(.spokenWord, in: library)
         return SpokenWordBookGrouping.books(
             from: chapters.map { SpokenWordBookSupport.item(for: $0, store: store) }
@@ -302,16 +330,21 @@ extension AppServices {
         let deadline = ContinuousClock.now + .seconds(8)
         _ = await library.whenUsable(timeout: .seconds(8))
         await waitForReadableCatalog(library, until: deadline)
-        return await siriSpokenWordBooksOutsideTheModel(library: library) ?? siriSpokenWordBooks(in: library)
+        if let books = await siriSpokenWordBooksOutsideTheModel(library: library) {
+            return books
+        }
+        return library.sourceCountLedgerIsLarge ? [] : siriSpokenWordBooks(in: library)
     }
 
     static func syncCatalogKindSongs(_ kind: LibraryCatalogContentKind, in library: MusicLibrary) -> [Song] {
+        guard !library.sourceCountLedgerIsLarge else { return [] }
         if let host = library.catalogHost {
             host.flushAuthoritativeWritesSync()
             if let catalog = host.mirror.caughtUpCatalog {
                 var songs: [Song] = []
                 let disabled = library.disabledPlaybackSourceIDs
                 try? catalog.forEachSong(LibrarySongScope(kinds: [kind])) { _, song in
+                    guard songs.count < LibraryScale.maxMaterializedRows else { return false }
                     guard !disabled.contains(song.sourceID),
                           let admitted = library.admittedOutsideTheModel(song) else { return true }
                     songs.append(admitted)
@@ -337,16 +370,14 @@ extension AppServices {
         }
     }
 
-    /// 全部有声书(书架的分书),章节从曲库目录流式取(可见的有声书,库内顺序,与 `spokenWordSongs` 同一份)。
-    /// 目录答不了时为 nil。
+    /// 全部有声书(书架的分书),直接在主线程外从曲库目录 `book` + `songBook` 聚合(与 `spokenWordSongs` 分书完全一致),
+    /// 不在 `@MainActor` 跑整库 `SpokenWordBookGroupingRules.assign`。目录答不了时为 nil。
     static func siriSpokenWordBooksOutsideTheModel(library: MusicLibrary) async -> [SpokenWordBook]? {
-        guard let chapters = await songsOutsideTheModel(kind: .spokenWord, library: library) else { return nil }
-        let store = SpokenWordStore.shared
-        return SpokenWordBookGrouping.books(from: chapters.map { SpokenWordBookSupport.item(for: $0, store: store) })
+        await SpokenWordCatalogShelf.books(.books, in: library)
     }
 
     /// 一类可见的有声内容(有声书章节 = `spokenWordSongs`,本机播客单集 = `localPodcastSongs`),从曲库目录流式取,
-    /// 库内顺序。目录答不了时为 nil。
+    /// 库内顺序,受 `LibraryScale.maxMaterializedRows` 物化上限保护。目录答不了时为 nil。
     static func songsOutsideTheModel(kind: LibraryCatalogContentKind, library: MusicLibrary) async -> [Song]? {
         guard let reader = library.readableCatalogReader else { return nil }
         do {
@@ -354,6 +385,7 @@ extension AppServices {
                 var songs: [Song] = []
                 try catalog.forEachSong(LibrarySongScope(kinds: [kind])) { _, song in
                     guard !Task.isCancelled else { throw CancellationError() }
+                    guard songs.count < LibraryScale.maxMaterializedRows else { return false }
                     songs.append(song)
                     return true
                 }
@@ -409,7 +441,11 @@ extension AppServices {
 
     /// 同 `startSpokenWordBookForIntent`;歌曲模型不在内存里时从曲库目录取这本书的章节(不装回模型)。
     func startSpokenWordBookForIntentAnswering(_ book: SpokenWordBook, from itemID: String? = nil) async -> Bool {
-        guard let start = await spokenWordBookStartAnswering(bookID: book.id, from: itemID) else { return false }
+        await startSpokenWordBookForIntentAnswering(bookID: book.id, from: itemID)
+    }
+
+    func startSpokenWordBookForIntentAnswering(bookID: String, from itemID: String? = nil) async -> Bool {
+        guard let start = await spokenWordBookStartAnswering(bookID: bookID, from: itemID) else { return false }
         Task { @MainActor [playerService] in
             await playerService.play(queue: start.songs, startingAt: start.index, startsAtChosenSong: true)
         }
@@ -658,35 +694,24 @@ extension AppServices {
         return (book, start.itemID)
     }
 
-    /// 一本书在曲库目录里的章节(库内顺序),照书架的分书组成那本书。
+    /// 一本书在曲库目录里的章节(库内顺序),直接按 `songBook_book` 索引在主线程外组成那本书。
     static func spokenWordBookOutsideTheModel(
         bookID: String, library: MusicLibrary
     ) async -> (book: SpokenWordBook, songs: [Song])? {
         guard let reader = library.readableCatalogReader else { return nil }
-        let songs: [Song]
+        let store = SpokenWordStore.shared
+        let progress = SpokenWordBookProgressIndex.storedProgress(
+            positions: store.positions,
+            finishedAt: store.finishedAt
+        )
         do {
-            // 一次物化有上限:章节很多的书分批取,按库内顺序接起来。
-            songs = try await reader.read { catalog in
-                let rowids = try catalog.bookRowList(bookID: bookID).rowids
-                var chapters: [Song] = []
-                chapters.reserveCapacity(rowids.count)
-                var start = rowids.startIndex
-                while start < rowids.endIndex {
-                    let end = rowids.index(start, offsetBy: LibraryScale.maxMaterializedRows, limitedBy: rowids.endIndex) ?? rowids.endIndex
-                    chapters.append(contentsOf: try catalog.songs(rowids: rowids[start..<end]))
-                    start = end
-                }
-                return chapters
+            return try await reader.read { catalog in
+                try catalog.spokenWordBook(id: bookID, kind: .spokenWord, progress: progress)
             }
         } catch {
             plog("🎙️ Siri spoken-word book: catalog chapters failed (\(error))")
             return nil
         }
-        guard !songs.isEmpty else { return nil }
-        let store = SpokenWordStore.shared
-        let books = SpokenWordBookGrouping.books(from: songs.map { SpokenWordBookSupport.item(for: $0, store: store) })
-        guard let book = books.first(where: { $0.id == bookID }) ?? books.first else { return nil }
-        return (book, songs)
     }
 
     /// Subscriptions are read from disk after launch; Siri may ask before.

@@ -1,4 +1,6 @@
+import CloudKit
 import Foundation
+import os
 import PrimuseKit
 
 #if !os(tvOS)
@@ -46,3 +48,50 @@ extension LibrarySnapshotSync {
     }
 }
 #endif
+
+extension LibrarySnapshotSync {
+    private struct AccountGateState: Sendable {
+        var denied = false
+        var observingAccountChanges = false
+    }
+
+    private static let accountGate = OSAllocatedUnfairLock(initialState: AccountGateState())
+
+    /// 系统设置关闭了本应用 iCloud 权限或未登录账号(`.notAuthenticated` / `.permissionFailure` /
+    /// `.managedAccountRestricted`)时为 `true`,在收到 `.CKAccountChanged` 之前不再重复后台轮询。
+    var isAccountAccessDenied: Bool {
+        Self.accountGate.withLock { $0.denied }
+    }
+
+    static func isAccountAccessDeniedError(_ error: Error) -> Bool {
+        guard let ckError = error as? CKError else { return false }
+        switch ckError.code {
+        case .notAuthenticated, .permissionFailure, .managedAccountRestricted:
+            return true
+        default:
+            return false
+        }
+    }
+
+    func noteAccountAccessDeniedIfNeeded(_ error: Error) -> Bool {
+        guard Self.isAccountAccessDeniedError(error) else { return false }
+        let shouldObserve = Self.accountGate.withLock { state -> Bool in
+            state.denied = true
+            guard !state.observingAccountChanges else { return false }
+            state.observingAccountChanges = true
+            return true
+        }
+        if shouldObserve {
+            _ = NotificationCenter.default.addObserver(
+                forName: .CKAccountChanged, object: nil, queue: nil
+            ) { _ in
+                Self.accountGate.withLock { $0.denied = false }
+            }
+        }
+        return true
+    }
+
+    static func resetAccountAccessGateForTesting() {
+        accountGate.withLock { $0.denied = false }
+    }
+}

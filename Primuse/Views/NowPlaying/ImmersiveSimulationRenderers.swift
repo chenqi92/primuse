@@ -29,9 +29,6 @@ final class ImmersiveChladniModel {
 
     func frame(time: TimeInterval, levels: [CGFloat], songKey: String, grainCount: Int, advances: Bool) -> Frame {
         let seed = ImmersiveRandom.seed(for: songKey)
-        let samples = levels.map { Double($0) }
-        let features = tracker.update(levels: samples, at: time)
-
         if simulation == nil || needsRebuild(for: grainCount) {
             simulation = ChladniSandSimulation(count: grainCount, seed: 0xC1AD_1A, songSeed: seed)
             songSeed = seed
@@ -45,9 +42,13 @@ final class ImmersiveChladniModel {
             current.changeSong(seed: seed)
         }
         if advances {
-            let dt = lastTime.map { time - $0 } ?? 0
-            current.step(dt: dt, features: features)
-            lastTime = time
+            let rawDT = lastTime.map { time - $0 }
+            if rawDT == nil || rawDT! >= 0.004 || rawDT! < 0 {
+                let dt = rawDT.map { $0 > 0 ? $0 : 1.0 / 30 } ?? (1.0 / 30)
+                let features = tracker.update(levels: levels.map { Double($0) }, at: time)
+                current.step(dt: dt, features: features)
+                lastTime = time
+            }
         } else {
             lastTime = nil
         }
@@ -215,7 +216,6 @@ final class ImmersiveFireflyModel {
     private var lastTime: TimeInterval?
 
     func frame(time: TimeInterval, levels: [CGFloat], count: Int, advances: Bool) -> Frame {
-        let features = tracker.update(levels: levels.map { Double($0) }, at: time)
         if swarm?.fireflies.count != count {
             swarm = FireflySwarmSimulation(count: count, seed: 0xF1_5EF1)
             lastTime = nil
@@ -223,8 +223,13 @@ final class ImmersiveFireflyModel {
         guard var current = swarm else { return Frame() }
         swarm = nil
         if advances {
-            current.step(dt: lastTime.map { time - $0 } ?? 0, features: features)
-            lastTime = time
+            let rawDT = lastTime.map { time - $0 }
+            if rawDT == nil || rawDT! >= 0.004 || rawDT! < 0 {
+                let dt = rawDT.map { $0 > 0 ? $0 : 1.0 / 30 } ?? (1.0 / 30)
+                let features = tracker.update(levels: levels.map { Double($0) }, at: time)
+                current.step(dt: dt, features: features)
+                lastTime = time
+            }
         } else {
             lastTime = nil
         }
@@ -566,16 +571,19 @@ final class ImmersiveFlyBrainModel {
     /// 随神经活动变的那一层：神经元走一步，挑出亮着的纤维、正在跑的光和该闪的突触。
     func activity(time: TimeInterval, levels: [CGFloat], advances: Bool) -> Activity {
         guard let circuit = Self.circuit else { return Activity() }
-        let samples = levels.map { Double($0) }
-        let features = tracker.update(levels: samples, at: time)
         ensureSimulation(circuit)
         guard var current = simulation else { return Activity() }
         simulation = nil
         if advances {
-            let dt = lastTime.map { time - $0 } ?? 0
-            current.step(dt: dt, levels: samples, beat: features.beat)
-            orbitClock += min(max(dt, 0), 0.25)
-            lastTime = time
+            let rawDT = lastTime.map { time - $0 }
+            if rawDT == nil || rawDT! >= 0.004 || rawDT! < 0 {
+                let dt = rawDT.map { $0 > 0 ? $0 : 1.0 / 30 } ?? (1.0 / 30)
+                let samples = levels.map { Double($0) }
+                let features = tracker.update(levels: samples, at: time)
+                current.step(dt: dt, levels: samples, beat: features.beat)
+                orbitClock += min(max(dt, 0), 0.25)
+                lastTime = time
+            }
         } else {
             lastTime = nil
         }

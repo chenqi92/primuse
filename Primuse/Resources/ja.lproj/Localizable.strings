@@ -619,7 +619,7 @@
 "disabled" = "無効";
 "delete_song_message" = "削除に対応したソースでは、ソースの曲ファイルが削除されます。同名のカバー／歌詞ファイルは、ほかの曲で使用されていない場合にのみ削除され、ローカルキャッシュも消去されます。";
 "delete_entire_file" = "ファイル全体を削除";
-"cue_remove_track_from_device" = "このデバイスからこのトラックを取り除く";
+"cue_remove_track_from_device" = "このトラックを削除";
 "cue_remove_track_message" = "選択したトラックだけを取り除きます。ソースのページで復元できます。音声ファイル、CUE ファイル、他のトラックは保持されます。";
 "delete_segment_file_count_message_format" = "元のファイル「%@」全体を完全に削除しますか？ ライブラリでは %lld 曲がこのファイルを使用しており、すべてこのソースから再生できなくなります。";
 "batch_delete_segment_files_count_format" = "これらの元ファイルを完全に削除しますか？ ライブラリでは %lld 曲がこれらのファイルを使用しています。選択していない曲もこのソースから再生できなくなります。";
@@ -781,7 +781,7 @@
 "previous_restarts_current_song" = "前の曲ボタンでまず曲の頭に戻る";
 "previous_restarts_current_song_footer" = "曲が 3 秒以上再生されているときに前の曲を押すと、まずその曲を最初から再生し、もう一度押すと前の曲に戻ります。オフにすると常に前の曲へ直接移動します。";
 "player_tap_artwork_opens_lyrics" = "アートワークをタップして歌詞を表示";
-"player_tap_artwork_opens_lyrics_footer" = "プレーヤーの大きなアートワークをタップすると歌詞に切り替わります（オーディオブックとポッドキャストではテキスト）。オフにするとアートワークをタップしても切り替わらず、下の歌詞ボタンで切り替えます。歌詞がない曲では、歌詞画面の空いている所をタップするとアートワークに戻ります。";
+"player_tap_artwork_opens_lyrics_footer" = "プレーヤーの大きなアートワークをタップすると歌詞に切り替わります（ポッドキャストではテキスト）。オーディオブックでは、この設定に関係なく表紙をタップすると本の紹介が開きます。オフにするとアートワークをタップしても切り替わらず、下の歌詞ボタンで切り替えます。歌詞がない曲では、歌詞画面の空いている所をタップするとアートワークに戻ります。";
 "queue_autoplay_section" = "自動再生 · 似た曲";
 "crossfade" = "クロスフェード";
 "crossfade_duration" = "クロスフェードの長さ";
@@ -796,7 +796,7 @@
 "silence_skipping_desc" = "スマートトランジションは可聴境界を自動分析します。これらの設定は通常再生でも前後の無音をスキップします。高音質モードでは音声境界を変更しません。";
 "keep_albums_as_mastered" = "アルバムをそのまま保つ";
 "keep_albums_as_mastered_desc" = "アルバムの連続する曲はフェードせず、つなぎ目なく再生します。";
-"saved_transition_menu" = "次の曲へのつなぎを保存";
+"saved_transition_menu" = "曲間のつなぎ";
 "saved_transition_editor_title" = "次の曲へのつなぎ";
 "saved_transition_blend_start" = "ミックス開始位置";
 "saved_transition_before_end %@" = "この曲の終わりまで %@";
@@ -1068,6 +1068,25 @@
 "lyrics_server_test_failed_format" = "リクエストに失敗しました：%@";
 "auto_online_lyrics" = "歌詞がないときはオンラインで自動取得";
 "auto_online_lyrics_footer" = "ローカルやクラウドなどのソースに歌詞がない場合、有効な歌詞ソースに順番に一度だけリクエストします。";
+"playback_artwork_autofill" = "再生中に足りないアートワークを補う";
+"playback_artwork_autofill_footer" = "再生中の曲にどこにもアートワークがないとき、数秒後にアルバム名とアーティストで有効なスクレイピングソースから探します。見つかったアートワークは Primuse の中だけに保存され、音楽ファイルには書き込みません。同じ曲を探すのは起動ごとに 1 回です。アルバム名やアーティストのない曲、オーディオブック、ポッドキャストは探しません。スクレイピングのルールでアートワークを「スキップ」にしているときも探しません。";
+"lyrics_check_mode" = "歌詞が合わないとき";
+"lyrics_check_mode_footer" = "時間付き歌詞のある曲を 15 秒以上再生すると 1 回だけ確認します。歌詞が曲より明らかに長い、または歌詞ファイルに書かれた長さが曲より長いときは、別の曲の歌詞かもしれないと知らせ、ほかの歌詞を選べます。曲の音声がこのデバイスにある（ローカルファイルまたはキャッシュ済み）ときは、ボーカルを聞いて歌詞全体が早いか遅いかを推定し、0.3 秒以上ずれているときだけ知らせます。「自動で調整」を選ぶとすぐにずらし、取り消しもできます。手動でずらした歌詞や聞き取れない曲は知らせず、低電力モードでは解析しません。iPhone と iPad のプレーヤーで確認します。";
+"lyrics_check_mode_ask" = "確認する";
+"lyrics_check_mode_apply" = "自動で調整";
+"lyrics_check_mode_off" = "確認しない";
+"lyrics_check_wrong_lyrics" = "この歌詞は別の曲（または別のバージョン）のものかもしれません";
+"lyrics_check_ahead_format" = "歌詞がボーカルより %@ 早いようです";
+"lyrics_check_behind_format" = "歌詞がボーカルより %@ 遅いようです";
+"lyrics_check_applied_later_format" = "歌詞を %@ 後ろにずらしてボーカルに合わせました";
+"lyrics_check_applied_earlier_format" = "歌詞を %@ 前にずらしてボーカルに合わせました";
+"lyrics_check_ignore" = "無視";
+"lyrics_check_calibrate" = "調整";
+"lyrics_check_switch" = "ほかの歌詞";
+"lyrics_check_ok" = "OK";
+"lyrics_check_mute" = "今後表示しない";
+"lyrics_check_where" = "オフにするには：設定 › 歌詞設定 › 歌詞が合わないとき";
+"lyrics_check_undo" = "取り消す";
 "Configure" = "設定";
 "Lyrics API Servers" = "歌詞 API サーバ";
 "Requests go to each address in order with title, artist, album and duration; the first server that returns lyrics wins. You configure and are responsible for these addresses." = "曲名・アーティスト・アルバム・再生時間を各アドレスに順番に送り、最初に歌詞を返したサーバを採用します。アドレスはご自身で設定し、その責任を負うものとします。";
@@ -1698,7 +1717,7 @@
 "home_edit_move_down" = "下へ移動";
 "home_settings_restore_all" = "レイアウトを既定に戻す";
 "home_settings_restore_all_message" = "セクションの並び順、表示スタイル、表示するセクションが既定に戻ります。お気に入りから「お気に入りの曲」を外していた場合は先頭に戻り、ほかのお気に入りはそのままです。";
-"start_song_radio" = "曲のラジオを開始";
+"start_song_radio" = "曲のラジオ";
 "start_similar_mix" = "似た曲のミックスを開始";
 "similar_songs_empty" = "似た曲はまだありません";
 "similar_songs_empty_desc" = "アーティスト、アルバム、ジャンル、年のタグを追加すると、Primuse が近い曲を見つけやすくなります。";
@@ -2858,6 +2877,8 @@
 "error_audio_seek_requires_local_file" = "任意の位置へ移動するには、完全なローカル音声ファイルが必要です。";
 "error_cloudkit_record_upload %@" = "CloudKit レコードのアップロードに失敗しました：%@";
 "error_lastfm_api_key_missing" = "Last.fm API キーが設定されていません。";
+"error_lastfm_pro_required" = "Last.fm は現在、Pro を購読している API キーにのみ類似曲と紹介文を提供しています。アプリ内蔵のキーでは当面取得できません。Scrobble には影響しません。";
+"error_lastfm_pro_required_own_key" = "Last.fm は現在、Pro を購読している API キーにのみ類似曲と紹介文を提供しています。入力した API キーを所有するアカウントで Last.fm Pro の購読が必要です。Scrobble には影響しません。";
 "error_lastfm_http %@" = "Last.fm が HTTP %@ を返しました。";
 "error_lastfm_decode %@" = "Last.fm の応答をデコードできませんでした：%@";
 "error_metadata_tag_read_timeout %@" = "タグの読み取りが %@ 秒後にタイムアウトしました。";
@@ -3292,7 +3313,7 @@
 "lyrics_editor_menu" = "歌詞を編集";
 "lyrics_export_menu" = "歌詞を書き出す";
 "transcript_export_menu" = "テキストを書き出す";
-"lyrics_export_menu_item" = "歌詞・テキストを書き出す";
+"lyrics_export_menu_item" = "歌詞を書き出す";
 "lyrics_export_format_lrc" = "LRC歌詞（タイミング付き）";
 "lyrics_export_format_srt" = "SRT字幕";
 "lyrics_export_format_text" = "プレーンテキスト";
@@ -4306,7 +4327,7 @@
 "minimal_radio_on_air" = "ライブ配信中";
 
 // MARK: - Authoritative lyrics refresh
-"lyrics_reload_from_source" = "音楽ソースから歌詞を再読み込み";
+"lyrics_reload_from_source" = "歌詞を再読み込み";
 "lyrics_source_reload_success" = "音楽ソースから歌詞を更新しました。";
 "lyrics_source_reload_unchanged" = "ソースの歌詞はキャッシュ済みの歌詞と一致しています。";
 "lyrics_source_reload_empty_kept" = "音楽ソースから歌詞が返されませんでした。現在の歌詞は変更されていません。";
@@ -4549,7 +4570,7 @@
 "library_quick_access_cover_circle" = "すべて円形";
 "library_quick_access_cover_square" = "すべて正方形";
 "library_quick_access_cover_collage" = "すべてコラージュ";
-"library_quick_access_cover_description" = "ホームとライブラリのお気に入りに適用します。デフォルトは現在のスタイルを維持します。統一スタイルでは「好きな曲」に曲の画像を使用し、コラージュは画像を繰り返して4枠を埋めます。";
+"library_quick_access_cover_description" = "ホームとライブラリのお気に入りに適用します。デフォルトは現在のスタイルを維持します。統一スタイルでは「好きな曲」に曲の画像を使用し、単一のアルバムや異なる画像が4枚未満の項目は1枚の画像で表示します。";
 
 "playback_error_local_audio" = "この音声ファイルをデコードできませんでした。ファイルが破損しているか、非対応のエンコードが使用されている可能性があります。";
 "apple_music_subscription_check_failed" = "Apple Music の再生権限を確認できませんでした。ネットワーク接続を確認して、もう一度お試しください。";
@@ -5192,6 +5213,9 @@
 "spoken_word_bookmarks_empty" = "聴きながらブックマークボタンをタップすると、あとで戻りたい位置を記録できます。";
 "spoken_word_chapters_and_bookmarks" = "チャプターとブックマーク";
 "spoken_word_go_to_book" = "ブックへ移動";
+"spoken_word_book_intro" = "この本について";
+"spoken_word_book_intro_empty" = "この本の紹介が見つかりません";
+"spoken_word_book_intro_empty_hint" = "紹介文は音声ファイルのコメントタグに、M4B ファイルなら説明タグにも書けます。このデバイスのフォルダにある本は、本のフォルダに desc.txt を置いても表示できます。";
 "spoken_word_delete_bookmark" = "ブックマークを削除";
 "spoken_word_continue" = "続きから再生";
 "spoken_word_start" = "最初から再生";
@@ -5221,11 +5245,11 @@
 "minutes_value_format" = "%lld 分";
 "medley_title" = "メドレー";
 "medley_start_queue" = "再生キューをメドレーで";
-"medley_play_queue_format" = "メドレーで再生（%lld秒）";
+"medley_play_queue_format" = "メドレー（%lld秒）";
 "medley_play_selection" = "メドレーで再生";
 "medley_segment_length" = "1曲あたりの長さ";
 "medley_settings_footer" = "メドレーは各曲のサビを見つけ（同期歌詞があれば最も繰り返される部分、なければ音声を解析）、その少し前からフェードインし、歌い終わったらフェードアウトして次の曲へつなぎます。「自動」では各曲の長さがサビに合わせて決まります。再生履歴や Scrobble には記録されません。";
-"medley_continue_full" = "この曲を最後まで聴く";
+"medley_continue_full" = "最後まで聴く";
 "medley_continue_full_short" = "全部聴く";
 "medley_badge_format" = "メドレー・各 %lld 秒";
 "medley_data_title" = "モバイルデータ通信を使用中";
@@ -5237,7 +5261,7 @@
 "medley_segment_automatic" = "自動（サビ全体）";
 "medley_prefers_playback_range" = "曲ごとの再生範囲を優先";
 "medley_prefers_playback_range_hint" = "曲に「再生範囲」が設定されオンになっているときは、サビを探さずにその範囲をそのまま再生します。";
-"medley_play_queue_automatic" = "メドレーで再生（サビ）";
+"medley_play_queue_automatic" = "メドレー（サビ）";
 "medley_badge_automatic" = "メドレー・各曲のサビ";
 "smart_nudge_section" = "再生中の提案";
 "smart_nudge_enabled" = "提案を表示";
@@ -6570,7 +6594,8 @@
 "player_controls_bar_position %lld" = "下段の %lld 番目";
 "player_controls_bar_remove" = "この列から外す";
 "player_controls_bar_add_footer" = "ほかの場所にあるボタンを選ぶと、この列の最後に移り、元の場所は空きます。";
-"player_controls_action_like" = "好き";
+"player_controls_action_like" = "好き";"player_menu_unlike" = "好きを解除";
+
 "player_controls_action_lyrics" = "歌詞";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "「好みではない」にできるのはライブラリ内の曲だけです。";
@@ -6690,7 +6715,7 @@
 "player_menu_group_playback" = "再生と歌詞";
 "player_menu_item_medley" = "メドレー再生";
 "player_menu_item_lyrics_display" = "歌詞のサイズと翻訳";
-"player_menu_item_immersive_face" = "フルスクリーンのアートワーク／歌詞切り替え";
+"player_menu_item_immersive_face" = "全画面のカバー／歌詞";
 "player_lyrics_interlude_dots" = "間奏のドット";
 "player_lyrics_interlude_dots_description" = "最初の行の前の前奏や歌詞の間の長い間奏で 3 つのドットを表示し、進み具合に合わせて順に点灯して、次の行の直前に軽く 2 回脈打ちます。ドットは歌詞と同じ側にそろいます。単語単位の歌詞では短めの間奏でも表示されます。";
 "player_lyrics_interlude_always" = "常にドットを表示";
@@ -8182,7 +8207,7 @@
 "artwork_apply_to_songs_kept_local_format" = "%d 曲の新しいカバーはファイルに書き込めず、Primuse にのみ保存されました。";
 "server_playlist_reorder_read_only" = "スマートプレイリストまたは他のユーザーのプレイリストのため、サーバーが並べ替えを許可していません。";
 "server_playlist_reorder_changed" = "このプレイリストはサーバー上で変更されたばかりです。最新の内容に更新したので、もう一度並べ替えてください。";
-"transcript_reload_from_server" = "サーバのテキストを再読み込み";
+"transcript_reload_from_server" = "テキストを再読み込み";
 "transcript_server_reload_success" = "サーバからテキストを読み込みました。";
 "transcript_server_reload_unchanged" = "サーバのテキストは表示中のものと同じです。";
 "transcript_server_reload_unreadable" = "サーバにテキストファイルが登録されていますが、内容を読み取れませんでした（空のファイル、認識できない形式、または 32 MB 超）。現在のテキストは変更していません。";
@@ -8845,3 +8870,36 @@
 "settings_dlna_path_effects_matched" = "エフェクト · レート一致";
 "settings_dlna_path_effects" = "エフェクト出力";
 "settings_dlna_path_system_output" = "システム出力";
+"song_row_click_title" = "曲をクリックしたとき";
+"song_row_click_select" = "選択（ダブルクリックで再生）";
+"song_row_click_play" = "再生";
+"song_row_click_hint" = "「選択」のときは、⌘クリックや⇧クリックで複数の曲を選択できます。番号にポインタを合わせると再生ボタンが表示されます。";
+"playlist_quick_add_new" = "新規プレイリスト…";
+"playlist_quick_add_more" = "ほかのプレイリスト…";
+"playlist_quick_added_format" = "「%@」に追加しました";
+"playlist_quick_add_failed_format" = "「%1$@」に追加できませんでした：%2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "現在の状態";
+"duo_posture_outer_portrait" = "カバー画面（縦）";
+"duo_posture_outer_landscape" = "カバー画面（横）";
+"duo_posture_inner_landscape" = "開いた画面（横）";
+"duo_posture_inner_portrait" = "開いた画面（縦）";
+"duo_posture_tabletop" = "テーブルトップ";
+
+"fps_hud_title" = "フレームレート表示";
+"fps_hud_toggle" = "フレームレートを表示";
+"fps_hud_footer" = "画面に小さなパネルを浮かべます。大きな数字は直近 1 秒に実際に画面に出た新しいフレームの数（リフレッシュレートから間に合わなかった回数を引いたもの）、その下は直近 2 秒の各フレームが画面に残っていた時間、さらに直近 10 秒に間に合わなかったリフレッシュの回数を原因別に表示します——「メイン」はアプリの受け渡しが遅れたかメインスレッドがふさがっていたもの、「描画」はシステムが画面の合成に間に合わなかったもの（重いぼかし、影、マスクなど）——そして直近 1 秒でいちばん長く残ったフレームです。ドラッグで移動できます。オンの間は 10 秒ごとに要約をログに書き、100 ミリ秒以上残ったフレームはその場で記録します。作者に送るときに「ログ」を選ぶと添付されます。オンの間は画面が最高のリフレッシュレートのままになるため、バッテリーを少し多く使います。";
+"fps_hud_worst_format" = "最長 %d ms";
+"fps_hud_main_format" = "メイン %d";
+"fps_hud_render_format" = "描画 %d";
+"fps_hud_render_unavailable" = "描画 –";
+
+"yearly_artwork_title" = "年間レポートのイラスト";
+"yearly_artwork_download_inline_format" = "イラストをダウンロード（%@）";
+"yearly_artwork_remove" = "イラストを削除";
+"yearly_artwork_remove_confirm" = "年間レポートのイラストを削除しますか？";
+"yearly_artwork_download_dev_build" = "開発ビルドでは App Store からアセットパックをダウンロードできません。TestFlight 版または App Store 版をご利用ください。";
+
+"source_server_search_toggle" = "サーバーオンライン検索";
+"source_server_search_description" = "検索タブからこのサーバーを直接検索し、ローカル未登録の曲の再生やサーバー上のアルバム全曲の表示を行えます。";

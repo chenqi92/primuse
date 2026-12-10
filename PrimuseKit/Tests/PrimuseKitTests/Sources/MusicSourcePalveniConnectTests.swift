@@ -189,17 +189,31 @@ struct MusicSourcePalveniConnectTests {
 
     // MARK: - 不写盘
 
-    @Test func selectedRouteNeverHoldsTheTunnel() throws {
-        #expect(SourceConnectionConfiguration(selectedRoute: .palveniConnect).selectedRoute == nil)
+    @Test func manualTunnelSelectionPersistsSafelyWithoutBreakingOlderClients() throws {
+        #expect(SourceConnectionConfiguration(selectedRoute: .palveniConnect).selectedRoute == .palveniConnect)
 
         var configuration = SourceConnectionConfiguration(selectedRoute: .localAddress)
         configuration.selectedRoute = .palveniConnect
-        #expect(configuration.selectedRoute == nil)
-        #expect(configuration.effectiveSelectedRoute == nil)
+        #expect(configuration.selectedRoute == .palveniConnect)
+        #expect(configuration.effectiveSelectedRoute == .palveniConnect)
+        let encoded = try JSONEncoder().encode(configuration)
         let object = try #require(
-            try JSONSerialization.jsonObject(with: try JSONEncoder().encode(configuration)) as? [String: Any]
+            try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
         )
+        // 旧版客户端严格解码 selectedRoute 枚举：该字段绝不能写入 "palveniConnect"。
         #expect(object["selectedRoute"] == nil)
+        #expect(object["selectsPalveniConnect"] as? Bool == true)
+
+        let decoded = try JSONDecoder().decode(SourceConnectionConfiguration.self, from: encoded)
+        #expect(decoded.selectedRoute == .palveniConnect)
+        #expect(decoded.effectiveSelectedRoute == .palveniConnect)
+
+        // 手选 Palveni Connect 后，候选列表只剩隧道；若日后解绑隧道，则自动退回其余线路而非空列表。
+        var pinned = navidrome(selectedRoute: .palveniConnect)
+        #expect(pinned.connectionCandidates.map(\.kind) == [.palveniConnect])
+        #expect(pinned.diagnosticConnectionCandidates.map(\.kind) == [.palveniConnect])
+        pinned.palveniConnect = nil
+        #expect(pinned.connectionCandidates.map(\.kind) == [.localAddress, .publicAddress, .alternative(Self.routeID)])
 
         configuration.selectedRoute = .alternative(Self.routeID)
         let alternative = try JSONDecoder().decode(
@@ -496,14 +510,15 @@ struct MusicSourcePalveniConnectTests {
             == "Home NAS/Navidrome")
     }
 
-    @Test func tappingThroughRoutesNeverPinsTheTunnel() throws {
+    @Test func tappingThroughRoutesIncludesTheTunnel() throws {
         let routes = navidrome().configuredConnectionCandidates
         let alternative = SourceConnectionCandidateKind.alternative(Self.routeID)
         #expect(SourceConnectionRouteNamingPolicy.nextRoute(after: .publicAddress, in: routes) == alternative)
-        #expect(SourceConnectionRouteNamingPolicy.nextRoute(after: alternative, in: routes) == .localAddress)
+        #expect(SourceConnectionRouteNamingPolicy.nextRoute(after: alternative, in: routes) == .palveniConnect)
         #expect(SourceConnectionRouteNamingPolicy.nextRoute(after: .palveniConnect, in: routes) == .localAddress)
         let local = try #require(routes.first)
-        #expect(SourceConnectionRouteNamingPolicy.nextRoute(after: .localAddress, in: [local, tunnel]) == nil)
+        #expect(SourceConnectionRouteNamingPolicy.nextRoute(after: .localAddress, in: [local, tunnel]) == .palveniConnect)
+        #expect(SourceConnectionRouteNamingPolicy.nextRoute(after: .palveniConnect, in: [local, tunnel]) == .localAddress)
     }
 
     // MARK: - 探测

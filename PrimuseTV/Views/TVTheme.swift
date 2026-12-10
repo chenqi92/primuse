@@ -641,6 +641,9 @@ struct TVAmbientBackdrop: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var isVisible = false
+    /// 正在显示的背景图层：换图时新图整层溶解进来盖在上一张上，溶解完才拿掉上一张
+    /// （`PlayerBackdropTransitionPolicy`），不再两张一起半透明、中途露出底下的色场。
+    @State private var imageLayers: [TVBackdropLayer] = []
     @AppStorage(AppThemePreferences.accentHexKey)
     private var accentHex = AppThemePreferences.defaultAccentHex
     @AppStorage(AppThemePreferences.coverDrivenAmbientKey)
@@ -699,21 +702,50 @@ struct TVAmbientBackdrop: View {
                 LinearGradient(colors: [.white.opacity(0.08), TVColor.bg.opacity(0.62)],
                                startPoint: .top, endPoint: .bottom)
             }
-            if let image, let imageID {
+            ForEach(imageLayers) { layer in
                 TVBackdropImageLayer(
-                    image: image,
+                    image: layer.image,
                     isLight: colorScheme == .light,
                     strength: ambientStrength
                 )
-                .id(imageID)
                 .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.6), value: imageID)
+        .onChange(of: TVBackdropImageKey(id: imageID, image: image.map { ObjectIdentifier($0) }), initial: true) { old, new in
+            // 第一次出现直接到位（以前也不淡入）；之后换图才溶解。
+            updateImageLayers(animated: old != new)
+        }
+        .task(id: imageID) {
+            try? await Task.sleep(for: .seconds(PlayerBackdropTransitionPolicy.previousFrameLifetimeSeconds))
+            guard !Task.isCancelled, imageLayers.count > 1 else { return }
+            // 上一张已经被新图整层盖住，直接拿掉，不占着那张 4K 解码图。
+            imageLayers.removeAll { $0.id != imageID }
+        }
         .onAppear { isVisible = true }
         .onDisappear { isVisible = false }
         .ignoresSafeArea()
         .allowsHitTesting(false)
+    }
+
+    private func updateImageLayers(animated: Bool) {
+        guard let image, let imageID else {
+            withAnimation(animated ? .easeInOut(duration: 0.6) : nil) { imageLayers.removeAll() }
+            return
+        }
+        if imageLayers.last?.id == imageID {
+            // 同一张图重新解码：换上新的位图，不重播溶解。
+            imageLayers[imageLayers.count - 1].image = image
+            return
+        }
+        let layer = TVBackdropLayer(id: imageID, image: image)
+        guard animated, !imageLayers.isEmpty else {
+            withAnimation(animated ? .easeInOut(duration: 0.6) : nil) { imageLayers = [layer] }
+            return
+        }
+        imageLayers.removeAll { $0.id == imageID }
+        withAnimation(.easeInOut(duration: PlayerBackdropTransitionPolicy.dissolveSeconds)) {
+            imageLayers.append(layer)
+        }
     }
 
     private func resolvedLiquidPalette(
@@ -738,6 +770,16 @@ struct TVAmbientBackdrop: View {
         }
         return [primary, secondary, primary, secondary, primary, secondary, primary, secondary, primary]
     }
+}
+
+private struct TVBackdropLayer: Identifiable {
+    let id: String
+    var image: CGImage
+}
+
+private struct TVBackdropImageKey: Equatable {
+    let id: String?
+    let image: ObjectIdentifier?
 }
 
 /// 背景图本身：按画面铺满裁切，盖一层上浅下深的保护渐变（底部是传输控件）。

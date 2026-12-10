@@ -31,11 +31,19 @@ public extension SourceConnectionCandidateKind {
 }
 
 public extension SourceConnectionConfiguration {
-    /// 手动选定的线路。只记能持久化的线路:设成 Palveni Connect 等于交回自动
-    /// (`SourceConnectionCandidateKind.isPersistable`)。
+    /// 手动选定的线路。Palveni Connect 经独立的 `selectsPalveniConnect` 布尔键存盘，
+    /// 旧字段 `selectedRoute` 始终只写旧版认识的枚举值，保证旧版本不会丢弃整个音乐源。
     var selectedRoute: SourceConnectionCandidateKind? {
-        get { persistedSelectedRoute }
-        set { persistedSelectedRoute = newValue?.persistableRoute }
+        get { selectsPalveniConnect ? .palveniConnect : persistedSelectedRoute }
+        set {
+            if newValue == .palveniConnect {
+                selectsPalveniConnect = true
+                persistedSelectedRoute = nil
+            } else {
+                selectsPalveniConnect = false
+                persistedSelectedRoute = newValue?.persistableRoute
+            }
+        }
     }
 }
 

@@ -188,13 +188,12 @@ struct SourceFolderPage: View {
         List {
             if location.isRoot {
                 SourceFilesRootHeader(
-                    source: current,
-                    storage: model.storage,
-                    onDiagnose: { sheet = .diagnostics },
-                    onScan: { actions.scan(current, .automatic) },
-                    onOpenMetadata: { showsMetadata = true },
-                    onLocalRemovals: { showsLocalRemovals = true },
-                    onHiddenPlaylists: { showsHiddenPlaylists = true }
+                    source: current, storage: model.storage,
+                    onDiagnose: { sheet = .diagnostics }, onScan: { actions.scan(current, .automatic) },
+                    onOpenMetadata: { showsMetadata = true }, onLocalRemovals: { showsLocalRemovals = true },
+                    onHiddenPlaylists: { showsHiddenPlaylists = true },
+                    onReauthorize: CloudReauthorizationPolicy.supportsManualReauthorization(for: current.type)
+                        ? { sheet = .reauthorize } : nil
                 )
             }
             if isEditingScope {
@@ -331,7 +330,10 @@ struct SourceFolderPage: View {
                     onRetry: { load() },
                     onDiagnose: { sheet = .diagnostics },
                     // 登录过期、两步验证、网盘重新授权都在连接页里办。
-                    onReconnect: { sheet = .connection }
+                    onReconnect: {
+                        sheet = CloudReauthorizationPolicy.supportsManualReauthorization(for: current.type)
+                            ? .reauthorize : .connection
+                    }
                 )
             }
         case .loaded(let listing):
@@ -499,12 +501,11 @@ struct SourceFolderPage: View {
                                 Label("manage_dirs", systemImage: "folder.badge.gear")
                             }
                         }
-                        Button { sheet = .diagnostics } label: {
-                            Label("source_diagnostics", systemImage: "stethoscope")
+                        if CloudReauthorizationPolicy.supportsManualReauthorization(for: current.type) {
+                            Button { sheet = .reauthorize } label: { Label("audio_station_sign_in", systemImage: "person.badge.key") }
                         }
-                        Button { sheet = .edit } label: {
-                            Label("edit", systemImage: "pencil")
-                        }
+                        Button { sheet = .diagnostics } label: { Label("source_diagnostics", systemImage: "stethoscope") }
+                        Button { sheet = .edit } label: { Label("edit", systemImage: "pencil") }
                     }
                 } label: {
                     Label("more", systemImage: "ellipsis.circle")
@@ -1026,15 +1027,14 @@ private struct SourceFilesRootHeader: View {
     let onOpenMetadata: () -> Void
     let onLocalRemovals: () -> Void
     let onHiddenPlaylists: () -> Void
+    var onReauthorize: (() -> Void)? = nil
 
     var body: some View {
         Section {
             SourceDetailHeader(source: source, storage: storage)
             SourceStatusBanners(
-                source: source,
-                onDiagnose: onDiagnose,
-                onScan: onScan,
-                onOpenMetadata: onOpenMetadata
+                source: source, onDiagnose: onDiagnose, onScan: onScan,
+                onOpenMetadata: onOpenMetadata, onReauthorize: onReauthorize
             )
             SourceDeviceRows(
                 source: source,

@@ -112,9 +112,8 @@ private struct NowPlayingCarouselSpectrumStrip: View {
     }
 
     private var hasFeed: Bool {
-        guard !player.isAppleMusicMode, !player.isLiveRadio, player.castingRenderer == nil,
-              let songID = player.currentSong?.id else { return false }
-        return feedUnavailableSongID != songID
+        guard player.castingRenderer == nil else { return false }
+        return player.hasRealtimeVisualizerFeed(unavailableSongID: feedUnavailableSongID)
     }
 
     private var shouldListen: Bool {
@@ -133,17 +132,18 @@ private struct NowPlayingCarouselSpectrumStrip: View {
             releaseLease()
             return
         }
-        guard let engine = player.audioEngine.engineForVisualizer,
-              let tapNode = player.audioEngine.visualizerTapNode,
-              engine.isRunning else {
-            releaseLease()
-            scheduleRetry(allowRetry: allowRetry)
-            return
-        }
-        visualizer.setPacing(ImmersiveFrameRateMode.fps30.spectrumPacing(
+        let pacing = ImmersiveFrameRateMode.fps30.spectrumPacing(
             displayMaximumFramesPerSecond: ImmersiveDisplayRefresh.maximumFramesPerSecond
-        ))
-        if visualizer.acquire(owner: ownerID, engine: engine, on: tapNode) {
+        )
+        if player.attachRealtimeVisualizer(
+            visualizer,
+            owner: ownerID,
+            pacing: pacing,
+            onAssetUnreadable: { songID in
+                releaseLease()
+                feedUnavailableSongID = songID
+            }
+        ) {
             isHoldingLease = true
         } else {
             releaseLease()

@@ -20,11 +20,20 @@ public actor CloudDeviceAuthService {
     private let longPollSession: URLSession
     private let quotaRegistry: RequestQuotaRegistry
     private let timing: RequestExecutor.Timing
+    private let guangYaAppConfig: GuangYaAPIProtocol.AppConfig?
+    private let guangYaDeviceIDProvider: @Sendable () -> String
 
-    public init(session: URLSession? = nil, quotaRegistry: RequestQuotaRegistry = .shared,
-                timing: RequestExecutor.Timing = .init()) {
+    public init(
+        session: URLSession? = nil,
+        quotaRegistry: RequestQuotaRegistry = .shared,
+        timing: RequestExecutor.Timing = .init(),
+        guangYaAppConfig: GuangYaAPIProtocol.AppConfig? = nil,
+        guangYaDeviceIDProvider: @escaping @Sendable () -> String = { GuangYaAPIProtocol.deviceIdentifier() }
+    ) {
         self.quotaRegistry = quotaRegistry
         self.timing = timing
+        self.guangYaAppConfig = guangYaAppConfig
+        self.guangYaDeviceIDProvider = guangYaDeviceIDProvider
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
         self.session = session ?? URLSession(configuration: configuration)
@@ -182,6 +191,7 @@ public actor CloudDeviceAuthService {
     ) async throws -> CloudDeviceAuthSession {
         let scope = CloudDeviceAuthRequests.deviceCodeScope(for: provider)
         let request: URLRequest
+        var sessionExtra: [String: String] = [:]
         switch provider {
         case .baiduPan:
             guard let url = CloudDeviceAuthRequests.get(
@@ -200,13 +210,15 @@ public actor CloudDeviceAuthService {
                 fields: ["client_id": clientID, "scope": scope]
             )
         case .guangya:
-            let config = try Self.guangYaConfig(clientID: clientID)
+            let config = try guangYaConfig(clientID: clientID)
+            let deviceID = guangYaDeviceIDProvider()
+            sessionExtra["device_id"] = deviceID
             request = CloudDeviceAuthRequests.json(
                 url: GuangYaAPIProtocol.deviceCodeURL,
                 body: GuangYaAPIProtocol.deviceCodeBody(config: config, scope: scope),
                 headers: GuangYaAPIProtocol.deviceAuthHeaders(
                     config: config,
-                    deviceID: GuangYaAPIProtocol.deviceIdentifier()
+                    deviceID: deviceID
                 )
             )
         default:
@@ -228,7 +240,8 @@ public actor CloudDeviceAuthService {
             verificationURL: start.verificationURL ?? start.verificationURLComplete,
             handle: start.deviceCode,
             interval: start.interval,
-            expiresIn: start.expiresIn
+            expiresIn: start.expiresIn,
+            extra: sessionExtra
         )
     }
 
@@ -270,7 +283,10 @@ public actor CloudDeviceAuthService {
                 url: URL(string: "https://oauth2.googleapis.com/token")!, fields: fields
             )
         case .guangya:
-            let config = try Self.guangYaConfig(clientID: clientID)
+            let config = try guangYaConfig(clientID: clientID)
+            let deviceID = authSession.extra["device_id"]
+                .flatMap(GuangYaAPIProtocol.normalizedDeviceIdentifier)
+                ?? guangYaDeviceIDProvider()
             request = CloudDeviceAuthRequests.json(
                 url: GuangYaAPIProtocol.tokenURL,
                 body: GuangYaAPIProtocol.deviceTokenBody(
@@ -279,7 +295,7 @@ public actor CloudDeviceAuthService {
                 ),
                 headers: GuangYaAPIProtocol.deviceAuthHeaders(
                     config: config,
-                    deviceID: GuangYaAPIProtocol.deviceIdentifier()
+                    deviceID: deviceID
                 )
             )
         default:
@@ -596,8 +612,8 @@ public actor CloudDeviceAuthService {
     /// 光鸭的设备码接口除 client_id 外还要 project_id。project_id 与 sign_secret
     /// 一样是构建期注入的接入方信息;调用方传进来的 clientID 优先(用户自带凭据时),
     /// 没传就用内置的那一份。
-    private static func guangYaConfig(clientID: String) throws -> GuangYaAPIProtocol.AppConfig {
-        guard let bundled = GuangYaAPIProtocol.bundledAppConfig() else {
+    private func guangYaConfig(clientID: String) throws -> GuangYaAPIProtocol.AppConfig {
+        guard let bundled = guangYaAppConfig ?? GuangYaAPIProtocol.bundledAppConfig() else {
             throw CloudDeviceAuthError.missingClientCredentials
         }
         let trimmed = clientID.trimmingCharacters(in: .whitespacesAndNewlines)

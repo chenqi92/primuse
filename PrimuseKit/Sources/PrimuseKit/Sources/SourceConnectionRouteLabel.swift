@@ -128,13 +128,12 @@ public enum SourceConnectionRouteNamingPolicy {
     }
 
     /// 卡片上点一下线路:换到这条之后的那一条,最后一条之后回到第一条。
-    /// 只有一条(或一条也没有)时没有可换的,返回 nil。换到的线路会存成手动选定,所以只在能持久化的
-    /// 线路之间轮换(Palveni Connect 不能固定成唯一线路)。
+    /// 只有一条(或一条也没有)时没有可换的,返回 nil。Palveni Connect 经独立布尔键存盘，同样支持手动切入。
     public static func nextRoute(
         after current: SourceConnectionCandidateKind?,
         in routes: [SourceConnectionCandidate]
     ) -> SourceConnectionCandidateKind? {
-        let candidates = routes.filter(\.kind.isPersistable)
+        let candidates = routes.filter { $0.kind.isPersistable || $0.kind == .palveniConnect }
         guard candidates.count > 1 else { return nil }
         guard let current, let index = candidates.firstIndex(where: { $0.kind == current }) else {
             return candidates.first?.kind

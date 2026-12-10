@@ -76,3 +76,49 @@ extension SourceSyncIndexReading {
         for (key, item) in self where item.isDirectory { try body(key, item) }
     }
 }
+
+/// 对路径大小写不敏感的源（如 Dropbox），把增量事件或目录列举里的父目录路径
+/// 对齐到已提交索引或扫描根里记下的原始大小写，避免增量对账按父目录查找时漏匹配旧条目。
+public struct SourceSyncCaseInsensitiveDirectoryLookup: Sendable {
+    private let pathByLowercased: [String: String]
+
+    public init<Index: SourceSyncIndexReading>(index: Index, roots: [String] = []) {
+        var map: [String: String] = [:]
+        for root in roots where !root.isEmpty {
+            let trimmed = Self.normalizedDirectory(root)
+            map[trimmed.lowercased()] = trimmed
+        }
+        index.forEachDirectoryEntry { _, item in
+            let path = Self.normalizedDirectory(item.path)
+            let key = path.lowercased()
+            if map[key] == nil { map[key] = path }
+            if let parent = item.parentPath, !parent.isEmpty {
+                let normalizedParent = Self.normalizedDirectory(parent)
+                let parentKey = normalizedParent.lowercased()
+                if map[parentKey] == nil { map[parentKey] = normalizedParent }
+            }
+        }
+        self.pathByLowercased = map
+    }
+
+    public func canonicalPath(for directory: String, fallback: String? = nil) -> String {
+        let trimmed = Self.normalizedDirectory(directory)
+        if let matched = pathByLowercased[trimmed.lowercased()] {
+            return matched
+        }
+        if let fallback, !fallback.isEmpty {
+            let normalizedFallback = Self.normalizedDirectory(fallback)
+            if normalizedFallback.caseInsensitiveCompare(trimmed) == .orderedSame {
+                return normalizedFallback
+            }
+        }
+        return trimmed
+    }
+
+    private static func normalizedDirectory(_ path: String) -> String {
+        guard !path.isEmpty else { return "/" }
+        var value = Substring(path)
+        while value.count > 1, value.hasSuffix("/") { value = value.dropLast() }
+        return String(value)
+    }
+}

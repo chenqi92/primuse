@@ -1181,7 +1181,7 @@
 "delete_song_failed_title" = "विलोपन विफल";
 "delete_song_message" = "स्रोत से मिटाना समर्थित हो तो गाने की मूल फ़ाइल हटेगी। उसी नाम की कवर और बोल फ़ाइलें तभी हटेंगी जब कोई दूसरा गाना उन्हें उपयोग न करता हो; स्थानीय कैश भी साफ़ होगा।";
 "delete_entire_file" = "पूरी फ़ाइल मिटाएँ";
-"cue_remove_track_from_device" = "इस डिवाइस से यह ट्रैक हटाएँ";
+"cue_remove_track_from_device" = "ट्रैक हटाएँ";
 "cue_remove_track_message" = "सिर्फ़ चुना हुआ ट्रैक हटेगा। आप उसे स्रोत के पेज से बहाल कर सकते हैं। ऑडियो फ़ाइल, CUE फ़ाइल और बाकी ट्रैक बने रहेंगे।";
 "delete_segment_file_count_message_format" = "पूरी स्रोत फ़ाइल “%@” हमेशा के लिए मिटाएँ? लाइब्रेरी में इसे इस्तेमाल करने वाले ट्रैक की संख्या %lld है। इनमें से कोई भी इस स्रोत से नहीं चल पाएगा।";
 "batch_delete_segment_files_count_format" = "ये स्रोत फ़ाइलें हमेशा के लिए मिटाएँ? लाइब्रेरी में इन्हें इस्तेमाल करने वाले ट्रैक की संख्या %lld है। इनमें से कोई भी इस स्रोत से नहीं चल पाएगा, भले ही उसे न चुना गया हो।";
@@ -1343,6 +1343,8 @@
 "error_file_not_found %@" = "फ़ाइल नहीं मिली: %@";
 "error_invalid_response" = "सर्वर ने एक अमान्य प्रतिक्रिया दी।";
 "error_lastfm_api_key_missing" = "Last.fm API कुंजी सेट नहीं की गई है।";
+"error_lastfm_pro_required" = "Last.fm अब मिलते-जुलते गाने और परिचय सिर्फ़ Pro सदस्यता वाली API कुंजियों को देता है, इसलिए ऐप की अंतर्निहित कुंजी अभी इन्हें नहीं ला सकती। स्क्रोब्लिंग पर कोई असर नहीं है।";
+"error_lastfm_pro_required_own_key" = "Last.fm अब मिलते-जुलते गाने और परिचय सिर्फ़ Pro सदस्यता वाली API कुंजियों को देता है। आपकी दर्ज की गई API कुंजी जिस खाते की है, उसे Last.fm Pro की ज़रूरत है। स्क्रोब्लिंग पर कोई असर नहीं है।";
 "error_lastfm_decode %@" = "Last.fm प्रतिक्रिया को डिकोड नहीं किया जा सका: %@";
 "error_lastfm_http %@" = "Last.fm लौटा HTTP %@।";
 "error_metadata_tag_read_timeout %@" = "%@ सेकंड के बाद टैग पढ़ने का समय समाप्त हो गया।";
@@ -1498,7 +1500,7 @@
 "previous_restarts_current_song" = "पिछला बटन पहले गाना शुरू से चलाए";
 "previous_restarts_current_song_footer" = "गाना 3 सेकंड से ज़्यादा चल चुका हो तो पिछला बटन पहले उसे शुरू से चलाता है, दोबारा दबाने पर पिछले गाने पर जाता है। बंद करने पर पिछला बटन हमेशा सीधे पिछले गाने पर जाता है।";
 "player_tap_artwork_opens_lyrics" = "कवर टैप करने पर बोल दिखाएँ";
-"player_tap_artwork_opens_lyrics_footer" = "प्लेयर में बड़े कवर पर टैप करने से बोल खुलते हैं, ऑडियोबुक और पॉडकास्ट में प्रतिलेख। बंद करने पर कवर टैप करने से कुछ नहीं होता; बोल बटन से बदलें। जिस गाने के बोल नहीं हैं, उसमें बोल पेज की खाली जगह पर टैप करने से भी कवर पर लौट आते हैं।";
+"player_tap_artwork_opens_lyrics_footer" = "प्लेयर में बड़े कवर पर टैप करने से बोल खुलते हैं, पॉडकास्ट में प्रतिलेख। ऑडियोबुक में कवर पर टैप करने से हमेशा पुस्तक का विवरण खुलता है, यह सेटिंग चाहे जो हो। बंद करने पर कवर टैप करने से कुछ नहीं होता; बोल बटन से बदलें। जिस गाने के बोल नहीं हैं, उसमें बोल पेज की खाली जगह पर टैप करने से भी कवर पर लौट आते हैं।";
 "queue_autoplay_section" = "ऑटोप्ले · समान गाने";
 "gapless_not_available" = "कतारबद्ध ट्रैक के लिए गैपलेस प्लेबैक उपलब्ध है। क्रॉसफ़ेड इसे बंद कर देता है।";
 "gapless_playback" = "बिना अंतराल प्लेबैक";
@@ -1770,6 +1772,25 @@
 "lyrics_server_test_failed_format" = "अनुरोध विफल: %@";
 "auto_online_lyrics" = "लिरिक्स न होने पर ऑनलाइन लाएं";
 "auto_online_lyrics_footer" = "जब न लोकल फ़ाइलों में और न क्लाउड ड्राइव जैसे स्रोतों में लिरिक्स हों, तो चालू लिरिक्स स्रोतों से क्रम से एक बार मांगा जाता है।";
+"playback_artwork_autofill" = "चलाते समय गायब कवर भरें";
+"playback_artwork_autofill_footer" = "अगर चल रहे गाने का कहीं भी कवर नहीं है, तो कुछ सेकंड बाद Primuse एल्बम और कलाकार के आधार पर चालू स्रोतों में एक कवर ढूँढता है। कवर सिर्फ़ Primuse में रखा जाता है, संगीत फ़ाइलों में नहीं लिखा जाता। हर गाना ऐप के हर बार खुलने पर एक बार ढूँढा जाता है। बिना एल्बम या कलाकार वाले गाने, ऑडियोबुक और पॉडकास्ट छोड़ दिए जाते हैं; अगर आपके नियम कवर छोड़ते हैं तो कुछ नहीं ढूँढा जाता।";
+"lyrics_check_mode" = "जब बोल मेल न खाएँ";
+"lyrics_check_mode_footer" = "समय वाले बोल वाला गाना 15 सेकंड चलने के बाद एक बार जाँचा जाता है। अगर बोल गाने के अंत से काफ़ी आगे तक जाते हैं, या बोल फ़ाइल में ज़्यादा अवधि लिखी है, तो बताया जाता है कि ये शायद किसी दूसरे गाने के हैं, और आप दूसरे चुन सकते हैं। जब गाने का ऑडियो इसी डिवाइस पर हो (स्थानीय फ़ाइल या कैश), तो Primuse आवाज़ सुनकर अंदाज़ा लगाता है कि बोल आगे हैं या पीछे, और 0.3 सेकंड या उससे ज़्यादा अंतर होने पर ही बताता है। “अपने-आप ठीक करें” चुनने पर बोल तुरंत खिसका दिए जाते हैं, पूर्ववत करने के विकल्प के साथ। हाथ से खिसकाए बोल और साफ़ न सुनाई देने वाले गाने नहीं छेड़े जाते; लो पावर मोड में विश्लेषण नहीं होता। जाँच iPhone और iPad के प्लेयर में होती है।";
+"lyrics_check_mode_ask" = "पूछें";
+"lyrics_check_mode_apply" = "अपने-आप ठीक करें";
+"lyrics_check_mode_off" = "न जाँचें";
+"lyrics_check_wrong_lyrics" = "ये बोल शायद किसी दूसरे गाने (या दूसरे संस्करण) के हैं";
+"lyrics_check_ahead_format" = "बोल आवाज़ से %@ आगे लग रहे हैं";
+"lyrics_check_behind_format" = "बोल आवाज़ से %@ पीछे लग रहे हैं";
+"lyrics_check_applied_later_format" = "बोल %@ बाद में खिसकाए गए, आवाज़ से मिलाने के लिए";
+"lyrics_check_applied_earlier_format" = "बोल %@ पहले खिसकाए गए, आवाज़ से मिलाने के लिए";
+"lyrics_check_ignore" = "अनदेखा करें";
+"lyrics_check_calibrate" = "ठीक करें";
+"lyrics_check_switch" = "दूसरे चुनें";
+"lyrics_check_ok" = "ठीक है";
+"lyrics_check_mute" = "फिर न दिखाएँ";
+"lyrics_check_where" = "बंद करने के लिए: सेटिंग्स › गीत के बोल सेटिंग्स › जब बोल मेल न खाएँ";
+"lyrics_check_undo" = "पूर्ववत करें";
 "Configure" = "सेट करें";
 "Lyrics API Servers" = "लिरिक्स API सर्वर";
 "Requests go to each address in order with title, artist, album and duration; the first server that returns lyrics wins. You configure and are responsible for these addresses." = "अनुरोध शीर्षक, कलाकार, एल्बम और अवधि के साथ हर पते पर क्रम से जाते हैं; जो सर्वर पहले लिरिक्स लौटाता है, वही इस्तेमाल होता है। ये पते आप सेट करते हैं और इनकी ज़िम्मेदारी आपकी है।";
@@ -2109,7 +2130,7 @@
 "lyrics_editor_menu" = "गीत के बोल संपादित करें";
 "lyrics_export_menu" = "गीत के बोल निर्यात करें";
 "transcript_export_menu" = "ट्रांसक्रिप्ट निर्यात करें";
-"lyrics_export_menu_item" = "बोल या ट्रांसक्रिप्ट निर्यात करें";
+"lyrics_export_menu_item" = "बोल निर्यात करें";
 "lyrics_export_format_lrc" = "LRC बोल (समय सहित)";
 "lyrics_export_format_srt" = "SRT सबटाइटल";
 "lyrics_export_format_text" = "सादा टेक्स्ट";
@@ -2175,7 +2196,7 @@
 "lyrics_offset" = "गीत के बोल ऑफसेट";
 "lyrics_offset_desc" = "ऑडियो आउटपुट विलंबता की भरपाई करता है (ब्लूटूथ के लिए कुछ सौ एमएस, अंतर्निर्मित स्पीकर के लिए ~30 एमएस)। यदि गीत के बोल स्वरों से आगे आते हैं, तो सकारात्मक मूल्य में वृद्धि होती है; यदि पीछे है, तो घटाएँ या नकारात्मक का प्रयोग करें।";
 "lyrics_offset_hint" = "सकारात्मक = विलंब";
-"lyrics_reload_from_source" = "संगीत के बोल स्रोत से गीत के बोल पुनः लोड करें";
+"lyrics_reload_from_source" = "बोल फिर लोड करें";
 "lyrics_settings_title" = "गीत के बोल सेटिंग्स";
 "lyrics_source_reload_empty_kept" = "संगीत के बोल स्रोत ने कोई गीत के बोल नहीं लौटाया। वर्तमान गीत के बोल अपरिवर्तित थे.";
 "lyrics_source_reload_failed_kept" = "गीत के बोल को संगीत के बोल स्रोत से पुनः लोड नहीं किया जा सका। वर्तमान गीत के बोल अपरिवर्तित थे.";
@@ -3589,7 +3610,7 @@
 "silence_skipping_desc" = "स्मार्ट ट्रांज़िशन स्वचालित रूप से श्रव्य सीमाओं का विश्लेषण करते हैं। ये स्विच सामान्य प्लेबैक के दौरान सीमा मौन को भी छोड़ देते हैं। हाई फिडेलिटी मोड ऑडियो सीमाओं को अपरिवर्तित छोड़ देता है।";
 "keep_albums_as_mastered" = "एल्बम को मूल रूप में रखें";
 "keep_albums_as_mastered_desc" = "एल्बम के लगातार ट्रैक बिना फ़ेड के, बिना रुकावट बजते हैं।";
-"saved_transition_menu" = "अगले गाने तक का ट्रांज़िशन सहेजें";
+"saved_transition_menu" = "गाना ट्रांज़िशन";
 "saved_transition_editor_title" = "अगले गाने तक का ट्रांज़िशन";
 "saved_transition_blend_start" = "मिक्स यहाँ से शुरू";
 "saved_transition_before_end %@" = "इस गाने के ख़त्म होने से %@ पहले";
@@ -3956,7 +3977,7 @@
 "ssl_trust_unknown" = "अनुपलब्ध";
 "start_scrape" = "प्रारंभ करें";
 "start_similar_mix" = "समान मिश्रण शुरू करें";
-"start_song_radio" = "गाना रेडियो प्रारंभ करें";
+"start_song_radio" = "गाना रेडियो";
 "stats_active_days" = "सक्रिय दिन";
 "stats_all_time_total" = "सर्वकालिक कुल";
 "stats_clear_action" = "सारा इतिहास साफ़ करें";
@@ -4454,7 +4475,7 @@
 "library_quick_access_cover_circle" = "सभी गोलाकार";
 "library_quick_access_cover_square" = "सभी वर्गाकार";
 "library_quick_access_cover_collage" = "सभी कोलाज";
-"library_quick_access_cover_description" = "होम और लाइब्रेरी के पसंदीदा पर लागू होता है। डिफ़ॉल्ट मौजूदा शैली रखता है। एकसमान शैलियाँ पसंदीदा गानों के लिए गाने की तस्वीरें इस्तेमाल करती हैं; कोलाज चार खानों को भरने के लिए उपलब्ध तस्वीरें दोहराता है।";
+"library_quick_access_cover_description" = "होम और लाइब्रेरी के पसंदीदा पर लागू होता है। डिफ़ॉल्ट मौजूदा शैली रखता है। एकसमान शैलियाँ पसंदीदा गानों के लिए गाने की तस्वीरें इस्तेमाल करती हैं; एकल एल्बम और चार से कम अलग कवर वाले आइटम एक ही कवर दिखाते हैं।";
 
 "playback_error_local_audio" = "इस ऑडियो फ़ाइल को डिकोड नहीं किया जा सका। यह क्षतिग्रस्त हो सकती है या असमर्थित एन्कोडिंग का उपयोग कर सकती है।";
 "apple_music_subscription_check_failed" = "Apple Music की प्लेबैक अनुमति की पुष्टि नहीं हो सकी। अपना कनेक्शन जाँचें और दोबारा कोशिश करें।";
@@ -5097,6 +5118,9 @@
 "spoken_word_bookmarks_empty" = "सुनते समय बुकमार्क बटन दबाएँ, ताकि जिस जगह लौटना हो उसे चिह्नित कर सकें।";
 "spoken_word_chapters_and_bookmarks" = "अध्याय और बुकमार्क";
 "spoken_word_go_to_book" = "पुस्तक पर जाएँ";
+"spoken_word_book_intro" = "इस पुस्तक के बारे में";
+"spoken_word_book_intro_empty" = "इस पुस्तक का विवरण नहीं मिला";
+"spoken_word_book_intro_empty_hint" = "विवरण ऑडियो फ़ाइल के टिप्पणी टैग में लिखा जा सकता है, M4B फ़ाइलों में विवरण टैग में भी। इस डिवाइस के किसी फ़ोल्डर में रखी पुस्तकों के लिए पुस्तक के फ़ोल्डर में desc.txt फ़ाइल भी रख सकते हैं।";
 "spoken_word_delete_bookmark" = "बुकमार्क हटाएँ";
 "spoken_word_continue" = "जारी रखें";
 "spoken_word_start" = "शुरू करें";
@@ -5126,11 +5150,11 @@
 "minutes_value_format" = "%lld मि.";
 "medley_title" = "मेडली";
 "medley_start_queue" = "कतार को मेडली में चलाएँ";
-"medley_play_queue_format" = "मेडली में चलाएँ (%lld से.)";
+"medley_play_queue_format" = "मेडली (%lld से.)";
 "medley_play_selection" = "मेडली में चलाएँ";
 "medley_segment_length" = "प्रति गीत अवधि";
 "medley_settings_footer" = "मेडली हर गीत का कोरस ढूँढता है — सिंक किए गए बोल हों तो सबसे ज़्यादा दोहराई गई पंक्तियों से, नहीं तो ऑडियो का विश्लेषण करके — उससे ठीक पहले फ़ेड-इन करता है और खत्म होने पर फ़ेड-आउट करके अगले गीत से जोड़ता है। स्वचालित में हर हिस्सा उतना ही लंबा होता है जितना उसका कोरस। यह सुनने के इतिहास या स्क्रॉबल में नहीं गिना जाता।";
-"medley_continue_full" = "यह गीत पूरा सुनें";
+"medley_continue_full" = "पूरा चलाएँ";
 "medley_continue_full_short" = "पूरा सुनें";
 "medley_badge_format" = "मेडली · हर गीत %lld से.";
 "medley_data_title" = "मोबाइल डेटा चालू है";
@@ -5142,7 +5166,7 @@
 "medley_segment_automatic" = "स्वचालित (पूरा कोरस)";
 "medley_prefers_playback_range" = "गीत की अपनी प्लेबैक रेंज को प्राथमिकता दें";
 "medley_prefers_playback_range_hint" = "अगर किसी गीत की प्लेबैक रेंज चालू है, तो मेडली कोरस ढूँढने के बजाय ठीक वही हिस्सा चलाता है।";
-"medley_play_queue_automatic" = "मेडली में चलाएँ (कोरस)";
+"medley_play_queue_automatic" = "मेडली (कोरस)";
 "medley_badge_automatic" = "मेडली · कोरस";
 "smart_nudge_section" = "चलते समय सुझाव";
 "smart_nudge_enabled" = "सुझाव दिखाएँ";
@@ -6475,7 +6499,8 @@
 "player_controls_bar_position %lld" = "नीचे की पंक्ति, बटन %lld";
 "player_controls_bar_remove" = "इस पंक्ति से हटाएँ";
 "player_controls_bar_add_footer" = "जो बटन पहले से कहीं और है उसे चुनने पर वह इस पंक्ति के आख़िर में आ जाता है और उसकी पुरानी जगह खाली रह जाती है।";
-"player_controls_action_like" = "पसंद";
+"player_controls_action_like" = "पसंद";"player_menu_unlike" = "पसंद हटाएँ";
+
 "player_controls_action_lyrics" = "बोल";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "सिर्फ़ आपकी लाइब्रेरी के गानों को नापसंद किया जा सकता है।";
@@ -6595,7 +6620,7 @@
 "player_menu_group_playback" = "प्लेबैक और बोल";
 "player_menu_item_medley" = "मेडली";
 "player_menu_item_lyrics_display" = "बोल का आकार और अनुवाद";
-"player_menu_item_immersive_face" = "पूर्ण स्क्रीन: कवर/बोल";
+"player_menu_item_immersive_face" = "फ़ुल स्क्रीन: कवर/बोल";
 "player_lyrics_interlude_dots" = "इंटरल्यूड बिंदु";
 "player_lyrics_interlude_dots_description" = "पहली पंक्ति से पहले के इंट्रो और लंबे इंस्ट्रुमेंटल अंतराल में तीन बिंदु दिखते हैं, जो बारी-बारी से जलते हैं, अगली पंक्ति से ठीक पहले दो बार हल्के से धड़कते हैं और बोल की तरह ही संरेखित रहते हैं। शब्द-दर-शब्द सिंक बोल में छोटे अंतराल भी गिने जाते हैं।";
 "player_lyrics_interlude_always" = "बिंदु हमेशा दिखाएँ";
@@ -8087,7 +8112,7 @@
 "artwork_apply_to_songs_kept_local_format" = "%d गानों की फ़ाइलों में नया कवर नहीं लिखा जा सका; यह सिर्फ़ Primuse में सहेजा गया है।";
 "server_playlist_reorder_read_only" = "यह स्मार्ट प्लेलिस्ट है या किसी अन्य उपयोगकर्ता की है, इसलिए सर्वर इसका क्रम बदलने की अनुमति नहीं देता।";
 "server_playlist_reorder_changed" = "यह प्लेलिस्ट अभी-अभी सर्वर पर बदली गई है। अब इसका नया रूप दिख रहा है, कृपया क्रम फिर से बदलें।";
-"transcript_reload_from_server" = "सर्वर से प्रतिलेख फिर से लोड करें";
+"transcript_reload_from_server" = "प्रतिलेख फिर लोड करें";
 "transcript_server_reload_success" = "सर्वर से प्रतिलेख लोड हो गया।";
 "transcript_server_reload_unchanged" = "सर्वर का प्रतिलेख दिखाए जा रहे प्रतिलेख जैसा ही है।";
 "transcript_server_reload_unreadable" = "सर्वर पर प्रतिलेख फ़ाइल दर्ज है, लेकिन उसे पढ़ा नहीं जा सका (फ़ाइल खाली है, फ़ॉर्मैट पहचाना नहीं गया या 32 MB से बड़ी है)। मौजूदा प्रतिलेख नहीं बदला।";
@@ -8750,3 +8775,36 @@
 "settings_dlna_path_effects_matched" = "इफ़ेक्ट · रेट मिलान";
 "settings_dlna_path_effects" = "इफ़ेक्ट आउटपुट";
 "settings_dlna_path_system_output" = "सिस्टम आउटपुट";
+"song_row_click_title" = "गाने पर क्लिक करने पर";
+"song_row_click_select" = "चुनें (डबल-क्लिक से चलाएँ)";
+"song_row_click_play" = "चलाएँ";
+"song_row_click_hint" = "चुनें सेट होने पर ⌘-क्लिक या ⇧-क्लिक से कई गाने चुनें; नंबर पर पॉइंटर ले जाने पर चलाएँ बटन दिखता है।";
+"playlist_quick_add_new" = "नई प्लेलिस्ट…";
+"playlist_quick_add_more" = "दूसरी प्लेलिस्ट…";
+"playlist_quick_added_format" = "“%@” में जोड़ा गया";
+"playlist_quick_add_failed_format" = "“%1$@” में नहीं जोड़ा जा सका: %2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "वर्तमान मुद्रा";
+"duo_posture_outer_portrait" = "कवर पोर्ट्रेट";
+"duo_posture_outer_landscape" = "कवर लैंडस्केप";
+"duo_posture_inner_landscape" = "अनफ़ोल्ड लैंडस्केप";
+"duo_posture_inner_portrait" = "अनफ़ोल्ड पोर्ट्रेट";
+"duo_posture_tabletop" = "टेबलटॉप";
+
+"fps_hud_title" = "फ़्रेम रेट ओवरले";
+"fps_hud_toggle" = "फ़्रेम रेट ओवरले दिखाएँ";
+"fps_hud_footer" = "स्क्रीन पर एक छोटा तैरता पैनल दिखाता है। बड़ी संख्या बताती है कि पिछले एक सेकंड में असल में कितने नए फ़्रेम स्क्रीन तक पहुँचे (रिफ़्रेश रेट में से छूटे हुए रिफ़्रेश घटाकर); उसके नीचे पिछले दो सेकंड में हर नया फ़्रेम स्क्रीन पर कितनी देर रहा, फिर पिछले 10 सेकंड में दोनों तरफ़ कितने रिफ़्रेश छूटे — “मुख्य” जब ऐप ने फ़्रेम देर से सौंपा या उसका मुख्य थ्रेड व्यस्त था, “रेंडर” जब सिस्टम समय पर फ़्रेम नहीं जोड़ पाया (भारी ब्लर, छाया या मास्क) — और पिछले एक सेकंड का सबसे लंबा फ़्रेम। खिसकाने के लिए खींचें। चालू रहने पर हर 10 सेकंड में लॉग में एक सारांश लिखा जाता है और जो फ़्रेम 100 ms या उससे ज़्यादा स्क्रीन पर रहे, वह तुरंत दर्ज होता है; लेखक को भेजते समय “लॉग” चुनें ताकि ये साथ जाएँ। चालू रहने पर स्क्रीन सबसे ऊँचे रिफ़्रेश रेट पर रहती है, जिससे थोड़ी ज़्यादा बैटरी लगती है।";
+"fps_hud_worst_format" = "सबसे लंबा %d ms";
+"fps_hud_main_format" = "मुख्य %d";
+"fps_hud_render_format" = "रेंडर %d";
+"fps_hud_render_unavailable" = "रेंडर –";
+
+"yearly_artwork_title" = "संगीत में वर्ष चित्रण";
+"yearly_artwork_download_inline_format" = "चित्रण डाउनलोड करें (%@)";
+"yearly_artwork_remove" = "चित्रण हटाएँ";
+"yearly_artwork_remove_confirm" = "क्या संगीत में वर्ष चित्रण हटाएँ?";
+"yearly_artwork_download_dev_build" = "डेवलपमेंट बिल्ड App Store से संसाधन पैक डाउनलोड नहीं कर सकते। TestFlight या App Store संस्करण का उपयोग करें।";
+
+"source_server_search_toggle" = "सर्वर ऑनलाइन खोज";
+"source_server_search_description" = "खोज टैब से सीधे इस सर्वर पर खोजें ताकि बिना लाइब्रेरी में जोड़े गाने चलाए जा सकें और पूरे सर्वर एल्बम देखे जा सकें।";

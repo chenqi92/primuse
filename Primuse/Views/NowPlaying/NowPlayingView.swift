@@ -2173,6 +2173,7 @@ struct NowPlayingView: View {
     /// 目录面板(sheet 或右栏)该翻到哪一页;播客的「接下来」块与队列键用它。
     @State private var contentsRequestedTab: SpokenWordContentsView.Tab?
     @State private var bookmarkFeedbackToken = 0
+    @State private var resolvedSongLinks = NowPlayingResolvedSongLinks()
     @Environment(AudioPlayerService.self) private var player
     @Environment(SongBatchRemovalService.self) private var batchRemoval
     @Environment(MusicLibrary.self) private var library
@@ -2746,7 +2747,8 @@ struct NowPlayingView: View {
     /// 正在播的歌在曲库里对应的艺人(见 `MusicLibrary.linkedArtists(for:)`)。
     private var currentArtists: [Artist] {
         guard let song = player.currentSong else { return [] }
-        return library.linkedArtists(for: song)
+        if library.catalogHost == nil { return library.linkedArtists(for: song) }
+        return resolvedSongLinks.identity == NowPlayingSongLinkIdentity(song: song) ? resolvedSongLinks.artists : []
     }
 
     private var currentArtist: Artist? {
@@ -2760,9 +2762,10 @@ struct NowPlayingView: View {
 
     private var currentAlbum: Album? {
         guard let song = player.currentSong else { return nil }
-        // 曲库里一首都没有的 Apple Music 专辑按目录现拼一张(见 AppleMusicCatalogAlbumIdentity)。
-        return library.linkedAlbum(for: song)
-            ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: song)
+        let linked = library.catalogHost == nil
+            ? library.linkedAlbum(for: song)
+            : (resolvedSongLinks.identity == NowPlayingSongLinkIdentity(song: song) ? resolvedSongLinks.album : nil)
+        return linked ?? CatalogAlbumNavigation.fallbackCatalogAlbum(for: song, in: library)
     }
 
     private var lyricsArtworkTransitionID: String {
@@ -3611,15 +3614,16 @@ struct NowPlayingView: View {
               !player.isMusicVideoPlaybackActive,
               landscapeMode == .none || landscapeMode == .standardLyrics
         else { return nil }
+        let folds = activeFolds(in: geo)
         // 桌面半折:折痕横在屏幕中间(上半屏立着、下半屏平放在桌上)。
-        if let fold = activeFolds(in: geo).first(where: { $0.width > $0.height }),
+        if let fold = folds.first(where: { $0.width > $0.height }),
            geo.size.height > geo.size.width {
             return .tabletop(foldMinY: CGFloat(fold.minY), foldMaxY: CGFloat(fold.maxY))
         }
         let canSplit = geo.size.width > geo.size.height
-        // 右栏收起时不留分栏:`ArrangementView` 次视图为空也照样占着半屏,播放器会停在左半边。
-        // 改走内屏不分栏时那副按内屏放大的横屏骨架,整屏排开;歌词、接下来播放键照旧打开右栏。
-        if canSplit && sidePaneHidden { return nil }
+        let hasVerticalFold = folds.contains { $0.height > $0.width }
+        // 右栏收起时不留分栏（书本竖向半折除外：始终沿折痕左右分栏，避免封面或控件跨折痕）。
+        if canSplit && sidePaneHidden && !hasVerticalFold { return nil }
         return .split(canSplit: canSplit)
     }
 
@@ -3673,7 +3677,8 @@ struct NowPlayingView: View {
     ) -> some View {
         switch arrangement {
         case .split(let canSplit):
-            let showsSidePane = canSplit && !sidePaneHidden && !isPlayerDormant
+            let hasVerticalFold = activeFolds(in: geo).contains { $0.height > $0.width }
+            let showsSidePane = canSplit && (hasVerticalFold || !sidePaneHidden) && !isPlayerDormant
             PMHorizontalArrangement {
                 GeometryReader { pane in
                     // 铺满封面伸过左栏外面让出的竖栏,画到屏幕边(右栏收着时两边都是)。
@@ -5243,6 +5248,12 @@ struct NowPlayingView: View {
                     // 横屏锁上、或者效果抽屉开着的时候，整页不再响应最小化手势：
                     // 前者是锁的语义，后者是抽屉之外的一切都只该用来收起抽屉。
                     // 拉到一半碰到状态栏、被通知中心接走时手势没有结束回调,照松手没收起弹回去。
+                    #if os(iOS)
+                    // 歌词对不上时顶上那一句(设置 › 歌词设置 ›「歌词对不上时」)。
+                    .modifier(NowPlayingLyricsCheck(song: player.currentSong, lines: lyrics, linesSongID: lyricsSongID, topInset: topSafeArea + 28))
+                    #endif
+                    .environment(\.nowPlayingEdgeSwipeZone, suppressesPlayerMinimizeGesture ? nil
+                        : NowPlayingEdgeSwipeZone(containerWidth: geo.size.width, isRightToLeft: layoutDirection == .rightToLeft))
                     .pmGesture(
                         playerMinimizeDragGesture(
                             containerWidth: geo.size.width,
@@ -5860,6 +5871,7 @@ struct NowPlayingView: View {
         .cueTrackRemovalConfirmation($cueRemovalTarget, using: batchRemoval)
         .songFileDeletionConfirmation($deletionTarget, using: batchRemoval, perform: confirmDeleteCurrentSong)
         .serverSongDeletionConfirmation($serverDeletionRequest)
+        .nowPlayingResolvedSongLinks($resolvedSongLinks, song: player.currentSong, in: library)
         .alert(
             String(localized: "delete_song_failed_title"),
             isPresented: Binding(
@@ -9142,10 +9154,11 @@ struct NowPlayingView: View {
             .pmAnimation(.control, value: controls.headerShowsMore)
         }
         .frame(height: 44)
+        .modifier(NowPlayingControlDragCancellation())
     }
 
     /// 正方形的书封。方的原图正好铺满,竖的、横的整张放进来,空出的边用它自己的模糊放大垫上。
-    /// 和文字稿顶上那张小封面是同一个匹配几何身份,切换时飞过去。点开是文字稿那一页。
+    /// 和文字稿顶上那张小封面是同一个匹配几何身份,切换时飞过去。点开是这本书的简介(播客照旧翻到文字稿)。
     private func audiobookCover(style: AudiobookPlayerStyle) -> some View {
         let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
         // 外面这层量的是版面给封面的那一格,不随飞行变;阴影贴图按它画。
@@ -9183,11 +9196,11 @@ struct NowPlayingView: View {
                 isSource: !isLyricsCompactArtworkVisible
             )
             .contentShape(shape)
-            .onTapGesture { openTextFromArtwork() }
             .accessibilityElement()
             .accessibilityLabel(Text(verbatim: SpokenWordPlayerText.bookTitle(player)))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint(Text("spoken_word_text_tab"))
+            .modifier(SpokenWordBookIntroTap.player(player, fallback: openTextFromArtwork, openBook: presentCurrentBook) {
+                if isPlayerSplit { showSpokenWordTextPane() } else { setStandardLyricsVisible(true) }
+            })
         }
     }
 
@@ -9871,9 +9884,9 @@ struct NowPlayingView: View {
         topSafeArea + 21
     }
 
-    /// 铺满封面从屏幕顶端最多画到屏宽的这么多倍高。高屏上歌名挪去贴着进度条后,封面往下多伸这一截、
-    /// 左右各裁掉约一成(#329);再高的屏多出来的高度留在封面与歌名之间。
-    static let fullBleedArtworkMaxAspect: CGFloat = 1.25
+    /// 铺满封面从屏幕顶端最多画到屏宽的这么多倍高。高屏上歌名挪去贴着进度条后,封面往下多伸这一截(#329)；
+    /// 1.25 倍时大屏手机封面与歌名之间还空着一大截,放到 1.4 倍:放得下就伸到这里,方封面左右各裁约一成半。
+    static let fullBleedArtworkMaxAspect: CGFloat = 1.4
 
     /// 铺满封面那一块(把手以下)最高多少。`extendsBelowSquare` 为假时(封面下的歌词选了「自动」)
     /// 照旧最多画成正方形,空白留给歌词。设置里的预览按同一个算法排。
@@ -10944,7 +10957,7 @@ struct NowPlayingView: View {
             isCurrentDisliked: isCurrentDisliked,
             playbackRangeSong: player.isAppleMusicMode || player.isLiveRadio
                 || (!shows(.playbackRange) && !shows(.clipExport)) ? nil : player.currentSong?.withoutAppliedPlaybackRange,
-            savedTransitionRequest: isSpokenWord ? nil : player.savedTransitionEditorRequest(),
+            savedTransitionRequest: isSpokenWord || !shows(.savedTransition) ? nil : player.savedTransitionEditorRequest(),
             showsPlaybackRange: shows(.playbackRange),
             showsClipExport: shows(.clipExport),
             shuffleLink: isSpokenWord || player.isAppleMusicMode || player.isLiveRadio || !shows(.shuffleLink)
@@ -12077,6 +12090,7 @@ struct NowPlayingView: View {
                 // 再留 28pt 就显得这一块从上文飘走了。
                 topSpacing: 14
             )
+            .modifier(NowPlayingControlDragCancellation())
         }
     }
 
@@ -14864,6 +14878,7 @@ struct ProgressSlider: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.playerSurfaceIsAwake) private var surfaceIsAwake
     @Environment(ThemeService.self) private var theme
+    @Environment(\.nowPlayingEdgeSwipeZone) private var edgeSwipeZone
 
     @State private var scrubSession: ProgressScrubSession?
     /// 上一次落到填充条上的比例。只用来判断这次变化是不是一次普通的时钟推进。
@@ -15119,8 +15134,8 @@ struct ProgressSlider: View {
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .updating($isPressing) { _, pressing, _ in pressing = true }
                     .onChanged { gesture in
-                        var session = scrubSession
-                            ?? ProgressScrubSession(interactionID: interactionID)
+                        var session = scrubSession ?? ProgressScrubSession(
+                            interactionID: interactionID, startsAtLeadingEdge: edgeSwipeZone?.contains(globalX: gesture.startLocation.x) == true)
                         session.update(
                             horizontalTranslation: Double(gesture.translation.width),
                             verticalTranslation: Double(gesture.translation.height),
@@ -17520,9 +17535,9 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
         case .like:
             Button(action: onToggleLike) {
                 if snapshot.isCurrentLiked {
-                    Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.filled)
+                    Label(String(localized: "player_menu_unlike"), systemImage: LikeSymbolStyle.current.filled)
                 } else {
-                    Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
+                    Label(String(localized: "player_controls_action_like"), systemImage: LikeSymbolStyle.current.outline)
                 }
             }
             .disabled(!snapshot.hasSong || snapshot.isSavingLibrarySong)
@@ -17767,9 +17782,9 @@ private struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                     if snapshot.columnOverflow.like {
                         Button(action: onToggleLike) {
                             if snapshot.isCurrentLiked {
-                                Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.filled)
+                                Label(String(localized: "player_menu_unlike"), systemImage: LikeSymbolStyle.current.filled)
                             } else {
-                                Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
+                                Label(String(localized: "player_controls_action_like"), systemImage: LikeSymbolStyle.current.outline)
                             }
                         }
                         .disabled(!snapshot.hasSong)
@@ -20913,34 +20928,31 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 : isPastRow(index)
                     ? appearance.primary.opacity(appearance.pastLyricOpacity * 0.72)
                     : appearance.primary.opacity(appearance.futureLyricOpacity * 0.72))
-        if item.isWordLevel, highlightsWords {
-            let companionLine = item.lyricLine(for: parent, slot: slot)
-            let animatesWords = shouldRenderWordTimeline(
-                line: companionLine,
-                index: index,
-                isActive: isActive,
-                dimmedByAmbient: dimmedByAmbient
-            )
-            let usesLiveTimeline = animatesWords && visualActivityPolicy.shouldRunWordTimeline
+        if item.isWordLevel, highlightsWords,
+           case let companionLine = item.lyricLine(for: parent, slot: slot),
+           shouldRenderWordTimeline(
+               line: companionLine,
+               index: index,
+               isActive: isActive,
+               dimmedByAmbient: dimmedByAmbient
+           ) {
+            let usesLiveTimeline = visualActivityPolicy.shouldRunWordTimeline
             let fixedPlaybackTime = usesLiveTimeline
                 ? timelineTime
                 : (timelineTime ?? visualPlaybackTime)
-            let inactiveColor: Color = (dimmedByAmbient || isActive)
-                ? appearance.primary.opacity(appearance.inactiveSyllableOpacity * 0.72)
-                : staticColor
             KaraokeLineView(
                 line: companionLine,
                 isDuet: isDuetLyrics,
                 fontSize: fontSize,
                 weight: .medium,
                 activeStyle: AnyShapeStyle(staticColor),
-                inactiveColor: inactiveColor,
+                inactiveColor: staticColor.opacity(0.62),
                 textAlignment: textAlignment,
                 writingDirection: lyricsWritingDirection,
                 timeAt: { date in player.interpolatedTime(at: date) },
                 fixedTime: fixedPlaybackTime,
                 isPlaybackActive: usesLiveTimeline,
-                isAnimationEnabled: animatesWords,
+                isAnimationEnabled: true,
                 animatesSyllableBounce: false,
                 isolatesAnimatedProgressFromLayout: true,
                 minimumProgressInterval: isSpokenWordTranscript ? Self.spokenWordProgressInterval : nil,
@@ -21516,58 +21528,7 @@ private struct LyricsTranslationStatusChip: View {
 /// 两个时间中间可以放一组标签(`centerAccessory`,音质与来源)。标签叠在时间那一行上、不占
 /// 高度 —— 手机横屏是按这一行原本的高度排版的。有声内容那里写本章还剩多久,标签只在等
 /// iCloud 下载时借这个位置。
-// MARK: - 正在播的歌对应的专辑与艺人
-
-extension MusicLibrary {
-    /// Resolve a playing song back to the library entities used by the detail
-    /// screens. Older scans may not have persisted artistID/albumID, so retain a
-    /// normalized-name fallback instead of silently hiding links.
-    /// 播放页、迷你条的「前往艺人」都走这里。
-    func linkedArtists(for song: Song) -> [Artist] {
-        // 播放页每次更新都会读几遍, 按 id 走曲库的 O(1) 索引, 别整库建字典。
-        func byID(_ name: String) -> Artist? {
-            visibleArtist(id: MusicLibrary.hashID(ArtistIdentityPolicy.groupingKey(name)))
-        }
-        var artists: [Artist] = []
-        for name in artistNames(for: song) {
-            if let artist = byID(name) ?? visibleArtist(named: name) {
-                artists.append(artist)
-            } else {
-                // 曲库没拆开的合唱署名(A & B、feat.)再按展示写法拆一次;各段只按 id 查。
-                artists += ArtistLinkResolutionPolicy.fallbackPieces(of: name).compactMap(byID)
-            }
-        }
-        var seen = Set<String>()
-        return artists.filter { seen.insert($0.id).inserted }
-    }
-
-    /// 播放页、迷你条的「前往专辑」都走这里。
-    func linkedAlbum(for song: Song) -> Album? {
-        if let albumID = song.albumID,
-           let album = visibleAlbum(id: albumID) {
-            return album
-        }
-        let albumTitle = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !albumTitle.isEmpty else { return nil }
-        let artistName = (song.albumArtistName ?? artistNames(for: song).first)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return visibleAlbum(titled: albumTitle, artistName: artistName)
-    }
-}
-
-// MARK: - 下拉收起与控件点按
-
-/// 控件跟着整页移动，松手仍可能落在原按钮里。拖动先取消子控件的点击，
-/// 外层的 simultaneousGesture 继续收起页面；不延迟下一次独立点按。
-struct NowPlayingControlDragCancellation: ViewModifier {
-    static let minimumDistance: CGFloat = 12
-
-    func body(content: Content) -> some View {
-        content.highPriorityGesture(
-            DragGesture(minimumDistance: Self.minimumDistance, coordinateSpace: .global)
-        )
-    }
-}
+// MARK: - 下拉收起与控件点按（拖动取消点按、左边沿见 NowPlayingGestureGuards.swift）
 
 /// 播放页下拉收起手势的起点与认出的方向。不可观察：拖动时每一帧都写。
 @MainActor
@@ -22473,7 +22434,7 @@ private struct NowPlayingAlbumTransitionSourceHost: View, @MainActor Equatable {
     var body: some View {
         let albumID = song.flatMap { track in
             library.linkedAlbum(for: track)?.id
-                ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: track)?.id
+                ?? CatalogAlbumNavigation.fallbackCatalogAlbum(for: track, in: library)?.id
         }
         if let albumID {
             Color.clear

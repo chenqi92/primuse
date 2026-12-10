@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import PrimuseKit
 
@@ -336,4 +337,407 @@ enum ArtworkTileSongChoice {
 extension MusicLibrary {
     /// 封面借歌的缓存按它分代:每次放掉、装回歌曲模型都会变。
     var songModelGenerationForArtworkMemo: Int { Int(truncatingIfNeeded: songMutationGenerationForMaintenance) }
+}
+
+extension QuickAccessArtworkItem {
+    var artworkOwner: LibraryArtworkOwner {
+        switch self {
+        case .album(let album): return LibraryArtworkOwner(kind: .album, id: album.id)
+        case .artist(let artist): return LibraryArtworkOwner(kind: .artist, id: artist.id)
+        case .playlist(let playlist): return LibraryArtworkOwner(kind: .playlist, id: playlist.id)
+        }
+    }
+
+    @MainActor
+    func wantsCollage(style: QuickAccessCoverStyle, library: MusicLibrary) -> Bool {
+        let presentation = library.artworkPresentation(for: artworkOwner)
+        let hasManual = presentation.uploadedContentID != nil || presentation.selectedSong != nil
+        switch self {
+        case .album:
+            return QuickAccessArtworkPolicy.usesCollage(style: style, isSingleAlbum: true)
+        case .artist(let artist):
+            let live = library.scopedVisibleArtist(id: artist.id) ?? artist
+            return QuickAccessArtworkPolicy.usesCollage(
+                style: style, isSingleAlbum: false, hasManualArtworkOverride: hasManual,
+                artistAlbumCount: live.albumCount, songCount: live.songCount > 0 ? live.songCount : nil
+            )
+        case .playlist(let playlist):
+            return QuickAccessArtworkPolicy.usesCollage(
+                style: style, isSingleAlbum: false, hasManualArtworkOverride: hasManual,
+                songCount: library.songCount(forPlaylist: playlist.id)
+            )
+        }
+    }
+
+    @MainActor
+    func collageRevision(library: MusicLibrary) -> String {
+        switch self {
+        case .album(let album):
+            return "\(album.id)#\(library.artworkOverrideRevision)"
+        case .artist(let artist):
+            return "\(library.artworkLookupToken(for: .artist(artist.id)).revision)#\(library.artworkOverrideRevision)"
+        case .playlist:
+            return "\(library.playlistCollectionRevision)#\(library.artworkOverrideRevision)"
+        }
+    }
+}
+
+/// 收藏区「统一多图合并」的四宫格结果缓存:
+/// - `LazyHStack` / `LazyHGrid` 往返滑动销毁子视图后,滚回首帧同步命中已算好的四张拼图,不再退回单张大图闪烁或重排读连接池;
+/// - 先走本机内存/磁盘封面快路径,不足四张再按需向音乐源补取;
+/// - 区分 `.primuseArtworkDidCache`(仅在先前缺图待重试时唤醒)与 `.primuseArtworkDidInvalidate`(关联封面失效时重取),避免自身落盘通知打断自身。
+@MainActor
+final class QuickAccessCollageMemo {
+    static let shared = QuickAccessCollageMemo()
+    static let capacity = 128
+
+    struct Watch: Sendable {
+        static let empty = Watch(songIDs: [], references: [], sourceIDs: [])
+
+        // crash-pattern: allow song-id-collection-property 单张收藏拼图盯防的至多 24 首候选歌曲 ID
+        let songIDs: Set<String>
+        let references: Set<String>
+        let sourceIDs: Set<String>
+
+        init(songIDs: Set<String>, references: Set<String>, sourceIDs: Set<String>) {
+            self.songIDs = songIDs
+            self.references = references
+            self.sourceIDs = sourceIDs
+        }
+
+        init(candidates: ArraySlice<PlaylistArtworkCandidate>, songsByID: [String: Song]) {
+            var songIDs = Set<String>(minimumCapacity: candidates.count)
+            var references = Set<String>(minimumCapacity: candidates.count)
+            var sourceIDs = Set<String>()
+            for candidate in candidates {
+                if let songID = candidate.songID {
+                    songIDs.insert(songID)
+                    if let song = songsByID[songID] { sourceIDs.insert(song.sourceID) }
+                }
+                if let reference = candidate.artworkReference { references.insert(reference) }
+            }
+            self.songIDs = songIDs
+            self.references = references
+            self.sourceIDs = sourceIDs
+        }
+
+        func matches(_ notification: Notification) -> Bool {
+            if notification.userInfo?["all"] as? Bool == true { return true }
+            if let sourceID = notification.userInfo?["sourceID"] as? String, sourceIDs.contains(sourceID) {
+                return true
+            }
+            if let batch = ArtworkInvalidationBatch.from(notification) {
+                return !songIDs.isDisjoint(with: batch.songIDs) || !references.isDisjoint(with: batch.references)
+            }
+            if let token = notification.object as? String,
+               songIDs.contains(token) || references.contains(token) {
+                return true
+            }
+            if let songID = notification.userInfo?["songID"] as? String, songIDs.contains(songID) {
+                return true
+            }
+            if let changedSongIDs = notification.userInfo?["songIDs"] as? [String],
+               changedSongIDs.contains(where: songIDs.contains) {
+                return true
+            }
+            if let tokens = notification.userInfo?["tokens"] as? [String],
+               tokens.contains(where: { songIDs.contains($0) || references.contains($0) }) {
+                return true
+            }
+            return false
+        }
+    }
+
+    struct Entry {
+        let revision: String
+        let tiles: [PlaylistArtworkResource]
+        let watch: Watch
+        let needsRetry: Bool
+    }
+
+    private var generation: Int?
+    private var libraryIdentity: ObjectIdentifier?
+    private var entries: [String: Entry] = [:]
+    private var insertionOrder: [String] = []
+    private var inFlight: [String: Task<Entry?, Never>] = [:]
+
+    private init() {}
+
+    static func sizeTag(for tileSide: CGFloat) -> String {
+        guard tileSide.isFinite, tileSide > 0 else { return "full" }
+        let pixels = max(1, Int(ceil(tileSide * 3)))
+        switch pixels {
+        case ...96: return "icon"
+        case ...192: return "thumb"
+        case ...384: return "smallCard"
+        case ...768: return "card"
+        default: return "full"
+        }
+    }
+
+    static func cacheKey(for item: QuickAccessArtworkItem, tileSide: CGFloat) -> String {
+        "\(item.id)#\(sizeTag(for: tileSide))"
+    }
+
+    func seededEntry(for item: QuickAccessArtworkItem, tileSide: CGFloat, library: MusicLibrary) -> Entry? {
+        guard generation == library.songModelGenerationForArtworkMemo,
+              libraryIdentity == ObjectIdentifier(library) else { return nil }
+        return entries[Self.cacheKey(for: item, tileSide: tileSide)]
+    }
+
+    func exactEntry(
+        for item: QuickAccessArtworkItem,
+        tileSide: CGFloat,
+        revision: String,
+        library: MusicLibrary
+    ) -> Entry? {
+        guard let entry = seededEntry(for: item, tileSide: tileSide, library: library),
+              entry.revision == revision else { return nil }
+        return entry
+    }
+
+    func retryAfterNetworkChangeIfNeeded(
+        item: QuickAccessArtworkItem,
+        tileSide: CGFloat,
+        library: MusicLibrary
+    ) -> Bool {
+        let key = Self.cacheKey(for: item, tileSide: tileSide)
+        guard generation == library.songModelGenerationForArtworkMemo,
+              libraryIdentity == ObjectIdentifier(library),
+              let entry = entries[key], entry.needsRetry else { return false }
+        removeEntry(forKey: key)
+        return true
+    }
+
+    func retryAfterArtworkCachedIfNeeded(
+        item: QuickAccessArtworkItem,
+        tileSide: CGFloat,
+        notification: Notification,
+        library: MusicLibrary
+    ) -> Bool {
+        let key = Self.cacheKey(for: item, tileSide: tileSide)
+        guard generation == library.songModelGenerationForArtworkMemo,
+              libraryIdentity == ObjectIdentifier(library),
+              let entry = entries[key],
+              entry.needsRetry,
+              entry.watch.matches(notification) else { return false }
+        removeEntry(forKey: key)
+        return true
+    }
+
+    func invalidateIfAffected(
+        item: QuickAccessArtworkItem,
+        tileSide: CGFloat,
+        songIDs: Set<String>,
+        library: MusicLibrary
+    ) -> Bool {
+        guard !songIDs.isEmpty else { return false }
+        let key = Self.cacheKey(for: item, tileSide: tileSide)
+        guard generation == library.songModelGenerationForArtworkMemo,
+              libraryIdentity == ObjectIdentifier(library),
+              let entry = entries[key],
+              !entry.watch.songIDs.isDisjoint(with: songIDs) else { return false }
+        removeEntry(forKey: key)
+        return true
+    }
+
+    func invalidateIfAffected(
+        item: QuickAccessArtworkItem,
+        tileSide: CGFloat,
+        notification: Notification,
+        library: MusicLibrary
+    ) -> Bool {
+        let key = Self.cacheKey(for: item, tileSide: tileSide)
+        guard generation == library.songModelGenerationForArtworkMemo,
+              libraryIdentity == ObjectIdentifier(library),
+              let entry = entries[key],
+              entry.watch.matches(notification) else { return false }
+        removeEntry(forKey: key)
+        return true
+    }
+
+    func resolve(
+        item: QuickAccessArtworkItem,
+        tileSide: CGFloat,
+        revision: String,
+        invalidationDiscriminator: String,
+        library: MusicLibrary,
+        sourceManager: SourceManager
+    ) async -> Entry? {
+        let currentGen = resetIfNeeded(library)
+        let identity = ObjectIdentifier(library)
+        let key = Self.cacheKey(for: item, tileSide: tileSide)
+        if invalidationDiscriminator.isEmpty, let existing = entries[key], existing.revision == revision {
+            return existing
+        }
+        let flightKey = "\(key)@\(revision)#\(invalidationDiscriminator)"
+        let task: Task<Entry?, Never>
+        if let running = inFlight[flightKey] {
+            task = running
+        } else {
+            task = Task<Entry?, Never> {
+                await Self.computeEntry(
+                    item: item,
+                    tileSide: tileSide,
+                    revision: revision,
+                    invalidationDiscriminator: invalidationDiscriminator,
+                    library: library,
+                    sourceManager: sourceManager
+                )
+            }
+            inFlight[flightKey] = task
+        }
+        let result = await task.value
+        inFlight[flightKey] = nil
+        guard let result else { return nil }
+        if generation == currentGen, libraryIdentity == identity {
+            store(result, forKey: key)
+        }
+        return result
+    }
+
+    private func resetIfNeeded(_ library: MusicLibrary) -> Int {
+        let current = library.songModelGenerationForArtworkMemo
+        let identity = ObjectIdentifier(library)
+        if generation != current || libraryIdentity != identity {
+            generation = current
+            libraryIdentity = identity
+            entries.removeAll(keepingCapacity: true)
+            insertionOrder.removeAll(keepingCapacity: true)
+            inFlight.removeAll()
+        }
+        return current
+    }
+
+    private func store(_ entry: Entry, forKey key: String) {
+        if entries[key] == nil {
+            if entries.count >= Self.capacity, let oldest = insertionOrder.first {
+                insertionOrder.removeFirst()
+                entries.removeValue(forKey: oldest)
+            }
+            insertionOrder.append(key)
+        }
+        entries[key] = entry
+    }
+
+    private func removeEntry(forKey key: String) {
+        if entries.removeValue(forKey: key) != nil {
+            insertionOrder.removeAll { $0 == key }
+        }
+    }
+
+    private static func computeEntry(
+        item: QuickAccessArtworkItem,
+        tileSide: CGFloat,
+        revision: String,
+        invalidationDiscriminator: String,
+        library: MusicLibrary,
+        sourceManager: SourceManager
+    ) async -> Entry? {
+        let songs: [Song]?
+        switch item {
+        case .album:
+            return Entry(revision: revision, tiles: [], watch: .empty, needsRetry: false)
+        case .artist(let artist):
+            songs = await library.collageCandidateSongsOffTheMain(forArtist: artist.id)
+        case .playlist(let playlist):
+            songs = await library.collageCandidateSongsOffTheMain(forPlaylist: playlist.id)
+        }
+        guard let songs else { return nil }
+        guard songs.count >= QuickAccessArtworkPolicy.collageTileCount else {
+            return Entry(revision: revision, tiles: [], watch: .empty, needsRetry: false)
+        }
+
+        let itemID = item.id
+        let prepared = await Task.detached(priority: .utility) {
+            let plan = QuickAccessArtworkPolicy.makePlan(itemID: itemID, songs: songs)
+            let hasPotential = QuickAccessArtworkPolicy.hasPotentialCollage(plan: plan, songs: songs)
+            let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            return (plan: plan, songsByID: songsByID, hasPotential: hasPotential)
+        }.value
+
+        let plan = prepared.plan
+        let songsByID = prepared.songsByID
+        guard prepared.hasPotential else {
+            let watch = Watch(candidates: plan.candidates.prefix(24), songsByID: songsByID)
+            return Entry(revision: revision, tiles: [], watch: watch, needsRetry: false)
+        }
+
+        var localHits: [String: PlaylistArtworkResource] = [:]
+        if invalidationDiscriminator.isEmpty {
+            let localEntries: [PlaylistArtworkResolution<PlaylistArtworkResource>] =
+                await QuickAccessArtworkPolicy.resolveCollageEntries(plan: plan, songs: songs) {
+                    candidate -> PlaylistArtworkResource? in
+                guard let songID = candidate.songID, let song = songsByID[songID] else { return nil }
+                if let memory = CachedArtworkView.memoryCachedSongArtwork(
+                    coverRef: candidate.artworkReference, songID: song.id, size: tileSide,
+                    sourceID: song.sourceID, filePath: song.filePath, fileFormat: song.fileFormat
+                ) {
+                    let resource = PlaylistArtworkResource.image(memory)
+                    localHits[candidate.id] = resource
+                    return resource
+                }
+                guard song.sourceID != AppleMusicLibraryIdentity.sourceID
+                        || StoredArtworkOrigin.preservesLocalChoice(candidate.artworkReference) else { return nil }
+                guard let disk = await CachedArtworkView.resolveCachedImage(
+                    coverRef: candidate.artworkReference, songID: song.id, size: tileSide,
+                    sourceID: song.sourceID, filePath: song.filePath
+                ) else { return nil }
+                CachedArtworkView.cacheMemorySongArtwork(
+                    disk, coverRef: candidate.artworkReference, songID: song.id, size: tileSide,
+                    sourceID: song.sourceID, filePath: song.filePath, fileFormat: song.fileFormat
+                )
+                let resource = PlaylistArtworkResource.image(disk)
+                localHits[candidate.id] = resource
+                return resource
+            }
+            if QuickAccessArtworkPolicy.displaysCollage(localEntries) {
+                let watch = watchedSlice(for: localEntries, in: plan, songsByID: songsByID)
+                return Entry(
+                    revision: revision,
+                    tiles: Array(localEntries.prefix(QuickAccessArtworkPolicy.collageTileCount).map(\.value)),
+                    watch: watch,
+                    needsRetry: false
+                )
+            }
+        }
+
+        let resolvedEntries: [PlaylistArtworkResolution<PlaylistArtworkResource>] =
+            await QuickAccessArtworkPolicy.resolveCollageEntries(plan: plan, songs: songs) {
+                candidate -> PlaylistArtworkResource? in
+            if let cached = localHits[candidate.id] { return cached }
+            guard let songID = candidate.songID, let song = songsByID[songID] else { return nil }
+            return await PlaylistArtworkResourceResolver.resolve(
+                playlist: PrimuseKit.Playlist(id: itemID, name: ""),
+                plan: PlaylistArtworkResolutionPlan(signature: plan.signature, candidates: [candidate]),
+                songs: [song],
+                size: tileSide,
+                sourceManager: sourceManager,
+                cacheDiscriminator: invalidationDiscriminator
+            )?.value
+        }
+
+        let displays = QuickAccessArtworkPolicy.displaysCollage(resolvedEntries)
+        let watch = displays
+            ? watchedSlice(for: resolvedEntries, in: plan, songsByID: songsByID)
+            : Watch(candidates: plan.candidates.prefix(24), songsByID: songsByID)
+        return Entry(
+            revision: revision,
+            tiles: displays ? Array(resolvedEntries.prefix(QuickAccessArtworkPolicy.collageTileCount).map(\.value)) : [],
+            watch: watch,
+            needsRetry: !displays
+        )
+    }
+
+    private static func watchedSlice(
+        for entries: [PlaylistArtworkResolution<PlaylistArtworkResource>],
+        in plan: PlaylistArtworkResolutionPlan,
+        songsByID: [String: Song]
+    ) -> Watch {
+        if let lastCandidate = entries.last?.candidate,
+           let lastIndex = plan.candidates.firstIndex(of: lastCandidate) {
+            return Watch(candidates: plan.candidates[...min(lastIndex, 23)], songsByID: songsByID)
+        }
+        return Watch(candidates: plan.candidates.prefix(24), songsByID: songsByID)
+    }
 }

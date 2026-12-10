@@ -6,16 +6,43 @@ import UIKit
 /// 播放页的宿主控制器。SwiftUI 的根控制器自己没定状态栏时，交给最后加进来的子控制器，播放页第一次
 /// 展开后就是这一个；下层导航栏在状态栏显隐链上始终保持归属，需要白字时仅在主窗口内由本控制器声明
 /// `.lightContent`（见 `PlayerStatusBarOwnershipPolicy`），不再新建抢占状态栏归属的独立窗口（留言 #19）。
-final class PlayerRenderHostController<Content: View>: UIHostingController<Content> {
+final class PlayerRenderHostController<Content: View>: UIViewController {
+    private let hostingController: UIHostingController<Content>
+    let stageView = PlayerOverlayMorphStageView()
     private(set) var isShowing = false
     private(set) var prefersLightStatusBar = false
     private(set) var isInteractive = true
     private(set) var coversUnderlyingContent = false
 
+    var rootView: Content {
+        get { hostingController.rootView }
+        set { hostingController.rootView = newValue }
+    }
+
+    init(rootView: Content) {
+        let hosting = UIHostingController(rootView: rootView)
+        hosting.safeAreaRegions = []
+        hosting.sizingOptions = []
+        self.hostingController = hosting
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
     private var hostWindow: UIWindow? { viewIfLoaded?.window ?? parent?.viewIfLoaded?.window }
+
+    override func loadView() {
+        view = stageView
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        addChild(hostingController)
+        stageView.installHostedView(hostingController.view)
+        hostingController.didMove(toParent: self)
         syncViewInteractionAndAccessibility()
     }
 
@@ -97,7 +124,7 @@ final class PlayerRenderHostController<Content: View>: UIHostingController<Conte
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        let inner = super.preferredStatusBarStyle
+        let inner = hostingController.preferredStatusBarStyle
         if inner != .default { return inner }
         return isShowing && prefersLightStatusBar ? .lightContent : .default
     }
@@ -114,7 +141,7 @@ final class PlayerRenderHostController<Content: View>: UIHostingController<Conte
 
     /// 只看播放页自己这一支时，系统最终问到的那个控制器（全屏效果、MV 可能挂在更里面的子控制器上）。
     private func playerEffectiveController(_ child: (UIViewController) -> UIViewController?, first: UIViewController?) -> UIViewController {
-        var current: UIViewController = self
+        var current: UIViewController = hostingController
         var next = first
         var steps = 0
         while let candidate = next, candidate !== current, steps < 16 {
@@ -126,14 +153,14 @@ final class PlayerRenderHostController<Content: View>: UIHostingController<Conte
     }
 
     private var playerHidesStatusBar: Bool {
-        playerEffectiveController({ $0.childForStatusBarHidden }, first: super.childForStatusBarHidden).prefersStatusBarHidden
+        playerEffectiveController({ $0.childForStatusBarHidden }, first: hostingController.childForStatusBarHidden).prefersStatusBarHidden
     }
 
     override var childForStatusBarHidden: UIViewController? {
         let underlying = underlyingContent
         switch visibilityOwner(hasUnderlyingContent: underlying != nil) {
         case .underlyingContent: return underlying
-        case .player: return super.childForStatusBarHidden
+        case .player: return hostingController.childForStatusBarHidden ?? hostingController
         }
     }
 
@@ -142,7 +169,7 @@ final class PlayerRenderHostController<Content: View>: UIHostingController<Conte
         let (owner, innerDeclaresStyle) = styleOwnership(hasUnderlyingContent: underlying != nil)
         switch owner {
         case .underlyingContent: return underlying
-        case .player: return innerDeclaresStyle ? super.childForStatusBarStyle : nil
+        case .player: return innerDeclaresStyle ? (hostingController.childForStatusBarStyle ?? hostingController) : nil
         }
     }
 
@@ -157,9 +184,9 @@ final class PlayerRenderHostController<Content: View>: UIHostingController<Conte
     private func styleOwnership(
         hasUnderlyingContent: Bool
     ) -> (owner: PlayerStatusBarOwnershipPolicy.Owner, innerDeclaresStyle: Bool) {
-        let styleSource = playerEffectiveController({ $0.childForStatusBarStyle }, first: super.childForStatusBarStyle)
-        let innerDeclaresStyle = styleSource !== self && styleSource.preferredStatusBarStyle != .default
-        let declaresStyle = prefersLightStatusBar || super.preferredStatusBarStyle != .default || innerDeclaresStyle
+        let styleSource = playerEffectiveController({ $0.childForStatusBarStyle }, first: hostingController.childForStatusBarStyle)
+        let innerDeclaresStyle = styleSource.preferredStatusBarStyle != .default
+        let declaresStyle = prefersLightStatusBar || innerDeclaresStyle
         let owner = PlayerStatusBarOwnershipPolicy.styleOwner(
             isPlayerShowing: isShowing,
             playerHidesStatusBar: playerHidesStatusBar,
@@ -686,6 +713,9 @@ struct PlayerCoveredHomeScope<Content: View>: View {
 /// 控制器常驻，rootView 更新只传环境与状态，歌词滚动视图仍保留原来的身份。
 struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
     let content: Content
+    let motion: PlayerOverlayMotion
+    let capsule: CGRect
+    let containerSize: CGSize
     /// 播放页看得见（展开、收起途中也算）。收着休眠时状态栏一律交还给下层页面。
     var isShowing = true
     /// 浅色外观下播放页使用深色底时，展开态由主窗口根链直接请求白色状态栏字。
@@ -704,9 +734,9 @@ struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> PlayerRenderHostController<Root> {
         let controller = PlayerRenderHostController(rootView: Root(content: content, environment: context.environment))
-        controller.view.backgroundColor = .clear
-        controller.safeAreaRegions = []
-        controller.sizingOptions = []
+        motion.capsule = capsule
+        motion.containerSize = containerSize
+        motion.attach(stageView: controller.stageView)
         controller.applySurfaceState(
             isShowing: isShowing, prefersLightStatusBar: prefersLightStatusBar,
             isInteractive: isInteractive, coversUnderlyingContent: coversUnderlyingContent
@@ -716,6 +746,9 @@ struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: PlayerRenderHostController<Root>, context: Context) {
         controller.rootView = Root(content: content, environment: context.environment)
+        motion.capsule = capsule
+        motion.containerSize = containerSize
+        motion.attach(stageView: controller.stageView)
         controller.applySurfaceState(
             isShowing: isShowing, prefersLightStatusBar: prefersLightStatusBar,
             isInteractive: isInteractive, coversUnderlyingContent: coversUnderlyingContent

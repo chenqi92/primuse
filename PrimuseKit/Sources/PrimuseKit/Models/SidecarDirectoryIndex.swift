@@ -87,7 +87,8 @@ public struct SidecarDirectoryIndex<Item: SidecarDirectoryItem>: Sendable {
             if firstItemByPath[item.sidecarPath] == nil {
                 firstItemByPath[item.sidecarPath] = item
             }
-            guard !item.sidecarIsDirectory else { continue }
+            guard !item.sidecarIsDirectory,
+                  !ScanSystemFolderPolicy.skipsFile(fileName: item.sidecarName) else { continue }
             fileItems.append(item)
             if parentPaths.count < 2 {
                 parentPaths.insert((item.sidecarPath as NSString).deletingLastPathComponent)

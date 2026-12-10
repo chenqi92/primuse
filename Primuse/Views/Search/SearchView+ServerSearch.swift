@@ -2,23 +2,149 @@ import SwiftUI
 import PrimuseKit
 
 extension SearchView {
+    var hasSearchableServerSource: Bool {
+        ServerSearchAvailabilityPolicy.hasSearchableSource(
+            in: sourcesStore.sources,
+            disabledSourceIDs: library.disabledSourceIDs
+        )
+    }
+
+    var serverSearchActive: Bool {
+        isUnscopedSearch && ServerSearchAvailabilityPolicy.isEnabled(
+            featureEnabled: serverSearchEnabled,
+            sourceOverridesRawValue: serverSearchSourceOverrides,
+            sources: sourcesStore.sources,
+            disabledSourceIDs: library.disabledSourceIDs
+        )
+    }
+
+    var visibleServerSearchHits: [ServerSearchHit] {
+        serverSearchActive ? serverSearch.hits : []
+    }
+
+    var visibleServerSearchAlbumHits: [ServerSearchAlbumHit] {
+        serverSearchActive ? serverSearch.albumHits : []
+    }
+
+    var visibleServerSearchTotalCount: Int {
+        visibleServerSearchHits.count + visibleServerSearchAlbumHits.count
+    }
+
+    var canOfferInlineServerSearch: Bool {
+        isUnscopedSearch
+            && hasSearchableServerSource
+            && !serverSearchActive
+            && !ServerSearchFeatureSettings.hasExplicitDisableDecision(
+                overridesRawValue: serverSearchSourceOverrides
+            )
+            && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var serverSearchShowsFailure: Bool {
+        serverSearchActive
+            && serverSearch.hasCompletedQuery
+            && !serverSearch.isSearching
+            && visibleServerSearchTotalCount == 0
+            && serverSearch.failedSourceCount > 0
+    }
+
+    var showsServerSearchSection: Bool {
+        serverSearchActive || canOfferInlineServerSearch
+    }
+
+    var serverSearchHasActiveStatusContent: Bool {
+        (serverSearchActive && serverSearch.isSearching) || serverSearchShowsFailure
+    }
+
+    var serverSearchShowsStatusCard: Bool {
+        serverSearchHasActiveStatusContent || canOfferInlineServerSearch
+    }
+
+    var serverSearchHasVisibleSectionContent: Bool {
+        visibleServerSearchTotalCount > 0 || serverSearchShowsStatusCard
+    }
+
+    func performServerSearch(query: String) {
+        guard serverSearchActive else {
+            serverSearch.clear()
+            return
+        }
+        serverSearch.search(
+            query: query,
+            sources: sourcesStore.sources,
+            disabledSourceIDs: library.disabledSourceIDs,
+            featureEnabled: serverSearchEnabled,
+            sourceOverridesRawValue: serverSearchSourceOverrides,
+            library: library,
+            sourceManager: sourceManager
+        )
+    }
+
     func enableAndRunServerSearch() {
+        let nextOverrides = ServerSearchFeatureSettings.enablingAllSearchableSources(
+            for: sourcesStore.sources,
+            in: serverSearchSourceOverrides
+        )
+        serverSearchSourceOverrides = nextOverrides
         serverSearchEnabled = true
-        performServerSearch(query: searchText)
+        guard isUnscopedSearch, hasSearchableServerSource else { return }
+        serverSearch.search(
+            query: searchText,
+            sources: sourcesStore.sources,
+            disabledSourceIDs: library.disabledSourceIDs,
+            featureEnabled: true,
+            sourceOverridesRawValue: nextOverrides,
+            library: library,
+            sourceManager: sourceManager
+        )
     }
 
     @ViewBuilder
     var serverSearchSection: some View {
         let hits = visibleServerSearchHits
         let albums = visibleServerSearchAlbumHits
-        if !hits.isEmpty || !albums.isEmpty || (serverSearchActive && serverSearch.isSearching) {
+        if !hits.isEmpty || !albums.isEmpty || serverSearchShowsStatusCard {
             Section {
-                if hits.isEmpty, albums.isEmpty, serverSearch.isSearching {
+                if !serverSearchActive, canOfferInlineServerSearch {
+                    Button(action: enableAndRunServerSearch) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "server.rack")
+                                .foregroundStyle(Color.accentColor)
+                            Text("search_enable_server_search")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else if hits.isEmpty, albums.isEmpty, serverSearch.isSearching {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
                         Text("search_server_searching")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                } else if serverSearchShowsFailure {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
+                        Text(verbatim: serverSearch.lastErrorMessage ?? "")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Spacer(minLength: 8)
+                        Button("retry") {
+                            performServerSearch(query: searchText)
+                        }
+                        .font(.caption.weight(.medium))
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                     .padding(.vertical, 4)
                 } else {
@@ -42,9 +168,7 @@ extension SearchView {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 12) {
                 ForEach(albums) { album in
-                    Button {
-                        playServerSearchAlbum(album)
-                    } label: {
+                    NavigationLink(value: ServerAlbumCompletionService.catalogAlbum(for: album)) {
                         VStack(alignment: .leading, spacing: 6) {
                             CachedArtworkView(
                                 coverRef: album.coverArtReference,
@@ -245,7 +369,9 @@ extension SearchView {
                 systemImage: "server.rack",
                 seeAll: (hits.count > shown.count || albums.count > 4) ? .serverSearch : nil
             )
-            if shown.isEmpty, albums.isEmpty, serverSearch.isSearching {
+            if !serverSearchActive, canOfferInlineServerSearch {
+                macServerSearchEnableCard
+            } else if shown.isEmpty, albums.isEmpty, serverSearch.isSearching {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("search_server_searching")
@@ -253,6 +379,8 @@ extension SearchView {
                         .foregroundStyle(PMColor.textMuted)
                 }
                 .padding(.vertical, 6)
+            } else if serverSearchShowsFailure {
+                macServerSearchFailureCard
             } else {
                 if !albums.isEmpty {
                     macServerSearchAlbumRow(albums, width: width, showsAll: false)
@@ -271,7 +399,9 @@ extension SearchView {
         let albums = visibleServerSearchAlbumHits
         return VStack(alignment: .leading, spacing: 10) {
             macSectionLabel("search_section_server")
-            if hits.isEmpty, albums.isEmpty, serverSearch.isSearching {
+            if !serverSearchActive, canOfferInlineServerSearch {
+                macServerSearchEnableCard
+            } else if hits.isEmpty, albums.isEmpty, serverSearch.isSearching {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("search_server_searching")
@@ -279,6 +409,8 @@ extension SearchView {
                         .foregroundStyle(PMColor.textMuted)
                 }
                 .padding(.vertical, 6)
+            } else if serverSearchShowsFailure {
+                macServerSearchFailureCard
             } else {
                 if !albums.isEmpty {
                     macServerSearchAlbumRow(albums, width: 720, showsAll: showsAllResults)
@@ -294,6 +426,52 @@ extension SearchView {
         }
     }
 
+    private var macServerSearchEnableCard: some View {
+        Button(action: enableAndRunServerSearch) {
+            HStack(spacing: 10) {
+                Image(systemName: "server.rack")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(PMColor.brand)
+                Text("search_enable_server_search")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(PMColor.text)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(PMColor.textFaint)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .pmCard(cornerRadius: 8)
+            .frame(maxWidth: 480, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var macServerSearchFailureCard: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(PMColor.bad)
+            Text(verbatim: serverSearch.lastErrorMessage ?? "")
+                .font(.system(size: 11.5))
+                .foregroundStyle(PMColor.textMuted)
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            Button("retry") {
+                performServerSearch(query: searchText)
+            }
+            .font(.system(size: 11.5, weight: .medium))
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .pmCard(cornerRadius: 8)
+        .frame(maxWidth: 680, alignment: .leading)
+    }
+
     private func macServerSearchAlbumRow(_ albums: [ServerSearchAlbumHit], width: CGFloat, showsAll: Bool) -> some View {
         let cardWidth: CGFloat = 132
         let spacing: CGFloat = 14
@@ -302,9 +480,7 @@ extension SearchView {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: spacing) {
                 ForEach(shown) { album in
-                    Button {
-                        playServerSearchAlbum(album)
-                    } label: {
+                    NavigationLink(value: ServerAlbumCompletionService.catalogAlbum(for: album)) {
                         VStack(alignment: .leading, spacing: 6) {
                             CachedArtworkView(
                                 coverRef: album.coverArtReference,

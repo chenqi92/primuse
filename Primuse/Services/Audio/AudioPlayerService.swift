@@ -7607,8 +7607,8 @@ extension AudioPlayerService {
                 plog("⚠️ StreamingDownload: empty stream for '\(song.title)'")
                 if await retryAdaptiveTranscodeAfterStartupFailure(
                     song: song, failedPlan: adaptiveTranscodePlan, playID: id,
-                    sourceStreamEpoch: sourceStreamEpoch,
-                    shouldRecordPlaybackStart: shouldRecordPlaybackStart
+                    sourceStreamEpoch: sourceStreamEpoch, shouldRecordPlaybackStart: shouldRecordPlaybackStart,
+                    failure: nil
                 ) { return }
                 isLoading = false
                 await autoAdvanceAfterFailure()
@@ -7767,8 +7767,7 @@ extension AudioPlayerService {
             }
             if await retryAdaptiveTranscodeAfterStartupFailure(
                 song: song, failedPlan: adaptiveTranscodePlan, playID: id,
-                sourceStreamEpoch: sourceStreamEpoch,
-                shouldRecordPlaybackStart: shouldRecordPlaybackStart
+                sourceStreamEpoch: sourceStreamEpoch, shouldRecordPlaybackStart: shouldRecordPlaybackStart
             ) { return }
             // The download had been receiving audio and then went quiet: the
             // network works but cannot keep up. Stay on this item.
@@ -7790,8 +7789,8 @@ extension AudioPlayerService {
             }
             if await retryAdaptiveTranscodeAfterStartupFailure(
                 song: song, failedPlan: adaptiveTranscodePlan, playID: id,
-                sourceStreamEpoch: sourceStreamEpoch,
-                shouldRecordPlaybackStart: shouldRecordPlaybackStart
+                sourceStreamEpoch: sourceStreamEpoch, shouldRecordPlaybackStart: shouldRecordPlaybackStart,
+                failure: error
             ) { return }
             if isNetworkTimeout(error) {
                 showPlaybackError(String(localized: "playback_error_connection"))
@@ -7816,24 +7815,22 @@ extension AudioPlayerService {
         failedPlan: SourceTranscodePlan,
         playID id: UUID,
         sourceStreamEpoch: UInt64,
-        shouldRecordPlaybackStart: Bool = true
+        shouldRecordPlaybackStart: Bool = true,
+        failure: (any Error)? = nil
     ) async -> Bool {
         guard failedPlan.isTranscode else { return false }
         func stillOwnsPlayback() -> Bool {
-            !Task.isCancelled
-                && CloudPlaybackSource.isStreamEpochTicketCurrent(
-                    sourceID: song.sourceID, ticket: sourceStreamEpoch
-                )
-                && isLocalTransportStartAuthorized(
-                    playID: id, itemID: song.id, trigger: "transcode-startup-fallback"
-                )
+            !Task.isCancelled && CloudPlaybackSource.isStreamEpochTicketCurrent(sourceID: song.sourceID, ticket: sourceStreamEpoch)
+                && isLocalTransportStartAuthorized(playID: id, itemID: song.id, trigger: "transcode-startup-fallback")
         }
         guard stillOwnsPlayback() else { return true }
         adaptiveTranscodeFallbackPlayID = id
+        if failure is TranscodedPayloadRejectedError || failure is AudioDecoderError {
+            sourceManager?.noteRejectedAdaptiveTranscode(songID: song.id, plan: failedPlan)
+        }
         guard let manager = sourceManager,
               let fallbackPlan = AdaptiveStreamQualityPolicy.fallbackPlan(
-                after: failedPlan,
-                requiresServerTranscode: SubsonicSource.requiresServerTranscode(song.fileFormat)
+                after: failedPlan, requiresServerTranscode: SubsonicSource.requiresServerTranscode(song.fileFormat)
               ) else {
             suspendPlaybackAfterFailure(
                 reason: "transcode-fallback-exhausted",

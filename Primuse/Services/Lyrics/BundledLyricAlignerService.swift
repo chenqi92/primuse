@@ -1,7 +1,277 @@
 @preconcurrency import AVFoundation
 import CoreML
 import Foundation
+import os
 import PrimuseKit
+#if canImport(BackgroundAssets)
+import BackgroundAssets
+import System
+#endif
+#if canImport(UIKit)
+import UIKit
+#endif
+
+// MARK: - Apple-Hosted Background Assets Model
+
+enum LyricsAlignmentModel {
+    static let assetPackID = "LyricsAlignmentModel"
+    static let manifestFile = "alignment-model.json"
+    static let requiredModelFiles = ["coremldata.bin", "model.mil"]
+    /// Approximate download size of INT8-quantized omniASR-CTC-300M (~320 MB).
+    static let approximateDownloadBytes: Int64 = 320_000_000
+
+    static var formattedDownloadSize: String {
+        ByteCountFormatter.string(fromByteCount: approximateDownloadBytes, countStyle: .file)
+    }
+
+    #if DEBUG
+    static var debugOverrideDirectory: URL? {
+        ProcessInfo.processInfo.environment["PRIMUSE_LYRICS_ALIGNMENT_MODEL"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+    #endif
+
+    static var isSystemSupported: Bool {
+        #if DEBUG
+        if debugOverrideDirectory != nil { return true }
+        #endif
+        if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *) {
+            return BackgroundAssetsPrerequisites.isSatisfied
+        }
+        return false
+    }
+
+    struct Located: Sendable, Equatable {
+        let manifest: WordLyricsAlignmentManifest
+        let modelURL: URL
+        let vocabularyURL: URL
+    }
+
+    /// Returns the locally installed, verified model pack, or nil when missing/incomplete.
+    nonisolated static func locate() -> Located? {
+        guard let manifestURL = fileURL(manifestFile),
+              let data = try? Data(contentsOf: manifestURL),
+              let manifest = WordLyricsAlignmentManifest.decode(data),
+              let vocabURL = fileURL(manifest.vocabulary),
+              FileManager.default.fileExists(atPath: vocabURL.path),
+              let modelURL = fileURL(manifest.model) else {
+            return nil
+        }
+        let fm = FileManager.default
+        let missing = requiredModelFiles.filter {
+            !fm.fileExists(atPath: modelURL.appendingPathComponent($0).path)
+        }
+        guard missing.isEmpty else {
+            plog("⚠️ WordAlign: model incomplete missing=\(missing)")
+            return nil
+        }
+        return Located(manifest: manifest, modelURL: modelURL, vocabularyURL: vocabURL)
+    }
+
+    private nonisolated static func fileURL(_ path: String) -> URL? {
+        #if DEBUG
+        if let dir = debugOverrideDirectory {
+            return dir.appendingPathComponent(path)
+        }
+        #endif
+        #if canImport(BackgroundAssets)
+        if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *),
+           let manager = BackgroundAssetsPrerequisites.manager,
+           manager.assetPackIsAvailableLocally(withID: assetPackID) {
+            return try? manager.url(for: FilePath(path))
+        }
+        #endif
+        return nil
+    }
+
+    static func download(progress: @escaping @Sendable (Double) -> Void) async throws -> Located {
+        if let located = locate() { return located }
+        #if canImport(BackgroundAssets)
+        if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
+            try await AppleHostedAssetPackResolver.ensureLocalAvailability(ofAssetPackWithID: assetPackID, manager: manager, progress: progress)
+            if let located = locate() { return located }
+        }
+        #endif
+        throw WordLyricsAlignmentError.modelUnavailable
+    }
+
+    static func remove() async {
+        #if canImport(BackgroundAssets)
+        if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
+            try? await manager.remove(assetPackWithID: assetPackID)
+        }
+        #endif
+    }
+}
+
+enum WordLyricsAlignmentModelLoadGuard {
+    static let keys = WordLyricsCoreMLGuardKeys(
+        pendingKey: "wordAlignModelLoadPending",
+        cpuOnlySystemKey: "wordAlignModelCPUOnlySystem"
+    )
+    static let processToken = UUID().uuidString
+
+    static func mapUnits(_ choice: WordLyricsComputeUnitChoice) -> MLComputeUnits {
+        switch choice {
+        case .cpuOnly: .cpuOnly
+        case .cpuAndNeuralEngine: .cpuAndNeuralEngine
+        }
+    }
+}
+
+enum WordLyricsAlignmentError: Error {
+    case modelUnavailable
+    case invalidVocabulary
+    case unexpectedOutput
+    case unreadableAudio
+    case tooLong
+}
+
+// MARK: - Foreground & Thermal Runtime Gate
+
+/// Thread-safe foreground and thermal gate shared by `WordLyricsAlignmentService`,
+/// `WordLyricsAlignmentPredictor`, `BundledLyricAlignerService`, and `StreamingLyricsAudioSnapshot`.
+///
+/// On iOS, running Core ML / Metal command buffers after `willResignActive` triggers a fatal
+/// `SIGABRT` (`IOGPUMetalCommandBuffer` background GPU submission denial), and repeated streaming
+/// prefix snapshots in the background cause watchdog CPU/disk-write kills.
+final class WordLyricsAlignmentRuntimeGate: Sendable {
+    static let shared = WordLyricsAlignmentRuntimeGate()
+
+    private struct State: Sendable {
+        var isObserving = false
+        var isForegroundActive = true
+        var isThermalConstrained = false
+        var testingForegroundOverride: Bool?
+        var testingThermalOverride: Bool?
+    }
+
+    private let lock: OSAllocatedUnfairLock<State>
+    private let isRunningUnderXCTest: Bool
+
+    private init() {
+        let env = ProcessInfo.processInfo.environment
+        let isTest = env["XCTestConfigurationFilePath"] != nil || env["XCTestBundlePath"] != nil
+        self.isRunningUnderXCTest = isTest
+        let thermal = ProcessInfo.processInfo.thermalState
+        var initial = State()
+        initial.isThermalConstrained = (thermal == .serious || thermal == .critical)
+        self.lock = OSAllocatedUnfairLock(initialState: initial)
+    }
+
+    @MainActor
+    func ensureObservingLifecycle() {
+        let shouldInstall = lock.withLock { state -> Bool in
+            guard !state.isObserving else { return false }
+            state.isObserving = true
+            let thermal = ProcessInfo.processInfo.thermalState
+            state.isThermalConstrained = (thermal == .serious || thermal == .critical)
+            #if canImport(UIKit) && !os(tvOS)
+            if !isRunningUnderXCTest {
+                state.isForegroundActive = (UIApplication.shared.applicationState == .active)
+            }
+            #endif
+            return true
+        }
+        guard shouldInstall else { return }
+
+        let center = NotificationCenter.default
+        center.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            let thermal = ProcessInfo.processInfo.thermalState
+            let constrained = (thermal == .serious || thermal == .critical)
+            self?.lock.withLock { $0.isThermalConstrained = constrained }
+        }
+
+        #if canImport(UIKit) && !os(tvOS)
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.lock.withLock { $0.isForegroundActive = false }
+                MainActor.assumeIsolated {
+                    StreamingLyricsProgressRelay.shared.cancelPendingRefresh()
+                    WordLyricsAlignmentService.shared.handleAppDidLeaveActiveForeground()
+                }
+            }
+        }
+        center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.lock.withLock { $0.isForegroundActive = true }
+            MainActor.assumeIsolated {
+                WordLyricsAlignmentService.shared.handleAppDidBecomeActiveForeground()
+            }
+        }
+        #endif
+    }
+
+    var isForegroundPermitted: Bool {
+        lock.withLock { state in
+            if let override = state.testingForegroundOverride {
+                return override
+            }
+            #if canImport(UIKit) && !os(tvOS)
+            return state.isForegroundActive
+            #else
+            return true
+            #endif
+        }
+    }
+
+    var shouldPauseHeavyInference: Bool {
+        lock.withLock { state in
+            let foreground: Bool
+            if let override = state.testingForegroundOverride {
+                foreground = override
+            } else {
+                #if canImport(UIKit) && !os(tvOS)
+                foreground = state.isForegroundActive
+                #else
+                foreground = true
+                #endif
+            }
+            let thermal = state.testingThermalOverride ?? state.isThermalConstrained
+            return !foreground || thermal
+        }
+    }
+
+    func checkCanSubmitCoreMLPrediction() throws {
+        guard isForegroundPermitted else {
+            throw CancellationError()
+        }
+    }
+
+    /// Guards a single synchronous `MLModel.prediction` call against iOS background GPU termination:
+    /// aborts before submission if the app has resigned active, and wraps the in-flight call in a
+    /// short background task assertion on iOS so an already-submitted command buffer can drain safely.
+    func performCoreMLPrediction<T>(_ body: () throws -> T) throws -> T {
+        try checkCanSubmitCoreMLPrediction()
+        #if canImport(UIKit) && !os(tvOS)
+        var taskID: UIBackgroundTaskIdentifier = .invalid
+        if !isRunningUnderXCTest {
+            taskID = UIApplication.shared.beginBackgroundTask(withName: "PrimuseLyricCoreML") {}
+        }
+        defer {
+            if taskID != .invalid {
+                UIApplication.shared.endBackgroundTask(taskID)
+            }
+        }
+        #endif
+        return try body()
+    }
+
+    func setTestingForegroundOverride(_ value: Bool?) {
+        lock.withLock { $0.testingForegroundOverride = value }
+    }
+
+    func setTestingThermalOverride(_ value: Bool?) {
+        lock.withLock { $0.testingThermalOverride = value }
+    }
+}
 
 extension Notification.Name {
     static let cloudPlaybackBufferedAudioDidAdvance = Notification.Name("primuse.audio.cloudPlaybackBufferedAudioDidAdvance")
@@ -98,6 +368,7 @@ actor BundledLyricAlignerService {
     ) async -> NeuralLyricAlignerFrontend.TrackPredictions? {
         guard !samples.isEmpty,
               abs(sampleRate - NeuralLyricAlignerFrontend.sampleRate) < 1.0,
+              WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted,
               !Task.isCancelled else {
             return nil
         }
@@ -130,6 +401,7 @@ actor BundledLyricAlignerService {
             var accumulator = NeuralLyricAlignerFrontend.OverlapAccumulator(totalFrames: totalFrames)
 
             for (index, slice) in windows.enumerated() {
+                try WordLyricsAlignmentRuntimeGate.shared.checkCanSubmitCoreMLPrediction()
                 if index.isMultiple(of: 4) {
                     try Task.checkCancellation()
                 }
@@ -154,7 +426,9 @@ actor BundledLyricAlignerService {
                         let provider = try MLDictionaryFeatureProvider(dictionary: [
                             "mel": MLFeatureValue(multiArray: melInput),
                         ])
-                        let output = try activeModel.prediction(from: provider)
+                        let output = try WordLyricsAlignmentRuntimeGate.shared.performCoreMLPrediction {
+                            try activeModel.prediction(from: provider)
+                        }
                         guard let probsArray = output.featureValue(for: "frame_probs")?.multiArrayValue
                             ?? output.featureNames.compactMap({ output.featureValue(for: $0)?.multiArrayValue }).first else {
                             throw BundledModelError.unexpectedOutput
@@ -172,42 +446,47 @@ actor BundledLyricAlignerService {
                             processToken: Self.processToken
                         )
                     }
-                } catch {
-                    if !completedFirstPrediction, loadedUnitsChoice != .cpuOnly {
-                        let sys = ProcessInfo.processInfo.operatingSystemVersionString
-                        WordLyricsCoreMLGuardPolicy.clearPending(
-                            keys: Self.guardKeys,
-                            processToken: Self.processToken,
-                            stickToCPUOnlyForSystem: sys
-                        )
-                        loadedModel = nil
-                        let cpuModel = try ensureLoaded(bundle: bundle, forceCPUOnly: true)
-                        model = cpuModel
-                        try autoreleasepool {
-                            let provider = try MLDictionaryFeatureProvider(dictionary: [
-                                "mel": MLFeatureValue(multiArray: melInput),
-                            ])
-                            let output = try cpuModel.prediction(from: provider)
-                            guard let probsArray = output.featureValue(for: "frame_probs")?.multiArrayValue
-                                ?? output.featureNames.compactMap({ output.featureValue(for: $0)?.multiArrayValue }).first else {
-                                throw BundledModelError.unexpectedOutput
-                            }
-                            try Self.copyFrameProbs(
-                                from: probsArray,
-                                validFrames: slice.validFrames,
-                                into: &frameProbsScratch
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        if !completedFirstPrediction, loadedUnitsChoice != .cpuOnly,
+                           WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted {
+                            let sys = ProcessInfo.processInfo.operatingSystemVersionString
+                            WordLyricsCoreMLGuardPolicy.clearPending(
+                                keys: Self.guardKeys,
+                                processToken: Self.processToken,
+                                stickToCPUOnlyForSystem: sys
                             )
+                            loadedModel = nil
+                            let cpuModel = try ensureLoaded(bundle: bundle, forceCPUOnly: true)
+                            model = cpuModel
+                            try autoreleasepool {
+                                let provider = try MLDictionaryFeatureProvider(dictionary: [
+                                    "mel": MLFeatureValue(multiArray: melInput),
+                                ])
+                                let output = try WordLyricsAlignmentRuntimeGate.shared.performCoreMLPrediction {
+                                    try cpuModel.prediction(from: provider)
+                                }
+                                guard let probsArray = output.featureValue(for: "frame_probs")?.multiArrayValue
+                                    ?? output.featureNames.compactMap({ output.featureValue(for: $0)?.multiArrayValue }).first else {
+                                    throw BundledModelError.unexpectedOutput
+                                }
+                                try Self.copyFrameProbs(
+                                    from: probsArray,
+                                    validFrames: slice.validFrames,
+                                    into: &frameProbsScratch
+                                )
+                            }
+                            completedFirstPrediction = true
+                            WordLyricsCoreMLGuardPolicy.completeFirstPrediction(
+                                keys: Self.guardKeys,
+                                processToken: Self.processToken
+                            )
+                        } else {
+                            WordLyricsCoreMLGuardPolicy.clearPending(keys: Self.guardKeys, processToken: Self.processToken)
+                            throw error
                         }
-                        completedFirstPrediction = true
-                        WordLyricsCoreMLGuardPolicy.completeFirstPrediction(
-                            keys: Self.guardKeys,
-                            processToken: Self.processToken
-                        )
-                    } else {
-                        WordLyricsCoreMLGuardPolicy.clearPending(keys: Self.guardKeys, processToken: Self.processToken)
-                        throw error
                     }
-                }
                 accumulator.addWindow(slice: slice, frameProbs3: frameProbsScratch)
             }
 
@@ -388,13 +667,59 @@ final class StreamingLyricsProgressRelay {
         }
     }
 
+    func cancelPendingRefresh() {
+        debounceTask?.cancel()
+        debounceTask = nil
+    }
+
     private func scheduleRefresh() {
+        guard WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else { return }
         guard debounceTask == nil else { return }
         debounceTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(750))
+            try? await Task.sleep(for: .milliseconds(2_500))
+            guard !Task.isCancelled else { return }
             self?.debounceTask = nil
+            guard WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else { return }
             WordLyricsAlignmentService.shared.handleBufferedAudioProgress()
         }
+    }
+}
+
+enum StreamingLyricsPrefixThrottlePolicy {
+    static let minimumRealignIntervalSeconds: TimeInterval = 12.0
+    static let minimumAdditionalBytes: Int64 = 4 * 1024 * 1024
+
+    struct SnapshotRecord: Sendable, Equatable {
+        let copiedBytes: Int64
+        let uptime: TimeInterval
+        let isWholeFile: Bool
+    }
+
+    static func shouldMaterializeSnapshot(
+        isWholeFile: Bool,
+        copyBytes: Int64,
+        maxBytes: Int64,
+        nowUptime: TimeInterval,
+        previous: SnapshotRecord?
+    ) -> Bool {
+        if isWholeFile {
+            if let previous, previous.isWholeFile, previous.copiedBytes >= copyBytes {
+                return false
+            }
+            return true
+        }
+        guard let previous else { return true }
+        if previous.isWholeFile { return false }
+        guard (nowUptime - previous.uptime) >= minimumRealignIntervalSeconds else {
+            return false
+        }
+        if copyBytes >= previous.copiedBytes + minimumAdditionalBytes {
+            return true
+        }
+        if copyBytes >= maxBytes && previous.copiedBytes < maxBytes {
+            return true
+        }
+        return false
     }
 }
 
@@ -403,10 +728,41 @@ enum StreamingLyricsAudioSnapshot {
     static let minimumPrefixBytes: Int64 = 262_144
     static let maximumSnapshotBytes: Int64 = 32 * 1024 * 1024
     private static let copyChunkBytes: Int = 262_144
+    private static let maxTrackedSongs = 32
+
+    private struct TrackerState: Sendable {
+        var records: [String: StreamingLyricsPrefixThrottlePolicy.SnapshotRecord] = [:]
+        var order: [String] = []
+    }
+
+    private static let tracker = OSAllocatedUnfairLock(initialState: TrackerState())
+
+    static func resetThrottleStateForTesting() {
+        tracker.withLock {
+            $0.records.removeAll()
+            $0.order.removeAll()
+        }
+    }
+
+    private static func recordSnapshot(
+        songKey: String,
+        record: StreamingLyricsPrefixThrottlePolicy.SnapshotRecord
+    ) {
+        tracker.withLock { state in
+            state.records[songKey] = record
+            state.order.removeAll { $0 == songKey }
+            state.order.append(songKey)
+            if state.order.count > maxTrackedSongs {
+                let evicted = state.order.removeFirst()
+                state.records[evicted] = nil
+            }
+        }
+    }
 
     /// Snapshots contiguous leading bytes (`0 ..< prefixEnd`) already fetched by `CloudPlaybackSource`
     /// into an isolated temporary file for `WordLyricsAudioLoader`, never triggering network I/O.
     static func makeAudioFile(for song: Song) async -> KaraokeAudioFile? {
+        guard WordLyricsAlignmentRuntimeGate.shared.isForegroundPermitted else { return nil }
         if song.isCueTrack, (song.cueStartTime ?? 0) > 0.05 { return nil }
         let tempDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         let targetURL = SourceManager.audioCacheTargetURL(for: song)
@@ -435,6 +791,18 @@ enum StreamingLyricsAudioSnapshot {
         let totalLen = max(song.fileSize, snapshot.totalLength)
         let isWholeFile = totalLen > 0 && first.upperBound >= totalLen
         let copyBytes = isWholeFile ? first.upperBound : min(first.upperBound, maximumSnapshotBytes)
+        let songKey = await MainActor.run { WordLyricsAlignmentService.songCacheKey(for: song) }
+        let nowUptime = ProcessInfo.processInfo.systemUptime
+        let previousRecord = tracker.withLock { $0.records[songKey] }
+        guard StreamingLyricsPrefixThrottlePolicy.shouldMaterializeSnapshot(
+            isWholeFile: isWholeFile,
+            copyBytes: copyBytes,
+            maxBytes: maximumSnapshotBytes,
+            nowUptime: nowUptime,
+            previous: previousRecord
+        ) else {
+            return nil
+        }
 
         let baseName = isWholeFile
             ? "primuse-align-full-\(UUID().uuidString).\(ext)"
@@ -479,6 +847,10 @@ enum StreamingLyricsAudioSnapshot {
                     try? FileManager.default.removeItem(at: cappedURL)
                     return nil
                 }
+                recordSnapshot(
+                    songKey: songKey,
+                    record: .init(copiedBytes: copyBytes, uptime: nowUptime, isWholeFile: isWholeFile)
+                )
                 return KaraokeAudioFile(url: cappedURL, removeAfterDecoding: true)
             } catch {
                 try? FileManager.default.removeItem(at: tempURL)
@@ -487,6 +859,10 @@ enum StreamingLyricsAudioSnapshot {
             }
         }
 
+        recordSnapshot(
+            songKey: songKey,
+            record: .init(copiedBytes: copyBytes, uptime: nowUptime, isWholeFile: isWholeFile)
+        )
         return KaraokeAudioFile(url: tempURL, removeAfterDecoding: true)
     }
 

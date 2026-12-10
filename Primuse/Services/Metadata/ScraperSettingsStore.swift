@@ -544,6 +544,9 @@ extension ScraperSettingsStore {
         fieldRules = .init()
         autoFetchOnlineLyrics = true
         artistProfilesEnabled = false
+        #if !os(tvOS)
+        UserDefaults.standard.set(PlaybackArtworkAutoFill.enabledByDefault, forKey: PlaybackArtworkAutoFill.enabledKey)
+        #endif
     }
 
     func snapshot() -> ScraperSettings {

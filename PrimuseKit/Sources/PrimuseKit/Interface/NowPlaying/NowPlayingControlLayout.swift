@@ -232,6 +232,8 @@ public enum NowPlayingMenuItem: String, CaseIterable, Codable, Hashable, Identif
     case comments
     /// 启动歌曲电台:一键生成当前歌曲的相似电台队列。
     case songRadio
+    /// 「保存到下一首的过渡」(#519)。
+    case savedTransition
 
     public var id: String { rawValue }
 

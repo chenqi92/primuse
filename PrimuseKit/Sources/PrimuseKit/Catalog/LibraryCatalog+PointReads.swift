@@ -99,4 +99,35 @@ extension LibraryCatalog {
     ) throws -> (bookID: String, kind: LibraryCatalogContentKind, displayTitle: String?)? {
         try bookPlacementsAtPoint(songIDs: [songID])[songID]
     }
+
+    /// 歌曲行内容修订号(`catalogMeta["songs.contentRevision"]`),走按 id 读专用的连接(`pointRead`),
+    /// 避免主线程保存快照时排在整库查询占着的读连接池后面。
+    public func songsContentRevisionAtPoint() throws -> Int64 {
+        try pointRead { db in try Self.songsContentRevision(in: db) }
+    }
+
+    /// 按书 id 取该书下的全部歌曲(按库内行号顺序),走 `pointReadOfGrouping` 与 `songBook_book` 索引,
+    /// 不占连接池里的读连接。章数超过 `limit`(至多 `LibraryScale.maxMaterializedRows`)时立即返回 `nil`,
+    /// 不物化整本书以免大书占住按 id 读的串行连接。
+    public func bookSongsAtPoint(
+        bookID: String,
+        limit: Int = LibraryScale.maxMaterializedRows
+    ) throws -> [Song]? {
+        let cap = min(max(0, limit), LibraryScale.maxMaterializedRows)
+        return try pointReadOfGrouping { db in
+            var rowids: [Int32] = []
+            let cursor = try Int64.fetchCursor(
+                db,
+                sql: "SELECT songRowid FROM songBook WHERE bookID = ? ORDER BY songRowid LIMIT ?",
+                arguments: [bookID, cap + 1]
+            )
+            while let raw = try cursor.next() {
+                if rowids.count >= cap { return nil }
+                rowids.append(try Self.rowid32(raw))
+            }
+            guard !rowids.isEmpty else { return [] }
+            let byRowid = try Self.songsByRowid(rowids, in: db)
+            return rowids.compactMap { byRowid[$0] }
+        }
+    }
 }

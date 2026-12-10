@@ -27,17 +27,18 @@ struct LANStagedTransferTests {
         #expect(parsed.configURL?.absoluteString == "http://192.168.1.5:5000/config")
     }
 
-    @Test("Current Apple TV QR codes declare the sources-only transfer on top of staged and settings")
+    @Test("Current Apple TV QR codes declare standalone settings on top of sources-only, staged, and settings")
     func currentLinkSupportsSourcesOnlyTransfer() throws {
         let link = LANPairLink(host: "192.168.1.5", port: 5000, key: key, pairCode: "123456",
                                protocolVersion: LANPairLink.currentProtocolVersion)
         let url = try #require(URL(string: link.qrContent))
         let parsed = try #require(LANPairLink(url: url))
-        #expect(parsed.protocolVersion == 4)
-        #expect(link.qrContent.contains("v=4"))
+        #expect(parsed.protocolVersion == 5)
+        #expect(link.qrContent.contains("v=5"))
         #expect(parsed.supportsStagedTransfer)
         #expect(parsed.supportsSettingsTransfer)
         #expect(parsed.supportsSourcesOnlyTransfer)
+        #expect(parsed.supportsStandaloneSettingsTransfer)
     }
 
     @Test("Finish bodies from older iPhones, and unreadable ones, finish without scanning")
@@ -169,5 +170,43 @@ struct LANStagedTransferTests {
                                                   batchIndex: nil, batchCount: nil) == nil)
         #expect(LANReceiveStatus.receivedFraction(receivedBytes: 200, totalBytes: 100,
                                                   batchIndex: nil, batchCount: nil) == 1)
+    }
+
+    @Test("Selective transfer options adapt to TV protocol version and skip snapshot export when unneeded")
+    func selectiveTransferOptionsByProtocolVersion() throws {
+        let v1 = LANPairLink(host: "192.168.1.5", port: 5000, key: key, protocolVersion: 1)
+        let v2 = LANPairLink(host: "192.168.1.5", port: 5000, key: key, protocolVersion: 2)
+        let v4 = LANPairLink(host: "192.168.1.5", port: 5000, key: key, protocolVersion: 4)
+        let v5 = LANPairLink(host: "192.168.1.5", port: 5000, key: key, protocolVersion: 5)
+
+        let sourcesOnly = LANTransferSelection(sources: true, library: false, artwork: false, settings: true)
+        #expect(sourcesOnly.effective(for: v1) == LANTransferSelection(sources: true, library: true, artwork: true, settings: false))
+        #expect(sourcesOnly.effective(for: v2) == LANTransferSelection(sources: true, library: false, artwork: false, settings: false))
+        #expect(sourcesOnly.effective(for: v4) == LANTransferSelection(sources: true, library: false, artwork: false, settings: true))
+        #expect(!sourcesOnly.requiresLibrarySnapshot(for: v5))
+        #expect(sourcesOnly.firstStage == .sources)
+
+        let settingsOnly = LANTransferSelection(sources: false, library: false, artwork: false, settings: true)
+        #expect(!settingsOnly.hasAnySelected(for: v4))
+        #expect(settingsOnly.hasAnySelected(for: v5))
+        #expect(!settingsOnly.requiresLibrarySnapshot(for: v5))
+        #expect(settingsOnly.effective(for: v5).firstStage == .finish)
+
+        let artworkOnly = LANTransferSelection(sources: false, library: false, artwork: true, settings: false)
+        #expect(artworkOnly.hasAnySelected(for: v2))
+        #expect(artworkOnly.requiresLibrarySnapshot(for: v2))
+        #expect(artworkOnly.firstStage == .artwork)
+
+        let none = LANTransferSelection(sources: false, library: false, artwork: false, settings: false)
+        #expect(!none.hasAnySelected(for: v5))
+
+        let settingsBundle = LANSettingsBundle(values: ["k": Data([1, 2, 3])])
+        let finishWithSettings = LANFinishRequest(scanSources: false, settings: settingsBundle)
+        let decodedFinish = LANFinishRequest.decode(try finishWithSettings.jsonData())
+        #expect(decodedFinish.settings == settingsBundle)
+
+        let legacyLibraryJSON = Data(#"{"version":2,"libraryGz":"AQ==","sourcesGz":"AQ=="}"#.utf8)
+        let decodedPayload = try #require(LANSyncPayload.decode(legacyLibraryJSON))
+        #expect(decodedPayload.keepsExistingSources == nil)
     }
 }

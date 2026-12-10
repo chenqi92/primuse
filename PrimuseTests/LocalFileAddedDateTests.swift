@@ -273,4 +273,56 @@ final class LocalFileAddedDateTests: XCTestCase {
         XCTAssertNotEqual(editedStream.revision, originalStream.revision)
         XCTAssertEqual(editedStream.dateAdded, firstScan)
     }
+
+    func testImmediateRescanOfNewLocalSourceDoesNotReparseBareFiles() async throws {
+        let music = temp.appendingPathComponent("Music")
+        try writeMP3("Embedded One", to: music.appendingPathComponent("01 - File One.mp3"), fileDate: oldFileDate)
+        try writeMP3("Embedded Two", to: music.appendingPathComponent("02 - File Two.mp3"), fileDate: oldFileDate)
+        let local = LocalFileSource(sourceID: UUID().uuidString, basePath: music)
+
+        let initial = try await scan(local, at: firstScan)
+        XCTAssertEqual(initial.songs.map(\.title).sorted(), ["File One", "File Two"])
+        XCTAssertTrue(initial.songs.allSatisfy { $0.duration == 0 })
+
+        let followUp = try await scan(local, at: secondScan, existing: initial.songs)
+        XCTAssertTrue(followUp.changed.isEmpty)
+        XCTAssertEqual(followUp.songs.map(\.title).sorted(), ["File One", "File Two"])
+    }
+
+    func testLegacyLocalTitleRepairUpdatesPositiveDurationRowsAndSkipsBareRows() async throws {
+        let music = temp.appendingPathComponent("Music")
+        try writeMP3("Embedded Legacy", to: music.appendingPathComponent("01 - Legacy.mp3"), fileDate: oldFileDate)
+        try writeMP3("Embedded Bare", to: music.appendingPathComponent("02 - Bare.mp3"), fileDate: oldFileDate)
+        let sourceID = UUID().uuidString
+        let local = LocalFileSource(sourceID: sourceID, basePath: music)
+
+        let discovered = try await scan(local, at: firstScan).songs
+        XCTAssertEqual(discovered.count, 2)
+        // Clear the migration marker written by the initial scan to simulate an upgraded pre-v2026_08 source.
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.contains(sourceID) {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        defer {
+            for key in UserDefaults.standard.dictionaryRepresentation().keys where key.contains(sourceID) {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+
+        let seeded = discovered.map { song -> Song in
+            var copy = song
+            if song.filePath.hasSuffix("01 - Legacy.mp3") {
+                copy.duration = 180
+            }
+            return copy
+        }
+
+        let repaired = try await scan(local, at: secondScan, existing: seeded)
+        let byPath = Dictionary(uniqueKeysWithValues: repaired.songs.map { ($0.filePath, $0) })
+        XCTAssertEqual(byPath["/01 - Legacy.mp3"]?.title, "Embedded Legacy")
+        XCTAssertEqual(byPath["/02 - Bare.mp3"]?.title, "Bare")
+        XCTAssertEqual(repaired.changed.map(\.title), ["Embedded Legacy"])
+
+        let afterCompletion = try await scan(local, at: secondScan.addingTimeInterval(1), existing: repaired.songs)
+        XCTAssertTrue(afterCompletion.changed.isEmpty)
+    }
 }

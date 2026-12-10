@@ -173,6 +173,13 @@ struct PlayerBackdropTests {
         #expect(PlayerBackdropSettings.normalizedInterval(13) == 15)
     }
 
+    @Test("The previous image outlives the dissolve that covers it, and the dissolve fits the shortest interval")
+    func dissolveKeepsThePreviousImageLongEnough() {
+        #expect(PlayerBackdropTransitionPolicy.previousFrameLifetimeSeconds > PlayerBackdropTransitionPolicy.dissolveSeconds)
+        #expect(PlayerBackdropTransitionPolicy.previousFrameLifetimeSeconds
+            < TimeInterval(PlayerBackdropSettings.intervalChoices.min() ?? 5))
+    }
+
     @Test("Timed rotation waits for the image being prepared, but not forever")
     func timerHoldsWhilePreparing() {
         #expect(PlayerBackdropTimerPolicy.shouldAdvance(preparingFor: nil))

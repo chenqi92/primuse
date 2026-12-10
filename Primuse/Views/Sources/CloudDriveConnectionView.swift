@@ -481,7 +481,10 @@ struct CloudDriveConnectionView: View {
 
     @ViewBuilder
     private func oauthActionButtons(maxWidth: CGFloat) -> some View {
-        if hasAnotherSourceOfSameProvider {
+        if CloudReauthorizationPolicy.showsAccountChoice(
+            hasAnotherSourceOfSameProvider: hasAnotherSourceOfSameProvider,
+            isReauthorizing: requestReauthorization
+        ) {
             VStack(spacing: 10) {
                 Button {
                     startOAuth(loginIntent: .useSignedInAccount)
@@ -531,14 +534,6 @@ struct CloudDriveConnectionView: View {
         }
     }
 
-    private var googleDriveAccessChangeNotice: some View {
-        GoogleDriveAccessChangeNotice()
-            .frame(maxWidth: 430, alignment: .leading)
-            .padding(.horizontal, 24)
-    }
-
-    // MARK: - Authorizing View
-
     // MARK: - Failed View
 
     private var failedView: some View {
@@ -565,6 +560,11 @@ struct CloudDriveConnectionView: View {
                         }
                     } else if source.type == .drime {
                         pmWithAnimation(.pageSwitch) { step = .needsSetup }
+                    } else if CloudReauthorizationPolicy.showsAccountChoice(
+                        hasAnotherSourceOfSameProvider: hasAnotherSourceOfSameProvider,
+                        isReauthorizing: requestReauthorization
+                    ) {
+                        pmWithAnimation(.pageSwitch) { step = .readyToAuth }
                     } else {
                         startOAuth()
                     }
@@ -613,6 +613,9 @@ struct CloudDriveConnectionView: View {
                         let hasCredentials = try await resolvedCredentials(using: tokenManager) != nil
                         pmWithAnimation(.pageSwitch) { step = hasCredentials ? .readyToAuth : .needsSetup }
                     }
+                } catch let error as CloudDriveError {
+                    errorMessage = credentialMessage(for: error)
+                    pmWithAnimation(.pageSwitch) { step = .failed }
                 } catch {
                     errorMessage = error.localizedDescription
                     pmWithAnimation(.pageSwitch) { step = .failed }
@@ -775,7 +778,7 @@ struct CloudDriveConnectionView: View {
                 try Task.checkCancellation()
                 await sourceManager.refreshConnector(for: source.id, force: true)
                 await linkMountToCloudAccount()
-                try await prepareDirectoryBrowser()
+                try await finishAuthorization()
             } catch {
                 guard pan115AttemptID == attemptID,
                       !OperationCancellationPolicy.isCancellation(error), !Task.isCancelled else { return }
@@ -829,7 +832,7 @@ struct CloudDriveConnectionView: View {
                 _ = try await connector.listFiles(at: "/")
                 await linkMountToCloudAccount()
                 directAccessToken = ""
-                try await prepareDirectoryBrowser()
+                try await finishAuthorization()
             } catch let error as CloudDriveError {
                 errorMessage = credentialMessage(for: error)
                 pmWithAnimation(.pageSwitch) { step = .failed }
@@ -915,7 +918,7 @@ struct CloudDriveConnectionView: View {
                 // duplicates.
                 await linkMountToCloudAccount()
 
-                try await prepareDirectoryBrowser()
+                try await finishAuthorization()
             } catch let error as OAuthError {
                 if case .userCancelled = error {
                     pmWithAnimation(.pageSwitch) { step = .readyToAuth }
@@ -934,28 +937,6 @@ struct CloudDriveConnectionView: View {
     }
 
     // MARK: - Google Drive file picker
-
-    /// 选择器回来、还没存下的一次 Google Drive 授权。
-    private struct PendingGoogleDriveAuthorization {
-        let tokens: CloudTokenManager.Tokens
-        let credentials: CloudTokenManager.AppCredentials
-        let identity: GoogleDriveSource.AccountIdentity
-        let loginIntent: CloudOAuthLoginIntent
-        /// 这个整盘源里不在所选文件中的歌数与总数;nil 表示此刻数不出来。
-        var outsideSongCount: Int?
-        var totalSongCount: Int?
-
-        var migrationMessage: String {
-            guard let outsideSongCount, let totalSongCount else {
-                return String(localized: "gdrive_migration_confirm_message_unknown")
-            }
-            return String(
-                format: String(localized: "gdrive_migration_confirm_message_format"),
-                outsideSongCount,
-                totalSongCount
-            )
-        }
-    }
 
     /// Google Drive 的授权就是选择文件。浏览器回来之前不写任何东西;回来没带文件时什么都不改。
     /// 还在用整盘授权、而且有歌会因此用不了的源,先说清有几首、再问要不要继续。
@@ -1133,8 +1114,22 @@ struct CloudDriveConnectionView: View {
         plog("☁️ Google Drive files chosen: mount=\(source.id) account=\(accountID) kept=\(link != .adoptIncoming) accountChanged=\(accountChanged) uid=\(pending.identity.uid) picked=\(pickedCount) wasLegacy=\(current.googleDriveAccessMode != .pickedFiles)")
 
         await sourceManager.refreshConnector(for: source.id, force: true)
+        SourceAuthAlert.clear(sourceID: source.id)
         onFilesPicked?()
         dismiss()
+    }
+
+    private func finishAuthorization() async throws {
+        SourceAuthAlert.clear(sourceID: source.id)
+        switch CloudReauthorizationPolicy.postAuthorizationAction(
+            isReauthorizing: requestReauthorization,
+            usesExternalFilePicker: source.type.usesExternalFilePicker
+        ) {
+        case .dismiss:
+            dismiss()
+        case .browseDirectories:
+            try await prepareDirectoryBrowser()
+        }
     }
 
     private func prepareDirectoryBrowser() async throws {

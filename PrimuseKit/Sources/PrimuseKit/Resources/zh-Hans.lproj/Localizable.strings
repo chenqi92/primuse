@@ -383,6 +383,7 @@
 "send_to_tv_error_library_too_large" = "曲库有 %lld 首歌，超出了整库发送的上限，曲库没有发送。可以在 Apple TV 上直接扫描音乐源来建立曲库。";
 "send_to_tv_sources_only_note" = "曲库有 %lld 首歌，超出了整库发送的上限，曲库没有发送。Apple TV 会自己扫描音乐源来建立曲库，进度可以在 Apple TV 的音乐源页查看。";
 "send_to_tv_error_cloud_conflict" = "另一台设备修改了 CloudKit 曲库记录，重试后仍然冲突。";
+"send_to_tv_error_cloud_quota" = "iCloud 存储空间已满，无法通过 iCloud 推送。请清理 iCloud 空间，或在 Apple TV 音乐源页面扫码直传。";
 "send_to_tv_error_cloud_upload" = "CloudKit 曲库上传失败：%@";
 "send_to_tv_error_cloud_schema" = "此版本的 iCloud 传输通道尚未启用（服务端缺少「%@」），重试无效。请改用 Apple TV 音乐源页面的扫码直传。";
 "icloud_cloud_schema_missing" = "iCloud 正式环境缺少服务端架构「%@」，重试无法修复。请联系开发者完成 CloudKit 架构部署。";
@@ -941,6 +942,7 @@
 "send_to_tv_step_sources" = "音乐源和登录信息";
 "send_to_tv_step_library" = "曲库";
 "send_to_tv_step_artwork" = "封面";
+"send_to_tv_step_settings" = "设置";
 "send_to_tv_step_everything" = "曲库、音乐源和登录信息";
 "send_to_tv_progress_waiting" = "等待中";
 "send_to_tv_progress_done" = "已完成";

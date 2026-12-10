@@ -53,7 +53,7 @@ struct PlaylistDetailView: View {
     @State private var showExportFormats = false
     @State private var pendingOfflineRemoval: PlaylistOfflineRemoval?
     @State private var showsNoOfflineDownloads = false
-    @State private var songOrderDraft: PlaylistSongOrderDraft?
+    @State var songOrderDraft: PlaylistSongOrderDraft?
     @State private var pendingPlaylistRemoval: PlaylistRemovalRequest?
     /// 置顶、刮削开始 / 取消 / 完成的那一句提示。跟着这一页走，页面在弹出层里也看得见。
     @State private var feedbackToasts = PMToastPresenter()
@@ -67,7 +67,7 @@ struct PlaylistDetailView: View {
     @State private var songLocation = SongListLocation()
     @State private var sortedSongsCache = PlaylistSortedSongsCache()
     /// nil = 尚未选择；空串 = 用户选择了歌单顺序，不能用默认排序覆盖。
-    @AppStorage private var displaySortRawValue: String?
+    @AppStorage var displaySortRawValue: String?
     /// 收藏的顺序就是收藏歌单的账：头部那颗心看它。
     @AppStorage(LibraryPinStorage.defaultsKey) private var favoritesRawValue = ""
     @State private var serverMediaShareTarget: ServerMediaShareTarget?
@@ -103,18 +103,18 @@ struct PlaylistDetailView: View {
     }
 
     /// Subsonic 系服务器上的歌单: 拖动排序、置顶写回服务器(#449)。
-    private var reorderSource: MusicSource? {
+    var reorderSource: MusicSource? {
         allowsManualMembership ? nil : ServerPlaylistReorderService.source(for: playlist.id, sourcesStore: sourcesStore)
     }
 
     /// 能拖动排序、置顶: 用户歌单在本机改, 服务器歌单写回服务器。
-    private var allowsReordering: Bool {
+    var allowsReordering: Bool {
         allowsManualMembership || reorderSource != nil
     }
 
     /// 服务器歌单换先后: 本机先按新先后显示, 写服务器没成就换回来并说明原因。返回有没有开始写。
     @discardableResult
-    private func reorderOnServer(_ listedOrder: [String]) -> Bool {
+    func reorderOnServer(_ listedOrder: [String]) -> Bool {
         guard let request = ServerPlaylistReorderService.begin(
             playlistID: playlist.id, listedOrder: listedOrder, library: library, sourcesStore: sourcesStore
         ) else { return false }
@@ -149,7 +149,7 @@ struct PlaylistDetailView: View {
         }
     }
 
-    private var currentPlaylist: Playlist? {
+    var currentPlaylist: Playlist? {
         library.playlist(id: playlist.id)
     }
 
@@ -158,7 +158,7 @@ struct PlaylistDetailView: View {
         library.playlistSongs(playlist.id)
     }
 
-    private var isReorderingSongs: Bool { songOrderDraft != nil }
+    var isReorderingSongs: Bool { songOrderDraft != nil }
 
     private var reorderEntries: [MusicLibrary.PlaylistEntry] {
         guard let songOrderDraft else { return [] }
@@ -176,20 +176,6 @@ struct PlaylistDetailView: View {
         selection.deactivate()
         songLocation.cancel()
         songOrderDraft = PlaylistSongOrderDraft(entries.map(\.id))
-    }
-
-    private func finishSongReordering() {
-        defer { songOrderDraft = nil }
-        guard let songOrderDraft, let currentPlaylist,
-              let order = songOrderDraft.changedOrder(
-                availableIDs: Set(library.entries(forPlaylist: playlist.id).map(\.id))
-              ) else { return }
-        if currentPlaylist.allowsManualSongMembership {
-            library.reorderPlaylistSongs(playlistID: playlist.id, listedOrder: order)
-        } else if reorderSource == nil || !reorderOnServer(order) {
-            return
-        }
-        displaySortRawValue = ""
     }
 
     private func moveDraftEntries(from offsets: IndexSet, to destination: Int) {
@@ -254,11 +240,11 @@ struct PlaylistDetailView: View {
         return songs.map { MusicLibrary.PlaylistEntry.song($0) } + pending
     }
 
-    private var findQuery: LibraryFindPolicy.Query? {
+    var findQuery: LibraryFindPolicy.Query? {
         LibraryFindPolicy.query(findText)
     }
 
-    private var effectiveOfflineOnly: Bool {
+    var effectiveOfflineOnly: Bool {
         showsOfflineOnly || sourceManager.isGlobalOfflineMode
     }
 
@@ -282,7 +268,7 @@ struct PlaylistDetailView: View {
     }
 
     /// 列表里的行: 在歌单里找歌或开启离线筛选时只留命中的, 顺序不变。
-    private var displayEntries: [MusicLibrary.PlaylistEntry] {
+    var displayEntries: [MusicLibrary.PlaylistEntry] {
         var entries = orderedEntries
         if effectiveOfflineOnly, let ids = offlineSongIDs {
             entries = entries.filter { entry in
@@ -330,7 +316,7 @@ struct PlaylistDetailView: View {
     }
 
     /// nil = 保持歌单自己的顺序。
-    private var displaySortOrder: LibrarySongSortOrder? {
+    var displaySortOrder: LibrarySongSortOrder? {
         PlaylistSongSortOrderPreference.resolve(
             displaySortRawValue,
             isLikedSongs: playlist.id == MusicLibrary.likedSongsPlaylistID
@@ -779,7 +765,15 @@ struct PlaylistDetailView: View {
             } else {
                 let locate = locateCurrentButton
                 let locateTarget = locate.targetID(player: player, library: library)
-                PMCollapsibleToolbar(actionCount: locateTarget == nil ? 3 : 4, pinned: { locate }) {
+                PMCollapsibleToolbar(
+                    actionCount: locateTarget == nil ? 3 : 4,
+                    showsPinned: locateTarget != nil,
+                    pinned: {
+                        if let locateTarget {
+                            locate.toolbarButton(target: locateTarget, filteredTarget: $filteredLocationTarget)
+                        }
+                    }
+                ) {
                     Button {
                         pmWithAnimation(.control) { isFindPresented = true }
                     } label: {
@@ -2036,6 +2030,7 @@ struct PlaylistDetailView: View {
                         .frame(height: CGFloat(table.offsets.top(of: window.lowerBound)))
                         .accessibilityHidden(true)
 
+                    let dragReorder = allowsDragReorder
                     ForEach(table.rows[window]) { row in
                         Group {
                             switch row.entry {
@@ -2055,6 +2050,7 @@ struct PlaylistDetailView: View {
                                         orderedIDs: { selectableSongIDs },
                                         defaultAction: { playSong(song) }
                                     )
+                                    .modifier(MacPlaylistRowReorderDrop(isEnabled: dragReorder) { dropReorder($0, onto: song.id, after: $1) })
                                     .contextMenu {
                                         // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
                                         SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
@@ -2114,11 +2110,10 @@ struct PlaylistDetailView: View {
             : nil
         return HStack(spacing: 12) {
             MacPlaylistSelectionIndexCell(
-                index: index,
-                isPinned: isPinned == true,
-                isCurrent: isCurrent,
-                isSelectionActive: selection.isActive,
-                membership: selection.membership(for: song.id)
+                index: index, isPinned: isPinned == true,
+                isCurrent: isCurrent, isSelectionActive: selection.isActive,
+                membership: selection.membership(for: song.id),
+                onPlay: { playSong(song) }
             )
             .frame(
                 width: indexColumnWidth,
@@ -2144,7 +2139,7 @@ struct PlaylistDetailView: View {
         .padding(.vertical, 6)
         .frame(minHeight: 44)
         .macSongScrollingRowSurface(selected: isCurrent)
-        .onTapGesture { playSong(song) }
+        .onTapGesture { selection.performRowPrimaryAction(songID: song.id, orderedIDs: { selectableSongIDs }) { playSong(song) } }
         .accessibilityElement(children: .combine)
     }
 
@@ -2191,11 +2186,8 @@ struct PlaylistDetailView: View {
                 macSongAction = SongRowActionRequest(song: library.song(id: song.id) ?? latest, action: action)
             }
 
-            Button {
+            MacPlaylistQuickAddMenuContent(song: latest) {
                 macSongAction = SongRowActionRequest(song: latest, action: .addToPlaylist)
-            } label: {
-                Label(String(localized: "add_to_playlist"), systemImage: "text.badge.plus")
-                    .labelStyle(.titleAndIcon)
             }
 
             Button {
@@ -2274,11 +2266,12 @@ struct PlaylistDetailView: View {
         let isCurrent: Bool
         let isSelectionActive: Bool
         let membership: SongSelectionMembership
+        var onPlay: (() -> Void)?
 
         var body: some View {
             // 过渡自带曲线, 并且只在这一格里做 —— 进出多选态时整张表的每一行
-            // 都会经过这里, 不能靠外层包一次事务来驱动。
-            ZStack {
+            // 都会经过这里, 不能靠外层包一次事务来驱动。悬停时换成播放键见 `MacSongRowPlayButtonSlot`。
+            MacSongRowPlayButtonSlot(isSelectionActive: isSelectionActive, onPlay: onPlay) {
                 if isSelectionActive {
                     SongSelectionCheckmark(isSelected: membership.isSelected)
                         .pmFadeTransition(motion: .list)

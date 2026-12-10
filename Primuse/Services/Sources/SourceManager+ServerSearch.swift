@@ -24,7 +24,9 @@ extension RoutedTingReaderConnector: RoutedServerSongPathForwarding {}
 extension RoutedSongloftConnector: RoutedServerSongPathForwarding {}
 extension RoutedSynologyAudioStationConnector: RoutedServerSongPathForwarding {}
 
-extension RoutedSubsonicConnector: ServerAlbumSearchingConnector {
+protocol RoutedServerAlbumSearchingForwarding: RoutedConnectorProxy, ServerAlbumSearchingConnector {}
+
+extension RoutedServerAlbumSearchingForwarding {
     func searchServerCatalog(
         query: String,
         songLimit: Int,
@@ -55,6 +57,9 @@ extension RoutedSubsonicConnector: ServerAlbumSearchingConnector {
         }
     }
 }
+
+extension RoutedSubsonicConnector: RoutedServerAlbumSearchingForwarding {}
+extension RoutedMediaServerConnector: RoutedServerAlbumSearchingForwarding {}
 
 struct ResolvedServerCueTrackWindow: Sendable, Equatable {
     let songID: String

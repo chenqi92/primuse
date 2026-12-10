@@ -75,8 +75,8 @@ enum PMColor {
     @MainActor
     static var brand: Color { MacUIPreferences.shared.brandColor }
 
-    // 行 hover (selected 由 modifier 用 accent 拼)
     static let rowHover = dyn(dark: Color.white.opacity(0.07), light: Color.black.opacity(0.05))
+    static let rowSelected = dyn(dark: Color.white.opacity(0.14), light: Color.black.opacity(0.09))
 
     // 玻璃按钮态
     static let glassBtn      = dyn(dark: Color.white.opacity(0.12), light: Color.black.opacity(0.06))

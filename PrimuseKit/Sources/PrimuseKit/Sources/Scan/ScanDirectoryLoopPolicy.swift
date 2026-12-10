@@ -37,8 +37,14 @@ public enum ScanSystemFolderPolicy {
         SourceFileBrowserPolicy.isSystemFolderName(folderName)
     }
 
+    /// macOS 在 SMB/NAS 共享上写入的 AppleDouble 资源叉文件（`._Track.flac`）不是音频数据；
+    /// 同步到网盘或直接扫描共享时若按扩展名入库，会多出无法播放的假曲目。
+    public static func skipsFile(fileName: String) -> Bool {
+        fileName.hasPrefix("._")
+    }
+
     /// 系统文件夹名的头一个字符（不分大小写）。整库逐条看路径时先比它，省得每一段都转小写。
-    private static let leadingCharacters: Set<Character> = ["@", "#", "$", "s", "S", "l", "L"]
+    private static let leadingCharacters: Set<Character> = [".", "@", "#", "$", "s", "S", "l", "L"]
 
     /// 这条路径经过的系统文件夹（不算最后一段本身），各自的路径按原样截出来，从外到里。没有时为空。
     public static func enclosingSystemFolders(ofPath path: String) -> [String] {

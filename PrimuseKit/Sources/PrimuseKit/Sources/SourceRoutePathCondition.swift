@@ -482,6 +482,52 @@ public struct SourceNetworkPathStabilizer: Sendable {
     }
 }
 
+/// Runs `SourceNetworkPathStabilizer` on a serial `DispatchQueue` for `NWPathMonitor` observers.
+public final class SourceQueuedPathStabilizer: @unchecked Sendable {
+    private let queue: DispatchQueue
+    private var stabilizer = SourceNetworkPathStabilizer()
+    private var latestCondition: SourceRoutePathCondition = .unknown
+    private var cooldownWorkItem: DispatchWorkItem?
+    private let onPublish: @Sendable (SourceNetworkPathFingerprint, SourceRoutePathCondition) -> Void
+
+    public init(
+        queue: DispatchQueue,
+        onPublish: @escaping @Sendable (SourceNetworkPathFingerprint, SourceRoutePathCondition) -> Void
+    ) {
+        self.queue = queue
+        self.onPublish = onPublish
+    }
+
+    public func observe(fingerprint: SourceNetworkPathFingerprint, condition: SourceRoutePathCondition) {
+        latestCondition = condition
+        switch stabilizer.observe(fingerprint) {
+        case .none:
+            break
+        case .publishImmediately(_, let token, let seconds):
+            cooldownWorkItem?.cancel()
+            cooldownWorkItem = nil
+            onPublish(fingerprint, condition)
+            if let token, seconds > 0 { arm(token: token, seconds: seconds) }
+        }
+    }
+
+    private func arm(token: UInt64, seconds: TimeInterval) {
+        cooldownWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            switch self.stabilizer.finishCooldown(token: token) {
+            case .settled:
+                self.cooldownWorkItem = nil
+            case .publishTrailing(let committed, let nextToken, let nextSeconds):
+                self.onPublish(committed, self.latestCondition)
+                self.arm(token: nextToken, seconds: nextSeconds)
+            }
+        }
+        cooldownWorkItem = item
+        queue.asyncAfter(deadline: .now() + seconds, execute: item)
+    }
+}
+
 public extension SourceRoutePathCondition {
     init(
         path: NWPath,
@@ -568,6 +614,22 @@ public enum SourceRouteFailureReason: String, Sendable, Equatable {
 }
 
 public extension SourceNetworkPathFingerprint {
+    /// Stable identity of the active L3 route for tunnel pools and route memories.
+    /// Omits `isExpensive` and `isConstrained` so a brief iOS Wi-Fi Assist or Low
+    /// Data Mode toggle on the same interface, IP and gateway does not tear down tunnels.
+    var routeSignature: String {
+        let used = usedInterfaceTypes.map(Self.typeName).sorted().joined(separator: ",")
+        let ipv4 = localIPv4Addresses.sorted().map { String($0, radix: 16) }.joined(separator: ",")
+        return [
+            status,
+            used,
+            interfaces.joined(separator: ","),
+            gateways.joined(separator: ","),
+            "\(supportsIPv4),\(supportsIPv6),\(supportsDNS)",
+            ipv4,
+        ].joined(separator: "|")
+    }
+
     /// Retains only interfaces that hold a routable L3 IPv4/IPv6 address in `getifaddrs`,
     /// avoiding interface-name blacklists while preserving split-tunnel third-party
     /// extensions (`NEPacketTunnelProvider` / `DriverKit`) even when the default route
@@ -587,6 +649,65 @@ public extension SourceNetworkPathFingerprint {
         }
     }
 
+    /// Masks standby cellular radio wakeups while Wi-Fi or Ethernet owns the path.
+    /// On an IPv4-only WLAN, iOS periodically wakes `pdp_ip*` IPv6 in standby, which
+    /// otherwise flips `gateways` (`1 <-> 2`) and `supportsIPv6` (`false <-> true`) every
+    /// few seconds without changing the active WLAN route.
+    static func activeRouteProjection(
+        availableInterfaces: [(type: NWInterface.InterfaceType, name: String)],
+        usedInterfaceTypes: Set<NWInterface.InterfaceType>,
+        gateways: [String],
+        supportsIPv6: Bool,
+        interfaceAddresses: [String: SourceInterfaceAddressSummary]
+    ) -> (
+        interfaces: [(type: NWInterface.InterfaceType, name: String)],
+        gateways: [String],
+        supportsIPv6: Bool,
+        localIPv4Addresses: Set<UInt32>
+    ) {
+        let ignoresStandbyCellular = !usedInterfaceTypes.contains(.cellular)
+            && (usedInterfaceTypes.contains(.wifi) || usedInterfaceTypes.contains(.wiredEthernet))
+        let standbyCellularNames: Set<String> = ignoresStandbyCellular
+            ? Set(availableInterfaces.filter { $0.type == .cellular }.map(\.name))
+            : []
+        let activeInterfaces = ignoresStandbyCellular
+            ? availableInterfaces.filter { $0.type != .cellular }
+            : availableInterfaces
+        let ipv4Set = Set(
+            activeInterfaces.flatMap { interfaceAddresses[$0.name]?.routableIPv4Addresses ?? [] }
+        )
+        guard ignoresStandbyCellular else {
+            return (activeInterfaces, gateways, supportsIPv6, ipv4Set)
+        }
+        let activeHasIPv6: Bool = if interfaceAddresses.isEmpty {
+            supportsIPv6
+        } else {
+            activeInterfaces.contains { entry in
+                guard let summary = interfaceAddresses[entry.name], summary.isUp, summary.isRunning else {
+                    return false
+                }
+                return summary.hasGlobalIPv6 || summary.hasUniqueLocalIPv6
+            }
+        }
+        let effectiveSupportsIPv6 = supportsIPv6 && activeHasIPv6
+        let filteredGateways = gateways.filter { gateway in
+            if standbyCellularNames.contains(where: { gateway.contains("%\($0)") }) {
+                return false
+            }
+            if !effectiveSupportsIPv6, Self.isIPv6GatewayDescription(gateway) {
+                return false
+            }
+            return true
+        }
+        return (activeInterfaces, filteredGateways, effectiveSupportsIPv6, ipv4Set)
+    }
+
+    private static func isIPv6GatewayDescription(_ gateway: String) -> Bool {
+        if gateway.hasPrefix("[") { return true }
+        let colons = gateway.utf8.filter { $0 == UInt8(ascii: ":") }.count
+        return colons >= 2
+    }
+
     init(
         path: NWPath,
         interfaceAddresses: [String: SourceInterfaceAddressSummary] = SourceInterfaceAddressSummary.currentInterfaces()
@@ -598,24 +719,29 @@ public extension SourceNetworkPathFingerprint {
         case .requiresConnection: status = "requiresConnection"
         @unknown default: status = "unknown"
         }
-        let ipv4Set = Set(
-            path.availableInterfaces.flatMap { interfaceAddresses[$0.name]?.routableIPv4Addresses ?? [] }
+        let usedTypes = Set([NWInterface.InterfaceType.wifi, .wiredEthernet, .cellular, .other, .loopback]
+            .filter(path.usesInterfaceType))
+        let projection = Self.activeRouteProjection(
+            availableInterfaces: path.availableInterfaces.map { ($0.type, $0.name) },
+            usedInterfaceTypes: usedTypes,
+            gateways: path.gateways.map { "\($0)" },
+            supportsIPv6: path.supportsIPv6,
+            interfaceAddresses: interfaceAddresses
         )
         self.init(
             status: status,
             interfaces: Self.routableInterfaces(
-                path.availableInterfaces.map { (Self.typeName($0.type), $0.name) },
+                projection.interfaces.map { (Self.typeName($0.type), $0.name) },
                 interfaceAddresses: interfaceAddresses
             ),
-            gateways: path.gateways.map { "\($0)" },
+            gateways: projection.gateways,
             supportsIPv4: path.supportsIPv4,
-            supportsIPv6: path.supportsIPv6,
+            supportsIPv6: projection.supportsIPv6,
             isExpensive: path.isExpensive,
             isConstrained: path.isConstrained,
-            usedInterfaceTypes: Set([NWInterface.InterfaceType.wifi, .wiredEthernet, .cellular, .other, .loopback]
-                .filter(path.usesInterfaceType)),
+            usedInterfaceTypes: usedTypes,
             supportsDNS: path.supportsDNS,
-            localIPv4Addresses: ipv4Set
+            localIPv4Addresses: projection.localIPv4Addresses
         )
     }
 

@@ -160,6 +160,32 @@ public enum SourceScanContentScopePolicy {
         return contentFields(of: previous) == contentFields(of: current)
     }
 
+    /// 编辑只换了走哪条线路(手点卡片上的线路)、名称或扫描回写的计数与时间, 各条地址一字未动:
+    /// 连的必然是同一台服务器。扫描检查点与分页暂存只在这种编辑之后接着用 —— 改了地址可能是
+    /// 换了一台服务器, 半截暂存不能拼到另一份曲库上(同步状态按更宽的 `contentUnchanged` 留)。
+    public static func onlyRouteChoiceChanged(previous: MusicSource, current: MusicSource) -> Bool {
+        guard previous.id == current.id, !previous.isDeleted, !current.isDeleted else { return false }
+        return routeChoiceFields(of: previous) == routeChoiceFields(of: current)
+    }
+
+    private static func routeChoiceFields(of source: MusicSource) -> MusicSource {
+        var fields = source
+        fields.name = ""
+        fields.lastScannedAt = nil
+        fields.songCount = 0
+        fields.modifiedAt = .distantPast
+        fields.scannedDirectoryDisplayNames = [:]
+        if fields.connectionConfiguration != nil {
+            // 选中的线路会投影到旧版的主机、端口、TLS 与路径前缀字段; 地址本身在配置里比。
+            fields.connectionConfiguration?.selectedRoute = nil
+            fields.host = nil
+            fields.port = nil
+            fields.useSsl = false
+            if source.type.supportsEndpointSpecificPath { fields.basePath = nil }
+        }
+        return fields
+    }
+
     private static func contentFields(of source: MusicSource) -> MusicSource {
         var fields = source
         if source.type.supportsEndpointSpecificPath {

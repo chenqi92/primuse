@@ -13,32 +13,48 @@ struct NowPlayingCarouselExploreFace: View {
     let onShowAllSimilar: () -> Void
 
     @Environment(AudioPlayerService.self) private var player
+    @Environment(MusicLibrary.self) private var library
+    @State private var resolvedSongLinks = NowPlayingResolvedSongLinks()
 
     var body: some View {
-        if player.currentSong == nil {
-            NowPlayingCarouselEmptyNote(
-                symbol: "music.note",
-                title: "player_carousel_nothing_playing",
-                message: nil,
-                appearance: appearance
-            )
-            .frame(maxHeight: .infinity)
-        } else {
-            NowPlayingCarouselCardStack {
-                ForEach(context.cards) { card in
-                    cardView(card)
+        Group {
+            if player.currentSong == nil {
+                NowPlayingCarouselEmptyNote(
+                    symbol: "music.note",
+                    title: "player_carousel_nothing_playing",
+                    message: nil,
+                    appearance: appearance
+                )
+                .frame(maxHeight: .infinity)
+            } else {
+                NowPlayingCarouselCardStack {
+                    ForEach(context.cards) { card in
+                        cardView(card)
+                    }
                 }
             }
         }
+        .nowPlayingResolvedSongLinks($resolvedSongLinks, song: player.currentSong, in: library)
     }
 
     @ViewBuilder
     private func cardView(_ card: NowPlayingCarouselCard) -> some View {
         switch card {
         case .album:
-            NowPlayingCarouselAlbumCard(appearance: appearance, onOpenAlbum: onOpenAlbum)
+            NowPlayingCarouselAlbumCard(
+                isSettled: context.isSettled,
+                resolvedLinks: resolvedSongLinks,
+                appearance: appearance,
+                onOpenAlbum: onOpenAlbum
+            )
         case .artist:
-            NowPlayingCarouselArtistCard(appearance: appearance, onOpenAlbum: onOpenAlbum, onOpenArtist: onOpenArtist)
+            NowPlayingCarouselArtistCard(
+                isSettled: context.isSettled,
+                resolvedLinks: resolvedSongLinks,
+                appearance: appearance,
+                onOpenAlbum: onOpenAlbum,
+                onOpenArtist: onOpenArtist
+            )
         case .similarSongs:
             NowPlayingCarouselSimilarCard(
                 isSettled: context.isSettled,
@@ -92,40 +108,59 @@ private func carouselInsightSummary(for subject: LibraryInsightSubject, in libra
     return summary.isEmpty ? nil : summary
 }
 
+private struct NowPlayingCarouselInsightImportKey: Equatable {
+    let taskKey: LibraryInsightWriteback.ImportTaskKey?
+    let isSettled: Bool
+}
+
 // MARK: - 专辑
 
 /// 专辑卡:封面、专辑名、年份,下面是曲目,正在放的那首高亮。点曲目从这首开始放整张;点卡头整屏打开专辑。
 private struct NowPlayingCarouselAlbumCard: View {
+    let isSettled: Bool
+    let resolvedLinks: NowPlayingResolvedSongLinks
     let appearance: NowPlayingAppearance
     let onOpenAlbum: (Album) -> Void
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(MusicLibrary.self) private var library
+    @Environment(SourceManager.self) private var sourceManager: SourceManager?
+    @Environment(SourcesStore.self) private var sourcesStore: SourcesStore?
     /// 横滑从这一面的按钮上起手时,松手那一下不算点(见 `NowPlayingCarouselTapGuard`)。
     @Environment(\.nowPlayingCarouselTapGuard) private var tapGuard
     @State private var showsAllTracks = false
+    @State private var remoteCompletion: AppleMusicAlbumCompletion?
 
     /// 曲目多时先列这么多首(以正在放的那首为中心),其余点「全部」展开。
     private static let collapsedTrackCount = 8
 
     var body: some View {
         let song = player.currentSong
-        let album = song.flatMap {
-            library.linkedAlbum(for: $0) ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: $0)
-        }
+        let identity = NowPlayingSongLinkIdentity(song: song)
+        let isResolvingAlbum = library.catalogHost != nil && identity != nil && resolvedLinks.identity != identity
+        let linked = library.catalogHost == nil
+            ? song.flatMap { library.linkedAlbum(for: $0) }
+            : (resolvedLinks.identity == identity ? resolvedLinks.album : nil)
+        let album = linked ?? song.flatMap { CatalogAlbumNavigation.fallbackCatalogAlbum(for: $0, in: library, sources: sourcesStore?.sources) }
         // 曲目在主线程外读(`CatalogSongsReader`):正在播放页常开着,body 里同步读会在主线程上排目录的读连接。
         CatalogSongsReader(group: album.map { .album($0.id) }) { tracks in
-            card(song: song, album: album, tracks: tracks)
+            let displayedTracks = remoteCompletion?.songs ?? tracks
+            card(song: song, album: album, tracks: displayedTracks, localTracks: tracks, isResolvingAlbum: isResolvingAlbum)
         }
     }
 
-    private func card(song: Song?, album: Album?, tracks: [Song]) -> some View {
-        NowPlayingCarouselCardContainer(card: .album, appearance: appearance, contentPadding: false) {
+    private func card(song: Song?, album: Album?, tracks: [Song], localTracks: [Song], isResolvingAlbum: Bool) -> some View {
+        let subject = album.map { LibraryInsightBatchItem.album($0).subject }
+        let importKey = NowPlayingCarouselInsightImportKey(
+            taskKey: subject.map { LibraryInsightWriteback.importTaskKey(for: $0, store: .shared, songs: tracks) },
+            isSettled: isSettled
+        )
+        return NowPlayingCarouselCardContainer(card: .album, appearance: appearance, contentPadding: false) {
             if let album {
                 VStack(alignment: .leading, spacing: 10) {
                     header(album, trackCount: tracks.count)
                         .padding(.horizontal, 16)
-                    if let summary = carouselInsightSummary(for: LibraryInsightBatchItem.album(album).subject, in: library) {
+                    if let subject, let summary = carouselInsightSummary(for: subject, in: library) {
                         NowPlayingCarouselInsightExcerpt(text: summary, appearance: appearance)
                             .padding(.horizontal, 16)
                     }
@@ -133,6 +168,9 @@ private struct NowPlayingCarouselAlbumCard: View {
                         trackList(tracks, currentID: song?.id)
                     }
                 }
+            } else if isResolvingAlbum {
+                NowPlayingCarouselLoadingRows(appearance: appearance)
+                    .padding(.horizontal, 16)
             } else {
                 NowPlayingCarouselEmptyNote(
                     symbol: "square.stack",
@@ -141,6 +179,31 @@ private struct NowPlayingCarouselAlbumCard: View {
                     appearance: appearance
                 )
             }
+        }
+        .task(id: "\(album?.id ?? "")|\(localTracks.map(\.id).joined(separator: ","))|\(isSettled)") {
+            guard isSettled, let album else {
+                if album == nil { remoteCompletion = nil }
+                return
+            }
+            let outcome = await ServerAlbumCompletionService.loadAlbumCompletion(
+                album: album,
+                librarySongs: localTracks,
+                currentPlayingSong: song,
+                library: library,
+                sources: (sourcesStore ?? AppServices.shared.sourcesStore).sources,
+                sourceManager: sourceManager ?? AppServices.shared.sourceManager
+            )
+            if !Task.isCancelled { remoteCompletion = outcome.completion }
+        }
+        .task(id: importKey) {
+            guard isSettled, let subject, LibraryInsightStore.isIntroducible(subject) else { return }
+            await LibraryInsightWriteback.importIfAvailable(
+                subject: subject,
+                songs: tracks,
+                library: library,
+                sourceManager: sourceManager ?? AppServices.shared.sourceManager,
+                sourcesStore: sourcesStore ?? AppServices.shared.sourcesStore
+            )
         }
     }
 
@@ -252,12 +315,16 @@ private struct NowPlayingCarouselAlbumCard: View {
 
 /// 艺人卡:照片、名字,这位艺人在曲库里的其他专辑(横着滑)和几首别的歌。点卡头去艺人页。
 private struct NowPlayingCarouselArtistCard: View {
+    let isSettled: Bool
+    let resolvedLinks: NowPlayingResolvedSongLinks
     let appearance: NowPlayingAppearance
     let onOpenAlbum: (Album) -> Void
     let onOpenArtist: (Artist) -> Void
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(MusicLibrary.self) private var library
+    @Environment(SourceManager.self) private var sourceManager: SourceManager?
+    @Environment(SourcesStore.self) private var sourcesStore: SourcesStore?
     @Environment(\.nowPlayingCarouselTapGuard) private var tapGuard
 
     private static let albumLimit = 12
@@ -265,20 +332,29 @@ private struct NowPlayingCarouselArtistCard: View {
 
     var body: some View {
         let song = player.currentSong
-        let artist = song.flatMap { library.linkedArtists(for: $0).first }
+        let identity = NowPlayingSongLinkIdentity(song: song)
+        let isResolvingArtist = library.catalogHost != nil && identity != nil && resolvedLinks.identity != identity
+        let artist = library.catalogHost == nil
+            ? song.flatMap { library.linkedArtists(for: $0).first }
+            : (resolvedLinks.identity == identity ? resolvedLinks.artists.first : nil)
         CatalogSongsReader(group: artist.map { .artist($0.id) }) { songs in
-            card(song: song, artist: artist, songs: songs)
+            card(song: song, artist: artist, songs: songs, isResolvingArtist: isResolvingArtist)
         }
     }
 
-    private func card(song: Song?, artist: Artist?, songs: [Song]) -> some View {
-        NowPlayingCarouselCardContainer(card: .artist, appearance: appearance, contentPadding: false) {
+    private func card(song: Song?, artist: Artist?, songs: [Song], isResolvingArtist: Bool) -> some View {
+        let subject = artist.map { LibraryInsightBatchItem.artist($0).subject }
+        let importKey = NowPlayingCarouselInsightImportKey(
+            taskKey: subject.map { LibraryInsightWriteback.importTaskKey(for: $0, store: .shared, songs: songs) },
+            isSettled: isSettled
+        )
+        return NowPlayingCarouselCardContainer(card: .artist, appearance: appearance, contentPadding: false) {
             if let artist, let song {
                 let catalog = Self.catalog(of: artist, excluding: song, songs: songs, in: library)
                 VStack(alignment: .leading, spacing: 12) {
                     header(artist, catalog: catalog)
                         .padding(.horizontal, 16)
-                    if let summary = carouselInsightSummary(for: LibraryInsightBatchItem.artist(artist).subject, in: library) {
+                    if let subject, let summary = carouselInsightSummary(for: subject, in: library) {
                         NowPlayingCarouselInsightExcerpt(text: summary, appearance: appearance)
                             .padding(.horizontal, 16)
                     }
@@ -303,6 +379,9 @@ private struct NowPlayingCarouselArtistCard: View {
                         }
                     }
                 }
+            } else if isResolvingArtist {
+                NowPlayingCarouselLoadingRows(appearance: appearance)
+                    .padding(.horizontal, 16)
             } else {
                 NowPlayingCarouselEmptyNote(
                     symbol: "music.mic",
@@ -311,6 +390,16 @@ private struct NowPlayingCarouselArtistCard: View {
                     appearance: appearance
                 )
             }
+        }
+        .task(id: importKey) {
+            guard isSettled, let subject, LibraryInsightStore.isIntroducible(subject) else { return }
+            await LibraryInsightWriteback.importIfAvailable(
+                subject: subject,
+                songs: songs,
+                library: library,
+                sourceManager: sourceManager ?? AppServices.shared.sourceManager,
+                sourcesStore: sourcesStore ?? AppServices.shared.sourcesStore
+            )
         }
     }
 

@@ -753,7 +753,7 @@ final class SettingsInfoButtonUITests: XCTestCase {
         attach(app, "comment-services-after-delete")
     }
 
-    private func waitForNonExistence(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+    func waitForNonExistence(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
         let predicate = NSPredicate(format: "exists == false")
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
     }
@@ -775,7 +775,7 @@ final class SettingsInfoButtonUITests: XCTestCase {
         return app
     }
 
-    private func attach(_ app: XCUIApplication, _ name: String) {
+    func attach(_ app: XCUIApplication, _ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways

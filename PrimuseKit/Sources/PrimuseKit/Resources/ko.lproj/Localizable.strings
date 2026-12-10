@@ -386,6 +386,7 @@
 "send_to_tv_error_library_too_large" = "보관함에 노래가 %lld곡 있어 한 번에 보낼 수 있는 한도를 넘었으므로 보내지 않았습니다. Apple TV에서 음악 소스를 직접 스캔하면 보관함을 만들 수 있습니다.";
 "send_to_tv_sources_only_note" = "보관함에 노래가 %lld곡 있어 한 번에 보낼 수 있는 한도를 넘었으므로 보관함은 보내지 않았습니다. Apple TV가 음악 소스를 스캔해 보관함을 만들며, 진행 상황은 Apple TV의 소스 화면에서 확인할 수 있습니다.";
 "send_to_tv_error_cloud_conflict" = "다른 기기에서 CloudKit 보관함 레코드가 변경되어 재시도 후에도 충돌합니다.";
+"send_to_tv_error_cloud_quota" = "iCloud 저장 공간이 가득 차 iCloud로 전송할 수 없습니다. iCloud 저장 공간을 비우거나 Apple TV 소스 화면의 QR 코드를 스캔해 로컬 네트워크로 직접 전송하세요.";
 "send_to_tv_error_cloud_upload" = "CloudKit 보관함 업로드 실패: %@";
 "send_to_tv_error_cloud_schema" = "이 버전에서는 iCloud 전송 채널이 활성화되어 있지 않습니다(서버에 “%@”이(가) 없음). 다시 시도해도 해결되지 않습니다. Apple TV 음악 소스 화면의 QR 코드 직접 전송을 사용하십시오.";
 "icloud_cloud_schema_missing" = "iCloud 프로덕션 스키마에 “%@”이(가) 없습니다. 다시 시도해도 해결되지 않으며 개발자가 CloudKit 스키마를 배포해야 합니다.";
@@ -944,6 +945,7 @@
 "send_to_tv_step_sources" = "소스 및 로그인 정보";
 "send_to_tv_step_library" = "보관함";
 "send_to_tv_step_artwork" = "아트워크";
+"send_to_tv_step_settings" = "설정";
 "send_to_tv_step_everything" = "보관함, 소스 및 로그인 정보";
 "send_to_tv_progress_waiting" = "대기 중";
 "send_to_tv_progress_done" = "완료";

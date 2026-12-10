@@ -92,6 +92,7 @@ extension LibrarySearchIndex {
         }
         switch outcome {
         case .recovered, .reconciled:
+            await Self.clearReconcileCheckpoint(in: pool)
             Self.markPreparationCompleted(generation: generation, defaults: defaults)
             if case .reconciled = outcome { defaults.set(true, forKey: Self.reportedPathsPreparedKey) }
             await recordCatalogCursor(source, pool: pool, defaults: defaults)
@@ -178,10 +179,97 @@ extension LibrarySearchIndex {
 
     // MARK: 整库对账
 
+    private struct ReconcileCheckpoint: Sendable {
+        let epoch: String
+        let seq: Int64
+        let lastRowid: Int64
+        let removed: Int
+    }
+
+    private nonisolated static func ensureReconcileCheckpointTable(in db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE IF NOT EXISTS catalogReconcileCheckpoint (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                epoch TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                lastRowid INTEGER NOT NULL,
+                removed INTEGER NOT NULL
+            )
+            """)
+    }
+
+    private nonisolated static func loadReconcileCheckpoint(in pool: DatabasePool) async -> ReconcileCheckpoint? {
+        try? await pool.read { db in
+            guard try db.tableExists("catalogReconcileCheckpoint"),
+                  let row = try Row.fetchOne(
+                    db,
+                    sql: "SELECT epoch, seq, lastRowid, removed FROM catalogReconcileCheckpoint WHERE id = 1"
+                  ) else { return nil }
+            return ReconcileCheckpoint(epoch: row[0], seq: row[1], lastRowid: row[2], removed: row[3])
+        }
+    }
+
+    private nonisolated static func saveReconcileCheckpoint(_ checkpoint: ReconcileCheckpoint, in pool: DatabasePool) async {
+        try? await pool.write { db in
+            try ensureReconcileCheckpointTable(in: db)
+            try db.execute(
+                sql: """
+                    INSERT OR REPLACE INTO catalogReconcileCheckpoint (id, epoch, seq, lastRowid, removed)
+                    VALUES (1, ?, ?, ?, ?)
+                    """,
+                arguments: [checkpoint.epoch, checkpoint.seq, checkpoint.lastRowid, checkpoint.removed]
+            )
+        }
+    }
+
+    private nonisolated static func clearReconcileCheckpoint(in pool: DatabasePool) async {
+        try? await pool.write { db in
+            guard try db.tableExists("catalogReconcileCheckpoint") else { return }
+            try db.execute(sql: "DELETE FROM catalogReconcileCheckpoint")
+        }
+    }
+
     private func reconcileWithCatalog(
         _ source: LibrarySearchCatalogSource, pool: DatabasePool, sourceTypes: [String: MusicSourceType]
     ) async throws -> CatalogPreparationOutcome {
-        let pruned = try await pruneAgainstCatalog(source, pool: pool)
+        let (initialCatalog, _) = try await Self.answeringCatalog(source, acknowledged: true)
+        let saved = await Self.loadReconcileCheckpoint(in: pool)
+
+        var resumeCursor: LibraryCatalogChangeCursor?
+        var resumeAfterRowid: Int32?
+        var removedTotal = 0
+
+        if let saved, saved.lastRowid > 0 {
+            let candidate = LibraryCatalogChangeCursor(epoch: saved.epoch, seq: saved.seq)
+            let canResume = (try? await Self.readCatalog { _ in
+                try initialCatalog.readingOneVersion { version in
+                    guard let batch = try initialCatalog.changedSongIDs(
+                        since: candidate, limit: Self.catalogRecoveryLimit, in: version
+                    ) else { return false }
+                    return !batch.isTruncated
+                }.value
+            }) ?? false
+            if canResume {
+                resumeCursor = candidate
+                resumeAfterRowid = Int32(clamping: saved.lastRowid)
+                removedTotal = saved.removed
+            } else {
+                await Self.clearReconcileCheckpoint(in: pool)
+            }
+        }
+
+        if resumeCursor == nil {
+            let pruned = try await pruneAgainstCatalog(source, pool: pool)
+            removedTotal = pruned.removed
+            if let startCursor = try? await Self.readCatalog({ _ in try initialCatalog.changeCursor() }) {
+                resumeCursor = startCursor
+                await Self.saveReconcileCheckpoint(
+                    ReconcileCheckpoint(epoch: startCursor.epoch, seq: startCursor.seq, lastRowid: 0, removed: removedTotal),
+                    in: pool
+                )
+            }
+        }
+
         let (catalog, _) = try await Self.answeringCatalog(source, acknowledged: false)
         // 库内顺序就是行号顺序(装着时 `songs` 的顺序):新进索引的行按同一个先后拿到同样的行号。
         let rowids = try await Self.readCatalog { _ in try catalog.readingOneVersion { try $0.rowids(.everything) }.value }
@@ -189,6 +277,23 @@ extension LibrarySearchIndex {
         let localFiles = rowids.count >= Self.lyricsInventoryMinimumCount ? store.lyricsSearchFileNames() : nil
         var seen = 0
         var start = 0
+        if let resumeAfterRowid {
+            var low = 0
+            var high = rowids.count
+            while low < high {
+                let mid = low + (high - low) / 2
+                if rowids[mid] <= resumeAfterRowid {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
+            }
+            start = low
+            seen = low
+            if low > 0 {
+                plog("🔎 Search index resuming catalog reconciliation after rowid=\(resumeAfterRowid) (\(low)/\(rowids.count) songs already committed)")
+            }
+        }
         while start < rowids.count {
             try Task.checkCancellation()
             let startedAt = ProcessInfo.processInfo.systemUptime
@@ -200,7 +305,9 @@ extension LibrarySearchIndex {
             if let isExcluded = source.isExcluded, songs.contains(where: isExcluded) {
                 throw CatalogCannotAnswer(reason: "a song removed from this device is in the catalog")
             }
-            seen += songs.count
+            if resumeAfterRowid == nil {
+                seen += songs.count
+            }
             do {
                 try await writeMetadataBatches(songs: songs, removed: [], existing: nil, pool: pool, sourceTypes: sourceTypes)
                 var lyricsStart = 0
@@ -215,11 +322,76 @@ extension LibrarySearchIndex {
             } catch {
                 throw IndexWriteFailed(reason: "writing a page failed: \(error.localizedDescription)")
             }
+            if let lastRowid = page.last, let resumeCursor {
+                await Self.saveReconcileCheckpoint(
+                    ReconcileCheckpoint(
+                        epoch: resumeCursor.epoch,
+                        seq: resumeCursor.seq,
+                        lastRowid: Int64(lastRowid),
+                        removed: removedTotal
+                    ),
+                    in: pool
+                )
+            }
             lastMetadataRevisionKey = nil
             start = end
             if start < rowids.count { try await Self.yieldAfterIndexBatch(startedAt: startedAt) }
         }
-        return .reconciled(songs: seen, removed: pruned.removed)
+
+        if resumeAfterRowid != nil, let resumeCursor {
+            let (finalCatalog, spell) = try await Self.answeringCatalog(source, acknowledged: true)
+            let delta: CatalogFeedRead? = try await Self.readCatalog { _ in
+                let value = try finalCatalog.readingOneVersion { version -> (changed: [String], rows: [Song], count: Int)? in
+                    guard let batch = try finalCatalog.changedSongIDs(
+                        since: resumeCursor, limit: Self.catalogRecoveryLimit, in: version
+                    ), !batch.isTruncated else { return nil }
+                    guard !batch.songIDs.isEmpty else {
+                        return ([], [], try version.songCount(.everything))
+                    }
+                    var rows: [(rowid: Int32, song: Song)] = []
+                    var idx = 0
+                    while idx < batch.songIDs.count {
+                        let next = min(batch.songIDs.count, idx + LibraryScale.maxMaterializedRows)
+                        rows.append(contentsOf: try version.songsInLibraryOrder(ids: Array(batch.songIDs[idx..<next])))
+                        idx = next
+                    }
+                    rows.sort { $0.rowid < $1.rowid }
+                    return (batch.songIDs, rows.map(\.song), try version.songCount(.everything))
+                }.value
+                return value.map { CatalogFeedRead(changed: $0.changed, rows: $0.rows, catalogCount: $0.count) }
+            }
+            guard let delta else {
+                await Self.clearReconcileCheckpoint(in: pool)
+                return try await reconcileWithCatalog(source, pool: pool, sourceTypes: sourceTypes)
+            }
+            if !delta.changed.isEmpty {
+                if let isExcluded = source.isExcluded, delta.rows.contains(where: isExcluded) {
+                    throw CatalogCannotAnswer(reason: "a song removed from this device is in the catalog")
+                }
+                try Self.confirmUnchanged(finalCatalog, spell: spell, source)
+                let present = Set(delta.rows.lazy.map(\.id))
+                let deleting = Set(delta.changed).subtracting(present)
+                guard await synchronizeMetadataChanges(upserts: delta.rows, deletingIDs: deleting, sourceTypes: sourceTypes),
+                      !Task.isCancelled,
+                      await synchronizeLyricsChanges(upserts: delta.rows, deletingIDs: deleting),
+                      !Task.isCancelled else {
+                    try Task.checkCancellation()
+                    throw IndexWriteFailed(reason: "writing the resumed delta songs failed")
+                }
+                removedTotal += deleting.count
+            }
+            let currentCount = try await Self.metadataStateCount(in: pool)
+            if currentCount > delta.catalogCount {
+                let tailPrune = try await pruneAgainstCatalog(source, pool: pool)
+                removedTotal += tailPrune.removed
+            } else if currentCount < delta.catalogCount {
+                await Self.clearReconcileCheckpoint(in: pool)
+                return try await reconcileWithCatalog(source, pool: pool, sourceTypes: sourceTypes)
+            }
+            seen = delta.catalogCount
+        }
+        await Self.clearReconcileCheckpoint(in: pool)
+        return .reconciled(songs: seen, removed: removedTotal)
     }
 
     // MARK: 删行

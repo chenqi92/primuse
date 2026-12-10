@@ -680,6 +680,7 @@ private struct MacSTStorageView: View {
                         }
                     }
                     .settingsAnchor("storage.downloadCompanions")
+                    YearlyReportArtworkMacSettingsRow()
                 }
             }
             .modifier(CompanionAssetDownloadAlerts(flow: companionAssetFlow))
@@ -4228,6 +4229,7 @@ private struct MacSTScrapingView: View {
                     MacSTToggle(isOn: Binding(snapshot: scraperSettings.autoFetchOnlineLyrics, set: { scraperSettings.autoFetchOnlineLyrics = $0 }))
                 }
                 .settingsAnchor("scraping.autoOnlineLyrics")
+                PlaybackArtworkAutoFillRow()
                 ArtistProfilesSettingsRow(settings: scraperSettings)
                 MacSTRow(Lz("Enabled Sources")) {
                     MacSTInfoText(text: "\(scraperSettings.enabledSources.count) / \(scraperSettings.sources.count)")
@@ -7629,8 +7631,6 @@ private struct MacSTThemeView: View {
         }
         themeService.reloadCustomBackdrop()
     }
-    @AppStorage(LibraryRowNumberPreferences.storageKey)
-    private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @AppStorage(WidgetColorStyle.storageKey) private var widgetColorStyle = WidgetColorStyle.defaultValue
     @State private var preferences = MacUIPreferences.shared
     @State private var iconForFinderSetup: MacAppIcon?
@@ -8444,11 +8444,7 @@ private struct MacSTThemeView: View {
                         .accessibilityHint(Text("library_default_flat_view_description"))
                 }
                 .settingsAnchor("library.flatBrowse")
-                MacSTRow(String(localized: "library_show_row_numbers")) {
-                    MacSTToggle(isOn: $showsRowNumbers)
-                }
-                .settingsAnchor("library.showRowNumbers")
-                .accessibilityIdentifier("library.showRowNumbers")
+                MacSongListSettingsRows()
                 MacSTRow(
                     String(localized: "ambient_separate_setting_title"),
                     help: String(localized: "ambient_separate_setting_description")

@@ -3052,8 +3052,13 @@ extension TVStore {
             show(.saved, .artwork, fraction: fraction, batchIndex: index, batchCount: count, songCount: songCount)
             return true
         case .finish(let finish):
+            if let settings = finish.settings {
+                pairingSettingsCategories = []
+                installLANSettings(settings, generation: generation)
+            }
             var scanningSourceCount: Int?
             if finish.scanSources {
+                defaults.set(Date(), forKey: Self.lastLANInstallKey)
                 let count = scanSourcesAfterLANTransfer()
                 scanningSourceCount = count
                 plog("TVStore: LAN transfer sent sources only (iPhone library \(finish.skippedLibrarySongCount ?? 0) songs) — scanning \(count) sources")
@@ -3133,7 +3138,6 @@ extension TVStore {
     }
 
     private func finishPairingTransfer(requestSerial: Int, generation: Int, scanningSourceCount: Int? = nil) {
-        defaults.set(Date(), forKey: Self.lastLANInstallKey)
         setPairingTransfer(LANReceiveStatus(phase: .finished, stage: .finish, songCount: library.catalogTotalSongCount(),
                                             scanningSourceCount: scanningSourceCount,
                                             requestSerial: requestSerial),
@@ -3164,10 +3168,9 @@ extension TVStore {
             TVCredentialStore.discardInactiveStagedBundle(reference: staged.reference)
             return false
         }
+        sourcesStore.reloadFromDisk()
         commitStagedCredentials(staged, incoming: incoming, previousReference: previousCredentialReference,
                                 fromCloud: false)
-        scanner.invalidateFnMusicClients()
-        sourcesStore.reloadFromDisk()
         installRadioStations(from: plan)
         pruneCredentialBundlesToActiveSources()
         refreshVisibility()
@@ -3194,34 +3197,6 @@ extension TVStore {
         }
     }
 
-    private struct StagedCredentials {
-        let reference: Data
-        let bundle: CredentialBundle
-    }
-
-    /// 把收到的凭据并进现有凭据包,先写进一条独立的钥匙串项;只有事务落盘了它的引用才生效。
-    private func stageIncomingCredentials(_ incoming: CredentialBundle, fromCloud: Bool) -> StagedCredentials? {
-        let key = fromCloud ? "tv.credentialSources.cloud" : "tv.credentialSources.paired"
-        let oldScope = Set(defaults.stringArray(forKey: key) ?? [])
-        var baseline = credentialBundle ?? TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
-        for id in oldScope where incoming.entries[id] == nil { baseline.entries.removeValue(forKey: id) }
-        baseline.relay = incoming.relay
-        for (id, entry) in incoming.entries { baseline.entries[id] = entry }
-        guard let reference = TVCredentialStore.stagePairedBundle(baseline) else { return nil }
-        return StagedCredentials(reference: reference, bundle: baseline)
-    }
-
-    private func commitStagedCredentials(_ staged: StagedCredentials, incoming: CredentialBundle,
-                                         previousReference: Data?, fromCloud: Bool) {
-        if let previousReference {
-            TVCredentialStore.discardInactiveStagedBundle(reference: previousReference)
-        }
-        credentialBundle = staged.bundle
-        defaults.set(Array(incoming.entries.keys),
-                     forKey: fromCloud ? "tv.credentialSources.cloud" : "tv.credentialSources.paired")
-        if fromCloud { cloudCredentialSourceIDs = Set(incoming.entries.keys) }
-    }
-
     func installSnapshot(_ payload: LANSyncPayload, fromCloud: Bool) async -> Bool {
         guard await retryPendingSnapshotImport() else { return false }
         guard !isApplyingSnapshot else { return false }
@@ -3246,8 +3221,18 @@ extension TVStore {
         guard let localSources = try? sourcesStore.validatedSourcesForSnapshot() else { return false }
         guard let before = await locallyScannedSongs() else { return false } // 读不全不装,见 locallyScannedSongs
         let previousCredentialReference = try? Data(contentsOf: TVCredentialStore.pairedBundleReferenceURL)
+        let incomingCredentials: CredentialBundle? = {
+            guard let incoming = payload.credentials else { return nil }
+            guard fromCloud else { return incoming }
+            return TVCloudSnapshotInstallPolicy.credentialDisposition(
+                cloudChangeTag: payload.cloudCredentialsChangeTag,
+                installedChangeTag: nil,
+                cloudModifiedAt: payload.cloudCredentialsModifiedAt,
+                lastLANCredentialInstallAt: lastLANCredentialInstallAt
+            ) == .olderThanLANTransfer ? nil : incoming
+        }()
         var staged: StagedCredentials?
-        if let incoming = payload.credentials {
+        if let incoming = incomingCredentials {
             guard let value = stageIncomingCredentials(incoming, fromCloud: fromCloud) else { return false }
             staged = value
         }
@@ -3272,7 +3257,7 @@ extension TVStore {
             return false
         }
         hasPendingSnapshotImport = true
-        if let staged, let incoming = payload.credentials {
+        if let staged, let incoming = incomingCredentials {
             commitStagedCredentials(staged, incoming: incoming, previousReference: previousCredentialReference,
                                     fromCloud: fromCloud)
             if fromCloud, let credTag = payload.cloudCredentialsChangeTag, !credTag.isEmpty {
@@ -3292,6 +3277,9 @@ extension TVStore {
         do { try LibrarySnapshotSync.finishTVSnapshotImport() }
         catch { return false }
         hasPendingSnapshotImport = false
+        if !fromCloud {
+            defaults.set(Date(), forKey: Self.lastLANInstallKey)
+        }
         refreshVisibility()
         sourcesRevision += 1
         return true

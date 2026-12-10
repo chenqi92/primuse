@@ -663,7 +663,42 @@ public enum SourceArtworkPolicy {
 
     public static func shouldAdoptServerReference(existing: String?, incoming: String?) -> Bool {
         guard let incoming, incoming.contains("/") || isOpaqueCoverReference(incoming) else { return false }
+        // 同一张服务端图片只是换了线路(内网、外网、Palveni 本机回环)或令牌:留着已存的引用。
+        // 取图时连接器按当前线路改写地址、补上当前令牌;照收新引用会让换一条线路的整库扫描
+        // 把每首歌都当成改过重写一遍,封面缓存也跟着全部失效。
+        if refersToSameServerAsset(existing, incoming) { return false }
         return !StoredArtworkOrigin.preservesLocalChoice(existing)
+    }
+
+    /// 两个服务端图片网址除了协议、主机、端口、反向代理前缀和令牌之外都一样。
+    /// 比的是从服务端资源路径(Jellyfin/Emby 的 `/Items/`、Plex 的 `/library/` 等)起的
+    /// 那一段,加上去掉令牌后的查询参数;找不到资源路径的网址只认逐字相同。
+    public static func refersToSameServerAsset(_ existing: String?, _ incoming: String?) -> Bool {
+        guard let existing, let incoming else { return false }
+        if existing == incoming { return true }
+        guard let lhs = serverAssetIdentity(existing),
+              let rhs = serverAssetIdentity(incoming) else { return false }
+        return lhs == rhs
+    }
+
+    private static let serverAssetPathMarkers = ["/items/", "/library/", "/playlists/", "/photo/"]
+    private static let serverAssetCredentialQueryNames: Set<String> = [
+        "token", "api_key", "apikey", "x-plex-token", "x-emby-token", "access_token", "authorization",
+    ]
+
+    private static func serverAssetIdentity(_ reference: String) -> String? {
+        guard let components = URLComponents(string: reference),
+              ["http", "https"].contains(components.scheme?.lowercased() ?? "") else { return nil }
+        let path = components.path
+        guard let marker = serverAssetPathMarkers
+            .compactMap({ path.range(of: $0, options: .caseInsensitive) })
+            .min(by: { $0.lowerBound < $1.lowerBound }) else { return nil }
+        let query = (components.queryItems ?? [])
+            .filter { !serverAssetCredentialQueryNames.contains($0.name.lowercased()) }
+            .map { "\($0.name)=\($0.value ?? "")" }
+            .sorted()
+            .joined(separator: "&")
+        return String(path[marker.lowerBound...]) + "?" + query
     }
 
     /// MusicKit 每次启动生成的资料库封面引用可能打乱查询参数顺序，或在 `fas=cloud&fat=…` 与 `aat=…&mt=music`

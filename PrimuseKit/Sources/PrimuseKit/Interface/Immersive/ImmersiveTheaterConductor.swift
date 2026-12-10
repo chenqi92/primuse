@@ -356,10 +356,9 @@ public struct ImmersiveTheaterConductor: Sendable {
 
     public var current: ImmersiveTheaterState { state }
 
-    /// 分贝的近似：频谱条把 -72…-8 dB 线性压到 0…1 再取 0.72 次方，这里倒过来。
+    /// 分贝的近似：与实时频谱分析器（`ImmersiveSpectrumDynamics`）的对数幅度曲线严格互逆。
     public static func decibels(fromLevel level: Double) -> Double {
-        let clamped = min(max(level.isFinite ? level : 0, 0), 1)
-        return 64 * pow(clamped, 1 / 0.72) - 72
+        ImmersiveSpectrumDynamics.decibels(fromLevel: level)
     }
 
     /// 从这一帧的输入推出下一份状态。
@@ -461,8 +460,9 @@ public struct ImmersiveTheaterConductor: Sendable {
         state.lowEnvelope = Self.ema(state.lowEnvelope, lowTarget, dt, lowTarget > state.lowEnvelope ? 0.015 : 0.12)
 
         let rate = dt > 0 ? 1 / dt : 0
+        let beatOrRegisterHit = features.beat > 0 || low > 0 || mid > 0
         onsetRate = Self.ema(onsetRate, events.onset ? rate : 0, dt, 4)
-        pulseRate = Self.ema(pulseRate, (low > 0 || mid > 0) ? rate : 0, dt, 6)
+        pulseRate = Self.ema(pulseRate, beatOrRegisterHit ? rate : 0, dt, beatOrRegisterHit ? 1.5 : 2.8)
         syllableRate = Self.ema(syllableRate, mid > 0 ? rate : 0, dt, 1.5)
         let pulses = [low, mid, highOnset]
         for index in 0..<3 {
@@ -522,13 +522,13 @@ public struct ImmersiveTheaterConductor: Sendable {
             tempoSince = 0
             let ratio = pulseRate / folded
             var bpm = folded * 60
-            if ratio > 1.6, bpm * 2 <= 200 {
+            if ratio > 1.35, bpm * 2 <= 210 {
                 bpm *= 2
-            } else if ratio < 0.6, bpm / 2 >= 50 {
+            } else if ratio < 0.55, state.intensity < 0.45, bpm / 2 >= 50 {
                 bpm /= 2
             }
             tempoHistory.append(bpm)
-            if tempoHistory.count > 15 { tempoHistory.removeFirst(tempoHistory.count - 15) }
+            if tempoHistory.count > 11 { tempoHistory.removeFirst(tempoHistory.count - 11) }
             let sorted = tempoHistory.sorted()
             beatsPerMinute = sorted[sorted.count / 2]
         }
@@ -587,31 +587,29 @@ public struct ImmersiveTheaterConductor: Sendable {
         events: inout ImmersiveTheaterEvents
     ) {
         let bpm = hasSpectrum ? beatsPerMinute : T.fallbackBeatsPerMinute
-        let period = 60 / max(bpm, 30)
+        var period = 60 / max(bpm, 30)
         if hasSpectrum, beatClock.isLocked, let clock = beatClock.position(at: t), beatClock.period > 0.05 {
-            // 节拍钟的一拍是折过的那一档；真实拍速是它的一半或两倍时按比例换算。
-            let scale = (60 / beatClock.period) > 0 ? bpm / (60 / beatClock.period) : 1
-            let target = clock * scale
-            // 差得不多就慢慢靠过去，差太多（刚对上拍子、拖了进度）直接跳过去。
+            // 仅按离散八度倍率（0.5 / 1 / 2）换算，并在 [-0.5, 0.5] 内做单调相位牵引，杜绝浮点比例漂移引发的跨拍瞬移。
+            let rawRatio = bpm / (60 / beatClock.period)
+            let octave: Double = rawRatio >= 1.45 ? 2 : (rawRatio <= 0.72 ? 0.5 : 1)
+            period = beatClock.period / octave
             let predicted = beatPosition + (isPlaying ? playbackDelta / period : 0)
-            if abs(target - predicted) > 0.5 {
-                beatPosition = target
-                lastBeatIndex = Int(target.rounded(.down))
-            } else {
-                beatPosition = predicted + (target - predicted) * 0.35
-            }
+            let diff = clock * octave - predicted
+            let phaseError = diff - diff.rounded()
+            beatPosition = max(beatPosition, predicted + phaseError * min(1, playbackDelta * 4.5))
         } else if isPlaying {
-            beatPosition += playbackDelta / period
+            var step = playbackDelta / period
+            let phase = beatPosition - beatPosition.rounded(.down)
+            if events.lowOnset, phase > 0.58 { step = max(step, 1 - phase + 0.01) }
+            beatPosition += step
         }
         let index = Int(beatPosition.rounded(.down))
-        if let lastBeatIndex, index > lastBeatIndex, isPlaying {
-            events.beat = true
-        }
+        if let lastBeatIndex, index > lastBeatIndex, isPlaying { events.beat = true }
         lastBeatIndex = index
         state.beatIndex = index
         state.beatPhase = min(max(beatPosition - Double(index), 0), 1)
         state.beatPeriod = period
-        state.beatsPerMinute = bpm
+        state.beatsPerMinute = 60 / max(period, 0.25)
     }
 
     // MARK: 能量走向

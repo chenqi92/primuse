@@ -185,7 +185,7 @@ final class CarPlayFolderLibrary {
             let spokenWordSongIDs = library.spokenWordSongIDs
             let configuredDescriptors = sources.map(LibraryFolderSourceDescriptor.init(source:))
             let hasCloudNames = sources.contains {
-                $0.type.isCloudDrive && !CloudDirectoryNameStore.displayNames(for: $0.id).isEmpty
+                $0.type.usesOpaqueDirectoryIdentifiers && !CloudDirectoryNameStore.displayNames(for: $0.id).isEmpty
             }
             // 曲库里有有声书或环境音时歌曲页那份只有音乐，车机这份要全部可见的歌，不能借。
             if library.nonMusicSongIDs.isEmpty, !hasCloudNames {
@@ -212,10 +212,10 @@ final class CarPlayFolderLibrary {
             let collectionSnapshot = library.appleMusicFolderSnapshot()
             let descriptors = configuredDescriptors
             var providers: [String: ProviderInput] = [:]
-            for source in sources where source.type.isCloudDrive || source.type.isServerLibrary || source.type == .upnp {
+            for source in sources where source.type.usesProviderFolderHierarchy {
                 providers[source.id] = ProviderInput(
                     items: AppServices.shared.scanService.libraryFolderSyncIndex(for: source.id),
-                    rootNames: source.type.isCloudDrive ? CloudDirectoryNameStore.displayNames(for: source.id) : [:],
+                    rootNames: source.type.usesOpaqueDirectoryIdentifiers ? CloudDirectoryNameStore.displayNames(for: source.id) : [:],
                     indexedRoots: source.type.isServerLibrary || source.type == .upnp
                 )
             }

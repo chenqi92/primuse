@@ -652,7 +652,7 @@ final class ServerFavoriteSyncService {
                 applyFence() && self.mutationTasks[source.id] == nil
                     && self.sourceScopeIsCurrent(sourceID: source.id, expectedFingerprint: sourceScopeFingerprint)
                     && self.mutationRevisions[source.id, default: 0] == mutationRevision
-            }) else { return }
+            }) else { return plog("Server favorites source=\(LogRedactionPolicy.digest(source.id)) result=deferred server=\(snapshot.itemIDs.count)") }
             clearConfirmedStates(
                 sourceID: source.id,
                 sourceScopeFingerprint: sourceScopeFingerprint

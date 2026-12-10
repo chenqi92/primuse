@@ -65,7 +65,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     private var observedAlbumIDPool: [String: String] = [:]
     private let ownsSession: Bool
     /// 用户在源设置里选了「不同步」的库(只对按库组织的 Navidrome 有意义)。
-    private let excludedLibraryIDs: Set<String>
+    let excludedLibraryIDs: Set<String>
     /// 这一轮走查的库范围:读哪几个库、每张专辑在哪个库。每轮从头走时重取。
     var libraryScope: LibraryScope?
     /// 上一次走查读过的库;扫描收尾时取走(`ServerLibraryListingConnector`)。
@@ -83,6 +83,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     private var usesLegacyAlbumWalk = false
     private var prefetchedSongPage: (path: String, offset: Int, size: Int, task: Task<[SubsonicChild], Error>)?
     private var songSearchRequestPageSizeLimit: Int?
+    var lastObservedScanItemCount: Int64?
 
     struct LibraryScope {
         /// nil = 不带 `musicFolderId`(读全部);空数组 = 全排除了。
@@ -98,8 +99,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         }
     }
 
-    /// Airsonic Advanced 目前只接受 1.15.0，对更高版本会返回错误 30。
-    /// 其他实现保持 1.16.1；OpenSubsonic 扩展能力仍由 ping 响应单独探测。
+    /// Airsonic Advanced 仅接受 1.15.0（更高报错误 30）；其他实现保持 1.16.1，OpenSubsonic 由 ping 单独探测。
     private static let defaultAPIVersion = "1.16.1"
     private static let airsonicAPIVersion = "1.15.0"
     private static let clientName = "Primuse"
@@ -1037,7 +1037,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     // MARK: - Server libraries (Navidrome 多库)
 
     /// Navidrome（含通过通用 `.subsonic` 添加后握手识别出的 Navidrome）按库组织。
-    private var organizesByLibrary: Bool {
+    var organizesByLibrary: Bool {
         SubsonicSearch3Policy.organizesByServerLibrary(sourceType: sourceType, serverType: serverType)
     }
 

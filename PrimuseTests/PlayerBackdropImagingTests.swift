@@ -292,7 +292,6 @@ final class PlayerBackdropImagingTests: XCTestCase {
             @Environment(\.colorScheme) private var scheme
             @Environment(\.playerSurfaceIsAwake) private var awake
             @State private var localChanges = 0
-
             var body: some View {
                 Color.clear
                     .onAppear { observations.mounts += 1 }
@@ -306,10 +305,12 @@ final class PlayerBackdropImagingTests: XCTestCase {
         struct Harness: View {
             let state: CardFlightTestPlacement
             let observations: Observations
+            @State private var motion = PlayerOverlayMotion()
             var body: some View {
-                PlayerRenderHost(content: Surface(observations: observations))
+                PlayerRenderHost(content: Surface(observations: observations), motion: motion, capsule: .zero, containerSize: .zero)
                     .environment(\.colorScheme, state.compact ? .dark : .light)
                     .environment(\.playerSurfaceIsAwake, !state.compact)
+                    .onAppear { motion.setProgress(1) }
             }
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -332,7 +333,6 @@ final class PlayerBackdropImagingTests: XCTestCase {
         XCTAssertEqual(observations.schemes, [.light, .dark, .light, .dark, .light])
         XCTAssertEqual(host.children.count, 1)
     }
-
     func testCardFlightDoesNotRebuildArtworkForAnimationFrames() async throws {
         final class Counter {
             var builds = 0

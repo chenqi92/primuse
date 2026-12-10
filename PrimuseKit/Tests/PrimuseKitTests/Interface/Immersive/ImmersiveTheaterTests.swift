@@ -91,10 +91,10 @@ struct ImmersiveTheaterJudgementTests {
     }
 
     @Test func decibelProxyInvertsTheSpectrumScale() {
-        #expect(abs(ImmersiveTheaterConductor.decibels(fromLevel: 0) + 72) < 1e-9)
-        #expect(abs(ImmersiveTheaterConductor.decibels(fromLevel: 1) + 8) < 1e-9)
-        let middle = ImmersiveTheaterConductor.decibels(fromLevel: pow(0.5, 0.72))
-        #expect(abs(middle + 40) < 1e-6)
+        #expect(abs(ImmersiveTheaterConductor.decibels(fromLevel: 0) - ImmersiveSpectrumDynamics.floorDecibels) < 1e-9)
+        #expect(abs(ImmersiveTheaterConductor.decibels(fromLevel: 1) + 2) < 1e-9)
+        let middle = ImmersiveTheaterConductor.decibels(fromLevel: ImmersiveSpectrumDynamics.level(fromDecibels: -27))
+        #expect(abs(middle + 27) < 1e-6)
     }
 }
 
@@ -113,7 +113,7 @@ struct ImmersiveTheaterConductorTests {
 
     /// 能量换成频谱条的电平（`decibels(fromLevel:)` 的反函数）。
     private func level(decibels: Double) -> Double {
-        pow(min(max((decibels + 72) / 64, 0), 1), 0.72)
+        ImmersiveSpectrumDynamics.level(fromDecibels: decibels)
     }
 
     @Test func pausingLooksAtTheCameraThenSnores() {

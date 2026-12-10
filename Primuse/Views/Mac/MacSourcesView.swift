@@ -17,7 +17,7 @@ struct MacSourcesView: View {
 
     @State private var showAddSource = false
     @State private var editingSource: MusicSource?
-    @State private var connectingSource: MusicSource?
+    @State private var connectingRequest: SourceConnectionSheetRequest?
     /// 连接失败页点了「修改地址」之后要编辑的那个源。等连接 sheet 完全关掉
     /// (onDismiss) 再呈现编辑表单, 两个 sheet 不重叠。
     @State private var pendingAddressEditSource: MusicSource?
@@ -89,14 +89,12 @@ struct MacSourcesView: View {
         .sheet(item: $editingSource) { source in
             editSheet(for: source)
         }
-        .sheet(item: $connectingSource, onDismiss: finishConnectionSheet) { source in
-            connectionSheet(
-                for: source,
-                onEditAddress: { requestAddressEdit(for: source) }
-            )
-            .environment(\.directoryRescanAction, directoryRescanAction(for: source))
-            .frame(minWidth: 880, idealWidth: 940, minHeight: 600, idealHeight: 680)
-            .onAppear { beginDirectorySelectionSession(for: source) }
+        .sheet(item: $connectingRequest, onDismiss: finishConnectionSheet) { request in
+            connectionSheet(for: request.source, requestReauthorization: request.requestReauthorization,
+                            onEditAddress: { requestAddressEdit(for: request.source) })
+            .environment(\.directoryRescanAction, directoryRescanAction(for: request.source))
+            .macConnectionSheetFrame(isReauthorization: request.requestReauthorization)
+            .onAppear { if !request.requestReauthorization { beginDirectorySelectionSession(for: request.source) } }
         }
         .sheet(item: $diagnosingSource) { source in
             SourceDiagnosticsView(source: source)
@@ -346,17 +344,20 @@ struct MacSourcesView: View {
             }
             return
         }
-        connectingSource = source
+        let reauthCloud = CloudReauthorizationPolicy.supportsManualReauthorization(for: source.type) && !source.scannedDirectories.isEmpty
+        connectingRequest = SourceConnectionSheetRequest(source: source, requestReauthorization: reauthCloud)
     }
 
-    /// 需要重新登录的 Audio Station 没有目录可选,按钮说它真正做的事。
+    /// 需要重新登录的 Audio Station 或已配目录的云盘直接走重新登录,其余走连接/选目录。
     private func attentionActionTitle(for source: MusicSource) -> LocalizedStringKey {
         if source.type == .appleMusic {
             if appleMusic.authState == .notDetermined { return "settings_apple_music_connect" }
             if appleMusic.authState != .authorized { return "open_system_settings" }
             return appleMusicSyncTitle
         }
-        return source.type == .synologyAudioStation ? "audio_station_sign_in" : "connect_select_dirs"
+        if source.type == .synologyAudioStation
+            || (CloudReauthorizationPolicy.supportsManualReauthorization(for: source.type) && !source.scannedDirectories.isEmpty) { return "audio_station_sign_in" }
+        return source.type.usesExternalFilePicker ? "gdrive_choose_files" : "connect_select_dirs"
     }
 
     private func openAppleMusicPrivacySettings() {
@@ -536,15 +537,15 @@ struct MacSourcesView: View {
             }
             // 卡片上的「浏览」换成了文件页,选目录挪到这里和文件页的「更多」里。
             if source.type.continuesToDirectorySelectionAfterCreation {
-                Button { connectingSource = source } label: {
+                Button { connectingRequest = SourceConnectionSheetRequest(source: source) } label: {
                     Label(
                         source.type.usesExternalFilePicker ? "gdrive_choose_files" : "manage_dirs",
                         systemImage: source.type.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.gear"
                     )
                 }
             }
-            if source.type == .synologyAudioStation {
-                Button { connectingSource = source } label: {
+            if source.type == .synologyAudioStation || CloudReauthorizationPolicy.supportsManualReauthorization(for: source.type) {
+                Button { connectingRequest = SourceConnectionSheetRequest(source: source, requestReauthorization: source.type.requiresOAuth) } label: {
                     Label("audio_station_sign_in", systemImage: "person.badge.key")
                 }
             }
@@ -774,11 +775,11 @@ struct MacSourcesView: View {
             }
             if scan.totalCount > 0 {
                 ProgressView(value: min(scan.progress, 1.0)).tint(theme.uiAccentColor)
-            } else {
-                ProgressView().controlSize(.small)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack {
+            HStack(spacing: 6) {
+                if scan.totalCount == 0 {
+                    ProgressView().controlSize(.mini)
+                }
                 Text("scanning")
                 Spacer()
                 if scan.totalCount > 0 {
@@ -838,7 +839,7 @@ struct MacSourcesView: View {
                 scanPill(source, scanning: scanning)
                 if source.type == .synologyAudioStation {
                     // 设备令牌失效后后台登录会卡在两步验证上,从这里再输一次验证码。
-                    pill("audio_station_sign_in", systemImage: "person.badge.key") { connectingSource = source }
+                    pill("audio_station_sign_in", systemImage: "person.badge.key") { connectingRequest = SourceConnectionSheetRequest(source: source) }
                 }
                 pill("settings_title", systemImage: "slider.horizontal.3") { editingSource = source }
             } else if dirs.isEmpty {
@@ -846,12 +847,12 @@ struct MacSourcesView: View {
                     source.type.usesExternalFilePicker ? "gdrive_choose_files" : "connect_select_dirs",
                     systemImage: source.type.usesExternalFilePicker ? "doc.badge.plus" : "link",
                     tint: theme.uiAccentColor
-                ) { connectingSource = source }
+                ) { connectingRequest = SourceConnectionSheetRequest(source: source) }
                 pill("settings_title", systemImage: "slider.horizontal.3") { editingSource = source }
             } else {
                 scanPill(source, scanning: scanning)
                 if source.type.usesExternalFilePicker {
-                    pill("gdrive_choose_files", systemImage: "doc.badge.plus") { connectingSource = source }
+                    pill("gdrive_choose_files", systemImage: "doc.badge.plus") { connectingRequest = SourceConnectionSheetRequest(source: source) }
                 }
                 pill("settings_title", systemImage: "slider.horizontal.3") { editingSource = source }
             }
@@ -1083,20 +1084,19 @@ struct MacSourcesView: View {
 
     @ViewBuilder
     private func connectionSheet(
-        for source: MusicSource,
-        stagedDirectories: Binding<[String]>? = nil,
-        onConfirm: ((Bool) -> Void)? = nil,
-        onEditAddress: (() -> Void)? = nil
+        for source: MusicSource, stagedDirectories: Binding<[String]>? = nil,
+        onConfirm: ((Bool) -> Void)? = nil, requestReauthorization: Bool = false, onEditAddress: (() -> Void)? = nil
     ) -> some View {
         MacSourceCredentialAccess(source: source) {
-            directoryConnectionSheet(for: source, stagedDirectories: stagedDirectories, onConfirm: onConfirm, onEditAddress: onEditAddress)
+            directoryConnectionSheet(for: source, stagedDirectories: stagedDirectories, onConfirm: onConfirm,
+                                     requestReauthorization: requestReauthorization, onEditAddress: onEditAddress)
         }
     }
 
     @ViewBuilder
     private func directoryConnectionSheet(
         for source: MusicSource, stagedDirectories: Binding<[String]>?,
-        onConfirm: ((Bool) -> Void)?, onEditAddress: (() -> Void)?
+        onConfirm: ((Bool) -> Void)?, requestReauthorization: Bool, onEditAddress: (() -> Void)?
     ) -> some View {
         let persistedDirectories = Binding(
             get: { currentSource(for: source).scannedDirectories },
@@ -1215,8 +1215,7 @@ struct MacSourcesView: View {
         case .baiduPan, .aliyunDrive, .googleDrive, .oneDrive, .dropbox, .drime, .pan115, .pan123,
              .guangya, .pcloud:
             CloudDriveConnectionView(
-                source: source,
-                selectedDirectories: selectedDirectories,
+                source: source, selectedDirectories: selectedDirectories, requestReauthorization: requestReauthorization,
                 onFilesPicked: source.type.usesExternalFilePicker ? {
                     // 选完文件按改了扫描目录的路子扫:停掉正在跑的、丢掉旧断点、完整扫一遍。
                     cancelDirectorySelectionSession()
@@ -1295,7 +1294,7 @@ struct MacSourcesView: View {
     /// 不能前一个还没关完就开后一个。
     private func requestAddressEdit(for source: MusicSource) {
         pendingAddressEditSource = currentSource(for: source)
-        connectingSource = nil
+        connectingRequest = nil
     }
 
     private func finishConnectionSheet() {
@@ -1342,13 +1341,13 @@ struct MacSourcesView: View {
             scan: { source, mode in
                 if mode == .deep { runDeepScan(currentSource(for: source)) } else { runScan(currentSource(for: source)) }
             },
-            connectionSheet: { source, onEditAddress in
+            connectionSheet: { source, requestReauthorization, onEditAddress in
                 let current = currentSource(for: source)
                 return AnyView(
-                    connectionSheet(for: current, onEditAddress: onEditAddress)
+                    connectionSheet(for: current, requestReauthorization: requestReauthorization, onEditAddress: onEditAddress)
                         .environment(\.directoryRescanAction, directoryRescanAction(for: current))
-                        .frame(minWidth: 880, idealWidth: 940, minHeight: 600, idealHeight: 680)
-                        .onAppear { beginDirectorySelectionSession(for: current) }
+                        .macConnectionSheetFrame(isReauthorization: requestReauthorization)
+                        .onAppear { if !requestReauthorization { beginDirectorySelectionSession(for: current) } }
                 )
             },
             connectionSheetDidClose: { finishDirectorySelectionSession() },

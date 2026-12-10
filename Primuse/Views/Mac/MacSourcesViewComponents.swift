@@ -73,4 +73,15 @@ struct MacSourceICloudSyncMark: View {
         }
     }
 }
+
+extension View {
+    func macConnectionSheetFrame(isReauthorization: Bool) -> some View {
+        frame(
+            minWidth: isReauthorization ? 560 : 880,
+            idealWidth: isReauthorization ? 620 : 940,
+            minHeight: isReauthorization ? 500 : 600,
+            idealHeight: isReauthorization ? 560 : 680
+        )
+    }
+}
 #endif

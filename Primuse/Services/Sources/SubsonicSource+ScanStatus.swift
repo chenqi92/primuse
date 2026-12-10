@@ -45,7 +45,25 @@ extension SubsonicSource {
             throw Self.error(from: container.error)
         }
         try Self.rejectFailedServerScan(container.scanStatus)
-        return Self.scanStatus(from: container)
+        let status = Self.scanStatus(from: container)
+        lastObservedScanItemCount = status.itemCount
+        return status
+    }
+
+    func expectedSongCatalogCount() async throws -> Int? {
+        try await connect()
+        if organizesByLibrary, !excludedLibraryIDs.isEmpty, libraryScope == nil {
+            try await prepareLibraryScope(refreshing: false)
+        }
+        if let included = libraryScope?.includedLibraryIDs {
+            return included.isEmpty ? 0 : nil
+        }
+        if let cached = lastObservedScanItemCount, cached > 0, let count = Int(exactly: cached) {
+            return count
+        }
+        let status = try await fetchServerCatalogScanStatus(changedSince: nil)
+        guard let count = status.itemCount, count > 0 else { return nil }
+        return Int(exactly: count)
     }
 
     func requestServerCatalogScan() async throws -> ServerCatalogScanRequestResult {
@@ -123,6 +141,7 @@ extension SubsonicSource {
             throw PagedSongCatalogError.serverScanInProgress
         }
         try Self.rejectFailedServerScan(container.scanStatus)
+        lastObservedScanItemCount = container.scanStatus?.count
         let lastScan = container.scanStatus?.lastScan ?? ""
         let count = container.scanStatus?.count.map(String.init) ?? ""
         guard !lastScan.isEmpty else { return nil }

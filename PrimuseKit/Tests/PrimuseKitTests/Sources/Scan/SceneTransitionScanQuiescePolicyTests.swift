@@ -4,36 +4,43 @@ import Testing
 
 @Suite("Scene transition scan quiescence")
 struct SceneTransitionScanQuiescePolicyTests {
-    @Test("A control-center flip never cancels the scan")
-    func activeWithinDebounceSkipsTheCancel() {
-        #expect(
-            SceneTransitionScanQuiescePolicy.cancelDisposition(nextPhaseWithinDebounce: .active)
-                == .skip
+    private func disposition(
+        _ phase: ScenePhaseKind,
+        playing: Bool = false,
+        remaining: TimeInterval = 30
+    ) -> SceneTransitionScanQuiescePolicy.CancelDisposition {
+        SceneTransitionScanQuiescePolicy.disposition(
+            for: phase, isBackgroundPlaybackActive: playing, backgroundSecondsRemaining: remaining
         )
     }
 
-    @Test("Real backgrounding and a silent window both cancel")
-    func backgroundOrTimeoutCancels() {
-        // 挂起就在眼前: 检查点必须在这一刻落地。
-        #expect(
-            SceneTransitionScanQuiescePolicy.cancelDisposition(nextPhaseWithinDebounce: .background)
-                == .cancelNow
-        )
-        // 窗口到期都没回到前台。
-        #expect(
-            SceneTransitionScanQuiescePolicy.cancelDisposition(nextPhaseWithinDebounce: nil)
-                == .cancelNow
-        )
-        #expect(
-            SceneTransitionScanQuiescePolicy.cancelDisposition(nextPhaseWithinDebounce: .inactive)
-                == .cancelNow
-        )
+    @Test("Control Center, banners and the app switcher never cancel the scan")
+    func inactiveAndActiveKeepTheScan() {
+        #expect(disposition(.inactive) == .skip)
+        #expect(disposition(.inactive, playing: true) == .skip)
+        #expect(disposition(.active) == .skip)
     }
 
-    @Test("The debounce is shorter than a perceptible interruption")
-    func debounceStaysShort() {
-        #expect(SceneTransitionScanQuiescePolicy.inactiveCancelDebounce > 0)
-        #expect(SceneTransitionScanQuiescePolicy.inactiveCancelDebounce <= 1)
+    @Test("Leaving the foreground while music plays keeps the scan running")
+    func backgroundPlaybackKeepsTheScan() {
+        #expect(disposition(.background, playing: true) == .keepRunningForPlayback)
+        #expect(disposition(.background, playing: true, remaining: 2) == .keepRunningForPlayback)
+    }
+
+    @Test("Without playback a short trip away does not interrupt the scan")
+    func backgroundWithoutPlaybackWaitsOutAGrace() {
+        // 30 秒的后台窗口: 跑 20 秒, 留 10 秒落检查点。
+        #expect(disposition(.background, remaining: 30) == .cancelAfterGrace(20))
+        #expect(disposition(.background, remaining: 25) == .cancelAfterGrace(15))
+        // 读不出有限的剩余时间时按最长宽限, 断言到期回调兜底。
+        #expect(disposition(.background, remaining: .greatestFiniteMagnitude) == .cancelAfterGrace(20))
+    }
+
+    @Test("A window too short for the reserve cancels at once")
+    func narrowBackgroundWindowCancelsNow() {
+        #expect(disposition(.background, remaining: 10) == .cancelNow)
+        #expect(disposition(.background, remaining: 4) == .cancelNow)
+        #expect(SceneTransitionScanQuiescePolicy.backgroundGrace(secondsRemaining: 0) == 0)
     }
 
     @Test("Background audio makes the window unbounded")

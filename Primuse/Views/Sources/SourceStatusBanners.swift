@@ -10,6 +10,7 @@ struct SourceStatusBanners: View {
     let onDiagnose: () -> Void
     let onScan: () -> Void
     let onOpenMetadata: () -> Void
+    var onReauthorize: (() -> Void)? = nil
 
     @Environment(SourceManager.self) private var sourceManager
 
@@ -33,7 +34,8 @@ struct SourceStatusBanners: View {
                 sourceID: source.id,
                 onDiagnose: onDiagnose,
                 onScan: onScan,
-                onOpenMetadata: onOpenMetadata
+                onOpenMetadata: onOpenMetadata,
+                onReauthorize: onReauthorize
             )
         }
     }
@@ -78,6 +80,7 @@ private struct SourceScanBanner: View {
     let onDiagnose: () -> Void
     let onScan: () -> Void
     let onOpenMetadata: () -> Void
+    var onReauthorize: (() -> Void)? = nil
 
     var body: some View {
         if let failure = scanning?.failureMessage, !failure.isEmpty {
@@ -87,15 +90,25 @@ private struct SourceScanBanner: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.red)
                     Spacer(minLength: 8)
-                    Button("source_diagnostics", action: onDiagnose)
-                        .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.borderless)
+                    if onReauthorize == nil {
+                        Button("source_diagnostics", action: onDiagnose)
+                            .font(.subheadline.weight(.semibold))
+                            .buttonStyle(.borderless)
+                    }
                 }
                 Text(failure)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                if let onReauthorize {
+                    HStack(spacing: 16) {
+                        Button("audio_station_sign_in", action: onReauthorize)
+                        Button("source_diagnostics", action: onDiagnose)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderless)
+                }
             }
         } else if let message = scanning?.reconciliationMessage, !message.isEmpty {
             SourceBannerBox(tint: .orange) {
@@ -120,15 +133,17 @@ private struct SourceScanBanner: View {
                     if scan.totalCount == 0 {
                         ProgressView().controlSize(.small)
                     }
-                    Text(scan.currentFile)
+                    Text(scan.currentFile.isEmpty ? String(localized: "scanning") : scan.currentFile)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: 8)
                     Group {
                         if scan.totalCount > 0 {
                             Text(verbatim: "\(scan.scannedCount)/\(scan.totalCount)")
-                        } else {
+                        } else if scan.addedCount > 0 || scan.scannedCount == 0 {
                             Text(String(format: String(localized: "new_songs_added"), scan.addedCount))
+                        } else {
+                            Text(verbatim: scan.scannedCount.formatted())
                         }
                     }
                     .monospacedDigit()

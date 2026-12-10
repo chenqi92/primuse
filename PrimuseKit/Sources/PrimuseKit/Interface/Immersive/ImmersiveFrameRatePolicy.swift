@@ -132,31 +132,48 @@ public enum ImmersiveMotionIntensity: String, CaseIterable, Identifiable, Sendab
         self == .maximum ? 1.5 : 1
     }
 
-    /// 频段先按指数抬（小于 1 时轻声也看得见起伏），再乘增益。
-    var levelExponent: Double {
-        switch self {
-        case .subtle: 1.25
-        case .standard: 1
-        case .vivid: 0.8
-        case .maximum: 0.65
-        }
-    }
-
-    var levelGain: Double {
+    /// 全屏频谱柱（声场地平线等）的纵向行程倍数：高强度档拉开顶高上限，让强拍向上冲得更高。
+    public var barSpanScale: Double {
         switch self {
         case .subtle: 0.85
-        case .standard: 1
-        case .vivid: 1.15
-        case .maximum: 1.3
+        case .standard: 1.0
+        case .vivid: 1.18
+        case .maximum: 1.34
         }
     }
 
-    /// 「标准」原样返回频段，其余档按指数与增益重塑后夹在 0…1。只改形状，不凭空造信号：
+    /// 频段重塑的指数与软膝增益：高强度档用软饱和有理曲线 `(1 + k)x^p / (1 + kx^p)` 代替硬削顶，
+    /// 使得 `0…1` 全程严格递增、保留高潮段的峰谷起伏，不再在副歌里压成一条平顶直线。
+    var levelExponent: Double {
+        switch self {
+        case .subtle: 1.28
+        case .standard: 1
+        case .vivid: 0.90
+        case .maximum: 0.82
+        }
+    }
+
+    var softKneeCompression: Double {
+        switch self {
+        case .subtle: 0
+        case .standard: 0
+        case .vivid: 0.45
+        case .maximum: 0.85
+        }
+    }
+
+    /// 「标准」原样返回频段，其余档重塑后夹在 0…1 且全程不提前硬封顶。只改形状，不凭空造信号：
     /// 没有频谱（全 0）时仍是 0。
     public func shapedLevel(_ level: Double) -> Double {
         guard self != .standard else { return level }
         guard level.isFinite, level > 0 else { return 0 }
-        return min(1, pow(min(level, 1), levelExponent) * levelGain)
+        let clamped = min(level, 1)
+        let curved = pow(clamped, levelExponent)
+        if self == .subtle {
+            return min(1, curved * 0.82)
+        }
+        let k = softKneeCompression
+        return min(1, ((1 + k) * curved) / (1 + k * curved))
     }
 }
 
@@ -471,5 +488,191 @@ public enum ImmersiveIdlePowerPolicy {
     /// 电视：全屏效果开着时系统屏保是被挡住的；省电档里又暂停着，就把屏保交还给系统。
     public static func holdsScreenAwake(stage: Stage, isPlaying: Bool) -> Bool {
         stage != .lowPower || isPlaying
+    }
+}
+
+
+// MARK: - 实时频谱动态范围与水彩弹跳弹簧
+
+/// 实时频谱的分段、动态范围映射与时间包络，供 iOS、macOS 与 tvOS 的 FFT 分析器共用。
+///
+/// 设计要点：
+/// 1. `vDSP_HANN_NORM` 窗配 `vDSP.FFT<DSPSplitComplex>` 实部奇偶打包时，满幅 0 dBFS 正弦波的原幅值是 `N × √(8/3) / 2`；
+///    乘 `fftAmplitudeScale`（`√(3/2) / N`）后单音峰值恰好归一为 1.0（0 dBFS），消除原先 +4.26 dB 的提前削顶偏移。
+/// 2. 对数频段覆盖 42 Hz…18 kHz（保留 45–85 Hz 底鼓基频）：窄低频段按连续小数频点线性插值避免相邻段重复同一频点，
+///    宽中高频段按 Hann 等效噪声带宽（1.5 bin）做功率积分（Parseval 恒 Q 能量），粉红噪声曲目天然平直，军鼓与高频瞬态不被平均稀释。
+/// 3. 动态窗口取 `-52…-2 dBFS`（50 dB），配凸幂指数 `1.65`：安静前奏落在低位留足余量，密集副歌合成器留在中段，鼓点瞬态仍能大幅冲顶。
+public enum ImmersiveSpectrumDynamics {
+    public static let minimumFrequency: Float = 42
+    public static let maximumFrequency: Float = 18_000
+    public static let floorDecibels: Double = -52
+    public static let spanDecibels: Double = 50
+    public static let gamma: Double = 1.65
+    public static let noiseGate: Float = 0.02
+    /// Hann 窗等效噪声带宽（bin）：单音落入宽频段时主瓣能量分布约 1.5 个 bin，除以它后单音与窄段幅度一致。
+    public static let hannNoiseBandwidth: Float = 1.5
+    /// 按 0.1 s 参考间隔标定的起落系数：起音快（半衰期约 27 ms），回落利落（半衰期约 87 ms），170+ BPM 快拍之间也能落出深谷。
+    public static let attackBase: Float = 0.92
+    public static let decayBase: Float = 0.55
+
+    /// 归一化因子 `√(3/2) / N`：抵消 `vDSP_HANN_NORM` 与实数打包 FFT 的增益，使 0 dBFS 单音峰值对应 1.0。
+    public static func fftAmplitudeScale(windowSize: Int) -> Float {
+        guard windowSize > 0 else { return 0 }
+        return 1.2247449 / Float(windowSize)
+    }
+
+    /// 分贝 → 0…1 频谱高度。
+    public static func level(fromDecibels decibels: Double) -> Double {
+        guard decibels.isFinite else { return 0 }
+        let normalized = min(max((decibels - floorDecibels) / spanDecibels, 0), 1)
+        guard normalized >= Double(noiseGate) else { return 0 }
+        return pow(normalized, gamma)
+    }
+
+    /// 0…1 频谱高度 → 近似分贝（`level(fromDecibels:)` 的反函数，供小剧场能量斜率与段落判定使用）。
+    public static func decibels(fromLevel level: Double) -> Double {
+        let clamped = min(max(level.isFinite ? level : 0, 0), 1)
+        return spanDecibels * pow(clamped, 1 / gamma) + floorDecibels
+    }
+
+    /// 原地把已乘过 `fftAmplitudeScale` 的频点幅值（`roots`，长度 `fftSize / 2`）映射并平滑到 `temporallySmoothed`。
+    public static func updateBands(
+        roots: UnsafeBufferPointer<Float>,
+        fftSize: Int,
+        sampleRate: Double,
+        bandCount: Int,
+        elapsed: TimeInterval?,
+        referenceInterval: TimeInterval,
+        bands: inout [Float],
+        spectrallySmoothed: inout [Float],
+        temporallySmoothed: inout [Float]
+    ) {
+        guard bandCount > 0, fftSize >= 4, let base = roots.baseAddress else { return }
+        let binCount = min(roots.count, fftSize / 2)
+        guard binCount >= 2 else { return }
+        if bands.count != bandCount {
+            bands = Array(repeating: 0, count: bandCount)
+            spectrallySmoothed = Array(repeating: 0, count: bandCount)
+            temporallySmoothed = Array(repeating: 0, count: bandCount)
+        }
+
+        let binWidth: Float = sampleRate.isFinite && sampleRate > 0 ? Float(sampleRate) / Float(fftSize) : 0
+        let minBin: Float = binWidth > 0
+            ? min(max(1, minimumFrequency / binWidth), Float(binCount - 1))
+            : 1
+        let maxBin: Float = binWidth > 0
+            ? min(Float(binCount - 1), max(minBin + 1, maximumFrequency / binWidth))
+            : Float(binCount - 1)
+        let logMin = log(minBin)
+        let logSpan = max(log(maxBin) - logMin, 1e-4)
+        let floatGamma = Float(gamma)
+        let floatFloor = Float(floorDecibels)
+        let floatSpan = Float(spanDecibels)
+
+        for band in 0..<bandCount {
+            let t0 = Float(band) / Float(bandCount)
+            let t1 = Float(band + 1) / Float(bandCount)
+            let lo = exp(logMin + t0 * logSpan)
+            let hi = exp(logMin + t1 * logSpan)
+            let amplitude: Float
+            if hi - lo <= 1.25 {
+                let center = min(max(exp(logMin + (t0 + t1) * 0.5 * logSpan), 1), Float(binCount - 1))
+                let lower = min(Int(floor(center)), binCount - 1)
+                let upper = min(lower + 1, binCount - 1)
+                let fraction = center - Float(lower)
+                amplitude = base[lower] + (base[upper] - base[lower]) * fraction
+            } else {
+                let start = max(1, min(Int(floor(lo)), binCount - 1))
+                let end = max(start + 1, min(Int(ceil(hi)), binCount))
+                var powerSum: Float = 0
+                var index = start
+                while index < end {
+                    let overlap = max(0, min(Float(index + 1), hi) - max(Float(index), lo))
+                    let value = base[index]
+                    powerSum += value * value * overlap
+                    index += 1
+                }
+                amplitude = sqrtf(powerSum / hannNoiseBandwidth)
+            }
+            let db = 20 * log10f(max(1e-7, amplitude))
+            let normalized = min(max((db - floatFloor) / floatSpan, 0), 1)
+            bands[band] = normalized < noiseGate ? 0 : powf(normalized, floatGamma)
+        }
+
+        if bandCount > 2 {
+            spectrallySmoothed[0] = bands[0] * 0.82 + bands[1] * 0.18
+            spectrallySmoothed[bandCount - 1] = bands[bandCount - 1] * 0.82 + bands[bandCount - 2] * 0.18
+            for index in 1..<(bandCount - 1) {
+                spectrallySmoothed[index] = bands[index - 1] * 0.15
+                    + bands[index] * 0.70
+                    + bands[index + 1] * 0.15
+            }
+        } else {
+            for index in 0..<bandCount { spectrallySmoothed[index] = bands[index] }
+        }
+
+        let attack = SpectrumTemporalSmoothing.blend(base: attackBase, elapsed: elapsed, reference: referenceInterval)
+        let decay = SpectrumTemporalSmoothing.blend(base: decayBase, elapsed: elapsed, reference: referenceInterval)
+        for index in 0..<bandCount {
+            let old = temporallySmoothed[index]
+            let target = spectrallySmoothed[index]
+            let blend: Float = target >= old ? attack : decay
+            temporallySmoothed[index] = old + (target - old) * blend
+        }
+    }
+}
+
+/// 「水彩绘本」封面随节拍弹跳的连续二阶弹簧：新鼓点只叠加瞬时速度冲量，不重置相位，
+/// 高速连击（DnB / Glitch-Hop）时位移连续叠加而不会瞬移跳帧。
+public struct ImmersiveWatercolorBounceSpring: Equatable, Sendable {
+    public private(set) var squash: Double = 0
+    public private(set) var hop: Double = 0
+    private var squashVelocity: Double = 0
+    private var hopVelocity: Double = 0
+
+    public init() {}
+
+    public mutating func reset() {
+        squash = 0
+        hop = 0
+        squashVelocity = 0
+        hopVelocity = 0
+    }
+
+    /// 注入一次节拍冲量（`strength` 0…1，`amplitude` 来自动效强度档位）。
+    public mutating func kick(strength: Double, amplitude: Double = 1.0) {
+        let clamped = min(max(strength.isFinite ? strength : 0, 0), 1)
+        guard clamped > 0 else { return }
+        let scale = min(max(amplitude.isFinite ? amplitude : 1, 0.5), 1.6)
+        let drive = (0.35 + 0.65 * clamped) * scale
+        // 先向下压扁，靠欠阻尼弹簧自然回弹拉长并腾空，避免连击时速度无界累加。
+        squashVelocity = max(squashVelocity - 2.2 * drive, -3.4)
+        hopVelocity = min(hopVelocity + 0.78 * drive, 1.35)
+    }
+
+    /// 推进 `dt` 秒（自动做小步细分，保证 12…120 fps 下阻尼与振幅一致）。
+    public mutating func step(dt rawDT: TimeInterval) {
+        let dt = min(max(rawDT.isFinite ? rawDT : 0, 0), 0.12)
+        guard dt > 0 else { return }
+        let maxStep = 1.0 / 120.0
+        let count = max(1, Int((dt / maxStep).rounded(.up)))
+        let sub = dt / Double(count)
+        for _ in 0..<count {
+            let squashAcc = -360.0 * squash - 15.0 * squashVelocity
+            squashVelocity += squashAcc * sub
+            squash = min(max(squash + squashVelocity * sub, -0.14), 0.14)
+
+            let hopAcc = -260.0 * hop - 14.0 * hopVelocity
+            hopVelocity += hopAcc * sub
+            hop = min(max(hop + hopVelocity * sub, -0.015), 0.065)
+        }
+        if abs(squash) < 1e-4, abs(squashVelocity) < 1e-3 {
+            squash = 0
+            squashVelocity = 0
+        }
+        if abs(hop) < 1e-4, abs(hopVelocity) < 1e-3 {
+            hop = 0
+            hopVelocity = 0
+        }
     }
 }

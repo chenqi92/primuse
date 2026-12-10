@@ -692,6 +692,11 @@ final class LibraryCatalogMirror: @unchecked Sendable {
             }
             let isAuthoritative = lock.withLock { state.authoritative }
             if try catalog.adoptGroupingConfigurationIfCurrent(inputs.grouping) {
+                // 只有仅歌单的歌变了:只改那几行,不整库重建(见 `LibraryCatalog.reconcileCollectionOnlyKinds`)。
+                if let changed = try catalog.reconcileCollectionOnlyKinds() {
+                    environment.log("📚 collection-only kinds reconciled rows=\(changed.updatedRowids.count)")
+                    invalidated = true
+                }
                 if isAuthoritative {
                     if readsAreFrozen {
                         releaseFrozenView(reason: "configuration")

@@ -3,249 +3,20 @@ import Foundation
 import Accelerate
 #endif
 
-/// User-selectable tactile profiles shaping continuous texture and rhythmic accents (#469).
-public enum MusicHapticsStyle: String, Codable, Sendable, CaseIterable, Hashable, Identifiable {
-    case balanced
-    case bassFocus
-    case rhythmFocus
-    case subtle
-    case immersive
-
-    public var id: String { rawValue }
-
-    public var parameters: MusicHapticsStyleParameters {
-        switch self {
-        case .balanced:
-            MusicHapticsStyleParameters(
-                continuousGain: 0.72,
-                continuousBassWeight: 0.56,
-                continuousMidWeight: 0.30,
-                continuousHighWeight: 0.14,
-                continuousSharpnessBase: 0.16,
-                continuousSharpnessSpectralScale: 0.44,
-                kickThreshold: 1.45,
-                snareThreshold: 1.65,
-                hiHatThreshold: 2.05,
-                kickGain: 0.90,
-                snareGain: 0.74,
-                hiHatGain: 0.34,
-                bassAttackGain: 0.58,
-                transientMinSpacingSeconds: 0.060,
-                attackTimeSeconds: 0.042,
-                releaseTimeSeconds: 0.175
-            )
-        case .bassFocus:
-            MusicHapticsStyleParameters(
-                continuousGain: 0.88,
-                continuousBassWeight: 0.78,
-                continuousMidWeight: 0.17,
-                continuousHighWeight: 0.05,
-                continuousSharpnessBase: 0.08,
-                continuousSharpnessSpectralScale: 0.24,
-                kickThreshold: 1.22,
-                snareThreshold: 2.00,
-                hiHatThreshold: 2.65,
-                kickGain: 1.00,
-                snareGain: 0.50,
-                hiHatGain: 0.18,
-                bassAttackGain: 0.78,
-                transientMinSpacingSeconds: 0.070,
-                attackTimeSeconds: 0.036,
-                releaseTimeSeconds: 0.220
-            )
-        case .rhythmFocus:
-            MusicHapticsStyleParameters(
-                continuousGain: 0.44,
-                continuousBassWeight: 0.48,
-                continuousMidWeight: 0.34,
-                continuousHighWeight: 0.18,
-                continuousSharpnessBase: 0.22,
-                continuousSharpnessSpectralScale: 0.48,
-                kickThreshold: 1.25,
-                snareThreshold: 1.40,
-                hiHatThreshold: 1.70,
-                kickGain: 0.98,
-                snareGain: 0.88,
-                hiHatGain: 0.46,
-                bassAttackGain: 0.65,
-                transientMinSpacingSeconds: 0.050,
-                attackTimeSeconds: 0.028,
-                releaseTimeSeconds: 0.115
-            )
-        case .subtle:
-            MusicHapticsStyleParameters(
-                continuousGain: 0.40,
-                continuousBassWeight: 0.60,
-                continuousMidWeight: 0.28,
-                continuousHighWeight: 0.12,
-                continuousSharpnessBase: 0.12,
-                continuousSharpnessSpectralScale: 0.30,
-                kickThreshold: 1.80,
-                snareThreshold: 2.05,
-                hiHatThreshold: 2.55,
-                kickGain: 0.56,
-                snareGain: 0.42,
-                hiHatGain: 0.20,
-                bassAttackGain: 0.38,
-                transientMinSpacingSeconds: 0.085,
-                attackTimeSeconds: 0.060,
-                releaseTimeSeconds: 0.240
-            )
-        case .immersive:
-            MusicHapticsStyleParameters(
-                continuousGain: 0.94,
-                continuousBassWeight: 0.52,
-                continuousMidWeight: 0.32,
-                continuousHighWeight: 0.16,
-                continuousSharpnessBase: 0.18,
-                continuousSharpnessSpectralScale: 0.56,
-                kickThreshold: 1.30,
-                snareThreshold: 1.50,
-                hiHatThreshold: 1.85,
-                kickGain: 1.00,
-                snareGain: 0.86,
-                hiHatGain: 0.42,
-                bassAttackGain: 0.72,
-                transientMinSpacingSeconds: 0.055,
-                attackTimeSeconds: 0.032,
-                releaseTimeSeconds: 0.195
-            )
-        }
-    }
-}
-
-public struct MusicHapticsStyleParameters: Equatable, Sendable {
-    public let continuousGain: Float
-    public let continuousBassWeight: Float
-    public let continuousMidWeight: Float
-    public let continuousHighWeight: Float
-    public let continuousSharpnessBase: Float
-    public let continuousSharpnessSpectralScale: Float
-    public let kickThreshold: Float
-    public let snareThreshold: Float
-    public let hiHatThreshold: Float
-    public let kickGain: Float
-    public let snareGain: Float
-    public let hiHatGain: Float
-    public let bassAttackGain: Float
-    public let transientMinSpacingSeconds: TimeInterval
-    public let attackTimeSeconds: TimeInterval
-    public let releaseTimeSeconds: TimeInterval
-}
-
-public struct MusicHapticsConfiguration: Equatable, Sendable {
-    public static let defaultIntensity: Double = 0.75
-    public static let intensityRange: ClosedRange<Double> = 0.0...1.0
-
-    public var isEnabled: Bool
-    public var intensity: Double
-    public var style: MusicHapticsStyle
-
-    public init(
-        isEnabled: Bool = false,
-        intensity: Double = MusicHapticsConfiguration.defaultIntensity,
-        style: MusicHapticsStyle = .balanced
-    ) {
-        self.isEnabled = isEnabled
-        self.intensity = Self.clampedIntensity(intensity)
-        self.style = style
-    }
-
-    public static func clampedIntensity(_ value: Double) -> Double {
-        guard value.isFinite else { return defaultIntensity }
-        return min(intensityRange.upperBound, max(intensityRange.lowerBound, value))
-    }
-}
-
-/// Multi-band normalized energy telemetry for testing and live visualizers.
-public struct MusicHapticsBandEnergies: Equatable, Sendable {
-    public let low: Float   // 20–180 Hz
-    public let mid: Float   // 180–2000 Hz
-    public let high: Float  // 2000–8000 Hz
-
-    public static let zero = MusicHapticsBandEnergies(low: 0, mid: 0, high: 0)
-
-    public init(low: Float, mid: Float, high: Float) {
-        self.low = low
-        self.mid = mid
-        self.high = high
-    }
-}
-
-/// Layer B rhythmic transient accent synthesized from spectral flux onsets.
-public struct MusicHapticsTransient: Equatable, Sendable {
-    public enum Kind: String, Equatable, Sendable, CaseIterable {
-        case kick
-        case snare
-        case bassAttack
-        case hiHat
-    }
-
-    public let kind: Kind
-    public let intensity: Float
-    public let sharpness: Float
-
-    public init(kind: Kind, intensity: Float, sharpness: Float) {
-        self.kind = kind
-        self.intensity = min(1, max(0, intensity))
-        self.sharpness = min(1, max(0, sharpness))
-    }
-}
-
-/// Output of one real-time analysis hop (~20 ms): Layer A continuous parameters +
-/// Layer B deduplicated rhythmic transients + Layer C beat/energy state.
-public struct MusicHapticsFrame: Equatable, Sendable {
-    public let continuousIntensity: Float
-    public let continuousSharpness: Float
-    public let transients: [MusicHapticsTransient]
-    public let bandEnergies: MusicHapticsBandEnergies
-    public let beatConfidence: Float
-    public let estimatedBPM: Double?
-    public let isSilent: Bool
-
-    public static let silent = MusicHapticsFrame(
-        continuousIntensity: 0,
-        continuousSharpness: 0.15,
-        transients: [],
-        bandEnergies: .zero,
-        beatConfidence: 0,
-        estimatedBPM: nil,
-        isSilent: true
-    )
-
-    public init(
-        continuousIntensity: Float,
-        continuousSharpness: Float,
-        transients: [MusicHapticsTransient],
-        bandEnergies: MusicHapticsBandEnergies,
-        beatConfidence: Float,
-        estimatedBPM: Double?,
-        isSilent: Bool
-    ) {
-        self.continuousIntensity = min(1, max(0, continuousIntensity))
-        self.continuousSharpness = min(1, max(0, continuousSharpness))
-        self.transients = transients
-        self.bandEnergies = bandEnergies
-        self.beatConfidence = min(1, max(0, beatConfidence))
-        self.estimatedBPM = estimatedBPM
-        self.isSilent = isSilent
-    }
-}
-
-/// Real-time multi-band audio-to-haptics analyzer (#469).
+/// Real-time HPSS + multi-band audio-to-haptics analyzer (#469).
 ///
 /// Architecture:
-/// - **Multi-Band FFT (vDSP)**: Extracts Low (20–180 Hz), Mid (180–2000 Hz), High (2000–8000 Hz)
-///   energies, positive spectral flux per band, and normalized spectral centroid with zero per-hop
-///   heap allocations after initialization.
-/// - **Layer A (Continuous Texture)**: Rolling adaptive loudness normalization + macro-dynamic
-///   contour + asymmetric attack/release envelope smoothing driving continuous intensity and
-///   spectral sharpness.
-/// - **Layer B (Transient Accents)**: Adaptive spectral-flux onset detectors for kicks, bass
-///   attacks, snares, and hi-hats with priority selection and per-band + global spacing guards.
-/// - **Layer C (Tempo / Beat Confidence)**: Lightweight inter-onset interval tracker that gently
-///   reinforces beat-aligned accents on rhythmic tracks and smoothly decays to neutral on ambient
-///   or irregular material.
+/// - **Shared Spectral & Log-Mel Frontend (`vDSP`)**: Computes normalized FFT magnitudes, 48-bin
+///   perceptual Log-Mel frames (`28–7600 Hz`, shared with `PrimuseMusicHaptics` Core ML), spectral
+///   centroid, and sub-hop time-domain onset localization with zero per-hop heap allocations.
+/// - **Causal Time/Frequency HPSS (`MusicHapticsHPSS`)**: Separates percussive transients from
+///   sustained harmonic beds across 4 tactile bands (`subKick`, `punchBody`, `snareSnap`, `crispHigh`)
+///   and controlled `harmonicSwell`.
+/// - **Beat-Gap Gate & Genre Adaptation**: Suppresses continuous rumble between beats so rhythmic
+///   grooves stay crisp against clean silence gaps, while adapting spacing, swell affinity, and
+///   hi-hat density across Pop/EDM, Rock/Hip-Hop, Classical/Acoustic, and Ballad/Ambient tracks.
+/// - **Seamless Neural Guidance Fusion**: Optionally fuses causal `PrimuseMusicHaptics` Core ML
+///   predictions when available, falling back seamlessly to 100% DSP when absent.
 ///
 /// Owners must call `analyzeWindow` from a single serialized queue or task.
 public final class MusicHapticsAnalyzer: @unchecked Sendable {
@@ -261,43 +32,57 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
     private var imagBuffer: [Float]
     private var magnitudesSq: [Float]
     private var magnitudes: [Float]
-    private var previousMagnitudes: [Float]
+    private var melMagnitudes: [Float]
+    private var melPower: [Float]
+    private var melFilterbank: MusicHapticsMelFilterbank?
+    private var melFilterbankSampleRate: Double = 0
+    private let melRing: MusicHapticsMelWindowRing
+    private let hpss: MusicHapticsHPSS
     #if canImport(Accelerate)
     private let fft: vDSP.FFT<DSPSplitComplex>?
     #endif
 
-    // Layer C adaptive dynamics & normalization state.
+    // Adaptive dynamics, harmonic swell, and beat-gap state.
     private var elapsedTime: TimeInterval = 0
     private var hasPreviousSpectrum = false
-    private var rollingEnergyRef: Float = 0.06
-    private var macroEnergySlow: Float = 0.06
-    private var macroEnergyMedium: Float = 0.0
+    private var rollingEnergyRef: Float = 0.05
+    private var slowHarmonicFloor: Float = 0.015
+    private var mediumHarmonicLevel: Float = 0
+    private var harmonicFlatTimer: TimeInterval = 0
+    private var lastHarmonicAnchor: Float = 0
     private var smoothedContinuousIntensity: Float = 0
     private var smoothedContinuousSharpness: Float = 0.22
     private var smoothedLow: Float = 0
     private var smoothedMid: Float = 0
     private var smoothedHigh: Float = 0
-
-    // Adaptive spectral flux baselines & rising-edge trackers.
-    private var lowFluxMean: Float = 0.002
-    private var lowFluxDev: Float = 0.001
-    private var prevLowFlux: Float = 0
-
-    private var midFluxMean: Float = 0.002
-    private var midFluxDev: Float = 0.001
-    private var prevMidFlux: Float = 0
-
-    private var highFluxMean: Float = 0.0015
-    private var highFluxDev: Float = 0.0008
-    private var prevHighFlux: Float = 0
-
-    // Transient spacing / deduplication timestamps.
+    private var smoothedPercussiveRatio: Float = 0
+    private var pulseDensityHz: Float = 0
+    private var rhythmicActivity: Float = 0
     private var lastTransientTime: TimeInterval = -10
     private var lastTransientKind: MusicHapticsTransient.Kind?
     private var lastKickTime: TimeInterval = -10
+    private var lastPunchTime: TimeInterval = -10
     private var lastSnareTime: TimeInterval = -10
     private var lastBassAttackTime: TimeInterval = -10
     private var lastHiHatTime: TimeInterval = -10
+    private var activeGenreProfile: MusicHapticsGenreProfile = .rhythmicPopElectronic
+
+    // Adaptive percussive spectral-flux baselines & rising-edge trackers.
+    private var kickFluxMean: Float = 0.0015
+    private var kickFluxDev: Float = 0.0008
+    private var prevKickFlux: Float = 0
+
+    private var punchFluxMean: Float = 0.0015
+    private var punchFluxDev: Float = 0.0008
+    private var prevPunchFlux: Float = 0
+
+    private var snareFluxMean: Float = 0.0012
+    private var snareFluxDev: Float = 0.0007
+    private var prevSnareFlux: Float = 0
+
+    private var crispFluxMean: Float = 0.0010
+    private var crispFluxDev: Float = 0.0006
+    private var prevCrispFlux: Float = 0
 
     // Lightweight beat confidence tracker (fixed ring of 16 recent rhythmic onsets).
     private static let onsetHistoryCapacity = 16
@@ -330,7 +115,10 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         self.imagBuffer = Array(repeating: 0, count: self.halfSize)
         self.magnitudesSq = Array(repeating: 0, count: self.halfSize)
         self.magnitudes = Array(repeating: 0, count: self.halfSize)
-        self.previousMagnitudes = Array(repeating: 0, count: self.halfSize)
+        self.melMagnitudes = Array(repeating: 0, count: MusicHapticsMelSpec.melBins)
+        self.melPower = Array(repeating: 0, count: MusicHapticsMelSpec.melBins)
+        self.melRing = MusicHapticsMelWindowRing()
+        self.hpss = MusicHapticsHPSS(maxBins: max(512, self.halfSize), timeWindowFrames: 9)
 
         #if canImport(Accelerate)
         vDSP_hann_window(&self.hannWindow, vDSP_Length(self.fftSize), Int32(vDSP_HANN_NORM))
@@ -343,53 +131,78 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         #endif
     }
 
-    /// Resets all adaptive envelopes, flux baselines, transient cooldowns, and tempo tracking.
+    /// Resets all adaptive envelopes, HPSS ring history, flux baselines, and tempo tracking.
     /// Call on track change, seek, pause, interruption, or playback rate change.
     public func reset() {
         elapsedTime = 0
         hasPreviousSpectrum = false
-        rollingEnergyRef = 0.06
-        macroEnergySlow = 0.06
-        macroEnergyMedium = 0
+        rollingEnergyRef = 0.05
+        slowHarmonicFloor = 0.015
+        mediumHarmonicLevel = 0
+        harmonicFlatTimer = 0
+        lastHarmonicAnchor = 0
         smoothedContinuousIntensity = 0
         smoothedContinuousSharpness = 0.22
         smoothedLow = 0
         smoothedMid = 0
         smoothedHigh = 0
-        lowFluxMean = 0.002
-        lowFluxDev = 0.001
-        prevLowFlux = 0
-        midFluxMean = 0.002
-        midFluxDev = 0.001
-        prevMidFlux = 0
-        highFluxMean = 0.0015
-        highFluxDev = 0.0008
-        prevHighFlux = 0
+        smoothedPercussiveRatio = 0
+        pulseDensityHz = 0
+        rhythmicActivity = 0
         lastTransientTime = -10
         lastTransientKind = nil
         lastKickTime = -10
+        lastPunchTime = -10
         lastSnareTime = -10
         lastBassAttackTime = -10
         lastHiHatTime = -10
+        activeGenreProfile = .rhythmicPopElectronic
+        kickFluxMean = 0.0015
+        kickFluxDev = 0.0008
+        prevKickFlux = 0
+        punchFluxMean = 0.0015
+        punchFluxDev = 0.0008
+        prevPunchFlux = 0
+        snareFluxMean = 0.0012
+        snareFluxDev = 0.0007
+        prevSnareFlux = 0
+        crispFluxMean = 0.0010
+        crispFluxDev = 0.0006
+        prevCrispFlux = 0
         onsetCount = 0
         onsetWriteIndex = 0
         estimatedBeatPeriod = nil
         beatConfidence = 0
         lastStrongBeatTime = -10
-        for i in 0..<halfSize {
-            previousMagnitudes[i] = 0
-            magnitudes[i] = 0
-        }
+        for i in 0..<halfSize { magnitudes[i] = 0 }
+        hpss.reset()
+        melRing.reset()
+    }
+
+    public var filledNeuralFrames: Int { melRing.filledFrameCount }
+
+    /// Copies the latest `[48 x 128]` Log-Mel tensor for `PrimuseMusicHaptics` Core ML inference.
+    public func copyNeuralMelWindow(into destination: UnsafeMutablePointer<Float>) -> Bool {
+        guard melRing.filledFrameCount >= 8 else { return false }
+        melRing.exportChronologicalWindow(into: destination)
+        return true
     }
 
     public func analyzeWindow(
         _ samples: [Float],
         sampleRate: Double,
         deltaTime: TimeInterval,
-        configuration: MusicHapticsConfiguration
+        configuration: MusicHapticsConfiguration,
+        neuralGuidance: MusicHapticsNeuralGuidance? = nil
     ) -> MusicHapticsFrame {
         samples.withUnsafeBufferPointer { ptr in
-            analyzeWindow(ptr, sampleRate: sampleRate, deltaTime: deltaTime, configuration: configuration)
+            analyzeWindow(
+                ptr,
+                sampleRate: sampleRate,
+                deltaTime: deltaTime,
+                configuration: configuration,
+                neuralGuidance: neuralGuidance
+            )
         }
     }
 
@@ -397,7 +210,8 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         _ samples: UnsafeBufferPointer<Float>,
         sampleRate: Double,
         deltaTime: TimeInterval,
-        configuration: MusicHapticsConfiguration
+        configuration: MusicHapticsConfiguration,
+        neuralGuidance: MusicHapticsNeuralGuidance? = nil
     ) -> MusicHapticsFrame {
         let userIntensity = Float(MusicHapticsConfiguration.clampedIntensity(configuration.intensity))
         guard configuration.isEnabled, userIntensity > 0.001,
@@ -406,11 +220,11 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
             return .silent
         }
 
-        let dt = deltaTime.isFinite && deltaTime > 0 ? min(deltaTime, 0.25) : 0.02
+        let dt = deltaTime.isFinite && deltaTime > 0 ? min(deltaTime, 0.25) : 0.01
         elapsedTime += dt
         let params = configuration.style.parameters
 
-        // Copy samples into pre-allocated input buffer (right-aligned if shorter so newest samples sit at end).
+        // Copy samples into pre-allocated input buffer (right-aligned so newest samples sit at end).
         let copyCount = min(samples.count, fftSize)
         if copyCount < fftSize {
             let pad = fftSize - copyCount
@@ -427,19 +241,20 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
             }
         }
 
-        // Compute time-domain RMS and recent tail RMS for accurate silence gating and attack punch.
         let rms = computeRMS(buffer: inputBuffer, start: 0, count: fftSize)
-        let tailCount = min(fftSize, max(128, Int(sampleRate * 0.015)))
+        let tailCount = min(fftSize, max(96, Int(sampleRate * 0.012)))
         let tailRMS = computeRMS(buffer: inputBuffer, start: fftSize - tailCount, count: tailCount)
         let activeRMS = max(rms, tailRMS)
 
         if activeRMS < Self.silenceRMSThreshold {
-            let decayAlpha = smoothingAlpha(dt: dt, tau: max(0.05, params.releaseTimeSeconds * 0.55))
+            let decayAlpha = smoothingAlpha(dt: dt, tau: max(0.035, params.releaseTimeSeconds * 0.45))
             smoothedContinuousIntensity *= (1 - decayAlpha)
             if smoothedContinuousIntensity < 0.01 { smoothedContinuousIntensity = 0 }
             smoothedLow *= (1 - decayAlpha)
             smoothedMid *= (1 - decayAlpha)
             smoothedHigh *= (1 - decayAlpha)
+            pulseDensityHz *= (1 - smoothingAlpha(dt: dt, tau: 0.9))
+            rhythmicActivity *= (1 - smoothingAlpha(dt: dt, tau: 0.7))
             decayBeatConfidence(dt: dt)
             hasPreviousSpectrum = false
             return MusicHapticsFrame(
@@ -449,15 +264,23 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
                 bandEnergies: MusicHapticsBandEnergies(low: smoothedLow, mid: smoothedMid, high: smoothedHigh),
                 beatConfidence: beatConfidence,
                 estimatedBPM: estimatedBeatPeriod.map { 60.0 / $0 },
-                isSilent: smoothedContinuousIntensity < 0.01
+                isSilent: smoothedContinuousIntensity < 0.01,
+                detectedGenreProfile: activeGenreProfile,
+                harmonicSwell: 0,
+                percussiveRatio: smoothedPercussiveRatio,
+                neuralGuidanceActive: neuralGuidance != nil
             )
         }
 
-        // Compute windowed magnitude spectrum.
+        // Compute normalized magnitude spectrum + 48-bin Mel projection + causal HPSS.
         computeMagnitudeSpectrum()
+        ensureFilterbank(sampleRate: sampleRate)
+        melFilterbank?.project(magnitudes: magnitudes, intoMelMagnitudes: &melMagnitudes, intoMelPower: &melPower)
+        melRing.append(melPower: melPower, dt: dt)
 
-        // Frequency bin ranges: Low (20–180 Hz), Mid (180–2000 Hz), High (2000–8000 Hz).
         let binWidth = sampleRate / Double(fftSize)
+        let hpssFeatures = hpss.process(magnitudes: magnitudes, binWidth: binWidth)
+
         let lowLo = max(1, Int(floor(20.0 / binWidth)))
         let lowHi = min(halfSize - 1, max(lowLo, Int(ceil(180.0 / binWidth))))
         let midLo = min(halfSize - 1, lowHi + 1)
@@ -465,151 +288,281 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         let highLo = min(halfSize - 1, midHi + 1)
         let highHi = min(halfSize - 1, max(highLo, Int(ceil(8000.0 / binWidth))))
 
-        let lowStats = bandEnergyAndFlux(from: lowLo, through: lowHi)
-        let midStats = bandEnergyAndFlux(from: midLo, through: midHi)
-        let highStats = bandEnergyAndFlux(from: highLo, through: highHi)
-
-        // Spectral centroid across 40–8000 Hz normalized into 0...1 (log-mapped for perceptual linearity).
+        let rawLowEnergy = bandRMSEnergy(from: lowLo, through: lowHi)
+        let rawMidEnergy = bandRMSEnergy(from: midLo, through: midHi)
+        let rawHighEnergy = bandRMSEnergy(from: highLo, through: highHi)
         let centroidNormalized = computeNormalizedSpectralCentroid(from: lowLo, through: highHi, binWidth: binWidth)
 
-        // Save spectrum for next hop's positive spectral flux.
-        for i in 0..<halfSize { previousMagnitudes[i] = magnitudes[i] }
         let hadPrevious = hasPreviousSpectrum
         hasPreviousSpectrum = true
 
-        // Layer C: Rolling adaptive normalization (preserves macro build-ups/drops while adapting to mastering loudness).
-        let refTau: TimeInterval = activeRMS > rollingEnergyRef ? 1.8 : 5.5
+        // Rolling adaptive reference for perceptual normalization (tracks mastering loudness).
+        let refTau: TimeInterval = activeRMS > rollingEnergyRef ? 1.6 : 4.8
         let refAlpha = smoothingAlpha(dt: dt, tau: refTau)
-        rollingEnergyRef = max(0.012, min(0.65, rollingEnergyRef + (activeRMS - rollingEnergyRef) * refAlpha))
+        rollingEnergyRef = max(0.010, min(0.65, rollingEnergyRef + (activeRMS - rollingEnergyRef) * refAlpha))
+        let normScale = max(rollingEnergyRef * 1.12, 0.016)
 
-        let medAlpha = smoothingAlpha(dt: dt, tau: 0.45)
-        macroEnergyMedium += (activeRMS - macroEnergyMedium) * medAlpha
-        let slowAlpha = smoothingAlpha(dt: dt, tau: 4.5)
-        macroEnergySlow = max(0.012, macroEnergySlow + (activeRMS - macroEnergySlow) * slowAlpha)
+        let normLow = perceptualCurve(rawLowEnergy / (normScale * 0.92))
+        let normMid = perceptualCurve(rawMidEnergy / (normScale * 0.85))
+        let normHigh = perceptualCurve(rawHighEnergy / (normScale * 0.65))
 
-        // Macro contour in ~0.55...1.35: lets breakdowns soften and choruses/drops swell naturally.
-        let macroRatio = clamp(macroEnergyMedium / max(macroEnergySlow, 0.012), min: 0.55, max: 1.38)
-
-        // Normalize per-band energy against adaptive reference with perceptual compression.
-        let normScale = max(rollingEnergyRef * 1.15, 0.018)
-        let normLow = perceptualCurve(lowStats.energy / (normScale * 0.95))
-        let normMid = perceptualCurve(midStats.energy / (normScale * 0.85))
-        let normHigh = perceptualCurve(highStats.energy / (normScale * 0.65))
-
-        // Smooth band telemetry.
-        let telemetryAlpha = smoothingAlpha(dt: dt, tau: 0.06)
+        let telemetryAlpha = smoothingAlpha(dt: dt, tau: 0.05)
         smoothedLow += (normLow - smoothedLow) * telemetryAlpha
         smoothedMid += (normMid - smoothedMid) * telemetryAlpha
         smoothedHigh += (normHigh - smoothedHigh) * telemetryAlpha
 
-        // Layer A: Continuous haptic texture intensity & sharpness.
-        let weightedEnergy = normLow * params.continuousBassWeight
-            + normMid * params.continuousMidWeight
-            + normHigh * params.continuousHighWeight
+        let percAlpha = smoothingAlpha(dt: dt, tau: 0.25)
+        smoothedPercussiveRatio += (hpssFeatures.percussiveRatio - smoothedPercussiveRatio) * percAlpha
+        pulseDensityHz *= (1 - smoothingAlpha(dt: dt, tau: 2.2))
+
+        rhythmicActivity = clamp(
+            max(pulseDensityHz / 1.35, smoothedPercussiveRatio * 1.85),
+            min: 0,
+            max: 1
+        )
+        activeGenreProfile = resolveGenreProfile(
+            hint: configuration.genreHint,
+            neuralGuidance: neuralGuidance,
+            centroidNormalized: centroidNormalized,
+            instantPercussiveRatio: hpssFeatures.percussiveRatio
+        )
+
+        // Controlled Harmonic Swell + Beat-Gap Silence Gate (eliminates constant muddy rumble).
+        let harmonicNow = hpssFeatures.harmonicBassEnergy * 0.65 + hpssFeatures.harmonicFullEnergy * 0.35
+        let slowFloorTau: TimeInterval = harmonicNow > slowHarmonicFloor ? 1.8 : 4.2
+        slowHarmonicFloor = max(
+            0.008,
+            slowHarmonicFloor + (harmonicNow - slowHarmonicFloor) * smoothingAlpha(dt: dt, tau: slowFloorTau)
+        )
+        mediumHarmonicLevel += (harmonicNow - mediumHarmonicLevel) * smoothingAlpha(dt: dt, tau: 0.14)
+
+        if abs(mediumHarmonicLevel - lastHarmonicAnchor) <= max(lastHarmonicAnchor * 0.14, 0.012) {
+            harmonicFlatTimer += dt
+        } else {
+            harmonicFlatTimer = 0
+            lastHarmonicAnchor = mediumHarmonicLevel
+        }
+
+        let normHarmonic = perceptualCurve(mediumHarmonicLevel / (normScale * 0.95))
+        let harmonicExcess = max(0, mediumHarmonicLevel - slowHarmonicFloor * 0.88)
+        let dynamicSwell = clamp((harmonicExcess / max(normScale * 0.80, 0.016)) * 2.2 - 0.10, min: 0, max: 1)
+
+        // Sustained tonal entrances (e.g., classical swells or pure bass intros) bloom smoothly when
+        // drums aren't active, then gently relax if completely static for > 2s so steady pads don't drone.
+        let droneRelax = harmonicFlatTimer > 1.8 ? clamp(Float(harmonicFlatTimer - 1.8) / 2.2, min: 0, max: 0.72) : 0
+        let nonRhythmicWeight = clamp(1.0 - rhythmicActivity * 1.45, min: 0, max: 1)
+        let phraseFollow = normHarmonic * 0.78 * (1.0 - droneRelax) * nonRhythmicWeight
+
+        var swellSignal = max(dynamicSwell * activeGenreProfile.swellAffinity, phraseFollow)
+        if let neural = neuralGuidance, neural.confidence >= 0.30 {
+            let blend = 0.45 * neural.confidence
+            swellSignal = swellSignal * (1 - blend) + neural.harmonicSwell * blend
+        }
+
+        let beatGapGate = 1.0 - clamp(
+            params.beatGapSuppression * activeGenreProfile.beatGapStrength * rhythmicActivity * (1.0 - dynamicSwell * 0.75),
+            min: 0,
+            max: 0.98
+        )
+        let postTransientDuck: Float = (elapsedTime - lastTransientTime) < 0.070 ? 0.25 : 1.0
+        let gatedSwell = clamp(swellSignal * beatGapGate * postTransientDuck, min: 0, max: 1)
+
         let rawContinuous = clamp(
-            weightedEnergy * params.continuousGain * macroRatio * userIntensity,
+            gatedSwell * params.continuousGain * userIntensity,
             min: 0,
             max: 1
         )
         let envTau = rawContinuous >= smoothedContinuousIntensity
             ? params.attackTimeSeconds
             : params.releaseTimeSeconds
-        let envAlpha = smoothingAlpha(dt: dt, tau: envTau)
-        smoothedContinuousIntensity += (rawContinuous - smoothedContinuousIntensity) * envAlpha
+        smoothedContinuousIntensity += (rawContinuous - smoothedContinuousIntensity) * smoothingAlpha(dt: dt, tau: envTau)
+        if smoothedContinuousIntensity < 0.012 && rawContinuous < 0.012 {
+            smoothedContinuousIntensity = 0
+        }
 
         let targetSharpness = clamp(
             params.continuousSharpnessBase + centroidNormalized * params.continuousSharpnessSpectralScale,
             min: 0.05,
-            max: 0.95
+            max: 0.90
         )
-        let sharpAlpha = smoothingAlpha(dt: dt, tau: 0.11)
-        smoothedContinuousSharpness += (targetSharpness - smoothedContinuousSharpness) * sharpAlpha
+        smoothedContinuousSharpness += (targetSharpness - smoothedContinuousSharpness) * smoothingAlpha(dt: dt, tau: 0.10)
 
-        // Layer B: Rhythmic transient detection with adaptive flux thresholds & beat confidence weighting.
+        // Multi-band HPSS Percussive Transients + Micro-Body Envelopes.
         decayBeatConfidence(dt: dt)
         var emittedTransients: [MusicHapticsTransient] = []
 
         if hadPrevious {
-            let fluxAlpha = smoothingAlpha(dt: dt, tau: 0.38)
+            let fluxAlpha = smoothingAlpha(dt: dt, tau: 0.34)
+            let kickRatio = onsetRatio(flux: hpssFeatures.subKickFlux, mean: kickFluxMean, dev: kickFluxDev)
+            let punchRatio = onsetRatio(flux: hpssFeatures.punchBodyFlux, mean: punchFluxMean, dev: punchFluxDev)
+            let snareRatio = onsetRatio(flux: hpssFeatures.snareSnapFlux, mean: snareFluxMean, dev: snareFluxDev)
+            let crispRatio = onsetRatio(flux: hpssFeatures.crispHighFlux, mean: crispFluxMean, dev: crispFluxDev)
 
-            // Update adaptive baselines BEFORE comparing? No: evaluate against running baseline, then update!
-            let lowRatio = onsetRatio(flux: lowStats.flux, mean: lowFluxMean, dev: lowFluxDev)
-            let midRatio = onsetRatio(flux: midStats.flux, mean: midFluxMean, dev: midFluxDev)
-            let highRatio = onsetRatio(flux: highStats.flux, mean: highFluxMean, dev: highFluxDev)
+            let normSubKick = perceptualCurve(hpssFeatures.subKickEnergy / (normScale * 0.75))
+            let normPunch = perceptualCurve(hpssFeatures.punchBodyEnergy / (normScale * 0.72))
+            let normSnare = perceptualCurve(hpssFeatures.snareSnapEnergy / (normScale * 0.65))
+            let normCrisp = perceptualCurve(hpssFeatures.crispHighEnergy / (normScale * 0.50))
 
-            // Rising-edge check avoids firing multiple times on a single broad drum body.
-            let lowRising = lowStats.flux > prevLowFlux * 0.92 && lowStats.energy > 0.008
-            let midRising = midStats.flux > prevMidFlux * 0.92 && midStats.energy > 0.007
-            let highRising = highStats.flux > prevHighFlux * 0.92 && highStats.energy > 0.004
+            let neuralKickGain: Float
+            let neuralSnareGain: Float
+            let neuralGrooveGate: Float
+            if let neural = neuralGuidance, neural.confidence >= 0.35 {
+                let c = neural.confidence
+                neuralKickGain = (1 - 0.35 * c) + (0.35 * c) * (0.65 + 0.85 * neural.kickAccent)
+                neuralSnareGain = (1 - 0.35 * c) + (0.35 * c) * (0.65 + 0.85 * neural.snareCrisp)
+                neuralGrooveGate = (1 - 0.30 * c) + (0.30 * c) * (0.55 + 0.75 * neural.groovePulse)
+            } else {
+                neuralKickGain = 1.0
+                neuralSnareGain = 1.0
+                neuralGrooveGate = 1.0
+            }
 
-            // Beat phase alignment multiplier (1.0 neutral when beatConfidence is low / ambient music).
+            let kickScore = kickRatio * neuralKickGain
+            let punchScore = punchRatio * neuralGrooveGate
+            let snareScore = snareRatio * neuralSnareGain
+            let crispScore = crispRatio * neuralSnareGain
+
+            let kickRising = hpssFeatures.subKickFlux > prevKickFlux * 0.88 && hpssFeatures.subKickEnergy > 0.004
+            let punchRising = hpssFeatures.punchBodyFlux > prevPunchFlux * 0.88 && hpssFeatures.punchBodyEnergy > 0.004
+            let snareRising = hpssFeatures.snareSnapFlux > prevSnareFlux * 0.88 && hpssFeatures.snareSnapEnergy > 0.003
+            let crispRising = hpssFeatures.crispHighFlux > prevCrispFlux * 0.88 && hpssFeatures.crispHighEnergy > 0.002
+
             let beatMultiplier = currentBeatPhaseMultiplier()
+            let subHopOffset = estimateCausalOnsetOffsetSeconds(sampleRate: sampleRate)
+            let bodyScale = params.transientBodyScale * activeGenreProfile.transientBodyMultiplier
 
             var candidate: MusicHapticsTransient?
             var candidatePriority = 0
 
-            // 1. Kick: dominant low-frequency onset.
-            if lowRising,
-               lowRatio >= params.kickThreshold,
-               (elapsedTime - lastKickTime) >= 0.13,
-               normLow >= 0.22 {
-                let rawStrength = clamp((lowRatio - params.kickThreshold * 0.65) / 2.2, min: 0.35, max: 1.0)
+            // 1. Sub/Kick onset (28–125 Hz percussive).
+            let kickDominantOverPunch = hpssFeatures.subKickEnergy >= hpssFeatures.punchBodyEnergy * 0.45
+                || hpssFeatures.subKickFlux >= hpssFeatures.punchBodyFlux * 0.60
+            if kickRising,
+               kickScore >= params.kickThreshold,
+               (elapsedTime - lastKickTime) >= 0.125,
+               normSubKick >= 0.18,
+               kickDominantOverPunch {
+                let rawStrength = clamp((kickScore - params.kickThreshold * 0.62) / 2.1, min: 0.36, max: 1.0)
                 let intensity = clamp(rawStrength * params.kickGain * beatMultiplier * userIntensity, min: 0, max: 1)
-                // If crisp high-frequency attack coincides with kick, enrich sharpness slightly instead of double-firing.
-                let hiBonus: Float = highRatio >= params.hiHatThreshold ? 0.07 : 0
-                let sharpness = clamp(0.14 + normMid * 0.10 + hiBonus, min: 0.10, max: 0.36)
-                candidate = MusicHapticsTransient(kind: .kick, intensity: intensity, sharpness: sharpness)
+                let hiBonus: Float = crispScore >= params.hiHatThreshold ? 0.04 : 0
+                let sharpness = clamp(0.12 + normPunch * 0.08 + hiBonus, min: 0.10, max: 0.25)
+                let bodyDur = bodyScale > 0.05 ? clamp(Float(0.040 + Double(rawStrength) * 0.032) * bodyScale, min: 0.025, max: 0.080) : 0
+                let bodyInt = clamp(intensity * 0.56 * bodyScale, min: 0, max: 0.82)
+                candidate = MusicHapticsTransient(
+                    kind: .kick,
+                    intensity: intensity,
+                    sharpness: sharpness,
+                    bodyDuration: TimeInterval(bodyDur),
+                    bodyIntensity: bodyInt,
+                    bodySharpness: 0.14,
+                    offsetSeconds: subHopOffset
+                )
+                candidatePriority = 5
+            }
+
+            // 2. Snare / Crisp clap (460–2800 Hz + high burst).
+            if candidate == nil,
+               snareRising,
+               snareScore >= params.snareThreshold,
+               (crispScore >= params.hiHatThreshold * 0.55 || normCrisp >= 0.16 || normHigh >= 0.18),
+               (elapsedTime - lastSnareTime) >= 0.105,
+               (normSnare >= 0.15 || normMid >= 0.18) {
+                let combinedScore = snareScore * 0.64 + crispScore * 0.36
+                let rawStrength = clamp((combinedScore - params.snareThreshold * 0.58) / 2.2, min: 0.32, max: 1.0)
+                let intensity = clamp(rawStrength * params.snareGain * beatMultiplier * userIntensity, min: 0, max: 1)
+                let sharpness = clamp(0.54 + normCrisp * 0.18, min: 0.50, max: 0.75)
+                let bodyDur = bodyScale > 0.05 ? clamp(Float(0.026 + Double(rawStrength) * 0.016) * bodyScale, min: 0.020, max: 0.048) : 0
+                let bodyInt = clamp(intensity * 0.36 * bodyScale, min: 0, max: 0.60)
+                candidate = MusicHapticsTransient(
+                    kind: .snare,
+                    intensity: intensity,
+                    sharpness: sharpness,
+                    bodyDuration: TimeInterval(bodyDur),
+                    bodyIntensity: bodyInt,
+                    bodySharpness: 0.48,
+                    offsetSeconds: subHopOffset
+                )
                 candidatePriority = 4
             }
 
-            // 2. Snare: strong mid + high burst (not dominated by sub-bass kick).
+            // 3. Mid-low Punch / Body (125–460 Hz tom, bass slap, chord stab).
             if candidate == nil,
-               midRising,
-               midRatio >= params.snareThreshold,
-               (highRatio >= params.hiHatThreshold * 0.68 || normHigh >= 0.20),
-               (elapsedTime - lastSnareTime) >= 0.11,
-               normMid >= 0.20 {
-                let combinedRatio = midRatio * 0.62 + highRatio * 0.38
-                let rawStrength = clamp((combinedRatio - params.snareThreshold * 0.6) / 2.3, min: 0.30, max: 1.0)
-                let intensity = clamp(rawStrength * params.snareGain * beatMultiplier * userIntensity, min: 0, max: 1)
-                let sharpness = clamp(0.54 + normHigh * 0.22, min: 0.48, max: 0.78)
-                candidate = MusicHapticsTransient(kind: .snare, intensity: intensity, sharpness: sharpness)
+               punchRising,
+               punchScore >= params.punchThreshold,
+               (elapsedTime - lastPunchTime) >= 0.115,
+               (elapsedTime - lastKickTime) >= 0.095,
+               (normPunch >= 0.16 || normMid >= 0.20) {
+                let rawStrength = clamp((punchScore - params.punchThreshold * 0.60) / 2.2, min: 0.28, max: 0.92)
+                let intensity = clamp(rawStrength * params.punchGain * beatMultiplier * userIntensity, min: 0, max: 1)
+                let sharpness = clamp(0.32 + normSnare * 0.12, min: 0.31, max: 0.46)
+                let bodyDur = bodyScale > 0.05 ? clamp(Float(0.030 + Double(rawStrength) * 0.018) * bodyScale, min: 0.022, max: 0.052) : 0
+                let bodyInt = clamp(intensity * 0.42 * bodyScale, min: 0, max: 0.65)
+                candidate = MusicHapticsTransient(
+                    kind: .punch,
+                    intensity: intensity,
+                    sharpness: sharpness,
+                    bodyDuration: TimeInterval(bodyDur),
+                    bodyIntensity: bodyInt,
+                    bodySharpness: 0.28,
+                    offsetSeconds: subHopOffset
+                )
                 candidatePriority = 3
             }
 
-            // 3. Bass attack: moderate low-end pluck/swell when kick didn't trigger.
+            // 4. Bass attack (sub/low pluck when kick didn't fire).
             if candidate == nil,
-               lowRising,
-               lowRatio >= params.kickThreshold * 0.78,
+               kickRising,
+               kickScore >= params.kickThreshold * 0.78,
                (elapsedTime - lastBassAttackTime) >= 0.14,
                (elapsedTime - lastKickTime) >= 0.12,
-               normLow >= 0.18 {
-                let rawStrength = clamp((lowRatio - params.kickThreshold * 0.50) / 2.0, min: 0.25, max: 0.85)
+               normSubKick >= 0.14,
+               kickDominantOverPunch {
+                let rawStrength = clamp((kickScore - params.kickThreshold * 0.50) / 2.0, min: 0.24, max: 0.80)
                 let intensity = clamp(rawStrength * params.bassAttackGain * userIntensity, min: 0, max: 1)
-                let sharpness = clamp(0.20 + normMid * 0.12, min: 0.16, max: 0.38)
-                candidate = MusicHapticsTransient(kind: .bassAttack, intensity: intensity, sharpness: sharpness)
+                let sharpness = clamp(0.19 + normPunch * 0.11, min: 0.16, max: 0.34)
+                let bodyDur = bodyScale > 0.05 ? clamp(0.030 * bodyScale, min: 0.020, max: 0.042) : 0
+                let bodyInt = clamp(intensity * 0.34 * bodyScale, min: 0, max: 0.50)
+                candidate = MusicHapticsTransient(
+                    kind: .bassAttack,
+                    intensity: intensity,
+                    sharpness: sharpness,
+                    bodyDuration: TimeInterval(bodyDur),
+                    bodyIntensity: bodyInt,
+                    bodySharpness: 0.18,
+                    offsetSeconds: subHopOffset
+                )
                 candidatePriority = 2
             }
 
-            // 4. Hi-hat / bright percussion: crisp high-frequency onset.
+            // 5. Hi-hat / bright crisp tick (suppressed on ballads/ambient to avoid irritation).
+            let hatScale = activeGenreProfile.hiHatActivityScale
             if candidate == nil,
-               highRising,
-               highRatio >= params.hiHatThreshold,
-               (elapsedTime - lastHiHatTime) >= 0.075,
-               normHigh >= 0.14 {
-                let rawStrength = clamp((highRatio - params.hiHatThreshold * 0.65) / 2.5, min: 0.22, max: 0.85)
-                let intensity = clamp(rawStrength * params.hiHatGain * userIntensity, min: 0, max: 1)
-                let sharpness = clamp(0.78 + centroidNormalized * 0.17, min: 0.74, max: 0.96)
-                candidate = MusicHapticsTransient(kind: .hiHat, intensity: intensity, sharpness: sharpness)
+               hatScale > 0.05,
+               crispRising,
+               crispScore >= params.hiHatThreshold,
+               (elapsedTime - lastHiHatTime) >= (0.075 * activeGenreProfile.spacingMultiplier),
+               (normCrisp >= 0.12 || normHigh >= 0.14) {
+                let rawStrength = clamp((crispScore - params.hiHatThreshold * 0.62) / 2.4, min: 0.22, max: 0.82)
+                let intensity = clamp(rawStrength * params.hiHatGain * hatScale * userIntensity, min: 0, max: 1)
+                let sharpness = clamp(0.79 + centroidNormalized * 0.16, min: 0.75, max: 0.96)
+                candidate = MusicHapticsTransient(
+                    kind: .hiHat,
+                    intensity: intensity,
+                    sharpness: sharpness,
+                    bodyDuration: 0,
+                    bodyIntensity: 0,
+                    bodySharpness: sharpness,
+                    offsetSeconds: subHopOffset
+                )
                 candidatePriority = 1
             }
 
-            // Global deduplication & spacing check (higher-priority kick/snare can preempt recent hi-hat).
             if let transient = candidate, transient.intensity >= 0.08 {
                 let sinceLast = elapsedTime - lastTransientTime
                 let prevPriority = priority(of: lastTransientKind)
-                let spacingOK = sinceLast >= params.transientMinSpacingSeconds
-                    || (candidatePriority >= 3 && prevPriority <= 1 && sinceLast >= 0.025)
+                let minSpacing = params.transientMinSpacingSeconds * activeGenreProfile.spacingMultiplier
+                let spacingOK = sinceLast >= minSpacing
+                    || (candidatePriority >= 4 && prevPriority <= 1 && sinceLast >= 0.022)
 
                 if spacingOK {
                     emittedTransients.append(transient)
@@ -618,39 +571,135 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
                     switch transient.kind {
                     case .kick:
                         lastKickTime = elapsedTime
+                        pulseDensityHz = min(8.0, pulseDensityHz + 0.45)
                         recordBeatOnset(at: elapsedTime)
                     case .snare:
                         lastSnareTime = elapsedTime
+                        pulseDensityHz = min(8.0, pulseDensityHz + 0.40)
                         recordBeatOnset(at: elapsedTime)
+                    case .punch:
+                        lastPunchTime = elapsedTime
+                        pulseDensityHz = min(8.0, pulseDensityHz + 0.25)
                     case .bassAttack:
                         lastBassAttackTime = elapsedTime
+                        pulseDensityHz = min(8.0, pulseDensityHz + 0.15)
                     case .hiHat:
                         lastHiHatTime = elapsedTime
                     }
                 }
             }
 
-            // Update adaptive flux baselines smoothly after onset evaluation.
-            updateFluxStats(flux: lowStats.flux, mean: &lowFluxMean, dev: &lowFluxDev, alpha: fluxAlpha)
-            updateFluxStats(flux: midStats.flux, mean: &midFluxMean, dev: &midFluxDev, alpha: fluxAlpha)
-            updateFluxStats(flux: highStats.flux, mean: &highFluxMean, dev: &highFluxDev, alpha: fluxAlpha)
-            prevLowFlux = lowStats.flux
-            prevMidFlux = midStats.flux
-            prevHighFlux = highStats.flux
+            updateFluxStats(flux: hpssFeatures.subKickFlux, mean: &kickFluxMean, dev: &kickFluxDev, alpha: fluxAlpha)
+            updateFluxStats(flux: hpssFeatures.punchBodyFlux, mean: &punchFluxMean, dev: &punchFluxDev, alpha: fluxAlpha)
+            updateFluxStats(flux: hpssFeatures.snareSnapFlux, mean: &snareFluxMean, dev: &snareFluxDev, alpha: fluxAlpha)
+            updateFluxStats(flux: hpssFeatures.crispHighFlux, mean: &crispFluxMean, dev: &crispFluxDev, alpha: fluxAlpha)
+            prevKickFlux = hpssFeatures.subKickFlux
+            prevPunchFlux = hpssFeatures.punchBodyFlux
+            prevSnareFlux = hpssFeatures.snareSnapFlux
+            prevCrispFlux = hpssFeatures.crispHighFlux
         }
+
+        let energies = MusicHapticsBandEnergies(
+            low: smoothedLow,
+            mid: smoothedMid,
+            high: smoothedHigh,
+            percussive: smoothedPercussiveRatio,
+            harmonic: clamp(normHarmonic, min: 0, max: 1),
+            subKick: clamp(hpssFeatures.subKickEnergy / max(normScale, 0.016), min: 0, max: 1),
+            punchBody: clamp(hpssFeatures.punchBodyEnergy / max(normScale, 0.016), min: 0, max: 1),
+            snareCrisp: clamp((hpssFeatures.snareSnapEnergy + hpssFeatures.crispHighEnergy) / max(normScale, 0.016), min: 0, max: 1),
+            harmonicSwell: clamp(gatedSwell, min: 0, max: 1)
+        )
 
         return MusicHapticsFrame(
             continuousIntensity: smoothedContinuousIntensity,
             continuousSharpness: smoothedContinuousSharpness,
             transients: emittedTransients,
-            bandEnergies: MusicHapticsBandEnergies(low: smoothedLow, mid: smoothedMid, high: smoothedHigh),
+            bandEnergies: energies,
             beatConfidence: beatConfidence,
             estimatedBPM: estimatedBeatPeriod.map { 60.0 / $0 },
-            isSilent: false
+            isSilent: false,
+            detectedGenreProfile: activeGenreProfile,
+            harmonicSwell: clamp(gatedSwell, min: 0, max: 1),
+            percussiveRatio: smoothedPercussiveRatio,
+            neuralGuidanceActive: neuralGuidance != nil
         )
     }
 
+    // MARK: - Genre & Acoustic Regime Resolution
+
+    private func resolveGenreProfile(
+        hint: MusicHapticsGenreHint,
+        neuralGuidance: MusicHapticsNeuralGuidance?,
+        centroidNormalized: Float,
+        instantPercussiveRatio: Float
+    ) -> MusicHapticsGenreProfile {
+        if let neural = neuralGuidance, neural.confidence >= 0.55 {
+            return neural.dominantGenreProfile
+        }
+        switch hint {
+        case .electronicDance, .pop:
+            if smoothedPercussiveRatio < 0.14 && pulseDensityHz < 0.45 && elapsedTime > 2.0 {
+                return .balladAmbient
+            }
+            return .rhythmicPopElectronic
+        case .rockHipHop:
+            return .rockHipHop
+        case .classicalOrchestral:
+            return .classicalAcoustic
+        case .balladAcoustic:
+            if smoothedPercussiveRatio >= 0.42 && pulseDensityHz >= 1.8 {
+                return .rhythmicPopElectronic
+            }
+            return .balladAmbient
+        case .unknown:
+            if smoothedPercussiveRatio >= 0.34 && pulseDensityHz >= 1.1 {
+                return centroidNormalized < 0.35 ? .rockHipHop : .rhythmicPopElectronic
+            }
+            if elapsedTime > 1.8,
+               instantPercussiveRatio < 0.35,
+               smoothedPercussiveRatio < 0.18,
+               pulseDensityHz < 0.6 {
+                return centroidNormalized > 0.32 ? .classicalAcoustic : .balladAmbient
+            }
+            return .rhythmicPopElectronic
+        }
+    }
+
     // MARK: - DSP Primitives
+
+    private func ensureFilterbank(sampleRate: Double) {
+        if melFilterbank != nil, abs(melFilterbankSampleRate - sampleRate) < 1.0 {
+            return
+        }
+        melFilterbank = MusicHapticsMelFilterbank(sampleRate: sampleRate, fftSize: fftSize)
+        melFilterbankSampleRate = sampleRate
+    }
+
+    /// Estimates the newest transient's sub-window offset (`-0.016 ... -0.002` s) relative to `windowEnd`
+    /// by scanning 4 consecutive ~5 ms tail slices inside the newest 20 ms of `inputBuffer`.
+    private func estimateCausalOnsetOffsetSeconds(sampleRate: Double) -> TimeInterval {
+        let sliceCount = 4
+        let sliceSamples = max(48, min(fftSize / 8, Int((sampleRate * 0.005).rounded())))
+        let totalTail = sliceCount * sliceSamples
+        guard totalTail <= fftSize else { return -0.005 }
+
+        let baseOffset = fftSize - totalTail
+        var prevEnergy = computeRMS(buffer: inputBuffer, start: max(0, baseOffset - sliceSamples), count: sliceSamples)
+        var bestJump: Float = 0
+        var bestSlice = sliceCount - 1
+        for idx in 0..<sliceCount {
+            let energy = computeRMS(buffer: inputBuffer, start: baseOffset + idx * sliceSamples, count: sliceSamples)
+            let jump = energy - prevEnergy
+            if jump > bestJump {
+                bestJump = jump
+                bestSlice = idx
+            }
+            prevEnergy = energy
+        }
+        let slicesFromEnd = Double(sliceCount - 1 - bestSlice) + 0.5
+        return -(slicesFromEnd * Double(sliceSamples) / sampleRate)
+    }
 
     private func computeRMS(buffer: [Float], start: Int, count: Int) -> Float {
         guard count > 0, start >= 0, start + count <= buffer.count else { return 0 }
@@ -689,7 +738,6 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         }
         var count = Int32(halfSize)
         vvsqrtf(&magnitudes, magnitudesSq, &count)
-        // Compensate for vDSP forward FFT scaling + Hann window coherent gain (~0.5).
         var scale = Float(4.0) / Float(fftSize)
         magnitudes.withUnsafeMutableBufferPointer { buf in
             guard let base = buf.baseAddress else { return }
@@ -697,7 +745,6 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         }
         magnitudes[0] = 0
         #else
-        // Pure-Swift DFT fallback for non-Accelerate environments.
         let n = fftSize
         for i in 0..<n { windowedBuffer[i] = inputBuffer[i] * hannWindow[i] }
         let twoPiOverN = 2.0 * Float.pi / Float(n)
@@ -717,21 +764,15 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         #endif
     }
 
-    private func bandEnergyAndFlux(from lo: Int, through hi: Int) -> (energy: Float, flux: Float) {
-        guard lo <= hi, lo >= 1, hi < halfSize else { return (0, 0) }
+    private func bandRMSEnergy(from lo: Int, through hi: Int) -> Float {
+        guard lo <= hi, lo >= 1, hi < halfSize else { return 0 }
         var sumSq: Float = 0
-        var flux: Float = 0
         let count = hi - lo + 1
         for bin in lo...hi {
             let mag = magnitudes[bin]
             sumSq += mag * mag
-            let diff = mag - previousMagnitudes[bin]
-            if diff > 0 { flux += diff }
         }
-        // RMS amplitude across band bins, plus mean positive flux per bin.
-        let energy = sqrtf(sumSq / Float(count))
-        let meanFlux = flux / Float(count)
-        return (energy, meanFlux)
+        return sqrtf(sumSq / Float(count))
     }
 
     private func computeNormalizedSpectralCentroid(from lo: Int, through hi: Int, binWidth: Double) -> Float {
@@ -745,20 +786,19 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         }
         guard magSum > 1e-6 else { return 0.25 }
         let centroidHz = max(40.0, min(8000.0, weightedFreqSum / magSum))
-        // Log-frequency mapping: 40 Hz -> 0.0, 8000 Hz -> 1.0.
         let logPos = (log2(centroidHz) - log2(40.0)) / (log2(8000.0) - log2(40.0))
         return clamp(Float(logPos), min: 0, max: 1)
     }
 
     private func onsetRatio(flux: Float, mean: Float, dev: Float) -> Float {
-        let floorThreshold = max(mean + dev * 0.85, 0.0025)
+        let floorThreshold = max(mean + dev * 0.85, 0.0018)
         return flux / floorThreshold
     }
 
     private func updateFluxStats(flux: Float, mean: inout Float, dev: inout Float, alpha: Float) {
         let deviation = abs(flux - mean)
-        mean = max(0.0008, mean + (flux - mean) * alpha)
-        dev = max(0.0005, dev + (deviation - dev) * alpha)
+        mean = max(0.0006, mean + (flux - mean) * alpha)
+        dev = max(0.0004, dev + (deviation - dev) * alpha)
     }
 
     // MARK: - Lightweight Tempo / Beat Confidence Tracker
@@ -771,7 +811,6 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
 
         guard onsetCount >= 4 else { return }
 
-        // Gather chronological onsets from fixed ring (max 16 elements).
         var ordered: [TimeInterval] = []
         ordered.reserveCapacity(onsetCount)
         let oldest = onsetCount < Self.onsetHistoryCapacity ? 0 : onsetWriteIndex
@@ -779,7 +818,6 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
             ordered.append(onsetTimes[(oldest + i) % Self.onsetHistoryCapacity])
         }
 
-        // Compute consecutive inter-onset intervals folded into 0.33s...0.86s (~70...180 BPM).
         var intervals: [TimeInterval] = []
         intervals.reserveCapacity(ordered.count)
         for i in 1..<ordered.count {
@@ -791,7 +829,6 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         }
         guard intervals.count >= 3 else { return }
 
-        // Find dominant interval cluster (within ±12% tolerance).
         var bestPeriod: TimeInterval = 0
         var bestWeight: Double = 0
         for candidate in intervals {
@@ -836,27 +873,26 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         }
     }
 
-    /// Gently reinforces on-grid accents when beat tracking is confident; returns 1.0 for ambient/irregular audio.
     private func currentBeatPhaseMultiplier() -> Float {
         guard beatConfidence >= 0.45, let period = estimatedBeatPeriod, period > 0.2 else { return 1.0 }
         let sinceBeat = elapsedTime - lastStrongBeatTime
         guard sinceBeat >= 0 else { return 1.0 }
         let cycles = sinceBeat / period
         let phaseDist = abs(cycles - cycles.rounded())
-        // Scale effect smoothly with confidence above 0.45.
         let authority = clamp((beatConfidence - 0.45) / 0.55, min: 0, max: 1)
         if phaseDist <= 0.16 {
-            return 1.0 + 0.15 * authority
+            return 1.0 + 0.18 * authority
         } else if phaseDist >= 0.32 {
-            return 1.0 - 0.10 * authority
+            return 1.0 - 0.14 * authority
         }
         return 1.0
     }
 
     private func priority(of kind: MusicHapticsTransient.Kind?) -> Int {
         switch kind {
-        case .kick: 4
-        case .snare: 3
+        case .kick: 5
+        case .snare: 4
+        case .punch: 3
         case .bassAttack: 2
         case .hiHat: 1
         case nil: 0

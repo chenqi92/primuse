@@ -1,5 +1,6 @@
 import Foundation
 import PrimuseKit
+import os
 
 // MARK: - 分页服务器目录的收尾提交按批落地
 
@@ -140,6 +141,7 @@ extension ScanService {
             now: { ContinuousClock.now }
         )
         guard isCurrentScan(sourceID, generation: generation) else { throw CancellationError() }
+        notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
         switch outcome {
         case .acknowledged: return
         case .noProgress: throw PagedBatchedCommitFailure.stalled
@@ -168,6 +170,7 @@ extension ScanService {
             )
         }
         if !library.isUsable { await library.whenUsable() }
+        notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
         let failureBaseline = library.catalogHost?.mirror.statistics.failures ?? 0
         try await waitForPagedBatchAcknowledged(
             library: library, failureBaseline: failureBaseline, sourceID: sourceID, generation: generation
@@ -200,7 +203,8 @@ extension ScanService {
                 prefix: library.sourceIdentityResolver?(sourceID)
             )
             let after = cursor
-            let batch = try await Self.detachedForwardingCancellation { () throws -> PagedSongCatalogChangedBatch in
+            let progressThrottle = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
+            let batch = try await Self.detachedForwardingCancellation { [weak self] () throws -> PagedSongCatalogChangedBatch in
                 try Task.checkCancellation()
                 return try stagingStore.nextChangedBatch(
                     sourceID: sourceID, afterOrderKey: after, limit: batchSize,
@@ -209,6 +213,17 @@ extension ScanService {
                     #if DEBUG
                     ScanService.pagedCommitCompareChunkForTesting?()
                     #endif
+                    let shouldPing = progressThrottle.withLock { last -> Bool in
+                        let now = ContinuousClock.now
+                        guard now - last >= .seconds(2) else { return false }
+                        last = now
+                        return true
+                    }
+                    if shouldPing {
+                        Task { @MainActor [weak self] in
+                            self?.notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
+                        }
+                    }
                     let rows = try catalog.readingOneVersion { try $0.regroupRows(ids: ids) }.value
                     var byID: [String: Song] = [:]
                     byID.reserveCapacity(rows.count)
@@ -331,17 +346,19 @@ extension ScanService {
 
         // MARK: 同步状态、断点、收尾维护都在最后一批与删除之后
         try stillCurrent()
+        notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
         let publishedIndex = syncStates[sourceID]?.index ?? SourceSyncIndex()
         let index = try await Self.detachedForwardingCancellation {
             try stagingStore.loadHierarchyIndex(sourceID: sourceID, reusing: publishedIndex)
         }
         try stillCurrent()
+        notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
         let candidateState = pagedCandidateSyncState(
             sourceID: sourceID, scopeFingerprint: commit.scopeFingerprint,
             identityScopeFingerprint: commit.identityScopeFingerprint, index: index,
             previousState: previousState, committedAt: committedAt, driftObserved: driftObserved,
             deletionPlan: deletionPlan, initialRevision: commit.initialRevision,
-            itemCount: driftObserved ? commit.stageSnapshot.stagedItemCount : commit.expectedCount
+            itemCount: driftObserved ? commit.stageSnapshot.stagedItemCount : max(commit.expectedCount, commit.stageSnapshot.stagedItemCount)
         )
         try await completeScan(
             sourceID: sourceID,
@@ -389,7 +406,9 @@ extension ScanService {
         let catalog = lookup.catalog
         let stagingStore = commit.stagingStore
         let sourceID = commit.source.id
-        return try await Self.detachedForwardingCancellation { () throws -> (Set<String>, Int) in
+        let generation = commit.generation
+        let progressThrottle = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
+        return try await Self.detachedForwardingCancellation { [weak self] () throws -> (Set<String>, Int) in
             var missing = Set<String>()
             var libraryCount = 0
             var chunk: [String] = []
@@ -397,6 +416,17 @@ extension ScanService {
             func flush() throws {
                 guard !chunk.isEmpty else { return }
                 try Task.checkCancellation()
+                let shouldPing = progressThrottle.withLock { last -> Bool in
+                    let now = ContinuousClock.now
+                    guard now - last >= .seconds(2) else { return false }
+                    last = now
+                    return true
+                }
+                if shouldPing {
+                    Task { @MainActor [weak self] in
+                        self?.notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation)
+                    }
+                }
                 let present = try stagingStore.stagedSongIDs(sourceID: sourceID, among: chunk)
                 for id in chunk where !present.contains(id) { missing.insert(id) }
                 chunk.removeAll(keepingCapacity: true)
@@ -429,6 +459,7 @@ extension ScanService {
             }
             guard !chunk.ids.isEmpty else { return }
             metadataInspectionHandler?(Set(chunk.ids))
+            notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: commit.generation)
             cursor = chunk.lastOrderKey
             try checkScanCommitFence(
                 sourceID: sourceID, generation: commit.generation, expectedScopeFingerprint: commit.scopeFingerprint,
@@ -490,5 +521,27 @@ extension ScanService {
                 now: committedAt
             )
         )
+    }
+
+    /// 分页扫描收尾（专辑补全、暂存比对、目录索引解压与落盘）期间维持后台续跑看门狗心跳并展示整理状态。
+    func notePagedCatalogFinalizingProgress(
+        sourceID: String,
+        generation: Int,
+        auxiliaryCount: Int? = nil
+    ) {
+        guard isCurrentScan(sourceID, generation: generation) else { return }
+        #if os(iOS)
+        if let auxiliaryCount {
+            continuedScanSessions[sourceID]?.updateAuxiliaryProgress(auxiliaryCount)
+        } else {
+            continuedScanSessions[sourceID]?.noteActivity()
+        }
+        #endif
+        guard var state = scanStates[sourceID], state.isScanning else { return }
+        let preparing = String(localized: "library_preparing")
+        if state.currentFile != preparing {
+            state.currentFile = preparing
+            scanStates[sourceID] = state
+        }
     }
 }

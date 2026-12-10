@@ -1140,10 +1140,8 @@ struct LibraryView: View {
     @ViewBuilder
     private func standardSectionTabs(selection: LibrarySection?) -> some View {
         #if os(iOS)
-        // iPhone Duo 竖栏放得下时分类在竖栏里(`sectionRail`),顶上不再摆一排。各页的竖栏空当不一样,按这一页算。
-        if sectionRailEdge == nil || LibrarySectionRailState.shared.doesNotFit(
-            selection, itemCount: railSections(selection: selection).count
-        ) {
+        // iPhone Duo 竖栏时分类一律归入竖栏(`sectionRail`),顶上永不再冒出一排页签。
+        if sectionRailEdge == nil {
             StandardLibrarySectionTabs(selection: selection) { section in
                 guard section != selection else { return }
                 selectMusicSection(section, from: selection)

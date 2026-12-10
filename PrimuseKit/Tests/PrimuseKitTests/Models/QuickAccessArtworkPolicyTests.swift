@@ -60,6 +60,58 @@ struct QuickAccessArtworkPolicyTests {
         #expect(initial.signature != QuickAccessArtworkPolicy.makePlan(itemID: "liked", songs: updated).signature)
     }
 
+    @Test("Single albums, single-album artists, manual overrides, and sub-four collections skip collages")
+    func collageEligibility() {
+        #expect(!QuickAccessArtworkPolicy.usesCollage(style: .square, isSingleAlbum: false, artistAlbumCount: 8, songCount: 80))
+        #expect(!QuickAccessArtworkPolicy.usesCollage(style: .circle, isSingleAlbum: false, artistAlbumCount: 8, songCount: 80))
+        #expect(!QuickAccessArtworkPolicy.usesCollage(style: .automatic, isSingleAlbum: false, artistAlbumCount: 8, songCount: 80))
+        #expect(!QuickAccessArtworkPolicy.usesCollage(style: .collage, isSingleAlbum: true, songCount: 12))
+        #expect(!QuickAccessArtworkPolicy.usesCollage(style: .collage, isSingleAlbum: false, hasManualArtworkOverride: true, artistAlbumCount: 8, songCount: 80))
+        #expect(!QuickAccessArtworkPolicy.usesCollage(style: .collage, isSingleAlbum: false, artistAlbumCount: 1, songCount: 12))
+        #expect(!QuickAccessArtworkPolicy.usesCollage(style: .collage, isSingleAlbum: false, artistAlbumCount: 2, songCount: 3))
+        #expect(QuickAccessArtworkPolicy.usesCollage(style: .collage, isSingleAlbum: false, artistAlbumCount: 2, songCount: 4))
+        #expect(QuickAccessArtworkPolicy.usesCollage(style: .collage, isSingleAlbum: false, songCount: 4))
+    }
+
+    @Test("Collages only render when four distinct covers are available without repetition")
+    func distinctThresholdAndPotentialCheck() {
+        #expect(!QuickAccessArtworkPolicy.displaysCollage([String]()))
+        #expect(!QuickAccessArtworkPolicy.displaysCollage(["a"]))
+        #expect(!QuickAccessArtworkPolicy.displaysCollage(["a", "b", "c"]))
+        #expect(QuickAccessArtworkPolicy.displaysCollage(["a", "b", "c", "d"]))
+
+        let sameAlbumSongs = (0..<12).map { song("t\($0)", cover: "shared.jpg") }
+        let sameAlbumPlan = QuickAccessArtworkPolicy.makePlan(itemID: "playlist:one", songs: sameAlbumSongs)
+        #expect(!QuickAccessArtworkPolicy.hasPotentialCollage(plan: sameAlbumPlan, songs: sameAlbumSongs))
+
+        let threeCovers = ["a.jpg", "b.jpg", "c.jpg", "a.jpg", "b.jpg"].enumerated().map {
+            song("s\($0.offset)", cover: $0.element)
+        }
+        let threePlan = QuickAccessArtworkPolicy.makePlan(itemID: "playlist:three", songs: threeCovers)
+        #expect(!QuickAccessArtworkPolicy.hasPotentialCollage(plan: threePlan, songs: threeCovers))
+
+        let fourCovers = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"].enumerated().map {
+            song("f\($0.offset)", cover: $0.element)
+        }
+        let fourPlan = QuickAccessArtworkPolicy.makePlan(itemID: "artist:four", songs: fourCovers)
+        #expect(QuickAccessArtworkPolicy.hasPotentialCollage(plan: fourPlan, songs: fourCovers))
+    }
+
+    @Test("Strided candidate sampling spans large discographies deterministically without duplicates")
+    func stridedSampling() {
+        #expect(QuickAccessArtworkPolicy.sampledIndices(count: 0, limit: 128).isEmpty)
+        #expect(QuickAccessArtworkPolicy.sampledIndices(count: 5, limit: 128) == [0, 1, 2, 3, 4])
+        #expect(QuickAccessArtworkPolicy.sampledIndices(count: 10, limit: 1) == [0])
+
+        let sampled = QuickAccessArtworkPolicy.sampledIndices(count: 2_400, limit: 128)
+        #expect(sampled.count == 128)
+        #expect(sampled.first == 0)
+        #expect(sampled.last == 2_399)
+        for pair in zip(sampled, sampled.dropFirst()) {
+            #expect(pair.0 < pair.1)
+        }
+    }
+
     private func orderedPlan(_ songs: [Song]) -> PlaylistArtworkResolutionPlan {
         PlaylistArtworkResolutionPlan(signature: "test", candidates: songs.map {
             PlaylistArtworkCandidate(kind: .song, id: $0.id, songID: $0.id, artworkReference: $0.coverArtFileName)

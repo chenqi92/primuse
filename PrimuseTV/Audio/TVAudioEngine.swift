@@ -2717,7 +2717,7 @@ private final class TVRealtimeSpectrumPipeline: @unchecked Sendable {
             guard let base = buffer.baseAddress else { return }
             ring.copyWindow(endingAt: windowEnd, count: windowSize, into: base)
         }
-        return analyzer.bandLevels(samples: analysisSamples, bandCount: bandCount, elapsed: elapsed)
+        return analyzer.bandLevels(samples: analysisSamples, bandCount: bandCount, sampleRate: rate, elapsed: elapsed)
     }
 
     func reset() {
@@ -2858,7 +2858,12 @@ private final class TVSpectrumFFTAnalyzer: @unchecked Sendable {
         temporallySmoothed = Array(repeating: 0, count: bandCount)
     }
 
-    func bandLevels(samples: [Float], bandCount: Int, elapsed: TimeInterval? = nil) -> [Float] {
+    func bandLevels(
+        samples: [Float],
+        bandCount: Int,
+        sampleRate: Double = 0,
+        elapsed: TimeInterval? = nil
+    ) -> [Float] {
         guard samples.count >= n, let fft, bandCount > 0 else {
             return Array(repeating: 0, count: max(bandCount, 0))
         }
@@ -2888,52 +2893,23 @@ private final class TVSpectrumFFTAnalyzer: @unchecked Sendable {
         }
         var rootCount = Int32(n / 2)
         vvsqrtf(&roots, magnitudes, &rootCount)
-        var fftScale = Float(2) / Float(n)
+        var fftScale = ImmersiveSpectrumDynamics.fftAmplitudeScale(windowSize: n)
         roots.withUnsafeMutableBufferPointer { buffer in
             guard let baseAddress = buffer.baseAddress else { return }
             vDSP_vsmul(baseAddress, 1, &fftScale, baseAddress, 1, vDSP_Length(n / 2))
         }
-
-        let binCount = n / 2
-        let minimumBin = 2
-        let logarithmicMinimum = log(Float(minimumBin))
-        let logarithmicMaximum = log(Float(binCount - 1))
-        let step = (logarithmicMaximum - logarithmicMinimum) / Float(bandCount)
-
-        for band in 0..<bandCount {
-            let lower = Int(exp(logarithmicMinimum + Float(band) * step))
-            let upper = min(
-                max(lower + 1, Int(exp(logarithmicMinimum + Float(band + 1) * step))),
-                binCount
+        roots.withUnsafeBufferPointer { buffer in
+            ImmersiveSpectrumDynamics.updateBands(
+                roots: buffer,
+                fftSize: n,
+                sampleRate: sampleRate,
+                bandCount: bandCount,
+                elapsed: elapsed,
+                referenceInterval: TVSpectrumConfiguration.smoothingReferenceInterval,
+                bands: &bands,
+                spectrallySmoothed: &spectrallySmoothed,
+                temporallySmoothed: &temporallySmoothed
             )
-            var sum: Float = 0
-            for index in lower..<upper { sum += roots[index] }
-            let average = sum / Float(max(1, upper - lower))
-            let decibels = 20 * log10f(max(1e-7, average))
-            let normalized = min(max((decibels + 72) / 64, 0), 1)
-            bands[band] = normalized < 0.035 ? 0 : powf(normalized, 0.72)
-        }
-
-        if bandCount > 2 {
-            spectrallySmoothed[0] = bands[0]
-            spectrallySmoothed[bandCount - 1] = bands[bandCount - 1]
-            for index in 1..<(bandCount - 1) {
-                spectrallySmoothed[index] = bands[index - 1] * 0.18
-                    + bands[index] * 0.64
-                    + bands[index + 1] * 0.18
-            }
-        } else {
-            for index in 0..<bandCount { spectrallySmoothed[index] = bands[index] }
-        }
-
-        let reference = TVSpectrumConfiguration.smoothingReferenceInterval
-        let attack = SpectrumTemporalSmoothing.blend(base: 0.72, elapsed: elapsed, reference: reference)
-        let decay = SpectrumTemporalSmoothing.blend(base: 0.18, elapsed: elapsed, reference: reference)
-        for index in 0..<bandCount {
-            let old = temporallySmoothed[index]
-            let target = spectrallySmoothed[index]
-            let blend: Float = target >= old ? attack : decay
-            temporallySmoothed[index] = old + (target - old) * blend
         }
 
         // Force one tiny 32-float output copy. Every FFT work buffer above is

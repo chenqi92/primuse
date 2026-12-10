@@ -1777,18 +1777,8 @@ struct MetadataScrapingView: View {
                 Text("import_scraper_footer")
             }
 
-            Section {
-                Toggle(isOn: $settings.autoFetchOnlineLyrics) {
-                    SettingsInfoLabel("auto_online_lyrics") { Text("auto_online_lyrics_footer") }
-                }
-                .settingsAnchor("scraping.autoOnlineLyrics")
-                ArtistProfilesSettingsRow(settings: scraperSettings)
-                Button("reset_scraper_defaults") { scraperSettings.resetToDefaults() }
-                .settingsAnchor("scraping.reset")
-                .foregroundStyle(.red)
-            } header: {
-                Text("scraper_options")
-            }
+            // 自动在线歌词、播放时补封面、歌手资料、恢复默认(PlaybackCheckSettingsRows.swift)。
+            ScraperOptionsSection(settings: scraperSettings)
 
             Section {
                 Picker("lyrics_embed_copy_title", selection: lyricsEmbeddingSelection) {
@@ -3396,6 +3386,8 @@ struct StorageManagementView: View {
 
                 companionAssetDownloadRow
                     .settingsAnchor("storage.downloadCompanions")
+                YearlyReportArtworkSettingsRow()
+                    .settingsAnchor("storage.yearlyArtwork")
             } header: {
                 SettingsInfoHeader("persistent_data") {
                     Text("metadata_clear_footer")

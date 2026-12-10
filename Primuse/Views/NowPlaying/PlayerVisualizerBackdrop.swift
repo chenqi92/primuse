@@ -108,9 +108,7 @@ struct PlayerVisualizerBackdrop: View {
 
     /// 这首歌有没有声音数据可拿。Apple Music 与电台一开始就知道没有;别的要挂过才知道。
     private var hasFeed: Bool {
-        guard !player.isAppleMusicMode, !player.isLiveRadio else { return false }
-        guard let songID = player.currentSong?.id else { return false }
-        return feedUnavailableSongID != songID
+        player.hasRealtimeVisualizerFeed(unavailableSongID: feedUnavailableSongID)
     }
 
     private var frameInterval: TimeInterval {
@@ -130,19 +128,20 @@ struct PlayerVisualizerBackdrop: View {
             releaseLease()
             return
         }
-        guard let engine = player.audioEngine.engineForVisualizer,
-              let tapNode = player.audioEngine.visualizerTapNode,
-              engine.isRunning else {
-            releaseLease()
-            scheduleRetry(allowRetry: allowRetry)
-            return
-        }
-        let pacing = Self.pacing.spectrumPacing(
+        let basePacing = Self.pacing.spectrumPacing(
             displayMaximumFramesPerSecond: ImmersiveDisplayRefresh.maximumFramesPerSecond
         )
-        visualizer.setPacing(bassPulseSensitivity == nil ? pacing : pacing.limited(toFramesPerSecond: 1 / frameInterval))
-        if visualizer.acquire(owner: ownerID, engine: engine, on: tapNode,
-                              feed: bassPulseSensitivity == nil ? .spectrum : .bassPulse) {
+        let pacing = bassPulseSensitivity == nil ? basePacing : basePacing.limited(toFramesPerSecond: 1 / frameInterval)
+        if player.attachRealtimeVisualizer(
+            visualizer,
+            owner: ownerID,
+            pacing: pacing,
+            feed: bassPulseSensitivity == nil ? .spectrum : .bassPulse,
+            onAssetUnreadable: { songID in
+                releaseLease()
+                feedUnavailableSongID = songID
+            }
+        ) {
             isHoldingLease = true
         } else {
             releaseLease()

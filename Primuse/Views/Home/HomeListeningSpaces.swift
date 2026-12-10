@@ -64,7 +64,7 @@ struct PodcastResumeItem {
 /// non-music space playing right now gets no card. The music queue stays
 /// reachable even while an unrelated single song is playing.
 struct HomeContinueSpacesRow: View {
-    let books: [(SpokenWordBook, [Song])]
+    let books: [SpokenWordLibrarySnapshot.Entry]
     var openSpace: (ListeningSpace) -> Void
 
     @Environment(AudioPlayerService.self) private var player
@@ -78,7 +78,7 @@ struct HomeContinueSpacesRow: View {
         enum Content {
             case music(MusicSessionMemoryStore.Memory)
             case radio(RadioStation)
-            case book(SpokenWordBook, [Song])
+            case book(SpokenWordLibrarySnapshot.Entry)
             case podcast(PodcastResumeItem)
         }
         let space: ListeningSpace
@@ -125,10 +125,10 @@ struct HomeContinueSpacesRow: View {
             candidates.append(.init(space: .radio, lastListenedAt: playedAt))
             contents[.radio] = .radio(station)
         }
-        if let (book, songs) = books.first,
-           let listenedAt = book.lastListenedAt {
+        if let entry = books.first,
+           let listenedAt = entry.book.lastListenedAt {
             candidates.append(.init(space: .spokenWord, lastListenedAt: listenedAt))
-            contents[.spokenWord] = .book(book, songs)
+            contents[.spokenWord] = .book(entry)
         }
         if let recent = podcastResume.first {
             candidates.append(.init(space: .podcast, lastListenedAt: recent.position.updatedAt))
@@ -190,9 +190,9 @@ struct HomeContinueSpacesRow: View {
             )
         case .radio(let station):
             RadioStationArtworkView(station: station, size: cardWidth, cornerRadius: HomeCoverCardMetrics.cornerRadius)
-        case .book(_, let songs):
+        case .book(let entry):
             // 和书架、首页书排同一种书封:竖版封面整张放进方框,两边垫模糊底,不裁。
-            SpokenWordBookCover(song: songs.first, width: cardWidth, cornerRadius: HomeCoverCardMetrics.cornerRadius)
+            SpokenWordBookCover(song: entry.coverSong, width: cardWidth, cornerRadius: HomeCoverCardMetrics.cornerRadius)
         case .podcast(let recent):
             recent.artwork(size: cardWidth, cornerRadius: HomeCoverCardMetrics.cornerRadius)
         }
@@ -202,7 +202,7 @@ struct HomeContinueSpacesRow: View {
         switch card.content {
         case .music(let memory): memory.title
         case .radio(let station): station.name
-        case .book(let book, _): book.title
+        case .book(let entry): entry.book.title
         case .podcast(let recent): recent.title
         }
     }
@@ -213,14 +213,14 @@ struct HomeContinueSpacesRow: View {
             return String(localized: "home_continue_music_queue")
         case .radio:
             return String(localized: "home_continue_radio_live")
-        case .book(let book, _):
-            if let remaining = book.remainingDuration, remaining > 0 {
+        case .book(let entry):
+            if let remaining = entry.book.remainingDuration, remaining > 0 {
                 return String(
                     format: String(localized: "spoken_word_remaining_format"),
                     ChapterTimeFormatter.string(from: remaining)
                 )
             }
-            return book.author ?? ""
+            return entry.book.author ?? ""
         case .podcast(let recent):
             let remaining = recent.position.duration - recent.position.position
             if remaining > 0 {
@@ -245,8 +245,8 @@ struct HomeContinueSpacesRow: View {
                 return
             }
             Task { _ = await player.play(station: station, within: radioStore.stations) }
-        case .book(let book, let songs):
-            SpokenWordBookSupport.play(book, songs: songs, from: nil, player: player)
+        case .book(let entry):
+            SpokenWordBookSupport.play(entry.book, songs: entry.songs, from: nil, player: player)
         case .podcast(let recent):
             recent.resume(player: player) { _ in openSpace(.podcast) }
         }

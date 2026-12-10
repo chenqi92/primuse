@@ -283,6 +283,30 @@ final class MacHomeLegacySectionListTests: XCTestCase {
         for sub in view.subviews { result.append(contentsOf: collectHostingViews(in: sub)) }
         return result
     }
+
+    @MainActor
+    func testMacPersistedRouteCodecStartsDirectlyAtNonHomeRouteWithoutFlashingHome() throws {
+        let suite = "mac-route-codec-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(MacPersistedRouteCodec.initialStaticRoute(defaults: defaults), .home)
+
+        defaults.set(MacPersistedRouteCodec.persistenceID(for: .section(.songs)), forKey: MacPersistedRouteCodec.persistedRouteKey)
+        let initialSongs = MacPersistedRouteCodec.initialStaticRoute(defaults: defaults)
+        XCTAssertEqual(initialSongs, .section(.songs))
+        let routeSwitch = MacRouteSwitch(initial: initialSongs)
+        XCTAssertEqual(routeSwitch.shown, .section(.songs))
+        XCTAssertEqual(routeSwitch.requested, .section(.songs))
+        XCTAssertTrue(routeSwitch.rowHighlight(for: .section(.songs)).isSelected)
+        XCTAssertFalse(routeSwitch.rowHighlight(for: .home).isSelected)
+
+        defaults.set("playlist:custom-123", forKey: MacPersistedRouteCodec.persistedRouteKey)
+        XCTAssertEqual(MacPersistedRouteCodec.initialStaticRoute(defaults: defaults), .section(.playlists))
+
+        defaults.set("section:statistics", forKey: MacPersistedRouteCodec.persistedRouteKey)
+        XCTAssertEqual(MacPersistedRouteCodec.initialStaticRoute(defaults: defaults), .home)
+    }
 }
 
 @MainActor @Observable

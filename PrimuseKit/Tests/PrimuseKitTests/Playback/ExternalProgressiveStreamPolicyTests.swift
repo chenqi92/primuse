@@ -71,6 +71,30 @@ struct ExternalProgressiveStreamPolicyTests {
         #expect(ExternalProgressiveStreamPolicy.expectedOriginalCacheByteCount(for: localSubsonic) == 32_500_000)
         #expect(!ExternalProgressiveStreamPolicy.shouldBypassHTTPRangePlayback(song: localSubsonic, tracker: tracker))
         #expect(!ExternalProgressiveStreamPolicy.shouldSuppressSpeculativeRangePrewarm(song: localSubsonic, tracker: tracker))
+
+        #expect(ExternalProgressiveStreamPolicy.isRemoteStreamPath("https://upstream.example/music/1974443814.mp3"))
+        #expect(ExternalProgressiveStreamPolicy.isRemoteStreamPath("/library/bridge/song.strm"))
+        #expect(!ExternalProgressiveStreamPolicy.isRemoteStreamPath("Music/Black Sabbath/Paranoid.flac"))
+
+        let embyRemoteBridge = Self.makeSong(
+            filePath: "/items/1974443814.mp3",
+            sourceID: "emby-bridge",
+            fileSize: 9_200_000,
+            isExternal: ExternalProgressiveStreamPolicy.isRemoteStreamPath("https://upstream.example/music/1974443814.mp3"),
+            serverFilePath: "https://upstream.example/music/1974443814.mp3"
+        )
+        #expect(embyRemoteBridge.serverFilePath == nil)
+        #expect(ExternalProgressiveStreamPolicy.isBridgeOrExternalSong(embyRemoteBridge))
+        #expect(ExternalProgressiveStreamPolicy.shouldBypassHTTPRangePlayback(song: embyRemoteBridge, tracker: tracker))
+
+        let embyPrefixedBridge = Self.makeSong(
+            filePath: "/items/ncm_186016.mp3",
+            sourceID: "emby-bridge",
+            fileSize: 8_400_000,
+            isExternal: nil,
+            serverFilePath: nil
+        )
+        #expect(ExternalProgressiveStreamPolicy.isBridgeOrExternalSong(embyPrefixedBridge))
     }
 
     @Test("Runtime HTTP 409 conflict switches pathless source tracks to progressive single stream while keeping local files rangeable")

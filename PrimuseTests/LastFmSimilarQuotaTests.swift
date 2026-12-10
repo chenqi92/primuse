@@ -546,6 +546,54 @@ final class LastFmSimilarQuotaTests: XCTestCase {
         XCTAssertEqual(fixture.requests.count, 1)
     }
 
+    func testProRefusalStopsReadMethodsWithoutHoldingScrobblesAndRetriesLater() async throws {
+        let bodies = [(200, #"{"error":33,"message":"This method requires Last.fm Pro"}"#), (403, #"{"error":33}"#),
+                      (400, #"{"error":26,"message":"A Last.fm Pro subscription is required"}"#)]
+        for (status, body) in bodies {
+            let clock = ProGateClock()
+            let gate = LastFmProGate(now: { clock.now })
+            let fixture = SimilarFixture(status: status, body: body, proGate: gate)
+            do { _ = try await fixture.service().fetchSimilar(to: seed, library: []); XCTFail("HTTP \(status): expected a Pro refusal") }
+            catch LastFmSimilarAPI.SimilarError.proRequired(let usesOwnKey) { XCTAssertTrue(usesOwnKey) }
+            XCTAssertEqual(fixture.requests.count, 1, "HTTP \(status): a Pro refusal must not fall back to similar artists")
+            do { _ = try await fixture.api().libraryInsight(for: insightSubject, languageCode: "zh-Hans"); XCTFail("Insight bypassed the refusal") }
+            catch LastFmSimilarAPI.SimilarError.proRequired { }
+            XCTAssertEqual(fixture.requests.count, 1, "Other read methods of the same key wait for the retry interval")
+            // Scrobbling shares the application-key quota and stays free, so no shared cooldown is set.
+            let quota = RequestQuota(service: .lastFM,
+                url: URL(string: "https://ws.audioscrobbler.com/2.0/")!, account: .init(stableID: fixture.key))!
+            let cooling = await fixture.registry.isCoolingDown(for: quota)
+            XCTAssertFalse(cooling)
+            let other = SimilarFixture(status: 200, body: #"{"similarartists":{"artist":[]}}"#, proGate: gate)
+            _ = try await other.api().similarArtistTracks(artist: "Artist")
+            XCTAssertEqual(other.requests.count, 1, "Another API key is not refused")
+            clock.advance(LastFmProGate.retryInterval + 1)
+            _ = try? await fixture.api().similarArtistTracks(artist: "Artist")
+            XCTAssertEqual(fixture.requests.count, 2, "After the interval the key is tried again, so a Pro upgrade takes effect")
+        }
+    }
+
+    func testOnlyProRefusalsAreRecognisedAsNeedingPro() {
+        XCTAssertTrue(LastFmProGate.isProRequired(code: 33, message: nil))
+        XCTAssertTrue(LastFmProGate.isProRequired(code: 26, message: "Requires a PRO subscription"))
+        for (code, message) in [(6, "Pro Hits not found"), (10, "Invalid API key - You must be granted a valid key by last.fm"),
+                                (29, "Rate limit exceeded"), (16, "There was a temporary error processing your request"),
+                                (8, "Operation failed - Most likely the backend service failed. Please try again.")] {
+            XCTAssertFalse(LastFmProGate.isProRequired(code: code, message: message), message)
+        }
+    }
+
+    @MainActor
+    func testIntroFetchExplainsAProRefusal() async {
+        let fixture = SimilarFixture(status: 200, body: #"{"error":33}"#)
+        let store = LibraryInsightStore(lastFm: fixture.api())
+        let draft = await store.lastFmDraft(for: insightSubject)
+        XCTAssertNil(draft)
+        XCTAssertEqual(store.lastFmFailure(for: insightSubject),
+                       LastFmSimilarAPI.SimilarError.proRequired(usesOwnKey: true).localizedDescription)
+        XCTAssertNotEqual(store.lastFmFailure(for: insightSubject), String(localized: "library_insight_lastfm_failed"))
+    }
+
     private var seed: Song {
         Song(id: "seed", title: "Seed", artistName: "Artist", duration: 1,
              fileFormat: .mp3, filePath: "seed.mp3", sourceID: "fixture", fileSize: 1)
@@ -564,6 +612,7 @@ private final class SimilarFixture: @unchecked Sendable {
     private var recorded: [URLRequest] = []
     var requests: [URLRequest] { lock.withLock { recorded } }
     let registry: RequestQuotaRegistry
+    let proGate: LastFmProGate
     lazy var session: URLSession = {
         SimilarProtocol.lock.withLock { SimilarProtocol.fixtures[key] = self }
         let config = URLSessionConfiguration.ephemeral
@@ -572,8 +621,9 @@ private final class SimilarFixture: @unchecked Sendable {
     }()
     init(status: Int, headers: [String: String] = [:], body: String = "{}", artistBody: String? = nil, englishBody: String? = nil,
          beforeReply: (@Sendable () async -> Void)? = nil,
-         registry: RequestQuotaRegistry = RequestQuotaRegistry()) {
+         registry: RequestQuotaRegistry = RequestQuotaRegistry(), proGate: LastFmProGate = LastFmProGate()) {
         self.registry = registry
+        self.proGate = proGate
         self.status = status; self.headers = headers; self.body = Data(body.utf8)
         self.artistBody = artistBody.map { Data($0.utf8) }
         self.englishBody = englishBody.map { Data($0.utf8) }
@@ -589,10 +639,17 @@ private final class SimilarFixture: @unchecked Sendable {
     }
     func api() -> LastFmSimilarAPI {
         let key = key
-        return LastFmSimilarAPI(apiKey: { key }, session: session, quotaRegistry: registry)
+        return LastFmSimilarAPI(apiKey: { key }, session: session, quotaRegistry: registry, proGate: proGate)
     }
     func service() -> SimilarTracksService { SimilarTracksService(api: api()) }
     func record(_ request: URLRequest) { lock.withLock { recorded.append(request) } }
+}
+
+private final class ProGateClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = Date(timeIntervalSince1970: 1_800_000_000)
+    var now: Date { lock.withLock { current } }
+    func advance(_ seconds: TimeInterval) { lock.withLock { current += seconds } }
 }
 
 private final class SimilarProtocol: URLProtocol, @unchecked Sendable {

@@ -92,12 +92,16 @@ public enum OpenSubsonicLyricsConverter {
                     companion.kind.attach(annotation, language: companion.language, to: &originals[target].line)
                 }
             }
+        } else {
+            alignSharedParentOnsets(&originals)
         }
         var document = nestingBackingVocals(originals)
-        if companions.isEmpty, main.agents?.isEmpty != false {
-            document = LyricBilingualPairingPolicy.pair(document)
+        if companions.isEmpty {
+            document = LyricBilingualPairingPolicy.pair(
+                LyricWordTimedReadingPolicy.removingPlaceholderRows(from: document)
+            )
         }
-        if let language { document[0].metadataLines = ["[la:\(language)]"] }
+        if let language, !document.isEmpty { document[0].metadataLines = ["[la:\(language)]"] }
         return .document(document)
     }
 
@@ -112,6 +116,7 @@ public enum OpenSubsonicLyricsConverter {
 
     private struct Row {
         let parentIndex: Int
+        let parentStartSeconds: TimeInterval?
         let agent: Agent?
         var line: LyricLine
     }
@@ -176,17 +181,45 @@ public enum OpenSubsonicLyricsConverter {
                     voice: voice,
                     isBackingVocal: agent?.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "bg"
                 )
-                result.append(Row(parentIndex: index, agent: agent, line: LyricTextEntityPolicy.decoded(line)))
+                let parentStartSec = parentStart.map { Double($0) / 1000 }
+                result.append(Row(parentIndex: index, parentStartSeconds: parentStartSec, agent: agent, line: LyricTextEntityPolicy.decoded(line)))
             }
             if result.count == priorCount, let value = lyricText(parent.value) {
+                let parentStartSec = parentStart.map { Double($0) / 1000 }
                 let line = LyricLine(
-                    timestamp: Double(parentStart ?? 0) / 1000, text: repairedText(value),
+                    timestamp: parentStartSec ?? 0, text: repairedText(value),
                     isSynchronized: parentStart != nil, endTimestamp: parentEnd.map { Double($0) / 1000 }
                 )
-                result.append(Row(parentIndex: index, agent: nil, line: LyricTextEntityPolicy.decoded(line)))
+                result.append(Row(parentIndex: index, parentStartSeconds: parentStartSec, agent: nil, line: LyricTextEntityPolicy.decoded(line)))
             }
         }
         return result
+    }
+
+    /// 单轨双语歌词中，逐字原文的首字 cue 可能比行头 `parent.start` 略早，使 `onset < parentStart`；
+    /// 将共享同一行头时间戳的无音节附属行对齐到该 `onset`，避免超过 2ms 配对容差而被拆成独立暗行。
+    private static func alignSharedParentOnsets(_ rows: inout [Row]) {
+        var earliestOnsetByMillisecond: [Int: TimeInterval] = [:]
+        for row in rows where row.line.isSynchronized && !row.line.isBackingVocal {
+            guard let parentStart = row.parentStartSeconds, row.line.syllables?.isEmpty == false else { continue }
+            let bucket = Int((parentStart * 1000).rounded())
+            for key in (bucket - 2)...(bucket + 2) {
+                if let existing = earliestOnsetByMillisecond[key] {
+                    earliestOnsetByMillisecond[key] = min(existing, row.line.timestamp)
+                } else if key == bucket {
+                    earliestOnsetByMillisecond[key] = row.line.timestamp
+                }
+            }
+        }
+        guard !earliestOnsetByMillisecond.isEmpty else { return }
+        for index in rows.indices where rows[index].line.isSynchronized && !rows[index].line.isBackingVocal {
+            guard rows[index].line.syllables?.isEmpty != false,
+                  let parentStart = rows[index].parentStartSeconds else { continue }
+            let bucket = Int((parentStart * 1000).rounded())
+            if let onset = earliestOnsetByMillisecond[bucket], onset < rows[index].line.timestamp {
+                rows[index].line.timestamp = onset
+            }
+        }
     }
 
     private static func syllables(in layer: CueLine, end: Int?, nextStart: Int?, offset: Double) -> [LyricSyllable]? {

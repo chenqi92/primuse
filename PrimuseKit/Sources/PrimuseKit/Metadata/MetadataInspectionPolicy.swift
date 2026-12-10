@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 /// What a successful metadata inspection actually recovered. Technical media
 /// properties are deliberately separate from descriptive tags so a playable
@@ -706,6 +707,10 @@ public enum DeferredEmbeddedArtworkPolicy {
 /// 读到的内嵌封面不顶替它。文件夹封面(cover、folder、front…)不算: 常是播放器自动生成的
 /// 小图, 或一个混合文件夹里只有一张, 仍然只在没有内嵌封面时补上。
 public enum SourceImageCoverPrecedencePolicy {
+    /// 当有声书内嵌封面只是小缩略图（短边低于该像素阈值，如喜马拉雅/PT 常见 300×300），
+    /// 而书籍目录旁已有高清 `cover.jpg` 时，优先保留或采用高清目录封面。
+    public static let minimumHighResolutionShortSide = 480
+
     public static func isSongNamedImage(_ reference: String?, songFilePath: String) -> Bool {
         guard let reference = reference?.trimmingCharacters(in: .whitespacesAndNewlines),
               reference.hasPrefix("/"),
@@ -720,5 +725,50 @@ public enum SourceImageCoverPrecedencePolicy {
         let imageStem = (image.lastPathComponent as NSString).deletingPathExtension.lowercased()
         guard !songStem.isEmpty else { return false }
         return imageStem == songStem || imageStem == songStem + "-cover"
+    }
+
+    /// 远程回填读到内嵌封面时，是否继续保留扫描记录的源目录封面引用：
+    /// 1. 同名图片一律保留；
+    /// 2. 有声书已指向非通用目录封面（如书籍目录里的 `cover.jpg`），且内嵌图短边不足 480 px 时保留目录封面。
+    public static func preservesSourceCover(
+        _ reference: String?,
+        songFilePath: String,
+        genre: String?,
+        embeddedCoverData: Data?
+    ) -> Bool {
+        if isSongNamedImage(reference, songFilePath: songFilePath) { return true }
+        guard SpokenWordContentPolicy.classify(filePath: songFilePath, genre: genre) == .spokenWord,
+              let reference = reference?.trimmingCharacters(in: .whitespacesAndNewlines),
+              reference.hasPrefix("/"),
+              !reference.contains("://"),
+              PrimuseConstants.supportedCoverExtensions.contains((reference as NSString).pathExtension.lowercased()),
+              !SourceArtworkPolicy.shouldIgnoreGenericFolderCover(ref: reference, filePath: songFilePath),
+              let embeddedShort = shortPixelSide(of: embeddedCoverData),
+              embeddedShort > 0,
+              embeddedShort < minimumHighResolutionShortSide else {
+            return false
+        }
+        return true
+    }
+
+    /// 本地或已加载两份图片字节时，判断目录封面是否明显比内嵌封面清晰（目录短边 >= 480 px 且 >= 内嵌短边 1.5 倍）。
+    public static func prefersFolderCoverOverEmbedded(embeddedData: Data?, folderData: Data?) -> Bool {
+        guard let folderShort = shortPixelSide(of: folderData),
+              folderShort >= minimumHighResolutionShortSide else { return false }
+        guard let embeddedShort = shortPixelSide(of: embeddedData), embeddedShort > 0 else { return true }
+        return folderShort * 2 >= embeddedShort * 3
+    }
+
+    /// 只读图片头部的宽高属性，不解码像素位图。
+    public static func shortPixelSide(of data: Data?) -> Int? {
+        guard let data, !data.isEmpty,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
+            return nil
+        }
+        let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue
+        let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
+        guard let width, let height, width > 0, height > 0 else { return nil }
+        return min(width, height)
     }
 }

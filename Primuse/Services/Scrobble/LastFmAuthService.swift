@@ -53,9 +53,9 @@ enum LastFmAuthService {
         guard !apiKey.isEmpty, !apiSecret.isEmpty else {
             throw LastFmAuthError.missingCredentials
         }
-        let sessionKey: String
+        let authorized: LastFmProvider.AuthorizedSession
         do {
-            sessionKey = try await LastFmProvider.exchangeToken(
+            authorized = try await LastFmProvider.exchangeToken(
                 token: token, apiKey: apiKey, apiSecret: apiSecret
             )
         } catch {
@@ -67,11 +67,11 @@ enum LastFmAuthService {
         // The authorization token remains pending until the exchanged session
         // key is durable. Otherwise a transient Keychain write failure would
         // strand the account in a UI-only "connected" state with no retry path.
-        guard LastFmCredentialsStore.saveSessionKey(sessionKey) else {
+        guard LastFmCredentialsStore.saveSessionKey(authorized.key) else {
             throw LastFmAuthError.credentialPersistenceFailed
         }
         LastFmCredentialsStore.savePendingAuthToken(nil)
-        return (try? await fetchUsername(apiKey: apiKey, sessionKey: sessionKey)) ?? ""
+        return authorized.username
     }
 
     // MARK: - Internal
@@ -94,28 +94,6 @@ enum LastFmAuthService {
             throw LastFmAuthError.tokenFailed("no token in response")
         }
         return token
-    }
-
-    private static func fetchUsername(apiKey: String, sessionKey: String) async throws -> String {
-        let params = [
-            "method": "user.getInfo",
-            "api_key": apiKey,
-            "sk": sessionKey,
-            "format": "json"
-        ]
-        let body = params
-            .sorted { $0.key < $1.key }
-            .map { "\(LastFmProvider.formEncode($0.key))=\(LastFmProvider.formEncode($0.value))" }
-            .joined(separator: "&")
-        var request = URLRequest(url: URL(string: "https://ws.audioscrobbler.com/2.0/")!)
-        request.httpMethod = "POST"
-        request.httpBody = Data(body.utf8)
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 30
-        let (data, _) = try await URLSession.shared.data(for: request)
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let user = json?["user"] as? [String: Any]
-        return (user?["name"] as? String) ?? ""
     }
 }
 

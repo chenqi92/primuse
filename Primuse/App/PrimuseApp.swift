@@ -35,6 +35,7 @@ final class PrimuseAppDelegate: NSObject, UIApplicationDelegate {
         application.shortcutItems = HomeScreenQuickAction.localizedShortcutItems(application.shortcutItems ?? [])
         application.registerForRemoteNotifications()
         BackgroundScanResumeTask.register()
+        FrameRateHUDWindow.install()
         // 年度报告: 启动时把 PlayHistoryStore 按年份归档, 防止 5000 条 FIFO
         // 上限把跨年的早期月份裁掉。详见 Docs/YearlyReport.md §二。
         Task { @MainActor in
@@ -50,7 +51,6 @@ final class PrimuseAppDelegate: NSObject, UIApplicationDelegate {
                      userDidAcceptCloudKitShareWith cloudKitShareMetadata: CKShare.Metadata) {
         FamilyShareInvitationHandler.accept(cloudKitShareMetadata)
     }
-
 
     func application(
         _ application: UIApplication,
@@ -1682,16 +1682,15 @@ private struct SourceAuthenticationPresentationModifier: ViewModifier {
                 item: $reauthSource,
                 onDismiss: { AppAlertCoordinator.shared.resumeAfterModal() }
             ) { source in
-                if source.type.usesSynologyConnectionMode {
+                switch CloudReauthorizationPolicy.authAlertRecoveryTarget(for: source.type) {
+                case .synologyRecovery:
                     SynologyCredentialRecoveryView(source: source) { updated in
-                        sourcesStore.update(updated.id) {
-                            $0.rememberDevice = updated.rememberDevice
-                            $0.deviceId = updated.deviceId
-                        }
+                        sourcesStore.update(updated.id) { $0.rememberDevice = updated.rememberDevice; $0.deviceId = updated.deviceId }
                         scanService.removeSynologyAPI(for: updated.id)
                         Task { await sourceManager.refreshConnector(for: updated.id, force: true) }
                     }
-                } else {
+                case .cloudReauthorization: CloudDriveConnectionView.reauthorizationSheet(for: source)
+                case .editSource:
                     AddSourceView(sourceType: source.type, editingSource: source) { updated in
                         sourcesStore.update(updated.id) { $0 = updated }
                         scanService.removeSynologyAPI(for: updated.id)
@@ -2262,13 +2261,11 @@ struct PrimuseApp: App {
                         scraperService.pauseForSceneTransition()
                         scanService.pauseFolderTopologyRebuildScheduling()
                         // Control Center, an incoming call, a Face ID prompt and
-                        // every return from the background all raise `.inactive`.
-                        // Arm the scan cancellation instead of running it: it
-                        // fires on the real `.background` below, and `.active`
-                        // disarms it. Every other quiesce call above is
-                        // unchanged. Backfill takes the same transition through
-                        // its own policy — a cancelled worker throws away the
-                        // bytes of every read that finished just before the flip.
+                        // every return from the background all raise `.inactive`;
+                        // scans keep running and only the real `.background` below
+                        // decides. Backfill takes the same transition through its
+                        // own policy — a cancelled worker throws away the bytes of
+                        // every read that finished just before the flip.
                         scanService.sceneTransitionPhaseChanged(.inactive)
                         metadataBackfill.applySceneTransition(
                             phase: .inactive,
@@ -2307,13 +2304,10 @@ struct PrimuseApp: App {
                         // unwind is covered too. macOS keeps coalescing: a
                         // hidden Mac app keeps running and is never suspended.
                         sourcesStore.setSceneBackgrounded(true)
-                        // The scene really is leaving: close the `.inactive`
-                        // debounce window synchronously, before anything
-                        // suspension-related, so every checkpoint and the
-                        // coalesced source counters are durable by the time iOS
-                        // can suspend us. This is exactly the cancellation
-                        // `.inactive` used to run unconditionally.
-                        scanService.sceneTransitionPhaseChanged(.background)
+                        // The scene really is leaving: scans keep running under
+                        // background audio, otherwise for a short grace before
+                        // they are cancelled with their checkpoints written.
+                        scanService.sceneTransitionPhaseChanged(.background, isBackgroundPlaybackActive: playerService.isPlaybackActive && !playerService.isAppleMusicMode)
                         metadataBackfill.applySceneTransition(
                             phase: .background,
                             isPlaybackActive: playerService.isPlaybackActive

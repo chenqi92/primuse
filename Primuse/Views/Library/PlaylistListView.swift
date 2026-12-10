@@ -637,6 +637,7 @@ struct PlaylistListView: View {
             }
         }
         .navigationBarBackButtonHidden(isOrderingPlaylists)
+        .transformPreference(SongBatchSelectionActivePreferenceKey.self) { $0 = $0 || isOrderingPlaylists || isManagingPlaylists }
         // 极简模式根页没有导航栏：歌单数与上面两颗键排成页头。
         .minimalPageHeader {
             HStack(spacing: 4) {
@@ -644,8 +645,7 @@ struct PlaylistListView: View {
                 Spacer(minLength: 8)
                 if isOrderingPlaylists {
                     Button("cancel") { finishPlaylistOrder(save: false) }
-                    Button("done") { finishPlaylistOrder(save: true) }
-                        .fontWeight(.semibold)
+                    Button("done") { finishPlaylistOrder(save: true) }.fontWeight(.semibold)
                 } else if isManagingPlaylists {
                     Button {
                         isManagingPlaylists = false

@@ -49,10 +49,14 @@ public enum SourceFileBrowserPolicy {
         public init() {}
     }
 
-    /// NAS 与 Windows 共享里的系统目录,用户不会到这里面找歌。
+    /// NAS、macOS 与 Windows 共享里的系统目录,用户不会到这里面找歌。
+    /// 不一刀切过滤所有点开头目录，避免误伤 `.hack`、`...And Justice for All` 这类真实目录名。
     private static let hiddenFolderNames: Set<String> = [
         "@eadir", "#recycle", "#snapshot", "@recycle", "$recycle.bin",
         "system volume information", "lost+found", "@tmp",
+        ".trash", ".trashes", ".appledouble", ".@__thumb",
+        ".spotlight-v100", ".fseventsd", ".temporaryitems",
+        ".dropbox.cache", ".synologyworkingdirectory",
     ]
 
     public static func isHidden(_ entry: Entry) -> Bool {

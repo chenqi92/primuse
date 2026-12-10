@@ -206,6 +206,8 @@ public enum MetadataBackfillExecutionPolicy {
         let userAwaitsScanResults = preference == .automatic
             && (mode == .foregroundAfterSourceScan || mode == .foregroundDeviceLocal)
             && environment.thermalState == .nominal
+            && !environment.lowPowerMode
+            && !environment.playbackActive
         if mode != .userInitiated, preference != .fast, !userAwaitsScanResults,
            environment.thermalState == .nominal || environment.thermalState == .fair {
             let warm = environment.thermalState == .fair

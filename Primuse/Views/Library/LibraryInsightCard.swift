@@ -262,7 +262,7 @@ struct LibraryInsightSynopsis: View {
             #if DEBUG
             .task { await openDebugEditorIfRequested() }
             #endif
-            .task(id: store.recordID(for: subject)) {
+            .task(id: LibraryInsightWriteback.importTaskKey(for: subject, store: store, songs: songs())) {
                 await actions.importIfAvailable()
             }
             // 同一个头部换成别的专辑 / 艺人时回到收起的样子。

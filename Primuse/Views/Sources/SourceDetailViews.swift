@@ -8,9 +8,15 @@ import AppKit
 
 // MARK: - 来源页交给详情页的几件事
 
+struct SourceConnectionSheetRequest: Identifiable {
+    let source: MusicSource
+    var requestReauthorization = false
+    var id: String { "\(source.id)-\(requestReauthorization)" }
+}
+
 struct SourceDetailActions {
     var scan: (MusicSource, SourceSyncMode) -> Void
-    var connectionSheet: (MusicSource, _ onEditAddress: @escaping () -> Void) -> AnyView
+    var connectionSheet: (MusicSource, _ requestReauthorization: Bool, _ onEditAddress: @escaping () -> Void) -> AnyView
     var connectionSheetDidClose: () -> Void
     var editSheet: (MusicSource) -> AnyView
 }
@@ -51,8 +57,8 @@ struct SourceDetailSheets: ViewModifier {
             switch sheet {
             case .diagnostics: SourceDiagnosticsView(source: source)
             case .edit: actions.editSheet(source).onAppear { editWasOpen = true }
-            case .connection:
-                actions.connectionSheet(source) { editAfterConnection = true; presented = nil }
+            case .connection, .reauthorize:
+                actions.connectionSheet(source, sheet == .reauthorize) { editAfterConnection = true; presented = nil }
                     .onAppear { connectionWasOpen = true }
             }
         }
@@ -69,7 +75,7 @@ struct SourceDetailSheets: ViewModifier {
 }
 
 enum SourceDetailSheet: String, Identifiable {
-    case diagnostics, edit, connection
+    case diagnostics, edit, connection, reauthorize
     var id: String { rawValue }
 }
 
@@ -372,6 +378,12 @@ struct SourceOverviewPage: View {
                 }
             }
 
+            if ServerSearchAvailabilityPolicy.supportsServerSearch(source.type) {
+                Section {
+                    SourceServerSearchControl(source: source)
+                }
+            }
+
             if source.type == .tingReader || source.type == .audiobookshelf {
                 Section {
                     TingReaderProgressSyncControls(source: source)
@@ -484,35 +496,31 @@ private struct SourceOverviewMetrics: View {
     }
 }
 
-/// 扫描 / 继续扫描。正在扫时转圈、不能再点。
+/// 扫描 / 继续扫描。正在扫时进度已由上方的 `SourceStatusBanners` 展示, 此处收起避免上下重复两个转圈。
 struct SourceScanButtonRow: View {
     let source: MusicSource
     let scan: (SourceSyncMode) -> Void
 
     var body: some View {
         SourceScanStateReader(sourceID: source.id) { scanning in
-            let isScanning = scanning?.isScanning == true
-            let title: LocalizedStringKey = scanning?.canResume == true ? "resume_scan" : "source_incremental_scan"
-            Button {
-                scan(.automatic)
-            } label: {
-                HStack {
-                    Spacer()
-                    if isScanning {
-                        ProgressView().controlSize(.small)
-                        Text("scanning")
-                    } else {
+            if scanning?.isScanning != true {
+                let title: LocalizedStringKey = scanning?.canResume == true ? "resume_scan" : "source_incremental_scan"
+                Button {
+                    scan(.automatic)
+                } label: {
+                    HStack {
+                        Spacer()
                         Label(
                             title,
                             systemImage: scanning?.canResume == true
                                 ? "arrow.clockwise.circle" : "waveform.badge.magnifyingglass"
                         )
+                        Spacer()
                     }
-                    Spacer()
+                    .font(.body.weight(.semibold))
                 }
-                .font(.body.weight(.semibold))
+                .disabled(!source.isEnabled)
             }
-            .disabled(isScanning || !source.isEnabled)
         }
     }
 }

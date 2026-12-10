@@ -13,9 +13,12 @@ final class TVServerSearchCatalog {
     private(set) var isSearching = false
     private(set) var activeQuery = ""
     private(set) var hasCompletedQuery = false
+    private(set) var failedSourceCount = 0
+    private(set) var lastErrorMessage: String? = nil
 
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var activeSourceIDs: [String] = []
     @ObservationIgnored private let debounce: Duration
     @ObservationIgnored private let perSourceLimit: Int
     @ObservationIgnored private let perSourceAlbumLimit: Int
@@ -44,12 +47,25 @@ extension TVServerSearchCatalog {
         isSearching = false
         activeQuery = ""
         hasCompletedQuery = false
+        failedSourceCount = 0
+        lastErrorMessage = nil
+        activeSourceIDs = []
     }
 
-    func search(_ query: String, store: TVStore) {
+    func search(
+        _ query: String,
+        store: TVStore,
+        featureEnabled: Bool = ServerSearchFeatureSettings.isEnabled,
+        sourceOverridesRawValue: String = UserDefaults.standard.string(forKey: ServerSearchFeatureSettings.sourceOverridesKey) ?? ""
+    ) {
+        let activeSources = ServerSearchAvailabilityPolicy.activeSearchableSources(
+            in: store.sourcesStore.sources,
+            featureEnabled: featureEnabled,
+            sourceOverridesRawValue: sourceOverridesRawValue
+        )
         searchCatalog(
             query: query,
-            sources: store.sourcesStore.sources,
+            sources: activeSources,
             catalogFetcher: { source, trimmed, songLimit, albumLimit in
                 try await store.searchServerCatalog(
                     source: source,
@@ -59,19 +75,22 @@ extension TVServerSearchCatalog {
                 )
             },
             isLocalSongIndexed: { song in
-                store.library.song(id: song.id) != nil
+                if store.library.visibleSong(id: song.id) != nil { return true }
+                return ServerSearchResultDeduplicator.alternateServerSongIDs(for: song).contains { altID in
+                    store.library.visibleSong(id: altID) != nil
+                }
             },
             isLocalAlbumIndexed: { candidate in
-                guard let key = ServerSearchResultDeduplicator.normalizedAlbumTitleArtistKey(
-                    title: candidate.title,
-                    artistName: candidate.artistName
-                ) else { return false }
-                return store.library.searchAlbums(query: candidate.title, limit: 12).contains { album in
-                    ServerSearchResultDeduplicator.normalizedAlbumTitleArtistKey(
-                        title: album.title,
-                        artistName: album.artistName
-                    ) == key
+                guard let album = store.library.visibleAlbum(
+                    titled: candidate.title,
+                    artistName: candidate.artistName ?? ""
+                ) else {
+                    return false
                 }
+                if let remoteCount = candidate.songCount, remoteCount > album.songCount {
+                    return false
+                }
+                return true
             },
             onHitsUpdated: { hits in
                 store.registerServerSearchPreviewSongs(hits)
@@ -107,6 +126,13 @@ extension TVServerSearchCatalog {
         isLocalAlbumIndexed: (@MainActor (ServerSearchAlbumHit) -> Bool)? = nil,
         onHitsUpdated: (@MainActor ([ServerSearchHit]) -> Void)? = nil
     ) {
+        if let trimmed = ServerSearchAvailabilityPolicy.normalizedQuery(query) {
+            let candidateIDs = ServerSearchAvailabilityPolicy.searchableSources(in: sources).map(\.id)
+            if isSearching, trimmed == activeQuery, candidateIDs == activeSourceIDs {
+                return
+            }
+        }
+
         searchTask?.cancel()
         searchTask = nil
         generation &+= 1
@@ -117,7 +143,10 @@ extension TVServerSearchCatalog {
             albumHits = []
             isSearching = false
             activeQuery = ""
+            activeSourceIDs = []
             hasCompletedQuery = false
+            failedSourceCount = 0
+            lastErrorMessage = nil
             return
         }
 
@@ -127,13 +156,19 @@ extension TVServerSearchCatalog {
             albumHits = []
             isSearching = false
             activeQuery = trimmed
+            activeSourceIDs = []
             hasCompletedQuery = true
+            failedSourceCount = 0
+            lastErrorMessage = nil
             return
         }
 
         activeQuery = trimmed
+        activeSourceIDs = targets.map(\.id)
         isSearching = true
         hasCompletedQuery = false
+        failedSourceCount = 0
+        lastErrorMessage = nil
 
         let debounce = self.debounce
         let limit = self.perSourceLimit
@@ -157,60 +192,89 @@ extension TVServerSearchCatalog {
                 limit: limit,
                 albumLimit: albumLimit,
                 timeout: timeout,
-                fetcher: catalogFetcher
+                fetcher: catalogFetcher,
+                onPartial: { @MainActor [weak self] partial in
+                    guard !Task.isCancelled, let self, self.generation == myGen else { return }
+                    self.applyDeduplicatedOutcome(
+                        hits: partial.hits,
+                        albums: partial.albums,
+                        isLocalSongIndexed: isLocalSongIndexed,
+                        isLocalAlbumIndexed: isLocalAlbumIndexed,
+                        onHitsUpdated: onHitsUpdated
+                    )
+                }
             )
             guard !Task.isCancelled, self.generation == myGen else { return }
 
-            var localIDs = Set<String>()
-            var localPaths = Set<String>()
-            var localSourceAlbums = Set<String>()
-            for hit in merged.hits where isLocalSongIndexed(hit.song) {
-                localIDs.insert(hit.song.id)
-                localPaths.insert(
-                    ServerSearchResultDeduplicator.sourcePathKey(
-                        sourceID: hit.song.sourceID,
-                        filePath: hit.song.filePath
-                    )
-                )
-                if let albumID = hit.song.albumID, !albumID.isEmpty {
-                    localSourceAlbums.insert(
-                        ServerSearchResultDeduplicator.sourceAlbumKey(
-                            sourceID: hit.song.sourceID,
-                            albumID: albumID
-                        )
-                    )
-                }
-            }
-
-            if let isLocalAlbumIndexed {
-                for album in merged.albums where isLocalAlbumIndexed(album) {
-                    localSourceAlbums.insert(
-                        ServerSearchResultDeduplicator.sourceAlbumKey(
-                            sourceID: album.sourceID,
-                            albumID: album.albumID
-                        )
-                    )
-                }
-            }
-
-            self.hits = ServerSearchResultDeduplicator.filterUnindexed(
-                merged.hits,
-                localSongIDs: localIDs,
-                localSourceFilePaths: localPaths
+            self.applyDeduplicatedOutcome(
+                hits: merged.hits,
+                albums: merged.albums,
+                isLocalSongIndexed: isLocalSongIndexed,
+                isLocalAlbumIndexed: isLocalAlbumIndexed,
+                onHitsUpdated: onHitsUpdated
             )
-            self.albumHits = ServerSearchResultDeduplicator.filterUnindexedAlbums(
-                merged.albums,
-                localSourceAlbumKeys: localSourceAlbums
-            )
-            onHitsUpdated?(self.hits)
+            self.failedSourceCount = merged.failedCount
+            self.lastErrorMessage = merged.firstErrorMessage
             self.hasCompletedQuery = true
         }
+    }
+
+    private func applyDeduplicatedOutcome(
+        hits rawHits: [ServerSearchHit],
+        albums rawAlbums: [ServerSearchAlbumHit],
+        isLocalSongIndexed: (Song) -> Bool,
+        isLocalAlbumIndexed: ((ServerSearchAlbumHit) -> Bool)?,
+        onHitsUpdated: (([ServerSearchHit]) -> Void)?
+    ) {
+        var localIDs = Set<String>()
+        var localPaths = Set<String>()
+        var localSourceAlbums = Set<String>()
+        for hit in rawHits where isLocalSongIndexed(hit.song) {
+            localIDs.insert(hit.song.id)
+            localPaths.insert(
+                ServerSearchResultDeduplicator.sourcePathKey(
+                    sourceID: hit.song.sourceID,
+                    filePath: hit.song.filePath
+                )
+            )
+        }
+
+        if let isLocalAlbumIndexed {
+            for album in rawAlbums where isLocalAlbumIndexed(album) {
+                localSourceAlbums.insert(
+                    ServerSearchResultDeduplicator.sourceAlbumKey(
+                        sourceID: album.sourceID,
+                        albumID: album.albumID
+                    )
+                )
+            }
+        }
+
+        hits = ServerSearchResultDeduplicator.filterUnindexed(
+            rawHits,
+            localSongIDs: localIDs,
+            localSourceFilePaths: localPaths
+        )
+        albumHits = ServerSearchResultDeduplicator.filterUnindexedAlbums(
+            rawAlbums,
+            localSourceAlbumKeys: localSourceAlbums
+        )
+        onHitsUpdated?(hits)
     }
 
     private struct SourceResult: Sendable {
         let index: Int
         let hits: [ServerSearchHit]
         let albums: [ServerSearchAlbumHit]
+        let failed: Bool
+        let errorMessage: String?
+    }
+
+    private struct SearchOutcome: Sendable {
+        let hits: [ServerSearchHit]
+        let albums: [ServerSearchAlbumHit]
+        let failedCount: Int
+        let firstErrorMessage: String?
     }
 
     nonisolated private static func executeSearch(
@@ -219,8 +283,9 @@ extension TVServerSearchCatalog {
         limit: Int,
         albumLimit: Int,
         timeout: Duration,
-        fetcher: @escaping @Sendable (MusicSource, String, Int, Int) async throws -> ServerCatalogSearchPayload
-    ) async -> (hits: [ServerSearchHit], albums: [ServerSearchAlbumHit]) {
+        fetcher: @escaping @Sendable (MusicSource, String, Int, Int) async throws -> ServerCatalogSearchPayload,
+        onPartial: (@MainActor @Sendable (SearchOutcome) -> Void)? = nil
+    ) async -> SearchOutcome {
         await withTaskGroup(of: SourceResult.self) { group in
             for (index, source) in sources.enumerated() {
                 group.addTask {
@@ -256,12 +321,13 @@ extension TVServerSearchCatalog {
                                 sourceType: source.type
                             )
                         }
-                        return SourceResult(index: index, hits: hits, albums: albums)
+                        return SourceResult(index: index, hits: hits, albums: albums, failed: false, errorMessage: nil)
                     } catch is CancellationError {
-                        return SourceResult(index: index, hits: [], albums: [])
+                        return SourceResult(index: index, hits: [], albums: [], failed: false, errorMessage: nil)
                     } catch {
-                        plog("🔎 TV server search failed source=\(LogRedactionPolicy.digest(source.id)) type=\(source.type.rawValue): \(error.localizedDescription)")
-                        return SourceResult(index: index, hits: [], albums: [])
+                        let message = error.localizedDescription
+                        plog("🔎 TV server search failed source=\(LogRedactionPolicy.digest(source.id)) type=\(source.type.rawValue): \(message)")
+                        return SourceResult(index: index, hits: [], albums: [], failed: true, errorMessage: message)
                     }
                 }
             }
@@ -270,9 +336,23 @@ extension TVServerSearchCatalog {
             ordered.reserveCapacity(sources.count)
             for await entry in group {
                 ordered.append(entry)
+                ordered.sort { $0.index < $1.index }
+                if let onPartial, !entry.hits.isEmpty || !entry.albums.isEmpty {
+                    let partialOutcome = SearchOutcome(
+                        hits: ordered.flatMap(\.hits),
+                        albums: ordered.flatMap(\.albums),
+                        failedCount: ordered.filter(\.failed).count,
+                        firstErrorMessage: ordered.compactMap(\.errorMessage).first
+                    )
+                    await onPartial(partialOutcome)
+                }
             }
-            ordered.sort { $0.index < $1.index }
-            return (ordered.flatMap(\.hits), ordered.flatMap(\.albums))
+            return SearchOutcome(
+                hits: ordered.flatMap(\.hits),
+                albums: ordered.flatMap(\.albums),
+                failedCount: ordered.filter(\.failed).count,
+                firstErrorMessage: ordered.compactMap(\.errorMessage).first
+            )
         }
     }
 }

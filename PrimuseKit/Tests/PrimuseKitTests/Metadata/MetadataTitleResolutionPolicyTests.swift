@@ -126,4 +126,73 @@ struct MetadataTitleResolutionPolicyTests {
             isCueTrack: true
         ))
     }
+
+    @Test("Brand-new local folders finish legacy title migration without a second parse")
+    func localTitleRepairPlanSkipsBrandNewDirectories() {
+        #expect(MetadataTitleResolutionPolicy.localTitleRepairPlan(
+            regularFileCount: 0,
+            existingRegularCount: 0,
+            alreadyCompleted: false
+        ) == .init(runsRepair: false, marksCompletedImmediately: false, marksCompletedAfterScan: false))
+
+        #expect(MetadataTitleResolutionPolicy.localTitleRepairPlan(
+            regularFileCount: 678,
+            existingRegularCount: 0,
+            alreadyCompleted: false
+        ) == .init(runsRepair: false, marksCompletedImmediately: true, marksCompletedAfterScan: false))
+
+        #expect(MetadataTitleResolutionPolicy.localTitleRepairPlan(
+            regularFileCount: 678,
+            existingRegularCount: 200,
+            alreadyCompleted: false
+        ) == .init(runsRepair: false, marksCompletedImmediately: false, marksCompletedAfterScan: false))
+
+        #expect(MetadataTitleResolutionPolicy.localTitleRepairPlan(
+            regularFileCount: 678,
+            existingRegularCount: 678,
+            alreadyCompleted: false
+        ) == .init(runsRepair: true, marksCompletedImmediately: false, marksCompletedAfterScan: true))
+
+        #expect(MetadataTitleResolutionPolicy.localTitleRepairPlan(
+            regularFileCount: 678,
+            existingRegularCount: 678,
+            alreadyCompleted: true
+        ) == .init(runsRepair: false, marksCompletedImmediately: false, marksCompletedAfterScan: false))
+    }
+
+    @Test("Legacy title repair skips un-backfilled bare audio rows")
+    func legacyTitleRepairSkipsBareAudioRows() {
+        #expect(!MetadataTitleResolutionPolicy.shouldRepairLegacyLocalFileTitle(
+            currentTitle: "风吹黄昏",
+            filePath: "风吹黄昏.m4a",
+            duration: 0,
+            isStandaloneVideo: false,
+            userEdited: false,
+            isCueTrack: false
+        ))
+        #expect(MetadataTitleResolutionPolicy.shouldRepairLegacyLocalFileTitle(
+            currentTitle: "风吹黄昏",
+            filePath: "风吹黄昏.m4a",
+            duration: 285.3,
+            isStandaloneVideo: false,
+            userEdited: false,
+            isCueTrack: false
+        ))
+        #expect(!MetadataTitleResolutionPolicy.shouldRepairLegacyLocalFileTitle(
+            currentTitle: "阿刁 (Live)",
+            filePath: "阿刁.m4a",
+            duration: 321.3,
+            isStandaloneVideo: false,
+            userEdited: false,
+            isCueTrack: false
+        ))
+        #expect(MetadataTitleResolutionPolicy.shouldRepairLegacyLocalFileTitle(
+            currentTitle: "Concert",
+            filePath: "Concert.mp4",
+            duration: 0,
+            isStandaloneVideo: true,
+            userEdited: false,
+            isCueTrack: false
+        ))
+    }
 }

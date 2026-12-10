@@ -384,6 +384,7 @@
 "send_to_tv_error_library_too_large" = "Your library has %lld songs, more than can be sent in one go, so it wasn’t sent. You can build the library on Apple TV by scanning your music sources there.";
 "send_to_tv_sources_only_note" = "Your library has %lld songs, more than can be sent in one go, so it wasn’t sent. Apple TV will scan your music sources to build its own library — you can follow the progress on its Sources page.";
 "send_to_tv_error_cloud_conflict" = "The CloudKit library record changed on another device and still conflicted after retrying.";
+"send_to_tv_error_cloud_quota" = "iCloud storage is full, so the push could not complete over iCloud. Free up iCloud storage, or scan the QR code on Apple TV’s Sources screen to transfer over the local network.";
 "send_to_tv_error_cloud_upload" = "CloudKit library upload failed: %@";
 "send_to_tv_error_cloud_schema" = "The iCloud transfer channel is not enabled in this release (the server is missing “%@”), so retrying will not help. Use the QR-code direct transfer on the Apple TV music sources screen instead.";
 "icloud_cloud_schema_missing" = "The iCloud Production schema is missing “%@”. Retrying cannot fix this; the developer must deploy the CloudKit schema.";
@@ -942,6 +943,7 @@
 "send_to_tv_step_sources" = "Sources and sign-in info";
 "send_to_tv_step_library" = "Library";
 "send_to_tv_step_artwork" = "Artwork";
+"send_to_tv_step_settings" = "Settings";
 "send_to_tv_step_everything" = "Library, sources and sign-in info";
 "send_to_tv_progress_waiting" = "Waiting";
 "send_to_tv_progress_done" = "Done";

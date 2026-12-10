@@ -1416,8 +1416,10 @@ public struct SourceConnectionConfiguration: Codable, Hashable, Sendable {
     public var remoteAccessMode: SourceRemoteAccessMode
     public var vendorIdentifier: String?
     public var additionalEndpoints: [SourceConnectionAlternative]
-    /// 存盘的手动线路;读写都经 `selectedRoute`(`MusicSource+PalveniConnect.swift`),Palveni Connect 记成自动。
+    /// 存盘的手动线路;读写都经 `selectedRoute`(`MusicSource+PalveniConnect.swift`),旧字段绝不写 `palveniConnect`。
     var persistedSelectedRoute: SourceConnectionCandidateKind?
+    /// 手动固定走 Palveni Connect：独立布尔键存储，旧版本解码时自动忽略，不会因未知枚举值丢弃整个音乐源。
+    var selectsPalveniConnect: Bool = false
     public private(set) var legacyRouteRestriction: LegacyRouteRestriction?
 
     public var effectiveSelectedRoute: SourceConnectionCandidateKind? {
@@ -1447,13 +1449,14 @@ public struct SourceConnectionConfiguration: Codable, Hashable, Sendable {
         self.remoteAccessMode = remoteAccessMode
         self.vendorIdentifier = vendorIdentifier
         self.additionalEndpoints = additionalEndpoints
-        self.persistedSelectedRoute = selectedRoute?.persistableRoute
+        self.selectsPalveniConnect = selectedRoute == .palveniConnect
+        self.persistedSelectedRoute = self.selectsPalveniConnect ? nil : selectedRoute?.persistableRoute
         self.legacyRouteRestriction = nil
     }
 
     private enum CodingKeys: String, CodingKey {
         case localEndpoint, publicEndpoint, remoteAccessMode, vendorIdentifier
-        case preference, additionalEndpoints, selectedRoute
+        case preference, additionalEndpoints, selectedRoute, selectsPalveniConnect
     }
 
     public init(from decoder: Decoder) throws {
@@ -1466,7 +1469,10 @@ public struct SourceConnectionConfiguration: Codable, Hashable, Sendable {
         ) ?? .direct
         vendorIdentifier = try c.decodeIfPresent(String.self, forKey: .vendorIdentifier)
         additionalEndpoints = try c.decodeIfPresent([SourceConnectionAlternative].self, forKey: .additionalEndpoints) ?? []
-        persistedSelectedRoute = try c.decodeIfPresent(SourceConnectionCandidateKind.self, forKey: .selectedRoute)?.persistableRoute
+        let storedRoute = try c.decodeIfPresent(SourceConnectionCandidateKind.self, forKey: .selectedRoute)
+        let storedTunnel = try c.decodeIfPresent(Bool.self, forKey: .selectsPalveniConnect) ?? false
+        selectsPalveniConnect = storedTunnel
+        persistedSelectedRoute = storedTunnel ? nil : storedRoute?.persistableRoute
         // Decoded as a raw String rather than an enum so an unrecognized value
         // means "no restriction" instead of failing the whole decode.
         switch try c.decodeIfPresent(String.self, forKey: .preference) {
@@ -1485,7 +1491,10 @@ public struct SourceConnectionConfiguration: Codable, Hashable, Sendable {
         if !additionalEndpoints.isEmpty {
             try c.encode(additionalEndpoints, forKey: .additionalEndpoints)
         }
-        try c.encodeIfPresent(selectedRoute?.persistableRoute, forKey: .selectedRoute)
+        try c.encodeIfPresent(persistedSelectedRoute?.persistableRoute, forKey: .selectedRoute)
+        if selectsPalveniConnect {
+            try c.encode(true, forKey: .selectsPalveniConnect)
+        }
         switch legacyRouteRestriction {
         case .localOnly: try c.encode("localOnly", forKey: .preference)
         case .remoteOnly: try c.encode("remoteOnly", forKey: .preference)
@@ -1631,7 +1640,10 @@ public actor SourceConnectionRuntime {
     public static let localRetryInterval: TimeInterval = 30
     /// The first cooldown after a timeout; consecutive ones grow (`SourceLocalTimeoutBackoff`).
     public static let localTimeoutRetryInterval = SourceLocalTimeoutBackoff.firstInterval
+    /// Failed public/additional routes step aside briefly so sibling connectors can reach a working route or tunnel.
+    public static let remoteRetryInterval: TimeInterval = 30
     private var rejectedLocalSources: [String: Date] = [:]
+    private var rejectedDirectRoutes: [String: [SourceConnectionCandidateKind: Date]] = [:]
     /// Consecutive timeouts of the private route on this path; a success or a path change clears it.
     private var localTimeoutCounts: [String: Int] = [:]
     /// Private routes that accepted TCP and then could not finish their
@@ -1697,7 +1709,8 @@ public actor SourceConnectionRuntime {
         let localKind: SourceConnectionCandidateKind? = availableKinds.contains(.localAddress)
             ? .localAddress
             : nil
-        let remoteKind = availableKinds.first { $0 != .localAddress }
+        let remoteKind = availableKinds.first { $0 != .localAddress && !isDirectRouteRejected($0, for: sourceID, now: now) }
+            ?? availableKinds.first { $0 != .localAddress }
 
         if prefersLocalNetwork, let localKind {
             if let remoteKind, isLocalRouteBackedOff(for: sourceID, now: now) {
@@ -1723,6 +1736,7 @@ public actor SourceConnectionRuntime {
 
     public func record(_ kind: SourceConnectionCandidateKind, for sourceID: String) {
         activeKinds[sourceID] = kind
+        rejectedDirectRoutes[sourceID]?[kind] = nil
         if kind == .localAddress {
             rejectedLocalSources.removeValue(forKey: sourceID)
             localTimeoutCounts.removeValue(forKey: sourceID)
@@ -1781,6 +1795,17 @@ public actor SourceConnectionRuntime {
         return now < until
     }
 
+    /// Whether a public or additional direct route is currently cooling down after a transport/handshake failure.
+    public func isDirectRouteRejected(
+        _ kind: SourceConnectionCandidateKind,
+        for sourceID: String,
+        now: Date = Date()
+    ) -> Bool {
+        guard kind == .publicAddress || kind.isAlternative,
+              let until = rejectedDirectRoutes[sourceID]?[kind] else { return false }
+        return now < until
+    }
+
     public func localHandshakeFailureCount(for sourceID: String) -> Int {
         localHandshakeFailureCounts[sourceID] ?? 0
     }
@@ -1796,12 +1821,15 @@ public actor SourceConnectionRuntime {
         if activeKinds[sourceID] == kind {
             activeKinds.removeValue(forKey: sourceID)
         }
-        guard kind == .localAddress else { return }
-        if reason == .timedOut { localTimeoutCounts[sourceID, default: 0] += 1 }
-        let interval = reason == .timedOut
-            ? SourceLocalTimeoutBackoff.interval(afterConsecutiveTimeouts: localTimeoutCounts[sourceID] ?? 1)
-            : Self.localRetryInterval
-        rejectedLocalSources[sourceID] = now.addingTimeInterval(interval)
+        if kind == .localAddress {
+            if reason == .timedOut { localTimeoutCounts[sourceID, default: 0] += 1 }
+            let interval = reason == .timedOut
+                ? SourceLocalTimeoutBackoff.interval(afterConsecutiveTimeouts: localTimeoutCounts[sourceID] ?? 1)
+                : Self.localRetryInterval
+            rejectedLocalSources[sourceID] = now.addingTimeInterval(interval)
+        } else if kind == .publicAddress || kind.isAlternative {
+            rejectedDirectRoutes[sourceID, default: [:]][kind] = now.addingTimeInterval(Self.remoteRetryInterval)
+        }
     }
 
     /// Deduplicates path observations across monitors by fingerprint so only a material change advances generation once.
@@ -1816,6 +1844,7 @@ public actor SourceConnectionRuntime {
         guard pathChanged else { return }
         activeKinds.removeAll()
         rejectedLocalSources.removeAll()
+        rejectedDirectRoutes.removeAll()
         localTimeoutCounts.removeAll()
         localHandshakeFailureCounts.removeAll()
         localHandshakeBackoffUntil.removeAll()
@@ -1841,6 +1870,7 @@ public actor SourceConnectionRuntime {
     public func invalidate(sourceID: String) {
         activeKinds.removeValue(forKey: sourceID)
         rejectedLocalSources.removeValue(forKey: sourceID)
+        rejectedDirectRoutes.removeValue(forKey: sourceID)
         localTimeoutCounts.removeValue(forKey: sourceID)
         localHandshakeFailureCounts.removeValue(forKey: sourceID)
         localHandshakeBackoffUntil.removeValue(forKey: sourceID)
@@ -1849,6 +1879,7 @@ public actor SourceConnectionRuntime {
     public func invalidateAll() {
         activeKinds.removeAll()
         rejectedLocalSources.removeAll()
+        rejectedDirectRoutes.removeAll()
         localTimeoutCounts.removeAll()
         localHandshakeFailureCounts.removeAll()
         localHandshakeBackoffUntil.removeAll()
@@ -1862,24 +1893,21 @@ public actor SourceConnectionRuntime {
 
 private final class SourceConnectionNetworkObserver: @unchecked Sendable {
     static let shared = SourceConnectionNetworkObserver()
-
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "com.primuse.connection-routes.network")
-
-    private init() {
-        monitor.pathUpdateHandler = { [weak self] path in self?.handle(path) }
-        monitor.start(queue: queue)
+    private lazy var driver = SourceQueuedPathStabilizer(queue: queue) { fingerprint, condition in
+        Task { await SourceConnectionRuntime.shared.observeNetworkPath(fingerprint: fingerprint, condition: condition) }
     }
 
-    private func handle(_ path: NWPath) {
-        // Include interface addresses so switching between two Wi-Fi networks that share a common
-        // gateway (such as 192.168.1.1) still invalidates stale LAN verdicts and re-proves routes.
-        let interfaces = SourceInterfaceAddressSummary.currentInterfaces()
-        let fingerprint = SourceNetworkPathFingerprint(path: path, interfaceAddresses: interfaces)
-        let condition = SourceRoutePathCondition(path: path, interfaceAddresses: interfaces)
-        Task {
-            await SourceConnectionRuntime.shared.observeNetworkPath(fingerprint: fingerprint, condition: condition)
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let interfaces = SourceInterfaceAddressSummary.currentInterfaces()
+            self?.driver.observe(
+                fingerprint: SourceNetworkPathFingerprint(path: path, interfaceAddresses: interfaces),
+                condition: SourceRoutePathCondition(path: path, interfaceAddresses: interfaces)
+            )
         }
+        monitor.start(queue: queue)
     }
 }
 
@@ -2568,7 +2596,11 @@ public extension MusicSource {
     var connectionCandidates: [SourceConnectionCandidate] {
         guard let configuration = effectiveConnectionConfiguration else { return [] }
         if let selection = configuration.effectiveSelectedRoute {
-            return configuredConnectionCandidates.filter { $0.kind == selection }
+            let matched = configuredConnectionCandidates.filter { $0.kind == selection }
+            if matched.isEmpty, selection == .palveniConnect {
+                return configuredConnectionCandidates
+            }
+            return matched
         }
         return configuredConnectionCandidates
     }

@@ -956,7 +956,7 @@ struct ArtistDetailView: View {
                             playCount: listeningSnapshot.playCountsBySongID[song.id, default: 0],
                             isCurrent: player.currentSong?.id == song.id,
                             showsRowNumbers: showsRowNumbers
-                        ) { playSong(song) }
+                        ) { selection.performRowPrimaryAction(songID: song.id, orderedIDs: { selectableSongIDs }) { playSong(song) } }
                         .songLocationRow(song.id)
                         .songSelectable(
                             songID: song.id,
@@ -1047,11 +1047,8 @@ struct ArtistDetailView: View {
                 macSongAction = SongRowActionRequest(song: library.song(id: song.id) ?? latest, action: action)
             }
 
-            Button {
+            MacPlaylistQuickAddMenuContent(song: latest) {
                 macSongAction = SongRowActionRequest(song: latest, action: .addToPlaylist)
-            } label: {
-                Label(String(localized: "add_to_playlist"), systemImage: "text.badge.plus")
-                    .labelStyle(.titleAndIcon)
             }
 
             Button {

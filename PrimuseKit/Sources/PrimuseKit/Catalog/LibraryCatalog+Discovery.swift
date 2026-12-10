@@ -190,4 +190,47 @@ extension LibraryCatalogSongCodec {
             }
         }
     }
+
+    /// 只从 `extra` 里取 `contentMetadata.embeddedChapterCount`,跳过其余所有字段与 JSON,零字典/字符串分配。
+    static func decodeEmbeddedChapterCount(_ reader: inout ExtraReader) throws -> Int? {
+        guard try reader.byte() == ExtraWriter.version else { throw LibraryCatalogError.corruptRow }
+        var embeddedCount: Int?
+        while !reader.isAtEnd {
+            let tag = try reader.byte()
+            switch tag {
+            case Tag.contentMetadata:
+                let length = Int(clamping: try reader.varint())
+                let endOffset = reader.currentOffset + length
+                guard length > 0, endOffset >= reader.currentOffset else { throw LibraryCatalogError.corruptRow }
+                let presence = try reader.byte()
+                if presence & 16 != 0 {
+                    if presence & 1 != 0 { try reader.skip(Int(clamping: try reader.varint())) }
+                    if presence & 2 != 0 { try reader.skip(Int(clamping: try reader.varint())) }
+                    if presence & 4 != 0 { _ = try reader.varint() }
+                    embeddedCount = Int(unzigzag(try reader.varint()))
+                }
+                try reader.skipTo(endOffset)
+            case Tag.stringOverride..<(Tag.stringOverride + 0x20),
+                 Tag.mvPath, Tag.cueSheetPath, Tag.titlePinyin, Tag.artistPinyin, Tag.albumPinyin,
+                 Tag.serverLibraryID, Tag.isoAudioTrack, Tag.serverCatalogAlbum:
+                try reader.skip(Int(clamping: try reader.varint()))
+            case Tag.doubleOverride..<(Tag.doubleOverride + 0x20),
+                 Tag.cueStartTime, Tag.cueEndTime, Tag.userMetadataEditedAt, Tag.serverAlbumDateAdded,
+                 Tag.replayGainTrackGain, Tag.replayGainTrackPeak, Tag.replayGainAlbumGain, Tag.replayGainAlbumPeak:
+                try reader.skip(8)
+            case Tag.sourceArtistNames, Tag.sourceAlbumArtistNames, Tag.audioVariants:
+                let count = try reader.varint()
+                var skipped: UInt64 = 0
+                while skipped < count {
+                    try reader.skip(Int(clamping: try reader.varint()))
+                    skipped += 1
+                }
+            case Tag.sacdTrackNumber, Tag.isExternal:
+                _ = try reader.varint()
+            default:
+                throw LibraryCatalogError.corruptRow
+            }
+        }
+        return embeddedCount
+    }
 }

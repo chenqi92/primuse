@@ -198,6 +198,77 @@ final class ProgressiveOpusStreamingTests: XCTestCase {
         await control.waitForTermination()
         XCTAssertFalse(FileManager.default.fileExists(atPath: cacheURL.path))
     }
+
+    func testProgressiveDecoderRejectsLinearPCMPayloadWithoutCrashingAndFallsBackToWholeFileDecode() async throws {
+        // REQ-272 regression: WAV/LinearPCM bytes served under a `.mp3` stream URL previously passed
+        // an uncompressed `AVAudioFormat` to `AVAudioCompressedBuffer`, throwing an uncaught ObjC
+        // `NSInvalidArgumentException` (`SIGABRT`). Verify both direct frame decoder rejection and
+        // `StreamingDownloadDecoder` whole-file fallback.
+        let sampleRate: UInt32 = 44_100
+        let channels: UInt16 = 2
+        let frameCount = Int(sampleRate) // 1.0 s
+        let dataBytes = UInt32(frameCount * Int(channels) * 2)
+        var wav = Data()
+        func appendU32(_ v: UInt32) { var le = v.littleEndian; wav.append(Data(bytes: &le, count: 4)) }
+        func appendU16(_ v: UInt16) { var le = v.littleEndian; wav.append(Data(bytes: &le, count: 2)) }
+        wav.append(contentsOf: "RIFF".utf8)
+        appendU32(36 + dataBytes)
+        wav.append(contentsOf: "WAVEfmt ".utf8)
+        appendU32(16)
+        appendU16(1) // Linear PCM
+        appendU16(channels)
+        appendU32(sampleRate)
+        appendU32(sampleRate * UInt32(channels) * 2)
+        appendU16(channels * 2)
+        appendU16(16)
+        wav.append(contentsOf: "data".utf8)
+        appendU32(dataBytes)
+        var samples = [Int16](repeating: 0, count: frameCount * Int(channels))
+        for frame in 0..<frameCount {
+            let s = Int16(sin(2.0 * Double.pi * 440.0 * Double(frame) / Double(sampleRate)) * 6_000.0)
+            samples[frame * 2] = s
+            samples[frame * 2 + 1] = s
+        }
+        samples.withUnsafeBytes { wav.append(contentsOf: $0) }
+
+        let pcmFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
+        XCTAssertFalse(
+            ProgressiveAudioFrameDecoder.supportsCompressedPacketBuffer(pcmFormat.streamDescription.pointee, format: pcmFormat),
+            "Linear PCM format must never be passed to AVAudioCompressedBuffer"
+        )
+
+        let frameDecoder = try ProgressiveAudioFrameDecoder(outputFormat: pcmFormat, fileExtension: "mp3")
+        XCTAssertThrowsError(try frameDecoder.decode(wav))
+
+        let split = wav.count / 2
+        let server = try ProgressiveOpusHTTPServer(
+            status: 200,
+            headers: ["Content-Type": "audio/mpeg"],
+            head: wav.prefix(split),
+            tail: wav.dropFirst(split)
+        )
+        defer { server.stop() }
+        server.releaseTail()
+
+        let url = try await server.start().appendingPathComponent("disguised.mp3")
+        let directory = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cacheURL = directory.appendingPathComponent("disguised.mp3")
+        let control = StreamingDownloadSessionControl()
+        var totalDecodedFrames: AVAudioFrameCount = 0
+        for try await buffer in StreamingDownloadDecoder().decode(
+            from: url,
+            outputFormat: pcmFormat,
+            cacheFileURL: cacheURL,
+            fileExtension: "mp3",
+            sessionControl: control,
+            allowsProgressiveDecoding: true
+        ) {
+            totalDecodedFrames += buffer.frameLength
+        }
+        await control.waitForTermination()
+        XCTAssertEqual(Int(totalDecodedFrames), frameCount, accuracy: 512)
+    }
 }
 
 private final class ProgressiveOpusHTTPServer: @unchecked Sendable {

@@ -251,4 +251,31 @@ struct NowPlayingPreviewCanvasPolicyTests {
         #expect(Self.layout(window).composition == .landscapeSkeleton)
         #expect(!Self.layout(window).isExpandedCanvas)
     }
+
+    @Test("iPhone Duo 可在设置页切换预览外屏、内屏分栏、内屏竖握与桌面半折形态")
+    func duoPostureSwitching() {
+        let liveInner = Self.inner(landscape: true)
+        #expect(Policy.canvas(for: liveInner, posture: .automatic).matchesLiveWindow)
+
+        let outerP = Policy.canvas(for: liveInner, posture: .outerPortrait)
+        #expect(outerP.shape == .foldable && !outerP.matchesLiveWindow)
+        #expect(outerP.cornerRadius == Policy.foldableOuterCornerRadius)
+        #expect(Policy.layout(for: outerP, surface: .cover, toolColumnEnabled: true).composition == .single)
+
+        let outerL = Policy.canvas(for: liveInner, posture: .outerLandscape)
+        #expect(outerL.isCompactHeight && outerL.verticalBar == .leading)
+        #expect(Policy.layout(for: outerL, surface: .cover, toolColumnEnabled: true).composition == .landscapeSkeleton)
+
+        let innerL = Policy.canvas(for: Self.outerPortrait, posture: .innerLandscape)
+        #expect(innerL.cornerRadius == Policy.foldableInnerCornerRadius)
+        #expect(Policy.layout(for: innerL, surface: .cover, toolColumnEnabled: true).composition == .split)
+
+        let innerP = Policy.canvas(for: liveInner, posture: .innerPortrait)
+        #expect(innerP.isRegularWidth && !innerP.isLandscape)
+        #expect(Policy.layout(for: innerP, surface: .cover, toolColumnEnabled: true).composition == .single)
+
+        let tabletop = Policy.canvas(for: liveInner, posture: .tabletop)
+        #expect(tabletop.hasHorizontalFold)
+        #expect(Policy.layout(for: tabletop, surface: .cover, toolColumnEnabled: true).composition == .tabletop)
+    }
 }

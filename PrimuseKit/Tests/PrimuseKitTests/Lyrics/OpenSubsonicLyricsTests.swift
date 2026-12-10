@@ -597,6 +597,132 @@ struct OpenSubsonicLyricsTests {
         #expect(again == .unchanged)
     }
 
+    @Test("Pairs concatenated bilingual LRC and word-timed ELRC blocks after sorting timestamps and chorus tags")
+    func pairsConcatenatedBilingualBlocks() {
+        let concatenatedLRC = """
+        [00:10.00][00:30.00]Silver lanterns by the pier
+        [00:20.00]Drifting bells across the mist
+        [00:10.00]//
+        [00:10.00]码头边的银灯笼
+        [00:20.00]雾里飘来的钟声
+        [00:30.00]码头边的银灯笼
+        """
+        let lrcLines = LyricsContentParser.parseText(concatenatedLRC)
+        #expect(lrcLines.map(\.text) == [
+            "Silver lanterns by the pier",
+            "Drifting bells across the mist",
+            "Silver lanterns by the pier"
+        ])
+        #expect(lrcLines.map { $0.manualTranslation?.text } == [
+            "码头边的银灯笼",
+            "雾里飘来的钟声",
+            "码头边的银灯笼"
+        ])
+
+        let concatenatedELRC = """
+        [00:05.00]<00:05.00>Harbor <00:05.60>lights <00:06.20>awake
+        [00:09.00]<00:09.00>Paper <00:09.50>boats <00:10.10>depart
+        [00:13.00]<00:13.00>Northern <00:13.60>wind <00:14.20>returns
+        [00:05.00]港口的灯火醒来
+        [00:09.00]纸船悄然远航
+        [00:13.00]北风再度归来
+        """
+        let elrcLines = LyricsContentParser.parseText(concatenatedELRC)
+        #expect(elrcLines.count == 3)
+        #expect(elrcLines.allSatisfy { $0.isWordLevel })
+        #expect(elrcLines.map { $0.manualTranslation?.text } == [
+            "港口的灯火醒来",
+            "纸船悄然远航",
+            "北风再度归来"
+        ])
+    }
+
+    @Test("Pairs single-track OpenSubsonic bilingual rows when default agents and slightly earlier word cues are present")
+    func pairsSingleTrackBilingualWithAgentsAndShiftedOnset() throws {
+        let tracks = try decodeTracks(#"""
+        [
+          {
+            "kind": "main",
+            "synced": true,
+            "agents": [{"id": "v1", "role": "main"}],
+            "line": [
+              {"start": 4000, "value": "Tidewater climbs the stone"},
+              {"start": 4000, "value": "潮声漫过石阶"},
+              {"start": 8000, "value": "Moonshadow rests aboard"},
+              {"start": 8000, "value": "月影落在船舷"}
+            ],
+            "cueLine": [
+              {
+                "index": 0,
+                "agentId": "v1",
+                "start": 4000,
+                "end": 6200,
+                "value": "Tidewater climbs the stone",
+                "cue": [
+                  {"start": 3975, "end": 4700, "value": "Tidewater "},
+                  {"start": 4700, "end": 5400, "value": "climbs "},
+                  {"start": 5400, "end": 6200, "value": "the stone"}
+                ]
+              },
+              {
+                "index": 2,
+                "agentId": "v1",
+                "start": 8000,
+                "end": 10200,
+                "value": "Moonshadow rests aboard",
+                "cue": [
+                  {"start": 7980, "end": 8800, "value": "Moonshadow "},
+                  {"start": 8800, "end": 9500, "value": "rests "},
+                  {"start": 9500, "end": 10200, "value": "aboard"}
+                ]
+              }
+            ]
+          }
+        ]
+        """#)
+        let lines = OpenSubsonicLyricsConverter.read(from: tracks).lines
+        #expect(lines.count == 2)
+        #expect(lines.allSatisfy { $0.isWordLevel })
+        #expect(lines.map { $0.manualTranslation?.text } == ["潮声漫过石阶", "月影落在船舷"])
+    }
+
+    @Test("Normalizes cached unpaired server bilingual documents without touching literal editor buffers")
+    func normalizesCachedExternalBilingualDocuments() {
+        let unpaired: [LyricLine] = [
+            LyricLine(
+                timestamp: 4.0,
+                text: "Tidewater climbs the stone",
+                isSynchronized: true,
+                syllables: [
+                    LyricSyllable(text: "Tidewater ", start: 4.0, end: 5.0),
+                    LyricSyllable(text: "climbs the stone", start: 5.0, end: 6.2)
+                ],
+                endTimestamp: 6.2
+            ),
+            LyricLine(
+                timestamp: 8.0,
+                text: "Moonshadow rests aboard",
+                isSynchronized: true,
+                syllables: [
+                    LyricSyllable(text: "Moonshadow ", start: 8.0, end: 9.0),
+                    LyricSyllable(text: "rests aboard", start: 9.0, end: 10.2)
+                ],
+                endTimestamp: 10.2
+            ),
+            LyricLine(timestamp: 4.0, text: "潮声漫过石阶", isSynchronized: true),
+            LyricLine(timestamp: 8.0, text: "月影落在船舷", isSynchronized: true)
+        ]
+
+        let literalBuffer = LyricBilingualPairingPolicy.normalizingCachedLines(unpaired)
+        #expect(literalBuffer.count == 4)
+
+        let stamped = LyricsDocumentSource.server("navidrome").stamped(unpaired)
+        let healed = LyricBilingualPairingPolicy.normalizingCachedLines(stamped)
+        #expect(healed.count == 2)
+        #expect(healed.map { $0.manualTranslation?.text } == ["潮声漫过石阶", "月影落在船舷"])
+        #expect(LyricsDocumentSource.of(healed)?.kind == .server)
+    }
+
     private func decodeTracks(_ json: String) throws -> [OpenSubsonicLyricsConverter.Track] {
         try JSONDecoder().decode([OpenSubsonicLyricsConverter.Track].self, from: Data(json.utf8))
     }

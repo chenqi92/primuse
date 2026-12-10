@@ -257,6 +257,7 @@ struct MacSidebar: View {
             item(route: .liked, icon: LikeSymbolStyle.current.filled,
                  title: "sidebar_liked_songs",
                  trailing: countLabel(library.songCount(forPlaylist: MusicLibrary.likedSongsPlaylistID)))
+            .modifier(MacSidebarSongDropTarget(playlistID: MusicLibrary.likedSongsPlaylistID))
 
             // 「不喜欢的歌」也是系统歌单, 紧跟在「我喜欢」后面; 有歌、没藏起来时才列。
             if let disliked = library.listedDislikedPlaylist(showsInPlaylistList: showsDislikedPlaylist) {
@@ -278,6 +279,7 @@ struct MacSidebar: View {
 
             ForEach(shownSidebarPlaylists, id: \.id) { playlist in
                 playlistItem(playlist)
+                .modifier(MacSidebarSongDropTarget(playlistID: playlist.id))
                 .contextMenu {
                     playlistContextMenu(for: playlist)
                 }

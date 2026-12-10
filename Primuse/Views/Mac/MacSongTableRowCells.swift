@@ -15,8 +15,10 @@ enum MacSongTableNavigation {
     }
 
     static func hasAlbumID(for song: Song) -> Bool {
-        guard let id = song.albumID?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
-        return !id.isEmpty
+        if let id = song.albumID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+            return true
+        }
+        return ServerCatalogAlbumIdentity.serverAlbumID(for: song) != nil
     }
 
     static func targetArtist(for song: Song, in library: MusicLibrary) -> Artist? {
@@ -56,8 +58,7 @@ enum MacSongTableNavigation {
         if let album = library.linkedAlbum(for: song) {
             return album
         }
-        guard song.sourceID == AppleMusicLibraryService.systemSourceID else { return nil }
-        return AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: song)
+        return CatalogAlbumNavigation.fallbackCatalogAlbum(for: song, in: library)
     }
 
     @discardableResult
@@ -404,9 +405,12 @@ struct MacSongTableOrdinalCell: View {
 
     let number: Int
     let isCurrent: Bool
+    var isSelectionActive = false
+    /// 悬停时换成的播放键点下去做什么;nil 时不换(`MacSongRowPlayButtonSlot`)。
+    var onPlay: (() -> Void)?
 
     var body: some View {
-        ZStack(alignment: .leading) {
+        MacSongRowPlayButtonSlot(isSelectionActive: isSelectionActive, onPlay: onPlay) {
             if isCurrent {
                 SongRowPlayingWaveform(tint: PMColor.brand)
                     .pmFadeTransition()
@@ -471,6 +475,8 @@ struct MacSongTableRowCells: View, Equatable {
     let song: Song
     let isEmphasized: Bool
     var isCatalogOnly = false
+    /// 资料库外补上的行标在格式那一列的出处;没给时按 Apple Music 目录曲处理。
+    var catalogOrigin: CatalogTrackOrigin? = nil
     var showsArtwork = true
     var enablesMetadataLinks = false
     var isSelectionActive = false
@@ -543,15 +549,16 @@ struct MacSongTableRowCells: View, Equatable {
             )
         case .format:
             if isCatalogOnly {
+                let origin = catalogOrigin ?? .appleMusic
                 Label {
-                    Text(verbatim: "Apple Music")
+                    Text(verbatim: origin.name)
                 } icon: {
-                    Image(systemName: "applelogo")
+                    Image(systemName: origin.symbolName)
                 }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 11))
                 .foregroundStyle(PMColor.textFaint)
-                .pmScrollingHelp(Text(verbatim: "Apple Music"))
+                .pmScrollingHelp(Text(verbatim: origin.name))
             } else {
                 HStack(spacing: 5) {
                     PMFormatPill.forFormat(song.codecFormat.displayName)
@@ -815,11 +822,17 @@ struct MacSongTableRowButton: View {
     let rowWidth: CGFloat
     let rowHeight: CGFloat
     let cells: MacSongTableRowCells
+    /// 序号那一格悬停时的播放键(「单击歌曲」设为选中时);nil 时不显示。
+    var playButtonAction: (() -> Void)?
+    /// 点这一行。能多选的行传 `SongSelectionModel.performRowPrimaryAction`,按设置选中或播放。
     let action: () -> Void
 
     var body: some View {
         HStack(spacing: MacSongTableLayout.spacing) {
-            MacSongTableOrdinalCell(number: number, isCurrent: isCurrent)
+            MacSongTableOrdinalCell(
+                number: number, isCurrent: isCurrent,
+                isSelectionActive: cells.isSelectionActive, onPlay: playButtonAction
+            )
                 .frame(width: ordinalWidth, alignment: .leading)
             cells.equatable()
         }

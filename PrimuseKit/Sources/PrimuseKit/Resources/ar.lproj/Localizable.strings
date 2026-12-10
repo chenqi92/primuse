@@ -631,6 +631,7 @@
 "send_to_tv_credential_password" = "كلمة المرور";
 "send_to_tv_error_cancelled" = "تم إلغاء النقل.";
 "send_to_tv_error_cloud_conflict" = "تم تغيير سجل مكتبة CloudKit على جهاز آخر ولا يزال متعارضًا بعد إعادة المحاولة.";
+"send_to_tv_error_cloud_quota" = "مساحة تخزين iCloud ممتلئة، لذا تعذّر الإرسال عبر iCloud. أفرغ مساحة في iCloud أو امسح رمز QR في شاشة المصادر على Apple TV للنقل عبر الشبكة المحلية.";
 "send_to_tv_error_cloud_schema" = "لم يتم تمكين قناة النقل iCloud في هذا الإصدار (الخادم مفقود \"%@\")، لذا فإن إعادة المحاولة لن تساعد. استخدم النقل المباشر لرمز الاستجابة السريعة على شاشة مصادر الموسيقى Apple TV بدلاً من ذلك.";
 "send_to_tv_error_cloud_unavailable" = "CloudKit غير متوفر. تحقق من تسجيل الدخول iCloud والمزامنة iCloud والوصول إلى التطبيق iCloud.";
 "send_to_tv_error_cloud_upload" = "CloudKit فشل تحميل المكتبة: %@";
@@ -891,6 +892,7 @@
 "send_to_tv_step_sources" = "المصادر وبيانات تسجيل الدخول";
 "send_to_tv_step_library" = "المكتبة";
 "send_to_tv_step_artwork" = "صور الغلاف";
+"send_to_tv_step_settings" = "الإعدادات";
 "send_to_tv_step_everything" = "المكتبة والمصادر وبيانات تسجيل الدخول";
 "send_to_tv_progress_waiting" = "في الانتظار";
 "send_to_tv_progress_done" = "تم";

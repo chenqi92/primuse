@@ -24,6 +24,12 @@ final class YearlyReportArtworkServiceTests: XCTestCase {
     private static let sampleWebPBase64 =
         "UklGRmQAAABXRUJQVlA4WAoAAAAQAAAAAwAAAwAAQUxQSA0AAAABD/DA/4iIMA8R/Y8BAFZQOCAwAAAA8AEAnQEqBAAEAAEAHiWgAnS6AfgABEwAAP7Lt//PzO7cX9Vv/sHf0rH0rH69AAAA"
 
+    private func makeIsolatedDefaults() -> (UserDefaults, String) {
+        let suite = "primuse.yearlyArtworkTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        return (defaults, suite)
+    }
+
     private func makeFixtureDirectory(ext: String = "webp") throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("primuse-yearly-artwork-test-\(UUID().uuidString)", isDirectory: true)
@@ -57,6 +63,7 @@ final class YearlyReportArtworkServiceTests: XCTestCase {
         await service.waitForCurrentLoad()
 
         XCTAssertEqual(service.artworkDirectory, dir)
+        XCTAssertEqual(service.state, .ready)
         XCTAssertEqual(downloads.count, 0)
         XCTAssertNotNil(service.image(named: YearlyReportArtworkPack.sentinelName))
         XCTAssertNil(service.image(named: "nonexistent_yearly_artwork_xyz"))
@@ -65,16 +72,22 @@ final class YearlyReportArtworkServiceTests: XCTestCase {
     func testDownloadsOnDemandWhenSupportedAndCoalescesCalls() async throws {
         let dir = try makeFixtureDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
 
         let downloads = AtomicCounter()
         let service = YearlyReportArtworkService(
+            isPlatformEligible: { true },
             isSystemSupported: { true },
             locate: { nil },
-            download: {
+            downloadWithProgress: { progress in
                 downloads.increment()
+                progress(0.45)
                 try await Task.sleep(for: .milliseconds(30))
                 return dir
-            }
+            },
+            remove: {},
+            defaults: defaults
         )
 
         service.ensureAvailable()
@@ -83,6 +96,8 @@ final class YearlyReportArtworkServiceTests: XCTestCase {
 
         XCTAssertEqual(downloads.count, 1)
         XCTAssertEqual(service.artworkDirectory, dir)
+        XCTAssertEqual(service.state, .ready)
+        XCTAssertNil(service.failureReason)
         XCTAssertNotNil(service.image(named: YearlyReportArtworkPack.sentinelName))
     }
 
@@ -101,11 +116,85 @@ final class YearlyReportArtworkServiceTests: XCTestCase {
         await service.waitForCurrentLoad()
 
         XCTAssertEqual(downloads.count, 0)
+        XCTAssertEqual(service.state, .unsupportedSystem)
         XCTAssertNil(service.artworkDirectory)
         XCTAssertNil(service.image(named: YearlyReportArtworkPack.sentinelName))
     }
 
-    func testResolvedArtworkDirectoryFindsNestedArtworkFolder() throws {
+    func testManualDownloadAndRemovalRespectsUserPreference() async throws {
+        let dir = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let downloads = AtomicCounter()
+        let removals = AtomicCounter()
+        let service = YearlyReportArtworkService(
+            isPlatformEligible: { true },
+            isSystemSupported: { true },
+            locate: { nil },
+            downloadWithProgress: { _ in
+                downloads.increment()
+                return dir
+            },
+            remove: {
+                removals.increment()
+            },
+            defaults: defaults
+        )
+
+        service.downloadArtwork()
+        await service.waitForCurrentLoad()
+        XCTAssertEqual(service.state, .ready)
+        XCTAssertEqual(downloads.count, 1)
+
+        await service.removeArtwork()
+        XCTAssertEqual(removals.count, 1)
+        XCTAssertEqual(service.state, .notDownloaded)
+        XCTAssertNil(service.artworkDirectory)
+
+        // 用户主动移除后，自动 ensureAvailable 不应违背意愿重下
+        service.ensureAvailable()
+        await service.waitForCurrentLoad()
+        XCTAssertEqual(downloads.count, 1)
+        XCTAssertEqual(service.state, .notDownloaded)
+
+        // 用户再次点击手动下载时恢复下载
+        service.downloadArtwork()
+        await service.waitForCurrentLoad()
+        XCTAssertEqual(downloads.count, 2)
+        XCTAssertEqual(service.state, .ready)
+    }
+
+    func testPlatformEligibleButPrerequisitesBlockedSurfacesReasonOnManualDownload() async {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let service = YearlyReportArtworkService(
+            isPlatformEligible: { true },
+            isSystemSupported: { false },
+            locate: { nil },
+            downloadWithProgress: { _ in
+                XCTFail("Should not invoke AssetPackManager when prerequisites are blocked")
+                throw YearlyReportArtworkError.unavailable
+            },
+            remove: {},
+            defaults: defaults
+        )
+
+        XCTAssertTrue(service.isEligibleForControls)
+        service.ensureAvailable()
+        await service.waitForCurrentLoad()
+        XCTAssertEqual(service.state, .notDownloaded)
+        XCTAssertNil(service.failureReason)
+
+        service.downloadArtwork()
+        await service.waitForCurrentLoad()
+        XCTAssertEqual(service.state, .failed)
+        XCTAssertNotNil(service.failureReason)
+    }
+
+    func testResolvedArtworkDirectoryFindsNestedArtworkFolderAndImagesetLayout() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("primuse-yearly-nested-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -116,6 +205,17 @@ final class YearlyReportArtworkServiceTests: XCTestCase {
         )
 
         XCTAssertEqual(YearlyReportArtworkPack.resolvedArtworkDirectory(from: root), nested)
+
+        let xcassets = FileManager.default.temporaryDirectory
+            .appendingPathComponent("primuse-yearly-xcassets-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: xcassets) }
+        let imageset = xcassets.appendingPathComponent("\(YearlyReportArtworkPack.sentinelName).imageset", isDirectory: true)
+        try FileManager.default.createDirectory(at: imageset, withIntermediateDirectories: true)
+        let pngURL = imageset.appendingPathComponent("\(YearlyReportArtworkPack.sentinelName)@3x.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: pngURL)
+
+        XCTAssertEqual(YearlyReportArtworkPack.resolvedArtworkDirectory(from: xcassets), xcassets)
+        XCTAssertEqual(YearlyReportArtworkPack.imageURL(named: YearlyReportArtworkPack.sentinelName, in: xcassets), pngURL)
     }
 
     func testLiveAppleHostedAssetPackDownload() async throws {

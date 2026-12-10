@@ -288,6 +288,8 @@ extension LibraryInsightStore {
             return nil
         } catch LastFmSimilarAPI.SimilarError.missingAPIKey {
             lastFmFailures[id] = String(localized: "error_lastfm_api_key_missing")
+        } catch LastFmSimilarAPI.SimilarError.proRequired(let usesOwnKey) {
+            lastFmFailures[id] = LastFmSimilarAPI.SimilarError.proRequired(usesOwnKey: usesOwnKey).localizedDescription
         } catch {
             lastFmFailures[id] = String(localized: "library_insight_lastfm_failed")
         }

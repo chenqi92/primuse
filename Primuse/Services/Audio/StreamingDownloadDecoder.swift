@@ -123,86 +123,6 @@ final class StreamingDownloadDecoder: Sendable {
         }
     }
 
-    // MARK: - 整份物化(播放与预取共用)
-
-    /// 把一条长度未知、不支持 Range 的远程流整份下载下来，校验它确实是音频，
-    /// 再原子安装到 `destination`。服务端转码流的播放路径与预取路径共用这一份
-    /// 实现 —— 传输配置、信任策略、字节上限、streamEpoch 语义和坏文件判据
-    /// 都只有一处。
-    ///
-    /// `destination` 已存在时直接返回，不重复下载。
-    ///
-    /// **为什么必须校验**：转码产物没有原文件缓存那套按 `fileSize` 的完整性
-    /// 兜底(它是「存在即完整」)，而 Subsonic 系服务端出错时经常回
-    /// HTTP 200 + JSON/XML 错误体。把那种 body 装进去就等于永久缓存了一个
-    /// 放不出声的文件。
-    static func materializeCompleteFile(
-        from url: URL,
-        to destination: URL,
-        maximumDownloadBytes: Int?,
-        sourceID: String?,
-        streamEpoch: UInt64?,
-        control: StreamingDownloadSessionControl? = nil
-    ) async throws -> URL {
-        if FileManager.default.fileExists(atPath: destination.path) {
-            return destination
-        }
-        try Task.checkCancellation()
-        try ensureCurrentStreamEpoch(sourceID: sourceID, streamEpoch: streamEpoch)
-
-        let tempPath = NSTemporaryDirectory() + "primuse_tc_\(UUID().uuidString)"
-        let tempURL = URL(fileURLWithPath: tempPath)
-
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 600
-        let session = TrustedHTTPTransport.makeMediaSession(configuration: config)
-        control?.installCancellationHandler {
-            session.invalidateAndCancel()
-        }
-        defer { session.finishTasksAndInvalidate() }
-
-        do {
-            let startTime = CFAbsoluteTimeGetCurrent()
-            let (downloadedURL, response) = try await downloadReportingTransfer(
-                from: url,
-                session: session,
-                maximumDownloadBytes: maximumDownloadBytes,
-                sourceID: sourceID
-            )
-            defer { try? FileManager.default.removeItem(at: downloadedURL) }
-            let http = try Self.validatedDownloadResponse(response)
-            try FileManager.default.moveItem(at: downloadedURL, to: tempURL)
-
-            let byteCount = (try? FileManager.default.attributesOfItem(atPath: tempPath)[.size] as? Int64) ?? 0
-            let verdict = verifyDownloadedPayload(
-                at: tempURL,
-                contentType: http.value(forHTTPHeaderField: "Content-Type"),
-                byteCount: byteCount
-            )
-            guard verdict == .accepted else {
-                try? FileManager.default.removeItem(at: tempURL)
-                plog("⚠️ Transcode: rejected payload for \(destination.lastPathComponent) — \(verdict)")
-                throw AudioDecoderError.decodingFailed("transcoded payload rejected: \(verdict)")
-            }
-
-            try Task.checkCancellation()
-            try ensureCurrentStreamEpoch(sourceID: sourceID, streamEpoch: streamEpoch)
-            try installCacheFile(
-                from: tempURL,
-                to: destination,
-                sourceID: sourceID,
-                streamEpoch: streamEpoch
-            )
-            let elapsed = CFAbsoluteTimeGetCurrent() - startTime
-            plog("🎚 Transcode: materialized \(byteCount / 1024)KB in \(String(format: "%.1f", elapsed))s → \(destination.lastPathComponent)")
-            return destination
-        } catch {
-            try? FileManager.default.removeItem(at: tempURL)
-            throw error
-        }
-    }
-
     /// Downloads and decodes a remote URL (progressively for MP3/AAC/Opus when allowed).
     func decode(
         from url: URL,
@@ -332,10 +252,11 @@ final class StreamingDownloadDecoder: Sendable {
                         let verdict = Self.verifyDownloadedPayload(
                             at: tempURL,
                             contentType: http.value(forHTTPHeaderField: "Content-Type"),
-                            byteCount: fileSize
+                            byteCount: fileSize,
+                            expectedFormat: StreamTranscodeFormat(rawValue: resolvedExtension)
                         )
                         guard verdict == .accepted else {
-                            throw AudioDecoderError.decodingFailed("transcoded payload rejected: \(verdict)")
+                            throw TranscodedPayloadRejectedError(verdict: verdict)
                         }
                     }
 
@@ -428,7 +349,7 @@ final class StreamingDownloadDecoder: Sendable {
         }
     }
 
-    private static func validatedDownloadResponse(_ response: URLResponse) throws -> HTTPURLResponse {
+    static func validatedDownloadResponse(_ response: URLResponse) throws -> HTTPURLResponse {
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard (200...299).contains(http.statusCode) else {
             throw RemoteMediaHTTPError(
@@ -504,7 +425,7 @@ final class StreamingDownloadDecoder: Sendable {
         }
     }
 
-    private static func ensureCurrentStreamEpoch(
+    static func ensureCurrentStreamEpoch(
         sourceID: String?,
         streamEpoch: UInt64?
     ) throws {
@@ -515,7 +436,7 @@ final class StreamingDownloadDecoder: Sendable {
         ) else { throw CancellationError() }
     }
 
-    private static func installCacheFile(
+    static func installCacheFile(
         from source: URL,
         to target: URL,
         sourceID: String?,
@@ -585,6 +506,9 @@ final class StreamingDownloadDecoder: Sendable {
         }
         defer { try? FileManager.default.removeItem(at: fileURL) }
 
+        let expectedTranscodeFormat = removesDestinationOnDecodeFailure
+            ? StreamTranscodeFormat(rawValue: ext)
+            : nil
         let transfer = ProgressiveDownloadState()
         let (signals, signal) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         plog("🌊 StreamingDecoder: progressive .\(ext) download from \(url.host ?? "?")")
@@ -595,6 +519,7 @@ final class StreamingDownloadDecoder: Sendable {
                     session: session,
                     fileURL: fileURL,
                     maximumBytes: maximumDownloadBytes,
+                    expectedTranscodeFormat: expectedTranscodeFormat,
                     sourceID: sourceID,
                     transfer: transfer,
                     signal: signal
@@ -624,6 +549,7 @@ final class StreamingDownloadDecoder: Sendable {
         session: URLSession,
         fileURL: URL,
         maximumBytes: Int?,
+        expectedTranscodeFormat: StreamTranscodeFormat?,
         sourceID: String?,
         transfer: ProgressiveDownloadState,
         signal: AsyncStream<Void>.Continuation
@@ -646,6 +572,8 @@ final class StreamingDownloadDecoder: Sendable {
             let startedAt = ProcessInfo.processInfo.systemUptime
             let writtenLock = NSLock()
             nonisolated(unsafe) var written = 0
+            nonisolated(unsafe) var sniffBuffer: [UInt8] = []
+            nonisolated(unsafe) var prefixVerified = expectedTranscodeFormat == nil
             for attempt in 0...2 {
                 do {
                     if TrustedHTTPTransport.requiresPlainSocket(for: url) {
@@ -658,10 +586,26 @@ final class StreamingDownloadDecoder: Sendable {
                                 if (300...399).contains(http.statusCode) { throw ProgressiveDownloadFallback.completeDownloadRequired }
                                 _ = try validatedDownloadResponse(http)
                                 if let maximumBytes, http.expectedContentLength > Int64(maximumBytes) { throw URLError(.dataLengthExceedsMaximum) }
-                                transfer.responseArrived(contentType: http.value(forHTTPHeaderField: "Content-Type"))
+                                let contentType = http.value(forHTTPHeaderField: "Content-Type")
+                                try verifyTranscodeStreamPrefixOrThrow(
+                                    contentType: contentType, leadingBytes: [], expectedFormat: expectedTranscodeFormat
+                                )
+                                transfer.responseArrived(contentType: contentType)
                                 if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
                             },
                             onChunk: { chunk in
+                                if !prefixVerified {
+                                    let needed = AdaptiveStreamQualityPolicy.payloadSniffPrefixLength - sniffBuffer.count
+                                    if needed > 0 { sniffBuffer.append(contentsOf: chunk.prefix(needed)) }
+                                    if sniffBuffer.count >= 16 {
+                                        try verifyTranscodeStreamPrefixOrThrow(
+                                            contentType: transfer.snapshot().contentType,
+                                            leadingBytes: sniffBuffer,
+                                            expectedFormat: expectedTranscodeFormat
+                                        )
+                                        prefixVerified = true
+                                    }
+                                }
                                 writtenLock.lock(); written += chunk.count; writtenLock.unlock()
                                 try writer.write(contentsOf: chunk)
                                 transfer.appended(chunk.count)
@@ -675,12 +619,28 @@ final class StreamingDownloadDecoder: Sendable {
                         if (300...399).contains(http.statusCode) { throw ProgressiveDownloadFallback.completeDownloadRequired }
                         _ = try validatedDownloadResponse(http)
                         if let maximumBytes, http.expectedContentLength > Int64(maximumBytes) { throw URLError(.dataLengthExceedsMaximum) }
-                        transfer.responseArrived(contentType: http.value(forHTTPHeaderField: "Content-Type"))
+                        let contentType = http.value(forHTTPHeaderField: "Content-Type")
+                        try verifyTranscodeStreamPrefixOrThrow(
+                            contentType: contentType, leadingBytes: [], expectedFormat: expectedTranscodeFormat
+                        )
+                        transfer.responseArrived(contentType: contentType)
                         if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
                         var pending: [UInt8] = []
                         pending.reserveCapacity(progressiveFlushBytes)
                         func flush() throws {
                             guard !pending.isEmpty else { return }
+                            if !prefixVerified {
+                                let needed = AdaptiveStreamQualityPolicy.payloadSniffPrefixLength - sniffBuffer.count
+                                if needed > 0 { sniffBuffer.append(contentsOf: pending.prefix(needed)) }
+                                if sniffBuffer.count >= 16 {
+                                    try verifyTranscodeStreamPrefixOrThrow(
+                                        contentType: contentType,
+                                        leadingBytes: sniffBuffer,
+                                        expectedFormat: expectedTranscodeFormat
+                                    )
+                                    prefixVerified = true
+                                }
+                            }
                             writtenLock.lock(); written += pending.count; let total = written; writtenLock.unlock()
                             if let maximumBytes, total > maximumBytes { throw URLError(.dataLengthExceedsMaximum) }
                             try writer.write(contentsOf: pending)
@@ -777,6 +737,7 @@ final class StreamingDownloadDecoder: Sendable {
                         )
                         _ = installCompletedDownload(
                             fileURL, state: completedState, cacheFileURL: cacheFileURL,
+                            expectedFormat: removesDestinationOnDecodeFailure ? StreamTranscodeFormat(rawValue: fileExtension) : nil,
                             sourceID: sourceID, streamEpoch: streamEpoch
                         )
                     }
@@ -790,6 +751,7 @@ final class StreamingDownloadDecoder: Sendable {
                     fileURL,
                     state: state,
                     cacheFileURL: cacheFileURL,
+                    expectedFormat: removesDestinationOnDecodeFailure ? StreamTranscodeFormat(rawValue: fileExtension) : nil,
                     sourceID: sourceID,
                     streamEpoch: streamEpoch
                 )
@@ -858,16 +820,20 @@ final class StreamingDownloadDecoder: Sendable {
 
         guard !parserGaveUp, frames.hasProducedAudio else {
             let state = transfer.snapshot()
+            let expectedFormat = removesDestinationOnDecodeFailure ? StreamTranscodeFormat(rawValue: fileExtension) : nil
             if removesDestinationOnDecodeFailure {
-                let verdict = verifyDownloadedPayload(at: fileURL, contentType: state.contentType, byteCount: state.bytes)
+                let verdict = verifyDownloadedPayload(
+                    at: fileURL, contentType: state.contentType, byteCount: state.bytes, expectedFormat: expectedFormat
+                )
                 guard verdict == .accepted else {
-                    throw AudioDecoderError.decodingFailed("transcoded payload rejected: \(verdict)")
+                    throw TranscodedPayloadRejectedError(verdict: verdict)
                 }
             }
             let completeURL = installCompletedDownload(
                 fileURL,
                 state: state,
                 cacheFileURL: cacheFileURL,
+                expectedFormat: expectedFormat,
                 sourceID: sourceID,
                 streamEpoch: streamEpoch
             )
@@ -892,25 +858,6 @@ final class StreamingDownloadDecoder: Sendable {
         try await emit(held)
     }
 
-    private static func verifyDownloadedPayload(
-        at fileURL: URL,
-        contentType: String?,
-        byteCount: Int64
-    ) -> AdaptiveStreamQualityPolicy.TranscodedPayloadVerdict {
-        var leadingBytes: [UInt8] = []
-        if let handle = try? FileHandle(forReadingFrom: fileURL) {
-            leadingBytes = Array(
-                (try? handle.read(upToCount: AdaptiveStreamQualityPolicy.payloadSniffPrefixLength)) ?? Data()
-            )
-            try? handle.close()
-        }
-        return AdaptiveStreamQualityPolicy.verifyTranscodedPayload(
-            contentType: contentType,
-            byteCount: byteCount,
-            leadingBytes: leadingBytes
-        )
-    }
-
     private static func isTruncatedStreamError(_ error: any Error) -> Bool {
         if PlainHTTPClient.isInterruptedExchange(error) { return true }
         let text = error.localizedDescription
@@ -923,11 +870,14 @@ final class StreamingDownloadDecoder: Sendable {
         _ fileURL: URL,
         state: ProgressiveDownloadState.Snapshot,
         cacheFileURL: URL?,
+        expectedFormat: StreamTranscodeFormat?,
         sourceID: String?,
         streamEpoch: UInt64?
     ) -> URL {
         guard let cacheFileURL else { return fileURL }
-        let verdict = verifyDownloadedPayload(at: fileURL, contentType: state.contentType, byteCount: state.bytes)
+        let verdict = verifyDownloadedPayload(
+            at: fileURL, contentType: state.contentType, byteCount: state.bytes, expectedFormat: expectedFormat
+        )
         guard verdict == .accepted else {
             plog("⚠️ StreamingDecoder: progressive download not cached — \(verdict)")
             return fileURL

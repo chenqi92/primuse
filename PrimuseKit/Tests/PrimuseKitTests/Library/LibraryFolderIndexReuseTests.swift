@@ -123,4 +123,90 @@ struct LibraryFolderIndexReuseTests {
         #expect(cache.index(for: key(token: token)) == nil)
         #expect(cache.removeAll() == nil)
     }
+
+    @Test("Hierarchical cloud drives do not depend on providerHierarchy")
+    func providerHierarchyPolicyDistinguishesPathBasedDrives() {
+        for type in [MusicSourceType.dropbox, .baiduPan, .infiniCloud, .smb, .webdav, .local] {
+            #expect(!type.usesProviderFolderHierarchy)
+        }
+        for type in [MusicSourceType.googleDrive, .oneDrive, .aliyunDrive, .pan115, .pan123, .guangya, .pcloud, .drime, .jellyfin, .navidrome, .upnp] {
+            #expect(type.usesProviderFolderHierarchy)
+        }
+    }
+
+    @Test("Dropbox hierarchical folder index keeps case-drifted and unscanned-index songs out of Uncategorized and resolves legacy cased node IDs")
+    func dropboxHierarchicalFolderPlacementAndLegacyNodeLookup() throws {
+        let source = MusicSource(
+            id: "dropbox-1",
+            name: "Dropbox",
+            type: .dropbox,
+            extraConfig: MusicSource.encodeScannedDirectories(["/SharedMusic"], into: nil, type: .dropbox)
+        )
+        let base = LibraryFolderSourceDescriptor(source: source)
+        let staleHierarchy = LibraryFolderProviderHierarchy(
+            roots: [LibraryFolderProviderRootDescriptor(path: "/SharedMusic", displayName: "SharedMusic")],
+            items: [
+                LibraryFolderProviderItemDescriptor(
+                    path: "/SharedMusic/Artist",
+                    displayName: "Artist",
+                    parentPath: "/SharedMusic",
+                    isDirectory: true
+                ),
+            ]
+        )
+        let songs = [
+            Song(id: "s1", title: "One", fileFormat: .flac, filePath: "/SharedMusic/Artist/Album/01.flac", sourceID: "dropbox-1"),
+            Song(id: "s2", title: "Two", fileFormat: .flac, filePath: "/sharedmusic/artist/Album/02.flac", sourceID: "dropbox-1"),
+        ]
+        // Even if a caller attaches an incomplete providerHierarchy to a hierarchical source,
+        // songs fall back to LibraryFolderPathPolicy rather than collapsing into Uncategorized.
+        for descriptor in [base, base.withProviderHierarchy(staleHierarchy)] {
+            let built = LibraryFolderIndexBuilder.build(sources: [descriptor], songs: songs)
+            let sourceNode = try #require(built.sourceNode(for: "dropbox-1"))
+            let children = built.children(of: sourceNode.id)
+            #expect(!children.contains { $0.kind == .uncategorized })
+            let legacyAlbumID = LibraryFolderNodeID(
+                sourceID: "dropbox-1",
+                kind: .folder,
+                normalizedRelativePath: "/SharedMusic/Artist/Album"
+            )
+            let resolvedAlbum = try #require(built.node(withID: legacyAlbumID))
+            #expect(resolvedAlbum.id.normalizedRelativePath == "/sharedmusic/artist/album")
+            #expect(Set(built.directSongIDs(in: legacyAlbumID)) == ["s1", "s2"])
+            #expect(Set(built.songIDs(in: legacyAlbumID, scope: .descendants)) == ["s1", "s2"])
+            #expect(built.firstSongIDs(in: legacyAlbumID, limit: 2, where: { _ in true }).count == 2)
+            #expect(descriptor.placementNodeID(for: songs[1]) == resolvedAlbum.id)
+        }
+    }
+
+    @Test("Case-insensitive directory lookup aligns Dropbox incremental parent paths to indexed casing")
+    func caseInsensitiveDirectoryLookupAlignsParentPaths() {
+        let index = SourceSyncIndex([
+            "id:dir-artist": SourceSyncIndexedItem(
+                stableKey: "id:dir-artist",
+                path: "/SharedMusic/Artist",
+                displayName: "Artist",
+                parentPath: "/SharedMusic",
+                isDirectory: true,
+                size: 0,
+                modifiedDate: nil,
+                revision: nil
+            ),
+            "id:dir-album": SourceSyncIndexedItem(
+                stableKey: "id:dir-album",
+                path: "/SharedMusic/Artist/Album",
+                displayName: "Album",
+                parentPath: "/SharedMusic/Artist",
+                isDirectory: true,
+                size: 0,
+                modifiedDate: nil,
+                revision: nil
+            ),
+        ])
+        let lookup = SourceSyncCaseInsensitiveDirectoryLookup(index: index, roots: ["/SharedMusic/"])
+        #expect(lookup.canonicalPath(for: "/sharedmusic") == "/SharedMusic")
+        #expect(lookup.canonicalPath(for: "/sharedmusic/artist/album/") == "/SharedMusic/Artist/Album")
+        #expect(lookup.canonicalPath(for: "/sharedmusic/new", fallback: "/SharedMusic/New") == "/SharedMusic/New")
+        #expect(lookup.canonicalPath(for: "") == "/")
+    }
 }

@@ -139,6 +139,23 @@ struct ExtendedAudioTagsParserTests {
         #expect(tailMoov?.language == "Japanese")
     }
 
+    @Test("MP4 的 ldes / desc 只当有声书简介读出来，不并进注释")
+    func readsISOBookDescriptionWithoutTouchingComment() {
+        func file(_ items: Data) -> Data {
+            let moov = mp4Box("moov", mp4Box("udta", mp4Box("meta", Data(count: 4) + mp4Box("ilst", items))))
+            return mp4Box("ftyp", Data("M4B \0\0\0\0M4B mp42".utf8)) + moov + mp4Box("mdat", Data(repeating: 0x11, count: 16))
+        }
+        let both = file(mp4TextItem("desc", "短简介") + mp4TextItem("ldes", "完整的长简介") + mp4TextItem("\u{00A9}cmt", "注释"))
+        #expect(EmbeddedTagMetadataParser.isoBookDescription(head: both) == "完整的长简介")
+        #expect(EmbeddedTagMetadataParser.parse(head: both, fileExtension: "m4b")?.comment == "注释")
+
+        let shortOnly = file(mp4TextItem("desc", "短简介"))
+        #expect(EmbeddedTagMetadataParser.isoBookDescription(head: shortOnly) == "短简介")
+        #expect(EmbeddedTagMetadataParser.parse(head: shortOnly, fileExtension: "m4b")?.comment == nil)
+        #expect(EmbeddedTagMetadataParser.isoBookDescription(head: Data(count: 32), tail: shortOnly) == "短简介")
+        #expect(EmbeddedTagMetadataParser.isoBookDescription(head: file(mp4TextItem("\u{00A9}cmt", "注释"))) == nil)
+    }
+
     // MARK: - Binary Fixtures
 
     private func makeID3Tag(version: UInt8, frames: [Data]) -> Data {

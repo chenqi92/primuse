@@ -152,6 +152,44 @@ struct CloudDeviceAuthRequestTests {
         catch { #expect(OperationCancellationPolicy.isCancellation(error)) }
         #expect(fixture.times == [5])
     }
+
+    @Test func guangYaDeviceCodeAndTokenPollingSendSameDeviceIDAndRespectInterval() async throws {
+        let fixedDeviceID = "abcdef0123456789abcdef0123456789"
+        let config = GuangYaAPIProtocol.AppConfig(
+            clientID: "gy-client",
+            projectID: "gy-project",
+            signSecret: "gy-secret"
+        )
+        let fixture = DeviceAuthFixture([
+            .json(200, """
+            {"device_code":"dc-gy","user_code":"uc-gy","expires_in":120,"interval":3,
+             "verification_url":"https://openapi-account.guangyapan.com/__/auth/device/",
+             "verification_uri_complete":"https://openapi-account.guangyapan.com/__/auth/device/?user_code=uc-gy"}
+            """),
+            .init(status: 200, body: Data("authorization_pending".utf8)),
+            .json(400, #"{"error":"authorization_pending"}"#),
+            .authorized,
+        ])
+        let service = CloudDeviceAuthService(
+            session: fixture.session,
+            quotaRegistry: fixture.registry,
+            timing: fixture.clock.timing,
+            guangYaAppConfig: config,
+            guangYaDeviceIDProvider: { fixedDeviceID }
+        )
+        let session = try await service.begin(provider: .guangya, clientID: "gy-client", clientSecret: nil)
+        #expect(session.interval == 3)
+        let progress = try await service.pollUntilFinished(session, clientID: "gy-client", clientSecret: nil)
+        guard case .authorized(let result) = progress else { Issue.record("Expected GuangYa authorization"); return }
+        #expect(result.credential.token == "fresh")
+        #expect(fixture.times == [0, 3, 6, 9])
+        #expect(fixture.requests.count == 4)
+        for request in fixture.requests {
+            #expect(request.value(forHTTPHeaderField: "x-device-id") == fixedDeviceID)
+            #expect(request.value(forHTTPHeaderField: "x-client-id") == "gy-client")
+            #expect(request.value(forHTTPHeaderField: "x-project-id") == "gy-project")
+        }
+    }
 }
 
 private final class DeviceAuthClock: @unchecked Sendable {

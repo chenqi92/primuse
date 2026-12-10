@@ -809,13 +809,14 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             return (item.path, id)
         }, uniquingKeysWith: { first, _ in first })
         let titleRepairKey = Self.metadataTitleRepairKey(sourceID: sourceID, path: path)
-        let hasUnseenRegularFiles = inventory.items.contains { item in
+        let regularIDs = inventory.items.compactMap { item -> String? in
             let ext = (item.name as NSString).pathExtension.lowercased()
-            guard !PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext),
-                  cueTracksByAudioPath[item.path]?.isEmpty != false else { return false }
-            return !hasExisting(songIDsByPath[item.path]!)
+            guard ext != "iso", !PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext),
+                  cueTracksByAudioPath[item.path]?.isEmpty != false else { return nil }
+            return songIDsByPath[item.path]
         }
-        let shouldRepairFileNameTitles = !hasUnseenRegularFiles && !UserDefaults.standard.bool(forKey: titleRepairKey)
+        let titleRepair = MetadataTitleResolutionPolicy.localTitleRepairPlan(regularFileCount: regularIDs.count, existingRegularCount: regularIDs.filter(hasExisting).count, alreadyCompleted: UserDefaults.standard.bool(forKey: titleRepairKey))
+        if titleRepair.marksCompletedImmediately { UserDefaults.standard.set(true, forKey: titleRepairKey) }
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -882,11 +883,11 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                         if ext == "iso" { continue }
                         if let existing = existingSong(physicalID),
                            Self.fingerprintMatches(existing: existing, item: item) {
-                            if shouldRepairFileNameTitles,
-                               MetadataTitleResolutionPolicy.shouldReinspectFileNameFallback(
-                                currentTitle: existing.title, filePath: item.name,
+                            if titleRepair.runsRepair, MetadataTitleResolutionPolicy.shouldRepairLegacyLocalFileTitle(
+                                currentTitle: existing.title, filePath: item.name, duration: existing.duration,
+                                isStandaloneVideo: PrimuseConstants.supportedMusicVideoExtensions.contains(ext),
                                 userEdited: existing.userMetadataEditedAt != nil, isCueTrack: existing.isCueTrack
-                               ) {
+                            ) {
                                 continuation.yield(try await self.buildTitleRefreshedSong(from: item, existing: existing))
                                 continue
                             }
@@ -914,9 +915,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                     where inventory.skippedDirectories.contains(where: { songPath == $0 || songPath.hasPrefix($0 + "/") }) {
                         if let kept = existingSong(id) { continuation.yield(ConnectorScannedSong(song: kept, displayName: kept.title, titleMetadataInspected: false)) }
                     }
-                    if shouldRepairFileNameTitles {
-                        UserDefaults.standard.set(true, forKey: titleRepairKey)
-                    }
+                    if titleRepair.marksCompletedAfterScan { UserDefaults.standard.set(true, forKey: titleRepairKey) }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
