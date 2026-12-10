@@ -77,6 +77,22 @@ public extension ListeningSongIdentity {
         return additions.isEmpty ? ids : ids + additions
     }
 
+    /// 播放记录里哪些歌曲 ID 算作这一组歌（艺人页那位艺人的歌），各记到这一组里的哪一首。
+    ///
+    /// 本身就在这一组里的记到自己；对不上的（重装、换设备、源重建过）按后台补认出的本机副本
+    /// （`candidates`：历史 ID → 本机 ID，至多几千项）记到这一组里排在最前的那一份上。
+    /// 只过这一组和 `candidates`，不把整份播放记录过一遍。
+    static func historyTargets(
+        for songIDs: Set<String>,
+        candidates: [String: [String]]
+    ) -> [String: String] {
+        var targets = Dictionary(uniqueKeysWithValues: songIDs.map { ($0, $0) })
+        for (historyID, localIDs) in candidates where targets[historyID] == nil {
+            if let target = localIDs.first(where: songIDs.contains) { targets[historyID] = target }
+        }
+        return targets
+    }
+
     struct ResolvedLibraryCandidates: Sendable {
         public let candidatesByHistoryID: [String: [String]]
         public let durationsByHistoryID: [String: TimeInterval]

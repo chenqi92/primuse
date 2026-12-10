@@ -3,6 +3,21 @@ import Testing
 @testable import PrimuseKit
 
 struct ListeningHistoryResolutionTests {
+    @Test("艺人页的播放次数也算上补认回本机的旧记录，记到这位艺人的那一首上")
+    func historyTargetsFoldReidentifiedRecords() {
+        let targets = ListeningSongIdentity.historyTargets(
+            for: ["new-a", "new-b"],
+            candidates: [
+                "old-a": ["other-artist", "new-a"],
+                "old-b": ["new-b"],
+                "old-x": ["someone-else"],
+                "new-b": ["new-a"],
+            ]
+        )
+        #expect(targets == ["new-a": "new-a", "new-b": "new-b", "old-a": "new-a", "old-b": "new-b"])
+        #expect(ListeningSongIdentity.historyTargets(for: [], candidates: ["old": ["new"]]).isEmpty)
+    }
+
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .iso8601)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
