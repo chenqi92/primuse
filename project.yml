@@ -1056,6 +1056,7 @@ targets:
       - path: Primuse/Services/PalveniDiagnosticsClient.swift
       - path: Primuse/Services/AI/LibraryInsightStore.swift
       - path: Primuse/Services/Metadata/ArtistMetadataStore.swift
+      - path: Primuse/Views/Library/LibraryInsightAddMenu.swift
       - path: Primuse/Services/Discovery/LastFmSimilarAPI.swift
       - path: Primuse/Services/AI/SpokenChapterGenerator.swift
       - path: Primuse/Views/NowPlaying/SpokenChapterGenerationSheet.swift

@@ -91,6 +91,7 @@ struct ArtistDetailView: View {
 
     let artist: Artist
     private let onMacInlineBack: (() -> Void)?
+    var introAddition = LibraryInsightAddition()
 
     @State private var selection = SongSelectionModel()
     @State private var songLocation = SongListLocation()
@@ -241,13 +242,8 @@ struct ArtistDetailView: View {
         return name.isEmpty ? String(localized: "unknown_artist") : name
     }
 
-    /// 「关于这位艺人」的身份:只看艺人名。
-    private var insightIdentity: LibraryInsightSubject {
-        .artist(name: artist.name, genres: [], albums: [], tracks: [])
-    }
-
     /// 点「生成」时才收集:发行的专辑、最常听的歌和最常见的风格。
-    private func insightDetails() -> LibraryInsightSubject {
+    func insightDetails() -> LibraryInsightSubject {
         let allSongs = songs
         var titles = topSongs.map(\.title)
         if titles.count < 20 {
@@ -366,6 +362,7 @@ struct ArtistDetailView: View {
         }
         #endif
         #if os(iOS) || os(macOS)
+        .background { introAddition.presentation(for: insightIdentity, details: insightDetails, songs: { songs }) }
         .sheet(isPresented: $showsBatchTagEditor) {
             BatchTagEditorView(songs: songs)
         }
@@ -449,6 +446,7 @@ struct ArtistDetailView: View {
         }
 
         Section {
+            addIntroMenu
             if let target = artistServerMediaShareTarget {
                 Button {
                     serverMediaShareTarget = target
@@ -918,7 +916,7 @@ struct ArtistDetailView: View {
                 serverMediaShareTarget = target
             })
         }
-        return AnyView(MacHeaderMoreMenu(sections: [items]))
+        return AnyView(MacHeaderMoreMenu(sections: [items], additionalItems: AnyView(addIntroMenu)))
     }
 
     private var macTopSongs: some View {

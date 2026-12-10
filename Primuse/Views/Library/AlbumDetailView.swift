@@ -27,6 +27,7 @@ struct AlbumDetailView: View {
     #endif
     let album: Album
     private let onMacInlineBack: (() -> Void)?
+    var introAddition = LibraryInsightAddition()
 
     @AppStorage("album.showsTrackArtwork") private var showsTrackArtwork = true
 
@@ -89,7 +90,7 @@ struct AlbumDetailView: View {
         .padding(.top, 12)
     }
 
-    private var songs: [Song] { loadedSongs.songs(for: .album(album.id)) } // 主线程外读好的那份,body 里不读目录
+    var songs: [Song] { loadedSongs.songs(for: .album(album.id)) } // 主线程外读好的那份,body 里不读目录
 
     private var albumArtists: [Artist] { library.linkedArtists(for: album) }
 
@@ -298,6 +299,11 @@ struct AlbumDetailView: View {
         } message: {
             Text("restore_file_tags_message")
         }
+        .background {
+            if !isCatalogAlbum {
+                introAddition.presentation(for: insightIdentity, details: insightDetails, songs: { songs })
+            }
+        }
         .sheet(isPresented: $showsBatchTagEditor) {
             BatchTagEditorView(songs: songs)
         }
@@ -362,18 +368,8 @@ struct AlbumDetailView: View {
         Button("cancel", role: .cancel) {}
     }
 
-    /// 「关于这张专辑」的身份:只看专辑名和专辑艺人。
-    private var insightIdentity: LibraryInsightSubject {
-        .album(title: album.title, artist: insightArtistName, year: album.year, genres: [], tracks: [])
-    }
-
-    private var insightArtistName: String {
-        let name = album.artistName ?? ""
-        return name == String(localized: "unknown_artist") ? "" : name
-    }
-
     /// 点「生成」时才收集:按碟号与曲序排好的曲名和最常见的风格。
-    private func insightDetails() -> LibraryInsightSubject {
+    func insightDetails() -> LibraryInsightSubject {
         let ordered = discSections.flatMap(\.songs)
         return .album(
             title: album.title,
@@ -557,6 +553,7 @@ struct AlbumDetailView: View {
 
         if !isCatalogAlbum {
             Section {
+                addIntroMenu
                 if let target = albumServerMediaShareTarget {
                     Button {
                         serverMediaShareTarget = target
@@ -1163,7 +1160,7 @@ struct AlbumDetailView: View {
             ],
             playItems,
             second,
-        ]))
+        ], additionalItems: AnyView(addIntroMenu)))
     }
 
     private var macGoToArtistMenuItems: [MacHeaderMoreMenu.Item] {
