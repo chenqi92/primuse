@@ -20,8 +20,8 @@ struct MediaServerArtistItem: Decodable {
             return
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        name = try container.decode(String.self, forKey: .name)
-        id = try container.decodeIfPresent(String.self, forKey: .id)
+        name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        id = MediaServerFlexibleJSON.stringID(container, forKey: .id)
     }
 
     var recordingCredit: TrackArtistCredit? {

@@ -123,6 +123,9 @@ struct LyricsSettingsView: View {
             #if os(iOS)
             .environment(\.editMode, .constant(.active))
             #endif
+            #if os(iOS)
+            Section { LyricsPlaybackCheckModeRow() }
+            #endif
             Section {
                 Toggle(isOn: $settings.isEnabled) {
                     SettingsInfoLabel("lyrics_translation_enabled") {

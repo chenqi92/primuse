@@ -323,3 +323,246 @@ struct SpectrumTemporalSmoothingTests {
         #expect(step < 0.18)
     }
 }
+
+
+@Suite("Spectrum dynamic range and fast EDM rhythm")
+struct ImmersiveSpectrumDynamicsTests {
+    /// 生成给定宽频粉红能量（dBFS）与可选底鼓（58 Hz）、军鼓（220 Hz + 宽频瞬态）的频点幅值。
+    private func makeNormalizedRoots(
+        fftSize: Int = 1024,
+        sampleRate: Double = 48_000,
+        pinkDecibels: Float,
+        kickDecibels: Float? = nil,
+        snareDecibels: Float? = nil
+    ) -> [Float] {
+        let binCount = fftSize / 2
+        let binWidth = Float(sampleRate) / Float(fftSize)
+        var roots = [Float](repeating: 0, count: binCount)
+        let pinkLinear = powf(10, pinkDecibels / 20)
+        for index in 2..<binCount {
+            let frequency = Float(index) * binWidth
+            roots[index] = pinkLinear * 3.4 / powf(max(frequency, 50), 0.62)
+        }
+        if let kickDecibels {
+            let kick = powf(10, kickDecibels / 20)
+            roots[1] = hypotf(roots[1], kick * 0.92)
+            roots[2] = hypotf(roots[2], kick * 0.45)
+        }
+        if let snareDecibels {
+            let snare = powf(10, snareDecibels / 20)
+            for index in 4..<12 {
+                roots[index] = hypotf(roots[index], snare * (index == 5 ? 0.80 : 0.24))
+            }
+            for index in 36..<180 {
+                roots[index] = hypotf(roots[index], snare * 0.095)
+            }
+        }
+        return roots
+    }
+
+    private func steadyBands(roots: [Float], sampleRate: Double = 48_000, bandCount: Int = 32) -> [Float] {
+        var bands = [Float](repeating: 0, count: bandCount)
+        var spectral = [Float](repeating: 0, count: bandCount)
+        var temporal = [Float](repeating: 0, count: bandCount)
+        roots.withUnsafeBufferPointer { buffer in
+            for _ in 0..<12 {
+                ImmersiveSpectrumDynamics.updateBands(
+                    roots: buffer,
+                    fftSize: roots.count * 2,
+                    sampleRate: sampleRate,
+                    bandCount: bandCount,
+                    elapsed: 1.0 / 60.0,
+                    referenceInterval: 0.1,
+                    bands: &bands,
+                    spectrallySmoothed: &spectral,
+                    temporallySmoothed: &temporal
+                )
+            }
+        }
+        return temporal
+    }
+
+    @Test("Quiet intros stay low while chorus synths leave vertical headroom for drum drops")
+    func dynamicRangeLeavesHeadroomAcrossProfiles() {
+        let intro = steadyBands(roots: makeNormalizedRoots(pinkDecibels: -30))
+        let dropSynths = steadyBands(roots: makeNormalizedRoots(pinkDecibels: -10))
+        let dropKick = steadyBands(roots: makeNormalizedRoots(pinkDecibels: -10, kickDecibels: -2))
+
+        let introMean = Double(intro.reduce(0, +)) / Double(intro.count)
+        let synthBass = Double(dropSynths.prefix(6).reduce(0, +)) / 6.0
+        let kickBass = Double(dropKick.prefix(6).reduce(0, +)) / 6.0
+
+        #expect(introMean < 0.26)
+        #expect(synthBass < 0.72)
+        #expect(kickBass - synthBass > 0.18)
+
+        for intensity in [ImmersiveMotionIntensity.vivid, .maximum] {
+            let shapedIntro = intensity.shapedLevel(introMean)
+            let shapedValley = intensity.shapedLevel(synthBass)
+            let shapedPeak = intensity.shapedLevel(kickBass)
+            #expect(shapedIntro < 0.45)
+            #expect(shapedValley < 0.88)
+            #expect(shapedPeak - shapedValley > 0.09)
+        }
+    }
+
+    @Test("Fast 174 BPM DnB and syncopated Glitch-Hop detect both kicks and snares over heavy synths")
+    func fastBreakbeatAndGlitchHopDetectionAcrossFrameRates() {
+        let beatDuration = 60.0 / 174.0
+        let barDuration = beatDuration * 4
+        let pattern: [(offset: Double, isKick: Bool)] = [
+            (0.0, true),
+            (1.0, false),
+            (2.5, true),
+            (3.0, false),
+        ]
+
+        for fps in [30.0, 60.0, 120.0] {
+            var tracker = ImmersiveBeatTracker()
+            var detectedAfterWarmup = 0
+            let dt = 1.0 / fps
+            let totalDuration = barDuration * 8
+            var lastFeatures = ImmersiveAudioFeatures()
+
+            var time = 0.0
+            while time < totalDuration {
+                let inBar = time.truncatingRemainder(dividingBy: barDuration)
+                var kickHit = false
+                var snareHit = false
+                for event in pattern {
+                    let delta = inBar - event.offset * beatDuration
+                    if delta >= 0, delta < 0.042 {
+                        if event.isKick { kickHit = true } else { snareHit = true }
+                    }
+                }
+                let levels: [Double] = (0..<32).map { band in
+                    if band < 5 {
+                        if kickHit { return 0.93 }
+                        if snareHit { return 0.46 }
+                        return 0.58
+                    } else if band < 16 {
+                        return snareHit ? 0.88 : (kickHit ? 0.64 : 0.56)
+                    } else {
+                        return snareHit ? 0.80 : 0.46
+                    }
+                }
+
+                if Int((time * fps).rounded()).isMultiple(of: 3) {
+                    let first = tracker.update(levels: levels, at: time)
+                    let duplicate = tracker.update(levels: levels, at: time)
+                    #expect(duplicate.beat == 0)
+                    lastFeatures = first
+                } else {
+                    lastFeatures = tracker.update(levels: levels, at: time)
+                }
+
+                if time >= barDuration * 2, lastFeatures.beat > 0 {
+                    detectedAfterWarmup += 1
+                }
+                time += dt
+            }
+            let expectedAfterWarmup = 6 * pattern.count
+            #expect(detectedAfterWarmup >= expectedAfterWarmup * 3 / 4)
+            let bps = lastFeatures.beatsPerSecond ?? 0
+            #expect(abs(bps * 60 - 87) < 4.5)
+            #expect(lastFeatures.steadiness > 0.42)
+        }
+
+        let irregular = ImmersiveBeatTracker.tempo(onsets: [0.0, 0.23, 0.61, 1.19, 1.41, 2.08, 2.37, 3.11])
+        #expect((irregular?.steadiness ?? 0) < 0.35)
+    }
+
+    @Test("Watercolor bounce spring absorbs rapid hits continuously without position jumps")
+    func watercolorSpringNeverTeleportsOnRapidBeats() {
+        var spring = ImmersiveWatercolorBounceSpring()
+        spring.kick(strength: 0.9, amplitude: 1.2)
+        for _ in 0..<6 { spring.step(dt: 1.0 / 60.0) }
+
+        let hopBefore = spring.hop
+        let squashBefore = spring.squash
+        #expect(hopBefore > 0.005)
+        spring.kick(strength: 0.95, amplitude: 1.2)
+        #expect(spring.hop == hopBefore)
+        #expect(spring.squash == squashBefore)
+
+        var previousHop = spring.hop
+        var previousSquash = spring.squash
+        for step in 0..<60 {
+            if step == 10 || step == 21 {
+                spring.kick(strength: 0.85, amplitude: 1.2)
+            }
+            spring.step(dt: 1.0 / 60.0)
+            #expect(abs(spring.hop - previousHop) < 0.025)
+            #expect(abs(spring.squash - previousSquash) < 0.05)
+            previousHop = spring.hop
+            previousSquash = spring.squash
+        }
+    }
+
+    @Test("Theater conductor beat phase advances monotonically without phase-jump teleports")
+    func theaterConductorPhaseStaysMonotonicUnderFastTempo() {
+        var conductor = ImmersiveTheaterConductor()
+        var tracker = ImmersiveBeatTracker()
+        let beatPeriod = 60.0 / 174.0
+        let dt = 1.0 / 60.0
+        var previousBeatPosition = -1.0
+        var maxSingleFrameBeatJump = 0.0
+
+        for frame in 0..<(60 * 10) {
+            let time = Double(frame) * dt
+            let inBeat = time.truncatingRemainder(dividingBy: beatPeriod)
+            let isHit = inBeat < 0.035
+            let isSnare = Int((time / beatPeriod).rounded(.down)) % 2 == 1
+            let levels: [Double] = (0..<32).map { band in
+                if band < 5 { return (isHit && !isSnare) ? 0.92 : 0.56 }
+                if band < 16 { return (isHit && isSnare) ? 0.88 : 0.54 }
+                return (isHit && isSnare) ? 0.78 : 0.44
+            }
+            let features = tracker.update(levels: levels, at: time)
+            let state = conductor.update(ImmersiveTheaterInput(
+                time: time,
+                playbackTime: 120 + time,
+                isPlaying: true,
+                features: features,
+                hasLyrics: false,
+                duration: 240
+            ))
+            if previousBeatPosition >= 0 {
+                let delta = state.beatPosition - previousBeatPosition
+                #expect(delta >= -1e-9)
+                maxSingleFrameBeatJump = max(maxSingleFrameBeatJump, delta)
+            }
+            previousBeatPosition = state.beatPosition
+        }
+        #expect(maxSingleFrameBeatJump < 0.25)
+        #expect(conductor.current.beatsPerMinute > 155)
+        #expect(conductor.current.groove == .fast)
+    }
+
+    @Test("Neural resonance continues firing rhythmically throughout sustained loud drops")
+    func neuralResonanceDoesNotSuffocateAfterLoudDrop() throws {
+        let circuit = try #require(FlyAuditoryCircuit.bundled())
+        var simulation = FlyAuditorySimulation(circuit: circuit)
+        var tracker = ImmersiveBeatTracker()
+        let beatPeriod = 60.0 / 172.0
+        let dt = 1.0 / 60.0
+
+        var activeBeats = Set<Int>()
+        for frame in 0..<(60 * 8) {
+            let time = Double(frame) * dt
+            let beatIndex = Int((time / beatPeriod).rounded(.down))
+            let inBeat = time - Double(beatIndex) * beatPeriod
+            let isHit = inBeat < 0.035
+            let levels: [Double] = (0..<32).map { band in
+                band < 16 ? (isHit ? 0.92 : 0.60) : (isHit ? 0.76 : 0.48)
+            }
+            let features = tracker.update(levels: levels, at: time)
+            let beforeCount = simulation.spikes.last?.start ?? -1
+            simulation.step(dt: dt, levels: levels, beat: features.beat)
+            if time >= 4.0, let newest = simulation.spikes.last?.start, newest > beforeCount {
+                activeBeats.insert(beatIndex)
+            }
+        }
+        #expect(activeBeats.count >= 9)
+    }
+}

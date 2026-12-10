@@ -124,12 +124,7 @@ struct ImmersivePlayerView: View {
 
     /// 这首歌拿不到声音数据:Apple Music、电台、MV、投放一开始就知道;别的要挂过两次才知道。
     private var lacksSpectrumFeed: Bool {
-        if player.isAppleMusicMode || player.isLiveRadio || player.isCastingMode
-            || player.isSystemMediaPlaybackActive {
-            return true
-        }
-        guard let songID = player.currentSong?.id else { return false }
-        return spectrumFeedMissingSongID == songID
+        player.lacksRealtimeVisualizerFeed(missingSongID: spectrumFeedMissingSongID)
     }
 
     /// 顶部说明:跟着声音动的效果这首没有频谱、因低电量或发热临时降了档。
@@ -518,20 +513,15 @@ struct ImmersivePlayerView: View {
             nextLyric: nextLyricText,
             lyricsWritingDirection: lyricsWritingDirection,
             levelsProvider: { spectrumLevels },
+            scheduledLevelsProvider: { scheduledSpectrumLevels },
             galleryArtworkCount: gallerySongs.count,
             galleryArtwork: { index, side in
                 guard gallerySongs.indices.contains(index) else { return AnyView(Color.clear) }
                 let song = gallerySongs[index]
                 return AnyView(
                     CachedArtworkView(
-                        coverRef: song.coverArtFileName,
-                        songID: song.id,
-                        size: side,
-                        cornerRadius: 0,
-                        sourceID: song.sourceID,
-                        filePath: song.filePath,
-                        fileFormat: song.fileFormat,
-                        showsPlaceholder: false
+                        coverRef: song.coverArtFileName, songID: song.id, size: side, cornerRadius: 0,
+                        sourceID: song.sourceID, filePath: song.filePath, fileFormat: song.fileFormat, showsPlaceholder: false
                     )
                     .frame(width: side, height: side)
                 )
@@ -1551,6 +1541,11 @@ struct ImmersivePlayerView: View {
         return visualizer.bandLevels.map { min(max(CGFloat($0), 0), 1) }
     }
 
+    private var scheduledSpectrumLevels: [CGFloat] {
+        guard visualActivityPolicy.shouldRunVisualizer else { return [] }
+        return visualizer.latestBandLevels.map { min(max(CGFloat($0), 0), 1) }
+    }
+
     // 真实歌曲缺标签时空着或退回文件名，不拿演示艺人、专辑顶上（那套只给设置里的预览用）。
     // 没有歌的时候只写 App 名；外接屏上再提示去主屏开始播放。
     private var songTitle: String {
@@ -1979,22 +1974,14 @@ struct ImmersivePlayerView: View {
             return
         }
 
-        guard let engine = player.audioEngine.engineForVisualizer,
-              let tapNode = player.audioEngine.visualizerTapNode,
-              engine.isRunning else {
-            visualizer.release(owner: visualizerOwnerID)
-            scheduleVisualizerRetry(allowRetry: allowRetry)
-            noteSpectrumFeedMissingIfFinal(allowRetry: allowRetry)
-            return
-        }
-
-        visualizer.setPacing(renderBudget.frameRate.spectrumPacing(
+        let pacing = renderBudget.frameRate.spectrumPacing(
             displayMaximumFramesPerSecond: ImmersiveDisplayRefresh.maximumFramesPerSecond
-        ))
-        guard visualizer.acquire(
+        )
+        guard player.attachRealtimeVisualizer(
+            visualizer,
             owner: visualizerOwnerID,
-            engine: engine,
-            on: tapNode
+            pacing: pacing,
+            onAssetUnreadable: { songID in spectrumFeedMissingSongID = songID }
         ) else {
             visualizer.release(owner: visualizerOwnerID)
             scheduleVisualizerRetry(allowRetry: allowRetry)

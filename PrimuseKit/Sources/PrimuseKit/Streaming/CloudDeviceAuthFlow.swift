@@ -192,12 +192,24 @@ public enum CloudDeviceAuthParsing {
         )
     }
 
-    /// 设备码轮询:同一个 token 端点既可能返回 token,也可能返回 `error`。
+    /// 设备码轮询:同一个 token 端点既可能返回 token,也可能返回 `error` JSON 或纯文本状态码
+    /// (光鸭开放平台文档 4.4 约定未授权时可返回纯文本 `authorization_pending`)。
     public static func parseDeviceCodePoll(_ data: Data) -> CloudDeviceAuthProgress? {
-        guard let json = json(data) else { return nil }
-        if let result = parseTokenPayload(json) { return .authorized(result) }
-        guard let error = nonEmpty(json["error"])?.lowercased()
-            ?? nonEmpty(json["error_code"])?.lowercased() else { return nil }
+        if let json = json(data) {
+            if let result = parseTokenPayload(json) { return .authorized(result) }
+            guard let error = nonEmpty(json["error"])?.lowercased()
+                ?? nonEmpty(json["error_code"])?.lowercased() else { return nil }
+            return deviceCodePollProgress(forErrorCode: error)
+        }
+        guard let plain = String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(), !plain.isEmpty else {
+            return nil
+        }
+        return deviceCodePollProgress(forErrorCode: plain)
+    }
+
+    private static func deviceCodePollProgress(forErrorCode error: String) -> CloudDeviceAuthProgress? {
         switch error {
         case "authorization_pending": return .pending
         case "slow_down": return .slowDown

@@ -195,6 +195,29 @@ struct FolderPlaylistMembershipTests {
         ).isEmpty, "unavailable topology is not an empty directory")
     }
 
+    @Test("Dropbox folder playlist resolves without syncIndex and matches legacy cased bindings")
+    func dropboxFolderPlaylistResolvesPathAndLegacyCase() throws {
+        let source = MusicSource(
+            id: "dropbox",
+            name: "Dropbox",
+            type: .dropbox,
+            extraConfig: MusicSource.encodeScannedDirectories(["/SharedMusic"], into: nil, type: .dropbox)
+        )
+        let songs = [
+            song("d1", "/SharedMusic/Artist/Album/01.flac", sourceID: "dropbox"),
+            song("d2", "/sharedmusic/artist/Album/02.flac", sourceID: "dropbox"),
+        ]
+        let bindings = [
+            "legacy": PlaylistFolderBinding(nodeID: LibraryFolderNodeID(
+                sourceID: "dropbox", kind: .folder, normalizedRelativePath: "/SharedMusic/Artist"
+            )),
+        ]
+        let resolved = FolderPlaylistMembershipPolicy.memberships(
+            bindings: bindings, source: source, songs: songs, syncIndex: nil
+        )
+        #expect(Set(resolved["legacy"] ?? []) == ["d1", "d2"])
+    }
+
     private func song(_ id: String, _ path: String, sourceID: String = "nas") -> Song {
         Song(id: id, title: id, fileFormat: .mp3, filePath: path, sourceID: sourceID)
     }

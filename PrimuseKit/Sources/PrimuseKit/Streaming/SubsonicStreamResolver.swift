@@ -272,8 +272,20 @@ public actor SubsonicStreamResolver: StreamResolver {
         )
     }
 
-    /// 从 `/songs/{id}.{suffix}` 形式的 filePath 取回服务端 songID。
-    static func songID(from filePath: String) -> String? {
+    /// 从 `/songs/{id}.{suffix}` 形式的 filePath 取回服务端 songID（保留桥接源 ID 中可能出现的 `/` 或 `.`）。
+    public static func songID(from filePath: String) -> String? {
+        if filePath.hasPrefix("/songs/") {
+            let body = String(filePath.dropFirst("/songs/".count))
+            guard !body.isEmpty else { return nil }
+            if let dot = body.lastIndex(of: "."), dot > body.startIndex {
+                let ext = String(body[body.index(after: dot)...]).lowercased()
+                if AudioFormat.from(fileExtension: ext) != nil || ext == "strm" || ext == "raw" {
+                    let stripped = String(body[..<dot])
+                    return stripped.isEmpty ? nil : stripped
+                }
+            }
+            return body
+        }
         let last = (filePath as NSString).lastPathComponent
         guard !last.isEmpty else { return nil }
         let id = (last as NSString).deletingPathExtension

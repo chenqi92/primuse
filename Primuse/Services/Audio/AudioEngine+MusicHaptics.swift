@@ -38,6 +38,19 @@ extension AudioEngine {
         engine
     }
 
+    /// Total downstream audio buffering + hardware/Bluetooth output latency (seconds) from the tap
+    /// node to acoustic output, used by `MusicHapticsEngine` for phase-locked scheduling.
+    var hapticsOutputDelaySeconds: TimeInterval {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        let raw = session.outputLatency + session.ioBufferDuration
+        guard raw.isFinite, raw > 0 else { return 0 }
+        return min(0.60, raw)
+        #else
+        return 0
+        #endif
+    }
+
     func notifyMusicHapticsLifecycle(_ event: AudioEngineHapticsEvent) {
         onMusicHapticsLifecycleEvent?(event)
     }

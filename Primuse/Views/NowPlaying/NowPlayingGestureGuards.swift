@@ -1,0 +1,34 @@
+import PrimuseKit
+import SwiftUI
+
+/// 控件跟着整页移动，松手仍可能落在原按钮里。拖动先取消子控件的点击，
+/// 外层的 simultaneousGesture 继续收起页面；不延迟下一次独立点按。
+/// 播放页里能点的一块（按钮行、歌名、评分、有声书的书名与章节那一行）都套它：上下滑着收起页面、
+/// 或者只是滑一下时，起手落在按钮上也不会按下去。
+struct NowPlayingControlDragCancellation: ViewModifier {
+    static let minimumDistance: CGFloat = 12
+
+    func body(content: Content) -> some View {
+        content.highPriorityGesture(
+            DragGesture(minimumDistance: Self.minimumDistance, coordinateSpace: .global)
+        )
+    }
+}
+
+/// 播放页的左边沿（侧滑收起从这里起手）。进度条拿它认出「从左边往右一划、手指擦过进度条」的那一下，
+/// 不拖进度（`NowPlayingInteractionPolicy.startsAtLeadingEdge`）。只有能侧滑收起的播放页给这个值。
+struct NowPlayingEdgeSwipeZone: Equatable {
+    /// 整个播放页的宽度，和侧滑收起手势用的是同一个（`.global` 坐标）。
+    var containerWidth: CGFloat
+    var isRightToLeft: Bool
+
+    func contains(globalX x: CGFloat) -> Bool {
+        NowPlayingInteractionPolicy.startsAtLeadingEdge(
+            startX: Double(x), containerWidth: Double(containerWidth), layoutIsRightToLeft: isRightToLeft
+        )
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var nowPlayingEdgeSwipeZone: NowPlayingEdgeSwipeZone? = nil
+}

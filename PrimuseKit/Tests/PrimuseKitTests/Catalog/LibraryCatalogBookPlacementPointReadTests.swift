@@ -63,4 +63,53 @@ struct LibraryCatalogBookPlacementPointReadTests {
         #expect(missing == nil)
         #expect(try catalog.bookPlacementsAtPoint(songIDs: []).isEmpty)
     }
+
+    @Test("songsContentRevisionAtPoint and bookSongsAtPoint answer while both pooled readers are held")
+    func pointRevisionAndBookSongsDoNotWaitForThePool() throws {
+        var rng = CatalogTestRandom(seed: 73)
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        let configuration = LibraryGroupingConfiguration(unknownArtist: LibraryGroupingDifferentialTests.unknownArtist)
+        try catalog.setGroupingConfiguration(configuration)
+        let songs = (0..<300).map {
+            LibraryGroupingDifferentialTests.makeSong(&rng, serial: $0, configuration: configuration)
+        }
+        try catalog.apply(upserts: songs)
+
+        let expectedRevision = try catalog.songsContentRevision()
+        let books = try catalog.spokenWordBooks(kind: .spokenWord)
+        let sampleBook = try #require(books.first { $0.items.count >= 2 } ?? books.first)
+        let expectedRows = try catalog.bookRowList(bookID: sampleBook.id)
+        let expectedBookSongs = try catalog.songs(rowids: expectedRows.rowids)
+
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        for _ in 0..<LibraryScale.maximumReaderCount {
+            DispatchQueue.global().async {
+                try? catalog.forEachSongIdentity(.everything) { _, _, _ in
+                    entered.signal()
+                    release.wait()
+                    return false
+                }
+            }
+        }
+        for _ in 0..<LibraryScale.maximumReaderCount { entered.wait() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8) {
+            for _ in 0..<LibraryScale.maximumReaderCount { release.signal() }
+        }
+
+        let started = ContinuousClock.now
+        let pointRevision = try catalog.songsContentRevisionAtPoint()
+        let pointBookSongs = try catalog.bookSongsAtPoint(bookID: sampleBook.id)
+        let overLimitSongs = try catalog.bookSongsAtPoint(bookID: sampleBook.id, limit: max(0, expectedBookSongs.count - 1))
+        let missingBookSongs = try catalog.bookSongsAtPoint(bookID: "non-existent-book-id")
+        let elapsed = started.duration(to: .now)
+        for _ in 0..<LibraryScale.maximumReaderCount { release.signal() }
+
+        #expect(elapsed < .seconds(4), "point revision or book songs waited for a pooled reader")
+        #expect(pointRevision == expectedRevision)
+        #expect(pointBookSongs == expectedBookSongs)
+        #expect(overLimitSongs == nil)
+        #expect(missingBookSongs == [])
+    }
 }

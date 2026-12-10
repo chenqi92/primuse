@@ -110,3 +110,118 @@ public enum TVPan115AuthFormPolicy {
         type == .pan123 || CloudDeviceAuthSupport.requiresClientSecret(type)
     }
 }
+
+/// iOS 与 macOS 上已有云盘源主动「重新登录」及认证失败恢复的统一策略。
+public enum CloudReauthorizationPolicy {
+    public enum PostAuthorizationAction: Equatable, Sendable {
+        /// 首次连接或管理目录时进入目录浏览器。
+        case browseDirectories
+        /// 已有源主动重新授权后直接关闭，不再强行回到目录选择器。
+        case dismiss
+    }
+
+    public enum AuthAlertRecoveryTarget: Equatable, Sendable {
+        case synologyRecovery
+        case cloudReauthorization
+        case editSource
+    }
+
+    /// 所有使用 OAuth / 令牌鉴权的云盘源（含 115、Drime）在 iOS/macOS 上都支持原地重新授权。
+    public static func supportsManualReauthorization(for type: MusicSourceType) -> Bool {
+        type.requiresOAuth
+    }
+
+    /// OAuth 授权界面何时同时展示「使用已登录账号」与「登录其他账号」双按钮：
+    /// 已有同平台多源，或正在对已有源主动重新授权（便于在单源场景下换号或摆脱浏览器缓存会话）。
+    public static func showsAccountChoice(
+        hasAnotherSourceOfSameProvider: Bool,
+        isReauthorizing: Bool
+    ) -> Bool {
+        hasAnotherSourceOfSameProvider || isReauthorizing
+    }
+
+    /// 授权落盘并刷新连接器后的下一步动作。
+    public static func postAuthorizationAction(
+        isReauthorizing: Bool,
+        usesExternalFilePicker: Bool
+    ) -> PostAuthorizationAction {
+        if usesExternalFilePicker || isReauthorizing {
+            return .dismiss
+        }
+        return .browseDirectories
+    }
+
+    /// 全局认证失败弹窗点击「重新输入 / 重新登录」后应该打开的恢复页面。
+    public static func authAlertRecoveryTarget(for type: MusicSourceType) -> AuthAlertRecoveryTarget {
+        if type.usesSynologyConnectionMode { return .synologyRecovery }
+        if type.requiresOAuth { return .cloudReauthorization }
+        return .editSource
+    }
+}
+
+/// 编辑自定义开放平台 OAuth 凭据（如无内置密钥的阿里云盘）时的保存决策：
+/// 留空 `client_secret` 时保留同 `client_id` 已保存的密钥，避免改名等无关编辑误清空 Keychain。
+public enum CloudAppCredentialsEditPolicy {
+    public enum ExistingCredentials: Equatable, Sendable {
+        case found(clientID: String, clientSecret: String?)
+        case notFound
+        case unavailable
+    }
+
+    public enum Resolution: Equatable, Sendable {
+        case keepExisting
+        case save(clientID: String, clientSecret: String?)
+        case delete
+        case abortUnavailable
+    }
+
+    public static func needsExistingLookup(
+        isEditing: Bool,
+        enteredClientID: String,
+        enteredClientSecret: String
+    ) -> Bool {
+        guard isEditing else { return false }
+        let clientID = enteredClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = enteredClientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !clientID.isEmpty && secret.isEmpty
+    }
+
+    public static func hasUnsavedChanges(
+        savedClientID: String?,
+        enteredClientID: String,
+        enteredClientSecret: String
+    ) -> Bool {
+        let saved = (savedClientID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let entered = enteredClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = enteredClientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        return entered != saved || !secret.isEmpty
+    }
+
+    public static func resolve(
+        isEditing: Bool,
+        enteredClientID: String,
+        enteredClientSecret: String,
+        existing: ExistingCredentials
+    ) -> Resolution {
+        let clientID = enteredClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = enteredClientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clientID.isEmpty else { return .delete }
+        if !secret.isEmpty {
+            return .save(clientID: clientID, clientSecret: secret)
+        }
+        guard isEditing else {
+            return .save(clientID: clientID, clientSecret: nil)
+        }
+        switch existing {
+        case .found(let existingID, _):
+            if existingID.trimmingCharacters(in: .whitespacesAndNewlines) == clientID {
+                return .keepExisting
+            }
+            return .save(clientID: clientID, clientSecret: nil)
+        case .notFound:
+            return .save(clientID: clientID, clientSecret: nil)
+        case .unavailable:
+            return .abortUnavailable
+        }
+    }
+}

@@ -1,5 +1,15 @@
 import Foundation
 
+public extension MusicSourceType {
+    /// 只有路径本身不表达用户目录结构的源（按条目 ID 寻址的网盘、服务端曲库、UPnP）
+    /// 才靠扫描索引里的 `providerHierarchy` 重建文件夹树。路径型云盘（Dropbox、百度网盘、
+    /// InfiniCLOUD）直接按 `LibraryFolderPathPolicy` 解析路径，避免扫描中途或路径大小写
+    /// 漂移时把歌曲落进「未分类」。
+    var usesProviderFolderHierarchy: Bool {
+        usesOpaqueDirectoryIdentifiers || isServerLibrary || self == .upnp
+    }
+}
+
 /// 整库目录索引是照哪一份输入建的。新出现的歌曲页拿它和当下的输入比，一样才直接用上一页建好的那份。
 ///
 /// 歌曲页每次出现都是新的一页（极简导航顶上换分类会把导航栈里这一页整个换掉），页里自己的

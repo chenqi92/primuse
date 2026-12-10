@@ -168,38 +168,6 @@ final class ServerCatalogAutoRefreshCoordinator {
 }
 
 extension ServerCatalogAutoRefreshCoordinator {
-    private struct SourceMarker: Codable, Sendable {
-        var identityFingerprint: String
-        var lastAppliedServerScanAt: Date?
-        var itemCount: Int64?
-        var lastCheckedAt: Date
-        /// Content fingerprint for servers that keep no scan clock.
-        var contentRevision: String?
-        /// Where the next "saved since" count starts, on the server's clock
-        /// when the server told us its time.
-        var changeWindowStart: Date?
-    }
-
-    private struct PersistedState: Codable, Sendable {
-        var disabledSourceIDs: Set<String> = []
-        var optedInSourceIDs: Set<String>?
-        var lastFileRefreshAttemptAt: [String: Date]?
-        var fileRefreshIntervalHours: [String: Int]?
-        var lastProbeStartedAt: [String: Date]?
-        var serverScanOnLaunchSourceIDs: Set<String>?
-        var markers: [String: SourceMarker] = [:]
-        /// 「服务端删掉的歌」选了「立即移除」的源。可选：旧版本存下的没有这个键。
-        var immediateCatalogRemovalSourceIDs: Set<String>?
-    }
-
-    private struct PendingMarker: Sendable {
-        let identityFingerprint: String
-        let serverScanAt: Date?
-        let itemCount: Int64?
-        let contentRevision: String?
-        let changeWindowStart: Date?
-    }
-
     /// What one check concluded.
     enum CheckOutcome: Sendable, Equatable {
         case upToDate
@@ -452,7 +420,9 @@ extension ServerCatalogAutoRefreshCoordinator {
             itemCount: pending.itemCount,
             lastCheckedAt: Date(),
             contentRevision: pending.contentRevision,
-            changeWindowStart: pending.changeWindowStart
+            changeWindowStart: pending.changeWindowStart,
+            albumDigest: pending.albumDigest,
+            albumDigestRecordedAt: pending.albumDigest == nil ? nil : Date()
         )
         retryTasks.removeValue(forKey: sourceID)?.cancel()
         deferredSourceIDs.remove(sourceID)
@@ -527,12 +497,11 @@ extension ServerCatalogAutoRefreshCoordinator {
         }
 
         let identityFingerprint = Self.identityFingerprint(for: source)
-        let identityChanged = markers[source.id].map {
-            $0.identityFingerprint != identityFingerprint
-        } ?? false
-        let existingMarker = markers[source.id].flatMap {
-            $0.identityFingerprint == identityFingerprint ? $0 : nil
-        }
+        // 旧版本记下的标记带着线路; 线路没动时照认, 下一次写入就换成新算法。
+        let legacyFingerprint = Self.identityFingerprint(for: source, includingRoutes: true)
+        let markerMatches: (SourceMarker) -> Bool = { [identityFingerprint, legacyFingerprint].contains($0.identityFingerprint) }
+        let identityChanged = markers[source.id].map { !markerMatches($0) } ?? false
+        let existingMarker = markers[source.id].flatMap { markerMatches($0) ? $0 : nil }
         let hasPendingLaunchScanRequest = isServerScanOnLaunchEnabled(for: source.id)
             && ServerCatalogAutoRefreshPolicy.supportsServerScanRequest(source.type)
             && serverScanRequestFingerprints[source.id] != identityFingerprint
@@ -686,7 +655,8 @@ extension ServerCatalogAutoRefreshCoordinator {
                 localSongCount: currentSource.songCount,
                 lastAppliedContentRevision: lastAppliedContentRevision,
                 serverContentRevision: status.contentRevision,
-                serverChangedItemCount: status.changedItemCount
+                serverChangedItemCount: status.changedItemCount,
+                serverItemCountMatchesLocalSongs: ServerCatalogAutoRefreshPolicy.statusItemCountMatchesLocalSongs(currentSource.type)
             )
             guard decision != .deferWhileScanning else {
                 scheduleRetry(
@@ -702,7 +672,23 @@ extension ServerCatalogAutoRefreshCoordinator {
                 deviceCheckedAt: checkedAt
             )
 
-            let needsRefresh = identityChanged || decision == .refresh
+            var needsRefresh = identityChanged || decision == .refresh
+            // Subsonic 系只认 lastScan: 服务器每扫一次(文件监视、重启、启动时请求的完整扫描)就要整库重走。
+            // 先比整库专辑的指纹, 一张没变、上次完整走查也不久, 这一轮就不走; 手动下拉刷新照走。
+            let albumDigest = needsRefresh && currentSource.type.isSubsonicFamily
+                ? await sourceManager.catalogAlbumDigest(for: currentSource) : nil
+            guard applicationIsActive else {
+                deferredSourceIDs.insert(source.id)
+                return .postponed
+            }
+            if needsRefresh, !identityChanged, !trigger.isUserInitiated,
+               SubsonicAlbumDigestRefreshPolicy.skipsWalk(
+                   recorded: existingMarker?.albumDigest, recordedAt: existingMarker?.albumDigestRecordedAt,
+                   current: albumDigest, now: checkedAt
+               ) {
+                plog("🔄 \(source.name): server rescanned but its \(albumDigest?.albumCount ?? 0) album(s) are unchanged; no catalogue walk")
+                needsRefresh = false
+            }
             guard needsRefresh else {
                 markers[source.id] = SourceMarker(
                     identityFingerprint: identityFingerprint,
@@ -710,7 +696,9 @@ extension ServerCatalogAutoRefreshCoordinator {
                     itemCount: status.itemCount,
                     lastCheckedAt: checkedAt,
                     contentRevision: status.contentRevision,
-                    changeWindowStart: changeWindowStart
+                    changeWindowStart: changeWindowStart,
+                    albumDigest: existingMarker?.albumDigest,
+                    albumDigestRecordedAt: existingMarker?.albumDigestRecordedAt
                 )
                 retryTasks.removeValue(forKey: source.id)?.cancel()
                 deferredSourceIDs.remove(source.id)
@@ -724,7 +712,8 @@ extension ServerCatalogAutoRefreshCoordinator {
                 serverScanAt: status.lastCompletedScanAt,
                 itemCount: status.itemCount,
                 contentRevision: status.contentRevision,
-                changeWindowStart: changeWindowStart
+                changeWindowStart: changeWindowStart,
+                albumDigest: albumDigest
             )
             if trigger.isUserInitiated {
                 userRequestedRefreshes[source.id] = UserRequestedRefresh(
@@ -1060,9 +1049,12 @@ extension ServerCatalogAutoRefreshCoordinator {
 
     /// Includes the connector's catalogue field revision, so a source last
     /// checked before its connector kept a new field reads as changed once.
-    private static func identityFingerprint(for source: MusicSource) -> String {
+    /// 不含线路: 换一条线路(手点卡片上的线路、地址刷新)连的还是同一份曲库, 不该当成换了源整库重扫。
+    private static func identityFingerprint(for source: MusicSource, includingRoutes: Bool = false) -> String {
         ServerCatalogAutoRefreshPolicy.identityFingerprint(
-            scope: MusicSourceSecurityRevision.scopedFingerprint(for: source), type: source.type
+            scope: includingRoutes ? MusicSourceSecurityRevision.scopedFingerprint(for: source)
+                : MusicSourceSecurityRevision.credentialScopedFingerprint(for: source),
+            type: source.type
         )
     }
 
@@ -1112,11 +1104,6 @@ private final class CheckCollector {
             self.continuation = continuation
         }
     }
-}
-
-private struct SiriCatalogBookInputs: Equatable {
-    let libraryRevision: UInt64
-    let storeRevision: Int
 }
 
 @MainActor
@@ -1180,7 +1167,7 @@ final class AppServices {
     private var pendingDisabledSourceIDs: Set<String>?
     /// 交给 Siri 的书单(按「接着听」排好的前 50 本,只留 id 与标题,不留整本书成百上千章)和分它时的输入:
     /// 曲库里有声内容与有声内容那份账都没变就沿用,不再整库分组。
-    private var siriCatalogBooks: (inputs: SiriCatalogBookInputs, books: [(id: String, title: String)])?
+    var siriCatalogBookSummaries: SiriSpokenWordBookSummaryMemo?
     /// 歌曲模型在内存里时算出的 Siri 播客清单(前 50 档)和本机播客节目数:这两样读的是整库数组与分节目的表,
     /// 模型不在内存里时沿用,不拿空数组重算。
     var siriCatalogPodcastShowsWhileLoaded: [SiriPodcastShow]?
@@ -1554,6 +1541,15 @@ final class AppServices {
         }
         scanService.automaticRefreshDidStartHandler = { [weak serverCatalogAutoRefresh] sourceID in
             serverCatalogAutoRefresh?.automaticRefreshDidStart(sourceID: sourceID)
+        }
+        manager.catalogScanIsActive = { [weak scanService] in scanService?.activeTasks[$0] != nil }
+        scanService.contentNeutralEditResumeHandler = { [weak scanService, weak manager, weak library, weak store, weak scraper] sourceID in
+            #if os(iOS)
+            guard UIApplication.shared.applicationState == .active else { return }
+            #endif
+            guard let scanService, let manager, let library, let store, let source = store.source(id: sourceID) else { return }
+            _ = scanService.scanSource(source, snapshotExecutionContext: .foregroundResume, sourceManager: manager,
+                                       library: library, sourceStore: store, scraperService: scraper)
         }
         scanService.serverCatalogRemovalModeHandler = {
             [weak serverCatalogAutoRefresh] sourceID in
@@ -2854,42 +2850,6 @@ final class AppServices {
     }
     #endif
 
-    /// 按「接着听」排好的前 50 本书(只留 id 与标题);任务取消时返回 nil。
-    private func siriCatalogBookList() async -> [(id: String, title: String)]? {
-        let store = SpokenWordStore.shared
-        let inputs = SiriCatalogBookInputs(
-            libraryRevision: musicLibrary.spokenWordContentRevision,
-            storeRevision: store.revision
-        )
-        if let cached = siriCatalogBooks, cached.inputs == inputs { return cached.books }
-        let chapters = await Self.songsOutsideTheModel(kind: .spokenWord, library: musicLibrary)
-        guard let songs = chapters, !Task.isCancelled else { return siriCatalogBooks?.books }
-        let positions = store.positions
-        let finishedAt = store.finishedAt
-        let worker = Task.detached(priority: .utility) { () throws -> [(id: String, title: String)] in
-            let items = try songs.map { song in
-                try Task.checkCancellation()
-                let stored = positions[song.id]
-                return SpokenWordBookItem(
-                    song: song,
-                    knownDuration: stored?.duration,
-                    position: stored?.position,
-                    positionUpdatedAt: stored?.updatedAt,
-                    finishedAt: finishedAt[song.id]
-                )
-            }
-            return SpokenWordBookGrouping.books(from: items).prefix(50).map { (id: $0.id, title: $0.title) }
-        }
-        let books = await withTaskCancellationHandler {
-            try? await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-        guard let books, !Task.isCancelled else { return nil }
-        siriCatalogBooks = (inputs, books)
-        return books
-    }
-
     private func observeSiriRadioCatalog() {
         let center = NotificationCenter.default
         let refresh: @MainActor () -> Void = { [weak self] in
@@ -2944,7 +2904,7 @@ final class AppServices {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    self.siriCatalogBooks = nil
+                    self.siriCatalogBookSummaries = nil
                     self.siriCatalogRefreshTask?.cancel()
                     if self.metadataBackfill.executionMode == .background
                         || self.metadataBackfill.executionMode == .backgroundDuringPlayback {
@@ -3109,33 +3069,22 @@ final class AppServices {
 
     private func schedulePendingSourceCloudCleanupPropagation(delay: Duration) {
         guard !pendingSourceCloudCleanups.isEmpty,
+              !LibrarySnapshotSync.shared.isAccountAccessDenied,
               sourceCloudCleanupPropagationTask == nil else { return }
         sourceCloudCleanupPropagationTask = Task { [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                return
-            }
+            do { try await Task.sleep(for: delay) } catch { return }
             guard let self, !Task.isCancelled else { return }
             let madeProgress = await self.propagatePendingSourceCloudCleanups()
             self.sourceCloudCleanupPropagationTask = nil
-            if !self.pendingSourceCloudCleanups.isEmpty {
+            if !self.pendingSourceCloudCleanups.isEmpty, !LibrarySnapshotSync.shared.isAccountAccessDenied {
                 if madeProgress {
                     self.sourceCloudCleanupFailureStreak = 0
                 } else {
-                    self.sourceCloudCleanupFailureStreak = min(
-                        self.sourceCloudCleanupFailureStreak + 1,
-                        6
-                    )
+                    self.sourceCloudCleanupFailureStreak = min(self.sourceCloudCleanupFailureStreak + 1, 6)
                 }
-                let retrySeconds = min(
-                    30 * 60,
-                    30 * (1 << self.sourceCloudCleanupFailureStreak)
-                )
-                self.schedulePendingSourceCloudCleanupPropagation(
-                    delay: .seconds(retrySeconds)
-                )
-            } else {
+                let retrySeconds = min(30 * 60, 30 * (1 << self.sourceCloudCleanupFailureStreak))
+                self.schedulePendingSourceCloudCleanupPropagation(delay: .seconds(retrySeconds))
+            } else if self.pendingSourceCloudCleanups.isEmpty {
                 self.sourceCloudCleanupFailureStreak = 0
             }
         }
@@ -3364,7 +3313,22 @@ final class AppServices {
             }
             guard let self, !Task.isCancelled else { return }
             self.sourceCountReconciliationTask = nil
-            self.reconcileSourceSongCounts()
+            await self.reconcileSourceSongCountsAsync()
         }
+    }
+
+    private func reconcileSourceSongCountsAsync() async {
+        guard musicLibrary.isReady else { return }
+        if let ledgerCounts = musicLibrary.ledgerSongCountsBySourceID(allowingStale: false) {
+            sourcesStore.reconcileLocalSongCounts(ledgerCounts)
+            return
+        }
+        if let reader = musicLibrary.readableCatalogReader,
+           let counts = try? await reader.songCountsBySource(.everything) {
+            guard !Task.isCancelled, musicLibrary.isReady else { return }
+            sourcesStore.reconcileLocalSongCounts(counts)
+            return
+        }
+        reconcileSourceSongCounts()
     }
 }

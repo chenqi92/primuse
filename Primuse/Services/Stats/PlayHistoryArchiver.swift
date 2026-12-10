@@ -55,6 +55,9 @@ enum PlayHistoryArchiver {
 
     /// 启动时调一次。
     static func runIfNeeded(history: PlayHistoryStore = .shared) {
+        #if os(iOS) || os(macOS)
+        YearlyReportArtworkService.shared.prefetchOnStartupIfPermitted()
+        #endif
         let calendar = Calendar.current
         let now = Date()
         let currentYear = calendar.component(.year, from: now)

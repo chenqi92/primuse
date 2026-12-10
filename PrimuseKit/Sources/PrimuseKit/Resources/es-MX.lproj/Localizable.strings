@@ -631,6 +631,7 @@
 "send_to_tv_credential_password" = "contraseña";
 "send_to_tv_error_cancelled" = "La transferencia fue cancelada.";
 "send_to_tv_error_cloud_conflict" = "El registro de la biblioteca CloudKit cambió en otro dispositivo y aún entra en conflicto después de volver a intentarlo.";
+"send_to_tv_error_cloud_quota" = "El almacenamiento de iCloud está lleno y no se pudo enviar por iCloud. Libera espacio en iCloud o escanea el código QR en la pantalla Fuentes del Apple TV para transferir por la red local.";
 "send_to_tv_error_cloud_schema" = "El canal de transferencia iCloud no está habilitado en esta versión (al servidor le falta “%@”), por lo que volver a intentarlo no ayudará. En su lugar, utilice la transferencia directa del código QR en la pantalla de fuentes de música del Apple TV.";
 "send_to_tv_error_cloud_unavailable" = "CloudKit no está disponible. Verifique el inicio de sesión de iCloud, la sincronización de iCloud y el acceso a iCloud de la aplicación.";
 "send_to_tv_error_cloud_upload" = "Error al cargar la biblioteca CloudKit: %@";
@@ -891,6 +892,7 @@
 "send_to_tv_step_sources" = "Fuentes y credenciales";
 "send_to_tv_step_library" = "Biblioteca";
 "send_to_tv_step_artwork" = "Portadas";
+"send_to_tv_step_settings" = "Ajustes";
 "send_to_tv_step_everything" = "Biblioteca, fuentes y credenciales";
 "send_to_tv_progress_waiting" = "En espera";
 "send_to_tv_progress_done" = "Listo";

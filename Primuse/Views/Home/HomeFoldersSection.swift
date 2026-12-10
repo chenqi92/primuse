@@ -457,6 +457,7 @@ private struct HomeFolderRow: View {
 struct HomeFolderBrowser: View {
     /// 系统工具栏竖排到侧边时(iPhone Duo)非 nil:工具栏按钮带上标题,收进系统溢出菜单时看得懂。
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
+    @Environment(\.librarySectionRailActive) private var sectionRailActive
     var nodeID: LibraryFolderNodeID?
     var usesInlineControls = false
     var showsInlineBack = false
@@ -633,7 +634,7 @@ struct HomeFolderBrowser: View {
         #endif
     }
 
-    private var locateCurrentButton: some View {
+    private var locateCurrentButton: LocateCurrentSongButton {
         LocateCurrentSongButton(
             player: player, library: library,
             isEditing: isEditingFolders, titled: verticalBarEdge != nil,
@@ -831,19 +832,23 @@ struct HomeFolderBrowser: View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     locateCurrentButton
                     pinButton(node.id, titled: verticalBarEdge != nil)
-                    Menu {
-                        folderMoreItems(node)
-                    } label: {
+                    Menu { folderMoreItems(node) } label: {
                         PMToolbarItemLabel("a11y_more_actions", systemImage: "ellipsis", titled: verticalBarEdge != nil)
                     }
                     .accessibilityLabel("a11y_more_actions")
                     .accessibilityIdentifier("homeFolder.more")
                 }
+            } else if sectionRailActive, !usesInlineControls, !isEditingFolders,
+                      let target = locateCurrentButton.targetID(player: player, library: library) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { locateCurrentButton.locateClearingFilters(target) } label: { Label("locate_current_song", systemImage: "scope") }
+                        EditButton()
+                    } label: { PMToolbarItemLabel("a11y_more_actions", systemImage: "ellipsis", titled: true) }
+                }
             } else {
                 ToolbarItem(placement: .primaryAction) { locateCurrentButton }
-                if !usesInlineControls {
-                    ToolbarItem(placement: .primaryAction) { EditButton() }
-                }
+                if !usesInlineControls { ToolbarItem(placement: .primaryAction) { EditButton() } }
             }
         }
         #endif
@@ -853,24 +858,15 @@ struct HomeFolderBrowser: View {
     @ViewBuilder
     private func folderMoreItems(_ node: LibraryFolderNode) -> some View {
         PMMenuQuickActions {
-            PMMenuQuickActionButton(shortKey: "play", fullKey: "play", systemImage: "play.fill") {
-                playFolder(node.id, shuffle: false)
-            }
-            .disabled(node.descendantSongCount == 0)
-            PMMenuQuickActionButton(shortKey: "shuffle", fullKey: "shuffle", systemImage: "shuffle") {
-                playFolder(node.id, shuffle: true)
-            }
-            .disabled(node.descendantSongCount == 0)
+            PMMenuQuickActionButton(shortKey: "play", fullKey: "play", systemImage: "play.fill") { playFolder(node.id, shuffle: false) }
+                .disabled(node.descendantSongCount == 0)
+            PMMenuQuickActionButton(shortKey: "shuffle", fullKey: "shuffle", systemImage: "shuffle") { playFolder(node.id, shuffle: true) }
+                .disabled(node.descendantSongCount == 0)
         }
         albumMetadataButton(node)
         cacheMenuButton(node)
         if FolderPlaylistMenuButton.supports(node) {
-            FolderPlaylistMenuButton(
-                node: node,
-                index: model.index,
-                library: library,
-                source: sourcesStore.source(id: node.sourceID)
-            )
+            FolderPlaylistMenuButton(node: node, index: model.index, library: library, source: sourcesStore.source(id: node.sourceID))
         }
         HomeFolderSongOrderSubmenu(order: songOrderBinding)
     }

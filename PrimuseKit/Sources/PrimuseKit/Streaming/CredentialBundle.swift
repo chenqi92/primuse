@@ -417,4 +417,24 @@ public enum TVCloudSnapshotInstallPolicy {
         }
         return .install
     }
+
+    /// CloudKit `credential-snapshot` 的安装判定:本机经局域网扫码直传过凭据时,
+    /// 云端凭据记录必须有明确修改时刻且晚于那次扫码(否则 iCloud 空间已满导致云端凭据停留在旧版本时,
+    /// 兜底重拉会把刚扫码收到的新令牌盖回去)。
+    public static func credentialDisposition(
+        cloudChangeTag: String?,
+        installedChangeTag: String?,
+        cloudModifiedAt: Date?,
+        lastLANCredentialInstallAt: Date?
+    ) -> Disposition {
+        if let cloudChangeTag, cloudChangeTag == installedChangeTag {
+            return .alreadyInstalled
+        }
+        if let lastLANCredentialInstallAt {
+            guard let cloudModifiedAt, cloudModifiedAt > lastLANCredentialInstallAt else {
+                return .olderThanLANTransfer
+            }
+        }
+        return .install
+    }
 }

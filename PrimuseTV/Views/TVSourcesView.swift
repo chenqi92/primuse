@@ -940,17 +940,11 @@ private struct TVSourceRow: View {
             }
             if let catalogRemovalMode {
                 Button(action: onChooseCatalogRemovalMode) {
-                    Label(
-                        String(
-                            format: String(localized: "tv_catalog_prune_mode_menu_format"),
-                            catalogRemovalMode == .immediate
-                                ? String(localized: "catalog_prune_mode_immediate")
-                                : String(localized: "catalog_prune_mode_confirm")
-                        ),
-                        systemImage: "trash.slash"
-                    )
+                    let modeTitle = String(localized: catalogRemovalMode == .immediate ? "catalog_prune_mode_immediate" : "catalog_prune_mode_confirm")
+                    Label(String(format: String(localized: "tv_catalog_prune_mode_menu_format"), modeTitle), systemImage: "trash.slash")
                 }
             }
+            TVSourceServerSearchMenuItem(sourceID: source.id, rawSourceType: source.type)
             if hiddenPlaylistCount > 0 {
                 Button(action: onShowHiddenPlaylists) {
                     Label("hidden_source_playlists", systemImage: "eye.slash")

@@ -446,27 +446,45 @@ public actor StreamResolverRegistry {
                     await runtime.recordFailure(of: candidate.kind, for: source.id)
                     continue
                 }
-                guard !Task.isCancelled,
-                      SourceNetworkFailurePolicy.isNetworkFailure(error) else { throw error }
-                // 线路报了网络错误,之前的连通证据不再算数;下面照旧另做一次独立检查。
+                guard !Task.isCancelled else { throw error }
+                let isNetworkError = SourceNetworkFailurePolicy.isNetworkFailure(error)
+                let currentActiveKind = await runtime.activeKind(for: source.id)
+                let hasAnchoredTunnel = order.candidates.contains { $0.kind == .palveniConnect }
+                let canFailOverUnprovenLocal = failedProbeGeneration == nil
+                    && candidate.kind == .localAddress
+                    && order.candidates.count > 1
+                    && currentActiveKind != .localAddress
+                    && (SourceNetworkFailurePolicy.isStalledHandshake(error)
+                        || SourceRouteFailoverPolicy.isUnverifiedLocalServiceMismatch(
+                            error,
+                            hasAnchoredTunnelRoute: hasAnchoredTunnel
+                        ))
+                guard isNetworkError || canFailOverUnprovenLocal else { throw error }
+                // 线路报了网络或未证实私网握手错误,之前的连通证据不再算数;下面照旧另做一次独立检查。
                 routeEvidence[source.id] = nil
                 let currentGeneration = await runtime.routeGeneration()
+                var endpointProvenUnreachable = failedProbeGeneration == currentGeneration
                 // This preflight already supplied independent transport evidence.
                 // A service error or a changed network still needs a fresh probe.
-                if failedProbeGeneration != currentGeneration {
-                    guard await SourceNetworkFailurePolicy.endpointIsUnreachable(
+                if !endpointProvenUnreachable, isNetworkError {
+                    endpointProvenUnreachable = await SourceNetworkFailurePolicy.endpointIsUnreachable(
                         candidate.endpoint, probe: endpointProbe
-                    ) else { throw error }
+                    )
                 }
+                guard endpointProvenUnreachable || canFailOverUnprovenLocal else { throw error }
                 guard !Task.isCancelled,
                       await runtime.routeGeneration() == currentGeneration else { throw error }
                 await resetResolverSession(sourceID: source.id, resolver: resolver)
                 routedResolverStates[source.id] = nil
-                await runtime.recordFailure(
-                    of: candidate.kind,
-                    for: source.id,
-                    reason: SourceRouteFailureReason.classify(error)
-                )
+                if endpointProvenUnreachable {
+                    await runtime.recordFailure(
+                        of: candidate.kind,
+                        for: source.id,
+                        reason: SourceRouteFailureReason.classify(error)
+                    )
+                } else {
+                    await runtime.recordLocalHandshakeFailure(for: source.id)
+                }
             }
         }
         throw lastError

@@ -1,3 +1,4 @@
+import CloudKit
 import Foundation
 import PrimuseKit
 import XCTest
@@ -516,5 +517,24 @@ final class LibrarySnapshotWriteFenceTests: XCTestCase {
             return XCTFail("a library over the limit must be reported as too large")
         }
         XCTAssertEqual(songCount, 40)
+    }
+
+    func testAccountAccessDeniedGateSuppressesRetriesUntilAccountChangedNotification() {
+        LibrarySnapshotSync.resetAccountAccessGateForTesting()
+        defer { LibrarySnapshotSync.resetAccountAccessGateForTesting() }
+
+        let sync = LibrarySnapshotSync.shared
+        XCTAssertFalse(sync.isAccountAccessDenied)
+
+        let transient = CKError(.networkUnavailable)
+        XCTAssertFalse(sync.noteAccountAccessDeniedIfNeeded(transient))
+        XCTAssertFalse(sync.isAccountAccessDenied)
+
+        let denied = CKError(.notAuthenticated)
+        XCTAssertTrue(sync.noteAccountAccessDeniedIfNeeded(denied))
+        XCTAssertTrue(sync.isAccountAccessDenied)
+
+        NotificationCenter.default.post(name: .CKAccountChanged, object: nil)
+        XCTAssertFalse(sync.isAccountAccessDenied)
     }
 }

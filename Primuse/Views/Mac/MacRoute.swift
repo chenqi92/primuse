@@ -67,8 +67,16 @@ final class MacRouteSwitch {
     /// 侧栏每一行各订一份「是不是我」: 换高亮时只惊动新旧两行, 不是二十来行全部重算。
     @ObservationIgnored private var rowHighlights: [String: MacRouteRowHighlight] = [:]
     /// `requested` 的不观察副本: 侧栏建行时取一份高亮要看它, 读 `requested` 的话侧栏自己就订上了。
-    @ObservationIgnored private var requestedKey = MacRoute.home.stableID
+    @ObservationIgnored private var requestedKey: String
 
+    init(initial: MacRoute = .home) {
+        self.requested = initial
+        self.shown = initial
+        self.requestedKey = initial.stableID
+    }
+}
+
+extension MacRouteSwitch {
     func rowHighlight(for route: MacRoute) -> MacRouteRowHighlight {
         let key = route.stableID
         if let highlight = rowHighlights[key] { return highlight }
@@ -84,9 +92,6 @@ final class MacRouteSwitch {
             if highlight.isSelected != isSelected { highlight.isSelected = isSelected }
         }
     }
-}
-
-extension MacRouteSwitch {
     struct DetailBackHandler {
         let id: UUID
         let navigationID: UUID
@@ -561,6 +566,126 @@ enum MacFrameCommit {
             DispatchQueue.main.async { body() }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+}
+
+@MainActor
+enum MacPersistedRouteCodec {
+    static let persistedRouteKey = "primuse.navigation.macRoute.v1"
+
+    /// 首帧挂载前不依赖曲库实例算出的初始路由:
+    /// 上次不在首页时直接落到目标栏(歌单/音乐源先落对应总览栏),避免启动首帧先挂载首页再立即切走。
+    static func initialStaticRoute(defaults: UserDefaults = .standard) -> MacRoute {
+        guard let persistedID = defaults.string(forKey: persistedRouteKey) else {
+            return .home
+        }
+        return staticRoute(for: persistedID) ?? .home
+    }
+
+    static func staticRoute(for persistedID: String) -> MacRoute? {
+        switch persistedID {
+        case "home", "stats":
+            return .home
+        case "search":
+            return .search
+        case "sources":
+            return .sources
+        case "liked":
+            return .liked
+        default:
+            break
+        }
+        if let rawValue = identifier(in: persistedID, after: "section:"),
+           let section = LibrarySection(rawValue: rawValue) {
+            switch section {
+            case .statistics, .recommendations:
+                return .home
+            default:
+                return .section(section)
+            }
+        }
+        if identifier(in: persistedID, after: "playlist:") != nil ||
+            identifier(in: persistedID, after: "smart:") != nil {
+            return .section(.playlists)
+        }
+        if identifier(in: persistedID, after: "source:") != nil {
+            return .sources
+        }
+        return nil
+    }
+
+    static func resolvedLaunchRoute(
+        defaults: UserDefaults = .standard,
+        library: MusicLibrary,
+        sourcesStore: SourcesStore
+    ) -> MacRoute {
+        let restored = defaults.string(forKey: persistedRouteKey)
+            .flatMap { route(for: $0, library: library, sourcesStore: sourcesStore) } ?? .home
+        switch restored {
+        case .stats, .section(.statistics), .section(.recommendations):
+            return .home
+        default:
+            return restored
+        }
+    }
+
+    static func persistenceID(for route: MacRoute) -> String {
+        switch route {
+        case .home: return "home"
+        case .stats: return "stats"
+        case .search: return "search"
+        case .sources: return "sources"
+        case .section(let section): return "section:\(section.rawValue)"
+        case .liked: return "liked"
+        case .playlist(let playlist): return "playlist:\(playlist.id)"
+        case .smartPlaylist(let smartPlaylist): return "smart:\(smartPlaylist.id)"
+        case .source(let sourceID): return "source:\(sourceID)"
+        }
+    }
+
+    static func route(
+        for persistedID: String,
+        library: MusicLibrary,
+        sourcesStore: SourcesStore
+    ) -> MacRoute? {
+        switch persistedID {
+        case "home": return .home
+        case "stats": return .stats
+        case "search": return .search
+        case "sources": return .sources
+        case "liked": return .liked
+        default: break
+        }
+        if let rawValue = identifier(in: persistedID, after: "section:"),
+           let section = LibrarySection(rawValue: rawValue) {
+            return .section(section)
+        }
+        if let playlistID = identifier(in: persistedID, after: "playlist:") {
+            if playlistID == MusicLibrary.dislikedSongsPlaylistID, library.dislikedPlaylistEntryCount > 0 {
+                return .playlist(library.dislikedPlaylistForDisplay)
+            }
+            guard let playlist = library.playlists.first(where: { $0.id == playlistID }) else {
+                return .section(.playlists)
+            }
+            return .playlist(playlist)
+        }
+        if let smartPlaylistID = identifier(in: persistedID, after: "smart:") {
+            guard let smartPlaylist = library.smartPlaylists.first(where: { $0.id == smartPlaylistID }) else {
+                return .section(.playlists)
+            }
+            return .smartPlaylist(smartPlaylist)
+        }
+        if let sourceID = identifier(in: persistedID, after: "source:") {
+            return sourcesStore.sources.contains(where: { $0.id == sourceID })
+                ? .source(sourceID)
+                : .sources
+        }
+        return nil
+    }
+
+    private static func identifier(in value: String, after prefix: String) -> String? {
+        guard value.hasPrefix(prefix) else { return nil }
+        return String(value.dropFirst(prefix.count))
     }
 }
 

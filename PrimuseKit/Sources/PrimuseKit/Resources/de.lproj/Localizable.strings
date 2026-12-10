@@ -386,6 +386,7 @@
 "send_to_tv_error_library_too_large" = "Deine Mediathek enthält %lld Titel – mehr, als auf einmal gesendet werden kann. Sie wurde daher nicht gesendet. Scanne die Musikquellen direkt auf dem Apple TV, um die Mediathek dort aufzubauen.";
 "send_to_tv_sources_only_note" = "Deine Mediathek enthält %lld Titel – mehr, als auf einmal gesendet werden kann. Sie wurde daher nicht gesendet. Das Apple TV scannt die Musikquellen selbst und baut daraus seine Mediathek auf; den Fortschritt siehst du auf dem Apple TV bei den Quellen.";
 "send_to_tv_error_cloud_conflict" = "Der CloudKit-Mediathekdatensatz wurde auf einem anderen Gerät geändert und steht nach dem erneuten Versuch weiterhin in Konflikt.";
+"send_to_tv_error_cloud_quota" = "Der iCloud-Speicher ist voll, daher konnte nicht über iCloud gesendet werden. Gib iCloud-Speicher frei oder scanne den QR-Code auf dem Quellen-Bildschirm von Apple TV für die Übertragung im lokalen Netzwerk.";
 "send_to_tv_error_cloud_upload" = "CloudKit-Upload der Mediathek fehlgeschlagen: %@";
 "send_to_tv_error_cloud_schema" = "Der iCloud-Übertragungskanal ist in dieser Version nicht aktiviert (auf dem Server fehlt „%@“); ein erneuter Versuch hilft nicht. Verwende stattdessen die QR-Code-Direktübertragung auf der Musikquellen-Seite des Apple TV.";
 "icloud_cloud_schema_missing" = "Im iCloud-Produktionsschema fehlt „%@“. Ein erneuter Versuch hilft nicht; der Entwickler muss das CloudKit-Schema bereitstellen.";
@@ -944,6 +945,7 @@
 "send_to_tv_step_sources" = "Quellen und Anmeldedaten";
 "send_to_tv_step_library" = "Mediathek";
 "send_to_tv_step_artwork" = "Cover";
+"send_to_tv_step_settings" = "Einstellungen";
 "send_to_tv_step_everything" = "Mediathek, Quellen und Anmeldedaten";
 "send_to_tv_progress_waiting" = "Wartet";
 "send_to_tv_progress_done" = "Fertig";

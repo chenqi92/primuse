@@ -539,6 +539,30 @@ final class SettingsDiscoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testPlaybackArtworkAutoFillAndLyricsCheckDiscoveryAndBackupKeys() {
+        let artworkID = "scraping.playbackArtworkAutoFill"
+        let lyricsID = "lyrics.playbackCheck"
+        #if os(iOS)
+        XCTAssertEqual(SettingsCatalog.byID[artworkID]?.page, .scraping)
+        XCTAssertEqual(SettingsCatalog.byID[artworkID]?.anchorID, artworkID)
+        XCTAssertEqual(SettingsCatalog.byID[lyricsID]?.page, .lyrics)
+        XCTAssertEqual(SettingsCatalog.byID[lyricsID]?.anchorID, lyricsID)
+        for query in ["补封面", "missing artwork"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == artworkID }, query)
+        }
+        for query in ["对不上", "校准", "mismatch"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == lyricsID }, query)
+        }
+        #elseif os(macOS)
+        XCTAssertEqual(SettingsCatalog.byID[artworkID]?.page, .scraping)
+        XCTAssertNil(SettingsCatalog.byID[lyricsID])
+        #endif
+        XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(PlaybackArtworkAutoFill.enabledKey))
+        XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(LyricsPlaybackCheckPolicy.modeKey))
+        XCTAssertFalse(OfflineSettingsCatalog.standardKeys.contains("lyrics.playbackCheck.checkedSongs"))
+    }
+
+    @MainActor
     private func withService(_ body: (SettingsActionService, PlaybackSettingsStore, UserDefaults) throws -> Void) throws {
         let name = "SettingsDiscoveryTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))

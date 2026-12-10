@@ -831,7 +831,7 @@
 "silence_skipping_desc" = "Akıllı geçişler duyulabilir sınırları otomatik olarak analiz eder. Bu anahtarlar aynı zamanda sıradan oynatma sırasında sınır sessizliğini de atlar. Yüksek Doğruluk modu ses sınırlarını değiştirmeden bırakır.";
 "keep_albums_as_mastered" = "Albümleri olduğu gibi koru";
 "keep_albums_as_mastered_desc" = "Bir albümün ardışık parçaları, geçiş efekti olmadan kesintisiz çalar.";
-"saved_transition_menu" = "Sonraki Şarkıya Geçişi Kaydet";
+"saved_transition_menu" = "Şarkı Geçişi";
 "saved_transition_editor_title" = "Sonraki Şarkıya Geçiş";
 "saved_transition_blend_start" = "Karışım Başlangıcı";
 "saved_transition_before_end %@" = "Bu şarkının bitmesine %@ kala";
@@ -1315,7 +1315,7 @@
 "previous_restarts_current_song" = "Önceki önce şarkıyı baştan başlatır";
 "previous_restarts_current_song_footer" = "Şarkı 3 saniyeden uzun çaldıysa Önceki önce onu baştan başlatır, ikinci basış önceki şarkıya geçer. Kapatırsanız Önceki her zaman doğrudan önceki şarkıya geçer.";
 "player_tap_artwork_opens_lyrics" = "Kapağa dokununca şarkı sözleri";
-"player_tap_artwork_opens_lyrics_footer" = "Oynatıcıdaki büyük kapağa dokunmak şarkı sözlerine, sesli kitap ve podcast’lerde metne geçer. Kapatırsanız kapağa dokunmak bir şey yapmaz; sözler düğmesini kullanın. Şarkının sözü yoksa sözler sayfasında boş bir yere dokunmak da kapağa geri döner.";
+"player_tap_artwork_opens_lyrics_footer" = "Oynatıcıdaki büyük kapağa dokunmak şarkı sözlerine, podcast’lerde metne geçer. Sesli kitaplarda kapağa dokunmak, bu ayardan bağımsız olarak her zaman kitabın tanıtımını açar. Kapatırsanız kapağa dokunmak bir şey yapmaz; sözler düğmesini kullanın. Şarkının sözü yoksa sözler sayfasında boş bir yere dokunmak da kapağa geri döner.";
 "queue_autoplay_section" = "Otomatik oynatma · Benzer";
 "baidu_error_invalid_scope" = "Access_token geçersiz veya netdisk kapsamına sahip değil (hata -6).";
 "carplay_search_no_results" = "Sonuç yok";
@@ -1399,6 +1399,25 @@
 "lyrics_server_test_failed_format" = "İstek başarısız: %@";
 "auto_online_lyrics" = "Eksik Şarkı Sözlerini İnternetten Al";
 "auto_online_lyrics_footer" = "Ne yerel dosyalarda ne de bulut depolama gibi kaynaklarda şarkı sözü yoksa, etkin şarkı sözü kaynaklarına sırayla bir kez sorulur.";
+"playback_artwork_autofill" = "Çalarken eksik kapakları tamamla";
+"playback_artwork_autofill_footer" = "Çalan şarkının hiçbir yerde kapağı yoksa Primuse birkaç saniye sonra albüm ve sanatçıya göre etkin kaynaklarda bir kapak arar. Kapak yalnızca Primuse içinde saklanır, müzik dosyalarına yazılmaz. Her şarkı uygulama her açıldığında bir kez aranır. Albümü veya sanatçısı olmayan şarkılar, sesli kitaplar ve podcast’ler atlanır; kurallarınız kapakları atlıyorsa hiçbiri aranmaz.";
+"lyrics_check_mode" = "Şarkı sözü uymadığında";
+"lyrics_check_mode_footer" = "Zamanlı sözleri olan bir şarkı, 15 saniye çaldıktan sonra bir kez kontrol edilir. Sözler şarkının sonundan belirgin biçimde uzun sürüyorsa ya da söz dosyasında daha uzun bir süre yazıyorsa, başka bir şarkıya ait olabileceği söylenir ve başka söz seçebilirsiniz. Şarkının sesi bu cihazdaysa (yerel dosya veya önbellekte), Primuse ayrıca vokali dinleyerek sözlerin önde mi geride mi olduğunu tahmin eder ve yalnızca 0,3 saniye veya daha fazla fark varsa söyler. “Otomatik ayarla” sözleri hemen kaydırır ve geri alma sunar. Elle kaydırdığınız sözlere ve net duyulmayan şarkılara dokunulmaz; Düşük Güç Modu’nda analiz yapılmaz. Kontrol, iPhone ve iPad oynatıcısında yapılır.";
+"lyrics_check_mode_ask" = "Sor";
+"lyrics_check_mode_apply" = "Otomatik ayarla";
+"lyrics_check_mode_off" = "Kontrol etme";
+"lyrics_check_wrong_lyrics" = "Bu sözler başka bir şarkıya (veya başka bir sürüme) ait olabilir";
+"lyrics_check_ahead_format" = "Sözler vokalden %@ önde görünüyor";
+"lyrics_check_behind_format" = "Sözler vokalden %@ geride görünüyor";
+"lyrics_check_applied_later_format" = "Sözler vokale uyması için %@ geri kaydırıldı";
+"lyrics_check_applied_earlier_format" = "Sözler vokale uyması için %@ öne kaydırıldı";
+"lyrics_check_ignore" = "Yoksay";
+"lyrics_check_calibrate" = "Ayarla";
+"lyrics_check_switch" = "Başka seç";
+"lyrics_check_ok" = "Tamam";
+"lyrics_check_mute" = "Bir daha gösterme";
+"lyrics_check_where" = "Kapatmak için: Ayarlar › Şarkı Sözü Ayarları › Şarkı sözü uymadığında";
+"lyrics_check_undo" = "Geri al";
 "Configure" = "Yapılandır";
 "Lyrics API Servers" = "Şarkı Sözü API Sunucuları";
 "Requests go to each address in order with title, artist, album and duration; the first server that returns lyrics wins. You configure and are responsible for these addresses." = "İstekler ad, sanatçı, albüm ve süreyle her adrese sırayla gider; şarkı sözü döndüren ilk sunucu kullanılır. Bu adresleri sen yapılandırırsın ve onlardan sen sorumlusun.";
@@ -1733,7 +1752,7 @@
 "Sleep Timer" = "Uyku Zamanlayıcısı";
 "delete_song_message" = "Kaynak silmeyi desteklediğinde kaynak şarkı dosyası kaldırılacaktır. Aynı isimli cover/şarkı sözü dosyaları yalnızca başka hiçbir şarkı bunları kullanmadığında kaldırılır ve yerel önbellekler temizlenir.";
 "delete_entire_file" = "Dosyanın Tamamını Sil";
-"cue_remove_track_from_device" = "Bu Parçayı Bu Aygıttan Kaldır";
+"cue_remove_track_from_device" = "Parçayı Kaldır";
 "cue_remove_track_message" = "Yalnızca seçili parça kaldırılır. Parçayı kaynak sayfasından geri yükleyebilirsiniz. Ses dosyası, CUE dosyası ve diğer parçalar korunur.";
 "delete_segment_file_count_message_format" = "“%@” adlı kaynak dosyanın tamamı kalıcı olarak silinsin mi? Arşivinizde bu dosyayı kullanan parça sayısı %lld. Bu parçalar artık bu kaynaktan çalınamayacak.";
 "batch_delete_segment_files_count_format" = "Bu kaynak dosyalar kalıcı olarak silinsin mi? Arşivinizde bu dosyaları kullanan parça sayısı %lld. Seçilmemiş olanlar da dahil olmak üzere bu parçalar artık bu kaynaktan çalınamayacak.";
@@ -2285,7 +2304,7 @@
 "lyrics_editor_menu" = "Şarkı sözlerini düzenle";
 "lyrics_export_menu" = "Şarkı sözlerini dışa aktar";
 "transcript_export_menu" = "Metni dışa aktar";
-"lyrics_export_menu_item" = "Şarkı sözlerini veya metni dışa aktar";
+"lyrics_export_menu_item" = "Şarkı Sözlerini Dışa Aktar";
 "lyrics_export_format_lrc" = "LRC sözleri (zamanlı)";
 "lyrics_export_format_srt" = "SRT altyazı";
 "lyrics_export_format_text" = "Düz metin";
@@ -2963,6 +2982,8 @@
 "source_cache_progress_with_failed_format" = "%@ indirildi, %@ kaldı, %d başarısız";
 "library_title" = "Arşiv";
 "error_lastfm_api_key_missing" = "Last.fm API anahtarı yapılandırılmamış.";
+"error_lastfm_pro_required" = "Last.fm artık benzer şarkıları ve biyografileri yalnızca Pro aboneliği olan API anahtarlarına sunuyor; bu yüzden uygulamanın yerleşik anahtarı şimdilik bunları alamıyor. Scrobble işlemi etkilenmez.";
+"error_lastfm_pro_required_own_key" = "Last.fm artık benzer şarkıları ve biyografileri yalnızca Pro aboneliği olan API anahtarlarına sunuyor. Girdiğiniz API anahtarının sahibi olan hesabın Last.fm Pro aboneliğine ihtiyacı var. Scrobble işlemi etkilenmez.";
 "lyrics_editor_nudge_later" = "0,1 sn sonraya al";
 "toggle_desktop_lyrics_lock" = "Masaüstü şarkı sözlerini kilitleme / kilidini açma";
 "Points to scraper.json manifest · downloads manifest and referenced JS scripts" = "scraper.json bildirim dosyasını gösterir · Bildirimi ve başvurulan JS betiklerini indirir";
@@ -3430,7 +3451,7 @@
 "sort_newest_to_oldest" = "En Yeniden En Eskiye";
 "dup_keep_largest_file" = "En Büyük Dosyayı Sakla";
 "desktop_widget_sync_status_disabled" = "Devre Dışı";
-"start_song_radio" = "Şarkı Radyosunu Başlat";
+"start_song_radio" = "Şarkı Radyosu";
 "local_import_cancelled" = "İçe aktarma iptal edildi";
 "import_mode" = "İçe Aktarma Modu";
 "lyrics_converter_choose_file" = "Dosya Seç";
@@ -3526,7 +3547,7 @@
 "stats_empty_title" = "Henüz Geçmiş Yok";
 "offline_clear_failed_download" = "Başarısız İndirmeyi Temizle";
 "onboarding_sources_apple_music" = "İsteğe bağlı olarak Apple Music'yi bağlayın ve arşivinizin yanında ona göz atın";
-"lyrics_reload_from_source" = "Şarkı Sözlerini Müzik Kaynağından Yeniden Yükle";
+"lyrics_reload_from_source" = "Sözleri Yeniden Yükle";
 "error_oauth_configuration %@" = "Yetkilendirme yapılandırma hatası: %@";
 "intent_playing_playlist_format" = "%@ çalma listesi çalınıyor.";
 "scraper_review_capabilities" = "Yetenekler";
@@ -4454,7 +4475,7 @@
 "library_quick_access_cover_circle" = "Tümü yuvarlak";
 "library_quick_access_cover_square" = "Tümü kare";
 "library_quick_access_cover_collage" = "Tümü kolaj";
-"library_quick_access_cover_description" = "Ana Sayfa ve Arşivdeki Favorilere uygulanır. Varsayılan, mevcut stilleri korur. Tek tip stiller beğenilen şarkılar için şarkı görsellerini kullanır; kolajlar dört kutuyu doldurmak için mevcut görselleri tekrarlar.";
+"library_quick_access_cover_description" = "Ana Sayfa ve Arşivdeki Favorilere uygulanır. Varsayılan, mevcut stilleri korur. Tek tip stiller beğenilen şarkılar için şarkı görsellerini kullanır; tekli albümler ve dört farklı kapaktan azına sahip öğeler tek kapak gösterir.";
 
 "playback_error_local_audio" = "Bu ses dosyasının kodu çözülemedi. Dosya bozuk olabilir veya desteklenmeyen bir kodlama kullanıyor olabilir.";
 "apple_music_subscription_check_failed" = "Apple Music çalma izni doğrulanamadı. Bağlantınızı kontrol edip tekrar deneyin.";
@@ -5097,6 +5118,9 @@
 "spoken_word_bookmarks_empty" = "Dinlerken geri dönmek istediğin yeri işaretlemek için yer imi düğmesine dokun.";
 "spoken_word_chapters_and_bookmarks" = "Bölümler ve yer imleri";
 "spoken_word_go_to_book" = "Kitaba Git";
+"spoken_word_book_intro" = "Kitap Hakkında";
+"spoken_word_book_intro_empty" = "Bu kitabın tanıtımı bulunamadı";
+"spoken_word_book_intro_empty_hint" = "Tanıtım, ses dosyasının yorum etiketine, M4B dosyalarında açıklama etiketine de yazılabilir. Bu cihazdaki bir klasörde duran kitaplar için kitabın klasörüne bir desc.txt dosyası da koyabilirsiniz.";
 "spoken_word_delete_bookmark" = "Yer imini sil";
 "spoken_word_continue" = "Devam et";
 "spoken_word_start" = "Başla";
@@ -5126,11 +5150,11 @@
 "minutes_value_format" = "%lld dk";
 "medley_title" = "Medley";
 "medley_start_queue" = "Sırayı medley olarak çal";
-"medley_play_queue_format" = "Medley olarak çal (%lld sn)";
+"medley_play_queue_format" = "Medley (%lld sn)";
 "medley_play_selection" = "Medley olarak çal";
 "medley_segment_length" = "Şarkı başına süre";
 "medley_settings_footer" = "Medley her şarkının nakaratını bulur — senkron şarkı sözü varsa en çok tekrarlanan dizelerden, yoksa sesi analiz ederek — hemen öncesinde yavaşça girer ve bitince yavaşça çıkar. Otomatik'te her parça nakaratı kadar sürer. Dinleme geçmişine ve scrobble'a sayılmaz.";
-"medley_continue_full" = "Bu şarkıyı tamamını dinle";
+"medley_continue_full" = "Tamamını Çal";
 "medley_continue_full_short" = "Tamamı";
 "medley_badge_format" = "Medley · her biri %lld sn";
 "medley_data_title" = "Mobil veri kullanılıyor";
@@ -5142,7 +5166,7 @@
 "medley_segment_automatic" = "Otomatik (nakaratın tamamı)";
 "medley_prefers_playback_range" = "Şarkının kendi aralığını tercih et";
 "medley_prefers_playback_range_hint" = "Bir şarkıda çalma aralığı açıksa medley nakaratı aramak yerine tam olarak o aralığı çalar.";
-"medley_play_queue_automatic" = "Medley olarak çal (nakaratlar)";
+"medley_play_queue_automatic" = "Medley (nakaratlar)";
 "medley_badge_automatic" = "Medley · nakaratlar";
 "smart_nudge_section" = "Dinlerken öneriler";
 "smart_nudge_enabled" = "Önerileri göster";
@@ -6475,7 +6499,8 @@
 "player_controls_bar_position %lld" = "Alt Sıra, %lld. düğme";
 "player_controls_bar_remove" = "Sıradan Kaldır";
 "player_controls_bar_add_footer" = "Başka bir yerde olan bir düğmeyi seçerseniz bu sıranın sonuna taşınır ve eski yeri boş kalır.";
-"player_controls_action_like" = "Beğen";
+"player_controls_action_like" = "Beğen";"player_menu_unlike" = "Beğeniyi Kaldır";
+
 "player_controls_action_lyrics" = "Sözler";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "Yalnızca arşivinizdeki şarkılar Beğenmedim olarak işaretlenebilir.";
@@ -6595,7 +6620,7 @@
 "player_menu_group_playback" = "Çalma ve Sözler";
 "player_menu_item_medley" = "Potpuri";
 "player_menu_item_lyrics_display" = "Söz Boyutu ve Çevirisi";
-"player_menu_item_immersive_face" = "Tam ekran: kapak/sözler";
+"player_menu_item_immersive_face" = "Tam Ekran: Kapak/Sözler";
 "player_lyrics_interlude_dots" = "Ara Bölüm Noktaları";
 "player_lyrics_interlude_dots_description" = "İlk satırdan önceki girişte ve uzun enstrümantal aralarda üç nokta belirir, sırayla yanar, sonraki satırdan hemen önce iki kez hafifçe atar ve sözlerle aynı tarafa hizalanır. Kelime kelime senkronize sözlerde daha kısa aralar da sayılır.";
 "player_lyrics_interlude_always" = "Noktaları Her Zaman Göster";
@@ -8086,7 +8111,7 @@
 "artwork_apply_to_songs_kept_local_format" = "Yeni kapak %d şarkının dosyalarına yazılamadı; yalnızca Primuse'da kayıtlı.";
 "server_playlist_reorder_read_only" = "Bu akıllı bir çalma listesi veya başka bir kullanıcıya ait, bu yüzden sunucu sırasının değiştirilmesine izin vermiyor.";
 "server_playlist_reorder_changed" = "Bu çalma listesi sunucuda az önce değişti. Artık en son hali gösteriliyor; lütfen yeniden sıralayın.";
-"transcript_reload_from_server" = "Metni sunucudan yeniden yükle";
+"transcript_reload_from_server" = "Metni Yeniden Yükle";
 "transcript_server_reload_success" = "Metin sunucudan yüklendi.";
 "transcript_server_reload_unchanged" = "Sunucudaki metin gösterilenle aynı.";
 "transcript_server_reload_unreadable" = "Sunucuda bir metin dosyası kayıtlı ancak okunamadı (boş, tanınmayan biçimde ya da 32 MB'tan büyük). Mevcut metin değişmedi.";
@@ -8752,3 +8777,36 @@
 "settings_dlna_path_effects_matched" = "Efektler · Hız Eşleşti";
 "settings_dlna_path_effects" = "Efekt Çıkışı";
 "settings_dlna_path_system_output" = "Sistem Çıkışı";
+"song_row_click_title" = "Şarkıya tıklama";
+"song_row_click_select" = "Seçer (çift tıklama çalar)";
+"song_row_click_play" = "Çalar";
+"song_row_click_hint" = "Seç olarak ayarlıyken ⌘-tıklama veya ⇧-tıklama ile birden çok şarkı seçebilirsiniz; işaretçiyi numaranın üzerine getirince oynat düğmesi görünür.";
+"playlist_quick_add_new" = "Yeni Çalma Listesi…";
+"playlist_quick_add_more" = "Diğer Çalma Listeleri…";
+"playlist_quick_added_format" = "“%@” listesine eklendi";
+"playlist_quick_add_failed_format" = "“%1$@” listesine eklenemedi: %2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "Mevcut Konum";
+"duo_posture_outer_portrait" = "Kapak Dikey";
+"duo_posture_outer_landscape" = "Kapak Yatay";
+"duo_posture_inner_landscape" = "Açık Yatay";
+"duo_posture_inner_portrait" = "Açık Dikey";
+"duo_posture_tabletop" = "Masa Üstü";
+
+"fps_hud_title" = "Kare Hızı Göstergesi";
+"fps_hud_toggle" = "Kare Hızı Göstergesini Göster";
+"fps_hud_footer" = "Ekranda küçük, yüzen bir panel açar. Büyük sayı, son bir saniyede ekrana gerçekten ulaşan yeni kare sayısıdır (yenileme hızından kaçırılan yenilemeler düşülür); altında son iki saniyede her yeni karenin ekranda ne kadar kaldığı, ardından son 10 saniyede iki tarafta kaçırılan yenileme sayısı gösterilir — “Ana”: uygulama kareyi geç teslim etti ya da ana iş parçacığı meşguldü; “Çizim”: sistem kareyi zamanında birleştiremedi (ağır bulanıklık, gölge ya da maske) — ve son bir saniyede ekranda en uzun kalan kare. Taşımak için sürükleyin. Açıkken her 10 saniyede bir günlüğe özet yazılır ve ekranda 100 ms ya da daha uzun kalan her kare anında kaydedilir; eklenmeleri için yazara gönderirken “Günlükler”i seçin. Gösterge açıkken ekran en yüksek yenileme hızında kalır, bu da biraz daha fazla pil kullanır.";
+"fps_hud_worst_format" = "En uzun %d ms";
+"fps_hud_main_format" = "Ana %d";
+"fps_hud_render_format" = "Çizim %d";
+"fps_hud_render_unavailable" = "Çizim –";
+
+"yearly_artwork_title" = "Müzikte Yıl İllüstrasyonları";
+"yearly_artwork_download_inline_format" = "İllüstrasyonları İndir (%@)";
+"yearly_artwork_remove" = "İllüstrasyonları Kaldır";
+"yearly_artwork_remove_confirm" = "Müzikte Yıl illüstrasyonları kaldırılsın mı?";
+"yearly_artwork_download_dev_build" = "Geliştirme sürümleri kaynak paketini App Store'dan indiremez. TestFlight veya App Store sürümünü kullanın.";
+
+"source_server_search_toggle" = "Sunucu Çevrimiçi Araması";
+"source_server_search_description" = "Yerel arşivde olmayan parçaları çalmak ve sunucudaki tam albümleri görüntülemek için Arama sekmesinden doğrudan bu sunucuda arama yapın.";

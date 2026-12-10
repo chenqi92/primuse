@@ -944,11 +944,11 @@ struct MacNowPlayingView: View {
                         decodeSize: coverSize
                     )
                     .frame(width: coverSize, height: coverSize * 0.96, alignment: frameAlignment)
-                    // 和手机上点封面一样,右栏翻到文字稿那一页。
+                    // 和手机上点封面一样:有声书弹简介,播客右栏翻到文字稿那一页。
                     .contentShape(Rectangle())
-                    .onTapGesture { contentsRequestedTab = .text }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint(Text("spoken_word_text_tab"))
+                    .modifier(SpokenWordBookIntroTap.player(player, fallback: { contentsRequestedTab = .text }, openBook: {
+                        if let bookID = player.currentBookID { NotificationCenter.default.post(name: .primuseDetailOpenSpokenWordBook, object: bookID) }
+                    }) { contentsRequestedTab = .text })
                 } else if let song = player.currentSong {
                     CachedArtworkView(
                         coverRef: song.coverArtFileName,
@@ -2751,8 +2751,7 @@ private struct MacNowPlayingMetadata: View {
 
     private var matchingAlbum: Album? {
         library.linkedAlbum(for: song)
-            // 曲库里一首都没有的 Apple Music 专辑按目录现拼一张。
-            ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: song)
+            ?? CatalogAlbumNavigation.fallbackCatalogAlbum(for: song, in: library)
     }
 
     private func trimmed(_ value: String?) -> String? {

@@ -897,7 +897,7 @@ struct ImmersiveSpectrumSkyline: View {
             var reflection = Path()
             for index in 0..<count {
                 let level = levels.isEmpty ? 0 : shapedLevel(at: index, outputCount: count, source: levels)
-                let height = max(width * 0.6, maxBarHeight * (0.06 + level * 0.94))
+                let height = max(width * 0.5, maxBarHeight * (0.02 + level * 0.98))
                 let x = CGFloat(index) * (width + gap)
                 skyline.addPath(Path(
                     roundedRect: CGRect(x: x, y: horizon - height, width: width, height: height),
@@ -949,8 +949,8 @@ struct ImmersiveSpectrumSkyline: View {
         let upper = min(lower + 1, source.count - 1)
         let fraction = position - CGFloat(lower)
         let value = source[lower] + (source[upper] - source[lower]) * fraction
-        let lifted = value * (0.92 + folded * 0.30)
-        return pow(min(max(lifted, 0), 1), 0.68)
+        let lifted = value * (0.96 + folded * 0.10)
+        return min(max(lifted, 0), 1)
     }
 }
 

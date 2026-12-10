@@ -96,4 +96,31 @@ struct CloudSchemaDeploymentPolicyTests {
         #expect(failure.userFacingMessage.contains("LibrarySnapshot"))
         #expect(failure != .cloudUploadFailed(detail: "LibrarySnapshot"))
     }
+
+    @Test("CloudKit quota exceeded is recognised directly and inside partial failures")
+    func detectsQuotaExceeded() {
+        let direct = NSError(
+            domain: domain,
+            code: CloudSchemaDeploymentPolicy.quotaExceededCode,
+            userInfo: [NSLocalizedDescriptionKey: "Error uploading asset: Quota exceeded"]
+        )
+        #expect(CloudSchemaDeploymentPolicy.isQuotaExceeded(in: direct))
+
+        let partial = NSError(
+            domain: domain,
+            code: 2,
+            userInfo: ["CKPartialErrors": ["library-snapshot": direct]]
+        )
+        #expect(CloudSchemaDeploymentPolicy.isQuotaExceeded(in: partial))
+
+        let wrongDomain = NSError(domain: NSURLErrorDomain, code: 25)
+        #expect(!CloudSchemaDeploymentPolicy.isQuotaExceeded(in: wrongDomain))
+
+        let otherCloudError = NSError(domain: domain, code: code)
+        #expect(!CloudSchemaDeploymentPolicy.isQuotaExceeded(in: otherCloudError))
+
+        let failure = AppleTVTransferFailure.cloudQuotaExceeded
+        #expect(failure.diagnosticCode == "TV-ICLOUD-QUOTA")
+        #expect(!failure.userFacingMessage.isEmpty)
+    }
 }

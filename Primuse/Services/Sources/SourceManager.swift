@@ -1637,10 +1637,19 @@ actor SourceConnectionRouter {
     ) async -> [Int] {
         // A private route inside its handshake cooldown already won TCP races
         // it could not follow through on — a VPN or proxy answers that
-        // handshake on the device itself. It stays only as the last resort.
+        // handshake on the device itself. Failed public/alternative routes also
+        // cool down briefly so sibling connectors can reach working routes/tunnels.
         let localBackedOff = await runtime.isLocalRouteRejected(for: sourceID)
+        var rejectedDirectBuilder: Set<Int> = []
+        for index in candidates.indices where !excluded.contains(index) {
+            let kind = candidates[index].kind
+            if await runtime.isDirectRouteRejected(kind, for: sourceID) {
+                rejectedDirectBuilder.insert(index)
+            }
+        }
+        let rejectedDirect = rejectedDirectBuilder
         func isBackedOff(_ index: Int) -> Bool {
-            localBackedOff && candidates[index].kind == .localAddress
+            (localBackedOff && candidates[index].kind == .localAddress) || rejectedDirect.contains(index)
         }
         let baseline = candidates.indices
             .filter { excluded.contains($0) == false }
@@ -1651,34 +1660,51 @@ actor SourceConnectionRouter {
                 return lhs < rhs
             }
         let probeable = baseline.filter {
-            candidates[$0].endpoint?.normalized.isUsable == true && !isBackedOff($0)
+            !candidates[$0].kind.skipsTCPReachabilityProbe
+                && candidates[$0].endpoint?.normalized.isUsable == true
+                && !isBackedOff($0)
         }
         if baseline.contains(where: { candidates[$0].kind.isAlternative }) {
             let routes = baseline.map { SourceConnectionCandidate(kind: candidates[$0].kind, endpoint: candidates[$0].endpoint) }
-            if let kind = await runtime.probeAdditionalRoutes(routes, for: sourceID, probe: endpointProbe),
-               let winner = baseline.first(where: { candidates[$0].kind == kind }) {
-                probeVerifiedIndex = winner
-                return [winner] + baseline.filter { $0 != winner }
-            }
-            return baseline
+            let winnerKind = await runtime.probeAdditionalRoutes(routes, for: sourceID, probe: endpointProbe)
+            let winner = winnerKind.flatMap { kind in baseline.first(where: { candidates[$0].kind == kind }) }
+            if let winner { probeVerifiedIndex = winner }
+            return SourceRouteFailoverPolicy.orderAfterDirectProbeRace(
+                baseline: baseline,
+                skipsProbe: { candidates[$0].kind.skipsTCPReachabilityProbe },
+                winner: winner,
+                probedIndices: Set(probeable)
+            )
         }
         if let backedOffIndex = baseline.first(where: isBackedOff) {
             guard !probeable.isEmpty, !Task.isCancelled else { return baseline }
             if let winner = await firstReachableCandidate(among: probeable, minimumTargets: 1) {
+                probeVerifiedIndex = winner
                 return [winner] + baseline.filter { $0 != winner }
             }
-            // Nothing else answers either (at home without NAT hairpinning, for
-            // example). Then the private route is still the best bet.
             let unprobeable = baseline.filter {
-                $0 != backedOffIndex && candidates[$0].endpoint?.normalized.isUsable != true
+                $0 != backedOffIndex && candidates[$0].kind.skipsTCPReachabilityProbe
             }
-            guard unprobeable.isEmpty, !Task.isCancelled else { return baseline }
+            if !unprobeable.isEmpty {
+                return SourceRouteFailoverPolicy.orderAfterDirectProbeRace(
+                    baseline: baseline,
+                    skipsProbe: { candidates[$0].kind.skipsTCPReachabilityProbe },
+                    winner: nil,
+                    probedIndices: Set(probeable)
+                )
+            }
+            guard !Task.isCancelled else { return baseline }
             return [backedOffIndex] + baseline.filter { $0 != backedOffIndex }
         }
         guard probeable.count > 1, !Task.isCancelled else { return baseline }
-        guard let winner = await firstReachableCandidate(among: probeable) else { return baseline }
-        probeVerifiedIndex = winner
-        return [winner] + baseline.filter { $0 != winner }
+        let winner = await firstReachableCandidate(among: probeable)
+        if let winner { probeVerifiedIndex = winner }
+        return SourceRouteFailoverPolicy.orderAfterDirectProbeRace(
+            baseline: baseline,
+            skipsProbe: { candidates[$0].kind.skipsTCPReachabilityProbe },
+            winner: winner,
+            probedIndices: Set(probeable)
+        )
     }
 
     /// A TCP probe carries no credentials and no service side effects, so racing
@@ -1719,7 +1745,9 @@ actor SourceConnectionRouter {
         let candidate = candidates[index]
         let provenReachable = probeVerifiedIndex == index
         probeVerifiedIndex = nil
-        if candidate.kind == .localAddress, let endpoint = candidate.endpoint, !provenReachable {
+        if !candidate.kind.skipsTCPReachabilityProbe,
+           (candidate.kind == .localAddress || candidates.count > 1),
+           let endpoint = candidate.endpoint, !provenReachable {
             let revision = selectionRevision
             let generation = await runtime.routeGeneration()
             do {
@@ -1766,19 +1794,12 @@ actor SourceConnectionRouter {
     }
 
     /// Decides whether a failed handshake may move on to the next candidate.
-    ///
-    /// A handshake is not a business operation, so trying another route cannot
-    /// replay anything. A private route that stalled, dropped or failed TLS
-    /// while an alternative exists moves on whatever a TCP probe says — a VPN
-    /// or proxy in TUN mode completes that probe on the device itself — and
-    /// its cooldown is recorded in the shared runtime so the playback, scan
-    /// and write-back connectors all skip it. Authentication, trust decisions
-    /// and cancellation still end the attempt.
+    /// Stalled or colliding unproven private routes record shared runtime cooldown and fail over;
+    /// trust decisions, explicit cancellation and unanchored auth failures still end the attempt.
     private func prepareConnectionFallback(after error: Error, at index: Int) async throws {
         try Task.checkCancellation()
         let candidate = candidates[index]
         let hasAlternative = candidates.indices.contains { $0 != index }
-        // The deadline path recorded its cooldown and disconnected already.
         if error is HandshakeDeadlineExceeded { return }
         if let probeFailure = error as? EndpointProbeFailure {
             let underlying = probeFailure.underlying
@@ -1794,13 +1815,16 @@ actor SourceConnectionRouter {
             await recordNetworkFailure(of: candidate.kind, error: underlying)
             return
         }
+        let httpStatusCode = (error as? RemoteMediaHTTPError)?.statusCode ?? (error as? HTTPResponseFailure)?.statusCode
+        let isConnectionFailed: Bool = if case .connectionFailed = error as? SourceError { true } else { false }
         if candidate.kind == .localAddress, hasAlternative {
-            if isStalledHandshake(error) {
+            let hasAnchoredTunnel = await runtime.activeKind(for: sourceID) != .localAddress && candidates.contains(where: { $0.kind == .palveniConnect })
+            let isLocalAuthOrPathCollision = switch error as? SourceError { case .pathNotFound: true; case .authenticationFailed: hasAnchoredTunnel; default: false }
+            if isStalledHandshake(error) || isConnectionFailed || isLocalAuthOrPathCollision
+                || SourceRouteFailoverPolicy.isUnverifiedLocalServiceMismatch(error, httpStatusCode: httpStatusCode, hasAnchoredTunnelRoute: hasAnchoredTunnel) {
                 await noteLocalHandshakeStall(at: index, error: error)
                 return
             }
-            // Another caller's handshake deadline tears down a login this
-            // caller had joined; that cancellation is its verdict, not ours.
             let nsError = error as NSError
             if error is CancellationError
                 || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled),
@@ -1808,14 +1832,21 @@ actor SourceConnectionRouter {
                 return
             }
         }
-        guard isTransportFailure(error) else { throw error }
+        let canFailOverDirectHandshake = hasAlternative
+            && !candidate.kind.skipsTCPReachabilityProbe
+            && SourceRouteFailoverPolicy.isHandshakeFailoverError(
+                isCancelled: Task.isCancelled,
+                isTransportFailure: isTransportFailure(error),
+                isStalledHandshake: isStalledHandshake(error),
+                httpStatusCode: httpStatusCode,
+                isConnectionFailed: isConnectionFailed
+            )
+        guard isTransportFailure(error) || canFailOverDirectHandshake else { throw error }
         try Task.checkCancellation()
         await connector(at: index).disconnect()
         if hasAlternative {
             let failure = error as NSError
             plog("Source route handshake failed; trying next route source=\(sourceID.prefix(8)) kind=\(candidate.kind.rawValue) error=\(failure.domain)/\(failure.code)")
-            // Remote routes: only forget this route as the active one. Their
-            // ordering is not throttled by a cooldown.
             await runtime.recordFailure(of: candidate.kind, for: sourceID, reason: SourceRouteFailureReason.classify(error))
             if candidate.kind == .localAddress { noteLocalProjectionRejected() }
         }
@@ -1952,6 +1983,20 @@ actor SourceConnectionRouter {
             let failure = error as NSError
             plog("Source local route stalled; using alternative route source=\(sourceID.prefix(8)) error=\(failure.domain)/\(failure.code) backoff=\(Int(interval))s")
             return true
+        }
+        if !Task.isCancelled,
+           candidates.indices.contains(where: { $0 != index }),
+           candidates[index].kind == .publicAddress || candidates[index].kind.isAlternative {
+            let httpStatusCode = (error as? RemoteMediaHTTPError)?.statusCode
+                ?? (error as? HTTPResponseFailure)?.statusCode
+            if let httpStatusCode,
+               SourceRouteFailoverPolicy.isGatewayOrOriginFailure(statusCode: httpStatusCode) {
+                return true
+            }
+            let nsError = error as NSError
+            if nsError.domain == NSURLErrorDomain, nsError.code == URLError.Code.secureConnectionFailed.rawValue {
+                return true
+            }
         }
         return await canFailOver(after: error, at: index)
     }
@@ -3368,7 +3413,7 @@ struct RoutedSynologyAudioStationConnector: RoutedConnectorProxy, RefreshingMeta
     }
 }
 
-struct RoutedMediaServerConnector: RoutedConnectorProxy, RefreshingMetadataSongConnector,
+struct RoutedMediaServerConnector: RoutedConnectorProxy, NetworkAdaptiveTranscodingConnector, RefreshingMetadataSongConnector,
     MediaServerWritebackConnector, ServerLyricsConnector, ServerPlaylistConnector, ServerPlaylistDescriptionConnector, ServerPlaylistCreatingConnector,
     ServerFavoriteConnector, IncrementalSongCatalogConnector,
     ServerRadioConnector, ServerRadioStreamResolvingConnector, ServerListeningStatsConnector,
@@ -3752,6 +3797,8 @@ final class SourceManager {
     @ObservationIgnored var prepareFileRenameHandler: ((String) async throws -> Void)?
     @ObservationIgnored var prepareFileRenamePlayback: ((Song) throws -> ((Song) -> Void))?
     @ObservationIgnored var automaticOfflineDownloadRemovedHandler: ((String) -> Void)?
+    /// 这个源此刻有扫描在跑(应用层接上)。自适应线路重探不碰它: 重探会换掉扫描正在用的连接, 在途请求跟着被取消。
+    @ObservationIgnored var catalogScanIsActive: ((String) -> Bool)?
     // crash-pattern: allow library-array-property bounded by user-pinned offline playlist songs
     @ObservationIgnored private var automaticPlaylistPinnedSongsByID: [String: Song] = [:]
     private var backgroundAudioCacheTasks: [String: BackgroundAudioCacheTaskRecord] = [:]
@@ -3869,7 +3916,7 @@ final class SourceManager {
     ///
     /// `control` 是这份下载自己的中断句柄: `Task.value` 的等待不响应取消,
     /// 光取消 Task 也不保证立刻断开 URLSession, 要靠它 `invalidateAndCancel`。
-    private var adaptiveTranscodeMaterialization: (
+    var adaptiveTranscodeMaterialization: (
         name: String,
         task: Task<URL?, Never>,
         control: StreamingDownloadSessionControl
@@ -3877,7 +3924,8 @@ final class SourceManager {
 
     /// 最近一次交出去的转码产物 —— 正在播的那首就是它。清理时一并保护,
     /// 不依赖文件系统的 access time(有的卷是 noatime 挂载的)。
-    private var lastServedAdaptiveTranscodeName: String?
+    var lastServedAdaptiveTranscodeName: String?
+    @ObservationIgnored var rejectedAdaptiveTranscodeKeys: [String] = []
 
     /// 正在下载时的进度;nil 表示没在下。
     private(set) var companionAssetProgress: CompanionAssetProgress?
@@ -5749,304 +5797,12 @@ extension SourceManager {
     /// 能按「用户设置 + 当前网络」改变取流音质的来源类型。
     ///
     /// Subsonic 系与 Emby / Jellyfin / Plex 的服务端音频转码端点。
-    private nonisolated static func supportsAdaptiveTranscoding(_ type: MusicSourceType) -> Bool {
+    nonisolated static func supportsAdaptiveTranscoding(_ type: MusicSourceType) -> Bool {
         type.isSubsonicFamily || type == .jellyfin || type == .emby || type == .plex
     }
 
     /// 这首歌这次该怎么取流。
     ///
-    /// 只对支持服务端转码的来源返回非 `.original`。所有判定条件都在
-    /// `AdaptiveStreamQualityPolicy` 这个纯函数里, 取流路由与 URL 拼装
-    /// 共用同一个结论, 不会各算各的。
-    func transcodePlan(for song: Song, source: MusicSource) -> SourceTranscodePlan {
-        guard Self.supportsAdaptiveTranscoding(source.type) else { return .original }
-        // 媒体服务器的取流地址必须能直接交给播放层。多路由 / 备用 TLS 身份 /
-        // 明文或自签端点的源要留在连接器里取流, 那种情况下 `streamingURL`
-        // 会返回 nil —— 与其让计划和现实打架(最后退化成整份下载原文件),
-        // 不如在这里就保持原始音质。
-        if source.type.isMediaServer, requiresConnectorBackedHTTPTransport(for: source) {
-            return .original
-        }
-        let settings = PlaybackSettings.load()
-        let format = settings.streamTranscodeFormat
-        // 本地解不了的格式(WMA)必须由服务端转码, 与用户的音质设置无关。
-        // 让它走和「按网络转码」同一条链路: 独立的转码目录、安装前校验、
-        // 下完可拖动、提前准备下一首。
-        //
-        // 这一条不能交给下面的策略函数 —— 它会因为 `requiresCompleteLocalFile`
-        // 把 WMA 判成 `.original`。整轨 CUE 分轨除外: 每条分轨都会各转一份
-        // 整专辑, 放大倍数比它解决的问题更糟, 那种组合保持原样。
-        if source.type.isSubsonicFamily,
-           SubsonicSource.requiresServerTranscode(song.fileFormat),
-           !song.isCueTrack {
-            return .transcode(bitRateKbps: SubsonicSource.transcodeBitRate, format: format)
-        }
-        // 两项都是默认的 `.original` 时策略第一步就返回, 下面的判断都走不到。
-        guard settings.wifiStreamQuality != .original
-                || settings.cellularStreamQuality != .original else {
-            return .original
-        }
-        let monitor = NetworkMonitor.shared
-        return AdaptiveStreamQualityPolicy.plan(
-            wifiPreference: settings.wifiStreamQuality,
-            cellularPreference: settings.cellularStreamQuality,
-            isExpensive: monitor.isExpensive,
-            isConstrained: monitor.isConstrained,
-            underlyingCellularOnly: monitor.routePathCondition.underlyingCellularOnly,
-            formatIsLossless: song.codecFormat.isLossless,
-            formatRequiresCompleteLocalFile: (song.isDiscImageTrack || FileFormatRouter.requiresCompleteLocalFile(song.fileFormat)),
-            isCueTrack: song.isCueTrack,
-            sourceBitRateKbps: song.bitRate,
-            fileSize: song.fileSize,
-            duration: song.duration,
-            transcodeFormat: format
-        )
-    }
-
-    static func isCellularStreamQualityActive() -> Bool {
-        let monitor = NetworkMonitor.shared
-        return monitor.isExpensive
-            || monitor.isConstrained
-            || monitor.routePathCondition.underlyingCellularOnly
-    }
-
-    func supportsUserAdaptiveStreamQuality(for song: Song, source: MusicSource) -> Bool {
-        guard Self.supportsAdaptiveTranscoding(source.type) else { return false }
-        if source.type.isMediaServer, requiresConnectorBackedHTTPTransport(for: source) {
-            return false
-        }
-        if source.type.isSubsonicFamily,
-           SubsonicSource.requiresServerTranscode(song.fileFormat) {
-            return false
-        }
-        guard song.duration.isFinite, song.duration > 0,
-              !song.isCueTrack,
-              !song.isDiscImageTrack,
-              !FileFormatRouter.requiresCompleteLocalFile(song.fileFormat) else {
-            return false
-        }
-        return true
-    }
-
-    func transcodePlan(for song: Song) async -> SourceTranscodePlan {
-        guard let source = (try? await sourcesProvider())?
-            .first(where: { $0.id == song.sourceID && !$0.isDeleted }) else {
-            return .original
-        }
-        return transcodePlan(for: song, source: source)
-    }
-
-    /// 服务端转码产物的落盘位置。
-    ///
-    /// **绝不是** `cacheURL(for:)` —— 那是原文件的持久缓存。转码产物是一次性的
-    /// 临时件, 放在 Caches 下自己的目录里, 不进缓存索引、不参与用户配置的
-    /// 音频缓存额度, 只受本目录自己的上限约束。
-    nonisolated static func adaptiveTranscodeDirectoryURL() -> URL {
-        FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
-            .appendingPathComponent(
-                AdaptiveStreamQualityPolicy.transcodeCacheDirectoryName,
-                isDirectory: true
-            )
-    }
-
-    func adaptiveTranscodeFileURL(for song: Song, bitRateKbps: Int, format: StreamTranscodeFormat = .mp3) -> URL {
-        let directory = Self.adaptiveTranscodeDirectoryURL()
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory.appendingPathComponent(
-            AdaptiveStreamQualityPolicy.transcodeFileName(
-                songID: song.id,
-                bitRateKbps: bitRateKbps,
-                format: format
-            )
-        )
-    }
-
-    /// 已经完整落盘的转码产物。`StreamingDownloadDecoder` 只在整段下载
-    /// 结束后才原子安装到这个路径, 所以「文件存在」即「完整」。
-    func completedAdaptiveTranscodeURL(for song: Song, bitRateKbps: Int, format: StreamTranscodeFormat = .mp3) -> URL? {
-        let url = Self.adaptiveTranscodeFileURL(song: song, bitRateKbps: bitRateKbps, format: format)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
-    }
-
-    private nonisolated static func adaptiveTranscodeFileURL(song: Song, bitRateKbps: Int, format: StreamTranscodeFormat = .mp3) -> URL {
-        adaptiveTranscodeDirectoryURL().appendingPathComponent(
-            AdaptiveStreamQualityPolicy.transcodeFileName(
-                songID: song.id,
-                bitRateKbps: bitRateKbps,
-                format: format
-            )
-        )
-    }
-
-    /// 正在物化的那份转码产物的文件名, 清理时要保护它。
-    private var inFlightAdaptiveTranscodeName: String? {
-        adaptiveTranscodeMaterialization?.name
-    }
-
-    /// 取一份完整的转码产物 —— 已经在盘上就直接返回, 否则下载+校验+原子安装。
-    ///
-    /// 预取与播放共用这一个入口, 因此两条路不可能同时写同一个文件:
-    /// 播放撞上在途预取时会 join 它, 而不是另起一份下载。
-    func materializeAdaptiveTranscode(
-        song: Song,
-        bitRateKbps: Int,
-        streamURL: URL,
-        sourceStreamEpoch: UInt64
-    ) async -> URL? {
-        let format = AdaptiveStreamQualityPolicy.plan(fromResolvedURL: streamURL).transcodedFormat ?? .mp3
-        let destination = adaptiveTranscodeFileURL(for: song, bitRateKbps: bitRateKbps, format: format)
-        let name = destination.lastPathComponent
-        if FileManager.default.fileExists(atPath: destination.path) {
-            lastServedAdaptiveTranscodeName = name
-            return destination
-        }
-        if let existing = adaptiveTranscodeMaterialization {
-            if existing.name == name {
-                return await existing.task.value
-            }
-            // 换歌了: 上一份预取没人要, 取消它腾出带宽。
-            existing.control.cancel()
-            existing.task.cancel()
-        }
-        // 先把目录压回上限, 保护即将写入的这一份。
-        pruneAdaptiveTranscodeCache(alsoKeeping: [name])
-        let maximumBytes = AdaptiveStreamQualityPolicy.maximumTranscodedTransferBytes(
-            bitRateKbps: bitRateKbps,
-            duration: song.duration
-        )
-        let sourceID = song.sourceID
-        let control = StreamingDownloadSessionControl()
-        let task = Task<URL?, Never> {
-            do {
-                return try await StreamingDownloadDecoder.materializeCompleteFile(
-                    from: streamURL,
-                    to: destination,
-                    maximumDownloadBytes: Int(clamping: maximumBytes),
-                    sourceID: sourceID,
-                    streamEpoch: sourceStreamEpoch,
-                    control: control
-                )
-            } catch {
-                if !(error is CancellationError) {
-                    plog("⚠️ Transcode materialization failed for '\(song.title)': \(error.localizedDescription)")
-                }
-                return nil
-            }
-        }
-        adaptiveTranscodeMaterialization = (name, task, control)
-        let result = await task.value
-        if adaptiveTranscodeMaterialization?.name == name {
-            adaptiveTranscodeMaterialization = nil
-        }
-        if result != nil {
-            lastServedAdaptiveTranscodeName = name
-        }
-        return result
-    }
-
-    /// 播放方放弃等待(切歌 / 停止)时调用, 立刻中断那份已经没人要的下载。
-    ///
-    /// 不中断的话, 播放器开下一首之前要等上一首的解码任务退役, 而那个任务正卡在
-    /// 对这份下载的等待上 —— 转码文件还没下完时连按下一首, 每一下都会被上一首
-    /// 剩余的下载时间拖住。只认播放方: 预取一侧被取消不会走到这里, 所以不会把
-    /// 播放正在等的下载一起砍掉。
-    func cancelAdaptiveTranscodeMaterialization(named name: String) {
-        guard let existing = adaptiveTranscodeMaterialization, existing.name == name else { return }
-        existing.control.cancel()
-        existing.task.cancel()
-    }
-
-    /// 这首歌在这个码率下的转码产物文件名 —— 也是在途物化的识别键。
-    func adaptiveTranscodeFileName(for song: Song, bitRateKbps: Int, format: StreamTranscodeFormat = .mp3) -> String {
-        AdaptiveStreamQualityPolicy.transcodeFileName(songID: song.id, bitRateKbps: bitRateKbps, format: format)
-    }
-
-    /// 队列预取: 解析出 adaptive 地址后走同一个单飞物化入口。
-    private func prefetchAdaptiveTranscode(
-        song: Song,
-        source: MusicSource,
-        bitRateKbps: Int,
-        format: StreamTranscodeFormat
-    ) async {
-        let destination = adaptiveTranscodeFileURL(for: song, bitRateKbps: bitRateKbps, format: format)
-        guard !FileManager.default.fileExists(atPath: destination.path) else { return }
-        guard !(await playbackSourceEndpointsAreUnavailable(for: source)) else { return }
-        let conn = connector(for: source)
-        guard let adaptive = conn as? any NetworkAdaptiveTranscodingConnector else { return }
-        do {
-            try Task.checkCancellation()
-            try await conn.connect()
-            let streamEpoch = CloudPlaybackSource.streamEpochTicket(sourceID: source.id)
-            guard let streamURL = try await adaptive.streamingURL(
-                for: song.filePath,
-                transcode: .transcode(bitRateKbps: bitRateKbps, format: format)
-            ) else { return }
-            try Task.checkCancellation()
-            plog("⏩ Transcode prefetch: '\(song.title)' @\(bitRateKbps)kbps")
-            _ = await materializeAdaptiveTranscode(
-                song: song,
-                bitRateKbps: bitRateKbps,
-                streamURL: streamURL,
-                sourceStreamEpoch: streamEpoch
-            )
-        } catch {
-            if !(error is CancellationError) {
-                plog("⚠️ Transcode prefetch failed for '\(song.title)': \(error.localizedDescription)")
-            }
-        }
-    }
-
-    /// 清理转码目录, 同时保护正在物化的那一份。
-    func pruneAdaptiveTranscodeCache(alsoKeeping names: Set<String>) {
-        var protectedNames = names
-        if let inFlight = inFlightAdaptiveTranscodeName {
-            protectedNames.insert(inFlight)
-        }
-        if let lastServed = lastServedAdaptiveTranscodeName {
-            protectedNames.insert(lastServed)
-        }
-        let keeping = protectedNames
-        Task.detached(priority: .utility) {
-            Self.pruneAdaptiveTranscodeCache(keeping: keeping)
-        }
-    }
-
-    /// 把转码目录压回容量上限。开始写一份新的转码产物之前调用,
-    /// 正在播的与正在物化的那两份由 `keeping` 保护。因为是先清后写,
-    /// 目录最多临时超出一首歌的体积。
-    nonisolated static func pruneAdaptiveTranscodeCache(keeping protectedNames: Set<String> = []) {
-        let directory = adaptiveTranscodeDirectoryURL()
-        let manager = FileManager.default
-        guard let entries = try? manager.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.fileSizeKey, .contentAccessDateKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
-        var records: [AdaptiveTranscodeFileRecord] = []
-        records.reserveCapacity(entries.count)
-        for entry in entries {
-            let values = try? entry.resourceValues(
-                forKeys: [.fileSizeKey, .contentAccessDateKey, .contentModificationDateKey]
-            )
-            let byteCount = Int64(values?.fileSize ?? 0)
-            let accessed = values?.contentAccessDate
-                ?? values?.contentModificationDate
-                ?? Date(timeIntervalSince1970: 0)
-            records.append(
-                AdaptiveTranscodeFileRecord(
-                    name: entry.lastPathComponent,
-                    byteCount: byteCount,
-                    lastAccessedAt: accessed
-                )
-            )
-        }
-        let victims = AdaptiveStreamQualityPolicy.filesToEvict(records, keeping: protectedNames)
-        for victim in victims {
-            try? manager.removeItem(at: directory.appendingPathComponent(victim))
-        }
-    }
-
     enum ResolvedSTRMTarget: Sendable {
         case remote(URL)
         case sourcePath(String)
@@ -14265,7 +14021,8 @@ extension SourceManager {
                 await prewarmCloudSong(song: song, connector: conn)
             case .completeFile:
                 // 只做稀疏种子的清扫 (启动预热) 不允许升级成整曲下载。
-                guard !rangePrewarmOnly else { return }
+                guard !rangePrewarmOnly,
+                      canAutomaticallyMaterializeOriginalCache(for: song, source: source, connector: conn) else { return }
                 setBackgroundAudioCachePhase(
                     .completeFile(prefersCompleteFile ? .medley : .original),
                     songID: song.id,
@@ -14410,6 +14167,7 @@ extension SourceManager {
                     try await fetcher.fetch(offset: offset, length: length)
                 }
             case .completeFile:
+                guard canAutomaticallyMaterializeOriginalCache(for: song, source: source, connector: conn) else { return }
                 setBackgroundAudioCachePhase(
                     .completeFile(prefersCompleteFile ? .medley : .original),
                     songID: song.id,
@@ -15684,7 +15442,7 @@ extension SourceManager {
             prefetchAhead: prefetchAhead,
             allowsTrailingFill: allowsTrailingFill,
             sequentialFetch: sequentialFetch,
-            readAheadSuspended: readAheadSuspended
+            readAheadSuspended: readAheadSuspended, startupChunkBytes: CloudStartupChunkPolicy.startupChunkBytes
         )
         // A session opened ahead of playback is refused when playback has
         // meanwhile opened the song itself; the lease is that session's now.
@@ -16522,9 +16280,12 @@ extension SourceManager {
         plan: SourceTranscodePlan,
         connector: any MusicSourceConnector
     ) -> Bool {
-        guard source.type.isSubsonicFamily,
+        guard (source.type.isSubsonicFamily || source.type.isMediaServer),
               connector is any NetworkAdaptiveTranscodingConnector,
               source.routesThroughConnector else { return false }
+        if source.type.isMediaServer, requiresConnectorBackedHTTPTransportForTranscoding(for: source) {
+            return false
+        }
         let activeRouteUsesAlternateTLSIdentity: Bool? = activeConnectionRoutes[source.id]
             .flatMap { kind in source.connectionCandidates.first { $0.kind == kind } }
             .map { source.routeUsesAlternateTLSIdentity($0) }

@@ -27,17 +27,18 @@ struct SendToTVSheet: View {
     @State private var transferProgress: LANTransferProgress?
     /// 局域网直传停下的那一步。分段直传时之前的步骤已在 Apple TV 上落盘,从这里接着发。
     @State private var failedStage: LANTransferStage?
-    /// 扫码直传时连同刮削、歌词 API 服务、智能功能等设置一起发,随第一步到达。
-    @State private var includeSettings = true
+    /// 扫码直传勾选要发送的模块(音乐源与登录信息、曲库、封面、设置)。
+    @State private var selection = LANTransferSelection()
     /// 曲库超出整库发送的上限、只发了音乐源时的曲库歌曲数;Apple TV 会自己扫描音乐源。
     @State private var sourcesOnlySongCount: Int?
 
     /// 局域网直传不依赖 iCloud;仅旧的 iCloud 上传模式才需要开关开启。
     private var blocked: Bool { lanTarget == nil && !iCloudSyncEnabled }
 
-    /// 这次发送会不会带设置:旧版 Apple TV 的二维码不声明能收设置,只发音乐源、曲库与封面。
-    private var sendsSettings: Bool {
-        includeSettings && lanTarget?.supportsSettingsTransfer == true
+    private var canSend: Bool {
+        if sending || blocked { return false }
+        guard let lanTarget else { return true }
+        return selection.hasAnySelected(for: lanTarget)
     }
 
     @ViewBuilder
@@ -65,9 +66,11 @@ struct SendToTVSheet: View {
     /// 分段直传的 Apple TV 能从中断处接着收;旧版 TV 只能整包重发。配对已失效(403、链接无效)
     /// 时接着发也只会再被拒,要重新扫码;曲库超过整库发送的上限时接着发也过不去。
     private var canResume: Bool {
-        guard lanTarget?.supportsStagedTransfer == true, let failedStage, failedStage > .sources else {
+        guard let lanTarget, lanTarget.supportsStagedTransfer, let failedStage else {
             return false
         }
+        let effective = selection.effective(for: lanTarget)
+        guard failedStage > effective.firstStage else { return false }
         switch failure {
         case .tvRejected(statusCode: 403), .invalidPairingLink, .libraryTooLarge:
             return false
@@ -81,16 +84,26 @@ struct SendToTVSheet: View {
     }
 
     private var transferSteps: [SendToTVStep] {
-        guard lanTarget?.supportsStagedTransfer == true else {
+        guard let lanTarget, lanTarget.supportsStagedTransfer else {
             return [SendToTVStep(stage: .library, title: PMString("send_to_tv_step_everything"))]
         }
-        return [
-            SendToTVStep(stage: .sources, title: PMString(
-                sendsSettings ? "ext.lanSettings.stepSourcesAndSettings" : "send_to_tv_step_sources"
-            )),
-            SendToTVStep(stage: .library, title: PMString("send_to_tv_step_library")),
-            SendToTVStep(stage: .artwork, title: PMString("send_to_tv_step_artwork")),
-        ]
+        let effective = selection.effective(for: lanTarget)
+        var steps: [SendToTVStep] = []
+        if effective.sources {
+            steps.append(SendToTVStep(stage: .sources, title: PMString(
+                effective.settings ? "ext.lanSettings.stepSourcesAndSettings" : "send_to_tv_step_sources"
+            )))
+        }
+        if effective.library {
+            steps.append(SendToTVStep(stage: .library, title: PMString("send_to_tv_step_library")))
+        }
+        if effective.artwork {
+            steps.append(SendToTVStep(stage: .artwork, title: PMString("send_to_tv_step_artwork")))
+        }
+        if !effective.sources, effective.settings {
+            steps.append(SendToTVStep(stage: .finish, title: PMString("send_to_tv_step_settings")))
+        }
+        return steps
     }
 
     private func stepState(for stage: LANTransferStage) -> SendToTVStepState {
@@ -159,7 +172,7 @@ struct SendToTVSheet: View {
                 }
 
                 if let lanTarget {
-                    settingsOption(for: lanTarget)
+                    transferSelectionView(for: lanTarget)
                 }
 
                 if showsTransferSteps {
@@ -211,7 +224,7 @@ struct SendToTVSheet: View {
                 .buttonStyle(.borderedProminent)
                 .prominentLabelOnAccent()
                 .controlSize(.large)
-                .disabled(sending || blocked)
+                .disabled(!canSend)
 
                 if result == true, let sourcesOnlySongCount {
                     Label(PMString("send_to_tv_sources_only_note", sourcesOnlySongCount), systemImage: "info.circle")
@@ -270,17 +283,41 @@ struct SendToTVSheet: View {
             }
     }
 
-    /// 能收设置的 Apple TV 给一个开关;旧版 TV 只说明这次不含设置。
+    /// 分段直传(`v >= 2`)可按模块独立勾选;旧整包 TV 只说明不含设置。
     @ViewBuilder
-    private func settingsOption(for target: LANPairLink) -> some View {
-        if target.supportsSettingsTransfer {
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(PMString("ext.lanSettings.toggle"), isOn: $includeSettings)
-                    .disabled(sending)
-                Text(PMString("ext.lanSettings.toggleFooter"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+    private func transferSelectionView(for target: LANPairLink) -> some View {
+        if target.supportsStagedTransfer {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(isOn: selectionBinding(\.sources)) {
+                        Label(PMString("send_to_tv_step_sources"), systemImage: "externaldrive.connected.to.line.below")
+                    }
+                    Divider()
+                    Toggle(isOn: selectionBinding(\.library)) {
+                        Label(PMString("send_to_tv_step_library"), systemImage: "music.note.list")
+                    }
+                    Divider()
+                    Toggle(isOn: selectionBinding(\.artwork)) {
+                        Label(PMString("send_to_tv_step_artwork"), systemImage: "photo.on.rectangle")
+                    }
+                    if target.supportsSettingsTransfer {
+                        Divider()
+                        Toggle(isOn: settingsBinding(for: target)) {
+                            Label(PMString("send_to_tv_step_settings"), systemImage: "slider.horizontal.3")
+                        }
+                        .disabled(!target.supportsStandaloneSettingsTransfer && !selection.sources)
+                    }
+                }
+                .disabled(sending)
+                .padding(16)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                if !target.supportsSettingsTransfer {
+                    Label(PMString("ext.lanSettings.tvTooOld"), systemImage: "info.circle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
@@ -289,6 +326,36 @@ struct SendToTVSheet: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
+    }
+
+    private func selectionBinding(_ keyPath: WritableKeyPath<LANTransferSelection, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { selection[keyPath: keyPath] },
+            set: { newValue in
+                guard selection[keyPath: keyPath] != newValue else { return }
+                selection[keyPath: keyPath] = newValue
+                resetPendingTransferState()
+            }
+        )
+    }
+
+    private func settingsBinding(for target: LANPairLink) -> Binding<Bool> {
+        Binding(
+            get: { selection.effective(for: target).settings },
+            set: { newValue in
+                guard selection.settings != newValue else { return }
+                selection.settings = newValue
+                resetPendingTransferState()
+            }
+        )
+    }
+
+    private func resetPendingTransferState() {
+        guard !sending else { return }
+        result = nil
+        failure = nil
+        failedStage = nil
+        sourcesOnlySongCount = nil
     }
 
     #if os(macOS)
@@ -302,27 +369,33 @@ struct SendToTVSheet: View {
     #endif
 
     private func send() {
-        guard !sending else { return }
+        guard canSend else { return }
         sending = true
         result = nil
         failure = nil
         sourcesOnlySongCount = nil
         let previousFailedStage = failedStage
-        let resumeStage: LANTransferStage = canResume ? (previousFailedStage ?? .sources) : .sources
-        let withSettings = sendsSettings
+        let chosenSelection = selection
+        let effectiveSelection = lanTarget.map { chosenSelection.effective(for: $0) } ?? chosenSelection
+        let resumeStage: LANTransferStage = canResume
+            ? (previousFailedStage ?? effectiveSelection.firstStage)
+            : effectiveSelection.firstStage
+        let needsSnapshot = lanTarget.map { chosenSelection.requiresLibrarySnapshot(for: $0) } ?? true
         failedStage = nil
         transferProgress = nil
         Task {
-            // 等待原子落盘完成，避免首次安装/重装后的发送读取不到快照。
-            switch await musicLibrary.persistNowAndWait() {
-            case .success:
-                break
-            case .failure(let persistenceFailure):
-                sending = false
-                result = false
-                failure = persistenceFailure
-                failedStage = previousFailedStage
-                return
+            if needsSnapshot {
+                // 等待原子落盘完成，避免首次安装/重装后的发送读取不到快照。
+                switch await musicLibrary.persistNowAndWait() {
+                case .success:
+                    break
+                case .failure(let persistenceFailure):
+                    sending = false
+                    result = false
+                    failure = persistenceFailure
+                    failedStage = previousFailedStage
+                    return
+                }
             }
             guard let target = lanTarget else {
                 finish(await LibrarySnapshotSync.shared.uploadNowResult(), failedAt: nil)
@@ -339,7 +412,7 @@ struct SendToTVSheet: View {
                 let outcome = await LibrarySnapshotSync.shared.sendToTVOverLANStaged(
                     target,
                     startingAt: resumeStage,
-                    includeSettings: withSettings
+                    selection: chosenSelection
                 ) { continuation.yield($0) }
                 continuation.finish()
                 await observer.value
@@ -355,7 +428,7 @@ struct SendToTVSheet: View {
             } else {
                 let outcome = await LibrarySnapshotSync.shared.sendToTVOverLANResult(
                     target,
-                    includeSettings: withSettings
+                    includeSettings: effectiveSelection.settings
                 ) {
                     continuation.yield($0)
                 }

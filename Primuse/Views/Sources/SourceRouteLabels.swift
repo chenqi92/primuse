@@ -157,15 +157,15 @@ enum SourceRouteNaming {
         sourceManager: SourceManager,
         scanService: ScanService
     ) {
-        // Palveni Connect 不能固定成唯一线路(见 `SourceConnectionCandidateKind.isPersistable`)。
-        guard kind?.isPersistable != false,
-              let current = sourceStore.source(id: sourceID),
-              let configuration = current.connectionConfiguration,
+        guard let current = sourceStore.source(id: sourceID),
+              let configuration = current.effectiveConnectionConfiguration,
               configuration.effectiveSelectedRoute != kind,
               kind == nil || current.configuredConnectionCandidates.contains(where: { $0.kind == kind }) else { return }
         sourceStore.update(sourceID) { row in
-            row.connectionConfiguration?.clearLegacyRouteRestriction()
-            row.connectionConfiguration?.selectedRoute = kind
+            var updated = row.connectionConfiguration ?? configuration
+            updated.clearLegacyRouteRestriction()
+            updated.selectedRoute = kind
+            row.connectionConfiguration = updated
             row = row.projectingPreferredConnectionForLegacy()
         }
         scanService.removeSynologyAPI(for: sourceID)
@@ -227,7 +227,7 @@ struct SourceRouteChip: View {
     var body: some View {
         let name = SourceRouteNaming.name(for: route, in: source)
         let tint = SourceRouteNaming.tint(for: route, in: source)
-        let isSelected = tapAction == .select && source.connectionConfiguration?.effectiveSelectedRoute == route.kind
+        let isSelected = tapAction == .select && source.effectiveConnectionConfiguration?.effectiveSelectedRoute == route.kind
         let label = HStack(spacing: 3) {
             Image(systemName: SourceRouteNaming.systemImage(for: route, in: source))
                 .font(.system(size: 9, weight: .bold))
@@ -288,7 +288,6 @@ struct SourceRouteChip: View {
             PMHaptics.playbackModeToggled()
             kind = next
         case .select:
-            guard route.kind.isPersistable else { return }
             kind = route.kind
         }
         SourceRouteNaming.select(

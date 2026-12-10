@@ -311,11 +311,89 @@ public enum QuickAccessCoverStyle: String, CaseIterable, Sendable {
 }
 
 public enum QuickAccessArtworkPolicy {
+    public static let collageTileCount = 4
+
+    public static func usesCollage(
+        style: QuickAccessCoverStyle,
+        isSingleAlbum: Bool,
+        hasManualArtworkOverride: Bool = false,
+        artistAlbumCount: Int? = nil,
+        songCount: Int? = nil
+    ) -> Bool {
+        guard style == .collage, !isSingleAlbum, !hasManualArtworkOverride else { return false }
+        if let artistAlbumCount, artistAlbumCount == 1 { return false }
+        if let songCount, songCount < collageTileCount { return false }
+        return true
+    }
+
+    public static func displaysCollage<Value>(_ resolved: [Value]) -> Bool {
+        resolved.count >= collageTileCount
+    }
+
+    public static func sampledIndices(count: Int, limit: Int) -> [Int] {
+        guard count > 0, limit > 0 else { return [] }
+        guard count > limit else { return Array(0..<count) }
+        guard limit > 1 else { return [0] }
+        let lastIndex = count - 1
+        let intervals = limit - 1
+        return (0..<limit).map { $0 * lastIndex / intervals }
+    }
+
     public static func makePlan(itemID: String, songs: [Song]) -> PlaylistArtworkResolutionPlan {
         PlaylistArtworkResolutionPolicy.makePlan(
             playlist: Playlist(id: itemID, name: ""),
             songs: songs
         )
+    }
+
+    public static func candidateArtworkKey(_ candidate: PlaylistArtworkCandidate, song: Song) -> String {
+        candidate.artworkReference.map { song.sourceID + "\u{0}" + $0 } ?? song.id
+    }
+
+    public static func hasPotentialCollage(
+        plan: PlaylistArtworkResolutionPlan,
+        songs: [Song]
+    ) -> Bool {
+        guard plan.candidates.count >= collageTileCount else { return false }
+        let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var distinctKeys = Set<String>()
+        distinctKeys.reserveCapacity(collageTileCount)
+        for candidate in plan.candidates {
+            guard let songID = candidate.songID, let song = songsByID[songID] else { continue }
+            if distinctKeys.insert(candidateArtworkKey(candidate, song: song)).inserted,
+               distinctKeys.count >= collageTileCount {
+                return true
+            }
+        }
+        return false
+    }
+
+    public static func resolveCollageEntries<Value>(
+        plan: PlaylistArtworkResolutionPlan,
+        songs: [Song],
+        isolation: isolated (any Actor)? = #isolation,
+        using load: (PlaylistArtworkCandidate) async -> Value?
+    ) async -> [PlaylistArtworkResolution<Value>] {
+        let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var resolvedKeys = Set<String>()
+        var entries: [PlaylistArtworkResolution<Value>] = []
+        var attempts = 0
+
+        for candidate in plan.candidates {
+            guard !Task.isCancelled, entries.count < collageTileCount, attempts < 24 else { break }
+            guard let songID = candidate.songID, let song = songsByID[songID] else { continue }
+            // Relative references belong to their source. Tracks without a
+            // reference must still get a chance to resolve embedded artwork.
+            let key = candidateArtworkKey(candidate, song: song)
+            guard !resolvedKeys.contains(key) else { continue }
+            attempts += 1
+            if let value = await load(candidate) {
+                guard !Task.isCancelled else { break }
+                resolvedKeys.insert(key)
+                entries.append(PlaylistArtworkResolution(candidate: candidate, value: value))
+            }
+        }
+        return entries
     }
 
     public static func resolveCollage<Value>(
@@ -324,27 +402,7 @@ public enum QuickAccessArtworkPolicy {
         isolation: isolated (any Actor)? = #isolation,
         using load: (PlaylistArtworkCandidate) async -> Value?
     ) async -> [Value] {
-        let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var resolvedKeys = Set<String>()
-        var values: [Value] = []
-        var attempts = 0
-
-        for candidate in plan.candidates {
-            guard !Task.isCancelled, values.count < 4, attempts < 24 else { break }
-            guard let songID = candidate.songID, let song = songsByID[songID] else { continue }
-            // Relative references belong to their source. Tracks without a
-            // reference must still get a chance to resolve embedded artwork.
-            let key = candidate.artworkReference.map { song.sourceID + "\u{0}" + $0 }
-                ?? song.id
-            guard !resolvedKeys.contains(key) else { continue }
-            attempts += 1
-            if let value = await load(candidate) {
-                guard !Task.isCancelled else { break }
-                resolvedKeys.insert(key)
-                values.append(value)
-            }
-        }
-        return values
+        await resolveCollageEntries(plan: plan, songs: songs, using: load).map(\.value)
     }
 }
 

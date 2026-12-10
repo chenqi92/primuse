@@ -283,6 +283,15 @@ public struct PlayerBackdropRotationState: Equatable, Sendable {
 /// 正在取的那张作废，间隔调短以后，慢的音乐源上每张都取不完，画面一直停在旧图上。准备卡住
 /// 太久（读取挂住）就不再等，照常往下换。计时本身从新图换上那一刻重新算（视图把当前图的
 /// 编号放进计时任务的 id），每张图都能完整停够一个间隔。
+/// 背景图换图(定时轮播、换歌)时的交叉溶解: 新图连同它自己的保护渐变整层淡入, 盖在上一张(连同
+/// 上一张的渐变)上面, 淡完才拿掉上一张。不再两张一起半透明、中途露出底下的色场, 保护渐变也不会在
+/// 一帧里跳到新图的深浅 —— 从亮图换到暗图时, 旧图失去压暗那一下很刺眼。
+public enum PlayerBackdropTransitionPolicy {
+    public static let dissolveSeconds: TimeInterval = 1.2
+    /// 上一张解码图留多久: 淡入期间垫在下面, 淡完稍等再放, 平时只多占这一会儿。
+    public static let previousFrameLifetimeSeconds: TimeInterval = dissolveSeconds + 0.8
+}
+
 public enum PlayerBackdropTimerPolicy {
     public static let maximumHoldSeconds: TimeInterval = 60
 
@@ -536,16 +545,15 @@ public enum PlayerVisualizerGeometry {
         return min(max(Int(width / 16), 24), 64)
     }
 
-    /// 把频段摊到 `count` 根柱子上：低频在中间，往两边是高频，左右对称。高频本来就弱，越往外越抬一点，
-    /// 再整体开个方，安静段落里也看得出起伏。
+    /// 把频段摊到 `count` 根柱子上：低频在中间，往两边是高频，左右对称；保留高潮与安静段落之间的真实动态对比。
     public static func barLevels(bands: [Double], count: Int) -> [Double] {
         guard count > 0 else { return [] }
         guard !bands.isEmpty else { return Array(repeating: 0, count: count) }
         return (0..<count).map { index in
             let x = count == 1 ? 0.5 : Double(index) / Double(count - 1)
             let folded = abs(x - 0.5) * 2
-            let value = sample(bands, at: pow(folded, 1.1))
-            return pow(clamp(value * (0.9 + folded * 0.35)), 0.7)
+            let value = sample(bands, at: pow(folded, 1.08))
+            return clamp(value * (0.95 + folded * 0.12))
         }
     }
 

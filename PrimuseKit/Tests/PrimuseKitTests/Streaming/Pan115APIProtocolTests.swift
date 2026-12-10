@@ -316,6 +316,87 @@ struct Pan115FileUploadTests {
         #expect(!Pan115APIProtocol.isCDNHost(nil))
     }
 
+    @Test func unrefreshedKeychainReadDoesNotOverwriteFreshLANPaired115Credential() async throws {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [Pan115ResolverMockProtocol.self]
+        Pan115ResolverMockProtocol.handler = { request in
+            let auth = request.value(forHTTPHeaderField: "Authorization") ?? ""
+            let url = request.url!
+            if auth == "Bearer stale-keychain-at" {
+                let body = Data(#"{"state":false,"code":40140125,"message":"access_token expired"}"#.utf8)
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
+            }
+            #expect(auth == "Bearer rotated-lan-at")
+            let body = Data(#"{"state":true,"code":0,"data":{"1":{"url":{"url":"https://cdnfhnfile.115cdn.net/song.flac"}}}}"#.utf8)
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
+        }
+        defer { Pan115ResolverMockProtocol.handler = nil }
+
+        let persisted = PersistedRefreshLog()
+        let resolver = CloudDriveStreamResolver(
+            session: URLSession(configuration: cfg),
+            quotaRegistry: RequestQuotaRegistry()
+        )
+        await resolver.setCredentialRefreshHandler { sourceID, refresh in
+            await persisted.record(sourceID: sourceID, refresh: refresh)
+        }
+        await resolver.setTokenRefreshProvider({ _, rejected, synced in
+            if rejected == nil {
+                // Simulates an unrefreshed read of an older Keychain entry (`didRefresh: false`).
+                return CloudCredentialRefresh(
+                    credential: SourceCredential(token: "stale-keychain-at", refreshToken: "stale-keychain-rt"),
+                    expiresAt: nil,
+                    tokenType: "Bearer",
+                    didRefresh: false
+                )
+            }
+            // Retry must report the actual rejected token and still carry the intact LAN `synced` refresh token.
+            #expect(rejected == "stale-keychain-at")
+            #expect(synced.refreshToken == "fresh-lan-rt")
+            return CloudCredentialRefresh(
+                credential: SourceCredential(token: "rotated-lan-at", refreshToken: "rotated-lan-rt"),
+                expiresAt: Date().addingTimeInterval(7200),
+                tokenType: "Bearer",
+                didRefresh: true
+            )
+        }, for: .pan115)
+
+        let source = MusicSource(id: "src-115", name: "115 网盘", type: .pan115)
+        let song = Song(id: "s1", title: "爱你", fileFormat: .flac, filePath: "dhqdc26vaa96dxxid", sourceID: source.id)
+        let lanCred = SourceCredential(token: "fresh-lan-at", refreshToken: "fresh-lan-rt")
+
+        let resolved = try await resolver.resolve(for: song, source: source, credential: lanCred)
+        #expect(resolved.url.absoluteString == "https://cdnfhnfile.115cdn.net/song.flac")
+        let saved = await persisted.entries
+        #expect(saved.count == 1)
+        #expect(saved.first?.refresh.credential.token == "rotated-lan-at")
+        #expect(saved.first?.refresh.credential.refreshToken == "rotated-lan-rt")
+    }
+
+    private actor PersistedRefreshLog {
+        var entries: [(sourceID: String, refresh: CloudCredentialRefresh)] = []
+        func record(sourceID: String, refresh: CloudCredentialRefresh) {
+            entries.append((sourceID, refresh))
+        }
+    }
+
+    private final class Pan115ResolverMockProtocol: URLProtocol, @unchecked Sendable {
+        nonisolated(unsafe) static var handler: ((URLRequest) -> (HTTPURLResponse, Data))?
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            guard let handler = Self.handler else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                return
+            }
+            let (response, data) = handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        override func stopLoading() {}
+    }
+
     private actor UploadTrace {
         var attempts = 0
         func nextAttempt() -> Int { attempts += 1; return attempts }

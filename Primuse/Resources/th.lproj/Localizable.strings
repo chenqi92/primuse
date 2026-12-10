@@ -1181,7 +1181,7 @@
 "delete_song_failed_title" = "การลบล้มเหลว";
 "delete_song_message" = "หากแหล่งข้อมูลรองรับการลบ ไฟล์เพลงต้นทางจะถูกนำออก ไฟล์ภาพปกและเนื้อเพลงชื่อเดียวกันจะถูกนำออกเฉพาะเมื่อไม่มีเพลงอื่นใช้งาน และจะล้างแคชในเครื่อง";
 "delete_entire_file" = "ลบทั้งไฟล์";
-"cue_remove_track_from_device" = "นำแทร็กนี้ออกจากอุปกรณ์";
+"cue_remove_track_from_device" = "นำแทร็กออก";
 "cue_remove_track_message" = "ระบบจะนำเฉพาะแทร็กที่เลือกออก คุณสามารถกู้คืนได้จากหน้าแหล่งที่มา ไฟล์เสียง ไฟล์ CUE และแทร็กอื่นจะยังอยู่";
 "delete_segment_file_count_message_format" = "ลบไฟล์ต้นฉบับ “%@” ทั้งไฟล์อย่างถาวรหรือไม่ มี %lld แทร็กในคลังที่ใช้ไฟล์นี้ ทุกแทร็กจะเล่นจากแหล่งนี้ไม่ได้อีก";
 "batch_delete_segment_files_count_format" = "ลบไฟล์ต้นฉบับเหล่านี้อย่างถาวรหรือไม่ มี %lld แทร็กในคลังที่ใช้ไฟล์เหล่านี้ ทุกแทร็กจะเล่นจากแหล่งนี้ไม่ได้อีก รวมถึงแทร็กที่ไม่ได้เลือก";
@@ -1343,6 +1343,8 @@
 "error_file_not_found %@" = "ไม่พบไฟล์: %@";
 "error_invalid_response" = "เซิร์ฟเวอร์ส่งคืนการตอบกลับที่ไม่ถูกต้อง";
 "error_lastfm_api_key_missing" = "ยังไม่ได้ตั้งค่าคีย์ API ของ Last.fm";
+"error_lastfm_pro_required" = "ตอนนี้ Last.fm ให้เพลงที่คล้ายกันและประวัติศิลปินเฉพาะคีย์ API ที่สมัคร Pro เท่านั้น คีย์ที่มากับแอปจึงยังดึงข้อมูลเหล่านี้ไม่ได้ในตอนนี้ การส่ง Scrobbling ไม่ได้รับผลกระทบ";
+"error_lastfm_pro_required_own_key" = "ตอนนี้ Last.fm ให้เพลงที่คล้ายกันและประวัติศิลปินเฉพาะคีย์ API ที่สมัคร Pro เท่านั้น บัญชีที่เป็นเจ้าของคีย์ API ที่คุณกรอกต้องสมัคร Last.fm Pro การส่ง Scrobbling ไม่ได้รับผลกระทบ";
 "error_lastfm_decode %@" = "การตอบสนอง Last.fm ไม่สามารถถอดรหัสได้: %@";
 "error_lastfm_http %@" = "Last.fm ส่งคืน HTTP %@";
 "error_metadata_tag_read_timeout %@" = "การอ่านแท็กหมดเวลาหลังจาก %@ วินาที";
@@ -1498,7 +1500,7 @@
 "previous_restarts_current_song" = "ปุ่มก่อนหน้ากลับไปต้นเพลงก่อน";
 "previous_restarts_current_song_footer" = "เมื่อเพลงเล่นไปเกิน 3 วินาที การกดก่อนหน้าจะเริ่มเพลงนี้ใหม่ก่อน กดอีกครั้งจึงไปเพลงก่อนหน้า ปิดไว้เพื่อให้ไปเพลงก่อนหน้าทันทีเสมอ";
 "player_tap_artwork_opens_lyrics" = "แตะภาพปกเพื่อดูเนื้อเพลง";
-"player_tap_artwork_opens_lyrics_footer" = "แตะภาพปกขนาดใหญ่ในหน้าเล่นเพื่อสลับไปเนื้อเพลง หรือไปข้อความสำหรับหนังสือเสียงและพอดแคสต์ ปิดไว้แล้วการแตะภาพปกจะไม่สลับหน้า ใช้ปุ่มเนื้อเพลงแทน เพลงที่ไม่มีเนื้อเพลง แตะที่ว่างในหน้าเนื้อเพลงก็จะกลับไปที่ภาพปก";
+"player_tap_artwork_opens_lyrics_footer" = "แตะภาพปกขนาดใหญ่ในหน้าเล่นเพื่อสลับไปเนื้อเพลง หรือไปข้อความสำหรับพอดแคสต์ สำหรับหนังสือเสียง การแตะปกจะเปิดคำแนะนำหนังสือเสมอ ไม่ว่าตั้งค่านี้ไว้อย่างไร ปิดไว้แล้วการแตะภาพปกจะไม่สลับหน้า ใช้ปุ่มเนื้อเพลงแทน เพลงที่ไม่มีเนื้อเพลง แตะที่ว่างในหน้าเนื้อเพลงก็จะกลับไปที่ภาพปก";
 "queue_autoplay_section" = "เล่นอัตโนมัติ · เพลงที่คล้ายกัน";
 "gapless_not_available" = "การเล่นแบบ Gapless สามารถใช้ได้กับแทร็กที่อยู่ในคิว Crossfade จะปิดการทำงาน";
 "gapless_playback" = "เล่นต่อเนื่องไร้รอยต่อ";
@@ -1770,6 +1772,25 @@
 "lyrics_server_test_failed_format" = "คำขอล้มเหลว: %@";
 "auto_online_lyrics" = "ดึงเนื้อเพลงออนไลน์อัตโนมัติเมื่อไม่พบ";
 "auto_online_lyrics_footer" = "เมื่อไม่มีเนื้อเพลงทั้งในไฟล์ในเครื่องและแหล่งอย่างคลาวด์ไดรฟ์ ระบบจะขอจากแหล่งเนื้อเพลงที่เปิดใช้ตามลำดับหนึ่งครั้ง";
+"playback_artwork_autofill" = "เติมภาพปกที่ขาดขณะเล่น";
+"playback_artwork_autofill_footer" = "เมื่อเพลงที่กำลังเล่นไม่มีภาพปกเลย Primuse จะรอสักครู่แล้วค้นหาจากแหล่งที่เปิดไว้ตามชื่ออัลบั้มและศิลปิน ภาพปกที่ได้เก็บไว้ใน Primuse เท่านั้น ไม่เขียนลงไฟล์เพลง แต่ละเพลงค้นหาครั้งเดียวต่อการเปิดแอปหนึ่งครั้ง เพลงที่ไม่มีชื่ออัลบั้มหรือศิลปิน หนังสือเสียง และพอดแคสต์จะข้ามไป และจะไม่ค้นหาเลยหากกฎการดึงข้อมูลตั้งให้ข้ามภาพปก";
+"lyrics_check_mode" = "เมื่อเนื้อเพลงไม่ตรง";
+"lyrics_check_mode_footer" = "เพลงที่มีเนื้อเพลงแบบมีเวลาจะถูกตรวจหนึ่งครั้งหลังเล่นไป 15 วินาที หากเนื้อเพลงยาวเลยตอนจบของเพลงไปมาก หรือไฟล์เนื้อเพลงระบุความยาวมากกว่าเพลง จะแจ้งว่าอาจเป็นเนื้อเพลงของเพลงอื่น และเลือกอันอื่นได้ เมื่อมีเสียงของเพลงอยู่ในอุปกรณ์นี้ (ไฟล์ในเครื่องหรือแคชไว้) Primuse จะฟังเสียงร้องเพื่อประเมินว่าเนื้อเพลงเร็วหรือช้าไป และแจ้งเมื่อคลาดเคลื่อนตั้งแต่ 0.3 วินาทีขึ้นไปเท่านั้น หากเลือก “ปรับอัตโนมัติ” จะเลื่อนให้ทันทีพร้อมปุ่มเลิกทำ เนื้อเพลงที่เลื่อนเองแล้วและเพลงที่ฟังไม่ชัดจะไม่ถูกแตะ และจะไม่วิเคราะห์ในโหมดประหยัดพลังงาน การตรวจทำในหน้าเล่นบน iPhone และ iPad";
+"lyrics_check_mode_ask" = "ถามก่อน";
+"lyrics_check_mode_apply" = "ปรับอัตโนมัติ";
+"lyrics_check_mode_off" = "ไม่ตรวจ";
+"lyrics_check_wrong_lyrics" = "เนื้อเพลงนี้อาจเป็นของเพลงอื่น (หรือเวอร์ชันอื่น)";
+"lyrics_check_ahead_format" = "เนื้อเพลงดูเหมือนเร็วกว่าเสียงร้อง %@";
+"lyrics_check_behind_format" = "เนื้อเพลงดูเหมือนช้ากว่าเสียงร้อง %@";
+"lyrics_check_applied_later_format" = "เลื่อนเนื้อเพลงไปข้างหลัง %@ ให้ตรงกับเสียงร้องแล้ว";
+"lyrics_check_applied_earlier_format" = "เลื่อนเนื้อเพลงไปข้างหน้า %@ ให้ตรงกับเสียงร้องแล้ว";
+"lyrics_check_ignore" = "ข้าม";
+"lyrics_check_calibrate" = "ปรับ";
+"lyrics_check_switch" = "เลือกอันอื่น";
+"lyrics_check_ok" = "ตกลง";
+"lyrics_check_mute" = "ไม่ต้องแสดงอีก";
+"lyrics_check_where" = "ปิดได้ที่: การตั้งค่า › การตั้งค่าเนื้อเพลง › เมื่อเนื้อเพลงไม่ตรง";
+"lyrics_check_undo" = "เลิกทำ";
 "Configure" = "ตั้งค่า";
 "Lyrics API Servers" = "เซิร์ฟเวอร์ API เนื้อเพลง";
 "Requests go to each address in order with title, artist, album and duration; the first server that returns lyrics wins. You configure and are responsible for these addresses." = "ระบบจะส่งชื่อเพลง ศิลปิน อัลบั้ม และความยาวไปยังแต่ละที่อยู่ตามลำดับ และใช้เซิร์ฟเวอร์แรกที่ส่งเนื้อเพลงกลับมา คุณเป็นผู้ตั้งค่าและรับผิดชอบที่อยู่เหล่านี้เอง";
@@ -2109,7 +2130,7 @@
 "lyrics_editor_menu" = "แก้ไขเนื้อเพลง";
 "lyrics_export_menu" = "ส่งออกเนื้อเพลง";
 "transcript_export_menu" = "ส่งออกข้อความถอดเสียง";
-"lyrics_export_menu_item" = "ส่งออกเนื้อเพลงหรือข้อความถอดเสียง";
+"lyrics_export_menu_item" = "ส่งออกเนื้อเพลง";
 "lyrics_export_format_lrc" = "เนื้อเพลง LRC (มีเวลา)";
 "lyrics_export_format_srt" = "คำบรรยาย SRT";
 "lyrics_export_format_text" = "ข้อความธรรมดา";
@@ -2175,7 +2196,7 @@
 "lyrics_offset" = "เนื้อเพลงชดเชย";
 "lyrics_offset_desc" = "ชดเชยเวลาแฝงของเอาต์พุตเสียง (สองสามร้อย ms สำหรับ Bluetooth, ~30 ms สำหรับลำโพงในตัว) หากเนื้อเพลงปรากฏก่อนเสียงร้อง ให้เพิ่มค่าเชิงบวก หากอยู่ข้างหลังให้ลดหรือใช้ค่าลบ";
 "lyrics_offset_hint" = "ค่าบวก = ความล่าช้า";
-"lyrics_reload_from_source" = "โหลดเนื้อเพลงจากแหล่งเพลงอีกครั้ง";
+"lyrics_reload_from_source" = "โหลดเนื้อเพลงอีกครั้ง";
 "lyrics_settings_title" = "การตั้งค่าเนื้อเพลง";
 "lyrics_source_reload_empty_kept" = "แหล่งที่มาของเพลงไม่ได้ส่งคืนเนื้อเพลง เนื้อเพลงปัจจุบันไม่เปลี่ยนแปลง";
 "lyrics_source_reload_failed_kept" = "ไม่สามารถโหลดเนื้อเพลงซ้ำจากแหล่งเพลงได้ เนื้อเพลงปัจจุบันไม่เปลี่ยนแปลง";
@@ -3589,7 +3610,7 @@
 "silence_skipping_desc" = "การเปลี่ยนผ่านอัจฉริยะจะวิเคราะห์ขอบเขตเสียงโดยอัตโนมัติ สวิตช์เหล่านี้ยังข้ามขอบเขตความเงียบระหว่างการเล่นปกติอีกด้วย โหมด High Fidelity ทำให้ขอบเขตของเสียงไม่เปลี่ยนแปลง";
 "keep_albums_as_mastered" = "คงอัลบั้มไว้ตามต้นฉบับ";
 "keep_albums_as_mastered_desc" = "เพลงที่ต่อเนื่องกันในอัลบั้มจะเล่นต่อกันโดยไม่มีช่องว่างและไม่มีการเฟด";
-"saved_transition_menu" = "บันทึกการเชื่อมไปเพลงถัดไป";
+"saved_transition_menu" = "การเชื่อมเพลง";
 "saved_transition_editor_title" = "การเชื่อมไปเพลงถัดไป";
 "saved_transition_blend_start" = "เริ่มผสมที่";
 "saved_transition_before_end %@" = "ก่อนเพลงนี้จบ %@";
@@ -3956,7 +3977,7 @@
 "ssl_trust_unknown" = "ไม่พร้อมใช้งาน";
 "start_scrape" = "เริ่มต้น";
 "start_similar_mix" = "เริ่มมิกซ์ที่คล้ายกัน";
-"start_song_radio" = "เริ่มเพลงวิทยุ";
+"start_song_radio" = "วิทยุจากเพลง";
 "stats_active_days" = "วันที่ใช้งานอยู่";
 "stats_all_time_total" = "รวมตลอดกาล";
 "stats_clear_action" = "ล้างประวัติทั้งหมด";
@@ -4454,7 +4475,7 @@
 "library_quick_access_cover_circle" = "วงกลมทั้งหมด";
 "library_quick_access_cover_square" = "สี่เหลี่ยมจัตุรัสทั้งหมด";
 "library_quick_access_cover_collage" = "ภาพปะติดทั้งหมด";
-"library_quick_access_cover_description" = "ใช้กับรายการโปรดในหน้าหลักและคลัง ค่าเริ่มต้นคงรูปแบบเดิม รูปแบบเดียวกันใช้ภาพเพลงสำหรับเพลงที่ชอบ และภาพปะติดจะใช้ภาพที่มีซ้ำเพื่อเติมให้ครบสี่ช่อง";
+"library_quick_access_cover_description" = "ใช้กับรายการโปรดในหน้าหลักและคลัง ค่าเริ่มต้นคงรูปแบบเดิม รูปแบบเดียวกันใช้ภาพเพลงสำหรับเพลงที่ชอบ ส่วนอัลบั้มเดี่ยวและรายการที่มีปกไม่ซ้ำกันไม่ถึงสี่ภาพจะแสดงปกเดียว";
 
 "playback_error_local_audio" = "ไม่สามารถถอดรหัสไฟล์เสียงนี้ได้ ไฟล์อาจเสียหายหรือใช้การเข้ารหัสที่ไม่รองรับ";
 "apple_music_subscription_check_failed" = "ไม่สามารถตรวจสอบสิทธิ์การเล่น Apple Music ได้ โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง";
@@ -5097,6 +5118,9 @@
 "spoken_word_bookmarks_empty" = "แตะปุ่มบุ๊กมาร์กระหว่างฟังเพื่อจดตำแหน่งที่อยากกลับมาฟังอีก";
 "spoken_word_chapters_and_bookmarks" = "บทและบุ๊กมาร์ก";
 "spoken_word_go_to_book" = "ไปที่หนังสือ";
+"spoken_word_book_intro" = "เกี่ยวกับหนังสือ";
+"spoken_word_book_intro_empty" = "ไม่พบคำแนะนำหนังสือเล่มนี้";
+"spoken_word_book_intro_empty_hint" = "เขียนคำแนะนำไว้ในแท็กความคิดเห็นของไฟล์เสียงได้ ส่วนไฟล์ M4B เขียนในแท็กคำอธิบายได้ด้วย หนังสือที่อยู่ในโฟลเดอร์บนอุปกรณ์นี้ วางไฟล์ desc.txt ไว้ในโฟลเดอร์ของหนังสือก็ได้";
 "spoken_word_delete_bookmark" = "ลบบุ๊กมาร์ก";
 "spoken_word_continue" = "ฟังต่อ";
 "spoken_word_start" = "เริ่มฟัง";
@@ -5126,11 +5150,11 @@
 "minutes_value_format" = "%lld นาที";
 "medley_title" = "เมดเลย์";
 "medley_start_queue" = "เล่นคิวเป็นเมดเลย์";
-"medley_play_queue_format" = "เล่นเป็นเมดเลย์ (%lld วิ)";
+"medley_play_queue_format" = "เมดเลย์ (%lld วิ)";
 "medley_play_selection" = "เล่นเป็นเมดเลย์";
 "medley_segment_length" = "ความยาวต่อเพลง";
 "medley_settings_footer" = "เมดเลย์จะหาท่อนฮุกของแต่ละเพลง (ถ้ามีเนื้อเพลงแบบซิงก์จะดูจากท่อนที่ซ้ำมากที่สุด ไม่อย่างนั้นจะวิเคราะห์จากเสียง) แล้วเฟดเข้าก่อนท่อนฮุกเล็กน้อยและเฟดออกเมื่อจบท่อน ในโหมดอัตโนมัติแต่ละเพลงจะยาวเท่าท่อนฮุกของมัน โดยไม่นับในประวัติการฟังหรือ Scrobble";
-"medley_continue_full" = "ฟังเพลงนี้ให้จบ";
+"medley_continue_full" = "เล่นจนจบ";
 "medley_continue_full_short" = "ฟังเต็ม";
 "medley_badge_format" = "เมดเลย์ · เพลงละ %lld วิ";
 "medley_data_title" = "กำลังใช้อินเทอร์เน็ตมือถือ";
@@ -5142,7 +5166,7 @@
 "medley_segment_automatic" = "อัตโนมัติ (ท่อนฮุกทั้งท่อน)";
 "medley_prefers_playback_range" = "ใช้ช่วงที่ตั้งไว้ของเพลงก่อน";
 "medley_prefers_playback_range_hint" = "ถ้าเพลงตั้งช่วงที่เล่นไว้และเปิดอยู่ เมดเลย์จะเล่นช่วงนั้นตามที่ตั้งไว้แทนการหาท่อนฮุก";
-"medley_play_queue_automatic" = "เล่นเป็นเมดเลย์ (ท่อนฮุก)";
+"medley_play_queue_automatic" = "เมดเลย์ (ท่อนฮุก)";
 "medley_badge_automatic" = "เมดเลย์ · ท่อนฮุก";
 "smart_nudge_section" = "คำแนะนำระหว่างฟัง";
 "smart_nudge_enabled" = "แสดงคำแนะนำ";
@@ -6475,7 +6499,8 @@
 "player_controls_bar_position %lld" = "แถวล่างสุด ปุ่มที่ %lld";
 "player_controls_bar_remove" = "เอาออกจากแถวนี้";
 "player_controls_bar_add_footer" = "ถ้าเลือกปุ่มที่อยู่ตำแหน่งอื่น ปุ่มจะย้ายมาท้ายแถวนี้ และที่เดิมจะว่าง";
-"player_controls_action_like" = "ชอบ";
+"player_controls_action_like" = "ชอบ";"player_menu_unlike" = "เลิกชอบ";
+
 "player_controls_action_lyrics" = "เนื้อเพลง";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "ทำเครื่องหมายไม่ชอบได้เฉพาะเพลงในคลังของคุณ";
@@ -6595,7 +6620,7 @@
 "player_menu_group_playback" = "การเล่นและเนื้อเพลง";
 "player_menu_item_medley" = "เมดเลย์";
 "player_menu_item_lyrics_display" = "ขนาดและคำแปลเนื้อเพลง";
-"player_menu_item_immersive_face" = "เต็มหน้าจอ: สลับปก/เนื้อเพลง";
+"player_menu_item_immersive_face" = "เต็มจอ: ปก/เนื้อเพลง";
 "player_lyrics_interlude_dots" = "จุดช่วงดนตรี";
 "player_lyrics_interlude_dots_description" = "ในอินโทรก่อนบรรทัดแรกและช่วงดนตรีคั่นยาว จะมีจุดสามจุดค่อย ๆ สว่างทีละจุด เต้นเบา ๆ สองครั้งก่อนบรรทัดถัดไป และจัดแนวเดียวกับเนื้อเพลง สำหรับเนื้อเพลงที่ซิงก์ทีละคำ ช่วงที่สั้นกว่านั้นก็นับด้วย";
 "player_lyrics_interlude_always" = "แสดงจุดตลอด";
@@ -8086,7 +8111,7 @@
 "artwork_apply_to_songs_kept_local_format" = "เขียนปกใหม่ลงไฟล์ของ %d เพลงไม่สำเร็จ บันทึกไว้ใน Primuse เท่านั้น";
 "server_playlist_reorder_read_only" = "เพลย์ลิสต์นี้เป็นเพลย์ลิสต์อัจฉริยะหรือเป็นของผู้ใช้อื่น เซิร์ฟเวอร์จึงไม่อนุญาตให้เปลี่ยนลำดับ";
 "server_playlist_reorder_changed" = "เพลย์ลิสต์นี้เพิ่งมีการเปลี่ยนแปลงบนเซิร์ฟเวอร์ ตอนนี้แสดงเวอร์ชันล่าสุดแล้ว โปรดจัดลำดับใหม่อีกครั้ง";
-"transcript_reload_from_server" = "โหลดข้อความถอดเสียงจากเซิร์ฟเวอร์อีกครั้ง";
+"transcript_reload_from_server" = "โหลดข้อความอีกครั้ง";
 "transcript_server_reload_success" = "โหลดข้อความถอดเสียงจากเซิร์ฟเวอร์แล้ว";
 "transcript_server_reload_unchanged" = "ข้อความถอดเสียงบนเซิร์ฟเวอร์ตรงกับที่แสดงอยู่";
 "transcript_server_reload_unreadable" = "เซิร์ฟเวอร์มีไฟล์ข้อความถอดเสียงอยู่ แต่อ่านเนื้อหาไม่ได้ (ไฟล์ว่าง รูปแบบไม่รู้จัก หรือใหญ่เกิน 32 MB) ข้อความถอดเสียงปัจจุบันไม่ถูกเปลี่ยน";
@@ -8752,3 +8777,36 @@
 "settings_dlna_path_effects_matched" = "เอฟเฟกต์ · อัตราตรงกัน";
 "settings_dlna_path_effects" = "เอาต์พุตเอฟเฟกต์";
 "settings_dlna_path_system_output" = "เอาต์พุตระบบ";
+"song_row_click_title" = "การคลิกเพลง";
+"song_row_click_select" = "เลือก (ดับเบิลคลิกเพื่อเล่น)";
+"song_row_click_play" = "เล่น";
+"song_row_click_hint" = "เมื่อตั้งเป็นเลือก ใช้ ⌘-คลิกหรือ ⇧-คลิกเพื่อเลือกหลายเพลง และชี้ที่หมายเลขเพื่อแสดงปุ่มเล่น";
+"playlist_quick_add_new" = "เพลย์ลิสต์ใหม่…";
+"playlist_quick_add_more" = "เพลย์ลิสต์อื่น…";
+"playlist_quick_added_format" = "เพิ่มไปยัง “%@” แล้ว";
+"playlist_quick_add_failed_format" = "เพิ่มไปยัง “%1$@” ไม่ได้: %2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "รูปแบบปัจจุบัน";
+"duo_posture_outer_portrait" = "จอนอกแนวตั้ง";
+"duo_posture_outer_landscape" = "จอนอกแนวนอน";
+"duo_posture_inner_landscape" = "กางจอแนวนอน";
+"duo_posture_inner_portrait" = "กางจอแนวตั้ง";
+"duo_posture_tabletop" = "โหมดวางโต๊ะ";
+
+"fps_hud_title" = "ตัวแสดงอัตราเฟรม";
+"fps_hud_toggle" = "แสดงตัวแสดงอัตราเฟรม";
+"fps_hud_footer" = "แสดงแผงลอยขนาดเล็กบนหน้าจอ ตัวเลขใหญ่คือจำนวนเฟรมใหม่ที่ขึ้นจอจริงในหนึ่งวินาทีล่าสุด (อัตรารีเฟรชลบด้วยการรีเฟรชที่ไม่ทัน) ด้านล่างคือเวลาที่แต่ละเฟรมใหม่ค้างอยู่บนจอในสองวินาทีล่าสุด ถัดมาคือจำนวนการรีเฟรชที่ไม่ทันใน 10 วินาทีล่าสุดแยกตามฝั่ง — “หลัก” คือแอปส่งเฟรมช้าหรือเธรดหลักไม่ว่าง “เรนเดอร์” คือระบบประกอบภาพไม่ทัน (เบลอ เงา หรือมาสก์ที่หนัก) — และเฟรมที่ค้างนานที่สุดในหนึ่งวินาทีล่าสุด ลากเพื่อย้ายตำแหน่ง ขณะเปิดอยู่ แอปจะเขียนสรุปลงบันทึกทุก 10 วินาที และบันทึกเฟรมที่ค้างบนจอตั้งแต่ 100 มิลลิวินาทีขึ้นไปทันที เลือก “บันทึก” ตอนส่งถึงผู้พัฒนาเพื่อแนบไปด้วย ระหว่างที่เปิด หน้าจอจะอยู่ที่อัตรารีเฟรชสูงสุด จึงใช้แบตเตอรี่มากขึ้นเล็กน้อย";
+"fps_hud_worst_format" = "นานสุด %d ms";
+"fps_hud_main_format" = "หลัก %d";
+"fps_hud_render_format" = "เรนเดอร์ %d";
+"fps_hud_render_unavailable" = "เรนเดอร์ –";
+
+"yearly_artwork_title" = "ภาพประกอบปีแห่งดนตรี";
+"yearly_artwork_download_inline_format" = "ดาวน์โหลดภาพประกอบ (%@)";
+"yearly_artwork_remove" = "ลบภาพประกอบ";
+"yearly_artwork_remove_confirm" = "ลบภาพประกอบปีแห่งดนตรีหรือไม่?";
+"yearly_artwork_download_dev_build" = "บิลด์สำหรับพัฒนาไม่สามารถดาวน์โหลดชุดทรัพยากรจาก App Store ได้ โปรดใช้เวอร์ชัน TestFlight หรือ App Store";
+
+"source_server_search_toggle" = "ค้นหาออนไลน์จากเซิร์ฟเวอร์";
+"source_server_search_description" = "ค้นหาเซิร์ฟเวอร์นี้โดยตรงจากแท็บค้นหา เพื่อเล่นเพลงที่ยังไม่อยู่ในคลังและดูเพลงทั้งหมดในอัลบั้มบนเซิร์ฟเวอร์";

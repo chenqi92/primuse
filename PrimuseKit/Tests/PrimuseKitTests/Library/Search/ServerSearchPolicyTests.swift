@@ -54,6 +54,62 @@ struct ServerSearchPolicyTests {
         #expect(ServerSearchAvailabilityPolicy.normalizedQuery("  晴天  ") == "晴天")
     }
 
+    @Test("Per-source server search toggle enables or disables individual sources independently of global default")
+    func perSourceSearchToggleOverrides() {
+        let embyBridge = MusicSource(id: "emby-bridge", name: "Online Emby", type: .emby, isEnabled: true)
+        let localNavidrome = MusicSource(id: "local-nd", name: "Local Navidrome", type: .navidrome, isEnabled: true)
+
+        // Global off, only emby-bridge turned on in source settings.
+        let singleOn = ServerSearchFeatureSettings.updatedOverrides(setting: true, for: "emby-bridge", in: "")
+        #expect(ServerSearchFeatureSettings.isSourceEnabled(sourceID: "emby-bridge", globalEnabled: false, overridesRawValue: singleOn))
+        #expect(!ServerSearchFeatureSettings.isSourceEnabled(sourceID: "local-nd", globalEnabled: false, overridesRawValue: singleOn))
+        #expect(ServerSearchAvailabilityPolicy.isEnabled(
+            featureEnabled: false,
+            sourceOverridesRawValue: singleOn,
+            sources: [embyBridge, localNavidrome]
+        ))
+        let activeWhenSingleOn = ServerSearchAvailabilityPolicy.activeSearchableSources(
+            in: [embyBridge, localNavidrome],
+            featureEnabled: false,
+            sourceOverridesRawValue: singleOn
+        )
+        #expect(activeWhenSingleOn.map(\.id) == ["emby-bridge"])
+
+        // Global on, local-nd explicitly turned off in source settings.
+        let localOff = ServerSearchFeatureSettings.updatedOverrides(setting: false, for: "local-nd", in: singleOn)
+        let activeWhenGlobalOn = ServerSearchAvailabilityPolicy.activeSearchableSources(
+            in: [embyBridge, localNavidrome],
+            featureEnabled: true,
+            sourceOverridesRawValue: localOff
+        )
+        #expect(activeWhenGlobalOn.map(\.id) == ["emby-bridge"])
+
+        // One-tap enable in Search clears explicit `=0` overrides on enabled searchable sources.
+        let allOff = ServerSearchFeatureSettings.updatedOverrides(setting: false, for: "emby-bridge", in: localOff)
+        let reenabled = ServerSearchFeatureSettings.enablingAllSearchableSources(
+            for: [embyBridge, localNavidrome],
+            in: allOff
+        )
+        let activeAfterOneTap = ServerSearchAvailabilityPolicy.activeSearchableSources(
+            in: [embyBridge, localNavidrome],
+            featureEnabled: true,
+            sourceOverridesRawValue: reenabled
+        )
+        #expect(activeAfterOneTap.map(\.id) == ["emby-bridge", "local-nd"])
+        #expect(ServerSearchFeatureSettings.clearedExplicitlyDisabledSources(in: "a=1\nb=0") == "a=1")
+        #expect(ServerSearchAvailabilityPolicy.perSourceTimeout == .seconds(15))
+
+        let suiteName = "com.primuse.tests.serverSearch.explicit.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        #expect(!ServerSearchFeatureSettings.hasExplicitDisableDecision(defaults: defaults, overridesRawValue: ""))
+        #expect(ServerSearchFeatureSettings.hasExplicitDisableDecision(defaults: defaults, overridesRawValue: "local-nd=0"))
+        defaults.set(false, forKey: ServerSearchFeatureSettings.enabledKey)
+        #expect(ServerSearchFeatureSettings.hasExplicitDisableDecision(defaults: defaults, overridesRawValue: ""))
+        defaults.set(true, forKey: ServerSearchFeatureSettings.enabledKey)
+        #expect(!ServerSearchFeatureSettings.hasExplicitDisableDecision(defaults: defaults, overridesRawValue: ""))
+    }
+
     @Test("Deduplicator filters local library IDs, source+path matches, and duplicate hits while preserving order")
     func deduplicationFiltersIndexedAndDuplicates() {
         let songA = makeSong(id: "id-a", sourceID: "s1", filePath: "/songs/1.flac", title: "A")
@@ -76,6 +132,10 @@ struct ServerSearchPolicyTests {
             localSourceFilePaths: [ServerSearchResultDeduplicator.sourcePathKey(sourceID: "s2", filePath: "/songs/3.mp3")]
         )
         #expect(filtered.map(\.song.id) == ["id-b", "id-d"])
+        #expect(
+            ServerSearchResultDeduplicator.sourcePathKey(sourceID: "emby-1", filePath: "/items/1974443814.flac")
+                == ServerSearchResultDeduplicator.sourcePathKey(sourceID: "emby-1", filePath: "/items/1974443814.mp3")
+        )
     }
 
     @Test("DaoLiYuServiceClient.searchTracks sends search query parameter on /api/tracks")

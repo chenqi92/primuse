@@ -49,7 +49,8 @@ struct LastFmProvider: ScrobbleProvider {
                     throw HTTPResponseFailure(statusCode: response.statusCode,
                         retryAfter: delay ?? RequestQuota.Service.lastFM.policy.defaultCooldown, isRateLimited: code == 29)
                 }
-                // A proxy's bare 403 is not evidence that the session is invalid.
+                // A proxy's bare 403 is not evidence that the session is invalid. Neither is
+                // user.getInfo refused for a key without Last.fm Pro (33): that stays unconfirmed.
                 if let code, [4, 9, 10, 26].contains(code), delay == nil,
                    (200...499).contains(response.statusCode), response.statusCode != 429 {
                     throw ScrobbleError.invalidCredentials
@@ -117,8 +118,15 @@ struct LastFmProvider: ScrobbleProvider {
         return components?.url
     }
 
+    struct AuthorizedSession: Equatable {
+        let key: String
+        /// 账号名;auth.getSession 自带,不用再调要 Pro 的 user.getInfo。
+        let username: String
+    }
+
     /// Web auth 回调拿到 token 后调用, 把 token 换成永久 sessionKey。
-    static func exchangeToken(token: String, apiKey: String, apiSecret: String) async throws -> String {
+    static func exchangeToken(token: String, apiKey: String, apiSecret: String,
+                              session: URLSession = .shared) async throws -> AuthorizedSession {
         let params: [String: String] = [
             "method": "auth.getSession",
             "api_key": apiKey,
@@ -126,17 +134,18 @@ struct LastFmProvider: ScrobbleProvider {
             "format": "json"
         ]
         let signed = sign(params: params, secret: apiSecret)
-        let provider = LastFmProvider(apiKey: apiKey, apiSecret: apiSecret, sessionKey: "")
+        let provider = LastFmProvider(apiKey: apiKey, apiSecret: apiSecret, sessionKey: "", session: session)
         let (data, response) = try await provider.call(method: "POST", params: signed, signed: false)
         guard response.statusCode == 200 else {
             throw ScrobbleError.http(response.statusCode, String(data: data, encoding: .utf8))
         }
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        guard let session = json?["session"] as? [String: Any],
-              let key = session["key"] as? String else {
+        guard let authorized = json?["session"] as? [String: Any],
+              let key = authorized["key"] as? String else {
             throw ScrobbleError.invalidResponse
         }
-        return key
+        let name = (authorized["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return AuthorizedSession(key: key, username: name)
     }
 
     // MARK: - Internal HTTP

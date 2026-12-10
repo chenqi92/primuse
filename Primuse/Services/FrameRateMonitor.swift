@@ -1,0 +1,282 @@
+#if os(iOS)
+import PrimuseKit
+import SwiftUI
+import UIKit
+
+/// 帧率浮层（设置 › 诊断信息 › 帧率浮层）背后的测量，数的是屏幕上哪几次刷新没有新画面、是哪一侧耽误的：
+///
+/// - 主线程：系统自己的界面更新（`UIUpdateLink`，iOS 18）每一帧都给出「交给渲染服务的截止时间」，过了截止时间才交完，
+///   这一帧就晚一次或几次刷新上屏；主线程被占住时干脆没有更新。
+/// - 渲染：系统合成画面那一侧没赶上的刷新，由上屏探针量（`FrameRateGlassProbe`），主线程上一点也看不出来。
+///
+/// 显示链接请屏幕保持最高刷新率，每秒四次汇总给浮层画，每 10 秒往日志里写一行汇总，一帧在屏幕上停了 100ms 以上当场记一行。
+@MainActor @Observable
+final class FrameRateMonitor {
+    private(set) var snapshot = FrameRateSnapshot.empty
+    @ObservationIgnored private var link: CADisplayLink?
+    @ObservationIgnored private var updateLink: UIUpdateLink?
+    @ObservationIgnored private var target: FrameRateLinkTarget?
+    @ObservationIgnored private(set) var probe: FrameRateGlassProbe?
+    @ObservationIgnored private var ledger = FrameDeliveryLedger(span: 10)
+    @ObservationIgnored private var cadence = UIUpdateCadence()
+    @ObservationIgnored private var pendingUpdate: (presentation: Double, deadline: Double)?
+    @ObservationIgnored private var interval: Double = 0
+    @ObservationIgnored private var startedAt: CFTimeInterval = 0
+    @ObservationIgnored private var updatesSeen = 0
+    @ObservationIgnored private var usesDisplayLinkGaps = false
+    @ObservationIgnored private var lastTimestamp: CFTimeInterval?
+    @ObservationIgnored private var renderMeasured = false
+    @ObservationIgnored private var lastPublish: CFTimeInterval = 0
+    @ObservationIgnored private var lastLog: CFTimeInterval = 0
+    @ObservationIgnored private var hitchLogWindowStart: CFTimeInterval = 0
+    @ObservationIgnored private var hitchLinesInWindow = 0
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    #if DEBUG
+    @ObservationIgnored var debugDisplayLinkGaps = FrameDeliveryLedger(span: 10)
+    #endif
+
+    init() {}
+}
+
+struct FrameRateSnapshot: Equatable {
+    var framesPerSecond: Double
+    var refreshRate: Int
+    var expectedInterval: Double
+    var worstMilliseconds: Double
+    var mainThreadMissed: Int
+    var renderMissed: Int?
+    var recent: [FrameDeliveryLedger.Event]
+    var recentEnd: Double
+
+    static let empty = FrameRateSnapshot(
+        framesPerSecond: 0, refreshRate: 0, expectedInterval: 1.0 / 60, worstMilliseconds: 0,
+        mainThreadMissed: 0, renderMissed: nil, recent: [], recentEnd: 0
+    )
+}
+
+extension FrameRateMonitor {
+    static let shared = FrameRateMonitor()
+    /// 设置里的开关（按设备存，不同步）。
+    static let enabledKey = "primuse.diagnostics.frameRateHUD"
+    /// 帧时间图画多久的帧（秒）。
+    static let graphSpan: Double = 2
+    private static let publishInterval: CFTimeInterval = 0.25
+    private static let logInterval: CFTimeInterval = 10
+    private static let longHitch: CFTimeInterval = 0.1
+    private static let maximumHitchLines = 20
+
+    var isRunning: Bool { link != nil }
+
+    func setRunning(_ running: Bool) {
+        running ? start() : stop()
+    }
+
+    private func start() {
+        guard link == nil else { return }
+        let maximum = Self.maximumFramesPerSecond
+        let range = CAFrameRateRange(minimum: Float(min(60, maximum)), maximum: Float(maximum), preferred: Float(maximum))
+        let target = FrameRateLinkTarget(monitor: self)
+        let link = CADisplayLink(target: target, selector: #selector(FrameRateLinkTarget.tick(_:)))
+        link.preferredFrameRateRange = range
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        self.target = target
+        if let scene = Self.activeScene {
+            // 只旁听，不设 `requiresContinuousUpdates`（实测在 iOS 27.0 模拟器上会断在 UIKit 里）。
+            let updates = UIUpdateLink(windowScene: scene)
+            updates.addAction(to: .beforeEventDispatch) { [weak self] _, info in
+                MainActor.assumeIsolated { self?.updateBegan(info) }
+            }
+            updates.addAction(to: .afterCATransactionCommit) { [weak self] _, info in
+                MainActor.assumeIsolated { self?.updateCommitted(info) }
+            }
+            updates.isEnabled = true
+            updateLink = updates
+        }
+        usesDisplayLinkGaps = updateLink == nil
+        updatesSeen = 0
+        probe = FrameRateGlassProbe(screenMaximum: maximum)
+        startedAt = CACurrentMediaTime()
+        restartMeasuring()
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { FrameRateMonitor.shared.probe?.setPaused(true) }
+            },
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    FrameRateMonitor.shared.probe?.setPaused(false)
+                    FrameRateMonitor.shared.restartMeasuring()
+                }
+            },
+        ]
+        plog("🎞️ frame-rate HUD on, display up to \(maximum)Hz, UI update deadlines \(updateLink == nil ? "unavailable" : "on"), on-glass probe \(probe == nil ? "unavailable" : "on")")
+    }
+
+    private func stop() {
+        guard let link else { return }
+        link.invalidate()
+        self.link = nil
+        updateLink?.isEnabled = false
+        updateLink = nil
+        target = nil
+        probe?.stop()
+        probe?.view.removeFromSuperview()
+        probe = nil
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+        snapshot = .empty
+        plog("🎞️ frame-rate HUD off")
+    }
+
+    private func restartMeasuring() {
+        #if DEBUG
+        debugDisplayLinkGaps.reset(at: CACurrentMediaTime())
+        #endif
+        ledger.reset(at: CACurrentMediaTime())
+        cadence.reset()
+        pendingUpdate = nil
+        lastTimestamp = nil
+    }
+
+    fileprivate func tick(_ link: CADisplayLink) {
+        defer { lastTimestamp = link.timestamp }
+        let now = link.timestamp
+        interval = max(link.targetTimestamp - link.timestamp, 1.0 / 240)
+        guard UIApplication.shared.applicationState == .active else { return }
+        if !usesDisplayLinkGaps, updatesSeen == 0, now - startedAt > 1 {
+            usesDisplayLinkGaps = true
+            plog("🎞️ frame-rate HUD: no UI update deadlines reported, counting display-link gaps only")
+        }
+        let gap = lastTimestamp.map { now - $0 } ?? 0
+        if gap > 0, gap < UIUpdateCadence.longestGap {
+            let event = FrameDeliveryLedger.Event(
+                time: now,
+                missed: max(0, Int((gap / interval).rounded()) - 1),
+                interval: interval,
+                cause: .mainThread
+            )
+            if usesDisplayLinkGaps { record(event) }
+            #if DEBUG
+            debugDisplayLinkGaps.record(event)
+            #endif
+        }
+        if let probe {
+            let drained = probe.drain()
+            renderMeasured = drained.reported > 0
+            for event in drained.events { record(event) }
+        }
+        let clock = CACurrentMediaTime()
+        if clock - lastPublish >= Self.publishInterval {
+            lastPublish = clock
+            publish(now: clock)
+        }
+        if clock - lastLog >= Self.logInterval {
+            lastLog = clock
+            logSummary(now: clock)
+        }
+    }
+
+    private func updateBegan(_ info: UIUpdateInfo) {
+        pendingUpdate = (info.estimatedPresentationTime, info.completionDeadlineTime)
+    }
+
+    private func updateCommitted(_ info: UIUpdateInfo) {
+        _ = info
+        let committed = CACurrentMediaTime()
+        guard let pending = pendingUpdate, interval > 0 else { return }
+        pendingUpdate = nil
+        updatesSeen += 1
+        guard !usesDisplayLinkGaps, UIApplication.shared.applicationState == .active else { return }
+        let missed = cadence.record(
+            presentation: pending.presentation,
+            deadline: pending.deadline,
+            committed: committed,
+            interval: interval
+        )
+        record(.init(time: committed, missed: missed, interval: interval, cause: .mainThread))
+    }
+
+    private func record(_ event: FrameDeliveryLedger.Event) {
+        ledger.record(event)
+        if event.duration >= Self.longHitch { logHitch(event) }
+    }
+
+    private func publish(now: CFTimeInterval) {
+        let second = ledger.summary(over: 1, now: now)
+        let tenSeconds = ledger.summary(over: Self.logInterval, now: now)
+        snapshot = FrameRateSnapshot(
+            framesPerSecond: second.framesPerSecond,
+            refreshRate: second.refreshRate,
+            expectedInterval: interval,
+            worstMilliseconds: second.worstFrame * 1000,
+            mainThreadMissed: tenSeconds.mainThreadMissed,
+            renderMissed: renderMeasured ? tenSeconds.renderMissed : nil,
+            recent: ledger.recent(over: Self.graphSpan, now: now),
+            recentEnd: now
+        )
+    }
+
+    private func logSummary(now: CFTimeInterval) {
+        let summary = ledger.summary(over: Self.logInterval, now: now)
+        guard summary.refreshRate > 0 else { return }
+        plog(String(
+            format: "🎞️ fps %.0f/%dHz worst %.0fms missed main %d render %@ hitch %.1fms/s tab %@",
+            summary.framesPerSecond, summary.refreshRate, summary.worstFrame * 1000, summary.mainThreadMissed,
+            renderMeasured ? "\(summary.renderMissed)" : "n/a", summary.hitchMillisecondsPerSecond, Self.currentTab
+        ))
+        #if DEBUG
+        let old = debugDisplayLinkGaps.summary(over: Self.logInterval, now: now)
+        plog(String(format: "🎞️ debug display-link gaps alone: missed %d worst %.0fms", old.mainThreadMissed, old.worstFrame * 1000))
+        if let probe { plog("🎞️ debug glass \(probe.debugTakeStats())") }
+        #endif
+    }
+
+    private func logHitch(_ event: FrameDeliveryLedger.Event) {
+        if event.time - hitchLogWindowStart >= Self.logInterval {
+            hitchLogWindowStart = event.time
+            hitchLinesInWindow = 0
+        }
+        guard hitchLinesInWindow < Self.maximumHitchLines else { return }
+        hitchLinesInWindow += 1
+        plog(String(
+            format: "🎞️ hitch %.0fms %@ tab %@",
+            event.duration * 1000,
+            event.cause == .render ? "render" : "main",
+            Self.currentTab
+        ))
+    }
+
+    private static var currentTab: String {
+        switch UserDefaults.standard.integer(forKey: "primuse.navigation.selectedTab.v1") {
+        case 1: "library"
+        case 2: "search"
+        case 3: "settings"
+        default: "home"
+        }
+    }
+
+    private static var maximumFramesPerSecond: Int {
+        let screens = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }
+        return screens.map(\.maximumFramesPerSecond).max() ?? 60
+    }
+
+    static var activeScene: UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+    }
+}
+
+@MainActor
+private final class FrameRateLinkTarget: NSObject {
+    weak var monitor: FrameRateMonitor?
+
+    init(monitor: FrameRateMonitor) {
+        self.monitor = monitor
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        monitor?.tick(link)
+    }
+}
+#endif

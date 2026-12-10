@@ -376,6 +376,7 @@
 "ext.tv.playback.missingCredential" = "Немає входу для «%@» — натисніть і утримуйте його на сторінці «Джерела», щоб увійти, або надішліть з iPhone, відсканувавши код";
 "ext.tv.settings.syncing" = "Синхронізація з iCloud…";
 "send_to_tv_error_cloud_conflict" = "Запис медіатеки CloudKit змінено на іншому пристрої та все ще конфліктує після повторної спроби.";
+"send_to_tv_error_cloud_quota" = "Сховище iCloud заповнене, тому надсилання через iCloud не вдалося. Звільніть місце в iCloud або зіскануйте QR-код на екрані «Джерела» на Apple TV для передавання локальною мережею.";
 "src.subtitle.plex" = "Медіасервер Plex";
 "ext.tv.persistence.failed" = "Не вдалося зберегти зміни. Перевірте доступну пам’ять і повторіть спробу.";
 "ext.tv.library.title.artists" = "Виконавці · %d";
@@ -891,6 +892,7 @@
 "send_to_tv_step_sources" = "Джерела та дані для входу";
 "send_to_tv_step_library" = "Медіатека";
 "send_to_tv_step_artwork" = "Обкладинки";
+"send_to_tv_step_settings" = "Налаштування";
 "send_to_tv_step_everything" = "Медіатека, джерела та дані для входу";
 "send_to_tv_progress_waiting" = "Очікування";
 "send_to_tv_progress_done" = "Готово";

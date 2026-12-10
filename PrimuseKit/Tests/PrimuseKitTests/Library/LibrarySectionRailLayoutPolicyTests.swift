@@ -45,9 +45,25 @@ struct LibrarySectionRailLayoutPolicyTests {
         #expect(layout.maximumOffset == 3 * 38)
     }
 
-    @Test("露不出三格就不摆在竖栏里;分类本来就少时按分类数算")
-    func tooShortFallsBack() {
-        #expect(Policy.layout(available: 90, itemCount: 6) == nil)
+    @Test("灵动岛录屏或实时活动把返回和「⋯」往下顶到只剩八十来点时:露两格或一格继续留在竖栏里")
+    func recordingExpandedIslandKeepsTwoOrOneItemInRail() throws {
+        let twoItems = try #require(Policy.layout(available: 108 - 24, itemCount: 8))
+        #expect(twoItems.visibleCount == 2)
+        #expect(twoItems.pitch == 38)
+        #expect(twoItems.scrolls)
+        #expect(Policy.firstVisibleIndex(selectedIndex: 2, layout: twoItems) == 2)
+        #expect(Policy.firstVisibleIndex(selectedIndex: 7, layout: twoItems) == 6)
+
+        let oneItem = try #require(Policy.layout(available: 68 - 24, itemCount: 8))
+        #expect(oneItem.visibleCount == 1)
+        #expect(oneItem.pitch == 36)
+        #expect(oneItem.scrolls)
+        #expect(Policy.firstVisibleIndex(selectedIndex: 5, layout: oneItem) == 5)
+    }
+
+    @Test("连一格最小高度都放不下时才收起")
+    func tooShortForEvenOneItemHidesRail() {
+        #expect(Policy.layout(available: 36, itemCount: 6) == nil)
         #expect(Policy.layout(available: 70, itemCount: 2)?.visibleCount == 2)
         #expect(Policy.layout(available: 0, itemCount: 6) == nil)
         #expect(Policy.layout(available: 300, itemCount: 0) == nil)

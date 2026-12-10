@@ -79,6 +79,9 @@ struct ListeningStatsScreen: View {
             #endif
             selectedContent
         }
+        .task {
+            YearlyReportArtworkService.shared.ensureAvailable()
+        }
         #if os(iOS)
         .navigationTitle("stats_title")
         .navigationBarTitleDisplayMode(.inline)
@@ -275,6 +278,7 @@ struct ListeningStatsView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            YearlyReportArtworkInlineBanner()
         }
         .frame(maxWidth: .infinity)
     }
@@ -315,6 +319,7 @@ struct ListeningStatsView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
+            YearlyReportArtworkInlineBanner()
             if snapshot.hasHistory, showsManagement {
                 footer.padding(.top, 36)
             }
@@ -731,3 +736,217 @@ private extension ListeningStatsView.Snapshot {
         )
     }
 }
+
+// MARK: - 年度报告插画下载入口
+
+struct YearlyReportArtworkInlineBanner: View {
+    private var service: YearlyReportArtworkService { .shared }
+
+    var body: some View {
+        switch service.state {
+        case .ready, .unsupportedSystem:
+            EmptyView()
+        case .notDownloaded:
+            Button {
+                service.downloadArtwork()
+            } label: {
+                Label(
+                    String(
+                        format: String(localized: "yearly_artwork_download_inline_format"),
+                        YearlyReportArtworkPack.formattedDownloadSize
+                    ),
+                    systemImage: "arrow.down.circle"
+                )
+                .font(.footnote.weight(.medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityIdentifier("yearlyArtwork.inlineDownload")
+        case .downloading(let fraction):
+            HStack(spacing: 8) {
+                if fraction > 0 {
+                    ProgressView(value: fraction)
+                        .frame(maxWidth: 120)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Button {
+                    service.cancelDownload()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("cancel"))
+            }
+            .accessibilityIdentifier("yearlyArtwork.inlineDownloading")
+        case .failed:
+            VStack(spacing: 4) {
+                Button {
+                    service.downloadArtwork()
+                } label: {
+                    Label("lyrics_translation_local_retry", systemImage: "arrow.clockwise")
+                        .font(.footnote.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                if let reason = service.failureReason {
+                    Text(verbatim: reason)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityIdentifier("yearlyArtwork.inlineRetry")
+        }
+    }
+}
+
+struct YearlyReportArtworkSettingsRow: View {
+    private var service: YearlyReportArtworkService { .shared }
+    @State private var showsRemovalConfirmation = false
+
+    var body: some View {
+        if service.isEligibleForControls {
+            LabeledContent {
+                control
+            } label: {
+                Text("yearly_artwork_title")
+                if service.state == .failed, let reason = service.failureReason {
+                    Text(verbatim: reason)
+                }
+            }
+            .accessibilityIdentifier("storage.yearlyArtwork")
+            .task { await service.refreshAvailability() }
+            .confirmationDialog(
+                "yearly_artwork_remove_confirm",
+                isPresented: $showsRemovalConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("yearly_artwork_remove", role: .destructive) {
+                    Task { await service.removeArtwork() }
+                }
+                Button("cancel", role: .cancel) {}
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var control: some View {
+        switch service.state {
+        case .notDownloaded:
+            Button {
+                service.downloadArtwork()
+            } label: {
+                Text(String(
+                    format: String(localized: "lyrics_translation_local_download_size_format"),
+                    YearlyReportArtworkPack.formattedDownloadSize
+                ))
+            }
+            .buttonStyle(.borderless)
+        case .downloading(let fraction):
+            HStack(spacing: 8) {
+                if fraction > 0 {
+                    ProgressView(value: fraction)
+                        .frame(maxWidth: 110)
+                } else {
+                    ProgressView()
+                }
+                Button {
+                    service.cancelDownload()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text("cancel"))
+            }
+        case .failed:
+            Button("lyrics_translation_local_retry") {
+                service.downloadArtwork()
+            }
+            .buttonStyle(.borderless)
+        case .ready:
+            HStack(spacing: 10) {
+                Text("lyrics_translation_local_ready")
+                    .foregroundStyle(.secondary)
+                Button("yearly_artwork_remove", role: .destructive) {
+                    showsRemovalConfirmation = true
+                }
+                .buttonStyle(.borderless)
+            }
+        case .unsupportedSystem:
+            EmptyView()
+        }
+    }
+}
+
+#if os(macOS)
+struct YearlyReportArtworkMacSettingsRow: View {
+    private var service: YearlyReportArtworkService { .shared }
+    @State private var showsRemovalConfirmation = false
+
+    var body: some View {
+        if service.isEligibleForControls {
+            MacSTRow(
+                String(localized: "yearly_artwork_title"),
+                hint: service.state == .failed ? service.failureReason : nil,
+                hintLineLimit: 3
+            ) {
+                control
+            }
+            .settingsAnchor("storage.yearlyArtwork")
+            .task { await service.refreshAvailability() }
+            .confirmationDialog(
+                "yearly_artwork_remove_confirm",
+                isPresented: $showsRemovalConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("yearly_artwork_remove", role: .destructive) {
+                    Task { await service.removeArtwork() }
+                }
+                Button("cancel", role: .cancel) {}
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var control: some View {
+        switch service.state {
+        case .notDownloaded:
+            MacSTButton(title: String(
+                format: String(localized: "lyrics_translation_local_download_size_format"),
+                YearlyReportArtworkPack.formattedDownloadSize
+            )) {
+                service.downloadArtwork()
+            }
+        case .downloading(let fraction):
+            if fraction > 0 {
+                ProgressView(value: fraction)
+                    .frame(width: 96)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            MacSTButton(title: String(localized: "cancel")) {
+                service.cancelDownload()
+            }
+        case .failed:
+            MacSTButton(title: String(localized: "lyrics_translation_local_retry")) {
+                service.downloadArtwork()
+            }
+        case .ready:
+            Text("lyrics_translation_local_ready")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            MacSTButton(title: String(localized: "yearly_artwork_remove"), destructive: true) {
+                showsRemovalConfirmation = true
+            }
+        case .unsupportedSystem:
+            EmptyView()
+        }
+    }
+}
+#endif

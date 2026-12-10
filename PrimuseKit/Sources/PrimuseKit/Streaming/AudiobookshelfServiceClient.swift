@@ -241,6 +241,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
     public let mediaType: MediaType
     public let title: String
     public let subtitle: String?
+    public let description: String?
     public let authors: [String]
     public let authorIDs: [String]
     public let narrators: [String]
@@ -275,6 +276,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
         self.mediaType = absNonemptyString(json["mediaType"])?.lowercased() == "podcast" ? .podcast : .book
         self.title = absNonemptyString(metadata["title"]) ?? id
         self.subtitle = absNonemptyString(metadata["subtitle"])
+        self.description = absNonemptyString(metadata["description"]) ?? absNonemptyString(metadata["descriptionPlain"])
         if let names = metadata["authors"] as? [[String: Any]] {
             self.authors = names.compactMap { absNonemptyString($0["name"]) }
             self.authorIDs = names.compactMap { absNonemptyString($0["id"]) }
@@ -283,16 +285,10 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
             self.authors = joined.map { [$0] } ?? []
             self.authorIDs = []
         }
-        if let narrators = metadata["narrators"] as? [String] {
-            self.narrators = narrators.compactMap(absNonemptyString)
-        } else {
-            self.narrators = absNonemptyString(metadata["narratorName"]).map { [$0] } ?? []
-        }
-        if let series = metadata["series"] as? [[String: Any]] {
-            self.seriesNames = series.compactMap { absNonemptyString($0["name"]) }
-        } else {
-            self.seriesNames = absNonemptyString(metadata["seriesName"]).map { [$0] } ?? []
-        }
+        self.narrators = (metadata["narrators"] as? [String])?.compactMap(absNonemptyString)
+            ?? absNonemptyString(metadata["narratorName"]).map { [$0] } ?? []
+        self.seriesNames = (metadata["series"] as? [[String: Any]])?.compactMap { absNonemptyString($0["name"]) }
+            ?? absNonemptyString(metadata["seriesName"]).map { [$0] } ?? []
         self.genres = (metadata["genres"] as? [String])?.compactMap(absNonemptyString) ?? []
         self.publishedYear = absInt(metadata["publishedYear"])
             ?? absNonemptyString(metadata["publishedYear"]).flatMap { Int($0.prefix(4)) }

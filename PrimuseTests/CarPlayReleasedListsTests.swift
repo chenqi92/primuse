@@ -63,6 +63,16 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         songs?.map { "\($0.id)|\($0.title)" }
     }
 
+    /// 书架上各本书(或各档节目)的全部章节 id,排好序。
+    private func chapterPicture(_ shelf: CarPlaySpokenWordShelf?) -> [String]? {
+        shelf?.books.flatMap { $0.items.map(\.id) }.sorted()
+    }
+
+    /// 书架上的书与各自的章节,按先后。
+    private func bookPicture(_ shelf: CarPlaySpokenWordShelf?) -> [String]? {
+        shelf?.books.flatMap { book in book.items.map { "\(book.id)|\($0.id)" } }
+    }
+
     /// 六份列表此刻的答案(ids 与标题,按先后);nil 是此刻答不出。
     private func pictures(_ lists: CarPlayCatalogLists, _ library: MusicLibrary, likes: LibraryFavoritesStore) -> [String: [String]?] {
         [
@@ -70,8 +80,8 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
             "songs": songPicture(lists.songsByTitle(in: library)),
             "liked": albumPicture(lists.likedAlbums(in: library, favorites: likes)),
             "ambient": songPicture(lists.ambient(limit: 500, in: library)),
-            "books": songPicture(lists.shelfSongs(.books, in: library)),
-            "podcasts": songPicture(lists.shelfSongs(.localPodcasts, in: library)),
+            "books": chapterPicture(lists.spokenWordShelf(.books, in: library)),
+            "podcasts": chapterPicture(lists.spokenWordShelf(.localPodcasts, in: library)),
         ]
     }
 
@@ -89,8 +99,8 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
             }),
             "liked": albumPicture(Array(likes.likedAlbums(in: library.visibleAlbums).prefix(500))),
             "ambient": songPicture(Array(library.ambientSongs.prefix(500))),
-            "books": songPicture(library.spokenWordSongs),
-            "podcasts": songPicture(library.localPodcastSongs),
+            "books": library.spokenWordSongs.map(\.id).sorted(),
+            "podcasts": library.localPodcastSongs.map(\.id).sorted(),
         ]
         try await assertAnswers(lists, library, likes: likes, expected: expected, "loaded")
         for (name, value) in expected { XCTAssertFalse(value?.isEmpty ?? true, "the fixture fills \(name)") }
@@ -215,8 +225,8 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         let likes = likes(prefix, library)
         let lists = CarPlayCatalogLists()
         let expected = try await loadedPictures(lists, library, likes: likes)
-        let loadedSongs = (lists.songsByTitle(in: library), lists.shelfSongs(.books, in: library),
-                           lists.shelfSongs(.localPodcasts, in: library), lists.ambient(limit: 500, in: library))
+        let loadedSongs = (lists.songsByTitle(in: library), bookPicture(lists.spokenWordShelf(.books, in: library)),
+                           bookPicture(lists.spokenWordShelf(.localPodcasts, in: library)), lists.ambient(limit: 500, in: library))
 
         // 首页:内存里那份投影,「为你推荐」记下的那一批按它重排与投影里的相同。
         let blueRoom = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Blue Room" })
@@ -285,8 +295,8 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         XCTAssertNil(fresh.albumsByTitle(in: library), "released, first ask: pending, not an empty list")
         try await assertAnswers(fresh, library, likes: likes, expected: expected, "released")
         XCTAssertEqual(fresh.songsByTitle(in: library), loadedSongs.0, "the songs themselves (queue entries)")
-        XCTAssertEqual(fresh.shelfSongs(.books, in: library), loadedSongs.1, "the books' songs (grouped by CarPlay)")
-        XCTAssertEqual(fresh.shelfSongs(.localPodcasts, in: library), loadedSongs.2)
+        XCTAssertEqual(bookPicture(fresh.spokenWordShelf(.books, in: library)), loadedSongs.1, "the books and their chapters")
+        XCTAssertEqual(bookPicture(fresh.spokenWordShelf(.localPodcasts, in: library)), loadedSongs.2)
         XCTAssertEqual(fresh.ambient(limit: 500, in: library), loadedSongs.3)
         XCTAssertNil(fresh.ambient(limit: 1, in: library), "another limit is another list (pending)")
         try await waitUntil("released: one ambient sound") { fresh.ambient(limit: 1, in: library)?.count == 1 }
@@ -445,6 +455,49 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
         lists.forgetAnswers()
         XCTAssertNil(lists.albumsByTitle(in: library), "forgotten: pending again, not empty")
         try await assertAnswers(lists, library, likes: likes, expected: expected, "after forgetting")
+    }
+
+    /// 有声书章节合计超过 5,000 时,排在后面的书照样在车机书架上、在听的照样进「继续收听」,与手机书架是同一份书;
+    /// 进度变了下一次问就跟上,不必等目录重读。
+    func testCarPlayBookShelfMatchesThePhoneShelfPastFiveThousandChapters() async throws {
+        let prefix = "c2-long-shelf"
+        var songs = Self.carPlayFixture(prefix: prefix)
+        let insertAt = try XCTUnwrap(songs.firstIndex { $0.id == "\(prefix)-story2-1" })
+        let chapterCount = LibraryScale.maxMaterializedRows + 1
+        songs.insert(contentsOf: (1...chapterCount).map { chapter -> Song in
+            var song = Song(
+                id: "\(prefix)-long-\(chapter)", title: "Chapter \(chapter)", albumTitle: "Long Saga", artistName: "Teller",
+                albumArtistName: nil, trackNumber: chapter, discNumber: 1, duration: 600, fileFormat: .m4a,
+                filePath: "/Books/Long Saga/\(chapter).m4b", sourceID: Self.sourceA, genre: "Audiobook", year: 2019,
+                coverArtFileName: nil
+            )
+            song.dateAdded = Date(timeIntervalSince1970: 1_700_300_055)
+            return song
+        }, at: insertAt)
+        let (library, _) = try makeLaunchedTwin(prefix, songs: songs)
+        await library.waitForCatalogMirror()
+        let store = SpokenWordStore(storeURL: directory.appendingPathComponent("\(prefix)-progress.json"))
+        store.rememberPosition(300, duration: 900, forSongID: "\(prefix)-story2-2")
+
+        let lists = CarPlayCatalogLists()
+        try await waitUntil("the car's shelf answers", timeout: .seconds(30)) {
+            lists.spokenWordShelf(.books, in: library, store: store) != nil
+        }
+        let shelf = try XCTUnwrap(lists.spokenWordShelf(.books, in: library, store: store))
+        let phoneBooks = await SpokenWordCatalogShelf.books(.books, in: library, store: store)
+        XCTAssertEqual(shelf.books.map(\.id).sorted(), try XCTUnwrap(phoneBooks).map(\.id).sorted(), "the phone's books")
+        let story = try XCTUnwrap(shelf.books.first { $0.items.contains { $0.id == "\(prefix)-story2-2" } },
+                                  "the book after the long one is on the shelf")
+        let saga = try XCTUnwrap(shelf.books.first { $0.items.contains { $0.id == "\(prefix)-long-1" } })
+        XCTAssertEqual(saga.items.count, chapterCount, "every chapter of the long book")
+        let sections = SpokenWordCarPlayShelfPolicy.sections(from: shelf.books, limit: 24)
+        XCTAssertEqual(sections.first?.section, .continueListening)
+        XCTAssertEqual(sections.first?.books.map(\.id), [story.id], "the book in progress leads")
+
+        store.rememberPosition(300, duration: 600, forSongID: "\(prefix)-long-\(chapterCount)")
+        let updated = try XCTUnwrap(lists.spokenWordShelf(.books, in: library, store: store))
+        XCTAssertEqual(SpokenWordCarPlayShelfPolicy.sections(from: updated.books, limit: 24).first?.books.map(\.id).sorted(),
+                       [story.id, saga.id].sorted(), "new progress shows on the next ask")
     }
     #endif
 }

@@ -4,9 +4,52 @@ import PrimuseKit
 
 extension TVSearchView {
     static let enableServerSearchFocusID = "serverSearch:enable"
+    static let retryServerSearchFocusID = "serverSearch:retry"
 
     static func serverSearchAlbumFocusID(_ hit: ServerSearchAlbumHit) -> String {
         "serverAlbum:" + hit.id
+    }
+
+    var hasSearchableServerSource: Bool {
+        ServerSearchAvailabilityPolicy.hasSearchableSource(in: store.sourcesStore.sources)
+    }
+
+    var serverSearchActive: Bool {
+        ServerSearchAvailabilityPolicy.isEnabled(
+            featureEnabled: serverSearchEnabled,
+            sourceOverridesRawValue: serverSearchSourceOverrides,
+            sources: store.sourcesStore.sources
+        )
+    }
+
+    var serverSearchResults: [ServerSearchHit] {
+        serverSearchActive ? serverSearch.hits : []
+    }
+
+    var serverSearchAlbumResults: [ServerSearchAlbumHit] {
+        serverSearchActive ? serverSearch.albumHits : []
+    }
+
+    func performTVServerSearch(_ query: String) {
+        guard serverSearchActive else {
+            serverSearch.clear()
+            return
+        }
+        serverSearch.search(
+            query,
+            store: store,
+            featureEnabled: serverSearchEnabled,
+            sourceOverridesRawValue: serverSearchSourceOverrides
+        )
+    }
+
+    var serverSearchShowsFailure: Bool {
+        serverSearchActive
+            && serverSearch.hasCompletedQuery
+            && !serverSearch.isSearching
+            && serverSearchResults.isEmpty
+            && serverSearchAlbumResults.isEmpty
+            && serverSearch.failedSourceCount > 0
     }
 
     var enableServerSearchPrompt: some View {
@@ -15,8 +58,18 @@ extension TVSearchView {
             scale: 1.0,
             lift: 0,
             action: {
+                let nextOverrides = ServerSearchFeatureSettings.enablingAllSearchableSources(
+                    for: store.sourcesStore.sources,
+                    in: serverSearchSourceOverrides
+                )
+                serverSearchSourceOverrides = nextOverrides
                 serverSearchEnabled = true
-                serverSearch.search(trimmed, store: store)
+                serverSearch.search(
+                    trimmed,
+                    store: store,
+                    featureEnabled: true,
+                    sourceOverridesRawValue: nextOverrides
+                )
             }
         ) { focused in
             HStack(spacing: 18) {
@@ -37,6 +90,45 @@ extension TVSearchView {
             )
         }
         .focused($focusedResultID, equals: Self.enableServerSearchFocusID)
+        .padding(.horizontal, 14)
+    }
+
+    var retryServerSearchCard: some View {
+        TVFocusButton(
+            radius: 16,
+            scale: 1.0,
+            lift: 0,
+            action: {
+                serverSearch.search(
+                    trimmed,
+                    store: store,
+                    featureEnabled: serverSearchEnabled,
+                    sourceOverridesRawValue: serverSearchSourceOverrides
+                )
+            }
+        ) { focused in
+            HStack(spacing: 18) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(focused ? TVColor.text : Color.red)
+                Text(verbatim: serverSearch.lastErrorMessage ?? "")
+                    .tvFont(.caption)
+                    .foregroundStyle(TVColor.textFaint)
+                    .lineLimit(1)
+                Spacer(minLength: 12)
+                Text(String(localized: "retry"))
+                    .tvFont(.cardTitle, weight: focused ? .bold : .medium)
+                    .foregroundStyle(TVColor.text)
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                focused ? TVColor.surfaceStrong : TVColor.surface,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+        }
+        .focused($focusedResultID, equals: Self.retryServerSearchFocusID)
         .padding(.horizontal, 14)
     }
 

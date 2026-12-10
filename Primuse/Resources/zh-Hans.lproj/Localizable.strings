@@ -334,7 +334,7 @@
 "delete_song" = "从资料库删除";
 "delete_song_message" = "支持删除的音乐源会同步删除源歌曲；同名封面/歌词没有其他歌曲使用时才会删除，并清除本地缓存。";
 "delete_entire_file" = "删除整个文件";
-"cue_remove_track_from_device" = "从本机资料库移除此分轨";
+"cue_remove_track_from_device" = "移除此分轨";
 "cue_remove_track_message" = "只移除选中的分轨，可在来源页恢复。音频文件、CUE 文件和其他分轨都会保留。";
 "delete_segment_file_count_message_format" = "要永久删除整个源文件“%@”吗？资料库中有 %lld 首曲目使用这个文件，删除后都将无法从此来源播放。";
 "batch_delete_segment_files_count_format" = "要永久删除这些源文件吗？资料库中共有 %lld 首曲目使用这些文件。即使分轨未被选中，也将无法从此来源播放。";
@@ -499,7 +499,7 @@
 "previous_restarts_current_song" = "上一首先回到开头";
 "previous_restarts_current_song_footer" = "一首歌放过 3 秒后按上一首，先从头播放这首，再按一次才回到上一首。关掉后按上一首一律直接切到上一首。";
 "player_tap_artwork_opens_lyrics" = "点封面切到歌词";
-"player_tap_artwork_opens_lyrics_footer" = "点播放页的大封面切到歌词，有声书和播客切到文字稿。关掉后点封面不再换页，用底部的歌词键切换。没有歌词时，点歌词页的空白处也会回到封面。";
+"player_tap_artwork_opens_lyrics_footer" = "点播放页的大封面切到歌词，播客切到文字稿；有声书点书封总是打开这本书的简介，不受这一项影响。关掉后点封面不再换页，用底部的歌词键切换。没有歌词时，点歌词页的空白处也会回到封面。";
 "queue_autoplay_section" = "以下为自动续播";
 "crossfade" = "淡入淡出";
 "crossfade_duration" = "淡入淡出时长";
@@ -514,7 +514,7 @@
 "silence_skipping_desc" = "智能转场会自动分析可听边界；这些开关也会在普通播放时跳过首尾静音。高保真模式不会修改音频边界。";
 "keep_albums_as_mastered" = "按原样保留专辑";
 "keep_albums_as_mastered_desc" = "专辑里相邻的曲目无缝衔接，不做淡入淡出。";
-"saved_transition_menu" = "保存到下一首的过渡";
+"saved_transition_menu" = "接歌过渡";
 "saved_transition_editor_title" = "到下一首的过渡";
 "saved_transition_blend_start" = "从这里开始混合";
 "saved_transition_before_end %@" = "距这首结束还有 %@";
@@ -798,6 +798,25 @@
 "lyrics_server_test_failed_format" = "请求失败：%@";
 "auto_online_lyrics" = "找不到歌词时自动在线获取";
 "auto_online_lyrics_footer" = "本地、网盘等来源都没有歌词时，自动按顺序向已启用的歌词来源请求一次。";
+"playback_artwork_autofill" = "播放时补上缺失的封面";
+"playback_artwork_autofill_footer" = "正在放的歌哪儿都没有封面时，过几秒按专辑名和歌手向已启用的刮削源找一张。找到的只存在 Primuse 里，不写进音乐文件；同一首每次打开 App 后只找一次。没有专辑名或歌手的歌、有声书和播客不找；刮削规则里封面设成「跳过」时也不找。";
+"lyrics_check_mode" = "歌词对不上时";
+"lyrics_check_mode_footer" = "放一首带时间歌词的歌超过 15 秒后查一次，每首只查一次。歌词明显比歌长、或歌词文件写的时长比歌长时，提示这份歌词可能不是这首歌的，可以换一份。本机有这首歌的音频（本地文件或已缓存）时，还会听人声估歌词整体快了还是慢了，差 0.3 秒以上才提；选「直接校准」会直接挪好，并给一个撤销。已经手动挪过的、听不出来的不提示，低电量模式下不听。目前在 iPhone 和 iPad 的播放页上检查。";
+"lyrics_check_mode_ask" = "询问";
+"lyrics_check_mode_apply" = "直接校准";
+"lyrics_check_mode_off" = "不检查";
+"lyrics_check_wrong_lyrics" = "这份歌词可能不是这首歌（或这个版本）的";
+"lyrics_check_ahead_format" = "歌词好像比歌声快了 %@";
+"lyrics_check_behind_format" = "歌词好像比歌声慢了 %@";
+"lyrics_check_applied_later_format" = "已把歌词往后挪了 %@，和歌声对上";
+"lyrics_check_applied_earlier_format" = "已把歌词往前挪了 %@，和歌声对上";
+"lyrics_check_ignore" = "忽略";
+"lyrics_check_calibrate" = "校准";
+"lyrics_check_switch" = "换一份";
+"lyrics_check_ok" = "好";
+"lyrics_check_mute" = "不再提示";
+"lyrics_check_where" = "不想看到：设置 › 歌词设置 › 歌词对不上时";
+"lyrics_check_undo" = "撤销";
 "Configure" = "配置";
 "Lyrics API Servers" = "歌词 API 服务";
 "Requests go to each address in order with title, artist, album and duration; the first server that returns lyrics wins. You configure and are responsible for these addresses." = "按顺序向每个地址发送标题、艺术家、专辑和时长，第一个返回歌词的服务生效。地址由你自行配置并负责。";
@@ -1492,7 +1511,7 @@
 "home_settings_restore_all" = "恢复默认布局";
 "home_settings_restore_all_message" = "区块的顺序、样式和显示哪些区块都回到默认；收藏里删掉的「我喜欢的」会放回最前，其他收藏不变。";
 "similar_songs" = "相似歌曲";
-"start_song_radio" = "启动歌曲电台";
+"start_song_radio" = "歌曲电台";
 "start_similar_mix" = "播放相似歌曲";
 "similar_songs_empty" = "暂时没有相似歌曲";
 "similar_songs_empty_desc" = "补充艺术家、专辑、流派或年份标签后，Primuse 就能找到更接近的歌曲。";
@@ -2963,6 +2982,8 @@
 "error_audio_seek_requires_local_file" = "随机定位需要完整的本地音频文件。";
 "error_cloudkit_record_upload %@" = "CloudKit 记录上传失败：%@";
 "error_lastfm_api_key_missing" = "尚未配置 Last.fm API Key。";
+"error_lastfm_pro_required" = "Last.fm 现在只向订阅了 Pro 的 API Key 提供相似歌曲和简介，App 自带的 Key 暂时取不到。听歌记录上报不受影响。";
+"error_lastfm_pro_required_own_key" = "Last.fm 现在只向订阅了 Pro 的 API Key 提供相似歌曲和简介，你填写的 Key 所属账号需要订阅 Last.fm Pro。听歌记录上报不受影响。";
 "error_lastfm_http %@" = "Last.fm 返回了 HTTP %@。";
 "error_lastfm_decode %@" = "无法解析 Last.fm 的响应：%@";
 "error_metadata_tag_read_timeout %@" = "读取标签超过 %@ 秒后超时。";
@@ -3397,7 +3418,7 @@
 "lyrics_editor_menu" = "编辑歌词";
 "lyrics_export_menu" = "导出歌词";
 "transcript_export_menu" = "导出文字稿";
-"lyrics_export_menu_item" = "导出歌词或文字稿";
+"lyrics_export_menu_item" = "导出歌词";
 "lyrics_export_format_lrc" = "LRC 歌词（带时间）";
 "lyrics_export_format_srt" = "SRT 字幕";
 "lyrics_export_format_text" = "纯文本";
@@ -4654,7 +4675,7 @@
 "library_quick_access_cover_circle" = "统一圆形";
 "library_quick_access_cover_square" = "统一方形";
 "library_quick_access_cover_collage" = "统一多图合并";
-"library_quick_access_cover_description" = "应用于首页和资料库的收藏。默认保留现有样式；统一样式会为“我喜欢的”使用歌曲封面，多图不足四张时重复补齐。";
+"library_quick_access_cover_description" = "应用于首页和资料库的收藏。默认保留现有样式；统一样式会为“我喜欢的”使用歌曲封面，单张专辑和不足四张不同封面时显示单张封面。";
 
 "playback_error_local_audio" = "无法解码此音频文件，文件可能已损坏或使用了不支持的编码。";
 "apple_music_subscription_check_failed" = "暂时无法确认 Apple Music 播放权限。请检查网络后重试。";
@@ -5284,6 +5305,9 @@
 "spoken_word_bookmarks_empty" = "收听时点书签按钮，就能记下想再回来听的位置。";
 "spoken_word_chapters_and_bookmarks" = "章节与书签";
 "spoken_word_go_to_book" = "前往这本书";
+"spoken_word_book_intro" = "简介";
+"spoken_word_book_intro_empty" = "没有找到这本书的简介";
+"spoken_word_book_intro_empty_hint" = "简介可以写进音频文件的注释，m4b 文件也可以写在「描述」里；放在本机文件夹里的书，还可以在书的文件夹里放一个 desc.txt。";
 "spoken_word_delete_bookmark" = "删除书签";
 "spoken_word_continue" = "继续";
 "spoken_word_start" = "开始";
@@ -5313,11 +5337,11 @@
 "minutes_value_format" = "%lld 分钟";
 "medley_title" = "串烧";
 "medley_start_queue" = "把当前队列串烧播放";
-"medley_play_queue_format" = "串烧播放（%llds）";
+"medley_play_queue_format" = "串烧（%llds）";
 "medley_play_selection" = "串烧播放";
 "medley_segment_length" = "每首时长";
 "medley_settings_footer" = "串烧会找出每首歌的高潮（有带时间轴的歌词时按重复最多的段落，否则分析音频），在高潮前淡入、唱完再淡出接下一首；选「自动」时每首长短跟着高潮走。串烧不计入收听记录，也不会上报 Scrobble。";
-"medley_continue_full" = "完整播放这首歌";
+"medley_continue_full" = "播完这首";
 "medley_continue_full_short" = "听完整版";
 "medley_badge_format" = "串烧 · 每首 %lld 秒";
 "medley_data_title" = "正在使用移动网络";
@@ -5329,7 +5353,7 @@
 "medley_segment_automatic" = "自动（整段高潮）";
 "medley_prefers_playback_range" = "优先播放自己设的时间段";
 "medley_prefers_playback_range_hint" = "歌曲设过「播放时间段」并且开着时，串烧直接播这一段，不再自动找高潮。";
-"medley_play_queue_automatic" = "串烧播放（高潮）";
+"medley_play_queue_automatic" = "串烧（高潮）";
 "medley_badge_automatic" = "串烧 · 每首高潮";
 "smart_nudge_section" = "播放时的智能提示";
 "smart_nudge_enabled" = "显示智能提示";
@@ -6662,7 +6686,8 @@
 "player_controls_bar_position %lld" = "最下面那一排第 %lld 个";
 "player_controls_bar_remove" = "从这一排拿掉";
 "player_controls_bar_add_footer" = "选已经在别处的按钮，会挪到这一排最后，原处空着。";
-"player_controls_action_like" = "喜欢";
+"player_controls_action_like" = "喜欢";"player_menu_unlike" = "取消喜欢";
+
 "player_controls_action_lyrics" = "歌词";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "只有资料库里的歌曲可以标为不喜欢。";
@@ -6782,7 +6807,7 @@
 "player_menu_group_playback" = "播放与歌词";
 "player_menu_item_medley" = "串烧播放";
 "player_menu_item_lyrics_display" = "歌词字号与翻译";
-"player_menu_item_immersive_face" = "全屏里的封面与歌词切换";
+"player_menu_item_immersive_face" = "全屏封面/歌词";
 "player_lyrics_interlude_dots" = "间奏提示点";
 "player_lyrics_interlude_dots_description" = "第一句之前的前奏和两句之间较长的间奏里显示三个点，跟着时间依次点亮，下一句开唱前轻轻跳两下，并和歌词同一侧对齐。逐字歌词的间奏短一些也会显示。";
 "player_lyrics_interlude_always" = "没轮到也显示";
@@ -8273,7 +8298,7 @@
 "artwork_apply_to_songs_kept_local_format" = "%d 首歌的新封面没写进文件，只保存在 Primuse。";
 "server_playlist_reorder_read_only" = "这是智能歌单或其他用户的歌单，服务器不允许调整顺序。";
 "server_playlist_reorder_changed" = "服务器上的这个歌单刚有改动，已换成最新内容，请重新调整顺序。";
-"transcript_reload_from_server" = "重新读取服务器文字稿";
+"transcript_reload_from_server" = "重载文字稿";
 "transcript_server_reload_success" = "已从服务器读入文字稿。";
 "transcript_server_reload_unchanged" = "服务器上的文字稿和现在显示的一样。";
 "transcript_server_reload_unreadable" = "服务器上登记着文字稿文件，但读不出内容（文件是空的、格式认不出或超过 32 MB）。现在的文字稿没有改动。";
@@ -8939,3 +8964,36 @@
 "settings_dlna_path_effects_matched" = "音效输出 · 采样率已匹配";
 "settings_dlna_path_effects" = "音效输出";
 "settings_dlna_path_system_output" = "系统输出";
+"song_row_click_title" = "单击歌曲";
+"song_row_click_select" = "选中（双击播放）";
+"song_row_click_play" = "播放";
+"song_row_click_hint" = "设为选中时，⌘ 点、⇧ 点可以选多首；指针停在序号上会出现播放键。";
+"playlist_quick_add_new" = "新建歌单…";
+"playlist_quick_add_more" = "其他歌单…";
+"playlist_quick_added_format" = "已添加到「%@」";
+"playlist_quick_add_failed_format" = "未能加入「%1$@」：%2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "当前形态";
+"duo_posture_outer_portrait" = "外屏竖握";
+"duo_posture_outer_landscape" = "外屏横握";
+"duo_posture_inner_landscape" = "内屏横握";
+"duo_posture_inner_portrait" = "内屏竖握";
+"duo_posture_tabletop" = "桌面半折";
+
+"fps_hud_title" = "帧率浮层";
+"fps_hud_toggle" = "显示帧率浮层";
+"fps_hud_footer" = "在屏幕上浮一块小窗：大字是最近一秒真正出了几帧新画面（屏幕刷新率减去没赶上的刷新）；下面是最近两秒每一帧新画面在屏幕上停了多久；再下面是最近 10 秒两边各没赶上几次刷新——「主线程」是 App 交晚了或主线程被占住，「渲染」是系统合成画面时没赶上（模糊、阴影、遮罩这类太重的图层）——以及最近一秒停得最久的一帧。按住可以拖到别处。打开期间每 10 秒在日志里记一行汇总，在屏幕上停了 100 毫秒以上的帧当场记一行，发送给作者时勾选「日志」就会带上。打开时屏幕保持最高刷新率，会多耗一点电。";
+"fps_hud_worst_format" = "最长 %d ms";
+"fps_hud_main_format" = "主线程 %d";
+"fps_hud_render_format" = "渲染 %d";
+"fps_hud_render_unavailable" = "渲染 –";
+
+"yearly_artwork_title" = "年度报告插画";
+"yearly_artwork_download_inline_format" = "下载插画（%@）";
+"yearly_artwork_remove" = "移除插画";
+"yearly_artwork_remove_confirm" = "移除年度报告插画？";
+"yearly_artwork_download_dev_build" = "开发构建无法从 App Store 下载资源包，请使用 TestFlight 或 App Store 版本。";
+
+"source_server_search_toggle" = "服务器在线搜索";
+"source_server_search_description" = "在搜索页直接向该服务器发起实时搜索，可播放未同步到本地曲库的单曲并查看服务器上的完整专辑曲目。";

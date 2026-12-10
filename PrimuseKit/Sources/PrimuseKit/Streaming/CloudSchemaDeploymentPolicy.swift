@@ -12,6 +12,8 @@ public enum CloudSchemaDeploymentPolicy {
     /// `CKError.invalidArguments`. Matched numerically so the policy stays free
     /// of CloudKit and remains testable on every platform.
     public static let invalidArgumentsCode = 12
+    /// `CKError.quotaExceeded`.
+    public static let quotaExceededCode = 25
     public static let errorDomain = "CKErrorDomain"
 
     /// What the production schema is missing.
@@ -91,5 +93,34 @@ public enum CloudSchemaDeploymentPolicy {
             in: CharacterSet(charactersIn: "'\"`“”‘’")
         )
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Returns true when `error` (or a per-record error inside a CloudKit partial
+    /// failure) is `CKError.quotaExceeded` (`CKErrorDomain` 25).
+    public static func isQuotaExceeded(domain: String, code: Int) -> Bool {
+        domain == errorDomain && code == quotaExceededCode
+    }
+
+    public static func isQuotaExceeded(in error: any Error) -> Bool {
+        isQuotaExceeded(in: error as NSError, depth: 0)
+    }
+
+    private static func isQuotaExceeded(in error: NSError, depth: Int) -> Bool {
+        if isQuotaExceeded(domain: error.domain, code: error.code) {
+            return true
+        }
+        guard depth < 4 else { return false }
+        for value in error.userInfo.values {
+            if let nested = value as? any Error,
+               isQuotaExceeded(in: nested as NSError, depth: depth + 1) {
+                return true
+            }
+            if let nestedByItem = value as? [AnyHashable: any Error] {
+                for nested in nestedByItem.values where isQuotaExceeded(in: nested as NSError, depth: depth + 1) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 }

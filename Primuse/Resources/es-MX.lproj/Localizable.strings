@@ -1181,7 +1181,7 @@
 "delete_song_failed_title" = "Error al eliminar";
 "delete_song_message" = "Cuando la fuente admita la eliminación, el archivo de la canción fuente se eliminará. Los archivos de portada/letras del mismo nombre se eliminan solo cuando ninguna otra canción los usa y se borran los cachés locales.";
 "delete_entire_file" = "Eliminar el archivo completo";
-"cue_remove_track_from_device" = "Quitar esta pista del dispositivo";
+"cue_remove_track_from_device" = "Quitar pista";
 "cue_remove_track_message" = "Solo se quitará la pista seleccionada. Puedes restaurarla en la página del origen. Se conservarán el archivo de audio, el archivo CUE y las demás pistas.";
 "delete_segment_file_count_message_format" = "¿Eliminar de forma permanente el archivo de origen completo «%@»? Pistas de tu biblioteca que lo usan: %lld. Ya no podrán reproducirse desde este origen.";
 "batch_delete_segment_files_count_format" = "¿Eliminar estos archivos de origen de forma permanente? Pistas de tu biblioteca que los usan: %lld. Ninguna podrá reproducirse desde este origen, aunque no esté seleccionada.";
@@ -1343,6 +1343,8 @@
 "error_file_not_found %@" = "Archivo no encontrado: %@";
 "error_invalid_response" = "El servidor devolvió una respuesta no válida.";
 "error_lastfm_api_key_missing" = "La clave Last.fm API no está configurada.";
+"error_lastfm_pro_required" = "Last.fm ahora solo ofrece canciones similares y biografías a claves API con suscripción Pro, así que la clave integrada de la app no puede obtenerlas por ahora. El scrobbling no se ve afectado.";
+"error_lastfm_pro_required_own_key" = "Last.fm ahora solo ofrece canciones similares y biografías a claves API con suscripción Pro. La cuenta dueña de la clave API que ingresaste necesita Last.fm Pro. El scrobbling no se ve afectado.";
 "error_lastfm_decode %@" = "No se pudo decodificar la respuesta Last.fm: %@";
 "error_lastfm_http %@" = "Last.fm devolvió HTTP %@.";
 "error_metadata_tag_read_timeout %@" = "Se agotó el tiempo de lectura de etiquetas después de %@ segundos.";
@@ -1498,7 +1500,7 @@
 "previous_restarts_current_song" = "Anterior vuelve primero al inicio";
 "previous_restarts_current_song_footer" = "Cuando una canción lleva más de 3 segundos, Anterior primero la reinicia y una segunda pulsación pasa a la canción anterior. Desactívalo para ir siempre directo a la canción anterior.";
 "player_tap_artwork_opens_lyrics" = "Tocar la portada muestra la letra";
-"player_tap_artwork_opens_lyrics_footer" = "Al tocar la portada grande del reproductor se muestra la letra, o la transcripción en audiolibros y podcasts. Desactívalo para que tocar la portada no haga nada; usa el botón de letra. Si una canción no tiene letra, tocar un espacio vacío de la página de letra también regresa a la portada.";
+"player_tap_artwork_opens_lyrics_footer" = "Al tocar la portada grande del reproductor se muestra la letra, o la transcripción en podcasts. En audiolibros, tocar la portada siempre muestra la descripción del libro, sin importar este ajuste. Desactívalo para que tocar la portada no haga nada; usa el botón de letra. Si una canción no tiene letra, tocar un espacio vacío de la página de letra también regresa a la portada.";
 "queue_autoplay_section" = "Reproducción automática · Similares";
 "gapless_not_available" = "La reproducción sin pausas está disponible para pistas en cola. El fundido cruzado lo desactiva.";
 "gapless_playback" = "Reproducción sin pausas";
@@ -1770,6 +1772,25 @@
 "lyrics_server_test_failed_format" = "La solicitud falló: %@";
 "auto_online_lyrics" = "Buscar letras en línea si faltan";
 "auto_online_lyrics_footer" = "Cuando ni los archivos locales ni fuentes como las nubes tienen letra, se consulta una vez, en orden, a las fuentes de letras activadas.";
+"playback_artwork_autofill" = "Completar portadas faltantes al reproducir";
+"playback_artwork_autofill_footer" = "Cuando la canción que suena no tiene portada en ningún lado, después de unos segundos Primuse busca una en las fuentes activadas por álbum y artista. Se guarda solo en Primuse y no se escribe en tus archivos de música. Cada canción se busca una vez por cada vez que abres la app. Las canciones sin álbum o sin artista, los audiolibros y los podcasts se omiten, igual que todo si tus reglas omiten las portadas.";
+"lyrics_check_mode" = "Cuando la letra no coincide";
+"lyrics_check_mode_footer" = "Una canción con letra sincronizada se revisa una vez, después de 15 segundos de reproducción. Si la letra se extiende bastante más allá del final de la canción, o el archivo de letra indica una duración mayor, se te avisa que puede ser de otra canción y puedes elegir otra. Cuando el audio de la canción está en este dispositivo (archivo local o en caché), Primuse también escucha la voz para saber si la letra va adelantada o atrasada, y solo avisa si la diferencia es de 0.3 segundos o más. Con «Ajustar automáticamente» se corrige de inmediato, con opción de deshacer. Las letras que ya ajustaste a mano y las canciones donde no se distingue bien no se tocan; en Modo de bajo consumo no se analiza nada. La revisión se hace en el reproductor de iPhone y iPad.";
+"lyrics_check_mode_ask" = "Preguntar";
+"lyrics_check_mode_apply" = "Ajustar automáticamente";
+"lyrics_check_mode_off" = "No revisar";
+"lyrics_check_wrong_lyrics" = "Esta letra quizá sea de otra canción (o de otra versión)";
+"lyrics_check_ahead_format" = "La letra parece ir %@ adelantada respecto a la voz";
+"lyrics_check_behind_format" = "La letra parece ir %@ atrasada respecto a la voz";
+"lyrics_check_applied_later_format" = "Se atrasó la letra %@ para que coincida con la voz";
+"lyrics_check_applied_earlier_format" = "Se adelantó la letra %@ para que coincida con la voz";
+"lyrics_check_ignore" = "Ignorar";
+"lyrics_check_calibrate" = "Ajustar";
+"lyrics_check_switch" = "Elegir otra";
+"lyrics_check_ok" = "OK";
+"lyrics_check_mute" = "No volver a mostrar";
+"lyrics_check_where" = "Para desactivarlo: Configuración › Configuración de letras › Cuando la letra no coincide";
+"lyrics_check_undo" = "Deshacer";
 "Configure" = "Configurar";
 "Lyrics API Servers" = "Servidores de API de letras";
 "Requests go to each address in order with title, artist, album and duration; the first server that returns lyrics wins. You configure and are responsible for these addresses." = "Se consulta cada dirección en orden con título, artista, álbum y duración; gana el primer servidor que devuelva letra. Tú configuras estas direcciones y eres responsable de ellas.";
@@ -2109,7 +2130,7 @@
 "lyrics_editor_menu" = "Editar letras";
 "lyrics_export_menu" = "Exportar letra";
 "transcript_export_menu" = "Exportar transcripción";
-"lyrics_export_menu_item" = "Exportar letra o transcripción";
+"lyrics_export_menu_item" = "Exportar letra";
 "lyrics_export_format_lrc" = "Letra LRC (con tiempos)";
 "lyrics_export_format_srt" = "Subtítulos SRT";
 "lyrics_export_format_text" = "Texto sin formato";
@@ -2175,7 +2196,7 @@
 "lyrics_offset" = "Desfase de letras";
 "lyrics_offset_desc" = "Compensa la latencia de salida de audio (cientos de ms por Bluetooth y unos 30 ms con el altavoz integrado). Si las letras se adelantan a la voz, aumenta el valor positivo; si se atrasan, redúcelo o usa un valor negativo.";
 "lyrics_offset_hint" = "Positivo = retraso";
-"lyrics_reload_from_source" = "Volver a cargar letras desde el origen";
+"lyrics_reload_from_source" = "Recargar letra";
 "lyrics_settings_title" = "Configuración de letras";
 "lyrics_source_reload_empty_kept" = "El origen de música no devolvió letras. Las letras actuales no cambiaron.";
 "lyrics_source_reload_failed_kept" = "No se pudieron volver a cargar las letras desde el origen. Las letras actuales no cambiaron.";
@@ -3589,7 +3610,7 @@
 "silence_skipping_desc" = "Las transiciones inteligentes analizan los límites audibles automáticamente. Estos interruptores también omiten el silencio límite durante la reproducción normal. El modo Alta Fidelidad no modifica los límites del audio.";
 "keep_albums_as_mastered" = "Conservar los álbumes tal como se masterizaron";
 "keep_albums_as_mastered_desc" = "Las canciones consecutivas de un álbum se reproducen sin pausa y sin fundido.";
-"saved_transition_menu" = "Guardar transición a la siguiente canción";
+"saved_transition_menu" = "Transición";
 "saved_transition_editor_title" = "Transición a la siguiente canción";
 "saved_transition_blend_start" = "La mezcla empieza en";
 "saved_transition_before_end %@" = "%@ antes de que termine esta canción";
@@ -3956,7 +3977,7 @@
 "ssl_trust_unknown" = "No disponible";
 "start_scrape" = "Inicio";
 "start_similar_mix" = "Iniciar mezcla similar";
-"start_song_radio" = "Iniciar canción de radio";
+"start_song_radio" = "Radio del tema";
 "stats_active_days" = "Días Activos";
 "stats_all_time_total" = "Total de todos los tiempos";
 "stats_clear_action" = "Borrar todo el historial";
@@ -4454,7 +4475,7 @@
 "library_quick_access_cover_circle" = "Círculos uniformes";
 "library_quick_access_cover_square" = "Cuadrados uniformes";
 "library_quick_access_cover_collage" = "Collages uniformes";
-"library_quick_access_cover_description" = "Se aplica a Favoritos en Inicio y Biblioteca. El estilo predeterminado conserva el aspecto actual. Los estilos uniformes usan portadas para las canciones favoritas; los collages repiten las imágenes disponibles para llenar cuatro espacios.";
+"library_quick_access_cover_description" = "Se aplica a Favoritos en Inicio y Biblioteca. El estilo predeterminado conserva el aspecto actual. Los estilos uniformes usan portadas para las canciones favoritas; los álbumes individuales y los elementos con menos de cuatro portadas distintas muestran una sola portada.";
 
 "playback_error_local_audio" = "No se pudo decodificar este archivo de audio. Puede estar dañado o usar una codificación no compatible.";
 "apple_music_subscription_check_failed" = "No se pudo verificar el permiso de reproducción de Apple Music. Revisa tu conexión e inténtalo de nuevo.";
@@ -5097,6 +5118,9 @@
 "spoken_word_bookmarks_empty" = "Toca el marcador mientras escuchas para señalar un punto al que quieras volver.";
 "spoken_word_chapters_and_bookmarks" = "Capítulos y marcadores";
 "spoken_word_go_to_book" = "Ir al libro";
+"spoken_word_book_intro" = "Acerca del libro";
+"spoken_word_book_intro_empty" = "No se encontró la descripción de este libro";
+"spoken_word_book_intro_empty_hint" = "La descripción puede ir en la etiqueta de comentario del archivo de audio y, en archivos M4B, también en la etiqueta de descripción. Para libros en una carpeta de este dispositivo, también puedes poner un archivo desc.txt en la carpeta del libro.";
 "spoken_word_delete_bookmark" = "Eliminar marcador";
 "spoken_word_continue" = "Continuar";
 "spoken_word_start" = "Empezar";
@@ -5126,11 +5150,11 @@
 "minutes_value_format" = "%lld min";
 "medley_title" = "Popurrí";
 "medley_start_queue" = "Reproducir cola como popurrí";
-"medley_play_queue_format" = "Reproducir como popurrí (%lld s)";
+"medley_play_queue_format" = "Popurrí (%lld s)";
 "medley_play_selection" = "Reproducir como popurrí";
 "medley_segment_length" = "Duración por canción";
 "medley_settings_footer" = "Un popurrí encuentra el estribillo de cada canción —por sus líneas más repetidas si tiene letra sincronizada; si no, analizando el audio—, entra con un fundido justo antes y sale al terminar. En Automática, cada parte dura lo que su estribillo. No cuenta en el historial ni en los scrobbles.";
-"medley_continue_full" = "Seguir con esta canción completa";
+"medley_continue_full" = "Oír completa";
 "medley_continue_full_short" = "Completa";
 "medley_badge_format" = "Popurrí · %lld s cada una";
 "medley_data_title" = "Estás usando datos móviles";
@@ -5142,7 +5166,7 @@
 "medley_segment_automatic" = "Automática (estribillo completo)";
 "medley_prefers_playback_range" = "Preferir el intervalo de cada canción";
 "medley_prefers_playback_range_hint" = "Si una canción tiene activado un intervalo de reproducción, el popurrí reproduce exactamente ese intervalo en lugar de buscar su estribillo.";
-"medley_play_queue_automatic" = "Reproducir como popurrí (estribillos)";
+"medley_play_queue_automatic" = "Popurrí (estribillos)";
 "medley_badge_automatic" = "Popurrí · estribillos";
 "smart_nudge_section" = "Sugerencias al escuchar";
 "smart_nudge_enabled" = "Mostrar sugerencias";
@@ -6475,7 +6499,8 @@
 "player_controls_bar_position %lld" = "Fila inferior, botón %lld";
 "player_controls_bar_remove" = "Quitar de la fila";
 "player_controls_bar_add_footer" = "Si eliges un botón que ya está en otro lugar, pasa al final de esta fila y su lugar anterior queda vacío.";
-"player_controls_action_like" = "Me gusta";
+"player_controls_action_like" = "Me gusta";"player_menu_unlike" = "Ya no me gusta";
+
 "player_controls_action_lyrics" = "Letra";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "Solo las canciones de tu biblioteca se pueden marcar como No me gusta.";
@@ -8086,7 +8111,7 @@
 "artwork_apply_to_songs_kept_local_format" = "La nueva portada no se escribió en los archivos de %d canciones; solo está guardada en Primuse.";
 "server_playlist_reorder_read_only" = "Esta playlist es inteligente o pertenece a otro usuario, así que el servidor no permite cambiar su orden.";
 "server_playlist_reorder_changed" = "Esta playlist acaba de cambiar en el servidor. Ahora se muestra la versión más reciente; vuelve a ordenarla.";
-"transcript_reload_from_server" = "Volver a cargar transcripción del servidor";
+"transcript_reload_from_server" = "Recargar transcripción";
 "transcript_server_reload_success" = "Se cargó la transcripción desde el servidor.";
 "transcript_server_reload_unchanged" = "La transcripción del servidor es igual a la que se muestra.";
 "transcript_server_reload_unreadable" = "El servidor tiene registrado un archivo de transcripción, pero no se pudo leer (está vacío, tiene un formato no reconocido o pesa más de 32 MB). La transcripción actual no cambió.";
@@ -8752,3 +8777,36 @@
 "settings_dlna_path_effects_matched" = "Efectos · Frecuencia igualada";
 "settings_dlna_path_effects" = "Salida con efectos";
 "settings_dlna_path_system_output" = "Salida del sistema";
+"song_row_click_title" = "Al hacer clic en una canción";
+"song_row_click_select" = "Seleccionarla (doble clic para reproducir)";
+"song_row_click_play" = "Reproducirla";
+"song_row_click_hint" = "Al seleccionar, usa ⌘-clic o ⇧-clic para elegir varias canciones; pasa el puntero sobre el número para ver un botón de reproducción.";
+"playlist_quick_add_new" = "Nueva lista de reproducción…";
+"playlist_quick_add_more" = "Otras listas de reproducción…";
+"playlist_quick_added_format" = "Se agregó a “%@”";
+"playlist_quick_add_failed_format" = "No se pudo agregar a “%1$@”: %2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "Postura actual";
+"duo_posture_outer_portrait" = "Cubierta vertical";
+"duo_posture_outer_landscape" = "Cubierta horizontal";
+"duo_posture_inner_landscape" = "Desplegado horizontal";
+"duo_posture_inner_portrait" = "Desplegado vertical";
+"duo_posture_tabletop" = "Modo mesa";
+
+"fps_hud_title" = "Indicador de cuadros por segundo";
+"fps_hud_toggle" = "Mostrar indicador de cuadros por segundo";
+"fps_hud_footer" = "Muestra un pequeño panel flotante. El número grande indica cuántos cuadros nuevos llegaron de verdad a la pantalla en el último segundo (la frecuencia de actualización menos las actualizaciones perdidas); debajo, cuánto tiempo estuvo en pantalla cada cuadro nuevo en los últimos dos segundos, luego cuántas actualizaciones se perdieron de cada lado en los últimos 10 segundos —«Principal» cuando la app entregó un cuadro tarde o su hilo principal estaba ocupado, «Render» cuando el sistema no alcanzó a componer el cuadro a tiempo (desenfoques, sombras o máscaras pesadas)— y el cuadro que más duró en el último segundo. Arrástralo para moverlo. Mientras está activado, cada 10 segundos se escribe un resumen en el registro y cada cuadro que se queda 100 ms o más en pantalla se registra al momento; marca «Registros» al enviarlos al autor para incluirlos. La pantalla se mantiene en su frecuencia más alta mientras está activado, lo que gasta un poco más de batería.";
+"fps_hud_worst_format" = "Máx. %d ms";
+"fps_hud_main_format" = "Principal %d";
+"fps_hud_render_format" = "Render %d";
+"fps_hud_render_unavailable" = "Render –";
+
+"yearly_artwork_title" = "Ilustraciones de Año en la Música";
+"yearly_artwork_download_inline_format" = "Descargar ilustraciones (%@)";
+"yearly_artwork_remove" = "Eliminar ilustraciones";
+"yearly_artwork_remove_confirm" = "¿Eliminar las ilustraciones de Año en la Música?";
+"yearly_artwork_download_dev_build" = "Las compilaciones de desarrollo no pueden descargar el paquete de recursos desde la App Store. Usa la versión de TestFlight o de la App Store.";
+
+"source_server_search_toggle" = "Búsqueda en línea del servidor";
+"source_server_search_description" = "Busca directamente en este servidor desde la pestaña Buscar para reproducir pistas no indexadas y ver álbumes completos del servidor.";

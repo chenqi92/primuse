@@ -91,6 +91,7 @@ extension PalveniConnectService {
 
     static let shared = PalveniConnectService()
     static let keychainService = "com.welape.primuse.palveni-connect"
+    static let sessionDidBecomeReadyNotification = Notification.Name("com.welape.primuse.palveniConnectSessionReady")
     /// primuse-ai 在控制端配置里的身份提供方 id。
     static let primuseAIProvider = "primuse-ai"
     private static let serverOverrideKey = "palveniConnect.serverAddress"
@@ -483,6 +484,7 @@ extension PalveniConnectService {
         await endpoints.attach(client: client, controlURL: controlURL) { [weak self] in
             Task { @MainActor in await self?.sessionExpired() }
         }
+        NotificationCenter.default.post(name: Self.sessionDidBecomeReadyNotification, object: self)
     }
 
     private func detachClient() async {

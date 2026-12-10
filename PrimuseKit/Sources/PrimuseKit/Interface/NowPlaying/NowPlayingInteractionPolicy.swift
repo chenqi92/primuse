@@ -37,8 +37,11 @@ public struct ProgressScrubSession: Equatable, Sendable {
     public private(set) var preview: TimeInterval?
     private var touchDownLocation: Double?
 
-    public init(interactionID: String?) {
+    /// `startsAtLeadingEdge`:起手点落在播放页左边沿那一条里(`NowPlayingInteractionPolicy.startsAtLeadingEdge`)。
+    /// 那一下是侧滑收起、手指刚好擦过进度条,整下都不预览、不跳(当成「不是横着拖」)。
+    public init(interactionID: String?, startsAtLeadingEdge: Bool = false) {
         self.interactionID = interactionID
+        if startsAtLeadingEdge { intent = .vertical }
     }
 
     public mutating func update(
@@ -146,6 +149,17 @@ public enum NowPlayingInteractionPolicy {
 
     /// A small movement threshold prevents a normal track tap from becoming a seek.
     public static let minimumScrubDistance: Double = 8
+    /// 离播放页左边沿(从右往左排的语言是右边沿)这么近起手的拖动不拖进度。侧滑收起只认 24 点以内起手
+    /// (`NowPlayingDismissGesturePolicy.leadingEdgeMaximumX`),进度条左端离边沿约 26 点:从左边往右一划,
+    /// 起手稍微偏右就落在进度条上,松手跳到手指那里。多让出 20 点,盖住这一截空当和进度条最左端。
+    public static let leadingEdgeScrubGuard: Double = 44
+
+    public static func startsAtLeadingEdge(startX: Double, containerWidth: Double, layoutIsRightToLeft: Bool) -> Bool {
+        guard startX.isFinite, containerWidth.isFinite, containerWidth > 0 else { return false }
+        return NowPlayingDismissGesturePolicy.distanceFromLeadingEdge(
+            startX: startX, containerWidth: containerWidth, layoutIsRightToLeft: layoutIsRightToLeft
+        ) < leadingEdgeScrubGuard
+    }
     public static let minimumScrubHitTargetSize: Double = 44
 
     public static func shouldSeekFromLyricTap(

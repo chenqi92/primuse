@@ -266,17 +266,20 @@ struct PMToolbarItemLabel: View {
 /// `primary` 拿到的是「这次收不收」：收的时候给出那颗「⋯」，不收时给出原来最后那颗。
 struct PMCollapsibleToolbar<Pinned: View, Actions: View, Primary: View>: ToolbarContent {
     let actionCount: Int
+    let showsPinned: Bool
     @ViewBuilder let pinned: () -> Pinned
     @ViewBuilder let actions: () -> Actions
     @ViewBuilder let primary: (_ collapsesActions: Bool) -> Primary
 
     init(
         actionCount: Int,
+        showsPinned: Bool = true,
         @ViewBuilder pinned: @escaping () -> Pinned,
         @ViewBuilder actions: @escaping () -> Actions,
         @ViewBuilder primary: @escaping (_ collapsesActions: Bool) -> Primary
     ) {
         self.actionCount = actionCount
+        self.showsPinned = showsPinned
         self.pinned = pinned
         self.actions = actions
         self.primary = primary
@@ -287,18 +290,35 @@ struct PMCollapsibleToolbar<Pinned: View, Actions: View, Primary: View>: Toolbar
         @ViewBuilder actions: @escaping () -> Actions,
         @ViewBuilder primary: @escaping (_ collapsesActions: Bool) -> Primary
     ) where Pinned == EmptyView {
-        self.init(actionCount: actionCount, pinned: { EmptyView() }, actions: actions, primary: primary)
+        self.init(actionCount: actionCount, showsPinned: false, pinned: { EmptyView() }, actions: actions, primary: primary)
     }
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            pinned()
+            if showsPinned {
+                pinned()
+            }
             if actionCount != 4 {
                 actions()
             }
             primary(actionCount == 4)
         }
         .pmHighVisibilityPriority()
+    }
+}
+
+/// 系统导航栏里的「定位当前歌曲」纯按钮：只收标题模式与动作闭包，不持可观察对象、不挂 `@State` 和 `.alert`。
+/// 导航栏条目若内挂 `.alert` 在 iOS 18 推入转场期间会被包进宿主视图，等到转场结束才显形。
+struct PMLocateToolbarButton: View {
+    var titled = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            PMToolbarItemLabel("locate_current_song", systemImage: "scope", titled: titled)
+        }
+        .accessibilityLabel(Text("locate_current_song"))
+        .accessibilityIdentifier("songList.locateCurrent")
     }
 }
 

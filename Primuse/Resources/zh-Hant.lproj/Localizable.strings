@@ -322,7 +322,7 @@
 "delete_song" = "從資料庫刪除";
 "delete_song_message" = "支援刪除的音樂來源會同步刪除來源歌曲；同名封面/歌詞沒有其他歌曲使用時才會刪除，並清除本機快取。";
 "delete_entire_file" = "刪除整個檔案";
-"cue_remove_track_from_device" = "從本機資料庫移除此分軌";
+"cue_remove_track_from_device" = "移除此分軌";
 "cue_remove_track_message" = "只移除所選分軌，可在來源頁面還原。音訊檔案、CUE 檔案及其他分軌都會保留。";
 "delete_segment_file_count_message_format" = "要永久刪除整個來源檔案「%@」嗎？資料庫中有 %lld 首曲目使用此檔案，刪除後都將無法從此來源播放。";
 "batch_delete_segment_files_count_format" = "要永久刪除這些來源檔案嗎？資料庫中共有 %lld 首曲目使用這些檔案，即使未選取的分軌也將無法從此來源播放。";
@@ -487,7 +487,7 @@
 "previous_restarts_current_song" = "上一首先回到開頭";
 "previous_restarts_current_song_footer" = "一首歌播過 3 秒後按上一首，先從頭播放這首，再按一次才回到上一首。關掉後按上一首一律直接切到上一首。";
 "player_tap_artwork_opens_lyrics" = "點封面切到歌詞";
-"player_tap_artwork_opens_lyrics_footer" = "點播放頁的大封面切到歌詞，有聲書和播客切到文字稿。關掉後點封面不再換頁，用底部的歌詞鍵切換。沒有歌詞時，點歌詞頁的空白處也會回到封面。";
+"player_tap_artwork_opens_lyrics_footer" = "點播放頁的大封面切到歌詞，播客切到文字稿；有聲書點書封總是打開這本書的簡介，不受這一項影響。關掉後點封面不再換頁，用底部的歌詞鍵切換。沒有歌詞時，點歌詞頁的空白處也會回到封面。";
 "queue_autoplay_section" = "以下為自動續播";
 "crossfade" = "淡入淡出";
 "crossfade_duration" = "淡入淡出時長";
@@ -502,7 +502,7 @@
 "silence_skipping_desc" = "智慧轉場會自動分析可聽邊界；這些開關也會在一般播放時略過首尾靜音。高傳真模式不會修改音訊邊界。";
 "keep_albums_as_mastered" = "按原樣保留專輯";
 "keep_albums_as_mastered_desc" = "專輯裡相鄰的曲目無縫銜接，不做淡入淡出。";
-"saved_transition_menu" = "儲存到下一首的過渡";
+"saved_transition_menu" = "接歌過渡";
 "saved_transition_editor_title" = "到下一首的過渡";
 "saved_transition_blend_start" = "從這裡開始混合";
 "saved_transition_before_end %@" = "距這首結束還有 %@";
@@ -774,6 +774,25 @@
 "lyrics_server_test_failed_format" = "請求失敗：%@";
 "auto_online_lyrics" = "找不到歌詞時自動線上取得";
 "auto_online_lyrics_footer" = "本機、雲端硬碟等來源都沒有歌詞時，自動依序向已啟用的歌詞來源請求一次。";
+"playback_artwork_autofill" = "播放時補上缺少的封面";
+"playback_artwork_autofill_footer" = "正在播放的歌曲到處都沒有封面時，過幾秒按專輯名稱和歌手向已啟用的刮削來源找一張。找到的只存在 Primuse 裡，不寫進音樂檔案；同一首每次打開 App 後只找一次。沒有專輯名稱或歌手的歌曲、有聲書和播客不找；刮削規則裡封面設成「略過」時也不找。";
+"lyrics_check_mode" = "歌詞對不上時";
+"lyrics_check_mode_footer" = "播放一首帶時間歌詞的歌曲超過 15 秒後檢查一次，每首只檢查一次。歌詞明顯比歌曲長、或歌詞檔案寫的時長比歌曲長時，提示這份歌詞可能不是這首歌的，可以換一份。本機有這首歌的音訊（本機檔案或已快取）時，還會聽人聲估計歌詞整體快了還是慢了，差 0.3 秒以上才提示；選「直接校準」會直接調好，並提供復原。已經手動調整過的、聽不出來的不提示，低電量模式下不聽。目前在 iPhone 和 iPad 的播放頁上檢查。";
+"lyrics_check_mode_ask" = "詢問";
+"lyrics_check_mode_apply" = "直接校準";
+"lyrics_check_mode_off" = "不檢查";
+"lyrics_check_wrong_lyrics" = "這份歌詞可能不是這首歌（或這個版本）的";
+"lyrics_check_ahead_format" = "歌詞好像比歌聲快了 %@";
+"lyrics_check_behind_format" = "歌詞好像比歌聲慢了 %@";
+"lyrics_check_applied_later_format" = "已把歌詞往後移了 %@，和歌聲對上";
+"lyrics_check_applied_earlier_format" = "已把歌詞往前移了 %@，和歌聲對上";
+"lyrics_check_ignore" = "忽略";
+"lyrics_check_calibrate" = "校準";
+"lyrics_check_switch" = "換一份";
+"lyrics_check_ok" = "好";
+"lyrics_check_mute" = "不再提示";
+"lyrics_check_where" = "不想看到：設定 › 歌詞設定 › 歌詞對不上時";
+"lyrics_check_undo" = "復原";
 "Configure" = "設定";
 "Lyrics API Servers" = "歌詞 API 服務";
 "Requests go to each address in order with title, artist, album and duration; the first server that returns lyrics wins. You configure and are responsible for these addresses." = "依序向每個位址傳送標題、藝人、專輯和時長，第一個回傳歌詞的服務生效。位址由你自行設定並負責。";
@@ -1411,7 +1430,7 @@
 "home_edit_move_down" = "下移";
 "home_settings_restore_all" = "恢復預設版面";
 "home_settings_restore_all_message" = "區塊的順序、樣式和顯示哪些區塊都回到預設；收藏裡刪掉的「我喜歡的」會放回最前，其他收藏不變。";
-"start_song_radio" = "啟動歌曲電台";
+"start_song_radio" = "歌曲電台";
 "start_similar_mix" = "播放相似歌曲";
 "similar_songs_empty" = "暫時沒有相似歌曲";
 "similar_songs_empty_desc" = "補充演出者、專輯、類型或年份標籤後，Primuse 就能找到更接近的歌曲。";
@@ -2847,6 +2866,8 @@
 "error_audio_seek_requires_local_file" = "隨機定位需要完整的本機音訊檔案。";
 "error_cloudkit_record_upload %@" = "CloudKit 記錄上傳失敗：%@";
 "error_lastfm_api_key_missing" = "尚未設定 Last.fm API Key。";
+"error_lastfm_pro_required" = "Last.fm 現在只向訂閱了 Pro 的 API Key 提供相似歌曲和簡介，App 內建的 Key 暫時取不到。聽歌記錄上報不受影響。";
+"error_lastfm_pro_required_own_key" = "Last.fm 現在只向訂閱了 Pro 的 API Key 提供相似歌曲和簡介，你填寫的 Key 所屬帳號需要訂閱 Last.fm Pro。聽歌記錄上報不受影響。";
 "error_lastfm_http %@" = "Last.fm 傳回了 HTTP %@。";
 "error_lastfm_decode %@" = "無法解析 Last.fm 的回應：%@";
 "error_metadata_tag_read_timeout %@" = "讀取標籤超過 %@ 秒後逾時。";
@@ -3281,7 +3302,7 @@
 "lyrics_editor_menu" = "編輯歌詞";
 "lyrics_export_menu" = "匯出歌詞";
 "transcript_export_menu" = "匯出文字稿";
-"lyrics_export_menu_item" = "匯出歌詞或文字稿";
+"lyrics_export_menu_item" = "匯出歌詞";
 "lyrics_export_format_lrc" = "LRC 歌詞（含時間）";
 "lyrics_export_format_srt" = "SRT 字幕";
 "lyrics_export_format_text" = "純文字";
@@ -4295,7 +4316,7 @@
 "minimal_radio_on_air" = "正在直播";
 
 // MARK: - Authoritative lyrics refresh
-"lyrics_reload_from_source" = "從音樂來源重新載入歌詞";
+"lyrics_reload_from_source" = "重載歌詞";
 "lyrics_source_reload_success" = "已從音樂來源重新整理歌詞。";
 "lyrics_source_reload_unchanged" = "音樂來源歌詞已與快取歌詞一致。";
 "lyrics_source_reload_empty_kept" = "音樂來源未傳回歌詞，目前歌詞未變更。";
@@ -4538,7 +4559,7 @@
 "library_quick_access_cover_circle" = "統一圓形";
 "library_quick_access_cover_square" = "統一方形";
 "library_quick_access_cover_collage" = "統一多圖合併";
-"library_quick_access_cover_description" = "套用至首頁和資料庫的收藏。預設保留現有樣式；統一樣式會為「我喜歡的」使用歌曲封面，多圖不足四張時重複補齊。";
+"library_quick_access_cover_description" = "套用至首頁和資料庫的收藏。預設保留現有樣式；統一樣式會為「我喜歡的」使用歌曲封面，單張專輯與不足四張不同封面時顯示單張封面。";
 
 "playback_error_local_audio" = "無法解碼此音訊檔案，檔案可能已損壞或使用不支援的編碼。";
 "apple_music_subscription_check_failed" = "暫時無法確認 Apple Music 播放權限。請檢查網路後再試。";
@@ -5168,6 +5189,9 @@
 "spoken_word_bookmarks_empty" = "收聽時點書籤按鈕，就能記下想再回來聽的位置。";
 "spoken_word_chapters_and_bookmarks" = "章節與書籤";
 "spoken_word_go_to_book" = "前往這本書";
+"spoken_word_book_intro" = "簡介";
+"spoken_word_book_intro_empty" = "沒有找到這本書的簡介";
+"spoken_word_book_intro_empty_hint" = "簡介可以寫進音訊檔案的註解，m4b 檔案也可以寫在「描述」裡；放在本機資料夾裡的書，還可以在書的資料夾裡放一個 desc.txt。";
 "spoken_word_delete_bookmark" = "刪除書籤";
 "spoken_word_continue" = "繼續";
 "spoken_word_start" = "開始";
@@ -5197,11 +5221,11 @@
 "minutes_value_format" = "%lld 分鐘";
 "medley_title" = "串燒";
 "medley_start_queue" = "把目前佇列串燒播放";
-"medley_play_queue_format" = "串燒播放（%llds）";
+"medley_play_queue_format" = "串燒（%llds）";
 "medley_play_selection" = "串燒播放";
 "medley_segment_length" = "每首時長";
 "medley_settings_footer" = "串燒會找出每首歌的高潮（有帶時間軸的歌詞時按重複最多的段落，否則分析音訊），在高潮前淡入、唱完再淡出接下一首；選「自動」時每首長短跟著高潮走。串燒不計入收聽紀錄，也不會回報 Scrobble。";
-"medley_continue_full" = "完整播放這首歌";
+"medley_continue_full" = "播完這首";
 "medley_continue_full_short" = "聽完整版";
 "medley_badge_format" = "串燒 · 每首 %lld 秒";
 "medley_data_title" = "正在使用行動網路";
@@ -5213,7 +5237,7 @@
 "medley_segment_automatic" = "自動（整段高潮）";
 "medley_prefers_playback_range" = "優先播放自己設的時間段";
 "medley_prefers_playback_range_hint" = "歌曲設過「播放時間段」並且開著時，串燒直接播這一段，不再自動找高潮。";
-"medley_play_queue_automatic" = "串燒播放（高潮）";
+"medley_play_queue_automatic" = "串燒（高潮）";
 "medley_badge_automatic" = "串燒 · 每首高潮";
 "smart_nudge_section" = "播放時的智慧提示";
 "smart_nudge_enabled" = "顯示智慧提示";
@@ -6546,7 +6570,8 @@
 "player_controls_bar_position %lld" = "最下面那一排第 %lld 個";
 "player_controls_bar_remove" = "從這一排移除";
 "player_controls_bar_add_footer" = "選已經在別處的按鈕，會挪到這一排最後，原處留空。";
-"player_controls_action_like" = "喜歡";
+"player_controls_action_like" = "喜歡";"player_menu_unlike" = "取消喜歡";
+
 "player_controls_action_lyrics" = "歌詞";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "只有資料庫裡的歌曲可以標為不喜歡。";
@@ -6666,7 +6691,7 @@
 "player_menu_group_playback" = "播放與歌詞";
 "player_menu_item_medley" = "串燒播放";
 "player_menu_item_lyrics_display" = "歌詞字級與翻譯";
-"player_menu_item_immersive_face" = "全螢幕裡的封面與歌詞切換";
+"player_menu_item_immersive_face" = "全螢幕封面/歌詞";
 "player_lyrics_interlude_dots" = "間奏提示點";
 "player_lyrics_interlude_dots_description" = "第一句之前的前奏和兩句之間較長的間奏裡顯示三個點，跟著時間依序亮起，下一句開唱前輕輕跳兩下，並和歌詞同一側對齊。逐字歌詞的間奏短一些也會顯示。";
 "player_lyrics_interlude_always" = "沒輪到也顯示";
@@ -8157,7 +8182,7 @@
 "artwork_apply_to_songs_kept_local_format" = "%d 首歌的新封面沒寫進檔案，只儲存在 Primuse。";
 "server_playlist_reorder_read_only" = "這是智慧型播放列表或其他使用者的播放列表，伺服器不允許調整順序。";
 "server_playlist_reorder_changed" = "伺服器上的這個播放列表剛有變動，已換成最新內容，請重新調整順序。";
-"transcript_reload_from_server" = "重新讀取伺服器文字稿";
+"transcript_reload_from_server" = "重載文字稿";
 "transcript_server_reload_success" = "已從伺服器讀入文字稿。";
 "transcript_server_reload_unchanged" = "伺服器上的文字稿和現在顯示的一樣。";
 "transcript_server_reload_unreadable" = "伺服器上登記著文字稿檔案，但讀不出內容（檔案是空的、格式無法辨識或超過 32 MB）。現在的文字稿沒有變動。";
@@ -8823,3 +8848,36 @@
 "settings_dlna_path_effects_matched" = "音效輸出 · 取樣率已匹配";
 "settings_dlna_path_effects" = "音效輸出";
 "settings_dlna_path_system_output" = "系統輸出";
+"song_row_click_title" = "單擊歌曲";
+"song_row_click_select" = "選取（按兩下播放）";
+"song_row_click_play" = "播放";
+"song_row_click_hint" = "設為選取時，⌘ 點、⇧ 點可以選多首；指標停在序號上會出現播放鍵。";
+"playlist_quick_add_new" = "新增播放清單…";
+"playlist_quick_add_more" = "其他播放清單…";
+"playlist_quick_added_format" = "已加入「%@」";
+"playlist_quick_add_failed_format" = "無法加入「%1$@」：%2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "目前形態";
+"duo_posture_outer_portrait" = "外螢幕直向";
+"duo_posture_outer_landscape" = "外螢幕橫向";
+"duo_posture_inner_landscape" = "內螢幕橫向";
+"duo_posture_inner_portrait" = "內螢幕直向";
+"duo_posture_tabletop" = "桌面半摺";
+
+"fps_hud_title" = "影格率浮層";
+"fps_hud_toggle" = "顯示影格率浮層";
+"fps_hud_footer" = "在螢幕上浮出一個小視窗：大字是最近一秒真正出了幾格新畫面（螢幕更新率減去沒趕上的更新）；下面是最近兩秒每一格新畫面在螢幕上停了多久；再下面是最近 10 秒兩邊各沒趕上幾次更新——「主執行緒」是 App 交晚了或主執行緒被佔住，「算繪」是系統合成畫面時沒趕上（模糊、陰影、遮罩這類太重的圖層）——以及最近一秒停得最久的一格。按住可以拖到別處。開啟期間每 10 秒在日誌裡記一行摘要，在螢幕上停了 100 毫秒以上的影格會立即記一行，傳送給作者時勾選「日誌」就會附上。開啟時螢幕保持最高更新率，會多耗一點電。";
+"fps_hud_worst_format" = "最長 %d ms";
+"fps_hud_main_format" = "主執行緒 %d";
+"fps_hud_render_format" = "算繪 %d";
+"fps_hud_render_unavailable" = "算繪 –";
+
+"yearly_artwork_title" = "年度報告插畫";
+"yearly_artwork_download_inline_format" = "下載插畫（%@）";
+"yearly_artwork_remove" = "移除插畫";
+"yearly_artwork_remove_confirm" = "移除年度報告插畫？";
+"yearly_artwork_download_dev_build" = "開發版本無法從 App Store 下載資源包，請使用 TestFlight 或 App Store 版本。";
+
+"source_server_search_toggle" = "伺服器線上搜尋";
+"source_server_search_description" = "在搜尋頁直接向此伺服器發起即時搜尋，可播放未同步至本機資料庫的單曲並查看伺服器上的完整專輯曲目。";

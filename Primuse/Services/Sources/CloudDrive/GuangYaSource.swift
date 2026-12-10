@@ -209,6 +209,10 @@ actor GuangYaSource: MusicSourceConnector, OAuthCloudSource {
                 guard (200...299).contains(http.statusCode) else { return }
                 guard let envelope = GuangYaAPIProtocol.parseEnvelope(data) else { throw CloudDriveError.invalidResponse }
                 guard !envelope.isSuccess else { return }
+                if GuangYaAPIProtocol.indicatesRateLimited(code: envelope.code) {
+                    throw HTTPResponseFailure(statusCode: http.statusCode, body: data,
+                        retryAfter: HTTPResponseFailure.retryDelay(from: http), isRateLimited: true)
+                }
                 if envelope.code == GuangYaAPIProtocol.ResultCode.internalError {
                     throw HTTPResponseFailure(statusCode: http.statusCode, body: data,
                         retryAfter: HTTPResponseFailure.retryDelay(from: http), isRetryable: true)
@@ -304,11 +308,11 @@ actor GuangYaSource: MusicSourceConnector, OAuthCloudSource {
 
         var request = URLRequest(url: GuangYaAPIProtocol.tokenURL)
         request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(clientID, forHTTPHeaderField: "x-client-id")
-        if let projectID = bundled?.projectID {
-            request.setValue(projectID, forHTTPHeaderField: "x-project-id")
+        for (field, value) in GuangYaAPIProtocol.tokenHeaders(
+            clientID: clientID,
+            projectID: bundled?.projectID
+        ) {
+            request.setValue(value, forHTTPHeaderField: field)
         }
         request.httpBody = try SafeJSONSerialization.data(
             withJSONObject: GuangYaAPIProtocol.refreshTokenBody(

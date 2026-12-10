@@ -321,90 +321,6 @@ extension View {
 }
 #endif
 
-struct LocateCurrentSongButton: View {
-    let player: AudioPlayerService
-    let library: MusicLibrary
-    var isEditing = false
-    var titled = false
-    let contains: (String) -> Bool
-    var isVisible: (String) -> Bool = { _ in true }
-    let locate: (String, Bool) -> Void
-    @State private var filteredTarget: String?
-
-    func targetID(player: AudioPlayerService, library: MusicLibrary) -> String? {
-        guard !isEditing, !player.isLiveRadio, !player.currentItemIsSpokenWord,
-              let song = player.currentSong else { return nil }
-        let canonicalID = NowPlayingLibraryActions.locationSongID(for: song, library: library)
-        if contains(canonicalID) { return canonicalID }
-        return canonicalID != song.id && contains(song.id) ? song.id : nil
-    }
-
-    var body: some View {
-        Group {
-            if let songID = targetID(player: player, library: library) {
-                Button {
-                    if isVisible(songID) { locate(songID, false) }
-                    else { filteredTarget = songID }
-                } label: {
-                    #if os(macOS)
-                    // Mac 上它摆在页头 / 工具条那一排里: 跟旁边的键同一种玻璃键, 不是系统的描边按钮。
-                    Image(systemName: "scope")
-                        .macControlChrome(iconOnly: true)
-                    #else
-                    PMToolbarItemLabel("locate_current_song", systemImage: "scope", titled: titled)
-                    #endif
-                }
-                #if os(macOS)
-                .buttonStyle(.plain)
-                #endif
-                .accessibilityLabel(Text("locate_current_song"))
-                .accessibilityIdentifier("songList.locateCurrent")
-                .help(Text("locate_current_song"))
-            }
-        }
-        .filteredSongLocationAlert($filteredTarget, locate: locateClearingFilters)
-    }
-
-    /// 「清除筛选并定位」：确认时这首还在页面里才定位。
-    func locateClearingFilters(_ songID: String) {
-        if contains(songID) { locate(songID, true) }
-    }
-
-    #if os(iOS)
-    /// 顶栏四颗键收进「⋯」系统菜单时，菜单顶上那一排里的定位（`target` 是页面用 `targetID` 算好的那首，
-    /// 没有就不出现）。菜单项上挂不住 alert：要先清掉筛选时只把歌记进 `filteredTarget`，
-    /// 由页面在菜单外面挂 `filteredSongLocationAlert` 来问。
-    @ViewBuilder
-    func menuItem(target songID: String?, filteredTarget pageTarget: Binding<String?>) -> some View {
-        if let songID {
-            PMMenuQuickActionButton(
-                shortKey: "toolbar_quick_locate_short",
-                fullKey: "locate_current_song",
-                systemImage: "scope"
-            ) {
-                if isVisible(songID) { locate(songID, false) }
-                else { pageTarget.wrappedValue = songID }
-            }
-            .accessibilityIdentifier("songList.locateCurrent")
-        }
-    }
-    #endif
-}
-
-extension View {
-    /// 要定位的歌被筛选挡住时问一句「清除筛选并定位」。在菜单里点的定位把歌记进 `target`，
-    /// 这个 alert 挂在菜单外面的页面上（菜单项上挂不住）。
-    func filteredSongLocationAlert(_ target: Binding<String?>, locate: @escaping (String) -> Void) -> some View {
-        alert("locate_current_song", isPresented: Binding(
-            get: { target.wrappedValue != nil },
-            set: { if !$0 { target.wrappedValue = nil } }
-        ), presenting: target.wrappedValue) { songID in
-            Button("clear_filters_and_locate") { locate(songID) }
-            Button("cancel", role: .cancel) {}
-        }
-    }
-}
-
 private struct SongLocationScrollTrigger: Equatable {
     let requestID: UUID?
     let songID: String?
@@ -2148,11 +2064,13 @@ struct SongListView: View {
             }
         } else {
             #if os(iOS)
-            // 工具栏、页内查找和极简页头挂在转圈与列表共同层，页头挂在查找框外面排在上方。
-            preparedContent
-                .toolbar { iosToolbar }
-                .libraryPageFind(text: $searchText, prompt: "filter_songs_placeholder")
-                .minimalPageHeader { minimalHeader }
+            // 工具栏、页内查找和极简页头挂在稳定的同一层容器上，转圈与列表切换时不重建导航栏宿主。
+            ZStack {
+                preparedContent
+            }
+            .toolbar { iosToolbar }
+            .libraryPageFind(text: $searchText, prompt: "filter_songs_placeholder")
+            .minimalPageHeader { minimalHeader }
             #else
             preparedContent
             #endif
@@ -2721,7 +2639,7 @@ struct SongListView: View {
                             song,
                             ordinal: position + 1,
                             isCurrent: player.currentSong?.id == song.id,
-                            isLocated: locatedSongID == song.id
+                            isLocated: locatedSongID == song.id, orderedIDs: { selectableOrderedSongIDs }
                         )
                         .songLocationRow(song.id, assignsScrollID: false)
                         .songSelectable(
@@ -3205,7 +3123,7 @@ struct SongListView: View {
                             song,
                             ordinal: row.offset + 1,
                             isCurrent: player.currentSong?.id == song.id,
-                            isLocated: locatedSongID == song.id
+                            isLocated: locatedSongID == song.id, orderedIDs: { filteredSongIDs }
                         )
                         .songLocationRow(song.id, assignsScrollID: false)
                         .songSelectable(
@@ -3228,9 +3146,9 @@ struct SongListView: View {
         .padding(.top, 12)
     }
 
-    private func songGridTile(_ song: Song, ordinal: Int, isCurrent: Bool, isLocated: Bool) -> some View {
+    private func songGridTile(_ song: Song, ordinal: Int, isCurrent: Bool, isLocated: Bool, orderedIDs: @escaping () -> [String]) -> some View {
         let isEmphasized = isCurrent || isLocated
-        return PMScrollingButton { playSong(song) } label: {
+        return PMScrollingButton { selection.performRowPrimaryAction(songID: song.id, orderedIDs: orderedIDs) { playSong(song) } } label: {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack(alignment: .bottomTrailing) {
                     CachedArtworkView(
@@ -3545,9 +3463,19 @@ struct SongListView: View {
     }
 
     #if os(iOS)
+    private var toolbarCanShuffle: Bool {
+        guard !showsFolderBrowser else { return false }
+        if displayedPlayableCount > 1 { return true }
+        if isPreparingList, case .library = scope, effectiveSongFilter == .all, projectionQuery.isEmpty,
+           let counts = LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts {
+            return counts.music > 1 && counts.hasPlayableVisibleSong
+        }
+        return false
+    }
+
     private var moreMenuItems: SongListMoreMenuItems {
         SongListMoreMenuItems(
-            selection: selection, sortOrder: $sortOrder, filter: $songFilter,
+            activateSelection: { selection.activate() }, sortOrder: $sortOrder, filter: $songFilter,
             manageHomeFolders: showsFolderBrowser ? { showsHomeFolders = true } : nil,
             folderFollowsListSort: showsFolderBrowser ? $folderFollowsListSort : nil
         )
@@ -3555,50 +3483,53 @@ struct SongListView: View {
 
     @ToolbarContentBuilder
     private var iosToolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            SongListToolbarPrincipal(selection: selection, progress: sortProgress)
+        if selection.isActive || sortProgress.isVisible {
+            ToolbarItem(placement: .principal) {
+                SongListToolbarPrincipal(selection: selection, progress: sortProgress)
+            }
         }
         if selection.isActive {
             SongSelectionToolbarItems(selection: selection, orderedIDs: { batchOrderedSongIDs }, titled: verticalBarEdge != nil)
         } else {
             let locate = locateCurrentButton
             let locateTarget = locate.targetID(player: player, library: library)
-            let canShuffle = !showsFolderBrowser && displayedPlayableCount > 1
-            PMCollapsibleToolbar(actionCount: sectionRailActive || locateTarget != nil ? 4 : 3, pinned: { locate }) {
-                SongListShuffleToolbarButton(
-                    selection: selection,
-                    isEnabled: canShuffle,
-                    titled: verticalBarEdge != nil,
-                    action: shuffleVisibleSongs
-                )
+            let canShuffle = toolbarCanShuffle
+            PMCollapsibleToolbar(
+                actionCount: sectionRailActive || locateTarget != nil ? 4 : 3,
+                showsPinned: locateTarget != nil && !sectionRailActive,
+                pinned: {
+                    if let locateTarget {
+                        locate.toolbarButton(target: locateTarget, filteredTarget: $filteredLocationTarget)
+                    }
+                }
+            ) {
+                SongListShuffleToolbarButton(isEnabled: canShuffle, titled: verticalBarEdge != nil, action: shuffleVisibleSongs)
                 SongListBrowseModeToolbarButton(
-                    selection: selection, browseMode: $browseMode, folderBlocker: folderBrowseBlocker,
+                    browseMode: $browseMode, folderBlocker: folderBrowseBlocker,
                     explainBlocker: explainFolderBrowseBlocker, titled: verticalBarEdge != nil
                 )
             } primary: { collapsesActions in
-                moreMenu(collapsesActions: collapsesActions, canShuffle: canShuffle)
+                moreMenu(
+                    collapsesActions: collapsesActions, canShuffle: canShuffle,
+                    locate: sectionRailActive ? locate : nil, locateTarget: sectionRailActive ? locateTarget : nil
+                )
             }
         }
     }
 
     /// 工具栏里那颗「⋯」。收起与否都是这一颗系统菜单，推入的第一帧就画好、不改宽度：从一开始就在最后的位置上。
     /// 四颗键时顶栏只剩它，定位、随机、目录 / 平铺排在菜单顶上一行。
-    private func moreMenu(collapsesActions: Bool, canShuffle: Bool) -> some View {
-        PMToolbarMoreMenu(
-            collapsesShortcuts: collapsesActions,
-            identifier: "songList.more",
-            titled: verticalBarEdge != nil
-        ) {
+    private func moreMenu(
+        collapsesActions: Bool, canShuffle: Bool,
+        locate: LocateCurrentSongButton? = nil, locateTarget: String? = nil
+    ) -> some View {
+        PMToolbarMoreMenu(collapsesShortcuts: collapsesActions, identifier: "songList.more", titled: verticalBarEdge != nil) {
+            locate?.menuItem(target: locateTarget, filteredTarget: $filteredLocationTarget)
             SongListMenuQuickActions(
-                canShuffle: canShuffle,
-                shuffle: shuffleVisibleSongs,
-                browseMode: $browseMode,
-                folderBlocker: folderBrowseBlocker,
-                explainBlocker: explainFolderBrowseBlocker
+                canShuffle: canShuffle, shuffle: shuffleVisibleSongs,
+                browseMode: $browseMode, folderBlocker: folderBrowseBlocker, explainBlocker: explainFolderBrowseBlocker
             )
-        } items: {
-            moreMenuItems
-        }
+        } items: { moreMenuItems }
     }
     #endif
 
@@ -3825,9 +3756,7 @@ struct SongListView: View {
                 if let sourceType = sourcesStore.allSources.first(where: {
                     $0.id == song.sourceID
                 })?.type,
-                   sourceType.isCloudDrive
-                    || sourceType.isServerLibrary
-                    || sourceType == .upnp {
+                   sourceType.usesProviderFolderHierarchy {
                     continue
                 }
             }
@@ -3910,12 +3839,10 @@ struct SongListView: View {
             guard let sourceType = sourcesStore.allSources.first(where: {
                 $0.id == descriptor.sourceID
             })?.type,
-                  sourceType.isCloudDrive
-                    || sourceType.isServerLibrary
-                    || sourceType == .upnp else { continue }
+                  sourceType.usesProviderFolderHierarchy else { continue }
             providerHierarchyInputs[descriptor.sourceID] = ProviderFolderHierarchyInput(
                 syncIndex: scanService.libraryFolderSyncIndex(for: descriptor.sourceID),
-                rootDisplayNames: sourceType.isCloudDrive
+                rootDisplayNames: sourceType.usesOpaqueDirectoryIdentifiers
                     ? CloudDirectoryNameStore.displayNames(for: descriptor.sourceID)
                     : [:],
                 usesIndexedRoots: sourceType.isServerLibrary || sourceType == .upnp
@@ -5949,22 +5876,25 @@ private struct LibraryFolderNodeView: View {
     #if os(iOS)
     @ToolbarContentBuilder
     private var iosToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            LocateCurrentSongButton(
-                player: player, library: library,
-                isEditing: selection.isActive, titled: verticalBarEdge != nil,
-                // 跟着列表排序而目录在排(U9b):内存快照不在,在不在这一页按目录建的索引问(范围与快照相同)。
-                contains: { folderCache.followsListSort && folderCache.servesFromCatalog
-                    ? folderCache.index?.nodeID(containingSongID: $0) != nil : listCache.contains(songID: $0) }
-            ) { songID, _ in
-                guard let target = folderCache.index?.nodeID(containingSongID: songID) else { return }
-                if target == nodeID {
-                    songLocation.locate(songID)
-                } else {
-                    folderLocationDestination = FolderSongLocationRequest(
-                        nodeID: target, song: SongLibraryLocationRequest(songID: songID)
-                    )
-                }
+        let locate = LocateCurrentSongButton(
+            player: player, library: library,
+            isEditing: selection.isActive, titled: verticalBarEdge != nil,
+            // 跟着列表排序而目录在排(U9b):内存快照不在,在不在这一页按目录建的索引问(范围与快照相同)。
+            contains: { folderCache.followsListSort && folderCache.servesFromCatalog
+                ? folderCache.index?.nodeID(containingSongID: $0) != nil : listCache.contains(songID: $0) }
+        ) { songID, _ in
+            guard let target = folderCache.index?.nodeID(containingSongID: songID) else { return }
+            if target == nodeID {
+                songLocation.locate(songID)
+            } else {
+                folderLocationDestination = FolderSongLocationRequest(
+                    nodeID: target, song: SongLibraryLocationRequest(songID: songID)
+                )
+            }
+        }
+        if let locateTarget = locate.targetID(player: player, library: library) {
+            ToolbarItem(placement: .topBarTrailing) {
+                locate.toolbarButton(target: locateTarget)
             }
         }
         ToolbarItem(placement: .principal) {
@@ -6095,7 +6025,7 @@ private struct LibraryFolderSongRow: View {
                 .padding(.horizontal, appearance == .list ? 8 : 0)
                 .padding(.vertical, appearance == .list ? 5 : 0)
             #else
-            IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: onPlay)
+            IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: { song in selection.performRowPrimaryAction(songID: songID, orderedIDs: orderedIDs) { onPlay(song) } })
                 .songSelectable(
                     songID: songID,
                     selection: selection,
@@ -6153,7 +6083,7 @@ private struct IOSSongListPositionRow: View {
                     // while VoiceOver tracks the song currently occupying it.
                     .accessibilityIdentifier("songRow.\(row.id)")
                 #else
-                IOSSongListRow(model: model, ordinal: position + 1, totalCount: cache.positionCount, selection: selection, onPlay: onPlay)
+                IOSSongListRow(model: model, ordinal: position + 1, totalCount: cache.positionCount, selection: selection, onPlay: { song in selection.performRowPrimaryAction(songID: row.id, orderedIDs: { cache.orderedSongIDs }) { onPlay(song) } })
                     .songSelectable(
                         songID: row.id,
                         selection: selection,
@@ -6600,36 +6530,26 @@ private struct SongSortSubmenu: View {
 
 /// 工具栏条目跑在自己的视图图里, 所以可用状态和动作都按值传进来, 不读环境。
 private struct SongListShuffleToolbarButton: View {
-    let selection: SongSelectionModel
     let isEnabled: Bool
-    /// 系统竖栏里带上标题(收进溢出菜单时要用),其它时候仍是原来的纯图标。
     var titled = false
     let action: () -> Void
 
-    @ViewBuilder
     var body: some View {
-        if !selection.isActive {
-            Button(action: action) {
-                PMToolbarItemLabel("shuffle_all", systemImage: "shuffle", titled: titled)
-            }
-            .disabled(!isEnabled)
-            .accessibilityLabel(Text("shuffle_all"))
-            .accessibilityIdentifier("songList.shuffleAll")
+        Button(action: action) {
+            PMToolbarItemLabel("shuffle_all", systemImage: "shuffle", titled: titled)
         }
+        .disabled(!isEnabled)
+        .accessibilityLabel(Text("shuffle_all"))
+        .accessibilityIdentifier("songList.shuffleAll")
     }
 }
 
 private struct SongListBrowseModeToolbarButton: View {
-    let selection: SongSelectionModel
     @Binding var browseMode: LibrarySongBrowseMode
-    /// 目录被挡住时眼前其实是平铺：键换成画灰的「目录」，仍可点，点了说明原因。
     var folderBlocker: LibraryFolderBrowseBlocker? = nil
-    /// 说明框挂在页面上（`folderBrowseBlockerAlert`）：同一件事也可能从「⋯」系统菜单里点，菜单项上挂不住。
     var explainBlocker: (LibraryFolderBrowseBlocker) -> Void = { _ in }
-    /// 系统竖栏里带上标题,其它时候仍是原来的纯图标。
     var titled = false
 
-    /// 点下去去目录：正在平铺，或目录被挡住。
     private var offersFolder: Bool {
         browseMode != .folder || folderBlocker != nil
     }
@@ -6643,30 +6563,27 @@ private struct SongListBrowseModeToolbarButton: View {
     }
 
     var body: some View {
-        if !selection.isActive {
-            Button {
-                if let folderBlocker {
-                    explainBlocker(folderBlocker)
-                } else {
-                    browseMode = browseMode == .folder ? .flat : .folder
-                }
-            } label: {
-                // 只在挡住时换色，平时不碰工具栏自己的着色(同 SourcesView 的读标签速度键)。
-                if folderBlocker == nil {
-                    label
-                } else {
-                    label.foregroundStyle(Color.secondary)
-                }
+        Button {
+            if let folderBlocker {
+                explainBlocker(folderBlocker)
+            } else {
+                browseMode = browseMode == .folder ? .flat : .folder
             }
-            .accessibilityLabel(Text(LocalizedStringKey(
-                offersFolder ? "library_browse_folder" : "library_browse_flat"
-            )))
-            .accessibilityValue(Text(LocalizedStringKey(
-                offersFolder ? "library_browse_flat" : "library_browse_folder"
-            )))
-            .accessibilityHint(folderBlocker.map { Text($0.titleKey) } ?? Text(verbatim: ""))
-            .accessibilityIdentifier("libraryBrowseMode.toggle")
+        } label: {
+            if folderBlocker == nil {
+                label
+            } else {
+                label.foregroundStyle(Color.secondary)
+            }
         }
+        .accessibilityLabel(Text(LocalizedStringKey(
+            offersFolder ? "library_browse_folder" : "library_browse_flat"
+        )))
+        .accessibilityValue(Text(LocalizedStringKey(
+            offersFolder ? "library_browse_flat" : "library_browse_folder"
+        )))
+        .accessibilityHint(folderBlocker.map { Text($0.titleKey) } ?? Text(verbatim: ""))
+        .accessibilityIdentifier("libraryBrowseMode.toggle")
     }
 }
 
@@ -6751,12 +6668,10 @@ private extension View {
 /// 歌曲页「⋯」系统菜单里原来的内容：排序、列表样式、只看已下载，多选与添加首页目录。
 /// 顶栏、页头四颗键收起时 `PMToolbarMoreMenu` 在它上面加一排快捷操作。
 private struct SongListMoreMenuItems: View {
-    let selection: SongSelectionModel
+    let activateSelection: () -> Void
     let sortOrder: Binding<SongListView.SongSortOrder>
     @Binding var filter: SongListView.SongFilter
     var manageHomeFolders: (() -> Void)?
-    /// 文件夹根目录传入: 文件夹里的歌默认按曲目顺序, 排序菜单要能看出这一点,
-    /// 选别的维度时也要让文件夹跟随, 否则在根目录选排序没有任何效果。
     var folderFollowsListSort: Binding<Bool>? = nil
 
     var body: some View {
@@ -6777,9 +6692,7 @@ private struct SongListMoreMenuItems: View {
         }
 
         Section {
-            Button {
-                selection.activate()
-            } label: {
+            Button(action: activateSelection) {
                 Label("batch_select", systemImage: "checkmark.circle")
             }
             if let manageHomeFolders {
@@ -6835,9 +6748,8 @@ private struct SongListMinimalHeader: View {
                 Spacer(minLength: 4)
                 SongListSortProgressIndicator(progress: progress)
                 MinimalCollapsibleHeaderActions(otherActionCount: 4) {
-                    SongListShuffleToolbarButton(selection: selection, isEnabled: canShuffle, action: onShuffle)
+                    SongListShuffleToolbarButton(isEnabled: canShuffle, action: onShuffle)
                     SongListBrowseModeToolbarButton(
-                        selection: selection,
                         browseMode: $browseMode,
                         folderBlocker: folderBlocker,
                         explainBlocker: explainFolderBlocker
@@ -6856,7 +6768,7 @@ private struct SongListMinimalHeader: View {
                         )
                     } items: {
                         SongListMoreMenuItems(
-                            selection: selection,
+                            activateSelection: { selection.activate() },
                             sortOrder: sortOrder,
                             filter: $filter,
                             manageHomeFolders: manageHomeFolders,

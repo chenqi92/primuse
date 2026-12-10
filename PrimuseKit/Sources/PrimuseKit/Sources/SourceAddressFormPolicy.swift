@@ -208,7 +208,35 @@ public enum SourceAddressFormPolicy {
             rows.contains { if case .invalid = $0 { return true } else { return false } }
         }
 
-        public var isSubmittable: Bool { hasInvalidRow == false && placement.hasAnyRoute }
+        public var isSubmittable: Bool { isSubmittable(hasUsablePalveniConnect: false) }
+
+        public func isSubmittable(hasUsablePalveniConnect: Bool) -> Bool {
+            hasInvalidRow == false && (placement.hasAnyRoute || hasUsablePalveniConnect)
+        }
+
+        /// 保存前直连探测结束时是否允许直接落盘并进入后续连接校验：
+        /// - 任一行已探通或没有未决行时照常保存；
+        /// - 已绑定可用的 Palveni Connect 服务且所有未决行都是内网/回环地址时，在外网探不通私网地址属正常现象，
+        ///   保留私网行的默认端点并放行，后续凭据预检和连接自动走隧道校验。
+        public func allowsSavingAfterProbe(
+            rowIDs: [UUID],
+            resolvedCount: Int,
+            unresolvedRowIDs: Set<UUID>,
+            hasUsablePalveniConnect: Bool
+        ) -> Bool {
+            if resolvedCount > 0 || unresolvedRowIDs.isEmpty { return true }
+            guard hasUsablePalveniConnect else { return false }
+            let rowByID = Dictionary(uniqueKeysWithValues: zip(rowIDs, rows))
+            return unresolvedRowIDs.allSatisfy { id in
+                guard case let .endpoint(endpoint)? = rowByID[id] else { return false }
+                switch endpoint.hostClass {
+                case .loopback, .lan:
+                    return true
+                case .overlay, .public:
+                    return false
+                }
+            }
+        }
     }
 
     public static func read(
@@ -478,12 +506,13 @@ public enum SourceAddressFormPolicy {
         drafts: [AddressDraft],
         baseline: [AddressDraft]?
     ) -> [Bool] {
-        guard let baseline else { return Array(repeating: true, count: drafts.count) }
+        guard let baseline else { return drafts.map { !$0.isEmpty } }
         var unmatched: [String: Int] = [:]
         for original in baseline {
             unmatched[original.probeSignature, default: 0] += 1
         }
         return drafts.map { draft in
+            if draft.isEmpty { return false }
             guard let remaining = unmatched[draft.probeSignature], remaining > 0 else { return true }
             unmatched[draft.probeSignature] = remaining - 1
             return false

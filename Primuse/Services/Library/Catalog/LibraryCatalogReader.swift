@@ -2,9 +2,16 @@ import Foundation
 import PrimuseKit
 import os
 
-enum LibraryCatalogReaderError: Error, Equatable {
+enum LibraryCatalogReaderError: Error, LocalizedError, Equatable {
     /// 目录还没准备好(首次迁移、整库分组、对账还在做),或这台设备上没开目录。
     case unavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable:
+            String(localized: "library_preparing")
+        }
+    }
 }
 
 /// 可见范围:已启用源,或连停用源一起(历史记录、播放统计按 id 找歌用)。

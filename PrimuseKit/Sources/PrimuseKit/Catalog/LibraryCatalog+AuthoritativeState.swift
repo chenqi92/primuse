@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import os
 
 public struct LibraryCatalogSourceRemovalResult: Sendable {
     // crash-pattern: allow song-id-collection-property 删源操作收集被移除源的歌曲 ID,仅通知与清理一次用完即弃
@@ -443,6 +444,195 @@ extension LibraryCatalog {
             guard try body(batch) else { return }
             lastRowid = nextLastRowid
             if batch.count < limit { return }
+        }
+    }
+}
+
+public struct LibraryCatalogNonMusicClassificationSnapshot: Sendable {
+    // crash-pattern: allow song-id-collection-property 后台目录分类刷新临时集合(非音乐可见条目)
+    public let spokenOnlyIDs: Set<String>
+    // crash-pattern: allow song-id-collection-property 后台目录播客分类刷新临时集合
+    public let podcastOnlyIDs: Set<String>
+    // crash-pattern: allow song-id-collection-property 后台目录环境音刷新临时集合
+    public let ambientIDs: Set<String>
+    public let musicVideoCount: Int
+    public let spokenWordBookCount: Int
+    public let spokenWordChapterCount: Int
+    public let podcastShowCount: Int
+}
+
+public struct LibraryCatalogCountsOverview: Sendable, Equatable {
+    public var musicCount = 0
+    public var visibleSongCount = 0
+    public var albumCount = 0
+    public var artistCount = 0
+    public var genreCount = 0
+    public var ambientCount = 0
+    public var podcastEpisodeCount = 0
+    public var podcastShowCount = 0
+    public var spokenWordBookCount = 0
+    public var spokenWordChapterCount = 0
+    public var musicVideoCount = 0
+    public var visibleCountBySource: [String: Int] = [:]
+    public var hasPlayableVisibleSong = false
+
+    public init() {}
+}
+
+extension LibraryCatalog {
+    /// 可见(或全部)专辑数量,与 `albumKeys(visibleOnly:).count` 口径一致,不排序、不物化键数组。
+    public func albumCount(visibleOnly: Bool = true) throws -> Int {
+        try reader.read { db in try Self.albumCount(visibleOnly: visibleOnly, in: db) }
+    }
+
+    static func albumCount(visibleOnly: Bool = true, in db: Database) throws -> Int {
+        let splits = visibleOnly ? try visibleSplitsLibrary(in: db) : false
+        let filter = splits
+            ? """
+              WHERE +album.key IN (SELECT albumKey FROM albumSourceStat
+                  WHERE kind = 0 AND sourceKey IN (\(enabledSourcesSQL)))
+              """
+            : ""
+        return try Int.fetchOne(db, sql: "SELECT count(*) FROM album \(filter)") ?? 0
+    }
+
+    /// 可见(或全部)曲目艺人数量,与 `artistKeys(visibleOnly:).count` 口径一致,不排序、不物化键数组。
+    public func artistCount(visibleOnly: Bool = true) throws -> Int {
+        try reader.read { db in try Self.artistCount(visibleOnly: visibleOnly, in: db) }
+    }
+
+    static func artistCount(visibleOnly: Bool = true, in db: Database) throws -> Int {
+        let splits = visibleOnly ? try visibleSplitsLibrary(in: db) : false
+        let filter = splits
+            ? """
+              WHERE +artist.key IN (SELECT artistRef FROM artistSourceStat
+                  WHERE kind = 0 AND sourceKey IN (\(enabledSourcesSQL)))
+              """
+            : ""
+        return try Int.fetchOne(db, sql: "SELECT count(*) FROM artist \(filter)") ?? 0
+    }
+
+    /// 可见音乐流派数量,与 `genres().count` 口径一致,不跑代表歌曲子查询、不物化数组。
+    public func genreCount() throws -> Int {
+        try reader.read { db in try Self.genreCount(in: db) }
+    }
+
+    static func genreCount(in db: Database) throws -> Int {
+        try Int.fetchOne(db, sql: """
+            SELECT count(DISTINCT n.genreID)
+            FROM songGenre g JOIN genreName n ON n.ref = g.genreRef JOIN song s ON s.rowid = g.songRowid
+            WHERE s.kind = 0 AND s.sourceKey IN (\(enabledSourcesSQL))
+            """) ?? 0
+    }
+
+    static func spokenWordTotals(
+        in db: Database,
+        memoLock: OSAllocatedUnfairLock<SpokenWordTotalsMemo?>
+    ) throws -> (books: Int, chapters: Int) {
+        let canMemoize = try metaValue(MetaKey.groupingRebuildPhase, in: db) == nil
+        let rev = try revision(in: db)
+        let groupGen = try metaValue(MetaKey.groupingGeneration, in: db).flatMap(Int64.init) ?? 0
+        let enabledKeys = try Int64.fetchAll(db, sql: "SELECT key FROM source WHERE enabled = 1 ORDER BY key")
+        if canMemoize, let cached = memoLock.withLock({ $0 }),
+           cached.revision == rev, cached.groupingGeneration == groupGen, cached.enabledSources == enabledKeys {
+            return (cached.books, cached.chapters)
+        }
+        let (sql, arguments) = try LibrarySongScope(kinds: [.spokenWord]).whereClause(in: db)
+        let books = try Int.fetchOne(
+            db,
+            sql: """
+                SELECT count(DISTINCT b.bookID) FROM song s JOIN songBook b ON b.songRowid = s.rowid
+                WHERE \(sql) AND b.kind = \(LibraryCatalogContentKind.spokenWord.rawValue) AND b.bookID IS NOT NULL
+                """,
+            arguments: arguments
+        ) ?? 0
+        var chapters = try Int.fetchOne(db, sql: "SELECT count(*) FROM song s WHERE \(sql)", arguments: arguments) ?? 0
+        let rows = try Row.fetchCursor(
+            db, sql: "SELECT s.extra FROM song s WHERE \(sql) AND s.extra IS NOT NULL", arguments: arguments
+        )
+        while let row = try rows.next() {
+            let embedded = try row.withUnsafeData(atIndex: 0) { buffer -> Int? in
+                guard let buffer, !buffer.isEmpty else { return nil }
+                var extra = ExtraReader(Data(buffer))
+                return try LibraryCatalogSongCodec.decodeEmbeddedChapterCount(&extra)
+            }
+            chapters += SpokenWordChapterTally.chapters(embeddedChapterCount: embedded) - 1
+        }
+        if canMemoize {
+            let memo = SpokenWordTotalsMemo(
+                revision: rev, groupingGeneration: groupGen, enabledSources: enabledKeys,
+                books: books, chapters: chapters
+            )
+            memoLock.withLock { $0 = memo }
+        }
+        return (books, chapters)
+    }
+
+    /// 单条读连接内一次性读取资料库入口所需的全部计数,避免多次借还读连接与整库键数组物化。
+    public func countsOverview() throws -> LibraryCatalogCountsOverview {
+        try reader.read { db in
+            func countSongs(_ scope: LibrarySongScope) throws -> Int {
+                let (sql, args) = try scope.whereClause(in: db)
+                return try Int.fetchOne(db, sql: "SELECT count(*) FROM song s WHERE \(sql)", arguments: args) ?? 0
+            }
+            var overview = LibraryCatalogCountsOverview()
+            overview.musicCount = try countSongs(.visibleMusic)
+            overview.visibleSongCount = try countSongs(.visible)
+            overview.albumCount = try Self.albumCount(visibleOnly: true, in: db)
+            overview.artistCount = try Self.artistCount(visibleOnly: true, in: db)
+            overview.genreCount = try Self.genreCount(in: db)
+            overview.ambientCount = try countSongs(LibrarySongScope(kinds: [.ambient]))
+            overview.podcastEpisodeCount = try countSongs(LibrarySongScope(kinds: [.podcast]))
+            overview.podcastShowCount = try Self.podcastShowCount(in: db)
+            (overview.spokenWordBookCount, overview.spokenWordChapterCount) = try Self.spokenWordTotals(
+                in: db, memoLock: spokenWordTotalsMemo
+            )
+            overview.musicVideoCount = try Self.musicVideoSongCount(in: db)
+            let (visSQL, visArgs) = try LibrarySongScope.visible.whereClause(in: db)
+            let sourceCursor = try Row.fetchCursor(
+                db,
+                sql: "SELECT source.id, count(*) FROM song s JOIN source ON source.key = s.sourceKey WHERE \(visSQL) GROUP BY s.sourceKey",
+                arguments: visArgs
+            )
+            while let row = try sourceCursor.next() {
+                overview.visibleCountBySource[row[0]] = row[1]
+            }
+            let (playSQL, playArgs) = try LibrarySongScope(playableOnly: true).whereClause(in: db)
+            overview.hasPlayableVisibleSong = try Bool.fetchOne(
+                db, sql: "SELECT EXISTS (SELECT 1 FROM song s WHERE \(playSQL))", arguments: playArgs
+            ) ?? false
+            return overview
+        }
+    }
+
+    /// 单条读连接内单趟扫描非音乐可见条目与分类统计,供 `MusicLibrary.refreshClassificationAndCountsFromTheCatalog` 使用。
+    public func nonMusicClassificationSnapshot() throws -> LibraryCatalogNonMusicClassificationSnapshot {
+        try reader.read { db in
+            let (sql, args) = try LibrarySongScope(kinds: [.spokenWord, .podcast, .ambient]).whereClause(in: db)
+            var spokenOnly = Set<String>()
+            var podcastOnly = Set<String>()
+            var ambient = Set<String>()
+            let cursor = try Row.fetchCursor(db, sql: "SELECT s.kind, s.id FROM song s WHERE \(sql)", arguments: args)
+            while let row = try cursor.next() {
+                let kindRaw: Int = row[0]
+                let id: String = row[1]
+                switch LibraryCatalogContentKind(rawValue: kindRaw) {
+                case .spokenWord: spokenOnly.insert(id)
+                case .podcast: podcastOnly.insert(id)
+                case .ambient: ambient.insert(id)
+                default: break
+                }
+            }
+            let totals = try Self.spokenWordTotals(in: db, memoLock: spokenWordTotalsMemo)
+            return LibraryCatalogNonMusicClassificationSnapshot(
+                spokenOnlyIDs: spokenOnly,
+                podcastOnlyIDs: podcastOnly,
+                ambientIDs: ambient,
+                musicVideoCount: try Self.musicVideoSongCount(in: db),
+                spokenWordBookCount: totals.books,
+                spokenWordChapterCount: totals.chapters,
+                podcastShowCount: try Self.podcastShowCount(in: db)
+            )
         }
     }
 }

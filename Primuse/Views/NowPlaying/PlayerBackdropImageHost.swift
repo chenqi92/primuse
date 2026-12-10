@@ -87,21 +87,28 @@ struct PlayerBackdropImageHost: View {
     private func imageLayer(size: CGSize, source: PlayerBackdropSource) -> some View {
         ZStack {
             if let frame = resolver.frame, frame.source == source {
-                // 上一张垫在下面，新图淡入时不先闪出底色。
+                // 上一张连同它自己的保护渐变垫在下面；新图也带着自己的渐变整层溶解进来
+                // （`PlayerBackdropTransitionPolicy`），渐变不会在一帧里跳到新图的深浅。
                 if let previous = resolver.previousFrame, previous.source == source {
-                    backdropImage(previous.image, size: size)
+                    backdropLayer(previous.image, luminance: previous.luminance, size: size)
                 }
-                let image = backdropImage(frame.image, size: size).id(frame.id)
+                let layer = backdropLayer(frame.image, luminance: frame.luminance, size: size).id(frame.id)
                 if frame.id == frameIDOnAppear {
-                    image
+                    layer
                 } else {
-                    image.pmAppearFade(.ambient)
+                    layer.modifier(PlayerBackdropDissolveIn())
                 }
-                scrim(imageLuminance: frame.luminance)
             }
         }
         .frame(width: size.width, height: size.height)
         .clipped()
+    }
+
+    private func backdropLayer(_ image: CGImage, luminance: Double?, size: CGSize) -> some View {
+        ZStack {
+            backdropImage(image, size: size)
+            scrim(imageLuminance: luminance)
+        }
     }
 
     private func backdropImage(_ image: CGImage, size: CGSize) -> some View {
@@ -130,6 +137,19 @@ struct PlayerBackdropImageHost: View {
             startPoint: .top,
             endPoint: .bottom
         )
+    }
+}
+
+/// 背景图换图时整层（图加它自己的保护渐变）溶解进来，盖在上一张上。
+private struct PlayerBackdropDissolveIn: ViewModifier {
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .onAppear {
+                withAnimation(.easeInOut(duration: PlayerBackdropTransitionPolicy.dissolveSeconds)) { shown = true }
+            }
     }
 }
 

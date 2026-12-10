@@ -330,9 +330,9 @@ final class PlayerBackdropResolver {
 // MARK: - Releasing decoded frames
 
 extension PlayerBackdropResolver {
-    private static let previousFrameLifetime: Duration = .milliseconds(1500)
+    private static let previousFrameLifetime: Duration = .seconds(PlayerBackdropTransitionPolicy.previousFrameLifetimeSeconds)
 
-    /// 垫底的上一张只在新图淡入那半秒有用(`PMMotion.ambient`);留得比淡入长一点再放,
+    /// 垫底的上一张只在新图溶解进来那一会儿有用(`PlayerBackdropTransitionPolicy`);留得比溶解长一点再放,
     /// 不然每换一次图就一直多占一张全屏解码图。
     private func schedulePreviousFrameRelease() {
         previousFrameReleaseTask?.cancel()

@@ -387,6 +387,8 @@ public struct FlyAuditorySimulation: Sendable {
     private var adaptation: [Float]
     /// 每个神经元的疲劳：一直兴奋着就慢慢自己压下去，深层的回路不会在静音后自己转个不停。
     private var fatigue: [Float]
+    /// 鼓点冲量的短包络：单帧 `beat` 在 60/120 fps 下只持续 8–16 ms，保留约 45 ms 余辉使各帧率下激发强度一致。
+    private var beatEnvelope: Float = 0
     private var random: ImmersiveRandom
 
     public init(circuit: FlyAuditoryCircuit, seed: UInt64 = 0xF1A1) {
@@ -399,17 +401,19 @@ public struct FlyAuditorySimulation: Sendable {
 
         // 每个听觉神经元偏好频率轴上的一个位置：B 组在低频那段，A 组偏中高频，同组不同亚型错开。
         var bands = Array(repeating: Float(-1), count: count)
-        var times = Array(repeating: Float(0.09), count: count)
+        var times = Array(repeating: Float(0.036), count: count)
         for (index, neuron) in circuit.neurons.enumerated() {
             let jitter = Float(random.unit()) * 0.06
             switch neuron.role {
             case .lowFrequencyInput:
                 bands[index] = 0.02 + Float(max(neuron.subtype - 1, 0)) * 0.06 + jitter
+                times[index] = 0.032 + Float(random.unit()) * 0.014
             case .highFrequencyInput:
                 bands[index] = 0.24 + Float(max(neuron.subtype - 1, 0)) * 0.09 + jitter
+                times[index] = 0.032 + Float(random.unit()) * 0.014
             case .interneuron, .descending:
                 // 越往里反应越慢一点，信号一层层往里推的样子才看得出来。
-                times[index] = 0.08 + 0.025 * Float(neuron.layer) + Float(random.unit()) * 0.04
+                times[index] = 0.075 + 0.025 * Float(neuron.layer) + Float(random.unit()) * 0.035
             }
         }
         inputBand = bands
@@ -452,18 +456,24 @@ public struct FlyAuditorySimulation: Sendable {
         time += Double(dt)
         let previous = activation
         let kick = Float(min(max(beat, 0), 1))
+        beatEnvelope = max(beatEnvelope * exp(-dt / 0.045), kick)
 
-        let adaptationFollow = 1 - exp(-dt / 0.5)
+        // 入口适应慢升快落：副歌连续合成器被适应压住，鼓点之间的短谷迅速腾出余量。
+        let adaptationRise = 1 - exp(-dt / 0.42)
+        let adaptationFall = 1 - exp(-dt / 0.11)
         let fatigueFollow = 1 - exp(-dt / 1.2)
         for index in activation.indices {
             var drive: Float
-            if inputBand[index] >= 0 {
+            let isInput = inputBand[index] >= 0
+            if isInput {
                 let level = Float(Self.sample(levels, at: Double(inputBand[index])))
                 let rise = max(0, level - adaptation[index])
-                adaptation[index] += (level - adaptation[index]) * adaptationFollow
+                let adaptFollow = level >= adaptation[index] ? adaptationRise : adaptationFall
+                adaptation[index] += (level - adaptation[index]) * adaptFollow
                 // 有一点自发的底噪，安静段落里也偶尔闪一下。
                 let noise: Float = Float(random.unit()) < 0.0015 ? 0.9 : 0
-                drive = rise * 5 + level * 0.3 + kick * level * 0.6 + noise
+                drive = rise * 5.2 + level * 0.26 + beatEnvelope * (0.35 + level * 0.75) + noise
+                drive -= fatigue[index] * 0.30
             } else {
                 drive = Self.weightedSum(
                     previous,
@@ -472,8 +482,8 @@ public struct FlyAuditorySimulation: Sendable {
                     from: incomingStart[index],
                     to: incomingStart[index + 1]
                 )
+                drive -= fatigue[index] * 0.90
             }
-            drive -= fatigue[index] * 0.9
             let target = min(max((drive - 0.18) * 1.5, 0), 1)
             let follow = 1 - exp(-dt / timeConstant[index])
             activation[index] += (target - activation[index]) * follow
@@ -482,7 +492,9 @@ public struct FlyAuditorySimulation: Sendable {
             refractory[index] = max(0, refractory[index] - dt)
             if activation[index] > Self.firingThreshold, refractory[index] == 0 {
                 spikes.append(Spike(neuron: index, start: time))
-                refractory[index] = 0.24 + Float(random.unit()) * 0.22
+                refractory[index] = isInput
+                    ? 0.11 + Float(random.unit()) * 0.08
+                    : 0.15 + Float(random.unit()) * 0.14
             }
         }
 

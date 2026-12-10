@@ -6,16 +6,20 @@ import PrimuseKit
 ///
 /// 不需要用户 sessionKey, 只用 application apiKey (内置在 AppSecrets)。
 /// 同一 API key 的各端点共享请求节奏和服务端冷却。
+/// 这里的方法都要 key 的持有者订阅 Last.fm Pro (见 `LastFmProGate`)。
 struct LastFmSimilarAPI: Sendable {
     private let apiKey: @Sendable () -> String
     private let session: URLSession
     private let quotaRegistry: RequestQuotaRegistry
+    private let proGate: LastFmProGate
 
     init(apiKey: @escaping @Sendable () -> String = { LastFmCredentialsStore.effectiveAPIKey() },
-         session: URLSession = .shared, quotaRegistry: RequestQuotaRegistry = .shared) {
+         session: URLSession = .shared, quotaRegistry: RequestQuotaRegistry = .shared,
+         proGate: LastFmProGate = .shared) {
         self.apiKey = apiKey
         self.session = session
         self.quotaRegistry = quotaRegistry
+        self.proGate = proGate
     }
 
     struct SimilarTrack: Sendable, Hashable {
@@ -28,6 +32,9 @@ struct LastFmSimilarAPI: Sendable {
 
     enum SimilarError: LocalizedError {
         case missingAPIKey
+        /// 这把 key 的持有者没订阅 Last.fm Pro。`usesOwnKey`: 用户在设置里填了自己的 key,
+        /// 要订阅的是用户自己;否则是 App 内置的 key,用户自己订阅也没用。
+        case proRequired(usesOwnKey: Bool)
         case api(code: Int, message: String, response: HTTPResponseFailure)
         case decode(String)
 
@@ -35,6 +42,8 @@ struct LastFmSimilarAPI: Sendable {
             switch self {
             case .missingAPIKey:
                 return String(localized: "error_lastfm_api_key_missing")
+            case .proRequired(let usesOwnKey):
+                return String(localized: usesOwnKey ? "error_lastfm_pro_required_own_key" : "error_lastfm_pro_required")
             case .api(_, let message, _):
                 return message
             case .decode(let message):
@@ -130,7 +139,10 @@ struct LastFmSimilarAPI: Sendable {
     }
 
     private func response(for url: URL, apiKey: String) async throws -> Data {
-        let quota = RequestQuota(service: .lastFM, url: url, account: .init(stableID: apiKey))!
+        let account = RequestQuota.Account(stableID: apiKey)
+        // 不用共享冷却记「要 Pro」:上报也走这份额度,而上报不要 Pro。
+        guard !proGate.isBlocked(account) else { throw proRequired(apiKey) }
+        let quota = RequestQuota(service: .lastFM, url: url, account: account)!
         let request = URLRequest(url: url, timeoutInterval: 15)
         do {
             return try await quotaRegistry.execute(for: quota, replay: .idempotent, operation: {
@@ -157,11 +169,58 @@ struct LastFmSimilarAPI: Sendable {
         } catch let failure as HTTPResponseFailure {
             if let json = (try? JSONSerialization.jsonObject(with: failure.body)) as? [String: Any],
                let code = json["error"] as? Int {
-                throw SimilarError.api(code: code, message: json["message"] as? String ?? "Last.fm error \(code)", response: failure)
+                let message = json["message"] as? String
+                if LastFmProGate.isProRequired(code: code, message: message) {
+                    proGate.block(account)
+                    throw proRequired(apiKey)
+                }
+                throw SimilarError.api(code: code, message: message ?? "Last.fm error \(code)", response: failure)
             }
             throw failure
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         }
+    }
+
+    private func proRequired(_ apiKey: String) -> SimilarError {
+        .proRequired(usesOwnKey: apiKey != AppSecrets.lastFmAPIKey)
+    }
+}
+
+/// Last.fm 从 2026-12-01 起,上报和登录以外的方法(相似歌曲、相似艺人、简介、user.getInfo)
+/// 只给持有者订阅了 Pro 的 API key 用,别的 key 调用被拒(公告写的是错误码 33)。
+/// 被拒后这把 key 在 `retryInterval` 内不再发这类请求,到时再试一次:持有者开通 Pro 后
+/// 不用重启或发版就能恢复。只在内存里记,重启 App 也会重新试。
+final class LastFmProGate: @unchecked Sendable {
+    static let shared = LastFmProGate()
+    static let retryInterval: TimeInterval = 3600
+
+    private let lock = NSLock()
+    private var blockedUntil: [RequestQuota.Account: Date] = [:]
+    private let now: @Sendable () -> Date
+
+    init(now: @escaping @Sendable () -> Date = { Date() }) { self.now = now }
+
+    func isBlocked(_ account: RequestQuota.Account) -> Bool {
+        let now = now()
+        return lock.withLock {
+            guard let until = blockedUntil[account] else { return false }
+            if until > now { return true }
+            blockedUntil[account] = nil
+            return false
+        }
+    }
+
+    func block(_ account: RequestQuota.Account) {
+        let until = now().addingTimeInterval(Self.retryInterval)
+        lock.withLock { blockedUntil[account] = until }
+    }
+
+    /// 错误码 33 是公告里写的;Last.fm 还没公布最终的码,错误信息里单独出现 "Pro" 也算。
+    /// 6 (没收录)的信息可能带上查询的歌名、艺人名,不看它的信息。
+    static func isProRequired(code: Int, message: String?) -> Bool {
+        if code == 33 { return true }
+        guard code != 6, let message else { return false }
+        return message.range(of: #"\bpro\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 }

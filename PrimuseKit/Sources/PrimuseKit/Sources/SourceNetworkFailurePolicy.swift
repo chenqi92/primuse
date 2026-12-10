@@ -13,7 +13,10 @@ public extension SourceConnectionRuntime {
         guard candidates.count > 1, candidates.contains(where: { $0.kind.isAlternative }),
               !candidates.contains(where: { $0.kind == activeKind(for: sourceID) }) else { return nil }
         let backOffLocal = isLocalRouteRejected(for: sourceID, now: now)
-        let eligible = candidates.filter { !backOffLocal || $0.kind != .localAddress }
+        let eligible = candidates.filter { candidate in
+            if backOffLocal, candidate.kind == .localAddress { return false }
+            return !isDirectRouteRejected(candidate.kind, for: sourceID, now: now)
+        }
         let generation = routeGeneration()
         let winner = await SourceConnectionRouteRace.firstReachable(
             in: eligible, prefersLocalNetwork: pathCondition().prefersPrivateRouteFirst, probe: probe
@@ -33,12 +36,31 @@ public extension SourceConnectionRuntime {
     ) async -> (candidates: [SourceConnectionCandidate], verified: SourceConnectionCandidate?, generation: UInt64) {
         let ordered = orderedCandidates(for: source)
         let generation = routeGeneration()
-        guard let winner = await probeAdditionalRoutes(ordered, for: source.id, probe: probe),
-              generation == routeGeneration(),
-              let candidate = ordered.first(where: { $0.kind == winner }) else {
+        guard ordered.count > 1, ordered.contains(where: { $0.kind.isAlternative }),
+              !ordered.contains(where: { $0.kind == activeKind(for: source.id) }) else {
             return (ordered, nil, generation)
         }
-        return ([candidate] + ordered.filter { $0.kind != winner }, candidate, generation)
+        let now = Date()
+        let backOffLocal = isLocalRouteRejected(for: source.id, now: now)
+        let probedIndices = Set(ordered.indices.filter { index in
+            let candidate = ordered[index]
+            guard !candidate.kind.skipsTCPReachabilityProbe,
+                  candidate.endpoint?.normalized.isUsable == true else { return false }
+            if backOffLocal, candidate.kind == .localAddress { return false }
+            return !isDirectRouteRejected(candidate.kind, for: source.id, now: now)
+        })
+        let winner = await probeAdditionalRoutes(ordered, for: source.id, now: now, probe: probe)
+        guard generation == routeGeneration() else { return (ordered, nil, generation) }
+        let winnerIndex = winner.flatMap { kind in ordered.firstIndex(where: { $0.kind == kind }) }
+        let reorderedIndices = SourceRouteFailoverPolicy.orderAfterDirectProbeRace(
+            baseline: Array(ordered.indices),
+            skipsProbe: { ordered[$0].kind.skipsTCPReachabilityProbe },
+            winner: winnerIndex,
+            probedIndices: probedIndices
+        )
+        let reordered = reorderedIndices.map { ordered[$0] }
+        let verified = winnerIndex.map { ordered[$0] }
+        return (reordered, verified, generation)
     }
 }
 

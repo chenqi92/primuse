@@ -1,5 +1,8 @@
 import PrimuseKit
 import XCTest
+#if os(iOS)
+import UIKit
+#endif
 @testable import Primuse
 
 /// 「播放队列跟随播放页深色」(#553):默认关(保持 #423 的样子),随 iCloud、设置备份、扫码直传、
@@ -22,4 +25,38 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertEqual(SettingsCatalog.byID["appearance.playerQueueFollowsDark"]?.anchorID, "appearance.playerQueueFollowsDark")
         #endif
     }
+
+    #if os(iOS)
+    func testFullWidthSheetStageKeepsHostedViewFullSizeAndTracksFlickVelocity() {
+        let container = CGSize(width: 390, height: 844)
+        let fullBar = CGRect(x: 0, y: 705, width: 390, height: 56)
+        let stage = PlayerOverlayMorphStageView(frame: CGRect(origin: .zero, size: container))
+        let hosted = UIView()
+        stage.installHostedView(hosted)
+        stage.layoutIfNeeded()
+
+        let motion = PlayerOverlayMotion()
+        motion.containerSize = container
+        motion.capsule = fullBar
+        motion.attach(stageView: stage)
+        motion.setProgress(0.5)
+
+        XCTAssertEqual(hosted.transform, .identity)
+        XCTAssertEqual(hosted.alpha, 1, accuracy: 0.001)
+        XCTAssertEqual(stage.alpha, 1, accuracy: 0.001)
+
+        motion.setProgress(1)
+        motion.setOffset(CGSize(width: 0, height: 40), timestamp: 10.00)
+        motion.setOffset(CGSize(width: 0, height: 100), timestamp: 10.03)
+        motion.setOffset(CGSize(width: 0, height: 160), timestamp: 10.06)
+
+        let flickVelocity = motion.interactiveOffsetVelocity(at: 10.07)
+        XCTAssertEqual(flickVelocity.height, 2000, accuracy: 1)
+
+        // Holding finger stationary for >90ms before release zeroes out inertia.
+        let pausedVelocity = motion.interactiveOffsetVelocity(at: 10.20)
+        XCTAssertEqual(pausedVelocity.height, 0, accuracy: 0.001)
+        motion.stop()
+    }
+    #endif
 }

@@ -236,13 +236,41 @@ final class ProgressiveAudioFrameDecoder {
         }
     }
 
+    /// `AVAudioCompressedBuffer` 前置条件仅接受压缩数据包格式;
+    /// 线性 PCM、`aLaw`、`uLaw` 等非压缩格式传入会触发未捕获的 `NSInvalidArgumentException`,
+    /// 此处提前拒绝并交回完整文件解码器兜底。
+    nonisolated static func supportsCompressedPacketBuffer(
+        _ description: AudioStreamBasicDescription,
+        format: AVAudioFormat
+    ) -> Bool {
+        guard description.mSampleRate > 0,
+              description.mChannelsPerFrame > 0,
+              format.commonFormat == .otherFormat,
+              !format.isStandard else {
+            return false
+        }
+        switch description.mFormatID {
+        case kAudioFormatLinearPCM,
+             kAudioFormatALaw,
+             kAudioFormatULaw,
+             kAudioFormat60958AC3,
+             kAudioFormatTimeCode,
+             kAudioFormatMIDIStream,
+             kAudioFormatParameterValueStream:
+            return false
+        default:
+            return true
+        }
+    }
+
     private func configureAudioFileStreamDecoder(_ streamID: AudioFileStreamID) {
         guard codec == nil, configurationError == nil else { return }
         var description = AudioStreamBasicDescription()
         var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
         guard AudioFileStreamGetProperty(streamID, kAudioFileStreamProperty_DataFormat, &size, &description) == noErr,
               description.mSampleRate > 0, description.mChannelsPerFrame > 0,
-              let compressed = AVAudioFormat(streamDescription: &description) else {
+              let compressed = AVAudioFormat(streamDescription: &description),
+              Self.supportsCompressedPacketBuffer(description, format: compressed) else {
             configurationError = AudioDecoderError.unsupportedFormat(fileExtension)
             return
         }
@@ -290,11 +318,23 @@ final class ProgressiveAudioFrameDecoder {
             let byteStart = Int(batch[0].mStartOffset)
             let byteEnd = batch.reduce(byteStart) { max($0, Int($1.mStartOffset) + Int($1.mDataByteSize)) }
             let largestPacket = batch.reduce(0) { max($0, Int($1.mDataByteSize)) }
+            let maxPacketSize = max(Int(sourceDescription.mBytesPerPacket), largestPacket)
+            guard !batch.isEmpty,
+                  maxPacketSize > 0,
+                  Self.supportsCompressedPacketBuffer(sourceDescription, format: compressedFormat),
+                  byteStart >= 0,
+                  byteEnd > byteStart,
+                  byteEnd <= pendingBytes.count else {
+                throw AudioDecoderError.decodingFailed("Invalid compressed packet batch")
+            }
             let input = AVAudioCompressedBuffer(
                 format: compressedFormat,
                 packetCapacity: AVAudioPacketCount(batch.count),
-                maximumPacketSize: largestPacket
+                maximumPacketSize: maxPacketSize
             )
+            guard byteEnd - byteStart <= Int(input.byteCapacity) else {
+                throw AudioDecoderError.decodingFailed("Compressed packet batch exceeds buffer capacity")
+            }
             pendingBytes.withUnsafeBytes { raw in
                 guard let base = raw.baseAddress else { return }
                 input.data.copyMemory(from: base + byteStart, byteCount: byteEnd - byteStart)
@@ -327,8 +367,9 @@ final class ProgressiveAudioFrameDecoder {
         if let totalValid = batch.totalValidSamples48kHz {
             eosMaxValidOpus48kFrames = totalValid
         }
-        guard !batch.packets.isEmpty else { return [] }
-        guard let codec, let compressedFormat, let decodedFormat else {
+        guard batch.packets.contains(where: { !$0.data.isEmpty }) else { return [] }
+        guard let codec, let compressedFormat, let decodedFormat,
+              Self.supportsCompressedPacketBuffer(compressedFormat.streamDescription.pointee, format: compressedFormat) else {
             throw AudioDecoderError.unsupportedFormat(fileExtension)
         }
 
@@ -340,6 +381,9 @@ final class ProgressiveAudioFrameDecoder {
             }
             var conversionError: NSError?
             let status = codec.convert(to: output, error: &conversionError) { requestedPackets, inputStatus in
+                while packetIndex < batch.packets.count, batch.packets[packetIndex].data.isEmpty {
+                    packetIndex += 1
+                }
                 guard requestedPackets > 0, packetIndex < batch.packets.count else {
                     inputStatus.pointee = .noDataNow
                     return nil

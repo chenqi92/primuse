@@ -562,4 +562,15 @@ import Testing
         #expect(!hiddenMenu.showsMenuItem(.songRadio))
         #expect(Layout.decode(hiddenMenu.encoded()) == hiddenMenu)
     }
+
+    @Test func savedTransitionMenuItemCanBeHiddenAndRoundTrips() {
+        #expect(NowPlayingMenuItem.savedTransition.rawValue == "savedTransition")
+        #expect(Layout.default.showsMenuItem(.savedTransition))
+        let hidden = Layout.default.settingMenuItem(.savedTransition, visible: false)
+        #expect(!hidden.showsMenuItem(.savedTransition))
+        #expect(hidden.hiddenMenuItems == [.savedTransition])
+        let decoded = Layout.decode(hidden.encoded())
+        #expect(decoded == hidden)
+        #expect(decoded.showingAllMenuItems().showsMenuItem(.savedTransition))
+    }
 }

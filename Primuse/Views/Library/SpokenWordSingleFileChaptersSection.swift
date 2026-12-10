@@ -280,76 +280,171 @@ struct SpokenWordBookChapterRowButton: View {
     let song: Song?
     let index: Int
     let item: SpokenWordBookItem
+    var presentedChapter: SpokenWordChapterPresentation.Chapter? = nil
 
     @Environment(AudioPlayerService.self) private var player
 
     private var store: SpokenWordStore { SpokenWordStore.shared }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let volumeHeader = presentedChapter?.volumeHeader {
+                Text(verbatim: volumeHeader)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, index == 0 ? 4 : 18)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Button {
+                SpokenWordBookSupport.play(book, songs: songs, from: item.id, player: player)
+            } label: {
+                SpokenWordChapterItemRow(
+                    item: item,
+                    number: index + 1,
+                    isResumeItem: item.id == book.resumeItemID && book.canContinue,
+                    isPlaying: player.isPlaying && player.currentSong?.id == item.id,
+                    isRepeating: player.isRepeatingSpokenWordItem(id: item.id),
+                    displayTitle: presentedChapter?.displayTitle
+                )
+            }
+            .buttonStyle(.plain)
+            .contentShape(Rectangle())
+            .loadsOfflineAudioSnapshot(for: song)
+            .contextMenu {
+                chapterContextMenu
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var chapterContextMenu: some View {
+        let repeating = player.isRepeatingSpokenWordItem(id: item.id)
         Button {
-            SpokenWordBookSupport.play(book, songs: songs, from: item.id, player: player)
+            if let songIndex = songs.firstIndex(where: { $0.id == item.id }) {
+                player.playSpokenWordBookRepeating(songs: songs, startingAt: songIndex, bookID: book.id)
+            }
         } label: {
-            SpokenWordChapterItemRow(
-                item: item,
-                number: index + 1,
-                isResumeItem: item.id == book.resumeItemID && book.canContinue,
-                isPlaying: player.isPlaying && player.currentSong?.id == item.id,
-                isRepeating: player.isRepeatingSpokenWordItem(id: item.id)
+            Label(
+                String(localized: repeating
+                    ? "spoken_word_repeat_chapter_stop"
+                    : "spoken_word_repeat_chapter_play"),
+                systemImage: "repeat.1"
             )
         }
-        .buttonStyle(.plain)
-        .contentShape(Rectangle())
-        .loadsOfflineAudioSnapshot(for: song)
-        .contextMenu {
-            let repeating = player.isRepeatingSpokenWordItem(id: item.id)
-            Button {
-                if let songIndex = songs.firstIndex(where: { $0.id == item.id }) {
-                    player.playSpokenWordBookRepeating(songs: songs, startingAt: songIndex, bookID: book.id)
-                }
+        Button {
+            store.markFinished(!item.isFinished, songIDs: [item.id])
+        } label: {
+            Label(
+                item.isFinished
+                    ? String(localized: "spoken_word_mark_unfinished")
+                    : String(localized: "spoken_word_mark_finished"),
+                systemImage: item.isFinished ? "circle" : "checkmark.circle"
+            )
+        }
+        Button {
+            // Everything before this chapter counts as
+            // heard: the usual way to pick up a series
+            // that was started elsewhere.
+            let earlier = book.items.prefix(index).map(\.id)
+            store.markFinished(true, songIDs: Array(earlier))
+        } label: {
+            Label(
+                String(localized: "spoken_word_mark_previous_finished"),
+                systemImage: "checkmark.circle.badge.questionmark"
+            )
+        }
+        .disabled(index == 0)
+        if item.position != nil {
+            Button(role: .destructive) {
+                store.clearPosition(forSongID: item.id)
             } label: {
                 Label(
-                    String(localized: repeating
-                        ? "spoken_word_repeat_chapter_stop"
-                        : "spoken_word_repeat_chapter_play"),
-                    systemImage: "repeat.1"
+                    String(localized: "spoken_word_clear_progress"),
+                    systemImage: "arrow.counterclockwise"
                 )
-            }
-            Button {
-                store.markFinished(!item.isFinished, songIDs: [item.id])
-            } label: {
-                Label(
-                    item.isFinished
-                        ? String(localized: "spoken_word_mark_unfinished")
-                        : String(localized: "spoken_word_mark_finished"),
-                    systemImage: item.isFinished ? "circle" : "checkmark.circle"
-                )
-            }
-            Button {
-                // Everything before this chapter counts as
-                // heard: the usual way to pick up a series
-                // that was started elsewhere.
-                let earlier = book.items.prefix(index).map(\.id)
-                store.markFinished(true, songIDs: Array(earlier))
-            } label: {
-                Label(
-                    String(localized: "spoken_word_mark_previous_finished"),
-                    systemImage: "checkmark.circle.badge.questionmark"
-                )
-            }
-            .disabled(index == 0)
-            if item.position != nil {
-                Button(role: .destructive) {
-                    store.clearPosition(forSongID: item.id)
-                } label: {
-                    Label(
-                        String(localized: "spoken_word_clear_progress"),
-                        systemImage: "arrow.counterclockwise"
-                    )
-                }
-            }
-            if let song {
-                SongOfflineMenuSection(song: song)
             }
         }
+        if let song {
+            SongOfflineMenuSection(song: song)
+        }
+    }
+}
+
+struct SpokenWordChapterItemRow: View {
+    let item: SpokenWordBookItem
+    let number: Int
+    let isResumeItem: Bool
+    let isPlaying: Bool
+    var isRepeating = false
+    var displayTitle: String? = nil
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                if item.isFinished {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                } else if isPlaying {
+                    Image(systemName: "waveform")
+                        .foregroundStyle(ListeningSpace.spokenWord.tint)
+                } else {
+                    Text("\(number)")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(minWidth: 28, alignment: .center)
+
+            VStack(alignment: .leading, spacing: 4) {
+                let titleLayout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                titleLayout {
+                    Text(verbatim: displayTitle ?? item.title)
+                        .font(.body)
+                        .foregroundStyle(isPlaying ? ListeningSpace.spokenWord.tint : (item.isFinished ? .secondary : .primary))
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if isRepeating {
+                        Image(systemName: "repeat.1")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(ListeningSpace.spokenWord.tint)
+                            .accessibilityLabel(Text("spoken_word_repeat_chapter"))
+                    }
+                    if !detail.isEmpty {
+                        Text(detail)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                if isResumeItem {
+                    Text("spoken_word_resume_here")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(ListeningSpace.spokenWord.tint)
+                }
+                if item.isInProgress {
+                    SpokenWordProgressBar(value: item.fractionComplete, tint: ListeningSpace.spokenWord.tint)
+                        .frame(maxWidth: 200)
+                }
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(minHeight: 48)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var detail: String {
+        if item.isInProgress, let position = item.position, item.duration > 0 {
+            return String(
+                format: String(localized: "spoken_word_remaining_format"),
+                ChapterTimeFormatter.string(from: max(0, item.duration - position))
+            )
+        }
+        return item.duration > 0 ? ChapterTimeFormatter.string(from: item.duration) : ""
     }
 }

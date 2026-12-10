@@ -146,6 +146,31 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         }
     }
 
+    func testExpectedSongCatalogCountReflectsScanStatusAndLibraryExclusions() async throws {
+        let host = UUID().uuidString.lowercased() + ".invalid"
+        CatalogEnrichmentURLProtocol.configure(
+            host: host,
+            multipleLibraries: true,
+            scanStatusMode: .numericPlugin
+        )
+        defer { CatalogEnrichmentURLProtocol.remove(host) }
+
+        let (fullSource, fullSession) = makeSource(host: host, store: nil)
+        defer { fullSession.invalidateAndCancel() }
+        let fullCount = try await fullSource.expectedSongCatalogCount()
+        XCTAssertEqual(fullCount, 128)
+
+        let (partialSource, partialSession) = makeSource(host: host, store: nil, excluded: ["1"])
+        defer { partialSession.invalidateAndCancel() }
+        let partialCount = try await partialSource.expectedSongCatalogCount()
+        XCTAssertNil(partialCount)
+
+        let (emptySource, emptySession) = makeSource(host: host, store: nil, excluded: ["1", "2"])
+        defer { emptySession.invalidateAndCancel() }
+        let emptyCount = try await emptySource.expectedSongCatalogCount()
+        XCTAssertEqual(emptyCount, 0)
+    }
+
     private func makeSource(host: String, store: SubsonicAlbumCatalogStore?, excluded: Set<String> = []) -> (SubsonicSource, URLSession) {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [CatalogEnrichmentURLProtocol.self]

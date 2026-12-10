@@ -101,6 +101,28 @@ struct CloudResolverRequestTests {
         #expect(await count.value == 1)
     }
 
+    @Test func guangyaTokenRefreshSendsClientAndStableDeviceHeaders() async throws {
+        let fixture = CloudResolverFixture { request in
+            if request.url?.host == "openapi-account.guangyapan.com" {
+                return (200, [:], Data(#"{"access_token":"fresh","refresh_token":"rotated","expires_in":1800,"token_type":"Bearer"}"#.utf8))
+            }
+            return (200, [:], Data(#"{"code":117,"msg":"token expired"}"#.utf8))
+        }
+        let source = MusicSource(id: UUID().uuidString, name: "GuangYa", type: .guangya)
+        let resolver = CloudDriveStreamResolver(session: fixture.session, quotaRegistry: fixture.registry)
+        let credential = SourceCredential(token: nil, refreshToken: "rt-1", clientID: "gy-cid")
+        let song = Song(id: "s1", title: "Song", fileFormat: .flac, filePath: "file-1", sourceID: source.id)
+        // Without bundled Info.plist secrets in SPM tests, mint stops at bundledAppConfig after refreshing token;
+        // verify the refresh POST itself carries x-client-id and stable 32-hex x-device-id.
+        _ = try? await resolver.resolve(for: song, source: source, credential: credential)
+        let refreshReq = try #require(fixture.requests.first { $0.url?.host == "openapi-account.guangyapan.com" })
+        #expect(refreshReq.url?.path == "/v1/auth/token")
+        #expect(refreshReq.value(forHTTPHeaderField: "x-client-id") == "gy-cid")
+        let deviceID = try #require(refreshReq.value(forHTTPHeaderField: "x-device-id"))
+        #expect(GuangYaAPIProtocol.normalizedDeviceIdentifier(deviceID) == deviceID)
+        #expect(deviceID == GuangYaAPIProtocol.deviceIdentifier())
+    }
+
     @Test(arguments: [429, 503])
     func directoryReadersShareCooldownAcrossResolverInstances(status: Int) async throws {
         let fixture = CloudResolverFixture { _ in (status, ["Retry-After": "3600"], Data()) }

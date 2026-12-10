@@ -641,4 +641,135 @@ final class MiniPlayerLyricsRenderingTests: XCTestCase {
         XCTAssertEqual(topBlue, 0, "first line descender must stay fully colored")
         XCTAssertEqual(bottomRed, 0, "first line bleed must not leak onto unsung second line")
     }
+
+    @MainActor
+    func testIOS26FallbackOverlayAccessoryRendersInsetCapsuleAboveTabBar() async throws {
+        guard #available(iOS 26.0, *) else {
+            throw XCTSkip("Liquid Glass capsule fallback applies to iOS 26.0+")
+        }
+
+        let suite = "PrimuseFallbackAccessory.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let library = MusicLibrary(storageDirectory: directory, searchIndexDefaults: defaults, startsPreparing: true)
+        let settings = PlaybackSettingsStore(defaults: defaults)
+        settings.lockScreenLyricsEnabled = false
+        let player = AudioPlayerService(playbackSettings: settings, activateAudioSession: { _ in })
+        player.currentSong = Song(
+            id: "fallback-capsule-song",
+            title: "晨光微澜",
+            artistName: "林风",
+            duration: 210,
+            fileFormat: .flac,
+            filePath: "/Music/track.flac",
+            sourceID: "local"
+        )
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+
+        struct HostHarness: View {
+            var forcesLegacyStrip: Bool
+            @State private var tabBarClearance: CGFloat = 49
+            @State private var accessoryHeight: CGFloat = 0
+
+            var body: some View {
+                ZStack {
+                    TabView {
+                        Tab("首页", systemImage: "house.fill") {
+                            LinearGradient(
+                                colors: [Color(red: 0.45, green: 0.25, blue: 0.14), Color(red: 0.26, green: 0.15, blue: 0.09)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .ignoresSafeArea()
+                            .background(
+                                BottomSafeAreaReserve(height: accessoryHeight, container: .tabChild) { measured in
+                                    if abs(tabBarClearance - measured) > 0.5 {
+                                        tabBarClearance = measured
+                                    }
+                                }
+                            )
+                        }
+                        Tab("资料库", systemImage: "books.vertical") { Color.clear }
+                        Tab("设置", systemImage: "gearshape") { Color.clear }
+                        Tab("搜索", systemImage: "magnifyingglass", role: .search) { Color.clear }
+                    }
+
+                    ZStack(alignment: .bottom) {
+                        LegacyNowPlayingAccessory(onTap: {}, forcesLegacyStrip: forcesLegacyStrip)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { accessoryHeight = $0 }
+                            .padding(.bottom, tabBarClearance)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
+                }
+            }
+        }
+
+        let host = UIHostingController(
+            rootView: HostHarness(forcesLegacyStrip: false)
+                .environment(player)
+                .environment(library)
+                .environment(AppServices.shared.sourceManager)
+                .environment(\.colorScheme, .dark)
+        )
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        try await Task.sleep(for: .milliseconds(350))
+        host.view.layoutIfNeeded()
+
+        func findTabBar(in view: UIView) -> UITabBar? {
+            if let bar = view as? UITabBar { return bar }
+            for sub in view.subviews {
+                if let found = findTabBar(in: sub) { return found }
+            }
+            return nil
+        }
+
+        let capsuleFrame = try XCTUnwrap(NowPlayingCapsuleGeometry.shared.frameInWindow())
+        XCTAssertEqual(capsuleFrame.minX, 20, accuracy: 1.5, "iOS 26.0 fallback accessory must inset 20pt from left edge")
+        XCTAssertEqual(capsuleFrame.maxX, 382, accuracy: 1.5, "iOS 26.0 fallback accessory must inset 20pt from right edge")
+
+        if let tabBar = findTabBar(in: host.view) {
+            let tabBarFrame = tabBar.convert(tabBar.bounds, to: window)
+            XCTAssertLessThanOrEqual(
+                capsuleFrame.maxY,
+                tabBarFrame.minY - 6,
+                "Floating glass capsule must clear the floating TabBar without clipping or seam overlap"
+            )
+        }
+
+        let rendered = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: rendered)
+        attachment.name = "ios26-fallback-capsule-accessory"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        // Verify iOS 18 strip mode still spans full width without horizontal inset.
+        host.rootView = HostHarness(forcesLegacyStrip: true)
+            .environment(player)
+            .environment(library)
+            .environment(AppServices.shared.sourceManager)
+            .environment(\.colorScheme, .dark)
+        try await Task.sleep(for: .milliseconds(200))
+        host.view.layoutIfNeeded()
+        let stripFrame = try XCTUnwrap(NowPlayingCapsuleGeometry.shared.frameInWindow())
+        XCTAssertEqual(stripFrame.minX, 0, accuracy: 1.0)
+        XCTAssertEqual(stripFrame.width, 402, accuracy: 1.0)
+    }
 }

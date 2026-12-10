@@ -755,6 +755,7 @@ extension MusicLibrary {
         guard let catalog = catalogHost?.mirror.readableCatalog else { return }
         let isSmall = ((try? catalog.songCount(.everything)) ?? .max) <= LibraryScale.maxMaterializedRows
         if let spokenWord = try? catalog.songCount(LibrarySongScope(kinds: [.spokenWord])) {
+            if !hasCountedCatalogSpokenWord { hasCountedCatalogSpokenWord = true }
             if hasSpokenWordContent != (spokenWord > 0) { hasSpokenWordContent = spokenWord > 0 }
             if spokenWordSongCount != spokenWord { spokenWordSongCount = spokenWord }
         }
@@ -771,10 +772,10 @@ extension MusicLibrary {
             if let ambientIDs = try? catalog.songIDSet(LibrarySongScope(kinds: [.ambient])) {
                 if ambientSongIDs != ambientIDs { ambientSongIDs = ambientIDs }
             }
-        }
-        if let totals = try? catalog.spokenWordTotals() {
-            if cachedSpokenWordBookCount != totals.books { cachedSpokenWordBookCount = totals.books }
-            if cachedSpokenWordChapterCount != totals.chapters { cachedSpokenWordChapterCount = totals.chapters }
+            if let totals = try? catalog.spokenWordTotals() {
+                if cachedSpokenWordBookCount != totals.books { cachedSpokenWordBookCount = totals.books }
+                if cachedSpokenWordChapterCount != totals.chapters { cachedSpokenWordChapterCount = totals.chapters }
+            }
         }
         if let shows = try? catalog.podcastShowCount(), cachedLocalPodcastShowCount != shows {
             cachedLocalPodcastShowCount = shows
@@ -814,7 +815,7 @@ extension MusicLibrary {
         spokenWordClassificationRevision &+= 1
         catalogFollowRefreshedAt = nil
         catalogHost.mirror.updateInputs(catalogInputs())
-        if let count = try? catalogHost.mirror.caughtUpCatalog?.songCount(.everything),
+        if !sourceCountLedgerIsLarge, let count = try? catalogHost.mirror.caughtUpCatalog?.songCount(.everything),
            count <= LibraryScale.maxMaterializedRows {
             catalogHost.flushAuthoritativeWritesSync()
             catalogCollectionLookups = CatalogCollectionLookups()
@@ -875,6 +876,7 @@ extension MusicLibrary {
         let spokenCount = spokenOnly.count
         let classificationSetsChanged = spokenWordSongIDs != spokenAll || ambientSongIDs != ambient
 
+        if !hasCountedCatalogSpokenWord { hasCountedCatalogSpokenWord = true }
         if spokenWordSongIDs != spokenAll { spokenWordSongIDs = spokenAll }
         if lastCatalogSpokenDigest != spokenDigest
             || spokenWordSongCount != spokenCount
@@ -928,21 +930,18 @@ extension MusicLibrary {
         let state: FollowedState
         do {
             state = try await catalogHost.reader.read { catalog in
-                let spokenOnly = try catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord]))
-                let podcastOnly = try catalog.songIDSet(LibrarySongScope(kinds: [.podcast]))
-                let ambient = try catalog.songIDSet(LibrarySongScope(kinds: [.ambient]))
-                let totals = try catalog.spokenWordTotals()
+                let snap = try catalog.nonMusicClassificationSnapshot()
                 return FollowedState(
-                    spokenAll: spokenOnly.union(podcastOnly),
-                    ambient: ambient,
-                    spokenDigest: Self.songIDSetDigest(spokenOnly),
-                    podcastDigest: Self.songIDSetDigest(podcastOnly),
-                    spokenCount: spokenOnly.count,
-                    ambientCount: ambient.count,
-                    musicVideoCount: try catalog.musicVideoSongCount(),
-                    books: totals.books,
-                    chapters: totals.chapters,
-                    podcastShows: try catalog.podcastShowCount()
+                    spokenAll: snap.spokenOnlyIDs.union(snap.podcastOnlyIDs),
+                    ambient: snap.ambientIDs,
+                    spokenDigest: Self.songIDSetDigest(snap.spokenOnlyIDs),
+                    podcastDigest: Self.songIDSetDigest(snap.podcastOnlyIDs),
+                    spokenCount: snap.spokenOnlyIDs.count,
+                    ambientCount: snap.ambientIDs.count,
+                    musicVideoCount: snap.musicVideoCount,
+                    books: snap.spokenWordBookCount,
+                    chapters: snap.spokenWordChapterCount,
+                    podcastShows: snap.podcastShowCount
                 )
             }
         } catch {
@@ -950,6 +949,7 @@ extension MusicLibrary {
             return
         }
         let classificationSetsChanged = spokenWordSongIDs != state.spokenAll || ambientSongIDs != state.ambient
+        if !hasCountedCatalogSpokenWord { hasCountedCatalogSpokenWord = true }
         if spokenWordSongIDs != state.spokenAll { spokenWordSongIDs = state.spokenAll }
         if lastCatalogSpokenDigest != state.spokenDigest
             || spokenWordSongCount != state.spokenCount

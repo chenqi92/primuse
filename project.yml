@@ -17,7 +17,7 @@ settings:
     # 全平台唯一版本号来源:iOS / macOS / tvOS / watchOS 及各扩展统一继承这里,
     # 各 target 不再单独覆盖,发版只改这一处,避免漏改导致版本不一致。
     MARKETING_VERSION: "1.15.1"
-    CURRENT_PROJECT_VERSION: "142"
+    CURRENT_PROJECT_VERSION: "144"
     DEVELOPMENT_TEAM: "2U97K3U27A"
     CODE_SIGN_STYLE: Automatic
     CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION: YES
@@ -54,7 +54,7 @@ packages:
   # 只给 iOS、macOS、tvOS 三个 App 目标链接,PrimuseKit、扩展、小组件、Top Shelf 和手表都不链接。
   PalveniConnect:
     url: https://github.com/chenqi92/palveni-connect
-    exactVersion: "0.2.6"
+    exactVersion: "0.2.8"
   # 0.x 的小版本之间接口和行为都会变（0.14 起解码器在解码线程里打开），只跟进补丁版本。
   SFBAudioEngine:
     url: https://github.com/sbooth/SFBAudioEngine.git
@@ -992,6 +992,9 @@ targets:
       - path: Primuse/Services/Sources/SubsonicSource+Admin.swift
       - path: Primuse/Services/Sources/SongloftSource.swift
       - path: Primuse/Services/Sources/MediaServerSource.swift
+      - path: Primuse/Services/Sources/MediaServerFlexibleDecoding.swift
+      - path: Primuse/Services/Sources/MediaServerSource+CollectionPlayableSongs.swift
+      - path: Primuse/Services/Sources/MediaServerSource+ServerSearch.swift
       - path: Primuse/Services/Sources/MediaServerArtistItem.swift
       - path: Primuse/Services/Sources/MediaServerSource+Kind.swift
       # 服务器收藏按收藏先后交给「我喜欢」时读的时间(Plex、Subsonic 两个连接器用)。
@@ -1030,6 +1033,7 @@ targets:
       - path: Primuse/Services/Metadata/LyricsParser.swift
       - path: Primuse/Services/Cloud/CloudKitRuntime.swift
       - path: Primuse/Services/Cloud/LibrarySnapshotSync.swift
+      - path: Primuse/Services/Cloud/LibrarySnapshotSync+SecondaryCredentials.swift
       # 整库上传的记账、留着的那份与 CloudKit 接缝(DL6),`LibrarySnapshotSync.swift` 用到。
       - path: Primuse/Services/Cloud/SnapshotUpload
       # 接收端的逐页流式解码、合并与落盘(`LibrarySnapshotSync+StreamingReceive/Install`)。

@@ -245,3 +245,301 @@ enum LANSettingsInstaller {
     }
 }
 #endif
+
+#if !os(tvOS)
+extension LibrarySnapshotSync {
+    // MARK: 分段直传(Apple TV 二维码带 v>=2,支持按项勾选发送)
+
+    /// 每批封面的原始字节上限。批小一些,进度更平滑,TV 端单次内存也小。
+    private static let lanArtworkBatchBytes = 4 * 1024 * 1024
+
+    /// 按 `selection` 发送勾选的各段(音乐源与凭据、曲库、分批封面、设置),最后通知 TV 收尾。
+    /// 某段失败时之前的段已在 Apple TV 上落盘,调用方可以从失败的那段接着发。
+    /// 曲库超出整库发送的上限且本次勾选了音乐源时,能自己扫描的 Apple TV 跳过曲库与封面两段,
+    /// 收尾时请它扫描音乐源;未勾选音乐源或旧版 TV 则报曲库太大。
+    func sendToTVOverLANStaged(
+        _ link: LANPairLink,
+        startingAt firstStage: LANTransferStage = .sources,
+        selection: LANTransferSelection = LANTransferSelection(),
+        progress: @escaping @Sendable (LANTransferProgress) -> Void
+    ) async -> Result<LANStagedTransferOutcome, LANStagedTransferFailure> {
+        let effective = selection.effective(for: link)
+        guard selection.hasAnySelected(for: link) else {
+            return .failure(LANStagedTransferFailure(stage: .sources, failure: .cancelled))
+        }
+        // 曲库段与封面段读同一份整库快照;未勾选这两项时完全不导出快照。
+        var preparedLibrary: Result<Data, AppleTVTransferFailure>?
+        func libraryData() async -> Result<Data, AppleTVTransferFailure> {
+            if let preparedLibrary { return preparedLibrary }
+            let prepared = await libraryDataForTransfer()
+            preparedLibrary = prepared
+            return prepared
+        }
+        var skippedLibrarySongCount: Int?
+        func stopped(at stage: LANTransferStage, _ failure: AppleTVTransferFailure)
+            -> Result<LANStagedTransferOutcome, LANStagedTransferFailure> {
+            .failure(LANStagedTransferFailure(stage: skippedLibrarySongCount != nil ? .library : stage,
+                                              failure: failure))
+        }
+        let sendsStandaloneSettings = !effective.sources && effective.settings
+        for stage in LANTransferStage.allCases where stage >= firstStage {
+            guard !Task.isCancelled else { return stopped(at: stage, .cancelled) }
+            let result: Result<Void, AppleTVTransferFailure>
+            switch stage {
+            case .sources:
+                guard effective.sources else { continue }
+                result = await sendLANSourcesStage(link, includeSettings: effective.settings, progress: progress)
+            case .library:
+                guard effective.library, skippedLibrarySongCount == nil else { continue }
+                progress(LANTransferProgress(stage: .library, activity: .preparing))
+                let data = await libraryData()
+                if case .failure(.libraryTooLarge(let songCount)) = data,
+                   effective.sources,
+                   link.supportsSourcesOnlyTransfer {
+                    plog("LibrarySnapshotSync: LAN library of \(songCount) songs exceeds the transfer limit — sending sources only, TV scans them")
+                    skippedLibrarySongCount = songCount
+                    continue
+                }
+                result = await sendLANLibraryStage(
+                    link,
+                    libraryData: data,
+                    keepsExistingSources: !effective.sources,
+                    progress: progress
+                )
+            case .artwork:
+                guard effective.artwork, skippedLibrarySongCount == nil else { continue }
+                progress(LANTransferProgress(stage: .artwork, activity: .preparing))
+                let data = await libraryData()
+                if case .failure(.libraryTooLarge(let songCount)) = data,
+                   effective.sources,
+                   link.supportsSourcesOnlyTransfer {
+                    skippedLibrarySongCount = songCount
+                    continue
+                }
+                result = await sendLANArtworkStage(link, libraryData: data, progress: progress)
+            case .finish:
+                if sendsStandaloneSettings {
+                    progress(LANTransferProgress(stage: .finish, activity: .preparing))
+                } else if skippedLibrarySongCount == nil {
+                    progress(LANTransferProgress(stage: .finish, activity: .sending))
+                }
+                let standaloneSettings = sendsStandaloneSettings
+                    ? await lanSettings(for: link, included: true)
+                    : nil
+                let request = LANFinishRequest(
+                    scanSources: skippedLibrarySongCount != nil,
+                    skippedLibrarySongCount: skippedLibrarySongCount,
+                    settings: standaloneSettings
+                )
+                result = await postLANStage(.finish, link: link, timeout: 30, body: { try request.jsonData() }) { fraction in
+                    guard sendsStandaloneSettings else { return }
+                    progress(LANTransferProgress(
+                        stage: .finish,
+                        activity: fraction < 1 ? .sending : .waitingForTV,
+                        fraction: fraction
+                    ))
+                }
+            }
+            if case .failure(let failure) = result {
+                plog("LibrarySnapshotSync: LAN staged transfer stopped at \(stage.rawValue) — \(failure.diagnosticCode)")
+                return stopped(at: stage, failure)
+            }
+        }
+        return .success(skippedLibrarySongCount.map { .sourcesOnly(librarySongCount: $0) } ?? .sent)
+    }
+
+    /// 设置随这一段一起到:能收设置的 TV 在音乐源落盘之后装设置,设置装不上也不拒这一段。
+    private func sendLANSourcesStage(
+        _ link: LANPairLink,
+        includeSettings: Bool,
+        progress: @escaping @Sendable (LANTransferProgress) -> Void
+    ) async -> Result<Void, AppleTVTransferFailure> {
+        progress(LANTransferProgress(stage: .sources, activity: .preparing))
+        let credentials: CredentialBundle
+        switch await gatherCredentialBundleResult(respectingChannel: false) {
+        case .success(let bundle):
+            credentials = bundle
+        case .failure(let failure):
+            plog("LibrarySnapshotSync: LAN sources stage aborted — \(failure.diagnosticCode)")
+            return .failure(failure)
+        }
+        let settings = await lanSettings(for: link, included: includeSettings)
+        let payload = LANSyncPayload(sourcesGz: lanSourcesGz(), radioStationsGz: lanRadioStationsGz(),
+                                     credentials: credentials, settings: settings)
+        guard payload.isCompleteSourcesStage else {
+            plog("LibrarySnapshotSync: LAN sources stage is incomplete after preparation")
+            return .failure(.snapshotPreparationFailed)
+        }
+        return await postLANStage(.sources, link: link, timeout: 30, body: { try payload.jsonData() }) { fraction in
+            progress(LANTransferProgress(stage: .sources,
+                                         activity: fraction < 1 ? .sending : .waitingForTV,
+                                         fraction: fraction))
+        }
+    }
+
+    /// 曲库不带封面,连同 `sourcesGz` 一起发(兼容旧版 TV 的完整性检查;未勾选音乐源时以
+    /// `keepsExistingSources` 告知新版 TV 保留本机现有音乐源)。
+    private func sendLANLibraryStage(
+        _ link: LANPairLink,
+        libraryData: Result<Data, AppleTVTransferFailure>,
+        keepsExistingSources: Bool,
+        progress: @escaping @Sendable (LANTransferProgress) -> Void
+    ) async -> Result<Void, AppleTVTransferFailure> {
+        let rawLibraryData: Data
+        switch libraryData {
+        case .success(let data):
+            rawLibraryData = data
+        case .failure(let failure):
+            return .failure(failure)
+        }
+        guard let libraryGz = Self.gzip(rawLibraryData), !libraryGz.isEmpty else {
+            plog("LibrarySnapshotSync: LAN library snapshot compression failed")
+            return .failure(.snapshotPreparationFailed)
+        }
+        var payload = LANSyncPayload(
+            libraryGz: libraryGz,
+            sourcesGz: lanSourcesGz(),
+            keepsExistingSources: keepsExistingSources ? true : nil
+        )
+        if let lyrics = Self.gatherLyricsBlob() { payload.lyricsGz = Self.gzip(lyrics.data) }
+        guard payload.isCompleteLibraryStage else {
+            plog("LibrarySnapshotSync: LAN library stage is incomplete after preparation")
+            return .failure(.snapshotPreparationFailed)
+        }
+        return await postLANStage(.library, link: link, timeout: 600, body: { try payload.jsonData() }) { fraction in
+            progress(LANTransferProgress(stage: .library,
+                                         activity: fraction < 1 ? .sending : .waitingForTV,
+                                         fraction: fraction))
+        }
+    }
+
+    private func sendLANArtworkStage(
+        _ link: LANPairLink,
+        libraryData: Result<Data, AppleTVTransferFailure>,
+        progress: @escaping @Sendable (LANTransferProgress) -> Void
+    ) async -> Result<Void, AppleTVTransferFailure> {
+        let rawLibraryData: Data
+        switch libraryData {
+        case .success(let data):
+            rawLibraryData = data
+        case .failure(let failure):
+            return .failure(failure)
+        }
+        guard let artwork = await MusicLibrary.collectPortableArtwork(fromSnapshotData: rawLibraryData) else {
+            return .failure(Task.isCancelled ? .cancelled : .snapshotPreparationFailed)
+        }
+        let batches = LANArtworkBatch.batches(
+            customAssets: artwork.customAssets,
+            cachedAssets: artwork.cachedAssets,
+            references: artwork.references,
+            maximumRawBytes: Self.lanArtworkBatchBytes
+        )
+        plog("LibrarySnapshotSync: LAN artwork stage \(artwork.rawBytes)B in \(batches.count) batches")
+        for (offset, batch) in batches.enumerated() {
+            let index = offset + 1
+            let count = batches.count
+            guard let position = LANArtworkBatchPosition(index: index, count: count) else {
+                plog("LibrarySnapshotSync: LAN artwork stage has too many batches (\(count))")
+                return .failure(.snapshotPreparationFailed)
+            }
+            let result = await postLANStage(
+                .artwork, link: link, timeout: 60,
+                headers: [LANArtworkBatchPosition.headerName: position.headerValue],
+                body: { try batch.jsonData() }
+            ) { fraction in
+                progress(LANTransferProgress(stage: .artwork, activity: .sending,
+                                             fraction: (Double(offset) + fraction) / Double(count),
+                                             batchIndex: index, batchCount: count))
+            }
+            if case .failure = result { return result }
+        }
+        return .success(())
+    }
+
+    /// 编码 → 用二维码里的密钥加密 → POST 到该段的路径。
+    private func postLANStage(
+        _ stage: LANTransferStage,
+        link: LANPairLink,
+        timeout: TimeInterval,
+        headers: [String: String] = [:],
+        body: () throws -> Data,
+        onSent: (@Sendable (Double) -> Void)? = nil
+    ) async -> Result<Void, AppleTVTransferFailure> {
+        guard let url = link.url(for: stage) else { return .failure(.invalidPairingLink) }
+        let json: Data
+        do {
+            json = try body()
+        } catch {
+            return .failure(.payloadEncodingFailed(detail: Self.diagnosticDetail(error)))
+        }
+        guard let box = LANSyncCrypto.seal(json, key: link.key) else {
+            return .failure(.payloadEncryptionFailed)
+        }
+        guard box.count <= LANTransferSizePolicy.maximumSealedBytes else {
+            plog("LibrarySnapshotSync: LAN \(stage.rawValue) body \(box.count)B exceeds the Apple TV limit")
+            return .failure(.snapshotPreparationFailed)
+        }
+        return await postSealedLANBody(box, to: url, link: link, timeout: timeout,
+                                       headers: headers, onSent: onSent)
+    }
+
+    /// `timeout` 是空闲超时:请求体发完之后等 TV 回应的时间也算在内。
+    func postSealedLANBody(
+        _ box: Data,
+        to url: URL,
+        link: LANPairLink,
+        timeout: TimeInterval,
+        headers: [String: String] = [:],
+        onSent: (@Sendable (Double) -> Void)? = nil
+    ) async -> Result<Void, AppleTVTransferFailure> {
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.setValue(link.pairCode, forHTTPHeaderField: "X-Primuse-Pair-Code")
+        for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
+        req.timeoutInterval = timeout
+        let delegate = onSent.map { LANUploadProgressDelegate(report: $0) }
+        do {
+            let (_, resp) = try await URLSession.shared.upload(for: req, from: box, delegate: delegate)
+            guard let http = resp as? HTTPURLResponse else {
+                plog("LibrarySnapshotSync: LAN send failed — non-HTTP response \(url.path)")
+                return .failure(.invalidTVResponse)
+            }
+            guard http.statusCode == 200 else {
+                plog("LibrarySnapshotSync: LAN send rejected HTTP \(http.statusCode) (\(box.count)B) \(link.host):\(link.port)\(url.path)")
+                return .failure(.tvRejected(statusCode: http.statusCode))
+            }
+            plog("LibrarySnapshotSync: LAN send → OK (\(box.count)B) \(link.host):\(link.port)\(url.path)")
+            return .success(())
+        } catch is CancellationError {
+            return .failure(.cancelled)
+        } catch {
+            plog("LibrarySnapshotSync: LAN send failed \(url.path) — \(error)")
+            return .failure(.localNetworkFailed(detail: Self.diagnosticDetail(error)))
+        }
+    }
+}
+
+/// 把一次上传的已发送比例报给发送界面。每前进 1% 或发完时才报,免得主线程被刷屏。
+private final class LANUploadProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let report: @Sendable (Double) -> Void
+    private let lock = NSLock()
+    private var lastReported = -1.0
+
+    init(report: @escaping @Sendable (Double) -> Void) {
+        self.report = report
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        let fraction = min(1, Double(totalBytesSent) / Double(totalBytesExpectedToSend))
+        let shouldReport: Bool = lock.withLock {
+            guard fraction >= 1 || fraction - lastReported >= 0.01 else { return false }
+            lastReported = fraction
+            return true
+        }
+        if shouldReport { report(fraction) }
+    }
+}
+#endif

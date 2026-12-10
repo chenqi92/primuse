@@ -372,6 +372,11 @@ final class ImmersiveTheaterStageModel {
         origin = start
         let time = now - start
         if running {
+            if let previous = lastTime, time >= previous, time - previous < 0.004 {
+                let frame = makeFrame(time: previous)
+                publishTargets(to: pokes, accepting: acceptsPokes)
+                return frame
+            }
             let dt = lastTime.map { min(max(time - $0, 0), 0.1) } ?? 1.0 / 30
             lastTime = time
             hasAdvanced = true

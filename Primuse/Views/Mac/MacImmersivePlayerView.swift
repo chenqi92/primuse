@@ -133,12 +133,7 @@ struct MacImmersivePlayerView: View {
 
     /// 这首歌拿不到声音数据:Apple Music、电台、MV、投放一开始就知道;别的要挂过两次才知道。
     private var lacksSpectrumFeed: Bool {
-        if player.isAppleMusicMode || player.isLiveRadio || player.isCastingMode
-            || player.isSystemMediaPlaybackActive {
-            return true
-        }
-        guard let songID = player.currentSong?.id else { return false }
-        return spectrumFeedMissingSongID == songID
+        player.lacksRealtimeVisualizerFeed(missingSongID: spectrumFeedMissingSongID)
     }
 
     /// 顶部说明:跟着声音动的效果这首没有频谱、因低电量或发热临时降了档。
@@ -532,21 +527,16 @@ struct MacImmersivePlayerView: View {
             nextLyric: nextLyric,
             lyricsWritingDirection: LyricWritingDirectionPolicy.resolve(in: lyrics),
             levelsProvider: { spectrumLevels },
+            scheduledLevelsProvider: { scheduledSpectrumLevels },
             galleryArtworkCount: gallerySongs.count,
             galleryArtwork: { index, side in
                 guard gallerySongs.indices.contains(index) else { return AnyView(Color.clear) }
                 let song = gallerySongs[index]
                 return AnyView(
                     CachedArtworkView(
-                        coverRef: song.coverArtFileName,
-                        songID: song.id,
-                        size: min(side, 320),
-                        cornerRadius: 0,
-                        sourceID: song.sourceID,
-                        filePath: song.filePath,
-                        fileFormat: song.fileFormat,
-                        showsPlaceholder: false,
-                        fillsProposedSize: true
+                        coverRef: song.coverArtFileName, songID: song.id, size: min(side, 320), cornerRadius: 0,
+                        sourceID: song.sourceID, filePath: song.filePath, fileFormat: song.fileFormat,
+                        showsPlaceholder: false, fillsProposedSize: true
                     )
                     .frame(width: side, height: side)
                 )
@@ -572,16 +562,11 @@ struct MacImmersivePlayerView: View {
             flowItemID: { flowNeighbors.itemID(at: $0) },
             flowCardInfo: { offset in
                 guard let song = offset == 0 ? player.currentSong : flowNeighbors.song(at: offset) else { return nil }
-                return ImmersiveAlbumFlowCardInfo(
-                    title: albumFlowTitle(for: song),
-                    tint: coverTintProvider.palette(forSongID: song.id)?.primary,
-                    coverKey: song.coverArtFileName ?? song.albumID ?? song.albumTitle
-                )
+                return ImmersiveAlbumFlowCardInfo(title: albumFlowTitle(for: song),
+                                                  tint: coverTintProvider.palette(forSongID: song.id)?.primary,
+                                                  coverKey: song.coverArtFileName ?? song.albumID ?? song.albumTitle)
             },
-            flowCardSubtitle: { offset in
-                guard let song = flowNeighbors.song(at: offset) else { return "" }
-                return albumFlowSubtitle(for: song)
-            },
+            flowCardSubtitle: { flowNeighbors.song(at: $0).map(albumFlowSubtitle(for:)) ?? "" },
             flowShift: flowBrowser.position,
             flowSettle: flowBrowser.settle,
             flowQueueLift: flowBrowser.queueLift,
@@ -1629,6 +1614,16 @@ struct MacImmersivePlayerView: View {
         return visualizer.bandLevels.map { min(max(CGFloat($0), 0), 1) }
     }
 
+    private var scheduledSpectrumLevels: [CGFloat] {
+        #if DEBUG
+        if usesDemoEvidenceContent, ImmersiveEvidenceClock.isRunning {
+            return ImmersiveDemoStage.beatLevels(at: ImmersiveEvidenceClock.now)
+        }
+        #endif
+        guard visualActivityPolicy.shouldRunVisualizer else { return [] }
+        return visualizer.latestBandLevels.map { min(max(CGFloat($0), 0), 1) }
+    }
+
     // 真实歌曲缺标签时空着或退回文件名，不拿演示艺人、专辑顶上（那套只给设置里的预览和取证用）。
     private var songTitle: String {
         #if DEBUG
@@ -1786,19 +1781,14 @@ struct MacImmersivePlayerView: View {
             visualizer.release(owner: visualizerOwnerID)
             return
         }
-        guard let audioEngine = player.audioEngine.engineForVisualizer,
-              let tapNode = player.audioEngine.visualizerTapNode else {
-            visualizer.release(owner: visualizerOwnerID)
-            handleVisualizerAttachFailure(for: value, allowRetry: allowRetry)
-            return
-        }
-        visualizer.setPacing(renderBudget.frameRate.spectrumPacing(
+        let pacing = renderBudget.frameRate.spectrumPacing(
             displayMaximumFramesPerSecond: ImmersiveDisplayRefresh.maximumFramesPerSecond
-        ))
-        guard visualizer.acquire(
+        )
+        guard player.attachRealtimeVisualizer(
+            visualizer,
             owner: visualizerOwnerID,
-            engine: audioEngine,
-            on: tapNode
+            pacing: pacing,
+            onAssetUnreadable: { songID in spectrumFeedMissingSongID = songID }
         ) else {
             visualizer.release(owner: visualizerOwnerID)
             handleVisualizerAttachFailure(for: value, allowRetry: allowRetry)

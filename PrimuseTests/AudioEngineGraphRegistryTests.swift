@@ -148,6 +148,89 @@ final class SpatialHeadTrackingTests: XCTestCase {
         XCTAssertTrue(engine.play())
         XCTAssertEqual(requests, 0)
     }
+
+    func testEffectsGraphAndSpatialAudioPreserveLeftRightChannelSeparation() throws {
+        func renderChannel(
+            activeChannel: Int,
+            spatialEnabled: Bool,
+            afterCrossfadeSwap: Bool = false
+        ) throws -> (leftRMS: Double, rightRMS: Double) {
+            let engine = AudioEngine(
+                startGraph: { graph in
+                    let format = graph.mainMixerNode.outputFormat(forBus: 0)
+                    try graph.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+                    try graph.start()
+                },
+                makeHeadphoneMotionManager: { nil }
+            )
+            defer { engine.stop() }
+
+            engine.configureSpatialAudio(enabled: spatialEnabled, headTrackingEnabled: false)
+            try engine.start()
+            if afterCrossfadeSwap {
+                engine.swapPlayerNodes(programVolume: 1)
+            }
+
+            let graph = try XCTUnwrap(engine.engine)
+            let format = try XCTUnwrap(engine.outputFormat)
+            XCTAssertEqual(format.channelCount, 2)
+
+            let totalFrames: AVAudioFrameCount = 24_000
+            let input = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: totalFrames))
+            input.frameLength = totalFrames
+            let inChannels = try XCTUnwrap(input.floatChannelData)
+            for frame in 0..<Int(totalFrames) {
+                let sample = Float(0.5 * sin(2.0 * .pi * 440.0 * Double(frame) / format.sampleRate))
+                inChannels[0][frame] = activeChannel == 0 ? sample : 0
+                inChannels[1][frame] = activeChannel == 1 ? sample : 0
+            }
+
+            XCTAssertNotNil(engine.scheduleBuffer(input))
+            XCTAssertTrue(engine.play())
+
+            let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: graph.manualRenderingFormat, frameCapacity: 512))
+            var sumLeft = 0.0
+            var sumRight = 0.0
+            var countedFrames = 0
+            var rendered: AVAudioFrameCount = 0
+            while rendered < totalFrames {
+                let chunk = min(512, totalFrames - rendered)
+                let status = try graph.renderOffline(chunk, to: output)
+                XCTAssertEqual(status, .success)
+                if rendered >= 4_096, let outChannels = output.floatChannelData {
+                    for frame in 0..<Int(output.frameLength) {
+                        let left = Double(outChannels[0][frame])
+                        let right = Double(outChannels[1][frame])
+                        sumLeft += left * left
+                        sumRight += right * right
+                    }
+                    countedFrames += Int(output.frameLength)
+                }
+                rendered += chunk
+            }
+            let divisor = Double(max(1, countedFrames))
+            return (sqrt(sumLeft / divisor), sqrt(sumRight / divisor))
+        }
+
+        let bypassLeft = try renderChannel(activeChannel: 0, spatialEnabled: false)
+        let bypassRight = try renderChannel(activeChannel: 1, spatialEnabled: false)
+        XCTAssertGreaterThan(bypassLeft.leftRMS, 0.25)
+        XCTAssertLessThan(bypassLeft.rightRMS, 1e-5)
+        XCTAssertGreaterThan(bypassRight.rightRMS, 0.25)
+        XCTAssertLessThan(bypassRight.leftRMS, 1e-5)
+
+        let spatialLeft = try renderChannel(activeChannel: 0, spatialEnabled: true)
+        let spatialRight = try renderChannel(activeChannel: 1, spatialEnabled: true)
+        XCTAssertGreaterThan(spatialLeft.leftRMS, spatialLeft.rightRMS * 1.3)
+        XCTAssertGreaterThan(spatialRight.rightRMS, spatialRight.leftRMS * 1.3)
+
+        let swappedSpatialRight = try renderChannel(
+            activeChannel: 1,
+            spatialEnabled: true,
+            afterCrossfadeSwap: true
+        )
+        XCTAssertGreaterThan(swappedSpatialRight.rightRMS, swappedSpatialRight.leftRMS * 1.3)
+    }
 }
 
 private final class PendingHeadphoneMotionManager: CMHeadphoneMotionManager {

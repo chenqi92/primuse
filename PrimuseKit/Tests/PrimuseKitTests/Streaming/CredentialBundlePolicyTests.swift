@@ -354,4 +354,39 @@ struct CloudPlaybackCredentialRecoveryPolicyTests {
             source: local, credentialsSyncEnabled: true, optedOut: false, isTestProcess: false
         ))
     }
+
+    @Test("Frozen CloudKit credential snapshots older than a LAN transfer cannot overwrite paired credentials")
+    func credentialDispositionProtectsNewerLANTransfer() {
+        let lanAt = Date(timeIntervalSince1970: 2_000)
+        let olderCloudAt = Date(timeIntervalSince1970: 1_500)
+        let newerCloudAt = Date(timeIntervalSince1970: 2_500)
+
+        #expect(TVCloudSnapshotInstallPolicy.credentialDisposition(
+            cloudChangeTag: "tag-old",
+            installedChangeTag: nil,
+            cloudModifiedAt: olderCloudAt,
+            lastLANCredentialInstallAt: lanAt
+        ) == .olderThanLANTransfer)
+
+        #expect(TVCloudSnapshotInstallPolicy.credentialDisposition(
+            cloudChangeTag: "tag-missing-date",
+            installedChangeTag: nil,
+            cloudModifiedAt: nil,
+            lastLANCredentialInstallAt: lanAt
+        ) == .olderThanLANTransfer)
+
+        #expect(TVCloudSnapshotInstallPolicy.credentialDisposition(
+            cloudChangeTag: "tag-new",
+            installedChangeTag: "tag-old",
+            cloudModifiedAt: newerCloudAt,
+            lastLANCredentialInstallAt: lanAt
+        ) == .install)
+
+        #expect(TVCloudSnapshotInstallPolicy.credentialDisposition(
+            cloudChangeTag: "tag-same",
+            installedChangeTag: "tag-same",
+            cloudModifiedAt: newerCloudAt,
+            lastLANCredentialInstallAt: lanAt
+        ) == .alreadyInstalled)
+    }
 }

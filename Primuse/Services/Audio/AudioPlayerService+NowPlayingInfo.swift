@@ -540,6 +540,8 @@ extension AudioPlayerService {
                 } else if shouldClearArtwork {
                     self.publishedArtworkSongID = nil
                     self.updateNowPlayingInfo()
+                    // 哪儿都取不到封面:开了「播放时补上缺失的封面」时过几秒在线找一张。
+                    if loadedImage == nil, let song = self.currentSong { PlaybackArtworkAutoFill.noteMissingArtwork(for: song) }
                 } else {
                     // Reload failure is not permission to discard the artwork
                     // already published for this same item.

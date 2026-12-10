@@ -618,7 +618,7 @@
 "disabled" = "사용 안 함";
 "delete_song_message" = "삭제를 지원하는 소스에서는 소스의 곡 파일이 제거됩니다. 같은 이름의 커버/가사 파일은 다른 곡이 사용하지 않을 때만 제거되며 로컬 캐시도 지워집니다.";
 "delete_entire_file" = "파일 전체 삭제";
-"cue_remove_track_from_device" = "이 기기에서 이 트랙 제거";
+"cue_remove_track_from_device" = "이 트랙 제거";
 "cue_remove_track_message" = "선택한 트랙만 제거합니다. 소스 페이지에서 복원할 수 있습니다. 오디오 파일, CUE 파일 및 다른 트랙은 유지됩니다.";
 "delete_segment_file_count_message_format" = "원본 파일 “%@” 전체를 영구적으로 삭제할까요? 보관함에서 이 파일을 사용하는 트랙은 %lld개이며, 모두 이 소스에서 재생할 수 없게 됩니다.";
 "batch_delete_segment_files_count_format" = "이 원본 파일들을 영구적으로 삭제할까요? 보관함에서 이 파일들을 사용하는 트랙은 %lld개입니다. 선택하지 않은 트랙도 이 소스에서 재생할 수 없게 됩니다.";
@@ -780,7 +780,7 @@
 "previous_restarts_current_song" = "이전 곡 버튼은 먼저 처음부터";
 "previous_restarts_current_song_footer" = "노래가 3초 넘게 재생된 뒤 이전 곡을 누르면 먼저 이 곡을 처음부터 재생하고, 한 번 더 누르면 이전 곡으로 갑니다. 끄면 언제나 바로 이전 곡으로 갑니다.";
 "player_tap_artwork_opens_lyrics" = "아트워크를 탭하면 가사 보기";
-"player_tap_artwork_opens_lyrics_footer" = "플레이어의 큰 아트워크를 탭하면 가사로 전환됩니다(오디오북과 팟캐스트는 텍스트). 끄면 아트워크를 탭해도 전환되지 않으며 아래의 가사 버튼으로 전환합니다. 가사가 없는 노래에서는 가사 화면의 빈 곳을 탭해도 아트워크로 돌아갑니다.";
+"player_tap_artwork_opens_lyrics_footer" = "플레이어의 큰 아트워크를 탭하면 가사로 전환됩니다(팟캐스트는 텍스트). 오디오북은 이 설정과 관계없이 표지를 탭하면 책 소개가 열립니다. 끄면 아트워크를 탭해도 전환되지 않으며 아래의 가사 버튼으로 전환합니다. 가사가 없는 노래에서는 가사 화면의 빈 곳을 탭해도 아트워크로 돌아갑니다.";
 "queue_autoplay_section" = "자동 재생 · 비슷한 곡";
 "crossfade" = "크로스페이드";
 "crossfade_duration" = "크로스페이드 시간";
@@ -795,7 +795,7 @@
 "silence_skipping_desc" = "스마트 전환은 들리는 경계를 자동으로 분석합니다. 이 옵션은 일반 재생에서도 앞뒤 무음을 건너뜁니다. 하이파이 모드에서는 오디오 경계를 변경하지 않습니다.";
 "keep_albums_as_mastered" = "앨범 원본 그대로 유지";
 "keep_albums_as_mastered_desc" = "앨범의 연속된 곡은 페이드 없이 끊김 없이 재생합니다.";
-"saved_transition_menu" = "다음 곡으로의 전환 저장";
+"saved_transition_menu" = "곡 전환";
 "saved_transition_editor_title" = "다음 곡으로의 전환";
 "saved_transition_blend_start" = "믹스 시작 위치";
 "saved_transition_before_end %@" = "이 곡이 끝나기 %@ 전";
@@ -1067,6 +1067,25 @@
 "lyrics_server_test_failed_format" = "요청 실패: %@";
 "auto_online_lyrics" = "가사가 없으면 온라인에서 자동으로 가져오기";
 "auto_online_lyrics_footer" = "로컬이나 클라우드 등의 소스에 가사가 없으면 활성화된 가사 소스에 순서대로 한 번 요청합니다.";
+"playback_artwork_autofill" = "재생 중 없는 아트워크 채우기";
+"playback_artwork_autofill_footer" = "재생 중인 노래에 아트워크가 전혀 없으면 몇 초 후 앨범명과 아티스트로 활성화된 스크래핑 소스에서 찾아봅니다. 찾은 아트워크는 Primuse 안에만 저장되고 음악 파일에는 쓰지 않습니다. 같은 노래는 앱을 열 때마다 한 번만 찾습니다. 앨범명이나 아티스트가 없는 노래, 오디오북과 팟캐스트는 찾지 않으며, 스크래핑 규칙에서 아트워크를 건너뛰도록 설정한 경우에도 찾지 않습니다.";
+"lyrics_check_mode" = "가사가 맞지 않을 때";
+"lyrics_check_mode_footer" = "시간 정보가 있는 가사가 있는 노래를 15초 넘게 재생하면 한 번 확인합니다. 가사가 노래보다 확연히 길거나 가사 파일에 적힌 길이가 노래보다 길면 다른 노래의 가사일 수 있다고 알려 주고 다른 가사를 고를 수 있습니다. 노래 오디오가 이 기기에 있으면(로컬 파일 또는 캐시됨) 보컬을 들어 가사 전체가 빠른지 느린지 추정하고, 0.3초 이상 어긋날 때만 알려 줍니다. ‘자동 보정’을 고르면 바로 맞추고 실행 취소를 제공합니다. 직접 조정한 가사나 잘 들리지 않는 노래는 알리지 않으며, 저전력 모드에서는 분석하지 않습니다. iPhone과 iPad 플레이어에서 확인합니다.";
+"lyrics_check_mode_ask" = "묻기";
+"lyrics_check_mode_apply" = "자동 보정";
+"lyrics_check_mode_off" = "확인 안 함";
+"lyrics_check_wrong_lyrics" = "이 가사는 다른 노래(또는 다른 버전)의 것일 수 있습니다";
+"lyrics_check_ahead_format" = "가사가 보컬보다 %@ 빠른 것 같습니다";
+"lyrics_check_behind_format" = "가사가 보컬보다 %@ 느린 것 같습니다";
+"lyrics_check_applied_later_format" = "가사를 %@ 뒤로 옮겨 보컬에 맞췄습니다";
+"lyrics_check_applied_earlier_format" = "가사를 %@ 앞으로 옮겨 보컬에 맞췄습니다";
+"lyrics_check_ignore" = "무시";
+"lyrics_check_calibrate" = "보정";
+"lyrics_check_switch" = "다른 가사";
+"lyrics_check_ok" = "확인";
+"lyrics_check_mute" = "다시 표시 안 함";
+"lyrics_check_where" = "끄려면: 설정 › 가사 설정 › 가사가 맞지 않을 때";
+"lyrics_check_undo" = "실행 취소";
 "Configure" = "설정";
 "Lyrics API Servers" = "가사 API 서버";
 "Requests go to each address in order with title, artist, album and duration; the first server that returns lyrics wins. You configure and are responsible for these addresses." = "제목, 아티스트, 앨범, 재생 시간을 각 주소에 순서대로 보내고 가장 먼저 가사를 반환한 서버를 사용합니다. 이 주소는 사용자가 직접 설정하고 책임집니다.";
@@ -1697,7 +1716,7 @@
 "home_edit_move_down" = "아래로 이동";
 "home_settings_restore_all" = "기본 레이아웃으로 복원";
 "home_settings_restore_all_message" = "섹션 순서, 스타일, 표시할 섹션이 기본값으로 돌아갑니다. 즐겨찾기에서 좋아요 표시한 곡을 뺐다면 맨 앞에 다시 놓이고, 다른 즐겨찾기는 그대로입니다.";
-"start_song_radio" = "곡 라디오 시작";
+"start_song_radio" = "곡 라디오";
 "start_similar_mix" = "비슷한 곡 믹스 시작";
 "similar_songs_empty" = "아직 비슷한 곡이 없습니다";
 "similar_songs_empty_desc" = "아티스트, 앨범, 장르, 연도 태그를 추가하면 Primuse가 비슷한 곡을 찾는 데 도움이 됩니다.";
@@ -2857,6 +2876,8 @@
 "error_audio_seek_requires_local_file" = "임의 위치 이동에는 완전한 로컬 오디오 파일이 필요합니다.";
 "error_cloudkit_record_upload %@" = "CloudKit 레코드 업로드 실패: %@";
 "error_lastfm_api_key_missing" = "Last.fm API 키가 설정되지 않았습니다.";
+"error_lastfm_pro_required" = "Last.fm은 이제 Pro를 구독한 API 키에만 비슷한 곡과 소개를 제공합니다. 앱에 내장된 키로는 당분간 가져올 수 없습니다. Scrobble에는 영향이 없습니다.";
+"error_lastfm_pro_required_own_key" = "Last.fm은 이제 Pro를 구독한 API 키에만 비슷한 곡과 소개를 제공합니다. 입력한 API 키를 소유한 계정에 Last.fm Pro 구독이 필요합니다. Scrobble에는 영향이 없습니다.";
 "error_lastfm_http %@" = "Last.fm에서 HTTP %@을(를) 반환했습니다.";
 "error_lastfm_decode %@" = "Last.fm 응답을 디코딩하지 못했습니다: %@";
 "error_metadata_tag_read_timeout %@" = "태그 읽기가 %@초 후 시간 초과되었습니다.";
@@ -3291,7 +3312,7 @@
 "lyrics_editor_menu" = "가사 편집";
 "lyrics_export_menu" = "가사 내보내기";
 "transcript_export_menu" = "텍스트 내보내기";
-"lyrics_export_menu_item" = "가사 또는 텍스트 내보내기";
+"lyrics_export_menu_item" = "가사 내보내기";
 "lyrics_export_format_lrc" = "LRC 가사(타이밍 포함)";
 "lyrics_export_format_srt" = "SRT 자막";
 "lyrics_export_format_text" = "일반 텍스트";
@@ -4305,7 +4326,7 @@
 "minimal_radio_on_air" = "생방송 중";
 
 // MARK: - Authoritative lyrics refresh
-"lyrics_reload_from_source" = "음악 소스에서 가사 다시 불러오기";
+"lyrics_reload_from_source" = "가사 다시 불러오기";
 "lyrics_source_reload_success" = "음악 소스에서 가사를 새로 고쳤습니다.";
 "lyrics_source_reload_unchanged" = "소스 가사가 캐시된 가사와 이미 일치합니다.";
 "lyrics_source_reload_empty_kept" = "음악 소스에서 가사를 반환하지 않았습니다. 현재 가사는 변경되지 않았습니다.";
@@ -4548,7 +4569,7 @@
 "library_quick_access_cover_circle" = "모두 원형";
 "library_quick_access_cover_square" = "모두 정사각형";
 "library_quick_access_cover_collage" = "모두 콜라주";
-"library_quick_access_cover_description" = "홈과 보관함의 즐겨찾기에 적용됩니다. 기본값은 기존 스타일을 유지합니다. 통일된 스타일은 좋아요 표시한 곡에 노래 이미지를 사용하며, 콜라주는 사용 가능한 이미지를 반복하여 네 칸을 채웁니다.";
+"library_quick_access_cover_description" = "홈과 보관함의 즐겨찾기에 적용됩니다. 기본값은 기존 스타일을 유지합니다. 통일된 스타일은 좋아요 표시한 곡에 노래 이미지를 사용하며, 단일 앨범과 서로 다른 커버가 네 장 미만인 항목은 단일 커버로 표시합니다.";
 
 "playback_error_local_audio" = "이 오디오 파일을 디코딩할 수 없습니다. 파일이 손상되었거나 지원하지 않는 인코딩을 사용했을 수 있습니다.";
 "apple_music_subscription_check_failed" = "Apple Music 재생 권한을 확인할 수 없습니다. 네트워크 연결을 확인한 후 다시 시도하세요.";
@@ -5191,6 +5212,9 @@
 "spoken_word_bookmarks_empty" = "듣는 중에 북마크 버튼을 누르면 다시 돌아올 위치를 표시할 수 있습니다.";
 "spoken_word_chapters_and_bookmarks" = "챕터 및 북마크";
 "spoken_word_go_to_book" = "책으로 이동";
+"spoken_word_book_intro" = "책 소개";
+"spoken_word_book_intro_empty" = "이 책의 소개를 찾지 못했습니다";
+"spoken_word_book_intro_empty_hint" = "소개는 오디오 파일의 코멘트 태그에, M4B 파일은 설명 태그에도 적을 수 있습니다. 이 기기의 폴더에 있는 책은 책 폴더에 desc.txt 파일을 넣어도 됩니다.";
 "spoken_word_delete_bookmark" = "북마크 삭제";
 "spoken_word_continue" = "이어서 듣기";
 "spoken_word_start" = "듣기 시작";
@@ -5220,11 +5244,11 @@
 "minutes_value_format" = "%lld분";
 "medley_title" = "메들리";
 "medley_start_queue" = "대기열을 메들리로 재생";
-"medley_play_queue_format" = "메들리로 재생 (%lld초)";
+"medley_play_queue_format" = "메들리 (%lld초)";
 "medley_play_selection" = "메들리로 재생";
 "medley_segment_length" = "곡당 길이";
 "medley_settings_footer" = "메들리는 각 곡의 후렴을 찾아(싱크 가사가 있으면 가장 많이 반복되는 부분, 없으면 오디오 분석) 후렴 직전에 페이드인하고 끝나면 페이드아웃하며 다음 곡으로 이어 줍니다. '자동'에서는 곡마다 후렴 길이만큼 재생합니다. 감상 기록과 스크로블에는 포함되지 않습니다.";
-"medley_continue_full" = "이 곡 전체 듣기";
+"medley_continue_full" = "끝까지 듣기";
 "medley_continue_full_short" = "전체 듣기";
 "medley_badge_format" = "메들리 · 곡당 %lld초";
 "medley_data_title" = "모바일 데이터 사용 중";
@@ -5236,7 +5260,7 @@
 "medley_segment_automatic" = "자동 (후렴 전체)";
 "medley_prefers_playback_range" = "곡별 재생 구간 우선";
 "medley_prefers_playback_range_hint" = "곡에 '재생 구간'이 설정되어 켜져 있으면 후렴을 찾지 않고 그 구간을 그대로 재생합니다.";
-"medley_play_queue_automatic" = "메들리로 재생 (후렴)";
+"medley_play_queue_automatic" = "메들리 (후렴)";
 "medley_badge_automatic" = "메들리 · 곡별 후렴";
 "smart_nudge_section" = "재생 중 제안";
 "smart_nudge_enabled" = "제안 표시";
@@ -6569,7 +6593,8 @@
 "player_controls_bar_position %lld" = "아래 줄 %lld번째";
 "player_controls_bar_remove" = "이 줄에서 빼기";
 "player_controls_bar_add_footer" = "이미 다른 자리에 있는 버튼을 고르면 이 줄의 맨 끝으로 옮겨지고 원래 자리는 비워집니다.";
-"player_controls_action_like" = "좋아요";
+"player_controls_action_like" = "좋아요";"player_menu_unlike" = "좋아요 취소";
+
 "player_controls_action_lyrics" = "가사";
 "player_controls_action_airplay" = "AirPlay";
 "player_controls_unavailable_dislike" = "보관함에 있는 곡만 '싫어요'로 표시할 수 있습니다.";
@@ -6689,7 +6714,7 @@
 "player_menu_group_playback" = "재생 및 가사";
 "player_menu_item_medley" = "메들리 재생";
 "player_menu_item_lyrics_display" = "가사 크기 및 번역";
-"player_menu_item_immersive_face" = "전체 화면 앨범 아트/가사 전환";
+"player_menu_item_immersive_face" = "전체 화면 커버/가사";
 "player_lyrics_interlude_dots" = "간주 점";
 "player_lyrics_interlude_dots_description" = "첫 줄 전의 전주나 가사 사이의 긴 간주에 점 세 개가 나타나 진행에 따라 차례로 켜지고, 다음 줄 직전에 가볍게 두 번 뜁니다. 점은 가사와 같은 쪽으로 정렬됩니다. 단어 단위 가사에서는 더 짧은 간주에도 표시됩니다.";
 "player_lyrics_interlude_always" = "점 항상 표시";
@@ -8180,7 +8205,7 @@
 "artwork_apply_to_songs_kept_local_format" = "%d곡의 새 커버를 파일에 기록하지 못해 Primuse에만 저장했습니다.";
 "server_playlist_reorder_read_only" = "스마트 플레이리스트이거나 다른 사용자의 플레이리스트이므로 서버에서 순서 변경을 허용하지 않습니다.";
 "server_playlist_reorder_changed" = "서버에서 이 플레이리스트가 방금 바뀌었습니다. 최신 내용으로 바꿨으니 순서를 다시 정해 주세요.";
-"transcript_reload_from_server" = "서버 텍스트 다시 불러오기";
+"transcript_reload_from_server" = "텍스트 다시 불러오기";
 "transcript_server_reload_success" = "서버에서 텍스트를 불러왔습니다.";
 "transcript_server_reload_unchanged" = "서버의 텍스트가 지금 표시된 것과 같습니다.";
 "transcript_server_reload_unreadable" = "서버에 텍스트 파일이 등록되어 있지만 내용을 읽을 수 없습니다(빈 파일이거나 인식할 수 없는 형식이거나 32MB를 넘습니다). 현재 텍스트는 바뀌지 않았습니다.";
@@ -8846,3 +8871,36 @@
 "settings_dlna_path_effects_matched" = "효과 출력 · 레이트 일치";
 "settings_dlna_path_effects" = "효과 출력";
 "settings_dlna_path_system_output" = "시스템 출력";
+"song_row_click_title" = "노래를 클릭하면";
+"song_row_click_select" = "선택(이중 클릭으로 재생)";
+"song_row_click_play" = "재생";
+"song_row_click_hint" = "선택으로 설정하면 ⌘-클릭이나 ⇧-클릭으로 여러 곡을 선택할 수 있고, 번호에 포인터를 올리면 재생 버튼이 나타납니다.";
+"playlist_quick_add_new" = "새로운 재생 목록…";
+"playlist_quick_add_more" = "다른 재생 목록…";
+"playlist_quick_added_format" = "‘%@’에 추가했습니다";
+"playlist_quick_add_failed_format" = "‘%1$@’에 추가하지 못했습니다: %2$@";
+
+/* iPhone Duo preview postures */
+"duo_posture_automatic" = "현재 형태";
+"duo_posture_outer_portrait" = "커버 세로";
+"duo_posture_outer_landscape" = "커버 가로";
+"duo_posture_inner_landscape" = "펼침 가로";
+"duo_posture_inner_portrait" = "펼침 세로";
+"duo_posture_tabletop" = "테이블탑";
+
+"fps_hud_title" = "프레임 속도 표시";
+"fps_hud_toggle" = "프레임 속도 표시하기";
+"fps_hud_footer" = "화면에 작은 패널을 띄웁니다. 큰 숫자는 최근 1초 동안 실제로 화면에 나온 새 프레임 수(주사율에서 놓친 새로 고침을 뺀 값)이고, 그 아래는 최근 2초 동안 새 프레임이 각각 화면에 머문 시간, 이어서 최근 10초 동안 놓친 새로 고침을 원인별로 보여 줍니다. “메인”은 앱이 프레임을 늦게 넘겼거나 메인 스레드가 막힌 경우, “렌더”는 시스템이 화면 합성을 제때 끝내지 못한 경우(무거운 흐림, 그림자, 마스크 등)입니다. 최근 1초 동안 가장 오래 머문 프레임도 표시합니다. 드래그해서 옮길 수 있습니다. 켜 두는 동안 10초마다 요약을 로그에 남기고, 화면에 100ms 이상 머문 프레임은 바로 기록합니다. 작성자에게 보낼 때 “로그”를 선택하면 함께 보내집니다. 켜 두는 동안 화면이 최고 주사율을 유지하므로 배터리를 조금 더 씁니다.";
+"fps_hud_worst_format" = "최장 %d ms";
+"fps_hud_main_format" = "메인 %d";
+"fps_hud_render_format" = "렌더 %d";
+"fps_hud_render_unavailable" = "렌더 –";
+
+"yearly_artwork_title" = "올해의 음악 일러스트";
+"yearly_artwork_download_inline_format" = "일러스트 다운로드(%@)";
+"yearly_artwork_remove" = "일러스트 제거";
+"yearly_artwork_remove_confirm" = "올해의 음악 일러스트를 제거하시겠습니까?";
+"yearly_artwork_download_dev_build" = "개발 빌드에서는 App Store에서 리소스 팩을 다운로드할 수 없습니다. TestFlight 또는 App Store 버전을 사용하세요.";
+
+"source_server_search_toggle" = "서버 온라인 검색";
+"source_server_search_description" = "검색 탭에서 이 서버를 직접 검색하여 보관함에 없는 곡을 스트리밍하고 서버 앨범의 전체 수록곡을 봅니다.";

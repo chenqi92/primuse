@@ -77,7 +77,7 @@ struct SourceUnreachableNotice: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("source_card_unreachable")
-                if guidance == .addRemoteRoute, source.connectionConfiguration?.effectiveSelectedRoute == nil {
+                if guidance == .addRemoteRoute, source.effectiveConnectionConfiguration?.effectiveSelectedRoute == nil {
                     Text("source_card_unreachable_add_route_hint")
                         .foregroundStyle(.secondary)
                 }
@@ -107,7 +107,7 @@ struct SourceConnectionRouteStrip: View {
 
     var body: some View {
         let candidates = source.configuredConnectionCandidates
-        let selectedKind = source.connectionConfiguration?.effectiveSelectedRoute
+        let selectedKind = source.effectiveConnectionConfiguration?.effectiveSelectedRoute
         VStack(alignment: .leading, spacing: 8) {
             if candidates.count > 1 || selectedKind != nil {
                 HStack(spacing: 8) {
@@ -628,7 +628,7 @@ struct SourcesContentView: View {
     /// 上次没填完、进程被系统结束的源表单, 分别交给添加流程和编辑页。
     @State private var restoredNewSourceDraft: AddSourceDraftRestoration.Pending?
     @State private var restoredEditingDraft: AddSourceDraftRestoration.Pending?
-    @State private var connectingSource: MusicSource?
+    @State private var connectingRequest: SourceConnectionSheetRequest?
     /// 连接失败页点了「修改地址」之后要编辑的那个源。两个 sheet 不能同时在飞,
     /// 先记在这里, 等连接 sheet 的 onDismiss 里再呈现编辑表单。
     @State private var pendingAddressEditSource: MusicSource?
@@ -804,13 +804,11 @@ struct SourcesContentView: View {
                 presentRestoredDraft()
             }
             #endif
-            .sheet(item: $connectingSource, onDismiss: finishConnectionSheet) { source in
-                connectionSheet(
-                    for: source,
-                    onEditAddress: { requestAddressEdit(for: source) }
-                )
-                .environment(\.directoryRescanAction, directoryRescanAction(for: source))
-                .onAppear { beginDirectorySelectionSession(for: source) }
+            .sheet(item: $connectingRequest, onDismiss: finishConnectionSheet) { request in
+                connectionSheet(for: request.source, requestReauthorization: request.requestReauthorization,
+                                onEditAddress: { requestAddressEdit(for: request.source) })
+                .environment(\.directoryRescanAction, directoryRescanAction(for: request.source))
+                .onAppear { if !request.requestReauthorization { beginDirectorySelectionSession(for: request.source) } }
             }
             .sheet(item: $diagnosingSource) { source in
                 SourceDiagnosticsView(source: source)
@@ -913,12 +911,12 @@ struct SourcesContentView: View {
     private var detailActions: SourceDetailActions {
         SourceDetailActions(
             scan: { source, mode in startSourceScan(currentSource(for: source), mode: mode) },
-            connectionSheet: { source, onEditAddress in
+            connectionSheet: { source, requestReauthorization, onEditAddress in
                 let current = currentSource(for: source)
                 return AnyView(
-                    connectionSheet(for: current, onEditAddress: onEditAddress)
+                    connectionSheet(for: current, requestReauthorization: requestReauthorization, onEditAddress: onEditAddress)
                         .environment(\.directoryRescanAction, directoryRescanAction(for: current))
-                        .onAppear { beginDirectorySelectionSession(for: current) }
+                        .onAppear { if !requestReauthorization { beginDirectorySelectionSession(for: current) } }
                 )
             },
             connectionSheetDidClose: { finishDirectorySelectionSession() },
@@ -1319,17 +1317,16 @@ struct SourcesContentView: View {
                     ProgressView(value: min(scan.progress, 1.0)).tint(.accentColor)
                 }
                 HStack(spacing: 6) {
-                    if scan.totalCount == 0 {
-                        ProgressView().controlSize(.mini)
-                    }
-                    Text(scan.currentFile.isEmpty ? String(localized: "scanning") : scan.currentFile)
+                    Text(scan.currentFile.isEmpty ? String(localized: "scan_in_progress") : scan.currentFile)
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
                     Group {
                         if scan.totalCount > 0 {
                             Text(verbatim: "\(scan.scannedCount)/\(scan.totalCount)")
-                        } else {
+                        } else if scan.addedCount > 0 || scan.scannedCount == 0 {
                             Text(String(format: String(localized: "new_songs_added"), scan.addedCount))
+                        } else {
+                            Text(verbatim: scan.scannedCount.formatted())
                         }
                     }
                     .monospacedDigit()
@@ -1451,7 +1448,7 @@ struct SourcesContentView: View {
             if source.type == .synologyAudioStation {
                 // 设备令牌失效后后台登录会卡在两步验证上,只有这里能再输一次验证码。
                 sourceFooterButton("audio_station_sign_in", systemImage: "person.badge.key", prominence: .accent) {
-                    connectingSource = source
+                    connectingRequest = SourceConnectionSheetRequest(source: source)
                 }
             } else {
                 sourceFooterButton("source_diagnostics_short", systemImage: "stethoscope", prominence: .neutral) {
@@ -1585,8 +1582,8 @@ struct SourcesContentView: View {
                     )
                 }
             }
-            if source.type == .synologyAudioStation {
-                Button { connectingSource = source } label: {
+            if source.type == .synologyAudioStation || CloudReauthorizationPolicy.supportsManualReauthorization(for: source.type) {
+                Button { connectingRequest = SourceConnectionSheetRequest(source: source, requestReauthorization: source.type.requiresOAuth) } label: {
                     Label("audio_station_sign_in", systemImage: "person.badge.key")
                 }
             }
@@ -2275,10 +2272,8 @@ struct SourcesContentView: View {
 
     @ViewBuilder
     private func connectionSheet(
-        for source: MusicSource,
-        stagedDirectories: Binding<[String]>? = nil,
-        onConfirm: ((Bool) -> Void)? = nil,
-        onEditAddress: (() -> Void)? = nil
+        for source: MusicSource, stagedDirectories: Binding<[String]>? = nil,
+        onConfirm: ((Bool) -> Void)? = nil, requestReauthorization: Bool = false, onEditAddress: (() -> Void)? = nil
     ) -> some View {
         let persistedDirectories = Binding(
             get: { currentSource(for: source).scannedDirectories },
@@ -2408,6 +2403,7 @@ struct SourcesContentView: View {
             CloudDriveConnectionView(
                 source: source,
                 selectedDirectories: selectedDirectories,
+                requestReauthorization: requestReauthorization,
                 onFilesPicked: source.type.usesExternalFilePicker ? {
                     // 选完文件按改了扫描目录的路子扫:停掉正在跑的、丢掉旧断点、完整扫一遍。
                     cancelDirectorySelectionSession()
@@ -2442,7 +2438,7 @@ struct SourcesContentView: View {
     /// 卡片上的「选择目录」「管理目录」:能在文件页里就地勾的源直接进文件页勾选,其余仍弹连接页。
     private func openForDirectorySelection(_ source: MusicSource) {
         guard SourceFolderPage.canEditScope(source) else {
-            connectingSource = source
+            connectingRequest = SourceConnectionSheetRequest(source: source)
             return
         }
         openedSource = SourceDetailRoute(source: source, startsScopeEditing: true)
@@ -2495,7 +2491,7 @@ struct SourcesContentView: View {
     /// 系统丢掉。真正的呈现放在 finishConnectionSheet 里。
     private func requestAddressEdit(for source: MusicSource) {
         pendingAddressEditSource = currentSource(for: source)
-        connectingSource = nil
+        connectingRequest = nil
     }
 
     private func finishConnectionSheet() {

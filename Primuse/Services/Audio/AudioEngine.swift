@@ -2250,24 +2250,14 @@ extension AudioEngine {
 
     private func applySpatialAudioConfiguration() {
         guard let environmentNode else { return }
-
-        environmentNode.outputType = spatialAudioEnabled ? .headphones : .auto
-        environmentNode.listenerPosition = AVAudio3DPoint(x: 0, y: 0, z: 0)
-        environmentNode.distanceAttenuationParameters.referenceDistance = 1
-        environmentNode.distanceAttenuationParameters.maximumDistance = 4
-        environmentNode.distanceAttenuationParameters.rolloffFactor = 0
-        environmentNode.reverbParameters.enable = false
-
+        SpatialAudioMixingPolicy.configureEnvironment(environmentNode, enabled: spatialAudioEnabled)
         configureSpatialSource(playerNode)
         configureSpatialSource(crossfadePlayerNode)
     }
 
     private func configureSpatialSource(_ node: AVAudioPlayerNode?) {
         guard let node else { return }
-
-        node.position = AVAudio3DPoint(x: 0, y: 0, z: -1)
-        node.sourceMode = spatialAudioEnabled ? .pointSource : .bypass
-        node.renderingAlgorithm = spatialAudioEnabled ? .HRTFHQ : .stereoPassThrough
+        SpatialAudioMixingPolicy.configureSource(node, enabled: spatialAudioEnabled)
     }
 
     private func updateSpatialHeadTracking() {

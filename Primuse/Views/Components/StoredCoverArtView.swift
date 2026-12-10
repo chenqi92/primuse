@@ -60,27 +60,32 @@ private struct QuickAccessCustomArtworkView: View {
 
     @Environment(MusicLibrary.self) private var library
     @Environment(SourceManager.self) private var sourceManager
-    @State private var collage: [PlaylistArtworkResource] = []
-    @State private var watchedArtworkTokens = Set<String>()
-    @State private var collageNeedsRetry = false
+    @State private var resolvedTiles: [PlaylistArtworkResource]?
+    @State private var resolvedCacheKey: String?
     @State private var reloadRevision = 0
+    @State private var invalidationRevision = 0
 
     private var radius: CGFloat { style == .circle ? size / 2 : cornerRadius }
-
-    private var loadIdentity: String {
-        [item.id, style.rawValue, String(library.playlistCollectionRevision),
-         String(library.albumArtworkLookupRevision), String(reloadRevision)].joined(separator: "#")
-    }
+    private var tileSide: CGFloat { size / 2 }
+    private var wantsCollage: Bool { item.wantsCollage(style: style, library: library) }
 
     var body: some View {
+        let collageEnabled = wantsCollage
+        let cacheKey = QuickAccessCollageMemo.cacheKey(for: item, tileSide: tileSide)
+        let seeded = collageEnabled ? QuickAccessCollageMemo.shared.seededEntry(for: item, tileSide: tileSide, library: library) : nil
+        let tiles = collageEnabled ? ((resolvedCacheKey == cacheKey ? resolvedTiles : nil) ?? seeded?.tiles ?? []) : []
+        let showsCollage = QuickAccessArtworkPolicy.displaysCollage(tiles)
+        let revision = collageEnabled ? item.collageRevision(library: library) : ""
+        let taskKey = collageEnabled ? "\(cacheKey)#\(revision)#\(reloadRevision)" : "single:\(item.id)"
+
         ZStack {
-            singleArtwork
-            if style == .collage, !collage.isEmpty {
+            if !showsCollage { singleArtwork }
+            if showsCollage {
                 VStack(spacing: 0) {
-                    ForEach(0..<2) { row in
+                    ForEach(0..<2, id: \.self) { row in
                         HStack(spacing: 0) {
-                            ForEach(0..<2) { column in
-                                artwork(collage[(row * 2 + column) % collage.count], side: size / 2)
+                            ForEach(0..<2, id: \.self) { column in
+                                artwork(tiles[row * 2 + column], side: tileSide)
                             }
                         }
                     }
@@ -89,40 +94,36 @@ private struct QuickAccessCustomArtworkView: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .task(id: loadIdentity) {
-            guard style == .collage else { return }
-            let identity = loadIdentity
-            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-            let songs = await memberSongs()
-            guard !Task.isCancelled, identity == loadIdentity else { return }
-            let itemID = item.id
-            watchedArtworkTokens = Set(songs.flatMap { [$0.id] + [$0.coverArtFileName].compactMap { $0 } })
-            let plan = await Task.detached(priority: .utility) {
-                QuickAccessArtworkPolicy.makePlan(itemID: itemID, songs: songs)
-            }.value
-            guard !Task.isCancelled, identity == loadIdentity else { return }
-            let songsByID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let resolved = await QuickAccessArtworkPolicy.resolveCollage(plan: plan, songs: songs) { candidate in
-                guard let songID = candidate.songID, let song = songsByID[songID] else { return nil as PlaylistArtworkResource? }
-                return await PlaylistArtworkResourceResolver.resolve(
-                    playlist: PrimuseKit.Playlist(id: item.id, name: ""),
-                    plan: PlaylistArtworkResolutionPlan(signature: plan.signature, candidates: [candidate]),
-                    songs: [song], size: size / 2, sourceManager: sourceManager,
-                    cacheDiscriminator: String(reloadRevision)
-                )?.value
+        .task(id: taskKey) {
+            guard collageEnabled else { resolvedTiles = nil; resolvedCacheKey = nil; return }
+            if invalidationRevision == 0,
+               let exact = QuickAccessCollageMemo.shared.exactEntry(for: item, tileSide: tileSide, revision: revision, library: library) {
+                resolvedCacheKey = cacheKey; resolvedTiles = exact.tiles; return
             }
-            guard !Task.isCancelled, identity == loadIdentity else { return }
-            collage = resolved
-            collageNeedsRetry = resolved.count < min(4, plan.candidates.count)
+            if seeded == nil { do { try await Task.sleep(for: .milliseconds(60)) } catch { return } }
+            let discriminator = invalidationRevision > 0 ? String(invalidationRevision) : ""
+            guard let entry = await QuickAccessCollageMemo.shared.resolve(
+                item: item, tileSide: tileSide, revision: revision, invalidationDiscriminator: discriminator,
+                library: library, sourceManager: sourceManager
+            ), !Task.isCancelled else { return }
+            resolvedCacheKey = cacheKey; resolvedTiles = entry.tiles
         }
         .onChange(of: library.songReplacementToken) { _, _ in
-            if style == .collage, !watchedArtworkTokens.isDisjoint(with: library.lastReplacedSongIDs) { reloadRevision &+= 1 }
+            if wantsCollage, QuickAccessCollageMemo.shared.invalidateIfAffected(
+                item: item, tileSide: tileSide, songIDs: library.lastReplacedSongIDs, library: library) { reloadRevision &+= 1 }
         }
         .onChange(of: NetworkMonitor.shared.pathGeneration) { _, _ in
-            if style == .collage, collageNeedsRetry { reloadRevision &+= 1 }
+            if wantsCollage, QuickAccessCollageMemo.shared.retryAfterNetworkChangeIfNeeded(
+                item: item, tileSide: tileSide, library: library) { reloadRevision &+= 1 }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidCache), perform: artworkChanged)
-        .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate), perform: artworkChanged)
+        .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidCache)) { note in
+            if wantsCollage, QuickAccessCollageMemo.shared.retryAfterArtworkCachedIfNeeded(
+                item: item, tileSide: tileSide, notification: note, library: library) { reloadRevision &+= 1 }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate)) { note in
+            if wantsCollage, QuickAccessCollageMemo.shared.invalidateIfAffected(
+                item: item, tileSide: tileSide, notification: note, library: library) { invalidationRevision &+= 1; reloadRevision &+= 1 }
+        }
     }
 
     @ViewBuilder
@@ -140,15 +141,6 @@ private struct QuickAccessCustomArtworkView: View {
         }
     }
 
-    /// 专辑、艺人的歌在主线程外读(`CatalogSongGroup.read`):一屏几张拼图卡同时在主线程上排目录的读连接会卡死(PM-NTWKF2)。
-    private func memberSongs() async -> [PrimuseKit.Song] {
-        switch item {
-        case .album(let album): return await CatalogSongGroup.album(album.id).read(library: library) ?? []
-        case .artist(let artist): return await CatalogSongGroup.artist(artist.id).read(library: library) ?? []
-        case .playlist(let playlist): return library.playlistSongs(playlist.id)
-        }
-    }
-
     @ViewBuilder
     private func artwork(_ resource: PlaylistArtworkResource, side: CGFloat) -> some View {
         switch resource {
@@ -160,19 +152,6 @@ private struct QuickAccessCustomArtworkView: View {
             ArtworkImage(artwork, width: side, height: side)
                 .frame(width: side, height: side).clipped()
         }
-    }
-
-    private func artworkChanged(_ notification: Notification) {
-        guard style == .collage else { return }
-        if let batch = ArtworkInvalidationBatch.from(notification) {
-            if watchedArtworkTokens.contains(where: batch.contains) { reloadRevision &+= 1 }
-            return
-        }
-        var tokens = notification.userInfo?["tokens"] as? [String] ?? []
-        tokens += notification.userInfo?["songIDs"] as? [String] ?? []
-        if let token = notification.object as? String { tokens.append(token) }
-        if let token = notification.userInfo?["songID"] as? String { tokens.append(token) }
-        if tokens.contains(where: watchedArtworkTokens.contains) { reloadRevision &+= 1 }
     }
 }
 

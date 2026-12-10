@@ -101,6 +101,28 @@ public struct ServerCatalogEnrichment: Sendable {
     }
 }
 
+public extension ServerCatalogEnrichment {
+    /// 分页预览时专辑补充信息还没套上: 把库里这一行上次收尾时套上的几项(专辑艺人、发行类型、版本、
+    /// 专辑加入时间、所在库)照抄过来, 只拿其余字段比有没有变。否则每轮走查都先把这几项改回未补充的值、
+    /// 收尾再改回来, 整页整页地重写曲库, 专辑分组也来回拆合。真改了的由收尾那次带补充信息的对账写进去。
+    static func carryingAppliedEnrichment(from stored: Song, into song: Song) -> Song {
+        guard let albumID = song.serverCatalogAlbum?.id, albumID == stored.serverCatalogAlbum?.id else { return song }
+        var carried = song
+        carried.albumArtistName = stored.albumArtistName
+        carried.sourceAlbumArtistNames = stored.sourceAlbumArtistNames
+        carried.albumVersion = stored.albumVersion
+        carried.serverAlbumDateAdded = stored.serverAlbumDateAdded
+        carried.serverLibraryID = stored.serverLibraryID
+        let storedReleaseType = stored.contentMetadata?.releaseType
+        if carried.contentMetadata?.releaseType != storedReleaseType {
+            var content = carried.contentMetadata ?? SongContentMetadata()
+            content.releaseType = storedReleaseType
+            carried.contentMetadata = content
+        }
+        return carried
+    }
+}
+
 /// Auxiliary metadata only: this cache never proves which songs may be deleted.
 public final class SubsonicAlbumCatalogStore: @unchecked Sendable {
     public struct Checkpoint: Sendable {

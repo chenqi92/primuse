@@ -535,7 +535,7 @@ private struct MiniPlayerMenuItems: View {
                 Section {
                     ShowCurrentSongInLibraryButton()
                     if let album = library.linkedAlbum(for: song)
-                        ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: song) {
+                        ?? CatalogAlbumNavigation.fallbackCatalogAlbum(for: song, in: library) {
                         Button { openLibraryDestination(.album(album)) } label: {
                             Label(String(localized: "go_to_album"), systemImage: "square.stack")
                         }
