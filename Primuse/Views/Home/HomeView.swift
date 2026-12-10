@@ -1169,15 +1169,15 @@ struct HorizontalPageSwipeGesture: UIGestureRecognizerRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var exclusion: HomeFaceSwipeExclusion?
         var respectsLibraryGestures = false
-        /// 这一次按下的时刻:按住一会儿才动的是长按菜单或拖动排序。
-        private var touchDownTime: TimeInterval = 0
+        /// 这一次按下、最近一次移动的时刻:按住一会儿才动的是长按菜单或拖动排序。
+        private var holdClock = PageSwipeHoldClock()
 
         init(exclusion: HomeFaceSwipeExclusion?) {
             self.exclusion = exclusion
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            touchDownTime = touch.timestamp
+            holdClock.touchDown(touch)
             if let frame = exclusion?.frame, frame.contains(touch.location(in: nil)) { return false }
             if respectsLibraryGestures, let window = touch.window,
                LibrarySectionPagingPolicy.startsInEdgeExclusion(
@@ -1208,7 +1208,7 @@ struct HorizontalPageSwipeGesture: UIGestureRecognizerRepresentable {
                 translationY: Double(translation.y),
                 velocityX: Double(velocity.x),
                 velocityY: Double(velocity.y),
-                heldBeforeMove: ProcessInfo.processInfo.systemUptime - touchDownTime
+                heldBeforeMove: holdClock.heldBeforeMove
             )
         }
 
