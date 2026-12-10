@@ -266,6 +266,39 @@ final class SearchExperienceTests: XCTestCase {
         XCTAssertTrue(layout.shows(.spokenWord))
     }
 
+    func testPlaylistsHoldingTheTopMatchedSongsJoinThePlaylistResults() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory)
+        let song = Song(id: "counting", title: "Counting Stars", albumTitle: "Native", artistName: "OneRepublic",
+                        fileFormat: .mp3, filePath: "/Native/counting.mp3", sourceID: "source")
+        let other = Song(id: "apologize", title: "Apologize", albumTitle: "Dreaming", artistName: "OneRepublic",
+                         fileFormat: .mp3, filePath: "/Dreaming/apologize.mp3", sourceID: "source")
+        library.addSongs([song, other], affectedSourceIDs: ["source"])
+        await library.waitForPendingIndex()
+        let holding = library.createPlaylist(name: "Road Trip")
+        library.add(songID: song.id, toPlaylist: holding.id)
+        let unrelated = library.createPlaylist(name: "Quiet")
+        library.add(songID: other.id, toPlaylist: unrelated.id)
+        let named = library.createPlaylist(name: "Counting Everything")
+        library.add(songID: song.id, toPlaylist: named.id)
+        let matches = [LibrarySearchResult(song: song, matchKind: .metadata, score: 100, lyricSnippet: nil, lyricTimestamp: nil)]
+        let byName = [SearchCollectionResult(target: .playlist(named.id), title: named.name, detail: "")]
+
+        let results = await SearchPlaylistMembershipLookup.results(
+            enabled: true, matches: matches, library: library, excluding: byName
+        )
+        XCTAssertEqual(results.map(\.id), [.playlist(holding.id)], "Only playlists holding the song, not the one already listed by name")
+        XCTAssertEqual(results.first?.locatedSongID, song.id)
+        XCTAssertEqual(results.first?.section, .playlists)
+
+        let lyricsOnly = [LibrarySearchResult(song: song, matchKind: .lyrics, score: 100, lyricSnippet: "stars", lyricTimestamp: nil)]
+        let fromLyrics = await SearchPlaylistMembershipLookup.results(enabled: true, matches: lyricsOnly, library: library, excluding: [])
+        XCTAssertTrue(fromLyrics.isEmpty, "Only the songs section feeds the playlist lookup")
+        let hidden = await SearchPlaylistMembershipLookup.results(enabled: false, matches: matches, library: library, excluding: [])
+        XCTAssertTrue(hidden.isEmpty)
+    }
+
     func testPlaybackResolvesCurrentMetadataInsteadOfSearchSnapshot() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

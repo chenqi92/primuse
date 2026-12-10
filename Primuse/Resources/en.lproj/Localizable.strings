@@ -8681,3 +8681,4 @@
 "comments_server_connect_footer" = "With a node service selected, comment requests reach that service through Palveni Connect, keeping the path and parameters of the address. When you’re signed out or the tunnel can’t connect, the address is used directly.";
 "comments_server_connect_https_footer" = "Turn this on if the service itself uses HTTPS. Its certificate is checked against the comment address’s host name.";
 "comments_server_connect_no_services" = "This node has no services yet.";
+"search_playlist_contains_song_format" = "Contains “%@”";

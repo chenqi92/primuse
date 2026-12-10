@@ -4733,9 +4733,11 @@ struct SearchView: View {
             guard !Task.isCancelled, myGen == workCoordinator.generation else { return }
             keywordAlbums = expandedCatalog.albums
             keywordArtists = expandedCatalog.artists
-            let collections = await searchCollections(queries: [query])
+            let named = await searchCollections(queries: [query])
+            // 名字对得上的歌单之外，再列出收着搜到的歌的那几张，点开定位到那一首。
+            let containing = await SearchPlaylistMembershipLookup.results(enabled: scope == nil && resultLayout.shows(.playlists), matches: searchResults, library: library, excluding: named)
             guard !Task.isCancelled, myGen == workCoordinator.generation else { return }
-            collectionResults = collections
+            collectionResults = named + containing
             if let lyricsFallback {
                 let fallback = await withTaskCancellationHandler {
                     await lyricsFallback.value
@@ -5253,9 +5255,7 @@ struct SearchView: View {
             }
             .buttonStyle(.plain)
             #else
-            NavigationLink {
-                SearchCollectionDetailView(result: result)
-            } label: {
+            NavigationLink { SearchCollectionDestinationView(result: result) } label: {
                 collectionResultLabel(result, songCount: songs.count)
             }
             .buttonStyle(.plain)

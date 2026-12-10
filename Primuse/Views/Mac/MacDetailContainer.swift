@@ -66,7 +66,7 @@ struct MacDetailContainer: View {
                         .pmPageEnter()
                 }
                 .navigationDestination(for: MacSearchCollectionDestination.self) { destination in
-                    SearchCollectionDetailView(result: destination.result, onMacInlineBack: popDetail)
+                    SearchCollectionDestinationView(result: destination.result, onMacInlineBack: popDetail)
                         .macLibraryPage(.searchCollection)
                         .navigationBarBackButtonHidden(true)
                         .pmPageEnter()

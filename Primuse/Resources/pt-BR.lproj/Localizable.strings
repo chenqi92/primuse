@@ -8823,3 +8823,4 @@
 "comments_server_connect_footer" = "Com um serviço escolhido, as solicitações de comentários chegam a esse serviço pelo Palveni Connect, mantendo o caminho e os parâmetros do endereço. Sem sessão iniciada ou se o túnel não conectar, o endereço é usado diretamente.";
 "comments_server_connect_https_footer" = "Ative se o próprio serviço usa HTTPS. O certificado é verificado com o nome de host do endereço de comentários.";
 "comments_server_connect_no_services" = "Este nó ainda não tem serviços.";
+"search_playlist_contains_song_format" = "Contém “%@”";

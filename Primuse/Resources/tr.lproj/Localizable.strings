@@ -8823,3 +8823,4 @@
 "comments_server_connect_footer" = "Bir hizmet seçildiğinde yorum istekleri Palveni Connect üzerinden o hizmete gider; adresin yolu ve parametreleri korunur. Giriş yapılmadığında veya tünel bağlanamadığında adres doğrudan kullanılır.";
 "comments_server_connect_https_footer" = "Hizmetin kendisi HTTPS kullanıyorsa açın. Sertifikası yorum adresinin ana makine adıyla doğrulanır.";
 "comments_server_connect_no_services" = "Bu düğümde henüz hizmet yok.";
+"search_playlist_contains_song_format" = "“%@” içerir";

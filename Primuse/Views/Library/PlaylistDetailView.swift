@@ -38,10 +38,13 @@ struct PlaylistDetailView: View {
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
     let playlist: Playlist
     private let onMacInlineBack: (() -> Void)?
+    /// 从搜索结果里因为收着搜到的歌点进来：进页先定位到这一首并闪一下，只做一次。
+    private let initialLocationID: String?
 
-    init(playlist: Playlist, onMacInlineBack: (() -> Void)? = nil) {
+    init(playlist: Playlist, initialLocationID: String? = nil, onMacInlineBack: (() -> Void)? = nil) {
         self.playlist = playlist
         self.onMacInlineBack = onMacInlineBack
+        self.initialLocationID = initialLocationID
         _displaySortRawValue = AppStorage(PlaylistSongSortOrderPreference.storageKey(
             for: playlist.id,
             isLikedSongs: playlist.id == MusicLibrary.likedSongsPlaylistID
@@ -65,6 +68,7 @@ struct PlaylistDetailView: View {
     @State private var isViewVisible = false
     @State private var selection = SongSelectionModel()
     @State private var songLocation = SongListLocation()
+    @State private var consumedInitialLocationID: String?
     @State private var sortedSongsCache = PlaylistSortedSongsCache()
     /// nil = 尚未选择；空串 = 用户选择了歌单顺序，不能用默认排序覆盖。
     @AppStorage var displaySortRawValue: String?
@@ -162,10 +166,7 @@ struct PlaylistDetailView: View {
 
     private var reorderEntries: [MusicLibrary.PlaylistEntry] {
         guard let songOrderDraft else { return [] }
-        let entries = Dictionary(
-            library.entries(forPlaylist: playlist.id).map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let entries = Dictionary(library.entries(forPlaylist: playlist.id).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return songOrderDraft.ids.compactMap { entries[$0] }
     }
 
@@ -451,26 +452,15 @@ struct PlaylistDetailView: View {
         songAvailability.supportsAlwaysDownload
     }
 
-    private static func supportsAlwaysDownload(
-        _ songs: [Song],
-        sources: [MusicSource],
-        cloudBackedLocalSourceIDs: Set<String>
-    ) -> Bool {
+    private static func supportsAlwaysDownload(_ songs: [Song], sources: [MusicSource], cloudBackedLocalSourceIDs: Set<String>) -> Bool {
         if songs.isEmpty { return true }
-        let sourcesByID = Dictionary(
-            sources.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let sourcesByID = Dictionary(sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return songs.contains { song in
             guard AutomaticOfflineSongPolicy.supports(song),
                   let source = sourcesByID[song.sourceID],
                   AutomaticOfflineDownloadPolicy.supportsSourceType(source.type) else { return false }
             // 全是普通本地原始文件的歌单没有「始终下载」，云盘托管的本地源允许。
-            return OfflineDownloadActionPolicy.allowsDownload(
-                for: song,
-                source: source,
-                cloudBackedLocalSourceIDs: cloudBackedLocalSourceIDs
-            )
+            return OfflineDownloadActionPolicy.allowsDownload(for: song, source: source, cloudBackedLocalSourceIDs: cloudBackedLocalSourceIDs)
         }
     }
 
@@ -515,6 +505,11 @@ struct PlaylistDetailView: View {
         .songLocationReader(songLocation, revision: displayEntries.map(\.id))
         #endif
         .onDisappear { songLocation.cancel() }
+        .task(id: initialLocationID) {
+            guard let initialLocationID, consumedInitialLocationID != initialLocationID else { return }
+            consumedInitialLocationID = initialLocationID
+            songLocation.locate(initialLocationID)
+        }
         #if os(iOS)
         .minimalNavigationDetail()
         .librarySearchContext {

@@ -8823,3 +8823,4 @@
 "comments_server_connect_footer" = "नोड की कोई सेवा चुनने पर टिप्पणियों के अनुरोध Palveni Connect के ज़रिए उसी सेवा तक जाते हैं, पते का पाथ और पैरामीटर वही रहते हैं। साइन इन न होने या टनल न जुड़ पाने पर सीधे पते का इस्तेमाल होता है।";
 "comments_server_connect_https_footer" = "अगर सेवा ख़ुद HTTPS इस्तेमाल करती है तो इसे चालू करें। उसके सर्टिफ़िकेट की जाँच टिप्पणी पते के होस्ट नाम से होती है।";
 "comments_server_connect_no_services" = "इस नोड पर अभी कोई सेवा नहीं है।";
+"search_playlist_contains_song_format" = "“%@” शामिल है";

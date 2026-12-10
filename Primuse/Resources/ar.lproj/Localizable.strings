@@ -8823,3 +8823,4 @@
 "comments_server_connect_footer" = "عند اختيار خدمة، تصل طلبات التعليقات إليها عبر Palveni Connect مع الإبقاء على المسار والمعاملات في العنوان. إذا لم تكن مسجّلًا الدخول أو تعذّر اتصال النفق، يُستخدم العنوان مباشرةً.";
 "comments_server_connect_https_footer" = "شغّل هذا الخيار إذا كانت الخدمة نفسها تستخدم HTTPS. يتم التحقق من شهادتها باستخدام اسم المضيف في عنوان التعليقات.";
 "comments_server_connect_no_services" = "لا توجد خدمات على هذه العقدة بعد.";
+"search_playlist_contains_song_format" = "يتضمن «%@»";

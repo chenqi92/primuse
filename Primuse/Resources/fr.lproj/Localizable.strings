@@ -8917,3 +8917,4 @@
 "comments_server_connect_footer" = "Avec un service choisi, les requêtes de commentaires passent par Palveni Connect jusqu’à ce service, en gardant le chemin et les paramètres de l’adresse. Si vous n’êtes pas connecté ou si le tunnel ne se connecte pas, l’adresse est utilisée directement.";
 "comments_server_connect_https_footer" = "Activez cette option si le service utilise lui-même HTTPS. Son certificat est vérifié avec le nom d’hôte de l’adresse des commentaires.";
 "comments_server_connect_no_services" = "Ce nœud n’a encore aucun service.";
+"search_playlist_contains_song_format" = "Contient « %@ »";

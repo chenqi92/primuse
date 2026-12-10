@@ -8918,3 +8918,4 @@
 "comments_server_connect_footer" = "ノードのサービスを選ぶと、コメントのリクエストは Palveni Connect 経由でそのサービスに届きます。アドレスのパスとパラメータはそのまま使います。サインインしていないときやトンネルに接続できないときは、アドレスに直接接続します。";
 "comments_server_connect_https_footer" = "サービス自体が HTTPS を使用している場合はオンにします。証明書はコメントアドレスのホスト名で検証されます。";
 "comments_server_connect_no_services" = "このノードにはまだサービスがありません。";
+"search_playlist_contains_song_format" = "「%@」を含む";

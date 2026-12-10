@@ -99,6 +99,8 @@ struct SearchCollectionResult: Identifiable, Hashable, Sendable {
     let detail: String
     var folderSongIDs: [String] = [] // crash-pattern: allow song-id-collection-property bounded song IDs of a matched folder search result
     var relatedConcept: String?
+    /// 不是按名字、而是因为收着搜到的这首歌列出来的歌单：点开歌单时定位到这一首。
+    var locatedSongID: String?
 
     var id: Target { target }
     var section: SearchResultSection {
@@ -195,6 +197,68 @@ enum SearchCatalogTextPolicy {
             if lhsExact != rhsExact { return lhsExact }
             return $0.title.localizedStandardCompare($1.title) == .orderedAscending
         }.prefix(max(0, limit)))
+    }
+}
+
+/// 搜索结果「歌单」一块里收着搜到的歌的那几张（规则见 `SearchPlaylistMembershipPolicy`）。
+/// 只取「歌曲」一块排在最前的几首；歌单成员在主线程外逐张找，主线程上只把找到的几张再核对一遍。
+enum SearchPlaylistMembershipLookup {
+    @MainActor
+    static func results(
+        enabled: Bool,
+        matches: [LibrarySearchResult],
+        library: MusicLibrary,
+        excluding named: [SearchCollectionResult]
+    ) async -> [SearchCollectionResult] {
+        let songs = Array(matches.lazy.filter { $0.matchKind == .metadata }.map(\.song)
+            .prefix(SearchPlaylistMembershipPolicy.maximumSongs))
+        guard enabled, !songs.isEmpty else { return [] }
+        let playlists = library.playlists.filter { !$0.isDeleted }
+        let members = library.playlistSongIDs
+        let candidates = playlists.compactMap { playlist -> SearchPlaylistMembershipPolicy.Candidate? in
+            guard let ids = members[playlist.id], !ids.isEmpty else { return nil }
+            return .init(playlistID: playlist.id, memberIDs: ids)
+        }
+        let excluded = Set(named.compactMap { result -> String? in
+            if case .playlist(let id) = result.target { return id }
+            return nil
+        })
+        let songIDs = songs.map(\.id)
+        let worker = Task.detached(priority: .utility) {
+            SearchPlaylistMembershipPolicy.hits(
+                songIDs: songIDs, candidates: candidates, excludingPlaylistIDs: excluded,
+                isCancelled: { Task.isCancelled }
+            )
+        }
+        let hits = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        guard !Task.isCancelled else { return [] }
+        let titles = Dictionary(songs.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        return hits.compactMap { hit in
+            // 成员里藏起来的（服务器歌单在本机移掉的）不算：歌单页里看不到它，也就定位不到。
+            guard let playlist = library.playlist(id: hit.playlistID),
+                  library.songIDs(forPlaylist: hit.playlistID).contains(hit.songID) else { return nil }
+            return SearchCollectionResult(
+                target: .playlist(playlist.id), title: playlist.name,
+                detail: String(format: String(localized: "search_playlist_contains_song_format"), titles[hit.songID] ?? ""),
+                locatedSongID: hit.songID
+            )
+        }
+    }
+}
+
+/// 搜索结果里点开的歌单、文件夹。普通歌单进歌单页本身（因为收着搜到的歌列出来的，定位到那一首并闪一下）；
+/// 智能歌单、文件夹，以及这张歌单已经不在了时，照旧是按结果列出歌的那一页。
+struct SearchCollectionDestinationView: View {
+    let result: SearchCollectionResult
+    var onMacInlineBack: (() -> Void)? = nil
+    @Environment(MusicLibrary.self) private var library
+
+    var body: some View {
+        if case .playlist(let id) = result.target, let playlist = library.playlist(id: id) {
+            PlaylistDetailView(playlist: playlist, initialLocationID: result.locatedSongID, onMacInlineBack: onMacInlineBack)
+        } else {
+            SearchCollectionDetailView(result: result, onMacInlineBack: onMacInlineBack)
+        }
     }
 }
 

@@ -8823,3 +8823,4 @@
 "comments_server_connect_footer" = "Po wybraniu usługi żądania komentarzy trafiają do niej przez Palveni Connect, a ścieżka i parametry adresu pozostają bez zmian. Gdy nie jesteś zalogowany lub tunel nie może się połączyć, adres jest używany bezpośrednio.";
 "comments_server_connect_https_footer" = "Włącz, jeśli sama usługa używa HTTPS. Jej certyfikat jest sprawdzany według nazwy hosta adresu komentarzy.";
 "comments_server_connect_no_services" = "Ten węzeł nie ma jeszcze usług.";
+"search_playlist_contains_song_format" = "Zawiera „%@”";

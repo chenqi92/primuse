@@ -8917,3 +8917,4 @@
 "comments_server_connect_footer" = "노드의 서비스를 고르면 댓글 요청이 Palveni Connect를 거쳐 그 서비스로 가며, 주소의 경로와 매개변수는 그대로 사용합니다. 로그인하지 않았거나 터널에 연결할 수 없으면 주소로 바로 연결합니다.";
 "comments_server_connect_https_footer" = "서비스 자체가 HTTPS를 사용할 때 켜십시오. 인증서는 댓글 주소의 호스트 이름으로 확인합니다.";
 "comments_server_connect_no_services" = "이 노드에는 아직 서비스가 없습니다.";
+"search_playlist_contains_song_format" = "‘%@’ 포함";

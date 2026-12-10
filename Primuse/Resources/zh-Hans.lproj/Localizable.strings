@@ -9010,3 +9010,4 @@
 "comments_server_connect_footer" = "选了节点上的服务后，评论请求经 Palveni Connect 发到这个服务，地址里的路径和参数照用；没登录或隧道连不上时照地址直接连。";
 "comments_server_connect_https_footer" = "服务本身用 HTTPS 时打开。证书按评论地址的主机名校验。";
 "comments_server_connect_no_services" = "这个节点上还没有服务。";
+"search_playlist_contains_song_format" = "包含「%@」";
