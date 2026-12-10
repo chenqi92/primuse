@@ -1726,6 +1726,7 @@ extension AudioPlayerService {
     }
 
     func noteSpokenWordChapterRepeatSeek(to target: TimeInterval) {
+        if currentItemIsSpokenWord, let song = currentSong { plog("🎧 Spoken word: user seek \(Int(currentTime))s→\(Int(target))s '\(song.title.prefix(24))' kind=\(activeDecoderKind) playing=\(isPlaying) loading=\(isLoading) system=\(isSystemMediaPlaybackActive) cached=\(completedFullDownloadURL(for: song) != nil) smartSpeed=\(currentEffectiveSmartSpeedLevel) repeat=\(spokenWordChapterRepeat != nil)") }
         guard !isSeekingForSpokenWordChapterRepeat,
               let song = currentSong,
               let current = spokenWordChapterRepeat else { return }
