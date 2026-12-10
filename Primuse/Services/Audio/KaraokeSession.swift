@@ -2002,7 +2002,7 @@ extension KaraokeSingAlong {
                 && songStatus(of: song) == .idle
         }) else { return }
         prefetchTask = Task { @MainActor [weak self] in
-            var isOnDevice = await sourceManager.directLocalFileURL(for: next) != nil
+            var isOnDevice = await KaraokeSeparationService.isReadableWithoutDownload(sourceManager.directLocalFileURL(for: next))
             if !isOnDevice {
                 isOnDevice = await sourceManager.cachedURLForBackgroundRead(for: next) != nil
             }

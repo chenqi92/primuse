@@ -1079,6 +1079,8 @@ targets:
       - path: Primuse/Services/Audio/EmbeddedKaraokeAudio.swift
       - path: Primuse/Services/Audio/EmbeddedKaraokePlayback.swift
       - path: Primuse/Services/Audio/KaraokeSeparationService.swift
+      # 分离前把歌解码成模型输入:与 iOS / macOS 同一份(FFmpeg 兜底只编进 iOS / macOS)。
+      - path: Primuse/Services/Audio/KaraokeModelAudioDecoding.swift
       # 串烧找高潮:结果缓存与读整首做分析,手机、Mac、电视同一份。
       - path: Primuse/Services/Audio/MedleyHighlightStore.swift
       - path: Primuse/Services/Audio/KaraokeVocalSeparator.swift
