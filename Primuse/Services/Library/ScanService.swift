@@ -4902,7 +4902,7 @@ extension ScanService {
                     // validation. Publish it as merge-only observation; only
                     // the terminal staged snapshot may reconcile hierarchy or
                     // remove rows.
-                    let changedPageSongs = await filterChangedPagedPreviewSongs(stagedPageSongs, library: library)
+                    let changedPageSongs = await filterChangedPagedPreviewSongs(stagedPageSongs, library: library, carriesAlbumEnrichment: source.type.isSubsonicFamily)
                     try checkScanCommitFence(
                         sourceID: source.id, generation: generation,
                         expectedScopeFingerprint: scopeFingerprint,

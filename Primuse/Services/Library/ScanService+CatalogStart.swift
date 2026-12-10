@@ -440,7 +440,10 @@ extension ScanService {
     }
 
     /// 预览页筛掉「库里已经是这个样子」的行:按页内 id 在后台一次取完再比,不在主线程上逐首查 SQLite。
-    func filterChangedPagedPreviewSongs(_ stagedPageSongs: [Song], library: MusicLibrary) async -> [Song] {
+    /// - Parameter carriesAlbumEnrichment: Subsonic 系收尾时才套专辑补充信息, 预览页先照抄库里上次套上的那几项。
+    func filterChangedPagedPreviewSongs(
+        _ stagedPageSongs: [Song], library: MusicLibrary, carriesAlbumEnrichment: Bool = false
+    ) async -> [Song] {
         guard !stagedPageSongs.isEmpty else { return [] }
         guard let lookup = scanCatalogLookup(library), lookup.pendingWrites.answersLikeMemory else {
             return stagedPageSongs.filter { !library.matchesStoredSong($0) }
@@ -454,11 +457,13 @@ extension ScanService {
         // 诊断(正式构建也记,只有字段名与计数):每个进程前两页里「有变化」的行差在哪些字段。真机上完整扫描时
         // 每页两千首每轮全算有变化,一批批提交把整库的修订号一直往前推,要知道是哪一列。
         let differences = Self.pagedPreviewWhyChangedPagesLeft > 0 ? PagedSongCatalogFieldDifferences() : nil
-        for (song, stored) in zip(stagedPageSongs, storedList) {
+        for (staged, stored) in zip(stagedPageSongs, storedList) {
             guard let stored else {
-                changed.append(song)
+                changed.append(staged)
                 continue
             }
+            let song = carriesAlbumEnrichment
+                ? ServerCatalogEnrichment.carryingAppliedEnrichment(from: stored, into: staged) : staged
             if stored == song { continue }
             var prepared = song
             if MusicLibrary.sharesGroupingInputs(stored, prepared) {

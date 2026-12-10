@@ -35,4 +35,25 @@ struct OpenSubsonicAlbumVersionTests {
         let old = try JSONDecoder().decode(ServerCatalogAlbumMetadata.self, from: Data(#"{"id":"al-1","artist":"A"}"#.utf8))
         #expect(old.version == nil)
     }
+
+    @Test("A preview row keeps the enrichment the last commit applied, so an unchanged page writes nothing")
+    func previewRowKeepsAppliedEnrichment() {
+        let album = ServerCatalogAlbumMetadata(id: "al-1", artist: "Various Artists", created: nil, libraryID: nil,
+                                               releaseType: "compilation", version: "Deluxe")
+        let raw = Song(id: "s", title: "Track", albumTitle: "Hits", artistName: "Singer", fileFormat: .flac,
+                       filePath: "s.flac", sourceID: "nav", serverCatalogAlbum: ServerCatalogAlbumReference(id: "al-1", taggedArtist: nil))
+        let stored = ServerCatalogEnrichment(albums: ["al-1": album]).applying(to: raw)
+        #expect(stored.albumArtistName == "Various Artists")
+        #expect(stored != raw)
+        #expect(ServerCatalogEnrichment.carryingAppliedEnrichment(from: stored, into: raw) == stored)
+
+        // 另一张专辑的行不照抄。
+        var moved = raw
+        moved.serverCatalogAlbum = ServerCatalogAlbumReference(id: "al-2", taggedArtist: nil)
+        #expect(ServerCatalogEnrichment.carryingAppliedEnrichment(from: stored, into: moved) == moved)
+        // 别的字段真变了仍然看得出来。
+        var retitled = raw
+        retitled.title = "Track (Remastered)"
+        #expect(ServerCatalogEnrichment.carryingAppliedEnrichment(from: stored, into: retitled) != stored)
+    }
 }
