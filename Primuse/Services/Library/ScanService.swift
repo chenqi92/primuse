@@ -2453,59 +2453,83 @@ extension ScanService {
         }
     }
 
-    /// Single entry point for the scene handler. `.inactive` arms the
-    /// debounce; `.active` and `.background` are handed to the policy as the
-    /// phase observed inside that window, which is what decides whether the
-    /// cancellation happens at all.
-    func sceneTransitionPhaseChanged(_ phase: ScenePhaseKind) {
-        guard phase != .inactive else {
-            scheduleSceneTransitionScanCancel()
-            return
+    /// Single entry point for the scene handler. Only `.background` decides
+    /// anything: `.inactive` (Control Center, banners, the app switcher) leaves
+    /// the process running, and iOS always delivers `.background` before it
+    /// suspends us. See `SceneTransitionScanQuiescePolicy`.
+    /// - Parameter isBackgroundPlaybackActive: 这一刻 App 自己在放歌, 后台音频会让
+    ///   进程一直活着(Apple Music 模式由系统播放器放, 不算)。
+    func sceneTransitionPhaseChanged(_ phase: ScenePhaseKind, isBackgroundPlaybackActive: Bool = false) {
+        if phase == .inactive {
+            // The deferred foreground retry is a timer, not a scan. Drop it now
+            // so it cannot start fresh work while the scene is leaving.
+            deferredForegroundResumeTask?.cancel()
+            deferredForegroundResumeTask = nil
         }
-        switch SceneTransitionScanQuiescePolicy
-            .cancelDisposition(nextPhaseWithinDebounce: phase) {
+        switch SceneTransitionScanQuiescePolicy.disposition(
+            for: phase,
+            isBackgroundPlaybackActive: isBackgroundPlaybackActive,
+            backgroundSecondsRemaining: Self.backgroundSecondsRemaining
+        ) {
         case .skip:
-            abortSceneTransitionScanCancel()
+            if phase == .active { abortSceneTransitionScanCancel() }
         case .cancelNow:
-            // `.background`: run it synchronously, ahead of anything
-            // suspension-related, so every checkpoint and the coalesced source
-            // counters are durable by the time iOS can suspend us.
+            // Run it synchronously, ahead of anything suspension-related, so
+            // every checkpoint and the coalesced source counters are durable by
+            // the time iOS can suspend us.
             cancelAllActiveScans()
+        case .keepRunningForPlayback:
+            keepScansRunningForBackgroundPlayback()
+        case .cancelAfterGrace(let grace):
+            scheduleBackgroundScanCancel(after: grace)
         }
     }
 
-    /// Arm the `.inactive` scan cancellation instead of running it now.
-    ///
-    /// A Control Center pull, an incoming call, a Face ID prompt and every
-    /// return from the background all raise `.inactive`. Cancelling there costs
-    /// the preflight, the login and the directory walk already done, and the
-    /// checkpoint carries no automatic-resume failure, so the restart is
-    /// immediate — pure churn. The window deliberately leaves scan library
-    /// mutations running for up to `inactiveCancelDebounce` inside
-    /// `beginSceneTransitionQuiescence()`; that only defers the portable
-    /// snapshot write, and iOS always delivers `.background` before suspending,
-    /// where `sceneTransitionPhaseChanged(.background)` closes the window.
-    private func scheduleSceneTransitionScanCancel() {
-        // The deferred foreground retry is a timer, not a scan. Drop it now so
-        // it cannot start fresh work inside the debounce window.
-        deferredForegroundResumeTask?.cancel()
-        deferredForegroundResumeTask = nil
-        guard !activeTasks.isEmpty else { return }
+    private static var backgroundSecondsRemaining: TimeInterval {
+        #if os(iOS)
+        UIApplication.shared.backgroundTimeRemaining
+        #else
+        .infinity
+        #endif
+    }
+
+    /// 离开前台时正在放歌: 扫描不取消, 当场换到后台播放的节奏(放掉 UIKit 断言、降优先级、放宽提交间隔)。
+    /// 检查点照样立刻落盘; 之后歌停了, `setBackgroundPlaybackActive(false)` 重新拿断言, 到期时落检查点并取消。
+    private func keepScansRunningForBackgroundPlayback() {
         deferredSceneTransitionCancelTask?.cancel()
+        deferredSceneTransitionCancelTask = nil
+        guard !activeTasks.isEmpty else { return }
+        #if os(iOS)
+        setBackgroundPlaybackActive(true)
+        #endif
+        persistCheckpoints(force: true)
+        coalescingSourceStore?.flushCoalescedPersist()
+        plog("📂 Scene left the foreground during playback — keeping \(activeTasks.count) scan(s) running")
+    }
+
+    /// 不放歌时进了后台: 扫描靠开扫时拿的后台断言再跑一会儿, 切出去回个消息不会打断它; 到点仍在后台
+    /// 才取消(余下的后台时间够落检查点)。中途开始放歌就交给后台播放的节奏。
+    private func scheduleBackgroundScanCancel(after grace: TimeInterval) {
+        deferredSceneTransitionCancelTask?.cancel()
+        deferredSceneTransitionCancelTask = nil
+        guard !activeTasks.isEmpty else { return }
+        persistCheckpoints(force: true)
+        coalescingSourceStore?.flushCoalescedPersist()
+        plog("📂 Scene left the foreground — keeping \(activeTasks.count) scan(s) running for \(Int(grace))s")
         deferredSceneTransitionCancelTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(
-                for: .seconds(SceneTransitionScanQuiescePolicy.inactiveCancelDebounce)
-            )
+            try? await Task.sleep(for: .seconds(grace))
             guard !Task.isCancelled, let self else { return }
             self.deferredSceneTransitionCancelTask = nil
-            guard SceneTransitionScanQuiescePolicy
-                .cancelDisposition(nextPhaseWithinDebounce: nil) == .cancelNow else { return }
+            #if os(iOS)
+            guard !self.backgroundPlaybackProfileActive,
+                  UIApplication.shared.applicationState == .background else { return }
+            #endif
             self.cancelAllActiveScans()
         }
     }
 
-    /// The scene came back to the foreground inside the debounce window: the
-    /// app never really left, so the scans keep running.
+    /// The scene came back to the foreground before the background grace ran
+    /// out: the scans keep running.
     private func abortSceneTransitionScanCancel() {
         guard deferredSceneTransitionCancelTask != nil else { return }
         deferredSceneTransitionCancelTask?.cancel()

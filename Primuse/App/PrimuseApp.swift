@@ -2261,13 +2261,11 @@ struct PrimuseApp: App {
                         scraperService.pauseForSceneTransition()
                         scanService.pauseFolderTopologyRebuildScheduling()
                         // Control Center, an incoming call, a Face ID prompt and
-                        // every return from the background all raise `.inactive`.
-                        // Arm the scan cancellation instead of running it: it
-                        // fires on the real `.background` below, and `.active`
-                        // disarms it. Every other quiesce call above is
-                        // unchanged. Backfill takes the same transition through
-                        // its own policy — a cancelled worker throws away the
-                        // bytes of every read that finished just before the flip.
+                        // every return from the background all raise `.inactive`;
+                        // scans keep running and only the real `.background` below
+                        // decides. Backfill takes the same transition through its
+                        // own policy — a cancelled worker throws away the bytes of
+                        // every read that finished just before the flip.
                         scanService.sceneTransitionPhaseChanged(.inactive)
                         metadataBackfill.applySceneTransition(
                             phase: .inactive,
@@ -2306,13 +2304,10 @@ struct PrimuseApp: App {
                         // unwind is covered too. macOS keeps coalescing: a
                         // hidden Mac app keeps running and is never suspended.
                         sourcesStore.setSceneBackgrounded(true)
-                        // The scene really is leaving: close the `.inactive`
-                        // debounce window synchronously, before anything
-                        // suspension-related, so every checkpoint and the
-                        // coalesced source counters are durable by the time iOS
-                        // can suspend us. This is exactly the cancellation
-                        // `.inactive` used to run unconditionally.
-                        scanService.sceneTransitionPhaseChanged(.background)
+                        // The scene really is leaving: scans keep running under
+                        // background audio, otherwise for a short grace before
+                        // they are cancelled with their checkpoints written.
+                        scanService.sceneTransitionPhaseChanged(.background, isBackgroundPlaybackActive: playerService.isPlaybackActive && !playerService.isAppleMusicMode)
                         metadataBackfill.applySceneTransition(
                             phase: .background,
                             isPlaybackActive: playerService.isPlaybackActive

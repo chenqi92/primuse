@@ -10,21 +10,29 @@ public enum ScenePhaseKind: Sendable, Equatable {
 
 /// 场景切换时扫描的静默策略。
 ///
-/// iOS 在控制中心下拉、来电横幅、Face ID 弹窗这些临时遮挡上也会先发一个
-/// `.inactive`, 紧接着又回到 `.active`; 真正进入后台才会继续发 `.background`。
-/// 在 `.inactive` 上立刻取消扫描, 这类"闪一下"就会白白丢掉预检、登录与已经
-/// 走过的目录, 回到前台后再从检查点重来一遍。
+/// 控制中心、通知中心、来电横幅、Face ID 弹窗和多任务界面都只让场景停在
+/// `.inactive`, 进程照常在跑; iOS 挂起之前一定先发 `.background`。所以只有
+/// `.background` 才决定扫描的去留。以前 `.inactive` 超过 0.6 秒就取消, 瞄一眼
+/// 控制中心就让不能续扫的整库扫描从头再来, 每次还要重新整源读一遍起步索引。
 public enum SceneTransitionScanQuiescePolicy {
     public enum CancelDisposition: Sendable, Equatable {
-        /// 防抖窗口内又回到前台: 扫描原样继续, 不取消。
+        /// 扫描原样继续。
         case skip
-        /// 真的进入后台, 或者窗口到期仍未回到前台: 现在取消。
+        /// 现在取消, 检查点当场落盘。
         case cancelNow
+        /// 离开前台时 App 自己在放歌: 后台音频让进程一直活着, 扫描改用后台播放的
+        /// 节奏接着跑。取消再续扫要把预检、登录、整源起步索引重来一遍, 只换来发热。
+        case keepRunningForPlayback
+        /// 不放歌: 靠扫描自己的后台断言再跑这么久; 很快回到前台就不打断,
+        /// 到点仍在后台才取消, 并留出落检查点的时间。
+        case cancelAfterGrace(TimeInterval)
     }
 
-    /// `.inactive` 之后等多久才真正取消扫描。窗口要短于用户能察觉的中断,
-    /// 又要长到覆盖控制中心 / 通知中心的一次下拉上推。
-    public static let inactiveCancelDebounce: TimeInterval = 0.6
+    /// 不放歌时进后台还让扫描接着跑的最长时间。
+    public static let maximumBackgroundGrace: TimeInterval = 20
+
+    /// 宽限到点取消时留给检查点落盘、任务收尾的后台时间。
+    public static let checkpointWriteReserve: TimeInterval = 10
 
     /// 后台音频让 `UIApplication.backgroundTimeRemaining` 返回
     /// `.greatestFiniteMagnitude`。任何大得离谱的剩余时间都按"窗口无限"处理。
@@ -34,22 +42,33 @@ public enum SceneTransitionScanQuiescePolicy {
     /// 都装不下时, 恢复出来的只有开销, 没有进度。
     public static let estimatedPreflightSeconds: TimeInterval = 10
 
-    /// 防抖窗口内观察到的下一个相位决定这次取消要不要真的发生。
-    /// - Parameter nextPhaseWithinDebounce: 窗口内到达的下一个相位;
-    ///   `nil` 表示窗口到期都没有新相位。
-    public static func cancelDisposition(
-        nextPhaseWithinDebounce: ScenePhaseKind?
+    /// - Parameters:
+    ///   - phase: 刚到达的场景相位。
+    ///   - isBackgroundPlaybackActive: 这一刻 App 自己是否在放歌。
+    ///   - backgroundSecondsRemaining: `UIApplication.backgroundTimeRemaining`。
+    public static func disposition(
+        for phase: ScenePhaseKind,
+        isBackgroundPlaybackActive: Bool,
+        backgroundSecondsRemaining: TimeInterval
     ) -> CancelDisposition {
-        switch nextPhaseWithinDebounce {
-        case .active:
-            // 控制中心 / 来电 / Face ID: 场景从没真的离开前台。
+        switch phase {
+        case .active, .inactive:
             return .skip
         case .background:
-            // 挂起近在眼前, 检查点必须在这一刻就落地。
-            return .cancelNow
-        case .inactive, .none:
-            return .cancelNow
+            if isBackgroundPlaybackActive { return .keepRunningForPlayback }
+            let grace = backgroundGrace(secondsRemaining: backgroundSecondsRemaining)
+            return grace > 0 ? .cancelAfterGrace(grace) : .cancelNow
         }
+    }
+
+    /// 后台剩余时间里能让扫描接着跑多久: 扣掉落检查点的余量, 最多
+    /// `maximumBackgroundGrace`。剩余时间读不出有限值时按最长算 —— 真到了期限,
+    /// 扫描自己的后台断言到期回调照样落检查点并取消。
+    public static func backgroundGrace(secondsRemaining: TimeInterval) -> TimeInterval {
+        guard secondsRemaining.isFinite, secondsRemaining < unboundedBackgroundWindow else {
+            return maximumBackgroundGrace
+        }
+        return max(0, min(maximumBackgroundGrace, secondsRemaining - checkpointWriteReserve))
     }
 
     /// 后台窗口够不够把续扫跑出进度。
