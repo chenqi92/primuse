@@ -187,7 +187,9 @@ extension AudioPlayerService {
         )
     }
 
-    /// 优先接入 `AVAudioEngine` 实时 tap；若当前走系统媒体库本地曲目（`AVPlayer` / `MusicKit`），则接入时间同步旁路 PCM 频谱。
+    /// 自家音频图出声时接入 `AVAudioEngine` 实时 tap；当前走系统媒体库本地曲目（`AVPlayer` / `MusicKit`）时
+    /// 接入时间同步旁路 PCM 频谱。后一种情况里音频图可能还开着（上一首是自家播的），但那里只有静音，不挂它
+    /// （规则见 `RealtimeVisualizerFeedPolicy`）。
     func attachRealtimeVisualizer(
         _ visualizer: AudioVisualizerService,
         owner: UUID,
@@ -195,15 +197,22 @@ extension AudioPlayerService {
         feed: AudioVisualizerService.Feed = .spectrum,
         onAssetUnreadable: (@MainActor @Sendable (String?) -> Void)? = nil
     ) -> Bool {
-        if let engine = audioEngine.engineForVisualizer,
-           let tapNode = audioEngine.visualizerTapNode,
-           engine.isRunning {
+        let engine = audioEngine.engineForVisualizer
+        let assetURL = localVisualizerAssetURL
+        let source = RealtimeVisualizerFeedPolicy.source(
+            engineOwnsAudio: !isSystemMediaPlaybackActive && !isAppleMusicMode,
+            engineIsRunning: engine?.isRunning == true,
+            hasLocalAsset: assetURL != nil
+        )
+        if source == .engineTap,
+           let engine,
+           let tapNode = audioEngine.visualizerTapNode {
             visualizer.setPacing(pacing)
             if visualizer.acquire(owner: owner, engine: engine, on: tapNode, feed: feed) {
                 return true
             }
         }
-        if let assetURL = localVisualizerAssetURL {
+        if source == .assetFeed, let assetURL {
             visualizer.setPacing(pacing)
             let songID = currentSong?.id
             return visualizer.acquireAsset(
