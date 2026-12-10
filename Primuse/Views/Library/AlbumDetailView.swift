@@ -911,12 +911,13 @@ struct AlbumDetailView: View {
         .libraryDetailSection(tint: tint, cornerRadius: 20)
     }
 
-    /// 资料库里没有、按 Apple Music 目录补上的一首。点了照样从这首起整张接着播;
+    /// 资料库里没有、按 Apple Music 目录或服务器专辑补上的一首。点了照样从这首起整张接着播;
     /// 编辑标签、删除、加进歌单这些整理曲库的操作对它没有对象,所以只有播放,没有菜单。
-    /// 封面和字色压淡一档,再标上 Apple Music,一眼分得出哪几首还不在资料库里。
+    /// 封面和字色压淡一档,再标上出处(Apple Music 或那个音乐源),一眼分得出哪几首还不在资料库里。
     private func catalogTrackRow(_ song: Song, trackNumber: Int, largestTrackNumber: Int) -> some View {
         let style = songRowStyle
         let isCurrent = player.currentSong?.id == song.id
+        let origin = CatalogTrackOrigin.of(song, source: sourcesStore.source(id: song.sourceID))
         return HStack(spacing: style.artworkSpacing) {
             if showsTrackArtwork {
                 CachedArtworkView(
@@ -943,8 +944,10 @@ struct AlbumDetailView: View {
                 }
 
                 HStack(spacing: 4) {
-                    Image(systemName: "applelogo")
-                    Text(verbatim: "Apple Music")
+                    Image(systemName: origin.symbolName)
+                    if !origin.name.isEmpty {
+                        Text(verbatim: origin.name)
+                    }
                     if let artist = library.artistDisplayName(for: song) {
                         Text(verbatim: "·")
                         Text(verbatim: artist)
@@ -1406,7 +1409,7 @@ struct AlbumDetailView: View {
         }
     }
 
-    /// 资料库里没有、按 Apple Music 目录补上的那几首压淡一档,格式那一列换成 Apple Music 标记。
+    /// 资料库里没有、按 Apple Music 目录或服务器专辑补上的那几首压淡一档,格式那一列换成出处标记。
     private func macTrackRow(
         _ song: Song, index: Int, nextSongID: String?, ordinalWidth: CGFloat,
         rowWidth: CGFloat, rowHeight: CGFloat, columns: [MacSongsColumn],
@@ -1420,6 +1423,7 @@ struct AlbumDetailView: View {
             rowWidth: rowWidth, rowHeight: rowHeight,
             cells: MacSongTableRowCells(
                 song: song, isEmphasized: isCurrent, isCatalogOnly: catalogOnly,
+                catalogOrigin: catalogOnly ? CatalogTrackOrigin.of(song, source: source ?? sourcesStore.source(id: song.sourceID)) : nil,
                 showsArtwork: showsTrackArtwork, enablesMetadataLinks: tableLayout.enablesMetadataLinks,
                 isSelectionActive: selection.isActive, liked: !catalogOnly && library.isLiked(songID: song.id),
                 plays: playCount, artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,

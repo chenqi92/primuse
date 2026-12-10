@@ -475,6 +475,8 @@ struct MacSongTableRowCells: View, Equatable {
     let song: Song
     let isEmphasized: Bool
     var isCatalogOnly = false
+    /// 资料库外补上的行标在格式那一列的出处;没给时按 Apple Music 目录曲处理。
+    var catalogOrigin: CatalogTrackOrigin? = nil
     var showsArtwork = true
     var enablesMetadataLinks = false
     var isSelectionActive = false
@@ -547,15 +549,16 @@ struct MacSongTableRowCells: View, Equatable {
             )
         case .format:
             if isCatalogOnly {
+                let origin = catalogOrigin ?? .appleMusic
                 Label {
-                    Text(verbatim: "Apple Music")
+                    Text(verbatim: origin.name)
                 } icon: {
-                    Image(systemName: "applelogo")
+                    Image(systemName: origin.symbolName)
                 }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 11))
                 .foregroundStyle(PMColor.textFaint)
-                .pmScrollingHelp(Text(verbatim: "Apple Music"))
+                .pmScrollingHelp(Text(verbatim: origin.name))
             } else {
                 HStack(spacing: 5) {
                     PMFormatPill.forFormat(song.codecFormat.displayName)

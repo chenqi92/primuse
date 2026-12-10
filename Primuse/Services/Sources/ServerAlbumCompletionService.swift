@@ -27,6 +27,21 @@ enum CatalogAlbumNavigation {
     }
 }
 
+/// 专辑页里资料库外补上的那几首标明出处：Apple Music 目录补的标 Apple Music，
+/// 服务器整张补全的标那个音乐源自己的名字和图标。
+struct CatalogTrackOrigin: Equatable, Sendable {
+    let symbolName: String
+    let name: String
+
+    static let appleMusic = CatalogTrackOrigin(symbolName: "applelogo", name: "Apple Music")
+
+    static func of(_ song: Song, source: MusicSource?) -> CatalogTrackOrigin {
+        guard song.sourceID != AppleMusicLibraryService.systemSourceID else { return .appleMusic }
+        guard let source else { return CatalogTrackOrigin(symbolName: "server.rack", name: "") }
+        return CatalogTrackOrigin(symbolName: source.type.iconName, name: source.name)
+    }
+}
+
 enum ServerAlbumCompletionService {
     @MainActor
     static func catalogAlbum(
