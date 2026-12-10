@@ -19,6 +19,7 @@ final class EqualizerService {
         }
     }
     private var outputMode: AudioOutputMode
+    private var highFidelityDirectDSPAllowed = true
     var promptsOnHeadphoneChange = false {
         didSet {
             guard !suppressPersist else { return }
@@ -80,7 +81,14 @@ final class EqualizerService {
 }
 
 extension EqualizerService {
-    var calibrationAvailable: Bool { isEnabled && outputMode == .effects }
+    var calibrationAvailable: Bool {
+        isEnabled && !HighFidelityOutputPolicy.isEqualizerBypassed(
+            outputModeIsHighFidelity: outputMode == .highFidelity,
+            isDSDCarrier: audioEngine.usesDSDCarrier,
+            directProcessorFormatUnsupported: audioEngine.directProcessorFormatUnsupported,
+            highFidelityDirectDSPAllowed: highFidelityDirectDSPAllowed
+        )
+    }
 
     /// 均衡器页要说明「整体调低了多少 dB」时的正数;压得太少不值一提时为 nil。
     var headroomLoweredDB: Float? {
@@ -295,9 +303,10 @@ extension EqualizerService {
         if changed { reconcileCalibration(previousOutputKind: previousKind) }
     }
 
-    func setCalibrationOutputMode(_ mode: AudioOutputMode) {
-        guard mode != outputMode else { return }
+    func setCalibrationOutputMode(_ mode: AudioOutputMode, highFidelityDirectDSPAllowed: Bool = true) {
+        guard mode != outputMode || highFidelityDirectDSPAllowed != self.highFidelityDirectDSPAllowed else { return }
         outputMode = mode
+        self.highFidelityDirectDSPAllowed = highFidelityDirectDSPAllowed
         reconcileCalibration()
     }
 

@@ -215,5 +215,44 @@ struct ParametricEQTests {
         }
         #expect(abs(previous - Float(0.25 * pow(10, -6.0 / 20))) < 1e-6)
     }
+
+    @Test func programGainScalesImmediatelyOnStartRampsSmoothlyAndCombinesWithEQ() {
+        let mailbox = EQRenderMailbox()
+        mailbox.publish(.flat)
+        mailbox.setProgramGain(0.5)
+        let renderer = EQRealtimeProcessor(mailbox: mailbox, sampleRate: 48_000, channels: 2)
+        renderer.beginBlock()
+        #expect(abs(renderer.process(0.8, channel: 0) - 0.4) < 1e-6)
+        #expect(abs(renderer.process(-0.6, channel: 1) - (-0.3)) < 1e-6)
+        renderer.endFrame()
+
+        // Mid-stream gain change ramps smoothly without steps and settles cleanly.
+        mailbox.setProgramGain(1.5)
+        var previous: Float = 0.4
+        for frame in 0..<2_048 {
+            if frame % 64 == 0 { renderer.beginBlock() }
+            let y = renderer.process(0.5, channel: 0)
+            _ = renderer.process(0.5, channel: 1)
+            renderer.endFrame()
+            if frame > 0 {
+                #expect(abs(y - previous) < 0.01)
+            }
+            previous = y
+        }
+        #expect(abs(previous - 0.75) < 1e-6)
+
+        // Reset snaps to the latest programGain without carrying stale ramp state.
+        mailbox.setProgramGain(0.25)
+        mailbox.requestReset()
+        renderer.beginBlock()
+        #expect(abs(renderer.process(1.0, channel: 0) - 0.25) < 1e-6)
+        renderer.endFrame()
+
+        // Non-finite and negative inputs are sanitized safely.
+        mailbox.setProgramGain(.nan)
+        #expect(mailbox.programGain == 1.0)
+        mailbox.setProgramGain(-2.0)
+        #expect(mailbox.programGain == 0.0)
+    }
     #endif
 }

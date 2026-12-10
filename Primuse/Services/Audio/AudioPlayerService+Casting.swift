@@ -1318,12 +1318,13 @@ extension AudioPlayerService {
                 } else {
                     activeDecoderKind = resolvedDecoderKind
                 }
-                activeDSDPlaybackMode = try await configureOutputPipeline(
+                let dsdMode = try await configureOutputPipeline(
                     for: song,
                     url: url,
                     expectedPlayID: id,
                     reacquiringLocalRouteFocus: reacquiringLocalRouteFocus
                 )
+                activeDSDPlaybackMode = dsdMode
                 guard !Task.isCancelled, playID == id else { return }
                 applySpatialAudioSettings()
                 applyPlaybackRate()
@@ -1341,7 +1342,8 @@ extension AudioPlayerService {
                 try startOutputEngine(dsdMode: activeDSDPlaybackMode)
 
                 let settings = playbackSettings.snapshot()
-                if shouldApplyReplayGain(settings) {
+                if shouldApplyReplayGain(settings, isDSDCarrier: dsdMode == .dop,
+                                         directProcessorFormatUnsupported: audioEngine.directProcessorFormatUnsupported) {
                     await applyReplayGain(
                         for: song,
                         url: url,
@@ -3094,13 +3096,4 @@ extension Notification.Name {
 
 enum PrimuseUserPlaybackStart {
     static let musicVideoKey = "musicVideo"
-}
-
-/// 队列列表这一次要画的内容(`AudioPlayerService.queueList(historyLimit:)`)。`rowsBeforeCurrent` 是排在
-/// 正在播放前面、画出来的那一段,一共多少首在 `layout.playedCount`;`upcoming` 是接下来(分段时含下一轮)。
-struct QueueListContent {
-    let order: QueueListOrder
-    let rowsBeforeCurrent: [QueuePresentationEntry]
-    let upcoming: [QueuePresentationEntry]
-    let layout: QueueHistoryLayout
 }

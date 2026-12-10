@@ -611,7 +611,11 @@ extension AudioPlayerService {
             ) else { return }
 
             let startupSettings = playbackSettings.snapshot()
-            let replayGainResolution: Task<ReplayGainValues, Never>? = shouldApplyReplayGain(startupSettings)
+            let replayGainResolution: Task<ReplayGainValues, Never>? = shouldApplyReplayGain(
+                startupSettings,
+                isDSDCarrier: false,
+                directProcessorFormatUnsupported: false
+            )
                 ? Task { [nextSong, nextURL] in
                     await self.resolveReplayGainValues(
                         for: nextSong,
@@ -663,7 +667,7 @@ extension AudioPlayerService {
             ) else { return }
             let commitSettings = playbackSettings.snapshot()
             var incomingReplayGain = ReplayGainValues()
-            if shouldApplyReplayGain(commitSettings) {
+            if shouldApplyReplayGain(commitSettings, isDSDCarrier: false, directProcessorFormatUnsupported: false) {
                 if let replayGainResolution {
                     incomingReplayGain = await replayGainResolution.value
                 } else {

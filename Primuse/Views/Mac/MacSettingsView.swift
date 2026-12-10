@@ -3009,6 +3009,7 @@ private struct MacSTPlaybackView: View {
     // 接真 Store, 拖滑块/切 toggle 会立即写回 PlaybackSettingsStore 并 persist。
     @Environment(PlaybackSettingsStore.self) private var store
     @Environment(SourceManager.self) private var sourceManager
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var highFidelityConfirmShown = false
     /// 串烧开始前的流量提醒里选「不再提醒」写的就是这个键。
     @AppStorage(MedleyDataUsagePolicy.promptDisabledKey) private var medleyDataPromptDisabled = false
@@ -3025,18 +3026,6 @@ private struct MacSTPlaybackView: View {
                 else { store.outputMode = newValue }
             }
         )
-    }
-
-    /// 独占这一行的说明：没开高保真直通时说前提，开着却没拿到独占时说原因。
-    private var exclusiveOutputHint: String {
-        guard store.outputMode == .highFidelity else {
-            return Lz("Requires High-Fidelity Direct output mode")
-        }
-        if store.exclusiveOutputEnabled,
-           let reason = AppServices.shared.playerService.audioEngine.exclusiveOutputStatus.fallbackDescription {
-            return reason
-        }
-        return Lz("While playing, other apps and alerts can't use the device and its bit depth follows each song; released when paused")
     }
 
     var body: some View {
@@ -3070,12 +3059,17 @@ private struct MacSTPlaybackView: View {
         MacSTSection(Lz("Audio Output")) {
             MacSTGroup {
                 MacSTRow(Lz("Output Mode"), hint: isHighFidelity
-                    ? Lz("Direct output · Unity gain · DSP bypass")
-                    : Lz("EQ · Spatial · ReplayGain · Crossfade"), divider: false) {
+                    ? (player?.highFidelityDirectStatusNotice ?? String(localized: "output_mode_high_fidelity_short_hint"))
+                    : Lz("EQ · Spatial · ReplayGain · Crossfade"), hintLineLimit: 3, divider: false) {
                     MacSTPicker(selection: outputModeSelection,
                                 options: AudioOutputMode.allCases.map { ($0, $0.displayName) }, width: 180)
                 }
                 .settingsAnchor("playback.outputMode")
+                if player?.needsHighFidelityDirectDSPOptIn == true {
+                    MacSTRow(String(localized: "output_mode_high_fidelity_dsp_optin_action")) {
+                        Button(String(localized: "enable")) { store.confirmHighFidelityDirectDSP() }.buttonStyle(.borderedProminent).controlSize(.small)
+                    }
+                }
                 MacSTRow(Lz("DSD Playback"), hint: Lz("DoP requires a compatible USB DAC")) {
                     MacSTPicker(selection: $s.dsdPlaybackMode,
                                 options: DSDPlaybackMode.allCases.map { ($0, $0.displayName) }, width: 180)
@@ -3089,16 +3083,12 @@ private struct MacSTPlaybackView: View {
                 }
                 .settingsAnchor("playback.matchSampleRate")
                 .disabled(isHighFidelity)
-                MacSTRow(Lz("Exclusive Output Device"), hint: exclusiveOutputHint) {
-                    MacSTToggle(isOn: $s.exclusiveOutputEnabled)
-                }
-                .settingsAnchor("playback.exclusiveOutput")
-                .disabled(!isHighFidelity)
+                MacExclusiveOutputSettingsRows()
             }
         }
         .alert("output_mode_high_fidelity_confirm_title", isPresented: $highFidelityConfirmShown) {
             Button("cancel", role: .cancel) {}
-            Button("enable") { store.outputMode = .highFidelity }
+            Button("enable") { store.outputMode = .highFidelity; store.confirmHighFidelityDirectDSP() }
         } message: {
             Text(verbatim: AudioOutputMode.highFidelityExplanation)
         }
@@ -3180,11 +3170,10 @@ private struct MacSTPlaybackView: View {
                 }
                 .settingsAnchor("playback.spatialAudio")
                 .disabled(isHighFidelity)
-                MacSTRow(String(localized: "replay_gain")) {
+                MacSTRow(String(localized: "replay_gain"), hint: s.replayGainEnabled ? player?.directProcessingBypassNotice : nil, hintLineLimit: 3) {
                     MacSTToggle(isOn: $s.replayGainEnabled.pmAnimated()).accessibilityHint(Text(verbatim: Lz("Automatic Volume Balancing")))
                 }
                 .settingsAnchor("playback.replayGain")
-                .disabled(isHighFidelity)
                 if s.replayGainEnabled {
                     MacSTRow(Lz("RG Mode")) {
                         MacSTPicker(selection: $s.replayGainMode, options: ReplayGainMode.allCases.map { ($0, $0.displayName) }, width: 160)
@@ -3195,7 +3184,6 @@ private struct MacSTPlaybackView: View {
                             .frame(width: 160).accessibilityLabel(Text("rg_preamp"))
                         Text(String(format: "%+.1f dB", s.replayGainPreampDB)).monospacedDigit().frame(width: 72, alignment: .trailing)
                     }
-                    .disabled(isHighFidelity)
                 }
                 MacSTRow(String(localized: "streaming_quality_wifi"), hint: String(localized: "streaming_quality_desc")) {
                     MacSTPicker(selection: $s.wifiStreamQuality, options: StreamQualityPreference.allCases.map { ($0, $0.displayName) }, width: 160)
@@ -3449,6 +3437,7 @@ private struct MacSTPlaybackView: View {
 
 private struct MacSTEqualizerView: View {
     @Environment(EqualizerService.self) private var eq
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var presetNameDraft = ""
     @State private var isNamingNewPreset = false
     @State private var renamingPreset: EQPreset?
@@ -3477,7 +3466,7 @@ private struct MacSTEqualizerView: View {
 
         MacSTSection(String(localized: "equalizer")) {
             MacSTGroup {
-                MacSTRow(Lz("Enable EQ"), divider: false) {
+                MacSTRow(Lz("Enable EQ"), hint: eq.isEnabled ? player?.directProcessingBypassNotice : nil, hintLineLimit: 3, divider: false) {
                     MacSTToggle(isOn: $eq.isEnabled)
                 }
                 .settingsAnchor("equalizer.enabled")

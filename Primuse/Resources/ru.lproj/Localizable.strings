@@ -1108,9 +1108,21 @@
 "Control item by item which data goes through iCloud" = "Поэлементный контроль над тем, какие данные проходят через iCloud.";
 "Lyrics Write-Back" = "Запись текста в источник";
 "Unknown halls of heaven" = "Неизвестные небесные залы";
-"output_mode_high_fidelity_desc" = "Кратчайший путь сигнала: обходит эквалайзер, динамику, реверберацию, пространственное аудио, ReplayGain, изменение скорости и кроссфейд; частота дискретизации подстраивается автоматически. Громкость по-прежнему регулируется, кроме прямого вывода DSD.";
+"output_mode_high_fidelity_desc" = "Кратчайший путь сигнала: обходит динамику, реверберацию, пространственное аудио, изменение скорости и кроссфейд, автоматически согласуя частоту дискретизации. 64-битный эквалайзер, ReplayGain и громкость остаются доступны, кроме прямого вывода DSD (DoP).";
 "output_mode_high_fidelity_confirm_title" = "Включить прямое воспроизведение высокой точности?";
 "output_mode_high_fidelity_hardware_note" = "Этот режим имеет смысл в основном с внешним ЦАП или усилителем для наушников. По Bluetooth и через встроенные динамики звук всё равно обрабатывается повторно, поэтому разница почти не слышна.";
+"output_mode_high_fidelity_eq_rg_active_notice" = "Включены 64-битный эквалайзер и ReplayGain; вывод больше не является побитовым (bit-perfect).";
+"output_mode_high_fidelity_eq_active_notice" = "Включён 64-битный эквалайзер; вывод больше не является побитовым (bit-perfect).";
+"output_mode_high_fidelity_rg_active_notice" = "Включён ReplayGain; вывод больше не является побитовым (bit-perfect).";
+"output_mode_high_fidelity_dsp_unsupported_format" = "Текущий формат вывода не поддерживает 64-битный эквалайзер и ReplayGain; используется прямой побитовый вывод.";
+"output_mode_dop_dsp_bypass_notice" = "Отключено при прямом воспроизведении DSD (DoP) для сохранения побитового потока.";
+"output_mode_high_fidelity_short_hint" = "Прямой выход · 64-битный EQ и ReplayGain · Авточастота";
+"output_mode_high_fidelity_dsp_optin_notice" = "После обновления 64-битный EQ и ReplayGain остаются выключенными в режиме высокой точности для сохранения bit-perfect вывода. Включите их здесь при желании.";
+"output_mode_high_fidelity_dsp_optin_action" = "Включить 64-битный EQ и ReplayGain";
+"exclusive_output_effects_optin_notice" = "После обновления монопольный вывод остаётся ограничен режимом высокой точности, чтобы режим эффектов не захватывал устройство автоматически.";
+"exclusive_output_effects_optin_action" = "Разрешить монопольный вывод в режиме эффектов";
+"exclusive_output_modes_hint" = "При включении устройство резервируется и в режиме прямого вывода высокой точности, и в режиме эффектов. Primuse выбирает разрядность при воспроизведении, а на паузе освобождает устройство для других приложений и уведомлений.";
+"now_playing_exclusive_output_active" = "Монопольный вывод активен";
 "metadata_status_state_source_unavailable" = "Источник недоступен";
 "ai_primuse_relay_diagnostic_credential_detail" = "Не удалось прочитать или сохранить учетные данные локального устройства. Primuse воссоздаст его в следующем тесте; подтвердите, что доступ к связке ключей доступен, если это продолжится.";
 "lyrics_editor_empty_live" = "Вводить во время прослушивания";
@@ -2360,7 +2372,6 @@
 "Previous" = "Назад";
 "encoding_fix_title" = "Кодировка текста";
 "Play Song" = "Воспроизвести песню";
-"Direct output · Unity gain · DSP bypass" = "Прямой выход · Единичный коэффициент · Обход DSP";
 "ai_primuse_relay_test_not_run" = "Встроенный сервис не тестировался";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · Доверять самозаверяющим сертификатам только для этого домена.";
 "lyrics_transcription_status_ready" = "Готово";
@@ -6280,8 +6291,6 @@
 "podcast_remaining_under_minute" = "Осталось меньше минуты";
 
 "Exclusive Output Device" = "Монопольный доступ к устройству";
-"While playing, other apps and alerts can't use the device and its bit depth follows each song; released when paused" = "Во время воспроизведения другие приложения и звуки уведомлений не могут использовать устройство, а разрядность следует за треком; при паузе доступ освобождается";
-"Requires High-Fidelity Direct output mode" = "Требуется режим вывода «Прямое воспроизведение высокой точности»";
 "exclusive_output_active" = "Монопольно";
 "exclusive_output_shared" = "Без монопольного доступа";
 "exclusive_output_active_detail" = "Устройство используется монопольно";
@@ -6298,6 +6307,9 @@
 "eq_menu_high_fidelity_unavailable" = "Недоступно в режиме высокой точности";
 "eq_high_fidelity_alert_title" = "Эквалайзер не действует при прямом воспроизведении";
 "eq_high_fidelity_alert_message" = "Прямое воспроизведение высокой точности передаёт звук на устройство вывода без изменений, минуя эквалайзер. Чтобы пользоваться эквалайзером, переключитесь на вывод с эффектами.";
+"eq_dop_bypass_title" = "Эквалайзер не действует при прямом выводе DSD (DoP)";
+"eq_dop_bypass_message" = "Прямой вывод DSD (DoP) передаёт 1-битный поток на ЦАП без изменений, минуя эквалайзер. Чтобы пользоваться эквалайзером, переключитесь на DSD в PCM или вывод с эффектами.";
+"eq_direct_unsupported_format_title" = "Эквалайзер обойдён для текущего формата";
 "eq_use_effects_output" = "Переключиться на вывод с эффектами";
 
 // MARK: - Listening recap (听歌回顾)

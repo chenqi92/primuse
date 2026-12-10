@@ -53,7 +53,7 @@ final class AudioEngineGraphRegistry: @unchecked Sendable {
 extension AudioEngine {
     /// 判断当前直通图是否可挂载单级 64-bit 高频柔化节点。
     ///
-    /// 关闭（`.off`）或 DoP DSD 原码载波时绝不挂载，保持 `playerNode → outputNode` 纯净直连。
+    /// 关闭柔化时保留原有 PCM 信号链。DoP 载波始终绕过均衡器和柔化节点。
     func canInsertDirectToneNode(
         outputMode: AudioOutputMode,
         isDSDCarrier: Bool,
@@ -67,27 +67,25 @@ extension AudioEngine {
         guard let candidate = format ?? engine?.outputNode.inputFormat(forBus: 0) else {
             return true
         }
-        return candidate.commonFormat == .pcmFormatFloat32
-            && !candidate.isInterleaved
-            && candidate.channelCount > 0
-            && candidate.channelCount <= 8
+        return Self.canAttachDirectProcessor(for: candidate)
             && candidate.sampleRate > DLNAReceiverTrebleRollOff.shelfFrequencyHz * 2.02
     }
 
-    func connectDirectOutputWithToneFilter(
-        _ eng: AVAudioEngine,
-        player: AVAudioPlayerNode,
-        format: AVAudioFormat
-    ) throws {
+    func attachDirectToneFilterIfNeeded(
+        to source: AVAudioNode,
+        format: AVAudioFormat,
+        in eng: AVAudioEngine
+    ) throws -> AVAudioNode {
+        guard canInsertDirectToneNode(outputMode: outputMode, isDSDCarrier: usesDSDCarrier, format: format) else { return source }
         let toneNode = ParametricEqualizerUnit.makeNode()
         eng.attach(toneNode)
         if let unit = toneNode.auAudioUnit as? ParametricEqualizerUnit {
             unit.mailbox.publish(directTrebleRollOff.renderConfiguration(sampleRate: format.sampleRate))
         }
-        try Self.connect(player, to: toneNode, format: format, in: eng)
-        try Self.connect(toneNode, to: eng.outputNode, format: format, in: eng)
-        self.directToneNode = toneNode
-        self.appliedDirectToneActive = true
+        try Self.connect(source, to: toneNode, format: format, in: eng)
+        directToneNode = toneNode
+        appliedDirectToneActive = true
+        return toneNode
     }
 
     func publishDirectToneConfiguration() {

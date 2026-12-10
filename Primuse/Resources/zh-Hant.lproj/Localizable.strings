@@ -2766,9 +2766,21 @@
 "audio_output_mode" = "輸出模式";
 "output_mode_high_fidelity" = "高傳真直通";
 "output_mode_effects" = "音效處理";
-"output_mode_high_fidelity_desc" = "使用最短訊號路徑，略過等化器、動態處理、殘響、空間音訊、ReplayGain、變速與淡入淡出，並自動匹配取樣率。音量仍可調整，DSD 直通時除外。";
+"output_mode_high_fidelity_desc" = "使用最短訊號路徑，略過動態處理、殘響、空間音訊、變速與淡入淡出，並自動比對取樣率。64 位元等化器、回放增益與音量仍可使用，DSD（DoP）直通時除外。";
 "output_mode_high_fidelity_confirm_title" = "開啟高傳真直通？";
 "output_mode_high_fidelity_hardware_note" = "這個模式主要對外接 DAC、耳機擴大機有意義。使用藍牙耳機或內建揚聲器時，音訊還會再經過處理，基本上聽不出差別。";
+"output_mode_high_fidelity_eq_rg_active_notice" = "已啟用 64 位元等化器與回放增益，目前輸出不再是位元完美直通。";
+"output_mode_high_fidelity_eq_active_notice" = "已啟用 64 位元等化器，目前輸出不再是位元完美直通。";
+"output_mode_high_fidelity_rg_active_notice" = "已啟用回放增益，目前輸出不再是位元完美直通。";
+"output_mode_high_fidelity_dsp_unsupported_format" = "目前輸出格式不支援 64 位元等化器與回放增益，已改回位元完美直通播放。";
+"output_mode_dop_dsp_bypass_notice" = "DSD 直通（DoP）播放期間已旁通，以維持串流位元完美。";
+"output_mode_high_fidelity_short_hint" = "直通輸出 · 支援 64 位元等化器與回放增益 · 自動比對取樣率";
+"output_mode_high_fidelity_dsp_optin_notice" = "升級後高保真直通預設維持純直通狀態，不會自動啟用 64 位元等化器或播放增益；需要時可在此手動開啟。";
+"output_mode_high_fidelity_dsp_optin_action" = "在高保真直通中啟用 64 位元 EQ 與播放增益";
+"exclusive_output_effects_optin_notice" = "升級後獨佔輸出預設仍僅在高保真直通下生效，避免音效模式下自動獨佔輸出裝置；需要時可手動開啟。";
+"exclusive_output_effects_optin_action" = "允許在音效模式下使用獨佔輸出";
+"exclusive_output_modes_hint" = "開啟後，高傳真直通和音效兩種模式都會獨占裝置。猿音會在播放時選擇位元深度，暫停後其他 App 和提示音即可使用裝置。";
+"now_playing_exclusive_output_active" = "獨佔輸出已生效";
 "output_mode_effects_desc" = "使用完整處理鏈，支援等化器、動態處理、殘響、空間音訊、ReplayGain、變速、淡入淡出、App 音量與視覺化。";
 "volume_high_fidelity_system_hint" = "高傳真直通使用單位增益，請使用系統音量調整。";
 "volume_output_device_hint" = "調整輸出裝置音量，直通訊號維持逐位元精確。";
@@ -4209,7 +4221,6 @@
 // macOS settings and shared labels
 "Audio Output" = "音訊輸出";
 "Output Mode" = "輸出模式";
-"Direct output · Unity gain · DSP bypass" = "直接輸出 · 單位增益 · 略過 DSP";
 "EQ · Spatial · ReplayGain · Crossfade" = "等化器 · 空間音訊 · 回放增益 · 淡入淡出";
 "DSD Playback" = "DSD 播放";
 "DoP requires a compatible USB DAC" = "DoP 需要相容的 USB DAC";
@@ -6351,8 +6362,6 @@
 "podcast_remaining_under_minute" = "剩餘不到 1 分鐘";
 
 "Exclusive Output Device" = "獨佔輸出裝置";
-"While playing, other apps and alerts can't use the device and its bit depth follows each song; released when paused" = "播放時其他 App 和提示音無法使用這台裝置，位元深度跟隨歌曲；暫停後釋放";
-"Requires High-Fidelity Direct output mode" = "需先把輸出模式設為高傳真直通";
 "exclusive_output_active" = "獨佔";
 "exclusive_output_shared" = "未能獨佔";
 "exclusive_output_active_detail" = "正在獨佔這台裝置";
@@ -6369,6 +6378,9 @@
 "eq_menu_high_fidelity_unavailable" = "高傳真直通時無法使用";
 "eq_high_fidelity_alert_title" = "高傳真直通時等化器不會生效";
 "eq_high_fidelity_alert_message" = "高傳真直通會把音訊原樣送到輸出裝置，不經過等化器。切換到音效輸出後就能使用等化器。";
+"eq_dop_bypass_title" = "DSD 直通（DoP）時等化器不會生效";
+"eq_dop_bypass_message" = "DSD 直通（DoP）會把 1-bit 碼流原樣送到解碼器，不經過等化器。切換到 DSD 轉 PCM 或音效輸出後即可使用等化器。";
+"eq_direct_unsupported_format_title" = "目前格式已旁路等化器";
 "eq_use_effects_output" = "切換到音效輸出";
 
 // MARK: - Listening recap (听歌回顾)

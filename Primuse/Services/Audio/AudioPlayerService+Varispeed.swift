@@ -185,23 +185,44 @@ extension AudioPlayerService {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.reconcileAirPlaySampleBufferBackend()
+                if !self.reconcileAirPlaySampleBufferBackend() {
+                    self.reconcileDirectProcessorForEqualizerToggle()
+                }
                 self.observeAirPlayBufferedCompatibility()
             }
         }
     }
 
-    func reconcileAirPlaySampleBufferBackend() {
+    @discardableResult
+    func reconcileAirPlaySampleBufferBackend() -> Bool {
         guard canRebuildOutputPipelineForSettingsChange,
               !isAppleMusicMode,
               !isCastingMode,
               !isLiveRadio,
-              let song = currentSong else { return }
+              let song = currentSong else { return false }
         let desired = shouldUseAirPlaySampleBufferBackend(for: song)
-        guard audioEngine.usesAirPlaySampleBufferBackend != desired else { return }
+        guard audioEngine.usesAirPlaySampleBufferBackend != desired else { return false }
         syncPlaybackProgressFromEngine()
         plog("📡 AirPlay backend switch: sampleBuffer=\(audioEngine.usesAirPlaySampleBufferBackend) → \(desired) at \(String(format: "%.2fs", currentTime))")
         seek(to: currentTime, startPlaying: isPlaying, isRecovery: true)
+        return true
+    }
+
+    func reconcileDirectProcessorForEqualizerToggle() {
+        guard canRebuildOutputPipelineForSettingsChange,
+              !isAppleMusicMode,
+              !isCastingMode,
+              !isLiveRadio,
+              audioEngine.outputMode == .highFidelity,
+              !audioEngine.usesDSDCarrier,
+              !audioEngine.usesAirPlaySampleBufferBackend else { return }
+        let desired = shouldIncludeDirectProcessor(
+            graphMode: .highFidelity,
+            settings: playbackSettings.snapshot()
+        )
+        guard audioEngine.directProcessorRequested != desired else { return }
+        syncPlaybackProgressFromEngine()
+        seek(to: currentTime, startPlaying: isPlaying)
     }
 
     func reconcileAirPlaySampleBufferBackendForRouteChange() {

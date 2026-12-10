@@ -277,7 +277,8 @@ extension AudioPlayerService {
                 _ = AudioSessionManager.shared.activatePlaybackSession()
                 try self.audioEngine.configure(
                     outputMode: settings.outputMode,
-                    directSourceFormat: nil
+                    directSourceFormat: nil,
+                    isDSDCarrier: false
                 )
                 self.audioEngine.applyPlaybackRate(1)
                 // 直播流保持原声, 歌曲的升降调不带过来。

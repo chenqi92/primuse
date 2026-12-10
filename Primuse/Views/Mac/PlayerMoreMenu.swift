@@ -975,7 +975,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             parts.append(String(localized: "sing_along_title"))
         }
         if !player.isAppleMusicMode, player.castingRenderer == nil,
-           player.outputMode(for: player.currentSong) != .highFidelity,
+           !player.isEqualizerBypassedByOutput,
            player.equalizerService.menuSelectionID != EqualizerService.menuOffID {
             parts.append(player.equalizerService.menuSelectionTitle)
         }
@@ -1272,11 +1272,11 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
 
     /// 均衡器 —— 悬停侧边展开预设面板,行尾带着当前值。高保真直通下整行画灰、写明原因,悬停仍可查看说明。
     private var equalizerRow: some View {
-        let isBypassed = player.outputMode(for: player.currentSong) == .highFidelity
+        let isBypassed = player.isEqualizerBypassedByOutput
         return submenuRow(
             id: "equalizer", symbol: "slider.vertical.3", title: "equalizer",
             value: player.equalizerService.menuSelectionTitle,
-            unavailableReason: isBypassed ? String(localized: "eq_menu_high_fidelity_unavailable") : nil
+            unavailableReason: isBypassed ? (player.directProcessingBypassTitle ?? String(localized: "eq_high_fidelity_alert_title")) : nil
         ) {
             MacEqualizerMenuPanel(
                 player: player,

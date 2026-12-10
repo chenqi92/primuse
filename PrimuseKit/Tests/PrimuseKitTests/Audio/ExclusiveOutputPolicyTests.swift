@@ -58,6 +58,22 @@ struct ExclusiveOutputPolicyTests {
         #expect(PhysicalOutputBitDepthPolicy.targetBitDepth(sourceBitDepth: nil, carriesDSD: true) == 24)
     }
 
+    @Test("Processing headroom keeps 16-bit and lossy sources at 24-bit without truncating 32-bit sources")
+    func processingHeadroomBitDepth() {
+        #expect(PhysicalOutputBitDepthPolicy.targetBitDepth(
+            sourceBitDepth: 16, carriesDSD: false, preservesProcessingHeadroom: true
+        ) == 24)
+        #expect(PhysicalOutputBitDepthPolicy.targetBitDepth(
+            sourceBitDepth: nil, carriesDSD: false, preservesProcessingHeadroom: true
+        ) == 24)
+        #expect(PhysicalOutputBitDepthPolicy.targetBitDepth(
+            sourceBitDepth: 24, carriesDSD: false, preservesProcessingHeadroom: true
+        ) == 24)
+        #expect(PhysicalOutputBitDepthPolicy.targetBitDepth(
+            sourceBitDepth: 32, carriesDSD: false, preservesProcessingHeadroom: true
+        ) == 32)
+    }
+
     private static func pcm(
         _ bits: Int,
         channels: Int = 2,
