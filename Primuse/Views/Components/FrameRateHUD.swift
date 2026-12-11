@@ -23,9 +23,14 @@ enum FrameRateHUDWindow {
         }
     }
 
+    /// 只有 Xcode 构建与 TestFlight 有帧率浮层；正式版里开关就算留着也不挂。
+    static var isAvailable: Bool {
+        FrameRateHUDPolicy.isAvailable(channel: Bundle.main.distributionChannel)
+    }
+
     /// 按设置里的开关挂上或摘掉（设置页切开关时也叫）。
     static func refresh() {
-        let enabled = UserDefaults.standard.bool(forKey: FrameRateMonitor.enabledKey) || debugForced
+        let enabled = isAvailable && (UserDefaults.standard.bool(forKey: FrameRateMonitor.enabledKey) || debugForced)
         FrameRateMonitor.shared.setRunning(enabled)
         if enabled { attach() } else { detach() }
     }
@@ -121,11 +126,17 @@ private final class FrameRateHUDController: UIHostingController<FrameRateHUDView
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }
 }
 
-/// 「设置 › 诊断信息」里的开关。
+/// 「设置 › 诊断信息」里的开关（只在 Xcode 构建与 TestFlight 里有）。
 struct FrameRateHUDSettingsSection: View {
     @AppStorage(FrameRateMonitor.enabledKey) private var enabled = false
 
     var body: some View {
+        if FrameRateHUDWindow.isAvailable {
+            toggleSection
+        }
+    }
+
+    private var toggleSection: some View {
         Section {
             Toggle("fps_hud_toggle", isOn: $enabled)
                 .settingsAnchor("diagnostics.frameRateHUD")

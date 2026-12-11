@@ -43,3 +43,11 @@ public enum DiagnosticLogExportPolicy {
         channel != .appStore
     }
 }
+
+/// 帧率浮层对哪些渠道开放：和导出日志一样只给 Xcode 构建与 TestFlight，App Store 正式版里没有这个开关，
+/// 以前在测试包里打开过、换装正式版以后浮层也不出现。
+public enum FrameRateHUDPolicy {
+    public static func isAvailable(channel: AppDistributionChannel) -> Bool {
+        channel != .appStore
+    }
+}
