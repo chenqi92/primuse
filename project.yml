@@ -54,7 +54,7 @@ packages:
   # 只给 iOS、macOS、tvOS 三个 App 目标链接,PrimuseKit、扩展、小组件、Top Shelf 和手表都不链接。
   PalveniConnect:
     url: https://github.com/chenqi92/palveni-connect
-    exactVersion: "0.2.8"
+    exactVersion: "0.2.10"
   # 0.x 的小版本之间接口和行为都会变（0.14 起解码器在解码线程里打开），只跟进补丁版本。
   SFBAudioEngine:
     url: https://github.com/sbooth/SFBAudioEngine.git
