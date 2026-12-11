@@ -4219,7 +4219,7 @@ private struct MacSTScrapingView: View {
                 }
                 .settingsAnchor("scraping.autoOnlineLyrics")
                 PlaybackArtworkAutoFillRow()
-                ArtistProfilesSettingsRow(settings: scraperSettings)
+                ArtistDiscoverySettingsRows(settings: scraperSettings)
                 MacSTRow(Lz("Enabled Sources")) {
                     MacSTInfoText(text: "\(scraperSettings.enabledSources.count) / \(scraperSettings.sources.count)")
                     MacSTButton(title: Lz("Restore Defaults"), destructive: true) {

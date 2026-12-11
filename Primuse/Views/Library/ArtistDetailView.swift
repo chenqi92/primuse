@@ -112,6 +112,7 @@ struct ArtistDetailView: View {
     @State private var albumShelvesCache = ArtistAlbumShelvesCache()
     /// 歌曲模型不在内存里时从曲库目录取的两排专辑(`ArtistCatalogShelves`)。
     @State private var catalogShelves: ArtistCatalogShelves?
+    @State private var similarArtists: [Artist] = []
     @State private var songsCache = ArtistSongsCache()
     @State private var loadedSongs = CatalogGroupSongs()
     #if os(macOS)
@@ -350,6 +351,7 @@ struct ArtistDetailView: View {
                   !Task.isCancelled else { return }
             catalogShelves = loaded
         }
+        .artistSimilarArtistsLoader(artist: artist, similarArtists: $similarArtists)
         // 旧记录在后台补认回本机的歌以后也重算一次。
         .onChange(of: [library.visibleSongCollectionRevision, PlayHistoryStore.shared.resolutionRevision]) { _, _ in
             refreshListeningSnapshot()
@@ -520,6 +522,7 @@ struct ArtistDetailView: View {
                         }
                     }
                     ArtistProfileSectionSlot(artist: artist, albums: catalogShelves.map { $0.release + $0.appearsOn }, tint: tint)
+                    if !similarArtists.isEmpty { ArtistSimilarArtistsSectionView(similarArtists: similarArtists) }
                     if !songs.isEmpty { allSongsLink.padding(.horizontal, 20) }
                 }
             }
@@ -855,6 +858,7 @@ struct ArtistDetailView: View {
                             }
                         }
                         ArtistProfileSectionSlot(artist: artist, albums: catalogShelves.map { $0.release + $0.appearsOn })
+                        if !similarArtists.isEmpty { ArtistSimilarArtistsSectionView(similarArtists: similarArtists) }
                         if !songs.isEmpty { allSongsLink }
                     }
                 }

@@ -286,6 +286,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "scraping.autoOnlineLyrics", titleKey: "auto_online_lyrics", iosPage: .scraping, macPage: .scraping, keywords: ["Auto-Fetch Online Lyrics"]),
         SettingDefinition(id: "scraping.playbackArtworkAutoFill", titleKey: "playback_artwork_autofill", iosPage: .scraping, macPage: .scraping, keywords: ["封面", "缺失", "补全", "补封面", "cover", "artwork", "missing", "missing artwork"]),
         SettingDefinition(id: "scraping.artistProfiles", titleKey: "artist_profile_setting_title", iosPage: .scraping, macPage: .scraping, keywords: ["MusicBrainz", "Wikidata", "artist profile", "艺人档案"]),
+        SettingDefinition(id: "scraping.similarArtists", titleKey: "artist_similar_artists_setting", iosPage: .scraping, macPage: .scraping, keywords: ["Last.fm", "similar artists", "相似艺人", "相似歌手"]),
         SettingDefinition(id: "scraping.reset", titleKey: "reset_scraper_defaults", iosPage: .scraping, macPage: .scraping, keywords: ["Restore Defaults"]),
         SettingDefinition(id: "scraping.fillMissing", titleKey: "scrape_missing_metadata", iosPage: .scraping, macPage: .scraping, keywords: ["Fill Missing"]),
         SettingDefinition(id: "scraping.rescrape", titleKey: "rescrape_library", iosPage: .scraping, macPage: .scraping, keywords: ["Re-Scrape"], macAnchor: "scraping.fillMissing"),

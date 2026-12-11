@@ -12,7 +12,7 @@ struct ScraperOptionsSection: View {
             }
             .settingsAnchor("scraping.autoOnlineLyrics")
             PlaybackArtworkAutoFillRow()
-            ArtistProfilesSettingsRow(settings: settings)
+            ArtistDiscoverySettingsRows(settings: settings)
             Button("reset_scraper_defaults") { settings.resetToDefaults() }
             .settingsAnchor("scraping.reset")
             .foregroundStyle(.red)

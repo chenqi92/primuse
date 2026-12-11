@@ -8525,6 +8525,9 @@
 "intent_smart_speed_unavailable" = "การย่อช่วงเงียบใช้ได้เฉพาะขณะเล่นพอดแคสต์หรือหนังสือเสียง";
 "intent_smart_speed_set_format" = "ตั้งค่าการย่อช่วงเงียบเป็น %@ แล้ว";
 "ai_recommendation_saved_playlist_format" = "บันทึกเป็นเพลย์ลิสต์ “%1$@” แล้ว (%2$d เพลง)";
+"artist_similar_artists" = "ศิลปินที่คล้ายกันในคลังเพลง";
+"artist_similar_artists_setting" = "แสดงศิลปินที่คล้ายกันในหน้าศิลปิน";
+"artist_similar_artists_setting_footer" = "เมื่อเปิดใช้งาน จะส่งชื่อศิลปินปัจจุบันไปยัง Last.fm เพื่อค้นหาศิลปินที่คล้ายกันที่มีอยู่แล้วในคลังเพลงของคุณ โดยปฏิบัติตามโหมดออฟไลน์และโหมดประหยัดข้อมูล";
 "podcast_smart_playlists_title" = "เพลย์ลิสต์อัจฉริยะ";
 "podcast_smart_playlist_new" = "เพลย์ลิสต์อัจฉริยะใหม่";
 "podcast_smart_playlist_edit" = "แก้ไขเพลย์ลิสต์อัจฉริยะ";

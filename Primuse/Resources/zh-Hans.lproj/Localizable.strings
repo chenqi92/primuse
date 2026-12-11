@@ -8712,6 +8712,9 @@
 "intent_smart_speed_unavailable" = "仅在播放播客或有声书时可调整停顿缩短。";
 "intent_smart_speed_set_format" = "停顿缩短已设为%@。";
 "ai_recommendation_saved_playlist_format" = "已存为歌单「%1$@」，共 %2$d 首";
+"artist_similar_artists" = "曲库中的相似艺人";
+"artist_similar_artists_setting" = "在艺人页显示相似艺人";
+"artist_similar_artists_setting_footer" = "开启后，会将当前艺人名称发送到 Last.fm，以查找曲库中已有的相似艺人。会遵循离线模式和低数据模式。";
 "podcast_smart_playlists_title" = "智能列表";
 "podcast_smart_playlist_new" = "新建智能列表";
 "podcast_smart_playlist_edit" = "编辑智能列表";

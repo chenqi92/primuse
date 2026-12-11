@@ -438,6 +438,7 @@ targets:
       - path: PrimuseTests/WebDAVDirectoryQuotaTests.swift
       - path: PrimuseTests/LastFmSimilarQuotaTests.swift
       - path: PrimuseTests/ArtistMetadataStoreTests.swift
+      - path: PrimuseTests/SimilarArtistsServiceTests.swift
       - path: PrimuseTests/PodcastRequestQuotaTests.swift
       - path: PrimuseTests/PodcastChaptersClipsQueueStatsTests.swift
       - path: PrimuseTests/PodcastReliabilityTests.swift

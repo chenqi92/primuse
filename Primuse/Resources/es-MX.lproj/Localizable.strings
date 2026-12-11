@@ -8525,6 +8525,9 @@
 "intent_smart_speed_unavailable" = "El acortamiento de pausas solo está disponible al reproducir un podcast o audiolibro.";
 "intent_smart_speed_set_format" = "Acortamiento de pausas ajustado a %@.";
 "ai_recommendation_saved_playlist_format" = "Se guardó como la lista de reproducción “%1$@” (%2$d canciones)";
+"artist_similar_artists" = "Artistas similares en la biblioteca";
+"artist_similar_artists_setting" = "Mostrar artistas similares en páginas de artistas";
+"artist_similar_artists_setting_footer" = "Cuando está activada, envía el nombre del artista actual a Last.fm para buscar artistas similares que ya estén en tu biblioteca. Respeta el modo sin conexión y el modo de ahorro de datos.";
 "podcast_smart_playlists_title" = "Listas inteligentes";
 "podcast_smart_playlist_new" = "Nueva lista inteligente";
 "podcast_smart_playlist_edit" = "Editar lista inteligente";

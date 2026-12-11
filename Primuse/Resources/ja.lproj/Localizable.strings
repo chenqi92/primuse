@@ -8620,6 +8620,9 @@
 "intent_smart_speed_unavailable" = "「無音を短縮」はポッドキャストやオーディオブックの再生中のみ使えます。";
 "intent_smart_speed_set_format" = "無音を短縮を「%@」に設定しました。";
 "ai_recommendation_saved_playlist_format" = "プレイリスト「%1$@」として保存しました(%2$d 曲)";
+"artist_similar_artists" = "ライブラリ内の似ているアーティスト";
+"artist_similar_artists_setting" = "アーティストページに似ているアーティストを表示";
+"artist_similar_artists_setting_footer" = "オンにすると、表示中のアーティスト名を Last.fm に送信して、ライブラリ内にある似ているアーティストを探します。オフラインモードと省データモードに従います。";
 "podcast_smart_playlists_title" = "スマートプレイリスト";
 "podcast_smart_playlist_new" = "新規スマートプレイリスト";
 "podcast_smart_playlist_edit" = "スマートプレイリストを編集";

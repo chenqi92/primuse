@@ -8525,6 +8525,9 @@
 "intent_smart_speed_unavailable" = "Скорочення пауз доступне лише під час відтворення подкасту чи аудіокниги.";
 "intent_smart_speed_set_format" = "Для скорочення пауз вибрано режим: %@.";
 "ai_recommendation_saved_playlist_format" = "Збережено як список відтворення «%1$@» (треків: %2$d)";
+"artist_similar_artists" = "Схожі виконавці в медіатеці";
+"artist_similar_artists_setting" = "Показувати схожих виконавців на сторінках виконавців";
+"artist_similar_artists_setting_footer" = "Коли параметр увімкнено, ім'я поточного виконавця надсилається до Last.fm для пошуку схожих виконавців у вашій медіатеці. Враховує офлайн-режим і режим економії даних.";
 "podcast_smart_playlists_title" = "Розумні списки";
 "podcast_smart_playlist_new" = "Новий розумний список";
 "podcast_smart_playlist_edit" = "Редагувати розумний список";
