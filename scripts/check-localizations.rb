@@ -448,7 +448,7 @@ HAN_LITERAL_ALLOWLIST = {
     /"男", "女", "主唱", "副唱", "合唱", "和声", "独唱", "对唱"/
   ],
   # Keywords in lyrics, release tags and sound titles used to classify media.
-  "PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveTheaterConductor.swift" => [
+  "PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveTheaterKeywords.swift" => [
     /\A\s*\(\.(?:night|rain|flower|tears|love|moon), \["[^"]+"(?:, "[^"]+")*\]\),\s*\z/
   ],
   "PrimuseKit/Sources/PrimuseKit/Library/AlbumReleaseClassification.swift" => [
