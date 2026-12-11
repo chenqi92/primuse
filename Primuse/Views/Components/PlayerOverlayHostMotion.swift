@@ -7,7 +7,18 @@ import UIKit
 /// 播放页展开、收起与跟手拖动的原生图层舞台：
 /// 直接在 UIKit / Core Animation 图层上驱动位移、缩放、高度裁剪（`clipsToBounds` + 连续硬件圆角 `cornerCurve = .continuous`）
 /// 与透明度，不在 80–120Hz 动画帧中触发任何 SwiftUI `ViewModifier` 求值或整屏 `CAShapeLayer` 路径离屏遮罩光栅化。
+/// 全宽迷你条那一套另有下层页面快照往后缩、大封面从迷你条飞过来（见下面的扩展），同样只改图层属性。
 final class PlayerOverlayMorphStageView: UIView {
+    /// 全宽迷你条那一套里下层页面往后缩时露出来的黑边与上沿两个圆角（页面本身不在舞台里，见 `applyRecession`）。
+    private let recessionView = UIView()
+    private let recessionTopEdge = UIView()
+    private let recessionLeadingEdge = UIView()
+    private let recessionTrailingEdge = UIView()
+    private let recessionLeftCorner = UIImageView(image: PlayerOverlayMorphStageView.recessionCornerImage)
+    private let recessionRightCorner = UIImageView(image: PlayerOverlayMorphStageView.recessionCornerImage)
+    /// 下层标签页所在的那一层容器：缩的是它的 `sublayerTransform`。
+    private weak var recessionHost: UIView?
+    private var recessionHostAttempted = false
     private let backdropView = UIView()
     private let cardClipView = UIView()
     private let cardFillView = UIView()
@@ -16,10 +27,28 @@ final class PlayerOverlayMorphStageView: UIView {
     private var lastProgress: CGFloat = 0
     private var lastOffset: CGSize = .zero
     private var lastCapsule: CGRect = .zero
+    private var lastIsIdle = true
+    /// 迷你条缩略图在容器里的位置与圆角：全宽那一套里大封面从这里起飞、收起时落回这里。
+    var miniArtworkFrame: CGRect = .zero
+    var miniArtworkCornerRadius: CGFloat = 6
+    private weak var flightArtwork: NowPlayingCardArtworkStageView?
+    private var flightAttempted = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
+
+        recessionView.backgroundColor = .clear
+        recessionView.isUserInteractionEnabled = false
+        recessionView.isHidden = true
+        for edge in [recessionTopEdge, recessionLeadingEdge, recessionTrailingEdge] {
+            edge.backgroundColor = .black
+            recessionView.addSubview(edge)
+        }
+        recessionRightCorner.transform = CGAffineTransform(scaleX: -1, y: 1)
+        recessionView.addSubview(recessionLeftCorner)
+        recessionView.addSubview(recessionRightCorner)
+        addSubview(recessionView)
 
         backdropView.backgroundColor = .black
         backdropView.isUserInteractionEnabled = false
@@ -43,6 +72,12 @@ final class PlayerOverlayMorphStageView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        // 舞台离开窗口时下层页面不能停在缩小的样子。
+        if newWindow == nil { releaseRecession() }
+    }
+
     func installHostedView(_ contentView: UIView) {
         guard hostedContentView !== contentView else { return }
         hostedContentView?.removeFromSuperview()
@@ -62,6 +97,7 @@ final class PlayerOverlayMorphStageView: UIView {
             lastLaidOutSize = size
             CATransaction.begin()
             CATransaction.setDisableActions(true)
+            recessionView.frame = CGRect(origin: .zero, size: size)
             backdropView.frame = CGRect(origin: .zero, size: size)
             cardFillView.frame = CGRect(origin: .zero, size: size)
             if let hostedContentView {
@@ -69,14 +105,16 @@ final class PlayerOverlayMorphStageView: UIView {
                 hostedContentView.layer.position = CGPoint(x: size.width * 0.5, y: 0)
             }
             CATransaction.commit()
-            apply(progress: lastProgress, offset: lastOffset, capsule: lastCapsule, container: size)
+            apply(progress: lastProgress, offset: lastOffset, capsule: lastCapsule, container: size, isIdle: lastIsIdle)
         }
     }
 
-    func apply(progress: CGFloat, offset: CGSize, capsule: CGRect, container: CGSize) {
+    /// `isIdle`：没有进行中的弹簧。停在铺满、没被拖开的时候才放掉下层快照（回弹越过原位时不来回重拍）。
+    func apply(progress: CGFloat, offset: CGSize, capsule: CGRect, container: CGSize, isIdle: Bool = true) {
         lastProgress = progress
         lastOffset = offset
         lastCapsule = capsule
+        lastIsIdle = isIdle
         let resolvedSize = container.width > 0 && container.height > 0 ? container : bounds.size
         guard resolvedSize.width > 0, resolvedSize.height > 0 else { return }
 
@@ -159,8 +197,256 @@ final class PlayerOverlayMorphStageView: UIView {
         if abs(alpha - overallAlpha) > 0.001 {
             alpha = overallAlpha
         }
+        let cardAlpha = CGFloat(geometry.cardOpacity)
+        if abs(cardClipView.alpha - cardAlpha) > 0.001 {
+            cardClipView.alpha = cardAlpha
+        }
+
+        applyRecession(geometry, progress: progress, offset: offset, size: resolvedSize, isIdle: isIdle)
+        applyArtworkFlight(geometry, progress: progress, offset: offset)
 
         CATransaction.commit()
+    }
+}
+
+/// 全宽迷你条那一套的两样：下层页面往后缩（缩它所在容器的 sublayerTransform，黑边与圆角由舞台画）、大封面从迷你条
+/// 飞到大图位（直接挪播放页里那张原生封面，到位时和它本来的位置重合，不换图）。都只改图层属性，不经过 SwiftUI。
+extension PlayerOverlayMorphStageView {
+    fileprivate func applyRecession(
+        _ geometry: PlayerOverlayMorphGeometry,
+        progress: CGFloat,
+        offset: CGSize,
+        size: CGSize,
+        isIdle: Bool
+    ) {
+        let atRest = !geometry.isFullWidthSheet || progress <= 0.0001
+            || (abs(progress - 1) < 0.0001 && offset == .zero && isIdle)
+        if atRest {
+            releaseRecession()
+            recessionHostAttempted = false
+        }
+        // 横滑收起时卡片往旁边走，照旧只压暗，不缩下层页面。
+        let wantsRecession = geometry.isFullWidthSheet && progress > 0.0001
+            && !geometry.coversContainerOpaque && abs(offset.width) < 0.5
+        if wantsRecession, recessionHost == nil, !recessionHostAttempted {
+            recessionHostAttempted = true
+            recessionHost = Self.underlyingPageHost(in: window, size: size)
+            #if DEBUG
+            if FrameHitchMonitor.shared.isRunning {
+                plog("🩺 player recession host=\(recessionHost.map { String(describing: type(of: $0)) } ?? "none")")
+            }
+            #endif
+        }
+        guard wantsRecession, let host = recessionHost else {
+            if !recessionView.isHidden { recessionView.isHidden = true }
+            return
+        }
+        let width = size.width
+        let height = size.height
+        let scale = max(geometry.recessionScale, 0.01)
+        let inset = geometry.recessionTopInset
+        // 以页面顶边中点为锚缩小、顶边落到 inset：sublayerTransform 绕容器的锚点作用，按锚点换算。
+        let bounds = host.layer.bounds
+        let anchor = CGPoint(
+            x: bounds.minX + bounds.width * host.layer.anchorPoint.x,
+            y: bounds.minY + bounds.height * host.layer.anchorPoint.y
+        )
+        let dx = (1 - scale) * (bounds.midX - anchor.x)
+        let dy = inset - (1 - scale) * (anchor.y - bounds.minY)
+        let transform = CATransform3DConcat(
+            CATransform3DMakeScale(scale, scale, 1),
+            CATransform3DMakeTranslation(dx, dy, 0)
+        )
+        if !CATransform3DEqualToTransform(host.layer.sublayerTransform, transform) {
+            host.layer.sublayerTransform = transform
+        }
+
+        if recessionView.isHidden { recessionView.isHidden = false }
+        let margin = (1 - scale) * width / 2
+        let edges = (
+            top: CGRect(x: 0, y: 0, width: width, height: inset),
+            leading: CGRect(x: 0, y: inset, width: margin, height: height - inset),
+            trailing: CGRect(x: width - margin, y: inset, width: margin, height: height - inset)
+        )
+        if recessionTopEdge.frame != edges.top { recessionTopEdge.frame = edges.top }
+        if recessionLeadingEdge.frame != edges.leading { recessionLeadingEdge.frame = edges.leading }
+        if recessionTrailingEdge.frame != edges.trailing { recessionTrailingEdge.frame = edges.trailing }
+        let radius = max(geometry.recessionCornerRadius, 0)
+        let corners = (
+            left: CGPoint(x: margin + radius / 2, y: inset + radius / 2),
+            right: CGPoint(x: width - margin - radius / 2, y: inset + radius / 2)
+        )
+        let cornerBounds = CGRect(x: 0, y: 0, width: radius, height: radius)
+        if recessionLeftCorner.bounds != cornerBounds {
+            recessionLeftCorner.bounds = cornerBounds
+            recessionRightCorner.bounds = cornerBounds
+        }
+        if recessionLeftCorner.center != corners.left { recessionLeftCorner.center = corners.left }
+        if recessionRightCorner.center != corners.right { recessionRightCorner.center = corners.right }
+    }
+
+    /// 下层页面复原：容器的 sublayerTransform 回到原样，黑边收起。
+    func releaseRecession() {
+        if let host = recessionHost, !CATransform3DIsIdentity(host.layer.sublayerTransform) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            host.layer.sublayerTransform = CATransform3DIdentity
+            CATransaction.commit()
+        }
+        recessionHost = nil
+        if !recessionView.isHidden { recessionView.isHidden = true }
+    }
+
+    /// 下层标签页（UITabBarController 的视图，含标签栏，不含叠在上面的迷你条与播放页）所在的容器。
+    /// 只在这一层只装着它、和窗口一样大时才用；缩它的 sublayerTransform 不重画、不拍快照，SwiftUI 也不碰这个属性。
+    private static func underlyingPageHost(in window: UIWindow?, size: CGSize) -> UIView? {
+        guard let window, let root = window.rootViewController else { return nil }
+        var queue: [UIViewController] = [root] // bounded: walks at most 64 view controllers
+        var index = 0
+        while index < queue.count, index < 64 {
+            let controller = queue[index]
+            index += 1
+            if let tabs = controller as? UITabBarController,
+               let view = tabs.viewIfLoaded, view.window === window, !view.isHidden {
+                guard let host = view.superview, host.subviews.count == 1,
+                      CATransform3DIsIdentity(host.layer.sublayerTransform) else { return nil }
+                let frame = host.convert(host.bounds, to: nil)
+                guard abs(frame.minX) < 1, abs(frame.minY) < 1,
+                      abs(frame.width - size.width) < 1, abs(frame.height - size.height) < 1 else { return nil }
+                return host
+            }
+            queue.append(contentsOf: controller.children)
+        }
+        return nil
+    }
+
+    /// 左上角那一块：黑底挖去四分之一圆（右下为圆心），按当前圆角缩放摆上去；右上角左右翻转用同一张。
+    fileprivate static let recessionCornerImage: UIImage = {
+        let side: CGFloat = 24
+        let format = UIGraphicsImageRendererFormat.preferred()
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            let cg = context.cgContext
+            cg.setFillColor(UIColor.black.cgColor)
+            cg.addRect(CGRect(x: 0, y: 0, width: side, height: side))
+            cg.addEllipse(in: CGRect(x: 0, y: 0, width: side * 2, height: side * 2))
+            cg.fillPath(using: .evenOdd)
+        }
+    }()
+
+    fileprivate func applyArtworkFlight(_ geometry: PlayerOverlayMorphGeometry, progress: CGFloat, offset: CGSize) {
+        let inFlight = geometry.isFullWidthSheet && progress > 0.0001 && progress < 0.9999
+        guard inFlight else {
+            endArtworkFlight()
+            flightAttempted = false
+            return
+        }
+        // 只在这一程的第一帧找一次：中途才找到的话封面会从卡片里跳到半空。
+        if flightArtwork == nil, !flightAttempted {
+            flightAttempted = true
+            beginArtworkFlight()
+        }
+        guard let artwork = flightArtwork, let content = hostedContentView,
+              let rest = artwork.lastPose else {
+            endArtworkFlight()
+            return
+        }
+        let destination = artwork.convert(rest.rect, to: content)
+        let frame = PlayerOverlayMorphGeometry.artworkFlightFrame(
+            progress: progress,
+            source: miniArtworkFrame,
+            destination: destination,
+            offset: offset
+        )
+        // 容器坐标换回卡片里的页面坐标：卡片只平移（全宽那套不缩放；向上越界的拉伸按顶边换算）。
+        let stretch = max(geometry.transform.d, 0.01)
+        let pageFrame = CGRect(
+            x: frame.minX - geometry.transform.tx,
+            y: (frame.minY - geometry.transform.ty) / stretch,
+            width: frame.width,
+            height: frame.height
+        )
+        let radius = PlayerOverlayMorphGeometry.artworkFlightCornerRadius(
+            progress: progress,
+            source: miniArtworkCornerRadius,
+            destination: rest.cornerRadius
+        )
+        artwork.applyOverlayFlight(rect: content.convert(pageFrame, to: artwork), cornerRadius: radius)
+    }
+
+    private func beginArtworkFlight() {
+        guard miniArtworkFrame.width > 1, let content = hostedContentView,
+              let artwork = PlayerOverlayArtworkFlightRegistry.visibleArtwork(in: content),
+              let rest = artwork.lastPose else { return }
+        let destination = artwork.convert(rest.rect, to: content)
+        // 大封面不在这一面（转轮转到别的面、歌词模式没有大图）就不飞，只让卡片推上来。
+        guard destination.width >= 40,
+              content.bounds.contains(CGPoint(x: destination.midX, y: destination.midY)) else { return }
+        flightArtwork = artwork
+        artwork.beginOverlayFlight()
+    }
+
+    func endArtworkFlight() {
+        flightArtwork?.endOverlayFlight()
+        flightArtwork = nil
+    }
+}
+
+/// 播放页里画大封面的原生合成器（iPhone 竖屏卡片样式）。全宽那一套要挪的就是它。
+@MainActor
+enum PlayerOverlayArtworkFlightRegistry {
+    private final class WeakArtwork {
+        weak var view: NowPlayingCardArtworkStageView?
+        init(_ view: NowPlayingCardArtworkStageView) { self.view = view }
+    }
+
+    private static var artworks: [WeakArtwork] = [] // bounded: live compositors in the player, normally one or two
+
+    static func register(_ view: NowPlayingCardArtworkStageView) {
+        artworks.removeAll { $0.view == nil }
+        artworks.append(WeakArtwork(view))
+    }
+
+    static func visibleArtwork(in content: UIView) -> NowPlayingCardArtworkStageView? {
+        artworks.removeAll { $0.view == nil }
+        for entry in artworks.reversed() {
+            guard let view = entry.view, view.lastPose != nil, view.isDescendant(of: content) else { continue }
+            var current: UIView? = view
+            var visible = true
+            while let candidate = current, candidate !== content {
+                if candidate.isHidden || candidate.alpha < 0.01 {
+                    visible = false
+                    break
+                }
+                current = candidate.superview
+            }
+            if visible { return view }
+        }
+        return nil
+    }
+}
+
+extension NowPlayingCardArtworkStageView {
+    func beginOverlayFlight() {
+        guard !isInOverlayFlight else { return }
+        isInOverlayFlight = true
+        moverView.layer.removeAllAnimations()
+        clipView.layer.removeAllAnimations()
+        shadowContainerView.layer.removeAllAnimations()
+    }
+
+    /// `rect` 在本视图坐标里，`cornerRadius` 是屏幕上的圆角。都是图层属性，柔光那一圈也只改圆角与边宽。
+    func applyOverlayFlight(rect: CGRect, cornerRadius: CGFloat) {
+        guard isInOverlayFlight, var pose = lastPose, rect.width > 0.5 else { return }
+        pose.rect = rect
+        pose.cornerRadius = cornerRadius
+        applyPose(pose)
+    }
+
+    func endOverlayFlight() {
+        guard isInOverlayFlight else { return }
+        isInOverlayFlight = false
+        if let lastPose { applyPose(lastPose) }
     }
 }
 
@@ -179,6 +465,12 @@ final class PlayerOverlayMotion {
             if capsule != oldValue { syncStage() }
         }
     }
+    /// 迷你条缩略图在容器里的位置（全宽那一套封面起落的地方）。
+    var miniArtworkFrame = CGRect.zero {
+        didSet {
+            if miniArtworkFrame != oldValue { stageView?.miniArtworkFrame = miniArtworkFrame }
+        }
+    }
 
     private weak var stageView: PlayerOverlayMorphStageView?
     private var progressRun: PlayerOverlayMotionRun<CGFloat>?
@@ -193,11 +485,18 @@ final class PlayerOverlayMotion {
     func attach(stageView: PlayerOverlayMorphStageView) {
         guard self.stageView !== stageView else { return }
         self.stageView = stageView
+        stageView.miniArtworkFrame = miniArtworkFrame
         syncStage()
     }
 
     func syncStage() {
-        stageView?.apply(progress: progress, offset: offset, capsule: capsule, container: containerSize)
+        stageView?.apply(
+            progress: progress,
+            offset: offset,
+            capsule: capsule,
+            container: containerSize,
+            isIdle: progressRun == nil && offsetRun == nil
+        )
     }
 
     func setProgress(_ value: CGFloat) {
@@ -287,14 +586,15 @@ final class PlayerOverlayMotion {
         startLink()
     }
 
-    /// 全宽底栏模态抽屉下滑收起：将松手瞬间的真实纵向手势速度（pt/s）换算为进度初速度，平滑滑出屏幕底边并在越过底沿那一帧立即收尾。
+    /// 全宽迷你条那一套下滑收起：把松手瞬间的纵向手势速度（pt/s）换算成进度初速度，卡片顶边接着落回迷你条顶边，
+    /// 最后一小段淡回真的迷你条，进度到底那一帧收尾。
     func animateFullWidthSheetDismissal(
         spring: Spring,
         now: CFTimeInterval = CACurrentMediaTime(),
         completion: (@MainActor () -> Void)? = nil
     ) {
         let downwardVelocity = max(0, interactiveOffsetVelocity(at: now).height)
-        let remainingDistance = max(containerSize.height - offset.height, 1)
+        let remainingDistance = max(capsule.minY - offset.height, containerSize.height * 0.25, 1)
         let gestureProgressVelocity = -min(downwardVelocity / remainingDistance, 14)
         let inherited = lastFrameTime.flatMap { progressRun?.velocity(at: $0) } ?? 0
         let initialVelocity = abs(gestureProgressVelocity) >= abs(inherited) ? gestureProgressVelocity : inherited
@@ -302,7 +602,8 @@ final class PlayerOverlayMotion {
             to: 0,
             spring: spring,
             initialVelocity: initialVelocity,
-            isCompleteAt: { $0 <= 0.001 },
+            // 临界阻尼的尾巴很长：落到迷你条顶边、卡片只剩一点点透明度时就收尾交给真的迷你条。
+            isCompleteAt: { $0 <= 0.01 },
             completion: completion
         )
     }

@@ -1417,6 +1417,8 @@ final class NowPlayingCardArtworkStageView: UIView {
     var softLayers: ArtworkCardSoftStageLayers?
     var softCard: ArtworkCardSoftStageInput?
     var cardEmphasis: CGFloat = 0
+    /// 播放页正从迷你条展开或收回(`PlayerOverlayMorphStageView` 逐帧摆这张封面):这时只记下最新姿态,停下再归位。
+    var isInOverlayFlight = false
     private weak var hostedContentView: UIView?
     private var hasLaidOutOnce = false
     var lastPose: Pose?
@@ -1454,6 +1456,7 @@ final class NowPlayingCardArtworkStageView: UIView {
         clipView.clipsToBounds = true
         clipView.layer.cornerCurve = .continuous
         floatView.addSubview(clipView)
+        PlayerOverlayArtworkFlightRegistry.register(self)
     }
 
     @available(*, unavailable)
@@ -1532,7 +1535,9 @@ final class NowPlayingCardArtworkStageView: UIView {
         )
         let speedScale = Self.animationDurationScale
 
-        if !hasLaidOutOnce || lastContainerSize != containerSize {
+        if isInOverlayFlight {
+            // 摆位交给展开、收起那一帧;下面照常记下这次的姿态。
+        } else if !hasLaidOutOnce || lastContainerSize != containerSize {
             if hasLaidOutOnce, lastContainerSize != containerSize {
                 moverView.layer.removeAllAnimations()
                 clipView.layer.removeAllAnimations()

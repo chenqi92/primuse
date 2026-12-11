@@ -3141,6 +3141,7 @@ struct PlayerOverlay: View {
             guard !Task.isCancelled, isPresented else { return }
             capsuleFrame = NowPlayingCapsuleGeometry.shared.frameInWindow()
             if let capsuleFrame { motion.capsule = capsuleFrame }
+            syncMiniArtworkFrame(bar: capsuleFrame)
             presentationPhase = .visible
             if reduceMotion {
                 motion.setOffset(.zero)
@@ -3267,6 +3268,7 @@ struct PlayerOverlay: View {
             capsuleFrame = frame
             motion.capsule = frame
         }
+        syncMiniArtworkFrame(bar: capsuleFrame)
         let usesFullWidthSheet = usesFullWidthBarGeometry
         let spring = usesFullWidthSheet ? Self.fullWidthDismissalSpring : Self.dismissalSpring
         presentationPhase = phase
@@ -3309,15 +3311,28 @@ struct PlayerOverlay: View {
         return PlayerOverlayMorphGeometry.isFullWidthBar(capsule: capsuleFrame, container: motion.containerSize)
     }
 
+    /// 全宽迷你条那一套里大封面起落的缩略图位置；胶囊外壳不飞封面。
+    private func syncMiniArtworkFrame(bar: CGRect?) {
+        guard let bar, motion.containerSize.width > 0,
+              PlayerOverlayMorphGeometry.isFullWidthBar(capsule: bar, container: motion.containerSize) else {
+            motion.miniArtworkFrame = .zero
+            return
+        }
+        motion.miniArtworkFrame = MiniPlayerView.artworkFrame(
+            inBar: bar,
+            isRightToLeft: layoutDirection == .rightToLeft
+        )
+    }
+
     private var activeEntranceSpring: Spring {
         usesFullWidthBarGeometry ? Self.fullWidthEntranceSpring : Self.entranceSpring
     }
 
     private static let entranceSpring = Spring(duration: 0.42, bounce: 0.12)
     private static let dismissalSpring = Spring(duration: 0.42, bounce: 0.12)
-    /// 全宽底栏模态抽屉（iOS 18 标准标签栏）：临界阻尼无越界整卡推拉。
-    private static let fullWidthEntranceSpring = Spring(duration: 0.38, bounce: 0.0)
-    private static let fullWidthDismissalSpring = Spring(duration: 0.32, bounce: 0.0)
+    /// 全宽迷你条（iOS 18 标准标签栏）：临界阻尼，卡片不越过顶边、封面不冲过大图位。
+    private static let fullWidthEntranceSpring = Spring(duration: 0.4, bounce: 0.0)
+    private static let fullWidthDismissalSpring = Spring(duration: 0.36, bounce: 0.0)
     private static let verticalSnapBackSpring = Spring(duration: 0.42, bounce: 0.3)
 
     private func completeDismissal(generation: UInt64) {

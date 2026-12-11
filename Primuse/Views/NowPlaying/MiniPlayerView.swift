@@ -12,12 +12,22 @@ struct MiniPlayerView: View {
     /// 固定条高跟随 Dynamic Type，与 PadNowPlayingAccessory 一致。
     @ScaledMetric(relativeTo: .subheadline) private var contentHeight: CGFloat = 44
 
+    static let artworkSize: CGFloat = 30
+    static let artworkCornerRadius: CGFloat = 6
+    static let horizontalPadding: CGFloat = 16
+
+    /// 全宽迷你条（贴着标签栏的那一条）里缩略图的位置：靠行首、上下居中。播放页的大封面从这里飞出去、收起时落回来。
+    static func artworkFrame(inBar bar: CGRect, isRightToLeft: Bool) -> CGRect {
+        let x = isRightToLeft ? bar.maxX - horizontalPadding - artworkSize : bar.minX + horizontalPadding
+        return CGRect(x: x, y: bar.midY - artworkSize / 2, width: artworkSize, height: artworkSize)
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             MiniPlayerSwipeContent(
                 onTap: { onTap?() },
-                artworkSize: 30,
-                artworkCornerRadius: 6,
+                artworkSize: Self.artworkSize,
+                artworkCornerRadius: Self.artworkCornerRadius,
                 artworkTrailingSpacing: 8,
                 titleFont: .subheadline,
                 showsSubtitle: showsSubtitle,
@@ -26,7 +36,7 @@ struct MiniPlayerView: View {
 
             MiniPlayerTransportControls(showsNextButton: showsNextButton)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Self.horizontalPadding)
         // 手机横屏只收上下留白。条高由 ScaledMetric 决定、传输键仍是 44×44 命中区，
         // 两者都不动，省下来的是纯粹的余白。
         .padding(.vertical, heightClass.value(6, compact: 3))
