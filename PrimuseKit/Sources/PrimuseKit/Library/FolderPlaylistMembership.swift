@@ -78,8 +78,7 @@ public enum FolderPlaylistMembershipPolicy {
     ) -> ([String: PlaylistFolderBinding], LibraryFolderSourceDescriptor)? {
         let matching = bindings.filter { $0.value.matches(source: source) }
         guard !matching.isEmpty, !source.isDeleted else { return nil }
-        let usesProviderHierarchy = source.type.isCloudDrive
-            || source.type.isServerLibrary || source.type == .upnp
+        let usesProviderHierarchy = source.type.usesProviderFolderHierarchy
         if usesProviderHierarchy && syncIndex == nil { return nil }
 
         var descriptor = LibraryFolderSourceDescriptor(source: source)

@@ -20,7 +20,7 @@
 "cannotSave" = "请填写预设名称，并确认预设库未满。";
 "response" = "补偿曲线";
 "unavailablePlayback" = "当前播放路径无法应用校准。";
-"effectsRequired" = "切换到音效输出模式后可使用校准。";
+"dopBypassed" = "DSD 直通（DoP）播放时音频校准不生效。";
 "unsupportedRate" = "此预设包含超过当前采样率上限的频率。";
 "applied" = "已应用 %@";
 "selected" = "已选择 %@";

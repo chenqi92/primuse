@@ -431,6 +431,8 @@ struct LibraryGroupingDifferentialTests {
         )
         if rng.chance(15) { song.sourceArtistNames = [rng.pick(artistPool), rng.pick(artistPool)] }
         if rng.chance(25) { song.contentMetadata = SongContentMetadata(releaseType: rng.pick(releaseTypes)) }
+        // 专辑版本按序号给(不动随机序列,已有种子走的步子不变):几种只差大小写与空白的写法混着来。
+        if serial % 6 == 0 { song.albumVersion = ["Deluxe", " deluxe", "Vinyl"][serial / 6 % 3] }
         fill(&song, configuration: configuration)
         return song
     }
@@ -580,6 +582,52 @@ struct LibraryGroupingDifferentialTests {
           arguments: (UInt64(1)...UInt64(20)).map { $0 &* 7_919 })
     func randomized(seed: UInt64) throws {
         try Self.run(seed: seed, steps: Self.stepsPerSeed)
+    }
+
+    /// 「自动归为环境音」的规则:另用一组种子,在原有的随机步骤之间插进换规则(换规则走整库重建),
+    /// 每一步后目录与参照实现逐项相同。原有种子的随机序列不受影响。
+    @Test("Ambient rules: incremental grouping and regroups equal the reference after every step",
+          arguments: (UInt64(1)...UInt64(4)).map { $0 &* 104_729 })
+    func ambientRulesRandomized(seed: UInt64) throws {
+        let ruleSets: [AmbientSoundRules] = [
+            .empty,
+            AmbientSoundRules(groups: [SmartPlaylistRuleGroup(rules: [SmartPlaylistRule(field: .title, op: .contains, value: "a")])]),
+            AmbientSoundRules(groups: [SmartPlaylistRuleGroup(rules: [
+                SmartPlaylistRule(field: .genre, op: .contains, value: "o"),
+                SmartPlaylistRule(field: .directory, op: .contains, value: "drive"),
+            ], combinator: .or)]),
+            AmbientSoundRules(
+                groups: [
+                    SmartPlaylistRuleGroup(rules: [SmartPlaylistRule(field: .durationSec, op: .greaterThan, value: "100")]),
+                    SmartPlaylistRuleGroup(rules: [SmartPlaylistRule(field: .artistName, op: .contains, value: "e")], isExcluded: true),
+                ],
+                groupCombinator: .and
+            ),
+        ]
+        var rng = CatalogTestRandom(seed: seed)
+        var model = Model()
+        let temporary = try TemporaryCatalog()
+        try temporary.catalog.setGroupingConfiguration(model.configuration)
+        var serial = 0
+        var ruleChanges = 0
+        for step in 0..<80 {
+            let action: String
+            if step > 0, rng.chance(15) {
+                model.configuration.classification.ambientRules = rng.pick(ruleSets)
+                try temporary.catalog.setGroupingConfiguration(model.configuration)
+                ruleChanges += 1
+                action = "ambient rules"
+            } else {
+                action = try Self.randomStep(&rng, model: &model, catalog: temporary.catalog, serial: &serial)
+            }
+            let expected = Self.referenceSnapshot(model)
+            let actual = try Self.catalogSnapshot(temporary.catalog)
+            if actual != expected {
+                Issue.record("ambient seed \(seed) step \(step) after \(action):\n\(Self.describeDifference(actual, expected))")
+                return
+            }
+        }
+        #expect(ruleChanges > 0)
     }
 
     /// RC-a:从 v3 升上来的目录(发行类别两列是空的、记着「待补算」)。补齐之前问发行类别的查询都答 nil(界面照旧用
@@ -800,6 +848,24 @@ struct LibraryGroupingDifferentialTests {
             Self.song("9", source: "nas", path: "/music/box/CD1/01.flac", album: "Box Set", artist: "Artist 1", track: 1),
             Self.song("10", source: "nas", path: "/music/box/CD2/01.flac", album: "Box Set", artist: "Artist 2", track: 1),
         ], label: "server-and-discs")
+    }
+
+    @Test("#35: album versions split same-named albums; case and whitespace variants fold")
+    func albumVersions() throws {
+        func versioned(_ song: Song, _ version: String?) -> Song {
+            var copy = song
+            copy.albumVersion = version
+            return copy
+        }
+        try Self.scenario([
+            Self.song("1", path: "/music/hits/1.flac", album: "Hits", artist: "A", albumArtist: "A", track: 1),
+            versioned(Self.song("2", path: "/music/hits/2.flac", album: "Hits", artist: "A", albumArtist: "A", track: 2), "Deluxe"),
+            versioned(Self.song("3", path: "/music/hits+/3.flac", album: "Hits", artist: "A", albumArtist: "A", track: 1), " deluxe "),
+            versioned(Self.song("4", source: "server", path: "/songs/4", album: "Hits", artist: "A", track: 1,
+                                server: .init(id: "al-9", taggedArtist: nil)), "Vinyl"),
+            versioned(Self.song("5", source: "server", path: "/songs/5", album: "Hits", artist: "B feat. A", track: 2,
+                                server: .init(id: "al-9", taggedArtist: nil)), "VINYL"),
+        ], label: "album-versions")
     }
 
     @Test("Merge toggles: collaborative and same-named albums across sources and folders")

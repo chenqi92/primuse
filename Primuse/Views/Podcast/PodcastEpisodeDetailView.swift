@@ -9,6 +9,7 @@ struct PodcastEpisodeDetailView: View {
     var opensShow = true
 
     @Environment(AudioPlayerService.self) private var player
+    @Environment(\.openURL) private var openURL
     @State private var pendingInsecureHost: String?
     @State private var pendingSeek: TimeInterval?
     @State private var pushedShowID: String?
@@ -92,7 +93,7 @@ struct PodcastEpisodeDetailView: View {
             guard episode.chapters.isEmpty else { return }
             // 只是翻看:在线的不为章节去要文件头,下载过的读本机文件。
             feedChapters = await PodcastChapterLoader.chapters(for: episode, readsRemoteFile: false)
-                .map { PodcastChapter(start: $0.startTime, title: $0.title) }
+                .map { PodcastChapter(start: $0.startTime, title: $0.title, url: $0.webURL, imageURL: $0.imageURL) }
         }
         .podcastInsecureHTTPAlert(host: $pendingInsecureHost, onCancel: { pendingSeek = nil }) {
             PodcastPlaybackLauncher.play(episode, continuing: continuing, from: pendingSeek, player: player) { _ in }
@@ -153,7 +154,9 @@ struct PodcastEpisodeDetailView: View {
         if !feedChapters.isEmpty { return feedChapters }
         // 正在放、从文件里读出了章节(下载好的 m4a)。
         if isCurrent, !player.spokenWordChapters.isEmpty {
-            return player.spokenWordChapters.map { PodcastChapter(start: $0.startTime, title: $0.title) }
+            return player.spokenWordChapters.map {
+                PodcastChapter(start: $0.startTime, title: $0.title, url: $0.webURL, imageURL: $0.imageURL)
+            }
         }
         return []
     }
@@ -171,33 +174,52 @@ struct PodcastEpisodeDetailView: View {
                 .padding(.bottom, 6)
             ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
                 let isActive = isCurrent && player.currentChapterIndex == index
-                Button {
-                    seek(episode, to: chapter.start, continuing: continuing)
-                } label: {
-                    HStack(spacing: 12) {
-                        Text(ChapterTimeFormatter.string(from: chapter.start))
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(isActive ? tint : .secondary)
-                            .frame(minWidth: 52, alignment: .leading)
-                        Text(chapter.title.isEmpty
-                             ? String(format: String(localized: "podcast_chapter_number_format"), index + 1)
-                             : chapter.title)
-                            .font(.subheadline.weight(isActive ? .semibold : .regular))
-                            .foregroundStyle(isActive ? tint : .primary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        Spacer(minLength: 0)
-                        if isActive {
-                            Image(systemName: "waveform")
-                                .font(.caption)
-                                .foregroundStyle(tint)
-                                .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                HStack(spacing: 10) {
+                    Button {
+                        seek(episode, to: chapter.start, continuing: continuing)
+                    } label: {
+                        HStack(spacing: 12) {
+                            if let imageURL = chapter.imageURL {
+                                PodcastArtwork(chapterImageURL: imageURL, size: 34, cornerRadius: 6)
+                            }
+                            Text(ChapterTimeFormatter.string(from: chapter.start))
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(isActive ? tint : .secondary)
+                                .frame(minWidth: 52, alignment: .leading)
+                            Text(chapter.title.isEmpty
+                                 ? String(format: String(localized: "podcast_chapter_number_format"), index + 1)
+                                 : chapter.title)
+                                .font(.subheadline.weight(isActive ? .semibold : .regular))
+                                .foregroundStyle(isActive ? tint : .primary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                            if isActive {
+                                Image(systemName: "waveform")
+                                    .font(.caption)
+                                    .foregroundStyle(tint)
+                                    .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                            }
                         }
+                        .padding(.vertical, 9)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.vertical, 9)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+
+                    if let linkURL = chapter.mediaChapter.webURL {
+                        Button {
+                            openURL(linkURL)
+                        } label: {
+                            Image(systemName: "safari")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 30, height: 30)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("chapter_open_link"))
+                    }
                 }
-                .buttonStyle(.plain)
                 if index < chapters.count - 1 {
                     Divider()
                 }
@@ -278,7 +300,7 @@ private struct PodcastEpisodeActions: View {
                     store.setLiked(!isLiked, episode: episode)
                 } label: {
                     PodcastCircleKey(
-                        systemName: isLiked ? "heart.fill" : "heart",
+                        systemName: LikeSymbolStyle.current.symbol(isLiked: isLiked),
                         foreground: isLiked ? .red : nil
                     )
                 }
@@ -332,19 +354,33 @@ private struct PodcastEpisodeActions: View {
 /// 所有订阅的单集按发布时间排:主页「最新单集」的「全部」。可筛未播、听到一半、已下载。
 struct PodcastEpisodeFeedView: View {
     @AppStorage("primuse.podcast.feed.filter") private var filterRawValue = PodcastEpisodeFilter.unplayed.rawValue
+    @State private var searchText = ""
+    @State private var searchedEpisodes: [PodcastEpisode] = []
+    @State private var completedSearchKey: PodcastEpisodeSearchRequest?
+    @State private var searchEngine = PodcastEpisodeSearchEngine()
     @State private var pushedEpisodeID: String?
     @State private var pushedShowID: String?
 
     private var store: PodcastStore { PodcastStore.shared }
     private var filter: PodcastEpisodeFilter { PodcastEpisodeFilter(rawValue: filterRawValue) ?? .unplayed }
+    private static let feedLimit = 300
 
     var body: some View {
-        let episodes = store.latestEpisodes(limit: 300, includeFinished: true)
-            .filter { filter.includes(store.state(for: $0)) }
-        List {
+        let request = store.episodeSearchRequest(query: searchText, filter: filter)
+        let episodes = request == nil ? store.latestEpisodes(limit: Self.feedLimit, filter: filter) : searchedEpisodes
+        return List {
             #if os(macOS)
-            PodcastInlineBackButton()
-                .listRowSeparator(.hidden)
+            HStack(spacing: 12) {
+                PodcastInlineBackButton()
+                Spacer()
+                MacSheetSearchField(
+                    text: $searchText,
+                    prompt: Text("podcast_search_episodes_prompt"),
+                    tint: ListeningSpace.podcast.tint
+                )
+                .frame(maxWidth: 260)
+            }
+            .listRowSeparator(.hidden)
             #endif
             Section {
                 Picker("podcast_filter", selection: $filterRawValue) {
@@ -357,7 +393,7 @@ struct PodcastEpisodeFeedView: View {
                 .labelsHidden()
                 .listRowSeparator(.hidden)
             }
-            if episodes.isEmpty {
+            if episodes.isEmpty && (request == nil || completedSearchKey == request) {
                 Text("podcast_no_matching_episodes")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -393,14 +429,46 @@ struct PodcastEpisodeFeedView: View {
         #if os(iOS)
         .navigationTitle("podcast_latest_episodes")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchText, prompt: Text("podcast_search_episodes_prompt"))
         #endif
         .refreshable { await store.refreshAll() }
+        .task(id: request) { await runSearch(request) }
+        .releasesPodcastSearchIndex(searchEngine)
         .navigationDestination(item: $pushedEpisodeID) { id in
             PodcastEpisodeDetailView(episodeID: id)
         }
         .navigationDestination(item: $pushedShowID) { id in
             PodcastShowDetailView(source: .show(id))
         }
+    }
+
+    private func runSearch(_ request: PodcastEpisodeSearchRequest?) async {
+        guard let request else {
+            searchedEpisodes = []
+            completedSearchKey = nil
+            await searchEngine.discardIndex()
+            return
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(150))
+        } catch {
+            return
+        }
+        let results = await store.searchEpisodes(request, limit: Self.feedLimit, using: searchEngine)
+        guard !Task.isCancelled else { return }
+        searchedEpisodes = results
+        completedSearchKey = request
+    }
+}
+
+extension PodcastArtwork {
+    /// 章节缩略图（如 Podcasting 2.0 章节配图）：按 URL 摘要做缓存键，走 `CachedArtworkView`
+    /// 缩略图解码桶与 `TrustedHTTPTransport`，避免把 1400–3000 px 原图全尺寸解码。
+    init(chapterImageURL: URL, size: CGFloat, cornerRadius: CGFloat = 6) {
+        self.url = chapterImageURL
+        self.cacheKey = "podcast-chapter:\(PodcastIdentity.digest(chapterImageURL.absoluteString))"
+        self.size = size
+        self.cornerRadius = cornerRadius
     }
 }
 

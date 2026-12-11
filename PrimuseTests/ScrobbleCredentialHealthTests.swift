@@ -104,6 +104,25 @@ final class ScrobbleCredentialHealthTests: XCTestCase, @unchecked Sendable {
             XCTAssertEqual(result, false)
         }
     }
+    func testLastFMProRefusalOfUserInfoLeavesTheSessionUnconfirmed() async {
+        for status in [200, 403] {
+            let fixture = CredentialHTTPFixture(status: status, body: #"{"error":33,"message":"Requires Last.fm Pro"}"#)
+            let provider = LastFmProvider(apiKey: UUID().uuidString, apiSecret: "fixture", sessionKey: "fixture", session: fixture.session())
+            let result = await provider.validateCredentials()
+            XCTAssertNil(result, "HTTP \(status): a key without Pro says nothing about the session")
+        }
+    }
+    func testLastFMLoginReadsTheUsernameFromTheSessionExchange() async throws {
+        let fixture = CredentialHTTPFixture(status: 200, body: #"{"session":{"name":" reader ","key":"session-fixture","subscriber":0}}"#)
+        let authorized = try await LastFmProvider.exchangeToken(token: "token", apiKey: UUID().uuidString,
+                                                                apiSecret: "fixture", session: fixture.session())
+        XCTAssertEqual(authorized, .init(key: "session-fixture", username: "reader"))
+        XCTAssertEqual(fixture.requests.count, 1, "The username needs no user.getInfo, which requires Last.fm Pro")
+        let missingName = CredentialHTTPFixture(status: 200, body: #"{"session":{"key":"session-fixture"}}"#)
+        let unnamed = try await LastFmProvider.exchangeToken(token: "token", apiKey: UUID().uuidString,
+                                                             apiSecret: "fixture", session: missingName.session())
+        XCTAssertEqual(unnamed, .init(key: "session-fixture", username: ""))
+    }
     func testHealthChecksAndSubmissionsRetainTheSameCooldown() async throws {
         for (lastFM, body) in [(false, "{}"), (true, #"{"error":29}"#), (true, #"{"error":16}"#)] {
             let fixture = CredentialHTTPFixture(status: lastFM ? 200 : 503,

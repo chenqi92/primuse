@@ -15,7 +15,10 @@ actor ScraperManager {
             MusicScraperFactory.create(for: $0)
         },
         imageDownloader: @escaping @Sendable (String, ScraperSourceConfig) async throws -> Data? = {
-            try await ConfigurableScraper.downloadResource(from: $0, sourceConfig: $1)
+            if OpenSubsonicScraper.isManagedCoverURL($0) {
+                return try await OpenSubsonicScraper.downloadCoverResource(from: $0)
+            }
+            return try await ConfigurableScraper.downloadResource(from: $0, sourceConfig: $1)
         }
     ) {
         self.scraperFactory = scraperFactory
@@ -45,7 +48,7 @@ actor ScraperManager {
         let searchOrder: Int
     }
 
-    private struct PendingMetadataCandidate {
+    struct PendingMetadataCandidate {
         let config: ScraperSourceConfig
         let item: ScraperSearchItem
         let requestedAlbum: String?
@@ -56,11 +59,11 @@ actor ScraperManager {
     }
 
     /// The request executor owns the deadline shared with manual/background callers.
-    private func isBackingOff(_ config: ScraperSourceConfig) async -> Bool {
+    func isBackingOff(_ config: ScraperSourceConfig) async -> Bool {
         await getScraper(for: config).isCoolingDown()
     }
 
-    private func isCircuitOpen(_ config: ScraperSourceConfig) -> Bool {
+    func isCircuitOpen(_ config: ScraperSourceConfig) -> Bool {
         guard let until = failureStates[config.id]?.circuitOpenUntil else { return false }
         if ContinuousClock.now >= until {
             failureStates[config.id] = nil
@@ -69,12 +72,12 @@ actor ScraperManager {
         return true
     }
 
-    private func registerSuccess(_ config: ScraperSourceConfig) {
+    func registerSuccess(_ config: ScraperSourceConfig) {
         failureStates[config.id] = nil
     }
 
     private func registerFailure(_ error: Error, config: ScraperSourceConfig) {
-        if isCancellation(error) { return }
+        if isCancellation(error) || error is ScrapeSourceTimeout { return }
         if let scraperError = error as? ScraperError {
             switch scraperError {
             case .notFound, .rateLimited, .noEnabledSource, .busy:
@@ -92,7 +95,7 @@ actor ScraperManager {
         failureStates[config.id] = state
     }
 
-    private func isCancellation(_ error: Error) -> Bool {
+    func isCancellation(_ error: Error) -> Bool {
         if Task.isCancelled || error is CancellationError { return true }
         if let urlError = error as? URLError, urlError.code == .cancelled { return true }
         let nsError = error as NSError
@@ -104,7 +107,7 @@ actor ScraperManager {
         return false
     }
 
-    private func handleFailure(_ error: Error, config: ScraperSourceConfig) {
+    func handleFailure(_ error: Error, config: ScraperSourceConfig) {
         registerFailure(error, config: config)
     }
 
@@ -134,7 +137,7 @@ actor ScraperManager {
                                        result: inout ScrapeResult) async {
         handleFailure(error, config: config)
         let sourceLevel: Bool
-        if Self.isRateLimit(error) || isCircuitOpen(config) {
+        if Self.isRateLimit(error) || error is ScrapeSourceTimeout || isCircuitOpen(config) {
             sourceLevel = true
         } else {
             sourceLevel = await isBackingOff(config)
@@ -182,9 +185,13 @@ actor ScraperManager {
         requiresWordTiming: Bool = false,
         collectingReview: Bool = false,
         searchLimit: Int = 15,
-        lyricsProgress: (@Sendable (String, Int, Int) async -> Void)? = nil
+        lyricsProgress: (@Sendable (String, Int, Int) async -> Void)? = nil,
+        requests: ScrapeRequestMemo? = nil, reviewProgress: ScrapeReviewProgress? = nil
     ) async -> ScrapeResult {
         var result = ScrapeResult(errors: [])
+        let ownsRequests = requests == nil
+        let requests = requests ?? (collectingReview ? ScrapeRequestMemo.interactive() : ScrapeRequestMemo())
+        defer { if ownsRequests { requests.cancelAll() } }
         let wantsMetadata = needs.metadata && !needs.metadataFields.isEmpty
         guard wantsMetadata || needs.cover || needs.lyrics else { return result }
         let scrapeStarted = ContinuousClock.now
@@ -206,6 +213,13 @@ actor ScraperManager {
             result.review.session = ScrapeReviewSession(manager: self, settings: settings,
                                                         title: lookup.title, artist: lookup.artist)
         }
+        func stageLookup() -> ScrapeLookup {
+            ScrapeLookup(title: title, cleanedTitle: cleanedTitle, artist: effectiveArtist, album: album, duration: duration,
+                         searchLimit: searchLimit, collectingReview: collectingReview, detailTitle: result.detail?.title)
+        }
+        let lyricsSources = settings.orderedSources(for: .lyrics).filter { $0.type.supportsLyrics }
+        // 结果页的歌词段先按原来的歌名问起来，和元数据段同时跑；元数据改了歌名就按新的再问一回。
+        if collectingReview && needs.lyrics && wantsMetadata { await prefetchLyrics(lyricsSources, from: nil, stageLookup(), requests) }
 
         if wantsMetadata {
             let stageStart = ContinuousClock.now
@@ -237,6 +251,9 @@ actor ScraperManager {
 
             metadataSourceLoop: for (sourceOrder, config) in metadataSources {
                 guard !Task.isCancelled else { return result }
+                let scope = requests.scope(.metadata, config, title: cleanedTitle, artist: effectiveArtist)
+                defer { scope.log() }
+                await prefetchMetadata(metadataSources.map { $0.element }, from: config, stageLookup(), requests)
                 visitedTypes.insert(config.type.rawValue)
                 if await isBackingOff(config) || isCircuitOpen(config) {
                     plog("🔍 Skipping \(config.type.displayName) metadata — temporarily unavailable")
@@ -245,10 +262,8 @@ actor ScraperManager {
                 }
                 do {
                     plog("🔍 Scraping metadata from \(config.type.displayName) for '\(cleanedTitle)'")
-                    let scraper = getScraper(for: config)
-                    let searchResult = try await scraper.search(
-                        query: cleanedTitle, artist: effectiveArtist, album: nil, limit: searchLimit
-                    )
+                    let searchResult = try await requests.search(getScraper(for: config), scope, query: cleanedTitle,
+                                                                 artist: effectiveArtist, album: nil, limit: searchLimit)
                     plog("🔍 \(config.type.displayName) returned \(searchResult.items.count) results")
                     // Reject unsafe automatic identities before truncating the
                     // ranked set. Duration-first presentation must not let a
@@ -306,7 +321,7 @@ actor ScraperManager {
                             title: cleanedTitle,
                             artist: effectiveArtist,
                             durationMs: durationMs(duration),
-                            writtenTitle: title
+                            writtenTitle: title, requests: requests, scope: scope
                         ) {
                             collect(rankedDetail)
                             if complete && !collectingReview {
@@ -335,8 +350,11 @@ actor ScraperManager {
             // server's first row. Try a small globally ranked fallback set only
             // when every provider's primary detail is still insufficient.
             if !complete || collectingReview {
-                let fallbackCandidates = additionalCandidates.sorted(by: Self.isPreferred)
-                for candidate in fallbackCandidates.prefix(Self.autoMetadataExtraDetailFetchLimit) {
+                let fallbackCandidates = Array(additionalCandidates.sorted(by: Self.isPreferred).prefix(Self.autoMetadataExtraDetailFetchLimit))
+                for (index, candidate) in fallbackCandidates.enumerated() {
+                    let scope = requests.scope(.extraDetails, candidate.config, title: cleanedTitle, artist: effectiveArtist)
+                    defer { scope.log() }
+                    await prefetchExtraDetails(fallbackCandidates, from: index, stageLookup(), requests)
                     if await isBackingOff(candidate.config) || isCircuitOpen(candidate.config) { continue }
                     do {
                         if let rankedDetail = try await fetchMetadataDetail(
@@ -344,7 +362,7 @@ actor ScraperManager {
                             title: cleanedTitle,
                             artist: effectiveArtist,
                             durationMs: durationMs(duration),
-                            writtenTitle: title
+                            writtenTitle: title, requests: requests, scope: scope
                         ) {
                             collect(rankedDetail)
                             if complete && !collectingReview { break }
@@ -379,6 +397,7 @@ actor ScraperManager {
                     }
                     if let best = result.detail { result.review.recommended[field] = field.text(in: best.reviewTags) }
                 }
+                await reviewProgress?(result.review)
             }
             if let detail = result.detail, detail.source.isBuiltIn {
                 cleanedTitle = Self.cleanTitle(detail.title)
@@ -391,7 +410,14 @@ actor ScraperManager {
         if needs.cover {
             let stageStart = ContinuousClock.now
             let coverAlbum = result.detail?.album ?? album
-            for config in settings.orderedSources(for: .cover) where enabledSourceIDs.contains(config.id) && config.type.supportsCover {
+            let coverSources = settings.orderedSources(for: .cover).filter { enabledSourceIDs.contains($0.id) && $0.type.supportsCover }
+            for config in coverSources {
+                let scope = requests.scope(.cover, config, title: cleanedTitle, artist: effectiveArtist)
+                defer { scope.log() }
+                if collectingReview {
+                    await prefetchReviewCovers(coverSources, from: config, details: reviewDetails.map(\.detail), listed: reviewItems,
+                                               album: coverAlbum, stageLookup(), requests)
+                }
                 if await isBackingOff(config) || isCircuitOpen(config) {
                     await recordUnavailable(config, part: .cover, result: &result)
                     continue
@@ -405,13 +431,13 @@ actor ScraperManager {
                         if let searched = reviewItems[config.id] {
                             items = details + searched
                         } else {
-                            items = try await scraper.search(query: cleanedTitle, artist: effectiveArtist, album: nil, limit: searchLimit).items
+                            items = try await requests.search(scraper, scope, query: cleanedTitle, artist: effectiveArtist,
+                                                              album: nil, limit: searchLimit).items
                             registerSuccess(config)
                         }
-                        try await collectReviewCovers(from: items, detailedIDs: Set(details.map(\.externalId)),
-                                                      title: cleanedTitle, writtenTitle: title, artist: effectiveArtist,
-                                                      durationMs: durationMs(duration), album: coverAlbum, limit: searchLimit,
-                                                      config: config, result: &result)
+                        try await collectReviewCovers(from: items, detailedIDs: Set(details.map(\.externalId)), lookup: stageLookup(),
+                                                      album: coverAlbum, scope: scope, requests: requests, result: &result)
+                        await reviewProgress?(result.review)
                         continue
                     }
                     if let detail = result.detail, detail.source == config.type, let url = detail.coverUrl,
@@ -420,11 +446,12 @@ actor ScraperManager {
                         result.coverData = data
                         break
                     }
-                    let items = try await scraper.search(query: cleanedTitle, artist: effectiveArtist, album: nil, limit: searchLimit).items
+                    let items = try await requests.search(scraper, scope, query: cleanedTitle, artist: effectiveArtist,
+                                                          album: nil, limit: searchLimit).items
                     registerSuccess(config)
                     guard let best = Self.bestMatch(in: items.filter { ScraperIdentity.albumTier(coverAlbum, $0.album) != 2 },
                         title: cleanedTitle, artist: effectiveArtist, durationMs: durationMs(duration), writtenTitle: title, album: coverAlbum) else { continue }
-                    let covers = try await scraper.getCoverArt(externalId: best.externalId)
+                    let covers = try await requests.coverArt(scraper, scope, id: best.externalId)
                     registerSuccess(config)
                     if let url = covers.first?.coverUrl ?? best.coverUrl,
                        let data = try await downloadCoverResource(url: url, config: config, result: &result) {
@@ -447,11 +474,14 @@ actor ScraperManager {
             plog("🎤 Lyrics tier: needs.lyrics=true, enabled sources w/ supportsLyrics: \(enabledSources.filter { $0.type.supportsLyrics }.map { $0.type.displayName })")
             var pick = OnlineLyricsTimingPick<[LyricLine]>()
             var preferredLyricsFound = false
-            let lyricsSources = settings.orderedSources(for: .lyrics).filter { $0.type.supportsLyrics }
             for (index, config) in lyricsSources.enumerated() {
                 guard !Task.isCancelled else { return result }
                 let stillChoosing = !preferredLyricsFound && (requiresWordTiming ? pick.level != .word : pick.wantsNextSource)
                 guard stillChoosing || collectingReview else { break }
+                let scope = requests.scope(.lyrics, config, title: cleanedTitle, artist: effectiveArtist,
+                                           variant: stageLookup().lyricsVariant)
+                defer { scope.log() }
+                await prefetchLyrics(lyricsSources, from: config, stageLookup(), requests)
                 if await isBackingOff(config) || isCircuitOpen(config) {
                     plog("🎤 Skipping \(config.type.displayName) lyrics — temporarily unavailable")
                     await recordUnavailable(config, part: .lyrics, result: &result)
@@ -469,11 +499,10 @@ actor ScraperManager {
                         guard let directScraper = scraper as? any DirectLyricsLookup else {
                             throw ScraperError.parseError("\(config.type.displayName) scraper cache type mismatch")
                         }
-                        let lyricsIdentity = config.type.isBuiltIn
-                            ? Self.searchTitleArtist(result.detail?.title ?? title, artist: effectiveArtist, preservingVersionMarkers: true)
-                            : (title: cleanedTitle, artist: effectiveArtist)
-                        let fetchedLyrics = try await directScraper.fetchLyrics(
-                            title: lyricsIdentity.title, artist: lyricsIdentity.artist, album: album, duration: duration
+                        let lyricsIdentity = stageLookup().directLyricsIdentity(for: config.type)
+                        let fetchedLyrics = try await requests.directLyrics(
+                            directScraper, scope, title: lyricsIdentity.title, artist: lyricsIdentity.artist,
+                            album: album, duration: duration
                         )
                         registerSuccess(config)
                         if let lyricsResult = fetchedLyrics, lyricsResult.hasLyrics {
@@ -487,29 +516,19 @@ actor ScraperManager {
                         // 选 top-3 候选依次 try, 优先返字级歌词的; 都没字级才
                         // 用第一个行级 fallback。这样同源内 score 相同的几个
                         // 候选(常见: title+duration 都接近)能挑到带逐字的版本。
-                        let searchResult = try await scraper.search(
-                            query: cleanedTitle, artist: effectiveArtist, album: nil, limit: searchLimit
-                        )
+                        let searchResult = try await requests.search(scraper, scope, query: cleanedTitle,
+                                                                     artist: effectiveArtist, album: nil, limit: searchLimit)
                         registerSuccess(config)
-                        let titleCompatibleItems = searchResult.items.filter {
-                            Self.isConfidentAutoMatch($0, title: cleanedTitle, artist: effectiveArtist,
-                                durationMs: durationMs(duration), writtenTitle: title)
-                        }
                         // 结果页同样只排序不过门槛（过了门槛的排在前面），但自动挑中的那份只认过了门槛的。
-                        let confidentIDs = Set(titleCompatibleItems.map(\.externalId))
-                        let candidates = Self.topMatches(
-                            in: collectingReview ? searchResult.items : titleCompatibleItems,
-                            title: cleanedTitle, artist: effectiveArtist,
-                            durationMs: durationMs(duration), maxCount: 3, album: album, writtenTitle: title
-                        )
-                        plog("🎤 [\(config.type.displayName)] lyrics search: \(searchResult.items.count) items, \(titleCompatibleItems.count) title-compatible → top \(candidates.count) candidates: \(candidates.map { "\($0.title)/\($0.artist ?? "?")" })")
+                        let (candidates, confidentIDs) = Self.lyricsCandidates(in: searchResult.items, stageLookup())
+                        plog("🎤 [\(config.type.displayName)] lyrics search: \(searchResult.items.count) items, \(confidentIDs.count) title-compatible → top \(candidates.count) candidates: \(candidates.map { "\($0.title)/\($0.artist ?? "?")" })")
                         var lineLevelFallback: [LyricLine]?
                         var triedCount = 0
                         var hasLyricsCount = 0
                         for candidate in candidates {
                             triedCount += 1
                             do {
-                                let fetchedLyrics = try await scraper.getLyrics(externalId: candidate.externalId)
+                                let fetchedLyrics = try await requests.lyrics(scraper, scope, id: candidate.externalId)
                                 registerSuccess(config)
                                 guard let lyricsResult = fetchedLyrics,
                                       lyricsResult.hasLyrics else { continue }
@@ -559,15 +578,18 @@ actor ScraperManager {
                         if !collectingReview { break }
                     }
                     let level = pick.level.map { "\($0)" } ?? "-"
-                    plog("🎤 [\(config.type.displayName)] picked \(level)-timed lyrics\(pick.extraSourcesAsked > 0 ? " over the earlier source" : "")")
+                    plog("Lyrics [\(config.type.displayName)] picked \(level)-timed lyrics for '\(cleanedTitle)'\(pick.extraSourcesAsked > 0 ? " over the earlier source" : "")")
                 }
                 if pick.lyrics != nil, pick.wantsNextSource {
                     plog("🎤 Lyrics are not word-timed yet — the next lyrics source may be asked (\(pick.extraSourcesAsked)/\(OnlineLyricsTimingPick<[LyricLine]>.extraSourceLimit) extra)")
                 }
+                if collectingReview, let lines = result.lyrics { result.review.recommended[.lyrics] = LyricsDocumentFingerprint(lines: lines).rawValue }
+                await reviewProgress?(result.review)
             }
-            if collectingReview, let lines = result.lyrics { result.review.recommended[.lyrics] = LyricsDocumentFingerprint(lines: lines).rawValue }
-            if result.lyrics == nil {
-                plog("🎤 Lyrics tier: NO source returned lyrics, result.lyrics=nil")
+            if result.lyrics == nil, let level = pick.level {
+                plog("Lyrics for '\(cleanedTitle)': only \(level)-timed lyrics found, not used because word timing is required")
+            } else if result.lyrics == nil {
+                plog("Lyrics for '\(cleanedTitle)': no source returned lyrics")
             }
             lyricsMs = Self.elapsedMs(since: stageStart)
         } else {
@@ -595,11 +617,13 @@ actor ScraperManager {
             metadataMs: metadataMs, coverMs: coverMs, lyricsMs: lyricsMs,
             totalMs: Self.elapsedMs(since: scrapeStarted), skippedLyricsOnlyCount: skippedLyricsOnlyCount
         )
-        plog("⏱️ Scrape finished for '\(cleanedTitle)' \(timing)")
+        plog("⏱️ Scrape finished for '\(cleanedTitle)' \(timing) sourcesAtOnce=\(requests.width)")
         return result
     }
 
-    func review(for song: Song, query: String, settings: ScraperSettings, parts: ScrapeParts, searchLimit: Int = 20) async -> ScrapeReviewCatalog {
+    /// `partial` 收到边搜边出的结果（每份都是到那时为止的全部，最后返回的才是搜完的整份）。
+    func review(for song: Song, query: String, settings: ScraperSettings, parts: ScrapeParts, searchLimit: Int = 20,
+                partial: ScrapeReviewProgress? = nil) async -> ScrapeReviewCatalog {
         let seed = Self.searchTitleArtist(song.title, artist: song.artistName, preservingVersionMarkers: true)
         let identity = Self.lyricsLookupIdentity(query: query, title: seed.title, artist: seed.artist)
         let sameRecording = ScraperIdentity.titleMatches(seed.title, identity.title)
@@ -607,16 +631,19 @@ actor ScraperManager {
         let fields = settings.reviewFields(for: song, parts: parts).fields
         let tags = fields.intersection(ScrapeField.tags)
         let songDuration: TimeInterval? = song.duration > 0 ? song.duration : nil
-        // LRCLIB、AMLL、歌词 API 每个来源列多条歌词候选，和下面的搜索同时跑。歌词要对得上的是这首
-        // 歌的音频，时长总按它算；专辑只在搜的还是这首歌时才带。
+        // LRCLIB、AMLL、歌词 API 每个来源列多条歌词候选，和下面的搜索同时跑，同样的请求两边共用。
+        // 歌词要对得上的是这首歌的音频，时长总按它算；专辑只在搜的还是这首歌时才带。
+        let requests = ScrapeRequestMemo.interactive()
+        defer { requests.cancelAll() }
         async let manualLyrics: [ManualLyricsCandidate] = fields.contains(.lyrics)
-            ? await manualLyricsCandidates(title: identity.title, artist: identity.artist,
-                                     album: sameRecording ? song.albumTitle : nil, duration: songDuration, settings: settings)
+            ? await manualLyricsCandidates(title: identity.title, artist: identity.artist, album: sameRecording ? song.albumTitle : nil,
+                                           duration: songDuration, settings: settings, requests: requests)
             : []
         var result = await scrapeMetadata(title: identity.title, artist: identity.artist, album: sameRecording ? song.albumTitle : nil,
             duration: sameRecording ? songDuration : nil,
             needs: .init(metadata: !tags.isEmpty, cover: fields.contains(.cover), lyrics: fields.contains(.lyrics), metadataFields: tags),
-            settings: settings, collectingReview: true, searchLimit: min(100, max(1, searchLimit)))
+            settings: settings, collectingReview: true, searchLimit: min(100, max(1, searchLimit)), requests: requests,
+            reviewProgress: partial)
         let lyricsCandidates = await manualLyrics
         let lyricsBefore = result.review.options[.lyrics]?.count ?? 0
         for candidate in lyricsCandidates where !Task.isCancelled {
@@ -685,12 +712,14 @@ actor ScraperManager {
                       settings: ScraperSettings) async -> ScrapeReviewCatalog {
         let identity = Self.searchTitleArtist(title, artist: artist, preservingVersionMarkers: true)
         guard !identity.title.isEmpty else { return ScrapeReviewCatalog() }
+        let requests = ScrapeRequestMemo.interactive()
+        defer { requests.cancelAll() }
         async let manual: [ManualLyricsCandidate] = await manualLyricsCandidates(
-            title: identity.title, artist: identity.artist, album: album, duration: duration, settings: settings
+            title: identity.title, artist: identity.artist, album: album, duration: duration, settings: settings, requests: requests
         )
         let result = await scrapeMetadata(title: identity.title, artist: identity.artist, album: album, duration: duration,
                                           needs: .init(metadata: false, cover: false, lyrics: true),
-                                          settings: settings, collectingReview: true)
+                                          settings: settings, collectingReview: true, requests: requests)
         var catalog = ScrapeReviewCatalog()
         catalog.options[.lyrics] = result.review.options[.lyrics]
         let candidates = await manual
@@ -828,13 +857,12 @@ actor ScraperManager {
         title: String,
         artist: String?,
         durationMs: Int?,
-        writtenTitle: String?
+        writtenTitle: String?, requests: ScrapeRequestMemo, scope: ScrapeSourceScope
     ) async throws -> RankedMetadataDetail? {
         guard await !isBackingOff(candidate.config), !isCircuitOpen(candidate.config) else {
             return nil
         }
-        let scraper = getScraper(for: candidate.config)
-        let fetchedDetail = try await scraper.getDetail(externalId: candidate.item.externalId)
+        let fetchedDetail = try await requests.detail(getScraper(for: candidate.config), scope, id: candidate.item.externalId)
         registerSuccess(candidate.config)
         let detail = Self.mergedDetail(fetchedDetail, searchItem: candidate.item)
         let detailItem = Self.searchItem(from: detail)
@@ -981,7 +1009,7 @@ actor ScraperManager {
         )
     }
 
-    private static func searchItem(from detail: ScraperDetail) -> ScraperSearchItem {
+    static func searchItem(from detail: ScraperDetail) -> ScraperSearchItem {
         ScraperSearchItem(
             externalId: detail.externalId,
             source: detail.source,
@@ -1023,157 +1051,9 @@ actor ScraperManager {
         return cleaned
     }
 
-    // MARK: - Lyrics candidates (manual search)
-
-    func lyricsSourceCandidates(for song: Song, settings: ScraperSettings, limit: Int = 3) async -> [[LyricLine]] {
-        var candidates: [[LyricLine]] = []
-        for config in settings.enabledSources where config.type.supportsLyrics {
-            guard !Task.isCancelled, candidates.count < max(0, min(limit, 3)) else { break }
-            var singleSource = settings
-            singleSource.sources = [config]
-            let result = await scrapeMetadata(
-                title: song.title, artist: song.artistName, album: song.albumTitle,
-                duration: song.duration > 0 ? song.duration : nil,
-                needs: .init(metadata: false, cover: false, lyrics: true), settings: singleSource
-            )
-            guard !Task.isCancelled else { break }
-            if let lines = result.lyrics, !lines.isEmpty { candidates.append(lines) }
-        }
-        return candidates
-    }
-
-    struct ManualLyricsCandidate: Sendable {
-        let config: ScraperSourceConfig
-        let item: ScraperSearchItem
-        let lyrics: [LyricLine]
-    }
-
-    /// 纯歌词源的候选独立于元数据搜索，选中后只应用歌词，不改写歌曲标签。
-    func manualLyricsCandidates(
-        title: String,
-        artist: String?,
-        album: String?,
-        duration: TimeInterval?,
-        settings: ScraperSettings
-    ) async -> [ManualLyricsCandidate] {
-        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        var candidates: [ManualLyricsCandidate] = []
-        for config in settings.enabledSources where config.type.supportsManualLyricsCandidates {
-            guard !Task.isCancelled else { return [] }
-            if await isBackingOff(config) || isCircuitOpen(config) { continue }
-            let scraper = getScraper(for: config)
-            do {
-                if config.type == .amll || config.type == .lrclib {
-                    let search = try await scraper.search(
-                        query: title, artist: artist, album: album,
-                        limit: config.type == .lrclib ? 20 : AMLLLyricsLookupPolicy.maximumLyricsFetches
-                    )
-                    registerSuccess(config)
-                    for item in search.items {
-                        try Task.checkCancellation()
-                        let fetched = try await scraper.getLyrics(externalId: item.externalId)
-                        registerSuccess(config)
-                        guard let fetched, let lines = parseLyrics(fetched), !lines.isEmpty,
-                              (config.type == .lrclib || AMLLLyricsLookupPolicy.lyricsFit(
-                                lastLyricEnd: lines.compactMap(\.endTime).max(),
-                                songDuration: duration,
-                                // 手动候选由用户确认歌手别名；仍拦截明显不合时长的版本。
-                                artistKnown: true
-                              )) else { continue }
-                        candidates.append(ManualLyricsCandidate(config: config, item: item, lyrics: lines))
-                    }
-                } else if let directScraper = scraper as? any DirectLyricsLookup {
-                    let fetched = try await directScraper.fetchLyrics(
-                        title: Self.cleanTitle(title), artist: artist, album: album, duration: duration
-                    )
-                    registerSuccess(config)
-                    guard let fetched, fetched.hasLyrics,
-                          let lines = parseLyrics(fetched), !lines.isEmpty else { continue }
-                    let item = ScraperSearchItem(
-                        externalId: [title, artist ?? ""].joined(separator: "|"),
-                        source: config.type, title: title, artist: artist
-                    )
-                    candidates.append(ManualLyricsCandidate(config: config, item: item, lyrics: lines))
-                }
-            } catch {
-                if isCancellation(error) { return [] }
-                plog("🎤 [\(config.type.displayName)] manual lyrics candidate failed: \(error.localizedDescription)")
-                await SSLTrustStore.shared.handleSSLErrorIfNeeded(error)
-                handleFailure(error, config: config)
-            }
-        }
-        return candidates
-    }
-
-    /// 歌词源分别接收歌名和歌手，搜索框里是一整串。末尾还是这首歌原来的歌手
-    /// (刮削页给的初始关键词就是「歌名 歌手」)就把前面当歌名; 只剩歌名时沿用原来的歌手;
-    /// 开头还是这首歌原来的歌名、后面空格隔开另一个名字(把初始关键词里的歌手改成了别人)，
-    /// 后面那段当歌手; 别的写法按「歌手 - 歌名」拆, 拆不开整串当歌名。
-    static func lyricsLookupIdentity(
-        query: String,
-        title: String,
-        artist: String?
-    ) -> (title: String, artist: String?) {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let knownArtist = artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let separators = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "-–—·"))
-        if !knownArtist.isEmpty,
-           let range = trimmed.range(of: knownArtist, options: [.caseInsensitive, .anchored, .backwards]) {
-            let head = cleanTitle(String(trimmed[..<range.lowerBound])
-                .trimmingCharacters(in: separators),
-                preservingVersionMarkers: true)
-            if !head.isEmpty {
-                let identity = searchTitleArtist(head, artist: nil, preservingVersionMarkers: true)
-                return (identity.title, identity.artist ?? knownArtist)
-            }
-        }
-        if !knownArtist.isEmpty,
-           normalizeComparableText(trimmed) == normalizeComparableText(title) {
-            return (cleanTitle(trimmed, preservingVersionMarkers: true), knownArtist)
-        }
-        if let split = titleThenArtist(trimmed, knownTitle: title, separators: separators) {
-            return split
-        }
-        return searchTitleArtist(trimmed, artist: nil, preservingVersionMarkers: true)
-    }
-
-    /// 「歌名 歌手」里的歌名就是这首歌原来的歌名：开头对上、紧跟空格或分隔符，后面那段是一个名字
-    /// (不是「(Live)」「- Remix」这类版本说明，也不带括号) 才拆。
-    private static func titleThenArtist(_ query: String, knownTitle: String,
-                                        separators: CharacterSet) -> (title: String, artist: String?)? {
-        let title = knownTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty,
-              let range = query.range(of: title, options: [.caseInsensitive, .anchored]),
-              range.upperBound < query.endIndex,
-              let boundary = query[range.upperBound...].unicodeScalars.first,
-              separators.contains(boundary) else { return nil }
-        let tail = String(query[range.upperBound...]).trimmingCharacters(in: separators)
-        guard !tail.isEmpty, tail.rangeOfCharacter(from: CharacterSet(charactersIn: "()（）[]【】")) == nil,
-              ExternalTrackMatchPolicy.splitTitle(tail).markers.isEmpty, !isVersionNote(tail) else { return nil }
-        return (cleanTitle(String(query[range]), preservingVersionMarkers: true), tail)
-    }
-
-    /// 歌名后面不带括号直接写的版本说明(「Live」「Acoustic Ver.」「伴奏」)。只认整段都是这类词，
-    /// 歌手名里碰巧含这几个字母(Olivia、Clive)不算。
-    private static func isVersionNote(_ text: String) -> Bool {
-        let words = text.lowercased().split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "_" }).map(String.init)
-        guard !words.isEmpty else { return false }
-        return words.allSatisfy { versionNoteWords.contains($0) || $0.hasSuffix("版") }
-    }
-
-    private static let versionNoteWords: Set<String> = [
-        "live", "remix", "mix", "acoustic", "unplugged", "instrumental", "inst", "inst.", "karaoke", "demo",
-        "cover", "edit", "version", "ver", "ver.", "remaster", "remastered", "sped", "up", "slowed",
-        "伴奏", "现场", "現場", "混音", "翻唱", "纯音乐", "純音樂", "小样", "小樣", "不插电", "不插電",
-    ]
-
-    static func manualSearchIdentity(query: String, title: String, artist: String?, source: MusicScraperType) -> (title: String, artist: String?) {
-        source.isBuiltIn ? lyricsLookupIdentity(query: query, title: title, artist: artist) : (query, nil)
-    }
-
     // MARK: - Helpers
 
-    private func getScraper(for config: ScraperSourceConfig) -> any MusicScraper {
+    func getScraper(for config: ScraperSourceConfig) -> any MusicScraper {
         let key = cacheKey(for: config)
         if let cached = scraperCache[key] {
             return cached
@@ -1203,6 +1083,10 @@ actor ScraperManager {
             // 地址列表在构造时烘进实例；改了地址/凭据/顺序就要换新实例。
             parts.append(LyricsAPIServerSettings.load().fingerprint)
         }
+        if config.type == .openSubsonic {
+            parts.append(OpenSubsonicScraperSettings.load().fingerprint)
+            parts.append(OpenSubsonicScraperTargetResolver.sourcesModificationStamp())
+        }
         return parts.joined(separator: "|")
     }
 
@@ -1215,29 +1099,21 @@ actor ScraperManager {
         try await imageDownloader(url, sourceConfig)
     }
 
-    private func collectReviewCovers(from items: [ScraperSearchItem], detailedIDs: Set<String>,
-                                    title: String, writtenTitle: String, artist: String?,
-                                    durationMs: Int?, album: String?, limit: Int, config: ScraperSourceConfig,
+    private func collectReviewCovers(from items: [ScraperSearchItem], detailedIDs: Set<String>, lookup: ScrapeLookup,
+                                    album: String?, scope: ScrapeSourceScope, requests: ScrapeRequestMemo,
                                     result: inout ScrapeResult) async throws {
         // 封面候选同样全列出来，只排序；只有过了身份门槛、又是同一张专辑的才下载原图、当推荐。
-        func recommendable(_ item: ScraperSearchItem) -> Bool {
-            ScraperIdentity.albumTier(album, item.album) != 2
-                && Self.isConfidentAutoMatch(item, title: title, artist: artist, durationMs: durationMs, writtenTitle: writtenTitle)
-        }
-        var seenIDs: Set<String> = []
-        let ranked = Self.topMatches(in: items, title: title, artist: artist, durationMs: durationMs,
-                                     maxCount: items.count, album: album, writtenTitle: writtenTitle)
-            .filter { seenIDs.insert($0.externalId).inserted }.prefix(limit)
-        let best = ranked.first(where: recommendable)
+        let (ranked, best) = Self.reviewCoverRanking(items, lookup, album: album)
+        let config = scope.source
         var seenURLs: Set<String> = []
         for item in ranked {
             try Task.checkCancellation()
-            let sameRelease = recommendable(item)
+            let sameRelease = Self.isRecommendableCover(item, lookup, album: album)
             let origin = ScrapeReviewCandidate(config: config, item: item, hasDetail: detailedIDs.contains(item.externalId))
             var urls: [String] = []
             if item.externalId == best?.externalId {
                 do {
-                    urls = try await getScraper(for: config).getCoverArt(externalId: item.externalId).map(\.coverUrl)
+                    urls = try await requests.coverArt(getScraper(for: config), scope, id: item.externalId).map(\.coverUrl)
                     registerSuccess(config)
                 } catch {
                     if isCancellation(error) { throw error }
@@ -1313,7 +1189,7 @@ actor ScraperManager {
         }
     }
 
-    private func parseLyrics(_ result: ScraperLyricsResult) -> [LyricLine]? {
+    func parseLyrics(_ result: ScraperLyricsResult) -> [LyricLine]? {
         let parsed: [LyricLine]?
         if let lrc = result.lrcContent, !lrc.isEmpty {
             let text = TextEncodingRepair.repairedLyricsDocument(lrc) ?? lrc
@@ -1411,7 +1287,7 @@ actor ScraperManager {
             .replacingOccurrences(of: "[\\s·•・_\\-–—]+", with: "", options: .regularExpression)
     }
 
-    private static func normalizeComparableText(_ text: String?) -> String {
+    static func normalizeComparableText(_ text: String?) -> String {
         guard let text else { return "" }
         return ScraperIdentity.normalized(cleanTitle(text))
     }

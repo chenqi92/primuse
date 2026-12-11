@@ -1,5 +1,8 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import PrimuseKit
 
 @Suite("Metadata format inspection policy")
@@ -387,6 +390,82 @@ struct MetadataInspectionPolicyTests {
                 + Data(repeating: 0x20, count: 8_192)) == .unknown)
         #expect(AudioFileSignaturePolicy.inspect(Data(repeating: 0, count: 131_072)) == .unknown)
         #expect(AudioFileSignaturePolicy.inspect(Data()) == .unknown)
+    }
+
+    // MARK: - 有声书高清目录封面优先于低清内嵌缩略图
+
+    private func makePNGData(width: Int, height: Int) throws -> Data {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = try #require(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try #require(context.makeImage())
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(
+            data as CFMutableData,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    @Test("Audiobooks keep high-res folder cover over low-res embedded thumbnails while music tracks keep embedded")
+    func audiobookFolderCoverPrecedenceOverLowResEmbedded() throws {
+        let thumb300 = try makePNGData(width: 300, height: 300)
+        let cover960 = try makePNGData(width: 960, height: 960)
+
+        #expect(SourceImageCoverPrecedencePolicy.shortPixelSide(of: thumb300) == 300)
+        #expect(SourceImageCoverPrecedencePolicy.shortPixelSide(of: cover960) == 960)
+
+        #expect(SourceImageCoverPrecedencePolicy.prefersFolderCoverOverEmbedded(
+            embeddedData: thumb300,
+            folderData: cover960
+        ))
+        #expect(!SourceImageCoverPrecedencePolicy.prefersFolderCoverOverEmbedded(
+            embeddedData: cover960,
+            folderData: cover960
+        ))
+        #expect(!SourceImageCoverPrecedencePolicy.prefersFolderCoverOverEmbedded(
+            embeddedData: thumb300,
+            folderData: thumb300
+        ))
+
+        // 有声书：内嵌仅 300×300 时，保留书籍目录下的 cover.jpg；内嵌已是 960×960 时不拦内嵌图。
+        #expect(SourceImageCoverPrecedencePolicy.preservesSourceCover(
+            "/Books/24个比利·比利战争/cover.jpg",
+            songFilePath: "/Books/24个比利·比利战争/01-发刊词.m4a",
+            genre: "Audiobook",
+            embeddedCoverData: thumb300
+        ))
+        #expect(!SourceImageCoverPrecedencePolicy.preservesSourceCover(
+            "/Books/24个比利·比利战争/cover.jpg",
+            songFilePath: "/Books/24个比利·比利战争/01-发刊词.m4a",
+            genre: "Audiobook",
+            embeddedCoverData: cover960
+        ))
+
+        // 普通音乐曲目：混合目录下的 cover.jpg 仍让位于曲目各自的内嵌封面，只有同名图片才保留。
+        #expect(!SourceImageCoverPrecedencePolicy.preservesSourceCover(
+            "/Music/Mixed/cover.jpg",
+            songFilePath: "/Music/Mixed/01-Song.m4a",
+            genre: "Pop",
+            embeddedCoverData: thumb300
+        ))
+        #expect(SourceImageCoverPrecedencePolicy.preservesSourceCover(
+            "/Music/Mixed/01-Song.jpg",
+            songFilePath: "/Music/Mixed/01-Song.m4a",
+            genre: "Pop",
+            embeddedCoverData: cover960
+        ))
     }
 
 }

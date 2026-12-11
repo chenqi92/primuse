@@ -93,9 +93,7 @@ struct LibraryInsightActions {
 }
 
 /// 详情页头图里的简介,照影片介绍页的摆法:风格一行、几行摘录、来源一行,点「更多」就地展开全文。
-/// 白字压在详情页的深色头图上(iPhone、iPad、Mac 都是)。还没有简介时只占一颗
-/// 「添加简介」小胶囊;生成中、失败、AI 不认识时就地显示 —— 页尾不再另放一张卡片,
-/// 让 AI 写完不用滚回顶上找。
+/// The header displays saved content and feedback for an active or failed request.
 struct LibraryInsightSynopsis: View {
     @Environment(MusicIntelligenceService.self) private var intelligence
     @Environment(MusicLibrary.self) private var library
@@ -262,9 +260,6 @@ struct LibraryInsightSynopsis: View {
             #if DEBUG
             .task { await openDebugEditorIfRequested() }
             #endif
-            .task(id: store.recordID(for: subject)) {
-                await actions.importIfAvailable()
-            }
             // 同一个头部换成别的专辑 / 艺人时回到收起的样子。
             .onChange(of: store.recordID(for: subject)) { isExpanded = false }
         }
@@ -607,44 +602,6 @@ struct LibraryInsightSynopsis: View {
                 }
                 chip("library_insight_write_own", systemImage: "pencil") { isEditing = true }
             }
-        } else {
-            Menu {
-                if actions.canAskAI {
-                    Button {
-                        generate()
-                    } label: {
-                        Label("library_insight_generate", systemImage: "sparkles")
-                    }
-                }
-                Button {
-                    actions.fetchLastFm()
-                } label: {
-                    Label("library_insight_lastfm_fetch", systemImage: "arrow.down.circle")
-                }
-                Button {
-                    actions.fetchWikipedia()
-                } label: {
-                    Label("library_insight_wikipedia_fetch", systemImage: "book.closed")
-                }
-                if LibraryInsightStore.isIntroducible(.artist(name: subject.artistName, genres: [], albums: [], tracks: [])) {
-                    Button {
-                        actions.fetchAppleMusic()
-                    } label: {
-                        Label("library_insight_apple_music_fetch", systemImage: "applelogo")
-                    }
-                }
-                Button {
-                    isEditing = true
-                } label: {
-                    Label("library_insight_write_own", systemImage: "pencil")
-                }
-            } label: {
-                chipLabel("library_insight_add", systemImage: "text.badge.plus")
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
         }
     }
 

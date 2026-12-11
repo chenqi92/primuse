@@ -13,10 +13,38 @@ final class LibrarySectionPagingDrag {
     var offset: CGFloat = 0
     /// 手指正按着拖。
     @ObservationIgnored var isDragging = false
-    /// 松手后相邻那一页正滑向原位：这时不接新的横滑。
-    @ObservationIgnored var isSettling = false
+    /// 松手翻页后相邻那一页正滑向原位（从哪一页翻到哪一页）。这时又按住划了，先把这一次直接落定。
+    @ObservationIgnored var settling: LibrarySectionPagingSettle?
     /// 每翻一次、每次从外面换页加一：落位动画的收尾、兜底复位只认自己那一次。
     @ObservationIgnored var generation = 0
+}
+
+/// 松手翻页后正在落位的那一次。
+struct LibrarySectionPagingSettle: Equatable {
+    let from: LibrarySection
+    let to: LibrarySection
+}
+
+/// 横划手势判断「按住多久才动」用的两个时间戳：按下那一下和最近一次移动那一下，都取触摸事件自带的时间
+/// （见 `LibrarySectionPagingPolicy.heldBeforeMove`）。分类页横滑和 `HorizontalPageSwipeGesture` 共用。
+struct PageSwipeHoldClock {
+    private var touchDownAt: TimeInterval = 0
+    private weak var touch: UITouch?
+
+    @MainActor
+    mutating func touchDown(_ touch: UITouch) {
+        touchDownAt = touch.timestamp
+        self.touch = touch
+    }
+
+    @MainActor
+    var heldBeforeMove: TimeInterval {
+        LibrarySectionPagingPolicy.heldBeforeMove(
+            touchDownAt: touchDownAt,
+            latestTouchAt: touch?.timestamp,
+            now: ProcessInfo.processInfo.systemUptime
+        )
+    }
 }
 
 /// 极简模式分类页横滑的归一化实时进度，供顶栏 `MinimalSectionTabs` 下划线跟手线性插值。
@@ -237,7 +265,7 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
             sectionDidChange(to: newSection)
         }
         .onChange(of: pagingEnabled) { _, isEnabled in
-            if !isEnabled, !drag.isSettling {
+            if !isEnabled, drag.settling == nil {
                 drag.isDragging = false
                 settle()
             }
@@ -263,7 +291,12 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
     }
 
     private func handle(_ event: LibrarySectionSwipeGesture.Event) {
-        guard !drag.isSettling else { return }
+        if let settling = drag.settling {
+            // 上一次翻页还在落位时又划了：先把那一次直接落定，这一划从翻到的那一页接着算。
+            // 原来这时的拖动连同松手一概不理，快着连划两下，第二下就成了划了不动。
+            guard case .changed = event else { return }
+            finishCommit(from: settling.from, to: settling.to, generation: drag.generation)
+        }
         switch event {
         case .changed(let movement):
             // 减少动态效果时不跟手，松手照样翻页。
@@ -338,12 +371,12 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
         let remaining = destination - drag.offset
         drag.generation &+= 1
         let generation = drag.generation
+        drag.settling = LibrarySectionPagingSettle(from: shown, to: next)
         guard abs(remaining) >= 0.5 else {
             // 已经拖到头了，不用再滑。
             finishCommit(from: shown, to: next, generation: generation)
             return
         }
-        drag.isSettling = true
         let duration = LibrarySectionPagingPolicy.settleDuration(remainingFraction: Double(remaining / width))
         let curve = LibrarySectionPagingPolicy.settleCurve(
             velocity: Double(movement.localVelocity),
@@ -357,11 +390,18 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
         } completion: {
             finishCommit(from: shown, to: next, generation: generation)
         }
+        // 收尾回调没来（页面这时不在屏上、动画被打断）也按时落定。
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(LibrarySectionPagingPolicy.settleWatchdogDelay(duration: duration)))
+            finishCommit(from: shown, to: next, generation: generation)
+        }
     }
 
     /// 滑到位了：改成以新的一页为原位（位置一样，画面不动），换下来的那一页已在屏幕外、拆掉，再换导航栈。
+    /// 收尾回调、兜底定时、落位途中又划了，谁先到谁收尾，后到的不再重做。
     private func finishCommit(from previous: LibrarySection, to next: LibrarySection, generation: Int) {
-        guard drag.generation == generation else { return }
+        guard drag.generation == generation,
+              drag.settling == LibrarySectionPagingSettle(from: previous, to: next) else { return }
         let commit = Commit(from: previous, to: next)
         withoutAnimation {
             committed = commit
@@ -370,7 +410,7 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
             drag.offset = 0
             activeSwipeMotion.completeCommit(to: next)
         }
-        drag.isSettling = false
+        drag.settling = nil
         onCommit(next)
         confirmCommit(commit, generation: generation)
     }
@@ -393,7 +433,7 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
         }
         drag.generation &+= 1
         drag.isDragging = false
-        drag.isSettling = false
+        drag.settling = nil
         withoutAnimation {
             committed = nil
             attached = nil
@@ -407,7 +447,7 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
     private func settle() {
         let generation = drag.generation
         let detach = {
-            guard drag.generation == generation, !drag.isDragging, !drag.isSettling,
+            guard drag.generation == generation, !drag.isDragging, drag.settling == nil,
                   drag.offset == 0 else { return }
             withoutAnimation {
                 attached = nil
@@ -430,7 +470,7 @@ struct LibrarySectionSwipeContainer<Content: View>: View {
     private func reset() {
         drag.generation &+= 1
         drag.isDragging = false
-        drag.isSettling = false
+        drag.settling = nil
         withoutAnimation {
             committed = nil
             attached = nil
@@ -543,8 +583,8 @@ private struct LibrarySectionSwipeGesture: UIGestureRecognizerRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var isRightToLeft: Bool
         var excludesTrailingEdge: Bool
-        /// 这一次按下的时刻：按住一会儿才动的是长按菜单或拖动排序。
-        private var touchDownTime: TimeInterval = 0
+        /// 这一次按下、最近一次移动的时刻：按住一会儿才动的是长按菜单或拖动排序。
+        private var holdClock = PageSwipeHoldClock()
 
         init(isRightToLeft: Bool, excludesTrailingEdge: Bool) {
             self.isRightToLeft = isRightToLeft
@@ -552,7 +592,7 @@ private struct LibrarySectionSwipeGesture: UIGestureRecognizerRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            touchDownTime = touch.timestamp
+            holdClock.touchDown(touch)
             // 贴着屏幕左右边缘起手的不接：左边是系统返回，右边是字母索引。
             if let window = touch.window,
                LibrarySectionPagingPolicy.startsInEdgeExclusion(
@@ -585,7 +625,7 @@ private struct LibrarySectionSwipeGesture: UIGestureRecognizerRepresentable {
                 translationY: Double(translation.y),
                 velocityX: Double(velocity.x),
                 velocityY: Double(velocity.y),
-                heldBeforeMove: ProcessInfo.processInfo.systemUptime - touchDownTime
+                heldBeforeMove: holdClock.heldBeforeMove
             )
         }
 

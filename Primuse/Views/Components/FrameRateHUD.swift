@@ -1,0 +1,241 @@
+#if os(iOS)
+import PrimuseKit
+import SwiftUI
+import UIKit
+
+/// 帧率浮层的窗口：一块和浮层一样大的小窗口，浮在所有页面（含弹出的页面与全屏播放器）上面，不抢键盘焦点，
+/// 窗口外面的点按照常落到底下的页面；按住浮层可以拖到别处。设置里开关时、App 回到前台时按开关挂上或摘掉。
+@MainActor
+enum FrameRateHUDWindow {
+    private static var window: UIWindow?
+    private static var observer: NSObjectProtocol?
+    static let size = CGSize(width: 188, height: 92)
+
+    /// 启动时叫一次：场景每次进入前台都按设置挂上或摘掉浮层。
+    static func install() {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: UIScene.didActivateNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { refresh() }
+        }
+    }
+
+    /// 只有 Xcode 构建与 TestFlight 有帧率浮层；正式版里开关就算留着也不挂。
+    static var isAvailable: Bool {
+        FrameRateHUDPolicy.isAvailable(channel: Bundle.main.distributionChannel)
+    }
+
+    /// 按设置里的开关挂上或摘掉（设置页切开关时也叫）。
+    static func refresh() {
+        let enabled = isAvailable && (UserDefaults.standard.bool(forKey: FrameRateMonitor.enabledKey) || debugForced)
+        FrameRateMonitor.shared.setRunning(enabled)
+        if enabled { attach() } else { detach() }
+    }
+
+    private static func attach() {
+        guard window == nil, let scene = activeScene else { return }
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert - 1
+        window.backgroundColor = .clear
+        let controller = FrameRateHUDController(rootView: FrameRateHUDView())
+        controller.view.backgroundColor = .clear
+        window.rootViewController = controller
+        let bounds = scene.coordinateSpace.bounds
+        let insets = scene.keyWindow?.safeAreaInsets ?? .zero
+        window.frame = CGRect(
+            x: bounds.maxX - size.width - 12,
+            y: bounds.maxY - insets.bottom - size.height - 84,
+            width: size.width,
+            height: size.height
+        )
+        window.isHidden = false
+        self.window = window
+    }
+
+    private static func detach() {
+        window?.isHidden = true
+        window = nil
+    }
+
+    private static var activeScene: UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+    }
+
+    /// 编译机或模拟器截图：`PRIMUSE_DEBUG_FPS_HUD=1` 这一次启动打开浮层。
+    private static var debugForced: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["PRIMUSE_DEBUG_FPS_HUD"] == "1"
+        #else
+        false
+        #endif
+    }
+
+    fileprivate static func drag(_ gesture: UIPanGestureRecognizer, grab: inout CGPoint) {
+        guard let window = gesture.view?.window, let scene = window.windowScene else { return }
+        let point = window.convert(gesture.location(in: window), to: scene.coordinateSpace)
+        switch gesture.state {
+        case .began:
+            grab = CGPoint(x: point.x - window.frame.minX, y: point.y - window.frame.minY)
+        case .changed:
+            let bounds = scene.coordinateSpace.bounds
+            let x = min(max(bounds.minX, point.x - grab.x), bounds.maxX - window.frame.width)
+            let y = min(max(bounds.minY, point.y - grab.y), bounds.maxY - window.frame.height)
+            window.frame.origin = CGPoint(x: x, y: y)
+        default:
+            break
+        }
+    }
+
+    fileprivate static func clampIntoScene() {
+        guard let window, let scene = window.windowScene else { return }
+        let bounds = scene.coordinateSpace.bounds
+        window.frame.origin = CGPoint(
+            x: min(max(bounds.minX, window.frame.minX), bounds.maxX - window.frame.width),
+            y: min(max(bounds.minY, window.frame.minY), bounds.maxY - window.frame.height)
+        )
+    }
+}
+
+private final class FrameRateHUDController: UIHostingController<FrameRateHUDView> {
+    private var grab = CGPoint.zero
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
+        if let probe = FrameRateMonitor.shared.probe {
+            probe.view.frame = CGRect(x: 0, y: 0, width: 2, height: 2)
+            view.addSubview(probe.view)
+        }
+    }
+
+    @objc private func pan(_ gesture: UIPanGestureRecognizer) {
+        FrameRateHUDWindow.drag(gesture, grab: &grab)
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { _ in
+            MainActor.assumeIsolated { FrameRateHUDWindow.clampIntoScene() }
+        }
+    }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }
+}
+
+/// 「设置 › 诊断信息」里的开关（只在 Xcode 构建与 TestFlight 里有）。
+struct FrameRateHUDSettingsSection: View {
+    @AppStorage(FrameRateMonitor.enabledKey) private var enabled = false
+
+    var body: some View {
+        if FrameRateHUDWindow.isAvailable {
+            toggleSection
+        }
+    }
+
+    private var toggleSection: some View {
+        Section {
+            Toggle("fps_hud_toggle", isOn: $enabled)
+                .settingsAnchor("diagnostics.frameRateHUD")
+        } header: {
+            Text("fps_hud_title")
+        } footer: {
+            Text("fps_hud_footer")
+        }
+        .onChange(of: enabled) { _, _ in FrameRateHUDWindow.refresh() }
+    }
+}
+
+struct FrameRateHUDView: View {
+    private var monitor: FrameRateMonitor { .shared }
+
+    var body: some View {
+        let snapshot = monitor.snapshot
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(verbatim: "\(Int(snapshot.framesPerSecond.rounded()))")
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundStyle(Self.rateColor(snapshot))
+                Text(verbatim: "fps")
+                    .font(.system(size: 11, weight: .semibold))
+                Spacer(minLength: 4)
+                Text(verbatim: snapshot.refreshRate > 0 ? "\(snapshot.refreshRate) Hz" : "–")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+            FrameTimeGraph(events: snapshot.recent, end: snapshot.recentEnd, expected: snapshot.expectedInterval)
+                .frame(height: 26)
+            HStack(spacing: 6) {
+                Text(String(format: String(localized: "fps_hud_main_format"), snapshot.mainThreadMissed))
+                    .foregroundStyle(snapshot.mainThreadMissed > 0 ? Color.yellow : Color.white.opacity(0.8))
+                if let render = snapshot.renderMissed {
+                    Text(String(format: String(localized: "fps_hud_render_format"), render))
+                        .foregroundStyle(render > 0 ? FrameTimeGraph.renderColor : Color.white.opacity(0.8))
+                } else {
+                    Text("fps_hud_render_unavailable")
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+                Spacer(minLength: 4)
+                Text(String(format: String(localized: "fps_hud_worst_format"), Int(snapshot.worstMilliseconds.rounded())))
+            }
+            .font(.system(size: 10.5, weight: .medium))
+            .minimumScaleFactor(0.75)
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .frame(width: FrameRateHUDWindow.size.width, height: FrameRateHUDWindow.size.height)
+        .background(Color.black.opacity(0.74), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.5) }
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func rateColor(_ snapshot: FrameRateSnapshot) -> Color {
+        guard snapshot.refreshRate > 0 else { return .white }
+        let ratio = snapshot.framesPerSecond / Double(snapshot.refreshRate)
+        return ratio >= 0.9 ? .green : ratio >= 0.6 ? .yellow : .red
+    }
+}
+
+private struct FrameTimeGraph: View {
+    let events: [FrameDeliveryLedger.Event]
+    let end: Double
+    let expected: Double
+    static let renderColor = Color(red: 1, green: 0.35, blue: 0.85)
+
+    var body: some View {
+        Canvas { context, size in
+            let ceiling = 50.0
+            let span = FrameRateMonitor.graphSpan
+            let start = end - span
+            let barWidth = max(0.5, size.width * CGFloat(max(expected, 1.0 / 240) / span))
+            for cause in [FrameDeliveryLedger.Cause.mainThread, .render] {
+                for event in events where event.cause == cause {
+                    let value = event.duration * 1000
+                    let height = CGFloat(min(value, ceiling) / ceiling) * size.height
+                    let x = CGFloat((event.time - start) / span) * size.width
+                    let rect = CGRect(x: x - barWidth, y: size.height - height, width: max(0.5, barWidth - 0.2), height: height)
+                    let color: Color = cause == .render ? Self.renderColor
+                        : event.missed >= 2 ? .red : event.missed == 1 ? .yellow : .green
+                    context.fill(Path(rect), with: .color(color.opacity(0.85)))
+                }
+            }
+            if expected > 0 {
+                let y = size.height - CGFloat(min(expected * 1000, ceiling) / ceiling) * size.height
+                var line = Path()
+                line.move(to: CGPoint(x: 0, y: y))
+                line.addLine(to: CGPoint(x: size.width, y: y))
+                context.stroke(line, with: .color(.white.opacity(0.5)), style: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
+            }
+        }
+        .background(Color.white.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+    }
+}
+#endif

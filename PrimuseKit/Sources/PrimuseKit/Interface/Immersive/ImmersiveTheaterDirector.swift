@@ -2,6 +2,8 @@ import Foundation
 
 // 「水彩小剧场」的导演层：一个镜头配一句歌词（隔不到 3 秒的合并），没有歌词时每 8 小节（32 拍）换一次，
 // 拍子不稳时每 16 秒。歌词里有月、夜、雨、花这些字就挑对应的场景，否则按种子轮换；景别和转场也按种子挑。
+// 有整首歌的剧本并且判定层已经接手时，改按段落计划（`ImmersiveTheaterScenePlan`）：模板只在段落起点换，
+// 同一重复组同一个画面；段内按歌词或每 8 小节只换景别。
 
 /// 三个场景模板。
 public enum ImmersiveTheaterTemplate: String, CaseIterable, Sendable {
@@ -138,10 +140,13 @@ public struct ImmersiveTheaterShotPlanner: Sendable {
 public struct ImmersiveTheaterCut: Equatable, Sendable {
     public var shot: ImmersiveTheaterShot
     public var immediate: Bool
+    /// 按剧本换的镜头：为什么这样换（日志用）；没有剧本时为 nil。
+    public var reason: String?
 
-    public init(shot: ImmersiveTheaterShot, immediate: Bool) {
+    public init(shot: ImmersiveTheaterShot, immediate: Bool, reason: String? = nil) {
         self.shot = shot
         self.immediate = immediate
+        self.reason = reason
     }
 }
 
@@ -156,6 +161,8 @@ public struct ImmersiveTheaterShotDirector: Sendable {
 
     public let planner: ImmersiveTheaterShotPlanner
     public private(set) var current: ImmersiveTheaterShot?
+    /// 有剧本时的段落计划。
+    public private(set) var plan: ImmersiveTheaterScenePlan?
     private var lastCutTime: TimeInterval = 0
     private var lastPlaybackTime: TimeInterval?
     private var lastLyricID: Int?
@@ -172,12 +179,17 @@ public struct ImmersiveTheaterShotDirector: Sendable {
         hasLyrics: Bool,
         beatIndex: Int,
         isBeat: Bool,
-        isStable: Bool
+        isStable: Bool,
+        script: ImmersiveTheaterScriptCue? = nil
     ) -> ImmersiveTheaterCut? {
         defer { lastPlaybackTime = t }
         let lyricText = lyric.flatMap { cue -> String? in
             let trimmed = cue.text.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
+        }
+        if let script, plan != nil {
+            return scriptUpdate(at: t, lyric: lyric, lyricText: lyricText, hasLyrics: hasLyrics,
+                                beatIndex: beatIndex, script: script)
         }
         guard let current else {
             return cut(index: 0, text: lyricText, lyricID: lyric?.id, at: t, beatIndex: beatIndex, immediate: true)
@@ -215,5 +227,130 @@ public struct ImmersiveTheaterShotDirector: Sendable {
         lastLyricID = lyricID
         beatsAtCut = beatIndex
         return ImmersiveTheaterCut(shot: shot, immediate: immediate)
+    }
+}
+
+// MARK: - 按剧本换场
+
+public extension ImmersiveTheaterShotDirector {
+    /// 交给导演一份剧本：马上按种子算好段落计划；判定层接手以后（`script` 不为 nil）才按它换场。
+    mutating func attachScript(_ timeline: SongScriptTimeline?) {
+        guard timeline?.identity != plan?.timeline.identity || (timeline == nil) != (plan == nil) else { return }
+        plan = timeline.map { ImmersiveTheaterScenePlan(timeline: $0, seed: planner.seed) }
+    }
+
+    /// 计划里 `segment` 之后第一个和眼下不同的画面（预先画背景用）。
+    func nextPlannedLook(after segment: Int) -> ImmersiveTheaterLook? {
+        guard let plan, let current else { return nil }
+        let now = ImmersiveTheaterLook(template: current.template, variant: current.variant)
+        return plan.entries.dropFirst(segment + 1).first { $0.changesLook && $0.look != now }?.look
+    }
+}
+
+extension ImmersiveTheaterShotDirector {
+    /// 剧本模式：模板只在段落起点换（按计划），段内按歌词换句（满 3 秒）或每 8 小节只换景别；拖动直接切到计划里的画面。
+    mutating func scriptUpdate(
+        at t: TimeInterval,
+        lyric: ImmersiveTheaterLyricCue?,
+        lyricText: String?,
+        hasLyrics: Bool,
+        beatIndex: Int,
+        script: ImmersiveTheaterScriptCue
+    ) -> ImmersiveTheaterCut? {
+        guard var plan, plan.entries.indices.contains(script.segmentIndex) else { return nil }
+        defer { self.plan = plan }
+        let segment = script.segmentIndex
+        let label = "segment \(segment + 1)/\(script.segmentCount) group \(script.group) \(script.kind.rawValue)"
+        let jumped = lastPlaybackTime.map { t < $0 - 1 || t > $0 + 3 } ?? false
+        guard let current else {
+            plan.lockGroups(before: segment + 1)
+            let look = plan.entries[segment].look
+            return scriptCut(look: look, framing: .wide, at: t, beatIndex: beatIndex, lyricID: lyric?.id,
+                             immediate: true, reason: "\(label) -> \(look.label) (opening)")
+        }
+        let shown = ImmersiveTheaterLook(template: current.template, variant: current.variant)
+        if jumped {
+            plan.lockGroups(before: segment + 1)
+            let look = plan.entries[segment].look
+            return scriptCut(look: look, framing: look == shown ? current.framing : .wide, at: t, beatIndex: beatIndex,
+                             lyricID: lyric?.id, immediate: true, reason: "\(label) -> \(look.label) (seek)")
+        }
+        if script.crossedSegment {
+            plan.lockGroups(before: segment)
+            // 这组第一次出现时，刚起头（两秒内开始）的这句歌词可以改判它的模板。
+            let fresh = lyric.flatMap { cue in t - cue.start < 2 && cue.isActive(at: t) ? lyricText : nil }
+            plan.observeSegmentStart(segment, lyricText: fresh)
+            let entry = plan.entries[segment]
+            if entry.look != shown {
+                let why = entry.changesLook ? entry.reason : "back to plan"
+                return scriptCut(look: entry.look, framing: .wide, at: t, beatIndex: beatIndex, lyricID: lyric?.id,
+                                 immediate: false, reason: "\(label) -> \(entry.look.label) (\(why))")
+            }
+            return framingCut(from: current, at: t, beatIndex: beatIndex, lyricID: lyric?.id,
+                              reason: "\(label) -> keep \(shown.label) (\(entry.reason))")
+        }
+        if script.tookOver {
+            // 在强拍上接手：模板等下一个段落起点再换。
+            plan.lockGroups(before: segment + 1)
+            return nil
+        }
+        if hasLyrics {
+            guard let lyric, lyricText != nil, lyric.id != lastLyricID else { return nil }
+            guard t - lastCutTime >= Self.minimumLyricShot else {
+                lastLyricID = lyric.id
+                return nil
+            }
+            return framingCut(from: current, at: t, beatIndex: beatIndex, lyricID: lyric.id, reason: nil)
+        }
+        guard script.crossedDownbeat, beatIndex - beatsAtCut >= Self.beatsPerShot else { return nil }
+        return framingCut(from: current, at: t, beatIndex: beatIndex, lyricID: nil, reason: nil)
+    }
+
+    private mutating func scriptCut(
+        look: ImmersiveTheaterLook,
+        framing: ImmersiveTheaterFraming,
+        at t: TimeInterval,
+        beatIndex: Int,
+        lyricID: Int?,
+        immediate: Bool,
+        reason: String
+    ) -> ImmersiveTheaterCut {
+        let index = (current?.index ?? -1) + 1
+        var random = ImmersiveRandom(seed: planner.seed ^ (UInt64(truncatingIfNeeded: index + 1) &* 0xD6E8_FEB8_6659_FD93))
+        let shot = ImmersiveTheaterShot(
+            index: index,
+            template: look.template,
+            variant: look.variant,
+            framing: framing,
+            transition: random.unit() < 0.6 ? .brush : .iris,
+            chosenByLyric: reason.contains("lyric")
+        )
+        current = shot
+        lastCutTime = t
+        lastLyricID = lyricID
+        beatsAtCut = beatIndex
+        return ImmersiveTheaterCut(shot: shot, immediate: immediate, reason: reason)
+    }
+
+    /// 同一个画面换个景别：背景不变，镜头推过去。
+    private mutating func framingCut(
+        from shot: ImmersiveTheaterShot,
+        at t: TimeInterval,
+        beatIndex: Int,
+        lyricID: Int?,
+        reason: String?
+    ) -> ImmersiveTheaterCut {
+        let index = shot.index + 1
+        var random = ImmersiveRandom(seed: planner.seed ^ (UInt64(truncatingIfNeeded: index + 1) &* 0x9E37_79B9_7F4A_7C15))
+        let choices = ImmersiveTheaterFraming.allCases.filter { $0 != shot.framing }
+        let framing = choices[min(Int(random.unit() * Double(choices.count)), choices.count - 1)]
+        var next = shot
+        next.index = index
+        next.framing = framing
+        current = next
+        lastCutTime = t
+        lastLyricID = lyricID
+        beatsAtCut = beatIndex
+        return ImmersiveTheaterCut(shot: next, immediate: false, reason: reason)
     }
 }

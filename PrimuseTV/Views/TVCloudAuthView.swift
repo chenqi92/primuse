@@ -53,9 +53,11 @@ struct TVCloudAuthView: View {
 
     private var header: some View {
         VStack(spacing: 8) {
-            Image(systemName: source.type.iconName)
-                .font(.system(size: 42, weight: .semibold))
-                .foregroundStyle(TVColor.brand)
+            TVSourceTypeIcon(type: source.type, size: 84) {
+                Image(systemName: source.type.iconName)
+                    .font(.system(size: 42, weight: .semibold))
+                    .foregroundStyle(TVColor.brand)
+            }
             Text(PMString("ext.tv.cloud.auth.title", source.type.displayName))
                 .tvFont(.pageTitle).foregroundStyle(TVColor.text)
             Text(subtitle).tvFont(.caption).foregroundStyle(TVColor.textFaint)
@@ -326,9 +328,11 @@ struct TVCloudCompanionAuthView: View {
 
     private var header: some View {
         VStack(spacing: 8) {
-            Image(systemName: source.type.iconName)
-                .font(.system(size: 42, weight: .semibold))
-                .foregroundStyle(TVColor.brand)
+            TVSourceTypeIcon(type: source.type, size: 84) {
+                Image(systemName: source.type.iconName)
+                    .font(.system(size: 42, weight: .semibold))
+                    .foregroundStyle(TVColor.brand)
+            }
             Text(PMString("ext.tv.cloud.auth.title", source.type.displayName))
                 .tvFont(.pageTitle).foregroundStyle(TVColor.text)
             Text(String(format: String(localized: "tv_cloud_companion_subtitle"), source.type.displayName))
@@ -421,6 +425,8 @@ final class TVCloudCompanionAuthModel {
     @ObservationIgnored private var server: TVConfigServer?
     @ObservationIgnored private var source: MusicSource?
     @ObservationIgnored private var onAuthorized: ((GoogleDrivePickerPolicy.AccessMode?) -> Void)?
+    /// 这个源用自己的 Google Cloud 凭据(#585)时它的 iOS 客户端 ID,放进二维码让手机直接用。
+    @ObservationIgnored private var personalClientID: String?
 }
 
 extension TVCloudCompanionAuthModel {
@@ -437,8 +443,21 @@ extension TVCloudCompanionAuthModel {
         stop()
         self.source = source
         self.onAuthorized = onAuthorized
+        personalClientID = nil
         phase = .starting
         let provider = source.type
+        if source.usesGoogleDrivePersonalClient {
+            Task { @MainActor [weak self] in
+                let clientID = await Self.personalClientID(sourceID: source.id)
+                guard let self, self.source?.id == source.id else { return }
+                self.personalClientID = clientID
+                if case .waiting(let link) = self.phase, clientID != nil {
+                    self.phase = .waiting(LANCloudAuthorizationLink(
+                        endpoint: link.endpoint, provider: link.provider, personalClientID: clientID
+                    ))
+                }
+            }
+        }
         let server = TVConfigServer()
         server.onEndpointReady = { [weak self, weak server] endpoint in
             Task { @MainActor in
@@ -471,7 +490,20 @@ extension TVCloudCompanionAuthModel {
             phase = .failed(String(localized: "tv_cloud_companion_no_network"))
             return
         }
-        phase = .waiting(LANCloudAuthorizationLink(endpoint: endpoint, provider: provider))
+        phase = .waiting(LANCloudAuthorizationLink(endpoint: endpoint, provider: provider, personalClientID: personalClientID))
+    }
+
+    /// 源上存的用户自己的 iOS 类型客户端 ID。Mac 上登录留下的桌面应用客户端手机用不了,不带。
+    private static func personalClientID(sourceID: String) async -> String? {
+        guard case .found(let credentials) = await CloudTokenManager(sourceID: sourceID).lookupAppCredentials(),
+              GoogleDrivePersonalClientPolicy.isPersonalClient(
+                  credentials.clientId,
+                  builtInClientID: BuiltInCloudCredentials.credentials(for: .googleDrive)?.clientId
+              ),
+              GoogleDrivePersonalClientPolicy.canSignIn(withClientSecret: credentials.clientSecret, onMac: false) else {
+            return nil
+        }
+        return GoogleDrivePersonalClientPolicy.normalizedClientID(credentials.clientId)
     }
 
     private func accept(_ payload: LANCloudAuthorizationPayload) async -> Bool {
@@ -486,9 +518,13 @@ extension TVCloudCompanionAuthModel {
             ? GoogleDrivePickerPolicy.proxyLoginAuthorization(
                 existingExtra: await manager.getTokens()?.extra,
                 payloadScope: payload.scope,
-                payloadPickedFileIDs: payload.pickedFileIDs
+                payloadPickedFileIDs: payload.pickedFileIDs,
+                clientID: payload.clientID,
+                builtInClientID: BuiltInCloudCredentials.credentials(for: .googleDrive)?.clientId
             )
             : nil
+        // 手机代登录得到的也是这台电视自己的一条链:先记归属,令牌才写进本机项、优先于凭据包。
+        CloudCredentialOwnership.setOwnsChain(true, sourceID: source.id)
         let credentialsSaved = await manager.saveAppCredentials(
             CloudTokenManager.AppCredentials(clientId: payload.clientID, clientSecret: nil)
         )

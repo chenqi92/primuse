@@ -155,7 +155,7 @@ public struct PodcastEpisodeState: Sendable, Hashable {
     public static let untouched = PodcastEpisodeState()
 }
 
-public enum PodcastEpisodeFilter: String, CaseIterable, Sendable {
+public enum PodcastEpisodeFilter: String, Codable, CaseIterable, Sendable {
     case all
     case unplayed
     case inProgress
@@ -168,6 +168,50 @@ public enum PodcastEpisodeFilter: String, CaseIterable, Sendable {
         case .inProgress: return state.isInProgress
         case .downloaded: return state.isDownloaded
         }
+    }
+}
+
+public enum PodcastEpisodeSearchPolicy {
+    public static func tokens(from query: String) -> [String] {
+        query
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isWhitespace)
+            .map { normalized(String($0)) }
+            .filter { !$0.isEmpty }
+    }
+
+    public static func normalized(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+    }
+}
+
+/// 跨收听空间切离播客时保存的播客队列（当前集 + Up Next）在恢复时的裁剪策略：
+/// 保留从当前位起尚未播完的单集顺序；若当前集已在别的设备标为听完，则自动推进到下一集未播单集。
+public enum PodcastQueueMemoryPolicy {
+    public static let maxStoredItems = 100
+
+    public struct Restored: Equatable, Sendable {
+        // crash-pattern: allow song-id-collection-property bounded remembered podcast queue capped at maxStoredItems (100)
+        public var songIDs: [String]
+        public var startIndex: Int
+
+        public init(songIDs: [String], startIndex: Int) {
+            self.songIDs = songIDs
+            self.startIndex = startIndex
+        }
+    }
+
+    public static func restored(
+        songIDs: [String],
+        currentIndex: Int,
+        isFinished: (String) -> Bool
+    ) -> Restored? {
+        guard !songIDs.isEmpty else { return nil }
+        let clamped = min(max(0, currentIndex), songIDs.count - 1)
+        let suffix = Array(songIDs[clamped...].prefix(maxStoredItems))
+        let remaining = suffix.filter { !isFinished($0) }
+        guard !remaining.isEmpty else { return nil }
+        return Restored(songIDs: remaining, startIndex: 0)
     }
 }
 
@@ -235,15 +279,31 @@ public enum PodcastEpisodeListPolicy {
         since: Date? = nil,
         limit: Int
     ) -> [PodcastEpisode] {
+        latest(
+            episodesByShow: episodesByShow,
+            state: state,
+            filter: excludingFinished ? .unplayed : .all,
+            since: since,
+            limit: limit
+        )
+    }
+
+    /// 所有订阅里符合筛选条件且最近发布的单集,从新到旧。先筛选再截断,较早下载或听到一半的单集不会被新集挤掉。
+    public static func latest(
+        episodesByShow: [String: [PodcastEpisode]],
+        state: (PodcastEpisode) -> PodcastEpisodeState,
+        filter: PodcastEpisodeFilter,
+        since: Date? = nil,
+        limit: Int
+    ) -> [PodcastEpisode] {
         guard limit > 0 else { return [] }
         var candidates: [PodcastEpisode] = []
         for episodes in episodesByShow.values {
-            // 每档节目已经是从新到旧,取前 limit 个就够。
             var taken = 0
             for episode in episodes {
                 guard taken < limit else { break }
                 if let since, let published = episode.publishedAt, published < since { break }
-                if excludingFinished, state(episode).isFinished { continue }
+                guard filter == .all || filter.includes(state(episode)) else { continue }
                 candidates.append(episode)
                 taken += 1
             }
@@ -320,11 +380,14 @@ public enum PodcastRefreshSchedule {
 
 /// 播客页(以及首页「播客」那一面、Mac 播客页)正文里的几个区块。
 public enum PodcastLibrarySection: String, CaseIterable, Sendable {
+    case rememberedQueue
     case myShows
     case continueListening
+    case smartPlaylists
     case latestEpisodes
     case likedEpisodes
     case localShows
+    case listeningStats
 
     /// 「我的节目」是进节目页的唯一常驻入口,只能挪位置不能关。
     public var canHide: Bool { self != .myShows }
@@ -356,7 +419,10 @@ public struct PodcastLibrarySectionLayout: Equatable, Sendable {
         if hasSubscriptions { return visibleSections }
         guard hasLibraryEpisodes else { return [] }
         // 只有资料库节目时，它们占用常驻的「我的节目」，即使先前收起了额外的资料库区块也能进入。
-        return visibleSections.filter { $0 == .myShows || $0 == .continueListening || $0 == .likedEpisodes }
+        return visibleSections.filter {
+            $0 == .rememberedQueue || $0 == .myShows || $0 == .continueListening
+                || $0 == .likedEpisodes || $0 == .listeningStats
+        }
     }
 
     public var isDefault: Bool { self == Self() }

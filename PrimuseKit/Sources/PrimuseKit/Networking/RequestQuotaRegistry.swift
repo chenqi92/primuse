@@ -48,6 +48,16 @@ public struct RequestQuota: Sendable {
             rateLimitStatusCodes: [429], defaultCooldown: 2
         ))
         public static let podcast = Service(id: "podcast.http", policy: .init(timeout: 90))
+        /// MusicBrainz allows at most 1 req/s per client across all endpoints.
+        public static let musicBrainz = Service(id: "musicbrainz.ws2", policy: .init(
+            minimumInterval: WikipediaInsightPolicy.musicBrainzSpacing,
+            maximumConcurrentRequests: 1,
+            maximumAttempts: 3,
+            maximumRetryWait: 4,
+            timeout: 30,
+            rateLimitStatusCodes: [429, 503],
+            defaultCooldown: 30
+        ))
     }
 
     public let service: Service
@@ -68,6 +78,14 @@ public struct RequestQuota: Sendable {
               quota.endpoint.scheme == "https", quota.endpoint.port == 443,
               quota.endpoint.host == "itunes.apple.com",
               ["/search", "/lookup"].contains(url.path) else { return nil }
+        return quota
+    }
+
+    /// All MusicBrainz ws/2 callers (scraper, artist profiles, Wikipedia lookups) share one 1 req/s quota.
+    public static func musicBrainz(for url: URL) -> RequestQuota? {
+        guard let quota = RequestQuota(service: .musicBrainz, url: url),
+              quota.endpoint.scheme == "https", quota.endpoint.port == 443,
+              quota.endpoint.host == "musicbrainz.org" else { return nil }
         return quota
     }
 

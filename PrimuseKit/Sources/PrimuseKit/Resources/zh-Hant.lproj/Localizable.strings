@@ -251,21 +251,23 @@
 "ext.tv.sources.eyebrow"                   = "音樂來源";
 "ext.tv.sources.title"                     = "音樂來源 · %d 個";
 "ext.tv.sources.emptyTitle"                = "還沒有音樂來源";
-"ext.tv.sources.emptyBody"                 = "掃描右側 QR Code，可透過同一區域網路從 iPhone 安全傳入完整資料庫、音樂來源和所需憑證；SMB、飛牛音樂和道理魚也可直接在 Apple TV 加入並掃描。";
+"ext.tv.sources.emptyBody"                 = "可以直接在這台 Apple TV 上加入 NAS、媒體伺服器或雲端硬碟，多數雲端硬碟用手機掃碼登入；也可以用 iPhone 掃描右側 QR Code，把資料庫、音樂來源和登入資訊一起傳過來。";
 "ext.tv.sources.addSource"                 = "加入音樂來源";
 "ext.tv.sources.removeTitle"               = "移除音樂來源?";
 "ext.tv.sources.remove"                    = "移除";
 "ext.tv.sources.cancel"                    = "取消";
-"ext.tv.sources.removeBody"                = "「%@」將從 Apple TV 移除。它在 iPhone / Mac 上仍是權威方,徹底刪除請在手機/電腦上操作。";
+"ext.tv.sources.removeBody"                = "「%@」會從這台 Apple TV 上移除，放進「最近刪除」，隨時可以復原；iPhone 和 Mac 上的這個音樂來源不受影響。";
 "ext.tv.sources.testConnection"            = "測試連線";
 "ext.tv.sources.ok"                        = "好";
 "ext.tv.sources.scanTitle"                 = "從 iPhone 傳入資料庫";
 "ext.tv.sources.scanBody1"                 = "用 iPhone 掃碼，可透過同一區域網路將 Primuse 目前的完整資料庫、音樂來源和所需憑證加密傳到這台 Apple TV。";
-"ext.tv.sources.scanBody2"                 = "雲端硬碟和多數媒體伺服器等 Apple TV 無法自行掃描的來源，需先在 iPhone 或 Mac 完成加入與掃描，再傳入或同步完整資料庫。";
+"ext.tv.sources.scanBody2"                 = "不傳也可以：NAS、媒體伺服器和雲端硬碟都能在這台 Apple TV 上直接加入，多數雲端硬碟用手機掃碼登入。";
 "ext.tv.sources.typeSongs"                 = "%1$@ · %2$@ 首";
 "ext.tv.sources.enable"                    = "啟用";
 "ext.tv.sources.disable"                   = "停用";
 "ext.tv.sources.enterCredentials"          = "輸入登入憑證";
+"ext.tv.sources.signInAgain" = "重新登入";
+"ext.tv.sources.signInAgainBody" = "這台 Apple TV 會用新的登入資訊單獨連這個雲端硬碟，資料庫、掃描目錄和播放記錄都保留，iPhone 和 Mac 上的登入不受影響。";
 "ext.tv.sources.removeFromTV"              = "從 Apple TV 移除";
 "ext.tv.sources.tag.noCredentials"         = "缺憑證";
 "ext.tv.sources.tag.needsRelay"            = "需 iPhone 中繼";
@@ -284,13 +286,13 @@
 "ext.tv.sources.cred.clearLocal"           = "清除本機憑證";
 
 // tvOS — Components
-"ext.tv.components.emptySubtitle"          = "在 iPhone / Mac 上同步曲庫後,這裡會顯示你的音樂";
+"ext.tv.components.emptySubtitle"          = "在音樂來源頁加入音樂來源，或從 iPhone / Mac 同步曲庫後，這裡會顯示你的音樂";
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "「%@」類型暫不支援在 Apple TV 直接播放(僅手機 / 電腦)";
-"ext.tv.playback.missingCredential"        = "缺少「%@」的登入憑證 —— 請確認手機已登入且開啟 iCloud 鑰匙圈";
+"ext.tv.playback.missingCredential"        = "缺少「%@」的登入資訊：在「音樂來源」頁長按它重新登入，或用 iPhone 掃碼直傳";
 "ext.tv.playback.songNotFound"             = "曲庫中找不到這首歌";
-"ext.tv.playback.authFailed"               = "驗證失敗,請在手機上重新登入該音樂來源";
+"ext.tv.playback.authFailed"               = "登入已失效：在「音樂來源」頁長按這個音樂來源，重新登入或編輯連線";
 "ext.tv.playback.httpError"                = "伺服器回傳 HTTP %d";
 "ext.tv.playback.cannotBuildURL"           = "無法建構播放位址";
 "ext.tv.playback.relayUnavailable"         = "此來源需經 iPhone 中繼播放——請在手機上保持 Primuse 開啟、與 Apple TV 同一區域網路";
@@ -314,7 +316,7 @@
 "ext.tv.topShelf.library"                  = "資料庫";
 "ext.tv.test.resultBody"                   = "「%1$@」\n%2$@";
 "ext.tv.sources.addOnTV"                  = "在 Apple TV 上手動加入";
-"ext.tv.sources.recycleBin"               = "回收筒";
+"ext.tv.sources.recycleBin"               = "最近刪除";
 "ext.tv.sources.confirmCode"              = "確認碼";
 "ext.tv.sources.confirmCodeHint"          = "請確認手機上顯示相同短碼後再傳送。";
 "ext.tv.sources.editConnection"           = "編輯連線";
@@ -381,6 +383,7 @@
 "send_to_tv_error_library_too_large" = "曲庫有 %lld 首歌，超出了整庫傳送的上限，曲庫沒有傳送。可以在 Apple TV 上直接掃描音樂來源來建立曲庫。";
 "send_to_tv_sources_only_note" = "曲庫有 %lld 首歌，超出了整庫傳送的上限，曲庫沒有傳送。Apple TV 會自行掃描音樂來源來建立曲庫，進度可以在 Apple TV 的音樂來源頁查看。";
 "send_to_tv_error_cloud_conflict" = "另一部裝置修改了 CloudKit 曲庫記錄，重試後仍然衝突。";
+"send_to_tv_error_cloud_quota" = "iCloud 儲存空間已滿，無法透過 iCloud 推送。請清理 iCloud 空間，或在 Apple TV 音樂來源頁面掃碼直傳。";
 "send_to_tv_error_cloud_schema" = "此版本的 iCloud 傳輸通道尚未啟用（伺服器端缺少「%@」），重試無效。請改用 Apple TV 音樂來源頁面的掃碼直傳。";
 "icloud_cloud_schema_missing" = "iCloud 正式環境缺少伺服器架構「%@」，重試無法修復。請聯絡開發者完成 CloudKit 架構部署。";
 "send_to_tv_error_cloud_upload" = "CloudKit 曲庫上傳失敗：%@";
@@ -469,7 +472,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "這個電台已不在列表裡。";
 "ext.tv.radio.stationCount.one" = "1 個電台";
 "ext.tv.radio.playlistCleartext" = "這個電台的播放清單連結是明文 HTTP，沒有得到允許，Apple TV 沒有讀取。可以重新播放並選擇允許，或改用直接的串流位址或 https 連結。";
-"ext.tv.home.emptyWithRadio" = "在 iPhone / Mac 上同步曲庫後，這裡會顯示你的音樂；也可以直接加入網路電台。";
+"ext.tv.home.emptyWithRadio" = "在音樂來源頁加入音樂來源，或從 iPhone / Mac 同步曲庫後，這裡會顯示你的音樂；也可以直接加入網路電台。";
 
 // MARK: - 音樂來源標籤與本地化執行階段錯誤
 "src.category.protocol" = "通訊協定";
@@ -537,10 +540,10 @@
 "ext.tv.error.fnMusicRange" = "飛牛音樂 Range 回應無效：%@";
 "ext.tv.sources.add.step1" = "加入音樂來源 · 步驟 1";
 "ext.tv.sources.chooseType" = "選擇服務類型";
-"ext.tv.sources.chooseTypeBody" = "Apple TV 可直接為 SMB、飛牛音樂和道理魚建立資料庫；其他服務需先在 iPhone 或 Mac 完成加入與掃描";
+"ext.tv.sources.chooseTypeBody" = "NAS、媒體伺服器和雲端硬碟都能直接在 Apple TV 上加入並掃描；雲端硬碟依提示用手機掃碼或填寫權杖登入。";
 "ext.tv.sources.discovered" = "在區域網路上發現";
 "ext.tv.sources.allTypes" = "所有類型";
-"ext.tv.sources.chooseTypeFooter" = "◯ 按 Menu 返回 · 此處只可選擇 Apple TV 能在本機掃描的來源";
+"ext.tv.sources.chooseTypeFooter" = "◯ 按 Menu 返回";
 "ext.tv.sources.form.share" = "共用名稱";
 "ext.tv.sources.form.exportPath" = "匯出路徑";
 "ext.tv.sources.form.basePath" = "基礎路徑（選填）";
@@ -565,6 +568,10 @@
 "ext.tv.sources.recycleTitle" = "最近刪除";
 "ext.tv.sources.recycleEmpty" = "沒有最近刪除的音樂來源。";
 "ext.tv.sources.restore" = "復原";
+"ext.tv.sources.recycleExplanation" = "在這台 Apple TV 上移除的音樂來源，和在其他裝置上刪除後同步過來的音樂來源，都會先放在這裡。按一下就能復原。";
+"ext.tv.sources.recycleRemovedHere" = "在這台 Apple TV 上移除";
+"ext.tv.sources.recycleDeletedElsewhere" = "在其他裝置上刪除";
+"ext.tv.sources.clearAllMessage" = "將從這台 Apple TV 永久清除 %d 個音樂來源及其在這台 Apple TV 上的歌曲和登入資訊，此操作無法還原。不會刪除來源中的原始媒體，也不影響 iPhone 和 Mac。";
 "ext.tv.search.clear" = "清除";
 "ext.tv.scan.fullLibrary" = "%@ · 完整曲庫";
 "ext.tv.scan.serverCatalogTitle" = "掃描伺服器音樂曲庫";
@@ -642,6 +649,7 @@
 "source_connection_remote_optional" = "外網存取（選填）";
 "source_connection_remote_method" = "外網方式";
 "source_connection_public_direct" = "公網直連";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "公網位址或反向代理 URL";
 "source_connection_public_port" = "公網連接埠";
 "source_connection_public_hint" = "公網位址與反向代理屬於同一種直連方式，可使用獨立連接埠和路徑前綴。";
@@ -934,6 +942,7 @@
 "send_to_tv_step_sources" = "音樂來源和登入資訊";
 "send_to_tv_step_library" = "資料庫";
 "send_to_tv_step_artwork" = "封面";
+"send_to_tv_step_settings" = "設定";
 "send_to_tv_step_everything" = "資料庫、音樂來源和登入資訊";
 "send_to_tv_progress_waiting" = "等待中";
 "send_to_tv_progress_done" = "已完成";
@@ -1144,3 +1153,28 @@
 "server_identity_diag_first_use" = "第一次連線這個位址，登入成功後 Primuse 會記住這台伺服器。";
 "server_identity_diag_match" = "和之前連線的是同一台伺服器。";
 "server_identity_diag_mismatch_suggestion" = "如果更換或重新安裝過伺服器，請在音樂來源上選擇「信任這台伺服器」；否則請回到自己的網路，或改用公開位址。";
+"album_title_with_version" = "%1$@（%2$@）";
+"ext.tv.home.snapshotMissing" = "iCloud 裡還沒有曲庫。請先在 iPhone 或 Mac 上打開 Primuse 完成曲庫上傳，Apple TV 會自動接收。";
+"ext.tv.settings.snapshotMissing" = "iCloud 裡還沒有曲庫，請先在 iPhone 或 Mac 上打開 Primuse 上傳";
+"search_enable_server_search" = "同時搜尋媒體伺服器";
+"immersive_flow_style_menu" = "封面流陳列樣式";
+"immersive_flow_style_tilt" = "晶透斜立";
+"immersive_flow_style_rack" = "水晶書脊";
+"immersive_flow_style_fan" = "錯落疊影";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList 聚合雲端硬碟";
+"ext.tv.sources.hint.openList" = "AList · 聚合雲端硬碟";
+"error.openlist.invalidURL" = "OpenList 伺服器位址無效。";
+"error.openlist.notOpenList" = "這個位址不像 OpenList 或 AList 伺服器，請檢查位址和路徑前綴。";
+"error.openlist.authenticationFailed" = "OpenList 登入失敗，請檢查使用者名稱和密碼，或這個帳號是否已停用。";
+"error.openlist.guestDisabled" = "這台 OpenList 關閉了訪客存取，請填寫帳號登入。";
+"error.openlist.twoFactorRequired" = "這個 OpenList 帳號開啟了兩步驟驗證，請打開這個來源的目錄頁輸入驗證碼。";
+"error.openlist.twoFactorRejected" = "兩步驟驗證碼不正確或已過期，請輸入驗證器中目前的驗證碼。";
+"error.openlist.tooManyAttempts" = "登入失敗次數太多，OpenList 暫停了這台裝置的登入，請過幾分鐘再試。";
+"error.openlist.passwordRequired" = "資料夾「%@」設了密碼，或這個帳號沒有權限開啟。";
+"error.openlist.permissionDenied" = "這個 OpenList 帳號沒有這項操作的權限，請向伺服器管理員申請。";
+"error.openlist.notFound" = "OpenList 上已經沒有「%@」了。";
+"error.openlist.server" = "OpenList 回報錯誤：%@";
+"error.openlist.http" = "OpenList 伺服器傳回 HTTP %@。";
+"error.openlist.invalidResponse" = "OpenList 傳回的資料不完整或格式不正確。";

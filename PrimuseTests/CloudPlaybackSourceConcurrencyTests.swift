@@ -607,7 +607,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         defer { player.stop() }
         player.audioEngine.setVolume(0, persist: false)
         try AudioSessionManager.shared.requirePlaybackSession()
-        try player.audioEngine.configure(outputMode: .highFidelity, directSourceFormat: file.processingFormat)
+        try player.audioEngine.configure(outputMode: .highFidelity, directSourceFormat: file.processingFormat, isDSDCarrier: false)
         (player.audioEngine.visualizerTapNode as? AVAudioPlayerNode)?.volume = 0
         player.currentSong = Song(id: UUID().uuidString, title: "Music refill fixture", fileFormat: .wav,
                                   filePath: path, sourceID: "buffering-fixture")
@@ -2985,16 +2985,16 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         let peerContentKey = String(repeating: "ab", count: 32)
         if restoringLegacyState {
             backfill.stop()
+            // 先落掉这一份延后一秒才落库的账,否则它盖在恢复那份刚迁进目录的行上,把代表章清掉的「封面读不到」写回去。
+            await backfill.maintenance.flushNow()
             let restoredDirectory = directory.appendingPathComponent("restored-state")
             try FileManager.default.createDirectory(at: restoredDirectory, withIntermediateDirectories: true)
             let ids = songs.map(\.id)
             for name in ["artwork-givenup", "title-checked", "album-artist-checked", "album-artist-rechecked", "artist-checked"] {
                 try JSONEncoder().encode(ids).write(to: restoredDirectory.appendingPathComponent("backfill-\(name).json"))
             }
-            let legacyState: [String: Any] = [
-                "coverGroups": [peerContentKey: ["representative": songs[0].id, "waiting": [songs[1].id]]],
-                "lyricsPending": [String]()
-            ]
+            let legacyState: [String: Any] = ["lyricsPending": [String](),
+                "coverGroups": [peerContentKey: ["representative": songs[0].id, "waiting": [songs[1].id]]]]
             try JSONSerialization.data(withJSONObject: legacyState)
                 .write(to: restoredDirectory.appendingPathComponent("backfill-peer-seeds.json"))
             backfill = MetadataBackfillService(

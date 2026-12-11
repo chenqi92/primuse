@@ -1,77 +1,6 @@
 import Foundation
 import PrimuseKit
 
-enum AudioOutputMode: String, Codable, Sendable, CaseIterable {
-    case highFidelity
-    case effects
-
-    var displayName: String {
-        switch self {
-        case .highFidelity: String(localized: "output_mode_high_fidelity")
-        case .effects: String(localized: "output_mode_effects")
-        }
-    }
-
-    /// What high-fidelity direct bypasses, then the hardware it takes to hear
-    /// the difference at all. Shown before the mode is switched on and under
-    /// the picker while it is on.
-    static var highFidelityExplanation: String {
-        String(localized: "output_mode_high_fidelity_desc")
-            + "\n\n"
-            + String(localized: "output_mode_high_fidelity_hardware_note")
-    }
-}
-
-enum DSDPlaybackMode: String, Codable, Sendable, CaseIterable {
-    case automatic
-    case pcm
-    case dop
-
-    var displayName: String {
-        switch self {
-        case .automatic: String(localized: "dsd_mode_auto")
-        case .pcm: String(localized: "dsd_mode_pcm")
-        case .dop: String(localized: "dsd_mode_dop")
-        }
-    }
-}
-
-extension ReplayGainMode {
-    var displayName: String {
-        switch self {
-        case .automatic: String(localized: "rg_mode_automatic")
-        case .track: String(localized: "rg_mode_track")
-        case .album: String(localized: "rg_mode_album")
-        }
-    }
-}
-
-enum CrossfadeMode: String, Codable, Sendable, CaseIterable {
-    case fixed
-    case smart
-
-    var displayName: String {
-        switch self {
-        case .fixed: String(localized: "crossfade_mode_fixed")
-        case .smart: String(localized: "crossfade_mode_smart")
-        }
-    }
-}
-
-/// 传输音质选项的本地化标题。枚举本身住在 PrimuseKit(判定逻辑要能在没有
-/// Xcode 的环境里跑测试)，文案留在 app 侧的 Localizable.strings 里。
-extension StreamQualityPreference {
-    var displayName: String {
-        switch self {
-        case .original: String(localized: "streaming_quality_original")
-        case .kbps320: String(localized: "streaming_quality_320")
-        case .kbps256: String(localized: "streaming_quality_256")
-        case .kbps192: String(localized: "streaming_quality_192")
-        case .kbps128: String(localized: "streaming_quality_128")
-        }
-    }
-}
-
 struct PlaybackSettings: Codable, Sendable, Equatable {
     static let defaultsKey = "primuse_playback_settings_v1"
     static let lockScreenLyricsRolloutKey = "primuse_lock_screen_lyrics_default_enabled_v1"
@@ -146,6 +75,8 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
     var spokenWordSmartSpeedLevel: SmartSpeedLevel = .standard
     /// 语音增强(REQ-174): 有声内容时均衡与压缩换成说话用的设定, 小声的节目拉起来、各期响度差不多。默认关。
     var spokenWordVoiceBoostEnabled: Bool = false
+    /// 有声内容音量增益(dB, `SpokenWordGainPolicy.levels`): 播客与有声书再放大几 dB, 经压缩器防削波。默认 0(关)。
+    var spokenWordGainDB: Int = SpokenWordGainPolicy.defaultGainDB
     /// 串烧每首截取的秒数（`medleyAutomaticLength` 关着时才用）。
     var medleySegmentSeconds: Int = MedleySegmentPolicy.defaultSegmentLength
     /// 串烧每首按它的高潮段本身的长短播，而不是固定秒数。
@@ -162,6 +93,9 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
     var queueKeepsOrder: Bool = false
     /// 随机播放怎么抽歌(#332): 完全随机, 或按播放次数让常听 / 少听的歌、歌手更常排在前面。
     var shufflePreference: ShufflePreference = .defaultValue
+    /// 随机播放时按存下的过渡往下接(#519):放到存过过渡的歌,就把它接的那首排在后面。完全随机不接;
+    /// 存的过渡只在淡入淡出开着(音效输出)时用得上,别的时候也不接。默认开。
+    var shuffleFollowsSavedTransitions: Bool = true
     /// Uses the current synchronized lyric as the system Now Playing title.
     /// Users can still opt out because the remapped metadata is also visible
     /// to Control Center, Bluetooth receivers and in-car Now Playing surfaces.
@@ -181,6 +115,10 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
     /// Mac 高保真直通下显式启用原生 Core Audio Direct HAL 输出后端(默认关)，
     /// 用于非混音整数模式、768 kHz PCM 与 DSD256/512 DoP，绕过 EQ 与回放增益。
     var coreAudioDirectHALEnabled: Bool = false
+    /// Existing High-Fidelity Direct installs stay bit-perfect until the user opts into 64-bit EQ/ReplayGain.
+    var highFidelityDirectDSPOptIn: Bool = true
+    /// Existing macOS installs that enabled Exclusive Output keep it scoped to High-Fidelity Direct until opted in.
+    var exclusiveOutputInEffectsOptIn: Bool = true
     /// iPhone / iPad 播放时不打断别的 App 的声音(#311)。代价是系统不再把这里当作
     /// 「正在播放」的 App, 锁屏与耳机按键控制不到; CarPlay 连着时不混音。
     var mixesWithOtherAudio: Bool = false
@@ -263,6 +201,8 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         let decodedLevel = (try? c.decodeIfPresent(SmartSpeedLevel.self, forKey: .spokenWordSmartSpeedLevel)) ?? .standard
         spokenWordSmartSpeedLevel = decodedLevel == .off ? .standard : decodedLevel
         spokenWordVoiceBoostEnabled = try c.decodeIfPresent(Bool.self, forKey: .spokenWordVoiceBoostEnabled) ?? false
+        spokenWordGainDB = SpokenWordGainPolicy.sanitized((try? c.decodeIfPresent(Int.self, forKey: .spokenWordGainDB))
+            ?? SpokenWordGainPolicy.defaultGainDB)
         medleySegmentSeconds = try c.decodeIfPresent(Int.self, forKey: .medleySegmentSeconds)
             ?? MedleySegmentPolicy.defaultSegmentLength
         medleyAutomaticLength = try c.decodeIfPresent(Bool.self, forKey: .medleyAutomaticLength) ?? true
@@ -272,6 +212,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         queueKeepsOrder = try c.decodeIfPresent(Bool.self, forKey: .queueKeepsOrder) ?? false
         // 新版本加的档位旧版本解不出来: 不认识的值按完全随机, 不让整包设置解码失败。
         shufflePreference = (try? c.decodeIfPresent(ShufflePreference.self, forKey: .shufflePreference)) ?? .defaultValue
+        shuffleFollowsSavedTransitions = try c.decodeIfPresent(Bool.self, forKey: .shuffleFollowsSavedTransitions) ?? true
         lockScreenLyricsEnabled = try c.decodeIfPresent(Bool.self, forKey: .lockScreenLyricsEnabled) ?? true
         musicLockScreenUsesSkip = try c.decodeIfPresent(Bool.self, forKey: .musicLockScreenUsesSkip) ?? false
         lockScreenShowsLike = try c.decodeIfPresent(Bool.self, forKey: .lockScreenShowsLike) ?? true
@@ -279,6 +220,8 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         matchSampleRateWithinAlbum = try c.decodeIfPresent(Bool.self, forKey: .matchSampleRateWithinAlbum) ?? false
         exclusiveOutputEnabled = try c.decodeIfPresent(Bool.self, forKey: .exclusiveOutputEnabled) ?? false
         coreAudioDirectHALEnabled = try c.decodeIfPresent(Bool.self, forKey: .coreAudioDirectHALEnabled) ?? false
+        highFidelityDirectDSPOptIn = try c.decodeIfPresent(Bool.self, forKey: .highFidelityDirectDSPOptIn) ?? true
+        exclusiveOutputInEffectsOptIn = try c.decodeIfPresent(Bool.self, forKey: .exclusiveOutputInEffectsOptIn) ?? true
         mixesWithOtherAudio = try c.decodeIfPresent(Bool.self, forKey: .mixesWithOtherAudio) ?? false
         applicationVolumeEnabled = try c.decodeIfPresent(Bool.self, forKey: .applicationVolumeEnabled) ?? false
         effectChainEnabled = try c.decodeIfPresent(Bool.self, forKey: .effectChainEnabled) ?? true
@@ -335,6 +278,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         spokenWordSmartSpeedEnabled: Bool = false,
         spokenWordSmartSpeedLevel: SmartSpeedLevel = .standard,
         spokenWordVoiceBoostEnabled: Bool = false,
+        spokenWordGainDB: Int = SpokenWordGainPolicy.defaultGainDB,
         medleySegmentSeconds: Int = MedleySegmentPolicy.defaultSegmentLength,
         medleyAutomaticLength: Bool = true,
         medleyPrefersPlaybackRange: Bool = false,
@@ -342,6 +286,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         previousRestartsCurrentSong: Bool = true,
         queueKeepsOrder: Bool = false,
         shufflePreference: ShufflePreference = .defaultValue,
+        shuffleFollowsSavedTransitions: Bool = true,
         lockScreenLyricsEnabled: Bool = true,
         musicLockScreenUsesSkip: Bool = false,
         lockScreenShowsLike: Bool = true,
@@ -349,6 +294,8 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         matchSampleRateWithinAlbum: Bool = false,
         exclusiveOutputEnabled: Bool = false,
         coreAudioDirectHALEnabled: Bool = false,
+        highFidelityDirectDSPOptIn: Bool = true,
+        exclusiveOutputInEffectsOptIn: Bool = true,
         mixesWithOtherAudio: Bool = false,
         applicationVolumeEnabled: Bool = false,
         effectChainEnabled: Bool = true,
@@ -403,6 +350,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         self.spokenWordSmartSpeedEnabled = spokenWordSmartSpeedEnabled
         self.spokenWordSmartSpeedLevel = spokenWordSmartSpeedLevel == .off ? .standard : spokenWordSmartSpeedLevel
         self.spokenWordVoiceBoostEnabled = spokenWordVoiceBoostEnabled
+        self.spokenWordGainDB = SpokenWordGainPolicy.sanitized(spokenWordGainDB)
         self.medleySegmentSeconds = medleySegmentSeconds
         self.medleyAutomaticLength = medleyAutomaticLength
         self.medleyPrefersPlaybackRange = medleyPrefersPlaybackRange
@@ -410,6 +358,7 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         self.previousRestartsCurrentSong = previousRestartsCurrentSong
         self.queueKeepsOrder = queueKeepsOrder
         self.shufflePreference = shufflePreference
+        self.shuffleFollowsSavedTransitions = shuffleFollowsSavedTransitions
         self.lockScreenLyricsEnabled = lockScreenLyricsEnabled
         self.musicLockScreenUsesSkip = musicLockScreenUsesSkip
         self.lockScreenShowsLike = lockScreenShowsLike
@@ -417,6 +366,8 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         self.matchSampleRateWithinAlbum = matchSampleRateWithinAlbum
         self.exclusiveOutputEnabled = exclusiveOutputEnabled
         self.coreAudioDirectHALEnabled = coreAudioDirectHALEnabled
+        self.highFidelityDirectDSPOptIn = highFidelityDirectDSPOptIn
+        self.exclusiveOutputInEffectsOptIn = exclusiveOutputInEffectsOptIn
         self.mixesWithOtherAudio = mixesWithOtherAudio
         self.applicationVolumeEnabled = applicationVolumeEnabled
         self.effectChainEnabled = effectChainEnabled
@@ -456,6 +407,8 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
         .init("exclusiveOutputEnabled", \.exclusiveOutputEnabled),
         // Core Audio Direct HAL 后端取决于接在这台 Mac 上的 DAC 驱动兼容性。
         .init("coreAudioDirectHALEnabled", \.coreAudioDirectHALEnabled),
+        .init("highFidelityDirectDSPOptIn", \.highFidelityDirectDSPOptIn),
+        .init("exclusiveOutputInEffectsOptIn", \.exclusiveOutputInEffectsOptIn),
         // 提前准备几首是本机内存与网络预算的取舍。
         .init("prewarmQueueCount", \.prewarmQueueCount),
         // 头部追踪要这台设备连着带传感器的耳机; 空间音频本身是听感偏好, 照常同步。
@@ -609,6 +562,16 @@ final class PlaybackSettingsStore {
     var spokenWordSmartSpeedEnabled: Bool { didSet { persist() } }
     var spokenWordSmartSpeedLevel: SmartSpeedLevel { didSet { persist() } }
     var spokenWordVoiceBoostEnabled: Bool { didSet { persist() } }
+    var spokenWordGainDB: Int {
+        didSet {
+            let sanitized = SpokenWordGainPolicy.sanitized(spokenWordGainDB)
+            if sanitized != spokenWordGainDB {
+                spokenWordGainDB = sanitized
+                return
+            }
+            persist()
+        }
+    }
     var spokenWordSmartRewindLimitSeconds: Int {
         didSet {
             let clamped = SpokenWordSmartRewindPolicy.clampedLimit(spokenWordSmartRewindLimitSeconds)
@@ -635,6 +598,7 @@ final class PlaybackSettingsStore {
     var previousRestartsCurrentSong: Bool { didSet { persist() } }
     var queueKeepsOrder: Bool { didSet { persist() } }
     var shufflePreference: ShufflePreference { didSet { persist() } }
+    var shuffleFollowsSavedTransitions: Bool { didSet { persist() } }
     var lockScreenLyricsEnabled: Bool { didSet { persist() } }
     var musicLockScreenUsesSkip: Bool { didSet { persist() } }
     var lockScreenShowsLike: Bool { didSet { persist() } }
@@ -642,6 +606,8 @@ final class PlaybackSettingsStore {
     var matchSampleRateWithinAlbum: Bool { didSet { persist() } }
     var exclusiveOutputEnabled: Bool { didSet { persist() } }
     var coreAudioDirectHALEnabled: Bool { didSet { persist() } }
+    var highFidelityDirectDSPOptIn: Bool { didSet { persist() } }
+    var exclusiveOutputInEffectsOptIn: Bool { didSet { persist() } }
     var mixesWithOtherAudio: Bool { didSet { persist() } }
     var applicationVolumeEnabled: Bool { didSet { persist() } }
 
@@ -671,6 +637,7 @@ final class PlaybackSettingsStore {
     init(defaults: UserDefaults = .standard, cloudSync: CloudKVSSync = .shared) {
         self.defaults = defaults
         self.cloudSync = cloudSync
+        _ = PlaybackSettings.applyHighFidelityDecouplingRolloutIfNeeded(defaults: defaults)
         let s = PlaybackSettings.load(defaults: defaults)
         self.outputMode = s.outputMode
         self.dsdPlaybackMode = s.dsdPlaybackMode
@@ -713,6 +680,7 @@ final class PlaybackSettingsStore {
         self.spokenWordSmartSpeedEnabled = s.spokenWordSmartSpeedEnabled
         self.spokenWordSmartSpeedLevel = s.spokenWordSmartSpeedLevel == .off ? .standard : s.spokenWordSmartSpeedLevel
         self.spokenWordVoiceBoostEnabled = s.spokenWordVoiceBoostEnabled
+        self.spokenWordGainDB = SpokenWordGainPolicy.sanitized(s.spokenWordGainDB)
         self.medleySegmentSeconds = MedleySegmentPolicy.clampedSegmentLength(s.medleySegmentSeconds)
         self.medleyAutomaticLength = s.medleyAutomaticLength
         self.medleyPrefersPlaybackRange = s.medleyPrefersPlaybackRange
@@ -720,6 +688,7 @@ final class PlaybackSettingsStore {
         self.previousRestartsCurrentSong = s.previousRestartsCurrentSong
         self.queueKeepsOrder = s.queueKeepsOrder
         self.shufflePreference = s.shufflePreference
+        self.shuffleFollowsSavedTransitions = s.shuffleFollowsSavedTransitions
         self.lockScreenLyricsEnabled = s.lockScreenLyricsEnabled
         self.musicLockScreenUsesSkip = s.musicLockScreenUsesSkip
         self.lockScreenShowsLike = s.lockScreenShowsLike
@@ -727,6 +696,8 @@ final class PlaybackSettingsStore {
         self.matchSampleRateWithinAlbum = s.matchSampleRateWithinAlbum
         self.exclusiveOutputEnabled = s.exclusiveOutputEnabled
         self.coreAudioDirectHALEnabled = s.coreAudioDirectHALEnabled
+        self.highFidelityDirectDSPOptIn = s.highFidelityDirectDSPOptIn
+        self.exclusiveOutputInEffectsOptIn = s.exclusiveOutputInEffectsOptIn
         self.mixesWithOtherAudio = s.mixesWithOtherAudio
         self.applicationVolumeEnabled = s.applicationVolumeEnabled
         self.effectChainEnabled = s.effectChainEnabled
@@ -848,6 +819,7 @@ extension PlaybackSettingsStore {
         spokenWordSmartSpeedEnabled = s.spokenWordSmartSpeedEnabled
         spokenWordSmartSpeedLevel = s.spokenWordSmartSpeedLevel == .off ? .standard : s.spokenWordSmartSpeedLevel
         spokenWordVoiceBoostEnabled = s.spokenWordVoiceBoostEnabled
+        spokenWordGainDB = SpokenWordGainPolicy.sanitized(s.spokenWordGainDB)
         medleySegmentSeconds = MedleySegmentPolicy.clampedSegmentLength(s.medleySegmentSeconds)
         medleyAutomaticLength = s.medleyAutomaticLength
         medleyPrefersPlaybackRange = s.medleyPrefersPlaybackRange
@@ -855,6 +827,7 @@ extension PlaybackSettingsStore {
         previousRestartsCurrentSong = s.previousRestartsCurrentSong
         queueKeepsOrder = s.queueKeepsOrder
         shufflePreference = s.shufflePreference
+        shuffleFollowsSavedTransitions = s.shuffleFollowsSavedTransitions
         lockScreenLyricsEnabled = s.lockScreenLyricsEnabled
         musicLockScreenUsesSkip = s.musicLockScreenUsesSkip
         lockScreenShowsLike = s.lockScreenShowsLike
@@ -862,6 +835,8 @@ extension PlaybackSettingsStore {
         matchSampleRateWithinAlbum = s.matchSampleRateWithinAlbum
         exclusiveOutputEnabled = s.exclusiveOutputEnabled
         coreAudioDirectHALEnabled = s.coreAudioDirectHALEnabled
+        highFidelityDirectDSPOptIn = s.highFidelityDirectDSPOptIn
+        exclusiveOutputInEffectsOptIn = s.exclusiveOutputInEffectsOptIn
         mixesWithOtherAudio = s.mixesWithOtherAudio
         applicationVolumeEnabled = s.applicationVolumeEnabled
         effectChainEnabled = s.effectChainEnabled
@@ -927,6 +902,7 @@ extension PlaybackSettingsStore {
             spokenWordSmartSpeedEnabled: spokenWordSmartSpeedEnabled,
             spokenWordSmartSpeedLevel: spokenWordSmartSpeedLevel,
             spokenWordVoiceBoostEnabled: spokenWordVoiceBoostEnabled,
+            spokenWordGainDB: spokenWordGainDB,
             medleySegmentSeconds: medleySegmentSeconds,
             medleyAutomaticLength: medleyAutomaticLength,
             medleyPrefersPlaybackRange: medleyPrefersPlaybackRange,
@@ -934,6 +910,7 @@ extension PlaybackSettingsStore {
             previousRestartsCurrentSong: previousRestartsCurrentSong,
             queueKeepsOrder: queueKeepsOrder,
             shufflePreference: shufflePreference,
+            shuffleFollowsSavedTransitions: shuffleFollowsSavedTransitions,
             lockScreenLyricsEnabled: lockScreenLyricsEnabled,
             musicLockScreenUsesSkip: musicLockScreenUsesSkip,
             lockScreenShowsLike: lockScreenShowsLike,
@@ -941,6 +918,8 @@ extension PlaybackSettingsStore {
             matchSampleRateWithinAlbum: matchSampleRateWithinAlbum,
             exclusiveOutputEnabled: exclusiveOutputEnabled,
             coreAudioDirectHALEnabled: coreAudioDirectHALEnabled,
+            highFidelityDirectDSPOptIn: highFidelityDirectDSPOptIn,
+            exclusiveOutputInEffectsOptIn: exclusiveOutputInEffectsOptIn,
             mixesWithOtherAudio: mixesWithOtherAudio,
             applicationVolumeEnabled: applicationVolumeEnabled,
             effectChainEnabled: effectChainEnabled,

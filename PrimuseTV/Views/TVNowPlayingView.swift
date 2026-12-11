@@ -71,6 +71,8 @@ struct TVNowPlayingView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceLyricsTransparency
     @AppStorage(PlayerAppearancePreferences.blursInactiveLyricsKey)
     private var blursInactiveLyrics = PlayerAppearancePreferences.blursInactiveLyricsByDefault
+    /// 逐字波浪:和 iPhone、Mac 同一个键,经 iCloud 键值同步(启动时在 App 里登记)。
+    @AppStorage(LyricSyllableWavePolicy.preferenceKey) private var lyricsSyllableWave = LyricSyllableWavePolicy.enabledByDefault
     /// 和 iPhone、Mac 同一个键(设置 › 歌词 › 间奏提示点)。
     @AppStorage(PlayerAppearancePreferences.showsLyricsInterludeKey)
     private var showsLyricsInterlude = PlayerAppearancePreferences.showsLyricsInterludeByDefault
@@ -261,8 +263,7 @@ struct TVNowPlayingView: View {
             VStack(alignment: .leading, spacing: 28) {
                 Text(store.nowPlaying.title).font(.title2).lineLimit(2)
                 Text(metadataLine(store.nowPlaying)).foregroundStyle(.secondary)
-                Divider()
-                ReplayGainInfoView(
+                ReplayGainDetailsSection(
                     info: store.replayGainPlaybackInfo,
                     song: store.currentSongID.flatMap { store.library.song(id: $0) }
                 )
@@ -1282,7 +1283,7 @@ struct TVNowPlayingView: View {
         if !np.format.isEmpty { encoding.append(np.format) }
         if np.bitrate > 0 { encoding.append("\(np.bitrate) kbps") }
         // 「歌名下显示专辑名」关掉时音乐不写专辑;播客这一栏是节目名,照旧。
-        let album = showsAlbumInSubtitle || store.currentItemIsSpokenWord ? np.album : ""
+        let album = showsAlbumInSubtitle || store.currentItemIsSpokenWord ? np.albumDisplayTitle : ""
         var parts = [album, encoding.joined(separator: " ")]
         _ = outputRouteRevision
         // 输出被重采样(电视 / 功放接口跑在别的采样率)时写成「44.1 → 48 kHz」。
@@ -1334,7 +1335,7 @@ struct TVNowPlayingView: View {
             }
             // 喜欢是最常按的一颗,放在传输键这一行,不再藏在「更多」里。
             if let likedSongID {
-                TVRoundBtn(icon: liked ? "heart.fill" : "heart", size: 56, active: liked,
+                TVRoundBtn(icon: LikeSymbolStyle.current.symbol(isLiked: liked), size: 56, active: liked,
                            immersiveDark: immersiveDark,
                            accessibilityLabel: PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
                            focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.like.rawValue,
@@ -1342,7 +1343,7 @@ struct TVNowPlayingView: View {
             } else if let target = store.appleMusicNowPlayingLikeTarget {
                 // 搜索或 Apple Music 专辑里点播的歌:标在 iPhone 同步来的那一行上,还没有就先加进资料库。
                 let amLiked = store.isAppleMusicLiked(target)
-                TVRoundBtn(icon: amLiked ? "heart.fill" : "heart", size: 56, active: amLiked,
+                TVRoundBtn(icon: LikeSymbolStyle.current.symbol(isLiked: amLiked), size: 56, active: amLiked,
                            immersiveDark: immersiveDark,
                            accessibilityLabel: PMString(amLiked ? "ext.tv.options.loved" : "ext.tv.options.love"),
                            focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.like.rawValue,
@@ -1789,7 +1790,8 @@ struct TVNowPlayingView: View {
                         activeStyle: lyricsColors.style(defaultColor: TVColor.text, layoutDirection: lyricLayoutDirection(for: ln.writingDirection)),
                         writingDirection: ln.writingDirection,
                         alignment: flowAlignment,
-                        handoverTime: nextLineTime
+                        handoverTime: nextLineTime,
+                        wavesSyllables: lyricsSyllableWave
                     )
                 }
             } else {
@@ -1814,7 +1816,8 @@ struct TVNowPlayingView: View {
                             tint: store.nowPlaying.tint,
                             activeStyle: lyricsColors.style(defaultColor: TVColor.text, layoutDirection: lyricLayoutDirection(for: background.writingDirection)),
                             writingDirection: background.writingDirection,
-                            alignment: flowAlignment
+                            alignment: flowAlignment,
+                            wavesSyllables: lyricsSyllableWave
                         )
                     }
                     .opacity(0.72)
@@ -1991,6 +1994,8 @@ struct TVKaraokeLine: View {
     var italic: Bool = false
     var animatesLift: Bool = true
     var showsGlow: Bool = true
+    /// 逐字波浪(`syllableRaise`,见 TVKaraokeLine+Wave.swift)。
+    var wavesSyllables = false
 
     @Environment(\.layoutDirection) private var inheritedLayoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2046,15 +2051,7 @@ struct TVKaraokeLine: View {
         TVSyllableFlowLayout(layoutDirection: lyricLayoutDirection, alignment: alignment) {
             ForEach(Array(units.enumerated()), id: \.offset) { i, s in
                 let fillT = i < state.index ? 1 : (i == state.index ? state.progress : 0)
-                let raise = hold > 0
-                    ? LyricSyllableEmphasisPolicy.rise(
-                        for: lyricSyllables[i],
-                        nextSyllableStart: lyricSyllables.indices.contains(i + 1)
-                            ? lyricSyllables[i + 1].start
-                            : nil,
-                        at: currentTime
-                    ) * hold
-                    : 0
+                let raise = syllableRaise(lyricSyllables, at: i, hold: hold)
                 let glyph = lyricsTypeface.text(s.w, size: size, weight: weight, cjkLanguage: cjkLanguage).italic(italic)
                 Group {
                     if highlighted {
@@ -2502,7 +2499,7 @@ private struct TVNowPlayingArtworkButton: View, @MainActor Equatable {
             let liked = store.isLiked(songID)
             Button(
                 PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
-                systemImage: liked ? "heart.fill" : "heart"
+                systemImage: LikeSymbolStyle.current.symbol(isLiked: liked)
             ) {
                 store.toggleLiked(songID)
             }
@@ -2527,7 +2524,7 @@ private struct TVNowPlayingArtworkButton: View, @MainActor Equatable {
             let liked = store.isAppleMusicLiked(target)
             Button(
                 PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
-                systemImage: liked ? "heart.fill" : "heart"
+                systemImage: LikeSymbolStyle.current.symbol(isLiked: liked)
             ) {
                 store.toggleAppleMusicLike(target)
             }

@@ -60,10 +60,17 @@ public struct ImmersiveBeatClock: Equatable, Sendable {
                 let predicted = anchor + steps * period
                 let error = time - predicted
                 let window = Self.captureWindow * period
+                let halfBeatError = abs(abs(error) - 0.5 * period)
+                let quarterBeatError = min(abs(abs(error) - 0.25 * period), abs(abs(error) - 0.75 * period))
                 if abs(error) <= window {
                     self.anchor = predicted + Self.anchorPull * error
                     anchorBeat += steps
                     confidence = min(1, confidence + 0.14 * (1 - abs(error) / window))
+                } else if halfBeatError <= window * 0.75 {
+                    // 反拍或双倍速（如 174 BPM DnB 折成 87 BPM 时第 2、4 拍军鼓）落在半拍网格上：不拽走正拍相位，也不扣分。
+                    confidence = min(1, confidence + 0.04 * (1 - halfBeatError / (window * 0.75)))
+                } else if quarterBeatError <= window * 0.55, confidence >= 0.25 {
+                    // 16 分切分击打（如 Glitch-Hop 的 3.5 拍）：已对上节拍时不扣可信度，也不挪动正拍锚点。
                 } else {
                     confidence = max(0, confidence - 0.05)
                     // 一直对不上：从这一下重新数。

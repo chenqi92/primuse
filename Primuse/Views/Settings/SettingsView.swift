@@ -372,8 +372,6 @@ struct LyricsAppearanceSections: View {
     @AppStorage(CloudKVSKey.lyricsTranslationFontScale) private var lyricsTranslationFontScale: Double = 0
     @AppStorage(PlayerAppearancePreferences.blursInactiveLyricsKey)
     private var blursInactiveLyrics = PlayerAppearancePreferences.blursInactiveLyricsByDefault
-    @AppStorage(PlayerAppearancePreferences.lyricsSyllableGlowKey)
-    private var lyricsSyllableGlow = PlayerAppearancePreferences.lyricsSyllableGlowByDefault
     @AppStorage(PlayerAppearancePreferences.lyricsMotionKey)
     private var lyricsMotionRawValue = PlayerLyricsMotion.defaultValue.rawValue
     @AppStorage(PlayerAppearancePreferences.tapLyricsToSeekKey)
@@ -582,13 +580,8 @@ struct LyricsAppearanceSections: View {
             .settingsAnchor("lyrics.blurInactive")
                 .accessibilityHint(Text("player_blur_inactive_lyrics_description"))
 
-            Toggle(isOn: $lyricsSyllableGlow) {
-                SettingsInfoLabel("player_lyrics_syllable_glow") {
-                    Text("player_lyrics_syllable_glow_description")
-                }
-            }
-            .settingsAnchor("lyrics.syllableGlow")
-            .accessibilityIdentifier("playerLyricsSyllableGlowToggle")
+            // 柔光与逐字波浪两个开关(`LyricsSyllableEffectToggles`)。
+            LyricsSyllableEffectToggles()
 
             Picker(selection: $lyricsMotionRawValue) {
                 ForEach(PlayerLyricsMotion.allCases) { motion in
@@ -697,18 +690,6 @@ private struct PlayerAppearanceSettingsView: View {
     private var lockScreenAnimatedArtwork = PlayerAppearancePreferences.lockScreenAnimatedArtworkByDefault
     @AppStorage(PlayerAppearancePreferences.lockScreenFullScreenArtworkKey)
     private var lockScreenFullScreenArtwork = PlayerAppearancePreferences.lockScreenFullScreenArtworkByDefault
-    @AppStorage(PlayerAppearancePreferences.audioInfoModeKey)
-    private var audioInfoModeRawValue = PlayerAppearancePreferences.audioInfoModeByDefault.rawValue
-    @AppStorage(PlayerAppearancePreferences.audioInfoTagStyleKey)
-    private var audioInfoTagStyleRawValue = NowPlayingAudioTagStyle.outlined.rawValue
-    @AppStorage(PlayerAppearancePreferences.audioInfoShowsSymbolKey)
-    private var audioInfoShowsSymbol = PlayerAppearancePreferences.audioInfoShowsSymbolByDefault
-    @AppStorage(PlayerAppearancePreferences.audioInfoDetailModeKey)
-    private var audioInfoDetailModeRawValue = NowPlayingAudioInfoDetailMode.specs.rawValue
-    @AppStorage(PlayerAppearancePreferences.audioInfoShowsEqualizerKey)
-    private var audioInfoShowsEqualizer = PlayerAppearancePreferences.audioInfoShowsEqualizerByDefault
-    @AppStorage(PlayerAppearancePreferences.showsReplayGainBadgeKey)
-    private var showsReplayGainBadge = PlayerAppearancePreferences.showsReplayGainBadgeByDefault
     @AppStorage(PlayerAppearancePreferences.tapArtworkOpensLyricsKey)
     private var tapArtworkOpensLyrics = PlayerAppearancePreferences.tapArtworkOpensLyricsByDefault
     @AppStorage(PlayerAppearancePreferences.hidesGrabberKey)
@@ -811,50 +792,8 @@ private struct PlayerAppearanceSettingsView: View {
                 }
             }
 
-            Section {
-                Picker(selection: audioInfoModeBinding) {
-                    ForEach(NowPlayingAudioInfoMode.allCases, id: \.self) { mode in
-                        Text(LocalizedStringKey(mode.titleKey)).tag(mode)
-                    }
-                } label: {
-                    SettingsInfoLabel("player_audio_info_title") {
-                        Text("player_audio_info_footer")
-                    }
-                }
-                .settingsAnchor("appearance.audioInfo")
-                if audioInfoModeBinding.wrappedValue != .off {
-                    Picker("player_audio_info_style_title", selection: Binding(
-                        get: { PlayerAppearancePreferences.audioInfoTagStyle(rawValue: audioInfoTagStyleRawValue) },
-                        set: { audioInfoTagStyleRawValue = $0.rawValue }
-                    )) {
-                        ForEach(NowPlayingAudioTagStyle.allCases, id: \.self) { style in
-                            Text(LocalizedStringKey(style.titleKey)).tag(style)
-                        }
-                    }
-                    Toggle("player_audio_info_shows_symbol", isOn: $audioInfoShowsSymbol)
-                    Picker(selection: Binding(
-                        get: { PlayerAppearancePreferences.audioInfoDetailMode(rawValue: audioInfoDetailModeRawValue) },
-                        set: { audioInfoDetailModeRawValue = $0.rawValue }
-                    )) {
-                        ForEach(NowPlayingAudioInfoDetailMode.allCases, id: \.self) { detail in
-                            Text(LocalizedStringKey(detail.titleKey)).tag(detail)
-                        }
-                    } label: {
-                        SettingsInfoLabel("player_audio_info_detail_title") {
-                            Text("player_audio_info_detail_footer")
-                        }
-                    }
-                }
-                Toggle(isOn: $audioInfoShowsEqualizer) {
-                    SettingsInfoLabel("player_audio_info_show_equalizer") {
-                        Text("player_audio_info_show_equalizer_footer")
-                    }
-                }
-                .settingsAnchor("appearance.audioInfoEqualizer")
-                Toggle("rg_show_badge", isOn: $showsReplayGainBadge)
-                    .settingsAnchor("appearance.replayGainBadge")
-                    .accessibilityIdentifier("replayGain.badgeToggle")
-            }
+            // 音频信息的显示、标签样式与预览(`PlayerAudioInfoSettingsSection`)。
+            PlayerAudioInfoSettingsSection()
             Section {
                 Toggle(isOn: $tapArtworkOpensLyrics) {
                     SettingsInfoLabel("player_tap_artwork_opens_lyrics") {
@@ -907,13 +846,6 @@ private struct PlayerAppearanceSettingsView: View {
             NowPlayingControlsEditorView()
         }
         #endif
-    }
-
-    private var audioInfoModeBinding: Binding<NowPlayingAudioInfoMode> {
-        Binding(
-            get: { PlayerAppearancePreferences.audioInfoMode(rawValue: audioInfoModeRawValue) },
-            set: { audioInfoModeRawValue = $0.rawValue }
-        )
     }
 
     private var externalDisplayModeBinding: Binding<ExternalDisplayContentMode> {
@@ -1021,8 +953,6 @@ private struct LibraryDisplaySettingsView: View {
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore
-    @AppStorage(LibraryReviewPreferences.enabledKey)
-    private var ratingsAndCommentsEnabled = false
     @AppStorage(LibraryFolderMarksPolicy.writeEnabledKey)
     private var marksWriteEnabled = true
     @AppStorage(LibraryFolderMarksPolicy.commentsWriteEnabledKey)
@@ -1030,6 +960,7 @@ private struct LibraryDisplaySettingsView: View {
     @State private var backupFlow = LibraryBackupFlow()
     @State private var showsBackupImporter = false
     @State private var confirmsDiscardingWaitingMarks = false
+    @State private var showsCommentServers = false
     @State private var showsArtistSections = false
     @AppStorage(QuickAccessCoverStyle.storageKey) private var quickAccessCoverStyle = QuickAccessCoverStyle.automatic
     #if os(iOS)
@@ -1037,7 +968,6 @@ private struct LibraryDisplaySettingsView: View {
     @AppStorage(CollectionCoverWall.preferenceKey) private var usesPlaylistCoverWall = CollectionCoverWall.defaultEnabled
     @AppStorage(PlaylistDetailDisplayPreferences.coverTintKey)
     private var tintsPlaylistFromCover = PlaylistDetailDisplayPreferences.coverTintByDefault
-    @AppStorage(LibraryIconStyle.storageKey) private var libraryIconStyle = LibraryIconStyle.colorful
     @AppStorage(ArtistAppearancePreferences.colorStyleKey)
     private var artistColorStyle = ArtistAppearancePreferences.defaultColorStyle
     @AppStorage(ArtistAppearancePreferences.softensEdgesKey)
@@ -1071,14 +1001,7 @@ private struct LibraryDisplaySettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                Toggle(isOn: $ratingsAndCommentsEnabled) {
-                    SettingsInfoLabel("library_review_feature_title") {
-                        Text("library_review_feature_description")
-                    }
-                }
-                .settingsAnchor("library.ratingsAndComments")
-            }
+            LibraryReviewSettingsSection(showsCommentServers: $showsCommentServers)
 
             // 评分、评论与红心写进专辑文件夹的 album.nfo(和简介同一个文件),重装后扫描时读回。
             Section {
@@ -1159,35 +1082,12 @@ private struct LibraryDisplaySettingsView: View {
             #endif
 
             #if os(iOS)
-            // 分类图标的方块只画在 iPhone / iPad 的资料库总览上; Mac 侧栏本来就是单色图标。
-            Section {
-                Picker(selection: $libraryIconStyle) {
-                    ForEach(LibraryIconStyle.allCases) { style in
-                        Text(verbatim: style.localizedTitle).tag(style)
-                    }
-                } label: {
-                    SettingsInfoLabel("library_icon_style_title") {
-                        Text("library_icon_style_description")
-                    }
-                }
-                .pickerStyle(.menu)
-                .settingsAnchor("library.iconStyle")
-            }
+            // 资料库分类图标的样式,和「喜欢」画成心形还是五角星。
+            LibraryIconSettingsSections()
             #endif
 
-            // 和资料库分类放在一起:关掉后「环境音」这一类整个不存在,里面的声音回到音乐。
-            Section {
-                Toggle(isOn: Binding(
-                    get: { SpokenWordStore.shared.separatesAmbient },
-                    set: { SpokenWordStore.shared.setSeparatesAmbient($0) }
-                )) {
-                    SettingsInfoLabel("ambient_separate_setting_title") {
-                        Text("ambient_separate_setting_description")
-                    }
-                }
-                .settingsAnchor("library.separatesAmbient")
-                .accessibilityIdentifier("library.separatesAmbient")
-            }
+            // 和资料库分类放在一起:关掉后「环境音」这一类整个不存在,里面的声音回到音乐。下面一行是自动归类的规则。
+            AmbientSoundSettingsSection()
 
             Section {
                 ForEach(sectionOrder) { section in
@@ -1241,6 +1141,7 @@ private struct LibraryDisplaySettingsView: View {
         #if os(iOS)
         .environment(\.editMode, .constant(.active))
         #endif
+        .commentServersDestination(isPresented: $showsCommentServers)
         .navigationTitle("interface_editor_library")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -1634,6 +1535,7 @@ struct MetadataScrapingView: View {
     @AppStorage(MusicScraperService.sidecarWriteTimeoutKey) private var sidecarWriteTimeout = 30.0
     @State private var confirmsInsightComment = false
     @State private var showLyricsServers = false
+    @State private var showOpenSubsonicServers = false
     @State private var lyricsServerStore = LyricsAPIServerStore.shared
     @State private var libraryTidySongs: BatchSongSelection?
     @State private var showsMotionArtworkSourceEditor = false
@@ -1703,9 +1605,10 @@ struct MetadataScrapingView: View {
                             .buttonStyle(.plain)
                         }
 
-                        if source.type == .lyricsServer {
+                        if source.type == .lyricsServer || source.type == .openSubsonic {
                             Button {
-                                showLyricsServers = true
+                                if source.type == .openSubsonic { showOpenSubsonicServers = true }
+                                else { showLyricsServers = true }
                             } label: {
                                 Image(systemName: "slider.horizontal.3")
                                     .font(.callout)
@@ -1795,22 +1698,8 @@ struct MetadataScrapingView: View {
                 Text("import_scraper_footer")
             }
 
-            Section {
-                Toggle(isOn: $settings.autoFetchOnlineLyrics) {
-                    SettingsInfoLabel("auto_online_lyrics") {
-                        Text("auto_online_lyrics_footer")
-                    }
-                }
-                .settingsAnchor("scraping.autoOnlineLyrics")
-
-                Button("reset_scraper_defaults") {
-                    scraperSettings.resetToDefaults()
-                }
-                .settingsAnchor("scraping.reset")
-                .foregroundStyle(.red)
-            } header: {
-                Text("scraper_options")
-            }
+            // 自动在线歌词、播放时补封面、歌手资料、恢复默认(PlaybackCheckSettingsRows.swift)。
+            ScraperOptionsSection(settings: scraperSettings)
 
             Section {
                 Picker("lyrics_embed_copy_title", selection: lyricsEmbeddingSelection) {
@@ -1952,6 +1841,9 @@ struct MetadataScrapingView: View {
         .navigationDestination(isPresented: $showLyricsServers) {
             LyricsAPIServersView()
         }
+        .navigationDestination(isPresented: $showOpenSubsonicServers) {
+            OpenSubsonicScraperSettingsView()
+        }
         // 挂在页面上而不是那一节上：Form 的节是懒加载的。
         .sheet(isPresented: $showsScrapeRules) {
             ScrapeRulesEditor(settings: scraperSettings)
@@ -2091,6 +1983,7 @@ struct MetadataScrapingView: View {
         if let notice = source.updateNotice { return notice }
         return switch source.type {
         case .lyricsServer: lyricsServerCountText
+        case .openSubsonic: OpenSubsonicScraperStatusSummary.subtitle()
         case .amll: source.type.localizedDescription
         default: nil
         }
@@ -2470,6 +2363,7 @@ struct PlaybackSettingsView: View {
     @AppStorage(PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchKey)
     private var remembersMusicPositionOnLaunch = PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunchByDefault
     @Environment(PlaybackSettingsStore.self) private var playbackSettings
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var highFidelityConfirmShown = false
     /// 串烧开始前的流量提醒里选「不再提醒」写的就是这个键。
     @AppStorage(MedleyDataUsagePolicy.promptDisabledKey) private var medleyDataPromptDisabled = false
@@ -2510,32 +2404,7 @@ struct PlaybackSettingsView: View {
                     .settingsAnchor("playback.rememberPositionOnLaunch")
                     .accessibilityIdentifier("playback.rememberPositionOnLaunch")
             }
-            Section {
-                Picker("audio_output_mode", selection: outputModeSelection) {
-                    ForEach(AudioOutputMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                }
-                .settingsAnchor("playback.outputMode")
-                // 高保真直通本来就按歌曲切采样率，这时开关只显示为开着。
-                Toggle("output_sr_matching", isOn: Binding(
-                    get: { settings.outputMode == .highFidelity || settings.matchOutputSampleRate },
-                    set: { settings.matchOutputSampleRate = $0 }
-                ))
-                .settingsAnchor("playback.matchSampleRate")
-                .disabled(settings.outputMode == .highFidelity)
-                Picker("dsd_playback_mode", selection: $settings.dsdPlaybackMode) {
-                    ForEach(DSDPlaybackMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                }
-                .settingsAnchor("playback.dsdMode")
-            } header: {
-                SettingsInfoHeader("audio_output_section") {
-                    if settings.outputMode == .highFidelity {
-                        Text(verbatim: AudioOutputMode.highFidelityExplanation)
-                    } else {
-                        Text("output_mode_effects_desc")
-                        Text("output_sr_matching_desc")
-                    }
-                }
-            }
+            PlaybackAudioOutputSection(outputModeSelection: outputModeSelection)
 
             Section {
                 Picker("streaming_quality_wifi", selection: $settings.wifiStreamQuality) {
@@ -2684,8 +2553,9 @@ struct PlaybackSettingsView: View {
                             .accessibilityLabel(Text("rg_preamp"))
                     }
                 }
+            } footer: {
+                if settings.replayGainEnabled, let notice = player?.directProcessingBypassNotice { Text(verbatim: notice) }
             }
-            .disabled(settings.outputMode == .highFidelity)
 
             Section {
                 Toggle("spatial_audio", isOn: $settings.spatialAudioEnabled.pmAnimated())
@@ -2775,15 +2645,13 @@ struct PlaybackSettingsView: View {
                     }
                 }
                 .settingsAnchor("playback.medley")
+                MedleyListeningRecordToggle()
                 Toggle(isOn: $settings.medleyPrefersPlaybackRange) {
                     SettingsInfoLabel("medley_prefers_playback_range") {
                         Text("medley_prefers_playback_range_hint")
                     }
                 }
-                Toggle("medley_data_prompt_toggle", isOn: Binding(
-                    get: { !medleyDataPromptDisabled },
-                    set: { medleyDataPromptDisabled = !$0 }
-                ))
+                Toggle("medley_data_prompt_toggle", isOn: Binding(get: { !medleyDataPromptDisabled }, set: { medleyDataPromptDisabled = !$0 }))
             } header: {
                 SettingsInfoHeader("medley_title") {
                     Text("medley_settings_footer")
@@ -2866,7 +2734,10 @@ struct PlaybackSettingsView: View {
         #endif
         .alert("output_mode_high_fidelity_confirm_title", isPresented: $highFidelityConfirmShown) {
             Button("cancel", role: .cancel) {}
-            Button("enable") { playbackSettings.outputMode = .highFidelity }
+            Button("enable") {
+                playbackSettings.outputMode = .highFidelity
+                playbackSettings.confirmHighFidelityDirectDSP()
+            }
         } message: {
             Text(verbatim: AudioOutputMode.highFidelityExplanation)
         }
@@ -3416,6 +3287,8 @@ struct StorageManagementView: View {
 
                 companionAssetDownloadRow
                     .settingsAnchor("storage.downloadCompanions")
+                YearlyReportArtworkSettingsRow()
+                    .settingsAnchor("storage.yearlyArtwork")
             } header: {
                 SettingsInfoHeader("persistent_data") {
                     Text("metadata_clear_footer")
@@ -4456,9 +4329,4 @@ struct CompanionAssetDownloadAlerts: ViewModifier {
                 CompanionAssetDownloadFlow.limitLabel(flow.suggestedLimit)
             )
     }
-}
-
-extension EnvironmentValues {
-    /// 这份设置页只是启动后预先建出来又拆掉的副本，不是用户看到的那一份。
-    @Entry var isSettingsPrewarm = false
 }

@@ -519,7 +519,8 @@ struct TVRankingBrowser: View {
     @State private var historyRevision = 0
 
     private var rankingIdentity: String {
-        "\(period.rawValue)#\(category.rawValue)#\(store.recommendationRevision)#\(historyRevision)#\(store.library.artistNameConfiguration.cacheSignature)"
+        "\(period.rawValue)#\(category.rawValue)#\(store.recommendationRevision)#\(historyRevision)"
+            + "#\(PlayHistoryStore.shared.resolutionRevision)#\(store.library.artistNameConfiguration.cacheSignature)"
     }
 
     var body: some View {
@@ -575,10 +576,13 @@ struct TVRankingBrowser: View {
             let events = PlayHistoryStore.shared.musicEntries.map(\.listeningEvent)
             let songsByID = await store.visibleMusicSongsByID(Set(events.map(\.songID)))
             let artistNameConfiguration = store.library.artistNameConfiguration
+            // 记录里这台电视上找不到的歌(别的设备上播的、重装后 ID 变了):后台补认出的本机副本并进去,封面才有着落。
+            let historyCandidates = PlayHistoryStore.shared.resolvedHistoryCandidates
             let result = await Task.detached(priority: .userInitiated) {
                 HomeListeningRanking.ranks(events: events, songs: songsByID, folders: folders,
                                           period: selectedPeriod, category: selectedCategory,
-                                          artistNameConfiguration: artistNameConfiguration)
+                                          artistNameConfiguration: artistNameConfiguration,
+                                          historyCandidates: historyCandidates)
             }.value
             guard !Task.isCancelled else { return }
             ranks = result
@@ -617,8 +621,12 @@ struct TVBrowseSongArtwork: View {
 }
 
 extension TVStore {
+    /// 文件夹页和资料库一样不列这台电视上移除的源(源记录还在、别的设备照常用)和电视放不了的类型:
+    /// 它们的歌都藏着,列出来只剩一个没有歌、在这里又删不掉的源和扫描根目录。停用、删除的源由描述里的开关排除。
     func makeFolderIndex() async -> LibraryFolderIndex {
-        let sources = sourcesStore.allSources.map { LibraryFolderSourceDescriptor(source: $0) }
+        let sources = sourcesStore.allSources
+            .filter { !isRemovedOnThisTVOnly($0.id) && StreamResolverRegistry.tvSupportedTypes.contains($0.type) }
+            .map { LibraryFolderSourceDescriptor(source: $0) }
         if let reader = library.readableCatalogReader {
             // 目录可读:按目录建(音乐,与 `songIDs` 同一口径),索引里每首歌只留行号,也不先按 id 物化整库。
             do {

@@ -1,4 +1,4 @@
-"ext.tv.components.emptySubtitle" = "Müziğinizi burada görmek için arşivinizi iPhone veya Mac'ten senkronize edin";
+"ext.tv.components.emptySubtitle" = "Müziğinizi burada görmek için Kaynaklar sayfasında bir kaynak ekleyin ya da arşivinizi iPhone veya Mac’ten eşzamanlayın";
 "serverShare.error.unsafeURL" = "Sunucu, URL akışına benzeyen veya hesap kimlik bilgilerini içeren bir bağlantı döndürdü.";
 "ext.tv.library.filter.all" = "Hepsi";
 "repeat" = "Tekrarla";
@@ -156,7 +156,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "Bu istasyon artık listenizde değil.";
 "ext.tv.radio.stationCount.one" = "1 istasyon";
 "ext.tv.radio.playlistCleartext" = "Bu istasyonun çalma listesi bağlantısı şifrelenmemiş HTTP kullanıyor ve izin verilmedi, bu yüzden Apple TV bağlantıyı açmadı. İzin vermek için istasyonu yeniden çalın ya da doğrudan yayın adresini veya bir https bağlantısını kullanın.";
-"ext.tv.home.emptyWithRadio" = "Müziğinizi burada görmek için arşivinizi iPhone veya Mac’ten eşzamanlayın ya da doğrudan internet radyosu istasyonları ekleyin.";
+"ext.tv.home.emptyWithRadio" = "Müziğinizi burada görmek için Kaynaklar sayfasında bir kaynak ekleyin ya da arşivinizi iPhone veya Mac’ten eşzamanlayın. Doğrudan internet radyosu istasyonları da ekleyebilirsiniz.";
 "ext.tv.settings.notSynced" = "Henüz senkronize edilmedi";
 "error.catalog.missingHTTPResponse" = "Sunucu hiçbir HTTP yanıtı döndürmedi.";
 "fullscreen_effect_native_subtitle" = "Tanıdık oynatıcı düzeni ve kontrolleri";
@@ -204,7 +204,7 @@
 "ext.tv.scan.cancelScan" = "Taramayı İptal Et";
 "ext.widget.sources.indexed" = "indekslendi";
 "error.fnConnect.invalidID" = "FN ID formatı geçersiz.";
-"ext.tv.sources.chooseTypeFooter" = "◯ Geri dönme menüsü · Burada yalnızca Apple TV'nin yerel olarak tarayabileceği kaynaklar seçilebilir";
+"ext.tv.sources.chooseTypeFooter" = "◯ Geri dönmek için Menu";
 "error.catalog.responseNotJSON" = "Yanıt JSON değil.";
 "ext.tv.options.sleepTimer" = "Uyku Zamanlayıcısı";
 "error.catalog.missingItemsOrTotal" = "Parça listesinde eksik öğeler veya toplam sayı var.";
@@ -217,7 +217,7 @@
 "ext.tv.scan.serverCatalogTitle" = "Sunucu Müzik Arşivini Tarayın";
 "error.catalog.mediaEndpointMessage" = "Medya uç noktası: %@";
 "send_to_tv_credential_app_credentials" = "OAuth uygulama kimlik bilgileri";
-"ext.tv.sources.removeBody" = "“%@”, Apple TV'den kaldırılacaktır. iPhone / Mac'te yetkili olmaya devam ediyor; tamamen kaldırmak için oradan silin.";
+"ext.tv.sources.removeBody" = "“%@” bu Apple TV’den kaldırılıp Son silinenler’e taşınacak; istediğiniz zaman geri yükleyebilirsiniz. iPhone ve Mac’teki bu kaynak etkilenmez.";
 "src.displayName.fnMusic" = "Feiniu Music";
 "send_to_tv_error_no_detail" = "Hiçbir ek hata ayrıntısı döndürülmedi.";
 "fnmusic_account_hint" = "Feiniu Music'te oturum açabilen ve arşiv erişimi olan bir hesap kullanın.";
@@ -282,6 +282,7 @@
 "ext.tv.sources.hint.smb" = "NAS · TrueNAS · Paylaşılan klasörler";
 "eq.preset.jazz" = "Caz";
 "source_connection_public_direct" = "İnternet adresi";
+"source_connection_palveni_connect" = "Palveni Connect";
 "send_to_tv_error_credential_conflict" = "CloudKit kimlik bilgisi kaydı yeniden denemeden sonra hâlâ çakışıyor.";
 "src.subtitle.local.tv" = "Apple TV Depolama";
 "ext.widget.lyrics.empty.title" = "Şarkı sözü yok";
@@ -369,12 +370,13 @@
 "ai_recommendation_intent_familiarContinuity" = "Tanıdık Süreklilik";
 "ext.tv.demo.lyric4" = "Yarım kalan sözleri rüzgara bırakmak";
 "ext.tv.settings.immersive" = "Sürükleyici stil";
-"ext.tv.sources.scanBody2" = "Apple TV'nin kendisini tarayamadığı kaynaklar için (bulut sürücüleri ve çoğu medya sunucusu dahil) bunları önce iPhone veya Mac'e ekleyin ve tarayın, ardından tamamlanan arşivi aktarın veya senkronize edin.";
+"ext.tv.sources.scanBody2" = "Aktarmadan da olur: NAS, medya sunucuları ve bulut sürücüleri doğrudan bu Apple TV’de eklenebilir; çoğu bulut sürücüsünde telefonla kod tarayarak oturum açılır.";
 "ext.tv.sources.form.passwordKeep" = "Şifre (Saklamak İçin Boş Bırakın)";
 "nfs.version.auto" = "Otomatik";
-"ext.tv.playback.missingCredential" = "“%@” için eksik kimlik bilgileri — telefonunuzda iCloud Anahtar Zinciri açıkken oturum açın";
+"ext.tv.playback.missingCredential" = "“%@” için oturum bilgisi yok — oturum açmak için Kaynaklar sayfasında basılı tutun ya da kodu tarayarak iPhone’dan gönderin";
 "ext.tv.settings.syncing" = "iCloud'den senkronize ediliyor…";
 "send_to_tv_error_cloud_conflict" = "CloudKit arşiv kaydı başka bir cihazda değişti ve yeniden denemeden sonra hâlâ çakışıyor.";
+"send_to_tv_error_cloud_quota" = "iCloud saklama alanı dolu olduğundan iCloud üzerinden gönderilemedi. iCloud’da yer açın veya yerel ağ üzerinden aktarmak için Apple TV’deki Kaynaklar ekranındaki QR kodunu tarayın.";
 "src.subtitle.plex" = "Plex medya sunucusu";
 "ext.tv.persistence.failed" = "Değişiklikler kaydedilemedi. Kullanılabilir depolama alanını kontrol edip tekrar deneyin.";
 "ext.tv.library.title.artists" = "Sanatçılar · %d";
@@ -415,6 +417,8 @@
 "ext.tv.sources.eyebrow" = "Müzik kaynakları";
 "ext.tv.settings.tip.tv.body" = "Apple TV Ana Sayfaya Dönüş";
 "ext.tv.sources.enterCredentials" = "Kimlik Bilgilerini Girin";
+"ext.tv.sources.signInAgain" = "Yeniden oturum aç";
+"ext.tv.sources.signInAgainBody" = "Bu Apple TV, bu bulut sürücüsü için yeni oturumu kendi başına kullanacak. Arşiviniz, taranan klasörler ve çalma geçmişi olduğu gibi kalır; iPhone ve Mac’teki oturum etkilenmez.";
 "ext.tv.test.failedPrefix" = "Bağlantı başarısız oldu · ";
 "ext.widget.stats.displayName" = "Dinleme İstatistikleri";
 "ext.widget.wrapped.empty.subtitle" = "İncelemedeki yılınızın kilidini açmak için daha fazla şarkı dinleyin";
@@ -523,7 +527,7 @@
 "ext.tv.scan.completedSource" = "Tarama Tamamlandı · %@";
 "ext.widget.like" = "Beğenilen Şarkılara Ekle";
 "error.catalog.invalidTotal" = "Parça toplamı geçersiz.";
-"ext.tv.playback.authFailed" = "Kimlik doğrulama başarısız oldu — telefonunuzda bu kaynakta yeniden oturum açın";
+"ext.tv.playback.authFailed" = "Oturumun süresi doldu — Kaynaklar sayfasında bu kaynağı basılı tutarak yeniden oturum açın veya bağlantıyı düzenleyin";
 "drime_token_hint" = "Drime Ayarları → Geliştirici'de bir jeton oluşturun ve buraya yapıştırın. Jeton, Anahtarlık'ta güvenli bir şekilde saklanır.";
 "ext.widget.recent.eyebrow" = "Son çalınanlar";
 "error.json.unsupportedType" = "%@ türünün desteklenmeyen JSON değeri";
@@ -554,7 +558,7 @@
 "ext.tv.settings.remoteTips" = "Uzaktan İpuçları";
 "ext.widget.stats.topThisMonth" = "Bu ayın en iyileri";
 "ai_recommendation_intent_catalogRewind_detail" = "Arşivinizdeki eski yayınlara öncelik verir";
-"ext.tv.sources.recycleBin" = "Geri Dönüşüm Kutusu";
+"ext.tv.sources.recycleBin" = "Son silinenler";
 "ext.tv.sources.addSource" = "Kaynak Ekle";
 "ext.tv.playback.httpError" = "Sunucu HTTP %d'yi döndürdü";
 "ext.tv.sources.addOnTV" = "Apple TV'ye ekleyin";
@@ -620,7 +624,7 @@
 "error.daoliyu.missingCredential" = "Daoliyu bir hesap ve şifre gerektirir.";
 "ai_recommendation_intent_recentCatalog" = "Yeni çıkanlar";
 "ext.tv.sources.connectionTitle" = "%@ · Bağlantı Detayları";
-"ext.tv.sources.emptyBody" = "iPhone'deki arşivin tamamını yerel ağ üzerinden güvenli bir şekilde aktarmak için QR kodunu tarayın. SMB, Feiniu Music ve DaoLiYu da doğrudan Apple TV'ye eklenebilir ve taranabilir.";
+"ext.tv.sources.emptyBody" = "NAS, medya sunucusu veya bulut sürücüsünü doğrudan bu Apple TV’de ekleyin; çoğu bulut sürücüsünde telefonla kod tarayarak oturum açılır. Ya da sağdaki QR kodunu iPhone ile tarayarak arşivi, kaynakları ve oturum bilgilerini tek seferde aktarın.";
 "ext.tv.otp.invalid" = "Doğrulama kodu geçersiz. Tekrar deneyin.";
 "eq.preset.latenight" = "Geç saatler";
 "ext.widget.stats.totalTime" = "toplam süre";
@@ -686,6 +690,10 @@
 "theme_color_forest" = "Orman";
 "ext.tv.settings.tip.menu.title" = "Menü / Geri";
 "ext.tv.sources.restore" = "Geri yükle";
+"ext.tv.sources.recycleExplanation" = "Bu Apple TV’den kaldırdığınız kaynaklar ve diğer aygıtlarınızda silinen kaynaklar burada tutulur. Geri yüklemek için birini seçin.";
+"ext.tv.sources.recycleRemovedHere" = "Bu Apple TV’den kaldırıldı";
+"ext.tv.sources.recycleDeletedElsewhere" = "Başka bir aygıtta silindi";
+"ext.tv.sources.clearAllMessage" = "Bu işlem bu Apple TV’den %d kaynağı, bu Apple TV’deki şarkıları ve oturum bilgileriyle birlikte kalıcı olarak kaldırır. Geri alınamaz. Kaynaklardaki özgün ortamlar silinmez; iPhone ve Mac etkilenmez.";
 "error.fnConnect.invalidResponse" = "FN Connect tanınmayan verileri döndürdü.";
 "error.fnConnect.discoveryUnavailable" = "FN Connect şu anda bu cihazın bağlantı adreslerini alamıyor.";
 "error.fnConnect.musicServiceUnavailable" = "FN Connect adresi yanıt verdi ancak Feiniu Music hizmeti denetimi başarısız oldu.";
@@ -703,7 +711,7 @@
 "ext.tv.demo.lyric7" = "Her adım bir yankıya dönüşür";
 "ext.widget.wrapped.empty.title" = "Yılınızı inşa etmek";
 "send_to_tv_error_invalid_response" = "Apple TV geçersiz bir ağ yanıtı döndürdü.";
-"ext.tv.sources.chooseTypeBody" = "Apple TV, doğrudan SMB, Feiniu Music ve DaoLiYu'dan bir arşiv oluşturabilir. Diğer sağlayıcıların önce iPhone veya Mac'e eklenmesi ve taranması gerekir";
+"ext.tv.sources.chooseTypeBody" = "NAS, medya sunucuları ve bulut sürücülerinin tümü doğrudan Apple TV’de eklenip taranabilir. Bulut sürücülerinde yönergeye göre telefonla kod tarayarak ya da belirteç girerek oturum açılır.";
 "ext.tv.sources.hint.fnMusic" = "Doğrudan Feiniu Music hizmeti";
 "send_to_tv_error_credential_temporary" = "“%@” %@, Anahtar Zincirinde (OSStatus %@) geçici olarak kullanılamıyor. Cihazın kilidini açın ve tekrar deneyin.";
 "drime_connect_title" = "Drime'a bağlan";
@@ -884,6 +892,7 @@
 "send_to_tv_step_sources" = "Kaynaklar ve oturum açma bilgileri";
 "send_to_tv_step_library" = "Arşiv";
 "send_to_tv_step_artwork" = "Kapak görselleri";
+"send_to_tv_step_settings" = "Ayarlar";
 "send_to_tv_step_everything" = "Arşiv, kaynaklar ve oturum açma bilgileri";
 "send_to_tv_progress_waiting" = "Bekliyor";
 "send_to_tv_progress_done" = "Tamamlandı";
@@ -1094,3 +1103,28 @@
 "server_identity_diag_first_use" = "Bu adrese ilk bağlantı. Primuse giriş yaptıktan sonra bu sunucuyu hatırlar.";
 "server_identity_diag_match" = "Bu, önceki sunucunun aynısı.";
 "server_identity_diag_mismatch_suggestion" = "Sunucuyu değiştirdiyseniz veya yeniden kurduysanız kaynakta “Bu Sunucuya Güven” seçeneğini seçin. Aksi halde kendi ağınızdan ya da genel adres üzerinden bağlanın.";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Arşiviniz henüz iCloud’da değil. Yüklemeyi tamamlamak için iPhone veya Mac’te Primuse’u açın; Apple TV arşivi otomatik olarak alacaktır.";
+"ext.tv.settings.snapshotMissing" = "iCloud’da henüz arşiv yok — yüklemek için iPhone veya Mac’te Primuse’u açın";
+"search_enable_server_search" = "Medya Sunucularında Ara";
+"immersive_flow_style_menu" = "Kapak Akışı Görünümü";
+"immersive_flow_style_tilt" = "Cam Perspektif";
+"immersive_flow_style_rack" = "Kristal Raf";
+"immersive_flow_style_fan" = "Katmanlı Yelpaze";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList · Bulut sürücüleri tek yerde";
+"ext.tv.sources.hint.openList" = "AList · bulut sürücüler";
+"error.openlist.invalidURL" = "OpenList sunucu adresi geçersiz.";
+"error.openlist.notOpenList" = "Bu adres bir OpenList veya AList sunucusu gibi yanıt vermiyor. Adresi ve yol önekini kontrol edin.";
+"error.openlist.authenticationFailed" = "OpenList oturumu açılamadı. Kullanıcı adını ve parolayı ya da hesabın devre dışı olup olmadığını kontrol edin.";
+"error.openlist.guestDisabled" = "Bu OpenList sunucusunda misafir erişimi kapalı. Bir hesapla oturum açın.";
+"error.openlist.twoFactorRequired" = "Bu OpenList hesabı iki adımlı doğrulama kullanıyor. Kod girmek için kaynağın klasörlerini açın.";
+"error.openlist.twoFactorRejected" = "Doğrulama kodu kabul edilmedi. Kimlik doğrulayıcı uygulamanızdaki güncel kodu girin.";
+"error.openlist.tooManyAttempts" = "Çok fazla başarısız oturum açma denemesi. OpenList bu cihazdan oturum açmayı birkaç dakikalığına durdurdu.";
+"error.openlist.passwordRequired" = "“%@” klasörü parola korumalı ya da bu hesap onu açamıyor.";
+"error.openlist.permissionDenied" = "Bu OpenList hesabının bunu yapma izni yok. Sunucu yöneticisinden izin isteyin.";
+"error.openlist.notFound" = "“%@” artık OpenList sunucusunda yok.";
+"error.openlist.server" = "OpenList bir hata bildirdi: %@";
+"error.openlist.http" = "OpenList sunucusu HTTP %@ döndürdü.";
+"error.openlist.invalidResponse" = "OpenList eksik veya beklenmeyen bir yanıt döndürdü.";

@@ -101,6 +101,28 @@ struct CloudResolverRequestTests {
         #expect(await count.value == 1)
     }
 
+    @Test func guangyaTokenRefreshSendsClientAndStableDeviceHeaders() async throws {
+        let fixture = CloudResolverFixture { request in
+            if request.url?.host == "openapi-account.guangyapan.com" {
+                return (200, [:], Data(#"{"access_token":"fresh","refresh_token":"rotated","expires_in":1800,"token_type":"Bearer"}"#.utf8))
+            }
+            return (200, [:], Data(#"{"code":117,"msg":"token expired"}"#.utf8))
+        }
+        let source = MusicSource(id: UUID().uuidString, name: "GuangYa", type: .guangya)
+        let resolver = CloudDriveStreamResolver(session: fixture.session, quotaRegistry: fixture.registry)
+        let credential = SourceCredential(token: nil, refreshToken: "rt-1", clientID: "gy-cid")
+        let song = Song(id: "s1", title: "Song", fileFormat: .flac, filePath: "file-1", sourceID: source.id)
+        // Without bundled Info.plist secrets in SPM tests, mint stops at bundledAppConfig after refreshing token;
+        // verify the refresh POST itself carries x-client-id and stable 32-hex x-device-id.
+        _ = try? await resolver.resolve(for: song, source: source, credential: credential)
+        let refreshReq = try #require(fixture.requests.first { $0.url?.host == "openapi-account.guangyapan.com" })
+        #expect(refreshReq.url?.path == "/v1/auth/token")
+        #expect(refreshReq.value(forHTTPHeaderField: "x-client-id") == "gy-cid")
+        let deviceID = try #require(refreshReq.value(forHTTPHeaderField: "x-device-id"))
+        #expect(GuangYaAPIProtocol.normalizedDeviceIdentifier(deviceID) == deviceID)
+        #expect(deviceID == GuangYaAPIProtocol.deviceIdentifier())
+    }
+
     @Test(arguments: [429, 503])
     func directoryReadersShareCooldownAcrossResolverInstances(status: Int) async throws {
         let fixture = CloudResolverFixture { _ in (status, ["Retry-After": "3600"], Data()) }
@@ -325,6 +347,116 @@ struct CloudResolverRequestTests {
         #expect(records.first?.1.credential.refreshToken == "shared-rotated")
     }
 
+    @Test func pan115ConsumedRefreshTokenDoesNotRehitPassportOrMaskAuthFailureWithRateLimit() async throws {
+        let passportCalls = CloudSendCount()
+        let fixture = CloudResolverFixture { request in
+            if request.url?.host == "passportapi.115.com" {
+                let bodyText = String(decoding: Self.requestBody(of: request), as: UTF8.self)
+                if bodyText.contains("refresh_token=rotated-from-phone") {
+                    return (200, [:], Data(#"{"state":true,"data":{"access_token":"fresh","refresh_token":"rotated-2","expires_in":7200}}"#.utf8))
+                }
+                #expect(bodyText.contains("refresh_token=consumed"))
+                await passportCalls.sent()
+                if await passportCalls.value > 1 {
+                    // 115 对短时间内重复打 refreshToken 会回 40140117 限流,曾把真正的授权失效盖成「请求过于频繁」。
+                    return (200, [:], Data(#"{"state":false,"code":40140117,"message":"access_token 刷新太频繁","data":[]}"#.utf8))
+                }
+                return (200, [:], Data(#"{"state":false,"code":40140116,"message":"refresh_token 无效","data":[]}"#.utf8))
+            }
+            guard request.value(forHTTPHeaderField: "Authorization") == "Bearer fresh" else {
+                return (200, [:], Data(#"{"state":false,"code":40140125,"message":"access_token 无效","data":[]}"#.utf8))
+            }
+            return (200, [:], Data(#"{"state":true,"data":{"99":{"url":{"url":"https://cdn.invalid/track.flac"}}}}"#.utf8))
+        }
+        let source = MusicSource(id: UUID().uuidString, name: "115", type: .pan115)
+        let resolver = CloudDriveStreamResolver(session: fixture.session, quotaRegistry: fixture.registry)
+        let song = Song(id: "song", title: "Song", fileFormat: .flac, filePath: "pickcode", sourceID: source.id)
+        let stale = SourceCredential(token: "expired", refreshToken: "consumed")
+
+        await #expect(throws: StreamResolveError.authFailed) {
+            _ = try await resolver.resolve(for: song, source: source, credential: stale)
+        }
+        #expect(await passportCalls.value == 1)
+        #expect(fixture.requests.filter { $0.url?.host == "proapi.115.com" }.count == 1)
+
+        await resolver.invalidateSession(sourceID: source.id)
+        await #expect(throws: StreamResolveError.authFailed) {
+            _ = try await resolver.resolve(for: song, source: source, credential: stale)
+        }
+        #expect(await passportCalls.value == 1, "A permanently rejected refresh_token must not be re-submitted")
+        #expect(fixture.requests.filter { $0.url?.host == "proapi.115.com" }.count == 1)
+
+        let syncedFromPhone = SourceCredential(token: "expired", refreshToken: "rotated-from-phone")
+        let resolved = try await resolver.resolve(for: song, source: source, credential: syncedFromPhone)
+        #expect(resolved.url.host == "cdn.invalid")
+    }
+
+    /// 作废会话后被拒令牌的记录还在,但只拦同一个令牌:别的设备同步来的新一对照常直接用,不去换令牌。
+    @Test func pan115NewCredentialAfterInvalidationIsNotBlockedByEarlierRejections() async throws {
+        let passportCalls = CloudSendCount()
+        let fixture = CloudResolverFixture { request in
+            if request.url?.host == "passportapi.115.com" {
+                await passportCalls.sent()
+                return (200, [:], Data(#"{"state":false,"code":40140116,"message":"refresh_token 无效","data":[]}"#.utf8))
+            }
+            guard request.value(forHTTPHeaderField: "Authorization") == "Bearer from-phone" else {
+                return (200, [:], Data(#"{"state":false,"code":40140125,"message":"access_token 无效","data":[]}"#.utf8))
+            }
+            return (200, [:], Data(#"{"state":true,"data":{"99":{"url":{"url":"https://cdn.invalid/track.flac"}}}}"#.utf8))
+        }
+        let source = MusicSource(id: UUID().uuidString, name: "115", type: .pan115)
+        let resolver = CloudDriveStreamResolver(session: fixture.session, quotaRegistry: fixture.registry)
+        let song = Song(id: "song", title: "Song", fileFormat: .flac, filePath: "pickcode", sourceID: source.id)
+
+        await #expect(throws: StreamResolveError.authFailed) {
+            _ = try await resolver.resolve(for: song, source: source, credential: SourceCredential(token: "expired", refreshToken: "consumed"))
+        }
+        #expect(await passportCalls.value == 1)
+
+        await resolver.invalidateSession(sourceID: source.id)
+        let fromPhone = SourceCredential(token: "from-phone", refreshToken: "rotated-on-phone")
+        let resolved = try await resolver.resolve(for: song, source: source, credential: fromPhone)
+        #expect(resolved.url.host == "cdn.invalid")
+        #expect(await passportCalls.value == 1, "A fresh access token must be used as is, without another refresh")
+    }
+
+    @Test(arguments: [40_140_117, 40_110_000])
+    func pan115TransientOrRateLimitedRefreshDoesNotBlacklistValidRefreshToken(code: Int) async throws {
+        let passportCalls = CloudSendCount()
+        let fixture = CloudResolverFixture { request in
+            if request.url?.host == "passportapi.115.com" {
+                await passportCalls.sent()
+                if await passportCalls.value == 1 {
+                    return (200, [:], Data("{\"state\":false,\"code\":\(code),\"message\":\"retry later\",\"data\":[]}".utf8))
+                }
+                return (200, [:], Data(#"{"state":true,"data":{"access_token":"fresh","refresh_token":"rotated","expires_in":7200}}"#.utf8))
+            }
+            guard request.value(forHTTPHeaderField: "Authorization") == "Bearer fresh" else {
+                return (200, [:], Data(#"{"state":false,"code":40140125,"message":"access_token 无效","data":[]}"#.utf8))
+            }
+            return (200, [:], Data(#"{"state":true,"data":{"99":{"url":{"url":"https://cdn.invalid/track.flac"}}}}"#.utf8))
+        }
+        let source = MusicSource(id: UUID().uuidString, name: "115", type: .pan115)
+        let resolver = CloudDriveStreamResolver(session: fixture.session, quotaRegistry: fixture.registry)
+        let song = Song(id: "song", title: "Song", fileFormat: .flac, filePath: "pickcode", sourceID: source.id)
+        let credential = SourceCredential(token: "expired", refreshToken: "still-valid")
+
+        do {
+            _ = try await resolver.resolve(for: song, source: source, credential: credential)
+            Issue.record("Expected first transient failure")
+        } catch let failure as HTTPResponseFailure {
+            #expect(code == 40_140_117)
+            #expect(failure.isRateLimited)
+        } catch let error as StreamResolveError {
+            #expect(code == 40_110_000)
+            #expect(error == .badServerResponse(40_110_000))
+        }
+
+        let resolved = try await resolver.resolve(for: song, source: source, credential: credential)
+        #expect(resolved.url.host == "cdn.invalid")
+        #expect(await passportCalls.value == 2)
+    }
+
     @Test func oneDrivePaginationKeepsOpaqueQueryAndRejectsForeignNextLink() async throws {
         let opaque = "https://graph.microsoft.com/v1.0/me/drive/root/children?$skiptoken=A%2BB%2F%3D"
         for nextLink in [opaque, "https://graph.microsoft.com.evil.invalid/steal"] {
@@ -423,6 +555,21 @@ struct CloudResolverRequestTests {
         catch is CancellationError { }
         catch let error as URLError { #expect(error.code == .cancelled) }
         #expect(fixture.requests.count == 1)
+    }
+
+    private static func requestBody(of request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return data
     }
 }
 

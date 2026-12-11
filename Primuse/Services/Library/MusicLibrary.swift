@@ -357,7 +357,7 @@ enum LibrarySearchWorker {
         for album in albums {
             guard !Task.isCancelled else { break }
             var best = 0
-            if let score = matcher.score(candidate: album.title)?.score {
+            if let score = matcher.score(candidate: album.displayTitle)?.score {
                 best = max(best, score + 20)
             }
             if let artist = album.artistName,
@@ -3356,6 +3356,7 @@ final class MusicLibrary {
     var libraryReviewRevision: Int = 0
     private(set) var libraryInsightRevision: Int = 0
     var mirrorPlaylistSuppressions: [String: MirrorPlaylistSuppression] = [:]
+    @ObservationIgnored var playlistListingMemo = PlaylistListingMemo()
     // crash-pattern: allow song-id-collection-property 停用源隐藏的歌单 id 缓存(规模为歌单数)
     @ObservationIgnored var disabledSourcePlaylistCache: (
         sources: Set<String>,
@@ -3460,14 +3461,14 @@ final class MusicLibrary {
     private(set) var serverRatingErrorMessage: String?
     var disabledSourceIDs: Set<String> = []
     @ObservationIgnored var disabledSourceIDsRequestGeneration: UInt64 = 0
-    private(set) var appleMusicLibrarySyncEnabled =
-        AppleMusicLibraryPreferences.syncUserLibraryEnabled
+    private(set) var appleMusicLibrarySyncEnabled = AppleMusicLibraryPreferences.syncUserLibraryEnabled
     private(set) var appleMusicSourceInstalled = true
     @ObservationIgnored var visibleCacheGeneration: UInt64 = 0
     @ObservationIgnored var visibleLookupGeneration: UInt64 = 0
     @ObservationIgnored var musicSongsRevision: UInt64 = 0
     var spokenWordContentRevision: UInt64 = 0
     var hasSpokenWordContent = false
+    var hasCountedCatalogSpokenWord = false
     var spokenWordSongCount = 0
     @ObservationIgnored var cachedSpokenWordChapterCount = 0
     // crash-pattern: allow song-id-collection-property 有声书与本地播客分类结果缓存
@@ -3825,6 +3826,7 @@ final class MusicLibrary {
     @ObservationIgnored var playlistVisibleSummaries: [String: PlaylistVisibleSummary] = [:]
 
     @ObservationIgnored private var carriedSongMarksStorage: [String: CarriedSongMarks]?
+    @ObservationIgnored var dislikedSongSnapshotsStorage: [String: DislikedSongSnapshot]?
     private(set) var carriedSongMarksCount = 0
     @ObservationIgnored var carriedSongMarksResolutionTask: Task<Void, Never>?
     @ObservationIgnored var carriedSongMarksResolutionGeneration: UInt64 = 0
@@ -3908,13 +3910,6 @@ extension MusicLibrary {
     }
     var allLibraryInsightRecords: [LibraryInsightRecord] {
         libraryInsightRecordsByID.values.sorted { $0.id < $1.id }
-    }
-
-    /// 自动隐藏只影响显示；保留歌单和完整成员，重新启用源时即可恢复。
-    /// 「不喜欢」「随机时连播」这几份歌单只是记录，不进歌单列表（见 `recordPlaylistIDs`）。
-    /// 筛法与停用源藏起哪些见 `MusicLibrary+PlaylistVisibility.swift`(后台读者用 `playlistsOffTheMain()`)。
-    var playlists: [Playlist] {
-        listedPlaylists(hidingBySource: playlistIDsHiddenByDisabledSources())
     }
 
     var recentlyDeletedPlaylists: [Playlist] {
@@ -4300,10 +4295,7 @@ extension MusicLibrary {
                 if musicOnly {
                     guard song.isPlayable,
                           !classification.collectionOnlySongIDs.contains(song.id),
-                          classification.kind(
-                              songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
-                              genre: song.genre, serverLibraryID: song.serverLibraryID
-                          ) == .music else { return nil }
+                          classification.kind(of: song) == .music else { return nil }
                 }
                 return song
             }
@@ -6462,8 +6454,7 @@ extension MusicLibrary {
         let classification = SpokenWordStore.shared.classificationSnapshot
         return rows.filter { id, song in
             song.isPlayable && enabled.contains(song.sourceID) && !classification.collectionOnlySongIDs.contains(id)
-                && classification.kind(songID: id, sourceID: song.sourceID, filePath: song.filePath,
-                                       genre: song.genre, serverLibraryID: song.serverLibraryID) == .music
+                && classification.kind(of: song) == .music
         }
     }
 
@@ -6527,17 +6518,17 @@ extension MusicLibrary {
         ).albumResults
     }
 
-    func libraryReview(for subject: LibraryReviewSubject) -> LibraryReview? {
+    /// `song`:调用方手上就是这一首(评论页拿着正在播的歌)时给它,不再按 id 去曲库目录找这首歌。
+    func libraryReview(for subject: LibraryReviewSubject, song: Song? = nil) -> LibraryReview? {
         _ = libraryReviewRevision
-        let review = storedLibraryReview(for: subject)
+        let review = storedLibraryReview(for: subject, song: song)
         return review?.isDeleted == false ? review : nil
     }
 
-    func storedLibraryReview(for subject: LibraryReviewSubject) -> LibraryReview? {
+    func storedLibraryReview(for subject: LibraryReviewSubject, song: Song? = nil) -> LibraryReview? {
         let exact = libraryReviewsBySubject[subject.storageKey]
-        guard subject.kind == .song,
-              let target = (songForSynchronization(id: subject.entityID).map { serverRatingTargetProvider?($0) }
-                  ?? (serverRatingTargetProvider == nil ? nil : exact?.serverRatingTarget)) else { return exact }
+        guard subject.kind == .song, let target = ((song?.id == subject.entityID ? song : nil) ?? songForSynchronization(id: subject.entityID))
+                  .map({ serverRatingTargetProvider?($0) }) ?? (serverRatingTargetProvider == nil ? nil : exact?.serverRatingTarget) else { return exact }
         let candidates = libraryReviewsBySubject.values.filter {
             $0.serverRatingTarget == target || ($0.subject == subject && $0.serverRatingTarget == nil)
         }
@@ -7241,8 +7232,7 @@ extension MusicLibrary {
         fileprivate struct Key: Hashable {
             let sourceID: String
             let directory: String
-            let artistName: String?
-            let sourceArtistNames: [String]?
+            let artists: DerivedIDMemo.ArtistNames
         }
         fileprivate var references: [Key: String?] = [:]
     }
@@ -7270,8 +7260,7 @@ extension MusicLibrary {
         let key = AutomaticArtistArtworkMemo.Key(
             sourceID: catalog.sourceID,
             directory: directory,
-            artistName: song.artistName,
-            sourceArtistNames: song.sourceArtistNames
+            artists: DerivedIDMemo.ArtistNames(song)
         )
         if let cached = memo.references[key] {
             song.artistArtworkFileName = cached
@@ -8465,7 +8454,7 @@ extension MusicLibrary {
     }
 
     func removePlaylistsFromLibrary(ids: Set<String>) {
-        deletePlaylists(ids: ids.subtracting([Self.likedSongsPlaylistID]), hideMirrors: true)
+        deletePlaylists(ids: ids.filter { !Self.isSystemPlaylist($0) }, hideMirrors: true)
     }
 
     private func deletePlaylists(ids: Set<String>, hideMirrors: Bool) {
@@ -9119,12 +9108,14 @@ extension MusicLibrary {
                 toPlaylist: Self.dislikedSongsPlaylistID,
                 propagatesLikedMutation: false
             )
+            if let song = storedLibrarySong(songID, access) ?? storedSong(id: songID) { recordDislikedSnapshot(of: song) }
         } else {
             remove(
                 songIDs: [songID],
                 fromPlaylist: Self.dislikedSongsPlaylistID,
                 propagatesLikedMutation: false
             )
+            forgetDislikedSnapshot(songID: songID)
         }
     }
 
@@ -9710,7 +9701,8 @@ extension MusicLibrary {
     /// 引用了被删歌曲的手动歌单里: 别的源还有同一首就原位换过去; 没有时,
     /// `leavingPlaceholders` 为真(音乐源被移除、文件从源里消失)留下置灰占位,
     /// 以后有了再点亮; 为假(用户亲手删歌)照旧从歌单里去掉。「我喜欢」不留占位 ——
-    /// 它和服务端收藏双向同步, 占位在那边没有对应物。
+    /// 它和服务端收藏双向同步, 占位在那边没有对应物。「不喜欢」用户亲手删歌也留占位:
+    /// 标记不能因为歌暂时不在曲库里就悄悄没了, 别处再扫到同一首时点亮, 点亮后照样算不喜欢。
     func reassignPlaylistMembers(
         ofRemoved removed: [Song], leavingPlaceholders: Bool,
         preparedReplacements: [String: String]? = nil
@@ -9738,7 +9730,8 @@ extension MusicLibrary {
         var changed = false
         for playlistID in affectedPlaylistIDs {
             guard let members = playlistSongIDs[playlistID] else { continue }
-            let allowsPlaceholder = leavingPlaceholders && playlistID != Self.likedSongsPlaylistID
+            let allowsPlaceholder = (leavingPlaceholders || playlistID == Self.dislikedSongsPlaylistID)
+                && playlistID != Self.likedSongsPlaylistID
             var present = Set(members.filter { removedByID[$0] == nil && !PlaylistPendingEntry.isPendingID($0) })
             var next: [String] = []
             next.reserveCapacity(members.count)
@@ -9751,13 +9744,8 @@ extension MusicLibrary {
                     if present.insert(sibling).inserted { next.append(sibling) }
                 } else if allowsPlaceholder, !song.title.isEmpty {
                     // 同一首歌在几个歌单里共用一条占位, 点亮时一起亮。
-                    let entry = placeholders[id] ?? PlaylistPendingEntry(
-                        title: song.title,
-                        artists: PlaylistEntryMatcher.artists(of: song),
-                        album: song.albumTitle,
-                        duration: song.duration > 0 ? song.duration : nil,
-                        origin: "removed-source",
-                        formerSongID: song.id
+                    let entry = placeholders[id] ?? placeholderForRemovedSong(
+                        song, origin: leavingPlaceholders ? "removed-source" : DislikedSongSnapshotPolicy.deletedSongOrigin
                     )
                     placeholders[id] = entry
                     playlistPendingEntries[entry.id] = entry
@@ -11162,7 +11150,7 @@ extension MusicLibrary {
         where move.targets.count == 1 && move.count == albumTotals[oldID] {
             guard let album = oldAlbums[oldID],
                   let identity = AlbumGroupingPolicy.identity(
-                    albumTitle: move.sample.albumTitle,
+                    albumTitle: move.sample.albumTitle, albumVersion: move.sample.albumVersion,
                     albumArtistName: move.sample.albumArtistName,
                     trackArtistName: move.sample.artistName,
                     unknownArtistName: unknownArtist
@@ -11245,6 +11233,7 @@ extension MusicLibrary {
             && previous.artistName == updated.artistName
             && previous.albumArtistName == updated.albumArtistName
             && previous.sourceArtistNames == updated.sourceArtistNames
+            && (previous.contentMetadata?.artistCredits ?? []) == (updated.contentMetadata?.artistCredits ?? [])
         guard sameNames else { return false }
         let sameMeta = previous.cueSheetPath == updated.cueSheetPath
             && previous.userMetadataEditedAt == updated.userMetadataEditedAt
@@ -12677,7 +12666,7 @@ extension MusicLibrary {
         let pendingSongStoreWrite = songStoreWriteTask
         let activeCatalogHost = catalogHost
         let capturedStoreRevision = pendingSongStoreWrite == nil
-            ? (try? catalogHost?.mirror.caughtUpCatalog?.songsContentRevision())
+            ? (try? catalogHost?.mirror.caughtUpCatalog?.songsContentRevisionAtPoint())
             : nil
         let persistenceState = snapshotPersistenceState
         let currentDeletedIdentities = deletedSongIdentities
@@ -12689,7 +12678,7 @@ extension MusicLibrary {
             var songStoreRevision = await pendingSongStoreWrite?.value ?? capturedStoreRevision
             if songStoreRevision == nil, let activeCatalogHost {
                 _ = await activeCatalogHost.waitUntilAuthoritativeWritesCommitted()
-                songStoreRevision = try? activeCatalogHost.mirror.caughtUpCatalog?.songsContentRevision()
+                songStoreRevision = try? activeCatalogHost.mirror.caughtUpCatalog?.songsContentRevisionAtPoint()
             }
             do {
                 _ = try autoreleasepool {
@@ -13678,7 +13667,7 @@ extension MusicLibrary {
         let unknownArtist = String(localized: "unknown_artist")
         var resolvedNamesMemo: [DerivedIDMemo.ArtistNames: [String]] = [:]
         func artistNames(for song: Song) -> [String] {
-            let key = DerivedIDMemo.ArtistNames(artistName: song.artistName, sourceArtistNames: song.sourceArtistNames)
+            let key = DerivedIDMemo.ArtistNames(song)
             if let cached = resolvedNamesMemo[key] { return cached }
             let names = resolvedArtistNames(for: song, configuration: configuration)
             resolvedNamesMemo[key] = names
@@ -13694,7 +13683,7 @@ extension MusicLibrary {
         var albumIDMemo: [AlbumGroupingIdentity: String] = [:]
         func albumID(for identity: AlbumGroupingIdentity) -> String {
             if let cached = albumIDMemo[identity] { return cached }
-            let id = hashID("\(identity.artistName):\(identity.albumTitle)")
+            let id = identity.albumID
             albumIDMemo[identity] = id
             return id
         }
@@ -13706,7 +13695,7 @@ extension MusicLibrary {
         for (offset, song) in songs.enumerated() {
             if offset.isMultiple(of: 64), cancellationCheck() { return nil }
             guard let identity = AlbumGroupingPolicy.identity(
-                albumTitle: song.albumTitle,
+                albumTitle: song.albumTitle, albumVersion: song.albumVersion,
                 albumArtistName: inferredAlbumArtists[song.id] ?? song.albumArtistName,
                 trackArtistName: song.artistName,
                 unknownArtistName: unknownArtist
@@ -13734,7 +13723,7 @@ extension MusicLibrary {
                 genre: groupedSongs.first?.genre,
                 songCount: groupedSongs.count,
                 totalDuration: totalDuration,
-                sourceID: groupedSongs.first?.sourceID
+                sourceID: groupedSongs.first?.sourceID, version: groupedSongs.first?.albumVersion
             ))
         }
         albums = LibrarySortKey.ordered(albums) { $0.title }
@@ -13764,7 +13753,7 @@ extension MusicLibrary {
                 if songOffset.isMultiple(of: 64), cancellationCheck() { return nil }
                 let song = artistEntry.song
                 if let identity = AlbumGroupingPolicy.identity(
-                    albumTitle: song.albumTitle,
+                    albumTitle: song.albumTitle, albumVersion: song.albumVersion,
                     albumArtistName: inferredAlbumArtists[song.id] ?? song.albumArtistName,
                     trackArtistName: song.artistName,
                     unknownArtistName: unknownArtist
@@ -13806,7 +13795,7 @@ extension MusicLibrary {
         for (offset, song) in songs.enumerated() {
             if offset.isMultiple(of: 64), cancellationCheck() { return nil }
             guard let identity = AlbumGroupingPolicy.identity(
-                albumTitle: song.albumTitle,
+                albumTitle: song.albumTitle, albumVersion: song.albumVersion,
                 albumArtistName: inferredAlbumArtists[song.id] ?? song.albumArtistName,
                 trackArtistName: song.artistName,
                 unknownArtistName: unknownArtist
@@ -15874,7 +15863,7 @@ extension MusicLibrary {
         observeCatalogSongs()
         if let cached = releasedChapterTitles[songID] { return cached }
         guard let catalog = catalogHost?.mirror.readableCatalog else { return nil }
-        let placement = try? catalog.bookPlacement(songID: songID)
+        let placement = try? catalog.bookPlacementAtPoint(songID: songID)
         let title = placement?.kind == .spokenWord ? placement?.displayTitle : nil
         if releasedChapterTitles.count > 4_096 { releasedChapterTitles.removeAll(keepingCapacity: true) }
         releasedChapterTitles[songID] = .some(title)

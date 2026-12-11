@@ -15,9 +15,9 @@ struct NowPlayingCarouselSettingsView: View {
 
     private var configuration: NowPlayingCarouselConfiguration { .decode(storage) }
     private var cardSettings: NowPlayingCarouselCardSettings { .decode(cardStorage) }
-    /// 未配置评论源时不展示「评论」可添加项。
+    /// 没配评论源、也没开「评分与评论」时不展示「评论」可添加项。
     private var availablePanels: [NowPlayingCarouselPanel] {
-        configuration.unassigned.filter { $0 != .comments || commentServerStore.hasEnabledServers }
+        configuration.unassigned.filter { $0 != .comments || SongCommentsEntry.isOffered(serverStore: commentServerStore) }
     }
 
     var body: some View {

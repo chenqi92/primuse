@@ -25,6 +25,7 @@ enum ImmersiveWatercolorInk {
 /// 水彩绘本的整幅画面。歌词由舞台给（`lyrics`，白字），这里乘成墨色、垫上水彩带；没有歌词时歌名放大。
 struct ImmersiveWatercolorStoryScene<Artwork: View, Lyrics: View>: View {
     @Environment(\.immersiveFrameRate) private var frameRate
+    @Environment(\.immersiveMotionIntensity) private var motion
 
     let metrics: ImmersiveStageMetrics
     let platform: ImmersiveStagePlatform
@@ -72,9 +73,9 @@ struct ImmersiveWatercolorStoryScene<Artwork: View, Lyrics: View>: View {
 
     // MARK: 封面与涂鸦
 
-    /// 墨线一秒换十二笔，弹跳最多三十帧就够顺：帧率档位再高也不超过三十帧。
-    private var handDrawnInterval: TimeInterval {
-        max(frameRate.minimumInterval(base: 1.0 / 12) ?? 0, 1.0 / 30)
+    /// 墨线仍按一秒十二笔切换（`boil`），封面弹跳与鼓点采样至少每秒三十次，避免 12 帧下漏采高速瞬态。
+    private var handDrawnInterval: TimeInterval? {
+        frameRate.minimumInterval(base: 1.0 / 30)
     }
 
     private func handDrawnLayer(
@@ -88,6 +89,7 @@ struct ImmersiveWatercolorStoryScene<Artwork: View, Lyrics: View>: View {
             let frame = model.frame(
                 time: context.date.timeIntervalSinceReferenceDate,
                 levels: isAnimating ? levelsProvider() : [],
+                amplitude: motion.amplitude,
                 animates: isAnimating
             )
             ZStack(alignment: .topLeading) {
@@ -571,8 +573,8 @@ final class ImmersiveWatercolorStoryModel {
     nonisolated static let maximumDoodles = 6
 
     private var tracker = ImmersiveBeatTracker()
-    private var bounceStart = -Double.infinity
-    private var bounceStrength = 0.0
+    private var bounceSpring = ImmersiveWatercolorBounceSpring()
+    private var lastFrameTime: TimeInterval?
     private var lastBeat = -Double.infinity
     private var lastDoodle = -Double.infinity
     private var doodles: [ImmersiveWatercolorDoodle] = []
@@ -586,22 +588,28 @@ final class ImmersiveWatercolorStoryModel {
         cachedPlan = plan
         planKey = songKey
         doodles.removeAll()
+        bounceSpring.reset()
         return plan
     }
 
-    func frame(time: TimeInterval, levels: [CGFloat], animates: Bool) -> ImmersiveWatercolorStoryFrame {
+    func frame(time: TimeInterval, levels: [CGFloat], amplitude: Double = 1, animates: Bool) -> ImmersiveWatercolorStoryFrame {
         guard animates else {
             // 停着（暂停、减弱动态效果、省电）：墨线停在第一笔，封面不弹，涂鸦收起。
-            doodles.removeAll()
+            doodles.removeAll(); bounceSpring.reset(); lastFrameTime = nil
             return ImmersiveWatercolorStoryFrame(time: time)
         }
+        if let previous = lastFrameTime, time >= previous, time - previous < ImmersiveBeatTracker.minimumStepInterval {
+            return currentStoryFrame(time: previous)
+        }
+        let dt = lastFrameTime.map { ($0 < time && time - $0 < 1.0) ? time - $0 : 1.0 / 30 } ?? (1.0 / 30)
+        lastFrameTime = time
         let features = tracker.update(levels: levels.map { Double($0) }, at: time)
-        if features.beat > 0.18 {
-            bounceStart = time
-            bounceStrength = min(max(features.beat, 0.35), 1)
+        let hit = max(features.beat, features.onsets[ImmersiveAudioRegister.mid.rawValue] * 0.85)
+        if hit > 0.15 {
+            bounceSpring.kick(strength: hit, amplitude: amplitude)
             lastBeat = time
-            if features.beat > 0.45, time - lastDoodle > 0.5 {
-                spawnDoodle(at: time, strength: features.beat)
+            if hit > 0.42, time - lastDoodle > 0.42 {
+                spawnDoodle(at: time, strength: hit)
             }
         }
         // 没有频谱、或者这一段没有鼓：隔一阵冒一个，画面不至于停住。
@@ -609,29 +617,17 @@ final class ImmersiveWatercolorStoryModel {
             spawnDoodle(at: time, strength: 0.55)
         }
         doodles.removeAll { time - $0.birth > Self.doodleLife || time < $0.birth }
+        bounceSpring.step(dt: dt)
+        return currentStoryFrame(time: time)
+    }
 
-        var squash = 0.0
-        var hop = 0.0
-        let since = time - bounceStart
-        if since >= 0, since < 1.2 {
-            // 落地先压扁，再拉长弹起，来回几下停住。
-            let envelope = exp(-since * 6.5) * bounceStrength
-            let wave = cos(since * 2 * Double.pi * 3.0)
-            squash = -0.07 * envelope * wave
-            hop = 0.028 * envelope * max(0, -wave)
-        }
+    private func currentStoryFrame(time: TimeInterval) -> ImmersiveWatercolorStoryFrame {
+        let squash = bounceSpring.squash
         let breath = sin(time * 2 * Double.pi / 4.6) * 0.012
-        let stretch = CGSize(
-            width: CGFloat(1 - squash * 0.6 - breath * 0.5),
-            height: CGFloat(1 + squash + breath)
-        )
+        let stretch = CGSize(width: CGFloat(1 - squash * 0.6 - breath * 0.5), height: CGFloat(1 + squash + breath))
         let boil = Int((time * 12).rounded(.down)) % ImmersiveWatercolorStoryPlan.boilVariants
         return ImmersiveWatercolorStoryFrame(
-            boil: max(boil, 0),
-            stretch: stretch,
-            hop: CGFloat(hop),
-            doodles: doodles,
-            time: time
+            boil: max(boil, 0), stretch: stretch, hop: CGFloat(max(0, bounceSpring.hop)), doodles: doodles, time: time
         )
     }
 

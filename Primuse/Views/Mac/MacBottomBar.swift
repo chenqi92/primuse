@@ -166,7 +166,7 @@ struct MacBottomBar: View {
         // 「歌名下显示专辑名」关掉时音乐只写艺人(和播放页同一个开关);电台照旧。
         let parts = [
             player.currentSong.flatMap { library.artistDisplayName(for: $0) },
-            showsAlbumInSubtitle || player.isLiveRadio ? player.currentSong?.albumTitle : nil,
+            showsAlbumInSubtitle || player.isLiveRadio ? player.currentSong?.albumDisplayTitle : nil,
         ]
             .compactMap { $0 }.filter { !$0.isEmpty }
         return parts.joined(separator: " · ")
@@ -664,7 +664,7 @@ struct MacNowPlayingLikeButton: View {
                     Task { await actions.perform(.like(!liked), song: song, library: library) }
                 }
             } label: {
-                Image(systemName: liked ? "heart.fill" : "heart")
+                Image(systemName: LikeSymbolStyle.current.symbol(isLiked: liked))
                     .font(.system(size: symbolSize, weight: symbolWeight))
                     .foregroundStyle(liked ? likedTint : idleTint)
                     .pmLikeBurst(isLiked: liked, identity: song.id, tint: likedTint)

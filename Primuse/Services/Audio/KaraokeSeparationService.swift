@@ -91,16 +91,7 @@ enum KaraokeVocalModel {
         if isAvailableLocally() { return }
         #if canImport(BackgroundAssets)
         if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            let pack = try await AppleHostedAssetPackResolver.assetPack(withID: assetPackID, manager: manager)
-            let watcher = Task {
-                for await update in manager.statusUpdates(forAssetPackWithID: assetPackID) {
-                    if case .downloading(_, let fraction) = update {
-                        progress(fraction.fractionCompleted)
-                    }
-                }
-            }
-            defer { watcher.cancel() }
-            try await manager.ensureLocalAvailability(of: pack, requireLatestVersion: false)
+            try await AppleHostedAssetPackResolver.ensureLocalAvailability(ofAssetPackWithID: assetPackID, manager: manager, progress: progress)
             if isAvailableLocally() { return }
         }
         #endif
@@ -398,11 +389,7 @@ extension KaraokeSeparationService {
                 let nsError = error as NSError
                 let channel = Bundle.main.distributionChannel
                 plog("⚠️ Karaoke: vocal model download failed channel=\(channel.rawValue) domain=\(nsError.domain) code=\(nsError.code): \(String(describing: error))")
-                // App Store 托管的资源包只有 TestFlight 与 App Store 版本能下，Xcode 装的包
-                // 必然失败；直接说明，免得对着「重试」一遍遍点。
-                self.modelFailureReason = channel == .development
-                    ? String(localized: "karaoke_ai_download_dev_build")
-                    : String(format: String(localized: "karaoke_ai_download_failed_format"), error.localizedDescription)
+                self.modelFailureReason = AssetPackDownloadFailureText.reason(for: error)
                 self.modelState = .failed
             }
             self.downloadTask = nil
@@ -447,6 +434,16 @@ extension KaraokeSeparationService {
         }
         let startedAt = Date()
         let url = try await connector.localURL(for: song.filePath)
+        // 本机文件夹放在 iCloud 云盘、这首被系统腾到云端了:先下回来(和起播一样),
+        // 不然系统解码器打不开它,这首会被记成「解不了码」,这次打开 App 里都不再试。
+        if url.isFileURL, await UbiquitousPlaybackFile.needsDownload(url) {
+            plog("🎤 Karaoke: \(song.id.prefix(8)) is in iCloud Drive only; downloading before separation")
+            try await UbiquitousPlaybackFile.download(
+                url,
+                isOffline: { @MainActor in NetworkMonitor.shared.hasDeterminedPath && !NetworkMonitor.shared.isReachable },
+                isCurrent: { !Task.isCancelled }
+            )
+        }
         // 分离完只用伴奏文件。专为这次分离整首下载的原文件解码完就删,
         // 不留在连接器缓存里; 播放等别处先下好的那份照旧留着。
         return KaraokeAudioFile(
@@ -552,6 +549,7 @@ extension KaraokeSeparationService {
                 case is CancellationError:
                     self.songStates[song.id] = nil
                 case KaraokeSeparationError.unreadableAudio, KaraokeSeparationError.tooLong:
+                    plog("⚠️ Karaoke: \(logID) unsupported reason=\(error) format=\(song.fileFormat.rawValue) duration=\(Int(song.duration))s")
                     self.songStates[song.id] = .unsupported
                 case KaraokeSeparationError.modelIncomplete:
                     self.songStates[song.id] = nil
@@ -753,9 +751,10 @@ extension KaraokeSeparationService {
     /// 伴唱一直开着时每首歌都留一份人声轨,缓存会越攒越多:超过上限就从最久没用过的删起
     /// (装进播放图时会更新修改时间),`keeping` 里的(正在放、接下来要放的)不删。
     func trimCache(maximumBytes: Int64, keeping: [Song]) async {
-        let directory = Self.cacheDirectory
-        let kept = Set(keeping.map { Self.stemURL(for: $0).lastPathComponent })
         let removed = await Task.detached(priority: .utility) { () -> Int in
+            // 缓存目录与要留的文件名也在这里取:取目录要查文件系统,启动时磁盘忙,在主线程上卡过两百毫秒。
+            let directory = Self.cacheDirectory
+            let kept = Set(keeping.map { Self.stemURL(for: $0).lastPathComponent })
             let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
             guard let files = try? FileManager.default.contentsOfDirectory(
                 at: directory,
@@ -837,194 +836,6 @@ extension KaraokeSeparationService {
             plog("🎤 Karaoke: vocal model loaded units=\(unitsName) in \(String(format: "%.1f", Date().timeIntervalSince(startedAt)))s")
             return separator
         }
-    }
-
-    /// Apple's FLAC parser rejects a file carrying a metadata block of the
-    /// forbidden type 127, which libFLAC plays past. Such a file is read with
-    /// that block retagged as padding: in place when it is this job's own
-    /// download, from a copy when it is borrowed.
-    private nonisolated static func openForDecoding(
-        _ file: KaraokeAudioFile
-    ) -> (audioFile: AVAudioFile, repairedCopy: URL?)? {
-        if let audioFile = try? AVAudioFile(forReading: file.url) { return (audioFile, nil) }
-        guard let headers = try? FLACForbiddenBlockRepair.forbiddenHeaderOffsets(inFileAt: file.url),
-              !headers.isEmpty else { return nil }
-        var target = file.url
-        var repairedCopy: URL?
-        if !file.removeAfterDecoding {
-            let copy = FileManager.default.temporaryDirectory
-                .appendingPathComponent("karaoke-flac-\(UUID().uuidString).flac")
-            guard (try? FileManager.default.copyItem(at: file.url, to: copy)) != nil else { return nil }
-            target = copy
-            repairedCopy = copy
-        }
-        guard (try? FLACForbiddenBlockRepair.repairFile(at: target)) == true,
-              let audioFile = try? AVAudioFile(forReading: target) else {
-            if let repairedCopy { try? FileManager.default.removeItem(at: repairedCopy) }
-            return nil
-        }
-        plog("🎤 Karaoke: FLAC metadata block type 127 at \(headers) retagged as padding before decoding")
-        return (audioFile, repairedCopy)
-    }
-
-    nonisolated static func decodeModelAudioFile(
-        file: KaraokeAudioFile,
-        start: TimeInterval?,
-        end: TimeInterval?
-    ) async throws -> KaraokeModelAudioFile {
-        defer {
-            if file.removeAfterDecoding { try? FileManager.default.removeItem(at: file.url) }
-        }
-        try Task.checkCancellation()
-        let destination = FileManager.default.temporaryDirectory
-            .appendingPathComponent("karaoke-model-audio-\(UUID().uuidString).caf")
-        let task = Task.detached(priority: .utility) {
-            var completed = false
-            defer { if !completed { try? FileManager.default.removeItem(at: destination) } }
-            try Task.checkCancellation()
-            guard let opened = openForDecoding(file) else { throw KaraokeSeparationError.unreadableAudio }
-            defer {
-                if let repairedCopy = opened.repairedCopy { try? FileManager.default.removeItem(at: repairedCopy) }
-            }
-            let sourceFile = opened.audioFile
-            let rate = sourceFile.processingFormat.sampleRate
-            let firstFrame = AVAudioFramePosition(((start ?? 0) * rate).rounded())
-            let lastFrame = end.map { AVAudioFramePosition(($0 * rate).rounded()) } ?? sourceFile.length
-            let frames = max(0, min(sourceFile.length, lastFrame) - firstFrame)
-            guard firstFrame >= 0, frames > 0 else { throw KaraokeSeparationError.unreadableAudio }
-            guard Double(frames) / rate <= maximumDuration else { throw KaraokeSeparationError.tooLong }
-            sourceFile.framePosition = firstFrame
-            let reader = try KaraokeModelAudioReader(file: sourceFile, remaining: frames)
-            guard let targetFormat = AVAudioFormat(standardFormatWithSampleRate: modelSampleRate, channels: 2) else {
-                throw KaraokeSeparationError.unreadableAudio
-            }
-            let outputFile = try AVAudioFile(forWriting: destination, settings: targetFormat.settings)
-            var written = 0
-            if abs(rate - modelSampleRate) < 0.5 {
-                while let buffer = try reader.read(frames: 8192) {
-                    try Task.checkCancellation()
-                    try outputFile.write(from: buffer)
-                    written += Int(buffer.frameLength)
-                }
-            } else {
-                guard let converter = AVAudioConverter(from: reader.stereoFormat, to: targetFormat),
-                      let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 8192) else {
-                    throw KaraokeSeparationError.unreadableAudio
-                }
-                var emptyPasses = 0
-                while true {
-                    try Task.checkCancellation()
-                    output.frameLength = 0
-                    var conversionError: NSError?
-                    let status = converter.convert(to: output, error: &conversionError) { count, inputStatus in
-                        do {
-                            guard let buffer = try reader.read(frames: count) else {
-                                inputStatus.pointee = .endOfStream
-                                return nil
-                            }
-                            inputStatus.pointee = .haveData
-                            return buffer
-                        } catch {
-                            reader.failure = error
-                            inputStatus.pointee = .endOfStream
-                            return nil
-                        }
-                    }
-                    if let failure = reader.failure { throw failure }
-                    if let conversionError { throw conversionError }
-                    guard status != .error else { throw KaraokeSeparationError.unreadableAudio }
-                    if output.frameLength > 0 {
-                        try outputFile.write(from: output)
-                        written += Int(output.frameLength)
-                        emptyPasses = 0
-                    } else {
-                        emptyPasses += 1
-                    }
-                    if status == .endOfStream { break }
-                    guard emptyPasses < 3 else { throw KaraokeSeparationError.unreadableAudio }
-                }
-            }
-            try Task.checkCancellation()
-            guard written > 0 else { throw KaraokeSeparationError.unreadableAudio }
-            completed = true
-            return KaraokeModelAudioFile(url: destination, frames: written)
-        }
-        do {
-            let result = try await withTaskCancellationHandler {
-                try await task.value
-            } onCancel: { task.cancel() }
-            try Task.checkCancellation()
-            return result
-        } catch {
-            try? FileManager.default.removeItem(at: destination)
-            throw error
-        }
-    }
-
-    /// Full-buffer access remains for stem export; separation reads the prepared file by segment.
-    nonisolated static func decodeForModel(
-        file: KaraokeAudioFile,
-        start: TimeInterval?,
-        end: TimeInterval?
-    ) async throws -> (left: [Float], right: [Float]) {
-        let prepared = try await decodeModelAudioFile(file: file, start: start, end: end)
-        defer { try? FileManager.default.removeItem(at: prepared.url) }
-        let task = Task.detached(priority: .utility) {
-            try Task.checkCancellation()
-            let file = try AVAudioFile(forReading: prepared.url)
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(prepared.frames)) else {
-                throw KaraokeSeparationError.unreadableAudio
-            }
-            try file.read(into: buffer)
-            try Task.checkCancellation()
-            guard let channels = buffer.floatChannelData else { throw KaraokeSeparationError.unreadableAudio }
-            return (
-                left: Array(UnsafeBufferPointer(start: channels[0], count: Int(buffer.frameLength))),
-                right: Array(UnsafeBufferPointer(start: channels[1], count: Int(buffer.frameLength)))
-            )
-        }
-        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-    }
-}
-
-final class KaraokeModelAudioReader: @unchecked Sendable {
-    let stereoFormat: AVAudioFormat
-    var failure: Error?
-    private let file: AVAudioFile
-    private let input: AVAudioPCMBuffer
-    private let stereo: AVAudioPCMBuffer
-    private var remaining: AVAudioFramePosition
-
-    init(file: AVAudioFile, remaining: AVAudioFramePosition) throws {
-        self.file = file; self.remaining = remaining
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: file.processingFormat.sampleRate, channels: 2),
-              let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8192),
-              let stereo = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else {
-            throw KaraokeSeparationError.unreadableAudio
-        }
-        stereoFormat = format; self.input = input; self.stereo = stereo
-    }
-
-    func read(frames requested: AVAudioFrameCount) throws -> AVAudioPCMBuffer? {
-        try Task.checkCancellation()
-        guard remaining > 0 else { return nil }
-        let count = AVAudioFrameCount(min(remaining, AVAudioFramePosition(min(8192, requested))))
-        guard count > 0 else { throw KaraokeSeparationError.unreadableAudio }
-        do { try file.read(into: input, frameCount: count) }
-        catch let error as NSError where error.domain == NSOSStatusErrorDomain && error.code == Int(kAudioFileEndOfFileError) {
-            remaining = 0; return nil
-        }
-        guard input.frameLength > 0 else { remaining = 0; return nil }
-        guard let channels = input.floatChannelData, let output = stereo.floatChannelData else { throw KaraokeSeparationError.unreadableAudio }
-        remaining -= AVAudioFramePosition(input.frameLength)
-        stereo.frameLength = input.frameLength
-        let right = input.format.channelCount >= 2 ? channels[1] : channels[0]
-        for index in 0..<Int(input.frameLength) {
-            let center: Float = input.format.channelCount > 2 ? channels[2][index] * 0.707 : 0
-            output[0][index] = channels[0][index] + center
-            output[1][index] = right[index] + center
-        }
-        return stereo
     }
 }
 

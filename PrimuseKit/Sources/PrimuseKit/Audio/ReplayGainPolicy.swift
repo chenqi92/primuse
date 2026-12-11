@@ -64,6 +64,9 @@ public struct ReplayGainPlaybackInfo: Equatable, Sendable {
 
     public var isActive: Bool { enabled && supported && snapshot?.values.hasValue == true }
     public var showsBadge: Bool { enabled && supported }
+    /// The audio-details card leaves ReplayGain out when the setting is off;
+    /// an enabled but bypassed output still explains why it isn't applied.
+    public var showsDetails: Bool { enabled }
 
     public func displayState(analysis: ReplayGainAnalysisStatus) -> ReplayGainDisplayState {
         if !enabled { return .disabled }

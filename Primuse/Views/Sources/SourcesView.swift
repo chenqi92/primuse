@@ -77,7 +77,7 @@ struct SourceUnreachableNotice: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("source_card_unreachable")
-                if guidance == .addRemoteRoute, source.connectionConfiguration?.effectiveSelectedRoute == nil {
+                if guidance == .addRemoteRoute, source.effectiveConnectionConfiguration?.effectiveSelectedRoute == nil {
                     Text("source_card_unreachable_add_route_hint")
                         .foregroundStyle(.secondary)
                 }
@@ -107,7 +107,7 @@ struct SourceConnectionRouteStrip: View {
 
     var body: some View {
         let candidates = source.configuredConnectionCandidates
-        let selectedKind = source.connectionConfiguration?.effectiveSelectedRoute
+        let selectedKind = source.effectiveConnectionConfiguration?.effectiveSelectedRoute
         VStack(alignment: .leading, spacing: 8) {
             if candidates.count > 1 || selectedKind != nil {
                 HStack(spacing: 8) {
@@ -139,10 +139,14 @@ struct SourceConnectionRouteStrip: View {
     }
 
     private func routeSegment(_ candidate: SourceConnectionCandidate) -> some View {
+        let effectiveActive = LocalRouteRejectionProjection.effectiveActiveRoute(activeKind, for: source.id)
+        let effectiveLastSuccessful: SourceConnectionCandidateKind? =
+            (lastSuccessfulKind == .localAddress && LocalRouteRejectionProjection.suppressesUnconfirmedLocalRoute(for: source.id))
+            ? nil : lastSuccessfulKind
         let presentation = SourceConnectionRoutePresentationState.resolve(
             candidate: candidate.kind,
-            active: activeKind,
-            lastSuccessful: lastSuccessfulKind
+            active: effectiveActive,
+            lastSuccessful: effectiveLastSuccessful
         )
         let isActive = presentation == .active
         let isRecent = presentation == .recent
@@ -176,6 +180,7 @@ struct SourceConnectionRouteStrip: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(3)
                 .truncationMode(.middle)
+            PalveniConnectPathLabel.route(candidate, in: source, isActive: isActive)
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
@@ -196,7 +201,7 @@ struct SourceConnectionRouteStrip: View {
     }
 
     private func address(for candidate: SourceConnectionCandidate) -> String {
-        SourceConnectionRouteText.address(for: candidate, sourceType: source.type)
+        SourceConnectionRouteText.address(for: candidate, in: source)
     }
 }
 
@@ -282,6 +287,8 @@ enum SourceConnectionRouteText {
             sourceType.usesSynologyConnectionMode
                 ? "synology_connection_quickconnect"
                 : "fnmusic_connection_fnconnect"
+        case .palveniConnect:
+            "palveni_connect_title"
         }
     }
 
@@ -290,6 +297,7 @@ enum SourceConnectionRouteText {
         case .localAddress: "wifi"
         case .publicAddress, .alternative: "globe"
         case .vendorRemote: "point.3.connected.trianglepath.dotted"
+        case .palveniConnect: "point.3.filled.connected.trianglepath.dotted"
         }
     }
 
@@ -344,14 +352,6 @@ private struct SourceCacheProgressState {
             fraction = nil
         }
     }
-}
-
-/// Snapshot of the scan scope when a directory picker is opened. Both source
-/// screens use it to trigger one scan after the picker closes instead of
-/// starting a scan for every checkbox tap.
-struct SourceDirectorySelectionSession {
-    let sourceID: String
-    let previousDirectories: [String]
 }
 
 /// 桌面端不提供这个选择 —— 见 `MetadataReadingMode.offersUserSelection`。
@@ -628,7 +628,7 @@ struct SourcesContentView: View {
     /// 上次没填完、进程被系统结束的源表单, 分别交给添加流程和编辑页。
     @State private var restoredNewSourceDraft: AddSourceDraftRestoration.Pending?
     @State private var restoredEditingDraft: AddSourceDraftRestoration.Pending?
-    @State private var connectingSource: MusicSource?
+    @State private var connectingRequest: SourceConnectionSheetRequest?
     /// 连接失败页点了「修改地址」之后要编辑的那个源。两个 sheet 不能同时在飞,
     /// 先记在这里, 等连接 sheet 的 onDismiss 里再呈现编辑表单。
     @State private var pendingAddressEditSource: MusicSource?
@@ -804,13 +804,11 @@ struct SourcesContentView: View {
                 presentRestoredDraft()
             }
             #endif
-            .sheet(item: $connectingSource, onDismiss: finishConnectionSheet) { source in
-                connectionSheet(
-                    for: source,
-                    onEditAddress: { requestAddressEdit(for: source) }
-                )
-                .environment(\.directoryRescanAction, directoryRescanAction(for: source))
-                .onAppear { beginDirectorySelectionSession(for: source) }
+            .sheet(item: $connectingRequest, onDismiss: finishConnectionSheet) { request in
+                connectionSheet(for: request.source, requestReauthorization: request.requestReauthorization,
+                                onEditAddress: { requestAddressEdit(for: request.source) })
+                .environment(\.directoryRescanAction, directoryRescanAction(for: request.source))
+                .onAppear { if !request.requestReauthorization { beginDirectorySelectionSession(for: request.source) } }
             }
             .sheet(item: $diagnosingSource) { source in
                 SourceDiagnosticsView(source: source)
@@ -913,12 +911,12 @@ struct SourcesContentView: View {
     private var detailActions: SourceDetailActions {
         SourceDetailActions(
             scan: { source, mode in startSourceScan(currentSource(for: source), mode: mode) },
-            connectionSheet: { source, onEditAddress in
+            connectionSheet: { source, requestReauthorization, onEditAddress in
                 let current = currentSource(for: source)
                 return AnyView(
-                    connectionSheet(for: current, onEditAddress: onEditAddress)
+                    connectionSheet(for: current, requestReauthorization: requestReauthorization, onEditAddress: onEditAddress)
                         .environment(\.directoryRescanAction, directoryRescanAction(for: current))
-                        .onAppear { beginDirectorySelectionSession(for: current) }
+                        .onAppear { if !requestReauthorization { beginDirectorySelectionSession(for: current) } }
                 )
             },
             connectionSheetDidClose: { finishDirectorySelectionSession() },
@@ -985,6 +983,7 @@ struct SourcesContentView: View {
                     globalOfflineModeRow
                 }
             }
+            PalveniConnectSourcesSection(sources: sources)
             ForEach(groupedSources, id: \.0) { category, items in
                 ForEach(items) { source in
                     Section {
@@ -1005,13 +1004,9 @@ struct SourcesContentView: View {
         .listSectionSpacing(14)
         #endif
         .serverCatalogPullToRefresh()
+        .refreshingAdaptiveSourceRoutes(sources: sources)
         .task(id: sources.map(\.id).joined(separator: ",")) {
-            // 后台逐源算磁盘占用, 一次性重建字典(顺带清掉已删源的残留键)。
-            // diskUsage 内部走后台枚举, 不卡主线程。只让源列表结构变化触发；
-            // 扫描期间 songCount 会高频变化，把它放进 task id 会反复取消并
-            // 重启整轮磁盘枚举，正是大库来源页滚动卡顿的一部分。
-            // 和点进去那一页右上角的「本机占用」同一个口径(含离线下载);
-            // 本机导入的源算的是导入进来的歌本身。
+            // 后台逐源算磁盘占用, 一次性重建字典(顺带清掉已删源的残留键); 仅随源列表结构变化触发。
             var sizes: [String: Int64] = [:]
             for source in sources {
                 guard let size = await SourcePageCatalog.storageUsage(
@@ -1182,7 +1177,7 @@ struct SourcesContentView: View {
                 )
             } else {
                 if SourceFileBrowserPolicy.browsesFiles(source.type),
-                   !source.type.usesExternalFilePicker {
+                   !source.usesExternalFilePicker {
                     SourceMetricTile(
                         value: sourceCardDirectoryCount(dirs, wholeSource: source.type.scansEntireLibrary),
                         label: String(localized: "source_card_metric_folders"),
@@ -1217,27 +1212,66 @@ struct SourcesContentView: View {
         return appleMusicLibrary.syncHistory.previousCompletedAt
     }
 
-    /// 底部:一行状态,右边是自动刷新和主按钮两颗胶囊。出错、扫描、下载时状态就是它们。
-    /// 辅助功能大字号时胶囊换到状态下面一行。
+    /// 底部:一行能完整放下状态与胶囊时并排;离线提示或长间隔胶囊放不下、大字号或有进度条时自动换两行,避免压扁状态文字或撑宽卡片。
     @ViewBuilder
     private func sourceCardFooter(_ source: MusicSource, dirs: [String], isSourceCaching: Bool) -> some View {
         SourceScanStateReader(sourceID: source.id) { scanning in
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 10) {
-                    sourceCardStatus(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
-                    HStack(spacing: 8) {
-                        Spacer(minLength: 0)
-                        sourceCardActions(source, dirs: dirs, scanning: scanning)
-                    }
-                }
+            if sourceFooterUsesStackedLayout(source, scanning: scanning, isSourceCaching: isSourceCaching) {
+                stackedSourceCardFooter(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
             } else {
-                HStack(alignment: .center, spacing: 8) {
-                    sourceCardStatus(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    sourceCardActions(source, dirs: dirs, scanning: scanning)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 8) {
+                        sourceCardStatus(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 4)
+                        HStack(spacing: 8) {
+                            sourceCardActions(source, dirs: dirs, scanning: scanning)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    stackedSourceCardFooter(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
                 }
             }
         }
+    }
+
+    private func stackedSourceCardFooter(
+        _ source: MusicSource,
+        dirs: [String],
+        scanning: ScanService.ScanState?,
+        isSourceCaching: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sourceCardStatus(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                sourceCardActions(source, dirs: dirs, scanning: scanning)
+            }
+        }
+    }
+
+    private func sourceFooterUsesStackedLayout(
+        _ source: MusicSource,
+        scanning: ScanService.ScanState?,
+        isSourceCaching: Bool
+    ) -> Bool {
+        if dynamicTypeSize.isAccessibilitySize || isSourceCaching || scanning?.isScanning == true {
+            return true
+        }
+        if scanning?.pickedFilesRemovalCount != nil,
+           let message = scanning?.reconciliationMessage,
+           !message.isEmpty {
+            return true
+        }
+        #if os(iOS)
+        if isManagedLocalImportSource(source),
+           localImport.targetSourceID == source.id,
+           localImportProgress != nil {
+            return true
+        }
+        #endif
+        return false
     }
 
     @ViewBuilder
@@ -1283,17 +1317,16 @@ struct SourcesContentView: View {
                     ProgressView(value: min(scan.progress, 1.0)).tint(.accentColor)
                 }
                 HStack(spacing: 6) {
-                    if scan.totalCount == 0 {
-                        ProgressView().controlSize(.mini)
-                    }
-                    Text(scan.currentFile.isEmpty ? String(localized: "scanning") : scan.currentFile)
+                    Text(scan.currentFile.isEmpty ? String(localized: "scan_in_progress") : scan.currentFile)
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
                     Group {
                         if scan.totalCount > 0 {
                             Text(verbatim: "\(scan.scannedCount)/\(scan.totalCount)")
-                        } else {
+                        } else if scan.addedCount > 0 || scan.scannedCount == 0 {
                             Text(String(format: String(localized: "new_songs_added"), scan.addedCount))
+                        } else {
+                            Text(verbatim: scan.scannedCount.formatted())
                         }
                     }
                     .monospacedDigit()
@@ -1392,7 +1425,7 @@ struct SourcesContentView: View {
         if SourceFileBrowserPolicy.browsesFiles(source.type),
            !source.type.scansEntireLibrary,
            dirs.isEmpty {
-            return String(localized: source.type.usesExternalFilePicker ? "gdrive_status_no_files" : "source_card_status_no_directories")
+            return String(localized: source.usesExternalFilePicker ? "gdrive_status_no_files" : "source_card_status_no_directories")
         }
         guard let lastScannedAt = source.lastScannedAt else {
             return String(localized: "source_card_status_never_scanned")
@@ -1415,7 +1448,7 @@ struct SourcesContentView: View {
             if source.type == .synologyAudioStation {
                 // 设备令牌失效后后台登录会卡在两步验证上,只有这里能再输一次验证码。
                 sourceFooterButton("audio_station_sign_in", systemImage: "person.badge.key", prominence: .accent) {
-                    connectingSource = source
+                    connectingRequest = SourceConnectionSheetRequest(source: source)
                 }
             } else {
                 sourceFooterButton("source_diagnostics_short", systemImage: "stethoscope", prominence: .neutral) {
@@ -1452,8 +1485,8 @@ struct SourcesContentView: View {
                   !source.type.scansEntireLibrary,
                   dirs.isEmpty {
             sourceFooterButton(
-                source.type.usesExternalFilePicker ? "gdrive_choose_files" : "source_files_choose_directories",
-                systemImage: source.type.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.plus",
+                source.usesExternalFilePicker ? "gdrive_choose_files" : "source_files_choose_directories",
+                systemImage: source.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.plus",
                 prominence: .accent
             ) {
                 openForDirectorySelection(source)
@@ -1491,6 +1524,7 @@ struct SourcesContentView: View {
             )
         }
         .buttonStyle(.plain)
+        .layoutPriority(1)
         .disabled(isDisabled)
         .opacity(isDisabled && !isLoading ? 0.55 : 1)
     }
@@ -1543,13 +1577,13 @@ struct SourcesContentView: View {
             if !isSystemSource, !source.type.scansEntireLibrary, SourceFileBrowserPolicy.browsesFiles(source.type) {
                 Button { openForDirectorySelection(source) } label: {
                     Label(
-                        source.type.usesExternalFilePicker ? "gdrive_choose_files" : "manage_dirs",
-                        systemImage: source.type.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.gear"
+                        source.usesExternalFilePicker ? "gdrive_choose_files" : "manage_dirs",
+                        systemImage: source.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.gear"
                     )
                 }
             }
-            if source.type == .synologyAudioStation {
-                Button { connectingSource = source } label: {
+            if source.type == .synologyAudioStation || CloudReauthorizationPolicy.supportsManualReauthorization(for: source.type) {
+                Button { connectingRequest = SourceConnectionSheetRequest(source: source, requestReauthorization: source.type.requiresOAuth) } label: {
                     Label("audio_station_sign_in", systemImage: "person.badge.key")
                 }
             }
@@ -2006,7 +2040,7 @@ struct SourcesContentView: View {
             switch routedSource.type {
             case .synology, .synologyAudioStation:
                 usesHTTP = routedSource.effectiveSynologyConnectionMode == .address
-            case .qnap, .ugreen, .fnos, .webdav, .s3,
+            case .qnap, .ugreen, .fnos, .webdav, .openList, .s3,
                  .jellyfin, .emby, .plex,
                  .subsonic, .navidrome, .airsonic, .gonic, .zspace,
                  .daoliyu, .audiobookshelf, .tingReader:
@@ -2238,10 +2272,8 @@ struct SourcesContentView: View {
 
     @ViewBuilder
     private func connectionSheet(
-        for source: MusicSource,
-        stagedDirectories: Binding<[String]>? = nil,
-        onConfirm: ((Bool) -> Void)? = nil,
-        onEditAddress: (() -> Void)? = nil
+        for source: MusicSource, stagedDirectories: Binding<[String]>? = nil,
+        onConfirm: ((Bool) -> Void)? = nil, requestReauthorization: Bool = false, onEditAddress: (() -> Void)? = nil
     ) -> some View {
         let persistedDirectories = Binding(
             get: { currentSource(for: source).scannedDirectories },
@@ -2322,7 +2354,7 @@ struct SourcesContentView: View {
                 onConfirm: onConfirm,
                 onEditAddress: onEditAddress
             )
-        case .webdav, .infiniCloud:
+        case .webdav, .infiniCloud, .openList:
             WebDAVBrowserView(
                 source: source,
                 connector: sourceManager.connector(for: source),
@@ -2371,6 +2403,7 @@ struct SourcesContentView: View {
             CloudDriveConnectionView(
                 source: source,
                 selectedDirectories: selectedDirectories,
+                requestReauthorization: requestReauthorization,
                 onFilesPicked: source.type.usesExternalFilePicker ? {
                     // 选完文件按改了扫描目录的路子扫:停掉正在跑的、丢掉旧断点、完整扫一遍。
                     cancelDirectorySelectionSession()
@@ -2405,7 +2438,7 @@ struct SourcesContentView: View {
     /// 卡片上的「选择目录」「管理目录」:能在文件页里就地勾的源直接进文件页勾选,其余仍弹连接页。
     private func openForDirectorySelection(_ source: MusicSource) {
         guard SourceFolderPage.canEditScope(source) else {
-            connectingSource = source
+            connectingRequest = SourceConnectionSheetRequest(source: source)
             return
         }
         openedSource = SourceDetailRoute(source: source, startsScopeEditing: true)
@@ -2458,7 +2491,7 @@ struct SourcesContentView: View {
     /// 系统丢掉。真正的呈现放在 finishConnectionSheet 里。
     private func requestAddressEdit(for source: MusicSource) {
         pendingAddressEditSource = currentSource(for: source)
-        connectingSource = nil
+        connectingRequest = nil
     }
 
     private func finishConnectionSheet() {
@@ -2673,210 +2706,6 @@ enum SourcesDebugLaunch {
 }
 #endif
 
-struct SourceDiagnosticsView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(SourceManager.self) private var sourceManager
-
-    let source: MusicSource
-    @State private var report: SourceDiagnosticReport?
-    @State private var isRunning = false
-    @State private var progress = SourceDiagnosticProgress()
-    @State private var runID = UUID()
-
-    @ViewBuilder
-    var body: some View {
-        #if os(macOS)
-        // 和其他 Mac 弹框同一套: 标题行写源名, 「再检查一次」「完成」放底栏(原来是标题行里两颗系统小按钮)。
-        VStack(spacing: 0) {
-            MacSheetHeader(
-                Text("source_diagnostics"),
-                subtitle: Text(verbatim: source.name),
-                systemImage: "stethoscope"
-            )
-            diagnosticsList
-            MacSheetFooter {
-                Button {
-                    runID = UUID()
-                } label: {
-                    Label("source_diag_run_again", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(.macSheet)
-                .disabled(isRunning)
-                .accessibilityIdentifier("sourceDiagnosticsRunAgain")
-            } trailing: {
-                Button("done") { dismiss() }
-                    .buttonStyle(.macSheetPrimary)
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("sourceDiagnosticsDone")
-            }
-        }
-        .tint(PMColor.brand)
-        .frame(minWidth: 560, idealWidth: 620, minHeight: 460, idealHeight: 540)
-        #else
-        NavigationStack {
-            diagnosticsList
-            .navigationTitle("source_diagnostics")
-            .toolbarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("done") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        runID = UUID()
-                    } label: {
-                        Label("source_diag_run_again", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(isRunning)
-                }
-            }
-        }
-        #endif
-    }
-
-    private var diagnosticsList: some View {
-        List {
-            if isRunning {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(String(format: String(localized: "source_diag_progress_format"),
-                                    progress.completedChecks, progress.totalChecks))
-                        ProgressView(value: Double(progress.completedChecks), total: Double(max(1, progress.totalChecks)))
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-
-            if !progress.checks.isEmpty {
-                Section("source_diag_checks") {
-                    ForEach(progress.checks) { check in
-                        diagnosticRow(check)
-                    }
-                }
-            }
-            if let report, !isRunning {
-                Section {
-                    summaryRow(report)
-                }
-            }
-        }
-        .task(id: runID) {
-            await runDiagnostics()
-        }
-        .refreshable {
-            guard !isRunning else { return }
-            runID = UUID()
-        }
-    }
-
-    private func summaryRow(_ report: SourceDiagnosticReport) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: iconName(for: report.summaryStatus))
-                .font(.title3)
-                .foregroundStyle(tint(for: report.summaryStatus))
-                .frame(width: 28)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(report.wasCancelled ? String(localized: "source_diag_cancelled") : summaryTitle(for: report.summaryStatus))
-                    .font(.headline)
-                if !report.connections.isEmpty {
-                    Text(String(format: String(localized: "source_diag_routes_format"),
-                                report.connections.filter(\.isAvailable).count, report.connections.count))
-                        .font(.subheadline)
-                }
-                Text(String(format: String(localized: "source_diag_check_counts_format"),
-                            report.checks.filter { $0.status == .passed }.count,
-                            report.checks.filter { $0.status == .warning }.count,
-                            report.checks.filter { $0.status == .failed }.count,
-                            report.checks.filter { $0.status == .skipped }.count))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(String(format: String(localized: "source_diag_summary_detail_format"), report.sourceName, elapsedText(report)))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func diagnosticRow(_ check: SourceDiagnosticCheck) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Group {
-                if check.status == .running {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: iconName(for: check.status))
-                        .font(.body)
-                        .foregroundStyle(tint(for: check.status))
-                }
-            }
-            .frame(width: 24)
-            .padding(.top, 1)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(check.title)
-                    .font(.body)
-                    .fontWeight(.medium)
-                Text(check.message)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if !check.suggestion.isEmpty {
-                    Text(check.suggestion)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(.vertical, 3)
-    }
-
-    private func runDiagnostics() async {
-        guard !isRunning else { return }
-        isRunning = true
-        report = nil
-        progress = SourceDiagnosticProgress()
-        defer { isRunning = false }
-        let result = await sourceManager.diagnoseAllConnections(source: source) { progress = $0 }
-        guard !Task.isCancelled else { return }
-        report = result
-    }
-
-    private func elapsedText(_ report: SourceDiagnosticReport) -> String {
-        let elapsed = max(0.1, report.finishedAt.timeIntervalSince(report.startedAt))
-        return String(format: "%.1fs", elapsed)
-    }
-
-    private func summaryTitle(for status: SourceDiagnosticStatus) -> String {
-        switch status {
-        case .running: String(localized: "source_diag_running")
-        case .skipped: String(localized: "source_diag_skipped")
-        case .passed: String(localized: "source_diag_summary_ok")
-        case .warning: String(localized: "source_diag_summary_warning")
-        case .failed: String(localized: "source_diag_summary_failed")
-        }
-    }
-
-    private func iconName(for status: SourceDiagnosticStatus) -> String {
-        switch status {
-        case .running: "circle.dotted"
-        case .skipped: "minus.circle"
-        case .passed: "checkmark.circle.fill"
-        case .warning: "exclamationmark.triangle.fill"
-        case .failed: "xmark.octagon.fill"
-        }
-    }
-
-    private func tint(for status: SourceDiagnosticStatus) -> Color {
-        switch status {
-        case .running: .accentColor
-        case .skipped: .secondary
-        case .passed: .green
-        case .warning: .orange
-        case .failed: .red
-        }
-    }
-}
-
 /// 把"读扫描状态"这件事关在一小块视图里。
 ///
 /// 扫描期间 `ScanService.scanStates` 一秒要发布好几次, 而 Observation 的粒度是
@@ -2984,102 +2813,6 @@ private struct SourceDetailRoute: Hashable, Identifiable {
     var id: String { source.id }
 }
 
-/// 卡片底部胶囊的三种分量:中性、强调色、绿色(扫描、同步)。
-enum SourceActionProminence {
-    case neutral
-    case accent
-    case success
-
-    var foreground: Color {
-        switch self {
-        case .neutral: .secondary
-        case .accent: .accentColor
-        case .success: .green
-        }
-    }
-
-    var background: Color {
-        switch self {
-        case .neutral: Color(.tertiarySystemFill)
-        case .accent: Color.accentColor.opacity(0.14)
-        case .success: Color.green.opacity(0.16)
-        }
-    }
-
-    var stroke: Color {
-        switch self {
-        case .neutral: Color.white.opacity(0.04)
-        case .accent: Color.accentColor.opacity(0.20)
-        case .success: Color.green.opacity(0.24)
-        }
-    }
-}
-
-/// 底部那颗胶囊的样子:按内容收窄,不撑满一行。扫描按钮和自动刷新共用。
-struct SourceCardCapsuleLabel: View {
-    let title: Text
-    let systemImage: String
-    let prominence: SourceActionProminence
-    var isLoading = false
-
-    var body: some View {
-        HStack(spacing: 5) {
-            if isLoading {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(prominence.foreground)
-            } else {
-                Image(systemName: systemImage)
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            title
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 32)
-        .foregroundStyle(prominence.foreground)
-        .background(Capsule().fill(prominence.background))
-        .overlay(Capsule().strokeBorder(prominence.stroke, lineWidth: 0.8))
-        .contentShape(Capsule())
-        .fixedSize()
-    }
-}
-
-/// 卡片上的「自动刷新」:关着是灰的,开着带上间隔、换成强调色。点开选间隔或关掉。
-private struct SourceAutoRefreshCapsule: View {
-    let source: MusicSource
-    @Environment(SourceManager.self) private var sourceManager
-
-    var body: some View {
-        let refresh = AppServices.shared.serverCatalogAutoRefresh
-        let isOn = refresh.isEnabled(for: source.id)
-        let isOffline = sourceManager.isSourceManuallyOffline(source)
-        let interval = Duration.seconds(refresh.refreshInterval(for: source.id).timeInterval)
-            .formatted(.units(allowed: [.hours], width: .abbreviated))
-        let title = isOn
-            ? "\(String(localized: "server_auto_refresh")) \(interval)"
-            : String(localized: "server_auto_refresh")
-        Menu {
-            SourceAutoRefreshPicker(sourceID: source.id)
-                .pickerStyle(.inline)
-        } label: {
-            SourceCardCapsuleLabel(
-                title: Text(verbatim: title),
-                systemImage: "clock.arrow.circlepath",
-                prominence: isOn && !isOffline ? .accent : .neutral
-            )
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .disabled(!source.isEnabled || isOffline)
-        .opacity(source.isEnabled && !isOffline ? 1 : 0.55)
-        .accessibilityLabel(Text("server_auto_refresh"))
-        .accessibilityValue(Text(verbatim: isOn ? interval : String(localized: "source_card_metric_off")))
-    }
-}
-
 /// 数字条里两格之间的细竖线。
 private struct SourceMetricSeparator: View {
     var body: some View {
@@ -3103,16 +2836,8 @@ private struct SourceCardHeader: View {
         let isOffline = supportsOffline && sourceManager.isSourceManuallyOffline(source)
         let isGlobalOffline = sourceManager.isGlobalOfflineMode
         return HStack(alignment: .center, spacing: 12) {
-            Image(systemName: source.type.iconName)
-                .font(.title3.weight(.medium))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(
-                    source.isEnabled
-                        ? (isOffline ? Color.orange.gradient : source.type.brandTint.gradient)
-                        : Color.gray.gradient,
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
+            SourceTypeIcon(type: source.type, size: 44, glyph: .title3.weight(.medium), cornerRadius: 12,
+                           state: !source.isEnabled ? .disabled : (isOffline ? .offline : .normal))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -3206,13 +2931,7 @@ private struct SourceCardConnectionLine: View {
     }
 
     private var route: SourceConnectionCandidate? {
-        guard let configuration = source.connectionConfiguration else { return nil }
-        return SourceCardPresentationPolicy.displayedRoute(
-            candidates: source.connectionCandidates,
-            active: sourceManager.activeConnectionRoutes[source.id],
-            lastSuccessful: sourceManager.lastSuccessfulConnectionRoutes[source.id],
-            selected: configuration.effectiveSelectedRoute
-        )
+        LocalRouteRejectionProjection.displayedRoute(for: source, in: sourceManager)
     }
 
     private var account: String? {
@@ -3222,4 +2941,3 @@ private struct SourceCardConnectionLine: View {
         return name
     }
 }
-

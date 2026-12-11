@@ -85,8 +85,19 @@ struct WatchStateExtras: Equatable {
 }
 
 extension WatchSessionBridge {
-    func populateSpokenWordEffectsExtras(_ extras: inout WatchStateExtras, player: AudioPlayerService) {
-        guard !player.isLiveRadio, player.currentItemIsSpokenWord else { return }
+    func populateSpokenWordEffectsExtras(
+        _ extras: inout WatchStateExtras,
+        player: AudioPlayerService,
+        defaults: UserDefaults = .standard
+    ) {
+        if player.isLiveRadio {
+            let showVoiceBoost = NowPlayingRadioControlLayout.isVoiceBoostControlShown(in: defaults)
+                && player.canToggleCurrentRadioVoiceEnhancement
+            extras.canToggleVoiceBoost = showVoiceBoost
+            extras.voiceBoostEnabled = showVoiceBoost && player.currentEffectiveVoiceBoostEnabled
+            return
+        }
+        guard player.currentItemIsSpokenWord else { return }
         extras.canCyclePlaybackRate = true
         let supportsLocalDSP = !player.isSystemMediaPlaybackActive
         extras.canToggleVoiceBoost = supportsLocalDSP
@@ -97,10 +108,20 @@ extension WatchSessionBridge {
             : SmartSpeedLevel.off.rawValue
     }
 
-    func handleSpokenWordEffectsCommand(_ command: String, player: AudioPlayerService) -> Bool {
+    func handleSpokenWordEffectsCommand(
+        _ command: String,
+        player: AudioPlayerService,
+        defaults: UserDefaults = .standard
+    ) -> Bool {
         switch command {
         case "toggleVoiceBoost":
-            guard player.currentItemIsSpokenWord, !player.isLiveRadio, !player.isSystemMediaPlaybackActive else { return true }
+            if player.isLiveRadio {
+                guard NowPlayingRadioControlLayout.isVoiceBoostControlShown(in: defaults),
+                      player.canToggleCurrentRadioVoiceEnhancement else { return true }
+                player.toggleVoiceBoostForCurrentItem()
+                return true
+            }
+            guard player.currentItemIsSpokenWord, !player.isSystemMediaPlaybackActive else { return true }
             player.toggleVoiceBoostForCurrentItem()
             return true
         case "cycleSmartSpeed":

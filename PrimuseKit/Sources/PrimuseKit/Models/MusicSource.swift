@@ -37,6 +37,9 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
 
     // Protocols
     case webdav
+    /// OpenList(AList v3 的社区分支)原生接口:一个登录挂着多家网盘,列目录走分页 JSON,播放走 `/d`
+    /// 直链。和 WebDAV 一样按地址加账号连,所以归在协议一组、紧挨 WebDAV。rawValue 会写进同步记录,不能改。
+    case openList
     case smb
     case ftp
     case sftp
@@ -133,6 +136,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         case .daoliyu:
             return String(localized: "src.displayName.daoliyu", bundle: Bundle.primuseKit)
         case .webdav: return "WebDAV"
+        case .openList: return "OpenList"
         case .smb: return "SMB/CIFS"
         case .ftp: return "FTP"
         case .sftp: return "SFTP"
@@ -185,6 +189,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         case .tingReader: return "headphones"
         case .daoliyu: return "music.note.house"
         case .webdav: return "globe"
+        case .openList: return "square.stack.3d.up"
         case .smb: return "network"
         case .ftp: return "arrow.up.arrow.down.circle"
         case .sftp: return "lock.shield"
@@ -404,7 +409,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     public var continuesToDirectorySelectionAfterCreation: Bool {
         switch self {
         case .synology, .qnap, .ugreen, .fnos,
-             .webdav, .smb, .ftp, .sftp, .nfs, .upnp, .s3,
+             .webdav, .openList, .smb, .ftp, .sftp, .nfs, .upnp, .s3,
              .baiduPan, .aliyunDrive, .googleDrive, .oneDrive, .dropbox,
              .drime, .pan115, .pan123, .guangya, .pcloud, .infiniCloud:
             return true
@@ -416,7 +421,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     public var category: SourceCategory {
         switch self {
         case .synology, .qnap, .ugreen, .fnos: return .nas
-        case .webdav, .smb, .ftp, .sftp, .nfs, .upnp, .s3: return .protocol
+        case .webdav, .openList, .smb, .ftp, .sftp, .nfs, .upnp, .s3: return .protocol
         case .jellyfin, .emby, .plex, .subsonic, .navidrome, .airsonic, .gonic, .zspace, .fnMusic, .daoliyu, .songloft,
              .audiobookshelf, .synologyAudioStation, .tingReader:
             return .mediaServer
@@ -440,6 +445,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         case .tingReader: return 3000
         case .daoliyu: return 4000
         case .webdav, .infiniCloud: return 443
+        case .openList: return OpenListAPIProtocol.defaultPort
         case .smb: return 445
         case .ftp: return 21
         case .sftp: return 22
@@ -483,6 +489,9 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         switch self {
         case .webdav, .s3:
             return useSsl ? 443 : 80
+        case .openList:
+            // 自己监听:明文 5244,配置里打开 HTTPS 时是 5245。反代后面的 443 由候选里的协议默认端口覆盖。
+            return useSsl ? OpenListAPIProtocol.defaultTLSPort : OpenListAPIProtocol.defaultPort
         case .jellyfin, .emby:
             return useSsl ? 8920 : 8096
         case .synology, .synologyAudioStation:
@@ -520,7 +529,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     /// unpublished vendor placeholders keep their existing single-entry flow.
     public var supportsAdaptiveConnections: Bool {
         switch self {
-        case .synology, .qnap, .ugreen, .webdav, .smb, .ftp, .sftp, .nfs, .s3,
+        case .synology, .qnap, .ugreen, .webdav, .openList, .smb, .ftp, .sftp, .nfs, .s3,
              .jellyfin, .emby, .plex, .subsonic, .navidrome, .airsonic, .gonic, .zspace,
              .fnMusic, .daoliyu, .songloft, .audiobookshelf, .synologyAudioStation, .tingReader:
             return true
@@ -534,7 +543,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     /// song path must keep the same identity whichever route is active.
     public var supportsEndpointSpecificPath: Bool {
         switch self {
-        case .synology, .qnap, .ugreen, .webdav, .jellyfin, .emby, .plex,
+        case .synology, .qnap, .ugreen, .webdav, .openList, .jellyfin, .emby, .plex,
              .subsonic, .navidrome, .airsonic, .gonic, .zspace,
              .fnMusic, .daoliyu, .songloft, .audiobookshelf, .synologyAudioStation, .tingReader:
             return true
@@ -568,7 +577,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     /// SMB/FTP/SFTP/NFS have exactly one wire protocol and one port to try.
     public var usesHTTPTransport: Bool {
         switch self {
-        case .synology, .qnap, .ugreen, .fnos, .webdav, .s3,
+        case .synology, .qnap, .ugreen, .fnos, .webdav, .openList, .s3,
              .jellyfin, .emby, .plex,
              .subsonic, .navidrome, .airsonic, .gonic, .zspace,
              .fnMusic, .daoliyu, .songloft, .audiobookshelf, .synologyAudioStation, .tingReader:
@@ -605,6 +614,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         category == .cloudDrive
             || isMediaServer
             || self == .webdav
+            || self == .openList
             || self == .synology
             || self == .qnap
             || self == .ugreen
@@ -681,7 +691,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     /// - FTP: standard "anonymous" login
     public var supportsAnonymous: Bool {
         switch self {
-        case .smb, .webdav, .ftp: return true
+        case .smb, .webdav, .openList, .ftp: return true
         default: return false
         }
     }
@@ -711,6 +721,8 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         case .daoliyu:
             return String(localized: "src.subtitle.daoliyu", bundle: Bundle.primuseKit)
         case .webdav: return "HTTPS/HTTP"
+        case .openList:
+            return String(localized: "src.subtitle.openList", bundle: Bundle.primuseKit)
         case .smb: return "SMB2/3, CIFS"
         case .ftp: return "FTP/FTPS/FTPES"
         case .sftp: return PMString("src.subtitle.sftp")
@@ -775,39 +787,6 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
             let types = MusicSourceType.catalogCases.filter { $0.category == cat }
             return types.isEmpty ? nil : (cat, types)
         }
-    }
-}
-
-/// Decides whether a persisted cloud-sync cursor is still safe to reuse after
-/// the app's supported source types change. An older build can consume a
-/// CloudKit change for a source type it cannot decode; without a cursor reset,
-/// upgrading that device never delivers the skipped record again.
-public enum CloudSourceTypeCompatibilityPolicy {
-    public enum PersistedStateAction: Equatable, Sendable {
-        case preserve
-        case resetAndRefetch
-    }
-
-    public static var currentFingerprint: String {
-        fingerprint(for: MusicSourceType.allCases.map(\.rawValue))
-    }
-
-    public static func fingerprint(for rawValues: [String]) -> String {
-        Array(Set(rawValues)).sorted().joined(separator: "\u{1F}")
-    }
-
-    /// 只有「现在认识、上次不认识」的类型才可能被旧版本跳过，才需要丢游标重拉；
-    /// 只是少了类型（上次的集合包含现在的）时游标照旧可用。没有记录过指纹的
-    /// 旧版本无从判断，仍然重拉一次。
-    public static func action(
-        storedFingerprint: String?,
-        currentFingerprint: String = currentFingerprint
-    ) -> PersistedStateAction {
-        guard let storedFingerprint else { return .resetAndRefetch }
-        guard storedFingerprint != currentFingerprint else { return .preserve }
-        let stored = Set(storedFingerprint.split(separator: "\u{1F}").map(String.init))
-        let current = Set(currentFingerprint.split(separator: "\u{1F}").map(String.init))
-        return current.isSubset(of: stored) ? .preserve : .resetAndRefetch
     }
 }
 
@@ -1416,7 +1395,10 @@ public struct SourceConnectionConfiguration: Codable, Hashable, Sendable {
     public var remoteAccessMode: SourceRemoteAccessMode
     public var vendorIdentifier: String?
     public var additionalEndpoints: [SourceConnectionAlternative]
-    public var selectedRoute: SourceConnectionCandidateKind?
+    /// 存盘的手动线路;读写都经 `selectedRoute`(`MusicSource+PalveniConnect.swift`),旧字段绝不写 `palveniConnect`。
+    var persistedSelectedRoute: SourceConnectionCandidateKind?
+    /// 手动固定走 Palveni Connect：独立布尔键存储，旧版本解码时自动忽略，不会因未知枚举值丢弃整个音乐源。
+    var selectsPalveniConnect: Bool = false
     public private(set) var legacyRouteRestriction: LegacyRouteRestriction?
 
     public var effectiveSelectedRoute: SourceConnectionCandidateKind? {
@@ -1446,13 +1428,14 @@ public struct SourceConnectionConfiguration: Codable, Hashable, Sendable {
         self.remoteAccessMode = remoteAccessMode
         self.vendorIdentifier = vendorIdentifier
         self.additionalEndpoints = additionalEndpoints
-        self.selectedRoute = selectedRoute
+        self.selectsPalveniConnect = selectedRoute == .palveniConnect
+        self.persistedSelectedRoute = self.selectsPalveniConnect ? nil : selectedRoute?.persistableRoute
         self.legacyRouteRestriction = nil
     }
 
     private enum CodingKeys: String, CodingKey {
         case localEndpoint, publicEndpoint, remoteAccessMode, vendorIdentifier
-        case preference, additionalEndpoints, selectedRoute
+        case preference, additionalEndpoints, selectedRoute, selectsPalveniConnect
     }
 
     public init(from decoder: Decoder) throws {
@@ -1465,7 +1448,10 @@ public struct SourceConnectionConfiguration: Codable, Hashable, Sendable {
         ) ?? .direct
         vendorIdentifier = try c.decodeIfPresent(String.self, forKey: .vendorIdentifier)
         additionalEndpoints = try c.decodeIfPresent([SourceConnectionAlternative].self, forKey: .additionalEndpoints) ?? []
-        selectedRoute = try c.decodeIfPresent(SourceConnectionCandidateKind.self, forKey: .selectedRoute)
+        let storedRoute = try c.decodeIfPresent(SourceConnectionCandidateKind.self, forKey: .selectedRoute)
+        let storedTunnel = try c.decodeIfPresent(Bool.self, forKey: .selectsPalveniConnect) ?? false
+        selectsPalveniConnect = storedTunnel
+        persistedSelectedRoute = storedTunnel ? nil : storedRoute?.persistableRoute
         // Decoded as a raw String rather than an enum so an unrecognized value
         // means "no restriction" instead of failing the whole decode.
         switch try c.decodeIfPresent(String.self, forKey: .preference) {
@@ -1484,7 +1470,10 @@ public struct SourceConnectionConfiguration: Codable, Hashable, Sendable {
         if !additionalEndpoints.isEmpty {
             try c.encode(additionalEndpoints, forKey: .additionalEndpoints)
         }
-        try c.encodeIfPresent(selectedRoute, forKey: .selectedRoute)
+        try c.encodeIfPresent(persistedSelectedRoute?.persistableRoute, forKey: .selectedRoute)
+        if selectsPalveniConnect {
+            try c.encode(true, forKey: .selectsPalveniConnect)
+        }
         switch legacyRouteRestriction {
         case .localOnly: try c.encode("localOnly", forKey: .preference)
         case .remoteOnly: try c.encode("remoteOnly", forKey: .preference)
@@ -1502,6 +1491,8 @@ public enum SourceConnectionCandidateKind: RawRepresentable, Codable, Hashable, 
     case publicAddress
     case vendorRemote
     case alternative(UUID)
+    /// 只在运行时出现,不写进任何持久化字段(见 `MusicSource+PalveniConnect.swift`)。
+    case palveniConnect
 
     public var isAlternative: Bool {
         if case .alternative = self { return true }
@@ -1514,6 +1505,7 @@ public enum SourceConnectionCandidateKind: RawRepresentable, Codable, Hashable, 
         case .publicAddress: return "publicAddress"
         case .vendorRemote: return "vendorRemote"
         case let .alternative(id): return "alternative:" + id.uuidString
+        case .palveniConnect: return "palveniConnect"
         }
     }
 
@@ -1522,6 +1514,7 @@ public enum SourceConnectionCandidateKind: RawRepresentable, Codable, Hashable, 
         case "localAddress": self = .localAddress
         case "publicAddress": self = .publicAddress
         case "vendorRemote": self = .vendorRemote
+        case "palveniConnect": self = .palveniConnect
         default:
             let prefix = "alternative:"
             guard rawValue.hasPrefix(prefix),
@@ -1544,8 +1537,8 @@ public enum SourceConnectionHandshakePolicy {
     /// connection and then stalled: a router without NAT hairpinning, or a proxy
     /// waiting on a dead upstream.
     public static let remoteFallbackTimeout: TimeInterval = 20
-    /// Vendor relays (QuickConnect, FN Connect) negotiate the relay itself
-    /// before the service handshake can even start.
+    /// Vendor relays (QuickConnect, FN Connect) and the Palveni Connect tunnel
+    /// negotiate the relay itself before the service handshake can even start.
     public static let vendorFallbackTimeout: TimeInterval = 25
     /// A source with no alternative route has nothing to fall back to, so this is
     /// not a fallback budget but a hang breaker. Without any deadline a peer that
@@ -1571,7 +1564,7 @@ public enum SourceConnectionHandshakePolicy {
         switch candidate {
         case .localAddress: return localFallbackTimeout
         case .publicAddress, .alternative: return remoteFallbackTimeout
-        case .vendorRemote: return vendorFallbackTimeout
+        case .vendorRemote, .palveniConnect: return vendorFallbackTimeout
         }
     }
 }
@@ -1626,7 +1619,10 @@ public actor SourceConnectionRuntime {
     public static let localRetryInterval: TimeInterval = 30
     /// The first cooldown after a timeout; consecutive ones grow (`SourceLocalTimeoutBackoff`).
     public static let localTimeoutRetryInterval = SourceLocalTimeoutBackoff.firstInterval
+    /// Failed public/additional routes step aside briefly so sibling connectors can reach a working route or tunnel.
+    public static let remoteRetryInterval: TimeInterval = 30
     private var rejectedLocalSources: [String: Date] = [:]
+    private var rejectedDirectRoutes: [String: [SourceConnectionCandidateKind: Date]] = [:]
     /// Consecutive timeouts of the private route on this path; a success or a path change clears it.
     private var localTimeoutCounts: [String: Int] = [:]
     /// Private routes that accepted TCP and then could not finish their
@@ -1638,6 +1634,7 @@ public actor SourceConnectionRuntime {
     private var localHandshakeFailureCounts: [String: Int] = [:]
     private var localHandshakeBackoffUntil: [String: Date] = [:]
     private var observedCondition: SourceRoutePathCondition?
+    private var observedFingerprint: SourceNetworkPathFingerprint?
     private var generation: UInt64 = 0
 
     public init() {
@@ -1691,7 +1688,8 @@ public actor SourceConnectionRuntime {
         let localKind: SourceConnectionCandidateKind? = availableKinds.contains(.localAddress)
             ? .localAddress
             : nil
-        let remoteKind = availableKinds.first { $0 != .localAddress }
+        let remoteKind = availableKinds.first { $0 != .localAddress && !isDirectRouteRejected($0, for: sourceID, now: now) }
+            ?? availableKinds.first { $0 != .localAddress }
 
         if prefersLocalNetwork, let localKind {
             if let remoteKind, isLocalRouteBackedOff(for: sourceID, now: now) {
@@ -1717,6 +1715,7 @@ public actor SourceConnectionRuntime {
 
     public func record(_ kind: SourceConnectionCandidateKind, for sourceID: String) {
         activeKinds[sourceID] = kind
+        rejectedDirectRoutes[sourceID]?[kind] = nil
         if kind == .localAddress {
             rejectedLocalSources.removeValue(forKey: sourceID)
             localTimeoutCounts.removeValue(forKey: sourceID)
@@ -1752,24 +1751,37 @@ public actor SourceConnectionRuntime {
     /// a LAN-only source must keep trying its one route.
     /// - Returns: the cooldown that was applied.
     @discardableResult
-    public func recordLocalHandshakeFailure(
-        for sourceID: String,
-        now: Date = Date()
-    ) -> TimeInterval {
+    public func recordLocalHandshakeFailure(for sourceID: String, now: Date = Date()) -> TimeInterval {
         let failures = (localHandshakeFailureCounts[sourceID] ?? 0) + 1
         localHandshakeFailureCounts[sourceID] = failures
         let interval = SourceLocalHandshakeBackoff.interval(afterConsecutiveFailures: failures)
         let until = now.addingTimeInterval(interval)
         localHandshakeBackoffUntil[sourceID] = max(localHandshakeBackoffUntil[sourceID] ?? until, until)
-        if activeKinds[sourceID] == .localAddress {
-            activeKinds.removeValue(forKey: sourceID)
-        }
+        if activeKinds[sourceID] == .localAddress { activeKinds.removeValue(forKey: sourceID) }
         return interval
     }
 
     /// Whether the private route is inside a handshake cooldown on this path.
     public func isLocalRouteBackedOff(for sourceID: String, now: Date = Date()) -> Bool {
         guard let until = localHandshakeBackoffUntil[sourceID] else { return false }
+        return now < until
+    }
+
+    /// Whether the private route is currently suppressed on this path by either a failed probe or handshake cooldown.
+    public func isLocalRouteRejected(for sourceID: String, now: Date = Date()) -> Bool {
+        if isLocalRouteBackedOff(for: sourceID, now: now) { return true }
+        guard let until = rejectedLocalSources[sourceID] else { return false }
+        return now < until
+    }
+
+    /// Whether a public or additional direct route is currently cooling down after a transport/handshake failure.
+    public func isDirectRouteRejected(
+        _ kind: SourceConnectionCandidateKind,
+        for sourceID: String,
+        now: Date = Date()
+    ) -> Bool {
+        guard kind == .publicAddress || kind.isAlternative,
+              let until = rejectedDirectRoutes[sourceID]?[kind] else { return false }
         return now < until
     }
 
@@ -1788,25 +1800,30 @@ public actor SourceConnectionRuntime {
         if activeKinds[sourceID] == kind {
             activeKinds.removeValue(forKey: sourceID)
         }
-        guard kind == .localAddress else { return }
-        if reason == .timedOut { localTimeoutCounts[sourceID, default: 0] += 1 }
-        let interval = reason == .timedOut
-            ? SourceLocalTimeoutBackoff.interval(afterConsecutiveTimeouts: localTimeoutCounts[sourceID] ?? 1)
-            : Self.localRetryInterval
-        rejectedLocalSources[sourceID] = now.addingTimeInterval(interval)
+        if kind == .localAddress {
+            if reason == .timedOut { localTimeoutCounts[sourceID, default: 0] += 1 }
+            let interval = reason == .timedOut
+                ? SourceLocalTimeoutBackoff.interval(afterConsecutiveTimeouts: localTimeoutCounts[sourceID] ?? 1)
+                : Self.localRetryInterval
+            rejectedLocalSources[sourceID] = now.addingTimeInterval(interval)
+        } else if kind == .publicAddress || kind.isAlternative {
+            rejectedDirectRoutes[sourceID, default: [:]][kind] = now.addingTimeInterval(Self.remoteRetryInterval)
+        }
     }
 
-    /// Receives the interface preference from the same NWPath that invalidates
-    /// route memory, so route ordering cannot briefly use a stale Wi-Fi/cellular
-    /// value from a second monitor.
-    public func observeNetworkPath(
-        condition: SourceRoutePathCondition,
-        pathChanged: Bool
-    ) {
+    /// Deduplicates path observations across monitors by fingerprint so only a material change advances generation once.
+    public func observeNetworkPath(fingerprint: SourceNetworkPathFingerprint, condition: SourceRoutePathCondition) {
+        let transition = SourceNetworkPathFingerprint.transition(from: observedFingerprint, to: fingerprint)
+        observedFingerprint = fingerprint
+        observeNetworkPath(condition: condition, pathChanged: transition == .changed)
+    }
+
+    public func observeNetworkPath(condition: SourceRoutePathCondition, pathChanged: Bool) {
         observedCondition = condition
         guard pathChanged else { return }
         activeKinds.removeAll()
         rejectedLocalSources.removeAll()
+        rejectedDirectRoutes.removeAll()
         localTimeoutCounts.removeAll()
         localHandshakeFailureCounts.removeAll()
         localHandshakeBackoffUntil.removeAll()
@@ -1815,14 +1832,9 @@ public actor SourceConnectionRuntime {
 
     /// Convenience for callers that only know whether the private route should
     /// be preferred, without the rest of the path classification.
-    public func observeNetworkPath(
-        prefersLocalNetwork: Bool,
-        pathChanged: Bool
-    ) {
+    public func observeNetworkPath(prefersLocalNetwork: Bool, pathChanged: Bool) {
         observeNetworkPath(
-            condition: SourceRoutePathCondition(
-                interfaceClass: prefersLocalNetwork ? .directLocal : .cellular
-            ),
+            condition: SourceRoutePathCondition(interfaceClass: prefersLocalNetwork ? .directLocal : .cellular),
             pathChanged: pathChanged
         )
     }
@@ -1837,6 +1849,8 @@ public actor SourceConnectionRuntime {
     public func invalidate(sourceID: String) {
         activeKinds.removeValue(forKey: sourceID)
         rejectedLocalSources.removeValue(forKey: sourceID)
+        rejectedDirectRoutes.removeValue(forKey: sourceID)
+        localTimeoutCounts.removeValue(forKey: sourceID)
         localHandshakeFailureCounts.removeValue(forKey: sourceID)
         localHandshakeBackoffUntil.removeValue(forKey: sourceID)
     }
@@ -1844,6 +1858,8 @@ public actor SourceConnectionRuntime {
     public func invalidateAll() {
         activeKinds.removeAll()
         rejectedLocalSources.removeAll()
+        rejectedDirectRoutes.removeAll()
+        localTimeoutCounts.removeAll()
         localHandshakeFailureCounts.removeAll()
         localHandshakeBackoffUntil.removeAll()
         generation &+= 1
@@ -1856,43 +1872,21 @@ public actor SourceConnectionRuntime {
 
 private final class SourceConnectionNetworkObserver: @unchecked Sendable {
     static let shared = SourceConnectionNetworkObserver()
-
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "com.primuse.connection-routes.network")
-    private let lock = NSLock()
-    private var lastFingerprint: SourceNetworkPathFingerprint?
+    private lazy var driver = SourceQueuedPathStabilizer(queue: queue) { fingerprint, condition in
+        Task { await SourceConnectionRuntime.shared.observeNetworkPath(fingerprint: fingerprint, condition: condition) }
+    }
 
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
-            self?.handle(path)
-        }
-        monitor.start(queue: queue)
-    }
-
-    private func handle(_ path: NWPath) {
-        // Only a material change (interfaces, gateways, address families,
-        // cost) is a new network. Repeated callbacks for the same path used to
-        // wipe every route verdict every few seconds.
-        let fingerprint = SourceNetworkPathFingerprint(path: path)
-        lock.lock()
-        let transition = SourceNetworkPathFingerprint.transition(from: lastFingerprint, to: fingerprint)
-        lastFingerprint = fingerprint
-        lock.unlock()
-        let pathChanged = transition == .changed
-
-        // Interface types cannot tell a tunnel that reaches the user's NAS from
-        // one that does not, so the condition is carried whole and the router
-        // proves the routes by probing them concurrently.
-        let condition = SourceRoutePathCondition(path: path)
-        // Do not collapse two Wi-Fi paths merely because both are unmetered
-        // IPv4: moving from one WLAN to another changes the gateways, and the
-        // next operation must prove the LAN service again.
-        Task {
-            await SourceConnectionRuntime.shared.observeNetworkPath(
-                condition: condition,
-                pathChanged: pathChanged
+            let interfaces = SourceInterfaceAddressSummary.currentInterfaces()
+            self?.driver.observe(
+                fingerprint: SourceNetworkPathFingerprint(path: path, interfaceAddresses: interfaces),
+                condition: SourceRoutePathCondition(path: path, interfaceAddresses: interfaces)
             )
         }
+        monitor.start(queue: queue)
     }
 }
 
@@ -1919,6 +1913,10 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
     /// Optional FN Connect gateway authentication binding for third-party HTTP
     /// services accessed through fnOS remote relay domains (`*.<fnID>.fnos.net`).
     public var fnConnectGateway: FnConnectGatewayBinding?
+    /// 经 Palveni Connect 访问的额外线路;端口只在运行时有(见 `MusicSource+PalveniConnect.swift`)。
+    /// 改了它这份源就算认识绑定(合并规则见 `PalveniConnectBindingSync.swift`)。
+    public var palveniConnect: PalveniConnectBinding? { didSet { palveniConnectWriter.knowsBinding = true } }
+    public var palveniConnectWriter = PalveniConnectWriterMark()
     public var username: String?
     // Password stored in Keychain
     public var basePath: String?
@@ -1980,6 +1978,7 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
         fnMusicConnectionMode: FnMusicConnectionMode? = nil,
         connectionConfiguration: SourceConnectionConfiguration? = nil,
         fnConnectGateway: FnConnectGatewayBinding? = nil,
+        palveniConnect: PalveniConnectBinding? = nil,
         username: String? = nil,
         basePath: String? = nil,
         shareName: String? = nil,
@@ -2016,6 +2015,7 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
         self.fnMusicConnectionMode = fnMusicConnectionMode
         self.connectionConfiguration = connectionConfiguration
         self.fnConnectGateway = fnConnectGateway
+        self.palveniConnect = palveniConnect
         self.username = username
         self.basePath = basePath
         self.shareName = shareName
@@ -2070,6 +2070,8 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
             FnConnectGatewayBinding.self,
             forKey: .fnConnectGateway
         )) ?? nil
+        self.palveniConnect = (try? c.decodeIfPresent(PalveniConnectBinding.self, forKey: .palveniConnect)) ?? nil
+        self.palveniConnectWriter = PalveniConnectWriterMark(decodedFrom: decoder)
         self.username = try c.decodeIfPresent(String.self, forKey: .username)
         self.basePath = try c.decodeIfPresent(String.self, forKey: .basePath)
         self.shareName = try c.decodeIfPresent(String.self, forKey: .shareName)
@@ -2375,27 +2377,6 @@ public enum MusicSourceSyncRejoinPolicy {
     }
 }
 
-/// Keeps best-effort file maintenance from turning every scene transition
-/// into a directory walk. Callers persist `lastCompletedAt` only after the
-/// entire maintenance pass finishes successfully.
-public enum AutomaticMaintenanceCadencePolicy {
-    public static func isDue(
-        lastCompletedAt: Date?,
-        now: Date = Date(),
-        minimumInterval: TimeInterval
-    ) -> Bool {
-        guard minimumInterval > 0 else { return true }
-        guard let lastCompletedAt else { return true }
-
-        let elapsed = now.timeIntervalSince(lastCompletedAt)
-        if elapsed < 0 {
-            // A large clock rollback should not park cleanup indefinitely.
-            return abs(elapsed) >= minimumInterval
-        }
-        return elapsed >= minimumInterval
-    }
-}
-
 /// Durable evidence that a source identifier was deleted. The optional full
 /// tombstone lets CloudKit and snapshot sync continue publishing the deletion
 /// after the user-facing row has been permanently removed.
@@ -2594,7 +2575,11 @@ public extension MusicSource {
     var connectionCandidates: [SourceConnectionCandidate] {
         guard let configuration = effectiveConnectionConfiguration else { return [] }
         if let selection = configuration.effectiveSelectedRoute {
-            return configuredConnectionCandidates.filter { $0.kind == selection }
+            let matched = configuredConnectionCandidates.filter { $0.kind == selection }
+            if matched.isEmpty, selection == .palveniConnect {
+                return configuredConnectionCandidates
+            }
+            return matched
         }
         return configuredConnectionCandidates
     }
@@ -2608,7 +2593,7 @@ public extension MusicSource {
             switch candidate.kind {
             case .vendorRemote: return vendorMode
             case .publicAddress: return !vendorMode
-            case .localAddress, .alternative: return true
+            case .localAddress, .alternative, .palveniConnect: return true
             }
         }
     }
@@ -2630,6 +2615,7 @@ public extension MusicSource {
         for route in configuration.additionalEndpoints {
             appendEndpoint(route.endpoint, kind: .alternative(route.id))
         }
+        if let tunnel = palveniConnectCandidate { candidates.append(tunnel) }
         return candidates
     }
 
@@ -2659,6 +2645,7 @@ public extension MusicSource {
             }
             if type.usesSynologyConnectionMode { projected.synologyConnectionMode = .address }
             if type == .fnMusic { projected.fnMusicConnectionMode = .address }
+        case .palveniConnect: return projectingPalveniConnect(candidate)
         case .vendorRemote:
             guard let identifier = candidate.vendorIdentifier else { return projected }
             projected.host = identifier
@@ -2685,6 +2672,7 @@ public extension MusicSource {
     /// This is intentionally unavailable for vendor relay mode, cleartext
     /// endpoints, public-to-public pairs, and legacy single-route records. The
     /// transport must still pass normal system trust for this exact hostname.
+    /// A copy resolved onto the Palveni Connect loopback uses the binding's `originalHost`.
     var alternateTLSValidationHostname: String? {
         guard useSsl,
               let configuration = connectionConfiguration,
@@ -2702,15 +2690,15 @@ public extension MusicSource {
               let remoteHost = InsecureHTTPHostPolicy.normalizedHost(remote.host),
               currentHost == localHost,
               (port ?? type.defaultPort(useSsl: useSsl)) == local.port else {
-            return nil
+            return palveniConnectTLSValidationHostname
         }
         return remoteHost
     }
 
-    /// Keeps legacy consumers functional by mirroring the first enabled route
-    /// into host/port/useSsl while retaining every configured route.
+    /// Keeps legacy consumers functional by mirroring the first enabled stored
+    /// route (never Palveni Connect) into host/port/useSsl, keeping every route.
     func projectingPreferredConnectionForLegacy() -> MusicSource {
-        guard let candidate = connectionCandidates.first else { return self }
+        guard let candidate = connectionCandidates.first(where: \.kind.isPersistable) else { return self }
         return applyingConnectionCandidate(candidate)
     }
 
@@ -2750,6 +2738,7 @@ public extension MusicSource {
                     ? PMString("synology_connection_quickconnect")
                     : PMString("fnmusic_connection_fnconnect")
                 return "\(label) \(identifier)"
+            case .palveniConnect: return palveniConnectSummary
             }
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -2882,364 +2871,4 @@ private extension MusicSource {
 
 extension MusicSource: FetchableRecord, PersistableRecord {
     public static var databaseTableName: String { "sources" }
-}
-
-// MARK: - Server playback reports
-// (Kept in this file: a new Kit source file would also need an Xcode project entry.)
-
-/// 往服务端曲库源回报播放(「正在播放」与「已播放」)的公共规则,手机、Mac、电视共用。
-public enum ServerPlaybackReportPolicy {
-    /// 这类源能把一次「已播放」记进服务器(播放次数、最近播放、播放记录)。
-    public static func supportsPlayedReport(_ type: MusicSourceType) -> Bool {
-        if type.isSubsonicFamily { return true }
-        switch type {
-        case .songloft, .fnMusic, .daoliyu, .jellyfin, .emby, .plex:
-            return true
-        default:
-            return false
-        }
-    }
-
-    /// 这类源有不计次数的「正在播放」。
-    ///
-    /// Jellyfin / Emby 收到开始播放(`/Sessions/Playing`)时自己就把播放次数加一、改最近播放时间,
-    /// 再报「已播放」会算两次;Plex 的进度回报(`/:/timeline`)要一直报下去,只报开头会在
-    /// 服务器上留下一个停在 0 秒的播放会话。这三家只报「已播放」。
-    public static func supportsNowPlayingReport(_ type: MusicSourceType) -> Bool {
-        type.isSubsonicFamily || type == .songloft
-    }
-
-    /// 有声内容（有声书、评书、讲座）在这类源上只在这个文件听完时报「已播放」。
-    /// Jellyfin / Emby / Plex 把条目标成已播放会清掉它的续播位置；照音乐「听够一半或 4 分钟」算，
-    /// 单文件的有声书听几分钟就成了整本听过。
-    public static func reportsSpokenWordOnlyWhenFinished(_ type: MusicSourceType) -> Bool {
-        switch type {
-        case .jellyfin, .emby, .plex: return true
-        default: return false
-        }
-    }
-
-    /// 这一刻该不该向这个源报。音乐看「向服务器回传音乐播放记录」开关；有声内容一律回传，
-    /// 不看开关（Audiobookshelf、Ting Reader 另有进度同步，不在这里）。
-    public static func reports(
-        _ moment: ServerPlaybackReportMoment,
-        sourceType: MusicSourceType,
-        isSpokenWord: Bool,
-        musicReportingEnabled: Bool
-    ) -> Bool {
-        guard supportsPlayedReport(sourceType) else { return false }
-        if moment == .started, !supportsNowPlayingReport(sourceType) { return false }
-        guard isSpokenWord else { return musicReportingEnabled && moment != .finished }
-        if reportsSpokenWordOnlyWhenFinished(sourceType) { return moment == .finished }
-        return moment != .finished
-    }
-}
-
-/// 一次播放回报发生在哪一刻。
-public enum ServerPlaybackReportMoment: Sendable, Equatable {
-    /// 开始播放：「正在播放」。
-    case started
-    /// 听够了计入规则（`ListenCountRule`）：「已播放」。
-    case listenedEnough
-    /// 有声内容的这个文件在本机放到了结尾。
-    case finished
-}
-
-/// 一首歌听够多少才算「听过」。服务器回传与 Last.fm / ListenBrainz 都按它，本机听歌记录可选跟随。
-///
-/// 默认听够一半、长歌听满 4 分钟也算，即 Last.fm 的提交规矩；可选的档位只会比它严：
-/// 不给低于一半的档，也不给 100%（淡入淡出、无缝衔接会让结尾几秒判不准）。
-public struct ListenCountRule: Codable, Equatable, Sendable {
-    public static let percentChoices = [50, 60, 70, 80, 90]
-    public static let minimumPercent = 50
-    public static let maximumPercent = 90
-    /// 「长歌听满这么久也算」的时长。
-    public static let longTrackSeconds: TimeInterval = 240
-    /// 短于这个长度的歌不算。
-    public static let minimumTrackSeconds: TimeInterval = 30
-    public static let `default` = ListenCountRule()
-
-    public var percent: Int
-    public var countsAfterFourMinutes: Bool
-
-    public init(percent: Int = 50, countsAfterFourMinutes: Bool = true) {
-        self.percent = percent
-        self.countsAfterFourMinutes = countsAfterFourMinutes
-    }
-
-    private enum CodingKeys: String, CodingKey { case percent, countsAfterFourMinutes }
-
-    /// 缺哪项按默认补：它跟别的设置存在一起，解不开会连累整份设置回到默认。
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        percent = (try? container.decodeIfPresent(Int.self, forKey: .percent)) ?? Self.minimumPercent
-        countsAfterFourMinutes = (try? container.decodeIfPresent(Bool.self, forKey: .countsAfterFourMinutes)) ?? true
-    }
-
-    /// 实际生效的比例：存下来的值超出可选范围时拉回 50–90。
-    public var effectivePercent: Int {
-        min(max(percent, Self.minimumPercent), Self.maximumPercent)
-    }
-
-    /// 这首歌要实听多少秒才算听过。时长不明或短于 30 秒的歌返回 nil：这首不算。
-    public func requiredListenSeconds(forDuration duration: TimeInterval) -> TimeInterval? {
-        guard duration.isFinite, duration >= Self.minimumTrackSeconds else { return nil }
-        let byRatio = duration * Double(effectivePercent) / 100
-        return countsAfterFourMinutes ? min(byRatio, Self.longTrackSeconds) : byRatio
-    }
-
-    /// 本机听歌记录记不记这一次。总要听满 `minimumListenSeconds`；`followsRule` 打开时还要过这条规则，
-    /// 时长不明（还没读出来）的歌只看前一条。
-    public func recordsLocalListen(
-        listenedSeconds: TimeInterval,
-        duration: TimeInterval,
-        followsRule: Bool,
-        minimumListenSeconds: TimeInterval
-    ) -> Bool {
-        guard listenedSeconds.isFinite, listenedSeconds >= minimumListenSeconds else { return false }
-        guard followsRule, let required = requiredListenSeconds(forDuration: duration) else { return true }
-        return listenedSeconds >= required
-    }
-}
-
-// MARK: - 请求
-
-/// Subsonic `scrobble` 的参数。`time` 只跟「已播放」走:补报时服务器按它记播放时间,
-/// 「正在播放」不进播放记录,不带。
-public enum SubsonicScrobbleRequest {
-    public static func queryItems(songID: String, submission: Bool, playedAt: Date) -> [URLQueryItem] {
-        var items = [
-            URLQueryItem(name: "id", value: songID),
-            URLQueryItem(name: "submission", value: submission ? "true" : "false"),
-        ]
-        if submission {
-            items.append(URLQueryItem(
-                name: "time",
-                value: String(ServerPlaybackReportTime.millisecondsSince1970(playedAt))
-            ))
-        }
-        return items
-    }
-}
-
-/// Jellyfin / Emby / Plex 记一次「已播放」的请求(路径相对服务器根地址)。
-public struct MediaServerPlaybackReportRequest: Equatable, Sendable {
-    public let method: String
-    public let path: String
-    public let queryItems: [URLQueryItem]
-
-    public init(method: String, path: String, queryItems: [URLQueryItem]) {
-        self.method = method
-        self.path = path
-        self.queryItems = queryItems
-    }
-
-    /// Jellyfin:播放次数加一,最近播放时间记成 `playedAt`。不带播放时间时服务器只把歌标成
-    /// 已播放,次数不会往上加。旧路径 Jellyfin 10.9 起标成过时但一直留着,收藏也走同一组旧路径。
-    public static func jellyfinPlayed(userID: String, itemID: String, playedAt: Date) -> Self {
-        Self(
-            method: "POST",
-            path: "/Users/\(userID)/PlayedItems/\(itemID)",
-            queryItems: [URLQueryItem(name: "datePlayed", value: ServerPlaybackReportTime.iso8601(playedAt))]
-        )
-    }
-
-    /// Jellyfin 10.9 起的新路径。旧路径哪天被拿掉(回 404)时退到这里。
-    public static func jellyfinUserPlayedItem(userID: String, itemID: String, playedAt: Date) -> Self {
-        Self(
-            method: "POST",
-            path: "/UserPlayedItems/\(itemID)",
-            queryItems: [
-                URLQueryItem(name: "userId", value: userID),
-                URLQueryItem(name: "datePlayed", value: ServerPlaybackReportTime.iso8601(playedAt)),
-            ]
-        )
-    }
-
-    /// Emby:同 Jellyfin,但播放时间只认 `yyyyMMddHHmmss`(UTC),写成 ISO 8601 服务器解析报错。
-    public static func embyPlayed(userID: String, itemID: String, playedAt: Date) -> Self {
-        Self(
-            method: "POST",
-            path: "/Users/\(userID)/PlayedItems/\(itemID)",
-            queryItems: [URLQueryItem(name: "DatePlayed", value: ServerPlaybackReportTime.embyCompact(playedAt))]
-        )
-    }
-
-    /// Plex:标成已播放,播放次数加一、最近播放记成现在。没有带播放时间的写法。和 `/:/rate`
-    /// 不同,Plex 自己的客户端发这个用 GET。
-    public static func plexScrobble(ratingKey: String) -> Self {
-        Self(
-            method: "GET",
-            path: "/:/scrobble",
-            queryItems: [
-                URLQueryItem(name: "key", value: ratingKey),
-                URLQueryItem(name: "identifier", value: "com.plexapp.plugins.library"),
-            ]
-        )
-    }
-}
-
-/// 各家服务器认的播放时间写法,一律按 UTC。
-public enum ServerPlaybackReportTime {
-    public static func millisecondsSince1970(_ date: Date) -> Int64 {
-        let milliseconds = (date.timeIntervalSince1970 * 1_000).rounded(.down)
-        guard milliseconds.isFinite else { return 0 }
-        return Int64(max(0, min(milliseconds, Double(Int64.max / 2))))
-    }
-
-    /// `2026-11-14T08:30:00Z`。不带小数秒:每个版本都认这种。
-    public static func iso8601(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: date)
-    }
-
-    /// `20261114083000`。
-    public static func embyCompact(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyyMMddHHmmss"
-        return formatter.string(from: date)
-    }
-}
-
-// MARK: - 没送到的回报
-
-/// 回报没送到以后怎么办。
-public enum ServerPlaybackReportFailureDisposition: String, Sendable, Equatable {
-    /// 断网、连不上、超时、服务器暂时出错:留着,过一会儿再送。
-    case retryLater
-    /// 认证被拒、这首对不上号、服务器不认这个请求:再送一次也一样,丢掉。
-    case drop
-}
-
-public enum ServerPlaybackReportFailurePolicy {
-    /// 服务器回了这个状态。401/403 是认证被拒,其余 4xx 除了 408(超时)和 429(太频繁)
-    /// 都是请求本身不对,丢掉;5xx 是服务器一时出错,留着。
-    public static func disposition(httpStatus status: Int) -> ServerPlaybackReportFailureDisposition {
-        if status == 408 || status == 429 || status >= 500 { return .retryLater }
-        return .drop
-    }
-
-    /// 请求没拿到回应。只有地址本身不对、要用户处理认证或系统禁止的才丢,
-    /// 其余(没网、连不上、超时、连接断了、证书一时验不过)都等下次。
-    public static func disposition(urlErrorCode code: Int) -> ServerPlaybackReportFailureDisposition {
-        switch URLError.Code(rawValue: code) {
-        case .badURL, .unsupportedURL, .userAuthenticationRequired,
-             .userCancelledAuthentication, .appTransportSecurityRequiresSecureConnection:
-            return .drop
-        default:
-            return .retryLater
-        }
-    }
-}
-
-/// 一次没送到的「已播放」。「正在播放」只表示当下,从来不留。
-public struct PendingServerPlaybackReport: Codable, Sendable, Equatable, Identifiable {
-    public let id: UUID
-    public let sourceID: String
-    /// 只用于日志。
-    public let songID: String
-    /// 连接器认的那条路径(`Song.filePath`)。
-    public let songPath: String
-    /// 听满的那一刻;补报时原样带给服务器。
-    public let playedAt: Date
-    /// 同一个源别的回报送得到、这一条却没送到的次数。
-    public var failedAttempts: Int
-
-    public init(
-        id: UUID = UUID(),
-        sourceID: String,
-        songID: String,
-        songPath: String,
-        playedAt: Date,
-        failedAttempts: Int = 0
-    ) {
-        self.id = id
-        self.sourceID = sourceID
-        self.songID = songID
-        self.songPath = songPath
-        self.playedAt = playedAt
-        self.failedAttempts = failedAttempts
-    }
-}
-
-/// 一个源要补报的那一批,最早听的在前。
-public struct PendingServerPlaybackReportBatch: Equatable, Sendable {
-    public let sourceID: String
-    public let reports: [PendingServerPlaybackReport]
-}
-
-/// 待补报队列的规则:留多久、留多少、按什么顺序送、什么时候放弃。
-public enum PendingServerPlaybackReportQueuePolicy {
-    /// 最多留这么多条,满了丢最早听的。
-    public static let maximumEntries = 500
-    /// 一个月前听的就不补了。
-    public static let retention: TimeInterval = 30 * 24 * 60 * 60
-    /// 播放时间比现在晚这么多的是改过系统时间留下的,不送。
-    public static let futureTolerance: TimeInterval = 24 * 60 * 60
-    /// 同一个源明明连得上,这一条却连着这么多次没送到(比如服务器只对这一首回 500),就放弃,
-    /// 不让它一直卡在这个源的队头。源本身连不上时不计数,只按 `retention` 过期。
-    public static let maximumFailedAttempts = 8
-
-    public static func isExpired(_ report: PendingServerPlaybackReport, now: Date) -> Bool {
-        let age = now.timeIntervalSince(report.playedAt)
-        return age > retention || age < -futureTolerance
-    }
-
-    /// 去掉过期的和重复的,按播放时间从早到晚排好,超出上限时只留最近的。
-    public static func retained(_ entries: [PendingServerPlaybackReport], now: Date) -> [PendingServerPlaybackReport] {
-        var seen = Set<UUID>()
-        let kept = entries.filter { report in
-            !isExpired(report, now: now) && seen.insert(report.id).inserted
-        }
-        let ordered = kept.enumerated().sorted { lhs, rhs in
-            if lhs.element.playedAt != rhs.element.playedAt {
-                return lhs.element.playedAt < rhs.element.playedAt
-            }
-            return lhs.offset < rhs.offset
-        }.map { $0.element }
-        return Array(ordered.suffix(maximumEntries))
-    }
-
-    public static func adding(
-        _ report: PendingServerPlaybackReport,
-        to entries: [PendingServerPlaybackReport],
-        now: Date
-    ) -> [PendingServerPlaybackReport] {
-        retained(entries + [report], now: now)
-    }
-
-    /// 一次没送到以后的这一条:丢掉时返回 nil。`sourceReachable` 表示同一个源刚有别的回报送到。
-    public static func afterFailure(
-        _ report: PendingServerPlaybackReport,
-        disposition: ServerPlaybackReportFailureDisposition,
-        sourceReachable: Bool
-    ) -> PendingServerPlaybackReport? {
-        guard disposition == .retryLater else { return nil }
-        guard sourceReachable else { return report }
-        var updated = report
-        updated.failedAttempts += 1
-        return updated.failedAttempts >= maximumFailedAttempts ? nil : updated
-    }
-
-    /// 按源分批:先送最早有记录的那个源,每个源里从最早听的开始送。
-    public static func deliveryPlan(_ entries: [PendingServerPlaybackReport]) -> [PendingServerPlaybackReportBatch] {
-        var order: [String] = []
-        var bySource: [String: [PendingServerPlaybackReport]] = [:]
-        let ordered = entries.enumerated().sorted { lhs, rhs in
-            if lhs.element.playedAt != rhs.element.playedAt {
-                return lhs.element.playedAt < rhs.element.playedAt
-            }
-            return lhs.offset < rhs.offset
-        }.map { $0.element }
-        for report in ordered {
-            if bySource[report.sourceID] == nil { order.append(report.sourceID) }
-            bySource[report.sourceID, default: []].append(report)
-        }
-        return order.map { PendingServerPlaybackReportBatch(sourceID: $0, reports: bySource[$0] ?? []) }
-    }
 }

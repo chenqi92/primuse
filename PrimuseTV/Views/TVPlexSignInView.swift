@@ -53,9 +53,11 @@ struct TVPlexSignInView: View {
 
     private var header: some View {
         VStack(spacing: 8) {
-            Image(systemName: MusicSourceType.plex.iconName)
-                .font(.system(size: 42, weight: .semibold))
-                .foregroundStyle(TVColor.brand)
+            TVSourceTypeIcon(type: .plex, size: 84) {
+                Image(systemName: MusicSourceType.plex.iconName)
+                    .font(.system(size: 42, weight: .semibold))
+                    .foregroundStyle(TVColor.brand)
+            }
             Text(String(localized: "plex_tv_signin_title"))
                 .tvFont(.pageTitle).foregroundStyle(TVColor.text)
             Text(subtitle)

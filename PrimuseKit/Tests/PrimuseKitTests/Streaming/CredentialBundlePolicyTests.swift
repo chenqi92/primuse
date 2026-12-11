@@ -250,3 +250,143 @@ struct TVCloudSnapshotInstallPolicyTests {
         #expect(Policy.disposition(cloudChangeTag: "t2", installedChangeTag: "t1", cloudModifiedAt: later, lastLANInstallAt: earlier) == .install)
     }
 }
+
+@Suite("Apple TV OAuth playback credential recovery")
+struct CloudPlaybackCredentialRecoveryPolicyTests {
+    @Test("Only OAuth sources pull synced credentials on authFailed or missingCredential")
+    func pullEligibilityBySourceTypeAndError() {
+        for type in [MusicSourceType.pan115, .oneDrive, .baiduPan, .aliyunDrive] {
+            #expect(CloudPlaybackCredentialRecoveryPolicy.shouldPullSyncedCredentials(for: .authFailed, sourceType: type))
+            #expect(CloudPlaybackCredentialRecoveryPolicy.shouldPullSyncedCredentials(for: .missingCredential, sourceType: type))
+            #expect(!CloudPlaybackCredentialRecoveryPolicy.shouldPullSyncedCredentials(for: .badServerResponse(500), sourceType: type))
+        }
+        for type in [MusicSourceType.synology, .subsonic, .webdav, .smb] {
+            #expect(!CloudPlaybackCredentialRecoveryPolicy.shouldPullSyncedCredentials(for: .authFailed, sourceType: type))
+            #expect(!CloudPlaybackCredentialRecoveryPolicy.shouldPullSyncedCredentials(for: .missingCredential, sourceType: type))
+        }
+    }
+
+    @Test("Auth failure retries only when the pulled bundle brings a newer token or refresh token")
+    func retryRequiresRotatedOrPopulatedOAuthMaterial() {
+        let stale = SourceCredential(token: "old-at", refreshToken: "old-rt")
+        #expect(!CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+            for: .authFailed, previous: stale, refreshed: stale
+        ))
+        #expect(!CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+            for: .authFailed, previous: stale, refreshed: SourceCredential()
+        ))
+        #expect(CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+            for: .authFailed, previous: stale, refreshed: SourceCredential(token: "old-at", refreshToken: "new-rt")
+        ))
+        #expect(CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+            for: .authFailed, previous: stale, refreshed: SourceCredential(token: "new-at", refreshToken: "old-rt")
+        ))
+        #expect(CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+            for: .missingCredential, previous: nil, refreshed: SourceCredential(refreshToken: "115-rt-only")
+        ))
+        #expect(!CloudPlaybackCredentialRecoveryPolicy.shouldRetryAfterCredentialPull(
+            for: .missingCredential, previous: nil, refreshed: SourceCredential()
+        ))
+    }
+
+    @Test("Upserting one source keeps other entries and the relay")
+    func upsertReplacesOnlyTheChangedSource() {
+        let relay = RelayEndpoint(host: "192.0.2.1", port: 8765, token: "relay")
+        let current = CredentialBundle(
+            version: 3,
+            entries: [
+                "cloud": CredentialEntry(token: "old-access", refreshToken: "old-refresh", extra: ["drive_id": "d"]),
+                "nas": CredentialEntry(username: "u", password: "p"),
+            ],
+            relay: relay
+        )
+        let fresh = CredentialEntry(token: "new-access", refreshToken: "new-refresh", clientID: "cid")
+        let updated = CredentialBundlePolicy.upserting(sourceID: "cloud", entry: fresh, in: current)
+        #expect(updated.entries["cloud"] == fresh)
+        #expect(updated.entries["nas"] == current.entries["nas"])
+        #expect(updated.relay == relay)
+        #expect(updated.version == 3)
+
+        let added = CredentialBundlePolicy.upserting(sourceID: "new", entry: CredentialEntry(password: "x"), in: current)
+        #expect(added.entries.count == 3)
+    }
+
+    @Test("Upserting an empty entry removes only that source")
+    func upsertEmptyRemovesEntry() {
+        let current = CredentialBundle(entries: [
+            "guest": CredentialEntry(password: "old"),
+            "other": CredentialEntry(password: "keep"),
+        ])
+        let cleared = CredentialBundlePolicy.upserting(sourceID: "guest", entry: CredentialEntry(username: "only-name"), in: current)
+        #expect(cleared.entries["guest"] == nil)
+        #expect(cleared.entries["other"]?.password == "keep")
+        let removed = CredentialBundlePolicy.upserting(sourceID: "guest", entry: nil, in: current)
+        #expect(removed == cleared)
+        let untouched = CredentialBundlePolicy.upserting(sourceID: "absent", entry: nil, in: current)
+        #expect(untouched == current)
+    }
+
+    @Test("Pushing a changed credential respects sync switches and source state")
+    func pushPolicyGates() {
+        let cloud = MusicSource(name: "Drive", type: .pan115)
+        #expect(CredentialBundlePushPolicy.shouldPush(
+            source: cloud, credentialsSyncEnabled: true, optedOut: false, isTestProcess: false
+        ))
+        #expect(!CredentialBundlePushPolicy.shouldPush(
+            source: cloud, credentialsSyncEnabled: false, optedOut: false, isTestProcess: false
+        ))
+        #expect(!CredentialBundlePushPolicy.shouldPush(
+            source: cloud, credentialsSyncEnabled: true, optedOut: true, isTestProcess: false
+        ))
+        #expect(!CredentialBundlePushPolicy.shouldPush(
+            source: cloud, credentialsSyncEnabled: true, optedOut: false, isTestProcess: true
+        ))
+        #expect(!CredentialBundlePushPolicy.shouldPush(
+            source: nil, credentialsSyncEnabled: true, optedOut: false, isTestProcess: false
+        ))
+        var deleted = cloud
+        deleted.isDeleted = true
+        #expect(!CredentialBundlePushPolicy.shouldPush(
+            source: deleted, credentialsSyncEnabled: true, optedOut: false, isTestProcess: false
+        ))
+        let local = MusicSource(name: "Local", type: .local)
+        #expect(!CredentialBundlePushPolicy.shouldPush(
+            source: local, credentialsSyncEnabled: true, optedOut: false, isTestProcess: false
+        ))
+    }
+
+    @Test("Frozen CloudKit credential snapshots older than a LAN transfer cannot overwrite paired credentials")
+    func credentialDispositionProtectsNewerLANTransfer() {
+        let lanAt = Date(timeIntervalSince1970: 2_000)
+        let olderCloudAt = Date(timeIntervalSince1970: 1_500)
+        let newerCloudAt = Date(timeIntervalSince1970: 2_500)
+
+        #expect(TVCloudSnapshotInstallPolicy.credentialDisposition(
+            cloudChangeTag: "tag-old",
+            installedChangeTag: nil,
+            cloudModifiedAt: olderCloudAt,
+            lastLANCredentialInstallAt: lanAt
+        ) == .olderThanLANTransfer)
+
+        #expect(TVCloudSnapshotInstallPolicy.credentialDisposition(
+            cloudChangeTag: "tag-missing-date",
+            installedChangeTag: nil,
+            cloudModifiedAt: nil,
+            lastLANCredentialInstallAt: lanAt
+        ) == .olderThanLANTransfer)
+
+        #expect(TVCloudSnapshotInstallPolicy.credentialDisposition(
+            cloudChangeTag: "tag-new",
+            installedChangeTag: "tag-old",
+            cloudModifiedAt: newerCloudAt,
+            lastLANCredentialInstallAt: lanAt
+        ) == .install)
+
+        #expect(TVCloudSnapshotInstallPolicy.credentialDisposition(
+            cloudChangeTag: "tag-same",
+            installedChangeTag: "tag-same",
+            cloudModifiedAt: newerCloudAt,
+            lastLANCredentialInstallAt: lanAt
+        ) == .alreadyInstalled)
+    }
+}

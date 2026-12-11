@@ -1746,6 +1746,7 @@ public enum LyricsFileConverter {
             output: output,
             flattensVoices: !preservesStructure && hasVoices,
             dropsCompanionWordTiming: !preservesStructure && hasCompanionWordTiming
+                && !(targetFormat == .lrc && LyricWordTimedReadingPolicy.lrcKeepsCompanionWordTiming(validation.lines))
         )
     }
 
@@ -2001,7 +2002,7 @@ public enum LyricsContentParser {
                     lines.append(parsed)
                 } else {
                     let text = body.trimmingCharacters(in: .whitespaces)
-                    guard !text.isEmpty else { continue }
+                    guard !text.isEmpty, !carriesOnlyWordMarkers(text) else { continue }
                     lines.append(LyricLine(timestamp: lineStart, text: text, isSynchronized: true))
                 }
                 continue
@@ -2021,8 +2022,9 @@ public enum LyricsContentParser {
                 ) {
                     lines.append(parsed)
                 } else {
+                    // 只有逐字标记没有字的行是工具留的空位（这一句没有读音），不是歌词。
                     let text = body.trimmingCharacters(in: .whitespaces)
-                    guard !text.isEmpty else { continue }
+                    guard !text.isEmpty, !carriesOnlyWordMarkers(text) else { continue }
                     lines.append(LyricLine(timestamp: lineStart, text: text, isSynchronized: true))
                 }
             }
@@ -2034,15 +2036,15 @@ public enum LyricsContentParser {
             // gone before same-time rows are paired as translations.
             lines = LRCWordTimingCompanion.applying(companionRows, to: lines)
         }
-        if options.detectBilingualLRC {
-            lines = LyricBilingualPairingPolicy.pair(lines)
-        }
         lines = lines.enumerated().sorted { lhs, rhs in
             if lhs.element.timestamp == rhs.element.timestamp {
                 return lhs.offset < rhs.offset
             }
             return lhs.element.timestamp < rhs.element.timestamp
         }.map(\.element)
+        if options.detectBilingualLRC {
+            lines = LyricBilingualPairingPolicy.pair(LyricWordTimedReadingPolicy.removingPlaceholderRows(from: lines))
+        }
         if !metadataLines.isEmpty, !lines.isEmpty {
             // `[offset:]` belongs to the document's timeline, not to playback
             // preferences. Applying it here keeps every surface — rendering,
@@ -2192,24 +2194,25 @@ public enum LyricsContentParser {
             if includeManualTranslations {
                 let primaryText = flattenedCompanionText(line.text)
                 var seen: Set<String> = primaryText.isEmpty ? [] : [primaryText]
-                var companionRows: [String] = []
+                var companionRows: [(text: String, syllables: [LyricSyllable]?)] = []
                 if let romanization = line.romanization.map(flattenedCompanionText),
                    !romanization.isEmpty,
                    seen.insert(romanization).inserted {
-                    companionRows.append(romanization)
+                    companionRows.append((romanization, nil))
                 }
                 for companion in line.allManualTranslations {
                     let text = flattenedCompanionText(companion.text)
                     guard !text.isEmpty, seen.insert(text).inserted else { continue }
-                    companionRows.append(text)
+                    let keepsTiming = LyricWordTimedReadingPolicy.keepsWordTimingInLRC(companion, of: line)
+                    companionRows.append((text, keepsTiming ? companion.syllables : nil))
                 }
-                for companionText in companionRows {
+                // 带逐字时间的读音行照逐字写回，下次读进来还能和原文一起逐字高亮。
+                for row in companionRows {
                     if line.isSynchronized {
-                        serializedLines.append(
-                            "[\(formatTimestamp(line.timestamp))]\(companionText)"
-                        )
+                        let body = wordTimedCompanionBody(row.syllables, text: row.text) ?? row.text
+                        serializedLines.append("[\(formatTimestamp(line.timestamp))]\(body)")
                     } else {
-                        serializedLines.append(companionText)
+                        serializedLines.append(row.text)
                     }
                 }
             }
@@ -2235,7 +2238,10 @@ public enum LyricsContentParser {
         guard let syllables = line.syllables, !syllables.isEmpty else {
             return lineHead + line.text
         }
+        return lineHead + wordTimedBody(syllables)
+    }
 
+    static func wordTimedBody(_ syllables: [LyricSyllable]) -> String {
         var body = syllables.map {
             "<\(formatTimestamp($0.start))>\($0.text)"
         }.joined()
@@ -2244,7 +2250,7 @@ public enum LyricsContentParser {
            last.end >= last.start {
             body += "<\(formatTimestamp(last.end))>"
         }
-        return lineHead + body
+        return body
     }
 
     /// Serializes the shared lyric model back to the Apple Music-compatible
@@ -2342,6 +2348,8 @@ public enum LyricsContentParser {
                 || ((trimmed.contains("<") || trimmed.contains(">"))
                     && (looksTimed || format == .wordLevel))
             guard looksTimed || containsWordDelimiters else { continue }
+            // 只有逐字标记、没有字的行是工具留的空位（这一句没有读音），不算写错。
+            if carriesOnlyWordMarkers(raw.replacing(lineHeadPattern, with: "")) { continue }
 
             let parsed = parse(raw)
             if parsed.isEmpty {

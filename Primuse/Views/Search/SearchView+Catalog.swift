@@ -182,7 +182,7 @@ actor LibraryCatalogCollectionSearch {
                     if albumKeys == nil { albumKeys = try catalog.albumKeys(visibleOnly: true).keys }
                     guard let keys = albumKeys, index * chunk < keys.count else { return [] }
                     return try catalog.albums(keys: keys[(index * chunk)..<min(keys.count, (index + 1) * chunk)])
-                        .map { .init(id: $0.id, text: $0.title, secondary: $0.artistName ?? "") }
+                        .map { .init(id: $0.id, text: $0.displayTitle, secondary: $0.artistName ?? "") }
                 },
                 artistRows: { index in
                     guard scope.artists else { return [] }

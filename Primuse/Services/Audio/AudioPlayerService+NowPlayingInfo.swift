@@ -69,6 +69,8 @@ extension AudioPlayerService {
         let isMusicVideo: Bool
         let queueCount: Int
         let queueIndex: Int
+        let chapterCount: Int
+        let chapterIndex: Int?
     }
 
     func updateNowPlayingInfo(
@@ -163,6 +165,12 @@ extension AudioPlayerService {
         if !isLiveRadio, queueEntries.indices.contains(currentIndex) {
             info[MPNowPlayingInfoPropertyPlaybackQueueCount] = queueEntries.count
             info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = currentIndex
+        }
+        if !isLiveRadio, !spokenWordChapters.isEmpty {
+            info[MPNowPlayingInfoPropertyChapterCount] = spokenWordChapters.count
+            if let chapterIndex = currentChapterIndex, spokenWordChapters.indices.contains(chapterIndex) {
+                info[MPNowPlayingInfoPropertyChapterNumber] = chapterIndex
+            }
         }
 
         // Publish asynchronously resolved artwork together with the complete
@@ -262,6 +270,10 @@ extension AudioPlayerService {
     private func currentNowPlayingInfoSnapshotKey(publishedDuration: TimeInterval? = nil) -> NowPlayingInfoSnapshotKey? {
         guard let songID = currentSong?.id else { return nil }
         let hasQueuePosition = !isLiveRadio && queueEntries.indices.contains(currentIndex)
+        let chapterCount = isLiveRadio ? 0 : spokenWordChapters.count
+        let chapterIndex = (!isLiveRadio && currentChapterIndex.map { spokenWordChapters.indices.contains($0) } == true)
+            ? currentChapterIndex
+            : nil
         return NowPlayingInfoSnapshotKey(
             songID: songID,
             artworkRevision: nowPlayingArtworkRevision,
@@ -270,7 +282,9 @@ extension AudioPlayerService {
             isLiveStream: isLiveRadio,
             isMusicVideo: isMusicVideoPlaybackActive,
             queueCount: hasQueuePosition ? queueEntries.count : 0,
-            queueIndex: hasQueuePosition ? currentIndex : -1
+            queueIndex: hasQueuePosition ? currentIndex : -1,
+            chapterCount: chapterCount,
+            chapterIndex: chapterIndex
         )
     }
 
@@ -526,6 +540,8 @@ extension AudioPlayerService {
                 } else if shouldClearArtwork {
                     self.publishedArtworkSongID = nil
                     self.updateNowPlayingInfo()
+                    // 哪儿都取不到封面:开了「播放时补上缺失的封面」时过几秒在线找一张。
+                    if loadedImage == nil, let song = self.currentSong { PlaybackArtworkAutoFill.noteMissingArtwork(for: song) }
                 } else {
                     // Reload failure is not permission to discard the artwork
                     // already published for this same item.

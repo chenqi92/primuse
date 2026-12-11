@@ -17,7 +17,7 @@ struct MacSourcesView: View {
 
     @State private var showAddSource = false
     @State private var editingSource: MusicSource?
-    @State private var connectingSource: MusicSource?
+    @State private var connectingRequest: SourceConnectionSheetRequest?
     /// 连接失败页点了「修改地址」之后要编辑的那个源。等连接 sheet 完全关掉
     /// (onDismiss) 再呈现编辑表单, 两个 sheet 不重叠。
     @State private var pendingAddressEditSource: MusicSource?
@@ -89,14 +89,12 @@ struct MacSourcesView: View {
         .sheet(item: $editingSource) { source in
             editSheet(for: source)
         }
-        .sheet(item: $connectingSource, onDismiss: finishConnectionSheet) { source in
-            connectionSheet(
-                for: source,
-                onEditAddress: { requestAddressEdit(for: source) }
-            )
-            .environment(\.directoryRescanAction, directoryRescanAction(for: source))
-            .frame(minWidth: 880, idealWidth: 940, minHeight: 600, idealHeight: 680)
-            .onAppear { beginDirectorySelectionSession(for: source) }
+        .sheet(item: $connectingRequest, onDismiss: finishConnectionSheet) { request in
+            connectionSheet(for: request.source, requestReauthorization: request.requestReauthorization,
+                            onEditAddress: { requestAddressEdit(for: request.source) })
+            .environment(\.directoryRescanAction, directoryRescanAction(for: request.source))
+            .macConnectionSheetFrame(isReauthorization: request.requestReauthorization)
+            .onAppear { if !request.requestReauthorization { beginDirectorySelectionSession(for: request.source) } }
         }
         .sheet(item: $diagnosingSource) { source in
             SourceDiagnosticsView(source: source)
@@ -248,16 +246,14 @@ struct MacSourcesView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: PMSpace.m14) {
+                    MacPalveniConnectSourcesCard(sources: sources)
                     ScanStateScope {
                         if !attentionSources.isEmpty {
                             attentionBanner
                         }
                     }
 
-                    MacSourceWaterfallLayout(
-                        minimumColumnWidth: 440,
-                        spacing: PMSpace.m14
-                    ) {
+                    MacSourceWaterfallLayout(minimumColumnWidth: 440, spacing: PMSpace.m14) {
                         ForEach(sources, id: \.id) { source in
                             sourceCard(source)
                                 .pmCard(cornerRadius: PMRadius.l)
@@ -271,6 +267,7 @@ struct MacSourcesView: View {
                 .padding(.bottom, 80)
             }
             .background(PMColor.bg.ignoresSafeArea())
+            .refreshingAdaptiveSourceRoutes(sources: sources)
             .onAppear { appleMusic.refreshAuthorizationStatus() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { appleMusic.refreshAuthorizationStatus() }
@@ -347,17 +344,20 @@ struct MacSourcesView: View {
             }
             return
         }
-        connectingSource = source
+        let reauthCloud = CloudReauthorizationPolicy.supportsManualReauthorization(for: source.type) && !source.scannedDirectories.isEmpty
+        connectingRequest = SourceConnectionSheetRequest(source: source, requestReauthorization: reauthCloud)
     }
 
-    /// 需要重新登录的 Audio Station 没有目录可选,按钮说它真正做的事。
+    /// 需要重新登录的 Audio Station 或已配目录的云盘直接走重新登录,其余走连接/选目录。
     private func attentionActionTitle(for source: MusicSource) -> LocalizedStringKey {
         if source.type == .appleMusic {
             if appleMusic.authState == .notDetermined { return "settings_apple_music_connect" }
             if appleMusic.authState != .authorized { return "open_system_settings" }
             return appleMusicSyncTitle
         }
-        return source.type == .synologyAudioStation ? "audio_station_sign_in" : "connect_select_dirs"
+        if source.type == .synologyAudioStation
+            || (CloudReauthorizationPolicy.supportsManualReauthorization(for: source.type) && !source.scannedDirectories.isEmpty) { return "audio_station_sign_in" }
+        return source.usesExternalFilePicker ? "gdrive_choose_files" : "connect_select_dirs"
     }
 
     private func openAppleMusicPrivacySettings() {
@@ -383,12 +383,8 @@ struct MacSourcesView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                Image(systemName: source.type.iconName)
-                    .font(.title3)
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(source.isEnabled ? source.type.brandTint.gradient : Color.gray.gradient,
-                                in: .rect(cornerRadius: 9))
+                SourceTypeIcon(type: source.type, size: 40, glyph: .title3, cornerRadius: 9,
+                               state: source.isEnabled ? .normal : .disabled)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -537,15 +533,15 @@ struct MacSourcesView: View {
             }
             // 卡片上的「浏览」换成了文件页,选目录挪到这里和文件页的「更多」里。
             if source.type.continuesToDirectorySelectionAfterCreation {
-                Button { connectingSource = source } label: {
+                Button { connectingRequest = SourceConnectionSheetRequest(source: source) } label: {
                     Label(
-                        source.type.usesExternalFilePicker ? "gdrive_choose_files" : "manage_dirs",
-                        systemImage: source.type.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.gear"
+                        source.usesExternalFilePicker ? "gdrive_choose_files" : "manage_dirs",
+                        systemImage: source.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.gear"
                     )
                 }
             }
-            if source.type == .synologyAudioStation {
-                Button { connectingSource = source } label: {
+            if source.type == .synologyAudioStation || CloudReauthorizationPolicy.supportsManualReauthorization(for: source.type) {
+                Button { connectingRequest = SourceConnectionSheetRequest(source: source, requestReauthorization: source.type.requiresOAuth) } label: {
                     Label("audio_station_sign_in", systemImage: "person.badge.key")
                 }
             }
@@ -775,11 +771,11 @@ struct MacSourcesView: View {
             }
             if scan.totalCount > 0 {
                 ProgressView(value: min(scan.progress, 1.0)).tint(theme.uiAccentColor)
-            } else {
-                ProgressView().controlSize(.small)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack {
+            HStack(spacing: 6) {
+                if scan.totalCount == 0 {
+                    ProgressView().controlSize(.mini)
+                }
                 Text("scanning")
                 Spacer()
                 if scan.totalCount > 0 {
@@ -839,20 +835,20 @@ struct MacSourcesView: View {
                 scanPill(source, scanning: scanning)
                 if source.type == .synologyAudioStation {
                     // 设备令牌失效后后台登录会卡在两步验证上,从这里再输一次验证码。
-                    pill("audio_station_sign_in", systemImage: "person.badge.key") { connectingSource = source }
+                    pill("audio_station_sign_in", systemImage: "person.badge.key") { connectingRequest = SourceConnectionSheetRequest(source: source) }
                 }
                 pill("settings_title", systemImage: "slider.horizontal.3") { editingSource = source }
             } else if dirs.isEmpty {
                 pill(
-                    source.type.usesExternalFilePicker ? "gdrive_choose_files" : "connect_select_dirs",
-                    systemImage: source.type.usesExternalFilePicker ? "doc.badge.plus" : "link",
+                    source.usesExternalFilePicker ? "gdrive_choose_files" : "connect_select_dirs",
+                    systemImage: source.usesExternalFilePicker ? "doc.badge.plus" : "link",
                     tint: theme.uiAccentColor
-                ) { connectingSource = source }
+                ) { connectingRequest = SourceConnectionSheetRequest(source: source) }
                 pill("settings_title", systemImage: "slider.horizontal.3") { editingSource = source }
             } else {
                 scanPill(source, scanning: scanning)
-                if source.type.usesExternalFilePicker {
-                    pill("gdrive_choose_files", systemImage: "doc.badge.plus") { connectingSource = source }
+                if source.usesExternalFilePicker {
+                    pill("gdrive_choose_files", systemImage: "doc.badge.plus") { connectingRequest = SourceConnectionSheetRequest(source: source) }
                 }
                 pill("settings_title", systemImage: "slider.horizontal.3") { editingSource = source }
             }
@@ -1006,14 +1002,7 @@ struct MacSourcesView: View {
     }
 
     private func hostLine(_ source: MusicSource) -> String {
-        let route = source.connectionConfiguration.flatMap { config in
-            SourceCardPresentationPolicy.displayedRoute(
-                candidates: source.connectionCandidates,
-                active: sourceManager.activeConnectionRoutes[source.id],
-                lastSuccessful: sourceManager.lastSuccessfulConnectionRoutes[source.id],
-                selected: config.effectiveSelectedRoute
-            )
-        }
+        let route = LocalRouteRejectionProjection.displayedRoute(for: source, in: sourceManager)
         if let address = SourceCardPresentationPolicy.compactAddress(for: source, displayedRoute: route) {
             return "\(source.type.displayName) · \(address)"
         }
@@ -1091,20 +1080,19 @@ struct MacSourcesView: View {
 
     @ViewBuilder
     private func connectionSheet(
-        for source: MusicSource,
-        stagedDirectories: Binding<[String]>? = nil,
-        onConfirm: ((Bool) -> Void)? = nil,
-        onEditAddress: (() -> Void)? = nil
+        for source: MusicSource, stagedDirectories: Binding<[String]>? = nil,
+        onConfirm: ((Bool) -> Void)? = nil, requestReauthorization: Bool = false, onEditAddress: (() -> Void)? = nil
     ) -> some View {
         MacSourceCredentialAccess(source: source) {
-            directoryConnectionSheet(for: source, stagedDirectories: stagedDirectories, onConfirm: onConfirm, onEditAddress: onEditAddress)
+            directoryConnectionSheet(for: source, stagedDirectories: stagedDirectories, onConfirm: onConfirm,
+                                     requestReauthorization: requestReauthorization, onEditAddress: onEditAddress)
         }
     }
 
     @ViewBuilder
     private func directoryConnectionSheet(
         for source: MusicSource, stagedDirectories: Binding<[String]>?,
-        onConfirm: ((Bool) -> Void)?, onEditAddress: (() -> Void)?
+        onConfirm: ((Bool) -> Void)?, requestReauthorization: Bool, onEditAddress: (() -> Void)?
     ) -> some View {
         let persistedDirectories = Binding(
             get: { currentSource(for: source).scannedDirectories },
@@ -1177,7 +1165,7 @@ struct MacSourcesView: View {
                 onConfirm: onConfirm,
                 onEditAddress: onEditAddress
             )
-        case .webdav, .infiniCloud:
+        case .webdav, .infiniCloud, .openList:
             WebDAVBrowserView(
                 source: source,
                 connector: sourceManager.connector(for: source),
@@ -1223,8 +1211,7 @@ struct MacSourcesView: View {
         case .baiduPan, .aliyunDrive, .googleDrive, .oneDrive, .dropbox, .drime, .pan115, .pan123,
              .guangya, .pcloud:
             CloudDriveConnectionView(
-                source: source,
-                selectedDirectories: selectedDirectories,
+                source: source, selectedDirectories: selectedDirectories, requestReauthorization: requestReauthorization,
                 onFilesPicked: source.type.usesExternalFilePicker ? {
                     // 选完文件按改了扫描目录的路子扫:停掉正在跑的、丢掉旧断点、完整扫一遍。
                     cancelDirectorySelectionSession()
@@ -1303,7 +1290,7 @@ struct MacSourcesView: View {
     /// 不能前一个还没关完就开后一个。
     private func requestAddressEdit(for source: MusicSource) {
         pendingAddressEditSource = currentSource(for: source)
-        connectingSource = nil
+        connectingRequest = nil
     }
 
     private func finishConnectionSheet() {
@@ -1350,13 +1337,13 @@ struct MacSourcesView: View {
             scan: { source, mode in
                 if mode == .deep { runDeepScan(currentSource(for: source)) } else { runScan(currentSource(for: source)) }
             },
-            connectionSheet: { source, onEditAddress in
+            connectionSheet: { source, requestReauthorization, onEditAddress in
                 let current = currentSource(for: source)
                 return AnyView(
-                    connectionSheet(for: current, onEditAddress: onEditAddress)
+                    connectionSheet(for: current, requestReauthorization: requestReauthorization, onEditAddress: onEditAddress)
                         .environment(\.directoryRescanAction, directoryRescanAction(for: current))
-                        .frame(minWidth: 880, idealWidth: 940, minHeight: 600, idealHeight: 680)
-                        .onAppear { beginDirectorySelectionSession(for: current) }
+                        .macConnectionSheetFrame(isReauthorization: requestReauthorization)
+                        .onAppear { if !requestReauthorization { beginDirectorySelectionSession(for: current) } }
                 )
             },
             connectionSheetDidClose: { finishDirectorySelectionSession() },
@@ -1405,77 +1392,5 @@ struct MacSourcesView: View {
         sourceStore.update(sourceID, mutate: mutate)
     }
 
-}
-
-/// Delay connector construction until the user's selected account has been checked.
-private struct MacSourceCredentialAccess<Content: View>: View {
-    let source: MusicSource
-    @ViewBuilder var content: () -> Content
-    @Environment(SourceManager.self) private var manager
-    @State private var readyID: String?
-
-    var body: some View {
-        Group {
-            if readyID == source.id { content() }
-            else { ProgressView() }
-        }
-        .task(id: source.id) {
-            guard readyID != source.id, !Task.isCancelled else { return }
-            let recovered = await MacCredentialKeychain.prepareUserConnection(source)
-            guard !Task.isCancelled else { return }
-            if recovered { await manager.refreshConnector(for: source.id, force: true) }
-            readyID = source.id
-        }
-    }
-}
-
-// MARK: - Pill button
-
-/// Small hover-aware text pill matching the design's `pm-mat-btn`. A standalone
-/// view so each pill owns its own hover state.
-private struct MacPillButton: View {
-    let title: LocalizedStringKey
-    let systemImage: String
-    var tint: Color?
-    let action: () -> Void
-
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 10.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(tint ?? PMColor.textMuted)
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background((tint ?? PMColor.text).opacity(isEnabled && hover ? 0.16 : 0.10), in: .rect(cornerRadius: 7))
-            .opacity(isEnabled ? 1 : 0.45)
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .animation(.easeOut(duration: 0.12), value: hover)
-    }
-}
-
-/// 卡片标题旁:这台设备关了这个源的 iCloud 同步。
-private struct MacSourceICloudSyncMark: View {
-    let source: MusicSource
-
-    var body: some View {
-        if MusicSourceCloudSyncPolicy.isEligible(source),
-           !AppServices.shared.sourcesStore.syncsViaICloud(source.id) {
-            Image(systemName: "icloud.slash")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(PMColor.textFaint)
-                .help(Text("source_not_syncing_via_icloud"))
-                .accessibilityLabel(Text("source_not_syncing_via_icloud"))
-        }
-    }
 }
 #endif

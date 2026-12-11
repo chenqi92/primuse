@@ -41,10 +41,62 @@ public enum GuangYaAPIProtocol {
     /// 只要和客户端错开一点就会判超,整库扫描会被 429 打断。
     public static let fileListMinimumInterval: TimeInterval = 0.25
     public static let defaultMinimumInterval: TimeInterval = 0.6
+    public static let fileListMaximumConcurrency = 2
+    public static let defaultMaximumConcurrency = 1
 
     /// 撞到限频后整条闸门冷却这么久。单请求各自退避挡不住限频:并发的其他请求
     /// 仍在按原间隔发,服务端看到的还是超限的流量。
     public static let rateLimitCooldown: TimeInterval = 2.0
+
+    /// 平台按调用方出口 IP 分接口限频:文件列表 5 次/秒/IP,文件详情、视频点播地址、
+    /// 文件下载地址、用户信息等业务接口分别为 2 次/秒/IP。按接口拆桶后,起播阶段
+    /// 连续调用「文件详情 → 点播地址」不会互相挤占槽位,同一接口仍受独立节流与并发约束。
+    public enum QuotaBucket: String, CaseIterable, Sendable {
+        case fileList = "file-list"
+        case fileDetail = "file-detail"
+        case vodURL = "vod-url"
+        case downloadURL = "download-url"
+        case userInfo = "user-info"
+        case business = "business"
+
+        public var minimumInterval: TimeInterval {
+            self == .fileList
+                ? GuangYaAPIProtocol.fileListMinimumInterval
+                : GuangYaAPIProtocol.defaultMinimumInterval
+        }
+
+        public var maximumConcurrentRequests: Int {
+            self == .fileList
+                ? GuangYaAPIProtocol.fileListMaximumConcurrency
+                : GuangYaAPIProtocol.defaultMaximumConcurrency
+        }
+    }
+
+    public static func isGuangYaHost(_ host: String?) -> Bool {
+        guard let normalized = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !normalized.isEmpty else { return false }
+        return normalized == "openapi.guangyapan.com"
+            || normalized == "openapi-account.guangyapan.com"
+            || normalized == "openapi-test.guangyapan.com"
+            || normalized == "openapi-account-test.guangyapan.com"
+    }
+
+    public static func isBusinessAPIHost(_ host: String?) -> Bool {
+        guard let normalized = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+            return false
+        }
+        return normalized == "openapi.guangyapan.com" || normalized == "openapi-test.guangyapan.com"
+    }
+
+    public static func quotaBucket(for url: URL) -> QuotaBucket {
+        let path = url.path
+        if path.hasSuffix(fileListPath) { return .fileList }
+        if path.hasSuffix(fileDetailPath) { return .fileDetail }
+        if path.hasSuffix(vodURLPath) { return .vodURL }
+        if path.hasSuffix(downloadURLPath) { return .downloadURL }
+        if path.hasSuffix(userInfoPath) { return .userInfo }
+        return .business
+    }
 
     /// 单页条数。列表接口 `pageSize` 必填,但文档没有写上限 —— 取一个网盘普遍
     /// 接受的值,并让翻页逻辑容忍服务端把它截短。
@@ -74,6 +126,7 @@ public enum GuangYaAPIProtocol {
         public static let fileDeleted = 149
         public static let vipRequiredForResolution = 164
         public static let fileNotConsumable = 167
+        public static let rateLimited = 429
         public static let notMember = 430
     }
 
@@ -85,6 +138,14 @@ public enum GuangYaAPIProtocol {
     /// HTTP 层的鉴权失败。业务码 116(签名无效)是 HTTP 200,不在此列。
     public static func indicatesInvalidToken(httpStatusCode: Int) -> Bool {
         httpStatusCode == 401
+    }
+
+    public static func indicatesRateLimited(code: Int) -> Bool {
+        code == ResultCode.rateLimited
+    }
+
+    public static func indicatesRateLimited(httpStatusCode: Int) -> Bool {
+        httpStatusCode == 429
     }
 
     // MARK: - 接入方信息
@@ -127,17 +188,20 @@ public enum GuangYaAPIProtocol {
     // MARK: - 设备标识
 
     public static let deviceIdentifierDefaultsKey = "primuse.guangya.deviceID"
+    private static let deviceIdentifierLock = NSLock()
 
-    /// 设备码授权要求一个稳定的 32 位十六进制设备 ID。首次生成后落 UserDefaults,
-    /// 之后每次授权/刷新都用同一个,便于服务端识别同一台设备。
+    /// 设备码授权与 Token 轮询 / 刷新均要求同一设备始终携带相同的 32 位十六进制设备 ID。
+    /// 首次生成后落 UserDefaults,并用锁保证并发首访不会生成两个不同的值。
     public static func deviceIdentifier(defaults: UserDefaults = .standard) -> String {
-        if let stored = defaults.string(forKey: deviceIdentifierDefaultsKey),
-           let normalized = normalizedDeviceIdentifier(stored) {
-            return normalized
+        deviceIdentifierLock.withLock {
+            if let stored = defaults.string(forKey: deviceIdentifierDefaultsKey),
+               let normalized = normalizedDeviceIdentifier(stored) {
+                return normalized
+            }
+            let generated = randomDeviceIdentifier()
+            defaults.set(generated, forKey: deviceIdentifierDefaultsKey)
+            return generated
         }
-        let generated = randomDeviceIdentifier()
-        defaults.set(generated, forKey: deviceIdentifierDefaultsKey)
-        return generated
     }
 
     /// 只接受 32 位小写十六进制;带连字符的 UUID 会被规整掉。
@@ -176,7 +240,8 @@ public enum GuangYaAPIProtocol {
         String(Int64(date.timeIntervalSince1970))
     }
 
-    /// 业务接口的公共头。`traceparent` 传 nil 时自动生成一条,便于服务端追踪问题。
+    /// 业务接口的公共头。同时携带 v1.3 统一的 `x-client-id` 与旧版 `client_id` / `timestamp` / `sign`
+    /// 以保持新旧网关兼容;`traceparent` 传 nil 时自动生成一条,便于服务端追踪问题。
     public static func businessHeaders(
         accessToken: String,
         config: AppConfig,
@@ -186,6 +251,7 @@ public enum GuangYaAPIProtocol {
         let stamp = timestamp(at: date)
         return [
             "Authorization": "Bearer \(accessToken)",
+            "x-client-id": config.clientID,
             "client_id": config.clientID,
             "timestamp": stamp,
             "sign": signature(
@@ -208,15 +274,41 @@ public enum GuangYaAPIProtocol {
 
     // MARK: - 授权请求
 
-    /// 设备码接口的专属头。`x-project-id` 缺失时服务端直接拒绝发码。
-    public static func deviceAuthHeaders(config: AppConfig, deviceID: String) -> [String: String] {
-        [
+    /// 设备码获取与轮询接口请求头。`POST /v1/auth/device/code` 与 `POST /v1/auth/token`
+    /// 均要求携带同一台设备恒定的 `x-device-id`,且 `x-project-id` 缺失时服务端拒绝发码。
+    public static func deviceAuthHeaders(
+        config: AppConfig,
+        deviceID: String,
+        traceparent: String? = nil
+    ) -> [String: String] {
+        tokenHeaders(
+            clientID: config.clientID,
+            projectID: config.projectID,
+            deviceID: deviceID,
+            traceparent: traceparent
+        )
+    }
+
+    /// `POST /v1/auth/token` 的统一请求头(设备码轮询、PKCE 换码与刷新 Token 共用)。
+    /// 开放平台要求轮询与刷新 Token 均携带 `x-device-id`,同一设备始终传同一值。
+    public static func tokenHeaders(
+        clientID: String,
+        projectID: String? = nil,
+        deviceID: String = deviceIdentifier(),
+        traceparent: String? = nil
+    ) -> [String: String] {
+        var headers: [String: String] = [
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "x-client-id": config.clientID,
+            "x-client-id": clientID,
             "x-device-id": deviceID,
-            "x-project-id": config.projectID,
+            "traceparent": traceparent ?? makeTraceparent(),
         ]
+        if let projectID = projectID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !projectID.isEmpty {
+            headers["x-project-id"] = projectID
+        }
+        return headers
     }
 
     public static func deviceCodeBody(config: AppConfig, scope: String = "") -> [String: Any] {
@@ -274,6 +366,27 @@ public enum GuangYaAPIProtocol {
 
     public static func downloadURL(fileID: String) -> URL? {
         url(path: downloadURLPath, queryItems: [URLQueryItem(name: "fileId", value: fileID)])
+    }
+
+    /// 视频点播地址:`GET /openapi/v1/file/get_vod_download_url`。
+    /// `bizID` 取自文件详情 `data.videoResource[].bizId`;暂停恢复或直链过期重试时回传上次的 `requestID`。
+    public static func vodDownloadURL(
+        fileID: String,
+        bizID: String,
+        requestID: String? = nil
+    ) -> URL? {
+        let trimmedFileID = fileID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBizID = bizID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedFileID.isEmpty, !trimmedBizID.isEmpty else { return nil }
+        var items = [
+            URLQueryItem(name: "fileId", value: trimmedFileID),
+            URLQueryItem(name: "bizId", value: trimmedBizID),
+        ]
+        if let requestID = requestID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !requestID.isEmpty {
+            items.append(URLQueryItem(name: "requestId", value: requestID))
+        }
+        return url(path: vodURLPath, queryItems: items)
     }
 
     public static var userInfoURL: URL? {
@@ -355,6 +468,100 @@ public enum GuangYaAPIProtocol {
         public init(url: URL, duration: TimeInterval) {
             self.url = url
             self.duration = duration
+        }
+    }
+
+    /// 文件详情 `data.videoResource[]` 中的单个码率 / 分辨率资源。
+    public struct VideoResource: Sendable, Equatable {
+        public let bizID: String
+        public let bitRate: Int?
+        public let resolutionName: String?
+        public let width: Int?
+        public let height: Int?
+        public let duration: TimeInterval?
+        public let frameRate: Int?
+        public let videoCodec: String?
+        public let audioCodec: String?
+        public let videoType: String?
+        public let isDefaultResolution: Bool
+
+        public init(
+            bizID: String,
+            bitRate: Int?,
+            resolutionName: String?,
+            width: Int? = nil,
+            height: Int? = nil,
+            duration: TimeInterval? = nil,
+            frameRate: Int? = nil,
+            videoCodec: String? = nil,
+            audioCodec: String? = nil,
+            videoType: String? = nil,
+            isDefaultResolution: Bool = false
+        ) {
+            self.bizID = bizID
+            self.bitRate = bitRate
+            self.resolutionName = resolutionName
+            self.width = width
+            self.height = height
+            self.duration = duration
+            self.frameRate = frameRate
+            self.videoCodec = videoCodec
+            self.audioCodec = audioCodec
+            self.videoType = videoType
+            self.isDefaultResolution = isDefaultResolution
+        }
+
+        public var formattedBitRate: String? {
+            guard let bitRate, bitRate > 0 else { return nil }
+            let mbps = Double(bitRate) / 1_000_000.0
+            if mbps >= 1.0 {
+                let text = mbps >= 10 ? String(format: "%.1f", mbps) : String(format: "%.2f", mbps)
+                let cleaned = text.replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
+                return "\(cleaned) Mbps"
+            }
+            return "\(max(1, Int((Double(bitRate) / 1_000.0).rounded()))) kbps"
+        }
+
+        public var displayLabel: String {
+            let resolution = resolutionName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                .nonEmpty
+                ?? height.flatMap { $0 > 0 ? "\($0)P" : nil }
+            let rate = formattedBitRate
+            switch (resolution, rate) {
+            case let (res?, br?): return "\(res) · \(br)"
+            case let (res?, nil): return res
+            case let (nil, br?): return br
+            case (nil, nil): return bizID
+            }
+        }
+    }
+
+    public struct FileDetail: Sendable, Equatable {
+        public let file: FileEntry
+        public let videoResources: [VideoResource]
+
+        public init(file: FileEntry, videoResources: [VideoResource]) {
+            self.file = file
+            self.videoResources = videoResources
+        }
+    }
+
+    public struct VODTicket: Sendable, Equatable {
+        public let url: URL
+        public let duration: TimeInterval
+        public let requestID: String?
+        public let speedupSignature: String?
+
+        public init(
+            url: URL,
+            duration: TimeInterval,
+            requestID: String? = nil,
+            speedupSignature: String? = nil
+        ) {
+            self.url = url
+            self.duration = duration
+            self.requestID = requestID
+            self.speedupSignature = speedupSignature
         }
     }
 
@@ -455,9 +662,42 @@ public enum GuangYaAPIProtocol {
     }
 
     public static func parseFileDetail(_ data: Data) -> FileEntry? {
+        parseFileDetailResponse(data)?.file
+    }
+
+    public static func parseFileDetailResponse(_ data: Data) -> FileDetail? {
         guard let payload = successPayload(data),
-              let info = payload["fileInfo"] as? [String: Any] else { return nil }
-        return parseFileEntry(info)
+              let info = payload["fileInfo"] as? [String: Any],
+              let file = parseFileEntry(info) else { return nil }
+        let rawResources = (payload["videoResource"] as? [[String: Any]]) ?? []
+        let resources = rawResources.compactMap(parseVideoResource)
+        return FileDetail(file: file, videoResources: resources)
+    }
+
+    public static func parseVideoResource(_ item: [String: Any]) -> VideoResource? {
+        guard let bizID = stringValue(item["bizId"]), !bizID.isEmpty else { return nil }
+        let info = (item["info"] as? [String: Any]) ?? [:]
+        let resolution = (info["resolution"] as? [String: Any]) ?? [:]
+        let durationSeconds = intValue(info["duration"]).flatMap { $0 > 0 ? TimeInterval($0) : nil }
+        let bitRate = intValue(info["bitRate"]).flatMap { $0 > 0 ? $0 : nil }
+        let defaultFlag = (info["defaultResolution"] as? Bool)
+            ?? (info["isDefaultResolution"] as? Bool)
+            ?? (item["defaultResolution"] as? Bool)
+            ?? (item["isDefaultResolution"] as? Bool)
+            ?? ((info["defaultResolution"] as? NSNumber)?.boolValue ?? false)
+        return VideoResource(
+            bizID: bizID,
+            bitRate: bitRate,
+            resolutionName: stringValue(info["resolutionName"]),
+            width: intValue(resolution["width"]).flatMap { $0 > 0 ? $0 : nil },
+            height: intValue(resolution["height"]).flatMap { $0 > 0 ? $0 : nil },
+            duration: durationSeconds,
+            frameRate: intValue(info["frameRate"]).flatMap { $0 > 0 ? $0 : nil },
+            videoCodec: stringValue(info["videoCodec"]),
+            audioCodec: stringValue(info["audioCodec"]),
+            videoType: stringValue(info["videoType"]) ?? stringValue(item["videoType"]),
+            isDefaultResolution: defaultFlag
+        )
     }
 
     public static func parseFileEntry(_ item: [String: Any]) -> FileEntry? {
@@ -481,11 +721,21 @@ public enum GuangYaAPIProtocol {
     }
 
     public static func parseDownloadTicket(_ data: Data) -> DownloadTicket? {
+        guard let ticket = parseVODTicket(data) else { return nil }
+        return DownloadTicket(url: ticket.url, duration: ticket.duration)
+    }
+
+    public static func parseVODTicket(_ data: Data) -> VODTicket? {
         guard let payload = successPayload(data),
               let link = stringValue(payload["signedURL"]) ?? stringValue(payload["downloadUrl"]),
               let url = URL(string: link) else { return nil }
         let duration = intValue(payload["urlDuration"]).map(TimeInterval.init) ?? 0
-        return DownloadTicket(url: url, duration: duration)
+        return VODTicket(
+            url: url,
+            duration: duration,
+            requestID: stringValue(payload["requestId"]),
+            speedupSignature: stringValue(payload["speedupSignature"])
+        )
     }
 
     public static func parseUserInfo(_ data: Data) -> UserInfo? {
@@ -533,4 +783,8 @@ public enum GuangYaAPIProtocol {
         if let text = value as? String { return Int64(text) }
         return nil
     }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
 }

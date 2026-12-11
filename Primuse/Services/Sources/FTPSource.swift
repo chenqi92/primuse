@@ -3,7 +3,8 @@ import Foundation
 import PrimuseKit
 
 /// 数据连接没能建立:多半是数据连接方式不对(被动模式下服务器报了连不上的地址、主动模式下
-/// 服务器连不进来)。换数据连接方式才能好,所以不当成网络抖动自动重试,直接告诉用户该改哪里。
+/// 服务器连不进来),也可能只是服务器一时没接上(超时、425)。列目录时换一条新的数据连接再试一次,
+/// 还是不行再报出去,告诉用户该改哪里。
 private struct FTPDataConnectionError: LocalizedError {
     var errorDescription: String? { String(localized: "ftp_data_connection_timeout") }
 }
@@ -40,6 +41,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     private let cacheDirectory: URL
     private let activeRequests = ConnectionScopedOperationRegistry()
     private var connectionGeneration: ConnectionScopedOperationRegistry.Generation?
+    private var verifiedRouteGeneration: UInt64?
     private var fileSizeCache: [String: Int64] = [:]
 
     init(
@@ -70,8 +72,13 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     }
 
     func connect() async throws {
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
         if pool != nil {
-            return
+            guard SourceSessionRouteValidation.needsRevalidation(
+                verifiedGeneration: verifiedRouteGeneration,
+                currentGeneration: routeGeneration
+            ) else { return }
+            invalidateConnectionState()
         }
 
         let pool = FTPSessionPool(configuration: try sessionConfiguration())
@@ -82,6 +89,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         do {
             _ = try await listFiles(at: "/")
             try ensureConnected(generation)
+            verifiedRouteGeneration = routeGeneration
         } catch {
             if connectionGeneration == generation {
                 connectionGeneration = nil
@@ -211,6 +219,7 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         metadataPool = nil
         metadataPoolUnavailable = false
         connectionGeneration = nil
+        verifiedRouteGeneration = nil
         if let disconnectedGeneration {
             _ = activeRequests.close(disconnectedGeneration)
         }
@@ -223,8 +232,9 @@ actor FTPSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         fileSizeCache.removeAll(keepingCapacity: true)
     }
 
-    private nonisolated static func isPermanentDirectoryError(_ error: Error) -> Bool {
-        if error is FTPDataConnectionError { return true }
+    /// 列目录失败了再不再试。数据连接没建起来的(`FTPDataConnectionError`)可以再试一次:出错的那条控制连接
+    /// 断了的话池子换一条新的,没断也会重新建数据连接。登录被拒(530)、路径不在(550)再试也一样。
+    nonisolated static func isPermanentDirectoryError(_ error: Error) -> Bool {
         if let sourceError = error as? SourceError {
             switch sourceError {
             case .authenticationFailed, .credentialUnavailable, .pathNotFound, .fileNotFound:

@@ -112,9 +112,8 @@ private struct NowPlayingCarouselSpectrumStrip: View {
     }
 
     private var hasFeed: Bool {
-        guard !player.isAppleMusicMode, !player.isLiveRadio, player.castingRenderer == nil,
-              !player.audioEngine.isDirectHALActive, let songID = player.currentSong?.id else { return false }
-        return feedUnavailableSongID != songID
+        guard player.castingRenderer == nil else { return false }
+        return player.hasRealtimeVisualizerFeed(unavailableSongID: feedUnavailableSongID)
     }
 
     private var shouldListen: Bool {
@@ -133,17 +132,18 @@ private struct NowPlayingCarouselSpectrumStrip: View {
             releaseLease()
             return
         }
-        guard let engine = player.audioEngine.engineForVisualizer,
-              let tapNode = player.audioEngine.visualizerTapNode,
-              engine.isRunning else {
-            releaseLease()
-            scheduleRetry(allowRetry: allowRetry)
-            return
-        }
-        visualizer.setPacing(ImmersiveFrameRateMode.fps30.spectrumPacing(
+        let pacing = ImmersiveFrameRateMode.fps30.spectrumPacing(
             displayMaximumFramesPerSecond: ImmersiveDisplayRefresh.maximumFramesPerSecond
-        ))
-        if visualizer.acquire(owner: ownerID, engine: engine, on: tapNode) {
+        )
+        if player.attachRealtimeVisualizer(
+            visualizer,
+            owner: ownerID,
+            pacing: pacing,
+            onAssetUnreadable: { songID in
+                releaseLease()
+                feedUnavailableSongID = songID
+            }
+        ) {
             isHoldingLease = true
         } else {
             releaseLease()
@@ -189,7 +189,7 @@ private struct NowPlayingCarouselEqualizerCard: View {
 
     var body: some View {
         let eq = player.equalizerService
-        let isBypassed = player.outputMode(for: player.currentSong) == .highFidelity
+        let isBypassed = player.isEqualizerBypassedByOutput
         NowPlayingCarouselCardContainer(
             card: .equalizer,
             appearance: appearance,
@@ -207,11 +207,17 @@ private struct NowPlayingCarouselEqualizerCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 if isBypassed {
                     NowPlayingCarouselCardNotice(
-                        message: String(localized: "eq_menu_high_fidelity_unavailable"),
-                        actionTitle: "eq_use_effects_output",
+                        message: player.directProcessingBypassTitle ?? String(localized: "eq_high_fidelity_alert_title"),
+                        actionTitle: player.needsHighFidelityDirectDSPOptIn
+                            ? "output_mode_high_fidelity_dsp_optin_action"
+                            : "eq_use_effects_output",
                         appearance: appearance
                     ) {
-                        playbackSettings.outputMode = .effects
+                        if player.needsHighFidelityDirectDSPOptIn {
+                            playbackSettings.confirmHighFidelityDirectDSP()
+                        } else {
+                            playbackSettings.outputMode = .effects
+                        }
                     }
                     .padding(.horizontal, 16)
                 }
@@ -760,6 +766,9 @@ private struct NowPlayingCarouselOutputCard: View {
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.nowPlayingCarouselTapGuard) private var tapGuard
+    /// 普通蓝牙设备画成什么(入耳式、头戴式、音箱),和隔空播放键、底部状态行同一项设置。
+    @AppStorage(PlayerAppearancePreferences.airPlayBluetoothGlyphKey)
+    private var bluetoothGlyphRawValue = EQOutputDevice.BluetoothGlyphPreference.automatic.rawValue
 
     var body: some View {
         NowPlayingCarouselCardContainer(card: .outputAndQuality, appearance: appearance) {
@@ -774,8 +783,9 @@ private struct NowPlayingCarouselOutputCard: View {
     private var outputRow: some View {
         let device = player.equalizerService.currentOutputDevice
         let castingName = player.castingRenderer?.friendlyName
+        let bluetoothPreference = PlayerAppearancePreferences.airPlayBluetoothGlyph(rawValue: bluetoothGlyphRawValue)
         return HStack(spacing: 12) {
-            Image(systemName: castingName != nil ? "hifispeaker.fill" : (device?.playerSymbolName ?? "speaker.wave.2"))
+            Image(systemName: castingName != nil ? "hifispeaker.fill" : (device?.playerSymbolName(bluetoothPreference: bluetoothPreference) ?? "speaker.wave.2"))
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(NowPlayingCarouselPanel.sound.tint)
                 .frame(width: 36, height: 36)

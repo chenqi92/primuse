@@ -36,7 +36,7 @@ struct HomeFoldersSection: View {
     @AppStorage(HomeSectionLayoutConfiguration.storageKey) private var layoutRawValue = ""
 
     private var layout: HomeSectionLayoutConfiguration {
-        HomeSectionLayoutConfiguration.decode(layoutRawValue)
+        HomeConfigurationDecodeCache.sectionLayout(layoutRawValue)
     }
 
     private var cardHeight: CGFloat { cardWidth + 42 }
@@ -392,7 +392,7 @@ private struct HomeFolderRow: View {
             } label: {
                 Label(
                     HomeDiscoveryText.string(collected ? "unpin_folder" : "pin_folder"),
-                    systemImage: collected ? "heart.slash" : "heart"
+                    systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: collected)
                 )
                 .labelStyle(.titleAndIcon)
             }
@@ -457,6 +457,7 @@ private struct HomeFolderRow: View {
 struct HomeFolderBrowser: View {
     /// 系统工具栏竖排到侧边时(iPhone Duo)非 nil:工具栏按钮带上标题,收进系统溢出菜单时看得懂。
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
+    @Environment(\.librarySectionRailActive) private var sectionRailActive
     var nodeID: LibraryFolderNodeID?
     var usesInlineControls = false
     var showsInlineBack = false
@@ -633,7 +634,7 @@ struct HomeFolderBrowser: View {
         #endif
     }
 
-    private var locateCurrentButton: some View {
+    private var locateCurrentButton: LocateCurrentSongButton {
         LocateCurrentSongButton(
             player: player, library: library,
             isEditing: isEditingFolders, titled: verticalBarEdge != nil,
@@ -831,19 +832,23 @@ struct HomeFolderBrowser: View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     locateCurrentButton
                     pinButton(node.id, titled: verticalBarEdge != nil)
-                    Menu {
-                        folderMoreItems(node)
-                    } label: {
+                    Menu { folderMoreItems(node) } label: {
                         PMToolbarItemLabel("a11y_more_actions", systemImage: "ellipsis", titled: verticalBarEdge != nil)
                     }
                     .accessibilityLabel("a11y_more_actions")
                     .accessibilityIdentifier("homeFolder.more")
                 }
+            } else if sectionRailActive, !usesInlineControls, !isEditingFolders,
+                      let target = locateCurrentButton.targetID(player: player, library: library) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { locateCurrentButton.locateClearingFilters(target) } label: { Label("locate_current_song", systemImage: "scope") }
+                        EditButton()
+                    } label: { PMToolbarItemLabel("a11y_more_actions", systemImage: "ellipsis", titled: true) }
+                }
             } else {
                 ToolbarItem(placement: .primaryAction) { locateCurrentButton }
-                if !usesInlineControls {
-                    ToolbarItem(placement: .primaryAction) { EditButton() }
-                }
+                if !usesInlineControls { ToolbarItem(placement: .primaryAction) { EditButton() } }
             }
         }
         #endif
@@ -853,24 +858,15 @@ struct HomeFolderBrowser: View {
     @ViewBuilder
     private func folderMoreItems(_ node: LibraryFolderNode) -> some View {
         PMMenuQuickActions {
-            PMMenuQuickActionButton(shortKey: "play", fullKey: "play", systemImage: "play.fill") {
-                playFolder(node.id, shuffle: false)
-            }
-            .disabled(node.descendantSongCount == 0)
-            PMMenuQuickActionButton(shortKey: "shuffle", fullKey: "shuffle", systemImage: "shuffle") {
-                playFolder(node.id, shuffle: true)
-            }
-            .disabled(node.descendantSongCount == 0)
+            PMMenuQuickActionButton(shortKey: "play", fullKey: "play", systemImage: "play.fill") { playFolder(node.id, shuffle: false) }
+                .disabled(node.descendantSongCount == 0)
+            PMMenuQuickActionButton(shortKey: "shuffle", fullKey: "shuffle", systemImage: "shuffle") { playFolder(node.id, shuffle: true) }
+                .disabled(node.descendantSongCount == 0)
         }
         albumMetadataButton(node)
         cacheMenuButton(node)
         if FolderPlaylistMenuButton.supports(node) {
-            FolderPlaylistMenuButton(
-                node: node,
-                index: model.index,
-                library: library,
-                source: sourcesStore.source(id: node.sourceID)
-            )
+            FolderPlaylistMenuButton(node: node, index: model.index, library: library, source: sourcesStore.source(id: node.sourceID))
         }
         HomeFolderSongOrderSubmenu(order: songOrderBinding)
     }
@@ -901,7 +897,7 @@ struct HomeFolderBrowser: View {
                         .foregroundStyle(PMColor.textMuted)
                         .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
                         .contextMenu {
-                            Button(HomeDiscoveryText.string("unpin_folder"), systemImage: "heart.slash") { togglePin(id) }
+                            Button(HomeDiscoveryText.string("unpin_folder"), systemImage: LikeSymbolStyle.current.slash) { togglePin(id) }
                         }
                 }
             }
@@ -964,7 +960,7 @@ struct HomeFolderBrowser: View {
         }
         .disabled(pins.last == folder.id)
         Button { togglePin(folder.id) } label: {
-            Label(HomeDiscoveryText.string("unpin_folder"), systemImage: "heart.slash")
+            Label(HomeDiscoveryText.string("unpin_folder"), systemImage: LikeSymbolStyle.current.slash)
                 .labelStyle(.titleAndIcon)
         }
     }
@@ -1300,7 +1296,7 @@ struct HomeFolderBrowser: View {
             } label: {
                 Label(
                     HomeDiscoveryText.string(pinned ? "unpin_folder" : "pin_folder"),
-                    systemImage: pinned ? "heart.slash" : "heart"
+                    systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: pinned)
                 )
                 .labelStyle(.titleAndIcon)
             }
@@ -1460,14 +1456,14 @@ struct HomeFolderBrowser: View {
             Button {
                 togglePin(id)
             } label: {
-                PMToolbarItemLabel(verbatim: title, systemImage: pinned ? "heart.fill" : "heart", titled: true)
+                PMToolbarItemLabel(verbatim: title, systemImage: LikeSymbolStyle.current.symbol(isLiked: pinned), titled: true)
             }
             .accessibilityLabel(title)
         } else {
             #if os(macOS)
             // Mac 上跟目录页头那一排的玻璃键一样; 收藏着是开关的淡品牌色底(Mac 的 accentColor 是系统蓝)。
             MacControlIconButton(
-                systemImage: pinned ? "heart.fill" : "heart",
+                systemImage: LikeSymbolStyle.current.symbol(isLiked: pinned),
                 help: Text(verbatim: title),
                 style: pinned ? .selected : .glass
             ) {
@@ -1477,7 +1473,7 @@ struct HomeFolderBrowser: View {
             Button {
                 togglePin(id)
             } label: {
-                Image(systemName: pinned ? "heart.fill" : "heart")
+                Image(systemName: LikeSymbolStyle.current.symbol(isLiked: pinned))
                     .frame(width: 44, height: 44)
                     .foregroundStyle(pinned ? Color.accentColor : Color.secondary)
             }
@@ -2240,7 +2236,7 @@ enum HomeDiscoveryPlayback {
             guard let index = ids.firstIndex(of: selectedID) else { return }
             position = index
         }
-        Task { await player.play(queueIDs: ids, startingAt: position) }
+        Task { await player.play(queueIDs: ids, startingAt: position, startsAtChosenSong: selectedID != nil) }
     }
 
     /// Every song under a folder. Shuffling needs no order at all; playing in

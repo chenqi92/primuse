@@ -175,7 +175,7 @@ actor SimilarTracksService {
     }
 
     /// `track.getSimilar`,带缓存;没有结果时换成相似艺人(歌名留空)。
-    /// Last.fm 没收录的歌 (error 6) 等失败照旧退回按艺人找; 限流和取消不退,
+    /// Last.fm 没收录的歌 (error 6) 等失败照旧退回按艺人找; 限流、取消和 key 要 Pro 时不退,
     /// 免得冷却中再花一次额度。两步都成功才进缓存,失败或取消的查询不进缓存。
     private func similarTracks(for seed: NormalizedSeed) async throws -> [LastFmSimilarAPI.SimilarTrack] {
         if let cached = cache[seed.key], Date().timeIntervalSince(cached.fetchedAt) < Self.ttl {
@@ -230,7 +230,7 @@ actor SimilarTracksService {
             response = failure
         case let similarError as LastFmSimilarAPI.SimilarError:
             switch similarError {
-            case .missingAPIKey: return false
+            case .missingAPIKey, .proRequired: return false
             case .api(_, _, let failure): response = failure
             case .decode: return true
             }

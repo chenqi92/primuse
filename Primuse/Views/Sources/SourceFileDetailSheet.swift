@@ -290,9 +290,9 @@ struct SourceFileDetailSheet: View {
 
     private func play() {
         guard let song = displayedSong else { return }
-        let queue = folderQueue.isEmpty ? [song] : folderQueue
-        let start = queue.firstIndex { $0.id == song.id } ?? 0
-        Task { await player.play(queue: queue, startingAt: start) }
+        let start = folderQueue.firstIndex { $0.id == song.id }
+        let queue = start == nil ? [song] : folderQueue
+        Task { await player.play(queue: queue, startingAt: start ?? 0, startsAtChosenSong: true) }
     }
 
     private func requestRename() {

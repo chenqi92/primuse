@@ -10,11 +10,13 @@ struct TVSourcesView: View {
         case recycleBin
         case receive
         case metadata
+        case palveniConnect
     }
 
     @Environment(TVStore.self) private var store
     @State private var pendingDelete: TVSource?
     @State private var credentialEditor: TVSource?
+    @State private var signInAgainSource: MusicSource?    // 网盘源重新登录
     @State private var hiddenPlaylistSource: TVSource?
     /// 「从本机移除」的恢复页:只在这个源确实有记录时才能从长按菜单打开。
     @State private var localRemovalsSource: TVSource?
@@ -28,9 +30,11 @@ struct TVSourcesView: View {
     @State private var pendingSourceForm: TVSourceForm?
     @State private var pendingScanAfterSave: MusicSource?
     @State private var rereadSource: MusicSource?
-    @State private var recycleBin = false           // 回收站
+    @State private var recycleBin = false           // 最近删除(以前叫回收站)
     @State private var showTransfer = false
     @State private var showsMetadata = false
+    @State private var showsPalveniConnect = false
+    @Environment(MusicIntelligenceService.self) private var intelligence
     @State private var otpSource: TVSource?         // 两步验证(OTP)输入
     @State private var scanSource: MusicSource?     // 选目录 + 扫描流程
     @State private var incrementalScanSource: MusicSource?
@@ -48,6 +52,7 @@ struct TVSourcesView: View {
         [
             pendingDelete != nil,
             credentialEditor != nil,
+            signInAgainSource != nil,
             hiddenPlaylistSource != nil,
             localRemovalsSource != nil,
             testResult != nil,
@@ -58,6 +63,7 @@ struct TVSourcesView: View {
             recycleBin,
             showTransfer,
             showsMetadata,
+            showsPalveniConnect,
             otpSource != nil,
             scanSource != nil,
             incrementalScanSource != nil,
@@ -114,6 +120,9 @@ struct TVSourcesView: View {
                                                     !TVSourceScanner.serverCatalogTypes.contains($0.type)
                                                         && !$0.usesGoogleDrivePickedFiles
                                                 } ?? false,
+                                                canSignInAgain: store.source(id: s.id).map {
+                                                    TVCloudSignInAgainView.isOffered(for: $0.type)
+                                                } ?? false,
                                                 hiddenPlaylistCount: store.library.hiddenMirrorPlaylists(forSourceID: s.id).count,
                                                 localRemovalCount: localRemovalCounts[s.id] ?? 0,
                                                 catalogRemovalMode: store.supportsCatalogRemovalModeChoice(sourceID: s.id)
@@ -140,6 +149,7 @@ struct TVSourcesView: View {
                                                 },
                                                 onDelete: { pendingDelete = s },
                                                 onEnterCredential: { credentialEditor = s },
+                                                onSignInAgain: { signInAgainSource = store.source(id: s.id) },
                                                 onTestConnection: { runTest(s) },
                                                 onEdit: {
                                                     if let src = store.source(id: s.id) {
@@ -170,71 +180,32 @@ struct TVSourcesView: View {
                 .focusSection()
 
                 // 右侧操作栏撑满高度,从左列任意一行往右都能到达(焦点区 frame 满高)。
-                // 扫码说明按语言可能比一屏高,整栏可以滚动,说明文字不再被截成省略号;
+                // 1080p 下第一屏要看得到「在 Apple TV 上添加」和扫码直传的二维码:远程访问只占两行,
+                // 不常用的接收文件、重读标签和回收站排在二维码下面。长语言放不下时整栏可以滚动。
                 // 内边距留给按钮聚焦时放大的那一圈。
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        Text(PMString("ext.tv.sources.addSource"))
-                            .tvFont(.caption, weight: .medium).foregroundStyle(TVColor.textMuted)
+                    VStack(alignment: .leading, spacing: 16) {
+                        Button { showsPalveniConnect = true } label: {
+                            TVPalveniConnectSourcesLabel(isFocused: focusedPrimaryAction == .palveniConnect)
+                        }
+                        .buttonStyle(TVBareButtonStyle()).focused($focusedPrimaryAction, equals: .palveniConnect)
+                        .focusEffectDisabled().accessibilityIdentifier("tv.sources.palveniConnect")
+                        primaryActionButton(.addSource, title: PMString("ext.tv.sources.addOnTV"),
+                                            systemImage: "plus.circle.fill") { typePicker = true }
+                            .accessibilityHint(PMString("ext.tv.sources.chooseTypeBody"))
+                            .accessibilityIdentifier("tv.sources.addOnTV")
                         TVSourcesInfoCard()
+                        primaryActionButton(.receive, title: TVTransferText.string("receive"),
+                                            systemImage: "arrow.down.circle") { showTransfer = true }
+                            .accessibilityIdentifier("tv.sources.receive")
                         // 直接对全部可扫描的源重读,不再先让用户挑源;单个源重读在该源的长按菜单里。
                         // 重读进度每首都在变,放进独立子视图,不让它带着整页(连同源列表)重绘。
                         TVSourcesRereadAllButton(action: toggleRereadAllTags)
-                        .focused($focusedPrimaryAction, equals: .metadata)
-                        .accessibilityIdentifier("tv.sources.metadata")
-                        Button { showTransfer = true } label: {
-                            Label(TVTransferText.string("receive"), systemImage: "arrow.down.circle")
-                                .tvFont(.meta, weight: .semibold)
-                                .foregroundStyle(focusedPrimaryAction == .receive ? TVColor.onBrand : TVColor.text)
-                                .padding(.horizontal, 24).padding(.vertical, 16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(focusedPrimaryAction == .receive ? TVColor.brand : TVColor.surface,
-                                            in: RoundedRectangle(cornerRadius: 16))
-                                .tvFocusRing(focusedPrimaryAction == .receive, radius: 16, accent: TVColor.brand, scale: 1.02, lift: 0)
-                        }
-                        .buttonStyle(TVBareButtonStyle()).focused($focusedPrimaryAction, equals: .receive)
-                        .focusEffectDisabled().accessibilityIdentifier("tv.sources.receive")
-                        Button { typePicker = true } label: {
-                            Label(PMString("ext.tv.sources.addOnTV"), systemImage: "plus.circle.fill")
-                                .tvFont(.meta, weight: .semibold)
-                                .foregroundStyle(focusedPrimaryAction == .addSource ? TVColor.onBrand : TVColor.text)
-                                .padding(.horizontal, 24).padding(.vertical, 16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(focusedPrimaryAction == .addSource ? TVColor.brand : TVColor.surface,
-                                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .tvFocusRing(
-                                    focusedPrimaryAction == .addSource,
-                                    radius: 16,
-                                    accent: TVColor.brand,
-                                    scale: 1.02,
-                                    lift: 0
-                                )
-                        }
-                        .buttonStyle(TVBareButtonStyle())
-                        .focused($focusedPrimaryAction, equals: .addSource)
-                        .focusEffectDisabled()
-                        .accessibilityLabel(PMString("ext.tv.sources.addOnTV"))
-                        .accessibilityHint(PMString("ext.tv.sources.chooseTypeBody"))
-                        .accessibilityIdentifier("tv.sources.addOnTV")
-
-                        Button { recycleBin = true } label: {
-                            Label(PMString("ext.tv.sources.recycleBin"), systemImage: "trash.circle")
-                                .tvFont(.meta, weight: .semibold).foregroundStyle(TVColor.text)
-                                .padding(.horizontal, 24).padding(.vertical, 16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(focusedPrimaryAction == .recycleBin ? TVColor.surfaceStrong : TVColor.surfaceSubtle,
-                                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .tvFocusRing(
-                                    focusedPrimaryAction == .recycleBin,
-                                    radius: 16,
-                                    scale: 1.02,
-                                    lift: 0
-                                )
-                        }
-                        .buttonStyle(TVBareButtonStyle())
-                        .focused($focusedPrimaryAction, equals: .recycleBin)
-                        .focusEffectDisabled()
-                        .accessibilityIdentifier("tv.sources.recycleBin")
+                            .focused($focusedPrimaryAction, equals: .metadata)
+                            .accessibilityIdentifier("tv.sources.metadata")
+                        primaryActionButton(.recycleBin, title: PMString("ext.tv.sources.recycleBin"),
+                                            systemImage: "trash.circle") { recycleBin = true }
+                            .accessibilityIdentifier("tv.sources.recycleBin")
                     }
                     .padding(.horizontal, 10)
                     .padding(.top, 6)
@@ -298,9 +269,15 @@ struct TVSourcesView: View {
         .tvFullScreenCover(isPresented: $showsMetadata, onDismiss: restorePrimaryFocus) {
             TVMetadataMaintenanceView().environment(store)
         }
+        .tvFullScreenCover(isPresented: $showsPalveniConnect, onDismiss: restorePrimaryFocus) {
+            TVPalveniConnectSettingsView().environment(intelligence)
+        }
         // 不用 .sheet:tvOS 的 sheet 自带一层系统卡片底,和弹框自己的面板叠成双层背景。
         .tvFullScreenCover(item: $credentialEditor, onDismiss: restorePrimaryFocus) { src in
             TVCredentialEditorView(source: src).environment(store)
+        }
+        .tvFullScreenCover(item: $signInAgainSource, onDismiss: restorePrimaryFocus) { source in
+            TVCloudSignInAgainView(source: source).environment(store)
         }
         .tvFullScreenCover(item: $hiddenPlaylistSource, onDismiss: restorePrimaryFocus) { source in
             TVHiddenSourcePlaylistsView(source: source).environment(store)
@@ -429,6 +406,26 @@ struct TVSourcesView: View {
         }
     }
 
+    /// 右栏的一颗操作按钮,聚焦时整颗换成主题色。
+    private func primaryActionButton(
+        _ action: PrimaryAction, title: String, systemImage: String, perform: @escaping () -> Void
+    ) -> some View {
+        let focused = focusedPrimaryAction == action
+        return Button(action: perform) {
+            Label(title, systemImage: systemImage)
+                .tvFont(.meta, weight: .semibold)
+                .foregroundStyle(focused ? TVColor.onBrand : TVColor.text)
+                .padding(.horizontal, 24).padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(focused ? TVColor.brand : TVColor.surface,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .tvFocusRing(focused, radius: 16, accent: TVColor.brand, scale: 1.02, lift: 0)
+        }
+        .buttonStyle(TVBareButtonStyle())
+        .focused($focusedPrimaryAction, equals: action)
+        .focusEffectDisabled()
+    }
+
     #if DEBUG
     private func openDebugScreenIfNeeded() async {
         switch TVDebugLaunch.screen {
@@ -441,11 +438,13 @@ struct TVSourcesView: View {
             sourceForm = TVSourceForm(editing: nil, type: type)
         case "recycleBin":
             recycleBin = true
+        case "palveniConnect":
+            showsPalveniConnect = true
         case "googleDriveAccessChange":
             showsGoogleDriveAccessChange = true
         case "cloudCompanionAuth":
             debugCompanionAuthSource = MusicSource(name: "Google Drive", type: .googleDrive)
-        case "credentials", "otp", "scan", "localRemovals":
+        case "credentials", "otp", "scan", "localRemovals", "signInAgain":
             // 本机移除的排除表随曲库一起载入,要等它到了才知道哪个源有记录。
             let needsRemovals = TVDebugLaunch.screen == "localRemovals"
             var tries = 0
@@ -458,6 +457,9 @@ struct TVSourcesView: View {
             let sources = store.sources
             switch TVDebugLaunch.screen {
             case "credentials": credentialEditor = sources.first(where: \.canEnterCredential)
+            case "signInAgain":
+                signInAgainSource = sources.lazy.compactMap { store.source(id: $0.id) }
+                    .first { TVCloudSignInAgainView.isOffered(for: $0.type) }
             case "otp": otpSource = sources.first(where: \.supports2FA)
             case "scan":
                 if let source = sources.first(where: \.canScan) {
@@ -636,15 +638,16 @@ private struct TVTestResult: Identifiable {
 private struct TVSourcesInfoCard: View {
     @Environment(TVStore.self) private var store
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Image(systemName: "qrcode").font(.system(size: 28)).foregroundStyle(TVColor.brand)
                 Text(PMString("ext.tv.sources.scanTitle")).tvFont(.rowTitle, weight: .bold).foregroundStyle(TVColor.text)
             }
             // 二维码旁边只放确认码 / 传输进度,两段说明在下面占满整张卡片的宽度:
             // 挤在二维码旁边的窄列里时,长一点的语言放不下就被截掉了。
+            // 二维码在 1080p 电视上 170pt 已足够手机隔着几米对准;缩一点让整张卡片和「添加」按钮一起留在第一屏。
             HStack(alignment: .top, spacing: 22) {
-                TVQRCode(content: store.pairingQRContent, size: 190)
+                TVQRCode(content: store.pairingQRContent, size: 170)
                 VStack(alignment: .leading, spacing: 12) {
                     if let transfer = store.pairingTransfer {
                         TVPairingTransferStatusView(status: transfer, settings: store.pairingSettingsCategories)
@@ -671,7 +674,7 @@ private struct TVSourcesInfoCard: View {
                 .tvFont(.meta).foregroundStyle(TVColor.textGhost).lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(28).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(24).frame(maxWidth: .infinity, alignment: .leading)
         .background(TVColor.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .onAppear { store.startPairingServer() }
         .onDisappear { store.stopPairingServer() }
@@ -784,6 +787,7 @@ private extension LANSettingsCategory {
         case .playerEffect: return PMString("ext.tv.settings.immersive")
         case .playerBackdrop: return String(localized: "player_backdrop_title")
         case .scrobble: return String(localized: "scrobble_title")
+        case .ambientRules: return String(localized: "ambient_rules_title")
         }
     }
 }
@@ -793,6 +797,7 @@ private struct TVSourceRow: View {
     var testing: Bool = false
     var canEdit = false
     var canIncrementalScan = false
+    var canSignInAgain = false
     var hiddenPlaylistCount = 0
     var localRemovalCount = 0                // 这台 Apple TV 上「从本机移除」的歌数
     var catalogRemovalMode: ServerCatalogRemovalMode?   // 「服务端删掉的歌」;nil 表示这个源不给选
@@ -801,6 +806,7 @@ private struct TVSourceRow: View {
     var onToggle: () -> Void = {}            // 长按菜单:启用 / 停用切换
     var onDelete: () -> Void = {}            // 长按菜单:从 Apple TV 移除
     var onEnterCredential: () -> Void = {}   // 长按菜单:输入登录凭据
+    var onSignInAgain: () -> Void = {}       // 长按菜单:网盘重新登录(这台电视自己的一条令牌链)
     var onTestConnection: () -> Void = {}    // 长按菜单:测试连接
     var onEdit: () -> Void = {}              // 长按菜单:编辑连接参数
     var onScan: () -> Void = {}              // 长按菜单:选目录 + 扫描(SMB)
@@ -814,12 +820,10 @@ private struct TVSourceRow: View {
         // 不缩放:全宽行缩放会溢出 ScrollView 横向裁切,导致描边左右被裁(只剩上下)。
         TVFocusButton(radius: TVRadius.card, scale: 1.0, lift: 0, action: onSelect) { focused in
             HStack(spacing: 18) {
-                // 与手机端一致:用音乐源类型对应的 SF Symbol(非渐变 + 首字母)。
-                Image(systemName: source.iconName)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 46, height: 46)
-                    .background(source.color, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                // 与手机端一致:有厂商图标画真实图标,协议类画音乐源类型对应的 SF Symbol。
+                TVSourceTypeIcon(type: MusicSourceType(rawValue: source.type), symbol: source.iconName,
+                                 size: 46, glyphSize: 22, cornerRadius: 10, fill: source.color,
+                                 isEnabled: source.status != .disabled)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(source.name).tvFont(.rowTitle)
                         .foregroundStyle(TVColor.text).lineLimit(1)
@@ -915,6 +919,11 @@ private struct TVSourceRow: View {
                     Label(PMString("ext.tv.sources.enterCredentials"), systemImage: "key")
                 }
             }
+            if canSignInAgain {
+                Button { onSignInAgain() } label: {
+                    Label(PMString("ext.tv.sources.signInAgain"), systemImage: "person.badge.key")
+                }
+            }
             if source.canScan {
                 if canIncrementalScan {
                     Button { onIncrementalScan() } label: {
@@ -930,17 +939,11 @@ private struct TVSourceRow: View {
             }
             if let catalogRemovalMode {
                 Button(action: onChooseCatalogRemovalMode) {
-                    Label(
-                        String(
-                            format: String(localized: "tv_catalog_prune_mode_menu_format"),
-                            catalogRemovalMode == .immediate
-                                ? String(localized: "catalog_prune_mode_immediate")
-                                : String(localized: "catalog_prune_mode_confirm")
-                        ),
-                        systemImage: "trash.slash"
-                    )
+                    let modeTitle = String(localized: catalogRemovalMode == .immediate ? "catalog_prune_mode_immediate" : "catalog_prune_mode_confirm")
+                    Label(String(format: String(localized: "tv_catalog_prune_mode_menu_format"), modeTitle), systemImage: "trash.slash")
                 }
             }
+            TVSourceServerSearchMenuItem(sourceID: source.id, rawSourceType: source.type)
             if hiddenPlaylistCount > 0 {
                 Button(action: onShowHiddenPlaylists) {
                     Label("hidden_source_playlists", systemImage: "eye.slash")
@@ -1112,28 +1115,35 @@ private struct TVLocalRemovalsView: View {
     var body: some View {
         // 只数个数,排除表本身是被观察的:扫描发现同一路径换了新文件时会撤掉记录,据此重算分组。
         let ledgerCount = store.library.locallyRemovedCount(forSourceID: source.id)
-        ZStack {
-            TVAmbientBackdrop(tint: source.color, tint2: TVColor.brandSecondary, strength: 0.4)
-            TVColor.bg.opacity(0.5).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 24) {
-                header
-                Rectangle().fill(TVColor.divider).frame(height: 1)
-                if items.isEmpty {
-                    if hasLoaded {
-                        Text("local_removals_empty")
-                            .tvFont(.rowTitle)
-                            .foregroundStyle(TVColor.textMuted)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-                } else {
-                    list
-                }
+        TVRecoveryPanel(
+            tint: source.color,
+            title: String(localized: "local_removals_title"),
+            subtitle: "\(source.name) · \(String(format: String(localized: "local_removals_source_row_format"), loadedCount))",
+            explanation: String(localized: "tv_local_removals_explanation")
+        ) {
+            TVPillButton(
+                title: String(localized: "local_removals_restore_all"),
+                systemImage: "arrow.uturn.backward.circle.fill",
+                style: .solid,
+                focusBinding: $focusedID,
+                focusID: Self.restoreAllFocusID
+            ) { confirmsRestoreAll = true }
+            .disabled(loadedCount == 0)
+            TVPillButton(
+                title: String(localized: "done"),
+                systemImage: "xmark",
+                focusBinding: $focusedID,
+                focusID: Self.doneFocusID
+            ) { dismiss() }
+        } content: {
+            if !items.isEmpty {
+                list
+            } else if hasLoaded {
+                TVRecoveryEmptyState(
+                    icon: "arrow.uturn.backward.circle",
+                    title: String(localized: "local_removals_empty")
+                )
             }
-            .padding(44)
-            .frame(width: 1640, height: 900)
-            .tvPanel(radius: 26)
         }
         .onChange(of: ledgerCount, initial: true) { _, count in
             guard !hasLoaded || count != loadedCount else { return }
@@ -1161,45 +1171,6 @@ private struct TVLocalRemovalsView: View {
             Button("done", role: .cancel) {}
         } message: {
             Text(PMString("ext.tv.persistence.failed"))
-        }
-        .onExitCommand { dismiss() }
-    }
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: 32) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("local_removals_title")
-                    .tvFont(size: 36, weight: .bold, relativeTo: .title2)
-                    .foregroundStyle(TVColor.text)
-                Text(verbatim: "\(source.name) · \(String(format: String(localized: "local_removals_source_row_format"), loadedCount))")
-                    .tvFont(.caption, weight: .semibold)
-                    .foregroundStyle(TVColor.textMuted)
-                    .lineLimit(1)
-                Text("tv_local_removals_explanation")
-                    .tvFont(.caption)
-                    .foregroundStyle(TVColor.textFaint)
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 16) {
-                TVPillButton(
-                    title: String(localized: "local_removals_restore_all"),
-                    systemImage: "arrow.uturn.backward.circle.fill",
-                    style: .solid,
-                    focusBinding: $focusedID,
-                    focusID: Self.restoreAllFocusID
-                ) { confirmsRestoreAll = true }
-                .disabled(loadedCount == 0)
-                TVPillButton(
-                    title: String(localized: "done"),
-                    systemImage: "xmark",
-                    focusBinding: $focusedID,
-                    focusID: Self.doneFocusID
-                ) { dismiss() }
-            }
-            .fixedSize()
-            .focusSection()
         }
     }
 
@@ -1255,35 +1226,23 @@ private struct TVLocalRemovalsView: View {
         .padding(.horizontal, 6)
     }
 
-    /// 整行是一颗按钮(不缩放,全宽行缩放会被 ScrollView 横向裁掉描边);右侧「恢复」常驻,只按焦点换色。
     private func songRow(_ row: TVLocalRemovalSongRow, focusID: String) -> some View {
         TVFocusButton(
             radius: TVRadius.card, scale: 1, lift: 0,
             action: { restore([row.songID], from: focusID) },
             focusBinding: $focusedID, focusID: focusID
         ) { focused in
-            HStack(spacing: 20) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        TVSongOrdinal(number: row.ordinal, largestNumber: loadedCount)
-                        Text(verbatim: row.title)
-                            .tvFont(.rowTitle)
-                            .foregroundStyle(TVColor.text)
-                            .lineLimit(1)
-                    }
-                    Text(verbatim: row.detail)
-                        .tvFont(.caption)
-                        .foregroundStyle(TVColor.textFaint)
+            TVRecoveryRowLabel(detail: row.detail, actionTitle: String(localized: "restore"), focused: focused) {
+                EmptyView()
+            } title: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    TVSongOrdinal(number: row.ordinal, largestNumber: loadedCount)
+                    Text(verbatim: row.title)
+                        .tvFont(.rowTitle)
+                        .foregroundStyle(TVColor.text)
                         .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Label("restore", systemImage: "arrow.uturn.backward")
-                    .tvFont(.caption, weight: .semibold)
-                    .foregroundStyle(focused ? TVColor.ok : TVColor.textFaint)
-                    .fixedSize()
             }
-            .padding(.horizontal, 22).padding(.vertical, 14)
-            .background(focused ? TVColor.surfaceStrong : TVColor.surfaceSubtle)
         }
     }
 
@@ -1522,10 +1481,8 @@ private struct TVCredentialEditorView: View {
 
     private var header: some View {
         HStack(spacing: 16) {
-            Image(systemName: source.iconName)
-                .font(.system(size: 26, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 60, height: 60)
-                .background(source.color, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            TVSourceTypeIcon(type: MusicSourceType(rawValue: source.type), symbol: source.iconName,
+                             size: 60, glyphSize: 26, cornerRadius: 14, fill: source.color)
             VStack(alignment: .leading, spacing: 4) {
                 Text(PMString("ext.tv.sources.enterCredentials")).tvFont(size: 40, weight: .bold, relativeTo: .title2).foregroundStyle(TVColor.text)
                 Text("\(source.name) · \(MusicSourceType(rawValue: source.type)?.displayName ?? source.type.uppercased())")

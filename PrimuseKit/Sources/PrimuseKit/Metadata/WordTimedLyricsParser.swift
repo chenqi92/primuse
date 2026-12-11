@@ -154,6 +154,11 @@ public enum WordTimedLyricsParser {
             }
             return lhs.element.timestamp < rhs.element.timestamp
         }.map(\.element)
+        if lines.allSatisfy({ $0.manualTranslation == nil && $0.alternateManualTranslations.isEmpty }) {
+            lines = LyricBilingualPairingPolicy.pair(
+                LyricWordTimedReadingPolicy.removingPlaceholderRows(from: lines)
+            )
+        }
         if let offset = LyricDocumentOffsetPolicy.offsetSeconds(in: metadataLines) {
             lines = LyricDocumentOffsetPolicy.applying(offset: offset, to: lines)
             metadataLines = LyricDocumentOffsetPolicy.removingOffsetTag(from: metadataLines)

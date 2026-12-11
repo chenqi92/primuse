@@ -166,18 +166,22 @@ extension MusicLibrary {
 
     // MARK: 停用源藏起的歌单
 
-    /// `playlists` 的筛法;停用源藏起的那些由调用方给。
+    /// 自动隐藏只影响显示；保留歌单和完整成员，重新启用源时即可恢复。
+    /// 「不喜欢」「随机时连播」这几份歌单只是记录，不进歌单列表（见 `recordPlaylistIDs`）。
+    /// 后台读者用 `playlistsOffTheMain()`。
+    var playlists: [Playlist] {
+        listedPlaylists(hidingBySource: playlistIDsHiddenByDisabledSources())
+    }
+
+    /// `playlists` 的筛法;停用源藏起的那些由调用方给。歌单、藏起的镜像与这几个条件都没变时给上一次筛好的
+    /// (`PlaylistListingMemo`):资料库首页一次重画要问十几遍。每次都读一遍这几个属性,观察登记照旧。
     func listedPlaylists(hidingBySource hiddenBySource: Set<String>) -> [Playlist] {
-        let hidesAppleMusicMirrors = !appleMusicLibrarySyncEnabled
-            || !appleMusicSourceInstalled
-        return allPlaylists.filter { playlist in
-            guard !playlist.isDeleted else { return false }
-            guard !Self.recordPlaylistIDs.contains(playlist.id) else { return false }
-            guard !isMirrorPlaylistSuppressed(playlist.id) else { return false }
-            guard !hiddenBySource.contains(playlist.id) else { return false }
-            return !hidesAppleMusicMirrors
-                || !AppleMusicLibraryIdentity.isMirrorPlaylist(playlist.id)
-        }
+        let filter = PlaylistListingFilter(
+            hiddenBySource: hiddenBySource,
+            hidesAppleMusicMirrors: !appleMusicLibrarySyncEnabled || !appleMusicSourceInstalled,
+            excludedIDs: Self.recordPlaylistIDs
+        )
+        return playlistListingMemo.listed(allPlaylists, suppressions: mirrorPlaylistSuppressions, filter: filter)
     }
 
     /// 同 `playlists`,停用源藏起哪些歌单要读目录时在全局队列上读。nil:任务被取消。

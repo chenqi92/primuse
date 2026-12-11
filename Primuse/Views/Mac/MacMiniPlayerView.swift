@@ -926,7 +926,7 @@ private struct MacMiniQueueList: View {
             }
             .scrollIndicators(.hidden)
             // 每次切到队列都停在正在播放这一段(保持时停在中间);开着时切歌不去抢正在看的位置,换排法时再定一次。
-            .onAppear { if revealsCurrent { reveal(proxy, order: order) } }
+            .revealsCurrentQueueEntryOnAppear(revealsCurrent) { reveal(proxy, order: order) }
             .onChange(of: order) { _, newOrder in reveal(proxy, order: newOrder) }
         }
     }

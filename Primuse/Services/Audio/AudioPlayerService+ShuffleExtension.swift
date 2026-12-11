@@ -224,12 +224,14 @@ extension AudioPlayerService {
         guard shuffledIndices.indices.contains(anchor), anchor + 1 < shuffledIndices.count else { return }
         let protectedEnd = ShuffleSessionFeedbackRegistry.protectedUpcomingPrefixEnd(after: anchor, for: self)
         guard protectedEnd + 1 < shuffledIndices.count else { return }
-        let updated = smartShuffleArrangeIndices(
+        let arranged = smartShuffleArrangeIndices(
             shuffledIndices,
             linkGraph: shuffleLinkGraph(),
             preservingLeadingCount: protectedEnd,
             feedback: feedback
         )
+        // 重排可能把存下的过渡拆开(#519),再接一遍。
+        let updated = chainingSavedTransitions(arranged, preservingLeadingCount: protectedEnd, previousContext: nil)
         if updated != shuffledIndices {
             let immediateNextChanged = updated[anchor + 1] != shuffledIndices[anchor + 1]
             shuffledIndices = updated
@@ -277,7 +279,7 @@ extension AudioPlayerService {
             ordered = songs
         }
         guard playbackSettings.shufflePreference != .uniform else { return ordered }
-        return smartShuffleArrange(ordered, linkGraph: graph)
+        return chainingSavedTransitions(smartShuffleArrange(ordered, linkGraph: graph))
     }
 
     /// 队列里这一段位置按抽歌偏好排成的随机顺序; 完全随机(`.uniform`)保持纯均匀 `shuffled()`,
@@ -317,13 +319,15 @@ extension AudioPlayerService {
             }
         }
         guard playbackSettings.shufflePreference != .uniform else { return rawOrder }
-        return smartShuffleArrangeIndices(
+        let arranged = smartShuffleArrangeIndices(
             rawOrder,
             linkGraph: graph,
             preservingLeadingCount: lead != nil ? 1 : 0,
             previousContext: previousContext,
             feedback: currentShuffleSessionFeedback()
         )
+        // 存下的过渡(#519):放到存过过渡的歌,把它接的那首排在后面。
+        return chainingSavedTransitions(arranged, preservingLeadingCount: lead != nil ? 1 : 0, previousContext: previousContext)
     }
 
     /// 把续进来的那一段接到队列末尾, 只让这些新歌组成下一轮随机(`extendExhaustedShuffleFromLibrary` 与目录那条路共用)。

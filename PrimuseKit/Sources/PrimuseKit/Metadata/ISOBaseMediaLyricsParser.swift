@@ -66,9 +66,13 @@ public enum ISOBaseMediaLyricsParser {
                     for item in atoms(in: data, range: list.payload) {
                         if item.type == AtomType.freeform,
                            let name = freeformName(in: data, item: item),
-                           let value = decodedItem(in: data, item: item),
-                           let releaseType = EmbeddedTagMetadataParser.metadata(fromTagValues: [name: [value]]).releaseType {
-                            result.releaseType = [result.releaseType, releaseType].compactMap { $0 }.joined(separator: "; ")
+                           let value = decodedItem(in: data, item: item) {
+                            let tags = EmbeddedTagMetadataParser.metadata(fromTagValues: [name: [value]])
+                            if let releaseType = tags.releaseType {
+                                result.releaseType = [result.releaseType, releaseType].compactMap { $0 }.joined(separator: "; ")
+                            }
+                            // `----:com.apple.iTunes:ALBUMVERSION` 一类;先出现的为准。
+                            if result.albumVersion == nil, let version = tags.albumVersion { result.albumVersion = version }
                         } else if item.type == 0x63707274 {
                             result.copyright = result.copyright ?? decodedItem(in: data, item: item)
                         } else if item.type == 0x72746E67 {

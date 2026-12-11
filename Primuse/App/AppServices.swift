@@ -168,38 +168,6 @@ final class ServerCatalogAutoRefreshCoordinator {
 }
 
 extension ServerCatalogAutoRefreshCoordinator {
-    private struct SourceMarker: Codable, Sendable {
-        var identityFingerprint: String
-        var lastAppliedServerScanAt: Date?
-        var itemCount: Int64?
-        var lastCheckedAt: Date
-        /// Content fingerprint for servers that keep no scan clock.
-        var contentRevision: String?
-        /// Where the next "saved since" count starts, on the server's clock
-        /// when the server told us its time.
-        var changeWindowStart: Date?
-    }
-
-    private struct PersistedState: Codable, Sendable {
-        var disabledSourceIDs: Set<String> = []
-        var optedInSourceIDs: Set<String>?
-        var lastFileRefreshAttemptAt: [String: Date]?
-        var fileRefreshIntervalHours: [String: Int]?
-        var lastProbeStartedAt: [String: Date]?
-        var serverScanOnLaunchSourceIDs: Set<String>?
-        var markers: [String: SourceMarker] = [:]
-        /// 「服务端删掉的歌」选了「立即移除」的源。可选：旧版本存下的没有这个键。
-        var immediateCatalogRemovalSourceIDs: Set<String>?
-    }
-
-    private struct PendingMarker: Sendable {
-        let identityFingerprint: String
-        let serverScanAt: Date?
-        let itemCount: Int64?
-        let contentRevision: String?
-        let changeWindowStart: Date?
-    }
-
     /// What one check concluded.
     enum CheckOutcome: Sendable, Equatable {
         case upToDate
@@ -452,7 +420,9 @@ extension ServerCatalogAutoRefreshCoordinator {
             itemCount: pending.itemCount,
             lastCheckedAt: Date(),
             contentRevision: pending.contentRevision,
-            changeWindowStart: pending.changeWindowStart
+            changeWindowStart: pending.changeWindowStart,
+            albumDigest: pending.albumDigest,
+            albumDigestRecordedAt: pending.albumDigest == nil ? nil : Date()
         )
         retryTasks.removeValue(forKey: sourceID)?.cancel()
         deferredSourceIDs.remove(sourceID)
@@ -527,12 +497,11 @@ extension ServerCatalogAutoRefreshCoordinator {
         }
 
         let identityFingerprint = Self.identityFingerprint(for: source)
-        let identityChanged = markers[source.id].map {
-            $0.identityFingerprint != identityFingerprint
-        } ?? false
-        let existingMarker = markers[source.id].flatMap {
-            $0.identityFingerprint == identityFingerprint ? $0 : nil
-        }
+        // 旧版本记下的标记带着线路; 线路没动时照认, 下一次写入就换成新算法。
+        let legacyFingerprint = Self.identityFingerprint(for: source, includingRoutes: true)
+        let markerMatches: (SourceMarker) -> Bool = { [identityFingerprint, legacyFingerprint].contains($0.identityFingerprint) }
+        let identityChanged = markers[source.id].map { !markerMatches($0) } ?? false
+        let existingMarker = markers[source.id].flatMap { markerMatches($0) ? $0 : nil }
         let hasPendingLaunchScanRequest = isServerScanOnLaunchEnabled(for: source.id)
             && ServerCatalogAutoRefreshPolicy.supportsServerScanRequest(source.type)
             && serverScanRequestFingerprints[source.id] != identityFingerprint
@@ -686,7 +655,8 @@ extension ServerCatalogAutoRefreshCoordinator {
                 localSongCount: currentSource.songCount,
                 lastAppliedContentRevision: lastAppliedContentRevision,
                 serverContentRevision: status.contentRevision,
-                serverChangedItemCount: status.changedItemCount
+                serverChangedItemCount: status.changedItemCount,
+                serverItemCountMatchesLocalSongs: ServerCatalogAutoRefreshPolicy.statusItemCountMatchesLocalSongs(currentSource.type)
             )
             guard decision != .deferWhileScanning else {
                 scheduleRetry(
@@ -702,7 +672,23 @@ extension ServerCatalogAutoRefreshCoordinator {
                 deviceCheckedAt: checkedAt
             )
 
-            let needsRefresh = identityChanged || decision == .refresh
+            var needsRefresh = identityChanged || decision == .refresh
+            // Subsonic 系只认 lastScan: 服务器每扫一次(文件监视、重启、启动时请求的完整扫描)就要整库重走。
+            // 先比整库专辑的指纹, 一张没变、上次完整走查也不久, 这一轮就不走; 手动下拉刷新照走。
+            let albumDigest = needsRefresh && currentSource.type.isSubsonicFamily
+                ? await sourceManager.catalogAlbumDigest(for: currentSource) : nil
+            guard applicationIsActive else {
+                deferredSourceIDs.insert(source.id)
+                return .postponed
+            }
+            if needsRefresh, !identityChanged, !trigger.isUserInitiated,
+               SubsonicAlbumDigestRefreshPolicy.skipsWalk(
+                   recorded: existingMarker?.albumDigest, recordedAt: existingMarker?.albumDigestRecordedAt,
+                   current: albumDigest, now: checkedAt
+               ) {
+                plog("🔄 \(source.name): server rescanned but its \(albumDigest?.albumCount ?? 0) album(s) are unchanged; no catalogue walk")
+                needsRefresh = false
+            }
             guard needsRefresh else {
                 markers[source.id] = SourceMarker(
                     identityFingerprint: identityFingerprint,
@@ -710,7 +696,9 @@ extension ServerCatalogAutoRefreshCoordinator {
                     itemCount: status.itemCount,
                     lastCheckedAt: checkedAt,
                     contentRevision: status.contentRevision,
-                    changeWindowStart: changeWindowStart
+                    changeWindowStart: changeWindowStart,
+                    albumDigest: existingMarker?.albumDigest,
+                    albumDigestRecordedAt: existingMarker?.albumDigestRecordedAt
                 )
                 retryTasks.removeValue(forKey: source.id)?.cancel()
                 deferredSourceIDs.remove(source.id)
@@ -724,7 +712,8 @@ extension ServerCatalogAutoRefreshCoordinator {
                 serverScanAt: status.lastCompletedScanAt,
                 itemCount: status.itemCount,
                 contentRevision: status.contentRevision,
-                changeWindowStart: changeWindowStart
+                changeWindowStart: changeWindowStart,
+                albumDigest: albumDigest
             )
             if trigger.isUserInitiated {
                 userRequestedRefreshes[source.id] = UserRequestedRefresh(
@@ -1060,9 +1049,12 @@ extension ServerCatalogAutoRefreshCoordinator {
 
     /// Includes the connector's catalogue field revision, so a source last
     /// checked before its connector kept a new field reads as changed once.
-    private static func identityFingerprint(for source: MusicSource) -> String {
+    /// 不含线路: 换一条线路(手点卡片上的线路、地址刷新)连的还是同一份曲库, 不该当成换了源整库重扫。
+    private static func identityFingerprint(for source: MusicSource, includingRoutes: Bool = false) -> String {
         ServerCatalogAutoRefreshPolicy.identityFingerprint(
-            scope: MusicSourceSecurityRevision.scopedFingerprint(for: source), type: source.type
+            scope: includingRoutes ? MusicSourceSecurityRevision.scopedFingerprint(for: source)
+                : MusicSourceSecurityRevision.credentialScopedFingerprint(for: source),
+            type: source.type
         )
     }
 
@@ -1112,11 +1104,6 @@ private final class CheckCollector {
             self.continuation = continuation
         }
     }
-}
-
-private struct SiriCatalogBookInputs: Equatable {
-    let libraryRevision: UInt64
-    let storeRevision: Int
 }
 
 @MainActor
@@ -1178,9 +1165,9 @@ final class AppServices {
     /// 正在后台交给曲库的停用集合(见 `reconcileDisabledSourceIDs`)。落地之前曲库的
     /// `disabledSourceIDs` 还是旧值,按它比会把同一次停用再处理一遍。
     private var pendingDisabledSourceIDs: Set<String>?
-    /// 交给 Siri 的书单(按「接着听」排好的前 50 本)和分它时的输入:曲库里有声内容与
-    /// 有声内容那份账都没变就沿用,不再整库分组。
-    private var siriCatalogBooks: (inputs: SiriCatalogBookInputs, books: [SpokenWordBook])?
+    /// 交给 Siri 的书单(按「接着听」排好的前 50 本,只留 id 与标题,不留整本书成百上千章)和分它时的输入:
+    /// 曲库里有声内容与有声内容那份账都没变就沿用,不再整库分组。
+    var siriCatalogBookSummaries: SiriSpokenWordBookSummaryMemo?
     /// 歌曲模型在内存里时算出的 Siri 播客清单(前 50 档)和本机播客节目数:这两样读的是整库数组与分节目的表,
     /// 模型不在内存里时沿用,不拿空数组重算。
     var siriCatalogPodcastShowsWhileLoaded: [SiriPodcastShow]?
@@ -1334,6 +1321,7 @@ final class AppServices {
         // 应用外部变更，所以启动时就把 store 建出来完成登记，别等用户打开设置页。
         _ = LyricsAPIServerStore.shared
         _ = CommentAPIServerStore.shared
+        _ = OpenSubsonicScraperStore.shared
         let scanService = ScanService(defersSyncStateLoading: true)
         manager.prepareFileRenameHandler = { [weak scanService] sourceID in
             guard let scanService else { throw CancellationError() }
@@ -1554,6 +1542,15 @@ final class AppServices {
         scanService.automaticRefreshDidStartHandler = { [weak serverCatalogAutoRefresh] sourceID in
             serverCatalogAutoRefresh?.automaticRefreshDidStart(sourceID: sourceID)
         }
+        manager.catalogScanIsActive = { [weak scanService] in scanService?.activeTasks[$0] != nil }
+        scanService.contentNeutralEditResumeHandler = { [weak scanService, weak manager, weak library, weak store, weak scraper] sourceID in
+            #if os(iOS)
+            guard UIApplication.shared.applicationState == .active else { return }
+            #endif
+            guard let scanService, let manager, let library, let store, let source = store.source(id: sourceID) else { return }
+            _ = scanService.scanSource(source, snapshotExecutionContext: .foregroundResume, sourceManager: manager,
+                                       library: library, sourceStore: store, scraperService: scraper)
+        }
         scanService.serverCatalogRemovalModeHandler = {
             [weak serverCatalogAutoRefresh] sourceID in
             serverCatalogAutoRefresh?.catalogRemovalMode(for: sourceID) ?? .confirmFirst
@@ -1583,6 +1580,7 @@ final class AppServices {
         // 手改的标签与别的 iPhone / iPad / Mac 互相同步;别处改的要等本机读完这首歌再套。
         let tagEdits = SongTagEditStore.shared
         tagEdits.attach(library: library)
+        UserLyricsSyncStore.shared.attach(library: library, sourcesStore: store)
         // 没写进文件的标签修改:留着清单,音乐源能连上时自动再写一次。
         PendingTagWritebackStore.shared.attach(library: library, sourceManager: manager, player: player)
         // 没送到服务器的「已播放」:回到前台、网络变了、同一个源又送得到时补报。
@@ -1966,6 +1964,7 @@ final class AppServices {
         observeSiriRadioCatalog()
         observeSpotlightSynchronization()
         musicIntelligence.start()
+        PalveniConnectService.shared.start()
         let startupFinishedAt = ProcessInfo.processInfo.systemUptime
         plog(String(
             format: "🚀 launch services total=%.0fms keychain=%.0f sources=%.0f library=%.0f core=%.0f auxiliary=%.0f wiring=%.0f observers=%.0f",
@@ -2234,11 +2233,14 @@ final class AppServices {
         )
         alwaysDownload.start()
         sourceManager.sweepInterruptedCacheDeletions()
+        sourceManager.scheduleQuarantinedAudioCachePrune(priority: .background)
         // 先让用账号绑定的 Plex 源跟上服务器的新地址，再去查服务器目录。
         plexServerLinks.startColdLaunchRefresh()
         serverCatalogAutoRefresh.startColdLaunchRefresh()
         // 服务器上新建的歌单不该等到用户想起来去手动扫一次曲库才出现(#142)。
         serverMirrorRefresh.startColdLaunchRefresh()
+        // 「保持同步」的歌单:成员一变、回到前台、启动完成后都按差异对齐服务端歌单。
+        PlaylistServerLinkSync.shared.start(library: musicLibrary, sourcesStore: sourcesStore, sourceManager: sourceManager)
         Task {
             // 只等「可用」,不为它装歌曲模型;模型不在内存里时这一轮对不了,不进冷却(见 `refresh`)。
             await musicLibrary.whenUsable()
@@ -2720,30 +2722,6 @@ final class AppServices {
         }
     }
 
-    var appleMusicSourceRecord: MusicSource {
-        MusicSource(
-            id: AppleMusicSourcePolicy.sourceID,
-            name: "Apple Music",
-            type: .appleMusic,
-            authType: .none,
-            isEnabled: true,
-            songCount: 0
-        )
-    }
-
-    /// 用户在"添加源"里选了 Apple Music:授权之后建源并立刻开始同步。这个源
-    /// 没有主机、目录或凭据要填 —— 添加它本身就是"授权 + 开始同步"。
-    func installAppleMusicSource() {
-        sourcesStore.upsert(appleMusicSourceRecord)
-        startAppleMusicSourceSync()
-    }
-
-    /// 源记录已经由调用方写进 SourcesStore, 这里只负责让同步立刻跑起来。
-    func startAppleMusicSourceSync() {
-        musicLibrary.updateAppleMusicSourceInstalled(true)
-        appleMusicLibrary.sync()
-    }
-
     /// Re-registers the station, book and podcast names Siri knows, both as
     /// App Shortcut values and as vocabulary. Source changes arrive many times
     /// a second during a scan, so only a different set is sent; `force`
@@ -2872,42 +2850,6 @@ final class AppServices {
     }
     #endif
 
-    /// 按「接着听」排好的前 50 本书;任务取消时返回 nil。
-    private func siriCatalogBookList() async -> [SpokenWordBook]? {
-        let store = SpokenWordStore.shared
-        let inputs = SiriCatalogBookInputs(
-            libraryRevision: musicLibrary.spokenWordContentRevision,
-            storeRevision: store.revision
-        )
-        if let cached = siriCatalogBooks, cached.inputs == inputs { return cached.books }
-        let chapters = await Self.songsOutsideTheModel(kind: .spokenWord, library: musicLibrary)
-        guard let songs = chapters, !Task.isCancelled else { return siriCatalogBooks?.books }
-        let positions = store.positions
-        let finishedAt = store.finishedAt
-        let worker = Task.detached(priority: .utility) { () throws -> [SpokenWordBook] in
-            let items = try songs.map { song in
-                try Task.checkCancellation()
-                let stored = positions[song.id]
-                return SpokenWordBookItem(
-                    song: song,
-                    knownDuration: stored?.duration,
-                    position: stored?.position,
-                    positionUpdatedAt: stored?.updatedAt,
-                    finishedAt: finishedAt[song.id]
-                )
-            }
-            return Array(SpokenWordBookGrouping.books(from: items).prefix(50))
-        }
-        let books = await withTaskCancellationHandler {
-            try? await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-        guard let books, !Task.isCancelled else { return nil }
-        siriCatalogBooks = (inputs, books)
-        return books
-    }
-
     private func observeSiriRadioCatalog() {
         let center = NotificationCenter.default
         let refresh: @MainActor () -> Void = { [weak self] in
@@ -2954,6 +2896,23 @@ final class AppServices {
                 Task { @MainActor in refresh() }
             }
         )
+        sourceLifecycleObserverTokens.append(
+            center.addObserver(
+                forName: .primuseMemoryPressure,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.siriCatalogBookSummaries = nil
+                    self.siriCatalogRefreshTask?.cancel()
+                    if self.metadataBackfill.executionMode == .background
+                        || self.metadataBackfill.executionMode == .backgroundDuringPlayback {
+                        self.metadataBackfill.stop()
+                    }
+                }
+            }
+        )
         refresh()
         // Books come with the library and podcasts from disk, both after launch.
         // 6c: 等「可用」就够(书单、节目单在模型不在内存里时从曲库目录取),不为 Siri 的词表把模型装回来。
@@ -2992,6 +2951,7 @@ final class AppServices {
                     self?.serverRatingSync.resume()
                     if self?.didCompleteDeferredStartup == true {
                         PendingTagWritebackStore.shared.scheduleAutomaticRetry(after: .seconds(8))
+                        self?.sourceManager.scheduleQuarantinedAudioCachePruneIfDue()
                     }
                     PendingServerPlaybackReportStore.shared.scheduleFlush(
                         reason: "became active",
@@ -3109,33 +3069,22 @@ final class AppServices {
 
     private func schedulePendingSourceCloudCleanupPropagation(delay: Duration) {
         guard !pendingSourceCloudCleanups.isEmpty,
+              !LibrarySnapshotSync.shared.isAccountAccessDenied,
               sourceCloudCleanupPropagationTask == nil else { return }
         sourceCloudCleanupPropagationTask = Task { [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                return
-            }
+            do { try await Task.sleep(for: delay) } catch { return }
             guard let self, !Task.isCancelled else { return }
             let madeProgress = await self.propagatePendingSourceCloudCleanups()
             self.sourceCloudCleanupPropagationTask = nil
-            if !self.pendingSourceCloudCleanups.isEmpty {
+            if !self.pendingSourceCloudCleanups.isEmpty, !LibrarySnapshotSync.shared.isAccountAccessDenied {
                 if madeProgress {
                     self.sourceCloudCleanupFailureStreak = 0
                 } else {
-                    self.sourceCloudCleanupFailureStreak = min(
-                        self.sourceCloudCleanupFailureStreak + 1,
-                        6
-                    )
+                    self.sourceCloudCleanupFailureStreak = min(self.sourceCloudCleanupFailureStreak + 1, 6)
                 }
-                let retrySeconds = min(
-                    30 * 60,
-                    30 * (1 << self.sourceCloudCleanupFailureStreak)
-                )
-                self.schedulePendingSourceCloudCleanupPropagation(
-                    delay: .seconds(retrySeconds)
-                )
-            } else {
+                let retrySeconds = min(30 * 60, 30 * (1 << self.sourceCloudCleanupFailureStreak))
+                self.schedulePendingSourceCloudCleanupPropagation(delay: .seconds(retrySeconds))
+            } else if self.pendingSourceCloudCleanups.isEmpty {
                 self.sourceCloudCleanupFailureStreak = 0
             }
         }
@@ -3354,7 +3303,7 @@ final class AppServices {
         sourcesStore.reconcileLocalSongCounts(musicLibrary.songCountsBySourceID())
     }
 
-    private func scheduleSourceSongCountReconciliation() {
+    func scheduleSourceSongCountReconciliation() {
         sourceCountReconciliationTask?.cancel()
         sourceCountReconciliationTask = Task { @MainActor [weak self] in
             do {
@@ -3364,61 +3313,22 @@ final class AppServices {
             }
             guard let self, !Task.isCancelled else { return }
             self.sourceCountReconciliationTask = nil
-            self.reconcileSourceSongCounts()
+            await self.reconcileSourceSongCountsAsync()
         }
     }
 
-    /// 启动时只恢复上次中断的 Spotlight 工作；已确认干净的 manifest 不再
-    /// 全库核对。之后 library token 翻动只提交新增、修改和删除的条目。
-    /// Observation 自动 re-arm,跟 MacMenuBarController 的 observePlayerState
-    /// 是同一个模式。
-    private func observeSpotlightSynchronization() {
-        let library = self.musicLibrary
-        let index = self.spotlightIndex
-        // 等 CloudKit 先拉一拨远端歌单 / 设置，服务自身还会再做一次去抖。
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            // Stage 2: 这条定时器可能早于库发布。空模型会让恢复中的同步把整份
-            // Spotlight 索引当成"全部已删除"提交掉, 发布后再全量重建一遍。
-            library.onReady { index.synchronizeIfNeeded(library: library) }
+    private func reconcileSourceSongCountsAsync() async {
+        guard musicLibrary.isReady else { return }
+        if let ledgerCounts = musicLibrary.ledgerSongCountsBySourceID(allowingStale: false) {
+            sourcesStore.reconcileLocalSongCounts(ledgerCounts)
+            return
         }
-
-        // Stage 2b: token 观察者同样要等发布。同步启动时这次 revision bump
-        // 发生在 `MusicLibrary.init` 内部(观察者还没装), 干净的 manifest 因此
-        // 能跨启动保持干净; 异步路径下 bump 挪到了发布那一刻, 装在发布之前
-        // 就等于每次冷启动都把索引标脏, 再在下一个后台窗口跑一次整库比对。
-        library.onReady { [weak self] in
-            self?.observeSpotlightLibraryToken(library: library, index: index)
+        if let reader = musicLibrary.readableCatalogReader,
+           let counts = try? await reader.songCountsBySource(.everything) {
+            guard !Task.isCancelled, musicLibrary.isReady else { return }
+            sourcesStore.reconcileLocalSongCounts(counts)
+            return
         }
-
-        // 「下载全部封面和歌词」存下了新封面:曲库没变,但搜索结果该换上封面了。
-        sourceManager.onCompanionArtworkDownloaded = { [weak library, weak index] in
-            guard let library, let index else { return }
-            index.artworkAvailabilityChanged(library: library)
-        }
-    }
-
-    private func observeSpotlightLibraryToken(
-        library: MusicLibrary,
-        index: SpotlightIndexService
-    ) {
-        withObservationTracking {
-            _ = library.spotlightIndexRevision
-            _ = library.playlistCollectionRevision
-        // self 必须写进外层捕获列表:内层 Task 单独写 [weak self] 只管住了 Task,
-        // 外层这个 onChange 闭包仍然隐式强引用 self,等于观察链把 AppServices 钉住。
-        } onChange: { [weak self, weak library, weak index] in
-            SpotlightIndexService.persistLibraryChangePending()
-            Task { @MainActor in
-                guard let self, let library, let index else { return }
-                // 曲库改动(扫描提交与随后的同步、重算)成串地来,每一轮要拿着全部专辑与艺人(真机约 120 MB):等安静一分钟再收录。
-                index.scheduleSynchronization(library: library, settle: .seconds(60))
-                #if os(iOS)
-                self.refreshSiriCatalog()
-                #endif
-                self.scheduleSourceSongCountReconciliation()
-                self.observeSpotlightLibraryToken(library: library, index: index)
-            }
-        }
+        reconcileSourceSongCounts()
     }
 }

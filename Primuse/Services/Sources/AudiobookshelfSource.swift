@@ -5,12 +5,104 @@ protocol ServerPodcastNotesConnector: MusicSourceConnector {
     func podcastNotes(for path: String) async throws -> String?
 }
 
+protocol ServerBookIntroConnector: MusicSourceConnector {
+    func bookMetadata(for path: String) async throws -> SpokenWordBookMetadata?
+    func bookIntro(for path: String) async throws -> String?
+}
+
+extension ServerBookIntroConnector {
+    func bookIntro(for path: String) async throws -> String? {
+        try await bookMetadata(for: path)?.intro
+    }
+}
+
 extension AudiobookshelfSource: ServerPodcastNotesConnector {
     func podcastNotes(for path: String) async throws -> String? {
         guard let reference = AudiobookshelfAPIProtocol.trackReference(from: path),
               case .episode(let episodeID) = reference.kind else { return nil }
         let item = try await catalogItem(id: reference.itemID)
         return item?.episodes.first { $0.id == episodeID }?.showNotes
+    }
+}
+
+extension AudiobookshelfSource: ServerBookIntroConnector {
+    private static func catalogBookMetadata(from item: AudiobookshelfCatalogItem) -> SpokenWordBookMetadata {
+        SpokenWordBookMetadata(
+            title: item.title,
+            subtitle: item.subtitle,
+            authors: item.authors,
+            narrators: item.narrators,
+            publishedYear: item.publishedYear,
+            genres: item.genres,
+            intro: item.description.flatMap(SpokenWordBookIntroText.cleaned)
+        )
+    }
+
+    func bookMetadata(for path: String) async throws -> SpokenWordBookMetadata? {
+        guard let reference = AudiobookshelfAPIProtocol.trackReference(from: path),
+              case .file = reference.kind else { return nil }
+        if let cached = itemCache[reference.itemID], cached.listsLibraryFiles {
+            let meta = Self.catalogBookMetadata(from: cached)
+            if meta.intro != nil, !meta.authors.isEmpty {
+                return meta
+            }
+        }
+        try await connect()
+        let resolved = try await transcriptItem(id: reference.itemID)
+        guard let item = resolved.item else { return nil }
+        var metadata = Self.catalogBookMetadata(from: item)
+        guard !item.isSingleFileItem,
+              metadata.intro == nil || metadata.subtitle == nil || metadata.authors.isEmpty || metadata.narrators.isEmpty else {
+            return metadata.isEmpty ? nil : metadata
+        }
+        let audioDirectory = item.audioFile(for: reference.kind).map {
+            AudiobookshelfLibraryFile(ino: $0.ino, fileName: $0.fileName ?? "", relPath: $0.relPath).directory
+        } ?? ""
+        var folders = [audioDirectory]
+        if !audioDirectory.isEmpty { folders.append("") }
+        for folder in folders {
+            let candidates = item.libraryFiles.filter {
+                $0.directory.compare(folder, options: [.caseInsensitive]) == .orderedSame
+            }
+            let names = candidates.map(\.fileName)
+            var visited: Set<Int> = []
+            let ordered = SpokenWordBookIntroText.orderedSidecarIndices(in: names)
+                + SpokenWordBookIntroText.orderedStructuredMetadataIndices(in: names)
+                + SpokenWordBookIntroText.orderedNarratorIndices(in: names)
+            for index in ordered where visited.insert(index).inserted {
+                if metadata.intro != nil, metadata.subtitle != nil,
+                   !metadata.authors.isEmpty, !metadata.narrators.isEmpty {
+                    break
+                }
+                let file = candidates[index]
+                let lower = file.fileName.lowercased()
+                if lower == "reader.txt", !metadata.narrators.isEmpty { continue }
+                if !SpokenWordBookIntroText.structuredMetadataFileNames.contains(lower),
+                   lower != "reader.txt", metadata.intro != nil {
+                    continue
+                }
+                guard file.size > 0,
+                      file.size <= Int64(SpokenWordBookIntroText.maximumSidecarBytes),
+                      let data = try await client.libraryFileData(
+                          itemID: item.id,
+                          ino: file.ino,
+                          maximumBytes: SpokenWordBookIntroText.maximumSidecarBytes
+                      ),
+                      let parsed = SpokenWordBookIntroText.sidecarMetadata(data, fileName: file.fileName) else {
+                    continue
+                }
+                metadata = metadata.merging(parsed)
+            }
+        }
+        return metadata.isEmpty ? nil : metadata
+    }
+}
+
+extension RoutedAudiobookshelfConnector: ServerBookIntroConnector {
+    func bookMetadata(for path: String) async throws -> SpokenWordBookMetadata? {
+        try await routing.withRead { connector in
+            try await (connector as? any ServerBookIntroConnector)?.bookMetadata(for: path)
+        }
     }
 }
 
@@ -28,6 +120,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     private let audioCacheDirectory: URL
     private let excludedLibraryIDs: Set<String>
     private var connected = false
+    private var verifiedRouteGeneration: UInt64?
     /// Set by `scanSongs` when the catalogue moved while it was being paged.
     private var catalogDriftInLastWalk = false
     private var observedLibraries: [ServerLibraryDescriptor]?
@@ -46,7 +139,8 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
         secret: String,
         authType: SourceAuthType,
         alternateTLSValidationHostname: String? = nil,
-        excludedLibraryIDs: Set<String> = []
+        excludedLibraryIDs: Set<String> = [],
+        transport: AudiobookshelfRequestTransport? = nil
     ) {
         self.sourceID = sourceID
         self.excludedLibraryIDs = excludedLibraryIDs
@@ -85,7 +179,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
             username: username,
             secret: secret,
             authType: authType,
-            transport: AudiobookshelfRequestTransport(
+            transport: transport ?? AudiobookshelfRequestTransport(
                 data: { try await TrustedHTTPTransport.data(for: $0, session: session) },
                 download: { try await TrustedHTTPTransport.download(for: $0, session: session) }
             )
@@ -103,21 +197,23 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     deinit { session.invalidateAndCancel() }
 
     func connect() async throws {
-        if connected { return }
+        let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
+        if connected, !SourceSessionRouteValidation.needsRevalidation(
+            verifiedGeneration: verifiedRouteGeneration,
+            currentGeneration: routeGeneration
+        ) { return }
         do {
             _ = try await client.validateConnection()
             connected = true
+            verifiedRouteGeneration = routeGeneration
             await MainActor.run { SourceAuthAlert.clear(sourceID: sourceID) }
         } catch {
-            let message: String
             if let serviceError = error as? AudiobookshelfServiceError,
                serviceError == .authenticationFailed || serviceError == .missingCredential {
-                message = PMString("error.audiobookshelf.authenticationFailed")
-            } else {
-                message = error.localizedDescription
-            }
-            await MainActor.run {
-                SourceAuthAlert.report(sourceID: sourceID, message: message)
+                let message = PMString("error.audiobookshelf.authenticationFailed")
+                await MainActor.run {
+                    SourceAuthAlert.report(sourceID: sourceID, message: message)
+                }
             }
             throw error
         }
@@ -125,6 +221,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
 
     func disconnect() async {
         connected = false
+        verifiedRouteGeneration = nil
         await client.invalidateSession()
     }
 

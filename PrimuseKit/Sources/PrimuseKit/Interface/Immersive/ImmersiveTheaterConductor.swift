@@ -88,11 +88,16 @@ public struct ImmersiveTheaterRoles: Equatable, Sendable {
     /// 阿酒挥药瓶放光。
     public var cast = false
     public var donkey = ImmersiveTheaterDonkeyRole.metronome
+    /// 猿音弹空气吉他（器乐段；有剧本标签时还要这一段真有吉他）。
+    public var airGuitar = false
 
-    public init(drum: Bool = false, cast: Bool = false, donkey: ImmersiveTheaterDonkeyRole = .metronome) {
+    public init(
+        drum: Bool = false, cast: Bool = false, donkey: ImmersiveTheaterDonkeyRole = .metronome, airGuitar: Bool = false
+    ) {
         self.drum = drum
         self.cast = cast
         self.donkey = donkey
+        self.airGuitar = airGuitar
     }
 }
 
@@ -209,6 +214,8 @@ public struct ImmersiveTheaterState: Equatable, Sendable {
     public var onsetPulse: [Double] = [0, 0, 0]
     /// 读得到频谱。
     public var hasSpectrum = false
+    /// 剧本接手以后这一刻在哪一段（导演层按它换场）；没有剧本或还没接手时为 nil。
+    public var script: ImmersiveTheaterScriptCue?
 
     public init() {}
 
@@ -349,6 +356,8 @@ public struct ImmersiveTheaterConductor: Sendable {
     private var pendingGroove: ImmersiveTheaterGroove?
     private var pendingSince = 0.0
     private var pausedAt: TimeInterval?
+    /// 整首歌的剧本：接手以后在最后覆盖律动、拍子、能量走向、响度、音色与角色（`ImmersiveTheaterScriptLayer`）。
+    var scriptLayer = ImmersiveTheaterScriptLayer()
 
     public init(peak: Double? = nil) {
         if let peak, peak.isFinite { self.peak = peak }
@@ -356,10 +365,9 @@ public struct ImmersiveTheaterConductor: Sendable {
 
     public var current: ImmersiveTheaterState { state }
 
-    /// 分贝的近似：频谱条把 -72…-8 dB 线性压到 0…1 再取 0.72 次方，这里倒过来。
+    /// 分贝的近似：与实时频谱分析器（`ImmersiveSpectrumDynamics`）的对数幅度曲线严格互逆。
     public static func decibels(fromLevel level: Double) -> Double {
-        let clamped = min(max(level.isFinite ? level : 0, 0), 1)
-        return 64 * pow(clamped, 1 / 0.72) - 72
+        ImmersiveSpectrumDynamics.decibels(fromLevel: level)
     }
 
     /// 从这一帧的输入推出下一份状态。
@@ -375,6 +383,7 @@ public struct ImmersiveTheaterConductor: Sendable {
         }
         let playbackDelta = lastPlaybackTime.map { min(max(t - $0, 0), 0.25) } ?? 0
         lastPlaybackTime = t
+        scriptLayer.advance(playbackTime: t, clock: input.time)
 
         var events = ImmersiveTheaterEvents()
         let features = input.isPlaying ? input.features : nil
@@ -387,7 +396,7 @@ public struct ImmersiveTheaterConductor: Sendable {
             feed(features, dt: dt, playbackTime: t, hasLyrics: input.hasLyrics, lyricActive: lyricActive, events: &events)
         } else if input.isPlaying {
             // 读不到频谱：有歌词时当作在唱，别的量慢慢回到中间。
-            singing = lyricActive
+            singing = lyricActive && scriptLayer.voice != .absent
             vocalness += ((lyricActive ? 0.7 : 0) - vocalness) * Self.follow(dt, tau: 0.25)
             state.intensity += (0.45 - state.intensity) * Self.follow(dt, tau: 1)
             state.high = 0.3
@@ -403,10 +412,11 @@ public struct ImmersiveTheaterConductor: Sendable {
             events: &events
         )
         if input.isPlaying {
-            updateArc(at: t, dt: playbackDelta, input: input)
+            if !scriptLayer.isActive { updateArc(at: t, dt: playbackDelta, input: input) }
             updateMood(dt: playbackDelta, playbackTime: t)
         }
         resolve(input: input, lyricActive: lyricActive, hasSpectrum: hasSpectrum, dt: dt, events: events)
+        scriptLayer.apply(to: &state, input: input, hints: .init(singing: singing, electronic: electronic, highBand: highN))
         return state
     }
 
@@ -461,8 +471,9 @@ public struct ImmersiveTheaterConductor: Sendable {
         state.lowEnvelope = Self.ema(state.lowEnvelope, lowTarget, dt, lowTarget > state.lowEnvelope ? 0.015 : 0.12)
 
         let rate = dt > 0 ? 1 / dt : 0
+        let beatOrRegisterHit = features.beat > 0 || low > 0 || mid > 0
         onsetRate = Self.ema(onsetRate, events.onset ? rate : 0, dt, 4)
-        pulseRate = Self.ema(pulseRate, (low > 0 || mid > 0) ? rate : 0, dt, 6)
+        pulseRate = Self.ema(pulseRate, beatOrRegisterHit ? rate : 0, dt, beatOrRegisterHit ? 1.5 : 2.8)
         syllableRate = Self.ema(syllableRate, mid > 0 ? rate : 0, dt, 1.5)
         let pulses = [low, mid, highOnset]
         for index in 0..<3 {
@@ -490,7 +501,12 @@ public struct ImmersiveTheaterConductor: Sendable {
             raw = lyricActive ? min(max(raw, 0.45) * 1.25, 1) : raw * 0.45
         }
         vocalness = Self.ema(vocalness, raw, dt, 0.25)
-        if !singing, vocalness > T.vocalOn, state.intensity > 0.12 {
+        // 剧本说这一段真有人唱（或没人唱）时，盖过中频的猜测；歌词时间轴已经在人声度里加过权。
+        if scriptLayer.voice == .absent {
+            singing = false
+        } else if scriptLayer.voice == .present {
+            singing = vocalness > T.vocalOff && state.intensity > 0.06
+        } else if !singing, vocalness > T.vocalOn, state.intensity > 0.12 {
             singing = true
         } else if singing, vocalness < T.vocalOff || state.intensity < 0.06 {
             singing = false
@@ -522,13 +538,13 @@ public struct ImmersiveTheaterConductor: Sendable {
             tempoSince = 0
             let ratio = pulseRate / folded
             var bpm = folded * 60
-            if ratio > 1.6, bpm * 2 <= 200 {
+            if ratio > 1.35, bpm * 2 <= 210 {
                 bpm *= 2
-            } else if ratio < 0.6, bpm / 2 >= 50 {
+            } else if ratio < 0.55, state.intensity < 0.45, bpm / 2 >= 50 {
                 bpm /= 2
             }
             tempoHistory.append(bpm)
-            if tempoHistory.count > 15 { tempoHistory.removeFirst(tempoHistory.count - 15) }
+            if tempoHistory.count > 11 { tempoHistory.removeFirst(tempoHistory.count - 11) }
             let sorted = tempoHistory.sorted()
             beatsPerMinute = sorted[sorted.count / 2]
         }
@@ -587,31 +603,29 @@ public struct ImmersiveTheaterConductor: Sendable {
         events: inout ImmersiveTheaterEvents
     ) {
         let bpm = hasSpectrum ? beatsPerMinute : T.fallbackBeatsPerMinute
-        let period = 60 / max(bpm, 30)
+        var period = 60 / max(bpm, 30)
         if hasSpectrum, beatClock.isLocked, let clock = beatClock.position(at: t), beatClock.period > 0.05 {
-            // 节拍钟的一拍是折过的那一档；真实拍速是它的一半或两倍时按比例换算。
-            let scale = (60 / beatClock.period) > 0 ? bpm / (60 / beatClock.period) : 1
-            let target = clock * scale
-            // 差得不多就慢慢靠过去，差太多（刚对上拍子、拖了进度）直接跳过去。
+            // 仅按离散八度倍率（0.5 / 1 / 2）换算，并在 [-0.5, 0.5] 内做单调相位牵引，杜绝浮点比例漂移引发的跨拍瞬移。
+            let rawRatio = bpm / (60 / beatClock.period)
+            let octave: Double = rawRatio >= 1.45 ? 2 : (rawRatio <= 0.72 ? 0.5 : 1)
+            period = beatClock.period / octave
             let predicted = beatPosition + (isPlaying ? playbackDelta / period : 0)
-            if abs(target - predicted) > 0.5 {
-                beatPosition = target
-                lastBeatIndex = Int(target.rounded(.down))
-            } else {
-                beatPosition = predicted + (target - predicted) * 0.35
-            }
+            let diff = clock * octave - predicted
+            let phaseError = diff - diff.rounded()
+            beatPosition = max(beatPosition, predicted + phaseError * min(1, playbackDelta * 4.5))
         } else if isPlaying {
-            beatPosition += playbackDelta / period
+            var step = playbackDelta / period
+            let phase = beatPosition - beatPosition.rounded(.down)
+            if events.lowOnset, phase > 0.58 { step = max(step, 1 - phase + 0.01) }
+            beatPosition += step
         }
         let index = Int(beatPosition.rounded(.down))
-        if let lastBeatIndex, index > lastBeatIndex, isPlaying {
-            events.beat = true
-        }
+        if let lastBeatIndex, index > lastBeatIndex, isPlaying { events.beat = true }
         lastBeatIndex = index
         state.beatIndex = index
         state.beatPhase = min(max(beatPosition - Double(index), 0), 1)
         state.beatPeriod = period
-        state.beatsPerMinute = bpm
+        state.beatsPerMinute = 60 / max(period, 0.25)
     }
 
     // MARK: 能量走向
@@ -881,21 +895,8 @@ public struct ImmersiveTheaterConductor: Sendable {
             state.playback = state.pausedFor < T.snoreAfter ? .look : .snore
         }
 
-        // 角色分工。
-        let paused = state.playback != .playing
-        let rock = state.beatsPerMinute >= 120 && state.intensity > 0.5 && state.stability > 0.5 && highN > 0.4
-        state.roles.drum = !paused
-            && (state.timbre == .instrumental || state.groove == .fast || rock || state.arc == .climax)
-        state.roles.cast = !paused && (electronic || state.arc == .climax)
-        let calm = state.groove == .slow || state.groove == .float
-            || ((state.mood == .sad || state.mood == .tender) && state.intensity < 0.4)
-        if calm, state.arc != .climax {
-            state.roles.donkey = .lie
-        } else if state.groove == .fast || (state.arc == .climax && state.beatsPerMinute >= 110) {
-            state.roles.donkey = .mill
-        } else {
-            state.roles.donkey = .metronome
-        }
+        // 角色分工（规则见 `ImmersiveTheaterRoles+Rules.swift`）。
+        state.roles = ImmersiveTheaterRoles.resolve(for: state, highBand: highN, electronic: electronic)
     }
 
     // MARK: 工具
@@ -908,173 +909,5 @@ public struct ImmersiveTheaterConductor: Sendable {
     static func follow(_ dt: TimeInterval, tau: TimeInterval) -> Double {
         guard dt > 0 else { return 0 }
         return 1 - exp(-dt / max(tau, 1e-4))
-    }
-}
-
-// MARK: - 关键词
-
-/// 歌词里的关键词：选镜头和意象都按它。中文按字，英文按词（`star` 不算 `start`）。
-public enum ImmersiveTheaterKeywords {
-    /// 英文只认整词（可带复数），避免 star→start、cry→crystal 这类误判。
-    static let exactWords: Set<String> = ["star", "tear", "cry", "sun"]
-
-    static let sceneWords: [(ImmersiveTheaterTemplate, [String])] = [
-        (.night, ["月", "夜", "星", "moon", "night", "star"]),
-        (.rain, ["雨", "泪", "rain", "tear"]),
-        (.flower, ["花", "春", "夏", "阳", "sun", "flower", "summer", "spring"]),
-    ]
-
-    static let imageryWords: [(ImmersiveTheaterImagery, [String])] = [
-        (.tears, ["泪", "哭", "tear", "cry", "cries", "crying"]),
-        (.rain, ["雨", "rain"]),
-        (.love, ["爱", "喜欢", "love"]),
-        (.moon, ["月", "夜", "星", "moon", "night", "star"]),
-    ]
-
-    /// 这句歌词该配哪个镜头；没有关键词时为 nil。
-    public static func template(in text: String) -> ImmersiveTheaterTemplate? {
-        first(in: text, table: sceneWords)
-    }
-
-    /// 这句歌词里的意象；没有时为 nil。
-    public static func imagery(in text: String) -> ImmersiveTheaterImagery? {
-        first(in: text, table: imageryWords)
-    }
-
-    private static func first<Value>(in text: String, table: [(Value, [String])]) -> Value? {
-        let lowered = text.lowercased()
-        guard !lowered.isEmpty else { return nil }
-        for (value, words) in table where words.contains(where: { word in Self.contains(lowered, word: word) }) {
-            return value
-        }
-        return nil
-    }
-
-    static func contains(_ text: String, word: String) -> Bool {
-        guard word.unicodeScalars.allSatisfy(\.isASCII) else { return text.contains(word) }
-        var searchStart = text.startIndex
-        while let range = text.range(of: word, range: searchStart..<text.endIndex) {
-            let before = range.lowerBound == text.startIndex ? nil : text[text.index(before: range.lowerBound)]
-            if before.map({ !$0.isLetter }) ?? true {
-                if !exactWords.contains(word) { return true }
-                let rest = text[range.upperBound...].prefix { $0.isLetter }
-                if rest.isEmpty || rest == "s" || rest == "es" { return true }
-            }
-            searchStart = range.upperBound
-        }
-        return false
-    }
-}
-
-// MARK: - 角色与站位
-
-public enum ImmersiveTheaterCharacter: String, CaseIterable, Sendable {
-    /// 猿音：主唱，永远在中间。
-    case yuanyin
-    /// 小黑：鼓手、伴舞。
-    case xiaohei
-    /// 阿酒：施法打光。
-    case ajiu
-    /// 小火驴：节拍器、客串。
-    case xiaohuolv
-}
-
-/// 四个站位：中间主唱、左右两侧、后排。
-public enum ImmersiveTheaterSlot: String, CaseIterable, Sendable {
-    case lead
-    case left
-    case right
-    case back
-
-    /// 前后：0 后排，2 最前。
-    public var depth: Int {
-        switch self {
-        case .lead: 2
-        case .left, .right: 1
-        case .back: 0
-        }
-    }
-
-    /// 在画面左半边（-1）、中间（0）还是右半边（1）。
-    public var side: Double {
-        switch self {
-        case .lead: 0
-        case .left: -1
-        case .right, .back: 1
-        }
-    }
-}
-
-public enum ImmersiveTheaterPersonality: String, Sendable {
-    /// 活泼：动作幅度 ×1.2。
-    case lively
-    /// 慵懒：动作幅度 ×0.72。
-    case lazy
-
-    public var amplitude: Double { self == .lively ? 1.2 : 0.72 }
-}
-
-/// 这首歌谁在场、站哪、什么性子。按歌名定种子，同一首每次都一样。
-public enum ImmersiveTheaterCast {
-    public struct Member: Equatable, Sendable {
-        public var character: ImmersiveTheaterCharacter
-        public var slot: ImmersiveTheaterSlot
-        public var personality: ImmersiveTheaterPersonality
-        /// 0…1，错开各自的小动作。
-        public var phase: Double
-
-        public init(
-            character: ImmersiveTheaterCharacter,
-            slot: ImmersiveTheaterSlot,
-            personality: ImmersiveTheaterPersonality,
-            phase: Double
-        ) {
-            self.character = character
-            self.slot = slot
-            self.personality = personality
-            self.phase = phase
-        }
-    }
-
-    /// 猿音总在场、站中间；另外三位按种子洗牌，来 1–3 位，站左、右、后排。返回的顺序是由后往前画的顺序。
-    public static func plan(seed: UInt64) -> [Member] {
-        var random = ImmersiveRandom(seed: seed ^ 0xC0FF_EE00_7EA7_E2A5)
-        var others: [ImmersiveTheaterCharacter] = [.xiaohei, .ajiu, .xiaohuolv]
-        shuffle(&others, random: &random)
-        let count = 1 + Int(random.unit() * 3)
-        var sides: [ImmersiveTheaterSlot] = [.left, .right]
-        shuffle(&sides, random: &random)
-        let slots = sides + [.back]
-        var members: [Member] = []
-        for character in ImmersiveTheaterCharacter.allCases {
-            let lively = random.unit() < (character == .yuanyin ? 0.7 : 0.55)
-            let slot: ImmersiveTheaterSlot
-            if character == .yuanyin {
-                slot = .lead
-            } else if let index = others.firstIndex(of: character), index < min(count, 3) {
-                slot = slots[index]
-            } else {
-                continue
-            }
-            var phaseRandom = ImmersiveRandom(seed: seed ^ ImmersiveRandom.seed(for: character.rawValue))
-            members.append(Member(
-                character: character,
-                slot: slot,
-                personality: lively ? .lively : .lazy,
-                phase: phaseRandom.unit()
-            ))
-        }
-        return members.sorted { lhs, rhs in
-            if lhs.slot.depth != rhs.slot.depth { return lhs.slot.depth < rhs.slot.depth }
-            return lhs.slot.side < rhs.slot.side
-        }
-    }
-
-    static func shuffle<Element>(_ values: inout [Element], random: inout ImmersiveRandom) {
-        guard values.count > 1 else { return }
-        for index in stride(from: values.count - 1, to: 0, by: -1) {
-            let other = min(Int(random.unit() * Double(index + 1)), index)
-            values.swapAt(index, other)
-        }
     }
 }

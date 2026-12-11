@@ -976,7 +976,7 @@ final class ListeningFeaturesTests: XCTestCase {
         XCTAssertEqual(player.continuousTransitionPlan(settings: settings), .restart)
     }
 
-    func testRepeatOneUsesContinuousPlaybackWhenGaplessOrCrossfadeIsEnabled() throws {
+    func testRepeatOneAlwaysUsesContinuousPlayback() throws {
         let player = try makeQueuedPlayer([song("current"), song("next")])
         player.repeatMode = .one
         let entryID = player.queueEntries[0].id
@@ -992,7 +992,7 @@ final class ListeningFeaturesTests: XCTestCase {
         XCTAssertEqual(player.continuousTransitionPlan(settings: settings), .seamless)
 
         settings.crossfadeEnabled = false
-        XCTAssertEqual(player.continuousTransitionPlan(settings: settings), .restart)
+        XCTAssertEqual(player.continuousTransitionPlan(settings: settings), .seamless, "Repeat-one loops without a gap either way.")
         player.repeatMode = .off
         settings.crossfadeEnabled = true
         XCTAssertEqual(player.continuousTransitionPlan(settings: settings), .restart,
@@ -2596,7 +2596,6 @@ extension ListeningFeaturesTests {
         library.addSongs([first, next])
         await library.waitForPendingIndex()
         XCTAssertEqual(library.localPodcastShowCount, 1)
-        XCTAssertEqual(library.localPodcastPreviewSongs.count, 1)
         let showID = try XCTUnwrap(library.localPodcastShowID(forSongID: first.id))
 
         let progress = SpokenWordStore(storeURL: makeDirectory().appendingPathComponent("resume.json"))

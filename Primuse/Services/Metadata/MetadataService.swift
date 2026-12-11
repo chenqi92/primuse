@@ -196,12 +196,19 @@ actor MetadataService {
             hasCompleteFileAccess: true
         )
 
-        // 2. Verified sidecars fill fields absent from embedded metadata.
-        if discoverSidecars,
-           result.coverArtData == nil,
-           let coverURL = SidecarMetadataLoader.findCoverArt(for: url, albumTitle: result.albumTitle) {
-            result.coverArtFileName = coverURL.lastPathComponent
-            if let data = try? Data(contentsOf: coverURL) {
+        // 2. Verified sidecars fill fields absent from embedded metadata, and for
+        // audiobooks a high-resolution folder cover replaces a low-resolution embedded thumbnail.
+        if discoverSidecars {
+            let isAudiobook = SpokenWordContentPolicy.classify(filePath: url.path, genre: result.genre) == .spokenWord
+            if (result.coverArtData == nil || isAudiobook),
+               let coverURL = SidecarMetadataLoader.findCoverArt(for: url, albumTitle: result.albumTitle),
+               let data = try? Data(contentsOf: coverURL),
+               result.coverArtData == nil
+                || SourceImageCoverPrecedencePolicy.prefersFolderCoverOverEmbedded(
+                    embeddedData: result.coverArtData,
+                    folderData: data
+                ) {
+                result.coverArtFileName = coverURL.lastPathComponent
                 result.coverArtData = data
                 result.artworkOrigin = .sidecar
                 result.hasVerifiedSidecarMetadata = true
@@ -443,8 +450,31 @@ actor MetadataService {
         return scrapeResult.lyrics
     }
 
-    func fieldReview(for song: Song, query: String, parts: ScrapeParts, searchLimit: Int) async -> ScrapeReviewCatalog {
-        await scraperManager.review(for: song, query: query, settings: .load(), parts: parts, searchLimit: searchLimit)
+    func fetchOnlineCoverData(
+        title: String,
+        artist: String?,
+        album: String?,
+        duration: TimeInterval?
+    ) async -> Data? {
+        let settings = ScraperSettings.load()
+        let scrapeResult = await scraperManager.scrapeMetadata(
+            title: title,
+            artist: artist,
+            album: album,
+            duration: duration,
+            needs: ScraperManager.ScrapeNeeds(
+                metadata: false,
+                cover: true,
+                lyrics: false
+            ),
+            settings: settings
+        )
+        return scrapeResult.coverData
+    }
+
+    func fieldReview(for song: Song, query: String, parts: ScrapeParts, searchLimit: Int,
+                     partial: ScrapeReviewProgress? = nil) async -> ScrapeReviewCatalog {
+        await scraperManager.review(for: song, query: query, settings: .load(), parts: parts, searchLimit: searchLimit, partial: partial)
     }
 
     func manualLyricsCandidates(

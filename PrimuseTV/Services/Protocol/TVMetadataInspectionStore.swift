@@ -4,7 +4,7 @@ import PrimuseKit
 
 enum TVPlaybackMetadataPolicy {
     static func supports(_ type: MusicSourceType) -> Bool {
-        [.local, .smb, .nfs, .ftp, .webdav, .infiniCloud, .oneDrive, .dropbox, .pcloud].contains(type)
+        [.local, .smb, .nfs, .ftp, .webdav, .infiniCloud, .openList, .oneDrive, .dropbox, .pcloud].contains(type)
     }
 }
 

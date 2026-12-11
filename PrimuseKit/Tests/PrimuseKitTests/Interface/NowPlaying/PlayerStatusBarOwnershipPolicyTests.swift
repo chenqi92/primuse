@@ -81,3 +81,59 @@ struct PlayerStatusBarOwnershipPolicyTests {
     }
 }
 
+@Suite("Player overlay coverage policy")
+struct PlayerOverlayCoveragePolicyTests {
+    @Test("Dormant overlay leaves touches, interactivity, and underlying pages untouched")
+    func dormantOverlayIsCompletelyPassive() {
+        #expect(!PlayerOverlayCoveragePolicy.blocksUnderlyingTouches(
+            isStaging: false, isVisible: false, isDismissing: false
+        ))
+        #expect(!PlayerOverlayCoveragePolicy.isSurfaceInteractive(
+            isVisible: false, isDismissing: false
+        ))
+        #expect(!PlayerOverlayCoveragePolicy.coversUnderlyingContent(
+            isPresented: false, isVisible: false, isSurfaceLive: false, isDismissing: false
+        ))
+    }
+
+    @Test("Staging and entrance absorb stray touches without marking the underlying page covered")
+    func stagingAndEntranceDoNotMutateUnderlyingCoverageEarly() {
+        #expect(PlayerOverlayCoveragePolicy.blocksUnderlyingTouches(
+            isStaging: true, isVisible: false, isDismissing: false
+        ))
+        #expect(!PlayerOverlayCoveragePolicy.isSurfaceInteractive(
+            isVisible: false, isDismissing: false
+        ))
+        #expect(!PlayerOverlayCoveragePolicy.coversUnderlyingContent(
+            isPresented: true, isVisible: false, isSurfaceLive: false, isDismissing: false
+        ))
+
+        #expect(PlayerOverlayCoveragePolicy.blocksUnderlyingTouches(
+            isStaging: false, isVisible: true, isDismissing: false
+        ))
+        #expect(PlayerOverlayCoveragePolicy.isSurfaceInteractive(
+            isVisible: true, isDismissing: false
+        ))
+        #expect(!PlayerOverlayCoveragePolicy.coversUnderlyingContent(
+            isPresented: true, isVisible: true, isSurfaceLive: false, isDismissing: false
+        ))
+    }
+
+    @Test("Only a settled full-screen player marks underlying content covered and releases immediately on dismissal")
+    func settledCoverageAndImmediateDismissalRelease() {
+        #expect(PlayerOverlayCoveragePolicy.coversUnderlyingContent(
+            isPresented: true, isVisible: true, isSurfaceLive: true, isDismissing: false
+        ))
+
+        #expect(!PlayerOverlayCoveragePolicy.blocksUnderlyingTouches(
+            isStaging: false, isVisible: true, isDismissing: true
+        ))
+        #expect(!PlayerOverlayCoveragePolicy.isSurfaceInteractive(
+            isVisible: true, isDismissing: true
+        ))
+        #expect(!PlayerOverlayCoveragePolicy.coversUnderlyingContent(
+            isPresented: true, isVisible: true, isSurfaceLive: true, isDismissing: true
+        ))
+    }
+}
+

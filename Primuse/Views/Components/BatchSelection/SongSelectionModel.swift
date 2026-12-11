@@ -227,6 +227,9 @@ final class SongSelectionModel {
     private(set) var isActive = false
     private(set) var count = 0
     private(set) var selectionRevision: UInt64 = 0
+    /// 有没有选中的歌。Mac 上单击只选中一首、不进多选(`selectQuietly`)时 `isActive` 仍是 false,
+    /// 行靠它知道要不要画选中底色;只在「一首没选 ↔ 选了」之间变,选中项增减不让每一行重算。
+    private(set) var hasSelection = false
 
     @ObservationIgnored private var selectedIDsStorage: Set<String> = []
     @ObservationIgnored private var membershipsByID: [String: SongSelectionMembership] = [:]
@@ -297,6 +300,19 @@ extension SongSelectionModel {
         SongListPerformanceSignpost.selectionIntent(active: true, count: count)
     }
 
+    /// Mac 上单击一行:只选中这一首,不进入多选(不出批量操作栏)。已经在多选里时同 `selectOnly`。
+    func selectQuietly(_ songID: String) {
+        replaceSelection(with: [songID])
+        anchorID = songID
+    }
+
+    /// 没进多选时 ⌘ 点、⇧ 点选到两首及以上,就进入多选,出批量操作栏。
+    func promoteToBatchIfNeeded() {
+        guard !isActive, count >= 2 else { return }
+        isActive = true
+        SongListPerformanceSignpost.selectionIntent(active: true, count: count)
+    }
+
     func deactivate() {
         isActive = false
         replaceSelection(with: [])
@@ -339,6 +355,9 @@ extension SongSelectionModel {
     private func publishSelectionChange(changedSongIDs: Set<String>) {
         guard !changedSongIDs.isEmpty else { return }
         count = selectedIDsStorage.count
+        if hasSelection != !selectedIDsStorage.isEmpty {
+            hasSelection = !selectedIDsStorage.isEmpty
+        }
         selectionRevision &+= 1
         for songID in changedSongIDs {
             membershipsByID[songID]?.setSelected(selectedIDsStorage.contains(songID))

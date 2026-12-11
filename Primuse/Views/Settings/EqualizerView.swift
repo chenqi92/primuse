@@ -3,6 +3,7 @@ import PrimuseKit
 
 struct EqualizerView: View {
     @Environment(EqualizerService.self) private var eq
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var presetNameDraft = ""
     @State private var isNamingNewPreset = false
     @State private var renamingPreset: EQPreset?
@@ -110,6 +111,10 @@ struct EqualizerView: View {
                     get: { eq.isEnabled },
                     set: { eq.setEnabled($0) }
                 ))
+            } footer: {
+                if eq.isEnabled, let notice = player?.directProcessingBypassNotice {
+                    Text(verbatim: notice)
+                }
             }
 
             Section {
@@ -174,6 +179,14 @@ struct EqualizerView: View {
                 ))
                 .settingsAnchor("equalizer.enabled")
                 .padding(.horizontal)
+
+                if eq.isEnabled, let notice = player?.directProcessingBypassNotice {
+                    Text(verbatim: notice)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                }
 
                 AudioCalibrationControls().padding(.horizontal)
 
@@ -479,15 +492,24 @@ extension View {
     /// (切过去当场在原位置重建播放图,不用等下一首)。iOS 与 Mac 的「更多」共用。
     func equalizerHighFidelityNotice(
         isPresented: Binding<Bool>,
+        player: AudioPlayerService,
         playbackSettings: PlaybackSettingsStore
     ) -> some View {
-        alert("eq_high_fidelity_alert_title", isPresented: isPresented) {
+        alert(
+            player.directProcessingBypassTitle ?? String(localized: "eq_high_fidelity_alert_title"),
+            isPresented: isPresented
+        ) {
+            if player.needsHighFidelityDirectDSPOptIn {
+                Button("output_mode_high_fidelity_dsp_optin_action") {
+                    playbackSettings.confirmHighFidelityDirectDSP()
+                }
+            }
             Button("eq_use_effects_output") {
                 playbackSettings.outputMode = .effects
             }
             Button("cancel", role: .cancel) {}
         } message: {
-            Text("eq_high_fidelity_alert_message")
+            Text(verbatim: player.directProcessingBypassNotice ?? String(localized: "eq_high_fidelity_alert_message"))
         }
     }
 

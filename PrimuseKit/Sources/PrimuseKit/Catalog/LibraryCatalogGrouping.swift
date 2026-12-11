@@ -22,8 +22,16 @@ public struct LibraryGroupingConfiguration: Sendable, Equatable {
         self.genreSeparators = genreSeparators
     }
 
-    /// 记进 meta 的指纹:下次打开时比对,决定要不要整库重建。
-    var fingerprint: String {
+    /// 记进 meta 的指纹:下次打开时比对,决定要不要整库重建。「仅歌单」的歌不算在里面:它们变了只按 id 改那几行
+    /// (`reconcileCollectionOnlyKinds`),不整库重建。没有仅歌单的歌时与 1.15.1 及以前记的指纹相同。
+    var fingerprint: String { fingerprint(collectionOnlySongIDs: []) }
+
+    /// 1.15.1 及以前的指纹(把这份仅歌单 id 也算进去)。目录里记的是它、其余输入都一样时,照当前输入认,不整库重建。
+    func legacyFingerprint(collectionOnlySongIDs: Set<String>) -> String {
+        fingerprint(collectionOnlySongIDs: collectionOnlySongIDs)
+    }
+
+    private func fingerprint(collectionOnlySongIDs: Set<String>) -> String {
         var text = ""
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -33,7 +41,7 @@ public struct LibraryGroupingConfiguration: Sendable, Equatable {
             .sorted { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }
             .map { "\($0.key)=\($0.value.rawValue)" }
             .joined(separator: ",")
-        text += "\u{1}" + classification.collectionOnlySongIDs
+        text += "\u{1}" + collectionOnlySongIDs
             .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
             .joined(separator: ",")
         text += "\u{1}" + classification.catalogPathSourceIDs
@@ -41,7 +49,11 @@ public struct LibraryGroupingConfiguration: Sendable, Equatable {
             .joined(separator: ",")
         text += "\u{1}\(classification.itemFoldersFingerprint)\u{1}\(classification.separatesAmbient)"
         text += "\u{1}\(classification.folderRules.fingerprint)"
-        text += "\u{1}\(genreSeparators.rawValue)\u{1}albumGrouping:v2"
+        // 环境音规则只在生效时(开关开着、规则非空)进指纹:没有规则的指纹与以前逐字相同,升级不整库重建。
+        if classification.separatesAmbient, !classification.ambientRules.isEmpty {
+            text += "\u{1}ambientRules:\(classification.ambientRules.fingerprint)"
+        }
+        text += "\u{1}\(genreSeparators.rawValue)\u{1}albumGrouping:v2\u{1}structuredArtists:v1"
         return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -391,10 +403,7 @@ struct GroupingMaintenance {
         if classification.collectionOnlySongIDs.contains(song.id) {
             return LibraryCatalogContentKind.collectionOnly.rawValue
         }
-        switch classification.kind(
-            songID: song.id, sourceID: song.sourceID, filePath: song.filePath, genre: song.genre,
-            serverLibraryID: song.serverLibraryID, genreVerdicts: &genreVerdicts
-        ) {
+        switch classification.kind(of: song, genreVerdicts: &genreVerdicts) {
         case .music: return LibraryCatalogContentKind.music.rawValue
         case .spokenWord: return LibraryCatalogContentKind.spokenWord.rawValue
         case .podcast: return LibraryCatalogContentKind.podcast.rawValue

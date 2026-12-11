@@ -312,7 +312,7 @@ struct LibraryCatalogCollationChangeTests {
         let detail = try Self.plan(catalog, """
             SELECT EXISTS (SELECT 1 FROM song WHERE kind > 0 AND +sourceKey IN (\(LibraryCatalog.enabledSourcesSQL)))
             """)
-        // 以 kind 打头的不按本地化排序的那条(加入时间)接手,不退回整表扫描。
-        #expect(detail.contains("song_sort_dateAdded") && detail.contains("kind>?"), "\(detail)")
+        // 以 kind 打头的不按本地化排序的索引(加入时间,或按类别与行号的那条)接手,不退回整表扫描。
+        #expect((detail.contains("song_sort_dateAdded") || detail.contains("song_kind_rowid")) && detail.contains("kind>?"), "\(detail)")
     }
 }

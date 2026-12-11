@@ -3,7 +3,7 @@ import PrimuseKit
 import SwiftUI
 
 /// 转轮的「舞台」一面:换个方式听。能唱卡拉 OK 时整面是卡拉 OK 舞台(停稳才挂真身,一挂上就开始分离人声、
-/// 开麦克风),底下一排全屏效果的缩略卡;唱不了的歌(Apple Music 曲目)只留全屏效果,不出空壳。
+/// 开麦克风),底下一排全屏效果的缩略卡;唱不了的歌(Apple Music 曲目)换成一张写明原因的卡,下面是全屏效果。
 ///
 /// 卡拉 OK 舞台顶上和别的面一样是转轮那一行(转盘、进全屏、回到播放器):舞台挂着、交给全屏、还是占位,
 /// 都看得到去别的面和回播放器的路,不会只剩一页全屏的舞台。拖走、转走途中舞台留着(面的阶段转到别的页
@@ -21,6 +21,15 @@ struct NowPlayingCarouselStageFace: View {
     /// 整面有多高:矮屏上底下那一排全屏效果收成小胶囊(`NowPlayingCarouselStageLayout`)。
     @State private var faceHeight: CGFloat = 0
     @Environment(AudioPlayerService.self) private var player
+    @AppStorage(NowPlayingCarouselCardSettings.storageKey) private var cardStorage = ""
+
+    /// 卡拉 OK 那张开着、这首却唱不了(Apple Music 曲目):占一张卡写明原因,不让这一面空着或不见。
+    private var explainsUnavailableKaraoke: Bool {
+        NowPlayingCarouselCardSettings.decode(cardStorage).explainedUnavailableCards(
+            on: .stage,
+            in: NowPlayingCarouselCardContext(isAppleMusic: player.isAppleMusicMode, isCasting: player.castingRenderer != nil)
+        ).contains(.karaoke)
+    }
 
     /// 舞台上的字、键一律是深色舞台上的浅色。
     private static var stageAppearance: NowPlayingAppearance {
@@ -40,6 +49,15 @@ struct NowPlayingCarouselStageFace: View {
                 onReturnToPlayer: onReturnToPlayer
             ) {
                 NowPlayingCarouselCardStack {
+                    if explainsUnavailableKaraoke {
+                        NowPlayingCarouselCardContainer(card: .karaoke, appearance: appearance) {
+                            Text("karaoke_unavailable_apple_music")
+                                .font(.subheadline)
+                                .foregroundStyle(appearance.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     if context.cards.contains(.fullscreenEffects) {
                         NowPlayingCarouselCardContainer(card: .fullscreenEffects, appearance: appearance) {
                             NowPlayingCarouselEffectShelfView(

@@ -254,21 +254,23 @@
 "ext.tv.sources.eyebrow"                   = "Sources musicales";
 "ext.tv.sources.title"                     = "Sources musicales · %d";
 "ext.tv.sources.emptyTitle"                = "Aucune source musicale";
-"ext.tv.sources.emptyBody"                 = "Scannez le QR code pour transférer en toute sécurité une bibliothèque complète depuis l’iPhone sur le réseau local. SMB, Feiniu Music et DaoLiYu peuvent aussi être ajoutés et analysés directement sur l’Apple TV.";
+"ext.tv.sources.emptyBody"                 = "Ajoutez un NAS, un serveur multimédia ou un stockage cloud directement sur cette Apple TV ; la plupart des stockages cloud se connectent en scannant un code avec votre téléphone. Vous pouvez aussi scanner le code QR à droite avec l’iPhone pour transférer en une fois la bibliothèque, les sources et les identifiants.";
 "ext.tv.sources.addSource"                 = "Ajouter une source";
 "ext.tv.sources.removeTitle"               = "Supprimer la source ?";
 "ext.tv.sources.remove"                    = "Supprimer";
 "ext.tv.sources.cancel"                    = "Annuler";
-"ext.tv.sources.removeBody"                = "« %@ » sera retirée de l’Apple TV. Elle reste la référence sur iPhone / Mac — supprimez-la là pour l’effacer complètement.";
+"ext.tv.sources.removeBody"                = "« %@ » sera retirée de cette Apple TV et placée dans Supprimés récemment, d’où vous pourrez la restaurer à tout moment. La source sur l’iPhone et le Mac n’est pas modifiée.";
 "ext.tv.sources.testConnection"            = "Tester la connexion";
 "ext.tv.sources.ok"                        = "OK";
 "ext.tv.sources.scanTitle"                 = "Transférer la bibliothèque depuis l’iPhone";
 "ext.tv.sources.scanBody1"                 = "Scannez ce code avec l’iPhone pour envoyer de façon chiffrée la bibliothèque, les sources et les identifiants requis de Primuse vers cette Apple TV sur le réseau local.";
-"ext.tv.sources.scanBody2"                 = "Pour les sources que l’Apple TV ne peut pas analyser, notamment les stockages cloud et la plupart des serveurs multimédias, effectuez d’abord l’ajout et l’analyse sur iPhone ou Mac.";
+"ext.tv.sources.scanBody2"                 = "Sans transfert aussi : les NAS, serveurs multimédias et stockages cloud s’ajoutent directement sur cette Apple TV, et la plupart des stockages cloud se connectent en scannant un code avec votre téléphone.";
 "ext.tv.sources.typeSongs"                 = "%1$@ · %2$@ titres";
 "ext.tv.sources.enable"                    = "Activer";
 "ext.tv.sources.disable"                   = "Désactiver";
 "ext.tv.sources.enterCredentials"          = "Saisir les identifiants";
+"ext.tv.sources.signInAgain" = "Se reconnecter";
+"ext.tv.sources.signInAgainBody" = "Cette Apple TV utilisera seule la nouvelle connexion pour ce stockage cloud. Votre bibliothèque, les dossiers analysés et l’historique d’écoute sont conservés, et la connexion sur l’iPhone et le Mac n’est pas modifiée.";
 "ext.tv.sources.removeFromTV"              = "Retirer de l’Apple TV";
 "ext.tv.sources.tag.noCredentials"         = "Sans identifiants";
 "ext.tv.sources.tag.needsRelay"            = "Relais iPhone requis";
@@ -287,13 +289,13 @@
 "ext.tv.sources.cred.clearLocal"           = "Effacer les identifiants locaux";
 
 // tvOS — Components
-"ext.tv.components.emptySubtitle"          = "Synchronisez votre bibliothèque depuis l’iPhone ou le Mac pour voir votre musique ici";
+"ext.tv.components.emptySubtitle"          = "Ajoutez une source dans la page Sources ou synchronisez votre bibliothèque depuis l’iPhone ou le Mac pour voir votre musique ici";
 
 // tvOS — Playback / connection messages
 "ext.tv.playback.unsupported"              = "« %@ » ne peut pas encore être lu directement sur l’Apple TV (téléphone / ordinateur uniquement)";
-"ext.tv.playback.missingCredential"        = "Identifiants manquants pour « %@ » — connectez-vous sur votre téléphone avec le trousseau iCloud activé";
+"ext.tv.playback.missingCredential"        = "Aucune connexion pour « %@ » — maintenez-la enfoncée dans la page Sources pour vous connecter, ou envoyez-la depuis l’iPhone en scannant le code";
 "ext.tv.playback.songNotFound"             = "Titre introuvable dans la bibliothèque";
-"ext.tv.playback.authFailed"               = "Échec d’authentification — reconnectez-vous à cette source sur votre téléphone";
+"ext.tv.playback.authFailed"               = "Connexion expirée — dans la page Sources, maintenez cette source enfoncée pour vous reconnecter ou modifier la connexion";
 "ext.tv.playback.httpError"                = "Le serveur a renvoyé HTTP %d";
 "ext.tv.playback.cannotBuildURL"           = "Impossible de créer une URL de lecture";
 "ext.tv.playback.relayUnavailable"         = "Cette source nécessite le relais iPhone — gardez Primuse ouvert sur votre téléphone, sur le même Wi-Fi que l’Apple TV";
@@ -317,7 +319,7 @@
 "ext.tv.topShelf.library"                  = "Bibliothèque";
 "ext.tv.test.resultBody"                   = "« %1$@ »\n%2$@";
 "ext.tv.sources.addOnTV"                  = "Ajouter sur l’Apple TV";
-"ext.tv.sources.recycleBin"               = "Corbeille";
+"ext.tv.sources.recycleBin"               = "Supprimés récemment";
 "ext.tv.sources.confirmCode"              = "Code de confirmation";
 "ext.tv.sources.confirmCodeHint"          = "Vérifiez que le même code court s’affiche sur votre téléphone avant l’envoi.";
 "ext.tv.sources.editConnection"           = "Modifier la connexion";
@@ -384,6 +386,7 @@
 "send_to_tv_error_library_too_large" = "Votre bibliothèque contient %lld morceaux, plus que ce qui peut être envoyé en une fois ; elle n’a donc pas été envoyée. Vous pouvez la créer sur l’Apple TV en y analysant directement vos sources musicales.";
 "send_to_tv_sources_only_note" = "Votre bibliothèque contient %lld morceaux, plus que ce qui peut être envoyé en une fois ; elle n’a donc pas été envoyée. L’Apple TV va analyser vos sources musicales pour créer sa bibliothèque ; suivez la progression sur sa page Sources.";
 "send_to_tv_error_cloud_conflict" = "L’enregistrement CloudKit de la bibliothèque a été modifié sur un autre appareil et reste en conflit après une nouvelle tentative.";
+"send_to_tv_error_cloud_quota" = "Le stockage iCloud est saturé, l’envoi via iCloud n’a donc pas pu aboutir. Libérez de l’espace iCloud ou scannez le code QR sur l’écran Sources de l’Apple TV pour transférer via le réseau local.";
 "send_to_tv_error_cloud_upload" = "Échec de l’envoi de la bibliothèque vers CloudKit : %@";
 "send_to_tv_error_cloud_schema" = "Le canal de transfert iCloud n’est pas activé dans cette version (« %@ » est absent du serveur) ; réessayer ne servira à rien. Utilisez plutôt le transfert direct par QR code depuis la page des sources musicales de l’Apple TV.";
 "icloud_cloud_schema_missing" = "« %@ » est absent du schéma de production iCloud. Réessayer ne corrigera pas le problème ; le développeur doit déployer le schéma CloudKit.";
@@ -472,7 +475,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "Cette station ne figure plus dans votre liste.";
 "ext.tv.radio.stationCount.one" = "1 station";
 "ext.tv.radio.playlistCleartext" = "Le lien de playlist de cette station utilise HTTP non chiffré et n’a pas été autorisé : Apple TV ne l’a donc pas récupéré. Relancez la station pour l’autoriser, ou utilisez l’adresse directe du flux ou un lien https.";
-"ext.tv.home.emptyWithRadio" = "Synchronisez votre bibliothèque depuis l’iPhone ou le Mac pour voir votre musique ici, ou ajoutez directement des radios internet.";
+"ext.tv.home.emptyWithRadio" = "Ajoutez une source dans la page Sources ou synchronisez votre bibliothèque depuis l’iPhone ou le Mac pour voir votre musique ici. Vous pouvez aussi ajouter directement des radios internet.";
 
 // MARK: - Libellés des sources et erreurs d’exécution localisées
 "src.category.protocol" = "Protocole";
@@ -540,10 +543,10 @@
 "ext.tv.error.fnMusicRange" = "La réponse Range de Feiniu Music n’est pas valide : %@";
 "ext.tv.sources.add.step1" = "Ajouter une source · Étape 1";
 "ext.tv.sources.chooseType" = "Choisir un type de service";
-"ext.tv.sources.chooseTypeBody" = "L’Apple TV peut créer directement une bibliothèque depuis SMB, Feiniu Music et DaoLiYu · ajoutez et analysez d’abord les autres services sur iPhone ou Mac";
+"ext.tv.sources.chooseTypeBody" = "Les NAS, serveurs multimédias et stockages cloud s’ajoutent et s’analysent tous directement sur l’Apple TV. Pour un stockage cloud, connectez-vous en scannant un code avec votre téléphone ou en saisissant un jeton, selon les indications.";
 "ext.tv.sources.discovered" = "Détectés sur le réseau local";
 "ext.tv.sources.allTypes" = "Tous les types";
-"ext.tv.sources.chooseTypeFooter" = "◯ Menu pour revenir · Seules les sources analysables localement sont sélectionnables ici";
+"ext.tv.sources.chooseTypeFooter" = "◯ Menu pour revenir";
 "ext.tv.sources.form.share" = "Nom du partage";
 "ext.tv.sources.form.exportPath" = "Chemin d’exportation";
 "ext.tv.sources.form.basePath" = "Chemin de base (facultatif)";
@@ -568,6 +571,10 @@
 "ext.tv.sources.recycleTitle" = "Suppressions récentes";
 "ext.tv.sources.recycleEmpty" = "Aucune source musicale n’a été supprimée récemment.";
 "ext.tv.sources.restore" = "Restaurer";
+"ext.tv.sources.recycleExplanation" = "Les sources retirées de cette Apple TV et celles supprimées sur vos autres appareils sont conservées ici. Sélectionnez-en une pour la restaurer.";
+"ext.tv.sources.recycleRemovedHere" = "Retirée de cette Apple TV";
+"ext.tv.sources.recycleDeletedElsewhere" = "Supprimée sur un autre appareil";
+"ext.tv.sources.clearAllMessage" = "Cela retire définitivement %d sources de cette Apple TV, ainsi que leurs morceaux et identifiants sur cette Apple TV. Cette action est irréversible. Les médias d’origine dans les sources ne sont pas supprimés, et l’iPhone et le Mac ne sont pas modifiés.";
 "ext.tv.search.clear" = "Effacer";
 "ext.tv.scan.fullLibrary" = "%@ · Bibliothèque complète";
 "ext.tv.scan.serverCatalogTitle" = "Analyser la bibliothèque musicale du serveur";
@@ -645,6 +652,7 @@
 "source_connection_remote_optional" = "Accès distant (facultatif)";
 "source_connection_remote_method" = "Méthode distante";
 "source_connection_public_direct" = "Adresse publique";
+"source_connection_palveni_connect" = "Palveni Connect";
 "source_connection_public_address" = "Adresse publique ou URL de proxy inverse";
 "source_connection_public_port" = "Port public";
 "source_connection_public_hint" = "Une adresse publique et un proxy inverse utilisent la même méthode directe, avec leur propre port et un préfixe de chemin facultatif.";
@@ -937,6 +945,7 @@
 "send_to_tv_step_sources" = "Sources et identifiants";
 "send_to_tv_step_library" = "Bibliothèque";
 "send_to_tv_step_artwork" = "Illustrations";
+"send_to_tv_step_settings" = "Réglages";
 "send_to_tv_step_everything" = "Bibliothèque, sources et identifiants";
 "send_to_tv_progress_waiting" = "En attente";
 "send_to_tv_progress_done" = "Terminé";
@@ -1147,3 +1156,28 @@
 "server_identity_diag_first_use" = "Première connexion à cette adresse. Primuse mémorisera ce serveur après la connexion.";
 "server_identity_diag_match" = "C’est le même serveur qu’auparavant.";
 "server_identity_diag_mismatch_suggestion" = "Si vous avez remplacé ou réinstallé le serveur, choisissez « Faire confiance à ce serveur » sur la source. Sinon, connectez-vous depuis votre propre réseau ou via l’adresse publique.";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Votre bibliothèque n’est pas encore dans iCloud. Ouvrez Primuse sur l’iPhone ou le Mac pour terminer l’envoi ; l’Apple TV la récupérera automatiquement.";
+"ext.tv.settings.snapshotMissing" = "Aucune bibliothèque dans iCloud — ouvrez Primuse sur l’iPhone ou le Mac pour l’envoyer";
+"search_enable_server_search" = "Rechercher sur les serveurs multimédias";
+"immersive_flow_style_menu" = "Style d’affichage Cover Flow";
+"immersive_flow_style_tilt" = "Perspective vitrée";
+"immersive_flow_style_rack" = "Casier cristal";
+"immersive_flow_style_fan" = "Éventail superposé";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList · Vos clouds réunis";
+"ext.tv.sources.hint.openList" = "AList · Clouds réunis";
+"error.openlist.invalidURL" = "L’adresse du serveur OpenList n’est pas valide.";
+"error.openlist.notOpenList" = "Cette adresse ne répond pas comme un serveur OpenList ou AList. Vérifiez l’adresse et le préfixe de chemin.";
+"error.openlist.authenticationFailed" = "Échec de la connexion à OpenList. Vérifiez le nom d’utilisateur et le mot de passe, ou si le compte est désactivé.";
+"error.openlist.guestDisabled" = "L’accès invité est désactivé sur ce serveur OpenList. Connectez-vous avec un compte.";
+"error.openlist.twoFactorRequired" = "Ce compte OpenList utilise la validation en deux étapes. Ouvrez les dossiers de la source pour saisir un code.";
+"error.openlist.twoFactorRejected" = "Le code de validation n’a pas été accepté. Saisissez le code actuel de votre app d’authentification.";
+"error.openlist.tooManyAttempts" = "Trop d’échecs de connexion. OpenList bloque les connexions depuis cet appareil pendant quelques minutes.";
+"error.openlist.passwordRequired" = "Le dossier « %@ » est protégé par un mot de passe, ou ce compte ne peut pas l’ouvrir.";
+"error.openlist.permissionDenied" = "Ce compte OpenList n’est pas autorisé à faire cela. Demandez l’autorisation à l’administrateur du serveur.";
+"error.openlist.notFound" = "« %@ » n’existe plus sur le serveur OpenList.";
+"error.openlist.server" = "OpenList a signalé une erreur : %@";
+"error.openlist.http" = "Le serveur OpenList a renvoyé HTTP %@.";
+"error.openlist.invalidResponse" = "OpenList a renvoyé une réponse incomplète ou inattendue.";

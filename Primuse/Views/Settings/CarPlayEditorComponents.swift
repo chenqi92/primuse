@@ -85,7 +85,17 @@ struct CarPlayMainMenuEditor: View {
             Section {
                 Button(action: openPlayback) {
                     HStack(spacing: 12) {
-                        Label("carplay_now_playing", systemImage: "play.circle")
+                        // 第二行写明里面能改什么:最下面那一排按钮、右上角都在这一页。
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("carplay_now_playing")
+                                Text("carplay_now_playing_row_detail")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "play.circle")
+                        }
                         Spacer(minLength: 8)
                         Text(LocalizedStringKey(model.configuration.minimalNowPlaying ? "carplay_preset_focus" : "carplay_player_standard"))
                             .foregroundStyle(.secondary)

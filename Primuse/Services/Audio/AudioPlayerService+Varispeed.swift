@@ -108,17 +108,30 @@ extension AudioPlayerService {
         }
     }
 
+    func prepareHardwareSampleRate(
+        _ rate: Double,
+        maximumSampleRate: Double? = nil,
+        expectedPlayID: UUID
+    ) async throws {
+        try Task.checkCancellation()
+        guard playID == expectedPlayID else { throw CancellationError() }
+        _ = try await audioEngine.prepareHardwareSampleRate(rate, maximumSampleRate: maximumSampleRate)
+        try Task.checkCancellation()
+        guard playID == expectedPlayID else { throw CancellationError() }
+    }
+
     /// Builds a direct PCM graph only from the rate reported by the active
     /// route. A preferred source rate can be rejected (Bluetooth and HDMI are
     /// common examples); labelling the graph with that rejected value renders
     /// PCM at the wrong speed and pitch.
     func safeDirectPCMFormat(
         requestedSourceSampleRate: Double?,
-        outputMode: AudioOutputMode
+        outputMode: AudioOutputMode,
+        maximumSampleRate: Double? = nil
     ) -> AVAudioFormat? {
         guard outputMode == .highFidelity else { return nil }
         let actualRate = audioEngine.currentHardwareSampleRate
-        let maxPCMRate = audioEngine.activeMaximumPCMSampleRate
+        let maxPCMRate = maximumSampleRate ?? audioEngine.activeMaximumPCMSampleRate
         guard let resolvedRate = DirectPCMOutputSampleRatePolicy.resolvedSampleRate(
             requestedSourceSampleRate: requestedSourceSampleRate,
             actualHardwareSampleRate: actualRate,
@@ -135,7 +148,7 @@ extension AudioPlayerService {
            ) {
             plog("ℹ️ Preferred PCM rate \(requestedSourceSampleRate) Hz unavailable; decoding safely at \(resolvedRate) Hz")
         }
-        return audioEngine.directPCMFormat(sampleRate: resolvedRate)
+        return audioEngine.directPCMFormat(sampleRate: resolvedRate, maximumSampleRate: maxPCMRate)
     }
 
     func handleCoreAudioDirectFallback(targetTime: TimeInterval? = nil) {
@@ -163,7 +176,7 @@ extension AudioPlayerService {
         let voiceBoostActive = effectiveVoiceBoostActive(for: song)
         let effectsEnabled = (audioEffectsService.effectChainEnabled
             && (audioEffectsService.compressorEnabled || audioEffectsService.reverbEnabled))
-            || voiceBoostActive
+            || voiceBoostActive || effectiveSpokenWordGainDB(for: song) > 0
         let musicHapticsActive: Bool
         #if os(iOS)
         musicHapticsActive = playbackSettings.musicHapticsEnabled && MusicHapticsEngine.isHardwareSupported
@@ -217,29 +230,51 @@ extension AudioPlayerService {
             _ = audioEffectsService.compressorEnabled
             _ = audioEffectsService.reverbEnabled
             _ = playbackSettings.spokenWordVoiceBoostEnabled
+            _ = playbackSettings.spokenWordGainDB
             _ = SpokenWordAudioEffectsPreferences.shared.revision
             _ = playbackSettings.spatialAudioEnabled
             _ = playbackSettings.crossfadeEnabled
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.reconcileAirPlaySampleBufferBackend()
+                if !self.reconcileAirPlaySampleBufferBackend() {
+                    self.reconcileDirectProcessorForEqualizerToggle()
+                }
                 self.observeAirPlayBufferedCompatibility()
             }
         }
     }
 
-    func reconcileAirPlaySampleBufferBackend() {
+    @discardableResult
+    func reconcileAirPlaySampleBufferBackend() -> Bool {
         guard canRebuildOutputPipelineForSettingsChange,
               !isAppleMusicMode,
               !isCastingMode,
               !isLiveRadio,
-              let song = currentSong else { return }
+              let song = currentSong else { return false }
         let desired = shouldUseAirPlaySampleBufferBackend(for: song)
-        guard audioEngine.usesAirPlaySampleBufferBackend != desired else { return }
+        guard audioEngine.usesAirPlaySampleBufferBackend != desired else { return false }
         syncPlaybackProgressFromEngine()
         plog("📡 AirPlay backend switch: sampleBuffer=\(audioEngine.usesAirPlaySampleBufferBackend) → \(desired) at \(String(format: "%.2fs", currentTime))")
         seek(to: currentTime, startPlaying: isPlaying, isRecovery: true)
+        return true
+    }
+
+    func reconcileDirectProcessorForEqualizerToggle() {
+        guard canRebuildOutputPipelineForSettingsChange,
+              !isAppleMusicMode,
+              !isCastingMode,
+              !isLiveRadio,
+              audioEngine.outputMode == .highFidelity,
+              !audioEngine.usesDSDCarrier,
+              !audioEngine.usesAirPlaySampleBufferBackend else { return }
+        let desired = shouldIncludeDirectProcessor(
+            graphMode: .highFidelity,
+            settings: playbackSettings.snapshot()
+        )
+        guard audioEngine.directProcessorRequested != desired else { return }
+        syncPlaybackProgressFromEngine()
+        seek(to: currentTime, startPlaying: isPlaying)
     }
 
     func reconcileAirPlaySampleBufferBackendForRouteChange() {

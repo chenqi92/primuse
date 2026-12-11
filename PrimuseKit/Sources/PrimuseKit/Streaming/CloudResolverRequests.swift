@@ -22,8 +22,28 @@ struct CloudResolverRequests: Sendable {
     private static let pan115 = service(id: "cloud.resolver.pan115",
                                         interval: Pan115APIProtocol.minimumRequestInterval,
                                         concurrency: Pan115APIProtocol.maximumConcurrentRequests)
-    private static let guangyaList = service(id: "cloud.resolver.guangya.list", interval: GuangYaAPIProtocol.fileListMinimumInterval)
-    private static let guangyaBusiness = service(id: "cloud.resolver.guangya.business", interval: GuangYaAPIProtocol.defaultMinimumInterval)
+    private static let pan115Passport = service(id: "cloud.resolver.pan115.passport",
+                                                interval: Pan115APIProtocol.minimumRequestInterval,
+                                                concurrency: 1)
+    private static let guangyaBuckets: [GuangYaAPIProtocol.QuotaBucket: RequestQuota.Service] = Dictionary(
+        uniqueKeysWithValues: GuangYaAPIProtocol.QuotaBucket.allCases.map { bucket in
+            (
+                bucket,
+                .init(
+                    id: "cloud.resolver.guangya.\(bucket.rawValue)",
+                    policy: .init(
+                        minimumInterval: bucket.minimumInterval,
+                        maximumConcurrentRequests: bucket.maximumConcurrentRequests,
+                        maximumAttempts: 5,
+                        maximumRetryWait: 8,
+                        timeout: 3600,
+                        rateLimitStatusCodes: [429],
+                        defaultCooldown: GuangYaAPIProtocol.rateLimitCooldown
+                    )
+                )
+            )
+        }
+    )
 
     func execute<Value: Sendable>(url: URL, account: Account,
         replay: RequestExecutor.Replay = .never,
@@ -32,12 +52,15 @@ struct CloudResolverRequests: Sendable {
     ) async throws -> Value {
         let service: RequestQuota.Service
         let owner: RequestQuota.Account
-        if url.host == "openapi.guangyapan.com" {
-            service = url.path.hasSuffix(GuangYaAPIProtocol.fileListPath) ? Self.guangyaList : Self.guangyaBusiness
+        if GuangYaAPIProtocol.isBusinessAPIHost(url.host) {
+            let bucket = GuangYaAPIProtocol.quotaBucket(for: url)
+            service = Self.guangyaBuckets[bucket] ?? Self.cloud
             owner = .anonymous // GuangYa limits an IP, independently of accounts.
         } else {
             if url.host == "pan.baidu.com" {
                 service = Self.baidu
+            } else if url.host?.lowercased() == Pan115APIProtocol.passportHost {
+                service = Self.pan115Passport
             } else if Pan115APIProtocol.isAPIHost(url.host) {
                 service = Self.pan115
             } else {

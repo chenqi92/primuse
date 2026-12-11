@@ -464,9 +464,8 @@ private struct MediaZoomSourceModifier: ViewModifier {
                     source.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 }
             case .circle:
-                content.matchedTransitionSource(id: transitionID, in: namespace) { source in
-                    source.clipShape(RoundedRectangle(cornerRadius: 999, style: .circular))
-                }
+                // 圆角按实际边长的一半给；写成超大圆角时源视图整块不显示（见 MediaZoomCircleSource.swift）。
+                content.modifier(MediaZoomCircleSourceModifier(transitionID: transitionID, namespace: namespace))
             }
         } else {
             content
@@ -539,19 +538,6 @@ extension View {
         }
     }
 
-    /// iOS 26.1 之前的迷你条叠在标签栏上方、不进安全区（见 `BottomChromeClearancePolicy`）。
-    /// 挂在标签页内容上，整个标签页（推进去的详情页、设置里的表单）都滚到迷你条上面为止，
-    /// 不必每个页面各留一段底部空白。
-    fileprivate func legacyMiniPlayerClearance(_ height: CGFloat) -> some View {
-        modifier(LegacyMiniPlayerClearance(height: height))
-    }
-
-    /// 给所在的导航栈（根页和推进去的每一页）在底部让出 `height`。iPad 侧栏布局的详情栏用它
-    /// 给浮在外层的迷你条让位。
-    fileprivate func navigationStackBottomReserve(_ height: CGFloat) -> some View {
-        background(BottomSafeAreaReserve(height: height, container: .navigationStack))
-    }
-
     /// 极简模式的根页：头上是顶栏，底下是停靠条，系统导航栏藏起来。
     /// `showsTopChrome` 为 false 的根页（设置）保留系统导航栏，只在底下挂停靠条。
     /// `page` 是这一页在顶栏上对应的去处：点顶栏换到这一页时，页面从那一侧轻推进来。
@@ -570,118 +556,6 @@ extension View {
 
     func minimalNavigationDetail(isDetail: Bool = true) -> some View {
         modifier(MinimalNavigationDetailModifier(isDetail: isDetail))
-    }
-}
-
-private struct LegacyMiniPlayerClearance: ViewModifier {
-    let height: CGFloat
-
-    func body(content: Content) -> some View {
-        if LegacyBottomChromeDebug.isForced {
-            content.background(BottomSafeAreaReserve(height: height, container: .tabChild))
-        } else if #available(iOS 26.1, *) {
-            content
-        } else {
-            content.background(BottomSafeAreaReserve(height: height, container: .tabChild))
-        }
-    }
-}
-
-/// 给所在的容器控制器加一段 `additionalSafeAreaInsets.bottom`。SwiftUI 的 `safeAreaInset`
-/// 挂在 NavigationStack 外面传不进它的页面（10-19 模拟器实测：标签页里根页、推进去的详情页、
-/// 表单的最后一行照样压在浮条下面；iPad 详情栏的 NavigationStack 并进分栏自己的导航控制器，
-/// 外层 inset 只落在根页上，推一页就连迷你条一起被盖住）；UIKit 的安全区沿控制器树往下传，
-/// 容器里每一页都一起让位。
-private struct BottomSafeAreaReserve: UIViewControllerRepresentable {
-    enum Container {
-        /// 挂在 UITabBarController 下的那个标签子控制器。
-        case tabChild
-        /// 最近的导航控制器（iPad 分栏的详情栏）。
-        case navigationStack
-    }
-
-    let height: CGFloat
-    let container: Container
-
-    func makeUIViewController(context: Context) -> ReserveController {
-        ReserveController(container: container)
-    }
-
-    func updateUIViewController(_ controller: ReserveController, context: Context) {
-        controller.height = height
-        controller.apply()
-    }
-
-    static func dismantleUIViewController(_ controller: ReserveController, coordinator: ()) {
-        controller.height = 0
-        controller.apply()
-    }
-
-    final class ReserveController: UIViewController {
-        let container: Container
-        var height: CGFloat = 0
-        /// 已经加到容器上的那一份。只增减自己这份，不动别处设的值。
-        private var applied: CGFloat = 0
-        private weak var target: UIViewController?
-
-        init(container: Container) {
-            self.container = container
-            super.init(nibName: nil, bundle: nil)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-
-        override func loadView() {
-            let view = UIView(frame: .zero)
-            view.isUserInteractionEnabled = false
-            view.backgroundColor = .clear
-            self.view = view
-        }
-
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            apply()
-        }
-
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            apply()
-        }
-
-        func apply() {
-            let current = Self.container(of: self, kind: container)
-            if let previous = target, previous !== current {
-                // 换了容器（侧栏切到另一页、页面树重建）：先把加在旧容器上的那份收回。
-                previous.additionalSafeAreaInsets.bottom -= applied
-                applied = 0
-            }
-            target = current
-            guard let current else {
-                applied = 0
-                return
-            }
-            let delta = height - applied
-            guard delta != 0 else { return }
-            current.additionalSafeAreaInsets.bottom += delta
-            applied = height
-        }
-
-        private static func container(of controller: UIViewController, kind: Container) -> UIViewController? {
-            var current = controller
-            while let parent = current.parent {
-                switch kind {
-                case .tabChild:
-                    if parent is UITabBarController { return current }
-                case .navigationStack:
-                    if parent is UINavigationController { return parent }
-                }
-                current = parent
-            }
-            return nil
-        }
     }
 }
 
@@ -1122,7 +996,7 @@ enum SidebarItem: String, Hashable, Identifiable, CaseIterable {
         case .home: return "house.fill"
         case .library: return "books.vertical"
         case .libraryRecommendations: return "sparkles"
-        case .libraryFavorites: return "heart.fill"
+        case .libraryFavorites: return LikeSymbolStyle.current.filled
         case .libraryFolders: return "folder.fill"
         case .libraryStatistics: return "chart.bar.fill"
         case .librarySongs: return "music.note"
@@ -1446,6 +1320,7 @@ struct ContentView: View {
     @State private var searchLayoutEditorRequested = false
     @State private var settingsSearch = SettingsSearchState()
     @State var showNowPlaying = false
+    @State private var isPlayerCoveringContent = false
     @State var showsKeyboardQueue = false
     /// 迷你条长按菜单「自定义…」打开的睡眠定时面板(播放页收着时从这一层弹)。
     @State var showSleepTimerSheet = false
@@ -1482,7 +1357,7 @@ struct ContentView: View {
     @AppStorage(LibraryDisplayConfiguration.hiddenSectionsKey)
     private var hiddenLibrarySectionsRawValue = ""
     @State var showInitialOnboarding = false
-    private let legacyTabBarClearance: CGFloat = 49
+    @State private var legacyTabBarClearance: CGFloat = 49
     /// 叠加式迷你条的实测高度（随字号变），标签页外层照它垫出底部空白。
     @State private var legacyAccessoryHeight: CGFloat = 0
     /// iPad 侧栏布局：侧栏在窗口里的位置（从左量；收起时为空）与分栏的宽度，
@@ -1628,6 +1503,7 @@ struct ContentView: View {
     @ViewBuilder
     private var idlePrewarmers: some View {
         NowPlayingPrewarmers(isPlayerPresented: $showNowPlaying)
+        PlayerCoveredWorkTracker(isPlayerPresented: $showNowPlaying, isPlayerCovering: $isPlayerCoveringContent)
         SettingsTabPrewarmer(
             isPlayerPresented: $showNowPlaying,
             isEnabled: prewarmsSettingsTab,
@@ -1690,6 +1566,7 @@ struct ContentView: View {
         case .home:
             HomeTabPage(
                 model: homeModel,
+                isPlayerCovering: $isPlayerCoveringContent,
                 switchToSettingsTab: { selectMinimalPage(.settings) },
                 openLibrarySongs: { openLibraryDeepLink(.section(.songs)) }
             )
@@ -1737,8 +1614,12 @@ struct ContentView: View {
         // Hidden destinations are hosted by the sheet, so only one instance consumes navigation requests.
         if tabConfiguration.isVisible(tab) {
             tabPage(tab)
-                .toolbar(systemTabBarVisibility, for: .tabBar)
-                .legacyMiniPlayerClearance(legacyMiniPlayerInset)
+                .systemTabBarChrome(systemTabBarVisibility)
+                .legacyMiniPlayerClearance(legacyMiniPlayerInset) { clearance in
+                    if abs(legacyTabBarClearance - clearance) > 0.5 {
+                        legacyTabBarClearance = clearance
+                    }
+                }
         }
     }
 
@@ -1763,13 +1644,10 @@ struct ContentView: View {
         }
         .environment(\.hiddenTabSettingsAction, hiddenSettingsAction)
         .softNavigationScrollEdges()
-        .environment(\.minimalNavigationDetailTransitionHandler) {
-            transitionID, detailScope, event in
-            updateMinimalNavigationDetailTransition(
-                id: transitionID,
-                scope: detailScope,
-                event: event
-            )
+        // 系统的标签页换页没有过渡：点底部标签时旧页淡出、新页淡入放大（`TabSwitchFadeThrough`）。
+        .tabSwitchFadeThroughAnchor()
+        .environment(\.minimalNavigationDetailTransitionHandler) { transitionID, detailScope, event in
+            updateMinimalNavigationDetailTransition(id: transitionID, scope: detailScope, event: event)
         }
         .environment(\.minimalNavigationRootSettledHandler) { scope in
             settleMinimalNavigationRoot(scope: scope)
@@ -2246,7 +2124,6 @@ struct ContentView: View {
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
             }
-            .modifier(PlayerCoveredContentLayout(isPlayerPresented: $showNowPlaying))
             // 这两个开关只由页面里的批量选择与 CarPlay 编辑器上报。挂在整个 ZStack
             // 上时，按需挂载的播放页也落在请求范围里：第一次展开播放页，SwiftUI 要
             // 顺着整棵播放页视图树建这两个 Preference 的汇总，采样里这就是展开那一卡。
@@ -2280,6 +2157,7 @@ struct ContentView: View {
             // 拆掉整棵播放页。休眠时看不见、不接触摸,里面跟着时间走的东西都停下,见 `PlayerOverlay`。
             PlayerOverlayMount(
                 isPresented: $showNowPlaying,
+                isCoveringContent: $isPlayerCoveringContent,
                 presentationID: $nowPlayingPresentationID,
                 onOpenAlbum: { album in
                     showNowPlaying = false
@@ -2617,6 +2495,7 @@ struct ContentView: View {
                    !searchTabHostsSearchField {
                     searchFieldActivationRequested = true
                 }
+                TabSwitchFadeThrough.begin(from: selectedTab, to: AppTabSelectionPolicy.resolve(tab))
                 selectTab(tab)
             }
         )
@@ -2912,6 +2791,7 @@ struct PlayerCoveredContentLayout: ViewModifier {
 /// 队列清空、放着 MV、收到内存警告时不再常驻，收着的就拿掉，等下次展开再挂。
 private struct PlayerOverlayMount: View {
     @Binding var isPresented: Bool
+    @Binding var isCoveringContent: Bool
     @Binding var presentationID: UUID
     let onOpenAlbum: (PrimuseKit.Album) -> Void
     let onOpenArtist: (PrimuseKit.Artist) -> Void
@@ -2931,6 +2811,7 @@ private struct PlayerOverlayMount: View {
                 PlayerOverlay(
                     isPresented: $isPresented,
                     isResident: $isResident,
+                    isCoveringContent: $isCoveringContent,
                     presentationRequest: presentationID,
                     onOpenAlbum: onOpenAlbum,
                     onOpenArtist: onOpenArtist
@@ -2939,7 +2820,10 @@ private struct PlayerOverlayMount: View {
         }
         // 常驻由播放页第一次入场停稳时置上;没停稳就收起的照旧整页拿掉。
         .onChange(of: isPresented) { _, presented in
-            if !presented, !allowsResidency { isResident = false }
+            if !presented {
+                isCoveringContent = false
+                if !allowsResidency { isResident = false }
+            }
         }
         .onChange(of: allowsResidency) { _, allows in
             if !allows, !isPresented { isResident = false }
@@ -3003,15 +2887,13 @@ private struct SettingsTabPrewarmer: View {
     }
 }
 
-/// 播放页没展开时预备背景图与大封面。和 `PlayerOverlayMount` 一样自己读展开状态。
+/// 播放页没展开时预备背景图与大封面。常驻挂载只停内部任务,不在开合第一拍拆装 `.ignoresSafeArea()` 几何层。
 private struct NowPlayingPrewarmers: View {
     @Binding var isPlayerPresented: Bool
 
     var body: some View {
-        if !isPlayerPresented {
-            PlayerBackdropPrewarmer()
-            NowPlayingArtworkPrewarmer()
-        }
+        PlayerBackdropPrewarmer(isActive: !isPlayerPresented)
+        NowPlayingArtworkPrewarmer(isActive: !isPlayerPresented)
     }
 }
 
@@ -3034,6 +2916,7 @@ struct PlayerOverlay: View {
     @Binding var isPresented: Bool
     /// 第一次入场停稳后置上:从此收起时留下休眠,不再拿掉(#322)。
     @Binding var isResident: Bool
+    @Binding var isCoveringContent: Bool
     /// 迷你条每点一次换一个编号。已经展开着又收到一次(系统界面打断后留下一层透明的播放页),
     /// 就重新走一遍入场,迷你条始终能把播放页叫回来。
     let presentationRequest: UUID
@@ -3115,41 +2998,33 @@ struct PlayerOverlay: View {
                 }
             )
                 .equatable(),
+                motion: motion,
+                capsule: capsuleRect(in: geometry),
+                containerSize: geometry.size,
                 isShowing: presentationPhase != .dormant,
-                prefersLightStatusBar: usesDarkPlayer && systemColorScheme == .light && presentationPhase == .visible
+                prefersLightStatusBar: usesDarkPlayer && systemColorScheme == .light && presentationPhase == .visible,
+                isInteractive: PlayerOverlayCoveragePolicy.isSurfaceInteractive(
+                    isVisible: presentationPhase == .visible, isDismissing: dismissalState.isDismissing
+                ),
+                coversUnderlyingContent: coversUnderlying
             )
-                // 「播放页始终用深色」(#313):只给播放页这一层换成深色,底下的 App 不跟着变。
-                // 状态栏白字由 `PlayerRenderHostController` 在同一主窗口内驱动,不抢下层状态栏归属。
                 .environment(\.colorScheme, usesDarkPlayer ? .dark : systemColorScheme)
-                // 全屏文稿等页面「跟随系统」时看这个:播放页上面那行可能已把 colorScheme 换成深色。
                 .environment(\.appColorScheme, systemColorScheme)
-                // 播放页里弹出的页面据此整页换成深色(`playerPresentationColorScheme`),不然白字压在浅色底上。
                 .environment(\.playerForcesDarkAppearance, usesDarkPlayer)
                 .frame(width: geometry.size.width, height: geometry.size.height)
-                // Keep eagerly decoded artwork and its shadow inside the same
-                // off-screen presentation surface as the rest of the player.
-                .clipped()
-                // Move the live player as one presentation layer. Without this,
-                // image-backed descendants can commit at their final position
-                // while the background is still entering from the bottom.
-                .compositingGroup()
-                // 合成组只管绘制，入场位移仍会逐个传到子视图：进度时间、播放键这类挂着
-                // 自己动画的零件，在第一首歌刚起播、秒数正变的那次展开里会换用自己的弹簧抢先到位。
-                // 几何组让位移只作用在整页上，子视图的动画只管它们自己的变化。
-                .geometryGroup()
-                .modifier(PlayerOverlayOffsetModifier(
-                    motion: motion,
-                    capsule: capsuleRect(in: geometry),
-                    containerSize: geometry.size,
-                    cardFill: Color(uiColor: .secondarySystemBackground)
-                ))
-                // 整屏尺寸（含安全区），横滑收起的距离按它算；只在转屏、换窗口大小时变。
                 .onChange(of: geometry.size, initial: true) { _, size in
                     motion.containerSize = size
+                    motion.capsule = capsuleRect(in: geometry)
                 }
         }
         .ignoresSafeArea()
         .background {
+            PlayerTouchShield(isBlocking: PlayerOverlayCoveragePolicy.blocksUnderlyingTouches(
+                isStaging: presentationPhase == .staging,
+                isVisible: presentationPhase == .visible,
+                isDismissing: dismissalState.isDismissing
+            ))
+            .ignoresSafeArea()
             if verticalBarEdge != nil {
                 PlayerBareTopEdgeReader { isBare in
                     if topEdgeIsBare != isBare { topEdgeIsBare = isBare }
@@ -3162,10 +3037,6 @@ struct PlayerOverlay: View {
         .defersSystemGestures(
             on: verticalBarEdge != nil && topEdgeIsBare && presentationPhase == .visible ? .top : []
         )
-        .allowsHitTesting(presentationPhase == .visible && !dismissalState.isDismissing)
-        // 休眠时整层透明、读屏跳过;收着的那一刻卡片已经缩进胶囊、内容早已淡掉,看不出切换。
-        .opacity(presentationPhase == .dormant ? 0 : 1)
-        .accessibilityHidden(presentationPhase == .dormant)
         .task {
             if isPresented {
                 beginEntrance()
@@ -3204,6 +3075,7 @@ struct PlayerOverlay: View {
             presentationPhase = .visible
             motion.setOffset(.zero)
             motion.setProgress(1)
+            syncCoverageState()
         }
         .onDisappear {
             dismissalTask?.cancel()
@@ -3213,6 +3085,7 @@ struct PlayerOverlay: View {
             dormancyTask?.cancel()
             dormancyTask = nil
             motion.stop()
+            if isCoveringContent { isCoveringContent = false }
         }
         #if DEBUG
         // `PRIMUSE_DEBUG_PLAYER_CYCLE`:和点左上角收起键走同一条路。
@@ -3251,6 +3124,7 @@ struct PlayerOverlay: View {
         let firstCommit = !presentationHasSettled
         entranceTask?.cancel()
         presentationPhase = .staging
+        syncCoverageState()
         entranceTask = Task { @MainActor in
             // Commit the lightweight player tree off-screen first. Artwork
             // may reuse a decoded thumbnail here, while large decode, dynamic
@@ -3266,19 +3140,19 @@ struct PlayerOverlay: View {
             }
             guard !Task.isCancelled, isPresented else { return }
             capsuleFrame = NowPlayingCapsuleGeometry.shared.frameInWindow()
+            if let capsuleFrame { motion.capsule = capsuleFrame }
+            syncMiniArtworkFrame(bar: capsuleFrame)
             presentationPhase = .visible
             if reduceMotion {
                 motion.setOffset(.zero)
                 motion.setProgress(1)
                 completeEntranceIfPossible()
             } else {
+                let spring = activeEntranceSpring
                 if motion.offset != .zero {
-                    motion.animateOffset(to: .zero, spring: Self.entranceSpring)
+                    motion.animateOffset(to: .zero, spring: spring)
                 }
-                // 从迷你条胶囊长成整页，带一点回弹：冲过头时卡片略大于屏幕，不会露出下面的界面。
-                // 动作完全停住才放行歌词这些推迟的活：落定那一下要整页重算，放在回弹尾巴上就是
-                // 一次看得见的顿挫。大封面不靠这里，迷你条状态下已经预先解码好了。
-                motion.animateProgress(to: 1, spring: Self.entranceSpring) {
+                motion.animateProgress(to: 1, spring: spring) {
                     completeEntranceIfPossible()
                 }
             }
@@ -3295,10 +3169,24 @@ struct PlayerOverlay: View {
         presentationHasSettled = true
         isSurfaceLive = true
         isResident = true
+        syncCoverageState()
     }
 
-    /// 收进休眠:卡片停在胶囊上、整层透明。收起动画走完的,再过一会儿才让里面的动画停下、弹出的页面
-    /// 关掉 —— 这一下要整页重算,不压在落到迷你条的那一帧上;从外面直接关的(跳去资料库、设置)立刻停。
+    private var coversUnderlying: Bool {
+        PlayerOverlayCoveragePolicy.coversUnderlyingContent(
+            isPresented: isPresented, isVisible: presentationPhase == .visible,
+            isSurfaceLive: isSurfaceLive, isDismissing: dismissalState.isDismissing
+        )
+    }
+
+    private func syncCoverageState() {
+        // 收起动画进行中不提前唤醒首页环境与后台推荐刷新，避免收起首帧掉帧；待进入休眠再一次性释放。
+        if dismissalState.isDismissing { return }
+        let covered = coversUnderlying
+        if isCoveringContent != covered { isCoveringContent = covered }
+    }
+
+    /// 收进休眠:卡片停在胶囊上、由 `PlayerOverlayMorph` 置零透明度。收起动画走完后再过一会儿停下内部动画。
     private func enterDormancy() {
         let collapsedByAnimation = presentationPhase == .dismissingDown
             || presentationPhase == .dismissingLeading
@@ -3313,6 +3201,7 @@ struct PlayerOverlay: View {
         motion.setOffset(.zero)
         motion.setProgress(0)
         presentationPhase = .dormant
+        syncCoverageState()
         dormancyTask?.cancel()
         dormancyTask = nil
         guard isSurfaceLive else { return }
@@ -3354,7 +3243,7 @@ struct PlayerOverlay: View {
             let snapBack = phase == .dismissingDown
                 ? Self.verticalSnapBackSpring
                 : Spring(response: 0.34, dampingRatio: 0.86)
-            motion.animateOffset(to: .zero, spring: snapBack)
+            motion.animateOffset(to: .zero, spring: snapBack, inheritingInteractiveVelocity: true)
             // 拉回去时顶上的柔化跟着整页回弹一起淡回来。
             if surfaceMotion.pullDistance != 0 {
                 withAnimation(.spring(Self.verticalSnapBackSpring)) { surfaceMotion.pullDistance = 0 }
@@ -3376,28 +3265,40 @@ struct PlayerOverlay: View {
         }
 
         if phase == .dismissingDown, let frame = NowPlayingCapsuleGeometry.shared.frameInWindow() {
-            // 转过屏、换过版面后胶囊不在原处了，收的时候按它现在的位置。
             capsuleFrame = frame
+            motion.capsule = frame
         }
+        syncMiniArtworkFrame(bar: capsuleFrame)
+        let usesFullWidthSheet = usesFullWidthBarGeometry
+        let spring = usesFullWidthSheet ? Self.fullWidthDismissalSpring : Self.dismissalSpring
         presentationPhase = phase
+        syncCoverageState()
         switch phase {
+        case .dismissingDown where usesFullWidthSheet:
+            motion.animateFullWidthSheetDismissal(spring: spring) {
+                dismissalTask?.cancel()
+                completeDismissal(generation: generation)
+            }
         case .dismissingDown:
-            // 收进胶囊时从松手那个位置缩过去，拖动位移不归零。
-            motion.animateProgress(to: 0, spring: Self.dismissalSpring)
+            motion.animateProgress(to: 0, spring: spring)
         case .dismissingLeading:
-            // 横滑收起是整页平移出去。
             let direction: CGFloat = layoutDirection == .rightToLeft ? -1 : 1
-            let travel = max(motion.containerSize.width, motion.containerSize.height) + 1
-            motion.animateOffset(to: CGSize(width: travel * direction, height: 0), spring: Self.dismissalSpring)
+            motion.animateLeadingSheetDismissal(direction: direction, spring: spring) {
+                dismissalTask?.cancel()
+                completeDismissal(generation: generation)
+            }
         case .dormant, .staging, .visible:
             break
         }
         dismissalTask = Task { @MainActor in
             do {
-                // 约 0.24 秒时整页已经缩到胶囊上，迷你条在这时接住它。
-                try await Task.sleep(for: .milliseconds(240))
-                if phase == .dismissingDown { NowPlayingCollapseSignal.shared.landed() }
-                try await Task.sleep(for: .milliseconds(220))
+                if usesFullWidthSheet || phase == .dismissingLeading {
+                    try await Task.sleep(for: .milliseconds(520))
+                } else {
+                    try await Task.sleep(for: .milliseconds(240))
+                    if phase == .dismissingDown { NowPlayingCollapseSignal.shared.landed() }
+                    try await Task.sleep(for: .milliseconds(220))
+                }
             } catch {
                 return
             }
@@ -3405,10 +3306,33 @@ struct PlayerOverlay: View {
         }
     }
 
-    /// 和收起同一组参数：约 0.35 秒就停在离终点几个点以内，冲过头不到 3pt。回弹大了铺满之后
-    /// 整页还要往下溜一截才停，时长拉长了收尾又会慢慢往上爬。
+    private var usesFullWidthBarGeometry: Bool {
+        guard let capsuleFrame, motion.containerSize.width > 0 else { return false }
+        return PlayerOverlayMorphGeometry.isFullWidthBar(capsule: capsuleFrame, container: motion.containerSize)
+    }
+
+    /// 全宽迷你条那一套里大封面起落的缩略图位置；胶囊外壳不飞封面。
+    private func syncMiniArtworkFrame(bar: CGRect?) {
+        guard let bar, motion.containerSize.width > 0,
+              PlayerOverlayMorphGeometry.isFullWidthBar(capsule: bar, container: motion.containerSize) else {
+            motion.miniArtworkFrame = .zero
+            return
+        }
+        motion.miniArtworkFrame = MiniPlayerView.artworkFrame(
+            inBar: bar,
+            isRightToLeft: layoutDirection == .rightToLeft
+        )
+    }
+
+    private var activeEntranceSpring: Spring {
+        usesFullWidthBarGeometry ? Self.fullWidthEntranceSpring : Self.entranceSpring
+    }
+
     private static let entranceSpring = Spring(duration: 0.42, bounce: 0.12)
     private static let dismissalSpring = Spring(duration: 0.42, bounce: 0.12)
+    /// 全宽迷你条（iOS 18 标准标签栏）：临界阻尼，卡片不越过顶边、封面不冲过大图位。
+    private static let fullWidthEntranceSpring = Spring(duration: 0.4, bounce: 0.0)
+    private static let fullWidthDismissalSpring = Spring(duration: 0.36, bounce: 0.0)
     private static let verticalSnapBackSpring = Spring(duration: 0.42, bounce: 0.3)
 
     private func completeDismissal(generation: UInt64) {
@@ -3436,6 +3360,7 @@ private final class MinimalDetailLedgerChanges {
 private struct HomeTabPage: View, @MainActor Equatable {
     /// ContentView 的 @State，始终是同一个对象。
     let model: HomeView.Model
+    let isPlayerCovering: Binding<Bool>
     let switchToSettingsTab: () -> Void
     let openLibrarySongs: () -> Void
 
@@ -3444,11 +3369,13 @@ private struct HomeTabPage: View, @MainActor Equatable {
     }
 
     var body: some View {
-        HomeView(
-            switchToSettingsTab: switchToSettingsTab,
-            model: model,
-            openLibrarySongs: openLibrarySongs
-        )
+        PlayerCoveredHomeScope(isCovered: isPlayerCovering) {
+            HomeView(
+                switchToSettingsTab: switchToSettingsTab,
+                model: model,
+                openLibrarySongs: openLibrarySongs
+            )
+        }
     }
 }
 
@@ -3465,39 +3392,6 @@ private struct LibraryTabPage: View, @MainActor Equatable {
 
     var body: some View {
         LibraryView(deepLink: deepLink, onActiveSectionChange: onActiveSectionChange)
-    }
-}
-
-/// 播放器拥有独立的更新图，动画帧不再传播到下面的资料库、首页和设置页。
-/// 控制器常驻，rootView 更新只传环境与状态，歌词滚动视图仍保留原来的身份。
-struct PlayerRenderHost<Content: View>: UIViewControllerRepresentable {
-    let content: Content
-    /// 播放页看得见（展开、收起途中也算）。收着休眠时状态栏一律交还给下层页面。
-    var isShowing = true
-    /// 浅色外观下播放页使用深色底时，展开态由主窗口根链直接请求白色状态栏字。
-    var prefersLightStatusBar = false
-
-    struct Root: View {
-        let content: Content
-        let environment: EnvironmentValues
-
-        var body: some View {
-            content.environment(\.self, environment)
-        }
-    }
-
-    func makeUIViewController(context: Context) -> PlayerRenderHostController<Root> {
-        let controller = PlayerRenderHostController(rootView: Root(content: content, environment: context.environment))
-        controller.view.backgroundColor = .clear
-        controller.safeAreaRegions = []
-        controller.sizingOptions = []
-        controller.applyStatusBarState(isShowing: isShowing, prefersLightStatusBar: prefersLightStatusBar)
-        return controller
-    }
-
-    func updateUIViewController(_ controller: PlayerRenderHostController<Root>, context: Context) {
-        controller.rootView = Root(content: content, environment: context.environment)
-        controller.applyStatusBarState(isShowing: isShowing, prefersLightStatusBar: prefersLightStatusBar)
     }
 }
 
@@ -3546,331 +3440,7 @@ private struct PlayerOverlayContent: View, @MainActor Equatable {
     }
 }
 
-/// 播放页变形的进度与位移。
-///
-/// 展开、收起、横滑收起和拉回都不走 withAnimation：SwiftUI 只有版面上的位置、尺寸动得够快时
-/// 才向显示链接要 80/120Hz，动画这种自定义进度、变换、透明度一律用默认帧率范围，iPhone 上就是
-/// 60Hz，开不开低电量模式看着一样（iOS 26.5 / 27 的 SwiftUICore：AnimatorState 的帧间隔只取自
-/// Transaction 里不公开的字段，没设就是默认）。这里自己开一个要 80–120Hz 的 CADisplayLink，
-/// 按 SwiftUI 同一条 `Spring` 曲线逐帧写值；换目标时从当前的值和速度接着走。手指拖动直接写位移。
-@MainActor
-@Observable
-private final class PlayerOverlayMotion {
-    /// 0 = 缩在迷你条胶囊里, 1 = 铺满全屏。
-    private(set) var progress: CGFloat = 0
-    /// 拖动、横滑收起的整页平移。
-    private(set) var offset = CGSize.zero
-    /// 横滑收起要移出去的距离按它算。
-    @ObservationIgnored var containerSize = CGSize.zero
-
-    @ObservationIgnored private var progressRun: PlayerOverlayMotionRun<CGFloat>?
-    @ObservationIgnored private var offsetRun: PlayerOverlayMotionRun<AnimatablePair<CGFloat, CGFloat>>?
-    @ObservationIgnored private var link: CADisplayLink?
-    /// 最近一帧的显示时刻；中途换目标时按这一刻的速度接着走。
-    @ObservationIgnored private var lastFrameTime: CFTimeInterval?
-    #if DEBUG
-    @ObservationIgnored private var linkStats: (start: CFTimeInterval, frames: Int)?
-    #endif
-
-    func setProgress(_ value: CGFloat) {
-        progressRun = nil
-        progress = value
-        stopLinkIfIdle()
-    }
-
-    func setOffset(_ value: CGSize) {
-        offsetRun = nil
-        offset = value
-        stopLinkIfIdle()
-    }
-
-    /// 停稳后调 `completion`；被新的目标接走时不调。离终点不到 0.001 算到位，和变形几何
-    /// 把进度差 0.001 以内当作铺满是同一条线。
-    func animateProgress(to target: CGFloat, spring: Spring, completion: (@MainActor () -> Void)? = nil) {
-        progressRun = PlayerOverlayMotionRun(
-            from: progress,
-            to: target,
-            initialVelocity: lastFrameTime.flatMap { progressRun?.velocity(at: $0) } ?? 0,
-            spring: spring,
-            valueEpsilon: 0.001,
-            velocityEpsilon: 0.05,
-            completion: completion
-        )
-        startLink()
-    }
-
-    func animateOffset(to target: CGSize, spring: Spring) {
-        offsetRun = PlayerOverlayMotionRun(
-            from: offset.animatableData,
-            to: target.animatableData,
-            initialVelocity: lastFrameTime.flatMap { offsetRun?.velocity(at: $0) } ?? .zero,
-            spring: spring,
-            valueEpsilon: 0.25,
-            velocityEpsilon: 5,
-            completion: nil
-        )
-        startLink()
-    }
-
-    /// 播放页拿掉时停掉链接，未完成的回调不再调。
-    func stop() {
-        progressRun = nil
-        offsetRun = nil
-        stopLinkIfIdle()
-    }
-
-    fileprivate func advance(_ link: CADisplayLink) {
-        let time = link.targetTimestamp
-        lastFrameTime = time
-        #if DEBUG
-        if let stats = linkStats { linkStats = (stats.start, stats.frames + 1) }
-        #endif
-        var completions: [@MainActor () -> Void] = []
-        if var run = progressRun {
-            // 第一帧从上一次上屏的时刻起算，挂载那一下慢了也不会跳过开头。
-            if run.startTime == nil { run.startTime = link.timestamp }
-            let sample = run.sample(at: time)
-            if sample.isSettled {
-                progress = run.target
-                progressRun = nil
-                if let completion = run.completion { completions.append(completion) }
-            } else {
-                progress = sample.value
-                progressRun = run
-            }
-        }
-        if var run = offsetRun {
-            if run.startTime == nil { run.startTime = link.timestamp }
-            let sample = run.sample(at: time)
-            let value = sample.isSettled ? run.target : sample.value
-            offset = CGSize(width: value.first, height: value.second)
-            offsetRun = sample.isSettled ? nil : run
-        }
-        stopLinkIfIdle()
-        completions.forEach { $0() }
-    }
-
-    private func startLink() {
-        guard link == nil else { return }
-        let link = CADisplayLink(target: PlayerOverlayDisplayLinkTarget(motion: self), selector: #selector(PlayerOverlayDisplayLinkTarget.tick(_:)))
-        // Info.plist 已开 CADisableMinimumFrameDurationOnPhone；低电量、发热时系统自己往下压。
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
-        link.add(to: .main, forMode: .common)
-        self.link = link
-        #if DEBUG
-        linkStats = (CACurrentMediaTime(), 0)
-        #endif
-    }
-
-    private func stopLinkIfIdle() {
-        guard progressRun == nil, offsetRun == nil, let link else { return }
-        link.invalidate()
-        self.link = nil
-        lastFrameTime = nil
-        #if DEBUG
-        // 诊断模式下记一行实际帧率，真机上对照低电量模式开关。
-        if let stats = linkStats, FrameHitchMonitor.shared.isRunning {
-            let elapsed = CACurrentMediaTime() - stats.start
-            if elapsed > 0.1 {
-                plog(String(format: "🩺 player motion %.0f fps (%d frames / %.2fs)", Double(stats.frames) / elapsed, stats.frames, elapsed))
-            }
-        }
-        linkStats = nil
-        #endif
-    }
-}
-
-/// 一段弹簧：从 `from` 走到 `from + delta`，`startTime` 在第一帧上填。
-///
-/// 离终点与速度都小于阈值就算停稳。`Spring.settlingDuration` 把速度也压到同一个阈值，
-/// 进度上要多等约 0.25 秒，停稳才放行的歌词、大图跟着晚到；它只当兜底的上限。
-private struct PlayerOverlayMotionRun<Value: VectorArithmetic> {
-    let spring: Spring
-    let from: Value
-    let delta: Value
-    let initialVelocity: Value
-    let valueEpsilon: Double
-    let velocityEpsilon: Double
-    let maximumDuration: TimeInterval
-    let completion: (@MainActor () -> Void)?
-    var startTime: CFTimeInterval?
-
-    init(
-        from: Value,
-        to target: Value,
-        initialVelocity: Value,
-        spring: Spring,
-        valueEpsilon: Double,
-        velocityEpsilon: Double,
-        completion: (@MainActor () -> Void)?
-    ) {
-        self.spring = spring
-        self.from = from
-        self.delta = target - from
-        self.initialVelocity = initialVelocity
-        self.valueEpsilon = valueEpsilon
-        self.velocityEpsilon = velocityEpsilon
-        self.maximumDuration = spring.settlingDuration(target: delta, initialVelocity: initialVelocity, epsilon: valueEpsilon)
-        self.completion = completion
-    }
-
-    var target: Value { from + delta }
-
-    func sample(at time: CFTimeInterval) -> (value: Value, isSettled: Bool) {
-        let elapsed = elapsed(at: time)
-        let travelled = spring.value(target: delta, initialVelocity: initialVelocity, time: elapsed)
-        let remaining = delta - travelled
-        let velocity = spring.velocity(target: delta, initialVelocity: initialVelocity, time: elapsed)
-        let isSettled = elapsed >= maximumDuration
-            || (remaining.magnitudeSquared < valueEpsilon * valueEpsilon
-                && velocity.magnitudeSquared < velocityEpsilon * velocityEpsilon)
-        return (from + travelled, isSettled)
-    }
-
-    func velocity(at time: CFTimeInterval) -> Value {
-        spring.velocity(target: delta, initialVelocity: initialVelocity, time: elapsed(at: time))
-    }
-
-    private func elapsed(at time: CFTimeInterval) -> TimeInterval {
-        startTime.map { max(0, time - $0) } ?? 0
-    }
-}
-
-/// CADisplayLink 强引用 target；经这层弱引用转发，播放页没了链接自己停。
-@MainActor
-private final class PlayerOverlayDisplayLinkTarget: NSObject {
-    weak var motion: PlayerOverlayMotion?
-
-    init(motion: PlayerOverlayMotion) {
-        self.motion = motion
-    }
-
-    @objc func tick(_ link: CADisplayLink) {
-        guard let motion else {
-            link.invalidate()
-            return
-        }
-        motion.advance(link)
-    }
-}
-
-/// 只有这里读变形进度与拖动位移, 所以每帧失效的是这个修饰符而不是整个播放页。
-private struct PlayerOverlayOffsetModifier: ViewModifier {
-    let motion: PlayerOverlayMotion
-    let capsule: CGRect
-    let containerSize: CGSize
-    let cardFill: Color
-
-    func body(content: Content) -> some View {
-        content.modifier(PlayerOverlayMorph(
-            progress: motion.progress,
-            offset: motion.offset,
-            capsule: capsule,
-            containerSize: containerSize,
-            cardFill: cardFill
-        ))
-    }
-}
-
-/// 播放页在全屏与迷你条胶囊之间变形：卡片四条边在两者之间插值，页面按卡片宽度等比缩放、
-/// 顶边对齐、超出卡片高度的部分裁掉；内容在中段淡出露出底卡，最后一小段整张淡掉，交给下面
-/// 真的胶囊。进度到 1 之后只剩平移（拖动、横滑收起）；往上越过停靠位置（下拉松手弹回）
-/// 改成以底边为锚的拉伸，底边不离开屏幕底。
-///
-/// 进度与位移由 `PlayerOverlayMotion` 逐帧给出，这里不做插值。每帧只重算这个修饰符的 body，
-/// 播放页本身不重建；所有分支都套同样几层修饰，结构不变，播放页的状态不会因为换分支被重置。
-private struct PlayerOverlayMorph: ViewModifier {
-    let progress: CGFloat
-    let offset: CGSize
-    let capsule: CGRect
-    let containerSize: CGSize
-    let cardFill: Color
-
-    func body(content: Content) -> some View {
-        let geometry = PlayerOverlayMorphGeometry(
-            progress: progress,
-            offset: offset,
-            capsule: capsule,
-            container: containerSize
-        )
-        content
-            .opacity(geometry.contentOpacity)
-            .background(cardFill.opacity(geometry.cardFillOpacity))
-            .clipShape(PlayerOverlayCardShape(
-                height: geometry.clipHeight,
-                cornerRadius: geometry.cornerRadius
-            ))
-            .transformEffect(geometry.transform)
-            .opacity(geometry.overallOpacity)
-    }
-}
-
-/// 顶边对齐、只保留 `height` 那么高的圆角矩形。
-private struct PlayerOverlayCardShape: Shape {
-    var height: CGFloat
-    var cornerRadius: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let card = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(height, rect.height))
-        let radius = min(cornerRadius, card.height / 2, card.width / 2)
-        return Path(roundedRect: card, cornerRadius: max(radius, 0), style: .continuous)
-    }
-}
-
-/// 播放页没展开时，把正在播的这首按播放页大封面的尺寸先解码进内存缓存，
-/// 展开时大封面直接是清楚的图（见 `CachedArtworkView.prewarm`，只读本机已存的封面）。
-/// Apple Music 的歌封面由 MusicKit 自己加载，不在这里备。换歌后稍等一会儿再做，不跟起播抢资源。
-private struct NowPlayingArtworkPrewarmer: View {
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.scenePhase) private var scenePhase
-
-    var body: some View {
-        let song = player.isLiveRadio ? nil : player.currentSong
-        let identity = [
-            song?.id ?? "",
-            song?.coverArtFileName ?? "",
-            String(player.coverRevision),
-            scenePhase == .active ? "active" : "inactive",
-        ].joined(separator: "|")
-        Color.clear
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .task(id: identity) {
-                guard scenePhase == .active, let song,
-                      song.sourceID != AppleMusicLibraryService.systemSourceID else { return }
-                // 远端源的封面迷你条可能还在取，第一次没在盘上就过几秒再看一次。
-                for delay in [600, 3_000] {
-                    try? await Task.sleep(for: .milliseconds(delay))
-                    guard !Task.isCancelled else { return }
-                    if await CachedArtworkView.prewarm(
-                        songID: song.id,
-                        coverRef: song.coverArtFileName,
-                        sourceID: song.sourceID,
-                        filePath: song.filePath,
-                        fileFormat: song.fileFormat,
-                        revisionToken: player.coverRevision,
-                        size: NowPlayingView.artworkRenderSize,
-                        displayScale: displayScale
-                    ) { return }
-                }
-            }
-    }
-}
-
 // MARK: - Now Playing Accessory (adapts to inline/expanded)
-
-struct LegacyNowPlayingAccessory: View {
-    var onTap: () -> Void
-
-    var body: some View {
-        MiniPlayerView(onTap: onTap)
-            .frame(maxWidth: .infinity)
-            .background(.ultraThinMaterial)
-            .background(NowPlayingCapsuleProbe())
-    }
-}
 
 /// iPad 自绘迷你播放条的底板。iPad 侧栏(普通与极简模式共用这块板)挂不了系统的 tabViewBottomAccessory,
 /// iOS 26 起用 Liquid Glass 与系统附件保持一致(降低透明度由系统自己处理);

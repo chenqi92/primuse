@@ -911,8 +911,7 @@ extension KaraokeSession {
     private func updateWordTiming() {
         guard let song = player.currentSong,
               song.id == songID,
-              !lyrics.isEmpty,
-              lyrics.contains(where: { $0.isSynchronized && !$0.isWordLevel }) else { return }
+              KaraokeLyricsSnapshot.requiresWordTimingInference(lyrics) else { return }
         // A backing track borrows the original's lyrics and its audio/stem.
         let source = isInstrumentalFile ? pairedOriginal : song
         guard let source else { return }
@@ -2003,7 +2002,7 @@ extension KaraokeSingAlong {
                 && songStatus(of: song) == .idle
         }) else { return }
         prefetchTask = Task { @MainActor [weak self] in
-            var isOnDevice = await sourceManager.directLocalFileURL(for: next) != nil
+            var isOnDevice = await KaraokeSeparationService.isReadableWithoutDownload(sourceManager.directLocalFileURL(for: next))
             if !isOnDevice {
                 isOnDevice = await sourceManager.cachedURLForBackgroundRead(for: next) != nil
             }

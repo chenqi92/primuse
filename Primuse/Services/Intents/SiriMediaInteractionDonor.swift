@@ -51,6 +51,16 @@ enum SiriMediaDonationContainer {
     case playlist(id: String)
 }
 
+#if os(iOS)
+/// 容器捐赠里的那一项(整张专辑、整个歌单或一个电台)。点播时就记下, 封面取回来以后再建 `INMediaItem`。
+struct SiriMediaDonationTarget: Sendable {
+    let identifier: String
+    let title: String
+    let type: INMediaItemType
+    let artist: String?
+}
+#endif
+
 /// Donates only explicit selections from Primuse's UI. Siri-triggered,
 /// automatic-next, restore, and remote-control playback paths do not call this
 /// helper because the system already knows about those interactions.
@@ -59,71 +69,69 @@ enum SiriMediaDonationContainer {
 /// mediaContainer 的请求(PlayMedia.intentdefinition 声明了这种组合)。所以整张
 /// 专辑、整个歌单和电台只捐容器, 不逐首捐。捐赠不需要 Siri 授权, 不让它学的人
 /// 在系统设置里关掉这个 App 的「从此 App 学习」。
+///
+/// 推荐卡片上的封面就是捐赠里 `INMediaItem` 带的那张(`SiriMediaArtwork`): 先在主线程外读本机缓存,
+/// 最多等一秒, 再按点播的先后交出去; 读不到或超时照样交, 只是不带封面。
 @MainActor
 enum SiriMediaInteractionDonor {
     static func donate(song: Song) {
         #if os(iOS)
         let artistName = AppServices.shared.musicLibrary.artistDisplayName(for: song)
-
-        let item = INMediaItem(
-            identifier: SiriMediaIdentifier.namespaced(song.id, as: "song"),
-            title: song.title,
-            type: .song,
-            artwork: nil,
-            artist: artistName
-        )
-        let container: INMediaItem?
-        if let albumID = song.albumID,
-           let albumTitle = song.albumTitle,
-           !albumTitle.isEmpty {
-            container = INMediaItem(
-                identifier: SiriMediaIdentifier.namespaced(albumID, as: "album"),
-                title: albumTitle,
-                type: .album,
-                artwork: nil,
-                artist: artistName
+        let identifier = SiriMediaIdentifier.namespaced(song.id, as: "song")
+        SiriMediaDonationQueue.enqueue(artwork: { await SiriMediaArtworkLoader.song(song) }) { cover in
+            submit(
+                songIntent(song, artistName: artistName, artwork: cover.map(INImage.init(imageData:))),
+                identifier: identifier,
+                kind: "media",
+                artworkBytes: cover?.count
             )
-        } else {
-            container = nil
         }
-        submit(
-            playMedia(items: [item], container: container, shuffled: false),
-            identifier: SiriMediaIdentifier.namespaced(song.id, as: "song"),
-            kind: "media"
-        )
         #endif
     }
 
     static func donate(_ container: SiriMediaDonationContainer, shuffled: Bool) {
         #if os(iOS)
         let library = AppServices.shared.musicLibrary
-        let item: INMediaItem
+        let target: SiriMediaDonationTarget
+        let artwork: @Sendable () async -> Data?
         switch container {
         case .album(let id):
             guard let album = library.visibleAlbum(id: id) else { return }
-            item = INMediaItem(
+            target = SiriMediaDonationTarget(
                 identifier: SiriMediaIdentifier.namespaced(album.id, as: "album"),
                 title: album.title,
                 type: .album,
-                artwork: nil,
                 artist: album.artistName
             )
+            let albumID = album.id
+            artwork = { await SiriMediaArtworkLoader.album(id: albumID) }
         case .playlist(let id):
-            guard let name = library.playlists.first(where: { $0.id == id })?.name
-                ?? library.smartPlaylists.first(where: { $0.id == id })?.name else { return }
-            item = INMediaItem(
+            let title: String
+            if let playlist = library.playlists.first(where: { $0.id == id }) {
+                title = playlist.name
+                artwork = { await SiriMediaArtworkLoader.playlist(playlist) }
+            } else if let smart = library.smartPlaylists.first(where: { $0.id == id }) {
+                title = smart.name
+                // 智能歌单在 App 里画的是图标, 没有封面可带。
+                artwork = { nil }
+            } else {
+                return
+            }
+            target = SiriMediaDonationTarget(
                 identifier: SiriMediaIdentifier.namespaced(id, as: "playlist"),
-                title: name,
+                title: title,
                 type: .playlist,
-                artwork: nil
+                artist: nil
             )
         }
-        guard let identifier = item.identifier else { return }
-        submit(
-            playMedia(items: nil, container: item, shuffled: shuffled),
-            identifier: identifier,
-            kind: "media"
-        )
+        SiriMediaDonationQueue.enqueue(artwork: artwork) { cover in
+            submit(
+                containerIntent(target, artwork: cover.map(INImage.init(imageData:)), shuffled: shuffled),
+                identifier: target.identifier,
+                kind: "media",
+                artworkBytes: cover?.count
+            )
+        }
         #endif
     }
 
@@ -138,24 +146,69 @@ enum SiriMediaInteractionDonor {
               let safeName = SiriRadioStationCatalog.safeDisplayName(station.name) else {
             return
         }
-        let identifier = SiriMediaIdentifier.namespaced(station.id, as: "radio")
-        let item = INMediaItem(
-            identifier: identifier,
+        let target = SiriMediaDonationTarget(
+            identifier: SiriMediaIdentifier.namespaced(station.id, as: "radio"),
             title: safeName,
             type: .radioStation,
-            artwork: nil
+            artist: nil
         )
-        submit(
-            playMedia(items: nil, container: item, shuffled: false),
-            identifier: identifier,
-            kind: "radio"
-        )
+        SiriMediaDonationQueue.enqueue(artwork: { await SiriMediaArtworkLoader.station(station) }) { cover in
+            submit(
+                containerIntent(target, artwork: cover.map(INImage.init(imageData:)), shuffled: false),
+                identifier: target.identifier,
+                kind: "radio",
+                artworkBytes: cover?.count
+            )
+        }
         #endif
     }
 
     #if os(iOS)
+    /// 一首歌的捐赠: 这首歌, 加上它所在的专辑(有专辑名时)。两项都带这首歌的封面。
+    static func songIntent(_ song: Song, artistName: String?, artwork: INImage?) -> INPlayMediaIntent {
+        let item = INMediaItem(
+            identifier: SiriMediaIdentifier.namespaced(song.id, as: "song"),
+            title: song.title,
+            type: .song,
+            artwork: artwork,
+            artist: artistName
+        )
+        let container: INMediaItem?
+        if let albumID = song.albumID,
+           let albumTitle = song.albumTitle,
+           !albumTitle.isEmpty {
+            container = INMediaItem(
+                identifier: SiriMediaIdentifier.namespaced(albumID, as: "album"),
+                title: albumTitle,
+                type: .album,
+                artwork: artwork,
+                artist: artistName
+            )
+        } else {
+            container = nil
+        }
+        return playMedia(items: [item], container: container, shuffled: false)
+    }
+
+    /// 整张专辑、整个歌单或一个电台的捐赠: 只有容器这一项。
+    static func containerIntent(
+        _ target: SiriMediaDonationTarget,
+        artwork: INImage?,
+        shuffled: Bool
+    ) -> INPlayMediaIntent {
+        let item = INMediaItem(
+            identifier: target.identifier,
+            title: target.title,
+            type: target.type,
+            artwork: artwork,
+            artist: target.artist
+        )
+        return playMedia(items: nil, container: item, shuffled: shuffled)
+    }
+
     /// 没用到的参数一律留空: 填了 false 也算带了这个参数, 捐赠就对不上
-    /// intent 定义里声明的组合, 系统不会拿它来推荐。
+    /// intent 定义里声明的组合, 系统不会拿它来推荐。封面是 `INMediaItem`
+    /// 自己的属性, 不是 intent 参数, 不影响这个组合。
     private static func playMedia(
         items: [INMediaItem]?,
         container: INMediaItem?,
@@ -181,7 +234,10 @@ enum SiriMediaInteractionDonor {
         return interaction
     }
 
-    private static func submit(_ intent: INPlayMediaIntent, identifier: String, kind: String) {
+    private static func submit(_ intent: INPlayMediaIntent, identifier: String, kind: String, artworkBytes: Int?) {
+        if FileLogger.isDiagnosticModeActive {
+            plog("Siri \(kind) interaction donation artworkBytes=\(artworkBytes.map(String.init) ?? "none")")
+        }
         let interaction = playbackInteraction(intent, identifier: identifier)
         interaction.donate { error in
             if let error {

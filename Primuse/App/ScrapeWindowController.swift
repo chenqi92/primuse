@@ -13,13 +13,44 @@ import PrimuseKit
 @MainActor
 final class ScrapeWindowController: NSObject, NSWindowDelegate {
     static let shared = ScrapeWindowController()
-    static let frameAutosaveName = "PrimuseScrapeOptions.v2"
+    /// v3:v2 时窗口会被内容的理想尺寸缩小并记住(见 `install`),换个名字丢掉那些记住的小尺寸。
+    static let frameAutosaveName = "PrimuseScrapeOptions.v3"
+    /// 内容区最小尺寸:再小结果页的封面、歌词卡片和底部按钮就放不下。
+    static let minimumContentSize = NSSize(width: 680, height: 600)
 
     static func defaultContentSize(for visibleSize: NSSize) -> NSSize {
         NSSize(
-            width: min(880, max(640, (visibleSize.width * 0.75).rounded())),
-            height: min(800, max(560, (visibleSize.height * 0.88).rounded()))
+            width: min(960, max(minimumContentSize.width, (visibleSize.width * 0.75).rounded())),
+            height: min(
+                visibleSize.height,
+                min(920, max(minimumContentSize.height, (visibleSize.height * 0.9).rounded()))
+            )
         )
+    }
+
+    /// 窗口内容区比最小尺寸还小(以前记住的小窗口、内容把窗口缩小了)时该换回的尺寸;够大时为 nil。
+    static func contentSizeToRestore(current: NSSize, defaultSize: NSSize) -> NSSize? {
+        current.width < minimumContentSize.width || current.height < minimumContentSize.height ? defaultSize : nil
+    }
+
+    /// 把刮削页装进窗口,窗口保持原来的位置和大小。
+    ///
+    /// 换 `contentViewController` 时 AppKit 会把窗口改成新视图的大小;`NSHostingController` 默认又按
+    /// SwiftUI 内容的理想尺寸定自己的大小。搜索还没出结果、没有数据时内容很小,窗口就缩成一小块,
+    /// 而且被 `frameAutosaveName` 记住,下次打开还是小的。所以 host 用 `makeWindowSizedHost` 建,
+    /// 装好以后再把窗口改回装之前的位置和大小。
+    static func install(_ host: NSViewController, in window: NSWindow) {
+        let frame = window.frame
+        window.contentViewController = host
+        window.setFrame(frame, display: true)
+    }
+
+    /// 内容区比最小尺寸小时改回默认尺寸并居中。
+    static func ensureUsableSize(_ window: NSWindow, defaultSize: NSSize) {
+        let content = window.contentRect(forFrameRect: window.frame).size
+        guard let size = contentSizeToRestore(current: content, defaultSize: defaultSize) else { return }
+        window.setContentSize(size)
+        window.center()
     }
 
     private var window: NSWindow?
@@ -44,16 +75,17 @@ final class ScrapeWindowController: NSObject, NSWindowDelegate {
         actions = ScrapeReviewWindowActions()
         presentedSongID = song.id
         let host = makeHost(song: song, onComplete: onComplete)
+        let visibleSize = (window?.screen ?? NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame.size
+            ?? NSSize(width: 1440, height: 900)
+        let defaultSize = Self.defaultContentSize(for: visibleSize)
         if let win = window {
-            win.contentViewController = host
+            Self.install(host, in: win)
+            Self.ensureUsableSize(win, defaultSize: defaultSize)
             NSApp.activate(ignoringOtherApps: true)
             win.makeKeyAndOrderFront(nil)
             return
         }
 
-        let visibleSize = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame.size
-            ?? NSSize(width: 1440, height: 900)
-        let defaultSize = Self.defaultContentSize(for: visibleSize)
         let win = NSWindow(
             contentRect: NSRect(origin: .zero, size: defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -65,13 +97,16 @@ final class ScrapeWindowController: NSObject, NSWindowDelegate {
         win.titlebarAppearsTransparent = true
         win.toolbar = nil
         win.backgroundColor = .clear
-        win.minSize = NSSize(width: 640, height: 520)
-        win.center()
-        win.setFrameAutosaveName(Self.frameAutosaveName)
+        win.contentMinSize = Self.minimumContentSize
         // isReleasedWhenClosed=false + delegate.windowShouldClose 让窗口
         // 在用户点红灯后只 hide 不释放,保留 window 引用以便下次复用。
         win.isReleasedWhenClosed = false
-        win.contentViewController = host
+        Self.install(host, in: win)
+        win.center()
+        // 用户拖过的大小和位置照旧记住、下次恢复;记住的比最小尺寸还小就改回默认。
+        win.setFrameUsingName(Self.frameAutosaveName)
+        win.setFrameAutosaveName(Self.frameAutosaveName)
+        Self.ensureUsableSize(win, defaultSize: defaultSize)
         win.delegate = self
         self.window = win
         NSApp.activate(ignoringOtherApps: true)
@@ -94,7 +129,14 @@ final class ScrapeWindowController: NSObject, NSWindowDelegate {
             onCloseRequest: { [weak self] in self?.close() }, windowActions: actions
         )
         .applyPrimuseEnvironments()
-        return NSHostingController(rootView: view)
+        return Self.makeWindowSizedHost(view)
+    }
+
+    /// 窗口大小由窗口自己定(默认尺寸、用户拖的、记住的),不跟 SwiftUI 内容的理想尺寸走。
+    static func makeWindowSizedHost<Content: View>(_ view: Content) -> NSHostingController<Content> {
+        let host = NSHostingController(rootView: view)
+        host.sizingOptions = []
+        return host
     }
 
     // MARK: - NSWindowDelegate

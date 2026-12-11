@@ -90,6 +90,11 @@ public struct KaraokeLyricsSnapshot: Equatable, Sendable {
         usesInferredWordTiming = inferred
     }
 
+    public static func requiresWordTimingInference(_ lines: [LyricLine]) -> Bool {
+        !lines.contains(where: \.containsWordLevelContent)
+            && lines.contains(where: { $0.isSynchronized && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+    }
+
     public func row(at windowIndex: Int) -> Row? {
         guard windows.indices.contains(windowIndex) else { return nil }
         let window = windows[windowIndex]

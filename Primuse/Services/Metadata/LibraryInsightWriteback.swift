@@ -15,8 +15,30 @@ enum LibraryInsightWriteback {
         var isEmpty: Bool { written.isEmpty && failed.isEmpty }
     }
 
-    /// 本次运行里已经去音乐源找过简介的专辑 / 艺人,不再重复读。
-    private static var importAttemptedIDs: Set<String> = []
+    struct ImportTaskKey: Equatable {
+        let recordID: String
+        let songCount: Int
+        let firstSongID: String?
+    }
+
+    /// 本次运行里已经去某个音乐源找过简介的「专辑/艺人 + 音乐源」键,不再重复向该源请求。
+    private static var importAttemptedSourceKeys: Set<String> = []
+
+    static func importTaskKey(
+        for subject: LibraryInsightSubject,
+        store: LibraryInsightStore,
+        songs: [Song]
+    ) -> ImportTaskKey {
+        ImportTaskKey(
+            recordID: store.recordID(for: subject),
+            songCount: songs.count,
+            firstSongID: songs.first?.id
+        )
+    }
+
+    static func resetImportAttemptsForTesting() {
+        importAttemptedSourceKeys.removeAll()
+    }
 
     // MARK: - 写回
 
@@ -204,11 +226,14 @@ enum LibraryInsightWriteback {
         persistAfter: TimeInterval = 0.2
     ) async {
         let id = LibraryInsightStore.shared.recordID(for: subject)
-        guard library.storedLibraryInsightRecord(id: id) == nil,
-              importAttemptedIDs.insert(id).inserted else { return }
-        for (sourceID, sourceSongs) in Dictionary(grouping: playable(songs), by: \.sourceID)
+        guard library.storedLibraryInsightRecord(id: id) == nil else { return }
+        let candidates = playable(songs)
+        guard !candidates.isEmpty else { return }
+        for (sourceID, sourceSongs) in Dictionary(grouping: candidates, by: \.sourceID)
             .sorted(by: { $0.key < $1.key }) {
             guard let source = sourcesStore.source(id: sourceID), let first = sourceSongs.first else { continue }
+            let attemptKey = "\(id)\u{1F}\(sourceID)"
+            guard importAttemptedSourceKeys.insert(attemptKey).inserted else { continue }
             var found: (summary: String, tags: [String], label: String)?
             if isMediaServer(source.type) {
                 if let connector = try? await sourceManager.connectorForSong(first) as? any LibraryInsightServerConnector,
@@ -240,7 +265,13 @@ enum LibraryInsightWriteback {
                     }
                 }
             }
-            guard let found else { continue }
+            guard let found else {
+                if Task.isCancelled {
+                    importAttemptedSourceKeys.remove(attemptKey)
+                    return
+                }
+                continue
+            }
             // 读的这一会儿用户可能已经自己写了一份。
             guard library.storedLibraryInsightRecord(id: id) == nil,
                   let record = LibraryInsightEditing.recordFromImport(
@@ -816,5 +847,28 @@ final class LibraryFolderMarksService {
         let result = library.applyFolderMarks(marks, songs: songs, folder: folder, albumID: albumID)
         importedReviewKeys.formUnion(result.changedReviewKeys)
         return result.matchedSongs
+    }
+}
+
+extension RoutedMediaServerConnector: LibraryInsightServerConnector {
+    func collectionOverview(_ collection: LibraryInsightKind, for song: Song) async throws -> String? {
+        try await routing.withRead { connector in
+            guard let server = connector as? any LibraryInsightServerConnector else { return nil }
+            return try await server.collectionOverview(collection, for: song)
+        }
+    }
+
+    func writeCollectionOverview(
+        _ summary: String,
+        tags: [String],
+        collection: LibraryInsightKind,
+        for song: Song
+    ) async throws {
+        try await routing.withMutation { connector in
+            guard let server = connector as? any LibraryInsightServerConnector else {
+                throw SourceError.connectionFailed("Insight writeback connector unavailable")
+            }
+            try await server.writeCollectionOverview(summary, tags: tags, collection: collection, for: song)
+        }
     }
 }

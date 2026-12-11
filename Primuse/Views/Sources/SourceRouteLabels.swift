@@ -127,6 +127,8 @@ enum SourceRouteNaming {
             return String(localized: source.type.usesSynologyConnectionMode
                 ? "synology_connection_quickconnect"
                 : "fnmusic_connection_fnconnect")
+        case .palveniConnect:
+            return String(localized: "palveni_connect_title")
         case .localAddress, .publicAddress, .alternative:
             let position = (source.configuredConnectionCandidates.firstIndex { $0.kind == candidate.kind } ?? 0) + 1
             return String(format: String(localized: "source_route_numbered_format"), position)
@@ -135,7 +137,11 @@ enum SourceRouteNaming {
 
     static func tint(for candidate: SourceConnectionCandidate, in source: MusicSource) -> Color {
         if let label = label(for: candidate, in: source) { return label.tint }
-        return candidate.kind == .vendorRemote ? .teal : .gray
+        switch candidate.kind {
+        case .vendorRemote: return .teal
+        case .palveniConnect: return .indigo
+        case .localAddress, .publicAddress, .alternative: return .gray
+        }
     }
 
     static func systemImage(for candidate: SourceConnectionCandidate, in source: MusicSource) -> String {
@@ -152,12 +158,14 @@ enum SourceRouteNaming {
         scanService: ScanService
     ) {
         guard let current = sourceStore.source(id: sourceID),
-              let configuration = current.connectionConfiguration,
+              let configuration = current.effectiveConnectionConfiguration,
               configuration.effectiveSelectedRoute != kind,
               kind == nil || current.configuredConnectionCandidates.contains(where: { $0.kind == kind }) else { return }
         sourceStore.update(sourceID) { row in
-            row.connectionConfiguration?.clearLegacyRouteRestriction()
-            row.connectionConfiguration?.selectedRoute = kind
+            var updated = row.connectionConfiguration ?? configuration
+            updated.clearLegacyRouteRestriction()
+            updated.selectedRoute = kind
+            row.connectionConfiguration = updated
             row = row.projectingPreferredConnectionForLegacy()
         }
         scanService.removeSynologyAPI(for: sourceID)
@@ -219,7 +227,7 @@ struct SourceRouteChip: View {
     var body: some View {
         let name = SourceRouteNaming.name(for: route, in: source)
         let tint = SourceRouteNaming.tint(for: route, in: source)
-        let isSelected = tapAction == .select && source.connectionConfiguration?.effectiveSelectedRoute == route.kind
+        let isSelected = tapAction == .select && source.effectiveConnectionConfiguration?.effectiveSelectedRoute == route.kind
         let label = HStack(spacing: 3) {
             Image(systemName: SourceRouteNaming.systemImage(for: route, in: source))
                 .font(.system(size: 9, weight: .bold))

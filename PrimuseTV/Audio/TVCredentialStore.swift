@@ -38,12 +38,15 @@ enum TVCredentialStore {
 
     /// 凭据来源链:① 用户在 **TV 本地手动输入** 的凭据(最高优先,跨设备 session 不通用时
     /// 直接在 TV 登录)② 经 CloudKit 加密同步下来的凭据包 ③ 可同步 iCloud 钥匙串(兜底)。
+    /// 网盘源在这台电视上登录过(`CloudCredentialOwnership`)时,本机钥匙串里那条自有链的 OAuth 字段
+    /// 盖过凭据包;`ignoringDeviceChain` 只看共用的那条,自有链被拒后拿它重试。
     /// 中继类型还会附上 iPhone 中继端点(放 extra,供 RelayStreamResolver 拼 URL)。
     static func credential(
         for source: MusicSource,
         bundle: CredentialBundle?,
         password: String? = nil,
-        fnConnectAccessCode: String? = nil
+        fnConnectAccessCode: String? = nil,
+        ignoringDeviceChain: Bool = false
     ) -> SourceCredential {
         var cred: SourceCredential
         let local = loadLocalCredential(sourceID: source.id)
@@ -76,14 +79,11 @@ enum TVCredentialStore {
         } else {
             cred = SourceCredential(username: source.username, password: keychainPassword(account: source.id))
         }
-        if source.type.requiresOAuth,
-           let oauth = oauthCredentialFromKeychain(sourceID: source.id) {
-            if cred.token?.isEmpty != false { cred.token = oauth.token }
-            if cred.refreshToken?.isEmpty != false { cred.refreshToken = oauth.refreshToken }
-            if cred.clientID?.isEmpty != false { cred.clientID = oauth.clientID }
-            if cred.clientSecret?.isEmpty != false { cred.clientSecret = oauth.clientSecret }
-            for (key, value) in oauth.extra where !value.isEmpty && cred.extra[key] == nil {
-                cred.extra[key] = value
+        if source.type.requiresOAuth {
+            let ownsChain = !ignoringDeviceChain && CloudCredentialOwnership.ownsChain(sourceID: source.id)
+            let tokens: TokenVariant = ownsChain ? .deviceOnly : (ignoringDeviceChain ? .synchronizableOnly : .preferSynchronizable)
+            if let oauth = oauthCredentialFromKeychain(sourceID: source.id, tokens: tokens) {
+                cred = CloudCredentialOwnershipPolicy.overlaying(keychain: oauth, onto: cred, ownsChain: ownsChain)
             }
         }
         if source.authType == .password, let username = source.username, !username.isEmpty {
@@ -187,24 +187,32 @@ enum TVCredentialStore {
         refresh: CloudCredentialRefresh,
         synchronizable: Bool
     ) -> Bool {
-        guard let accessToken = refresh.credential.token?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !accessToken.isEmpty else { return false }
-        let existing = oauthTokensFromKeychain(sourceID: sourceID)
+        let accessToken = refresh.credential.token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let incomingRefresh = refresh.credential.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasIncomingRefresh = incomingRefresh?.isEmpty == false
+        guard !accessToken.isEmpty || hasIncomingRefresh else { return false }
+        let account = CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID)
+        // 写本机项(包括这台电视自己的那条链)时只拿本机项补字段,不把可同步项里另一条链的值带进来。
+        let existing: OAuthTokens? = synchronizable
+            ? oauthTokensFromKeychain(sourceID: sourceID)
+            : {
+                guard case .found(let data) = lookupCloudKeychain(account: account, synchronizable: false) else { return nil }
+                return try? JSONDecoder().decode(OAuthTokens.self, from: data)
+            }()
         var extra = existing?.extra ?? [:]
         for (key, value) in refresh.credential.extra where !value.isEmpty {
             extra[key] = value
         }
+        let sameTokenPair = existing?.accessToken == accessToken
+            && (!hasIncomingRefresh || existing?.refreshToken == incomingRefresh)
         let tokens = OAuthTokens(
             accessToken: accessToken,
-            refreshToken: refresh.credential.refreshToken?.isEmpty == false
-                ? refresh.credential.refreshToken
-                : existing?.refreshToken,
-            expiresAt: refresh.expiresAt ?? existing?.expiresAt,
-            tokenType: refresh.tokenType ?? existing?.tokenType,
+            refreshToken: hasIncomingRefresh ? incomingRefresh : existing?.refreshToken,
+            expiresAt: refresh.expiresAt ?? (sameTokenPair ? existing?.expiresAt : nil),
+            tokenType: refresh.tokenType ?? (sameTokenPair ? existing?.tokenType : nil),
             extra: extra.isEmpty ? nil : extra
         )
         guard let data = try? JSONEncoder().encode(tokens) else { return false }
-        let account = CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID)
         if synchronizable,
            upsertCloudKeychain(data: data, account: account, synchronizable: true) {
             // 查询时同步项本来就优先；删除过期本地副本可避免后续 entitlement
@@ -215,8 +223,53 @@ enum TVCredentialStore {
         return upsertCloudKeychain(data: data, account: account, synchronizable: false)
     }
 
-    private static func oauthCredentialFromKeychain(sourceID: String) -> SourceCredential? {
-        let tokens = oauthTokensFromKeychain(sourceID: sourceID)
+    /// 扫码直传或云端凭据包带回某个源的新 OAuth 令牌后,同步写进 `CloudTokenManager` 共用的钥匙串项,
+    /// 使 115 等经 `CloudTokenManager` 读令牌的连接器与播放解析器立刻拿到最新一对,不会读出旧钥匙串值。
+    @discardableResult
+    static func syncIncomingOAuthCredential(
+        sourceID: String,
+        entry: CredentialEntry,
+        synchronizable: Bool
+    ) -> Bool {
+        let token = entry.token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let refreshToken = entry.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !token.isEmpty || !refreshToken.isEmpty else { return false }
+        let credential = SourceCredential(
+            token: token.isEmpty ? nil : token,
+            refreshToken: refreshToken.isEmpty ? nil : refreshToken,
+            extra: entry.extra
+        )
+        return saveOAuthRefresh(
+            sourceID: sourceID,
+            refresh: CloudCredentialRefresh(credential: credential, expiresAt: nil, tokenType: nil),
+            synchronizable: synchronizable
+        )
+    }
+
+    /// 读哪一份令牌:自有链只看本机项,重试共用链时只看可同步项,平时可同步项优先。
+    private enum TokenVariant {
+        case preferSynchronizable
+        case deviceOnly
+        case synchronizableOnly
+    }
+
+    private static func oauthCredentialFromKeychain(
+        sourceID: String,
+        tokens variant: TokenVariant = .preferSynchronizable
+    ) -> SourceCredential? {
+        let account = CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID)
+        let tokenData: Data?
+        switch variant {
+        case .preferSynchronizable:
+            tokenData = cloudKeychainData(account: account)
+        case .deviceOnly, .synchronizableOnly:
+            if case .found(let data) = lookupCloudKeychain(account: account, synchronizable: variant == .synchronizableOnly) {
+                tokenData = data
+            } else {
+                tokenData = nil
+            }
+        }
+        let tokens = tokenData.flatMap { try? JSONDecoder().decode(OAuthTokens.self, from: $0) }
         let appCredentials: OAuthAppCredentials? = cloudKeychainData(
             account: CloudCredentialStorageKeyPolicy.appCredentialsKey(sourceID: sourceID)
         ).flatMap { try? JSONDecoder().decode(OAuthAppCredentials.self, from: $0) }
@@ -421,6 +474,18 @@ enum TVCredentialStore {
     /// 用 Plex 账号绑定的源日后靠它重新查服务器地址。手机上登录后经 iCloud 钥匙串同步来的那份也读得到。
     static func plexAccountToken(sourceID: String) -> String? {
         keychainPassword(account: PlexAccountAPI.accountTokenKeychainAccount(sourceID: sourceID))
+    }
+
+    /// 「最近删除」里清除这个源时删掉电视本机存的 Plex 账号 token(本机项,不同步)。
+    static func clearPlexAccountToken(sourceID: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: PrimuseConstants.keychainServiceName,
+            kSecAttrAccount as String: PlexAccountAPI.accountTokenKeychainAccount(sourceID: sourceID),
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 
     /// 电视上登录得到的账号 token 只存本机。

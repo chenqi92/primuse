@@ -2,61 +2,96 @@ import Foundation
 import Observation
 import PrimuseKit
 
-/// 并发向所有已启用的媒体服务器发起标准曲库实时搜索，过滤掉本地已入库曲目。
+/// 并发向所有已启用的媒体服务器发起标准曲库实时搜索，过滤掉本地已入库曲目与专辑。
 @MainActor
 @Observable
 final class ServerSongSearchService {
     private(set) var hits: [ServerSearchHit] = []
+    private(set) var albumHits: [ServerSearchAlbumHit] = []
     private(set) var isSearching = false
     private(set) var activeQuery = ""
     private(set) var hasCompletedQuery = false
     private(set) var failedSourceCount = 0
     private(set) var searchedSourceCount = 0
+    private(set) var lastErrorMessage: String? = nil
 
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var activeSourceIDs: [String] = []
     @ObservationIgnored private let debounce: Duration
     @ObservationIgnored private let perSourceLimit: Int
+    @ObservationIgnored private let perSourceAlbumLimit: Int
     @ObservationIgnored private let perSourceTimeout: Duration
 
     init(
         debounce: Duration = ServerSearchAvailabilityPolicy.debounce,
         perSourceLimit: Int = ServerSearchAvailabilityPolicy.perSourceLimit,
+        perSourceAlbumLimit: Int = ServerSearchAvailabilityPolicy.perSourceAlbumLimit,
         perSourceTimeout: Duration = ServerSearchAvailabilityPolicy.perSourceTimeout
     ) {
         self.debounce = debounce
         self.perSourceLimit = perSourceLimit
+        self.perSourceAlbumLimit = perSourceAlbumLimit
         self.perSourceTimeout = perSourceTimeout
     }
+}
 
+extension ServerSongSearchService {
     func clear() {
         searchTask?.cancel()
         searchTask = nil
         generation &+= 1
         hits = []
+        albumHits = []
         isSearching = false
         activeQuery = ""
         hasCompletedQuery = false
         failedSourceCount = 0
         searchedSourceCount = 0
+        lastErrorMessage = nil
+        activeSourceIDs = []
     }
 
     func search(
         query: String,
         sources: [MusicSource],
         disabledSourceIDs: Set<String> = [],
+        featureEnabled: Bool = ServerSearchFeatureSettings.isEnabled,
+        sourceOverridesRawValue: String = UserDefaults.standard.string(forKey: ServerSearchFeatureSettings.sourceOverridesKey) ?? "",
         library: MusicLibrary,
         sourceManager: SourceManager
     ) {
-        search(
+        let activeSources = ServerSearchAvailabilityPolicy.activeSearchableSources(
+            in: sources,
+            featureEnabled: featureEnabled,
+            sourceOverridesRawValue: sourceOverridesRawValue,
+            disabledSourceIDs: disabledSourceIDs
+        ).filter { !sourceManager.isSourceManuallyOffline($0.id) }
+        searchWithAsyncProviders(
             query: query,
-            sources: sources,
+            sources: activeSources,
             disabledSourceIDs: disabledSourceIDs,
             connectorProvider: { source in
-                sourceManager.connector(for: source) as? any ServerSongSearchingConnector
+                let resolved = await sourceManager.connectorForDirectoryBrowsing(fallback: source)
+                return resolved.connector as? any ServerSongSearchingConnector
             },
             isLocalSongIndexed: { song in
-                library.song(id: song.id) != nil
+                if library.visibleSong(id: song.id) != nil { return true }
+                return ServerSearchResultDeduplicator.alternateServerSongIDs(for: song).contains { altID in
+                    library.visibleSong(id: altID) != nil
+                }
+            },
+            isLocalAlbumIndexed: { candidate in
+                guard let album = library.visibleAlbum(
+                    titled: candidate.title,
+                    artistName: candidate.artistName ?? ""
+                ) else {
+                    return false
+                }
+                if let remoteCount = candidate.songCount, remoteCount > album.songCount {
+                    return false
+                }
+                return true
             }
         )
     }
@@ -66,8 +101,37 @@ final class ServerSongSearchService {
         sources: [MusicSource],
         disabledSourceIDs: Set<String> = [],
         connectorProvider: @escaping @MainActor (MusicSource) -> (any ServerSongSearchingConnector)?,
-        isLocalSongIndexed: @escaping @MainActor (Song) -> Bool
+        isLocalSongIndexed: @escaping @MainActor (Song) -> Bool,
+        isLocalAlbumIndexed: (@MainActor (ServerSearchAlbumHit) -> Bool)? = nil
     ) {
+        searchWithAsyncProviders(
+            query: query,
+            sources: sources,
+            disabledSourceIDs: disabledSourceIDs,
+            connectorProvider: { source in connectorProvider(source) },
+            isLocalSongIndexed: isLocalSongIndexed,
+            isLocalAlbumIndexed: isLocalAlbumIndexed
+        )
+    }
+
+    private func searchWithAsyncProviders(
+        query: String,
+        sources: [MusicSource],
+        disabledSourceIDs: Set<String> = [],
+        connectorProvider: @escaping @MainActor (MusicSource) async -> (any ServerSongSearchingConnector)?,
+        isLocalSongIndexed: @escaping @MainActor (Song) -> Bool,
+        isLocalAlbumIndexed: (@MainActor (ServerSearchAlbumHit) -> Bool)? = nil
+    ) {
+        if let trimmed = ServerSearchAvailabilityPolicy.normalizedQuery(query) {
+            let candidateIDs = ServerSearchAvailabilityPolicy.searchableSources(
+                in: sources,
+                disabledSourceIDs: disabledSourceIDs
+            ).map(\.id)
+            if isSearching, trimmed == activeQuery, candidateIDs == activeSourceIDs {
+                return
+            }
+        }
+
         searchTask?.cancel()
         searchTask = nil
         generation &+= 1
@@ -75,11 +139,14 @@ final class ServerSongSearchService {
 
         guard let trimmed = ServerSearchAvailabilityPolicy.normalizedQuery(query) else {
             hits = []
+            albumHits = []
             isSearching = false
             activeQuery = ""
+            activeSourceIDs = []
             hasCompletedQuery = false
             failedSourceCount = 0
             searchedSourceCount = 0
+            lastErrorMessage = nil
             return
         }
 
@@ -89,36 +156,28 @@ final class ServerSongSearchService {
         )
         guard !targets.isEmpty else {
             hits = []
+            albumHits = []
             isSearching = false
             activeQuery = trimmed
+            activeSourceIDs = []
             hasCompletedQuery = true
             failedSourceCount = 0
             searchedSourceCount = 0
-            return
-        }
-
-        let pairs: [(source: MusicSource, connector: any ServerSongSearchingConnector)] = targets.compactMap { source in
-            guard let connector = connectorProvider(source) else { return nil }
-            return (source, connector)
-        }
-        guard !pairs.isEmpty else {
-            hits = []
-            isSearching = false
-            activeQuery = trimmed
-            hasCompletedQuery = true
-            failedSourceCount = 0
-            searchedSourceCount = 0
+            lastErrorMessage = nil
             return
         }
 
         activeQuery = trimmed
+        activeSourceIDs = targets.map(\.id)
         isSearching = true
         hasCompletedQuery = false
         failedSourceCount = 0
-        searchedSourceCount = pairs.count
+        searchedSourceCount = targets.count
+        lastErrorMessage = nil
 
         let debounce = self.debounce
         let limit = self.perSourceLimit
+        let albumLimit = self.perSourceAlbumLimit
         let timeout = self.perSourceTimeout
 
         searchTask = Task { @MainActor [weak self] in
@@ -132,51 +191,148 @@ final class ServerSongSearchService {
             }
             guard !Task.isCancelled, let self, self.generation == myGen else { return }
 
+            var pairs: [(source: MusicSource, connector: any ServerSongSearchingConnector)] = []
+            pairs.reserveCapacity(targets.count)
+            for source in targets {
+                guard !Task.isCancelled, self.generation == myGen else { return }
+                if let connector = await connectorProvider(source) {
+                    pairs.append((source, connector))
+                }
+            }
+            self.searchedSourceCount = pairs.count
+            guard !pairs.isEmpty else {
+                self.hits = []
+                self.albumHits = []
+                self.hasCompletedQuery = true
+                return
+            }
+
             let outcome = await Self.executeSearch(
                 query: trimmed,
                 pairs: pairs,
                 limit: limit,
-                timeout: timeout
+                albumLimit: albumLimit,
+                timeout: timeout,
+                onPartial: { @MainActor [weak self] partial in
+                    guard !Task.isCancelled, let self, self.generation == myGen else { return }
+                    self.applyOutcome(
+                        partial,
+                        isLocalSongIndexed: isLocalSongIndexed,
+                        isLocalAlbumIndexed: isLocalAlbumIndexed
+                    )
+                }
             )
             guard !Task.isCancelled, self.generation == myGen else { return }
-
-            var localIDs = Set<String>()
-            var localPaths = Set<String>()
-            for hit in outcome.hits where isLocalSongIndexed(hit.song) {
-                localIDs.insert(hit.song.id)
-                localPaths.insert(
-                    ServerSearchResultDeduplicator.sourcePathKey(
-                        sourceID: hit.song.sourceID,
-                        filePath: hit.song.filePath
-                    )
-                )
-            }
-            self.hits = ServerSearchResultDeduplicator.filterUnindexed(
-                outcome.hits,
-                localSongIDs: localIDs,
-                localSourceFilePaths: localPaths
+            self.applyOutcome(
+                outcome,
+                isLocalSongIndexed: isLocalSongIndexed,
+                isLocalAlbumIndexed: isLocalAlbumIndexed
             )
-            self.failedSourceCount = outcome.failedCount
             self.hasCompletedQuery = true
         }
     }
 
+    private func applyOutcome(
+        _ outcome: BatchOutcome,
+        isLocalSongIndexed: @MainActor (Song) -> Bool,
+        isLocalAlbumIndexed: (@MainActor (ServerSearchAlbumHit) -> Bool)?
+    ) {
+        var localIDs = Set<String>()
+        var localPaths = Set<String>()
+        var localSourceAlbums = Set<String>()
+        for hit in outcome.hits where isLocalSongIndexed(hit.song) {
+            localIDs.insert(hit.song.id)
+            localPaths.insert(
+                ServerSearchResultDeduplicator.sourcePathKey(
+                    sourceID: hit.song.sourceID,
+                    filePath: hit.song.filePath
+                )
+            )
+        }
+
+        if let isLocalAlbumIndexed {
+            for album in outcome.albums where isLocalAlbumIndexed(album) {
+                localSourceAlbums.insert(
+                    ServerSearchResultDeduplicator.sourceAlbumKey(
+                        sourceID: album.sourceID,
+                        albumID: album.albumID
+                    )
+                )
+            }
+        }
+
+        self.hits = ServerSearchResultDeduplicator.filterUnindexed(
+            outcome.hits,
+            localSongIDs: localIDs,
+            localSourceFilePaths: localPaths
+        )
+        self.albumHits = ServerSearchResultDeduplicator.filterUnindexedAlbums(
+            outcome.albums,
+            localSourceAlbumKeys: localSourceAlbums
+        )
+        self.failedSourceCount = outcome.failedCount
+        self.lastErrorMessage = outcome.firstErrorMessage
+    }
+
+    func fetchAlbumSongs(
+        for hit: ServerSearchAlbumHit,
+        sources: [MusicSource],
+        sourceManager: SourceManager
+    ) async -> [Song] {
+        guard let source = sources.first(where: { $0.id == hit.sourceID }) else {
+            return []
+        }
+        let resolved = await sourceManager.connectorForDirectoryBrowsing(fallback: source)
+        guard let connector = resolved.connector as? any ServerAlbumSearchingConnector else {
+            return []
+        }
+        return (try? await connector.fetchServerAlbumSongs(albumID: hit.albumID)) ?? []
+    }
+
     private struct BatchOutcome: Sendable {
         let hits: [ServerSearchHit]
+        let albums: [ServerSearchAlbumHit]
         let failedCount: Int
+        let firstErrorMessage: String?
+
+        static func aggregate(_ items: [SourceResult]) -> BatchOutcome {
+            let sorted = items.sorted { $0.index < $1.index }
+            var mergedHits: [ServerSearchHit] = []
+            var mergedAlbums: [ServerSearchAlbumHit] = []
+            var failures = 0
+            var firstError: String?
+            for item in sorted {
+                if item.failed {
+                    failures += 1
+                    if firstError == nil { firstError = item.errorMessage }
+                }
+                mergedHits.append(contentsOf: item.hits)
+                mergedAlbums.append(contentsOf: item.albums)
+            }
+            return BatchOutcome(
+                hits: mergedHits,
+                albums: mergedAlbums,
+                failedCount: failures,
+                firstErrorMessage: firstError
+            )
+        }
     }
 
     private struct SourceResult: Sendable {
         let index: Int
         let hits: [ServerSearchHit]
+        let albums: [ServerSearchAlbumHit]
         let failed: Bool
+        let errorMessage: String?
     }
 
     nonisolated private static func executeSearch(
         query: String,
         pairs: [(source: MusicSource, connector: any ServerSongSearchingConnector)],
         limit: Int,
-        timeout: Duration
+        albumLimit: Int,
+        timeout: Duration,
+        onPartial: (@MainActor @Sendable (BatchOutcome) -> Void)? = nil
     ) async -> BatchOutcome {
         await withTaskGroup(of: SourceResult.self) { group in
             for (index, entry) in pairs.enumerated() {
@@ -184,43 +340,54 @@ final class ServerSongSearchService {
                 let connector = entry.connector
                 group.addTask {
                     do {
-                        let songs = try await searchSingleSource(
+                        let payload = try await searchSingleSource(
                             connector: connector,
                             query: query,
                             limit: limit,
+                            albumLimit: albumLimit,
                             timeout: timeout
                         )
-                        let hits = songs.map {
+                        let hits = payload.songs.map {
                             ServerSearchHit(
                                 song: $0,
                                 sourceName: source.name,
                                 sourceType: source.type
                             )
                         }
-                        return SourceResult(index: index, hits: hits, failed: false)
+                        let albums = payload.albums.map {
+                            ServerSearchAlbumHit(
+                                albumID: $0.albumID,
+                                title: $0.title,
+                                artistName: $0.artistName,
+                                year: $0.year,
+                                songCount: $0.songCount,
+                                coverArtReference: $0.coverArtReference,
+                                sourceID: source.id,
+                                sourceName: source.name,
+                                sourceType: source.type
+                            )
+                        }
+                        return SourceResult(index: index, hits: hits, albums: albums, failed: false, errorMessage: nil)
                     } catch is CancellationError {
-                        return SourceResult(index: index, hits: [], failed: false)
+                        return SourceResult(index: index, hits: [], albums: [], failed: false, errorMessage: nil)
                     } catch {
-                        plog("🔎 Server search failed source=\(LogRedactionPolicy.digest(source.id)) type=\(source.type.rawValue): \(error.localizedDescription)")
-                        return SourceResult(index: index, hits: [], failed: true)
+                        let desc = error.localizedDescription
+                        plog("🔎 Server search failed source=\(LogRedactionPolicy.digest(source.id)) type=\(source.type.rawValue): \(desc)")
+                        return SourceResult(index: index, hits: [], albums: [], failed: true, errorMessage: desc)
                     }
                 }
             }
 
-            var ordered: [SourceResult] = []
-            ordered.reserveCapacity(pairs.count)
+            var completed: [SourceResult] = []
+            completed.reserveCapacity(pairs.count)
             for await item in group {
-                ordered.append(item)
+                completed.append(item)
+                if pairs.count > 1, completed.count < pairs.count, !item.hits.isEmpty || !item.albums.isEmpty {
+                    let snapshot = BatchOutcome.aggregate(completed)
+                    await onPartial?(snapshot)
+                }
             }
-            ordered.sort { $0.index < $1.index }
-
-            var merged: [ServerSearchHit] = []
-            var failures = 0
-            for item in ordered {
-                if item.failed { failures += 1 }
-                merged.append(contentsOf: item.hits)
-            }
-            return BatchOutcome(hits: merged, failedCount: failures)
+            return BatchOutcome.aggregate(completed)
         }
     }
 
@@ -228,18 +395,27 @@ final class ServerSongSearchService {
         connector: any ServerSongSearchingConnector,
         query: String,
         limit: Int,
+        albumLimit: Int,
         timeout: Duration
-    ) async throws -> [Song] {
-        try await withThrowingTaskGroup(of: [Song].self) { group in
+    ) async throws -> ServerCatalogSearchPayload {
+        try await withThrowingTaskGroup(of: ServerCatalogSearchPayload.self) { group in
             group.addTask {
-                try await connector.searchServerSongs(query: query, limit: limit)
+                if albumLimit > 0, let albumConnector = connector as? any ServerAlbumSearchingConnector {
+                    return try await albumConnector.searchServerCatalog(
+                        query: query,
+                        songLimit: limit,
+                        albumLimit: albumLimit
+                    )
+                }
+                let songs = try await connector.searchServerSongs(query: query, limit: limit)
+                return ServerCatalogSearchPayload(songs: songs)
             }
             group.addTask {
                 try await Task.sleep(for: timeout)
                 throw SourceError.connectionFailed("Server search timed out")
             }
             defer { group.cancelAll() }
-            guard let first = try await group.next() else { return [] }
+            guard let first = try await group.next() else { return ServerCatalogSearchPayload() }
             return first
         }
     }

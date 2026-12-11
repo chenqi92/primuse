@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import ImageIO
 import MediaPlayer
+import Observation
 import PrimuseKit
 import SFBAudioEngine
 #if os(iOS)
@@ -88,9 +89,14 @@ extension AudioPlayerService {
         radioReconnectTask = nil
         radioReconnectAttempt = 0
         radioResolvedStreamURL = url
-        let inferredFormat = RadioStreamFormat.inferred(from: url)
-        radioPrefersDecodedTransport = station.streamFormat == .flac || inferredFormat == .flac
-        radioDidAttemptDecodedFallback = radioPrefersDecodedTransport
+        let needsDecoded = RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: station.streamFormat,
+            resolvedURL: url,
+            voiceEnhancementActive: isRadioVoiceEnhancementEnabled(for: station),
+            outputAllowsEffects: playbackSettings.outputMode == .effects
+        )
+        radioPrefersDecodedTransport = needsDecoded
+        radioDidAttemptDecodedFallback = needsDecoded
         radioDecodedFallbackNeedsValidation = false
 
         if let controller = castingController {
@@ -141,6 +147,9 @@ extension AudioPlayerService {
         stopMusicVideoPlayback(clearPlayer: true)
         stopTimeUpdater()
         radioPlaybackController.stop()
+        rememberCurrentPodcastQueue()
+        rememberCurrentMusicQueue()
+        remembersMusicQueue = false
 
         playbackKind = .liveRadio
         currentRadioStation = station
@@ -154,6 +163,7 @@ extension AudioPlayerService {
             radioStationOrder.append(station)
         }
         currentSong = station.playbackSong
+        handleSpokenWordItemChange(to: nil)
         currentTime = 0
         duration = 0
         isAtTrackEnd = false
@@ -250,7 +260,7 @@ extension AudioPlayerService {
         playID id: UUID
     ) {
         radioUsesDecodedTransport = true
-        let source = RadioLiveStreamSource(url: url) { [weak self] metadata in
+        let source = RadioLiveStreamSource(url: url, allowsAnyFormat: true) { [weak self] metadata in
             Task { @MainActor [weak self] in
                 guard let self,
                       self.playID == id,
@@ -276,7 +286,8 @@ extension AudioPlayerService {
                 _ = AudioSessionManager.shared.activatePlaybackSession()
                 try self.audioEngine.configure(
                     outputMode: settings.outputMode,
-                    directSourceFormat: nil
+                    directSourceFormat: nil,
+                    isDSDCarrier: false
                 )
                 self.audioEngine.applyPlaybackRate(1)
                 // 直播流保持原声, 歌曲的升降调不带过来。
@@ -284,6 +295,7 @@ extension AudioPlayerService {
                 self.applySpatialAudioSettings()
                 self.audioEffectsService.applySettings()
                 self.equalizerService.applySettings()
+                self.applySpokenWordVoiceBoost()
                 guard let outputFormat = self.audioEngine.outputFormat else {
                     throw AudioDecoderError.decodingFailed("Audio engine not ready")
                 }
@@ -466,9 +478,7 @@ extension AudioPlayerService {
         case .playing:
             guard interruptionResumePolicy.playbackIsIntended,
                   !interruptionResumePolicy.isAwaitingInterruptionEnd else {
-                radioPlaybackController.stop()
-                isLoading = false
-                isPlaying = false
+                stopRadioTransport(clearSelection: false)
                 break
             }
             isLoading = false
@@ -495,6 +505,15 @@ extension AudioPlayerService {
             radioSubtitleText = text
             return
         case .failed(let message, let shouldReconnect):
+            if radioUsesDecodedTransport,
+               radioPlaybackStartedAt == nil,
+               station.streamFormat != .flac,
+               radioResolvedStreamURL.map({ RadioStreamFormat.inferred(from: $0) != .flac }) == true {
+                radioPrefersDecodedTransport = false
+                radioDidAttemptDecodedFallback = true
+                startRadioTransport(station: station, playID: id)
+                return
+            }
             if !radioUsesDecodedTransport,
                !radioDidAttemptDecodedFallback,
                station.streamFormat == .automatic,
@@ -526,7 +545,11 @@ extension AudioPlayerService {
             radioNowPlaying?.title,
             metadata.title
         )
-        let artwork = metadata.artworkURL ?? radioNowPlayingArtworkURL
+        let artwork = RadioLiveMetadataPolicy.resolvedArtworkURL(
+            incoming: metadata,
+            previousTitle: radioNowPlaying?.title,
+            previousArtworkURL: radioNowPlayingArtworkURL
+        )
         guard !isSameTitle || artwork != radioNowPlayingArtworkURL else { return }
 
         radioTitleHistory = RadioTitleHistoryPolicy.appending(metadata, to: radioTitleHistory)
@@ -573,22 +596,33 @@ extension AudioPlayerService {
         updatePlaybackState()
     }
 
-    private func scheduleRadioReconnect(station: RadioStation, playID id: UUID) {
+    private func scheduleRadioReconnect(station: RadioStation, playID id: UUID, immediate: Bool = false) {
         radioReconnectTask?.cancel()
-        radioReconnectAttempt += 1
-        let delay = min(pow(2, Double(max(0, radioReconnectAttempt - 1))), 15)
+        if immediate {
+            radioReconnectAttempt = 0
+        } else {
+            radioReconnectAttempt += 1
+        }
+        let delay = RadioReconnectPolicy.backoffDelaySeconds(
+            attempt: radioReconnectAttempt,
+            immediate: immediate
+        )
         isLoading = true
+        RadioNetworkRecoveryObserver.shared.start(for: self)
         radioReconnectTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: .seconds(delay))
-            } catch {
-                return
+            if delay > 0 {
+                do {
+                    try await Task.sleep(for: .seconds(delay))
+                } catch {
+                    return
+                }
             }
             guard let self,
                   self.playID == id,
                   self.currentRadioStation?.id == station.id,
                   self.interruptionResumePolicy.playbackIsIntended,
                   !self.interruptionResumePolicy.isAwaitingInterruptionEnd else { return }
+            self.radioReconnectTask = nil
             if station.requiresSourceStreamResolution {
                 do {
                     self.radioResolvedStreamURL = try await self.resolveRadioStreamURL(
@@ -612,7 +646,27 @@ extension AudioPlayerService {
         }
     }
 
+    @discardableResult
+    func handleRadioNetworkRecoveryIfNeeded(isNetworkReachable: Bool = NetworkMonitor.shared.isReachable) -> Bool {
+        guard let station = currentRadioStation,
+              let id = playID,
+              RadioStallWatchdogPolicy.shouldTriggerImmediateReconnectOnNetworkReachability(
+                  isLiveRadio: isLiveRadio,
+                  isNetworkReachable: isNetworkReachable,
+                  playbackIntended: interruptionResumePolicy.playbackIsIntended,
+                  awaitingInterruptionEnd: interruptionResumePolicy.isAwaitingInterruptionEnd,
+                  hasPendingReconnect: radioReconnectTask != nil,
+                  isPlaying: isPlaying
+              ) else {
+            return false
+        }
+        plog("📻 Network path recovered; reconnecting '\(station.name)' immediately")
+        scheduleRadioReconnect(station: station, playID: id, immediate: true)
+        return true
+    }
+
     func stopRadioTransport(clearSelection: Bool) {
+        RadioNetworkRecoveryObserver.shared.stop(for: self)
         radioReconnectTask?.cancel()
         radioReconnectTask = nil
         radioPlaybackController.stop()
@@ -643,7 +697,80 @@ extension AudioPlayerService {
             radioStationOrder = []
             playbackKind = .track
             currentSong = nil
+            applySpokenWordVoiceBoost()
         }
+    }
+
+    func recoverDecodedRadioTransportIfNeeded() {
+        guard isLiveRadio, radioUsesDecodedTransport,
+              let station = currentRadioStation,
+              let id = playID else { return }
+        #if !os(macOS)
+        if configurationRecoveryOwnerPlayID == id {
+            configurationRecoveryOwnerPlayID = nil
+            return
+        }
+        #endif
+        guard (isPlaying || isLoading),
+              interruptionResumePolicy.playbackIsIntended,
+              !interruptionResumePolicy.isAwaitingInterruptionEnd else { return }
+        audioEngine.markHardwareConfigurationChanged()
+        #if !os(macOS)
+        configurationRecoveryOwnerPlayID = id
+        #endif
+        plog("📻 Rebuilding decoded radio transport after audio configuration change")
+        startRadioTransport(station: station, playID: id)
+    }
+
+    func isRadioVoiceEnhancementEnabled(for station: RadioStation) -> Bool {
+        let override = SpokenWordAudioEffectsPreferences.shared.override(forScopeID: station.audioEffectsScopeID)
+        return SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
+            space: .radio,
+            override: override,
+            globalSpokenWordEnabled: playbackSettings.spokenWordVoiceBoostEnabled,
+            globalRadioEnabled: false
+        )
+    }
+
+    /// 只有非 HLS 电台在音效模式下支持本地解码与人声增强。
+    var canToggleCurrentRadioVoiceEnhancement: Bool {
+        guard isLiveRadio, let station = currentRadioStation else { return false }
+        return RadioTransportRoutingPolicy.supportsVoiceEnhancement(
+            stationFormat: station.streamFormat,
+            resolvedURL: radioResolvedStreamURL,
+            activeFormat: radioStreamFormat,
+            outputAllowsEffects: playbackSettings.outputMode == .effects && !isCastingMode
+        )
+    }
+
+    var currentRadioVoiceEnhancementActive: Bool {
+        isLiveRadio && currentEffectiveVoiceBoostEnabled
+    }
+
+    func toggleCurrentRadioVoiceEnhancement() {
+        toggleVoiceBoostForCurrentItem()
+    }
+
+    func reconcileRadioTransportForAudioEffects() {
+        applySpokenWordVoiceBoost()
+        guard isLiveRadio,
+              let station = currentRadioStation,
+              let url = radioResolvedStreamURL,
+              let id = playID,
+              isPlaying || isLoading else { return }
+        let desiredDecoded = RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: station.streamFormat,
+            resolvedURL: url,
+            voiceEnhancementActive: isRadioVoiceEnhancementEnabled(for: station),
+            outputAllowsEffects: playbackSettings.outputMode == .effects
+        )
+        let outputModeChangedOnDecoded = desiredDecoded && radioUsesDecodedTransport
+            && audioEngine.outputMode != playbackSettings.outputMode
+        guard desiredDecoded != radioUsesDecodedTransport || outputModeChangedOnDecoded else { return }
+        radioPrefersDecodedTransport = desiredDecoded
+        radioDidAttemptDecodedFallback = desiredDecoded
+        plog("📻 Switching live radio transport decoded=\(desiredDecoded) for voice enhancement")
+        startRadioTransport(station: station, playID: id)
     }
 
     private func resolveRadioStreamURL(
@@ -700,5 +827,54 @@ extension AudioPlayerService {
         updateNowPlayingInfo()
         updateNowPlayingArtworkIfNeeded()
         updatePlaybackState()
+    }
+}
+
+/// 仅在直播电台进入退避重连等待时监听 `NetworkMonitor.pathGeneration`：
+/// 网络恢复可达即刻唤醒重连，正常播放或停止后不留常驻观察。
+@MainActor
+private final class RadioNetworkRecoveryObserver {
+    static let shared = RadioNetworkRecoveryObserver()
+
+    private weak var player: AudioPlayerService?
+    private var lastObservedGeneration: UInt64 = 0
+    private var isObserving = false
+
+    func start(for player: AudioPlayerService) {
+        self.player = player
+        lastObservedGeneration = NetworkMonitor.shared.pathGeneration
+        guard !isObserving else { return }
+        isObserving = true
+        trackNextPathChange()
+    }
+
+    func stop(for player: AudioPlayerService) {
+        guard self.player === player else { return }
+        self.player = nil
+        isObserving = false
+    }
+
+    private func trackNextPathChange() {
+        guard isObserving, player != nil else {
+            isObserving = false
+            return
+        }
+        withObservationTracking {
+            _ = NetworkMonitor.shared.pathGeneration
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isObserving, let player = self.player else { return }
+                let generation = NetworkMonitor.shared.pathGeneration
+                if generation != self.lastObservedGeneration {
+                    self.lastObservedGeneration = generation
+                    _ = player.handleRadioNetworkRecoveryIfNeeded()
+                }
+                if player.isLiveRadio, player.radioReconnectTask != nil {
+                    self.trackNextPathChange()
+                } else {
+                    self.isObserving = false
+                }
+            }
+        }
     }
 }

@@ -25,7 +25,7 @@ final class CoreAudioDirectHALTests: XCTestCase {
     }
 
     private func makeEngine(
-        connectDirectOutput: @escaping @MainActor (AVAudioEngine, AVAudioPlayerNode, AVAudioFormat) throws -> Void
+        connectDirectOutput: @escaping @MainActor (AVAudioEngine, AVAudioNode, AVAudioFormat) throws -> Void
     ) -> AudioEngine {
         AudioEngine(
             volumeDefaults: defaults,
@@ -51,11 +51,13 @@ final class CoreAudioDirectHALTests: XCTestCase {
             outputMode: .highFidelity,
             isDSDCarrier: false,
             directSourceFormat: format768,
-            wantsAirPlaySampleBuffer: false
+            wantsAirPlaySampleBuffer: false,
+            hasDirectDSPProcessing: false
         ))
 
         engine.coreAudioDirectHALRequested = true
         XCTAssertEqual(engine.activeMaximumPCMSampleRate, CoreAudioDirectOutputPolicy.maximumPCMSampleRate)
+        XCTAssertEqual(engine.activeMaximumPCMSampleRate(hasDirectDSPProcessing: true), DirectPCMOutputSampleRatePolicy.maximumSampleRate)
         XCTAssertEqual(engine.activeMaximumSampleRate, CoreAudioDirectOutputPolicy.maximumDoPSampleRate)
     }
 
@@ -335,7 +337,7 @@ final class CoreAudioDirectHALTests: XCTestCase {
             simulatesStartFailure: true
         )
         // Enter High-Fidelity mode through real `configure`, then bind the failing Direct HAL backend.
-        try engine.configure(outputMode: .highFidelity, directSourceFormat: format)
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format, isDSDCarrier: false)
         engine.tearDownGraph()
         engine.coreAudioDirectHALRequested = true
         engine.coreAudioDirectBackend = failingBackend
@@ -440,7 +442,7 @@ final class CoreAudioDirectHALTests: XCTestCase {
         }
 
         // First track hits setup failure -> suppresses HAL and falls back to AVAudioEngine.
-        try engine.configure(outputMode: .highFidelity, directSourceFormat: format768)
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format768, isDSDCarrier: false)
         XCTAssertEqual(setupAttempts, 1)
         XCTAssertTrue(engine.coreAudioDirectSessionSuppressed)
         XCTAssertFalse(engine.usesCoreAudioDirectBackend)
@@ -451,7 +453,7 @@ final class CoreAudioDirectHALTests: XCTestCase {
 
         // Second track on the same route must NOT attempt HAL setup again (no format thrashing).
         engine.markHardwareConfigurationChanged()
-        try engine.configure(outputMode: .highFidelity, directSourceFormat: format768)
+        try engine.configure(outputMode: .highFidelity, directSourceFormat: format768, isDSDCarrier: false)
         XCTAssertEqual(setupAttempts, 1)
         XCTAssertFalse(engine.usesCoreAudioDirectBackend)
     }
@@ -619,6 +621,143 @@ final class CoreAudioDirectHALTests: XCTestCase {
         XCTAssertEqual(notifications, 3)
     }
 
+    func testDirectDSPProcessingDisablesDirectHALForPCMWhileAllowingDoPAndRebuildingWhenToggled() throws {
+        let format48 = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let format768 = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 768_000, channels: 2))
+        let formatDoP = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 705_600, channels: 2))
+        let engine = makeEngine { graph, source, fmt in
+            let sinkFormat = fmt.sampleRate > DirectPCMOutputSampleRatePolicy.maximumSampleRate ? format48 : fmt
+            try graph.enableManualRenderingMode(.offline, format: sinkFormat, maximumFrameCount: 256)
+            try AudioEngine.connect(source, to: graph.outputNode, format: sinkFormat, in: graph)
+        }
+        defer { engine.stop() }
+        engine.coreAudioDirectHALRequested = true
+
+        var createdBackends: [(Double, Bool)] = []
+        engine.makeCoreAudioDirectBackendOverride = { fmt, isDSD in
+            let rate = fmt?.sampleRate ?? 48_000
+            createdBackends.append((rate, isDSD))
+            let hw = CoreAudioHardwareSampleFormat(
+                encoding: .signedInt24Packed, channelCount: 2,
+                isInterleaved: true, isBigEndian: false, isNonMixable: true, bytesPerFrame: 6
+            )
+            let backend = try CoreAudioDirectOutputBackend(offlineFormat: hw, sampleRate: rate, isDSDCarrier: isDSD)
+            let outFmt = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
+            return (backend, outFmt)
+        }
+
+        // With 64-bit direct DSP enabled, PCM stays on AVAudioEngine so EQ/ReplayGain are never dropped.
+        try engine.configure(
+            outputMode: .highFidelity,
+            directSourceFormat: format48,
+            isDSDCarrier: false,
+            includeDirectProcessor: true
+        )
+        XCTAssertFalse(engine.usesCoreAudioDirectBackend)
+        XCTAssertNotNil(engine.eqNode)
+        XCTAssertTrue(createdBackends.isEmpty)
+
+        // Turning direct DSP off switches cleanly onto Direct HAL when eligible (>384 kHz PCM).
+        try engine.configure(
+            outputMode: .highFidelity,
+            directSourceFormat: format768,
+            isDSDCarrier: false,
+            includeDirectProcessor: false
+        )
+        XCTAssertTrue(engine.usesCoreAudioDirectBackend)
+        XCTAssertNil(engine.eqNode)
+        XCTAssertEqual(createdBackends.count, 1)
+        XCTAssertEqual(createdBackends[0].0, 768_000)
+        XCTAssertFalse(createdBackends[0].1)
+
+        // Turning direct DSP back on tears down Direct HAL and attaches the 64-bit direct processor.
+        try engine.configure(
+            outputMode: .highFidelity,
+            directSourceFormat: format48,
+            isDSDCarrier: false,
+            includeDirectProcessor: true
+        )
+        XCTAssertFalse(engine.usesCoreAudioDirectBackend)
+        XCTAssertNotNil(engine.eqNode)
+
+        // DoP carriers bypass DSP and remain eligible for Direct HAL even when includeDirectProcessor is true.
+        try engine.configure(
+            outputMode: .highFidelity,
+            directSourceFormat: formatDoP,
+            isDSDCarrier: true,
+            includeDirectProcessor: true
+        )
+        XCTAssertTrue(engine.usesCoreAudioDirectBackend)
+        XCTAssertNil(engine.eqNode)
+        XCTAssertEqual(createdBackends.count, 2)
+        XCTAssertEqual(createdBackends[1].0, 705_600)
+        XCTAssertTrue(createdBackends[1].1)
+    }
+
+    func testMergedExclusiveBitDepthAndSettingsActionAndVisualizerFeedRespectDirectHALAndEffects() async throws {
+        let settings = PlaybackSettingsStore(
+            defaults: defaults,
+            cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
+        )
+        let sessionURL = FileManager.default.temporaryDirectory.appendingPathComponent("direct-hal-merge-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: sessionURL) }
+        let engine = makeEngine()
+        defer { engine.stop() }
+        let player = AudioPlayerService(
+            playbackSettings: settings,
+            playbackSessionStore: PlaybackSessionStore(url: sessionURL),
+            audioEngine: engine
+        )
+
+        // SettingsActionService: Exclusive Output works in Effects mode (#520), while Direct HAL requires High Fidelity.
+        let actionService = SettingsActionService(playback: settings, defaults: defaults)
+        settings.outputMode = .effects
+        XCTAssertNil(actionService.unavailableReason(for: "playback.exclusiveOutput"))
+        XCTAssertNotNil(actionService.unavailableReason(for: "playback.coreAudioDirectHAL"))
+        settings.outputMode = .highFidelity
+        XCTAssertNil(actionService.unavailableReason(for: "playback.coreAudioDirectHAL"))
+
+        // matchExclusiveOutputBitDepth must restore leftover non-mixable overrides whenever DSP or Effects
+        // disqualifies Direct HAL, even if coreAudioDirectHALEnabled is on.
+        let playID = UUID()
+        player.playID = playID
+        engine.coreAudioDirectHALRequested = true
+        let format768 = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 768_000, channels: 2))
+        var restoreCalls: [Bool] = []
+        engine.exclusiveOutputController.onRestorePhysicalFormatsForTesting = { restoreCalls.append($0) }
+
+        engine.exclusiveOutputController.registerOverridesForTesting(
+            deviceID: 300, nonMixable: true, originalSampleRate: 48_000, appliedSampleRate: 768_000
+        )
+        try await player.matchExclusiveOutputBitDepth(
+            sourceBitDepth: 16, carriesDSD: false, isDSDCarrier: false,
+            preservesProcessingHeadroom: true, graphMode: .highFidelity,
+            directSourceFormat: format768, wantsAirPlaySampleBuffer: false,
+            hasDirectDSPProcessing: true, expectedPlayID: playID
+        )
+        XCTAssertEqual(restoreCalls, [false], "Direct DSP on PCM must restore non-mixable override before AVAudioEngine opens")
+
+        engine.exclusiveOutputController.registerOverridesForTesting(
+            deviceID: 301, nonMixable: true, originalSampleRate: 48_000, appliedSampleRate: 96_000
+        )
+        try await player.matchExclusiveOutputBitDepth(
+            sourceBitDepth: 16, carriesDSD: false, isDSDCarrier: false,
+            preservesProcessingHeadroom: true, graphMode: .effects,
+            directSourceFormat: nil, wantsAirPlaySampleBuffer: false,
+            hasDirectDSPProcessing: false, expectedPlayID: playID
+        )
+        XCTAssertEqual(restoreCalls, [false, false], "Effects graph must never keep a non-mixable physical format")
+
+        // Unified realtime visualizer feed predicate reports no feed while Direct HAL is active.
+        let song = Song(id: "hal-vis-\(UUID())", title: "HAL Track", duration: 10, fileFormat: .flac, filePath: "t.flac", sourceID: "test")
+        player.currentSong = song
+        XCTAssertTrue(player.hasRealtimeVisualizerFeed(unavailableSongID: nil))
+        engine.usesCoreAudioDirectBackend = true
+        XCTAssertTrue(player.lacksRealtimeVisualizerFeed(missingSongID: nil))
+        XCTAssertFalse(player.hasRealtimeVisualizerFeed(unavailableSongID: nil))
+        engine.usesCoreAudioDirectBackend = false
+    }
+
     func testCoreAudioDirectBackendLiveHALRenderAndCompletion() async throws {
         guard ProcessInfo.processInfo.environment["PRIMUSE_TEST_EXCLUSIVE_OUTPUT"] == "1" else {
             throw XCTSkip("Live Core Audio HAL hardware validation is opt-in")
@@ -685,7 +824,7 @@ final class CoreAudioDirectHALTests: XCTestCase {
         XCTAssertEqual(hogOwner(originalDefault), getpid())
 
         await engine.matchExclusiveOutputBitDepth(24, preferNonMixable: true)
-        try engine.configure(outputMode: .highFidelity)
+        try engine.configure(outputMode: .highFidelity, isDSDCarrier: false)
         XCTAssertTrue(engine.usesCoreAudioDirectBackend)
         let backend24 = try XCTUnwrap(engine.coreAudioDirectBackend)
         try Self.startSilence(engine)
@@ -694,7 +833,7 @@ final class CoreAudioDirectHALTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(engine.currentTime), 0)
 
         await engine.matchExclusiveOutputBitDepth(16, preferNonMixable: true)
-        try engine.configure(outputMode: .highFidelity)
+        try engine.configure(outputMode: .highFidelity, isDSDCarrier: false)
         XCTAssertTrue(engine.usesCoreAudioDirectBackend)
         let backend16 = try XCTUnwrap(engine.coreAudioDirectBackend)
         if backend24.hardwareFormat != backend16.hardwareFormat {

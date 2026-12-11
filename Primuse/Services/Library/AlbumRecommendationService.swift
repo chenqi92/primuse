@@ -41,6 +41,7 @@ final class AlbumRecommendationService {
     @ObservationIgnored private var refreshPauses: Set<HomeRecommendationPause> = []
     @ObservationIgnored private var settleRefresh: Task<Void, Never>?
     @ObservationIgnored private var forcePicksOnNextRefresh = false
+    @ObservationIgnored private var picksVisibleAlbumsRevision: Int?
     @ObservationIgnored private var momentTimer: Task<Void, Never>?
     @ObservationIgnored private weak var library: MusicLibrary?
     /// 回填读到标签后可见集合是稍后才换上的,只靠首页的 `searchRevision` 会漏掉这一次。
@@ -173,13 +174,32 @@ extension AlbumRecommendationService {
                 || now.timeIntervalSince(indexBuiltAt ?? .distantPast)
                     >= ListeningIntentEngine.refreshInterval(songCount: library.musicSongCountForThrottling())
         } ?? true
-        let picksAreStale = forcePicksOnNextRefresh
+        let albumsRevision = library.visibleAlbumsRevision
+        let baseStale = forcePicksOnNextRefresh
             || recommendations == nil
             || recommendations?.moment != moment
             || indexIsStale
-            || picks.contains { library.visibleAlbum(id: $0.albumID) == nil }
+        let needsCatalogVisibilityVerify: Bool
+        let picksAreStale: Bool
+        if baseStale {
+            needsCatalogVisibilityVerify = false
+            picksAreStale = true
+        } else if picksVisibleAlbumsRevision == albumsRevision {
+            needsCatalogVisibilityVerify = false
+            picksAreStale = false
+        } else if library.catalogHost != nil {
+            // 有曲库目录宿主时绝不在 `@MainActor` 同步逐张查 `visibleAlbum(id:)`,改在下面的异步任务里核实。
+            needsCatalogVisibilityVerify = true
+            picksAreStale = true
+        } else {
+            needsCatalogVisibilityVerify = false
+            let missing = picks.contains { library.visibleAlbum(id: $0.albumID) == nil }
+            if !missing { picksVisibleAlbumsRevision = albumsRevision }
+            picksAreStale = missing
+        }
         guard picksAreStale else { return }
         forcePicksOnNextRefresh = false
+        let existingPickAlbumIDs = needsCatalogVisibilityVerify ? picks.map(\.albumID) : []
 
         // Everything below is captured on the main actor and walked in the worker.
         // 曲库目录可读时候选表、播放记录对应的专辑、推荐专辑的曲目顺序和喜欢的专辑 / 艺人都在目录上取
@@ -209,6 +229,23 @@ extension AlbumRecommendationService {
             }
             if let resolvedReader {
                 do {
+                    if needsCatalogVisibilityVerify, !existingPickAlbumIDs.isEmpty {
+                        let allStillVisible = try await resolvedReader.read { catalog in
+                            try existingPickAlbumIDs.allSatisfy { try catalog.visibleAlbum(id: $0) != nil }
+                        }
+                        if allStillVisible {
+                            guard let self else { return }
+                            self.refreshTask = nil
+                            if !Task.isCancelled, self.refreshPauses.isEmpty {
+                                self.picksVisibleAlbumsRevision = albumsRevision
+                            }
+                            if self.refreshPending, let library = self.library {
+                                self.refreshPending = false
+                                self.refresh(library: library)
+                            }
+                            return
+                        }
+                    }
                     let unknown = String(localized: "unknown_artist")
                     let likedAlbumIDs = likedAlbumOrder.isEmpty ? [] : Set(try await resolvedReader.likedAlbums(
                         likedOrder: likedAlbumOrder, unknownArtistName: unknown
@@ -254,6 +291,7 @@ extension AlbumRecommendationService {
                     self.releasedIndexIdentity = nil
                 }
                 self.forYouAlbums = forYou
+                self.picksVisibleAlbumsRevision = library?.visibleAlbumsRevision ?? albumsRevision
                 self.apply(set, trackOrder: order)
                 plog(String(
                     format: "🎯 album pick %@ picks=%d candidates=%d index=%@ %.0fms",

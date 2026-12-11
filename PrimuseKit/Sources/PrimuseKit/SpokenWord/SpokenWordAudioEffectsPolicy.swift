@@ -5,14 +5,17 @@ import Observation
 public struct SpokenWordAudioEffectsOverride: Codable, Equatable, Hashable, Sendable {
     public var smartSpeedLevel: SmartSpeedLevel?
     public var voiceBoostEnabled: Bool?
+    /// 音量增益(dB,`SpokenWordGainPolicy.levels` 里的一档)。旧版本存的没有这一项,解出 nil(跟着全局)。
+    public var gainDB: Int?
 
-    public init(smartSpeedLevel: SmartSpeedLevel? = nil, voiceBoostEnabled: Bool? = nil) {
+    public init(smartSpeedLevel: SmartSpeedLevel? = nil, voiceBoostEnabled: Bool? = nil, gainDB: Int? = nil) {
         self.smartSpeedLevel = smartSpeedLevel
         self.voiceBoostEnabled = voiceBoostEnabled
+        self.gainDB = gainDB
     }
 
     public var isEmpty: Bool {
-        smartSpeedLevel == nil && voiceBoostEnabled == nil
+        smartSpeedLevel == nil && voiceBoostEnabled == nil && gainDB == nil
     }
 }
 
@@ -44,17 +47,11 @@ public enum SpokenWordAudioEffectsPolicy {
         globalSpokenWordEnabled: Bool,
         globalRadioEnabled: Bool = false
     ) -> Bool {
-        let fallback = VoiceBoostActivationPolicy.isActive(
+        VoiceBoostActivationPolicy.isActive(
             space: space,
-            spokenWordEnabled: globalSpokenWordEnabled,
-            radioEnabled: globalRadioEnabled
+            spokenWordEnabled: override?.voiceBoostEnabled ?? globalSpokenWordEnabled,
+            radioEnabled: override?.voiceBoostEnabled ?? globalRadioEnabled
         )
-        switch space {
-        case .podcast, .spokenWord, .radio:
-            return override?.voiceBoostEnabled ?? fallback
-        case .music, .ambient, nil:
-            return false
-        }
     }
 
     public static func storedSmartSpeedOverride(
@@ -120,9 +117,26 @@ extension SpokenWordAudioEffectsPreferences {
         store(entry, forScopeID: scopeID)
     }
 
+    public func setGainDB(_ gainDB: Int?, forScopeID scopeID: String) {
+        guard !scopeID.isEmpty else { return }
+        var entry = overrides[scopeID] ?? SpokenWordAudioEffectsOverride()
+        let value = gainDB.map(SpokenWordGainPolicy.sanitized)
+        guard entry.gainDB != value else { return }
+        entry.gainDB = value
+        store(entry, forScopeID: scopeID)
+    }
+
     public func clear(forScopeID scopeID: String) {
         guard !scopeID.isEmpty, overrides.removeValue(forKey: scopeID) != nil else { return }
         persist()
+    }
+
+    public func clear(forScopeIDs scopeIDs: [String]) {
+        var removedAny = false
+        for scopeID in scopeIDs where !scopeID.isEmpty && overrides.removeValue(forKey: scopeID) != nil {
+            removedAny = true
+        }
+        if removedAny { persist() }
     }
 
     public func carryBookState(renames: [String: String]) {

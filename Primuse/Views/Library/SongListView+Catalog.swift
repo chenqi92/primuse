@@ -26,6 +26,7 @@ final class SongListCatalogList {
     @ObservationIgnored private var summaryBaseScope: LibrarySongScope?
     @ObservationIgnored private var summaryListScope: LibrarySongScope?
     @ObservationIgnored private var reader: LibraryCatalogReader?
+    @ObservationIgnored private weak var host: LibraryCatalogHost?
     @ObservationIgnored private weak var revisions: LibraryCatalogRevisions?
     @ObservationIgnored private var summaryTask: Task<Void, Never>?
     @ObservationIgnored private var rowModels: [String: SongListRowModel] = [:]
@@ -94,9 +95,13 @@ extension SongListCatalogList {
         return summary?.list.playableCount ?? 0
     }
     var coverSong: Song? { summary?.coverSong }
+    /// 占位行所在的分页补齐时加一（驱动原生表格重刷曾为空占位的行，预取命中时不抖动）。
+    var loadedRevision: UInt64 {
+        UInt64(truncatingIfNeeded: swapRevision) &* 1_048_576 &+ (current?.model.loadedGeneration ?? 0)
+    }
     /// 眼前这份列表换过、或有新的一页物化好了就变(Mac「已下载」一列据此重问眼前那几页)。
     var materializedRevision: UInt64 {
-        UInt64(truncatingIfNeeded: swapRevision) &* 1_048_576 &+ (current?.model.loadedGeneration ?? 0)
+        UInt64(truncatingIfNeeded: swapRevision) &* 1_048_576 &+ (current?.model.materializedGeneration ?? 0)
     }
 
     /// 物化着的那几页的歌(可见区上下各一百多行),顺序不定。
@@ -110,6 +115,41 @@ extension SongListCatalogList {
 
     func isCurrentOrPending(_ key: Key) -> Bool {
         current?.key == key || pending?.key == key
+    }
+
+    /// 命中宿主有界首屏热槽时当场同步挂回列表与页头摘要,省去切回时的空态等待与重复查询。
+    func adoptWarmOrIsCurrentOrPending(_ key: Key, host: LibraryCatalogHost) -> Bool {
+        if isCurrentOrPending(key) { return true }
+        guard host.revisions.isReadable,
+              let slot = host.warmPool.songSlot(for: key),
+              !slot.model.isLoading,
+              slot.model.lastError == nil else {
+            return false
+        }
+        attach(host)
+        cancelPending()
+        if let prev = current, prev.model !== slot.model { prev.model.deactivate() }
+        slot.model.resumeFromPark()
+        current = Entry(key: slot.key, model: slot.model)
+        summary = slot.summary
+        summaryBaseScope = slot.summaryBaseScope
+        summaryListScope = slot.summaryListScope
+        if failedKey != nil { failedKey = nil }
+        swapRevision &+= 1
+        rowModels.removeAll()
+        if wantsSelectionIDs { reloadSelectionIDs() }
+        let currentToken = Self.summaryToken(for: host.revisions)
+        if slot.summary == nil || slot.summaryToken != currentToken {
+            summaryTask?.cancel()
+            summaryTask = Task { [weak self] in
+                await self?.loadSummary(for: key)
+            }
+        }
+        return true
+    }
+
+    private static func summaryToken(for revisions: LibraryCatalogRevisions) -> UInt64 {
+        revisions.everything &* 1_099_511_627_776 &+ revisions.membership &* 1_048_576 &+ revisions.songs
     }
 
     /// 第 `index` 行的歌;那一页还没取到时为 nil(占位行),同时排期取那一页。
@@ -176,12 +216,20 @@ extension SongListCatalogList {
             await loadSummary(for: key)
             guard let stillPending = pending, stillPending.key == key else { return current?.key == key }
         }
-        current?.model.deactivate()
+        if let prev = current, prev.model !== entry.model { prev.model.deactivate() }
         current = entry
         pending = nil
         if failedKey != nil { failedKey = nil }
         swapRevision &+= 1
         rowModels.removeAll()
+        host.warmPool.storeSongSlot(.init(
+            key: key,
+            model: entry.model,
+            summary: summary,
+            summaryBaseScope: summaryBaseScope,
+            summaryListScope: summaryListScope,
+            summaryToken: Self.summaryToken(for: host.revisions)
+        ))
         if wantsSelectionIDs { reloadSelectionIDs() }
         return true
     }
@@ -286,6 +334,7 @@ extension SongListCatalogList {
     }
 
     private func attach(_ host: LibraryCatalogHost) {
+        self.host = host
         if reader == nil { reader = host.reader }
         guard revisions !== host.revisions else { return }
         revisions = host.revisions
@@ -340,6 +389,13 @@ extension SongListCatalogList {
             summaryBaseScope = key.baseScope
             summaryListScope = key.scope
             if summary != next { summary = next }
+            if let host {
+                host.warmPool.updateSongSummary(
+                    for: key,
+                    summary: next,
+                    token: Self.summaryToken(for: host.revisions)
+                )
+            }
         } catch {
             plog("📚 catalog song list summary failed: \(error)")
         }
@@ -663,7 +719,7 @@ struct MacSongNativeTableConfig {
     let showsHeader: Bool
     let columns: [MacSongsColumn]
     let columnWidths: [MacSongsColumn: CGFloat]
-    let sortOrder: LibrarySongSortOrder
+    let sortOrder: LibrarySongSortOrder?
     let currentSongID: String?
     let locatedSongID: String?
     let selectionIsActive: Bool
@@ -687,6 +743,9 @@ struct MacSongNativeTableConfig {
     let onPrefetchRange: @MainActor (Range<Int>) -> Void
     let onPlay: @MainActor (Song) -> Void
     let onSort: @MainActor (LibrarySongSortCriterion) -> Void
+    var enablesMetadataLinks: Bool = false
+    var onOpenArtist: (@MainActor (Song) -> Void)? = nil
+    var onOpenAlbum: (@MainActor (Song) -> Void)? = nil
     let buildContextMenu: @MainActor (Song) -> NSMenu
     let onScrollInteractionChanged: @MainActor (Bool) -> Void
     let onLocateRevealed: @MainActor (String, UUID?) -> Void
@@ -695,6 +754,11 @@ struct MacSongNativeTableConfig {
 @MainActor
 final class MacSongNativeScrollView: NSScrollView {
     weak var chromeModel: MacSongScrollChromeModel?
+
+    var topRestingOriginY: CGFloat {
+        let headerHeight = (documentView as? NSTableView)?.headerView?.frame.height ?? 0
+        return -(headerHeight + contentInsets.top)
+    }
 
     override func scrollWheel(with event: NSEvent) {
         if abs(event.scrollingDeltaY) > 0.5 {
@@ -708,7 +772,7 @@ final class MacSongNativeScrollView: NSScrollView {
                 : event.scrollingDeltaY * 12
             let currentCollapse = chromeModel.clampedVerticalOffset
             let maxCollapse = chromeModel.heroHeight
-            let atTop = contentView.bounds.minY <= 0.5
+            let atTop = contentView.bounds.minY <= topRestingOriginY + 0.5
 
             if deltaY < 0, currentCollapse < maxCollapse - 0.5 {
                 let next = min(maxCollapse, currentCollapse - deltaY)
@@ -729,161 +793,6 @@ final class MacSongNativeScrollView: NSScrollView {
         withTransaction(transaction) {
             model.clampedVerticalOffset = value
         }
-    }
-}
-
-@MainActor
-final class MacSongNativeTableNSView: NSTableView {
-    var onPreparedRange: (@MainActor (Range<Int>) -> Void)?
-    var onBuildMenuForRow: (@MainActor (Int) -> NSMenu?)?
-    var onClickRow: (@MainActor (Int, NSEvent.ModifierFlags, Int) -> Void)?
-    var onKeyNavigateRow: (@MainActor (_ previousRow: Int?, _ nextRow: Int, _ modifiers: NSEvent.ModifierFlags) -> Void)?
-    var onKeyActivateRow: (@MainActor (_ row: Int, _ isSpace: Bool) -> Void)?
-    var isSelectionActive: (@MainActor () -> Bool)?
-    var onSelectAllRows: (@MainActor () -> Void)?
-    var onCancelSelection: (@MainActor () -> Void)?
-    var onHoverRowChanged: (@MainActor (Int?) -> Void)?
-    var isLiveScrolling = false {
-        didSet {
-            if isLiveScrolling { clearHoverForScroll() }
-        }
-    }
-
-    private var hoverTrackingArea: NSTrackingArea?
-    private(set) var hoveredRow: Int?
-    var focusedRow: Int?
-
-    override class var isCompatibleWithResponsiveScrolling: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
-
-    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(selectAll(_:)) {
-            return numberOfRows > 0
-        }
-        return super.validateUserInterfaceItem(item)
-    }
-
-    override func selectAll(_ sender: Any?) {
-        guard numberOfRows > 0 else { return }
-        onSelectAllRows?()
-    }
-
-    override func cancelOperation(_ sender: Any?) {
-        onCancelSelection?()
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if window?.firstResponder === self,
-           event.type == .keyDown,
-           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-           event.charactersIgnoringModifiers?.lowercased() == "a",
-           numberOfRows > 0 {
-            onSelectAllRows?()
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
-    }
-
-    func clearHoverForScroll() {
-        guard hoveredRow != nil else { return }
-        hoveredRow = nil
-        onHoverRowChanged?(nil)
-    }
-
-    override func prepareContent(in rect: NSRect) {
-        super.prepareContent(in: rect)
-        let nsRange = rows(in: rect)
-        if nsRange.location != NSNotFound, nsRange.length > 0 {
-            onPreparedRange?(nsRange.location..<(nsRange.location + nsRange.length))
-        }
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        hoverTrackingArea = area
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        super.mouseMoved(with: event)
-        guard !isLiveScrolling else { return }
-        let point = convert(event.locationInWindow, from: nil)
-        let row = self.row(at: point)
-        let next = row >= 0 ? row : nil
-        if next != hoveredRow {
-            hoveredRow = next
-            onHoverRowChanged?(next)
-        }
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        if hoveredRow != nil {
-            hoveredRow = nil
-            onHoverRowChanged?(nil)
-        }
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
-        let point = convert(event.locationInWindow, from: nil)
-        let clicked = self.row(at: point)
-        guard clicked >= 0 else {
-            super.mouseDown(with: event)
-            return
-        }
-        focusedRow = clicked
-        onClickRow?(clicked, event.modifierFlags, event.clickCount)
-    }
-
-    override func keyDown(with event: NSEvent) {
-        let count = numberOfRows
-        guard count > 0 else { super.keyDown(with: event); return }
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-           event.charactersIgnoringModifiers?.lowercased() == "a" {
-            onSelectAllRows?()
-            return
-        }
-        switch event.keyCode {
-        case 125: // Down arrow
-            let previous = focusedRow
-            let next = min(count - 1, (previous ?? -1) + 1)
-            focusedRow = next
-            scrollRowToVisible(next)
-            onKeyNavigateRow?(previous, next, event.modifierFlags)
-        case 126: // Up arrow
-            let previous = focusedRow
-            let next = max(0, (previous ?? 1) - 1)
-            focusedRow = next
-            scrollRowToVisible(next)
-            onKeyNavigateRow?(previous, next, event.modifierFlags)
-        case 53: // Escape
-            onCancelSelection?()
-        case 49: // Space
-            if let focusedRow, (0..<count).contains(focusedRow) {
-                onKeyActivateRow?(focusedRow, true)
-            }
-        case 36, 76: // Return / Enter
-            if let focusedRow, (0..<count).contains(focusedRow) {
-                onKeyActivateRow?(focusedRow, false)
-            }
-        default:
-            super.keyDown(with: event)
-        }
-    }
-
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let point = convert(event.locationInWindow, from: nil)
-        let clicked = self.row(at: point)
-        guard clicked >= 0 else { return nil }
-        return onBuildMenuForRow?(clicked)
     }
 }
 #endif

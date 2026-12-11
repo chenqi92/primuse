@@ -413,7 +413,11 @@ extension AudioPlayerService {
         // lands a moment after the boundary.
         if !prepared.carriesProgramGain {
             let settings = playbackSettings.snapshot()
-            if shouldApplyReplayGain(settings) {
+            if shouldApplyReplayGain(
+                settings,
+                isDSDCarrier: audioEngine.usesDSDCarrier,
+                directProcessorFormatUnsupported: audioEngine.directProcessorFormatUnsupported
+            ) {
                 Task { [id] in
                     await self.applyReplayGain(
                         for: activatedSong,
@@ -538,6 +542,7 @@ extension AudioPlayerService {
         guard playID == id,
               queueGeneration == transition.queueGeneration,
               !transition.shouldCancelPreparation,
+              !audioEngine.usesDSDCarrier,
               !holdsQueueAtCurrentTrackEnd,
               shouldAttemptGapless(settings: playbackSettings.snapshot()),
               let nextEntry = nextQueueEntryInQueue() else { return }
@@ -644,10 +649,14 @@ extension AudioPlayerService {
             // gain into its samples instead, relative to the node volume it
             // shares.
             let baseNodeVolume = await gaplessBaseNodeVolume(playID: id)
+            let directFormatUnsupported = audioEngine.directProcessorFormatUnsupported
+                || (outputMode(for: nextSong) == .highFidelity && !AudioEngine.canAttachDirectProcessor(for: decodeFormat))
             let targetVolume = await targetProgramVolume(
                 for: nextSong,
                 url: nextURL,
-                allowFileRead: true
+                allowFileRead: true,
+                isDSDCarrier: false,
+                directProcessorFormatUnsupported: directFormatUnsupported
             )
             guard playID == id,
                   queueGeneration == transition.queueGeneration,

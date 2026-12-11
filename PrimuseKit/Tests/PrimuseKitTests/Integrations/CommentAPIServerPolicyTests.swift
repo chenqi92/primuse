@@ -201,7 +201,7 @@ struct SongCommentModerationAndIntegrationTests {
         #expect(filtered[0].replies.map(\.id) == ["r2"])
     }
 
-    @Test("carousel skips comments panel when no comment server is configured")
+    @Test("carousel skips comments panel when neither a comment server nor own comments are on")
     func carouselCommentsVisibilityGate() {
         var config = NowPlayingCarouselConfiguration.default
         config.insert(.comments, on: .trailing)
@@ -209,13 +209,13 @@ struct SongCommentModerationAndIntegrationTests {
 
         let withoutServers = config.visible(
             cardSettings: NowPlayingCarouselCardSettings(),
-            in: NowPlayingCarouselCardContext(hasCommentServers: false)
+            in: NowPlayingCarouselCardContext(offersComments: false)
         )
         #expect(!withoutServers.trailing.contains(.comments))
 
         let withServers = config.visible(
             cardSettings: NowPlayingCarouselCardSettings(),
-            in: NowPlayingCarouselCardContext(hasCommentServers: true)
+            in: NowPlayingCarouselCardContext(offersComments: true)
         )
         #expect(withServers.trailing.contains(.comments))
     }

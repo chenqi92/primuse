@@ -237,12 +237,23 @@ struct ProgressiveDownloadStartPolicyTests {
         ))
     }
 
-    @Test("Progressive transcode supports MP3 and ADTS AAC, while cached files play directly")
+    @Test("A paced bridge stream slightly above 1x starts after 4 seconds cushion instead of buffering a megabyte")
+    func pacedBridgeStreamStartsWithModestCushion() {
+        // ~18.4 KB/s (1.15x of 16 KB/s) after 3.6 s => ~66 KB (~4.1 s) buffered.
+        #expect(ProgressiveDownloadStartPolicy.canStart(
+            bufferedAudioBytes: 66_000, downloadedBytes: 66_240, elapsedSeconds: 3.6,
+            downloadFinished: false, audioBytesPerSecond: audioRate, expectedDuration: 240
+        ))
+    }
+
+    @Test("Progressive transcode supports MP3, ADTS AAC and Ogg Opus, while cached files play directly")
     func progressiveTranscodeFormatPolicy() {
         #expect(ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "mp3"))
         #expect(ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "AAC"))
-        #expect(!ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "opus"))
+        #expect(ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "opus"))
+        #expect(ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "OPUS"))
         #expect(!ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "flac"))
+        #expect(!ProgressiveTranscodeFormatPolicy.supportsProgressiveDecoding(fileExtension: "ogg"))
 
         #expect(ProgressiveTranscodeFormatPolicy.adaptiveDeliveryMode(
             hasCompletedFileOnDisk: true, supportsProgressive: true

@@ -123,23 +123,27 @@ final class AudioCalibrationTests: XCTestCase {
         }
     }
 
-    @MainActor func testHighFidelitySkipsCalibrationWhilePausedAndAfterRestart() throws {
+    @MainActor func testHighFidelityPCMAllowsCalibrationWhileDoPCarrierBypassesIt() throws {
         try withService(prompts: true) { service, defaults, engine in
             let sony = EQOutputDevice(id: "sony", name: "WH-1000XM5", kind: .bluetooth)
             service.setCalibrationOutputMode(.highFidelity)
             service.outputDeviceDidChange(sony)
-            XCTAssertNil(service.deviceSuggestion)
-            XCTAssertEqual(service.currentPreset.id, EQPreset.flat.id)
+            XCTAssertNotNil(service.deviceSuggestion)
+            XCTAssertEqual(service.currentPreset.name, "Sony WH-1000XM5")
+
+            let carrier = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 176_400, channels: 2))
+            try engine.configure(outputMode: .highFidelity, directSourceFormat: carrier, isDSDCarrier: true)
+            XCTAssertFalse(service.calibrationAvailable)
             let restored = EqualizerService(audioEngine: engine, defaults: defaults, tracksOutputDevices: false, outputMode: .highFidelity)
             restored.outputDeviceDidChange(sony)
             XCTAssertNil(restored.deviceSuggestion)
-            restored.setCalibrationOutputMode(.effects)
-            let prompt = try XCTUnwrap(restored.deviceSuggestion)
-            restored.setCalibrationOutputMode(.highFidelity)
-            restored.acceptDeviceSuggestion(prompt.id)
             restored.chooseCalibration(.jazz, for: sony.id)
-            XCTAssertNil(restored.deviceSuggestion)
             XCTAssertNil(restored.currentDeviceBinding)
+
+            try engine.configure(outputMode: .highFidelity, isDSDCarrier: false, includeDirectProcessor: true)
+            XCTAssertTrue(restored.calibrationAvailable)
+            restored.chooseCalibration(.jazz, for: sony.id)
+            XCTAssertEqual(restored.currentDeviceBinding?.presetID, EQPreset.jazz.id)
         }
     }
 

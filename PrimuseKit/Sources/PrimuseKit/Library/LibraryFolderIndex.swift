@@ -238,7 +238,7 @@ public struct LibraryFolderSourceDescriptor: Hashable, Sendable {
 private extension MusicSourceType {
     var libraryFolderPathEncoding: LibraryFolderPathEncoding {
         switch self {
-        case .local, .smb, .webdav, .infiniCloud, .sftp, .ftp, .s3,
+        case .local, .smb, .webdav, .infiniCloud, .openList, .sftp, .ftp, .s3,
              .synology, .baiduPan, .dropbox:
             return .native
         default:
@@ -812,14 +812,10 @@ public extension LibraryFolderSourceDescriptor {
     func placementNodeID(for song: Song) -> LibraryFolderNodeID? {
         guard isEnabled, song.sourceID == sourceID else { return nil }
         if let providerHierarchy {
-            return LibraryFolderProviderHierarchyResolver(providerHierarchy).nodeID(
-                sourceID: sourceID,
-                for: song.filePath
-            ) ?? LibraryFolderNodeID(
-                sourceID: sourceID,
-                kind: .uncategorized,
-                normalizedRelativePath: ""
-            )
+            if let id = LibraryFolderProviderHierarchyResolver(providerHierarchy).nodeID(sourceID: sourceID, for: song.filePath) { return id }
+            if pathSemantics == .opaque {
+                return LibraryFolderNodeID(sourceID: sourceID, kind: .uncategorized, normalizedRelativePath: "")
+            }
         }
         return LibraryFolderPathPolicy(
             scanRoots: scanRoots,
@@ -900,7 +896,7 @@ public final class LibraryFolderIndex: Sendable {
     }
 
     public func node(withID id: LibraryFolderNodeID) -> LibraryFolderNode? {
-        partitions[id.sourceID]?.nodes[id]
+        partitions[id.sourceID].flatMap { $0.nodes[$0.resolve(id)] }
     }
 
     public func sourceNode(for sourceID: String) -> LibraryFolderNode? {
@@ -909,7 +905,7 @@ public final class LibraryFolderIndex: Sendable {
 
     public func children(of id: LibraryFolderNodeID) -> [LibraryFolderNode] {
         guard let partition = partitions[id.sourceID] else { return [] }
-        return (partition.childIDs[id] ?? []).compactMap { partition.nodes[$0] }
+        return (partition.childIDs[partition.resolve(id)] ?? []).compactMap { partition.nodes[$0] }
     }
 
     public func directSongIDs(in id: LibraryFolderNodeID) -> [String] {
@@ -974,38 +970,29 @@ public final class LibraryFolderIndex: Sendable {
     /// 整个范围的播放、批量操作用它,不必先把整棵子树的 id 读出来。
     public func rowids(in id: LibraryFolderNodeID, scope: LibraryFolderSongScope) -> ContiguousArray<Int32>? {
         guard let partition = partitions[id.sourceID], let members = partition.catalogMembers else { return nil }
-        guard partition.nodes[id] != nil else { return [] }
-        guard scope == .descendants else { return members.direct[id] ?? [] }
+        let resolved = partition.resolve(id)
+        guard partition.nodes[resolved] != nil else { return [] }
+        guard scope == .descendants else { return members.direct[resolved] ?? [] }
         var result = ContiguousArray<Int32>()
-        result.reserveCapacity(partition.nodes[id]?.descendantSongCount ?? 0)
-        for nodeID in partition.subtree(of: id) {
-            result.append(contentsOf: members.direct[nodeID] ?? [])
-        }
+        result.reserveCapacity(partition.nodes[resolved]?.descendantSongCount ?? 0)
+        for nodeID in partition.subtree(of: resolved) { result.append(contentsOf: members.direct[nodeID] ?? []) }
         return result
     }
 
-    public func songIDs(
-        in id: LibraryFolderNodeID,
-        scope: LibraryFolderSongScope
-    ) -> [String] {
-        guard let partition = partitions[id.sourceID], partition.nodes[id] != nil else {
-            return []
-        }
+    public func songIDs(in id: LibraryFolderNodeID, scope: LibraryFolderSongScope) -> [String] {
+        guard let partition = partitions[id.sourceID] else { return [] }
+        let resolved = partition.resolve(id)
+        guard partition.nodes[resolved] != nil else { return [] }
         if let members = partition.catalogMembers {
-            return members.songIDs(rowids: rowids(in: id, scope: scope) ?? [])
+            return members.songIDs(rowids: rowids(in: resolved, scope: scope) ?? [])
         }
-        guard scope == .descendants else {
-            return partition.directSongIDs[id] ?? []
-        }
-
+        guard scope == .descendants else { return partition.directSongIDs[resolved] ?? [] }
         var result: [String] = []
-        result.reserveCapacity(partition.nodes[id]?.descendantSongCount ?? 0)
-        var pending = [id]
+        result.reserveCapacity(partition.nodes[resolved]?.descendantSongCount ?? 0)
+        var pending = [resolved]
         while let current = pending.popLast() {
             result.append(contentsOf: partition.directSongIDs[current] ?? [])
-            if let children = partition.childIDs[current] {
-                pending.append(contentsOf: children.reversed())
-            }
+            if let children = partition.childIDs[current] { pending.append(contentsOf: children.reversed()) }
         }
         return result
     }
@@ -1018,15 +1005,14 @@ public final class LibraryFolderIndex: Sendable {
         where matches: (String) -> Bool,
         isCancelled: () -> Bool = { false }
     ) -> [String] {
-        guard limit > 0, let partition = partitions[id.sourceID], partition.nodes[id] != nil else {
-            return []
-        }
+        guard limit > 0, let partition = partitions[id.sourceID] else { return [] }
+        let resolved = partition.resolve(id)
+        guard partition.nodes[resolved] != nil else { return [] }
         var result: [String] = []
         result.reserveCapacity(limit)
         var visited = 0
         if let members = partition.catalogMembers {
-            // 目录版:按节点、每次一小段地把行号换成 id,找够就停。
-            for nodeID in partition.subtree(of: id) {
+            for nodeID in partition.subtree(of: resolved) {
                 guard let rowids = members.direct[nodeID] else { continue }
                 var start = rowids.startIndex
                 while start < rowids.endIndex {
@@ -1043,7 +1029,7 @@ public final class LibraryFolderIndex: Sendable {
             }
             return result
         }
-        var pending = [id]
+        var pending = [resolved]
         while let current = pending.popLast() {
             for songID in partition.directSongIDs[current] ?? [] {
                 visited &+= 1
@@ -1072,10 +1058,11 @@ public final class LibraryFolderIndex: Sendable {
         catalog: LibraryCatalog,
         isCancelled: () -> Bool = { false }
     ) throws -> [String] {
-        guard limit > 0, let partition = partitions[id.sourceID], partition.nodes[id] != nil else { return [] }
+        guard limit > 0, let partition = partitions[id.sourceID] else { return [] }
+        let resolved = partition.resolve(id)
+        guard partition.nodes[resolved] != nil else { return [] }
         var result: [String] = []
         var chunk = 32
-        // 一个节点的直接歌曲按段问;挑满或被取消时为真。
         func scan<Values: RandomAccessCollection>(
             _ values: Values, _ covered: (Values.SubSequence) throws -> [String]
         ) throws -> Bool where Values.Index == Int {
@@ -1090,7 +1077,7 @@ public final class LibraryFolderIndex: Sendable {
             }
             return false
         }
-        for nodeID in partition.subtree(of: id) {
+        for nodeID in partition.subtree(of: resolved) {
             let done = try partition.catalogMembers.map { members in
                 try scan(members.direct[nodeID] ?? []) { try members.catalog.coverSongIDs(rowids: $0) }
             } ?? scan(partition.directSongIDs[nodeID] ?? []) { try catalog.coverSongIDs(ids: $0) }
@@ -1666,7 +1653,7 @@ public enum LibraryFolderIndexBuilder {
                 ancestors.append(parent)
             }
             return (parent, ancestors)
-        } else if providerResolver != nil {
+        } else if providerResolver != nil, source.pathSemantics == .opaque {
             let node = ensureSpecialAccumulator(
                 kind: .uncategorized,
                 source: source,
@@ -2427,10 +2414,19 @@ private final class LibraryFolderSourcePartition: Sendable {
         self.catalogMembers = catalogMembers
     }
 
+    /// 旧版路径型云盘按原大小写存下的节点 id（歌单绑定、固定目录）仍能命中归一化后的节点。
+    func resolve(_ id: LibraryFolderNodeID) -> LibraryFolderNodeID {
+        guard nodes[id] == nil, id.kind == .folder || id.kind == .scanRoot,
+              let normalized = NormalizedLibraryFolderPath.parse(id.normalizedRelativePath, emptyMeansRoot: id.kind == .scanRoot, encoding: .native) else { return id }
+        let candidate = LibraryFolderNodeID(sourceID: id.sourceID, kind: id.kind, normalizedRelativePath: normalized.identityPath)
+        return nodes[candidate] != nil ? candidate : id
+    }
+
     /// 节点的直接歌曲 id(文件夹里的顺序)。
     func directIDs(in id: LibraryFolderNodeID) -> [String] {
-        guard let catalogMembers else { return directSongIDs[id] ?? [] }
-        return catalogMembers.songIDs(rowids: catalogMembers.direct[id] ?? [])
+        let resolved = resolve(id)
+        guard let catalogMembers else { return directSongIDs[resolved] ?? [] }
+        return catalogMembers.songIDs(rowids: catalogMembers.direct[resolved] ?? [])
     }
 
     /// 一个节点(连同子树)按 `songIDs(in:scope:)` 的先后访问到的节点。

@@ -1,6 +1,7 @@
 #if os(iOS)
 import PrimuseKit
 import SwiftUI
+import UIKit
 
 /// 冷启动首帧同步缓存上次播放会话文件是否存在，避免每次视图求值重复访问文件系统。
 @MainActor
@@ -80,6 +81,224 @@ struct NowPlayingAccessory: View {
                 .frame(width: 36, height: 36)
         }
         .frame(minHeight: 44)
+    }
+}
+
+/// iOS 26.1 以前标准标签栏上方的叠加式迷你播放条：
+/// - iOS 26.0：系统 `tabViewBottomAccessory` 尚无 `isEnabled:` 重载，外层自绘与 26.1+ 同款的液态玻璃胶囊；
+/// - iOS 18（及 `PRIMUSE_DEBUG_LEGACY_CHROME=1` 强制旧版调试）：贴合传统直角标签栏顶边的全宽磨砂条。
+struct LegacyNowPlayingAccessory: View {
+    var onTap: () -> Void
+    var forcesLegacyStrip = LegacyBottomChromeDebug.isForced
+    @Environment(\.pmHeightClass) private var heightClass
+    @ScaledMetric(relativeTo: .subheadline) private var contentHeight: CGFloat = 44
+
+    var body: some View {
+        if forcesLegacyStrip {
+            legacyStrip
+        } else if #available(iOS 26.0, *) {
+            floatingGlassCapsule
+        } else {
+            legacyStrip
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private var floatingGlassCapsule: some View {
+        HStack(spacing: 0) {
+            MiniPlayerSwipeContent(
+                onTap: onTap,
+                artworkSize: 30,
+                artworkCornerRadius: 6,
+                artworkTrailingSpacing: 8,
+                titleFont: .subheadline,
+                contentHeight: contentHeight
+            )
+
+            MiniPlayerTransportControls(
+                showsNextButton: true,
+                regularIconSize: 18
+            )
+            .tint(.primary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, heightClass.value(4, compact: 2))
+        .frame(maxWidth: heightClass.value(620, compact: 420))
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .contentShape(Capsule())
+        .background(NowPlayingCapsuleProbe())
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.top, heightClass.value(6, compact: 4))
+        .padding(.bottom, heightClass.value(8, compact: 6))
+    }
+
+    private var legacyStrip: some View {
+        MiniPlayerView(onTap: onTap)
+            .frame(maxWidth: .infinity)
+            .background(.ultraThinMaterial)
+            .background(NowPlayingCapsuleProbe())
+    }
+}
+
+extension View {
+    /// iOS 26.1 之前的迷你条叠在标签栏上方、不进安全区（见 `BottomChromeClearancePolicy`）。
+    /// 挂在标签页内容上，整个标签页（推进去的详情页、设置里的表单）都滚到迷你条上面为止，
+    /// 不必每个页面各留一段底部空白。
+    func legacyMiniPlayerClearance(
+        _ height: CGFloat,
+        onTabBarClearanceChange: @escaping (CGFloat) -> Void
+    ) -> some View {
+        modifier(LegacyMiniPlayerClearance(height: height, onTabBarClearanceChange: onTabBarClearanceChange))
+    }
+
+    /// 给所在的导航栈（根页和推进去的每一页）在底部让出 `height`。iPad 侧栏布局的详情栏用它
+    /// 给浮在外层的迷你条让位。
+    func navigationStackBottomReserve(_ height: CGFloat) -> some View {
+        background(BottomSafeAreaReserve(height: height, container: .navigationStack))
+    }
+}
+
+private struct LegacyMiniPlayerClearance: ViewModifier {
+    let height: CGFloat
+    let onTabBarClearanceChange: (CGFloat) -> Void
+
+    func body(content: Content) -> some View {
+        if LegacyBottomChromeDebug.isForced {
+            content.background(BottomSafeAreaReserve(
+                height: height, container: .tabChild, onTabBarClearanceChange: onTabBarClearanceChange
+            ))
+        } else if #available(iOS 26.1, *) {
+            content
+        } else {
+            content.background(BottomSafeAreaReserve(
+                height: height, container: .tabChild, onTabBarClearanceChange: onTabBarClearanceChange
+            ))
+        }
+    }
+}
+
+/// 给所在的容器控制器加一段 `additionalSafeAreaInsets.bottom`，并在叠加迷你条模式下上报系统 `UITabBar` 的真实顶边高度。
+struct BottomSafeAreaReserve: UIViewControllerRepresentable {
+    enum Container {
+        /// 挂在 UITabBarController 下的那个标签子控制器。
+        case tabChild
+        /// 最近的导航控制器（iPad 分栏的详情栏）。
+        case navigationStack
+    }
+
+    let height: CGFloat
+    let container: Container
+    var onTabBarClearanceChange: ((CGFloat) -> Void)? = nil
+
+    func makeUIViewController(context: Context) -> ReserveController {
+        ReserveController(container: container)
+    }
+
+    func updateUIViewController(_ controller: ReserveController, context: Context) {
+        controller.height = height
+        controller.onTabBarClearanceChange = onTabBarClearanceChange
+        controller.apply()
+    }
+
+    static func dismantleUIViewController(_ controller: ReserveController, coordinator: ()) {
+        controller.height = 0
+        controller.apply()
+    }
+
+    final class ReserveController: UIViewController {
+        let container: Container
+        var height: CGFloat = 0
+        var onTabBarClearanceChange: ((CGFloat) -> Void)?
+        /// 已经加到容器上的那一份。只增减自己这份，不动别处设的值。
+        private var applied: CGFloat = 0
+        private var lastReportedClearance: CGFloat?
+        private weak var target: UIViewController?
+
+        init(container: Container) {
+            self.container = container
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func loadView() {
+            let view = UIView(frame: .zero)
+            view.isUserInteractionEnabled = false
+            view.backgroundColor = .clear
+            self.view = view
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            apply()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            apply()
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            reportTabBarClearanceIfNeeded()
+        }
+
+        func apply() {
+            let current = Self.container(of: self, kind: container)
+            if let previous = target, previous !== current {
+                previous.additionalSafeAreaInsets.bottom -= applied
+                applied = 0
+            }
+            target = current
+            reportTabBarClearanceIfNeeded()
+            guard let current else {
+                applied = 0
+                return
+            }
+            let delta = height - applied
+            guard delta != 0 else { return }
+            current.additionalSafeAreaInsets.bottom += delta
+            applied = height
+        }
+
+        private func reportTabBarClearanceIfNeeded() {
+            guard container == .tabChild,
+                  let onTabBarClearanceChange,
+                  let tabChild = target,
+                  let tabBarController = tabChild.parent as? UITabBarController,
+                  tabBarController.selectedViewController === tabChild,
+                  let window = view.window else { return }
+            let tabBar = tabBarController.tabBar
+            guard !tabBar.isHidden, tabBar.alpha > 0.01, tabBar.bounds.height > 0 else { return }
+            let tabBarFrame = tabBar.convert(tabBar.bounds, to: window)
+            let clearance: CGFloat
+            if tabBarFrame.maxY <= window.bounds.midY {
+                clearance = 0
+            } else {
+                clearance = max(0, (window.bounds.maxY - window.safeAreaInsets.bottom) - tabBarFrame.minY)
+            }
+            if let last = lastReportedClearance, abs(last - clearance) <= 0.5 { return }
+            lastReportedClearance = clearance
+            Task { @MainActor in onTabBarClearanceChange(clearance) }
+        }
+
+        private static func container(of controller: UIViewController, kind: Container) -> UIViewController? {
+            var current = controller
+            while let parent = current.parent {
+                switch kind {
+                case .tabChild:
+                    if parent is UITabBarController { return current }
+                case .navigationStack:
+                    if parent is UINavigationController { return parent }
+                }
+                current = parent
+            }
+            return nil
+        }
     }
 }
 #endif

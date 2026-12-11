@@ -244,6 +244,15 @@ public struct RadioStation: Codable, Identifiable, Hashable, Sendable {
         return url
     }
 
+    public static func audioEffectsScopeID(forStationID stationID: String) -> String {
+        guard !stationID.isEmpty else { return "" }
+        return playbackSongIDPrefix + stationID
+    }
+
+    public var audioEffectsScopeID: String {
+        Self.audioEffectsScopeID(forStationID: id)
+    }
+
     public var playbackSong: Song {
         Song(
             id: Self.playbackSongIDPrefix + id,

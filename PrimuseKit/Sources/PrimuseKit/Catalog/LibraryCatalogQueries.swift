@@ -72,6 +72,23 @@ public struct LibrarySongScope: Sendable, Hashable {
         }
         return (terms.isEmpty ? "1" : terms.joined(separator: " AND "), arguments)
     }
+
+    /// 给 `ORDER BY s.rowid`(含 `s.rowid > ? ORDER BY s.rowid LIMIT ?`)用的范围条件:
+    /// 没有 `song_kind_rowid` 或扫的是音乐大类时禁止走 `song_sort_dateAdded` 等按别的列排的类别索引,
+    /// 免得优化器按类别索引乱序回表再写临时排序 B-tree(80 万首一次写盘数百 MB,按批遍历更会退化成平方级)。
+    func whereClauseForRowidOrder(in db: Database) throws -> (sql: String, arguments: StatementArguments) {
+        let useKindIndex: Bool
+        if sourceID == nil, !downloadedOnly, let kinds, kinds.count == 1, kinds != [.music] {
+            useKindIndex = (try Bool.fetchOne(
+                db,
+                sql: "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?)",
+                arguments: [LibraryCatalogSchema.kindRowidIndexName]
+            )) == true
+        } else {
+            useKindIndex = false
+        }
+        return try whereClause(in: db, indexingKind: useKindIndex)
+    }
 }
 
 /// 源内路径查询的「旁挂文件」列。
@@ -296,7 +313,7 @@ extension LibraryCatalog {
 
     /// 范围内的行号,按库内顺序。
     public func rowList(_ scope: LibrarySongScope, includeAggregates: Bool = false) throws -> LibraryRowList {
-        try rowList(aggregatesScope: includeAggregates ? scope : nil) { db in try scope.whereClause(in: db) }
+        try rowList(aggregatesScope: includeAggregates ? scope : nil) { db in try scope.whereClauseForRowidOrder(in: db) }
     }
 
     /// 源内某目录下的歌:`recursive` 为 false 时只要直接子项,为 true 时连同各级子文件夹(沿文件夹树)。
@@ -385,7 +402,7 @@ extension LibraryCatalog {
 
     /// 范围内库内顺序的第一首。
     public func firstSong(_ scope: LibrarySongScope) throws -> Song? {
-        let list = try rowList(limit: 1) { db in try scope.whereClause(in: db) }
+        let list = try rowList(limit: 1) { db in try scope.whereClauseForRowidOrder(in: db) }
         return try songs(rowids: list.rowids).first
     }
 
@@ -396,7 +413,7 @@ extension LibraryCatalog {
         _ body: (_ rowid: Int32, _ id: String, _ filePath: String) throws -> Bool
     ) throws {
         try reader.read { db in
-            let (sql, arguments) = try scope.whereClause(in: db)
+            let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
             let rows = try Row.fetchCursor(
                 db,
                 sql: "SELECT s.rowid, s.id, s.filePath FROM song s WHERE \(sql) ORDER BY s.rowid",
@@ -415,7 +432,7 @@ extension LibraryCatalog {
         _ body: (_ rowid: Int32, _ title: String) throws -> Bool
     ) throws {
         try reader.read { db in
-            let (sql, arguments) = try scope.whereClause(in: db)
+            let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
             let rows = try Row.fetchCursor(
                 db,
                 sql: "SELECT s.rowid, s.title FROM song s WHERE \(sql) ORDER BY s.rowid",
@@ -435,7 +452,7 @@ extension LibraryCatalog {
         _ body: (_ rowid: Int32, _ title: String, _ filePath: String) throws -> Bool
     ) throws {
         try reader.read { db in
-            let (sql, arguments) = try scope.whereClause(in: db)
+            let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
             let rows = try Row.fetchCursor(
                 db,
                 sql: "SELECT s.rowid, s.title, s.filePath FROM song s WHERE \(sql) ORDER BY s.rowid",
@@ -471,7 +488,7 @@ extension LibraryCatalog {
             // 每一批读与回调各放掉一次自动释放对象:整库遍历在后台任务里一走就是几十万首,任务结束前不放就一直攒着
             // (启动时几个这样的遍历同时跑,真机 d12 的内存高峰就在那一段)。
             try autoreleasepool { try reader.read { db in
-                let (sql, arguments) = try scope.whereClause(in: db)
+                let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
                 var batchArguments = arguments
                 batchArguments += [lastRowid, LibraryScale.importBatchSize]
                 let rows = try Row.fetchCursor(
@@ -572,7 +589,7 @@ public struct LibraryCatalogVersionRead {
 
     /// 范围内的行号,按库内顺序。
     public func rowids(_ scope: LibrarySongScope) throws -> ContiguousArray<Int32> {
-        let (whereSQL, arguments) = try scope.whereClause(in: db)
+        let (whereSQL, arguments) = try scope.whereClauseForRowidOrder(in: db)
         var rowids = ContiguousArray<Int32>()
         let cursor = try Int64.fetchCursor(
             db, sql: "SELECT s.rowid FROM song s WHERE \(whereSQL) ORDER BY s.rowid", arguments: arguments
@@ -583,7 +600,7 @@ public struct LibraryCatalogVersionRead {
 
     /// 一个范围的整首歌逐首交给 `body`,按库内顺序,一条语句流式读(内存里只有当前这一首);`body` 返回 false 停下。
     public func forEachSong(_ scope: LibrarySongScope, _ body: (_ rowid: Int32, _ song: Song) throws -> Bool) throws {
-        let (whereSQL, arguments) = try scope.whereClause(in: db)
+        let (whereSQL, arguments) = try scope.whereClauseForRowidOrder(in: db)
         let rows = try Row.fetchCursor(
             db,
             sql: """

@@ -131,8 +131,13 @@ public enum ProgressiveDownloadStartPolicy {
     /// …unless this much audio has already arrived, which only a fast
     /// server delivers within that time.
     public static let fastStartLeadSeconds: Double = 8
-    /// Headroom the download rate needs over the audio bit rate.
+    /// Headroom the download rate needs over the audio bit rate for the normal 2 s lead.
     public static let rateSafetyFactor: Double = 1.25
+    /// Online bridge / paced streams often shape throughput to ~1.1× real time;
+    /// once net buffer growth is positive and a 4 s cushion is on disk, start
+    /// instead of buffering ~1 MiB+ for a non-existent song-wide shortfall.
+    public static let pacedStreamSafetyFactor: Double = 1.08
+    public static let pacedStreamLeadSeconds: Double = 4
 
     /// - Parameters:
     ///   - bufferedAudioBytes: audio payload received so far, without the
@@ -161,13 +166,18 @@ public enum ProgressiveDownloadStartPolicy {
         let downloadRate = Double(max(0, downloadedBytes)) / elapsedSeconds
         let requiredRate = audioBytesPerSecond * rateSafetyFactor
         if downloadRate >= requiredRate { return true }
+        if elapsedSeconds >= minimumObservationSeconds,
+           bufferedSeconds >= pacedStreamLeadSeconds,
+           downloadRate >= audioBytesPerSecond * pacedStreamSafetyFactor {
+            return true
+        }
         guard let expectedDuration, expectedDuration.isFinite, expectedDuration > 0 else { return false }
         return buffered >= (requiredRate - downloadRate) * expectedDuration
     }
 }
 
-/// 服务端转码流的渐进边下边解策略。MP3 与 ADTS AAC 每帧带同步头, 拿到前几秒就能开播;
-/// 其它容器(例如 Ogg Opus)或已完整落盘的转码文件仍按整首路径解码。
+/// 服务端转码流的渐进边下边解策略。MP3、ADTS AAC 按帧同步头，Ogg Opus 按 Ogg 页解包，
+/// 拿到前几秒就能开播；其它容器或已完整落盘的转码文件仍按整首路径解码。
 public enum ProgressiveTranscodeFormatPolicy {
     public enum AdaptiveDeliveryMode: Equatable, Sendable {
         case useCachedCompleteFile
@@ -177,7 +187,7 @@ public enum ProgressiveTranscodeFormatPolicy {
 
     public static func supportsProgressiveDecoding(fileExtension: String) -> Bool {
         switch fileExtension.lowercased() {
-        case "mp3", "aac": true
+        case "mp3", "aac", "opus": true
         default: false
         }
     }

@@ -19,6 +19,8 @@ public struct ServerCatalogAlbumMetadata: Codable, Equatable, Sendable {
     public var created: Date?
     public var libraryID: String?
     public var releaseType: String?
+    /// OpenSubsonic 专辑的 `version`(专辑版本,#35)。
+    public var version: String?
 
     public init(
         id: String,
@@ -26,7 +28,8 @@ public struct ServerCatalogAlbumMetadata: Codable, Equatable, Sendable {
         artists: [String]? = nil,
         created: Date?,
         libraryID: String?,
-        releaseType: String? = nil
+        releaseType: String? = nil,
+        version: String? = nil
     ) {
         self.id = id
         self.artist = artist
@@ -34,6 +37,17 @@ public struct ServerCatalogAlbumMetadata: Codable, Equatable, Sendable {
         self.created = created
         self.libraryID = libraryID
         self.releaseType = releaseType
+        self.version = AlbumVersionPolicy.normalized(version)
+    }
+}
+
+/// OpenSubsonic 的 `version`(AlbumID3 规范里的专辑版本名,例如「Deluxe Edition」;个别服务端在歌曲条目上也给)。
+/// 写成别的类型、空串时当作没有,不让整页专辑或歌曲解码失败。
+public struct OpenSubsonicAlbumVersion: Decodable, Sendable, Equatable {
+    public let value: String?
+
+    public init(from decoder: Decoder) throws {
+        value = AlbumVersionPolicy.normalized(try? decoder.singleValueContainer().decode(String.self))
     }
 }
 
@@ -78,11 +92,34 @@ public struct ServerCatalogEnrichment: Sendable {
             content.releaseType = type
             song.contentMetadata = content
         }
+        if let version = album.version { song.albumVersion = version }
         if let created = album.created { song.serverAlbumDateAdded = created }
         if !hasOverlappingLibraries, let libraryID = album.libraryID {
             song.serverLibraryID = libraryID
         }
         return song
+    }
+}
+
+public extension ServerCatalogEnrichment {
+    /// 分页预览时专辑补充信息还没套上: 把库里这一行上次收尾时套上的几项(专辑艺人、发行类型、版本、
+    /// 专辑加入时间、所在库)照抄过来, 只拿其余字段比有没有变。否则每轮走查都先把这几项改回未补充的值、
+    /// 收尾再改回来, 整页整页地重写曲库, 专辑分组也来回拆合。真改了的由收尾那次带补充信息的对账写进去。
+    static func carryingAppliedEnrichment(from stored: Song, into song: Song) -> Song {
+        guard let albumID = song.serverCatalogAlbum?.id, albumID == stored.serverCatalogAlbum?.id else { return song }
+        var carried = song
+        carried.albumArtistName = stored.albumArtistName
+        carried.sourceAlbumArtistNames = stored.sourceAlbumArtistNames
+        carried.albumVersion = stored.albumVersion
+        carried.serverAlbumDateAdded = stored.serverAlbumDateAdded
+        carried.serverLibraryID = stored.serverLibraryID
+        let storedReleaseType = stored.contentMetadata?.releaseType
+        if carried.contentMetadata?.releaseType != storedReleaseType {
+            var content = carried.contentMetadata ?? SongContentMetadata()
+            content.releaseType = storedReleaseType
+            carried.contentMetadata = content
+        }
+        return carried
     }
 }
 
@@ -224,6 +261,15 @@ public final class SubsonicCatalogDateParser: @unchecked Sendable {
     }
 
     public func date(from value: String) -> Date? {
-        lock.withLock { fractional.date(from: value) ?? plain.date(from: value) }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let parsed = lock.withLock({ fractional.date(from: trimmed) ?? plain.date(from: trimmed) }) {
+            return parsed
+        }
+        if trimmed.allSatisfy(\.isNumber), let raw = Int64(trimmed), raw > 0 {
+            let seconds = raw >= 100_000_000_000 ? TimeInterval(raw) / 1000.0 : TimeInterval(raw)
+            return Date(timeIntervalSince1970: seconds)
+        }
+        return nil
     }
 }

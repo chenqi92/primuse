@@ -28,6 +28,11 @@ struct CloudOAuthConfig: Sendable {
         case implicit
     }
 
+    /// Google Drive 标准接入在授权页上开文件选择器(`drive.file`);用自己的凭据授权的是整盘只读,没有选择器。
+    var usesGoogleFilePicker: Bool {
+        provider == .googleDrive && scopes.contains(GoogleDrivePickerPolicy.fileScope)
+    }
+
     var callbackURLScheme: String {
         explicitCallbackScheme
             ?? URLComponents(string: redirectURI)?.scheme
@@ -175,29 +180,38 @@ final class CloudRequestScheduler: @unchecked Sendable {
 
     func executor(sourceID: String, url: URL) -> RequestExecutor {
         lock.withLock {
-            let host = (url.host ?? "").lowercased() + ":\(url.port ?? (url.scheme == "https" ? 443 : 80))"
+            var host = (url.host ?? "").lowercased() + ":\(url.port ?? (url.scheme == "https" ? 443 : 80))"
             var owner = accounts[sourceID] ?? "source:\(sourceID)"
             var endpoint = "requests"
             var interval: TimeInterval = 0
             var concurrency = 6
-            if url.host == "openapi.guangyapan.com" {
+            var cooldown: TimeInterval = 2
+            if GuangYaAPIProtocol.isBusinessAPIHost(url.host) {
                 owner = "guangya-ip"
-                let isList = url.path.hasSuffix(GuangYaAPIProtocol.fileListPath)
-                endpoint = isList ? "file-list" : "business"
-                interval = isList ? GuangYaAPIProtocol.fileListMinimumInterval : GuangYaAPIProtocol.defaultMinimumInterval
+                let bucket = GuangYaAPIProtocol.quotaBucket(for: url)
+                endpoint = bucket.rawValue
+                interval = bucket.minimumInterval
+                concurrency = bucket.maximumConcurrentRequests
+                cooldown = GuangYaAPIProtocol.rateLimitCooldown
             } else if url.host == "pan.baidu.com" {
                 interval = 0.1
             } else if Pan115APIProtocol.isAPIHost(url.host) {
                 // 115 接口按账号限频:列目录、换直链、用户信息排队走,间隔不小于 0.5 秒、最多两路。
                 interval = Pan115APIProtocol.minimumRequestInterval
                 concurrency = Pan115APIProtocol.maximumConcurrentRequests
+            } else if Pan115APIProtocol.isCDNHost(url.host) {
+                // 115 下载节点按账号共享并发与最小间隔,避免扫描 CUE、封面与回填并发把 CDN 打成连续 403。
+                host = "115cdn"
+                endpoint = "115-cdn"
+                interval = Pan115APIProtocol.cdnMinimumRequestInterval
+                concurrency = Pan115APIProtocol.cdnMaximumConcurrentRequests
             }
             let key = "\(owner)|\(host)|\(endpoint)"
             if let executor = executors[key] { return executor }
             let executor = RequestExecutor(policy: .init(
                 minimumInterval: interval, maximumConcurrentRequests: concurrency,
                 maximumAttempts: 5, maximumRetryWait: 8,
-                timeout: 3600, rateLimitStatusCodes: [429], defaultCooldown: 2
+                timeout: 3600, rateLimitStatusCodes: [429], defaultCooldown: cooldown
             ), timing: timing, jitter: jitter)
             executors[key] = executor
             return executor
@@ -397,6 +411,15 @@ struct CloudDriveHelper: Sendable {
                 forceTCP: forceTCP, session: session
             )
         })
+    }
+
+    func scheduledOperation<T: Sendable>(
+        url: URL,
+        timeoutSeconds: TimeInterval = 60,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let executor = requests.executor(sourceID: sourceID, url: url)
+        return try await executor.execute(timeout: timeoutSeconds, operation: operation)
     }
 
     private func performRangeRequest(
@@ -731,7 +754,7 @@ struct CloudDriveHelper: Sendable {
 
         // 找当前目录里的封面/歌词/MV 文件，作为 sidecar 候选
         let nonAudio = items.filter {
-            guard !$0.isDirectory else { return false }
+            guard !$0.isDirectory, !ScanSystemFolderPolicy.skipsFile(fileName: $0.name) else { return false }
             let ext = ($0.name as NSString).pathExtension.lowercased()
             return !PrimuseConstants.supportedAudioExtensions.contains(ext)
                 && !EmbeddedMediaTrackInventory.isStemFileName($0.name)
@@ -750,7 +773,7 @@ struct CloudDriveHelper: Sendable {
 
         // 先把当前目录的音频文件 yield 出去，避免 ConnectorScanner 等子树扫完才开始处理
         var audioBasenames = Set<String>()
-        for item in items where !item.isDirectory {
+        for item in items where !item.isDirectory && !ScanSystemFolderPolicy.skipsFile(fileName: item.name) {
             try Task.checkCancellation()
             let ext = (item.name as NSString).pathExtension.lowercased()
             if PrimuseConstants.supportedAudioExtensions.contains(ext)
@@ -787,7 +810,7 @@ struct CloudDriveHelper: Sendable {
         // 独立 MV: 无同名音频的视频文件也 yield 成曲目, mvPath 指向自身
         // (Song.isStandaloneMusicVideo)。有同名音频的视频仍由上面的
         // sidecar 逻辑挂到那首歌上, 不重复成曲。
-        for item in items where !item.isDirectory {
+        for item in items where !item.isDirectory && !ScanSystemFolderPolicy.skipsFile(fileName: item.name) {
             try Task.checkCancellation()
             let ext = (item.name as NSString).pathExtension.lowercased()
             guard PrimuseConstants.supportedMusicVideoExtensions.contains(ext) else { continue }
@@ -808,7 +831,7 @@ struct CloudDriveHelper: Sendable {
             ))
         }
 
-        return items.filter(\.isDirectory).map(\.path)
+        return items.filter { $0.isDirectory && !ScanSystemFolderPolicy.skips(folderName: $0.name) }.map(\.path)
     }
 
     // MARK: - Sidecar lookup helpers

@@ -65,10 +65,14 @@ struct CalibrationAvailabilityView: View {
         if eq.currentPreset.parametric != nil {
             if player.isAppleMusicMode || player.isCastingMode || player.isSystemMediaPlaybackActive {
                 Text(EQText("unavailablePlayback")).font(.caption).foregroundStyle(.secondary)
+            } else if engine.directProcessorFormatUnsupported {
+                Text("output_mode_high_fidelity_dsp_unsupported_format").font(.caption).foregroundStyle(.secondary)
+            } else if engine.usesDSDCarrier {
+                Text(EQText("dopBypassed")).font(.caption).foregroundStyle(.secondary)
+            } else if player.needsHighFidelityDirectDSPOptIn {
+                Text("output_mode_high_fidelity_dsp_optin_notice").font(.caption).foregroundStyle(.secondary)
             } else if engine.isDirectHALActive {
                 Text("coreaudio_direct_hal_dsp_inactive").font(.caption).foregroundStyle(.secondary)
-            } else if engine.outputMode == .highFidelity {
-                Text(EQText("effectsRequired")).font(.caption).foregroundStyle(.secondary)
             } else if eq.unsupportedSampleRate {
                 Text(EQText("unsupportedRate")).font(.caption).foregroundStyle(.secondary)
             }

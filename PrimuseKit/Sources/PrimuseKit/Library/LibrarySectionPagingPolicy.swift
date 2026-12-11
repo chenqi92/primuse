@@ -95,6 +95,32 @@ public enum LibrarySectionPagingPolicy {
     /// 起步速度最多这么多倍：`0.25 × 4 = 1`，控制点不高出终点。
     public static let settleMaximumLaunch = 4.0
 
+    /// 落位动画的收尾回调迟迟没来（页面这时不在屏上、动画被别的变化打断）时，过这么久（秒）自己收尾。
+    /// 「正在落位」挂着的时候新的横划一概不接，不收尾就成了之后怎么划都不动。
+    public static func settleWatchdogDelay(duration: Double) -> Double {
+        let duration = duration.isFinite ? min(max(duration, 0), settleMaximumDuration) : settleMaximumDuration
+        return duration + settleWatchdogMargin
+    }
+
+    public static let settleWatchdogMargin = 0.25
+
+    /// 按下以后过了多久（秒）手指才动起来，交给 `HomeFaceSwipePolicy.shouldBegin` 区分横划与长按、拖动排序。
+    ///
+    /// 两头都取触摸事件自带的时间戳（按下那一下、最近一次移动那一下），不拿判断时的时钟去减：主线程忙
+    /// （大曲库刚换完分类、正建着相邻那一页）时手势要等一阵才轮到判断，等的这一段也会被算成「按住不动」，
+    /// 一次干脆的横划就被当成长按放过去。没有移动的时间戳时才退回此刻的时钟 `now`。
+    public static func heldBeforeMove(touchDownAt: Double, latestTouchAt: Double?, now: Double) -> Double {
+        let end: Double
+        if let latestTouchAt, latestTouchAt.isFinite, latestTouchAt >= touchDownAt {
+            end = latestTouchAt
+        } else {
+            end = now
+        }
+        let held = end - touchDownAt
+        guard held.isFinite else { return .infinity }
+        return max(0, held)
+    }
+
     /// 翻页刚落定、导航栈还没换过来时摆哪一页：外面给的还是翻页前那一页，就先摆翻到的这一页；
     /// 外面已经换成了别的（导航栈跟上了，或者这期间点了顶上的分类、深链），听外面的。
     public static func shownPage<Page: Equatable>(current: Page, committedFrom: Page?, committedTo: Page?) -> Page {

@@ -370,17 +370,27 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
         guard let entries = json["entries"] as? [[String: Any]] else {
             throw CloudDriveError.invalidResponse
         }
-        return try entries.map { entry in
+        return try entries.compactMap { entry in
             guard let name = entry["name"] as? String,
-                  let pathDisplay = entry["path_display"] as? String,
                   let tag = entry[".tag"] as? String else {
+                throw CloudDriveError.invalidResponse
+            }
+            guard tag == "file" || tag == "folder" else { return nil }
+            guard let pathDisplay = entry["path_display"] as? String else {
                 throw CloudDriveError.invalidResponse
             }
             // Keep the content fingerprint used by existing library rows.
             // The separate `rev` token is resolved at write time for Dropbox's
             // conditional update mode.
             let revision = entry["content_hash"] as? String ?? entry["rev"] as? String
-            let resolvedParent = (pathDisplay as NSString).deletingLastPathComponent
+            let rawParent = (pathDisplay as NSString).deletingLastPathComponent
+            let resolvedParent: String
+            if let parentPath, !parentPath.isEmpty,
+               rawParent.caseInsensitiveCompare(parentPath) == .orderedSame {
+                resolvedParent = parentPath
+            } else {
+                resolvedParent = rawParent.isEmpty ? (parentPath.flatMap { $0.isEmpty ? nil : $0 } ?? "/") : rawParent
+            }
             return RemoteFileItem(
                 name: name,
                 path: pathDisplay,
@@ -389,7 +399,7 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
                 modifiedDate: (entry["server_modified"] as? String).flatMap(Self.parseISO8601),
                 revision: revision,
                 providerID: entry["id"] as? String,
-                parentPath: resolvedParent.isEmpty ? (parentPath ?? "") : resolvedParent
+                parentPath: resolvedParent
             )
         }
     }
@@ -426,6 +436,7 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
         var deletedKeys: Set<String> = []
         var liveStableKeys: Set<String> = []
         var requiresDeep = false
+        let directoryLookup = SourceSyncCaseInsensitiveDirectoryLookup(index: index, roots: roots)
 
         for root in roots {
             guard var cursor = cursors[root], !cursor.isEmpty else {
@@ -468,27 +479,32 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
                         }
                         if let match {
                             deletedKeys.insert(match.key)
-                            if let parent = match.value.parentPath { changedParents.insert(parent) }
+                            if let parent = match.value.parentPath {
+                                changedParents.insert(directoryLookup.canonicalPath(for: parent))
+                            }
                         } else {
-                            let parent = (displayPath as NSString).deletingLastPathComponent
-                            changedParents.insert(parent)
+                            let rawParent = (displayPath as NSString).deletingLastPathComponent
+                            changedParents.insert(directoryLookup.canonicalPath(for: rawParent))
                         }
                         continue
                     }
                     guard tag == "file", let displayPath else { continue }
-                    if let providerID = entry["id"] as? String {
+                    let providerID = entry["id"] as? String
+                    if let providerID {
                         // A move can be represented as old-path deletion plus
                         // the same stable id at a new path in one cursor page.
                         deletedKeys.remove(providerID)
                         liveStableKeys.insert(providerID)
                     }
-                    let parent = (displayPath as NSString).deletingLastPathComponent
+                    let oldParent = providerID.flatMap { index[$0]?.parentPath }
+                    let rawParent = (displayPath as NSString).deletingLastPathComponent
+                    let parent = directoryLookup.canonicalPath(for: rawParent, fallback: oldParent)
                     changedParents.insert(parent)
-                    if let providerID = entry["id"] as? String,
-                       let old = index[providerID],
-                       let oldParent = old.parentPath,
-                       oldParent != parent {
-                        changedParents.insert(oldParent)
+                    if let oldParent {
+                        let canonicalOldParent = directoryLookup.canonicalPath(for: oldParent)
+                        if canonicalOldParent != parent {
+                            changedParents.insert(canonicalOldParent)
+                        }
                     }
                 }
                 guard let returnedCursor = json["cursor"] as? String,

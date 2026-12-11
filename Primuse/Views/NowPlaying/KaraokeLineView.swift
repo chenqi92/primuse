@@ -35,6 +35,9 @@ struct LyricsFlowMeasurementKey: Equatable {
 /// - **字级上浮**: 唱到的字随演唱浮起、略微放大并停在那里, 整句唱完再一起落回
 ///   (参照 Apple Music, 见 `LyricSyllableEmphasisPolicy`)。都是渲染层变换,
 ///   不影响行高与换行。
+/// - **逐字波浪**(设置里打开时): 不再让唱过的字一直浮着, 而是唱到哪个字哪个字被一道浪托起、
+///   唱完半秒内落回 (`LyricSyllableWavePolicy`)。逐帧排版时用同一个上浮变换; 布局隔离时(Mac)
+///   暗字那层也改由时钟画, 两层一起浮起。
 /// - **柔光**: 深色歌词上正在唱的字带一圈同色柔光, 唱完后散去。
 /// - **lookahead 提前唤醒 100ms**: 字真正唱出来那一刻, 扫光已基本到位。
 ///   放大不提前, 避免切行前先抬一下旧句子。
@@ -69,6 +72,8 @@ struct KaraokeLineView: View {
     /// 正在唱的字带柔光。只适合浅色字压在深色底上（深色字的「光」读起来像污渍），
     /// 由调用方按当时的配色决定。
     let glowsSungSyllables: Bool
+    /// 逐字波浪(`LyricSyllableWavePolicy`)。调用方已经看过设置、低电量与过热;减弱动态效果在这里看。
+    let wavesSyllables: Bool
     /// macOS lyrics keep both flow layouts outside TimelineView. Only a Canvas
     /// mask receives playback ticks, so glyph measurement and row placement do
     /// not become display-rate work.
@@ -106,7 +111,8 @@ struct KaraokeLineView: View {
         isolatesAnimatedProgressFromLayout: Bool = false,
         minimumProgressInterval: TimeInterval? = nil,
         deactivationTime: TimeInterval? = nil,
-        glowsSungSyllables: Bool = false
+        glowsSungSyllables: Bool = false,
+        wavesSyllables: Bool = false
     ) {
         self.line = line
         self.fontSize = fontSize
@@ -124,6 +130,7 @@ struct KaraokeLineView: View {
         self.minimumProgressInterval = minimumProgressInterval
         self.deactivationTime = deactivationTime
         self.glowsSungSyllables = glowsSungSyllables
+        self.wavesSyllables = wavesSyllables
         self.resolvedWritingDirection = LyricWritingDirectionPolicy.resolvePresentationDirection(
             for: line,
             documentFallback: writingDirection
@@ -155,7 +162,8 @@ struct KaraokeLineView: View {
         isolatesAnimatedProgressFromLayout: Bool = false,
         minimumProgressInterval: TimeInterval? = nil,
         deactivationTime: TimeInterval? = nil,
-        glowsSungSyllables: Bool = false
+        glowsSungSyllables: Bool = false,
+        wavesSyllables: Bool = false
     ) {
         self.init(
             line: line,
@@ -174,7 +182,8 @@ struct KaraokeLineView: View {
             isolatesAnimatedProgressFromLayout: isolatesAnimatedProgressFromLayout,
             minimumProgressInterval: minimumProgressInterval,
             deactivationTime: deactivationTime,
-            glowsSungSyllables: glowsSungSyllables
+            glowsSungSyllables: glowsSungSyllables,
+            wavesSyllables: wavesSyllables
         )
     }
 
@@ -194,6 +203,8 @@ struct KaraokeLineView: View {
     @Environment(\.lyricsTypeface) private var typeface
 
     private var showsSyllableLift: Bool { !reduceMotion }
+
+    private var showsSyllableWave: Bool { wavesSyllables && !reduceMotion }
 
     private func lyricText(_ text: String) -> Text {
         typeface.text(text, size: fontSize, weight: weight, cjkLanguage: cjkLanguage)
@@ -357,7 +368,15 @@ struct KaraokeLineView: View {
         _ syllables: [LyricSyllable],
         plan: KaraokeTimelineUpdatePlan
     ) -> some View {
-        isolatedInactiveSyllableLayer(syllables)
+        let waves = showsSyllableWave
+        return isolatedInactiveSyllableLayer(syllables)
+            // 逐字波浪时暗字也要跟着浮起:静态这层只留着占版面,字改由跟着时钟画的那层画。
+            .opacity(waves ? 0 : 1)
+            .overlay {
+                if waves {
+                    isolatedWaveInactiveLayer(syllables, plan: plan)
+                }
+            }
             .overlay {
                 isolatedActiveSyllableLayer(syllables, plan: plan)
             }
@@ -391,25 +410,96 @@ struct KaraokeLineView: View {
         return Rectangle()
             .fill(activeStyle)
             .mask {
-                if plan.runsTimeline {
-                    TimelineView(.animation(minimumInterval: progressInterval(plan))) { context in
-                        isolatedProgressMask(
-                            syllables,
-                            bleed: bleed,
-                            at: timeAt(context.date)
-                        )
-                    }
-                } else {
-                    isolatedProgressMask(
-                        syllables,
-                        bleed: bleed,
-                        at: fixedTime ?? timeAt(Date())
-                    )
+                isolatedClock(plan) { now in
+                    isolatedProgressMask(syllables, bleed: bleed, at: now)
                 }
             }
             .padding(-bleed)
             .accessibilityHidden(true)
             .allowsHitTesting(false)
+    }
+
+    /// 逐字波浪时的暗字那层:和扫光遮罩同一套排位、同样的浪高,两层一起浮起、一起落回。
+    private func isolatedWaveInactiveLayer(
+        _ syllables: [LyricSyllable],
+        plan: KaraokeTimelineUpdatePlan
+    ) -> some View {
+        let bleed = glyphMaskBleed
+        return isolatedClock(plan) { now in
+            Canvas { context, size in
+                let symbols = syllables.indices.map { context.resolveSymbol(id: $0) }
+                let lifts = isolatedWaveLifts(syllables, at: now)
+                for placement in isolatedPlacements(symbols, size: size, bleed: bleed) {
+                    guard let symbol = symbols[placement.itemIndex] else { continue }
+                    let origin = CGPoint(x: CGFloat(placement.x), y: CGFloat(placement.y) - lifts[placement.itemIndex])
+                    context.draw(symbol, at: origin, anchor: .topLeading)
+                }
+            } symbols: {
+                ForEach(syllables.indices, id: \.self) { index in
+                    lyricText(syllables[index].text)
+                        .foregroundStyle(inactiveColor)
+                        .fixedSize()
+                        .padding(bleed)
+                        .environment(\.layoutDirection, lyricLayoutDirection)
+                        .tag(index)
+                }
+            }
+        }
+        .padding(-bleed)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    /// 布局隔离时只有这里跟着播放时钟走:走时间表就按计划的间隔重画,否则停在固定时刻。
+    @ViewBuilder
+    private func isolatedClock<Content: View>(
+        _ plan: KaraokeTimelineUpdatePlan,
+        @ViewBuilder content: @escaping (TimeInterval) -> Content
+    ) -> some View {
+        if plan.runsTimeline {
+            TimelineView(.animation(minimumInterval: progressInterval(plan))) { context in
+                content(timeAt(context.date))
+            }
+        } else {
+            content(fixedTime ?? timeAt(Date()))
+        }
+    }
+
+    /// 两层 Canvas 共用的排位:各字画出来的大小去掉四周留的 bleed,和静态那层同一套折行规则。
+    private func isolatedPlacements(
+        _ symbols: [GraphicsContext.ResolvedSymbol?],
+        size: CGSize,
+        bleed: CGFloat
+    ) -> [LyricFlowItemPlacement] {
+        LyricFlowPlacementPolicy.placements(
+            itemSizes: symbols.map { symbol in
+                guard let symbol else { return LyricFlowItemSize(width: 0, height: 0) }
+                return LyricFlowItemSize(
+                    width: max(0, Double(symbol.size.width - bleed * 2)),
+                    height: max(0, Double(symbol.size.height - bleed * 2))
+                )
+            },
+            containerWidth: Double(max(0, size.width - bleed * 2)),
+            spacing: 0,
+            isRightToLeft: lyricLayoutDirection == .rightToLeft,
+            alignment: flowAlignment
+        )
+    }
+
+    /// 逐字波浪下各字此刻往上挪多少点;没开波浪、过了让位时刻都是 0。布局隔离时只挪不放大
+    /// (放大只有 2%,画出来看不出)。
+    private func isolatedWaveLifts(_ syllables: [LyricSyllable], at now: TimeInterval) -> [CGFloat] {
+        guard showsSyllableWave, deactivationTime.map({ now < $0 }) ?? true else {
+            return Array(repeating: 0, count: syllables.count)
+        }
+        let hold = LyricSyllableEmphasisPolicy.lineHold(
+            syllables: syllables,
+            deactivationTime: deactivationTime,
+            at: now
+        )
+        return LyricSyllableWavePolicy.crests(for: syllables, at: now).map { crest in
+            fontSize * CGFloat(LyricSyllableWavePolicy.liftRatio * crest * hold)
+        }
     }
 
     /// 减弱动态效果的下限和调用方给的上限取慢的那个。
@@ -429,20 +519,8 @@ struct KaraokeLineView: View {
             let resolvedSymbols = syllables.indices.map { index in
                 context.resolveSymbol(id: index)
             }
-            let contentWidth = max(0, size.width - bleed * 2)
-            let placements = LyricFlowPlacementPolicy.placements(
-                itemSizes: resolvedSymbols.map { symbol in
-                    guard let symbol else { return LyricFlowItemSize(width: 0, height: 0) }
-                    return LyricFlowItemSize(
-                        width: max(0, Double(symbol.size.width - bleed * 2)),
-                        height: max(0, Double(symbol.size.height - bleed * 2))
-                    )
-                },
-                containerWidth: Double(contentWidth),
-                spacing: 0,
-                isRightToLeft: isRTL,
-                alignment: flowAlignment
-            )
+            let placements = isolatedPlacements(resolvedSymbols, size: size, bleed: bleed)
+            let lifts = isolatedWaveLifts(syllables, at: now)
 
             for placement in placements {
                 let index = placement.itemIndex
@@ -457,7 +535,7 @@ struct KaraokeLineView: View {
                 )
                 guard progress > 0 else { continue }
 
-                let origin = CGPoint(x: CGFloat(placement.x), y: CGFloat(placement.y))
+                let origin = CGPoint(x: CGFloat(placement.x), y: CGFloat(placement.y) - lifts[index])
                 if progress >= 1 {
                     context.draw(symbol, at: origin, anchor: .topLeading)
                     continue
@@ -594,7 +672,7 @@ struct KaraokeLineView: View {
         )
         return lyricText(syllable.text)
             .foregroundStyle(inactiveColor)
-            .modifier(SyllableRaise(amount: raise, sustainedAmount: emphasis * raise * raise, fontSize: fontSize))
+            .modifier(SyllableRaise(amount: raise, sustainedAmount: sustainedAmount(emphasis, raise: raise), fontSize: fontSize))
             .fixedSize()
     }
 
@@ -635,11 +713,11 @@ struct KaraokeLineView: View {
                 )
             )
             .modifier(SyllableGlow(intensity: glow * Self.glowOpacity, radius: fontSize * Self.glowRadiusRatio))
-            .modifier(SyllableRaise(amount: raise, sustainedAmount: emphasis * raise * raise, fontSize: fontSize))
+            .modifier(SyllableRaise(amount: raise, sustainedAmount: sustainedAmount(emphasis, raise: raise), fontSize: fontSize))
             .fixedSize()
     }
 
-    /// 0...1：这个字现在浮起了多少（整句落回时一起乘下去）。
+    /// 0...1：这个字现在浮起了多少（整句落回时一起乘下去）。逐字波浪时是这个字此刻的浪高。
     private func syllableRaise(
         _ syllable: LyricSyllable,
         nextSyllableStart: TimeInterval?,
@@ -647,11 +725,15 @@ struct KaraokeLineView: View {
         at now: TimeInterval
     ) -> Double {
         guard showsSyllableLift, lineHold > 0 else { return 0 }
-        return LyricSyllableEmphasisPolicy.rise(
-            for: syllable,
-            nextSyllableStart: nextSyllableStart,
-            at: now
-        ) * lineHold
+        let rise = showsSyllableWave
+            ? LyricSyllableWavePolicy.crest(for: syllable, nextSyllableStart: nextSyllableStart, at: now)
+            : LyricSyllableEmphasisPolicy.rise(for: syllable, nextSyllableStart: nextSyllableStart, at: now)
+        return rise * lineHold
+    }
+
+    /// 长音强调只在默认的逐字上浮里有;逐字波浪下每个字的浪一样高(见 `LyricSyllableWavePolicy`)。
+    private func sustainedAmount(_ emphasis: Double, raise: Double) -> Double {
+        showsSyllableWave ? 0 : emphasis * raise * raise
     }
 
     /// 扫光 progress 0..1: 可以提前预热, 让唱到该字时亮度已经跟上。

@@ -477,6 +477,7 @@ struct SongRowView: View {
                 }
                 .frame(width: style.artworkSize, height: style.artworkSize)
                 .opacity(isReadingDetails ? 0.65 : unreachableDimming)
+                .songRowDislikeDimming(song.id)
             }
 
             // Song info — title and subtitle only, no format/duration clutter
@@ -510,17 +511,14 @@ struct SongRowView: View {
                     if showsDetailsStatus {
                         switch detailsState {
                         case .reading:
-                            ProgressView()
-                                .scaleEffect(0.55)
-                                .frame(width: 12, height: 12)
+                            ProgressView().scaleEffect(0.55).frame(width: 12, height: 12)
                             if backfill.isDeferredRetry(songID: song.id) {
                                 Text("backfill_retry_in_progress")
                             } else {
                                 Text("backfill_in_progress")
                             }
                         case .waitingForSource:
-                            Image(systemName: "wifi.exclamationmark")
-                                .font(.caption2)
+                            Image(systemName: "wifi.exclamationmark").font(.caption2)
                             Text("song_details_waiting_source")
                         case .playableIncomplete:
                             Image(systemName: "info.circle")
@@ -560,7 +558,7 @@ struct SongRowView: View {
                         // 分隔点只加在前面已经有东西的时候：不带艺人标签的歌（NAS 上常见）
                         // 不该以「· 3:49」开头。音质徽章自成一块，后面本来就不加点。
                         let artist = library.artistDisplayName(for: song)
-                        let album = showAlbum && !showsAlbumColumn ? song.albumTitle : nil
+                        let album = showAlbum && !showsAlbumColumn ? song.albumDisplayTitle : nil
                         // 独立 MV 时长可能尚未回填, 不显示 0:00
                         let durationInSubtitle = showsDuration && !showsDurationColumn && song.duration > 0
                         let leadsWithStatus = song.isStandaloneMusicVideo || unreachable || restriction != nil
@@ -592,11 +590,12 @@ struct SongRowView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             }
+            .songRowDislikeDimming(song.id)
 
             Spacer()
 
             if showsAlbumColumn {
-                Text(verbatim: song.albumTitle ?? "")
+                Text(verbatim: song.albumDisplayTitle ?? "")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -616,6 +615,7 @@ struct SongRowView: View {
                     .accessibilityHidden(true)
             }
 
+            SongRowDislikeMarker(songID: song.id)
             SongRowOfflineStatusBadge(song: song, reservesSpace: columns.isActive)
 
             #if !os(macOS)
@@ -865,13 +865,13 @@ struct SongRowView: View {
                 }
             }
 
+            #if os(macOS)
+            MacPlaylistQuickAddMenuContent(song: song) { showAddToPlaylist = true }
+            #else
             PMMenuQuickActionButton(
-                shortKey: "add_to_playlist_short",
-                fullKey: "add_to_playlist",
-                systemImage: "text.badge.plus"
-            ) {
-                showAddToPlaylist = true
-            }
+                shortKey: "add_to_playlist_short", fullKey: "add_to_playlist", systemImage: "text.badge.plus"
+            ) { showAddToPlaylist = true }
+            #endif
 
             Button {
                 presentedShareSong = song
@@ -2151,7 +2151,7 @@ private struct SimilarSongResultRow: View {
                     if let artist {
                         Text(artist)
                     }
-                    if let album = song.albumTitle {
+                    if let album = song.albumDisplayTitle {
                         if artist != nil { Text("·") }
                         Text(album)
                     }
@@ -2679,10 +2679,10 @@ struct SongFeedbackMenuButtons: View {
             library.toggleLiked(songID: songID)
         } label: {
             if isLiked {
-                Label(String(localized: "a11y_unlike"), systemImage: "heart.fill")
+                Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.filled)
                     .labelStyle(.titleAndIcon)
             } else {
-                Label(String(localized: "a11y_like"), systemImage: "heart")
+                Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
                     .labelStyle(.titleAndIcon)
             }
         }

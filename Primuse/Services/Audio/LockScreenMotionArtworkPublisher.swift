@@ -6,7 +6,6 @@ import Foundation
 import ImageIO
 import MediaPlayer
 import PrimuseKit
-import Vision
 #if os(iOS)
 import UIKit
 #else
@@ -709,7 +708,7 @@ extension LockScreenMotionArtworkPublisher {
                     sourceWidth: Double(image.width),
                     sourceHeight: Double(image.height),
                     visibleWidthRatio: composition.visibleWidthRatio,
-                    subjects: wallpaperSubjects(of: image),
+                    subjects: ArtworkSubjectDetector.subjects(in: image),
                     maximumLongEdge: stillWallpaperLongEdge
                   ),
                   let composed = LockScreenWallpaperComposer.previewImage(from: image, layout: layout),
@@ -768,7 +767,7 @@ extension LockScreenMotionArtworkPublisher {
                         sourceWidth: Double(sourceSide),
                         sourceHeight: Double(sourceSide),
                         visibleWidthRatio: composition.visibleWidthRatio,
-                        subjects: wallpaperSubjects(of: firstFrame)
+                        subjects: ArtworkSubjectDetector.subjects(in: firstFrame)
                       ),
                       let preview = LockScreenWallpaperComposer.previewImage(from: firstFrame, layout: layout)
                 else { continue }
@@ -826,31 +825,6 @@ extension LockScreenMotionArtworkPublisher {
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize,
         ] as CFDictionary)
-    }
-
-    /// 铺满锁屏时不能裁掉的主体：人脸和主要物体。不用注意力显著性：它的框又松又普遍偏左，
-    /// 对称的封面也会被挪歪（#460）。两项检测一次跑完，哪项失败就当那项没找到。
-    nonisolated private static func wallpaperSubjects(of image: CGImage) -> LockScreenWallpaperSubjects {
-        let objectRequest = VNGenerateObjectnessBasedSaliencyImageRequest()
-        let faceRequest = VNDetectFaceRectanglesRequest()
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        try? handler.perform([objectRequest, faceRequest])
-        // Vision 的框是归一化坐标、原点在左下；取景按原点在左上算。
-        func region(_ box: CGRect, confidence: Float) -> LockScreenWallpaperRegion {
-            LockScreenWallpaperRegion(
-                x: Double(box.minX),
-                y: Double(1 - box.maxY),
-                width: Double(box.width),
-                height: Double(box.height),
-                confidence: Double(confidence)
-            )
-        }
-        return LockScreenWallpaperSubjects(
-            faces: (faceRequest.results ?? []).map { region($0.boundingBox, confidence: $0.confidence) },
-            objects: (objectRequest.results?.first?.salientObjects ?? []).map {
-                region($0.boundingBox, confidence: $0.confidence)
-            }
-        )
     }
 
     /// 合成好的静态壁纸存成 JPEG：交给系统的预览图和之后写视频都从它来，内存里不留整张位图。

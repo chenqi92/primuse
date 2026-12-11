@@ -3,8 +3,8 @@ import PrimuseKit
 import XCTest
 @testable import Primuse
 
-/// 单曲循环在曲尾怎么接下一遍:开着无缝播放或淡入淡出时直接接上(不拿这首交叉混合自身)。
-/// 高保真直通本来就不做淡入淡出;「淡入淡出」开着(无缝播放随之关掉)时一样直接接上,不在每遍之间停一下。
+/// 单曲循环在曲尾怎么接下一遍:总是直接接上(不拿这首交叉混合自身),「无缝播放」「淡入淡出」开没开都一样,
+/// 高保真直通也一样(#579:高保真下淡入淡出的开关是灰的,原来没开无缝播放就每遍之间停一下)。
 /// 不同的两首在高保真下仍是重新起播。
 @MainActor
 final class RepeatOneLoopTransitionTests: XCTestCase {
@@ -66,7 +66,21 @@ final class RepeatOneLoopTransitionTests: XCTestCase {
         settings.crossfadeEnabled = false
         XCTAssertEqual(player.continuousTransitionPlan(settings: settings), .seamless, "gapless on")
         settings.gaplessEnabled = false
-        XCTAssertEqual(player.continuousTransitionPlan(settings: settings), .restart, "neither on: restart as before")
+        XCTAssertEqual(player.continuousTransitionPlan(settings: settings), .seamless,
+                       "neither on: the loop still joins its own start instead of restarting")
+    }
+
+    func testEffectsRepeatOneLoopsSeamlesslyWithGaplessAndCrossfadeOff() throws {
+        let player = try makeQueuedPlayer([song("current"), song("next")])
+        player.repeatMode = .one
+        var settings = player.playbackSettings.snapshot()
+        settings.outputMode = .effects
+        settings.gaplessEnabled = false
+        settings.crossfadeEnabled = false
+        XCTAssertEqual(player.continuousTransitionPlan(settings: settings), .seamless)
+        player.repeatMode = .all
+        XCTAssertEqual(player.continuousTransitionPlan(settings: settings), .restart,
+                       "two different songs still follow the gapless setting")
     }
 
     func testHighFidelityCrossfadeSettingKeepsRestartingBetweenDifferentSongs() throws {

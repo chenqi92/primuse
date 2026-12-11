@@ -417,7 +417,7 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         "PrimuseMiniPlayer",
         "PrimuseDesktopLyrics_v2",
         "PrimuseSettings",
-        "PrimuseScrapeOptions",
+        ScrapeWindowController.frameAutosaveName,
         "PrimuseUpdateCheck",
         "PrimuseDiagnostics",
     ]

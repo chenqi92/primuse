@@ -129,7 +129,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     @State private var lyricsEditorTargetSong: Song?
     /// 「生成文稿」(#314):打开给哪一集的面板;这一集现在有没有文稿(读缓存得出)。
     @State private var transcriptGenerationSong: Song?
-    @State private var commentServerStore = CommentAPIServerStore.shared
     @State private var showComments = false
     @State private var showSleepTimer = false
     @State private var showChapterList = false
@@ -506,7 +505,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                 Task { await libraryActions.perform(.addToPlaylist, song: song, library: library) }
             }
         }
-        if commentServerStore.hasEnabledServers, !isSpokenWord, !player.isLiveRadio, player.currentSong != nil {
+        SongCommentsEntryGate(isEligible: !isSpokenWord && !player.isLiveRadio && player.currentSong != nil) {
             menuRow(title: "comments_view_action", symbol: "bubble.left.and.text.bubble.right") {
                 showComments = true
             }
@@ -610,7 +609,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                     .accessibilityIdentifier("nowPlaying.showInLibrary")
                 }
                 if let album = matchingAlbum(for: song) {
-                    menuRow(titleText: "\(goToAlbumTitle) · \(album.title)",
+                    menuRow(titleText: "\(goToAlbumTitle) · \(album.displayTitle)",
                             symbol: "rectangle.stack.fill") {
                         NotificationCenter.default.post(name: .primuseDetailOpenAlbum, object: album)
                     }
@@ -887,20 +886,18 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     @ViewBuilder
     private var editingSubmenu: some View {
         if let rangeSong = playbackRangeSong {
-            // 播放时间段:设过时这一行就是开关(行尾写着时间段,开着打勾),
-            // 下面一行编辑;没设过时只有「设置播放时间段…」。
-            if let range = SongPlaybackRangeStore.shared.range(for: rangeSong) {
-                playbackRangeToggleRow(song: rangeSong, range: range)
-                menuRow(title: "playback_range_edit", symbol: "slider.horizontal.3") {
-                    playbackRangeEditorRequest = .init(song: rangeSong, purpose: .playbackRange)
-                }
-            } else {
-                menuRow(title: "playback_range_set", symbol: "selection.pin.in.out") {
-                    playbackRangeEditorRequest = .init(song: rangeSong, purpose: .playbackRange)
+            if SongPlaybackRangeAvailability.supports(rangeSong) {
+                // 播放时间段:设过时这一行就是开关(行尾写着时间段,开着打勾),
+                // 下面一行编辑;没设过时只有「设置播放时间段…」。
+                if let range = SongPlaybackRangeStore.shared.range(for: rangeSong) {
+                    playbackRangeToggleRow(song: rangeSong, range: range)
+                    menuRow(title: "playback_range_edit", symbol: "slider.horizontal.3") { playbackRangeEditorRequest = .init(song: rangeSong, purpose: .playbackRange) }
+                } else {
+                    menuRow(title: "playback_range_set", symbol: "selection.pin.in.out") { playbackRangeEditorRequest = .init(song: rangeSong, purpose: .playbackRange) }
                 }
             }
-            menuRow(title: "clip_export_menu_mac", symbol: SongPlaybackRangeEditor.clipSymbol) {
-                playbackRangeEditorRequest = .init(song: rangeSong, purpose: .clip)
+            if SongPlaybackRangeAvailability.supportsClipExport(rangeSong) {
+                menuRow(title: "clip_export_menu_mac", symbol: SongPlaybackRangeEditor.clipSymbol) { playbackRangeEditorRequest = .init(song: rangeSong, purpose: .clip) }
             }
             // 把到下一首的过渡存下来(#519):有下一首、两首都是音乐时才有。
             if let request = player.savedTransitionEditorRequest() {
@@ -978,7 +975,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             parts.append(String(localized: "sing_along_title"))
         }
         if !player.isAppleMusicMode, player.castingRenderer == nil,
-           player.outputMode(for: player.currentSong) != .highFidelity,
+           !player.isEqualizerBypassedByOutput,
            player.equalizerService.menuSelectionID != EqualizerService.menuOffID {
             parts.append(player.equalizerService.menuSelectionTitle)
         }
@@ -1222,11 +1219,12 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         return ShuffleLinkMenuState(songID: songID, library: library)
     }
 
-    /// 能设播放时间段的当前歌曲(整首);有声内容、Apple Music、电台没有这一项。
+    /// 能设播放时间段或导出片段的当前条目(整首);Apple Music 与直播电台不提供。
     private var playbackRangeSong: Song? {
-        guard !player.isAppleMusicMode, !player.isLiveRadio, !player.currentItemIsSpokenWord,
+        guard !player.isAppleMusicMode, !player.isLiveRadio,
               let song = player.currentSong?.withoutAppliedPlaybackRange,
-              SongPlaybackRangeAvailability.supports(song) else { return nil }
+              SongPlaybackRangeAvailability.supports(song)
+                || SongPlaybackRangeAvailability.supportsClipExport(song) else { return nil }
         return song
     }
 
@@ -1274,11 +1272,11 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
 
     /// 均衡器 —— 悬停侧边展开预设面板,行尾带着当前值。高保真直通下整行画灰、写明原因,悬停仍可查看说明。
     private var equalizerRow: some View {
-        let isBypassed = player.outputMode(for: player.currentSong) == .highFidelity
+        let isBypassed = player.isEqualizerBypassedByOutput
         return submenuRow(
             id: "equalizer", symbol: "slider.vertical.3", title: "equalizer",
             value: player.equalizerService.menuSelectionTitle,
-            unavailableReason: isBypassed ? String(localized: "eq_menu_high_fidelity_unavailable") : nil
+            unavailableReason: isBypassed ? (player.directProcessingBypassTitle ?? String(localized: "eq_high_fidelity_alert_title")) : nil
         ) {
             MacEqualizerMenuPanel(
                 player: player,
@@ -1582,8 +1580,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
 
     private func matchingAlbum(for song: Song) -> Album? {
         library.linkedAlbum(for: song)
-            // 曲库里一首都没有的 Apple Music 专辑按目录现拼一张。
-            ?? AppServices.shared.appleMusicLibrary.catalogAlbum(forCatalogOnlySong: song)
+            ?? CatalogAlbumNavigation.fallbackCatalogAlbum(for: song, in: library)
     }
 
     private func matchingArtist(for song: Song) -> Artist? {

@@ -78,22 +78,61 @@ struct ArtworkCardLookPolicyTests {
         #expect(!floats(reduceMotion: true))
     }
 
+    @Test("The edge sheen runs only while playing on an awake, settled soft card, whatever the float switch says")
+    func sheenConditions() {
+        func sweeps(
+            look: NowPlayingArtworkCardLook = .soft,
+            emphasis: Double = 1,
+            playing: Bool = true,
+            awake: Bool = true,
+            reduceMotion: Bool = false
+        ) -> Bool {
+            ArtworkCardLookPolicy.sweeps(
+                look: look, emphasis: emphasis, isPlaying: playing, isSurfaceAwake: awake, reduceMotion: reduceMotion
+            )
+        }
+        #expect(sweeps())
+        #expect(!sweeps(look: .classic))
+        #expect(!sweeps(emphasis: 0.5))
+        #expect(!sweeps(emphasis: 0))
+        #expect(!sweeps(playing: false))
+        #expect(!sweeps(awake: false))
+        #expect(!sweeps(reduceMotion: true))
+
+        // 关掉「封面悬浮」只停浮动,流光照旧。
+        let noFloat = ArtworkCardLookPolicy.motion(
+            look: .soft, floatsEnabled: false, isPlaying: true, isSurfaceAwake: true, reduceMotion: false
+        )
+        #expect(noFloat == ArtworkCardMotion(floats: false, sweeps: true))
+        #expect(ArtworkCardLookPolicy.motion(
+            look: .soft, floatsEnabled: true, isPlaying: true, isSurfaceAwake: true, reduceMotion: false
+        ) == ArtworkCardMotion(floats: true, sweeps: true))
+        for (playing, awake, reduceMotion) in [(false, true, false), (true, false, false), (true, true, true)] {
+            #expect(ArtworkCardLookPolicy.motion(
+                look: .soft, floatsEnabled: true, isPlaying: playing, isSurfaceAwake: awake, reduceMotion: reduceMotion
+            ) == .still)
+        }
+        #expect(ArtworkCardLookPolicy.motion(
+            look: .classic, floatsEnabled: true, isPlaying: true, isSurfaceAwake: true, reduceMotion: false
+        ) == .still)
+    }
+
     @Test("Light and dark specs differ where the background does")
     func appearanceSpecs() {
         let light = ArtworkCardSoftLookSpec.spec(isLight: true)
         let dark = ArtworkCardSoftLookSpec.spec(isLight: false)
         #expect(dark.glowOpacity > light.glowOpacity)
-        // 上亮下暗:上沿是白色高光。
-        #expect(light.rimTop.white == 1)
-        #expect(dark.rimTop.white == 1)
-        #expect(light.rimTop.opacity > light.rimBottom.opacity)
-        #expect(dark.rimTop.opacity > dark.rimBottom.opacity)
-        // 浅色下沿换成淡黑,深色下沿是淡白。
+        // 静止时没有亮边:深色两端全透明;浅色只有一道淡淡的暗下沿,上沿透明。
+        #expect(dark.rimTop.opacity == 0)
+        #expect(dark.rimBottom.opacity == 0)
+        #expect(light.rimTop.opacity == 0)
         #expect(light.rimBottom.white == 0)
-        #expect(dark.rimBottom.white == 1)
-        // 羽化很轻,最外沿也留着一半左右,描边压得住轮廓。
-        #expect(light.featherWidthFraction < 0.03)
-        #expect(light.featherEdgeAlpha >= 0.4)
+        #expect(light.rimBottom.opacity > 0 && light.rimBottom.opacity <= 0.12)
+        // 流光:浅色背景上亮一点,但都不是实线那么亮。
+        #expect(light.sheen.peakOpacity > dark.sheen.peakOpacity)
+        #expect(light.sheen.peakOpacity <= 0.75)
+        #expect(dark.rimWidth == light.rimWidth)
+        #expect(light.rimWidth >= 1 && light.rimWidth <= 2)
         // 光晕比卡片大,四周都露得出来。
         #expect(light.glowExtent > ArtworkCardGlowRenderer.canvasToCoverRatio)
         // 浮动一两点、很慢。

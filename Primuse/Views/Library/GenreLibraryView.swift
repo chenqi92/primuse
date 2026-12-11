@@ -24,6 +24,14 @@ struct GenreLibraryView: View {
             ?? (library.catalogHost == nil && library.isReady ? library.catalogGenres() : nil)
     }
 
+    private var hasNoGenres: Bool {
+        if let sourceGenres { return sourceGenres.isEmpty }
+        if library.catalogHost != nil {
+            return LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts?.genres == 0
+        }
+        return false
+    }
+
     private var filteredGenres: [LibraryGenre] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return (sourceGenres ?? [])
@@ -64,16 +72,16 @@ struct GenreLibraryView: View {
         .onAppear {
             if let host = library.catalogHost { catalogGenres.activate(host: host) }
         }
+        .onChange(of: library.catalogHost != nil) { _, _ in
+            if let host = library.catalogHost { catalogGenres.activate(host: host) }
+        }
         .onDisappear { catalogGenres.deactivate() }
     }
 
     #if os(iOS)
     @ViewBuilder
     private var iosBody: some View {
-        if sourceGenres == nil {
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if sourceGenres?.isEmpty == true {
+        if hasNoGenres {
             EmptyStateView(
                 titleKey: "no_genres",
                 descriptionKey: "no_genres_desc",
@@ -85,10 +93,20 @@ struct GenreLibraryView: View {
             // 一屏能看到两行而不是一行半。
             let cardMinimumWidth = heightClass.value(156, compact: 124)
             let cardHeight = heightClass.value(142, compact: 112)
+            let isLoading = sourceGenres == nil
             // 筛选加本地化排序, 一次 body 只做一遍。
-            let genres = filteredGenres
+            let genres = isLoading ? [] : filteredGenres
+            let headerCountText: String = if isLoading {
+                LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts.map {
+                    LibraryCountText.genres($0.genres)
+                } ?? " "
+            } else {
+                LibraryCountText.genres(genres.count)
+            }
             ScrollView {
-                if genres.isEmpty {
+                if isLoading {
+                    Color.clear.frame(height: 1)
+                } else if genres.isEmpty {
                     ContentUnavailableView.search(text: searchText)
                         .padding(.top, 80)
                         .pmAppearFade(.contentAppear)
@@ -112,6 +130,11 @@ struct GenreLibraryView: View {
                     .pmAppearFade(.contentAppear)
                 }
             }
+            .overlay {
+                if isLoading {
+                    ProgressView()
+                }
+            }
             .pmExtendsUnderVerticalBar()
             .libraryPageFind(text: $searchText, prompt: "genre_search_placeholder")
             .toolbar {
@@ -122,9 +145,7 @@ struct GenreLibraryView: View {
             // 极简模式根页没有导航栏：风格数与查找排成页头。
             .minimalPageHeader {
                 HStack(spacing: 4) {
-                    MinimalHeaderCount(
-                        text: LibraryCountText.genres(genres.count)
-                    )
+                    MinimalHeaderCount(text: headerCountText)
                     Spacer(minLength: 8)
                     MinimalHeaderActions {
                         MinimalPageFindButton()
@@ -797,7 +818,7 @@ struct GenreDetailView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .contentShape(Rectangle())
-                        .onTapGesture { playSong(song) }
+                        .onTapGesture { selection.performRowPrimaryAction(songID: song.id, orderedIDs: { songIDs }) { playSong(song) } }
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("genreSong.\(song.id)")
                         .songSelectable(
@@ -853,7 +874,7 @@ struct GenreDetailView: View {
         let ids = songIDs
         guard let index = ids.firstIndex(of: song.id) else { return }
         SiriMediaInteractionDonor.donate(song: song)
-        Task { await player.play(queueIDs: ids, startingAt: index) }
+        Task { await player.play(queueIDs: ids, startingAt: index, startsAtChosenSong: true) }
     }
 }
 

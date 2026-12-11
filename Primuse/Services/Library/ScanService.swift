@@ -219,11 +219,13 @@ enum ScanExecutionProfilePolicy {
 /// ScanService 依赖这个协议而不是具体类型; 低版本与 macOS 上整块退化成"没有
 /// 会话", 扫描的生命周期与从前完全一样。
 @MainActor
-private protocol ScanBackgroundContinuation: AnyObject {
+protocol ScanBackgroundContinuation: AnyObject {
     var identifier: UUID { get }
     var isGranted: Bool { get }
     func update(scannedCount: Int, totalCount: Int)
     func updateAuxiliaryProgress(_ count: Int)
+    /// 又走完了一个文件夹（里面不一定有新歌）：扫描确实在往前走。
+    func noteActivity()
     func finish(scanCompleted: Bool)
 }
 
@@ -324,6 +326,8 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
         if task != nil { restartProgressWatchdog() }
         publishProgress(force: false)
     }
+
+    func noteActivity() { if !finished, task != nil { restartProgressWatchdog() } }
 
     private func publishProgress(force: Bool) {
         guard let task else { return }
@@ -459,6 +463,8 @@ final class ScanService {
     @ObservationIgnored var automaticRefreshEnabledHandler: ((String) -> Bool)?
     @ObservationIgnored var automaticRefreshIntervalHandler: ((String) -> SourceAutomaticRefreshInterval)?
     @ObservationIgnored var automaticRefreshDidStartHandler: ((String) -> Void)?
+    /// 只改线路、名称的编辑取消了正在跑的扫描后, 请应用层从检查点续扫这个源。
+    @ObservationIgnored var contentNeutralEditResumeHandler: ((String) -> Void)?
     /// 用户给这个源选的「服务端删掉的歌」移除方式（来源卡片上的选项，AppServices 接到
     /// `ServerCatalogAutoRefreshCoordinator`）。没接上时按默认的「确认后移除」。
     @ObservationIgnored var serverCatalogRemovalModeHandler: ((String) -> ServerCatalogRemovalMode)?
@@ -472,7 +478,7 @@ final class ScanService {
     /// `@Environment` 的子视图。
     private(set) var scanningSourceIDs: Set<String> = []
     var synologyAPIs: [String: SynologyAPI] = [:]
-    private var activeTasks: [String: Task<Void, Never>] = [:]
+    var activeTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var activeFolderScans: Set<String> = []
     let postScanMaintenance = SourceMaintenanceQueue(defaults: .standard, persistenceKey: "scan.postMaintenance.pending")
     @ObservationIgnored private var queuedAutomaticScans: [String: QueuedAutomaticScan] = [:]
@@ -489,7 +495,7 @@ final class ScanService {
     /// Mirrors `MetadataBackfillService.workerGeneration`.
     private var scanGenerations: [String: Int] = [:]
     private var localImportScanRevisions: [String: (generation: Int, revision: String?)] = [:]
-    private var checkpoints: [String: ScanCheckpoint] = [:]
+    var checkpoints: [String: ScanCheckpoint] = [:]
     /// Serial off-main checkpoint writes. A checkpoint can contain thousands
     /// of Song values, so JSON encoding it on the main actor visibly stalls
     /// scrolling even though scanning itself is asynchronous.
@@ -516,7 +522,7 @@ final class ScanService {
     @ObservationIgnored private var backgroundPlaybackProfileActive = false
     /// 用户在前台发起的扫描向系统申请到的 continued processing 会话, 按源记账。
     @ObservationIgnored
-    private var continuedScanSessions: [String: any ScanBackgroundContinuation] = [:]
+    var continuedScanSessions: [String: any ScanBackgroundContinuation] = [:]
     /// 本进程内这些源的当前扫描意图来自用户的前台操作。系统收回后台时间之后
     /// 用户回到前台, 凭它决定还能不能再申请一次。
     @ObservationIgnored private var userInitiatedScanIntents: Set<String> = []
@@ -534,13 +540,14 @@ final class ScanService {
     private var syncStateMutationEpochs: [String: UInt64] = [:]
     private var syncStateAppliedRevisions: [String: UInt64] = [:]
     @ObservationIgnored private var startupPreparation: ScanServiceStartupPrewarm?
-    @ObservationIgnored private var deferredStartupWorkGeneration = 0
+    @ObservationIgnored var deferredStartupWorkGeneration = 0
     private(set) var isStartupStateReady = false
     /// Runs the one-time server/UPnP folder-topology migration sequentially.
     /// The scan itself remains owned by `activeTasks`; cancelling this task only
     /// prevents another legacy source from starting during a scene transition.
-    @ObservationIgnored private var folderTopologyRebuildTask: Task<Void, Never>?
-    private var folderTopologyRebuildGeneration = 0
+    @ObservationIgnored var folderTopologyRebuildTask: Task<Void, Never>?
+    var folderTopologyRebuildGeneration = 0
+    @ObservationIgnored var completedEmptyTopologyRebuildScopes: [String: String] = [:]
     /// Re-runs the foreground resume once every checkpoint skipped for its
     /// automatic-resume backoff becomes eligible again. Cancelled together with
     /// the active scans when the scene leaves the foreground.
@@ -576,7 +583,8 @@ final class ScanService {
         fileManager: FileManager = .default,
         defersSyncStateLoading: Bool = false,
         connectorProvider: ((MusicSource) -> any MusicSourceConnector)? = nil,
-        diagnosticProvider: ((MusicSource, [String]) async -> SourceDiagnosticReport)? = nil
+        diagnosticProvider: ((MusicSource, [String]) async -> SourceDiagnosticReport)? = nil,
+        reclaimDiscardedStages: @escaping @Sendable ([String], PagedSongCatalogStagingStore) -> Void = ScanService.noteDiscardedStagesAndReclaim
     ) {
         self.connectorProvider = connectorProvider
         self.diagnosticProvider = diagnosticProvider
@@ -635,7 +643,7 @@ final class ScanService {
                         keepingStageSessionIDs: resumableStageSessions,
                         afterBatch: Self.waitForCatalogCleanupWindow
                     )
-                    Self.noteDiscardedStagesAndReclaim(discarded, store: pagedCatalogStore)
+                    reclaimDiscardedStages(discarded, pagedCatalogStore)
                 } catch {
                     plog("⚠️ Catalogue stage cleanup failed: \(error.localizedDescription)")
                 }
@@ -735,7 +743,7 @@ extension ScanService {
     /// 扫描期间目录对账、变更清点这些回调一秒能来几十次, 而 Observation 从不
     /// 比较新旧值 —— 哪怕写进去的和上一次一模一样, 来源页整张列表也会跟着重算
     /// 一遍, 在主线程上跟滑动抢帧。内容没变的写入在这里就挡掉。
-    private(set) var scanStates: [String: ScanState] {
+    var scanStates: [String: ScanState] {
         get { scanStateStorage }
         set {
             guard newValue != scanStateStorage else { return }
@@ -755,6 +763,10 @@ extension ScanService {
     private struct QueuedAutomaticScan {
         let isRefresh: Bool
         let start: () -> Void
+    }
+
+    func hasActiveOrQueuedScan(for sourceID: String) -> Bool {
+        activeTasks[sourceID] != nil || queuedAutomaticScans[sourceID] != nil
     }
 
     func cancelQueuedAutomaticRefresh(for sourceID: String) {
@@ -941,19 +953,12 @@ extension ScanService {
     }
 
     /// Any persisted source edit can also represent a credential-only change
-    /// whose secret is stored outside `MusicSource`. Cancel the active
-    /// generation synchronously so an old authenticated request cannot commit
-    /// after the source row has switched accounts with an otherwise identical
-    /// public fingerprint.
+    /// whose secret is stored outside `MusicSource`, so the active generation is
+    /// cancelled synchronously before an old authenticated request can commit.
     ///
-    /// 同一条通知也会由 iCloud 拉回来的记录触发 —— 包括本机几分钟前刚推上去的
-    /// 那一份。那种回写一个字段都没改, 以前却照样把正在跑的扫描连同检查点、
-    /// 同步状态一起清掉: 改完目录后的那次深度重扫就这样半路没了, 删除对账
-    /// 只在扫描收尾做, 被取消勾选的目录里的歌于是一直留在资料库里。所以云端
-    /// 来的记录先拿这一行算一次扫描作用域指纹, 跟检查点 / 同步状态记着的那份
-    /// 一样就什么都不动; 指纹的算法与 `scanSource` 相同, 目录、连接身份、
-    /// `modifiedAt`、凭据版本任何一样变了都会不同。本机的编辑照旧一律取消 ——
-    /// 指纹里的 `modifiedAt` 只精确到秒, 不拿它替本机编辑做判断。
+    /// iCloud 拉回来的记录(包括本机刚推上去的那份)先拿这一行算一次扫描作用域指纹, 跟检查点 /
+    /// 同步状态记着的一样就什么都不动, 否则改完目录后的深度重扫会半路没了。只换了走哪条线路或
+    /// 改了名时, 检查点与暂存换到新作用域下、被取消的扫描接着走; 其余编辑清掉检查点。
     private func observeSourceConfigurationChanges() {
         NotificationCenter.default.addObserver(
             forName: .primuseSourcesDidChange,
@@ -973,19 +978,26 @@ extension ScanService {
                        self.scanScopeIsCurrent(for: source) {
                         continue
                     }
-                    if self.activeTasks[sourceID] != nil {
+                    let wasScanning = self.activeTasks[sourceID] != nil
+                    if wasScanning {
                         self.cancelScan(for: sourceID)
                     }
-                    self.removeCheckpoint(for: sourceID)
-                    if let previous = previousSources[sourceID],
-                       let current = changedSources[sourceID],
-                       self.carrySyncStateAcrossContentNeutralEdit(
-                           previous: previous,
-                           current: current
-                       ) {
+                    guard let previous = previousSources[sourceID], let current = changedSources[sourceID] else {
+                        self.removeCheckpoint(for: sourceID)
+                        self.invalidateSyncState(for: sourceID)
                         continue
                     }
-                    self.invalidateSyncState(for: sourceID)
+                    // 只换了走哪条线路或改了名(手点卡片上的线路、改名): 检查点与分页暂存换到新作用域下
+                    // 留着, 被取消的扫描换新连接接着走, 不从头再来。
+                    if !(SourceScanContentScopePolicy.onlyRouteChoiceChanged(previous: previous, current: current)
+                        && self.rescopeCheckpointAcrossContentNeutralEdit(
+                            previous: previous, current: current, resumes: wasScanning
+                        )) {
+                        self.removeCheckpoint(for: sourceID)
+                    }
+                    if !self.carrySyncStateAcrossContentNeutralEdit(previous: previous, current: current) {
+                        self.invalidateSyncState(for: sourceID)
+                    }
                 }
             }
         }
@@ -1009,6 +1021,9 @@ extension ScanService {
         }
         syncStateMutationEpochs[current.id] = syncStateMutationEpochs[current.id, default: 0] &+ 1
         syncStates[current.id] = state
+        if completedEmptyTopologyRebuildScopes[current.id] == MusicSourceScopeFingerprint.make(for: previous) {
+            completedEmptyTopologyRebuildScopes[current.id] = MusicSourceScopeFingerprint.make(for: current)
+        }
         Task { [weak self] in
             do {
                 try await self?.persistSyncState(state)
@@ -1017,6 +1032,32 @@ extension ScanService {
             }
         }
         plog("🛡️ Source edit kept folder topology source=\(current.id.prefix(8)) scope=content-unchanged")
+        return true
+    }
+
+    /// 检查点(连同分页暂存)是为编辑前那一行建的、地址又没动: 换到新行的作用域指纹下留着。`resumes`
+    /// 时等暂存换好再请应用层续扫, 免得续扫先读到旧作用域的暂存而从第一页重来。
+    private func rescopeCheckpointAcrossContentNeutralEdit(previous: MusicSource, current: MusicSource, resumes: Bool) -> Bool {
+        guard var checkpoint = checkpoints[current.id],
+              let directories = scanDirectories(for: current),
+              checkpoint.directories == directories,
+              let previousScope = checkpoint.scopeFingerprint,
+              previousScope == Self.scopeFingerprint(for: previous, directories: directories) else { return false }
+        let scope = Self.scopeFingerprint(for: current, directories: directories)
+        checkpoint.scopeFingerprint = scope
+        checkpoints[current.id] = checkpoint
+        persistCheckpoints(force: true)
+        let (sourceID, stageSessionID, store) = (current.id, checkpoint.subsonicCatalogState?.stageSessionID, pagedCatalogStore)
+        Task { @MainActor [weak self] in
+            if let stageSessionID, let store {
+                let moved = await Task.detached(priority: .utility) {
+                    (try? store.rescope(sourceID: sourceID, stageSessionID: stageSessionID, from: previousScope, to: scope)) ?? false
+                }.value
+                if !moved { plog("⚠️ Paged stage kept its old scope source=\(sourceID.prefix(8)); the walk restarts") }
+            }
+            if resumes { self?.contentNeutralEditResumeHandler?(sourceID) }
+        }
+        plog("🛡️ Source edit kept scan checkpoint source=\(sourceID.prefix(8)) scope=content-unchanged")
         return true
     }
 
@@ -1055,8 +1096,11 @@ extension ScanService {
         finishStartupStateLoading()
         let mutationEpoch = syncStateMutationEpochs[sourceID, default: 0] &+ 1
         syncStateMutationEpochs[sourceID] = mutationEpoch
-        if discardingState, syncStates.removeValue(forKey: sourceID) != nil {
-            advanceFolderHierarchyRevision()
+        if discardingState {
+            completedEmptyTopologyRebuildScopes.removeValue(forKey: sourceID)
+            if syncStates.removeValue(forKey: sourceID) != nil {
+                advanceFolderHierarchyRevision()
+            }
         }
         guard let syncStateStore else { return }
         Task {
@@ -1268,121 +1312,6 @@ extension ScanService {
         return nil
     }
 
-    /// `startFolderTopologyRebuildsIfNeeded` 有没有可能要干活:启动状态还没读完(答不了),或者有启用中的、
-    /// 可能要重建目录层级的音乐源(服务端曲库、UPnP、用不透明条目 ID 的网盘)。不读曲库,所以歌曲模型
-    /// 不在内存里时也答得出;真要不要重建(源里有没有歌、同步状态缺不缺层级)在曲库发布之后照旧细查。
-    func mayNeedFolderTopologyRebuild(sourceStore: SourcesStore) -> Bool {
-        guard isStartupStateReady else { return true }
-        guard folderTopologyRebuildTask == nil else { return false }
-        return sourceStore.sources.contains { source in
-            source.isEnabled && !source.isDeleted
-                && (source.type.isServerLibrary || source.type == .upnp || source.type.usesOpaqueDirectoryIdentifiers)
-        }
-    }
-
-    func startFolderTopologyRebuildsIfNeeded(
-        sourceManager: SourceManager,
-        library: MusicLibrary,
-        sourceStore: SourcesStore,
-        scraperService: MusicScraperService?
-    ) {
-        guard isStartupStateReady else {
-            let generation = deferredStartupWorkGeneration
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.whenStartupStateReady()
-                guard self.deferredStartupWorkGeneration == generation else { return }
-                self.startFolderTopologyRebuildsIfNeeded(
-                    sourceManager: sourceManager, library: library,
-                    sourceStore: sourceStore, scraperService: scraperService
-                )
-            }
-            return
-        }
-        guard folderTopologyRebuildTask == nil else { return }
-        guard !Self.shouldDeferAutomaticServerCatalogWork(
-            context: .foregroundResume,
-            resourcesAllowWork: automaticServerCatalogWorkAllowedHandler?(.foregroundResume) ?? true
-        ) else { return }
-        let populatedSourceIDs = Set(library.songCountsBySourceID().filter { $0.value > 0 }.map(\.key))
-        let sourceIDs = sourceStore.sources
-            .filter { source in
-                // 用不透明条目 ID 的网盘同样只能从同步状态恢复文件夹层级，
-                // 丢了就得靠这里重走一次目录遍历。
-                let usesOpaqueTopology = source.type.usesOpaqueDirectoryIdentifiers
-                guard source.isEnabled,
-                      !source.isDeleted,
-                      source.type.isServerLibrary
-                        || source.type == .upnp
-                        || usesOpaqueTopology,
-                      populatedSourceIDs.contains(source.id) else { return false }
-                return true
-            }
-            .map(\.id)
-        guard !sourceIDs.isEmpty else { return }
-
-        folderTopologyRebuildGeneration += 1
-        let generation = folderTopologyRebuildGeneration
-        folderTopologyRebuildTask = Task { [weak self] in
-            guard let self else { return }
-            defer {
-                if self.folderTopologyRebuildGeneration == generation {
-                    self.folderTopologyRebuildTask = nil
-                }
-            }
-            for sourceID in sourceIDs {
-                guard !Self.shouldDeferAutomaticServerCatalogWork(
-                    context: .foregroundResume,
-                    resourcesAllowWork: self.automaticServerCatalogWorkAllowedHandler?(.foregroundResume) ?? true
-                ) else { return }
-                guard !Task.isCancelled,
-                      let source = sourceStore.source(id: sourceID),
-                      source.isEnabled,
-                      !source.isDeleted else { continue }
-                let recoversInterruptedCommit = !source.type.usesOpaqueDirectoryIdentifiers
-                    && self.checkpoints[sourceID] != nil
-                if !recoversInterruptedCommit {
-                    let state = self.syncStates[sourceID]
-                    let worker = Task.detached(priority: .utility) {
-                        SourceSyncFolderTopologyPolicy.requiresRebuild(sourceType: source.type, state: state)
-                    }
-                    let needsRebuild = await withTaskCancellationHandler {
-                        await worker.value
-                    } onCancel: { worker.cancel() }
-                    guard needsRebuild,
-                          self.syncStates[sourceID]?.scanEpoch == state?.scanEpoch,
-                          self.syncStates[sourceID]?.lastSuccessfulSyncAt == state?.lastSuccessfulSyncAt,
-                          self.syncStates[sourceID]?.index.count == state?.index.count else { continue }
-                }
-                guard !Task.isCancelled,
-                      let current = sourceStore.source(id: sourceID), current.isEnabled, !current.isDeleted,
-                      MusicSourceScopeFingerprint.make(for: current) == MusicSourceScopeFingerprint.make(for: source),
-                      !Self.shouldDeferAutomaticServerCatalogWork(
-                        context: .foregroundResume,
-                        resourcesAllowWork: self.automaticServerCatalogWorkAllowedHandler?(.foregroundResume) ?? true
-                      ) else { continue }
-                guard self.scanSource(
-                    source,
-                    mode: .deep,
-                    snapshotExecutionContext: .foregroundResume,
-                    sourceManager: sourceManager,
-                    library: library,
-                    sourceStore: sourceStore,
-                    scraperService: scraperService
-                ) else { continue }
-                if let scanTask = self.activeTasks[sourceID] {
-                    await scanTask.value
-                }
-            }
-        }
-    }
-
-    func pauseFolderTopologyRebuildScheduling() {
-        folderTopologyRebuildGeneration += 1
-        folderTopologyRebuildTask?.cancel()
-        folderTopologyRebuildTask = nil
-    }
-
     /// 资料库「文件夹」页能不能只重扫其中一个文件夹。群晖经典连接走专用的 File Station
     /// 遍历，没有逐目录对账的索引，只能整源扫。
     static func supportsFolderRescan(_ source: MusicSource) -> Bool {
@@ -1535,14 +1464,22 @@ extension ScanService {
         // it. This closes the relaunch window between detecting an interrupted
         // song/topology commit and recording the corrective deep scan.
         let supportsAtomicCatalogResume = source.type.usesPagedCatalogStaging
-        let checkpoint = folderRoots != nil || mode == .deep
-            || (requiresAtomicCatalogCommit && !supportsAtomicCatalogResume)
-            ? nil
-            : resumeCheckpoint(
+        let matchingScopeCheckpoint = folderRoots == nil
+            ? resumeCheckpoint(
                 for: source.id,
                 directories: normalizedDirs,
                 scopeFingerprint: checkpointScopeFingerprint
             )
+            : nil
+        let checkpoint = folderRoots != nil || mode == .deep
+            || (requiresAtomicCatalogCommit && !supportsAtomicCatalogResume)
+            ? nil
+            : matchingScopeCheckpoint
+        let carriedAutomaticFailureCount = ConnectorCatalogSyncStatePolicy.automaticRetryFailureCountToCarry(
+            contextIsUserInitiated: snapshotExecutionContext == .userInitiatedForeground,
+            resumedCheckpoint: checkpoint,
+            matchingScopeCheckpoint: matchingScopeCheckpoint
+        )
         let resumeSongs = checkpoint?.songs ?? []
         let resumesPagedCatalog = checkpoint?.subsonicCatalogState != nil
         let resumedSnapshotProgress = checkpoint?.baiduSnapshotState.map {
@@ -1611,7 +1548,9 @@ extension ScanService {
                 existing: checkpoint,
                 directories: normalizedDirs,
                 mode: mode,
-                scopeFingerprint: checkpointScopeFingerprint
+                scopeFingerprint: checkpointScopeFingerprint,
+                localImportDate: source.type == .local ? ConnectorScanner.dateAddedForNewRow() : nil,
+                priorAutomaticResumeFailureCount: carriedAutomaticFailureCount
             )
             checkpoints[source.id]?.isPausedByUser = false
             initialCheckpointWrite = persistCheckpoints(force: true)
@@ -2542,59 +2481,83 @@ extension ScanService {
         }
     }
 
-    /// Single entry point for the scene handler. `.inactive` arms the
-    /// debounce; `.active` and `.background` are handed to the policy as the
-    /// phase observed inside that window, which is what decides whether the
-    /// cancellation happens at all.
-    func sceneTransitionPhaseChanged(_ phase: ScenePhaseKind) {
-        guard phase != .inactive else {
-            scheduleSceneTransitionScanCancel()
-            return
+    /// Single entry point for the scene handler. Only `.background` decides
+    /// anything: `.inactive` (Control Center, banners, the app switcher) leaves
+    /// the process running, and iOS always delivers `.background` before it
+    /// suspends us. See `SceneTransitionScanQuiescePolicy`.
+    /// - Parameter isBackgroundPlaybackActive: 这一刻 App 自己在放歌, 后台音频会让
+    ///   进程一直活着(Apple Music 模式由系统播放器放, 不算)。
+    func sceneTransitionPhaseChanged(_ phase: ScenePhaseKind, isBackgroundPlaybackActive: Bool = false) {
+        if phase == .inactive {
+            // The deferred foreground retry is a timer, not a scan. Drop it now
+            // so it cannot start fresh work while the scene is leaving.
+            deferredForegroundResumeTask?.cancel()
+            deferredForegroundResumeTask = nil
         }
-        switch SceneTransitionScanQuiescePolicy
-            .cancelDisposition(nextPhaseWithinDebounce: phase) {
+        switch SceneTransitionScanQuiescePolicy.disposition(
+            for: phase,
+            isBackgroundPlaybackActive: isBackgroundPlaybackActive,
+            backgroundSecondsRemaining: Self.backgroundSecondsRemaining
+        ) {
         case .skip:
-            abortSceneTransitionScanCancel()
+            if phase == .active { abortSceneTransitionScanCancel() }
         case .cancelNow:
-            // `.background`: run it synchronously, ahead of anything
-            // suspension-related, so every checkpoint and the coalesced source
-            // counters are durable by the time iOS can suspend us.
+            // Run it synchronously, ahead of anything suspension-related, so
+            // every checkpoint and the coalesced source counters are durable by
+            // the time iOS can suspend us.
             cancelAllActiveScans()
+        case .keepRunningForPlayback:
+            keepScansRunningForBackgroundPlayback()
+        case .cancelAfterGrace(let grace):
+            scheduleBackgroundScanCancel(after: grace)
         }
     }
 
-    /// Arm the `.inactive` scan cancellation instead of running it now.
-    ///
-    /// A Control Center pull, an incoming call, a Face ID prompt and every
-    /// return from the background all raise `.inactive`. Cancelling there costs
-    /// the preflight, the login and the directory walk already done, and the
-    /// checkpoint carries no automatic-resume failure, so the restart is
-    /// immediate — pure churn. The window deliberately leaves scan library
-    /// mutations running for up to `inactiveCancelDebounce` inside
-    /// `beginSceneTransitionQuiescence()`; that only defers the portable
-    /// snapshot write, and iOS always delivers `.background` before suspending,
-    /// where `sceneTransitionPhaseChanged(.background)` closes the window.
-    private func scheduleSceneTransitionScanCancel() {
-        // The deferred foreground retry is a timer, not a scan. Drop it now so
-        // it cannot start fresh work inside the debounce window.
-        deferredForegroundResumeTask?.cancel()
-        deferredForegroundResumeTask = nil
-        guard !activeTasks.isEmpty else { return }
+    private static var backgroundSecondsRemaining: TimeInterval {
+        #if os(iOS)
+        UIApplication.shared.backgroundTimeRemaining
+        #else
+        .infinity
+        #endif
+    }
+
+    /// 离开前台时正在放歌: 扫描不取消, 当场换到后台播放的节奏(放掉 UIKit 断言、降优先级、放宽提交间隔)。
+    /// 检查点照样立刻落盘; 之后歌停了, `setBackgroundPlaybackActive(false)` 重新拿断言, 到期时落检查点并取消。
+    private func keepScansRunningForBackgroundPlayback() {
         deferredSceneTransitionCancelTask?.cancel()
+        deferredSceneTransitionCancelTask = nil
+        guard !activeTasks.isEmpty else { return }
+        #if os(iOS)
+        setBackgroundPlaybackActive(true)
+        #endif
+        persistCheckpoints(force: true)
+        coalescingSourceStore?.flushCoalescedPersist()
+        plog("📂 Scene left the foreground during playback — keeping \(activeTasks.count) scan(s) running")
+    }
+
+    /// 不放歌时进了后台: 扫描靠开扫时拿的后台断言再跑一会儿, 切出去回个消息不会打断它; 到点仍在后台
+    /// 才取消(余下的后台时间够落检查点)。中途开始放歌就交给后台播放的节奏。
+    private func scheduleBackgroundScanCancel(after grace: TimeInterval) {
+        deferredSceneTransitionCancelTask?.cancel()
+        deferredSceneTransitionCancelTask = nil
+        guard !activeTasks.isEmpty else { return }
+        persistCheckpoints(force: true)
+        coalescingSourceStore?.flushCoalescedPersist()
+        plog("📂 Scene left the foreground — keeping \(activeTasks.count) scan(s) running for \(Int(grace))s")
         deferredSceneTransitionCancelTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(
-                for: .seconds(SceneTransitionScanQuiescePolicy.inactiveCancelDebounce)
-            )
+            try? await Task.sleep(for: .seconds(grace))
             guard !Task.isCancelled, let self else { return }
             self.deferredSceneTransitionCancelTask = nil
-            guard SceneTransitionScanQuiescePolicy
-                .cancelDisposition(nextPhaseWithinDebounce: nil) == .cancelNow else { return }
+            #if os(iOS)
+            guard !self.backgroundPlaybackProfileActive,
+                  UIApplication.shared.applicationState == .background else { return }
+            #endif
             self.cancelAllActiveScans()
         }
     }
 
-    /// The scene came back to the foreground inside the debounce window: the
-    /// app never really left, so the scans keep running.
+    /// The scene came back to the foreground before the background grace ran
+    /// out: the scans keep running.
     private func abortSceneTransitionScanCancel() {
         guard deferredSceneTransitionCancelTask != nil else { return }
         deferredSceneTransitionCancelTask?.cancel()
@@ -3194,9 +3157,15 @@ extension ScanService {
         // 答不上来 (没有基线、到了该走一次全量的时候、服务器不认这个过滤)
         // 就落回下面的完整分页遍历。
         if source.type.usesPagedCatalogStaging,
+           checkpoint?.permitsStatefulRefresh != false,
+           checkpoint?.subsonicCatalogState == nil,
            let incrementalConnector = connector as? any IncrementalSongCatalogConnector,
            let previousState = syncStates[source.id],
            previousState.isUsable(sourceID: source.id, scopeFingerprint: scopeFingerprint),
+           !SourceSyncFolderTopologyPolicy.requiresRebuild(
+               sourceType: source.type,
+               state: previousState
+           ),
            let marker = previousState.catalogSyncMarker,
            ServerCatalogIncrementalSyncPolicy.refusal(
                mode: mode,
@@ -3707,7 +3676,8 @@ extension ScanService {
             scanEpoch: nextScanEpoch,
             existingLookupShadow: nil,
             existingCatalog: catalogStart,
-            fileWalkCarriesSnapshot: false
+            fileWalkCarriesSnapshot: false,
+            scanStartedAt: checkpoints[source.id]?.localImportDate ?? ConnectorScanner.dateAddedForNewRow()
         )
 
         var lastObservedSyncIndex = SourceScanWalkLog()
@@ -3745,6 +3715,7 @@ extension ScanService {
             var publishedIntermediateRows = false
             var changedCatalogSongIDs: Set<String> = []
             var commitHeldForScrollSince: Date?
+            var walkedEntryCount = 0
             for try await update in stream {
                 if Self.requiresAutomaticServerCatalogResourceGate(source.type),
                    Self.shouldDeferAutomaticServerCatalogWork(
@@ -3797,6 +3768,13 @@ extension ScanService {
                 }
 
                 if let directoryState = update.resumeState {
+                    // 走完一个文件夹（哪怕里面没有新歌）也是进度：系统任务的看门狗不该把慢慢列目录的扫描判成停滞。
+                    if directoryState.walkLog.indexCount > walkedEntryCount {
+                        walkedEntryCount = directoryState.walkLog.indexCount
+                        #if os(iOS)
+                        continuedScanSessions[source.id]?.noteActivity()
+                        #endif
+                    }
                     lastObservedSyncIndex = directoryState.walkLog
                     lastObservedPendingDirectories = directoryState.pendingDirectories
                     if let outcome = update.fileWalkOutcome {
@@ -4017,26 +3995,60 @@ extension ScanService {
                         : nil
                 }
             }
-            let candidateState = SourceSyncState(
-                sourceID: source.id,
-                scopeFingerprint: scopeFingerprint,
-                identityScopeFingerprint: identityScopeFingerprint,
-                cursors: baselineCursors,
-                index: scanIndex,
-                pendingDirectories: [],
-                scanEpoch: nextScanEpoch,
-                // 还有歌在等确认时下一轮要完整走查：增量对账看不到「还是没有」。
-                requiresDeepScan: (supportsStatefulRefresh && baselineCursors.isEmpty)
-                    || heldDisappearance != nil,
-                lastFullScanAt: Date(),
-                lastSuccessfulSyncAt: Date(),
-                identityAliases: workingState?.identityAliases ?? [:],
-                rootIdentities: rootIdentities,
-                reconciliation: scanReconciliation.reconciliation ?? heldDisappearance,
-                missingStableKeys: scanReconciliation.missingStableKeys,
-                missingCatalogSongIDs: deletionPlan?.missingCounts ?? [:],
-                deletionEvidenceRevision: deletionPlan?.evidenceRevision
-            )
+            let mergeBaseState = workingState ?? storedState.flatMap { state in
+                state.matchesIdentityScope(
+                    sourceID: source.id,
+                    identityScopeFingerprint: identityScopeFingerprint
+                ) ? state : nil
+            }
+            let startIndex = catalogStart.start
+            let committedAt = Date()
+            let candidateState: SourceSyncState
+            if !allowsAuthoritativeCatalogPrune, mergeBaseState != nil {
+                candidateState = await Self.offMainNonPruningCandidateSyncState(
+                    sourceID: source.id,
+                    scopeFingerprint: scopeFingerprint,
+                    identityScopeFingerprint: identityScopeFingerprint,
+                    baselineCursors: baselineCursors,
+                    scanIndex: scanIndex,
+                    nextScanEpoch: nextScanEpoch,
+                    supportsStatefulRefresh: supportsStatefulRefresh,
+                    rootIdentities: rootIdentities,
+                    scanReconciliation: scanReconciliation.reconciliation,
+                    heldDisappearance: heldDisappearance,
+                    scanMissingStableKeys: scanReconciliation.missingStableKeys,
+                    deletionPlan: deletionPlan,
+                    previousState: mergeBaseState,
+                    startIndex: startIndex,
+                    now: committedAt
+                )
+                try checkScanCommitFence(
+                    sourceID: source.id,
+                    generation: generation,
+                    expectedScopeFingerprint: scopeFingerprint,
+                    expectedScopeDirectories: directories,
+                    sourceStore: sourceStore
+                )
+            } else {
+                candidateState = ConnectorCatalogSyncStatePolicy.candidateSyncState(
+                    sourceID: source.id,
+                    scopeFingerprint: scopeFingerprint,
+                    identityScopeFingerprint: identityScopeFingerprint,
+                    allowsAuthoritativeCatalogPrune: allowsAuthoritativeCatalogPrune,
+                    baselineCursors: baselineCursors,
+                    scanIndex: scanIndex,
+                    nextScanEpoch: nextScanEpoch,
+                    supportsStatefulRefresh: supportsStatefulRefresh,
+                    rootIdentities: rootIdentities,
+                    scanReconciliation: scanReconciliation.reconciliation,
+                    heldDisappearance: heldDisappearance,
+                    scanMissingStableKeys: scanReconciliation.missingStableKeys,
+                    deletionPlan: deletionPlan,
+                    previousState: workingState,
+                    retainsExistingSongID: { _ in false },
+                    now: committedAt
+                )
+            }
             var commitSongs = lastSongs
             var commitAuthoritativeSongIDs = prunableSongIDs
             var fileWalkCommit: FileWalkCommit?
@@ -4075,9 +4087,13 @@ extension ScanService {
                 sourceStore: sourceStore,
                 scraperService: scraperService,
                 sourceManager: sourceManager,
-                syncState: allowsAuthoritativeCatalogPrune ? candidateState : nil,
+                syncState: candidateState,
                 source: source
             )
+            if isCurrentScan(source.id, generation: generation),
+               let noted = await (scanStates[source.id] ?? ScanState()).notingFinishedScan(of: scanner, source: source) {
+                scanStates[source.id] = noted
+            }
         } catch let error where OperationCancellationPolicy.isCancellation(error) {
             // Scan was cancelled (e.g. source deleted) — clean up silently.
             // Skip the write if a newer scan already took over this source,
@@ -4088,7 +4104,7 @@ extension ScanService {
         } catch {
             guard scanFenceIsValid() else { return }
             commitReadRowsBeforeExit()
-            if Self.isMissingConnectorRootError(error) {
+            if ConnectorScanner.isMissingPathError(error) {
                 // ConnectorScanner only lets a missing-path error escape for
                 // a selected root. Clear its durable resume intent so the UI
                 // cannot loop forever on "Continue Scan" with that stale root.
@@ -4440,16 +4456,18 @@ extension ScanService {
             // which reports its own outcome. An incremental shortcut must never
             // be the reason a scan fails.
             guard fenceIsValid() else { return true }
+            // 断线、超时、换线路时连接被断开: 停在这一轮, 稍后照样走增量, 不在连不上的线路上从第一页重走。
+            if SourceManager.isTransientScanFailure(error) {
+                recordScanFailure(sourceID: source.id, message: sourceManager.scanFailureMessage(for: error, source: source), error: error)
+                return true
+            }
             plog("↷ \(source.name): incremental catalogue sync failed (\(error.localizedDescription)); walking the catalogue")
             return false
         }
     }
 
     private func updateCatalogPreparationProgress(sourceID: String, generation: Int, count: Int) {
-        guard isCurrentScan(sourceID, generation: generation) else { return }
-        #if os(iOS)
-        continuedScanSessions[sourceID]?.updateAuxiliaryProgress(count)
-        #endif
+        notePagedCatalogFinalizingProgress(sourceID: sourceID, generation: generation, auxiliaryCount: count)
     }
 
     /// 文件走查交给 `completeScan` 的终态(一次提交里的局部值,不常驻):这一轮遇到的歌的 id(含没变的);
@@ -4876,16 +4894,15 @@ extension ScanService {
                             receivedCount: receivedItemCount,
                             nextOffset: page.nextOffset
                         ) ?? terminalProbeOffset
+                    let displayFile = page.songs.last?.displayName ?? (scanStates[source.id]?.currentFile ?? "")
                     persistPagedCatalogState(
-                        stageSnapshot,
-                        totalCount: expectedCatalogCount,
-                        currentFile: page.songs.last?.displayName ?? ""
+                        stageSnapshot, totalCount: expectedCatalogCount, currentFile: displayFile
                     )
                     // The page is durable and has passed duplicate/offset
                     // validation. Publish it as merge-only observation; only
                     // the terminal staged snapshot may reconcile hierarchy or
                     // remove rows.
-                    let changedPageSongs = await filterChangedPagedPreviewSongs(stagedPageSongs, library: library)
+                    let changedPageSongs = await filterChangedPagedPreviewSongs(stagedPageSongs, library: library, carriesAlbumEnrichment: source.type.isSubsonicFamily)
                     try checkScanCommitFence(
                         sourceID: source.id, generation: generation,
                         expectedScopeFingerprint: scopeFingerprint,
@@ -4911,7 +4928,7 @@ extension ScanService {
                         scannedCount: stageSnapshot.stagedSongCount,
                         addedCount: stageSnapshot.addedSongCount,
                         totalCount: expectedCatalogCount,
-                        currentFile: page.songs.last?.displayName ?? "",
+                        currentFile: displayFile,
                         lastPublishedAt: &lastProgressPublishedAt
                     )
                 }
@@ -4992,6 +5009,7 @@ extension ScanService {
                         return true
                     }
 
+                notePagedCatalogFinalizingProgress(sourceID: source.id, generation: generation)
                 let enrichment = try await enrichmentProvider?.finishCatalogEnrichment(scanID: enrichmentScanID) { [weak self] count in
                     await self?.updateCatalogPreparationProgress(sourceID: source.id, generation: generation, count: count)
                 }
@@ -5018,6 +5036,7 @@ extension ScanService {
                                                 stageSessionID: stageSnapshot.stageSessionID)
                     return true
                 }
+                notePagedCatalogFinalizingProgress(sourceID: source.id, generation: generation)
                 let stagedCommit = try await preparePagedCatalogCommitFromCatalogOrModel(
                     sourceID: source.id, generation: generation, library: library,
                     stagingStore: stagingStore, enrichment: enrichment
@@ -5092,7 +5111,7 @@ extension ScanService {
                     identityScopeFingerprint: identityScopeFingerprint, index: stagedCommit.index,
                     previousState: previousState, committedAt: committedAt, driftObserved: catalogDriftObserved,
                     deletionPlan: deletionPlan, initialRevision: initialRevision,
-                    itemCount: catalogDriftObserved ? stageSnapshot.stagedItemCount : expectedCatalogCount
+                    itemCount: catalogDriftObserved ? stageSnapshot.stagedItemCount : max(expectedCatalogCount, stageSnapshot.stagedItemCount)
                 )
                 try await completeScan(
                     sourceID: source.id,
@@ -5402,7 +5421,7 @@ extension ScanService {
         if let local {
             // 本地整源扫描使用组合版本和本地 CUE/ISO 分轨 ID，子目录沿用同一个读取器。
             (upserts, removedIDs, index) = try await Self.scanLocalSubtree(
-                local, roots: roots, existingCatalog: existingCatalog, state: state, epoch: nextScanEpoch
+                local, roots: roots, existingCatalog: existingCatalog, state: state, epoch: nextScanEpoch, scanStartedAt: startedAt
             )
             frontier = []
         } else {
@@ -5496,7 +5515,7 @@ extension ScanService {
 
     @concurrent
     private nonisolated static func scanLocalSubtree(
-        _ local: LocalFileSource, roots: Set<String>, existingCatalog: ScanExistingSongsFromCatalog, state: SourceSyncState, epoch: Int64
+        _ local: LocalFileSource, roots: Set<String>, existingCatalog: ScanExistingSongsFromCatalog, state: SourceSyncState, epoch: Int64, scanStartedAt: Date
     ) async throws -> (upserts: [Song], removedIDs: Set<String>, index: SourceSyncIndex) {
         func isInScope(_ path: String) -> Bool {
             roots.contains { SourceDirectorySelectionPolicy.covers($0, path, for: .local) }
@@ -5512,7 +5531,7 @@ extension ScanService {
         var visitedIDs: Set<String> = []
         var upserts: [Song] = []
         for root in roots.sorted() {
-            let stream = try await local.scanSongs(from: root, existingCatalog: existingCatalog)
+            let stream = try await local.scanSongs(from: root, existingCatalog: existingCatalog, scanStartedAt: scanStartedAt)
             for try await row in stream {
                 try Task.checkCancellation()
                 var song = row.song
@@ -6535,6 +6554,7 @@ extension ScanService {
             totalCount: totalCount,
             currentFile: currentFile,
             updatedAt: Date(),
+            localImportDate: existing?.localImportDate,
             scopeFingerprint: existing?.scopeFingerprint,
             resolvedDirectories: resolvedDirectories ?? existing?.resolvedDirectories,
             directoryState: directoryState ?? existing?.directoryState,
@@ -6787,13 +6807,6 @@ extension ScanService {
             try checkSourceScope(
                 sourceID: sourceID, directories: expectedScopeDirectories, scopeFingerprint: expectedScopeFingerprint, sourceStore: sourceStore
             )
-        }
-    }
-
-    private nonisolated static func isMissingConnectorRootError(_ error: Error) -> Bool {
-        switch error {
-        case CloudDriveError.fileNotFound, SourceError.pathNotFound, SourceError.fileNotFound: return true
-        default: return false
         }
     }
 

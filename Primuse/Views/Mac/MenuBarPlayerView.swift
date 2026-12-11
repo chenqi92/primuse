@@ -147,7 +147,7 @@ struct MenuBarPlayerView: View {
                     .foregroundStyle(PMColor.textMuted)
                     .lineLimit(1)
                     .pmAnimation(.trackChange, value: player.currentSong?.id)
-                if let album = player.currentSong?.albumTitle, !album.isEmpty {
+                if let album = player.currentSong?.albumDisplayTitle, !album.isEmpty {
                     Text(album)
                         .font(.system(size: 10.5))
                         .foregroundStyle(PMColor.textFaint)
@@ -330,7 +330,7 @@ struct MenuBarPlayerView: View {
     /// 均衡器:和播放器「更多」共用第二层面板,行尾带着当前值。高保真直通的图里没有均衡器,
     /// 这一行画成灰的、第二行写明原因,悬停即侧边展开说明并可切到音效输出。
     private var equalizerRow: some View {
-        let isBypassed = player.outputMode(for: player.currentSong) == .highFidelity
+        let isBypassed = player.isEqualizerBypassedByOutput
         return MacCascadingSubmenuTrigger(id: "menuBarEqualizer") { isSubmenuOpen in
             HStack(spacing: 9) {
                 // 和其它行的勾选列对齐。
@@ -344,7 +344,7 @@ struct MenuBarPlayerView: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(isBypassed ? PMColor.textMuted : PMColor.text)
                     if isBypassed {
-                        Text("eq_menu_high_fidelity_unavailable")
+                        Text(verbatim: player.directProcessingBypassTitle ?? String(localized: "eq_high_fidelity_alert_title"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(PMColor.textFaint)
                             .lineLimit(2)

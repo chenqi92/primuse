@@ -55,13 +55,11 @@ struct QueueView: View {
         }
     }
 
-    /// 队列页右上角的「随机方式」与「播放方式」两颗键(#338),左上角是关闭键。
+    /// 队列页右上角的「播放方式」键(#338),左上角是关闭键。
     ///
-    /// 以前这里只有一颗随机开关,循环要回播放页才能改;现在随机、列表循环、单曲循环与顺序播放合成一颗,
-    /// 点一下换下一种,长按直接选。状态就是播放器上那两个开关,和播放页、锁屏、车机是同一份。
-    /// 紧挨着它的是抽歌偏好(#332),只在随机时起作用:别的方式下画成灰色,但照样点得开,
-    /// 点开先说明、给一颗「打开随机播放」,偏好也能先选好。
-    /// 有声书章节、播客单集与电台没有随机和循环这回事,两颗都不出现(播放页上同样不给)。
+    /// 随机、列表循环、单曲循环与顺序播放合成一颗:点一下换下一种,长按直接选,随机抽歌偏好(#332)也收在菜单里。
+    /// 状态就是播放器上那两个开关,和播放页、锁屏、车机是同一份。
+    /// 有声书章节、播客单集与电台没有随机和循环这回事,这一颗不出现(播放页上同样不给)。
     /// 只读 `player` 这个存储属性, 不碰 @Environment: 导航栏条目会在转场期间
     /// 由独立的宿主渲染, 在那里读必需的环境值会直接崩。
     @ToolbarContentBuilder
@@ -69,16 +67,15 @@ struct QueueView: View {
         if !player.currentItemIsSpokenWord, !player.isLiveRadio {
             if titled {
                 // 系统竖栏(iPhone Duo):带上标题(收进系统溢出菜单时要用),空间不够时最后才收。
-                shufflePreferenceToolbarItem(titled: true)
-                    .pmHighVisibilityPriority()
                 playbackModeToolbarItem(titled: true)
                     .pmHighVisibilityPriority()
             } else {
-                shufflePreferenceToolbarItem(titled: false)
                 playbackModeToolbarItem(titled: false)
             }
         }
     }
+
+    static let moreToolbarSymbolName = "ellipsis"
 
     /// 右上角最右边的「⋯」:「播放列表保持」(和设置 › 播放里是同一个开关),能清时再给「清除已播放」——
     /// 保持时列表不分段,已播放那一段标题旁的「清除」也就没了。同样只读 `player`,不碰环境。
@@ -101,9 +98,9 @@ struct QueueView: View {
                 }
             } label: {
                 if titled {
-                    Label("more", systemImage: "ellipsis.circle")
+                    Label("more", systemImage: Self.moreToolbarSymbolName)
                 } else {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: Self.moreToolbarSymbolName)
                 }
             }
             .accessibilityLabel(Text("more"))
@@ -121,6 +118,26 @@ struct QueueView: View {
         player.applyPlaybackOrderMode(mode)
     }
 
+    static func activateShuffleForPreference(on player: AudioPlayerService) {
+        guard player.queueCount >= 2 else { return }
+        if player.repeatMode == .one {
+            player.applyPlaybackOrderMode(.shuffle)
+        } else if !player.shuffleEnabled {
+            player.shuffleEnabled = true
+        }
+    }
+
+    static func selectShufflePreference(
+        _ preference: ShufflePreference,
+        on player: AudioPlayerService
+    ) {
+        player.playbackSettings.shufflePreference = preference
+        let mode = PlaybackOrderMode(shuffleEnabled: player.shuffleEnabled, repeatMode: player.repeatMode)
+        if mode != .shuffle {
+            activateShuffleForPreference(on: player)
+        }
+    }
+
     private static func titleKey(for mode: PlaybackOrderMode) -> LocalizedStringKey {
         switch mode {
         case .sequential: "play_mode_sequential"
@@ -130,12 +147,23 @@ struct QueueView: View {
         }
     }
 
+    private static func playbackModeIconStyle(isActive: Bool) -> AnyShapeStyle {
+        if isActive {
+            return AnyShapeStyle(Color.accentColor)
+        }
+        if #available(iOS 26.0, macOS 26.0, tvOS 26.0, watchOS 26.0, visionOS 26.0, *) {
+            return AnyShapeStyle(Color.primary)
+        }
+        return AnyShapeStyle(Color.secondary)
+    }
+
     @ToolbarContentBuilder
     private func playbackModeToolbarItem(titled: Bool) -> some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             let mode = playbackMode
             let allowsShuffle = allowsShuffle
             let behavior = player.repeatBehavior
+            let isActive = mode != .sequential || behavior.isActive
             // 停止行为优先显示，随机排列的逐首播放也要能看出会暂停。
             let showsEachTrackStop = behavior.eachTrackStop != nil
             let symbol = showsEachTrackStop ? behavior.symbolName : mode.symbolName
@@ -180,9 +208,14 @@ struct QueueView: View {
                 } label: {
                     Text("repeat")
                 }
+                if allowsShuffle || player.shuffleEnabled {
+                    Section {
+                        shufflePreferenceMenu(mode: mode, allowsShuffle: allowsShuffle)
+                    }
+                }
             } label: {
                 let icon = Image(systemName: symbol)
-                    .foregroundStyle(mode == .sequential && !behavior.isActive ? Color.secondary : Color.accentColor)
+                    .foregroundStyle(Self.playbackModeIconStyle(isActive: isActive))
                     // 导航栏条目里只用系统修饰符, 不碰任何会读环境的封装。
                     .contentTransition(.symbolEffect(.replace))
                     // 换档时和播放页的播放方式键一样动一下:随机弹、循环转。
@@ -206,58 +239,41 @@ struct QueueView: View {
         }
     }
 
-    @ToolbarContentBuilder
-    private func shufflePreferenceToolbarItem(titled: Bool) -> some ToolbarContent {
-        // 和播放方式键同在右上角、排在它左边;左上角留给关闭键(#348)。
-        ToolbarItem(placement: .primaryAction) {
-            // 单曲循环时随机开着也只放这一首,偏好同样不起作用。
-            let isEffective = playbackMode == .shuffle
-            // 偏好经 `player.playbackSettings` 读写, 同样不碰环境。
-            Menu {
-                if !isEffective {
+    @ViewBuilder
+    private func shufflePreferenceMenu(mode: PlaybackOrderMode, allowsShuffle: Bool) -> some View {
+        // 单曲循环时随机开着也只放这一首,偏好同样不起作用;偏好经 `player.playbackSettings` 读写,不碰环境。
+        let isEffective = mode == .shuffle
+        Menu {
+            if !isEffective {
+                Section {
                     Text("shuffle_preference_needs_shuffle")
                     if allowsShuffle {
                         Button {
-                            applyPlaybackMode(.shuffle)
+                            Self.activateShuffleForPreference(on: player)
                         } label: {
                             Label("shuffle_preference_turn_on_shuffle", systemImage: "shuffle")
                         }
                     }
                 }
-                Picker(selection: Binding(
-                    get: { player.playbackSettings.shufflePreference },
-                    set: { player.playbackSettings.shufflePreference = $0 }
-                )) {
-                    ForEach(ShufflePreference.allCases) { preference in
-                        Text(verbatim: preference.displayName).tag(preference)
-                    }
-                } label: {
-                    Text("shuffle_preference_title")
-                }
-                if player.isAppleMusicMode, !player.isPrimuseManagingAppleMusicQueue {
-                    Text("shuffle_preference_apple_music_note")
+            }
+            Picker(selection: Binding(
+                get: { player.playbackSettings.shufflePreference },
+                set: { Self.selectShufflePreference($0, on: player) }
+            )) {
+                ForEach(ShufflePreference.allCases) { preference in
+                    Text(verbatim: preference.displayName).tag(preference)
                 }
             } label: {
-                let icon = Image(systemName: "dice")
-                    .foregroundStyle(isEffective ? Color.accentColor : Color.secondary)
-                    .opacity(isEffective ? 1 : 0.45)
-                if titled {
-                    Label {
-                        Text("shuffle_preference_title")
-                    } icon: {
-                        icon
-                    }
-                } else {
-                    icon
+                Text("shuffle_preference_title")
+            }
+            if player.isAppleMusicMode, !player.isPrimuseManagingAppleMusicQueue {
+                Section {
+                    Text("shuffle_preference_apple_music_note")
                 }
             }
-            .accessibilityLabel(Text("shuffle_preference_title"))
-            .accessibilityValue(Text(verbatim: player.playbackSettings.shufflePreference.displayName))
-            .accessibilityHint(Text(
-                isEffective
-                    ? LocalizedStringKey("shuffle_preference_choose_hint")
-                    : LocalizedStringKey("shuffle_preference_needs_shuffle")
-            ))
+        } label: {
+            Label("shuffle_preference_title", systemImage: "dice")
+            Text(verbatim: player.playbackSettings.shufflePreference.displayName)
         }
     }
 
@@ -337,19 +353,13 @@ struct QueueView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, edgePadding + heightClass.value(28, compact: 12))
                 }
-                // 半屏队列(iPhone Duo 竖栏)里的行和拖动把手停在竖栏左侧;嵌在播放页右栏时竖栏那一条归播放页自己用。
-                .modifier(QueueVerticalBarFill(isEnabled: !isEmbedded))
                 // 打开时停在正在播放这一段,已播放留在上面、往上翻才看到;保持时正在播放那一行停在中间。
-                // 只在出现时和换排法时定位,开着时切歌不去抢正在看的位置。播放页「接下来」那一面另见 `QueueParkingReposition`。
-                .onAppear {
-                    if revealsCurrent { scrollToCurrent(proxy, anchor: revealAnchor) }
-                }
-                .task {
-                    // 弹出页刚出现时第一下可能还没排好,下一轮再定一次;已经在那儿就不会动。
-                    guard revealsCurrent else { return }
-                    await Task.yield()
+                // 只在打开时(停稳之前)和换排法时定位,开着时切歌不去抢正在看的位置。播放页「接下来」那一面另见 `QueueParkingReposition`。
+                .revealsCurrentQueueEntryOnAppear(revealsCurrent) {
                     scrollToCurrent(proxy, anchor: revealAnchor)
                 }
+                // 半屏队列(iPhone Duo 竖栏)里的行和拖动把手停在竖栏左侧;嵌在播放页右栏时竖栏那一条归播放页自己用。
+                .modifier(QueueVerticalBarFill(isEnabled: !isEmbedded))
                 .onChange(of: order) { _, newOrder in
                     scrollToCurrent(proxy, anchor: newOrder.centersCurrentOnReveal ? .center : .top)
                 }
@@ -860,6 +870,65 @@ struct QueueSectionStack<Header: View, Rows: View>: View {
     }
 }
 
+extension View {
+    /// 挂在队列的 ScrollView 上:出现时定位到正在播放(`reveal`),下一轮再定一次,之后到停稳为止
+    /// (`QueueRevealSettling`:用户拖之前、打开后的一小段里)列表的几何每变一次就再定一次。
+    /// `isActive` 为 false(上面没有已播放)时什么也不做,列表本来就停在顶上。
+    func revealsCurrentQueueEntryOnAppear(_ isActive: Bool, reveal: @escaping () -> Void) -> some View {
+        modifier(QueueRevealOnAppear(isActive: isActive, reveal: reveal))
+    }
+}
+
+/// 状态放在这个修饰符自己身上:停稳期间几何变化只让它重算,整张队列不跟着重算。
+private struct QueueRevealOnAppear: ViewModifier {
+    let isActive: Bool
+    let reveal: () -> Void
+
+    @Environment(\.playerSurfaceIsAwake) private var surfaceIsAwake
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var settling = QueueRevealSettling(revealsOnAppear: false)
+
+    private var canReveal: Bool { isActive && surfaceIsAwake && scenePhase == .active }
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: QueueRevealSettling.Geometry.self) { geometry in
+                QueueRevealSettling.Geometry(
+                    containerHeight: Double(geometry.containerSize.height),
+                    contentHeight: Double(geometry.contentSize.height),
+                    topInset: Double(geometry.contentInsets.top),
+                    offset: Double(geometry.contentOffset.y)
+                )
+            } action: { _, geometry in
+                guard canReveal else {
+                    if scenePhase != .active { settling.windowElapsed() }
+                    return
+                }
+                if settling.geometryChanged(to: geometry) { reveal() }
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting { settling.userBeganScrolling() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { settling.windowElapsed() }
+            }
+            .onAppear {
+                settling = QueueRevealSettling(revealsOnAppear: canReveal)
+                if canReveal { reveal() }
+            }
+            .task(id: canReveal) {
+                guard canReveal else { return }
+                settling = QueueRevealSettling(revealsOnAppear: true)
+                // 弹出页刚出现时第一下可能还没排好,下一轮再定一次;已经在那儿就不会动。
+                await Task.yield()
+                guard !Task.isCancelled, canReveal else { return }
+                reveal()
+                try? await Task.sleep(for: QueueRevealSettling.window)
+                settling.windowElapsed()
+            }
+    }
+}
+
 private struct QueueParksAtCurrentKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -882,14 +951,16 @@ private struct QueueParkingReposition: View {
     let reposition: () -> Void
 
     @Environment(\.queueParksAtCurrent) private var parks
+    @Environment(\.playerSurfaceIsAwake) private var surfaceIsAwake
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Color.clear
             .onChange(of: parks) { _, parks in
-                if parks { reposition() }
+                if parks, surfaceIsAwake, scenePhase == .active { reposition() }
             }
             .onChange(of: currentEntryID) { _, _ in
-                if parks { reposition() }
+                if parks, surfaceIsAwake, scenePhase == .active { reposition() }
             }
     }
 }

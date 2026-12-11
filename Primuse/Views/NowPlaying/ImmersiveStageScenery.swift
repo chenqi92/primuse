@@ -426,87 +426,6 @@ struct ImmersiveStageMetrics {
 
 // MARK: - 曲目上下文
 
-/// 展示屏要显示的全部文字信息。三端各自从自己的播放模型组装成这一份值。
-struct ImmersiveStageTrack: Equatable {
-    var title: String
-    var artist: String
-    var album: String
-    /// "柳川 · 夜航 · Deluxe" —— 艺人与专辑合并成一行
-    var subtitle: String
-    /// "hi-res 96/24 flac" —— 已排好的规格串,展示时统一转大写并拉开字距
-    var format: String
-    var isPlaying: Bool
-    /// 0...1
-    var progress: Double
-    var trackNumber: Int?
-    var trackCount: Int?
-    var elapsed: TimeInterval
-    var duration: TimeInterval
-    var source: String
-    var nextTitle: String
-    var queueSummary: String
-    var genre: String
-    var year: Int?
-
-    var positionLabel: String {
-        guard let trackNumber, trackNumber > 0 else {
-            return String(localized: "immersive_now_playing")
-        }
-        if let trackCount,
-           trackCount > 0,
-           trackCount <= 99,
-           trackNumber <= trackCount {
-            return String(
-                format: String(localized: "immersive_track_position_total_format"),
-                trackNumber,
-                trackCount
-            )
-        }
-        return String(
-            format: String(localized: "immersive_track_position_format"),
-            trackNumber
-        )
-    }
-
-    init(
-        title: String,
-        artist: String,
-        album: String,
-        format: String,
-        isPlaying: Bool,
-        progress: Double,
-        trackNumber: Int? = nil,
-        trackCount: Int? = nil,
-        elapsed: TimeInterval = 0,
-        duration: TimeInterval = 0,
-        source: String = "",
-        nextTitle: String = "",
-        queueSummary: String = "",
-        genre: String = "",
-        year: Int? = nil
-    ) {
-        self.title = title
-        self.artist = artist
-        self.album = album
-        self.format = format
-        self.isPlaying = isPlaying
-        self.progress = progress.isFinite ? min(max(progress, 0), 1) : 0
-        self.trackNumber = trackNumber
-        self.trackCount = trackCount
-        self.elapsed = elapsed.isFinite ? max(0, elapsed) : 0
-        self.duration = duration.isFinite ? max(0, duration) : 0
-        self.source = source
-        self.nextTitle = nextTitle
-        self.queueSummary = queueSummary
-        self.genre = genre
-        self.year = year
-        // 缺哪个就不写哪个，免得只有专辑时开头挂一个「 · 」。
-        subtitle = [artist, album == "—" ? "" : album]
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
-    }
-}
-
 /// 设置预览和无曲目状态使用固定品牌内容，避免把演示曲目误认为真实歌曲。
 enum ImmersiveDemoContent {
     static var title: String { String(localized: "immersive_demo_title") }
@@ -1560,100 +1479,105 @@ struct ImmersiveHairlineProgress: View {
 
 // MARK: - 玻璃药丸
 
-/// 浮在画面上的控件底座:深色半透明 + 背景模糊 + 上缘 1px 高光。
-/// 只负责容器,按钮由各端自己塞进来(tvOS 要可聚焦按钮,iOS/macOS 是点按)。
+/// 浮在画面上的控件底座：26+ 用高透 Liquid Glass，低版本与 tvOS 退回轻透材质。
 struct ImmersiveGlassPill<Content: View>: View {
     var horizontalPadding: CGFloat
     var verticalPadding: CGFloat
-    /// 浅色画面用亮色玻璃,其余风格用深色玻璃;全屏页也会经 `immersiveLightChrome` 打开它
     var isLight: Bool = false
     /// tvOS 焦点层需要越过胶囊边界，避免放大、上抬后的描边被裁切。
     var clipsContent: Bool = true
     @ViewBuilder var content: () -> Content
-
     @Environment(\.immersiveLightChrome) private var lightChrome
-
     private var usesLightGlass: Bool { isLight || lightChrome }
 
     @ViewBuilder
     var body: some View {
-        if clipsContent {
-            surface.clipShape(Capsule(style: .continuous))
+        let darkTint = Color(red: 0.071, green: 0.075, blue: 0.122)
+        let padded = content().padding(.horizontal, horizontalPadding).padding(.vertical, verticalPadding)
+        #if !os(tvOS)
+        if clipsContent, #available(iOS 26.0, macOS 26.0, *) {
+            let tint: Color = usesLightGlass ? .white.opacity(0.14) : darkTint.opacity(0.24)
+            padded.glassEffect(.clear.tint(tint), in: Capsule(style: .continuous))
         } else {
-            surface
+            fallbackPill(padded, darkTint: darkTint)
         }
+        #else
+        fallbackPill(padded, darkTint: darkTint)
+        #endif
     }
 
-    private var surface: some View {
-        content()
-            .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, verticalPadding)
+    @ViewBuilder
+    private func fallbackPill(_ content: some View, darkTint: Color) -> some View {
+        let surface = content
             .background {
-                ZStack {
-                    Capsule(style: .continuous)
-                        .fill(.ultraThinMaterial)
-                        .environment(\.colorScheme, usesLightGlass ? .light : .dark)
-                    Capsule(style: .continuous)
-                        .fill(
-                            usesLightGlass
-                                ? Color.white.opacity(0.34)
-                                : Color(red: 0.071, green: 0.075, blue: 0.122).opacity(0.42)
-                        )
-                }
+                Capsule(style: .continuous).fill(.ultraThinMaterial)
+                    .environment(\.colorScheme, usesLightGlass ? .light : .dark)
+                Capsule(style: .continuous).fill(usesLightGlass ? Color.white.opacity(0.12) : darkTint.opacity(0.42))
             }
             .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                .white.opacity(usesLightGlass ? 0.70 : 0.20),
-                                usesLightGlass ? Color.black.opacity(0.10) : Color.white.opacity(0.04),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.8
-                    )
+                let colors: [Color] = [.white.opacity(usesLightGlass ? 0.55 : 0.20), usesLightGlass ? .black.opacity(0.08) : .white.opacity(0.04)]
+                Capsule(style: .continuous).strokeBorder(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
             }
+        if clipsContent { surface.clipShape(Capsule(style: .continuous)) } else { surface }
     }
 }
 
-/// 同一层级的圆形玻璃动作外观。Button 与 Menu 共用这一个 label，避免全屏
-/// 顶栏的退出、效果、喜欢和更多按钮出现有的带底、有的不带底。
+private struct ImmersiveGlassCircle: ViewModifier {
+    let tint: Color
+    var isSelected = false
+    var isInteractive = true
+    @Environment(\.immersiveLightChrome) private var lightChrome
+
+    func body(content: Content) -> some View {
+        #if !os(tvOS)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            let fill: Color = isSelected ? tint.opacity(lightChrome ? 0.16 : 0.20) : (lightChrome ? .white.opacity(0.12) : .black.opacity(0.18))
+            content.glassEffect(.clear.tint(fill).interactive(isInteractive), in: Circle())
+                .overlay { if isSelected { Circle().strokeBorder(tint.opacity(lightChrome ? 0.50 : 0.62), lineWidth: 1.0) } }
+                .contentShape(Circle())
+        } else {
+            legacy(content)
+        }
+        #else
+        legacy(content)
+        #endif
+    }
+
+    private func legacy(_ content: Content) -> some View {
+        let stroke: Color = isSelected ? tint.opacity(0.62) : (lightChrome ? .black.opacity(0.10) : .white.opacity(0.20))
+        return content
+            .background {
+                Circle().fill(.ultraThinMaterial).environment(\.colorScheme, lightChrome ? .light : .dark)
+                Circle().fill(isSelected ? tint.opacity(0.18) : (lightChrome ? .white.opacity(0.10) : .black.opacity(0.16)))
+            }
+            .overlay { Circle().strokeBorder(stroke, lineWidth: isSelected ? 1.1 : 0.8) }
+            .contentShape(Circle())
+    }
+}
+
+extension View {
+    func immersiveGlassCircle(tint: Color = ImmersiveStagePalette.ink, isSelected: Bool = false, isInteractive: Bool = true) -> some View {
+        modifier(ImmersiveGlassCircle(tint: tint, isSelected: isSelected, isInteractive: isInteractive))
+    }
+}
+
+/// 同一层级的圆形玻璃动作外观。Button 与 Menu 共用这一个 label。
 struct ImmersiveGlassActionLabel: View {
     var symbol: String
     var tint: Color = ImmersiveStagePalette.ink
     var diameter: CGFloat = 44
     var isSelected = false
 
-    /// 浅色画面上换亮玻璃（`immersiveLightChrome`），图标的深色由调用方的 `tint` 给。
-    @Environment(\.immersiveLightChrome) private var lightChrome
-
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: diameter * 0.34, weight: .semibold))
             .foregroundStyle(isSelected ? tint : tint.opacity(0.88))
             .frame(width: diameter, height: diameter)
-            .background {
-                Circle()
-                    .fill(.ultraThinMaterial)
-                    .environment(\.colorScheme, lightChrome ? .light : .dark)
-                Circle()
-                    .fill(isSelected ? tint.opacity(0.18) : (lightChrome ? Color.white.opacity(0.30) : Color.black.opacity(0.16)))
-            }
-            .overlay {
-                Circle()
-                    .strokeBorder(
-                        isSelected ? tint.opacity(0.62) : (lightChrome ? Color.black.opacity(0.12) : Color.white.opacity(0.20)),
-                        lineWidth: isSelected ? 1.1 : 0.8
-                    )
-            }
-            .contentShape(Circle())
+            .immersiveGlassCircle(tint: tint, isSelected: isSelected)
     }
 }
 
-/// 同一层级的圆形动作按钮。只有设计指定为浮动玻璃动作时才使用，模式内的
-/// 传输控件由各场景按自身构图决定布局。
+/// 同一层级的圆形动作按钮。只有设计指定为浮动玻璃动作时才使用。
 struct ImmersiveGlassActionButton: View {
     var symbol: String
     var label: LocalizedStringKey
@@ -1664,12 +1588,7 @@ struct ImmersiveGlassActionButton: View {
 
     var body: some View {
         Button(action: action) {
-            ImmersiveGlassActionLabel(
-                symbol: symbol,
-                tint: tint,
-                diameter: diameter,
-                isSelected: isSelected
-            )
+            ImmersiveGlassActionLabel(symbol: symbol, tint: tint, diameter: diameter, isSelected: isSelected)
         }
         .buttonStyle(.plain)
         #if os(macOS)
@@ -1923,7 +1842,7 @@ struct ImmersiveSpectrumRing: View {
                     let level = levels.isEmpty
                         ? 0
                         : mirroredLevel(at: index, outputCount: barCount, source: levels)
-                    let length = span * (0.08 + level * 0.92)
+                    let length = span * (0.03 + level * 0.97)
                     let bar = Path(
                         roundedRect: CGRect(
                             x: -barWidth / 2,

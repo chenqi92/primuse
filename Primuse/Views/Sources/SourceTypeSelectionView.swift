@@ -87,7 +87,9 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     @State private var pendingType: MusicSourceType?
     #endif
     #if os(iOS)
-    @State private var showLocalImporter = false
+    /// 正在弹的本地选择器。用 `sheet(item:)` 把这一次的模式直接交给选择器:之前 `sheet(isPresented:)` 的内容闭包
+    /// 读的是上一次算页面时的模式,第一次点「引用文件」弹出的是选文件夹的那种(文件全灰、只能「打开」),再点一次才对。
+    @State private var presentedLocalImportMode: LocalImportPickerMode?
     @State private var localImportPickerMode: LocalImportPickerMode = .referenceFolder
     @State private var localImportTask: Task<Void, Never>?
     @State private var localImportSession: LocalImportService.CopySession?
@@ -586,18 +588,15 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         .toolbarTitleDisplayMode(.inline)
     }
 
-    /// macOS 行 — 横向布局,图标是品牌色小彩块,跟 macOS 系统设置和本应用的
+    /// macOS 行 — 横向布局,图标是厂商图标(协议类是品牌色小彩块),跟 macOS 系统设置和本应用的
     /// 音乐源卡片一致;文字两行紧贴,行高由文字决定,彩块不撑高它。
     private func typeButton(_ type: MusicSourceType) -> some View {
         Button {
             selectSourceType(type)
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: type.iconName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 22, height: 22)
-                    .background(type.brandTint, in: .rect(cornerRadius: 5))
+                SourceTypeIcon(type: type, size: 22, glyph: .system(size: 12, weight: .semibold),
+                               cornerRadius: 5, gradient: false)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(type.displayName)
@@ -823,8 +822,8 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         // 引用与复制入口都先走 open-in-place 安全域授权。引用会持久化书签；
         // “复制到 Primuse”再由 LocalImportService 按需 materialize 并复制，
         // 避免 asCopy:true 在第三方 File Provider 上提前产出占位小文件。
-        .sheet(isPresented: $showLocalImporter) {
-            IOSLocalDocumentPicker(mode: localImportPickerMode) { result in
+        .sheet(item: $presentedLocalImportMode) { mode in
+            IOSLocalDocumentPicker(mode: mode) { result in
                 handleLocalImport(result)
             }
         }
@@ -869,8 +868,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             .accessibilityIdentifier("localImport.wifi")
 
             Button {
-                localImportPickerMode = .referenceFolder
-                showLocalImporter = true
+                presentLocalImporter(.referenceFolder)
             } label: {
                 iosImportRow(icon: "folder.badge.plus",
                              title: "local_import_folder_title",
@@ -881,8 +879,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             .accessibilityIdentifier("localImport.folder")
 
             Button {
-                localImportPickerMode = .referenceFiles
-                showLocalImporter = true
+                presentLocalImporter(.referenceFiles)
             } label: {
                 iosImportRow(icon: "doc.badge.plus",
                              title: "local_import_files_title",
@@ -894,12 +891,10 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
 
             Menu {
                 Button("local_import_copy_folder") {
-                    localImportPickerMode = .copyFolder
-                    showLocalImporter = true
+                    presentLocalImporter(.copyFolder)
                 }
                 Button("local_import_copy_files") {
-                    localImportPickerMode = .copyFiles
-                    showLocalImporter = true
+                    presentLocalImporter(.copyFiles)
                 }
             } label: {
                 iosImportRow(
@@ -980,8 +975,13 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         }
     }
 
+    private func presentLocalImporter(_ mode: LocalImportPickerMode) {
+        localImportPickerMode = mode
+        presentedLocalImportMode = mode
+    }
+
     private func handleLocalImport(_ result: Result<[URL], Error>) {
-        showLocalImporter = false
+        presentedLocalImportMode = nil
         switch result {
         case .success(let urls):
             if localImportPickerMode.copiesToPrimuse {
@@ -1379,12 +1379,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
 
     private func iosSourceTypeRow(_ type: MusicSourceType) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: type.iconName)
-                .font(.title3)
-                .foregroundStyle(.white)
-                .frame(width: 36, height: 36)
-                .background(type.brandTint)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+            SourceTypeIcon(type: type, size: 36, glyph: .title3, cornerRadius: 8, gradient: false)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(type.displayName).font(.body)
@@ -1452,6 +1447,8 @@ extension MusicSourceType {
 
         // 协议
         case .webdav: sourceBrandColor(0x4B7BEC)
+        // OpenList 图标的底色(深石板灰);白字 13:1,与同组最近的 SMB 相差 ΔE 34。
+        case .openList: sourceBrandColor(0x263238)
         case .smb: sourceBrandColor(0x6B8291)
         case .ftp: sourceBrandColor(0x8D6E63)
         case .sftp: sourceBrandColor(0x00796B)
@@ -1500,11 +1497,13 @@ extension MusicSourceType {
 }
 
 #if os(iOS)
-enum LocalImportPickerMode {
+enum LocalImportPickerMode: Identifiable {
     case referenceFolder
     case referenceFiles
     case copyFolder
     case copyFiles
+
+    var id: Self { self }
 
     var contentTypes: [UTType] {
         switch self {
@@ -1536,40 +1535,6 @@ enum LocalImportPickerMode {
     // 已是普通本地副本(非 ubiquitous), 兜底下载逻辑全部失效, 只能拒收。
     var pickerImportsCopy: Bool {
         false
-    }
-}
-
-struct IOSLocalDocumentPicker: UIViewControllerRepresentable {
-    let mode: LocalImportPickerMode
-    let onCompletion: (Result<[URL], Error>) -> Void
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(
-            forOpeningContentTypes: mode.contentTypes,
-            asCopy: mode.pickerImportsCopy
-        )
-        picker.delegate = context.coordinator
-        picker.allowsMultipleSelection = true
-        picker.view.accessibilityIdentifier = "localImport.documentPicker"
-        return picker
-    }
-
-    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onCompletion: onCompletion)
-    }
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private let onCompletion: (Result<[URL], Error>) -> Void
-
-        init(onCompletion: @escaping (Result<[URL], Error>) -> Void) {
-            self.onCompletion = onCompletion
-        }
-
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            onCompletion(.success(urls))
-        }
     }
 }
 #endif

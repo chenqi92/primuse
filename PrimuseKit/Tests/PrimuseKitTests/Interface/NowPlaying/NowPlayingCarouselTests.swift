@@ -237,6 +237,23 @@ struct NowPlayingCarouselCardTests {
         ])
         #expect(settings.visibleCards(on: .lyrics, in: local).isEmpty)
     }
+
+    @Test("卡拉 OK 开着而这首唱不了时,舞台那一面留着写明原因,不整面消失")
+    func stageStaysToExplainUnavailableKaraoke() {
+        var settings = Settings()
+        settings.setEnabled(false, for: .fullscreenEffects)
+        let appleMusic = NowPlayingCarouselCardContext(isAppleMusic: true)
+        #expect(settings.visibleCards(on: .stage, in: appleMusic).isEmpty)
+        #expect(settings.explainedUnavailableCards(on: .stage, in: appleMusic) == [.karaoke])
+        #expect(NowPlayingCarouselConfiguration.default.visible(cardSettings: settings, in: appleMusic).pages.contains(.panel(.stage)))
+        // 本机的歌唱得了,不用写原因。
+        #expect(settings.explainedUnavailableCards(on: .stage, in: .init()).isEmpty)
+        // 用户自己把卡拉 OK 也关了:这一面照旧跳过。
+        settings.setEnabled(false, for: .karaoke)
+        #expect(!NowPlayingCarouselConfiguration.default.visible(cardSettings: settings, in: appleMusic).pages.contains(.panel(.stage)))
+        // 别的面用不了的卡(Apple Music 没有均衡器)不占卡写原因。
+        #expect(Settings().explainedUnavailableCards(on: .sound, in: appleMusic).isEmpty)
+    }
 }
 
 @Suite("播放页转轮的全屏去向")

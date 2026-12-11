@@ -26,7 +26,7 @@ extension GoogleDriveSource {
             path: path
         ) {
         case .legacyFolders:
-            return .legacyFullDrive
+            return storedAccessMode == .personalClient ? .personalClient : .legacyFullDrive
         case .pickedFiles:
             return .pickedFiles
         case .requiresReselection:
@@ -50,13 +50,13 @@ extension GoogleDriveSource {
         try await accountIdentity().uid
     }
 
-    /// 已选文件模式(或者令牌只有 `drive.file`,不能读 OIDC userinfo)读 Drive
-    /// `about?fields=user(permissionId,emailAddress)`,不需要额外的权限范围;整盘源照旧读
-    /// OIDC `userinfo` 的 `sub`,403 时退到 `about`。邮箱只用来判断重新授权是不是换了账号。
+    /// 已选文件模式、用自己的凭据的源(或者令牌只有 `drive.file`,不能读 OIDC userinfo)读 Drive
+    /// `about?fields=user(permissionId,emailAddress)`,不需要额外的权限范围,两种方式之间切换时账号标识不变;
+    /// 旧的整盘源照旧读 OIDC `userinfo` 的 `sub`,403 时退到 `about`。邮箱只用来判断重新授权是不是换了账号。
     func accountIdentity() async throws -> AccountIdentity {
         let token = try await getToken()
         let extra = try await tokenExtra()
-        if GoogleDrivePickerPolicy.effectiveMode(stored: storedAccessMode) == .pickedFiles
+        if GoogleDrivePickerPolicy.effectiveMode(stored: storedAccessMode) != .legacyFullDrive
             || GoogleDrivePickerPolicy.grantedScope(forTokenExtra: extra) == .filesOnly {
             return try await driveAboutIdentity(token: token)
         }

@@ -87,21 +87,28 @@ struct PlayerBackdropImageHost: View {
     private func imageLayer(size: CGSize, source: PlayerBackdropSource) -> some View {
         ZStack {
             if let frame = resolver.frame, frame.source == source {
-                // 上一张垫在下面，新图淡入时不先闪出底色。
+                // 上一张连同它自己的保护渐变垫在下面；新图也带着自己的渐变整层溶解进来
+                // （`PlayerBackdropTransitionPolicy`），渐变不会在一帧里跳到新图的深浅。
                 if let previous = resolver.previousFrame, previous.source == source {
-                    backdropImage(previous.image, size: size)
+                    backdropLayer(previous.image, luminance: previous.luminance, size: size)
                 }
-                let image = backdropImage(frame.image, size: size).id(frame.id)
+                let layer = backdropLayer(frame.image, luminance: frame.luminance, size: size).id(frame.id)
                 if frame.id == frameIDOnAppear {
-                    image
+                    layer
                 } else {
-                    image.pmAppearFade(.ambient)
+                    layer.modifier(PlayerBackdropDissolveIn())
                 }
-                scrim(imageLuminance: frame.luminance)
             }
         }
         .frame(width: size.width, height: size.height)
         .clipped()
+    }
+
+    private func backdropLayer(_ image: CGImage, luminance: Double?, size: CGSize) -> some View {
+        ZStack {
+            backdropImage(image, size: size)
+            scrim(imageLuminance: luminance)
+        }
     }
 
     private func backdropImage(_ image: CGImage, size: CGSize) -> some View {
@@ -130,6 +137,19 @@ struct PlayerBackdropImageHost: View {
             startPoint: .top,
             endPoint: .bottom
         )
+    }
+}
+
+/// 背景图换图时整层（图加它自己的保护渐变）溶解进来，盖在上一张上。
+private struct PlayerBackdropDissolveIn: ViewModifier {
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .onAppear {
+                withAnimation(.easeInOut(duration: PlayerBackdropTransitionPolicy.dissolveSeconds)) { shown = true }
+            }
     }
 }
 
@@ -218,6 +238,8 @@ struct FullBleedArtworkTop: View {
     var pullMotion: NowPlayingSurfaceMotion? = nil
     /// 见 `FullBleedTopChrome.grabberOffset`。
     var grabberOffset: CGFloat = 0
+    /// 全屏封面按主体取景(`FullScreenArtworkAnalysis`),顶上那张模糊封面跟着挪,和下面的封面对齐。
+    var framesSubject = false
 
     @AppStorage(PlayerAppearancePreferences.fullBleedTopSofteningKey)
     private var softens = PlayerAppearancePreferences.fullBleedTopSofteningByDefault
@@ -231,7 +253,8 @@ struct FullBleedArtworkTop: View {
                     coverRevision: coverRevision,
                     artworkRect: artworkRect,
                     height: FullBleedArtworkTopSoftening.height(topSafeArea: topSafeArea),
-                    allowsLoading: allowsLoading
+                    allowsLoading: allowsLoading,
+                    framesSubject: framesSubject
                 )
                 .modifier(NowPlayingPullFade(motion: pullMotion))
             }
@@ -369,16 +392,20 @@ struct FullBleedArtworkTopSoftening: View {
     let height: CGFloat
     /// 入场动画结束前不开始取图；内存里已经有的照样立刻用。
     let allowsLoading: Bool
+    /// 见 `FullBleedArtworkTop.framesSubject`。
+    let framesSubject: Bool
 
     @Environment(SourceManager.self) private var sourceManager
     @State private var shown: FullBleedTopSofteningImage?
+    @State private var framing: FullScreenArtworkAnalysis.Keyed?
 
-    init(song: Song?, coverRevision: Int, artworkRect: CGRect, height: CGFloat, allowsLoading: Bool) {
+    init(song: Song?, coverRevision: Int, artworkRect: CGRect, height: CGFloat, allowsLoading: Bool, framesSubject: Bool = false) {
         self.song = song
         self.coverRevision = coverRevision
         self.artworkRect = artworkRect
         self.height = height
         self.allowsLoading = allowsLoading
+        self.framesSubject = framesSubject
         _shown = State(initialValue: song.flatMap {
             FullBleedTopSofteningImage.cached(song: $0, coverRevision: coverRevision)
         })
@@ -395,6 +422,9 @@ struct FullBleedArtworkTopSoftening: View {
     var body: some View {
         let cacheKey = song.map { FullBleedTopSofteningImage.cacheKey(song: $0, coverRevision: coverRevision) }
         let visibleHeight = max(1, min(height, artworkRect.height))
+        let offset = framesSubject ? FullScreenArtworkAnalysis.contentOffset(
+            in: artworkRect, analysis: song.flatMap { framed(song: $0) }
+        ) : .zero
         ZStack {
             if let shown {
                 let side = max(artworkRect.width, artworkRect.height)
@@ -404,6 +434,7 @@ struct FullBleedArtworkTopSoftening: View {
                     .aspectRatio(contentMode: .fill)
                     .frame(width: side, height: side)
                     .clipped()
+                    .offset(offset)
                     .frame(width: artworkRect.width, height: artworkRect.height)
                     .clipped()
                     .frame(width: artworkRect.width, height: visibleHeight, alignment: .top)
@@ -431,8 +462,23 @@ struct FullBleedArtworkTopSoftening: View {
             guard !Task.isCancelled else { return }
             withAnimation(Self.crossfade) { shown = loaded }
         }
+        .task(id: framesSubject ? cacheKey : nil) {
+            // 和封面层同一份取景(同一首同时只算一份),同一条曲线挪过去。
+            guard framesSubject, let song, allowsLoading, framed(song: song) == nil,
+                  let loaded = await FullScreenArtworkAnalysis.load(song: song, coverRevision: coverRevision, sourceManager: sourceManager),
+                  !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.45)) {
+                framing = .init(key: FullScreenArtworkAnalysis.cacheKey(song: song, coverRevision: coverRevision), value: loaded)
+            }
+        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func framed(song: Song) -> FullScreenArtworkAnalysis? {
+        let key = FullScreenArtworkAnalysis.cacheKey(song: song, coverRevision: coverRevision)
+        if let framing, framing.key == key { return framing.value }
+        return FullScreenArtworkAnalysis.cached(song: song, coverRevision: coverRevision)
     }
 
     private static let crossfade = Animation.easeInOut(duration: 0.35)
@@ -809,142 +855,3 @@ struct FullBleedArtworkExtensionImages: Sendable {
         return FullBleedArtworkExtensionImages(key: key, combined: combined, luminance: luminance, edge: edge, aspectRatio: aspectRatio)
     }
 }
-
-#if os(iOS)
-/// 播放页没打开时先把背景图备好。播放页是点迷你条才挂载的，宿主要等入场动画结束才开始读图，
-/// 第一次展开（以及换歌后再展开）整个入场露的都是底下的色场。这里按宿主会算出的同一份请求
-/// 提前准备，展开时拿到的就是现成的那张。
-///
-/// 专辑封底要列音乐源目录、下载原图，只用已经在内存里的，不为它发请求。
-struct PlayerBackdropPrewarmer: View {
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(SourceManager.self) private var sourceManager
-    @Environment(SourcesStore.self) private var sourcesStore
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(PlayerAppearancePreferences.fullBleedMiddleSofteningKey)
-    private var middleSoftening = PlayerAppearancePreferences.fullBleedMiddleSofteningByDefault
-    @State private var store = PlayerBackdropSettingsStore.shared
-    @State private var resolver = PlayerBackdropResolver.shared
-    @AppStorage(PlayerAppearancePreferences.artworkStyleKey)
-    private var artworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
-    @AppStorage(PlayerAppearancePreferences.podcastArtworkStyleKey)
-    private var podcastArtworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
-    @AppStorage(PlayerAppearancePreferences.fullBleedTopSofteningKey)
-    private var fullBleedTopSoftening = PlayerAppearancePreferences.fullBleedTopSofteningByDefault
-    @AppStorage(NowPlayingArtworkCardLook.storageKey)
-    private var cardLookRawValue = NowPlayingArtworkCardLook.defaultValue.rawValue
-
-    private struct PrewarmKey: Equatable {
-        let request: PlayerBackdropResolver.Request
-        let isSceneActive: Bool
-    }
-
-    /// 铺满封面下面那截延伸（`FullBleedArtworkExtension`）也提前备好。
-    private struct ExtensionKey: Equatable {
-        let cacheKey: String?
-        let isSceneActive: Bool
-    }
-
-    var body: some View {
-        let mode = PlayerBackdropSettingsStore.mode(for: player.currentSong, isLiveRadio: player.isLiveRadio)
-        let settings = store.settings(for: mode)
-        let source = settings.effectiveSource(hasCustomImages: store.hasCustomImages)
-        let song = player.isLiveRadio ? nil : player.currentSong
-
-        // 和播放页一样铺满整个窗口，算出的像素档位才对得上。
-        GeometryReader { geometry in
-            let longSide = Double(max(geometry.size.width, geometry.size.height) * displayScale)
-            let request = PlayerBackdropResolver.Request(
-                source: source,
-                rotation: settings.rotation,
-                step: resolver.rotation.step,
-                song: song,
-                customImageIDs: store.customImageIDs,
-                maxPixel: PlayerBackdropPixelPolicy.storagePixel(forDisplayLongSide: longSide),
-                allowsLoading: source != .albumBack
-            )
-            Color.clear
-                .onChange(
-                    of: PrewarmKey(request: request, isSceneActive: scenePhase == .active),
-                    initial: true
-                ) { _, key in
-                    // 退到后台连播时不跟着每首歌解图，回到前台再补。
-                    guard key.isSceneActive else { return }
-                    resolver.update(key.request, sourceManager: sourceManager, sourcesStore: sourcesStore)
-                }
-        }
-        .ignoresSafeArea()
-        // 按歌轮播要先记下换了歌，备好的才是展开后宿主要的那一张。
-        .onChange(of: song?.id, initial: true) { _, songID in
-            resolver.observeSong(songID, rotation: settings.rotation)
-        }
-        .task(id: extensionKey(song: song, source: source)) {
-            guard let song, extensionKey(song: song, source: source).isSceneActive else { return }
-            _ = await FullBleedArtworkExtensionImages.load(
-                song: song,
-                coverRevision: player.coverRevision,
-                sourceManager: sourceManager,
-                aspectRatio: 1 / NowPlayingView.fullBleedArtworkMaxAspect
-            )
-        }
-        // 顶部柔化那张模糊封面同样提前备好，展开时顶上不会晚一拍才淡入。它不看背景选的是什么。
-        .task(id: topSofteningKey(song: song)) {
-            guard let song, topSofteningKey(song: song).isSceneActive else { return }
-            _ = await FullBleedTopSofteningImage.load(
-                song: song,
-                coverRevision: player.coverRevision,
-                sourceManager: sourceManager
-            )
-        }
-        // 柔光卡片封面底下那团光晕(一张 48 像素的小图)也提前备好,展开时和封面一起出现。
-        .task(id: cardGlowKey(song: song)) {
-            guard cardGlowKey(song: song).isSceneActive,
-                  let subject = ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision) else { return }
-            _ = await ArtworkCardGlowLoader.load(subject, sourceManager: sourceManager)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    /// 柔光样式、卡片封面(没选铺满)、不是 MV 时才用得上;有声书的书封不画光晕,播客单集照画。
-    private func cardGlowKey(song: Song?) -> ExtensionKey {
-        let isBook = song.map { SpokenWordStore.shared.isSpokenWord($0) && !SpokenWordStore.shared.isPodcast($0) && !PodcastPlaybackSong.isEpisode($0) } ?? true
-        let applies = NowPlayingArtworkCardLook(storedValue: cardLookRawValue) == .soft
-            && !usesFullBleedArtwork(song: song) && !player.isMusicVideoPlaybackActive && !isBook
-        let subject = applies ? ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision) : nil
-        return ExtensionKey(cacheKey: subject?.cacheKey, isSceneActive: subject != nil && scenePhase == .active)
-    }
-
-    /// 只有 iPhone 选了铺满封面、背景是封面取色时才用得上；电台的台标和 MV 不铺这一截，也不备。
-    /// 播客单集看播客那一页选的样式。
-    private func extensionKey(song: Song?, source: PlayerBackdropSource) -> ExtensionKey {
-        let applies = usesFullBleedArtwork(song: song) && middleSoftening && source == .coverAmbient
-        return ExtensionKey(
-            cacheKey: applies ? song.map {
-                FullBleedArtworkExtensionImages.cacheKey(song: $0, coverRevision: player.coverRevision, aspectRatio: 1 / NowPlayingView.fullBleedArtworkMaxAspect)
-            } : nil,
-            isSceneActive: applies && scenePhase == .active
-        )
-    }
-
-    private func topSofteningKey(song: Song?) -> ExtensionKey {
-        let applies = usesFullBleedArtwork(song: song) && fullBleedTopSoftening
-        return ExtensionKey(
-            cacheKey: applies ? song.map {
-                FullBleedTopSofteningImage.cacheKey(song: $0, coverRevision: player.coverRevision)
-            } : nil,
-            isSceneActive: applies && scenePhase == .active
-        )
-    }
-
-    private func usesFullBleedArtwork(song: Song?) -> Bool {
-        let isPodcast = song.map { PodcastPlaybackSong.isEpisode($0) || SpokenWordStore.shared.isPodcast($0) } ?? false
-        return UIDevice.current.userInterfaceIdiom == .phone
-            && PlayerAppearancePreferences.artworkStyle(
-                rawValue: isPodcast ? podcastArtworkStyleRawValue : artworkStyleRawValue
-            ) == .fullBleed
-            && !player.isMusicVideoPlaybackActive
-    }
-}
-#endif

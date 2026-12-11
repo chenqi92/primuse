@@ -115,6 +115,7 @@ extension AudioPlayerService {
 
                     self.runSpokenWordClockTick()
                     self.followABRepeatLoop()
+                    self.updateRepeatOneLoopFade()
                 }
                 if !transitionWasActive {
                     // Check if crossfade should start

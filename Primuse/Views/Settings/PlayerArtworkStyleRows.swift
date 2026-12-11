@@ -90,7 +90,8 @@ struct ArtworkCardSizeSlider: View {
     }
 }
 
-/// 播客、电台那一页的封面(台标)样式:卡片或铺满,各存各的键;音乐的在 `MusicArtworkStyleSections`。
+/// 播客、电台那一页的封面(台标)样式:卡片或铺满,各存各的键(没有全屏,见 `NowPlayingArtworkStyle.offered`);
+/// 音乐的在 `MusicArtworkStyleSections`。
 struct PlayerArtworkStyleSection: View {
     @AppStorage private var rawValue: String
     @AppStorage(PlayerAppearancePreferences.fullBleedTopSofteningKey)
@@ -102,13 +103,15 @@ struct PlayerArtworkStyleSection: View {
     /// 播客的单集封面和音乐封面是同一层,卡片的柔光 / 经典也一样能选;电台台标是另一套,不给。
     let offersCardLook: Bool
     let scaleKey: String
+    let page: NowPlayingArtworkStyle.Page
 
     init(
-        key: String, scaleKey: String, title: LocalizedStringKey, footer: LocalizedStringKey,
-        offersTopSoftening: Bool = false, offersCardLook: Bool = false
+        key: String, scaleKey: String, page: NowPlayingArtworkStyle.Page, title: LocalizedStringKey,
+        footer: LocalizedStringKey, offersTopSoftening: Bool = false, offersCardLook: Bool = false
     ) {
         _rawValue = AppStorage(wrappedValue: NowPlayingArtworkStyle.card.rawValue, key)
         self.scaleKey = scaleKey
+        self.page = page
         self.title = title
         self.footer = footer
         self.offersTopSoftening = offersTopSoftening
@@ -118,10 +121,10 @@ struct PlayerArtworkStyleSection: View {
     var body: some View {
         Section {
             Picker(selection: Binding(
-                get: { PlayerAppearancePreferences.artworkStyle(rawValue: rawValue) },
+                get: { NowPlayingArtworkStyle(storedValue: rawValue, on: page) },
                 set: { rawValue = $0.rawValue }
             )) {
-                ForEach(NowPlayingArtworkStyle.allCases, id: \.self) { style in
+                ForEach(NowPlayingArtworkStyle.offered(on: page), id: \.self) { style in
                     Text(LocalizedStringKey(style.titleKey)).tag(style)
                 }
             } label: {
@@ -129,7 +132,7 @@ struct PlayerArtworkStyleSection: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            if PlayerAppearancePreferences.artworkStyle(rawValue: rawValue) == .card {
+            if NowPlayingArtworkStyle(storedValue: rawValue, on: page) == .card {
                 ArtworkCardSizeSlider(key: scaleKey)
                 if offersCardLook {
                     ArtworkCardLookRows()
@@ -141,6 +144,97 @@ struct PlayerArtworkStyleSection: View {
         } header: {
             SettingsInfoHeader(title) {
                 Text(footer)
+            }
+        }
+    }
+}
+
+/// 音乐播放页封面那一面的样子:封面样式与封面下的歌词。
+/// 原来在「设置 › 播放器」,挪到这里和顶上的实时预览放在一起,改了立刻看得到。
+struct MusicArtworkStyleSections: View {
+    @AppStorage(PlayerAppearancePreferences.artworkStyleKey)
+    private var artworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
+    @AppStorage(PlayerAppearancePreferences.fullBleedTopSofteningKey)
+    private var fullBleedTopSoftening = PlayerAppearancePreferences.fullBleedTopSofteningByDefault
+    @AppStorage(PlayerAppearancePreferences.showsArtworkLyricsKey)
+    private var showsArtworkLyrics = PlayerAppearancePreferences.showsArtworkLyricsByDefault
+    @AppStorage(PlayerAppearancePreferences.artworkLyricsLinesKey)
+    private var artworkLyricsLinesRawValue = NowPlayingArtworkLyricsLines.one.rawValue
+    @AppStorage(PlayerAppearancePreferences.artworkLyricsFontScaleKey)
+    private var artworkLyricsFontScale = PlayerAppearancePreferences.artworkLyricsFontScaleByDefault
+    @Environment(AudioPlayerService.self) private var player
+
+    var body: some View {
+        Section {
+            Picker(selection: Binding(
+                get: { PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) },
+                set: { artworkStyleRawValue = $0.rawValue }
+            )) {
+                ForEach(NowPlayingArtworkStyle.offered(on: .music), id: \.self) { style in
+                    Text(LocalizedStringKey(style.titleKey)).tag(style)
+                }
+            } label: {
+                Text("player_artwork_style_title")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .settingsAnchor("appearance.playerArtworkStyle")
+            // 「封面播放」小组件跟着换卡片 / 铺满(全屏也按铺满), 立刻重新发布一次。
+            .onChange(of: artworkStyleRawValue) { player.updatePlaybackState() }
+            let style = PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue)
+            if style.bleeds {
+                FullBleedTopSofteningToggle(isOn: $fullBleedTopSoftening)
+                // 全屏的封面铺满整页,下沿没有渐隐与延伸那一截。
+                if style == .fullBleed {
+                    FullBleedMiddleSofteningToggle()
+                }
+            } else {
+                ArtworkCardSizeSlider(key: NowPlayingArtworkCardSize.musicKey)
+                ArtworkCardLookRows()
+            }
+            Toggle(isOn: $showsArtworkLyrics) {
+                SettingsInfoLabel("player_artwork_lyrics") {
+                    Text("player_artwork_lyrics_description")
+                }
+            }
+            .settingsAnchor("appearance.artworkLyrics")
+            if showsArtworkLyrics {
+                Picker(selection: Binding(
+                    get: { PlayerAppearancePreferences.artworkLyricsLines(rawValue: artworkLyricsLinesRawValue) },
+                    set: { artworkLyricsLinesRawValue = $0.rawValue }
+                )) {
+                    ForEach(NowPlayingArtworkLyricsLines.allCases, id: \.self) { lines in
+                        Text(LocalizedStringKey(lines.titleKey)).tag(lines)
+                    }
+                } label: {
+                    SettingsInfoLabel("player_artwork_lyrics_lines") {
+                        Text("player_artwork_lyrics_lines_description")
+                    }
+                }
+                // 和「歌词」设置里那把字号滑块同一种写法,只管封面下这几行。
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("player_artwork_lyrics_font_size")
+                        Spacer(minLength: 12)
+                        Text(verbatim: "\(Int((artworkLyricsFontScale * 100).rounded()))%")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Slider(
+                        value: $artworkLyricsFontScale,
+                        in: PlayerAppearancePreferences.artworkLyricsFontScaleRange,
+                        step: 0.05
+                    ) {
+                        Text("player_artwork_lyrics_font_size")
+                    }
+                }
+            }
+        } header: {
+            SettingsInfoHeader("player_artwork_style_title") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("player_artwork_style_footer")
+                    Text("player_artwork_style_full_screen_footer")
+                }
             }
         }
     }

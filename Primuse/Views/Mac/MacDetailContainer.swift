@@ -49,6 +49,16 @@ struct MacDetailContainer: View {
                         .navigationBarBackButtonHidden(true)
                         .pmPageEnter()
                 }
+                .navigationDestination(for: MacArtistAllSongsDestination.self) { destination in
+                    ArtistAllSongsView(
+                        artist: destination.artist,
+                        initialLocationID: destination.initialLocationID,
+                        onMacInlineBack: popDetail
+                    )
+                    .macLibraryPage(.artistDetail)
+                    .navigationBarBackButtonHidden(true)
+                    .pmPageEnter()
+                }
                 .navigationDestination(for: Playlist.self) { playlist in
                     PlaylistDetailView(playlist: playlist, onMacInlineBack: popDetail)
                         .macLibraryPage(.playlistDetail)
@@ -56,7 +66,7 @@ struct MacDetailContainer: View {
                         .pmPageEnter()
                 }
                 .navigationDestination(for: MacSearchCollectionDestination.self) { destination in
-                    SearchCollectionDetailView(result: destination.result, onMacInlineBack: popDetail)
+                    SearchCollectionDestinationView(result: destination.result, onMacInlineBack: popDetail)
                         .macLibraryPage(.searchCollection)
                         .navigationBarBackButtonHidden(true)
                         .pmPageEnter()
@@ -136,6 +146,12 @@ struct MacDetailContainer: View {
                 return
             }
             pushArtist(artist)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseDetailOpenArtistAllSongs)) { note in
+            guard let destination = note.object as? MacArtistAllSongsDestination else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { path.append(destination) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseDetailOpenPlaylist)) { note in
             var transaction = Transaction()
@@ -357,6 +373,12 @@ private struct MacSourceDetailView: View {
 /// 详情栈里的一本有声书。单独一个类型, 免得和别处以 String 压栈的目的地撞上。
 struct MacSpokenWordBookDestination: Hashable {
     let bookID: String
+}
+
+/// 详情栈里的艺人「全部歌曲」页。压进 `NavigationPath` 才能在其中点击专辑/艺人后正常入栈并返回。
+struct MacArtistAllSongsDestination: Hashable {
+    let artist: Artist
+    let initialLocationID: String?
 }
 
 /// 搜索结果里点进去的歌单 / 文件夹。压进 path 才能被返回键和「接着搜」退掉;

@@ -2,7 +2,7 @@ import SwiftUI
 import PrimuseKit
 
 struct PlaylistListView: View {
-    @Environment(MusicLibrary.self) private var library
+    @Environment(MusicLibrary.self) var library
     @Environment(\.libraryStackRegistersCollectionDetails) private var stackRegistersDetails
     @Environment(AudioPlayerService.self) private var player
     @Environment(SourceManager.self) private var sourceManager
@@ -28,8 +28,8 @@ struct PlaylistListView: View {
     @State private var showNoScraperSourceAlert = false
     /// 歌单批量管理态。普通态和管理态用两个独立的列表 —— 在同一个 List 上
     /// 混 NavigationLink 与 selection，点一下到底是进歌单还是勾选会变得不确定。
-    @State private var isManagingPlaylists = false
-    @State private var isOrderingPlaylists = false
+    @State var isManagingPlaylists = false
+    @State var isOrderingPlaylists = false
     @State private var playlistOrderDraft: [String] = []
     @State private var initialPlaylistOrder: [String] = []
     @AppStorage(PlaylistGrouping.storageKey) private var groupingRawValue = ""
@@ -50,6 +50,7 @@ struct PlaylistListView: View {
     @State private var serverMediaShareTarget: ServerMediaShareTarget?
     @State private var shareTargets = PlaylistShareTargets()
     @AppStorage(LibraryPinStorage.defaultsKey) private var favoritesRawValue = ""
+    @AppStorage(DislikedSongsPlaylistPolicy.showsInPlaylistListKey) var showsDislikedPlaylist = DislikedSongsPlaylistPolicy.showsInPlaylistListByDefault
     @AppStorage(PlaylistListOrder.storageKey) private var listOrderRawValue = PlaylistListOrder.custom.rawValue
     /// 顶栏排序菜单绑定到稳定 `@State` 存储，避免闭包 `Binding` 在 iOS 18 导航栏反复失效触发主线程卡死。
     @State private var listOrder: PlaylistListOrder = .resolved(
@@ -82,7 +83,7 @@ struct PlaylistListView: View {
         let localSourceIDs = SourceManager.localDeviceSourceIDs(in: sourcesStore.sources)
         var matched = Set<String>()
         // 模型不在内存里时歌在主线程外从曲库目录分段取;答不了的照样列出来,不当成没有离线的歌(6c 单元 4 U9b)。
-        for playlist in playlists {
+        for playlist in playlists + dislikedPlaylistsForOfflineProbe {
             let songs = await PlaylistListCatalog.offlineProbeSongs(playlist: playlist, library: library)
             if await PlaylistListCatalog.mayPlayOffline(songs, sourceManager: sourceManager, localSourceIDs: localSourceIDs) {
                 matched.insert(playlist.id)
@@ -99,7 +100,7 @@ struct PlaylistListView: View {
         offlinePlaylistIDs = matched
     }
 
-    private func playlistHasOfflineSongs(_ playlist: Playlist) -> Bool {
+    func playlistHasOfflineSongs(_ playlist: Playlist) -> Bool {
         guard effectiveOfflineOnly, let ids = offlinePlaylistIDs else { return true }
         return ids.contains(playlist.id)
     }
@@ -130,7 +131,7 @@ struct PlaylistListView: View {
     }
     private var findQuery: LibraryFindPolicy.Query? { LibraryFindPolicy.query(findText) }
 
-    private func shown<Item>(_ items: [Item], name: (Item) -> String) -> [Item] {
+    func shown<Item>(_ items: [Item], name: (Item) -> String) -> [Item] {
         guard let query = findQuery else { return items }
         return items.filter { LibraryFindPolicy.matches(query, fields: [name($0)]) }
     }
@@ -349,6 +350,7 @@ struct PlaylistListView: View {
 
     @ViewBuilder
     private func playlistSections(_ sections: PageSections) -> some View {
+        dislikedPlaylistSection
         ForEach(sections.groups) { section in
             Section {
                 if visibleExpandedGroupID == section.id {
@@ -566,7 +568,7 @@ struct PlaylistListView: View {
     @ViewBuilder
     private var iosBody: some View {
         Group {
-            if playlists.isEmpty && smartPlaylists.isEmpty && grouping.groups.isEmpty {
+            if playlists.isEmpty && smartPlaylists.isEmpty && grouping.groups.isEmpty && listedDislikedPlaylist == nil {
                 EmptyStateView(
                     titleKey: "no_playlists",
                     descriptionKey: "no_playlists_desc",
@@ -635,6 +637,7 @@ struct PlaylistListView: View {
             }
         }
         .navigationBarBackButtonHidden(isOrderingPlaylists)
+        .transformPreference(SongBatchSelectionActivePreferenceKey.self) { $0 = $0 || isOrderingPlaylists || isManagingPlaylists }
         // 极简模式根页没有导航栏：歌单数与上面两颗键排成页头。
         .minimalPageHeader {
             HStack(spacing: 4) {
@@ -642,8 +645,7 @@ struct PlaylistListView: View {
                 Spacer(minLength: 8)
                 if isOrderingPlaylists {
                     Button("cancel") { finishPlaylistOrder(save: false) }
-                    Button("done") { finishPlaylistOrder(save: true) }
-                        .fontWeight(.semibold)
+                    Button("done") { finishPlaylistOrder(save: true) }.fontWeight(.semibold)
                 } else if isManagingPlaylists {
                     Button {
                         isManagingPlaylists = false
@@ -860,7 +862,7 @@ struct PlaylistListView: View {
         #endif
     }
 
-    private func playlistRow(_ playlist: Playlist, usesZoomSource: Bool = false) -> some View {
+    func playlistRow(_ playlist: Playlist, usesZoomSource: Bool = false) -> some View {
         let summary = library.songSummary(forPlaylist: playlist.id)
         return HStack(spacing: 12) {
             PlaylistArtworkView(playlist: playlist, size: 48, cornerRadius: 8)
@@ -1008,18 +1010,19 @@ struct PlaylistListView: View {
             VStack(alignment: .leading, spacing: 18) {
                 macPlaylistsHeader
 
-                if playlists.isEmpty && smartPlaylists.isEmpty && grouping.groups.isEmpty {
+                if playlists.isEmpty && smartPlaylists.isEmpty && grouping.groups.isEmpty && listedDislikedPlaylist == nil {
                     ContentUnavailableView(
                         "no_playlists",
                         systemImage: "music.note.list",
                         description: Text("no_playlists_desc")
                     )
                     .frame(maxWidth: .infinity, minHeight: 320)
-                } else if findQuery != nil && sections.isEmpty {
+                } else if findQuery != nil && sections.isEmpty && listedDislikedPlaylist == nil {
                     ContentUnavailableView.search(text: findText)
                         .frame(maxWidth: .infinity, minHeight: 320)
                 } else {
                     playlistOverview
+                    macDislikedPlaylistCard
                     macGroupedPlaylists(sections.groups)
 
                     if !sections.ungroupedAISmartPlaylists.isEmpty {
@@ -1134,7 +1137,7 @@ struct PlaylistListView: View {
 
     /// 窄窗口保持单列；正文变宽后自动增加列数，避免列表固定在左侧而让右侧闲置。
     /// 380pt 仍足以容纳封面、两行信息和尾部操作，同时在常见宽屏下形成 2–3 列。
-    private var macPlaylistGridColumns: [GridItem] {
+    var macPlaylistGridColumns: [GridItem] {
         [GridItem(.adaptive(minimum: 380), spacing: 12, alignment: .top)]
     }
 
@@ -1356,7 +1359,7 @@ struct PlaylistListView: View {
         return songs + LibraryCountText.rules(smart.ruleCount)
     }
 
-    private func playlistCard(_ playlist: Playlist) -> some View {
+    func playlistCard(_ playlist: Playlist) -> some View {
         let count = library.songCount(forPlaylist: playlist.id)
         return HStack(spacing: 14) {
             PlaylistArtworkView(playlist: playlist, size: 58, cornerRadius: 8)
@@ -1446,7 +1449,7 @@ struct PlaylistListView: View {
 
     /// 长按 / 右键里的「同步歌单」: 直接带上这一个歌单, 面板里只剩选服务器和去向。
     @ViewBuilder
-    private func copyToServerButton(for playlist: Playlist) -> some View {
+    func copyToServerButton(for playlist: Playlist) -> some View {
         if ServerPlaylistCopyService.hasTarget(for: playlist.id, sourcesStore: sourcesStore) {
             Button {
                 copyToServerPlaylist = playlist
@@ -1459,7 +1462,7 @@ struct PlaylistListView: View {
 
     @ViewBuilder
     private func playlistRemovalButtons(for playlist: Playlist) -> some View {
-        if playlist.id != MusicLibrary.likedSongsPlaylistID {
+        if !MusicLibrary.isSystemPlaylist(playlist.id) {
             Divider()
             Button(role: .destructive) {
                 pendingRemoval = PlaylistRemovalRequest(playlists: [playlist])
@@ -1491,7 +1494,7 @@ struct PlaylistListView: View {
         } label: {
             Label(
                 isCollected ? "library_favorite_unlike" : "library_favorite_like",
-                systemImage: isCollected ? "heart.slash" : "heart"
+                systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: isCollected)
             )
         }
     }
@@ -1503,7 +1506,7 @@ struct PlaylistListView: View {
         newPlaylistName = ""
     }
 
-    private func playPlaylist(_ playlist: Playlist, shuffled: Bool = false) {
+    func playPlaylist(_ playlist: Playlist, shuffled: Bool = false) {
         guard player.playPlaylistMembers(playlist.id, in: library, shuffled: shuffled) else { return }
         SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: shuffled)
     }
@@ -1760,62 +1763,5 @@ private struct PlaylistRenameAlert: ViewModifier {
 extension View {
     func playlistRenameAlert(_ playlist: Binding<Playlist?>) -> some View {
         modifier(PlaylistRenameAlert(playlist: playlist))
-    }
-}
-
-struct PlaylistRemovalRequest {
-    let playlistIDs: Set<String>
-    let smartPlaylistIDs: Set<String>
-    let localCount: Int
-    let mirrorCount: Int
-
-    init(playlists: [Playlist] = [], smartPlaylistIDs: Set<String> = []) {
-        let ids = Set(playlists.map(\.id)).subtracting([MusicLibrary.likedSongsPlaylistID])
-        self.playlistIDs = ids
-        self.smartPlaylistIDs = smartPlaylistIDs
-        self.mirrorCount = ids.filter(MirrorPlaylistIdentity.isMirrorPlaylist).count
-        self.localCount = ids.count - mirrorCount + smartPlaylistIDs.count
-    }
-
-    var message: String {
-        var parts: [String] = []
-        if localCount > 0 {
-            parts.append(String(format: String(localized: "playlist_delete_local_confirm_format"), localCount))
-        }
-        if mirrorCount > 0 {
-            parts.append(String(format: String(localized: "playlist_delete_mirror_confirm_format"), mirrorCount))
-        }
-        return parts.joined(separator: "\n\n")
-    }
-}
-
-private struct PlaylistRemovalAlert: ViewModifier {
-    @Binding var request: PlaylistRemovalRequest?
-    @Environment(MusicLibrary.self) private var library
-    let onRemoved: (PlaylistRemovalRequest) -> Void
-
-    func body(content: Content) -> some View {
-        content.alert("delete_playlist", isPresented: Binding(
-            get: { request != nil },
-            set: { if !$0 { request = nil } }
-        ), presenting: request) { removal in
-            Button("cancel", role: .cancel) {}
-            Button("delete", role: .destructive) {
-                library.removePlaylistsFromLibrary(ids: removal.playlistIDs)
-                for id in removal.smartPlaylistIDs { library.deleteSmartPlaylist(id: id) }
-                onRemoved(removal)
-            }
-        } message: { removal in
-            Text(verbatim: removal.message)
-        }
-    }
-}
-
-extension View {
-    func playlistRemovalAlert(
-        _ request: Binding<PlaylistRemovalRequest?>,
-        onRemoved: @escaping (PlaylistRemovalRequest) -> Void = { _ in }
-    ) -> some View {
-        modifier(PlaylistRemovalAlert(request: request, onRemoved: onRemoved))
     }
 }

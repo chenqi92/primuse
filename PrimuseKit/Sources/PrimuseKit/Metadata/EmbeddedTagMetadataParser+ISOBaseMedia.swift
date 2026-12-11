@@ -1,9 +1,33 @@
 import Foundation
 
-// MP4 / ISO base media (`moov` > `udta`/`meta` > `ilst`) comment, mood, language, composer and BPM items.
+// MP4 / ISO base media (`moov` > `udta`/`meta` > `ilst`) comment, mood, language, composer, BPM and album version items.
 extension EmbeddedTagMetadataParser {
     static func parseISOBaseMediaTags(head: Data, tail: Data?) -> EmbeddedTagMetadata? {
         var out = EmbeddedTagMetadata()
+        forEachISOItem(head: head, tail: tail) { item, slice, keys in
+            applyISOItem(type: item.type, payload: item.payload, in: slice, keys: keys, to: &out)
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    /// 有声书的简介：`ldes`（长简介）优先，其次 `desc`。只给简介用，不并进 `comment`：
+    /// 写标签后按注释核对，把它们也算成注释会让「清空注释」核对不过。
+    public static func isoBookDescription(head: Data, tail: Data? = nil) -> String? {
+        var long: String?, short: String?
+        forEachISOItem(head: head, tail: tail) { item, slice, _ in
+            switch item.type {
+            case 0x6C646573: long = long ?? isoItemTexts(in: slice, range: item.payload).first
+            case 0x64657363: short = short ?? isoItemTexts(in: slice, range: item.payload).first
+            default: break
+            }
+        }
+        return long ?? short
+    }
+
+    private static func forEachISOItem(
+        head: Data, tail: Data?,
+        _ body: (_ item: (type: UInt32, payload: Range<Int>), _ slice: Data, _ keys: [UInt32: String]) -> Void
+    ) {
         let slices = [head, tail].compactMap { $0 }.filter { !$0.isEmpty }
         for slice in slices {
             for moov in isoMoovRanges(in: slice) {
@@ -18,14 +42,11 @@ extension EmbeddedTagMetadataParser {
                     let children = isoBoxes(in: slice, range: (meta.lowerBound + 4)..<meta.upperBound)
                     let keys = children.first { $0.type == 0x6B657973 }.map { isoKeys(in: slice, range: $0.payload) } ?? [:]
                     for list in children where list.type == 0x696C7374 {
-                        for item in isoBoxes(in: slice, range: list.payload) {
-                            applyISOItem(type: item.type, payload: item.payload, in: slice, keys: keys, to: &out)
-                        }
+                        for item in isoBoxes(in: slice, range: list.payload) { body(item, slice, keys) }
                     }
                 }
             }
         }
-        return out.isEmpty ? nil : out
     }
 
     private static func applyISOItem(type: UInt32, payload: Range<Int>, in data: Data, keys: [UInt32: String], to out: inout EmbeddedTagMetadata) {
@@ -57,12 +78,20 @@ extension EmbeddedTagMetadataParser {
     private static func applyKeyedISOTexts(name: String, texts: [String], to out: inout EmbeddedTagMetadata) {
         guard !texts.isEmpty, !isIgnoredCommentDescriptor(name) else { return }
         switch normalizedKey(name) {
+        case "FEATURING", "PERSONNEL":
+            for text in texts {
+                if let credit = TrackArtistCredit(tag: normalizedKey(name), value: text), !out.artistCredits.contains(credit) {
+                    out.artistCredits.append(credit)
+                }
+            }
         case "MOOD": out.mood = out.mood ?? texts.joined(separator: "; ")
         case "LANGUAGE": out.language = out.language ?? texts.joined(separator: "; ")
         case "COMPOSER": out.composer = out.composer ?? texts.joined(separator: "; ")
         case "COMMENT", "DESCRIPTION":
             if let c = cleanComment(texts[0]) { out.comment = out.comment ?? c }
         case "BPM", "TEMPO": out.bpm = out.bpm ?? parsedBPM(texts[0])
+        case let key where AlbumVersionPolicy.tagKeys.contains(key):
+            out.albumVersion = out.albumVersion ?? AlbumVersionPolicy.normalized(texts[0])
         default: break
         }
     }

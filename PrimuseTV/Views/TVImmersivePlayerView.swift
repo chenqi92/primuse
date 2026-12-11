@@ -205,9 +205,8 @@ struct TVImmersivePlayerView: View {
     @State private var discPosition = ImmersiveDiscPosition()
     @State private var discFace: CGImage?
     @State private var gallerySongs: [TVSong] = []
-    /// 封面流(#191)两侧：队列里刚放过的与接下来的几首；画的时候再转成界面值。
     @State private var flowNeighbors = AlbumFlowNeighbors()
-    /// 封面流的浏览：遥控器左右只是浏览，按确认键播放停住的那张，三秒不动回到正在播的这张。
+    @AppStorage(AlbumFlowStyle.storageKey) private var flowStyle = AlbumFlowStyle.defaultValue
     @State private var flowBrowser = ImmersiveAlbumFlowBrowser(browseHint: .select)
     /// 省电档（`ImmersiveIdlePowerPolicy`）。
     @State private var isLowPower = false
@@ -731,43 +730,32 @@ struct TVImmersivePlayerView: View {
             flowBeforeCount: flowNeighbors.before.count,
             flowAfterCount: flowNeighbors.after.count,
             flowArtwork: { offset, side in
-                // 0 是正在播的这张(垫在成品卡片底下的静态那份)，其余是唱片架上两侧的歌。
-                let source = offset == 0
-                    ? store.library.song(id: np.songID)
-                    : flowNeighbors.song(at: offset)
-                guard let source else {
-                    return AnyView(ImmersiveArtworkFallback(palette: artworkPalette))
-                }
+                let source = offset == 0 ? store.library.song(id: np.songID) : flowNeighbors.song(at: offset)
+                guard let source else { return AnyView(ImmersiveArtworkFallback(palette: artworkPalette)) }
                 let song = store.songs.mapper.map(source)
                 let album = store.album(song.albumID)
                 let colors = store.artworkColors(forSongID: song.id)
                 return AnyView(
                     TVArtworkView(
-                        coverKey: song.albumID,
-                        artist: song.artist,
-                        album: album?.title ?? "",
-                        songID: song.id,
-                        coverRef: song.coverRef,
+                        coverKey: song.albumID, artist: song.artist, album: album?.title ?? "",
+                        songID: song.id, coverRef: song.coverRef,
                         tint: colors?.primary ?? album?.tint ?? np.tint,
                         tint2: colors?.secondary ?? album?.tint2 ?? np.tint2,
-                        glyph: album?.glyph ?? "music.note",
-                        size: side,
-                        radius: 0
+                        glyph: album?.glyph ?? "music.note", size: side, radius: 0
                     )
                     .frame(width: side, height: side)
                 )
             },
             flowItemID: { flowNeighbors.itemID(at: $0) },
             flowCardInfo: { offset in
-                let source = offset == 0 ? store.library.song(id: np.songID) : flowNeighbors.song(at: offset)
-                guard let source else { return nil }
-                // 书脊用这首封面的取色（封面读出来时记下的）；还没读出来就先用专辑的颜色。
-                let tint: Color? = if let colors = store.artworkColors(forSongID: source.id) {
-                    colors.primary
-                } else {
-                    source.albumID.flatMap { store.album($0)?.tint }
+                guard let source = offset == 0 ? store.library.song(id: np.songID) : flowNeighbors.song(at: offset) else {
+                    return nil
                 }
-                return ImmersiveAlbumFlowCardInfo(title: source.title, tint: tint)
+                let tint = store.artworkColors(forSongID: source.id)?.primary
+                    ?? source.albumID.flatMap { store.album($0)?.tint }
+                return ImmersiveAlbumFlowCardInfo(
+                    title: source.title, tint: tint, coverKey: source.coverArtFileName ?? source.albumID ?? source.albumTitle
+                )
             },
             flowCardSubtitle: { offset in
                 guard let source = flowNeighbors.song(at: offset) else { return "" }
@@ -779,6 +767,7 @@ struct TVImmersivePlayerView: View {
             flowShift: flowBrowser.position,
             flowSettle: flowBrowser.settle,
             flowHint: flowBrowser.hint,
+            flowStyle: flowStyle,
             // 选择器几乎整屏盖住舞台:停下背后的整套动画,选择器里的预览和焦点动画才不掉帧。
             isRenderingActive: presentationActivity.isRenderingActive && !showsModePicker,
             reduceMotion: reduceMotion,
@@ -997,9 +986,14 @@ struct TVImmersivePlayerView: View {
             if presentationEffect.scene == .vinylDeck {
                 controlButton(.discPosition, icon: discStyle.symbol,
                               accessibilityLabel: PMString("immersive_disc_settings"), surface: surface, diameter: 60) {
-                    chromeTask?.cancel()
-                    idleTask?.cancel()
-                    showsDiscPosition = true
+                    chromeTask?.cancel(); idleTask?.cancel(); showsDiscPosition = true
+                }
+            } else if presentationEffect == .albumFlow {
+                controlButton(.discPosition, icon: flowStyle.symbol,
+                              accessibilityLabel: PMString("immersive_flow_style_menu"), surface: surface, diameter: 60) {
+                    flowStyle = flowStyle.advanced()
+                    flowBrowser.announceStyle(flowStyle)
+                    scheduleChromeHide()
                 }
             }
             controlButton(
@@ -1207,7 +1201,7 @@ struct TVImmersivePlayerView: View {
         return ImmersiveStageTrack(
             title: title.isEmpty ? ImmersiveDemoContent.title : title,
             artist: meaningful(np.artist, fallback: ""),
-            album: meaningful(np.album, fallback: ""),
+            album: meaningful(np.albumDisplayTitle, fallback: ""),
             format: Self.formatLine(np, store: store),
             isPlaying: store.isPlaying,
             progress: 0,
@@ -1216,27 +1210,23 @@ struct TVImmersivePlayerView: View {
             elapsed: 0,
             duration: store.duration,
             source: "Primuse TV",
-            queueSummary: PMString("ext.tv.songsCount", store.queueUpNextIDs.count + 1)
+            queueSummary: PMString("ext.tv.songsCount", store.queueUpNextIDs.count + 1), songID: store.currentSongID
         )
     }
 
-    /// 封面流两侧随播放队列走。别的效果用不上，不取。
     private func refreshFlowNeighbors() {
         let updated = presentationEffect == .albumFlow
             ? store.albumFlowNeighbors(perSide: AlbumFlowLayoutPolicy.maximumNeighborsPerSide)
             : AlbumFlowNeighbors()
         guard updated != flowNeighbors else { return }
         flowNeighbors = updated
-        // 换歌、调序落地：浏览中的那张按身份接住，正在播的这张换了就回到它，画面不跳。
         flowBrowser.reconcile(with: updated)
     }
 
-    /// 按确认键播放浏览中的那张：直接跳到它在队列里的位置；换歌落地时它就成了正在播的这张。
     private func playBrowsedAlbumFlowCard() {
         guard let offset = flowBrowser.commitBrowsedCard() else { return }
         guard let index = flowNeighbors.queueIndex(at: offset), store.playQueueEntry(at: index) else {
-            flowBrowser.returnToPlaying()
-            return
+            flowBrowser.returnToPlaying(); return
         }
         refreshFlowNeighbors()
     }

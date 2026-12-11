@@ -59,7 +59,7 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         for (index, line) in lines.enumerated() {
             player.currentTime = max(0, Double(index) * 0.5 - lead + 0.01)
             XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, line)
-            XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyArtist] as? String, "纸船夜航 · 窗边乐队")
+            XCTAssertEqual((center.nowPlayingInfo?[MPMediaItemPropertyArtist] as? String)?.replacingOccurrences(of: CarTitleLyricsPresentationPolicy.lineChangeMarker, with: ""), "纸船夜航 · 窗边乐队")
             XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyExternalContentIdentifier] as? String, song.id)
             XCTAssertTrue(center.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork === artwork)
             XCTAssertFalse(player.pendingLockScreenLyricsPublish)
@@ -168,11 +168,11 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         func waitFor(_ title: String, _ artist: String) async throws {
             for _ in 0..<100 {
                 let value = player.lockScreenLyricsPresentation()
-                if value.title == title, value.artist == artist { return }
+                if value.title == title, value.artist.replacingOccurrences(of: CarTitleLyricsPresentationPolicy.lineChangeMarker, with: "") == artist { return }
                 try await Task.sleep(for: .milliseconds(20))
             }
             XCTAssertEqual(player.lockScreenLyricsPresentation().title, title)
-            XCTAssertEqual(player.lockScreenLyricsPresentation().artist, artist)
+            XCTAssertEqual(player.lockScreenLyricsPresentation().artist.replacingOccurrences(of: CarTitleLyricsPresentationPolicy.lineChangeMarker, with: ""), artist)
         }
         settings.configuration.lyricsPosition = .subtitle
         player.currentSong = song

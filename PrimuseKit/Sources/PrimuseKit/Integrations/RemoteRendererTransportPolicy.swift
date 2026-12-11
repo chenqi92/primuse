@@ -512,7 +512,7 @@ public enum DLNADIDLLiteBuilder {
             .replacingOccurrences(of: "&amp;", with: "&")
     }
 
-    /// 从 SOAP/XML 中提取指定标签内容（兼容带属性或带命名空间前缀的标签，如 `<u:Sink>` / `<dc:title>`）。
+    /// 从 SOAP/XML 中提取指定标签内容（兼容带属性、带命名空间前缀或外层 CDATA 的标签，如 `<u:Sink>` / `<dc:title>`）。
     public static func extractTag(_ tag: String, from xml: String) -> String? {
         if let value = extractTagDirectly(tag, from: xml) {
             return value
@@ -522,32 +522,72 @@ public enum DLNADIDLLiteBuilder {
         return extractTagDirectly(tag, from: decoded)
     }
 
-    private static func extractTagDirectly(_ tag: String, from xml: String) -> String? {
-        guard let open = openTagRange(tag, in: xml) else { return nil }
-        guard let close = closeTagRange(tag, in: xml, from: open.upperBound) else { return nil }
-        let raw = String(xml[open.upperBound..<close.lowerBound])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return xmlUnescape(raw)
+    /// 区分「标签不存在（nil）」「空标签或自闭合标签（""）」与「非空内容」。
+    public static func extractTagPreservingSelfClosingEmpty(_ tag: String, from xml: String) -> String? {
+        if let value = extractTagDirectly(tag, from: xml, allowSelfClosingEmpty: true) {
+            return value
+        }
+        let decoded = xmlUnescape(xml)
+        guard decoded != xml else { return nil }
+        return extractTagDirectly(tag, from: decoded, allowSelfClosingEmpty: true)
     }
 
-    private static func openTagRange(_ tag: String, in xml: String) -> Range<String.Index>? {
+    private static func extractTagDirectly(
+        _ tag: String,
+        from xml: String,
+        allowSelfClosingEmpty: Bool = false
+    ) -> String? {
+        switch openTagMatch(tag, in: xml) {
+        case .none:
+            return nil
+        case .selfClosing:
+            return allowSelfClosingEmpty ? "" : nil
+        case .paired(let open):
+            guard let close = closeTagRange(tag, in: xml, from: open.upperBound) else { return nil }
+            let raw = String(xml[open.upperBound..<close.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let cdata = unwrapOuterCDATA(raw) {
+                return cdata.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return xmlUnescape(raw)
+        }
+    }
+
+    private static func unwrapOuterCDATA(_ raw: String) -> String? {
+        guard raw.hasPrefix("<![CDATA["), raw.hasSuffix("]]>") else { return nil }
+        let start = raw.index(raw.startIndex, offsetBy: 9)
+        let end = raw.index(raw.endIndex, offsetBy: -3)
+        guard start <= end else { return nil }
+        let inner = String(raw[start..<end])
+        guard !inner.contains("]]>") else { return nil }
+        return inner
+    }
+
+    private enum OpenTagMatch {
+        case none
+        case selfClosing
+        case paired(Range<String.Index>)
+    }
+
+    private static func openTagMatch(_ tag: String, in xml: String) -> OpenTagMatch {
         var cursor = xml.startIndex
         while let lt = xml[cursor...].firstIndex(of: "<") {
             let afterLT = xml.index(after: lt)
-            guard afterLT < xml.endIndex else { return nil }
-            guard let gt = xml[afterLT...].firstIndex(of: ">") else { return nil }
+            guard afterLT < xml.endIndex else { return .none }
+            guard let gt = xml[afterLT...].firstIndex(of: ">") else { return .none }
             let token = xml[afterLT..<gt]
             if !token.hasPrefix("/"), !token.hasPrefix("?"), !token.hasPrefix("!") {
                 let rawName = token.prefix { !$0.isWhitespace && $0 != "/" }
                 let localName = rawName.split(separator: ":").last.map(String.init) ?? String(rawName)
                 if String(rawName) == tag || localName == tag {
-                    if token.hasSuffix("/") { return nil }
-                    return lt..<xml.index(after: gt)
+                    let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.hasSuffix("/") { return .selfClosing }
+                    return .paired(lt..<xml.index(after: gt))
                 }
             }
             cursor = xml.index(after: gt)
         }
-        return nil
+        return .none
     }
 
     private static func closeTagRange(

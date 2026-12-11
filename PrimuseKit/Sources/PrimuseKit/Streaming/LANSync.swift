@@ -38,6 +38,7 @@ public enum AppleTVTransferFailure: Error, Sendable, Equatable, LocalizedError {
     /// 那边可以自己扫描音乐源。
     case libraryTooLarge(songCount: Int)
     case cloudConflict
+    case cloudQuotaExceeded
     case cloudUploadFailed(detail: String)
     case cloudSchemaNotDeployed(gap: CloudSchemaDeploymentPolicy.Gap)
     case sourceDataUnavailable(detail: String)
@@ -63,6 +64,7 @@ public enum AppleTVTransferFailure: Error, Sendable, Equatable, LocalizedError {
         case .snapshotPreparationFailed: return "TV-SNAPSHOT-PREPARE"
         case .libraryTooLarge: return "TV-LIBRARY-TOO-LARGE"
         case .cloudConflict: return "TV-ICLOUD-CONFLICT"
+        case .cloudQuotaExceeded: return "TV-ICLOUD-QUOTA"
         case .cloudUploadFailed: return "TV-ICLOUD-UPLOAD"
         case .cloudSchemaNotDeployed: return "TV-ICLOUD-SCHEMA"
         case .sourceDataUnavailable: return "TV-SOURCES-READ"
@@ -93,6 +95,8 @@ public enum AppleTVTransferFailure: Error, Sendable, Equatable, LocalizedError {
             return PMString("send_to_tv_error_library_too_large", songCount)
         case .cloudConflict:
             return PMString("send_to_tv_error_cloud_conflict")
+        case .cloudQuotaExceeded:
+            return PMString("send_to_tv_error_cloud_quota")
         case .cloudUploadFailed(let detail):
             return PMString("send_to_tv_error_cloud_upload", detail)
         case .cloudSchemaNotDeployed(let gap):
@@ -154,13 +158,21 @@ public struct LANSyncPayload: Codable, Sendable {
     /// 用它们判断快照有没有变、比本机上一次局域网直传是不是更新, 不必每次启动都重装。
     public var cloudChangeTag: String?
     public var cloudModifiedAt: Date?
+    /// `credential-snapshot` 记录自己的 changeTag 与修改时刻:手机只推了新令牌或轮换了 refresh_token 时,
+    /// `library-snapshot` 不会变,Apple TV 靠它单独核对凭据包有没有更新、以及是否比扫码直传更新。
+    public var cloudCredentialsChangeTag: String?
+    public var cloudCredentialsModifiedAt: Date?
+    /// 扫码直传只选了「曲库」而没选「音乐源和登录信息」时置为 `true`:新版 Apple TV 据此只更新曲库与歌词,
+    /// 不改本机 `sources.json`,未在电视上添加的源的歌曲直接略过;旧版 TV 忽略此键,照常合并随附的 `sourcesGz`。
+    public var keepsExistingSources: Bool?
     /// 扫码直传随音乐源一起带的设置,只发给二维码声明能收设置的 Apple TV
     /// (`LANPairLink.supportsSettingsTransfer`);CloudKit 快照不带。旧版 TV 解码时忽略这个键。
     public var settings: LANSettingsBundle?
 
     public init(version: Int = 2, libraryGz: Data? = nil, sourcesGz: Data? = nil,
                 radioStationsGz: Data? = nil, lyricsGz: Data? = nil,
-                credentials: CredentialBundle? = nil, settings: LANSettingsBundle? = nil) {
+                credentials: CredentialBundle? = nil, settings: LANSettingsBundle? = nil,
+                keepsExistingSources: Bool? = nil) {
         self.version = version
         self.libraryGz = libraryGz
         self.sourcesGz = sourcesGz
@@ -168,6 +180,7 @@ public struct LANSyncPayload: Codable, Sendable {
         self.lyricsGz = lyricsGz
         self.credentials = credentials
         self.settings = settings
+        self.keepsExistingSources = keepsExistingSources
     }
 
     public func jsonData() throws -> Data { try JSONEncoder().encode(self) }
@@ -325,20 +338,28 @@ public struct LANFinishRequest: Codable, Sendable, Equatable {
     public var scanSources: Bool
     /// 跳过的曲库有多少首,只用于日志。
     public var skippedLibrarySongCount: Int?
+    /// 只勾选了「设置」(未勾选「音乐源和登录信息」)时,设置随收尾段单独带给 `v >= 5` 的 Apple TV。
+    public var settings: LANSettingsBundle?
 
-    public init(scanSources: Bool = false, skippedLibrarySongCount: Int? = nil) {
+    public init(
+        scanSources: Bool = false,
+        skippedLibrarySongCount: Int? = nil,
+        settings: LANSettingsBundle? = nil
+    ) {
         self.scanSources = scanSources
         self.skippedLibrarySongCount = skippedLibrarySongCount
+        self.settings = settings
     }
 
     private enum CodingKeys: String, CodingKey {
-        case scanSources, skippedLibrarySongCount
+        case scanSources, skippedLibrarySongCount, settings
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         scanSources = try c.decodeIfPresent(Bool.self, forKey: .scanSources) ?? false
         skippedLibrarySongCount = try c.decodeIfPresent(Int.self, forKey: .skippedLibrarySongCount)
+        settings = try c.decodeIfPresent(LANSettingsBundle.self, forKey: .settings)
     }
 
     public func jsonData() throws -> Data { try JSONEncoder().encode(self) }
@@ -346,6 +367,64 @@ public struct LANFinishRequest: Codable, Sendable, Equatable {
     /// 读不懂的请求体按普通收尾处理:收尾本身不该因为附带的请求失败。
     public static func decode(_ data: Data) -> LANFinishRequest {
         (try? JSONDecoder().decode(LANFinishRequest.self, from: data)) ?? LANFinishRequest()
+    }
+}
+
+/// 手机扫码直传勾选要发送的模块(默认全选)。
+public struct LANTransferSelection: Sendable, Equatable {
+    public var sources: Bool
+    public var library: Bool
+    public var artwork: Bool
+    public var settings: Bool
+
+    public init(
+        sources: Bool = true,
+        library: Bool = true,
+        artwork: Bool = true,
+        settings: Bool = true
+    ) {
+        self.sources = sources
+        self.library = library
+        self.artwork = artwork
+        self.settings = settings
+    }
+
+    /// 按这台 Apple TV 二维码声明的版本裁剪出实际生效的勾选项:
+    /// - `v == 1`(旧整包):只能整包发音乐源、曲库与封面,不能拆项、也不含设置;
+    /// - `v == 2`:音乐源、曲库、封面三项可独立勾选,不含设置;
+    /// - `v == 3..4`:设置随音乐源第一段到达,未勾选音乐源时不带设置;
+    /// - `v >= 5`:四项任意非空组合均可独立发送(仅选设置时随收尾段发出)。
+    public func effective(for link: LANPairLink) -> LANTransferSelection {
+        guard link.supportsStagedTransfer else {
+            return LANTransferSelection(sources: true, library: true, artwork: true, settings: false)
+        }
+        let canSendSettings = link.supportsSettingsTransfer
+            && (sources || link.supportsStandaloneSettingsTransfer)
+        return LANTransferSelection(
+            sources: sources,
+            library: library,
+            artwork: artwork,
+            settings: canSendSettings && settings
+        )
+    }
+
+    public func hasAnySelected(for link: LANPairLink) -> Bool {
+        let resolved = effective(for: link)
+        return resolved.sources || resolved.library || resolved.artwork || resolved.settings
+    }
+
+    /// 是否需要准备本地整库快照:仅勾选音乐源或设置时跳过曲库导出,大曲库也能即时发完。
+    public func requiresLibrarySnapshot(for link: LANPairLink) -> Bool {
+        let resolved = effective(for: link)
+        return resolved.library || resolved.artwork
+    }
+
+    /// 本次生效勾选里的第一段(供中断续传判断是否已有前序阶段在 Apple TV 落盘)。
+    public var firstStage: LANTransferStage {
+        if sources { return .sources }
+        if library { return .library }
+        if artwork { return .artwork }
+        return .finish
     }
 }
 
@@ -468,15 +547,17 @@ public struct LANPairLink: Sendable, Equatable {
     public var key: Data        // 32 bytes
     public var pairCode: String // 6 digits shown on both devices
     /// 1 = 只收整包 `/config`;2 = 还收分段的 `LANTransferStage` 路径;3 = 第一段还认
-    /// `LANSyncPayload.settings`;4 = 收尾段还认 `LANFinishRequest.scanSources`。旧二维码不带 `v`,
+    /// `LANSyncPayload.settings`;4 = 收尾段还认 `LANFinishRequest.scanSources`;5 = 收尾段还认
+    /// `LANFinishRequest.settings` 且曲库段认 `keepsExistingSources`。旧二维码不带 `v`,
     /// 按 1 处理。已发布的 iPhone 一直按 `>= 2` / `>= 3` 判断,所以升版本不影响它们照常发送。
     public var protocolVersion: Int
 
     public static let stagedProtocolVersion = 2
     public static let settingsProtocolVersion = 3
     public static let sourcesOnlyProtocolVersion = 4
+    public static let standaloneSettingsProtocolVersion = 5
     /// Apple TV 二维码当前声明的版本。
-    public static let currentProtocolVersion = sourcesOnlyProtocolVersion
+    public static let currentProtocolVersion = standaloneSettingsProtocolVersion
 
     public init(host: String, port: Int, key: Data, pairCode: String = LANPairLink.randomPairCode(),
                 protocolVersion: Int = 1) {
@@ -495,6 +576,9 @@ public struct LANPairLink: Sendable, Equatable {
     /// 曲库超出整库发送的上限时,这台 Apple TV 能不能只收音乐源、收尾后自己扫描。
     /// 不能的(旧版 TV)不认收尾请求体,iPhone 照旧报曲库太大。
     public var supportsSourcesOnlyTransfer: Bool { protocolVersion >= Self.sourcesOnlyProtocolVersion }
+
+    /// 不发音乐源时,这台 Apple TV 能不能在收尾段单独接收设置,并在只发曲库时保留电视现有音乐源。
+    public var supportsStandaloneSettingsTransfer: Bool { protocolVersion >= Self.standaloneSettingsProtocolVersion }
 
     /// 从扫码得到的 `primuse://pair?...` 解析。
     public init?(url: URL) {

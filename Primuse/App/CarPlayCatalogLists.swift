@@ -27,7 +27,7 @@ enum CarPlayArtworkLoadPolicy {
     }
 }
 
-/// 车机上那几份按内容列的表 —— 专辑 A–Z、歌曲 A–Z、喜欢的专辑、环境音、有声书架与本机播客节目的歌、打开的文件夹
+/// 车机上那几份按内容列的表 —— 专辑 A–Z、歌曲 A–Z、喜欢的专辑、环境音、有声书架与本机播客节目上的书、打开的文件夹
 /// 这一层的歌、打开的歌单 —— 在歌曲模型不在内存里时从曲库目录取(C2;两份艺人列表见 `CarPlayArtistLists`,写法相同)。
 ///
 /// 模型在内存里时照旧在内存里取,一字不差。不在时用与内存里同一组、同一先后的目录查询,在主线程外跑;每份列表记住最近
@@ -74,9 +74,10 @@ enum CarPlayCatalogList: Hashable, Sendable {
     case songsByTitle
     case likedAlbums(favorites: ObjectIdentifier)
     case ambient(limit: Int)
-    case spokenWord(SpokenWordCollection)
+    case spokenWordShelf(SpokenWordCollection)
     case folderSongs(LibraryFolderNodeID)
     case playlistSongs(String)
+    case smartPlaylistSongs(String)
 }
 
 extension CarPlayCatalogLists {
@@ -100,6 +101,7 @@ extension CarPlayCatalogLists {
     enum Value: Sendable {
         case albums([Album])
         case songs([Song])
+        case spokenWordShelf(CarPlaySpokenWordShelf)
     }
 
     struct Answer {
@@ -149,17 +151,23 @@ extension CarPlayCatalogLists {
         }
     }
 
-    /// 有声书架(或本机播客)的歌:这一类的可见歌,库内顺序(`SpokenWordCatalogShelf.scope`),受上限约束。
-    func shelfSongs(_ collection: SpokenWordCollection, in library: MusicLibrary) -> [Song]? {
-        let scope = SpokenWordCatalogShelf.scope(collection)
-        let limit = LibraryScale.maxMaterializedRows
-        return songs(.spokenWord(collection), in: library,
-                     revisions: { [$0.books, $0.songs, $0.membership, $0.everything] }) { reader in
-            .songs(try await reader.reduceSongs(scope, into: [Song]()) { songs, song in
-                songs.append(song)
-                return songs.count < limit
-            })
+    /// 有声书架(或本机播客)上的书,与手机书架同一份:目录里分好的书(`spokenWordShelf`),不读整类章节,
+    /// 章节再多也不截断;每次问都按此刻存下的进度更新。章节在点书时按书 id 读。nil:此刻答不出。
+    func spokenWordShelf(
+        _ collection: SpokenWordCollection, in library: MusicLibrary, store: SpokenWordStore = .shared
+    ) -> CarPlaySpokenWordShelf? {
+        let list = CarPlayCatalogList.spokenWordShelf(collection)
+        let kind = SpokenWordCatalogShelf.kind(collection)
+        let progress = SpokenWordBookProgressIndex.storedProgress(positions: store.positions, finishedAt: store.finishedAt)
+        let value = answer(list, in: library, revisions: { [$0.books, $0.songs, $0.membership, $0.everything] }) { reader in
+            let result = try await reader.read { try $0.spokenWordShelf(kind: kind, progress: progress) }
+            return .spokenWordShelf(CarPlaySpokenWordShelf(index: result.index, coverSongsByBookID: result.coverSongsByBookID))
         }
+        guard case .spokenWordShelf(var shelf)? = value else { return nil }
+        if shelf.index.update(progress) > 0, let current = answers[list] {
+            answers[list] = Answer(key: current.key, value: .spokenWordShelf(shelf))
+        }
+        return shelf
     }
 
     /// 打开的文件夹这一层的歌(碟号、曲号、标题排好),id 从目录索引取、歌按 id 分段从目录取,在主线程外排。
@@ -188,6 +196,32 @@ extension CarPlayCatalogLists {
         return songs(.playlistSongs(playlistID), in: library,
                      revisions: { [$0.songs, $0.membership, $0.everything] + playlistKey }) { _ in
             guard let songs = await library.playlistSongsOffTheMain(playlistID, order: order) else {
+                throw LibraryCatalogReaderError.unavailable
+            }
+            return .songs(songs)
+        }
+    }
+
+    /// 一张智能歌单命中的歌,照它自己的排序与条数上限(随机排序时每算一次洗一次牌),至多 5,000 首:命中的 id 在目录上
+    /// 匹配(`SmartPlaylistEngine`,主线程外),歌按 id 只取前 5,000 首(`visibleSongsOffTheMain`)。规则、曲库、可见范围
+    /// 变了重算;规则读歌单成员、播放历史或相对日期的,那些变了也重算。
+    func smartPlaylistSongs(
+        _ smartID: String, in library: MusicLibrary, history: PlayHistoryStore = .shared
+    ) -> [Song]? {
+        let smart = library.smartPlaylists.first { $0.id == smartID }
+        var inputs = Hasher()
+        inputs.combine(smart)
+        inputs.combine(library.disabledPlaybackSourceIDs)
+        if smart?.readsPlaylistMembership == true { inputs.combine(library.playlistMembershipRevision) }
+        if smart?.readsPlayStatistics == true { inputs.combine(history.playCountsVersion) }
+        if smart?.usesRelativeDates == true { inputs.combine(Int(Date().timeIntervalSince1970 / 60)) }
+        let smartKey = [UInt64(truncatingIfNeeded: library.visibleSongCollectionRevision),
+                        UInt64(truncatingIfNeeded: inputs.finalize())]
+        return songs(.smartPlaylistSongs(smartID), in: library,
+                     revisions: { [$0.songs, $0.membership, $0.everything] + smartKey }) { _ in
+            guard let smart else { return .songs([]) }
+            guard let ids = await SmartPlaylistEngine.matchedSongIDsReportingFailure(smart, in: library, history: history),
+                  let songs = await library.visibleSongsOffTheMain(ids: ids) else {
                 throw LibraryCatalogReaderError.unavailable
             }
             return .songs(songs)
@@ -269,7 +303,8 @@ extension CarPlayCatalogLists {
     private func rememberRecent(_ list: CarPlayCatalogList) {
         switch list {
         case .folderSongs: folderLists = recent(folderLists, adding: list, keeping: Self.rememberedFolderLevels)
-        case .playlistSongs: playlistLists = recent(playlistLists, adding: list, keeping: Self.rememberedPlaylists)
+        case .playlistSongs, .smartPlaylistSongs:
+            playlistLists = recent(playlistLists, adding: list, keeping: Self.rememberedPlaylists)
         default: break
         }
     }
@@ -330,6 +365,15 @@ extension CarPlayCatalogLists {
         }
         return songs
     }
+}
+
+/// 车机书架上的书(带进度)与每本书画封面用的那首。
+struct CarPlaySpokenWordShelf: Sendable {
+    var index: SpokenWordBookProgressIndex
+    // crash-pattern: allow library-array-property one cover song per book capped by LibraryScale.maxMaterializedRows
+    let coverSongsByBookID: [String: Song]
+
+    var books: [SpokenWordBook] { index.books }
 }
 
 struct CarPlayNowPlayingNavigationAvailability: Equatable, Sendable {

@@ -2,7 +2,7 @@ import PrimuseKit
 import SwiftUI
 
 /// 「评论 API 服务」设置页：用户自行配置评论接口地址与可选凭据，按列表顺序依次尝试。
-/// 本应用不内置任何评论源；未配置启用源时，播放页不展示查看评论入口。
+/// 本应用不内置任何评论源；未配置启用源、也没开「评分与评论」时，播放页不展示查看评论入口。
 struct CommentAPIServersView: View {
     @Environment(AudioPlayerService.self) private var player
     @State private var store: CommentAPIServerStore
@@ -70,6 +70,11 @@ struct CommentAPIServersView: View {
                                     store.remove(id: server.id)
                                 } label: {
                                     Image(systemName: "trash")
+                                }
+                                Button {
+                                    editorTarget = CommentAPIServerEditorTarget(server: server)
+                                } label: {
+                                    Label("edit", systemImage: "pencil")
                                 }
                             }
                     }
@@ -182,6 +187,10 @@ struct CommentAPIServersView: View {
                             .truncationMode(.middle)
                     }
                     Spacer(minLength: 4)
+                    Image(systemName: "pencil")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
             }
@@ -418,6 +427,7 @@ private struct CommentAPIServerEditorSheet: View {
     @State private var name: String
     @State private var address: String
     @State private var authorization: String
+    @State private var palveniConnect: PalveniConnectBinding?
     @State private var probeResult: SongCommentProbeResult?
     @State private var isProbing = false
     @State private var probeTask: Task<Void, Never>?
@@ -429,6 +439,7 @@ private struct CommentAPIServerEditorSheet: View {
         _name = State(initialValue: original?.name ?? "")
         _address = State(initialValue: original?.address ?? "")
         _authorization = State(initialValue: original?.authorization ?? "")
+        _palveniConnect = State(initialValue: original?.palveniConnect)
     }
 
     private var normalizedAddress: String? {
@@ -465,7 +476,7 @@ private struct CommentAPIServerEditorSheet: View {
                     .disabled(normalizedAddress == nil)
             }
         }
-        .frame(width: 520, height: 470)
+        .frame(width: 520, height: 560)
         .background(PMColor.bg)
         .onDisappear { probeTask?.cancel() }
         #else
@@ -536,6 +547,8 @@ private struct CommentAPIServerEditorSheet: View {
                 #endif
             }
 
+            CommentServerPalveniConnectSection(binding: $palveniConnect, address: address)
+
             Section {
                 Button {
                     runProbe()
@@ -592,7 +605,8 @@ private struct CommentAPIServerEditorSheet: View {
             id: original?.id ?? UUID().uuidString,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             address: normalized,
-            authorization: trimmedAuthorization
+            authorization: trimmedAuthorization,
+            palveniConnect: palveniConnect
         )
         let query = SongCommentQuery(song: song)
         probeTask?.cancel()
@@ -614,13 +628,15 @@ private struct CommentAPIServerEditorSheet: View {
                 id: original.id,
                 name: name,
                 address: normalized,
-                authorization: trimmedAuthorization
+                authorization: trimmedAuthorization,
+                palveniConnect: palveniConnect
             )
         } else {
             saved = store.add(
                 name: name,
                 address: normalized,
-                authorization: trimmedAuthorization
+                authorization: trimmedAuthorization,
+                palveniConnect: palveniConnect
             )
         }
         if saved { close() }

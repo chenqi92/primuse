@@ -46,4 +46,11 @@ struct AppDistributionChannelTests {
         #expect(DiagnosticLogExportPolicy.exposesExportEntry(channel: .testFlight))
         #expect(!DiagnosticLogExportPolicy.exposesExportEntry(channel: .appStore))
     }
+
+    @Test("The frame-rate overlay is only for development and TestFlight builds")
+    func frameRateOverlayIsHiddenOnTheAppStore() {
+        #expect(FrameRateHUDPolicy.isAvailable(channel: .development))
+        #expect(FrameRateHUDPolicy.isAvailable(channel: .testFlight))
+        #expect(!FrameRateHUDPolicy.isAvailable(channel: .appStore))
+    }
 }

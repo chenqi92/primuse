@@ -58,6 +58,22 @@ struct ExclusiveOutputPolicyTests {
         #expect(PhysicalOutputBitDepthPolicy.targetBitDepth(sourceBitDepth: nil, carriesDSD: true) == 24)
     }
 
+    @Test("Processing headroom keeps 16-bit and lossy sources at 24-bit without truncating 32-bit sources")
+    func processingHeadroomBitDepth() {
+        #expect(PhysicalOutputBitDepthPolicy.targetBitDepth(
+            sourceBitDepth: 16, carriesDSD: false, preservesProcessingHeadroom: true
+        ) == 24)
+        #expect(PhysicalOutputBitDepthPolicy.targetBitDepth(
+            sourceBitDepth: nil, carriesDSD: false, preservesProcessingHeadroom: true
+        ) == 24)
+        #expect(PhysicalOutputBitDepthPolicy.targetBitDepth(
+            sourceBitDepth: 24, carriesDSD: false, preservesProcessingHeadroom: true
+        ) == 24)
+        #expect(PhysicalOutputBitDepthPolicy.targetBitDepth(
+            sourceBitDepth: 32, carriesDSD: false, preservesProcessingHeadroom: true
+        ) == 32)
+    }
+
     private static func pcm(
         _ bits: Int,
         channels: Int = 2,
@@ -177,7 +193,8 @@ struct ExclusiveOutputPolicyTests {
             usesAirPlaySampleBuffer: false,
             isSystemManagedWireless: false,
             targetSampleRate: 96_000,
-            isDSDCarrier: false
+            isDSDCarrier: false,
+            hasDirectDSPProcessing: false
         ))
         #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
             directHALEnabled: false,
@@ -186,7 +203,8 @@ struct ExclusiveOutputPolicyTests {
             usesAirPlaySampleBuffer: false,
             isSystemManagedWireless: false,
             targetSampleRate: 768_000,
-            isDSDCarrier: false
+            isDSDCarrier: false,
+            hasDirectDSPProcessing: false
         ))
         #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
             directHALEnabled: false,
@@ -195,7 +213,8 @@ struct ExclusiveOutputPolicyTests {
             usesAirPlaySampleBuffer: false,
             isSystemManagedWireless: false,
             targetSampleRate: 705_600,
-            isDSDCarrier: true
+            isDSDCarrier: true,
+            hasDirectDSPProcessing: false
         ))
 
         // Opt-in ON + High-Fidelity + Exclusive held -> Direct HAL (Integer Mode).
@@ -206,7 +225,8 @@ struct ExclusiveOutputPolicyTests {
             usesAirPlaySampleBuffer: false,
             isSystemManagedWireless: false,
             targetSampleRate: 96_000,
-            isDSDCarrier: false
+            isDSDCarrier: false,
+            hasDirectDSPProcessing: false
         ))
         // Opt-in ON + High-Fidelity > 384 kHz -> Direct HAL even without Exclusive Mode.
         #expect(CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
@@ -216,7 +236,8 @@ struct ExclusiveOutputPolicyTests {
             usesAirPlaySampleBuffer: false,
             isSystemManagedWireless: false,
             targetSampleRate: 768_000,
-            isDSDCarrier: false
+            isDSDCarrier: false,
+            hasDirectDSPProcessing: false
         ))
         // Opt-in ON + DSD256 DoP (705.6 kHz) -> Direct HAL.
         #expect(CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
@@ -226,7 +247,8 @@ struct ExclusiveOutputPolicyTests {
             usesAirPlaySampleBuffer: false,
             isSystemManagedWireless: false,
             targetSampleRate: 705_600,
-            isDSDCarrier: true
+            isDSDCarrier: true,
+            hasDirectDSPProcessing: false
         ))
         // Non-exclusive <= 384 kHz, Effects mode, AirPlay, or wireless stay off Direct HAL.
         #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
@@ -236,7 +258,8 @@ struct ExclusiveOutputPolicyTests {
             usesAirPlaySampleBuffer: false,
             isSystemManagedWireless: false,
             targetSampleRate: 192_000,
-            isDSDCarrier: false
+            isDSDCarrier: false,
+            hasDirectDSPProcessing: false
         ))
         #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
             directHALEnabled: true,
@@ -245,7 +268,8 @@ struct ExclusiveOutputPolicyTests {
             usesAirPlaySampleBuffer: false,
             isSystemManagedWireless: false,
             targetSampleRate: 96_000,
-            isDSDCarrier: false
+            isDSDCarrier: false,
+            hasDirectDSPProcessing: false
         ))
         #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
             directHALEnabled: true,
@@ -254,7 +278,8 @@ struct ExclusiveOutputPolicyTests {
             usesAirPlaySampleBuffer: true,
             isSystemManagedWireless: false,
             targetSampleRate: 96_000,
-            isDSDCarrier: false
+            isDSDCarrier: false,
+            hasDirectDSPProcessing: false
         ))
         #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
             directHALEnabled: true,
@@ -263,10 +288,11 @@ struct ExclusiveOutputPolicyTests {
             usesAirPlaySampleBuffer: false,
             isSystemManagedWireless: true,
             targetSampleRate: 96_000,
-            isDSDCarrier: false
+            isDSDCarrier: false,
+            hasDirectDSPProcessing: false
         ))
         // Direct DSP processing (EQ/ReplayGain in High-Fidelity) keeps PCM off Direct HAL
-        // so DSP is never silently dropped, while DoP (which bypasses DSP) remains eligible.
+        // (even at >384 kHz) so DSP is never silently dropped, while DoP remains eligible.
         #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
             directHALEnabled: true,
             outputModeIsHighFidelity: true,
@@ -274,6 +300,16 @@ struct ExclusiveOutputPolicyTests {
             usesAirPlaySampleBuffer: false,
             isSystemManagedWireless: false,
             targetSampleRate: 96_000,
+            isDSDCarrier: false,
+            hasDirectDSPProcessing: true
+        ))
+        #expect(!CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
+            directHALEnabled: true,
+            outputModeIsHighFidelity: true,
+            isExclusiveOutputHeld: false,
+            usesAirPlaySampleBuffer: false,
+            isSystemManagedWireless: false,
+            targetSampleRate: 768_000,
             isDSDCarrier: false,
             hasDirectDSPProcessing: true
         ))

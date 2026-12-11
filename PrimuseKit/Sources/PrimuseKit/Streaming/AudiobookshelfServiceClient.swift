@@ -241,6 +241,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
     public let mediaType: MediaType
     public let title: String
     public let subtitle: String?
+    public let description: String?
     public let authors: [String]
     public let authorIDs: [String]
     public let narrators: [String]
@@ -275,6 +276,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
         self.mediaType = absNonemptyString(json["mediaType"])?.lowercased() == "podcast" ? .podcast : .book
         self.title = absNonemptyString(metadata["title"]) ?? id
         self.subtitle = absNonemptyString(metadata["subtitle"])
+        self.description = absNonemptyString(metadata["description"]) ?? absNonemptyString(metadata["descriptionPlain"])
         if let names = metadata["authors"] as? [[String: Any]] {
             self.authors = names.compactMap { absNonemptyString($0["name"]) }
             self.authorIDs = names.compactMap { absNonemptyString($0["id"]) }
@@ -283,16 +285,10 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
             self.authors = joined.map { [$0] } ?? []
             self.authorIDs = []
         }
-        if let narrators = metadata["narrators"] as? [String] {
-            self.narrators = narrators.compactMap(absNonemptyString)
-        } else {
-            self.narrators = absNonemptyString(metadata["narratorName"]).map { [$0] } ?? []
-        }
-        if let series = metadata["series"] as? [[String: Any]] {
-            self.seriesNames = series.compactMap { absNonemptyString($0["name"]) }
-        } else {
-            self.seriesNames = absNonemptyString(metadata["seriesName"]).map { [$0] } ?? []
-        }
+        self.narrators = (metadata["narrators"] as? [String])?.compactMap(absNonemptyString)
+            ?? absNonemptyString(metadata["narratorName"]).map { [$0] } ?? []
+        self.seriesNames = (metadata["series"] as? [[String: Any]])?.compactMap { absNonemptyString($0["name"]) }
+            ?? absNonemptyString(metadata["seriesName"]).map { [$0] } ?? []
         self.genres = (metadata["genres"] as? [String])?.compactMap(absNonemptyString) ?? []
         self.publishedYear = absInt(metadata["publishedYear"])
             ?? absNonemptyString(metadata["publishedYear"]).flatMap { Int($0.prefix(4)) }
@@ -302,7 +298,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
         self.hasCover = absNonemptyString(media["coverPath"]) != nil
         self.duration = absDouble(media["duration"]) ?? 0
         let files = (media["audioFiles"] as? [[String: Any]])?.compactMap(AudiobookshelfAudioFile.init(json:)) ?? []
-        self.audioFiles = files.filter { !$0.excluded }.sorted { $0.index < $1.index }
+        self.audioFiles = AudiobookshelfTrackOrder.ordered(files.filter { !$0.excluded })
         self.chapters = (media["chapters"] as? [[String: Any]])?
             .compactMap(AudiobookshelfChapter.init(json:))
             .sorted { $0.start < $1.start } ?? []
@@ -534,7 +530,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
     private var genreValue: String? { GenreTagValues.joined(genres) }
 
     private func bookSongs(sourceID: String) -> [Song] {
-        let files = audioFiles
+        let files = audioFiles, numbers = AudiobookshelfTrackOrder.numbers(for: audioFiles)
         let coverReference = hasCover
             ? AudiobookshelfAPIProtocol.coverReference(itemID: id, updatedAt: updatedAt)
             : nil
@@ -555,8 +551,8 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
                 albumTitle: self.title,
                 artistName: narratorName ?? authorName,
                 albumArtistName: authorName,
-                trackNumber: file.trackNumber ?? position + 1,
-                discNumber: file.discNumber,
+                trackNumber: numbers[position].track,
+                discNumber: numbers[position].disc,
                 duration: file.duration,
                 fileFormat: AudioFormat.from(fileExtension: file.fileExtension) ?? .mp3,
                 filePath: AudiobookshelfAPIProtocol.trackPath(itemID: id, kind: .file(ino: file.ino), fileExtension: file.fileExtension),

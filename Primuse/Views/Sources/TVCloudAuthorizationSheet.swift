@@ -17,6 +17,11 @@ struct TVCloudAuthorizationSheet: View {
     @State private var phase: Phase = .ready
     /// 登录成功但还没送到电视时留着,重发不必再登录一次。
     @State private var pendingPayload: LANCloudAuthorizationPayload?
+    /// Google Drive 用自己的 Google Cloud 凭据(#585)替电视登录;nil 是标准方式。电视上的源本来就用
+    /// 自己的凭据时,二维码带着客户端 ID,一进来就选好。
+    @State private var personal: GooglePersonalClientRequest?
+    @State private var personalSheetPresented = false
+    @State private var pendingPersonalAction: GooglePersonalClientFlowState.Action?
 
     private enum Phase: Equatable {
         case ready
@@ -33,11 +38,8 @@ struct TVCloudAuthorizationSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 22) {
-                    Image(systemName: link.provider.iconName)
-                        .font(.system(size: 40, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 76, height: 76)
-                        .background(link.provider.brandTint.gradient, in: .rect(cornerRadius: 18))
+                    SourceTypeIcon(type: link.provider, size: 76, glyph: .system(size: 40, weight: .semibold),
+                                   cornerRadius: 18)
                         .accessibilityHidden(true)
 
                     VStack(spacing: 8) {
@@ -79,6 +81,63 @@ struct TVCloudAuthorizationSheet: View {
             }
         }
         .interactiveDismissDisabled(isBusy)
+        .onAppear {
+            if personal == nil, let clientID = link.personalClientID {
+                personal = .init(clientID: clientID, clientSecret: nil, allowsWriting: true)
+            }
+        }
+        .sheet(isPresented: $personalSheetPresented, onDismiss: runPendingPersonalAction) {
+            GoogleDrivePersonalClientSheet(
+                credentialsSourceID: nil,
+                suggestion: personal ?? link.personalClientID.map { .init(clientID: $0, clientSecret: nil, allowsWriting: true) },
+                isUsingPersonalClient: personal != nil
+            ) { action in
+                pendingPersonalAction = action
+            }
+        }
+    }
+
+    /// 说明页完全收起以后再开系统登录页。
+    private func runPendingPersonalAction() {
+        guard let action = pendingPersonalAction else { return }
+        pendingPersonalAction = nil
+        switch action {
+        case .connect(let request):
+            personal = request
+            signIn()
+        case .switchToStandard:
+            personal = nil
+        }
+    }
+
+    /// Google Drive 才有的「用自己的凭据」:没选时是一行入口;选了写明用哪个客户端,并能改回标准方式。
+    @ViewBuilder
+    private var personalClientChoice: some View {
+        if link.provider == .googleDrive {
+            if let personal {
+                VStack(spacing: 6) {
+                    Text(verbatim: String(format: String(localized: "gdrive_personal_tv_using_format"), personal.clientID))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 16) {
+                        Button("gdrive_personal_tv_change") { personalSheetPresented = true }
+                        Button("gdrive_personal_switch_to_standard") { self.personal = nil }
+                    }
+                    .font(.footnote.weight(.medium))
+                    .buttonStyle(.borderless)
+                }
+            } else {
+                Button {
+                    personalSheetPresented = true
+                } label: {
+                    Label("gdrive_personal_entry", systemImage: "key.horizontal")
+                        .font(.footnote.weight(.medium))
+                }
+                .buttonStyle(.borderless)
+            }
+        }
     }
 
     @ViewBuilder
@@ -133,6 +192,7 @@ struct TVCloudAuthorizationSheet: View {
                         .prominentLabelOnAccent()
                         .controlSize(.large)
                 }
+                personalClientChoice
             }
         case .signingIn, .sending, .done:
             EmptyView()
@@ -148,8 +208,17 @@ struct TVCloudAuthorizationSheet: View {
 
     private func signIn() {
         guard !isBusy else { return }
-        guard let credentials = BuiltInCloudCredentials.credentials(for: link.provider),
-              let config = Self.oauthConfig(for: link.provider, clientID: credentials.clientId) else {
+        let usingPersonal = link.provider == .googleDrive ? personal : nil
+        let clientID: String
+        let config: CloudOAuthConfig?
+        if let usingPersonal {
+            clientID = usingPersonal.clientID
+            config = GoogleDriveSource.personalOAuthConfig(clientId: clientID, allowsWriting: usingPersonal.allowsWriting)
+        } else {
+            clientID = BuiltInCloudCredentials.credentials(for: link.provider)?.clientId ?? ""
+            config = clientID.isEmpty ? nil : Self.oauthConfig(for: link.provider, clientID: clientID)
+        }
+        guard let config else {
             phase = .failed(String(localized: "tv_cloud_auth_unsupported"))
             return
         }
@@ -165,12 +234,16 @@ struct TVCloudAuthorizationSheet: View {
                     phase = .failed(String(format: String(localized: "tv_cloud_auth_failed_no_refresh"), providerName))
                     return
                 }
+                if usingPersonal != nil, !GoogleDrivePersonalClientPolicy.grantsFolderAccess(tokenExtra: tokens.extra) {
+                    phase = .failed(String(localized: "gdrive_personal_scope_missing"))
+                    return
+                }
                 let pickedIDs = GoogleDrivePickerPolicy.parsePickedFileIDs(
                     from: tokens.extra?[GoogleDrivePickerPolicy.pickedFileIDsExtraKey]
                 )
                 let payload = LANCloudAuthorizationPayload(
                     provider: link.provider,
-                    clientID: credentials.clientId,
+                    clientID: clientID,
                     accessToken: tokens.accessToken,
                     refreshToken: refreshToken,
                     expiresAt: tokens.expiresAt,

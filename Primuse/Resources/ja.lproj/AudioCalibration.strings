@@ -20,7 +20,7 @@
 "cannotSave" = "名前を入力し、プリセットライブラリに空きを作ってください。";
 "response" = "補正カーブ";
 "unavailablePlayback" = "この再生経路では補正を使用できません。";
-"effectsRequired" = "補正を使うには出力モードをエフェクトに切り替えてください。";
+"dopBypassed" = "DSD ダイレクト（DoP）再生中はオーディオ補正が無効になります。";
 "unsupportedRate" = "このプリセットには現在のサンプルレートの上限を超える周波数が含まれています。";
 "applied" = "%@を適用しました";
 "selected" = "%@を選択しました";

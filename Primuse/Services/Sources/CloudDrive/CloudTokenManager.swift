@@ -9,10 +9,24 @@ actor CloudTokenManager {
     private let sourceID: String
     static let serviceName = "com.welape.primuse.cloud"
     private var volatileTokens: Tokens?
+    private let onRefreshedTokensPersisted: @Sendable (String, Tokens) async -> Void
+    private let syncedTokensProvider: @Sendable (String) async -> SyncedTokens?
 
-    init(sourceID: String) {
+    init(
+        sourceID: String,
+        onRefreshedTokensPersisted: @escaping @Sendable (String, Tokens) async -> Void = CloudTokenManager.propagateRefreshedTokensToCloudBundle,
+        syncedTokensProvider: @escaping @Sendable (String) async -> SyncedTokens? = CloudTokenManager.loadSyncedTokens
+    ) {
         self.sourceID = sourceID
         self.refreshCoordinator = CloudTokenRefreshCoordinators.shared.coordinator(for: sourceID)
+        self.onRefreshedTokensPersisted = onRefreshedTokensPersisted
+        self.syncedTokensProvider = syncedTokensProvider
+    }
+
+    /// 「同步来的那一份」里这个源的令牌(见 `CloudTokenSyncHooks`)。
+    struct SyncedTokens: Sendable, Equatable {
+        var accessToken: String?
+        var refreshToken: String?
     }
 
     struct Tokens: Codable, Sendable {
@@ -23,6 +37,10 @@ actor CloudTokenManager {
         var extra: [String: String]?  // e.g. drive_id for AliDrive
 
         var isExpired: Bool {
+            if accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                return true
+            }
             guard let expiresAt else { return false }
             return Date().timeIntervalSinceReferenceDate >= expiresAt.addingTimeInterval(-300).timeIntervalSinceReferenceDate  // 5 min before expiry
         }
@@ -95,7 +113,7 @@ actor CloudTokenManager {
         let persisted: Bool
         if primary.safe {
             persisted = true
-        } else if !primary.targetStored {
+        } else if !primary.targetStored, !usesDeviceOwnedTokenItem {
             // Fallback: try writing as a local-only (non-synchronizable) item.
             // Sandboxed macOS apps without an explicit keychain-access-group
             // can fail on synchronizable adds with errSecMissingEntitlement.
@@ -186,14 +204,19 @@ actor CloudTokenManager {
                 } catch CloudDriveError.tokenRefreshFailed(let reason) {
                     // 轮换型 refresh_token 被别的设备先用掉时,服务端会说它无效;那台设备拿到的新一对
                     // 经 iCloud 钥匙串同步过来就在钥匙串里。宣布失效之前重读一次:换过了就改用新的。
-                    guard let self,
-                          let rotated = await self.tokensRotatedElsewhere(since: refreshInput) else {
+                    guard let self else { throw CloudDriveError.tokenRefreshFailed(reason) }
+                    if let rotated = await self.tokensRotatedElsewhere(since: refreshInput) {
+                        if !rotated.isExpired, rotated.accessToken != refreshInput.accessToken {
+                            return rotated
+                        }
+                        return try await refresh(rotated)
+                    }
+                    // 钥匙串里也没有:再看一次同步来的那一份(iCloud 凭据包,电视上是本机副本)。
+                    // 这段跑在按源去重的共享任务里,一次失败最多读一次。
+                    guard let adopted = try await self.adoptSyncedTokens(rejected: refreshInput, refresh: refresh) else {
                         throw CloudDriveError.tokenRefreshFailed(reason)
                     }
-                    if !rotated.isExpired, rotated.accessToken != refreshInput.accessToken {
-                        return rotated
-                    }
-                    return try await refresh(rotated)
+                    return adopted
                 }
             },
             persist: { [weak self] refreshed in
@@ -202,8 +225,78 @@ actor CloudTokenManager {
                     // requests do not fall back to the now-invalid old token.
                     throw CloudDriveError.tokenPersistenceFailed
                 }
+                if refreshed.accessToken != refreshInput.accessToken || refreshed.refreshToken != refreshInput.refreshToken {
+                    await self.onRefreshedTokensPersisted(self.sourceID, refreshed)
+                }
             }
         )
+    }
+
+    /// iOS/macOS 轮换 OAuth token 后窄化更新 CloudKit 凭据包,使未同步到 iCloud 钥匙串的 Apple TV
+    /// 下次读取凭据包也能拿到最新 refresh_token。tvOS 交给 TVStore 按这台电视的令牌归属回写
+    /// (扫描刷新和播放刷新走同一个入口)。
+    private nonisolated static func propagateRefreshedTokensToCloudBundle(sourceID: String, tokens: Tokens) async {
+        #if os(tvOS)
+        await CloudTokenSyncHooks.current?.refreshedTokensPersisted(sourceID, tokens)
+        #else
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+              CloudSyncChannel.isEnabled(.credentials),
+              !SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID) else { return }
+        let credential = SourceCredential(
+            token: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
+            extra: tokens.extra ?? [:]
+        )
+        Task.detached(priority: .utility) {
+            _ = await LibrarySnapshotSync.shared.updateRefreshedCredential(credential, forSourceID: sourceID)
+        }
+        #endif
+    }
+
+    /// 同步来的那一对和被拒的不同(见 `CloudTokenSyncedFallbackPolicy`)就改用它:access token 不同直接用,
+    /// 只有 refresh_token 不同就拿它再换一次。用上之后告诉平台(电视据此把这个源改回共用的那条链)。
+    private func adoptSyncedTokens(
+        rejected: Tokens,
+        refresh: @escaping @Sendable (Tokens) async throws -> Tokens
+    ) async throws -> Tokens? {
+        guard let synced = await syncedTokensProvider(sourceID) else { return nil }
+        let action = CloudTokenSyncedFallbackPolicy.action(
+            rejectedAccessToken: rejected.accessToken,
+            rejectedRefreshToken: rejected.refreshToken,
+            syncedAccessToken: synced.accessToken,
+            syncedRefreshToken: synced.refreshToken
+        )
+        let candidate = Tokens(
+            accessToken: synced.accessToken ?? "",
+            refreshToken: synced.refreshToken,
+            expiresAt: nil,
+            tokenType: rejected.tokenType,
+            extra: rejected.extra
+        )
+        let adopted: Tokens
+        switch action {
+        case .none: return nil
+        case .adopt: adopted = candidate
+        case .refresh: adopted = try await refresh(candidate)
+        }
+        plog("☁️ Cloud refresh token rejected; adopted synced tokens sourceID=\(sourceID.prefix(8))… refreshed=\(action == .refresh)")
+        await Self.syncedTokensAdopted(sourceID: sourceID)
+        return adopted
+    }
+
+    private nonisolated static func loadSyncedTokens(sourceID: String) async -> SyncedTokens? {
+        #if os(tvOS)
+        return await CloudTokenSyncHooks.current?.syncedTokens(sourceID)
+        #else
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+              CloudSyncChannel.isEnabled(.credentials),
+              !SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID) else { return nil }
+        return await CloudTokenSyncHooks.downloadSyncedTokens(sourceID: sourceID)
+        #endif
+    }
+
+    private nonisolated static func syncedTokensAdopted(sourceID: String) async {
+        await CloudTokenSyncHooks.current?.syncedTokensAdopted(sourceID)
     }
 
     /// 绕过内存里待写的那份,直接读钥匙串:refresh_token 和这次拿去刷新的不一样,说明别的设备
@@ -274,6 +367,73 @@ actor CloudTokenManager {
         Self.keychainDelete(key: appCredentialsKey)
     }
 
+    enum AppCredentialsEditOutcome: Sendable, Equatable {
+        case unchanged
+        case saved
+        case failed
+    }
+
+    /// 编辑自定义 OAuth 凭据时的安全落盘：同 `client_id` 留空密钥时保留原 Keychain 项，
+    /// 钥匙串临时不可读时中止而不静默清空。
+    func applyEditedAppCredentials(
+        isEditing: Bool,
+        enteredClientID: String,
+        enteredClientSecret: String,
+        willChange: @MainActor @Sendable () throws -> Void,
+        didChange: @MainActor @Sendable () throws -> Void,
+        markUncertain: @MainActor @Sendable () -> Void
+    ) async -> AppCredentialsEditOutcome {
+        let existing: CloudAppCredentialsEditPolicy.ExistingCredentials
+        if CloudAppCredentialsEditPolicy.needsExistingLookup(
+            isEditing: isEditing,
+            enteredClientID: enteredClientID,
+            enteredClientSecret: enteredClientSecret
+        ) {
+            switch lookupAppCredentials() {
+            case .found(let creds): existing = .found(clientID: creds.clientId, clientSecret: creds.clientSecret)
+            case .notFound: existing = .notFound
+            case .temporarilyUnavailable, .failed: existing = .unavailable
+            }
+        } else {
+            existing = .notFound
+        }
+
+        let resolution = CloudAppCredentialsEditPolicy.resolve(
+            isEditing: isEditing,
+            enteredClientID: enteredClientID,
+            enteredClientSecret: enteredClientSecret,
+            existing: existing
+        )
+        switch resolution {
+        case .keepExisting:
+            return .unchanged
+        case .abortUnavailable:
+            return .failed
+        case .save(let clientID, let clientSecret):
+            do { try await willChange() } catch { return .failed }
+            guard saveAppCredentials(.init(clientId: clientID, clientSecret: clientSecret)) else {
+                await markUncertain()
+                return .failed
+            }
+            do { try await didChange() } catch {
+                await markUncertain()
+                return .failed
+            }
+            return .saved
+        case .delete:
+            do { try await willChange() } catch { return .failed }
+            guard deleteAppCredentials() else {
+                await markUncertain()
+                return .failed
+            }
+            do { try await didChange() } catch {
+                await markUncertain()
+                return .failed
+            }
+            return .saved
+        }
+    }
+
     /// Used by source tombstone pruning, where deletion must finish before the
     /// row is removed so a Keychain failure still has a retry target.
     nonisolated static func deleteStoredCredentials(for sourceID: String) -> Bool {
@@ -286,10 +446,39 @@ actor CloudTokenManager {
         return tokensDeleted && appCredentialsDeleted
     }
 
+    /// 只删本机(非同步)那一份令牌和 client 凭据,可同步项不动。电视在「最近删除」里清除一个别的设备上
+    /// 还在用的源时用它:开着 iCloud 钥匙串的设备上删可同步项会连别的设备那份一起删。
+    nonisolated static func deleteDeviceLocalCredentials(for sourceID: String) -> Bool {
+        [
+            CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID),
+            CloudCredentialStorageKeyPolicy.appCredentialsKey(sourceID: sourceID),
+        ].allSatisfy { key in
+            var query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrAccount as String: key,
+                kSecAttrService as String: Self.serviceName,
+            ]
+            if Self.supportsSynchronizableKeychainAttributes {
+                query[kSecAttrSynchronizable as String] = kCFBooleanFalse as Any
+            }
+            let status = CredentialKeychain.delete(query)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+    }
+
     // MARK: - Keychain helpers
+
+    /// 这台电视自己登录的那条令牌链(`CloudCredentialOwnership`)只放在本机(非同步)项里:读只看它,
+    /// 写只写它,可同步项原样不动。client 凭据不是轮换链,照常读写。
+    private var usesDeviceOwnedTokenItem: Bool {
+        Self.supportsSynchronizableKeychainAttributes && CloudCredentialOwnership.ownsChain(sourceID: sourceID)
+    }
 
     private func keychainRead(key: String) -> LookupResult<Data> {
         guard Self.supportsSynchronizableKeychainAttributes else {
+            return keychainRead(key: key, synchronizable: false)
+        }
+        if key == tokenKey, usesDeviceOwnedTokenItem {
             return keychainRead(key: key, synchronizable: false)
         }
 
@@ -386,6 +575,11 @@ actor CloudTokenManager {
     }
 
     private func keychainWrite(key: String, data: Data) -> KeychainWriteOutcome {
+        if key == tokenKey, usesDeviceOwnedTokenItem {
+            // 不删也不改可同步项:在开着 iCloud 钥匙串的设备上删它会连别的设备那份一起删。
+            let stored = Self.upsertKeychainItem(key: key, data: data, synchronizable: false)
+            return KeychainWriteOutcome(targetStored: stored, safe: stored)
+        }
         let synchronizable = CloudSyncChannel.usesSynchronizableKeychain()
             && Self.supportsSynchronizableKeychainAttributes
         let success = Self.upsertKeychainItem(key: key, data: data, synchronizable: synchronizable)

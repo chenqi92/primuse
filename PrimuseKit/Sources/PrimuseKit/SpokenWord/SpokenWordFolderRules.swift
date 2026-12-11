@@ -516,6 +516,9 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
     /// 设置里的「单独归类环境音」。关掉时不做任何环境音识别:手动归属、目录标签、流派说是环境音的
     /// 一律按普通音乐算(手动归属与标签照旧记着,重新打开后恢复)。
     public var separatesAmbient: Bool
+    /// 「自动归为环境音」的规则。排在单曲更正与目录标签之后、文件推断之前,只能把歌归进环境音;
+    /// `separatesAmbient` 关着时不看。要整首歌才能判断,所以只有 `kind(of:)` 这几个接口用它。
+    public var ambientRules: AmbientSoundRules
 
     public init(
         overrides: [String: ListeningContentKind] = [:],
@@ -524,7 +527,8 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
         catalogPathSourceIDs: Set<String> = [],
         itemFoldersRevision: Int = 0,
         itemFoldersFingerprint: String? = nil,
-        separatesAmbient: Bool = true
+        separatesAmbient: Bool = true,
+        ambientRules: AmbientSoundRules = .empty
     ) {
         self.overrides = overrides
         self.folderRules = folderRules
@@ -534,11 +538,43 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
         self.itemFoldersFingerprint = itemFoldersFingerprint
             ?? SpokenWordBookSourcePaths.itemFoldersFingerprint(forRevision: itemFoldersRevision)
         self.separatesAmbient = separatesAmbient
+        self.ambientRules = ambientRules
     }
 
     public static let empty = SpokenWordClassificationInputs()
 
+    /// 整首歌的类别:单曲更正 → 目录 / 整源 / 分库标签 → 环境音规则 → 文件(扩展名、流派)。
+    public func kind(of song: Song) -> ListeningContentKind {
+        var verdicts: [String: ListeningContentKind] = [:]
+        return kind(of: song, genreVerdicts: &verdicts)
+    }
+
+    /// 整库遍历用:结果与上面一致,流派判定按原始字符串记在 `genreVerdicts` 里。
+    public func kind(of song: Song, genreVerdicts: inout [String: ListeningContentKind]) -> ListeningContentKind {
+        if let override = overrides[song.id] { return applyingAmbientSwitch(override) }
+        if let kind = folderKind(sourceID: song.sourceID, filePath: song.filePath, serverLibraryID: song.serverLibraryID) {
+            return kind
+        }
+        if matchesAmbientRules(song) { return .ambient }
+        return fileKind(filePath: song.filePath, genre: song.genre, genreVerdicts: &genreVerdicts)
+    }
+
+    /// 去掉单曲更正以后会是什么(「回到自动」回到的就是它):目录标签、环境音规则、文件。
+    public func inferredKind(of song: Song) -> ListeningContentKind {
+        if let kind = folderKind(sourceID: song.sourceID, filePath: song.filePath, serverLibraryID: song.serverLibraryID) {
+            return kind
+        }
+        if matchesAmbientRules(song) { return .ambient }
+        return applyingAmbientSwitch(SpokenWordContentPolicy.classify(filePath: song.filePath, genre: song.genre))
+    }
+
+    /// 环境音规则此刻会不会把这首歌归进环境音(开关关着时不会)。不看单曲更正和目录标签。
+    public func matchesAmbientRules(_ song: Song) -> Bool {
+        separatesAmbient && ambientRules.matches(song)
+    }
+
     /// Per-song correction, then folder / library / source tag, then what the file says.
+    /// 只有几个字段、没有整首歌时用:不看环境音规则(这类歌不在曲库里,目录也不会按规则给它们归类)。
     public func kind(
         songID: String,
         sourceID: String,
@@ -578,6 +614,15 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
         if let kind = folderKind(sourceID: sourceID, filePath: filePath, serverLibraryID: serverLibraryID) {
             return kind
         }
+        return fileKind(filePath: filePath, genre: genre, genreVerdicts: &genreVerdicts)
+    }
+
+    /// 文件自己说的:有声书扩展名,再看流派。与 `SpokenWordContentPolicy.classify` 一致,流派判定记在 `genreVerdicts` 里。
+    private func fileKind(
+        filePath: String,
+        genre: String?,
+        genreVerdicts: inout [String: ListeningContentKind]
+    ) -> ListeningContentKind {
         if SpokenWordContentPolicy.pathHasAudiobookExtension(filePath) { return .spokenWord }
         guard let genre else { return .music }
         if let verdict = genreVerdicts[genre] { return verdict }
@@ -596,73 +641,5 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
 
     private func applyingAmbientSwitch(_ kind: ListeningContentKind) -> ListeningContentKind {
         kind == .ambient && !separatesAmbient ? .music : kind
-    }
-}
-
-/// 源设置里一个服务端资料库的去向。
-public enum ServerLibraryChoice: String, Hashable, Sendable {
-    case music
-    case spokenWord
-    case podcast
-    case ambient
-    case excluded
-
-    /// 编辑已有源时按排除项、已存库标签与服务端库类型确定每一行的当前选择。
-    public static func initialChoice(
-        for library: ServerLibraryDescriptor,
-        sourceType: MusicSourceType,
-        isExcluded: Bool,
-        storedKind: ListeningContentKind?,
-        hasExplicitDecision: Bool,
-        hasExplicitPodcastDecision: Bool = false
-    ) -> ServerLibraryChoice {
-        if isExcluded { return .excluded }
-        if let storedKind {
-            switch storedKind {
-            case .music: return .music
-            case .podcast: return .podcast
-            case .ambient: return .ambient
-            case .spokenWord:
-                if library.kind == .podcasts, !hasExplicitPodcastDecision { return .podcast }
-                return .spokenWord
-            }
-        }
-        if !hasExplicitDecision {
-            if library.kind == .podcasts { return .podcast }
-            if library.defaultsToSpokenWord { return .spokenWord }
-        }
-        return sourceType.declaredListeningContentKind == .spokenWord ? .spokenWord : .music
-    }
-
-    /// 保存源设置时落入 `SpokenWordStore` 的库标签(`nil` 表示不写冗余记录或该库已排除)。
-    public func storedLibraryKind(
-        for library: ServerLibraryDescriptor,
-        sourceType: MusicSourceType,
-        existingStoredKind: ListeningContentKind?,
-        wholeSourceKind: ListeningContentKind? = nil
-    ) -> ListeningContentKind? {
-        switch self {
-        case .excluded:
-            return nil
-        case .podcast:
-            return .podcast
-        case .ambient:
-            return .ambient
-        case .spokenWord:
-            if sourceType.declaredListeningContentKind == .spokenWord,
-               existingStoredKind == nil,
-               library.kind != .podcasts {
-                return nil
-            }
-            return .spokenWord
-        case .music:
-            if existingStoredKind != nil
-                || library.defaultsToSpokenWord
-                || sourceType.declaredListeningContentKind != nil
-                || (wholeSourceKind != nil && wholeSourceKind != .music) {
-                return .music
-            }
-            return nil
-        }
     }
 }

@@ -116,6 +116,9 @@ struct TVSettingsView: View {
     @AppStorage(TVHomeSceneRow.nightSleepTimerKey) private var nightSceneSleepTimer = true
     @AppStorage(LibraryReviewPreferences.enabledKey)
     private var ratingsAndCommentsEnabled = false
+    @AppStorage(DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
+    private var showsDislikedPlaylist = DislikedSongsPlaylistPolicy.showsInPlaylistListByDefault
+    @AppStorage(LikeSymbolStyle.storageKey) private var likeSymbolStyle = LikeSymbolStyle.defaultValue
     @AppStorage(ServerSearchFeatureSettings.enabledKey)
     private var serverSearchEnabled = false
     @State private var showsEffectPicker = tvDebugShowsEffectPicker
@@ -460,6 +463,21 @@ struct TVSettingsView: View {
                                 note: .app("library_review_feature_description"),
                                 isOn: $ratingsAndCommentsEnabled
                             )
+                            // 评论 API 服务挨着「评分与评论」:看别人的评论和写自己的评论是同一件事,和手机、Mac 一样放一起。
+                            settingDivider
+                            navRow("bubble.left.and.text.bubble.right", String(localized: "comments_service_title"), TVCommentSettingsView.summary,
+                                   note: .app("comments_server_privacy_footer")) {
+                                showsCommentSettings = true
+                            }
+                            .accessibilityIdentifier("tv.settings.comments")
+                            settingDivider
+                            // 「喜欢」画成心形还是五角星,点一下换另一种。
+                            navRow(likeSymbolStyle.filled, String(localized: "like_symbol_style_title"),
+                                   String(localized: String.LocalizationValue(likeSymbolStyle.titleKey)),
+                                   trailing: "arrow.triangle.2.circlepath", note: .app("like_symbol_style_description")) {
+                                likeSymbolStyle = Self.next(after: likeSymbolStyle, in: LikeSymbolStyle.allCases)
+                            }
+                            .accessibilityIdentifier("tv.settings.likeSymbolStyle")
                             if ServerSearchAvailabilityPolicy.hasSearchableSource(in: store.sourcesStore.sources) {
                                 settingDivider
                                 toggleRow(
@@ -494,12 +512,6 @@ struct TVSettingsView: View {
                             }
                             .accessibilityIdentifier("tv.settings.scrobble")
                             settingDivider
-                            navRow("bubble.left.and.text.bubble.right", String(localized: "comments_service_title"), TVCommentSettingsView.summary,
-                                   note: .app("comments_server_privacy_footer")) {
-                                showsCommentSettings = true
-                            }
-                            .accessibilityIdentifier("tv.settings.comments")
-                            settingDivider
                             navRow("music.note", PMString("ext.tv.settings.library"), libraryStat, kind: .library) { go(.library) }
                             settingDivider
                             infoRow(
@@ -530,6 +542,9 @@ struct TVSettingsView: View {
                             settingDivider
                             navRow("music.note.list", PMString("ext.tv.settings.playlists"),
                                    PMString("ext.tv.countOnly", store.playlistCount), kind: .library) { go(.playlists) }
+                            settingDivider
+                            toggleRow("hand.thumbsdown", String(localized: "disliked_playlist_show_in_list"),
+                                      detail: String(localized: "disliked_playlist_show_in_list_footer"), isOn: $showsDislikedPlaylist)
                             settingDivider
                             navRow("server.rack", PMString("ext.tv.settings.sources"),
                                    PMString("ext.tv.countOnly", store.sourceCount),
@@ -993,7 +1008,7 @@ struct TVSettingsView: View {
         case .cloudUnreachable:
             return PMString("ext.tv.settings.syncUnreachable")
         case .noSnapshot:
-            return PMString("ext.tv.settings.noSnapshot")
+            return store.cloudSnapshotNeedsUpload ? PMString("ext.tv.settings.snapshotMissing") : PMString("ext.tv.settings.noSnapshot")
         case .localStorageUnavailable:
             return PMString("ext.tv.persistence.failed")
         case .syncDisabled:
@@ -1603,7 +1618,7 @@ private struct TVSettingsLibraryStats: View {
                 TVSettingsStatTile(value: store.playlistCount, label: String(localized: "tab_playlists"))
             }
         } else {
-            TVSettingsContextLine(icon: "icloud.slash", title: PMString("ext.tv.settings.notSynced"))
+            TVSettingsContextLine(icon: "icloud.slash", title: store.cloudSnapshotNeedsUpload ? PMString("ext.tv.settings.snapshotMissing") : PMString("ext.tv.settings.notSynced"))
         }
     }
 }
@@ -1628,51 +1643,6 @@ private struct TVSettingsStatTile: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(TVColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-
-/// 全部可选图标排在一起,当前用的那个描边打勾。彩蛋图标只在正用着它时才列出来。
-private struct TVSettingsIconGallery: View {
-    private var service: AppIconService { .shared }
-
-    var body: some View {
-        let current = service.currentIconID
-        let options = service.options + service.hiddenOptions.filter { $0.id == current }
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4),
-            alignment: .leading,
-            spacing: 12
-        ) {
-            ForEach(options) { option in
-                TVSettingsIconThumbnail(option: option, isCurrent: option.id == current)
-            }
-        }
-    }
-}
-
-private struct TVSettingsIconThumbnail: View {
-    let option: AppIconService.IconOption
-    let isCurrent: Bool
-
-    var body: some View {
-        Image((option.id.isEmpty ? "AppIcon" : option.id) + "TVPreview")
-            .resizable()
-            .aspectRatio(5.0 / 3.0, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isCurrent ? TVColor.brand : TVColor.cardBorder, lineWidth: isCurrent ? 3 : 1)
-            }
-            .overlay(alignment: .topTrailing) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 20, weight: .bold))
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(TVColor.onBrand, TVColor.brand)
-                    .padding(4)
-                    .opacity(isCurrent ? 1 : 0)
-            }
-            .opacity(isCurrent ? 1 : 0.72)
-            .accessibilityLabel(Text(option.displayName))
     }
 }
 
@@ -1888,11 +1858,9 @@ private struct TVSettingsSourceLine: View {
     var body: some View {
         let state = Self.state(of: source)
         HStack(spacing: 12) {
-            Image(systemName: source.iconName)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(source.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            TVSourceTypeIcon(type: MusicSourceType(rawValue: source.type), symbol: source.iconName,
+                             size: 30, glyphSize: 15, cornerRadius: 7, fill: source.color,
+                             isEnabled: source.status != .disabled)
             Text(source.name)
                 .tvFont(.caption, weight: .medium)
                 .foregroundStyle(source.status == .disabled ? TVColor.textGhost : TVColor.text)
@@ -2195,46 +2163,6 @@ private struct TVWordLyricsHelpButton: View {
             Text("explore_word_lyrics_footer")
         }
         .onChange(of: contextEntry) { _, entry in focusContext?.refresh(entry) }
-    }
-}
-
-/// 设置行旁的圈问号:电视上没有气泡,按一下弹出整段说明。沉浸风格选择器里屏幕常亮那一项也用它。
-struct TVSettingsHelpButton: View {
-    let title: LocalizedStringKey
-    let message: String
-    @State private var isPresented: Bool
-
-    init(title: LocalizedStringKey, message: String) {
-        self.title = title
-        self.message = message
-        _isPresented = State(initialValue: Self.debugOpens(message))
-    }
-
-    /// 截图用:TV_SCREEN=settings 配 TV_SETTINGS_HELP=<说明的键>,进设置就弹出那一段说明。
-    private static func debugOpens(_ message: String) -> Bool {
-        #if DEBUG
-        ProcessInfo.processInfo.environment["TV_SETTINGS_HELP"] == message
-        #else
-        false
-        #endif
-    }
-
-    var body: some View {
-        TVFocusButton(radius: 14, scale: 1.0, lift: 0) {
-            isPresented = true
-        } label: { focused in
-            Image(systemName: "questionmark.circle")
-                .font(.system(size: 24))
-                .foregroundStyle(focused ? TVColor.text : TVColor.textMuted)
-                .frame(width: 64, height: 64)
-                .background(focused ? TVColor.surfaceStrong : .clear)
-        }
-        .accessibilityLabel(Text("settings_info_button"))
-        .alert(title, isPresented: $isPresented) {
-            Button("done", role: .cancel) {}
-        } message: {
-            Text(LocalizedStringKey(message))
-        }
     }
 }
 
@@ -3084,7 +3012,7 @@ struct TVHomeSectionsSettingsView: View {
         case .homeScenes: "sofa.fill"
         case .recommendations: "sparkles"
         case .recentlyPlayed: "clock.arrow.circlepath"
-        case .likedAlbums: "heart.fill"
+        case .likedAlbums: LikeSymbolStyle.current.filled
         case .recentlyAdded: "clock.badge.checkmark"
         case .radio: "radio.fill"
         }

@@ -87,6 +87,8 @@ struct SearchResultLayoutEditor: View {
     private var appleMusicCatalogSearchEnabled = true
     @AppStorage(ServerSearchFeatureSettings.enabledKey)
     private var serverSearchEnabled = false
+    @AppStorage(ServerSearchFeatureSettings.sourceOverridesKey)
+    private var serverSearchSourceOverrides = ""
     #if os(iOS)
     @Environment(\.dismiss) private var dismiss
     @AppStorage(SearchResultDisplayMode.storageKey) private var displayMode: SearchResultDisplayMode = .continuous
@@ -237,7 +239,8 @@ struct SearchResultLayoutEditor: View {
     private func isShown(_ section: SearchResultSection) -> Bool {
         switch section {
         case .appleMusic: appleMusicCatalogSearchEnabled
-        case .serverSearch: serverSearchEnabled
+        case .serverSearch:
+            serverSearchEnabled || ServerSearchFeatureSettings.hasAnyExplicitlyEnabledSource(in: serverSearchSourceOverrides)
         default: !hidden.contains(section)
         }
     }
@@ -257,6 +260,15 @@ struct SearchResultLayoutEditor: View {
                 }
                 if section == .serverSearch {
                     serverSearchEnabled = isShown
+                    if isShown {
+                        serverSearchSourceOverrides = ServerSearchFeatureSettings.clearedExplicitlyDisabledSources(
+                            in: serverSearchSourceOverrides
+                        )
+                    } else {
+                        serverSearchSourceOverrides = ServerSearchFeatureSettings.clearedExplicitlyEnabledSources(
+                            in: serverSearchSourceOverrides
+                        )
+                    }
                     return
                 }
                 var updated = hidden

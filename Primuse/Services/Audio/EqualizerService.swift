@@ -19,6 +19,7 @@ final class EqualizerService {
         }
     }
     private var outputMode: AudioOutputMode
+    private var highFidelityDirectDSPAllowed = true
     var promptsOnHeadphoneChange = false {
         didSet {
             guard !suppressPersist else { return }
@@ -67,6 +68,12 @@ final class EqualizerService {
             applySettings()
         }
     }
+    var dlnaTrebleRollOff: DLNAReceiverTrebleRollOff = .off {
+        didSet {
+            guard dlnaTrebleRollOff != oldValue else { return }
+            applySettings()
+        }
+    }
     @ObservationIgnored private var voiceBoostConfiguration: (base: EQRenderConfiguration, sampleRate: Double, result: EQRenderConfiguration)?
     @ObservationIgnored private var compiledPreset: EQPreset?
     @ObservationIgnored private var compiledRate: Double = 0
@@ -74,7 +81,14 @@ final class EqualizerService {
 }
 
 extension EqualizerService {
-    var calibrationAvailable: Bool { isEnabled && outputMode == .effects && !audioEngine.isDirectHALActive }
+    var calibrationAvailable: Bool {
+        isEnabled && !audioEngine.isDirectHALActive && !HighFidelityOutputPolicy.isEqualizerBypassed(
+            outputModeIsHighFidelity: outputMode == .highFidelity,
+            isDSDCarrier: audioEngine.usesDSDCarrier,
+            directProcessorFormatUnsupported: audioEngine.directProcessorFormatUnsupported,
+            highFidelityDirectDSPAllowed: highFidelityDirectDSPAllowed
+        )
+    }
 
     /// 均衡器页要说明「整体调低了多少 dB」时的正数;压得太少不值一提时为 nil。
     var headroomLoweredDB: Float? {
@@ -289,9 +303,10 @@ extension EqualizerService {
         if changed { reconcileCalibration(previousOutputKind: previousKind) }
     }
 
-    func setCalibrationOutputMode(_ mode: AudioOutputMode) {
-        guard mode != outputMode else { return }
+    func setCalibrationOutputMode(_ mode: AudioOutputMode, highFidelityDirectDSPAllowed: Bool = true) {
+        guard mode != outputMode || highFidelityDirectDSPAllowed != self.highFidelityDirectDSPAllowed else { return }
         outputMode = mode
+        self.highFidelityDirectDSPAllowed = highFidelityDirectDSPAllowed
         reconcileCalibration()
     }
 
@@ -448,13 +463,24 @@ extension EqualizerService {
     /// 真正送进均衡单元的曲线。
     private var effectiveRenderConfiguration: EQRenderConfiguration {
         let base = renderConfiguration ?? .flat
-        guard voiceBoostActive else { return base }
         let rate = graphSampleRate
-        if let cached = voiceBoostConfiguration, cached.base == base, cached.sampleRate == rate {
-            return cached.result
+        var result = base
+        if voiceBoostActive {
+            if let cached = voiceBoostConfiguration, cached.base == base, cached.sampleRate == rate {
+                result = cached.result
+            } else {
+                let computed = SpokenWordVoiceBoostPolicy.equalizerConfiguration(adding: base, sampleRate: rate)
+                voiceBoostConfiguration = (base, rate, computed)
+                result = computed
+            }
         }
-        let result = SpokenWordVoiceBoostPolicy.equalizerConfiguration(adding: base, sampleRate: rate)
-        voiceBoostConfiguration = (base, rate, result)
+        if let filter = dlnaTrebleRollOff.peqFilter,
+           result.filters.count < ParametricEQ.maximumFilters,
+           rate > DLNAReceiverTrebleRollOff.shelfFrequencyHz * 2.02 {
+            var filters = result.filters
+            filters.append(EQBiquad(filter: filter, sampleRate: rate))
+            result = EQRenderConfiguration(filters: filters, preampDB: result.preampDB)
+        }
         return result
     }
 

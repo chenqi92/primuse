@@ -321,90 +321,6 @@ extension View {
 }
 #endif
 
-struct LocateCurrentSongButton: View {
-    let player: AudioPlayerService
-    let library: MusicLibrary
-    var isEditing = false
-    var titled = false
-    let contains: (String) -> Bool
-    var isVisible: (String) -> Bool = { _ in true }
-    let locate: (String, Bool) -> Void
-    @State private var filteredTarget: String?
-
-    func targetID(player: AudioPlayerService, library: MusicLibrary) -> String? {
-        guard !isEditing, !player.isLiveRadio, !player.currentItemIsSpokenWord,
-              let song = player.currentSong else { return nil }
-        let canonicalID = NowPlayingLibraryActions.locationSongID(for: song, library: library)
-        if contains(canonicalID) { return canonicalID }
-        return canonicalID != song.id && contains(song.id) ? song.id : nil
-    }
-
-    var body: some View {
-        Group {
-            if let songID = targetID(player: player, library: library) {
-                Button {
-                    if isVisible(songID) { locate(songID, false) }
-                    else { filteredTarget = songID }
-                } label: {
-                    #if os(macOS)
-                    // Mac 上它摆在页头 / 工具条那一排里: 跟旁边的键同一种玻璃键, 不是系统的描边按钮。
-                    Image(systemName: "scope")
-                        .macControlChrome(iconOnly: true)
-                    #else
-                    PMToolbarItemLabel("locate_current_song", systemImage: "scope", titled: titled)
-                    #endif
-                }
-                #if os(macOS)
-                .buttonStyle(.plain)
-                #endif
-                .accessibilityLabel(Text("locate_current_song"))
-                .accessibilityIdentifier("songList.locateCurrent")
-                .help(Text("locate_current_song"))
-            }
-        }
-        .filteredSongLocationAlert($filteredTarget, locate: locateClearingFilters)
-    }
-
-    /// 「清除筛选并定位」：确认时这首还在页面里才定位。
-    func locateClearingFilters(_ songID: String) {
-        if contains(songID) { locate(songID, true) }
-    }
-
-    #if os(iOS)
-    /// 顶栏四颗键收进「⋯」系统菜单时，菜单顶上那一排里的定位（`target` 是页面用 `targetID` 算好的那首，
-    /// 没有就不出现）。菜单项上挂不住 alert：要先清掉筛选时只把歌记进 `filteredTarget`，
-    /// 由页面在菜单外面挂 `filteredSongLocationAlert` 来问。
-    @ViewBuilder
-    func menuItem(target songID: String?, filteredTarget pageTarget: Binding<String?>) -> some View {
-        if let songID {
-            PMMenuQuickActionButton(
-                shortKey: "toolbar_quick_locate_short",
-                fullKey: "locate_current_song",
-                systemImage: "scope"
-            ) {
-                if isVisible(songID) { locate(songID, false) }
-                else { pageTarget.wrappedValue = songID }
-            }
-            .accessibilityIdentifier("songList.locateCurrent")
-        }
-    }
-    #endif
-}
-
-extension View {
-    /// 要定位的歌被筛选挡住时问一句「清除筛选并定位」。在菜单里点的定位把歌记进 `target`，
-    /// 这个 alert 挂在菜单外面的页面上（菜单项上挂不住）。
-    func filteredSongLocationAlert(_ target: Binding<String?>, locate: @escaping (String) -> Void) -> some View {
-        alert("locate_current_song", isPresented: Binding(
-            get: { target.wrappedValue != nil },
-            set: { if !$0 { target.wrappedValue = nil } }
-        ), presenting: target.wrappedValue) { songID in
-            Button("clear_filters_and_locate") { locate(songID) }
-            Button("cancel", role: .cancel) {}
-        }
-    }
-}
-
 private struct SongLocationScrollTrigger: Equatable {
     let requestID: UUID?
     let songID: String?
@@ -1238,7 +1154,7 @@ struct SongListView: View {
     @AppStorage(LibrarySongBrowseModePreference.storageKey)
     private var storedBrowseModeRawValue = LibrarySongBrowseMode.folder.rawValue
     #endif
-    @State private var folderCache = LibraryFolderBrowserCache()
+    @State private var folderCache: LibraryFolderBrowserCache
     @State private var pendingFolderLocation: SongLibraryLocationRequest?
     #if os(iOS)
     @State private var folderLocationDestination: FolderSongLocationRequest?
@@ -1257,8 +1173,7 @@ struct SongListView: View {
     #if os(macOS)
     @State private var macViewMode: MacSongsViewMode = .list
     @Environment(\.locale) private var locale
-    @State private var macRowDensity: MacSongsRowDensity = .standard
-    @State private var tableLayout = MacSongTableLayout(scope: .library)
+    @State private var tableLayout = MacSongTableLayout.makeLibrary()
     @State private var macScrollChrome = MacSongScrollChromeModel()
     @State private var macFolderPath: [LibraryFolderNodeID] = []
     /// 当前选中的数据源过滤 (nil = 全部)。设计稿 SourceFilterChips 是可点切换的。
@@ -1372,8 +1287,10 @@ struct SongListView: View {
         scope = sourceID.map(Scope.source) ?? .library
         self.onOpenSources = onOpenSources
         self._locationRequest = locationRequest
-        let initialSortOrder = LibrarySongSortOrderPreference.load()
-        _sortOrder = State(initialValue: SongSortOrder(libraryOrder: initialSortOrder))
+        let initialOrder = SongSortOrder(libraryOrder: LibrarySongSortOrderPreference.load())
+        let initialFollows = UserDefaults.standard.bool(forKey: LibraryFolderSongOrderPreference.followsListSortKey)
+        _sortOrder = State(initialValue: initialOrder)
+        _folderCache = State(initialValue: LibraryFolderBrowserCache(sortOrder: initialOrder, followsListSort: initialFollows))
         let initialSongFilter = UserDefaults.standard
             .string(forKey: "library.songFilter.v1")
             .flatMap(SongFilter.init(rawValue:)) ?? .all
@@ -1410,34 +1327,6 @@ struct SongListView: View {
         }
     }
 
-    private enum MacSongsRowDensity: String, CaseIterable, Hashable {
-        case compact, standard, relaxed
-
-        var title: String {
-            switch self {
-            case .compact: return String(localized: "songs_row_compact")
-            case .standard: return String(localized: "songs_row_standard")
-            case .relaxed: return String(localized: "songs_row_relaxed")
-            }
-        }
-
-        var icon: String {
-            switch self {
-            case .compact: return "chevron.up"
-            case .standard: return "line.3.horizontal"
-            case .relaxed: return "chevron.down"
-            }
-        }
-
-        var verticalPadding: CGFloat {
-            switch self {
-            case .compact: return 3
-            case .standard: return 6
-            case .relaxed: return 10
-            }
-        }
-    }
-
     #endif
 
     var body: some View {
@@ -1450,7 +1339,7 @@ struct SongListView: View {
             #endif
             .environment(\.songListLocation, songLocation)
             .onChange(of: folderFollowsListSort, initial: true) { _, follows in
-                folderCache.followsListSort = follows
+                folderCache.setFollowsListSort(follows, persist: false)
                 if follows { ensureSortedSnapshotIfNeeded() }
             }
             .onChange(of: folderCatalogKey, initial: true) { _, key in applyFolderCatalog(key) }
@@ -1462,7 +1351,7 @@ struct SongListView: View {
                     requested: requested.rawValue,
                     accepted: true
                 )
-                LibrarySongSortOrderPreference.save(requested.libraryOrder)
+                folderCache.setSortOrder(requested)
                 if catalogListKey != nil {
                     scheduleCatalogList(isExplicitSort: true)
                 } else {
@@ -1620,7 +1509,6 @@ struct SongListView: View {
                     folderCache: folderCache,
                     listCache: listCache,
                     selection: selection,
-                    sortOrder: $sortOrder,
                     initialLocation: destination.song
                 )
             }
@@ -1680,6 +1568,12 @@ struct SongListView: View {
                 resolve: { library.unobservedVisibleSong(id: $0) }
             )
             .onAppear {
+                folderCache.onSortSelectionChanged = { newOrder, follows in
+                    if folderFollowsListSort != follows { folderFollowsListSort = follows }
+                    if sortOrder != newOrder { sortOrder = newOrder }
+                    syncFolderSortFromCache(order: newOrder, follows: follows)
+                }
+                if sortOrder != folderCache.sortOrder { sortOrder = folderCache.sortOrder }
                 // 目录列表的多选 id 取好后,已选里不在列表上的去掉(同 `pruneSelection`)。
                 let selectionModel = selection
                 catalogList.selectionIDsDidLoad = { ids in
@@ -1950,7 +1844,7 @@ struct SongListView: View {
     /// 用户换排序时带着与内存路径同样的进度提示。
     private func scheduleCatalogList(isExplicitSort: Bool) {
         guard let key = catalogListKey, let host = library.catalogHost else { return }
-        if !isExplicitSort, catalogList.isCurrentOrPending(key) { return }
+        if !isExplicitSort, catalogList.adoptWarmOrIsCurrentOrPending(key, host: host) { return }
         if !isExplicitSort, let explicitGeneration = sortProgress.generation {
             sortFeedbackTask?.cancel()
             sortFeedbackTask = nil
@@ -2081,7 +1975,7 @@ struct SongListView: View {
     /// 还没排好的那一会儿接着用目录:不把页面先换成转圈(那会把推入的文件夹页弹回去)。
     private var folderLayoutFromCatalog: Bool {
         showsFolderBrowser && library.catalogHost?.revisions.isReadable == true
-            && LibraryFolderBrowserCache.catalogServes(followsListSort: folderFollowsListSort, order: sortOrder.libraryOrder)
+            && LibraryFolderBrowserCache.catalogServes(followsListSort: folderCache.followsListSort, order: folderCache.sortOrder.libraryOrder)
     }
 
     /// 目录版式由目录排时还得占用模型的两处:目录排不出的文件夹(要整首歌而太大,或读失败,`catalogNeedsModel`),
@@ -2098,14 +1992,24 @@ struct SongListView: View {
     /// 交给文件夹缓存的目录读法变了没有;nil = 照内存的做法。
     private var folderCatalogKey: FolderCatalogKey? {
         guard folderLayoutFromCatalog else { return nil }
-        return FolderCatalogKey(order: sortOrder.libraryOrder, sortRevision: sortValuesVersion.revision(for: sortOrder.libraryOrder))
+        let order = folderCache.sortOrder.libraryOrder
+        return FolderCatalogKey(order: order, sortRevision: sortValuesVersion.revision(for: order))
     }
 
     private func applyFolderCatalog(_ key: FolderCatalogKey?) {
         guard let key, let host = library.catalogHost else { return folderCache.setCatalog(nil) }
+        if let c = folderCache.catalog, c.host === host, c.listOrder == key.order, c.sortRevision == key.sortRevision { return }
         folderCache.setCatalog(LibraryFolderBrowserCache.CatalogContext(
             host: host, listOrder: key.order, sortValues: songListSortValues, sortRevision: key.sortRevision
         ))
+    }
+
+    private func syncFolderSortFromCache(order: SongSortOrder, follows: Bool) {
+        let libOrder = order.libraryOrder
+        let serves = showsFolderBrowser && library.catalogHost?.revisions.isReadable == true
+            && LibraryFolderBrowserCache.catalogServes(followsListSort: follows, order: libOrder)
+        applyFolderCatalog(serves ? FolderCatalogKey(order: libOrder, sortRevision: sortValuesVersion.revision(for: libOrder)) : nil)
+        if !serves, follows { scheduleSortedRecompute(pruneRowModels: false, isExplicitSort: true, explicitOrder: order) }
     }
 
     /// 开着「已下载」或页内查找有字时目录出不来，歌照平铺列出。
@@ -2160,11 +2064,13 @@ struct SongListView: View {
             }
         } else {
             #if os(iOS)
-            // 工具栏、页内查找和极简页头挂在转圈与列表共同层，页头挂在查找框外面排在上方。
-            preparedContent
-                .toolbar { iosToolbar }
-                .libraryPageFind(text: $searchText, prompt: "filter_songs_placeholder")
-                .minimalPageHeader { minimalHeader }
+            // 工具栏、页内查找和极简页头挂在稳定的同一层容器上，转圈与列表切换时不重建导航栏宿主。
+            ZStack {
+                preparedContent
+            }
+            .toolbar { iosToolbar }
+            .libraryPageFind(text: $searchText, prompt: "filter_songs_placeholder")
+            .minimalPageHeader { minimalHeader }
             #else
             preparedContent
             #endif
@@ -2254,7 +2160,6 @@ struct SongListView: View {
                         listCache: listCache,
                         rootSourceID: folderRootSourceID,
                         selection: selection,
-                        sortOrder: $sortOrder,
                         showsListeningIntents: showsListeningIntentShelf
                     )
                 } else if showsCatalogList, !projectionQuery.isEmpty, usesCatalogList,
@@ -2494,12 +2399,8 @@ struct SongListView: View {
             }
         }
         let scrollResetKey = [
-            scope.snapshotCacheKey,
-            songFilter.rawValue,
-            searchText,
-            browseMode.rawValue,
-            macViewMode.rawValue,
-            macRowDensity.rawValue,
+            scope.snapshotCacheKey, selectedSourceID ?? "", songFilter.rawValue,
+            searchText, browseMode.rawValue, macViewMode.rawValue, tableLayout.rowDensity.rawValue,
         ].joined(separator: "\u{1F}")
         let request = MacSongLocationScrollRequest(
             requestID: songLocation.request?.id,
@@ -2568,13 +2469,16 @@ struct SongListView: View {
         let columns = activeTableColumns
         let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, columnWidth($0)) })
         let sourceLookup = columns.contains(.source) ? macSourceDisplayLookup() : [:]
+        let resolvedPlayCounts = playCountsBySongID.isEmpty && columns.contains(.plays)
+            ? PlayHistoryStore.shared.playCountsBySongID
+            : playCountsBySongID
         let locateRequest: MacSongNativeLocateRequest? = {
             guard let songID = request.songID, case .windowedRow(let offset, _) = request.target else { return nil }
             return MacSongNativeLocateRequest(requestID: request.requestID, songID: songID, rowIndex: offset)
         }()
         var visualHasher = Hasher()
-        visualHasher.combine(library.playlistMembershipRevision)
-        visualHasher.combine(library.songReplacementToken)
+        visualHasher.combine(library.playlistMembershipRevision); visualHasher.combine(LikeSymbolStyle.current)
+        visualHasher.combine(PMColor.brand); visualHasher.combine(library.songReplacementToken)
         visualHasher.combine(library.visibleSongCollectionRevision)
         visualHasher.combine(PlayHistoryStore.shared.revision)
         visualHasher.combine(sourceManager.offlineAudioSnapshotRevision)
@@ -2589,7 +2493,7 @@ struct SongListView: View {
             sortOrder: sortOrder.libraryOrder, currentSongID: player.currentSong?.id,
             locatedSongID: songLocation.highlightedSongID, selectionIsActive: selection.isActive,
             selectionRevision: selection.isActive ? selection.selectionRevision : 0, locale: locale,
-            playCountsBySongID: playCountsBySongID, isSongDownloaded: { downloadedIDs.contains($0) },
+            playCountsBySongID: resolvedPlayCounts, isSongDownloaded: { downloadedIDs.contains($0) },
             sourceLookup: sourceLookup, resetKey: request.resetKey, locateRequest: locateRequest,
             chromeModel: macScrollChrome, tableLayout: tableLayout, library: library,
             sourceManager: sourceManager, selection: selection, songAt: songAt,
@@ -2600,6 +2504,9 @@ struct SongListView: View {
                 if showsFolderBrowser { folderFollowsListSort = true }
                 sortOrder = sortOrder.selecting(criterion)
             },
+            enablesMetadataLinks: tableLayout.enablesMetadataLinks,
+            onOpenArtist: { MacSongTableNavigation.openArtist(for: $0, in: library) },
+            onOpenAlbum: { MacSongTableNavigation.openAlbum(for: $0, in: library) },
             buildContextMenu: { buildMacSongContextMenu(for: $0) },
             onScrollInteractionChanged: { updateListInteraction(for: $0 ? .interacting : .idle) },
             onLocateRevealed: { songLocation.reveal($0, requestID: $1) }
@@ -2671,7 +2578,7 @@ struct SongListView: View {
         if macViewMode == .list || macViewMode == .compact {
             let config = macNativeTableConfig(
                 rowCount: rowCount, rowRevision: catalogList.rowRevision,
-                loadedGeneration: catalogList.materializedRevision, request: request,
+                loadedGeneration: catalogList.loadedRevision, request: request,
                 downloadedIDs: catalogDownloadedSongIDs, downloadedRevision: catalogDownloadedSongIDsRevision,
                 songAt: { catalogList.song(at: $0) }, cachedSongAt: { catalogList.cachedSong(at: $0) },
                 orderedSongIDs: { selectableOrderedSongIDs },
@@ -2732,7 +2639,7 @@ struct SongListView: View {
                             song,
                             ordinal: position + 1,
                             isCurrent: player.currentSong?.id == song.id,
-                            isLocated: locatedSongID == song.id
+                            isLocated: locatedSongID == song.id, orderedIDs: { selectableOrderedSongIDs }
                         )
                         .songLocationRow(song.id, assignsScrollID: false)
                         .songSelectable(
@@ -2758,7 +2665,7 @@ struct SongListView: View {
     private var macVirtualRowHeight: CGFloat {
         switch macViewMode {
         case .list:
-            return 28 + macRowDensity.verticalPadding * 2
+            return tableLayout.rowDensity.rowHeight
         case .compact:
             return 24
         case .grid:
@@ -2820,7 +2727,6 @@ struct SongListView: View {
                             listCache: listCache,
                             rootSourceID: folderRootSourceID,
                             selection: selection,
-                            sortOrder: $sortOrder,
                             onOpenFolder: openMacFolder
                         )
                     } else {
@@ -2829,7 +2735,6 @@ struct SongListView: View {
                             folderCache: folderCache,
                             listCache: listCache,
                             selection: selection,
-                            sortOrder: $sortOrder,
                             onOpenFolder: openMacFolder,
                             onNavigate: navigateMacFolder
                         )
@@ -2934,7 +2839,7 @@ struct SongListView: View {
         case .baiduPan: return PMColor.brand
         case .appleMusic, .appleMusicLibrary: return Color(red: 0.64, green: 0.48, blue: 0.96)
         case .synology, .qnap, .ugreen, .fnos: return Color(red: 0.31, green: 0.68, blue: 0.95)
-        case .webdav, .smb, .ftp, .sftp, .nfs, .upnp, .s3: return Color(red: 0.45, green: 0.82, blue: 0.56)
+        case .webdav, .openList, .smb, .ftp, .sftp, .nfs, .upnp, .s3: return Color(red: 0.45, green: 0.82, blue: 0.56)
         case .jellyfin, .emby, .plex, .subsonic, .navidrome, .airsonic, .gonic, .zspace, .fnMusic, .daoliyu, .songloft,
              .audiobookshelf, .synologyAudioStation, .tingReader:
             return Color(red: 0.98, green: 0.66, blue: 0.28)
@@ -3056,7 +2961,7 @@ struct SongListView: View {
                         showViewOptions.toggle()
                     }
                     .popover(isPresented: $showViewOptions, arrowEdge: .bottom) {
-                        viewOptionsPopover
+                        MacSongTableViewOptionsPopover(layout: tableLayout)
                     }
                     .macSongToolbarRole(.trailing)
                 }
@@ -3179,11 +3084,7 @@ struct SongListView: View {
     }
 
     private func macSourceDisplayLookup() -> [String: (name: String, color: NSColor)] {
-        Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { source in
-            let name = source.name.components(separatedBy: "·").first?
-                .trimmingCharacters(in: .whitespaces) ?? source.name
-            return (source.id, (name: name, color: NSColor(macSourceDotColor(for: source))))
-        })
+        MacSongTableLayout.sourceDisplayLookup(for: sourcesStore.sources)
     }
 
     private func buildMacSongContextMenu(for song: Song) -> NSMenu {
@@ -3222,7 +3123,7 @@ struct SongListView: View {
                             song,
                             ordinal: row.offset + 1,
                             isCurrent: player.currentSong?.id == song.id,
-                            isLocated: locatedSongID == song.id
+                            isLocated: locatedSongID == song.id, orderedIDs: { filteredSongIDs }
                         )
                         .songLocationRow(song.id, assignsScrollID: false)
                         .songSelectable(
@@ -3245,9 +3146,9 @@ struct SongListView: View {
         .padding(.top, 12)
     }
 
-    private func songGridTile(_ song: Song, ordinal: Int, isCurrent: Bool, isLocated: Bool) -> some View {
+    private func songGridTile(_ song: Song, ordinal: Int, isCurrent: Bool, isLocated: Bool, orderedIDs: @escaping () -> [String]) -> some View {
         let isEmphasized = isCurrent || isLocated
-        return PMScrollingButton { playSong(song) } label: {
+        return PMScrollingButton { selection.performRowPrimaryAction(songID: song.id, orderedIDs: orderedIDs) { playSong(song) } } label: {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack(alignment: .bottomTrailing) {
                     CachedArtworkView(
@@ -3450,71 +3351,6 @@ struct SongListView: View {
         ]))
     }
 
-    private var viewOptionsPopover: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("songs_view_options")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(PMColor.text)
-
-            viewOptionsSection(String(localized: "songs_row_height")) {
-                segmentedIconPicker(MacSongsRowDensity.allCases, selection: $macRowDensity)
-            }
-
-            MacSongTableColumnOptions(layout: tableLayout)
-        }
-        .padding(16)
-        .frame(width: 280)
-        // 系统 popover 的半透材质叠在内容后面会让白色选中块显得过亮 / 发灰;
-        // 铺一层 flat 不透明底 (不画圆角边框, 系统 chrome 会裁圆角, 不会双框),
-        // 选中块就跟工具栏里的视图切换一样是"米色上一块白"的柔和效果。
-        .background(PMColor.bg)
-    }
-
-    private func viewOptionsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: title)
-                .font(.system(size: 10.5, weight: .semibold))
-                .tracking(0.6)
-                .textCase(.uppercase)
-                .foregroundStyle(PMColor.textFaint)
-            content()
-        }
-    }
-
-    private func segmentedIconPicker<T: CaseIterable & Hashable>(_ values: T.AllCases, selection: Binding<T>) -> some View where T.AllCases: RandomAccessCollection {
-        HStack(spacing: 2) {
-            ForEach(Array(values), id: \.self) { value in
-                let item = segmentInfo(for: value)
-                Button {
-                    selection.wrappedValue = value
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 13, weight: .medium))
-                        Text(verbatim: item.title)
-                            .font(.system(size: 9, weight: selection.wrappedValue == value ? .semibold : .medium))
-                    }
-                    .foregroundStyle(selection.wrappedValue == value ? PMColor.brand : PMColor.textMuted)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 30)
-                    .background(selection.wrappedValue == value ? PMColor.bgElev : .clear, in: .rect(cornerRadius: 6))
-                    .shadow(color: selection.wrappedValue == value ? .black.opacity(0.12) : .clear, radius: 2, y: 1)
-                    // 整段都可点选, 而不是只点中图标/文字才生效。
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(3)
-        .background(PMColor.glassBtn, in: .rect(cornerRadius: 8))
-    }
-
-    private func segmentInfo<T>(for value: T) -> (title: String, icon: String) {
-        if let mode = value as? MacSongsViewMode { return (mode.title, mode.icon) }
-        if let density = value as? MacSongsRowDensity { return (density.title, density.icon) }
-        return ("", "circle")
-    }
-
     private func exportSongs(_ songs: [Song], format: PlaylistExporter.Format) {
         do {
             let playlist = Playlist(name: String(localized: "tab_songs"))
@@ -3528,16 +3364,6 @@ struct SongListView: View {
         } catch {
             exportError = error.localizedDescription
         }
-    }
-
-    private func macSourceDotColor(for source: MusicSource) -> Color {
-        let palette: [Color] = [
-            PMColor.flac, PMColor.dsd, PMColor.warn, PMColor.brand,
-            Color(red: 0.4, green: 0.7, blue: 0.95),
-            Color(red: 0.7, green: 0.6, blue: 0.95),
-        ]
-        let h = source.type.rawValue.utf8.reduce(0) { ($0 + Int($1)) % palette.count }
-        return palette[h]
     }
 
     private func playlistContains(_ song: Song) -> Bool {
@@ -3637,9 +3463,19 @@ struct SongListView: View {
     }
 
     #if os(iOS)
+    private var toolbarCanShuffle: Bool {
+        guard !showsFolderBrowser else { return false }
+        if displayedPlayableCount > 1 { return true }
+        if isPreparingList, case .library = scope, effectiveSongFilter == .all, projectionQuery.isEmpty,
+           let counts = LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts {
+            return counts.music > 1 && counts.hasPlayableVisibleSong
+        }
+        return false
+    }
+
     private var moreMenuItems: SongListMoreMenuItems {
         SongListMoreMenuItems(
-            selection: selection, sortOrder: $sortOrder, filter: $songFilter,
+            activateSelection: { selection.activate() }, sortOrder: $sortOrder, filter: $songFilter,
             manageHomeFolders: showsFolderBrowser ? { showsHomeFolders = true } : nil,
             folderFollowsListSort: showsFolderBrowser ? $folderFollowsListSort : nil
         )
@@ -3647,29 +3483,36 @@ struct SongListView: View {
 
     @ToolbarContentBuilder
     private var iosToolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            SongListToolbarPrincipal(selection: selection, progress: sortProgress)
+        if selection.isActive || sortProgress.isVisible {
+            ToolbarItem(placement: .principal) {
+                SongListToolbarPrincipal(selection: selection, progress: sortProgress)
+            }
         }
         if selection.isActive {
             SongSelectionToolbarItems(selection: selection, orderedIDs: { batchOrderedSongIDs }, titled: verticalBarEdge != nil)
         } else {
             let locate = locateCurrentButton
             let locateTarget = locate.targetID(player: player, library: library)
-            let canShuffle = !showsFolderBrowser && displayedPlayableCount > 1
-            PMCollapsibleToolbar(actionCount: sectionRailActive || locateTarget != nil ? 4 : 3) {
-                locate
-                SongListShuffleToolbarButton(
-                    selection: selection,
-                    isEnabled: canShuffle,
-                    titled: verticalBarEdge != nil,
-                    action: shuffleVisibleSongs
-                )
+            let canShuffle = toolbarCanShuffle
+            PMCollapsibleToolbar(
+                actionCount: sectionRailActive || locateTarget != nil ? 4 : 3,
+                showsPinned: locateTarget != nil && !sectionRailActive,
+                pinned: {
+                    if let locateTarget {
+                        locate.toolbarButton(target: locateTarget, filteredTarget: $filteredLocationTarget)
+                    }
+                }
+            ) {
+                SongListShuffleToolbarButton(isEnabled: canShuffle, titled: verticalBarEdge != nil, action: shuffleVisibleSongs)
                 SongListBrowseModeToolbarButton(
-                    selection: selection, browseMode: $browseMode, folderBlocker: folderBrowseBlocker,
+                    browseMode: $browseMode, folderBlocker: folderBrowseBlocker,
                     explainBlocker: explainFolderBrowseBlocker, titled: verticalBarEdge != nil
                 )
             } primary: { collapsesActions in
-                moreMenu(collapsesActions: collapsesActions, locate: locate, locateTarget: locateTarget, canShuffle: canShuffle)
+                moreMenu(
+                    collapsesActions: collapsesActions, canShuffle: canShuffle,
+                    locate: sectionRailActive ? locate : nil, locateTarget: sectionRailActive ? locateTarget : nil
+                )
             }
         }
     }
@@ -3677,24 +3520,16 @@ struct SongListView: View {
     /// 工具栏里那颗「⋯」。收起与否都是这一颗系统菜单，推入的第一帧就画好、不改宽度：从一开始就在最后的位置上。
     /// 四颗键时顶栏只剩它，定位、随机、目录 / 平铺排在菜单顶上一行。
     private func moreMenu(
-        collapsesActions: Bool, locate: LocateCurrentSongButton, locateTarget: String?, canShuffle: Bool
+        collapsesActions: Bool, canShuffle: Bool,
+        locate: LocateCurrentSongButton? = nil, locateTarget: String? = nil
     ) -> some View {
-        PMToolbarMoreMenu(
-            collapsesShortcuts: collapsesActions,
-            identifier: "songList.more",
-            titled: verticalBarEdge != nil
-        ) {
-            locate.menuItem(target: locateTarget, filteredTarget: $filteredLocationTarget)
+        PMToolbarMoreMenu(collapsesShortcuts: collapsesActions, identifier: "songList.more", titled: verticalBarEdge != nil) {
+            locate?.menuItem(target: locateTarget, filteredTarget: $filteredLocationTarget)
             SongListMenuQuickActions(
-                canShuffle: canShuffle,
-                shuffle: shuffleVisibleSongs,
-                browseMode: $browseMode,
-                folderBlocker: folderBrowseBlocker,
-                explainBlocker: explainFolderBrowseBlocker
+                canShuffle: canShuffle, shuffle: shuffleVisibleSongs,
+                browseMode: $browseMode, folderBlocker: folderBrowseBlocker, explainBlocker: explainFolderBrowseBlocker
             )
-        } items: {
-            moreMenuItems
-        }
+        } items: { moreMenuItems }
     }
     #endif
 
@@ -3921,9 +3756,7 @@ struct SongListView: View {
                 if let sourceType = sourcesStore.allSources.first(where: {
                     $0.id == song.sourceID
                 })?.type,
-                   sourceType.isCloudDrive
-                    || sourceType.isServerLibrary
-                    || sourceType == .upnp {
+                   sourceType.usesProviderFolderHierarchy {
                     continue
                 }
             }
@@ -4006,12 +3839,10 @@ struct SongListView: View {
             guard let sourceType = sourcesStore.allSources.first(where: {
                 $0.id == descriptor.sourceID
             })?.type,
-                  sourceType.isCloudDrive
-                    || sourceType.isServerLibrary
-                    || sourceType == .upnp else { continue }
+                  sourceType.usesProviderFolderHierarchy else { continue }
             providerHierarchyInputs[descriptor.sourceID] = ProviderFolderHierarchyInput(
                 syncIndex: scanService.libraryFolderSyncIndex(for: descriptor.sourceID),
-                rootDisplayNames: sourceType.isCloudDrive
+                rootDisplayNames: sourceType.usesOpaqueDirectoryIdentifiers
                     ? CloudDirectoryNameStore.displayNames(for: descriptor.sourceID)
                     : [:],
                 usesIndexedRoots: sourceType.isServerLibrary || sourceType == .upnp
@@ -4217,26 +4048,21 @@ struct SongListView: View {
     /// Build sorting, IDs, membership, and aggregates away from the main actor.
     /// The main actor only swaps the completed immutable snapshot reference.
     private func scheduleSortedRecompute(
-        delay: Duration? = nil,
-        pruneRowModels: Bool,
-        isExplicitSort: Bool = false
+        delay: Duration? = nil, pruneRowModels: Bool, isExplicitSort: Bool = false, explicitOrder: SongSortOrder? = nil
     ) {
         if folderLayoutFromCatalog { return }
+        let order = explicitOrder ?? sortOrder
         if !isExplicitSort, let explicitGeneration = sortProgress.generation {
             sortFeedbackTask?.cancel()
             sortFeedbackTask = nil
             sortFeedbackDeadline = nil
-            let cancelledOrder = sortProgress.order ?? sortOrder.libraryOrder
+            let cancelledOrder = sortProgress.order ?? order.libraryOrder
             _ = sortProgress.cancel(generation: explicitGeneration)
-            SongListPerformanceSignpost.sortCancelled(
-                generation: explicitGeneration,
-                order: cancelledOrder.rawValue
-            )
+            SongListPerformanceSignpost.sortCancelled(generation: explicitGeneration, order: cancelledOrder.rawValue)
         }
         sortGeneration &+= 1
         let generation = sortGeneration
         let songsSnapshot = songs
-        let order = sortOrder
         let snapshotVersion = songListVersion
         let sortValues = songListSortValues
         let sortValuesVersion = self.sortValuesVersion
@@ -4299,7 +4125,7 @@ struct SongListView: View {
             await Task.yield()
             guard !Task.isCancelled,
                   sortGeneration == generation,
-                  sortOrder == order,
+                  (showsFolderBrowser ? folderCache.sortOrder : sortOrder) == order,
                   songListVersion == snapshotVersion,
                   self.sortValuesVersion.revision(for: order.libraryOrder)
                     == sortValuesVersion.revision(for: order.libraryOrder)
@@ -4617,7 +4443,7 @@ struct SongListView: View {
                 guard let index = ids.firstIndex(of: song.id) else { return }
                 plog("🎶 SongList setQueue visible=\(ids.count) start='\(song.title)' catalog")
                 SiriMediaInteractionDonor.donate(song: song)
-                Task { await player.play(queueIDs: ids, startingAt: index, order: .rotatedToStart, playableOnly: false) }
+                Task { await player.play(queueIDs: ids, startingAt: index, order: .rotatedToStart, playableOnly: false, startsAtChosenSong: true) }
             }
             return
         }
@@ -4625,7 +4451,7 @@ struct SongListView: View {
         guard let index = ids.firstIndex(of: song.id) else { return }
         plog("🎶 SongList setQueue visible=\(ids.count) start='\(song.title)'")
         SiriMediaInteractionDonor.donate(song: song)
-        Task { await player.play(queueIDs: ids, startingAt: index, order: .rotatedToStart, playableOnly: false) }
+        Task { await player.play(queueIDs: ids, startingAt: index, order: .rotatedToStart, playableOnly: false, startsAtChosenSong: true) }
     }
 
     /// 把眼前这份列表直接打乱播放。专辑、歌单、艺人详情页早就各有一个随机
@@ -5100,7 +4926,6 @@ private struct LibraryFolderRootView: View {
     let listCache: SongListCache
     let rootSourceID: String?
     let selection: SongSelectionModel
-    @Binding var sortOrder: SongListView.SongSortOrder
     var showsListeningIntents = false
 
     var body: some View {
@@ -5115,7 +4940,6 @@ private struct LibraryFolderRootView: View {
                 listCache: listCache,
                 rootSourceID: rootSourceID,
                 selection: selection,
-                sortOrder: $sortOrder,
                 onOpenFolder: nil
             )
             .padding(.horizontal, 12)
@@ -5135,11 +4959,10 @@ private struct LibraryFolderRootContent: View {
     let listCache: SongListCache
     let rootSourceID: String?
     let selection: SongSelectionModel
-    @Binding var sortOrder: SongListView.SongSortOrder
     let onOpenFolder: ((LibraryFolderNodeID) -> Void)?
 
     var body: some View {
-        let nodes = folderCache.rootNodes(sourceID: rootSourceID, listOrder: sortOrder.libraryOrder)
+        let nodes = folderCache.rootNodes(sourceID: rootSourceID, listOrder: folderCache.sortOrder.libraryOrder)
         if nodes.isEmpty {
             ContentUnavailableView(
                 "no_songs",
@@ -5157,7 +4980,6 @@ private struct LibraryFolderRootContent: View {
                         folderCache: folderCache,
                         listCache: listCache,
                         selection: selection,
-                        sortOrder: $sortOrder,
                         onOpenFolder: onOpenFolder
                     )
                     .id(node.id)
@@ -5182,7 +5004,6 @@ private struct MacLibraryFolderInlineContent: View {
     let folderCache: LibraryFolderBrowserCache
     let listCache: SongListCache
     let selection: SongSelectionModel
-    @Binding var sortOrder: SongListView.SongSortOrder
     let onOpenFolder: (LibraryFolderNodeID) -> Void
     let onNavigate: (LibraryFolderNodeID?) -> Void
     @State private var maintenance = LibraryFolderMaintenanceModel()
@@ -5196,7 +5017,7 @@ private struct MacLibraryFolderInlineContent: View {
 
                 LibraryFolderMaintenanceStatus(sourceID: nodeID.sourceID, model: maintenance)
 
-                let children = folderCache.children(of: nodeID, listOrder: sortOrder.libraryOrder)
+                let children = folderCache.children(of: nodeID, listOrder: folderCache.sortOrder.libraryOrder)
                 if !children.isEmpty {
                     sectionHeader("library_browse_folder")
                     ForEach(children) { child in
@@ -5206,7 +5027,6 @@ private struct MacLibraryFolderInlineContent: View {
                             folderCache: folderCache,
                             listCache: listCache,
                             selection: selection,
-                            sortOrder: $sortOrder,
                             onOpenFolder: onOpenFolder
                         )
                         .id(child.id)
@@ -5327,13 +5147,13 @@ private struct MacLibraryFolderInlineContent: View {
                     .background(theme.uiAccentColor, in: Capsule())
             }
             .buttonStyle(.plain)
-            // 跟着列表排序而目录在排时,排好之前先不能点(那时给的是曲目顺序,U9b)。
-            .disabled(actionSongIDs.isEmpty || selection.isActive || !folderCache.actionIDsReady(in: node.id))
+            // 只看成员;跟着列表排序而目录在排时,点下去再按眼前的排法排整棵子树(`playAll`,U9b)。
+            .disabled(memberSongIDs.isEmpty || selection.isActive)
 
             if let actions = LibraryFolderMaintenanceActions.make(
                 nodeID: node.id,
                 index: folderCache.index,
-                songIDs: actionSongIDs,
+                songIDs: memberSongIDs,
                 model: maintenance,
                 scanService: scanService,
                 sourceManager: sourceManager,
@@ -5386,13 +5206,9 @@ private struct MacLibraryFolderInlineContent: View {
         )
     }
 
-    private var actionSongIDs: [String] {
+    private var memberSongIDs: [String] {
         guard let nodeID = folderPath.last else { return [] }
-        return folderCache.orderedSongIDs(
-            in: nodeID,
-            scope: .action,
-            listCache: listCache
-        )
+        return folderCache.memberSongIDs(in: nodeID, listCache: listCache)
     }
 
     private func sectionHeader(_ key: LocalizedStringKey) -> some View {
@@ -5406,18 +5222,15 @@ private struct MacLibraryFolderInlineContent: View {
     }
 
     private func playAllSongsInFolder() {
-        guard let nodeID = folderPath.last, folderCache.actionIDsReady(in: nodeID) else { return }
-        let ids = actionSongIDs
-        guard let first = ids.lazy.compactMap({ library.unobservedVisibleSong(id: $0) }).first else { return }
-        SiriMediaInteractionDonor.donate(song: first)
-        Task { await player.play(queueIDs: ids) }
+        guard let nodeID = folderPath.last else { return }
+        folderCache.playAll(in: nodeID, listCache: listCache, library: library, player: player)
     }
 
     private func playSong(_ song: Song) {
         let ids = visibleSongIDs
         guard let index = ids.firstIndex(of: song.id) else { return }
         SiriMediaInteractionDonor.donate(song: song)
-        Task { await player.play(queueIDs: ids, startingAt: index) }
+        Task { await player.play(queueIDs: ids, startingAt: index, startsAtChosenSong: true) }
     }
 }
 #endif
@@ -5428,7 +5241,6 @@ private struct LibraryFolderNodeBranch: View {
     let folderCache: LibraryFolderBrowserCache
     let listCache: SongListCache
     let selection: SongSelectionModel
-    @Binding var sortOrder: SongListView.SongSortOrder
     let onOpenFolder: ((LibraryFolderNodeID) -> Void)?
 
     @Environment(MusicLibrary.self) private var library
@@ -5464,14 +5276,13 @@ private struct LibraryFolderNodeBranch: View {
 
                 if showsExpandedChildren {
                     LazyVStack(spacing: 0) {
-                        ForEach(folderCache.children(of: node.id, listOrder: sortOrder.libraryOrder)) { child in
+                        ForEach(folderCache.children(of: node.id, listOrder: folderCache.sortOrder.libraryOrder)) { child in
                             AnyView(LibraryFolderNodeBranch(
                                 nodeID: child.id,
                                 depth: depth + 1,
                                 folderCache: folderCache,
                                 listCache: listCache,
                                 selection: selection,
-                                sortOrder: $sortOrder,
                                 onOpenFolder: onOpenFolder
                             ))
                             .id(child.id)
@@ -5593,8 +5404,7 @@ private struct LibraryFolderNodeBranch: View {
                 nodeID: node.id,
                 folderCache: folderCache,
                 listCache: listCache,
-                selection: selection,
-                sortOrder: $sortOrder
+                selection: selection
             )
         } label: {
             LibraryFolderNodeLabel(node: node, selectionState: nil)
@@ -5602,12 +5412,9 @@ private struct LibraryFolderNodeBranch: View {
     }
     #endif
 
+    /// 只看成员(全选、专辑元数据那张表自己排):不为长按的这一行在后台排整棵子树。
     private func actionSongIDs() -> [String] {
-        folderCache.orderedSongIDs(
-            in: nodeID,
-            scope: .action,
-            listCache: listCache
-        )
+        folderCache.memberSongIDs(in: nodeID, listCache: listCache)
     }
 }
 
@@ -5778,13 +5585,10 @@ private struct LibraryFolderNodeView: View {
     let folderCache: LibraryFolderBrowserCache
     let listCache: SongListCache
     let selection: SongSelectionModel
-    @Binding var sortOrder: SongListView.SongSortOrder
     var initialLocation: SongLibraryLocationRequest? = nil
     @State private var songLocation = SongListLocation()
     @State private var folderLocationDestination: FolderSongLocationRequest?
     @State private var consumedInitialLocationID: UUID?
-    @AppStorage(LibraryFolderSongOrderPreference.followsListSortKey)
-    private var followsListSort = false
     #if os(iOS)
     @AppStorage(SongListAppearance.storageKey)
     private var storedSongListAppearance = SongListAppearance.list.rawValue
@@ -5792,10 +5596,11 @@ private struct LibraryFolderNodeView: View {
     @State private var maintenance = LibraryFolderMaintenanceModel()
 
     private var maintenanceActions: LibraryFolderMaintenanceActions? {
+        // 只看成员(重新读取标签与先后无关):不为每一层开着的页面各排一份整棵子树。
         LibraryFolderMaintenanceActions.make(
             nodeID: nodeID,
             index: folderCache.index,
-            songIDs: actionSongIDs,
+            songIDs: folderCache.memberSongIDs(in: nodeID, listCache: listCache),
             model: maintenance,
             scanService: scanService,
             sourceManager: sourceManager,
@@ -5836,7 +5641,6 @@ private struct LibraryFolderNodeView: View {
                     folderCache: folderCache,
                     listCache: listCache,
                     selection: selection,
-                    sortOrder: $sortOrder,
                     initialLocation: destination.song
                 )
             }
@@ -5876,7 +5680,7 @@ private struct LibraryFolderNodeView: View {
 
                     LibraryFolderMaintenanceStatus(sourceID: nodeID.sourceID, model: maintenance)
 
-                    let children = folderCache.children(of: nodeID, listOrder: sortOrder.libraryOrder)
+                    let children = folderCache.children(of: nodeID, listOrder: folderCache.sortOrder.libraryOrder)
                     if !children.isEmpty {
                         sectionHeader("library_browse_folder")
                         ForEach(children) { child in
@@ -5886,7 +5690,6 @@ private struct LibraryFolderNodeView: View {
                                 folderCache: folderCache,
                                 listCache: listCache,
                                 selection: selection,
-                                sortOrder: $sortOrder,
                                 onOpenFolder: nil
                             )
                             .id(child.id)
@@ -6057,14 +5860,14 @@ private struct LibraryFolderNodeView: View {
     /// nil = 曲目顺序; 选其它排序就跟随歌曲列表。
     private var macSortBinding: Binding<SongListView.SongSortOrder?> {
         Binding(
-            get: { followsListSort ? sortOrder : nil },
+            get: { folderCache.followsListSort ? folderCache.sortOrder : nil },
             set: { newOrder in
                 guard let newOrder else {
-                    followsListSort = false
+                    folderCache.setFollowsListSort(false)
                     return
                 }
-                followsListSort = true
-                sortOrder = newOrder
+                folderCache.setFollowsListSort(true)
+                folderCache.setSortOrder(newOrder)
             }
         )
     }
@@ -6073,22 +5876,25 @@ private struct LibraryFolderNodeView: View {
     #if os(iOS)
     @ToolbarContentBuilder
     private var iosToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            LocateCurrentSongButton(
-                player: player, library: library,
-                isEditing: selection.isActive, titled: verticalBarEdge != nil,
-                // 跟着列表排序而目录在排(U9b):内存快照不在,在不在这一页按目录建的索引问(范围与快照相同)。
-                contains: { followsListSort && folderCache.servesFromCatalog
-                    ? folderCache.index?.nodeID(containingSongID: $0) != nil : listCache.contains(songID: $0) }
-            ) { songID, _ in
-                guard let target = folderCache.index?.nodeID(containingSongID: songID) else { return }
-                if target == nodeID {
-                    songLocation.locate(songID)
-                } else {
-                    folderLocationDestination = FolderSongLocationRequest(
-                        nodeID: target, song: SongLibraryLocationRequest(songID: songID)
-                    )
-                }
+        let locate = LocateCurrentSongButton(
+            player: player, library: library,
+            isEditing: selection.isActive, titled: verticalBarEdge != nil,
+            // 跟着列表排序而目录在排(U9b):内存快照不在,在不在这一页按目录建的索引问(范围与快照相同)。
+            contains: { folderCache.followsListSort && folderCache.servesFromCatalog
+                ? folderCache.index?.nodeID(containingSongID: $0) != nil : listCache.contains(songID: $0) }
+        ) { songID, _ in
+            guard let target = folderCache.index?.nodeID(containingSongID: songID) else { return }
+            if target == nodeID {
+                songLocation.locate(songID)
+            } else {
+                folderLocationDestination = FolderSongLocationRequest(
+                    nodeID: target, song: SongLibraryLocationRequest(songID: songID)
+                )
+            }
+        }
+        if let locateTarget = locate.targetID(player: player, library: library) {
+            ToolbarItem(placement: .topBarTrailing) {
+                locate.toolbarButton(target: locateTarget)
             }
         }
         ToolbarItem(placement: .principal) {
@@ -6111,7 +5917,7 @@ private struct LibraryFolderNodeView: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             LibraryFolderPlayAllToolbarItem(
                 selection: selection,
-                isEnabled: !actionSongIDs.isEmpty && folderCache.actionIDsReady(in: nodeID),
+                isEnabled: !folderCache.memberSongIDs(in: nodeID, listCache: listCache).isEmpty,
                 titled: true,
                 action: playAllSongsInFolder
             )
@@ -6122,7 +5928,7 @@ private struct LibraryFolderNodeView: View {
             ToolbarOverflowMenu {
                 LibraryFolderNormalToolbarMenu(
                     selection: selection,
-                    sortOrder: $sortOrder,
+                    folderCache: folderCache,
                     nodeID: nodeID,
                     index: folderCache.index,
                     library: library,
@@ -6146,14 +5952,14 @@ private struct LibraryFolderNodeView: View {
         ToolbarItem(placement: .topBarTrailing) {
             LibraryFolderPlayAllToolbarItem(
                 selection: selection,
-                isEnabled: !actionSongIDs.isEmpty && folderCache.actionIDsReady(in: nodeID),
+                isEnabled: !folderCache.memberSongIDs(in: nodeID, listCache: listCache).isEmpty,
                 action: playAllSongsInFolder
             )
         }
         ToolbarItem(placement: .topBarTrailing) {
             LibraryFolderNormalToolbarMenu(
                 selection: selection,
-                sortOrder: $sortOrder,
+                folderCache: folderCache,
                 nodeID: nodeID,
                 index: folderCache.index,
                 library: library,
@@ -6174,11 +5980,7 @@ private struct LibraryFolderNodeView: View {
     #endif
 
     private func playAllSongsInFolder() {
-        guard folderCache.actionIDsReady(in: nodeID) else { return }
-        let ids = actionSongIDs
-        guard let first = ids.lazy.compactMap({ library.unobservedVisibleSong(id: $0) }).first else { return }
-        SiriMediaInteractionDonor.donate(song: first)
-        Task { await player.play(queueIDs: ids) }
+        folderCache.playAll(in: nodeID, listCache: listCache, library: library, player: player)
     }
 
     private func playSong(_ song: Song) {
@@ -6188,12 +5990,12 @@ private struct LibraryFolderNodeView: View {
         PlayerUIUpdateDiagnostics.begin("play")
         #endif
         SiriMediaInteractionDonor.donate(song: song)
-        Task { await player.play(queueIDs: ids, startingAt: index) }
+        Task { await player.play(queueIDs: ids, startingAt: index, startsAtChosenSong: true) }
     }
 
     private func pruneSelection() {
         guard selection.isActive, !selection.isEmpty else { return }
-        selection.prune(to: Set(actionSongIDs))
+        selection.prune(to: Set(folderCache.memberSongIDs(in: nodeID, listCache: listCache)))
     }
 }
 
@@ -6223,7 +6025,7 @@ private struct LibraryFolderSongRow: View {
                 .padding(.horizontal, appearance == .list ? 8 : 0)
                 .padding(.vertical, appearance == .list ? 5 : 0)
             #else
-            IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: onPlay)
+            IOSSongListRow(model: model, ordinal: ordinal, totalCount: totalCount, selection: selection, onPlay: { song in selection.performRowPrimaryAction(songID: songID, orderedIDs: orderedIDs) { onPlay(song) } })
                 .songSelectable(
                     songID: songID,
                     selection: selection,
@@ -6281,7 +6083,7 @@ private struct IOSSongListPositionRow: View {
                     // while VoiceOver tracks the song currently occupying it.
                     .accessibilityIdentifier("songRow.\(row.id)")
                 #else
-                IOSSongListRow(model: model, ordinal: position + 1, totalCount: cache.positionCount, selection: selection, onPlay: onPlay)
+                IOSSongListRow(model: model, ordinal: position + 1, totalCount: cache.positionCount, selection: selection, onPlay: { song in selection.performRowPrimaryAction(songID: row.id, orderedIDs: { cache.orderedSongIDs }) { onPlay(song) } })
                     .songSelectable(
                         songID: row.id,
                         selection: selection,
@@ -6728,36 +6530,26 @@ private struct SongSortSubmenu: View {
 
 /// 工具栏条目跑在自己的视图图里, 所以可用状态和动作都按值传进来, 不读环境。
 private struct SongListShuffleToolbarButton: View {
-    let selection: SongSelectionModel
     let isEnabled: Bool
-    /// 系统竖栏里带上标题(收进溢出菜单时要用),其它时候仍是原来的纯图标。
     var titled = false
     let action: () -> Void
 
-    @ViewBuilder
     var body: some View {
-        if !selection.isActive {
-            Button(action: action) {
-                PMToolbarItemLabel("shuffle_all", systemImage: "shuffle", titled: titled)
-            }
-            .disabled(!isEnabled)
-            .accessibilityLabel(Text("shuffle_all"))
-            .accessibilityIdentifier("songList.shuffleAll")
+        Button(action: action) {
+            PMToolbarItemLabel("shuffle_all", systemImage: "shuffle", titled: titled)
         }
+        .disabled(!isEnabled)
+        .accessibilityLabel(Text("shuffle_all"))
+        .accessibilityIdentifier("songList.shuffleAll")
     }
 }
 
 private struct SongListBrowseModeToolbarButton: View {
-    let selection: SongSelectionModel
     @Binding var browseMode: LibrarySongBrowseMode
-    /// 目录被挡住时眼前其实是平铺：键换成画灰的「目录」，仍可点，点了说明原因。
     var folderBlocker: LibraryFolderBrowseBlocker? = nil
-    /// 说明框挂在页面上（`folderBrowseBlockerAlert`）：同一件事也可能从「⋯」系统菜单里点，菜单项上挂不住。
     var explainBlocker: (LibraryFolderBrowseBlocker) -> Void = { _ in }
-    /// 系统竖栏里带上标题,其它时候仍是原来的纯图标。
     var titled = false
 
-    /// 点下去去目录：正在平铺，或目录被挡住。
     private var offersFolder: Bool {
         browseMode != .folder || folderBlocker != nil
     }
@@ -6771,30 +6563,27 @@ private struct SongListBrowseModeToolbarButton: View {
     }
 
     var body: some View {
-        if !selection.isActive {
-            Button {
-                if let folderBlocker {
-                    explainBlocker(folderBlocker)
-                } else {
-                    browseMode = browseMode == .folder ? .flat : .folder
-                }
-            } label: {
-                // 只在挡住时换色，平时不碰工具栏自己的着色(同 SourcesView 的读标签速度键)。
-                if folderBlocker == nil {
-                    label
-                } else {
-                    label.foregroundStyle(Color.secondary)
-                }
+        Button {
+            if let folderBlocker {
+                explainBlocker(folderBlocker)
+            } else {
+                browseMode = browseMode == .folder ? .flat : .folder
             }
-            .accessibilityLabel(Text(LocalizedStringKey(
-                offersFolder ? "library_browse_folder" : "library_browse_flat"
-            )))
-            .accessibilityValue(Text(LocalizedStringKey(
-                offersFolder ? "library_browse_flat" : "library_browse_folder"
-            )))
-            .accessibilityHint(folderBlocker.map { Text($0.titleKey) } ?? Text(verbatim: ""))
-            .accessibilityIdentifier("libraryBrowseMode.toggle")
+        } label: {
+            if folderBlocker == nil {
+                label
+            } else {
+                label.foregroundStyle(Color.secondary)
+            }
         }
+        .accessibilityLabel(Text(LocalizedStringKey(
+            offersFolder ? "library_browse_folder" : "library_browse_flat"
+        )))
+        .accessibilityValue(Text(LocalizedStringKey(
+            offersFolder ? "library_browse_flat" : "library_browse_folder"
+        )))
+        .accessibilityHint(folderBlocker.map { Text($0.titleKey) } ?? Text(verbatim: ""))
+        .accessibilityIdentifier("libraryBrowseMode.toggle")
     }
 }
 
@@ -6879,12 +6668,10 @@ private extension View {
 /// 歌曲页「⋯」系统菜单里原来的内容：排序、列表样式、只看已下载，多选与添加首页目录。
 /// 顶栏、页头四颗键收起时 `PMToolbarMoreMenu` 在它上面加一排快捷操作。
 private struct SongListMoreMenuItems: View {
-    let selection: SongSelectionModel
+    let activateSelection: () -> Void
     let sortOrder: Binding<SongListView.SongSortOrder>
     @Binding var filter: SongListView.SongFilter
     var manageHomeFolders: (() -> Void)?
-    /// 文件夹根目录传入: 文件夹里的歌默认按曲目顺序, 排序菜单要能看出这一点,
-    /// 选别的维度时也要让文件夹跟随, 否则在根目录选排序没有任何效果。
     var folderFollowsListSort: Binding<Bool>? = nil
 
     var body: some View {
@@ -6905,9 +6692,7 @@ private struct SongListMoreMenuItems: View {
         }
 
         Section {
-            Button {
-                selection.activate()
-            } label: {
+            Button(action: activateSelection) {
                 Label("batch_select", systemImage: "checkmark.circle")
             }
             if let manageHomeFolders {
@@ -6963,9 +6748,8 @@ private struct SongListMinimalHeader: View {
                 Spacer(minLength: 4)
                 SongListSortProgressIndicator(progress: progress)
                 MinimalCollapsibleHeaderActions(otherActionCount: 4) {
-                    SongListShuffleToolbarButton(selection: selection, isEnabled: canShuffle, action: onShuffle)
+                    SongListShuffleToolbarButton(isEnabled: canShuffle, action: onShuffle)
                     SongListBrowseModeToolbarButton(
-                        selection: selection,
                         browseMode: $browseMode,
                         folderBlocker: folderBlocker,
                         explainBlocker: explainFolderBlocker
@@ -6984,7 +6768,7 @@ private struct SongListMinimalHeader: View {
                         )
                     } items: {
                         SongListMoreMenuItems(
-                            selection: selection,
+                            activateSelection: { selection.activate() },
                             sortOrder: sortOrder,
                             filter: $filter,
                             manageHomeFolders: manageHomeFolders,
@@ -7038,14 +6822,12 @@ private struct LibraryFolderPlayAllToolbarItem: View {
 /// model it needs as a value instead of reading the environment.
 private struct LibraryFolderNormalToolbarMenu: View {
     let selection: SongSelectionModel
-    @Binding var sortOrder: SongListView.SongSortOrder
+    let folderCache: LibraryFolderBrowserCache
     let nodeID: LibraryFolderNodeID
     let index: LibraryFolderIndex?
     let library: MusicLibrary
     let source: MusicSource?
     var maintenance: LibraryFolderMaintenanceActions?
-    @AppStorage(LibraryFolderSongOrderPreference.followsListSortKey)
-    private var followsListSort = false
     @AppStorage(HomeFolderPinStorage.key) private var pinsRawValue = ""
 
     /// 只给出菜单项,由系统竖栏的溢出菜单收进去,自己不再套一层「⋯」。
@@ -7080,7 +6862,7 @@ private struct LibraryFolderNormalToolbarMenu: View {
             PMMenuQuickActionButton(
                 short: HomeDiscoveryText.string(pinned ? "unpin_folder_short" : "pin_folder_short"),
                 full: HomeDiscoveryText.string(pinned ? "unpin_folder" : "pin_folder"),
-                systemImage: pinned ? "heart.slash" : "heart"
+                systemImage: LikeSymbolStyle.current.toggleSymbol(isLiked: pinned)
             ) {
                 PMHaptics.likeToggled(isLiked: !pinned)
                 FavoriteCollectionStore.shared.setCollected(!pinned, .folder(nodeID), library: library)
@@ -7105,7 +6887,7 @@ private struct LibraryFolderNormalToolbarMenu: View {
             }
         }
 
-        SongSortSubmenu(sortOrder: $sortOrder, followsListSort: $followsListSort)
+        LibraryFolderSortSubmenu(folderCache: folderCache)
 
         #if os(iOS)
         SongListAppearancePicker()

@@ -23,6 +23,7 @@ struct ConnectorDirectoryBrowserView: View {
     @State private var rootConnectionValidated = false
     @State private var loadTask: Task<Void, Never>?
     @State private var failureReport = SourceConnectionFailureReport()
+    @State private var openListPrompt: OpenListCredentialPrompt?
 
     var body: some View {
         Group {
@@ -37,13 +38,15 @@ struct ConnectorDirectoryBrowserView: View {
                 rootTitle: source.basePath ?? source.name,
                 selectedDirectories: policySelectedDirectories,
                 load: { path in
-                    try await DirectoryBrowserTransportTrust.ensureInsecureHTTPAccess(for: source)
-                    try await connector.connect()
-                    let loaded = try await connector.listFiles(at: path)
-                    await MainActor.run {
-                        persistDirectoryNames(from: loaded)
+                    try await OpenListCredentialPrompt.retryingWithPrompts(source: source) {
+                        try await DirectoryBrowserTransportTrust.ensureInsecureHTTPAccess(for: source)
+                        try await connector.connect()
+                        let loaded = try await connector.listFiles(at: path)
+                        await MainActor.run {
+                            persistDirectoryNames(from: loaded)
+                        }
+                        return loaded
                     }
-                    return loaded
                 },
                 rootPath: SourceDirectorySelectionPolicy.connectorPath(
                     for: source.type,
@@ -146,6 +149,7 @@ struct ConnectorDirectoryBrowserView: View {
             }
         }
         .directoryBrowserSheetFrame()
+        .openListCredentialPrompt($openListPrompt) { loadDirectory() }
         .onAppear {
             guard !hasLoadedRoot else { return }
             hasLoadedRoot = true
@@ -367,6 +371,7 @@ struct ConnectorDirectoryBrowserView: View {
     /// 先把「这次连的是哪个地址」问出来再落错误文本,免得失败页先闪一下只有
     /// 错误、随后才补上地址那一行。
     private func presentFailure(_ error: Error) async {
+        openListPrompt = OpenListCredentialPrompt.request(for: error, source: source)
         failureReport = await SourceConnectionFailureReport.resolve(
             for: source,
             suggestsAddressEdit: SourceConnectionFailureReport.errorSuggestsAddressEdit(error)
@@ -481,7 +486,7 @@ enum DirectoryBrowserTransportTrust {
 
     private static func usesHTTPTransport(_ type: MusicSourceType) -> Bool {
         switch type {
-        case .qnap, .ugreen, .fnos, .webdav, .s3:
+        case .qnap, .ugreen, .fnos, .webdav, .openList, .s3:
             return true
         default:
             return false

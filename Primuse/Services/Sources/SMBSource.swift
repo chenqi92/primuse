@@ -69,6 +69,11 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
     private static let metadataRetirementLimit = 2
     private static let metadataIdleTimeout: TimeInterval = 60
     private let cacheDirectory: URL
+    /// 答过「空回执 → 新会话上读不了」的（操作，位置），见 `SMBLocationFailurePolicy`；日志里已经记过完整特征的位置。
+    private var failureLedger = SMBLocationCooldownLedger()
+    private var loggedLocationKeys: Set<String> = []
+    /// 每条车道上一次做成的操作：空回执多半出在某种操作之后的下一个请求上，日志里带上它好对照。
+    private var lastCompletedOperation: [String: String] = [:]
 
     private enum ResolvedPath {
         case serverRoot
@@ -106,7 +111,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
     }
 
     func connect() async throws {
-        try await runWithRetry {
+        try await runWithRetry("connect", at: sharePath.isEmpty ? nil : "/" + sharePath) {
             if self.sharePath.isEmpty == false {
                 _ = try await self.ensureConnectedShare(named: self.sharePath)
             } else {
@@ -151,7 +156,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
 
         switch try resolve(path: normalizedPath) {
         case .serverRoot:
-            let shares = try await runWithRetry { try await self.rawListShares() }
+            let shares = try await runWithRetry("shares") { try await self.rawListShares() }
             return shares
                 .filter { Self.isUserVisibleShare($0.name) }
                 .map { share in
@@ -168,7 +173,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
         case .share(let shareName, let relativePath):
             let depth = relativePath.split(separator: "/").count
             do {
-                let entries = try await runWithRetry {
+                let entries = try await runWithRetry("list", at: normalizedPath) {
                     let client = try await self.ensureConnectedShare(named: shareName)
                     return try await Self.awaitRequest(stallTimeout: RemoteRequestDeadline.listingStallTimeout) { _ in
                         let items = try await client.contentsOfDirectory(atPath: relativePath)
@@ -228,7 +233,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
         )
 
         do {
-            try await runWithRetry {
+            try await runWithRetry("download", at: normalizedPath) {
                 let client = try await self.ensureConnectedShare(named: shareName)
                 try await Self.awaitRequest { activity in
                     try await client.downloadItem(atPath: relativePath, to: tempURL) { _, _ in
@@ -275,7 +280,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
 
         switch priority {
         case .userInitiated:
-            return try await runWithRetry {
+            return try await runWithRetry("read", at: normalizedPath) {
                 let client = try await self.ensureConnectedShare(named: shareName)
                 return try await self.readRange(
                     client: client,
@@ -285,7 +290,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
                 )
             }
         case .background:
-            return try await runBackgroundWithRetry {
+            return try await runBackgroundWithRetry("read", at: normalizedPath) {
                 let client = try await self.ensureBackgroundConnectedShare(
                     named: shareName
                 )
@@ -317,7 +322,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
         lastMetadataReadAt = Date()
         scheduleMetadataIdleClose()
         do {
-            let data = try await runMetadataWithRetry(on: lane) {
+            let data = try await runMetadataWithRetry(on: lane, at: normalizedPath) {
                 let client = try await self.ensureMetadataConnectedShare(lane, named: shareName)
                 return try await self.readRange(
                     client: client,
@@ -422,43 +427,14 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
 
     private func runMetadataWithRetry<T: Sendable>(
         on lane: MetadataLane,
+        at location: String,
         _ block: () async throws -> T
     ) async throws -> T {
         await lane.gate.acquire()
         do {
-            var completedReconnectAttempts = 0
-            while true {
-                do {
-                    try Task.checkCancellation()
-                    let result = try await block()
-                    await lane.gate.release()
-                    return result
-                } catch is CancellationError {
-                    await invalidateMetadataConnection(lane)
-                    throw CancellationError()
-                } catch {
-                    retireMetadataClientIfRequestAbandoned(lane, error)
-                    let nsError = error as NSError
-                    guard !metadataLanesDisabled,
-                          SMBConnectionRecoveryPolicy.shouldReconnect(
-                            errorDomain: nsError.domain,
-                            errorCode: nsError.code,
-                            completedReconnectAttempts: completedReconnectAttempts
-                          ) else {
-                        if completedReconnectAttempts > 0 {
-                            await invalidateMetadataConnection(lane)
-                        }
-                        throw mapSMBError(error)
-                    }
-                    completedReconnectAttempts += 1
-                    plog(
-                        "⚠️ SMB metadata\(lane.index) recoverable error "
-                            + "\(nsError.domain)(\(nsError.code)), reconnecting: "
-                            + nsError.localizedDescription
-                    )
-                    await invalidateMetadataConnection(lane)
-                }
-            }
+            let result = try await retrying(.metadata(lane), "read", location, block)
+            await lane.gate.release()
+            return result
         } catch {
             await lane.gate.release()
             throw error
@@ -614,7 +590,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
 
         switch priority {
         case .userInitiated:
-            try await runWithRetry {
+            try await runWithRetry("write", at: normalizedPath) {
                 let client = try await self.ensureConnectedShare(named: shareName)
                 try await self.uploadOrOverwrite(
                     client: client,
@@ -624,7 +600,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
                 )
             }
         case .background:
-            try await runBackgroundWithRetry {
+            try await runBackgroundWithRetry("write", at: normalizedPath) {
                 let client = try await self.ensureBackgroundConnectedShare(named: shareName)
                 try await self.uploadOrOverwrite(
                     client: client,
@@ -739,7 +715,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
         guard case let .share(shareName, relativePath) = try resolve(path: normalizedPath) else {
             throw SourceError.connectionFailed("SMB share not selected")
         }
-        return try await runWithRetry {
+        return try await runWithRetry("attributes", at: normalizedPath) {
             let client = try await self.ensureConnectedShare(named: shareName)
             let attributes = try await Self.awaitRequest { _ in
                 try await client.attributesOfItem(atPath: relativePath)
@@ -921,7 +897,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
             throw SourceError.connectionFailed("SMB share not selected")
         }
 
-        try await runWithRetry {
+        try await runWithRetry("delete", at: normalizedPath) {
             let client = try await self.ensureConnectedShare(named: shareName)
             do {
                 try await Self.awaitRequest { _ in
@@ -1189,88 +1165,119 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
         )
     }
 
-    /// Run an SMB request, retrying once if the first attempt leaves the
-    /// session unusable. Besides ordinary transport failures, AMSMB2 can emit
-    /// ENODATA when a directory callback has no payload; a fresh session must
-    /// be established before repeating that request.
+    /// Run an SMB request, retrying once on a fresh session if the first attempt leaves the
+    /// session unusable (see `SMBLocationFailurePolicy`). `operation` and `location` name the
+    /// request in the log with sanitized location features, and key the per-location cooldown:
+    /// a location that keeps answering an empty reply on a fresh session is not reconnected for
+    /// again for a while; a plain answer ("not found") after the retry no longer drops the session.
     private func runWithRetry<T: Sendable>(
-        _ block: () async throws -> T
+        _ operation: String, at location: String? = nil, _ block: () async throws -> T
     ) async throws -> T {
-        try await withSerializedOperation {
-            try await self.runWithRetryWhileLocked(block)
-        }
+        try await withSerializedOperation { try await self.retrying(.foreground, operation, location, block) }
     }
 
     private func runBackgroundWithRetry<T: Sendable>(
-        _ block: () async throws -> T
+        _ operation: String, at location: String? = nil, _ block: () async throws -> T
     ) async throws -> T {
-        try await withSerializedBackgroundOperation {
-            var completedReconnectAttempts = 0
-            while true {
-                do {
-                    try Task.checkCancellation()
-                    return try await block()
-                } catch is CancellationError {
-                    await invalidateBackgroundConnection()
-                    throw CancellationError()
-                } catch {
-                    retireBackgroundClientIfRequestAbandoned(error)
-                    let nsError = error as NSError
-                    guard SMBConnectionRecoveryPolicy.shouldReconnect(
-                        errorDomain: nsError.domain,
-                        errorCode: nsError.code,
-                        completedReconnectAttempts: completedReconnectAttempts
-                    ) else {
-                        if completedReconnectAttempts > 0 {
-                            await invalidateBackgroundConnection()
-                        }
-                        throw mapSMBError(error)
-                    }
-                    completedReconnectAttempts += 1
-                    plog(
-                        "⚠️ SMB background recoverable error "
-                            + "\(nsError.domain)(\(nsError.code)), reconnecting: "
-                            + nsError.localizedDescription
-                    )
-                    await invalidateBackgroundConnection()
-                }
+        try await withSerializedBackgroundOperation { try await self.retrying(.background, operation, location, block) }
+    }
+
+    /// 前台、后台预取、标签读取三条车道各有自己的会话；重试规则一样，断开和退役各走各的。
+    private enum RetryLane {
+        case foreground
+        case background
+        case metadata(MetadataLane)
+
+        var name: String {
+            switch self {
+            case .foreground: "foreground"
+            case .background: "background"
+            case .metadata(let lane): "metadata\(lane.index)"
             }
         }
     }
 
-    private func runWithRetryWhileLocked<T: Sendable>(
-        _ block: () async throws -> T
+    private func retrying<T: Sendable>(
+        _ lane: RetryLane, _ operation: String, _ location: String?, _ block: () async throws -> T
     ) async throws -> T {
-        var completedReconnectAttempts = 0
+        let place = location ?? ""
+        // 读写按偏移量来：读到文件末尾以后也会答空回执，那只是这一段，不能让整个文件冷却十分钟（播放会跟着失败）。
+        let keysByLocation = operation != "read" && operation != "write"
+        var firstWasEmptyReply: Bool?
         while true {
             do {
                 try Task.checkCancellation()
-                return try await block()
+                let value = try await block()
+                if firstWasEmptyReply != nil, keysByLocation { failureLedger.forget(operation: operation, location: place) }
+                lastCompletedOperation[lane.name] = operation
+                return value
             } catch is CancellationError {
-                await invalidateConnection()
+                await invalidate(lane)
                 throw CancellationError()
             } catch {
-                retireClientIfRequestAbandoned(error)
-                let nsError = error as NSError
-                guard SMBConnectionRecoveryPolicy.shouldReconnect(
-                    errorDomain: nsError.domain,
-                    errorCode: nsError.code,
-                    completedReconnectAttempts: completedReconnectAttempts
-                ) else {
-                    if completedReconnectAttempts > 0 {
-                        await invalidateConnection()
+                retireIfRequestAbandoned(lane, error)
+                let ns = error as NSError
+                guard let firstEmpty = firstWasEmptyReply else {
+                    switch SMBLocationFailurePolicy.firstFailure(
+                        errorDomain: ns.domain, errorCode: ns.code,
+                        coolingDown: keysByLocation && failureLedger.isCoolingDown(operation: operation, location: place)
+                    ) {
+                    case .reconnectAndRetry where mayReconnect(lane):
+                        firstWasEmptyReply = SMBLocationFailurePolicy.isEmptyReply(errorDomain: ns.domain, errorCode: ns.code)
+                        plog("⚠️ SMB \(lane.name) recoverable error \(ns.domain)(\(ns.code)), reconnecting: "
+                             + ns.localizedDescription + logLabel(operation, place)
+                             + " after=\(lastCompletedOperation[lane.name] ?? "-")")
+                        await invalidate(lane)
+                        continue
+                    case .failUnreadable:
+                        throw RemoteLocationUnreadableError(path: place, operation: operation)
+                    case .reconnectAndRetry, .fail:
+                        throw Self.mapSMBError(error, listingPath: operation == "list" ? place : nil)
                     }
-                    throw mapSMBError(error)
                 }
-                completedReconnectAttempts += 1
-                plog(
-                    "⚠️ SMB foreground recoverable error "
-                        + "\(nsError.domain)(\(nsError.code)), reconnecting: "
-                        + nsError.localizedDescription
+                let outcome = SMBLocationFailurePolicy.retryFailure(
+                    errorDomain: ns.domain, errorCode: ns.code, firstWasEmptyReply: firstEmpty
                 )
-                await invalidateConnection()
+                plog("⚠️ SMB \(lane.name) retry failed \(ns.domain)(\(ns.code))" + logLabel(operation, place)
+                     + (outcome.invalidatesConnection ? "" : ", session kept"))
+                if outcome.recordsCooldown, keysByLocation { failureLedger.recordUnreadable(operation: operation, location: place) }
+                if outcome.invalidatesConnection { await invalidate(lane) }
+                if outcome.isUnreadableLocation, keysByLocation { throw RemoteLocationUnreadableError(path: place, operation: operation) }
+                throw Self.mapSMBError(error, listingPath: operation == "list" ? place : nil)
             }
         }
+    }
+
+    /// 标签读取的车道退役攒多了会整体停用，停用以后不再为它重连（`fetchMetadataRange` 改走后台那一条）。
+    private func mayReconnect(_ lane: RetryLane) -> Bool {
+        if case .metadata = lane { return !metadataLanesDisabled }
+        return true
+    }
+
+    private func invalidate(_ lane: RetryLane) async {
+        switch lane {
+        case .foreground: await invalidateConnection()
+        case .background: await invalidateBackgroundConnection()
+        case .metadata(let metadataLane): await invalidateMetadataConnection(metadataLane)
+        }
+    }
+
+    private func retireIfRequestAbandoned(_ lane: RetryLane, _ error: Error) {
+        switch lane {
+        case .foreground: retireClientIfRequestAbandoned(error)
+        case .background: retireBackgroundClientIfRequestAbandoned(error)
+        case .metadata(let metadataLane): retireMetadataClientIfRequestAbandoned(metadataLane, error)
+        }
+    }
+
+    /// 日志里的操作名和脱敏的位置特征。完整特征每个位置只记一次，之后只记短哈希。
+    private func logLabel(_ operation: String, _ location: String) -> String {
+        guard !location.isEmpty else { return " [\(operation)]" }
+        let key = SMBLocationCooldownLedger.key(operation: operation, location: location)
+        guard loggedLocationKeys.count < 512, loggedLocationKeys.insert(key).inserted else {
+            return " [\(operation) id=\(RemoteLocationFingerprint.key(location))]"
+        }
+        return " [\(operation) \(RemoteLocationFingerprint.describe(location))]"
     }
 
     private func withSerializedOperation<T: Sendable>(
@@ -1301,13 +1308,18 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
         }
     }
 
-    private nonisolated func mapSMBError(_ error: Error) -> Error {
+    /// `listingPath`：列这个文件夹时出的错。「没有这个文件夹」和其他连接器一样报成路径不在（扫描据此丢掉没了的子文件夹，
+    /// 而不是一直留着重来）；「没有权限」是登录好了、只是这一个文件夹不让读（扫描跳过它），不再报成认证失败。
+    nonisolated static func mapSMBError(_ error: Error, listingPath: String? = nil) -> Error {
         if error is CancellationError || SourceNetworkFailurePolicy.isNetworkFailure(error) {
             return error
         }
         if error is SourceError { return error }
         if error is SourceFileMutationError { return error }
         if error is EmbeddedMetadataWritebackSourceError { return error }
+        if let listingPath, let failure = RemoteLocationUnreadableError.listingFailure(error, path: listingPath) {
+            return failure
+        }
         let ns = error as NSError
         if ns.domain == NSPOSIXErrorDomain {
             switch ns.code {

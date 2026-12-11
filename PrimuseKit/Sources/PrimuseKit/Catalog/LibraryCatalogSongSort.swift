@@ -858,6 +858,16 @@ extension LibraryCatalog {
             whereSQL += " AND s.sourceKey != ?"
             arguments += [excludedKey]
         }
+        appendSmartPlaylistPrefilters(sqlPrefilters, to: &whereSQL, arguments: &arguments)
+        return (whereSQL, arguments)
+    }
+
+    /// 把智能歌单的 SQL 预筛条件接到歌曲表(别名 `s`)的 `WHERE` 后面。环境音规则的预览(`ambientRulePreview`)也用它。
+    func appendSmartPlaylistPrefilters(
+        _ sqlPrefilters: [SmartPlaylistSQLPrefilter],
+        to whereSQL: inout String,
+        arguments: inout StatementArguments
+    ) {
         for prefilter in sqlPrefilters {
             switch prefilter {
             case .contradiction:
@@ -894,6 +904,5 @@ extension LibraryCatalog {
                 arguments += StatementArguments(ids)
             }
         }
-        return (whereSQL, arguments)
     }
 }

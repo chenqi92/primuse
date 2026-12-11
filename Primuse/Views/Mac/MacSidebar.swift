@@ -43,6 +43,8 @@ struct MacSidebar: View {
     private var hiddenLibrarySectionsRawValue = ""
     @AppStorage(PlaylistListOrder.storageKey)
     private var playlistListOrderRawValue = PlaylistListOrder.custom.rawValue
+    @AppStorage(DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
+    private var showsDislikedPlaylist = DislikedSongsPlaylistPolicy.showsInPlaylistListByDefault
     @State private var copyToServerPlaylist: Playlist?
     /// 右键「重命名」的那一个歌单。
     @State private var renamingPlaylist: Playlist?
@@ -72,7 +74,6 @@ struct MacSidebar: View {
     }
     /// 这次启动没装过歌曲模型时,书架的本数从曲库目录数(U8a,`spokenWordCatalogShelfCounts`)。
     @State private var catalogShelfCounts: SpokenWordShelfCounts?
-    @Namespace private var selectionNamespace
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -106,7 +107,6 @@ struct MacSidebar: View {
         }
         .onChange(of: counts, initial: true) { _, counts in shownCounts = counts }
         .spokenWordCatalogShelfCounts($catalogShelfCounts)
-        .environment(\.macSidebarSelectionNamespace, selectionNamespace)
         .frame(maxHeight: .infinity)
         // 底色接到窗口顶: 播放页开着时标题栏褪透明, 侧栏的封面色从红绿灯那一角就开始。
         .background(MacSidebarBackdrop().macExtendsUnderTitleBar().ignoresSafeArea())
@@ -254,9 +254,17 @@ struct MacSidebar: View {
 
             // 「我喜欢」就是系统歌单, 像 Apple Music 的「喜爱的歌曲」一样钉在歌单最上面;
             // 下面列歌单时把它滤掉, 不出现两次。
-            item(route: .liked, icon: "heart.fill",
+            item(route: .liked, icon: LikeSymbolStyle.current.filled,
                  title: "sidebar_liked_songs",
                  trailing: countLabel(library.songCount(forPlaylist: MusicLibrary.likedSongsPlaylistID)))
+            .modifier(MacSidebarSongDropTarget(playlistID: MusicLibrary.likedSongsPlaylistID))
+
+            // 「不喜欢的歌」也是系统歌单, 紧跟在「我喜欢」后面; 有歌、没藏起来时才列。
+            if let disliked = library.listedDislikedPlaylist(showsInPlaylistList: showsDislikedPlaylist) {
+                item(route: .playlist(disliked), icon: "hand.thumbsdown", title: "playlist_disliked_name",
+                     trailing: countLabel(library.dislikedPlaylistEntryCount))
+                .contextMenu { dislikedPlaylistContextMenu(disliked) }
+            }
 
             // 智能歌单排在普通歌单上面 (跟歌单总览页的分区顺序一致)。侧栏只列前
             // 几个保持节奏, 全部歌单从末尾「查看全部」进总览页。
@@ -271,6 +279,7 @@ struct MacSidebar: View {
 
             ForEach(shownSidebarPlaylists, id: \.id) { playlist in
                 playlistItem(playlist)
+                .modifier(MacSidebarSongDropTarget(playlistID: playlist.id))
                 .contextMenu {
                     playlistContextMenu(for: playlist)
                 }
@@ -330,6 +339,7 @@ struct MacSidebar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay { MacSidebarInstantPressOverlay { select(.section(.playlists)) } }
     }
 
     private var newPlaylistMenu: some View {
@@ -611,6 +621,24 @@ struct MacSidebar: View {
         }
     }
 
+    /// 「不喜欢的歌」: 能打开、播放、同步到服务器、从侧栏藏起来; 不能改名、删除。
+    @ViewBuilder
+    private func dislikedPlaylistContextMenu(_ playlist: Playlist) -> some View {
+        let isEmpty = library.songCount(forPlaylist: playlist.id) == 0
+        Button { select(.playlist(playlist)) } label: { Label("open", systemImage: "arrow.right.circle") }
+        Button { playPlaylist(playlist) } label: { Label("play_all", systemImage: "play.fill") }
+            .disabled(isEmpty)
+        Button { playPlaylist(playlist, shuffled: true) } label: { Label("shuffle", systemImage: "shuffle") }
+            .disabled(isEmpty)
+        if ServerPlaylistCopyService.hasTarget(for: playlist.id, sourcesStore: sourcesStore) {
+            Button { copyToServerPlaylist = playlist } label: {
+                Label("server_playlist_copy_action", systemImage: "server.rack")
+            }
+        }
+        Divider()
+        DislikedPlaylistHideButton()
+    }
+
     @ViewBuilder
     private func smartPlaylistContextMenu(for smart: SmartPlaylist) -> some View {
         // 右键菜单在侧栏建行时就整个构造: 只看有没有能播的(目录可读时用后台在目录上算好的那份,
@@ -711,7 +739,7 @@ struct MacSidebar: View {
     }
 
     private func canDeletePlaylist(_ playlistID: String) -> Bool {
-        playlistID != MusicLibrary.likedSongsPlaylistID
+        !MusicLibrary.isSystemPlaylist(playlistID)
     }
 
     private func deletePlaylist(_ playlist: Playlist) {
@@ -733,7 +761,7 @@ struct MacSidebar: View {
             guard !ids.isEmpty else { return }
             if shuffled { player.shuffleEnabled = true }
             await player.play(
-                queueIDs: ids, order: shuffled ? .shuffled : .asGiven,
+                queueIDs: ids.skippingDisliked(library.dislikedSongIDs), order: shuffled ? .shuffled : .asGiven,
                 recentItem: .init(kind: .playlist, entityID: smart.id)
             )
         }
@@ -882,22 +910,19 @@ private struct MacSidebarSectionAccessoryIcon: View {
 /// 「音乐源」标题右端的管理键。选没选中在这里自己读(`MacRouteRowHighlight`), 换页时侧栏其余部分不跟着重算。
 private struct MacSidebarManageSourcesButton: View {
     let highlight: MacRouteRowHighlight
-    let action: () -> Void
+    let action: @MainActor () -> Void
 
     var body: some View {
         Button(action: action) {
             MacSidebarSectionAccessoryIcon(systemImage: "slider.horizontal.3", isActive: highlight.isSelected)
         }
         .buttonStyle(.plain)
+        .overlay { MacSidebarInstantPressOverlay(onPress: action) }
         .help(Text("manage_sources"))
         .accessibilityLabel(Text("manage_sources"))
         .accessibilityAddTraits(highlight.isSelected ? .isSelected : [])
         .accessibilityIdentifier("sidebar.manageSources")
     }
-}
-
-private extension EnvironmentValues {
-    @Entry var macSidebarSelectionNamespace: Namespace.ID? = nil
 }
 
 /// 侧栏里能点进某一页的一行。选没选中在这一行自己的 body 里读(`MacRouteRowHighlight`): 换页时
@@ -907,8 +932,6 @@ private struct MacSidebarRow<Label: View>: View {
     let highlight: MacRouteRowHighlight
     let onSelectRoute: (MacRoute) -> Void
     @ViewBuilder let label: (_ selected: Bool) -> Label
-    @Environment(\.macSidebarSelectionNamespace) private var selectionNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hover = false
 
     var body: some View {
@@ -920,20 +943,9 @@ private struct MacSidebarRow<Label: View>: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background {
-                    ZStack {
-                        if selected {
-                            let pill = RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
-                                .fill(PMColor.brand.opacity(0.22))
-                            if let selectionNamespace, !reduceMotion {
-                                pill.matchedGeometryEffect(id: "macSidebarSelection", in: selectionNamespace)
-                            } else {
-                                pill
-                            }
-                        }
-                    }
-                    .transaction(value: selected) { transaction in
-                        transaction.disablesAnimations = false
-                        transaction.animation = PMMotion.selection.resolved(reduceMotion: reduceMotion)
+                    if selected {
+                        RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
+                            .fill(PMColor.brand.opacity(0.22))
                     }
                 }
                 .background {
@@ -945,6 +957,7 @@ private struct MacSidebarRow<Label: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay { MacSidebarInstantPressOverlay { onSelectRoute(route) } }
     }
 }
 

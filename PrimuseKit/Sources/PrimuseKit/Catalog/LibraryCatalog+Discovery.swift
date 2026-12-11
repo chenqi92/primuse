@@ -16,6 +16,33 @@ extension LibraryCatalog {
             return try read.discoveryFeatureColumns(isCancelled: isCancelled).map { (columns: $0, key: key) }
         }.value
     }
+
+    /// 头几个有可见音乐的流派 id,顺序同 `genres().prefix(limit).map(\.id)`。
+    /// 资料库入口卡片只要前 3 个流派挑代表封面,按 `genreName` 逐个探存在性并在凑够 `limit` 个后即停,
+    /// 不再对几十万首歌曲做整表分组与去重专辑计数。
+    public func firstGenreIDs(limit: Int) throws -> [String] {
+        guard limit > 0 else { return [] }
+        return try reader.read { db in
+            try String.fetchAll(
+                db,
+                sql: """
+                    SELECT gid FROM (
+                        SELECT DISTINCT genreID AS gid FROM genreName
+                        ORDER BY genreID COLLATE \(DatabaseCollation.unicodeCompare.name)
+                    )
+                    WHERE EXISTS (
+                        SELECT 1 FROM genreName n2
+                        JOIN songGenre g ON g.genreRef = n2.ref
+                        JOIN song s ON s.rowid = g.songRowid
+                        WHERE n2.genreID = gid
+                          AND +s.kind = 0 AND +s.sourceKey IN (\(Self.enabledSourcesSQL))
+                    )
+                    LIMIT ?
+                    """,
+                arguments: [limit]
+            )
+        }
+    }
 }
 
 extension LibraryCatalogVersionRead {
@@ -45,7 +72,7 @@ extension LibraryCatalogVersionRead {
     /// 浮点数 NaN / -0.0 存成 0)原值在 `extra` 里 —— 只有这几列里出现 U+FFFD 或时长、加入时间是 0 的行才把
     /// `extra` 读出来,只取原值,别的标签跳过不解。`body` 返回 false 停下。
     func forEachDiscoveryFields(_ scope: LibrarySongScope, _ body: (DiscoveryFeatureFields) throws -> Bool) throws {
-        let (whereSQL, arguments) = try scope.whereClause(in: db)
+        let (whereSQL, arguments) = try scope.whereClauseForRowidOrder(in: db)
         var sourceIDs: [Int64: String] = [:]
         for row in try Row.fetchAll(db, sql: "SELECT key, id FROM source") { sourceIDs[row[0]] = row[1] }
         typealias Column = LibraryCatalogSongCodec.Column
@@ -101,7 +128,7 @@ extension LibraryCatalogVersionRead {
         _ scope: LibrarySongScope,
         _ body: (_ id: String, _ title: String, _ artistName: String?, _ isPlayable: Bool) throws -> Bool
     ) throws {
-        let (whereSQL, arguments) = try scope.whereClause(in: db)
+        let (whereSQL, arguments) = try scope.whereClauseForRowidOrder(in: db)
         typealias Column = LibraryCatalogSongCodec.Column
         let rows = try Row.fetchCursor(
             db,
@@ -162,5 +189,48 @@ extension LibraryCatalogSongCodec {
                 throw LibraryCatalogError.corruptRow
             }
         }
+    }
+
+    /// 只从 `extra` 里取 `contentMetadata.embeddedChapterCount`,跳过其余所有字段与 JSON,零字典/字符串分配。
+    static func decodeEmbeddedChapterCount(_ reader: inout ExtraReader) throws -> Int? {
+        guard try reader.byte() == ExtraWriter.version else { throw LibraryCatalogError.corruptRow }
+        var embeddedCount: Int?
+        while !reader.isAtEnd {
+            let tag = try reader.byte()
+            switch tag {
+            case Tag.contentMetadata:
+                let length = Int(clamping: try reader.varint())
+                let endOffset = reader.currentOffset + length
+                guard length > 0, endOffset >= reader.currentOffset else { throw LibraryCatalogError.corruptRow }
+                let presence = try reader.byte()
+                if presence & 16 != 0 {
+                    if presence & 1 != 0 { try reader.skip(Int(clamping: try reader.varint())) }
+                    if presence & 2 != 0 { try reader.skip(Int(clamping: try reader.varint())) }
+                    if presence & 4 != 0 { _ = try reader.varint() }
+                    embeddedCount = Int(unzigzag(try reader.varint()))
+                }
+                try reader.skipTo(endOffset)
+            case Tag.stringOverride..<(Tag.stringOverride + 0x20),
+                 Tag.mvPath, Tag.cueSheetPath, Tag.titlePinyin, Tag.artistPinyin, Tag.albumPinyin,
+                 Tag.serverLibraryID, Tag.isoAudioTrack, Tag.serverCatalogAlbum:
+                try reader.skip(Int(clamping: try reader.varint()))
+            case Tag.doubleOverride..<(Tag.doubleOverride + 0x20),
+                 Tag.cueStartTime, Tag.cueEndTime, Tag.userMetadataEditedAt, Tag.serverAlbumDateAdded,
+                 Tag.replayGainTrackGain, Tag.replayGainTrackPeak, Tag.replayGainAlbumGain, Tag.replayGainAlbumPeak:
+                try reader.skip(8)
+            case Tag.sourceArtistNames, Tag.sourceAlbumArtistNames, Tag.audioVariants:
+                let count = try reader.varint()
+                var skipped: UInt64 = 0
+                while skipped < count {
+                    try reader.skip(Int(clamping: try reader.varint()))
+                    skipped += 1
+                }
+            case Tag.sacdTrackNumber, Tag.isExternal:
+                _ = try reader.varint()
+            default:
+                throw LibraryCatalogError.corruptRow
+            }
+        }
+        return embeddedCount
     }
 }

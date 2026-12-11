@@ -139,24 +139,41 @@ enum SmartSpeedStream {
 @MainActor
 @Observable
 final class SpokenWordSmartSpeedSavings {
-    static let shared = SpokenWordSmartSpeedSavings()
-
     private(set) var totalSeconds: TimeInterval
+    /// 仅在累计省时跨过展示阈值（30 秒）时变化，供统计条容器判断显隐而不随播放时钟每拍重建。
+    private(set) var hasMeaningfulSavings: Bool
+    /// 仅在展示文案变化时更新，只由独立的小标签视图观察。
+    private(set) var formattedTotal: String
     @ObservationIgnored private var unsavedSeconds: TimeInterval = 0
     @ObservationIgnored private let defaults: UserDefaults
-    private static let key = "primuse_spoken_word_smart_speed_saved_seconds"
-    /// 攒够这么多再写盘,不每一拍都写。
-    private static let persistInterval: TimeInterval = 15
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let stored = defaults.double(forKey: Self.key)
-        totalSeconds = stored.isFinite && stored > 0 ? stored : 0
+        let clamped = stored.isFinite && stored > 0 ? stored : 0
+        totalSeconds = clamped
+        hasMeaningfulSavings = clamped >= SpokenWordListeningStatsSummary.minimumSavingsSeconds
+        formattedTotal = SpokenWordListeningStatsPolicy.formattedDuration(clamped)
     }
+}
+
+extension SpokenWordSmartSpeedSavings {
+    static let shared = SpokenWordSmartSpeedSavings()
+    private static let key = "primuse_spoken_word_smart_speed_saved_seconds"
+    /// 攒够这么多再写盘,不每一拍都写。
+    private static let persistInterval: TimeInterval = 15
 
     func add(_ seconds: TimeInterval) {
         guard seconds.isFinite, seconds > 0 else { return }
         totalSeconds += seconds
+        let meaningful = totalSeconds >= SpokenWordListeningStatsSummary.minimumSavingsSeconds
+        if meaningful != hasMeaningfulSavings {
+            hasMeaningfulSavings = meaningful
+        }
+        let formatted = SpokenWordListeningStatsPolicy.formattedDuration(totalSeconds)
+        if formatted != formattedTotal {
+            formattedTotal = formatted
+        }
         unsavedSeconds += seconds
         if unsavedSeconds >= Self.persistInterval { persist() }
     }
@@ -166,28 +183,21 @@ final class SpokenWordSmartSpeedSavings {
         defaults.set(totalSeconds, forKey: Self.key)
         unsavedSeconds = 0
     }
-
-    /// 设置里显示的「已节省」:几小时几分,不到一分钟显示秒。
-    var formattedTotal: String {
-        let seconds = Int64(totalSeconds.rounded(.down))
-        let style: Duration.UnitsFormatStyle
-        if seconds >= 3_600 {
-            style = .units(allowed: [.hours, .minutes], width: .abbreviated)
-        } else if seconds >= 60 {
-            style = .units(allowed: [.minutes], width: .abbreviated)
-        } else {
-            style = .units(allowed: [.seconds], width: .abbreviated, zeroValueUnits: .show(length: 1))
-        }
-        return Duration.seconds(seconds).formatted(style)
-    }
 }
 
 extension AudioPlayerService {
     // MARK: - Pause shortening & per-item audio effects
 
     func audioEffectsScopeID(for song: Song?) -> String? {
-        guard let song, listeningSpace(of: song).playbackFamily == .spokenWord else { return nil }
-        return spokenWordBookID(for: song)
+        guard let song else { return nil }
+        let space = listeningSpace(of: song)
+        if space.playbackFamily == .spokenWord {
+            return spokenWordBookID(for: song)
+        }
+        if space == .radio {
+            return song.id
+        }
+        return nil
     }
 
     var globalSmartSpeedLevel: SmartSpeedLevel {
@@ -224,12 +234,20 @@ extension AudioPlayerService {
 
     func effectiveVoiceBoostActive(for song: Song?) -> Bool {
         guard let song else { return false }
+        let space = listeningSpace(of: song)
+        if space == .radio {
+            let supported = (song.id == currentSong?.id && isLiveRadio)
+                ? canToggleCurrentRadioVoiceEnhancement
+                : (playbackSettings.outputMode == .effects && !isCastingMode)
+            guard supported else { return false }
+        }
         let scopeID = audioEffectsScopeID(for: song)
         let override = scopeID.flatMap { SpokenWordAudioEffectsPreferences.shared.override(forScopeID: $0) }
         return SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
-            space: listeningSpace(of: song),
+            space: space,
             override: override,
-            globalSpokenWordEnabled: playbackSettings.spokenWordVoiceBoostEnabled
+            globalSpokenWordEnabled: playbackSettings.spokenWordVoiceBoostEnabled,
+            globalRadioEnabled: false
         )
     }
 
@@ -238,8 +256,41 @@ extension AudioPlayerService {
         return effectiveVoiceBoostActive(for: currentSong)
     }
 
+    /// 这一条要加的有声内容音量增益(dB):节目或书单独设过的用它,否则用全局设置;音乐、电台、环境音为 0。
+    func effectiveSpokenWordGainDB(for song: Song?) -> Int {
+        guard let song else { return 0 }
+        let scopeID = audioEffectsScopeID(for: song)
+        let override = scopeID.flatMap { SpokenWordAudioEffectsPreferences.shared.override(forScopeID: $0) }
+        return SpokenWordGainPolicy.effectiveGainDB(
+            space: listeningSpace(of: song),
+            override: override,
+            globalGainDB: playbackSettings.spokenWordGainDB
+        )
+    }
+
+    var currentEffectiveSpokenWordGainDB: Int {
+        _ = SpokenWordAudioEffectsPreferences.shared.revision
+        return effectiveSpokenWordGainDB(for: currentSong)
+    }
+
+    /// 本机的效果链此刻放不放得出有声内容增益(投放、系统播放器播的时候放不出)。
+    var spokenWordGainAvailability: SpokenWordGainPolicy.Availability {
+        SpokenWordGainPolicy.availability(isCasting: isCastingMode, isSystemMediaPlayback: isSystemMediaPlaybackActive)
+    }
+
     func toggleVoiceBoostForCurrentItem() {
-        guard let song = currentSong, currentItemIsSpokenWord, !isLiveRadio else { return }
+        if isLiveRadio {
+            guard canToggleCurrentRadioVoiceEnhancement, let station = currentRadioStation else { return }
+            let target = !isRadioVoiceEnhancementEnabled(for: station)
+            let stored = SpokenWordAudioEffectsPolicy.storedVoiceBoostOverride(for: target, global: false)
+            SpokenWordAudioEffectsPreferences.shared.setVoiceBoostEnabled(
+                stored,
+                forScopeID: station.audioEffectsScopeID
+            )
+            reconcileRadioTransportForAudioEffects()
+            return
+        }
+        guard let song = currentSong, currentItemIsSpokenWord else { return }
         let target = !effectiveVoiceBoostActive(for: song)
         if let scopeID = audioEffectsScopeID(for: song) {
             let stored = SpokenWordAudioEffectsPolicy.storedVoiceBoostOverride(
@@ -322,28 +373,32 @@ extension AudioPlayerService {
 
     // MARK: - Voice boost
 
-    /// 有声内容在放、语音增强打开时,均衡和压缩器换成说话用的设定;其余时候照用户自己的设置。
+    /// 有声内容或支持人声增强的电台启用语音增强时，均衡和压缩器采用语音设置；有声内容的音量增益叠加在压缩器上。
+    /// 其余时候照用户自己的设置。
     func applySpokenWordVoiceBoost() {
         let active = effectiveVoiceBoostActive(for: currentSong)
         audioEffectsService.voiceBoostActive = active
+        audioEffectsService.spokenWordGainDB = effectiveSpokenWordGainDB(for: currentSong)
         equalizerService.voiceBoostActive = active
     }
 
     // MARK: - Settings
 
-    /// 开关及按节目/按书覆盖改了马上生效:语音增强直接切;缩短停顿强度变化时,有声内容正在本机放
-    /// 就在原位重建一次(和换输出模式一样)。
+    /// 开关及按节目/按书/按电台覆盖改了马上生效:语音增强直接切(必要时切直播电台链路);
+    /// 缩短停顿强度变化时,有声内容正在本机放就在原位重建一次(和换输出模式一样)。
     func observeSpokenWordListeningAids() {
         let activeSmartSpeedLevel = currentEffectiveSmartSpeedLevel
         withObservationTracking {
             _ = playbackSettings.spokenWordSmartSpeedEnabled
             _ = playbackSettings.spokenWordSmartSpeedLevel
             _ = playbackSettings.spokenWordVoiceBoostEnabled
+            _ = playbackSettings.spokenWordGainDB
+            _ = playbackSettings.outputMode
             _ = SpokenWordAudioEffectsPreferences.shared.revision
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.applySpokenWordVoiceBoost()
+                self.reconcileRadioTransportForAudioEffects()
                 if self.currentEffectiveSmartSpeedLevel != activeSmartSpeedLevel,
                    self.currentItemIsSpokenWord,
                    !self.isCastingMode,

@@ -62,12 +62,19 @@ extension AudioEngine {
     /// Remains at the `AVAudioEngine` 384 kHz ceiling unless Core Audio Direct HAL
     /// is explicitly enabled on macOS.
     var activeMaximumPCMSampleRate: Double {
+        activeMaximumPCMSampleRate(hasDirectDSPProcessing: false)
+    }
+
+    func activeMaximumPCMSampleRate(hasDirectDSPProcessing: Bool) -> Double {
+        guard !hasDirectDSPProcessing else {
+            return DirectPCMOutputSampleRatePolicy.maximumSampleRate
+        }
         #if os(macOS)
-        (coreAudioDirectHALRequested && !coreAudioDirectSessionSuppressed)
+        return (coreAudioDirectHALRequested && !coreAudioDirectSessionSuppressed)
             ? CoreAudioDirectOutputPolicy.maximumPCMSampleRate
             : DirectPCMOutputSampleRatePolicy.maximumSampleRate
         #else
-        DirectPCMOutputSampleRatePolicy.maximumSampleRate
+        return DirectPCMOutputSampleRatePolicy.maximumSampleRate
         #endif
     }
 
@@ -85,9 +92,10 @@ extension AudioEngine {
     /// Builds the PCM format used by the DSP-free graph for a source sample
     /// rate. The channel count follows the active output route; unlike the
     /// sample rate it is not persisted on `Song`.
-    func directPCMFormat(sampleRate: Double) -> AVAudioFormat? {
+    func directPCMFormat(sampleRate: Double, maximumSampleRate: Double? = nil) -> AVAudioFormat? {
+        let maxRate = maximumSampleRate ?? activeMaximumPCMSampleRate
         guard sampleRate >= DirectPCMOutputSampleRatePolicy.minimumSampleRate,
-              sampleRate <= activeMaximumPCMSampleRate else {
+              sampleRate <= maxRate else {
             return nil
         }
         let routeChannels = engine?.outputNode.inputFormat(forBus: 0).channelCount
@@ -100,12 +108,14 @@ extension AudioEngine {
     }
 
     func hardwareSupportsDoPCarrier(_ format: AVAudioFormat) -> Bool {
+        if let override = hardwareSupportsDoPCarrierOverride { return override(format) }
         #if os(macOS)
         let usesDirectHALForDoP = shouldUseCoreAudioDirectBackend(
             outputMode: .highFidelity,
             isDSDCarrier: true,
             directSourceFormat: format,
-            wantsAirPlaySampleBuffer: false
+            wantsAirPlaySampleBuffer: false,
+            hasDirectDSPProcessing: false
         )
         guard let deviceID = effectiveOutputDeviceID,
               exclusiveOutputController.supportsDoPCarrier(
@@ -146,13 +156,15 @@ extension AudioEngine {
         outputMode mode: AudioOutputMode,
         isDSDCarrier dsd: Bool,
         directSourceFormat: AVAudioFormat?,
-        wantsAirPlaySampleBuffer: Bool
+        wantsAirPlaySampleBuffer: Bool,
+        hasDirectDSPProcessing: Bool
     ) -> Bool {
         let wants = shouldUseCoreAudioDirectBackend(
             outputMode: mode,
             isDSDCarrier: dsd,
             directSourceFormat: directSourceFormat,
-            wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer
+            wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
+            hasDirectDSPProcessing: hasDirectDSPProcessing
         )
         return usesCoreAudioDirectBackend != wants || coreAudioDirectHardwareFormatChanged
     }
@@ -220,11 +232,18 @@ extension AudioEngine {
     }
 
     func setUpCoreAudioDirectBackendIfNeeded() throws -> Bool {
+        let hasDirectDSPProcessing = (directProcessorRequested && !usesDSDCarrier)
+            || canInsertDirectToneNode(
+                outputMode: outputMode,
+                isDSDCarrier: usesDSDCarrier,
+                format: directSourceFormat
+            )
         guard shouldUseCoreAudioDirectBackend(
             outputMode: outputMode,
             isDSDCarrier: usesDSDCarrier,
             directSourceFormat: directSourceFormat,
-            wantsAirPlaySampleBuffer: false
+            wantsAirPlaySampleBuffer: false,
+            hasDirectDSPProcessing: hasDirectDSPProcessing
         ), let created = try makeCoreAudioDirectBackend(directSourceFormat: directSourceFormat) else {
             // Never allow AVAudioEngine to open on a leftover non-mixable physical format.
             if exclusiveOutputController.hasNonMixableOverride {
@@ -256,7 +275,8 @@ extension AudioEngine {
         outputMode mode: AudioOutputMode,
         isDSDCarrier dsd: Bool,
         directSourceFormat: AVAudioFormat?,
-        wantsAirPlaySampleBuffer: Bool
+        wantsAirPlaySampleBuffer: Bool,
+        hasDirectDSPProcessing: Bool
     ) -> Bool {
         guard coreAudioDirectHALRequested, !coreAudioDirectSessionSuppressed else { return false }
         guard let deviceID = resolvedCoreAudioDirectDeviceID else { return false }
@@ -268,7 +288,8 @@ extension AudioEngine {
             usesAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
             isSystemManagedWireless: Self.isSystemManagedWirelessOutput(deviceID: deviceID),
             targetSampleRate: targetRate,
-            isDSDCarrier: dsd
+            isDSDCarrier: dsd,
+            hasDirectDSPProcessing: hasDirectDSPProcessing
         )
     }
 
@@ -441,6 +462,7 @@ extension AudioEngine {
         let previousMode = outputMode
         let previousFormat = directSourceFormat ?? outputFormat
         let previousDSD = usesDSDCarrier
+        let previousDirectProcessor = directProcessorRequested
         let previousDirectRate = previousFormat?.sampleRate ?? coreAudioDirectBackend?.sampleRate ?? 0
         let renderedBeforeFailure = coreAudioDirectBackend?.renderedFrameCount ?? 0
         let savedSampleTimeOffset = sampleTimeOffset
@@ -461,7 +483,12 @@ extension AudioEngine {
             return false
         }
         do {
-            try configure(outputMode: previousMode, directSourceFormat: previousFormat)
+            try configure(
+                outputMode: previousMode,
+                directSourceFormat: previousFormat,
+                isDSDCarrier: false,
+                includeDirectProcessor: previousDirectProcessor
+            )
             applyProgramVolume(savedProgramVolume)
             if renderedBeforeFailure > 0, previousDirectRate > 0 {
                 timelineOrigin = savedTimelineOrigin + Double(renderedBeforeFailure) / previousDirectRate

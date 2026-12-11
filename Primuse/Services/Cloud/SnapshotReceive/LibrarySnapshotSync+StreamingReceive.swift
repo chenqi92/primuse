@@ -538,7 +538,7 @@ extension LibrarySnapshotSync {
     enum TVPayloadDownloadOutcome: Sendable {
         case payload(LANSyncPayload)
         case skipped(TVCloudSnapshotInstallPolicy.Disposition)
-        case unavailable
+        case unavailable(TVCloudSnapshotFetchFailure)
     }
 
     /// Downloads and merges all device snapshots from CloudKit page-by-page for Apple TV.
@@ -560,7 +560,7 @@ extension LibrarySnapshotSync {
     ) async -> TVPayloadDownloadOutcome {
         guard let database else {
             plog("TV snapshot download skipped: no CloudKit database")
-            return .unavailable
+            return .unavailable(.disabled)
         }
         do {
             for _ in 0..<3 {
@@ -614,7 +614,7 @@ extension LibrarySnapshotSync {
                 if manifest.isEmpty {
                     guard let raw = try Self.libraryData(from: record) else {
                         plog("TV snapshot download: singleton record has no readable library")
-                        return .unavailable
+                        return .unavailable(.unusable)
                     }
                     libraries.append((nil, raw, record["lyricsGz"] as? Data, nil))
                 } else {
@@ -636,7 +636,7 @@ extension LibrarySnapshotSync {
                     }
                     guard !libraries.isEmpty else {
                         plog("TV snapshot download: no readable device library (manifest=\(manifest.count))")
-                        return .unavailable
+                        return .unavailable(.unusable)
                     }
                 }
                 var rawLibrary = libraries[0].library
@@ -655,33 +655,35 @@ extension LibrarySnapshotSync {
                 }
                 guard rawLibrary.count <= Self.maxLibraryRawBytes else {
                     plog("TV snapshot download: merged library too large bytes=\(rawLibrary.count) limit=\(Self.maxLibraryRawBytes) devices=\(libraries.count)")
-                    return .unavailable
+                    return .unavailable(.unusable)
                 }
                 guard Self.isValidSnapshotDataStreaming(rawLibrary) else {
                     plog("TV snapshot download: merged library does not decode bytes=\(rawLibrary.count)")
-                    return .unavailable
+                    return .unavailable(.unusable)
                 }
                 guard let sourceData = sourcesSnapshotData(from: record, fm: .default) else {
                     plog("TV snapshot download: sources missing from snapshot record")
-                    return .unavailable
+                    return .unavailable(.unusable)
                 }
                 guard let libraryGz = Self.gzip(rawLibrary),
                       let sourcesGz = Self.gzip(sourceData) else {
                     plog("TV snapshot download: gzip failed")
-                    return .unavailable
+                    return .unavailable(.unusable)
                 }
-                let credentials = await downloadCredentials()
+                let credentialSnapshot = await downloadCredentialSnapshot()
                 let latest = try await database.record(for: recordID)
                 guard latest.recordChangeTag == record.recordChangeTag else { continue }
                 var payload = LANSyncPayload(libraryGz: libraryGz, sourcesGz: sourcesGz,
-                                             credentials: credentials)
+                                             credentials: credentialSnapshot?.bundle)
+                payload.cloudCredentialsChangeTag = credentialSnapshot?.changeTag
+                payload.cloudCredentialsModifiedAt = credentialSnapshot?.modifiedAt
                 if let gz = record["radioStationsGz"] as? Data {
                     payload.radioStationsGz = gz
                 } else if let url = (record["radioStations"] as? CKAsset)?.fileURL {
                     guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                           size <= Self.maxRadioStationsRawBytes else {
                         plog("TV snapshot download: radio stations asset missing or over limit")
-                        return .unavailable
+                        return .unavailable(.unusable)
                     }
                     payload.radioStationsGz = Self.gzip(try Data(contentsOf: url))
                 }
@@ -702,9 +704,27 @@ extension LibrarySnapshotSync {
                 return .payload(payload)
             }
         } catch {
-            plog("TV snapshot download failed: \(error.localizedDescription)")
+            let failure = Self.tvSnapshotFetchFailure(for: error)
+            plog("TV snapshot download failed (\(failure)): \(error.localizedDescription)")
+            return .unavailable(failure)
         }
-        return .unavailable
+        // 三轮都碰上别的设备正在改这份快照:过一会儿再试。
+        return .unavailable(.transient(retryAfter: nil))
+    }
+
+    /// 把 CloudKit 的错误归成重试要用的几类(见 `TVCloudSnapshotRetryPolicy`)。
+    nonisolated static func tvSnapshotFetchFailure(for error: Error) -> TVCloudSnapshotFetchFailure {
+        if error is URLError || error is CancellationError { return .transient(retryAfter: nil) }
+        guard let ckError = error as? CKError else { return .unusable }
+        switch ckError.code {
+        case .unknownItem:
+            return .snapshotMissing
+        case .notAuthenticated, .permissionFailure, .managedAccountRestricted:
+            return .accountUnavailable
+        default:
+            // 网络、限流、服务暂不可用以及其余说不准的错误:退避重试,次数有上限。
+            return .transient(retryAfter: ckError.retryAfterSeconds)
+        }
     }
 
     private static func mergedLyricsGz(_ blobs: [Data?]) -> Data? {

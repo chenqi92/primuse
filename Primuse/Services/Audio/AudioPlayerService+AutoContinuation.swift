@@ -58,9 +58,7 @@ extension AudioPlayerService {
         // 在 Apple Music 里搜来、不在曲库里的歌,先从 Apple Music 目录里找相似的;
         // 目录找不到再照常从曲库里挑。
         let catalogSeeds = appleMusicCatalogContinuationSeeds(seeds)
-        let queuedSongKeys = catalogSeeds.isEmpty ? [] : Set(queueEntries.map {
-            AppleMusicCatalogContinuationPolicy.songKey(title: $0.song.title, artist: $0.song.artistName ?? "")
-        })
+        let queuedSongKeys = Set(queueEntries.compactMap { Self.autoContinuationSongKey(for: $0.song) })
         let recentIDs = Set(PlayHistoryStore.shared.entries(in: .month).map(\.songID))
         let token = queueRequestToken
         let startedAt = ProcessInfo.processInfo.systemUptime
@@ -144,14 +142,30 @@ extension AudioPlayerService {
         return appendAutoContinuation(songs: ids.compactMap { library.unobservedVisibleSong(id: $0) })
     }
 
+    nonisolated static func autoContinuationSongKey(for song: Song) -> String? {
+        let trimmedTitle = song.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return nil }
+        return AppleMusicCatalogContinuationPolicy.songKey(title: trimmedTitle, artist: song.artistName ?? "")
+    }
+
     /// Songs the Apple Music catalog continuation found are not library rows,
-    /// so they arrive as values. Ones already queued are left out.
+    /// so they arrive as values. Ones already queued — by ID or by normalized
+    /// title + artist (multi-source / multi-edition duplicates) — are left out.
     @discardableResult
     func appendAutoContinuation(songs: [Song]) -> Bool {
         let queuedIDs = Set(queueEntries.map(\.song.id))
+        var seenSongKeys = Set(queueEntries.compactMap { Self.autoContinuationSongKey(for: $0.song) })
         var seenIDs = Set<String>()
-        let additions = songs.filter {
-            $0.isPlayable && !queuedIDs.contains($0.id) && seenIDs.insert($0.id).inserted
+        let additions = songs.filter { song in
+            guard song.isPlayable,
+                  !queuedIDs.contains(song.id),
+                  seenIDs.insert(song.id).inserted else {
+                return false
+            }
+            if let songKey = Self.autoContinuationSongKey(for: song) {
+                guard seenSongKeys.insert(songKey).inserted else { return false }
+            }
+            return true
         }
         guard !additions.isEmpty else { return false }
         let entries = additions.map { QueueEntry(song: $0) }

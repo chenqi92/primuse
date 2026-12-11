@@ -261,8 +261,9 @@ struct SmartPlaylistDetailView: View {
                 .toolbar {
                     let locate = locateCurrentButton(matched)
                     let locateTarget = locate.targetID(player: player, library: library)
-                    PMCollapsibleToolbar(actionCount: locateTarget == nil ? 3 : 4) {
-                        locate
+                    PMCollapsibleToolbar(actionCount: locateTarget == nil ? 3 : 4, showsPinned: locateTarget != nil, pinned: {
+                        if let locateTarget { locate.toolbarButton(target: locateTarget, filteredTarget: $filteredLocationTarget) }
+                    }) {
                         Button {
                             pmWithAnimation(.control) { isFindPresented = true }
                         } label: {
@@ -284,7 +285,7 @@ struct SmartPlaylistDetailView: View {
                         .accessibilityIdentifier("smartPlaylist.pinIntent")
                     } primary: { collapsesActions in
                         if collapsesActions {
-                            collapsedMoreMenu(smart, matched: matched, locate: locate, locateTarget: locateTarget)
+                            collapsedMoreMenu(smart, matched: matched)
                         } else {
                             editButton(smart)
                         }
@@ -308,12 +309,9 @@ struct SmartPlaylistDetailView: View {
 
     #if os(iOS)
     /// 四颗键时顶栏只剩这颗「⋯」系统菜单：定位、找歌、钉选排在菜单顶上一行，下面是编辑。
-    private func collapsedMoreMenu(
-        _ smart: SmartPlaylist, matched: [Song], locate: LocateCurrentSongButton, locateTarget: String?
-    ) -> some View {
+    private func collapsedMoreMenu(_ smart: SmartPlaylist, matched: [Song]) -> some View {
         let pinned = ListeningIntentService.shared.isSmartPlaylistPinned(smart.id)
         return PMToolbarMoreMenu(collapsesShortcuts: true, titled: verticalBarEdge != nil) {
-            locate.menuItem(target: locateTarget, filteredTarget: $filteredLocationTarget)
             PMMenuQuickActionButton(
                 shortKey: "toolbar_quick_find_short",
                 fullKey: "playlist_find_prompt",
@@ -889,7 +887,7 @@ struct SmartPlaylistDetailView: View {
                     .accessibilityHidden(true)
 
                 ForEach(Array(rows[window].enumerated()), id: \.element.id) { offset, row in
-                    macSongRow(row.song, index: window.lowerBound + offset, ordinalWidth: ordinalWidth)
+                    macSongRow(row.song, index: window.lowerBound + offset, ordinalWidth: ordinalWidth, orderedIDs: { rows.map(\.id) })
                         .songLocationRow(row.song.id)
                         .songSelectable(
                             songID: row.song.id, selection: selection, orderedIDs: { rows.map(\.id) },
@@ -919,9 +917,9 @@ struct SmartPlaylistDetailView: View {
         }
     }
 
-    private func macSongRow(_ song: Song, index: Int, ordinalWidth: CGFloat) -> some View {
+    private func macSongRow(_ song: Song, index: Int, ordinalWidth: CGFloat, orderedIDs: @escaping () -> [String]) -> some View {
         let isCurrent = player.currentSong?.id == song.id
-        return Button { playSong(song) } label: {
+        return Button { selection.performRowPrimaryAction(songID: song.id, orderedIDs: orderedIDs) { playSong(song) } } label: {
             HStack(spacing: PMSpace.s10) {
                 ZStack {
                     if isCurrent {
@@ -1022,11 +1020,8 @@ struct SmartPlaylistDetailView: View {
                 macSongAction = SongRowActionRequest(song: library.song(id: song.id) ?? latest, action: action)
             }
 
-            Button {
+            MacPlaylistQuickAddMenuContent(song: latest) {
                 macSongAction = SongRowActionRequest(song: latest, action: .addToPlaylist)
-            } label: {
-                Label(String(localized: "add_to_playlist"), systemImage: "text.badge.plus")
-                    .labelStyle(.titleAndIcon)
             }
 
             Button {
@@ -1065,7 +1060,7 @@ struct SmartPlaylistDetailView: View {
     // MARK: - Playback
 
     private func playAll(shuffled: Bool = false) {
-        let playable = matched.filteredPlayable()
+        let playable = matched.filteredPlayable().skippingDisliked(library.dislikedSongIDs)
         let queue = shuffled ? player.shufflePlayOrder(playable) : playable
         guard !queue.isEmpty else {
             if matchedCache.showsFailure { LibraryReadFailureNotice.show() }
@@ -1077,10 +1072,10 @@ struct SmartPlaylistDetailView: View {
     }
 
     private func playSong(_ song: Song) {
-        let queue = matched.filteredPlayable()
+        let queue = matched.filteredPlayable().skippingDisliked(library.dislikedSongIDs, keeping: song.id)
         guard let index = queue.firstIndex(where: { $0.id == song.id }) else { return }
         SiriMediaInteractionDonor.donate(.playlist(id: smartPlaylistID), shuffled: false)
-        Task { await player.play(queue: queue, startingAt: index, recentItem: .init(kind: .playlist, entityID: smartPlaylistID)) }
+        Task { await player.play(queue: queue, startingAt: index, startsAtChosenSong: true, recentItem: .init(kind: .playlist, entityID: smartPlaylistID)) }
     }
 
     // MARK: - Definition summary

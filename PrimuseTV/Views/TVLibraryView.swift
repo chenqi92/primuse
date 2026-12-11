@@ -82,7 +82,7 @@ extension LibraryAlbumBrowseOrder {
         case .title: return "abc"
         case .year: return "calendar"
         case .recentlyAdded: return "clock"
-        case .liked: return "heart"
+        case .liked: return LikeSymbolStyle.current.outline
         }
     }
 }
@@ -741,7 +741,7 @@ struct TVLibraryView: View {
         return stripMenu(
             .artistBrowse,
             title: chipTitle,
-            systemImage: showsLikedArtistsOnly ? "heart.fill" : "line.3.horizontal.decrease"
+            systemImage: showsLikedArtistsOnly ? LikeSymbolStyle.current.filled : "line.3.horizontal.decrease"
         ) {
             Section(String(localized: "artist_browse_mode")) {
                 ForEach(ArtistBrowseMode.allCases, id: \.self) { mode in
@@ -769,7 +769,7 @@ struct TVLibraryView: View {
                             resetLetterIndex()
                         }
                     )) {
-                        Label(String(localized: "library_favorite_filter"), systemImage: "heart")
+                        Label(String(localized: "library_favorite_filter"), systemImage: LikeSymbolStyle.current.outline)
                     }
                 }
             }
@@ -1356,6 +1356,7 @@ struct TVLibraryView: View {
 /// 「现场」「参与作品」各一排横排,新的在前。按下专辑先进专辑页(叠在这一页上面),长按是整张播放、
 /// 随机播放;在专辑页里开播和在这一页开播一样去播放页。
 struct TVArtistDetailView: View {
+    private var introAddition = LibraryInsightAddition()
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
@@ -1435,6 +1436,7 @@ struct TVArtistDetailView: View {
                             action: { LibraryFavoritesStore.shared.toggle(artistNamed: artist.name) }
                         )
                         TVMedleyButton(songIDs: artistSongIDs) { finishPlayback() }
+                        TVArtistInsightMenu(addIntro: introAddition.menu(for: insightIdentity, details: insightDetails))
                     }
                     Spacer(minLength: 0)
                 }
@@ -1452,6 +1454,13 @@ struct TVArtistDetailView: View {
                                 ForEach(layout.arranged(albumShelves.shelves, on: .tvOS, section: { $0.kind })) { shelf in
                                     albumShelf(shelf)
                                 }
+                            }
+                            if store.scraperSettings.artistProfilesEnabled,
+                               ArtistMetadataStore.isEligibleArtist(artist.name) {
+                                TVArtistMetadataSectionView(
+                                    artist: artist,
+                                    albumTitles: albumShelves.map { $0.shelves.flatMap(\.albums).map(\.title) }
+                                )
                             }
                             TVEyebrow(text: PMString("ext.tv.search.songs"))
                                 .padding(.bottom, 6)
@@ -1501,6 +1510,7 @@ struct TVArtistDetailView: View {
             guard let shelves = await store.artistAlbumShelves(for: artist), !Task.isCancelled else { return }
             if shelves != albumShelves { albumShelves = shelves }
         }
+        .background { introAddition.presentation(for: insightIdentity, details: insightDetails) }
         .accessibilityIdentifier("tv.artist.detail")
     }
 
@@ -1711,6 +1721,7 @@ private struct TVArtworkGentleFloat: ViewModifier {
 /// (长了自己慢慢滚,按下看全文);右栏是曲目;专辑文件夹里有封底图时铺成整页背景。
 /// 串烧、补全专辑信息、恢复文件标签收在「更多」里。
 struct TVAlbumDetailView: View {
+    private var introAddition = LibraryInsightAddition()
     @AppStorage(LibraryRowNumberPreferences.storageKey)
     private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @Environment(TVStore.self) private var store
@@ -1774,20 +1785,6 @@ struct TVAlbumDetailView: View {
         _albumID = State(initialValue: albumID)
     }
 
-    /// 「关于这张专辑」:`songs` 为空时只是身份(专辑名 + 艺人),按下生成时再带上曲目与风格。
-    static func insightSubject(album: TVAlbum, songs: [TVSong], library: MusicLibrary? = nil) -> LibraryInsightSubject {
-        let artist = album.artist == String(localized: "unknown_artist") ? "" : album.artist
-        return .album(
-            title: album.title,
-            artist: artist,
-            year: album.year > 0 ? album.year : nil,
-            genres: library.map { library in
-                LibraryInsightSubject.topGenres(songs.map { library.song(id: $0.id)?.genre })
-            } ?? [],
-            tracks: songs.map(\.title)
-        )
-    }
-
     private struct Track: Identifiable {
         let id: String
         let song: TVSong
@@ -1848,7 +1845,7 @@ struct TVAlbumDetailView: View {
                                             albumArtist: album.artist,
                                             onFocusChanged: onFocusChanged
                                         ) {
-                                            guard store.play(track.song, in: songIDs) else { return }
+                                            guard store.play(track.song, in: songIDs.skippingDisliked(store.library.dislikedSongIDs, keeping: track.id)) else { return }
                                             finishPlayback(songID: track.id)
                                         }
                                     }
@@ -1965,6 +1962,11 @@ struct TVAlbumDetailView: View {
         .task(id: songIDs) { await loadAppleMusicRemainder(album: album, songIDs: songIDs) }
         .task(id: albumID) { await loadBackCover() }
         .task(id: discFaceSongID) { await loadDiscFace() }
+        .background {
+            introAddition.presentation(for: Self.insightSubject(album: album, songs: []), details: {
+                Self.insightSubject(album: album, songs: songs, library: store.library)
+            })
+        }
         .accessibilityIdentifier("tv.album.detail")
     }
 
@@ -1975,7 +1977,7 @@ struct TVAlbumDetailView: View {
                 TVArtworkView(album: album, size: Self.coverSize, radius: 14, presentationRole: .animatedHero)
                     .modifier(TVArtworkGentleFloat())
             }
-            Text(album.title)
+            Text(album.displayTitle)
                 .tvFont(.pageTitle)
                 .foregroundStyle(TVColor.text)
                 .lineLimit(2)
@@ -2009,7 +2011,10 @@ struct TVAlbumDetailView: View {
                         action: { LibraryFavoritesStore.shared.toggle(libraryAlbum) }
                     )
                 }
-                moreMenu(songIDs, hasEditedSongs: hasEditedSongs)
+                moreMenu(songIDs, hasEditedSongs: hasEditedSongs, addIntro: introAddition.menu(
+                    for: Self.insightSubject(album: album, songs: []),
+                    details: { Self.insightSubject(album: album, songs: songs, library: store.library) }
+                ))
             }
             .disabled(songIDs.isEmpty)
             .padding(.top, 26)
@@ -2041,7 +2046,7 @@ struct TVAlbumDetailView: View {
 
     /// 「更多」:串烧、补全专辑信息、恢复文件标签。外观同旁边的「喜欢」。选完菜单先收起、
     /// 焦点回到这颗按钮上,再弹确认框或打开补全页(见 `TVModalHandoff`)。
-    private func moreMenu(_ songIDs: [String], hasEditedSongs: Bool) -> some View {
+    private func moreMenu(_ songIDs: [String], hasEditedSongs: Bool, addIntro: LibraryInsightAddMenu) -> some View {
         let focused = focusedRestoreControl == RestoreFocus.more
         return Menu {
             Button(String(localized: "medley_play_selection"), systemImage: "rectangle.stack.badge.play") {
@@ -2057,6 +2062,7 @@ struct TVAlbumDetailView: View {
             Button(String(localized: "artwork_edit"), systemImage: "photo.on.rectangle") {
                 TVModalHandoff.afterFocusSettles { showsCoverPicker = true }
             }
+            addIntro
             // 有手动编辑或刮削改过、不再跟随文件标签的歌时才有。
             if hasEditedSongs {
                 Button(String(localized: "restore_file_tags"), systemImage: "arrow.uturn.backward") {
@@ -2071,13 +2077,7 @@ struct TVAlbumDetailView: View {
                 .disabled(restoreProgress?.isFinished == false)
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(focused ? TVColor.onFocusFill : TVColor.text)
-                .frame(width: 36, height: 36)
-                .padding(18)
-                .background(focused ? TVColor.focusFill : TVColor.surfaceStrong)
-                .tvFocusRing(focused, radius: 14, scale: 1.04, lift: 6)
+            TVDetailMoreMenuLabel(focused: focused)
         }
         .menuStyle(.button)
         .buttonStyle(TVBareButtonStyle())
@@ -2307,6 +2307,7 @@ struct TVAlbumDetailView: View {
     ) -> some View {
         let song = track.song
         let isCurrent = store.hasNowPlaying && store.currentSongID == song.id
+        let disliked = store.isDisliked(song.id)
         let showsArtist = !song.artist.isEmpty
             && song.artist.localizedCaseInsensitiveCompare(albumArtist) != .orderedSame
         return TVFocusButton(
@@ -2328,7 +2329,7 @@ struct TVAlbumDetailView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(song.title).tvFont(.rowTitle)
-                            .foregroundStyle(isCurrent ? TVColor.brand : TVColor.text)
+                            .foregroundStyle(isCurrent ? TVColor.brand : (disliked ? TVColor.textFaint : TVColor.text))
                             .lineLimit(1)
                         TVContentRatingBadge(songID: song.id)
                     }
@@ -2346,9 +2347,8 @@ struct TVAlbumDetailView: View {
                         .accessibilityLabel(Text("shuffle_link_joined_a11y"))
                 }
                 if store.isLiked(song.id) {
-                    Image(systemName: "heart.fill").font(.system(size: 22))
-                        .foregroundStyle(TVColor.brand)
-                }
+                    Image(systemName: LikeSymbolStyle.current.filled).font(.system(size: 22)).foregroundStyle(TVColor.brand)
+                } else if disliked { TVSongDislikedMark() }
                 Text(TVFmt.time(song.duration))
                     .tvFont(.meta, design: .monospaced)
                     .foregroundStyle(TVColor.textFaint)
@@ -2404,7 +2404,7 @@ struct TVAlbumDetailView: View {
     }
 
     private func play(_ songIDs: [String], shuffled: Bool) {
-        guard store.playResolvedQueue(songIDs: songIDs, shuffled: shuffled) else { return }
+        guard store.playResolvedQueue(songIDs: songIDs.skippingDisliked(store.library.dislikedSongIDs), shuffled: shuffled) else { return }
         // 全部 / 随机播放也记下开播的那一首:从播放页回来焦点落在它那一行,不是「全部播放」。
         finishPlayback(songID: store.currentSongID)
     }
@@ -2456,6 +2456,7 @@ struct TVSongRow: View {
     var body: some View {
         let album = store.albumOf(song)
         let isCurrent = store.hasNowPlaying && store.currentSongID == song.id
+        let disliked = store.isDisliked(song.id)
         TVFocusButton(radius: TVRadius.card, scale: 1.02, lift: 0,
                       action: {
                           // 列表内点歌保持该列表为队列,并沿用当前随机开关;
@@ -2481,7 +2482,7 @@ struct TVSongRow: View {
                               album: album?.title ?? "", songID: song.id, coverRef: song.coverRef,
                               tint: album?.tint ?? TVColor.brand,
                               tint2: album?.tint2 ?? .black, glyph: album?.glyph ?? "♪", size: 64, radius: 8)
-                    .overlay {
+                    .opacity(disliked ? DislikedSongsPlaylistPolicy.dimmedRowOpacity : 1).overlay {
                         if isCurrent {
                             ZStack {
                                 Color.black.opacity(0.42)
@@ -2502,16 +2503,15 @@ struct TVSongRow: View {
                             TVSongOrdinal(number: ordinal, largestNumber: largestOrdinal)
                         }
                         Text(song.title).tvFont(.cardTitle)
-                            .foregroundStyle(isCurrent ? TVColor.brand : TVColor.text).lineLimit(2)
+                            .foregroundStyle(isCurrent ? TVColor.brand : (disliked ? TVColor.textFaint : TVColor.text)).lineLimit(2)
                         TVContentRatingBadge(songID: song.id)
                     }
-                    Text(song.artist).tvFont(.caption)
-                        .foregroundStyle(TVColor.textFaint).lineLimit(1)
+                    Text(song.artist).tvFont(.caption).foregroundStyle(TVColor.textFaint).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if store.isLiked(song.id) {
-                    Image(systemName: "heart.fill").font(.system(size: 22)).foregroundStyle(TVColor.brand).accessibilityLabel(Text("liked_songs"))
-                }
+                    Image(systemName: LikeSymbolStyle.current.filled).font(.system(size: 22)).foregroundStyle(TVColor.brand).accessibilityLabel(Text("liked_songs"))
+                } else if disliked { TVSongDislikedMark() }
                 Text(song.format).tvFont(.meta, weight: .semibold).foregroundStyle(TVColor.textGhost)
                 Text(TVFmt.time(song.duration)).tvFont(.caption, design: .monospaced).foregroundStyle(TVColor.textFaint)
             }
@@ -2541,7 +2541,7 @@ struct TVSongLikeMenuItem: View {
         let liked = store.isLiked(songID)
         Button(
             PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
-            systemImage: liked ? "heart.fill" : "heart"
+            systemImage: LikeSymbolStyle.current.symbol(isLiked: liked)
         ) {
             store.toggleLiked(songID)
         }
@@ -2696,7 +2696,7 @@ struct TVAlbumCoverPicker: View {
                     .tvFont(.pageTitle)
                     .foregroundStyle(TVColor.text)
                 if let album = store.album(albumID) {
-                    Text(verbatim: [album.title, album.artist].filter { !$0.isEmpty }.joined(separator: " · "))
+                    Text(verbatim: [album.displayTitle, album.artist].filter { !$0.isEmpty }.joined(separator: " · "))
                         .tvFont(.cardTitle)
                         .foregroundStyle(TVColor.textMuted)
                         .lineLimit(1)

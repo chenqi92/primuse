@@ -203,7 +203,7 @@ struct SettingsFocusedPage<Content: View>: View {
 
     private var fidelityRestricted: Bool {
         guard let page = item?.page ?? page else { return false }
-        return playback.outputMode == .highFidelity && [.equalizer, .effects].contains(page)
+        return playback.outputMode == .highFidelity && page == .effects
     }
 
     var body: some View {

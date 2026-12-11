@@ -87,18 +87,25 @@ public enum NowPlayingCarouselCard: String, CaseIterable, Codable, Sendable, Ide
             true
         }
     }
+
+    /// 用户开着、当前这首却用不了时,照样占一张卡写明原因,不让整面跟着消失(#579:Apple Music 曲目
+    /// 唱不了卡拉 OK,全屏效果那张又关着时,「舞台」整面从转轮里不见了,设置里却明明加着)。
+    public var explainsWhenUnavailable: Bool {
+        self == .karaoke
+    }
 }
 
 /// 判断卡片能不能用时看的那几样播放状态。
 public struct NowPlayingCarouselCardContext: Equatable, Sendable {
     public var isAppleMusic: Bool
     public var isCasting: Bool
-    public var hasCommentServers: Bool
+    /// 有评论可看:配了评论服务,或开着「评分与评论」(`SongCommentsPresentationPolicy.offersComments`)。
+    public var offersComments: Bool
 
-    public init(isAppleMusic: Bool = false, isCasting: Bool = false, hasCommentServers: Bool = false) {
+    public init(isAppleMusic: Bool = false, isCasting: Bool = false, offersComments: Bool = false) {
         self.isAppleMusic = isAppleMusic
         self.isCasting = isCasting
-        self.hasCommentServers = hasCommentServers
+        self.offersComments = offersComments
     }
 }
 
@@ -144,6 +151,14 @@ public struct NowPlayingCarouselCardSettings: Equatable, Sendable {
         in context: NowPlayingCarouselCardContext
     ) -> [NowPlayingCarouselCard] {
         panel.cards.filter { isEnabled($0) && $0.isAvailable(in: context) }
+    }
+
+    /// 用户开着、当前这首用不了、要写明原因的卡片(见 `NowPlayingCarouselCard.explainsWhenUnavailable`)。
+    public func explainedUnavailableCards(
+        on panel: NowPlayingCarouselPanel,
+        in context: NowPlayingCarouselCardContext
+    ) -> [NowPlayingCarouselCard] {
+        panel.cards.filter { isEnabled($0) && !$0.isAvailable(in: context) && $0.explainsWhenUnavailable }
     }
 }
 
@@ -259,14 +274,16 @@ public struct NowPlayingCarouselConfiguration: Equatable, Sendable {
         )
     }
 
-    /// 按卡片设置与当前这首跳过空面后的排布;不分卡片的面中,歌词不跳过,评论在未配置评论源时跳过。
+    /// 按卡片设置与当前这首跳过空面后的排布;不分卡片的面中,歌词不跳过,评论在没配评论源、也没开「评分与评论」时跳过。
+    /// 开着的卡片这首用不了、但要写明原因的(卡拉 OK),那一面留着。
     public func visible(
         cardSettings: NowPlayingCarouselCardSettings,
         in context: NowPlayingCarouselCardContext
     ) -> NowPlayingCarouselConfiguration {
         skippingPanels { panel in
-            if panel == .comments { return !context.hasCommentServers }
+            if panel == .comments { return !context.offersComments }
             return panel.usesCards && cardSettings.visibleCards(on: panel, in: context).isEmpty
+                && cardSettings.explainedUnavailableCards(on: panel, in: context).isEmpty
         }
     }
 

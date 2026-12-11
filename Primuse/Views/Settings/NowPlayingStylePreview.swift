@@ -3,41 +3,6 @@ import PrimuseKit
 import SwiftUI
 import UIKit
 
-// MARK: - 画布
-
-/// 预览按哪块屏幕排:这台设备竖着拿时播放页铺开的尺寸与上下安全区。
-struct NowPlayingPreviewCanvas: Equatable {
-    var size: CGSize
-    var topSafeArea: CGFloat
-    var bottomSafeArea: CGFloat
-    /// 只有 iPhone 的竖屏播放页会把封面铺满(iPad 竖屏太宽,照旧是卡片)。
-    var isPhone: Bool
-
-    var aspect: CGFloat { size.width / max(size.height, 1) }
-
-    /// 屏幕四角的圆角(按真机尺寸)。
-    var cornerRadius: CGFloat { isPhone ? 48 : 20 }
-
-    @MainActor
-    static func current() -> NowPlayingPreviewCanvas {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        let window = scene?.windows.first { $0.isKeyWindow } ?? scene?.windows.first
-        let bounds = window?.bounds.size ?? scene?.screen.bounds.size ?? CGSize(width: 393, height: 852)
-        let insets = window?.safeAreaInsets ?? .zero
-        let isLandscape = bounds.width > bounds.height
-        // 横着拿时刘海 / 灵动岛那一侧的安全区在左右,竖过来就是顶上那一截;Home 指示条竖屏时是 34。
-        let top = isLandscape ? max(insets.top, insets.left, insets.right) : insets.top
-        let bottom = isLandscape && insets.bottom > 0 ? max(insets.bottom, 34) : insets.bottom
-        return NowPlayingPreviewCanvas(
-            size: CGSize(width: min(bounds.width, bounds.height), height: max(bounds.width, bounds.height)),
-            topSafeArea: max(top, 20),
-            bottomSafeArea: bottom,
-            isPhone: UIDevice.current.userInterfaceIdiom == .phone
-        )
-    }
-}
-
 // MARK: - 界面与位置
 
 /// 预览画哪一种播放页:音乐的四种界面,以及有声书、播客、电台。
@@ -151,7 +116,8 @@ struct NowPlayingPreviewContext {
 
 /// 「播放页样式与按钮」里那张按真机比例画的播放页。
 ///
-/// 先按这台设备竖屏的实际尺寸与安全区排好,再整体缩小放进来,封面大小、几行控件之间的空白都和播放页
+/// 先按此刻打开播放页时的尺寸与安全区排好(普通 iPhone 按竖屏;iPhone Duo、iPad 按窗口此刻的形状与构图,
+/// 见 `NowPlayingPreviewComposition`),再整体缩小放进来,封面大小、几行控件之间的空白都和播放页
 /// 同一套算法。背景直接用播放页那一层(`NowPlayingAmbientBackdrop`),音乐用正在放的这首的封面与歌名,
 /// 没在放时用演示内容;有声书、播客、电台用示例内容。一律按「正在播放」画。
 struct NowPlayingStylePreview: View {
@@ -189,7 +155,7 @@ struct NowPlayingStylePreview: View {
                 animatesStage: animatesStage,
                 onSelect: onSelect
             )
-            screen(context)
+            NowPlayingPreviewComposition(context: context, surface: surface)
                 .environment(\.playerBackdropMode, surface.backdropMode)
                 .frame(width: canvas.size.width, height: canvas.size.height)
                 .clipShape(RoundedRectangle(cornerRadius: canvas.cornerRadius, style: .continuous))
@@ -202,18 +168,6 @@ struct NowPlayingStylePreview: View {
         .accessibilityElement(children: .contain)
     }
 
-    @ViewBuilder
-    private func screen(_ context: NowPlayingPreviewContext) -> some View {
-        switch surface {
-        case .cover: MusicPortraitPreviewScreen(context: context, showsLyrics: false)
-        case .lyrics: MusicPortraitPreviewScreen(context: context, showsLyrics: true)
-        case .immersiveLyrics: ImmersiveLyricsPreviewScreen(context: context)
-        case .effect: EffectPlayerPreviewScreen(context: context)
-        case .audiobook: AudiobookPreviewScreen(context: context)
-        case .podcast: PodcastPreviewScreen(context: context)
-        case .radio: RadioPreviewScreen(context: context)
-        }
-    }
 }
 
 // MARK: - 共用零件
@@ -459,7 +413,7 @@ struct PreviewVolumeRow: View {
     }
 }
 
-/// 播放页的圆形玻璃键(全屏歌词顶上那一排):随明暗外观的玻璃底与描边。
+/// 播放页的圆形玻璃键(横屏与全屏歌词顶上那一排):复用播放页同一套自适应高透玻璃。
 struct PreviewGlassCircle: View {
     let symbol: String?
     var diameter: CGFloat = 44
@@ -471,21 +425,14 @@ struct PreviewGlassCircle: View {
     var body: some View {
         let appearance = NowPlayingAppearance(colorScheme: colorScheme, contrast: colorSchemeContrast)
         ZStack {
-            Circle().fill(.ultraThinMaterial)
-            Circle().fill(appearance.isLight ? Color.white.opacity(0.42) : Color.black.opacity(0.16))
             if let symbol {
                 Image(systemName: symbol)
                     .font(.system(size: diameter * 0.34, weight: .semibold))
-                    .foregroundStyle(appearance.primary.opacity(0.88))
+                    .foregroundStyle(isSelected ? appearance.primary : appearance.primary.opacity(0.88))
             }
         }
-        .overlay {
-            Circle().strokeBorder(
-                appearance.isLight ? Color.black.opacity(0.07) : Color.white.opacity(0.2),
-                lineWidth: 0.8
-            )
-        }
         .frame(width: diameter, height: diameter)
+        .nowPlayingAdaptiveGlass(Circle(), appearance: appearance, tint: appearance.primary, isSelected: isSelected, isInteractive: false)
     }
 }
 
@@ -595,8 +542,9 @@ func nowPlayingPreviewAccent(
 // MARK: - 音乐:封面与歌词
 
 /// 音乐竖屏播放页:封面那一面与看歌词那一面。版面照 `NowPlayingView.portraitLayout`;下面几行两边共用,
-/// 看歌词时用歌词页那组按钮(没单独设置时跟着封面那组,只画不让点)。
-private struct MusicPortraitPreviewScreen: View {
+/// 看歌词时用歌词页那组按钮(没单独设置时跟着封面那组,只画不让点)。分栏时歌词在右栏,这一栏画封面那一面、
+/// 按钮照歌词页那组;竖栏里排着那一列时底排与歌名旁的键都在那一列里(`NowPlayingPreviewComposition`)。
+struct MusicPortraitPreviewScreen: View {
     let context: NowPlayingPreviewContext
     let showsLyrics: Bool
 
@@ -605,6 +553,7 @@ private struct MusicPortraitPreviewScreen: View {
     @Environment(ThemeService.self) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.layoutDirection) private var layoutDirection
     @AppStorage(WordLyricsDiscoveryPreferences.showsActivityKey)
     private var showsActivity = WordLyricsDiscoveryPreferences.showsActivityByDefault
     private static let previewActivityID = UUID()
@@ -620,6 +569,7 @@ private struct MusicPortraitPreviewScreen: View {
     private var artworkLyricsLinesRawValue = NowPlayingArtworkLyricsLines.one.rawValue
     @AppStorage(PlayerAppearancePreferences.artworkStyleKey)
     private var artworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
+    @AppStorage(PlayerAppearancePreferences.fullBleedMiddleSofteningKey) private var middleSoftening = PlayerAppearancePreferences.fullBleedMiddleSofteningByDefault
     @AppStorage(NowPlayingArtworkCardSize.musicKey) private var cardScale = NowPlayingArtworkCardSize.defaultScale
     @AppStorage(PlayerAppearancePreferences.controlTintKey)
     private var controlTintRawValue = NowPlayingControlTint.theme.rawValue
@@ -699,7 +649,7 @@ private struct MusicPortraitPreviewScreen: View {
     /// 放得下的颗数时,编辑(或正在挑要添的那一颗)时最后多一个加号。
     private var bottomBar: some View {
         let count = layout.bar.count
-        let capacity = NowPlayingBarMetrics.capacity(forWidth: Double(context.canvas.size.width))
+        let capacity = context.canvas.barCapacity
         let adds = slotsEditable && count < capacity && context.showsPlaceholder(for: previewTarget(.bar(count)))
         return NowPlayingBarRowLayout {
             ForEach(0..<(count + (adds ? 1 : 0)), id: \.self) { index in
@@ -713,10 +663,25 @@ private struct MusicPortraitPreviewScreen: View {
         !showsLyrics || lyricsControls.usesOwnButtons
     }
 
+    /// 这一栏里画歌词那一面(分栏时歌词在右栏,这一栏一直是封面那一面)。
+    private var drawsLyrics: Bool {
+        showsLyrics && context.canvas.lyricsInline
+    }
+
     private var usesFullBleedArtwork: Bool {
-        !showsLyrics
-            && context.canvas.isPhone
-            && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .fullBleed
+        !drawsLyrics && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue).bleeds
+    }
+
+    /// 全屏封面铺满这块屏(判定同 `NowPlayingView.usesFullScreenArtwork`);分栏、竖栏里那一列按铺满画。
+    private var usesFullScreenArtwork: Bool {
+        let canvas = context.canvas
+        return usesFullBleedArtwork && NowPlayingFullScreenArtworkPolicy.fillsScreen(
+            style: PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue),
+            context: .init(isPhone: canvas.isPhone, isPortrait: canvas.size.height > canvas.size.width,
+                           isStandardColumn: canvas.lyricsInline && !canvas.usesToolColumn
+                               && canvas.artworkOuterLeading == 0 && canvas.artworkOuterTrailing == 0,
+                           isMusic: true)
+        )
     }
 
     var body: some View {
@@ -729,7 +694,11 @@ private struct MusicPortraitPreviewScreen: View {
         // (`NowPlayingView.portraitLayout`):行数选了「自动」时归歌词,否则分到封面上方和几行控件之间。
         let artworkLyrics = showsArtworkLyrics && !showsLyrics
         let artworkLyricsLines = PlayerAppearancePreferences.artworkLyricsLines(rawValue: artworkLyricsLinesRawValue)
-        let artworkLyricsFill = showsArtworkLyrics && artworkLyricsLines == .fill
+        // 分栏时右栏在放整页歌词,这一栏不再排封面下的歌词。
+        let artworkLyricsFill = showsArtworkLyrics && (canvas.lyricsInline || !showsLyrics) && artworkLyricsLines == .fill
+        // iPad、Duo 内屏这类高画布上封面吃剩余高度(`NowPlayingView.portraitLayout` 的 fillsTallCanvas)。
+        let fillsTall = canvas.fillsTallCanvas
+        let mediaWidth = fillsTall ? max(artSize, size.width - 44) : artSize
         let volumeSlack: CGFloat = showsVolumeBar || artworkLyricsFill
             ? 0
             : NowPlayingView.portraitVolumeRowHeight + 10 + controlGap
@@ -743,16 +712,18 @@ private struct MusicPortraitPreviewScreen: View {
 
         ZStack {
             PreviewPlayerBackdrop(song: song)
+                .previewBackdropBleed(canvas)
 
             VStack(spacing: 0) {
                 Capsule()
                     .fill(appearance.tertiary)
                     .frame(width: 48, height: 5)
                     .playerGrabberVisibility()
+                    .opacity(usesFullScreenArtwork ? 0 : 1)
                     .padding(.top, canvas.topSafeArea + 6)
                     .padding(.bottom, 10)
 
-                if showsLyrics {
+                if drawsLyrics {
                     lyricsHeader
                         .padding(.horizontal, 20)
                         .padding(.bottom, 6)
@@ -765,27 +736,41 @@ private struct MusicPortraitPreviewScreen: View {
                 } else {
                     if usesFullBleedArtwork {
                         GeometryReader { region in
-                            fullBleedArtwork(width: size.width, height: region.size.height + grabberBand)
-                                .frame(width: region.size.width, height: region.size.height, alignment: .bottom)
+                            // 竖栏那一侧(分栏时左栏外那条)封面照样画到屏幕边。
+                            let bleed = canvas.artworkBleedLeading + canvas.artworkBleedTrailing
+                            // 全屏时封面画在整块屏上(见下面 backgroundPreferenceValue),这一块只占位。
+                            if !usesFullScreenArtwork {
+                                fullBleedArtwork(width: region.size.width + bleed, height: region.size.height + grabberBand)
+                                    .frame(width: region.size.width, height: region.size.height, alignment: .bottom)
+                                    .offset(x: (canvas.artworkBleedTrailing - canvas.artworkBleedLeading) / 2
+                                        * (layoutDirection == .rightToLeft ? -1 : 1))
+                            }
                         }
                         .frame(maxHeight: NowPlayingView.fullBleedArtworkRegionLimit(
-                            width: size.width,
+                            width: size.width + canvas.artworkOuterLeading + canvas.artworkOuterTrailing,
                             topSafeArea: canvas.topSafeArea,
-                            extendsBelowSquare: !artworkLyricsFill
+                            extendsBelowSquare: !artworkLyricsFill,
+                            maxRegionHeight: canvas.isPhone ? nil : size.height * 0.58
                         ))
                         .anchorPreference(key: PreviewFullBleedRegionKey.self, value: .bounds) { $0 }
                         .layoutPriority(1)
                         .zIndex(1)
                     } else {
-                        Spacer(minLength: 0)
-                            .frame(maxHeight: 16 + volumeSlack * 0.4)
+                        if fillsTall {
+                            Color.clear
+                                .frame(height: 16 + volumeSlack * 0.4)
+                            Spacer(minLength: 0)
+                        } else {
+                            Spacer(minLength: 0)
+                                .frame(maxHeight: 16 + volumeSlack * 0.4)
+                        }
                         GeometryReader { region in
-                            let side = NowPlayingArtworkCardSize.fittedSide(preferred: artSize, in: region.size, scale: scale)
+                            let side = NowPlayingArtworkCardSize.fittedSide(preferred: mediaWidth, in: region.size, scale: scale)
                             artwork(side: side, cornerRadius: 12)
                                 .modifier(ArtworkCardStaticLook(subject: ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision), side: side, cornerRadius: 12, classicShadow: .init(opacity: 0.3, radius: 20, y: 8)))
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                        .frame(maxHeight: NowPlayingArtworkCardSize.regionHeight(preferred: artSize, scale: scale))
+                        .frame(maxHeight: NowPlayingArtworkCardSize.regionHeight(preferred: mediaWidth, scale: scale))
                         .layoutPriority(1)
                     }
 
@@ -794,13 +779,18 @@ private struct MusicPortraitPreviewScreen: View {
                     if headingHugsProgress {
                         Spacer(minLength: 0)
                     } else {
-                        Spacer(minLength: 0)
+                        Spacer(minLength: fillsTall ? 16 : 0)
                             .frame(maxHeight: 16)
                     }
 
                     songHeader
                         .padding(.horizontal, 26)
                         .padding(.top, 12)
+
+                    if fillsTall {
+                        Color.clear
+                            .frame(height: NowPlayingView.portraitTallCanvasHeadingGap)
+                    }
 
                     // 「自动」照播放页的排法: 这段空白先分给歌词, 下面留着定高的那一格。
                     if artworkLyricsFill {
@@ -837,19 +827,28 @@ private struct MusicPortraitPreviewScreen: View {
                         .padding(.top, 10 + controlGap)
                 }
 
-                bottomBar
-                .font(.body)
-                .padding(.top, 12)
-                .padding(.top, max(0, controlGap * 0.75 + volumeSlack * 0.3 - barLift))
-                .padding(.bottom, barLift)
+                // 竖栏里排着那一列时这一排的键都在那一列里(`PreviewToolColumn`)。
+                if !canvas.usesToolColumn {
+                    bottomBar
+                    .font(.body)
+                    .padding(.top, 12)
+                    .padding(.top, max(0, controlGap * 0.75 + volumeSlack * 0.3 - barLift))
+                    .padding(.bottom, barLift)
+                }
 
                 statusLine
                     .frame(height: NowPlayingView.portraitStatusBandHeight(bottomSafeArea: canvas.bottomSafeArea), alignment: .top)
                     .offset(y: -4)
             }
+            .previewContentInsets(canvas)
             // 铺满封面下面那一截垫在歌名和控件底下,和播放页一样只在背景是封面取色时铺。
             .backgroundPreferenceValue(PreviewFullBleedRegionKey.self) { region in
-                if let region, usesFullBleedArtwork,
+                if let region, usesFullScreenArtwork {
+                    GeometryReader { proxy in
+                        PreviewFullScreenArtwork(song: song, coverRevision: player.coverRevision, size: proxy.size,
+                                                 contentTop: proxy[region].maxY, topSafeArea: canvas.topSafeArea, appearance: appearance)
+                    }
+                } else if let region, usesFullBleedArtwork, middleSoftening,
                    PlayerBackdropSettingsStore.shared.effectiveSource(for: .music) == .coverAmbient {
                     GeometryReader { proxy in
                         FullBleedArtworkExtension(
@@ -864,6 +863,8 @@ private struct MusicPortraitPreviewScreen: View {
                             allowsLoading: true
                         )
                     }
+                    .padding(EdgeInsets(top: 0, leading: -canvas.artworkOuterLeading, bottom: 0,
+                                        trailing: -canvas.artworkOuterTrailing))
                 }
             }
         }
@@ -927,11 +928,14 @@ private struct MusicPortraitPreviewScreen: View {
                     .foregroundStyle(appearance.primary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 4) {
-                    slot(.slot(.header), style: .header)
-                    moreButton
+                // 竖栏里排着那一列时歌名旁那一格与「更多」都在那一列里。
+                if !context.canvas.usesToolColumn {
+                    HStack(spacing: 4) {
+                        slot(.slot(.header), style: .header)
+                        moreButton
+                    }
+                    .fixedSize()
                 }
-                .fixedSize()
             }
             Text(verbatim: subtitle)
                 .font(.body)
@@ -960,8 +964,10 @@ private struct MusicPortraitPreviewScreen: View {
             PreviewSlotCell(target: .lyricsExtra, context: context) {
                 actionFace(extra, style: .header, target: .lyricsExtra)
             }
-            slot(.slot(.header), style: .header)
-            moreButton
+            if !context.canvas.usesToolColumn {
+                slot(.slot(.header), style: .header)
+                moreButton
+            }
         }
     }
 
@@ -989,9 +995,7 @@ private struct MusicPortraitPreviewScreen: View {
             coverLayout.showsStatusItem($0) && ($0 != .activity || showsActivity)
         }
         let hidesOutputSymbol = airPlayShowsOutputDevice && coverLayout.bar.contains(.airPlay)
-        let previewOutputSymbol = PlayerAppearancePreferences.airPlayBluetoothGlyph(rawValue: airPlayBluetoothGlyphRawValue) == .earbuds
-            ? "earbuds"
-            : "headphones"
+        let previewOutputSymbol = PlayerAppearancePreferences.airPlayBluetoothGlyph(rawValue: airPlayBluetoothGlyphRawValue).previewSymbolName
         return PlayerStatusItemsRow(items: shown) { item in
             if item == .activity {
                 PlayerActivityStatusView(status: .init(
@@ -1043,9 +1047,7 @@ private struct MusicPortraitPreviewScreen: View {
                 let tint = style == .header ? appearance.secondary : appearance.tertiary
                 if action == .airPlay {
                     let bluetoothPref = PlayerAppearancePreferences.airPlayBluetoothGlyph(rawValue: airPlayBluetoothGlyphRawValue)
-                    let symbol = airPlayShowsOutputDevice
-                        ? (bluetoothPref == .earbuds ? "earbuds" : "headphones")
-                        : "airplayaudio"
+                    let symbol = airPlayShowsOutputDevice ? bluetoothPref.previewSymbolName : "airplayaudio"
                     let resolvedOpacity = PlayerTrackOpacityPolicy.airPlayOpacity(
                         stored: airPlayIconOpacity,
                         usesIncreasedContrast: colorSchemeContrast == .increased
@@ -1143,53 +1145,6 @@ struct PreviewLyricLines: View {
             }
         }
         .accessibilityHidden(true)
-    }
-}
-
-/// 铺满的封面(台标)在预览里的画法:整宽、从屏幕顶端画到 `height`,直角,下沿渐隐;顶上垫一道淡底,
-/// 把手画在封面上。音乐、播客、电台三屏共用,和播放页的铺满一个样子。
-struct PreviewFullBleedArtwork<Artwork: View>: View {
-    let width: CGFloat
-    let height: CGFloat
-    let topSafeArea: CGFloat
-    let appearance: NowPlayingAppearance
-    /// 电台台标不做顶部柔化,和播放页一样。
-    var allowsTopSoftening = true
-    @ViewBuilder let artwork: () -> Artwork
-
-    @AppStorage(PlayerAppearancePreferences.fullBleedTopSofteningKey)
-    private var topSoftening = PlayerAppearancePreferences.fullBleedTopSofteningByDefault
-
-    @AppStorage(PlayerAppearancePreferences.fullBleedMiddleSofteningKey)
-    private var middleSoftening = PlayerAppearancePreferences.fullBleedMiddleSofteningByDefault
-
-    var body: some View {
-        let softens = allowsTopSoftening && topSoftening
-        ZStack(alignment: .top) {
-            artwork()
-                .frame(width: width, height: height)
-                .clipped()
-                .mask { FullBleedArtworkFadeMask(fraction: !allowsTopSoftening || middleSoftening ? FullBleedArtworkExtension.fadeFraction : 0) }
-
-            // 播放页上是后台做好的模糊图;预览很小,直接把同一张封面模糊一下,高度、遮罩照播放页。
-            if softens {
-                artwork()
-                    .frame(width: width, height: height)
-                    .blur(radius: 8, opaque: true)
-                    .clipped()
-                    .frame(
-                        height: min(height, FullBleedArtworkTopSoftening.height(topSafeArea: topSafeArea)),
-                        alignment: .top
-                    )
-                    .clipped()
-                    .mask { FullBleedArtworkTopSoftening.mask }
-            }
-
-            FullBleedTopChrome(topSafeArea: topSafeArea, appearance: appearance, softened: softens)
-                .frame(height: min(height, FullBleedTopChrome.bandHeight(topSafeArea: topSafeArea)), alignment: .top)
-                .clipped()
-        }
-        .frame(width: width, height: height, alignment: .top)
     }
 }
 

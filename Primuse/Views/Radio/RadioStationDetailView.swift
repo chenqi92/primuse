@@ -379,6 +379,19 @@ struct RadioStationDetailView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if !entries.isEmpty {
+                    ShareLink(
+                        item: ListeningNotesExporter.radioHistoryMarkdown(
+                            stationName: station.name,
+                            streamURL: station.streamURL,
+                            entries: entries
+                        )
+                    ) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.subheadline)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(RadioSpacePalette.accent)
+                    .accessibilityLabel(Text("share"))
                     Button("clear") { showsClearHistoryConfirm = true }
                         .font(.subheadline)
                         .buttonStyle(.plain)
@@ -425,7 +438,8 @@ struct RadioStationDetailView: View {
     }
 
     private func heardRow(_ entry: RadioHeardTitle) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        let shareText = Self.copyText(for: entry)
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 if let title = entry.title, let artist = entry.artist {
                     Text(title)
@@ -448,7 +462,34 @@ struct RadioStationDetailView: View {
                 .foregroundStyle(.secondary)
         }
         .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button {
+                Self.copyToPasteboard(shareText)
+            } label: {
+                Label("copy_action", systemImage: "doc.on.doc")
+            }
+            ShareLink(item: shareText) {
+                Label("share", systemImage: "square.and.arrow.up")
+            }
+        }
         .accessibilityElement(children: .combine)
+    }
+
+    private static func copyText(for entry: RadioHeardTitle) -> String {
+        if let artist = entry.artist, !artist.isEmpty, let title = entry.title, !title.isEmpty {
+            return "\(artist) - \(title)"
+        }
+        return entry.text
+    }
+
+    private static func copyToPasteboard(_ text: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
     }
 
     /// 今天的只写时刻；更早的带上日期。
@@ -457,5 +498,35 @@ struct RadioStationDetailView: View {
             return date.formatted(date: .omitted, time: .shortened)
         }
         return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+}
+
+/// 电台台标视图；直播流携带当前曲目封面链接（如 ICY `StreamArtwork`）时优先平滑叠加显示，加载中或失败时保留台标兜底。
+struct RadioStationArtworkView: View {
+    let station: RadioStation
+    var size: CGFloat
+    var cornerRadius: CGFloat
+    var liveArtworkURLString: String? = nil
+
+    private var normalizedLiveArtworkURL: String? {
+        RadioLogoURLPolicy.normalized(liveArtworkURLString)
+    }
+
+    var body: some View {
+        ZStack {
+            RadioStationArtworkContent(station: station, decodeSize: size)
+            if let liveURL = normalizedLiveArtworkURL {
+                CachedArtworkView(
+                    coverRef: liveURL,
+                    songID: nil,
+                    size: size,
+                    cornerRadius: 0,
+                    sourceID: RadioStation.playbackSourceID,
+                    showsPlaceholder: false
+                )
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }

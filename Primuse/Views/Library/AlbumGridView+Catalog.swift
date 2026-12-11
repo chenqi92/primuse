@@ -131,7 +131,7 @@ struct AlbumGridAlbumPredicate: Sendable {
             kind: .album, albumTitle: album.title, artistName: album.artistName ?? "",
             unknownArtistName: unknownArtistName
         )) { return false }
-        if !query.isEmpty && !album.title.localizedCaseInsensitiveContains(query)
+        if !query.isEmpty && !album.displayTitle.localizedCaseInsensitiveContains(query)
             && !(album.artistName?.localizedCaseInsensitiveContains(query) ?? false)
             && !(album.year.map(String.init)?.contains(query) ?? false) { return false }
         return true
@@ -237,11 +237,49 @@ final class LibraryCatalogBrowseList<Query: LibraryListQuery, Key: Hashable & Se
 }
 
 extension LibraryCatalogBrowseList {
-    func update(_ next: Key, host: LibraryCatalogHost, query: @autoclosure () -> Query) {
-        update(next, reader: host.reader, revisions: host.revisions, query: query())
+    func resolvedModel(for targetKey: Key, host: LibraryCatalogHost?) -> LibraryListModel<Query>? {
+        if key == targetKey, let model { return model }
+        if let warm: LibraryListModel<Query> = host?.warmPool.peekBrowseModel(for: targetKey),
+           !warm.isLoading,
+           warm.lastError == nil {
+            return warm
+        }
+        return model
     }
 
-    func update(_ next: Key, reader: LibraryCatalogReader, revisions: LibraryCatalogRevisions?, query: Query) {
+    func update(_ next: Key, host: LibraryCatalogHost, query: @autoclosure () -> Query) {
+        if next != key,
+           host.revisions.isReadable,
+           let warm: LibraryListModel<Query> = host.warmPool.browseModel(for: next),
+           !warm.isLoading,
+           warm.lastError == nil {
+            retryTask?.cancel()
+            retryTask = nil
+            pendingTask?.cancel()
+            pendingTask = nil
+            pendingKey = nil
+            failedKey = nil
+            failureCount = 0
+            let resolvedQuery = warm.query
+            lastRequest = (next, host.reader, host.revisions, resolvedQuery)
+            let previous = model
+            warm.resumeFromPark()
+            model = warm
+            key = next
+            railCache = nil
+            if let previous, previous !== warm { previous.deactivate() }
+            return
+        }
+        update(next, reader: host.reader, revisions: host.revisions, query: query(), warmHost: host)
+    }
+
+    func update(
+        _ next: Key,
+        reader: LibraryCatalogReader,
+        revisions: LibraryCatalogRevisions?,
+        query: Query,
+        warmHost: LibraryCatalogHost? = nil
+    ) {
         guard next != key, next != pendingKey, next != failedKey else { return }
         // 换了一组条件:旧的失败记录作废(回到那组条件时要能重读)。
         failedKey = nil
@@ -255,7 +293,7 @@ extension LibraryCatalogBrowseList {
             query: query, reader: reader, revisions: revisions,
             pageSize: pageSize, prefetchDistance: pageSize, debounce: debounce
         )
-        pendingTask = Task { [weak self] in
+        pendingTask = Task { [weak self, weak warmHost] in
             await model.reload()
             guard let self, !Task.isCancelled, self.pendingKey == next else { return }
             self.pendingKey = nil
@@ -273,7 +311,8 @@ extension LibraryCatalogBrowseList {
             self.railCache = nil
             self.failureCount = 0
             if self.failedKey == next { self.failedKey = nil }
-            previous?.deactivate()
+            warmHost?.warmPool.storeBrowseModel(model, for: next)
+            if let previous, previous !== model { previous.deactivate() }
         }
     }
 

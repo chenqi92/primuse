@@ -7,6 +7,9 @@ import Foundation
 public enum NowPlayingControlAction: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
     case like
     case dislike
+    /// 「喜欢 / 不喜欢」合成一颗:点一下按都不选、喜欢、不喜欢轮换,长按三种都能选(`SongLikeState`)。
+    /// 和分开的喜欢键、不喜欢键可以同时摆。标不喜欢时不切歌,三种状态都落在正在放的这一首上。
+    case likeDislike
     case lyrics
     case airPlay
     case queue
@@ -60,7 +63,8 @@ public enum NowPlayingControlAction: String, CaseIterable, Codable, Hashable, Id
         case .dislike, .sleepTimer, .equalizer, .playbackSpeed, .karaoke,
              .fullScreen, .addToPlaylist, .share, .cast, .comments, .songRadio:
             true
-        case .like, .lyrics, .airPlay, .queue, .shuffle, .repeatMode, .playMode, .abRepeat, .queueBookmark,
+        // 合成的那一颗不顶替「更多」里的「不喜欢」:那一项标完会切到下一首,这一颗不切。
+        case .like, .likeDislike, .lyrics, .airPlay, .queue, .shuffle, .repeatMode, .playMode, .abRepeat, .queueBookmark,
              .orientation:
             false
         }
@@ -228,6 +232,8 @@ public enum NowPlayingMenuItem: String, CaseIterable, Codable, Hashable, Identif
     case comments
     /// 启动歌曲电台:一键生成当前歌曲的相似电台队列。
     case songRadio
+    /// 「保存到下一首的过渡」(#519)。
+    case savedTransition
 
     public var id: String { rawValue }
 
@@ -816,6 +822,8 @@ public struct NowPlayingControlLayout: Equatable, Sendable {
         if !orientationAvailable { reachable.insert(.orientation) }
         // 「播放方式」那一颗里随机、循环都选得到,摆着它时不再往「更多」里补。
         if reachable.contains(.playMode) { reachable.formUnion([.shuffle, .repeatMode]) }
+        // 「喜欢 / 不喜欢」那一颗里喜欢点得到,摆着它时「更多」里不再补「喜欢」。
+        if reachable.contains(.likeDislike) { reachable.insert(.like) }
         return menuFallback(forMissing: NowPlayingControlAction.allCases.filter { !reachable.contains($0) })
     }
 

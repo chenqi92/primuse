@@ -12,7 +12,7 @@ public enum SourceCreationPersistencePolicy {
     public static func defersUntilValidatedDirectorySelection(
         for sourceType: MusicSourceType
     ) -> Bool {
-        sourceType == .smb || sourceType == .webdav || sourceType == .infiniCloud
+        sourceType == .smb || sourceType == .webdav || sourceType == .infiniCloud || sourceType == .openList
     }
 
     public static func canCommitDeferredCreation(

@@ -37,7 +37,7 @@ struct CarPlayPickerCatalogQuery: LibraryListQuery {
         switch kind {
         case .album:
             for (key, album) in try LibraryAlbumListQuery(visibleOnly: true).materialize(ids, catalog: catalog, rowCache: rowCache) {
-                result[key] = CarPlayLayoutItem(id: album.id, kind: .album, targetID: album.id, title: album.title)
+                result[key] = CarPlayLayoutItem(id: album.id, kind: .album, targetID: album.id, title: album.displayTitle)
             }
         default:
             for (rowid, song) in zip(ids, try rowCache.songs(forRowids: ids, in: catalog)) {

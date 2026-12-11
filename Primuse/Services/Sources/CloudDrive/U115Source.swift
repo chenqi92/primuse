@@ -13,9 +13,10 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
     nonisolated let preferredDeleteBatchSize = 100
     nonisolated let supportsSidecarWriting = true
     private var parentByPickCode: [String: String] = [:]
-    private let helper: CloudDriveHelper
+    let helper: CloudDriveHelper
     private let tokenSession: URLSession
-    private let sleep: @Sendable (TimeInterval) async throws -> Void
+    let rangeSession: URLSession
+    let sleep: @Sendable (TimeInterval) async throws -> Void
 
     /// The playback identity is 115's pick_code, while recycle-bin deletion
     /// requires the numeric file id. Listing/downurl responses contain both;
@@ -31,11 +32,12 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
     private static let apiBase = "https://proapi.115.com/open"
     private static let passportBase = "https://passportapi.115.com/open"
     /// 115 直链对 UA 敏感:换链(downurl)与下载必须是同一个 UA。
-    private static let userAgent = Pan115APIProtocol.userAgent
+    static let userAgent = Pan115APIProtocol.userAgent
 
     init(
         sourceID: String,
         session: URLSession = .shared,
+        rangeSession: URLSession = CloudDriveHelper.rangeSession,
         requests: CloudRequestScheduler = .shared,
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { interval in
             guard interval > 0 else { return }
@@ -46,6 +48,7 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
         self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session,
                                       validateResponse: Self.checkForBlockedRequest)
         self.tokenSession = session
+        self.rangeSession = rangeSession
         self.sleep = sleep
     }
 
@@ -203,18 +206,6 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
         }
     }
 
-    func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
-        let url = try await getDownloadURL(for: path)
-        do {
-            return try await helper.rangeRequest(url: url, offset: offset, length: length, userAgent: Self.userAgent)
-        } catch let error where Self.isExpiredLink(error) {
-            // 直链在缓存期内提前失效:丢掉这一条,换一条再试一次(同 OneDrive)。别的读已经换上新直链时不动它。
-            dropDownloadURL(for: path, ifStill: url)
-            let fresh = try await getDownloadURL(for: path)
-            return try await helper.rangeRequest(url: fresh, offset: offset, length: length, userAgent: Self.userAgent)
-        }
-    }
-
     /// Move files to 115's recycle bin. The OpenAPI takes file ids rather
     /// than the pick_codes Primuse uses for playback, so resolve every id and
     /// only report success after the service confirms the batch operation.
@@ -317,7 +308,7 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
     }
 
     /// path 是文件的 pick_code;调 downurl 换直链。同一个 pick_code 并发要直链时共用一次请求。
-    private func getDownloadURL(for pickCode: String) async throws -> URL {
+    func getDownloadURL(for pickCode: String) async throws -> URL {
         if let cached = downloadURLCache[pickCode], cached.expiresAt > Date() {
             return cached.url
         }
@@ -363,12 +354,12 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
         }
     }
 
-    private func dropDownloadURL(for pickCode: String, ifStill url: URL) {
+    func dropDownloadURL(for pickCode: String, ifStill url: URL) {
         if downloadURLCache[pickCode]?.url == url { downloadURLCache.removeValue(forKey: pickCode) }
     }
 
     /// 直链被 CDN 拒(过期、签名对不上):Range 读报 401/403/410,整文件下载的 401 报成 tokenExpired。
-    private static func isExpiredLink(_ error: Error) -> Bool {
+    static func isExpiredLink(_ error: Error) -> Bool {
         switch error {
         case CloudDriveError.apiError(let code, _):
             return code == 401 || code == 403 || code == 410
@@ -379,7 +370,7 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
         }
     }
 
-    private static func downloadRequest(_ url: URL) -> URLRequest {
+    static func downloadRequest(_ url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         return request
@@ -461,51 +452,6 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
         String(
             localized: "pan115_refresh_token_invalid",
             defaultValue: "This refresh token is invalid or has already been used. Get a new refresh token and connect again."
-        )
-    }
-
-    /// 电视端解析器与扫描共用的刷新入口(见 `CloudTokenRefreshProvider`):按 sourceID 走同一个
-    /// `CloudTokenManager` 去重任务,用钥匙串里最新的那一对。钥匙串里没有这个源的 token 时返回 nil,
-    /// 解析器改用同步来的凭据自己刷新。
-    static func sharedTokenRefresh(
-        sourceID: String,
-        rejectedAccessToken: String?,
-        synced: SourceCredential
-    ) async throws -> CloudCredentialRefresh? {
-        let helper = CloudDriveHelper(sourceID: sourceID)
-        let manager = helper.tokenManager
-        switch await manager.lookupTokens() {
-        case .found:
-            break
-        case .temporarilyUnavailable(let status):
-            // 钥匙串暂时读不了时不拿凭据包里可能已经作废的那个去换。
-            throw CloudDriveError.credentialTemporarilyUnavailable(status)
-        case .notFound, .failed:
-            return nil
-        }
-        let refresh: @Sendable (CloudTokenManager.Tokens) async throws -> CloudTokenManager.Tokens = { tokens in
-            try await refreshTokens(tokens, helper: helper, session: .shared)
-        }
-        let trigger = rejectedAccessToken.map { CloudTokenManager.RefreshTrigger.ifMatches($0) } ?? .ifExpired
-        let tokens: CloudTokenManager.Tokens
-        do {
-            tokens = try await manager.refreshDeduped(trigger, refresh: refresh)
-        } catch CloudDriveError.tokenRefreshFailed(let reason) {
-            // 钥匙串里那个被拒了,同步来的凭据里却是另一个(别的设备刷新后经凭据包先到了):用它再换一次。
-            let storedRefresh = await manager.getTokens()?.refreshToken
-            guard let syncedRefresh = synced.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !syncedRefresh.isEmpty, syncedRefresh != storedRefresh else {
-                throw CloudDriveError.tokenRefreshFailed(reason)
-            }
-            let candidate = CloudTokenManager.Tokens(accessToken: synced.token ?? "", refreshToken: syncedRefresh)
-            tokens = try await manager.refreshDeduped(.force) { _ in
-                try await refreshTokens(candidate, helper: helper, session: .shared)
-            }
-        }
-        return CloudCredentialRefresh(
-            credential: SourceCredential(token: tokens.accessToken, refreshToken: tokens.refreshToken),
-            expiresAt: tokens.expiresAt,
-            tokenType: tokens.tokenType
         )
     }
 

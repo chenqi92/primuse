@@ -895,8 +895,8 @@ extension MusicScraperService {
         )
     }
 
-    func suggestedScrapeTitle(for song: Song) async -> String {
-        await resolvedScrapeFallbackTitle(for: song)
+    func suggestedScrapeTitle(for song: Song, remoteName: RemoteDisplayNameLookup? = nil) async -> String {
+        await resolvedScrapeFallbackTitle(for: song, remoteName: remoteName)
     }
 
     func suggestedSearchQuery(for song: Song) async -> String {
@@ -904,13 +904,13 @@ extension MusicScraperService {
         return Self.searchQuery(title: title, artist: song.artistName)
     }
 
-    func suggestedSidecarBaseName(for song: Song) async -> String {
+    func suggestedSidecarBaseName(for song: Song, remoteName lookup: RemoteDisplayNameLookup? = nil) async -> String {
         let local = Self.sidecarBaseName(for: song)
         guard Self.shouldUseOpaqueSidecarIdentity(for: song) else {
             return local
         }
 
-        guard let remoteName = try? await sourceManager.remoteDisplayName(for: song) else {
+        guard let remoteName = await (lookup ?? RemoteDisplayNameLookup(sourceManager)).name(for: song) else {
             return local
         }
         let remoteBaseName = (remoteName as NSString)
@@ -936,8 +936,8 @@ extension MusicScraperService {
         )
     }
 
-    func fieldReview(for song: Song, query: String, parts: ScrapeParts, searchLimit: Int) async -> ScrapeReviewCatalog {
-        await metadataService.fieldReview(for: song, query: query, parts: parts, searchLimit: searchLimit)
+    func fieldReview(for song: Song, query: String, parts: ScrapeParts, searchLimit: Int, partial: ScrapeReviewProgress? = nil) async -> ScrapeReviewCatalog {
+        await metadataService.fieldReview(for: song, query: query, parts: parts, searchLimit: searchLimit, partial: partial)
     }
 
     func manualLyricsCandidates(
@@ -2698,7 +2698,7 @@ extension MusicScraperService {
         !settings.request(for: song, checkingAssetCache: false).fields.isEmpty
     }
 
-    private func resolvedScrapeFallbackTitle(for song: Song) async -> String {
+    private func resolvedScrapeFallbackTitle(for song: Song, remoteName lookup: RemoteDisplayNameLookup? = nil) async -> String {
         if song.sourceID == AppleMusicLibraryIdentity.sourceID { return song.title }
         // 服务端曲库源的歌名由服务端给出, 路径只是按条目 id 合成的传输标识
         // (Emby/Plex 是 `/items/823881.flac`), 拿它的文件名去搜一首也搜不到。
@@ -2716,7 +2716,7 @@ extension MusicScraperService {
             return local
         }
 
-        guard let remoteName = try? await sourceManager.remoteDisplayName(for: song) else {
+        guard let remoteName = await (lookup ?? RemoteDisplayNameLookup(sourceManager)).name(for: song) else {
             return local
         }
         let remoteBaseName = (remoteName as NSString)

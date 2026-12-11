@@ -156,11 +156,8 @@ struct TVScanFlowView: View {
 
     private var fnMusicPickView: some View {
         VStack(spacing: 28) {
-            Image(systemName: source.type.iconName)
-                .font(.system(size: 66, weight: .semibold))
-                .foregroundStyle(TVColor.onBrand)
-                .frame(width: 132, height: 132)
-                .background(TVColor.brand, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+            TVSourceTypeIcon(type: source.type, symbol: source.type.iconName, size: 132, glyphSize: 66,
+                             cornerRadius: 30, foreground: TVColor.onBrand, fill: TVColor.brand)
             VStack(spacing: 10) {
                 TVEyebrow(
                     text: PMString("ext.tv.scan.fullLibrary", source.type.displayName)
@@ -199,11 +196,8 @@ struct TVScanFlowView: View {
 
     private var googleDrivePickView: some View {
         VStack(spacing: 28) {
-            Image(systemName: source.type.iconName)
-                .font(.system(size: 66, weight: .semibold))
-                .foregroundStyle(TVColor.onBrand)
-                .frame(width: 132, height: 132)
-                .background(TVColor.brand, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+            TVSourceTypeIcon(type: source.type, symbol: source.type.iconName, size: 132, glyphSize: 66,
+                             cornerRadius: 30, foreground: TVColor.onBrand, fill: TVColor.brand)
             VStack(spacing: 10) {
                 TVEyebrow(text: source.type.displayName)
                 Text(String(localized: "gdrive_scope_selected_files"))

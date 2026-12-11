@@ -138,7 +138,6 @@ struct WatchPlaybackOptionsView: View {
             }
         }
     }
-
     private var outputRow: some View {
         HStack(spacing: 10) {
             Image(systemName: store.outputSymbol)

@@ -64,6 +64,36 @@ struct LibrarySectionPagingPolicyTests {
         #expect(degenerate.y1 / degenerate.x1 == LibrarySectionPagingPolicy.settleMinimumLaunch)
     }
 
+    @Test("按住多久按触摸自己的时间戳算，主线程忙着等的那一段不算按住")
+    func holdUsesTouchTimestamps() {
+        // 按下 100.00，100.08 已经动了，主线程忙到 100.60 才轮到判断：仍是干脆的横划。
+        let busy = LibrarySectionPagingPolicy.heldBeforeMove(touchDownAt: 100, latestTouchAt: 100.08, now: 100.6)
+        #expect(abs(busy - 0.08) < 0.0001)
+        #expect(busy < HomeFaceSwipePolicy.maximumHoldBeforeMove)
+        #expect(HomeFaceSwipePolicy.shouldBegin(
+            translationX: 30, translationY: 2, velocityX: 400, velocityY: 10, heldBeforeMove: busy))
+        // 真按住了半秒才动，照样当长按。
+        let held = LibrarySectionPagingPolicy.heldBeforeMove(touchDownAt: 100, latestTouchAt: 100.5, now: 100.5)
+        #expect(!HomeFaceSwipePolicy.shouldBegin(
+            translationX: 30, translationY: 2, velocityX: 400, velocityY: 10, heldBeforeMove: held))
+        // 没有移动的时间戳、时间戳倒退时退回此刻的时钟；算不出数时当按住太久。
+        #expect(LibrarySectionPagingPolicy.heldBeforeMove(touchDownAt: 100, latestTouchAt: nil, now: 100.2) > 0.19)
+        #expect(LibrarySectionPagingPolicy.heldBeforeMove(touchDownAt: 100, latestTouchAt: 99, now: 100.3) > 0.29)
+        #expect(LibrarySectionPagingPolicy.heldBeforeMove(touchDownAt: 100, latestTouchAt: nil, now: 99) == 0)
+        #expect(LibrarySectionPagingPolicy.heldBeforeMove(touchDownAt: .nan, latestTouchAt: nil, now: 100) == .infinity)
+    }
+
+    @Test("落位收尾回调没来也会按时收尾，不让落位一直挂着")
+    func settleWatchdogOutlastsTheAnimation() {
+        let duration = LibrarySectionPagingPolicy.settleDuration(remainingFraction: 0.5)
+        #expect(LibrarySectionPagingPolicy.settleWatchdogDelay(duration: duration) > duration)
+        #expect(LibrarySectionPagingPolicy.settleWatchdogDelay(duration: .nan)
+            == LibrarySectionPagingPolicy.settleMaximumDuration + LibrarySectionPagingPolicy.settleWatchdogMargin)
+        #expect(LibrarySectionPagingPolicy.settleWatchdogDelay(duration: 60)
+            == LibrarySectionPagingPolicy.settleMaximumDuration + LibrarySectionPagingPolicy.settleWatchdogMargin)
+        #expect(LibrarySectionPagingPolicy.settleWatchdogDelay(duration: -1) == LibrarySectionPagingPolicy.settleWatchdogMargin)
+    }
+
     @Test("导航栈换过来之前先摆翻到的那一页，别的换页听外面的")
     func shownPageBridgesTheCommit() {
         #expect(LibrarySectionPagingPolicy.shownPage(current: "songs", committedFrom: "songs", committedTo: "genres") == "genres")

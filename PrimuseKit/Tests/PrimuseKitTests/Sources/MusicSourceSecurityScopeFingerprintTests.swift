@@ -214,6 +214,17 @@ struct MusicSourceSecurityScopeFingerprintTests {
         #expect(SourceScanContentScopePolicy.contentUnchanged(previous: automatic, current: fixed))
         #expect(SourceScanContentScopePolicy.contentUnchanged(previous: fixed, current: edited))
         #expect(SourceScanContentScopePolicy.contentUnchanged(previous: edited, current: automatic))
+
+        // 只换了走哪条线路(连同旧版投影字段)和名称: 扫描检查点可以接着用;改了地址就不行。
+        var renamed = fixed
+        renamed.name = "Renamed"
+        renamed.modifiedAt = fixed.modifiedAt.addingTimeInterval(5)
+        #expect(SourceScanContentScopePolicy.onlyRouteChoiceChanged(previous: automatic, current: fixed))
+        #expect(SourceScanContentScopePolicy.onlyRouteChoiceChanged(previous: fixed, current: renamed))
+        #expect(!SourceScanContentScopePolicy.onlyRouteChoiceChanged(previous: fixed, current: edited))
+        var disabled = fixed
+        disabled.isEnabled = false
+        #expect(!SourceScanContentScopePolicy.onlyRouteChoiceChanged(previous: fixed, current: disabled))
     }
 
     @Test func credentialScopeRejectsAnAlternateAddressServingAnotherContentRoot() {

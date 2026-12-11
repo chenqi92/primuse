@@ -11,7 +11,7 @@ import PrimuseKit
 /// system as the design instead of embedding the older grouped Forms.
 enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
     case playback, storage, equalizer, effects, keyboard, theme
-    case scrape, artists, lyrics, appleMusic, scrobble, comments, intelligence, widgets, cloud, deleted, ssl, siri, about
+    case scrape, artists, lyrics, appleMusic, scrobble, intelligence, widgets, cloud, deleted, ssl, siri, about
 
     var id: String { rawValue }
 
@@ -27,7 +27,6 @@ enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .lyrics: return String(localized: "lyrics_settings_title")
         case .appleMusic: return "Apple Music"
         case .scrobble: return SettingsPage.scrobble.title
-        case .comments: return SettingsPage.comments.title
         case .intelligence: return String(localized: "ai_settings_title")
         case .widgets: return Lz("Widgets")
         case .cloud: return "iCloud"
@@ -51,7 +50,6 @@ enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .lyrics: return "character.bubble"
         case .appleMusic: return "music.note"
         case .scrobble: return "waveform.path.ecg"
-        case .comments: return "bubble.left.and.text.bubble.right"
         case .intelligence: return "sparkles"
         case .widgets: return "rectangle.grid.2x2"
         case .cloud: return "icloud"
@@ -75,7 +73,6 @@ enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .lyrics: return "ST-05"
         case .appleMusic: return "ST-06"
         case .scrobble: return "ST-17"
-        case .comments: return "ST-18"
         case .intelligence: return "ST-14"
         case .widgets: return "ST-07"
         case .cloud: return "ST-08"
@@ -133,7 +130,6 @@ extension SettingsPage {
         case .lyrics, .transcription: .lyrics
         case .appleMusic: .appleMusic
         case .scrobble: .scrobble
-        case .comments: .comments
         case .intelligence: .intelligence
         case .widgets: .widgets
         case .cloud: .cloud
@@ -160,7 +156,6 @@ private extension MacSettingsTab {
         case .lyrics: .lyrics
         case .appleMusic: .appleMusic
         case .scrobble: .scrobble
-        case .comments: .comments
         case .intelligence: .intelligence
         case .widgets: .widgets
         case .cloud: .cloud
@@ -410,8 +405,6 @@ struct MacSettingsView: View {
             MacSTAppleMusicView()
         case .scrobble:
             ScrobbleSettingsView()
-        case .comments:
-            CommentAPIServersView()
         case .intelligence:
             MacSTIntelligenceView()
         case .widgets:
@@ -535,7 +528,7 @@ private struct MacSTStorageView: View {
                         MacSTRow(
                             String(localized: "audio_cache_quarantine"),
                             hint: String(localized: "audio_cache_quarantine_footer"),
-                            hintLineLimit: 3
+                            hintLineLimit: 4
                         ) {
                             cacheSizeLabel(quarantinedCacheBytes)
                             MacSTButton(title: String(localized: "clear_cache")) {
@@ -687,6 +680,7 @@ private struct MacSTStorageView: View {
                         }
                     }
                     .settingsAnchor("storage.downloadCompanions")
+                    YearlyReportArtworkMacSettingsRow()
                 }
             }
             .modifier(CompanionAssetDownloadAlerts(flow: companionAssetFlow))
@@ -2978,7 +2972,7 @@ private struct MacSTInfoText: View {
 
 // MARK: - ST-01 Playback
 
-/// 有声内容里的智能速度、语音增强(REQ-174),另起一个视图,不加深播放设置页的类型。
+/// 有声内容里的智能速度、语音增强(REQ-174)与音量增益,另起一个视图,不加深播放设置页的类型。
 private struct MacSpokenWordListeningAidRows: View {
     @Environment(PlaybackSettingsStore.self) private var store
 
@@ -3000,6 +2994,7 @@ private struct MacSpokenWordListeningAidRows: View {
             MacSTToggle(isOn: $s.spokenWordVoiceBoostEnabled)
         }
         .settingsAnchor("playback.spokenWordVoiceBoost")
+        MacSpokenWordGainSettingsRow()
     }
 }
 
@@ -3014,6 +3009,7 @@ private struct MacSTPlaybackView: View {
     // 接真 Store, 拖滑块/切 toggle 会立即写回 PlaybackSettingsStore 并 persist。
     @Environment(PlaybackSettingsStore.self) private var store
     @Environment(SourceManager.self) private var sourceManager
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var highFidelityConfirmShown = false
     /// 串烧开始前的流量提醒里选「不再提醒」写的就是这个键。
     @AppStorage(MedleyDataUsagePolicy.promptDisabledKey) private var medleyDataPromptDisabled = false
@@ -3030,18 +3026,6 @@ private struct MacSTPlaybackView: View {
                 else { store.outputMode = newValue }
             }
         )
-    }
-
-    /// 独占这一行的说明：没开高保真直通时说前提，开着却没拿到独占时说原因。
-    private var exclusiveOutputHint: String {
-        guard store.outputMode == .highFidelity else {
-            return Lz("Requires High-Fidelity Direct output mode")
-        }
-        if store.exclusiveOutputEnabled,
-           let reason = AppServices.shared.playerService.audioEngine.exclusiveOutputStatus.fallbackDescription {
-            return reason
-        }
-        return Lz("While playing, other apps and alerts can't use the device and its bit depth follows each song; released when paused")
     }
 
     var body: some View {
@@ -3075,12 +3059,17 @@ private struct MacSTPlaybackView: View {
         MacSTSection(Lz("Audio Output")) {
             MacSTGroup {
                 MacSTRow(Lz("Output Mode"), hint: isHighFidelity
-                    ? Lz("Direct output · Unity gain · DSP bypass")
-                    : Lz("EQ · Spatial · ReplayGain · Crossfade"), divider: false) {
+                    ? (player?.highFidelityDirectStatusNotice ?? String(localized: "output_mode_high_fidelity_short_hint"))
+                    : Lz("EQ · Spatial · ReplayGain · Crossfade"), hintLineLimit: 3, divider: false) {
                     MacSTPicker(selection: outputModeSelection,
                                 options: AudioOutputMode.allCases.map { ($0, $0.displayName) }, width: 180)
                 }
                 .settingsAnchor("playback.outputMode")
+                if player?.needsHighFidelityDirectDSPOptIn == true {
+                    MacSTRow(String(localized: "output_mode_high_fidelity_dsp_optin_action")) {
+                        Button(String(localized: "enable")) { store.confirmHighFidelityDirectDSP() }.buttonStyle(.borderedProminent).controlSize(.small)
+                    }
+                }
                 MacSTRow(Lz("DSD Playback"), hint: Lz("DoP requires a compatible USB DAC")) {
                     MacSTPicker(selection: $s.dsdPlaybackMode,
                                 options: DSDPlaybackMode.allCases.map { ($0, $0.displayName) }, width: 180)
@@ -3094,12 +3083,13 @@ private struct MacSTPlaybackView: View {
                 }
                 .settingsAnchor("playback.matchSampleRate")
                 .disabled(isHighFidelity)
-                MacDirectHALOutputRows(isHighFidelity: isHighFidelity, exclusiveOutputHint: exclusiveOutputHint)
+                MacExclusiveOutputSettingsRows()
+                MacDirectHALOutputRows(isHighFidelity: isHighFidelity)
             }
         }
         .alert("output_mode_high_fidelity_confirm_title", isPresented: $highFidelityConfirmShown) {
             Button("cancel", role: .cancel) {}
-            Button("enable") { store.outputMode = .highFidelity }
+            Button("enable") { store.outputMode = .highFidelity; store.confirmHighFidelityDirectDSP() }
         } message: {
             Text(verbatim: AudioOutputMode.highFidelityExplanation)
         }
@@ -3181,11 +3171,10 @@ private struct MacSTPlaybackView: View {
                 }
                 .settingsAnchor("playback.spatialAudio")
                 .disabled(isHighFidelity)
-                MacSTRow(String(localized: "replay_gain"), hint: AppServices.shared.playerService.audioEngine.usesCoreAudioDirectBackend ? String(localized: "coreaudio_direct_hal_dsp_inactive") : nil, hintLineLimit: 3) {
+                MacSTRow(String(localized: "replay_gain"), hint: s.replayGainEnabled ? (player?.directProcessingBypassNotice ?? (AppServices.shared.playerService.audioEngine.usesCoreAudioDirectBackend ? String(localized: "coreaudio_direct_hal_dsp_inactive") : nil)) : nil, hintLineLimit: 3) {
                     MacSTToggle(isOn: $s.replayGainEnabled.pmAnimated()).accessibilityHint(Text(verbatim: Lz("Automatic Volume Balancing")))
                 }
                 .settingsAnchor("playback.replayGain")
-                .disabled(isHighFidelity)
                 if s.replayGainEnabled {
                     MacSTRow(Lz("RG Mode")) {
                         MacSTPicker(selection: $s.replayGainMode, options: ReplayGainMode.allCases.map { ($0, $0.displayName) }, width: 160)
@@ -3196,7 +3185,6 @@ private struct MacSTPlaybackView: View {
                             .frame(width: 160).accessibilityLabel(Text("rg_preamp"))
                         Text(String(format: "%+.1f dB", s.replayGainPreampDB)).monospacedDigit().frame(width: 72, alignment: .trailing)
                     }
-                    .disabled(isHighFidelity)
                 }
                 MacSTRow(String(localized: "streaming_quality_wifi"), hint: String(localized: "streaming_quality_desc")) {
                     MacSTPicker(selection: $s.wifiStreamQuality, options: StreamQualityPreference.allCases.map { ($0, $0.displayName) }, width: 160)
@@ -3280,6 +3268,7 @@ private struct MacSTPlaybackView: View {
                     )
                 }
                 .settingsAnchor("playback.medley")
+                MacMedleyListeningRecordRow()
                 MacSTRow(
                     String(localized: "medley_prefers_playback_range"),
                     hint: String(localized: "medley_prefers_playback_range_hint"),
@@ -3292,10 +3281,7 @@ private struct MacSTPlaybackView: View {
                     hint: String(localized: "medley_data_prompt_hint"),
                     hintLineLimit: 2
                 ) {
-                    MacSTToggle(isOn: Binding(
-                        snapshot: !medleyDataPromptDisabled,
-                        set: { medleyDataPromptDisabled = !$0 }
-                    ))
+                    MacSTToggle(isOn: Binding(snapshot: !medleyDataPromptDisabled, set: { medleyDataPromptDisabled = !$0 }))
                 }
             }
         }
@@ -3452,6 +3438,7 @@ private struct MacSTPlaybackView: View {
 
 private struct MacSTEqualizerView: View {
     @Environment(EqualizerService.self) private var eq
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var presetNameDraft = ""
     @State private var isNamingNewPreset = false
     @State private var renamingPreset: EQPreset?
@@ -3480,7 +3467,7 @@ private struct MacSTEqualizerView: View {
 
         MacSTSection(String(localized: "equalizer")) {
             MacSTGroup {
-                MacSTRow(Lz("Enable EQ"), hint: AppServices.shared.playerService.audioEngine.usesCoreAudioDirectBackend ? String(localized: "coreaudio_direct_hal_dsp_inactive") : nil, hintLineLimit: 3, divider: false) {
+                MacSTRow(Lz("Enable EQ"), hint: eq.isEnabled ? (player?.directProcessingBypassNotice ?? (AppServices.shared.playerService.audioEngine.usesCoreAudioDirectBackend ? String(localized: "coreaudio_direct_hal_dsp_inactive") : nil)) : nil, hintLineLimit: 3, divider: false) {
                     MacSTToggle(isOn: $eq.isEnabled)
                 }
                 .settingsAnchor("equalizer.enabled")
@@ -4169,6 +4156,7 @@ private struct MacSTScrapingView: View {
     @AppStorage(EmbeddedCoverPolicy.modeDefaultsKey) private var coverEmbeddingModeRaw = ""
     @State private var pendingCoverEmbeddingMode: CoverEmbeddingMode?
     @State private var showLyricsServersSheet = false
+    @State private var showOpenSubsonicServersSheet = false
     @State private var libraryTidySongs: BatchSongSelection?
     @State private var showsPendingWritebacks = false
     @State private var showsScrapeRules = false
@@ -4197,7 +4185,9 @@ private struct MacSTScrapingView: View {
                             scraperSettings.reorderSources(fromOffsets: offsets, toOffset: destination)
                         },
                         remove: { scraperSettings.removeCustomSource(id: source.id) },
-                        configure: source.type == .lyricsServer ? { showLyricsServersSheet = true } : nil
+                        configure: source.type == .lyricsServer
+                            ? { showLyricsServersSheet = true }
+                            : (source.type == .openSubsonic ? { showOpenSubsonicServersSheet = true } : nil)
                     )
                 }
             }
@@ -4226,12 +4216,11 @@ private struct MacSTScrapingView: View {
         MacSTSection(String(localized: "scraper_options")) {
             MacSTGroup {
                 MacSTRow(Lz("Auto-Fetch Online Lyrics"), hint: Lz("When a song has no lyrics locally or in its source, ask the enabled lyrics sources once")) {
-                    MacSTToggle(isOn: Binding(
-                        snapshot: scraperSettings.autoFetchOnlineLyrics,
-                        set: { scraperSettings.autoFetchOnlineLyrics = $0 }
-                    ))
+                    MacSTToggle(isOn: Binding(snapshot: scraperSettings.autoFetchOnlineLyrics, set: { scraperSettings.autoFetchOnlineLyrics = $0 }))
                 }
                 .settingsAnchor("scraping.autoOnlineLyrics")
+                PlaybackArtworkAutoFillRow()
+                ArtistDiscoverySettingsRows(settings: scraperSettings)
                 MacSTRow(Lz("Enabled Sources")) {
                     MacSTInfoText(text: "\(scraperSettings.enabledSources.count) / \(scraperSettings.sources.count)")
                     MacSTButton(title: Lz("Restore Defaults"), destructive: true) {
@@ -4410,6 +4399,9 @@ private struct MacSTScrapingView: View {
         }
         .sheet(isPresented: $showLyricsServersSheet) {
             MacLyricsAPIServersSheet(player: player) { showLyricsServersSheet = false }
+        }
+        .sheet(isPresented: $showOpenSubsonicServersSheet) {
+            OpenSubsonicScraperSettingsView { showOpenSubsonicServersSheet = false }
         }
         #if DEBUG
         .task {
@@ -5544,6 +5536,8 @@ private struct MacScraperSourceRow: View {
                 }
                 if source.type == .lyricsServer {
                     MacSTBadge(text: lyricsServerCountText, color: PMColor.textMuted)
+                } else if source.type == .openSubsonic {
+                    MacSTBadge(text: OpenSubsonicScraperStatusSummary.subtitle(), color: PMColor.textMuted)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -5554,7 +5548,7 @@ private struct MacScraperSourceRow: View {
                 }
             }
 
-            if source.type == .lyricsServer, configure != nil {
+            if (source.type == .lyricsServer || source.type == .openSubsonic), configure != nil {
                 MacSTButton(title: Lz("Configure"), systemImage: "slider.horizontal.3") { configure?() }
             } else if !source.type.isBuiltIn {
                 MacSTButton(title: Lz("Delete"), destructive: true, action: remove)
@@ -5786,8 +5780,6 @@ private struct MacSTLyricsView: View {
     private var tapLyricsToSeek = PlayerAppearancePreferences.tapLyricsToSeekByDefault
     @AppStorage(PlayerAppearancePreferences.simulatesWordLyricsKey)
     private var simulatesWordLyrics = PlayerAppearancePreferences.simulatesWordLyricsByDefault
-    @AppStorage(PlayerAppearancePreferences.lyricsSyllableGlowKey)
-    private var lyricsSyllableGlow = PlayerAppearancePreferences.lyricsSyllableGlowByDefault
     @AppStorage(PlayerAppearancePreferences.showsLyricsSourceKey)
     private var showsLyricsSource = PlayerAppearancePreferences.showsLyricsSourceByDefault
     @AppStorage(PlayerAppearancePreferences.showsLyricsInterludeKey)
@@ -6071,19 +6063,11 @@ private struct MacSTLyricsView: View {
                             .accessibilityIdentifier("simulatedWordLyricsToggle")
                     }
                     .settingsAnchor("lyrics.simulatedWordTiming")
-                    MacSTRow(
-                        String(localized: "player_lyrics_syllable_glow"),
-                        hint: String(localized: "player_lyrics_syllable_glow_description"),
-                        hintLineLimit: 3
-                    ) {
-                        MacSTToggle(isOn: $lyricsSyllableGlow)
-                            .accessibilityLabel(Text("player_lyrics_syllable_glow"))
-                            .accessibilityHint(Text("player_lyrics_syllable_glow_description"))
-                    }
-                    .settingsAnchor("lyrics.syllableGlow")
+                    // 柔光与逐字波浪两行(`MacLyricsSyllableEffectRows`)。
+                    MacLyricsSyllableEffectRows()
                     if LyricsAlignmentModel.isSystemSupported,
                        simulatesWordLyrics || WordLyricsAlignmentService.shared.modelState != .notDownloaded {
-                        MacSTRow(String(localized: "word_alignment_model_title")) {
+                        MacSTRow(String(localized: "word_alignment_model_title"), hint: WordLyricsAlignmentService.shared.modelState == .failed ? WordLyricsAlignmentService.shared.modelFailureReason : nil) {
                             wordAlignmentModelControl
                         }
                         .task { await WordLyricsAlignmentService.shared.refreshAvailability() }
@@ -7627,9 +7611,6 @@ private struct MacSTThemeView: View {
         }
         themeService.reloadCustomBackdrop()
     }
-    @AppStorage(QuickAccessCoverStyle.storageKey) private var quickAccessCoverStyle = QuickAccessCoverStyle.automatic
-    @AppStorage(LibraryRowNumberPreferences.storageKey)
-    private var showsRowNumbers = LibraryRowNumberPreferences.defaultValue
     @AppStorage(WidgetColorStyle.storageKey) private var widgetColorStyle = WidgetColorStyle.defaultValue
     @State private var preferences = MacUIPreferences.shared
     @State private var iconForFinderSetup: MacAppIcon?
@@ -7984,9 +7965,7 @@ private struct MacSTThemeView: View {
         MacSTSection(String(localized: "player_appearance_title")) {
             MacSTGroup {
                 MacPlayerArtworkSettingsRows()
-                MacSTRow(
-                    String(localized: "player_animated_artwork")
-                ) {
+                MacSTRow(String(localized: "player_animated_artwork")) {
                     MacSTToggle(isOn: $animatedArtworkEnabled)
                         .accessibilityHint(Text("player_animated_artwork_description"))
                 }
@@ -8048,6 +8027,7 @@ private struct MacSTThemeView: View {
                         .accessibilityIdentifier("replayGain.badgeToggle")
                 }
                 .settingsAnchor("appearance.replayGainBadge")
+                MacRadioVoiceControlSettingsRow()
                 MacSTRow(
                     String(localized: "player_progress_style_title"),
                     hint: String(localized: "player_progress_style_footer")
@@ -8411,6 +8391,7 @@ private struct MacSTThemeView: View {
                 }
                 .pmAppearFade(.contentAppear)
             }
+            if showContinueListeningOnHome { MacHomeRecentlyPlayedFilterGroup() }
         }
 
         MacSTSection(String(localized: "library_display_settings_title")) {
@@ -8423,6 +8404,7 @@ private struct MacSTThemeView: View {
                     MacSTToggle(isOn: $ratingsAndCommentsEnabled)
                 }
                 .settingsAnchor("library.ratingsAndComments")
+                MacCommentServicesSettingsRow()
                 MacSTRow(
                     String(localized: "library_marks_write"),
                     hint: String(localized: "library_marks_footer")
@@ -8431,18 +8413,10 @@ private struct MacSTThemeView: View {
                 }
                 .settingsAnchor("library.marksWriteback")
                 MacSTRow(String(localized: "library_marks_write_comments")) {
-                    MacSTToggle(isOn: $marksCommentsWriteEnabled)
-                        .disabled(!marksWriteEnabled)
+                    MacSTToggle(isOn: $marksCommentsWriteEnabled).disabled(!marksWriteEnabled)
                 }
                 .settingsAnchor("library.marksComments")
-                MacSTRow(String(localized: "library_quick_access_cover_style")) {
-                    MacSTPicker(
-                        selection: $quickAccessCoverStyle,
-                        options: QuickAccessCoverStyle.allCases.map { ($0, $0.localizedTitle) }
-                    )
-                    .accessibilityHint(Text("library_quick_access_cover_description"))
-                }
-                .settingsAnchor("library.quickAccessCoverStyle")
+                MacLibraryIconSettingsRows()
                 MacSTRow(
                     String(localized: "library_default_flat_view")
                 ) {
@@ -8450,21 +8424,8 @@ private struct MacSTThemeView: View {
                         .accessibilityHint(Text("library_default_flat_view_description"))
                 }
                 .settingsAnchor("library.flatBrowse")
-                MacSTRow(String(localized: "library_show_row_numbers")) {
-                    MacSTToggle(isOn: $showsRowNumbers)
-                }
-                .settingsAnchor("library.showRowNumbers")
-                .accessibilityIdentifier("library.showRowNumbers")
-                MacSTRow(
-                    String(localized: "ambient_separate_setting_title"),
-                    help: String(localized: "ambient_separate_setting_description")
-                ) {
-                    MacSTToggle(isOn: Binding(
-                        snapshot: SpokenWordStore.shared.separatesAmbient,
-                        set: { SpokenWordStore.shared.setSeparatesAmbient($0) }
-                    ))
-                }
-                .settingsAnchor("library.separatesAmbient")
+                MacSongListSettingsRows()
+                MacAmbientSoundSettingsRows()
             }
 
             MacLibraryBackupGroup()
@@ -9310,6 +9271,7 @@ private struct MacSTDeletedView: View {
                                     ? "\(String(localized: "status_unavailable")) · \(String(localized: "retry"))"
                                     : deletedAtText(s.deletedAt),
                                 icon: s.type.iconName,
+                                sourceType: s.type,
                                 divider: index != 0,
                                 isBusy: isDeleting,
                                 restore: { pmWithAnimation(.list) { sourcesStore.restore(id: s.id) } },
@@ -9439,6 +9401,8 @@ private struct MacDeletedRealRow: View {
     let title: String
     let sub: String
     let icon: String
+    /// 删掉的音乐源画厂商图标;没有厂商图标的照旧是灰色符号小方块。
+    var sourceType: MusicSourceType? = nil
     let divider: Bool
     var isBusy = false
     let restore: () -> Void
@@ -9450,14 +9414,16 @@ private struct MacDeletedRealRow: View {
                 Rectangle().fill(PMColor.divider).frame(height: 0.5)
             }
             HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(PMColor.glassBtn)
-                    .frame(width: 32, height: 32)
-                    .overlay {
-                        Image(systemName: icon)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(PMColor.textFaint)
-                    }
+                SourceTypeIcon(type: sourceType, size: 32) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(PMColor.glassBtn)
+                        .frame(width: 32, height: 32)
+                        .overlay {
+                            Image(systemName: icon)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(PMColor.textFaint)
+                        }
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title)
@@ -10882,17 +10848,6 @@ private struct MacSTAboutView: View {
     }
 }
 
-extension View {
-    func macReadablePane(maxWidth: CGFloat = 860) -> some View {
-        self
-            .formStyle(.grouped)
-            .frame(maxWidth: maxWidth, maxHeight: .infinity, alignment: .top)
-            .padding(.horizontal, 28)
-            .padding(.vertical, 18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-}
-
 /// Playback suggestions, in the Mac settings' own row style.
 private struct MacSmartNudgeSettings: View {
     var body: some View {
@@ -10924,35 +10879,6 @@ private struct MacSmartNudgeSettings: View {
                     }
                 }
             }
-        }
-    }
-}
-
-/// 不喜欢的歌曲(#193):几首、点「管理」弹出清单撤销。和 iPhone「设置 › 播放」里那一项对应。
-private struct MacDislikedSongsSettings: View {
-    @Environment(MusicLibrary.self) private var library
-    @State private var showsList = false
-
-    var body: some View {
-        MacSTSection {
-            MacSTGroup {
-                MacSTRow(
-                    String(localized: "playlist_disliked_name"),
-                    hint: String(localized: "disliked_songs_footer"),
-                    hintLineLimit: 3,
-                    divider: false
-                ) {
-                    Text(verbatim: "\(library.dislikedSongs.count)")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    MacSTButton(title: String(localized: "disliked_songs_manage")) {
-                        showsList = true
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showsList) {
-            DislikedSongsView(showsDoneButton: true)
         }
     }
 }

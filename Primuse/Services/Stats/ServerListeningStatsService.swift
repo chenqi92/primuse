@@ -420,10 +420,7 @@ extension ServerListeningStatsService {
             try? classification.library?.forEachSong(inSourceID: sourceID) { song in
                 let remoteID = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
                 guard wantedRemoteIDs.contains(remoteID) else { return }
-                isMusicByRemoteID[remoteID] = classification.inputs.kind(
-                    songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
-                    genre: song.genre, serverLibraryID: song.serverLibraryID
-                ) == .music
+                isMusicByRemoteID[remoteID] = classification.inputs.kind(of: song) == .music
             }
         }
         func isMusic(_ remoteID: String, _ content: ServerListeningContent?) -> Bool {

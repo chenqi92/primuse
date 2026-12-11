@@ -90,7 +90,7 @@ struct MacHomeAlbumCard: View {
                 .aspectRatio(1, contentMode: .fit)
                 .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
 
-            Text(album.title)
+            Text(album.displayTitle)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(PMColor.text)
                 .lineLimit(1)

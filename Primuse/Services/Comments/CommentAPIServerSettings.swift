@@ -47,7 +47,10 @@ struct CommentAPIServerSettings: Codable, Sendable {
 
     var fingerprint: String {
         servers
-            .map { [$0.id, $0.name, $0.address, $0.isEnabled ? "1" : "0"].joined(separator: "\u{1F}") }
+            .map {
+                [$0.id, $0.name, $0.address, $0.isEnabled ? "1" : "0", $0.palveniConnect?.scopeIdentity ?? ""]
+                    .joined(separator: "\u{1F}")
+            }
             .joined(separator: "\u{1E}")
     }
 }
@@ -129,13 +132,20 @@ final class CommentAPIServerStore {
     }
 
     @discardableResult
-    func add(name: String, address: String, authorization: String?, isEnabled: Bool = true) -> Bool {
+    func add(
+        name: String,
+        address: String,
+        authorization: String?,
+        isEnabled: Bool = true,
+        palveniConnect: PalveniConnectBinding? = nil
+    ) -> Bool {
         guard let normalized = CommentAPIServerPolicy.normalizedAddress(address) else { return false }
         let server = CommentAPIServer(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             address: normalized,
             authorization: Self.normalizedAuthorization(authorization),
-            isEnabled: isEnabled
+            isEnabled: isEnabled,
+            palveniConnect: palveniConnect
         )
         if let authorization = server.authorization,
            !CommentAPIServerCredentialStore.save(authorization, for: server.id) {
@@ -146,7 +156,14 @@ final class CommentAPIServerStore {
     }
 
     @discardableResult
-    func update(id: String, name: String, address: String, authorization: String?, isEnabled: Bool? = nil) -> Bool {
+    func update(
+        id: String,
+        name: String,
+        address: String,
+        authorization: String?,
+        isEnabled: Bool? = nil,
+        palveniConnect: PalveniConnectBinding?? = nil
+    ) -> Bool {
         guard let index = servers.firstIndex(where: { $0.id == id }),
               let normalized = CommentAPIServerPolicy.normalizedAddress(address)
         else { return false }
@@ -160,6 +177,7 @@ final class CommentAPIServerStore {
         server.address = normalized
         server.authorization = authorization
         if let isEnabled { server.isEnabled = isEnabled }
+        if let palveniConnect { server.palveniConnect = palveniConnect }
         servers[index] = server
         return true
     }

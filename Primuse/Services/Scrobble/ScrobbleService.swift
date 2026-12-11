@@ -716,10 +716,7 @@ extension ScrobbleService {
         if let song {
             return ListeningHistorySpacePolicy.space(
                 songID: song.id, sourceID: song.sourceID, spokenWordSongIDs: []
-            ) == .music && inputs.kind(
-                songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
-                genre: song.genre, serverLibraryID: song.serverLibraryID
-            ) == .music
+            ) == .music && inputs.kind(of: song) == .music
         }
         if let kind = inputs.overrides[entry.songID] {
             // 环境音不上报;关了「单独归类环境音」时它就是普通音乐。

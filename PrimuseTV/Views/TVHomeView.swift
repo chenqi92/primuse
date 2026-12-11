@@ -131,7 +131,7 @@ struct TVHomeView: View {
                 TVEmptyState(
                     icon: "music.note.house",
                     title: PMString("ext.tv.home.empty"),
-                    subtitle: PMString("ext.tv.home.emptyWithRadio"),
+                    subtitle: store.cloudSnapshotNeedsUpload ? PMString("ext.tv.home.snapshotMissing") : PMString("ext.tv.home.emptyWithRadio"),
                     actionTitle: PMString("ext.tv.radio.add"),
                     // 没有曲库时删掉最后一个台,整页换成这个空态,删除后的焦点交给这颗按钮。
                     focusBinding: $focusedRadioID,
@@ -144,6 +144,12 @@ struct TVHomeView: View {
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 30) {
+                    // 只有电台、iCloud 里又确实还没有曲库:说清楚要去 iPhone / Mac 上传(连不上之类会自己重试的不提示)。
+                    if !store.hasRealLibrary && store.cloudSnapshotNeedsUpload {
+                        Label(PMString("ext.tv.home.snapshotMissing"), systemImage: "icloud.and.arrow.up")
+                            .tvFont(.caption)
+                            .foregroundStyle(TVColor.textMuted)
+                    }
                     // 顺序与显隐在设置「首页」里调(`TVHomeSectionConfiguration`)。
                     ForEach(homeSections.visibleSections, id: \.self) { section in
                         homeSection(section, snap: snap)
@@ -832,7 +838,7 @@ struct TVHomeView: View {
 
     /// 整张专辑按碟号、轨号的原曲序播放。
     private func playHeroAlbum(_ album: TVAlbum) {
-        if store.playResolvedQueue(songIDs: store.songIDs(forAlbum: album.id), shuffled: false) { openPlayer() }
+        if store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(album.id), shuffled: false) { openPlayer() }
     }
 }
 #endif

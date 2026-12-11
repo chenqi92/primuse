@@ -714,6 +714,50 @@ final class SettingsInfoButtonUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label == '说明'"))
     }
 
+    /// 资料库设置页整页处于编辑态(分区排序),「评论 API 服务」那一行仍要能点进服务列表,
+    /// 列表里的服务能点开编辑、左滑删除。
+    func testLibraryPageOpensCommentServicesThatCanBeEditedAndDeleted() {
+        continueAfterFailure = false
+        let app = settingsApp("page.libraryDisplay")
+        app.launch()
+        let entry = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "评论 API 服务")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 40))
+        attach(app, "library-comment-services-row")
+        entry.tap()
+        let servicesBar = app.navigationBars["评论 API 服务"]
+        XCTAssertTrue(servicesBar.waitForExistence(timeout: 5))
+
+        app.buttons["添加评论服务"].firstMatch.tap()
+        let addBar = app.navigationBars["添加评论服务"]
+        XCTAssertTrue(addBar.waitForExistence(timeout: 5))
+        let fields = app.textFields
+        fields.element(boundBy: 0).tap()
+        fields.element(boundBy: 0).typeText("UITestCommentSource")
+        fields.element(boundBy: 1).tap()
+        fields.element(boundBy: 1).typeText("https://example.com/comments")
+        addBar.buttons["保存"].tap()
+        let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "UITestCommentSource")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+
+        row.tap()
+        let editBar = app.navigationBars["编辑评论服务"]
+        XCTAssertTrue(editBar.waitForExistence(timeout: 5))
+        editBar.buttons["取消"].tap()
+        XCTAssertTrue(servicesBar.waitForExistence(timeout: 5))
+
+        app.cells.containing(NSPredicate(format: "label CONTAINS %@", "UITestCommentSource")).firstMatch.swipeLeft()
+        let delete = app.buttons.matching(NSPredicate(format: "identifier == %@", "trash")).firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        delete.tap()
+        XCTAssertTrue(waitForNonExistence(row))
+        attach(app, "comment-services-after-delete")
+    }
+
+    func waitForNonExistence(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let predicate = NSPredicate(format: "exists == false")
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
+    }
+
     private func settingsApp(_ settingID: String) -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
         app.launchEnvironment["PRIMUSE_OPEN_SETTINGS"] = settingID
@@ -731,7 +775,7 @@ final class SettingsInfoButtonUITests: XCTestCase {
         return app
     }
 
-    private func attach(_ app: XCUIApplication, _ name: String) {
+    func attach(_ app: XCUIApplication, _ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways

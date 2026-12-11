@@ -80,6 +80,22 @@ struct ReplayGainBadge: View {
     }
 }
 
+/// The ReplayGain part of an audio-details card, with its leading divider.
+/// Both sit in the parent stack, so its spacing applies; nothing is shown
+/// while the setting is off.
+struct ReplayGainDetailsSection: View {
+    let info: ReplayGainPlaybackInfo
+    let song: Song?
+    var dividerPadding: CGFloat = 0
+
+    var body: some View {
+        if info.showsDetails {
+            Divider().padding(.vertical, dividerPadding)
+            ReplayGainInfoView(info: info, song: song)
+        }
+    }
+}
+
 struct ReplayGainInfoView: View {
     let info: ReplayGainPlaybackInfo
     let song: Song?

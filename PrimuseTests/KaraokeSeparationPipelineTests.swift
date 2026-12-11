@@ -171,6 +171,68 @@ final class KaraokeSeparationPipelineTests: XCTestCase {
         XCTAssertNil(try reader.read(frames: 4_096))
     }
 
+    /// 系统解码器打不开的格式走 FFmpeg(#584):单声道复制成两路、换到模型的采样率、只读要的那一段。
+    func testFFmpegFallbackUpmixesMonoAndResamplesTheRequestedSpan() async throws {
+        let source = try monoWAVFixture(rate: 48_000, frames: 96_000)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent("karaoke-ffmpeg-\(UUID()).caf")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let frames = try await KaraokeSeparationService.decodeWithFFmpeg(url: source, start: 0.5, end: 1.5, to: destination)
+        XCTAssertEqual(frames, 44_100)
+        let file = try AVAudioFile(forReading: destination)
+        XCTAssertEqual(file.processingFormat.channelCount, 2)
+        XCTAssertEqual(file.processingFormat.sampleRate, KaraokeSeparationService.modelSampleRate)
+        XCTAssertEqual(Int(file.length), frames)
+        let samples = try readAudio(destination)
+        XCTAssertEqual(samples.left, samples.right)
+        XCTAssertGreaterThan(samples.left.map(abs).max() ?? 0, 0.1)
+    }
+
+    func testFFmpegFallbackRejectsUnreadableInput() async throws {
+        let invalid = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("not audio at all".utf8).write(to: invalid)
+        defer { try? FileManager.default.removeItem(at: invalid) }
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent("karaoke-ffmpeg-\(UUID()).caf")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        do {
+            _ = try await KaraokeSeparationService.decodeWithFFmpeg(url: invalid, start: nil, end: nil, to: destination)
+            XCTFail("Unreadable input must not produce model audio")
+        } catch KaraokeSeparationError.unreadableAudio {} catch { XCTFail("Unexpected error: \(error)") }
+    }
+
+    /// 提前分离只备已经在这台设备上的文件。
+    func testUpcomingSeparationNeedsAFileOnThisDevice() async throws {
+        let isReadableWithoutURL = await KaraokeSeparationService.isReadableWithoutDownload(nil)
+        XCTAssertFalse(isReadableWithoutURL)
+        let local = try fixture(rate: 44_100, frames: 4_410)
+        defer { try? FileManager.default.removeItem(at: local) }
+        let isReadableLocally = await KaraokeSeparationService.isReadableWithoutDownload(local)
+        XCTAssertTrue(isReadableLocally)
+    }
+
+    private func monoWAVFixture(rate: Double, frames: Int) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("karaoke-mono-\(UUID()).wav")
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: rate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+        ]
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+        buffer.frameLength = AVAudioFrameCount(frames)
+        for index in 0..<frames {
+            buffer.floatChannelData![0][index] = Float(sin(Double(index) / rate * 2 * .pi * 440)) * 0.5
+        }
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: settings)
+            try file.write(from: buffer)
+        }
+        return url
+    }
+
     private func fixture(rate: Double, frames: Int) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("karaoke-fixture-\(UUID()).caf")
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))

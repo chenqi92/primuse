@@ -1151,6 +1151,10 @@ final class LibraryPortableArtworkTests: XCTestCase {
         try await verifyArtistPageTint(portrait: .green, checksMeshSwitch: true)
     }
 
+    private func scrollViews(in view: UIView) -> [UIScrollView] {
+        (view as? UIScrollView).map { [$0] } ?? view.subviews.flatMap { scrollViews(in: $0) }
+    }
+
     func testAlbumPageHidesTopScrollEdgeBlurAtRestAndWhileScrolling() async throws {
         guard #available(iOS 26.0, *) else { return }
         let root = try directory()
@@ -1208,10 +1212,6 @@ final class LibraryPortableArtworkTests: XCTestCase {
             originalWindow?.makeKeyAndVisible()
         }
 
-        func scrollViews(in view: UIView) -> [UIScrollView] {
-            (view as? UIScrollView).map { [$0] } ?? view.subviews.flatMap { scrollViews(in: $0) }
-        }
-
         var detailScroll: UIScrollView?
         for _ in 0..<30 {
             try await Task.sleep(for: .milliseconds(100))
@@ -1231,7 +1231,7 @@ final class LibraryPortableArtworkTests: XCTestCase {
         XCTAssertFalse(scroll.bottomEdgeEffect.isHidden)
     }
 
-    func testArtistIntroAndAddEntryAppearBeforeReleasesInPortrait() async throws {
+    func testArtistHeaderShowsSavedIntroBeforeReleasesInPortrait() async throws {
         try await verifyArtistPageTint(portrait: .black, synopsisLayout: .regular)
     }
 
@@ -1267,7 +1267,7 @@ final class LibraryPortableArtworkTests: XCTestCase {
         }
     }
 
-    func testArtistIntroAndAddEntryRemainVisibleInLandscape() async throws {
+    func testArtistHeaderShowsSavedIntroBeforeReleasesInLandscape() async throws {
         try await verifyArtistPageTint(portrait: .black, synopsisLayout: .compact)
     }
 
@@ -1427,9 +1427,6 @@ final class LibraryPortableArtworkTests: XCTestCase {
 
         func assertSoftensEdges(top: Bool, bottom: Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
             guard #available(iOS 26.0, *) else { return }
-            func scrollViews(in view: UIView) -> [UIScrollView] {
-                (view as? UIScrollView).map { [$0] } ?? view.subviews.flatMap { scrollViews(in: $0) }
-            }
             for _ in 0..<30 {
                 try await Task.sleep(for: .milliseconds(100))
                 host.view.layoutIfNeeded()
@@ -1453,27 +1450,33 @@ final class LibraryPortableArtworkTests: XCTestCase {
                     _ = await library.persistNowAndWait()
                     try await Task.sleep(for: .milliseconds(300))
                 }
-                host.view.layoutIfNeeded()
-                let rendered = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
-                    host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+                let expected = summary.replacingOccurrences(of: " ", with: "")
+                var rendered = UIImage(), lines: [VNRecognizedTextObservation] = [] // 专辑与头像在后台读:截到两段字都认得出为止
+                func line(_ text: String) -> VNRecognizedTextObservation? { lines.first {
+                    $0.topCandidates(1).first?.string.replacingOccurrences(of: " ", with: "").localizedCaseInsensitiveContains(text) == true } }
+                for _ in 0..<20 where line("TintAlbum") == nil || (hasIntro && line(expected) == nil) {
+                    try await Task.sleep(for: .milliseconds(250))
+                    host.view.layoutIfNeeded()
+                    rendered = UIGraphicsImageRenderer(bounds: host.view.bounds)
+                        .image { _ in host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true) }
+                    let request = VNRecognizeTextRequest()
+                    request.recognitionLanguages = ["zh-Hans", "en-US"]
+                    try VNImageRequestHandler(cgImage: XCTUnwrap(rendered.cgImage)).perform([request])
+                    lines = request.results ?? []
                 }
                 let attachment = XCTAttachment(image: rendered)
                 attachment.name = "artist-intro-\(synopsisLayout == .compact ? "landscape" : "portrait")-\(hasIntro ? "saved" : "empty")"
                 attachment.lifetime = .keepAlways
                 add(attachment)
-                let request = VNRecognizeTextRequest()
-                request.recognitionLanguages = ["zh-Hans", "en-US"]
-                try VNImageRequestHandler(cgImage: XCTUnwrap(rendered.cgImage)).perform([request])
-                let lines = request.results ?? []
-                let expected = hasIntro ? summary : String(localized: "library_insight_add")
-                let intro = try XCTUnwrap(lines.first {
-                    $0.topCandidates(1).first?.string.replacingOccurrences(of: " ", with: "")
-                        .localizedCaseInsensitiveContains(expected.replacingOccurrences(of: " ", with: "")) == true
-                }, "The intro or its add entry must be readable without scrolling")
-                let release = try XCTUnwrap(lines.first {
-                    $0.topCandidates(1).first?.string.contains("Tint Album") == true
-                }, "The latest release must remain below the intro")
-                XCTAssertGreaterThan(intro.boundingBox.minY, release.boundingBox.maxY)
+                XCTAssertNil(line(String(localized: "library_insight_add").replacingOccurrences(of: " ", with: "")),
+                             "Add Intro belongs in More and should not appear in the header")
+                let release = try XCTUnwrap(line("TintAlbum"), "The latest release must be visible")
+                if hasIntro {
+                    let intro = try XCTUnwrap(line(expected), "The saved introduction must be readable without scrolling")
+                    XCTAssertGreaterThan(intro.boundingBox.minY, release.boundingBox.maxY)
+                } else {
+                    XCTAssertNil(line(expected))
+                }
             }
             return
         }
@@ -1489,9 +1492,6 @@ final class LibraryPortableArtworkTests: XCTestCase {
             defaults.set(true, forKey: ArtistAppearancePreferences.softensEdgesKey)
             try await assertSoftensEdges(top: false, bottom: true)
             if #available(iOS 26.0, *) {
-                func scrollViews(in view: UIView) -> [UIScrollView] {
-                    (view as? UIScrollView).map { [$0] } ?? view.subviews.flatMap { scrollViews(in: $0) }
-                }
                 if let scroll = scrollViews(in: host.view).first(where: { $0.bounds.height > 600 }) {
                     scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y + 120), animated: false)
                     try await Task.sleep(for: .milliseconds(250))

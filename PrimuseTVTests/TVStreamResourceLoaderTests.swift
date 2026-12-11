@@ -86,6 +86,218 @@ final class TVStreamResourceLoaderTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(result, 1, accuracy: 0.01)
     }
 
+    func testLargeSeededWAVUsesBoundedRangesAndRecoversMidChunkTimeout() async throws {
+        let wave = PlaybackHTTPFixture.makeWave(pcmBytes: 5 * 1_024 * 1_024)
+        let fixture = PlaybackHTTPFixture(status: 206, customWave: wave, failOnceWithPartialAtCall: 1)
+        PlaybackHTTPProtocol.lock.withLock { PlaybackHTTPProtocol.fixture = fixture }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PlaybackHTTPProtocol.self]
+        let url = URL(string: "https://\(UUID().uuidString).invalid/album/CDImage.wav")!
+        let seed = TVPlaybackSeed(
+            head: wave.prefix(256 * 1_024), tail: Data(),
+            totalLength: Int64(wave.count), contentTypeIdentifier: "com.microsoft.waveform-audio"
+        )
+        let loader = TVStreamResourceLoader(
+            realURL: url, headers: [:], fileExtension: "wav",
+            seed: seed, transferSourceID: "alist", sessionConfiguration: config
+        )
+        let asset = AVURLAsset(url: try XCTUnwrap(TVStreamResourceLoader.maskedURL(from: url)))
+        asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "PlaybackChunkedWAV"))
+        defer { asset.cancelLoading(); withExtendedLifetime(loader) {} }
+
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(tracks.first), outputSettings: nil)
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        var decodedBytes = 0
+        while let sample = output.copyNextSampleBuffer() {
+            decodedBytes += CMSampleBufferGetTotalSampleSize(sample)
+        }
+        XCTAssertEqual(reader.status, .completed)
+        XCTAssertEqual(decodedBytes, 5 * 1_024 * 1_024)
+
+        let ranges = fixture.requests.compactMap { $0.value(forHTTPHeaderField: "Range") }
+        XCTAssertFalse(ranges.isEmpty)
+        for header in ranges {
+            XCTAssertFalse(header.hasSuffix("-"), "Seeded VOD WAV must not issue open-ended Range: \(header)")
+            let parts = header.dropFirst(6).split(separator: "-")
+            if parts.count == 2, let start = Int(parts[0]), let end = Int(parts[1]) {
+                XCTAssertLessThanOrEqual(end - start + 1, Int(TVStreamChunkWindowPolicy.streamingChunkBytes))
+            }
+        }
+        XCTAssertTrue(fixture.didInjectPartialFailure, "Transient mid-chunk timeout must be exercised and retried")
+    }
+
+    @MainActor
+    func testSameMediaCUETransitionsReuseAVPlayerItemAndClearOnFailure() async throws {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cue-reuse-\(UUID().uuidString).wav")
+        try PlaybackHTTPFixture.makeWave(pcmBytes: 64_000).write(to: tempURL)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let engine = TVAudioEngine(managesSystemPlayback: false)
+        defer { engine.releaseAuxiliaryPlayback() }
+        let mediaKey = "alist|/Album/CDImage.wav|64044"
+
+        engine.prepareForSelection(startAt: 0, preservingMediaKey: mediaKey)
+        engine.load(
+            url: tempURL, fileExtension: "wav", title: "Track 1", artist: "Artist", album: "Album",
+            duration: 2.0, isVideo: false, cueStartTime: 0, cueEndTime: 2.0, mediaKey: mediaKey
+        )
+        for _ in 0..<80 where engine.displayPlayer.currentItem?.status != .readyToPlay {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let firstItem = try XCTUnwrap(engine.displayPlayer.currentItem)
+        XCTAssertEqual(firstItem.status, .readyToPlay)
+
+        engine.prepareForSelection(startAt: 0, preservingMediaKey: mediaKey)
+        XCTAssertFalse(engine.hasPreparedAudio, "Parked item must not block preparation failure before retargeting")
+        XCTAssertTrue(engine.retargetParkedAVPlayerItem(
+            mediaKey: mediaKey, title: "Track 2", artist: "Artist", album: "Album",
+            duration: 2.0, cueStartTime: 2.0, cueEndTime: 4.0
+        ))
+        XCTAssertTrue(engine.displayPlayer.currentItem === firstItem)
+        engine.startPlayback(at: 0, autoPlay: false)
+        for _ in 0..<80 where engine.status == .loading {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(engine.status, .paused)
+        XCTAssertEqual(firstItem.forwardPlaybackEndTime.seconds, 4.0, accuracy: 0.05)
+
+        // Backward jump from Track 2 (physical ~2.0s) back to Track 1 (physical 0.0s..2.0s).
+        engine.prepareForSelection(startAt: 0, preservingMediaKey: mediaKey)
+        XCTAssertTrue(engine.retargetParkedAVPlayerItem(
+            mediaKey: mediaKey, title: "Track 1", artist: "Artist", album: "Album",
+            duration: 2.0, cueStartTime: 0, cueEndTime: 2.0
+        ))
+        engine.startPlayback(at: 0, autoPlay: false)
+        for _ in 0..<80 where engine.status == .loading {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(firstItem.currentTime().seconds, 0, accuracy: 0.1)
+        XCTAssertEqual(firstItem.forwardPlaybackEndTime.seconds, 2.0, accuracy: 0.05)
+
+        // If the next selection fails during preparation, the parked item is torn down cleanly.
+        engine.prepareForSelection(startAt: 0, preservingMediaKey: mediaKey)
+        engine.failPreparation("Network timeout")
+        XCTAssertEqual(engine.status, .failed("Network timeout"))
+        XCTAssertNil(engine.displayPlayer.currentItem)
+    }
+
+    /// 整轨里一首自然放完、下一首接着用同一个 item 时，上一首到点的结束通知晚一步送到，不能再往后跳一首。
+    @MainActor
+    func testNaturalCUETrackEndOnReusedItemAdvancesOnlyOnce() async throws {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cue-end-\(UUID().uuidString).wav")
+        try PlaybackHTTPFixture.makeWave(pcmBytes: 64_000).write(to: tempURL)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let engine = TVAudioEngine(managesSystemPlayback: false)
+        defer { engine.releaseAuxiliaryPlayback() }
+        let mediaKey = "alist|/Album/CDImage.wav|64044"
+        final class Ends { var count = 0 }
+        let ends = Ends()
+        engine.onEnded = { [weak engine] in
+            ends.count += 1
+            guard ends.count == 1, let engine else { return }
+            // 和协调器一样：在结束回调里就让同一个 item 接着放下一首。
+            engine.prepareForSelection(startAt: 0, preservingMediaKey: mediaKey)
+            XCTAssertTrue(engine.retargetParkedAVPlayerItem(
+                mediaKey: mediaKey, title: "Track 2", artist: "Artist", album: "Album",
+                duration: 3.0, cueStartTime: 1.0, cueEndTime: 4.0
+            ))
+            engine.startPlayback(at: 0, autoPlay: true)
+        }
+
+        engine.prepareForSelection(startAt: 0, preservingMediaKey: mediaKey)
+        engine.load(
+            url: tempURL, fileExtension: "wav", title: "Track 1", artist: "Artist", album: "Album",
+            duration: 1.0, isVideo: false, cueStartTime: 0, cueEndTime: 1.0, mediaKey: mediaKey
+        )
+        for _ in 0..<80 where engine.displayPlayer.currentItem?.status != .readyToPlay {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        engine.startPlayback(at: 0, autoPlay: true)
+        for _ in 0..<200 where ends.count == 0 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(ends.count, 1, "Track 1 must end once")
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(ends.count, 1, "The late end of Track 1 must not skip Track 2")
+    }
+
+    func testCrossOriginCDNRedirectRecoversExpiredNodeWithoutPoisoningOriginQuota() async throws {
+        let fixture = CrossOriginCDNFixture()
+        CrossOriginCDNProtocol.lock.withLock { CrossOriginCDNProtocol.fixture = fixture }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CrossOriginCDNProtocol.self]
+        let origin = URL(string: "https://alist-\(UUID().uuidString).invalid")!
+        let account = "alist-\(UUID().uuidString)"
+
+        // 1. First song's initial 302 points to http://cdn-dead.example:80 (403); retry mints fresh 302 -> healthy CDN.
+        let recoveredDuration = try await duration(
+            origin.appendingPathComponent("dav/Album/01.wav"), account: account, config: config
+        )
+        XCTAssertEqual(recoveredDuration, 1, accuracy: 0.01)
+
+        let cdnRequests = fixture.requests.filter { $0.url?.host?.contains("cdn-") == true }
+        XCTAssertGreaterThanOrEqual(cdnRequests.count, 2)
+        let firstCDN = try XCTUnwrap(cdnRequests.first { $0.url?.host == "cdn-dead.example" })
+        XCTAssertEqual(firstCDN.url?.scheme, "https", "Public port-80 CDN redirect must upgrade to HTTPS for tvOS ATS")
+        for req in cdnRequests {
+            XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"), "Origin credentials must not leak to CDN")
+            XCTAssertNil(req.value(forHTTPHeaderField: "Referer"), "Origin Referer must not leak to CDN")
+        }
+
+        // 2. A dead cross-origin CDN returning 503 Retry-After must NOT poison AList's origin quota for other tracks.
+        do {
+            _ = try await duration(origin.appendingPathComponent("dav/Album/broken-cdn.wav"), account: account, config: config)
+            XCTFail("Broken CDN track must fail")
+        } catch {}
+        let nextTrackDuration = try await duration(
+            origin.appendingPathComponent("dav/Album/02.wav"), account: account, config: config
+        )
+        XCTAssertEqual(nextTrackDuration, 1, accuracy: 0.01)
+    }
+
+    func testWAVPrefixFetcherUpgradesCDNRedirectAndReacquiresOnDeadNode() async throws {
+        let fixture = CrossOriginCDNFixture()
+        CrossOriginCDNProtocol.lock.withLock { CrossOriginCDNProtocol.fixture = fixture }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CrossOriginCDNProtocol.self]
+        let session = URLSession(configuration: config, delegate: RedirectTestDelegate(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+
+        let url = URL(string: "https://alist-\(UUID().uuidString).invalid/dav/Album/Probe.wav")!
+        let stream = ResolvedStream(url: url, headers: [
+            "Authorization": "Basic YWxpc3Q6cGFzcw==",
+            "Cookie": "alist_token=secret",
+        ])
+        let fetched = try await TVWAVPrefixFetcher.fetchHTTPPrefix(
+            stream, maximumLength: 256 * 1_024, session: session, redirectMode: .media
+        )
+        XCTAssertFalse(fetched.isWholeResource)
+        XCTAssertEqual(fetched.totalLength, Int64(PlaybackHTTPFixture.wave.count))
+
+        let mediaKey = "probe-test-\(UUID().uuidString)"
+        let seedKey = "seed-test-\(UUID().uuidString)"
+        let classified = TVWAVPrefixFetcher.classifyAndCache(
+            prefix: fetched.data, totalLength: fetched.totalLength,
+            expectedFileSize: Int64(PlaybackHTTPFixture.wave.count),
+            mediaKey: mediaKey, seedKey: seedKey, nextSongKey: seedKey
+        )
+        XCTAssertEqual(classified.outcome, .pcm)
+        XCTAssertEqual(RemoteWAVProbeCache.shared.entry(for: mediaKey)?.outcome, .pcm)
+        XCTAssertNotNil(TVPlaybackPrefetchStore.shared.seed(for: seedKey))
+
+        let cdnReqs = fixture.requests.filter { $0.url?.host?.contains("cdn-") == true }
+        for req in cdnReqs {
+            XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(req.value(forHTTPHeaderField: "Cookie"))
+        }
+    }
+
     private func duration(_ url: URL, account: String, config: URLSessionConfiguration) async throws -> Double {
         let loader = TVStreamResourceLoader(realURL: url,
             headers: ["Authorization": "Bearer fixture", "User-Agent": "PrimuseFixture", "Referer": "https://fixture.invalid/"],
@@ -100,31 +312,52 @@ final class TVStreamResourceLoaderTests: XCTestCase, @unchecked Sendable {
 private final class PlaybackHTTPFixture: @unchecked Sendable {
     let status: Int
     let hold: Bool
+    let customWave: Data?
+    let failOnceWithPartialAtCall: Int?
     var started: XCTestExpectation?
     var stopped: XCTestExpectation?
     private let lock = NSLock()
     private var captured: [URLRequest] = []
+    private var dataCallCount = 0
+    private(set) var didInjectPartialFailure = false
     var requests: [URLRequest] { lock.withLock { captured } }
-    init(status: Int, hold: Bool = false) { self.status = status; self.hold = hold }
-    func reply(_ request: URLRequest) -> (Int, [String: String], Data) {
-        lock.withLock { captured.append(request) }
-        if request.url!.path.contains("redirect") { return (302, ["Location": "/limited.wav"], Data()) }
-        guard !request.url!.path.contains("limited") else { return (status, ["Retry-After": "3600"], Data()) }
-        let wave = Self.wave
+    init(status: Int, hold: Bool = false, customWave: Data? = nil, failOnceWithPartialAtCall: Int? = nil) {
+        self.status = status; self.hold = hold
+        self.customWave = customWave; self.failOnceWithPartialAtCall = failOnceWithPartialAtCall
+    }
+    func reply(_ request: URLRequest) -> (Int, [String: String], Data, Bool) {
+        let shouldFailMidway: Bool = lock.withLock {
+            captured.append(request)
+            dataCallCount += 1
+            if let target = failOnceWithPartialAtCall, dataCallCount == target, !didInjectPartialFailure {
+                didInjectPartialFailure = true
+                return true
+            }
+            return false
+        }
+        if request.url!.path.contains("redirect") { return (302, ["Location": "/limited.wav"], Data(), false) }
+        guard !request.url!.path.contains("limited") else { return (status, ["Retry-After": "3600"], Data(), false) }
+        let wave = customWave ?? Self.wave
         let range = request.value(forHTTPHeaderField: "Range")?.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
         let start = range.flatMap { Int($0[0]) } ?? 0
-        guard start < wave.count else { return (416, ["Content-Range": "bytes */\(wave.count)", "Content-Length": "0"], Data()) }
-        let end = min(range.flatMap { $0.count > 1 ? Int($0[1]) : nil } ?? (wave.count - 1), wave.count - 1)
+        guard start < wave.count else { return (416, ["Content-Range": "bytes */\(wave.count)", "Content-Length": "0"], Data(), false) }
+        let end = min(range.flatMap { $0.count > 1 && !$0[1].isEmpty ? Int($0[1]) : nil } ?? (wave.count - 1), wave.count - 1)
         let bytes = wave.subdata(in: start..<(end + 1))
-        return (206, ["Content-Type": "audio/wav", "Content-Range": "bytes \(start)-\(end)/\(wave.count)", "Content-Length": String(bytes.count)], bytes)
+        return (
+            206,
+            ["Content-Type": "audio/wav", "Content-Range": "bytes \(start)-\(end)/\(wave.count)", "Content-Length": String(bytes.count)],
+            bytes,
+            shouldFailMidway
+        )
     }
-    static let wave: Data = {
+    static let wave: Data = makeWave(pcmBytes: 8000)
+    static func makeWave(pcmBytes: Int) -> Data {
         var data = Data("RIFF".utf8)
         func number<T: FixedWidthInteger>(_ n: T) { var value = n.littleEndian; withUnsafeBytes(of: &value) { data.append(contentsOf: $0) } }
-        number(UInt32(8036)); data.append(Data("WAVEfmt ".utf8)); number(UInt32(16)); number(UInt16(1)); number(UInt16(1))
-        number(UInt32(8000)); number(UInt32(8000)); number(UInt16(1)); number(UInt16(8)); data.append(Data("data".utf8)); number(UInt32(8000))
-        data.append(Data(repeating: 128, count: 8000)); return data
-    }()
+        number(UInt32(36 + pcmBytes)); data.append(Data("WAVEfmt ".utf8)); number(UInt32(16)); number(UInt16(1)); number(UInt16(1))
+        number(UInt32(8000)); number(UInt32(8000)); number(UInt16(1)); number(UInt16(8)); data.append(Data("data".utf8)); number(UInt32(pcmBytes))
+        data.append(Data(repeating: 128, count: pcmBytes)); return data
+    }
 }
 
 private final class PlaybackHTTPProtocol: URLProtocol, @unchecked Sendable {
@@ -134,10 +367,15 @@ private final class PlaybackHTTPProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let fixture = Self.lock.withLock { Self.fixture! }
-        let (status, headers, data) = fixture.reply(request)
+        let (status, headers, data, failMidway) = fixture.reply(request)
         fixture.started?.fulfill()
         if fixture.hold { return }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!, cacheStoragePolicy: .notAllowed)
+        if failMidway, data.count > 4096 {
+            client?.urlProtocol(self, didLoad: data.prefix(4096))
+            client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+            return
+        }
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -195,7 +433,7 @@ private final class PlaybackLoopbackServer: @unchecked Sendable {
                     guard let index = line.firstIndex(of: ":") else { continue }
                     request.setValue(line[line.index(after: index)...].trimmingCharacters(in: .whitespaces), forHTTPHeaderField: String(line[..<index]))
                 }
-                let (status, fields, body) = self.fixture.reply(request)
+                let (status, fields, body, _) = self.fixture.reply(request)
                 var headers = fields
                 headers["Content-Length"] = String(body.count)
                 headers["Connection"] = "close"
@@ -209,5 +447,78 @@ private final class PlaybackLoopbackServer: @unchecked Sendable {
             self.receive(connection, bytes: bytes)
         }
     }
+}
+
+private final class RedirectTestDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        TVMediaRedirectHandler.handleRedirect(
+            task: task, response: response, newRequest: request, allowNonReadFallback: true, completionHandler: completionHandler
+        )
+    }
+}
+
+private final class CrossOriginCDNFixture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var captured: [URLRequest] = []
+    private var originHitsByPath: [String: Int] = [:]
+    var requests: [URLRequest] { lock.withLock { captured } }
+
+    func reply(_ request: URLRequest) -> (Int, [String: String], Data) {
+        let url = request.url!
+        let hitCount: Int = lock.withLock {
+            captured.append(request)
+            let next = (originHitsByPath[url.path] ?? 0) + 1
+            originHitsByPath[url.path] = next
+            return next
+        }
+        if url.host?.hasPrefix("alist-") == true {
+            if url.path.hasSuffix("broken-cdn.wav") {
+                return (302, ["Location": "https://cdn-throttled.example/broken.wav"], Data())
+            }
+            if (url.path.hasSuffix("01.wav") || url.path.hasSuffix("Probe.wav")) && hitCount == 1 {
+                return (302, ["Location": "http://cdn-dead.example:80/expired.wav"], Data())
+            }
+            return (302, ["Location": "https://cdn-healthy.example/good.wav"], Data())
+        }
+        if url.host == "cdn-dead.example" {
+            return (403, ["Content-Type": "application/xml"], Data("ExpiredToken".utf8))
+        }
+        if url.host == "cdn-throttled.example" {
+            return (503, ["Retry-After": "3600"], Data())
+        }
+        let wave = PlaybackHTTPFixture.wave
+        let range = request.value(forHTTPHeaderField: "Range")?.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+        let start = range.flatMap { Int($0[0]) } ?? 0
+        guard start < wave.count else { return (416, ["Content-Range": "bytes */\(wave.count)", "Content-Length": "0"], Data()) }
+        let end = min(range.flatMap { $0.count > 1 && !$0[1].isEmpty ? Int($0[1]) : nil } ?? (wave.count - 1), wave.count - 1)
+        let bytes = wave.subdata(in: start..<(end + 1))
+        return (206, ["Content-Type": "audio/wav", "Content-Range": "bytes \(start)-\(end)/\(wave.count)", "Content-Length": String(bytes.count)], bytes)
+    }
+}
+
+private final class CrossOriginCDNProtocol: URLProtocol, @unchecked Sendable {
+    static let lock = NSLock()
+    nonisolated(unsafe) static var fixture: CrossOriginCDNFixture?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let fixture = Self.lock.withLock { Self.fixture! }
+        let (status, headers, data) = fixture.reply(request)
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        if [301, 302, 303, 307, 308].contains(status), let loc = headers["Location"],
+           let nextURL = URL(string: loc, relativeTo: request.url)?.absoluteURL {
+            var redirectReq = request
+            redirectReq.url = nextURL
+            client?.urlProtocol(self, wasRedirectedTo: redirectReq, redirectResponse: response)
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !data.isEmpty { client?.urlProtocol(self, didLoad: data) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 #endif

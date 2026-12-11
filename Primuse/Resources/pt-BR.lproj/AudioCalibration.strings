@@ -20,7 +20,7 @@
 "cannotSave" = "Digite um nome e libere espaço na biblioteca de predefinições.";
 "response" = "Curva de compensação";
 "unavailablePlayback" = "A calibração não está disponível para esta rota de reprodução.";
-"effectsRequired" = "Mude para o modo de saída Efeitos para usar a calibração.";
+"dopBypassed" = "A calibração de áudio é ignorada durante a reprodução DSD direta (DoP).";
 "unsupportedRate" = "Esta predefinição contém frequências acima do limite da taxa de amostragem atual.";
 "applied" = "%@ aplicado";
 "selected" = "%@ selecionado";

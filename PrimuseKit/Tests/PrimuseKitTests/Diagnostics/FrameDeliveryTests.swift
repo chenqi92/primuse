@@ -1,0 +1,154 @@
+import Foundation
+import Testing
+@testable import PrimuseKit
+
+@Suite("Frame delivery for the frame-rate HUD")
+struct FrameDeliveryTests {
+    private let frame120 = 1.0 / 120
+
+    @Test("UI updates committed before their deadline miss nothing")
+    func onTimeUpdates() {
+        var cadence = UIUpdateCadence()
+        var missed = 0
+        for index in 0..<240 {
+            let presentation = 1 + Double(index) * frame120
+            missed += cadence.record(
+                presentation: presentation,
+                deadline: presentation - 2 * frame120,
+                committed: presentation - 2.5 * frame120,
+                interval: frame120
+            )
+        }
+        #expect(missed == 0)
+    }
+
+    @Test("A commit just past its deadline delays that frame by one refresh")
+    func lateCommit() {
+        var cadence = UIUpdateCadence()
+        var missed: [Int] = []
+        for index in 0..<10 {
+            let presentation = 1 + Double(index) * frame120
+            let deadline = presentation - 2 * frame120
+            let committed = index == 5 ? deadline + 0.003 : deadline - 0.001
+            missed.append(cadence.record(
+                presentation: presentation,
+                deadline: deadline,
+                committed: committed,
+                interval: frame120
+            ))
+        }
+        #expect(missed == [0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+    }
+
+    @Test("A main thread busy across several refreshes counts the empty refreshes once")
+    func longStall() {
+        var cadence = UIUpdateCadence()
+        var total = 0
+        var presentation = 1.0
+        for _ in 0..<5 {
+            total += cadence.record(
+                presentation: presentation,
+                deadline: presentation - 2 * frame120,
+                committed: presentation - 2.5 * frame120,
+                interval: frame120
+            )
+            presentation += frame120
+        }
+        let deadline = presentation - 2 * frame120
+        total += cadence.record(
+            presentation: presentation,
+            deadline: deadline,
+            committed: deadline + 0.030,
+            interval: frame120
+        )
+        presentation += 4 * frame120
+        for _ in 0..<5 {
+            total += cadence.record(
+                presentation: presentation,
+                deadline: presentation - 2 * frame120,
+                committed: presentation - 2.5 * frame120,
+                interval: frame120
+            )
+            presentation += frame120
+        }
+        #expect(total == 4)
+    }
+
+    @Test("Skipped updates count the refreshes between them")
+    func skippedUpdates() {
+        var cadence = UIUpdateCadence()
+        _ = cadence.record(presentation: 1, deadline: 0.99, committed: 0.98, interval: frame120)
+        let missed = cadence.record(
+            presentation: 1 + 6 * frame120,
+            deadline: 1 + 5 * frame120,
+            committed: 1 + 4 * frame120,
+            interval: frame120
+        )
+        #expect(missed == 5)
+    }
+
+    @Test("Gaps longer than a few seconds and invalid times are not hitches")
+    func ignoredUpdates() {
+        var cadence = UIUpdateCadence()
+        _ = cadence.record(presentation: 1, deadline: 0.99, committed: 0.98, interval: frame120)
+        #expect(cadence.record(presentation: 20, deadline: 19.99, committed: 19.98, interval: frame120) == 0)
+        #expect(cadence.record(presentation: 0, deadline: 0, committed: 21, interval: frame120) == 0)
+        #expect(cadence.record(presentation: 21, deadline: 20.99, committed: 20.98, interval: 0) == 0)
+        cadence.reset()
+        #expect(cadence.record(presentation: 30, deadline: 29.99, committed: 29.98, interval: frame120) == 0)
+    }
+
+    @Test("Probe frames shown one refresh apart miss nothing")
+    func steadyGlass() {
+        var cadence = OnGlassCadence()
+        var missed = 0
+        for index in 0..<120 {
+            missed += cadence.record(presented: 1 + Double(index + 3) * frame120, interval: frame120, ownSkips: 0)
+        }
+        #expect(missed == 0)
+        #expect(cadence.reportedFrames == 120)
+    }
+
+    @Test("A compositor stall counts every refresh without a new frame")
+    func compositorStall() {
+        var cadence = OnGlassCadence()
+        var missed: [Int] = []
+        missed.append(cadence.record(presented: 1, interval: 1, ownSkips: 0))
+        missed.append(cadence.record(presented: 0, interval: 1, ownSkips: 0))
+        missed.append(cadence.record(presented: 0, interval: 1, ownSkips: 0))
+        missed.append(cadence.record(presented: 5, interval: 1, ownSkips: 0))
+        missed.append(cadence.record(presented: 6, interval: 1, ownSkips: 0))
+        #expect(missed == [0, 0, 0, 3, 0])
+        #expect(cadence.unreportedFrames == 2)
+    }
+
+    @Test("Refreshes the probe's own thread skipped are not blamed on the compositor")
+    func probeOwnGaps() {
+        var cadence = OnGlassCadence()
+        #expect(cadence.record(presented: 1, interval: 1, ownSkips: 0) == 0)
+        #expect(cadence.record(presented: 4, interval: 1, ownSkips: 2) == 0)
+        #expect(cadence.record(presented: 0, interval: 1, ownSkips: 1) == 0)
+        #expect(cadence.record(presented: 7, interval: 1, ownSkips: 1) == 0)
+        #expect(cadence.record(presented: 10, interval: 1, ownSkips: 0) == 2)
+        cadence.reset()
+        #expect(cadence.record(presented: 30, interval: 1, ownSkips: 0) == 0)
+    }
+
+    @Test("Missed refreshes lower the frame rate and are split by cause")
+    func splitByCause() {
+        var ledger = FrameDeliveryLedger(span: 10)
+        var time = 0.0
+        for index in 0..<120 {
+            time += frame120
+            ledger.record(.init(time: time, missed: index == 30 ? 3 : 0, interval: frame120, cause: .mainThread))
+            if index == 90 { ledger.record(.init(time: time, missed: 2, interval: frame120, cause: .render)) }
+        }
+        let summary = ledger.summary(over: 1, now: time)
+        #expect(summary.mainThreadMissed == 3)
+        #expect(summary.renderMissed == 2)
+        #expect(summary.hitches == 2)
+        #expect(abs(summary.framesPerSecond - 115) < 0.5)
+        #expect(abs(summary.worstFrame - 4 * frame120) < 1e-9)
+        #expect(abs(summary.hitchMillisecondsPerSecond - 5 * frame120 * 1000) < 0.01)
+    }
+}

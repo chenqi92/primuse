@@ -1,4 +1,4 @@
-"ext.tv.components.emptySubtitle" = "Синхронізуйте свою медіатеку з iPhone або Mac, щоб переглядати свою музику тут";
+"ext.tv.components.emptySubtitle" = "Додайте джерело на сторінці «Джерела» або синхронізуйте медіатеку з iPhone чи Mac, щоб переглядати тут свою музику";
 "serverShare.error.unsafeURL" = "Сервер повернув посилання, яке виглядає як потік URL або містить облікові дані облікового запису.";
 "ext.tv.library.filter.all" = "Всі";
 "repeat" = "Повторіть";
@@ -156,7 +156,7 @@
 "ext.tv.radio.deepLinkUnavailable" = "Цієї станції більше немає у списку.";
 "ext.tv.radio.stationCount.one" = "1 станція";
 "ext.tv.radio.playlistCleartext" = "Посилання на плейлист цієї станції використовує незашифрований HTTP і не було дозволене, тому Apple TV його не завантажила. Увімкніть станцію знову, щоб дозволити, або використайте пряму адресу потоку чи посилання https.";
-"ext.tv.home.emptyWithRadio" = "Синхронізуйте медіатеку з iPhone або Mac, щоб бачити тут музику, або додайте інтернет-радіостанції напряму.";
+"ext.tv.home.emptyWithRadio" = "Додайте джерело на сторінці «Джерела» або синхронізуйте медіатеку з iPhone чи Mac, щоб бачити тут музику. Можна також напряму додати інтернет-радіостанції.";
 "ext.tv.settings.notSynced" = "Ще не синхронізовано";
 "error.catalog.missingHTTPResponse" = "Сервер не повернув відповідь HTTP.";
 "fullscreen_effect_native_subtitle" = "Звичне розташування та елементи керування плеєра";
@@ -204,7 +204,7 @@
 "ext.tv.scan.cancelScan" = "Скасувати сканування";
 "ext.widget.sources.indexed" = "проіндексовано";
 "error.fnConnect.invalidID" = "Формат FN ID недійсний.";
-"ext.tv.sources.chooseTypeFooter" = "◯ Меню для повернення · Тут можна вибрати лише джерела, які Apple TV може сканувати локально";
+"ext.tv.sources.chooseTypeFooter" = "◯ Menu — назад";
 "error.catalog.responseNotJSON" = "Відповідь не JSON.";
 "ext.tv.options.sleepTimer" = "Таймер сну";
 "error.catalog.missingItemsOrTotal" = "У списку треків відсутні елементи або загальна кількість.";
@@ -217,7 +217,7 @@
 "ext.tv.scan.serverCatalogTitle" = "Проскануйте музичну медіатеку сервера";
 "error.catalog.mediaEndpointMessage" = "Кінцева точка медіа: %@";
 "send_to_tv_credential_app_credentials" = "OAuth облікові дані програми";
-"ext.tv.sources.removeBody" = "“%@” буде видалено з Apple TV. Він залишається авторитетним на iPhone / Mac — видаліть його там, щоб повністю видалити.";
+"ext.tv.sources.removeBody" = "«%@» буде прибрано з цього Apple TV і переміщено до «Нещодавно видалені», звідки його можна будь-коли відновити. Джерело на iPhone і Mac не змінюється.";
 "src.displayName.fnMusic" = "Feiniu Music";
 "send_to_tv_error_no_detail" = "Додаткові відомості про помилку не повернуто.";
 "fnmusic_account_hint" = "Використовуйте обліковий запис, який може входити в Feiniu Music і має доступ до медіатеки.";
@@ -282,6 +282,7 @@
 "ext.tv.sources.hint.smb" = "NAS · TrueNAS · Спільні папки";
 "eq.preset.jazz" = "Джаз";
 "source_connection_public_direct" = "Публічна адреса";
+"source_connection_palveni_connect" = "Palveni Connect";
 "send_to_tv_error_credential_conflict" = "Запис облікових даних CloudKit все ще конфліктував після повторної спроби.";
 "src.subtitle.local.tv" = "Сховище Apple TV";
 "ext.widget.lyrics.empty.title" = "Немає тексту пісні";
@@ -369,12 +370,13 @@
 "ai_recommendation_intent_familiarContinuity" = "Знайома безперервність";
 "ext.tv.demo.lyric4" = "Залишити на вітер незакінчені слова";
 "ext.tv.settings.immersive" = "Імерсивний стиль";
-"ext.tv.sources.scanBody2" = "Для джерел Apple TV не може сканувати сам себе, включаючи хмарні диски та більшість медіа-серверів, спочатку додайте та відскануйте їх на iPhone або Mac, а потім перенесіть або синхронізуйте готову медіатеку.";
+"ext.tv.sources.scanBody2" = "Можна й без перенесення: NAS, медіасервери та хмарні диски додаються просто на цьому Apple TV, а в більшість хмарних дисків вхід виконується скануванням коду телефоном.";
 "ext.tv.sources.form.passwordKeep" = "Пароль (залиште порожнім, щоб зберегти)";
 "nfs.version.auto" = "Автоматично";
-"ext.tv.playback.missingCredential" = "Відсутні облікові дані для «%@» — увійдіть на своєму телефоні, ввімкнувши брелок iCloud";
+"ext.tv.playback.missingCredential" = "Немає входу для «%@» — натисніть і утримуйте його на сторінці «Джерела», щоб увійти, або надішліть з iPhone, відсканувавши код";
 "ext.tv.settings.syncing" = "Синхронізація з iCloud…";
 "send_to_tv_error_cloud_conflict" = "Запис медіатеки CloudKit змінено на іншому пристрої та все ще конфліктує після повторної спроби.";
+"send_to_tv_error_cloud_quota" = "Сховище iCloud заповнене, тому надсилання через iCloud не вдалося. Звільніть місце в iCloud або зіскануйте QR-код на екрані «Джерела» на Apple TV для передавання локальною мережею.";
 "src.subtitle.plex" = "Медіасервер Plex";
 "ext.tv.persistence.failed" = "Не вдалося зберегти зміни. Перевірте доступну пам’ять і повторіть спробу.";
 "ext.tv.library.title.artists" = "Виконавці · %d";
@@ -415,6 +417,8 @@
 "ext.tv.sources.eyebrow" = "Джерела музики";
 "ext.tv.settings.tip.tv.body" = "Повернутися на головну сторінку Apple TV";
 "ext.tv.sources.enterCredentials" = "Введіть облікові дані";
+"ext.tv.sources.signInAgain" = "Увійти знову";
+"ext.tv.sources.signInAgainBody" = "Цей Apple TV окремо використовуватиме новий вхід у цей хмарний диск. Медіатека, проскановані папки й історія відтворення збережуться, а вхід на iPhone і Mac не зміниться.";
 "ext.tv.test.failedPrefix" = "Помилка підключення · ";
 "ext.widget.stats.displayName" = "Статистика прослуховування";
 "ext.widget.wrapped.empty.subtitle" = "Слухайте більше пісень, щоб розблокувати огляд свого року";
@@ -523,7 +527,7 @@
 "ext.tv.scan.completedSource" = "Сканування завершено · %@";
 "ext.widget.like" = "Додати до пісень, які сподобалися";
 "error.catalog.invalidTotal" = "Загальна кількість треків недійсна.";
-"ext.tv.playback.authFailed" = "Помилка автентифікації — повторно увійдіть у це джерело на своєму телефоні";
+"ext.tv.playback.authFailed" = "Термін входу минув — на сторінці «Джерела» натисніть і утримуйте це джерело, щоб увійти знову або змінити підключення";
 "drime_token_hint" = "Створіть маркер у Drime Settings → Developer, потім вставте його сюди. Токен надійно зберігається в Keychain.";
 "ext.widget.recent.eyebrow" = "Нещодавно прослухані";
 "error.json.unsupportedType" = "Непідтримуване значення JSON типу %@";
@@ -554,7 +558,7 @@
 "ext.tv.settings.remoteTips" = "Дистанційні поради";
 "ext.widget.stats.topThisMonth" = "Топ цього місяця";
 "ai_recommendation_intent_catalogRewind_detail" = "Надає пріоритет старішим випускам у вашій бібліотеці";
-"ext.tv.sources.recycleBin" = "Кошик";
+"ext.tv.sources.recycleBin" = "Нещодавно видалені";
 "ext.tv.sources.addSource" = "Додайте джерело";
 "ext.tv.playback.httpError" = "Сервер повернув HTTP %d";
 "ext.tv.sources.addOnTV" = "Додати на Apple TV";
@@ -620,7 +624,7 @@
 "error.daoliyu.missingCredential" = "Daoliyu вимагає обліковий запис і пароль.";
 "ai_recommendation_intent_recentCatalog" = "Нові релізи";
 "ext.tv.sources.connectionTitle" = "%@ · Деталі підключення";
-"ext.tv.sources.emptyBody" = "Відскануйте QR-код, щоб безпечно передати всю медіатеку з iPhone через локальну мережу. SMB, Feiniu Music і DaoLiYu також можна додавати та сканувати безпосередньо на Apple TV.";
+"ext.tv.sources.emptyBody" = "Додайте NAS, медіасервер або хмарний диск просто на цьому Apple TV — у більшість хмарних дисків вхід виконується скануванням коду телефоном. Або відскануйте QR-код праворуч на iPhone, щоб перенести медіатеку, джерела й дані для входу за один раз.";
 "ext.tv.otp.invalid" = "Код перевірки недійсний. Спробуйте знову.";
 "eq.preset.latenight" = "Пізня ніч";
 "ext.widget.stats.totalTime" = "загальний час";
@@ -686,6 +690,10 @@
 "theme_color_forest" = "Ліс";
 "ext.tv.settings.tip.menu.title" = "Меню / Назад";
 "ext.tv.sources.restore" = "Відновити";
+"ext.tv.sources.recycleExplanation" = "Тут зберігаються джерела, прибрані з цього Apple TV, і джерела, видалені на інших ваших пристроях. Виберіть джерело, щоб відновити його.";
+"ext.tv.sources.recycleRemovedHere" = "Прибрано з цього Apple TV";
+"ext.tv.sources.recycleDeletedElsewhere" = "Видалено на іншому пристрої";
+"ext.tv.sources.clearAllMessage" = "Буде остаточно прибрано з цього Apple TV джерел: %d, разом із їхніми піснями й даними для входу на цьому Apple TV. Це не можна скасувати. Оригінальні медіа в джерелах не видаляються, а iPhone і Mac не змінюються.";
 "error.fnConnect.invalidResponse" = "FN Connect повернув нерозпізнані дані.";
 "error.fnConnect.discoveryUnavailable" = "FN Connect наразі не може отримати адреси підключення для цього пристрою.";
 "error.fnConnect.musicServiceUnavailable" = "Адреса FN Connect відповіла, але перевірка сервісу Feiniu Music завершилася помилкою.";
@@ -703,7 +711,7 @@
 "ext.tv.demo.lyric7" = "Кожен крок – луна";
 "ext.widget.wrapped.empty.title" = "Будуємо свій рік";
 "send_to_tv_error_invalid_response" = "Apple TV повернув недійсну відповідь мережі.";
-"ext.tv.sources.chooseTypeBody" = "Apple TV може створити медіатеку безпосередньо з SMB, Feiniu Music і DaoLiYu · інші постачальники повинні бути додані та спершу відскановані на iPhone або Mac";
+"ext.tv.sources.chooseTypeBody" = "NAS, медіасервери та хмарні диски можна додати й просканувати просто на Apple TV. Вхід у хмарний диск — за підказкою: скануванням коду телефоном або введенням токена.";
 "ext.tv.sources.hint.fnMusic" = "Прямий сервіс Feiniu Music";
 "send_to_tv_error_credential_temporary" = "“%@” %@ тимчасово недоступний у Keychain (OSStatus %@). Розблокуйте пристрій і повторіть спробу.";
 "drime_connect_title" = "Підключитися до Drime";
@@ -884,6 +892,7 @@
 "send_to_tv_step_sources" = "Джерела та дані для входу";
 "send_to_tv_step_library" = "Медіатека";
 "send_to_tv_step_artwork" = "Обкладинки";
+"send_to_tv_step_settings" = "Налаштування";
 "send_to_tv_step_everything" = "Медіатека, джерела та дані для входу";
 "send_to_tv_progress_waiting" = "Очікування";
 "send_to_tv_progress_done" = "Готово";
@@ -1094,3 +1103,28 @@
 "server_identity_diag_first_use" = "Перше підключення за цією адресою. Після входу Primuse запам’ятає цей сервер.";
 "server_identity_diag_match" = "Це той самий сервер, що й раніше.";
 "server_identity_diag_mismatch_suggestion" = "Якщо ви замінили або перевстановили сервер, виберіть «Довіряти цьому серверу» в джерелі. Інакше підключіться зі своєї мережі або через публічну адресу.";
+"album_title_with_version" = "%1$@ (%2$@)";
+"ext.tv.home.snapshotMissing" = "Медіатеки ще немає в iCloud. Відкрийте Primuse на iPhone або Mac, щоб завершити вивантаження, — Apple TV отримає її автоматично.";
+"ext.tv.settings.snapshotMissing" = "В iCloud ще немає медіатеки — відкрийте Primuse на iPhone або Mac для вивантаження";
+"search_enable_server_search" = "Шукати на медіасерверах";
+"immersive_flow_style_menu" = "Стиль вітрини обкладинок";
+"immersive_flow_style_tilt" = "Скляний каскад";
+"immersive_flow_style_rack" = "Кришталева полиця";
+"immersive_flow_style_fan" = "Шарувате віяло";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList · Хмарні диски в одному місці";
+"ext.tv.sources.hint.openList" = "AList · хмарні диски";
+"error.openlist.invalidURL" = "Неправильна адреса сервера OpenList.";
+"error.openlist.notOpenList" = "За цією адресою не відповідає сервер OpenList чи AList. Перевірте адресу та префікс шляху.";
+"error.openlist.authenticationFailed" = "Не вдалося увійти в OpenList. Перевірте ім’я користувача й пароль або чи не вимкнено обліковий запис.";
+"error.openlist.guestDisabled" = "На цьому сервері OpenList гостьовий доступ вимкнено. Увійдіть з обліковим записом.";
+"error.openlist.twoFactorRequired" = "Для цього облікового запису OpenList увімкнено двоетапну перевірку. Відкрийте папки джерела, щоб ввести код.";
+"error.openlist.twoFactorRejected" = "Код підтвердження не прийнято. Введіть поточний код із застосунку-автентифікатора.";
+"error.openlist.tooManyAttempts" = "Забагато невдалих спроб входу. OpenList на кілька хвилин заблокував вхід із цього пристрою.";
+"error.openlist.passwordRequired" = "Папка «%@» захищена паролем, або цей обліковий запис не має до неї доступу.";
+"error.openlist.permissionDenied" = "Цей обліковий запис OpenList не має такого дозволу. Попросіть адміністратора сервера надати його.";
+"error.openlist.notFound" = "«%@» більше немає на сервері OpenList.";
+"error.openlist.server" = "OpenList повідомив про помилку: %@";
+"error.openlist.http" = "Сервер OpenList повернув HTTP %@.";
+"error.openlist.invalidResponse" = "OpenList повернув неповну або неочікувану відповідь.";

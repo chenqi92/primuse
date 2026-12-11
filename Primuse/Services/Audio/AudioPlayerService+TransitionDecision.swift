@@ -93,6 +93,10 @@ final class TransitionBoundaryState {
     var fileResolverOverride: (@MainActor (Song) async -> URL?)?
     /// Tests: sees the two volumes every time an adaptive ramp sets them.
     var rampObserver: (@MainActor (_ outgoing: Float, _ incoming: Float) -> Void)?
+    /// The outgoing song of a committed crossfade, kept until its decoder stops.
+    var outgoingCrossfadeSong: (attemptID: UUID, song: Song)?
+    /// The opening skip of the standby stream currently being prepared.
+    var preparingStartOpeningSkip: TimeInterval = 0
 
     func noteClosingSilenceTrimmed(_ songID: String) {
         if closingSilenceTrimmed.count >= ProbeCache<Void>.capacity { closingSilenceTrimmed.removeAll() }
@@ -217,6 +221,7 @@ extension AudioPlayerService {
         }
         let cached = TransitionBoundaryState.Cached(key: key, nextEntryID: entry?.id, decision: decision)
         transitionBoundary.cached = cached
+        reschedulePreparedStartIfOpeningChanged()
         if let decision, decision.rule == .masteredGapless, let entry {
             let pair = [current.id, entry.song.id]
             if transitionBoundary.loggedMasteredPair != pair {

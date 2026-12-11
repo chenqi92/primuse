@@ -448,137 +448,6 @@ public struct Song: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
-    // MARK: - Codable (same keys and shape as the former synthesized form)
-
-    private enum CodingKeys: String, CodingKey {
-        case id, title, albumID, artistID, albumTitle, artistName, sourceArtistNames, albumArtistName, sourceAlbumArtistNames
-        case trackNumber, discNumber, duration, fileFormat, filePath, serverFilePath, sourceID, fileSize
-        case bitRate, sampleRate, bitDepth, genre, year, lastModified, dateAdded, serverPlayCount
-        case coverArtFileName, artistArtworkFileName, lyricsFileName, mvPath
-        case replayGainTrackGain, replayGainTrackPeak, replayGainAlbumGain, replayGainAlbumPeak
-        case cueSheetPath, cueStartTime, cueEndTime, sacdTrackNumber, isoAudioTrack, revision, titlePinyin, artistPinyin, albumPinyin
-        case lyricsText, userMetadataEditedAt, audioVariants, serverLibraryID, audioCodec
-        case effectiveBitDepth
-        case serverDateAdded, serverAlbumDateAdded, contentMetadata, serverCatalogAlbum, isExternal
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            id: try container.decode(String.self, forKey: .id),
-            title: try container.decode(String.self, forKey: .title),
-            albumID: try container.decodeIfPresent(String.self, forKey: .albumID),
-            artistID: try container.decodeIfPresent(String.self, forKey: .artistID),
-            albumTitle: try container.decodeIfPresent(String.self, forKey: .albumTitle),
-            artistName: try container.decodeIfPresent(String.self, forKey: .artistName),
-            sourceArtistNames: try container.decodeIfPresent([String].self, forKey: .sourceArtistNames),
-            albumArtistName: try container.decodeIfPresent(String.self, forKey: .albumArtistName),
-            trackNumber: try container.decodeIfPresent(Int.self, forKey: .trackNumber),
-            discNumber: try container.decodeIfPresent(Int.self, forKey: .discNumber),
-            duration: try container.decode(TimeInterval.self, forKey: .duration),
-            fileFormat: try container.decode(AudioFormat.self, forKey: .fileFormat),
-            filePath: try container.decode(String.self, forKey: .filePath),
-            sourceID: try container.decode(String.self, forKey: .sourceID),
-            fileSize: try container.decode(Int64.self, forKey: .fileSize),
-            bitRate: try container.decodeIfPresent(Int.self, forKey: .bitRate),
-            sampleRate: try container.decodeIfPresent(Int.self, forKey: .sampleRate),
-            bitDepth: try container.decodeIfPresent(Int.self, forKey: .bitDepth),
-            genre: try container.decodeIfPresent(String.self, forKey: .genre),
-            year: try container.decodeIfPresent(Int.self, forKey: .year),
-            lastModified: try container.decodeIfPresent(Date.self, forKey: .lastModified),
-            dateAdded: try container.decode(Date.self, forKey: .dateAdded),
-            serverPlayCount: try container.decodeIfPresent(Int.self, forKey: .serverPlayCount),
-            coverArtFileName: try container.decodeIfPresent(String.self, forKey: .coverArtFileName),
-            artistArtworkFileName: try container.decodeIfPresent(String.self, forKey: .artistArtworkFileName),
-            lyricsFileName: try container.decodeIfPresent(String.self, forKey: .lyricsFileName),
-            mvPath: try container.decodeIfPresent(String.self, forKey: .mvPath),
-            replayGainTrackGain: try container.decodeIfPresent(Double.self, forKey: .replayGainTrackGain),
-            replayGainTrackPeak: try container.decodeIfPresent(Double.self, forKey: .replayGainTrackPeak),
-            replayGainAlbumGain: try container.decodeIfPresent(Double.self, forKey: .replayGainAlbumGain),
-            replayGainAlbumPeak: try container.decodeIfPresent(Double.self, forKey: .replayGainAlbumPeak),
-            cueSheetPath: try container.decodeIfPresent(String.self, forKey: .cueSheetPath),
-            cueStartTime: try container.decodeIfPresent(TimeInterval.self, forKey: .cueStartTime),
-            cueEndTime: try container.decodeIfPresent(TimeInterval.self, forKey: .cueEndTime),
-            sacdTrackNumber: try container.decodeIfPresent(Int.self, forKey: .sacdTrackNumber),
-            isoAudioTrack: try container.decodeIfPresent(ISOAudioTrack.self, forKey: .isoAudioTrack),
-            revision: try container.decodeIfPresent(String.self, forKey: .revision),
-            titlePinyin: try container.decodeIfPresent(String.self, forKey: .titlePinyin),
-            artistPinyin: try container.decodeIfPresent(String.self, forKey: .artistPinyin),
-            albumPinyin: try container.decodeIfPresent(String.self, forKey: .albumPinyin),
-            lyricsText: try container.decodeIfPresent(String.self, forKey: .lyricsText),
-            userMetadataEditedAt: try container.decodeIfPresent(Date.self, forKey: .userMetadataEditedAt),
-            audioVariants: try container.decodeIfPresent([AudioVariant].self, forKey: .audioVariants),
-            serverLibraryID: try container.decodeIfPresent(String.self, forKey: .serverLibraryID),
-            // 不认识的值（更新版本加的编码）当作不知道，别让整首歌解不出来。
-            audioCodec: try? container.decodeIfPresent(AudioFormat.self, forKey: .audioCodec),
-            effectiveBitDepth: try container.decodeIfPresent(Int.self, forKey: .effectiveBitDepth),
-            serverDateAdded: try container.decodeIfPresent(Date.self, forKey: .serverDateAdded),
-            serverAlbumDateAdded: try container.decodeIfPresent(Date.self, forKey: .serverAlbumDateAdded),
-            contentMetadata: try container.decodeIfPresent(SongContentMetadata.self, forKey: .contentMetadata),
-            serverCatalogAlbum: try container.decodeIfPresent(ServerCatalogAlbumReference.self, forKey: .serverCatalogAlbum),
-            isExternal: try container.decodeIfPresent(Bool.self, forKey: .isExternal),
-            serverFilePath: try container.decodeIfPresent(String.self, forKey: .serverFilePath),
-            sourceAlbumArtistNames: try container.decodeIfPresent([String].self, forKey: .sourceAlbumArtistNames)
-        )
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id)
-        try container.encode(title, forKey: .title)
-        try container.encodeIfPresent(albumID, forKey: .albumID)
-        try container.encodeIfPresent(artistID, forKey: .artistID)
-        try container.encodeIfPresent(albumTitle, forKey: .albumTitle)
-        try container.encodeIfPresent(artistName, forKey: .artistName)
-        try container.encodeIfPresent(sourceArtistNames, forKey: .sourceArtistNames)
-        try container.encodeIfPresent(albumArtistName, forKey: .albumArtistName)
-        try container.encodeIfPresent(sourceAlbumArtistNames, forKey: .sourceAlbumArtistNames)
-        try container.encodeIfPresent(trackNumber, forKey: .trackNumber)
-        try container.encodeIfPresent(discNumber, forKey: .discNumber)
-        try container.encode(SongFiniteNumbers.duration(appliedPlaybackRange?.songDuration ?? duration), forKey: .duration)
-        try container.encode(fileFormat, forKey: .fileFormat)
-        try container.encode(filePath, forKey: .filePath)
-        try container.encodeIfPresent(serverFilePath, forKey: .serverFilePath)
-        try container.encode(sourceID, forKey: .sourceID)
-        try container.encode(fileSize, forKey: .fileSize)
-        try container.encodeIfPresent(bitRate, forKey: .bitRate)
-        try container.encodeIfPresent(sampleRate, forKey: .sampleRate)
-        try container.encodeIfPresent(bitDepth, forKey: .bitDepth)
-        try container.encodeIfPresent(genre, forKey: .genre)
-        try container.encodeIfPresent(year, forKey: .year)
-        try container.encodeIfPresent(lastModified, forKey: .lastModified)
-        try container.encode(dateAdded, forKey: .dateAdded)
-        try container.encodeIfPresent(serverDateAdded, forKey: .serverDateAdded)
-        try container.encodeIfPresent(serverAlbumDateAdded, forKey: .serverAlbumDateAdded)
-        try container.encodeIfPresent(serverCatalogAlbum, forKey: .serverCatalogAlbum)
-        try container.encodeIfPresent(isExternal, forKey: .isExternal)
-        try container.encodeIfPresent(serverPlayCount, forKey: .serverPlayCount)
-        try container.encodeIfPresent(coverArtFileName, forKey: .coverArtFileName)
-        try container.encodeIfPresent(artistArtworkFileName, forKey: .artistArtworkFileName)
-        try container.encodeIfPresent(lyricsFileName, forKey: .lyricsFileName)
-        try container.encodeIfPresent(contentMetadata, forKey: .contentMetadata)
-        try container.encodeIfPresent(rare.values.mvPath, forKey: .mvPath)
-        try container.encodeIfPresent(replayGainTrackGain, forKey: .replayGainTrackGain)
-        try container.encodeIfPresent(replayGainTrackPeak, forKey: .replayGainTrackPeak)
-        try container.encodeIfPresent(replayGainAlbumGain, forKey: .replayGainAlbumGain)
-        try container.encodeIfPresent(replayGainAlbumPeak, forKey: .replayGainAlbumPeak)
-        try container.encodeIfPresent(cueSheetPath, forKey: .cueSheetPath)
-        try container.encodeIfPresent(cueStartTime, forKey: .cueStartTime)
-        try container.encodeIfPresent(cueEndTime, forKey: .cueEndTime)
-        try container.encodeIfPresent(sacdTrackNumber, forKey: .sacdTrackNumber)
-        try container.encodeIfPresent(isoAudioTrack, forKey: .isoAudioTrack)
-        try container.encodeIfPresent(revision, forKey: .revision)
-        try container.encodeIfPresent(titlePinyin, forKey: .titlePinyin)
-        try container.encodeIfPresent(artistPinyin, forKey: .artistPinyin)
-        try container.encodeIfPresent(albumPinyin, forKey: .albumPinyin)
-        try container.encodeIfPresent(lyricsText, forKey: .lyricsText)
-        try container.encodeIfPresent(userMetadataEditedAt, forKey: .userMetadataEditedAt)
-        try container.encodeIfPresent(audioVariants, forKey: .audioVariants)
-        try container.encodeIfPresent(serverLibraryID, forKey: .serverLibraryID)
-        try container.encodeIfPresent(audioCodec, forKey: .audioCodec)
-        try container.encodeIfPresent(effectiveBitDepth, forKey: .effectiveBitDepth)
-    }
-
     // MARK: - Packed storage
 
     @inline(__always)
@@ -950,10 +819,26 @@ public enum SourceOwnedArtworkReference {
 public struct AlbumGroupingIdentity: Hashable, Sendable {
     public let albumTitle: String
     public let artistName: String
+    /// 专辑版本(规范化后的写法,显示用);没有版本为 nil,专辑 id 与原来逐字节相同。比较与哈希只看
+    /// `albumVersionKey`:版本只差大小写的是同一张专辑。
+    public let albumVersion: String?
 
-    public init(albumTitle: String, artistName: String) {
+    public init(albumTitle: String, artistName: String, albumVersion: String? = nil) {
         self.albumTitle = albumTitle
         self.artistName = artistName
+        self.albumVersion = AlbumVersionPolicy.normalized(albumVersion)
+    }
+
+    public var albumVersionKey: String? { albumVersion?.lowercased() }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.albumTitle == rhs.albumTitle && lhs.artistName == rhs.artistName && lhs.albumVersionKey == rhs.albumVersionKey
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(albumTitle)
+        hasher.combine(artistName)
+        hasher.combine(albumVersionKey)
     }
 }
 
@@ -1021,8 +906,10 @@ public enum AlbumGroupingPolicy {
         return server
     }
 
+    /// `albumVersion`:专辑版本(`Song.albumVersion`)。有值时同名同艺人的不同版本是不同的专辑(#35)。
     public static func identity(
         albumTitle: String?,
+        albumVersion: String?,
         albumArtistName: String?,
         trackArtistName: String?,
         unknownArtistName: String
@@ -1032,7 +919,7 @@ public enum AlbumGroupingPolicy {
             albumArtistName: albumArtistName,
             trackArtistName: trackArtistName
         ) ?? unknownArtistName
-        return AlbumGroupingIdentity(albumTitle: albumTitle, artistName: artistName)
+        return AlbumGroupingIdentity(albumTitle: albumTitle, artistName: artistName, albumVersion: albumVersion)
     }
 
     /// Older persisted songs predate albumArtistName. Callers must provide an
@@ -1527,6 +1414,7 @@ public enum SongUserMetadataPolicy {
         result.albumID = existing.albumID
         result.artistID = existing.artistID
         result.albumTitle = existing.albumTitle
+        result.albumVersion = existing.albumVersion
         result.artistName = existing.artistName
         result.sourceArtistNames = existing.sourceArtistNames
         if let albumArtist = existing.albumArtistName {
@@ -1566,7 +1454,7 @@ public enum SongUserMetadataPolicy {
             || original.sourceArtistNames != updated.sourceArtistNames
             || original.albumArtistName != updated.albumArtistName
             || original.sourceAlbumArtistNames != updated.sourceAlbumArtistNames
-            || original.albumTitle != updated.albumTitle
+            || original.albumTitle != updated.albumTitle || original.albumVersion != updated.albumVersion
             || original.trackNumber != updated.trackNumber
             || original.discNumber != updated.discNumber
             || original.genre != updated.genre
@@ -1663,110 +1551,4 @@ public extension Sequence where Element == Song {
     /// Cloud Phase-A songs without a backfilled duration are kept — the player
     /// resolves their duration on play — so the queue no longer skips them.
     func filteredPlayable() -> [Song] { filter(\.isPlayable) }
-}
-
-/// A completed file inspection can carry no tags; partial reads remain eligible for backfill.
-public struct SongContentMetadata: Codable, Hashable, Sendable {
-    // 存储字段的先后按内存布局排:整段内联在 Song 的少用字段盒子里,多出一截就会把盒子撑出
-    // 512 字节那一档(见 SongCompactStorageTests)。内嵌音轨清单只占一个指针,排在两个字符串
-    // 后面;布尔值落在 `iTunesAdvisory` 标记位后面的空隙里。
-    public var releaseType: String?
-    public var copyright: String?
-    private var mediaTracksStorage: MediaTracksStorage?
-    public var iTunesAdvisory: Int?
-    public var isFileInspectionComplete: Bool
-    /// 文件里内嵌的章节数(m4b/m4a 的章节轨或 Nero 章节表、长 MP3 的 CHAP 帧),读标签时顺手数的。
-    /// nil 是还没数过;读完整个 moov 没找到章节记 0。资料库「有声书」那一行的章数按它算,
-    /// 见 `SpokenWordChapterTally`。
-    public var embeddedChapterCount: Int?
-
-    public var embeddedMediaTracks: EmbeddedMediaTrackInventory? {
-        get { mediaTracksStorage?.payload.embeddedMediaTracks }
-        set {
-            var next = mediaTracksStorage?.payload ?? SongAuxiliaryTags()
-            next.embeddedMediaTracks = newValue
-            mediaTracksStorage = next.isEmpty ? nil : MediaTracksStorage(next)
-        }
-    }
-    internal var auxiliaryTags: SongAuxiliaryTags? {
-        get { mediaTracksStorage?.payload }
-        set { mediaTracksStorage = newValue.flatMap { $0.isEmpty ? nil : MediaTracksStorage($0) } }
-    }
-
-    private indirect enum MediaTracksStorage: Hashable, Sendable {
-        case value(SongAuxiliaryTags)
-        init(_ payload: SongAuxiliaryTags) { self = .value(payload) }
-        var payload: SongAuxiliaryTags { switch self { case .value(let p): p } }
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case releaseType, iTunesAdvisory, copyright, isFileInspectionComplete
-        case embeddedChapterCount = "chapters"
-        case embeddedMediaTracks = "mediaTracks"
-        case comment, mood, language, composer, bpm
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        releaseType = try container.decodeIfPresent(String.self, forKey: .releaseType)
-        copyright = try container.decodeIfPresent(String.self, forKey: .copyright)
-        iTunesAdvisory = try container.decodeIfPresent(Int.self, forKey: .iTunesAdvisory)
-        isFileInspectionComplete = try container.decode(Bool.self, forKey: .isFileInspectionComplete)
-        embeddedChapterCount = try container.decodeIfPresent(Int.self, forKey: .embeddedChapterCount)
-        let tracks = try container.decodeIfPresent(EmbeddedMediaTrackInventory.self, forKey: .embeddedMediaTracks)
-        let aux = SongAuxiliaryTags(
-            embeddedMediaTracks: tracks,
-            comment: try container.decodeIfPresent(String.self, forKey: .comment),
-            mood: try container.decodeIfPresent(String.self, forKey: .mood),
-            language: try container.decodeIfPresent(String.self, forKey: .language),
-            composer: try container.decodeIfPresent(String.self, forKey: .composer),
-            bpm: try container.decodeIfPresent(Int.self, forKey: .bpm)
-        )
-        auxiliaryTags = aux
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encodeIfPresent(releaseType, forKey: .releaseType)
-        try container.encodeIfPresent(iTunesAdvisory, forKey: .iTunesAdvisory)
-        try container.encodeIfPresent(copyright, forKey: .copyright)
-        try container.encode(isFileInspectionComplete, forKey: .isFileInspectionComplete)
-        try container.encodeIfPresent(embeddedChapterCount, forKey: .embeddedChapterCount)
-        try container.encodeIfPresent(embeddedMediaTracks, forKey: .embeddedMediaTracks)
-        try container.encodeIfPresent(comment, forKey: .comment)
-        try container.encodeIfPresent(mood, forKey: .mood)
-        try container.encodeIfPresent(language, forKey: .language)
-        try container.encodeIfPresent(composer, forKey: .composer)
-        try container.encodeIfPresent(bpm, forKey: .bpm)
-    }
-
-    public init(
-        iTunesAdvisory: Int? = nil,
-        copyright: String? = nil,
-        isFileInspectionComplete: Bool = false,
-        releaseType: String? = nil,
-        embeddedChapterCount: Int? = nil,
-        embeddedMediaTracks: EmbeddedMediaTrackInventory? = nil,
-        comment: String? = nil,
-        mood: String? = nil,
-        language: String? = nil,
-        composer: String? = nil,
-        bpm: Int? = nil
-    ) {
-        self.releaseType = releaseType
-        self.isFileInspectionComplete = isFileInspectionComplete
-        self.iTunesAdvisory = iTunesAdvisory
-        let text = copyright?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.copyright = text?.isEmpty == false ? text : nil
-        self.embeddedChapterCount = embeddedChapterCount.map { max(0, $0) }
-        self.auxiliaryTags = SongAuxiliaryTags(
-            embeddedMediaTracks: embeddedMediaTracks, comment: comment, mood: mood,
-            language: language, composer: composer, bpm: bpm
-        )
-    }
-
-    public var isExplicit: Bool { iTunesAdvisory == 1 || iTunesAdvisory == 4 }
-    public var hasValues: Bool {
-        iTunesAdvisory != nil || copyright != nil || releaseType != nil || auxiliaryTags?.hasTagValues == true
-    }
 }

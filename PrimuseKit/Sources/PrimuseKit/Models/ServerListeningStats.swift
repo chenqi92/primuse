@@ -20,7 +20,7 @@ public extension MusicSourceType {
         case .subsonic, .navidrome, .plex:
             return .eventHistoryWithAggregateFallback
         case .synology, .qnap, .ugreen, .fnos,
-             .webdav, .smb, .ftp, .sftp, .nfs, .upnp, .s3,
+             .webdav, .openList, .smb, .ftp, .sftp, .nfs, .upnp, .s3,
              .fnMusic, .daoliyu, .songloft, .audiobookshelf, .synologyAudioStation, .tingReader,
              .baiduPan, .aliyunDrive, .googleDrive, .oneDrive,
              .dropbox, .drime, .pan115, .pan123, .guangya, .pcloud, .infiniCloud,

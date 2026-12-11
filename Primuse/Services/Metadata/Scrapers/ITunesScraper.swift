@@ -44,6 +44,8 @@ actor ITunesScraper: AlbumMusicScraper {
 
     private var countryByTrack: [String: String] = [:]
     private var aliasesByArtist: [Int: Set<String>] = [:]
+    /// 取详情和取封面查的是同一条 `lookup`，一分钟内只查一次。
+    private let lookups = ScraperResponseCache()
 
     func search(query: String, artist: String?, album: String?, limit: Int) async throws -> ScraperSearchResult {
         guard limit > 0 else { return .empty(.itunes) }
@@ -182,20 +184,21 @@ actor ITunesScraper: AlbumMusicScraper {
                                 URLQueryItem(name: "country", value: scoped ? parts[0] : countryByTrack[id] ?? "US")]
         guard let url = components.url else { return nil }
 
-        let data = try await throttledRequest(url: url)
+        let data = try await throttledRequest(url: url, cache: lookups)
         let result = try JSONDecoder().decode(ITunesSearchResult.self, from: data)
         return result.results.first
     }
 
-    private func throttledRequest(url: URL) async throws -> Data {
+    private func throttledRequest(url: URL, cache: ScraperResponseCache? = nil) async throws -> Data {
+        if let cached = cache?.data(for: url) { return cached }
         do {
             if let requestExecutor {
                 return try await requestExecutor.execute(replay: .idempotent, timeout: 30) { [session] in
-                    try await session.data(from: url)
+                    try await ScraperResponseCache.send(url, session: session, cache: cache)
                 }.data
             }
             return try await quotaRegistry.execute(for: Self.quota, replay: .idempotent, timeout: 30) { [session] in
-                try await session.data(from: url)
+                try await ScraperResponseCache.send(url, session: session, cache: cache)
             }.data
         } catch let failure as HTTPResponseFailure
                     where Self.servicePolicy.rateLimitStatusCodes.contains(failure.statusCode) {

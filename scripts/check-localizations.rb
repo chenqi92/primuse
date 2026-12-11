@@ -138,6 +138,7 @@ IDENTICAL_VALUE_KEYS = %w[
 ].freeze
 
 IDENTICAL_VALUE_GLOBAL_ALLOWLIST = %w[
+  carplay_option_example
   fnmusic_fnid
   fnmusic_connection_fnconnect
   drime_token_section
@@ -297,7 +298,7 @@ PMSTRING_SOURCE_ROOTS = %w[
 HAN_LITERAL_ALLOWLIST = {
   "Primuse/Services/AppIconService.swift" => [/displayName: "咸鱼吃Sushi"/],
   # Song version markers, access-denied page titles, and provider error messages.
-  "Primuse/Services/Metadata/ScraperManager.swift" => [
+  "Primuse/Services/Metadata/Scrapers/ScraperManager+LyricsCandidates.swift" => [
     /\A\s*return words\.allSatisfy \{ versionNoteWords\.contains\(\$0\) \|\| \$0\.hasSuffix\("版"\) \}\s*\z/,
     /\A\s*"伴奏", "现场", "現場", "混音", "翻唱", "纯音乐", "純音樂", "小样", "小樣", "不插电", "不插電",\s*\z/
   ],
@@ -341,6 +342,10 @@ HAN_LITERAL_ALLOWLIST = {
   # Disc-folder names ("碟1", "光盘 2") matched when locating an album folder; never shown.
   "PrimuseKit/Sources/PrimuseKit/Library/LibraryInsightFiles.swift" => [
     /\(cd\|disc\|disk\|dvd\|碟\|光盘\|ディスク\)/
+  ],
+  # On-disk sidecar file name probed in audiobook folders, never shown as UI copy.
+  "PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordBookIntroText.swift" => [
+    /\A\s*public static let sidecarFileNames = \["desc\.txt", "description\.txt", "简介\.txt", "metadata\.abs", "metadata\.json", "metadata\.opf"\]\s*\z/
   ],
   # Probe strings hashed into the collation fingerprint to detect OS
   # transliteration changes; never shown as UI copy.
@@ -443,7 +448,7 @@ HAN_LITERAL_ALLOWLIST = {
     /"男", "女", "主唱", "副唱", "合唱", "和声", "独唱", "对唱"/
   ],
   # Keywords in lyrics, release tags and sound titles used to classify media.
-  "PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveTheaterConductor.swift" => [
+  "PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveTheaterKeywords.swift" => [
     /\A\s*\(\.(?:night|rain|flower|tears|love|moon), \["[^"]+"(?:, "[^"]+")*\]\),\s*\z/
   ],
   "PrimuseKit/Sources/PrimuseKit/Library/AlbumReleaseClassification.swift" => [

@@ -75,8 +75,8 @@ enum PMColor {
     @MainActor
     static var brand: Color { MacUIPreferences.shared.brandColor }
 
-    // 行 hover (selected 由 modifier 用 accent 拼)
     static let rowHover = dyn(dark: Color.white.opacity(0.07), light: Color.black.opacity(0.05))
+    static let rowSelected = dyn(dark: Color.white.opacity(0.14), light: Color.black.opacity(0.09))
 
     // 玻璃按钮态
     static let glassBtn      = dyn(dark: Color.white.opacity(0.12), light: Color.black.opacity(0.06))
@@ -1072,7 +1072,7 @@ private final class PMWindowDragRegionView: NSView {
         // sent both clicks straight into dragging.  Restore the native
         // double-click behaviour explicitly.
         if event.clickCount == 2 {
-            PMWindowZoomController.toggle(window)
+            PMWindowZoomController.performTitleBarDoubleClick(on: window)
         } else {
             window.performDrag(with: event)
         }
@@ -1129,7 +1129,7 @@ final class PMWindowMoveSuppressionView: NSView {
 /// regular frame per live window and toggle against the screen's visible frame
 /// directly instead.
 @MainActor
-private enum PMWindowZoomController {
+enum PMWindowZoomController {
     private static let regularFrames = NSMapTable<NSWindow, NSValue>.weakToStrongObjects()
 
     static func toggle(_ window: NSWindow) {
@@ -1523,25 +1523,9 @@ private struct PMNSScrollerHider: NSViewRepresentable {
     }
     private func hide(from view: NSView, coordinator: Coordinator) {
         if coordinator.configured != nil { return }
-        // 1. 这个 0×0 view 若正好在 scroll 内容里, enclosingScrollView 直接命中。
-        if let sv = view.enclosingScrollView {
+        if let sv = Self.nearestTargetScrollView(from: view) {
             configure(sv)
             coordinator.configured = sv
-            return
-        }
-        // 2. 但我们是用 `.background(...)` 挂上去的 —— SwiftUI 把它放成 NSScrollView
-        //    的"兄弟"节点, 单纯沿 superview 往上找不到它 (这正是之前隐藏不掉的根因)。
-        //    改成逐层往上, 在每一层的子树里找最近的 NSScrollView。
-        var ancestor: NSView? = view.superview
-        var hops = 0
-        while let a = ancestor, hops < 8 {
-            if let sv = Self.firstScrollView(in: a) {
-                configure(sv)
-                coordinator.configured = sv
-                return
-            }
-            ancestor = a.superview
-            hops += 1
         }
     }
 
@@ -1554,10 +1538,22 @@ private struct PMNSScrollerHider: NSViewRepresentable {
         sv.autohidesScrollers = true
     }
 
-    private static func firstScrollView(in view: NSView) -> NSScrollView? {
-        if let sv = view as? NSScrollView { return sv }
-        for sub in view.subviews {
-            if let found = firstScrollView(in: sub) { return found }
+    fileprivate static func nearestTargetScrollView(from view: NSView, allowEnclosingFallback: Bool = true) -> NSScrollView? {
+        let enclosing = view.enclosingScrollView
+        var ancestor: NSView? = view.superview
+        var hops = 0
+        while let a = ancestor, a !== enclosing, hops < 8 {
+            if let sv = firstSiblingScrollView(in: a, excludingAncestorsOf: view) { return sv }
+            ancestor = a.superview
+            hops += 1
+        }
+        return allowEnclosingFallback ? enclosing : nil
+    }
+
+    private static func firstSiblingScrollView(in root: NSView, excludingAncestorsOf probe: NSView) -> NSScrollView? {
+        if let sv = root as? NSScrollView, !probe.isDescendant(of: sv) { return sv }
+        for sub in root.subviews where sub !== probe {
+            if let found = firstSiblingScrollView(in: sub, excludingAncestorsOf: probe) { return found }
         }
         return nil
     }
@@ -1586,35 +1582,39 @@ extension View {
 /// 在所在 NSScrollView 上挂一个 NSPanGestureRecognizer, 鼠标按住拖动 → 改
 /// scroll origin。.minimumNumberOfTouches = 1 + 鼠标按钮事件让它响应鼠标。
 private struct PMHorizontalDragScroll: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView(frame: .zero)
-        DispatchQueue.main.async { attach(to: v, context: context) }
+    func makeNSView(context: Context) -> ProbeView {
+        let v = ProbeView(frame: .zero)
+        v.onAttach = { [weak coordinator = context.coordinator] probe in
+            if let coordinator { attach(to: probe, coordinator: coordinator) }
+        }
         return v
     }
-    func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async { attach(to: nsView, context: context) }
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        if context.coordinator.scrollView == nil { attach(to: nsView, coordinator: context.coordinator) }
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    final class ProbeView: NSView {
+        var onAttach: ((NSView) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in if let self { self.onAttach?(self) } }
+        }
+    }
+
     private nonisolated(unsafe) static var installedKey: UInt8 = 0
 
-    private func attach(to view: NSView, context: Context) {
-        var node: NSView? = view.superview
-        while let n = node {
-            if let sv = n as? NSScrollView {
-                // 避免重复挂 — 用 associated object 标记一次
-                if objc_getAssociatedObject(sv, &Self.installedKey) != nil { return }
-                objc_setAssociatedObject(sv, &Self.installedKey, true, .OBJC_ASSOCIATION_RETAIN)
-
-                let pan = NSPanGestureRecognizer(target: context.coordinator,
-                                                 action: #selector(Coordinator.handlePan(_:)))
-                pan.buttonMask = 0x1   // 左键
-                sv.addGestureRecognizer(pan)
-                context.coordinator.scrollView = sv
-                return
-            }
-            node = n.superview
+    private func attach(to view: NSView, coordinator: Coordinator) {
+        guard coordinator.scrollView == nil,
+              let sv = PMNSScrollerHider.nearestTargetScrollView(from: view, allowEnclosingFallback: false),
+              !(sv.documentView is NSTableView) else { return }
+        if objc_getAssociatedObject(sv, &Self.installedKey) == nil {
+            objc_setAssociatedObject(sv, &Self.installedKey, true, .OBJC_ASSOCIATION_RETAIN)
+            let pan = NSPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.handlePan(_:)))
+            pan.buttonMask = 0x1
+            sv.addGestureRecognizer(pan)
         }
+        coordinator.scrollView = sv
     }
 
     final class Coordinator: NSObject {

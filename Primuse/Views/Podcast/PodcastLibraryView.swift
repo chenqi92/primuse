@@ -109,9 +109,11 @@ final class PodcastNavigationModel {
     var showsSettings = false
     var showsSectionEditor = false
     var showsOPMLImporter = false
+    var showsNewSmartPlaylist = false
     var importMessage: String?
     var pushedShowID: String?
     var pushedEpisodeID: String?
+    var pushedSmartPlaylistID: String?
     var pushedAllEpisodes = false
     var pushedLikedEpisodes = false
     /// 本机下载的播客文件按节目分组后的那一档(`SpokenWordBook.id`)。
@@ -178,6 +180,7 @@ private struct PodcastNavigationDestinations: ViewModifier {
             .sheet(isPresented: $navigation.showsSectionEditor) {
                 PodcastSectionsEditor()
             }
+            .podcastSmartPlaylistNavigation(navigation)
             .podcastShowOrganizerAlerts(navigation.organizer)
             .fileImporter(
                 isPresented: $navigation.showsOPMLImporter,
@@ -243,36 +246,6 @@ struct PodcastLibraryToolbar: ToolbarContent {
     }
 }
 #endif
-
-/// 「+」:发现、按地址添加、导入 OPML。工具栏与极简页头共用。
-struct PodcastAddMenu: View {
-    let navigation: PodcastNavigationModel
-
-    private var availability: PodcastAvailabilityService { PodcastAvailabilityService.shared }
-
-    var body: some View {
-        Menu {
-            Button { navigation.showsDiscover = true } label: {
-                Label("podcast_discover", systemImage: "magnifyingglass")
-            }
-            if availability.allowsCustomFeeds {
-                Button {
-                    navigation.showsAddFeed = true
-                } label: {
-                    Label("podcast_add_by_url", systemImage: "link")
-                }
-                Button {
-                    navigation.showsOPMLImporter = true
-                } label: {
-                    Label("podcast_import_opml", systemImage: "square.and.arrow.down")
-                }
-            }
-        } label: {
-            Label("podcast_add", systemImage: "plus")
-        }
-        .accessibilityIdentifier("podcast.add")
-    }
-}
 
 struct PodcastShareMenu: View {
     let navigation: PodcastNavigationModel
@@ -364,22 +337,13 @@ struct PodcastLibraryContent: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 200)
             } else if let findQuery = LibraryFindPolicy.query(findText) {
-                let localMatches = PodcastLocalShowsSection.hasMatches(findQuery, in: library, catalogAnswer: localFindAnswer)
-                let subscriptionMatches = !PodcastShowsGrid.shows(matching: findQuery, in: store.shows).isEmpty
-                if !subscriptionMatches && !localMatches {
-                    ContentUnavailableView.search(text: findText)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 40)
-                } else {
-                    VStack(alignment: .leading, spacing: 28) {
-                        if localMatches {
-                            PodcastLocalShowsSection(navigation: navigation, findQuery: findQuery)
-                        }
-                        if subscriptionMatches {
-                            PodcastShowsGrid(navigation: navigation, findQuery: findQuery, organizes: onManageShows == nil)
-                        }
-                    }
-                }
+                PodcastLibrarySearchResults(
+                    navigation: navigation,
+                    findText: findText,
+                    findQuery: findQuery,
+                    localFindAnswer: localFindAnswer,
+                    organizes: onManageShows == nil
+                )
             } else if sections.isEmpty {
                 VStack(spacing: 20) {
                     PodcastWelcomeView(navigation: navigation)
@@ -396,6 +360,9 @@ struct PodcastLibraryContent: View {
                     }
                     PodcastRegionHiddenNote()
                 }
+                .background {
+                    if sections.contains(.listeningStats) { PodcastListeningStatsObservation() }
+                }
             }
         }
         .task {
@@ -411,6 +378,7 @@ struct PodcastLibraryContent: View {
     @ViewBuilder
     private func sectionContent(_ section: PodcastLibrarySection) -> some View {
         switch section {
+        case .rememberedQueue: PodcastRememberedQueueSection()
         // 文件夹与标签只在播客页上整理;首页那一面和电台那一面一样,只摆节目。
         case .myShows:
             if store.shows.isEmpty {
@@ -419,9 +387,11 @@ struct PodcastLibraryContent: View {
                 PodcastShowsGrid(navigation: navigation, onManage: onManageShows, organizes: onManageShows == nil)
             }
         case .continueListening: PodcastContinueListeningRow(navigation: navigation)
+        case .smartPlaylists: PodcastSmartPlaylistsSection(navigation: navigation)
         case .latestEpisodes: PodcastLatestEpisodesSection(navigation: navigation)
         case .likedEpisodes: PodcastLikedEpisodesSection(navigation: navigation)
         case .localShows: PodcastLocalShowsSection(navigation: navigation)
+        case .listeningStats: PodcastListeningStatsSection()
         }
     }
 }
@@ -431,21 +401,27 @@ struct PodcastLibraryContent: View {
 extension PodcastLibrarySection {
     var title: LocalizedStringKey {
         switch self {
+        case .rememberedQueue: "podcast_section_remembered_queue"
         case .myShows: "podcast_my_shows"
         case .continueListening: "podcast_continue_listening"
+        case .smartPlaylists: "podcast_smart_playlists_title"
         case .latestEpisodes: "podcast_latest_episodes"
         case .likedEpisodes: "podcast_liked_episodes"
         case .localShows: "podcast_local_shows"
+        case .listeningStats: "podcast_section_listening_stats"
         }
     }
 
     var systemImage: String {
         switch self {
+        case .rememberedQueue: "text.line.first.and.arrowtriangle.forward"
         case .myShows: "square.grid.2x2"
         case .continueListening: "play.circle"
+        case .smartPlaylists: "sparkles.rectangle.stack"
         case .latestEpisodes: "clock"
-        case .likedEpisodes: "heart"
+        case .likedEpisodes: LikeSymbolStyle.current.outline
         case .localShows: "internaldrive"
+        case .listeningStats: "chart.bar"
         }
     }
 }

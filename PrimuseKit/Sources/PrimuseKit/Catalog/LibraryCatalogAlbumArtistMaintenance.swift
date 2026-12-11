@@ -241,6 +241,7 @@ extension GroupingMaintenance {
         return rows.map { row in
             AlbumGroupingPolicy.identity(
                 albumTitle: row.albumTitle,
+                albumVersion: row.albumVersion,
                 albumArtistName: inferred[String(row.rowid)] ?? row.albumArtistName,
                 trackArtistName: row.artistName,
                 unknownArtistName: configuration.unknownArtist
@@ -292,7 +293,7 @@ extension GroupingMaintenance {
     }
 
     mutating func albumKeyAndArtistRef(for identity: AlbumGroupingIdentity) throws -> (albumKey: Int64, artistRef: Int64) {
-        let albumID = LibraryGroupingReference.hashID("\(identity.artistName):\(identity.albumTitle)")
+        let albumID = identity.albumID
         if let cached = refs.album(id: albumID) { return cached }
         if let row = try Row.fetchOne(db.cachedStatement(sql: "SELECT key, artistRef FROM album WHERE id = ?"), arguments: [albumID]) {
             let entry: (albumKey: Int64, artistRef: Int64) = (row[0], row[1])
@@ -428,7 +429,9 @@ extension GroupingMaintenance {
         ) else { throw LibraryCatalogError.corruptRow }
         let first = try LibraryCatalogSongCodec.decodeGroupingFields(firstRow)
         let sourceID = try sourceInfo(first.sourceKey).id
-        try writeAlbumAggregate(key: key, aggregate: aggregate, genre: first.genre, sourceID: sourceID, title: albumTitle)
+        try writeAlbumAggregate(
+            key: key, aggregate: aggregate, genre: first.genre, sourceID: sourceID, title: albumTitle, version: first.albumVersion
+        )
         if aggregate.sourceArtistNames != previousSourceArtists {
             let updatedAlbum = Album(
                 id: albumID,
@@ -470,17 +473,18 @@ extension GroupingMaintenance {
     }
 
     /// 专辑行的聚合列与按源、按类别的统计(调用方已清掉旧统计)。`title`:专辑标题,发行类别的标题那一条按它算
-    /// (`album.releaseTitleFlags`;各源统计里记标签认出的类别 `releaseFlags`)。
+    /// (`album.releaseTitleFlags`;各源统计里记标签认出的类别 `releaseFlags`)。`version`:显示的专辑版本,与流派
+    /// 一样取库内顺序的第一首(同一张专辑各首的版本只差大小写与空白)。
     mutating func writeAlbumAggregate(
-        key: Int64, aggregate: AlbumAggregate, genre: String?, sourceID: String, title: String
+        key: Int64, aggregate: AlbumAggregate, genre: String?, sourceID: String, title: String, version: String?
     ) throws {
         try db.cachedStatement(sql: """
             UPDATE album SET year = ?, genre = ?, sourceID = ?, firstRowid = ?, songCount = ?, duration = ?,
-                             ownerCredited = ?, sourceArtistNames = ?, releaseTitleFlags = ? WHERE key = ?
+                             ownerCredited = ?, sourceArtistNames = ?, releaseTitleFlags = ?, version = ? WHERE key = ?
             """).execute(arguments: [
                 aggregate.year, genre, sourceID, aggregate.firstRowid, aggregate.songCount, aggregate.duration,
                 aggregate.ownerCredited ? 1 : 0, Self.encodeSourceArtistNames(aggregate.sourceArtistNames),
-                AlbumReleaseCategoryRule.titleFlags(title).rawValue, key,
+                AlbumReleaseCategoryRule.titleFlags(title).rawValue, version.map(LibraryCatalogDerivedFields.columnText), key,
             ])
         let insert = try db.cachedStatement(sql: """
             INSERT INTO albumSourceStat (albumKey, sourceKey, kind, songCount, duration, maxDateAdded, releaseFlags)
