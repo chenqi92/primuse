@@ -120,11 +120,12 @@ public actor CloudDriveStreamResolver: StreamResolver {
         tokenRefreshProviders[type] = provider
     }
 
+    /// 作废会话(换线路、收到别的设备同步来的凭据)时不清被服务端拒绝过的令牌:它们按令牌原值记,
+    /// 换了新的一对本来就不会被拦;同一个已经被拒的 115 refresh_token 再提交只会招来 40140117 限流,
+    /// 把真正的「授权失效」盖成「请求过于频繁」。
     public func invalidateSession(sourceID: String) async {
         accessTokens[sourceID] = nil
         refreshedCredentials[sourceID] = nil
-        rejectedAccessTokens[sourceID] = nil
-        rejectedRefreshTokens[sourceID] = nil
         accessTokenTasks.removeValue(forKey: sourceID)?.task.cancel()
     }
 

@@ -391,6 +391,35 @@ struct CloudResolverRequestTests {
         #expect(resolved.url.host == "cdn.invalid")
     }
 
+    /// 作废会话后被拒令牌的记录还在,但只拦同一个令牌:别的设备同步来的新一对照常直接用,不去换令牌。
+    @Test func pan115NewCredentialAfterInvalidationIsNotBlockedByEarlierRejections() async throws {
+        let passportCalls = CloudSendCount()
+        let fixture = CloudResolverFixture { request in
+            if request.url?.host == "passportapi.115.com" {
+                await passportCalls.sent()
+                return (200, [:], Data(#"{"state":false,"code":40140116,"message":"refresh_token 无效","data":[]}"#.utf8))
+            }
+            guard request.value(forHTTPHeaderField: "Authorization") == "Bearer from-phone" else {
+                return (200, [:], Data(#"{"state":false,"code":40140125,"message":"access_token 无效","data":[]}"#.utf8))
+            }
+            return (200, [:], Data(#"{"state":true,"data":{"99":{"url":{"url":"https://cdn.invalid/track.flac"}}}}"#.utf8))
+        }
+        let source = MusicSource(id: UUID().uuidString, name: "115", type: .pan115)
+        let resolver = CloudDriveStreamResolver(session: fixture.session, quotaRegistry: fixture.registry)
+        let song = Song(id: "song", title: "Song", fileFormat: .flac, filePath: "pickcode", sourceID: source.id)
+
+        await #expect(throws: StreamResolveError.authFailed) {
+            _ = try await resolver.resolve(for: song, source: source, credential: SourceCredential(token: "expired", refreshToken: "consumed"))
+        }
+        #expect(await passportCalls.value == 1)
+
+        await resolver.invalidateSession(sourceID: source.id)
+        let fromPhone = SourceCredential(token: "from-phone", refreshToken: "rotated-on-phone")
+        let resolved = try await resolver.resolve(for: song, source: source, credential: fromPhone)
+        #expect(resolved.url.host == "cdn.invalid")
+        #expect(await passportCalls.value == 1, "A fresh access token must be used as is, without another refresh")
+    }
+
     @Test(arguments: [40_140_117, 40_110_000])
     func pan115TransientOrRateLimitedRefreshDoesNotBlacklistValidRefreshToken(code: Int) async throws {
         let passportCalls = CloudSendCount()
