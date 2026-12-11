@@ -8410,8 +8410,13 @@
 "player_audio_info_style_title" = "標籤樣式";
 "player_audio_info_style_outlined" = "細描邊";
 "player_audio_info_style_filled" = "柔和填滿";
+"player_audio_info_style_capsule" = "實底膠囊";
+"player_audio_info_style_gradient" = "柔和漸層";
 "player_audio_info_style_plain" = "純文字";
 "player_audio_info_shows_symbol" = "顯示音質圖示";
+"player_audio_info_shows_tier" = "顯示檔位文字";
+"player_audio_info_tier_colors" = "依檔位著色";
+"player_audio_info_tier_colors_footer" = "Hi-Res、無損、DSD 與杜比全景聲各用一種柔和的顏色。關閉時標籤與時間數字同為灰色。";
 "player_audio_info_detail_title" = "標籤附加資訊";
 "player_audio_info_detail_footer" = "選擇音質標籤分隔線右側顯示音訊規格、目前等化器預設或隱藏。輕點標籤隨時可查看完整規格。";
 "player_audio_info_detail_specs" = "音訊規格";

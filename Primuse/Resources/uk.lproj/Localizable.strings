@@ -8339,8 +8339,13 @@
 "player_audio_info_style_title" = "Стиль мітки";
 "player_audio_info_style_outlined" = "Контур";
 "player_audio_info_style_filled" = "Заливка";
+"player_audio_info_style_capsule" = "Капсула";
+"player_audio_info_style_gradient" = "М’який градієнт";
 "player_audio_info_style_plain" = "Мінімальний";
 "player_audio_info_shows_symbol" = "Показувати значок якості";
+"player_audio_info_shows_tier" = "Показувати рівень якості";
+"player_audio_info_tier_colors" = "Колір за рівнем якості";
+"player_audio_info_tier_colors_footer" = "Hi-Res, Без втрат, DSD і Dolby Atmos отримують власні м’які кольори. Якщо вимкнено, мітки лишаються сірими, як час.";
 "player_audio_info_detail_title" = "Додаткова інформація мітки";
 "player_audio_info_detail_footer" = "Оберіть, що показувати праворуч від роздільника: параметри аудіо, активний пресет еквалайзера чи нічого. Торкніться мітки для всіх деталей.";
 "player_audio_info_detail_specs" = "Параметри аудіо";

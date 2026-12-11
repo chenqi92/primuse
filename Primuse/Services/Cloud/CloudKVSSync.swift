@@ -802,6 +802,8 @@ final class InterfaceLayoutSync {
         PlayerAppearancePreferences.audioInfoModeKey,
         PlayerAppearancePreferences.audioInfoTagStyleKey,
         PlayerAppearancePreferences.audioInfoShowsSymbolKey,
+        PlayerAppearancePreferences.audioInfoShowsTierKey,
+        PlayerAppearancePreferences.audioInfoTierColorsKey,
         PlayerAppearancePreferences.audioInfoDetailModeKey,
         PlayerAppearancePreferences.audioInfoShowsEqualizerKey,
         PlayerAppearancePreferences.showsReplayGainBadgeKey,

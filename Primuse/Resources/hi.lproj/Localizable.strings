@@ -8339,8 +8339,13 @@
 "player_audio_info_style_title" = "बैज शैली";
 "player_audio_info_style_outlined" = "आउटलाइन";
 "player_audio_info_style_filled" = "भरा हुआ";
+"player_audio_info_style_capsule" = "कैप्सूल";
+"player_audio_info_style_gradient" = "सॉफ़्ट ग्रेडिएंट";
 "player_audio_info_style_plain" = "मिनिमल";
 "player_audio_info_shows_symbol" = "क्वालिटी आइकन दिखाएँ";
+"player_audio_info_shows_tier" = "क्वालिटी स्तर दिखाएँ";
+"player_audio_info_tier_colors" = "क्वालिटी स्तर के अनुसार रंग";
+"player_audio_info_tier_colors_footer" = "Hi-Res, लॉसलेस, DSD और Dolby Atmos को अलग-अलग हल्का रंग देता है। बंद होने पर बैज समय के अंकों जैसे ही धूसर रहते हैं।";
 "player_audio_info_detail_title" = "बैज अतिरिक्त जानकारी";
 "player_audio_info_detail_footer" = "विभाजक के दाईं ओर ऑडियो विवरण, सक्रिय इक्वलाइज़र प्रीसेट या कुछ नहीं दिखाना चुनें। पूरा विवरण देखने के लिए बैज पर टैप करें।";
 "player_audio_info_detail_specs" = "ऑडियो विवरण";

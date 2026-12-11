@@ -8526,8 +8526,13 @@
 "player_audio_info_style_title" = "标签样式";
 "player_audio_info_style_outlined" = "细描边";
 "player_audio_info_style_filled" = "柔和填充";
+"player_audio_info_style_capsule" = "实底胶囊";
+"player_audio_info_style_gradient" = "柔和渐变";
 "player_audio_info_style_plain" = "纯文字";
 "player_audio_info_shows_symbol" = "显示音质图标";
+"player_audio_info_shows_tier" = "显示档位文字";
+"player_audio_info_tier_colors" = "按档位着色";
+"player_audio_info_tier_colors_footer" = "Hi-Res、无损、DSD 和杜比全景声各用一种柔和的颜色。关闭时标签与时间数字同为灰色。";
 "player_audio_info_detail_title" = "标签附加信息";
 "player_audio_info_detail_footer" = "选择音质标签分隔线右侧显示音频规格、当前均衡器预设或隐藏。轻点标签随时可查看完整规格。";
 "player_audio_info_detail_specs" = "音频规格";

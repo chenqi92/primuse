@@ -8339,8 +8339,13 @@
 "player_audio_info_style_title" = "نمط الشارة";
 "player_audio_info_style_outlined" = "بإطار";
 "player_audio_info_style_filled" = "ممتلئ";
+"player_audio_info_style_capsule" = "كبسولة";
+"player_audio_info_style_gradient" = "تدرّج ناعم";
 "player_audio_info_style_plain" = "نص فقط";
 "player_audio_info_shows_symbol" = "إظهار أيقونة الجودة";
+"player_audio_info_shows_tier" = "إظهار مستوى الجودة";
+"player_audio_info_tier_colors" = "تلوين حسب مستوى الجودة";
+"player_audio_info_tier_colors_footer" = "يمنح Hi-Res ودون فقدان وDSD وDolby Atmos لونًا هادئًا لكل منها. عند الإيقاف تبقى الشارات رمادية مثل أرقام الوقت.";
 "player_audio_info_detail_title" = "المعلومة الثانوية للشارة";
 "player_audio_info_detail_footer" = "اختر عرض مواصفات الصوت أو إعداد المعادل النشط أو إخفاءه بعد الفاصل. اضغط على الشارة لعرض التفاصيل الكاملة في أي وقت.";
 "player_audio_info_detail_specs" = "مواصفات الصوت";

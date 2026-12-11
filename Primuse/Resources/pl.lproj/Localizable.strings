@@ -8339,8 +8339,13 @@
 "player_audio_info_style_title" = "Styl etykiety";
 "player_audio_info_style_outlined" = "Obrys";
 "player_audio_info_style_filled" = "Wypełnienie";
+"player_audio_info_style_capsule" = "Kapsułka";
+"player_audio_info_style_gradient" = "Delikatny gradient";
 "player_audio_info_style_plain" = "Minimalny";
 "player_audio_info_shows_symbol" = "Pokaż ikonę jakości";
+"player_audio_info_shows_tier" = "Pokaż poziom jakości";
+"player_audio_info_tier_colors" = "Kolor według poziomu jakości";
+"player_audio_info_tier_colors_footer" = "Hi-Res, Bezstratne, DSD i Dolby Atmos dostają własne, stonowane kolory. Po wyłączeniu etykiety mają ten sam szary kolor co czas.";
 "player_audio_info_detail_title" = "Dodatkowe dane etykiety";
 "player_audio_info_detail_footer" = "Wybierz, czy obok separatora wyświetlać parametry audio, aktywny korektor, czy nic. Stuknij etykietę, aby zobaczyć pełne dane.";
 "player_audio_info_detail_specs" = "Parametry audio";

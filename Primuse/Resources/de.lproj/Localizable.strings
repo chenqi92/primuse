@@ -8433,8 +8433,13 @@
 "player_audio_info_style_title" = "Plakettenstil";
 "player_audio_info_style_outlined" = "Kontur";
 "player_audio_info_style_filled" = "Gefüllt";
+"player_audio_info_style_capsule" = "Kapsel";
+"player_audio_info_style_gradient" = "Sanfter Verlauf";
 "player_audio_info_style_plain" = "Minimal";
 "player_audio_info_shows_symbol" = "Qualitätssymbol anzeigen";
+"player_audio_info_shows_tier" = "Qualitätsstufe anzeigen";
+"player_audio_info_tier_colors" = "Nach Qualitätsstufe einfärben";
+"player_audio_info_tier_colors_footer" = "Hi-Res, Verlustfrei, DSD und Dolby Atmos erhalten je eine dezente Farbe. Ausgeschaltet bleiben die Plaketten im selben Grau wie die Zeitangaben.";
 "player_audio_info_detail_title" = "Zusatzinfo der Plakette";
 "player_audio_info_detail_footer" = "Wähle, ob rechts vom Trennstrich technische Daten, das aktive Equalizer-Preset oder nichts angezeigt wird. Tippe jederzeit für alle Details.";
 "player_audio_info_detail_specs" = "Audiodaten";

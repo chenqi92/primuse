@@ -8434,8 +8434,13 @@
 "player_audio_info_style_title" = "バッジスタイル";
 "player_audio_info_style_outlined" = "細枠";
 "player_audio_info_style_filled" = "ソフト塗り";
+"player_audio_info_style_capsule" = "カプセル";
+"player_audio_info_style_gradient" = "ソフトグラデーション";
 "player_audio_info_style_plain" = "テキストのみ";
 "player_audio_info_shows_symbol" = "音質アイコンを表示";
+"player_audio_info_shows_tier" = "音質名を表示";
+"player_audio_info_tier_colors" = "音質ごとに色分け";
+"player_audio_info_tier_colors_footer" = "Hi-Res、ロスレス、DSD、ドルビーアトモスをそれぞれ落ち着いた色で表示します。オフのときは時間表示と同じグレーです。";
 "player_audio_info_detail_title" = "バッジの追加情報";
 "player_audio_info_detail_footer" = "音質バッジの区切り線の右側にオーディオ仕様、有効なイコライザープリセット、または非表示を選びます。タップで常に詳細を確認できます。";
 "player_audio_info_detail_specs" = "オーディオ仕様";

@@ -7,9 +7,10 @@ struct NowPlayingSourceLabel: Equatable {
     let name: String
 }
 
-/// 播放页的小标签:细描边的小牌,单色,跟两端的时间数字同一灰阶 —— 不用音质色,
-/// 免得一块橙色在整页低饱和的灰里跳出来。「Hi-Res ▏24/96」这种前后两截的,
-/// 粗的一截是等级,细的一截是规格,中间一道细竖线。
+/// 播放页的小标签:默认是细描边的小牌,单色,跟两端的时间数字同一灰阶 —— 默认不用音质色,
+/// 免得一块橙色在整页低饱和的灰里跳出来(「按档位着色」打开时才换成各档的柔和色,见
+/// `NowPlayingAudioTagTone`)。「Hi-Res ▏24/96」这种前后两截的,粗的一截是等级,细的一截是规格,
+/// 中间一道细竖线。底子的画法见 `NowPlayingAudioTagBackground`。
 struct NowPlayingAudioTag: View {
     var symbol: String? = nil
     var title: String? = nil
@@ -17,14 +18,16 @@ struct NowPlayingAudioTag: View {
     var tagStyle: NowPlayingAudioTagStyle = .outlined
     let tint: Color
     var pulsesSymbol = false
+    /// 这个值一变,符号轻轻弹一下(换歌时)。nil 不弹;减弱动态效果时调用方传 nil。
+    var symbolBounceTrigger: String? = nil
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 4.5, style: .continuous)
         HStack(spacing: 4) {
             if let symbol {
                 Image(systemName: symbol)
                     .imageScale(.small)
                     .symbolEffect(.pulse, options: .repeating, isActive: pulsesSymbol)
+                    .symbolEffect(.bounce.byLayer, options: .nonRepeating, value: symbolBounceTrigger)
             }
             if let title {
                 Text(verbatim: title)
@@ -43,24 +46,10 @@ struct NowPlayingAudioTag: View {
         }
         .font(.caption2.monospacedDigit())
         .lineLimit(1)
-        .padding(.horizontal, tagStyle == .plain ? 2 : 5)
+        .padding(.horizontal, NowPlayingAudioTagBackground.horizontalPadding(for: tagStyle))
         .padding(.vertical, 2)
         .foregroundStyle(tint)
-        .background {
-            switch tagStyle {
-            case .outlined:
-                shape.fill(tint.opacity(0.08))
-            case .filled:
-                shape.fill(tint.opacity(0.16))
-            case .plain:
-                Color.clear
-            }
-        }
-        .overlay {
-            if tagStyle == .outlined {
-                shape.strokeBorder(tint.opacity(0.5), lineWidth: 0.75)
-            }
-        }
+        .modifier(NowPlayingAudioTagBackground(style: tagStyle, tint: tint))
     }
 }
 
@@ -101,10 +90,15 @@ struct NowPlayingAudioTagRow: View {
     private var tagStyleRawValue = NowPlayingAudioTagStyle.outlined.rawValue
     @AppStorage(PlayerAppearancePreferences.audioInfoShowsSymbolKey)
     private var showsSymbol = PlayerAppearancePreferences.audioInfoShowsSymbolByDefault
+    @AppStorage(PlayerAppearancePreferences.audioInfoShowsTierKey)
+    private var showsTier = PlayerAppearancePreferences.audioInfoShowsTierByDefault
+    @AppStorage(PlayerAppearancePreferences.audioInfoTierColorsKey)
+    private var usesTierColors = PlayerAppearancePreferences.audioInfoTierColorsByDefault
     @AppStorage(PlayerAppearancePreferences.audioInfoDetailModeKey)
     private var detailModeRawValue = NowPlayingAudioInfoDetailMode.specs.rawValue
     @AppStorage(PlayerAppearancePreferences.audioInfoShowsEqualizerKey)
     private var showsEqualizerBadge = PlayerAppearancePreferences.audioInfoShowsEqualizerByDefault
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showsDetails = false
 
@@ -113,28 +107,51 @@ struct NowPlayingAudioTagRow: View {
     static let equalizerMaxWidth: CGFloat = 88
 
     private var tagStyle: NowPlayingAudioTagStyle {
-        PlayerAppearancePreferences.audioInfoTagStyle(rawValue: tagStyleRawValue)
+        .resolved(rawValue: tagStyleRawValue)
     }
 
     private var detailMode: NowPlayingAudioInfoDetailMode {
-        PlayerAppearancePreferences.audioInfoDetailMode(rawValue: detailModeRawValue)
+        .resolved(rawValue: detailModeRawValue)
+    }
+
+    /// 图标与颜色按这一档(Apple Music 的曲目按它提供的档位)。
+    private var displayQuality: AudioQuality {
+        NowPlayingAudioTagBadgePolicy.displayQuality(for: song)
+    }
+
+    /// 杜比全景声单独一枚,只给 Apple Music 目录曲(见 `NowPlayingAudioTagBadgePolicy.showsDolbyAtmos`)。
+    private var dolbyAtmosLabel: String? {
+        NowPlayingAudioTagBadgePolicy.showsDolbyAtmos(
+            sourceID: song.sourceID,
+            audioVariants: song.audioVariants,
+            isTranscoded: transcodedStream != nil
+        ) ? PMString(AudioVariant.dolbyAtmos.localizationKey) : nil
     }
 
     private var resolvedBadges: NowPlayingAudioTagBadgePolicy.Resolved {
         NowPlayingAudioTagBadgePolicy.resolve(
             showsAudio: showsAudio,
             showsSymbol: showsSymbol,
+            showsTier: showsTier,
             detailMode: detailMode,
             showsEqualizerBadge: showsEqualizerBadge,
-            quality: song.audioQuality,
+            quality: displayQuality,
             isTranscoded: transcodedStream != nil,
             qualityLabel: qualityLabel,
             specDetail: tagDetail,
-            dolbyAtmosLabel: song.audioVariants?.offersDolbyAtmos == true
-                ? PMString(AudioVariant.dolbyAtmos.localizationKey)
-                : nil,
+            dolbyAtmosLabel: dolbyAtmosLabel,
             activeEqualizerName: activeEqualizerName
         )
+    }
+
+    /// 「按档位着色」打开时换成这一档的柔和色,关着时就是传进来的灰阶。
+    private func toneTint(_ tone: NowPlayingAudioTagTone) -> Color {
+        usesTierColors ? tone.tinted(tint) : tint
+    }
+
+    /// 换歌时音质符号轻轻弹一下;减弱动态效果时不弹。
+    private var symbolBounceTrigger: String? {
+        reduceMotion ? nil : song.id
     }
     #if DEBUG
     /// 取证用:启动时带 `PRIMUSE_DEBUG_AUDIO_INFO_OUTPUT=1` 就一出现便打开信息卡。
@@ -157,7 +174,8 @@ struct NowPlayingAudioTagRow: View {
                 )
                 .accessibilityElement(children: .combine)
                 .transition(.opacity)
-            } else if audioTag != nil || equalizerTag != nil || replayGainTag != nil || taggedSource != nil {
+            } else if audioTag != nil || spatialTag != nil || equalizerTag != nil || replayGainTag != nil
+                        || taggedSource != nil {
                 Button { showsDetails = true } label: {
                     tags
                         // 牌子只有 17pt 高,命中区往下补到够手指点;上面紧挨着进度条,不往上补。
@@ -194,20 +212,29 @@ struct NowPlayingAudioTagRow: View {
         #endif
     }
 
-    /// 窄屏或大字号下优先保留响度状态与核心音质/均衡器标签,完整音质仍可点开查看。
+    /// 窄屏或大字号下优先保留响度状态与核心音质/均衡器标签,完整音质仍可点开查看。杜比全景声那一枚
+    /// 跟在音质后面,放不下时先让出来。
     private var tags: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) {
                 audioTag
+                spatialTag
                 equalizerTag
                 replayGainTag
                 sourceTag
             }
-            if audioTag != nil || equalizerTag != nil || replayGainTag != nil {
+            if audioTag != nil || spatialTag != nil || equalizerTag != nil || replayGainTag != nil {
                 HStack(spacing: 6) {
                     audioTag
+                    spatialTag
                     equalizerTag
                     replayGainTag
+                }
+            }
+            if audioTag != nil || spatialTag != nil {
+                HStack(spacing: 6) {
+                    audioTag
+                    spatialTag
                 }
             }
             if audioTag != nil || equalizerTag != nil {
@@ -226,6 +253,8 @@ struct NowPlayingAudioTagRow: View {
                 replayGainTag
             } else if let audioTag {
                 audioTag
+            } else if let spatialTag {
+                spatialTag
             } else if let equalizerTag {
                 equalizerTag
             } else {
@@ -244,12 +273,26 @@ struct NowPlayingAudioTagRow: View {
             title: resolved.audioTitle,
             detail: resolved.audioDetail,
             tagStyle: tagStyle,
-            tint: tint
+            tint: toneTint(.tone(for: displayQuality, isTranscoded: transcodedStream != nil)),
+            symbolBounceTrigger: symbolBounceTrigger
         )
         if detailMode == .equalizer, resolved.audioDetail != nil {
             return AnyView(NowPlayingWidthCap(maxWidth: 180) { tag })
         }
         return AnyView(tag)
+    }
+
+    /// 杜比全景声:通用空间音频符号加文字,不放杜比的标志。
+    private var spatialTag: NowPlayingAudioTag? {
+        let resolved = resolvedBadges
+        guard resolved.hasSpatialTag else { return nil }
+        return NowPlayingAudioTag(
+            symbol: resolved.spatialSymbol,
+            title: resolved.spatialTitle,
+            tagStyle: tagStyle,
+            tint: toneTint(.spatial),
+            symbolBounceTrigger: symbolBounceTrigger
+        )
     }
 
     private var equalizerTag: AnyView? {
@@ -426,7 +469,11 @@ struct NowPlayingAudioTagRow: View {
         var parts: [String] = []
         let resolved = resolvedBadges
         if resolved.hasAudioTag {
-            parts.append(contentsOf: [resolved.audioTitle, resolved.audioDetail].compactMap { $0 })
+            // 档位字关掉、只剩图标时,读屏照样念出档位。
+            parts.append(contentsOf: [resolved.audioTitle ?? qualityLabel, resolved.audioDetail].compactMap { $0 })
+        }
+        if resolved.hasSpatialTag, let dolbyAtmosLabel {
+            parts.append(dolbyAtmosLabel)
         }
         if let eqName = resolved.separateEqualizerName {
             parts.append(eqName)

@@ -8339,8 +8339,13 @@
 "player_audio_info_style_title" = "Estilo de insignia";
 "player_audio_info_style_outlined" = "Contorno";
 "player_audio_info_style_filled" = "Relleno";
+"player_audio_info_style_capsule" = "Cápsula";
+"player_audio_info_style_gradient" = "Degradado suave";
 "player_audio_info_style_plain" = "Minimalista";
 "player_audio_info_shows_symbol" = "Mostrar ícono de calidad";
+"player_audio_info_shows_tier" = "Mostrar nivel de calidad";
+"player_audio_info_tier_colors" = "Color según la calidad";
+"player_audio_info_tier_colors_footer" = "Da un color suave a Hi-Res, Sin pérdida, DSD y Dolby Atmos. Si está desactivado, las insignias quedan del mismo gris que los tiempos.";
 "player_audio_info_detail_title" = "Dato secundario de la insignia";
 "player_audio_info_detail_footer" = "Elige si mostrar especificaciones técnicas, el ajuste activo del ecualizador o nada tras la línea divisoria. Toca la insignia para ver todos los detalles.";
 "player_audio_info_detail_specs" = "Especificaciones";

@@ -8339,8 +8339,13 @@
 "player_audio_info_style_title" = "Estilo do selo";
 "player_audio_info_style_outlined" = "Contorno";
 "player_audio_info_style_filled" = "Preenchido";
+"player_audio_info_style_capsule" = "Cápsula";
+"player_audio_info_style_gradient" = "Gradiente suave";
 "player_audio_info_style_plain" = "Minimalista";
 "player_audio_info_shows_symbol" = "Mostrar ícone de qualidade";
+"player_audio_info_shows_tier" = "Mostrar nível de qualidade";
+"player_audio_info_tier_colors" = "Cor por nível de qualidade";
+"player_audio_info_tier_colors_footer" = "Dá uma cor suave a Hi-Res, Sem perdas, DSD e Dolby Atmos. Desativado, os selos ficam no mesmo cinza dos tempos.";
 "player_audio_info_detail_title" = "Detalhe secundário do selo";
 "player_audio_info_detail_footer" = "Escolha mostrar especificações técnicas, a predefinição ativa do equalizador ou nada após o divisor. Toque no selo para ver tudo.";
 "player_audio_info_detail_specs" = "Especificações";

@@ -8339,8 +8339,13 @@
 "player_audio_info_style_title" = "Стиль значка качества";
 "player_audio_info_style_outlined" = "Контур";
 "player_audio_info_style_filled" = "Заливка";
+"player_audio_info_style_capsule" = "Капсула";
+"player_audio_info_style_gradient" = "Мягкий градиент";
 "player_audio_info_style_plain" = "Минимальный";
 "player_audio_info_shows_symbol" = "Показывать значок качества";
+"player_audio_info_shows_tier" = "Показывать уровень качества";
+"player_audio_info_tier_colors" = "Цвет по уровню качества";
+"player_audio_info_tier_colors_footer" = "Hi-Res, Без потерь, DSD и Dolby Atmos получают свои мягкие цвета. Если выключено, значки остаются серыми, как время.";
 "player_audio_info_detail_title" = "Доп. данные в значке";
 "player_audio_info_detail_footer" = "Выберите, что показывать справа от разделителя: параметры аудио, активный пресет эквалайзера или ничего. Нажмите на значок для полных сведений.";
 "player_audio_info_detail_specs" = "Параметры аудио";

@@ -8339,8 +8339,13 @@
 "player_audio_info_style_title" = "Etiket Stili";
 "player_audio_info_style_outlined" = "Çerçeveli";
 "player_audio_info_style_filled" = "Dolgulu";
+"player_audio_info_style_capsule" = "Kapsül";
+"player_audio_info_style_gradient" = "Yumuşak Geçiş";
 "player_audio_info_style_plain" = "Minimal";
 "player_audio_info_shows_symbol" = "Kalite Simgesini Göster";
+"player_audio_info_shows_tier" = "Kalite Düzeyini Göster";
+"player_audio_info_tier_colors" = "Kalite Düzeyine Göre Renklendir";
+"player_audio_info_tier_colors_footer" = "Hi-Res, Kayıpsız, DSD ve Dolby Atmos'a ayrı birer yumuşak renk verir. Kapalıyken etiketler süre göstergeleriyle aynı gri renkte kalır.";
 "player_audio_info_detail_title" = "Etiket Ek Bilgisi";
 "player_audio_info_detail_footer" = "Ayırıcının sağında ses teknik bilgilerini, etkin ekolayzer ayarını veya hiçbir şeyi göstermeyi seçin. Tüm ayrıntılar için etikete dokunun.";
 "player_audio_info_detail_specs" = "Ses Özellikleri";

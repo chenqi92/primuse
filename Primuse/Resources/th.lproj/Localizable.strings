@@ -8339,8 +8339,13 @@
 "player_audio_info_style_title" = "รูปแบบป้ายข้อมูล";
 "player_audio_info_style_outlined" = "เส้นขอบ";
 "player_audio_info_style_filled" = "พื้นทึบนุ่ม";
+"player_audio_info_style_capsule" = "แคปซูล";
+"player_audio_info_style_gradient" = "ไล่สีนุ่มนวล";
 "player_audio_info_style_plain" = "ข้อความล้วน";
 "player_audio_info_shows_symbol" = "แสดงไอคอนคุณภาพเสียง";
+"player_audio_info_shows_tier" = "แสดงระดับคุณภาพ";
+"player_audio_info_tier_colors" = "ใส่สีตามระดับคุณภาพ";
+"player_audio_info_tier_colors_footer" = "ให้ Hi-Res, ไม่สูญเสียคุณภาพ, DSD และ Dolby Atmos มีสีอ่อน ๆ แยกกัน เมื่อปิด ป้ายจะเป็นสีเทาเหมือนตัวเลขเวลา";
 "player_audio_info_detail_title" = "ข้อมูลเสริมบนป้าย";
 "player_audio_info_detail_footer" = "เลือกแสดงสเปกเสียง พรีเซ็ตอีควอไลเซอร์ที่ใช้อยู่ หรือไม่แสดงหลังเส้นคั่น แตะที่ป้ายเพื่อดูรายละเอียดเต็มได้เสมอ";
 "player_audio_info_detail_specs" = "สเปกเสียง";

@@ -175,12 +175,16 @@ public enum NowPlayingAudioInfoMode: String, CaseIterable, Sendable {
     }
 }
 
-/// 播放页音频标签的外观样式。
+/// 播放页音频标签的外观样式。设置里按这个顺序列出;存的是原始值,旧版本读到不认得的值退回细描边。
 public enum NowPlayingAudioTagStyle: String, CaseIterable, Sendable {
     /// 默认细描边小牌。
     case outlined
-    /// 柔和半透明实底胶囊。
+    /// 柔和半透明实底小牌。
     case filled
+    /// 实底胶囊:圆头、底色稍实,不描边。
+    case capsule
+    /// 柔和渐变底:从左上往右下淡下去,带一道同样渐隐的细边。
+    case gradient
     /// 无边框纯文字与图标。
     case plain
 
@@ -203,6 +207,27 @@ public enum NowPlayingAudioInfoDetailMode: String, CaseIterable, Sendable {
     }
 }
 
+/// 「按档位着色」打开时音频标签取哪一种颜色(界面层把它换成具体的柔和色)。关着时一律是和时间数字
+/// 同一灰阶的单色。有损和服务端转码流不着色。
+public enum NowPlayingAudioTagTone: String, CaseIterable, Sendable {
+    case neutral
+    case lossless
+    case hiRes
+    case dsd
+    /// 杜比全景声那一枚。
+    case spatial
+
+    public static func tone(for quality: AudioQuality, isTranscoded: Bool) -> Self {
+        guard !isTranscoded else { return .neutral }
+        switch quality {
+        case .dsd: return .dsd
+        case .hiRes: return .hiRes
+        case .lossless: return .lossless
+        case .standard: return .neutral
+        }
+    }
+}
+
 /// 播放页音频标签与均衡器标签的组合策略（纯逻辑，仅使用无限制通用 SF Symbols）。
 public enum NowPlayingAudioTagBadgePolicy {
     public struct Resolved: Equatable, Sendable {
@@ -210,23 +235,55 @@ public enum NowPlayingAudioTagBadgePolicy {
         public let audioTitle: String?
         public let audioDetail: String?
         public let separateEqualizerName: String?
+        /// 单独一枚的杜比全景声标签:通用空间音频符号加文字。不标时两者都是 nil。
+        public var spatialSymbol: String? = nil
+        public var spatialTitle: String? = nil
 
-        public var hasAudioTag: Bool { audioTitle != nil || audioDetail != nil }
+        /// 档位字、规格都关掉时可以只剩一个图标。
+        public var hasAudioTag: Bool { audioTitle != nil || audioDetail != nil || audioSymbol != nil }
+        public var hasSpatialTag: Bool { spatialSymbol != nil || spatialTitle != nil }
     }
 
+    /// 杜比全景声标签用的符号:系统自带、没有使用限制的通用空间音频类符号。不用杜比的标志(要杜比授权)。
+    public static let spatialAudioSymbolName = "person.wave.2.fill"
+
+    /// 波形一族:无损是波形,Hi-Res 是实心圆里的波形,DSD 是空心圆里的波形,有损与转码流是一道细波。
     public static func symbolName(for quality: AudioQuality, isTranscoded: Bool) -> String {
         if isTranscoded { return "waveform.path" }
         switch quality {
         case .dsd: return "waveform.circle"
-        case .hiRes: return "waveform.badge.plus"
+        case .hiRes: return "waveform.circle.fill"
         case .lossless: return "waveform"
         case .standard: return "waveform.path"
         }
     }
 
+    /// 标签按哪一档画图标、取颜色。带了 Apple Music 音质版本的曲目按它提供的档位(这类曲目的采样率、
+    /// 位深是空的,按 `audioQuality` 推最高只到无损),和标签上写的档位字一致。
+    public static func displayQuality(for song: Song) -> AudioQuality {
+        guard let variants = song.audioVariants, !variants.isEmpty else { return song.audioQuality }
+        switch variants.bestLosslessTier {
+        case .highResolutionLossless: return .hiRes
+        case .lossless: return .lossless
+        default: return .standard
+        }
+    }
+
+    /// 要不要单独标一枚杜比全景声。只有 Apple Music 目录曲(由系统播放器出声,可以按全景声渲染)提供它时才标;
+    /// 本机文件、服务器源就算带着这组值也不标 —— 我们自己的引擎不按全景声渲染,标了是误导。转码流也不标。
+    public static func showsDolbyAtmos(sourceID: String, audioVariants: [AudioVariant]?, isTranscoded: Bool) -> Bool {
+        !isTranscoded && sourceID == AppleMusicLibraryIdentity.sourceID && audioVariants?.offersDolbyAtmos == true
+    }
+
+    /// - Parameters:
+    ///   - showsTier: 显示档位字(Hi-Res、无损、DSD,杜比全景声那一枚的文字)。关掉后档位字只在图标、
+    ///     规格也都不显示时留着,标签不会变成一块空牌。
+    ///   - dolbyAtmosLabel: 杜比全景声的文字;只在 `showsDolbyAtmos` 成立时由调用方给出,单独成一枚标签,
+    ///     不再塞进规格那半截。
     public static func resolve(
         showsAudio: Bool,
         showsSymbol: Bool,
+        showsTier: Bool = true,
         detailMode: NowPlayingAudioInfoDetailMode,
         showsEqualizerBadge: Bool,
         quality: AudioQuality,
@@ -252,7 +309,7 @@ public enum NowPlayingAudioTagBadgePolicy {
         let embedsEqualizerInAudioTag: Bool
         switch detailMode {
         case .specs:
-            resolvedDetail = specDetail ?? dolbyAtmosLabel
+            resolvedDetail = specDetail
             embedsEqualizerInAudioTag = false
         case .equalizer:
             if let effectiveEQ, qualityLabel != nil {
@@ -263,11 +320,11 @@ public enum NowPlayingAudioTagBadgePolicy {
                 embedsEqualizerInAudioTag = false
             } else {
                 // 有损曲目或转码流没有音质等级前缀时，保留规格或直接展示 EQ，避免整个标签消失。
-                resolvedDetail = effectiveEQ ?? specDetail ?? dolbyAtmosLabel
+                resolvedDetail = effectiveEQ ?? specDetail
                 embedsEqualizerInAudioTag = effectiveEQ != nil
             }
         case .hidden:
-            resolvedDetail = qualityLabel == nil ? (specDetail ?? dolbyAtmosLabel) : nil
+            resolvedDetail = qualityLabel == nil ? specDetail : nil
             embedsEqualizerInAudioTag = false
         }
 
@@ -275,12 +332,20 @@ public enum NowPlayingAudioTagBadgePolicy {
         let symbol = (hasAudio && showsSymbol)
             ? symbolName(for: quality, isTranscoded: isTranscoded)
             : nil
+        var title = showsTier ? qualityLabel : nil
+        if title == nil, resolvedDetail == nil, symbol == nil {
+            title = qualityLabel
+        }
         let separateEQ = (showsEqualizerBadge && !embedsEqualizerInAudioTag) ? effectiveEQ : nil
+        let spatialSymbol = (dolbyAtmosLabel != nil && showsSymbol) ? spatialAudioSymbolName : nil
+        let spatialTitle = (showsTier || spatialSymbol == nil) ? dolbyAtmosLabel : nil
         return Resolved(
             audioSymbol: symbol,
-            audioTitle: qualityLabel,
+            audioTitle: title,
             audioDetail: resolvedDetail,
-            separateEqualizerName: separateEQ
+            separateEqualizerName: separateEQ,
+            spatialSymbol: spatialSymbol,
+            spatialTitle: spatialTitle
         )
     }
 }

@@ -163,7 +163,7 @@ struct NowPlayingAudioInfoPolicyTests {
             dolbyAtmosLabel: nil,
             activeEqualizerName: "沉浸低音"
         )
-        #expect(specsWithEQ.audioSymbol == "waveform.badge.plus")
+        #expect(specsWithEQ.audioSymbol == "waveform.circle.fill")
         #expect(specsWithEQ.audioTitle == "Hi-Res")
         #expect(specsWithEQ.audioDetail == "24/48")
         #expect(specsWithEQ.separateEqualizerName == "沉浸低音")
@@ -221,5 +221,136 @@ struct NowPlayingAudioInfoPolicyTests {
 
         #expect(NowPlayingAudioTagBadgePolicy.symbolName(for: .dsd, isTranscoded: false) == "waveform.circle")
         #expect(NowPlayingAudioTagBadgePolicy.symbolName(for: .hiRes, isTranscoded: true) == "waveform.path")
+    }
+
+    @Test("Quality symbols are one waveform family: lossless, Hi-Res and DSD each get their own")
+    func waveformSymbolFamily() {
+        #expect(NowPlayingAudioTagBadgePolicy.symbolName(for: .lossless, isTranscoded: false) == "waveform")
+        #expect(NowPlayingAudioTagBadgePolicy.symbolName(for: .hiRes, isTranscoded: false) == "waveform.circle.fill")
+        #expect(NowPlayingAudioTagBadgePolicy.symbolName(for: .dsd, isTranscoded: false) == "waveform.circle")
+        #expect(NowPlayingAudioTagBadgePolicy.symbolName(for: .standard, isTranscoded: false) == "waveform.path")
+        let all = AudioQuality.allCases.map { NowPlayingAudioTagBadgePolicy.symbolName(for: $0, isTranscoded: false) }
+        #expect(Set(all).count == all.count)
+        #expect(all.allSatisfy { $0.hasPrefix("waveform") })
+        #expect(NowPlayingAudioTagBadgePolicy.spatialAudioSymbolName == "person.wave.2.fill")
+    }
+
+    @Test("Dolby Atmos is its own badge, and only for Apple Music catalog songs")
+    func dolbyAtmosOnlyForAppleMusic() {
+        let appleMusic = AppleMusicLibraryIdentity.sourceID
+        let offers: [AudioVariant] = [.lossless, .dolbyAtmos]
+        #expect(NowPlayingAudioTagBadgePolicy.showsDolbyAtmos(sourceID: appleMusic, audioVariants: offers, isTranscoded: false))
+        // 本机文件、服务器源就算带着这组值也不标:本地引擎不按全景声渲染。
+        #expect(!NowPlayingAudioTagBadgePolicy.showsDolbyAtmos(sourceID: "local-folder", audioVariants: offers, isTranscoded: false))
+        #expect(!NowPlayingAudioTagBadgePolicy.showsDolbyAtmos(sourceID: "navidrome-1", audioVariants: [.dolbyAtmos], isTranscoded: false))
+        #expect(!NowPlayingAudioTagBadgePolicy.showsDolbyAtmos(sourceID: appleMusic, audioVariants: [.lossless], isTranscoded: false))
+        #expect(!NowPlayingAudioTagBadgePolicy.showsDolbyAtmos(sourceID: appleMusic, audioVariants: nil, isTranscoded: false))
+        #expect(!NowPlayingAudioTagBadgePolicy.showsDolbyAtmos(sourceID: appleMusic, audioVariants: offers, isTranscoded: true))
+
+        // 单独成一枚:规格那半截不再写全景声,没有规格时也不拿它顶上。
+        for mode in NowPlayingAudioInfoDetailMode.allCases {
+            let resolved = NowPlayingAudioTagBadgePolicy.resolve(
+                showsAudio: true, showsSymbol: true, detailMode: mode, showsEqualizerBadge: false,
+                quality: .lossless, isTranscoded: false, qualityLabel: "无损", specDetail: nil,
+                dolbyAtmosLabel: "Dolby Atmos", activeEqualizerName: nil
+            )
+            #expect(resolved.audioTitle == "无损")
+            #expect(resolved.audioDetail == nil)
+            #expect(resolved.spatialTitle == "Dolby Atmos")
+            #expect(resolved.spatialSymbol == NowPlayingAudioTagBadgePolicy.spatialAudioSymbolName)
+            #expect(resolved.hasSpatialTag)
+        }
+        let lossyWithAtmos = NowPlayingAudioTagBadgePolicy.resolve(
+            showsAudio: true, showsSymbol: false, detailMode: .hidden, showsEqualizerBadge: false,
+            quality: .standard, isTranscoded: false, qualityLabel: nil, specDetail: "AAC",
+            dolbyAtmosLabel: "Dolby Atmos", activeEqualizerName: nil
+        )
+        #expect(lossyWithAtmos.audioDetail == "AAC")
+        #expect(lossyWithAtmos.spatialSymbol == nil)
+        #expect(lossyWithAtmos.spatialTitle == "Dolby Atmos")
+        // 档位关掉(showsAudio false)时全景声也不标;没有全景声时没有这一枚。
+        let hidden = NowPlayingAudioTagBadgePolicy.resolve(
+            showsAudio: false, showsSymbol: true, detailMode: .specs, showsEqualizerBadge: false,
+            quality: .lossless, isTranscoded: false, qualityLabel: "无损", specDetail: nil,
+            dolbyAtmosLabel: "Dolby Atmos", activeEqualizerName: nil
+        )
+        #expect(!hidden.hasAudioTag && !hidden.hasSpatialTag)
+        let none = NowPlayingAudioTagBadgePolicy.resolve(
+            showsAudio: true, showsSymbol: true, detailMode: .specs, showsEqualizerBadge: false,
+            quality: .hiRes, isTranscoded: false, qualityLabel: "Hi-Res", specDetail: "24/96",
+            dolbyAtmosLabel: nil, activeEqualizerName: nil
+        )
+        #expect(!none.hasSpatialTag)
+    }
+
+    @Test("Apple Music songs take their icon tier from the offered variants")
+    func displayQualityFollowsAppleMusicVariants() {
+        func song(_ variants: [AudioVariant]?, format: AudioFormat = .alac, sampleRate: Int? = nil) -> Song {
+            Song(id: "s", title: "t", fileFormat: format, filePath: "am:1", sourceID: AppleMusicLibraryIdentity.sourceID,
+                 sampleRate: sampleRate, audioVariants: variants)
+        }
+        #expect(NowPlayingAudioTagBadgePolicy.displayQuality(for: song([.lossless, .highResolutionLossless, .dolbyAtmos])) == .hiRes)
+        #expect(NowPlayingAudioTagBadgePolicy.displayQuality(for: song([.lossless])) == .lossless)
+        #expect(NowPlayingAudioTagBadgePolicy.displayQuality(for: song([.lossyStereo, .dolbyAtmos], format: .aac)) == .standard)
+        // 没有版本信息时照旧按文件推。
+        let flac = Song(id: "f", title: "t", fileFormat: .flac, filePath: "/a.flac", sourceID: "local",
+                        sampleRate: 96_000, bitDepth: 24)
+        #expect(NowPlayingAudioTagBadgePolicy.displayQuality(for: flac) == .hiRes)
+    }
+
+    @Test("Hiding the tier text or the icon never leaves an empty badge")
+    func partsCanBeHiddenButNeverAll() {
+        let iconOnly = NowPlayingAudioTagBadgePolicy.resolve(
+            showsAudio: true, showsSymbol: true, showsTier: false, detailMode: .hidden, showsEqualizerBadge: false,
+            quality: .hiRes, isTranscoded: false, qualityLabel: "Hi-Res", specDetail: "24/96",
+            dolbyAtmosLabel: "Dolby Atmos", activeEqualizerName: nil
+        )
+        #expect(iconOnly.audioTitle == nil && iconOnly.audioDetail == nil)
+        #expect(iconOnly.audioSymbol == "waveform.circle.fill")
+        #expect(iconOnly.hasAudioTag)
+        #expect(iconOnly.spatialTitle == nil && iconOnly.spatialSymbol != nil)
+
+        let specsOnly = NowPlayingAudioTagBadgePolicy.resolve(
+            showsAudio: true, showsSymbol: false, showsTier: false, detailMode: .specs, showsEqualizerBadge: false,
+            quality: .lossless, isTranscoded: false, qualityLabel: "无损", specDetail: "16/44.1",
+            dolbyAtmosLabel: nil, activeEqualizerName: nil
+        )
+        #expect(specsOnly.audioTitle == nil && specsOnly.audioDetail == "16/44.1" && specsOnly.audioSymbol == nil)
+
+        // 三样都关:留下档位字,标签不变成空牌;全景声那一枚留文字。
+        let allOff = NowPlayingAudioTagBadgePolicy.resolve(
+            showsAudio: true, showsSymbol: false, showsTier: false, detailMode: .hidden, showsEqualizerBadge: false,
+            quality: .lossless, isTranscoded: false, qualityLabel: "无损", specDetail: "16/44.1",
+            dolbyAtmosLabel: "Dolby Atmos", activeEqualizerName: nil
+        )
+        #expect(allOff.audioTitle == "无损")
+        #expect(allOff.spatialTitle == "Dolby Atmos" && allOff.spatialSymbol == nil)
+
+        // 默认(档位字开着)和原来一样:等级、规格、图标。
+        let defaults = NowPlayingAudioTagBadgePolicy.resolve(
+            showsAudio: true, showsSymbol: true, detailMode: .specs, showsEqualizerBadge: false,
+            quality: .lossless, isTranscoded: false, qualityLabel: "无损", specDetail: "16/44.1",
+            dolbyAtmosLabel: nil, activeEqualizerName: nil
+        )
+        #expect(defaults.audioTitle == "无损" && defaults.audioDetail == "16/44.1" && defaults.audioSymbol == "waveform")
+    }
+
+    @Test("Tier colors map each quality to its own tone; lossy and transcoded stay neutral")
+    func tierTones() {
+        #expect(NowPlayingAudioTagTone.tone(for: .hiRes, isTranscoded: false) == .hiRes)
+        #expect(NowPlayingAudioTagTone.tone(for: .lossless, isTranscoded: false) == .lossless)
+        #expect(NowPlayingAudioTagTone.tone(for: .dsd, isTranscoded: false) == .dsd)
+        #expect(NowPlayingAudioTagTone.tone(for: .standard, isTranscoded: false) == .neutral)
+        #expect(NowPlayingAudioTagTone.tone(for: .hiRes, isTranscoded: true) == .neutral)
+    }
+
+    @Test("New badge styles round-trip; unknown stored values fall back to outlined")
+    func tagStyles() {
+        #expect(NowPlayingAudioTagStyle.allCases == [.outlined, .filled, .capsule, .gradient, .plain])
+        for style in NowPlayingAudioTagStyle.allCases {
+            #expect(NowPlayingAudioTagStyle.resolved(rawValue: style.rawValue) == style)
+        }
+        #expect(NowPlayingAudioTagStyle.resolved(rawValue: "neon") == .outlined)
+        #expect(NowPlayingAudioTagStyle.resolved(rawValue: nil) == .outlined)
     }
 }

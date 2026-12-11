@@ -697,18 +697,6 @@ private struct PlayerAppearanceSettingsView: View {
     private var lockScreenAnimatedArtwork = PlayerAppearancePreferences.lockScreenAnimatedArtworkByDefault
     @AppStorage(PlayerAppearancePreferences.lockScreenFullScreenArtworkKey)
     private var lockScreenFullScreenArtwork = PlayerAppearancePreferences.lockScreenFullScreenArtworkByDefault
-    @AppStorage(PlayerAppearancePreferences.audioInfoModeKey)
-    private var audioInfoModeRawValue = PlayerAppearancePreferences.audioInfoModeByDefault.rawValue
-    @AppStorage(PlayerAppearancePreferences.audioInfoTagStyleKey)
-    private var audioInfoTagStyleRawValue = NowPlayingAudioTagStyle.outlined.rawValue
-    @AppStorage(PlayerAppearancePreferences.audioInfoShowsSymbolKey)
-    private var audioInfoShowsSymbol = PlayerAppearancePreferences.audioInfoShowsSymbolByDefault
-    @AppStorage(PlayerAppearancePreferences.audioInfoDetailModeKey)
-    private var audioInfoDetailModeRawValue = NowPlayingAudioInfoDetailMode.specs.rawValue
-    @AppStorage(PlayerAppearancePreferences.audioInfoShowsEqualizerKey)
-    private var audioInfoShowsEqualizer = PlayerAppearancePreferences.audioInfoShowsEqualizerByDefault
-    @AppStorage(PlayerAppearancePreferences.showsReplayGainBadgeKey)
-    private var showsReplayGainBadge = PlayerAppearancePreferences.showsReplayGainBadgeByDefault
     @AppStorage(PlayerAppearancePreferences.tapArtworkOpensLyricsKey)
     private var tapArtworkOpensLyrics = PlayerAppearancePreferences.tapArtworkOpensLyricsByDefault
     @AppStorage(PlayerAppearancePreferences.hidesGrabberKey)
@@ -811,50 +799,8 @@ private struct PlayerAppearanceSettingsView: View {
                 }
             }
 
-            Section {
-                Picker(selection: audioInfoModeBinding) {
-                    ForEach(NowPlayingAudioInfoMode.allCases, id: \.self) { mode in
-                        Text(LocalizedStringKey(mode.titleKey)).tag(mode)
-                    }
-                } label: {
-                    SettingsInfoLabel("player_audio_info_title") {
-                        Text("player_audio_info_footer")
-                    }
-                }
-                .settingsAnchor("appearance.audioInfo")
-                if audioInfoModeBinding.wrappedValue != .off {
-                    Picker("player_audio_info_style_title", selection: Binding(
-                        get: { PlayerAppearancePreferences.audioInfoTagStyle(rawValue: audioInfoTagStyleRawValue) },
-                        set: { audioInfoTagStyleRawValue = $0.rawValue }
-                    )) {
-                        ForEach(NowPlayingAudioTagStyle.allCases, id: \.self) { style in
-                            Text(LocalizedStringKey(style.titleKey)).tag(style)
-                        }
-                    }
-                    Toggle("player_audio_info_shows_symbol", isOn: $audioInfoShowsSymbol)
-                    Picker(selection: Binding(
-                        get: { PlayerAppearancePreferences.audioInfoDetailMode(rawValue: audioInfoDetailModeRawValue) },
-                        set: { audioInfoDetailModeRawValue = $0.rawValue }
-                    )) {
-                        ForEach(NowPlayingAudioInfoDetailMode.allCases, id: \.self) { detail in
-                            Text(LocalizedStringKey(detail.titleKey)).tag(detail)
-                        }
-                    } label: {
-                        SettingsInfoLabel("player_audio_info_detail_title") {
-                            Text("player_audio_info_detail_footer")
-                        }
-                    }
-                }
-                Toggle(isOn: $audioInfoShowsEqualizer) {
-                    SettingsInfoLabel("player_audio_info_show_equalizer") {
-                        Text("player_audio_info_show_equalizer_footer")
-                    }
-                }
-                .settingsAnchor("appearance.audioInfoEqualizer")
-                Toggle("rg_show_badge", isOn: $showsReplayGainBadge)
-                    .settingsAnchor("appearance.replayGainBadge")
-                    .accessibilityIdentifier("replayGain.badgeToggle")
-            }
+            // 音频信息的显示、标签样式与预览(`PlayerAudioInfoSettingsSection`)。
+            PlayerAudioInfoSettingsSection()
             Section {
                 Toggle(isOn: $tapArtworkOpensLyrics) {
                     SettingsInfoLabel("player_tap_artwork_opens_lyrics") {
@@ -907,13 +853,6 @@ private struct PlayerAppearanceSettingsView: View {
             NowPlayingControlsEditorView()
         }
         #endif
-    }
-
-    private var audioInfoModeBinding: Binding<NowPlayingAudioInfoMode> {
-        Binding(
-            get: { PlayerAppearancePreferences.audioInfoMode(rawValue: audioInfoModeRawValue) },
-            set: { audioInfoModeRawValue = $0.rawValue }
-        )
     }
 
     private var externalDisplayModeBinding: Binding<ExternalDisplayContentMode> {

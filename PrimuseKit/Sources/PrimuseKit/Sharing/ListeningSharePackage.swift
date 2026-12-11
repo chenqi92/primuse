@@ -333,6 +333,8 @@ public enum ListeningShareSettingsPolicy {
         "primuse.player.audioInfoMode",
         "playerAudioInfoTagStyle",
         "playerAudioInfoShowsSymbol",
+        "playerAudioInfoShowsTier",
+        "playerAudioInfoTierColors",
         "playerAudioInfoDetailMode",
         "playerAudioInfoShowsEqualizer",
         "primuse.player.lyricsAlignment",

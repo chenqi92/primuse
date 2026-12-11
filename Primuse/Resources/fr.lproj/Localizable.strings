@@ -8433,8 +8433,13 @@
 "player_audio_info_style_title" = "Style du badge";
 "player_audio_info_style_outlined" = "Contour";
 "player_audio_info_style_filled" = "Rempli";
+"player_audio_info_style_capsule" = "Capsule";
+"player_audio_info_style_gradient" = "Dégradé doux";
 "player_audio_info_style_plain" = "Minimal";
 "player_audio_info_shows_symbol" = "Afficher l’icône de qualité";
+"player_audio_info_shows_tier" = "Afficher le niveau de qualité";
+"player_audio_info_tier_colors" = "Couleur selon la qualité";
+"player_audio_info_tier_colors_footer" = "Donne une couleur douce à Hi-Res, Sans perte, DSD et Dolby Atmos. Désactivé, les badges restent du même gris que les durées.";
 "player_audio_info_detail_title" = "Info secondaire du badge";
 "player_audio_info_detail_footer" = "Choisissez d’afficher les caractéristiques audio, le préréglage d’égaliseur actif ou rien après le séparateur. Touchez le badge pour tout voir.";
 "player_audio_info_detail_specs" = "Spécifications audio";

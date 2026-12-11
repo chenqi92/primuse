@@ -8197,8 +8197,13 @@
 "player_audio_info_style_title" = "Badge Style";
 "player_audio_info_style_outlined" = "Outlined";
 "player_audio_info_style_filled" = "Filled";
+"player_audio_info_style_capsule" = "Capsule";
+"player_audio_info_style_gradient" = "Soft Gradient";
 "player_audio_info_style_plain" = "Minimal";
 "player_audio_info_shows_symbol" = "Show Quality Icon";
+"player_audio_info_shows_tier" = "Show Quality Tier";
+"player_audio_info_tier_colors" = "Color by Quality Tier";
+"player_audio_info_tier_colors_footer" = "Gives Hi-Res, Lossless, DSD and Dolby Atmos each a soft color. When off, badges stay the same gray as the time labels.";
 "player_audio_info_detail_title" = "Badge Secondary Info";
 "player_audio_info_detail_footer" = "Choose whether the audio badge shows technical specs, the active equalizer preset, or nothing after the divider. Tap the badge anytime for full details.";
 "player_audio_info_detail_specs" = "Audio Specs";

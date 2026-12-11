@@ -363,21 +363,18 @@ enum PlayerAppearancePreferences {
     static let volumeOpacityKey = "playerVolumeOpacity"
     static let volumeOpacityByDefault = PlayerTrackOpacityPolicy.defaultOpacity
 
-    /// 播放页音频信息标签的外观、前缀图标与副段内容（规格 / 均衡器 / 隐藏）及独立均衡器标签开关。
+    /// 播放页音频信息标签的外观、前缀图标、档位字、按档位着色与副段内容（规格 / 均衡器 / 隐藏）及独立均衡器标签开关。
+    /// 图标默认显示（12-11 起）；没动过的人跟着新默认值，自己关过的存着 false，照旧关着。
     static let audioInfoTagStyleKey = "playerAudioInfoTagStyle"
     static let audioInfoShowsSymbolKey = "playerAudioInfoShowsSymbol"
-    static let audioInfoShowsSymbolByDefault = false
+    static let audioInfoShowsSymbolByDefault = true
+    static let audioInfoShowsTierKey = "playerAudioInfoShowsTier"
+    static let audioInfoShowsTierByDefault = true
+    static let audioInfoTierColorsKey = "playerAudioInfoTierColors"
+    static let audioInfoTierColorsByDefault = false
     static let audioInfoDetailModeKey = "playerAudioInfoDetailMode"
     static let audioInfoShowsEqualizerKey = "playerAudioInfoShowsEqualizer"
     static let audioInfoShowsEqualizerByDefault = false
-
-    static func audioInfoTagStyle(rawValue: String) -> NowPlayingAudioTagStyle {
-        .resolved(rawValue: rawValue)
-    }
-
-    static func audioInfoDetailMode(rawValue: String) -> NowPlayingAudioInfoDetailMode {
-        .resolved(rawValue: rawValue)
-    }
     /// 播放页歌名下面那一行带不带专辑名(#338、#101):专辑名长的时候那一行总被截断、滚动。关掉后只写艺人,
     /// 点开那一行的菜单里照样能去专辑。只管音乐;有声书、播客那一行的书名、节目名照旧。
     static let showsAlbumInSubtitleKey = "primuse.player.showsAlbumInSubtitle"
@@ -581,6 +578,8 @@ extension NowPlayingAudioTagStyle {
         switch self {
         case .outlined: "player_audio_info_style_outlined"
         case .filled: "player_audio_info_style_filled"
+        case .capsule: "player_audio_info_style_capsule"
+        case .gradient: "player_audio_info_style_gradient"
         case .plain: "player_audio_info_style_plain"
         }
     }

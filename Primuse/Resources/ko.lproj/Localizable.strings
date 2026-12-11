@@ -8433,8 +8433,13 @@
 "player_audio_info_style_title" = "배지 스타일";
 "player_audio_info_style_outlined" = "테두리";
 "player_audio_info_style_filled" = "채우기";
+"player_audio_info_style_capsule" = "캡슐";
+"player_audio_info_style_gradient" = "부드러운 그라데이션";
 "player_audio_info_style_plain" = "미니멀";
 "player_audio_info_shows_symbol" = "음질 아이콘 표시";
+"player_audio_info_shows_tier" = "음질 등급 표시";
+"player_audio_info_tier_colors" = "음질 등급별 색상";
+"player_audio_info_tier_colors_footer" = "Hi-Res, 무손실, DSD, 돌비 애트모스를 각각 은은한 색으로 표시합니다. 끄면 시간 표시와 같은 회색으로 표시됩니다.";
 "player_audio_info_detail_title" = "배지 보조 정보";
 "player_audio_info_detail_footer" = "음질 배지 구분선 오른쪽에 오디오 사양, 활성 이퀄라이저 프리셋 또는 숨김을 선택합니다. 배지를 탭하면 언제든 전체 정보를 볼 수 있습니다.";
 "player_audio_info_detail_specs" = "오디오 사양";
