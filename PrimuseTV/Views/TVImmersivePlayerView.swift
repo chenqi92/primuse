@@ -1210,7 +1210,7 @@ struct TVImmersivePlayerView: View {
             elapsed: 0,
             duration: store.duration,
             source: "Primuse TV",
-            queueSummary: PMString("ext.tv.songsCount", store.queueUpNextIDs.count + 1)
+            queueSummary: PMString("ext.tv.songsCount", store.queueUpNextIDs.count + 1), songID: store.currentSongID
         )
     }
 

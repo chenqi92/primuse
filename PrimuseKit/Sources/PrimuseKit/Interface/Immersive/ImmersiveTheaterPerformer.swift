@@ -399,7 +399,7 @@ public struct ImmersiveTheaterPerformer: Sendable {
             } else {
                 expression.mouth = expression.mouth == .open ? .open : .smile
             }
-        } else if state.timbre == .instrumental, isLead {
+        } else if state.roles.airGuitar, isLead {
             // 空气吉他。
             set(.armL, 1.25 + 0.08 * sin(w * 7))
             set(.armLs, 1.15)

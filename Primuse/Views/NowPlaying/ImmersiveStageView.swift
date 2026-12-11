@@ -1546,6 +1546,7 @@ struct ImmersiveStageView<Artwork: View>: View {
             title: track.title,
             subtitle: track.subtitle,
             songKey: "\(track.title)\u{1F}\(track.artist)\u{1F}\(track.album)",
+            songID: track.songID,
             insets: EdgeInsets(top: topInset, leading: leadingInset, bottom: bottomInset, trailing: trailingInset),
             hasLyrics: hasStageLyrics,
             lyricCue: cue,

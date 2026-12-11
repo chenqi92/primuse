@@ -21,6 +21,8 @@ struct ImmersiveWatercolorTheaterScene<Lyrics: View>: View {
     let subtitle: String
     /// 换歌时换一组角色、站位和镜头；同一首歌每次都一样。
     let songKey: String
+    /// 正在播的歌的 id：有它（真实的全屏页）才请求整首分析，设置预览没有。
+    let songID: String?
     /// 舞台的内容边距：上沿、两侧安全区，下沿含控件让出的高度。
     let insets: EdgeInsets
     let hasLyrics: Bool
@@ -76,6 +78,7 @@ struct ImmersiveWatercolorTheaterScene<Lyrics: View>: View {
         .frame(width: metrics.size.width, height: metrics.size.height, alignment: .topLeading)
         .clipped()
         .animation(.easeInOut(duration: 0.6), value: isLight)
+        .theaterSongScript(songID: songID, songKey: songKey, enabled: motionAllowed, model: model)
         .task(id: isPlaying) {
             pauseSettled = false
             guard !isPlaying else { return }

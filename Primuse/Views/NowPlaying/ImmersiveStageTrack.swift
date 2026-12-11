@@ -21,6 +21,8 @@ struct ImmersiveStageTrack: Equatable {
     var queueSummary: String
     var genre: String
     var year: Int?
+    /// 正在播的那首歌的 id，给「水彩小剧场」请求整首分析用；设置预览的演示曲目没有。
+    var songID: String?
 
     var positionLabel: String {
         guard let trackNumber, trackNumber > 0 else {
@@ -57,7 +59,8 @@ struct ImmersiveStageTrack: Equatable {
         nextTitle: String = "",
         queueSummary: String = "",
         genre: String = "",
-        year: Int? = nil
+        year: Int? = nil,
+        songID: String? = nil
     ) {
         self.title = title
         self.artist = artist
@@ -74,6 +77,7 @@ struct ImmersiveStageTrack: Equatable {
         self.queueSummary = queueSummary
         self.genre = genre
         self.year = year
+        self.songID = songID
         // 缺哪个就不写哪个，免得只有专辑时开头挂一个「 · 」。
         subtitle = [artist, album == "—" ? "" : album]
             .filter { !$0.isEmpty }

@@ -185,6 +185,8 @@ final class ImmersiveTheaterStageModel {
     private var puppets: [ImmersiveTheaterCharacter: ImmersiveTheaterPuppet] = [:]
     private var lastActors: [ImmersiveTheaterActorFrame] = []
     private var lastLight: Bool?
+    /// 剧本先到、舞台还没切到那首歌时先存着，切过去再交出去。
+    private var pendingScript: (key: String, timeline: SongScriptTimeline)?
     /// 歌词带的形状（`bandLayers(for:)`），按歌名缓存一份。
     var bandCache: (key: String, layers: [[CGPoint]])?
 
@@ -226,6 +228,8 @@ final class ImmersiveTheaterStageModel {
         performers = members.map { ImmersiveTheaterPerformer(member: $0, seed: seed) }
         conductor = ImmersiveTheaterConductor(peak: hasAdvanced ? conductor.peak : nil)
         director = ImmersiveTheaterShotDirector(seed: seed)
+        if let script = pendingScript, script.key == key { adoptScript(script.timeline) }
+        pendingScript = nil
         tracker = ImmersiveBeatTracker()
         particles.removeAll()
         shot = nil
@@ -249,6 +253,37 @@ final class ImmersiveTheaterStageModel {
                 }
             }
         }
+    }
+
+    /// 整首歌的剧本到了：是眼下这首就交给判定层和导演层，还没切到这首就先存着。
+    func attachScript(_ timeline: SongScriptTimeline, songKey key: String) {
+        guard key == songKey else {
+            pendingScript = (key, timeline)
+            return
+        }
+        adoptScript(timeline)
+    }
+
+    private func adoptScript(_ timeline: SongScriptTimeline) {
+        conductor.attachScript(timeline)
+        director.attachScript(timeline)
+        #if DEBUG
+        let script = timeline.script
+        let groups = Set(script.segments.map(\.group)).count
+        let kinds = script.segments.map(\.kind.rawValue).joined(separator: ",")
+        let tempo = String(format: "%.1f", script.tempo)
+        let summary = "\(script.segments.count) segments [\(kinds)], \(groups) groups"
+        let cues: String = script.cues == nil ? "off" : "on"
+        let beats: String = script.beatsReliable ? "reliable" : "unreliable"
+        plog("[theater] script attached: \(tempo) BPM \(script.beatsPerBar)/4, \(summary), cues \(cues), beats \(beats)")
+        // 每段的声音标签值：以后拿真歌校准门槛（`SongScriptSoundCue.presenceThreshold`）时对照听感看。
+        for (index, segment) in script.segments.enumerated() {
+            let values = SongScriptSoundCue.allCases.compactMap { cue in
+                script.cue(cue, segment: index).map { "\(cue)=\(String(format: "%.2f", $0))" }
+            }
+            plog("[theater] segment \(index + 1) group \(segment.group) \(segment.kind.rawValue) cues \(values.joined(separator: " "))")
+        }
+        #endif
     }
 
     /// 没给播放进度时按上一次的进度加上走过的时间推。
@@ -399,8 +434,19 @@ final class ImmersiveTheaterStageModel {
             hasLyrics: hasLyrics,
             beatIndex: state.beatIndex,
             isBeat: state.events.beat,
-            isStable: state.stability > 0.3 && state.hasSpectrum
-        ) else { return }
+            isStable: state.stability > 0.3 && state.hasSpectrum,
+            script: state.script
+        ) else {
+            #if DEBUG
+            if let cue = state.script, cue.tookOver {
+                plog("[theater] script takes over at segment \(cue.segmentIndex + 1)/\(cue.segmentCount) bar \(cue.barIndex)")
+            }
+            #endif
+            return
+        }
+        #if DEBUG
+        if let reason = cut.reason { plog("[theater] \(reason)") }
+        #endif
         prepare(cut.shot, immediate: cut.immediate || shot == nil, at: time)
         prefetch(after: cut.shot)
     }
@@ -430,6 +476,13 @@ final class ImmersiveTheaterStageModel {
 
     /// 下一个镜头先在后台画着（没有歌词时只能猜：按镜头序号往后排一个）。
     private func prefetch(after current: ImmersiveTheaterShot) {
+        if let look = director.nextPlannedLook(after: state.script?.segmentIndex ?? 0) {
+            var planned = current
+            planned.template = look.template
+            planned.variant = look.variant
+            request(spec(for: planned))
+            return
+        }
         let next = director.planner.shot(index: current.index + 1, lyricText: nil, previous: current)
         request(spec(for: next))
     }

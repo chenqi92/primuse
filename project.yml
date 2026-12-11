@@ -1030,6 +1030,8 @@ targets:
       - path: Primuse/Services/Metadata/FileMetadataReader.swift
       - path: Primuse/Services/Metadata/FileMetadataReader+RecordingCredits.swift
       - path: Primuse/Services/Audio/ReplayGainAnalysisService.swift
+      # 水彩小剧场的整首分析服务（解码、声音分类、缓存），与 iOS / macOS 同一份，按目录登记
+      - path: Primuse/Services/Audio/SongScript
       - path: Primuse/Views/Components/ReplayGainInfoView.swift
       - path: Primuse/Services/Metadata/EmbeddedMetadataWriter.swift
       - path: Primuse/Services/Metadata/EmbeddedLyricsFieldWriter.swift
@@ -1143,6 +1145,7 @@ targets:
       - path: Primuse/Views/NowPlaying/ImmersiveWatercolorTheaterPuppets.swift
       - path: Primuse/Views/NowPlaying/ImmersiveWatercolorTheaterRenderer.swift
       - path: Primuse/Views/NowPlaying/ImmersiveWatercolorTheaterScene.swift
+      - path: Primuse/Views/NowPlaying/ImmersiveWatercolorTheaterScript.swift
       # 水彩小剧场的分件图与清单，与 iOS / macOS 同一份
       - path: Primuse/Resources/WatercolorTheater
         type: folder

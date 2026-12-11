@@ -1436,7 +1436,7 @@ struct MacImmersivePlayerView: View {
             nextTitle: nextTitle,
             queueSummary: "\(queueCount) \(String(localized: "songs_count"))",
             genre: player.currentSong?.genre ?? "",
-            year: player.currentSong?.year
+            year: player.currentSong?.year, songID: player.currentSong?.id
         )
     }
 

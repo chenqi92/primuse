@@ -88,11 +88,16 @@ public struct ImmersiveTheaterRoles: Equatable, Sendable {
     /// 阿酒挥药瓶放光。
     public var cast = false
     public var donkey = ImmersiveTheaterDonkeyRole.metronome
+    /// 猿音弹空气吉他（器乐段；有剧本标签时还要这一段真有吉他）。
+    public var airGuitar = false
 
-    public init(drum: Bool = false, cast: Bool = false, donkey: ImmersiveTheaterDonkeyRole = .metronome) {
+    public init(
+        drum: Bool = false, cast: Bool = false, donkey: ImmersiveTheaterDonkeyRole = .metronome, airGuitar: Bool = false
+    ) {
         self.drum = drum
         self.cast = cast
         self.donkey = donkey
+        self.airGuitar = airGuitar
     }
 }
 
@@ -209,6 +214,8 @@ public struct ImmersiveTheaterState: Equatable, Sendable {
     public var onsetPulse: [Double] = [0, 0, 0]
     /// 读得到频谱。
     public var hasSpectrum = false
+    /// 剧本接手以后这一刻在哪一段（导演层按它换场）；没有剧本或还没接手时为 nil。
+    public var script: ImmersiveTheaterScriptCue?
 
     public init() {}
 
@@ -349,6 +356,8 @@ public struct ImmersiveTheaterConductor: Sendable {
     private var pendingGroove: ImmersiveTheaterGroove?
     private var pendingSince = 0.0
     private var pausedAt: TimeInterval?
+    /// 整首歌的剧本：接手以后在最后覆盖律动、拍子、能量走向、响度、音色与角色（`ImmersiveTheaterScriptLayer`）。
+    var scriptLayer = ImmersiveTheaterScriptLayer()
 
     public init(peak: Double? = nil) {
         if let peak, peak.isFinite { self.peak = peak }
@@ -374,6 +383,7 @@ public struct ImmersiveTheaterConductor: Sendable {
         }
         let playbackDelta = lastPlaybackTime.map { min(max(t - $0, 0), 0.25) } ?? 0
         lastPlaybackTime = t
+        scriptLayer.advance(playbackTime: t, clock: input.time)
 
         var events = ImmersiveTheaterEvents()
         let features = input.isPlaying ? input.features : nil
@@ -386,7 +396,7 @@ public struct ImmersiveTheaterConductor: Sendable {
             feed(features, dt: dt, playbackTime: t, hasLyrics: input.hasLyrics, lyricActive: lyricActive, events: &events)
         } else if input.isPlaying {
             // 读不到频谱：有歌词时当作在唱，别的量慢慢回到中间。
-            singing = lyricActive
+            singing = lyricActive && scriptLayer.voice != .absent
             vocalness += ((lyricActive ? 0.7 : 0) - vocalness) * Self.follow(dt, tau: 0.25)
             state.intensity += (0.45 - state.intensity) * Self.follow(dt, tau: 1)
             state.high = 0.3
@@ -402,10 +412,11 @@ public struct ImmersiveTheaterConductor: Sendable {
             events: &events
         )
         if input.isPlaying {
-            updateArc(at: t, dt: playbackDelta, input: input)
+            if !scriptLayer.isActive { updateArc(at: t, dt: playbackDelta, input: input) }
             updateMood(dt: playbackDelta, playbackTime: t)
         }
         resolve(input: input, lyricActive: lyricActive, hasSpectrum: hasSpectrum, dt: dt, events: events)
+        scriptLayer.apply(to: &state, input: input, hints: .init(singing: singing, electronic: electronic, highBand: highN))
         return state
     }
 
@@ -490,7 +501,12 @@ public struct ImmersiveTheaterConductor: Sendable {
             raw = lyricActive ? min(max(raw, 0.45) * 1.25, 1) : raw * 0.45
         }
         vocalness = Self.ema(vocalness, raw, dt, 0.25)
-        if !singing, vocalness > T.vocalOn, state.intensity > 0.12 {
+        // 剧本说这一段真有人唱（或没人唱）时，盖过中频的猜测；歌词时间轴已经在人声度里加过权。
+        if scriptLayer.voice == .absent {
+            singing = false
+        } else if scriptLayer.voice == .present {
+            singing = vocalness > T.vocalOff && state.intensity > 0.06
+        } else if !singing, vocalness > T.vocalOn, state.intensity > 0.12 {
             singing = true
         } else if singing, vocalness < T.vocalOff || state.intensity < 0.06 {
             singing = false
@@ -879,21 +895,8 @@ public struct ImmersiveTheaterConductor: Sendable {
             state.playback = state.pausedFor < T.snoreAfter ? .look : .snore
         }
 
-        // 角色分工。
-        let paused = state.playback != .playing
-        let rock = state.beatsPerMinute >= 120 && state.intensity > 0.5 && state.stability > 0.5 && highN > 0.4
-        state.roles.drum = !paused
-            && (state.timbre == .instrumental || state.groove == .fast || rock || state.arc == .climax)
-        state.roles.cast = !paused && (electronic || state.arc == .climax)
-        let calm = state.groove == .slow || state.groove == .float
-            || ((state.mood == .sad || state.mood == .tender) && state.intensity < 0.4)
-        if calm, state.arc != .climax {
-            state.roles.donkey = .lie
-        } else if state.groove == .fast || (state.arc == .climax && state.beatsPerMinute >= 110) {
-            state.roles.donkey = .mill
-        } else {
-            state.roles.donkey = .metronome
-        }
+        // 角色分工（规则见 `ImmersiveTheaterRoles+Rules.swift`）。
+        state.roles = ImmersiveTheaterRoles.resolve(for: state, highBand: highN, electronic: electronic)
     }
 
     // MARK: 工具
