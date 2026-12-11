@@ -5979,7 +5979,7 @@ struct NowPlayingView: View {
                 // 内屏分屏半幅这类宽而矮的窗口会把底部控件顶出屏幕。
                 NowPlayingRadioArtworkCard(maximumSide: artworkSize, scale: scale) { side in
                     if let station = player.currentRadioStation {
-                        RadioStationArtworkView(station: station, size: side, cornerRadius: max(18, side * 0.06))
+                        RadioStationArtworkView(station: station, size: side, cornerRadius: max(18, side * 0.06), liveArtworkURLString: player.radioNowPlayingArtworkURL)
                     }
                 }
                 .layoutPriority(1)
@@ -6000,11 +6000,8 @@ struct NowPlayingView: View {
                     .multilineTextAlignment(.center)
 
                 HStack(spacing: 7) {
-                    Circle()
-                        .fill(.red)
-                        .frame(width: 8, height: 8)
-                    Text("live_badge")
-                        .font(.caption.weight(.bold))
+                    Circle().fill(.red).frame(width: 8, height: 8)
+                    Text("live_badge").font(.caption.weight(.bold))
                     LiveRadioElapsedTime()
                 }
                 .foregroundStyle(appearance.primary)
@@ -6214,7 +6211,7 @@ struct NowPlayingView: View {
     private func liveRadioLandscapeLogoCard(size: CGFloat) -> some View {
         ZStack {
             if let station = player.currentRadioStation, size >= 48 {
-                RadioStationArtworkView(station: station, size: size, cornerRadius: 18)
+                RadioStationArtworkView(station: station, size: size, cornerRadius: 18, liveArtworkURLString: player.radioNowPlayingArtworkURL)
                     .shadow(color: .black.opacity(0.28), radius: 20, y: 10)
             }
         }
@@ -6283,11 +6280,8 @@ struct NowPlayingView: View {
             // 进度条的位置：直播没有进度，换成直播标签和码率。
             HStack(spacing: 10) {
                 HStack(spacing: 7) {
-                    Circle()
-                        .fill(.red)
-                        .frame(width: 8, height: 8)
-                    Text("live_badge")
-                        .font(.caption.weight(.bold))
+                    Circle().fill(.red).frame(width: 8, height: 8)
+                    Text("live_badge").font(.caption.weight(.bold))
                     LiveRadioElapsedTime()
                 }
                 .foregroundStyle(appearance.primary)
@@ -6436,6 +6430,13 @@ struct NowPlayingView: View {
             }
         case .sleepTimer:
             liveRadioLandscapeSleepTimerButton(diameter: diameter)
+        case .voiceBoost:
+            let active = player.currentEffectiveVoiceBoostEnabled
+            NowPlayingGlassActionButton(
+                symbol: active ? "waveform.circle.fill" : "waveform", label: "spoken_word_voice_boost",
+                appearance: appearance, tint: active ? themedControlAccent : appearance.primary,
+                diameter: diameter, isSelected: active
+            ) { player.toggleVoiceBoostForCurrentItem() }
         case .orientation:
             playerOrientationButton(diameter: diameter)
         case .info:
@@ -6524,6 +6525,7 @@ struct NowPlayingView: View {
             switch item {
             case .share: station?.url != nil
             case .history: station != nil
+            case .voiceBoost: player.canToggleCurrentRadioVoiceEnhancement
             case .orientation: orientationControlAvailable
             case .airPlay, .info, .sleepTimer: true
             }
@@ -6562,6 +6564,8 @@ struct NowPlayingView: View {
                 }
             case .sleepTimer:
                 radioSleepTimerButton
+            case .voiceBoost:
+                RadioVoiceEnhanceToggleButton(style: .bottomRow(secondary: appearance.secondary, accent: themedControlAccent))
             case .orientation:
                 // 竖屏时转到横屏,横屏时转回竖屏。
                 Button(action: togglePlayerOrientation) {
@@ -18512,23 +18516,6 @@ private struct LyricsLoadingSkeleton: View {
         return .easeInOut(duration: 1.15)
             .repeatForever(autoreverses: true)
             .delay(Double(index) * 0.14)
-    }
-}
-
-/// 电台这一次听了多久。单独一层:播放时钟只让这一小块重画,不再带着整个电台版面每 0.5 秒重算;
-/// 收进休眠时也不读时钟(#322)。
-private struct LiveRadioElapsedTime: View {
-    @Environment(AudioPlayerService.self) private var player
-    @Environment(\.playerSurfaceIsAwake) private var surfaceIsAwake
-    @State private var clock = PlayerClockSnapshot()
-
-    var body: some View {
-        let elapsed = clock.time(of: player, isAwake: surfaceIsAwake)
-        if elapsed > 0 {
-            Text("·")
-            Text(elapsed.formattedDuration)
-                .monospacedDigit()
-        }
     }
 }
 

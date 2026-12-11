@@ -325,7 +325,7 @@ import Testing
         let layout = Layout.default.settingShowsVolumeBar(false)
         #expect(!Layout.decode(layout.encoded()).showsVolumeBar)
         let partial = Layout.decode(#"{"order":["history","airPlay","nope"]}"#)
-        #expect(partial.order == [.history, .sleepTimer, .orientation, .airPlay, .info, .share])
+        #expect(partial.order == [.history, .sleepTimer, .voiceBoost, .orientation, .airPlay, .info, .share])
     }
 
     /// 横竖屏切换默认摆在这一排末尾(电台页没有「更多」可补);关掉记在 hidden 里,
@@ -343,5 +343,25 @@ import Testing
         #expect(old.isShown(.orientation))
         #expect(old.visibleItems == [.airPlay, .share, .history, .sleepTimer, .orientation])
         #expect(old.encoded() == #"{"hidden":["info"]}"#)
+    }
+
+    @Test func voiceBoostIsHiddenByDefaultAndOptInPersistsInShown() throws {
+        #expect(Layout.defaultHidden == [.voiceBoost])
+        #expect(!Layout.default.isShown(.voiceBoost))
+        #expect(!Layout.decode(#"{"hidden":["info"]}"#).isShown(.voiceBoost))
+
+        let enabled = Layout.default.settingItem(.voiceBoost, shown: true)
+        #expect(enabled.isShown(.voiceBoost))
+        #expect(enabled.visibleItems == [.airPlay, .info, .share, .history, .sleepTimer, .voiceBoost, .orientation])
+        #expect(enabled.encoded() == #"{"shown":["voiceBoost"]}"#)
+        #expect(Layout.decode(enabled.encoded()) == enabled)
+        #expect(enabled.settingItem(.voiceBoost, shown: false).encoded() == "")
+
+        let suite = "NowPlayingRadioControlLayoutTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(!Layout.isVoiceBoostControlShown(in: defaults))
+        defaults.set(enabled.encoded(), forKey: Layout.storageKey)
+        #expect(Layout.isVoiceBoostControlShown(in: defaults))
     }
 }

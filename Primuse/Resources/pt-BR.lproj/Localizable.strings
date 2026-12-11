@@ -8100,6 +8100,7 @@
 "spoken_word_smart_speed_desc" = "Encurta pausas longas entre as falas em audiolivros e podcasts sem mudar o ritmo nem o tom da voz, para você terminar o mesmo conteúdo mais rápido. O progresso, a posição de retomada e a transcrição continuam no tempo original. Não vale para podcasts em vídeo nem ao transmitir para outro dispositivo.";
 "spoken_word_smart_speed_saved" = "Tempo economizado";
 "spoken_word_voice_boost" = "Realce de voz";
+"radio_show_voice_boost_control" = "Mostrar Realce de voz nos controles do rádio";
 "spoken_word_voice_boost_desc" = "Destaca a voz em audiolivros e podcasts: programas baixos ficam mais altos, o volume fica parecido entre episódios e os diálogos ficam mais claros, sem estouros nos trechos altos. A música não muda. Não vale para podcasts em vídeo nem ao transmitir para outro dispositivo.";
 "spoken_word_gain" = "Aumento de volume";
 "spoken_word_gain_desc" = "Deixa audiolivros e podcasts mais altos sem mudar o som; os trechos altos são contidos para nada estourar. Junto com o realce de voz, o aumento total é de no máximo 18 dB. A música e o rádio não mudam. Não vale para podcasts em vídeo nem ao transmitir para outro dispositivo.";

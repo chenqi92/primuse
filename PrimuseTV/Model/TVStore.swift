@@ -688,9 +688,9 @@ final class TVStore {
     @ObservationIgnored private let snapshotRecovery: @MainActor () throws -> Bool
     @ObservationIgnored private let scanPersistence: @MainActor @Sendable (MusicLibrary) async -> Result<Void, AppleTVTransferFailure>
     @ObservationIgnored let engine = TVAudioEngine()
-    @ObservationIgnored private lazy var coordinator = TVPlaybackCoordinator(store: self, engine: engine)
+    @ObservationIgnored private(set) lazy var coordinator = TVPlaybackCoordinator(store: self, engine: engine)
     @ObservationIgnored private var playbackTask: Task<Void, Never>?
-    @ObservationIgnored private var activePlaybackRequestID: UUID?
+    @ObservationIgnored var activePlaybackRequestID: UUID?
     @ObservationIgnored private var sourceQuotaSkip: SourceQuotaSkip?
     @ObservationIgnored private var sourceQuotaSkipTask: Task<Void, Never>?
     /// 这个月已经倒数跳过过一次的源(值是年月):再遇到同源失败直接跳过,不再每首都倒数。
@@ -713,8 +713,9 @@ final class TVStore {
 
     @ObservationIgnored private(set) var embeddedKaraokeFile: EmbeddedKaraokeFile?
     @ObservationIgnored private var loadingPlaybackIntent: (requestID: UUID, autoPlay: Bool)?
-    @ObservationIgnored private var radioReconnectTask: Task<Void, Never>?
-    @ObservationIgnored private var radioReconnectAttempt = 0
+    @ObservationIgnored var radioReconnectTask: Task<Void, Never>?
+    @ObservationIgnored var radioReconnectAttempt = 0
+    @ObservationIgnored var radioNetworkRecoveryObserver: NSObjectProtocol?
     @ObservationIgnored private lazy var radioStore = RadioStationsStore()
     @ObservationIgnored private lazy var serverFeedback = TVServerFeedbackService(
         sourceProvider: { [weak self] id in
@@ -3524,7 +3525,7 @@ extension TVStore {
         if isLiveRadio,
            let currentRadioStationID,
            !radioStations.contains(where: { $0.id == currentRadioStationID }) {
-            radioReconnectTask?.cancel()
+            cancelRadioReconnect()
             playbackTask?.cancel()
             playbackTask = nil
             activePlaybackRequestID = nil
@@ -5990,8 +5991,7 @@ extension TVStore {
     func pausePlayback() {
         endSourceQuotaSkip(showingReason: true)
         if isMedleyActive { engine.pause(); return }
-        radioReconnectTask?.cancel()
-        radioReconnectTask = nil
+        cancelRadioReconnect()
         if isLiveRadio {
             playbackTask?.cancel()
             playbackTask = nil
@@ -6024,8 +6024,7 @@ extension TVStore {
         }
         guard !hasPendingSnapshotRecovery else { return }
         if isLiveRadio {
-            radioReconnectTask?.cancel()
-            radioReconnectTask = nil
+            cancelRadioReconnect()
             guard let station = currentRadioStation else { return }
             playbackTask?.cancel()
             let requestID = UUID()
@@ -6979,9 +6978,7 @@ extension TVStore {
         coordinator.discardPreparedStream(keeping: nil)
         let requestID = UUID()
         activePlaybackRequestID = requestID
-        radioReconnectTask?.cancel()
-        radioReconnectTask = nil
-        radioReconnectAttempt = 0
+        cancelRadioReconnect(resetAttempt: true)
         playbackIssue = nil
         queue = []
         canonicalQueue = []
@@ -8215,8 +8212,10 @@ extension TVStore {
         finishListeningSession()
         playbackRestoreAttempted = true
         if !isRecovery { playbackRecoveryAttempt = 0 }
-        radioReconnectTask?.cancel(); radioReconnectTask = nil; radioReconnectAttempt = 0
-        isLiveRadio = false; currentRadioStationID = nil; radioMetadataTitle = ""
+        cancelRadioReconnect(resetAttempt: true)
+        isLiveRadio = false
+        currentRadioStationID = nil
+        radioMetadataTitle = ""
         playbackTask?.cancel()
         upcomingPrefetchTask?.cancel(); upcomingPrefetchTask = nil
         preparedStreamRefreshTask?.cancel(); preparedStreamRefreshTask = nil
@@ -8281,8 +8280,7 @@ extension TVStore {
         endMedley()
         leaveSpokenWordItem()
         finishListeningSession()
-        radioReconnectTask?.cancel()
-        radioReconnectTask = nil
+        cancelRadioReconnect()
         isLiveRadio = false
         currentRadioStationID = nil
         radioMetadataTitle = ""
@@ -8358,8 +8356,7 @@ extension TVStore {
         endMedley()
         leaveSpokenWordItem()
         finishListeningSession()
-        radioReconnectTask?.cancel()
-        radioReconnectTask = nil
+        cancelRadioReconnect()
         isLiveRadio = false
         currentRadioStationID = nil
         radioMetadataTitle = ""
@@ -8663,8 +8660,7 @@ extension TVStore {
                                           artist: artist, album: album, glyph: glyph)
         endMedley()
         finishListeningSession()
-        radioReconnectTask?.cancel()
-        radioReconnectTask = nil
+        cancelRadioReconnect()
         isLiveRadio = false
         currentRadioStationID = nil
         radioMetadataTitle = ""
@@ -8778,6 +8774,9 @@ extension TVStore {
         if !engine.isPlaying {
             rememberSpokenWordPosition(force: true)
             topShelfPlaybackRequestID = nil
+        }
+        if isLiveRadio, engine.isPlaying, engine.status == .playing {
+            cancelRadioReconnect(resetAttempt: true)
         }
         if engine.isPlaying, engine.status == .playing, let requestID = activePlaybackRequestID,
            topShelfPlaybackRequestID != requestID {
@@ -9013,60 +9012,6 @@ extension TVStore {
         await TVMetadataInspectionStore.shared.flush()
         await playbackSessionTask?.value
         _ = await library.persistNowAndWait()
-    }
-
-    private func scheduleRadioReconnect() {
-        guard isLiveRadio,
-              radioReconnectTask == nil,
-              let station = currentRadioStation,
-              let requestID = activePlaybackRequestID else { return }
-        radioReconnectAttempt += 1
-        let attempt = radioReconnectAttempt
-        guard attempt <= 6 else { return }
-        let delay = min(15.0, pow(2.0, Double(min(attempt - 1, 4))))
-        radioReconnectTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled,
-                  let self,
-                  self.isLiveRadio,
-                  self.currentRadioStationID == station.id else { return }
-            self.radioReconnectTask = nil
-            do {
-                let url = try await self.coordinator.resolveRadioStream(
-                    for: station,
-                    requestID: requestID,
-                    forceRefresh: station.requiresSourceStreamResolution
-                )
-                guard self.isCurrentPlaybackRequest(
-                    requestID,
-                    isCancelled: Task.isCancelled
-                ), self.currentRadioStationID == station.id else { return }
-                self.playbackIssue = nil
-                self.engine.loadLiveRadio(
-                    url: url.url,
-                    headers: url.headers,
-                    title: self.currentRadioStation?.name ?? station.name,
-                    subtitle: self.radioMetadataTitle.isEmpty
-                        ? station.tvPlaybackSubtitle
-                        : self.radioMetadataTitle,
-                    format: station.streamFormat.displayName,
-                    streamFormat: station.streamFormat,
-                    isSourceBacked: station.requiresSourceStreamResolution
-                )
-            } catch is CancellationError {
-                return
-            } catch {
-                guard self.isCurrentPlaybackRequest(
-                    requestID,
-                    isCancelled: Task.isCancelled
-                ), self.currentRadioStationID == station.id else { return }
-                self.playbackIssue = self.coordinator.radioPlaybackIssue(
-                    for: error,
-                    station: station
-                )
-                self.scheduleRadioReconnect()
-            }
-        }
     }
 
     // MARK: 云盘本月下载流量用完时跳过这个来源
@@ -9416,8 +9361,7 @@ extension TVStore {
         coordinator.cancelAuxiliaryTasks()
         playbackTask?.cancel()
         playbackTask = nil
-        radioReconnectTask?.cancel()
-        radioReconnectTask = nil
+        cancelRadioReconnect()
         isLiveRadio = false
         currentRadioStationID = nil
         currentItemIsSpokenWord = false

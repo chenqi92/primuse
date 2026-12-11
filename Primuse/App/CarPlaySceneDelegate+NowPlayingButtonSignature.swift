@@ -17,6 +17,7 @@ extension CarPlaySceneDelegate {
         let likeStyle: LikeSymbolStyle
         let rate: Float
         let voiceBoostEnabled: Bool
+        let canToggleRadioVoiceBoost: Bool
         let smartSpeedLevel: SmartSpeedLevel
         let skipBackward: Int
         let skipForward: Int

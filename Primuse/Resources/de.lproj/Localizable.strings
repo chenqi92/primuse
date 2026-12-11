@@ -8194,6 +8194,7 @@
 "spoken_word_smart_speed_desc" = "Bei Hörbüchern und Podcasts werden zu lange Pausen zwischen dem Gesprochenen verkürzt, ohne Sprechtempo oder Tonhöhe zu ändern – so bist du schneller durch. Fortschritt, Fortsetzposition und Transkript bleiben bei der Originalzeit. Gilt nicht für Video-Podcasts und beim Streamen auf andere Geräte.";
 "spoken_word_smart_speed_saved" = "Gesparte Zeit";
 "spoken_word_voice_boost" = "Stimmverstärkung";
+"radio_show_voice_boost_control" = "„Stimmverstärkung“ in den Radiosteuerungen anzeigen";
 "spoken_word_voice_boost_desc" = "Hebt bei Hörbüchern und Podcasts die Stimme hervor: Leise Folgen werden angehoben, die Lautstärke wird zwischen Folgen ausgeglichen und Dialoge werden klarer, ohne dass laute Stellen übersteuern. Musik bleibt unverändert. Gilt nicht für Video-Podcasts und beim Streamen auf andere Geräte.";
 "spoken_word_gain" = "Lautstärke-Boost";
 "spoken_word_gain_desc" = "Macht Hörbücher und Podcasts lauter, ohne den Klang zu verändern; laute Stellen werden abgefangen, damit nichts verzerrt. Zusammen mit der Stimmverstärkung beträgt die Anhebung höchstens 18 dB. Musik und Radio bleiben unverändert. Gilt nicht für Video-Podcasts und beim Streamen auf andere Geräte.";

@@ -58,7 +58,7 @@ final class CarPlaySceneDelegate: UIResponder {
     /// `cancelArtworkTasks()` still cancels the whole batch before a rebuild so
     /// a scan burst can't stack hundreds of live setImage tasks on the main
     /// actor (the CarPlay stutter root cause).
-    private var artworkTasks: [UUID: Task<Void, Never>] = [:]
+    var artworkTasks: [UUID: Task<Void, Never>] = [:]
     private let artworkUpdates = CarPlayArtworkUpdates()
 
     /// 上一次据以重建列表的播放状态。用来判断这次变化是否真的改变了列表内容。
@@ -81,6 +81,7 @@ final class CarPlaySceneDelegate: UIResponder {
     private var spokenWordChangesObserver: NSObjectProtocol?
     private var podcastChangesObserver: NSObjectProtocol?
     private var smartPlaylistChangesObserver: NSObjectProtocol?
+    var radioControlLayoutObserver: NSObjectProtocol?
 
     var layout: CarPlayLayoutConfiguration { CarPlaySettingsStore.shared.configuration }
     func isConnected(generation: Int) -> Bool { interfaceController != nil && connectionGeneration == generation }
@@ -177,6 +178,7 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
         observeSpokenWordChanges(generation: generation)
         observePodcastChanges(generation: generation)
         observeLayoutChanges(generation: generation)
+        observeRadioControlLayoutChanges()
         carplayLog.notice("📱 CarPlay scene fully initialized ✅")
     }
 
@@ -243,6 +245,8 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
             self.podcastChangesObserver = nil
             if let observer = self.smartPlaylistChangesObserver { NotificationCenter.default.removeObserver(observer) }
             self.smartPlaylistChangesObserver = nil
+            if let observer = self.radioControlLayoutObserver { NotificationCenter.default.removeObserver(observer) }
+            self.radioControlLayoutObserver = nil
         }
     }
 }
@@ -1095,7 +1099,7 @@ extension CarPlaySceneDelegate {
         return item
     }
 
-    private var artworkScale: CGFloat { max(1, interfaceController?.carTraitCollection.displayScale ?? 2) }
+    var artworkScale: CGFloat { max(1, interfaceController?.carTraitCollection.displayScale ?? 2) }
 
     func imageRow(
         _ entries: [CollectionEntry],
@@ -1491,40 +1495,6 @@ extension CarPlaySceneDelegate {
         case folder(LibraryFolderNodeID?)
         /// 首页一块的「查看全部」(block.id)。
         case homeBlock(String)
-    }
-
-    private func radioStationsSection() -> CPListSection {
-        let stations = AppServices.shared.radioStationsStore.stations
-        let player = AppServices.shared.playerService
-        // 服务端目录(Audio Station 的 SHOUTcast)能镜像几千个台,列表只放得下车机允许的条数;
-        // 按优先级顺序截,用户自己排在前面的台总在。切台仍按完整顺序走。
-        let listed = stations.prefix(CPListTemplate.maximumItemCount)
-        let items = listed.enumerated().map { index, station -> CPListItem in
-            let isCurrent = player.isLiveRadio && player.currentRadioStation?.id == station.id
-            let detail = isCurrent
-                ? (player.radioMetadataTitle ?? station.playbackSubtitle)
-                : station.playbackSubtitle
-            let item = CPListItem(
-                text: station.name,
-                detailText: detail,
-                image: CarPlayTemplateImages.placeholder("radio")
-            )
-            if isCurrent {
-                item.isPlaying = player.isPlaying
-                item.playingIndicatorLocation = .leading
-            }
-            if CarPlayArtworkLoadPolicy.shouldLoad(index: index) {
-                loadArtwork(for: station, into: item)
-            }
-            item.handler = { [weak self] _, completion in
-                Task { @MainActor in
-                    self?.play(station: station, within: stations)
-                    completion()
-                }
-            }
-            return item
-        }
-        return CPListSection(items: items)
     }
 
     private func pushAlbumDetail(_ album: Album) {
@@ -1946,35 +1916,6 @@ extension CarPlaySceneDelegate {
         }
     }
 
-    private func play(station: RadioStation, within stations: [RadioStation]) {
-        let player = AppServices.shared.playerService
-        SiriMediaInteractionDonor.donate(station: station)
-        let requestID = UUID()
-        nowPlayingPresentationTask?.cancel()
-        nowPlayingPresentationRequestID = requestID
-        nowPlayingPresentationTask = Task { @MainActor [weak self] in
-            await player.play(station: station, within: stations)
-            let deadline = Date().addingTimeInterval(5)
-            while Date() < deadline {
-                guard !Task.isCancelled else { return }
-                if player.isPlaying || player.isLoading { break }
-                try? await Task.sleep(for: .milliseconds(150))
-            }
-            guard let self,
-                  !Task.isCancelled,
-                  self.nowPlayingPresentationRequestID == requestID else { return }
-            if player.isPlaying || player.isLoading {
-                if self.layout.opensNowPlayingAfterSelection { self.pushNowPlayingIfNeeded() }
-            } else {
-                self.presentPlayFailureAlert(songTitle: station.name)
-            }
-            if self.nowPlayingPresentationRequestID == requestID {
-                self.nowPlayingPresentationTask = nil
-                self.nowPlayingPresentationRequestID = nil
-            }
-        }
-    }
-
     /// Shows `CPNowPlayingTemplate.shared` without ever inserting the
     /// singleton twice. It can already exist below an Up Next or search page;
     /// checking only `topTemplate` then pushes the same instance again and
@@ -2088,20 +2029,6 @@ extension CarPlaySceneDelegate {
             item?.setImage(image)
         }
     }
-
-    private func loadArtwork(for station: RadioStation, into item: CPListItem) {
-        guard let data = station.logoData else { return }
-        let id = UUID()
-        let task = Task { [weak self, weak item] in
-            defer { self?.artworkTasks[id] = nil }
-            let image = await CarPlayArtworkScheduler.shared.image {
-                await CarPlayArtworkDecoder.shared.thumbnail(forRadioID: station.id, data: data)
-            }
-            guard !Task.isCancelled, let image, let item else { return }
-            item.setImage(CarPlayTemplateImages.square(image, scale: self?.artworkScale ?? 2))
-        }
-        artworkTasks[id] = task
-    }
 }
 
 // MARK: - Now Playing template configuration
@@ -2144,6 +2071,11 @@ extension CarPlaySceneDelegate {
             liked: isCurrentSongLiked(song), likeStyle: LikeSymbolStyle.current,
             rate: player.currentSpokenWordRate,
             voiceBoostEnabled: player.currentEffectiveVoiceBoostEnabled,
+            canToggleRadioVoiceBoost: Self.shouldShowLiveRadioVoiceBoostButton(
+                minimal: layout.minimalNowPlaying,
+                isLiveRadio: player.isLiveRadio,
+                canToggleVoiceEnhancement: player.canToggleCurrentRadioVoiceEnhancement
+            ),
             smartSpeedLevel: player.currentEffectiveSmartSpeedLevel,
             skipBackward: player.spokenWordSkipBackwardSeconds,
             skipForward: player.spokenWordSkipForwardSeconds,
@@ -2155,7 +2087,7 @@ extension CarPlaySceneDelegate {
         )
     }
 
-    private func refreshNowPlayingButtonsIfNeeded() {
+    func refreshNowPlayingButtonsIfNeeded() {
         let signature = currentNowPlayingSignature()
         guard signature != lastNowPlayingSignature else { return }
         refreshNowPlayingButtons(signature: signature)
@@ -2178,7 +2110,10 @@ extension CarPlaySceneDelegate {
             && (topAction != .album || signature.hasAlbum)
         template.isAlbumArtistButtonEnabled = !player.isLiveRadio && !signature.minimal
             && (signature.hasAlbum || signature.hasArtist)
-        template.updateNowPlayingButtons(signature.actions.map { makeNowPlayingButton($0) })
+        let nowPlayingButtons = player.isLiveRadio
+            ? liveRadioNowPlayingButtons(minimal: signature.minimal)
+            : signature.actions.map { makeNowPlayingButton($0) }
+        template.updateNowPlayingButtons(nowPlayingButtons)
         if let controller = interfaceController, let sheet = controller.presentedTemplate as? CPActionSheetTemplate,
            let songID = sheet.userInfo as? String,
            songID != player.currentSong?.id || player.isLiveRadio || player.currentItemIsSpokenWord {
@@ -2805,17 +2740,19 @@ extension CarPlaySceneDelegate {
             if player.currentItemIsSpokenWord {
                 _ = player.playbackSettings.spokenWordPlaybackRate
                 _ = SpokenWordStore.shared.bookRates
-                _ = SpokenWordAudioEffectsPreferences.shared.revision
                 _ = player.playbackSettings.spokenWordVoiceBoostEnabled
                 _ = player.playbackSettings.spokenWordSmartSpeedEnabled
                 _ = player.playbackSettings.spokenWordSmartSpeedLevel
             }
+            _ = SpokenWordAudioEffectsPreferences.shared.revision
             _ = player.spokenWordSkipForwardSeconds
             _ = player.spokenWordSkipBackwardSeconds
             _ = player.currentIndex
             _ = player.isLiveRadio
             _ = player.currentRadioStation?.id
             _ = player.radioMetadataTitle
+            _ = player.radioStreamFormat
+            _ = player.radioResolvedStreamURL
             _ = player.isPlaying
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in

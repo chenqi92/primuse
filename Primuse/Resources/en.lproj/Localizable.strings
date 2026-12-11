@@ -7958,6 +7958,7 @@
 "spoken_word_smart_speed_desc" = "Shortens long pauses between speech in audiobooks and podcasts without changing the speaking pace or pitch, so you get through the same content faster. Progress, resume position and transcripts stay on the original timing. Doesn't apply to video podcasts or when casting to another device.";
 "spoken_word_smart_speed_saved" = "Time Saved";
 "spoken_word_voice_boost" = "Enhance Voices";
+"radio_show_voice_boost_control" = "Show Enhance Voices in radio controls";
 "spoken_word_voice_boost_desc" = "Brings voices forward in audiobooks and podcasts: quiet shows are lifted, loudness evens out from episode to episode, and dialogue is clearer without loud moments blasting. Music isn't affected. Doesn't apply to video podcasts or when casting to another device.";
 "spoken_word_gain" = "Volume Boost";
 "spoken_word_gain_desc" = "Makes audiobooks and podcasts louder without changing how they sound; loud moments are held back so nothing distorts. Together with Enhance Voices, the total boost is capped at 18 dB. Music and radio aren't affected. Doesn't apply to video podcasts or when casting to another device.";

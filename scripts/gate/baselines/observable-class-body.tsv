@@ -41,7 +41,6 @@ Primuse/Services/Podcast/LocalPodcastShowSettingsStore.swift	LocalPodcastShowSet
 Primuse/Services/Podcast/PodcastNetwork.swift	PodcastAvailabilityService	6
 Primuse/Services/Podcast/PodcastNetwork.swift	PodcastDirectoryService	5
 Primuse/Services/Radio/RadioSubscriptionsStore.swift	RadioSubscriptionsStore	18
-Primuse/Services/Radio/RadioTitleHistoryStore.swift	RadioTitleHistoryStore	8
 Primuse/Services/Scrobble/ScrobbleSettings.swift	ScrobbleSettingsStore	6
 Primuse/Services/Sharing/ListeningShareService.swift	ListeningShareCoordinator	6
 Primuse/Services/Sources/JellyfinSourceCreationTransaction.swift	MediaServerSourceCreationTransaction	4

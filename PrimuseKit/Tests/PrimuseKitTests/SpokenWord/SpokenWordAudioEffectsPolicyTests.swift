@@ -52,6 +52,21 @@ struct SpokenWordAudioEffectsPolicyTests {
         )
         #expect(
             SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
+                space: .radio, override: nil, globalSpokenWordEnabled: true
+            ) == false
+        )
+        #expect(
+            SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
+                space: .radio, override: override, globalSpokenWordEnabled: false
+            ) == true
+        )
+        #expect(
+            SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
+                space: .radio, override: nil, globalSpokenWordEnabled: false, globalRadioEnabled: true
+            ) == true
+        )
+        #expect(
+            SpokenWordAudioEffectsPolicy.effectiveVoiceBoost(
                 space: .music, override: override, globalSpokenWordEnabled: true
             ) == false
         )

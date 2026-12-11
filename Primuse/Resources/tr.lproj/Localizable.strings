@@ -8100,6 +8100,7 @@
 "spoken_word_smart_speed_desc" = "Sesli kitap ve podcast’lerde konuşmalar arasındaki uzun sessizlikleri kısaltır; konuşma hızı ve ses perdesi değişmez, aynı içeriği daha kısa sürede dinlersiniz. İlerleme, devam etme konumu ve transkript özgün süreye göre kalır. Video podcast’lerde ve başka bir cihaza yayın yaparken çalışmaz.";
 "spoken_word_smart_speed_saved" = "Kazanılan süre";
 "spoken_word_voice_boost" = "Ses Güçlendirme";
+"radio_show_voice_boost_control" = "Radyo denetimlerinde Ses Güçlendirme düğmesini göster";
 "spoken_word_voice_boost_desc" = "Sesli kitap ve podcast’lerde sesi öne çıkarır: kısık yayınlar yükseltilir, bölümler arasındaki ses düzeyi dengelenir ve diyaloglar netleşir; yüksek yerler aniden patlamaz. Müzik etkilenmez. Video podcast’lerde ve başka bir cihaza yayın yaparken çalışmaz.";
 "spoken_word_gain" = "Ses Yükseltme";
 "spoken_word_gain_desc" = "Sesli kitapları ve podcast’leri sesin karakterini değiştirmeden daha yüksek çalar; yüksek yerler bastırılır, böylece ses bozulmaz. Ses Güçlendirme ile birlikte açıkken toplam yükseltme en fazla 18 dB olur. Müzik ve radyo etkilenmez. Video podcast’lerde ve başka bir cihaza yayın yaparken çalışmaz.";

@@ -106,6 +106,7 @@ struct MacNowPlayingView: View {
     @State var showsRadioSleepTimer = false
     @State private var showsSpokenWordSleepTimer = false
     @State var radioDetailStationID: String?
+    @AppStorage(NowPlayingRadioControlLayout.storageKey) var radioControlLayoutStorage = ""
     /// 播客单集的详情或节目页:标题键「转到这本书」对单集是空页,换成这两页。
     @State private var podcastSheet: PodcastPlayerSheetTarget?
     /// 右栏目录面板该翻到哪一页(播客的「接下来」块)。
@@ -605,7 +606,8 @@ struct MacNowPlayingView: View {
                 RadioStationArtworkView(
                     station: station,
                     size: size,
-                    cornerRadius: isWindowFullScreen ? 24 : 18
+                    cornerRadius: isWindowFullScreen ? 24 : 18,
+                    liveArtworkURLString: player.radioNowPlayingArtworkURL
                 )
                 .shadow(color: .black.opacity(0.30), radius: 28, y: 14)
             }
@@ -617,11 +619,7 @@ struct MacNowPlayingView: View {
                     Circle().fill(.red).frame(width: 9, height: 9)
                     Text("live_badge")
                         .font(.system(size: 13, weight: .bold))
-                    if player.currentTime > 0 {
-                        Text("·")
-                        Text(player.currentTime.formattedDuration)
-                            .monospacedDigit()
-                    }
+                    LiveRadioElapsedTime()
                 }
                 .foregroundStyle(playerSecondaryColor)
 

@@ -6,9 +6,31 @@ import PrimuseKit
 /// requiring a content length or seek support. ICY metadata is removed before
 /// audio bytes enter the decoder.
 final class RadioLiveStreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    enum Container: Sendable {
+    enum Container: Sendable, Equatable {
         case flac
         case oggFLAC
+        case mp3
+        case aac
+        case oggAudio
+        case genericFFmpeg
+
+        var ffmpegFormatHint: String? {
+            switch self {
+            case .mp3: return "mp3"
+            case .aac: return "aac"
+            case .oggAudio: return "ogg"
+            case .flac, .oggFLAC, .genericFFmpeg: return nil
+            }
+        }
+
+        var radioStreamFormat: RadioStreamFormat {
+            switch self {
+            case .flac, .oggFLAC: return .flac
+            case .mp3: return .mp3
+            case .aac: return .aac
+            case .oggAudio, .genericFFmpeg: return .automatic
+            }
+        }
     }
 
     struct Prepared: @unchecked Sendable {
@@ -50,6 +72,7 @@ final class RadioLiveStreamSource: NSObject, URLSessionDataDelegate, @unchecked 
 
     private let url: URL
     private let headers: [String: String]
+    private let allowsAnyFormat: Bool
     private let metadataHandler: MetadataHandler?
     private let condition = NSCondition()
 
@@ -80,10 +103,12 @@ final class RadioLiveStreamSource: NSObject, URLSessionDataDelegate, @unchecked 
     init(
         url: URL,
         headers: [String: String] = [:],
+        allowsAnyFormat: Bool = false,
         metadataHandler: MetadataHandler? = nil
     ) {
         self.url = url
         self.headers = headers
+        self.allowsAnyFormat = allowsAnyFormat
         self.metadataHandler = metadataHandler
         super.init()
     }
@@ -453,17 +478,24 @@ final class RadioLiveStreamSource: NSObject, URLSessionDataDelegate, @unchecked 
         if sniffData.count < Self.maximumSniffBytes {
             sniffData.append(data.prefix(Self.maximumSniffBytes - sniffData.count))
         }
-        if preparationResult == nil,
-           let container = Self.sniffContainer(from: sniffData) {
-            let prepared = Prepared(
-                container: container,
-                format: .flac,
-                bitRate: bitRate
-            )
-            completion = setPreparationResultLocked(.success(prepared))
-        } else if preparationResult == nil,
-                  sniffData.count >= Self.maximumSniffBytes {
-            completion = setPreparationResultLocked(.failure(StreamError.unsupportedFormat))
+        if preparationResult == nil {
+            if Self.looksLikeHLSPlaylist(sniffData, contentType: contentType) {
+                completion = setPreparationResultLocked(.failure(StreamError.unsupportedFormat))
+            } else if let container = Self.sniffContainer(
+                from: sniffData,
+                contentType: contentType,
+                url: url,
+                allowsAnyFormat: allowsAnyFormat
+            ) {
+                let prepared = Prepared(
+                    container: container,
+                    format: container.radioStreamFormat,
+                    bitRate: bitRate
+                )
+                completion = setPreparationResultLocked(.success(prepared))
+            } else if sniffData.count >= Self.maximumSniffBytes {
+                completion = setPreparationResultLocked(.failure(StreamError.unsupportedFormat))
+            }
         }
         condition.broadcast()
         condition.unlock()
@@ -566,16 +598,69 @@ final class RadioLiveStreamSource: NSObject, URLSessionDataDelegate, @unchecked 
         completion.0.resume(with: completion.1)
     }
 
-    private static func sniffContainer(from data: Data) -> Container? {
+    private static func looksLikeHLSPlaylist(_ data: Data, contentType: String?) -> Bool {
+        let mime = contentType?.lowercased() ?? ""
+        if mime.contains("mpegurl") || mime.contains("x-mpegurl") {
+            return true
+        }
+        if data.count >= 7,
+           let prefix = String(data: data.prefix(16), encoding: .utf8)?
+               .trimmingCharacters(in: .whitespacesAndNewlines),
+           prefix.hasPrefix("#EXTM3U") {
+            return true
+        }
+        return false
+    }
+
+    private static func sniffContainer(
+        from data: Data,
+        contentType: String?,
+        url: URL,
+        allowsAnyFormat: Bool
+    ) -> Container? {
         if data.starts(with: Data("fLaC".utf8)) {
             return .flac
         }
-        guard data.starts(with: Data("OggS".utf8)) else { return nil }
-        if data.range(of: Data([0x7f, 0x46, 0x4c, 0x41, 0x43])) != nil
-            || data.range(of: Data("fLaC".utf8)) != nil {
-            return .oggFLAC
+        if data.starts(with: Data("OggS".utf8)) {
+            if data.range(of: Data([0x7f, 0x46, 0x4c, 0x41, 0x43])) != nil
+                || data.range(of: Data("fLaC".utf8)) != nil {
+                return .oggFLAC
+            }
+            if allowsAnyFormat, data.count >= 64 {
+                return .oggAudio
+            }
+            return nil
         }
-        return nil
+        guard allowsAnyFormat else { return nil }
+        let mime = contentType?.lowercased() ?? ""
+        if mime.contains("aac") || mime.contains("aacp") {
+            return .aac
+        }
+        if mime.contains("mpeg") || mime.contains("mp3") {
+            return .mp3
+        }
+        if mime.contains("ogg") || mime.contains("opus") {
+            return .oggAudio
+        }
+        if data.starts(with: Data("ID3".utf8)) {
+            return .mp3
+        }
+        if data.count >= 4 {
+            let b0 = data[data.startIndex]
+            let b1 = data[data.index(after: data.startIndex)]
+            if b0 == 0xFF, (b1 & 0xF6) == 0xF0 {
+                return .aac
+            }
+            if b0 == 0xFF, (b1 & 0xE0) == 0xE0 {
+                return .mp3
+            }
+        }
+        switch RadioStreamFormat.inferred(from: url, mimeType: contentType) {
+        case .aac: return .aac
+        case .mp3: return .mp3
+        case .flac, .hls, .automatic: break
+        }
+        return data.count >= 4_096 ? .genericFFmpeg : nil
     }
 
     private static func parseBitRate(_ value: String?) -> Int? {

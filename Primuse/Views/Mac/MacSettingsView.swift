@@ -7974,9 +7974,7 @@ private struct MacSTThemeView: View {
         MacSTSection(String(localized: "player_appearance_title")) {
             MacSTGroup {
                 MacPlayerArtworkSettingsRows()
-                MacSTRow(
-                    String(localized: "player_animated_artwork")
-                ) {
+                MacSTRow(String(localized: "player_animated_artwork")) {
                     MacSTToggle(isOn: $animatedArtworkEnabled)
                         .accessibilityHint(Text("player_animated_artwork_description"))
                 }
@@ -8038,6 +8036,7 @@ private struct MacSTThemeView: View {
                         .accessibilityIdentifier("replayGain.badgeToggle")
                 }
                 .settingsAnchor("appearance.replayGainBadge")
+                MacRadioVoiceControlSettingsRow()
                 MacSTRow(
                     String(localized: "player_progress_style_title"),
                     hint: String(localized: "player_progress_style_footer")

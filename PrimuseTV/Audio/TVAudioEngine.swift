@@ -5,7 +5,6 @@ import Foundation
 import MediaPlayer
 import MediaToolbox
 import Observation
-import Network
 import os.lock
 import PrimuseKit
 
@@ -155,7 +154,7 @@ final class TVAudioEngine {
     /// The store does not retry such a failure on its own: Play retries it.
     private(set) var lastRemoteFailure: RemoteReadFailure?
     @ObservationIgnored private var audioSessionObservers: [NSObjectProtocol] = []
-    private var shouldResumeAfterInterruption = false
+    private(set) var shouldResumeAfterInterruption = false
     private var liveMetadataOutput: AVPlayerItemMetadataOutput?
     private var liveMetadataReceiver: TVLiveMetadataReceiver?
     private var liveStartedAt: Date?
@@ -866,9 +865,9 @@ extension TVAudioEngine {
             isSourceBacked: isSourceBacked
         )
         let urlKey = url.absoluteString
-        let knownDecoded = streamFormat == .flac
-            || RadioStreamFormat.inferred(from: url) == .flac
-            || decodedRadioURLs.contains(urlKey)
+        let knownDecoded = RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: streamFormat, resolvedURL: url, voiceEnhancementActive: false, outputAllowsEffects: false
+        ) || decodedRadioURLs.contains(urlKey)
         liveDidAttemptDecodedFallback = knownDecoded || rejectedDecodedRadioURLs.contains(urlKey)
         liveDecodedFallbackNeedsValidation = false
         liveRequest = request
@@ -913,9 +912,9 @@ extension TVAudioEngine {
         playbackSegment = TVPlaybackSegment(cueStartTime: nil, cueEndTime: nil, storedDuration: 0)
         segmentEndHandled = false
 
-        if request.streamFormat == .flac
-            || RadioStreamFormat.inferred(from: request.url) == .flac
-            || decodedRadioURLs.contains(request.url.absoluteString) {
+        if RadioTransportRoutingPolicy.prefersDecodedTransport(
+            stationFormat: request.streamFormat, resolvedURL: request.url, voiceEnhancementActive: false, outputAllowsEffects: false
+        ) || decodedRadioURLs.contains(request.url.absoluteString) {
             startDecodedLiveRadio(request)
             return
         }
@@ -974,7 +973,8 @@ extension TVAudioEngine {
         activateAudioSession()
         let source = RadioLiveStreamSource(
             url: request.url,
-            headers: request.headers
+            headers: request.headers,
+            allowsAnyFormat: true
         ) { [weak self] metadata in
             Task { @MainActor [weak self] in
                 guard let self,
@@ -2964,22 +2964,4 @@ enum TVRemoteFailureText {
     }
 }
 
-/// Feeds `NetworkPathState` on the TV, so waits on remote audio can tell
-/// that the device has no network at all.
-enum TVNetworkPathRecorder {
-    nonisolated(unsafe) private static var monitor: NWPathMonitor?
-    private static let lock = NSLock()
-
-    static func start() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard monitor == nil else { return }
-        let pathMonitor = NWPathMonitor()
-        pathMonitor.pathUpdateHandler = { path in
-            NetworkPathState.record(unsatisfied: path.status == .unsatisfied)
-        }
-        pathMonitor.start(queue: DispatchQueue(label: "com.welape.primuse.tv.network-path"))
-        monitor = pathMonitor
-    }
-}
 #endif

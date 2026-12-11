@@ -8194,6 +8194,7 @@
 "spoken_word_smart_speed_desc" = "Raccourcit les longs silences entre les phrases dans les livres audio et les podcasts, sans changer le débit ni la hauteur de la voix : vous écoutez le même contenu plus vite. La progression, la position de reprise et la transcription restent sur la durée d’origine. Ne s’applique pas aux podcasts vidéo ni à la diffusion vers un autre appareil.";
 "spoken_word_smart_speed_saved" = "Temps gagné";
 "spoken_word_voice_boost" = "Renforcement de la voix";
+"radio_show_voice_boost_control" = "Afficher « Renforcement de la voix » dans les commandes de la radio";
 "spoken_word_voice_boost_desc" = "Met la voix en avant dans les livres audio et les podcasts : les émissions trop discrètes sont remontées, le volume s’équilibre d’un épisode à l’autre et les dialogues sont plus clairs, sans que les passages forts saturent. La musique n’est pas modifiée. Ne s’applique pas aux podcasts vidéo ni à la diffusion vers un autre appareil.";
 "spoken_word_gain" = "Amplification du volume";
 "spoken_word_gain_desc" = "Rend les livres audio et les podcasts plus forts sans modifier le son ; les passages forts sont contenus pour éviter toute saturation. Avec le renforcement de la voix, l’amplification totale est limitée à 18 dB. La musique et la radio ne sont pas modifiées. Ne s’applique pas aux podcasts vidéo ni à la diffusion vers un autre appareil.";

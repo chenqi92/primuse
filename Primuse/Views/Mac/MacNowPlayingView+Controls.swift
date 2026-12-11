@@ -117,6 +117,7 @@ extension MacNowPlayingView {
 
     private func radioFloatingControls(visibility: MacNowPlayingControlsPolicy.Visibility) -> some View {
         HStack(spacing: 8) {
+            // 「刚播过」: 这个台最近放过的标题, 在电台详情页里 (共用 iPhone 那一页)。
             if let station = player.currentRadioStation {
                 Button { radioDetailStationID = station.id } label: {
                     circleIcon("clock.arrow.circlepath")
@@ -133,6 +134,10 @@ extension MacNowPlayingView {
                         .frame(minWidth: 420, minHeight: 540)
                 }
             }
+            if NowPlayingRadioControlLayout.decode(radioControlLayoutStorage).isShown(.voiceBoost) {
+                RadioVoiceEnhanceToggleButton(style: .circle(primary: playerPrimaryColor, onAccent: theme.onAccent, accent: theme.accentColor))
+            }
+            // 电台没有「更多」菜单, 睡眠定时直接放在这排。
             Button { showsRadioSleepTimer.toggle() } label: {
                 circleIcon(player.isSleepTimerActive ? "moon.zzz.fill" : "moon.zzz",
                            tint: player.isSleepTimerActive ? theme.onAccent : nil,

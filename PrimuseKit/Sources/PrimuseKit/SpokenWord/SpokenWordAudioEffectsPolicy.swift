@@ -47,17 +47,11 @@ public enum SpokenWordAudioEffectsPolicy {
         globalSpokenWordEnabled: Bool,
         globalRadioEnabled: Bool = false
     ) -> Bool {
-        let fallback = VoiceBoostActivationPolicy.isActive(
+        VoiceBoostActivationPolicy.isActive(
             space: space,
-            spokenWordEnabled: globalSpokenWordEnabled,
-            radioEnabled: globalRadioEnabled
+            spokenWordEnabled: override?.voiceBoostEnabled ?? globalSpokenWordEnabled,
+            radioEnabled: override?.voiceBoostEnabled ?? globalRadioEnabled
         )
-        switch space {
-        case .podcast, .spokenWord, .radio:
-            return override?.voiceBoostEnabled ?? fallback
-        case .music, .ambient, nil:
-            return false
-        }
     }
 
     public static func storedSmartSpeedOverride(
@@ -135,6 +129,14 @@ extension SpokenWordAudioEffectsPreferences {
     public func clear(forScopeID scopeID: String) {
         guard !scopeID.isEmpty, overrides.removeValue(forKey: scopeID) != nil else { return }
         persist()
+    }
+
+    public func clear(forScopeIDs scopeIDs: [String]) {
+        var removedAny = false
+        for scopeID in scopeIDs where !scopeID.isEmpty && overrides.removeValue(forKey: scopeID) != nil {
+            removedAny = true
+        }
+        if removedAny { persist() }
     }
 
     public func carryBookState(renames: [String: String]) {

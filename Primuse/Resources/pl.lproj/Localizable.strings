@@ -8100,6 +8100,7 @@
 "spoken_word_smart_speed_desc" = "Skraca zbyt długie przerwy między wypowiedziami w audiobookach i podcastach, nie zmieniając tempa ani wysokości głosu, więc tę samą treść przesłuchasz szybciej. Postęp, miejsce wznowienia i transkrypcja zostają przy oryginalnym czasie. Nie działa w podcastach wideo ani podczas przesyłania na inne urządzenie.";
 "spoken_word_smart_speed_saved" = "Zaoszczędzony czas";
 "spoken_word_voice_boost" = "Wzmocnienie głosu";
+"radio_show_voice_boost_control" = "Pokaż wzmocnienie głosu w sterowaniu radiem";
 "spoken_word_voice_boost_desc" = "Wydobywa głos w audiobookach i podcastach: ciche audycje są podgłaśniane, głośność wyrównuje się między odcinkami, a dialogi są wyraźniejsze bez nagłych przesterów w głośnych momentach. Muzyka pozostaje bez zmian. Nie działa w podcastach wideo ani podczas przesyłania na inne urządzenie.";
 "spoken_word_gain" = "Wzmocnienie głośności";
 "spoken_word_gain_desc" = "Podgłaśnia audiobooki i podcasty bez zmiany brzmienia; głośne fragmenty są przytrzymywane, więc nic się nie przesterowuje. Razem ze wzmocnieniem głosu łączne wzmocnienie wynosi najwyżej 18 dB. Muzyka i radio pozostają bez zmian. Nie działa w podcastach wideo ani podczas przesyłania na inne urządzenie.";

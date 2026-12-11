@@ -94,8 +94,19 @@ final class WatchSessionBridge: NSObject {
                 self?.noteOutputVolumeChange()
             }
         }
-        // 歌放到一半才刮削到或改过歌词: 换歌时读的那份已经过期, 重读一次。
         let center = NotificationCenter.default
+        center.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: nil) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let player = self.player, player.isLiveRadio,
+                      self.session?.activationState == .activated else { return }
+                let showsVoiceBoost = player.canToggleCurrentRadioVoiceEnhancement
+                    && NowPlayingRadioControlLayout.isVoiceBoostControlShown()
+                if self.lastPushedExtras?.canToggleVoiceBoost != showsVoiceBoost {
+                    self.pushIfMeaningfulChange()
+                }
+            }
+        }
+        // 歌放到一半才刮削到或改过歌词: 换歌时读的那份已经过期, 重读一次。
         center.addObserver(forName: .primuseLyricsDidCache, object: nil, queue: .main) { [weak self] note in
             guard let songID = note.userInfo?["songID"] as? String else { return }
             MainActor.assumeIsolated { self?.reloadLyricsIfCurrent(songID: songID) }
@@ -218,6 +229,9 @@ final class WatchSessionBridge: NSObject {
                 _ = player.queueCount
                 _ = player.shuffleEnabled
                 _ = player.repeatMode
+                _ = player.radioStreamFormat
+                _ = player.radioResolvedStreamURL
+                _ = player.playbackSettings.outputMode
                 _ = player.playbackSettings.spokenWordPlaybackRate
                 _ = player.playbackSettings.spokenWordVoiceBoostEnabled
                 _ = player.playbackSettings.spokenWordSmartSpeedEnabled

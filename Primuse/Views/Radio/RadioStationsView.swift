@@ -1784,18 +1784,6 @@ struct RadioStationArtworkContent: View {
     }
 }
 
-struct RadioStationArtworkView: View {
-    let station: RadioStation
-    var size: CGFloat
-    var cornerRadius: CGFloat
-
-    var body: some View {
-        RadioStationArtworkContent(station: station, decodeSize: size)
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-    }
-}
-
 /// 无台标时用当前主题色构成单色信号场，避免固定紫蓝色从整套外观里跳出来。
 /// 同心环只承担“广播信号”的识别，不参与播放状态表达。
 struct RadioStationPlaceholderArtwork: View {
@@ -2092,14 +2080,14 @@ struct RadioStationEditorView: View {
                     forSongID: RadioStationArtworkResolutionPolicy.remoteLogoCacheSongID(for: id)
                 )
             }
+            let stream = RadioStationStreamCharacteristicsPolicy.resolve(streamURL: URL(string: normalizedURL)!, previousStation: station)
             let value = RadioStation(
                 id: id,
                 name: RadioStationValidation.normalizedName(name),
                 streamURL: normalizedURL,
                 logoData: logoData,
                 logoFileName: logoFileName,
-                streamFormat: station?.streamFormat ?? RadioStreamFormat.inferred(from: URL(string: normalizedURL)!),
-                bitRate: station?.bitRate,
+                streamFormat: stream.streamFormat, bitRate: stream.bitRate,
                 createdAt: station?.createdAt ?? Date(),
                 modifiedAt: Date(),
                 lastPlayedAt: station?.lastPlayedAt,
