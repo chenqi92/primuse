@@ -25,37 +25,34 @@ struct MascotLaunchOverlayHost: ViewModifier {
     }
 }
 
-/// 开场这一层：按状态机推进，按时间画每一帧。
+/// 开场这一层：按状态机推进，按开场自己的钟（`MascotLaunchClock`）画每一帧。
 private struct MascotLaunchCurtain: View {
     @Binding var sequence: MascotLaunchSequence?
     @Environment(MusicLibrary.self) private var library
     @State private var gate = MascotLaunchGate.shared
     /// 系统启动图（没有改，仍是系统底色）跟着系统的深浅色，开场第一帧也跟系统走（不跟 App 自己选的外观），两者之间不闪。
     @State private var isDark = MascotLaunchCurtain.systemIsDark()
-
-    private static func now() -> TimeInterval { Date().timeIntervalSinceReferenceDate }
+    /// 开场自己的钟（秒，从 0 起）：只在场景活跃、真的画得出帧时往前走，由 `MascotLaunchDrivers` 一帧一帧推。
+    @State private var elapsed: TimeInterval = 0
 
     var body: some View {
         let accepting = sequence.map { $0.phase == .entering || $0.phase == .waiting } ?? false
         GeometryReader { proxy in
-            TimelineView(.animation) { context in
-                if let sequence {
-                    let now = context.date.timeIntervalSinceReferenceDate
-                    MascotLaunchScene(sequence: sequence.advanced(to: now), now: now,
-                                      size: proxy.size, isDark: isDark)
-                }
+            if let sequence {
+                MascotLaunchScene(sequence: sequence.advanced(to: elapsed), now: elapsed,
+                                  size: proxy.size, isDark: isDark)
             }
         }
         .ignoresSafeArea()
         .contentShape(Rectangle())
         // 退场开始后点按穿过去落到主界面上。
         .allowsHitTesting(accepting)
-        .onTapGesture { update { $0.tap(at: Self.now()) } }
+        .onTapGesture { update { $0.tap(at: elapsed) } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("mascot_launch_label"))
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { update { $0.tap(at: Self.now()) } }
-        .modifier(MascotLaunchDrivers(sequence: $sequence, library: library, gate: gate))
+        .accessibilityAction { update { $0.tap(at: elapsed) } }
+        .modifier(MascotLaunchDrivers(sequence: $sequence, elapsed: $elapsed, library: library, gate: gate))
     }
 
     private func update(_ change: (inout MascotLaunchSequence) -> Void) {
@@ -70,19 +67,22 @@ private struct MascotLaunchCurtain: View {
     }
 }
 
-/// 推动状态机的几件事：开场时钟从第一帧算起、等首屏、到点换阶段、深链接收掉、结束移除。
+/// 推动状态机的几件事：一帧一帧走开场的钟、等首屏、到点换阶段、深链接收掉、结束移除。
 private struct MascotLaunchDrivers: ViewModifier {
     @Binding var sequence: MascotLaunchSequence?
+    @Binding var elapsed: TimeInterval
     let library: MusicLibrary
     let gate: MascotLaunchGate
-
-    private static func now() -> TimeInterval { Date().timeIntervalSinceReferenceDate }
+    @Environment(\.scenePhase) private var scenePhase
+    /// 场景活跃才算用户看得见开场：系统从启动图换到 App 之前钟不走。
+    @State private var isSceneActive = false
 
     func body(content: Content) -> some View {
         content
             .onAppear(perform: restartClock)
+            .onChange(of: scenePhase, initial: true) { _, phase in isSceneActive = phase == .active }
             .task { await waitForFirstScreen() }
-            .task(id: sequence?.nextDeadline) { await advanceAtDeadline() }
+            .task { await runClock() }
             .onChange(of: gate.directEntryRequests) { _, _ in
                 sequence?.interrupt()
                 finish(fading: true)
@@ -92,10 +92,13 @@ private struct MascotLaunchDrivers: ViewModifier {
             }
     }
 
-    /// 状态在界面第一次搭起来时就有了；动画从真正出现的那一刻开始算，免得第一帧就掉到一半。
+    /// 状态在界面第一次搭起来时就有了（按墙上的钟）；换成开场自己的钟，从 0 起。
     private func restartClock() {
-        guard let current = sequence, current.phase == .entering, !current.isReady else { return }
-        sequence = MascotLaunchSequence(style: current.style, timing: current.timing, startedAt: Self.now())
+        guard let current = sequence, current.phase == .entering, current.startedAt != 0 else { return }
+        var restarted = MascotLaunchSequence(style: current.style, timing: current.timing, startedAt: 0)
+        if current.isReady { restarted.markReady(at: 0) }
+        sequence = restarted
+        elapsed = 0
     }
 
     /// 首屏准备好 = 资料库可用（与 `LaunchDiagnostics` 的 homeFirstFrame 同一个信号）。
@@ -103,17 +106,21 @@ private struct MascotLaunchDrivers: ViewModifier {
         if MascotLaunchGate.debugOverride == "hold" { return }
         let maximumWait = sequence?.timing.maximumWait ?? 2.5
         guard await library.whenUsable(timeout: .seconds(maximumWait)), !Task.isCancelled else { return }
-        sequence?.markReady(at: Self.now())
+        sequence?.markReady(at: elapsed)
     }
 
-    private func advanceAtDeadline() async {
-        guard let deadline = sequence?.nextDeadline else { return }
-        let wait = deadline - Self.now()
-        if wait > 0 {
-            try? await Task.sleep(for: .seconds(wait))
+    /// 约 60 帧每秒走一次钟，到点换阶段；宿主只在换阶段时收到新状态。整层移除时任务跟着取消。
+    private func runClock() async {
+        var clock = MascotLaunchClock()
+        while !Task.isCancelled, var current = sequence {
+            let now = clock.tick(at: Date().timeIntervalSinceReferenceDate, isActive: isSceneActive)
+            if now != elapsed { elapsed = now }
+            let phase = current.phase
+            current.advance(to: now)
+            if current.phase != phase { sequence = current }
+            if current.isFinished { return }
+            try? await Task.sleep(for: .seconds(1.0 / 60))
         }
-        guard !Task.isCancelled else { return }
-        sequence?.advance(to: max(Self.now(), deadline))
     }
 
     private func finish(fading: Bool) {
