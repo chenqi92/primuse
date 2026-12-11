@@ -819,12 +819,10 @@ private struct TVSourceRow: View {
         // 不缩放:全宽行缩放会溢出 ScrollView 横向裁切,导致描边左右被裁(只剩上下)。
         TVFocusButton(radius: TVRadius.card, scale: 1.0, lift: 0, action: onSelect) { focused in
             HStack(spacing: 18) {
-                // 与手机端一致:用音乐源类型对应的 SF Symbol(非渐变 + 首字母)。
-                Image(systemName: source.iconName)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 46, height: 46)
-                    .background(source.color, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                // 与手机端一致:有厂商图标画真实图标,协议类画音乐源类型对应的 SF Symbol。
+                TVSourceTypeIcon(type: MusicSourceType(rawValue: source.type), symbol: source.iconName,
+                                 size: 46, glyphSize: 22, cornerRadius: 10, fill: source.color,
+                                 isEnabled: source.status != .disabled)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(source.name).tvFont(.rowTitle)
                         .foregroundStyle(TVColor.text).lineLimit(1)
@@ -1482,10 +1480,8 @@ private struct TVCredentialEditorView: View {
 
     private var header: some View {
         HStack(spacing: 16) {
-            Image(systemName: source.iconName)
-                .font(.system(size: 26, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 60, height: 60)
-                .background(source.color, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            TVSourceTypeIcon(type: MusicSourceType(rawValue: source.type), symbol: source.iconName,
+                             size: 60, glyphSize: 26, cornerRadius: 14, fill: source.color)
             VStack(alignment: .leading, spacing: 4) {
                 Text(PMString("ext.tv.sources.enterCredentials")).tvFont(size: 40, weight: .bold, relativeTo: .title2).foregroundStyle(TVColor.text)
                 Text("\(source.name) · \(MusicSourceType(rawValue: source.type)?.displayName ?? source.type.uppercased())")

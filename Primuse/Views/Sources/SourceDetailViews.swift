@@ -102,14 +102,8 @@ struct SourceDetailHeader: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
-            Image(systemName: source.type.iconName)
-                .font(.title2)
-                .foregroundStyle(.white)
-                .frame(width: 46, height: 46)
-                .background(
-                    source.isEnabled ? source.type.brandTint.gradient : Color.gray.gradient,
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
+            SourceTypeIcon(type: source.type, size: 46, glyph: .title2, cornerRadius: 12,
+                           state: source.isEnabled ? .normal : .disabled)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(source.type.displayName)

@@ -200,7 +200,9 @@ struct RecentlyDeletedView: View {
                                 .foregroundStyle(.secondary)
                             }
                         } icon: {
-                            Image(systemName: source.type.iconName)
+                            SourceTypeIcon(type: source.type, size: 22) {
+                                Image(systemName: source.type.iconName)
+                            }
                         }
                     }
                 }
@@ -225,6 +227,7 @@ struct RecentlyDeletedView: View {
                         title: source.name,
                         deletedAt: source.deletedAt,
                         systemImage: source.type.iconName,
+                        sourceType: source.type,
                         statusMessage: sourcesStore.permanentDeletionFailureIDs.contains(source.id)
                             ? "\(String(localized: "status_unavailable")) · \(String(localized: "retry"))"
                             : nil,
@@ -281,15 +284,18 @@ struct RecentlyDeletedView: View {
         title: String,
         deletedAt: Date?,
         systemImage: String,
+        sourceType: MusicSourceType? = nil,
         statusMessage: String? = nil,
         isBusy: Bool = false,
         restore: @escaping () -> Void,
         purge: @escaping () -> Void
     ) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .frame(width: 28)
-                .foregroundStyle(.secondary)
+            // 删掉的音乐源用厂商图标认得出是哪家;没有厂商图标的照旧是灰色符号。
+            SourceTypeIcon(type: sourceType, size: 24) {
+                Image(systemName: systemImage).foregroundStyle(.secondary)
+            }
+            .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                 if let statusMessage {

@@ -74,7 +74,7 @@ struct TVSourceTypePicker: View {
                     TVEyebrow(text: PMString("ext.tv.sources.allTypes")).padding(.bottom, 14)
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
                         ForEach(Array(TVStore.addableTypes.enumerated()), id: \.element) { idx, t in
-                            typeCard(icon: t.iconName, label: t.displayName, hint: Self.hint(for: t),
+                            typeCard(icon: t.iconName, brandType: t, label: t.displayName, hint: Self.hint(for: t),
                                      badge: Self.shortProtocol(t),
                                      accentIcon: idx == 0,
                                      isEnabled: true) { onPick(t, nil) }
@@ -91,16 +91,16 @@ struct TVSourceTypePicker: View {
         .onDisappear { store.stopDeviceDiscovery() }
     }
 
-    private func typeCard(icon: String, label: String, hint: String, badge: String? = nil,
+    private func typeCard(icon: String, brandType: MusicSourceType? = nil, label: String, hint: String, badge: String? = nil,
                           accentIcon: Bool, isEnabled: Bool = true,
                           action: @escaping () -> Void) -> some View {
         TVFocusButton(radius: 16, scale: 1.08, lift: 10, action: action) { focused in
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
-                    Image(systemName: icon).font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle((focused || accentIcon) ? TVColor.onBrand : TVColor.text).frame(width: 52, height: 52)
-                        .background((focused || accentIcon) ? TVColor.brand : TVColor.surfaceStrong,
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    // 内网发现的设备卡片保持符号(配协议徽标),「全部类型」里有厂商图标的画真实图标。
+                    TVSourceTypeIcon(type: brandType, symbol: icon, size: 52, glyphSize: 24, cornerRadius: 12,
+                                     foreground: (focused || accentIcon) ? TVColor.onBrand : TVColor.text,
+                                     fill: (focused || accentIcon) ? TVColor.brand : TVColor.surfaceStrong)
                     Spacer(minLength: 0)
                     if let badge {
                         // 内网发现的设备靠这个文字徽标区分协议(SMB/WebDAV 图标相近)。
@@ -550,11 +550,9 @@ struct TVSourceFormView: View {
     private var leftFields: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 16) {
-                Image(systemName: type.iconName).font(.system(size: 26, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 60, height: 60)
-                    .background(LinearGradient(colors: [TVColor.brand, .black.opacity(0.5)],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing),
-                                in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                TVSourceTypeIcon(type: type, symbol: type.iconName, size: 60, glyphSize: 26, cornerRadius: 13,
+                                 fill: LinearGradient(colors: [TVColor.brand, .black.opacity(0.5)],
+                                                      startPoint: .topLeading, endPoint: .bottomTrailing))
                 VStack(alignment: .leading, spacing: 3) {
                     TVEyebrow(
                         text: editing == nil

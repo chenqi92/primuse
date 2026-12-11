@@ -20,6 +20,8 @@ let package = Package(
             resources: [
                 .copy("Resources/FlyAuditoryCircuit.bin"),
                 .copy("Resources/AutoEqCatalog.sqlite.lzma"),
+                // 来源厂商图标 brand-<key>.png，按目录原样拷；Xcode 框架目标把它们摊平到包根上。
+                .copy("Resources/SourceBrandIcons"),
             ]
         ),
         .testTarget(

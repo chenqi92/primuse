@@ -9290,6 +9290,7 @@ private struct MacSTDeletedView: View {
                                     ? "\(String(localized: "status_unavailable")) · \(String(localized: "retry"))"
                                     : deletedAtText(s.deletedAt),
                                 icon: s.type.iconName,
+                                sourceType: s.type,
                                 divider: index != 0,
                                 isBusy: isDeleting,
                                 restore: { pmWithAnimation(.list) { sourcesStore.restore(id: s.id) } },
@@ -9419,6 +9420,8 @@ private struct MacDeletedRealRow: View {
     let title: String
     let sub: String
     let icon: String
+    /// 删掉的音乐源画厂商图标;没有厂商图标的照旧是灰色符号小方块。
+    var sourceType: MusicSourceType? = nil
     let divider: Bool
     var isBusy = false
     let restore: () -> Void
@@ -9430,14 +9433,16 @@ private struct MacDeletedRealRow: View {
                 Rectangle().fill(PMColor.divider).frame(height: 0.5)
             }
             HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(PMColor.glassBtn)
-                    .frame(width: 32, height: 32)
-                    .overlay {
-                        Image(systemName: icon)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(PMColor.textFaint)
-                    }
+                SourceTypeIcon(type: sourceType, size: 32) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(PMColor.glassBtn)
+                        .frame(width: 32, height: 32)
+                        .overlay {
+                            Image(systemName: icon)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(PMColor.textFaint)
+                        }
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title)

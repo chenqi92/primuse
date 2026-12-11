@@ -33,11 +33,8 @@ struct TVCloudAuthorizationSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 22) {
-                    Image(systemName: link.provider.iconName)
-                        .font(.system(size: 40, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 76, height: 76)
-                        .background(link.provider.brandTint.gradient, in: .rect(cornerRadius: 18))
+                    SourceTypeIcon(type: link.provider, size: 76, glyph: .system(size: 40, weight: .semibold),
+                                   cornerRadius: 18)
                         .accessibilityHidden(true)
 
                     VStack(spacing: 8) {

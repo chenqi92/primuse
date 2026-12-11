@@ -2836,16 +2836,8 @@ private struct SourceCardHeader: View {
         let isOffline = supportsOffline && sourceManager.isSourceManuallyOffline(source)
         let isGlobalOffline = sourceManager.isGlobalOfflineMode
         return HStack(alignment: .center, spacing: 12) {
-            Image(systemName: source.type.iconName)
-                .font(.title3.weight(.medium))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(
-                    source.isEnabled
-                        ? (isOffline ? Color.orange.gradient : source.type.brandTint.gradient)
-                        : Color.gray.gradient,
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
+            SourceTypeIcon(type: source.type, size: 44, glyph: .title3.weight(.medium), cornerRadius: 12,
+                           state: !source.isEnabled ? .disabled : (isOffline ? .offline : .normal))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {

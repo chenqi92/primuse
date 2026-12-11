@@ -383,12 +383,8 @@ struct MacSourcesView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                Image(systemName: source.type.iconName)
-                    .font(.title3)
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(source.isEnabled ? source.type.brandTint.gradient : Color.gray.gradient,
-                                in: .rect(cornerRadius: 9))
+                SourceTypeIcon(type: source.type, size: 40, glyph: .title3, cornerRadius: 9,
+                               state: source.isEnabled ? .normal : .disabled)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {

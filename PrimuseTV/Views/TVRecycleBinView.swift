@@ -215,11 +215,8 @@ struct TVRecycleBinView: View {
                 actionTitle: PMString("ext.tv.sources.restore"),
                 focused: focused
             ) {
-                Image(systemName: source.iconName)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 46, height: 46)
-                    .background(source.color, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                TVSourceTypeIcon(type: MusicSourceType(rawValue: source.type), symbol: source.iconName,
+                                 size: 46, glyphSize: 22, cornerRadius: 10, fill: source.color)
             } title: {
                 Text(verbatim: source.name)
                     .tvFont(.rowTitle)

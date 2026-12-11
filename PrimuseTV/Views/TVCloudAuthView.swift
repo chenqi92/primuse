@@ -53,9 +53,11 @@ struct TVCloudAuthView: View {
 
     private var header: some View {
         VStack(spacing: 8) {
-            Image(systemName: source.type.iconName)
-                .font(.system(size: 42, weight: .semibold))
-                .foregroundStyle(TVColor.brand)
+            TVSourceTypeIcon(type: source.type, size: 84) {
+                Image(systemName: source.type.iconName)
+                    .font(.system(size: 42, weight: .semibold))
+                    .foregroundStyle(TVColor.brand)
+            }
             Text(PMString("ext.tv.cloud.auth.title", source.type.displayName))
                 .tvFont(.pageTitle).foregroundStyle(TVColor.text)
             Text(subtitle).tvFont(.caption).foregroundStyle(TVColor.textFaint)
@@ -326,9 +328,11 @@ struct TVCloudCompanionAuthView: View {
 
     private var header: some View {
         VStack(spacing: 8) {
-            Image(systemName: source.type.iconName)
-                .font(.system(size: 42, weight: .semibold))
-                .foregroundStyle(TVColor.brand)
+            TVSourceTypeIcon(type: source.type, size: 84) {
+                Image(systemName: source.type.iconName)
+                    .font(.system(size: 42, weight: .semibold))
+                    .foregroundStyle(TVColor.brand)
+            }
             Text(PMString("ext.tv.cloud.auth.title", source.type.displayName))
                 .tvFont(.pageTitle).foregroundStyle(TVColor.text)
             Text(String(format: String(localized: "tv_cloud_companion_subtitle"), source.type.displayName))

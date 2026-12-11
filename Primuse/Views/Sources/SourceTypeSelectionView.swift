@@ -588,18 +588,15 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         .toolbarTitleDisplayMode(.inline)
     }
 
-    /// macOS 行 — 横向布局,图标是品牌色小彩块,跟 macOS 系统设置和本应用的
+    /// macOS 行 — 横向布局,图标是厂商图标(协议类是品牌色小彩块),跟 macOS 系统设置和本应用的
     /// 音乐源卡片一致;文字两行紧贴,行高由文字决定,彩块不撑高它。
     private func typeButton(_ type: MusicSourceType) -> some View {
         Button {
             selectSourceType(type)
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: type.iconName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 22, height: 22)
-                    .background(type.brandTint, in: .rect(cornerRadius: 5))
+                SourceTypeIcon(type: type, size: 22, glyph: .system(size: 12, weight: .semibold),
+                               cornerRadius: 5, gradient: false)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(type.displayName)
@@ -1382,12 +1379,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
 
     private func iosSourceTypeRow(_ type: MusicSourceType) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: type.iconName)
-                .font(.title3)
-                .foregroundStyle(.white)
-                .frame(width: 36, height: 36)
-                .background(type.brandTint)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+            SourceTypeIcon(type: type, size: 36, glyph: .title3, cornerRadius: 8, gradient: false)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(type.displayName).font(.body)

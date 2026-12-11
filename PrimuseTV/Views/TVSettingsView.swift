@@ -1858,11 +1858,9 @@ private struct TVSettingsSourceLine: View {
     var body: some View {
         let state = Self.state(of: source)
         HStack(spacing: 12) {
-            Image(systemName: source.iconName)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(source.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            TVSourceTypeIcon(type: MusicSourceType(rawValue: source.type), symbol: source.iconName,
+                             size: 30, glyphSize: 15, cornerRadius: 7, fill: source.color,
+                             isEnabled: source.status != .disabled)
             Text(source.name)
                 .tvFont(.caption, weight: .medium)
                 .foregroundStyle(source.status == .disabled ? TVColor.textGhost : TVColor.text)
