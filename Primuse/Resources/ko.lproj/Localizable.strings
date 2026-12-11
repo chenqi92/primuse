@@ -6961,6 +6961,8 @@
 "player_artwork_style_title" = "앨범 아트 스타일";
 "player_artwork_style_card" = "카드";
 "player_artwork_style_full_bleed" = "가득 채우기";
+"player_artwork_style_full_screen" = "전체 화면";
+"player_artwork_style_full_screen_footer" = "전체 화면을 선택하면 앨범 아트가 화면 전체를 채우고 제목, 진행 막대, 버튼이 그 위에 겹쳐 표시되며 아래쪽에는 그라데이션이 깔립니다. 정사각형 앨범 아트는 얼굴과 주요 피사체가 잘리지 않도록 맞추고, 세로형 모션 아트가 있으면 그것을 사용합니다. iPhone 세로 화면의 음악 플레이어에만 적용되며, 가로 화면·iPad·분할 화면에서는 가득 채우기로 표시됩니다.";
 "player_artwork_style_footer" = "가득 채우기를 선택하면 앨범 아트가 화면 맨 위부터 가로 전체를 채우고 아래쪽은 배경으로 자연스럽게 사라집니다. 가사로 전환하면 상단의 작은 앨범 아트로 줄어듭니다. iPhone 세로 화면의 플레이어에만 적용되며, 뮤직비디오와 오디오북은 카드로 표시됩니다. 팟캐스트와 라디오는 오른쪽 위 메뉴에서 전환해 따로 선택할 수 있습니다.";
 "player_artwork_style_podcast_footer" = "가득 채우기를 선택하면 에피소드 아트워크가 화면 맨 위부터 가로 전체를 채우고 아래쪽은 배경으로 자연스럽게 사라집니다. 텍스트를 열면 상단의 작은 아트워크로 줄어듭니다. iPhone 세로 화면의 플레이어에만 적용됩니다.";
 "player_radio_artwork_style_title" = "로고 스타일";

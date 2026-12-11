@@ -944,7 +944,7 @@ struct PodcastPreviewScreen: View {
     private var layout: SpokenWordControlLayout { .decode(storage, kind: .podcast) }
 
     private var usesFullBleedArtwork: Bool {
-        PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .fullBleed
+        PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue).bleeds
     }
 
     /// 竖栏里排着那一列时两侧那两格与功能块都不摆(同 `spokenWordPortraitControlContext`)。

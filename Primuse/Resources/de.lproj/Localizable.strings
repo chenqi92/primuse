@@ -6961,6 +6961,8 @@
 "player_artwork_style_title" = "Cover-Stil";
 "player_artwork_style_card" = "Karte";
 "player_artwork_style_full_bleed" = "Randlos";
+"player_artwork_style_full_screen" = "Vollbild";
+"player_artwork_style_full_screen_footer" = "Vollbild füllt den ganzen Bildschirm mit dem Cover und legt Titel, Fortschrittsbalken und Tasten darüber, mit einem Verlauf hinter der unteren Hälfte. Quadratische Cover werden so zugeschnitten, dass Gesichter und das Hauptmotiv sichtbar bleiben; vorhandene Bewegtcover im Hochformat werden verwendet. Gilt für den Musik-Player des iPhone im Hochformat; im Querformat, auf dem iPad und in geteilten Ansichten wird Randlos angezeigt.";
 "player_artwork_style_footer" = "Randlos füllt den oberen Teil des Players mit dem Cover, das nach unten in den Hintergrund ausblendet, und lässt es beim Wechsel zum Songtext zum kleinen Cover schrumpfen. Gilt für den iPhone-Player im Hochformat; Musikvideos und Hörbücher behalten die Karte. Podcasts und Radio haben eine eigene Einstellung – oben rechts umschalten.";
 "player_artwork_style_podcast_footer" = "Randlos füllt den oberen Teil des Players mit dem Folgencover, das nach unten in den Hintergrund ausblendet, und lässt es beim Öffnen des Transkripts zum kleinen Cover schrumpfen. Gilt für den iPhone-Player im Hochformat.";
 "player_radio_artwork_style_title" = "Logo-Stil";

@@ -6867,6 +6867,8 @@
 "player_artwork_style_title" = "Styl okładki";
 "player_artwork_style_card" = "Karta";
 "player_artwork_style_full_bleed" = "Od krawędzi do krawędzi";
+"player_artwork_style_full_screen" = "Pełny ekran";
+"player_artwork_style_full_screen_footer" = "Pełny ekran wypełnia cały ekran okładką, a tytuł, pasek postępu i przyciski leżą na niej, z gradientem pod dolną połową. Kwadratowe okładki są kadrowane tak, by twarze i główny motyw pozostały w kadrze; pionowa okładka animowana jest używana, jeśli istnieje. Dotyczy odtwarzacza muzyki iPhone’a w pionie; w poziomie, na iPadzie i w widoku dzielonym wyświetla się Od krawędzi do krawędzi.";
 "player_artwork_style_footer" = "Od krawędzi do krawędzi wypełnia górę odtwarzacza okładką, która płynnie przechodzi w tło, a po przejściu do tekstu zmniejsza się do małej okładki. Dotyczy odtwarzacza iPhone’a w pionie; teledyski i audiobooki zachowują kartę. Podcasty i radio mają własne ustawienie – przełącz je w menu w prawym górnym rogu.";
 "player_artwork_style_podcast_footer" = "Od krawędzi do krawędzi wypełnia górę odtwarzacza okładką odcinka, która płynnie przechodzi w tło, a po otwarciu transkrypcji zmniejsza się do małej okładki. Dotyczy odtwarzacza iPhone’a w pionie.";
 "player_radio_artwork_style_title" = "Styl logo";

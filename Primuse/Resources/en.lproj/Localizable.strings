@@ -6725,6 +6725,8 @@
 "player_artwork_style_title" = "Artwork Style";
 "player_artwork_style_card" = "Card";
 "player_artwork_style_full_bleed" = "Edge to Edge";
+"player_artwork_style_full_screen" = "Full Screen";
+"player_artwork_style_full_screen_footer" = "Full Screen fills the whole screen with the artwork and lays the title, progress bar and buttons over it, with a gradient behind the lower half. Square artwork is framed around faces and the main subject, and portrait motion artwork is used when available. Applies to the iPhone music player in portrait; landscape, iPad and split layouts show Edge to Edge.";
 "player_artwork_style_footer" = "Edge to Edge fills the top of the player with the artwork, fading into the background below, and shrinks it into the small artwork when you switch to lyrics. Applies to the iPhone player in portrait; music videos and audiobooks keep the card. Podcasts and radio have their own setting — switch to them in the top-right menu.";
 "player_artwork_style_podcast_footer" = "Edge to Edge fills the top of the player with the episode artwork, fading into the background below, and shrinks it into the small artwork when you open the transcript. Applies to the iPhone player in portrait.";
 "player_radio_artwork_style_title" = "Logo Style";

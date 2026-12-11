@@ -1549,6 +1549,7 @@ private struct SpokenWordControlsSections: View {
             PlayerArtworkStyleSection(
                 key: PlayerAppearancePreferences.podcastArtworkStyleKey,
                 scaleKey: NowPlayingArtworkCardSize.podcastKey,
+                page: .podcast,
                 title: "player_artwork_style_title",
                 footer: "player_artwork_style_podcast_footer",
                 offersTopSoftening: true,

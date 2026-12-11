@@ -44,7 +44,7 @@ struct RadioPreviewScreen: View {
         let showsVolume = showsVolumeBar && layout.showsVolumeBar
         let scale = PlayerAppearancePreferences.artworkCardScale(cardScale, style: artworkStyleRawValue)
         let logoSide = NowPlayingArtworkCardSize.radioRegionSide(in: size, scale: scale)
-        let fullBleedLogo = PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .fullBleed
+        let fullBleedLogo = PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue).bleeds
 
         ZStack {
             PreviewPlayerBackdrop(song: nil)

@@ -511,7 +511,7 @@ enum PlayerAppearancePreferences {
         NowPlayingProgressStyle(rawValue: rawValue) ?? .standard
     }
 
-    /// iPhone 竖屏播放页的大封面:卡片(圆角方图)或铺满(从屏幕顶端铺满整宽、下沿渐隐进背景)。
+    /// 播放页的大封面:卡片、铺满或全屏(`NowPlayingArtworkStyle`,全屏只有音乐那一页有)。
     /// 音乐、播客、电台各选各的(「播放页样式与按钮」右上角切到那一页);有声书的书封照旧是卡片。
     static let artworkStyleKey = "primuse.player.artworkStyle"
     static let podcastArtworkStyleKey = "primuse.player.artworkStyle.podcast"
@@ -523,7 +523,7 @@ enum PlayerAppearancePreferences {
     static let fullBleedMiddleSofteningByDefault = true
 
     static func artworkStyle(rawValue: String) -> NowPlayingArtworkStyle {
-        NowPlayingArtworkStyle(rawValue: rawValue) ?? .card
+        NowPlayingArtworkStyle(storedValue: rawValue)
     }
 
     static func artworkCardScale(_ scale: Double, style: String) -> Double {
@@ -971,20 +971,6 @@ enum NowPlayingVolumeBarStyle: String, CaseIterable, Sendable {
         switch self {
         case .system: "player_volume_style_system"
         case .matchesProgress: "player_volume_style_matches_progress"
-        }
-    }
-}
-
-enum NowPlayingArtworkStyle: String, CaseIterable, Sendable {
-    /// 一直以来的圆角方图,带阴影,暂停时缩小一点。
-    case card
-    /// 从屏幕顶端铺满整宽,直角,下沿渐隐进播放页背景。
-    case fullBleed
-
-    var titleKey: String {
-        switch self {
-        case .card: "player_artwork_style_card"
-        case .fullBleed: "player_artwork_style_full_bleed"
         }
     }
 }

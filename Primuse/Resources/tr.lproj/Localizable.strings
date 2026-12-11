@@ -6867,6 +6867,8 @@
 "player_artwork_style_title" = "Kapak Stili";
 "player_artwork_style_card" = "Kart";
 "player_artwork_style_full_bleed" = "Kenardan Kenara";
+"player_artwork_style_full_screen" = "Tam Ekran";
+"player_artwork_style_full_screen_footer" = "Tam Ekran, kapağı tüm ekrana yayar; başlık, ilerleme çubuğu ve düğmeler kapağın üzerinde, alt yarıdaki bir geçişin önünde durur. Kare kapaklar yüzler ve ana konu kadrajda kalacak şekilde kırpılır; dikey hareketli kapak varsa o kullanılır. Yalnızca dikey iPhone müzik oynatıcısında geçerlidir; yatayda, iPad’de ve bölünmüş görünümde Kenardan Kenara gösterilir.";
 "player_artwork_style_footer" = "Kenardan Kenara, kapağı oynatıcının üst kısmında tüm genişliğe yayar, alt kenarını arka plana karıştırır ve şarkı sözlerine geçince küçük kapağa dönüştürür. Yalnızca dikey iPhone oynatıcısında geçerlidir; müzik videoları ve sesli kitaplar kart olarak kalır. Podcast’ler ve radyo için ayrı ayar vardır; sağ üstteki menüden geçin.";
 "player_artwork_style_podcast_footer" = "Kenardan Kenara, bölüm kapağını oynatıcının üst kısmında tüm genişliğe yayar, alt kenarını arka plana karıştırır ve metin açılınca küçük kapağa dönüştürür. Yalnızca dikey iPhone oynatıcısında geçerlidir.";
 "player_radio_artwork_style_title" = "Logo stili";

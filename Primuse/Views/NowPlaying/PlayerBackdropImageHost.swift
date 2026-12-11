@@ -238,6 +238,8 @@ struct FullBleedArtworkTop: View {
     var pullMotion: NowPlayingSurfaceMotion? = nil
     /// 见 `FullBleedTopChrome.grabberOffset`。
     var grabberOffset: CGFloat = 0
+    /// 全屏封面按主体取景(`FullScreenArtworkAnalysis`),顶上那张模糊封面跟着挪,和下面的封面对齐。
+    var framesSubject = false
 
     @AppStorage(PlayerAppearancePreferences.fullBleedTopSofteningKey)
     private var softens = PlayerAppearancePreferences.fullBleedTopSofteningByDefault
@@ -251,7 +253,8 @@ struct FullBleedArtworkTop: View {
                     coverRevision: coverRevision,
                     artworkRect: artworkRect,
                     height: FullBleedArtworkTopSoftening.height(topSafeArea: topSafeArea),
-                    allowsLoading: allowsLoading
+                    allowsLoading: allowsLoading,
+                    framesSubject: framesSubject
                 )
                 .modifier(NowPlayingPullFade(motion: pullMotion))
             }
@@ -389,16 +392,20 @@ struct FullBleedArtworkTopSoftening: View {
     let height: CGFloat
     /// 入场动画结束前不开始取图；内存里已经有的照样立刻用。
     let allowsLoading: Bool
+    /// 见 `FullBleedArtworkTop.framesSubject`。
+    let framesSubject: Bool
 
     @Environment(SourceManager.self) private var sourceManager
     @State private var shown: FullBleedTopSofteningImage?
+    @State private var framing: FullScreenArtworkAnalysis.Keyed?
 
-    init(song: Song?, coverRevision: Int, artworkRect: CGRect, height: CGFloat, allowsLoading: Bool) {
+    init(song: Song?, coverRevision: Int, artworkRect: CGRect, height: CGFloat, allowsLoading: Bool, framesSubject: Bool = false) {
         self.song = song
         self.coverRevision = coverRevision
         self.artworkRect = artworkRect
         self.height = height
         self.allowsLoading = allowsLoading
+        self.framesSubject = framesSubject
         _shown = State(initialValue: song.flatMap {
             FullBleedTopSofteningImage.cached(song: $0, coverRevision: coverRevision)
         })
@@ -415,6 +422,9 @@ struct FullBleedArtworkTopSoftening: View {
     var body: some View {
         let cacheKey = song.map { FullBleedTopSofteningImage.cacheKey(song: $0, coverRevision: coverRevision) }
         let visibleHeight = max(1, min(height, artworkRect.height))
+        let offset = framesSubject ? FullScreenArtworkAnalysis.contentOffset(
+            in: artworkRect, analysis: song.flatMap { framed(song: $0) }
+        ) : .zero
         ZStack {
             if let shown {
                 let side = max(artworkRect.width, artworkRect.height)
@@ -424,6 +434,7 @@ struct FullBleedArtworkTopSoftening: View {
                     .aspectRatio(contentMode: .fill)
                     .frame(width: side, height: side)
                     .clipped()
+                    .offset(offset)
                     .frame(width: artworkRect.width, height: artworkRect.height)
                     .clipped()
                     .frame(width: artworkRect.width, height: visibleHeight, alignment: .top)
@@ -451,8 +462,23 @@ struct FullBleedArtworkTopSoftening: View {
             guard !Task.isCancelled else { return }
             withAnimation(Self.crossfade) { shown = loaded }
         }
+        .task(id: framesSubject ? cacheKey : nil) {
+            // 和封面层同一份取景(同一首同时只算一份),同一条曲线挪过去。
+            guard framesSubject, let song, allowsLoading, framed(song: song) == nil,
+                  let loaded = await FullScreenArtworkAnalysis.load(song: song, coverRevision: coverRevision, sourceManager: sourceManager),
+                  !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.45)) {
+                framing = .init(key: FullScreenArtworkAnalysis.cacheKey(song: song, coverRevision: coverRevision), value: loaded)
+            }
+        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func framed(song: Song) -> FullScreenArtworkAnalysis? {
+        let key = FullScreenArtworkAnalysis.cacheKey(song: song, coverRevision: coverRevision)
+        if let framing, framing.key == key { return framing.value }
+        return FullScreenArtworkAnalysis.cached(song: song, coverRevision: coverRevision)
     }
 
     private static let crossfade = Animation.easeInOut(duration: 0.35)

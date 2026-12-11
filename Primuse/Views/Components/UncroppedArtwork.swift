@@ -69,3 +69,31 @@ struct UncroppedArtwork<Content: View>: View {
         }
     }
 }
+
+/// 动态封面的画面(视频、首帧)在播放页封面层里的摆法。方框里照旧铺满整个框;全屏、铺满这类竖长的槽位里,
+/// 竖版(3:4)的画面按自己的比例铺满看得见的那一块(`ArtworkContentFill.visibleRect`):整个高度都留着、
+/// 只裁两侧,不先裁成方的再裁两侧。飞向歌词小封面途中两种摆法跟着 `amount` 连续过渡;
+/// 两头的框都盖得住看得见的那一块,中间插出来的也盖得住,不露底。
+struct ArtworkContentFillFrame<Content: View>: View {
+    let contentSize: CGSize
+    let content: Content
+    @Environment(\.artworkContentFill) private var fill
+
+    var body: some View {
+        if let fill, ArtworkContentLayout.isRectangular(contentSize) {
+            GeometryReader { geometry in
+                let rect = ArtworkContentLayout.interpolate(
+                    from: ArtworkContentLayout.filledRect(imageSize: contentSize, in: CGRect(origin: .zero, size: geometry.size)),
+                    to: ArtworkContentLayout.filledRect(imageSize: contentSize, in: fill.visibleRect),
+                    fraction: fill.amount
+                )
+                content
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+            }
+            .clipped()
+        } else {
+            content
+        }
+    }
+}

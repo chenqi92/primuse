@@ -6938,6 +6938,8 @@
 "player_artwork_style_title" = "封面樣式";
 "player_artwork_style_card" = "卡片";
 "player_artwork_style_full_bleed" = "鋪滿";
+"player_artwork_style_full_screen" = "全螢幕";
+"player_artwork_style_full_screen_footer" = "全螢幕：封面等比鋪滿整個螢幕，歌名、進度條和按鈕疊在封面上，下半部墊一道漸層；方形封面依人臉和主體取景，有直式動態封面時用它。只用於 iPhone 直向的音樂播放頁，橫向、iPad 和分欄時按鋪滿顯示。";
 "player_artwork_style_footer" = "鋪滿：封面從螢幕頂端鋪滿整個寬度，下緣漸隱進背景，切到歌詞時縮成頂列的小封面。只用於 iPhone 直向的播放頁；MV 和有聲書仍顯示卡片，Podcast 和電台在右上角切到各自那一頁單獨選。";
 "player_artwork_style_podcast_footer" = "鋪滿：單集封面從螢幕頂端鋪滿整個寬度，下緣漸隱進背景，打開文字稿時縮成頂列的小封面。只用於 iPhone 直向的播放頁。";
 "player_radio_artwork_style_title" = "台標樣式";

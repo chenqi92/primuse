@@ -6962,6 +6962,8 @@
 "player_artwork_style_title" = "アートワークのスタイル";
 "player_artwork_style_card" = "カード";
 "player_artwork_style_full_bleed" = "全面表示";
+"player_artwork_style_full_screen" = "全画面";
+"player_artwork_style_full_screen_footer" = "全画面では、アートワークが画面全体に広がり、曲名・プログレスバー・ボタンがその上に重なります。下半分にはグラデーションが敷かれます。正方形のアートワークは顔や主な被写体が収まるように切り取られ、縦長のモーションアートワークがあればそれを使います。iPhoneの縦向きのミュージックプレーヤーのみ。横向き、iPad、分割表示では全面表示になります。";
 "player_artwork_style_footer" = "全面表示では、アートワークが画面上端から横幅いっぱいに広がり、下端は背景に溶け込みます。歌詞に切り替えると上部の小さなアートワークに縮みます。iPhoneの縦向きのプレーヤーのみ。ミュージックビデオとオーディオブックはカードのままです。ポッドキャストとラジオは右上のメニューで切り替えて個別に選べます。";
 "player_artwork_style_podcast_footer" = "全面表示では、エピソードのアートワークが画面上端から横幅いっぱいに広がり、下端は背景に溶け込みます。テキストを開くと上部の小さなアートワークに縮みます。iPhoneの縦向きのプレーヤーのみ。";
 "player_radio_artwork_style_title" = "ロゴのスタイル";

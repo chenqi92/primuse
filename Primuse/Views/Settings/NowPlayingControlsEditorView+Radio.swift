@@ -12,6 +12,7 @@ struct RadioControlsSections: View {
         PlayerArtworkStyleSection(
             key: PlayerAppearancePreferences.radioArtworkStyleKey,
             scaleKey: NowPlayingArtworkCardSize.radioKey,
+            page: .radio,
             title: "player_radio_artwork_style_title",
             footer: "player_artwork_style_radio_footer"
         )

@@ -43,7 +43,7 @@ struct LandscapeSkeletonPreviewScreen: View {
         case .radio: radioArtworkStyleRawValue
         default: artworkStyleRawValue
         }
-        return PlayerAppearancePreferences.artworkStyle(rawValue: raw) == .fullBleed
+        return PlayerAppearancePreferences.artworkStyle(rawValue: raw).bleeds
     }
 
     var body: some View {

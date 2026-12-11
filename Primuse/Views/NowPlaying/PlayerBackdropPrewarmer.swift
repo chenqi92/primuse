@@ -95,6 +95,8 @@ struct PlayerBackdropPrewarmer: View {
                   let subject = ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision) else { return }
             _ = await ArtworkCardGlowLoader.load(subject, sourceManager: sourceManager)
         }
+        // 全屏封面按主体取景,这一首和接下来那首也提前算好。
+        .modifier(FullScreenArtworkPrewarm(song: song, isActive: isActive))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -109,9 +111,10 @@ struct PlayerBackdropPrewarmer: View {
     }
 
     /// 只有 iPhone 选了铺满封面、背景是封面取色时才用得上；电台的台标和 MV 不铺这一截，也不备。
-    /// 播客单集看播客那一页选的样式。
+    /// 播客单集看播客那一页选的样式。音乐选了全屏时竖屏封面铺满整页，没有这一截。
     private func extensionKey(song: Song?, source: PlayerBackdropSource) -> ExtensionKey {
         let applies = usesFullBleedArtwork(song: song) && middleSoftening && source == .coverAmbient
+            && !usesFullScreenArtwork(song: song)
         return ExtensionKey(
             cacheKey: applies ? song.map {
                 FullBleedArtworkExtensionImages.cacheKey(song: $0, coverRevision: player.coverRevision, aspectRatio: 1 / NowPlayingView.fullBleedArtworkMaxAspect)
@@ -131,12 +134,19 @@ struct PlayerBackdropPrewarmer: View {
     }
 
     private func usesFullBleedArtwork(song: Song?) -> Bool {
-        let isPodcast = song.map { PodcastPlaybackSong.isEpisode($0) || SpokenWordStore.shared.isPodcast($0) } ?? false
-        return UIDevice.current.userInterfaceIdiom == .phone
+        UIDevice.current.userInterfaceIdiom == .phone
             && PlayerAppearancePreferences.artworkStyle(
-                rawValue: isPodcast ? podcastArtworkStyleRawValue : artworkStyleRawValue
-            ) == .fullBleed
+                rawValue: isPodcast(song) ? podcastArtworkStyleRawValue : artworkStyleRawValue
+            ).bleeds
             && !player.isMusicVideoPlaybackActive
+    }
+
+    private func usesFullScreenArtwork(song: Song?) -> Bool {
+        !isPodcast(song) && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .fullScreen
+    }
+
+    private func isPodcast(_ song: Song?) -> Bool {
+        song.map { PodcastPlaybackSong.isEpisode($0) || SpokenWordStore.shared.isPodcast($0) } ?? false
     }
 }
 #endif

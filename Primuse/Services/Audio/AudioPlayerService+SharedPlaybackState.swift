@@ -674,10 +674,10 @@ extension AudioPlayerService {
         // gates currentTime/duration. (`includesLyrics` is enforced by the
         // lyrics publisher, not here.)
         let scope = WidgetSettings.sharedDataScope()
-        // 「封面播放」小组件跟播放页的封面样式走; 铺满时封面贴着小组件的边画, 那张封面要写大一号才不糊。
+        // 「封面播放」小组件跟播放页的封面样式走; 铺满(全屏也按铺满)时封面贴着小组件的边画, 那张封面要写大一号才不糊。
         let fullBleedArtwork = PlayerAppearancePreferences.artworkStyle(
             rawValue: UserDefaults.standard.string(forKey: PlayerAppearancePreferences.artworkStyleKey) ?? ""
-        ) == .fullBleed
+        ).bleeds
         let artworkStyleChanged = WidgetPlayerArtworkStyleStore.publish(fullBleed: fullBleedArtwork)
 
         var coverName: String?

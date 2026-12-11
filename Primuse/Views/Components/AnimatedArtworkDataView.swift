@@ -121,6 +121,16 @@ struct MotionArtworkVideoView<Fallback: View>: View {
 
     private var playbackTaskIdentity: String { "\(url.path)|\(displayMode)" }
 
+    /// 播放页封面层里,竖版(3:4)的画面按自己的比例铺满看得见的那一块(`ArtworkContentFillFrame`);电视端没有这一层。
+    @ViewBuilder
+    private func framed<Content: View>(_ content: Content, size: CGSize) -> some View {
+        #if os(tvOS)
+        content
+        #else
+        ArtworkContentFillFrame(contentSize: size, content: content)
+        #endif
+    }
+
     private func clearPlayback() {
         playback?.stop()
         playback = nil
@@ -138,20 +148,19 @@ struct MotionArtworkVideoView<Fallback: View>: View {
         fallback()
             .overlay {
                 if let stillFrameImage, !(isVideoReady && showsVideoLayer) {
-                    Color.clear
-                        .overlay {
-                            Image(decorative: stillFrameImage, scale: 1)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                        }
-                        .clipped()
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    framed(Color.clear.overlay {
+                        Image(decorative: stillFrameImage, scale: 1)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                    }
+                    .clipped(), size: CGSize(width: stillFrameImage.width, height: stillFrameImage.height))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
             .overlay {
                 if showsVideoLayer, let playback {
-                    MotionArtworkVideoLayer(playback: playback) { isVideoReady = $0 }
+                    framed(MotionArtworkVideoLayer(playback: playback) { isVideoReady = $0 }, size: playback.displaySize)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -214,6 +223,8 @@ struct MotionArtworkVideoView<Fallback: View>: View {
 @MainActor
 final class MotionArtworkVideoPlayback {
     let videoLayer: AVSampleBufferDisplayLayer
+    /// 按方向转正后的画面尺寸。
+    let displaySize: CGSize
     private let url: URL
     private let range: CMTimeRange
     private let preferredTransform: CGAffineTransform
@@ -229,11 +240,13 @@ final class MotionArtworkVideoPlayback {
         ]
     }
 
-    private init(url: URL, asset: AVAsset, track: AVAssetTrack, range: CMTimeRange,
+    private init(url: URL, asset: AVAsset, track: AVAssetTrack, range: CMTimeRange, naturalSize: CGSize,
                  preferredTransform: CGAffineTransform, startingAt: CMTime?) {
         self.url = url
         self.range = range
         self.preferredTransform = preferredTransform
+        let display = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform)
+        displaySize = CGSize(width: abs(display.width), height: abs(display.height))
         videoLayer = AVSampleBufferDisplayLayer()
         videoLayer.videoGravity = .resizeAspectFill
         feed = MotionArtworkVideoFeed(
@@ -254,7 +267,7 @@ final class MotionArtworkVideoPlayback {
             throw URLError(.cannotDecodeContentData)
         }
         try Task.checkCancellation()
-        return MotionArtworkVideoPlayback(url: url, asset: asset, track: track, range: range,
+        return MotionArtworkVideoPlayback(url: url, asset: asset, track: track, range: range, naturalSize: size,
                                           preferredTransform: preferredTransform, startingAt: startingAt)
     }
 

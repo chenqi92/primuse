@@ -669,7 +669,19 @@ struct MusicPortraitPreviewScreen: View {
     }
 
     private var usesFullBleedArtwork: Bool {
-        !drawsLyrics && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue) == .fullBleed
+        !drawsLyrics && PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue).bleeds
+    }
+
+    /// 全屏封面铺满这块屏(判定同 `NowPlayingView.usesFullScreenArtwork`);分栏、竖栏里那一列按铺满画。
+    private var usesFullScreenArtwork: Bool {
+        let canvas = context.canvas
+        return usesFullBleedArtwork && NowPlayingFullScreenArtworkPolicy.fillsScreen(
+            style: PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue),
+            context: .init(isPhone: canvas.isPhone, isPortrait: canvas.size.height > canvas.size.width,
+                           isStandardColumn: canvas.lyricsInline && !canvas.usesToolColumn
+                               && canvas.artworkOuterLeading == 0 && canvas.artworkOuterTrailing == 0,
+                           isMusic: true)
+        )
     }
 
     var body: some View {
@@ -707,6 +719,7 @@ struct MusicPortraitPreviewScreen: View {
                     .fill(appearance.tertiary)
                     .frame(width: 48, height: 5)
                     .playerGrabberVisibility()
+                    .opacity(usesFullScreenArtwork ? 0 : 1)
                     .padding(.top, canvas.topSafeArea + 6)
                     .padding(.bottom, 10)
 
@@ -725,10 +738,13 @@ struct MusicPortraitPreviewScreen: View {
                         GeometryReader { region in
                             // 竖栏那一侧(分栏时左栏外那条)封面照样画到屏幕边。
                             let bleed = canvas.artworkBleedLeading + canvas.artworkBleedTrailing
-                            fullBleedArtwork(width: region.size.width + bleed, height: region.size.height + grabberBand)
-                                .frame(width: region.size.width, height: region.size.height, alignment: .bottom)
-                                .offset(x: (canvas.artworkBleedTrailing - canvas.artworkBleedLeading) / 2
-                                    * (layoutDirection == .rightToLeft ? -1 : 1))
+                            // 全屏时封面画在整块屏上(见下面 backgroundPreferenceValue),这一块只占位。
+                            if !usesFullScreenArtwork {
+                                fullBleedArtwork(width: region.size.width + bleed, height: region.size.height + grabberBand)
+                                    .frame(width: region.size.width, height: region.size.height, alignment: .bottom)
+                                    .offset(x: (canvas.artworkBleedTrailing - canvas.artworkBleedLeading) / 2
+                                        * (layoutDirection == .rightToLeft ? -1 : 1))
+                            }
                         }
                         .frame(maxHeight: NowPlayingView.fullBleedArtworkRegionLimit(
                             width: size.width + canvas.artworkOuterLeading + canvas.artworkOuterTrailing,
@@ -827,7 +843,12 @@ struct MusicPortraitPreviewScreen: View {
             .previewContentInsets(canvas)
             // 铺满封面下面那一截垫在歌名和控件底下,和播放页一样只在背景是封面取色时铺。
             .backgroundPreferenceValue(PreviewFullBleedRegionKey.self) { region in
-                if let region, usesFullBleedArtwork, middleSoftening,
+                if let region, usesFullScreenArtwork {
+                    GeometryReader { proxy in
+                        PreviewFullScreenArtwork(song: song, coverRevision: player.coverRevision, size: proxy.size,
+                                                 contentTop: proxy[region].maxY, topSafeArea: canvas.topSafeArea, appearance: appearance)
+                    }
+                } else if let region, usesFullBleedArtwork, middleSoftening,
                    PlayerBackdropSettingsStore.shared.effectiveSource(for: .music) == .coverAmbient {
                     GeometryReader { proxy in
                         FullBleedArtworkExtension(

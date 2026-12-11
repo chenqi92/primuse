@@ -6961,6 +6961,8 @@
 "player_artwork_style_title" = "Style de la pochette";
 "player_artwork_style_card" = "Carte";
 "player_artwork_style_full_bleed" = "Bord à bord";
+"player_artwork_style_full_screen" = "Plein écran";
+"player_artwork_style_full_screen_footer" = "Plein écran étend la pochette sur tout l’écran et superpose le titre, la barre de progression et les boutons, avec un dégradé derrière la moitié inférieure. Les pochettes carrées sont cadrées pour garder les visages et le sujet principal, et une pochette animée verticale est utilisée si elle existe. S’applique au lecteur de musique de l’iPhone en portrait ; en paysage, sur iPad et en affichage partagé, c’est Bord à bord qui s’affiche.";
 "player_artwork_style_footer" = "Bord à bord étend la pochette sur toute la largeur en haut du lecteur, avec un fondu vers l’arrière-plan, et la réduit en petite pochette quand vous passez aux paroles. S’applique au lecteur de l’iPhone en portrait ; les clips et les livres audio gardent la carte. Les podcasts et la radio ont leur propre réglage, accessible depuis le menu en haut à droite.";
 "player_artwork_style_podcast_footer" = "Bord à bord étend la pochette de l’épisode sur toute la largeur en haut du lecteur, avec un fondu vers l’arrière-plan, et la réduit en petite pochette quand vous ouvrez la transcription. S’applique au lecteur de l’iPhone en portrait.";
 "player_radio_artwork_style_title" = "Style du logo";

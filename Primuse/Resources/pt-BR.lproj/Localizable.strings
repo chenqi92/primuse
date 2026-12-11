@@ -6867,6 +6867,8 @@
 "player_artwork_style_title" = "Estilo da capa";
 "player_artwork_style_card" = "Cartão";
 "player_artwork_style_full_bleed" = "De ponta a ponta";
+"player_artwork_style_full_screen" = "Tela cheia";
+"player_artwork_style_full_screen_footer" = "Tela cheia preenche a tela inteira com a capa e coloca o título, a barra de progresso e os botões por cima, com um degradê atrás da metade inferior. Capas quadradas são enquadradas para manter rostos e o tema principal, e a capa animada vertical é usada quando existe. Vale para o player de música do iPhone na vertical; na horizontal, no iPad e em telas divididas aparece De ponta a ponta.";
 "player_artwork_style_footer" = "De ponta a ponta preenche o topo do player com a capa, que se dissolve no fundo, e a reduz à capa pequena ao mudar para a letra. Vale para o player do iPhone na vertical; videoclipes e audiolivros mantêm o cartão. Podcasts e rádio têm ajuste próprio: troque no menu do canto superior direito.";
 "player_artwork_style_podcast_footer" = "De ponta a ponta preenche o topo do player com a capa do episódio, que se dissolve no fundo, e a reduz à capa pequena ao abrir a transcrição. Vale para o player do iPhone na vertical.";
 "player_radio_artwork_style_title" = "Estilo do logotipo";

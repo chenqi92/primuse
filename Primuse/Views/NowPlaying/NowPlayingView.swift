@@ -969,6 +969,8 @@ private struct LyricsArtworkAnchor {
     var cornerRadiusRatio: CGFloat? = nil
     /// 普通播放页的卡片封面位：柔光样式只画在这一位上(见 `ArtworkCardLookPolicy.emphasis`)。
     var isCardSlot = false
+    /// 全屏封面位：封面画满整页、按主体取景，`bounds` 只是铺满时那一块(下沿就是歌名上沿，底部遮罩跟着它)。
+    var fillsPage = false
 }
 
 private extension CGRect {
@@ -5960,7 +5962,7 @@ struct NowPlayingView: View {
     /// 「封面样式」(电台那一页)选了铺满时，横屏的台标也铺满：判定同音乐横屏(`usesFullBleedArtwork`)，
     /// iPhone Duo 外屏横握(整屏居中)与内屏横握(放大的骨架)也一样，竖排状态栏压在台标上的那一块垫一道淡底。
     private var liveRadioLandscapeUsesFullBleedLogo: Bool {
-        PlayerAppearancePreferences.artworkStyle(rawValue: radioArtworkStyleRawValue) == .fullBleed
+        PlayerAppearancePreferences.artworkStyle(rawValue: radioArtworkStyleRawValue).bleeds
     }
 
     /// 卡片台标：和音乐横屏的卡片封面一样的圆角与影子，边长就是策略给的封面边长。
@@ -8080,10 +8082,13 @@ struct NowPlayingView: View {
         let spokenPortraitControls = usesSpokenWordTransport
             ? spokenWordControlLayout.resolved(in: spokenWordPortraitControlContext(usesToolColumn: usesToolColumn))
             : nil
-        // 封面模式下大封面铺满(设置里的「封面样式」)。歌词模式不铺,小封面照旧。
+        // 封面模式下大封面铺满(设置里的「封面样式」)。歌词模式不铺,小封面照旧。全屏只在这副普通竖版里铺满整页。
         let fullBleedArtwork = retainsCompactLyricsMiddle
             ? usesFullBleedArtwork
             : (!showLyrics && usesFullBleedArtwork)
+        let fullScreenArtwork = usesFullScreenArtwork(
+            in: geo.size, lyricsInline: lyricsInline, usesToolColumn: usesToolColumn, insets: insets
+        )
 
         if usesAudiobookPlayerDesign, !isLyricsImmersive {
             // 包一层壳子,别在这个分支里现场构造整套版面(见 `NowPlayingDeferredContent`)。
@@ -8135,6 +8140,7 @@ struct NowPlayingView: View {
                                 artworkLyricsEnabled: artworkLyricsEnabled,
                                 artworkLyricsFill: artworkLyricsFill,
                                 fullBleedArtwork: usesFullBleedArtwork,
+                                fullScreenArtwork: fullScreenArtwork,
                                 insets: insets,
                                 usesToolColumn: usesToolColumn,
                                 appliesEntryTransitions: false
@@ -8230,6 +8236,7 @@ struct NowPlayingView: View {
                             artworkLyricsEnabled: artworkLyricsEnabled,
                             artworkLyricsFill: artworkLyricsFill,
                             fullBleedArtwork: fullBleedArtwork,
+                            fullScreenArtwork: fullScreenArtwork,
                             insets: insets,
                             usesToolColumn: usesToolColumn,
                             appliesEntryTransitions: true
@@ -8394,6 +8401,7 @@ struct NowPlayingView: View {
         artworkLyricsEnabled: Bool,
         artworkLyricsFill: Bool,
         fullBleedArtwork: Bool,
+        fullScreenArtwork: Bool,
         insets: NowPlayingPortraitInsets,
         usesToolColumn: Bool,
         appliesEntryTransitions: Bool
@@ -8402,7 +8410,8 @@ struct NowPlayingView: View {
             if fullBleedArtwork {
                 fullBleedArtworkRegion(
                     bleedLeading: insets.containerLeading + insets.artworkOuterLeading,
-                    bleedTrailing: insets.containerTrailing + insets.artworkOuterTrailing
+                    bleedTrailing: insets.containerTrailing + insets.artworkOuterTrailing,
+                    fillsPage: fullScreenArtwork
                 )
                     .frame(maxHeight: Self.fullBleedArtworkRegionLimit(
                         width: geo.size.width + insets.artworkOuterLeading + insets.artworkOuterTrailing,
@@ -9613,11 +9622,13 @@ struct NowPlayingView: View {
 
     /// 铺满封面的大封面位：整宽、从屏幕顶端到这一块的下沿，直角、无阴影，下沿渐隐。
     /// `chromeLeading` / `chromeTrailing`：封面伸出版面那一列的部分(见 `LyricsArtworkAnchor.chromeLeftInset`)。
+    /// `fillsPage`：全屏封面位，封面画满整页、不渐隐(见 `LyricsArtworkAnchor.fillsPage`)。
     private func lyricsArtworkFullBleedSlot(
         width: CGFloat,
         height: CGFloat,
         chromeLeading: CGFloat = 0,
-        chromeTrailing: CGFloat = 0
+        chromeTrailing: CGFloat = 0,
+        fillsPage: Bool = false
     ) -> some View {
         let isRightToLeft = layoutDirection == .rightToLeft
         return Color.clear
@@ -9629,11 +9640,12 @@ struct NowPlayingView: View {
                     cornerRadius: 0,
                     shadow: .init(),
                     showsVideoPreparation: true,
-                    bottomFade: Self.fullBleedArtworkBottomFade,
+                    bottomFade: fillsPage ? 0 : Self.fullBleedArtworkBottomFade,
                     coversTopChrome: true,
                     fillsSlot: true,
                     chromeLeftInset: isRightToLeft ? chromeTrailing : chromeLeading,
-                    chromeRightInset: isRightToLeft ? chromeLeading : chromeTrailing
+                    chromeRightInset: isRightToLeft ? chromeLeading : chromeTrailing,
+                    fillsPage: fillsPage
                 )]
             }
     }
@@ -9667,7 +9679,7 @@ struct NowPlayingView: View {
     /// 从屏幕顶端画起。点封面和卡片封面一样进歌词。
     /// `bleedLeading` / `bleedTrailing`：这一列两侧之外封面还要伸出去多宽，一直画到屏幕边
     /// (iPhone Duo 竖栏那一条；普通 iPhone 竖屏两侧都是 0)。
-    private func fullBleedArtworkRegion(bleedLeading: CGFloat, bleedTrailing: CGFloat) -> some View {
+    private func fullBleedArtworkRegion(bleedLeading: CGFloat, bleedTrailing: CGFloat, fillsPage: Bool = false) -> some View {
         let grabberBand = Self.portraitGrabberBand(topSafeArea: topSafeArea)
         return GeometryReader { region in
             let width = region.size.width + bleedLeading + bleedTrailing
@@ -9675,7 +9687,8 @@ struct NowPlayingView: View {
                 width: width,
                 height: region.size.height + grabberBand,
                 chromeLeading: bleedLeading,
-                chromeTrailing: bleedTrailing
+                chromeTrailing: bleedTrailing,
+                fillsPage: fillsPage
             )
             .onTapGesture { openTextFromArtwork() }
             .frame(width: width, height: region.size.height, alignment: .bottom)
@@ -9783,19 +9796,37 @@ struct NowPlayingView: View {
         return PlayerAppearancePreferences.artworkCardScale(musicCardScale, style: artworkStyleRawValue)
     }
 
-    /// 播放页的大封面铺满（设置里「封面样式」选了铺满，音乐与播客各选各的）；MV、有声书和桌面半折不铺。
+    /// 播放页的大封面铺满（设置里「封面样式」选了铺满或全屏，音乐与播客各选各的；全屏不生效的地方按铺满）；
+    /// MV、有声书和桌面半折不铺。
     private var usesFullBleedArtwork: Bool {
         let styleRawValue = usesSpokenWordTransport
             ? (currentItemIsPodcast ? podcastArtworkStyleRawValue : NowPlayingArtworkStyle.card.rawValue)
             : artworkStyleRawValue
-        return PlayerAppearancePreferences.artworkStyle(rawValue: styleRawValue) == .fullBleed
+        return PlayerAppearancePreferences.artworkStyle(rawValue: styleRawValue).bleeds
             && !player.isMusicVideoPlaybackActive
             && !player.isLiveRadio
     }
 
+    /// 音乐封面选了全屏、这一副竖版真的铺满整页(`NowPlayingFullScreenArtworkPolicy`):iPhone 竖屏的普通竖版,
+    /// 不是 Duo 分栏那一栏、竖栏里没排着按钮那一列。
+    private func usesFullScreenArtwork(
+        in size: CGSize, lyricsInline: Bool?, usesToolColumn: Bool, insets: NowPlayingPortraitInsets
+    ) -> Bool {
+        NowPlayingFullScreenArtworkPolicy.fillsScreen(
+            style: PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue),
+            context: .init(
+                isPhone: isPhoneCanvas,
+                isPortrait: size.height > size.width,
+                isStandardColumn: lyricsInline == nil && !usesToolColumn
+                    && insets.artworkOuterLeading == 0 && insets.artworkOuterTrailing == 0,
+                isMusic: usesFullBleedArtwork && !usesSpokenWordTransport && !player.currentItemIsAmbient
+            )
+        )
+    }
+
     private func liveRadioUsesFullBleedLogo(in size: CGSize) -> Bool {
         size.height > size.width
-            && PlayerAppearancePreferences.artworkStyle(rawValue: radioArtworkStyleRawValue) == .fullBleed
+            && PlayerAppearancePreferences.artworkStyle(rawValue: radioArtworkStyleRawValue).bleeds
     }
 
     /// 播客和音乐共用常驻封面层；只有书封与视频仍在两端交接视图。
@@ -9857,7 +9888,9 @@ struct NowPlayingView: View {
             : .cover
         return GeometryReader { geometry in
             if let anchor = anchors[placement] {
-                let rect = geometry[anchor.bounds]
+                // 全屏封面画满这一层(整页)，它那一块槽位只定下歌名从哪儿起(底部遮罩跟着它)。
+                let rect = anchor.fillsPage ? CGRect(origin: .zero, size: geometry.size) : geometry[anchor.bounds]
+                let fullScreenContentTop = anchors[.cover].flatMap { $0.fillsPage ? geometry[$0.bounds].maxY : nil }
                 let renderSize = Self.artworkRenderSize
                 let usesCompositorTransform = isPhoneCanvas
                     && !usesSpokenWordTransport
@@ -9988,7 +10021,9 @@ struct NowPlayingView: View {
                                 motion: cardMotion, isLight: appearance.isLight
                             ) : nil,
                             cardEmphasis: cardEmphasis
-                        ), usesCompositorTransform: false))
+                        ), usesCompositorTransform: false, fullScreen: fullScreenFlightInput(
+                            subject, contentTop: fullScreenContentTop, fillsPage: anchor.fillsPage, pageSize: geometry.size
+                        )))
                     }
                     #else
                     CachedArtworkView(
@@ -10044,7 +10079,8 @@ struct NowPlayingView: View {
                         appearance: appearance,
                         allowsLoading: isPresentationSettled,
                         pullMotion: surfaceMotion,
-                        grabberOffset: (anchor.chromeLeftInset - anchor.chromeRightInset) / 2
+                        grabberOffset: (anchor.chromeLeftInset - anchor.chromeRightInset) / 2,
+                        framesSubject: anchor.fillsPage
                     )
                     .transition(.opacity)
                 }
@@ -10063,7 +10099,7 @@ struct NowPlayingView: View {
 
                 if anchor.showsVideoPreparation {
                     // 按版面那一列摆,不落到竖栏底下。
-                    let column = rect.fullBleedChromeColumn(left: anchor.chromeLeftInset, right: anchor.chromeRightInset)
+                    let column = geometry[anchor.bounds].fullBleedChromeColumn(left: anchor.chromeLeftInset, right: anchor.chromeRightInset)
                     MusicVideoPreparationBadge(songID: player.currentSong?.id)
                         .frame(width: column.width, height: column.height, alignment: .bottom)
                         .position(x: column.midX, y: column.midY)
@@ -10086,6 +10122,19 @@ struct NowPlayingView: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// 全屏封面那一层的取景与遮罩输入。`contentTop` 是全屏封面位那一块的下沿(歌名从这儿起),没有全屏封面位时为 nil。
+    private func fullScreenFlightInput(
+        _ subject: NowPlayingArtworkSwapSubject, contentTop: CGFloat?, fillsPage: Bool, pageSize: CGSize
+    ) -> FullScreenArtworkFlightInput? {
+        guard let song = subject.song, let contentTop, pageSize.width > 0, pageSize.height > 0 else { return nil }
+        return FullScreenArtworkFlightInput(
+            song: song, coverRevision: subject.coverRevision, fillsPage: fillsPage,
+            pageAspect: Double(pageSize.width / pageSize.height), contentTop: contentTop / pageSize.height,
+            isLight: appearance.isLight, strength: AppThemePreferences.normalizedAmbientStrength(ambientStrength),
+            usesIncreasedContrast: colorSchemeContrast == .increased, allowsLoading: isPresentationSettled
+        )
     }
 
     @ViewBuilder
