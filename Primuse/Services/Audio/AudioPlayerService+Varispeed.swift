@@ -108,6 +108,58 @@ extension AudioPlayerService {
         }
     }
 
+    func prepareHardwareSampleRate(
+        _ rate: Double,
+        maximumSampleRate: Double? = nil,
+        expectedPlayID: UUID
+    ) async throws {
+        try Task.checkCancellation()
+        guard playID == expectedPlayID else { throw CancellationError() }
+        _ = try await audioEngine.prepareHardwareSampleRate(rate, maximumSampleRate: maximumSampleRate)
+        try Task.checkCancellation()
+        guard playID == expectedPlayID else { throw CancellationError() }
+    }
+
+    /// Builds a direct PCM graph only from the rate reported by the active
+    /// route. A preferred source rate can be rejected (Bluetooth and HDMI are
+    /// common examples); labelling the graph with that rejected value renders
+    /// PCM at the wrong speed and pitch.
+    func safeDirectPCMFormat(
+        requestedSourceSampleRate: Double?,
+        outputMode: AudioOutputMode,
+        maximumSampleRate: Double? = nil
+    ) -> AVAudioFormat? {
+        guard outputMode == .highFidelity else { return nil }
+        let actualRate = audioEngine.currentHardwareSampleRate
+        let maxPCMRate = maximumSampleRate ?? audioEngine.activeMaximumPCMSampleRate
+        guard let resolvedRate = DirectPCMOutputSampleRatePolicy.resolvedSampleRate(
+            requestedSourceSampleRate: requestedSourceSampleRate,
+            actualHardwareSampleRate: actualRate,
+            maximumSampleRate: maxPCMRate
+        ) else {
+            plog("ℹ️ Direct PCM route rate is unavailable; using the output node's native format")
+            return nil
+        }
+        if let requestedSourceSampleRate,
+           !DirectPCMOutputSampleRatePolicy.hardwareMatches(
+            requestedSampleRate: requestedSourceSampleRate,
+            actualHardwareSampleRate: actualRate,
+            maximumSampleRate: maxPCMRate
+           ) {
+            plog("ℹ️ Preferred PCM rate \(requestedSourceSampleRate) Hz unavailable; decoding safely at \(resolvedRate) Hz")
+        }
+        return audioEngine.directPCMFormat(sampleRate: resolvedRate, maximumSampleRate: maxPCMRate)
+    }
+
+    func handleCoreAudioDirectFallback(targetTime: TimeInterval? = nil) {
+        #if os(macOS)
+        guard currentSong != nil, !isAppleMusicMode, !isCastingMode, !isLiveRadio else { return }
+        let resumeAt = max(0, targetTime ?? currentTime)
+        plog("🔧 Continuing playback on standard AVAudioEngine output at \(String(format: "%.2fs", resumeAt)) after Direct HAL failure")
+        seek(to: resumeAt, startPlaying: true, isRecovery: true)
+        #endif
+    }
+
     // MARK: - AirPlay 2 Sample-Buffer Backend
 
     var activeDecodedAudioLookahead: TimeInterval {

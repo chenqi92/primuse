@@ -2792,6 +2792,13 @@
 "exclusive_output_effects_optin_action" = "Autoriser la sortie exclusive en mode Effets";
 "exclusive_output_modes_hint" = "Activer cette option réserve l’appareil en sortie directe haute fidélité et en mode Effets. Primuse choisit la profondeur de bits pendant la lecture et libère l’appareil pour les autres apps et les alertes à la pause.";
 "now_playing_exclusive_output_active" = "Sortie exclusive active";
+"Requires High-Fidelity Direct output mode" = "Nécessite le mode de sortie Haute fidélité directe";
+"coreaudio_direct_hal_title" = "Sortie directe Core Audio (HAL)";
+"coreaudio_direct_hal_desc" = "Contourne AVAudioEngine sur les DAC filaires pour le mode entier (avec sortie exclusive), le PCM 768 kHz et le DSD256/512 DoP. Désactive l’égaliseur et ReplayGain ; bascule automatiquement en cas d’erreur.";
+"coreaudio_direct_hal_fallback_setup" = "Sortie directe Core Audio indisponible pour cet appareil ou ce format ; sortie standard utilisée.";
+"coreaudio_direct_hal_fallback_runtime" = "La sortie directe Core Audio n’a pas pu démarrer ou s’est arrêtée ; retour à la sortie standard.";
+"coreaudio_direct_hal_fallback_dop" = "Le DoP requiert un format entier non mixable d’au moins 24 bits ; passage à la conversion PCM.";
+"coreaudio_direct_hal_dsp_inactive" = "Inactif lorsque la sortie directe Core Audio (HAL) est utilisée.";
 "output_mode_effects_desc" = "Utilise toute la chaîne de traitement : égaliseur, dynamique, réverbération, audio spatial, ReplayGain, vitesse, fondu et visualisation.";
 "volume_high_fidelity_system_hint" = "Le mode Haute fidélité directe utilise un gain unitaire. Réglez le volume avec les commandes système.";
 "volume_output_device_hint" = "Règle le volume du périphérique de sortie ; le trajet direct reste bit-perfect.";

@@ -1123,6 +1123,13 @@
 "exclusive_output_effects_optin_action" = "Дозволити монопольний вивід у режимі ефектів";
 "exclusive_output_modes_hint" = "Після ввімкнення пристрій резервується як у режимі прямого виведення високої точності, так і в режимі ефектів. Primuse вибирає розрядність під час відтворення, а на паузі звільняє пристрій для інших програм і сповіщень.";
 "now_playing_exclusive_output_active" = "Монопольний вивід активний";
+"Requires High-Fidelity Direct output mode" = "Потрібен режим виведення «Пряме відтворення високої точності»";
+"coreaudio_direct_hal_title" = "Прямий вивід Core Audio (HAL)";
+"coreaudio_direct_hal_desc" = "Обходить AVAudioEngine на дротових ЦАП для цілочисельного режиму (з монопольним виводом), PCM 768 кГц та DSD256/512 DoP. Вимикає еквалайзер і ReplayGain; у разі помилки автоматично повертається до стандартного виводу.";
+"coreaudio_direct_hal_fallback_setup" = "Прямий вивід Core Audio недоступний для цього пристрою чи формату; використовується стандартний вивід.";
+"coreaudio_direct_hal_fallback_runtime" = "Прямий вивід Core Audio не запустився або зупинився; перемкнуто на стандартний вивід.";
+"coreaudio_direct_hal_fallback_dop" = "Для DoP потрібен незмішуваний цілочисельний вивід від 24 біт; перемкнуто на перетворення в PCM.";
+"coreaudio_direct_hal_dsp_inactive" = "Неактивно під час використання прямого виводу Core Audio (HAL).";
 "metadata_status_state_source_unavailable" = "Джерело недоступне";
 "ai_primuse_relay_diagnostic_credential_detail" = "Не вдалося прочитати або зберегти облікові дані локального пристрою. Primuse відтворить його під час наступного тесту; підтвердьте, що доступ до Keychain доступний, якщо це продовжується.";
 "lyrics_editor_empty_live" = "Вводити під час прослуховування";

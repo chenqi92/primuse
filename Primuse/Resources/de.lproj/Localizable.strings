@@ -2792,6 +2792,13 @@
 "exclusive_output_effects_optin_action" = "Exklusive Ausgabe im Effektmodus erlauben";
 "exclusive_output_modes_hint" = "Beim Einschalten wird das Gerät sowohl im High-Fidelity-Direktmodus als auch im Effektmodus reserviert. Primuse wählt bei der Wiedergabe die Bittiefe und gibt das Gerät in der Pause für andere Apps und Hinweise frei.";
 "now_playing_exclusive_output_active" = "Exklusive Ausgabe aktiv";
+"Requires High-Fidelity Direct output mode" = "Erfordert den Ausgabemodus Hi-Fi-Direktausgabe";
+"coreaudio_direct_hal_title" = "Core Audio Direktausgabe (HAL)";
+"coreaudio_direct_hal_desc" = "Umgeht AVAudioEngine an kabelgebundenen DACs für den Integer-Modus (mit Exklusivausgabe), 768 kHz PCM und DSD256/512 DoP. EQ und ReplayGain werden umgangen; bei Fehlern wird automatisch zurückgefallen.";
+"coreaudio_direct_hal_fallback_setup" = "Core Audio Direktausgabe ist für dieses Gerät oder Format nicht verfügbar; Standardausgabe wird verwendet.";
+"coreaudio_direct_hal_fallback_runtime" = "Core Audio Direktausgabe konnte nicht gestartet werden oder wurde beendet; Rückfall auf Standardausgabe.";
+"coreaudio_direct_hal_fallback_dop" = "DoP erfordert ein nicht mischbares 24-Bit+-Integer-Format; Wechsel auf PCM-Wandlung.";
+"coreaudio_direct_hal_dsp_inactive" = "Inaktiv, solange Core Audio Direktausgabe (HAL) aktiv ist.";
 "output_mode_effects_desc" = "Verwendet die vollständige Verarbeitungskette für EQ, Dynamik, Hall, Spatial Audio, ReplayGain, Tempo, Crossfade und Visualisierung.";
 "volume_high_fidelity_system_hint" = "Die Hi-Fi-Direktausgabe verwendet unveränderte Verstärkung. Regeln Sie die Lautstärke über das System.";
 "volume_output_device_hint" = "Regelt die Lautstärke des Ausgabegeräts; der Direktpfad bleibt bit-perfekt.";

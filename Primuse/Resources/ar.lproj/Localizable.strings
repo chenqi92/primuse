@@ -2703,6 +2703,13 @@
 "exclusive_output_effects_optin_action" = "السماح بالإخراج الحصري في وضع المؤثرات";
 "exclusive_output_modes_hint" = "عند التفعيل، يُحجز الجهاز في وضعي الإخراج المباشر عالي الدقة والمؤثرات. يختار Primuse عمق البت أثناء التشغيل ويتيح الجهاز للتطبيقات الأخرى والتنبيهات عند الإيقاف المؤقت.";
 "now_playing_exclusive_output_active" = "الإخراج الحصري نشط";
+"Requires High-Fidelity Direct output mode" = "يتطلب وضع الإخراج الدقة العالية المباشرة";
+"coreaudio_direct_hal_title" = "إخراج Core Audio المباشر (HAL)";
+"coreaudio_direct_hal_desc" = "يتجاوز AVAudioEngine على محولات DAC السلكية لوضع الأعداد الصحيحة (مع الإخراج الحصري) وPCM بتردد 768 كيلوهرتز وDSD256/512 DoP. يوقف الموازن وReplayGain ويعود تلقائياً للإخراج القياسي عند حدوث خطأ.";
+"coreaudio_direct_hal_fallback_setup" = "إخراج Core Audio المباشر غير متاح لهذا الجهاز أو التنسيق؛ يتم استخدام الإخراج القياسي.";
+"coreaudio_direct_hal_fallback_runtime" = "تعذر بدء إخراج Core Audio المباشر أو توقف؛ تم التبديل إلى الإخراج القياسي.";
+"coreaudio_direct_hal_fallback_dop" = "يتطلب DoP إخراجاً صحيحاً غير قابل للمزج بدقة 24 بت على الأقل؛ تم التحويل إلى PCM.";
+"coreaudio_direct_hal_dsp_inactive" = "غير نشط أثناء استخدام إخراج Core Audio المباشر (HAL).";
 "output_sr_matching" = "مطابقة معدل عينة الإخراج";
 "output_sr_matching_desc" = "يبدّل الإخراج إلى معدل عيّنات كل أغنية لتجنّب إعادة التشكيل. تتجاهل ذلك بعض المخارج مثل البلوتوث وAirPlay، ويعرض المشغّل المعدل المستخدم فعليًا.";
 "output_sr_matching_within_album" = "تبديل معدل العيّنات داخل الألبوم نفسه أيضًا";

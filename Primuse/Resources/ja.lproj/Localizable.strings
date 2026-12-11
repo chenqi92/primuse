@@ -2793,6 +2793,13 @@
 "exclusive_output_effects_optin_action" = "エフェクトモードでも排他出力を許可";
 "exclusive_output_modes_hint" = "オンにすると、高音質ダイレクトとエフェクトの両モードで出力デバイスを占有します。Primuse は再生時にビット深度を選び、一時停止するとほかのアプリや通知音もデバイスを使えるようになります。";
 "now_playing_exclusive_output_active" = "排他出力が有効";
+"Requires High-Fidelity Direct output mode" = "出力モードを高音質ダイレクトにすると使えます";
+"coreaudio_direct_hal_title" = "Core Audio ダイレクト出力（HAL）";
+"coreaudio_direct_hal_desc" = "有線DACでAVAudioEngineをバイパスし、Integer Mode（排他出力併用）、768 kHz PCM、DSD256/512 DoPに対応します。EQとReplayGainは無効になり、エラー時は標準出力へ自動復帰します。";
+"coreaudio_direct_hal_fallback_setup" = "このデバイスまたは形式ではCore Audioダイレクト出力を利用できないため、標準出力を使用しています。";
+"coreaudio_direct_hal_fallback_runtime" = "Core Audioダイレクト出力を開始できないか停止したため、標準出力へ戻しました。";
+"coreaudio_direct_hal_fallback_dop" = "DoPには24ビット以上の非ミキシング整数出力が必要なため、PCM変換に切り替えました。";
+"coreaudio_direct_hal_dsp_inactive" = "Core Audioダイレクト出力（HAL）の使用中は無効になります。";
 "output_mode_effects_desc" = "EQ、ダイナミクス、リバーブ、空間オーディオ、ReplayGain、速度、クロスフェード、ビジュアライザーを使用します。";
 "volume_high_fidelity_system_hint" = "高音質ダイレクトではユニティゲインを使用します。音量はシステム側で調整してください。";
 "volume_output_device_hint" = "出力デバイスの音量を調整します。ダイレクト信号はビットパーフェクトのままです。";

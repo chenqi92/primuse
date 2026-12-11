@@ -2703,6 +2703,13 @@
 "exclusive_output_effects_optin_action" = "Zezwól na wyłączne wyjście w trybie efektów";
 "exclusive_output_modes_hint" = "Włączenie tej opcji rezerwuje urządzenie w trybie bezpośrednim wysokiej jakości i w trybie efektów. Podczas odtwarzania Primuse dobiera głębię bitową, a po wstrzymaniu zwalnia urządzenie dla innych aplikacji i alertów.";
 "now_playing_exclusive_output_active" = "Wyjście wyłączne aktywne";
+"Requires High-Fidelity Direct output mode" = "Wymaga trybu wyjścia Bezpośrednie odtwarzanie Hi-Fi";
+"coreaudio_direct_hal_title" = "Bezpośrednie wyjście Core Audio (HAL)";
+"coreaudio_direct_hal_desc" = "Omija AVAudioEngine na przewodowych DAC-ach dla trybu Integer Mode (z wyjściem na wyłączność), PCM 768 kHz i DSD256/512 DoP. Pomija korektor i ReplayGain; w razie błędu automatycznie wraca do standardowego wyjścia.";
+"coreaudio_direct_hal_fallback_setup" = "Bezpośrednie wyjście Core Audio jest niedostępne dla tego urządzenia lub formatu; używane jest wyjście standardowe.";
+"coreaudio_direct_hal_fallback_runtime" = "Bezpośrednie wyjście Core Audio nie uruchomiło się lub zostało zatrzymane; przełączono na wyjście standardowe.";
+"coreaudio_direct_hal_fallback_dop" = "DoP wymaga niemiksowalnego wyjścia całkowitoliczbowego co najmniej 24-bitowego; przełączono na konwersję PCM.";
+"coreaudio_direct_hal_dsp_inactive" = "Nieaktywne podczas korzystania z bezpośredniego wyjścia Core Audio (HAL).";
 "output_sr_matching" = "Dopasuj częstotliwość próbkowania wyjścia";
 "output_sr_matching_desc" = "Przełącza wyjście na częstotliwość próbkowania każdego utworu, aby uniknąć przepróbkowania. Bluetooth, AirPlay i niektóre inne wyjścia to ignorują; faktyczna częstotliwość jest widoczna w odtwarzaczu.";
 "output_sr_matching_within_album" = "Przełączaj częstotliwość także w obrębie albumu";

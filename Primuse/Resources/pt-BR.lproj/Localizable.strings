@@ -2703,6 +2703,13 @@
 "exclusive_output_effects_optin_action" = "Permitir saída exclusiva no modo Efeitos";
 "exclusive_output_modes_hint" = "Ao ativar, tanto a saída direta de alta fidelidade quanto o modo Efeitos reservam o dispositivo. O Primuse escolhe a profundidade de bits durante a reprodução e libera o dispositivo para outros apps e alertas ao pausar.";
 "now_playing_exclusive_output_active" = "Saída exclusiva ativa";
+"Requires High-Fidelity Direct output mode" = "Requer o modo de saída Alta fidelidade direta";
+"coreaudio_direct_hal_title" = "Saída Direta Core Audio (HAL)";
+"coreaudio_direct_hal_desc" = "Ignora o AVAudioEngine em DACs com fio para Modo Inteiro (com Saída Exclusiva), PCM 768 kHz e DSD256/512 DoP. Ignora EQ e ReplayGain; retorna automaticamente à saída padrão em caso de erro.";
+"coreaudio_direct_hal_fallback_setup" = "Saída Direta Core Audio indisponível para este dispositivo ou formato; usando saída padrão.";
+"coreaudio_direct_hal_fallback_runtime" = "A Saída Direta Core Audio falhou ao iniciar ou foi interrompida; voltando para a saída padrão.";
+"coreaudio_direct_hal_fallback_dop" = "DoP requer saída inteira não mixável de 24 bits ou mais; alternado para conversão PCM.";
+"coreaudio_direct_hal_dsp_inactive" = "Inativo enquanto a Saída Direta Core Audio (HAL) estiver em uso.";
 "output_sr_matching" = "Ajustar a taxa de amostragem de saída";
 "output_sr_matching_desc" = "Muda a saída para a taxa de amostragem de cada música para evitar reamostragem. Bluetooth, AirPlay e outras saídas ignoram; o player mostra a taxa realmente usada.";
 "output_sr_matching_within_album" = "Trocar a taxa também dentro de um álbum";

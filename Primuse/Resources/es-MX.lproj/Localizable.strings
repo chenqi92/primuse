@@ -2703,6 +2703,13 @@
 "exclusive_output_effects_optin_action" = "Permitir salida exclusiva en modo Efectos";
 "exclusive_output_modes_hint" = "Al activar esta opción, tanto la salida directa de alta fidelidad como el modo Efectos reservan el dispositivo. Primuse elige la profundidad de bits durante la reproducción y libera el dispositivo para otras apps y alertas al pausar.";
 "now_playing_exclusive_output_active" = "Salida exclusiva activa";
+"Requires High-Fidelity Direct output mode" = "Requiere el modo de salida Alta fidelidad directa";
+"coreaudio_direct_hal_title" = "Salida directa Core Audio (HAL)";
+"coreaudio_direct_hal_desc" = "Omite AVAudioEngine en DAC por cable para modo entero (con salida exclusiva), PCM de 768 kHz y DSD256/512 DoP. Omite el ecualizador y ReplayGain; vuelve a la salida estándar automáticamente si ocurre un error.";
+"coreaudio_direct_hal_fallback_setup" = "La salida directa Core Audio no está disponible para este dispositivo o formato; usando la salida estándar.";
+"coreaudio_direct_hal_fallback_runtime" = "La salida directa Core Audio no pudo iniciar o se detuvo; se cambió a la salida estándar.";
+"coreaudio_direct_hal_fallback_dop" = "DoP requiere una salida entera no mezclable de 24 bits o más; se cambió a conversión PCM.";
+"coreaudio_direct_hal_dsp_inactive" = "Inactivo mientras la salida directa Core Audio (HAL) está en uso.";
 "output_sr_matching" = "Ajustar la frecuencia de muestreo de salida";
 "output_sr_matching_desc" = "Cambia la salida a la frecuencia de muestreo de cada canción para evitar el remuestreo. Bluetooth, AirPlay y otras salidas lo ignoran; el reproductor muestra la frecuencia que se usa realmente.";
 "output_sr_matching_within_album" = "Cambiar la frecuencia también dentro de un álbum";

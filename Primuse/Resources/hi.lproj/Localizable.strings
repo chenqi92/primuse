@@ -2703,6 +2703,13 @@
 "exclusive_output_effects_optin_action" = "इफ़ेक्ट्स मोड में एक्सक्लूसिव आउटपुट की अनुमति दें";
 "exclusive_output_modes_hint" = "इसे चालू करने पर हाई फ़िडेलिटी डायरेक्ट और इफ़ेक्ट्स दोनों मोड में डिवाइस आरक्षित रहता है। Primuse प्लेबैक के दौरान बिट डेप्थ चुनता है और विराम देने पर डिवाइस दूसरे ऐप और अलर्ट के लिए उपलब्ध हो जाता है।";
 "now_playing_exclusive_output_active" = "एक्सक्लूसिव आउटपुट सक्रिय";
+"Requires High-Fidelity Direct output mode" = "हाई फिडेलिटी डायरेक्ट आउटपुट मोड ज़रूरी है";
+"coreaudio_direct_hal_title" = "Core Audio डायरेक्ट आउटपुट (HAL)";
+"coreaudio_direct_hal_desc" = "वायर्ड DAC पर इंटीजर मोड (एक्सक्लूसिव आउटपुट के साथ), 768 kHz PCM और DSD256/512 DoP के लिए AVAudioEngine को बाइपास करता है। EQ और ReplayGain बंद रहते हैं; त्रुटि होने पर अपने-आप मानक आउटपुट पर लौट आता है।";
+"coreaudio_direct_hal_fallback_setup" = "इस डिवाइस या फ़ॉर्मैट के लिए Core Audio डायरेक्ट आउटपुट उपलब्ध नहीं है; मानक आउटपुट का उपयोग हो रहा है।";
+"coreaudio_direct_hal_fallback_runtime" = "Core Audio डायरेक्ट आउटपुट शुरू नहीं हो सका या रुक गया; मानक आउटपुट पर वापस स्विच किया गया।";
+"coreaudio_direct_hal_fallback_dop" = "DoP के लिए कम से कम 24-बिट नॉन-मिक्सेबल इंटीजर आउटपुट आवश्यक है; PCM रूपांतरण पर स्विच किया गया।";
+"coreaudio_direct_hal_dsp_inactive" = "Core Audio डायरेक्ट आउटपुट (HAL) चालू रहने पर निष्क्रिय रहता है।";
 "output_sr_matching" = "मैच आउटपुट नमूना दर";
 "output_sr_matching_desc" = "हर गाने के सैंपल रेट पर आउटपुट बदलता है ताकि री-सैंपलिंग न हो। ब्लूटूथ, AirPlay और कुछ अन्य आउटपुट इसे अनदेखा करते हैं; असल में इस्तेमाल हो रहा रेट प्लेयर में दिखता है।";
 "output_sr_matching_within_album" = "एक ही एल्बम के भीतर भी सैंपल रेट बदलें";

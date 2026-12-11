@@ -2792,6 +2792,13 @@
 "exclusive_output_effects_optin_action" = "이펙트 모드에서도 단독 출력 허용";
 "exclusive_output_modes_hint" = "켜면 고음질 다이렉트 모드와 효과 모드 모두에서 출력 기기를 독점합니다. Primuse가 재생 중 비트 심도를 선택하며, 일시 정지하면 다른 앱과 알림도 기기를 사용할 수 있습니다.";
 "now_playing_exclusive_output_active" = "단독 출력 활성";
+"Requires High-Fidelity Direct output mode" = "출력 모드를 고음질 다이렉트로 설정해야 합니다";
+"coreaudio_direct_hal_title" = "Core Audio 다이렉트 출력(HAL)";
+"coreaudio_direct_hal_desc" = "유선 DAC에서 AVAudioEngine을 우회하여 정수 모드(독점 출력과 함께), 768 kHz PCM 및 DSD256/512 DoP를 지원합니다. EQ와 ReplayGain은 비활성화되며 오류 시 표준 출력으로 자동 복귀합니다.";
+"coreaudio_direct_hal_fallback_setup" = "이 기기 또는 형식에서는 Core Audio 다이렉트 출력을 사용할 수 없어 표준 출력을 사용합니다.";
+"coreaudio_direct_hal_fallback_runtime" = "Core Audio 다이렉트 출력을 시작할 수 없거나 중단되어 표준 출력으로 전환했습니다.";
+"coreaudio_direct_hal_fallback_dop" = "DoP는 24비트 이상의 비혼합 정수 출력이 필요해 PCM 변환으로 전환했습니다.";
+"coreaudio_direct_hal_dsp_inactive" = "Core Audio 다이렉트 출력(HAL)을 사용하는 동안에는 비활성화됩니다.";
 "output_mode_effects_desc" = "EQ, 다이내믹, 리버브, 공간 음향, ReplayGain, 속도, 크로스페이드 및 시각화를 사용합니다.";
 "volume_high_fidelity_system_hint" = "고음질 다이렉트는 유니티 게인을 사용합니다. 시스템 음량으로 조절하세요.";
 "volume_output_device_hint" = "출력 장치 음량을 조절하며 다이렉트 신호는 비트 퍼펙트로 유지됩니다.";

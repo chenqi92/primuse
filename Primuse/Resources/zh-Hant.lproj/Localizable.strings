@@ -2782,6 +2782,13 @@
 "exclusive_output_effects_optin_action" = "允許在音效模式下使用獨佔輸出";
 "exclusive_output_modes_hint" = "開啟後，高傳真直通和音效兩種模式都會獨占裝置。猿音會在播放時選擇位元深度，暫停後其他 App 和提示音即可使用裝置。";
 "now_playing_exclusive_output_active" = "獨佔輸出已生效";
+"Requires High-Fidelity Direct output mode" = "需先把輸出模式設為高傳真直通";
+"coreaudio_direct_hal_title" = "Core Audio 直通輸出（HAL）";
+"coreaudio_direct_hal_desc" = "在有線 DAC 上繞過 AVAudioEngine，用於整數模式（搭配獨佔輸出）、768 kHz PCM 與 DSD256/512 DoP。會旁通等化器與回放增益；出錯時自動改回標準輸出。";
+"coreaudio_direct_hal_fallback_setup" = "目前裝置或格式不支援 Core Audio 直通輸出，已使用標準輸出。";
+"coreaudio_direct_hal_fallback_runtime" = "Core Audio 直通輸出無法啟動或中斷，已自動切回標準輸出。";
+"coreaudio_direct_hal_fallback_dop" = "DoP 需要 24 位元以上的非混音整數輸出，已改用 PCM 轉換播放。";
+"coreaudio_direct_hal_dsp_inactive" = "使用 Core Audio 直通輸出（HAL）時此項不會生效。";
 "output_mode_effects_desc" = "使用完整處理鏈，支援等化器、動態處理、殘響、空間音訊、ReplayGain、變速、淡入淡出、App 音量與視覺化。";
 "volume_high_fidelity_system_hint" = "高傳真直通使用單位增益，請使用系統音量調整。";
 "volume_output_device_hint" = "調整輸出裝置音量，直通訊號維持逐位元精確。";

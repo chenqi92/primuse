@@ -2610,6 +2610,12 @@
 "exclusive_output_effects_optin_action" = "Allow Exclusive Output in Effects Mode";
 "exclusive_output_modes_hint" = "Turning this on reserves the device in both High Fidelity Direct and Effects. Primuse selects its bit depth during playback and releases it to other apps and alerts when paused.";
 "now_playing_exclusive_output_active" = "Exclusive output active";
+"coreaudio_direct_hal_title" = "Core Audio Direct Output (HAL)";
+"coreaudio_direct_hal_desc" = "Bypasses AVAudioEngine on wired DACs for Integer Mode (with Exclusive Output), 768 kHz PCM, and DSD256/512 DoP. Bypasses EQ and ReplayGain; falls back automatically on error.";
+"coreaudio_direct_hal_fallback_setup" = "Core Audio Direct Output unavailable for this device or format; using standard output.";
+"coreaudio_direct_hal_fallback_runtime" = "Core Audio Direct Output failed to start or stopped; switched back to standard output.";
+"coreaudio_direct_hal_fallback_dop" = "DoP requires a non-mixable 24-bit+ integer output; switched to PCM conversion.";
+"coreaudio_direct_hal_dsp_inactive" = "Inactive while Core Audio Direct Output (HAL) is in use.";
 "output_mode_effects_desc" = "Uses the full processing graph for EQ, dynamics, reverb, spatial audio, ReplayGain, playback speed, crossfade, app volume, and visualization.";
 "volume_high_fidelity_system_hint" = "High Fidelity Direct uses unity gain. Adjust volume with the system controls.";
 "volume_output_device_hint" = "Adjusts the output device volume, keeping the direct signal path bit-perfect.";

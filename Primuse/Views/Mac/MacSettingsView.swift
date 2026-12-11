@@ -3084,6 +3084,7 @@ private struct MacSTPlaybackView: View {
                 .settingsAnchor("playback.matchSampleRate")
                 .disabled(isHighFidelity)
                 MacExclusiveOutputSettingsRows()
+                MacDirectHALOutputRows(isHighFidelity: isHighFidelity)
             }
         }
         .alert("output_mode_high_fidelity_confirm_title", isPresented: $highFidelityConfirmShown) {
@@ -3170,7 +3171,7 @@ private struct MacSTPlaybackView: View {
                 }
                 .settingsAnchor("playback.spatialAudio")
                 .disabled(isHighFidelity)
-                MacSTRow(String(localized: "replay_gain"), hint: s.replayGainEnabled ? player?.directProcessingBypassNotice : nil, hintLineLimit: 3) {
+                MacSTRow(String(localized: "replay_gain"), hint: s.replayGainEnabled ? (player?.directProcessingBypassNotice ?? (AppServices.shared.playerService.audioEngine.usesCoreAudioDirectBackend ? String(localized: "coreaudio_direct_hal_dsp_inactive") : nil)) : nil, hintLineLimit: 3) {
                     MacSTToggle(isOn: $s.replayGainEnabled.pmAnimated()).accessibilityHint(Text(verbatim: Lz("Automatic Volume Balancing")))
                 }
                 .settingsAnchor("playback.replayGain")
@@ -3466,7 +3467,7 @@ private struct MacSTEqualizerView: View {
 
         MacSTSection(String(localized: "equalizer")) {
             MacSTGroup {
-                MacSTRow(Lz("Enable EQ"), hint: eq.isEnabled ? player?.directProcessingBypassNotice : nil, hintLineLimit: 3, divider: false) {
+                MacSTRow(Lz("Enable EQ"), hint: eq.isEnabled ? (player?.directProcessingBypassNotice ?? (AppServices.shared.playerService.audioEngine.usesCoreAudioDirectBackend ? String(localized: "coreaudio_direct_hal_dsp_inactive") : nil)) : nil, hintLineLimit: 3, divider: false) {
                     MacSTToggle(isOn: $eq.isEnabled)
                 }
                 .settingsAnchor("equalizer.enabled")

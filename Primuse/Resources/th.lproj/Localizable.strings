@@ -2703,6 +2703,13 @@
 "exclusive_output_effects_optin_action" = "อนุญาตเอาต์พุตแบบเอกสิทธิ์ในโหมดเอฟเฟกต์";
 "exclusive_output_modes_hint" = "เมื่อเปิดใช้ ทั้งโหมดเอาต์พุตตรงความเที่ยงตรงสูงและโหมดเอฟเฟ็กต์จะสงวนอุปกรณ์ไว้ Primuse จะเลือกความลึกบิตขณะเล่น และคืนอุปกรณ์ให้แอปอื่นและเสียงเตือนเมื่อหยุดพัก";
 "now_playing_exclusive_output_active" = "กำลังใช้เอาต์พุตแบบเอกสิทธิ์";
+"Requires High-Fidelity Direct output mode" = "ต้องใช้โหมดเอาท์พุตความเที่ยงตรงสูงโดยตรง";
+"coreaudio_direct_hal_title" = "เอาต์พุตตรง Core Audio (HAL)";
+"coreaudio_direct_hal_desc" = "ข้าม AVAudioEngine บน DAC แบบมีสายเพื่อใช้โหมดจำนวนเต็ม (ร่วมกับเอาต์พุตแบบเอกสิทธิ์), PCM 768 kHz และ DSD256/512 DoP โดยจะข้าม EQ และ ReplayGain และสลับกลับเอาต์พุตมาตรฐานอัตโนมัติเมื่อเกิดข้อผิดพลาด";
+"coreaudio_direct_hal_fallback_setup" = "เอาต์พุตตรง Core Audio ไม่พร้อมใช้งานสำหรับอุปกรณ์หรือรูปแบบนี้ กำลังใช้เอาต์พุตมาตรฐาน";
+"coreaudio_direct_hal_fallback_runtime" = "เอาต์พุตตรง Core Audio ไม่สามารถเริ่มทำงานหรือหยุดลง จึงสลับกลับไปใช้เอาต์พุตมาตรฐานแล้ว";
+"coreaudio_direct_hal_fallback_dop" = "DoP ต้องใช้เอาต์พุตจำนวนเต็มแบบไม่ผสมเสียงขนาด 24 บิตขึ้นไป จึงสลับไปแปลงเป็น PCM แล้ว";
+"coreaudio_direct_hal_dsp_inactive" = "ไม่ทำงานระหว่างใช้งานเอาต์พุตตรง Core Audio (HAL)";
 "output_sr_matching" = "จับคู่อัตราตัวอย่างเอาท์พุต";
 "output_sr_matching_desc" = "สลับเอาต์พุตไปใช้อัตราสุ่มตัวอย่างของแต่ละเพลงเพื่อเลี่ยงการแปลงอัตรา บลูทูธ AirPlay และเอาต์พุตบางตัวจะไม่ทำตาม หน้าเล่นจะแสดงอัตราที่ใช้จริง";
 "output_sr_matching_within_album" = "สลับอัตราสุ่มตัวอย่างภายในอัลบั้มเดียวกันด้วย";

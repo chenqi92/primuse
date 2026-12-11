@@ -1123,6 +1123,13 @@
 "exclusive_output_effects_optin_action" = "Efektler Modunda Özel Çıkışa İzin Ver";
 "exclusive_output_modes_hint" = "Bu seçenek açıldığında hem yüksek kaliteli doğrudan çıkış hem de efekt modu aygıtı özel kullanıma alır. Primuse çalma sırasında bit derinliğini seçer ve duraklatıldığında aygıtı diğer uygulamalar ile uyarılara bırakır.";
 "now_playing_exclusive_output_active" = "Özel çıkış etkin";
+"Requires High-Fidelity Direct output mode" = "Yüksek doğruluklu doğrudan oynatma çıkış modu gerekir";
+"coreaudio_direct_hal_title" = "Core Audio Doğrudan Çıkış (HAL)";
+"coreaudio_direct_hal_desc" = "Kablolu DAC'lerde Tamsayı Modu (Özel Çıkış ile), 768 kHz PCM ve DSD256/512 DoP için AVAudioEngine'i atlar. EQ ve ReplayGain devre dışı kalır; hata durumunda otomatik olarak standart çıkışa döner.";
+"coreaudio_direct_hal_fallback_setup" = "Bu aygıt veya biçim için Core Audio Doğrudan Çıkış kullanılamıyor; standart çıkış kullanılıyor.";
+"coreaudio_direct_hal_fallback_runtime" = "Core Audio Doğrudan Çıkış başlatılamadı veya durdu; standart çıkışa geçildi.";
+"coreaudio_direct_hal_fallback_dop" = "DoP en az 24 bit karıştırılamayan tamsayı çıkışı gerektirir; PCM dönüştürmeye geçildi.";
+"coreaudio_direct_hal_dsp_inactive" = "Core Audio Doğrudan Çıkış (HAL) etkinken devre dışıdır.";
 "metadata_status_state_source_unavailable" = "Kaynak Mevcut Değil";
 "ai_primuse_relay_diagnostic_credential_detail" = "Yerel cihaz kimlik bilgisi okunamadı veya kaydedilemedi. Primuse bir sonraki testte onu yeniden oluşturacak; Bu devam ederse Anahtarlık erişiminin mevcut olduğunu onaylayın.";
 "lyrics_editor_empty_live" = "Dinlerken yaz";

@@ -1068,6 +1068,7 @@ final class AudioPlayerService {
             playbackSettings.snapshot(),
             graphMode: playbackSettings.outputMode
         )
+        audioEngine.coreAudioDirectHALRequested = playbackSettings.coreAudioDirectHALEnabled
         #endif
         observeOutputPipelineSettings()
         observeReplayGainSettings()
@@ -2745,14 +2746,6 @@ extension AudioPlayerService {
         try await prepareHardwareSampleRate(Double(sr), expectedPlayID: expectedPlayID)
     }
 
-    private func prepareHardwareSampleRate(_ rate: Double, expectedPlayID: UUID) async throws {
-        try Task.checkCancellation()
-        guard playID == expectedPlayID else { throw CancellationError() }
-        _ = try await audioEngine.prepareHardwareSampleRate(rate)
-        try Task.checkCancellation()
-        guard playID == expectedPlayID else { throw CancellationError() }
-    }
-
     private func beginOutputPipelineConfiguration(expectedPlayID: UUID) -> UUID {
         let token = UUID()
         outputPipelineConfiguration = (token, expectedPlayID)
@@ -2769,33 +2762,6 @@ extension AudioPlayerService {
         // A medley is joined by crossfades whether or not they are on for
         // ordinary listening.
         settings.outputMode == .effects && (settings.crossfadeEnabled || isMedleyActive)
-    }
-
-    /// Builds a direct PCM graph only from the rate reported by the active
-    /// route. A preferred source rate can be rejected (Bluetooth and HDMI are
-    /// common examples); labelling the graph with that rejected value renders
-    /// PCM at the wrong speed and pitch.
-    private func safeDirectPCMFormat(
-        requestedSourceSampleRate: Double?,
-        outputMode: AudioOutputMode
-    ) -> AVAudioFormat? {
-        guard outputMode == .highFidelity else { return nil }
-        let actualRate = audioEngine.currentHardwareSampleRate
-        guard let resolvedRate = DirectPCMOutputSampleRatePolicy.resolvedSampleRate(
-            requestedSourceSampleRate: requestedSourceSampleRate,
-            actualHardwareSampleRate: actualRate
-        ) else {
-            plog("ℹ️ Direct PCM route rate is unavailable; using the output node's native format")
-            return nil
-        }
-        if let requestedSourceSampleRate,
-           !DirectPCMOutputSampleRatePolicy.hardwareMatches(
-            requestedSampleRate: requestedSourceSampleRate,
-            actualHardwareSampleRate: actualRate
-           ) {
-            plog("ℹ️ Preferred PCM rate \(requestedSourceSampleRate) Hz unavailable; decoding safely at \(resolvedRate) Hz")
-        }
-        return audioEngine.directPCMFormat(sampleRate: resolvedRate)
     }
 
     /// Negotiates the render graph before decoder creation. DoP is only used
@@ -2819,6 +2785,7 @@ extension AudioPlayerService {
         // 把会话激活与后面的采样率协商分开计时:每首都重设会话值不值得省,看这一段(#170)。
         logPlayStage("session-activated", playID: expectedPlayID)
         #if os(macOS)
+        audioEngine.coreAudioDirectHALRequested = settings.coreAudioDirectHALEnabled
         audioEngine.prepareExclusiveOutput(
             requested: effectiveExclusiveOutputRequested(settings, graphMode: graphMode),
             graphMode: graphMode
@@ -2842,9 +2809,10 @@ extension AudioPlayerService {
         if let dopFormat {
             try await prepareHardwareSampleRate(dopFormat.sampleRate, expectedPlayID: expectedPlayID)
             try await matchExclusiveOutputBitDepth(
-                sourceBitDepth: nil,
-                carriesDSD: true,
-                expectedPlayID: expectedPlayID
+                sourceBitDepth: nil, carriesDSD: true, isDSDCarrier: true,
+                preservesProcessingHeadroom: false, graphMode: graphMode,
+                directSourceFormat: dopFormat, wantsAirPlaySampleBuffer: false,
+                hasDirectDSPProcessing: false, expectedPlayID: expectedPlayID
             )
             if audioEngine.hardwareSupportsDoPCarrier(dopFormat),
                try audioEngine.prepareDSDCarrier(dopFormat) {
@@ -2854,6 +2822,7 @@ extension AudioPlayerService {
             plog("ℹ️ DoP carrier \(dopFormat.sampleRate) Hz unavailable; falling back to PCM")
         }
 
+        let wantsAirPlaySampleBuffer = shouldUseAirPlaySampleBufferBackend(for: song)
         var directPCMFormat: AVAudioFormat?
         var dsdPCMFormat: AVAudioFormat?
         if probe != .none {
@@ -2863,20 +2832,25 @@ extension AudioPlayerService {
         let includeDirectProcessor = shouldIncludeDirectProcessor(graphMode: graphMode, settings: settings)
         let preservesHeadroom = graphMode == .effects || includeDirectProcessor
         if let pcmFormat = dsdPCMFormat {
-            try await prepareHardwareSampleRate(pcmFormat.sampleRate, expectedPlayID: expectedPlayID)
-            try await matchExclusiveOutputBitDepth(
-                sourceBitDepth: nil, carriesDSD: true,
-                preservesProcessingHeadroom: preservesHeadroom, expectedPlayID: expectedPlayID
-            )
+            let hasToneDSP = audioEngine.canInsertDirectToneNode(outputMode: graphMode, isDSDCarrier: false, format: pcmFormat)
+            let pcmMaxRate = audioEngine.activeMaximumPCMSampleRate(hasDirectDSPProcessing: includeDirectProcessor || hasToneDSP)
+            try await prepareHardwareSampleRate(pcmFormat.sampleRate, maximumSampleRate: pcmMaxRate, expectedPlayID: expectedPlayID)
             directPCMFormat = safeDirectPCMFormat(
-                requestedSourceSampleRate: pcmFormat.sampleRate,
-                outputMode: graphMode
+                requestedSourceSampleRate: pcmFormat.sampleRate, outputMode: graphMode, maximumSampleRate: pcmMaxRate
+            )
+            let hasDirectDSP = includeDirectProcessor || audioEngine.canInsertDirectToneNode(
+                outputMode: graphMode, isDSDCarrier: false, format: directPCMFormat
+            )
+            try await matchExclusiveOutputBitDepth(
+                sourceBitDepth: nil, carriesDSD: true, isDSDCarrier: false,
+                preservesProcessingHeadroom: preservesHeadroom, graphMode: graphMode,
+                directSourceFormat: directPCMFormat, wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
+                hasDirectDSPProcessing: hasDirectDSP, expectedPlayID: expectedPlayID
             )
         } else {
             // 离线精简副本按 44.1 / 48 kHz 编码, 资料库里记的是原文件的采样率。
-            var sourceSampleRate = OfflineCompactArtifact.isCompactURL(url)
-                ? nil
-                : song.sampleRate.map(Double.init)
+            let isCompact = OfflineCompactArtifact.isCompactURL(url)
+            var sourceSampleRate = isCompact ? nil : song.sampleRate.map(Double.init)
             if sourceSampleRate == nil, url.isFileURL {
                 let decoder: any PrimuseAudioDecoder = await usesFFmpegDecoder(
                     for: song,
@@ -2885,20 +2859,27 @@ extension AudioPlayerService {
                 sourceSampleRate = try? await decoder.fileInfo(for: url).sampleRate
                 guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
             }
+            let hasToneHint = graphMode == .highFidelity && audioEngine.directTrebleRollOff != .off
+            let pcmMaxRate = audioEngine.activeMaximumPCMSampleRate(hasDirectDSPProcessing: includeDirectProcessor || hasToneHint)
             if (settings.matchOutputSampleRate || graphMode == .highFidelity),
                let sourceSampleRate,
                sourceSampleRate > 0 {
-                try await prepareHardwareSampleRate(sourceSampleRate, expectedPlayID: expectedPlayID)
+                try await prepareHardwareSampleRate(sourceSampleRate, maximumSampleRate: pcmMaxRate, expectedPlayID: expectedPlayID)
             }
+            directPCMFormat = safeDirectPCMFormat(
+                requestedSourceSampleRate: sourceSampleRate, outputMode: graphMode, maximumSampleRate: pcmMaxRate
+            )
+            let hasDirectDSP = includeDirectProcessor || audioEngine.canInsertDirectToneNode(
+                outputMode: graphMode, isDSDCarrier: false, format: directPCMFormat
+            )
             // 离线精简副本是 AAC，资料库里记的位深属于原文件。
             try await matchExclusiveOutputBitDepth(
-                sourceBitDepth: OfflineCompactArtifact.isCompactURL(url) ? nil : song.bitDepth,
-                carriesDSD: song.audioQuality == .dsd,
-                preservesProcessingHeadroom: preservesHeadroom, expectedPlayID: expectedPlayID
-            )
-            directPCMFormat = safeDirectPCMFormat(
-                requestedSourceSampleRate: sourceSampleRate,
-                outputMode: graphMode
+                sourceBitDepth: isCompact ? nil : song.bitDepth,
+                carriesDSD: isCompact ? false : song.audioQuality == .dsd,
+                isDSDCarrier: false, preservesProcessingHeadroom: preservesHeadroom,
+                graphMode: graphMode, directSourceFormat: directPCMFormat,
+                wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
+                hasDirectDSPProcessing: hasDirectDSP, expectedPlayID: expectedPlayID
             )
         }
 
@@ -2906,7 +2887,7 @@ extension AudioPlayerService {
             outputMode: graphMode,
             directSourceFormat: directPCMFormat,
             isDSDCarrier: false,
-            preferAirPlaySampleBuffer: shouldUseAirPlaySampleBufferBackend(for: song),
+            preferAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
             includeDirectProcessor: includeDirectProcessor
         )
         return .pcm
@@ -2971,6 +2952,7 @@ extension AudioPlayerService {
             #if os(macOS)
             _ = playbackSettings.exclusiveOutputEnabled
             _ = playbackSettings.exclusiveOutputInEffectsOptIn
+            _ = playbackSettings.coreAudioDirectHALEnabled
             #endif
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
@@ -2980,6 +2962,7 @@ extension AudioPlayerService {
                 self.audioEngine.exclusiveOutputRequested = self.effectiveExclusiveOutputRequested(
                     self.playbackSettings.snapshot(), graphMode: activeMode
                 )
+                self.audioEngine.coreAudioDirectHALRequested = self.playbackSettings.coreAudioDirectHALEnabled
                 #endif
                 self.equalizerService.setCalibrationOutputMode(
                     self.playbackSettings.outputMode,
@@ -6935,22 +6918,26 @@ extension AudioPlayerService {
                 return
             }
 
+            let maxPlatformRate = audioEngine.activeMaximumSampleRate
             let bufferMatchesGraph = DirectPCMOutputSampleRatePolicy.bufferMatchesGraph(
                 bufferSampleRate: firstBuffer.format.sampleRate,
                 bufferChannelCount: firstBuffer.format.channelCount,
                 graphSampleRate: outputFormat.sampleRate,
-                graphChannelCount: outputFormat.channelCount
+                graphChannelCount: outputFormat.channelCount,
+                maximumSampleRate: maxPlatformRate
             )
             let actualHardwareRate = audioEngine.currentHardwareSampleRate
             let hardwareRateIsKnown = DirectPCMOutputSampleRatePolicy.resolvedSampleRate(
                 requestedSourceSampleRate: nil,
-                actualHardwareSampleRate: actualHardwareRate
+                actualHardwareSampleRate: actualHardwareRate,
+                maximumSampleRate: maxPlatformRate
             ) != nil
             let graphMatchesHardware = audioEngine.outputMode != .highFidelity
                 || !hardwareRateIsKnown
                 || DirectPCMOutputSampleRatePolicy.hardwareMatches(
                     requestedSampleRate: outputFormat.sampleRate,
-                    actualHardwareSampleRate: actualHardwareRate
+                    actualHardwareSampleRate: actualHardwareRate,
+                    maximumSampleRate: maxPlatformRate
                 )
             if !bufferMatchesGraph || !graphMatchesHardware {
                 plog(
@@ -7035,8 +7022,12 @@ extension AudioPlayerService {
             audioEngine.applyProgramVolume(initialProgramVolume)
             let didStartPlayback = audioEngine.play()
             if !didStartPlayback, activeDSDMode == .dop {
+                _ = audioEngine.consumePendingCoreAudioDirectReconfigure()
                 await gate.drain()
                 throw AudioDecoderError.decodingFailed("DoP player node failed to start")
+            }
+            if !didStartPlayback, audioEngine.consumePendingCoreAudioDirectReconfigure() {
+                await gate.drain(); handleCoreAudioDirectFallback(); return
             }
             logPlayStage("playing", playID: id)
             plog("▶️ After play(): \(audioEngine.diagnosticInfo())")
@@ -7651,6 +7642,9 @@ extension AudioPlayerService {
             guard !Task.isCancelled, playID == id else { await gate.drain(); return }
             audioEngine.applyProgramVolume(initialProgramVolume)
             let didStartPlayback = audioEngine.play()
+            if !didStartPlayback, audioEngine.consumePendingCoreAudioDirectReconfigure() {
+                await gate.drain(); handleCoreAudioDirectFallback(); return
+            }
             logPlayStage("playing (complete-file download)", playID: id)
             plog("🌊 Engine diagnostics after play: \(audioEngine.diagnosticInfo())")
 
@@ -8583,6 +8577,9 @@ extension AudioPlayerService {
             guard !Task.isCancelled, playID == id else { await gate.drain(); return }
             audioEngine.applyProgramVolume(initialProgramVolume)
             let didStartPlayback = audioEngine.play()
+            if !didStartPlayback, audioEngine.consumePendingCoreAudioDirectReconfigure() {
+                await gate.drain(); handleCoreAudioDirectFallback(); return
+            }
             logPlayStage("playing (fallback decoder)", playID: id)
 
             // Fetch duration asynchronously
@@ -9539,7 +9536,7 @@ extension AudioPlayerService {
         }
         _ = AudioSessionManager.shared.activatePlaybackSession()
         let didResume = audioEngine.resumeWithFade()
-        if !didResume, resumesPausedPipelineInPlace {
+        if !didResume, (resumesPausedPipelineInPlace || audioEngine.consumePendingCoreAudioDirectReconfigure()) {
             // The graph would not restart as it was; rebuild like any other
             // recovery instead of reporting a decode error.
             plog("⚠️ Paused pipeline did not restart; rebuilding at \(String(format: "%.1f", currentTime))s")
