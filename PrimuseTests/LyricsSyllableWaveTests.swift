@@ -1,0 +1,122 @@
+import PrimuseKit
+import SwiftUI
+import XCTest
+@testable import Primuse
+
+/// 歌词页的「逐字波浪」:设置的登记,以及两条排版路径(逐帧排版、Mac 用的布局隔离)真的按波浪画。
+@MainActor
+final class LyricsSyllableWaveTests: XCTestCase {
+    func testWaveIsOffByDefaultAndTravelsWithSettings() throws {
+        XCTAssertFalse(LyricSyllableWavePolicy.enabledByDefault)
+        let key = LyricSyllableWavePolicy.preferenceKey
+        XCTAssertTrue(InterfaceLayoutSync.keys.contains(key))
+        XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key))
+        XCTAssertTrue(ListeningShareSettingsPolicy.allowedKeys.contains(key))
+        let definition = try XCTUnwrap(SettingsCatalog.byID["lyrics.syllableWave"])
+        XCTAssertEqual(definition.iosPage, .lyrics)
+        XCTAssertEqual(definition.macPage, .lyrics)
+        for query in ["波浪", "逐字波浪", "wave"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == "lyrics.syllableWave" }, query)
+        }
+    }
+
+    /// 前一个字 0–0.3 秒,后一个字 0.3–3 秒;1.5 秒时前一个字早唱完了。默认效果里它还浮着,波浪下它已经
+    /// 落回,浪尖在正在唱的后一个字上。
+    func testSungWordSettlesBackUnderTheWaveButStaysRaisedByDefault() throws {
+        let still = try inkTops(render(waves: false, isolated: false, time: nil))
+        XCTAssertLessThanOrEqual(abs(still.left - still.right), 1)
+
+        let hold = try inkTops(render(waves: false, isolated: false, time: 1.5))
+        XCTAssertGreaterThanOrEqual(still.left - hold.left, 3, "默认效果里唱过的字浮着")
+        XCTAssertGreaterThanOrEqual(still.right - hold.right, 3)
+
+        let wave = try inkTops(render(waves: true, isolated: false, time: 1.5))
+        XCTAssertLessThanOrEqual(abs(wave.left - still.left), 1, "波浪下唱完的字落回原位")
+        XCTAssertGreaterThanOrEqual(still.right - wave.right, 3, "正在唱的字在浪尖上")
+        // 默认效果里前一个字是普通字(不带长音强调),浪尖和它浮到同一个高度。
+        XCTAssertLessThanOrEqual(abs(wave.right - hold.left), 1, "浪尖和默认效果浮到同一个高度")
+    }
+
+    /// Mac 的歌词页走布局隔离(只有遮罩跟着时钟):默认不浮,打开波浪后暗字和亮字一起被托起。
+    func testLayoutIsolatedLinesRideTheWaveToo() throws {
+        let still = try inkTops(render(waves: false, isolated: true, time: nil))
+        let plain = try inkTops(render(waves: false, isolated: true, time: 1.5))
+        XCTAssertLessThanOrEqual(abs(plain.left - still.left), 1)
+        XCTAssertLessThanOrEqual(abs(plain.right - still.right), 1)
+
+        let wave = try inkTops(render(waves: true, isolated: true, time: 1.5))
+        XCTAssertLessThanOrEqual(abs(wave.left - still.left), 1)
+        XCTAssertGreaterThanOrEqual(still.right - wave.right, 3)
+    }
+
+    /// 波浪下长音不额外拉伸:唱了 2 秒的字和 0.4 秒的字在浪尖上一样高、一样大(独唱歌词里默认效果会拉伸长音)。
+    func testHeldWordRidesTheSameWaveAsAShortOne() throws {
+        func single(duration: TimeInterval) throws -> CGImage {
+            let line = LyricLine(timestamp: 0, text: "MMMM", syllables: [.init(text: "MMMM", start: 0, end: duration)])
+            return try image(KaraokeLineView(
+                line: line, isDuet: false, fontSize: 64, weight: .bold,
+                activeColor: .white, inactiveColor: .white,
+                timeAt: { _ in 0.3 }, fixedTime: 0.3, wavesSyllables: true
+            ))
+        }
+        let short = try inkBounds(single(duration: 0.4))
+        let held = try inkBounds(single(duration: 2))
+        XCTAssertLessThanOrEqual(abs(short.top - held.top), 1)
+        XCTAssertLessThanOrEqual(abs(short.height - held.height), 1)
+    }
+
+    // MARK: - 画图与量墨迹
+
+    private func render(waves: Bool, isolated: Bool, time: TimeInterval?) throws -> CGImage {
+        let line = LyricLine(timestamp: 0, text: "MMMM", syllables: [
+            .init(text: "MM", start: 0, end: 0.3),
+            .init(text: "MM", start: 0.3, end: 3),
+        ])
+        return try image(KaraokeLineView(
+            line: line, isDuet: false, fontSize: 64, weight: .bold,
+            activeColor: .white, inactiveColor: .white,
+            timeAt: { _ in time ?? 0 }, fixedTime: time ?? 0,
+            isAnimationEnabled: time != nil,
+            isolatesAnimatedProgressFromLayout: isolated,
+            wavesSyllables: waves
+        ))
+    }
+
+    private func image(_ view: KaraokeLineView) throws -> CGImage {
+        let renderer = ImageRenderer(content: view.padding(24).frame(width: 420, height: 160, alignment: .leading))
+        renderer.scale = 1
+        return try XCTUnwrap(renderer.uiImage?.cgImage)
+    }
+
+    private func alpha(of image: CGImage) throws -> [UInt8] {
+        let bytesPerRow = image.width * 4
+        var bytes = [UInt8](repeating: 0, count: bytesPerRow * image.height)
+        let context = try XCTUnwrap(CGContext(
+            data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return stride(from: 3, to: bytes.count, by: 4).map { bytes[$0] }
+    }
+
+    /// 左半与右半墨迹最高处的行号(越小越靠上)。
+    private func inkTops(_ image: CGImage) throws -> (left: Int, right: Int) {
+        let alpha = try alpha(of: image)
+        let ink = alpha.indices.filter { alpha[$0] > 100 }
+        let minX = try XCTUnwrap(ink.map { $0 % image.width }.min())
+        let maxX = try XCTUnwrap(ink.map { $0 % image.width }.max())
+        let middle = (minX + maxX) / 2
+        let left = try XCTUnwrap(ink.first { $0 % image.width < middle - 2 }) / image.width
+        let right = try XCTUnwrap(ink.first { $0 % image.width > middle + 2 }) / image.width
+        return (left, right)
+    }
+
+    private func inkBounds(_ image: CGImage) throws -> (top: Int, height: Int) {
+        let alpha = try alpha(of: image)
+        let ink = alpha.indices.filter { alpha[$0] > 100 }
+        let top = try XCTUnwrap(ink.first) / image.width
+        let bottom = try XCTUnwrap(ink.last) / image.width
+        return (top, bottom - top + 1)
+    }
+}

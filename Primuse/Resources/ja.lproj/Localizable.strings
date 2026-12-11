@@ -8417,6 +8417,8 @@
 "comments_error_http_format" = "サーバが HTTP %1$d（%2$@）を返しました";
 "player_lyrics_syllable_glow" = "単語歌詞のソフトグロー";
 "player_lyrics_syllable_glow_description" = "オンにすると、ダーク外観で歌われている単語の周囲に柔らかな光を添えます。オフでも逐次ハイライトは維持されます。";
+"player_lyrics_syllable_wave" = "1語ずつの波";
+"player_lyrics_syllable_wave_description" = "歌っている語がそっと浮き上がってから元に戻り、行の先頭から末尾へ波が進むように見えます（歌い終えた語が浮いたままにはなりません）。1語ずつ同期した歌詞のみ。「視差効果を減らす」や低電力モードがオンのときは動きません。";
 "player_header_button_style_title" = "ヘッダーボタンのスタイル";
 "player_header_button_style_footer" = "曲名横のお気に入り・メニューボタンの見た目を変更します。タップ領域は変わりません。";
 "player_header_button_style_plain" = "枠なし";

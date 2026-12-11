@@ -8416,6 +8416,8 @@
 "comments_error_http_format" = "서버가 HTTP %1$d(%2$@)을 반환했습니다";
 "player_lyrics_syllable_glow" = "단어별 가사 글로우";
 "player_lyrics_syllable_glow_description" = "켜면 다크 모드에서 현재 부르는 글자 주위에 부드러운 빛이 감돕니다. 꺼도 단어별 하이라이트는 유지됩니다.";
+"player_lyrics_syllable_wave" = "단어별 물결";
+"player_lyrics_syllable_wave_description" = "부르는 단어가 살짝 떠올랐다가 제자리로 돌아와, 물결이 줄의 처음부터 끝까지 지나가는 것처럼 보입니다. 부른 단어가 계속 떠 있지 않습니다. 단어별로 동기화된 가사에서만 동작하며, '동작 줄이기'나 저전력 모드가 켜져 있으면 멈춥니다.";
 "player_header_button_style_title" = "상단 버튼 스타일";
 "player_header_button_style_footer" = "곡 제목 옆 좋아요·더보기 버튼의 모양을 변경하며 터치 영역은 유지됩니다.";
 "player_header_button_style_plain" = "기본";

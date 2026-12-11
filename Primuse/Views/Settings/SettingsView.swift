@@ -372,8 +372,6 @@ struct LyricsAppearanceSections: View {
     @AppStorage(CloudKVSKey.lyricsTranslationFontScale) private var lyricsTranslationFontScale: Double = 0
     @AppStorage(PlayerAppearancePreferences.blursInactiveLyricsKey)
     private var blursInactiveLyrics = PlayerAppearancePreferences.blursInactiveLyricsByDefault
-    @AppStorage(PlayerAppearancePreferences.lyricsSyllableGlowKey)
-    private var lyricsSyllableGlow = PlayerAppearancePreferences.lyricsSyllableGlowByDefault
     @AppStorage(PlayerAppearancePreferences.lyricsMotionKey)
     private var lyricsMotionRawValue = PlayerLyricsMotion.defaultValue.rawValue
     @AppStorage(PlayerAppearancePreferences.tapLyricsToSeekKey)
@@ -582,13 +580,8 @@ struct LyricsAppearanceSections: View {
             .settingsAnchor("lyrics.blurInactive")
                 .accessibilityHint(Text("player_blur_inactive_lyrics_description"))
 
-            Toggle(isOn: $lyricsSyllableGlow) {
-                SettingsInfoLabel("player_lyrics_syllable_glow") {
-                    Text("player_lyrics_syllable_glow_description")
-                }
-            }
-            .settingsAnchor("lyrics.syllableGlow")
-            .accessibilityIdentifier("playerLyricsSyllableGlowToggle")
+            // 柔光与逐字波浪两个开关(`LyricsSyllableEffectToggles`)。
+            LyricsSyllableEffectToggles()
 
             Picker(selection: $lyricsMotionRawValue) {
                 ForEach(PlayerLyricsMotion.allCases) { motion in

@@ -95,6 +95,7 @@ enum OfflineSettingsCatalog {
         "playerBarToolColumn",
         "playerHeaderButtonStyle",
         "playerLyricsSyllableGlow",
+        "playerLyricsSyllableWave",
         "playerLyricsWeight",
         "playerProgressArtworkColors",
         "playerProgressMotion",

@@ -8322,6 +8322,8 @@
 "comments_error_http_format" = "O servidor retornou HTTP %1$d (%2$@)";
 "player_lyrics_syllable_glow" = "Brilho nas letras palavra por palavra";
 "player_lyrics_syllable_glow_description" = "Adiciona um brilho suave à palavra cantada no modo escuro. O destaque palavra por palavra continua ativo quando desativado.";
+"player_lyrics_syllable_wave" = "Onda palavra por palavra";
+"player_lyrics_syllable_wave_description" = "Cada palavra sobe de leve quando é cantada e volta ao lugar, como uma onda que percorre a linha, em vez de ficar elevada. Só em letras sincronizadas palavra por palavra; fica parada com Reduzir Movimento ou o Modo de Pouca Energia.";
 "player_header_button_style_title" = "Estilo dos botões do cabeçalho";
 "player_header_button_style_footer" = "Altera a aparência dos botões de favorito e menu ao lado do título sem reduzir a área de toque.";
 "player_header_button_style_plain" = "Simples";

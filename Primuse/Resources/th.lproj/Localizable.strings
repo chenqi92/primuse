@@ -8322,6 +8322,8 @@
 "comments_error_http_format" = "เซิร์ฟเวอร์ส่งคืน HTTP %1$d (%2$@)";
 "player_lyrics_syllable_glow" = "แสงเรืองเนื้อเพลงทีละคำ";
 "player_lyrics_syllable_glow_description" = "เพิ่มแสงเรืองนุ่มนวลรอบคำที่กำลังร้องในโหมดมืด เมื่อปิดยังคงการไล่ไฮไลต์ทีละคำไว้";
+"player_lyrics_syllable_wave" = "คลื่นทีละคำ";
+"player_lyrics_syllable_wave_description" = "คำที่กำลังร้องจะลอยขึ้นเบา ๆ แล้วกลับที่เดิม เหมือนคลื่นที่วิ่งผ่านบรรทัด แทนการลอยค้างไว้ ใช้ได้กับเนื้อเพลงที่ซิงค์ทีละคำเท่านั้น และจะหยุดเมื่อเปิด \"ลดการเคลื่อนไหว\" หรือโหมดประหยัดพลังงาน";
 "player_header_button_style_title" = "รูปแบบปุ่มส่วนหัว";
 "player_header_button_style_footer" = "เปลี่ยนรูปแบบปุ่มถูกใจและเมนูข้างชื่อเพลงโดยไม่ลดพื้นที่การแตะ";
 "player_header_button_style_plain" = "เรียบง่าย";

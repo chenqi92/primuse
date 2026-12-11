@@ -101,6 +101,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "lyrics.alignment", titleKey: "player_lyrics_alignment", iosPage: .lyrics, macPage: nil),
         SettingDefinition(id: "lyrics.blurInactive", titleKey: "player_blur_inactive_lyrics", iosPage: .lyrics, macPage: nil),
         SettingDefinition(id: "lyrics.syllableGlow", titleKey: "player_lyrics_syllable_glow", iosPage: .lyrics, macPage: .lyrics, keywords: ["高光", "柔光", "发光", "光晕", "逐字", "逐字歌词", "glow", "highlight", "syllable", "karaoke", "word by word"]),
+        SettingDefinition(id: "lyrics.syllableWave", titleKey: "player_lyrics_syllable_wave", iosPage: .lyrics, macPage: .lyrics, keywords: ["波浪", "逐字波浪", "浮起", "跳动", "歌词动效", "逐字", "逐字歌词", "wave", "bounce", "float", "lyrics animation", "syllable", "karaoke", "word by word"]),
         SettingDefinition(id: "lyrics.motion", titleKey: "player_lyrics_motion", iosPage: .lyrics, macPage: nil, keywords: ["lyrics animation", "lyrics scroll", "cascade", "spring", "bounce", "pulse", "zoom", "stagger", "karaoke", "歌词动效", "歌词滚动", "换句", "跃动", "缩放", "层叠", "弹性", "弹簧", "错落", "卡拉OK"]),
         SettingDefinition(id: "lyrics.tapToSeek", titleKey: "player_tap_lyrics_to_seek", iosPage: .lyrics, macPage: .lyrics),
         SettingDefinition(id: "lyrics.interludeDots", titleKey: "player_lyrics_interlude_dots", iosPage: .lyrics, macPage: .lyrics, keywords: ["interlude", "dots", "ellipsis", "intro", "instrumental", "heartbeat", "间奏", "前奏", "三个点", "省略号", "间隔", "心跳", "always", "一直显示", "没轮到", "收起", "展开"]),

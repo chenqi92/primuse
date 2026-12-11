@@ -8416,6 +8416,8 @@
 "comments_error_http_format" = "Server gab HTTP %1$d (%2$@) zurück";
 "player_lyrics_syllable_glow" = "Leuchteffekt für Wort-Songtexte";
 "player_lyrics_syllable_glow_description" = "Zeigt im Dunkelmodus einen sanften Schein um das gerade gesungene Wort. Der Wort-für-Wort-Verlauf bleibt auch deaktiviert erhalten.";
+"player_lyrics_syllable_wave" = "Wortweise Welle";
+"player_lyrics_syllable_wave_description" = "Jedes Wort hebt sich beim Singen leicht an und sinkt wieder zurück – wie eine Welle, die über die Zeile läuft –, statt angehoben zu bleiben. Nur für wortweise synchronisierte Liedtexte; ruht bei „Bewegung reduzieren“ und im Stromsparmodus.";
 "player_header_button_style_title" = "Stil der Kopftasten";
 "player_header_button_style_footer" = "Ändert das Aussehen der Favoriten- und Menütasten neben dem Titel, ohne die Tippfläche zu verkleinern.";
 "player_header_button_style_plain" = "Schlicht";

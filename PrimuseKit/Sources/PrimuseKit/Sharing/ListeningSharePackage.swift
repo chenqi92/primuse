@@ -340,6 +340,7 @@ public enum ListeningShareSettingsPolicy {
         "primuse.player.lyricsAlignment",
         "playerLyricsWeight",
         "playerLyricsSyllableGlow",
+        "playerLyricsSyllableWave",
         "primuse.player.lyricsColorMode",
         "primuse.player.customLyricsColorHex",
         "primuse.player.gradientLyricsStartColorHex",

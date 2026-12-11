@@ -8322,6 +8322,8 @@
 "comments_error_http_format" = "Sunucu HTTP %1$d (%2$@) döndürdü";
 "player_lyrics_syllable_glow" = "Kelime Kelime Şarkı Sözü Parıltısı";
 "player_lyrics_syllable_glow_description" = "Koyu görünümde söylenen kelimenin çevresine yumuşak bir parıltı ekler. Kapalıyken de kelime geçişi sürer.";
+"player_lyrics_syllable_wave" = "Kelime Kelime Dalga";
+"player_lyrics_syllable_wave_description" = "Söylenen her kelime hafifçe yükselip yerine döner; yukarıda kalmak yerine satır boyunca ilerleyen bir dalga gibi görünür. Yalnızca kelime kelime eşzamanlı şarkı sözlerinde; Hareketi Azalt veya Düşük Güç Modu açıkken durur.";
 "player_header_button_style_title" = "Başlık Düğmesi Stili";
 "player_header_button_style_footer" = "Dokunma alanını küçültmeden şarkı adının yanındaki favori ve menü düğmelerinin görünümünü değiştirir.";
 "player_header_button_style_plain" = "Sade";

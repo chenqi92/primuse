@@ -19254,8 +19254,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
     private var showsLyricsInterlude = PlayerAppearancePreferences.showsLyricsInterludeByDefault
     @AppStorage(PlayerAppearancePreferences.showsLyricsInterludeAlwaysKey)
     private var showsLyricsInterludeAlways = PlayerAppearancePreferences.showsLyricsInterludeAlwaysByDefault
-    @AppStorage(PlayerAppearancePreferences.lyricsSyllableGlowKey)
-    private var lyricsSyllableGlow = PlayerAppearancePreferences.lyricsSyllableGlowByDefault
+    private var syllableEffects = LyricsSyllableEffectPreferences()
     @AppStorage(PlayerAppearancePreferences.lyricsMotionKey)
     private var lyricsMotionRawValue = PlayerLyricsMotion.defaultValue.rawValue
     /// 「层叠弹性」时每一格额外的纵向偏移:换句那一刻整份歌词瞬间滚到位、各格先补回这段滚动差
@@ -20973,7 +20972,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 isolatesAnimatedProgressFromLayout: isSpokenWordTranscript,
                 minimumProgressInterval: isSpokenWordTranscript ? Self.spokenWordProgressInterval : nil,
                 deactivationTime: dimmedByAmbient ? deactivationTime : nil,
-                glowsSungSyllables: lyricsSyllableGlow && !appearance.isLight
+                glowsSungSyllables: syllableEffects.glows && !appearance.isLight,
+                wavesSyllables: syllableEffects.waves && !isSpokenWordTranscript
             )
         } else {
             lyricsTypeface.text(line.text, size: fontSize, weight: weight)

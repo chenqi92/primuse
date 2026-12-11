@@ -8180,6 +8180,8 @@
 "comments_error_http_format" = "Server returned HTTP %1$d (%2$@)";
 "player_lyrics_syllable_glow" = "Word-by-Word Lyrics Glow";
 "player_lyrics_syllable_glow_description" = "Adds a soft glow around the currently sung word in dark appearance. Word-by-word sweep stays active when off.";
+"player_lyrics_syllable_wave" = "Word-by-Word Wave";
+"player_lyrics_syllable_wave_description" = "Each word rises gently as it is sung and settles back, like a wave rolling across the line, instead of staying raised. Word-by-word lyrics only; it rests while Reduce Motion or Low Power Mode is on.";
 "player_header_button_style_title" = "Header Button Style";
 "player_header_button_style_footer" = "Changes the appearance of the favorite and menu buttons beside the song title without shrinking their tap area.";
 "player_header_button_style_plain" = "Plain";

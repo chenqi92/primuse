@@ -8322,6 +8322,8 @@
 "comments_error_http_format" = "Serwer zwrócił HTTP %1$d (%2$@)";
 "player_lyrics_syllable_glow" = "Poświata tekstu słowo po słowie";
 "player_lyrics_syllable_glow_description" = "Dodaje miękką poświatę wokół śpiewanego słowa w trybie ciemnym. Płynne podświetlanie słów nadal działa po wyłączeniu.";
+"player_lyrics_syllable_wave" = "Fala słowo po słowie";
+"player_lyrics_syllable_wave_description" = "Każde słowo delikatnie unosi się podczas śpiewania i opada z powrotem, jak fala przechodząca przez wers, zamiast pozostawać uniesione. Tylko teksty synchronizowane słowo po słowie; zatrzymuje się przy „Ogranicz ruch” i w trybie niskiego zużycia energii.";
 "player_header_button_style_title" = "Styl przycisków nagłówka";
 "player_header_button_style_footer" = "Zmienia wygląd przycisków ulubionych i menu obok tytułu bez zmniejszania obszaru dotyku.";
 "player_header_button_style_plain" = "Prosty";

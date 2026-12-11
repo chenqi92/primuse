@@ -8322,6 +8322,8 @@
 "comments_error_http_format" = "أعاد الخادم HTTP %1$d (%2$@)";
 "player_lyrics_syllable_glow" = "توهج الكلمات المتزامنة";
 "player_lyrics_syllable_glow_description" = "يضيف توهجاً ناعماً حول الكلمة المُغنّاة حالياً في الوضع الداكن. يستمر تمييز الكلمات عند إيقافه.";
+"player_lyrics_syllable_wave" = "موجة كلمة بكلمة";
+"player_lyrics_syllable_wave_description" = "ترتفع كل كلمة قليلًا عند غنائها ثم تعود إلى مكانها، كموجة تعبر السطر من أوله إلى آخره، بدل أن تبقى الكلمات المغنّاة مرتفعة. يعمل مع كلمات الأغاني المتزامنة كلمةً بكلمة فقط، ويتوقف عند تشغيل \"تقليل الحركة\" أو وضع الطاقة المنخفضة.";
 "player_header_button_style_title" = "نمط أزرار الترويسة";
 "player_header_button_style_footer" = "يغيّر مظهر زري المفضلة والقائمة بجانب عنوان الأغنية دون تقليل مساحة اللمس.";
 "player_header_button_style_plain" = "بسيط";

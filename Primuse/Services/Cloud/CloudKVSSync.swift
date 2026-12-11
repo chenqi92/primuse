@@ -845,6 +845,7 @@ final class InterfaceLayoutSync {
         LyricsFontLanguage.preferencesKey,
         PlayerAppearancePreferences.lyricsWeightKey,
         PlayerAppearancePreferences.lyricsSyllableGlowKey,
+        LyricSyllableWavePolicy.preferenceKey,
         PlayerAppearancePreferences.blursInactiveLyricsKey,
         PlayerAppearancePreferences.lyricsMotionKey,
         PlayerAppearancePreferences.tapLyricsToSeekKey,

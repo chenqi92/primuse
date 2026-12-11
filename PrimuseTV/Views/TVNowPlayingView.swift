@@ -71,6 +71,8 @@ struct TVNowPlayingView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceLyricsTransparency
     @AppStorage(PlayerAppearancePreferences.blursInactiveLyricsKey)
     private var blursInactiveLyrics = PlayerAppearancePreferences.blursInactiveLyricsByDefault
+    /// 逐字波浪:和 iPhone、Mac 同一个键,经 iCloud 键值同步(启动时在 App 里登记)。
+    @AppStorage(LyricSyllableWavePolicy.preferenceKey) private var lyricsSyllableWave = LyricSyllableWavePolicy.enabledByDefault
     /// 和 iPhone、Mac 同一个键(设置 › 歌词 › 间奏提示点)。
     @AppStorage(PlayerAppearancePreferences.showsLyricsInterludeKey)
     private var showsLyricsInterlude = PlayerAppearancePreferences.showsLyricsInterludeByDefault
@@ -1788,7 +1790,8 @@ struct TVNowPlayingView: View {
                         activeStyle: lyricsColors.style(defaultColor: TVColor.text, layoutDirection: lyricLayoutDirection(for: ln.writingDirection)),
                         writingDirection: ln.writingDirection,
                         alignment: flowAlignment,
-                        handoverTime: nextLineTime
+                        handoverTime: nextLineTime,
+                        wavesSyllables: lyricsSyllableWave
                     )
                 }
             } else {
@@ -1813,7 +1816,8 @@ struct TVNowPlayingView: View {
                             tint: store.nowPlaying.tint,
                             activeStyle: lyricsColors.style(defaultColor: TVColor.text, layoutDirection: lyricLayoutDirection(for: background.writingDirection)),
                             writingDirection: background.writingDirection,
-                            alignment: flowAlignment
+                            alignment: flowAlignment,
+                            wavesSyllables: lyricsSyllableWave
                         )
                     }
                     .opacity(0.72)
@@ -1990,6 +1994,8 @@ struct TVKaraokeLine: View {
     var italic: Bool = false
     var animatesLift: Bool = true
     var showsGlow: Bool = true
+    /// 逐字波浪(`syllableRaise`,见 TVKaraokeLine+Wave.swift)。
+    var wavesSyllables = false
 
     @Environment(\.layoutDirection) private var inheritedLayoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2045,15 +2051,7 @@ struct TVKaraokeLine: View {
         TVSyllableFlowLayout(layoutDirection: lyricLayoutDirection, alignment: alignment) {
             ForEach(Array(units.enumerated()), id: \.offset) { i, s in
                 let fillT = i < state.index ? 1 : (i == state.index ? state.progress : 0)
-                let raise = hold > 0
-                    ? LyricSyllableEmphasisPolicy.rise(
-                        for: lyricSyllables[i],
-                        nextSyllableStart: lyricSyllables.indices.contains(i + 1)
-                            ? lyricSyllables[i + 1].start
-                            : nil,
-                        at: currentTime
-                    ) * hold
-                    : 0
+                let raise = syllableRaise(lyricSyllables, at: i, hold: hold)
                 let glyph = lyricsTypeface.text(s.w, size: size, weight: weight, cjkLanguage: cjkLanguage).italic(italic)
                 Group {
                     if highlighted {

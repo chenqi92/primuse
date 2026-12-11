@@ -8416,6 +8416,8 @@
 "comments_error_http_format" = "Le serveur a renvoyé HTTP %1$d (%2$@)";
 "player_lyrics_syllable_glow" = "Lueur des paroles mot à mot";
 "player_lyrics_syllable_glow_description" = "Ajoute un léger halo autour du mot chanté en mode sombre. Le défilement mot à mot reste actif lorsqu’il est désactivé.";
+"player_lyrics_syllable_wave" = "Vague mot à mot";
+"player_lyrics_syllable_wave_description" = "Chaque mot s’élève doucement quand il est chanté puis redescend, comme une vague qui parcourt la ligne, au lieu de rester surélevé. Paroles synchronisées mot à mot uniquement ; s’arrête avec « Réduire les animations » ou le mode Économie d’énergie.";
 "player_header_button_style_title" = "Style des boutons d’en-tête";
 "player_header_button_style_footer" = "Modifie l’apparence des boutons Favori et Menu à côté du titre sans réduire leur zone tactile.";
 "player_header_button_style_plain" = "Simple";

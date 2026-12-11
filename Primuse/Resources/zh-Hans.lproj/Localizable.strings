@@ -8509,6 +8509,8 @@
 "comments_error_http_format" = "服务器返回 HTTP %1$d（%2$@）";
 "player_lyrics_syllable_glow" = "逐字歌词柔光";
 "player_lyrics_syllable_glow_description" = "开启后，深色外观下正在演唱的字会带有一圈柔和光晕。关闭后仍保留逐字扫光效果。";
+"player_lyrics_syllable_wave" = "逐字波浪";
+"player_lyrics_syllable_wave_description" = "唱到的字轻轻浮起再落回，像一道波浪从句首走到句尾，不再让唱过的字一直浮着。只对逐字歌词生效；打开「减弱动态效果」或低电量模式时不动。";
 "player_header_button_style_title" = "顶栏按钮样式";
 "player_header_button_style_footer" = "调整歌名旁喜欢、更多菜单等按钮的外观，不影响点击区域。";
 "player_header_button_style_plain" = "无底";

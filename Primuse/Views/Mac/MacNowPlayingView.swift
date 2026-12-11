@@ -46,6 +46,7 @@ struct MacNowPlayingView: View {
     /// 设置里选的歌词字体(#332)。
     @Environment(\.lyricsTypeface) private var lyricsTypeface
     private var lyricsColors = PlayerLyricsColors()
+    private var syllableEffects = LyricsSyllableEffectPreferences()
 
     /// 显示与机翻用的那份：关掉「显示歌词自带的译文」时去掉文件带的译文。
     @State var lyricsDocument = PlayerLyricsDocument([])
@@ -1739,10 +1740,8 @@ struct MacNowPlayingView: View {
     ) -> some View {
         if shouldRenderWordTimeline(line: line, index: index, isActive: isActive) {
             KaraokeLineView(
-                line: line,
-                isDuet: lyricsDocument.isDuet,
-                fontSize: fontSize,
-                weight: weight,
+                line: line, isDuet: lyricsDocument.isDuet,
+                fontSize: fontSize, weight: weight,
                 activeStyle: lyricsColors.style(defaultColor: playerPrimaryColor, isActive: isActive, layoutDirection: lyricLayoutDirection),
                 inactiveColor: playerSecondaryColor,
                 textAlignment: textAlignment,
@@ -1752,7 +1751,8 @@ struct MacNowPlayingView: View {
                 isAnimationEnabled: isActive,
                 animatesSyllableBounce: false,
                 isolatesAnimatedProgressFromLayout: true,
-                deactivationTime: line.voice == .secondary ? line.endTime : nil
+                deactivationTime: line.voice == .secondary ? line.endTime : nil,
+                wavesSyllables: syllableEffects.waves
             )
             .shadow(color: isActive ? tint.opacity(0.32) : .clear, radius: 14)
         } else {
