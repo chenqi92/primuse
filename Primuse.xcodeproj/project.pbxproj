@@ -582,6 +582,7 @@
 		2118DA6C12780C42F8283394 /* TVServerFeedbackServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C553EBCD2834E0A7DFEC2BB8 /* TVServerFeedbackServiceTests.swift */; };
 		211F7B8DC9447897C9E7EE60 /* MacHomeForYouCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76060473044B926EAD12501E /* MacHomeForYouCatalog.swift */; };
 		212511EFE29CDB7FBFCA233B /* PhoneRelayServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 299BA8CA4513E33F5CF2BC7C /* PhoneRelayServer.swift */; };
+		212661526818E09626663521 /* ImmersiveWatercolorTheaterCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA48B50DFFD036E4ED358B6F /* ImmersiveWatercolorTheaterCamera.swift */; };
 		21277BB9EEBB8B2F6071AA1C /* PlayerBackdropSettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96CE75F0A073BB8CD03ED6A1 /* PlayerBackdropSettingsStore.swift */; };
 		213CEEFEFBF23F2DC1BA99E7 /* AudioWordTimingAligner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B27F8775B5B3E7EDB778B8D /* AudioWordTimingAligner.swift */; };
 		2167A3A73C5104A0A313EAB9 /* CatalogServicesCleanupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF75ECCD3120118EAF70726A /* CatalogServicesCleanupTests.swift */; };
@@ -1347,6 +1348,7 @@
 		4E541563B89E37687AF677E5 /* CloudKVSSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40B99E78FCFE74931F1FA0DA /* CloudKVSSyncTests.swift */; };
 		4E63051DEA15276A28B02E21 /* SourceAuthAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = F37A8079061DEBBD86DF7C84 /* SourceAuthAlert.swift */; };
 		4E64E573D19CAC351BD640C6 /* TopShelfShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1F85323CE4A8996744901D /* TopShelfShared.swift */; };
+		4E731EA4FC2D8FF8AD673FD3 /* ImmersiveStageTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83E7A105DE97AA2EB7B8541E /* ImmersiveStageTrack.swift */; };
 		4E764DF63146A066F855527D /* TVSpokenWordProgressSyncControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = C43062B7BE8A0B0DC05D268A /* TVSpokenWordProgressSyncControls.swift */; };
 		4E7C7C7061A236384A34D70C /* LibraryFavoritesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C1C17D74E6EAC6D172793C /* LibraryFavoritesStore.swift */; };
 		4E817F2DD99FC887C1CE0140 /* SongMyCommentsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BF2D4565E01253FC683781F /* SongMyCommentsSection.swift */; };
@@ -1790,6 +1792,7 @@
 		6870FF4190DE849BA2454885 /* NowPlayingSidePaneComments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5292B35DC7E38AFA3392D5D8 /* NowPlayingSidePaneComments.swift */; };
 		68722B04FBBA090974CC6605 /* TVSourceTypeIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0300DF27B723072D3379F9F0 /* TVSourceTypeIcon.swift */; };
 		68729E20834AA2C220D6D5D5 /* TVKaraokeProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55C3EE54E111277DC3491406 /* TVKaraokeProcessor.swift */; };
+		6877FF3BBE66293F1A943F14 /* ImmersiveStageTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83E7A105DE97AA2EB7B8541E /* ImmersiveStageTrack.swift */; };
 		6881A5B6AB6BD503A529442A /* SourceConnectionRouter+PalveniConnect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EB4E3E2213A67CD9492341D /* SourceConnectionRouter+PalveniConnect.swift */; };
 		689568F14B545FEA058C613C /* CloudRequestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B2F1ECD4D2EF5E8F0D9C7EA /* CloudRequestTests.swift */; };
 		68BF67E303C447557D9445ED /* MetadataBackfillEligibilityPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6758F5CDC1F6A1E637EB9AA2 /* MetadataBackfillEligibilityPolicy.swift */; };
@@ -1856,6 +1859,7 @@
 		6BD1C7F83B80EF5C35376167 /* PrimuseApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE13E2DA7798D1EB66AAB221 /* PrimuseApp.swift */; };
 		6BECF79C320B00F891485F33 /* SongCommentService+PalveniConnect.swift in Sources */ = {isa = PBXBuildFile; fileRef = B59C0355EA308A48E45F9772 /* SongCommentService+PalveniConnect.swift */; };
 		6BF03B66629DC7B2EC2F9784 /* SourceManager+AdaptiveRouteRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 121E8A9FDFE4AA4A6942B996 /* SourceManager+AdaptiveRouteRefresh.swift */; };
+		6BF2A01B04E740563D28D0A6 /* ImmersiveStageTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83E7A105DE97AA2EB7B8541E /* ImmersiveStageTrack.swift */; };
 		6BF677AAA883C8509AE8F857 /* AmbientSoundRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 825990CF81EF4A8B59C276CA /* AmbientSoundRules.swift */; };
 		6C02AAE54BA462336400CE7D /* WatchOfflineMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ADFA7021944251BFFBF8042 /* WatchOfflineMedia.swift */; };
 		6C03104D9FB6DC24E389421B /* TVSnapshotRowSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C7AA7CCA81AD3F717DE3423 /* TVSnapshotRowSelection.swift */; };
@@ -2025,6 +2029,7 @@
 		74DE67BEEAC95A373BD53B59 /* ArtistNameConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5BE81CEAC830E3A3AF8EF9B /* ArtistNameConfiguration.swift */; };
 		74E7283ECD391E88F8832FAE /* RemoteDisplayNameLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16D2E2BBA072D54C82D017D /* RemoteDisplayNameLookup.swift */; };
 		74E89B78303995C74AB17177 /* DesktopLyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54D5EDD9A322FF83F0612BEF /* DesktopLyricsView.swift */; };
+		74F6B1F26F4330685013BCB0 /* ImmersiveWatercolorTheaterCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA48B50DFFD036E4ED358B6F /* ImmersiveWatercolorTheaterCamera.swift */; };
 		750D174877C83D4B16EE9546 /* ScrapeReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 391F3BAAC021423CF12BFC5B /* ScrapeReview.swift */; };
 		750E9F37E5140B1D43987936 /* SpokenTranscriptSourcePresentations.swift in Sources */ = {isa = PBXBuildFile; fileRef = B54E4A33620B159934373C2C /* SpokenTranscriptSourcePresentations.swift */; };
 		7514AE9FA845FCDE3CE8AE6E /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56FB421EEBD96C4651F28FD5 /* HomeView.swift */; };
@@ -2583,6 +2588,7 @@
 		94A5111757C71BF07381CEB5 /* LyricLineComments.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFC31403B864F4DEC4CB33AE /* LyricLineComments.swift */; };
 		94AF63404194A33638687EEF /* LyricsTranslationCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8CBD34CDDF944EDE45F0D28 /* LyricsTranslationCache.swift */; };
 		94B2B95DBF69F6EEC6AD7B99 /* LibraryInsightStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C89D1C8746C6AC4E67D9D0FB /* LibraryInsightStore.swift */; };
+		94B8941561660E2F8B2F5066 /* ImmersiveTheaterKeywords.swift in Sources */ = {isa = PBXBuildFile; fileRef = B939A5F05CF7979208642262 /* ImmersiveTheaterKeywords.swift */; };
 		94BE0B791A310003362CC3C5 /* FTPSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0B5BE8B577AB5EBCBCFB9A /* FTPSource.swift */; };
 		94BEF0B6223CD9349AD954D5 /* BaiduPanSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40F5CE9382F37C345E04D5B /* BaiduPanSource.swift */; };
 		94C2D99947F77E2724244218 /* NowPlayingCarousel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80DC61C2A7C6DB1A8B0140FA /* NowPlayingCarousel.swift */; };
@@ -3395,6 +3401,7 @@
 		C3580E1A083319B7197DF3E2 /* ReleaseCategoryCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C4CC7B40C196A4A63681F73 /* ReleaseCategoryCatalog.swift */; };
 		C3598A2D63E55C9D67AFA1EE /* CloudCredentialVariantPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1DEAC2FA3984A7221D3AD6F /* CloudCredentialVariantPolicy.swift */; };
 		C35E205969298CC310AE78E0 /* LyricRomanizationAIExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F80DE6BB7AA236C830B490D /* LyricRomanizationAIExchange.swift */; };
+		C361987995A80A3354D18C25 /* ImmersiveTheaterCast.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44914F7242AEDCFD77E66BBB /* ImmersiveTheaterCast.swift */; };
 		C373999B1DE7122DCB0189D8 /* SpokenWordBookIntroLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86D30648691C5ECB9C4CD0F3 /* SpokenWordBookIntroLoader.swift */; };
 		C3800D29EF8C7320175C18A2 /* LibraryCatalogReader+Siri.swift in Sources */ = {isa = PBXBuildFile; fileRef = 996F36882D3328CD4A82416E /* LibraryCatalogReader+Siri.swift */; };
 		C383F136AEF239A67C4ABF0E /* AppUpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45727C23F384EA4681DAF4F3 /* AppUpdateChecker.swift */; };
@@ -3462,6 +3469,7 @@
 		C6A1D751FF7FAC20FA35A361 /* PlayerBackdropSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA2344D72579219B5A8DDEF4 /* PlayerBackdropSettingsViews.swift */; };
 		C6ACEB8CD58B7801D209940B /* AudioCalibrationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1016950E8276E7A22C84C85 /* AudioCalibrationUITests.swift */; };
 		C6BB35515F63F4079FA2F140 /* AppleMusicLocalFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 967E9A7EEC79BAC67CF1D5A9 /* AppleMusicLocalFiles.swift */; };
+		C6C8B221F08728647CDA2486 /* ImmersiveWatercolorTheaterCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA48B50DFFD036E4ED358B6F /* ImmersiveWatercolorTheaterCamera.swift */; };
 		C6E1B85FEEBD0D4C5E4B9696 /* ScrapeRulesEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE078BA56DE66F194CA4E9B5 /* ScrapeRulesEditor.swift */; };
 		C6E282334931C63D5C91CB7B /* NFSSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = A86E05F2143FF7A15E29948C /* NFSSource.swift */; };
 		C6E6271F1015834112905D64 /* LibraryCatalog+ReleaseCategoryHealth.swift in Sources */ = {isa = PBXBuildFile; fileRef = AECF36E20CC45C0A79E011AC /* LibraryCatalog+ReleaseCategoryHealth.swift */; };
@@ -5525,6 +5533,7 @@
 		443971CF753A492BC97AB2AD /* TVAppleMusicPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVAppleMusicPlayer.swift; sourceTree = "<group>"; };
 		4460B79E2C4604BE1944A5B6 /* DeviceLocalSourcePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceLocalSourcePolicy.swift; sourceTree = "<group>"; };
 		447A893CDF10838438421587 /* PodcastOPML.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodcastOPML.swift; sourceTree = "<group>"; };
+		44914F7242AEDCFD77E66BBB /* ImmersiveTheaterCast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveTheaterCast.swift; sourceTree = "<group>"; };
 		44A4D2E95EFBFC192706112D /* brand-onedrive.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-onedrive.png"; sourceTree = "<group>"; };
 		44ACD55643FD2472C3A84AE8 /* CueTrackLyricsSidecarPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueTrackLyricsSidecarPolicy.swift; sourceTree = "<group>"; };
 		44B4D0FC334BC388026F33AF /* NFSBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NFSBrowserView.swift; sourceTree = "<group>"; };
@@ -6324,6 +6333,7 @@
 		838D89995F5222C6A7F10B75 /* LibraryGroupingReference+ArtistThumbnails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryGroupingReference+ArtistThumbnails.swift"; sourceTree = "<group>"; };
 		83A28375BEE28575E3017D06 /* PlaylistListView+DislikedSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlaylistListView+DislikedSection.swift"; sourceTree = "<group>"; };
 		83D3977C041025C8927CC01D /* ArtworkCardSheen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkCardSheen.swift; sourceTree = "<group>"; };
+		83E7A105DE97AA2EB7B8541E /* ImmersiveStageTrack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveStageTrack.swift; sourceTree = "<group>"; };
 		83ED706EE476BAD28EE3B6AE /* FnMusicAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FnMusicAPI.swift; sourceTree = "<group>"; };
 		83F26AFF21D6618168FD2742 /* AudioQuality.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioQuality.swift; sourceTree = "<group>"; };
 		840AD34D48CDF5B4246D6EE2 /* LibrarySectionLayoutPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySectionLayoutPolicy.swift; sourceTree = "<group>"; };
@@ -6907,6 +6917,7 @@
 		B8C83B7EB80265319A8E20E8 /* FolderTopologyRebuildRegressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderTopologyRebuildRegressionTests.swift; sourceTree = "<group>"; };
 		B8C904021B5B9F304D6FE2B5 /* SiriSongCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiriSongCatalog.swift; sourceTree = "<group>"; };
 		B903FEF98222B2BA1260F2C2 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		B939A5F05CF7979208642262 /* ImmersiveTheaterKeywords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveTheaterKeywords.swift; sourceTree = "<group>"; };
 		B9490E01742D96359C41BF5B /* brand-synology.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-synology.png"; sourceTree = "<group>"; };
 		B9514DFEA4EC9389AD5EF1A9 /* SleepTimerSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepTimerSchedule.swift; sourceTree = "<group>"; };
 		B97C2572E5C52F246992B872 /* OAuthCallbackURLMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OAuthCallbackURLMatcher.swift; sourceTree = "<group>"; };
@@ -7111,6 +7122,7 @@
 		CA179334735B8A7FCFC9F055 /* QnapSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QnapSource.swift; sourceTree = "<group>"; };
 		CA2084DB291BD992588A3131 /* AppIconStylePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIconStylePolicy.swift; sourceTree = "<group>"; };
 		CA3D8782700F6AEAAFDD3AD4 /* LibraryInsight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryInsight.swift; sourceTree = "<group>"; };
+		CA48B50DFFD036E4ED358B6F /* ImmersiveWatercolorTheaterCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveWatercolorTheaterCamera.swift; sourceTree = "<group>"; };
 		CA49529FABBC4EB1E639A25C /* LibraryCatalog+PickerLists.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryCatalog+PickerLists.swift"; sourceTree = "<group>"; };
 		CA62DCC6EC7F3B984417CF09 /* SongRowClickSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongRowClickSelectionTests.swift; sourceTree = "<group>"; };
 		CA6B1DCD6B57A6C2829B3510 /* LyricsDocumentSourcesResolutionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsDocumentSourcesResolutionTests.swift; sourceTree = "<group>"; };
@@ -7942,8 +7954,10 @@
 				F6BD0ED1FCDC6D2AC50D1541 /* ImmersiveLyricRowFillPolicy.swift */,
 				9B5210D9D2E9D1791B220982 /* ImmersivePresentationFallbackPolicy.swift */,
 				9E5472C7F798CEFC28DDC450 /* ImmersiveSyllableCrestPolicy.swift */,
+				44914F7242AEDCFD77E66BBB /* ImmersiveTheaterCast.swift */,
 				194066C329602284F668E0A4 /* ImmersiveTheaterConductor.swift */,
 				EDBD8C7A9E62460AE2C025A6 /* ImmersiveTheaterDirector.swift */,
+				B939A5F05CF7979208642262 /* ImmersiveTheaterKeywords.swift */,
 				FB6A80F578D7318B88F5C38C /* ImmersiveTheaterPerformer.swift */,
 				535ECBDC903127E5A0A93854 /* ImmersiveTypographyFieldPolicy.swift */,
 				BD57B3608A3C940310E4761A /* RealtimeVisualizerFeedPolicy.swift */,
@@ -9015,10 +9029,12 @@
 				41F7B755688E88DE1F78B5BE /* ImmersiveSimulationRenderers.swift */,
 				183552F57FE08FA9E466F722 /* ImmersiveStageRenderers.swift */,
 				471FBD82B7B84A3591677C6D /* ImmersiveStageScenery.swift */,
+				83E7A105DE97AA2EB7B8541E /* ImmersiveStageTrack.swift */,
 				4BD6D04DA8CE429DC75434F6 /* ImmersiveStageView.swift */,
 				45BFBE2A0B4C7D9F44560EF2 /* ImmersiveSyllableCrestText.swift */,
 				E05171EB0923D0E307F59ADB /* ImmersiveWatercolorStoryScene.swift */,
 				A2CE5DD5A7F9176B6154C6EC /* ImmersiveWatercolorTheaterBackdrop.swift */,
+				CA48B50DFFD036E4ED358B6F /* ImmersiveWatercolorTheaterCamera.swift */,
 				1828F4EC770FE3E74D7550ED /* ImmersiveWatercolorTheaterModel.swift */,
 				2928D4088BF6A06377AF7CDF /* ImmersiveWatercolorTheaterPuppets.swift */,
 				95C087F0AA2EC3687D0429C9 /* ImmersiveWatercolorTheaterRenderer.swift */,
@@ -12958,8 +12974,10 @@
 				C7ECF1E8A08939BD58C05850 /* ImmersiveLyricRowFillPolicy.swift in Sources */,
 				A6109D0ED96AC0F469CB5633 /* ImmersivePresentationFallbackPolicy.swift in Sources */,
 				B9808C4B7AAE0E26CA63EF99 /* ImmersiveSyllableCrestPolicy.swift in Sources */,
+				C361987995A80A3354D18C25 /* ImmersiveTheaterCast.swift in Sources */,
 				A292811346AD1DAC7AB91BAE /* ImmersiveTheaterConductor.swift in Sources */,
 				14FF3AF35E8FE743B46B6027 /* ImmersiveTheaterDirector.swift in Sources */,
+				94B8941561660E2F8B2F5066 /* ImmersiveTheaterKeywords.swift in Sources */,
 				15C5F67F3D85CC9CE353755E /* ImmersiveTheaterPerformer.swift in Sources */,
 				9DD1C251FC8F1801CA2EF596 /* ImmersiveTypographyFieldPolicy.swift in Sources */,
 				17D2245D7FB10B4A872CE2B6 /* InfiniCloudAPIClient.swift in Sources */,
@@ -14129,10 +14147,12 @@
 				91C15BEDC343FEE47B28FA1C /* ImmersiveSimulationRenderers.swift in Sources */,
 				A8157A1377D28EC3FCFF2B4C /* ImmersiveStageRenderers.swift in Sources */,
 				1F557C87A502FBCD8DC01038 /* ImmersiveStageScenery.swift in Sources */,
+				4E731EA4FC2D8FF8AD673FD3 /* ImmersiveStageTrack.swift in Sources */,
 				08FBFE2A8180B6A0AEF02D3B /* ImmersiveStageView.swift in Sources */,
 				EFD506E981B502ACB17B3CCA /* ImmersiveSyllableCrestText.swift in Sources */,
 				007E3173FE00238DC17C4ED3 /* ImmersiveWatercolorStoryScene.swift in Sources */,
 				9D543DAF0AC403D308C27B2E /* ImmersiveWatercolorTheaterBackdrop.swift in Sources */,
+				212661526818E09626663521 /* ImmersiveWatercolorTheaterCamera.swift in Sources */,
 				BDF16D4FF5716654DBFA55E7 /* ImmersiveWatercolorTheaterModel.swift in Sources */,
 				A3D62A8F46653AE410F42D8D /* ImmersiveWatercolorTheaterPuppets.swift in Sources */,
 				0BC377ED758FADB6E3681282 /* ImmersiveWatercolorTheaterRenderer.swift in Sources */,
@@ -15027,10 +15047,12 @@
 				E8D45B3968636A591505B46A /* ImmersiveSimulationRenderers.swift in Sources */,
 				DD8A9952CD2D01AC1AF8EE1E /* ImmersiveStageRenderers.swift in Sources */,
 				5013F5DB3AEFE10C17DCC8F1 /* ImmersiveStageScenery.swift in Sources */,
+				6877FF3BBE66293F1A943F14 /* ImmersiveStageTrack.swift in Sources */,
 				851E6702527455803F1ACB6B /* ImmersiveStageView.swift in Sources */,
 				7EE5AFCDF092598C577BEE42 /* ImmersiveSyllableCrestText.swift in Sources */,
 				152F250B8175810AFE8BB4F1 /* ImmersiveWatercolorStoryScene.swift in Sources */,
 				9052859187DD4A13449B24A3 /* ImmersiveWatercolorTheaterBackdrop.swift in Sources */,
+				C6C8B221F08728647CDA2486 /* ImmersiveWatercolorTheaterCamera.swift in Sources */,
 				1ED65878D8ED36EE2D62CFE0 /* ImmersiveWatercolorTheaterModel.swift in Sources */,
 				613CDE59DCEB23F59F54812C /* ImmersiveWatercolorTheaterPuppets.swift in Sources */,
 				979D8AAC7772E5FA78202A49 /* ImmersiveWatercolorTheaterRenderer.swift in Sources */,
@@ -15741,10 +15763,12 @@
 				F1E20C49A09E73777C32ABA0 /* ImmersiveSimulationRenderers.swift in Sources */,
 				901EE55431D807D0968CE546 /* ImmersiveStageRenderers.swift in Sources */,
 				5049BF06A280BC7DC440AF62 /* ImmersiveStageScenery.swift in Sources */,
+				6BF2A01B04E740563D28D0A6 /* ImmersiveStageTrack.swift in Sources */,
 				173ECEA29447C32D1D305203 /* ImmersiveStageView.swift in Sources */,
 				061BB213919F479A0F3099FF /* ImmersiveSyllableCrestText.swift in Sources */,
 				44C0F80FCE466C5B10193D1C /* ImmersiveWatercolorStoryScene.swift in Sources */,
 				B29CA200B693DB5D39B0223B /* ImmersiveWatercolorTheaterBackdrop.swift in Sources */,
+				74F6B1F26F4330685013BCB0 /* ImmersiveWatercolorTheaterCamera.swift in Sources */,
 				1F134FCD9FAEE76EE3A7A04B /* ImmersiveWatercolorTheaterModel.swift in Sources */,
 				331CC99FA743EDD69934249E /* ImmersiveWatercolorTheaterPuppets.swift in Sources */,
 				59A4C3E24B9186FB0A755DC8 /* ImmersiveWatercolorTheaterRenderer.swift in Sources */,

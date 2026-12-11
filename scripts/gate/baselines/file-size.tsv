@@ -109,7 +109,7 @@ Primuse/Views/Mac/Theme/PrimuseTheme.swift	2390
 Primuse/Views/NowPlaying/ImmersiveKineticShaderSource.swift	1378
 Primuse/Views/NowPlaying/ImmersivePlayerView.swift	2159
 Primuse/Views/NowPlaying/ImmersiveStageRenderers.swift	1136
-Primuse/Views/NowPlaying/ImmersiveStageScenery.swift	2274
+Primuse/Views/NowPlaying/ImmersiveStageScenery.swift	2193
 Primuse/Views/NowPlaying/ImmersiveStageView.swift	3098
 Primuse/Views/NowPlaying/ImmersiveWatercolorStoryScene.swift	1480
 Primuse/Views/NowPlaying/KaraokeStageView.swift	2104
@@ -151,7 +151,6 @@ PrimuseKit/Sources/PrimuseKit/AI/AIRemoteProviderConfiguration.swift	1438
 PrimuseKit/Sources/PrimuseKit/Integrations/SiriMediaSearchResolver.swift	1156
 PrimuseKit/Sources/PrimuseKit/Interface/HomeSectionLayout.swift	1004
 PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveKineticDirectionPolicy.swift	1082
-PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveTheaterConductor.swift	1080
 PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveTheaterPerformer.swift	1004
 PrimuseKit/Sources/PrimuseKit/Library/LibraryFolderIndex.swift	2656
 PrimuseKit/Sources/PrimuseKit/Library/SongListSnapshot.swift	1252
