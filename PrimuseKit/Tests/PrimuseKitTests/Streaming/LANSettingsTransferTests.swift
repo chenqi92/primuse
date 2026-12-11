@@ -48,6 +48,20 @@ struct LANSettingsTransferTests {
         #expect(!Policy.allowedValueKeys.contains("primuse.scrobble.settings.v1"))
     }
 
+    @Test("The ambient-sound rules travel to the TV under their own category")
+    func ambientRulesTravel() throws {
+        let rules = AmbientSoundRules(groups: [
+            SmartPlaylistRuleGroup(rules: [SmartPlaylistRule(field: .genre, op: .contains, value: "rain")]),
+        ])
+        let data = try #require(rules.storedData())
+        let bundle = LANSettingsBundle(values: [AmbientSoundRules.storageKey: try value(data)])
+        let sanitized = Policy.sanitized(bundle)
+        #expect(Policy.category(forValueKey: AmbientSoundRules.storageKey) == .ambientRules)
+        #expect(Policy.categories(in: sanitized) == [.ambientRules])
+        let received = try #require(sanitized.values[AmbientSoundRules.storageKey].flatMap(LANSettingsBundle.decodeValue) as? Data)
+        #expect(AmbientSoundRules.decode(received) == rules)
+    }
+
     @Test("Secrets are limited to scraper cookies, lyrics server authorization and AI API keys")
     func secretAllowlist() {
         #expect(Policy.category(forSecretAccount: "scraper.cookie.config.netease") == .scraping)

@@ -191,8 +191,7 @@ extension PlayHistoryStore {
             )
             if identity != .music { return identity }
             if let song = try? library?.song(id: entry.songID) {
-                return space(inputs.kind(songID: song.id, sourceID: song.sourceID,
-                                         filePath: song.filePath, genre: song.genre, serverLibraryID: song.serverLibraryID))
+                return space(inputs.kind(of: song))
             }
             if let kind = inputs.overrides[entry.songID] { return space(kind) }
             let content = recoveredContent[entry.songID] ?? entry.content
@@ -243,8 +242,7 @@ extension PlayHistoryStore {
                 guard wantedTitles.contains(song.title.trimmingCharacters(in: .whitespacesAndNewlines)),
                       let key = key(title: song.title, artist: song.artistName, album: song.albumTitle),
                       wanted.contains(key) else { return true }
-                let kind = space(inputs.kind(songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
-                                             genre: song.genre, serverLibraryID: song.serverLibraryID))
+                let kind = space(inputs.kind(of: song))
                 if let previous = matches[key], previous.kind != kind { ambiguous.insert(key) }
                 matches[key] = Content(kind: kind, filePath: song.filePath, genre: song.genre,
                                        serverLibraryID: song.serverLibraryID, sourceID: song.sourceID)

@@ -115,6 +115,8 @@ public enum LANSettingsCategory: String, CaseIterable, Sendable, Comparable {
     case playerBackdrop
     /// Last.fm / ListenBrainz 的账号。只带账号,开不开上报留给电视自己决定。
     case scrobble
+    /// 「自动归为环境音」的规则(`AmbientSoundRules`)。电视没有编辑器,只按它归类。
+    case ambientRules
 
     private var order: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 
@@ -123,7 +125,7 @@ public enum LANSettingsCategory: String, CaseIterable, Sendable, Comparable {
 
 /// 扫码直传放行哪些设置。规则是「同一个 Apple ID 的 Apple TV 经 iCloud 能收到、电视又用得上的」:
 /// 刮削、歌词 API 服务、评论 API 服务、智能功能(含推荐意图)、艺术家名称规则、沉浸风格、播放页背景(连同
-/// 「我的图片」)。播放设置(电视没有淡入淡出、回放增益、均衡器)、歌词字号、搜索记录、电台订阅
+/// 「我的图片」)、自动归为环境音的规则。播放设置(电视没有淡入淡出、回放增益、均衡器)、歌词字号、搜索记录、电台订阅
 /// 不带;证书信任、同步开关这类按设备做的决定更不能带 —— 电视收到不在表里的键一律丢掉。
 ///
 /// App 层定义的键在这里写成字面值(PrimuseKit 看不到 App 里的类型),发送端在 Debug 构建里
@@ -176,6 +178,7 @@ public enum LANSettingsTransferPolicy {
         playerEffectKey: .playerEffect,
         ImmersiveKineticScenePreference.storageKey: .playerEffect,
         playerBackdropKey: .playerBackdrop,
+        AmbientSoundRules.storageKey: .ambientRules,
     ]
 
     public static var allowedValueKeys: Set<String> { Set(valueCategories.keys) }

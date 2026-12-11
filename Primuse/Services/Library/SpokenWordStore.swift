@@ -55,10 +55,12 @@ final class SpokenWordStore {
     /// 设置里的「单独归类环境音」(`AmbientSoundPreferences`)。本机设置,不跟着修正记录同步;
     /// 关掉时手动归属与目录标签照旧记着,只是分类时一律按音乐算。
     private(set) var separatesAmbient = AmbientSoundPreferences.isEnabled(in: .standard)
+    /// 「自动归为环境音」的规则:单独一个 iCloud 键值(`AmbientSoundRules.storageKey`),只经 `setAmbientRules` 与同步改。
+    var ambientRules = AmbientSoundRules.empty
 
     private let storeURL: URL
     private var saveTask: Task<Void, Never>?
-    private let syncsThroughICloud: Bool
+    let syncsThroughICloud: Bool
     /// 分书用的网盘 / UPnP 目录要不要存到本机、启动时读回(`loadBookItemFolders`)。
     /// 只有手机、Mac 上的 `shared`:电视自己存着同一份目录(`TVStore` 的 folder-*.json),
     /// 测试实例不碰全局的分书目录。
@@ -92,6 +94,7 @@ final class SpokenWordStore {
         load()
         loadTaggedFolderFiles()
         loadBookItemFolders()
+        startAmbientRules()
         if syncsThroughICloud {
             publishSharedClassificationSnapshot()
             CloudKVSSync.shared.registerMerging(key: Self.cloudStorageKey) { [weak self] in
@@ -175,7 +178,7 @@ extension SpokenWordStore {
     }
 
     /// How soon a change should reach the other devices.
-    private enum CloudUrgency: Int, Comparable {
+    enum CloudUrgency: Int, Comparable {
         /// Only a resume position moved: batched, it changes every 15 s.
         case relaxed
         /// Something the listener did on purpose.
@@ -202,13 +205,6 @@ extension SpokenWordStore {
     }
 
     // MARK: - Classification
-
-    func kind(for song: Song) -> ListeningContentKind {
-        classificationSnapshot.kind(
-            songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
-            genre: song.genre, serverLibraryID: song.serverLibraryID
-        )
-    }
 
     /// Played the spoken-word way: a book or one of the listener's podcast files.
     func isSpokenWord(_ song: Song) -> Bool { kind(for: song).isSpokenWordListening }
@@ -239,16 +235,6 @@ extension SpokenWordStore {
         scheduleFolderTagReclassification()
     }
 
-    /// The kind the song falls back to once its own correction is removed:
-    /// folder tags count, so "mark as music" inside a tagged folder must store
-    /// an explicit correction rather than clear one.
-    func inferredKind(for song: Song) -> ListeningContentKind {
-        classificationSnapshot.inferredKind(
-            sourceID: song.sourceID, filePath: song.filePath,
-            genre: song.genre, serverLibraryID: song.serverLibraryID
-        )
-    }
-
     /// Whether this song's kind was set by hand rather than inferred.
     func hasOverride(songID: String) -> Bool { overrides[songID] != nil }
 
@@ -256,7 +242,7 @@ extension SpokenWordStore {
     /// actor and must not reach back into this object.
     var overrideSnapshot: [String: ListeningContentKind] { overrides }
 
-    /// Per-song corrections plus folder tags, for the library's
+    /// Per-song corrections, folder tags and ambient rules, for the library's
     /// classification pass and for the player, which must agree with it.
     /// Also carries the songs that are only in a mirrored playlist, so every
     /// path that splits the library leaves them out of the music lists.
@@ -267,7 +253,8 @@ extension SpokenWordStore {
             collectionOnlySongIDs: CollectionOnlySongStore.shared.songIDs,
             catalogPathSourceIDs: reportedCatalogPathSourceIDs ?? [],
             itemFoldersRevision: SpokenWordBookSourcePaths.itemFoldersRevision,
-            separatesAmbient: separatesAmbient
+            separatesAmbient: separatesAmbient,
+            ambientRules: ambientRules
         )
     }
 
@@ -700,7 +687,7 @@ extension SpokenWordStore {
         }
     }
 
-    private func scheduleFolderTagReclassification() {
+    func scheduleFolderTagReclassification() {
         folderTagRefreshTask?.cancel()
         folderTagRefreshTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(600))
@@ -732,21 +719,6 @@ extension SpokenWordStore {
         // then continues where it was. The sync cap drops them by age.
         guard changed else { return }
         didChange(cloud: .prompt)
-    }
-
-    func move(_ songs: [Song], to kind: ListeningContentKind) {
-        let inputs = classificationSnapshot
-        var corrected: [String] = []
-        var inferred: [String] = []
-        for song in songs {
-            let inferredKind = inputs.inferredKind(
-                sourceID: song.sourceID, filePath: song.filePath,
-                genre: song.genre, serverLibraryID: song.serverLibraryID
-            )
-            if inferredKind == kind { inferred.append(song.id) } else { corrected.append(song.id) }
-        }
-        setKind(kind, forSongIDs: corrected)
-        setKind(nil, forSongIDs: inferred)
     }
 
     // MARK: - Positions
@@ -1078,7 +1050,7 @@ extension SpokenWordStore {
 
     // MARK: - Persistence
 
-    private func didChange(cloud urgency: CloudUrgency?, progressOnly: Bool = false) {
+    func didChange(cloud urgency: CloudUrgency?, progressOnly: Bool = false) {
         revision &+= 1
         if !progressOnly {
             nonProgressRevision &+= 1

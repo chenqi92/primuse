@@ -4295,10 +4295,7 @@ extension MusicLibrary {
                 if musicOnly {
                     guard song.isPlayable,
                           !classification.collectionOnlySongIDs.contains(song.id),
-                          classification.kind(
-                              songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
-                              genre: song.genre, serverLibraryID: song.serverLibraryID
-                          ) == .music else { return nil }
+                          classification.kind(of: song) == .music else { return nil }
                 }
                 return song
             }
@@ -6457,8 +6454,7 @@ extension MusicLibrary {
         let classification = SpokenWordStore.shared.classificationSnapshot
         return rows.filter { id, song in
             song.isPlayable && enabled.contains(song.sourceID) && !classification.collectionOnlySongIDs.contains(id)
-                && classification.kind(songID: id, sourceID: song.sourceID, filePath: song.filePath,
-                                       genre: song.genre, serverLibraryID: song.serverLibraryID) == .music
+                && classification.kind(of: song) == .music
         }
     }
 

@@ -1154,19 +1154,8 @@ private struct LibraryDisplaySettingsView: View {
             LibraryIconSettingsSections()
             #endif
 
-            // 和资料库分类放在一起:关掉后「环境音」这一类整个不存在,里面的声音回到音乐。
-            Section {
-                Toggle(isOn: Binding(
-                    get: { SpokenWordStore.shared.separatesAmbient },
-                    set: { SpokenWordStore.shared.setSeparatesAmbient($0) }
-                )) {
-                    SettingsInfoLabel("ambient_separate_setting_title") {
-                        Text("ambient_separate_setting_description")
-                    }
-                }
-                .settingsAnchor("library.separatesAmbient")
-                .accessibilityIdentifier("library.separatesAmbient")
-            }
+            // 和资料库分类放在一起:关掉后「环境音」这一类整个不存在,里面的声音回到音乐。下面一行是自动归类的规则。
+            AmbientSoundSettingsSection()
 
             Section {
                 ForEach(sectionOrder) { section in

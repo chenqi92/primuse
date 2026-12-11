@@ -787,6 +787,7 @@ private extension LANSettingsCategory {
         case .playerEffect: return PMString("ext.tv.settings.immersive")
         case .playerBackdrop: return String(localized: "player_backdrop_title")
         case .scrobble: return String(localized: "scrobble_title")
+        case .ambientRules: return String(localized: "ambient_rules_title")
         }
     }
 }

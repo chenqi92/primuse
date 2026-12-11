@@ -49,6 +49,10 @@ public struct LibraryGroupingConfiguration: Sendable, Equatable {
             .joined(separator: ",")
         text += "\u{1}\(classification.itemFoldersFingerprint)\u{1}\(classification.separatesAmbient)"
         text += "\u{1}\(classification.folderRules.fingerprint)"
+        // 环境音规则只在生效时(开关开着、规则非空)进指纹:没有规则的指纹与以前逐字相同,升级不整库重建。
+        if classification.separatesAmbient, !classification.ambientRules.isEmpty {
+            text += "\u{1}ambientRules:\(classification.ambientRules.fingerprint)"
+        }
         text += "\u{1}\(genreSeparators.rawValue)\u{1}albumGrouping:v2\u{1}structuredArtists:v1"
         return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
@@ -399,10 +403,7 @@ struct GroupingMaintenance {
         if classification.collectionOnlySongIDs.contains(song.id) {
             return LibraryCatalogContentKind.collectionOnly.rawValue
         }
-        switch classification.kind(
-            songID: song.id, sourceID: song.sourceID, filePath: song.filePath, genre: song.genre,
-            serverLibraryID: song.serverLibraryID, genreVerdicts: &genreVerdicts
-        ) {
+        switch classification.kind(of: song, genreVerdicts: &genreVerdicts) {
         case .music: return LibraryCatalogContentKind.music.rawValue
         case .spokenWord: return LibraryCatalogContentKind.spokenWord.rawValue
         case .podcast: return LibraryCatalogContentKind.podcast.rawValue

@@ -49,6 +49,9 @@ struct AmbientSoundBoard: View {
     @AppStorage(AmbientQuickTimerRow.storageKey) private var quickTimerMinutes = 0
     @State private var playlistSong: Song?
     @State private var catalogSongs: [Song]? // crash-pattern: allow library-array-property bounded visible ambient sounds loaded from catalog
+    /// 超过物化上限、页面上没列出的段数(规则可能一下归进很多首)。
+    @State private var unlistedCount = 0
+    @State private var showsRules = false
 
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 230), spacing: 14)]
 
@@ -85,6 +88,9 @@ struct AmbientSoundBoard: View {
                     }
                 }
             }
+            if !songs.isEmpty {
+                footer
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay {
@@ -92,18 +98,42 @@ struct AmbientSoundBoard: View {
                 ProgressView()
                     .padding(.top, 40)
             } else if songs.isEmpty {
-                ContentUnavailableView(
-                    "listening_space_ambient",
-                    systemImage: ListeningSpace.ambient.systemImage,
-                    description: Text("ambient_empty_hint")
-                )
+                ContentUnavailableView {
+                    Label("listening_space_ambient", systemImage: ListeningSpace.ambient.systemImage)
+                } description: {
+                    Text("ambient_empty_hint")
+                } actions: {
+                    Button("ambient_rules_open_link") { showsRules = true }
+                }
                 .padding(.top, 40)
             }
         }
         .sheet(item: $playlistSong) { song in
             AddToPlaylistSheet(song: song)
         }
+        .sheet(isPresented: $showsRules) {
+            AmbientSoundRulesEditorView()
+        }
         .task(id: catalogKey) { await loadCatalogSongs(catalogKey) }
+    }
+
+    /// 页尾:没列出的段数(可以搜到),和一行去「自动归为环境音」规则的小字链接。
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if unlistedCount > 0 {
+                Text(String(format: String(localized: "ambient_more_not_listed_format"), unlistedCount))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Button {
+                showsRules = true
+            } label: {
+                Label("ambient_rules_title", systemImage: "line.3.horizontal.decrease.circle")
+                    .font(.footnote)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+        }
     }
 
     /// 环境音从目录取(按类别的行号列表,再按行号分批物化,不截断)。读失败或目录不可读时退回内存模型。
@@ -118,9 +148,10 @@ struct AmbientSoundBoard: View {
             guard !Task.isCancelled else { return }
         }
         do {
-            let songs = try await Self.catalogAmbientSongs(reader)
+            let page = try await Self.catalogAmbientPage(reader)
             guard !Task.isCancelled else { return }
-            catalogSongs = songs
+            catalogSongs = page.songs
+            unlistedCount = max(0, page.total - page.songs.count)
         } catch {
             plog("📚 catalog ambient songs failed: \(error)")
             guard !Task.isCancelled else { return }
@@ -128,21 +159,17 @@ struct AmbientSoundBoard: View {
         }
     }
 
-    /// 可见的环境音,库内顺序(同 `ambientSongs`):按类别的行号列表,再按行号分批物化,不截断。
-    static func catalogAmbientSongs(_ reader: LibraryCatalogReader) async throws -> [Song] {
-        try await reader.read { catalog -> [Song] in
+    /// 可见的环境音,库内顺序(同 `ambientSongs`):按类别的行号列表取前 `maxMaterializedRows` 段物化;
+    /// `total` 是全部的段数。规则可能一下归进很多首,页面不整库物化,多出来的在页尾写明、可以搜到。
+    static func catalogAmbientPage(_ reader: LibraryCatalogReader) async throws -> (songs: [Song], total: Int) {
+        try await reader.read { catalog -> (songs: [Song], total: Int) in
             let rowids = try catalog.rowList(LibrarySongScope(kinds: [.ambient])).rowids
-            var songs: [Song] = []
-            songs.reserveCapacity(rowids.count)
-            var start = rowids.startIndex
-            while start < rowids.endIndex {
-                let end = rowids.index(start, offsetBy: LibraryScale.maxMaterializedRows, limitedBy: rowids.endIndex)
-                    ?? rowids.endIndex
-                songs.append(contentsOf: try catalog.songs(rowids: rowids[start..<end]))
-                start = end
-            }
-            return songs
+            return (try catalog.songs(rowids: rowids.prefix(LibraryScale.maxMaterializedRows)), rowids.count)
         }
+    }
+
+    static func catalogAmbientSongs(_ reader: LibraryCatalogReader) async throws -> [Song] {
+        try await catalogAmbientPage(reader).songs
     }
 
     // MARK: 声音卡

@@ -137,10 +137,7 @@ extension MusicLibrary {
     ) -> Bool {
         guard isVisibleOutsideTheModel(song), admittedOutsideTheModel(song) != nil,
               !visibleContentClassification.collectionOnlySongIDs.contains(song.id) else { return false }
-        return visibleContentClassification.kind(
-            songID: song.id, sourceID: song.sourceID, filePath: song.filePath, genre: song.genre,
-            serverLibraryID: song.serverLibraryID, genreVerdicts: &genreVerdicts
-        ) == .podcast
+        return visibleContentClassification.kind(of: song, genreVerdicts: &genreVerdicts) == .podcast
     }
 
     /// 模型不在内存里时「我喜欢」里的本地播客单集:已提交目录的类别列与 `pendingWrites` 在途覆盖层合起来判 ——
@@ -682,10 +679,7 @@ extension MusicLibrary {
             guard !disabled.contains(song.sourceID),
                   !classification.collectionOnlySongIDs.contains(song.id),
                   admittedOutsideTheModel(song) != nil else { return nil }
-            return classification.kind(
-                songID: song.id, sourceID: song.sourceID, filePath: song.filePath,
-                genre: song.genre, serverLibraryID: song.serverLibraryID, genreVerdicts: &genreVerdicts
-            )
+            return classification.kind(of: song, genreVerdicts: &genreVerdicts)
         }
 
         guard upserts.count <= LibraryScale.maxMaterializedRows,

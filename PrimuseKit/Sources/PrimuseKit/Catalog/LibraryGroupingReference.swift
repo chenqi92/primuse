@@ -600,14 +600,7 @@ public enum LibraryGroupingReference {
                     kind = .music
                     collectionOnlySongIDs.insert(song.id)
                 } else {
-                    kind = spokenWordClassification.kind(
-                        songID: song.id,
-                        sourceID: song.sourceID,
-                        filePath: song.filePath,
-                        genre: song.genre,
-                        serverLibraryID: song.serverLibraryID,
-                        genreVerdicts: &spokenWordGenreVerdicts
-                    )
+                    kind = spokenWordClassification.kind(of: song, genreVerdicts: &spokenWordGenreVerdicts)
                 }
                 if kind.isSpokenWordListening { spokenWordSongIDs.insert(song.id) }
                 if kind == .podcast { podcastSongIDs.insert(song.id) }

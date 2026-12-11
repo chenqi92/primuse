@@ -1943,10 +1943,7 @@ extension LocalFileSource: LyricsSidecarTargetResolving {
         let base = try await LyricsSidecarTargetPolicy.resolve(for: song, using: self, request: request)
         guard !base.exists, !song.isCueTrack else { return base }
         let snapshot = SpokenWordStore.currentClassificationSnapshot
-        let isSpoken = snapshot.kind(
-            songID: song.id, sourceID: sourceID, filePath: song.filePath,
-            genre: song.genre, serverLibraryID: song.serverLibraryID
-        ).isSpokenWordListening
+        let isSpoken = snapshot.kind(of: song).isSpokenWordListening
             || SpokenTranscriptImportMatcher.directoryNamesSpokenWord(path: song.filePath, fileNames: [])
         guard isSpoken else { return base }
         let items = try await listFiles(at: base.containerPath)

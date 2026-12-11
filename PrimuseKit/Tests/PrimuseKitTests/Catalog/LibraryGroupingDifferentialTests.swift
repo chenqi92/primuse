@@ -584,6 +584,52 @@ struct LibraryGroupingDifferentialTests {
         try Self.run(seed: seed, steps: Self.stepsPerSeed)
     }
 
+    /// 「自动归为环境音」的规则:另用一组种子,在原有的随机步骤之间插进换规则(换规则走整库重建),
+    /// 每一步后目录与参照实现逐项相同。原有种子的随机序列不受影响。
+    @Test("Ambient rules: incremental grouping and regroups equal the reference after every step",
+          arguments: (UInt64(1)...UInt64(4)).map { $0 &* 104_729 })
+    func ambientRulesRandomized(seed: UInt64) throws {
+        let ruleSets: [AmbientSoundRules] = [
+            .empty,
+            AmbientSoundRules(groups: [SmartPlaylistRuleGroup(rules: [SmartPlaylistRule(field: .title, op: .contains, value: "a")])]),
+            AmbientSoundRules(groups: [SmartPlaylistRuleGroup(rules: [
+                SmartPlaylistRule(field: .genre, op: .contains, value: "o"),
+                SmartPlaylistRule(field: .directory, op: .contains, value: "drive"),
+            ], combinator: .or)]),
+            AmbientSoundRules(
+                groups: [
+                    SmartPlaylistRuleGroup(rules: [SmartPlaylistRule(field: .durationSec, op: .greaterThan, value: "100")]),
+                    SmartPlaylistRuleGroup(rules: [SmartPlaylistRule(field: .artistName, op: .contains, value: "e")], isExcluded: true),
+                ],
+                groupCombinator: .and
+            ),
+        ]
+        var rng = CatalogTestRandom(seed: seed)
+        var model = Model()
+        let temporary = try TemporaryCatalog()
+        try temporary.catalog.setGroupingConfiguration(model.configuration)
+        var serial = 0
+        var ruleChanges = 0
+        for step in 0..<80 {
+            let action: String
+            if step > 0, rng.chance(15) {
+                model.configuration.classification.ambientRules = rng.pick(ruleSets)
+                try temporary.catalog.setGroupingConfiguration(model.configuration)
+                ruleChanges += 1
+                action = "ambient rules"
+            } else {
+                action = try Self.randomStep(&rng, model: &model, catalog: temporary.catalog, serial: &serial)
+            }
+            let expected = Self.referenceSnapshot(model)
+            let actual = try Self.catalogSnapshot(temporary.catalog)
+            if actual != expected {
+                Issue.record("ambient seed \(seed) step \(step) after \(action):\n\(Self.describeDifference(actual, expected))")
+                return
+            }
+        }
+        #expect(ruleChanges > 0)
+    }
+
     /// RC-a:从 v3 升上来的目录(发行类别两列是空的、记着「待补算」)。补齐之前问发行类别的查询都答 nil(界面照旧用
     /// 内存模型);后台补算可以停在任意两批之间、下次接着补,补的途中照常写进来的歌连同发行类别一起写;补完与参照
     /// 实现逐项相同。整库重建做完也算补齐。

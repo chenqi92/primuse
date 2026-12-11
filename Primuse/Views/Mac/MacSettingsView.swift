@@ -8434,16 +8434,7 @@ private struct MacSTThemeView: View {
                 }
                 .settingsAnchor("library.flatBrowse")
                 MacSongListSettingsRows()
-                MacSTRow(
-                    String(localized: "ambient_separate_setting_title"),
-                    help: String(localized: "ambient_separate_setting_description")
-                ) {
-                    MacSTToggle(isOn: Binding(
-                        snapshot: SpokenWordStore.shared.separatesAmbient,
-                        set: { SpokenWordStore.shared.setSeparatesAmbient($0) }
-                    ))
-                }
-                .settingsAnchor("library.separatesAmbient")
+                MacAmbientSoundSettingsRows()
             }
 
             MacLibraryBackupGroup()
