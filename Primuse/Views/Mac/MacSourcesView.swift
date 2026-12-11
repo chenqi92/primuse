@@ -357,7 +357,7 @@ struct MacSourcesView: View {
         }
         if source.type == .synologyAudioStation
             || (CloudReauthorizationPolicy.supportsManualReauthorization(for: source.type) && !source.scannedDirectories.isEmpty) { return "audio_station_sign_in" }
-        return source.type.usesExternalFilePicker ? "gdrive_choose_files" : "connect_select_dirs"
+        return source.usesExternalFilePicker ? "gdrive_choose_files" : "connect_select_dirs"
     }
 
     private func openAppleMusicPrivacySettings() {
@@ -535,8 +535,8 @@ struct MacSourcesView: View {
             if source.type.continuesToDirectorySelectionAfterCreation {
                 Button { connectingRequest = SourceConnectionSheetRequest(source: source) } label: {
                     Label(
-                        source.type.usesExternalFilePicker ? "gdrive_choose_files" : "manage_dirs",
-                        systemImage: source.type.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.gear"
+                        source.usesExternalFilePicker ? "gdrive_choose_files" : "manage_dirs",
+                        systemImage: source.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.gear"
                     )
                 }
             }
@@ -840,14 +840,14 @@ struct MacSourcesView: View {
                 pill("settings_title", systemImage: "slider.horizontal.3") { editingSource = source }
             } else if dirs.isEmpty {
                 pill(
-                    source.type.usesExternalFilePicker ? "gdrive_choose_files" : "connect_select_dirs",
-                    systemImage: source.type.usesExternalFilePicker ? "doc.badge.plus" : "link",
+                    source.usesExternalFilePicker ? "gdrive_choose_files" : "connect_select_dirs",
+                    systemImage: source.usesExternalFilePicker ? "doc.badge.plus" : "link",
                     tint: theme.uiAccentColor
                 ) { connectingRequest = SourceConnectionSheetRequest(source: source) }
                 pill("settings_title", systemImage: "slider.horizontal.3") { editingSource = source }
             } else {
                 scanPill(source, scanning: scanning)
-                if source.type.usesExternalFilePicker {
+                if source.usesExternalFilePicker {
                     pill("gdrive_choose_files", systemImage: "doc.badge.plus") { connectingRequest = SourceConnectionSheetRequest(source: source) }
                 }
                 pill("settings_title", systemImage: "slider.horizontal.3") { editingSource = source }

@@ -8692,3 +8692,28 @@
 "openlist_folder_password_title" = "Folder Password";
 "openlist_folder_password_message %@" = "“%@” is password-protected. The password is saved on this device so you won’t be asked again.";
 "openlist_folder_password_required" = "This folder is password-protected. Enter its password when choosing folders to read it.";
+
+/* Google Drive with your own Google Cloud credentials (#585) */
+"gdrive_personal_entry" = "Use Your Own Google Cloud Credentials (Advanced)";
+"gdrive_personal_title" = "Your Own Google Cloud Credentials";
+"gdrive_personal_intro" = "The standard connection only lets you pick individual files in Google’s picker. Connect with an OAuth client from your own Google Cloud project instead and you can choose whole music folders like on other cloud drives, with subfolders scanned and no limit on the number of files. The authorization belongs to your own app and only your account uses it.";
+"gdrive_personal_step_project" = "Open the Google Cloud console, create a project, and enable the Google Drive API under APIs & Services › Library.";
+"gdrive_personal_step_branding" = "Open Google Auth Platform and set up the app: enter an app name and your email, and choose External as the audience (a Google Workspace account can choose Internal).";
+"gdrive_personal_step_publish" = "Under Audience, publish the app so it is In production. If it stays in Testing, you have to sign in again every 7 days. When signing in you will see “Google hasn’t verified this app” — it is your own project, so tap Advanced and continue.";
+"gdrive_personal_step_client_format" = "Under Clients, create an OAuth client ID with the application type iOS and the bundle ID %@.";
+"gdrive_personal_step_paste" = "Copy the client ID (it ends in .apps.googleusercontent.com) and paste it below.";
+"gdrive_personal_client_id" = "Client ID";
+"gdrive_personal_invalid_client_id" = "This is not a Google OAuth client ID. It should end in .apps.googleusercontent.com.";
+"gdrive_personal_connect" = "Sign In and Choose Folders";
+"gdrive_personal_other_devices" = "Once connected, this source syncs to your other devices on the same Apple Account like your other sources, and works on Apple TV too. iPhone and iPad sign in with an iOS client; the Mac signs in with a Desktop app client. You can create both in the same project and sign in again on any of them.";
+"gdrive_personal_switch_to_standard" = "Switch Back to the Standard Connection (Choose Files)";
+"gdrive_personal_scope_missing" = "Google Drive access wasn’t granted. Sign in again and allow Primuse to access your Google Drive files.";
+"gdrive_personal_disclosure" = "This source is connected with your own Google Cloud client and only scans the folders you choose.";
+"gdrive_personal_step_client_desktop" = "Under Clients, create an OAuth client ID with the application type Desktop app.";
+"gdrive_personal_step_paste_desktop" = "Copy the client ID and client secret and paste them below. Primuse opens the Google sign-in page in your default browser; come back here when you’re done.";
+"gdrive_personal_client_secret" = "Client Secret";
+"gdrive_personal_allow_writing" = "Allow Writing Lyrics and Artwork Back";
+"gdrive_personal_allow_writing_footer" = "When on, Primuse asks to see and edit your Google Drive files, so lyrics, artwork and tags can be written back to the files like on other cloud drives. When off, it asks for read-only access and keeps these on this device.";
+"gdrive_personal_tv_using_format" = "Signing in with your own Google Cloud client: %@";
+"gdrive_personal_tv_change" = "Change";
+"oauth_loopback_done" = "Signed in. You can close this page and return to Primuse.";

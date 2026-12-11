@@ -8834,3 +8834,28 @@
 "openlist_folder_password_title" = "Contraseña de la carpeta";
 "openlist_folder_password_message %@" = "“%@” está protegida con contraseña. Se guardará en este dispositivo para no volver a pedírtela.";
 "openlist_folder_password_required" = "Esta carpeta está protegida con contraseña. Ingrésala al elegir carpetas para poder leerla.";
+
+/* Google Drive with your own Google Cloud credentials (#585) */
+"gdrive_personal_entry" = "Usar tus propias credenciales de Google Cloud (avanzado)";
+"gdrive_personal_title" = "Tus propias credenciales de Google Cloud";
+"gdrive_personal_intro" = "Con la conexión estándar solo puedes elegir archivos uno por uno en el selector de Google. Si te conectas con un cliente OAuth de tu propio proyecto de Google Cloud, puedes elegir carpetas de música completas como en otras nubes, las subcarpetas también se escanean y no hay límite de archivos. La autorización pertenece a tu propia app y solo la usa tu cuenta.";
+"gdrive_personal_step_project" = "Abre la consola de Google Cloud, crea un proyecto y activa la API de Google Drive en “APIs y servicios › Biblioteca”.";
+"gdrive_personal_step_branding" = "Abre Google Auth Platform y configura la app: escribe un nombre para la app y tu correo, y elige “Externo” como público (con una cuenta de Google Workspace también puedes elegir “Interno”).";
+"gdrive_personal_step_publish" = "En “Público”, publica la app para que quede “En producción”. Si se queda en “Prueba”, tendrás que volver a iniciar sesión cada 7 días. Al iniciar sesión verás “Google no verificó esta app”; es tu propio proyecto, así que toca “Avanzado” y continúa.";
+"gdrive_personal_step_client_format" = "En “Clientes”, crea un ID de cliente de OAuth con el tipo de aplicación “iOS” y el ID de paquete %@.";
+"gdrive_personal_step_paste" = "Copia el ID de cliente (termina en .apps.googleusercontent.com) y pégalo abajo.";
+"gdrive_personal_client_id" = "ID de cliente";
+"gdrive_personal_invalid_client_id" = "Esto no es un ID de cliente de OAuth de Google. Debe terminar en .apps.googleusercontent.com.";
+"gdrive_personal_connect" = "Iniciar sesión y elegir carpetas";
+"gdrive_personal_other_devices" = "Una vez conectada, esta fuente se sincroniza, como tus otras fuentes, con tus otros dispositivos de la misma cuenta de Apple, y también funciona en el Apple TV. El iPhone y el iPad inician sesión con un cliente de tipo “iOS” y la Mac con uno de tipo “App de escritorio”. Puedes crear ambos en el mismo proyecto y volver a iniciar sesión en cualquiera.";
+"gdrive_personal_switch_to_standard" = "Volver a la conexión estándar (elegir archivos)";
+"gdrive_personal_scope_missing" = "No se concedió acceso a Google Drive. Vuelve a iniciar sesión y permite que Primuse acceda a tus archivos de Google Drive.";
+"gdrive_personal_disclosure" = "Esta fuente está conectada con tu propio cliente de Google Cloud y solo escanea las carpetas que elijas.";
+"gdrive_personal_step_client_desktop" = "En “Clientes”, crea un ID de cliente de OAuth con el tipo de aplicación “App de escritorio”.";
+"gdrive_personal_step_paste_desktop" = "Copia el ID de cliente y el secreto del cliente y pégalos abajo. Primuse abre la página de inicio de sesión de Google en tu navegador predeterminado; al terminar, regresa aquí.";
+"gdrive_personal_client_secret" = "Secreto del cliente";
+"gdrive_personal_allow_writing" = "Permitir escribir letras y portadas de vuelta";
+"gdrive_personal_allow_writing_footer" = "Si está activado, Primuse pide permiso para ver y editar tus archivos de Google Drive, así las letras, portadas y etiquetas se pueden escribir de vuelta en los archivos como en otras nubes. Si está desactivado, solo pide acceso de lectura y guarda esto en este dispositivo.";
+"gdrive_personal_tv_using_format" = "Se iniciará sesión con tu propio cliente de Google Cloud: %@";
+"gdrive_personal_tv_change" = "Cambiar";
+"oauth_loopback_done" = "Sesión iniciada. Puedes cerrar esta página y volver a Primuse.";

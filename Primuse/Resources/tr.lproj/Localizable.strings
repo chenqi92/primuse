@@ -8834,3 +8834,28 @@
 "openlist_folder_password_title" = "Klasör Parolası";
 "openlist_folder_password_message %@" = "“%@” parola korumalı. Parola bu cihaza kaydedilir ve bir daha sorulmaz.";
 "openlist_folder_password_required" = "Bu klasör parola korumalı. Okumak için klasör seçerken parolasını girin.";
+
+/* Google Drive with your own Google Cloud credentials (#585) */
+"gdrive_personal_entry" = "Kendi Google Cloud kimlik bilgilerinizi kullanın (gelişmiş)";
+"gdrive_personal_title" = "Kendi Google Cloud kimlik bilgileriniz";
+"gdrive_personal_intro" = "Standart bağlantıda Google seçicisinde dosyaları yalnızca tek tek seçebilirsiniz. Bunun yerine kendi Google Cloud projenizdeki bir OAuth istemcisiyle bağlanırsanız diğer bulut sürücülerde olduğu gibi müzik klasörlerinin tamamını seçebilir, alt klasörleri de taratabilir ve dosya sayısı sınırına takılmazsınız. Yetkilendirme kendi uygulamanıza aittir ve yalnızca sizin hesabınız kullanır.";
+"gdrive_personal_step_project" = "Google Cloud konsolunu açın, bir proje oluşturun ve “API'ler ve Hizmetler › Kitaplık” bölümünden Google Drive API'yi etkinleştirin.";
+"gdrive_personal_step_branding" = "Google Auth Platform'u açıp uygulamayı ayarlayın: bir uygulama adı ve e-posta adresinizi girin, hedef kitle olarak “Harici”yi seçin (Google Workspace hesapları “Dahili”yi de seçebilir).";
+"gdrive_personal_step_publish" = "“Hedef kitle” bölümünde uygulamayı yayınlayıp “Üretimde” durumuna getirin. “Test” durumunda kalırsa her 7 günde bir yeniden oturum açmanız gerekir. Oturum açarken “Google bu uygulamayı doğrulamadı” uyarısını görürsünüz; bu sizin kendi projeniz, “Gelişmiş”e dokunup devam edin.";
+"gdrive_personal_step_client_format" = "“İstemciler” bölümünde uygulama türü “iOS”, paket kimliği %@ olan bir OAuth istemci kimliği oluşturun.";
+"gdrive_personal_step_paste" = "İstemci kimliğini (.apps.googleusercontent.com ile biter) kopyalayıp aşağıya yapıştırın.";
+"gdrive_personal_client_id" = "İstemci kimliği";
+"gdrive_personal_invalid_client_id" = "Bu bir Google OAuth istemci kimliği değil. .apps.googleusercontent.com ile bitmesi gerekir.";
+"gdrive_personal_connect" = "Oturum aç ve klasör seç";
+"gdrive_personal_other_devices" = "Bağlandıktan sonra bu kaynak, diğer kaynaklarınız gibi aynı Apple Hesabı'ndaki diğer cihazlarınızla eşzamanlanır ve Apple TV'de de çalışır. iPhone ve iPad “iOS” türünde, Mac ise “Masaüstü uygulaması” türünde bir istemciyle oturum açar. İkisini de aynı projede oluşturabilir ve herhangi bir cihazda yeniden oturum açabilirsiniz.";
+"gdrive_personal_switch_to_standard" = "Standart bağlantıya geri dön (dosya seç)";
+"gdrive_personal_scope_missing" = "Google Drive erişimine izin verilmedi. Yeniden oturum açın ve Primuse'un Google Drive dosyalarınıza erişmesine izin verin.";
+"gdrive_personal_disclosure" = "Bu kaynak kendi Google Cloud istemcinizle bağlı ve yalnızca seçtiğiniz klasörleri tarar.";
+"gdrive_personal_step_client_desktop" = "“İstemciler” bölümünde uygulama türü “Masaüstü uygulaması” olan bir OAuth istemci kimliği oluşturun.";
+"gdrive_personal_step_paste_desktop" = "İstemci kimliğini ve istemci gizli anahtarını kopyalayıp aşağıya yapıştırın. Primuse, Google oturum açma sayfasını varsayılan tarayıcınızda açar; bitince buraya dönün.";
+"gdrive_personal_client_secret" = "İstemci gizli anahtarı";
+"gdrive_personal_allow_writing" = "Şarkı sözlerini ve kapakları geri yazmaya izin ver";
+"gdrive_personal_allow_writing_footer" = "Açıkken Primuse, Google Drive dosyalarınızı görme ve düzenleme izni ister; böylece şarkı sözleri, kapaklar ve etiketler diğer bulut sürücülerde olduğu gibi dosyalara geri yazılabilir. Kapalıyken yalnızca okuma izni ister ve bunlar bu cihazda kalır.";
+"gdrive_personal_tv_using_format" = "Kendi Google Cloud istemcinizle oturum açılacak: %@";
+"gdrive_personal_tv_change" = "Değiştir";
+"oauth_loopback_done" = "Oturum açıldı. Bu sayfayı kapatıp Primuse'a dönebilirsiniz.";

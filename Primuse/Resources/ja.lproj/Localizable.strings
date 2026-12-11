@@ -8929,3 +8929,28 @@
 "openlist_folder_password_title" = "フォルダのパスワード";
 "openlist_folder_password_message %@" = "「%@」はパスワードで保護されています。パスワードはこのデバイスに保存され、次回からは尋ねられません。";
 "openlist_folder_password_required" = "このフォルダはパスワードで保護されています。フォルダを選ぶ画面でパスワードを入力すると読み込めます。";
+
+/* Google Drive with your own Google Cloud credentials (#585) */
+"gdrive_personal_entry" = "自分の Google Cloud 認証情報を使う（上級）";
+"gdrive_personal_title" = "自分の Google Cloud 認証情報";
+"gdrive_personal_intro" = "標準の接続では、Google のピッカーでファイルを 1 つずつ選ぶことしかできません。自分の Google Cloud プロジェクトの OAuth クライアントで接続すると、ほかのクラウドドライブと同じように音楽フォルダごと選べて、サブフォルダもスキャンされ、ファイル数の上限もありません。認可はあなた自身のアプリに属し、あなたのアカウントだけが使います。";
+"gdrive_personal_step_project" = "Google Cloud コンソールを開いてプロジェクトを作成し、「API とサービス › ライブラリ」で Google Drive API を有効にします。";
+"gdrive_personal_step_branding" = "Google Auth Platform を開いてアプリを設定します。アプリ名とメールアドレスを入力し、対象は「外部」を選びます（Google Workspace のアカウントなら「内部」も選べます）。";
+"gdrive_personal_step_publish" = "「対象」でアプリを公開し、「本番環境」にします。「テスト」のままだと 7 日ごとにサインインし直す必要があります。サインイン時に「このアプリは Google で確認されていません」と表示されますが、自分のプロジェクトなので「詳細」から続行してください。";
+"gdrive_personal_step_client_format" = "「クライアント」で OAuth クライアント ID を作成します。アプリケーションの種類は「iOS」、バンドル ID は %@ を入力します。";
+"gdrive_personal_step_paste" = "クライアント ID（.apps.googleusercontent.com で終わる文字列）をコピーして、下に貼り付けます。";
+"gdrive_personal_client_id" = "クライアント ID";
+"gdrive_personal_invalid_client_id" = "Google の OAuth クライアント ID ではありません。末尾は .apps.googleusercontent.com になるはずです。";
+"gdrive_personal_connect" = "サインインしてフォルダを選択";
+"gdrive_personal_other_devices" = "接続後、このソースはほかのソースと同じように、同じ Apple アカウントのほかのデバイスに同期され、Apple TV でも使えます。iPhone と iPad は「iOS」タイプのクライアント、Mac は「デスクトップ アプリ」タイプのクライアントでサインインします。どちらも同じプロジェクトに作成でき、どのデバイスでもサインインし直せます。";
+"gdrive_personal_switch_to_standard" = "標準の接続に戻す（ファイルを選択）";
+"gdrive_personal_scope_missing" = "Google Drive へのアクセスが許可されませんでした。もう一度サインインし、Primuse が Google Drive のファイルにアクセスできるよう許可してください。";
+"gdrive_personal_disclosure" = "このソースは自分の Google Cloud クライアントで接続されており、選んだフォルダだけをスキャンします。";
+"gdrive_personal_step_client_desktop" = "「クライアント」で OAuth クライアント ID を作成します。アプリケーションの種類は「デスクトップ アプリ」を選びます。";
+"gdrive_personal_step_paste_desktop" = "クライアント ID とクライアント シークレットをコピーして、下に貼り付けます。Primuse がデフォルトのブラウザで Google のサインインページを開くので、サインインが終わったらここに戻ってください。";
+"gdrive_personal_client_secret" = "クライアント シークレット";
+"gdrive_personal_allow_writing" = "歌詞とカバーの書き戻しを許可";
+"gdrive_personal_allow_writing_footer" = "オンにすると Google Drive のファイルの表示と編集の許可を求め、歌詞、カバー、タグをほかのクラウドドライブと同じようにファイルへ書き戻せます。オフにすると読み取り専用のアクセスだけを求め、これらはこのデバイスに保存します。";
+"gdrive_personal_tv_using_format" = "自分の Google Cloud クライアントでサインインします：%@";
+"gdrive_personal_tv_change" = "変更";
+"oauth_loopback_done" = "サインインしました。このページを閉じて Primuse に戻ってください。";

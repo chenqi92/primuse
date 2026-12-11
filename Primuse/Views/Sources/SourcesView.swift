@@ -1177,7 +1177,7 @@ struct SourcesContentView: View {
                 )
             } else {
                 if SourceFileBrowserPolicy.browsesFiles(source.type),
-                   !source.type.usesExternalFilePicker {
+                   !source.usesExternalFilePicker {
                     SourceMetricTile(
                         value: sourceCardDirectoryCount(dirs, wholeSource: source.type.scansEntireLibrary),
                         label: String(localized: "source_card_metric_folders"),
@@ -1425,7 +1425,7 @@ struct SourcesContentView: View {
         if SourceFileBrowserPolicy.browsesFiles(source.type),
            !source.type.scansEntireLibrary,
            dirs.isEmpty {
-            return String(localized: source.type.usesExternalFilePicker ? "gdrive_status_no_files" : "source_card_status_no_directories")
+            return String(localized: source.usesExternalFilePicker ? "gdrive_status_no_files" : "source_card_status_no_directories")
         }
         guard let lastScannedAt = source.lastScannedAt else {
             return String(localized: "source_card_status_never_scanned")
@@ -1485,8 +1485,8 @@ struct SourcesContentView: View {
                   !source.type.scansEntireLibrary,
                   dirs.isEmpty {
             sourceFooterButton(
-                source.type.usesExternalFilePicker ? "gdrive_choose_files" : "source_files_choose_directories",
-                systemImage: source.type.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.plus",
+                source.usesExternalFilePicker ? "gdrive_choose_files" : "source_files_choose_directories",
+                systemImage: source.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.plus",
                 prominence: .accent
             ) {
                 openForDirectorySelection(source)
@@ -1577,8 +1577,8 @@ struct SourcesContentView: View {
             if !isSystemSource, !source.type.scansEntireLibrary, SourceFileBrowserPolicy.browsesFiles(source.type) {
                 Button { openForDirectorySelection(source) } label: {
                     Label(
-                        source.type.usesExternalFilePicker ? "gdrive_choose_files" : "manage_dirs",
-                        systemImage: source.type.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.gear"
+                        source.usesExternalFilePicker ? "gdrive_choose_files" : "manage_dirs",
+                        systemImage: source.usesExternalFilePicker ? "doc.badge.plus" : "folder.badge.gear"
                     )
                 }
             }

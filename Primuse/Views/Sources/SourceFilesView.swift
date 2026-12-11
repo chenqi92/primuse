@@ -160,11 +160,11 @@ struct SourceFolderPage: View {
     }
 
     /// 有选目录这一步的源,扫描目录直接在文件页里勾,不再弹选目录页。
-    /// Google Drive 改用外部文件选择器授权单个文件,不走站内目录勾选。
+    /// Google Drive 标准接入用外部文件选择器授权单个文件,不走站内目录勾选;用自己的凭据连接的照常勾目录。
     static func canEditScope(_ source: MusicSource) -> Bool {
         source.type.continuesToDirectorySelectionAfterCreation
             && !source.type.scansEntireLibrary
-            && !source.type.usesExternalFilePicker
+            && !source.usesExternalFilePicker
     }
 
     private var isEditingScope: Bool {
@@ -204,7 +204,7 @@ struct SourceFolderPage: View {
                         scope: scope,
                         songCount: countsFolders ? model.folderCount(location.path) : nil,
                         isRoot: location.isRoot,
-                        usesExternalFilePicker: current.type.usesExternalFilePicker,
+                        usesExternalFilePicker: current.usesExternalFilePicker,
                         canScanHere: ScanService.supportsFolderRescan(current) && current.isEnabled,
                         onScanHere: { scanHere(location, mode: $0) },
                         onManage: manageDirectories
@@ -342,9 +342,9 @@ struct SourceFolderPage: View {
                     VStack(spacing: 12) {
                         Text(listing.otherFileCount > 0
                              ? String(format: String(localized: "source_files_other_files_format"), listing.otherFileCount)
-                             : String(localized: current.type.usesExternalFilePicker ? "gdrive_status_no_files" : "source_files_empty"))
+                             : String(localized: current.usesExternalFilePicker ? "gdrive_status_no_files" : "source_files_empty"))
                             .foregroundStyle(.secondary)
-                        if current.type.usesExternalFilePicker, location.isRoot {
+                        if current.usesExternalFilePicker, location.isRoot {
                             Button(action: manageDirectories) {
                                 Label("gdrive_choose_files", systemImage: "doc.badge.plus")
                                     .font(.subheadline.weight(.semibold))
@@ -492,7 +492,7 @@ struct SourceFolderPage: View {
                         }
                     }
                     Section {
-                        if current.type.usesExternalFilePicker {
+                        if current.usesExternalFilePicker {
                             Button(action: manageDirectories) {
                                 Label("gdrive_choose_files", systemImage: "doc.badge.plus")
                             }

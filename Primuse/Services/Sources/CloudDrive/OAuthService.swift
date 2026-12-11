@@ -36,6 +36,23 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
         config: CloudOAuthConfig,
         loginIntent: CloudOAuthLoginIntent = .standard
     ) async throws -> CloudTokenManager.Tokens {
+        try await authorize(config: config, loginIntent: loginIntent) { url, prefersEphemeralSession in
+            try await self.presentAuthSession(
+                url: url,
+                callbackScheme: config.callbackURLScheme,
+                registeredRedirectURI: config.redirectURI,
+                prefersEphemeralSession: prefersEphemeralSession
+            )
+        }
+    }
+
+    /// 同上,打开授权页、等回跳那一步由调用方给:传入授权页地址和要不要用无痕会话,返回回跳地址。
+    /// Mac 上用自己的桌面应用客户端登录 Google 时(`authorizeViaLoopback`)回跳到本机回环端口。
+    func authorize(
+        config: CloudOAuthConfig,
+        loginIntent: CloudOAuthLoginIntent,
+        presentingWith present: (URL, Bool) async throws -> URL
+    ) async throws -> CloudTokenManager.Tokens {
         // 隐式授权没有授权码可换,PKCE 无从谈起。
         let pkce = config.usesPKCE && config.grant == .authorizationCode ? PKCEChallenge() : nil
 
@@ -54,12 +71,9 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
         plog("☁️ OAuth authorize host=\(authURL.host ?? "?") path=\(authURL.path)")
 
         // 2. Present system browser
-        let callbackURL = try await presentAuthSession(
-            url: authURL,
-            callbackScheme: config.callbackURLScheme,
-            registeredRedirectURI: config.redirectURI,
-            prefersEphemeralSession: CloudOAuthAccountSelectionPolicy
-                .prefersEphemeralSession(for: loginIntent)
+        let callbackURL = try await present(
+            authURL,
+            CloudOAuthAccountSelectionPolicy.prefersEphemeralSession(for: loginIntent)
         )
 
         if config.grant == .implicit {
@@ -69,7 +83,7 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
         // 3. Extract authorization code from callback (校验 state 一致后才接受)
         let code = try extractCode(from: callbackURL, expectedState: state, config: config)
         var pickedFileIDs: [String] = []
-        if config.provider == .googleDrive {
+        if config.usesGoogleFilePicker {
             // 选择器回来没带文件就停在这里,连授权码都不换:令牌、目录、扫描一样都不动。
             switch GoogleDrivePickerPolicy.callbackSelection(from: callbackURL) {
             case .nothingChosen:
@@ -150,7 +164,8 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
         queryItems = CloudOAuthAccountSelectionPolicy.applyingAuthorizationParameters(
             to: queryItems,
             provider: config.provider,
-            intent: loginIntent
+            intent: loginIntent,
+            usesGoogleFilePicker: config.usesGoogleFilePicker
         )
 
         components.queryItems = queryItems

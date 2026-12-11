@@ -14,12 +14,18 @@ public struct LANCloudAuthorizationLink: Sendable, Equatable {
     /// 走这条路登录的云盘。其余云盘在电视上用各自的扫码 / 设备码通道。
     public static let supportedProviders: Set<MusicSourceType> = [.googleDrive]
 
+    /// 二维码里带上的用户自己的 Google OAuth 客户端 ID(#585,参数 `gcid`):电视上的这个源用自己的凭据连接时,
+    /// 手机直接用它登录,不用再填。客户端 ID 不是机密;旧版手机不认这个参数,照常走标准方式。
+    static let personalClientIDQueryName = "gcid"
+
     public var endpoint: LANPairLink
     public var provider: MusicSourceType
+    public var personalClientID: String?
 
-    public init(endpoint: LANPairLink, provider: MusicSourceType) {
+    public init(endpoint: LANPairLink, provider: MusicSourceType, personalClientID: String? = nil) {
         self.endpoint = endpoint
         self.provider = provider
+        self.personalClientID = personalClientID.flatMap(GoogleDrivePersonalClientPolicy.normalizedClientID)
     }
 
     /// 从扫码得到的 `primuse://tv-cloud-auth?...` 解析。确认码必须随码给出:手机要把它
@@ -33,10 +39,14 @@ public struct LANCloudAuthorizationLink: Sendable, Equatable {
               let code = items.first(where: { $0.name == "code" })?.value,
               code.filter(\.isNumber).count == 6 else { return nil }
         components.host = "pair"
-        components.queryItems = items.filter { $0.name != "provider" && $0.name != "v" }
+        components.queryItems = items.filter {
+            $0.name != "provider" && $0.name != "v" && $0.name != Self.personalClientIDQueryName
+        }
         guard let pairURL = components.url, let endpoint = LANPairLink(url: pairURL) else { return nil }
         self.endpoint = endpoint
         self.provider = provider
+        self.personalClientID = items.first(where: { $0.name == Self.personalClientIDQueryName })?.value
+            .flatMap(GoogleDrivePersonalClientPolicy.normalizedClientID)
     }
 
     /// 编码进电视二维码的字符串。
@@ -46,6 +56,7 @@ public struct LANCloudAuthorizationLink: Sendable, Equatable {
         components.host = Self.urlHost
         components.queryItems = (components.queryItems ?? []).filter { $0.name != "v" }
             + [URLQueryItem(name: "provider", value: provider.rawValue)]
+            + (personalClientID.map { [URLQueryItem(name: Self.personalClientIDQueryName, value: $0)] } ?? [])
         return components.url?.absoluteString ?? fallback
     }
 

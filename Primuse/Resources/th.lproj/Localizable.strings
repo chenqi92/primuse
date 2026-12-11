@@ -8834,3 +8834,28 @@
 "openlist_folder_password_title" = "รหัสผ่านโฟลเดอร์";
 "openlist_folder_password_message %@" = "“%@” ตั้งรหัสผ่านไว้ รหัสผ่านจะบันทึกไว้ในอุปกรณ์นี้และจะไม่ถามอีก";
 "openlist_folder_password_required" = "โฟลเดอร์นี้ตั้งรหัสผ่านไว้ ป้อนรหัสผ่านตอนเลือกโฟลเดอร์จึงจะอ่านได้";
+
+/* Google Drive with your own Google Cloud credentials (#585) */
+"gdrive_personal_entry" = "ใช้ข้อมูลรับรอง Google Cloud ของคุณเอง (ขั้นสูง)";
+"gdrive_personal_title" = "ข้อมูลรับรอง Google Cloud ของคุณเอง";
+"gdrive_personal_intro" = "การเชื่อมต่อแบบมาตรฐานเลือกได้แค่ทีละไฟล์ในตัวเลือกของ Google หากเชื่อมต่อด้วยไคลเอ็นต์ OAuth จากโปรเจกต์ Google Cloud ของคุณเอง คุณจะเลือกโฟลเดอร์เพลงทั้งโฟลเดอร์ได้เหมือนคลาวด์ไดรฟ์อื่น สแกนโฟลเดอร์ย่อยด้วย และไม่จำกัดจำนวนไฟล์ การอนุญาตเป็นของแอปของคุณเองและใช้กับบัญชีของคุณเท่านั้น";
+"gdrive_personal_step_project" = "เปิดคอนโซล Google Cloud สร้างโปรเจกต์ แล้วเปิดใช้ Google Drive API ใน “API และบริการ › ไลบรารี”";
+"gdrive_personal_step_branding" = "เปิด Google Auth Platform แล้วตั้งค่าแอป: ใส่ชื่อแอปและอีเมลของคุณ และเลือกกลุ่มเป้าหมายเป็น “ภายนอก” (บัญชี Google Workspace เลือก “ภายใน” ได้)";
+"gdrive_personal_step_publish" = "ใน “กลุ่มเป้าหมาย” ให้เผยแพร่แอปเพื่อให้อยู่ในสถานะ “ใช้งานจริง” หากค้างอยู่ที่ “ทดสอบ” จะต้องลงชื่อเข้าใช้ใหม่ทุก 7 วัน ตอนลงชื่อเข้าใช้จะเห็นข้อความ “Google ไม่ได้ยืนยันแอปนี้” นี่คือโปรเจกต์ของคุณเอง แตะ “ขั้นสูง” แล้วดำเนินการต่อ";
+"gdrive_personal_step_client_format" = "ใน “ไคลเอ็นต์” ให้สร้างรหัสไคลเอ็นต์ OAuth ประเภทแอปพลิเคชัน “iOS” และรหัสบันเดิล %@";
+"gdrive_personal_step_paste" = "คัดลอกรหัสไคลเอ็นต์ (ลงท้ายด้วย .apps.googleusercontent.com) แล้ววางด้านล่าง";
+"gdrive_personal_client_id" = "รหัสไคลเอ็นต์";
+"gdrive_personal_invalid_client_id" = "นี่ไม่ใช่รหัสไคลเอ็นต์ OAuth ของ Google ควรลงท้ายด้วย .apps.googleusercontent.com";
+"gdrive_personal_connect" = "ลงชื่อเข้าใช้และเลือกโฟลเดอร์";
+"gdrive_personal_other_devices" = "เมื่อเชื่อมต่อแล้ว แหล่งนี้จะซิงค์ไปยังอุปกรณ์อื่นของคุณที่ใช้บัญชี Apple เดียวกันเหมือนแหล่งอื่นๆ และใช้บน Apple TV ได้ด้วย iPhone และ iPad ลงชื่อเข้าใช้ด้วยไคลเอ็นต์ประเภท “iOS” ส่วน Mac ใช้ไคลเอ็นต์ประเภท “แอปเดสก์ท็อป” สร้างทั้งสองไว้ในโปรเจกต์เดียวกันได้ และลงชื่อเข้าใช้ใหม่บนอุปกรณ์ไหนก็ได้";
+"gdrive_personal_switch_to_standard" = "กลับไปใช้การเชื่อมต่อแบบมาตรฐาน (เลือกไฟล์)";
+"gdrive_personal_scope_missing" = "ไม่ได้อนุญาตให้เข้าถึง Google Drive ลงชื่อเข้าใช้อีกครั้งและอนุญาตให้ Primuse เข้าถึงไฟล์ Google Drive ของคุณ";
+"gdrive_personal_disclosure" = "แหล่งนี้เชื่อมต่อด้วยไคลเอ็นต์ Google Cloud ของคุณเองและสแกนเฉพาะโฟลเดอร์ที่คุณเลือก";
+"gdrive_personal_step_client_desktop" = "ใน “ไคลเอ็นต์” ให้สร้างรหัสไคลเอ็นต์ OAuth ประเภทแอปพลิเคชัน “แอปเดสก์ท็อป”";
+"gdrive_personal_step_paste_desktop" = "คัดลอกรหัสไคลเอ็นต์และรหัสลับไคลเอ็นต์แล้ววางด้านล่าง Primuse จะเปิดหน้าลงชื่อเข้าใช้ Google ในเบราว์เซอร์เริ่มต้นของคุณ ลงชื่อเข้าใช้เสร็จแล้วกลับมาที่นี่";
+"gdrive_personal_client_secret" = "รหัสลับไคลเอ็นต์";
+"gdrive_personal_allow_writing" = "อนุญาตให้เขียนเนื้อเพลงและปกกลับลงไฟล์";
+"gdrive_personal_allow_writing_footer" = "เมื่อเปิด Primuse จะขอสิทธิ์ดูและแก้ไขไฟล์ Google Drive ของคุณ เพื่อให้เขียนเนื้อเพลง ปก และแท็กกลับลงไฟล์ได้เหมือนคลาวด์ไดรฟ์อื่น เมื่อปิดจะขอแค่สิทธิ์อ่านอย่างเดียว และเก็บข้อมูลเหล่านี้ไว้ในอุปกรณ์นี้";
+"gdrive_personal_tv_using_format" = "จะลงชื่อเข้าใช้ด้วยไคลเอ็นต์ Google Cloud ของคุณเอง: %@";
+"gdrive_personal_tv_change" = "เปลี่ยน";
+"oauth_loopback_done" = "ลงชื่อเข้าใช้แล้ว ปิดหน้านี้แล้วกลับไปที่ Primuse ได้เลย";

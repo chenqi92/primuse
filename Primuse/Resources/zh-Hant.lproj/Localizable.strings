@@ -8905,3 +8905,28 @@
 "openlist_folder_password_title" = "資料夾密碼";
 "openlist_folder_password_message %@" = "「%@」設了密碼。輸入後會記在這台裝置上，之後不再詢問。";
 "openlist_folder_password_required" = "這個資料夾設了密碼，在選擇目錄時輸入密碼後才能讀取。";
+
+/* Google Drive with your own Google Cloud credentials (#585) */
+"gdrive_personal_entry" = "使用自己的 Google Cloud 憑證（進階）";
+"gdrive_personal_title" = "使用自己的 Google Cloud 憑證";
+"gdrive_personal_intro" = "標準方式只能在 Google 的選擇器裡逐一挑選檔案。改用你自己 Google Cloud 專案裡的 OAuth 用戶端連線後，就能像其他雲端硬碟一樣選擇整個音樂資料夾，子資料夾一併掃描，檔案數量不受限制。授權屬於你自己的應用程式，只給你自己的帳號使用。";
+"gdrive_personal_step_project" = "開啟 Google Cloud 控制台，建立一個專案，並在「API 和服務 › 程式庫」中啟用 Google Drive API。";
+"gdrive_personal_step_branding" = "開啟 Google Auth Platform 設定應用程式：填寫應用程式名稱和你的電子郵件，目標對象選「外部」（Google Workspace 帳號可以選「內部」）。";
+"gdrive_personal_step_publish" = "在「目標對象」中發布應用程式，讓它處於「正式版」。若維持「測試」狀態，每 7 天就要重新登入一次。登入時會看到「Google 尚未驗證這個應用程式」，這是你自己的專案，點「進階」繼續即可。";
+"gdrive_personal_step_client_format" = "在「用戶端」中建立 OAuth 用戶端 ID，應用程式類型選「iOS」，套件 ID（Bundle ID）填 %@。";
+"gdrive_personal_step_paste" = "複製用戶端 ID（以 .apps.googleusercontent.com 結尾），貼到下方。";
+"gdrive_personal_client_id" = "用戶端 ID";
+"gdrive_personal_invalid_client_id" = "這不是 Google OAuth 用戶端 ID，應以 .apps.googleusercontent.com 結尾。";
+"gdrive_personal_connect" = "登入並選擇目錄";
+"gdrive_personal_other_devices" = "連線後，這個音樂來源會和其他音樂來源一樣同步到同一個 Apple 帳號的其他裝置，Apple TV 上也能使用。iPhone 和 iPad 用「iOS」類型的用戶端登入，Mac 用「桌面應用程式」類型的用戶端登入，兩個可以建在同一個專案裡，在哪台裝置上重新登入都可以。";
+"gdrive_personal_switch_to_standard" = "改回標準方式（選擇檔案）";
+"gdrive_personal_scope_missing" = "未授予存取 Google Drive 的權限。請重新登入，並允許 Primuse 存取你的 Google Drive 檔案。";
+"gdrive_personal_disclosure" = "這個音樂來源以你自己的 Google Cloud 用戶端連線，只會掃描你選擇的目錄。";
+"gdrive_personal_step_client_desktop" = "在「用戶端」中建立 OAuth 用戶端 ID，應用程式類型選「桌面應用程式」。";
+"gdrive_personal_step_paste_desktop" = "複製用戶端 ID 和用戶端密鑰，貼到下方。Primuse 會在預設瀏覽器中開啟 Google 登入頁面，登入完成後回到這裡。";
+"gdrive_personal_client_secret" = "用戶端密鑰";
+"gdrive_personal_allow_writing" = "允許寫回歌詞和封面";
+"gdrive_personal_allow_writing_footer" = "開啟時會要求查看和修改 Google Drive 檔案的權限，歌詞、封面和標籤能像其他雲端硬碟一樣寫回檔案；關閉則只要求唯讀權限，這些內容只會存在本機。";
+"gdrive_personal_tv_using_format" = "將以你自己的 Google Cloud 用戶端登入：%@";
+"gdrive_personal_tv_change" = "更換";
+"oauth_loopback_done" = "登入完成，可以關閉這個頁面並回到 Primuse。";

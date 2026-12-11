@@ -8834,3 +8834,28 @@
 "openlist_folder_password_title" = "كلمة مرور المجلد";
 "openlist_folder_password_message %@" = "«%@» محمي بكلمة مرور. ستُحفظ كلمة المرور على هذا الجهاز فلن تُسأل عنها مرة أخرى.";
 "openlist_folder_password_required" = "هذا المجلد محمي بكلمة مرور. أدخلها عند اختيار المجلدات لتتمكن من قراءته.";
+
+/* Google Drive with your own Google Cloud credentials (#585) */
+"gdrive_personal_entry" = "استخدام بيانات اعتماد Google Cloud الخاصة بك (متقدم)";
+"gdrive_personal_title" = "بيانات اعتماد Google Cloud الخاصة بك";
+"gdrive_personal_intro" = "يتيح الاتصال القياسي اختيار الملفات واحدًا تلو الآخر فقط في منتقي Google. أما إذا اتصلت بعميل OAuth من مشروع Google Cloud الخاص بك، فيمكنك اختيار مجلدات موسيقى كاملة كما في خدمات التخزين السحابي الأخرى، وتُمسح المجلدات الفرعية أيضًا، ولا يوجد حد لعدد الملفات. يعود التفويض إلى تطبيقك أنت ولا يستخدمه سوى حسابك.";
+"gdrive_personal_step_project" = "افتح وحدة تحكم Google Cloud، وأنشئ مشروعًا، ثم فعّل Google Drive API من «واجهات برمجة التطبيقات والخدمات › المكتبة».";
+"gdrive_personal_step_branding" = "افتح Google Auth Platform وأعدّ التطبيق: أدخل اسمًا للتطبيق وبريدك الإلكتروني، واختر «خارجي» كجمهور (يمكن لحساب Google Workspace اختيار «داخلي»).";
+"gdrive_personal_step_publish" = "من «الجمهور» انشر التطبيق ليصبح «قيد الإنتاج». إذا بقي في حالة «الاختبار» فستحتاج إلى تسجيل الدخول من جديد كل 7 أيام. عند تسجيل الدخول ستظهر رسالة «لم تتحقق Google من هذا التطبيق»؛ هذا مشروعك أنت، فاضغط «إعدادات متقدمة» وتابع.";
+"gdrive_personal_step_client_format" = "من «العملاء» أنشئ معرّف عميل OAuth بنوع التطبيق «iOS» ومعرّف الحزمة %@.";
+"gdrive_personal_step_paste" = "انسخ معرّف العميل (ينتهي بـ .apps.googleusercontent.com) والصقه أدناه.";
+"gdrive_personal_client_id" = "معرّف العميل";
+"gdrive_personal_invalid_client_id" = "هذا ليس معرّف عميل OAuth من Google. يجب أن ينتهي بـ .apps.googleusercontent.com.";
+"gdrive_personal_connect" = "تسجيل الدخول واختيار المجلدات";
+"gdrive_personal_other_devices" = "بعد الاتصال، يُزامَن هذا المصدر مثل مصادرك الأخرى مع أجهزتك الأخرى على حساب Apple نفسه، ويعمل على Apple TV أيضًا. يسجّل iPhone وiPad الدخول بعميل من نوع «iOS»، ويسجّل Mac الدخول بعميل من نوع «تطبيق سطح المكتب». يمكنك إنشاء الاثنين في المشروع نفسه وإعادة تسجيل الدخول على أي جهاز.";
+"gdrive_personal_switch_to_standard" = "العودة إلى الاتصال القياسي (اختيار الملفات)";
+"gdrive_personal_scope_missing" = "لم يُمنح الوصول إلى Google Drive. سجّل الدخول من جديد واسمح لـ Primuse بالوصول إلى ملفات Google Drive.";
+"gdrive_personal_disclosure" = "هذا المصدر متصل بعميل Google Cloud الخاص بك، ولا يمسح إلا المجلدات التي تختارها.";
+"gdrive_personal_step_client_desktop" = "من «العملاء» أنشئ معرّف عميل OAuth بنوع التطبيق «تطبيق سطح المكتب».";
+"gdrive_personal_step_paste_desktop" = "انسخ معرّف العميل وسر العميل والصقهما أدناه. يفتح Primuse صفحة تسجيل الدخول إلى Google في متصفحك الافتراضي، وعد إلى هنا بعد الانتهاء.";
+"gdrive_personal_client_secret" = "سر العميل";
+"gdrive_personal_allow_writing" = "السماح بكتابة كلمات الأغاني والأغلفة في الملفات";
+"gdrive_personal_allow_writing_footer" = "عند التشغيل يطلب Primuse إذن عرض ملفات Google Drive وتعديلها، لتُكتب كلمات الأغاني والأغلفة والوسوم في الملفات كما في خدمات التخزين السحابي الأخرى. وعند الإيقاف يطلب صلاحية القراءة فقط ويحفظ هذه البيانات على هذا الجهاز.";
+"gdrive_personal_tv_using_format" = "سيُسجَّل الدخول بعميل Google Cloud الخاص بك: %@";
+"gdrive_personal_tv_change" = "تغيير";
+"oauth_loopback_done" = "تم تسجيل الدخول. يمكنك إغلاق هذه الصفحة والعودة إلى Primuse.";

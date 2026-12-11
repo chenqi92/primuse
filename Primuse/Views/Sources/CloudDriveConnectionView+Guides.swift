@@ -145,7 +145,8 @@ extension CloudDriveConnectionView {
 
     var googleDrivePermissionDisclosure: some View {
         Label {
-            Text(String(localized: "google_drive_file_access_disclosure"))
+            Text(String(localized: currentSource.usesGoogleDrivePersonalClient
+                ? "gdrive_personal_disclosure" : "google_drive_file_access_disclosure"))
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: "externaldrive.fill.badge.checkmark")
@@ -267,7 +268,7 @@ extension CloudDriveConnectionView {
         case .aliyunDrive:
             AliyunDriveSource.oauthConfig(clientId: "", clientSecret: nil).redirectURI
         case .googleDrive:
-            GoogleDriveSource.oauthConfig(clientId: "").redirectURI
+            googlePersonalClientFlow.redirectDisplay ?? GoogleDriveSource.oauthConfig(clientId: "").redirectURI
         case .oneDrive:
             OneDriveSource.oauthConfig(clientId: "").redirectURI
         case .dropbox:

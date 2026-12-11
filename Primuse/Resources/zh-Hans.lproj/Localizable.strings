@@ -9021,3 +9021,28 @@
 "openlist_folder_password_title" = "文件夹密码";
 "openlist_folder_password_message %@" = "「%@」设了密码。输入后会记在这台设备上，以后不再问。";
 "openlist_folder_password_required" = "这个文件夹设了密码，在选择目录时输入密码后才能读取。";
+
+/* Google Drive with your own Google Cloud credentials (#585) */
+"gdrive_personal_entry" = "使用自己的 Google Cloud 凭据（高级）";
+"gdrive_personal_title" = "使用自己的 Google Cloud 凭据";
+"gdrive_personal_intro" = "标准方式只能在 Google 的选择器里一个个挑文件。改用你自己 Google Cloud 项目里的 OAuth 客户端连接后，可以像其他网盘一样选择整个音乐文件夹，子文件夹一并扫描，文件数量不受限制。授权属于你自己的应用，只给你自己的账号用。";
+"gdrive_personal_step_project" = "打开 Google Cloud 控制台，新建一个项目，在「API 和服务 › 库」里启用 Google Drive API。";
+"gdrive_personal_step_branding" = "打开 Google Auth Platform 设置应用：填写应用名称和你的邮箱，目标对象选「外部」（Google Workspace 账号可以选「内部」）。";
+"gdrive_personal_step_publish" = "在「目标对象」里发布应用，让它处于「正式版」。保持「测试」状态的话，每 7 天要重新登录一次。登录时会看到「Google 尚未验证此应用」，这是你自己的项目，点「高级」继续即可。";
+"gdrive_personal_step_client_format" = "在「客户端」里创建 OAuth 客户端 ID，应用类型选「iOS」，软件包 ID 填 %@。";
+"gdrive_personal_step_paste" = "复制客户端 ID（以 .apps.googleusercontent.com 结尾），粘贴到下面。";
+"gdrive_personal_client_id" = "客户端 ID";
+"gdrive_personal_invalid_client_id" = "这不是 Google OAuth 客户端 ID，它应该以 .apps.googleusercontent.com 结尾。";
+"gdrive_personal_connect" = "登录并选择目录";
+"gdrive_personal_other_devices" = "连好以后，这个音乐源会和其他音乐源一样同步到同一 Apple 账户的其他设备，Apple TV 上也能用。iPhone 和 iPad 用「iOS」类型的客户端登录，Mac 用「桌面应用」类型的客户端登录，两个可以建在同一个项目里，在哪台设备上重新登录都行。";
+"gdrive_personal_switch_to_standard" = "改回标准方式（选择文件）";
+"gdrive_personal_scope_missing" = "没有授予访问 Google Drive 的权限。请重新登录，允许 Primuse 访问你的 Google Drive 文件。";
+"gdrive_personal_disclosure" = "这个音乐源用你自己的 Google Cloud 客户端连接，只扫描你选择的目录。";
+"gdrive_personal_step_client_desktop" = "在「客户端」里创建 OAuth 客户端 ID，应用类型选「桌面应用」。";
+"gdrive_personal_step_paste_desktop" = "复制客户端 ID 和客户端密钥，粘贴到下面。Primuse 会在默认浏览器里打开 Google 登录页，登录完回到这里。";
+"gdrive_personal_client_secret" = "客户端密钥";
+"gdrive_personal_allow_writing" = "允许写回歌词和封面";
+"gdrive_personal_allow_writing_footer" = "打开时申请查看和修改 Google Drive 文件的权限，歌词、封面和标签能像其他网盘一样写回文件；关掉只申请只读权限，这些内容只保存在本机。";
+"gdrive_personal_tv_using_format" = "将用你自己的 Google Cloud 客户端登录：%@";
+"gdrive_personal_tv_change" = "更换";
+"oauth_loopback_done" = "登录完成，可以关掉这个页面回到 Primuse。";

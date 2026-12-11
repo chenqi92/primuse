@@ -8928,3 +8928,28 @@
 "openlist_folder_password_title" = "Mot de passe du dossier";
 "openlist_folder_password_message %@" = "« %@ » est protégé par un mot de passe. Il sera enregistré sur cet appareil pour ne plus vous être demandé.";
 "openlist_folder_password_required" = "Ce dossier est protégé par un mot de passe. Saisissez-le lors du choix des dossiers pour pouvoir le lire.";
+
+/* Google Drive with your own Google Cloud credentials (#585) */
+"gdrive_personal_entry" = "Utiliser vos propres identifiants Google Cloud (avancé)";
+"gdrive_personal_title" = "Vos propres identifiants Google Cloud";
+"gdrive_personal_intro" = "La connexion standard ne permet que de choisir des fichiers un par un dans le sélecteur de Google. En vous connectant plutôt avec un client OAuth de votre propre projet Google Cloud, vous choisissez des dossiers de musique entiers comme sur les autres stockages en ligne, les sous-dossiers sont analysés et le nombre de fichiers n’est pas limité. L’autorisation appartient à votre propre application et seul votre compte l’utilise.";
+"gdrive_personal_step_project" = "Ouvrez la console Google Cloud, créez un projet et activez l’API Google Drive dans « API et services › Bibliothèque ».";
+"gdrive_personal_step_branding" = "Ouvrez Google Auth Platform et configurez l’application : saisissez un nom d’application et votre adresse e-mail, et choisissez « Externe » comme audience (un compte Google Workspace peut choisir « Interne »).";
+"gdrive_personal_step_publish" = "Dans « Audience », publiez l’application pour qu’elle soit « En production ». Si elle reste « En test », vous devrez vous reconnecter tous les 7 jours. À la connexion, vous verrez « Google n’a pas validé cette application » : c’est votre propre projet, touchez « Paramètres avancés » et continuez.";
+"gdrive_personal_step_client_format" = "Dans « Clients », créez un ID client OAuth de type « iOS » avec l’ID de bundle %@.";
+"gdrive_personal_step_paste" = "Copiez l’ID client (il se termine par .apps.googleusercontent.com) et collez-le ci-dessous.";
+"gdrive_personal_client_id" = "ID client";
+"gdrive_personal_invalid_client_id" = "Ce n’est pas un ID client OAuth Google. Il doit se terminer par .apps.googleusercontent.com.";
+"gdrive_personal_connect" = "Se connecter et choisir les dossiers";
+"gdrive_personal_other_devices" = "Une fois connectée, cette source se synchronise, comme vos autres sources, avec vos autres appareils utilisant le même compte Apple, et fonctionne aussi sur l’Apple TV. L’iPhone et l’iPad se connectent avec un client de type « iOS », le Mac avec un client de type « Application de bureau ». Vous pouvez créer les deux dans le même projet et vous reconnecter sur n’importe quel appareil.";
+"gdrive_personal_switch_to_standard" = "Revenir à la connexion standard (choisir des fichiers)";
+"gdrive_personal_scope_missing" = "L’accès à Google Drive n’a pas été accordé. Reconnectez-vous et autorisez Primuse à accéder à vos fichiers Google Drive.";
+"gdrive_personal_disclosure" = "Cette source est connectée avec votre propre client Google Cloud et n’analyse que les dossiers que vous choisissez.";
+"gdrive_personal_step_client_desktop" = "Dans « Clients », créez un ID client OAuth de type « Application de bureau ».";
+"gdrive_personal_step_paste_desktop" = "Copiez l’ID client et le code secret du client et collez-les ci-dessous. Primuse ouvre la page de connexion Google dans votre navigateur par défaut ; revenez ici une fois connecté.";
+"gdrive_personal_client_secret" = "Code secret du client";
+"gdrive_personal_allow_writing" = "Autoriser la réécriture des paroles et pochettes";
+"gdrive_personal_allow_writing_footer" = "Activé, Primuse demande l’accès en lecture et modification à vos fichiers Google Drive, pour que les paroles, pochettes et tags soient réécrits dans les fichiers comme sur les autres stockages en ligne. Désactivé, il ne demande qu’un accès en lecture seule et les conserve sur cet appareil.";
+"gdrive_personal_tv_using_format" = "Connexion avec votre propre client Google Cloud : %@";
+"gdrive_personal_tv_change" = "Modifier";
+"oauth_loopback_done" = "Connexion réussie. Vous pouvez fermer cette page et revenir à Primuse.";

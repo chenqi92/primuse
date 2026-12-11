@@ -8928,3 +8928,28 @@
 "openlist_folder_password_title" = "폴더 암호";
 "openlist_folder_password_message %@" = "‘%@’은(는) 암호로 보호되어 있습니다. 암호는 이 기기에 저장되어 다시 묻지 않습니다.";
 "openlist_folder_password_required" = "이 폴더는 암호로 보호되어 있습니다. 폴더를 선택할 때 암호를 입력하면 읽을 수 있습니다.";
+
+/* Google Drive with your own Google Cloud credentials (#585) */
+"gdrive_personal_entry" = "내 Google Cloud 자격 증명 사용(고급)";
+"gdrive_personal_title" = "내 Google Cloud 자격 증명";
+"gdrive_personal_intro" = "표준 연결에서는 Google 선택기에서 파일을 하나씩 고를 수밖에 없습니다. 내 Google Cloud 프로젝트의 OAuth 클라이언트로 연결하면 다른 클라우드 드라이브처럼 음악 폴더 전체를 고를 수 있고, 하위 폴더도 스캔되며, 파일 개수 제한도 없습니다. 권한은 내 앱에 속하며 내 계정만 사용합니다.";
+"gdrive_personal_step_project" = "Google Cloud 콘솔을 열고 프로젝트를 만든 다음, 'API 및 서비스 › 라이브러리'에서 Google Drive API를 사용 설정합니다.";
+"gdrive_personal_step_branding" = "Google Auth Platform을 열어 앱을 설정합니다. 앱 이름과 이메일을 입력하고 대상은 '외부'를 고릅니다(Google Workspace 계정은 '내부'도 고를 수 있습니다).";
+"gdrive_personal_step_publish" = "'대상'에서 앱을 게시해 '프로덕션' 상태로 만듭니다. '테스트' 상태로 두면 7일마다 다시 로그인해야 합니다. 로그인할 때 'Google에서 확인하지 않은 앱'이라는 화면이 나오는데, 내 프로젝트이므로 '고급'을 눌러 계속하면 됩니다.";
+"gdrive_personal_step_client_format" = "'클라이언트'에서 OAuth 클라이언트 ID를 만듭니다. 애플리케이션 유형은 'iOS', 번들 ID는 %@를 입력합니다.";
+"gdrive_personal_step_paste" = "클라이언트 ID(.apps.googleusercontent.com으로 끝남)를 복사해 아래에 붙여 넣습니다.";
+"gdrive_personal_client_id" = "클라이언트 ID";
+"gdrive_personal_invalid_client_id" = "Google OAuth 클라이언트 ID가 아닙니다. .apps.googleusercontent.com으로 끝나야 합니다.";
+"gdrive_personal_connect" = "로그인하고 폴더 선택";
+"gdrive_personal_other_devices" = "연결하면 이 소스는 다른 소스처럼 같은 Apple 계정의 다른 기기에 동기화되며 Apple TV에서도 사용할 수 있습니다. iPhone과 iPad는 'iOS' 유형 클라이언트로, Mac은 '데스크톱 앱' 유형 클라이언트로 로그인합니다. 둘 다 같은 프로젝트에 만들 수 있고 어느 기기에서든 다시 로그인할 수 있습니다.";
+"gdrive_personal_switch_to_standard" = "표준 연결로 되돌리기(파일 선택)";
+"gdrive_personal_scope_missing" = "Google Drive 접근 권한이 허용되지 않았습니다. 다시 로그인해 Primuse가 Google Drive 파일에 접근할 수 있도록 허용하세요.";
+"gdrive_personal_disclosure" = "이 소스는 내 Google Cloud 클라이언트로 연결되어 있으며 선택한 폴더만 스캔합니다.";
+"gdrive_personal_step_client_desktop" = "'클라이언트'에서 OAuth 클라이언트 ID를 만듭니다. 애플리케이션 유형은 '데스크톱 앱'을 고릅니다.";
+"gdrive_personal_step_paste_desktop" = "클라이언트 ID와 클라이언트 보안 비밀번호를 복사해 아래에 붙여 넣습니다. Primuse가 기본 브라우저에서 Google 로그인 페이지를 열면 로그인한 뒤 여기로 돌아오세요.";
+"gdrive_personal_client_secret" = "클라이언트 보안 비밀번호";
+"gdrive_personal_allow_writing" = "가사와 커버 다시 쓰기 허용";
+"gdrive_personal_allow_writing_footer" = "켜면 Google Drive 파일을 보고 수정할 권한을 요청해 가사, 커버, 태그를 다른 클라우드 드라이브처럼 파일에 다시 쓸 수 있습니다. 끄면 읽기 전용 권한만 요청하고 이 내용은 이 기기에 저장합니다.";
+"gdrive_personal_tv_using_format" = "내 Google Cloud 클라이언트로 로그인합니다: %@";
+"gdrive_personal_tv_change" = "변경";
+"oauth_loopback_done" = "로그인했습니다. 이 페이지를 닫고 Primuse로 돌아가세요.";

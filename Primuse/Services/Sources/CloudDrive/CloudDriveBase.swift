@@ -28,6 +28,11 @@ struct CloudOAuthConfig: Sendable {
         case implicit
     }
 
+    /// Google Drive 标准接入在授权页上开文件选择器(`drive.file`);用自己的凭据授权的是整盘只读,没有选择器。
+    var usesGoogleFilePicker: Bool {
+        provider == .googleDrive && scopes.contains(GoogleDrivePickerPolicy.fileScope)
+    }
+
     var callbackURLScheme: String {
         explicitCallbackScheme
             ?? URLComponents(string: redirectURI)?.scheme

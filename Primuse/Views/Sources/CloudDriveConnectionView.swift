@@ -9,14 +9,14 @@ struct CloudDriveConnectionView: View {
     @Binding var selectedDirectories: [String]
     var requestReauthorization = false
     var onFilesPicked: (() -> Void)? = nil
-    @Environment(\.dismiss) private var dismiss
-    @Environment(SourceManager.self) private var sourceManager
-    @Environment(SourcesStore.self) private var sourcesStore
+    @Environment(\.dismiss) var dismiss
+    @Environment(SourceManager.self) var sourceManager
+    @Environment(SourcesStore.self) var sourcesStore
     @Environment(MusicLibrary.self) private var library
 
-    @State private var step: FlowStep = .checking
-    @State private var errorMessage = ""
-    @State private var isAuthorizing = false
+    @State var step: FlowStep = .checking
+    @State var errorMessage = ""
+    @State var isAuthorizing = false
     @State private var directAccessToken = ""
     @State private var browsingContext: BrowsingContext?
     @State private var pan115ClientID = ""
@@ -29,6 +29,7 @@ struct CloudDriveConnectionView: View {
     @State private var pan115ChosenMethod: Pan115LoginMethod?
     /// Google Drive:选择器已经回来、还没存下的授权,等用户看过「哪些歌会用不了」再决定。
     @State private var pendingGoogleDriveAuthorization: PendingGoogleDriveAuthorization?
+    @State var googlePersonalClientFlow = GooglePersonalClientFlowState()
 
     private struct Pan115Authorization {
         let tokens: CloudTokenManager.Tokens
@@ -428,6 +429,7 @@ struct CloudDriveConnectionView: View {
             }
 
             oauthActionButtons(maxWidth: 260)
+            googleDrivePersonalClientEntry
 
             if !errorMessage.isEmpty {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
@@ -465,6 +467,7 @@ struct CloudDriveConnectionView: View {
             }
 
             oauthActionButtons(maxWidth: 300)
+            googleDrivePersonalClientEntry
 
             if !errorMessage.isEmpty {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
@@ -520,8 +523,8 @@ struct CloudDriveConnectionView: View {
                 startOAuth()
             } label: {
                 Label(
-                    String(localized: source.type.usesExternalFilePicker ? "gdrive_choose_files" : "cloud_auth_button"),
-                    systemImage: source.type.usesExternalFilePicker ? "doc.badge.plus" : "link.badge.plus"
+                    String(localized: currentSource.usesExternalFilePicker ? "gdrive_choose_files" : "cloud_auth_button"),
+                    systemImage: currentSource.usesExternalFilePicker ? "doc.badge.plus" : "link.badge.plus"
                 )
                     .fontWeight(.semibold)
                     .frame(maxWidth: maxWidth)
@@ -649,7 +652,7 @@ struct CloudDriveConnectionView: View {
 
             // Google Drive (`drive.file`) selects files through Google's external
             // Picker during OAuth instead of browsing Drive folders inside Primuse.
-            if !source.type.usesExternalFilePicker {
+            if !currentSource.usesExternalFilePicker {
                 // Check if we already have valid tokens
                 switch await tokenManager.lookupTokens() {
                 case .found(let tokens) where !tokens.isExpired || (source.type == .pan115 && tokens.refreshToken?.isEmpty == false):
@@ -845,7 +848,7 @@ struct CloudDriveConnectionView: View {
 
     private func startOAuth(loginIntent: CloudOAuthLoginIntent = .standard) {
         if source.type == .googleDrive {
-            startGoogleDrivePicker(loginIntent: loginIntent)
+            startGoogleDriveAuthorization(loginIntent: loginIntent)
             return
         }
         guard !isAuthorizing else { return }
@@ -940,7 +943,7 @@ struct CloudDriveConnectionView: View {
 
     /// Google Drive 的授权就是选择文件。浏览器回来之前不写任何东西;回来没带文件时什么都不改。
     /// 还在用整盘授权、而且有歌会因此用不了的源,先说清有几首、再问要不要继续。
-    private func startGoogleDrivePicker(loginIntent: CloudOAuthLoginIntent) {
+    func startGoogleDrivePicker(loginIntent: CloudOAuthLoginIntent) {
         guard !isAuthorizing else { return }
         isAuthorizing = true
         pmWithAnimation(.pageSwitch) { step = .authorizing }
@@ -975,7 +978,7 @@ struct CloudDriveConnectionView: View {
                     loginIntent: loginIntent
                 )
                 let current = sourcesStore.source(id: source.id) ?? source
-                if GoogleDrivePickerPolicy.effectiveMode(stored: current.googleDriveAccessMode) == .legacyFullDrive,
+                if GoogleDrivePickerPolicy.effectiveMode(stored: current.googleDriveAccessMode) != .pickedFiles,
                    let impact = await Self.legacySongImpact(
                        sourceID: current.id,
                        reader: library.readableCatalogReader,
@@ -1017,7 +1020,7 @@ struct CloudDriveConnectionView: View {
         pmWithAnimation(.pageSwitch) { step = .readyToAuth }
     }
 
-    private func showGoogleDriveAuthorizationError(_ error: Error) {
+    func showGoogleDriveAuthorizationError(_ error: Error) {
         if case OAuthError.userCancelled = error {
             pmWithAnimation(.pageSwitch) { step = .readyToAuth }
         } else if case OAuthError.noFilesChosen = error {
@@ -1119,11 +1122,11 @@ struct CloudDriveConnectionView: View {
         dismiss()
     }
 
-    private func finishAuthorization() async throws {
+    func finishAuthorization() async throws {
         SourceAuthAlert.clear(sourceID: source.id)
         switch CloudReauthorizationPolicy.postAuthorizationAction(
             isReauthorizing: requestReauthorization,
-            usesExternalFilePicker: source.type.usesExternalFilePicker
+            usesExternalFilePicker: currentSource.usesExternalFilePicker
         ) {
         case .dismiss:
             dismiss()
@@ -1132,7 +1135,7 @@ struct CloudDriveConnectionView: View {
         }
     }
 
-    private func prepareDirectoryBrowser() async throws {
+    func prepareDirectoryBrowser() async throws {
         let resolved = await sourceManager.connectorForDirectoryBrowsing(
             fallback: source
         )

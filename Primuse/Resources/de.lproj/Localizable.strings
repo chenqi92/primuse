@@ -8928,3 +8928,28 @@
 "openlist_folder_password_title" = "Ordnerpasswort";
 "openlist_folder_password_message %@" = "„%@“ ist passwortgeschützt. Das Passwort wird auf diesem Gerät gespeichert, damit du nicht erneut gefragt wirst.";
 "openlist_folder_password_required" = "Dieser Ordner ist passwortgeschützt. Gib das Passwort bei der Ordnerauswahl ein, um ihn zu lesen.";
+
+/* Google Drive with your own Google Cloud credentials (#585) */
+"gdrive_personal_entry" = "Eigene Google-Cloud-Anmeldedaten verwenden (erweitert)";
+"gdrive_personal_title" = "Eigene Google-Cloud-Anmeldedaten";
+"gdrive_personal_intro" = "Mit der Standardverbindung kannst du in Googles Auswahl nur einzelne Dateien wählen. Verbindest du dich stattdessen mit einem OAuth-Client aus deinem eigenen Google-Cloud-Projekt, wählst du wie bei anderen Cloud-Speichern ganze Musikordner, Unterordner werden mit gescannt und die Anzahl der Dateien ist nicht begrenzt. Die Autorisierung gehört zu deiner eigenen App und nur dein Konto nutzt sie.";
+"gdrive_personal_step_project" = "Öffne die Google Cloud Console, lege ein Projekt an und aktiviere unter „APIs & Dienste › Bibliothek“ die Google Drive API.";
+"gdrive_personal_step_branding" = "Öffne die Google Auth Platform und richte die App ein: Gib einen App-Namen und deine E-Mail-Adresse ein und wähle als Zielgruppe „Extern“ (mit einem Google-Workspace-Konto geht auch „Intern“).";
+"gdrive_personal_step_publish" = "Veröffentliche die App unter „Zielgruppe“, damit sie „In Produktion“ ist. Bleibt sie im „Test“, musst du dich alle 7 Tage neu anmelden. Beim Anmelden erscheint „Google hat diese App nicht überprüft“ – es ist dein eigenes Projekt, tippe also auf „Erweitert“ und fahre fort.";
+"gdrive_personal_step_client_format" = "Erstelle unter „Clients“ eine OAuth-Client-ID mit dem Anwendungstyp „iOS“ und der Bundle-ID %@.";
+"gdrive_personal_step_paste" = "Kopiere die Client-ID (sie endet auf .apps.googleusercontent.com) und füge sie unten ein.";
+"gdrive_personal_client_id" = "Client-ID";
+"gdrive_personal_invalid_client_id" = "Das ist keine Google-OAuth-Client-ID. Sie sollte auf .apps.googleusercontent.com enden.";
+"gdrive_personal_connect" = "Anmelden und Ordner wählen";
+"gdrive_personal_other_devices" = "Nach dem Verbinden wird diese Quelle wie deine anderen Quellen mit deinen anderen Geräten mit demselben Apple Account synchronisiert und funktioniert auch auf dem Apple TV. iPhone und iPad melden sich mit einem Client vom Typ „iOS“ an, der Mac mit einem Client vom Typ „Desktop-App“. Beide kannst du im selben Projekt anlegen und dich auf jedem Gerät neu anmelden.";
+"gdrive_personal_switch_to_standard" = "Zur Standardverbindung zurückkehren (Dateien auswählen)";
+"gdrive_personal_scope_missing" = "Der Zugriff auf Google Drive wurde nicht erlaubt. Melde dich erneut an und erlaube Primuse den Zugriff auf deine Google-Drive-Dateien.";
+"gdrive_personal_disclosure" = "Diese Quelle ist mit deinem eigenen Google-Cloud-Client verbunden und scannt nur die Ordner, die du wählst.";
+"gdrive_personal_step_client_desktop" = "Erstelle unter „Clients“ eine OAuth-Client-ID mit dem Anwendungstyp „Desktop-App“.";
+"gdrive_personal_step_paste_desktop" = "Kopiere die Client-ID und den Clientschlüssel und füge sie unten ein. Primuse öffnet die Google-Anmeldeseite in deinem Standardbrowser; kehre danach hierher zurück.";
+"gdrive_personal_client_secret" = "Clientschlüssel";
+"gdrive_personal_allow_writing" = "Zurückschreiben von Liedtexten und Covern erlauben";
+"gdrive_personal_allow_writing_footer" = "Ist das aktiviert, fragt Primuse nach Zugriff zum Ansehen und Bearbeiten deiner Google-Drive-Dateien, damit Liedtexte, Cover und Tags wie bei anderen Cloud-Speichern in die Dateien zurückgeschrieben werden können. Ist es deaktiviert, wird nur Lesezugriff angefragt und diese Daten bleiben auf diesem Gerät.";
+"gdrive_personal_tv_using_format" = "Anmeldung mit deinem eigenen Google-Cloud-Client: %@";
+"gdrive_personal_tv_change" = "Ändern";
+"oauth_loopback_done" = "Angemeldet. Du kannst diese Seite schließen und zu Primuse zurückkehren.";

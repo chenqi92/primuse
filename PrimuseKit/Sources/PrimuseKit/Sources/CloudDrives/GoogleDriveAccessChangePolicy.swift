@@ -51,6 +51,10 @@ public enum GoogleDrivePickerPolicy {
         /// Pre-migration account-wide `drive` / `drive.readonly` token still held
         /// by an existing source that has not yet re-authorized.
         case legacyFullDrive
+        /// 用户自己的 Google Cloud 项目里的 OAuth 客户端授权的整盘权限(#585,`drive` 或 `drive.readonly`):按文件夹浏览、
+        /// 选目录、递归扫描。授权属于用户自己的项目,不受 Primuse 应用的 `drive.file` 限制。
+        /// 不认识这个值的旧版本解出来是 nil、按整盘源列文件夹,行为一致。
+        case personalClient
     }
 
     /// 没存访问方式的源是这一版之前授权的整盘源;这一版起每次授权都会写入访问方式。
@@ -115,7 +119,7 @@ public enum GoogleDrivePickerPolicy {
     ) -> ListingDecision {
         guard case .found(let extra) = tokenExtra else { return .cannotAnswer }
         switch effectiveMode(stored: storedMode) {
-        case .legacyFullDrive:
+        case .legacyFullDrive, .personalClient:
             return grantedScope(forTokenExtra: extra) == .filesOnly ? .requiresReselection : .legacyFolders
         case .pickedFiles:
             // 令牌是哪种范围都按已选文件列:旧版 App 重新授权或刷新写下的令牌不记范围,读不出来;
@@ -293,11 +297,14 @@ public enum GoogleDrivePickerPolicy {
     }
 
     /// 电视收到手机代登录的授权。旧版手机传来的数据没有 `scope` 字段,拿到的是整盘令牌,
-    /// 所以没写范围就是整盘,不能默认成 `drive.file`。
+    /// 所以没写范围就是整盘,不能默认成 `drive.file`。手机用用户自己的客户端(#585)登录、
+    /// 拿到整盘权限时记成 `.personalClient`,电视照样按文件夹选。
     public static func proxyLoginAuthorization(
         existingExtra: [String: String]?,
         payloadScope: String?,
-        payloadPickedFileIDs: [String]?
+        payloadPickedFileIDs: [String]?,
+        clientID: String? = nil,
+        builtInClientID: String? = nil
     ) -> ProxyLoginAuthorization {
         let scope = payloadScope?.trimmingCharacters(in: .whitespacesAndNewlines)
         var incoming: [String: String] = [:]
@@ -311,7 +318,15 @@ public enum GoogleDrivePickerPolicy {
             grantedScope: stated,
             carriesExistingScope: false
         )
-        let mode: AccessMode = grantedScope(stated) == .filesOnly ? .pickedFiles : .legacyFullDrive
+        let mode: AccessMode
+        switch grantedScope(stated) {
+        case .filesOnly:
+            mode = .pickedFiles
+        case .fullDrive where GoogleDrivePersonalClientPolicy.isPersonalClient(clientID, builtInClientID: builtInClientID):
+            mode = .personalClient
+        default:
+            mode = .legacyFullDrive
+        }
         return ProxyLoginAuthorization(tokenExtra: extra, accessMode: mode)
     }
 }

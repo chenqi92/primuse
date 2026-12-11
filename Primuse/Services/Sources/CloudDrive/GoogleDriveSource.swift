@@ -518,7 +518,9 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
             }
             if http.statusCode == 403 {
                 // 整盘授权被 Google 停用时 API 答「权限范围不够」:提示改用选择文件,不当成普通的文件权限问题。
+                // 用自己的凭据的源是授权时没给读文件的权限,重新登录就好。
                 if isLegacyFolderListing, Self.isInsufficientScopeFailure(data) {
+                    if storedAccessMode == .personalClient { throw CloudDriveError.notAuthenticated }
                     throw SourceRootResolutionError.googleDriveLegacyAccessDisabled
                 }
                 // Quota rejections already propagate a structured failure from
@@ -775,11 +777,16 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
         var request = URLRequest(url: URL(string: Self.tokenURL)!)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.httpBody = CloudDriveHelper.formURLEncodedBody([
+        var form = [
             URLQueryItem(name: "grant_type", value: "refresh_token"),
             URLQueryItem(name: "refresh_token", value: rt),
             URLQueryItem(name: "client_id", value: creds.clientId),
-        ])
+        ]
+        // 用户自己的桌面应用客户端(#585,Mac 上登录的)刷新也要带密钥;内置和 iOS 类型的客户端没有密钥。
+        if let secret = creds.clientSecret, !secret.isEmpty {
+            form.append(URLQueryItem(name: "client_secret", value: secret))
+        }
+        request.httpBody = CloudDriveHelper.formURLEncodedBody(form)
         let (data, response) = try await helper.tokenRequest(request, clientID: creds.clientId, session: URLSession.shared)
         let json = try CloudDriveHelper.tokenRefreshJSON(data: data, response: response)
         guard let at = json["access_token"] as? String else {
@@ -810,6 +817,42 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
             clientSecret: nil,
             scopes: [GoogleDrivePickerPolicy.fileScope],
             redirectURI: redirectURI()
+        )
+    }
+
+    /// #585:用户自己的 iOS 类型 OAuth 客户端。整盘权限(可写或只读)、PKCE、没有密钥,回跳到客户端 ID 的反转写法。
+    static func personalOAuthConfig(clientId: String, allowsWriting: Bool) -> CloudOAuthConfig? {
+        guard let clientID = GoogleDrivePersonalClientPolicy.normalizedClientID(clientId),
+              let redirect = GoogleDrivePersonalClientPolicy.redirectURI(for: clientID) else { return nil }
+        return personalConfig(clientID: clientID, clientSecret: nil, allowsWriting: allowsWriting, redirectURI: redirect)
+    }
+
+    /// #585:用户自己的桌面应用客户端(Mac)。回跳到本机回环地址上这次开的端口,换令牌带密钥,也走 PKCE。
+    static func personalDesktopOAuthConfig(
+        clientId: String,
+        clientSecret: String,
+        allowsWriting: Bool,
+        redirectURI: String
+    ) -> CloudOAuthConfig? {
+        guard let clientID = GoogleDrivePersonalClientPolicy.normalizedClientID(clientId),
+              let secret = GoogleDrivePersonalClientPolicy.normalizedClientSecret(clientSecret) else { return nil }
+        return personalConfig(clientID: clientID, clientSecret: secret, allowsWriting: allowsWriting, redirectURI: redirectURI)
+    }
+
+    private static func personalConfig(
+        clientID: String,
+        clientSecret: String?,
+        allowsWriting: Bool,
+        redirectURI: String
+    ) -> CloudOAuthConfig {
+        CloudOAuthConfig(
+            provider: .googleDrive,
+            authURL: "https://accounts.google.com/o/oauth2/v2/auth",
+            tokenURL: tokenURL,
+            clientId: clientID,
+            clientSecret: clientSecret,
+            scopes: GoogleDrivePersonalClientPolicy.scopes(allowsWriting: allowsWriting),
+            redirectURI: redirectURI
         )
     }
 

@@ -19,16 +19,21 @@ public enum CloudOAuthAccountSelectionPolicy {
     /// Provider-supported authorization parameters. Providers that do not
     /// document an account-selection parameter rely on the ephemeral session
     /// on iOS and on their own account switcher on macOS.
+    /// `usesGoogleFilePicker`:Google Drive 的标准接入在授权页上打开文件选择器;用自己的凭据
+    /// (`GoogleDrivePersonalClientPolicy`)授权的是整个云端硬盘的只读权限,不带选择器参数。
     public static func authorizationParameters(
         provider: MusicSourceType,
-        intent: CloudOAuthLoginIntent
+        intent: CloudOAuthLoginIntent,
+        usesGoogleFilePicker: Bool = true
     ) -> [String: String] {
         var parameters: [String: String] = [:]
 
         if provider == .googleDrive {
             parameters["access_type"] = "offline"
-            parameters["trigger_onepick"] = "true"
-            parameters["allow_multiple"] = "true"
+            if usesGoogleFilePicker {
+                parameters["trigger_onepick"] = "true"
+                parameters["allow_multiple"] = "true"
+            }
         }
 
         switch (provider, intent) {
@@ -62,10 +67,15 @@ public enum CloudOAuthAccountSelectionPolicy {
     public static func applyingAuthorizationParameters(
         to queryItems: [URLQueryItem],
         provider: MusicSourceType,
-        intent: CloudOAuthLoginIntent
+        intent: CloudOAuthLoginIntent,
+        usesGoogleFilePicker: Bool = true
     ) -> [URLQueryItem] {
         var result = queryItems
-        let parameters = authorizationParameters(provider: provider, intent: intent)
+        let parameters = authorizationParameters(
+            provider: provider,
+            intent: intent,
+            usesGoogleFilePicker: usesGoogleFilePicker
+        )
         for name in parameters.keys.sorted() {
             result.removeAll { $0.name == name }
             result.append(URLQueryItem(name: name, value: parameters[name]))
