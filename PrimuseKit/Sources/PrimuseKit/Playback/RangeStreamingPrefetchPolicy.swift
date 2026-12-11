@@ -22,7 +22,8 @@ public enum RangeStreamingPrefetchPolicy {
             return 0
         // 115:同一条直链几路并发 Range 会被 CDN 限速或拒绝(真实账号上还没核实能放开),
         // 播放只多预读一块,和前台那一路加起来不超过两条。
-        case .ftp, .webdav, .infiniCloud, .synology, .synologyAudioStation, .pan115:
+        // OpenList 背后多是网盘 CDN(百度对同一条直链的并发 Range 限速),与 115 一样只多读一块。
+        case .ftp, .webdav, .infiniCloud, .openList, .synology, .synologyAudioStation, .pan115:
             return min(1, max(0, defaultValue))
         default:
             return max(0, defaultValue)
@@ -36,7 +37,7 @@ public enum RangeStreamingPrefetchPolicy {
         for sourceType: MusicSourceType
     ) -> Bool {
         switch sourceType {
-        case .webdav, .infiniCloud, .synology, .synologyAudioStation, .jellyfin, .emby, .plex:
+        case .webdav, .infiniCloud, .openList, .synology, .synologyAudioStation, .jellyfin, .emby, .plex:
             return true
         default:
             return false
@@ -139,7 +140,7 @@ public enum RangeStreamingPrefetchPolicy {
     public static func allowsAutomaticTrailingFill(for sourceType: MusicSourceType) -> Bool {
         switch sourceType {
         // Audio Station 与群晖直连落在同一台 DSM 的 CGI 上,保持同样的按需读取。
-        case .oneDrive, .ftp, .webdav, .infiniCloud, .synology, .synologyAudioStation:
+        case .oneDrive, .ftp, .webdav, .infiniCloud, .openList, .synology, .synologyAudioStation:
             return false
         default:
             return true

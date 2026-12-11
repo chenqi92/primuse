@@ -5,9 +5,9 @@ import Testing
 
 @Suite("来源品牌图标")
 struct SourceBrandIconTests {
-    /// 协议与本机来源没有厂商，界面继续画 SF Symbol。
+    /// 协议与本机来源没有厂商，界面继续画 SF Symbol；OpenList 的图标授权不许商用，拿到许可前也画符号。
     private static let symbolOnlyTypes: Set<MusicSourceType> = [
-        .webdav, .smb, .ftp, .sftp, .nfs, .upnp, .s3, .appleMusic, .appleMusicLibrary, .local,
+        .webdav, .smb, .ftp, .sftp, .nfs, .upnp, .s3, .appleMusic, .appleMusicLibrary, .local, .openList,
     ]
 
     @Test("有厂商的来源都有图标键，协议与本机来源没有")

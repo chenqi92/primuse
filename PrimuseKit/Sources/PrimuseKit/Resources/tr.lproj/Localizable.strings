@@ -1111,3 +1111,20 @@
 "immersive_flow_style_tilt" = "Cam Perspektif";
 "immersive_flow_style_rack" = "Kristal Raf";
 "immersive_flow_style_fan" = "Katmanlı Yelpaze";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList · Bulut sürücüleri tek yerde";
+"ext.tv.sources.hint.openList" = "AList · bulut sürücüler";
+"error.openlist.invalidURL" = "OpenList sunucu adresi geçersiz.";
+"error.openlist.notOpenList" = "Bu adres bir OpenList veya AList sunucusu gibi yanıt vermiyor. Adresi ve yol önekini kontrol edin.";
+"error.openlist.authenticationFailed" = "OpenList oturumu açılamadı. Kullanıcı adını ve parolayı ya da hesabın devre dışı olup olmadığını kontrol edin.";
+"error.openlist.guestDisabled" = "Bu OpenList sunucusunda misafir erişimi kapalı. Bir hesapla oturum açın.";
+"error.openlist.twoFactorRequired" = "Bu OpenList hesabı iki adımlı doğrulama kullanıyor. Kod girmek için kaynağın klasörlerini açın.";
+"error.openlist.twoFactorRejected" = "Doğrulama kodu kabul edilmedi. Kimlik doğrulayıcı uygulamanızdaki güncel kodu girin.";
+"error.openlist.tooManyAttempts" = "Çok fazla başarısız oturum açma denemesi. OpenList bu cihazdan oturum açmayı birkaç dakikalığına durdurdu.";
+"error.openlist.passwordRequired" = "“%@” klasörü parola korumalı ya da bu hesap onu açamıyor.";
+"error.openlist.permissionDenied" = "Bu OpenList hesabının bunu yapma izni yok. Sunucu yöneticisinden izin isteyin.";
+"error.openlist.notFound" = "“%@” artık OpenList sunucusunda yok.";
+"error.openlist.server" = "OpenList bir hata bildirdi: %@";
+"error.openlist.http" = "OpenList sunucusu HTTP %@ döndürdü.";
+"error.openlist.invalidResponse" = "OpenList eksik veya beklenmeyen bir yanıt döndürdü.";

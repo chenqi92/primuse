@@ -9012,3 +9012,12 @@
 "comments_server_connect_https_footer" = "服务本身用 HTTPS 时打开。证书按评论地址的主机名校验。";
 "comments_server_connect_no_services" = "这个节点上还没有服务。";
 "search_playlist_contains_song_format" = "包含「%@」";
+
+/* OpenList */
+"openlist_account_hint" = "填 OpenList 的账号，不是网盘的账号；服务器开放了游客访问时也可以选「访客」。账号开了两步验证的，连接时会请你输入验证码。";
+"openlist_otp_prompt_title" = "两步验证";
+"openlist_otp_prompt_message" = "这个 OpenList 账号开了两步验证，请输入验证器里的 6 位数字。";
+"openlist_otp_placeholder" = "验证码";
+"openlist_folder_password_title" = "文件夹密码";
+"openlist_folder_password_message %@" = "「%@」设了密码。输入后会记在这台设备上，以后不再问。";
+"openlist_folder_password_required" = "这个文件夹设了密码，在选择目录时输入密码后才能读取。";

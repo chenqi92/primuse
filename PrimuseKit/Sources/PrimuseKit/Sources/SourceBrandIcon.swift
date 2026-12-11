@@ -17,6 +17,8 @@ extension MusicSourceType {
 
         // 协议：没有厂商，留着符号
         case .webdav, .smb, .ftp, .sftp, .nfs, .upnp, .s3: nil
+        // OpenList 的图标是 CC BY-NC-SA（不许商用）授权，拿到许可前先画符号。
+        case .openList: nil
 
         // 媒体服务器与服务端曲库
         case .jellyfin: "jellyfin"

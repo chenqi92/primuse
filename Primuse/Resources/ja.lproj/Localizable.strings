@@ -8920,3 +8920,12 @@
 "comments_server_connect_https_footer" = "サービス自体が HTTPS を使用している場合はオンにします。証明書はコメントアドレスのホスト名で検証されます。";
 "comments_server_connect_no_services" = "このノードにはまだサービスがありません。";
 "search_playlist_contains_song_format" = "「%@」を含む";
+
+/* OpenList */
+"openlist_account_hint" = "クラウドのアカウントではなく OpenList のアカウントを入力します。サーバーが許可していれば「ゲスト」も選べます。2 段階認証を使うアカウントでは、接続時に確認コードを入力します。";
+"openlist_otp_prompt_title" = "2 段階認証";
+"openlist_otp_prompt_message" = "この OpenList アカウントは 2 段階認証を使用しています。認証アプリに表示される 6 桁のコードを入力してください。";
+"openlist_otp_placeholder" = "コード";
+"openlist_folder_password_title" = "フォルダのパスワード";
+"openlist_folder_password_message %@" = "「%@」はパスワードで保護されています。パスワードはこのデバイスに保存され、次回からは尋ねられません。";
+"openlist_folder_password_required" = "このフォルダはパスワードで保護されています。フォルダを選ぶ画面でパスワードを入力すると読み込めます。";

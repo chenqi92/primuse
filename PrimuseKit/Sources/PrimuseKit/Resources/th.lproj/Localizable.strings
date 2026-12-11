@@ -1111,3 +1111,20 @@
 "immersive_flow_style_tilt" = "ปกเอียงใส";
 "immersive_flow_style_rack" = "ชั้นคริสตัล";
 "immersive_flow_style_fan" = "ซ้อนเหลื่อมมิติ";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList · รวมคลาวด์ไดรฟ์ไว้ในที่เดียว";
+"ext.tv.sources.hint.openList" = "AList · รวมคลาวด์";
+"error.openlist.invalidURL" = "ที่อยู่เซิร์ฟเวอร์ OpenList ไม่ถูกต้อง";
+"error.openlist.notOpenList" = "ที่อยู่นี้ไม่ตอบสนองแบบเซิร์ฟเวอร์ OpenList หรือ AList โปรดตรวจสอบที่อยู่และคำนำหน้าพาธ";
+"error.openlist.authenticationFailed" = "ลงชื่อเข้า OpenList ไม่สำเร็จ โปรดตรวจสอบชื่อผู้ใช้และรหัสผ่าน หรือดูว่าบัญชีถูกปิดใช้งานหรือไม่";
+"error.openlist.guestDisabled" = "เซิร์ฟเวอร์ OpenList นี้ปิดการเข้าถึงแบบผู้เยี่ยมชม โปรดลงชื่อเข้าด้วยบัญชี";
+"error.openlist.twoFactorRequired" = "บัญชี OpenList นี้ใช้การยืนยันสองขั้นตอน โปรดเปิดหน้าโฟลเดอร์ของแหล่งนี้เพื่อป้อนรหัส";
+"error.openlist.twoFactorRejected" = "รหัสยืนยันไม่ถูกต้องหรือหมดอายุ โปรดป้อนรหัสปัจจุบันจากแอปยืนยันตัวตน";
+"error.openlist.tooManyAttempts" = "ลงชื่อเข้าไม่สำเร็จหลายครั้งเกินไป OpenList หยุดการลงชื่อเข้าจากอุปกรณ์นี้ไว้สองสามนาที";
+"error.openlist.passwordRequired" = "โฟลเดอร์ “%@” ตั้งรหัสผ่านไว้ หรือบัญชีนี้ไม่มีสิทธิ์เปิด";
+"error.openlist.permissionDenied" = "บัญชี OpenList นี้ไม่มีสิทธิ์ทำสิ่งนี้ โปรดขอสิทธิ์จากผู้ดูแลเซิร์ฟเวอร์";
+"error.openlist.notFound" = "ไม่มี “%@” บนเซิร์ฟเวอร์ OpenList แล้ว";
+"error.openlist.server" = "OpenList แจ้งข้อผิดพลาด: %@";
+"error.openlist.http" = "เซิร์ฟเวอร์ OpenList ตอบกลับ HTTP %@";
+"error.openlist.invalidResponse" = "OpenList ตอบกลับข้อมูลไม่ครบหรือไม่ถูกรูปแบบ";

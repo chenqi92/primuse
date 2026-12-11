@@ -8683,3 +8683,12 @@
 "comments_server_connect_https_footer" = "Turn this on if the service itself uses HTTPS. Its certificate is checked against the comment address’s host name.";
 "comments_server_connect_no_services" = "This node has no services yet.";
 "search_playlist_contains_song_format" = "Contains “%@”";
+
+/* OpenList */
+"openlist_account_hint" = "Use your OpenList account, not a cloud drive account, or choose Guest if the server allows it. If the account uses two-step verification, you’ll be asked for a code when you connect.";
+"openlist_otp_prompt_title" = "Two-Step Verification";
+"openlist_otp_prompt_message" = "This OpenList account uses two-step verification. Enter the 6-digit code from your authenticator app.";
+"openlist_otp_placeholder" = "Code";
+"openlist_folder_password_title" = "Folder Password";
+"openlist_folder_password_message %@" = "“%@” is password-protected. The password is saved on this device so you won’t be asked again.";
+"openlist_folder_password_required" = "This folder is password-protected. Enter its password when choosing folders to read it.";

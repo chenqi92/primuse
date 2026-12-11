@@ -1165,7 +1165,7 @@ struct MacSourcesView: View {
                 onConfirm: onConfirm,
                 onEditAddress: onEditAddress
             )
-        case .webdav, .infiniCloud:
+        case .webdav, .infiniCloud, .openList:
             WebDAVBrowserView(
                 source: source,
                 connector: sourceManager.connector(for: source),

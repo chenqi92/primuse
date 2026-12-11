@@ -127,6 +127,7 @@ struct TVSourceTypePicker: View {
         switch t {
         case .smb: return "SMB"
         case .webdav: return "WebDAV"
+        case .openList: return "OpenList"
         case .ftp: return "FTP"
         case .sftp: return "SFTP"
         case .nfs: return "NFS"
@@ -152,6 +153,7 @@ struct TVSourceTypePicker: View {
         switch t {
         case .smb: return PMString("ext.tv.sources.hint.smb")
         case .webdav: return PMString("ext.tv.sources.hint.webdav")
+        case .openList: return PMString("ext.tv.sources.hint.openList")
         case .infiniCloud: return t.subtitle
         case .ftp: return "FTP / FTPS"
         case .sftp: return PMString("ext.tv.sources.hint.sftp")

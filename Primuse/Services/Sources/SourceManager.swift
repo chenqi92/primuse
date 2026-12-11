@@ -4509,6 +4509,8 @@ extension SourceManager {
                     alternateTLSValidationHostname: source.alternateTLSValidationHostname
                 )
             }
+        case .openList:
+            connector = credentialProtectedConnector(for: source) { OpenListSource(source: source, password: $0) }
         case .ftp:
             connector = credentialProtectedConnector(for: source) { password in
                 FTPSource(

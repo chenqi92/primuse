@@ -82,6 +82,7 @@ public enum PalveniConnectServiceKindPolicy {
         case .sftp: return ["sftp", "ssh", "tcp"]
         case .nfs: return ["nfs", "tcp"]
         case .webdav: return web.union(["webdav"])
+        case .openList: return web.union(["openlist", "alist"])
         case .s3: return web.union(["s3", "minio"])
         case .subsonic, .navidrome, .airsonic, .gonic, .zspace:
             return web.union(["subsonic", "opensubsonic", "navidrome", "airsonic", "gonic"])

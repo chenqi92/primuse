@@ -1161,3 +1161,20 @@
 "immersive_flow_style_tilt" = "晶透斜立";
 "immersive_flow_style_rack" = "水晶书脊";
 "immersive_flow_style_fan" = "错落叠影";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList 聚合网盘";
+"ext.tv.sources.hint.openList" = "AList · 聚合网盘";
+"error.openlist.invalidURL" = "OpenList 服务器地址无效。";
+"error.openlist.notOpenList" = "这个地址不像 OpenList 或 AList 服务器，请检查地址和路径前缀。";
+"error.openlist.authenticationFailed" = "OpenList 登录失败，请检查用户名和密码，或这个账号是否被停用。";
+"error.openlist.guestDisabled" = "这台 OpenList 关闭了游客访问，请填写账号登录。";
+"error.openlist.twoFactorRequired" = "这个 OpenList 账号开了两步验证，请打开这个源的目录页输入验证码。";
+"error.openlist.twoFactorRejected" = "两步验证码不对或已过期，请输入验证器里当前的验证码。";
+"error.openlist.tooManyAttempts" = "登录失败次数太多，OpenList 暂停了这台设备的登录，请过几分钟再试。";
+"error.openlist.passwordRequired" = "文件夹「%@」设了密码，或这个账号没有权限打开。";
+"error.openlist.permissionDenied" = "这个 OpenList 账号没有这项操作的权限，请让服务器管理员开通。";
+"error.openlist.notFound" = "OpenList 上已经没有「%@」了。";
+"error.openlist.server" = "OpenList 报错：%@";
+"error.openlist.http" = "OpenList 服务器返回 HTTP %@。";
+"error.openlist.invalidResponse" = "OpenList 返回的数据不完整或格式不对。";

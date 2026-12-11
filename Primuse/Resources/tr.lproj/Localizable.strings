@@ -8825,3 +8825,12 @@
 "comments_server_connect_https_footer" = "Hizmetin kendisi HTTPS kullanıyorsa açın. Sertifikası yorum adresinin ana makine adıyla doğrulanır.";
 "comments_server_connect_no_services" = "Bu düğümde henüz hizmet yok.";
 "search_playlist_contains_song_format" = "“%@” içerir";
+
+/* OpenList */
+"openlist_account_hint" = "Bulut sürücü hesabını değil OpenList hesabınızı kullanın ya da sunucu izin veriyorsa “Misafir”i seçin. Hesap iki adımlı doğrulama kullanıyorsa bağlanırken kod istenir.";
+"openlist_otp_prompt_title" = "İki Adımlı Doğrulama";
+"openlist_otp_prompt_message" = "Bu OpenList hesabı iki adımlı doğrulama kullanıyor. Kimlik doğrulayıcı uygulamanızdaki 6 haneli kodu girin.";
+"openlist_otp_placeholder" = "Kod";
+"openlist_folder_password_title" = "Klasör Parolası";
+"openlist_folder_password_message %@" = "“%@” parola korumalı. Parola bu cihaza kaydedilir ve bir daha sorulmaz.";
+"openlist_folder_password_required" = "Bu klasör parola korumalı. Okumak için klasör seçerken parolasını girin.";

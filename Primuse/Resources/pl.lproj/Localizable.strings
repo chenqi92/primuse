@@ -8825,3 +8825,12 @@
 "comments_server_connect_https_footer" = "Włącz, jeśli sama usługa używa HTTPS. Jej certyfikat jest sprawdzany według nazwy hosta adresu komentarzy.";
 "comments_server_connect_no_services" = "Ten węzeł nie ma jeszcze usług.";
 "search_playlist_contains_song_format" = "Zawiera „%@”";
+
+/* OpenList */
+"openlist_account_hint" = "Użyj konta OpenList, a nie konta dysku w chmurze, albo wybierz „Gość”, jeśli serwer na to pozwala. Jeśli konto ma weryfikację dwuetapową, przy łączeniu pojawi się prośba o kod.";
+"openlist_otp_prompt_title" = "Weryfikacja dwuetapowa";
+"openlist_otp_prompt_message" = "To konto OpenList używa weryfikacji dwuetapowej. Wpisz 6-cyfrowy kod z aplikacji uwierzytelniającej.";
+"openlist_otp_placeholder" = "Kod";
+"openlist_folder_password_title" = "Hasło folderu";
+"openlist_folder_password_message %@" = "„%@” jest chroniony hasłem. Hasło zostanie zapisane na tym urządzeniu i nie będzie ponownie wymagane.";
+"openlist_folder_password_required" = "Ten folder jest chroniony hasłem. Wpisz hasło podczas wybierania folderów, aby go odczytać.";

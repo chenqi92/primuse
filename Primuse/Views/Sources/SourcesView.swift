@@ -2040,7 +2040,7 @@ struct SourcesContentView: View {
             switch routedSource.type {
             case .synology, .synologyAudioStation:
                 usesHTTP = routedSource.effectiveSynologyConnectionMode == .address
-            case .qnap, .ugreen, .fnos, .webdav, .s3,
+            case .qnap, .ugreen, .fnos, .webdav, .openList, .s3,
                  .jellyfin, .emby, .plex,
                  .subsonic, .navidrome, .airsonic, .gonic, .zspace,
                  .daoliyu, .audiobookshelf, .tingReader:
@@ -2354,7 +2354,7 @@ struct SourcesContentView: View {
                 onConfirm: onConfirm,
                 onEditAddress: onEditAddress
             )
-        case .webdav, .infiniCloud:
+        case .webdav, .infiniCloud, .openList:
             WebDAVBrowserView(
                 source: source,
                 connector: sourceManager.connector(for: source),

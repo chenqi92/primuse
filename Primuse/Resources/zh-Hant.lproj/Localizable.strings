@@ -8896,3 +8896,12 @@
 "comments_server_connect_https_footer" = "服務本身使用 HTTPS 時開啟。憑證會以評論地址的主機名稱驗證。";
 "comments_server_connect_no_services" = "這個節點上還沒有服務。";
 "search_playlist_contains_song_format" = "包含「%@」";
+
+/* OpenList */
+"openlist_account_hint" = "填寫 OpenList 的帳號，不是雲端硬碟的帳號；伺服器開放訪客存取時也可以選「訪客」。帳號開啟了兩步驟驗證的，連線時會請你輸入驗證碼。";
+"openlist_otp_prompt_title" = "兩步驟驗證";
+"openlist_otp_prompt_message" = "這個 OpenList 帳號開啟了兩步驟驗證，請輸入驗證器中的 6 位數字。";
+"openlist_otp_placeholder" = "驗證碼";
+"openlist_folder_password_title" = "資料夾密碼";
+"openlist_folder_password_message %@" = "「%@」設了密碼。輸入後會記在這台裝置上，之後不再詢問。";
+"openlist_folder_password_required" = "這個資料夾設了密碼，在選擇目錄時輸入密碼後才能讀取。";

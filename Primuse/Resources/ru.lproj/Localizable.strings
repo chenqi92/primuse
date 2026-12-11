@@ -8825,3 +8825,12 @@
 "comments_server_connect_https_footer" = "Включите, если сам сервис использует HTTPS. Сертификат проверяется по имени хоста адреса комментариев.";
 "comments_server_connect_no_services" = "На этом узле пока нет сервисов.";
 "search_playlist_contains_song_format" = "Содержит «%@»";
+
+/* OpenList */
+"openlist_account_hint" = "Укажите учётную запись OpenList, а не облачного диска, или выберите «Гость», если сервер это разрешает. Если включена двухэтапная проверка, при подключении потребуется код.";
+"openlist_otp_prompt_title" = "Двухэтапная проверка";
+"openlist_otp_prompt_message" = "Для этой учётной записи OpenList включена двухэтапная проверка. Введите 6-значный код из приложения-аутентификатора.";
+"openlist_otp_placeholder" = "Код";
+"openlist_folder_password_title" = "Пароль папки";
+"openlist_folder_password_message %@" = "Папка «%@» защищена паролем. Пароль сохранится на этом устройстве, и больше его не спросят.";
+"openlist_folder_password_required" = "Эта папка защищена паролем. Введите его при выборе папок, чтобы её прочитать.";

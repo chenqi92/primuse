@@ -145,6 +145,8 @@ extension TVStore {
         await registry.setCloudTokenRefreshProvider({ sourceID, rejected, synced in
             try await U115Source.sharedTokenRefresh(sourceID: sourceID, rejectedAccessToken: rejected, synced: synced)
         }, for: .pan115)
+        // OpenList 的播放与列目录共用本机存的登录令牌和文件夹密码(`OpenListSessionStore`),不各登各的。
+        await registry.register(OpenListStreamResolver(hooks: { OpenListSessionStore.hooks(sourceID: $0.id, username: $0.username ?? "") }), for: [.openList])
     }
 
     /// 核对并拉取云端更新过的凭据包。`force == true`(扫描或测试连接遇到缺凭据 / 旧令牌被拒)时

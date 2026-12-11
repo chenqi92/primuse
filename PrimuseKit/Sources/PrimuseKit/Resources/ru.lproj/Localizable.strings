@@ -1111,3 +1111,20 @@
 "immersive_flow_style_tilt" = "Стеклянный каскад";
 "immersive_flow_style_rack" = "Хрустальная полка";
 "immersive_flow_style_fan" = "Слоистый веер";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList · Облачные диски в одном месте";
+"ext.tv.sources.hint.openList" = "AList · облачные диски";
+"error.openlist.invalidURL" = "Неверный адрес сервера OpenList.";
+"error.openlist.notOpenList" = "По этому адресу не отвечает сервер OpenList или AList. Проверьте адрес и префикс пути.";
+"error.openlist.authenticationFailed" = "Не удалось войти в OpenList. Проверьте имя пользователя и пароль или не отключена ли учётная запись.";
+"error.openlist.guestDisabled" = "На этом сервере OpenList гостевой доступ выключен. Войдите с учётной записью.";
+"error.openlist.twoFactorRequired" = "Для этой учётной записи OpenList включена двухэтапная проверка. Откройте папки источника, чтобы ввести код.";
+"error.openlist.twoFactorRejected" = "Код подтверждения не принят. Введите текущий код из приложения-аутентификатора.";
+"error.openlist.tooManyAttempts" = "Слишком много неудачных попыток входа. OpenList на несколько минут заблокировал вход с этого устройства.";
+"error.openlist.passwordRequired" = "Папка «%@» защищена паролем, или у этой учётной записи нет к ней доступа.";
+"error.openlist.permissionDenied" = "У этой учётной записи OpenList нет такого права. Попросите администратора сервера выдать его.";
+"error.openlist.notFound" = "«%@» больше нет на сервере OpenList.";
+"error.openlist.server" = "OpenList сообщил об ошибке: %@";
+"error.openlist.http" = "Сервер OpenList вернул HTTP %@.";
+"error.openlist.invalidResponse" = "OpenList вернул неполный или неожиданный ответ.";

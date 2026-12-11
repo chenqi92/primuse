@@ -8825,3 +8825,12 @@
 "comments_server_connect_https_footer" = "شغّل هذا الخيار إذا كانت الخدمة نفسها تستخدم HTTPS. يتم التحقق من شهادتها باستخدام اسم المضيف في عنوان التعليقات.";
 "comments_server_connect_no_services" = "لا توجد خدمات على هذه العقدة بعد.";
 "search_playlist_contains_song_format" = "يتضمن «%@»";
+
+/* OpenList */
+"openlist_account_hint" = "استخدم حساب OpenList وليس حساب التخزين السحابي، أو اختر «ضيف» إذا كان الخادم يسمح بذلك. إذا كان الحساب يستخدم التحقق بخطوتين، فسيُطلب منك رمز عند الاتصال.";
+"openlist_otp_prompt_title" = "التحقق بخطوتين";
+"openlist_otp_prompt_message" = "يستخدم حساب OpenList هذا التحقق بخطوتين. أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة.";
+"openlist_otp_placeholder" = "الرمز";
+"openlist_folder_password_title" = "كلمة مرور المجلد";
+"openlist_folder_password_message %@" = "«%@» محمي بكلمة مرور. ستُحفظ كلمة المرور على هذا الجهاز فلن تُسأل عنها مرة أخرى.";
+"openlist_folder_password_required" = "هذا المجلد محمي بكلمة مرور. أدخلها عند اختيار المجلدات لتتمكن من قراءته.";

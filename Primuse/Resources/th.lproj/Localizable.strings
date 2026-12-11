@@ -8825,3 +8825,12 @@
 "comments_server_connect_https_footer" = "เปิดใช้เมื่อบริการใช้ HTTPS เอง ใบรับรองจะถูกตรวจสอบกับชื่อโฮสต์ของที่อยู่ความคิดเห็น";
 "comments_server_connect_no_services" = "โหนดนี้ยังไม่มีบริการ";
 "search_playlist_contains_song_format" = "มี “%@”";
+
+/* OpenList */
+"openlist_account_hint" = "ใช้บัญชี OpenList ไม่ใช่บัญชีคลาวด์ไดรฟ์ หรือเลือก “แขกรับเชิญ” หากเซิร์ฟเวอร์อนุญาต ถ้าบัญชีใช้การยืนยันสองขั้นตอน ระบบจะขอรหัสตอนเชื่อมต่อ";
+"openlist_otp_prompt_title" = "การยืนยันสองขั้นตอน";
+"openlist_otp_prompt_message" = "บัญชี OpenList นี้ใช้การยืนยันสองขั้นตอน โปรดป้อนรหัส 6 หลักจากแอปยืนยันตัวตน";
+"openlist_otp_placeholder" = "รหัส";
+"openlist_folder_password_title" = "รหัสผ่านโฟลเดอร์";
+"openlist_folder_password_message %@" = "“%@” ตั้งรหัสผ่านไว้ รหัสผ่านจะบันทึกไว้ในอุปกรณ์นี้และจะไม่ถามอีก";
+"openlist_folder_password_required" = "โฟลเดอร์นี้ตั้งรหัสผ่านไว้ ป้อนรหัสผ่านตอนเลือกโฟลเดอร์จึงจะอ่านได้";

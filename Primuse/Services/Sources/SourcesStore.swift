@@ -21,9 +21,7 @@ private actor SourceCredentialPurgeExecutor {
         let passwordDeleted = !requiredStores.contains(.password)
             || KeychainService.deletePassword(for: source.id)
         let fnConnectAccessCodeDeleted = source.type != .fnMusic
-            || KeychainService.deletePassword(
-                for: FnMusicAPIProtocol.fnConnectAccessCodeAccount(sourceID: source.id)
-            )
+            || KeychainService.deletePassword(for: FnMusicAPIProtocol.fnConnectAccessCodeAccount(sourceID: source.id))
         // 自定义请求头是凭据:删源时钥匙串项与进程内登记一起清掉,删不掉就不算清理完。
         let customHeadersDeleted = !SourceCustomHeaders.isSupported(for: source.type)
             || SourceCustomHeaderCredentialStore.delete(sourceID: source.id)
@@ -49,6 +47,7 @@ private actor SourceCredentialPurgeExecutor {
           customHeadersDeleted else { return false }
         LocalBookmarkStore.remove(sourceID: source.id)
         CloudDirectoryNameStore.deleteAll(for: source.id)
+        if source.type == .openList { OpenListSessionStore.deleteAll(sourceID: source.id) }
         #endif
         return true
     }

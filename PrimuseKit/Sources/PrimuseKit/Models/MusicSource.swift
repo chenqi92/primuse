@@ -37,6 +37,9 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
 
     // Protocols
     case webdav
+    /// OpenList(AList v3 的社区分支)原生接口:一个登录挂着多家网盘,列目录走分页 JSON,播放走 `/d`
+    /// 直链。和 WebDAV 一样按地址加账号连,所以归在协议一组、紧挨 WebDAV。rawValue 会写进同步记录,不能改。
+    case openList
     case smb
     case ftp
     case sftp
@@ -133,6 +136,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         case .daoliyu:
             return String(localized: "src.displayName.daoliyu", bundle: Bundle.primuseKit)
         case .webdav: return "WebDAV"
+        case .openList: return "OpenList"
         case .smb: return "SMB/CIFS"
         case .ftp: return "FTP"
         case .sftp: return "SFTP"
@@ -185,6 +189,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         case .tingReader: return "headphones"
         case .daoliyu: return "music.note.house"
         case .webdav: return "globe"
+        case .openList: return "square.stack.3d.up"
         case .smb: return "network"
         case .ftp: return "arrow.up.arrow.down.circle"
         case .sftp: return "lock.shield"
@@ -404,7 +409,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     public var continuesToDirectorySelectionAfterCreation: Bool {
         switch self {
         case .synology, .qnap, .ugreen, .fnos,
-             .webdav, .smb, .ftp, .sftp, .nfs, .upnp, .s3,
+             .webdav, .openList, .smb, .ftp, .sftp, .nfs, .upnp, .s3,
              .baiduPan, .aliyunDrive, .googleDrive, .oneDrive, .dropbox,
              .drime, .pan115, .pan123, .guangya, .pcloud, .infiniCloud:
             return true
@@ -416,7 +421,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     public var category: SourceCategory {
         switch self {
         case .synology, .qnap, .ugreen, .fnos: return .nas
-        case .webdav, .smb, .ftp, .sftp, .nfs, .upnp, .s3: return .protocol
+        case .webdav, .openList, .smb, .ftp, .sftp, .nfs, .upnp, .s3: return .protocol
         case .jellyfin, .emby, .plex, .subsonic, .navidrome, .airsonic, .gonic, .zspace, .fnMusic, .daoliyu, .songloft,
              .audiobookshelf, .synologyAudioStation, .tingReader:
             return .mediaServer
@@ -440,6 +445,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         case .tingReader: return 3000
         case .daoliyu: return 4000
         case .webdav, .infiniCloud: return 443
+        case .openList: return OpenListAPIProtocol.defaultPort
         case .smb: return 445
         case .ftp: return 21
         case .sftp: return 22
@@ -483,6 +489,9 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         switch self {
         case .webdav, .s3:
             return useSsl ? 443 : 80
+        case .openList:
+            // 自己监听:明文 5244,配置里打开 HTTPS 时是 5245。反代后面的 443 由候选里的协议默认端口覆盖。
+            return useSsl ? OpenListAPIProtocol.defaultTLSPort : OpenListAPIProtocol.defaultPort
         case .jellyfin, .emby:
             return useSsl ? 8920 : 8096
         case .synology, .synologyAudioStation:
@@ -520,7 +529,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     /// unpublished vendor placeholders keep their existing single-entry flow.
     public var supportsAdaptiveConnections: Bool {
         switch self {
-        case .synology, .qnap, .ugreen, .webdav, .smb, .ftp, .sftp, .nfs, .s3,
+        case .synology, .qnap, .ugreen, .webdav, .openList, .smb, .ftp, .sftp, .nfs, .s3,
              .jellyfin, .emby, .plex, .subsonic, .navidrome, .airsonic, .gonic, .zspace,
              .fnMusic, .daoliyu, .songloft, .audiobookshelf, .synologyAudioStation, .tingReader:
             return true
@@ -534,7 +543,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     /// song path must keep the same identity whichever route is active.
     public var supportsEndpointSpecificPath: Bool {
         switch self {
-        case .synology, .qnap, .ugreen, .webdav, .jellyfin, .emby, .plex,
+        case .synology, .qnap, .ugreen, .webdav, .openList, .jellyfin, .emby, .plex,
              .subsonic, .navidrome, .airsonic, .gonic, .zspace,
              .fnMusic, .daoliyu, .songloft, .audiobookshelf, .synologyAudioStation, .tingReader:
             return true
@@ -568,7 +577,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     /// SMB/FTP/SFTP/NFS have exactly one wire protocol and one port to try.
     public var usesHTTPTransport: Bool {
         switch self {
-        case .synology, .qnap, .ugreen, .fnos, .webdav, .s3,
+        case .synology, .qnap, .ugreen, .fnos, .webdav, .openList, .s3,
              .jellyfin, .emby, .plex,
              .subsonic, .navidrome, .airsonic, .gonic, .zspace,
              .fnMusic, .daoliyu, .songloft, .audiobookshelf, .synologyAudioStation, .tingReader:
@@ -605,6 +614,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         category == .cloudDrive
             || isMediaServer
             || self == .webdav
+            || self == .openList
             || self == .synology
             || self == .qnap
             || self == .ugreen
@@ -681,7 +691,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     /// - FTP: standard "anonymous" login
     public var supportsAnonymous: Bool {
         switch self {
-        case .smb, .webdav, .ftp: return true
+        case .smb, .webdav, .openList, .ftp: return true
         default: return false
         }
     }
@@ -711,6 +721,8 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         case .daoliyu:
             return String(localized: "src.subtitle.daoliyu", bundle: Bundle.primuseKit)
         case .webdav: return "HTTPS/HTTP"
+        case .openList:
+            return String(localized: "src.subtitle.openList", bundle: Bundle.primuseKit)
         case .smb: return "SMB2/3, CIFS"
         case .ftp: return "FTP/FTPS/FTPES"
         case .sftp: return PMString("src.subtitle.sftp")
@@ -775,39 +787,6 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
             let types = MusicSourceType.catalogCases.filter { $0.category == cat }
             return types.isEmpty ? nil : (cat, types)
         }
-    }
-}
-
-/// Decides whether a persisted cloud-sync cursor is still safe to reuse after
-/// the app's supported source types change. An older build can consume a
-/// CloudKit change for a source type it cannot decode; without a cursor reset,
-/// upgrading that device never delivers the skipped record again.
-public enum CloudSourceTypeCompatibilityPolicy {
-    public enum PersistedStateAction: Equatable, Sendable {
-        case preserve
-        case resetAndRefetch
-    }
-
-    public static var currentFingerprint: String {
-        fingerprint(for: MusicSourceType.allCases.map(\.rawValue))
-    }
-
-    public static func fingerprint(for rawValues: [String]) -> String {
-        Array(Set(rawValues)).sorted().joined(separator: "\u{1F}")
-    }
-
-    /// 只有「现在认识、上次不认识」的类型才可能被旧版本跳过，才需要丢游标重拉；
-    /// 只是少了类型（上次的集合包含现在的）时游标照旧可用。没有记录过指纹的
-    /// 旧版本无从判断，仍然重拉一次。
-    public static func action(
-        storedFingerprint: String?,
-        currentFingerprint: String = currentFingerprint
-    ) -> PersistedStateAction {
-        guard let storedFingerprint else { return .resetAndRefetch }
-        guard storedFingerprint != currentFingerprint else { return .preserve }
-        let stored = Set(storedFingerprint.split(separator: "\u{1F}").map(String.init))
-        let current = Set(currentFingerprint.split(separator: "\u{1F}").map(String.init))
-        return current.isSubset(of: stored) ? .preserve : .resetAndRefetch
     }
 }
 

@@ -1111,3 +1111,20 @@
 "immersive_flow_style_tilt" = "تدفق زجاجي مائل";
 "immersive_flow_style_rack" = "رف كريستالي";
 "immersive_flow_style_fan" = "طبقات متدرجة";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList · كل مساحات التخزين السحابية في مكان واحد";
+"ext.tv.sources.hint.openList" = "AList · تخزين سحابي";
+"error.openlist.invalidURL" = "عنوان خادم OpenList غير صالح.";
+"error.openlist.notOpenList" = "هذا العنوان لا يستجيب كخادم OpenList أو AList. تحقّق من العنوان وبادئة المسار.";
+"error.openlist.authenticationFailed" = "تعذّر تسجيل الدخول إلى OpenList. تحقّق من اسم المستخدم وكلمة المرور، أو ما إذا كان الحساب معطّلًا.";
+"error.openlist.guestDisabled" = "وصول الضيف متوقف على خادم OpenList هذا. سجّل الدخول بحساب.";
+"error.openlist.twoFactorRequired" = "يستخدم حساب OpenList هذا التحقق بخطوتين. افتح مجلدات المصدر لإدخال الرمز.";
+"error.openlist.twoFactorRejected" = "لم يُقبل رمز التحقق. أدخل الرمز الحالي من تطبيق المصادقة.";
+"error.openlist.tooManyAttempts" = "محاولات تسجيل دخول فاشلة كثيرة. أوقف OpenList تسجيل الدخول من هذا الجهاز لبضع دقائق.";
+"error.openlist.passwordRequired" = "المجلد «%@» محمي بكلمة مرور، أو لا يمكن لهذا الحساب فتحه.";
+"error.openlist.permissionDenied" = "لا يملك حساب OpenList هذا صلاحية القيام بذلك. اطلب الصلاحية من مسؤول الخادم.";
+"error.openlist.notFound" = "لم يعد «%@» موجودًا على خادم OpenList.";
+"error.openlist.server" = "أبلغ OpenList عن خطأ: %@";
+"error.openlist.http" = "أعاد خادم OpenList الرمز HTTP %@.";
+"error.openlist.invalidResponse" = "أعاد OpenList استجابة غير مكتملة أو غير متوقعة.";

@@ -278,6 +278,8 @@ struct RemoteLocationUnreadableError: Error, LocalizedError, Sendable {
         case emptyReply
         /// 账号登录是好的，就是没有这个文件夹的读权限（Windows 的 System Volume Information、别人的私人文件夹……）。
         case accessDenied
+        /// OpenList 的文件夹（或它的上级）设了密码，没存密码或存的不对。选目录页据此弹密码框。
+        case passwordRequired
     }
 
     let path: String
@@ -293,6 +295,8 @@ struct RemoteLocationUnreadableError: Error, LocalizedError, Sendable {
             )
         case .accessDenied:
             String(localized: "auth_permission_denied")
+        case .passwordRequired:
+            String(localized: "openlist_folder_password_required")
         }
     }
 }

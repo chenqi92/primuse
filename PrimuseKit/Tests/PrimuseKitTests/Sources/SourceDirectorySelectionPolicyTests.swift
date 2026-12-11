@@ -7,7 +7,7 @@ struct SourceDirectorySelectionPolicyTests {
     func creationDirectorySelectionPolicy() {
         let expected: Set<MusicSourceType> = [
             .synology, .qnap, .ugreen, .fnos,
-            .webdav, .smb, .ftp, .sftp, .nfs, .upnp, .s3,
+            .webdav, .openList, .smb, .ftp, .sftp, .nfs, .upnp, .s3,
             .baiduPan, .aliyunDrive, .googleDrive, .oneDrive, .dropbox,
             .drime, .pan115, .pan123, .guangya, .pcloud, .infiniCloud,
         ]
@@ -20,6 +20,8 @@ struct SourceDirectorySelectionPolicyTests {
     func filesystemCreationWaitsForValidatedDirectorySelection() {
         #expect(SourceCreationPersistencePolicy.defersUntilValidatedDirectorySelection(for: .smb))
         #expect(SourceCreationPersistencePolicy.defersUntilValidatedDirectorySelection(for: .webdav))
+        #expect(SourceCreationPersistencePolicy.defersUntilValidatedDirectorySelection(for: .openList))
+        #expect(SourceDirectorySelectionPolicy.selectableRootPath(for: .openList, browserPath: "/") == "/")
 
         #expect(!SourceCreationPersistencePolicy.canCommitDeferredCreation(
             for: .smb,

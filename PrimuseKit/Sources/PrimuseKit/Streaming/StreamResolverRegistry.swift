@@ -91,6 +91,8 @@ public actor StreamResolverRegistry {
         // WebDAV / UPnP:tvOS 纯 HTTP 直连(Basic Auth / 直链),不再经中继。
         map[.webdav] = WebDavStreamResolver()
         map[.infiniCloud] = WebDavStreamResolver()
+        // OpenList:`/d` 链接带签名直连,百度这类存储另带 User-Agent 播放头。
+        map[.openList] = OpenListStreamResolver()
         map[.upnp] = UPnPStreamResolver()
         // 其余不可直连的源(SMB/NFS/FTP/SFTP/local)经 iPhone 局域网中继。
         let relay = RelayStreamResolver()
@@ -531,7 +533,7 @@ public actor StreamResolverRegistry {
     private static func requiresReachabilityProbe(_ type: MusicSourceType) -> Bool {
         switch type {
         case .synology, .qnap, .ugreen, .fnMusic, .daoliyu, .songloft, .audiobookshelf, .synologyAudioStation,
-             .tingReader, .webdav, .s3, .jellyfin, .emby, .plex,
+             .tingReader, .webdav, .openList, .s3, .jellyfin, .emby, .plex,
              .subsonic, .navidrome, .airsonic, .gonic, .zspace:
             return true
         default:

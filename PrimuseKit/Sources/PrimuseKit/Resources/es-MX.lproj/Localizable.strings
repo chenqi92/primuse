@@ -1111,3 +1111,20 @@
 "immersive_flow_style_tilt" = "Flujo inclinado";
 "immersive_flow_style_rack" = "Estante de cristal";
 "immersive_flow_style_fan" = "Abanico en capas";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList · Tus nubes en un solo lugar";
+"ext.tv.sources.hint.openList" = "AList · Nubes reunidas";
+"error.openlist.invalidURL" = "La dirección del servidor OpenList no es válida.";
+"error.openlist.notOpenList" = "Esta dirección no responde como un servidor OpenList o AList. Revisa la dirección y el prefijo de ruta.";
+"error.openlist.authenticationFailed" = "No se pudo iniciar sesión en OpenList. Revisa el usuario y la contraseña, o si la cuenta está desactivada.";
+"error.openlist.guestDisabled" = "El acceso de invitado está desactivado en este servidor OpenList. Inicia sesión con una cuenta.";
+"error.openlist.twoFactorRequired" = "Esta cuenta de OpenList usa verificación en dos pasos. Abre las carpetas de la fuente para ingresar un código.";
+"error.openlist.twoFactorRejected" = "No se aceptó el código de verificación. Ingresa el código actual de tu app de autenticación.";
+"error.openlist.tooManyAttempts" = "Demasiados intentos fallidos. OpenList pausó el inicio de sesión desde este dispositivo por unos minutos.";
+"error.openlist.passwordRequired" = "La carpeta “%@” está protegida con contraseña o esta cuenta no puede abrirla.";
+"error.openlist.permissionDenied" = "Esta cuenta de OpenList no tiene permiso para hacer eso. Pídeselo al administrador del servidor.";
+"error.openlist.notFound" = "“%@” ya no existe en el servidor OpenList.";
+"error.openlist.server" = "OpenList informó un error: %@";
+"error.openlist.http" = "El servidor OpenList devolvió HTTP %@.";
+"error.openlist.invalidResponse" = "OpenList devolvió una respuesta incompleta o inesperada.";

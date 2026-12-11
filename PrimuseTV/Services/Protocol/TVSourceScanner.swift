@@ -1295,10 +1295,7 @@ extension TVSourceScanner {
                 }
             )
         case .sftp:
-            guard let connector = TVSFTPConnectorFactory.make(source: source, credential: credential) else {
-                return nil
-            }
-            return TVConnectorLister(connector: connector)
+            return TVSFTPConnectorFactory.make(source: source, credential: credential).map { TVConnectorLister(connector: $0) }
         case .upnp:
             // UPnP 的「根」是 ContentDirectory 的 0 号容器,不是文件系统路径。
             return TVConnectorLister(connector: UPnPSource(sourceID: source.id))
@@ -1308,6 +1305,8 @@ extension TVSourceScanner {
             return TVQnapLister(source: source, credential: credential)
         case .webdav, .infiniCloud:
             return TVWebDAVDirectoryLister(source: source, credential: credential)
+        case .openList: // 与 iPhone、Mac 同一个连接器:登录、令牌、翻页与文件夹密码三端同码。
+            return TVConnectorLister(connector: OpenListSource(source: source, password: credential?.password ?? "", username: credential?.username))
         case .ftp:
             return TVFTPLister(source: source, credential: credential)
         case .jellyfin, .emby, .plex, .subsonic, .navidrome, .airsonic, .gonic, .zspace:

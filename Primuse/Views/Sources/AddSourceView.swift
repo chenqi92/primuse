@@ -746,6 +746,7 @@ struct AddSourceView: View {
                 if sourceType == .zspace {
                     macInfoRow(LocalizedStringKey(PMString("zspace_account_hint")))
                 }
+                if sourceType == .openList { macInfoRow("openlist_account_hint") }
                 if sourceType == .fnMusic {
                     macInfoRow("fnmusic_account_hint")
                     // 访问码只在地址被认成 FN ID 时才有意义 —— 不再靠分段选择器。
@@ -1288,6 +1289,7 @@ struct AddSourceView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                if sourceType == .openList { Text("openlist_account_hint").font(.caption).foregroundStyle(.secondary) }
                 if sourceType == .fnMusic {
                     Text("fnmusic_account_hint")
                         .font(.caption)

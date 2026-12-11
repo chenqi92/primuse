@@ -29,7 +29,7 @@ public enum SourceDirectorySelectionPolicy {
         guard browserPath.isEmpty || browserPath == "/" else { return nil }
         switch sourceType {
         case .s3: return ""
-        case .drime, .smb, .webdav, .infiniCloud: return "/"
+        case .drime, .smb, .webdav, .infiniCloud, .openList: return "/"
         default: return nil
         }
     }

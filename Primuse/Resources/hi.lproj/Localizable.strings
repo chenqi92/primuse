@@ -8825,3 +8825,12 @@
 "comments_server_connect_https_footer" = "अगर सेवा ख़ुद HTTPS इस्तेमाल करती है तो इसे चालू करें। उसके सर्टिफ़िकेट की जाँच टिप्पणी पते के होस्ट नाम से होती है।";
 "comments_server_connect_no_services" = "इस नोड पर अभी कोई सेवा नहीं है।";
 "search_playlist_contains_song_format" = "“%@” शामिल है";
+
+/* OpenList */
+"openlist_account_hint" = "क्लाउड ड्राइव का नहीं, अपना OpenList खाता डालें, या सर्वर अनुमति दे तो “अतिथि” चुनें। खाते में दो-चरणीय सत्यापन चालू हो तो कनेक्ट करते समय कोड मांगा जाएगा।";
+"openlist_otp_prompt_title" = "दो-चरणीय सत्यापन";
+"openlist_otp_prompt_message" = "यह OpenList खाता दो-चरणीय सत्यापन का उपयोग करता है। अपने ऑथेंटिकेटर ऐप का 6 अंकों का कोड डालें।";
+"openlist_otp_placeholder" = "कोड";
+"openlist_folder_password_title" = "फ़ोल्डर पासवर्ड";
+"openlist_folder_password_message %@" = "“%@” पासवर्ड से सुरक्षित है। पासवर्ड इस डिवाइस पर सहेजा जाएगा, ताकि दोबारा न पूछा जाए।";
+"openlist_folder_password_required" = "यह फ़ोल्डर पासवर्ड से सुरक्षित है। इसे पढ़ने के लिए फ़ोल्डर चुनते समय पासवर्ड डालें।";

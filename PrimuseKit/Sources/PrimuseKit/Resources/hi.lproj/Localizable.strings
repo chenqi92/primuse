@@ -1111,3 +1111,20 @@
 "immersive_flow_style_tilt" = "ग्लास झुकाव";
 "immersive_flow_style_rack" = "क्रिस्टल रैक";
 "immersive_flow_style_fan" = "परतदार फ़ैन";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList · सभी क्लाउड ड्राइव एक जगह";
+"ext.tv.sources.hint.openList" = "AList · क्लाउड ड्राइव";
+"error.openlist.invalidURL" = "OpenList सर्वर का पता अमान्य है।";
+"error.openlist.notOpenList" = "यह पता OpenList या AList सर्वर की तरह जवाब नहीं देता। पता और पाथ प्रीफ़िक्स जांचें।";
+"error.openlist.authenticationFailed" = "OpenList में साइन इन नहीं हो सका। उपयोगकर्ता नाम और पासवर्ड जांचें, या देखें कि खाता अक्षम तो नहीं है।";
+"error.openlist.guestDisabled" = "इस OpenList सर्वर पर अतिथि पहुंच बंद है। किसी खाते से साइन इन करें।";
+"error.openlist.twoFactorRequired" = "यह OpenList खाता दो-चरणीय सत्यापन का उपयोग करता है। कोड डालने के लिए स्रोत के फ़ोल्डर खोलें।";
+"error.openlist.twoFactorRejected" = "सत्यापन कोड स्वीकार नहीं हुआ। अपने ऑथेंटिकेटर ऐप का मौजूदा कोड डालें।";
+"error.openlist.tooManyAttempts" = "बहुत बार साइन इन विफल हुआ। OpenList ने इस डिवाइस से साइन इन कुछ मिनटों के लिए रोक दिया है।";
+"error.openlist.passwordRequired" = "फ़ोल्डर “%@” पासवर्ड से सुरक्षित है, या यह खाता इसे नहीं खोल सकता।";
+"error.openlist.permissionDenied" = "इस OpenList खाते को यह करने की अनुमति नहीं है। सर्वर एडमिन से अनुमति मांगें।";
+"error.openlist.notFound" = "“%@” अब OpenList सर्वर पर मौजूद नहीं है।";
+"error.openlist.server" = "OpenList ने त्रुटि बताई: %@";
+"error.openlist.http" = "OpenList सर्वर ने HTTP %@ लौटाया।";
+"error.openlist.invalidResponse" = "OpenList ने अधूरा या अप्रत्याशित जवाब दिया।";

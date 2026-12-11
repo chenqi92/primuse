@@ -135,7 +135,7 @@ enum TVSourceLocalLibraryPolicy {
     /// 电视端能自己列目录、自己建库的类型。唯一真源:这里加一种,
     /// `TVSourceScanner.makeSingleLister` 必须同时给出对应的列举器。
     static let directScanTypes: Set<MusicSourceType> = [
-        .smb, .synology, .qnap, .ugreen, .webdav, .ftp, .sftp, .nfs, .s3, .upnp,
+        .smb, .synology, .qnap, .ugreen, .webdav, .openList, .ftp, .sftp, .nfs, .s3, .upnp,
         .jellyfin, .emby, .plex,
         .subsonic, .navidrome, .airsonic, .gonic, .zspace,
         .fnMusic, .daoliyu, .songloft, .audiobookshelf, .synologyAudioStation, .tingReader,
@@ -1390,7 +1390,7 @@ extension TVStore {
     private static let manualCredentialTypes: Set<MusicSourceType> = [
         .subsonic, .navidrome, .airsonic, .gonic, .zspace, .fnMusic, .daoliyu, .songloft, .audiobookshelf, .tingReader,
         .synology, .synologyAudioStation, .qnap, .ugreen,
-        .jellyfin, .emby, .plex, .infiniCloud,
+        .jellyfin, .emby, .plex, .infiniCloud, .openList,
     ]
 
     /// 判断一个源能否在 Apple TV 上播放(注册表支持类型 + 凭据/中继可用性)。
@@ -1609,7 +1609,7 @@ extension TVStore {
     /// (`CloudDeviceAuthSupport`),或者像 123 云盘、Drime 那样直接填开发者密钥。
     static let addableTypes: [MusicSourceType] = [
         .smb, .synology, .qnap, .ugreen,
-        .webdav, .ftp, .sftp, .nfs, .s3, .upnp,
+        .webdav, .openList, .ftp, .sftp, .nfs, .s3, .upnp,
         .jellyfin, .emby, .plex,
         .subsonic, .navidrome, .airsonic, .gonic, .zspace,
         .fnMusic, .daoliyu, .songloft, .audiobookshelf, .synologyAudioStation, .tingReader,

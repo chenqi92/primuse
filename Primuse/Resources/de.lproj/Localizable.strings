@@ -8919,3 +8919,12 @@
 "comments_server_connect_https_footer" = "Aktiviere dies, wenn der Dienst selbst HTTPS verwendet. Sein Zertifikat wird mit dem Hostnamen der Kommentaradresse geprüft.";
 "comments_server_connect_no_services" = "Auf diesem Knoten gibt es noch keine Dienste.";
 "search_playlist_contains_song_format" = "Enthält „%@“";
+
+/* OpenList */
+"openlist_account_hint" = "Verwende dein OpenList-Konto, nicht das eines Cloud-Speichers, oder wähle „Gast“, wenn der Server das erlaubt. Nutzt das Konto die Bestätigung in zwei Schritten, wirst du beim Verbinden nach einem Code gefragt.";
+"openlist_otp_prompt_title" = "Bestätigung in zwei Schritten";
+"openlist_otp_prompt_message" = "Dieses OpenList-Konto nutzt die Bestätigung in zwei Schritten. Gib den 6-stelligen Code aus deiner Authentifizierungs-App ein.";
+"openlist_otp_placeholder" = "Code";
+"openlist_folder_password_title" = "Ordnerpasswort";
+"openlist_folder_password_message %@" = "„%@“ ist passwortgeschützt. Das Passwort wird auf diesem Gerät gespeichert, damit du nicht erneut gefragt wirst.";
+"openlist_folder_password_required" = "Dieser Ordner ist passwortgeschützt. Gib das Passwort bei der Ordnerauswahl ein, um ihn zu lesen.";

@@ -149,6 +149,9 @@ public enum SourceServiceFingerprint {
         case .audiobookshelf:
             // 免登录的状态接口:{"isInit":true,"language":"en-us",…}。
             return ProbeRequest(path: "/status")
+        case .openList:
+            // 免登录的站点设置:{"code":200,"message":"success","data":{"allow_indexed":…,"version":…}}。
+            return ProbeRequest(path: "/api/public/settings")
         case .tingReader:
             // 免登录的统计接口:{"total_books":…,"total_chapters":…,"total_duration":…,"last_scan_time":…}。
             // `/api/health` 只回 status/version,任何服务都可能长那样。
@@ -165,7 +168,7 @@ public enum SourceServiceFingerprint {
         guard probeRequest(for: sourceType) != nil else { return false }
         switch sourceType {
         case .jellyfin, .emby, .plex, .subsonic, .navidrome, .airsonic, .gonic, .zspace,
-             .synology, .synologyAudioStation, .webdav, .s3, .audiobookshelf, .tingReader:
+             .synology, .synologyAudioStation, .webdav, .openList, .s3, .audiobookshelf, .tingReader:
             return true
         default:
             return false
@@ -216,6 +219,13 @@ public enum SourceServiceFingerprint {
             }
         case .audiobookshelf:
             if response.statusCode == 200, body.contains("\"isInit\"") { return .confirmed }
+        case .openList:
+            // 只看开头几 KB:信封的 code 在最前,设置名按字母序输出,`allow_indexed` 之类排在前面。
+            let compact = body.replacingOccurrences(of: " ", with: "")
+            if response.statusCode == 200, compact.contains("\"code\":200"), compact.contains("\"data\":{"),
+               OpenListAPIProtocol.publicSettingMarkers.contains(where: { compact.contains("\"\($0)\":") }) {
+                return .confirmed
+            }
         case .tingReader:
             if response.statusCode == 200,
                body.contains("\"total_chapters\""),

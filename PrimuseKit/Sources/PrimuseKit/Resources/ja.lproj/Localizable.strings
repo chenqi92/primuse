@@ -1164,3 +1164,20 @@
 "immersive_flow_style_tilt" = "ガラスチルト";
 "immersive_flow_style_rack" = "クリスタルラック";
 "immersive_flow_style_fan" = "レイヤードファン";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList・複数のクラウドを一括";
+"ext.tv.sources.hint.openList" = "AList・クラウド集約";
+"error.openlist.invalidURL" = "OpenList サーバーのアドレスが正しくありません。";
+"error.openlist.notOpenList" = "このアドレスは OpenList / AList サーバーとして応答しません。アドレスとパスのプレフィックスを確認してください。";
+"error.openlist.authenticationFailed" = "OpenList にサインインできませんでした。ユーザー名とパスワード、またはアカウントが無効になっていないか確認してください。";
+"error.openlist.guestDisabled" = "この OpenList サーバーではゲストアクセスがオフです。アカウントでサインインしてください。";
+"error.openlist.twoFactorRequired" = "この OpenList アカウントは 2 段階認証を使用しています。ソースのフォルダ画面を開いて確認コードを入力してください。";
+"error.openlist.twoFactorRejected" = "確認コードが受け付けられませんでした。認証アプリに表示されている現在のコードを入力してください。";
+"error.openlist.tooManyAttempts" = "サインインの失敗が多すぎるため、OpenList はこのデバイスからのサインインを数分間停止しています。";
+"error.openlist.passwordRequired" = "フォルダ「%@」はパスワードで保護されているか、このアカウントでは開けません。";
+"error.openlist.permissionDenied" = "この OpenList アカウントにはこの操作の権限がありません。サーバー管理者に権限を依頼してください。";
+"error.openlist.notFound" = "「%@」は OpenList サーバー上に見つかりません。";
+"error.openlist.server" = "OpenList がエラーを返しました：%@";
+"error.openlist.http" = "OpenList サーバーが HTTP %@ を返しました。";
+"error.openlist.invalidResponse" = "OpenList から不完全または予期しない応答が返されました。";

@@ -1447,6 +1447,8 @@ extension MusicSourceType {
 
         // 协议
         case .webdav: sourceBrandColor(0x4B7BEC)
+        // OpenList 图标的底色(深石板灰);白字 13:1,与同组最近的 SMB 相差 ΔE 34。
+        case .openList: sourceBrandColor(0x263238)
         case .smb: sourceBrandColor(0x6B8291)
         case .ftp: sourceBrandColor(0x8D6E63)
         case .sftp: sourceBrandColor(0x00796B)

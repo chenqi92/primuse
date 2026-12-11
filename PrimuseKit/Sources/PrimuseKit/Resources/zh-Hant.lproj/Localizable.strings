@@ -1161,3 +1161,20 @@
 "immersive_flow_style_tilt" = "晶透斜立";
 "immersive_flow_style_rack" = "水晶書脊";
 "immersive_flow_style_fan" = "錯落疊影";
+
+/* OpenList */
+"src.subtitle.openList" = "AList / OpenList 聚合雲端硬碟";
+"ext.tv.sources.hint.openList" = "AList · 聚合雲端硬碟";
+"error.openlist.invalidURL" = "OpenList 伺服器位址無效。";
+"error.openlist.notOpenList" = "這個位址不像 OpenList 或 AList 伺服器，請檢查位址和路徑前綴。";
+"error.openlist.authenticationFailed" = "OpenList 登入失敗，請檢查使用者名稱和密碼，或這個帳號是否已停用。";
+"error.openlist.guestDisabled" = "這台 OpenList 關閉了訪客存取，請填寫帳號登入。";
+"error.openlist.twoFactorRequired" = "這個 OpenList 帳號開啟了兩步驟驗證，請打開這個來源的目錄頁輸入驗證碼。";
+"error.openlist.twoFactorRejected" = "兩步驟驗證碼不正確或已過期，請輸入驗證器中目前的驗證碼。";
+"error.openlist.tooManyAttempts" = "登入失敗次數太多，OpenList 暫停了這台裝置的登入，請過幾分鐘再試。";
+"error.openlist.passwordRequired" = "資料夾「%@」設了密碼，或這個帳號沒有權限開啟。";
+"error.openlist.permissionDenied" = "這個 OpenList 帳號沒有這項操作的權限，請向伺服器管理員申請。";
+"error.openlist.notFound" = "OpenList 上已經沒有「%@」了。";
+"error.openlist.server" = "OpenList 回報錯誤：%@";
+"error.openlist.http" = "OpenList 伺服器傳回 HTTP %@。";
+"error.openlist.invalidResponse" = "OpenList 傳回的資料不完整或格式不正確。";
