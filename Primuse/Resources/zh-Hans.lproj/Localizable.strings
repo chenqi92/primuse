@@ -9075,3 +9075,11 @@
 "ambient_rules_clear_confirm" = "删除后，只因规则归为环境音的歌回到原来的类别。";
 "ambient_rules_open_link" = "按规则自动归类";
 "ambient_more_not_listed_format" = "还有 %lld 首没列出，可以用搜索找到。";
+
+/* 猿音：备用图标「猿音」（戴耳机的小猴），以及选了它才有的「启动与加载动画」（设置开关、启动开场和加载的无障碍标签） */
+"icon_mascot" = "猿音";
+"mascot_animations_title" = "启动与加载动画";
+"mascot_animations_footer" = "打开 Primuse 时小猴掉下来打个招呼，页面加载时它陪你等。关掉后启动直接进入 App，加载显示系统的转圈。开了「减弱动态效果」时小猴保持不动。";
+"mascot_animations_footer_mac" = "页面加载时小猴陪你等。关掉后加载显示系统的转圈。开了「减弱动态效果」时小猴保持不动。";
+"mascot_launch_label" = "正在启动 Primuse";
+"mascot_loading_label" = "正在加载";

@@ -8310,6 +8310,8 @@ private struct MacSTThemeView: View {
         }
         .settingsAnchor("appearance.appIcon")
 
+        MacMascotMotionSettingsSection()
+
         MacSTSection(String(localized: "home_settings_title")) {
             // 主卡固定在最上面:情景推荐专辑(今晚听),不参与下方区块排序。
             MacSTGroup {

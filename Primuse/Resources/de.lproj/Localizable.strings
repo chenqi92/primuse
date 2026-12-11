@@ -8982,3 +8982,11 @@
 "ambient_rules_clear_confirm" = "Titel, die nur wegen einer Regel Umgebungsklänge sind, kehren an ihren bisherigen Platz zurück.";
 "ambient_rules_open_link" = "Mit Regeln automatisch einordnen";
 "ambient_more_not_listed_format" = "%lld weitere sind hier nicht aufgeführt. Du findest sie über die Suche.";
+
+/* 猿音：备用图标「猿音」（戴耳机的小猴），以及选了它才有的「启动与加载动画」（设置开关、启动开场和加载的无障碍标签） */
+"icon_mascot" = "Affe";
+"mascot_animations_title" = "Start- und Ladeanimationen";
+"mascot_animations_footer" = "Beim Öffnen von Primuse springt der kleine Affe herein und leistet dir Gesellschaft, während Seiten laden. Ausgeschaltet öffnet sich die App sofort und beim Laden erscheinen die Standardanzeigen. Bei aktivierter Option „Bewegung reduzieren“ bleibt der Affe still.";
+"mascot_animations_footer_mac" = "Der kleine Affe leistet dir Gesellschaft, während Seiten laden. Ausgeschaltet erscheinen die Standard-Ladeanzeigen. Bei aktivierter Option „Bewegung reduzieren“ bleibt der Affe still.";
+"mascot_launch_label" = "Primuse wird gestartet";
+"mascot_loading_label" = "Wird geladen";

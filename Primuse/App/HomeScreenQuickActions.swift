@@ -379,11 +379,13 @@ final class PrimuseWindowSceneDelegate: UIResponder, UIWindowSceneDelegate {
         performActionFor shortcutItem: UIApplicationShortcutItem,
         completionHandler: @escaping (Bool) -> Void
     ) {
+        MascotLaunchGate.shared.noteDirectEntry()
         completionHandler(HomeScreenQuickActionCenter.shared.handle(shortcutItem))
     }
 
     /// SwiftUI 的 `onContinueUserActivity` 也会收到同一次点按，由 `SystemActivityRouter` 去重。
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        MascotLaunchGate.shared.noteDirectEntry()
         SystemActivityRouter.shared.handle(userActivity, route: "scene")
     }
 }

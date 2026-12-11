@@ -1852,12 +1852,12 @@ struct MacAppIcon: Identifiable, Equatable, Sendable {
     /// 这套图标的品牌色 — 仅用于色环展示, 不强行改全局 accent。
     let tint: Color
 
-    /// 去掉底板的透明图形 (侧栏左上角用)，由 scripts/generate_brand_marks.py 从图标原稿抠出。
+    /// 去掉底板的透明图形 (侧栏左上角用)，由 scripts/generate_brand_marks.py 从图标原稿抠出；「萌宠」用坐着听歌的小猴。
     var markAsset: String { (id.isEmpty ? "AppIcon" : id) + "Mark" }
-
-    /// 可选图标与 iOS 顺序一致，跟资源目录里的预览资源一一对应。
+    /// 可选图标与 iOS 顺序一致（默认之后是「萌宠」，选了它才有萌宠动画），跟资源目录里的预览资源一一对应。
     static let all: [MacAppIcon] = [
         MacAppIcon(id: "",         previewAsset: "AppIconPreview",  nameKey: "icon_default", tint: Color(red: 0.882, green: 0.196, blue: 0.596)),
+        MacAppIcon(id: "AppIconMascot", previewAsset: "AppIconMascotPreview", nameKey: "icon_mascot", tint: Color(red: 0.910, green: 0.200, blue: 0.541)),
         MacAppIcon(id: "AppIcon20", previewAsset: "AppIcon20Preview", nameKey: "icon_theme_20", tint: Color(red: 51.0 / 255, green: 217.0 / 255, blue: 79.0 / 255)),
         MacAppIcon(id: "AppIcon19", previewAsset: "AppIcon19Preview", nameKey: "icon_theme_19", tint: Color(red: 1, green: 0.059, blue: 0.267)),
         MacAppIcon(id: "AppIcon22", previewAsset: "AppIcon22Preview", nameKey: "icon_theme_22", tint: .primary),

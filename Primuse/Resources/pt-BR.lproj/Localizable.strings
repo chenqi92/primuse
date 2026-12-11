@@ -8888,3 +8888,11 @@
 "ambient_rules_clear_confirm" = "Músicas que são sons ambientes só por causa de uma regra voltam para a categoria anterior.";
 "ambient_rules_open_link" = "Classificar automaticamente com regras";
 "ambient_more_not_listed_format" = "Há mais %lld que não aparecem aqui. Você pode encontrá-las na busca.";
+
+/* 猿音：备用图标「猿音」（戴耳机的小猴），以及选了它才有的「启动与加载动画」（设置开关、启动开场和加载的无障碍标签） */
+"icon_mascot" = "Macaquinho";
+"mascot_animations_title" = "Animações de abertura e carregamento";
+"mascot_animations_footer" = "O macaquinho aparece quando o Primuse abre e faz companhia enquanto as páginas carregam. Desative para entrar direto no app e ver os indicadores de carregamento padrão. Com Reduzir Movimento ativado, o macaquinho fica parado.";
+"mascot_animations_footer_mac" = "O macaquinho faz companhia enquanto as páginas carregam. Desative para ver os indicadores de carregamento padrão. Com Reduzir Movimento ativado, o macaquinho fica parado.";
+"mascot_launch_label" = "Iniciando o Primuse";
+"mascot_loading_label" = "Carregando";

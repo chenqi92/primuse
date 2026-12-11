@@ -8888,3 +8888,11 @@
 "ambient_rules_clear_confirm" = "Utwory, które są dźwiękami otoczenia tylko z powodu reguły, wrócą do poprzedniej kategorii.";
 "ambient_rules_open_link" = "Klasyfikuj automatycznie regułami";
 "ambient_more_not_listed_format" = "%lld kolejnych nie ma na tej liście. Znajdziesz je w wyszukiwaniu.";
+
+/* 猿音：备用图标「猿音」（戴耳机的小猴），以及选了它才有的「启动与加载动画」（设置开关、启动开场和加载的无障碍标签） */
+"icon_mascot" = "Małpka";
+"mascot_animations_title" = "Animacje uruchamiania i wczytywania";
+"mascot_animations_footer" = "Po otwarciu Primuse wskakuje mała małpka, która dotrzymuje Ci towarzystwa podczas wczytywania stron. Po wyłączeniu aplikacja otwiera się od razu, a podczas wczytywania widać standardowe wskaźniki. Gdy włączona jest opcja Ogranicz ruch, małpka się nie rusza.";
+"mascot_animations_footer_mac" = "Mała małpka dotrzymuje Ci towarzystwa podczas wczytywania stron. Po wyłączeniu widać standardowe wskaźniki wczytywania. Gdy włączona jest opcja Ogranicz ruch, małpka się nie rusza.";
+"mascot_launch_label" = "Uruchamianie Primuse";
+"mascot_loading_label" = "Wczytywanie";

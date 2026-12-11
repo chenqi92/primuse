@@ -388,7 +388,7 @@ struct ArtistAllSongsView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if rows.isEmpty {
-                ProgressView()
+                MascotLoadingView(.page)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 MacSongNativeTableView(

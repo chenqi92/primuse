@@ -24,7 +24,7 @@ struct ReleaseDatePage: View {
             } else if library.catalogHost == nil, library.isReady {
                 ReleaseDateLibraryView()
             } else {
-                ProgressView()
+                MascotLoadingView(.page)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -133,7 +133,7 @@ struct ReleaseDateCatalogPage: View {
                     ))
                 }
             } else {
-                ProgressView()
+                MascotLoadingView(.page)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }

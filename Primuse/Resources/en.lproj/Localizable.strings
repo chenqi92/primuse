@@ -8746,3 +8746,11 @@
 "ambient_rules_clear_confirm" = "Songs that are ambient sounds only because of a rule go back to where they were.";
 "ambient_rules_open_link" = "Classify Automatically with Rules";
 "ambient_more_not_listed_format" = "%lld more are not listed here. You can find them with Search.";
+
+/* 猿音：备用图标「猿音」（戴耳机的小猴），以及选了它才有的「启动与加载动画」（设置开关、启动开场和加载的无障碍标签） */
+"icon_mascot" = "Monkey";
+"mascot_animations_title" = "Launch & Loading Animations";
+"mascot_animations_footer" = "The little monkey drops in when Primuse opens and keeps you company while pages load. Turn this off to go straight to the app and see standard loading indicators. With Reduce Motion on, the monkey stays still.";
+"mascot_animations_footer_mac" = "The little monkey keeps you company while pages load. Turn this off to see standard loading indicators. With Reduce Motion on, the monkey stays still.";
+"mascot_launch_label" = "Starting Primuse";
+"mascot_loading_label" = "Loading";

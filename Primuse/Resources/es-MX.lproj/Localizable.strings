@@ -8888,3 +8888,11 @@
 "ambient_rules_clear_confirm" = "Las canciones que son sonidos ambientales solo por una regla vuelven a su categoría anterior.";
 "ambient_rules_open_link" = "Clasificar automáticamente con reglas";
 "ambient_more_not_listed_format" = "Hay %lld más que no aparecen aquí. Puedes encontrarlas con la búsqueda.";
+
+/* 猿音：备用图标「猿音」（戴耳机的小猴），以及选了它才有的「启动与加载动画」（设置开关、启动开场和加载的无障碍标签） */
+"icon_mascot" = "Mono";
+"mascot_animations_title" = "Animaciones de inicio y carga";
+"mascot_animations_footer" = "El pequeño mono aparece al abrir Primuse y te acompaña mientras cargan las páginas. Desactívalo para entrar directo a la app y ver los indicadores de carga estándar. Con Reducir movimiento activado, el mono se queda quieto.";
+"mascot_animations_footer_mac" = "El pequeño mono te acompaña mientras cargan las páginas. Desactívalo para ver los indicadores de carga estándar. Con Reducir movimiento activado, el mono se queda quieto.";
+"mascot_launch_label" = "Iniciando Primuse";
+"mascot_loading_label" = "Cargando";

@@ -273,7 +273,7 @@ struct ConnectionFlowView: View {
     private var connectingView: some View {
         VStack(spacing: 24) {
             Spacer()
-            ProgressView().scaleEffect(1.5)
+            MascotLoadingView(.page) { ProgressView().scaleEffect(1.5) }
             VStack(spacing: 6) {
                 Text("connecting_to").font(.headline)
                 Text(activeSynologySource?.host ?? source.host ?? "")

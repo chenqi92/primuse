@@ -85,6 +85,7 @@ final class PrimuseAppDelegate: NSObject, UIApplicationDelegate {
         options: UIScene.ConnectionOptions
     ) -> UISceneConfiguration {
         let role = connectingSceneSession.role
+        MascotLaunchGate.shared.noteSceneConnection(role: role, options: options)
         guard role == .windowApplication else {
             return UISceneConfiguration(name: Self.manifestConfigurationName(for: role), sessionRole: role)
         }
@@ -2736,6 +2737,7 @@ private struct IOSAppRootContent: View {
             .preferredColorScheme(appearance.colorScheme)
             .modifier(IOSWindowAppearanceModifier(preference: appearance))
             .modifier(ExternalDisplaySceneAccessoryModifier())
+            .modifier(MascotLaunchOverlayHost())
     }
 }
 

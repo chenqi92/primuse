@@ -198,14 +198,14 @@ struct AppearanceSettingsView: View {
                 WidgetColorStyleMirror.publish()
             }
 
-            // App 图标直接平铺：要靠眼睛挑，多一次跳转就得来回对比。
-
+            // App 图标直接平铺：要靠眼睛挑，多一次跳转就得来回对比。选了「萌宠」图标，下面才出现「萌宠动画」开关。
             #if os(iOS)
             Section {
                 AppIconPickerGrid()
             } header: {
                 Text("app_icon")
             }
+            MascotMotionSettingsSection()
             #endif
         }
         .navigationTitle("interface_editor_settings")

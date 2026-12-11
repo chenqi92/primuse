@@ -2092,7 +2092,7 @@ struct SongListView: View {
     @ViewBuilder
     private var preparedContent: some View {
         if isPreparingList {
-            ProgressView()
+            MascotLoadingView(.page)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .pmAppearFade(.contentAppear)
                 #if os(iOS) && DEBUG

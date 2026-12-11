@@ -8982,3 +8982,11 @@
 "ambient_rules_clear_confirm" = "Les morceaux qui ne sont des sons d’ambiance qu’à cause d’une règle retrouvent leur catégorie d’origine.";
 "ambient_rules_open_link" = "Classer automatiquement avec des règles";
 "ambient_more_not_listed_format" = "%lld autres ne sont pas listés ici. Vous pouvez les trouver avec la recherche.";
+
+/* 猿音：备用图标「猿音」（戴耳机的小猴），以及选了它才有的「启动与加载动画」（设置开关、启动开场和加载的无障碍标签） */
+"icon_mascot" = "Singe";
+"mascot_animations_title" = "Animations de lancement et de chargement";
+"mascot_animations_footer" = "Le petit singe débarque à l’ouverture de Primuse et vous tient compagnie pendant le chargement des pages. Désactivez cette option pour ouvrir directement l’app et afficher les indicateurs de chargement standard. Si « Réduire les animations » est activé, le singe reste immobile.";
+"mascot_animations_footer_mac" = "Le petit singe vous tient compagnie pendant le chargement des pages. Désactivez cette option pour afficher les indicateurs de chargement standard. Si « Réduire les animations » est activé, le singe reste immobile.";
+"mascot_launch_label" = "Démarrage de Primuse";
+"mascot_loading_label" = "Chargement";

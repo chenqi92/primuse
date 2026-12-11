@@ -51,7 +51,7 @@ struct PodcastShowDetailView: View {
                         .buttonStyle(.bordered)
                 }
             } else {
-                ProgressView()
+                MascotLoadingView(.page)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }

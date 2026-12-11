@@ -12,6 +12,14 @@ The public catalog contains one primary icon and six alternates, in this order:
 | `15-folded-note.png` | `AppIcon15` | 折页音符 |
 | `12-pikaqiu.png` | `AppIcon12` | 皮卡丘 |
 
+猿音 (`AppIconMascot`, 2026-12; English name Monkey) is an alternate that switches on the 启动与加载动画
+(Launch & Loading Animations: the monkey's launch opening and full-page loading). It was supplied as
+finished artwork (light, dark and grayscale tinted 1024 px squares, plus the Mac `-mac` renders used for
+its regular Dock styles); its Icon Composer Mono glyph is lifted from the
+tinted artwork and its sidebar mark is the listening pose. The generators below do not produce it, so
+do not delete it when regenerating; `scripts/generate_mac_icon_styles.py --icon AppIconMascot` renders its
+clear and tinted Dock styles.
+
 咸鱼吃Sushi (`AppIconGroove`) remains a separate hidden alternate in `Primuse/Resources/Assets.xcassets`.
 Its only source is that full-colour icon; `save_groove_icon()` in
 `scripts/generate_ios_layered_icons.py` lifts the drawing off the cyan plate to

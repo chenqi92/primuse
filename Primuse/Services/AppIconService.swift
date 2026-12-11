@@ -64,6 +64,17 @@ final class AppIconService {
                 supportsAppearance: true
             )
         ]
+        #if os(iOS)
+        // 「萌宠」：戴耳机的小猴。选了它才进入萌宠模式（启动小猴开场、加载小猴），见 `MascotIconPolicy`。
+        // Apple TV 的图标是分层格式，这一轮没有加。
+        list.append(IconOption(
+            id: MascotIconPolicy.iconName,
+            alternateName: MascotIconPolicy.iconName,
+            previewAsset: "AppIconMascotPreview",
+            displayName: NSLocalizedString("icon_mascot", comment: ""),
+            supportsAppearance: true
+        ))
+        #endif
         for i in AppIconService.themeOrder {
             let name = "AppIcon\(i)"
             list.append(IconOption(

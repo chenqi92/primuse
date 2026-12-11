@@ -8888,3 +8888,11 @@
 "ambient_rules_clear_confirm" = "Yalnızca bir kural yüzünden ortam sesi olan şarkılar önceki kategorilerine döner.";
 "ambient_rules_open_link" = "Kurallarla otomatik sınıflandır";
 "ambient_more_not_listed_format" = "Burada listelenmeyen %lld şarkı daha var. Aramayla bulabilirsin.";
+
+/* 猿音：备用图标「猿音」（戴耳机的小猴），以及选了它才有的「启动与加载动画」（设置开关、启动开场和加载的无障碍标签） */
+"icon_mascot" = "Maymun";
+"mascot_animations_title" = "Açılış ve Yükleme Animasyonları";
+"mascot_animations_footer" = "Primuse açılırken küçük maymun zıplayarak gelir ve sayfalar yüklenirken size eşlik eder. Kapatırsanız uygulama doğrudan açılır ve yüklemede standart göstergeler görünür. Hareketi Azalt açıkken maymun kıpırdamaz.";
+"mascot_animations_footer_mac" = "Sayfalar yüklenirken küçük maymun size eşlik eder. Kapatırsanız standart yükleme göstergeleri görünür. Hareketi Azalt açıkken maymun kıpırdamaz.";
+"mascot_launch_label" = "Primuse başlatılıyor";
+"mascot_loading_label" = "Yükleniyor";

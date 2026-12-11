@@ -1203,7 +1203,10 @@ struct LibraryReadyContent<Content: View>: View {
                         }
                         .listStyle(.plain)
                     } else {
-                        LibraryPreparingView(section: startupSection)
+                        MascotLoadingView(.page, caption: Text("library_preparing"), reveal: MascotLoadingReveal(delay: 0.18)) {
+                            LibraryPreparingView(section: startupSection)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
                     .safeAreaInset(edge: .top) {

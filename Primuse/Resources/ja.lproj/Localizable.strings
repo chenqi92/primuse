@@ -8983,3 +8983,11 @@
 "ambient_rules_clear_confirm" = "ルールだけで環境音になっていた曲は元の分類に戻ります。";
 "ambient_rules_open_link" = "ルールで自動分類";
 "ambient_more_not_listed_format" = "ほかに %lld 曲がここに表示されていません。検索で見つけられます。";
+
+/* 猿音：备用图标「猿音」（戴耳机的小猴），以及选了它才有的「启动与加载动画」（设置开关、启动开场和加载的无障碍标签） */
+"icon_mascot" = "おサル";
+"mascot_animations_title" = "起動と読み込みのアニメーション";
+"mascot_animations_footer" = "Primuse を開くと小さなサルが飛び込んできて、ページの読み込み中もそばで待ってくれます。オフにすると起動時はすぐにアプリが表示され、読み込み中は標準のインジケータになります。「視差効果を減らす」がオンのときはサルは動きません。";
+"mascot_animations_footer_mac" = "ページの読み込み中、小さなサルがそばで待ってくれます。オフにすると標準のインジケータになります。「視差効果を減らす」がオンのときはサルは動きません。";
+"mascot_launch_label" = "Primuse を起動中";
+"mascot_loading_label" = "読み込み中";
