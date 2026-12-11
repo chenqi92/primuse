@@ -220,6 +220,8 @@ final class TVAudioEngine {
     @ObservationIgnored private var loadedMediaKey: String?
     @ObservationIgnored private var parkedSameMediaKey: String?
     @ObservationIgnored private var reusedCurrentItemForSelection = false
+    /// 这一首接着用上一首（同一个整轨文件）的 item；结束通知要再看播放头，见 `handleAVPlayerItemEnded`。
+    @ObservationIgnored private var activeSelectionReusesItem = false
     @ObservationIgnored private var activeSFBDecoder: TVLocalDecoder = .sfbAudioEngine
     @ObservationIgnored private var parkedDecodedFile: (key: String, url: URL, decoder: TVLocalDecoder)?
     @ObservationIgnored private var radioLiveStreamSource: RadioLiveStreamSource?
@@ -1108,6 +1110,7 @@ extension TVAudioEngine {
         removeStalledObserver()
         itemStatusObs?.invalidate(); itemStatusObs = nil
         reusedCurrentItemForSelection = reusingCurrentItem
+        activeSelectionReusesItem = reusingCurrentItem
         if !reusingCurrentItem { replaceFailedPlayerIfNeeded() }
         item.allowedAudioSpatializationFormats = .multichannel
         if !isLiveStream, !isVideoMode { item.preferredForwardBufferDuration = 30 }
@@ -2089,6 +2092,16 @@ extension TVAudioEngine {
         ) else {
             plog("📺 TV engine: ignored stale didPlayToEnd notification")
             return
+        }
+        if activeSelectionReusesItem, let item = player.currentItem {
+            let playhead = item.currentTime().seconds
+            let end = playbackSegment.physicalEnd ?? item.duration.seconds
+            guard PlaybackEndIdentityPolicy.reusedItemReachedEnd(
+                playhead: playhead, segmentEnd: playbackSegment.physicalEnd, itemDuration: item.duration.seconds
+            ) else {
+                plog(String(format: "📺 TV engine: ignored the previous track's end on the reused item (t=%.1f end=%.1f)", playhead, end))
+                return
+            }
         }
         if restartKaraokeLoopAtEnd() { return }
         // Make the accepted end transition single-shot before advancing the

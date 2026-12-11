@@ -185,6 +185,48 @@ final class TVStreamResourceLoaderTests: XCTestCase, @unchecked Sendable {
         XCTAssertNil(engine.displayPlayer.currentItem)
     }
 
+    /// 整轨里一首自然放完、下一首接着用同一个 item 时，上一首到点的结束通知晚一步送到，不能再往后跳一首。
+    @MainActor
+    func testNaturalCUETrackEndOnReusedItemAdvancesOnlyOnce() async throws {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cue-end-\(UUID().uuidString).wav")
+        try PlaybackHTTPFixture.makeWave(pcmBytes: 64_000).write(to: tempURL)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let engine = TVAudioEngine(managesSystemPlayback: false)
+        defer { engine.releaseAuxiliaryPlayback() }
+        let mediaKey = "alist|/Album/CDImage.wav|64044"
+        final class Ends { var count = 0 }
+        let ends = Ends()
+        engine.onEnded = { [weak engine] in
+            ends.count += 1
+            guard ends.count == 1, let engine else { return }
+            // 和协调器一样：在结束回调里就让同一个 item 接着放下一首。
+            engine.prepareForSelection(startAt: 0, preservingMediaKey: mediaKey)
+            XCTAssertTrue(engine.retargetParkedAVPlayerItem(
+                mediaKey: mediaKey, title: "Track 2", artist: "Artist", album: "Album",
+                duration: 3.0, cueStartTime: 1.0, cueEndTime: 4.0
+            ))
+            engine.startPlayback(at: 0, autoPlay: true)
+        }
+
+        engine.prepareForSelection(startAt: 0, preservingMediaKey: mediaKey)
+        engine.load(
+            url: tempURL, fileExtension: "wav", title: "Track 1", artist: "Artist", album: "Album",
+            duration: 1.0, isVideo: false, cueStartTime: 0, cueEndTime: 1.0, mediaKey: mediaKey
+        )
+        for _ in 0..<80 where engine.displayPlayer.currentItem?.status != .readyToPlay {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        engine.startPlayback(at: 0, autoPlay: true)
+        for _ in 0..<200 where ends.count == 0 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(ends.count, 1, "Track 1 must end once")
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(ends.count, 1, "The late end of Track 1 must not skip Track 2")
+    }
+
     func testCrossOriginCDNRedirectRecoversExpiredNodeWithoutPoisoningOriginQuota() async throws {
         let fixture = CrossOriginCDNFixture()
         CrossOriginCDNProtocol.lock.withLock { CrossOriginCDNProtocol.fixture = fixture }
