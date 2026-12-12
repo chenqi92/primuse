@@ -597,9 +597,9 @@ struct TVSearchView: View {
 
     private var suggestionsColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            TVEyebrow(text: PMString("ext.tv.search.suggestions")).padding(.bottom, 16)
             let suggestions = store.searchSuggestions(query)
             if !suggestions.isEmpty {
+                TVEyebrow(text: PMString("ext.tv.search.suggestions")).padding(.bottom, 16)
                 VStack(spacing: 4) {
                     ForEach(suggestions, id: \.self) { s in
                         TVFocusButton(radius: 10, scale: 1.0, lift: 0,

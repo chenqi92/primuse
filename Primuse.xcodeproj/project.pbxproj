@@ -3782,6 +3782,7 @@
 		CF4A2BC7947C53B896BAC26D /* SpokenWordListeningStatsPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65F35BF7C8AC241BC0ABBEE2 /* SpokenWordListeningStatsPolicy.swift */; };
 		CF4E247C9F9B0A78A99BC8DF /* SVGArtworkRasterizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8972964595E4EC82C746FB2D /* SVGArtworkRasterizer.swift */; };
 		CF775FD46311E91C91E10E64 /* NowPlayingWatchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21957BB2BE1463BE4D9884FB /* NowPlayingWatchView.swift */; };
+		CF7AC4351ABA109E4D7DE199 /* RecentArtistSuggestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B57271E8DFE4ACF3E027EE46 /* RecentArtistSuggestions.swift */; };
 		CF8203EC228A6355A3DD68A9 /* PortableArtworkCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 357DFDFDC6F7F52D70377EC6 /* PortableArtworkCollector.swift */; };
 		CF8FE7DEF4EC78D3DB7B3790 /* YearlyReportCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12A2BC6296FF8B06F4EA887E /* YearlyReportCards.swift */; };
 		CF9472F6BF50A1DCF884F5D3 /* ScraperManager+StagePrefetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = C41EEB8E2770FE4B886F455D /* ScraperManager+StagePrefetch.swift */; };
@@ -7228,6 +7229,7 @@
 		B553785CA7C0E939BE8DBC43 /* StreamingDownloadDecoder+TranscodeVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StreamingDownloadDecoder+TranscodeVerification.swift"; sourceTree = "<group>"; };
 		B56247D9B2660AB0C775F4EB /* SceneTransitionBackfill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneTransitionBackfill.swift; sourceTree = "<group>"; };
 		B56809F1C697EF691877166D /* MetadataBackfillService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataBackfillService.swift; sourceTree = "<group>"; };
+		B57271E8DFE4ACF3E027EE46 /* RecentArtistSuggestions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentArtistSuggestions.swift; sourceTree = "<group>"; };
 		B59C0355EA308A48E45F9772 /* SongCommentService+PalveniConnect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SongCommentService+PalveniConnect.swift"; sourceTree = "<group>"; };
 		B5AD2F4190CA1F04C0D4D50F /* LyricsAPIServerSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsAPIServerSettings.swift; sourceTree = "<group>"; };
 		B5DAFBFC350DBA037F76DC83 /* brand-aliyundrive.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-aliyundrive.png"; sourceTree = "<group>"; };
@@ -10940,6 +10942,7 @@
 				CFC07D293B63599944F8E77D /* LibraryFindPolicy.swift */,
 				645A0B8C43DA8FEB1720C528 /* LibrarySearchTextMatcher+P4b2.swift */,
 				DCA0E7897B5084CF531FED75 /* ListeningSpaceSearchPolicy.swift */,
+				B57271E8DFE4ACF3E027EE46 /* RecentArtistSuggestions.swift */,
 				A382A661E25D0778AFE43A46 /* SearchPlaylistMembershipPolicy.swift */,
 				4A81ED9A83830643B4387442 /* SearchResultSectionLayout.swift */,
 				E6FB92D74510B7811B0765B8 /* ServerSearchPolicy.swift */,
@@ -14027,6 +14030,7 @@
 				925EEAA626DAE496E8B6A78B /* RangeStreamingPrefetchPolicy.swift in Sources */,
 				C3056D313BB5C7365676F489 /* RealtimeVisualizerFeedPolicy.swift in Sources */,
 				8057E3B6274053DAFEA3F8F7 /* RecentAlbumsStore.swift in Sources */,
+				CF7AC4351ABA109E4D7DE199 /* RecentArtistSuggestions.swift in Sources */,
 				71FBED4A96122DAE63A05EB6 /* RecentPlaybackHistory.swift in Sources */,
 				E875AA6A0F8395A2B79757C7 /* RecentlyDeletedPurgePlan.swift in Sources */,
 				FA2782785F7EA5254FAFF96C /* RecentlyDeletedSourceClearPolicy.swift in Sources */,

@@ -884,15 +884,18 @@ extension TVStore {
         return (primary.top, primary.songs + supplement)
     }
 
+    /// 没输入时是最近听过的艺人(内存里的播放记录,不查目录);输入了是名字对得上的艺人,对不上就不给。
     func searchSuggestions(_ query: String) -> [String] {
         let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else {
+            return RecentArtistSuggestions.names(from: PlayHistoryStore.shared.musicEntries.lazy.map(\.artistName))
+        }
         let revision = libraryContentRevision
         if let cached = searchSuggestionsCache, cached.query == q, cached.revision == revision {
             return cached.names
         }
         guard let catalog = caughtUpCatalog else { return [] }
-        let matched = q.isEmpty ? [] : Self.matchingVisibleArtists(in: catalog, query: q, limit: 5).map(\.name)
-        let names = matched.isEmpty ? (try? catalog.firstArtistsByName(limit: 5).map(\.name)) ?? [] : matched
+        let names = Self.matchingVisibleArtists(in: catalog, query: q, limit: 5).map(\.name)
         searchSuggestionsCache = (q, revision, names)
         return names
     }
