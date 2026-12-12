@@ -797,7 +797,7 @@ struct LibraryView: View {
             if ArtistBrowseMode.resolved(artistBrowseModeRaw) == .allArtists { return counts.artists }
             return AlbumArtistCatalogCount.current(in: library, hidingSingleOnly: hidesSingleOnlyAlbumArtists)
         case .genres: return counts.genres
-        case .playlists: return regularPlaylists.count + library.smartPlaylists.count
+        case .playlists: return listedPlaylistCount
         case .ambient: return counts.ambient
         case .musicVideos: return counts.musicVideos
         default: return nil
@@ -807,6 +807,8 @@ struct LibraryView: View {
     private var regularPlaylists: [Playlist] {
         library.playlists.filter { $0.id != MusicLibrary.likedSongsPlaylistID }
     }
+    /// 入口的数量与封面拼图不算藏起来的歌单(#589);收藏区照常认全部。
+    private var listedPlaylistCount: Int { PlaylistHiddenState.shared.visible(regularPlaylists).count + PlaylistHiddenState.shared.visible(library.smartPlaylists).count }
     private var catalogHubCounts: LibraryHubCatalogCounts? {
         LibraryHubCatalogCountsModel.shared(for: library)?.readableCounts
     }
@@ -892,7 +894,7 @@ struct LibraryView: View {
     }
     /// 预览签名里由用户操作决定的部分。其余部分随扫描、回填不停地变。
     private var artworkPreviewUserRevision: String {
-        "\(library.artworkOverrideRevision)#\(quickAccessRawValue)#\(LibraryFavoritesStore.shared.revision)#\(artistBrowseModeRaw)#\(hidesSingleOnlyAlbumArtists)"
+        "\(library.artworkOverrideRevision)#\(quickAccessRawValue)#\(LibraryFavoritesStore.shared.revision)#\(artistBrowseModeRaw)#\(hidesSingleOnlyAlbumArtists)#\(PlaylistHiddenState.shared.revision)"
     }
 
     init(
@@ -1848,7 +1850,7 @@ struct LibraryView: View {
     private var previewPlaylists: [Playlist] {
         hasArtworkPreviewSelection
             ? artworkPreviewSelection.playlists
-            : Array(regularPlaylists.prefix(3))
+            : Array(PlaylistHiddenState.shared.visible(regularPlaylists).prefix(3))
     }
 
     private var previewRadioStations: [RadioStation] {
@@ -2048,7 +2050,7 @@ struct LibraryView: View {
               !Task.isCancelled, scope == hubScope, revision == artworkPreviewRevision else { return }
         let counts: [LibrarySection: Int] = [
             .songs: musicSongCount, .folders: visibleSongCount, .albums: albumCount, .artists: artistCount,
-            .genres: genreCount, .playlists: regularPlaylists.count + library.smartPlaylists.count,
+            .genres: genreCount, .playlists: listedPlaylistCount,
             .spokenWord: catalogHubCounts?.spokenWordBooks ?? library.spokenWordBookCount, .ambient: ambientCount,
             .musicVideos: catalogHubCounts?.musicVideos ?? 0
         ]
@@ -2101,7 +2103,7 @@ struct LibraryView: View {
         guard !Task.isCancelled, artworkPreviewRevision == revision,
               let releasedCatalog = library.catalogHost?.mirror.readableCatalog else { return }
         let shownSelection = artworkPreviewSelection
-        let playlistsSnapshot = regularPlaylists
+        let playlistsSnapshot = PlaylistHiddenState.shared.visible(regularPlaylists)
         let radioSnapshot = radioStationsStore.stations
         let pinnedAlbumIDs = Set(shelfPins.compactMap { pin in
             pin.kind == .album ? pin.itemID : nil
@@ -2193,7 +2195,7 @@ struct LibraryView: View {
             return count(genreCount, unitKey: "genres_count")
         case .playlists:
             return count(
-                regularPlaylists.count + library.smartPlaylists.count,
+                listedPlaylistCount,
                 unitKey: "playlists_count"
             )
         case .radio:
