@@ -700,8 +700,8 @@ extension Notification.Name {
     /// 跳到「歌单」总览 (删除当前歌单后用)。主容器同时会清掉详情栈, 避免栈里
     /// 还压着刚删掉那张歌单的空详情。
     static let primuseSelectPlaylists = Notification.Name("primuse.route.playlists")
-    /// 把侧栏换到这张歌单(object 是 `Playlist`)。设置窗口里「不喜欢的歌」的「在歌单里打开」用它。
-    static let primuseSelectPlaylistRoute = Notification.Name("primuse.route.playlist")
+    /// 把主窗口侧栏换到这个路由(object 是 `MacRoute`)。设置窗口里「不喜欢的歌」的「在歌单里打开」、通知记录里的「打开音乐源」用它。
+    static let primuseSelectRoute = Notification.Name("primuse.route.select")
     /// 跳到侧栏的「电台」项。首页电台分区的「全部」用它 —— 侧栏本来就有这一项,
     /// push 一个带返回键的新页面等于同一个目的地有两条路径。
     static let primuseSelectRadio = Notification.Name("primuse.route.radio")

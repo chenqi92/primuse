@@ -196,6 +196,7 @@ private final class OfflineBatchContinuedProcessingSession: OfflineBatchContinua
         request.strategy = .fail
         do {
             try BGTaskScheduler.shared.submit(request)
+            plog("⬇️ Offline batch: continued task submitted id=\(identifier)")
             return true
         } catch {
             finished = true

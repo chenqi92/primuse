@@ -43,7 +43,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
     case sources, scraping, artists, duplicates, deleted, storage
     case cacheSync, cloud, family, appleTV, relay, dlna
     case intelligence, appleMusic, scrobble, comments, siri, carplay
-    case domains, about, diagnostics, licenses, keyboard, widgets
+    case domains, about, notifications, diagnostics, licenses, keyboard, widgets
 
     var id: String { "page." + rawValue }
     var category: SettingsCategory {
@@ -60,7 +60,8 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         // Apple TV 与投放本就是对外连接的一种，不值得单开一个只有两项的分类。
         case .intelligence, .appleMusic, .scrobble, .dlna, .appleTV, .relay: .integrations
         case .domains: .security
-        case .about, .diagnostics, .licenses: .about
+        // 通知记录与提醒方式和诊断放一起:都是「App 发生了什么」。
+        case .about, .notifications, .diagnostics, .licenses: .about
         }
     }
     var titleKey: String {
@@ -98,6 +99,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .carplay: "CarPlay"
         case .domains: "trusted_domains"
         case .about: "about"
+        case .notifications: "notifications_section"
         case .diagnostics: "diagnostics_title"
         case .licenses: "licenses"
         case .keyboard: "keyboard_shortcuts_title"
@@ -142,6 +144,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .carplay: "car"
         case .domains: "lock.shield"
         case .about: "info.circle"
+        case .notifications: "bell.badge"
         case .diagnostics: "stethoscope"
         case .licenses: "doc.text"
         case .keyboard: "keyboard"
@@ -174,7 +177,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         return [.playback, .equalizer, .effects, .lyrics, .transcription,
                 .appearance, .scraping, .artists,
                 .deleted, .storage, .cacheSync, .cloud, .intelligence, .appleMusic, .scrobble,
-                .domains, .about, .keyboard, .widgets, .siri].contains(self)
+                .domains, .about, .keyboard, .widgets, .siri, .notifications].contains(self)
         #else
         // Apple Music 的授权与同步都在音乐源那一行上完成, iOS 不再单开一页
         // 只有"授权 + 同步"两件事的设置页。macOS 那页有资料库同步、目录搜索

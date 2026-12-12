@@ -585,8 +585,8 @@ struct MacContentView: View {
             // 回到首页, 而不是再跳那个不稳定的总览页。
             selectRoute(.home)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseSelectPlaylistRoute)) { note in
-            if let playlist = note.object as? Playlist { selectRoute(.playlist(playlist)) }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseSelectRoute)) { note in
+            if let route = note.object as? MacRoute { selectRoute(route) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseSelectRadio)) { _ in
             selectRoute(.section(.radio))

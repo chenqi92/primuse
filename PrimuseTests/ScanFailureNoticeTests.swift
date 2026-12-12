@@ -1,0 +1,66 @@
+import Foundation
+import PrimuseKit
+import XCTest
+@testable import Primuse
+
+/// 扫描停下时归到哪一类(要重新登录、文件夹没了、会自己续上的中断、别的失败),日志里中断写什么原因,
+/// 以及通知设置搜得到、跟着设置备份走。
+@MainActor
+final class ScanFailureNoticeTests: XCTestCase {
+    func testSignInFailuresNeedTheListener() {
+        XCTAssertEqual(ScanService.scanStopKind(of: SourceError.authenticationFailed), .signInRequired)
+        XCTAssertEqual(ScanService.scanStopKind(of: AudiobookshelfServiceError.authenticationFailed), .signInRequired)
+        XCTAssertEqual(ScanService.scanStopKind(of: CloudDriveError.tokenExpired), .signInRequired)
+    }
+
+    func testAKeychainThatIsNotReadableYetIsAnInterruptionNotASignInProblem() {
+        XCTAssertEqual(
+            ScanService.scanStopKind(of: CloudDriveError.credentialTemporarilyUnavailable(-25308)),
+            .interrupted
+        )
+    }
+
+    func testAMissingFolderAsksToChooseFoldersAgain() {
+        XCTAssertEqual(ScanService.scanStopKind(of: SourceError.pathNotFound("/Music")), .folderMissing)
+    }
+
+    func testNetworkTimeoutsRateLimitsAndUnfinishedCommitsAreInterruptions() {
+        XCTAssertEqual(ScanService.scanStopKind(of: URLError(.notConnectedToInternet)), .interrupted)
+        XCTAssertEqual(ScanService.scanStopKind(of: URLError(.timedOut)), .interrupted)
+        XCTAssertEqual(ScanService.scanStopKind(of: SourceError.timeout), .interrupted)
+        XCTAssertEqual(ScanService.scanStopKind(of: HTTPResponseFailure(statusCode: 429)), .interrupted)
+        XCTAssertEqual(ScanService.scanStopKind(of: PagedBatchedCommitFailure.stalled), .interrupted)
+        XCTAssertEqual(
+            ScanService.scanStopKind(of: SourceError.connectionFailed("Unable to persist the music library")),
+            .interrupted
+        )
+    }
+
+    func testOtherErrorsAreFailures() {
+        XCTAssertEqual(ScanService.scanStopKind(of: SourceError.connectionFailed("HTTP 500")), .failed)
+        XCTAssertEqual(ScanService.scanStopKind(of: AudiobookshelfServiceError.badServerResponse(500)), .failed)
+        XCTAssertEqual(ScanService.scanStopKind(of: NSError(domain: "ScanFailureNoticeTests", code: 1)), .failed)
+    }
+
+    func testInterruptionReasonsWrittenToTheLog() {
+        XCTAssertTrue(ScanService.isResumableCommitFailure(PagedBatchedCommitFailure.cannotApply))
+        XCTAssertFalse(ScanService.isResumableCommitFailure(SourceError.connectionFailed("HTTP 500")))
+        XCTAssertEqual(ScanService.interruptionReason(of: PagedBatchedCommitFailure.catalogFailed), "commit")
+        XCTAssertEqual(ScanService.interruptionReason(of: HTTPResponseFailure(statusCode: 503, retryAfter: 30)), "rateLimited")
+        XCTAssertEqual(ScanService.interruptionReason(of: SourceError.timeout), "timeout")
+        XCTAssertEqual(ScanService.interruptionReason(of: URLError(.timedOut)), "timeout")
+        XCTAssertEqual(ScanService.interruptionReason(of: URLError(.networkConnectionLost)), "network")
+        XCTAssertEqual(ScanService.interruptionReason(of: SourceError.connectionFailed("HTTP 500")), "other")
+    }
+
+    func testNotificationSettingsAreSearchableAndTravelWithSettings() {
+        for id in ["notifications.history", "notifications.sound", "notifications.inApp", "storage.notifyBackfill"] {
+            XCTAssertEqual(SettingsCatalog.byID[id]?.page, .notifications, id)
+        }
+        XCTAssertTrue(SettingsCatalog.search("提示音").contains { $0.id == "notifications.sound" })
+        XCTAssertTrue(SettingsCatalog.search("通知记录").contains { $0.id == "notifications.history" })
+        for key in [NoticeSoundChoice.storageKey, NoticeInAppSetting.storageKey, UserNotificationService.notifyLongTasksKey] {
+            XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key), key)
+        }
+    }
+}

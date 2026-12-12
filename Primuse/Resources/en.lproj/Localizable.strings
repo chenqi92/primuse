@@ -2059,10 +2059,8 @@
 
 // MARK: - Notifications
 "notify_scan_failed_title" = "Scan failed";
-"notify_scan_failed_body" = "“%@” scan interrupted: %@";
 "notify_scrape_done_body" = "Metadata fill-in complete (%d songs).";
 "notify_scrape_done_body_with_failures" = "Metadata fill-in complete (%d songs, %d failed).";
-"notify_cloud_sync_failed_title" = "iCloud sync failed";
 
 // MARK: - macOS Cloud Sync settings
 "open_keychain_settings" = "Open Keychain settings";
@@ -5575,7 +5573,7 @@
 "directory_tag_follows_parent" = "Follows the folder above";
 "home_filter_clear_hint" = "Tap again to show everything";
 "notifications_section" = "Notifications";
-"notify_long_tasks_footer" = "Get notified when a scan, tag reading or metadata scrape you started finishes in the background. Problems that need you, like a failed scan or full iCloud storage, are reported either way. Nothing is sent while the app is open.";
+"notify_long_tasks_footer" = "Get notified when a scan, tag reading or metadata scrape you started finishes. Problems that need you, like an expired sign-in or full iCloud storage, are reported either way. While Primuse is open you get an in-app notice instead of a system notification.";
 
 /* Spoken word widget intents */
 "Skip Back" = "Skip Back";
@@ -8756,3 +8754,65 @@
 "mascot_animations_footer_mac" = "The little monkey keeps you company while pages load. Turn this off to see standard loading indicators. With Reduce Motion on, the monkey stays still.";
 "mascot_launch_label" = "Starting Primuse";
 "mascot_loading_label" = "Loading";
+
+/* Notifications: sound, in-app notices, history */
+"notice_sound" = "Notification Sound";
+"notice_sound_primuse" = "Primuse Chime";
+"notice_sound_system" = "System Default";
+"notice_sound_silent" = "None";
+"notice_sound_preview" = "Play Sample";
+"notice_sound_footer" = "Used for problems that need you and for completion alerts you turned on. Problems found by automatic scans go quietly to Notification Center.";
+"notice_in_app" = "In-App Notices";
+"notice_in_app_footer" = "While Primuse is open, a short notice appears at the bottom instead of a system notification. Tap it for details; it hides after a few seconds.";
+"notice_history" = "Notification History";
+"notice_history_empty" = "No notifications yet";
+"notice_history_clear" = "Clear History";
+"notice_history_clear_confirm" = "Clear all notification history?";
+"notice_history_footer" = "Everything Primuse notified you about, showed in the app or only recorded is listed here. Kept on this device only, up to 200 entries.";
+"notice_detail_what" = "What happened";
+"notice_detail_why" = "Why";
+"notice_detail_next" = "What to do now";
+"notice_detail_delivery" = "How you were notified";
+"notice_delivery_system" = "System notification";
+"notice_delivery_system_quiet" = "System notification, silent";
+"notice_delivery_in_app" = "Primuse was open, so it was shown in the app";
+"notice_delivery_record" = "Recorded only, no alert";
+"notice_occurrences_format" = "Happened %1$lld times recently, last at %2$@";
+"notice_banner_view" = "View";
+"notice_record_missing" = "This entry has been cleared.";
+"notice_action_sign_in" = "Sign In Again";
+"notice_action_open_source" = "Open Music Sources";
+"notice_action_open_storage" = "View Tag Reading";
+"notice_action_open_icloud" = "Open iCloud Sync Settings";
+"notice_scan_signin_title" = "Scan Stopped: Sign-In Needed";
+"notice_scan_signin_body" = "The server no longer accepts the saved sign-in. Sign in again and the scan continues where it stopped.";
+"notice_scan_signin_what" = "While scanning “%1$@”, the server rejected the sign-in after %2$lld songs. Progress is saved.";
+"notice_scan_signin_why" = "The password or key was changed, the sign-in expired, or the account was disabled.";
+"notice_scan_signin_next" = "Tap Sign In Again and enter the new details. The scan then continues from where it stopped.";
+"notice_scan_folder_title" = "Scan Stopped: Folder Not Found";
+"notice_scan_folder_body" = "A selected folder no longer exists on the server. Choose the folders to scan again, then rescan.";
+"notice_scan_folder_what" = "While scanning “%@”, a selected folder could not be found on the server.";
+"notice_scan_folder_why" = "The folder may have been renamed, moved or deleted, or the account can no longer access it.";
+"notice_scan_folder_next" = "Open this music source and choose its folders again. Songs already in your library are not affected.";
+"notice_scan_failed_title" = "Scan Not Finished";
+"notice_scan_failed_body" = "%@. The songs scanned so far are kept; you can try again later.";
+"notice_scan_failed_what" = "The scan of “%1$@” stopped after %2$lld songs: %3$@";
+"notice_scan_failed_why" = "The server returned something Primuse could not use, or reading failed this time.";
+"notice_scan_failed_next" = "Tap Rescan to try again. If it keeps failing, run the connection check for this music source.";
+"notice_scan_paused_title" = "Scan Paused";
+"notice_scan_paused_body" = "The system took back background time after you left the app. Open Primuse and tap Resume Scan to continue where it stopped.";
+"notice_scan_paused_what" = "The scan of “%1$@” paused in the background after %2$lld songs. Progress is saved.";
+"notice_scan_paused_why" = "The system gives background work only limited time. Stopping the task on the system progress card does the same.";
+"notice_scan_paused_next" = "Open Primuse and tap Resume Scan. It continues from where it stopped, not from the beginning.";
+"notice_scan_done_title" = "Scan Complete";
+"notice_scan_done_body" = "This source now has %lld songs.";
+"notice_scan_done_what" = "The scan of “%1$@” finished. The source now has %2$lld songs.";
+"notice_done_why" = "You started this task, and completion alerts are turned on.";
+"notice_done_next" = "Nothing to do. To stop these alerts, turn them off in Notifications settings.";
+"notice_reread_done_title" = "Tag Rereading Complete";
+"notice_icloud_full_title" = "iCloud Storage Full, Sync Paused";
+"notice_icloud_full_body" = "Your library, playlists and listening history can’t sync to iCloud right now. Sync resumes on its own once there is space.";
+"notice_icloud_full_why" = "The iCloud account is out of storage, so new records can’t be saved.";
+"notice_icloud_full_next" = "Free up iCloud storage or upgrade your plan in System Settings. Nothing else is needed; sync resumes by itself.";
+"notice_subtitle_library" = "Library";
+"notice_subtitle_icloud" = "iCloud Sync";

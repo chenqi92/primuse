@@ -45,6 +45,7 @@ enum OfflineSettingsCatalog {
         PlaybackArtworkAutoFill.enabledKey, LyricsPlaybackCheckPolicy.modeKey, SimilarArtistsPreferences.enabledKey,
         MusicScraperService.sidecarCoverWriteEnabledKey, MusicScraperService.sidecarLyricsWriteEnabledKey,
         MusicScraperService.sidecarWriteTimeoutKey, UserNotificationService.notifyLongTasksKey,
+        NoticeSoundChoice.storageKey, NoticeInAppSetting.storageKey,
         "primuse.lyrics.translation.settings.v1", "primuse.scrobble.settings.v1",
         "primuse.navigation.mode.v1", "primuse.navigation.hiddenTabs.v1", "primuse.navigation.joinsSearchTab", "primuse.minimal.showsHome.v1",
         "primuse.carplay.savedLayouts.v1", "primuse.smartNudge.enabled.v1", "primuse.smartNudge.disabledKinds.v1",

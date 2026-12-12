@@ -1,6 +1,8 @@
 import PrimuseKit
 import SwiftUI
 
+/// 网络路径一变:补读、标签写回、播放回报按新网络重新排期,群晖的 API 缓存作废(从 `PrimuseApp.swift` 挪出)。
+/// 放在场景根下一个不占地方的视图里:挂在根上会让每次路径回调都让整棵视图树失效。
 struct NetworkPathChangeObserver: View {
     @Environment(\.scenePhase) private var scenePhase
 

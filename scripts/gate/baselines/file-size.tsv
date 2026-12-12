@@ -5,7 +5,7 @@ CarPlayEditorUITests/SearchExperienceUITests.swift	1220
 Primuse/App/AppServices.swift	3333
 Primuse/App/CarPlaySceneDelegate.swift	2893
 Primuse/App/PlayMediaIntentHandler.swift	1547
-Primuse/App/PrimuseApp.swift	3646
+Primuse/App/PrimuseApp.swift	3621
 Primuse/Services/AI/MusicIntelligenceService.swift	4940
 Primuse/Services/AI/OpenAICompatibleProvider.swift	2481
 Primuse/Services/AI/PrimuseAIRelayClient.swift	2767
@@ -22,14 +22,14 @@ Primuse/Services/Audio/AudioPlayerService.swift	9561
 Primuse/Services/Audio/CloudPlaybackSource.swift	3321
 Primuse/Services/Audio/KaraokeSession.swift	2071
 Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1464
-Primuse/Services/Cloud/CloudKitSyncService.swift	4804
+Primuse/Services/Cloud/CloudKitSyncService.swift	4796
 Primuse/Services/Cloud/LibrarySnapshotSync.swift	1802
 Primuse/Services/DLNA/DLNARendererService.swift	3189
 Primuse/Services/FullscreenPlayerEffectSettings.swift	2100
 Primuse/Services/Library/LocalImportService.swift	1383
-Primuse/Services/Library/MetadataBackfillService.swift	9025
+Primuse/Services/Library/MetadataBackfillService.swift	9006
 Primuse/Services/Library/MusicLibrary.swift	15958
-Primuse/Services/Library/ScanService.swift	6829
+Primuse/Services/Library/ScanService.swift	6796
 Primuse/Services/Library/SpokenWordStore.swift	1283
 Primuse/Services/Library/SpotlightIndexService.swift	1952
 Primuse/Services/Lyrics/WordLyricsAlignmentService.swift	1008
@@ -39,7 +39,7 @@ Primuse/Services/Metadata/LyricsDocumentCatalog.swift	1182
 Primuse/Services/Metadata/LyricsLoader.swift	1361
 Primuse/Services/Metadata/LyricsWriteback.swift	2863
 Primuse/Services/Metadata/MetadataAssetStore.swift	3261
-Primuse/Services/Metadata/MusicScraperService.swift	4175
+Primuse/Services/Metadata/MusicScraperService.swift	4164
 Primuse/Services/Metadata/ScraperManager.swift	1294
 Primuse/Services/Metadata/Scrapers/ConfigurableScraper.swift	1676
 Primuse/Services/Metadata/Scrapers/ScraperConfigStore.swift	1056
@@ -55,7 +55,7 @@ Primuse/Services/Sources/FnMusicAPI.swift	1159
 Primuse/Services/Sources/LocalBookmarkStore.swift	1295
 Primuse/Services/Sources/LocalFileSource.swift	2298
 Primuse/Services/Sources/MediaServerSource.swift	6309
-Primuse/Services/Sources/MusicSourceProtocol.swift	2626
+Primuse/Services/Sources/MusicSourceProtocol.swift	2618
 Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SMBSource.swift	1448
 Primuse/Services/Sources/SSLTrustStore.swift	1497
@@ -102,7 +102,7 @@ Primuse/Views/Mac/MacHomeView.swift	2474
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2349
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
 Primuse/Views/Mac/MacNowPlayingView.swift	2934
-Primuse/Views/Mac/MacSettingsView.swift	10936
+Primuse/Views/Mac/MacSettingsView.swift	10904
 Primuse/Views/Mac/MacSourcesView.swift	1401
 Primuse/Views/Mac/PlayerMoreMenu.swift	2279
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2390
@@ -133,7 +133,7 @@ Primuse/Views/Settings/NowPlayingStylePreview.swift	1234
 Primuse/Views/Settings/NowPlayingStylePreviewScreens.swift	1207
 Primuse/Views/Settings/PlaylistImportView.swift	3820
 Primuse/Views/Settings/ScrobbleSettingsView.swift	1173
-Primuse/Views/Settings/SettingsView.swift	4400
+Primuse/Views/Settings/SettingsView.swift	4306
 Primuse/Views/Settings/ThemeColorSettingsView.swift	1087
 Primuse/Views/Sharing/LyricPoster/LyricPosterShareSheet.swift	1188
 Primuse/Views/Sharing/ServerMediaShareSheet.swift	2867

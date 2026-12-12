@@ -10,7 +10,7 @@ import PrimuseKit
 /// The window chrome, sidebar, and every ST-* page use the same custom row
 /// system as the design instead of embedding the older grouped Forms.
 enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
-    case playback, storage, equalizer, effects, keyboard, theme
+    case playback, storage, notifications, equalizer, effects, keyboard, theme
     case scrape, artists, lyrics, appleMusic, scrobble, intelligence, widgets, cloud, deleted, ssl, siri, about
 
     var id: String { rawValue }
@@ -19,6 +19,7 @@ enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .playback: return Lz("Playback")
         case .storage: return String(localized: "storage_management")
+        case .notifications: return String(localized: "notifications_section")
         case .equalizer: return Lz("Equalizer")
         case .effects: return Lz("Audio Effects")
         case .keyboard: return String(localized: "keyboard_shortcuts_title")
@@ -42,6 +43,7 @@ enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .playback: return "play.circle"
         case .storage: return "internaldrive"
+        case .notifications: return "bell.badge"
         case .equalizer: return "slider.horizontal.3"
         case .effects: return "waveform.badge.plus"
         case .keyboard: return "keyboard"
@@ -80,7 +82,7 @@ enum MacSettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .deleted: return "ST-09"
         case .ssl: return "ST-10"
         case .about: return "ST-11"
-        case .siri: return ""
+        case .siri, .notifications: return ""
         }
     }
 }
@@ -121,6 +123,7 @@ extension SettingsPage {
         switch self {
         case .playback: .playback
         case .storage: .storage
+        case .notifications: .notifications
         case .equalizer: .equalizer
         case .effects: .effects
         case .keyboard: .keyboard
@@ -147,6 +150,7 @@ private extension MacSettingsTab {
         switch self {
         case .playback: .playback
         case .storage: .storage
+        case .notifications: .notifications
         case .equalizer: .equalizer
         case .effects: .effects
         case .keyboard: .keyboard
@@ -389,6 +393,8 @@ struct MacSettingsView: View {
             MacSTPlaybackView()
         case .storage:
             MacSTStorageView()
+        case .notifications:
+            MacNotificationSettingsView()
         case .equalizer:
             MacSTEqualizerView()
         case .effects:
@@ -455,9 +461,6 @@ private struct MacSTStorageView: View {
     @Environment(PlaybackSettingsStore.self) private var playbackSettings
     @Environment(SourceManager.self) private var sourceManager
     @Environment(MusicLibrary.self) private var library
-    @AppStorage(UserNotificationService.notifyLongTasksKey) private var notifyLongTasks: Bool =
-        UserNotificationPolicy.completionNotificationsDefault
-    @State private var notificationStatusDenied = false
     @State private var offlineDownloadsSummary = "…"
     @State private var showsOfflineDownloads = false
     @State private var sourceFileCacheBytes: Int64?
@@ -684,33 +687,6 @@ private struct MacSTStorageView: View {
                 }
             }
             .modifier(CompanionAssetDownloadAlerts(flow: companionAssetFlow))
-
-            MacSTSection(String(localized: "notifications_section")) {
-                MacSTGroup {
-                    MacSTRow(
-                        String(localized: "notify_backfill_complete"),
-                        hint: notifyLongTasks && notificationStatusDenied
-                            ? String(localized: "notify_permission_denied_hint")
-                            : String(localized: "notify_long_tasks_footer"),
-                        hintLineLimit: 3,
-                        divider: false
-                    ) {
-                        MacSTToggle(isOn: $notifyLongTasks)
-                    }
-                    .settingsAnchor("storage.notifyBackfill")
-                }
-            }
-        }
-        .onChange(of: notifyLongTasks) { _, on in
-            guard on else { return }
-            Task {
-                notificationStatusDenied = await !UserNotificationService.shared.requestAuthorizationIfNeeded()
-            }
-        }
-        .task {
-            if notifyLongTasks {
-                notificationStatusDenied = await UserNotificationService.shared.isAuthorizationDenied()
-            }
         }
         .task { await refreshOfflineDownloadsSummary() }
         .task { await refreshCacheSizes() }

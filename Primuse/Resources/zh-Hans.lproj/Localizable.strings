@@ -2075,10 +2075,8 @@
 
 // MARK: - Notifications
 "notify_scan_failed_title" = "扫描失败";
-"notify_scan_failed_body" = "「%@」扫描中断：%@";
 "notify_scrape_done_body" = "元数据补全完成，共 %d 首。";
 "notify_scrape_done_body_with_failures" = "元数据补全完成，共 %d 首，其中 %d 首失败。";
-"notify_cloud_sync_failed_title" = "iCloud 同步失败";
 
 // MARK: - macOS Cloud Sync settings
 "open_keychain_settings" = "打开钥匙串设置";
@@ -5903,7 +5901,7 @@
 "directory_tag_follows_parent" = "跟随上级目录";
 "home_filter_clear_hint" = "再点一次回到全部";
 "notifications_section" = "通知";
-"notify_long_tasks_footer" = "你发起的扫描、标签读取和刮削在后台完成时提醒你。扫描失败、iCloud 空间已满这类需要你处理的问题不受此开关影响；App 在前台时不会发通知。";
+"notify_long_tasks_footer" = "你开始的扫描、标签读取和刮削做完时提醒你。登录失效、iCloud 空间已满这类需要你处理的问题不受此开关影响。Primuse 在前台时不发系统通知，改成 App 内提示。";
 
 /* Spoken word widget intents */
 "Skip Back" = "后退";
@@ -9085,3 +9083,65 @@
 "mascot_animations_footer_mac" = "页面加载时小猴陪你等。关掉后加载显示系统的转圈。开了「减弱动态效果」时小猴保持不动。";
 "mascot_launch_label" = "正在启动 Primuse";
 "mascot_loading_label" = "正在加载";
+
+/* Notifications: sound, in-app notices, history */
+"notice_sound" = "提示音";
+"notice_sound_primuse" = "Primuse 提示音";
+"notice_sound_system" = "系统默认";
+"notice_sound_silent" = "不响";
+"notice_sound_preview" = "试听";
+"notice_sound_footer" = "需要你处理的问题和你打开的完成提醒会用这个声音。自动扫描遇到的问题只静静放进通知中心。";
+"notice_in_app" = "App 内提示";
+"notice_in_app_footer" = "Primuse 在前台时不发系统通知，改在底部显示一条提示，点一下看详情，几秒后自动收起。";
+"notice_history" = "通知记录";
+"notice_history_empty" = "还没有通知记录";
+"notice_history_clear" = "清空记录";
+"notice_history_clear_confirm" = "清空全部通知记录？";
+"notice_history_footer" = "发过的系统通知、改成 App 内提示的和只记录下来的都在这里。只保存在这台设备上，最多 200 条。";
+"notice_detail_what" = "发生了什么";
+"notice_detail_why" = "为什么";
+"notice_detail_next" = "现在怎么办";
+"notice_detail_delivery" = "提醒方式";
+"notice_delivery_system" = "已发系统通知";
+"notice_delivery_system_quiet" = "已发系统通知（不响）";
+"notice_delivery_in_app" = "Primuse 在前台，改成了 App 内提示";
+"notice_delivery_record" = "只记录，没有提醒";
+"notice_occurrences_format" = "最近共发生 %1$lld 次，最后一次在 %2$@";
+"notice_banner_view" = "查看";
+"notice_record_missing" = "这条记录已被清除。";
+"notice_action_sign_in" = "重新登录";
+"notice_action_open_source" = "打开音乐源";
+"notice_action_open_storage" = "查看标签读取";
+"notice_action_open_icloud" = "打开 iCloud 同步设置";
+"notice_scan_signin_title" = "扫描停下了：需要重新登录";
+"notice_scan_signin_body" = "服务器不再接受保存的登录信息。重新登录后，扫描会从停下的地方接着走。";
+"notice_scan_signin_what" = "扫描「%1$@」到第 %2$lld 首时服务器拒绝了登录，进度已保存。";
+"notice_scan_signin_why" = "密码或密钥改了、登录过期了，或者账号被停用了。";
+"notice_scan_signin_next" = "点「重新登录」填写新的登录信息，之后扫描会从停下的地方继续。";
+"notice_scan_folder_title" = "扫描停下了：文件夹找不到了";
+"notice_scan_folder_body" = "选中的文件夹在服务器上已经不存在。重新选择要扫描的文件夹后再扫一次。";
+"notice_scan_folder_what" = "扫描「%@」时，选中的文件夹在服务器上找不到了。";
+"notice_scan_folder_why" = "文件夹可能被改名、移动或删除了，或者账号已经没有权限访问它。";
+"notice_scan_folder_next" = "打开这个音乐源重新选择文件夹。已经在资料库里的歌不受影响。";
+"notice_scan_failed_title" = "扫描没有完成";
+"notice_scan_failed_body" = "%@。已扫到的歌都保留着，可以稍后再试。";
+"notice_scan_failed_what" = "扫描「%1$@」到第 %2$lld 首时停下了：%3$@";
+"notice_scan_failed_why" = "服务器返回了 Primuse 没法处理的内容，或者这一次读取出错了。";
+"notice_scan_failed_next" = "点「重新扫描」再试一次。一直不成功的话，可以给这个音乐源做一次连接检查。";
+"notice_scan_paused_title" = "扫描已暂停";
+"notice_scan_paused_body" = "离开 App 后系统收回了后台时间。回到 Primuse 点「继续扫描」，会从停下的地方接着扫。";
+"notice_scan_paused_what" = "扫描「%1$@」在后台停在第 %2$lld 首，进度已保存。";
+"notice_scan_paused_why" = "系统只给后台任务有限的时间；在系统的任务卡片上点了停止也是这样。";
+"notice_scan_paused_next" = "打开 Primuse 点「继续扫描」。扫描会从停下的地方接着走，不会从头开始。";
+"notice_scan_done_title" = "扫描完成";
+"notice_scan_done_body" = "这个音乐源现在共 %lld 首。";
+"notice_scan_done_what" = "「%1$@」扫描完成，现在共 %2$lld 首。";
+"notice_done_why" = "这是你开始的任务，「长任务完成时通知我」开着。";
+"notice_done_next" = "不用做什么。不想收到这类提醒，可以在「通知」设置里关掉。";
+"notice_reread_done_title" = "重新读取标签完成";
+"notice_icloud_full_title" = "iCloud 空间已满，同步已暂停";
+"notice_icloud_full_body" = "曲库、歌单和播放记录暂时不能同步到 iCloud。腾出空间后会自动接着同步。";
+"notice_icloud_full_why" = "iCloud 账号的存储空间用完了，新的记录存不进去。";
+"notice_icloud_full_next" = "在系统设置里清理 iCloud 空间或升级存储方案。不用做别的，同步会自己恢复。";
+"notice_subtitle_library" = "资料库";
+"notice_subtitle_icloud" = "iCloud 同步";

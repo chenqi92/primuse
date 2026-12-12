@@ -35,6 +35,7 @@ final class PrimuseAppDelegate: NSObject, UIApplicationDelegate {
         application.shortcutItems = HomeScreenQuickAction.localizedShortcutItems(application.shortcutItems ?? [])
         application.registerForRemoteNotifications()
         BackgroundScanResumeTask.register()
+        NotificationResponseRouter.install()
         FrameRateHUDWindow.install()
         // 年度报告: 启动时把 PlayHistoryStore 按年份归档, 防止 5000 条 FIFO
         // 上限把跨年的早期月份裁掉。详见 Docs/YearlyReport.md §二。
@@ -486,6 +487,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        NotificationResponseRouter.install()
         MacTaskExceptionGuard.install()
         MacLazyStackAccessibilityGuard.install()
         // 紧跟在防护后面：上次启动要是没活下来，先把原因摆出来再继续，
@@ -1624,6 +1626,8 @@ private struct SourceAuthenticationPresentationModifier: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .primuseSourceAuthFailed)) { note in
                 guard let id = note.userInfo?["sourceID"] as? String,
                       let source = sourcesStore.source(id: id) else { return }
+                // 通知记录里点了「重新登录」:用户已经决定了,直接打开登录表单。
+                if note.userInfo?["opensSignIn"] as? Bool == true { reauthSource = source; return }
                 alerts[id] = SourceAuthenticationAlert(
                     source: source,
                     message: note.userInfo?["message"] as? String ?? ""
@@ -2616,6 +2620,7 @@ struct PrimuseApp: App {
                     scanService: scanService,
                     sourceManager: sourceManager
                 ))
+                .modifier(NoticePresentationModifier())
                 .sheet(isPresented: $deepLinkAddSource) {
                     SendToTVSheet()
                         .environment(musicLibrary)

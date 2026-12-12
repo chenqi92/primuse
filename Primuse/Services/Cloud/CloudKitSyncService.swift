@@ -1281,18 +1281,10 @@ extension CloudKitSyncService {
     /// noise. Repeats are held to once a day by `UserNotificationPolicy`.
     private static func notifyOnErrorTransition(old: CloudSyncStatus, new: CloudSyncStatus) {
         guard old != new, new == .quotaExceeded else { return }
-        let title = String(localized: "notify_cloud_sync_failed_title")
-        let message = String(localized: "icloud_quota_exceeded")
         #if os(tvOS)
-        plog("TV cloud synchronization failed: \(message)")
+        plog("TV cloud synchronization failed: \(String(localized: "icloud_quota_exceeded"))")
         #else
-        Task { @MainActor in
-            await UserNotificationService.shared.postActionRequired(
-                category: .cloudSyncFailed,
-                title: title,
-                body: message
-            )
-        }
+        Task { @MainActor in NoticeCenter.shared.post(NoticeDrafts.iCloudStorageFull()) }
         #endif
     }
 

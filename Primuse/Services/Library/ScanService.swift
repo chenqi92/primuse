@@ -307,6 +307,7 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
         request.strategy = .fail
         do {
             try BGTaskScheduler.shared.submit(request)
+            plog("📂 Scan: continued task submitted id=\(identifier) scanned=\(scannedCount) total=\(totalCount)")
             return true
         } catch {
             finished = true
@@ -389,7 +390,7 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
         finished = true
         progressWatchdog?.cancel()
         progressWatchdog = nil
-        plog("📂 Scan: continued task finished id=\(identifier) scanCompleted=\(scanCompleted) granted=\(task != nil)")
+        plog("📂 Scan: continued task finished id=\(identifier) scanCompleted=\(scanCompleted) granted=\(task != nil) success=true")
         if let task {
             task.expirationHandler = nil
             Self.completeSystemTask(task)
@@ -538,7 +539,9 @@ final class ScanService {
     /// Sources whose latest scan was started by the listener in the app.
     /// Unlike `userInitiatedScanIntents` this covers every platform and every
     /// source type; it only decides whether a failure notification is sent.
-    @ObservationIgnored private var userInitiatedScanSourceIDs: Set<String> = []
+    @ObservationIgnored var userInitiatedScanSourceIDs: Set<String> = []
+    /// 进出前台的时刻,扫描停在中断类错误上时判断是不是挂起造成的(见 `finishScanWithFailure`)。
+    @ObservationIgnored let sceneHistory = ScanSceneHistory()
 
     private let checkpointStore: ScanCheckpointFileStore
     private let pagedCatalogStore: PagedSongCatalogStagingStore?
@@ -1573,10 +1576,10 @@ extension ScanService {
         scanGenerations[source.id, default: 0] += 1
         let generation = scanGenerations[source.id] ?? 0
         // Only the latest scan of a source decides whether its failure is
-        // worth a notification.
+        // worth a notification. 从检查点续上的(被打断后自动续扫)沿用上一次是谁开始的。
         if snapshotExecutionContext == .userInitiatedForeground {
             userInitiatedScanSourceIDs.insert(source.id)
-        } else {
+        } else if checkpoints[source.id] == nil {
             userInitiatedScanSourceIDs.remove(source.id)
         }
         if folderRoots != nil { activeFolderScans.insert(source.id) }
@@ -1801,6 +1804,7 @@ extension ScanService {
                 ) else { return }
                 // expiration 也可能来自用户点取消，不能在前台继续或自动重启。
                 self.cancelScan(for: sourceID, automaticallyResumes: reason != .systemExpiration)
+                if reason == .systemExpiration { self.noteScanPausedBySystem(source: source) }
             }
         )
         continuedScanSessions[sourceID] = session
@@ -2500,6 +2504,7 @@ extension ScanService {
     /// - Parameter isBackgroundPlaybackActive: 这一刻 App 自己在放歌, 后台音频会让
     ///   进程一直活着(Apple Music 模式由系统播放器放, 不算)。
     func sceneTransitionPhaseChanged(_ phase: ScenePhaseKind, isBackgroundPlaybackActive: Bool = false) {
+        sceneHistory.note(phase)
         if phase == .inactive {
             // The deferred foreground retry is a timer, not a scan. Drop it now
             // so it cannot start fresh work while the scene is leaving.
@@ -3094,14 +3099,10 @@ extension ScanService {
                 )
                 return
             }
-            recordScanFailure(
-                sourceID: source.id,
+            finishScanWithFailure(
+                source: source, error: error,
                 message: sourceManager.scanFailureMessage(for: error, source: source),
-                error: error
-            )
-            notifyScanFailed(
-                for: source,
-                message: sourceManager.scanFailureMessage(for: error, source: source)
+                sourceManager: sourceManager, library: library, sourceStore: sourceStore, scraperService: scraperService
             )
         }
     }
@@ -4128,14 +4129,10 @@ extension ScanService {
                     plog("⛔ Unable to clear missing-root checkpoint for \(source.name): \(error.localizedDescription)")
                 }
                 guard scanFenceIsValid() else { return }
-                recordScanFailure(
-                    sourceID: source.id,
+                finishScanWithFailure(
+                    source: source, error: error,
                     message: sourceManager.scanFailureMessage(for: error, source: source),
-                    error: error
-                )
-                notifyScanFailed(
-                    for: source,
-                    message: sourceManager.scanFailureMessage(for: error, source: source)
+                    sourceManager: sourceManager, library: library, sourceStore: sourceStore, scraperService: scraperService
                 )
                 return
             }
@@ -4174,14 +4171,10 @@ extension ScanService {
                 previousState: workingState
             )
             guard scanFenceIsValid() else { return }
-            recordScanFailure(
-                sourceID: source.id,
+            finishScanWithFailure(
+                source: source, error: error,
                 message: sourceManager.scanFailureMessage(for: error, source: source),
-                error: error
-            )
-            notifyScanFailed(
-                for: source,
-                message: sourceManager.scanFailureMessage(for: error, source: source)
+                sourceManager: sourceManager, library: library, sourceStore: sourceStore, scraperService: scraperService
             )
         }
     }
@@ -5285,15 +5278,10 @@ extension ScanService {
                 guard pagedFenceIsValid() else { return true }
                 try? await waitForCheckpointPersistence()
                 guard pagedFenceIsValid() else { return true }
-                recordScanFailure(
-                    sourceID: source.id,
-                    message: sourceManager.scanFailureMessage(for: error, source: source),
-                    error: error,
-                    scannedCount: 0
-                )
-                notifyScanFailed(
-                    for: source,
-                    message: sourceManager.scanFailureMessage(for: error, source: source)
+                finishScanWithFailure(
+                    source: source, error: error,
+                    message: sourceManager.scanFailureMessage(for: error, source: source), scannedCount: 0,
+                    sourceManager: sourceManager, library: library, sourceStore: sourceStore, scraperService: scraperService
                 )
                 return true
             }
@@ -5357,25 +5345,6 @@ extension ScanService {
             sourceStore: sourceStore
         )
         return resetSessionID
-    }
-
-    /// Posts the "scan failed" notification, worded like the failure shown on
-    /// the source card. Automatic scans (launch resume, directory upkeep,
-    /// background wake-ups) fail quietly into that card: a banner about work
-    /// nobody asked for, often while away from the home network, only
-    /// confuses.
-    private func notifyScanFailed(for source: MusicSource, message: String) {
-        let isUserInitiated = userInitiatedScanSourceIDs.contains(source.id)
-        let title = String(localized: "notify_scan_failed_title")
-        let body = String(format: String(localized: "notify_scan_failed_body"), source.name, message)
-        Task { @MainActor in
-            await UserNotificationService.shared.postFailure(
-                category: .scanFailed,
-                title: title,
-                body: body,
-                isUserInitiated: isUserInitiated
-            )
-        }
     }
 
     /// 「重新扫描此文件夹」：只把这棵子树重新列一遍，每个列出的目录对自己权威——没了的删、
@@ -6132,6 +6101,7 @@ extension ScanService {
             sourceID: sourceID,
             completion: commitsCatalogSnapshot ? .committedSnapshot : .committedNoChanges
         )
+        noteScanCompleted(sourceID: sourceID, sourceStore: sourceStore)
     }
 
     // MARK: - Helpers
@@ -6199,7 +6169,7 @@ extension ScanService {
         )
     }
 
-    private func recordScanFailure(
+    func recordScanFailure(
         sourceID: String,
         message: String,
         error: Error? = nil,
@@ -6233,7 +6203,7 @@ extension ScanService {
         scanStates[sourceID] = state
     }
 
-    private func recordScanInterruption(
+    func recordScanInterruption(
         sourceID: String,
         scannedCount: Int? = nil,
         totalCount: Int? = nil

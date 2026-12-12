@@ -2018,20 +2018,9 @@ extension MusicScraperService {
         forceRescrape: Bool,
         completion: BatchScrapeCompletion
     ) async {
-        let titleKey = forceRescrape
-            ? "notify_rescrape_done_title"
-            : "notify_scrape_missing_done_title"
-        let title = String(localized: String.LocalizationValue(titleKey))
-        let body = completion.summaryText
-        await UserNotificationService.shared.postLongTaskCompletion(
-            category: forceRescrape ? .rescrapeLibraryDone : .scrapeMissingDone,
-            title: title,
-            body: body,
-            // Batch scrapes only start from the listener's action (or resume
-            // one after an interruption).
-            isUserInitiated: true,
-            itemCount: completion.songCount
-        )
+        NoticeCenter.shared.post(NoticeDrafts.scrapeFinished(
+            forceRescrape: forceRescrape, summary: completion.summaryText, songCount: completion.songCount
+        ))
     }
 
     /// Batch-fetch album covers and artist images for items missing artwork.

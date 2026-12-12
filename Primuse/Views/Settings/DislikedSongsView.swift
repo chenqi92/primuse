@@ -101,7 +101,7 @@ extension DislikedSongsView {
         #elseif os(macOS)
         dismiss()
         PrimuseAppDelegate.shared?.openMainWindow()
-        NotificationCenter.default.post(name: .primuseSelectPlaylistRoute, object: playlist)
+        NotificationCenter.default.post(name: .primuseSelectRoute, object: MacRoute.playlist(playlist))
         #endif
     }
 }

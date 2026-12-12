@@ -81,6 +81,7 @@ private final class MetadataContinuedProcessingSession: MetadataBackgroundContin
         request.strategy = .fail
         do {
             try BGTaskScheduler.shared.submit(request)
+            plog("📥 Backfill: continued task submitted id=\(identifier) total=\(total)")
             return true
         } catch {
             finished = true
@@ -2133,16 +2134,9 @@ extension MetadataBackfillService {
                 // 完成通知只给用户自己点开始的读取，而且要等队列全清；自动读取
                 // 在后台悄悄做完，弹一条通知只会让人莫名其妙。
                 if !self.hasPendingWork {
-                    let processedCount = processed
-                    Task {
-                        await UserNotificationService.shared.postLongTaskCompletion(
-                            category: .rescrapeLibraryDone,
-                            title: String(localized: "backfill_done_title"),
-                            body: String(format: String(localized: "backfill_done_body"), processedCount),
-                            isUserInitiated: wasUserInitiated,
-                            itemCount: processedCount
-                        )
-                    }
+                    NoticeCenter.shared.post(NoticeDrafts.tagReadingFinished(
+                        processedCount: processed, isUserInitiated: wasUserInitiated
+                    ))
                 }
             }
         }
@@ -4619,20 +4613,9 @@ extension MetadataBackfillService {
         plog("Tag reread batch finished total=\(queue.total) completed=\(queue.completed) failed=\(queue.failed) skipped=\(queue.skipped)")
         // 页面不在前台时这一批也会读完; App 不在前台就照整源读取的做法发一条完成通知,
         // 回到页面时页面自己再给一次结果提示。
-        let body = String(
-            format: String(localized: "metadata_status_reread_result_format"),
-            Int64(queue.completed), Int64(queue.failed), Int64(queue.skipped)
-        )
-        let count = queue.processed
-        Task {
-            await UserNotificationService.shared.postLongTaskCompletion(
-                category: .rescrapeLibraryDone,
-                title: String(localized: "backfill_done_title"),
-                body: body,
-                isUserInitiated: true,
-                itemCount: count
-            )
-        }
+        NoticeCenter.shared.post(NoticeDrafts.tagRereadFinished(
+            completed: queue.completed, failed: queue.failed, skipped: queue.skipped, processed: queue.processed
+        ))
     }
 
     private func applyUserTagRereadScenePhase(_ phase: ScenePhaseKind) {
