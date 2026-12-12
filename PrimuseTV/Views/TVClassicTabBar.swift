@@ -23,13 +23,38 @@ struct TVTabBar: View {
     var allowsFocusDrivenSelection = true
     var onFocusChanged: (Bool) -> Void
     var onSettings: () -> Void
-    /// 设置齿轮左边放迷你播放器(正在放东西时才出现)。
+    /// 页签末尾放「正在播放」(正在放东西时才出现):按下把播放页盖在当前页上,焦点落上去不换页。
     var showsMiniPlayer = false
     var onOpenPlayer: () -> Void = {}
     @FocusState private var focusedTarget: TVTabBarFocusTarget?
     @State private var pendingProgrammaticFocusTarget: TVTabBarFocusTarget?
     @State private var selectionIntentRevision = 0
     @State private var suppressedSelectionSnapshot: (active: TVRoot.Tab, focused: TVTabBarFocusTarget?)?
+
+    /// 标志和应用名;放不下时只留标志。
+    private var brandMark: some View {
+        let mark = Image((AppIconService.shared.availableOptions.first { $0.id == iconID }?.alternateName ?? "AppIcon") + "Mark")
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                brandImage(mark)
+                Text(verbatim: PMString("ext.tv.appName"))
+                    .tvFont(.eyebrow)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(TVColor.text)
+            }
+            brandImage(mark)
+        }
+    }
+
+    private func brandImage(_ image: Image) -> some View {
+        image
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fit)
+            .frame(width: 50, height: 50)
+            .accessibilityHidden(true)
+    }
 
     private var pendingSelection: TVRoot.Tab? {
         TVTabFocusSelectionPolicy.selection(
@@ -47,19 +72,10 @@ struct TVTabBar: View {
     }
 
     var body: some View {
+        // 宽度先给页签和末尾的「正在播放」(实在放不下才缩),标志其次(放不下只留图标),空白最后。
         HStack(spacing: 40) {
-            HStack(spacing: 14) {
-                Image((AppIconService.shared.availableOptions.first { $0.id == iconID }?.alternateName ?? "AppIcon") + "Mark")
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 50, height: 50)
-                    .accessibilityHidden(true)
-                Text(verbatim: PMString("ext.tv.appName"))
-                    .tvFont(.eyebrow)
-                    .lineLimit(1)
-                    .foregroundStyle(TVColor.text)
-            }
+            brandMark
+                .layoutPriority(1)
 
             HStack(spacing: 8) {
                 ForEach(tabs, id: \.self) { item in
@@ -74,7 +90,7 @@ struct TVTabBar: View {
                     .accessibilityIdentifier("tv.tab.\(item.rawValue)")
                     .focused($focusedTarget, equals: .tab(item))
                     .anchorPreference(key: TVTabBoundsPreferenceKey.self, value: .bounds) {
-                        [item: $0]
+                        [.tab(item): $0]
                     }
                     .onMoveCommand { direction in
                         if direction == .down {
@@ -83,23 +99,7 @@ struct TVTabBar: View {
                         }
                     }
                 }
-            }
-            .backgroundPreferenceValue(TVTabBoundsPreferenceKey.self) { anchors in
-                GeometryReader { proxy in
-                    TVTabFocusHighlight(
-                        focusFrame: focusedTarget?.tab.flatMap { anchors[$0] }.map { proxy[$0] },
-                        reduceMotion: reduceMotion
-                    )
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-            .focusSection()
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 0) {
-                // 页签往右依次是迷你播放器、齿轮;两者都不是页签,焦点落上去不换页。
+                // 和页签同一种字、同一块滑动高亮,但不是页签:焦点落上去不换页。
                 if showsMiniPlayer {
                     TVMiniPlayerSlot(
                         isFocused: focusedTarget == .miniPlayer,
@@ -110,14 +110,32 @@ struct TVTabBar: View {
                         },
                         action: onOpenPlayer
                     )
+                    .anchorPreference(key: TVTabBoundsPreferenceKey.self, value: .bounds) {
+                        [.miniPlayer: $0]
+                    }
                 }
-                // 设置入口(原账户头像改为设置按钮)
-                TVSettingsButton(
-                    isFocused: focusedTarget == .settings,
-                    action: onSettings
-                )
-                .focused($focusedTarget, equals: .settings)
             }
+            .backgroundPreferenceValue(TVTabBoundsPreferenceKey.self) { anchors in
+                GeometryReader { proxy in
+                    TVTabFocusHighlight(
+                        focusFrame: focusedTarget.flatMap { anchors[$0] }.map { proxy[$0] },
+                        reduceMotion: reduceMotion
+                    )
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .focusSection()
+            .layoutPriority(2)
+
+            Spacer(minLength: 0)
+
+            // 设置入口(原账户头像改为设置按钮)
+            TVSettingsButton(
+                isFocused: focusedTarget == .settings,
+                action: onSettings
+            )
+            .focused($focusedTarget, equals: .settings)
         }
         .onChange(of: focusedTarget) { previous, focused in
             selectionIntentRevision &+= 1
@@ -184,9 +202,12 @@ struct TVTabBar: View {
 }
 
 private struct TVTabBoundsPreferenceKey: PreferenceKey {
-    static var defaultValue: [TVRoot.Tab: Anchor<CGRect>] { [:] }
+    static var defaultValue: [TVTabBarFocusTarget: Anchor<CGRect>] { [:] }
 
-    static func reduce(value: inout [TVRoot.Tab: Anchor<CGRect>], nextValue: () -> [TVRoot.Tab: Anchor<CGRect>]) {
+    static func reduce(
+        value: inout [TVTabBarFocusTarget: Anchor<CGRect>],
+        nextValue: () -> [TVTabBarFocusTarget: Anchor<CGRect>]
+    ) {
         value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
     }
 }

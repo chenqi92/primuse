@@ -54,7 +54,7 @@ struct TVMiniPlayerProgress: View {
 
 // MARK: - 经典顶栏
 
-/// 经典顶栏右侧、设置齿轮左边的迷你播放器。没在放时什么都不画。
+/// 经典顶栏页签末尾的「正在播放」。没在放时什么都不画。
 ///
 /// 播放停了而焦点正停在它上面时:先禁用、变透明,过一会儿再不带动画地拿掉。停着焦点的视图带着移除过渡退场,
 /// 电视主线程忙时会撞上焦点更新而断言闪退(见 10-17)。
@@ -73,14 +73,13 @@ struct TVMiniPlayerSlot: View {
             // 没在放时也留一个零尺寸的视图,下面的 onChange 才有地方挂。
             Color.clear.frame(width: 0, height: 0)
             if isShown {
-                TVMiniPlayerButton(isFocused: isFocused, action: action)
+                TVNowPlayingTabItem(isFocused: isFocused, action: action)
                     .focused(focus, equals: .miniPlayer)
                     .onMoveCommand { direction in
                         if direction == .down { onContentDown() }
                     }
                     .disabled(isRetiring)
                     .opacity(isRetiring ? 0 : 1)
-                    .padding(.trailing, 20)
             }
         }
         .onChange(of: store.hasNowPlaying, initial: true) { _, playing in
@@ -109,9 +108,8 @@ struct TVMiniPlayerSlot: View {
     }
 }
 
-/// 胶囊本身:封面、歌名 / 艺人(电台写「直播」)、律动条,底边一条细进度。焦点反白、放大,同顶栏的齿轮。
-/// 放不下文字时(页签多、语言长)只留封面和律动条。
-private struct TVMiniPlayerButton: View {
+/// 和页签同一种字、同样的内边距,前面一小段律动条(在放时跳、暂停时停)。焦点高亮是顶栏那块滑动的白底,不在这里画。
+private struct TVNowPlayingTabItem: View {
     let isFocused: Bool
     var action: () -> Void
     @Environment(TVStore.self) private var store
@@ -120,10 +118,19 @@ private struct TVMiniPlayerButton: View {
         let np = store.nowPlaying
         let subtitle = store.isLiveRadio ? PMString("ext.tv.radio.live") : np.artist
         Button(action: action) {
-            ViewThatFits(in: .horizontal) {
-                capsule(title: np.title, subtitle: subtitle, showsText: true)
-                capsule(title: np.title, subtitle: subtitle, showsText: false)
+            HStack(spacing: 12) {
+                TVNowPlayingBars(
+                    isPlaying: store.isPlaying,
+                    color: isFocused ? TVColor.bg : TVColor.brand,
+                    barWidth: 4,
+                    height: 18
+                )
+                Text(PMString("ext.tv.nav.nowPlaying"))
+                    .tvFont(.rowTitle, weight: .semibold)
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                    .foregroundStyle(isFocused ? TVColor.bg : TVColor.textMuted)
             }
+            .padding(.horizontal, 24).padding(.vertical, 10)
         }
         .buttonStyle(TVBareButtonStyle())
         .focusEffectDisabled()
@@ -132,46 +139,6 @@ private struct TVMiniPlayerButton: View {
         .accessibilityValue(Text(verbatim: subtitle))
         .accessibilityHint(Text(verbatim: PMString("ext.tv.miniPlayer.hint")))
         .accessibilityIdentifier("tv.miniPlayer")
-    }
-
-    private func capsule(title: String, subtitle: String, showsText: Bool) -> some View {
-        HStack(spacing: 14) {
-            TVNowPlayingArtwork(size: 48, radius: 8)
-            if showsText {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .tvFont(.caption, weight: .semibold)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .tvFont(.meta)
-                        .lineLimit(1)
-                        .foregroundStyle(isFocused ? TVColor.onFocusFill.opacity(0.75) : TVColor.textMuted)
-                }
-                .frame(maxWidth: 320, alignment: .leading)
-            }
-            TVNowPlayingBars(
-                isPlaying: store.isPlaying,
-                color: isFocused ? TVColor.onFocusFill : TVColor.brand,
-                barWidth: 4,
-                height: 18
-            )
-        }
-        .foregroundStyle(isFocused ? TVColor.onFocusFill : TVColor.text)
-        .padding(.leading, 8)
-        .padding(.trailing, 20)
-        .padding(.vertical, 8)
-        .background(
-            isFocused ? AnyShapeStyle(TVColor.focusFill) : AnyShapeStyle(TVColor.surfaceStrong),
-            in: Capsule()
-        )
-        .overlay(alignment: .bottom) {
-            if !store.isLiveRadio {
-                TVMiniPlayerProgress(tint: isFocused ? TVColor.onFocusFill : TVColor.brand, track: .clear)
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 3)
-            }
-        }
-        .tvFocusRing(isFocused, capsule: true, scale: 1.06, lift: 0)
     }
 }
 

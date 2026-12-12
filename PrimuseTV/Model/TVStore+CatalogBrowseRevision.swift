@@ -134,7 +134,7 @@ enum TVTabFocusSelectionPolicy {
 
 enum TVTabBarFocusTarget: Hashable {
     case tab(TVRoot.Tab)
-    /// 设置齿轮左边的迷你播放器(正在放东西时才有)。
+    /// 页签末尾的「正在播放」(正在放东西时才有),按下打开播放页。
     case miniPlayer
     case settings
 
