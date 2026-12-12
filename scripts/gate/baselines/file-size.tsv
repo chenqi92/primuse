@@ -218,7 +218,7 @@ PrimuseTV/Views/TVPodcastsView.swift	1818
 PrimuseTV/Views/TVRadioManagement.swift	1073
 PrimuseTV/Views/TVRoot.swift	1563
 PrimuseTV/Views/TVSearchView.swift	1061
-PrimuseTV/Views/TVSettingsView.swift	3054
+PrimuseTV/Views/TVSettingsView.swift	1380
 PrimuseTV/Views/TVSourceFormView.swift	2146
 PrimuseTV/Views/TVSourcesView.swift	1679
 PrimuseTVTests/TVLibraryStateTests.swift	2476
