@@ -3986,7 +3986,7 @@
 "library_release_date_chart_title" = "年代別の分布";
 "library_release_date_collapsed" = "折りたたみ済み";
 "library_release_date_expanded" = "展開済み";
-"library_filters_settings_title" = "ライブラリのフィルタ";
+"library_filters_settings_title" = "ライブラリのカテゴリ";
 "library_filters_settings_footer" = "オフにした項目はライブラリ上部のフィルタバーに表示されません。おすすめとランキングはホームにもあります。";
 "library_recommendations_eyebrow" = "ライブラリから生成";
 "library_recommendations_description" = "再生可能な曲を端末内で先に選びます。スマートサービスは並べ替えと理由の説明だけを行います。";
@@ -7248,6 +7248,10 @@
 "tv_local_removals_row_hint_format" = "この Apple TV で %d 曲を削除済み・長押しで復元";
 "tv_library_grid_columns" = "1行の枚数";
 "tv_library_grid_columns_format" = "1行に%lld枚";
+"tv_library_category" = "カテゴリ";
+"tv_library_cover_titles" = "カバーの文字";
+"tv_library_cover_titles_on_focus" = "フォーカス時に表示";
+"tv_library_cover_titles_always" = "常に表示";
 "tv_library_sort_by_artist" = "アーティスト順";
 "tv_library_sort_by_title" = "タイトル順";
 "tv_library_sort_by_year" = "年代順";

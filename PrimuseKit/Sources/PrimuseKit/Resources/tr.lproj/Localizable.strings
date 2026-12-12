@@ -379,11 +379,8 @@
 "send_to_tv_error_cloud_quota" = "iCloud saklama alanı dolu olduğundan iCloud üzerinden gönderilemedi. iCloud’da yer açın veya yerel ağ üzerinden aktarmak için Apple TV’deki Kaynaklar ekranındaki QR kodunu tarayın.";
 "src.subtitle.plex" = "Plex medya sunucusu";
 "ext.tv.persistence.failed" = "Değişiklikler kaydedilemedi. Kullanılabilir depolama alanını kontrol edip tekrar deneyin.";
-"ext.tv.library.title.artists" = "Sanatçılar · %d";
 "ext.tv.otp.failed" = "Oturum açma başarısız oldu.";
 "ext.widget.nowPlaying.empty.openLarge" = "Bir müzik kaynağı bağlayın; mevcut şarkınız ve ilerlemeniz burada görünecektir.";
-"ext.tv.library.eyebrow" = "Arşiv";
-"ext.tv.library.indexHint" = "İlk harfe göre atlamak için sağdaki harf çubuğuna geçin";
 "eq.preset.custom" = "Özel";
 "ext.tv.sources.emptyTitle" = "Henüz Müzik Kaynağı Yok";
 "send_to_tv_error_tv_not_ready" = "Apple TV alıcısı hazır değil (HTTP 503). Kaynaklar ekranını açık tutun ve QR kodunu tekrar tarayın.";
@@ -571,7 +568,6 @@
 "synology_connection_address" = "Sunucu Adresi";
 "ext.tv.sources.toggleHint" = "Bu kaynağı etkinleştirmek veya devre dışı bırakmak için basın";
 "ext.tv.sources.form.host" = "Ana Bilgisayar / IP";
-"ext.tv.library.title.songs" = "Şarkılar · %@";
 "theme_color_amber" = "Kehribar";
 "error.catalog.businessError" = "Servis hatası %@.";
 "send_to_tv_error_snapshot_preparation" = "Yerel arşiv anlık görüntüsü yükleme için hazırlanamadı.";

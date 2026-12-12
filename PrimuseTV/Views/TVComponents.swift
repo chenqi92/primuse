@@ -458,6 +458,8 @@ struct TVAlbumCard: View {
     var focusBinding: FocusState<String?>.Binding? = nil
     var focusID: String? = nil
     var showsExternalAlbums: Binding<Bool>? = nil
+    /// 封面上下的字怎么摆(`TVAlbumCardCaptionStyle`):资料库专辑墙按「封面文字」的设置,其余页面照旧。
+    var captionStyle: TVAlbumCardCaptionStyle = .standard
     @Environment(TVStore.self) private var store
 
     /// closed:平时;ready:盒子里面刚建好、盖子还合着;open:盖子掀开、盘滑出来。
@@ -477,7 +479,8 @@ struct TVAlbumCard: View {
                       focusBinding: focusBinding,
                       focusID: focusID) { focused in
             VStack(alignment: .leading, spacing: 0) {
-                TVArtworkView(album: album, size: width)
+                TVAlbumCardArtwork(album: album, width: width, style: captionStyle, focused: focused,
+                                   title: titleOverride ?? album.displayTitle, subtitle: subtitleOverride ?? album.artist)
                     .overlay {
                         Color.black.opacity(casePhase == .open ? TVJewelCaseMotion.lidShade : 0)
                     }
@@ -500,16 +503,8 @@ struct TVAlbumCard: View {
                             )
                         }
                     }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(titleOverride ?? album.displayTitle)
-                        .tvFont(.cardTitle)
-                        .foregroundStyle(TVColor.text).lineLimit(2, reservesSpace: true)
-                    Text(subtitleOverride ?? album.artist)
-                        .tvFont(.caption)
-                        .foregroundStyle(TVColor.textFaint).lineLimit(1)
-                }
-                .padding(.top, 12).padding(.horizontal, 2)
-                .frame(width: width, alignment: .leading)
+                TVAlbumCardCaption(title: titleOverride ?? album.displayTitle, subtitle: subtitleOverride ?? album.artist,
+                                   style: captionStyle, width: width)
             }
             .frame(width: width, alignment: .leading)
         }
@@ -843,6 +838,8 @@ struct TVArtistCard: View {
     /// 父视图的焦点绑定(见 `TVFocusButton`):回到资料库时把焦点放回上次那张卡片。
     var focusBinding: FocusState<String?>.Binding? = nil
     var focusID: String? = nil
+    /// 名字最多几行,并且留足这几行的高度:资料库艺人墙是一行。
+    var nameLineLimit = 2
 
     var body: some View {
         TVFocusButton(ring: false, action: action, onFocusChanged: onFocusChanged,
@@ -853,7 +850,7 @@ struct TVArtistCard: View {
                 Text(artist.name).tvFont(.cardTitle)
                     .foregroundStyle(TVColor.text)
                     .multilineTextAlignment(.center)
-                    .lineLimit(2, reservesSpace: true)
+                    .lineLimit(nameLineLimit, reservesSpace: true)
                     .frame(width: size + 32)
             }
         }
@@ -900,9 +897,9 @@ struct TVEmptyState: View {
 
 // MARK: - 胶囊按钮(播放 / 随机 / 喜欢)
 
-/// 页面顶部筛选行的一颗胶囊(资料库的专辑 / 歌曲 / 艺人…、电台的全部 / 文件夹…)。
-/// 只管外观,焦点由外面的按钮决定:资料库用自己的 `@FocusState` 路由筛选行,
-/// 电台用 `TVFocusButton`(删台后要把焦点交给「添加」)。两页的筛选行因此一样大。
+/// 页面顶部的一颗胶囊(资料库页头右边的排序 / 列法 / 每行张数、电台筛选行的全部 / 文件夹…)。
+/// 只管外观,焦点由外面的按钮决定:资料库页头用自己的 `@FocusState`,
+/// 电台用 `TVFocusButton`(删台后要把焦点交给「添加」)。两页的胶囊因此一样大。
 struct TVFilterChipLabel: View {
     let title: String
     let systemImage: String

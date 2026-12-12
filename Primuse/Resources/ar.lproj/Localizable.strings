@@ -1993,7 +1993,7 @@
 "library_release_date_chart_title" = "حسب العقد";
 "library_release_date_collapsed" = "مطوي";
 "library_release_date_expanded" = "موسع";
-"library_filters_settings_title" = "عوامل تصفية المكتبة";
+"library_filters_settings_title" = "فئات المكتبة";
 "library_filters_settings_footer" = "لا تظهر العناصر المعطلة في شريط التصفية أعلى المكتبة. التوصيات والترتيب متاحة أيضًا في الصفحة الرئيسية.";
 "library_recommendations_theme" = "التركيز على التوصية";
 "library_recommendations_theme_none" = "لا يوجد تركيز إضافي";
@@ -7153,6 +7153,10 @@
 "tv_local_removals_row_hint_format" = "أُزيلت %d من Apple TV هذا · اضغط مطولًا للاستعادة";
 "tv_library_grid_columns" = "عدد العناصر في كل صف";
 "tv_library_grid_columns_format" = "%lld في كل صف";
+"tv_library_category" = "الفئة";
+"tv_library_cover_titles" = "النص على الأغلفة";
+"tv_library_cover_titles_on_focus" = "عند التركيز";
+"tv_library_cover_titles_always" = "دائمًا";
 "tv_library_sort_by_artist" = "حسب الفنان";
 "tv_library_sort_by_title" = "حسب العنوان";
 "tv_library_sort_by_year" = "حسب السنة";

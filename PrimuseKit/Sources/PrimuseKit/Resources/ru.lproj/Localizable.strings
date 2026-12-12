@@ -379,11 +379,8 @@
 "send_to_tv_error_cloud_quota" = "Хранилище iCloud заполнено, поэтому отправка через iCloud не удалась. Освободите место в iCloud или отсканируйте QR-код на экране «Источники» на Apple TV для передачи по локальной сети.";
 "src.subtitle.plex" = "Медиа-сервер Plex";
 "ext.tv.persistence.failed" = "Не удалось сохранить изменения. Проверьте доступное пространство и повторите попытку.";
-"ext.tv.library.title.artists" = "Исполнители · %d";
 "ext.tv.otp.failed" = "Не удалось войти в систему.";
 "ext.widget.nowPlaying.empty.openLarge" = "Подключите источник музыки, и здесь отобразится ваша текущая песня и прогресс.";
-"ext.tv.library.eyebrow" = "Медиатека";
-"ext.tv.library.indexHint" = "Перейдите вправо к полосе букв, чтобы перейти по первой букве";
 "eq.preset.custom" = "Свой";
 "ext.tv.sources.emptyTitle" = "Пока нет музыкальных источников";
 "send_to_tv_error_tv_not_ready" = "Приемник Apple TV не готов (HTTP 503). Держите экран «Источники» открытым и еще раз отсканируйте его QR-код.";
@@ -571,7 +568,6 @@
 "synology_connection_address" = "Адрес сервера";
 "ext.tv.sources.toggleHint" = "Нажмите, чтобы включить или отключить этот источник.";
 "ext.tv.sources.form.host" = "Хост / IP";
-"ext.tv.library.title.songs" = "Песни · %@";
 "theme_color_amber" = "Янтарь";
 "error.catalog.businessError" = "Сервисная ошибка %@.";
 "send_to_tv_error_snapshot_preparation" = "Не удалось подготовить снимок локальной медиатеки к загрузке.";

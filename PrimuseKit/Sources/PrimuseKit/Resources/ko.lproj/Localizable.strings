@@ -142,16 +142,12 @@
 "ext.tv.home.love"                         = "좋아요";
 
 // tvOS — Library
-"ext.tv.library.eyebrow"                   = "보관함";
-"ext.tv.library.indexHint" = "오른쪽 글자 막대로 이동하면 첫 글자로 바로 이동할 수 있습니다";
 "ext.tv.library.filter.all"                = "전체";
 "ext.tv.library.filter.artists"            = "아티스트";
 "ext.tv.library.filter.songs"              = "노래";
 "ext.tv.library.filter.playlists"          = "재생목록";
 "ext.tv.library.filter.smart"              = "스마트 재생목록";
 "ext.tv.library.title.albums"              = "앨범 · %d";
-"ext.tv.library.title.artists"             = "아티스트 · %d";
-"ext.tv.library.title.songs"               = "노래 · %@";
 "ext.tv.library.title.playlists"           = "재생목록 · %d";
 "ext.tv.library.title.smart"               = "스마트 재생목록 · %d";
 

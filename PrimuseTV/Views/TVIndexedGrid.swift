@@ -14,7 +14,8 @@ struct TVGridJumpRequest: Equatable {
 /// 而且渲染的是一个窗口 `[起点, 起点 + 已渲染数)`,不总是从第一张开始:从索引栏跳到 M 时
 /// 窗口直接从 M 那一段开始,不用把前面几千张都建出来。没有分段时窗口总从头开始。窗口起点只落在分段起点或段内的整行上,往前补卡片时
 /// 已有的行不会重新换行;焦点从窗口第一行往上走,先落到顶上的「更早」一行,它立刻把
-/// 前面一页补出来,再把焦点交给上一行同一列的那张卡片。
+/// 前面一页补出来,再把焦点交给上一行同一列的那张卡片。从上面(资料库页头)往下落到「更早」一行时
+/// 不补:它只是一颗普通按钮,再往下就是窗口第一行。
 struct TVIndexedGrid<Items: RandomAccessCollection, Cell: View>: View
 where Items.Element: Identifiable, Items.Index == Int {
     typealias Item = Items.Element
@@ -48,6 +49,11 @@ where Items.Element: Identifiable, Items.Index == Int {
     let onSectionFocused: (String) -> Void
     /// 分段标题怎么显示(按年份分段时「没有年份」那一段要换成文字)。
     let sectionTitle: (String) -> String
+    /// 整面墙第一段(从第 0 项起的那段)画不画标题。首字母分段时它就是墙顶的「A」「#」,
+    /// 资料库页头下面不画,省出一行的高度;窗口从后面某段开始时那一段的标题照画。
+    let showsFirstSectionTitle: Bool
+    /// 焦点被拿出网格(资料库按 Menu 回页头)时变一下:忘掉记的焦点位置,「更早」一行就不会自动补页。
+    let focusExitToken: Int
     private let cell: (Int, Item, @escaping (Bool) -> Void) -> Cell
 
     /// 窗口起点 = 所在分段的字母 + 段内偏移。曲库变化后各段整体挪动,按字母找回起点,
@@ -69,6 +75,8 @@ where Items.Element: Identifiable, Items.Index == Int {
         focusItem: @escaping (Item.ID) -> Void,
         onSectionFocused: @escaping (String) -> Void = { _ in },
         sectionTitle: @escaping (String) -> String = { $0 },
+        showsFirstSectionTitle: Bool = true,
+        focusExitToken: Int = 0,
         @ViewBuilder cell: @escaping (Int, Item, @escaping (Bool) -> Void) -> Cell
     ) {
         self.items = items
@@ -80,6 +88,8 @@ where Items.Element: Identifiable, Items.Index == Int {
         self.focusItem = focusItem
         self.onSectionFocused = onSectionFocused
         self.sectionTitle = sectionTitle
+        self.showsFirstSectionTitle = showsFirstSectionTitle
+        self.focusExitToken = focusExitToken
         self.cell = cell
 
         let pageSize = TVLongListPagingPolicy.pageSize
@@ -148,6 +158,7 @@ where Items.Element: Identifiable, Items.Index == Int {
             guard let request else { return }
             jump(to: request.bucket)
         }
+        .onChange(of: focusExitToken) { _, _ in focusTrail.index = nil }
     }
 
     @ViewBuilder
@@ -190,14 +201,14 @@ where Items.Element: Identifiable, Items.Index == Int {
             guard lower < upper else { return nil }
             return Segment(
                 id: section.bucket,
-                showsHeader: lower == section.range.lowerBound,
+                showsHeader: lower == section.range.lowerBound && (showsFirstSectionTitle || lower > 0),
                 entries: entries(lower..<upper)
             )
         }
     }
 
-    /// 窗口上方的一行:焦点一落上来就把前面一页补出来,再把焦点交给紧挨着的上一行。
-    /// 交接没成功时它就是一颗普通按钮,按下效果相同。
+    /// 窗口上方的一行:焦点从窗口第一行一落上来就把前面一页补出来,再把焦点交给紧挨着的上一行。
+    /// 交接没成功、或焦点是从页头落下来的(没有记着的焦点位置)时,它就是一颗普通按钮,按下效果相同。
     private func earlierRow(windowStart start: Int) -> some View {
         let previousBucket = LibraryBrowseSection.section(containing: start - 1, in: sections)
             .map { sectionTitle($0.bucket) }
@@ -207,7 +218,7 @@ where Items.Element: Identifiable, Items.Index == Int {
             lift: 0,
             action: { revealEarlier() },
             onFocusChanged: { focused in
-                if focused { revealEarlier() }
+                if focused, focusTrail.index != nil { revealEarlier() }
             }
         ) { focused in
             HStack(spacing: 12) {
@@ -292,7 +303,7 @@ struct TVLetterIndexBar: View {
 
     var body: some View {
         GeometryReader { geo in
-            // 27 个字母均分可用高度:顶栏、筛选条和安全区占掉多少随设置而变。
+            // 27 个字母均分可用高度:顶栏(侧栏)和安全区占掉多少随导航样式而变。
             let rowHeight = min(32, max(22, geo.size.height / CGFloat(LibraryCollationPolicy.buckets.count)))
             VStack(spacing: 0) {
                 ForEach(LibraryCollationPolicy.buckets, id: \.self) { bucket in

@@ -1993,7 +1993,7 @@
 "library_release_date_chart_title" = "दशक के अनुसार";
 "library_release_date_collapsed" = "संक्षिप्त";
 "library_release_date_expanded" = "विस्तारित";
-"library_filters_settings_title" = "लाइब्रेरी फ़िल्टर";
+"library_filters_settings_title" = "लाइब्रेरी श्रेणियाँ";
 "library_filters_settings_footer" = "बंद किए गए आइटम लाइब्रेरी के ऊपर फ़िल्टर बार में नहीं दिखते। सुझाव और रैंकिंग होम पर भी हैं।";
 "library_recommendations_theme" = "अनुशंसा फोकस";
 "library_recommendations_theme_none" = "कोई अतिरिक्त फोकस नहीं";
@@ -7153,6 +7153,10 @@
 "tv_local_removals_row_hint_format" = "इस Apple TV से %d हटाए गए · बहाल करने के लिए दबाकर रखें";
 "tv_library_grid_columns" = "हर पंक्ति में आइटम";
 "tv_library_grid_columns_format" = "हर पंक्ति में %lld";
+"tv_library_category" = "श्रेणी";
+"tv_library_cover_titles" = "कवर पर शीर्षक";
+"tv_library_cover_titles_on_focus" = "फ़ोकस होने पर";
+"tv_library_cover_titles_always" = "हमेशा";
 "tv_library_sort_by_artist" = "कलाकार के अनुसार";
 "tv_library_sort_by_title" = "शीर्षक के अनुसार";
 "tv_library_sort_by_year" = "वर्ष के अनुसार";

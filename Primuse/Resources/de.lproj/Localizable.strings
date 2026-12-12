@@ -3985,7 +3985,7 @@
 "library_release_date_chart_title" = "Nach Jahrzehnt";
 "library_release_date_collapsed" = "Eingeklappt";
 "library_release_date_expanded" = "Ausgeklappt";
-"library_filters_settings_title" = "Mediathek-Filter";
+"library_filters_settings_title" = "Mediathek-Kategorien";
 "library_filters_settings_footer" = "Ausgeschaltete Einträge erscheinen nicht in der Filterleiste oben in der Mediathek. Empfehlungen und Ranglisten gibt es auch auf der Startseite.";
 "library_recommendations_eyebrow" = "Aus deiner Mediathek";
 "library_recommendations_description" = "Abspielbare Titel werden zuerst auf dem Gerät ausgewählt. Ein aktivierter intelligenter Dienst sortiert sie nur neu und erklärt die Auswahl.";
@@ -7247,6 +7247,10 @@
 "tv_local_removals_row_hint_format" = "%d auf diesem Apple TV entfernt · zum Wiederherstellen gedrückt halten";
 "tv_library_grid_columns" = "Kacheln pro Zeile";
 "tv_library_grid_columns_format" = "%lld pro Zeile";
+"tv_library_category" = "Kategorie";
+"tv_library_cover_titles" = "Titel auf Covern";
+"tv_library_cover_titles_on_focus" = "Bei Fokus";
+"tv_library_cover_titles_always" = "Immer";
 "tv_library_sort_by_artist" = "Nach Künstler";
 "tv_library_sort_by_title" = "Nach Titel";
 "tv_library_sort_by_year" = "Nach Jahr";

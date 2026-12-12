@@ -1993,7 +1993,7 @@
 "library_release_date_chart_title" = "ตามทศวรรษ";
 "library_release_date_collapsed" = "ยุบแล้ว";
 "library_release_date_expanded" = "ขยายแล้ว";
-"library_filters_settings_title" = "ตัวกรองคลังเพลง";
+"library_filters_settings_title" = "หมวดหมู่คลังเพลง";
 "library_filters_settings_footer" = "รายการที่ปิดไว้จะไม่แสดงในแถบตัวกรองด้านบนของคลังเพลง คำแนะนำและอันดับยังมีในหน้าหลัก";
 "library_recommendations_theme" = "โฟกัสคำแนะนำ";
 "library_recommendations_theme_none" = "ไม่มีโฟกัสพิเศษ";
@@ -7153,6 +7153,10 @@
 "tv_local_removals_row_hint_format" = "นำออกจาก Apple TV เครื่องนี้แล้ว %d เพลง · กดค้างเพื่อกู้คืน";
 "tv_library_grid_columns" = "จำนวนต่อแถว";
 "tv_library_grid_columns_format" = "แถวละ %lld";
+"tv_library_category" = "หมวดหมู่";
+"tv_library_cover_titles" = "ข้อความบนปก";
+"tv_library_cover_titles_on_focus" = "เมื่อโฟกัส";
+"tv_library_cover_titles_always" = "แสดงเสมอ";
 "tv_library_sort_by_artist" = "ตามศิลปิน";
 "tv_library_sort_by_title" = "ตามชื่อ";
 "tv_library_sort_by_year" = "ตามปี";

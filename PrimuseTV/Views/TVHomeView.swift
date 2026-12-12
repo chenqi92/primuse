@@ -383,20 +383,18 @@ struct TVHomeView: View {
     /// 专辑页刚收起时设的焦点可能被吞掉,没落上就再设一次;
     /// 那张卡片已经不在(比如那张专辑被删了)就交回顶栏。用掉即忘。
     private func focusRememberedCard() {
+        // 记的只有专辑卡片(`albumCard` / `recommendedAlbumCard` 打开专辑页时写),电台卡片不经这里。
         guard let target = browseMemory.cardID else { return }
         browseMemory.cardID = nil
-        let radioPrefix = cardID("radio", "")
-        // 电台卡片用的是电台那一排自己的焦点绑定(删除后交给邻居也靠它)。
-        let radioID = target.hasPrefix(radioPrefix) ? String(target.dropFirst(radioPrefix.count)) : nil
         Task { @MainActor in
             for attempt in 0..<3 {
                 if attempt > 0 { try? await Task.sleep(nanoseconds: 300_000_000) }
-                if let radioID { focusedRadioID = radioID } else { focusedCardID = target }
+                focusedCardID = target
                 try? await Task.sleep(nanoseconds: 100_000_000)
-                if radioID.map({ focusedRadioID == $0 }) ?? (focusedCardID == target) { break }
+                if focusedCardID == target { break }
             }
             try? await Task.sleep(nanoseconds: 300_000_000)
-            let landed = radioID.map { focusedRadioID == $0 } ?? (focusedCardID == target)
+            let landed = focusedCardID == target
             #if DEBUG
             plog("TV home return focus=\(landed ? "card" : "other") target=\(target.prefix(24))")
             #endif

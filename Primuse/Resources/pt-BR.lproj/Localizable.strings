@@ -1993,7 +1993,7 @@
 "library_release_date_chart_title" = "Por década";
 "library_release_date_collapsed" = "Recolhido";
 "library_release_date_expanded" = "Expandido";
-"library_filters_settings_title" = "Filtros da biblioteca";
+"library_filters_settings_title" = "Categorias da biblioteca";
 "library_filters_settings_footer" = "Itens desativados não aparecem na barra de filtros no topo da biblioteca. Recomendações e rankings também estão no Início.";
 "library_recommendations_theme" = "Foco na recomendação";
 "library_recommendations_theme_none" = "Sem foco extra";
@@ -7153,6 +7153,10 @@
 "tv_local_removals_row_hint_format" = "%d removidas deste Apple TV · mantenha pressionado para restaurar";
 "tv_library_grid_columns" = "Miniaturas por linha";
 "tv_library_grid_columns_format" = "%lld por linha";
+"tv_library_category" = "Categoria";
+"tv_library_cover_titles" = "Títulos nas capas";
+"tv_library_cover_titles_on_focus" = "Ao focar";
+"tv_library_cover_titles_always" = "Sempre";
 "tv_library_sort_by_artist" = "Por artista";
 "tv_library_sort_by_title" = "Por título";
 "tv_library_sort_by_year" = "Por ano";

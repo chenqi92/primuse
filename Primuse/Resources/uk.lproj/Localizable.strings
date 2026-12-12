@@ -538,7 +538,7 @@
 "library_release_date_chart_title" = "За десятиліттями";
 "library_release_date_collapsed" = "Згорнуто";
 "library_release_date_expanded" = "Розгорнуто";
-"library_filters_settings_title" = "Фільтри медіатеки";
+"library_filters_settings_title" = "Категорії медіатеки";
 "library_filters_settings_footer" = "Вимкнені пункти не показуються на панелі фільтрів угорі медіатеки. Рекомендації та рейтинги є й на головній.";
 "ai_primuse_relay_diagnostic_code_format" = "Діагностичний код: %@";
 "sidebar_all_songs" = "Усі пісні";
@@ -7153,6 +7153,10 @@
 "tv_local_removals_row_hint_format" = "%d прибрано з цього Apple TV · утримуйте, щоб відновити";
 "tv_library_grid_columns" = "Плиток у рядку";
 "tv_library_grid_columns_format" = "%lld у рядку";
+"tv_library_category" = "Категорія";
+"tv_library_cover_titles" = "Підписи на обкладинках";
+"tv_library_cover_titles_on_focus" = "Під час вибору";
+"tv_library_cover_titles_always" = "Завжди";
 "tv_library_sort_by_artist" = "За виконавцем";
 "tv_library_sort_by_title" = "За назвою";
 "tv_library_sort_by_year" = "За роком";

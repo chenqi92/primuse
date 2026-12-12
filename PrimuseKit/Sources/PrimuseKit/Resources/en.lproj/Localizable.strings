@@ -140,16 +140,12 @@
 "ext.tv.home.love"                         = "Love";
 
 // tvOS — Library
-"ext.tv.library.eyebrow"                   = "Library";
-"ext.tv.library.indexHint" = "Move right to the letter bar to jump by first letter";
 "ext.tv.library.filter.all"                = "All";
 "ext.tv.library.filter.artists"            = "Artists";
 "ext.tv.library.filter.songs"              = "Songs";
 "ext.tv.library.filter.playlists"          = "Playlists";
 "ext.tv.library.filter.smart"              = "Smart Playlists";
 "ext.tv.library.title.albums"              = "Albums · %d";
-"ext.tv.library.title.artists"             = "Artists · %d";
-"ext.tv.library.title.songs"               = "Songs · %@";
 "ext.tv.library.title.playlists"           = "Playlists · %d";
 "ext.tv.library.title.smart"               = "Smart Playlists · %d";
 

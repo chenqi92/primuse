@@ -237,8 +237,8 @@ enum TVSpace {
 /// 三页共用同一套算法:页面左右各让出 `TVSpace.pageH`,网格两侧再各留 `edgeInset`
 /// 给首尾卡片的焦点描边和放大。列数与间距各页一份,但要按同一把尺子定:
 /// 有声书封面和电台台标都是方形,同一行高、同一间距(一行五张),
-/// 不与专辑墙一样默认一行四张大卡。专辑墙(含年份墙)与艺人墙的每行张数可在资料库
-/// 筛选行右侧改(`music(columns:)`),其余网格不跟这个设置。
+/// 不跟专辑墙的每行张数走。专辑墙(含年份墙)与艺人墙默认一行六张,可在资料库
+/// 页头右侧改(`music(columns:)`),其余网格不跟这个设置。
 struct TVBrowseGridMetrics {
     let columns: Int
     let gap: CGFloat
@@ -246,20 +246,20 @@ struct TVBrowseGridMetrics {
 
     static let edgeInset: CGFloat = 14
 
-    /// 音乐:专辑 / 艺人墙,默认一行四张。
-    static let music = TVBrowseGridMetrics(columns: 4, gap: 28, minimumCell: 140)
+    /// 音乐:专辑 / 艺人墙,默认一行六张(海报墙一屏看得到三行左右)。
+    static let music = TVBrowseGridMetrics(columns: 6, gap: 24, minimumCell: 140)
     /// 专辑 / 艺人墙可选的每行张数,存在 `musicColumnsStorageKey`(只存在这台电视上)。
     static let musicColumnOptions = [4, 5, 6, 7]
     static let musicColumnsStorageKey = "primuse.tv.libraryGridColumns.v1"
 
     /// 专辑 / 艺人墙按设置的每行张数排。六、七张时一格只剩两百出头,缝跟着收到 24:
     /// 仍放得下焦点放大(`TVFocusEmphasis.cardScale`)向两边各多出的那点,缝也不比卡片抢眼。
-    /// 存的值不在可选范围里(手改、以后删了某一档)就按默认的四张。
+    /// 四、五张时缝照旧 28。存的值不在可选范围里(手改、以后删了某一档)就按默认的六张。
     static func music(columns: Int) -> TVBrowseGridMetrics {
         let resolved = musicColumnOptions.contains(columns) ? columns : music.columns
         return TVBrowseGridMetrics(
             columns: resolved,
-            gap: resolved >= 6 ? 24 : music.gap,
+            gap: resolved >= 6 ? 24 : 28,
             minimumCell: music.minimumCell
         )
     }
@@ -268,7 +268,7 @@ struct TVBrowseGridMetrics {
     /// 有声:方形书封,一行五本,同电台。
     static let spokenWord = TVBrowseGridMetrics(columns: 5, gap: 36, minimumCell: 160)
 
-    /// `pageWidth` 是整页宽(GeometryReader 量到的),返回一格的宽度。
+    /// `pageWidth` 是整页宽(资料库左右不让安全区,传的是整屏宽),返回一格的宽度。
     func cellWidth(pageWidth: CGFloat) -> CGFloat {
         let content = pageWidth - TVSpace.pageH * 2 - Self.edgeInset * 2
         let available = content - gap * CGFloat(columns - 1)

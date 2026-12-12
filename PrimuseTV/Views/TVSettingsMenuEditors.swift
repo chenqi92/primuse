@@ -84,13 +84,13 @@ struct TVTabBarSettingsView: View {
         .onExitCommand { dismiss() }
     }
 
-    // MARK: 资料库筛选条
+    // MARK: 资料库分类
 
     private var libraryFilterConfiguration: TVLibraryFilterConfiguration {
         .decode(libraryFilterRawValue)
     }
 
-    /// 资料库顶部筛选条上能关掉的几项。专辑、歌曲这些藏品本身一直在。
+    /// 资料库页头「分类」菜单里能关掉的几项。专辑、歌曲这些藏品本身一直在。
     private var libraryFilterSection: some View {
         let configuration = libraryFilterConfiguration
         let optional = TVLibraryFilter.allCases.filter(\.isOptional)

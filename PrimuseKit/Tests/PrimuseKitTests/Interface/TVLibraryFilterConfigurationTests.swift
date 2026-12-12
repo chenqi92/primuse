@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PrimuseKit
 
-@Suite("Apple TV library filter strip visibility")
+@Suite("Apple TV library category visibility")
 struct TVLibraryFilterConfigurationTests {
     @Test("Recommendations and ranking start hidden; the collection filters and years show")
     func defaults() {
@@ -39,6 +39,22 @@ struct TVLibraryFilterConfigurationTests {
         #expect(!decoded.isShown(.years))
         // Recommendations were not listed, so this person turned them on.
         #expect(decoded.isShown(.recommendations))
+    }
+
+    @Test("The category menu lists shown filters and drops MV when the library has none")
+    func categoryMenu() {
+        let configuration = TVLibraryFilterConfiguration.default
+        #expect(configuration.menuFilters(hasMusicVideoContent: true)
+            == [.albums, .songs, .musicVideos, .artists, .genres, .folders, .years])
+        #expect(configuration.menuFilters(hasMusicVideoContent: false)
+            == [.albums, .songs, .artists, .genres, .folders, .years])
+
+        var custom = configuration
+        custom.setShown(true, for: .ranking)
+        custom.setShown(false, for: .years)
+        custom.setShown(false, for: .musicVideos)
+        #expect(custom.menuFilters(hasMusicVideoContent: true)
+            == [.albums, .songs, .artists, .genres, .folders, .ranking])
     }
 
     @Test("A hidden current filter falls back to the album wall")

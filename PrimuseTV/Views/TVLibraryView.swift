@@ -23,73 +23,16 @@ final class TVLibraryBrowseMemory {
     var genreID: String?
     /// 文件夹页停在哪一层(经顶栏换页再回来也还在这一层)。
     var folderPath: [LibraryFolderNodeID] = []
-}
 
-extension ArtistBrowseMode {
-    var title: String {
-        switch self {
-        case .allArtists: return String(localized: "artist_browse_all")
-        case .albumArtists: return String(localized: "artist_browse_album_artists")
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .allArtists: return "music.mic"
-        case .albumArtists: return "square.stack"
-        }
-    }
-}
-
-extension LibraryAlbumBrowseOrder {
-    var title: String {
-        switch self {
-        case .artist: return String(localized: "artist_label")
-        case .title: return String(localized: "title_label")
-        case .year: return String(localized: "year_label")
-        case .recentlyAdded: return String(localized: "recently_added")
-        case .liked: return String(localized: "library_favorite_filter_short")
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .artist: return "person"
-        // 不用 textformat:它在中文环境下被系统换成「格式」两个字。
-        case .title: return "abc"
-        case .year: return "calendar"
-        case .recentlyAdded: return "clock"
-        case .liked: return LikeSymbolStyle.current.outline
-        }
-    }
-}
-
-extension TVLibraryFilter {
-    var display: String {
-        switch self {
-        case .albums: return String(localized: "tab_albums")
-        case .songs: return String(localized: "tab_songs")
-        case .musicVideos: return String(localized: "library_music_videos_title")
-        case .artists: return String(localized: "tab_artists")
-        case .genres: return String(localized: "tab_genres")
-        case .folders: return TVDiscoveryText.string("folders")
-        case .years: return String(localized: "year_label")
-        case .recommendations: return PMString("library_recommendations_title")
-        case .ranking: return TVDiscoveryText.string("ranking")
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .albums: return "square.stack"
-        case .songs: return "music.note"
-        case .musicVideos: return "play.rectangle"
-        case .artists: return "person.2"
-        case .genres: return "guitars"
-        case .folders: return "folder"
-        case .years: return "calendar"
-        case .recommendations: return "sparkles"
-        case .ranking: return "chart.bar"
+    /// 从页头换到这一类、或换了每行张数:那面墙从头开始,忘掉它记住的卡片。文件夹停在哪一层不算,照旧。
+    func forgetAnchor(for filter: TVLibraryFilter) {
+        switch filter {
+        case .albums, .years: albumID = nil; albumIndex = nil
+        case .artists: artistID = nil; artistIndex = nil
+        case .songs: songID = nil; songIndex = nil
+        case .musicVideos: musicVideoSongID = nil; musicVideoSongIndex = nil
+        case .genres: genreID = nil
+        case .folders, .recommendations, .ranking: break
         }
     }
 }
@@ -100,7 +43,8 @@ enum TVLibraryBackgroundWorkPolicy {
     }
 }
 
-/// tvOS 资料库 — 筛选条 + 网格(对应 tvos.jsx 的 TVLibraryArtboard)。
+/// tvOS 资料库 — 一行页头(`TVLibraryHeader`)+ 海报墙(对应 tvos.jsx 的 TVLibraryArtboard)。
+/// 页头在滚动区最上面,往下翻跟着滚走;页面左右不让安全区,滚动区压到屏幕底。
 struct TVLibraryView: View {
     @Environment(TVStore.self) private var store
     @Environment(MusicIntelligenceService.self) private var intelligence
@@ -111,7 +55,7 @@ struct TVLibraryView: View {
     var onReturnToTabs: () -> Void = {}
     var onModalActivityChanged: (Bool) -> Void = { _ in }
 
-    /// 筛选条上的项与显隐规则在 Kit(`TVLibraryFilter`),推荐、排行默认收起。
+    /// 分类菜单里的项与显隐规则在 Kit(`TVLibraryFilter`),推荐、排行默认收起。
     /// 电台已是与音乐并列的一级页(TVRadioPageView),不再是资料库里的一个筛选。
     typealias Filter = TVLibraryFilter
     @Binding var filter: Filter
@@ -128,14 +72,12 @@ struct TVLibraryView: View {
     @AppStorage(AIRecommendationIntentSelectionPolicy.storageKey)
     private var selectedRecommendationIntentID =
         AIRecommendationIntentSelectionPolicy.defaultSelectionID
-    @FocusState private var focusedFilter: Filter?
-    /// 筛选条末尾那颗「环境音」(有环境音时才有)。
-    @FocusState private var focusesAmbientChip: Bool
+    /// 页头上的分类按钮与右边的几个菜单。
+    @FocusState private var focusedHeader: TVLibraryHeaderControl?
     /// 网格里的专辑 / 艺人卡片,值见 `albumFocusID` / `artistFocusID`。
     @FocusState private var focusedGridItem: String?
     @AppStorage(LibraryAlbumBrowseOrder.tvStorageKey)
     private var albumOrderRawValue = LibraryAlbumBrowseOrder.tvDefault.rawValue
-    @State private var artistNameSettings = ArtistNameSettingsStore.shared
     @AppStorage(TVLibraryFilterConfiguration.storageKey)
     private var filterConfigurationRawValue = ""
     @AppStorage(ArtistBrowseMode.storageKey)
@@ -145,8 +87,11 @@ struct TVLibraryView: View {
     /// 专辑墙(含年份墙)与艺人墙每行几张,见 `TVBrowseGridMetrics.music(columns:)`。
     @AppStorage(TVBrowseGridMetrics.musicColumnsStorageKey)
     private var wallColumnsSetting = TVBrowseGridMetrics.music.columns
-    /// 筛选行右端的几个菜单按钮(排序 / 列法 / 每行张数)。
-    @FocusState private var focusedStripMenu: StripMenu?
+    /// 专辑墙(含年份墙)封面上的字:聚焦时浮出,或一直写在封面下面。
+    @AppStorage(TVLibraryCoverTitleMode.storageKey)
+    private var coverTitleModeRawValue = TVLibraryCoverTitleMode.default.rawValue
+    /// 按 Menu 回页头时加一:网格忘掉记着的焦点位置(见 `TVIndexedGrid.focusExitToken`)。
+    @State private var gridFocusExitToken = 0
     /// 右侧字母栏上的焦点;有值时网格中央浮出这个字母。
     @FocusState private var focusedIndexBucket: String?
     /// 网格里当前聚焦的卡片属于哪个字母,字母栏据此点亮。
@@ -169,66 +114,50 @@ struct TVLibraryView: View {
 
     var body: some View {
         GeometryReader { geo in
+            // 这一页左右不让安全区、滚动区压到屏幕底(同 Viozi 的 `tvIgnoresHorizontalSafeArea`):量到的是整屏宽,
+            // 页面边距只算 `TVSpace.pageH` 一次;底部安全区(`safeAreaInsets.bottom`)由滚动内容和字母栏自己让出。
+            let bottomInset = geo.safeAreaInsets.bottom
             let indexSections = letterIndexSections
             let indexBarSpace = indexSections.isEmpty ? 0 : TVLetterIndexBar.width + Self.indexBarGap
             let cell = gridMetrics.cellWidth(pageWidth: geo.size.width - indexBarSpace)
-            VStack(alignment: .leading, spacing: 24) {
-                filterStrip(trailingInset: indexBarSpace)
-                ScrollViewReader { proxy in
-                    HStack(alignment: .top, spacing: Self.indexBarGap) {
-                        ScrollView(.vertical, showsIndicators: false) {
-                            VStack(alignment: .leading, spacing: 30) {
-                                titleRow
-                                    .id("tv.library.contentTop")
-                                grid(cell: cell, proxy: proxy, onFolderNavigation: {
-                                    proxy.scrollTo("tv.library.contentTop", anchor: .top)
-                                })
-                            }
-                            .padding(.horizontal, TVBrowseGridMetrics.edgeInset)
-                            .padding(.top, 8)
-                            .padding(.bottom, TVSpace.pageBottom)
+            ScrollViewReader { proxy in
+                HStack(alignment: .top, spacing: Self.indexBarGap) {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 20) {
+                            header
+                            pageContent(cell: cell, proxy: proxy)
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .focusSection()
-                        .overlay { TVLetterIndexWatermark(bucket: focusedIndexBucket) }
-                        .onAppear { revealBrowseAnchor(with: proxy) }
-                        .id(filter)
-                        // 换筛选时新的一面墙淡入、轻轻升上来;旧的那面直接拿掉,不和新的叠着
-                        // 一起画。焦点这时停在筛选胶囊上,两面墙里都没有焦点。
-                        .transition(.asymmetric(
-                            insertion: .opacity.combined(with: .offset(y: 24)),
-                            removal: .identity
-                        ))
-                        if !indexSections.isEmpty {
-                            TVLetterIndexBar(
-                                availableBuckets: Set(indexSections.map(\.bucket)),
-                                currentBucket: currentIndexBucket,
-                                focusedBucket: $focusedIndexBucket,
-                                onSelect: jumpToIndexBucket
-                            )
-                            .frame(maxHeight: .infinity, alignment: .center)
-                        }
+                        .padding(.horizontal, TVBrowseGridMetrics.edgeInset)
+                        // 滚动区压到屏幕底,最后一行仍能滚进底部安全区里。
+                        .padding(.bottom, bottomInset + TVSpace.pageBottom)
                     }
-                    .animation(reduceMotion ? nil : TVPageMotion.animation, value: filter)
-                    // 系统侧栏:焦点在网格(或字母栏)里时 Menu 先回到筛选条;不在这里时没人接,交给系统展开侧栏。
-                    // 不在 body 里读焦点去决定接不接:那样网格每挪一格整页都要重算。
-                    .onExitCommand(perform: usesSystemSidebar ? { focusedFilter = filter } : nil)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .focusSection()
+                    .overlay { TVLetterIndexWatermark(bucket: focusedIndexBucket) }
+                    .onAppear { revealBrowseAnchor(with: proxy) }
+                    if !indexSections.isEmpty {
+                        TVLetterIndexBar(
+                            availableBuckets: Set(indexSections.map(\.bucket)),
+                            currentBucket: currentIndexBucket,
+                            focusedBucket: $focusedIndexBucket,
+                            onSelect: jumpToIndexBucket
+                        )
+                        .frame(maxHeight: .infinity, alignment: .center)
+                        .tvPageTop()
+                        .padding(.bottom, bottomInset)
+                        .onExitCommand { returnToHeader(proxy) }
+                    }
                 }
+                .animation(reduceMotion ? nil : TVPageMotion.animation, value: filter)
+                .onChange(of: focusRequest) { restoreContentFocus(revealingWith: proxy) }
             }
             .padding(.horizontal, TVSpace.pageH)
-            .tvPageTop()
         }
-        .background(TVColor.bg)
-        // 经典顶栏:焦点停在网格深处时,第一次 Menu 先回到筛选条(网格位置不动),再按一次才回顶栏。
-        // 排序 / 列法 / 每行张数这几个菜单就在筛选条右端,从它们按 Menu 直接回顶栏。
-        .onExitCommand(perform: usesSystemSidebar ? nil : {
-            if focusedGridItem != nil || focusedIndexBucket != nil {
-                focusedFilter = filter
-            } else {
-                onReturnToTabs()
-            }
-        })
-        .onChange(of: focusRequest) { restoreContentFocus() }
+        .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
+        .background { TVColor.bg.ignoresSafeArea() }
+        // 焦点在页头时按 Menu:经典回顶栏;侧栏这里没人接,交给系统展开侧栏。焦点在网格、字母栏里时由它们先接,
+        // 回到页头(`returnToHeader`)。不在 body 里读焦点去决定接不接:那样网格每挪一格整页都要重算。
+        .onExitCommand(perform: usesSystemSidebar ? nil : onReturnToTabs)
         .task(id: BrowseLayoutRequest(
             filter: filter,
             albumOrder: wallOrder,
@@ -322,7 +251,7 @@ struct TVLibraryView: View {
             album: $selectedAlbum,
             openPlayer: openPlayer,
             onPresentationChanged: onModalActivityChanged,
-            onClosed: restoreContentFocus
+            onClosed: { restoreContentFocus() }
         ))
         #if DEBUG
         .task {
@@ -392,6 +321,8 @@ struct TVLibraryView: View {
     #endif
 
     private static let indexBarGap: CGFloat = 16
+    /// 页头(连同它上面的页顶内边距)在滚动区里的 id:滚回顶部、文件夹换层时对准它。
+    private static let contentTopID = "tv.library.contentTop"
 
     private var albumOrder: LibraryAlbumBrowseOrder { .resolved(albumOrderRawValue) }
     private var artistBrowseMode: ArtistBrowseMode { .resolved(artistBrowseModeRaw) }
@@ -399,18 +330,9 @@ struct TVLibraryView: View {
     /// 专辑墙实际用的排序:「年份」筛选就是按年份排、按年代分段的专辑墙。
     private var wallOrder: LibraryAlbumBrowseOrder { filter == .years ? .year : albumOrder }
 
-    /// 专辑墙(含年份墙)与艺人墙:筛选行右端多一个「每行几张」菜单,网格按它排。
-    private var showsWallControls: Bool {
-        filter == .albums || filter == .years || filter == .artists
-    }
-
-    /// 网格的尺子。只有专辑 / 艺人墙跟「每行几张」走;其余筛选不用它排卡片,照旧一行四张。
+    /// 网格的尺子。只有专辑墙(含年份墙)与艺人墙跟页头的「每行张数」走;其余分类不用它排卡片。
     private var gridMetrics: TVBrowseGridMetrics {
-        showsWallControls ? .music(columns: wallColumnsSetting) : .music
-    }
-
-    private enum StripMenu: Hashable {
-        case albumOrder, artistBrowse, gridColumns
+        filter.isPosterWall ? .music(columns: wallColumnsSetting) : .music
     }
 
     private var filterConfiguration: TVLibraryFilterConfiguration {
@@ -423,13 +345,6 @@ struct TVLibraryView: View {
         var resolved = filterConfiguration.resolved(filter)
         if resolved == .musicVideos, !store.library.hasMusicVideoContent { resolved = .albums }
         if resolved != filter { filter = resolved }
-    }
-
-    /// 筛选条上实际摆出来的项:「MV」只在曲库里有 MV 时出现。
-    private var stripFilters: [TVLibraryFilter] {
-        let visible = filterConfiguration.visibleFilters
-        guard !store.library.hasMusicVideoContent else { return visible }
-        return visible.filter { $0 != .musicVideos }
     }
 
     /// 专辑墙分段的标题:按年份排时分段是年代(和手机上「发行日期」页同一套),其余是首字母。
@@ -529,273 +444,107 @@ struct TVLibraryView: View {
         }
     }
 
+    /// 记住的那张卡片在滚动区里的 id(懒网格的格子按条目 id 排);已从曲库消失的不算。
+    private var browseAnchorScrollID: String? {
+        guard browseAnchorFocusID != nil else { return nil }
+        switch filter {
+        case .albums, .years: return browseMemory.albumID
+        case .artists: return browseMemory.artistID
+        case .songs: return browseMemory.songID
+        case .musicVideos: return browseMemory.musicVideoSongID
+        case .genres: return browseMemory.genreID
+        default: return nil
+        }
+    }
+
     /// 网格重建后先滚到记住的卡片:懒加载网格只为可见区域建视图,
     /// 不滚过去,稍后按下方向键时那张卡片还不存在,焦点就放不上去。
     private func revealBrowseAnchor(with proxy: ScrollViewProxy) {
-        let anchor: String?
-        switch filter {
-        case .albums, .years: anchor = browseMemory.albumID
-        case .artists: anchor = browseMemory.artistID
-        case .songs: anchor = browseMemory.songID
-        case .musicVideos: anchor = browseMemory.musicVideoSongID
-        case .genres: anchor = browseMemory.genreID
-        default: anchor = nil
-        }
-        guard let anchor, browseAnchorFocusID != nil else { return }
+        guard let anchor = browseAnchorScrollID else { return }
         Task { @MainActor in
             await Task.yield()
             proxy.scrollTo(anchor, anchor: .center)
         }
     }
 
-    /// 从顶栏按下、关掉弹层之后焦点回到哪:有记住的卡片就回到它,否则落在筛选条。
-    private func restoreContentFocus() {
-        if let focusID = browseAnchorFocusID {
+    /// 从顶栏按下、关掉弹层之后焦点回到哪:有记住的卡片就回到它,否则落在页头的分类按钮。
+    /// 给了 `proxy` 就先滚到那张卡片再交焦点:按 Menu 回页头时滚到了顶,它可能已不在懒网格建出来的范围里。
+    private func restoreContentFocus(revealingWith proxy: ScrollViewProxy? = nil) {
+        guard let focusID = browseAnchorFocusID else {
+            focusedHeader = .category
+            return
+        }
+        guard let proxy, let anchor = browseAnchorScrollID else {
             focusedGridItem = focusID
-        } else {
-            focusedFilter = filter
+            return
+        }
+        proxy.scrollTo(anchor, anchor: .center)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            focusedGridItem = focusID
         }
     }
 
-    /// 页标题与字母栏提示;排序、列法、每行几张在筛选行右端(`stripMenus`)。
-    private var titleRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).tvFont(.pageTitle).foregroundStyle(TVColor.text)
-                .lineLimit(1)
-            // 右边有字母栏时提示一句:几千位艺人、几万首歌不用一行行往下翻。
-            if !letterIndexSections.isEmpty {
-                Label(PMString("ext.tv.library.indexHint"), systemImage: "arrow.right.to.line")
-                    .tvFont(.meta)
-                    .foregroundStyle(TVColor.textFaint)
-                    .lineLimit(1)
+    /// 焦点在网格或字母栏里按 Menu:滚回顶部,焦点交给页头的分类按钮。网格的窗口和记住的卡片都不动
+    /// (经典里再按 Menu 回顶栏、再按下来,照旧回到那张卡片);网格忘掉记着的焦点位置,
+    /// 从页头往下落到「更早」一行时它不自动补页。
+    private func returnToHeader(_ proxy: ScrollViewProxy) {
+        gridFocusExitToken &+= 1
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) {
+            proxy.scrollTo(Self.contentTopID, anchor: .top)
+        }
+        focusedHeader = .category
+        // 页头刚才在屏幕外:这一下没落上(焦点还在网格、字母栏里)就再设一次。
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            if focusedHeader == nil, focusedGridItem != nil || focusedIndexBucket != nil {
+                focusedHeader = .category
             }
         }
+    }
+
+    /// 从页头的分类菜单换一类:那面墙从头开始(忘掉它记住的卡片),焦点留在分类按钮上。
+    /// 页头在滚动区里,再滚去记住的卡片会把拿着焦点的按钮滚出屏幕。
+    private func selectCategory(_ next: Filter) {
+        guard next != filter else { return }
+        browseMemory.forgetAnchor(for: next)
+        filter = next
+    }
+
+    /// 页头一行,外面带着页顶内边距(经典让出顶栏下的 30,侧栏只留焦点放大的 8)。`contentTopID` 挂在
+    /// 带内边距的这一层上:滚回顶部时偏移是 0,页头的焦点放大不被滚动区上沿裁掉。
+    private var header: some View {
+        TVLibraryHeader(
+            filter: filter,
+            showsLikedArtistsOnly: $showsLikedArtistsOnly,
+            focus: $focusedHeader,
+            onSelect: selectCategory,
+            onOpenAmbient: openAmbientSounds,
+            onLikedArtistsChanged: resetLetterIndex,
+            onWallColumnsWillChange: {
+                // 页头在滚动区里,滚去记住的卡片会把拿着焦点的菜单滚出屏幕:墙按新列数从头排。
+                browseMemory.forgetAnchor(for: filter)
+                resetLetterIndex()
+            }
+        )
+        .tvPageTop()
+        .id(Self.contentTopID)
+    }
+
+    /// 页头下面这一块。换分类时整块换掉:新的淡入、轻轻升上来,旧的直接拿掉,不和新的叠着一起画
+    /// (焦点这时在页头的分类按钮上,两块里都没有焦点)。焦点在这一块里按 Menu 先回到页头,
+    /// 文件夹里那层「返回上一层」在更里面,先接。
+    private func pageContent(cell: CGFloat, proxy: ScrollViewProxy) -> some View {
+        grid(cell: cell, proxy: proxy, onFolderNavigation: {
+            proxy.scrollTo(Self.contentTopID, anchor: .top)
+        })
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// 筛选行右端:专辑墙的排序、艺人墙的列法(连同「只看收藏的」),以及两面墙的每行几张。
-    /// 都收成菜单按钮,按钮上只写当前那一项:标题旁不再摆一排和筛选长得一样的胶囊,
-    /// 「艺术家」「年份」也不会上下两行各出现一次。图标用排序 / 筛选 / 网格,和左边的筛选分得开。
-    private var stripMenus: some View {
-        HStack(spacing: 14) {
-            if filter == .albums {
-                albumOrderMenu
-            }
-            if filter == .artists {
-                artistBrowseMenu
-            }
-            gridColumnsMenu
-        }
-    }
-
-    /// 筛选行右端的一颗菜单按钮:外观同筛选胶囊(不画选中色,聚焦时反白),按下弹出系统菜单。
-    /// 菜单里的选项用 `Toggle`,当前那一项带勾(同播放页长按菜单里的睡眠定时)。
-    /// 选完菜单收起,焦点回到这颗按钮上。
-    private func stripMenu<Content: View>(
-        _ menu: StripMenu, title: String, systemImage: String, @ViewBuilder content: () -> Content
-    ) -> some View {
-        let items = content()
-        return Menu { items } label: {
-            TVFilterChipLabel(title: title, systemImage: systemImage, isFocused: focusedStripMenu == menu)
-        }
-        .menuStyle(.button)
-        .buttonStyle(TVBareButtonStyle())
-        .focused($focusedStripMenu, equals: menu)
-        .focusEffectDisabled()
-    }
-
-    /// 专辑墙的排序方式与合并选项。选了别的排序,网格从头排(见 `onChange(of: albumOrderRawValue)`)。
-    private var albumOrderMenu: some View {
-        stripMenu(.albumOrder, title: Self.sortChipTitle(albumOrder), systemImage: "arrow.up.arrow.down") {
-            Section(String(localized: "sort_by")) {
-                // 「喜欢」只在有喜欢的专辑（或正选着它）时出现。
-                ForEach(LibraryAlbumBrowseOrder.allCases.filter {
-                    $0 != .liked || albumOrder == .liked || LibraryFavoritesStore.shared.hasLikedAlbums
-                }, id: \.self) { order in
-                    Toggle(isOn: Binding(get: { order == albumOrder }, set: { _ in albumOrderRawValue = order.rawValue })) {
-                        Label(order.title, systemImage: order.systemImage)
-                    }
-                }
-            }
-            Section {
-                Toggle(isOn: Binding(
-                    get: { artistNameSettings.configuration.mergesCollaborativeAlbums },
-                    set: { artistNameSettings.setMergesCollaborativeAlbums($0) }
-                )) {
-                    Label("artist_name_settings_merge_collaborative_albums", systemImage: "square.stack")
-                }
-                Toggle(isOn: Binding(
-                    get: { artistNameSettings.configuration.mergesSameNamedAlbums },
-                    set: { artistNameSettings.setMergesSameNamedAlbums($0) }
-                )) {
-                    Label("artist_name_settings_merge_same_named_albums", systemImage: "rectangle.stack")
-                }
-            }
-        }
-        .accessibilityLabel(Text("sort_by"))
-        .accessibilityValue(Text(albumOrder.title))
-        .accessibilityIdentifier("tv.library.albumOrder")
-    }
-
-    /// 排序按钮上的字:「按艺术家」而不是「艺术家」,不和同一行的筛选「艺术家」「年份」撞名。
-    /// 菜单里有「排序方式」标题,选项照旧用短名。
-    private static func sortChipTitle(_ order: LibraryAlbumBrowseOrder) -> String {
-        switch order {
-        case .artist: return String(localized: "tv_library_sort_by_artist")
-        case .title: return String(localized: "tv_library_sort_by_title")
-        case .year: return String(localized: "tv_library_sort_by_year")
-        case .recentlyAdded, .liked: return order.title
-        }
-    }
-
-    /// 艺人墙列全部艺人还是只列专辑艺人;「只看收藏的」也收在这个菜单里,
-    /// 有喜欢的艺人(或正开着)才出现。开着时按钮换成实心心形,标题后缀「收藏」。
-    private var artistBrowseMenu: some View {
-        var chipTitle = artistBrowseMode.title
-        if showsLikedArtistsOnly {
-            chipTitle += " · " + String(localized: "library_favorite_filter_short")
-        }
-        return stripMenu(
-            .artistBrowse,
-            title: chipTitle,
-            systemImage: showsLikedArtistsOnly ? LikeSymbolStyle.current.filled : "line.3.horizontal.decrease"
-        ) {
-            Section(String(localized: "artist_browse_mode")) {
-                ForEach(ArtistBrowseMode.allCases, id: \.self) { mode in
-                    Toggle(isOn: Binding(
-                        get: { mode == artistBrowseMode },
-                        set: { _ in artistBrowseModeRaw = mode.rawValue }
-                    )) {
-                        Label(mode.title, systemImage: mode.systemImage)
-                    }
-                }
-            }
-            if artistBrowseMode == .albumArtists {
-                Section {
-                    Toggle(isOn: $hidesSingleOnlyAlbumArtists) {
-                        Label(String(localized: "artist_browse_hide_singles_only"), systemImage: "square.stack")
-                    }
-                }
-            }
-            if showsLikedArtistsOnly || LibraryFavoritesStore.shared.hasLikedArtists {
-                Section {
-                    Toggle(isOn: Binding(
-                        get: { showsLikedArtistsOnly },
-                        set: { isOn in
-                            showsLikedArtistsOnly = isOn
-                            resetLetterIndex()
-                        }
-                    )) {
-                        Label(String(localized: "library_favorite_filter"), systemImage: LikeSymbolStyle.current.outline)
-                    }
-                }
-            }
-        }
-        .accessibilityLabel(Text("artist_browse_mode"))
-        .accessibilityValue(Text(chipTitle))
-        .accessibilityIdentifier("tv.library.artistMode")
-    }
-
-    /// 专辑墙(含年份墙)、艺人墙每行几张:张数越多海报越小,一屏看得越多。
-    /// 换了之后网格按新列数整面重建(见 `grid` 里的 `.id`),记住的那张卡片照旧放回,
-    /// 窗口起点按新列数整行对齐。
-    private var gridColumnsMenu: some View {
-        let current = gridMetrics.columns
-        return stripMenu(
-            .gridColumns,
-            title: Self.gridColumnsTitle(current),
-            systemImage: "square.grid.3x3"
-        ) {
-            Section(String(localized: "tv_library_grid_columns")) {
-                ForEach(TVBrowseGridMetrics.musicColumnOptions, id: \.self) { count in
-                    Toggle(isOn: Binding(
-                        get: { count == current },
-                        set: { _ in wallColumnsSetting = count }
-                    )) {
-                        Text(Self.gridColumnsTitle(count))
-                    }
-                }
-            }
-        }
-        .accessibilityLabel(Text("tv_library_grid_columns"))
-        .accessibilityValue(Text(Self.gridColumnsTitle(current)))
-        .accessibilityIdentifier("tv.library.gridColumns")
-    }
-
-    private static func gridColumnsTitle(_ count: Int) -> String {
-        String(format: String(localized: "tv_library_grid_columns_format"), count)
-    }
-
-    private var title: String {
-        switch filter {
-        case .albums:
-            // 选「喜欢」时数的是墙上那几张,不是整库。
-            let count = albumOrder == .liked
-                ? store.albumBrowseLayout(.liked)?.items.count ?? 0
-                : store.visibleAlbumCount
-            return PMString("ext.tv.library.title.albums", count)
-        case .recommendations: return PMString("library_recommendations_title")
-        case .artists:
-            let count = showsLikedArtistsOnly
-                ? store.likedArtistBrowseLayout(artistBrowseMode).items.count
-                : store.browsableArtistCount(artistBrowseMode)
-            return PMString("ext.tv.library.title.artists", count)
-        case .songs: return PMString("ext.tv.library.title.songs", TVFmt.count(store.musicSongCount))
-        case .musicVideos: return filter.display + " · " + TVFmt.count(store.musicVideoSongCount)
-        case .genres, .folders, .years, .ranking: return filter.display
-        }
-    }
-
-    /// 第一行:左边是横向滚动的筛选胶囊,右端是当前这面墙的菜单(`stripMenus`,不随胶囊滚走)。
-    /// 整行一个焦点区:从最后一颗筛选往右就到菜单。菜单右沿让出 `trailingInset`(字母栏那一列),
-    /// 与网格右沿对齐、不压在字母栏上方,从菜单往下落到网格第一行而不是字母栏。
-    private func filterStrip(trailingInset: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(PMString("ext.tv.library.eyebrow")).tvFont(.eyebrow)
-                .foregroundStyle(TVColor.textMuted)
-            HStack(spacing: 14) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 14) {
-                        ForEach(stripFilters) { item in
-                            Button { filter = item } label: {
-                                TVFilterChipLabel(
-                                    title: item.display, systemImage: item.icon,
-                                    isSelected: item == filter, isFocused: focusedFilter == item
-                                )
-                            }
-                            .buttonStyle(TVBareButtonStyle())
-                            .focused($focusedFilter, equals: item)
-                            .focusEffectDisabled()
-                            .accessibilityIdentifier("tv.library.category." + item.rawValue)
-                            .accessibilityAddTraits(item == filter ? [.isButton, .isSelected] : .isButton)
-                        }
-                        // 环境音不在专辑、歌曲这些墙上:有内容时在筛选条末尾多一项,点开是一份列表,
-                        // 点一段就循环着放(`TVStore.followAmbientPlayMode`)。
-                        if store.library.hasAmbientContent {
-                            Button { openAmbientSounds() } label: {
-                                TVFilterChipLabel(
-                                    title: String(localized: "listening_space_ambient"),
-                                    systemImage: ListeningSpace.ambient.systemImage, isFocused: focusesAmbientChip
-                                )
-                            }
-                            .buttonStyle(TVBareButtonStyle())
-                            .focused($focusesAmbientChip)
-                            .focusEffectDisabled()
-                            .accessibilityIdentifier("tv.library.category.ambient")
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                }
-                .frame(maxWidth: .infinity)
-                if showsWallControls {
-                    stripMenus
-                        .padding(.trailing, TVBrowseGridMetrics.edgeInset + trailingInset)
-                }
-            }
-            .frame(height: 80)
-        }
-        .focusSection()
+        .id(filter)
+        .transition(.asymmetric(
+            insertion: .opacity.combined(with: .offset(y: 24)),
+            removal: .identity
+        ))
+        .onExitCommand { returnToHeader(proxy) }
     }
 
     private func openAmbientSounds() {
@@ -817,6 +566,7 @@ struct TVLibraryView: View {
         switch filter {
         case .albums, .years:
             if let layout = store.albumBrowseLayout(wallOrder) {
+                let captionStyle = TVAlbumCardCaptionStyle(wallMode: .resolved(coverTitleModeRawValue))
                 TVIndexedGrid(
                     items: layout.items, sections: layout.sections, columns: columns, spacing: gap,
                     revealingIndex: layout.items.index(ofID: browseMemory.albumID, near: browseMemory.albumIndex),
@@ -824,7 +574,10 @@ struct TVLibraryView: View {
                     scrollProxy: proxy,
                     focusItem: { focusedGridItem = Self.albumFocusID($0) },
                     onSectionFocused: noteFocusedSection,
-                    sectionTitle: Self.albumSectionTitle
+                    sectionTitle: Self.albumSectionTitle,
+                    // 首字母分段时墙顶的「A」「#」不画;按年份排时那一段是年代,照画。
+                    showsFirstSectionTitle: !wallOrder.hasLetterIndex,
+                    focusExitToken: gridFocusExitToken
                 ) { index, album, focusChanged in
                     TVAlbumCard(album: album, width: cell,
                                 subtitleOverride: album.year > 0 ? "\(album.artist) · \(album.year)" : album.artist,
@@ -838,11 +591,12 @@ struct TVLibraryView: View {
                                 },
                                 onOpen: { selectedAlbum = album },
                                 focusBinding: $focusedGridItem,
-                                focusID: Self.albumFocusID(album.id))
+                                focusID: Self.albumFocusID(album.id),
+                                captionStyle: captionStyle)
                         .accessibilityIdentifier("tv.library.album.\(index)")
                 }
-                // 换排序或每行张数都整面重建:窗口起点、已渲染张数是按旧排序 / 旧列数攒下的。
-                // 重建时记住的那张卡片由 `revealingIndex` 放回,窗口按新列数整行对齐。
+                // 换排序或每行张数都整面重建:窗口起点、已渲染张数是按旧排序 / 旧列数攒下的。两样都在页头上换,
+                // 换之前已忘掉记住的卡片,墙从头排;换页签回来重建时记住的卡片由 `revealingIndex` 放回。
                 .id("\(wallOrder.rawValue)#\(columns.count)")
                 .onAppear { revealBrowseAnchor(with: proxy) }
                 .transition(TVPageMotion.contentReveal)
@@ -932,7 +686,9 @@ struct TVLibraryView: View {
                     jumpRequest: gridJumpRequest,
                     scrollProxy: proxy,
                     focusItem: { focusedGridItem = Self.artistFocusID($0) },
-                    onSectionFocused: noteFocusedSection
+                    onSectionFocused: noteFocusedSection,
+                    showsFirstSectionTitle: false,
+                    focusExitToken: gridFocusExitToken
                 ) { index, artist, focusChanged in
                     TVArtistCard(
                         artist: artist,
@@ -946,12 +702,13 @@ struct TVLibraryView: View {
                             }
                         },
                         focusBinding: $focusedGridItem,
-                        focusID: Self.artistFocusID(artist.id)
+                        focusID: Self.artistFocusID(artist.id),
+                        nameLineLimit: 1
                     )
                         .frame(width: cell)
                         .accessibilityIdentifier("tv.library.artist.\(index)")
                 }
-                // 同专辑墙:每行张数变了整面重建,窗口按新列数整行对齐。
+                // 同专辑墙:每行张数变了整面重建,从头排。
                 .id(columns.count)
                 .onAppear { revealBrowseAnchor(with: proxy) }
                 .transition(TVPageMotion.contentReveal)
@@ -971,7 +728,9 @@ struct TVLibraryView: View {
                     jumpRequest: gridJumpRequest,
                     scrollProxy: proxy,
                     focusItem: { focusedGridItem = Self.songFocusID($0) },
-                    onSectionFocused: noteFocusedSection
+                    onSectionFocused: noteFocusedSection,
+                    showsFirstSectionTitle: false,
+                    focusExitToken: gridFocusExitToken
                 ) { index, item, focusChanged in
                     if let song = store.song(item.id) {
                         TVSongRow(
@@ -1008,7 +767,8 @@ struct TVLibraryView: View {
                 jumpRequest: gridJumpRequest,
                 scrollProxy: proxy,
                 focusItem: { focusedGridItem = Self.songFocusID($0) },
-                onSectionFocused: noteFocusedSection
+                onSectionFocused: noteFocusedSection,
+                focusExitToken: gridFocusExitToken
             ) { index, item, focusChanged in
                 if let song = store.song(item.id) {
                     TVSongRow(
@@ -1312,47 +1072,45 @@ struct TVArtistDetailView: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .focusSection()
 
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 10) {
-                            TVLibraryInsightBlock(subject: insightIdentity, details: insightDetails)
-                            if let albumShelves {
-                                let layout = ArtistPageSectionLayout.decode(sectionLayoutRawValue)
-                                ForEach(layout.arranged(albumShelves.shelves, on: .tvOS, section: { $0.kind })) { shelf in
-                                    albumShelf(shelf)
-                                }
-                            }
-                            if store.scraperSettings.artistProfilesEnabled,
-                               ArtistMetadataStore.isEligibleArtist(artist.name) {
-                                TVArtistMetadataSectionView(
-                                    artist: artist,
-                                    albumTitles: albumShelves.map { $0.shelves.flatMap(\.albums).map(\.title) }
-                                )
-                            }
-                            TVEyebrow(text: PMString("ext.tv.search.songs"))
-                                .padding(.bottom, 6)
-                            if artistSongIDs.isEmpty {
-                                TVEmptyState(
-                                    icon: "music.note",
-                                    title: PMString("ext.tv.search.noMatch")
-                                )
-                                .frame(minHeight: 360)
-                            } else {
-                                TVPagedSongIDList(
-                                    songIDs: artistSongIDs,
-                                    alignment: .leading,
-                                    action: { finishPlayback() },
-                                    focusBinding: $focusedSongID
-                                )
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        TVLibraryInsightBlock(subject: insightIdentity, details: insightDetails)
+                        if let albumShelves {
+                            let layout = ArtistPageSectionLayout.decode(sectionLayoutRawValue)
+                            ForEach(layout.arranged(albumShelves.shelves, on: .tvOS, section: { $0.kind })) { shelf in
+                                albumShelf(shelf)
                             }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 20)
-                        .padding(.bottom, TVScrollEdgeFade.bottom)
+                        if store.scraperSettings.artistProfilesEnabled,
+                           ArtistMetadataStore.isEligibleArtist(artist.name) {
+                            TVArtistMetadataSectionView(
+                                artist: artist,
+                                albumTitles: albumShelves.map { $0.shelves.flatMap(\.albums).map(\.title) }
+                            )
+                        }
+                        TVEyebrow(text: PMString("ext.tv.search.songs"))
+                            .padding(.bottom, 6)
+                        if artistSongIDs.isEmpty {
+                            TVEmptyState(
+                                icon: "music.note",
+                                title: PMString("ext.tv.search.noMatch")
+                            )
+                            .frame(minHeight: 360)
+                        } else {
+                            TVPagedSongIDList(
+                                songIDs: artistSongIDs,
+                                alignment: .leading,
+                                action: { finishPlayback() },
+                                focusBinding: $focusedSongID
+                            )
+                        }
                     }
-                    .tvScrollEdgeFade()
-                    .focusSection()
+                    .padding(.horizontal, 16)
+                    .padding(.top, 20)
+                    .padding(.bottom, TVScrollEdgeFade.bottom)
                 }
+                .tvScrollEdgeFade()
+                .focusSection()
             }
             .padding(.horizontal, 100)
             .padding(.vertical, 72)
@@ -1644,62 +1402,60 @@ struct TVAlbumDetailView: View {
                     .frame(maxHeight: .infinity, alignment: .top)
                     .focusSection()
 
-                ScrollViewReader { trackListProxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            TVEyebrow(text: PMString("ext.tv.search.songs"))
-                                .padding(.bottom, 6)
-                            if tracks.isEmpty {
-                                TVEmptyState(
-                                    icon: "music.note",
-                                    title: PMString("ext.tv.search.noMatch")
-                                )
-                                .frame(minHeight: 360)
-                            } else {
-                                // 「未知专辑」这类大专辑可能上千首,照样分页渲染。
-                                TVPagedList(
-                                    tracks, alignment: .leading, spacing: 10
-                                ) { index, track, onFocusChanged in
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        if let disc = track.discHeader {
-                                            Text(verbatim: "\(String(localized: "disc_label")) \(disc)")
-                                                .tvFont(.eyebrow, weight: .semibold)
-                                                .foregroundStyle(TVColor.textMuted)
-                                                .padding(.top, track.id == tracks.first?.id ? 0 : 18)
-                                                .padding(.leading, 22)
-                                        }
-                                        trackRow(
-                                            track,
-                                            nextTrackID: tracks.indices.contains(index + 1) ? tracks[index + 1].id : nil,
-                                            albumArtist: album.artist,
-                                            onFocusChanged: onFocusChanged
-                                        ) {
-                                            guard store.play(track.song, in: songIDs.skippingDisliked(store.library.dislikedSongIDs, keeping: track.id)) else { return }
-                                            finishPlayback()
-                                        }
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        TVEyebrow(text: PMString("ext.tv.search.songs"))
+                            .padding(.bottom, 6)
+                        if tracks.isEmpty {
+                            TVEmptyState(
+                                icon: "music.note",
+                                title: PMString("ext.tv.search.noMatch")
+                            )
+                            .frame(minHeight: 360)
+                        } else {
+                            // 「未知专辑」这类大专辑可能上千首,照样分页渲染。
+                            TVPagedList(
+                                tracks, alignment: .leading, spacing: 10
+                            ) { index, track, onFocusChanged in
+                                VStack(alignment: .leading, spacing: 10) {
+                                    if let disc = track.discHeader {
+                                        Text(verbatim: "\(String(localized: "disc_label")) \(disc)")
+                                            .tvFont(.eyebrow, weight: .semibold)
+                                            .foregroundStyle(TVColor.textMuted)
+                                            .padding(.top, track.id == tracks.first?.id ? 0 : 18)
+                                            .padding(.leading, 22)
+                                    }
+                                    trackRow(
+                                        track,
+                                        nextTrackID: tracks.indices.contains(index + 1) ? tracks[index + 1].id : nil,
+                                        albumArtist: album.artist,
+                                        onFocusChanged: onFocusChanged
+                                    ) {
+                                        guard store.play(track.song, in: songIDs.skippingDisliked(store.library.dislikedSongIDs, keeping: track.id)) else { return }
+                                        finishPlayback()
                                     }
                                 }
                             }
-                            if let remainder = appleMusicRemainder {
-                                appleMusicRemainderSection(remainder, albumArtist: album.artist)
-                            }
-                            ForEach(SongContentMetadata.copyrightNotices(
-                                for: songs.compactMap { store.library.song(id: $0.id) }
-                            ), id: \.self) { notice in
-                                Text(verbatim: notice)
-                                    .tvFont(.caption)
-                                    .foregroundStyle(TVColor.textMuted)
-                                    .padding(.horizontal, 22)
-                                    .padding(.top, 10)
-                            }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 20)
-                        .padding(.bottom, TVScrollEdgeFade.bottom)
+                        if let remainder = appleMusicRemainder {
+                            appleMusicRemainderSection(remainder, albumArtist: album.artist)
+                        }
+                        ForEach(SongContentMetadata.copyrightNotices(
+                            for: songs.compactMap { store.library.song(id: $0.id) }
+                        ), id: \.self) { notice in
+                            Text(verbatim: notice)
+                                .tvFont(.caption)
+                                .foregroundStyle(TVColor.textMuted)
+                                .padding(.horizontal, 22)
+                                .padding(.top, 10)
+                        }
                     }
-                    .tvScrollEdgeFade()
-                    .focusSection()
+                    .padding(.horizontal, 16)
+                    .padding(.top, 20)
+                    .padding(.bottom, TVScrollEdgeFade.bottom)
                 }
+                .tvScrollEdgeFade()
+                .focusSection()
             }
             .padding(.horizontal, 100)
             // 系统已经在上下各留了安全边距,这里只再让一点:简介要用左栏剩下的高度。

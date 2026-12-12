@@ -209,9 +209,9 @@ PrimuseTV/Services/Protocol/TVSourceScanner.swift	3503
 PrimuseTV/Services/TVMetadataScrapeService.swift	1035
 PrimuseTV/Services/TVPlayMediaIntentHandler.swift	1202
 PrimuseTV/Views/TVAISettingsView.swift	1254
-PrimuseTV/Views/TVComponents.swift	1275
+PrimuseTV/Views/TVComponents.swift	1272
 PrimuseTV/Views/TVImmersivePlayerView.swift	2062
-PrimuseTV/Views/TVLibraryView.swift	2713
+PrimuseTV/Views/TVLibraryView.swift	2469
 PrimuseTV/Views/TVNowPlayingView.swift	2739
 PrimuseTV/Views/TVOptionsView.swift	1801
 PrimuseTV/Views/TVPodcastsView.swift	1725

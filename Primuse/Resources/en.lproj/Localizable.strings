@@ -3761,7 +3761,7 @@
 "library_release_date_chart_title" = "By Decade";
 "library_release_date_collapsed" = "Collapsed";
 "library_release_date_expanded" = "Expanded";
-"library_filters_settings_title" = "Library Filters";
+"library_filters_settings_title" = "Library Categories";
 "library_filters_settings_footer" = "Turned-off items are left out of the filter bar at the top of the library. Recommendations and rankings are also on Home.";
 "library_recommendations_eyebrow" = "Built from your library";
 "library_recommendations_description" = "Playable songs are selected on device first. When an intelligent service is enabled, it only reorders them and explains why.";
@@ -7011,6 +7011,10 @@
 "tv_local_removals_row_hint_format" = "%d removed on this Apple TV · press and hold to restore";
 "tv_library_grid_columns" = "Posters per Row";
 "tv_library_grid_columns_format" = "%lld per Row";
+"tv_library_category" = "Category";
+"tv_library_cover_titles" = "Titles on Covers";
+"tv_library_cover_titles_on_focus" = "When Focused";
+"tv_library_cover_titles_always" = "Always";
 "tv_library_sort_by_artist" = "By Artist";
 "tv_library_sort_by_title" = "By Title";
 "tv_library_sort_by_year" = "By Year";

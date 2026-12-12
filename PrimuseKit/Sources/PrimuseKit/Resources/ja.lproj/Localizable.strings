@@ -142,16 +142,12 @@
 "ext.tv.home.love"                         = "お気に入り";
 
 // tvOS — Library
-"ext.tv.library.eyebrow"                   = "ライブラリ";
-"ext.tv.library.indexHint" = "右の文字バーに移動すると頭文字でジャンプできます";
 "ext.tv.library.filter.all"                = "すべて";
 "ext.tv.library.filter.artists"            = "アーティスト";
 "ext.tv.library.filter.songs"              = "曲";
 "ext.tv.library.filter.playlists"          = "プレイリスト";
 "ext.tv.library.filter.smart"              = "スマートプレイリスト";
 "ext.tv.library.title.albums"              = "アルバム · %d";
-"ext.tv.library.title.artists"             = "アーティスト · %d";
-"ext.tv.library.title.songs"               = "曲 · %@";
 "ext.tv.library.title.playlists"           = "プレイリスト · %d";
 "ext.tv.library.title.smart"               = "スマートプレイリスト · %d";
 

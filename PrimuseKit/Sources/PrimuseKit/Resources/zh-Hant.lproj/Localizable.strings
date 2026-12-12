@@ -139,16 +139,12 @@
 "ext.tv.home.love"                         = "喜歡";
 
 // tvOS — Library
-"ext.tv.library.eyebrow"                   = "資料庫";
-"ext.tv.library.indexHint" = "向右移到字母欄，可按首字母快速跳轉";
 "ext.tv.library.filter.all"                = "全部";
 "ext.tv.library.filter.artists"            = "藝人";
 "ext.tv.library.filter.songs"              = "歌曲";
 "ext.tv.library.filter.playlists"          = "播放清單";
 "ext.tv.library.filter.smart"              = "智慧型播放清單";
 "ext.tv.library.title.albums"              = "專輯 · %d";
-"ext.tv.library.title.artists"             = "藝人 · %d";
-"ext.tv.library.title.songs"               = "歌曲 · %@";
 "ext.tv.library.title.playlists"           = "播放清單 · %d";
 "ext.tv.library.title.smart"               = "智慧型播放清單 · %d";
 

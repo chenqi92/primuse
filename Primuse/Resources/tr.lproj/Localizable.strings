@@ -538,7 +538,7 @@
 "library_release_date_chart_title" = "On yıllara göre";
 "library_release_date_collapsed" = "Daraltıldı";
 "library_release_date_expanded" = "Genişletildi";
-"library_filters_settings_title" = "Arşiv filtreleri";
+"library_filters_settings_title" = "Arşiv kategorileri";
 "library_filters_settings_footer" = "Kapatılan öğeler arşivin üstündeki filtre çubuğunda görünmez. Öneriler ve sıralamalar ana sayfada da bulunur.";
 "ai_primuse_relay_diagnostic_code_format" = "Teşhis kodu: %@";
 "sidebar_all_songs" = "Tüm Şarkılar";
@@ -7153,6 +7153,10 @@
 "tv_local_removals_row_hint_format" = "Bu Apple TV'den %d kaldırıldı · geri yüklemek için basılı tutun";
 "tv_library_grid_columns" = "Satır başına öğe";
 "tv_library_grid_columns_format" = "Satır başına %lld";
+"tv_library_category" = "Kategori";
+"tv_library_cover_titles" = "Kapaklardaki yazılar";
+"tv_library_cover_titles_on_focus" = "Odaklanınca";
+"tv_library_cover_titles_always" = "Her zaman";
 "tv_library_sort_by_artist" = "Sanatçıya göre";
 "tv_library_sort_by_title" = "Başlığa göre";
 "tv_library_sort_by_year" = "Yıla göre";

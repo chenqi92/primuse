@@ -1,0 +1,117 @@
+#if os(tvOS)
+import SwiftUI
+import PrimuseKit
+
+/// 专辑卡片(`TVAlbumCard`)上的专辑名与艺人怎么摆。
+enum TVAlbumCardCaptionStyle {
+    /// 封面下两行标题(留足两行的高度)加一行艺人:首页、搜索、艺人页这些横排照旧用它。
+    case standard
+    /// 封面下标题、艺人各一行:资料库专辑墙选了「始终显示」。
+    case singleLine
+    /// 封面下不写字,焦点落在哪张就在那张封面底部浮出:资料库专辑墙默认的「聚焦时显示」。
+    case onFocus
+
+    /// 资料库专辑墙(含年份墙)按「封面文字」的设置用哪一种。
+    init(wallMode: TVLibraryCoverTitleMode) {
+        switch wallMode {
+        case .onFocus: self = .onFocus
+        case .always: self = .singleLine
+        }
+    }
+}
+
+/// 卡片的封面。`.onFocus` 时封面底部多一层浮字(`TVAlbumCardFocusCaption`):它一直在视图树里,
+/// 只按焦点改透明度,不占布局、不推开相邻的卡片;和封面一起被圆角裁、一起放大、随盒盖一起转。
+/// 封面确定没有图(只有音符占位)时浮字常显,一面墙的占位才分得出是哪张。
+struct TVAlbumCardArtwork: View {
+    let album: TVAlbum
+    let width: CGFloat
+    let style: TVAlbumCardCaptionStyle
+    let focused: Bool
+    let title: String
+    let subtitle: String
+    /// 封面取到了没有;nil 是还在取。
+    @State private var hasArtwork: Bool?
+
+    var body: some View {
+        if style == .onFocus {
+            TVArtworkView(album: album, size: width, onResolutionChange: { resolved in
+                if hasArtwork != resolved { hasArtwork = resolved }
+            })
+            .overlay {
+                TVAlbumCardFocusCaption(
+                    title: title, subtitle: subtitle, size: width,
+                    isVisible: focused || hasArtwork == false
+                )
+            }
+        } else {
+            TVArtworkView(album: album, size: width)
+        }
+    }
+}
+
+/// 封面下面的字:`.standard` 是两行标题加一行艺人(没有两行时也留着两行的高度,一排卡片对得齐),
+/// `.singleLine` 标题只占一行,`.onFocus` 封面下不写字。
+struct TVAlbumCardCaption: View {
+    let title: String
+    let subtitle: String
+    let style: TVAlbumCardCaptionStyle
+    let width: CGFloat
+
+    var body: some View {
+        if style != .onFocus {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .tvFont(.cardTitle)
+                    .foregroundStyle(TVColor.text)
+                    .lineLimit(style == .singleLine ? 1 : 2, reservesSpace: true)
+                Text(subtitle)
+                    .tvFont(.caption)
+                    .foregroundStyle(TVColor.textFaint).lineLimit(1)
+            }
+            .padding(.top, 12).padding(.horizontal, 2)
+            .frame(width: width, alignment: .leading)
+        }
+    }
+}
+
+/// 浮在封面底部的专辑名与艺人:下面一截由透明到深的渐变压着两行白字。不论浅色还是深色外观都压在封面上,
+/// 所以用固定的黑底白字。无障碍读的是卡片自己的标签,这一层藏起来、也不接触控。
+private struct TVAlbumCardFocusCaption: View {
+    let title: String
+    let subtitle: String
+    let size: CGFloat
+    let isVisible: Bool
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0), location: 0),
+                    .init(color: .black.opacity(0.55), location: 0.45),
+                    .init(color: .black.opacity(0.82), location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: size * 0.55)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .tvFont(.cardTitle)
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Text(subtitle)
+                    .tvFont(.caption)
+                    .foregroundStyle(.white.opacity(0.78))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 14)
+        }
+        .frame(width: size, height: size, alignment: .bottom)
+        .opacity(isVisible ? 1 : 0)
+        .animation(.easeOut(duration: 0.2), value: isVisible)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+#endif

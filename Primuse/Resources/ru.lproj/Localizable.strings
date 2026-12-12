@@ -538,7 +538,7 @@
 "library_release_date_chart_title" = "По десятилетиям";
 "library_release_date_collapsed" = "Свернуто";
 "library_release_date_expanded" = "Развернуто";
-"library_filters_settings_title" = "Фильтры медиатеки";
+"library_filters_settings_title" = "Категории медиатеки";
 "library_filters_settings_footer" = "Выключенные пункты не показываются в панели фильтров вверху медиатеки. Рекомендации и рейтинги есть и на главной.";
 "ai_primuse_relay_diagnostic_code_format" = "Диагностический код: %@.";
 "sidebar_all_songs" = "Все песни";
@@ -7153,6 +7153,10 @@
 "tv_local_removals_row_hint_format" = "%d убрано с этого Apple TV · удерживайте, чтобы восстановить";
 "tv_library_grid_columns" = "Плиток в строке";
 "tv_library_grid_columns_format" = "%lld в строке";
+"tv_library_category" = "Категория";
+"tv_library_cover_titles" = "Подписи на обложках";
+"tv_library_cover_titles_on_focus" = "При выборе";
+"tv_library_cover_titles_always" = "Всегда";
 "tv_library_sort_by_artist" = "По исполнителю";
 "tv_library_sort_by_title" = "По названию";
 "tv_library_sort_by_year" = "По году";

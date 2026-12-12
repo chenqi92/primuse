@@ -139,16 +139,12 @@
 "ext.tv.home.love"                         = "喜欢";
 
 // tvOS — Library
-"ext.tv.library.eyebrow"                   = "资料库";
-"ext.tv.library.indexHint" = "向右移到字母栏，可按首字母快速跳转";
 "ext.tv.library.filter.all"                = "全部";
 "ext.tv.library.filter.artists"            = "艺术家";
 "ext.tv.library.filter.songs"              = "歌曲";
 "ext.tv.library.filter.playlists"          = "歌单";
 "ext.tv.library.filter.smart"              = "智能歌单";
 "ext.tv.library.title.albums"              = "专辑 · %d";
-"ext.tv.library.title.artists"             = "艺术家 · %d";
-"ext.tv.library.title.songs"               = "歌曲 · %@";
 "ext.tv.library.title.playlists"           = "歌单 · %d";
 "ext.tv.library.title.smart"               = "智能歌单 · %d";
 
