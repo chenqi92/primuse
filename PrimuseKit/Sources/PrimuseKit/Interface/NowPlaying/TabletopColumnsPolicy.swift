@@ -6,6 +6,9 @@ import Foundation
 /// 左边歌名、进度与控件，右边「接下来播放」（有声内容是目录与书签）。
 ///
 /// 某一半没有第二栏可放（还没有歌词、队列只有一首）或画布太窄放不下两栏时，那一半退回单栏居中。
+///
+/// 上半屏的封面（MV 画面、台标）静止时「站在折痕上」：底边离折痕上沿 `artworkStandGap`，铰链动效里以底边为轴
+/// 后仰正好是以折痕为轴，影子落在下半屏也连得上（`TabletopFoldMotionPolicy`）。上半屏放不下时退回居中。
 public enum TabletopColumnsPolicy {
     /// 两栏外侧与屏幕边的距离。
     public static let outerPadding: Double = 24
@@ -24,6 +27,21 @@ public enum TabletopColumnsPolicy {
     public static let controlsWidthFraction: Double = 0.56
     /// 「接下来播放」那一栏至少要这么宽，封面加歌名才放得下。
     public static let minimumListWidth: Double = 220
+    /// 封面底边离折痕上沿多远（12–16 之间调）。
+    public static let artworkStandGap: Double = 14
+
+    /// 上半屏内容区（把手以下到折痕）高 `contentHeight`、封面边长 `side` 时，封面底边离折痕多远；
+    /// 放不下 `side + artworkStandGap` 时返回 nil，封面在内容区里居中。
+    public static func standingInset(contentHeight: Double, side: Double) -> Double? {
+        guard contentHeight.isFinite, side.isFinite, side >= 0, contentHeight >= side + artworkStandGap else { return nil }
+        return artworkStandGap
+    }
+
+    /// 放 MV 时上半屏那块画面的宽度：16:9，宽不超过两侧留白以内，高不超过 `height`（同 `topHalf` 的 `height`）。
+    public static func videoWidth(width: Double, height: Double) -> Double {
+        guard width.isFinite, height.isFinite, width > 0, height > 0 else { return 0 }
+        return max(0, min(width - outerPadding * 2, height * 16 / 9)).rounded(.down)
+    }
 
     public struct TopHalf: Equatable, Sendable {
         /// 封面边长。

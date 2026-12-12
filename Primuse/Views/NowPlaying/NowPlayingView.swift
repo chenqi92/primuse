@@ -1726,11 +1726,16 @@ struct NowPlayingView: View {
     #if DEBUG
     @Environment(\.pmDebugFoldAxis) private var debugFoldAxis
     #endif
-    /// iPhone Duo 内屏分栏时右栏(歌词 / 接下来播放)收起了。收起后播放器按整屏重新排开,
-    /// 不再停在左半屏。
-    @State private var sidePaneHidden = false
+    /// iPhone Duo 内屏分栏的右栏、桌面半折下半屏的副栏收起了:两种排法共用一份,存本机。分栏收起后
+    /// 播放器按整屏重新排开,不再停在左半屏。
+    @AppStorage(TabletopPanePolicy.hiddenStorageKey) private var sidePaneHidden = false
     /// 这块画布能左右分栏(内屏横握):队列键与歌词键改为开合右栏,右栏收着也一样。
     @State private var isPlayerSplit = false
+    /// 内屏的折叠姿态;桌面半折时副栏开合键在不在、没有内容时硬打开了没有;铰链动效(`NowPlayingFoldMotion`)。
+    @State private var foldPosture = NowPlayingFoldPosture.flat
+    @State private var tabletopPaneOffered = false
+    @State private var tabletopPaneOpensEmpty = false
+    @State private var foldMotion = NowPlayingFoldMotion()
     /// 「按钮放在侧边竖栏」(iPhone Duo);这副构图本来能排那一列时记下竖栏在哪侧,「更多」里才给那个快捷开关。
     @AppStorage(NowPlayingBarToolColumnPolicy.storageKey) private var barToolColumnEnabled = NowPlayingBarToolColumnPolicy.enabledByDefault
     @State private var barToolColumnOfferedSide: HorizontalEdge?
@@ -2474,6 +2479,8 @@ struct NowPlayingView: View {
         contentsRequestedTab = tab
         if isPlayerSplit {
             selectSidePane(showsQueue: true)
+        } else if hostsTabletopPane {
+            withAnimation(standardLyricsAnimation) { sidePaneHidden = false }
         } else {
             showChapterList = true
         }
@@ -2742,6 +2749,10 @@ struct NowPlayingView: View {
         // 能分栏的画布(内屏横握)上歌词在右栏:点封面打开右栏的歌词,而不是在播放器里换成歌词。
         if isVisible, isPlayerSplit {
             selectSidePane(showsQueue: false)
+            return
+        }
+        if isVisible, hostsTabletopPane, player.isMusicVideoPlaybackActive {
+            selectTabletopPane(.lyrics)
             return
         }
         immersiveControlsAutoHideTask?.cancel()
@@ -3148,15 +3159,15 @@ struct NowPlayingView: View {
               isPhoneCanvas,
               sizeClass == .regular,
               !heightClass.isCompact,
-              !player.isMusicVideoPlaybackActive,
               landscapeMode == .none || landscapeMode == .standardLyrics
         else { return nil }
         let folds = activeFolds(in: geo)
-        // 桌面半折:折痕横在屏幕中间(上半屏立着、下半屏平放在桌上)。
+        // 桌面半折:折痕横在屏幕中间(上半屏立着、下半屏平放在桌上)。MV、电台也换这一副,不跨着折痕。
         if let fold = folds.first(where: { $0.width > $0.height }),
            geo.size.height > geo.size.width {
             return .tabletop(foldMinY: CGFloat(fold.minY), foldMaxY: CGFloat(fold.maxY))
         }
+        guard !player.isMusicVideoPlaybackActive, !player.isLiveRadio else { return nil }
         let canSplit = geo.size.width > geo.size.height
         let hasVerticalFold = folds.contains { $0.height > $0.width }
         // 右栏收起时不留分栏（书本竖向半折除外：始终沿折痕左右分栏，避免封面或控件跨折痕）。
@@ -3180,7 +3191,7 @@ struct NowPlayingView: View {
 
     private var debugForcesArrangement: Bool {
         #if DEBUG
-        debugFoldAxis != nil
+        debugFoldAxis != nil || foldMotion.debugFoldsCanvas
         #else
         false
         #endif
@@ -3197,6 +3208,10 @@ struct NowPlayingView: View {
             folds.append(.init(x: Double(geo.size.width) / 2 - 10, y: 0, width: 20, height: Double(geo.size.height)))
         case nil:
             break
+        }
+        // 调试扫铰链角度(`PRIMUSE_DEBUG_HINGE_SWEEP`)过了阈值:模拟系统报出桌面半折的折痕。
+        if foldMotion.debugFoldsCanvas, debugFoldAxis == nil {
+            folds.append(.init(x: 0, y: Double(geo.size.height) / 2 - 10, width: Double(geo.size.width), height: 20))
         }
         #endif
         return folds
@@ -3245,7 +3260,7 @@ struct NowPlayingView: View {
             }
             .transition(PMLayoutSwitchTransition())
         case .tabletop(let foldMinY, let foldMaxY):
-            tabletopPlayerLayout(geo: geo, foldMinY: foldMinY, foldMaxY: foldMaxY)
+            tabletopPlayerLayout(geo: geo, foldMinY: foldMinY, foldMaxY: foldMaxY, safeInsets: safeInsets)
                 .transition(PMLayoutSwitchTransition())
         }
     }
@@ -3271,17 +3286,20 @@ struct NowPlayingView: View {
 
                 Spacer(minLength: 0)
 
-                Button {
-                    closeSidePane()
-                } label: {
-                    Label("close", systemImage: "sidebar.trailing")
-                        .labelStyle(.iconOnly)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(appearance.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                // 书本半折沿折痕强制分栏,右栏收不起来,不给收起键。
+                if foldPosture != .book {
+                    Button {
+                        closeSidePane()
+                    } label: {
+                        Label("close", systemImage: "sidebar.trailing")
+                            .labelStyle(.iconOnly)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(appearance.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
             // 与左栏把手的上沿对齐。
             .padding(.top, topSafeArea + 12)
@@ -3329,6 +3347,11 @@ struct NowPlayingView: View {
         }
     }
 
+    /// 分栏右栏这一刻在不在:书本半折沿折痕强制分栏,存着的收起状态不算数。
+    private var sidePaneVisible: Bool {
+        !sidePaneHidden || foldPosture == .book
+    }
+
     /// 分栏右栏此刻在哪一页。
     private var sidePaneTab: NowPlayingSidePaneTab {
         .selected(showsLyrics: showLyrics, showsComments: sidePaneShowsComments, offersComments: commentControlAvailable)
@@ -3336,10 +3359,21 @@ struct NowPlayingView: View {
 
     /// 评论键与「更多」里的「查看评论」:能分栏时翻到右栏的「评论」页(右栏收着就打开),其它时候弹出评论页。
     private func openComments() {
-        if isPlayerSplit { selectSidePane(.comments) } else { showComments = true }
+        if isPlayerSplit {
+            selectSidePane(.comments)
+        } else if hostsTabletopPane {
+            selectTabletopPane(.comments)
+        } else {
+            showComments = true
+        }
     }
 
     private func closeSidePane() {
+        // 书本半折沿折痕强制分栏,右栏收不起来:「收起」只翻回接下来播放,不改存着的收起状态。
+        guard foldPosture != .book else {
+            withAnimation(standardLyricsAnimation) { showLyrics = false; sidePaneShowsComments = false }
+            return
+        }
         withAnimation(standardLyricsAnimation) {
             sidePaneHidden = true
             sidePaneShowsComments = false
@@ -3350,11 +3384,31 @@ struct NowPlayingView: View {
         }
     }
 
-    /// 队列键:分栏时打开右栏的「接下来播放」(已经在看就收起右栏),其它时候弹出半屏队列。
+    /// 队列键:分栏时打开右栏的「接下来播放」(已经在看就收起右栏),桌面半折时开合下半屏的副栏,
+    /// 其它时候弹出半屏队列。
     private func openQueue() {
         // 播客的「队列」就是后面排着的单集:直接翻到「接下来」。
         let podcastUpNext: SpokenWordContentsView.Tab? = usesSpokenWordTransport
             && currentItemIsPodcast ? .upNext : nil
+        if hostsTabletopPane {
+            let showsQueue = tabletopPaneShowing && TabletopPanePolicy.selectedTab(
+                showsLyrics: showLyrics, showsComments: sidePaneShowsComments, in: tabletopPaneContext
+            ) == .queue
+            if usesSpokenWordTransport {
+                // 有声书的「队列」就是目录面板本身:开着就收起,和分栏一样;播客翻到「接下来」。
+                if tabletopPaneShowing, podcastUpNext == nil {
+                    toggleTabletopPane(isShowing: true)
+                } else {
+                    contentsRequestedTab = podcastUpNext
+                    withAnimation(standardLyricsAnimation) { sidePaneHidden = false }
+                }
+            } else if showsQueue {
+                toggleTabletopPane(isShowing: true)
+            } else {
+                selectTabletopPane(.queue)
+            }
+            return
+        }
         guard isPlayerSplit else {
             // 有声内容的「队列」就是这本书的目录。
             if usesSpokenWordTransport {
@@ -3365,7 +3419,7 @@ struct NowPlayingView: View {
             }
             return
         }
-        if !sidePaneHidden, sidePaneTab == .queue, podcastUpNext == nil {
+        if sidePaneVisible, sidePaneTab == .queue, podcastUpNext == nil {
             closeSidePane()
         } else {
             contentsRequestedTab = podcastUpNext
@@ -3376,17 +3430,22 @@ struct NowPlayingView: View {
     /// 歌词键:分栏时打开右栏的歌词(已经在看就收起右栏),其它时候在同一栏里切歌词。
     /// 打开「歌词时间」(有声内容是「文字稿时间」):歌词、文字稿没在显示就先翻过去,挪的时候看得到效果。
     private func openLyricsTimingRuler() {
-        let lyricsVisible = isPlayerSplit ? (!sidePaneHidden && showLyrics) : showLyrics
+        let lyricsVisible = isPlayerSplit ? (sidePaneVisible && showLyrics) : showLyrics
         if !lyricsVisible { toggleLyricsForLayout() }
         showsLyricsTimingRuler = true
     }
 
     private func toggleLyricsForLayout() {
+        // 桌面半折放 MV:上半屏是画面,歌词在副栏。
+        if hostsTabletopPane, player.isMusicVideoPlaybackActive {
+            if tabletopPaneShowing, showLyrics { toggleTabletopPane(isShowing: true) } else { selectTabletopPane(.lyrics) }
+            return
+        }
         guard isPlayerSplit else {
             toggleStandardLyrics()
             return
         }
-        if !sidePaneHidden, showLyrics {
+        if sidePaneVisible, showLyrics {
             closeSidePane()
         } else {
             selectSidePane(showsQueue: false)
@@ -3635,150 +3694,104 @@ struct NowPlayingView: View {
     }
     #endif
 
-    /// 桌面半折:上半屏立着、离人远,放封面与歌词;下半屏平放在桌上、手够得着,
-    /// 放歌名、进度与全部控件。同一个播放页换个排法,控件与其它形态一样一个不少。
-    /// 每一半都是一块偏宽的横条,各自分左右两栏(Kit `TabletopColumnsPolicy`):上半屏左封面、
-    /// 右歌词(有声内容是文字稿);下半屏左控件、右「接下来播放」(有声内容是目录与书签)。
-    /// 这一首确定没有歌词时上半屏封面居中,队列只有一首时控件占满下半屏;画布窄到放不下列表时,
-    /// 下半屏控件上方仍是那一排「接下来播放」的封面。点封面、点歌词键照旧是整幅看歌词。
-    private func tabletopPlayerLayout(geo: GeometryProxy, foldMinY: CGFloat, foldMaxY: CGFloat) -> some View {
-        let topHeight = max(0, foldMinY)
-        let bottomHeight = max(0, geo.size.height - foldMaxY)
-        let top = TabletopColumnsPolicy.topHalf(
-            width: Double(geo.size.width),
-            height: Double(topHeight - topSafeArea - 44),
-            wantsTextColumn: tabletopShowsTextColumn,
-            artworkCardScale: artworkCardScale
+    /// 桌面半折(`NowPlayingTabletopLayout`):上半屏立着、离人远,放看的(封面站在折痕上、右边歌词或文字稿;
+    /// 放 MV 时是画面);下半屏平放、手够得着,放歌名、进度与全部控件,右边是能收起的副栏(接下来播放 / 评论,
+    /// MV 多一页歌词;有声内容是目录与书签)。收起状态和分栏的右栏是同一份,开合键在下半屏右上角。
+    /// 这一首确定没有歌词时封面居中;点封面、点歌词键照旧是上半屏整幅看歌词(放 MV 时歌词在副栏)。
+    private func tabletopPlayerLayout(geo: GeometryProxy, foldMinY: CGFloat, foldMaxY: CGFloat, safeInsets: EdgeInsets) -> some View {
+        let geometry = NowPlayingTabletopGeometry(
+            size: geo.size, foldMinY: foldMinY, foldMaxY: foldMaxY, topSafeArea: topSafeArea,
+            bottomSafeArea: bottomSafeArea, leading: safeInsets.leading, trailing: safeInsets.trailing
         )
-        let bottom = TabletopColumnsPolicy.bottomHalf(
-            width: Double(geo.size.width),
-            wantsList: !isPlayerDormant && !player.isMusicVideoPlaybackActive
-                && (usesSpokenWordTransport || player.queueCount > 1)
-        )
-        #if os(iOS)
-        let showsQueueStrip = !isPlayerDormant && !bottom.hasListColumn
-            && player.queueCount > 1 && !player.isMusicVideoPlaybackActive
-        #else
-        let showsQueueStrip = false
-        #endif
-        // 下半屏放不下封面条时音量条先让位(与手机横屏骨架的让步顺序一致)，音量键照样能调。
-        let showsVolumeRow = showsPlayerVolumeBar
-            && !(showsQueueStrip && bottomHeight < 560)
-        // 控件挤在左栏时两侧留白收一档,一行键和手机竖屏一样宽。
-        let controlsPadding: CGFloat = bottom.hasListColumn ? 24 : 36
+        let isVideo = player.isMusicVideoPlaybackActive
+        let width = Double(geometry.contentWidth)
+        let top = TabletopColumnsPolicy.topHalf(width: width, height: geometry.topHalfHeight,
+                                                wantsTextColumn: !isVideo && tabletopShowsTextColumn, artworkCardScale: artworkCardScale)
+        let side = CGFloat(top.artworkSide)
+        let videoWidth = CGFloat(TabletopColumnsPolicy.videoWidth(width: width, height: geometry.topHalfHeight))
+        let context = tabletopPaneContext
+        let bottom = TabletopPanePolicy.bottomHalf(width: width, hiddenByUser: sidePaneHidden,
+                                                   opensEmpty: tabletopPaneOpensEmpty, in: context)
         // 下半屏的控件一直在,歌词(文字稿)在上半屏。
         let spokenControls = usesSpokenWordTransport
-            ? spokenWordControlLayout.resolved(in: SpokenWordControlContext(
-                hasTranscript: hasSpokenWordTranscript,
-                hasInnerChapterPair: true
-            ))
+            ? spokenWordControlLayout.resolved(in: SpokenWordControlContext(hasTranscript: hasSpokenWordTranscript, hasInnerChapterPair: true))
             : nil
+        return NowPlayingTabletopLayout(
+            geometry: geometry,
+            nearSize: isVideo ? CGSize(width: videoWidth, height: videoWidth * 9 / 16) : CGSize(width: side, height: side),
+            textColumnWidth: isVideo ? nil : top.textColumnWidth.map { CGFloat($0) },
+            showsFullText: showLyrics && !isVideo,
+            drawsNear: isVideo || (usesSpokenWordTransport && !currentItemIsPodcast),
+            bottom: bottom,
+            appearance: appearance,
+            accent: themedControlAccent,
+            motion: foldMotion,
+            onTogglePane: { toggleTabletopPane(isShowing: bottom.showsPane) },
+            onPaneOfferChange: { tabletopPaneOffered = $0 }
+        ) {
+            if isVideo {
+                artworkOrMusicVideo(size: videoWidth, cornerRadius: 16)
+            } else {
+                artworkOrMusicVideo(size: side, cornerRadius: 16, playbackScale: artworkAppearsPlaying ? 1.0 : 0.92,
+                                    shadow: .init(opacity: 0.3, radius: 24, y: 10), drawsCoverShadow: true)
+                    .animation(.spring(response: 0.5, dampingFraction: 0.7), value: artworkAppearsPlaying)
+                    .onTapGesture { openTextFromArtwork() }
+            }
+        } textColumn: {
+            lyricsFullView
+        } controls: { insets in
+            tabletopControls(insets: insets, bottom: bottom, spokenControls: spokenControls, height: geometry.bottomHeight)
+        } pane: {
+            tabletopPane(context: context, showsTextTab: !top.hasTextColumn && !showLyrics)
+        }
+    }
+
+    /// 桌面半折下半屏左边那一栏:歌名、进度、传输键、音量、底排与状态行;放不下副栏时上面多一排封面条。
+    private func tabletopControls(
+        insets: NowPlayingTabletopControlsInsets,
+        bottom: TabletopPanePolicy.BottomHalf,
+        spokenControls: SpokenWordResolvedControls?,
+        height: CGFloat
+    ) -> some View {
+        // 下半屏放不下封面条时音量条先让位(与手机横屏骨架的让步顺序一致),音量键照样能调。
+        let showsVolumeRow = showsPlayerVolumeBar && !(bottom.showsQueueStrip && height < 560)
         return VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                Capsule()
-                    .fill(appearance.tertiary)
-                    .frame(width: 48, height: 5)
-                    .playerGrabberVisibility()
-                    .padding(.top, topSafeArea + 6)
-                    .padding(.bottom, 10)
+            #if os(iOS)
+            if bottom.showsQueueStrip {
+                // 吃掉下半屏控件以外的高度;放不下一张像样的封面时自己不显示。
+                TabletopQueueStrip(player: player)
+                    .padding(.top, 14)
+                    .frame(maxHeight: .infinity)
                     .pmLayoutSwitchFade()
-                ZStack {
-                    if showLyrics {
-                        lyricsFullView
-                            .padding(.horizontal, 24)
-                            .pmLayoutSwitchFade()
-                            .transition(lyricsPanelTransition)
-                    } else {
-                        // 封面始终是这一排的第一个,歌词那一栏进出时封面只是挪位置、改大小,不换视图。
-                        HStack(spacing: CGFloat(TabletopColumnsPolicy.columnGap)) {
-                            artworkOrMusicVideo(
-                                size: CGFloat(top.artworkSide),
-                                cornerRadius: 16,
-                                playbackScale: artworkAppearsPlaying ? 1.0 : 0.92,
-                                shadow: .init(opacity: 0.3, radius: 24, y: 10),
-                                drawsCoverShadow: true
-                            )
-                                .animation(.spring(response: 0.5, dampingFraction: 0.7), value: artworkAppearsPlaying)
-                                .onTapGesture { openTextFromArtwork() }
-                            if let textWidth = top.textColumnWidth {
-                                lyricsFullView
-                                    .frame(width: CGFloat(textWidth))
-                                    .pmLayoutSwitchFade()
-                                    .transition(.opacity)
-                            }
-                        }
-                        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: top.hasTextColumn)
-                        .transition(playerArtworkTransition)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.bottom, 12)
             }
-            .frame(height: topHeight)
-
-            Color.clear
-                .frame(height: max(0, foldMaxY - foldMinY))
-
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    #if os(iOS)
-                    if showsQueueStrip {
-                        // 吃掉下半屏控件以外的高度；放不下一张像样的封面时自己不显示。
-                        TabletopQueueStrip(player: player)
-                            .padding(.top, 14)
-                            .frame(maxHeight: .infinity)
-                            .pmLayoutSwitchFade()
-                    }
-                    #endif
-                    nowPlayingSongHeader(titleFont: .title2, metadataFont: .body)
-                        .matchedLayoutElement(.songHeading, in: layoutNamespace)
-                        .padding(.horizontal, controlsPadding)
-                        .padding(.top, 18)
-                    PlaybackProgressBar(fillTint: themedControlAccent, usesArtworkColors: !usesAudiobookPlayerDesign) { progressAudioTags(showsSource: false) }
-                        .matchedLayoutElement(.progress, in: layoutNamespace)
-                        .padding(.horizontal, controlsPadding)
-                        .padding(.top, 10)
-                    portraitTransportRow(spokenControls: spokenControls)
-                        .matchedLayoutElement(.transport, in: layoutNamespace)
-                        .padding(.top, 10)
-                        .padding(.horizontal, controlsPadding - 12)
-                    if showsVolumeRow {
-                        playerVolumeRow
-                            .padding(.horizontal, controlsPadding)
-                            .padding(.top, 10)
-                            .pmLayoutSwitchFade()
-                    }
-                    if !showsQueueStrip {
-                        Spacer(minLength: 0)
-                    }
-                    portraitBottomBar(spokenControls: spokenControls)
-                    .padding(.top, showsQueueStrip ? 6 : 0)
+            #endif
+            nowPlayingSongHeader(titleFont: .title2, metadataFont: .body)
+                .matchedLayoutElement(.songHeading, in: layoutNamespace)
+                .padding(EdgeInsets(top: 18, leading: insets.horizontal, bottom: 0, trailing: insets.headerTrailing))
+            PlaybackProgressBar(fillTint: themedControlAccent, usesArtworkColors: !usesAudiobookPlayerDesign) { progressAudioTags(showsSource: false) }
+                .matchedLayoutElement(.progress, in: layoutNamespace)
+                .padding(.horizontal, insets.horizontal)
+                .padding(.top, 10)
+            portraitTransportRow(spokenControls: spokenControls)
+                .matchedLayoutElement(.transport, in: layoutNamespace)
+                .padding(.top, 10)
+                .padding(.horizontal, insets.horizontal - 12)
+            if showsVolumeRow {
+                playerVolumeRow
+                    .padding(.horizontal, insets.horizontal)
+                    .padding(.top, 10)
                     .pmLayoutSwitchFade()
-                    nowPlayingStatusBand(
-                        height: max(bottomSafeArea, Self.statusBandMinimumHeight),
-                        horizontalPadding: controlsPadding
-                    )
-                }
-                .frame(width: bottom.listWidth == nil ? nil : CGFloat(bottom.controlsWidth))
-                .frame(maxHeight: .infinity)
-
-                if let listWidth = bottom.listWidth {
-                    tabletopListPane(showsTextTab: !top.hasTextColumn && !showLyrics)
-                        .frame(width: CGFloat(listWidth))
-                        .frame(maxHeight: .infinity)
-                        .padding(.bottom, bottomSafeArea)
-                        .overlay(alignment: .leading) {
-                            // 两栏之间一道很淡的分隔,和分栏的右栏一样。
-                            Rectangle()
-                                .fill(appearance.divider)
-                                .frame(width: 1)
-                                .padding(.vertical, 24)
-                        }
-                        .pmLayoutSwitchFade()
-                        .transition(.opacity)
-                }
             }
-            .frame(maxHeight: .infinity)
+            if !bottom.showsQueueStrip {
+                Spacer(minLength: 0)
+            }
+            portraitBottomBar(spokenControls: spokenControls)
+                .padding(.top, bottom.showsQueueStrip ? 6 : 0)
+                .pmLayoutSwitchFade()
+            nowPlayingStatusBand(
+                height: max(bottomSafeArea, Self.statusBandMinimumHeight),
+                horizontalPadding: insets.horizontal
+            )
         }
     }
 
@@ -3791,22 +3804,79 @@ struct NowPlayingView: View {
         return !lyrics.isEmpty
     }
 
-    /// 桌面半折下半屏右边那一栏:音乐是「接下来播放」(和分栏的右栏是同一份队列),有声内容是
-    /// 目录 / 书签。上半屏已经摆着文字稿时不再重复「文字」那一页;没有文字稿时那一页还在,
-    /// 写明没有、能生成就给生成。
+    /// 桌面半折下半屏右边的副栏。音乐、MV 是顶上一排页签(右端让出开合键)加这一页:接下来播放(和分栏的
+    /// 右栏是同一份队列)、评论,MV 多一页歌词。有声内容是目录面板,页签它自己排;上半屏已经摆着文字稿时
+    /// 不再给「文字」那一页,没有文字稿时那一页还在,写明没有、能生成就给生成。
     @ViewBuilder
-    private func tabletopListPane(showsTextTab: Bool) -> some View {
+    private func tabletopPane(context: TabletopPanePolicy.Context, showsTextTab: Bool) -> some View {
         if usesSpokenWordTransport {
             SpokenWordContentsView(
                 presentation: .embedded(spokenWordPalette),
                 textTab: showsTextTab ? AnyView(lyricsFullView) : nil,
-                requestedTab: $contentsRequestedTab
+                requestedTab: $contentsRequestedTab,
+                tabBarTrailingInset: 44
             )
             .padding(.top, 8)
         } else {
-            QueueView(player: player, isEmbedded: true)
-                .scrollContentBackground(.hidden)
+            let tab = TabletopPanePolicy.selectedTab(showsLyrics: showLyrics, showsComments: sidePaneShowsComments, in: context)
+            VStack(spacing: 0) {
+                PlayerPaneTabBar(
+                    items: TabletopPanePolicy.tabs(in: context).map { PlayerPaneTabBar<NowPlayingSidePaneTab>.Item(value: $0, title: $0.title) },
+                    selection: Binding(get: { tab }, set: { selectTabletopPane($0) }),
+                    primary: appearance.primary,
+                    secondary: appearance.secondary,
+                    accent: themedControlAccent,
+                    leadingInset: 24
+                )
+                .frame(height: 44)
+                .padding(.trailing, 56)
                 .padding(.top, 8)
+                switch tab {
+                case .lyrics: lyricsFullView
+                case .comments: NowPlayingSidePaneComments(appearance: appearance)
+                case .queue: QueueView(player: player, isEmbedded: true).scrollContentBackground(.hidden)
+                }
+            }
+        }
+    }
+
+    /// 桌面半折副栏要看的几样:放的是什么、队列几首、这一首有没有评论、播放页收没收着。
+    private var tabletopPaneContext: TabletopPanePolicy.Context {
+        TabletopPanePolicy.Context(
+            content: player.isLiveRadio ? .radio
+                : player.isMusicVideoPlaybackActive ? .musicVideo
+                : usesSpokenWordTransport ? .spokenWord : .music,
+            queueCount: player.queueCount,
+            offersComments: commentControlAvailable,
+            isDormant: isPlayerDormant
+        )
+    }
+
+    /// 桌面半折而且下半屏放得下副栏:队列键、评论键、目录键开合副栏,不弹面板。
+    private var hostsTabletopPane: Bool {
+        foldPosture == .tabletop && tabletopPaneOffered
+    }
+
+    /// 桌面半折时副栏这一刻开着没有。
+    private var tabletopPaneShowing: Bool {
+        !sidePaneHidden && (TabletopPanePolicy.hasContent(in: tabletopPaneContext) || tabletopPaneOpensEmpty)
+    }
+
+    /// 桌面半折:副栏翻到某一页(收着就打开)。只有 MV 的歌词页会动 `showLyrics`,别的页不碰上半屏的歌词。
+    private func selectTabletopPane(_ tab: NowPlayingSidePaneTab) {
+        withAnimation(standardLyricsAnimation) {
+            sidePaneHidden = false
+            sidePaneShowsComments = tab == .comments
+            if player.isMusicVideoPlaybackActive { showLyrics = tab == .lyrics }
+        }
+    }
+
+    /// 桌面半折右上角的开合键(`TabletopPanePolicy.toggled`):开着就收起,收着就打开,没有内容也打开。
+    private func toggleTabletopPane(isShowing: Bool) {
+        let next = TabletopPanePolicy.toggled(isShowing: isShowing)
+        withAnimation(standardLyricsAnimation) {
+            sidePaneHidden = next.hiddenByUser
+            tabletopPaneOpensEmpty = next.opensEmpty
         }
     }
 
@@ -3981,8 +4051,13 @@ struct NowPlayingView: View {
         // 每套布局都经 NowPlayingDeferredContent 推迟构造，别直接内联回来：
         // Debug 构建下这里会把主线程的栈吃满（见那个类型的说明）。
         if player.isLiveRadio {
-            // 手机横屏和播客、音乐同一副骨架(左台标、右栏台名与按钮);其余照竖版排。
-            if isPhoneCanvas && playerLayoutMode == .compactLandscape {
+            // 手机横屏和播客、音乐同一副骨架(左台标、右栏台名与按钮);桌面半折台标在上、控件在下;其余照竖版排。
+            if case .tabletop(let foldMinY, let foldMaxY) = arrangement {
+                NowPlayingDeferredContent {
+                    liveRadioTabletopLayout(geo: geo, foldMinY: foldMinY, foldMaxY: foldMaxY, safeInsets: safeInsets)
+                }
+                .transition(PMLayoutSwitchTransition())
+            } else if isPhoneCanvas && playerLayoutMode == .compactLandscape {
                 NowPlayingDeferredContent {
                     liveRadioCompactLandscapeLayout(geo: geo, safeInsets: safeInsets, occlusions: occlusions)
                 }
@@ -4512,7 +4587,7 @@ struct NowPlayingView: View {
                 layoutMode: playerLayoutMode,
                 landscapeMode: landscapeMode
             )
-            let arrangement = player.isLiveRadio ? nil : playerArrangement(geo: geo, landscapeMode: landscapeMode)
+            let arrangement = playerArrangement(geo: geo, landscapeMode: landscapeMode)
             let canSplit = playerCanSplit(geo: geo, landscapeMode: landscapeMode)
             // iPhone Duo 竖栏:播放页的次要操作排进竖栏那一列,播放器留在另一侧(见 `barToolColumn`)。
             let barLayout = barToolColumnLayout(
@@ -4540,6 +4615,17 @@ struct NowPlayingView: View {
                                         isPresentationSettled: isPresentationSettled,
                                         isDormant: isPlayerDormant,
                                         load: loadPresentationLyrics)
+                // iPhone Duo 内屏竖握:铰链动效与折叠姿态(书本半折右栏收不起、桌面半折副栏在下半屏)。
+                NowPlayingFoldMotionDriver(
+                    motion: foldMotion,
+                    isEligible: isPhoneCanvas && sizeClass == .regular && !heightClass.isCompact && geo.size.height > geo.size.width
+                        && !isPlayerDormant && isVisualSceneActive && !isFullscreenPlayerPresented,
+                    canvasSize: geo.size,
+                    posture: NowPlayingFoldPosture(arrangement: arrangement, hasVerticalFold: activeFolds(in: geo).contains { $0.height > $0.width })
+                ) { posture in
+                    foldPosture = posture
+                    if posture != .tabletop { tabletopPaneOpensEmpty = false }
+                }
                 #if os(iOS)
                 WindowSafeAreaInsetsReader { insets in
                     var insets = insets
@@ -4784,7 +4870,8 @@ struct NowPlayingView: View {
                     .pmLayoutSwitchAnimation(
                         canvasKey,
                         isEnabled: isPresentationSettled,
-                        isInstantChange: NowPlayingCanvasKey.isRotation
+                        isInstantChange: NowPlayingCanvasKey.isRotation,
+                        animation: NowPlayingCanvasKey.foldAnimation
                     )
                     .contentShape(Rectangle())
                     // 横屏锁上、或者效果抽屉开着的时候，整页不再响应最小化手势：
@@ -5524,6 +5611,19 @@ struct NowPlayingView: View {
 
             Spacer(minLength: 22)
 
+            liveRadioDetails(controlGap: controlGap, showsVolumeRow: showsVolumeRow)
+        }
+        // 侧边安全区按侧取值，内容不会压到侧置系统控件或摄像头区域下面。
+        // 整屏居中(iPhone Duo)时两侧都是 0,只由台标让开遮挡区。
+        .padding(.leading, centersOnFullScreen ? 0 : safeInsets.leading)
+        .padding(.trailing, centersOnFullScreen ? 0 : safeInsets.trailing)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 电台竖版(和桌面半折的下半屏)台标下面那几样:台名、正在播的节目、直播标签,上一台 / 播放 / 下一台,
+    /// 音量与最下面那一排。
+    private func liveRadioDetails(controlGap: CGFloat, showsVolumeRow: Bool) -> some View {
+        VStack(spacing: 0) {
             VStack(spacing: 8) {
                 Text(player.currentRadioStation?.name ?? player.currentSong?.title ?? "")
                     .font(.title2.weight(.bold))
@@ -5581,11 +5681,47 @@ struct NowPlayingView: View {
             .padding(.top, showsVolumeRow ? 14 : 14 + controlGap)
             .padding(.bottom, max(bottomSafeArea, 16))
         }
-        // 侧边安全区按侧取值，内容不会压到侧置系统控件或摄像头区域下面。
-        // 整屏居中(iPhone Duo)时两侧都是 0,只由台标让开遮挡区。
-        .padding(.leading, centersOnFullScreen ? 0 : safeInsets.leading)
-        .padding(.trailing, centersOnFullScreen ? 0 : safeInsets.trailing)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 电台在桌面半折:台标站在上半屏的折痕上,下半屏是台名、节目与控件;没有副栏。
+    private func liveRadioTabletopLayout(geo: GeometryProxy, foldMinY: CGFloat, foldMaxY: CGFloat, safeInsets: EdgeInsets) -> some View {
+        let geometry = NowPlayingTabletopGeometry(
+            size: geo.size, foldMinY: foldMinY, foldMaxY: foldMaxY, topSafeArea: topSafeArea,
+            bottomSafeArea: bottomSafeArea, leading: safeInsets.leading, trailing: safeInsets.trailing
+        )
+        let side = CGFloat(TabletopColumnsPolicy.topHalf(
+            width: Double(geometry.contentWidth), height: geometry.topHalfHeight, wantsTextColumn: false, artworkCardScale: artworkCardScale
+        ).artworkSide)
+        let context = TabletopPanePolicy.Context(content: .radio, queueCount: 0, offersComments: false, isDormant: isPlayerDormant)
+        return NowPlayingTabletopLayout(
+            geometry: geometry,
+            nearSize: CGSize(width: side, height: side),
+            textColumnWidth: nil,
+            showsFullText: false,
+            drawsNear: true,
+            bottom: TabletopPanePolicy.bottomHalf(width: Double(geometry.contentWidth), hiddenByUser: true, opensEmpty: false, in: context),
+            appearance: appearance,
+            accent: themedControlAccent,
+            motion: foldMotion,
+            onTogglePane: {},
+            onPaneOfferChange: { tabletopPaneOffered = $0 }
+        ) {
+            NowPlayingRadioArtworkCard(maximumSide: side, scale: 1) { side in
+                if let station = player.currentRadioStation {
+                    RadioStationArtworkView(station: station, size: side, cornerRadius: max(18, side * 0.06), liveArtworkURLString: player.radioNowPlayingArtworkURL)
+                }
+            }
+            .frame(width: side, height: side)
+        } textColumn: {
+            EmptyView()
+        } controls: { _ in
+            VStack(spacing: 0) {
+                Spacer(minLength: 12)
+                liveRadioDetails(controlGap: 0, showsVolumeRow: showsPlayerVolumeBar && radioControlLayout.showsVolumeBar)
+            }
+        } pane: {
+            EmptyView()
+        }
     }
 
     /// 电台的上一台 / 下一台。竖版挨着播放键用紧凑那一档字号，手机横屏和音乐横屏一样用常规那一档。
@@ -9848,6 +9984,8 @@ struct NowPlayingView: View {
                         .animation(.spring(response: 0.5, dampingFraction: 0.7), value: artworkAppearsPlaying)
                         .animation(nil, value: geometry.size)
                 }
+                // iPhone Duo 折下去、展开途中封面以底边为轴后仰、往折痕沉(`NowPlayingFoldPose`),停稳后原样。
+                .modifier(NowPlayingFoldPose(motion: foldMotion, axis: CGPoint(x: rect.midX, y: rect.maxY)))
 
                 // 铺满封面压住了状态栏与下拉把手：顶上那一截换成模糊的封面(设置里可关)、垫一道淡底，
                 // 把手画在封面上面。版面里那根把手还在原位，被封面盖着；切到歌词时这几样淡出，露出的正是它。
@@ -11889,7 +12027,7 @@ struct NowPlayingView: View {
 
     /// 竖栏那一列里的歌词(有声内容是文字稿)键:分栏时选中的是右栏的歌词页。
     private func barColumnLyricsButton(symbol: String, itemSize: CGFloat) -> some View {
-        let isSelected = isPlayerSplit ? (!sidePaneHidden && showLyrics) : showLyrics
+        let isSelected = isPlayerSplit ? (sidePaneVisible && showLyrics) : showLyrics
         return Button {
             toggleLyricsForLayout()
         } label: {
@@ -11915,7 +12053,7 @@ struct NowPlayingView: View {
                 appearance: appearance,
                 size: itemSize,
                 tint: themedControlAccent,
-                isSelected: isPlayerSplit && !sidePaneHidden && sidePaneTab == .queue
+                isSelected: isPlayerSplit && sidePaneVisible && sidePaneTab == .queue
             )
         }
         .buttonStyle(.plain)
@@ -22067,12 +22205,30 @@ private struct PlayerLyricsRetainedSurface<Lyrics: View>: View {
 /// 歌词、MV 这些由用户切换的模式不在里面 —— 它们有自己的过渡。
 private struct NowPlayingCanvasKey: Equatable {
     var layoutMode: NowPlayingPlayerLayoutMode
-    var arrangement: NowPlayingArrangement?
+    /// 排法的种类,不带折痕坐标:折痕随角度微调时不算换构图。
+    var arrangement: NowPlayingArrangement.Kind?
+
+    init(layoutMode: NowPlayingPlayerLayoutMode, arrangement: NowPlayingArrangement?) {
+        self.layoutMode = layoutMode
+        self.arrangement = arrangement?.kind
+    }
 
     /// 手机竖屏 ⇄ 横屏骨架：只有转屏会这样换。这一次一下子换好，系统转的是一整页（`pmLayoutSwitchAnimation`）。
     static func isRotation(_ old: Self, _ new: Self) -> Bool {
         (old.layoutMode == .portrait && new.layoutMode == .compactLandscape)
             || (old.layoutMode == .compactLandscape && new.layoutMode == .portrait)
+    }
+
+    /// 同一块屏上摊平(一栏竖版)⇄ 桌面半折:用跟手的弹簧;减弱动态效果时只是很短的缓动(`TabletopFoldMotionPolicy`)。
+    static func foldAnimation(_ old: Self, _ new: Self, reduceMotion: Bool) -> Animation? {
+        func isColumnOrTabletop(_ key: Self) -> Bool {
+            key.arrangement == .tabletop || (key.layoutMode == .portrait && key.arrangement != .split(canSplit: true))
+        }
+        guard isColumnOrTabletop(old), isColumnOrTabletop(new),
+              (old.arrangement == .tabletop) != (new.arrangement == .tabletop) else { return nil }
+        return reduceMotion
+            ? .easeInOut(duration: TabletopFoldMotionPolicy.reducedMotionSwitchDuration)
+            : .spring(response: TabletopFoldMotionPolicy.switchResponse, dampingFraction: TabletopFoldMotionPolicy.switchDamping)
     }
 }
 

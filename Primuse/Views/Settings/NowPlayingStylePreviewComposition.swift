@@ -429,8 +429,8 @@ private struct PreviewToolColumnGroup<Content: View>: View {
 
 // MARK: - 桌面半折
 
-/// 桌面半折(照 `NowPlayingView.tabletopPlayerLayout`):上半屏左封面、右歌词;下半屏左歌名、进度与控件,
-/// 右边接下来播放。折痕按在屏幕正中画。看歌词时上半屏整幅是歌词。
+/// 桌面半折(照 `NowPlayingView.tabletopPlayerLayout`):上半屏左封面(站在折痕上)、右歌词;下半屏左歌名、
+/// 进度与控件,右边接下来播放(收起了就控件占满)。折痕按在屏幕正中画。看歌词时上半屏整幅是歌词。
 private struct TabletopPreviewScreen: View {
     let context: NowPlayingPreviewContext
     let showsLyrics: Bool
@@ -446,6 +446,7 @@ private struct TabletopPreviewScreen: View {
     @AppStorage(NowPlayingArtworkCardSize.musicKey) private var cardScale = NowPlayingArtworkCardSize.defaultScale
     @AppStorage(PlayerAppearancePreferences.artworkStyleKey)
     private var artworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
+    @AppStorage(TabletopPanePolicy.hiddenStorageKey) private var paneHidden = false
 
     private var appearance: NowPlayingAppearance {
         NowPlayingAppearance(colorScheme: colorScheme, contrast: colorSchemeContrast)
@@ -464,7 +465,10 @@ private struct TabletopPreviewScreen: View {
             wantsTextColumn: true,
             artworkCardScale: PlayerAppearancePreferences.artworkCardScale(cardScale, style: artworkStyleRawValue)
         )
-        let bottom = TabletopColumnsPolicy.bottomHalf(width: width, wantsList: true)
+        let bottom = TabletopColumnsPolicy.bottomHalf(width: width, wantsList: !paneHidden)
+        let standing = TabletopColumnsPolicy.standingInset(
+            contentHeight: Double(topHeight - canvas.topSafeArea - 21), side: top.artworkSide
+        ).map { CGFloat($0) }
         let accent = nowPlayingPreviewAccent(appearance: appearance, theme: theme, controlTintRawValue: controlTintRawValue)
 
         ZStack {
@@ -477,9 +481,10 @@ private struct TabletopPreviewScreen: View {
                         .playerGrabberVisibility()
                         .padding(.top, canvas.topSafeArea + 6)
                         .padding(.bottom, 10)
-                    HStack(spacing: CGFloat(TabletopColumnsPolicy.columnGap)) {
+                    HStack(alignment: standing == nil || showsLyrics ? .center : .bottom, spacing: CGFloat(TabletopColumnsPolicy.columnGap)) {
                         if !showsLyrics {
                             LandscapePreviewArtworkCard(side: CGFloat(top.artworkSide))
+                                .padding(.bottom, standing ?? 0)
                         }
                         if showsLyrics || top.hasTextColumn {
                             PreviewLyricLines(
@@ -490,11 +495,12 @@ private struct TabletopPreviewScreen: View {
                                 baseSize: 22
                             )
                             .frame(width: showsLyrics ? nil : top.textColumnWidth.map { CGFloat($0) })
+                            .padding(.bottom, showsLyrics ? 0 : (standing ?? 0))
                         }
                     }
                     .padding(.horizontal, showsLyrics ? 24 : 0)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: standing == nil || showsLyrics ? .center : .bottom)
+                    .padding(.bottom, standing == nil || showsLyrics ? 12 : 0)
                 }
                 .frame(height: topHeight)
 

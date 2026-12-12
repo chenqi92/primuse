@@ -66,6 +66,29 @@ struct TabletopColumnsPolicyTests {
         #expect(Policy.bottomHalf(width: 1000, wantsList: true).controlsWidth == 440)
     }
 
+    @Test("封面站在折痕上:底边离折痕上沿 12–16,放不下时退回居中")
+    func artworkStandsOnTheFold() throws {
+        #expect((12...16).contains(Policy.artworkStandGap))
+        // 内屏竖握半折:上半屏内容区约 420 高、封面 262。
+        #expect(try #require(Policy.standingInset(contentHeight: 420, side: 262)) == Policy.artworkStandGap)
+        #expect(Policy.standingInset(contentHeight: 262 + Policy.artworkStandGap, side: 262) == Policy.artworkStandGap)
+        #expect(Policy.standingInset(contentHeight: 270, side: 262) == nil)
+        #expect(Policy.standingInset(contentHeight: .nan, side: 262) == nil)
+        // 按 topHalf 给的边长摆,上半屏总放得下(它的高度已经扣过把手与下沿)。
+        for height in stride(from: 120.0, through: 600, by: 40) {
+            let top = Policy.topHalf(width: 669, height: height, wantsTextColumn: true)
+            #expect(Policy.standingInset(contentHeight: height + 23, side: top.artworkSide) != nil)
+        }
+    }
+
+    @Test("MV 在上半屏按 16:9 放,宽高都不超")
+    func videoWidth() {
+        #expect(Policy.videoWidth(width: 669, height: 398) == 621)
+        #expect(Policy.videoWidth(width: 669, height: 200) == 355)
+        #expect(Policy.videoWidth(width: 0, height: 400) == 0)
+        #expect(Policy.videoWidth(width: 669, height: .nan) == 0)
+    }
+
     @Test("下半屏没有列表可放或太窄时控件占满整幅")
     func bottomHalfFallsBack() {
         #expect(Policy.bottomHalf(width: 669, wantsList: false) == .init(controlsWidth: 669, listWidth: nil))

@@ -43,12 +43,16 @@ extension View {
     /// `isInstantChange(旧, 新)` 为真的那一次反过来一下子换好、不淡入淡出：普通手机转屏时系统整页转 90 度只要
     /// 0.3 秒左右，元素淡入（0.25 秒）正好叠在里面，转着的那一页大半是空的底色，浅色下一片白、深色下一片黑；
     /// 元素滑动也被转屏盖住，看不出来。
+    ///
+    /// `animation(旧, 新, 减弱动态效果)` 给出非 nil 时这一次换构图用它（开了减弱动态效果也用，由调用方给短的），
+    /// 例如 iPhone Duo 摊平 ⇄ 桌面半折用跟手的弹簧。
     func pmLayoutSwitchAnimation<Key: Equatable>(
         _ key: Key,
         isEnabled: Bool = true,
-        isInstantChange: ((Key, Key) -> Bool)? = nil
+        isInstantChange: ((Key, Key) -> Bool)? = nil,
+        animation: ((Key, Key, Bool) -> Animation?)? = nil
     ) -> some View {
-        modifier(PMLayoutSwitchAnimation(key: key, isEnabled: isEnabled, isInstantChange: isInstantChange))
+        modifier(PMLayoutSwitchAnimation(key: key, isEnabled: isEnabled, isInstantChange: isInstantChange, customAnimation: animation))
     }
 }
 
@@ -56,6 +60,7 @@ private struct PMLayoutSwitchAnimation<Key: Equatable>: ViewModifier {
     let key: Key
     let isEnabled: Bool
     let isInstantChange: ((Key, Key) -> Bool)?
+    let customAnimation: ((Key, Key, Bool) -> Animation?)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 出现之后构图已经定下来了：之后的变化才算「换版式」。
@@ -71,6 +76,10 @@ private struct PMLayoutSwitchAnimation<Key: Equatable>: ViewModifier {
                 if let previousKey, let isInstantChange, isInstantChange(previousKey, key), !Self.keepsFadeForDebug {
                     transaction.animation = nil
                     transaction.disablesAnimations = true
+                } else if hasSettled, isEnabled, let previousKey,
+                          let custom = customAnimation?(previousKey, key, reduceMotion) {
+                    transaction.animation = Self.slowed(custom)
+                    transaction.disablesAnimations = false
                 } else if animates {
                     transaction.animation = Self.animation
                     transaction.disablesAnimations = false
@@ -111,8 +120,12 @@ private struct PMLayoutSwitchAnimation<Key: Equatable>: ViewModifier {
     }
 
     private static var animation: Animation {
+        slowed(PMMotion.panel.animation)
+    }
+
+    private static func slowed(_ animation: Animation) -> Animation {
         let factor = PMLayoutSwitchTiming.slowFactor
-        return factor == 1 ? PMMotion.panel.animation : PMMotion.panel.animation.speed(1 / factor)
+        return factor == 1 ? animation : animation.speed(1 / factor)
     }
 }
 

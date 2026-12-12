@@ -28,6 +28,8 @@ struct SpokenWordContentsView: View {
     /// 播放页要面板翻到哪一页(「接下来」块、队列键)。面板接手后清回 nil,
     /// 常驻右栏的面板再被要一次同一页也能翻过去。
     var requestedTab: Binding<Tab?> = .constant(nil)
+    /// 页签那一排右边让出多宽:iPhone Duo 桌面半折时副栏的开合键压在这一排右端。
+    var tabBarTrailingInset: CGFloat = 0
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.dismiss) private var dismiss
@@ -131,6 +133,7 @@ struct SpokenWordContentsView: View {
                 accent: palette?.accent ?? spokenContentsSheetAccent,
                 leadingInset: Self.tabLeadingInset
             )
+            .padding(.trailing, tabBarTrailingInset)
             // 和目录行之间的分隔线一样,从序号那一列起一直通到栏的右边。
             Rectangle()
                 .fill((palette?.tertiary ?? .secondary).opacity(0.25))
