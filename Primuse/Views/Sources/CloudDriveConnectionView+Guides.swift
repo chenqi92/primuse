@@ -74,6 +74,7 @@ extension CloudDriveConnectionView {
         }
     }
 
+    /// 没有内置凭据、也还没填过自己客户端的网盘（如阿里云盘）：照指引申请好，客户端 ID / 密钥直接填在这一页。
     var setupGuideView: some View {
         ScrollView {
             VStack(spacing: 24) {
@@ -86,7 +87,7 @@ extension CloudDriveConnectionView {
                 VStack(spacing: 8) {
                     Text(String(localized: "cloud_setup_needs_creds_title"))
                         .font(.title3).fontWeight(.bold)
-                    Text(String(localized: "cloud_setup_needs_creds_desc"))
+                    Text(String(localized: "cloud_setup_inline_desc"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -96,13 +97,79 @@ extension CloudDriveConnectionView {
                 VStack(alignment: .leading, spacing: 12) {
                     guideStep(number: 1, text: platformGuideText)
                     guideStep(number: 2, text: String(localized: "cloud_setup_step_create_app"))
-                    guideStep(number: 3, text: String(localized: "cloud_setup_step_back_to_app"))
-                    guideStep(number: 4, text: String(localized: "cloud_setup_step_connect"))
                 }
                 .padding(.horizontal, 30)
 
+                VStack(spacing: 10) {
+                    TextField("cloud_client_id_or_app_key", text: $setupClientID)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.asciiCapable)
+                        #endif
+                    RevealableSecureField(title: "cloud_client_secret_optional", text: $setupClientSecret)
+                }
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 430)
+                .padding(.horizontal, 30)
+
+                Button {
+                    saveSetupCredentials()
+                } label: {
+                    Label("next", systemImage: "arrow.right.circle")
+                        .fontWeight(.semibold)
+                        .frame(maxWidth: 240)
+                }
+                .buttonStyle(.borderedProminent)
+                .prominentLabelOnAccent()
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .disabled(isAuthorizing || setupClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                if !errorMessage.isEmpty {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 430)
+                }
+
                 Spacer().frame(height: 40)
             }
+        }
+    }
+
+    /// 存下自己的客户端：和原来编辑表单保存时同一个凭据事务（`applyEditedAppCredentials`，
+    /// 已有源留空密钥时保留原来的），客户端 ID 写进源（新建时写进草稿，这时还没建连接器），再回到授权页。
+    func saveSetupCredentials() {
+        let clientID = setupClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clientID.isEmpty, !isAuthorizing else { return }
+        isAuthorizing = true
+        errorMessage = ""
+        let manager = sourceManager, sourceID = source.id, secret = setupClientSecret
+        let isNewSource = creationStage != nil
+        Task {
+            defer { isAuthorizing = false }
+            let outcome = await CloudTokenManager(sourceID: sourceID).applyEditedAppCredentials(
+                isEditing: !isNewSource,
+                enteredClientID: clientID,
+                enteredClientSecret: secret,
+                willChange: { try manager.credentialsWillChange(for: sourceID) },
+                didChange: { try manager.credentialsDidChange(for: sourceID) },
+                markUncertain: { manager.credentialsChangeOutcomeUncertain(for: sourceID) }
+            )
+            guard outcome != .failed else {
+                errorMessage = String(localized: "credential_save_failed_message")
+                return
+            }
+            if let creationStage {
+                creationStage.draft.wrappedValue.username = clientID
+            } else if sourcesStore.source(id: sourceID)?.username != clientID {
+                sourcesStore.update(sourceID) { $0.username = clientID }
+            }
+            setupClientSecret = ""
+            plog("☁️ Own app credentials saved on the connection page type=\(source.type.rawValue) new=\(isNewSource)")
+            checkStatus()
         }
     }
 

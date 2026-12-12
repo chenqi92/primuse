@@ -1124,8 +1124,6 @@
 "discovered_devices" = "발견된 기기";
 "discovering_devices" = "로컬 네트워크 검색 중...";
 "rescan" = "다시 검색";
-"cloud_oauth_config" = "클라우드 인증";
-"cloud_oauth_hint" = "클라우드 제공업체의 개발자 플랫폼에서 앱을 등록하여 Client ID를 받으세요. 저장 후 OAuth 로그인으로 이동합니다.";
 "add_to_queue" = "재생 대기열에 추가";
 "playlists_title" = "재생 목록";
 "sleep_timer" = "취침 타이머";
@@ -2487,10 +2485,7 @@
 "cloud_oauth_browser_subtitle" = "시스템 브라우저 인증";
 "cloud_oauth_checking" = "인증 상태 확인 중…";
 "cloud_setup_needs_creds_title" = "개발자 자격 증명이 필요합니다";
-"cloud_setup_needs_creds_desc" = "먼저 '소스 편집'에서 Client ID를 입력한 다음 돌아와서 연결을 인증하세요.";
 "cloud_setup_step_create_app" = "앱을 만들고 Client ID(및 Client Secret)를 받으세요";
-"cloud_setup_step_back_to_app" = "Primuse로 돌아와 이 소스를 편집하고 자격 증명을 입력하세요";
-"cloud_setup_step_connect" = "'연결'을 다시 탭하여 인증하세요";
 "cloud_pending_unavailable_format" = "%@ 아직 사용할 수 없음";
 "cloud_pending_desc_format" = "Primuse가 %@ 오픈 플랫폼의 공식 액세스를 신청 중입니다. 승인되면 바로 로그인할 수 있습니다. 기대해 주세요. 이미 해당 플랫폼의 개발자 앱이 있다면 아래 자격 증명을 입력하여 지금 사용해 볼 수 있습니다.";
 "cloud_guide_baidu" = "pan.baidu.com/union에서 개발자 앱을 등록하세요";
@@ -2808,11 +2803,9 @@
 "cloud_permission_file_write" = "현재 Drime 토큰은 읽기 전용이거나 파일 쓰기 및 삭제 권한이 없습니다.";
 "source_diag_advice_permission_title" = "권한 부족";
 "source_diag_advice_permission_suggestion" = "Drime 설정 → Developer에서 토큰 권한을 조정한 뒤 다시 연결하세요. 탐색 및 재생에는 파일 읽기 권한이, 사이드카 쓰기 및 삭제에는 파일 쓰기 권한이 필요합니다.";
-"drime_token_section" = "Drime API";
 "drime_access_token" = "API 액세스 토큰";
 "drime_token_hint" = "Drime 설정 → Developer에서 토큰을 만든 후 여기에 붙여넣으세요. 토큰은 키체인에 안전하게 저장됩니다.";
 "drime_token_permission_hint" = "권한 안내: All은 재생, 쓰기, 삭제를 지원하고 Read Only는 탐색과 재생을 지원합니다. Restricted는 파일 읽기가 필요하며 사이드카 쓰기와 삭제에는 파일 쓰기도 필요합니다.";
-"drime_token_edit_hint" = "기존 Drime 토큰을 유지하려면 비워 두고, 교체하려면 새 토큰을 입력하세요.";
 "drime_auth_subtitle" = "Drime API 액세스 토큰으로 연결";
 "drime_connect_title" = "Drime 연결";
 "drime_connect_description" = "Drime 설정 → Developer에서 만든 API 액세스 토큰을 붙여넣으세요. Primuse가 검증한 후 드라이브를 엽니다.";
@@ -4482,6 +4475,11 @@
 "cloud_client_id_or_app_key" = "클라이언트 ID / 앱 키";
 "cloud_client_secret" = "클라이언트 보안 비밀";
 "cloud_client_secret_optional" = "클라이언트 보안 비밀(선택 사항)";
+"cloud_manage_signed_in" = "로그인됨";
+"cloud_manage_signed_in_format" = "%@(으)로 로그인됨";
+"cloud_manage_signed_out" = "로그인 안 됨";
+"cloud_manage_credentials_footer" = "클라이언트 ID나 보안 비밀을 바꿨다면 먼저 저장한 다음 '다시 로그인'을 탭해야 적용됩니다.";
+"cloud_setup_inline_desc" = "이 드라이브는 개발자 플랫폼에 직접 등록한 앱으로 인증합니다. 등록한 뒤 아래에 클라이언트 ID를 입력하세요.";
 "scrobble_user_token" = "사용자 토큰";
 "scrobble_api_secret" = "API 보안 비밀";
 "unknown_error" = "알 수 없는 오류";

@@ -18,9 +18,19 @@ struct GooglePersonalClientFlowState {
 /// Google Drive 的两种连接方式:标准方式在 Google 选择器里挑文件;用自己的凭据(#585)授权整盘(可写或只读),
 /// 授权完和别的网盘一样进选目录。
 extension CloudDriveConnectionView {
-    /// 存储里最新的这个源:授权途中访问方式会变,`source` 是打开这一页时的样子。
+    /// 存储里最新的这个源:授权途中访问方式会变,`source` 是打开这一页时的样子。新建时是还没落库的草稿。
     var currentSource: MusicSource {
-        sourcesStore.source(id: source.id) ?? source
+        creationStage?.draft.wrappedValue ?? sourcesStore.source(id: source.id) ?? source
+    }
+
+    /// 向 SourceManager 要连接器时用的源。新建时是草稿，每次盖一个新的修改时间：草稿不在库里，凭据一改，
+    /// 连接器就一直等库里那一行来校验；新的修改时间让它认这份草稿是最新的（库里的源由 `update` 盖时间，同一个道理）。
+    /// 这样同一个草稿重试授权、重新填令牌也连得上。已有源照旧用 `source`。
+    var connectorSource: MusicSource {
+        guard creationStage != nil else { return source }
+        var draft = currentSource
+        draft.modifiedAt = Date()
+        return draft
     }
 
     private static var signsInOnMac: Bool {
@@ -115,7 +125,7 @@ extension CloudDriveConnectionView {
         pmWithAnimation(.pageSwitch) { step = .authorizing }
         errorMessage = ""
 
-        Task {
+        authorizationTask = Task {
             defer {
                 isAuthorizing = false
                 googlePersonalClientFlow.redirectDisplay = nil
@@ -232,15 +242,20 @@ extension CloudDriveConnectionView {
                 accountUID: identity.uid,
                 createdAt: Date()
             )
-            sourcesStore.upsertAccount(account)
+            if let creationStage { creationStage.account.wrappedValue = account } else { sourcesStore.upsertAccount(account) }
             accountID = account.id
         }
         let switchedFromPicker = !current.usesGoogleDrivePersonalClient
-        sourcesStore.update(source.id) { updated in
-            updated.googleDriveAccessMode = .personalClient
-            updated.cloudAccountID = accountID
-            if switchedFromPicker {
-                updated.extraConfig = MusicSource.encodeScannedDirectories([], into: updated.extraConfig, type: updated.type)
+        if let creationStage {
+            // 新建：访问方式不在作用域指纹里，先写进草稿，接着照常选目录；账号落库时再写。
+            creationStage.draft.wrappedValue.googleDriveAccessMode = .personalClient
+        } else {
+            sourcesStore.update(source.id) { updated in
+                updated.googleDriveAccessMode = .personalClient
+                updated.cloudAccountID = accountID
+                if switchedFromPicker {
+                    updated.extraConfig = MusicSource.encodeScannedDirectories([], into: updated.extraConfig, type: updated.type)
+                }
             }
         }
         plog("☁️ Google Drive personal client connected: mount=\(source.id) account=\(accountID) accountChanged=\(accountChanged) switchedFromPicker=\(switchedFromPicker)")

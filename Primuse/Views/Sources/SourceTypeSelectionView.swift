@@ -11,7 +11,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ThemeService.self) private var theme
     @Environment(AppleMusicService.self) private var appleMusic
-    @Environment(SourcesStore.self) private var sourceStore
+    @Environment(SourcesStore.self) var sourceStore
     let submitIntent: AddSourceSubmitIntent
     /// 上次没填完的那张表。有它就一出现直接打开那一种的表单。
     let restoredDraft: AddSourceDraftRestoration.Pending?
@@ -46,8 +46,12 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         self.onConnectionCancel = onConnectionCancel
         self.connectionContent = connectionContent
         if let restoredDraft, let type = restoredDraft.sourceType {
-            _addTarget = State(initialValue: .type(type))
-            _activeRestoredDraft = State(initialValue: restoredDraft)
+            if CloudDriveSourceFlowPolicy.usesConnectionPage(for: type) {
+                _pendingRestoredCloudDraft = State(initialValue: restoredDraft)
+            } else {
+                _addTarget = State(initialValue: .type(type))
+                _activeRestoredDraft = State(initialValue: restoredDraft)
+            }
         }
     }
 
@@ -72,16 +76,19 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             }
         }
     }
-    @State private var addTarget: AddSourceTarget?
+    @State var addTarget: AddSourceTarget?
     /// 交给当前这张表单的草稿。表单一关就清掉: 取消之后再点同一种类型,
     /// 应该是一张空表。
     @State private var activeRestoredDraft: AddSourceDraftRestoration.Pending?
     /// Apple Music 没有表单可填 —— 点它就是请求授权, 通过之后直接建源并同步。
     @State private var isAuthorizingAppleMusic = false
     @State private var showAppleMusicAuthorizationAlert = false
-    @State private var connectionSource: MusicSource?
-    @State private var connectionCommitIsDeferred = false
-    @State private var connectionWasCommitted = false
+    @State var connectionSource: MusicSource?
+    @State var connectionCommitIsDeferred = false
+    @State var connectionWasCommitted = false
+    /// 新建网盘时授权拿到的账号（见 `CloudDriveCreationStage`）和要直达连接页的旧网盘草稿。
+    @State var stagedCloudAccount: CloudAccount?
+    @State var pendingRestoredCloudDraft: AddSourceDraftRestoration.Pending?
     @State private var discoveryService = NetworkDiscoveryService()
     #if os(macOS)
     @State private var pendingType: MusicSourceType?
@@ -114,7 +121,10 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         } message: {
             Text("apple_music_source_needs_authorization_message")
         }
-        .onAppear { discoveryService.startDiscovery() }
+        .onAppear {
+            discoveryService.startDiscovery()
+            resumeRestoredCloudDraftIfNeeded()
+        }
         .onDisappear { discoveryService.stopDiscovery() }
     }
 
@@ -138,14 +148,15 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         )
     }
 
-    /// 统一的类型入口。除 Apple Music 外都进配置表单; Apple Music 没有主机 /
-    /// 凭据要填, 添加它就等于授权 + 开始同步。
+    /// 统一的类型入口。Apple Music 没有主机 / 凭据要填, 添加它就等于授权 + 开始同步;
+    /// 网盘直接进连接页（见 `+CloudDrive`）; 其余进配置表单。
     private func selectSourceType(_ type: MusicSourceType) {
         guard !type.isAwaitingPublicAPI else { return }
         guard type != .appleMusic else {
             addAppleMusicSource()
             return
         }
+        guard !CloudDriveSourceFlowPolicy.usesConnectionPage(for: type) else { return startCloudDriveConnection(type) }
         addTarget = .type(type)
     }
 
@@ -189,7 +200,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     private func addFlowContent(for target: AddSourceTarget) -> some View {
         #if os(macOS)
         if target.sourceType.continuesToDirectorySelectionAfterCreation,
-           submitIntent == .continueToConnection {
+           submitIntent == .continueToConnection || CloudDriveSourceFlowPolicy.usesConnectionPage(for: target.sourceType) {
             addFlowStep(for: target)
                 // macOS fixes a sheet's size from its first step. Start the
                 // combined form/browser flow at the directory browser width so
@@ -214,6 +225,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
                         commitDeferredConnection(connectionValidated: connectionValidated)
                     }
                 )
+                .environment(\.cloudDriveCreationStage, cloudDriveCreationStage)
             } else {
                 connectionContent(connectionSource, nil, nil)
             }
@@ -722,7 +734,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         )
     }
 
-    private func commitDeferredConnection(connectionValidated: Bool) {
+    func commitDeferredConnection(connectionValidated: Bool) {
         guard connectionCommitIsDeferred,
               !connectionWasCommitted,
               let source = connectionSource,
@@ -733,7 +745,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
               ) else { return }
 
         do {
-            try onAdd(source)
+            connectionSource = try commitDraft(source)
             connectionWasCommitted = true
             addTarget = nil
         } catch {
@@ -752,21 +764,22 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     private func finishConnectionFlowIfNeeded() {
         guard let source = connectionSource else { return }
         connectionSource = nil
-        if connectionCommitIsDeferred,
-           SourceCreationPersistencePolicy.cancellationDisposition(
-               wasPersistedBeforeFlow: false,
-               wasCommittedDuringFlow: connectionWasCommitted
-           ) == .discardUncommittedDraft {
-            if !KeychainService.deletePassword(for: source.id) {
-                plog("⛔ Draft source credential rollback failed id=\(source.id.prefix(8))…")
-            }
+        let discardsDraft = connectionCommitIsDeferred
+            && SourceCreationPersistencePolicy.cancellationDisposition(
+                wasPersistedBeforeFlow: false,
+                wasCommittedDuringFlow: connectionWasCommitted
+            ) == .discardUncommittedDraft
+        if discardsDraft {
+            discardDraftCredentials(source)
             onConnectionCancel(source)
         } else {
             onConnectionFinish(source)
         }
         connectionCommitIsDeferred = false
         connectionWasCommitted = false
-        dismiss()
+        stagedCloudAccount = nil
+        // 网盘是从类型列表直接进的连接页：丢掉草稿后回到列表，不连添加框一起关。
+        if !(discardsDraft && CloudDriveSourceFlowPolicy.usesConnectionPage(for: source.type)) { dismiss() }
     }
 
     // MARK: - iOS layout (unchanged from prior)
@@ -1404,22 +1417,6 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
         .contentShape(Rectangle())
     }
     #endif
-}
-
-extension SourceTypeSelectionView where ConnectionContent == EmptyView {
-    init(
-        submitIntent: AddSourceSubmitIntent = .save,
-        onAdd: @escaping (MusicSource) throws -> Void
-    ) {
-        self.init(
-            submitIntent: submitIntent,
-            onAdd: onAdd,
-            onConnectionStart: { _ in },
-            onConnectionFinish: { _ in },
-            onConnectionCancel: { _ in },
-            connectionContent: { _, _, _ in EmptyView() }
-        )
-    }
 }
 
 extension MusicSourceType: @retroactive Identifiable {

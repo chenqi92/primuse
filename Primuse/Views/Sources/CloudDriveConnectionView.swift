@@ -30,6 +30,12 @@ struct CloudDriveConnectionView: View {
     /// Google Drive:选择器已经回来、还没存下的授权,等用户看过「哪些歌会用不了」再决定。
     @State private var pendingGoogleDriveAuthorization: PendingGoogleDriveAuthorization?
     @State var googlePersonalClientFlow = GooglePersonalClientFlowState()
+    /// 新建时「添加音乐源」弹框放进来的：源还没落库（见 `CloudDriveCreationStage`）。已有源是 nil。
+    @Environment(\.cloudDriveCreationStage) var creationStage
+    /// 等浏览器回来的那次授权。新建时弹框一关就取消，浏览器晚回来也不会给丢掉的草稿写钥匙串。
+    @State var authorizationTask: Task<Void, Never>? = nil
+    @State var setupClientID = ""
+    @State var setupClientSecret = ""
 
     private struct Pan115Authorization {
         let tokens: CloudTokenManager.Tokens
@@ -58,7 +64,10 @@ struct CloudDriveConnectionView: View {
 
     var body: some View {
         connectionContent
-            .onDisappear { pan115AuthTask?.cancel() }
+            .onDisappear {
+                pan115AuthTask?.cancel()
+                if creationStage != nil { authorizationTask?.cancel() }
+            }
             .alert(
                 String(localized: "gdrive_migration_confirm_title"),
                 // 两个按钮各自清掉待定授权;系统收起弹窗时不再替用户做决定。
@@ -82,7 +91,8 @@ struct CloudDriveConnectionView: View {
             ConnectorDirectoryBrowserView(
                 source: browsingContext.source,
                 connector: browsingContext.connector,
-                selectedDirectories: $selectedDirectories
+                selectedDirectories: $selectedDirectories,
+                onConfirm: creationStage?.commit
             )
         } else {
             #if os(macOS)
@@ -137,51 +147,19 @@ struct CloudDriveConnectionView: View {
     }
 
     #if os(macOS)
-    /// 云盘 OAuth 授权页的设计稿外壳 —— 标题区
-    /// (「百度网盘 · OAuth」+ 授权说明) + 步骤内容 + 取消底栏, 跟其它源弹框统一,
-    /// 不再用 NavigationStack 的原生标题栏 (那个跟整套自定义弹框对不上)。
+    /// 云盘授权页的 Mac 外壳（与网盘管理页共用）：标题区「百度网盘 · OAuth」+ 授权说明、步骤内容、取消底栏。
     private var macAuthChrome: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: "\(source.type.displayName) · \(source.type == .drime ? "API" : "OAuth")")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(PMColor.text)
-                    Text(String(localized: source.type == .drime ? "drime_auth_subtitle" : source.type == .pan115 ? "pan115_auth_subtitle" : "cloud_oauth_browser_subtitle"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(PMColor.textFaint)
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 56)
-
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-
+        CloudDriveSheetChrome(
+            title: "\(source.type.displayName) · \(source.type == .drime ? "API" : "OAuth")",
+            subtitle: String(localized: source.type == .drime ? "drime_auth_subtitle" : source.type == .pan115 ? "pan115_auth_subtitle" : "cloud_oauth_browser_subtitle")
+        ) {
             stepContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-
-            HStack {
-                Spacer()
-                Button("cancel") { dismiss() }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.cancelAction)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(PMColor.text)
-                    .padding(.horizontal, 16)
-                    .frame(height: 30)
-                    .background(PMColor.glassBtn, in: .rect(cornerRadius: 7))
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 56)
+        } actions: {
+            CloudDriveSheetButton(title: "cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(PMColor.bg)
         .onAppear { checkStatus() }
     }
-
     #endif
 
     // MARK: - Checking View
@@ -596,7 +574,7 @@ struct CloudDriveConnectionView: View {
 
     // MARK: - Logic
 
-    private func checkStatus() {
+    func checkStatus() {
         // 离开转圈态的每一步都带动画, 进来时也得带 —— 否则一点「重新检查」就硬跳。
         pmWithAnimation(.pageSwitch) { step = .checking }
         errorMessage = ""
@@ -631,7 +609,7 @@ struct CloudDriveConnectionView: View {
                 case .found:
                     do {
                         await sourceManager.refreshConnector(for: source.id, force: true)
-                        try await sourceManager.connector(for: source).connect()
+                        try await sourceManager.connector(for: connectorSource).connect()
                         await linkMountToCloudAccount()
                         try await prepareDirectoryBrowser()
                     } catch {
@@ -760,6 +738,7 @@ struct CloudDriveConnectionView: View {
                 pan115AuthSession = nil
                 // Keep the rotated pair for a save retry; never exchange the pasted token twice.
                 let tokenManager = CloudTokenManager(sourceID: source.id)
+                try Task.checkCancellation()  // 弹框已关（新建时草稿已丢）就不再写令牌
                 try sourceManager.credentialsWillChange(for: source.id)
                 do {
                     guard await tokenManager.saveTokens(authorization.tokens) else {
@@ -803,7 +782,7 @@ struct CloudDriveConnectionView: View {
         pmWithAnimation(.pageSwitch) { step = .checking }
         errorMessage = ""
 
-        Task {
+        authorizationTask = Task {
             let tokenManager = CloudTokenManager(sourceID: source.id)
             do {
                 try sourceManager.credentialsWillChange(for: source.id)
@@ -826,7 +805,7 @@ struct CloudDriveConnectionView: View {
                     throw error
                 }
                 await sourceManager.refreshConnector(for: source.id, force: true)
-                let connector = sourceManager.connector(for: source)
+                let connector = sourceManager.connector(for: connectorSource)
                 try await connector.connect()
                 // Authentication alone does not prove that a restricted token
                 // can access files. Drime permits account access and file access
@@ -856,7 +835,7 @@ struct CloudDriveConnectionView: View {
         pmWithAnimation(.pageSwitch) { step = .authorizing }
         errorMessage = ""
 
-        Task {
+        authorizationTask = Task {
             defer { isAuthorizing = false }
             let tokenManager = CloudTokenManager(sourceID: source.id)
             do {
@@ -949,7 +928,7 @@ struct CloudDriveConnectionView: View {
         pmWithAnimation(.pageSwitch) { step = .authorizing }
         errorMessage = ""
 
-        Task {
+        authorizationTask = Task {
             defer { isAuthorizing = false }
             let tokenManager = CloudTokenManager(sourceID: source.id)
             do {
@@ -1102,18 +1081,26 @@ struct CloudDriveConnectionView: View {
                 accountUID: pending.identity.uid,
                 createdAt: Date()
             )
-            sourcesStore.upsertAccount(account)
+            if let creationStage { creationStage.account.wrappedValue = account } else { sourcesStore.upsertAccount(account) }
             accountID = account.id
         }
         let root = GoogleDrivePickerPolicy.authorizedFilesRootPath
+        let pickedCount = GoogleDrivePickerPolicy.parsePickedFileIDs(
+            from: tokens.extra?[GoogleDrivePickerPolicy.pickedFileIDsExtraKey]
+        ).count
+        if let creationStage {
+            // 新建：在选择器里选文件就是「选目录」。写进草稿（账号落库时再写），由添加弹框落库并开扫。
+            creationStage.draft.wrappedValue.googleDriveAccessMode = .pickedFiles
+            creationStage.draft.wrappedValue.extraConfig = MusicSource.encodeScannedDirectories([root], into: nil, type: source.type)
+            plog("☁️ Google Drive files chosen for a new source: mount=\(source.id) account=\(accountID) picked=\(pickedCount)")
+            creationStage.commit(true)
+            return
+        }
         sourcesStore.update(source.id) { updated in
             updated.googleDriveAccessMode = .pickedFiles
             updated.extraConfig = MusicSource.encodeScannedDirectories([root], into: updated.extraConfig, type: updated.type)
             updated.cloudAccountID = accountID
         }
-        let pickedCount = GoogleDrivePickerPolicy.parsePickedFileIDs(
-            from: tokens.extra?[GoogleDrivePickerPolicy.pickedFileIDsExtraKey]
-        ).count
         plog("☁️ Google Drive files chosen: mount=\(source.id) account=\(accountID) kept=\(link != .adoptIncoming) accountChanged=\(accountChanged) uid=\(pending.identity.uid) picked=\(pickedCount) wasLegacy=\(current.googleDriveAccessMode != .pickedFiles)")
 
         await sourceManager.refreshConnector(for: source.id, force: true)
@@ -1137,7 +1124,7 @@ struct CloudDriveConnectionView: View {
 
     func prepareDirectoryBrowser() async throws {
         let resolved = await sourceManager.connectorForDirectoryBrowsing(
-            fallback: source
+            fallback: connectorSource
         )
         guard !(resolved.connector is NoAvailableConnectionSourceConnector) else {
             throw CloudDriveError.notAuthenticated
@@ -1157,7 +1144,7 @@ struct CloudDriveConnectionView: View {
     /// CloudKit push). Failure is non-fatal: the mount keeps
     /// `cloudAccountID == nil` and the next OAuth attempt re-tries.
     private func linkMountToCloudAccount() async {
-        let conn = sourceManager.connector(for: source)
+        let conn = sourceManager.connector(for: connectorSource)
         guard let oauthConn = conn as? OAuthCloudSource else {
             plog("⚠️ Account link: connector for \(source.type.rawValue) doesn't implement OAuthCloudSource")
             return
@@ -1175,6 +1162,12 @@ struct CloudDriveConnectionView: View {
                 accountUID: accountUID,
                 createdAt: Date()
             )
+            if let creationStage {
+                // 新建：`cloudAccountID` 在作用域指纹里，中途写进草稿会让刚建的连接器对不上，落库时再写。
+                creationStage.account.wrappedValue = account
+                plog("☁️ OAuth account staged for a new mount=\(source.id) → account=\(accountID) provider=\(source.type.rawValue)")
+                return
+            }
             sourcesStore.upsertAccount(account)
             sourcesStore.update(source.id) { $0.cloudAccountID = account.id }
             plog("☁️ OAuth account linked: mount=\(source.id) → account=\(accountID) provider=\(source.type.rawValue) uid=\(accountUID) reused=\(existing != nil)")

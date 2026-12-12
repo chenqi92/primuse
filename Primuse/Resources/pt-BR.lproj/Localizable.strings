@@ -1086,6 +1086,11 @@
 "cloud_client_id_or_app_key" = "ID do cliente/chave do aplicativo";
 "cloud_client_secret" = "Segredo do cliente";
 "cloud_client_secret_optional" = "Segredo do Cliente (opcional)";
+"cloud_manage_signed_in" = "Sessão iniciada";
+"cloud_manage_signed_in_format" = "Sessão iniciada como %@";
+"cloud_manage_signed_out" = "Sessão não iniciada";
+"cloud_manage_credentials_footer" = "Depois de alterar o ID do cliente ou o segredo do cliente, salve primeiro e então toque em “Entrar novamente” para usá-los.";
+"cloud_setup_inline_desc" = "Este serviço faz login com um app que você mesmo registra na plataforma de desenvolvedores dele. Depois de criá-lo, digite o ID do cliente abaixo.";
 "cloud_err_no_client_id" = "ID do cliente não configurado";
 "cloud_err_token_save_failed" = "Falha ao salvar token de autorização";
 "cloud_failed_title" = "Falha na conexão";
@@ -1104,8 +1109,6 @@
 "cloud_host_default" = "serviço de autorização";
 "cloud_oauth_browser_subtitle" = "Autorização do navegador do sistema";
 "cloud_oauth_checking" = "Verificando status de autorização…";
-"cloud_oauth_config" = "Autenticação na nuvem";
-"cloud_oauth_hint" = "Registre um aplicativo na plataforma de desenvolvedor do provedor de nuvem para obter um ID do cliente. Após salvar, você será redirecionado para o login do OAuth.";
 "cloud_pending_desc_format" = "Primuse está solicitando acesso oficial à plataforma aberta %@. Depois de aprovado, você poderá fazer login diretamente – fique atento. Se você já possui um aplicativo de desenvolvedor nessa plataforma, insira as credenciais abaixo para testá-lo agora.";
 "cloud_pending_unavailable_format" = "%@ ainda não disponível";
 "cloud_permission_account_access" = "O token Drime atual não pode acessar informações da conta.";
@@ -1115,10 +1118,7 @@
 "cloud_retry_auth" = "Tentar novamente a autorização";
 "cloud_scan_wifi_only" = "Wi-Fi apenas para detalhes da nuvem";
 "cloud_scan_wifi_only_footer" = "As verificações na nuvem buscam apenas nomes de arquivos antecipadamente. Os detalhes da faixa (artista, álbum, capa, duração) são carregados em segundo plano – cerca de 256 KB por música. Com isso ativado, o carregamento é pausado no celular e retomado quando você se reconecta ao Wi-Fi.";
-"cloud_setup_needs_creds_desc" = "Preencha primeiro o Client ID em “Edit Source” e depois volte para autorizar a conexão.";
 "cloud_setup_needs_creds_title" = "Credenciais de desenvolvedor necessárias";
-"cloud_setup_step_back_to_app" = "Retorne ao Primuse, edite esta fonte e insira as credenciais";
-"cloud_setup_step_connect" = "Toque em “Conectar” novamente para autorizar";
 "cloud_setup_step_create_app" = "Crie um aplicativo e obtenha o Client ID (e o Client Secret)";
 "cloudkit_unavailable" = "A sincronização iCloud não está disponível nesta compilação.";
 "compressor_attack" = "Tempo de ataque";
@@ -1264,10 +1264,8 @@
 "drime_connect_button" = "Conectar ao Drime";
 "drime_connect_description" = "Cole o token de acesso API criado em Configurações Drime → Desenvolvedor. O Primuse o valida antes de abrir sua unidade.";
 "drime_connect_title" = "Conectar ao Drime";
-"drime_token_edit_hint" = "Deixe em branco para manter o token Drime existente ou insira um novo token para substituí-lo.";
 "drime_token_hint" = "Crie um token em Configurações Drime → Desenvolvedor e cole-o aqui. O token é armazenado com segurança no Keychain.";
 "drime_token_permission_hint" = "Guia de permissão: Todos suportam reprodução, gravação e exclusão; Somente leitura suporta navegação e reprodução; Restrito requer Arquivos: Leitura, mais Arquivos: Gravação para sidecars e exclusão.";
-"drime_token_section" = "Drime API";
 "dsd_mode_auto" = "Automático";
 "dsd_mode_dop" = "Prefira DoP";
 "dsd_mode_pcm" = "Converter para PCM";

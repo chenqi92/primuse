@@ -831,8 +831,6 @@
 "discovered_devices" = "找到的裝置";
 "discovering_devices" = "正在掃描區域網路裝置...";
 "rescan" = "重新掃描";
-"cloud_oauth_config" = "雲端硬碟授權";
-"cloud_oauth_hint" = "請在對應雲端硬碟開放平台註冊應用程式取得 Client ID。儲存後進入 OAuth 登入授權。";
 "add_to_playlist" = "加入播放清單";
 "add_to_playlist_short" = "播放清單";
 "insert_next_short" = "下一首播放";
@@ -2477,10 +2475,7 @@
 "cloud_oauth_browser_subtitle" = "系統瀏覽器授權";
 "cloud_oauth_checking" = "正在檢查授權狀態…";
 "cloud_setup_needs_creds_title" = "需要設定開發者憑證";
-"cloud_setup_needs_creds_desc" = "請先在「編輯來源」中填寫 Client ID，然後再回來授權連線。";
 "cloud_setup_step_create_app" = "建立應用程式，取得 Client ID（與 Client Secret）";
-"cloud_setup_step_back_to_app" = "回到 Primuse，編輯此來源，填入憑證";
-"cloud_setup_step_connect" = "再次點按「連線」即可授權";
 "cloud_pending_unavailable_format" = "%@ 暫未開放";
 "cloud_pending_desc_format" = "Primuse 正在向 %@ 開放平台申請官方接入資格，審核通過後即可直接登入使用，敬請期待。若你已自有該平台的開發者應用程式，也可依下方步驟填入憑證先行試用。";
 "cloud_guide_baidu" = "前往 pan.baidu.com/union 註冊開發者應用程式";
@@ -2798,11 +2793,9 @@
 "cloud_permission_file_write" = "目前 Drime 權杖為唯讀，或沒有寫入及刪除檔案的權限。";
 "source_diag_advice_permission_title" = "權限不足";
 "source_diag_advice_permission_suggestion" = "請在 Drime 設定 → Developer 中調整權杖權限後重新連線：瀏覽和播放至少需要「檔案：讀取」，側寫寫入和刪除需要「檔案：寫入」。";
-"drime_token_section" = "Drime API";
 "drime_access_token" = "API 存取權杖";
 "drime_token_hint" = "請在 Drime 設定 → Developer 中建立權杖並貼到這裡。權杖會安全存入鑰匙圈。";
 "drime_token_permission_hint" = "權限說明：全部權限可播放、寫入和刪除；Read Only 可瀏覽和播放；Restricted 至少需要「檔案：讀取」，寫入封面／歌詞及刪除還需要「檔案：寫入」。";
-"drime_token_edit_hint" = "留空會保留現有 Drime 權杖；輸入新權杖則會取代。";
 "drime_auth_subtitle" = "使用 Drime API 存取權杖連線";
 "drime_connect_title" = "連線 Drime";
 "drime_connect_description" = "貼上在 Drime 設定 → Developer 中建立的 API 存取權杖。Primuse 驗證成功後會開啟雲端硬碟目錄。";
@@ -4472,6 +4465,11 @@
 "cloud_client_id_or_app_key" = "用戶端 ID / App Key";
 "cloud_client_secret" = "用戶端密鑰";
 "cloud_client_secret_optional" = "用戶端密鑰（選填）";
+"cloud_manage_signed_in" = "已登入";
+"cloud_manage_signed_in_format" = "已登入：%@";
+"cloud_manage_signed_out" = "未登入";
+"cloud_manage_credentials_footer" = "改了用戶端 ID 或密鑰，先儲存，再點「重新登入」才會用上。";
+"cloud_setup_inline_desc" = "這個雲端硬碟要用你自己在開放平台申請的應用程式來授權。申請好後把用戶端 ID 填在下面。";
 "scrobble_user_token" = "使用者權杖";
 "scrobble_api_secret" = "API 密鑰";
 "unknown_error" = "未知錯誤";

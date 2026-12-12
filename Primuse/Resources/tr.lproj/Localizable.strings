@@ -455,7 +455,6 @@
 "scrape_lyrics_toggle" = "Şarkı sözleri";
 "metadata_status_search" = "Başlık, sanatçı, yol veya formatta arama yapın";
 "fnmusic_connection_method" = "Bağlantı Yöntemi";
-"cloud_setup_step_back_to_app" = "Primuse'ye dönün, bu kaynağı düzenleyin ve kimlik bilgilerini girin";
 "Covers / Lyrics" = "Kapaklar / Şarkı sözleri";
 "lyrics_editor_return_to_playback" = "Oynatmaya dön";
 "storage_export_log_footer" = "primuse_debug.log'u ShareSheet aracılığıyla dışa aktarın (AirDrop / mail / Dosyalara kaydet). Günlükleri geliştiriciye iletmek için kullanılır. 10 MB'ın üzerinde otomatik olarak döner.";
@@ -481,7 +480,6 @@
 "stats_rank_empty" = "Bu aralık için henüz veri yok.";
 "cloud_host_default" = "yetkilendirme hizmeti";
 "Shared Data Scope" = "Paylaşılan Veri Kapsamı";
-"cloud_setup_needs_creds_desc" = "Önce “Kaynağı Düzenle” altında İstemci Kimliğini girin, ardından bağlantıyı yetkilendirmek için geri gelin.";
 "carplay_ok" = "Tamam";
 "base_path" = "Temel Yol";
 "build" = "Yapım";
@@ -941,6 +939,11 @@
 "reverb_enabled" = "Yankı";
 "Scrape Current Song" = "Geçerli şarkının üst verilerini bul";
 "cloud_client_secret_optional" = "Müşteri Sırrı (isteğe bağlı)";
+"cloud_manage_signed_in" = "Oturum açık";
+"cloud_manage_signed_in_format" = "%@ olarak oturum açık";
+"cloud_manage_signed_out" = "Oturum açık değil";
+"cloud_manage_credentials_footer" = "İstemci Kimliğini veya gizli anahtarı değiştirdikten sonra önce kaydedin, ardından kullanılmaları için “Yeniden Oturum Aç”a dokunun.";
+"cloud_setup_inline_desc" = "Bu hizmette, geliştirici platformuna kendiniz kaydettiğiniz bir uygulamayla oturum açılır. Uygulamayı oluşturduktan sonra İstemci Kimliğini aşağıya girin.";
 "Wrapped" = "Sarılmış";
 "source_diag_scan_ready_warning" = "Kaynağa ulaşılabilir ancak taramadan önce uyarıları inceleyiniz.";
 "scrape_accuracy_notice" = "Otomatik sonuçlar hatalı olabilir. Eşleşmiyorlarsa Manuel Aramayı kullanın ve parça sürelerini karşılaştırın.";
@@ -2744,7 +2747,6 @@
 "lyrics_display_section" = "Görünüm";
 "lyrics_editor_save_anyway" = "Yine de kaydet";
 "relay_import_source" = "Kaynağı Paylaş";
-"cloud_oauth_config" = "Bulut yetkilendirmesi";
 "source_remove_managed_confirm_title" = "Kaynak ve kopyalanan dosyalar silinsin mi?";
 "scrobble_lastfm_err_missing_creds" = "Lütfen önce hem API Anahtarını hem de API Sırrını doldurun.";
 "theme_color_purple" = "Mor";
@@ -3629,7 +3631,6 @@
 "ext.tv.certificate.message" = "%1$@ için HTTPS sertifikası doğrulanamadı. Yalnızca bu sizin sunucunuzsa devam edin. Sertifikanın değişmesi durumunda size tekrar sorulacaktır.";
 "music_video_badge" = "Müzik videosu";
 "settings_push_to_tv_done" = "Gönderildi";
-"cloud_oauth_hint" = "İstemci Kimliği almak için bulut sağlayıcının geliştirici platformuna bir uygulama kaydedin. Kaydettikten sonra OAuth giriş sayfasına yönlendirileceksiniz.";
 "radio_live_error_output" = "Canlı ses çıkışı yapılandırılamıyor.";
 "ai_audio_upload_consent_detail" = "Ses yalnızca transkripsiyona başladıktan sonra yüklenir. Başlık, sanatçı ve albüm, tanıma ipuçları olarak gönderilir ve Primuse, işlem tamamlandığında geçici dosyanın silinmesini ister.";
 "home_todays_pick_title" = "Bugünün Seçimi";
@@ -3818,7 +3819,6 @@
 "server_share_expiration" = "Süresi doluyor";
 "Memory" = "Bellek";
 "source_unavailable" = "Müzik kaynağı kullanılamıyor.";
-"drime_token_section" = "Drime API";
 "Cancel" = "İptal";
 "songs_column_format_sample_rate" = "Format / Örnekleme Hızı";
 "offline_cached" = "Önbelleğe Alındı";
@@ -4107,7 +4107,6 @@
 "song_sort_progress_cancelled" = "Sıralama iptal edildi";
 "searching" = "Aranıyor...";
 "metadata_status_card_unreadable_format" = "Okunamayan %d";
-"drime_token_edit_hint" = "Mevcut Drime jetonunu korumak için boş bırakın veya değiştirmek için yeni bir jeton girin.";
 "external_display_idle" = "Ana ekrandan oynatmaya başlayın";
 "yearly_month_10" = "Ekim";
 "Skip leading silence" = "Baştaki sessizliği atla";
@@ -4196,7 +4195,6 @@
 "playlist_import_use_first_result" = "İlk Sonucu Kullan";
 "intent_playing_genre_format" = "%@ müziği çalma.";
 "next" = "İleri";
-"cloud_setup_step_connect" = "Yetkilendirmek için tekrar “Bağlan”a dokunun";
 "onboarding_mac_add_first_desc" = "Daha sonra Kaynaklar'a daha fazlasını ekleyebilirsiniz.";
 "immersive_lyrics_motion_title" = "Şarkı sözü animasyonu";
 "cloud_failed_title" = "Bağlantı başarısız oldu";

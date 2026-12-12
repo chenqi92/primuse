@@ -1124,8 +1124,6 @@
 "discovered_devices" = "Appareils détectés";
 "discovering_devices" = "Analyse du réseau local…";
 "rescan" = "Analyser à nouveau";
-"cloud_oauth_config" = "Authentification cloud";
-"cloud_oauth_hint" = "Enregistrez une application sur la plateforme développeur du fournisseur cloud pour obtenir un Client ID. Après l'enregistrement, vous serez redirigé vers la connexion OAuth.";
 "add_to_queue" = "Ajouter à la file de lecture";
 "playlists_title" = "Listes de lecture";
 "sleep_timer" = "Minuterie de veille";
@@ -2487,10 +2485,7 @@
 "cloud_oauth_browser_subtitle" = "Autorisation via le navigateur système";
 "cloud_oauth_checking" = "Vérification du statut d'autorisation…";
 "cloud_setup_needs_creds_title" = "Identifiants développeur requis";
-"cloud_setup_needs_creds_desc" = "Renseignez d'abord le Client ID dans « Modifier la source », puis revenez pour autoriser la connexion.";
 "cloud_setup_step_create_app" = "Créez une application et obtenez le Client ID (et le Client Secret)";
-"cloud_setup_step_back_to_app" = "Revenez à Primuse, modifiez cette source et saisissez les identifiants";
-"cloud_setup_step_connect" = "Touchez à nouveau « Connecter » pour autoriser";
 "cloud_pending_unavailable_format" = "%@ pas encore disponible";
 "cloud_pending_desc_format" = "Primuse demande un accès officiel à la plateforme %@. Une fois approuvé, vous pourrez vous connecter directement — restez à l'écoute. Si vous disposez déjà d'une application développeur sur cette plateforme, saisissez les identifiants ci-dessous pour l'essayer dès maintenant.";
 "cloud_guide_baidu" = "Rendez-vous sur pan.baidu.com/union pour enregistrer une application développeur";
@@ -2808,11 +2803,9 @@
 "cloud_permission_file_write" = "Le jeton Drime actuel est en lecture seule ou ne peut pas écrire et supprimer des fichiers.";
 "source_diag_advice_permission_title" = "Autorisations insuffisantes";
 "source_diag_advice_permission_suggestion" = "Modifiez le jeton dans Réglages Drime → Developer, puis reconnectez-vous. La navigation et la lecture nécessitent Fichiers : lecture ; l’écriture des fichiers associés et la suppression nécessitent Fichiers : écriture.";
-"drime_token_section" = "API Drime";
 "drime_access_token" = "Jeton d’accès API";
 "drime_token_hint" = "Créez un jeton dans Réglages Drime → Developer, puis collez-le ici. Le jeton est stocké en toute sécurité dans le trousseau.";
 "drime_token_permission_hint" = "Autorisations : All permet la lecture, l’écriture et la suppression ; Read Only permet la navigation et la lecture ; Restricted nécessite Fichiers : lecture, plus Fichiers : écriture pour les fichiers associés et la suppression.";
-"drime_token_edit_hint" = "Laissez ce champ vide pour conserver le jeton Drime actuel, ou saisissez-en un nouveau pour le remplacer.";
 "drime_auth_subtitle" = "Connexion avec un jeton d’accès API Drime";
 "drime_connect_title" = "Se connecter à Drime";
 "drime_connect_description" = "Collez le jeton d’accès API créé dans Réglages Drime → Developer. Primuse le vérifie avant d’ouvrir votre espace.";
@@ -4482,6 +4475,11 @@
 "cloud_client_id_or_app_key" = "ID client / clé d’app";
 "cloud_client_secret" = "Secret client";
 "cloud_client_secret_optional" = "Secret client (facultatif)";
+"cloud_manage_signed_in" = "Connecté";
+"cloud_manage_signed_in_format" = "Connecté en tant que %@";
+"cloud_manage_signed_out" = "Non connecté";
+"cloud_manage_credentials_footer" = "Après avoir modifié l’ID client ou le secret client, enregistrez d’abord, puis touchez « Se reconnecter » pour les utiliser.";
+"cloud_setup_inline_desc" = "Ce service se connecte via une app que vous enregistrez vous-même sur sa plateforme développeur. Une fois créée, saisissez son ID client ci-dessous.";
 "scrobble_user_token" = "Jeton utilisateur";
 "scrobble_api_secret" = "Secret d’API";
 "unknown_error" = "Erreur inconnue";

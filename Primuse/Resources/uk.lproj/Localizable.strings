@@ -455,7 +455,6 @@
 "scrape_lyrics_toggle" = "Текст пісні";
 "metadata_status_search" = "Пошук за назвою, виконавцем, шляхом або форматом";
 "fnmusic_connection_method" = "Спосіб підключення";
-"cloud_setup_step_back_to_app" = "Поверніться до Primuse, відредагуйте це джерело та введіть облікові дані";
 "Covers / Lyrics" = "Обкладинки / Тексти пісень";
 "lyrics_editor_return_to_playback" = "Повернутися до відтворення";
 "storage_export_log_footer" = "Експорт primuse_debug.log через ShareSheet (AirDrop / пошта / збереження у файли). Використовується для передачі журналів розробнику. Автоматично обертається понад 10 Мб.";
@@ -481,7 +480,6 @@
 "stats_rank_empty" = "Для цього діапазону ще немає даних.";
 "cloud_host_default" = "сервіс авторизації";
 "Shared Data Scope" = "Обсяг спільних даних";
-"cloud_setup_needs_creds_desc" = "Спочатку заповніть ідентифікатор клієнта в розділі «Редагувати джерело», а потім поверніться, щоб авторизувати з’єднання.";
 "carplay_ok" = "Добре";
 "base_path" = "Базовий шлях";
 "build" = "Збірка";
@@ -941,6 +939,11 @@
 "reverb_enabled" = "Реверберація";
 "Scrape Current Song" = "Знайти метадані поточної пісні";
 "cloud_client_secret_optional" = "Секрет клієнта (необов’язково)";
+"cloud_manage_signed_in" = "Вхід виконано";
+"cloud_manage_signed_in_format" = "Вхід виконано: %@";
+"cloud_manage_signed_out" = "Вхід не виконано";
+"cloud_manage_credentials_footer" = "Змінивши ідентифікатор або секрет клієнта, спершу збережіть, а потім натисніть «Увійти знову», щоб вони застосувалися.";
+"cloud_setup_inline_desc" = "Цей диск входить через програму, яку ви самі реєструєте на його платформі для розробників. Створивши її, введіть нижче ідентифікатор клієнта.";
 "Wrapped" = "Загорнуто";
 "source_diag_scan_ready_warning" = "Джерело доступне, але перегляньте попередження перед скануванням.";
 "scrape_accuracy_notice" = "Автоматичні результати можуть бути неточними. Якщо вони не збігаються, скористайтеся ручним пошуком і порівняйте тривалість доріжок.";
@@ -2744,7 +2747,6 @@
 "lyrics_display_section" = "Відображення";
 "lyrics_editor_save_anyway" = "Усе одно зберегти";
 "relay_import_source" = "Поділитися джерелом";
-"cloud_oauth_config" = "Хмарна авторизація";
 "source_remove_managed_confirm_title" = "Видалити джерело та скопійовані файли?";
 "scrobble_lastfm_err_missing_creds" = "Спочатку заповніть ключ API і секрет API.";
 "theme_color_purple" = "Фіолетовий";
@@ -3629,7 +3631,6 @@
 "ext.tv.certificate.message" = "Не вдалося перевірити сертифікат HTTPS для %1$@. Продовжуйте, лише якщо це ваш сервер. Вас знову запитають, якщо сертифікат зміниться.";
 "music_video_badge" = "Музичне відео";
 "settings_push_to_tv_done" = "Надіслано";
-"cloud_oauth_hint" = "Зареєструйте додаток на платформі розробника хмарного постачальника, щоб отримати ідентифікатор клієнта. Після збереження ви будете перенаправлені до входу OAuth.";
 "radio_live_error_output" = "Неможливо налаштувати вихід звуку в реальному часі.";
 "ai_audio_upload_consent_detail" = "Аудіо завантажується лише після початку транскрипції. Назва, виконавець і альбом надсилаються як підказки для розпізнавання, а після завершення Primuse запитує видалення тимчасового файлу.";
 "home_todays_pick_title" = "Сьогоднішній вибір";
@@ -3818,7 +3819,6 @@
 "server_share_expiration" = "Термін дії закінчується";
 "Memory" = "Пам'ять";
 "source_unavailable" = "Джерело музики недоступне.";
-"drime_token_section" = "Drime API";
 "Cancel" = "Скасувати";
 "songs_column_format_sample_rate" = "Формат / частота дискретизації";
 "offline_cached" = "Кешовано";
@@ -4107,7 +4107,6 @@
 "song_sort_progress_cancelled" = "Сортування скасовано";
 "searching" = "Пошук...";
 "metadata_status_card_unreadable_format" = "Нечитабельний %d";
-"drime_token_edit_hint" = "Залиште поле порожнім, щоб зберегти існуючий маркер Drime, або введіть новий маркер, щоб замінити його.";
 "external_display_idle" = "Почніть відтворення на головному екрані";
 "yearly_month_10" = "жовтень";
 "Skip leading silence" = "Пропустити початкову тишу";
@@ -4196,7 +4195,6 @@
 "playlist_import_use_first_result" = "Використовуйте перший результат";
 "intent_playing_genre_format" = "Відтворення музики %@.";
 "next" = "Далі";
-"cloud_setup_step_connect" = "Ще раз натисніть «Підключити», щоб авторизуватися";
 "onboarding_mac_add_first_desc" = "Ви можете додати більше пізніше в Джерела.";
 "immersive_lyrics_motion_title" = "Анімація тексту";
 "cloud_failed_title" = "Помилка підключення";

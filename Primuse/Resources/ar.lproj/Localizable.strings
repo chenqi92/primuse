@@ -1086,6 +1086,11 @@
 "cloud_client_id_or_app_key" = "العميل ID / مفتاح التطبيق";
 "cloud_client_secret" = "سر العميل";
 "cloud_client_secret_optional" = "سر العميل (اختياري)";
+"cloud_manage_signed_in" = "تم تسجيل الدخول";
+"cloud_manage_signed_in_format" = "تم تسجيل الدخول باسم %@";
+"cloud_manage_signed_out" = "لم يتم تسجيل الدخول";
+"cloud_manage_credentials_footer" = "بعد تغيير معرّف العميل أو سر العميل، احفظ أولاً ثم اضغط على \"تسجيل الدخول مرة أخرى\" لاستخدامهما.";
+"cloud_setup_inline_desc" = "تسجّل هذه الخدمة الدخول عبر تطبيق تسجّله بنفسك في منصة المطورين الخاصة بها. بعد إنشائه، أدخل معرّف العميل أدناه.";
 "cloud_err_no_client_id" = "العميل ID لم يتم تكوينه";
 "cloud_err_token_save_failed" = "فشل في حفظ رمز التفويض";
 "cloud_failed_title" = "فشل الاتصال";
@@ -1104,8 +1109,6 @@
 "cloud_host_default" = "خدمة التفويض";
 "cloud_oauth_browser_subtitle" = "ترخيص متصفح النظام";
 "cloud_oauth_checking" = "التحقق من حالة الترخيص…";
-"cloud_oauth_config" = "مصادقة السحابة";
-"cloud_oauth_hint" = "قم بتسجيل تطبيق على منصة المطورين الخاصة بموفر السحابة للحصول على عميل ID. بعد الحفظ، سيتم إعادة توجيهك إلى OAuth تسجيل الدخول.";
 "cloud_pending_desc_format" = "Primuse يتقدم بطلب للوصول الرسمي إلى منصة %@ المفتوحة. بمجرد الموافقة، ستتمكن من تسجيل الدخول مباشرة - تابعنا باستمرار. إذا كان لديك بالفعل تطبيق مطور على هذا النظام الأساسي، فيمكنك إدخال بيانات الاعتماد أدناه لتجربته الآن.";
 "cloud_pending_unavailable_format" = "%@ غير متوفر بعد";
 "cloud_permission_account_access" = "لا يمكن للرمز المميز Drime الحالي الوصول إلى معلومات الحساب.";
@@ -1115,10 +1118,7 @@
 "cloud_retry_auth" = "إعادة محاولة التفويض";
 "cloud_scan_wifi_only" = "تحميل تفاصيل السحابة عبر Wi-Fi فقط";
 "cloud_scan_wifi_only_footer" = "تقوم عمليات المسح السحابية فقط بجلب أسماء الملفات مقدمًا. يتم تحميل تفاصيل المسار (الفنان، الألبوم، الغلاف، المدة) في الخلفية - حوالي 256 كيلو بايت لكل أغنية. مع تشغيل هذا، يتوقف التحميل مؤقتًا على الشبكة الخلوية ويستأنف عند إعادة الاتصال بـ Wi-Fi.";
-"cloud_setup_needs_creds_desc" = "أدخل رقم العميل ID ضمن \"تعديل المصدر\" أولاً، ثم ارجع لتخويل الاتصال.";
 "cloud_setup_needs_creds_title" = "مطلوب بيانات اعتماد المطور";
-"cloud_setup_step_back_to_app" = "ارجع إلى Primuse وعدل هذا المصدر وأدخل بيانات الاعتماد";
-"cloud_setup_step_connect" = "اضغط على \"اتصال\" مرة أخرى للتفويض";
 "cloud_setup_step_create_app" = "أنشئ تطبيقًا واحصل على العميل ID (وسر العميل)";
 "cloudkit_unavailable" = "iCloud المزامنة غير متوفرة في هذا الإصدار.";
 "compressor_attack" = "زمن بدء الضغط";
@@ -1264,10 +1264,8 @@
 "drime_connect_button" = "تواصل على Drime";
 "drime_connect_description" = "الصق رمز الوصول API الذي تم إنشاؤه في Drime الإعدادات → المطور. Primuse يتحقق من صحته قبل فتح محرك الأقراص الخاص بك.";
 "drime_connect_title" = "تواصل على Drime";
-"drime_token_edit_hint" = "اترك الحقل فارغًا للاحتفاظ بالرمز Drime الموجود، أو أدخل رمزًا جديدًا لاستبداله.";
 "drime_token_hint" = "قم بإنشاء رمز مميز في Drime الإعدادات → المطور، ثم الصقه هنا. يتم تخزين الرمز المميز بشكل آمن في Keychain.";
 "drime_token_permission_hint" = "دليل الأذونات: الكل يدعم التشغيل والكتابة والحذف؛ القراءة فقط تدعم التصفح والتشغيل؛ مقيد يتطلب الملفات: القراءة، بالإضافة إلى الملفات: الكتابة للملفات الجانبية والحذف.";
-"drime_token_section" = "Drime API";
 "dsd_mode_auto" = "آلي";
 "dsd_mode_dop" = "تفضل DoP";
 "dsd_mode_pcm" = "تحويل إلى PCM";

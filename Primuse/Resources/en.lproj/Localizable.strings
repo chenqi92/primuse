@@ -845,8 +845,6 @@
 "rescan" = "Rescan";
 
 // Cloud Drive
-"cloud_oauth_config" = "Cloud Auth";
-"cloud_oauth_hint" = "Register an app on the cloud provider's developer platform to get a Client ID. After saving, you'll be redirected to OAuth login.";
 
 // MARK: - Player More Features
 "add_to_playlist" = "Add to Playlist";
@@ -2326,10 +2324,7 @@
 "cloud_oauth_browser_subtitle" = "System browser authorization";
 "cloud_oauth_checking" = "Checking authorization status…";
 "cloud_setup_needs_creds_title" = "Developer credentials required";
-"cloud_setup_needs_creds_desc" = "Fill in the Client ID under “Edit Source” first, then come back to authorize the connection.";
 "cloud_setup_step_create_app" = "Create an app and obtain the Client ID (and Client Secret)";
-"cloud_setup_step_back_to_app" = "Return to Primuse, edit this source, and enter the credentials";
-"cloud_setup_step_connect" = "Tap “Connect” again to authorize";
 "cloud_pending_unavailable_format" = "%@ not yet available";
 "cloud_pending_desc_format" = "Primuse is applying for official access to the %@ open platform. Once approved you'll be able to sign in directly — stay tuned. If you already have a developer app on that platform, you can enter the credentials below to try it now.";
 "cloud_guide_baidu" = "Go to pan.baidu.com/union to register a developer app";
@@ -2626,11 +2621,9 @@
 "cloud_permission_file_write" = "The current Drime token is read-only or cannot write and delete files.";
 "source_diag_advice_permission_title" = "Insufficient Permissions";
 "source_diag_advice_permission_suggestion" = "Update the token in Drime Settings → Developer and reconnect. Browsing and playback require Files: Read; sidecar writes and deletion require Files: Write.";
-"drime_token_section" = "Drime API";
 "drime_access_token" = "API access token";
 "drime_token_hint" = "Create a token in Drime Settings → Developer, then paste it here. The token is stored securely in Keychain.";
 "drime_token_permission_hint" = "Permission guide: All supports playback, writes, and deletion; Read Only supports browsing and playback; Restricted requires Files: Read, plus Files: Write for sidecars and deletion.";
-"drime_token_edit_hint" = "Leave blank to keep the existing Drime token, or enter a new token to replace it.";
 "drime_auth_subtitle" = "Connect with a Drime API access token";
 "drime_connect_title" = "Connect to Drime";
 "drime_connect_description" = "Paste the API access token created in Drime Settings → Developer. Primuse validates it before opening your drive.";
@@ -4259,6 +4252,11 @@
 "cloud_client_id_or_app_key" = "Client ID / App Key";
 "cloud_client_secret" = "Client Secret";
 "cloud_client_secret_optional" = "Client Secret (optional)";
+"cloud_manage_signed_in" = "Signed in";
+"cloud_manage_signed_in_format" = "Signed in as %@";
+"cloud_manage_signed_out" = "Not signed in";
+"cloud_manage_credentials_footer" = "After changing the Client ID or secret, save first, then tap “Sign In Again” to use them.";
+"cloud_setup_inline_desc" = "This drive signs in through an app you register on its developer platform. Once you have one, enter its Client ID below.";
 "scrobble_user_token" = "User token";
 "scrobble_api_secret" = "API Secret";
 "unknown_error" = "Unknown error";

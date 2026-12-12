@@ -320,11 +320,15 @@ struct AddSourceView: View {
 
     var body: some View {
         Group {
-            #if os(iOS)
-            iOSBody
-            #else
-            macOSBody
-            #endif
+            if isEditing && CloudDriveSourceFlowPolicy.usesConnectionPage(for: sourceType) {
+                cloudManagePage
+            } else {
+                #if os(iOS)
+                iOSBody
+                #else
+                macOSBody
+                #endif
+            }
         }
         // 自适应连接的表单里已经没有 SSL 开关了 —— 协议跟着地址走。这两条
         // 跟随规则只服务于老的单地址表单;留着会在写回探测结果时把刚定下来的
@@ -377,7 +381,11 @@ struct AddSourceView: View {
                 validatedCredentialSource = updated
             }
         }
-        .sheet(isPresented: $showCloudReauthorization) { if let s = editingSource { CloudDriveConnectionView.reauthorizationSheet(for: s) } }
+        // 重新登录那一页也能填自己的客户端 ID（存进源和钥匙串）；回来以后按存下的改回输入框，
+        // 不然再点「保存」会拿旧的客户端 ID 把刚存的盖掉。
+        .sheet(isPresented: $showCloudReauthorization, onDismiss: {
+            if let id = editingSource?.id, let saved = AppServices.shared.sourcesStore.source(id: id) { username = saved.username ?? "" }
+        }) { if let s = editingSource { CloudDriveConnectionView.reauthorizationSheet(for: s) } }
         .alert(
             mediaServerCreationTransaction.failure?.title ?? String(localized: "connection_failed"),
             isPresented: Binding(
@@ -482,10 +490,6 @@ struct AddSourceView: View {
         port.wrappedValue = String(newDefault)
     }
 
-    private var hasUnsavedCustomOAuthCredentials: Bool {
-        CloudAppCredentialsEditPolicy.hasUnsavedChanges(savedClientID: editingSource?.username, enteredClientID: username, enteredClientSecret: password)
-    }
-
     private var connectionHostLabel: LocalizedStringKey {
         if sourceType == .synology {
             switch synologyConnectionMode {
@@ -525,6 +529,21 @@ struct AddSourceView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+    }
+
+    /// 网盘的编辑页换成和连接页一个外壳的管理页；状态、弹框、草稿和 `saveSource()` 仍是这个视图的。
+    private var cloudManagePage: some View {
+        CloudDriveManagePage(
+            source: editingSource ?? MusicSource(name: name, type: sourceType),
+            name: $name, clientID: $username, clientSecret: $password, syncsViaICloud: $syncsViaICloud,
+            contentType: contentType, showsContentType: showsContentTypeSection, showsICloudSync: showsICloudSyncToggle,
+            isReauthorizing: showCloudReauthorization,
+            onSignInAgain: { showCloudReauthorization = true },
+            onCancel: { cancelAndDismiss() },
+            onSave: { submit() }
+        )
+        .onAppear { initializeFields() }
+        .task { await loadServerLibrariesIfNeeded() }
     }
 
     #if os(iOS)
@@ -899,44 +918,8 @@ struct AddSourceView: View {
                         .frame(maxWidth: 280)
                 }
             }
-        case .drime:
-            macSection("drime_token_section") {
-                macCustomRow("drime_access_token") {
-                    RevealableSecureField(title: "drime_access_token", text: $password)
-                        .focused($focusedField, equals: .password)
-                        .frame(maxWidth: 280)
-                }
-                macInfoRow(isEditing ? "drime_token_edit_hint" : "drime_token_hint")
-                macInfoRow("drime_token_permission_hint")
-            }
-        case .baiduPan, .aliyunDrive, .googleDrive, .oneDrive, .dropbox, .pan115, .pan123, .guangya,
-             .pcloud:
-            if sourceType != .pan115 && !BuiltInCloudCredentials.hasBuiltIn(for: sourceType) {
-                macSection("cloud_oauth_config") {
-                    macTextRow("cloud_client_id_or_app_key", text: $username, focus: .username)
-                    macCustomRow("cloud_client_secret") {
-                        RevealableSecureField(title: "cloud_client_secret_optional", text: $password)
-                            .focused($focusedField, equals: .password).frame(maxWidth: 280)
-                    }
-                    macInfoRow("cloud_oauth_hint")
-                    if isEditing {
-                        macCustomRow("audio_station_sign_in") {
-                            Button { showCloudReauthorization = true } label: {
-                                Label("audio_station_sign_in", systemImage: "person.badge.key")
-                            }.buttonStyle(.bordered).disabled(hasUnsavedCustomOAuthCredentials)
-                        }
-                    }
-                }
-            } else if isEditing {
-                macSection("cloud_oauth_config") {
-                    macCustomRow("audio_station_sign_in") {
-                        Button { showCloudReauthorization = true } label: {
-                            Label("audio_station_sign_in", systemImage: "person.badge.key")
-                        }.buttonStyle(.bordered)
-                    }
-                }
-            }
         default:
+            // 网盘（含 Drime）新建直接进连接页、编辑用管理页（`CloudDriveManagePage`），不经这张表单。
             EmptyView()
         }
     }
@@ -1556,42 +1539,7 @@ struct AddSourceView: View {
                     .foregroundStyle(.secondary)
                 if isResolvingInfiniCloud { ProgressView() }
             }
-        case .drime:
-            Section("drime_token_section") {
-                RevealableSecureField(title: "drime_access_token", text: $password)
-                    .focused($focusedField, equals: .password)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                Label(isEditing ? "drime_token_edit_hint" : "drime_token_hint", systemImage: "key.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Label("drime_token_permission_hint", systemImage: "lock.shield.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        case .baiduPan, .aliyunDrive, .googleDrive, .oneDrive, .dropbox, .pan115, .pan123, .guangya,
-             .pcloud:
-            if sourceType != .pan115 && !BuiltInCloudCredentials.hasBuiltIn(for: sourceType) {
-                Section("cloud_oauth_config") {
-                    TextField("cloud_client_id_or_app_key", text: $username)
-                        .focused($focusedField, equals: .username).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    RevealableSecureField(title: "cloud_client_secret_optional", text: $password)
-                        .focused($focusedField, equals: .password)
-                    Label("cloud_oauth_hint", systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
-                    if isEditing {
-                        Button { showCloudReauthorization = true } label: {
-                            Label("audio_station_sign_in", systemImage: "person.badge.key")
-                        }.disabled(hasUnsavedCustomOAuthCredentials)
-                    }
-                }
-            } else if isEditing {
-                Section {
-                    Button { showCloudReauthorization = true } label: {
-                        Label("audio_station_sign_in", systemImage: "person.badge.key")
-                    }
-                }
-            }
-        default: EmptyView()
+        default: EmptyView()  // 网盘不经这张表单，见 macTypeSpecificSections 同一处
         }
     }
 
@@ -2869,7 +2817,7 @@ enum ServerLibrariesLoadState: Equatable {
 
 /// 编辑页「高级」里的「通过 iCloud 同步」。说明收在圈问号里;iCloud 设置里「音乐源」同步
 /// 整体关着时照样能改,下面一行说明它要等那边打开才起作用。
-private struct SourceICloudSyncToggle: View {
+struct SourceICloudSyncToggle: View {
     @Binding var isOn: Bool
 
     var body: some View {
@@ -2888,7 +2836,7 @@ private struct SourceICloudSyncToggle: View {
 
 #if os(macOS)
 /// Mac 编辑页的同一行,照 `macToggleRow` 的样子,标题旁挂圈问号。
-private struct MacSourceICloudSyncRow: View {
+struct MacSourceICloudSyncRow: View {
     @Binding var isOn: Bool
 
     var body: some View {

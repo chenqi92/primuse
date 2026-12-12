@@ -1125,8 +1125,6 @@
 "discovered_devices" = "見つかったデバイス";
 "discovering_devices" = "ローカルネットワークをスキャン中...";
 "rescan" = "再スキャン";
-"cloud_oauth_config" = "クラウド認証";
-"cloud_oauth_hint" = "クラウドプロバイダのデベロッパープラットフォームでアプリを登録し、Client ID を取得してください。保存後、OAuth ログインにリダイレクトされます。";
 "add_to_queue" = "再生キューに追加";
 "playlists_title" = "プレイリスト";
 "sleep_timer" = "スリープタイマー";
@@ -2488,10 +2486,7 @@
 "cloud_oauth_browser_subtitle" = "システムブラウザで認証";
 "cloud_oauth_checking" = "認証状態を確認中…";
 "cloud_setup_needs_creds_title" = "デベロッパー認証情報が必要です";
-"cloud_setup_needs_creds_desc" = "まず「ソースを編集」で Client ID を入力してから、戻って接続を認証してください。";
 "cloud_setup_step_create_app" = "アプリを作成して Client ID（と Client Secret）を取得";
-"cloud_setup_step_back_to_app" = "Primuse に戻り、このソースを編集して認証情報を入力";
-"cloud_setup_step_connect" = "もう一度「接続」をタップして認証";
 "cloud_pending_unavailable_format" = "%@ はまだ利用できません";
 "cloud_pending_desc_format" = "Primuse は %@ オープンプラットフォームへの公式アクセスを申請中です。承認されれば直接ログインできるようになります。お楽しみに。すでにそのプラットフォームのデベロッパーアプリをお持ちの場合は、下記の認証情報を入力して今すぐお試しいただけます。";
 "cloud_guide_baidu" = "pan.baidu.com/union でデベロッパーアプリを登録";
@@ -2809,11 +2804,9 @@
 "cloud_permission_file_write" = "現在の Drime トークンは読み取り専用か、ファイルの書き込みと削除が許可されていません。";
 "source_diag_advice_permission_title" = "権限が不足しています";
 "source_diag_advice_permission_suggestion" = "Drime の設定 → Developer でトークンを更新して再接続してください。閲覧と再生には Files: Read、サイドカーの書き込みと削除には Files: Write が必要です。";
-"drime_token_section" = "Drime API";
 "drime_access_token" = "API アクセストークン";
 "drime_token_hint" = "Drime の設定 → Developer でトークンを作成し、ここに貼り付けてください。トークンはキーチェーンに安全に保存されます。";
 "drime_token_permission_hint" = "権限の目安：All は再生、書き込み、削除に対応します。Read Only は閲覧と再生に対応します。Restricted では Files: Read が必要で、サイドカーの書き込みと削除には Files: Write も必要です。";
-"drime_token_edit_hint" = "既存の Drime トークンを保持するには空欄のままにし、置き換える場合は新しいトークンを入力してください。";
 "drime_auth_subtitle" = "Drime API アクセストークンで接続";
 "drime_connect_title" = "Drime に接続";
 "drime_connect_description" = "Drime の設定 → Developer で作成した API アクセストークンを貼り付けてください。Primuse はドライブを開く前に検証します。";
@@ -4483,6 +4476,11 @@
 "cloud_client_id_or_app_key" = "クライアント ID / App キー";
 "cloud_client_secret" = "クライアントシークレット";
 "cloud_client_secret_optional" = "クライアントシークレット（任意）";
+"cloud_manage_signed_in" = "ログイン済み";
+"cloud_manage_signed_in_format" = "%@ でログイン済み";
+"cloud_manage_signed_out" = "ログインしていません";
+"cloud_manage_credentials_footer" = "クライアント ID やシークレットを変えたら、先に保存してから「再ログイン」をタップすると使われます。";
+"cloud_setup_inline_desc" = "このドライブは、デベロッパープラットフォームで自分で登録したアプリで認証します。登録したら、下にクライアント ID を入力してください。";
 "scrobble_user_token" = "ユーザートークン";
 "scrobble_api_secret" = "API シークレット";
 "unknown_error" = "不明なエラー";

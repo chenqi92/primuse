@@ -3,6 +3,9 @@ import Foundation
 /// Controls when a newly configured source is allowed to become durable.
 /// Credential-backed filesystem endpoints must be exercised by the directory
 /// browser before an empty or unauthenticated source can enter the library.
+/// Cloud drives start straight at their sign-in page and are kept the same
+/// way: cancelling, a failed sign-in or leaving before choosing folders (or,
+/// for Google Drive, files) leaves no source behind.
 public enum SourceCreationPersistencePolicy {
     public enum CancellationDisposition: Equatable, Sendable {
         case discardUncommittedDraft
@@ -13,6 +16,7 @@ public enum SourceCreationPersistencePolicy {
         for sourceType: MusicSourceType
     ) -> Bool {
         sourceType == .smb || sourceType == .webdav || sourceType == .infiniCloud || sourceType == .openList
+            || sourceType.requiresOAuth
     }
 
     public static func canCommitDeferredCreation(

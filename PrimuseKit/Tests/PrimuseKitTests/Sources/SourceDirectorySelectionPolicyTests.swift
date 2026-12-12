@@ -40,6 +40,44 @@ struct SourceDirectorySelectionPolicyTests {
         ))
     }
 
+    @Test("A new cloud drive stays a draft until it is signed in and has folders")
+    func cloudDriveCreationWaitsForSignInAndFolders() {
+        for type in MusicSourceType.allCases where type.requiresOAuth {
+            #expect(SourceCreationPersistencePolicy.defersUntilValidatedDirectorySelection(for: type))
+            #expect(!SourceCreationPersistencePolicy.canCommitDeferredCreation(
+                for: type,
+                connectionValidated: false,
+                selectedDirectories: ["/Music"]
+            ), "\(type.rawValue)")
+            #expect(!SourceCreationPersistencePolicy.canCommitDeferredCreation(
+                for: type,
+                connectionValidated: true,
+                selectedDirectories: []
+            ), "\(type.rawValue)")
+            #expect(SourceCreationPersistencePolicy.canCommitDeferredCreation(
+                for: type,
+                connectionValidated: true,
+                selectedDirectories: ["/Music"]
+            ), "\(type.rawValue)")
+        }
+        #expect(SourceCreationPersistencePolicy.canCommitDeferredCreation(
+            for: .googleDrive,
+            connectionValidated: true,
+            selectedDirectories: [GoogleDrivePickerPolicy.authorizedFilesRootPath]
+        ))
+        #expect(SourceCreationPersistencePolicy.cancellationDisposition(
+            wasPersistedBeforeFlow: false,
+            wasCommittedDuringFlow: false
+        ) == .discardUncommittedDraft)
+    }
+
+    @Test("Server libraries and Apple sources are still saved straight away")
+    func nonDirectoryCreationIsNotDeferred() {
+        for type: MusicSourceType in [.jellyfin, .navidrome, .plex, .audiobookshelf, .appleMusic, .local, .synologyAudioStation] {
+            #expect(!SourceCreationPersistencePolicy.defersUntilValidatedDirectorySelection(for: type), "\(type.rawValue)")
+        }
+    }
+
     @Test("Cancelling the WebDAV HTTP risk prompt discards the new draft")
     func webDAVRiskPromptCancellationDiscardsDraft() {
         #expect(!SourceCreationPersistencePolicy.canCommitDeferredCreation(
