@@ -118,14 +118,13 @@ extension GroupingMaintenance {
                 && Self.directory(of: row, source: source) != nil
         }
 
+        if merges {
+            try regroupWholeTitles(titleUnits, sources: sources)
+            return
+        }
+
         var rows: [LibraryCatalogSongCodec.GroupingFields] = []
         var seen = Set<Int64>()
-        for titleHash in titleUnits {
-            for row in try fetchGroupingRows(where: "s.titleHash = ?", arguments: [titleHash])
-            where seen.insert(row.rowid).inserted {
-                rows.append(row)
-            }
-        }
         for unit in sourceTitleUnits {
             for row in try fetchGroupingRows(where: "s.titleHash = ? AND s.sourceKey = ?", arguments: [unit.titleHash, unit.sourceKey])
             where seen.insert(row.rowid).inserted {
@@ -172,8 +171,28 @@ extension GroupingMaintenance {
                 rows.append(row)
             }
         }
-        guard !rows.isEmpty else { return }
+        try applyAlbumIdentities(to: rows, sources: sources)
+    }
 
+    /// 打开了跨文件夹、跨源的合并时,一个标题的推断要看全库同名的所有行。推断不跨标题(各范围都在同一个裁过空白的
+    /// 专辑名之内,`titleHash` 正是它的散列),所以按整个标题分批:攒到一批的行数就推断、回写,内存里只留这一批。
+    /// 以前把这一次写入涉及的所有标题的行一次读进来,大曲库上一批几百首的写入要读、解码上万行同名歌。
+    mutating func regroupWholeTitles(_ titleHashes: Set<Int64>, sources: [Int64: SourceInfo]) throws {
+        var batch: [LibraryCatalogSongCodec.GroupingFields] = []
+        for titleHash in titleHashes.sorted() {
+            batch.append(contentsOf: try fetchGroupingRows(where: "s.titleHash = ?", arguments: [titleHash]))
+            guard batch.count >= Self.wholeTitleBatchRows else { continue }
+            try applyAlbumIdentities(to: batch, sources: sources)
+            batch.removeAll(keepingCapacity: true)
+        }
+        try applyAlbumIdentities(to: batch, sources: sources)
+    }
+
+    /// 一批整范围的行(各范围的行都齐)推断专辑身份,改了的回写 `effectiveAlbumRef`,新旧专辑都记脏。
+    mutating func applyAlbumIdentities(
+        to rows: [LibraryCatalogSongCodec.GroupingFields], sources: [Int64: SourceInfo]
+    ) throws {
+        guard !rows.isEmpty else { return }
         let folderPaths = try resolveFolderPaths(for: rows)
         let assignments = Self.albumIdentities(for: rows, sources: sources, folderPaths: folderPaths, configuration: configuration)
         let update = try db.cachedStatement(sql: "UPDATE song SET effectiveAlbumRef = ? WHERE rowid = ?")
@@ -187,6 +206,9 @@ extension GroupingMaintenance {
             if let old = row.effectiveAlbumRef { dirty.albums.insert(old) }
         }
     }
+
+    /// 合并模式下一批推断的行数:到这么多就先落地(单个标题再大也整个放进一批,推断不能拆开一个标题)。
+    static let wholeTitleBatchRows = LibraryScale.importBatchSize
 
     /// 专辑目录与它底下的分碟子文件夹(`CD1`、`Disc 2`)在文件夹表里的全部键。
     func scopeFolderKeys(for key: Int64, sourceKey: Int64, sourceID: String?) throws -> [Int64] {

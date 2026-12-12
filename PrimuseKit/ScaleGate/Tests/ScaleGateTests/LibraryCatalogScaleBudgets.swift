@@ -9,7 +9,11 @@ enum LibraryCatalogScaleBudgets {
     /// 预算标定所用的规模。
     static let referenceSongCount = 500_000
     /// 数据库文件每首歌的字节数上限(含全部索引与分组表)。
-    static let databaseBytesPerSong = 900
+    /// 900 → 930(2026-12-12,用户决定):12 月加的三条索引把它从 884 推到 914 B/首(10 万首实测),各有用处:
+    /// `song_source_flags` 约 12 B(启动时按源数歌走覆盖索引,大曲库启动不再卡几秒)、`song_kind_rowid` 约 14 B
+    /// (按类别、按行号分批遍历不再落盘写临时排序树)、`album_titleKey` 约 1 B(有声书列表、按专辑名查找)。
+    /// 再加索引要另写理由。
+    static let databaseBytesPerSong = 930
     /// 从合成 `library-songs.sqlite` 迁移(导入 + 建索引 + 分组整库重建)的总时长,50 万首。
     /// 艺人、专辑、文件名三条本地化排序索引不算在内:它们在迁移后由 `buildPendingSortIndexes`
     /// 在后台补建(规模测试另记 `build.backgroundSortIndexes`)。

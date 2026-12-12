@@ -342,6 +342,19 @@ struct SongWriteContext {
     static let writeColumns = ["sourceKey"] + LibraryCatalogSongCodec.StoredValues.columnNames
         + LibraryCatalogDerivedFields.columnNames
 
+    /// `writeColumns` 里推断专辑艺人要读的列(`LibraryCatalogSongCodec.groupingColumns` 去掉行号和推断结果
+    /// `effectiveAlbumRef`):推断只看这几列(专辑版本、服务器专辑都在 `extra` 里)加上源的设置与文件夹路径。
+    static let groupingInputIndices: [Int] = {
+        let names = Set(groupingInputColumnNames)
+        return writeColumns.indices.filter { names.contains(writeColumns[$0]) }
+    }()
+
+    static let groupingInputColumnNames: [String] = LibraryCatalogSongCodec.groupingColumns
+        .split(separator: ",")
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .map { $0.hasPrefix("s.") ? String($0.dropFirst(2)) : $0 }
+        .filter { $0 != "rowid" && $0 != "effectiveAlbumRef" }
+
     static let insertSQL: String = {
         let columns = ["id", "orderKey"] + writeColumns
         return """
@@ -483,8 +496,6 @@ struct SongWriteContext {
             return .unchanged
         }
         let rowid: Int64 = existing[LibraryCatalogSongCodec.Column.rowid]
-        try grouping.noteExisting(rowid: rowid)
-        try grouping.removeDerivedRows(rowid: rowid)
         var derived = row.derived
         if previous.sourceID == row.song.sourceID, previous.filePath == row.song.filePath,
            let override: String = existing[Self.existingDerivedColumn + 1] {
@@ -506,6 +517,11 @@ struct SongWriteContext {
         for offset in 0..<LibraryCatalogDerivedFields.columnNames.count {
             oldValues.append(CatalogValue(existing[Self.existingDerivedColumn + offset] as DatabaseValue))
         }
+        // 推断专辑艺人读的列一列都没变(只改了歌名、播放次数、歌词这类):这一行所在范围的推断结果不会变,
+        // 新旧范围都不必重推。合并同名合作专辑时一个范围是全库同名的歌,大曲库上一批改动要重读上万行。
+        let regroups = force || Self.groupingInputIndices.contains { newValues[$0] != oldValues[$0] }
+        try grouping.noteExisting(rowid: rowid, seedsScope: regroups)
+        try grouping.removeDerivedRows(rowid: rowid)
         var assignments: [String] = []
         var values: [CatalogValue] = []
         for index in newValues.indices where newValues[index] != oldValues[index] {
@@ -522,7 +538,9 @@ struct SongWriteContext {
             try CatalogStatement.execute(statement, in: db)
         }
         try recordChange(.updated, rowid: rowid, id: row.song.id)
-        try writeGrouping(rowid: rowid, row: row, derived: derived, folderKey: folderKey, source: source, grouping: &grouping)
+        try writeGrouping(
+            rowid: rowid, row: row, derived: derived, folderKey: folderKey, source: source, grouping: &grouping, seedsScope: regroups
+        )
         return .updated(rowid)
     }
 
@@ -575,7 +593,8 @@ struct SongWriteContext {
         derived: LibraryCatalogDerivedFields,
         folderKey: Int64,
         source: SourceEntry,
-        grouping: inout GroupingMaintenance
+        grouping: inout GroupingMaintenance,
+        seedsScope: Bool = true
     ) throws {
         try grouping.writeRow(
             rowid: rowid,
@@ -588,7 +607,8 @@ struct SongWriteContext {
             ),
             titleHash: derived.titleHash,
             mayBeInServerAlbum: row.song.serverCatalogAlbum != nil,
-            values: row.grouping
+            values: row.grouping,
+            seedsScope: seedsScope
         )
     }
 

@@ -521,7 +521,8 @@ struct GroupingMaintenance {
     // MARK: - Before a row changes
 
     /// 记下这一行改动前所在的范围与要撤销的计数(旧标题范围、旧专辑、旧艺人、旧文件夹、旧书)。
-    mutating func noteExisting(rowid: Int64) throws {
+    /// `seedsScope`:推断专辑艺人读的列都没变时传 false(见 `SongWriteContext.upsert`),旧范围不必重推。
+    mutating func noteExisting(rowid: Int64, seedsScope: Bool = true) throws {
         guard let row = try Row.fetchOne(
             db.cachedStatement(sql: """
                 SELECT s.sourceKey, s.kind, s.folderKey, s.inferenceDirectory, s.titleHash, s.flags, s.effectiveAlbumRef,
@@ -535,7 +536,7 @@ struct GroupingMaintenance {
         let sourceKey: Int64 = row[0]
         let kind: Int = row[1]
         let folderKey: Int64? = row[2]
-        if let titleHash: Int64 = row[4] {
+        if seedsScope, let titleHash: Int64 = row[4] {
             let directory = GroupingDirectory(
                 usesFolderParents: (row[7] as Int) != 0, folderKey: folderKey, inferenceDirectory: row[3]
             )
@@ -598,7 +599,8 @@ struct GroupingMaintenance {
         directory: GroupingDirectory?,
         titleHash: Int64?,
         mayBeInServerAlbum: Bool,
-        values: RowValues
+        values: RowValues,
+        seedsScope: Bool = true
     ) throws {
         let insertArtist = try db.cachedStatement(sql: """
             INSERT INTO songArtist (songRowid, ordinal, artistRef, artwork) VALUES (?, ?, ?, ?)
@@ -660,7 +662,7 @@ struct GroupingMaintenance {
         guard tracksDirty else { return }
         dirty.folderDeltas[folderKey, default: 0] += 1
         dirty.sources.insert(sourceKey)
-        if let titleHash {
+        if seedsScope, let titleHash {
             seedScope(sourceKey: sourceKey, directory: directory, titleHash: titleHash, mayBeInServerAlbum: mayBeInServerAlbum)
         }
     }
