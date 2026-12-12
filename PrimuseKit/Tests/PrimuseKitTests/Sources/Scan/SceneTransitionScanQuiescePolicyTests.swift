@@ -169,6 +169,36 @@ struct ScanContinuedProcessingPolicyTests {
         ))
     }
 
+    @Test("A request still in flight keeps reporting for a bounded time")
+    func inFlightHeartbeatIsBounded() {
+        #expect(ScanContinuedProcessingPolicy.inFlightHeartbeatInterval < 20)
+        #expect(ScanContinuedProcessingPolicy.continuesInFlightHeartbeat(elapsed: 0))
+        #expect(ScanContinuedProcessingPolicy.continuesInFlightHeartbeat(elapsed: 100))
+        #expect(!ScanContinuedProcessingPolicy.continuesInFlightHeartbeat(
+            elapsed: ScanContinuedProcessingPolicy.maximumInFlightHeartbeat
+        ))
+        #expect(!ScanContinuedProcessingPolicy.continuesInFlightHeartbeat(elapsed: .infinity))
+    }
+
+    @Test("Liveness ticks move a known total but leave an unknown one indeterminate")
+    func reportedUnitsAddTicksOnlyToKnownTotals() {
+        let known = ScanContinuedProcessingPolicy.reportedUnits(
+            scannedCount: 30, totalCount: 40, auxiliaryCount: 2, livenessTicks: 3
+        )
+        #expect(known.completed == 35)
+        #expect(known.total == 45)
+        let unknown = ScanContinuedProcessingPolicy.reportedUnits(
+            scannedCount: 30, totalCount: 0, auxiliaryCount: 0, livenessTicks: 3
+        )
+        #expect(unknown.completed == 0)
+        #expect(unknown.total == 0)
+        let auxiliaryOnly = ScanContinuedProcessingPolicy.reportedUnits(
+            scannedCount: 30, totalCount: 0, auxiliaryCount: 2, livenessTicks: 3
+        )
+        #expect(auxiliaryOnly.completed == 2)
+        #expect(auxiliaryOnly.total == 2)
+    }
+
     @Test("An unknown total reports indeterminate progress")
     func unknownTotalStaysIndeterminate() {
         let units = ScanContinuedProcessingPolicy.progressUnits(scannedCount: 1234, totalCount: 0)

@@ -20,6 +20,9 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         ScanService.pagedCommitAcknowledgementPatienceForTesting = nil
         ScanService.pagedCommitReadBatchSizeForTesting = nil
         ScanService.pagedCommitCompareChunkForTesting = nil
+        ScanService.pagedPreviewLibrarySongCountForTesting = nil
+        ScanService.continuedProcessingHeartbeatIntervalForTesting = nil
+        ScanService.pagedPreviewPublishesForTesting = nil
         ConnectorScanner.dateAddedForNewRowsForTesting = nil
         try await super.tearDown()
     }
@@ -88,14 +91,14 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
 
     private func makeRig(
         _ label: String, items: [EnrichingPagedServerCatalogConnector.Entry], enriches: Bool, library: MusicLibrary,
-        server: MusicSource, reportsExpectedCount: Bool = true
+        server: MusicSource, reportsExpectedCount: Bool = true, capsPageWidth: Bool = false
     ) -> (scan: ScanService, store: SourcesStore, manager: SourceManager) {
         let root = directory.appendingPathComponent("\(label)-paged-\(UUID().uuidString.prefix(6))", isDirectory: true)
         let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
         store.add(server)
         let connector = EnrichingPagedServerCatalogConnector(
             sourceID: server.id, entries: items, pageWidth: 5, enriches: enriches,
-            reportsExpectedCount: reportsExpectedCount
+            reportsExpectedCount: reportsExpectedCount, capsPageWidth: capsPageWidth
         )
         let manager = SourceManager(sourcesProvider: { [server] }, connectorFactory: { _ in connector })
         let scan = ScanService(
@@ -152,9 +155,11 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         let nextItems: [EnrichingPagedServerCatalogConnector.Entry]
     }
 
-    private func makeScenario(_ name: String) async throws -> Scenario {
+    private func makeScenario(
+        _ name: String, initialCount: Int = 12, edit: ((inout [EnrichingPagedServerCatalogConnector.Entry]) -> Void)? = nil
+    ) async throws -> Scenario {
         let server = MusicSource(id: "\(name)-nav", name: "Navidrome", type: .navidrome, host: "https://nav.example.com", username: "u")
-        let initial: [EnrichingPagedServerCatalogConnector.Entry] = (0..<12).map {
+        let initial: [EnrichingPagedServerCatalogConnector.Entry] = (0..<initialCount).map {
             .init(itemID: "tr-\($0)", title: "Song \($0)", album: "Album \($0 / 4)", artist: "Artist \($0 / 6)")
         }
         let (fixtureLibrary, storage) = try makeLaunchedTwin(name, songs: Self.fixture(prefix: name))
@@ -166,6 +171,11 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         }
         await fixtureLibrary.waitForCatalogMirror()
         await fixtureLibrary.stopCatalogMirror()
+        if let edit {
+            var next = initial
+            edit(&next)
+            return Scenario(server: server, storage: storage, nextItems: next)
+        }
         var next = initial.filter { $0.itemID != "tr-3" && $0.itemID != "tr-4" }
         if let index = next.firstIndex(where: { $0.itemID == "tr-1" }) { next[index].title = "Song 1 Remastered" }
         next.append(.init(itemID: "tr-12", title: "Brand New 12", album: "Album 3", artist: "Artist 2"))
@@ -402,6 +412,141 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         XCTAssertNotNil(marker?.catalogRevision)
         XCTAssertEqual(marker?.itemCount, exactMultipleItems.count)
     }
+
+    // MARK: 大曲库上的分页预览攒着交
+
+    /// 四页都有变化的一轮:第 1、6、11 首改名,再加两首新歌(每页 5 首)。
+    private func makeFourChangedPagesScenario(_ name: String) async throws -> Scenario {
+        try await makeScenario(name, initialCount: 15) { next in
+            for id in ["tr-0", "tr-5", "tr-10"] {
+                if let index = next.firstIndex(where: { $0.itemID == id }) { next[index].title += " Live" }
+            }
+            next.append(.init(itemID: "tr-15", title: "Brand New 15", album: "Album 3", artist: "Artist 2"))
+            next.append(.init(itemID: "tr-16", title: "Brand New 16", album: "Album 3", artist: "Artist 2"))
+        }
+    }
+
+    func testLargeLibraryPreviewPagesLandTogetherWithTheSameResult() async throws {
+        let scenario = try await makeFourChangedPagesScenario("s2-preview")
+        let trio = try await launchTrio(scenario.storage, "s2-preview")
+        try await waitUntilSmallStateIsWritable(trio.released)
+        try await waitUntilSmallStateIsWritable(trio.neverLoaded)
+        let server = scenario.server
+
+        var published: [Set<String>] = []
+        ScanService.pagedPreviewPublishesForTesting = { published.append(Set($0)) }
+        let id = { (item: String) in "\(server.id)-\(item)" }
+        // 小曲库:每页一交,作对照。
+        let everyPageRig = makeRig(
+            "s2-preview-each", items: scenario.nextItems, enriches: true, library: trio.neverLoaded, server: server,
+            capsPageWidth: true
+        )
+        let everyPage = try await land(trio.neverLoaded) {
+            try await runScan(everyPageRig, server: server, library: trio.neverLoaded)
+        }
+        XCTAssertEqual(
+            published, [[id("tr-0")], [id("tr-5")], [id("tr-10")], [id("tr-15"), id("tr-16")]],
+            "a small library lands every page on its own"
+        )
+        // 按几十万首的曲库:第一页立刻交,之后的攒到走完再一起交。
+        published = []
+        ScanService.pagedPreviewLibrarySongCountForTesting = 500_000
+        let coalescedRig = makeRig(
+            "s2-preview-coalesced", items: scenario.nextItems, enriches: true, library: trio.released, server: server,
+            capsPageWidth: true
+        )
+        let coalesced = try await land(trio.released) {
+            try await runScan(coalescedRig, server: server, library: trio.released)
+        }
+        XCTAssertEqual(
+            published, [[id("tr-0")], [id("tr-5"), id("tr-10"), id("tr-15"), id("tr-16")]],
+            "the first page lands at once, pages two to four land together"
+        )
+        let expected = merged(everyPage)
+        let actual = merged(coalesced)
+        assertSameSongs(actual.upserts, expected.upserts, "coalesced preview upserts")
+        XCTAssertEqual(actual.deletes, expected.deletes, "coalesced preview deletes")
+        XCTAssertEqual(
+            coalescedRig.store.source(id: server.id)?.songCount, everyPageRig.store.source(id: server.id)?.songCount
+        )
+        XCTAssertNil(coalescedRig.scan.pagedPreviewBuffers[server.id], "nothing is left pending after the walk")
+    }
+
+    /// 按几十万首的曲库走 `makeFourChangedPagesScenario`,第四页(偏移 15)一直不回来,像翻到后面要等很久的服务器。
+    /// 返回时前三页都已暂存:第一页已经交了,第二、三页攒着。
+    private func startWalkHeldAtThePageThatDoesNotReturn(
+        _ name: String
+    ) async throws -> (scan: ScanService, library: MusicLibrary, server: MusicSource, connector: EnrichingPagedServerCatalogConnector) {
+        let scenario = try await makeFourChangedPagesScenario(name)
+        let trio = try await launchTrio(scenario.storage, name)
+        let library = trio.released
+        try await waitUntilSmallStateIsWritable(library)
+        let server = scenario.server
+        ScanService.pagedPreviewLibrarySongCountForTesting = 500_000
+        ScanService.continuedProcessingHeartbeatIntervalForTesting = .milliseconds(20)
+        let root = directory.appendingPathComponent("\(name)-rig", isDirectory: true)
+        let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
+        store.add(server)
+        let connector = EnrichingPagedServerCatalogConnector(
+            sourceID: server.id, entries: scenario.nextItems, pageWidth: 5, enriches: true, capsPageWidth: true,
+            blockAtOffset: 15
+        )
+        let manager = SourceManager(sourcesProvider: { [server] }, connectorFactory: { _ in connector })
+        let scan = ScanService(
+            fileManager: ScanStateRootFileManager(root: root),
+            connectorProvider: { _ in connector },
+            diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) }
+        )
+        XCTAssertTrue(scan.scanSource(
+            server, mode: .deep, sourceManager: manager, library: library, sourceStore: store,
+            requestsContinuedProcessing: false
+        ))
+        let deadline = ContinuousClock.now + .seconds(30)
+        while await connector.blockedRequests == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let blockedRequests = await connector.blockedRequests
+        XCTAssertEqual(blockedRequests, 1, "the walk reached the page that does not come back")
+        XCTAssertNotNil(scan.pagedPreviewBuffers[server.id], "pages two and three are held")
+        return (scan, library, server, connector)
+    }
+
+    private func assertHeldPagesLanded(_ landed: Set<String>, server: MusicSource, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(
+            landed, ["\(server.id)-tr-5", "\(server.id)-tr-10"], "held pages two and three land, the first had already landed",
+            file: file, line: line
+        )
+    }
+
+    func testStoppingAWalkLandsTheHeldPreviewAndAWaitingPageKeepsTheSystemTaskAlive() async throws {
+        #if os(iOS)
+        let continuation = RecordingContinuation()
+        #endif
+        let walk = try await startWalkHeldAtThePageThatDoesNotReturn("s2-preview-stop")
+        #if os(iOS)
+        walk.scan.continuedScanSessions[walk.server.id] = continuation
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertGreaterThan(continuation.inFlightCalls, 1, "the system task hears from a page still in flight")
+        #endif
+        var landed = Set<String>()
+        ScanService.pagedPreviewPublishesForTesting = { landed.formUnion($0) }
+        walk.scan.cancelScan(for: walk.server.id, automaticallyResumes: false)
+        await walk.scan.waitForActiveScansToComplete()
+        assertHeldPagesLanded(landed, server: walk.server)
+        XCTAssertNil(walk.scan.pagedPreviewBuffers[walk.server.id])
+    }
+
+    func testLeavingTheForegroundLandsTheHeldPreviewWhileTheWalkGoesOn() async throws {
+        let walk = try await startWalkHeldAtThePageThatDoesNotReturn("s2-preview-bg")
+        var landed = Set<String>()
+        ScanService.pagedPreviewPublishesForTesting = { landed.formUnion($0) }
+        walk.scan.sceneTransitionPhaseChanged(.background)
+        walk.scan.sceneTransitionPhaseChanged(.active)
+        assertHeldPagesLanded(landed, server: walk.server)
+        XCTAssertTrue(walk.scan.hasActiveScans, "the walk itself keeps going")
+        walk.scan.cancelScan(for: walk.server.id, automaticallyResumes: false)
+        await walk.scan.waitForActiveScansToComplete()
+    }
 }
 
 #if os(iOS)
@@ -410,10 +555,12 @@ private final class RecordingContinuation: ScanBackgroundContinuation {
     let identifier = UUID()
     var isGranted = true
     var activityCalls = 0
+    var inFlightCalls = 0
     var auxiliaryCounts: [Int] = []
     func update(scannedCount: Int, totalCount: Int) {}
     func updateAuxiliaryProgress(_ count: Int) { auxiliaryCounts.append(count) }
     func noteActivity() { activityCalls += 1 }
+    func noteInFlightWork() { inFlightCalls += 1 }
     func finish(scanCompleted: Bool) { isGranted = false }
 }
 #endif
@@ -439,13 +586,23 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
     private let pageWidth: Int
     private let enriches: Bool
     private let reportsExpectedCount: Bool
+    /// 这个偏移的页一直不回来(直到请求被取消)。
+    private let blockAtOffset: Int?
+    /// 服务器自己按 `pageWidth` 截页(要 500 首也只给这么多),一轮走查就有好几页。
+    private let capsPageWidth: Bool
+    private(set) var blockedRequests = 0
 
-    init(sourceID: String, entries: [Entry], pageWidth: Int, enriches: Bool, reportsExpectedCount: Bool = true) {
+    init(
+        sourceID: String, entries: [Entry], pageWidth: Int, enriches: Bool, reportsExpectedCount: Bool = true,
+        capsPageWidth: Bool = false, blockAtOffset: Int? = nil
+    ) {
         self.sourceID = sourceID
         self.entries = entries
         self.pageWidth = pageWidth
         self.enriches = enriches
         self.reportsExpectedCount = reportsExpectedCount
+        self.blockAtOffset = blockAtOffset
+        self.capsPageWidth = capsPageWidth
     }
 
     func connect() async throws {}
@@ -466,10 +623,15 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
     }
 
     func songCatalogPage(from path: String, offset: Int, pageSize: Int) async throws -> PagedSongCatalogPage {
+        if offset == blockAtOffset {
+            blockedRequests += 1
+            try await Task.sleep(for: .seconds(120))
+        }
         guard offset < entries.count else {
             return PagedSongCatalogPage(songs: [], itemIDs: [], nextOffset: nil)
         }
-        let slice = Array(entries[offset..<min(offset + pageSize, entries.count)])
+        let width = capsPageWidth ? min(pageSize, pageWidth) : pageSize
+        let slice = Array(entries[offset..<min(offset + width, entries.count)])
         let scanned = slice.map { entry -> ConnectorScannedSong in
             var song = Song(
                 id: "\(sourceID)-\(entry.itemID)", title: entry.title, albumTitle: entry.album,
@@ -482,7 +644,7 @@ actor EnrichingPagedServerCatalogConnector: ResumablePagedSongCatalogConnector, 
         }
         let hasMore = reportsExpectedCount
             ? (offset + slice.count < entries.count)
-            : (slice.count == pageSize)
+            : (slice.count == width)
         let nextOffset = hasMore ? offset + slice.count : nil
         return PagedSongCatalogPage(songs: scanned, itemIDs: slice.map(\.itemID), nextOffset: nextOffset)
     }

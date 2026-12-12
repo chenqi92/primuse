@@ -161,6 +161,30 @@ public enum ScanContinuedProcessingPolicy {
         return (Int64(min(max(0, scannedCount), totalCount)), Int64(totalCount))
     }
 
+    /// 一步要等服务器的活(取一页目录、读起步索引、列整库专辑)还没回来时,隔这么久给系统任务记一格「还在干活」。
+    /// 系统约 30 秒看不到进度就把任务判成停滞收回,扫描自己的看门狗是 20 秒;几十万首的服务器翻到后面一页要等几十秒。
+    public static let inFlightHeartbeatInterval: TimeInterval = 8
+    /// 同一步最多这样记多久:比一次请求的超时长一点。服务器一直不答,这一步超时报错,任务照常停下。
+    public static let maximumInFlightHeartbeat: TimeInterval = 120
+
+    /// 这一步已经等了 `elapsed` 秒,还要不要再记一格。
+    public static func continuesInFlightHeartbeat(elapsed: TimeInterval) -> Bool {
+        elapsed.isFinite && elapsed < maximumInFlightHeartbeat
+    }
+
+    /// 交给系统任务的完成量与总量:歌曲进度,加上补充步骤(专辑资料分页、收尾)的格数;总数已知时再加上「还在干活」的格数。
+    /// 总数未知时不加后者,免得一直在等服务器的扫描把不确定的进度显示成满格。
+    public static func reportedUnits(
+        scannedCount: Int,
+        totalCount: Int,
+        auxiliaryCount: Int,
+        livenessTicks: Int
+    ) -> (completed: Int64, total: Int64) {
+        let units = progressUnits(scannedCount: scannedCount, totalCount: totalCount)
+        let extra = Int64(max(0, auxiliaryCount)) + (units.total > 0 ? Int64(max(0, livenessTicks)) : 0)
+        return (units.completed + extra, units.total + extra)
+    }
+
     /// 卡片副标题。总数未知时只报已扫描的数量。
     public static func progressSubtitle(
         sourceName: String,

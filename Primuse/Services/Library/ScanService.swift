@@ -226,6 +226,8 @@ protocol ScanBackgroundContinuation: AnyObject {
     func updateAuxiliaryProgress(_ count: Int)
     /// 又走完了一个文件夹（里面不一定有新歌）：扫描确实在往前走。
     func noteActivity()
+    /// 要等服务器的那一步还在跑（`withContinuedProcessingHeartbeat`）：给系统记一格「还在干活」。
+    func noteInFlightWork()
     func finish(scanCompleted: Bool)
 }
 
@@ -240,6 +242,7 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
     private var scannedCount: Int
     private var totalCount: Int
     private var auxiliaryCount = 0
+    private var livenessTicks = 0
     private var lastProgressPublishedAt = Date.distantPast
     private var progressWatchdog: Task<Void, Never>?
     private let progressTimeout: Duration
@@ -329,20 +332,25 @@ private final class ScanContinuedProcessingSession: ScanBackgroundContinuation {
 
     func noteActivity() { if !finished, task != nil { restartProgressWatchdog() } }
 
+    func noteInFlightWork() {
+        // 总数未知时卡片是不确定进度,记格系统也看不见:照旧 20 秒判停滞(之后自动续扫),免得变成系统收回、要用户点继续。
+        guard !finished, task != nil, totalCount > 0 else { return }
+        livenessTicks += 1
+        restartProgressWatchdog()
+        publishProgress(force: true)
+    }
+
     private func publishProgress(force: Bool) {
         guard let task else { return }
         let now = Date()
         guard force || now.timeIntervalSince(lastProgressPublishedAt) >= 1 else { return }
         lastProgressPublishedAt = now
-        let units = ScanContinuedProcessingPolicy.progressUnits(
-            scannedCount: scannedCount,
-            totalCount: totalCount
+        let units = ScanContinuedProcessingPolicy.reportedUnits(
+            scannedCount: scannedCount, totalCount: totalCount, auxiliaryCount: auxiliaryCount, livenessTicks: livenessTicks
         )
-        if units.completed > task.progress.completedUnitCount {
-            restartProgressWatchdog()
-        }
-        task.progress.totalUnitCount = units.total + Int64(auxiliaryCount)
-        task.progress.completedUnitCount = units.completed + Int64(auxiliaryCount)
+        if units.completed > task.progress.completedUnitCount { restartProgressWatchdog() }
+        task.progress.totalUnitCount = units.total
+        task.progress.completedUnitCount = units.completed
         task.updateTitle(
             String(localized: "scan_in_progress"),
             subtitle: ScanContinuedProcessingPolicy.progressSubtitle(
@@ -563,6 +571,8 @@ final class ScanService {
     /// The store the running scans publish their counter to. Only used to force
     /// a coalesced source write through on cancellation.
     @ObservationIgnored private weak var coalescingSourceStore: SourcesStore?
+    /// 分页走查攒着、还没交给曲库的预览行,按源记(`ScanService+PagedWalkPacing.swift`)。
+    @ObservationIgnored var pagedPreviewBuffers: [String: PagedPreviewBuffer] = [:]
     /// True while a BGProcessing wake request is actually on file. A finite
     /// background window may only defer a resume when this later wake exists.
     @ObservationIgnored private(set) var hasScheduledBackgroundResume = false
@@ -2053,7 +2063,7 @@ extension ScanService {
     /// 一次提交在主线程上整库合并、换可见集合, 正好落在滑动里就是顿一下。
     /// 一直在滑也最多压 15 秒、8 批(`LibraryPublishTimingPolicy`); 终态提交、
     /// 出错让路前的 `commitReadRowsBeforeExit` 都不经过这里。
-    private func holdsIntermediateCommitForScroll(
+    func holdsIntermediateCommitForScroll(
         holdingSince: inout Date?,
         pendingCount: Int,
         batchSize: Int,
@@ -2414,12 +2424,14 @@ extension ScanService {
     /// `cancelScan` has no store in hand, so record the one the intermediate
     /// counters publish to. Held weakly — a released store has nothing to
     /// flush.
-    private func rememberCoalescingSourceStore(_ sourceStore: SourcesStore) {
+    func rememberCoalescingSourceStore(_ sourceStore: SourcesStore) {
         guard coalescingSourceStore !== sourceStore else { return }
         coalescingSourceStore = sourceStore
     }
 
     func cancelScan(for sourceID: String, automaticallyResumes: Bool = true) {
+        // 攒着的预览先交付(源停用、删掉、换了范围时栅栏不放行,丢掉):换代之后这一轮就不能再交了。
+        flushPagedPreview(sourceID: sourceID, keepsBuffer: false)
         discardQueuedAutomaticScan(for: sourceID)
         activeTasks[sourceID]?.cancel()
         activeTasks[sourceID] = nil
@@ -2494,6 +2506,8 @@ extension ScanService {
             deferredForegroundResumeTask?.cancel()
             deferredForegroundResumeTask = nil
         }
+        // 挂起的进程可能被系统直接收走:攒着的预览这时先交,不必等整轮走完才看得见。
+        if phase == .background { flushPagedPreviewsBeforeSuspension() }
         switch SceneTransitionScanQuiescePolicy.disposition(
             for: phase,
             isBackgroundPlaybackActive: isBackgroundPlaybackActive,
@@ -4507,11 +4521,13 @@ extension ScanService {
                 }
             }
         }
+        // 不论怎样离开(走完、出错、被取消),攒着的预览都在这里了结:栅栏还在就交付,否则丢掉。
+        defer { flushPagedPreview(sourceID: source.id, keepsBuffer: false) }
         let catalogPath = directories.first ?? "/"
         var pageSize = SubsonicCatalogPagingPolicy.pageSize
-        var pagedSeed = await preparePagedCatalogSeedFromCatalogOrModel(
-            source: source, library: library, generation: generation
-        )
+        var pagedSeed = await withContinuedProcessingHeartbeat(sourceID: source.id) {
+            await preparePagedCatalogSeedFromCatalogOrModel(source: source, library: library, generation: generation)
+        }
         let pagedFenceIsValid: () -> Bool = {
             do {
                 try self.checkScanCommitFence(
@@ -4570,11 +4586,8 @@ extension ScanService {
         pagedSnapshotLoop: while snapshotRestartCount < 2 {
             do {
                 try checkScanCommitFence(
-                    sourceID: source.id,
-                    generation: generation,
-                    expectedScopeFingerprint: scopeFingerprint,
-                    expectedScopeDirectories: directories,
-                    sourceStore: sourceStore
+                    sourceID: source.id, generation: generation, expectedScopeFingerprint: scopeFingerprint,
+                    expectedScopeDirectories: directories, sourceStore: sourceStore
                 )
                 if Self.shouldDeferAutomaticServerCatalogWork(
                     context: snapshotExecutionContext,
@@ -4595,22 +4608,16 @@ extension ScanService {
                 )
                 let expectedCatalogCount = try await connector.expectedSongCatalogCount() ?? 0
                 try checkScanCommitFence(
-                    sourceID: source.id,
-                    generation: generation,
-                    expectedScopeFingerprint: scopeFingerprint,
-                    expectedScopeDirectories: directories,
-                    sourceStore: sourceStore
+                    sourceID: source.id, generation: generation, expectedScopeFingerprint: scopeFingerprint,
+                    expectedScopeDirectories: directories, sourceStore: sourceStore
                 )
                 let persistedState = resumeCheckpoint?.subsonicCatalogState
                 let storedSnapshot = try await Task.detached(priority: .utility) {
                     try stagingStore.snapshot(sourceID: source.id)
                 }.value
                 try checkScanCommitFence(
-                    sourceID: source.id,
-                    generation: generation,
-                    expectedScopeFingerprint: scopeFingerprint,
-                    expectedScopeDirectories: directories,
-                    sourceStore: sourceStore
+                    sourceID: source.id, generation: generation, expectedScopeFingerprint: scopeFingerprint,
+                    expectedScopeDirectories: directories, sourceStore: sourceStore
                 )
                 let canResume: Bool = {
                     guard let persistedState,
@@ -4711,7 +4718,9 @@ extension ScanService {
                     }
                     stageSnapshot = resetSnapshot
                     // Subsonic 系从第一页走起的新会话:先记下整库专辑指纹,之后的扫描才能按专辑增量。
-                    await beginSubsonicAlbumLedgerWalk(source: source, connector: connector, stageSessionID: resetSnapshot.stageSessionID, revision: initialRevision)
+                    await withContinuedProcessingHeartbeat(sourceID: source.id) {
+                        await beginSubsonicAlbumLedgerWalk(source: source, connector: connector, stageSessionID: resetSnapshot.stageSessionID, revision: initialRevision)
+                    }
                 }
                 activeStageSessionID = stageSnapshot.stageSessionID
 
@@ -4742,11 +4751,9 @@ extension ScanService {
                         return true
                     }
 
-                    var page = try await connector.songCatalogPage(
-                        from: catalogPath,
-                        offset: offset,
-                        pageSize: pageSize
-                    )
+                    var page = try await withContinuedProcessingHeartbeat(sourceID: source.id) {
+                        try await connector.songCatalogPage(from: catalogPath, offset: offset, pageSize: pageSize)
+                    }
                     try checkScanCommitFence(
                         sourceID: source.id,
                         generation: generation,
@@ -4905,21 +4912,11 @@ extension ScanService {
                         expectedScopeFingerprint: scopeFingerprint,
                         expectedScopeDirectories: directories, sourceStore: sourceStore
                     )
-                    if !changedPageSongs.isEmpty {
-                        library.addSongs(
-                            changedPageSongs,
-                            affectedSourceIDs: Set([source.id]),
-                            notifyRemovals: false,
-                            pruneMissingSongs: false,
-                            mergeServerCatalogRows: true,
-                            // 分页提交同样是中间结果, 终态快照才做对账。
-                            indexMaintenance: .deferredIncremental
-                        )
-                        let acceptedCount = library.scanSongCount(forSourceID: source.id)
-                            ?? library.songCountsBySourceID()[source.id] ?? 0
-                        rememberCoalescingSourceStore(sourceStore)
-                        sourceStore.updateLocalCoalesced(source.id) { $0.songCount = acceptedCount }
-                    }
+                    // 大曲库上攒着、隔一阵再一次交(`PagedCatalogPreviewPublishPolicy`),小曲库照旧每页交。
+                    publishPagedPreview(
+                        changedPageSongs, sourceID: source.id, generation: generation, scopeFingerprint: scopeFingerprint,
+                        directories: directories, sourceName: source.name, library: library, sourceStore: sourceStore
+                    )
                     publishScanProgress(
                         sourceID: source.id,
                         scannedCount: stageSnapshot.stagedSongCount,
@@ -4930,16 +4927,16 @@ extension ScanService {
                     )
                 }
 
+                // 页都走完了:攒着的预览先交,收尾比对与专辑补全可能还要等一阵。
+                flushPagedPreview(sourceID: source.id)
                 let finalRevisionBeforePage = try await connector.stableSongCatalogRevision()
                 if SubsonicCatalogPagingPolicy.needsTerminalProbe(
                     terminalOffset: terminalProbeOffset,
                     observedEmptyTerminalOffset: observedEmptyTerminalOffset
                 ), let terminalProbeOffset {
-                    let terminalProbe = try await connector.songCatalogPage(
-                        from: catalogPath,
-                        offset: terminalProbeOffset,
-                        pageSize: pageSize
-                    )
+                    let terminalProbe = try await withContinuedProcessingHeartbeat(sourceID: source.id) {
+                        try await connector.songCatalogPage(from: catalogPath, offset: terminalProbeOffset, pageSize: pageSize)
+                    }
                     guard terminalProbe.itemIDs.isEmpty,
                           terminalProbe.songs.isEmpty else {
                         // A short page is only authoritative when the next
