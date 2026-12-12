@@ -241,6 +241,10 @@ actor PrimuseAIRelayClient {
     /// App Attest 注册被拒、StoreKit 兜底也没成时,兜底那次的诊断码。对外仍报 App Attest 的错误,
     /// 连接测试把这一段一起显示,兜底为什么没成就不会被盖住。
     private(set) var lastEnrollmentFallbackCode: String?
+    /// Mac 上 App Attest 报系统失败或 Apple 暂时不可用时不再停在「稍后再试」:macOS 27.2.1 重启后旧钥匙签名一直报
+    /// 错误 0(Apple 说 27.3 修复)。这次运行改用 App Store 签名交易注册,没有它才换一把新钥匙。iOS 照旧留着钥匙等下次。
+    private let recoversFromAppAttestSystemFailure: Bool
+    private var prefersStoreKitAfterAppAttestSystemFailure = false
 
     private var enrollmentTask: Task<PrimuseAIRelayCredential, Error>?
     private struct PendingAppAttestEnrollment {
@@ -258,6 +262,7 @@ actor PrimuseAIRelayClient {
         storeKitEnrollmentProvider: any PrimuseStoreKitEnrollmentProviding = SystemPrimuseStoreKitEnrollmentProvider(),
         credentialStore: any PrimuseAIRelayCredentialStoring = KeychainPrimuseAIRelayCredentialStore(),
         transientRetryDelay: Duration = .seconds(1),
+        recoversFromAppAttestSystemFailure: Bool = PrimuseAIRelayClient.runsOnMac,
         onQuota: (@Sendable (BuiltInAIFeatureQuota) -> Void)? = nil
     ) {
         precondition(baseURL.scheme?.lowercased() == "https")
@@ -267,6 +272,7 @@ actor PrimuseAIRelayClient {
         self.storeKitEnrollmentProvider = storeKitEnrollmentProvider
         self.credentialStore = credentialStore
         self.transientRetryDelay = transientRetryDelay
+        self.recoversFromAppAttestSystemFailure = recoversFromAppAttestSystemFailure
         self.onQuota = onQuota
         encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -1204,7 +1210,7 @@ actor PrimuseAIRelayClient {
         } catch {
             if receivedProgress { throw error }
             if canRecoverLocalAppAttestCredential,
-               Self.isRecoverableAppAttestAssertionFailure(error) {
+               Self.isRecoverableAppAttestAssertionFailure(error) || notesAppAttestSystemFailure(error) {
                 try await credentialStore.clear()
                 return try await performStreamingFeature(
                     path: path,
@@ -1500,7 +1506,8 @@ actor PrimuseAIRelayClient {
                 )
             } catch {
                 guard canRecoverLocalAppAttestCredential,
-                      Self.isRecoverableAppAttestAssertionFailure(error) else { throw error }
+                      Self.isRecoverableAppAttestAssertionFailure(error) || notesAppAttestSystemFailure(error)
+                else { throw error }
                 try await credentialStore.clear()
                 return try await performFeature(
                     path: path,
@@ -1585,7 +1592,11 @@ actor PrimuseAIRelayClient {
         allowsStoreKitRefresh: Bool,
         prefersAppAttestUpgrade: Bool
     ) async throws -> PrimuseAIRelayCredential {
-        let supportsAppAttest = await attestor.isSupported
+        var supportsAppAttest = await attestor.isSupported
+        if supportsAppAttest, prefersStoreKitAfterAppAttestSystemFailure,
+           await storeKitEnrollmentProvider.isSupported {
+            supportsAppAttest = false
+        }
         do {
             let saved: PrimuseAIRelayCredential?
             #if os(macOS)
@@ -1627,7 +1638,8 @@ actor PrimuseAIRelayClient {
                     canReplaceInvalidKey: canReplaceInvalidKey
                 )
             } catch {
-                guard Self.isRecoverableAppAttestEnrollmentFailure(error) else {
+                guard Self.isRecoverableAppAttestEnrollmentFailure(error)
+                        || notesAppAttestSystemFailure(error) else {
                     throw error
                 }
                 try await credentialStore.clear()
@@ -1934,6 +1946,24 @@ actor PrimuseAIRelayClient {
 
     private nonisolated static func isLocalAppAttestFailure(_ error: Error) -> Bool {
         (error as NSError).domain == DCError.errorDomain
+    }
+
+    nonisolated static var runsOnMac: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// Mac 上的 App Attest 系统失败(错误 0)或 Apple 暂时不可用(错误 4):记下来让这次运行改走 App Store 签名交易。
+    private func notesAppAttestSystemFailure(_ error: Error) -> Bool {
+        let value = error as NSError
+        guard recoversFromAppAttestSystemFailure, value.domain == DCError.errorDomain,
+              value.code == DCError.unknownSystemFailure.rawValue
+                || value.code == DCError.serverUnavailable.rawValue else { return false }
+        prefersStoreKitAfterAppAttestSystemFailure = true
+        return true
     }
 
     private nonisolated static func isRecoverableAppAttestEnrollmentFailure(

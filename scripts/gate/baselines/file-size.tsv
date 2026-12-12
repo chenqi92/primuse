@@ -8,7 +8,7 @@ Primuse/App/PlayMediaIntentHandler.swift	1547
 Primuse/App/PrimuseApp.swift	3621
 Primuse/Services/AI/MusicIntelligenceService.swift	4940
 Primuse/Services/AI/OpenAICompatibleProvider.swift	2481
-Primuse/Services/AI/PrimuseAIRelayClient.swift	2767
+Primuse/Services/AI/PrimuseAIRelayClient.swift	2688
 Primuse/Services/AppleMusic/AppleMusicLibraryService.swift	2766
 Primuse/Services/AppleMusic/AppleMusicService.swift	1664
 Primuse/Services/Audio/AudioCacheManager.swift	3774
@@ -242,7 +242,7 @@ PrimuseTests/MusicLibraryLikedMutationTests.swift	2151
 PrimuseTests/OpenAICompatibleProviderTests.swift	2855
 PrimuseTests/PlayerBackdropImagingTests.swift	1873
 PrimuseTests/PlayerLyricsColorPreferencesTests.swift	1661
-PrimuseTests/PrimuseAIRelayClientTests.swift	2436
+PrimuseTests/PrimuseAIRelayClientTests.swift	2403
 PrimuseTests/QueueWindowPlayerTests.swift	1317
 PrimuseTests/ReadOnlyMetadataWritebackTests.swift	1644
 PrimuseTests/ScrapeOptionsTaskTests.swift	1256

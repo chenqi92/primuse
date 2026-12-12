@@ -1921,12 +1921,91 @@ final class PrimuseAIRelayClientTests: XCTestCase {
         }
     }
 
+    func testMacAssertionSystemFailureMovesTheInstallationToStoreKit() async throws {
+        let host = "primuse-relay-mac-assertion-system-failure.invalid"
+        PrimuseRelayURLProtocol.configure(host: host)
+        let attestor = TestPrimuseAppAttestor(
+            assertionFailuresRemaining: 1, assertionErrorCode: DCError.unknownSystemFailure.rawValue
+        )
+        let storeKitProvider = TestPrimuseStoreKitEnrollmentProvider(material: .init(
+            appTransactionJWS: "signed-app-transaction", deviceVerificationID: "7f1043e4-79dc-4d73-a5b9-08ae0dc04c7f"
+        ))
+        let credentials = TestPrimuseRelayCredentialStore(credential: PrimuseAIRelayCredential(
+            keyID: "test-app-attest-key", installationID: "existing-installation"
+        ))
+        let (client, session, _, _) = makeClient(
+            host: host, attestor: attestor, storeKitProvider: storeKitProvider,
+            credentials: credentials, recoversFromAppAttestSystemFailure: true
+        )
+        defer { session.invalidateAndCancel() }
+
+        _ = try await client.interpretSearch(AISemanticSearchRequest(query: "rain"))
+        _ = try await client.interpretSearch(AISemanticSearchRequest(query: "rain"))
+
+        let saved = await credentials.current()
+        XCTAssertEqual(saved?.accessToken, "test-installation-token")
+        let snapshot = await attestor.snapshot()
+        XCTAssertEqual(snapshot.generateKeyCount, 0)
+        XCTAssertEqual(snapshot.assertionHashes.count, 1)
+        let paths = PrimuseRelayURLProtocol.requests(host: host).compactMap(\.url?.path)
+        XCTAssertEqual(paths.filter { $0 == "/v1/auth/installations" }.count, 1)
+        XCTAssertEqual(paths.filter { $0 == "/v1/semantic-search" }.count, 2)
+    }
+
+    func testMacAssertionSystemFailureWithoutStoreKitReplacesTheKeyOnce() async throws {
+        let host = "primuse-relay-mac-assertion-new-key.invalid"
+        PrimuseRelayURLProtocol.configure(host: host)
+        let attestor = TestPrimuseAppAttestor(
+            assertionFailuresRemaining: 1, assertionErrorCode: DCError.unknownSystemFailure.rawValue
+        )
+        let credentials = TestPrimuseRelayCredentialStore(credential: PrimuseAIRelayCredential(
+            keyID: "test-app-attest-key", installationID: "existing-installation"
+        ))
+        let (client, session, _, _) = makeClient(
+            host: host, attestor: attestor, credentials: credentials, recoversFromAppAttestSystemFailure: true
+        )
+        defer { session.invalidateAndCancel() }
+
+        _ = try await client.interpretSearch(AISemanticSearchRequest(query: "rain"))
+        _ = try await client.interpretSearch(AISemanticSearchRequest(query: "rain"))
+
+        let saved = await credentials.current()
+        XCTAssertEqual(saved, PrimuseAIRelayCredential(keyID: "test-app-attest-key", installationID: "test-installation"))
+        let snapshot = await attestor.snapshot()
+        XCTAssertEqual(snapshot.generateKeyCount, 1)
+        XCTAssertEqual(PrimuseRelayURLProtocol.requests(host: host)
+            .filter { $0.url?.path == "/v1/auth/installations" }.count, 1)
+    }
+
+    func testMacEnrollmentSystemFailureFallsBackToStoreKit() async throws {
+        for code in [DCError.unknownSystemFailure.rawValue, DCError.serverUnavailable.rawValue] {
+            let host = "primuse-relay-mac-enrollment-\(code).invalid"
+            PrimuseRelayURLProtocol.configure(host: host)
+            let attestor = TestPrimuseAppAttestor(attestationFailuresRemaining: 1, attestationErrorCode: code)
+            let storeKitProvider = TestPrimuseStoreKitEnrollmentProvider(material: .init(
+                appTransactionJWS: "signed-app-transaction", deviceVerificationID: "7f1043e4-79dc-4d73-a5b9-08ae0dc04c7f"
+            ))
+            let (client, session, _, credentials) = makeClient(
+                host: host, attestor: attestor, storeKitProvider: storeKitProvider,
+                recoversFromAppAttestSystemFailure: true
+            )
+            defer { session.invalidateAndCancel() }
+
+            let installationID = try await client.prepareInstallation()
+
+            XCTAssertEqual(installationID, "test-installation")
+            let saved = await credentials.current()
+            XCTAssertEqual(saved?.accessToken, "test-installation-token")
+        }
+    }
+
     private func makeClient(
         host: String,
         attestor: TestPrimuseAppAttestor = TestPrimuseAppAttestor(),
         storeKitProvider: TestPrimuseStoreKitEnrollmentProvider = TestPrimuseStoreKitEnrollmentProvider(),
         credentials: TestPrimuseRelayCredentialStore = TestPrimuseRelayCredentialStore(),
         transientRetryDelay: Duration = .seconds(1),
+        recoversFromAppAttestSystemFailure: Bool = false,
         onQuota: (@Sendable (BuiltInAIFeatureQuota) -> Void)? = nil
     ) -> (
         PrimuseAIRelayClient,
@@ -1944,6 +2023,7 @@ final class PrimuseAIRelayClientTests: XCTestCase {
             storeKitEnrollmentProvider: storeKitProvider,
             credentialStore: credentials,
             transientRetryDelay: transientRetryDelay,
+            recoversFromAppAttestSystemFailure: recoversFromAppAttestSystemFailure,
             onQuota: onQuota
         )
         return (client, session, attestor, credentials)
