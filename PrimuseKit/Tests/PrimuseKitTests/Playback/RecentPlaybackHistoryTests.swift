@@ -27,4 +27,52 @@ final class RecentPlaybackHistoryTests: XCTestCase {
         XCTAssertLessThan(data.count, 10_000)
         XCTAssertEqual(try JSONDecoder().decode([RecentPlaybackItem].self, from: data), history)
     }
+
+    func testHeardSongsBringTheirAlbumsAndKeepOnlyTheNewestOfEachEntity() {
+        let base = Date(timeIntervalSince1970: 1_000)
+        let recorded: [RecentPlaybackItem] = [
+            .init(kind: .playlist, entityID: "p1", playedAt: base.addingTimeInterval(50)),
+            .init(kind: .album, entityID: "a1", playedAt: base.addingTimeInterval(10))
+        ]
+        let heard: [RecentPlaybackHistory.HeardSong] = [
+            .init(songID: "s2", albumID: "a1", playedAt: base.addingTimeInterval(40)),
+            .init(songID: "s1", albumID: nil, playedAt: base.addingTimeInterval(30)),
+            .init(songID: "s2", albumID: "a1", playedAt: base.addingTimeInterval(20))
+        ]
+        let merged = RecentPlaybackHistory.merging(recorded: recorded, heard: heard, songsOnly: false, limit: 10)
+        XCTAssertEqual(merged.map(\.id), ["playlist:p1", "album:a1", "song:s2", "song:s1"])
+        XCTAssertEqual(merged[1].playedAt, base.addingTimeInterval(40))
+        XCTAssertEqual(merged[2].playedAt, base.addingTimeInterval(40))
+    }
+
+    func testSongsOnlyDropsOtherKindsBeforeTheLimit() {
+        let base = Date(timeIntervalSince1970: 1_000)
+        let recorded = (0..<5).map {
+            RecentPlaybackItem(kind: .album, entityID: "r\($0)", playedAt: base.addingTimeInterval(Double(100 + $0)))
+        } + [RecentPlaybackItem(kind: .song, entityID: "picked", playedAt: base.addingTimeInterval(2.5))]
+        let heard = (0..<5).map {
+            RecentPlaybackHistory.HeardSong(songID: "s\($0)", albumID: "a\($0)", playedAt: base.addingTimeInterval(Double($0)))
+        }
+        let songs = RecentPlaybackHistory.merging(recorded: recorded, heard: heard, songsOnly: true, limit: 4)
+        XCTAssertEqual(songs.map(\.id), ["song:s4", "song:s3", "song:picked", "song:s2"])
+        let all = RecentPlaybackHistory.merging(recorded: recorded, heard: heard, songsOnly: false, limit: 4)
+        XCTAssertEqual(all.map(\.id), ["album:r4", "album:r3", "album:r2", "album:r1"])
+    }
+
+    func testPageWindowStaysWithinItsLimitAndSkipsMissingAlbums() {
+        let base = Date(timeIntervalSince1970: 100_000)
+        let heard = (0..<RecentPlaybackHistory.pageHistoryWindow).map {
+            RecentPlaybackHistory.HeardSong(
+                songID: "s\($0)", albumID: $0.isMultiple(of: 2) ? "" : "a\($0)", playedAt: base.addingTimeInterval(-Double($0))
+            )
+        }
+        let merged = RecentPlaybackHistory.merging(
+            recorded: [], heard: heard, songsOnly: false, limit: RecentPlaybackHistory.pageLimit
+        )
+        XCTAssertEqual(merged.count, RecentPlaybackHistory.pageLimit)
+        XCTAssertFalse(merged.contains { $0.entityID.isEmpty })
+        XCTAssertEqual(Set(merged.map(\.id)).count, merged.count)
+        XCTAssertEqual(merged.prefix(3).map(\.id), ["song:s0", "album:a1", "song:s1"])
+        XCTAssertLessThan(RecentPlaybackHistory.sectionHistoryWindow, RecentPlaybackHistory.pageHistoryWindow)
+    }
 }

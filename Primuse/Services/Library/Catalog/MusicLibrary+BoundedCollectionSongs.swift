@@ -142,6 +142,34 @@ extension MusicLibrary {
         }
     }
 
+    /// 一批专辑与艺人(同 `visibleAlbum(id:)`、`visibleArtist(id:) ?? visibleAlbumArtist(id:)`),一次在主线程外读完,
+    /// 键是 id,没有的不给;各至多 `LibraryScale.maxMaterializedRows` 个 id(最近播放的「全部」页只有几百个)。
+    /// nil:目录此刻答不了。
+    func visibleCollectionsOffTheMain(
+        albumIDs: [String], artistIDs: [String]
+    ) async -> (albums: [String: Album], artists: [String: Artist])? {
+        guard !albumIDs.isEmpty || !artistIDs.isEmpty else { return ([:], [:]) }
+        guard let host = catalogHost, host.pendingWrites.answersLikeMemory,
+              let catalog = host.mirror.caughtUpCatalog else { return nil }
+        let albumIDs = Array(albumIDs.prefix(LibraryScale.maxMaterializedRows))
+        let artistIDs = Array(artistIDs.prefix(LibraryScale.maxMaterializedRows))
+        do {
+            return try await Self.readOffTheMain {
+                let albums = try catalog.albums(visibleIDs: albumIDs)
+                var artists: [String: Artist] = [:]
+                for id in artistIDs where artists[id] == nil {
+                    if let artist = try catalog.visibleArtist(id: id) ?? catalog.visibleAlbumArtist(id: id) {
+                        artists[id] = artist
+                    }
+                }
+                return (albums: Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }), artists: artists)
+            }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
     /// 几张专辑各自的歌(同 `albumSongsOffTheMain`,一次在主线程外读完);键是专辑 id。nil 的意思同上。
     func albumSongsOffTheMain(_ albumIDs: [String]) async -> [String: [Song]]? {
         guard catalogHost != nil else { return [:] }

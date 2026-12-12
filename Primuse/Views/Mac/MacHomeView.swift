@@ -511,8 +511,10 @@ struct MacHomeView: View {
             }
         case .recentlyPlayed:
             if hasContent, showContinueListening {
-                RecentPlaybackSection(style: .grid, horizontalInset: 0, limit: 8)
-                    .pmAppearFade(.contentAppear)
+                RecentPlaybackSection(style: .grid, horizontalInset: 0, limit: 8) {
+                    viewAllButton(.recentlyPlayed).accessibilityIdentifier("home.recentlyPlayed.viewAll")
+                }
+                .pmAppearFade(.contentAppear)
             }
         case .radio:
             if showRadio, !radioStationsStore.stations.isEmpty {
@@ -1724,6 +1726,8 @@ struct MacHomeView: View {
         case allIntents
         /// 某个意图的「查看歌曲」;从「全部意图」进来的返回到那一页。
         case intentSongs(ListeningIntent, fromAllIntents: Bool)
+        /// 「最近播放」的整页。
+        case recentlyPlayed
     }
 
     private func openSection(_ destination: HomeSectionDestination) {
@@ -1790,24 +1794,23 @@ struct MacHomeView: View {
                 }
                 .accessibilityIdentifier("home.recentAlbums.playLatest")
             }
-            if let destination {
-                PMScrollingButton {
-                    pmWithAnimation(.list) {
-                        activeSection = destination
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Text("home_section_view_all")
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(PMColor.brand)
-                    .contentShape(Rectangle())
-                }
-                .pmScrollingHelp(Text("home_section_view_all"))
-            }
+            if let destination { viewAllButton(destination) }
         }
+    }
+
+    /// 区块标题右边的「全部」:首页换成那一块的整页。
+    private func viewAllButton(_ destination: HomeSectionDestination) -> some View {
+        PMScrollingButton { openSection(destination) } label: {
+            HStack(spacing: 3) {
+                Text("home_section_view_all")
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(PMColor.brand)
+            .contentShape(Rectangle())
+        }
+        .pmScrollingHelp(Text("home_section_view_all"))
     }
 
     @ViewBuilder
@@ -1831,6 +1834,8 @@ struct MacHomeView: View {
                 }
             )
             .background(PMColor.bg.ignoresSafeArea())
+        case .recentlyPlayed:
+            RecentlyPlayedAllView(onBack: closeSection)
         }
     }
 

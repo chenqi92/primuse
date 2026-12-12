@@ -79,9 +79,9 @@ Primuse/Views/ContentView.swift	4165
 Primuse/Views/Home/HomeFoldersSection.swift	2427
 Primuse/Views/Home/HomeForYouSection.swift	1024
 Primuse/Views/Home/HomeHeroRecommendations.swift	1088
-Primuse/Views/Home/HomeListeningSpaces.swift	1478
+Primuse/Views/Home/HomeListeningSpaces.swift	1288
 Primuse/Views/Home/HomeStartListeningSection.swift	1583
-Primuse/Views/Home/HomeView.swift	5877
+Primuse/Views/Home/HomeView.swift	5839
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2182
 Primuse/Views/Library/AlbumDetailView.swift	1704
 Primuse/Views/Library/AlbumGridView.swift	1116
@@ -98,7 +98,7 @@ Primuse/Views/Library/SpokenWordLibraryView.swift	3186
 Primuse/Views/Library/TagEditorView.swift	2730
 Primuse/Views/Mac/DesktopLyricsIslandView.swift	1159
 Primuse/Views/Mac/MacContentView.swift	1583
-Primuse/Views/Mac/MacHomeView.swift	2474
+Primuse/Views/Mac/MacHomeView.swift	2411
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2349
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
 Primuse/Views/Mac/MacNowPlayingView.swift	2934

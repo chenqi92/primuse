@@ -143,10 +143,7 @@ struct HomeOfflineRecentlyAddedSongs<Trailing: View>: View {
 /// 「最近播放」:离线模式下单曲只留能离线播放的那些,专辑、歌单、艺人照常。
 extension RecentPlaybackSection {
     var body: some View {
-        HomeOfflinePlayable(tiles, song: { tile -> Song? in
-            if case .song(let song) = tile.content { return song }
-            return nil
-        }) { tiles in
+        HomeOfflinePlayable(tiles, song: \.song) { tiles in
             if !tiles.isEmpty { section(tiles) }
         }
     }

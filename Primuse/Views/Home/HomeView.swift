@@ -92,6 +92,7 @@ private enum HomeLibraryPage: Hashable {
     case recentAlbum(String)
     case recentlyAddedAlbums
     case recentlyAddedSongs
+    case recentlyPlayed
     case quickAccess
     case musicVideos
 }
@@ -2169,6 +2170,11 @@ struct HomeView: View {
                         #endif
                 case .recentlyAddedSongs:
                     libraryPageWhenReady { HomeRecentlyAddedSongsView() }
+                        #if os(iOS)
+                        .minimalNavigationDetail()
+                        #endif
+                case .recentlyPlayed:
+                    libraryPageWhenReady { RecentlyPlayedAllView() }
                         #if os(iOS)
                         .minimalNavigationDetail()
                         #endif
@@ -5327,14 +5333,15 @@ struct HomeView: View {
 
     // MARK: - Continue Listening (formerly Recently Played)
 
-    @ViewBuilder
     private func continueListeningSection(_ style: HomeSectionLayoutStyle) -> some View {
         RecentPlaybackSection(
             style: style,
             limit: sectionItemCount(.continueListening, style == .list ? (usesPadMetrics ? 8 : 5) : 12),
             rows: carouselRows(.continueListening, height: 60, spacing: 10, itemCount: 12).count,
             startupSongs: model.snapshot.recentSongs
-        )
+        ) {
+            homeViewAllLink(.recentlyPlayed, id: "home.recentlyPlayed.viewAll")
+        }
     }
 
     private var homeCardSurface: Color {
