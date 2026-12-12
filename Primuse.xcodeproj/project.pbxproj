@@ -1883,6 +1883,7 @@
 		6952DD25A4E42EFE6D30FAE1 /* SearchViewSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7024BE04CAF531E719272B99 /* SearchViewSupport.swift */; };
 		6953294A3AB9CA66D1B9DCB3 /* PlayerQueuePresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C75007271222B080E03F1B12 /* PlayerQueuePresentation.swift */; };
 		695B8D23FAA7680846438DE9 /* GoogleDrivePersonalClientSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC79CF320B4BB871B922FD16 /* GoogleDrivePersonalClientSheet.swift */; };
+		69650F8095692140CE25F474 /* TVPlaybackRangeEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07D79DB0E99E3CAE05289990 /* TVPlaybackRangeEditorView.swift */; };
 		696D36A5F892B5AB00F41577 /* LibrarySearchCatalogSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 787DE4F8D800FAC2113E82A4 /* LibrarySearchCatalogSnapshot.swift */; };
 		697813FB09D1CA8039594259 /* WholeCollectionActionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8FFE0E75B5A8C8A5F529476 /* WholeCollectionActionsTests.swift */; };
 		697B079D6432CB4AC9A55B7C /* PagedSongCatalogStagingStore+DiskReclaim.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22917804F8E469A6FF2E24C7 /* PagedSongCatalogStagingStore+DiskReclaim.swift */; };
@@ -4963,6 +4964,7 @@
 		07B94B50D83E40187BA1FCAE /* AudioPlayerService+TransitionDecision.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AudioPlayerService+TransitionDecision.swift"; sourceTree = "<group>"; };
 		07BE5777FE7C8F0108E9FBA7 /* TrackSwitchAndTabStartupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackSwitchAndTabStartupTests.swift; sourceTree = "<group>"; };
 		07D1A112CFA0692DFC4F5A03 /* AppleMusicListeningPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMusicListeningPolicy.swift; sourceTree = "<group>"; };
+		07D79DB0E99E3CAE05289990 /* TVPlaybackRangeEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVPlaybackRangeEditorView.swift; sourceTree = "<group>"; };
 		07E60D10296B201524451C72 /* MacCommentServicesSettingsRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacCommentServicesSettingsRow.swift; sourceTree = "<group>"; };
 		07ED3C52285096B184672237 /* SmartPlaylistDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartPlaylistDetailView.swift; sourceTree = "<group>"; };
 		07F4151EA9D5150E182BB33E /* MacPlaylistQuickAddMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPlaylistQuickAddMenu.swift; sourceTree = "<group>"; };
@@ -11735,6 +11737,7 @@
 				30A3A8F12B0869C7B359D692 /* TVPalveniConnectSourcesLabel.swift */,
 				316F92C6E5FB9BFB6356967E /* TVPan115AuthSupport.swift */,
 				FD14F2473BC952021094479A /* TVPlaybackPrompts.swift */,
+				07D79DB0E99E3CAE05289990 /* TVPlaybackRangeEditorView.swift */,
 				086A3336937576845E79321B /* TVPlayerBackdropViews.swift */,
 				3D1C09FC470245766832CA29 /* TVPlayerPresentation.swift */,
 				2E54A3765FAC8D149BA0CFB3 /* TVPlayerShelf.swift */,
@@ -15934,6 +15937,7 @@
 				D3AE884B8139D6E2ACC4B46E /* TVPlaybackCoordinator.swift in Sources */,
 				86A07EF4CED5BB79ED890765 /* TVPlaybackPrefetch.swift in Sources */,
 				3A4209C68AC04F0A34CF00BF /* TVPlaybackPrompts.swift in Sources */,
+				69650F8095692140CE25F474 /* TVPlaybackRangeEditorView.swift in Sources */,
 				6ED90B2C9EEC5F7BA41CF94A /* TVPlayerBackdropResolver.swift in Sources */,
 				2CD260746A19F1355200BC60 /* TVPlayerBackdropViews.swift in Sources */,
 				02B7CA1FD3D6056278253270 /* TVPlayerPresentation.swift in Sources */,
