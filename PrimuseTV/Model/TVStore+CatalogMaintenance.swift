@@ -349,10 +349,9 @@ extension TVStore {
 
     /// 服务器曲库自动刷新记下的源身份。和手机同一口径带上连接器的字段版本：
     /// 版本升了（如飞牛补上 CUE 分轨起止时间）就当身份变了，整源重扫一次。
+    /// 也和手机一样不含线路：手机上点选线路、加外网地址或隧道、Plex 地址自动刷新，都不让电视整库重扫。
     func serverCatalogIdentity(for source: MusicSource) -> String {
-        ServerCatalogAutoRefreshPolicy.identityFingerprint(
-            scope: MusicSourceScopeFingerprint.make(for: source), type: source.type
-        )
+        ServerCatalogAutoRefreshPolicy.routeIndependentIdentity(for: source)
     }
 
     func postScanDeferredSongIDs(sourceID: String) async -> [String] {

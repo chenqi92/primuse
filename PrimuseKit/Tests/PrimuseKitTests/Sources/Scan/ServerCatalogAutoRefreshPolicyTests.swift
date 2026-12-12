@@ -169,6 +169,68 @@ struct ServerCatalogAutoRefreshPolicyTests {
         #expect(ServerCatalogAutoRefreshPolicy.identityFingerprint(scope: scope, type: .audiobookshelf) == "scope-digest|fields1")
     }
 
+    /// 线路只是到同一份曲库的不同走法：手点线路（连同旧版投影字段）、改地址、加线路、绑隧道，
+    /// 记下的身份都不变，电视因此不会整库重扫；换账号、字段版本升级照旧算身份变了。
+    @Test func routeEditsKeepTheRecordedIdentity() {
+        let source = MusicSource(
+            id: "routes", name: "Navidrome", type: .navidrome,
+            connectionConfiguration: SourceConnectionConfiguration(
+                localEndpoint: SourceConnectionEndpoint(host: "192.168.1.20", port: 4_533, useSsl: false),
+                publicEndpoint: SourceConnectionEndpoint(host: "music.example.com", port: 443, useSsl: true)
+            ),
+            username: "listener"
+        ).projectingPreferredConnectionForLegacy()
+        let identity = ServerCatalogAutoRefreshPolicy.routeIndependentIdentity(for: source)
+        #expect(identity.hasSuffix("|fields2"))
+
+        var pinned = source
+        pinned.connectionConfiguration?.selectedRoute = .publicAddress
+        pinned = pinned.projectingPreferredConnectionForLegacy()
+        var moved = pinned
+        moved.connectionConfiguration?.publicEndpoint = SourceConnectionEndpoint(host: "nas.example.net", port: 8_443, useSsl: true)
+        moved.connectionConfiguration?.additionalEndpoints = [
+            SourceConnectionAlternative(endpoint: SourceConnectionEndpoint(host: "100.64.0.10", port: 4_533, useSsl: false)),
+        ]
+        moved.palveniConnect = PalveniConnectBinding(
+            controlURL: "https://connect.example.com", nodeID: "node-1", nodeName: "Home NAS",
+            serviceID: "navidrome", serviceName: "Navidrome", scheme: "https", originalHost: "music.example.com"
+        )
+        moved = moved.projectingPreferredConnectionForLegacy()
+        for edited in [pinned, moved] {
+            #expect(MusicSourceScopeFingerprint.make(for: edited) != MusicSourceScopeFingerprint.make(for: source))
+            #expect(ServerCatalogAutoRefreshPolicy.routeIndependentIdentity(for: edited) == identity)
+            #expect(ServerCatalogAutoRefreshPolicy.recordedIdentityMatches(identity, source: edited))
+        }
+
+        var otherAccount = source
+        otherAccount.username = "someone-else"
+        #expect(!ServerCatalogAutoRefreshPolicy.recordedIdentityMatches(identity, source: otherAccount))
+    }
+
+    /// 旧版本按含线路的范围指纹记的标记：线路没动时照认，升级后不整库重扫；线路动过的最多再扫这一次。
+    @Test func legacyRouteBoundIdentityIsAcceptedOnlyWhileTheRoutesAreUnchanged() {
+        let source = MusicSource(
+            id: "legacy", name: "Jellyfin", type: .jellyfin,
+            connectionConfiguration: SourceConnectionConfiguration(
+                localEndpoint: SourceConnectionEndpoint(host: "192.168.1.30", port: 8_096, useSsl: false),
+                publicEndpoint: SourceConnectionEndpoint(host: "media.example.com", port: 443, useSsl: true)
+            ),
+            username: "listener"
+        )
+        let legacy = ServerCatalogAutoRefreshPolicy.identityFingerprint(
+            scope: MusicSourceScopeFingerprint.make(for: source), type: source.type
+        )
+        #expect(legacy != ServerCatalogAutoRefreshPolicy.routeIndependentIdentity(for: source))
+        #expect(ServerCatalogAutoRefreshPolicy.recordedIdentityMatches(legacy, source: source))
+
+        var pinned = source
+        pinned.connectionConfiguration?.selectedRoute = .publicAddress
+        #expect(!ServerCatalogAutoRefreshPolicy.recordedIdentityMatches(legacy, source: pinned))
+        #expect(ServerCatalogAutoRefreshPolicy.recordedIdentityMatches(
+            ServerCatalogAutoRefreshPolicy.routeIndependentIdentity(for: source), source: pinned
+        ))
+    }
+
     @Test func nativeCursorSourcesKeepTheirOwnPeriodicPath() {
         // Cloud drives refresh from a durable changes cursor on a 6-hour
         // cadence; they must not also be pulled into the status-probe path.

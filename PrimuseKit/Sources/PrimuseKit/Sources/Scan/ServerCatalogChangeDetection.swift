@@ -215,6 +215,18 @@ public enum ServerCatalogAutoRefreshPolicy {
         let fieldRevision = catalogFieldRevision(for: type)
         return fieldRevision > 0 ? "\(scope)|fields\(fieldRevision)" : scope
     }
+
+    /// 只认账号与内容根的源身份（`MusicSourceScopeFingerprint.credentialScope`）：换走哪条线路、改地址、
+    /// 加外网地址或隧道、Plex 刷新服务器地址，都还是同一份曲库，不能因此整库重扫。服务器真变了由状态探针看出来。
+    public static func routeIndependentIdentity(for source: MusicSource) -> String {
+        identityFingerprint(scope: MusicSourceScopeFingerprint.credentialScope(for: source), type: source.type)
+    }
+
+    /// 记下的身份还算不算这个源的。旧版本按含全部线路的范围指纹记，线路没动时照认，下一次写入就换成新算法。
+    public static func recordedIdentityMatches(_ recorded: String, source: MusicSource) -> Bool {
+        recorded == routeIndependentIdentity(for: source)
+            || recorded == identityFingerprint(scope: MusicSourceScopeFingerprint.make(for: source), type: source.type)
+    }
 }
 
 /// What set off a server catalogue check.

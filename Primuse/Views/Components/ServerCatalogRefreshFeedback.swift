@@ -311,7 +311,8 @@ extension ManualCatalogRefreshController {
             return services.scanService.scanStates[source.id]?.isScanning == true ? .alreadyScanning : .postponed
         }
 
-        let fingerprint = MusicSourceSecurityRevision.scopedFingerprint(for: source)
+        // 和自动刷新同一口径：只换了线路或地址不算换了曲库，上一次下拉记下的基线照用。
+        let fingerprint = MusicSourceSecurityRevision.credentialScopedFingerprint(for: source)
         let existing = markers[source.id].flatMap { $0.fingerprint == fingerprint ? $0 : nil }
         do {
             let status = try await services.sourceManager.serverCatalogScanStatus(

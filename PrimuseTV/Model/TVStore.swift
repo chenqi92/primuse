@@ -9664,7 +9664,7 @@ extension TVStore {
                 continue
             }
             let identity = serverCatalogIdentity(for: source)
-            let marker = markers[source.id].flatMap { $0.identityFingerprint == identity ? $0 : nil }
+            let marker = markers[source.id].flatMap { ServerCatalogAutoRefreshPolicy.recordedIdentityMatches($0.identityFingerprint, source: source) ? $0 : nil }
             let lastAsked = [marker?.lastCheckedAt, serverCatalogLastProbeAt[source.id]]
                 .compactMap { $0 }
                 .max()
@@ -9712,7 +9712,7 @@ extension TVStore {
                 ),
                 lastCheckedAt: checkedAt
             )
-            let identityChanged = markers[source.id].map { $0.identityFingerprint != identity } ?? false
+            let identityChanged = markers[source.id] != nil && marker == nil
             guard identityChanged || decision == .refresh else {
                 markers[source.id] = next
                 serverCatalogMarkers = markers
