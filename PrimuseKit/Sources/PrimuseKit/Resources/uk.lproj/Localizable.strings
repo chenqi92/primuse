@@ -1135,3 +1135,9 @@
 "error.openlist.server" = "OpenList повідомив про помилку: %@";
 "error.openlist.http" = "Сервер OpenList повернув HTTP %@.";
 "error.openlist.invalidResponse" = "OpenList повернув неповну або неочікувану відповідь.";
+"ext.tv.navStyle.prompt.title" = "Перейти на нове меню?";
+"ext.tv.navStyle.prompt.message" = "Нове меню ховається, поки ви переглядаєте вміст; натисніть «Назад», щоб відкрити його. Повернутися можна будь-коли: %@.";
+"ext.tv.navStyle.prompt.sidebarDetail" = "Бічне меню в стилі системи";
+"ext.tv.navStyle.prompt.classicDetail" = "Залишити поточне верхнє меню";
+"ext.tv.miniPlayer.accessibility" = "Зараз грає: %@";
+"ext.tv.miniPlayer.hint" = "Відкриває плеєр";

@@ -107,10 +107,6 @@ enum TVArtworkMissMemo {
 enum TVTabFocusSelectionPolicy {
     static let highlightDuration: TimeInterval = 0.18
 
-    static func contentDestination(focused: TVRoot.Tab, active: TVRoot.Tab) -> TVRoot.Tab {
-        focused == .nowPlaying ? active : focused
-    }
-
     static func settledSelection(_ selection: TVRoot.Tab?) async -> TVRoot.Tab? {
         guard let selection else { return nil }
         do { try await Task.sleep(for: .milliseconds(220)) } catch { return nil }
@@ -120,7 +116,7 @@ enum TVTabFocusSelectionPolicy {
     static func selection(
         focused: TVRoot.Tab?, active: TVRoot.Tab, allowsFocusDrivenSelection: Bool
     ) -> TVRoot.Tab? {
-        guard allowsFocusDrivenSelection, let focused, focused != active, focused != .nowPlaying else { return nil }
+        guard allowsFocusDrivenSelection, let focused, focused != active else { return nil }
         return focused
     }
 
@@ -130,19 +126,22 @@ enum TVTabFocusSelectionPolicy {
     ) -> TVTabBarFocusTarget? {
         guard let focused else { return nil }
         if let suppressedActive, suppressedActive != active { return .tab(active) }
-        if focused == .settings || focused != suppressedFocused { return nil }
+        // 齿轮和迷你播放器不是页签:设置、播放页关掉后焦点回到它们上面,就留在那里。
+        if focused == .settings || focused == .miniPlayer || focused != suppressedFocused { return nil }
         return focused == .tab(active) ? nil : .tab(active)
     }
 }
 
 enum TVTabBarFocusTarget: Hashable {
     case tab(TVRoot.Tab)
+    /// 设置齿轮左边的迷你播放器(正在放东西时才有)。
+    case miniPlayer
     case settings
 
     var tab: TVRoot.Tab? {
         switch self {
         case let .tab(tab): return tab
-        case .settings: return nil
+        case .miniPlayer, .settings: return nil
         }
     }
 }

@@ -1135,3 +1135,9 @@
 "error.openlist.server" = "أبلغ OpenList عن خطأ: %@";
 "error.openlist.http" = "أعاد خادم OpenList الرمز HTTP %@.";
 "error.openlist.invalidResponse" = "أعاد OpenList استجابة غير مكتملة أو غير متوقعة.";
+"ext.tv.navStyle.prompt.title" = "هل تريد التبديل إلى القائمة الجديدة؟";
+"ext.tv.navStyle.prompt.message" = "تختفي القائمة الجديدة أثناء التصفح؛ اضغط على رجوع لفتحها. يمكنك العودة في أي وقت من %@.";
+"ext.tv.navStyle.prompt.sidebarDetail" = "قائمة جانبية بنمط النظام";
+"ext.tv.navStyle.prompt.classicDetail" = "الإبقاء على القائمة العلوية الحالية";
+"ext.tv.miniPlayer.accessibility" = "قيد التشغيل: %@";
+"ext.tv.miniPlayer.hint" = "يفتح المشغّل";

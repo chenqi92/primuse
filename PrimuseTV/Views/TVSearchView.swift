@@ -24,8 +24,8 @@ private enum TVSearchFocusZone: Equatable {
     case suggestions
 }
 
-/// 搜索页的状态。点结果开始播放会切到「正在播放」,搜索页整页移出视图树;查询词、
-/// 搜完的结果和焦点放在 TVRoot 持有的这里,回来时原样还在,不再重搜一遍(也不再问一次 AI)。
+/// 搜索页的状态。经典顶栏换页时搜索页整页移出视图树;查询词、搜完的结果和焦点放在 TVRoot 持有的这里,
+/// 回来时原样还在,不再重搜一遍(也不再问一次 AI)。开播不离开这一页:播放页盖在当前这一层上。
 /// 普通引用类型而非 @Observable:焦点每挪一格都写一次,不能因此让搜索页整页重算。
 @MainActor
 final class TVSearchMemory {
@@ -38,27 +38,8 @@ final class TVSearchMemory {
     let appleMusic = TVAppleMusicCatalog()
     /// 媒体服务器实时搜索结果同样保留在这里。
     let serverSearch = TVServerSearchCatalog()
+    /// 最后停过焦点的那条结果:关掉专辑页、艺人页时焦点回到它。
     var lastFocusedResultID: String?
-    /// 从搜索结果里的专辑页开始播放:专辑 id 与点的那首。
-    var albumDetailID: String?
-    var albumDetailSongID: String?
-    /// 从搜索结果里的艺人页开始播放:那位艺人与开播的那首。
-    var artistDetail: TVArtist?
-    var artistDetailSongID: String?
-    /// 由 `TVRoot.leavePlayer` 打上,搜索页出现时用掉;经顶栏换页回来只保留查询与结果。
-    var restoresAfterPlayer = false
-
-    var hasReturnTarget: Bool {
-        !query.trimmingCharacters(in: .whitespaces).isEmpty
-            && (lastFocusedResultID != nil || albumDetailID != nil || artistDetail != nil)
-    }
-
-    fileprivate func forgetDetails() {
-        albumDetailID = nil
-        albumDetailSongID = nil
-        artistDetail = nil
-        artistDetailSongID = nil
-    }
 
     fileprivate func storeCompleted(
         query: String,
@@ -93,12 +74,7 @@ struct TVSearchView: View {
     @State private var query: String
     @State private var results: TVStore.TVSearchResults?
     @State private var selectedArtist: TVArtist?
-    @State private var opensPlayerAfterArtistDismissal = false
     @State private var selectedAlbum: TVAlbum?
-    /// 从播放页回来重开专辑页时,焦点要落到的那一首。
-    @State private var reopenedAlbumSongID: String?
-    /// 同上,重开的艺人页里焦点要落到的那一首。
-    @State private var reopenedArtistSongID: String?
     @State private var isSearching = false
     @State private var isSemanticSearching = false
     @State private var semanticFeedback: TVSemanticSearchFeedback
@@ -289,17 +265,9 @@ struct TVSearchView: View {
         .onChange(of: inputActive) { _, active in
             if active { focusZone = .field }
         }
-        .tvFullScreenCover(item: $selectedArtist, onDismiss: finishArtistDismissal) { artist in
-            TVArtistDetailView(
-                artist: artist,
-                openPlayer: {
-                    memory.forgetDetails()
-                    memory.artistDetail = artist
-                    memory.artistDetailSongID = store.currentSongID
-                    opensPlayerAfterArtistDismissal = true
-                },
-                initialFocusSongID: reopenedArtistSongID
-            )
+        // 在艺人页、专辑页里开播:播放页盖在那一页上,关掉后回到那一页;那一页关掉时焦点回到打开它的那条结果。
+        .tvFullScreenCover(item: $selectedArtist, onDismiss: focusRememberedResult) { artist in
+            TVArtistDetailView(artist: artist, openPlayer: openPlayer)
                 .environment(store)
         }
         .onChange(of: selectedArtist) { _, artist in
@@ -314,15 +282,8 @@ struct TVSearchView: View {
             album: $selectedAlbum,
             openPlayer: openPlayer,
             onPresentationChanged: onModalActivityChanged,
-            initialFocusSongID: reopenedAlbumSongID,
-            onPlaybackStarted: { albumID, songID in
-                memory.forgetDetails()
-                memory.albumDetailID = albumID
-                memory.albumDetailSongID = songID
-            },
-            onClosed: closeAlbumDetail
+            onClosed: focusRememberedResult
         ))
-        .onAppear(perform: restoreAfterPlayer)
     }
 
     // MARK: 左列 — 搜索框(单层玻璃盒) + 实时结果
@@ -827,42 +788,9 @@ struct TVSearchView: View {
         }
     }
 
-    // MARK: 从播放页回来
+    // MARK: 关掉专辑页、艺人页后的焦点
 
-    /// 搜索页出现:从播放页按 Menu 回来的那一次,先重开起播的那张专辑页,否则把焦点放回
-    /// 刚点的那条结果;经顶栏换页回来只留着查询词和结果,焦点照旧在顶栏。
-    private func restoreAfterPlayer() {
-        let restores = memory.restoresAfterPlayer
-        memory.restoresAfterPlayer = false
-        guard restores else {
-            memory.forgetDetails()
-            return
-        }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        if let albumID = memory.albumDetailID, let album = store.album(albumID) {
-            reopenedAlbumSongID = memory.albumDetailSongID
-            withTransaction(transaction) { selectedAlbum = album }
-            return
-        }
-        if let artist = memory.artistDetail, !store.songs(forArtistID: artist.id).isEmpty {
-            reopenedArtistSongID = memory.artistDetailSongID
-            withTransaction(transaction) { selectedArtist = artist }
-            return
-        }
-        memory.forgetDetails()
-        focusRememberedResult()
-    }
-
-    /// 专辑页被 Menu 关掉(不是因为起播):焦点回到打开它的那张专辑卡片。
-    private func closeAlbumDetail() {
-        memory.albumDetailID = nil
-        memory.albumDetailSongID = nil
-        reopenedAlbumSongID = nil
-        focusRememberedResult()
-    }
-
-    /// 结果是从记忆里原样拿回来的,那一行一出现就在;刚建出来时设的焦点可能被吞掉,
+    /// 专辑页、艺人页被 Menu 关掉:焦点回到打开它的那条结果。刚收起时设的焦点可能被吞掉,
     /// 没落上再设一次。那条结果已经不在了就交回顶栏。
     private func focusRememberedResult() {
         guard let target = memory.lastFocusedResultID else { return }
@@ -885,19 +813,6 @@ struct TVSearchView: View {
             #endif
             if focusedResultID == nil, !inputActive { onReturnToTabs() }
         }
-    }
-
-    private func finishArtistDismissal() {
-        reopenedArtistSongID = nil
-        guard opensPlayerAfterArtistDismissal else {
-            // 用户在艺人页按 Menu 关掉:焦点回到打开它的那张艺人卡片。
-            memory.artistDetail = nil
-            memory.artistDetailSongID = nil
-            focusRememberedResult()
-            return
-        }
-        opensPlayerAfterArtistDismissal = false
-        TVModalHandoff.afterFocusSettles(openPlayer)
     }
 }
 

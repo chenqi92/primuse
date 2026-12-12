@@ -16,13 +16,16 @@ struct TVTabBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let active: TVRoot.Tab
     /// 当前该出现的页(电台 / 有声按有无内容增减),顺序即显示顺序。
-    var tabs: [TVRoot.Tab] = [.home, .library, .nowPlaying, .playlists, .sources, .search]
+    var tabs: [TVRoot.Tab] = [.home, .library, .playlists, .sources, .search]
     var onSelect: (TVRoot.Tab) -> Void
     var onContentDown: (TVRoot.Tab) -> Void
     var focusRequest: Int
     var allowsFocusDrivenSelection = true
     var onFocusChanged: (Bool) -> Void
     var onSettings: () -> Void
+    /// 设置齿轮左边放迷你播放器(正在放东西时才出现)。
+    var showsMiniPlayer = false
+    var onOpenPlayer: () -> Void = {}
     @FocusState private var focusedTarget: TVTabBarFocusTarget?
     @State private var pendingProgrammaticFocusTarget: TVTabBarFocusTarget?
     @State private var selectionIntentRevision = 0
@@ -95,12 +98,26 @@ struct TVTabBar: View {
 
             Spacer(minLength: 0)
 
-            // 设置入口(原账户头像改为设置按钮)
-            TVSettingsButton(
-                isFocused: focusedTarget == .settings,
-                action: onSettings
-            )
-            .focused($focusedTarget, equals: .settings)
+            HStack(spacing: 0) {
+                // 页签往右依次是迷你播放器、齿轮;两者都不是页签,焦点落上去不换页。
+                if showsMiniPlayer {
+                    TVMiniPlayerSlot(
+                        isFocused: focusedTarget == .miniPlayer,
+                        focus: $focusedTarget,
+                        onContentDown: {
+                            selectionIntentRevision &+= 1
+                            onContentDown(active)
+                        },
+                        action: onOpenPlayer
+                    )
+                }
+                // 设置入口(原账户头像改为设置按钮)
+                TVSettingsButton(
+                    isFocused: focusedTarget == .settings,
+                    action: onSettings
+                )
+                .focused($focusedTarget, equals: .settings)
+            }
         }
         .onChange(of: focusedTarget) { previous, focused in
             selectionIntentRevision &+= 1

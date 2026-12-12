@@ -1188,3 +1188,9 @@
 "error.openlist.server" = "OpenList에서 오류를 반환했습니다: %@";
 "error.openlist.http" = "OpenList 서버가 HTTP %@을(를) 반환했습니다.";
 "error.openlist.invalidResponse" = "OpenList에서 불완전하거나 예상하지 못한 응답을 반환했습니다.";
+"ext.tv.navStyle.prompt.title" = "새 메뉴로 바꿀까요?";
+"ext.tv.navStyle.prompt.message" = "새 메뉴는 콘텐츠를 보는 동안 자동으로 숨겨지고, 뒤로 버튼을 누르면 열립니다. 언제든지 %@에서 되돌릴 수 있습니다.";
+"ext.tv.navStyle.prompt.sidebarDetail" = "시스템 스타일 사이드 메뉴";
+"ext.tv.navStyle.prompt.classicDetail" = "지금의 상단 메뉴 유지";
+"ext.tv.miniPlayer.accessibility" = "지금 재생 중: %@";
+"ext.tv.miniPlayer.hint" = "플레이어를 엽니다";

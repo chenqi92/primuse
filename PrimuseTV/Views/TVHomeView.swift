@@ -2,26 +2,20 @@
 import SwiftUI
 import PrimuseKit
 
-/// 首页的返回位置与跨换页复用的推荐状态。首页随顶栏换页移出视图树时保留推荐候选与 AI 推荐模型,
+/// 首页的焦点记忆与跨换页复用的推荐状态。首页随顶栏换页移出视图树时保留推荐候选与 AI 推荐模型,
 /// 切回首页当帧即展示既有内容,避免重新查库与布局二次跳变。
 @MainActor
 final class TVHomeBrowseMemory {
+    /// 打开专辑页的那张卡片:专辑页按 Menu 关掉时焦点回到它。
     var cardID: String?
-    var albumDetailID: String?
-    var albumDetailSongID: String?
-    var restoresAfterPlayer = false
     let aiRecommendation = AIRecommendationViewModel()
     var recommendationCandidateKey: String?
     // crash-pattern: allow library-array-property 首页推荐候选缓存,上界 12 首
     var recommendationCandidates: [Song] = []
 
-    var hasReturnTarget: Bool { cardID != nil || albumDetailID != nil }
-
+    /// 换页签回来时不恢复焦点(焦点照旧在顶栏);推荐缓存留着。
     func forget() {
         cardID = nil
-        albumDetailID = nil
-        albumDetailSongID = nil
-        restoresAfterPlayer = false
     }
 }
 
@@ -49,11 +43,9 @@ struct TVHomeView: View {
     @State private var radioDeleteRequest: TVRadioDeleteRequest?
     @State private var selectedAlbum: TVAlbum?
     @FocusState private var focusedRadioID: String?
-    /// 电台以外的卡片(歌曲 / 专辑),值是 `cardID(_:_:)`。播放页回来时据此放回焦点。
+    /// 电台以外的卡片(歌曲 / 专辑),值是 `cardID(_:_:)`。关掉专辑页时据此放回焦点。
     @FocusState private var focusedCardID: String?
-    /// 从播放页回来重开专辑页时,焦点要落到的那一首。
-    @State private var reopenedAlbumSongID: String?
-    /// 从播放页按 Menu 回来时放回哪张卡片,由 TVRoot 持有(首页会整页移出视图树)。
+    /// 关掉专辑页时放回哪张卡片,以及跨换页的推荐缓存,由 TVRoot 持有(首页会整页移出视图树)。
     let browseMemory: TVHomeBrowseMemory
     private var aiRecommendation: AIRecommendationViewModel { browseMemory.aiRecommendation }
     /// 记住的卡片已经不在了:焦点照旧回顶栏。
@@ -167,14 +159,9 @@ struct TVHomeView: View {
             album: $selectedAlbum,
             openPlayer: openPlayer,
             onPresentationChanged: onModalPresentationChanged,
-            initialFocusSongID: reopenedAlbumSongID,
-            onPlaybackStarted: { albumID, songID in
-                browseMemory.albumDetailID = albumID
-                browseMemory.albumDetailSongID = songID
-            },
-            onClosed: closeAlbumDetail
+            onClosed: focusRememberedCard
         ))
-        .onAppear(perform: restoreAfterPlayer)
+        .onAppear { browseMemory.forget() }
         .onDisappear {
             if showsRadioAdd { onModalPresentationChanged(false) }
         }
@@ -255,7 +242,7 @@ struct TVHomeView: View {
                     focusBinding: $focusedCardID,
                     cardID: { cardID("scene", $0.rawValue) },
                     reflectionTint: heroAmbientTint(snap),
-                    onStarted: { playerOpener($0)() }
+                    onStarted: { _ in openPlayer() }
                 )
             }
         case .recommendations:
@@ -276,14 +263,14 @@ struct TVHomeView: View {
                 if !recentlyPlayed.isEmpty {
                     TVRow(label: PMString("ext.tv.home.recentlyPlayed"), rule: true) {
                         ForEach(Array(recentlyPlayed.enumerated()), id: \.element.id) { index, song in
-                            TVSongCard(song: song, ordinal: index + 1, action: playerOpener(cardID("recent", song.id)))
+                            TVSongCard(song: song, ordinal: index + 1, action: openPlayer)
                                 .focused($focusedCardID, equals: cardID("recent", song.id))
                         }
                     }
                 } else if snap.heroAlbum == nil {
                     TVRow(label: PMString("ext.tv.nav.library"), rule: true) {
                         ForEach(Array(store.leadingVisibleSongs(limit: 15).enumerated()), id: \.element.id) { index, song in
-                            TVSongCard(song: song, ordinal: index + 1, action: playerOpener(cardID("songs", song.id)))
+                            TVSongCard(song: song, ordinal: index + 1, action: openPlayer)
                                 .focused($focusedCardID, equals: cardID("songs", song.id))
                         }
                     }
@@ -327,7 +314,7 @@ struct TVHomeView: View {
             focusBinding: $focusedCardID,
             focusID: id
         ) {
-            if store.playRecentlyAdded(includingExternalSongs: showsExternalAlbums) { playerOpener(id)() }
+            if store.playRecentlyAdded(includingExternalSongs: showsExternalAlbums) { openPlayer() }
         }
     }
 
@@ -352,7 +339,7 @@ struct TVHomeView: View {
                         radioDeleteRequest = TVRadioDeleteRequest(station: $0, siblingIDs: homeStationIDs)
                     },
                     onModalPresentationChanged: onModalPresentationChanged,
-                    action: playerOpener(cardID("radio", station.id))
+                    action: openPlayer
                 )
             }
             if store.radioStations.count > Self.homeRadioLimit {
@@ -376,23 +363,15 @@ struct TVHomeView: View {
         }
     }
 
-    // MARK: - 从播放页回来
+    // MARK: - 关掉专辑页后的焦点
 
     /// 同一张专辑 / 同一首歌会出现在好几排里,焦点 id 带上所在的那一排。
     private func cardID(_ row: String, _ id: String) -> String { row + ":" + id }
 
-    /// 卡片开始播放:先记下是哪一张,播放页按 Menu 回来时焦点回到它。
-    private func playerOpener(_ cardID: String) -> () -> Void {
-        { [browseMemory, openPlayer] in
-            browseMemory.cardID = cardID
-            openPlayer()
-        }
-    }
-
-    /// 按下专辑卡片先进专辑页;在专辑页里起播,回来时先重开专辑页,再回这张卡片。
+    /// 按下专辑卡片先进专辑页;在专辑页里起播,播放页盖在专辑页上。专辑页按 Menu 关掉时焦点回到这张卡片。
     private func albumCard(_ album: TVAlbum, row: String) -> some View {
         let id = cardID(row, album.id)
-        return TVAlbumCard(album: album, action: playerOpener(id),
+        return TVAlbumCard(album: album, action: openPlayer,
                            onOpen: {
                                browseMemory.cardID = id
                                selectedAlbum = album
@@ -401,34 +380,7 @@ struct TVHomeView: View {
                            showsExternalAlbums: row == "added" ? $showsExternalAlbums : nil)
     }
 
-    /// 首页出现:只有从播放页按 Menu 回来的那一次才恢复;经顶栏换页回来把记的全忘掉。
-    private func restoreAfterPlayer() {
-        guard browseMemory.restoresAfterPlayer else {
-            browseMemory.forget()
-            return
-        }
-        browseMemory.restoresAfterPlayer = false
-        if let albumID = browseMemory.albumDetailID, let album = store.album(albumID) {
-            reopenedAlbumSongID = browseMemory.albumDetailSongID
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { selectedAlbum = album }
-            return
-        }
-        browseMemory.albumDetailID = nil
-        browseMemory.albumDetailSongID = nil
-        focusRememberedCard()
-    }
-
-    /// 专辑页被 Menu 关掉(不是因为起播):焦点回到打开它的那张卡片。
-    private func closeAlbumDetail() {
-        browseMemory.albumDetailID = nil
-        browseMemory.albumDetailSongID = nil
-        reopenedAlbumSongID = nil
-        focusRememberedCard()
-    }
-
-    /// 首页刚建出来、或专辑页刚收起时设的焦点可能被吞掉,没落上就再设一次;
+    /// 专辑页刚收起时设的焦点可能被吞掉,没落上就再设一次;
     /// 那张卡片已经不在(比如那张专辑被删了)就交回顶栏。用掉即忘。
     private func focusRememberedCard() {
         guard let target = browseMemory.cardID else { return }
@@ -506,7 +458,7 @@ struct TVHomeView: View {
         return TVAlbumCard(
             album: album,
             subtitleOverride: resolvedReason.isEmpty ? nil : resolvedReason,
-            action: playerOpener(id),
+            action: openPlayer,
             onOpen: {
                 browseMemory.cardID = id
                 selectedAlbum = album
@@ -600,7 +552,7 @@ struct TVHomeView: View {
                                 song: song,
                                 ordinal: songOrdinals[songID],
                                 reason: aiRecommendation.reason(for: song.id) ?? "",
-                                action: playerOpener(cardID("ai", song.id))
+                                action: openPlayer
                             )
                             .focused($focusedCardID, equals: cardID("ai", song.id))
                         }

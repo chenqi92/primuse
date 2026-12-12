@@ -1135,3 +1135,9 @@
 "error.openlist.server" = "OpenList bir hata bildirdi: %@";
 "error.openlist.http" = "OpenList sunucusu HTTP %@ döndürdü.";
 "error.openlist.invalidResponse" = "OpenList eksik veya beklenmeyen bir yanıt döndürdü.";
+"ext.tv.navStyle.prompt.title" = "Yeni menüye geçilsin mi?";
+"ext.tv.navStyle.prompt.message" = "Yeni menü içeriğe göz atarken gizlenir; açmak için Geri'ye basın. İstediğiniz zaman %@ bölümünden geri dönebilirsiniz.";
+"ext.tv.navStyle.prompt.sidebarDetail" = "Sistem tarzı yan menü";
+"ext.tv.navStyle.prompt.classicDetail" = "Mevcut üst menüyü koru";
+"ext.tv.miniPlayer.accessibility" = "Şimdi çalıyor: %@";
+"ext.tv.miniPlayer.hint" = "Oynatıcıyı açar";

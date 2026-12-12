@@ -26,7 +26,8 @@ private var tvDebugShelfLaunch: (show: Bool, tab: TVPlayerShelfTab) {
 
 /// tvOS 正在播放 — 左列封面+元数据+进度+传输键,右列巨幅逐字歌词(对应 TVNowPlayingArtboard)。
 /// 按封面或往下走到底升起快切货架(`TVPlayerShelf`),在播放页里直接换专辑 / 艺术家 / 流派;
-/// 长按封面是喜欢、前往、随机、睡眠定时与更多。Menu 键先收起货架,再离开播放页。
+/// 长按封面是喜欢、前往、随机、睡眠定时与更多。Menu 键先收起货架,再关掉播放页。
+/// 播放页由此刻最上层的全屏页盖上来(`TVPresentedPlayer`),关掉就回到弹出它的那一层。
 struct TVNowPlayingView: View {
     @Environment(TVStore.self) private var store
     @AppStorage(PlayerAppearancePreferences.simulatesWordLyricsKey)
@@ -38,7 +39,7 @@ struct TVNowPlayingView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var inheritedLayoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 离开播放页时这一页还要原地淡出一会儿(`TVTabContent`),这期间被禁用,不再自己进沉浸展示。
+    /// 被禁用时(盖住、收起的那一下)不再自己进沉浸展示。
     @Environment(\.isEnabled) private var isEnabled
     /// 歌词字体(#332),和 iPhone、Mac 同一份设置。
     @Environment(\.lyricsTypeface) private var lyricsTypeface
@@ -48,13 +49,9 @@ struct TVNowPlayingView: View {
     /// 按 meta 字号同步缩放,并留足最长形如 -63:20 的六个等宽字符。
     @ScaledMetric(wrappedValue: 96, relativeTo: .caption) private var timeLabelWidth: CGFloat
 
-    var isTabContent = false
-    var focusRequest: TVContentFocusRequest?
+    /// 弹出后焦点先落在哪(主按钮 / 进度条),由 `TVPlayerPresentationCenter` 发来;播放页里再长按播放键也走它。
+    var focusRequest: TVPlayerFocusRequest?
     var interactionRequest = 0
-    var onContentAppeared: (TVNowPlayingFocusMode) -> Void = { _ in }
-    var onContentModeChanged: (TVNowPlayingFocusMode) -> Void = { _ in }
-    var onProgressFocused: () -> Void = {}
-    var onReturnToTabs: () -> Void = {}
     var onModalActivityChanged: (Bool) -> Void = { _ in }
 
     @State private var artworkDirectionalCommands = TVImmersiveDirectionalCommandState()
@@ -208,10 +205,8 @@ struct TVNowPlayingView: View {
                 if !shelfReleasesFocus { closeShelf(startedPlayback: false) }
             } else if store.isMusicVideoPlaybackActive, !musicVideoChromeHidden, !musicVideoChromeYieldsFocus,
                       activePresentationCount == 0 {
-                // MV 全屏时控件排还在:先收起控件排只留画面,再按一次才离开播放页。
+                // MV 全屏时控件排还在:先收起控件排只留画面,再按一次才关掉播放页。
                 yieldMusicVideoChromeFocus()
-            } else if isTabContent {
-                onReturnToTabs()
             } else {
                 dismiss()
             }
@@ -225,7 +220,6 @@ struct TVNowPlayingView: View {
             // 播放页整页重建时全屏效果跟着被收掉,不经过 onChange(showImmersive)。
             pdiag("tv nowPlaying appear showImmersive=\(showImmersive)")
             FullscreenPlayerEffectSync.shared.install()
-            onContentAppeared(focusMode)
         }
         // 路由通知在系统的后台线程上发,先切回主线程再动状态。
         .onReceive(
@@ -234,14 +228,17 @@ struct TVNowPlayingView: View {
         ) { _ in
             outputRouteRevision &+= 1
         }
-        .task(id: focusRequest?.id) {
+        // 出现时和每一次新的请求(播放页里长按播放键)都按请求落焦点。
+        .task(id: focusRequest?.serial) {
             guard let request = focusRequest else { return }
             await Task.yield()
             guard !Task.isCancelled, focusRequest == request else { return }
-            applyFocusRequest(request)
+            applyFocusRequest(request.focus)
         }
-        .onChange(of: focusMode) { _, mode in
-            onContentModeChanged(mode)
+        // 先弹后起播(Apple Music、服务器搜索的专辑):内容到了再按请求落一次;歌曲、电台之间换时落到主按钮。
+        .onChange(of: focusMode) { previous, mode in
+            guard mode != .empty else { return }
+            applyFocusRequest(previous == .empty ? focusRequest?.focus ?? .primary : .primary)
         }
         .tvFullScreenCover(isPresented: $showOptions, onDismiss: {
             guard let tab = pendingShelfTab else { return }
@@ -296,9 +293,6 @@ struct TVNowPlayingView: View {
             registerInteraction()
             if let target { shelfFocusMemory.lastFocused = .transport(target) }
         }
-        .onChange(of: scrubberFocused) { _, focused in
-            if focused { onProgressFocused() }
-        }
         .onChange(of: playerHoldsFocus) { _, holds in
             if holds { finishClosingShelf() }
         }
@@ -352,7 +346,7 @@ struct TVNowPlayingView: View {
                 Text(PMString("ext.tv.nowPlaying.notPlaying")).tvFont(size: 40, weight: .bold, relativeTo: .title2).foregroundStyle(TVColor.text)
                 Text(PMString("ext.tv.nowPlaying.pickASong")).tvFont(.caption).foregroundStyle(TVColor.textMuted)
             }
-            .padding(.top, isTabContent ? TVSpace.pageTop / 2 : 0)
+            .padding(.top, TVSpace.pageTop / 2)
         }
     }
 
@@ -484,8 +478,8 @@ struct TVNowPlayingView: View {
                 }
                 .focusScope(playerFocus)
                 .padding(.horizontal, 100)
-                .padding(.top, isTabContent ? TVSpace.pageTop : 80)
-                .padding(.bottom, isTabContent ? TVSpace.pageBottom : 70)
+                .padding(.top, TVSpace.pageTop)
+                .padding(.bottom, TVSpace.pageBottom)
             }
         }
     }
@@ -589,8 +583,8 @@ struct TVNowPlayingView: View {
             }
             .focusScope(playerFocus)
             .padding(.horizontal, 110)
-            .padding(.top, isTabContent ? TVSpace.pageTop : 110)
-            .padding(.bottom, isTabContent ? TVSpace.pageBottom : 110)
+            .padding(.top, TVSpace.pageTop)
+            .padding(.bottom, TVSpace.pageBottom)
         }
     }
 
@@ -645,24 +639,22 @@ struct TVNowPlayingView: View {
         return store.isLiveRadio ? .liveRadio : .song
     }
 
-    private func applyFocusRequest(_ request: TVContentFocusRequest?) {
-        guard let request, case let .nowPlaying(target) = request.target else { return }
-        // 货架开着时焦点归货架:弹层收起后的焦点恢复不能把它关掉;只有长按播放键
-        // 跳进度才收起货架(它挡在进度条前面)。
+    /// 把焦点放到进度条或主按钮(歌曲是封面,电台是播放键)上。没在放时什么也不做。
+    private func applyFocusRequest(_ focus: TVPlayerInitialFocus) {
+        guard focusMode != .empty else { return }
+        // 货架开着时焦点归货架:只有长按播放键跳进度才收起货架(它挡在进度条前面)。
         if showShelf, !shelfReleasesFocus {
-            guard target == .scrubber else { return }
+            guard focus == .scrubber else { return }
             releaseShelfFocus()
         }
-        if target == .scrubber, focusMode == .song, store.duration > 0 {
+        if focus == .scrubber, focusMode == .song, store.duration > 0 {
             registerInteraction()
             focusedTransport = nil
             resetFocus(in: playerFocus)
             scrubberFocused = true
-        } else if request.target == TVContentFocusRoutingPolicy.target(
-            for: .nowPlaying, nowPlayingMode: focusMode
-        ) {
+        } else {
             scrubberFocused = false
-            focusedTransport = target
+            focusedTransport = focusMode == .liveRadio ? .liveRadioPrimary : .songPrimary
         }
     }
 
@@ -803,8 +795,8 @@ struct TVNowPlayingView: View {
         .focusScope(playerFocus)
         .focusSection()
         .padding(.horizontal, 100)
-        .padding(.top, isTabContent ? TVSpace.pageTop : 78)
-        .padding(.bottom, isTabContent ? TVSpace.pageBottom : 70)
+        .padding(.top, TVSpace.pageTop)
+        .padding(.bottom, TVSpace.pageBottom)
     }
 
     // MARK: MV 全屏控件排的自动收起
@@ -1313,7 +1305,7 @@ struct TVNowPlayingView: View {
                        onInteraction: registerInteraction,
                        onFinish: { focusedTransport = immersiveDark ? .songPrimary : .playPause },
                        focused: $scrubberFocused)
-                .prefersDefaultFocus(focusRequest?.target == .nowPlaying(.scrubber), in: playerFocus)
+                .prefersDefaultFocus(focusRequest?.focus == .scrubber, in: playerFocus)
             Text("-\(TVFmt.time(max(0, dur - cur)))").tvFont(.meta, design: .monospaced)
                 .foregroundStyle(immersiveDark ? Color.white.opacity(0.60) : TVColor.textMuted)
                 .lineLimit(1)
@@ -2679,7 +2671,8 @@ struct TVArtistLinkView: View {
 
     var body: some View {
         if let artist = chosen ?? (artists.count == 1 ? artists.first : nil) {
-            TVArtistDetailView(artist: artist)
+            // 这一页盖在播放页上:在这里开播就关掉自己,回到播放页听刚点的那首。
+            TVArtistDetailView(artist: artist, openPlayer: { dismiss() })
         } else {
             ZStack {
                 TVAmbientBackdrop(tint: TVColor.brand, tint2: TVColor.brandSecondary, strength: 0.4)

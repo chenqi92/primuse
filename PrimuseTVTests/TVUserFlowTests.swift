@@ -213,14 +213,19 @@ final class TVUserFlowPolicyTests: XCTestCase {
         )
     }
 
-    func testTVEditPolicyRejectsOAuthButAllowsS3AndAddressSources() {
+    func testTVEditPolicyAllowsCloudDrivesS3AndAddressSourcesButNotOAuthServers() {
+        // 网盘在电视上也能改名字、iCloud 同步和令牌,用 OAuth 登录的也一样。
         var cloud = MusicSource(name: "Cloud", type: .oneDrive)
         cloud.authType = .oauth
         var s3 = MusicSource(name: "S3", type: .s3)
         s3.authType = .password
+        // 要填地址的服务器换成 OAuth 登录时,电视上改不了(没有地方重新授权)。
+        var server = MusicSource(name: "Server", type: .jellyfin)
+        server.authType = .oauth
 
-        XCTAssertFalse(TVSourceEditPolicy.canEdit(cloud))
+        XCTAssertTrue(TVSourceEditPolicy.canEdit(cloud))
         XCTAssertTrue(TVSourceEditPolicy.canEdit(s3))
+        XCTAssertFalse(TVSourceEditPolicy.canEdit(server))
     }
 
     func testTVS3PathPolicyPreservesLeadingAndTrailingSpaces() {
@@ -379,70 +384,7 @@ final class TVLibraryInsightEditingTests: XCTestCase {
 
 @MainActor
 final class TVListeningReturnRenderingTests: XCTestCase {
-    func testRadioReturnRevealsStationBeyondFirstPageInOriginalFolder() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let suite = "TVListeningReturn.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer {
-            defaults.removePersistentDomain(forName: suite)
-        }
-        let store = TVStore(
-            sourcesStore: SourcesStore(storageDirectoryURL: directory),
-            library: MusicLibrary(storageDirectory: directory), defaults: defaults,
-            sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json"))
-        )
-        addTeardownBlock { @MainActor [weak store] in
-            for _ in 0..<20 where store != nil {
-                try await Task.sleep(for: .milliseconds(100))
-            }
-            if store == nil { try? FileManager.default.removeItem(at: directory) }
-        }
-        store.radioStations = (0..<120).map {
-            RadioStation(id: "return-\($0)", name: "Station \($0)",
-                         streamURL: "https://example.invalid/\($0).mp3", folderName: "Jazz")
-        } + [RadioStation(id: "other", name: "Other", streamURL: "https://example.invalid/other.mp3", folderName: "Talk")]
-        let memory = TVRadioReturnMemory()
-        memory.selection = .folder("jazz")
-        memory.stationID = "return-95"
-        memory.restoresAfterPlayer = true
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.keyWindow
-        let window = UIWindow(windowScene: scene)
-        let host = UIHostingController(rootView: TVRadioPageView(memory: memory).environment(store))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
-            previous?.makeKeyAndVisible()
-            store.engine.stop()
-        }
-        var focusedFrame = CGRect.zero
-        var offset: CGFloat = 0
-        for _ in 0..<40 {
-            try await Task.sleep(for: .milliseconds(100))
-            focusedFrame = UIFocusSystem(for: host.view)?.focusedItem?.frame ?? .zero
-            offset = verticalScroll(in: host.view)?.contentOffset.y ?? 0
-            if offset > 1000, focusedFrame.height > 200 { break }
-        }
-        try await Task.sleep(for: .milliseconds(400))
-        focusedFrame = UIFocusSystem(for: host.view)?.focusedItem?.frame ?? .zero
-        // SwiftUI 的焦点项不是 UIView；同时检查深处的滚动位置与卡片焦点，避免把首屏回退当成恢复。
-        XCTAssertGreaterThan(offset, 1000)
-        XCTAssertGreaterThan(focusedFrame.width, 200)
-        XCTAssertGreaterThan(focusedFrame.height, 200)
-        let attachment = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-        })
-        attachment.name = "Radio return to station 95"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        XCTAssertEqual(memory.selection, .folder("jazz"))
-        XCTAssertFalse(memory.restoresAfterPlayer)
-    }
-
-    func testSettingsModalDismissalKeepsSettingsAndLeftwardSweepToNowPlaying() {
+    func testSettingsModalDismissalKeepsSettingsAndLeftwardSweep() {
         // 关闭设置弹层时,若焦点仍在设置按钮上,不应被重设为当前 tab。
         XCTAssertNil(
             TVTabFocusSelectionPolicy.restoredFocusAfterSuppression(
@@ -452,8 +394,16 @@ final class TVListeningReturnRenderingTests: XCTestCase {
                 suppressedFocused: .settings
             )
         )
-        // 弹层恢复期间用户向左连按到中间项或「正在播放」时,保留用户横移落点,不拉回旧 tab。
-        for destination in [TVRoot.Tab.sources, .playlists, .nowPlaying] {
+        // 弹层恢复期间用户向左连按到迷你播放器或中间的页签时,保留用户横移落点,不拉回旧 tab。
+        XCTAssertNil(
+            TVTabFocusSelectionPolicy.restoredFocusAfterSuppression(
+                active: .search,
+                focused: .miniPlayer,
+                suppressedActive: .search,
+                suppressedFocused: .settings
+            )
+        )
+        for destination in [TVRoot.Tab.sources, .playlists] {
             XCTAssertNil(
                 TVTabFocusSelectionPolicy.restoredFocusAfterSuppression(
                     active: .search,
@@ -464,7 +414,7 @@ final class TVListeningReturnRenderingTests: XCTestCase {
                 "Leftward sweep onto \(destination.rawValue) must not be yanked back"
             )
         }
-        // 从全屏播放页退回原模块时(active 已变),仍收束掉顶栏旧焦点。
+        // 弹层期间换了页(active 已变),仍收束掉顶栏旧焦点。
         XCTAssertEqual(
             TVTabFocusSelectionPolicy.restoredFocusAfterSuppression(
                 active: .library,
@@ -490,25 +440,14 @@ final class TVListeningReturnRenderingTests: XCTestCase {
         let memory = TVHomeBrowseMemory()
         let song = Song(id: "rec-1", title: "Track", fileFormat: .mp3, filePath: "/a.mp3", sourceID: "s1")
         memory.cardID = "added:album-1"
-        memory.albumDetailID = "album-1"
-        memory.albumDetailSongID = "rec-1"
-        memory.restoresAfterPlayer = true
         memory.recommendationCandidateKey = "1#0#true#true"
         memory.recommendationCandidates = [song]
 
         memory.forget()
 
         XCTAssertNil(memory.cardID)
-        XCTAssertNil(memory.albumDetailID)
-        XCTAssertNil(memory.albumDetailSongID)
-        XCTAssertFalse(memory.restoresAfterPlayer)
         XCTAssertEqual(memory.recommendationCandidateKey, "1#0#true#true")
         XCTAssertEqual(memory.recommendationCandidates.map(\.id), ["rec-1"])
-    }
-
-    private func verticalScroll(in view: UIView) -> UIScrollView? {
-        if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height { return scroll }
-        return view.subviews.lazy.compactMap { self.verticalScroll(in: $0) }.first
     }
 }
 

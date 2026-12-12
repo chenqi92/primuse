@@ -1186,3 +1186,9 @@
 "error.openlist.server" = "OpenList reported an error: %@";
 "error.openlist.http" = "The OpenList server returned HTTP %@.";
 "error.openlist.invalidResponse" = "OpenList returned an incomplete or unexpected response.";
+"ext.tv.navStyle.prompt.title" = "Switch to the new menu?";
+"ext.tv.navStyle.prompt.message" = "The new menu tucks away while you browse; press Back to open it. You can switch back anytime in %@.";
+"ext.tv.navStyle.prompt.sidebarDetail" = "System-style side menu";
+"ext.tv.navStyle.prompt.classicDetail" = "Keep the current top menu";
+"ext.tv.miniPlayer.accessibility" = "Now Playing: %@";
+"ext.tv.miniPlayer.hint" = "Opens the player";

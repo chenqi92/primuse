@@ -295,6 +295,8 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
 /// 偏好决定联网拉取还是仅本地重载。
 @main
 struct PrimuseTVApp: App {
+    /// 只在这台电视第一次跑 Primuse 时为 true(这一次播了种);导航样式的启动决定拿它判断新装还是升级。
+    /// 必须是第一个存储属性:它要在任何代码写偏好之前运行,代理也是在它之后才建出来。
     private let listeningDefaultsInitialized = ListeningDiscoveryDefaults.initializeIfNeeded(platform: .tvOS)
     @UIApplicationDelegateAdaptor(PrimuseTVAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
@@ -321,7 +323,7 @@ struct PrimuseTVApp: App {
 
     var body: some Scene {
         WindowGroup {
-            TVRoot()
+            TVRoot(navigation: .launch(isFreshInstall: listeningDefaultsInitialized))
                 .transportTrustAlerts()
                 .environment(store)
                 .environment(themeState)

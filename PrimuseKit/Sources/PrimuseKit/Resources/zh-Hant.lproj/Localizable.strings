@@ -1185,3 +1185,9 @@
 "error.openlist.server" = "OpenList 回報錯誤：%@";
 "error.openlist.http" = "OpenList 伺服器傳回 HTTP %@。";
 "error.openlist.invalidResponse" = "OpenList 傳回的資料不完整或格式不正確。";
+"ext.tv.navStyle.prompt.title" = "換成新版選單？";
+"ext.tv.navStyle.prompt.message" = "新版選單在進入內容時會自動收起，按返回鍵展開。隨時可在 %@ 換回。";
+"ext.tv.navStyle.prompt.sidebarDetail" = "系統樣式的側邊選單";
+"ext.tv.navStyle.prompt.classicDetail" = "保持現在的頂部選單";
+"ext.tv.miniPlayer.accessibility" = "正在播放：%@";
+"ext.tv.miniPlayer.hint" = "打開播放頁";

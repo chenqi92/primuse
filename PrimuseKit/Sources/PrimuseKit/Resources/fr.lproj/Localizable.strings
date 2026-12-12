@@ -1188,3 +1188,9 @@
 "error.openlist.server" = "OpenList a signalé une erreur : %@";
 "error.openlist.http" = "Le serveur OpenList a renvoyé HTTP %@.";
 "error.openlist.invalidResponse" = "OpenList a renvoyé une réponse incomplète ou inattendue.";
+"ext.tv.navStyle.prompt.title" = "Passer au nouveau menu ?";
+"ext.tv.navStyle.prompt.message" = "Le nouveau menu se masque pendant la navigation ; appuyez sur Retour pour l’ouvrir. Vous pouvez revenir à tout moment dans %@.";
+"ext.tv.navStyle.prompt.sidebarDetail" = "Menu latéral façon système";
+"ext.tv.navStyle.prompt.classicDetail" = "Garder le menu du haut actuel";
+"ext.tv.miniPlayer.accessibility" = "À l’écoute : %@";
+"ext.tv.miniPlayer.hint" = "Ouvre le lecteur";

@@ -2,8 +2,9 @@
 import SwiftUI
 import PrimuseKit
 
-/// 资料库网格的浏览位置。播放专辑会切到「正在播放」,资料库整页随之移出视图树;
-/// 回来时靠它把渲染范围、滚动位置和焦点放回上次那张卡片,不再从头找起。
+/// 资料库网格的浏览位置。经典顶栏换页时资料库整页移出视图树,回来时靠它把渲染范围、滚动位置和焦点
+/// 放回上次那张卡片,不再从头找起(系统侧栏不拆页面,用不上但无害)。开播不离开这一页:播放页盖在
+/// 当前这一层上,关掉后焦点由系统放回。
 /// 普通引用类型而非 @Observable:焦点每挪一格就写一次,不能因此让资料库整页重算。
 @MainActor
 final class TVLibraryBrowseMemory {
@@ -18,34 +19,10 @@ final class TVLibraryBrowseMemory {
     /// MV 页上次聚焦的那首和它的位置,同歌曲页。
     var musicVideoSongID: String?
     var musicVideoSongIndex: Int?
-    /// 从哪张专辑页开始播放、点的是哪一首。播放页按 Menu 回来时先回到这张专辑页、
-    /// 焦点落在那一首,再按一次才回海报墙;在专辑页里按 Menu 关掉就清空。
-    var albumDetailID: String?
-    var albumDetailSongID: String?
-    /// 同上,从艺人页开始播放的:回来先重开这位艺人的页。
-    var artistDetail: TVArtist?
-    var artistDetailSongID: String?
-    /// 同上,从流派 / 排行点开的那一组歌(`TVSongCollectionView`)里开始播放的。
-    var collectionDetail: TVBrowseDestination?
-    var collectionDetailSongID: String?
-    /// 流派墙上点开过的那一格:关掉流派页、从播放页回来时焦点回到它。
+    /// 流派墙上点开过的那一格:关掉流派页、换页签回来时焦点回到它。
     var genreID: String?
-    /// 文件夹页停在哪一层(经顶栏换页再回来也还在这一层),和在这里开播的那首。
+    /// 文件夹页停在哪一层(经顶栏换页再回来也还在这一层)。
     var folderPath: [LibraryFolderNodeID] = []
-    var folderSongID: String?
-    /// 只有从播放页按 Menu 回来的那一次才重开详情页;经顶栏换页再回来不弹。
-    var restoresAfterPlayer = false
-
-    /// 开播时记下新的那一页之前,先忘掉上一次从别的详情页开播的记录。
-    func forgetDetails() {
-        albumDetailID = nil
-        albumDetailSongID = nil
-        artistDetail = nil
-        artistDetailSongID = nil
-        collectionDetail = nil
-        collectionDetailSongID = nil
-        folderSongID = nil
-    }
 }
 
 extension ArtistBrowseMode {
@@ -128,6 +105,8 @@ struct TVLibraryView: View {
     @Environment(TVStore.self) private var store
     @Environment(MusicIntelligenceService.self) private var intelligence
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 挂在系统侧栏里:焦点不在网格深处时 Menu 交给系统展开侧栏。
+    @Environment(\.tvUsesSystemSidebar) private var usesSystemSidebar
     var openPlayer: () -> Void = {}
     var onReturnToTabs: () -> Void = {}
     var onModalActivityChanged: (Bool) -> Void = { _ in }
@@ -176,18 +155,9 @@ struct TVLibraryView: View {
     @State private var selectedArtist: TVArtist?
     /// 艺人墙「只看喜欢」。
     @State private var showsLikedArtistsOnly = false
-    @State private var opensPlayerAfterArtistDismissal = false
     @State private var selectedAlbum: TVAlbum?
-    /// 从播放页回来重开专辑页时,焦点要落到的那一首。
-    @State private var reopenedAlbumSongID: String?
-    /// 同上,重开的艺人页 / 那一组歌里焦点要落到的那一首。
-    @State private var reopenedArtistSongID: String?
-    @State private var reopenedCollectionSongID: String?
     /// 流派 / 排行点开的那一组歌。
     @State private var selectedCollection: TVBrowseDestination?
-    @State private var opensPlayerAfterCollectionDismissal = false
-    /// 从播放页回来、文件夹页要把焦点放回的那首(只这一次)。
-    @State private var folderReturnSongID: String?
 
     #if DEBUG
     /// 截图用的 `albumDetail` 只在首次进资料库时打开一次。
@@ -240,21 +210,24 @@ struct TVLibraryView: View {
                         }
                     }
                     .animation(reduceMotion ? nil : TVPageMotion.animation, value: filter)
+                    // 系统侧栏:焦点在网格(或字母栏)里时 Menu 先回到筛选条;不在这里时没人接,交给系统展开侧栏。
+                    // 不在 body 里读焦点去决定接不接:那样网格每挪一格整页都要重算。
+                    .onExitCommand(perform: usesSystemSidebar ? { focusedFilter = filter } : nil)
                 }
             }
             .padding(.horizontal, TVSpace.pageH)
-            .padding(.top, TVSpace.pageTop)
+            .tvPageTop()
         }
         .background(TVColor.bg)
-        // 焦点停在网格深处时,第一次 Menu 先回到筛选条(网格位置不动),再按一次才回顶栏。
+        // 经典顶栏:焦点停在网格深处时,第一次 Menu 先回到筛选条(网格位置不动),再按一次才回顶栏。
         // 排序 / 列法 / 每行张数这几个菜单就在筛选条右端,从它们按 Menu 直接回顶栏。
-        .onExitCommand {
+        .onExitCommand(perform: usesSystemSidebar ? nil : {
             if focusedGridItem != nil || focusedIndexBucket != nil {
                 focusedFilter = filter
             } else {
                 onReturnToTabs()
             }
-        }
+        })
         .onChange(of: focusRequest) { restoreContentFocus() }
         .task(id: BrowseLayoutRequest(
             filter: filter,
@@ -320,17 +293,9 @@ struct TVLibraryView: View {
                 reuseSurface: .tvLibrary
             )
         }
-        .tvFullScreenCover(item: $selectedArtist, onDismiss: finishArtistDismissal) { artist in
-            TVArtistDetailView(
-                artist: artist,
-                openPlayer: {
-                    browseMemory.forgetDetails()
-                    browseMemory.artistDetail = artist
-                    browseMemory.artistDetailSongID = store.currentSongID
-                    opensPlayerAfterArtistDismissal = true
-                },
-                initialFocusSongID: reopenedArtistSongID
-            )
+        // 在艺人页、那一组歌里开播:播放页盖在那一页上,关掉后回到那一页。
+        .tvFullScreenCover(item: $selectedArtist) { artist in
+            TVArtistDetailView(artist: artist, openPlayer: openPlayer)
                 .environment(store)
         }
         .onChange(of: selectedArtist) { _, artist in
@@ -341,17 +306,8 @@ struct TVLibraryView: View {
                 onModalActivityChanged(false)
             }
         }
-        .tvFullScreenCover(item: $selectedCollection, onDismiss: finishCollectionDismissal) { destination in
-            TVSongCollectionView(
-                destination: destination,
-                openPlayer: {
-                    browseMemory.forgetDetails()
-                    browseMemory.collectionDetail = destination
-                    browseMemory.collectionDetailSongID = store.currentSongID
-                    opensPlayerAfterCollectionDismissal = true
-                },
-                initialFocusSongID: reopenedCollectionSongID
-            )
+        .tvFullScreenCover(item: $selectedCollection) { destination in
+            TVSongCollectionView(destination: destination, openPlayer: openPlayer)
                 .environment(store)
         }
         .onChange(of: selectedCollection != nil) { _, active in
@@ -366,20 +322,8 @@ struct TVLibraryView: View {
             album: $selectedAlbum,
             openPlayer: openPlayer,
             onPresentationChanged: onModalActivityChanged,
-            initialFocusSongID: reopenedAlbumSongID,
-            onPlaybackStarted: { albumID, songID in
-                browseMemory.forgetDetails()
-                browseMemory.albumDetailID = albumID
-                browseMemory.albumDetailSongID = songID
-            },
-            onClosed: {
-                browseMemory.albumDetailID = nil
-                browseMemory.albumDetailSongID = nil
-                reopenedAlbumSongID = nil
-                restoreContentFocus()
-            }
+            onClosed: restoreContentFocus
         ))
-        .onAppear(perform: reopenDetailAfterPlayer)
         #if DEBUG
         .task {
             guard TVDebugLaunch.screen == "albumDetail", !Self.didOpenDebugAlbumDetail else { return }
@@ -526,33 +470,6 @@ struct TVLibraryView: View {
             return store.songBrowseLayout()?.sections ?? []
         default:
             return []
-        }
-    }
-
-    /// 从播放页按 Menu 回来:起播的那张专辑页 / 艺人页 / 那一组歌不带动画地重新挂上,
-    /// 焦点落回刚播的那首;在文件夹里开播的,文件夹页自己把焦点放回那首。
-    private func reopenDetailAfterPlayer() {
-        let restores = browseMemory.restoresAfterPlayer
-        browseMemory.restoresAfterPlayer = false
-        guard restores else {
-            browseMemory.forgetDetails()
-            return
-        }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        if let albumID = browseMemory.albumDetailID, let album = store.album(albumID) {
-            reopenedAlbumSongID = browseMemory.albumDetailSongID
-            withTransaction(transaction) { selectedAlbum = album }
-        } else if let artist = browseMemory.artistDetail, !store.songs(forArtistID: artist.id).isEmpty {
-            reopenedArtistSongID = browseMemory.artistDetailSongID
-            withTransaction(transaction) { selectedArtist = artist }
-        } else if let destination = browseMemory.collectionDetail {
-            reopenedCollectionSongID = browseMemory.collectionDetailSongID
-            withTransaction(transaction) { selectedCollection = destination }
-        } else if filter == .folders, let songID = browseMemory.folderSongID {
-            folderReturnSongID = songID
-        } else {
-            browseMemory.forgetDetails()
         }
     }
 
@@ -1126,16 +1043,11 @@ struct TVLibraryView: View {
             )
         case .folders:
             TVFolderBrowser(
-                openPlayer: {
-                    browseMemory.forgetDetails()
-                    browseMemory.folderSongID = store.currentSongID
-                    openPlayer()
-                },
+                openPlayer: openPlayer,
                 onNavigation: onFolderNavigation,
                 revealRow: { proxy.scrollTo($0, anchor: .center) },
                 browseMemory: browseMemory,
-                focusBinding: $focusedGridItem,
-                returnSongID: $folderReturnSongID
+                focusBinding: $focusedGridItem
             )
         case .ranking:
             TVRankingBrowser(onOpen: { selectedCollection = $0 })
@@ -1325,28 +1237,6 @@ struct TVLibraryView: View {
             store.song($0.id)
         }
     }
-
-    private func finishArtistDismissal() {
-        reopenedArtistSongID = nil
-        guard opensPlayerAfterArtistDismissal else {
-            browseMemory.artistDetail = nil
-            browseMemory.artistDetailSongID = nil
-            return
-        }
-        opensPlayerAfterArtistDismissal = false
-        TVModalHandoff.afterFocusSettles(openPlayer)
-    }
-
-    private func finishCollectionDismissal() {
-        reopenedCollectionSongID = nil
-        guard opensPlayerAfterCollectionDismissal else {
-            browseMemory.collectionDetail = nil
-            browseMemory.collectionDetailSongID = nil
-            return
-        }
-        opensPlayerAfterCollectionDismissal = false
-        TVModalHandoff.afterFocusSettles(openPlayer)
-    }
 }
 
 /// TV artist destination shared by Library and Search. It keeps the artist's
@@ -1354,7 +1244,7 @@ struct TVLibraryView: View {
 ///
 /// 右栏在歌曲上面是这位艺人的专辑,和 iPhone / Mac 艺人页同一套归属、分类与先后:「专辑」「单曲与 EP」
 /// 「现场」「参与作品」各一排横排,新的在前。按下专辑先进专辑页(叠在这一页上面),长按是整张播放、
-/// 随机播放;在专辑页里开播和在这一页开播一样去播放页。
+/// 随机播放;在这一页或专辑页里开播,播放页盖在最上面那一层上,关掉后回到那一层。
 struct TVArtistDetailView: View {
     private var introAddition = LibraryInsightAddition()
     @Environment(TVStore.self) private var store
@@ -1363,9 +1253,6 @@ struct TVArtistDetailView: View {
     let artist: TVArtist
     /// 开始播放时调用,这时 `store.currentSongID` 就是开播的那一首。
     var openPlayer: () -> Void = {}
-    /// 打开时焦点落到的歌(从播放页回来时是刚播的那首);nil 照系统默认落在「全部播放」。
-    /// 那一首是从这一页的专辑卡片(专辑页、长按菜单)开播的,焦点落回那张卡片(见 `restoreFocusTarget`)。
-    var initialFocusSongID: String? = nil
 
     /// 歌曲行与专辑卡片共用:歌曲行的值是歌曲 id,专辑卡片见 `albumFocusID`。
     @FocusState private var focusedSongID: String?
@@ -1377,34 +1264,14 @@ struct TVArtistDetailView: View {
     /// 打开专辑页的那张卡片:专辑页按 Menu 关掉时焦点回到它,在专辑页里开播时记下它。
     @State private var openedAlbumFocusID: String?
 
-    /// 从这一页的专辑卡片开播的那一次。播放页回来重开艺人页时,外面只带回艺人和那首歌,
-    /// 靠它认出焦点该落回哪张卡片;每次从艺人页开播都会改写或清掉它,不会留到别的场合。
-    private struct AlbumPlaybackReturn {
-        let artistID: String
-        let songID: String?
-        let focusID: String
-    }
-    @MainActor private static var albumPlaybackReturn: AlbumPlaybackReturn?
-
     /// 右栏一千一百多点宽:一排放得下五张整卡,第六张露出一截,看得出还能往右翻。
     private static let albumCardWidth: CGFloat = 200
 
     private var songs: [TVSong] { store.songs(forArtistID: artist.id) }
 
-    /// 从播放页回来时焦点要落到的那一项:专辑卡片开播的落回卡片,否则是那首歌。
-    private var restoreFocusTarget: String? {
-        guard let initialFocusSongID else { return nil }
-        if let entry = Self.albumPlaybackReturn, entry.artistID == artist.id,
-           entry.songID == initialFocusSongID {
-            return entry.focusID
-        }
-        return initialFocusSongID
-    }
-
     var body: some View {
         // 一次算好:歌曲数、列表、播放全部三处都要用,别让同一次刷新反复扫这个艺人。
         let artistSongIDs = songs.map(\.id)
-        let restoreTarget = restoreFocusTarget
         ZStack {
             TVAmbientBackdrop(tint: artist.tint, tint2: artist.tint2, strength: 0.55)
             TVColor.bg.opacity(0.34).ignoresSafeArea()
@@ -1475,9 +1342,7 @@ struct TVArtistDetailView: View {
                                     songIDs: artistSongIDs,
                                     alignment: .leading,
                                     action: { finishPlayback() },
-                                    focusBinding: $focusedSongID,
-                                    // 落回专辑卡片时不必把歌曲列表铺到那一首。
-                                    revealingSongID: restoreTarget == initialFocusSongID ? initialFocusSongID : nil
+                                    focusBinding: $focusedSongID
                                 )
                             }
                         }
@@ -1487,9 +1352,6 @@ struct TVArtistDetailView: View {
                     }
                     .tvScrollEdgeFade()
                     .focusSection()
-                    .tvRestoresFocus(to: restoreTarget, in: $focusedSongID, reveal: {
-                        if let restoreTarget { proxy.scrollTo(restoreTarget, anchor: .center) }
-                    })
                 }
             }
             .padding(.horizontal, 100)
@@ -1498,7 +1360,7 @@ struct TVArtistDetailView: View {
         .onExitCommand { dismiss() }
         .modifier(TVAlbumDetailPresenter(
             album: $selectedAlbum,
-            openPlayer: { finishPlayback(returningTo: openedAlbumFocusID) },
+            openPlayer: { finishPlayback() },
             onClosed: restoreOpenedAlbumFocus
         ))
         // 上次分好的还作数就先用上(从专辑页、播放页回来重开时),不等后台再分一遍。
@@ -1541,7 +1403,7 @@ struct TVArtistDetailView: View {
                 album: card,
                 width: Self.albumCardWidth,
                 subtitleOverride: Self.albumCardSubtitle(album, card: card, in: kind),
-                action: { finishPlayback(returningTo: focusID) },
+                action: { finishPlayback() },
                 onOpen: {
                     openedAlbumFocusID = focusID
                     selectedAlbum = card
@@ -1549,7 +1411,6 @@ struct TVArtistDetailView: View {
                 focusBinding: $focusedSongID,
                 focusID: focusID
             )
-            // 从播放页回来落回这张卡片时,`scrollTo` 按它找。
             .id(focusID)
         }
     }
@@ -1615,47 +1476,29 @@ struct TVArtistDetailView: View {
         finishPlayback()
     }
 
-    /// 在这一页开始播放了(歌曲行、全部 / 随机、串烧、专辑卡片的长按菜单、叠在上面的专辑页)。
-    /// `albumFocusID`:从哪张专辑卡片开播的,播放页回来重开这一页时焦点落回它。
-    private func finishPlayback(returningTo albumFocusID: String? = nil) {
-        Self.albumPlaybackReturn = albumFocusID.map {
-            AlbumPlaybackReturn(artistID: artist.id, songID: store.currentSongID, focusID: $0)
-        }
+    /// 在这一页开始播放了(歌曲行、全部 / 随机、串烧、专辑卡片的长按菜单、叠在上面的专辑页):
+    /// 打开播放页。这一页留着,播放页关掉后焦点回到开播的那一行。
+    private func finishPlayback() {
         openPlayer()
-        dismiss()
     }
 }
 
-/// 专辑页的挂载:由持有专辑卡片的页面(资料库 / 首页 / 搜索)各挂一份。
-/// 在专辑页里开始播放时先记下「关闭后去播放页」,等覆盖层真正收起再切换,
-/// 不在覆盖层还在时换掉底下的页面。
+/// 专辑页的挂载:由持有专辑卡片的页面(资料库 / 首页 / 搜索 / 艺人页)各挂一份。
+/// 在专辑页里开播:播放页盖在专辑页上(专辑页是弹出它的那一层),按 Menu 回到专辑页、焦点在开播的那一行。
 struct TVAlbumDetailPresenter: ViewModifier {
     @Environment(TVStore.self) private var store
     @Binding var album: TVAlbum?
     var openPlayer: () -> Void
     /// 登记弹层在不在(停掉播放快捷键、压住顶栏的焦点换页),与艺人页用同一条通道。
     var onPresentationChanged: (Bool) -> Void = { _ in }
-    /// 打开时焦点落到的曲目(从播放页回来时是刚播的那首);nil 落在「全部播放」。
-    var initialFocusSongID: String? = nil
-    /// 在专辑页里开始播放:专辑 id 与开播的那首(点的那首,或全部 / 随机 / 串烧开播的第一首)。
-    var onPlaybackStarted: (String, String?) -> Void = { _, _ in }
-    /// 用户在专辑页按 Menu 关掉(不是因为开始播放而收起)。
+    /// 用户在专辑页按 Menu 关掉。
     var onClosed: () -> Void = {}
-    @State private var opensPlayerAfterDismissal = false
 
     func body(content: Content) -> some View {
         content
-            .tvFullScreenCover(item: $album, onDismiss: finishDismissal) { album in
-                TVAlbumDetailView(
-                    albumID: album.id,
-                    fallback: album,
-                    initialFocusSongID: initialFocusSongID,
-                    openPlayer: { albumID, songID in
-                        onPlaybackStarted(albumID, songID)
-                        opensPlayerAfterDismissal = true
-                    }
-                )
-                .environment(store)
+            .tvFullScreenCover(item: $album, onDismiss: onClosed) { album in
+                TVAlbumDetailView(albumID: album.id, fallback: album, openPlayer: openPlayer)
+                    .environment(store)
             }
             .onChange(of: album) { _, album in
                 onPresentationChanged(album != nil)
@@ -1665,15 +1508,6 @@ struct TVAlbumDetailPresenter: ViewModifier {
                     onPresentationChanged(false)
                 }
             }
-    }
-
-    private func finishDismissal() {
-        guard opensPlayerAfterDismissal else {
-            onClosed()
-            return
-        }
-        opensPlayerAfterDismissal = false
-        TVModalHandoff.afterFocusSettles(openPlayer)
     }
 }
 
@@ -1728,10 +1562,8 @@ struct TVAlbumDetailView: View {
     @Environment(\.dismiss) private var dismiss
     /// 打开时的那份;封面取色、曲库刷新后按 id 重新取。
     let fallback: TVAlbum
-    /// 打开时焦点落到的曲目;nil 落在「全部播放」。
-    var initialFocusSongID: String?
-    /// 开始播放:专辑 id 与开播的那首(全部 / 随机 / 串烧是开播的第一首;不是本专辑的歌时为 nil)。
-    var openPlayer: (String, String?) -> Void = { _, _ in }
+    /// 开始播放时调用:播放页盖在这一页上,按 Menu 回到这里。
+    var openPlayer: () -> Void = {}
     /// 当前显示的专辑。补全专辑信息改了专辑名时专辑会换 id,跟着它的歌走过去。
     @State private var albumID: String
     @State private var showsAlbumScrape = false
@@ -1776,11 +1608,9 @@ struct TVAlbumDetailView: View {
     init(
         albumID: String,
         fallback: TVAlbum,
-        initialFocusSongID: String? = nil,
-        openPlayer: @escaping (String, String?) -> Void = { _, _ in }
+        openPlayer: @escaping () -> Void = {}
     ) {
         self.fallback = fallback
-        self.initialFocusSongID = initialFocusSongID
         self.openPlayer = openPlayer
         _albumID = State(initialValue: albumID)
     }
@@ -1828,8 +1658,7 @@ struct TVAlbumDetailView: View {
                             } else {
                                 // 「未知专辑」这类大专辑可能上千首,照样分页渲染。
                                 TVPagedList(
-                                    tracks, alignment: .leading, spacing: 10,
-                                    revealing: initialFocusSongID.flatMap { id in tracks.firstIndex { $0.id == id } }
+                                    tracks, alignment: .leading, spacing: 10
                                 ) { index, track, onFocusChanged in
                                     VStack(alignment: .leading, spacing: 10) {
                                         if let disc = track.discHeader {
@@ -1846,7 +1675,7 @@ struct TVAlbumDetailView: View {
                                             onFocusChanged: onFocusChanged
                                         ) {
                                             guard store.play(track.song, in: songIDs.skippingDisliked(store.library.dislikedSongIDs, keeping: track.id)) else { return }
-                                            finishPlayback(songID: track.id)
+                                            finishPlayback()
                                         }
                                     }
                                 }
@@ -1870,24 +1699,6 @@ struct TVAlbumDetailView: View {
                     }
                     .tvScrollEdgeFade()
                     .focusSection()
-                    .task {
-                        // 从播放页回来:焦点放回刚播的那首。覆盖层呈现完、曲目行建出来之前设的焦点会被丢掉,
-                        // 没落上就隔一会儿再设(机器忙、刚换了语言时呈现会慢),最多等三秒多;长专辑里那一首在
-                        // 屏幕外时懒加载的列表还没建它那一行,先滚过去。
-                        guard let initialFocusSongID else { return }
-                        for attempt in 0..<8 {
-                            try? await Task.sleep(nanoseconds: attempt == 0 ? 350_000_000 : 300_000_000)
-                            guard !Task.isCancelled else { return }
-                            trackListProxy.scrollTo(initialFocusSongID, anchor: .center)
-                            try? await Task.sleep(nanoseconds: 50_000_000)
-                            focusedTrackID = initialFocusSongID
-                            try? await Task.sleep(nanoseconds: 150_000_000)
-                            if focusedTrackID == initialFocusSongID { break }
-                        }
-                        #if DEBUG
-                        plog("TV album detail reopened focus=\(focusedTrackID == initialFocusSongID ? "track" : "other")")
-                        #endif
-                    }
                 }
             }
             .padding(.horizontal, 100)
@@ -1909,7 +1720,7 @@ struct TVAlbumDetailView: View {
         .focusScope(detailFocus)
         .modifier(TVLibraryRemovalConfirmation(request: $pendingRemoval))
         .modifier(TVAddToPlaylistDialog(request: $pendingPlaylistAdd))
-        .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedleyIDs) { finishPlayback(songID: store.currentSongID) })
+        .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedleyIDs) { finishPlayback() })
         .onExitCommand {
             if showsRestoreConfirmation {
                 closeRestoreConfirmation()
@@ -1999,7 +1810,7 @@ struct TVAlbumDetailView: View {
                     style: .solid,
                     action: { play(songIDs, shuffled: false) }
                 )
-                .prefersDefaultFocus(initialFocusSongID == nil, in: detailFocus)
+                .prefersDefaultFocus(true, in: detailFocus)
                 TVPillButton(
                     title: String(localized: "shuffle"),
                     systemImage: "shuffle",
@@ -2178,7 +1989,7 @@ struct TVAlbumDetailView: View {
                     artist: remainder.artist,
                     startTrackID: track.id
                 )
-                finishPlayback(songID: nil)
+                finishPlayback()
             },
             focusBinding: $focusedTrackID, focusID: "appleMusic." + track.id
         ) { focused in
@@ -2405,13 +2216,12 @@ struct TVAlbumDetailView: View {
 
     private func play(_ songIDs: [String], shuffled: Bool) {
         guard store.playResolvedQueue(songIDs: songIDs.skippingDisliked(store.library.dislikedSongIDs), shuffled: shuffled) else { return }
-        // 全部 / 随机播放也记下开播的那一首:从播放页回来焦点落在它那一行,不是「全部播放」。
-        finishPlayback(songID: store.currentSongID)
+        finishPlayback()
     }
 
-    private func finishPlayback(songID: String?) {
-        openPlayer(albumID, songID)
-        dismiss()
+    /// 开播了:打开播放页。专辑页留着,播放页关掉后焦点由系统放回开播的那一行。
+    private func finishPlayback() {
+        openPlayer()
     }
 }
 

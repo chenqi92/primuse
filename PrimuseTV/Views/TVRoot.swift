@@ -9,31 +9,14 @@ import PrimuseKit
 
 enum TVContentFocusTab: Equatable, Sendable {
     case library
-    case nowPlaying
     case sources
     case search
     case playlists
     case other
 }
 
-enum TVNowPlayingFocusMode: Equatable, Sendable {
-    case empty
-    case liveRadio
-    case song
-}
-
-enum TVNowPlayingFocusTarget: Hashable, Sendable {
-    case previous
-    case liveRadioPrimary
-    case songPrimary
-    case playPause
-    case scrubber
-    case next
-}
-
 enum TVContentFocusTarget: Equatable, Sendable {
     case libraryDefault
-    case nowPlaying(TVNowPlayingFocusTarget)
     case sourcesPrimary
     case searchField
     case playlistsPrimary
@@ -44,23 +27,12 @@ struct TVContentFocusRequest: Equatable, Sendable {
     let target: TVContentFocusTarget
 }
 
+/// 经典顶栏上按下键进入页面时,焦点落到这一页的哪里。
 enum TVContentFocusRoutingPolicy {
-    static func target(
-        for tab: TVContentFocusTab,
-        nowPlayingMode: TVNowPlayingFocusMode
-    ) -> TVContentFocusTarget? {
+    static func target(for tab: TVContentFocusTab) -> TVContentFocusTarget? {
         switch tab {
         case .library:
             return .libraryDefault
-        case .nowPlaying:
-            switch nowPlayingMode {
-            case .empty:
-                return nil
-            case .liveRadio:
-                return .nowPlaying(.liveRadioPrimary)
-            case .song:
-                return .nowPlaying(.songPrimary)
-            }
         case .sources:
             return .sourcesPrimary
         case .search:
@@ -84,62 +56,26 @@ struct TVContentFocusRoutingState: Equatable, Sendable {
     private var nextRequestID = 0
     private var keepsContentFocusActive = false
 
-    mutating func moveDown(
-        from tab: TVContentFocusTab,
-        nowPlayingMode: TVNowPlayingFocusMode
-    ) -> TVContentFocusRequest? {
-        guard let target = TVContentFocusRoutingPolicy.target(
-            for: tab,
-            nowPlayingMode: nowPlayingMode
-        ) else {
+    mutating func moveDown(from tab: TVContentFocusTab) -> TVContentFocusRequest? {
+        guard let target = TVContentFocusRoutingPolicy.target(for: tab) else {
             return nil
         }
         keepsContentFocusActive = true
         return issue(target)
     }
 
-    mutating func seekInNowPlaying(mode: TVNowPlayingFocusMode) -> TVContentFocusRequest? {
-        guard mode == .song else { return nil }
-        keepsContentFocusActive = true
-        return issue(.nowPlaying(.scrubber))
-    }
-
-    mutating func contentDidAppear(
-        in tab: TVContentFocusTab,
-        nowPlayingMode: TVNowPlayingFocusMode
-    ) -> TVContentFocusRequest? {
-        reissueIfActive(in: tab, nowPlayingMode: nowPlayingMode)
-    }
-
-    mutating func contentModeDidChange(
-        in tab: TVContentFocusTab,
-        nowPlayingMode: TVNowPlayingFocusMode
-    ) -> TVContentFocusRequest? {
-        reissueIfActive(in: tab, nowPlayingMode: nowPlayingMode)
+    mutating func contentDidAppear(in tab: TVContentFocusTab) -> TVContentFocusRequest? {
+        guard keepsContentFocusActive else { return nil }
+        guard let target = TVContentFocusRoutingPolicy.target(for: tab) else {
+            latestRequest = nil
+            return nil
+        }
+        return issue(target)
     }
 
     mutating func returnToTabs() {
         keepsContentFocusActive = false
         latestRequest = nil
-    }
-
-    private mutating func reissueIfActive(
-        in tab: TVContentFocusTab,
-        nowPlayingMode: TVNowPlayingFocusMode
-    ) -> TVContentFocusRequest? {
-        guard keepsContentFocusActive else { return nil }
-        if tab == .nowPlaying, nowPlayingMode == .song,
-           latestRequest?.target == .nowPlaying(.scrubber) {
-            return issue(.nowPlaying(.scrubber))
-        }
-        guard let target = TVContentFocusRoutingPolicy.target(
-            for: tab,
-            nowPlayingMode: nowPlayingMode
-        ) else {
-            latestRequest = nil
-            return nil
-        }
-        return issue(target)
     }
 
     private mutating func issue(_ target: TVContentFocusTarget) -> TVContentFocusRequest {
@@ -177,9 +113,10 @@ enum TVDebugLaunch {
 }
 #endif
 
-/// tvOS 根布局 — 顶部自定义 tab bar(Apple TV / Apple Music for tvOS 风) + 全屏内容。
-/// 正在播放仍挂在顶栏上,但它是全屏页:只有按下才进,进去后顶栏收起,Menu 回到进来前
-/// 的那一页。队列 / 选项 / 设置仍以全屏覆盖呈现。
+/// tvOS 根布局。一级导航两套二选一(`TVNavigationStyle`):经典的自绘顶栏(Apple TV / Apple Music for tvOS 风)
+/// 和 tvOS 26 起的系统侧栏。播放页不是一页,由此刻最上层的全屏页盖上来(`TVPlayerPresentationCenter`)。
+/// 两套外壳共用这里的状态、各页的内容,以及外壳之外的弹层与修饰器:设置、验证码与证书确认、换样式提示、
+/// 曲库进度、播放页的根宿主、遥控快捷。换样式时只换外壳这一层,这些都不拆。
 struct TVRoot: View {
     /// 默认顺序与 iPhone / iPad / Mac 一致:首页、音乐、电台、有声,再是电视端自己的几页。
     /// 电台没有台、有声没有内容时这两页不出现(`isTabAvailable(_:)`);
@@ -187,25 +124,35 @@ struct TVRoot: View {
     typealias Tab = TVTabBarItem
 
     @Environment(TVStore.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab: Tab
     @AppStorage(TVTabBarConfiguration.storageKey) private var tabBarConfigurationRawValue = ""
-    /// 被用户关掉的页也可能被带过去:设置里的「资料库 / 歌单 / 音乐源」、开始播放后切到
-    /// 正在播放。停在那一页期间顶栏临时把它放回原位,离开就收起。
+    /// 导航样式的存盘值;没存过是 nil。设置里的导航样式行、换样式提示都写它。
+    @AppStorage(TVNavigationStyle.storageKey) private var storedNavigationStyle: String?
+    /// 这次启动怎么定导航样式。
+    private let navigation: TVNavigationLaunch
+    /// 这次启动的决定;固定样式(测试、预览)时是 nil。
+    @State private var launchDecision: TVNavigationStylePolicy.Decision?
+    /// 此刻画的是哪一套外壳。存盘值变了由 `swapShell(to:)` 换过来。
+    @State private var shellStyle: TVNavigationStyle
+    /// 正在换外壳:旧外壳先禁用、交出焦点。
+    @State private var isSwappingShell = false
+    /// 侧栏里选中的是「设置」(它不是 `TVTabBarItem`)。
+    @State private var sidebarShowsSettings = false
+    @State private var showsStylePrompt = false
+    /// 被用户关掉的页也可能被带过去(设置里的「资料库 / 歌单 / 音乐源」)。停在那一页期间
+    /// 顶栏临时把它放回原位,离开就收起。
     @State private var transientTab: Tab?
     /// 用户把电台 / 有声排在最前面:冷启动时它们要等内容载入才出现,先停在第一个
     /// 不看内容的页,内容一到、用户还没动过就切过去。
     @State private var pendingLaunchTab: Tab?
-    /// 进播放页之前停在哪一页:Menu 离开播放页时回到这里。
-    @State private var tabBeforePlayer: Tab?
     @State private var libraryFilter: TVLibraryView.Filter = .albums
-    /// 资料库网格上次停在哪张卡片;播放后回到资料库时由它恢复位置和焦点。
+    /// 资料库网格上次停在哪张卡片、文件夹停在哪一层;经典顶栏换页签再回来时由它恢复。
     @State private var libraryBrowseMemory = TVLibraryBrowseMemory()
-    /// 首页从哪张卡片开始播放;播放页按 Menu 回到首页时焦点回到它。
+    /// 首页:关掉专辑页时焦点回到的卡片,和跨换页复用的推荐。
     @State private var homeBrowseMemory = TVHomeBrowseMemory()
-    /// 搜索页的查询词、结果与焦点;播放后回来不丢。
+    /// 搜索页的查询词、结果与焦点;换页签回来不丢。
     @State private var searchMemory = TVSearchMemory()
-    /// 有声页、播客页从哪张卡片 / 哪个章节页、节目页开始播放;播放页按 Menu 回来时由它恢复。
+    /// 有声页、播客页、电台页:换页签回来时的展开状态与文件夹筛选,关掉章节页、节目页后焦点回到的卡片。
     @State private var spokenWordMemory = TVSpokenWordReturnMemory()
     @State private var podcastMemory = TVPodcastReturnMemory()
     @State private var radioMemory = TVRadioReturnMemory()
@@ -217,13 +164,9 @@ struct TVRoot: View {
     @State private var showSettings = false
     @State private var showQueue = false
     @State private var showOptions = false
-    @State private var verifiedPlaybackAuthentication: TVStore.PlaybackAuthentication?
     @State private var libraryFocusRequest = 0
-    @State private var nowPlayingFocusRequest: TVContentFocusRequest?
     @State private var sourcesFocusRequest = 0
     @State private var searchFocusRequest: TVContentFocusRequest?
-    @State private var playbackInteractionRequest = 0
-    @State private var isRoutingToScrubber = false
     @State private var contentFocusRouting = TVContentFocusRoutingState()
     @State private var tabFocusRequest = 0
     @State private var isTabBarFocused = true
@@ -232,31 +175,34 @@ struct TVRoot: View {
     @State private var hasChildModalPresentation = false
     @State private var isModalPresentationActive = false
     @State private var wasModalOpenedFromTabBar = false
+    /// 这一次播放页是从经典顶栏的迷你播放器打开的:关掉时按「从顶栏打开的弹层」收尾,焦点留在迷你播放器上。
+    @State private var isPlayerOpenedFromTabBar = false
     @State private var certificateTrustStore = TVServerCertificateTrustStore.shared
 
-    init() {
+    init(navigation: TVNavigationLaunch = .fixed(.classic)) {
+        self.navigation = navigation
+        let defaults = UserDefaults.standard
         let configuration = TVTabBarConfiguration.decode(
-            UserDefaults.standard.string(forKey: TVTabBarConfiguration.storageKey) ?? ""
+            defaults.string(forKey: TVTabBarConfiguration.storageKey) ?? ""
         )
-        // 播放页是全屏页,冷启动不停在它上面。
-        let landingTab = configuration.order.first {
-            configuration.isShown($0) && !$0.dependsOnContent && $0 != .nowPlaying
-        } ?? .home
-        if let first = configuration.order.first(where: configuration.isShown), first.dependsOnContent {
-            _pendingLaunchTab = State(initialValue: first)
+        let decision = navigation.decision(defaults: defaults)
+        let style = navigation.resolvedStyle(
+            stored: defaults.string(forKey: TVNavigationStyle.storageKey),
+            decision: decision
+        )
+        _launchDecision = State(initialValue: decision)
+        _shellStyle = State(initialValue: style)
+        let launch = configuration.launchTabs(for: style)
+        if let pending = launch.pending {
+            _pendingLaunchTab = State(initialValue: pending)
         }
         let initialTab: Tab
         #if DEBUG
         // 截图预览用:SIMCTL_CHILD_TV_SCREEN=<tab> 直接进入指定页。
         // 电台三页(radioHome / radioAdd / radioLibrary)配合 TV_DEMO_RADIO=1 注入演示电台。
         switch TVDebugLaunch.screen {
-        case "library", "albumDetail", "libraryIndex", "albumReturn", "albumShuffleReturn",
-             "artistReturn", "genreReturn":
+        case "library", "albumDetail", "libraryIndex":
             initialTab = .library
-        case "folderReturn":
-            initialTab = .library
-            _libraryFilter = State(initialValue: .folders)
-        case "homeReturn", "homeAlbumReturn": initialTab = .home
         case "folderRescan":
             initialTab = .library
             _libraryFilter = State(initialValue: .folders)
@@ -274,105 +220,139 @@ struct TVRoot: View {
              "signInAgain":
             initialTab = .sources
         case "search": initialTab = .search
-        default: initialTab = landingTab
+        default: initialTab = launch.landing
         }
         #else
-        initialTab = landingTab
+        initialTab = launch.landing
         #endif
         _tab = State(initialValue: initialTab)
     }
 
     var body: some View {
-        rootContent
-            .modifier(TVReturnToTabsModifier(enabled: hidesTabBar || !isTabBarFocused) {
-                ScreenIdleHoldController.shared.noteUserInteraction()
-                if hidesTabBar { leavePlayer() } else { returnFocusToTabs() }
-            })
-            // 播放时屏幕常亮只在沉浸画面上起作用:电视的播放页正在播放时占满全屏,全屏效果页也盖在它上面
-            // (选「原生」时全屏效果就是这一页)。别的页面交给系统屏保,不再自动转到播放页。
-            .screenIdleImmersiveSurface(hidesTabBar)
+        shell
+            .disabled(isSwappingShell)
+            .overlay { TVCatalogProgressOverlay() }
+            // 第一次有了资料库里自己下载的播客:默认收着的播客页亮出来一次。这些文件原先在有声页,
+            // 归到播客以后页面还收着的话,看起来就是丢了。之后再关掉就照用户的来。
+            .onChange(of: !store.hasLocalPodcastSongs, initial: true) { _, isEmpty in
+                guard !isEmpty else { return }
+                let key = "primuse.tv.podcastsRevealedForLocalFiles.v1"
+                guard !UserDefaults.standard.bool(forKey: key) else { return }
+                UserDefaults.standard.set(true, forKey: key)
+                var configuration = tabBarConfiguration
+                guard !configuration.isShown(.podcasts) else { return }
+                configuration.setShown(true, for: .podcasts)
+                tabBarConfigurationRawValue = configuration.encoded()
+            }
+            .onChange(of: rootModalPresentationCount) { _, count in
+                modalActivityChanged(count > 0 || hasChildModalPresentation)
+            }
+            // 电台删空 / 有声内容没了 / 在设置里关掉了:那一页从顶栏(侧栏)消失,停在上面就回到第一页。
+            .onChange(of: visibleTabs) { _, tabs in
+                visibleTabsChanged(tabs)
+            }
+            .onChange(of: tab) { _, newTab in
+                pendingLaunchTab = nil
+                transientTab = tabBarConfiguration.isShown(newTab) ? nil : newTab
+            }
+            .onAppear {
+                if !tabBarConfiguration.isShown(tab) { transientTab = tab }
+                applyLaunchDecision()
+            }
+            .onChange(of: resolvedNavigationStyle) { _, style in
+                swapShell(to: style)
+            }
+            .tvFullScreenCover(isPresented: $showSettings) {
+                TVSettingsView(onNavigate: navigate(to:)).environment(store)
+            }
+            .tvFullScreenCover(isPresented: $showQueue) {
+                TVQueueView().environment(store)
+            }
+            .tvFullScreenCover(isPresented: $showOptions) {
+                TVOptionsView().environment(store)
+            }
+            .tvFullScreenCover(isPresented: $showsStylePrompt) {
+                TVNavigationStylePrompt(onChoose: choosePromptStyle)
+            }
+            .modifier(TVPlaybackPrompts(
+                yieldsToPlayer: true,
+                isSuppressed: showSettings || showQueue || showOptions || showsStylePrompt || hasChildModalPresentation
+            ))
+            .modifier(TVPlayerCoverHost())
+            .modifier(TVPlayerDismissalObserver(
+                isWatching: isPlayerOpenedFromTabBar,
+                onDismissed: finishPlayerOpenedFromTabBar
+            ))
             .modifier(TVRemoteTransportModifier(
                 shortcutsEnabled: store.hasNowPlaying && rootModalPresentationCount == 0
-                    && !hasChildModalPresentation && tab != .search
+                    && !hasChildModalPresentation && !isSearchSelected
                     && certificateTrustStore.pendingRequest == nil
                     && certificateTrustStore.pendingInsecureHTTPRequest == nil,
                 playbackKeyboardShortcutsEnabled: store.hasNowPlaying && rootModalPresentationCount == 0 && !hasChildModalPresentation,
                 searchKeyboardShortcutEnabled: rootModalPresentationCount == 0 && !hasChildModalPresentation
             ) { command in
-                if command == .focusSearch { selectTab(.search); return }
-                guard store.hasNowPlaying else { return }
-                if !store.performCommonTransportCommand(command), command == .seek {
-                    guard store.duration > 0,
-                          let request = contentFocusRouting.seekInNowPlaying(mode: nowPlayingFocusMode) else { return }
-                    isRoutingToScrubber = true
-                    selectTab(.nowPlaying, requestsPlayerFocus: false)
-                    applyContentFocusRequest(request)
+                switch command {
+                case .focusSearch:
+                    navigate(to: .search)
+                case .seek:
+                    // 长按播放键:直达播放页,焦点在进度条;直播电台没有进度条,落在主按钮上。
+                    guard store.hasNowPlaying else { return }
+                    presentPlayer(focus: store.isLiveRadio || store.duration <= 0 ? .primary : .scrubber)
+                default:
+                    guard store.hasNowPlaying else { return }
+                    store.performCommonTransportCommand(command)
                 }
-                playbackInteractionRequest &+= 1
             })
-            .alert(
-                PMString("ext.tv.certificate.title"),
-                isPresented: Binding(
-                    get: { certificateTrustStore.pendingRequest != nil },
-                    set: { _ in }
-                )
-            ) {
-                Button(PMString("ext.tv.certificate.trust"), role: .destructive) {
-                    certificateTrustStore.resolvePendingRequest(approved: true)
-                }
-                Button(PMString("ext.tv.sources.cancel"), role: .cancel) {
-                    certificateTrustStore.resolvePendingRequest(approved: false)
-                }
-            } message: {
-                if let request = certificateTrustStore.pendingRequest {
-                    Text(verbatim: PMString(
-                        "ext.tv.certificate.message",
-                        request.endpoint
-                    ))
-                }
+            .task(id: launchDecision?.shouldPrompt == true) {
+                await promptForNavigationStyleWhenSettled()
             }
-            .alert(
-                PMString("ext.tv.http.title"),
-                isPresented: Binding(
-                    get: { certificateTrustStore.pendingInsecureHTTPRequest != nil },
-                    set: { _ in }
-                )
-            ) {
-                Button(PMString("ext.tv.http.allow"), role: .destructive) {
-                    certificateTrustStore.resolvePendingInsecureHTTPRequest(approved: true)
-                }
-                Button(PMString("ext.tv.sources.cancel"), role: .cancel) {
-                    certificateTrustStore.resolvePendingInsecureHTTPRequest(approved: false)
-                }
-            } message: {
-                if let request = certificateTrustStore.pendingInsecureHTTPRequest {
-                    switch request.purpose {
-                    case .server:
-                        Text(verbatim: PMString("ext.tv.http.message", request.endpoint))
-                    case .radioPlaylist:
-                        Text(verbatim: PMString("ext.tv.http.radioMessage", request.endpoint))
-                    case .podcast:
-                        Text(verbatim: String(format: String(localized: "podcast_tv_http_message %@"), request.endpoint))
-                    }
-                }
-            }
+            #if DEBUG
+            .task { await runDebugLaunch() }
+            #endif
     }
 
-    private var rootContent: some View {
+    // MARK: 两套外壳
+
+    @ViewBuilder
+    private var shell: some View {
+        if shellStyle == .sidebar {
+            sidebarShell
+        } else {
+            classicShell
+        }
+    }
+
+    @ViewBuilder
+    private var sidebarShell: some View {
+        if #available(tvOS 26.0, *) {
+            TVSidebarShell(
+                pages: sidebarPages,
+                selection: sidebarSelection,
+                ownModalActive: hasChildModalPresentation || rootModalPresentationCount > 0,
+                onOpenPlayer: { presentPlayer() },
+                page: { content(for: $0) },
+                settings: {
+                    TVSettingsView(isEmbeddedInSidebar: true, onNavigate: navigate(to:))
+                        .environment(store)
+                }
+            )
+        } else {
+            classicShell
+        }
+    }
+
+    private var classicShell: some View {
         GeometryReader { _ in
             ZStack(alignment: .top) {
                 TVColor.bg.ignoresSafeArea()
 
-                // 顶栏叠在页面上方,各页自留顶栏高度(全屏播放页不留),进出播放页时各自交叠过渡不跳动。
+                // 顶栏叠在页面上方,各页自留顶栏高度。
                 TVTabContent(
                     selection: tab,
                     order: visibleTabs,
-                    isFullScreen: isFullScreenPage,
                     onDisplayed: { item in
-                        guard item == tab, item != .nowPlaying,
-                              let request = contentFocusRouting.contentDidAppear(
-                                in: focusRoutingTab(item), nowPlayingMode: nowPlayingFocusMode
-                              ) else { return }
+                        guard item == tab,
+                              let request = contentFocusRouting.contentDidAppear(in: focusRoutingTab(item)) else { return }
                         applyContentFocusRequest(request)
                     }
                 ) { item in
@@ -384,304 +364,214 @@ struct TVRoot: View {
                     active: tab,
                     tabs: visibleTabs,
                     onSelect: { selectTab($0) },
-                    // 焦点停在「正在播放」上往下走时,下面仍是当前那一页。
                     onContentDown: { item in
-                        let destination = TVTabFocusSelectionPolicy.contentDestination(focused: item, active: tab)
-                        selectTab(destination)
-                        requestContentFocus(from: destination)
+                        selectTab(item)
+                        requestContentFocus(from: item)
                     },
                     focusRequest: tabFocusRequest,
-                    allowsFocusDrivenSelection: !hidesTabBar && !suppressesFocusDrivenTabSelection && !isRoutingToScrubber,
+                    allowsFocusDrivenSelection: !suppressesFocusDrivenTabSelection,
                     onFocusChanged: tabBarFocusChanged,
-                    onSettings: { wasModalOpenedFromTabBar = true; showSettings = true }
+                    onSettings: { wasModalOpenedFromTabBar = true; showSettings = true },
+                    showsMiniPlayer: true,
+                    onOpenPlayer: openPlayerFromTabBar
                 )
-                // 播放页全屏:顶栏淡出并退出焦点,上键不会再误切到别的页。
-                // 不从层级里拿掉,离开播放页时它的焦点回调还要接得住。
-                .opacity(hidesTabBar ? 0 : 1)
-                .offset(y: hidesTabBar ? -TVPageMotion.tabBarLift : 0)
-                .animation(reduceMotion ? nil : TVPageMotion.animation, value: hidesTabBar)
-                .disabled(hidesTabBar)
-                .accessibilityHidden(hidesTabBar)
                 .zIndex(1)
-                TVCatalogProgressOverlay()
             }
         }
-        // 第一次有了资料库里自己下载的播客:默认收着的播客页亮出来一次。这些文件原先在有声页,
-        // 归到播客以后页面还收着的话,看起来就是丢了。之后再关掉就照用户的来。
-        .onChange(of: !store.hasLocalPodcastSongs, initial: true) { _, isEmpty in
-            guard !isEmpty else { return }
-            let key = "primuse.tv.podcastsRevealedForLocalFiles.v1"
-            guard !UserDefaults.standard.bool(forKey: key) else { return }
-            UserDefaults.standard.set(true, forKey: key)
-            var configuration = tabBarConfiguration
-            guard !configuration.isShown(.podcasts) else { return }
-            configuration.setShown(true, for: .podcasts)
-            tabBarConfigurationRawValue = configuration.encoded()
+        // 焦点在页面里时按 Menu 先回到顶栏;已经在顶栏上时交给系统(回到主屏)。
+        .modifier(TVReturnToTabsModifier(enabled: !isTabBarFocused) {
+            ScreenIdleHoldController.shared.noteUserInteraction()
+            returnFocusToTabs()
+        })
+    }
+
+    /// 侧栏的选中项:页签之外还有「设置」;「正在播放」那一行由侧栏自己接走(只打开播放页)。
+    private var sidebarSelection: Binding<TVSidebarSelection> {
+        Binding(
+            get: { sidebarShowsSettings ? .settings : .page(tab) },
+            set: { selection in
+                switch selection {
+                case .page(let item):
+                    sidebarShowsSettings = false
+                    selectTab(item)
+                case .settings:
+                    pendingLaunchTab = nil
+                    sidebarShowsSettings = true
+                case .nowPlaying:
+                    presentPlayer()
+                }
+            }
+        )
+    }
+
+    // MARK: 导航样式
+
+    private var resolvedNavigationStyle: TVNavigationStyle {
+        navigation.resolvedStyle(stored: storedNavigationStyle, decision: launchDecision)
+    }
+
+    /// 把这次启动的决定写进存盘。第一帧已经按决定画了对的外壳,这里只落盘。
+    private func applyLaunchDecision() {
+        guard let decision = launchDecision else { return }
+        if let style = decision.storesStyle, storedNavigationStyle == nil {
+            storedNavigationStyle = style.rawValue
         }
-        .onChange(of: rootModalPresentationCount) { _, count in
-            modalActivityChanged(count > 0 || hasChildModalPresentation)
+        if decision.marksPrompted {
+            UserDefaults.standard.set(true, forKey: TVNavigationStyle.promptedKey)
         }
-        // 电台删空 / 有声内容没了 / 在设置里关掉了:那一页从顶栏消失,停在上面就回到
-        // 顶栏的第一页。
-        .onChange(of: visibleTabs) { _, tabs in
-            #if DEBUG
-            if let pending = debugPendingSpaceTab, tabs.contains(pending) {
-                debugPendingSpaceTab = nil
-                tab = pending
+    }
+
+    /// 换一套外壳:旧外壳先禁用、交出焦点,下一拍不带动画地换掉(停着焦点的视图带着移除过渡退场会断言闪退,
+    /// 见 10-17),换完 350ms 后请焦点引擎找回焦点。侧栏里正停在「设置」时换成经典:换完打开经典的设置封面,
+    /// 人还在设置里。经典的设置封面挂在外壳之外,在里面换成侧栏时封面不关。
+    private func swapShell(to style: TVNavigationStyle) {
+        guard style != shellStyle, !isSwappingShell else { return }
+        let reopensSettings = shellStyle == .sidebar && sidebarShowsSettings && style == .classic
+        plog("TV navigation style \(shellStyle.rawValue)→\(style.rawValue)")
+        isSwappingShell = true
+        Task { @MainActor in
+            await Task.yield()
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                shellStyle = style
+                sidebarShowsSettings = false
+                // 换进经典时焦点还不在顶栏上:等它真的进了顶栏,顶栏自己会报上来。
+                isTabBarFocused = false
+                isSwappingShell = false
+            }
+            if reopensSettings {
+                try? await Task.sleep(for: .milliseconds(150))
+                showSettings = true
+            }
+            try? await Task.sleep(for: .milliseconds(350))
+            TVFocusRecovery.requestUpdateIfLost()
+            // 换的这一会儿存盘又变了(连着切了两次):照最新的再换一次。
+            if resolvedNavigationStyle != shellStyle { swapShell(to: resolvedNavigationStyle) }
+        }
+    }
+
+    /// 升级上来的用户:等界面稳定(约 2.5 秒,App 在前台,没有别的弹层,播放页没开,曲库迁移卡没在显示)
+    /// 再问一次要不要换成新版菜单。一分钟内一直不合适就这次不问,下次启动再问(没有记成问过)。
+    private func promptForNavigationStyleWhenSettled() async {
+        guard launchDecision?.shouldPrompt == true, !TVNavigationStylePromptGate.didPrompt else { return }
+        try? await Task.sleep(for: .milliseconds(2500))
+        for _ in 0..<60 {
+            guard !Task.isCancelled else { return }
+            if canPromptForNavigationStyle {
+                TVNavigationStylePromptGate.markPrompted()
+                showsStylePrompt = true
                 return
             }
-            #endif
-            if let pending = pendingLaunchTab, tabs.contains(pending) {
-                pendingLaunchTab = nil
-                tab = pending
-                // 焦点还停在顶栏原来那一项上:跟着挪过去,免得横移时又把页切回去。
-                if isTabBarFocused { tabFocusRequest &+= 1 }
-                return
-            }
-            if !tabs.contains(tab) { tab = tabs.first ?? .library }
+            try? await Task.sleep(for: .seconds(1))
         }
-        .onChange(of: tab) { _, newTab in
-            pendingLaunchTab = nil
-            transientTab = tabBarConfiguration.isShown(newTab) ? nil : newTab
-        }
-        .onAppear {
-            if !tabBarConfiguration.isShown(tab) { transientTab = tab }
-        }
-        .tvFullScreenCover(isPresented: $showSettings) {
-            TVSettingsView(onNavigate: { tab = $0 }).environment(store)
-        }
-        .tvFullScreenCover(isPresented: $showQueue) {
-            TVQueueView().environment(store)
-        }
-        .tvFullScreenCover(isPresented: $showOptions) {
-            TVOptionsView().environment(store)
-        }
-        .tvFullScreenCover(item: Binding(
-            get: {
-                guard !showSettings, !showQueue, !showOptions, !hasChildModalPresentation,
-                      certificateTrustStore.pendingRequest == nil,
-                      certificateTrustStore.pendingInsecureHTTPRequest == nil else { return nil }
-                return store.playbackAuthentication
-            },
-            set: { store.playbackAuthentication = $0 }
-        ), onDismiss: {
-            if let request = verifiedPlaybackAuthentication {
-                verifiedPlaybackAuthentication = nil
-                store.resumeAfterAuthentication(request)
-            }
-        }) { request in
-            TVOTPEntryView(source: request.source, onVerified: {
-                verifiedPlaybackAuthentication = request
-            }).environment(store)
-        }
-        .task {
-            #if DEBUG
-            switch TVDebugLaunch.screen {
-            case "nowPlaying", "playerShelf", "nowPlayingArtist":
-                await waitForDemoContent(requireAlbum: true)
-                if let album = store.albums.first { store.play(album: album) }
-                selectTab(.nowPlaying)
-            case "nowPlayingDemo":   // 截图用:注入演示播放态+歌词,不走真实播放
-                await waitForDemoContent()
-                await store.loadDemoNowPlaying()
-                selectTab(.nowPlaying)
-            case "lyricsTranslationDemo":
-                await waitForDemoContent()
-                if await store.loadLyricsTranslationDemo() {
-                    selectTab(.nowPlaying)
-                }
-            case "nowPlayingSongArtwork":
-                await waitForDemoContent()
-                if await store.loadDemoNowPlaying(preferSongArtwork: true) {
-                    selectTab(.nowPlaying)
-                }
-            case "queue":
-                await waitForDemoContent()
-                await store.loadDemoNowPlaying()
-                showQueue = true
-            case "options":
-                await waitForDemoContent()
-                await store.loadDemoNowPlaying()
-                showOptions = true
-            case "immersivePlayer", "immersivePicker":
-                // TV_DEBUG_PLAY:真的放第一张专辑,量全屏效果和选择器在播放时的负载;
-                // 不设时只注入演示播放态(不出声、舞台不动)。
-                if ProcessInfo.processInfo.environment["TV_DEBUG_PLAY"] != nil {
-                    await waitForDemoContent(requireAlbum: true)
-                    if let album = store.albums.first { store.play(album: album) }
-                } else {
-                    await waitForDemoContent()
-                    await store.loadDemoNowPlaying()
-                }
-                selectTab(.nowPlaying)
-            case "settings", "effectPicker", "themePicker", "playerBackdrop", "diagnostics", "scrobble": showSettings = true
-            case "albumReturn":
-                // 模拟「专辑页里点一首播放 → 播放页按 Menu」:应回到专辑页、焦点在那一首,
-                // 再按 Menu 才回海报墙。
-                await waitForDemoContent(requireAlbum: true)
-                guard let album = store.albums.first else { break }
-                let songs = store.songs(forAlbum: album.id)
-                guard let song = songs.last else { break }
-                libraryBrowseMemory.albumID = album.id
-                libraryBrowseMemory.albumDetailID = album.id
-                libraryBrowseMemory.albumDetailSongID = song.id
-                guard store.play(song, in: songs.map(\.id)) else { break }
-                selectTab(.nowPlaying)
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                leavePlayer()
-            case "homeReturn", "homeAlbumReturn":
-                // 模拟「首页『最近添加』第 4 张专辑起播 → 播放页按 Menu」:焦点应回到那张卡片
-                // (日志 `TV home return focus=card`);homeAlbumReturn 走「专辑页里点一首」,
-                // 回来应先重开专辑页、焦点在那一首(`TV album detail reopened focus=track`)。
-                await waitForDemoContent(requireAlbum: true)
-                let added = store.recentlyAddedAlbums
-                guard let album = added.dropFirst(3).first ?? added.first else { break }
-                let songIDs = store.songIDs(forAlbum: album.id)
-                homeBrowseMemory.cardID = "added:" + album.id
-                if TVDebugLaunch.screen == "homeAlbumReturn" {
-                    guard let songID = songIDs.last, let song = store.song(songID),
-                          store.play(song, in: songIDs) else { break }
-                    homeBrowseMemory.albumDetailID = album.id
-                    homeBrowseMemory.albumDetailSongID = songID
-                } else {
-                    store.play(album: album)
-                }
-                selectTab(.nowPlaying)
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                leavePlayer()
-            case "searchReturn":
-                // 模拟「搜索 → 点第 3 条歌曲结果起播 → 播放页按 Menu」:查询词和结果应原样还在、
-                // 焦点回到那一条(日志 `TV search return focus=result`)。查询词可用 TV_SEARCH_QUERY 指定。
-                await waitForDemoContent()
-                let query = ProcessInfo.processInfo.environment["TV_SEARCH_QUERY"]
-                    ?? store.firstVisibleMusicSong().map { String($0.title.prefix(3)) } ?? "a"
-                let hits = await store.searchResults(query).songs
-                guard let hit = hits.dropFirst(2).first ?? hits.first else { break }
-                // 搜索页带着查询词建出来、自己搜完(结果记进 searchMemory),再从那条结果起播。
-                searchMemory.query = query
-                tab = .search
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                searchMemory.lastFocusedResultID = "song:" + hit.id
-                store.play(hit.song)
-                selectTab(.nowPlaying)
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                leavePlayer()
-            case "albumShuffleReturn":
-                // 模拟「专辑页里按随机播放 → 播放页按 Menu」:应回到专辑页、焦点落在开播的那一首
-                // (日志 `TV album detail reopened focus=track`),不是「全部播放」。
-                await waitForDemoContent(requireAlbum: true)
-                guard let album = store.albums.first(where: { store.songIDs(forAlbum: $0.id).count >= 3 }) else { break }
-                guard store.playResolvedQueue(songIDs: store.songIDs(forAlbum: album.id), shuffled: true) else { break }
-                libraryBrowseMemory.albumID = album.id
-                libraryBrowseMemory.albumDetailID = album.id
-                libraryBrowseMemory.albumDetailSongID = store.currentSongID
-                selectTab(.nowPlaying)
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                leavePlayer()
-            case "artistReturn", "genreReturn":
-                // 模拟「艺人页 / 流派里点开的那一组歌里点最后一首 → 播放页按 Menu」:应重开那一页、
-                // 焦点在那一首(日志 `TV focus restore … result=ok`)。
-                await waitForDemoContent(requireAlbum: true)
-                if TVDebugLaunch.screen == "artistReturn" {
-                    guard let artist = store.artists.first(where: { store.songs(forArtistID: $0.id).count >= 3 }),
-                          let song = store.songs(forArtistID: artist.id).last,
-                          store.play(song, in: store.songs(forArtistID: artist.id).map(\.id)) else { break }
-                    libraryFilter = .artists
-                    libraryBrowseMemory.artistID = artist.id
-                    libraryBrowseMemory.artistDetail = artist
-                    libraryBrowseMemory.artistDetailSongID = song.id
-                } else {
-                    guard let genre = store.library.catalogGenres().first(where: { $0.songCount >= 3 }) else { break }
-                    let ids = store.library.genreSongs(genre.id).map(\.id)
-                    guard let songID = ids.last, let song = store.song(songID), store.play(song, in: ids) else { break }
-                    libraryFilter = .genres
-                    libraryBrowseMemory.genreID = genre.id
-                    libraryBrowseMemory.collectionDetail = TVBrowseDestination(id: genre.id, title: genre.name, songIDs: ids)
-                    libraryBrowseMemory.collectionDetailSongID = songID
-                }
-                selectTab(.nowPlaying)
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                leavePlayer()
-            case "folderReturn":
-                // 模拟「文件夹页里点一个有歌的文件夹的最后一首 → 播放页按 Menu」:应回到那一层、
-                // 焦点在那一首(日志 `TV focus restore target=folderSong:… result=ok`)。
-                await waitForDemoContent()
-                let index = await store.makeFolderIndex()
-                var trail: [LibraryFolderNodeID] = []
-                var songIDs: [String] = []
-                var level = index.sourceNodes
-                while songIDs.isEmpty, let node = level.first {
-                    trail.append(node.id)
-                    songIDs = LibraryFolderBrowsePolicy.trackOrderedSongIDs(
-                        in: node.id, scope: .direct, index: index, isVisible: store.isVisibleMusicSong
-                    )
-                    level = index.children(of: node.id)
-                }
-                guard let songID = songIDs.last, let song = store.song(songID),
-                      store.play(song, in: songIDs) else { break }
-                libraryBrowseMemory.folderPath = trail
-                libraryBrowseMemory.folderSongID = songID
-                selectTab(.nowPlaying)
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                leavePlayer()
-            case "spokenWordReturn":
-                // 模拟「有声页书架上按一本书 → 播放页按 Menu」:焦点应回到那张书封(日志
-                // `TV focus restore target=shelf:… result=ok`),不是顶栏的「有声」。
-                // TV_SPOKEN_WORD_DETAIL=1 改走章节页里点第二章,回来应先重开章节页、焦点在那一章。
-                await waitForDemoContent(requireAlbum: true)
-                // 演示曲库里没有有声书:TV_DEBUG_MAKE_BOOK=1 把一张专辑标成有声,当一本书用。
-                if ProcessInfo.processInfo.environment["TV_DEBUG_MAKE_BOOK"] == "1",
-                   !store.hasSpokenWordSongs,
-                   let album = store.albums.last(where: { store.songIDs(forAlbum: $0.id).count >= 3 }) {
-                    SpokenWordStore.shared.setKind(.spokenWord, forSongIDs: store.songIDs(forAlbum: album.id))
-                }
-                var tries = 0
-                while !visibleTabs.contains(.spokenWord) && tries < 25 {
-                    try? await Task.sleep(nanoseconds: 200_000_000)
-                    tries += 1
-                }
-                guard visibleTabs.contains(.spokenWord) else { break }
-                // 先停在有声页(书架在这一页上分组),进播放页时记下的「之前那一页」才是它。
-                tab = .spokenWord
-                tries = 0
-                while store.spokenWordShelf(.books).books.isEmpty && tries < 25 {
-                    try? await Task.sleep(nanoseconds: 200_000_000)
-                    tries += 1
-                }
-                guard let book = store.spokenWordShelf(.books).books.first(where: { !$0.isFinished }) else { break }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                let itemIDs = book.items.map(\.id)
-                if ProcessInfo.processInfo.environment["TV_SPOKEN_WORD_DETAIL"] == "1", itemIDs.count > 1 {
-                    guard store.playSpokenWordBook(songIDs: itemIDs, startingAt: itemIDs[1]) else { break }
-                    spokenWordMemory.detailBookID = book.id
-                    spokenWordMemory.detailItemID = itemIDs[1]
-                } else {
-                    guard store.playSpokenWordBook(songIDs: itemIDs, startingAt: book.resumeItemID) else { break }
-                }
-                spokenWordMemory.cardID = "shelf:" + book.id
-                selectTab(.nowPlaying)
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                leavePlayer()
-            case "libraryAnchor":
-                // 模拟「播放专辑 → 回到资料库 → 按下键」:资料库在记住第 42 张专辑之后才建出来。
-                await waitForDemoContent(requireAlbum: true)
-                guard !store.albums.isEmpty else { break }
-                libraryBrowseMemory.albumID = store.albums[min(41, store.albums.count - 1)].id
-                tab = .library
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                requestContentFocus(from: .library)
-            case "radio", "radioLibrary", "spokenWord":
-                if let pending = debugPendingSpaceTab, visibleTabs.contains(pending) {
-                    debugPendingSpaceTab = nil
-                    tab = pending
-                }
-            default: break
-            }
-            #endif
+    }
+
+    private var canPromptForNavigationStyle: Bool {
+        UIApplication.shared.applicationState == .active
+            && !TVPlayerPresentationCenter.shared.isPresented
+            && rootModalPresentationCount == 0
+            && !hasChildModalPresentation
+            && !store.library.upgradeMigrationState.showsProgressUI
+            && !TVNavigationStylePromptGate.windowHasPresentation
+    }
+
+    /// 提示里选了一种(按 Menu 等于选经典):写存盘、记成问过、关掉提示。换外壳由 `swapShell(to:)` 接着做。
+    private func choosePromptStyle(_ style: TVNavigationStyle) {
+        UserDefaults.standard.set(true, forKey: TVNavigationStyle.promptedKey)
+        storedNavigationStyle = style.rawValue
+        showsStylePrompt = false
+    }
+
+    // MARK: 播放页
+
+    /// 打开播放页:由此刻最上层的全屏页弹出(见 `TVPlayerPresentationCenter`)。各页开播后都调它。
+    private func presentPlayer(focus: TVPlayerInitialFocus = .primary) {
+        TVPlayerPresentationCenter.shared.present(focus: focus)
+    }
+
+    /// 经典顶栏的迷你播放器:按「从顶栏打开的弹层」处理(压住焦点换页),关掉播放页时焦点留在迷你播放器上。
+    private func openPlayerFromTabBar() {
+        isPlayerOpenedFromTabBar = true
+        wasModalOpenedFromTabBar = true
+        modalActivityChanged(true)
+        presentPlayer()
+    }
+
+    /// 迷你播放器打开的播放页关掉了。等覆盖层收完、焦点回到迷你播放器上再放开「焦点即换页」:
+    /// 不然焦点回来的那一下会被当成从内容进顶栏,纠正到当前页签上。焦点由系统放回,这里不动它。
+    private func finishPlayerOpenedFromTabBar() {
+        isPlayerOpenedFromTabBar = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            modalActivityChanged(false, restoresContentFocus: false)
         }
     }
 
     #if DEBUG
+    private func runDebugLaunch() async {
+        switch TVDebugLaunch.screen {
+        case "nowPlaying", "playerShelf", "nowPlayingArtist":
+            await waitForDemoContent(requireAlbum: true)
+            if let album = store.albums.first { store.play(album: album) }
+            presentPlayer()
+        case "nowPlayingDemo":   // 截图用:注入演示播放态+歌词,不走真实播放
+            await waitForDemoContent()
+            await store.loadDemoNowPlaying()
+            presentPlayer()
+        case "lyricsTranslationDemo":
+            await waitForDemoContent()
+            if await store.loadLyricsTranslationDemo() {
+                presentPlayer()
+            }
+        case "nowPlayingSongArtwork":
+            await waitForDemoContent()
+            if await store.loadDemoNowPlaying(preferSongArtwork: true) {
+                presentPlayer()
+            }
+        case "queue":
+            await waitForDemoContent()
+            await store.loadDemoNowPlaying()
+            showQueue = true
+        case "options":
+            await waitForDemoContent()
+            await store.loadDemoNowPlaying()
+            showOptions = true
+        case "immersivePlayer", "immersivePicker":
+            // TV_DEBUG_PLAY:真的放第一张专辑,量全屏效果和选择器在播放时的负载;
+            // 不设时只注入演示播放态(不出声、舞台不动)。
+            if ProcessInfo.processInfo.environment["TV_DEBUG_PLAY"] != nil {
+                await waitForDemoContent(requireAlbum: true)
+                if let album = store.albums.first { store.play(album: album) }
+            } else {
+                await waitForDemoContent()
+                await store.loadDemoNowPlaying()
+            }
+            presentPlayer()
+        case "settings", "effectPicker", "themePicker", "playerBackdrop", "diagnostics", "scrobble":
+            // 侧栏里设置是一页:选中它,落到哪一类、开哪个子页由设置页自己处理。
+            if shellStyle == .sidebar {
+                sidebarShowsSettings = true
+            } else {
+                showSettings = true
+            }
+        case "libraryAnchor":
+            // 模拟「回到资料库 → 按下键」:资料库在记住第 42 张专辑之后才建出来。
+            await waitForDemoContent(requireAlbum: true)
+            guard !store.albums.isEmpty else { break }
+            libraryBrowseMemory.albumID = store.albums[min(41, store.albums.count - 1)].id
+            navigate(to: .library)
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            requestContentFocus(from: .library)
+        case "radio", "radioLibrary", "spokenWord":
+            if let pending = debugPendingSpaceTab, visibleTabs.contains(pending) {
+                debugPendingSpaceTab = nil
+                navigate(to: pending)
+            }
+        default: break
+        }
+    }
+
     private func waitForDemoContent(requireAlbum: Bool = false) async {
         if TVDebugLaunch.screen == "immersivePlayer",
            ProcessInfo.processInfo.environment["TV_IMMERSIVE_EFFECT"] != nil {
@@ -695,6 +585,8 @@ struct TVRoot: View {
     }
     #endif
 
+    // MARK: 各页
+
     @ViewBuilder
     private func content(for item: Tab) -> some View {
         switch item {
@@ -702,13 +594,13 @@ struct TVRoot: View {
             TVHomeView(
                 browseMemory: homeBrowseMemory,
                 onReturnToTabs: returnFocusToTabs,
-                openPlayer: { openPlayerFromPage(from: item) },
-                openRadioLibrary: { tab = .radio },
+                openPlayer: { presentPlayer() },
+                openRadioLibrary: { navigate(to: .radio) },
                 onModalPresentationChanged: childModalPresentationChanged
             )
         case .library:
             TVLibraryView(
-                openPlayer: { openPlayerFromPage(from: item) },
+                openPlayer: { presentPlayer() },
                 onReturnToTabs: returnFocusToTabs,
                 onModalActivityChanged: childModalActivityChanged,
                 filter: $libraryFilter,
@@ -717,38 +609,27 @@ struct TVRoot: View {
             )
         case .radio:
             TVRadioPageView(
-                openPlayer: { openPlayerFromPage(from: item) },
+                openPlayer: { presentPlayer() },
                 onModalActivityChanged: childModalActivityChanged,
                 onModalPresentationChanged: childModalPresentationChanged,
                 memory: radioMemory
             )
         case .spokenWord:
             TVSpokenWordView(
-                openPlayer: { openPlayerFromPage(from: item) },
+                openPlayer: { presentPlayer() },
                 onModalActivityChanged: childModalPresentationChanged,
                 memory: spokenWordMemory
             )
         case .podcasts:
             TVPodcastsView(
-                openPlayer: { openPlayerFromPage(from: item) },
+                openPlayer: { presentPlayer() },
                 onModalActivityChanged: childModalPresentationChanged,
                 memory: podcastMemory
-            )
-        case .nowPlaying:
-            TVNowPlayingView(
-                isTabContent: true,
-                focusRequest: nowPlayingFocusRequest,
-                interactionRequest: playbackInteractionRequest,
-                onContentAppeared: restoreNowPlayingFocus,
-                onContentModeChanged: retargetNowPlayingFocus,
-                onProgressFocused: { isRoutingToScrubber = false },
-                onReturnToTabs: leavePlayer,
-                onModalActivityChanged: childModalActivityChanged
             )
         case .playlists:
             TVPlaylistsView(
                 focusRequest: contentFocusRouting.requestID(for: .playlistsPrimary),
-                openPlayer: { openPlayerFromPage(from: item) },
+                openPlayer: { presentPlayer() },
                 onModalPresentationChanged: childModalPresentationChanged
             )
         case .sources:
@@ -758,7 +639,7 @@ struct TVRoot: View {
             )
         case .search:
             TVSearchView(
-                openPlayer: { openPlayerFromPage(from: item) },
+                openPlayer: { presentPlayer() },
                 focusRequest: searchFocusRequest,
                 onModalActivityChanged: childModalActivityChanged,
                 memory: searchMemory,
@@ -784,6 +665,11 @@ struct TVRoot: View {
         return tabs
     }
 
+    /// 侧栏里搜索、设置之外的页:搜索固定在最上面,不看「顶栏菜单」里的显隐。
+    private var sidebarPages: [Tab] {
+        visibleTabs.filter { $0 != .search }
+    }
+
     private func isTabAvailable(_ item: Tab) -> Bool {
         switch item {
         case .radio: return !store.radioStations.isEmpty
@@ -792,87 +678,52 @@ struct TVRoot: View {
         }
     }
 
-    /// 正在播放时播放页占满全屏;没在播放时还是普通一页(空状态),顶栏照常。
-    private var hidesTabBar: Bool {
-        isFullScreenPage(tab)
+    private var isSearchSelected: Bool {
+        tab == .search && !(shellStyle == .sidebar && sidebarShowsSettings)
     }
 
-    private func isFullScreenPage(_ item: Tab) -> Bool {
-        item == .nowPlaying && store.hasNowPlaying
-    }
-
-    private func selectTab(_ item: Tab, playerOrigin: Tab? = nil, requestsPlayerFocus: Bool = true) {
-        guard item != tab else { return }
-        if item == .nowPlaying { tabBeforePlayer = playerOrigin ?? tab }
-        plog("TV navigation select \(tab.rawValue)→\(item.rawValue)")
-        tab = item
-        guard item == .nowPlaying, store.hasNowPlaying, requestsPlayerFocus else { return }
-        // 顶栏随即收起,焦点要明确送进播放页(封面)。
-        Task { @MainActor in
-            await Task.yield()
-            guard tab == .nowPlaying, hidesTabBar else { return }
-            requestContentFocus(from: .nowPlaying)
-        }
-    }
-
-    /// 在页面里开播、进播放页:和在顶栏上选「正在播放」一样把焦点明确送进去。不能指望原来那张
-    /// 卡片消失时 UIKit 自己把焦点挪进播放页 —— 从播放页回来时重开过的播客节目页、有声章节页,
-    /// 弹出那一刻焦点在顶栏上,在里面再开播、页面关掉后焦点被还给顶栏;顶栏一收起,焦点就悬在
-    /// 藏起来的顶栏上,Menu 没有人接,直接退回系统主屏。
-    private func openPlayerFromPage(from source: Tab) {
-        selectTab(.nowPlaying, playerOrigin: source)
-    }
-
-    /// 播放页上的 Menu:回到进来之前那一页。资料库、首页、搜索、有声、播客把焦点放回起播的那张卡片 /
-    /// 那条结果(从专辑页、艺人页、章节页、节目页起播的先回那一页),其余页面落在顶栏的当前项上
-    /// (和在那一页按 Menu 的落点一致)。
-    private func leavePlayer() {
-        guard hidesTabBar else {
-            returnFocusToTabs()
+    private func visibleTabsChanged(_ tabs: [Tab]) {
+        #if DEBUG
+        if let pending = debugPendingSpaceTab, tabs.contains(pending) {
+            debugPendingSpaceTab = nil
+            navigate(to: pending)
             return
         }
-        let tabs = visibleTabs.filter { $0 != .nowPlaying }
-        let destination = TVPlayerReturnPolicy.destination(
-            origin: tabBeforePlayer,
-            available: Tab.allCases.filter(isTabAvailable),
-            visible: tabs
-        )
-        if !tabBarConfiguration.isShown(destination) { transientTab = destination }
-        isRoutingToScrubber = false
-        contentFocusRouting.returnToTabs()
-        nowPlayingFocusRequest = nil
-        // 顶栏重新可用的那一刻焦点可能先落在它的某一项上,别让这一下把页面切走。
-        suppressesFocusDrivenTabSelection = true
-        // 从资料库的专辑页 / 艺人页起播的:回到资料库时先回那一页(见 TVLibraryBrowseMemory)。
-        libraryBrowseMemory.restoresAfterPlayer = destination == .library
-        // 首页、搜索、有声、播客页出现时自己把焦点放回去(见各页的返回记忆),
-        // 这里就不再把焦点送回顶栏;记不住的时候照旧回顶栏。
-        homeBrowseMemory.restoresAfterPlayer = destination == .home && homeBrowseMemory.hasReturnTarget
-        searchMemory.restoresAfterPlayer = destination == .search && searchMemory.hasReturnTarget
-        spokenWordMemory.restoresAfterPlayer = destination == .spokenWord && spokenWordMemory.hasReturnTarget
-        podcastMemory.restoresAfterPlayer = destination == .podcasts && podcastMemory.hasReturnTarget
-        radioMemory.restoresAfterPlayer = destination == .radio && radioMemory.stationID != nil
-        let pageRestoresFocus = radioMemory.restoresAfterPlayer || homeBrowseMemory.restoresAfterPlayer || searchMemory.restoresAfterPlayer
-            || spokenWordMemory.restoresAfterPlayer || podcastMemory.restoresAfterPlayer
-        // 进播放页之前那次「从顶栏下到输入框」的请求还挂着,搜索页一出现就会把焦点抢到输入框。
-        searchFocusRequest = nil
-        tab = destination
-        Task { @MainActor in
-            await Task.yield()
-            guard tab == destination else { return }
-            if destination == .library {
-                requestContentFocus(from: .library)
-            } else if !pageRestoresFocus {
-                tabFocusRequest &+= 1
-            }
-            await Task.yield()
-            suppressesFocusDrivenTabSelection = false
+        #endif
+        if let pending = pendingLaunchTab, tabs.contains(pending) {
+            pendingLaunchTab = nil
+            // 侧栏里用户已经去了设置:不再把人带走。
+            guard !sidebarShowsSettings else { return }
+            navigate(to: pending)
+            // 焦点还停在顶栏原来那一项上:跟着挪过去,免得横移时又把页切回去。
+            if shellStyle == .classic, isTabBarFocused { tabFocusRequest &+= 1 }
+            return
+        }
+        if shellStyle == .sidebar {
+            // 侧栏里搜索一直在。
+            if tab != .search, !tabs.contains(tab) { navigate(to: sidebarPages.first ?? .search) }
+        } else if !tabs.contains(tab) {
+            tab = tabs.first ?? .library
         }
     }
 
-    private var nowPlayingFocusMode: TVNowPlayingFocusMode {
-        guard store.hasNowPlaying else { return .empty }
-        return store.isLiveRadio ? .liveRadio : .song
+    private func selectTab(_ item: Tab) {
+        guard item != tab else { return }
+        plog("TV navigation select \(tab.rawValue)→\(item.rawValue)")
+        tab = item
+    }
+
+    /// 从代码换页(设置里的「资料库」、首页「全部电台」、那一页没了回第一页、冷启动内容到了、键盘搜索快捷、
+    /// 调试路由)。侧栏里拿着焦点的那个视图跟着旧页没了,系统的 `TabView` 不会自己把焦点交给新页,
+    /// 再按 Menu 就直接退出了 App:等新页建出来,再请焦点引擎从窗口重新找一次(Viozi `jump(to:)` 的实测)。
+    private func navigate(to item: Tab) {
+        sidebarShowsSettings = false
+        selectTab(item)
+        guard shellStyle == .sidebar else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            TVFocusRecovery.requestUpdateIfLost()
+        }
     }
 
     private var rootModalPresentationCount: Int {
@@ -880,14 +731,19 @@ struct TVRoot: View {
             showSettings,
             showQueue,
             showOptions,
+            showsStylePrompt,
             store.playbackAuthentication != nil,
             certificateTrustStore.pendingRequest != nil,
             certificateTrustStore.pendingInsecureHTTPRequest != nil,
         ].filter { $0 }.count
     }
 
+    // MARK: 经典顶栏的焦点
+
     /// `restoresContentFocus` 为 false 时弹层关闭后不改焦点,只在收起期间压住顶栏的焦点换页 —— 焦点由弹出它的那一页自己放回。
+    /// 侧栏里焦点由系统放回,不走这一套。
     private func modalActivityChanged(_ active: Bool, restoresContentFocus: Bool = true) {
+        guard shellStyle == .classic else { return }
         if active && !isModalPresentationActive && isTabBarFocused {
             wasModalOpenedFromTabBar = true
         }
@@ -905,10 +761,9 @@ struct TVRoot: View {
             if restoresContentFocus {
                 if openedFromTabBar {
                     contentFocusRouting.returnToTabs()
-                    nowPlayingFocusRequest = nil
                     searchFocusRequest = nil
                     if !isTabBarFocused { returnFocusToTabs() }
-                } else if TVContentFocusRoutingPolicy.target(for: focusRoutingTab(tab), nowPlayingMode: nowPlayingFocusMode) != nil {
+                } else if TVContentFocusRoutingPolicy.target(for: focusRoutingTab(tab)) != nil {
                     requestContentFocus(from: tab)
                 } else {
                     returnFocusToTabs()
@@ -937,48 +792,28 @@ struct TVRoot: View {
     }
 
     private func requestContentFocus(from tab: Tab) {
-        guard let request = contentFocusRouting.moveDown(
-            from: focusRoutingTab(tab),
-            nowPlayingMode: nowPlayingFocusMode
-        ) else { return }
+        guard let request = contentFocusRouting.moveDown(from: focusRoutingTab(tab)) else { return }
         applyContentFocusRequest(request)
     }
 
-    private func restoreNowPlayingFocus(_ mode: TVNowPlayingFocusMode) {
-        guard tab == .nowPlaying, let request = contentFocusRouting.contentDidAppear(
-            in: .nowPlaying,
-            nowPlayingMode: mode
-        ) else { return }
-        applyContentFocusRequest(request)
-    }
-
-    private func retargetNowPlayingFocus(_ mode: TVNowPlayingFocusMode) {
-        guard tab == .nowPlaying, let request = contentFocusRouting.contentModeDidChange(
-            in: .nowPlaying,
-            nowPlayingMode: mode
-        ) else { return }
-        applyContentFocusRequest(request)
-    }
-
+    /// 回到顶栏。侧栏没有顶栏可回:只在焦点丢了的时候请系统找回。
     private func returnFocusToTabs() {
-        isRoutingToScrubber = false
+        guard shellStyle == .classic else {
+            TVFocusRecovery.requestUpdateIfLost()
+            return
+        }
         contentFocusRouting.returnToTabs()
-        nowPlayingFocusRequest = nil
         searchFocusRequest = nil
         tabFocusRequest &+= 1
     }
 
     private func tabBarFocusChanged(_ focused: Bool) {
         isTabBarFocused = focused
-        if focused {
-            playbackInteractionRequest &+= 1
-        }
-        guard focused, !suppressesFocusDrivenTabSelection, !isRoutingToScrubber else { return }
+        guard focused, !suppressesFocusDrivenTabSelection else { return }
         // A horizontal tab transition is still tab-bar navigation. Clear any
         // previous content route so a newly appeared page cannot reclaim focus
         // until the user explicitly moves down again.
         contentFocusRouting.returnToTabs()
-        nowPlayingFocusRequest = nil
         searchFocusRequest = nil
     }
 
@@ -986,8 +821,6 @@ struct TVRoot: View {
         switch request.target {
         case .libraryDefault:
             libraryFocusRequest = request.id
-        case .nowPlaying:
-            nowPlayingFocusRequest = request
         case .sourcesPrimary:
             sourcesFocusRequest = request.id
         case .searchField:
@@ -1001,7 +834,6 @@ struct TVRoot: View {
     private func focusRoutingTab(_ tab: Tab) -> TVContentFocusTab {
         switch tab {
         case .library: return .library
-        case .nowPlaying: return .nowPlaying
         case .sources: return .sources
         case .search: return .search
         case .playlists: return .playlists
@@ -1010,8 +842,7 @@ struct TVRoot: View {
     }
 }
 
-/// 一级页之间的换页:顶栏上横着换时新页从换过去的那一侧滑进来;进出全屏播放页时往里走一层 / 退回一层
-/// (缩放加淡入淡出)。
+/// 一级页之间的换页(经典顶栏):顶栏上横着换时新页从换过去的那一侧滑进来。
 ///
 /// 旧页在换页那一刻就 `.disabled` 交出焦点、退出交互,只是在原地淡出,放完以后不带动画地拿掉。
 /// 不能让停着焦点的页带着移除过渡退场:电视主线程忙时,异步渲染线程放完移出动画、等主线程拆视图,
@@ -1020,8 +851,6 @@ struct TVTabContent<Content: View>: View {
     let selection: TVRoot.Tab
     /// 顶栏上此刻的顺序,决定往哪边滑。
     let order: [TVRoot.Tab]
-    /// 占满全屏、不让出顶栏的页(在放东西时的播放页)。
-    var isFullScreen: (TVRoot.Tab) -> Bool
     var onDisplayed: (TVRoot.Tab) -> Void
     @ViewBuilder var content: (TVRoot.Tab) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1033,13 +862,11 @@ struct TVTabContent<Content: View>: View {
     init(
         selection: TVRoot.Tab,
         order: [TVRoot.Tab],
-        isFullScreen: @escaping (TVRoot.Tab) -> Bool,
         onDisplayed: @escaping (TVRoot.Tab) -> Void = { _ in },
         @ViewBuilder content: @escaping (TVRoot.Tab) -> Content
     ) {
         self.selection = selection
         self.order = order
-        self.isFullScreen = isFullScreen
         self.onDisplayed = onDisplayed
         self.content = content
         _displayed = State(initialValue: selection)
@@ -1052,7 +879,7 @@ struct TVTabContent<Content: View>: View {
                 content(item)
                     // 过渡只作用于页面外壳，不把首次布局与内部内容更新一起插值。
                     .transaction { $0.animation = nil }
-                    .padding(.top, isFullScreen(item) ? 0 : TVTabBar.height)
+                    .padding(.top, TVTabBar.height)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .modifier(TVPageMotion(
                         phase: item == displayed ? .shown : .leaving,
@@ -1083,8 +910,6 @@ struct TVTabContent<Content: View>: View {
                 from: displayed,
                 to: next,
                 order: order,
-                fromIsFullScreen: isFullScreen(displayed),
-                toIsFullScreen: isFullScreen(next),
                 reduceMotion: reduceMotion
             )
             let animates = kind != .none
@@ -1106,7 +931,7 @@ struct TVTabContent<Content: View>: View {
     }
 }
 
-/// 一页在换页过渡里的位置与大小。
+/// 一页在换页过渡里的位置。
 struct TVPageMotion: ViewModifier {
     enum Phase {
         /// 新页刚插进来时的起点。
@@ -1128,10 +953,8 @@ struct TVPageMotion: ViewModifier {
     /// 顶栏上横着换页时新页滑进来的距离、旧页退开的距离。
     static let arrivingSlide: CGFloat = 72
     static let leavingSlide: CGFloat = 40
-    /// 进出全屏播放页时的远近。
+    /// 弹出的整页落回原位、播放页盖上来时的远近。
     static let depthScale: CGFloat = 0.045
-    /// 进全屏播放页时顶栏往上收的距离。
-    static let tabBarLift: CGFloat = 28
 
     /// 页面里后到的整块内容(后台排好的专辑墙)出现时淡入、轻轻升起,不是一帧之内从空白跳出来。
     /// 动画跟着过渡走:内容由数据到位触发,不在任何动画事务里。拿掉时不放过渡。
@@ -1144,7 +967,6 @@ struct TVPageMotion: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(scale)
             .offset(x: offsetX)
             .opacity(phase == .shown ? 1 : 0)
     }
@@ -1156,18 +978,6 @@ struct TVPageMotion: ViewModifier {
         case .arriving: return Self.arrivingSlide * sign
         case .shown: return 0
         case .leaving: return -Self.leavingSlide * sign
-        }
-    }
-
-    private var scale: CGFloat {
-        switch (transition, phase) {
-        // 往里走:原来那页往前推开,播放页从稍远处落到眼前。
-        case (.deeper, .arriving): 1 - Self.depthScale
-        case (.deeper, .leaving): 1 + Self.depthScale
-        // 退回:播放页往后退开,回到的那页从稍近处落回。
-        case (.shallower, .arriving): 1 + Self.depthScale
-        case (.shallower, .leaving): 1 - Self.depthScale
-        default: 1
         }
     }
 }
@@ -1191,15 +1001,20 @@ private struct TVModalPageEntrance: ViewModifier {
 }
 
 extension View {
-    /// 和 `fullScreenCover` 一样,弹出的那一页带上 `TVModalPageEntrance`。全屏展示(沉浸播放页)
-    /// 自己有进出动画、底是透明的,照旧用 `fullScreenCover`。
+    /// 和 `fullScreenCover` 一样,弹出的那一页带上 `TVModalPageEntrance`,并且是一层能弹出播放页的宿主
+    /// (`TVPlayerCoverHost`):在这一页里开播,播放页盖在这一页上,按 Menu 回到这一页。
+    /// 弹出的页不在系统侧栏里,侧栏的页面边距不往里传。
+    /// 全屏展示(沉浸播放页、播放页本身)自己有进出动画、底是透明的,照旧用 `fullScreenCover`。
     func tvFullScreenCover<Content: View>(
         isPresented: Binding<Bool>,
         onDismiss: (() -> Void)? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) -> some View {
         fullScreenCover(isPresented: isPresented, onDismiss: onDismiss) {
-            content().modifier(TVModalPageEntrance())
+            content()
+                .modifier(TVModalPageEntrance())
+                .modifier(TVPlayerCoverHost())
+                .environment(\.tvUsesSystemSidebar, false)
         }
     }
 
@@ -1209,24 +1024,18 @@ extension View {
         @ViewBuilder content: @escaping (Item) -> Content
     ) -> some View {
         fullScreenCover(item: item, onDismiss: onDismiss) { value in
-            content(value).modifier(TVModalPageEntrance())
+            content(value)
+                .modifier(TVModalPageEntrance())
+                .modifier(TVPlayerCoverHost())
+                .environment(\.tvUsesSystemSidebar, false)
         }
-    }
-}
-
-enum TVPlayerReturnPolicy {
-    static func destination(
-        origin: TVTabBarItem?, available: [TVTabBarItem], visible: [TVTabBarItem]
-    ) -> TVTabBarItem {
-        if let origin, origin != .nowPlaying, available.contains(origin) { return origin }
-        return visible.first { $0 != .nowPlaying } ?? .home
     }
 }
 
 // MARK: - 顶部 tab bar
 
 extension TVTabBarItem {
-    /// 顶栏和设置里「顶栏菜单」共用的名字。
+    /// 顶栏、侧栏和设置里「顶栏菜单」共用的名字。
     var tvTitle: String {
         switch self {
         case .home: return PMString("ext.tv.nav.home")
@@ -1234,7 +1043,6 @@ extension TVTabBarItem {
         case .radio: return PMString("ext.tv.radio.title")
         case .spokenWord: return String(localized: "listening_space_spoken_word")
         case .podcasts: return String(localized: "listening_space_podcast")
-        case .nowPlaying: return PMString("ext.tv.nav.nowPlaying")
         case .playlists: return PMString("ext.tv.nav.playlists")
         case .sources: return PMString("ext.tv.nav.sources")
         case .search: return PMString("ext.tv.nav.search")
@@ -1248,7 +1056,6 @@ extension TVTabBarItem {
         case .radio: return "radio.fill"
         case .spokenWord: return "books.vertical.fill"
         case .podcasts: return "antenna.radiowaves.left.and.right"
-        case .nowPlaying: return "play.circle.fill"
         case .playlists: return "music.note.list"
         case .sources: return "server.rack"
         case .search: return "magnifyingglass"
@@ -1268,12 +1075,9 @@ private struct TVReturnToTabsModifier: ViewModifier {
 // MARK: - 页面内容内边距(让出 tab bar / 底部条)
 
 extension View {
+    /// 一级页的内边距:顶部在经典顶栏下留 `pageTop`,在系统侧栏里只留 `sidebarPageTop`(见 `TVPageInsets`)。
     func tvPage() -> some View {
-        self
-            .padding(.top, TVSpace.pageTop)
-            .padding(.bottom, TVSpace.pageBottom)
-            .padding(.horizontal, TVSpace.pageH)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        modifier(TVPageInsets())
     }
 }
 

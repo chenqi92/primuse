@@ -106,11 +106,6 @@ final class TVPlayerHintTests: XCTestCase {
 
 @MainActor
 final class TVTabTransitionTests: XCTestCase {
-    func testDownBeforeFocusSettlesEntersHighlightedPageButDoesNotOpenPlayer() {
-        XCTAssertEqual(TVTabFocusSelectionPolicy.contentDestination(focused: .library, active: .home), .library)
-        XCTAssertEqual(TVTabFocusSelectionPolicy.contentDestination(focused: .nowPlaying, active: .home), .home)
-    }
-
     func testRapidFocusTraversalOnlySelectsSettledDestination() async {
         let skipped = Task { await TVTabFocusSelectionPolicy.settledSelection(.library) }
         await Task.yield()
@@ -234,27 +229,6 @@ final class TVTabTransitionTests: XCTestCase {
         }
     }
 
-    func testFullScreenPlayerTransitionsDisableTheOutgoingPageAtOnce() async throws {
-        let probe = TabProbe()
-        probe.playerIsFullScreen = true
-        try await withHost(probe) {
-            probe.selection = .nowPlaying
-            try await Task.sleep(for: .milliseconds(70))
-            XCTAssertEqual(probe.visible, [.home, .nowPlaying])
-            XCTAssertEqual(probe.enabled[.home], false,
-                           "The page that held the remote's focus must give it up as soon as the player starts arriving")
-            XCTAssertEqual(probe.enabled[.nowPlaying], true)
-            try await Task.sleep(for: .milliseconds(560))
-            XCTAssertEqual(probe.visible, [.nowPlaying])
-            probe.selection = .home
-            try await Task.sleep(for: .milliseconds(70))
-            XCTAssertEqual(probe.enabled[.nowPlaying], false)
-            XCTAssertEqual(probe.enabled[.home], true)
-            try await Task.sleep(for: .milliseconds(560))
-            XCTAssertEqual(probe.visible, [.home])
-        }
-    }
-
     func testCrossfadeDoesNotAnimateTheIncomingPagesLayout() async throws {
         let probe = TabProbe()
         try await withHost(probe) {
@@ -297,7 +271,6 @@ final class TVTabTransitionTests: XCTestCase {
 
     @Observable final class TabProbe {
         var selection = TVRoot.Tab.home
-        var playerIsFullScreen = false
         var allowsFocusDrivenSelection = true
         var visible: Set<TVRoot.Tab> = []
         var displayed: [TVRoot.Tab] = []
@@ -312,7 +285,7 @@ final class TVTabTransitionTests: XCTestCase {
             VStack {
                 TVTabBar(
                     active: probe.selection,
-                    tabs: [.home, .library, .radio, .spokenWord, .podcasts, .sources, .search, .nowPlaying],
+                    tabs: [.home, .library, .radio, .spokenWord, .podcasts, .playlists, .sources, .search],
                     onSelect: { probe.selection = $0 },
                     onContentDown: { _ in },
                     focusRequest: probe.focusRequest,
@@ -330,7 +303,6 @@ final class TVTabTransitionTests: XCTestCase {
         var body: some View {
             TVTabContent(selection: probe.selection,
                          order: TVTabBarConfiguration.defaultOrder,
-                         isFullScreen: { $0 == .nowPlaying && probe.playerIsFullScreen },
                          onDisplayed: { probe.displayed.append($0) }) { item in
                 TabPage(item: item, probe: probe)
             }
@@ -593,76 +565,55 @@ final class TVContentFocusRoutingTests: XCTestCase {
     func testHorizontalTabTraversalDoesNotIssueContentFocus() {
         var state = TVContentFocusRoutingState()
 
-        XCTAssertNil(state.contentDidAppear(in: .nowPlaying, nowPlayingMode: .song))
-        XCTAssertNil(state.contentModeDidChange(in: .nowPlaying, nowPlayingMode: .liveRadio))
+        XCTAssertNil(state.contentDidAppear(in: .library))
+        XCTAssertNil(state.contentDidAppear(in: .search))
         XCTAssertNil(state.latestRequest)
     }
 
-    func testExplicitDownEntersNowPlayingAndReturnRestoresTabRouting() {
+    func testExplicitDownEntersThePageAndReturnRestoresTabRouting() {
         var state = TVContentFocusRoutingState()
 
-        let request = state.moveDown(from: .nowPlaying, nowPlayingMode: .song)
-        XCTAssertEqual(request?.target, .nowPlaying(.songPrimary))
-        XCTAssertEqual(
-            state.contentDidAppear(in: .nowPlaying, nowPlayingMode: .song)?.target,
-            .nowPlaying(.songPrimary)
-        )
+        let request = state.moveDown(from: .search)
+        XCTAssertEqual(request?.target, .searchField)
+        XCTAssertEqual(state.contentDidAppear(in: .search)?.target, .searchField)
 
         state.returnToTabs()
         XCTAssertNil(state.latestRequest)
-        XCTAssertNil(state.contentDidAppear(in: .nowPlaying, nowPlayingMode: .song))
+        XCTAssertNil(state.contentDidAppear(in: .search))
     }
 
-    func testEmptyNowPlayingCannotReceiveContentFocus() {
+    func testPagesWithoutAContentTargetClearTheRoute() {
         var state = TVContentFocusRoutingState()
-        XCTAssertNil(state.moveDown(from: .nowPlaying, nowPlayingMode: .empty))
+        XCTAssertNil(state.moveDown(from: .other))
         XCTAssertNil(state.latestRequest)
-    }
 
-    func testSeekingFromLibraryKeepsProgressFocusWhenPlayerAppears() {
-        var state = TVContentFocusRoutingState()
-        _ = state.moveDown(from: .library, nowPlayingMode: .song)
-        XCTAssertEqual(state.seekInNowPlaying(mode: .song)?.target, .nowPlaying(.scrubber))
-        XCTAssertEqual(
-            state.contentDidAppear(in: .nowPlaying, nowPlayingMode: .song)?.target,
-            .nowPlaying(.scrubber)
-        )
-        state.returnToTabs()
-        XCTAssertNil(state.contentDidAppear(in: .nowPlaying, nowPlayingMode: .song))
-    }
-
-    func testLiveRadioAndEmptyPlaybackCannotEnterSeeking() {
-        var state = TVContentFocusRoutingState()
-        XCTAssertNil(state.seekInNowPlaying(mode: .liveRadio))
-        XCTAssertNil(state.seekInNowPlaying(mode: .empty))
-        _ = state.seekInNowPlaying(mode: .song)
-        XCTAssertEqual(
-            state.contentModeDidChange(in: .nowPlaying, nowPlayingMode: .liveRadio)?.target,
-            .nowPlaying(.liveRadioPrimary)
-        )
+        _ = state.moveDown(from: .library)
+        // 换到一个没有固定落点的页(首页、电台……):旧请求不能留着被下一页重放。
+        XCTAssertNil(state.contentDidAppear(in: .other))
+        XCTAssertNil(state.latestRequest)
     }
 
     func testPlaylistsDownSurvivesPageReplacementAndReturningToTabsCancelsIt() {
         var state = TVContentFocusRoutingState()
         XCTAssertEqual(state.requestID(for: .playlistsPrimary), 0)
-        let first = state.moveDown(from: .playlists, nowPlayingMode: .song)
+        let first = state.moveDown(from: .playlists)
         XCTAssertEqual(first?.target, .playlistsPrimary)
         XCTAssertEqual(state.requestID(for: .playlistsPrimary), first?.id)
-        let restored = state.contentDidAppear(in: .playlists, nowPlayingMode: .song)
+        let restored = state.contentDidAppear(in: .playlists)
         XCTAssertEqual(restored?.target, .playlistsPrimary)
         XCTAssertNotEqual(first?.id, restored?.id)
         XCTAssertEqual(state.requestID(for: .playlistsPrimary), restored?.id)
         state.returnToTabs()
         XCTAssertEqual(state.requestID(for: .playlistsPrimary), 0)
-        XCTAssertNil(state.contentDidAppear(in: .playlists, nowPlayingMode: .song))
+        XCTAssertNil(state.contentDidAppear(in: .playlists))
 
-        _ = state.moveDown(from: .sources, nowPlayingMode: .song)
+        _ = state.moveDown(from: .sources)
         XCTAssertEqual(state.requestID(for: .playlistsPrimary), 0)
         state.returnToTabs()
-        XCTAssertNil(state.contentDidAppear(in: .playlists, nowPlayingMode: .song))
+        XCTAssertNil(state.contentDidAppear(in: .playlists))
         XCTAssertEqual(state.requestID(for: .playlistsPrimary), 0)
 
-        let next = state.moveDown(from: .playlists, nowPlayingMode: .song)
+        let next = state.moveDown(from: .playlists)
         XCTAssertEqual(state.requestID(for: .playlistsPrimary), next?.id)
         XCTAssertNotEqual(restored?.id, next?.id)
     }
@@ -670,7 +621,7 @@ final class TVContentFocusRoutingTests: XCTestCase {
     func testSourcesDownRoutesToPrimaryAddAction() {
         var state = TVContentFocusRoutingState()
 
-        let request = state.moveDown(from: .sources, nowPlayingMode: .empty)
+        let request = state.moveDown(from: .sources)
 
         XCTAssertEqual(request?.target, .sourcesPrimary)
         XCTAssertEqual(state.latestRequest?.target, .sourcesPrimary)
@@ -678,32 +629,7 @@ final class TVContentFocusRoutingTests: XCTestCase {
 
     func testLibraryNavigationOnlyIssuesFocusRequest() {
         var state = TVContentFocusRoutingState()
-        XCTAssertEqual(
-            state.moveDown(from: .library, nowPlayingMode: .song)?.target,
-            .libraryDefault
-        )
-    }
-}
-
-final class TVPlayerReturnPolicyTests: XCTestCase {
-    func testPlayerReturnsToEachOriginalModuleIncludingHiddenModules() {
-        for origin in [TVTabBarItem.library, .radio, .spokenWord, .podcasts, .home, .search] {
-            XCTAssertEqual(TVPlayerReturnPolicy.destination(
-                origin: origin, available: TVTabBarItem.allCases, visible: [.home, .library]
-            ), origin)
-        }
-    }
-
-    func testUnavailableOriginFallsBackToVisibleContentAndNeverToPlayer() {
-        XCTAssertEqual(TVPlayerReturnPolicy.destination(
-            origin: .radio, available: [.home, .library], visible: [.nowPlaying, .library, .home]
-        ), .library)
-        XCTAssertEqual(TVPlayerReturnPolicy.destination(
-            origin: .spokenWord, available: [.home], visible: [.home]
-        ), .home)
-        XCTAssertEqual(TVPlayerReturnPolicy.destination(
-            origin: .nowPlaying, available: TVTabBarItem.allCases, visible: [.nowPlaying, .home]
-        ), .home)
+        XCTAssertEqual(state.moveDown(from: .library)?.target, .libraryDefault)
     }
 }
 
@@ -735,8 +661,15 @@ final class TVTabFocusSelectionPolicyTests: XCTestCase {
         XCTAssertNil(
             TVTabBarEntryFocusPolicy.correctedTarget(
                 previous: .tab(.library),
-                focused: .tab(.nowPlaying),
+                focused: .tab(.playlists),
                 active: .library
+            )
+        )
+        XCTAssertNil(
+            TVTabBarEntryFocusPolicy.correctedTarget(
+                previous: .tab(.search),
+                focused: .miniPlayer,
+                active: .search
             )
         )
         XCTAssertNil(
@@ -796,22 +729,36 @@ final class TVTabFocusSelectionPolicyTests: XCTestCase {
         )
     }
 
-    func testSweepingFocusAcrossNowPlayingDoesNotOpenFullScreenPlayer() {
+    func testMiniPlayerIsNotATab() {
+        // 迷你播放器和齿轮一样不是页签:焦点落在上面不换页。
+        XCTAssertNil(TVTabBarFocusTarget.miniPlayer.tab)
         XCTAssertNil(
             TVTabFocusSelectionPolicy.selection(
-                focused: .nowPlaying,
+                focused: TVTabBarFocusTarget.miniPlayer.tab,
                 active: .library,
                 allowsFocusDrivenSelection: true
             )
         )
-        // 越过它继续横移,别的页照常跟着焦点切换。
+        // 从内容往上进顶栏、正好落在迷你播放器上:纠正到当前页签,同齿轮。
         XCTAssertEqual(
-            TVTabFocusSelectionPolicy.selection(
-                focused: .playlists,
-                active: .library,
-                allowsFocusDrivenSelection: true
+            TVTabBarEntryFocusPolicy.correctedTarget(
+                previous: nil,
+                focused: .miniPlayer,
+                active: .library
             ),
-            .playlists
+            .tab(.library)
+        )
+    }
+
+    func testMiniPlayerKeepsFocusWhenThePlayerCloses() {
+        // 从迷你播放器打开的播放页关掉,焦点回到迷你播放器上:放开焦点换页时不拉回当前页签。
+        XCTAssertNil(
+            TVTabFocusSelectionPolicy.restoredFocusAfterSuppression(
+                active: .home,
+                focused: .miniPlayer,
+                suppressedActive: .home,
+                suppressedFocused: .miniPlayer
+            )
         )
     }
 }
@@ -2156,6 +2103,8 @@ final class TVRemoteSeekFocusTests: XCTestCase {
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer {
+            // 长按播放键会由根视图弹出播放页(`TVPlayerPresentationCenter` 是全局的):收掉,别留给下一个测试。
+            TVPlayerPresentationCenter.shared.dismiss()
             window.isHidden = true
             previousWindow?.makeKeyAndVisible()
             defaults.removePersistentDomain(forName: defaultsName)

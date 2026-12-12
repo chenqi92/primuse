@@ -4,7 +4,9 @@ import Foundation
 ///
 /// 顺序与显隐按 rawValue 存盘,所以 case 名一旦发布就不能改:读回来认不出的
 /// 名字会被丢掉,而不是让整份配置解不出来退回默认。设置不在这里 —— 它是顶栏
-/// 右上角的独立按钮,永远在,用户不会把自己关在设置外面。
+/// 右上角的独立按钮(侧栏里固定在最下面),永远在,用户不会把自己关在设置外面。
+/// 「正在播放」以前也是一页(存盘名 `nowPlaying`),现在由顶栏的迷你播放器和侧栏里的
+/// 「正在播放」打开,旧配置里的这一项按认不出的名字丢掉。
 public enum TVTabBarItem: String, CaseIterable, Codable, Hashable, Sendable {
     case home
     case library
@@ -12,7 +14,6 @@ public enum TVTabBarItem: String, CaseIterable, Codable, Hashable, Sendable {
     case spokenWord
     /// 订阅的播客。默认收起,在设置里打开;没订阅时这一页就是发现。
     case podcasts
-    case nowPlaying
     case playlists
     case sources
     case search
@@ -33,7 +34,7 @@ public struct TVTabBarConfiguration: Equatable, Sendable {
 
     /// 与 iPhone / iPad / Mac 一致:首页、音乐、电台、有声、播客,再是电视端自己的几页。
     public static let defaultOrder: [TVTabBarItem] = [
-        .home, .library, .radio, .spokenWord, .podcasts, .nowPlaying, .playlists, .sources, .search,
+        .home, .library, .radio, .spokenWord, .podcasts, .playlists, .sources, .search,
     ]
 
     /// 默认收起的页。播客要先订阅才有东西听,用的人自己打开。
@@ -112,6 +113,18 @@ public struct TVTabBarConfiguration: Equatable, Sendable {
         return order.indices.contains(index + offset) && offset != 0
     }
 
+    /// 冷启动停在哪一页(`landing`),以及内容到了以后要不要再切过去(`pending`)。
+    ///
+    /// 用户排在最前面的那一页要看内容(电台没有台、有声没有内容时那一页暂时不出现):先停在第一个
+    /// 不看内容的页,内容一到、用户还没动过就切过去。系统侧栏里搜索固定在最上面、不参与排序,
+    /// 也不当冷启动的落地页(一进来就是输入框);侧栏里除了搜索都看内容时才落在搜索上。
+    public func launchTabs(for style: TVNavigationStyle) -> (landing: TVTabBarItem, pending: TVTabBarItem?) {
+        let candidates = order.filter { isShown($0) && (style == .classic || $0 != .search) }
+        let landing = candidates.first { !$0.dependsOnContent } ?? (style == .sidebar ? .search : .home)
+        let pending = candidates.first.flatMap { $0.dependsOnContent ? $0 : nil }
+        return (landing, pending)
+    }
+
     // MARK: 修改
 
     /// 打开或关掉一页。关不掉(最后一个不依赖内容的页)时返回 false、不改。
@@ -157,33 +170,24 @@ public struct TVTabBarConfiguration: Equatable, Sendable {
     }
 }
 
-/// Apple TV 一级页之间换页时怎么过渡。
+/// Apple TV 一级页之间换页时怎么过渡(经典顶栏)。播放页不是一页,由当前这一层盖上来,不走这里。
 public enum TVPageTransition: Equatable, Sendable {
     /// 直接换(减弱动态效果)。
     case none
     /// 顶栏上横着换:往后(顶栏右边)换时新页从后面那一侧滑进来、旧页往前面那一侧退。
     case slide(forward: Bool)
-    /// 进全屏播放页:往里走一层,原来那页往前推开、播放页从稍远处落到眼前。
-    case deeper
-    /// 从全屏播放页出来:退回一层,播放页往后退开、回到的那页从稍近处落回。
-    case shallower
 }
 
 public enum TVPageTransitionPolicy {
     /// - Parameters:
     ///   - order: 顶栏上此刻的顺序;不在里面的页(刚被收起的电台、有声)按默认顺序比前后。
-    ///   - fromIsFullScreen / toIsFullScreen: 那一页是不是占满全屏、顶栏收起(在放东西时的播放页)。
     public static func transition(
         from: TVTabBarItem,
         to: TVTabBarItem,
         order: [TVTabBarItem],
-        fromIsFullScreen: Bool,
-        toIsFullScreen: Bool,
         reduceMotion: Bool
     ) -> TVPageTransition {
         guard from != to, !reduceMotion else { return .none }
-        if toIsFullScreen, !fromIsFullScreen { return .deeper }
-        if fromIsFullScreen, !toIsFullScreen { return .shallower }
         if let fromIndex = order.firstIndex(of: from), let toIndex = order.firstIndex(of: to) {
             return .slide(forward: toIndex > fromIndex)
         }

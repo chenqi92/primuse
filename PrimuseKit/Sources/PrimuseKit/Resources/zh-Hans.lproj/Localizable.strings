@@ -1185,3 +1185,9 @@
 "error.openlist.server" = "OpenList 报错：%@";
 "error.openlist.http" = "OpenList 服务器返回 HTTP %@。";
 "error.openlist.invalidResponse" = "OpenList 返回的数据不完整或格式不对。";
+"ext.tv.navStyle.prompt.title" = "换成新版菜单？";
+"ext.tv.navStyle.prompt.message" = "新版菜单在进入内容时会自动收起，按返回键展开。随时可在 %@ 换回。";
+"ext.tv.navStyle.prompt.sidebarDetail" = "系统样式的侧边菜单";
+"ext.tv.navStyle.prompt.classicDetail" = "保持现在的顶部菜单";
+"ext.tv.miniPlayer.accessibility" = "正在播放：%@";
+"ext.tv.miniPlayer.hint" = "打开播放页";

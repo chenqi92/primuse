@@ -1135,3 +1135,9 @@
 "error.openlist.server" = "OpenList ने त्रुटि बताई: %@";
 "error.openlist.http" = "OpenList सर्वर ने HTTP %@ लौटाया।";
 "error.openlist.invalidResponse" = "OpenList ने अधूरा या अप्रत्याशित जवाब दिया।";
+"ext.tv.navStyle.prompt.title" = "नए मेनू पर जाएँ?";
+"ext.tv.navStyle.prompt.message" = "नया मेनू ब्राउज़ करते समय अपने-आप छिप जाता है; खोलने के लिए वापस दबाएँ। आप कभी भी %@ में वापस बदल सकते हैं।";
+"ext.tv.navStyle.prompt.sidebarDetail" = "सिस्टम जैसा साइड मेनू";
+"ext.tv.navStyle.prompt.classicDetail" = "मौजूदा ऊपरी मेनू रखें";
+"ext.tv.miniPlayer.accessibility" = "अभी चल रहा है: %@";
+"ext.tv.miniPlayer.hint" = "प्लेयर खोलता है";

@@ -29,21 +29,14 @@ enum TVPodcastPresentation: Identifiable, Hashable {
     }
 }
 
-/// 「播客」页的返回位置。单集卡片按下就开播,播客页随之移出视图树;从播放页按 Menu 回来时
-/// 靠它把焦点放回那张卡片,从节目页开播的先重开那一页、焦点落在开播的那一集。
+/// 「播客」页的记忆:关掉节目页、发现页时焦点回到哪张卡片,以及换页签回来时的文件夹筛选。
+/// 按单集卡片开播不离开这一页,播放页盖在当前这一层上。
 /// 普通引用类型而非 @Observable,同 `TVHomeBrowseMemory`。
 @MainActor
 final class TVPodcastReturnMemory {
-    /// 开播 / 打开节目页的那张卡片(带所在那一排前缀的焦点 id)。
+    /// 打开节目页 / 发现页的那张卡片(带所在那一排前缀的焦点 id)。
     var cardID: String?
-    /// 从节目页开播的:那一页(从发现页里点进去的也直接回到节目页)与开播的那一集。
-    var presentation: TVPodcastPresentation?
-    var episodeID: String?
     var folderScope: PodcastShowFilter.FolderScope = .all
-    /// 由 `TVRoot.leavePlayer` 打上,播客页出现时用掉;经顶栏换页回来不恢复。
-    var restoresAfterPlayer = false
-
-    var hasReturnTarget: Bool { cardID != nil || presentation != nil }
 }
 
 /// tvOS「播客」一级页。和手机同一套订阅(iCloud 同步过来)与收听进度:
@@ -59,13 +52,8 @@ struct TVPodcastsView: View {
     var memory = TVPodcastReturnMemory()
 
     @State private var presented: TVPodcastPresentation?
-    @State private var opensPlayerAfterDismissal = false
-    /// 重开的节目页里焦点要落到的那一集。
-    @State private var reopenedEpisodeID: String?
     /// 要把焦点放回的那张卡片,放完清空。
     @State private var pendingCardFocus: String?
-    /// 从播放页回来要重开的那一页:等焦点先回到打开它的那张卡片再弹出。
-    @State private var pendingReopen: TVPodcastPresentation?
     /// 「我的节目」筛到哪个文件夹。文件夹只能在 iPhone / Mac 上整理,这里只读(同电台)。
     @State private var folderScope: PodcastShowFilter.FolderScope = .all
     @FocusState private var focusedCard: String?
@@ -101,39 +89,28 @@ struct TVPodcastsView: View {
                         }
                     }
                     .padding(.horizontal, TVSpace.pageH - 14)
-                    .padding(.top, TVSpace.pageTop + 8)
+                    .tvPageTop(extra: 8)
                     .padding(.bottom, TVSpace.pageBottom)
                 }
                 .focusSection()
                 .tvRestoresFocus(
                     to: pendingCardFocus, in: $focusedCard,
                     reveal: { if let pendingCardFocus { proxy.scrollTo(pendingCardFocus, anchor: .center) } },
-                    onSettled: {
-                        pendingCardFocus = nil
-                        if let pendingReopen {
-                            self.pendingReopen = nil
-                            reopen(pendingReopen)
-                        }
-                    }
+                    onSettled: { pendingCardFocus = nil }
                 )
             }
         }
         .background(TVColor.bg)
+        // 在节目页、发现页(及其中点开的节目页)、本地节目页里开播:播放页盖在最上面那一层上,关掉后回到那一层。
         .tvFullScreenCover(item: $presented, onDismiss: finishDismissal) { presentation in
             Group {
                 switch presentation {
                 case .show(let source):
-                    TVPodcastShowDetailView(source: source, initialFocusEpisodeID: reopenedEpisodeID) {
-                        startedPlayback(from: presentation, episodeID: store.currentPodcastEpisodeID)
-                    }
+                    TVPodcastShowDetailView(source: source, openPlayer: openPlayer)
                 case .discover:
-                    TVPodcastDiscoverView { source in
-                        startedPlayback(from: source.map { TVPodcastPresentation.show($0) }, episodeID: store.currentPodcastEpisodeID)
-                    }
+                    TVPodcastDiscoverView(openPlayer: openPlayer)
                 case .localShow(let book):
-                    TVSpokenWordBookDetailView(bookID: book.id, fallback: book, isLocalPodcast: true, initialFocusItemID: reopenedEpisodeID) {
-                        startedPlayback(from: presentation, episodeID: store.currentSongID)
-                    }
+                    TVSpokenWordBookDetailView(bookID: book.id, fallback: book, isLocalPodcast: true, openPlayer: openPlayer)
                 }
             }
             .environment(store)
@@ -143,7 +120,7 @@ struct TVPodcastsView: View {
             if presented != nil { onModalActivityChanged(false) }
         }
         .onChange(of: folderScope) { _, scope in memory.folderScope = scope }
-        .onAppear(perform: restoreAfterPlayer)
+        .onAppear { folderScope = memory.folderScope }
         .tvSpokenWordShelfRefresh(.localPodcasts)
         .task {
             podcasts.loadIfNeeded()
@@ -156,7 +133,7 @@ struct TVPodcastsView: View {
                     if case .show(.show(let showID)) = presentation { memory.cardID = "show:" + showID }
                     presented = presentation
                 },
-                play: { play($0, continuing: $1, cardID: "latest:" + $0.id) }
+                play: { play($0, continuing: $1) }
             )
             #endif
         }
@@ -241,7 +218,7 @@ struct TVPodcastsView: View {
                     TVPodcastContinueCard(
                         episode: item.episode, show: item.show, focusBinding: $focusedCard, focusID: cardID
                     ) {
-                        play(item.episode, continuing: [], cardID: cardID)
+                        play(item.episode, continuing: [])
                     }
                     .contextMenu { episodeMenu(item.episode, continuing: [], cardID: cardID) }
                     .id(cardID)
@@ -267,7 +244,7 @@ struct TVPodcastsView: View {
                         episode: episode, show: podcasts.show(id: episode.showID),
                         focusBinding: $focusedCard, focusID: cardID
                     ) {
-                        play(episode, continuing: continuing, cardID: cardID)
+                        play(episode, continuing: continuing)
                     }
                     .contextMenu { episodeMenu(episode, continuing: continuing, cardID: cardID) }
                     .id(cardID)
@@ -292,7 +269,7 @@ struct TVPodcastsView: View {
                     TVPodcastEpisodeCard(
                         episode: item.episode, show: item.show, focusBinding: $focusedCard, focusID: cardID
                     ) {
-                        play(item.episode, continuing: continuing, cardID: cardID)
+                        play(item.episode, continuing: continuing)
                     }
                     .contextMenu { episodeMenu(item.episode, continuing: continuing, cardID: cardID) }
                     .id(cardID)
@@ -303,7 +280,7 @@ struct TVPodcastsView: View {
                         song: song, title: store.library.displayTitle(for: song),
                         focusBinding: $focusedCard, focusID: cardID
                     ) {
-                        playLocal(song.id, in: localIDs, cardID: cardID)
+                        playLocal(song.id, in: localIDs)
                     }
                     .contextMenu { localEpisodeMenu(song, in: localIDs, cardID: cardID) }
                     .id(cardID)
@@ -454,7 +431,7 @@ struct TVPodcastsView: View {
 
     @ViewBuilder
     private func episodeMenu(_ episode: PodcastEpisode, continuing: [PodcastEpisode], cardID: String) -> some View {
-        Button { play(episode, continuing: continuing, cardID: cardID) } label: {
+        Button { play(episode, continuing: continuing) } label: {
             Label(String(localized: "podcast_play"), systemImage: "play.fill")
         }
         let isLiked = podcasts.isLiked(episodeID: episode.id)
@@ -481,7 +458,7 @@ struct TVPodcastsView: View {
 
     @ViewBuilder
     private func localEpisodeMenu(_ song: Song, in songIDs: [String], cardID: String) -> some View {
-        Button { playLocal(song.id, in: songIDs, cardID: cardID) } label: {
+        Button { playLocal(song.id, in: songIDs) } label: {
             Label(String(localized: "podcast_play"), systemImage: "play.fill")
         }
         Button { store.toggleLiked(song.id) } label: {
@@ -518,76 +495,22 @@ struct TVPodcastsView: View {
         }
     }
 
-    private func play(_ episode: PodcastEpisode, continuing: [PodcastEpisode], cardID: String) {
+    private func play(_ episode: PodcastEpisode, continuing: [PodcastEpisode]) {
         store.playPodcast(episode, continuing: continuing)
-        memory.cardID = cardID
-        memory.presentation = nil
-        memory.episodeID = nil
         openPlayer()
     }
 
     /// 喜欢的本地单集:从这一集起,按列表往后接着放。
-    private func playLocal(_ songID: String, in songIDs: [String], cardID: String) {
+    private func playLocal(_ songID: String, in songIDs: [String]) {
         guard let index = songIDs.firstIndex(of: songID),
               store.playSpokenWordBook(songIDs: Array(songIDs[index...]), startingAt: songID) else { return }
-        memory.cardID = cardID
-        memory.presentation = nil
-        memory.episodeID = nil
         openPlayer()
     }
 
-    /// 在节目页 / 发现页 / 本地节目页里开播:记下回来要重开的那一页和开播的那一集,
-    /// 等弹层收起再去播放页。
-    private func startedPlayback(from presentation: TVPodcastPresentation?, episodeID: String?) {
-        memory.presentation = presentation
-        memory.episodeID = episodeID
-        opensPlayerAfterDismissal = true
-    }
-
+    /// 节目页 / 发现页 / 本地节目页按 Menu 关掉:焦点回到打开它的那张卡片(或「发现」)。
     private func finishDismissal() {
         onModalActivityChanged(false)
-        reopenedEpisodeID = nil
-        if opensPlayerAfterDismissal {
-            opensPlayerAfterDismissal = false
-            TVModalHandoff.afterFocusSettles(openPlayer)
-        } else {
-            // 用户按 Menu 关掉:焦点回到打开它的那张卡片(或「发现」)。
-            memory.presentation = nil
-            memory.episodeID = nil
-            pendingCardFocus = memory.cardID
-        }
-    }
-
-    /// 播客页出现:从播放页按 Menu 回来的那一次,先重开起播的节目页,否则把焦点放回起播的那张卡片。
-    private func restoreAfterPlayer() {
-        folderScope = memory.folderScope
-        let restores = memory.restoresAfterPlayer
-        memory.restoresAfterPlayer = false
-        guard restores else {
-            memory.presentation = nil
-            memory.episodeID = nil
-            return
-        }
-        if let presentation = memory.presentation {
-            reopenedEpisodeID = memory.episodeID
-            // 先把焦点放回当初打开这一页的那张卡片,落定了再重开,和自己按下卡片打开时一样。
-            // 一出现就弹的话焦点还停在刚恢复的顶栏上:在里面再开播、页面关掉后焦点被还给顶栏,
-            // 顶栏「焦点落到哪页就切到哪页」会把刚切过去的播放页切回来,Menu 随即退回系统主屏。
-            if let cardID = memory.cardID {
-                pendingReopen = presentation
-                pendingCardFocus = cardID
-            } else {
-                reopen(presentation)
-            }
-            return
-        }
         pendingCardFocus = memory.cardID
-    }
-
-    private func reopen(_ presentation: TVPodcastPresentation) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { presented = presentation }
     }
 }
 
@@ -1192,8 +1115,8 @@ struct TVPodcastSubscribeMenu: View {
 struct TVPodcastDiscoverView: View {
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    /// 在点进去的节目页里开始播放:带上那档节目,播放页回来时直接重开它。
-    var openPlayer: (TVPodcastShowSource?) -> Void = { _ in }
+    /// 在点进去的节目页里开始播放:播放页盖在那个节目页上,关掉后回到它。
+    var openPlayer: () -> Void = {}
 
     @State private var query = ""
     @State private var submittedQuery = ""
@@ -1202,8 +1125,6 @@ struct TVPodcastDiscoverView: View {
     @State private var searchFailed = false
     @State private var genreID: Int?
     @State private var presentedShow: PodcastDirectoryShow?
-    /// 在点进去的节目页里开了播的那一档,等它收起再交给外面。
-    @State private var playedShow: PodcastDirectoryShow?
     @FocusState private var fieldFocused: Bool
 
     private let gridMetrics = TVBrowseGridMetrics.radio
@@ -1243,8 +1164,8 @@ struct TVPodcastDiscoverView: View {
                 .focusSection()
             }
         }
-        .tvFullScreenCover(item: $presentedShow, onDismiss: finishDismissal) { show in
-            TVPodcastShowDetailView(source: .directory(show)) { playedShow = show }
+        .tvFullScreenCover(item: $presentedShow) { show in
+            TVPodcastShowDetailView(source: .directory(show), openPlayer: openPlayer)
                 .environment(store)
         }
         .onExitCommand {
@@ -1360,13 +1281,6 @@ struct TVPodcastDiscoverView: View {
         searchFailed = false
         isSearching = false
     }
-
-    private func finishDismissal() {
-        guard let show = playedShow else { return }
-        playedShow = nil
-        openPlayer(.directory(show))
-        dismiss()
-    }
 }
 
 // MARK: - 节目页
@@ -1377,9 +1291,7 @@ struct TVPodcastShowDetailView: View {
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let source: TVPodcastShowSource
-    /// 打开时焦点落到的那一集(从播放页回来时是开播的那一集)。
-    var initialFocusEpisodeID: String? = nil
-    /// 开始播放时调用,这时 `store.currentPodcastEpisodeID` 就是开播的那一集。
+    /// 开始播放时调用:播放页盖在这一页上,关掉后回到这里。
     var openPlayer: () -> Void = {}
 
     @State private var showID: String?
@@ -1483,8 +1395,7 @@ struct TVPodcastShowDetailView: View {
                         }
                         // 一档节目可能有上千集:分页渲染,焦点走到末尾附近再续。
                         TVPagedList(
-                            ordered, alignment: .leading, spacing: 10,
-                            revealing: initialFocusEpisodeID.flatMap { id in ordered.firstIndex { $0.id == id } }
+                            ordered, alignment: .leading, spacing: 10
                         ) { _, episode, focusChanged in
                             episodeRow(episode, show: show, all: all, onFocusChanged: focusChanged)
                         }
@@ -1495,9 +1406,6 @@ struct TVPodcastShowDetailView: View {
                 }
                 .tvScrollEdgeFade()
                 .focusSection()
-                .tvRestoresFocus(to: initialFocusEpisodeID, in: $focusedEpisodeID, reveal: {
-                    if let initialFocusEpisodeID { proxy.scrollTo(initialFocusEpisodeID, anchor: .center) }
-                })
             }
         }
         .padding(.horizontal, 100)
@@ -1671,7 +1579,6 @@ struct TVPodcastShowDetailView: View {
         )
         store.playPodcast(episode, continuing: continuing)
         openPlayer()
-        dismiss()
     }
 }
 

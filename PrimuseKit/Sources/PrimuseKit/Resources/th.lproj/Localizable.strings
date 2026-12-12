@@ -1135,3 +1135,9 @@
 "error.openlist.server" = "OpenList แจ้งข้อผิดพลาด: %@";
 "error.openlist.http" = "เซิร์ฟเวอร์ OpenList ตอบกลับ HTTP %@";
 "error.openlist.invalidResponse" = "OpenList ตอบกลับข้อมูลไม่ครบหรือไม่ถูกรูปแบบ";
+"ext.tv.navStyle.prompt.title" = "เปลี่ยนเป็นเมนูใหม่ไหม";
+"ext.tv.navStyle.prompt.message" = "เมนูใหม่จะซ่อนเองขณะดูเนื้อหา กดปุ่มย้อนกลับเพื่อเปิด และเปลี่ยนกลับได้ทุกเมื่อที่ %@";
+"ext.tv.navStyle.prompt.sidebarDetail" = "เมนูด้านข้างแบบระบบ";
+"ext.tv.navStyle.prompt.classicDetail" = "ใช้เมนูด้านบนแบบเดิม";
+"ext.tv.miniPlayer.accessibility" = "กำลังเล่น: %@";
+"ext.tv.miniPlayer.hint" = "เปิดหน้าเครื่องเล่น";

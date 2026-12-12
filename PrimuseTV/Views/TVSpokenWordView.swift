@@ -166,23 +166,16 @@ extension View {
 
 // MARK: - 「有声」页
 
-/// 「有声」页的返回位置。按书卡片就开播,有声页随之移出视图树;从播放页按 Menu 回来时靠它
-/// 把焦点放回那张卡片,从章节页开播的先重开章节页、焦点落在开播的那一章。
+/// 「有声」页的记忆:关掉章节页时焦点回到哪张书封,以及换页签回来时两节的展开状态。
+/// 按书卡片开播不离开这一页,播放页盖在当前这一层上。
 /// 普通引用类型而非 @Observable,同 `TVHomeBrowseMemory`。
 @MainActor
 final class TVSpokenWordReturnMemory {
-    /// 开播 / 打开章节页的那张卡片(带所在那一节前缀的焦点 id)。
+    /// 打开章节页的那张卡片(带所在那一节前缀的焦点 id)。
     var cardID: String?
-    /// 从章节页开播的:那本书与开播的那一章。
-    var detailBookID: String?
-    var detailItemID: String?
-    /// 「已听完」「已归档」两节展开着没有:卡片在那两节里时,回来先展开才放得回焦点。
+    /// 「已听完」「已归档」两节展开着没有。
     var showsFinished = false
     var showsArchived = false
-    /// 由 `TVRoot.leavePlayer` 打上,有声页出现时用掉;经顶栏换页回来不恢复。
-    var restoresAfterPlayer = false
-
-    var hasReturnTarget: Bool { cardID != nil || detailBookID != nil }
 }
 
 /// tvOS「有声」一级页:「在听」一排大卡 + 书架封面网格 + 收起的「已听完」。
@@ -199,13 +192,8 @@ struct TVSpokenWordView: View {
     @State private var selectedBook: SpokenWordBook?
     @State private var showsFinished = false
     @State private var showsArchived = false
-    @State private var opensPlayerAfterDetailDismissal = false
-    /// 重开的章节页里焦点要落到的那一章。
-    @State private var reopenedItemID: String?
     /// 要把焦点放回的那张卡片,放完清空。
     @State private var pendingCardFocus: String?
-    /// 从播放页回来要重开的章节页:等焦点先回到打开它的那张卡片再弹出(理由见播客页 `restoreAfterPlayer`)。
-    @State private var pendingReopenBook: SpokenWordBook?
     @FocusState private var focusedCard: String?
 
     // 书封是方的:一行五本,与电台墙同一把尺子(见 `TVBrowseGridMetrics`)。
@@ -258,7 +246,7 @@ struct TVSpokenWordView: View {
                                         let cardID = Self.cardID(book, section: "listening")
                                         TVSpokenWordListeningCard(
                                             book: book, focusBinding: $focusedCard, focusID: cardID
-                                        ) { play(book, cardID: cardID) }
+                                        ) { play(book) }
                                             .contextMenu { bookMenu(book, cardID: cardID) }
                                             .id(cardID)
                                     }
@@ -293,36 +281,22 @@ struct TVSpokenWordView: View {
                         }
                     }
                     .padding(.horizontal, TVSpace.pageH - 14)
-                    .padding(.top, TVSpace.pageTop + 8)
+                    .tvPageTop(extra: 8)
                     .padding(.bottom, TVSpace.pageBottom)
                 }
                 .focusSection()
                 .tvRestoresFocus(
                     to: pendingCardFocus, in: $focusedCard,
                     reveal: { if let pendingCardFocus { proxy.scrollTo(pendingCardFocus, anchor: .center) } },
-                    onSettled: {
-                        pendingCardFocus = nil
-                        if let pendingReopenBook {
-                            self.pendingReopenBook = nil
-                            reopen(pendingReopenBook)
-                        }
-                    }
+                    onSettled: { pendingCardFocus = nil }
                 )
             }
         }
         .background(TVColor.bg)
+        // 在章节页里开播:播放页盖在章节页上,关掉后回到那一章。
         .tvFullScreenCover(item: $selectedBook, onDismiss: finishDetailDismissal) { book in
-            TVSpokenWordBookDetailView(
-                bookID: book.id,
-                fallback: book,
-                initialFocusItemID: reopenedItemID,
-                openPlayer: {
-                    memory.detailBookID = book.id
-                    memory.detailItemID = store.currentSongID
-                    opensPlayerAfterDetailDismissal = true
-                }
-            )
-            .environment(store)
+            TVSpokenWordBookDetailView(bookID: book.id, fallback: book, openPlayer: openPlayer)
+                .environment(store)
         }
         .onChange(of: selectedBook != nil) { _, active in onModalActivityChanged(active) }
         .onDisappear {
@@ -330,7 +304,7 @@ struct TVSpokenWordView: View {
         }
         .onChange(of: showsFinished) { _, value in memory.showsFinished = value }
         .onChange(of: showsArchived) { _, value in memory.showsArchived = value }
-        .onAppear(perform: restoreAfterPlayer)
+        .onAppear(perform: restoreExpandedSections)
         .tvSpokenWordShelfRefresh(.books)
         .accessibilityIdentifier("tv.spokenWord.page")
     }
@@ -371,7 +345,7 @@ struct TVSpokenWordView: View {
                 let cardID = Self.cardID(book, section: section)
                 TVSpokenWordBookCard(
                     book: book, width: cell, focusBinding: $focusedCard, focusID: cardID
-                ) { play(book, cardID: cardID) }
+                ) { play(book) }
                     .contextMenu { bookMenu(book, cardID: cardID) }
                     .id(cardID)
             }
@@ -387,7 +361,7 @@ struct TVSpokenWordView: View {
 
     @ViewBuilder
     private func bookMenu(_ book: SpokenWordBook, cardID: String) -> some View {
-        Button { play(book, cardID: cardID) } label: {
+        Button { play(book) } label: {
             Label(
                 book.canContinue
                     ? String(localized: "spoken_word_continue")
@@ -412,66 +386,23 @@ struct TVSpokenWordView: View {
         }
     }
 
-    private func play(_ book: SpokenWordBook, cardID: String) {
+    /// 按书卡片:从上次听到的那一章接着放,播放页盖在这一页上。
+    private func play(_ book: SpokenWordBook) {
         if store.playSpokenWordBook(songIDs: book.items.map(\.id), startingAt: book.resumeItemID) {
-            memory.cardID = cardID
-            memory.detailBookID = nil
-            memory.detailItemID = nil
             openPlayer()
         }
     }
 
+    /// 章节页按 Menu 关掉:焦点回到打开它的那张卡片。
     private func finishDetailDismissal() {
         onModalActivityChanged(false)
-        reopenedItemID = nil
-        if opensPlayerAfterDetailDismissal {
-            opensPlayerAfterDetailDismissal = false
-            TVModalHandoff.afterFocusSettles(openPlayer)
-        } else {
-            // 用户在章节页按 Menu 关掉:焦点回到打开它的那张卡片。
-            memory.detailBookID = nil
-            memory.detailItemID = nil
-            pendingCardFocus = memory.cardID
-        }
+        pendingCardFocus = memory.cardID
     }
 
-    private func reopen(_ book: SpokenWordBook) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { selectedBook = book }
-    }
-
-    /// 有声页出现:展开上次展开着的那两节;从播放页按 Menu 回来的那一次,先重开起播的章节页,
-    /// 否则把焦点放回起播的那张卡片。书架要等分好组才有那本书,最多等两秒。
-    private func restoreAfterPlayer() {
+    /// 有声页出现(换页签回来):展开上次展开着的那两节。
+    private func restoreExpandedSections() {
         if memory.showsFinished { showsFinished = true }
         if memory.showsArchived { showsArchived = true }
-        let restores = memory.restoresAfterPlayer
-        memory.restoresAfterPlayer = false
-        guard restores else {
-            memory.detailBookID = nil
-            memory.detailItemID = nil
-            return
-        }
-        Task { @MainActor in
-            for _ in 0..<10 where !store.spokenWordShelf(.books).isPrepared {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-            }
-            if let bookID = memory.detailBookID,
-               let book = store.spokenWordShelf(.books).booksByID[bookID] {
-                reopenedItemID = memory.detailItemID
-                if let cardID = memory.cardID {
-                    pendingReopenBook = book
-                    pendingCardFocus = cardID
-                } else {
-                    reopen(book)
-                }
-                return
-            }
-            memory.detailBookID = nil
-            memory.detailItemID = nil
-            pendingCardFocus = memory.cardID
-        }
     }
 }
 
@@ -644,9 +575,7 @@ struct TVSpokenWordBookDetailView: View {
     /// 打开时的那份;章节播放、位置变化后按 id 从曲库重新整理。
     let fallback: SpokenWordBook
     var isLocalPodcast = false
-    /// 打开时焦点落到的那一章 / 那一集(从播放页回来时是开播的那一条)。
-    var initialFocusItemID: String? = nil
-    /// 开始播放时调用,这时 `store.currentSongID` 就是开播的那一条。
+    /// 开始播放时调用:播放页盖在这一页上,关掉后回到这里。
     var openPlayer: () -> Void = {}
 
     @FocusState private var focusedItemID: String?
@@ -742,8 +671,7 @@ struct TVSpokenWordBookDetailView: View {
                             }
                             // 一本书可能拆成上千个文件:分页渲染,焦点走到末尾附近再续。
                             TVPagedList(
-                                listed, id: \.id, alignment: .leading, spacing: 10,
-                                revealing: initialFocusItemID.flatMap { id in listed.firstIndex { $0.id == id } }
+                                listed, id: \.id, alignment: .leading, spacing: 10
                             ) { index, item, focusChanged in
                                 chapterRow(
                                     item, index: index, isResume: item.id == book.resumeItemID,
@@ -757,7 +685,6 @@ struct TVSpokenWordBookDetailView: View {
                                             bookID: book.id
                                         ) {
                                             openPlayer()
-                                            dismiss()
                                         }
                                     }
                                 ) {
@@ -771,9 +698,6 @@ struct TVSpokenWordBookDetailView: View {
                     }
                     .tvScrollEdgeFade()
                     .focusSection()
-                    .tvRestoresFocus(to: initialFocusItemID, in: $focusedItemID, reveal: {
-                        if let initialFocusItemID { proxy.scrollTo(initialFocusItemID, anchor: .center) }
-                    })
                 }
             }
             .padding(.horizontal, 100)
@@ -956,7 +880,6 @@ struct TVSpokenWordBookDetailView: View {
         }
         guard store.playSpokenWordBook(songIDs: songIDs, startingAt: startID) else { return }
         openPlayer()
-        dismiss()
     }
 }
 #endif

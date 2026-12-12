@@ -34,7 +34,7 @@ import Testing
 
     @Test func lastContentIndependentPageCannotBeHidden() {
         var config = TVTabBarConfiguration.default
-        for item in [TVTabBarItem.home, .library, .nowPlaying, .playlists, .sources] {
+        for item in [TVTabBarItem.home, .library, .playlists, .sources] {
             let hid = config.setShown(false, for: item)
             #expect(hid)
         }
@@ -84,6 +84,58 @@ import Testing
         #expect(decoded == shown)
     }
 
+    @Test func storedNowPlayingPageIsDroppedLikeAnyUnknownName() {
+        // 以前的默认顺序里有「正在播放」这一页:丢掉以后正好就是现在的默认,编码回空串。
+        let legacyDefault = #"{"order":["home","library","radio","spokenWord","podcasts","nowPlaying","playlists","sources","search"],"hidden":["podcasts"]}"#
+        let decoded = TVTabBarConfiguration.decode(legacyDefault)
+        #expect(decoded == .default)
+        #expect(decoded.encoded() == "")
+
+        let customized = #"{"order":["search","nowPlaying","home"],"hidden":["nowPlaying","home"]}"#
+        let config = TVTabBarConfiguration.decode(customized)
+        #expect(!config.order.map(\.rawValue).contains("nowPlaying"))
+        #expect(config.order.count == TVTabBarItem.allCases.count)
+        #expect(config.order.first == .search)
+        #expect(!config.isShown(.home))
+        #expect(!TVTabBarConfiguration.decode(config.encoded()).order.map(\.rawValue).contains("nowPlaying"))
+    }
+
+    @Test func classicLaunchSkipsPagesThatWaitForContent() {
+        var config = TVTabBarConfiguration.default
+        #expect(config.launchTabs(for: .classic).landing == .home)
+        #expect(config.launchTabs(for: .classic).pending == nil)
+        // 电台排在最前面:先停在首页,电台的台载入后再切过去。
+        config.move(.radio, by: -99)
+        #expect(config.launchTabs(for: .classic).landing == .home)
+        #expect(config.launchTabs(for: .classic).pending == .radio)
+        // 经典顶栏里搜索是普通的一页,排在最前面就落在搜索上。
+        config.move(.search, by: -99)
+        #expect(config.launchTabs(for: .classic).landing == .search)
+        #expect(config.launchTabs(for: .classic).pending == nil)
+    }
+
+    @Test func sidebarLaunchNeverLandsOnTheSearchRow() {
+        var config = TVTabBarConfiguration.default
+        config.move(.search, by: -99)
+        #expect(config.launchTabs(for: .sidebar).landing == .home)
+        #expect(config.launchTabs(for: .sidebar).pending == nil)
+        config.move(.radio, by: -99)
+        #expect(config.launchTabs(for: .sidebar).landing == .home)
+        #expect(config.launchTabs(for: .sidebar).pending == .radio)
+    }
+
+    @Test func sidebarFallsBackToSearchWhenOnlyContentPagesRemain() {
+        var config = TVTabBarConfiguration.default
+        for item in [TVTabBarItem.home, .library, .playlists, .sources] {
+            config.setShown(false, for: item)
+        }
+        // 只剩搜索一个不看内容的页(关不掉),另外打开着的电台、有声都要等内容。
+        #expect(config.launchTabs(for: .sidebar).landing == .search)
+        #expect(config.launchTabs(for: .sidebar).pending == .radio)
+        #expect(config.launchTabs(for: .classic).landing == .search)
+        #expect(config.launchTabs(for: .classic).pending == .radio)
+    }
+
     @Test func movingClampsAtTheEnds() {
         var config = TVTabBarConfiguration.default
         #expect(!config.canMove(.home, by: -1))
@@ -100,19 +152,16 @@ import Testing
 
 @Suite("Apple TV 换页过渡")
 struct TVPageTransitionPolicyTests {
-    private let order: [TVTabBarItem] = [.home, .library, .nowPlaying, .playlists, .search]
+    private let order: [TVTabBarItem] = [.home, .library, .playlists, .search]
 
     private func transition(
         _ from: TVTabBarItem,
         _ to: TVTabBarItem,
-        fromFull: Bool = false,
-        toFull: Bool = false,
         reduceMotion: Bool = false,
         order: [TVTabBarItem]? = nil
     ) -> TVPageTransition {
         TVPageTransitionPolicy.transition(
-            from: from, to: to, order: order ?? self.order,
-            fromIsFullScreen: fromFull, toIsFullScreen: toFull, reduceMotion: reduceMotion
+            from: from, to: to, order: order ?? self.order, reduceMotion: reduceMotion
         )
     }
 
@@ -120,21 +169,13 @@ struct TVPageTransitionPolicyTests {
     func slideFollowsTabOrder() {
         #expect(transition(.home, .library) == .slide(forward: true))
         #expect(transition(.search, .library) == .slide(forward: false))
-        // 没在放东西时播放页是顶栏上普通的一页。
-        #expect(transition(.library, .nowPlaying) == .slide(forward: true))
-    }
-
-    @Test("进出全屏播放页是往里走一层、退回一层")
-    func fullScreenPlayerChangesDepth() {
-        #expect(transition(.library, .nowPlaying, toFull: true) == .deeper)
-        #expect(transition(.search, .nowPlaying, toFull: true) == .deeper)
-        #expect(transition(.nowPlaying, .home, fromFull: true) == .shallower)
+        #expect(transition(.library, .playlists) == .slide(forward: true))
     }
 
     @Test("减弱动态效果或没换页时直接换")
     func reduceMotionAndSamePageDoNotAnimate() {
         #expect(transition(.home, .library, reduceMotion: true) == .none)
-        #expect(transition(.library, .nowPlaying, toFull: true, reduceMotion: true) == .none)
+        #expect(transition(.library, .playlists, reduceMotion: true) == .none)
         #expect(transition(.home, .home) == .none)
     }
 

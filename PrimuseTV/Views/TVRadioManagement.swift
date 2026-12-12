@@ -817,11 +817,10 @@ enum TVRadioFolderSelection: Hashable {
     case ungrouped
 }
 
+/// 「电台」页换页签回来时停在哪个文件夹。点台开播不离开这一页,播放页盖在当前这一层上。
 @MainActor
 final class TVRadioReturnMemory {
-    var stationID: String?
     var selection: TVRadioFolderSelection = .all
-    var restoresAfterPlayer = false
 }
 
 /// tvOS「电台」一级页:与音乐、有声并列的收听空间。页面主体就是按文件夹筛选的
@@ -871,7 +870,7 @@ struct TVRadioPageView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .focusSection()
                 .padding(.horizontal, TVSpace.pageH)
-                .padding(.top, TVSpace.pageTop)
+                .tvPageTop()
             }
         }
         .background(TVColor.bg)
@@ -949,9 +948,7 @@ struct TVRadioLibrarySection: View {
                     // 镜像来的电台动辄上千个:分页渲染,焦点走到末尾附近再续;换文件夹从头来。
                     TVPagedGrid(
                         shown, columns: columns, alignment: .leading, spacing: spacing,
-                        revealing: shown.firstIndex {
-                            $0.id == pendingRadioFocus || (memory.restoresAfterPlayer && $0.id == memory.stationID)
-                        }
+                        revealing: shown.firstIndex { $0.id == pendingRadioFocus }
                     ) { _, station, focusChanged in
                         TVRadioStationCard(
                             station: station,
@@ -962,7 +959,6 @@ struct TVRadioLibrarySection: View {
                             onModalPresentationChanged: onModalPresentationChanged,
                             onFocusChanged: focusChanged,
                             action: {
-                                memory.stationID = station.id
                                 memory.selection = effectiveSelection
                                 openPlayer()
                             }
@@ -976,15 +972,6 @@ struct TVRadioLibrarySection: View {
         }
         .onAppear {
             selection = memory.selection
-            guard memory.restoresAfterPlayer else { return }
-            memory.restoresAfterPlayer = false
-            pendingRadioFocus = memory.stationID.flatMap { id in
-                store.radioStations.contains { $0.id == id } ? id : nil
-            } ?? TVRadioFocusID.add
-            if let pendingRadioFocus, pendingRadioFocus != TVRadioFocusID.add,
-               !stations.contains(where: { $0.id == pendingRadioFocus }) {
-                selection = .all
-            }
         }
         .onChange(of: selection) { _, value in memory.selection = value }
         .tvRestoresFocus(

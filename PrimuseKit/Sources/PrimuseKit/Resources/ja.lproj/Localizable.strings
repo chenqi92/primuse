@@ -1188,3 +1188,9 @@
 "error.openlist.server" = "OpenList がエラーを返しました：%@";
 "error.openlist.http" = "OpenList サーバーが HTTP %@ を返しました。";
 "error.openlist.invalidResponse" = "OpenList から不完全または予期しない応答が返されました。";
+"ext.tv.navStyle.prompt.title" = "新しいメニューに切り替えますか？";
+"ext.tv.navStyle.prompt.message" = "新しいメニューはコンテンツを見ている間は自動的に隠れ、戻るボタンで開きます。%@ からいつでも元に戻せます。";
+"ext.tv.navStyle.prompt.sidebarDetail" = "システム標準のサイドメニュー";
+"ext.tv.navStyle.prompt.classicDetail" = "今の上部メニューのまま";
+"ext.tv.miniPlayer.accessibility" = "再生中：%@";
+"ext.tv.miniPlayer.hint" = "プレーヤーを開きます";

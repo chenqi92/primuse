@@ -201,8 +201,8 @@ struct TVSettingsCategoryColumn: View {
     private static let leaveDelay = Duration.milliseconds(40)
 
     /// 焦点是不是进了系统侧栏(侧栏样式)。从左栏往左进系统侧栏不算进了右栏,不改跨栏状态。
-    /// 集成时接 TVSidebarFocusState:`TVSidebarFocusState.shared.isSidebarFocused`。
-    private static var isSystemSidebarFocused: Bool { false }
+    /// 只在计时任务里读,不在 body 里读:侧栏进出不让左栏重算。
+    private static var isSystemSidebarFocused: Bool { TVSidebarFocusState.shared.isSidebarFocused }
 
     var body: some View {
         let selected = bridge.category

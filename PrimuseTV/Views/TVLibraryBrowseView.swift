@@ -21,10 +21,8 @@ struct TVSongCollectionView: View {
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let destination: TVBrowseDestination
-    /// 开始播放时调用,这时 `store.currentSongID` 就是开播的那一首。
+    /// 开始播放时调用:播放页盖在这一页上,关掉后回到这里。
     var openPlayer: () -> Void = {}
-    /// 打开时焦点落到的歌(从播放页回来时是刚播的那首)。
-    var initialFocusSongID: String? = nil
 
     @FocusState private var focusedSongID: String?
 
@@ -50,22 +48,16 @@ struct TVSongCollectionView: View {
                 }
                 .frame(width: 410, alignment: .leading)
                 .focusSection()
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        TVPagedSongIDList(
-                            songIDs: destination.songIDs,
-                            spacing: 14,
-                            action: finishPlayback,
-                            focusBinding: $focusedSongID,
-                            revealingSongID: initialFocusSongID
-                        )
-                            .padding(18)
-                    }
-                    .focusSection()
-                    .tvRestoresFocus(to: initialFocusSongID, in: $focusedSongID, reveal: {
-                        if let initialFocusSongID { proxy.scrollTo(initialFocusSongID, anchor: .center) }
-                    })
+                ScrollView {
+                    TVPagedSongIDList(
+                        songIDs: destination.songIDs,
+                        spacing: 14,
+                        action: finishPlayback,
+                        focusBinding: $focusedSongID
+                    )
+                        .padding(18)
                 }
+                .focusSection()
             }
             .padding(.horizontal, 80).padding(.vertical, 54)
             .foregroundStyle(TVColor.text)
@@ -77,10 +69,11 @@ struct TVSongCollectionView: View {
         if store.playResolvedQueue(songIDs: destination.songIDs, shuffled: shuffled) { finishPlayback() }
     }
 
-    private func finishPlayback() { openPlayer(); dismiss() }
+    /// 开播了:打开播放页,这一页留着。
+    private func finishPlayback() { openPlayer() }
 }
 
-/// 流派墙。点开的那一组歌由资料库页挂出来(和艺人页一样),从播放页回来才能重开它。
+/// 流派墙。点开的那一组歌由资料库页挂出来(和艺人页一样)。
 struct TVGenreBrowser: View {
     @Environment(TVStore.self) private var store
     /// 上次点开的那一格:首次渲染就覆盖到它,焦点才放得回去。
@@ -191,12 +184,10 @@ struct TVFolderBrowser: View {
     var onNavigation: () -> Void
     /// 把某一行(歌曲 id 或文件夹的滚动 id)滚进可见范围:资料库页的 `ScrollViewProxy`。
     var revealRow: (String) -> Void
-    /// 停在哪一层记在这里:开播后资料库页整页移出视图树,回来还在这一层。
+    /// 停在哪一层记在这里:经典顶栏换页时资料库页整页移出视图树,回来还在这一层。
     var browseMemory: TVLibraryBrowseMemory?
     /// 资料库页的焦点绑定:歌曲行与「全部播放」的焦点 id 见下面几个常量。
     var focusBinding: FocusState<String?>.Binding?
-    /// 从播放页回来:焦点放回在这一层开播的那首(不是这一层的歌就放到「全部播放」),放完清空。
-    var returnSongID: Binding<String?>
 
     static let songFocusPrefix = "folderSong:"
     static let playAllFocusID = "folder.playAll"
@@ -215,15 +206,13 @@ struct TVFolderBrowser: View {
         onNavigation: @escaping () -> Void = {},
         revealRow: @escaping (String) -> Void = { _ in },
         browseMemory: TVLibraryBrowseMemory? = nil,
-        focusBinding: FocusState<String?>.Binding? = nil,
-        returnSongID: Binding<String?> = .constant(nil)
+        focusBinding: FocusState<String?>.Binding? = nil
     ) {
         self.openPlayer = openPlayer
         self.onNavigation = onNavigation
         self.revealRow = revealRow
         self.browseMemory = browseMemory
         self.focusBinding = focusBinding
-        self.returnSongID = returnSongID
         _path = State(initialValue: browseMemory?.folderPath ?? [])
     }
 
@@ -295,24 +284,10 @@ struct TVFolderBrowser: View {
                     let ids = LibraryFolderBrowsePolicy.trackOrderedSongIDs(
                         in: current.id, scope: .direct, index: index, isVisible: store.isVisibleMusicSong
                     )
-                    let pendingSongID = returnSongID.wrappedValue
-                    let list = TVPagedSongIDList(
+                    TVPagedSongIDList(
                         songIDs: ids, alignment: .leading, spacing: 22, action: openPlayer,
-                        focusBinding: focusBinding, focusIDPrefix: Self.songFocusPrefix,
-                        revealingSongID: pendingSongID
+                        focusBinding: focusBinding, focusIDPrefix: Self.songFocusPrefix
                     )
-                    if let focusBinding {
-                        list.tvRestoresFocus(
-                            to: pendingSongID.map { ids.contains($0) ? Self.songFocusPrefix + $0 : Self.playAllFocusID },
-                            in: focusBinding,
-                            reveal: {
-                                if let pendingSongID, ids.contains(pendingSongID) { revealRow(pendingSongID) }
-                            },
-                            onSettled: { returnSongID.wrappedValue = nil }
-                        )
-                    } else {
-                        list
-                    }
                 } else if nodes.isEmpty {
                     TVEmptyState(icon: "folder", title: TVDiscoveryText.string("no_folders"), subtitle: TVDiscoveryText.string("folders_hint"))
                         .frame(minHeight: 350)
@@ -347,8 +322,6 @@ struct TVFolderBrowser: View {
         }
         .onChange(of: path) { old, value in
             browseMemory?.folderPath = value
-            // 换了一层,回来时要放回的那首已经不在眼前。
-            returnSongID.wrappedValue = nil
             levelFocus = value.count < old.count ? .node(old[value.count]) : .firstRow
             onNavigation()
         }
