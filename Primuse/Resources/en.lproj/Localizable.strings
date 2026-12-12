@@ -256,7 +256,7 @@
 "select_source_type" = "Select Source Type";
 "local_import_title" = "Copy to Primuse";
 "local_import_subtitle" = "Pick one or more folders to import their music";
-"local_import_section_footer" = "Files and folders stay in their original location by default. Choose Copy to Primuse for an app-managed offline copy.";
+"local_import_section_footer" = "Referencing uses no extra space; copying saves a separate copy.";
 "local_import_source_name" = "Local Music";
 "local_import_none_added" = "No audio files were imported.";
 "local_import_err_title" = "Import Failed";
@@ -2500,11 +2500,11 @@
 
 /* Local files and folders */
 "local_import_folder_title" = "Reference a Folder";
-"local_import_folder_subtitle" = "Play from its original location, including subfolders";
+"local_import_folder_subtitle" = "Play in place, with subfolders";
 "local_import_files_title" = "Reference Files";
-"local_import_files_subtitle" = "Play selected audio from its original location";
+"local_import_files_subtitle" = "Play the chosen files in place";
 "local_import_copy_title" = "Copy to Primuse";
-"local_import_copy_subtitle" = "Store an app-managed copy for offline playback";
+"local_import_copy_subtitle" = "Keep a copy for offline playback";
 "local_import_copy_folder" = "Copy a Folder";
 "local_import_copy_files" = "Copy Files";
 "local_reference_source_name_format" = "Local References (%d)";

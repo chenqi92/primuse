@@ -52,6 +52,8 @@
 
 "nativeTitle" = "Transfert entre appareils";
 "nativeSubtitle" = "Envoyez musique, paroles et dossiers vers un autre appareil Primuse du réseau local.";
+"wifiReceiveTitle" = "Recevoir via Wi-Fi";
+"wifiReceiveSubtitle" = "Musique depuis un appareil ou un navigateur";
 "send" = "Envoyer à un appareil";
 "receive" = "Recevoir des fichiers";
 "receiveHint" = "Activez la réception, choisissez cet appareil dans Primuse, saisissez le code, puis acceptez la demande ici.";

@@ -726,7 +726,7 @@ struct SourcesContentView: View {
                     }
                         .accessibilityIdentifier("sources.add")
                     Button { showTransfer = true } label: {
-                        Label(WiFiTransferText.string("nativeTitle"), systemImage: "laptopcomputer.and.iphone")
+                        Label(WiFiTransferText.string("nativeTitle"), systemImage: "paperplane")
                     }.accessibilityIdentifier("sources.transfer")
                 }
             }

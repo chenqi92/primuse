@@ -52,6 +52,8 @@
 
 "nativeTitle" = "设备传输";
 "nativeSubtitle" = "在同一局域网内，将音乐、歌词和文件夹发送到另一台 Primuse 设备。";
+"wifiReceiveTitle" = "Wi-Fi 接收";
+"wifiReceiveSubtitle" = "从其他设备或浏览器传入音乐";
 "send" = "发送到设备";
 "receive" = "接收文件";
 "receiveHint" = "开启接收后，在发送端 Primuse 中选择本机并输入访问码，然后在这里确认接收。";

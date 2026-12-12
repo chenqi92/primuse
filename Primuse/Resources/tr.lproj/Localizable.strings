@@ -1131,7 +1131,7 @@
 "Invite…" = "Davet et…";
 "played" = "Çalınanlar";
 "lyrics_source_reload_unsupported" = "Bu müzik kaynağı, kaynak şarkı sözlerinin yeniden yüklenmesini desteklemiyor.";
-"local_import_files_subtitle" = "Seçilen sesi orijinal konumundan oynat";
+"local_import_files_subtitle" = "Seçilen dosyaları yerinde oynat";
 "smart_op_notEquals" = "değil";
 "source_state_attention" = "Dikkat edilmesi gerekiyor";
 "no_genres_desc" = "Arşivinize bu şekilde göz atmak için şarkılara tür etiketleri ekleyin.";
@@ -2015,7 +2015,7 @@
 "App Store does not provide release notes yet." = "App Store henüz sürüm notları sağlamıyor.";
 "ai_fallback_footer" = "Bir hizmet hata verir veya kullanılamazsa Hizmetler menüsündeki sıraya göre bir sonraki etkin hizmet devreye girer.";
 "status_syncing" = "Senkronizasyon yapılıyor…";
-"local_import_folder_subtitle" = "Alt klasörler dahil orijinal konumundan oynatın";
+"local_import_folder_subtitle" = "Yerinde oynat, alt klasörler dahil";
 "ai_audio_transcription_replace" = "Tekrar Yazıya Dönüştür";
 "library_recommendations_theme_none" = "Ekstra Odaklanma Yok";
 "metadata_status_source_unavailable_reason" = "Primuse şu anda bu kaynağa bağlanamıyor veya kimliğini doğrulayamıyor. Bağlantı kurtarıldıktan sonra yeniden deneyin.";
@@ -3653,7 +3653,7 @@
 "Manual Only" = "Yalnızca Manuel";
 "home_source_pipeline" = "Kaynak işleme";
 "ai_provider_preset_gemini" = "Google Gemini";
-"local_import_section_footer" = "Dosyalar ve klasörler varsayılan olarak orijinal konumlarında kalır. Uygulama tarafından yönetilen bir çevrimdışı kopya için Primuse'ye Kopyala'yı seçin.";
+"local_import_section_footer" = "Bağlamak yer kaplamaz; kopyalamak ayrı bir kopya kaydeder.";
 "ai_connection_section" = "Servis Bağlantısı";
 "smart_combinator_or" = "Herhangi bir eşleşme";
 "cast_casting_to_format" = "Yayın hedefi: %@";
@@ -4443,7 +4443,7 @@
 "smart_edit_rules" = "Kuralları Düzenle";
 "local_import_reason_space" = "Yeterli cihaz depolama alanı yok";
 "lyrics_font_larger" = "Daha büyük yazı tipi";
-"local_import_copy_subtitle" = "Çevrimdışı oynatma için uygulama tarafından yönetilen bir kopyayı saklayın";
+"local_import_copy_subtitle" = "Çevrimdışı oynatmak için kopya sakla";
 "playlist_import_change_file" = "Dosyayı Değiştir";
 "artist_name_settings_separator_placeholder" = "Örneğin;";
 "local_import_copy_files" = "Dosyaları Kopyala";

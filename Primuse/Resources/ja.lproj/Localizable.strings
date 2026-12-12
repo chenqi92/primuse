@@ -545,7 +545,7 @@
 "select_source_type" = "ソースの種類を選択";
 "local_import_title" = "Primuse にコピー";
 "local_import_subtitle" = "フォルダを選んで中の音楽をまとめて読み込む";
-"local_import_section_footer" = "ファイルとフォルダは通常、元の場所から直接参照します。アプリで管理するオフライン用コピーが必要な場合は「Primuse にコピー」を選択してください。";
+"local_import_section_footer" = "参照は容量を使わず、コピーは別に保存します。";
 "local_import_source_name" = "ローカル音楽";
 "local_import_none_added" = "読み込める音源ファイルがありませんでした。";
 "local_import_err_title" = "読み込みに失敗しました";
@@ -2659,11 +2659,11 @@
 
 /* Local files and folders */
 "local_import_folder_title" = "フォルダを参照";
-"local_import_folder_subtitle" = "サブフォルダを含め、元の場所から再生";
+"local_import_folder_subtitle" = "その場で再生・サブフォルダ含む";
 "local_import_files_title" = "ファイルを参照";
-"local_import_files_subtitle" = "選択した音源を元の場所から再生";
+"local_import_files_subtitle" = "選んだファイルをその場で再生";
 "local_import_copy_title" = "Primuse にコピー";
-"local_import_copy_subtitle" = "オフライン再生用にアプリ管理のコピーを保存";
+"local_import_copy_subtitle" = "コピーを保存してオフラインで再生";
 "local_import_copy_folder" = "フォルダをコピー";
 "local_import_copy_files" = "ファイルをコピー";
 "local_reference_source_name_format" = "ローカル参照（%d 件）";

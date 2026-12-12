@@ -101,6 +101,8 @@ public enum WiFiTransferPage {
         "enableSource": "Enable the Local music source before starting a transfer.",
         "nativeTitle": "Device transfer",
         "nativeSubtitle": "Send music, lyrics and folders to another Primuse device on your local network.",
+        "wifiReceiveTitle": "Receive over Wi‑Fi",
+        "wifiReceiveSubtitle": "Get music from other devices or a browser",
         "send": "Send to a device",
         "receive": "Receive files",
         "receiveHint": "Start receiving, then choose this device in Primuse on the sending device. Enter this code and approve the request here.",

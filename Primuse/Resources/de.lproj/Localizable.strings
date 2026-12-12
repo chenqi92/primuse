@@ -544,7 +544,7 @@
 "select_source_type" = "Quellentyp auswählen";
 "local_import_title" = "In Primuse kopieren";
 "local_import_subtitle" = "Einen oder mehrere Ordner importieren";
-"local_import_section_footer" = "Dateien und Ordner bleiben standardmäßig am ursprünglichen Ort. Für eine von der App verwaltete Offline-Kopie „In Primuse kopieren“ wählen.";
+"local_import_section_footer" = "Verknüpfen spart Platz; Kopieren legt eine eigene Kopie an.";
 "local_import_source_name" = "Lokale Musik";
 "local_import_none_added" = "Es wurden keine Audiodateien importiert.";
 "local_import_err_title" = "Import fehlgeschlagen";
@@ -2658,11 +2658,11 @@
 
 /* Local files and folders */
 "local_import_folder_title" = "Ordner verknüpfen";
-"local_import_folder_subtitle" = "Vom ursprünglichen Ort abspielen, einschließlich Unterordnern";
+"local_import_folder_subtitle" = "Am Speicherort abspielen, mit Unterordnern";
 "local_import_files_title" = "Dateien verknüpfen";
-"local_import_files_subtitle" = "Ausgewählte Audiodateien am ursprünglichen Ort abspielen";
+"local_import_files_subtitle" = "Gewählte Dateien am Speicherort abspielen";
 "local_import_copy_title" = "In Primuse kopieren";
-"local_import_copy_subtitle" = "Von der App verwaltete Kopie für Offline-Wiedergabe speichern";
+"local_import_copy_subtitle" = "Kopie für Offline-Wiedergabe behalten";
 "local_import_copy_folder" = "Ordner kopieren";
 "local_import_copy_files" = "Dateien kopieren";
 "local_reference_source_name_format" = "Lokale Verknüpfungen (%d)";

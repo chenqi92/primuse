@@ -99,6 +99,8 @@
 "invalidPath" = "Gizli veya üst yollar olmadan normal bir dosya veya klasör adı kullanın.";
 "uploaded" = "Yüklendi";
 "nativeSubtitle" = "Müzik, şarkı sözleri ve klasörleri yerel ağınızdaki başka bir Primuse cihazına gönderin.";
+"wifiReceiveTitle" = "Wi-Fi üzerinden al";
+"wifiReceiveSubtitle" = "Başka cihazlardan veya tarayıcıdan müzik al";
 "localFiles" = "Müzik bu cihaza aktarıldı";
 "stopAndClose" = "Durdur ve kapat";
 "waiting" = "Bağlanıyor…";

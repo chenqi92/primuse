@@ -52,6 +52,8 @@
 
 "nativeTitle" = "裝置傳輸";
 "nativeSubtitle" = "在同一區域網路內，將音樂、歌詞及資料夾傳送到另一台 Primuse 裝置。";
+"wifiReceiveTitle" = "Wi-Fi 接收";
+"wifiReceiveSubtitle" = "從其他裝置或瀏覽器傳入音樂";
 "send" = "傳送到裝置";
 "receive" = "接收檔案";
 "receiveHint" = "開啟接收後，在傳送端 Primuse 中選擇本機並輸入存取碼，然後在這裡確認接收。";

@@ -865,14 +865,14 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
                 WiFiTransferView(initialMode: "receive")
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "laptopcomputer.and.iphone")
+                    Image(systemName: "tray.and.arrow.down")
                         .font(.title3).foregroundStyle(.textOnAccent)
                         .frame(width: 36, height: 36)
                         .background(Color.accentColor)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(WiFiTransferText.string("nativeTitle"))
-                        Text(WiFiTransferText.string("nativeSubtitle"))
+                        Text(WiFiTransferText.string("wifiReceiveTitle"))
+                        Text(WiFiTransferText.string("wifiReceiveSubtitle"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

@@ -2006,7 +2006,7 @@
 "local_import_cancelled" = "Import anulowany";
 "local_import_copy_files" = "Skopiuj pliki";
 "local_import_copy_folder" = "Skopiuj folder";
-"local_import_copy_subtitle" = "Przechowuj kopię zarządzaną przez aplikację do odtwarzania w trybie offline";
+"local_import_copy_subtitle" = "Kopia do odtwarzania offline";
 "local_import_copy_title" = "Skopiuj do Primuse";
 "local_import_done_message_format" = "Zaimportowano utwory %1$d, pominięto elementy %2$d. Skanuję teraz zaimportowane pliki.";
 "local_import_done_title" = "Import zakończony";
@@ -2014,9 +2014,9 @@
 "local_import_failed_count_format" = "Niepowodzenie: %d.";
 "local_import_failure_item_format" = "%1$@: %2$@";
 "local_import_failure_reason_format" = "Główny powód: %@";
-"local_import_files_subtitle" = "Odtwórz wybrany dźwięk z jego oryginalnej lokalizacji";
+"local_import_files_subtitle" = "Odtwarzanie wybranych plików na miejscu";
 "local_import_files_title" = "Pliki referencyjne";
-"local_import_folder_subtitle" = "Odtwarzaj z oryginalnej lokalizacji, łącznie z podfolderami";
+"local_import_folder_subtitle" = "Odtwarzanie na miejscu, z podfolderami";
 "local_import_folder_title" = "Odwołaj się do folderu";
 "local_import_none_added" = "Nie zaimportowano żadnych plików audio.";
 "local_import_none_added_message_format" = "Przetworzono elementy %1$d, ale nie zaimportowano żadnego dźwięku. Niepowodzenie: %2$d.";
@@ -2045,7 +2045,7 @@
 "local_import_reason_provider_error" = "Dysk w chmurze zwrócił odpowiedź na błąd, a nie plik audio";
 "local_import_reason_space" = "Za mało miejsca na urządzeniu";
 "local_import_reason_unsupported" = "Nieobsługiwany format";
-"local_import_section_footer" = "Pliki i foldery domyślnie pozostają w oryginalnej lokalizacji. Wybierz opcję Kopiuj do Primuse, aby utworzyć kopię offline zarządzaną przez aplikację.";
+"local_import_section_footer" = "Odwołanie nie zajmuje miejsca; kopia jest zapisywana osobno.";
 "local_import_source_name" = "Lokalna muzyka";
 "local_import_subtitle" = "Wybierz jeden lub więcej folderów, aby zaimportować muzykę";
 "local_import_title" = "Skopiuj do Primuse";

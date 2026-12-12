@@ -1131,7 +1131,7 @@
 "Invite…" = "Пригласить…";
 "played" = "Прослушанные";
 "lyrics_source_reload_unsupported" = "Этот источник музыки не поддерживает перезагрузку исходных текстов.";
-"local_import_files_subtitle" = "Воспроизвести выбранный аудиофайл из исходного местоположения.";
+"local_import_files_subtitle" = "Воспроизведение выбранных файлов на месте";
 "smart_op_notEquals" = "нет";
 "source_state_attention" = "Требует внимания";
 "no_genres_desc" = "Добавляйте теги жанра к песням, чтобы таким образом просматривать свою медиатеку.";
@@ -2015,7 +2015,7 @@
 "App Store does not provide release notes yet." = "App Store пока не предоставляет примечаний к выпуску.";
 "ai_fallback_footer" = "Если сервис выдаёт ошибку или недоступен, его подменяет следующий включённый сервис в порядке меню сервисов.";
 "status_syncing" = "Синхронизация…";
-"local_import_folder_subtitle" = "Воспроизведение из исходного местоположения, включая подпапки.";
+"local_import_folder_subtitle" = "Воспроизведение на месте, с подпапками";
 "ai_audio_transcription_replace" = "Перепишите еще раз";
 "library_recommendations_theme_none" = "Без дополнительного фокуса";
 "metadata_status_source_unavailable_reason" = "Primuse в настоящее время не может подключиться к этому источнику или аутентифицировать его. Повторите попытку после восстановления соединения.";
@@ -3653,7 +3653,7 @@
 "Manual Only" = "Только вручную";
 "home_source_pipeline" = "Обработка источников";
 "ai_provider_preset_gemini" = "Google Gemini";
-"local_import_section_footer" = "По умолчанию файлы и папки остаются в исходном расположении. Выберите «Копировать в Primuse», чтобы создать автономную копию, управляемую приложением.";
+"local_import_section_footer" = "Подключение не занимает места; копия хранится отдельно.";
 "ai_connection_section" = "Подключение услуги";
 "smart_combinator_or" = "Любое совпадение";
 "cast_casting_to_format" = "Трансляция на: %@";
@@ -4443,7 +4443,7 @@
 "smart_edit_rules" = "Редактировать правила";
 "local_import_reason_space" = "Недостаточно места на устройстве.";
 "lyrics_font_larger" = "Шрифт большего размера";
-"local_import_copy_subtitle" = "Сохранение копии, управляемой приложением, для автономного воспроизведения.";
+"local_import_copy_subtitle" = "Сохранение копии для офлайн-доступа";
 "playlist_import_change_file" = "Изменить файл";
 "artist_name_settings_separator_placeholder" = "Например, ;";
 "local_import_copy_files" = "Копировать файлы";

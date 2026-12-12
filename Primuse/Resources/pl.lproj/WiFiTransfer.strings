@@ -50,6 +50,8 @@
 "manualConnection" = "Połącz ręcznie";
 "name" = "Imię";
 "nativeSubtitle" = "Wysyłaj muzykę, teksty piosenek i foldery do innego urządzenia Primuse w sieci lokalnej.";
+"wifiReceiveTitle" = "Odbierz przez Wi-Fi";
+"wifiReceiveSubtitle" = "Muzyka z innych urządzeń lub przeglądarki";
 "nativeTitle" = "Przesyłanie między urządzeniami";
 "nearby" = "Urządzenia w pobliżu";
 "network" = "Połącz się z Wi-Fi lub Ethernet i zezwól Primuse na dostęp do Twojej sieci lokalnej w Ustawieniach.";

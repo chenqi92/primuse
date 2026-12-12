@@ -1131,7 +1131,7 @@
 "Invite…" = "Запросити…";
 "played" = "Прослухані";
 "lyrics_source_reload_unsupported" = "Це музичне джерело не підтримує перезавантаження вихідних текстів.";
-"local_import_files_subtitle" = "Відтворення вибраного аудіо з його початкового розташування";
+"local_import_files_subtitle" = "Відтворення вибраних файлів на місці";
 "smart_op_notEquals" = "– ні";
 "source_state_attention" = "Потребує уваги";
 "no_genres_desc" = "Додайте теги жанру до пісень, щоб таким чином переглядати свою медіатеку.";
@@ -2015,7 +2015,7 @@
 "App Store does not provide release notes yet." = "App Store ще не надає приміток до випуску.";
 "ai_fallback_footer" = "Якщо сервіс видає помилку або недоступний, його підміняє наступний увімкнений сервіс у порядку меню сервісів.";
 "status_syncing" = "Синхронізація…";
-"local_import_folder_subtitle" = "Відтворення з початкового розташування, включаючи вкладені папки";
+"local_import_folder_subtitle" = "Відтворення на місці, з підпапками";
 "ai_audio_transcription_replace" = "Знову транскрибувати";
 "library_recommendations_theme_none" = "Без додаткового фокусу";
 "metadata_status_source_unavailable_reason" = "Primuse наразі не може підключитися до цього джерела чи автентифікувати його. Повторіть спробу після відновлення з’єднання.";
@@ -3653,7 +3653,7 @@
 "Manual Only" = "Тільки вручну";
 "home_source_pipeline" = "Обробка джерел";
 "ai_provider_preset_gemini" = "Google Gemini";
-"local_import_section_footer" = "Файли та папки за умовчанням залишаються у вихідному місці. Виберіть «Копіювати в Primuse», щоб отримати офлайн-копію, керовану програмою.";
+"local_import_section_footer" = "Підключення не займає місця; копія зберігається окремо.";
 "ai_connection_section" = "Підключення служби";
 "smart_combinator_or" = "Будь-який збіг";
 "cast_casting_to_format" = "Трансляція на: %@";
@@ -4443,7 +4443,7 @@
 "smart_edit_rules" = "Редагувати правила";
 "local_import_reason_space" = "Недостатньо пам’яті пристрою";
 "lyrics_font_larger" = "Більший шрифт";
-"local_import_copy_subtitle" = "Зберігайте копію, керовану програмою, для відтворення в режимі офлайн";
+"local_import_copy_subtitle" = "Збереження копії для офлайн-доступу";
 "playlist_import_change_file" = "Змінити файл";
 "artist_name_settings_separator_placeholder" = "Наприклад, ;";
 "local_import_copy_files" = "Копіювати файли";

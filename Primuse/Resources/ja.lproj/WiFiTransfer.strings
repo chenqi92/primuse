@@ -52,6 +52,8 @@
 
 "nativeTitle" = "デバイス転送";
 "nativeSubtitle" = "同じローカルネットワーク上のPrimuseデバイスに音楽、歌詞、フォルダを送信します。";
+"wifiReceiveTitle" = "Wi-Fi で受信";
+"wifiReceiveSubtitle" = "他のデバイスやブラウザから音楽を受け取る";
 "send" = "デバイスに送信";
 "receive" = "ファイルを受信";
 "receiveHint" = "受信を開始し、送信側のPrimuseでこのデバイスを選んでコードを入力してから、ここで受信を許可してください。";

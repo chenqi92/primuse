@@ -2006,7 +2006,7 @@
 "local_import_cancelled" = "Importación cancelada";
 "local_import_copy_files" = "Copiar archivos";
 "local_import_copy_folder" = "Copiar una carpeta";
-"local_import_copy_subtitle" = "Almacenar una copia administrada por la aplicación para reproducirla sin conexión";
+"local_import_copy_subtitle" = "Guardar una copia para uso sin conexión";
 "local_import_copy_title" = "Copiar a Primuse";
 "local_import_done_message_format" = "Canciones %1$d importadas, elementos %2$d omitidos. Escaneando archivos importados ahora.";
 "local_import_done_title" = "Importación completa";
@@ -2014,9 +2014,9 @@
 "local_import_failed_count_format" = "Error: %d.";
 "local_import_failure_item_format" = "%1$@: %2$@";
 "local_import_failure_reason_format" = "Motivo principal: %@";
-"local_import_files_subtitle" = "Reproducir audio seleccionado desde su ubicación original";
+"local_import_files_subtitle" = "Reproducir archivos elegidos donde están";
 "local_import_files_title" = "Archivos de referencia";
-"local_import_folder_subtitle" = "Reproducir desde su ubicación original, incluidas las subcarpetas";
+"local_import_folder_subtitle" = "Reproducir donde está, con subcarpetas";
 "local_import_folder_title" = "Hacer referencia a una carpeta";
 "local_import_none_added" = "No se importaron archivos de audio.";
 "local_import_none_added_message_format" = "Elementos %1$d procesados, pero no se importó ningún audio. Fallido: %2$d.";
@@ -2045,7 +2045,7 @@
 "local_import_reason_provider_error" = "La unidad en la nube devolvió una respuesta de error, no un archivo de audio";
 "local_import_reason_space" = "No hay suficiente almacenamiento en el dispositivo";
 "local_import_reason_unsupported" = "Formato no admitido";
-"local_import_section_footer" = "Los archivos y carpetas permanecen en su ubicación original de forma predeterminada. Elija Copiar a Primuse para obtener una copia sin conexión administrada por la aplicación.";
+"local_import_section_footer" = "Hacer referencia no ocupa espacio; copiar guarda una copia aparte.";
 "local_import_source_name" = "Música Local";
 "local_import_subtitle" = "Elija una o más carpetas para importar su música";
 "local_import_title" = "Copiar a Primuse";

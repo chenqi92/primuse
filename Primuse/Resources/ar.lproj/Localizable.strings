@@ -2006,7 +2006,7 @@
 "local_import_cancelled" = "تم إلغاء الاستيراد";
 "local_import_copy_files" = "نسخ الملفات";
 "local_import_copy_folder" = "نسخ مجلد";
-"local_import_copy_subtitle" = "قم بتخزين نسخة يديرها التطبيق للتشغيل في وضع عدم الاتصال";
+"local_import_copy_subtitle" = "حفظ نسخة للتشغيل دون اتصال";
 "local_import_copy_title" = "انسخ إلى Primuse";
 "local_import_done_message_format" = "تم استيراد %1$d أغنية، تم تخطي %2$d عنصر/عناصر. فحص الملفات المستوردة الآن.";
 "local_import_done_title" = "اكتمل الاستيراد";
@@ -2014,9 +2014,9 @@
 "local_import_failed_count_format" = "فاشل: %d.";
 "local_import_failure_item_format" = "%1$@: %2$@";
 "local_import_failure_reason_format" = "السبب الرئيسي : %@";
-"local_import_files_subtitle" = "تشغيل الصوت المحدد من موقعه الأصلي";
+"local_import_files_subtitle" = "تشغيل الملفات المختارة من مكانها";
 "local_import_files_title" = "الملفات المرجعية";
-"local_import_folder_subtitle" = "التشغيل من موقعه الأصلي، بما في ذلك المجلدات الفرعية";
+"local_import_folder_subtitle" = "التشغيل من مكانه مع المجلدات الفرعية";
 "local_import_folder_title" = "مرجع مجلد";
 "local_import_none_added" = "لم يتم استيراد أي ملفات صوتية.";
 "local_import_none_added_message_format" = "تمت معالجة %1$d عنصر/عناصر، ولكن لم يتم استيراد أي صوت. فشل: %2$d.";
@@ -2045,7 +2045,7 @@
 "local_import_reason_provider_error" = "أعاد محرك الأقراص السحابي استجابة خطأ، وليس ملفًا صوتيًا";
 "local_import_reason_space" = "مساحة تخزين الجهاز غير كافية";
 "local_import_reason_unsupported" = "تنسيق غير معتمد";
-"local_import_section_footer" = "تبقى الملفات والمجلدات في موقعها الأصلي بشكل افتراضي. اختر نسخ إلى Primuse للحصول على نسخة دون اتصال بالإنترنت يديرها التطبيق.";
+"local_import_section_footer" = "المرجع لا يشغل مساحة إضافية، والنسخ يحفظ نسخة منفصلة.";
 "local_import_source_name" = "الموسيقى المحلية";
 "local_import_subtitle" = "اختر مجلدًا واحدًا أو أكثر لاستيراد الموسيقى الخاصة بهم";
 "local_import_title" = "انسخ إلى Primuse";

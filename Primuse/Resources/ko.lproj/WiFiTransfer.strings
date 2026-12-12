@@ -52,6 +52,8 @@
 
 "nativeTitle" = "기기 전송";
 "nativeSubtitle" = "같은 로컬 네트워크의 다른 Primuse 기기로 음악, 가사, 폴더를 보내세요.";
+"wifiReceiveTitle" = "Wi-Fi로 받기";
+"wifiReceiveSubtitle" = "다른 기기나 브라우저에서 음악 받기";
 "send" = "기기로 보내기";
 "receive" = "파일 받기";
 "receiveHint" = "수신을 시작하고 보내는 기기의 Primuse에서 이 기기를 선택해 코드를 입력한 다음 여기에서 요청을 승인하세요.";

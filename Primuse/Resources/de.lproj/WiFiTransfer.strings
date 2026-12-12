@@ -52,6 +52,8 @@
 
 "nativeTitle" = "Geräteübertragung";
 "nativeSubtitle" = "Musik, Liedtexte und Ordner an ein anderes Primuse-Gerät im lokalen Netzwerk senden.";
+"wifiReceiveTitle" = "Über WLAN empfangen";
+"wifiReceiveSubtitle" = "Musik von anderen Geräten oder Browsern";
 "send" = "An ein Gerät senden";
 "receive" = "Dateien empfangen";
 "receiveHint" = "Empfang starten, dieses Gerät in Primuse auswählen und den Code eingeben. Die Anfrage hier bestätigen.";

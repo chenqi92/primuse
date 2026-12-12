@@ -2006,7 +2006,7 @@
 "local_import_cancelled" = "आयात रद्द कर दिया गया";
 "local_import_copy_files" = "फ़ाइलें कॉपी करें";
 "local_import_copy_folder" = "एक फ़ोल्डर कॉपी करें";
-"local_import_copy_subtitle" = "ऑफ़लाइन प्लेबैक के लिए ऐप-प्रबंधित प्रति संग्रहीत करें";
+"local_import_copy_subtitle" = "ऑफ़लाइन चलाने के लिए कॉपी रखें";
 "local_import_copy_title" = "Primuse पर कॉपी करें";
 "local_import_done_message_format" = "आयातित %1$d गाने, छोड़े गए %2$d आइटम। अभी आयातित फ़ाइलें स्कैन की जा रही हैं.";
 "local_import_done_title" = "आयात पूर्ण";
@@ -2014,9 +2014,9 @@
 "local_import_failed_count_format" = "विफल: %d।";
 "local_import_failure_item_format" = "%1$@: %2$@";
 "local_import_failure_reason_format" = "मुख्य कारण: %@";
-"local_import_files_subtitle" = "चयनित ऑडियो को उसके मूल स्थान से चलाएं";
+"local_import_files_subtitle" = "चुनी गई फ़ाइलें मूल स्थान से चलाएँ";
 "local_import_files_title" = "संदर्भ फ़ाइलें";
-"local_import_folder_subtitle" = "सबफ़ोल्डर्स सहित, इसके मूल स्थान से चलाएँ";
+"local_import_folder_subtitle" = "मूल स्थान से चलाएँ, सबफ़ोल्डर सहित";
 "local_import_folder_title" = "एक फ़ोल्डर का संदर्भ लें";
 "local_import_none_added" = "कोई ऑडियो फ़ाइलें आयात नहीं की गईं।";
 "local_import_none_added_message_format" = "संसाधित %1$d आइटम, लेकिन कोई ऑडियो आयात नहीं किया गया। विफल: %2$d.";
@@ -2045,7 +2045,7 @@
 "local_import_reason_provider_error" = "क्लाउड ड्राइव ने एक त्रुटि प्रतिक्रिया दी, ऑडियो फ़ाइल नहीं";
 "local_import_reason_space" = "डिवाइस का भंडारण पर्याप्त नहीं है";
 "local_import_reason_unsupported" = "असमर्थित प्रारूप";
-"local_import_section_footer" = "फ़ाइलें और फ़ोल्डर्स डिफ़ॉल्ट रूप से अपने मूल स्थान पर रहते हैं। ऐप-प्रबंधित ऑफ़लाइन कॉपी के लिए Primuse पर कॉपी करें चुनें।";
+"local_import_section_footer" = "संदर्भ अतिरिक्त जगह नहीं लेता; कॉपी अलग से सहेजी जाती है।";
 "local_import_source_name" = "स्थानीय संगीत";
 "local_import_subtitle" = "उनका संगीत आयात करने के लिए एक या अधिक फ़ोल्डर चुनें";
 "local_import_title" = "Primuse पर कॉपी करें";

@@ -2006,7 +2006,7 @@
 "local_import_cancelled" = "การนำเข้าถูกยกเลิก";
 "local_import_copy_files" = "คัดลอกไฟล์";
 "local_import_copy_folder" = "คัดลอกโฟลเดอร์";
-"local_import_copy_subtitle" = "จัดเก็บสำเนาที่จัดการโดยแอปสำหรับการเล่นแบบออฟไลน์";
+"local_import_copy_subtitle" = "เก็บสำเนาไว้เล่นแบบออฟไลน์";
 "local_import_copy_title" = "คัดลอกไปที่ Primuse";
 "local_import_done_message_format" = "นำเข้า %1$d เพลง ข้าม %2$d รายการ กำลังสแกนไฟล์ที่นำเข้าทันที";
 "local_import_done_title" = "การนำเข้าเสร็จสมบูรณ์";
@@ -2014,9 +2014,9 @@
 "local_import_failed_count_format" = "ล้มเหลว: %d";
 "local_import_failure_item_format" = "%1$@: %2$@";
 "local_import_failure_reason_format" = "เหตุผลหลัก: %@";
-"local_import_files_subtitle" = "เล่นเสียงที่เลือกจากตำแหน่งดั้งเดิม";
+"local_import_files_subtitle" = "เล่นไฟล์ที่เลือกจากที่เดิม";
 "local_import_files_title" = "ไฟล์อ้างอิง";
-"local_import_folder_subtitle" = "เล่นจากตำแหน่งเดิม รวมถึงโฟลเดอร์ย่อยด้วย";
+"local_import_folder_subtitle" = "เล่นจากที่เดิม รวมโฟลเดอร์ย่อย";
 "local_import_folder_title" = "อ้างอิงโฟลเดอร์";
 "local_import_none_added" = "ไม่มีการนำเข้าไฟล์เสียง";
 "local_import_none_added_message_format" = "ประมวลผลแล้ว %1$d รายการ แต่ไม่มีการนำเข้าเสียง ล้มเหลว: %2$d";
@@ -2045,7 +2045,7 @@
 "local_import_reason_provider_error" = "คลาวด์ไดรฟ์ส่งคืนการตอบสนองข้อผิดพลาด ไม่ใช่ไฟล์เสียง";
 "local_import_reason_space" = "พื้นที่เก็บข้อมูลของอุปกรณ์ไม่เพียงพอ";
 "local_import_reason_unsupported" = "รูปแบบที่ไม่รองรับ";
-"local_import_section_footer" = "ไฟล์และโฟลเดอร์จะยังคงอยู่ในตำแหน่งเดิมตามค่าเริ่มต้น เลือกคัดลอกไปที่ Primuse สำหรับสำเนาออฟไลน์ที่จัดการโดยแอป";
+"local_import_section_footer" = "การอ้างอิงไม่ใช้พื้นที่เพิ่ม ส่วนการคัดลอกจะเก็บสำเนาแยกไว้";
 "local_import_source_name" = "ดนตรีท้องถิ่น";
 "local_import_subtitle" = "เลือกหนึ่งโฟลเดอร์ขึ้นไปเพื่อนำเข้าเพลง";
 "local_import_title" = "คัดลอกไปที่ Primuse";
