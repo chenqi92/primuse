@@ -6180,6 +6180,8 @@
 "podcast_order_oldest" = "Plus anciens d'abord";
 "podcast_order_file" = "Ordre des fichiers";
 "podcast_order_file_reversed" = "Ordre des fichiers inversé";
+"podcast_order_title" = "Ordre des titres";
+"podcast_order_title_reversed" = "Ordre des titres inversé";
 "podcast_order_custom" = "Ordre personnalisé";
 "podcast_reorder_episodes" = "Réorganiser les épisodes…";
 "podcast_reorder_hint" = "Faites glisser pour réorganiser. Les nouveaux épisodes s'affichent en haut.";

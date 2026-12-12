@@ -130,6 +130,58 @@ struct LocalPodcastEpisodeListPolicyTests {
         #expect(try JSONDecoder().decode(LocalPodcastShowSettings.self, from: Data("{}".utf8)) == .default)
     }
 
+    /// 整批导入的节目:日期几乎一样、先后随上传顺序乱掉,章节顺序也不对,编号只写在标题里(#573)。
+    private func importedBatch() -> [SpokenWordBookItem] {
+        let titles = ["048 真性情下", "002 钓之夏下", "010 蜀道难", "001 良辰美景", "002 钓之夏下"]
+        return titles.enumerated().map { offset, title in
+            SpokenWordBookItem(
+                id: "e\(offset)",
+                title: title,
+                duration: 1_200,
+                finishedAt: offset == 3 ? t0 : nil,
+                addedAt: t0.addingTimeInterval(Double(offset))
+            )
+        }
+    }
+
+    @Test func titleOrderComparesTheNumbersInTitlesByValue() {
+        let ordered = LocalPodcastEpisodeListPolicy.ordered(importedBatch(), settings: .init(order: .titleOrder))
+        // 「010」在「048」前面;两集同名时保持章节顺序(e1 在 e4 前)。
+        #expect(ids(ordered) == ["e3", "e1", "e4", "e2", "e0"])
+        let plain = ["第10集", "第2集", "第1集"].map { SpokenWordBookItem(id: $0, title: $0, duration: 60) }
+        #expect(ids(LocalPodcastEpisodeListPolicy.ordered(plain, settings: .init(order: .titleOrder)))
+            == ["第1集", "第2集", "第10集"])
+    }
+
+    @Test func reversedTitleOrderPutsTheHighestNumberOnTopAndListensUpward() {
+        let reversed = LocalPodcastEpisodeListPolicy.ordered(importedBatch(), settings: .init(order: .titleOrderReversed))
+        #expect(ids(reversed) == ["e0", "e2", "e4", "e1", "e3"])
+        // 倒序时播完往编号大的方向放,和按文件倒序一样;听完的 e3(001)不再排进来。
+        #expect(ids(LocalPodcastEpisodeListPolicy.continuation(from: "e1", in: reversed, order: .titleOrderReversed))
+            == ["e1", "e4", "e2", "e0"])
+        #expect(ids(LocalPodcastEpisodeListPolicy.continuation(from: "e3", in: LocalPodcastEpisodeListPolicy.ordered(
+            importedBatch(), settings: .init(order: .titleOrder)), order: .titleOrder)) == ["e3", "e1", "e4", "e2", "e0"])
+    }
+
+    @Test func tappingTitleOrderAgainFlipsTheDirection() {
+        #expect(LocalPodcastEpisodeOrder.newestFirst.togglingTitleOrder == .titleOrder)
+        #expect(LocalPodcastEpisodeOrder.fileOrder.togglingTitleOrder == .titleOrder)
+        #expect(LocalPodcastEpisodeOrder.titleOrder.togglingTitleOrder == .titleOrderReversed)
+        #expect(LocalPodcastEpisodeOrder.titleOrderReversed.togglingTitleOrder == .titleOrder)
+        #expect(LocalPodcastEpisodeOrder.titleOrderReversed.listensInReverse)
+        #expect(!LocalPodcastEpisodeOrder.titleOrder.listensInReverse)
+        // 电视按一下换下一种:倒序紧跟在正序后面。
+        let cases = LocalPodcastEpisodeOrder.allCases
+        #expect(cases.firstIndex(of: .titleOrderReversed) == cases.firstIndex(of: .titleOrder).map { $0 + 1 })
+    }
+
+    @Test func titleOrderRoundTrips() throws {
+        let settings = LocalPodcastShowSettings(order: .titleOrderReversed)
+        #expect(try JSONDecoder().decode(LocalPodcastShowSettings.self, from: JSONEncoder().encode(settings)) == settings)
+        #expect(String(decoding: try JSONEncoder().encode(LocalPodcastShowSettings(order: .titleOrder)), as: UTF8.self)
+            .contains(#""order":"titleOrder""#))
+    }
+
     @Test func addedDateTakesTheEarlierOfLibraryAndFileDates() {
         let scanned = t0
         let file = t0.addingTimeInterval(-30 * day)

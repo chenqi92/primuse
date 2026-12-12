@@ -923,6 +923,8 @@ struct TVSpokenWordBookDetailView: View {
         case .oldestFirst: String(localized: "podcast_order_oldest")
         case .fileOrder: String(localized: "podcast_order_file")
         case .fileOrderReversed: String(localized: "podcast_order_file_reversed")
+        case .titleOrder: String(localized: "podcast_order_title")
+        case .titleOrderReversed: String(localized: "podcast_order_title_reversed")
         case .custom: String(localized: "podcast_order_custom")
         }
     }

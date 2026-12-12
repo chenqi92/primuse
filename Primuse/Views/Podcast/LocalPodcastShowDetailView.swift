@@ -270,6 +270,13 @@ struct LocalPodcastShowDetailView: View {
                             set: { _ in settingsStore.update(book.id) { $0.order = $0.order.togglingFileOrder } }
                         )
                     )
+                    Toggle(
+                        orderTitle(settings.order.isTitleOrder ? settings.order : .titleOrder),
+                        isOn: Binding(
+                            get: { settings.order.isTitleOrder },
+                            set: { _ in settingsStore.update(book.id) { $0.order = $0.order.togglingTitleOrder } }
+                        )
+                    )
                     // 拖过一次才有「自定义顺序」可选;没拖过就从下面那一项进去拖。
                     if settings.order == .custom || !settings.customOrder.isEmpty {
                         orderToggle(.custom, settings: settings)
@@ -307,6 +314,8 @@ struct LocalPodcastShowDetailView: View {
         case .oldestFirst: "podcast_order_oldest"
         case .fileOrder: "podcast_order_file"
         case .fileOrderReversed: "podcast_order_file_reversed"
+        case .titleOrder: "podcast_order_title"
+        case .titleOrderReversed: "podcast_order_title_reversed"
         case .custom: "podcast_order_custom"
         }
     }

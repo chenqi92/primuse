@@ -6086,6 +6086,8 @@
 "podcast_order_oldest" = "Спершу старі";
 "podcast_order_file" = "За порядком файлів";
 "podcast_order_file_reversed" = "Зворотний порядок файлів";
+"podcast_order_title" = "За назвою";
+"podcast_order_title_reversed" = "Зворотний порядок назв";
 "podcast_order_custom" = "Власний порядок";
 "podcast_reorder_episodes" = "Змінити порядок випусків…";
 "podcast_reorder_hint" = "Перетягуйте, щоб змінити порядок. Нові випуски з’являться вгорі.";

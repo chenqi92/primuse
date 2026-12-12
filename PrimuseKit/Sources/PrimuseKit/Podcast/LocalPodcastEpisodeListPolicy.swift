@@ -10,19 +10,33 @@ public enum LocalPodcastEpisodeOrder: String, CaseIterable, Codable, Sendable {
     case fileOrder
     /// 文件顺序倒过来:编号最大、文件名排在最后的在最上面。
     case fileOrderReversed
+    /// 按单集标题,标题里的数字按大小比:「2」在「10」前面,「001 …」「002 …」照编号排。
+    /// 服务端没有给出可靠的曲目号、日期又都一样(整批导入)时,编号写在标题里的节目靠它排对。
+    case titleOrder
+    /// 标题顺序倒过来。
+    case titleOrderReversed
     /// 自己拖出来的顺序。之后才加进来的单集排在最上面。
     case custom
 
     /// 播完一集接着往哪个方向放:日期与文件顺序两组都从旧往新(和订阅节目一样),
     /// 所以新的在上、倒序时倒过来;自定义就是列表从上往下。
     /// 倒过来时「播放」键从最上面那集起,就是最新的一集。
-    public var listensInReverse: Bool { self == .newestFirst || self == .fileOrderReversed }
+    public var listensInReverse: Bool {
+        self == .newestFirst || self == .fileOrderReversed || self == .titleOrderReversed
+    }
 
     public var isFileOrder: Bool { self == .fileOrder || self == .fileOrderReversed }
+
+    public var isTitleOrder: Bool { self == .titleOrder || self == .titleOrderReversed }
 
     /// 菜单里点「按文件顺序」:已经是正序的再点一次换成倒序,倒序再点回正序;别的排法先换成正序。
     public var togglingFileOrder: LocalPodcastEpisodeOrder {
         self == .fileOrder ? .fileOrderReversed : .fileOrder
+    }
+
+    /// 「按标题顺序」同样再点一次换方向。
+    public var togglingTitleOrder: LocalPodcastEpisodeOrder {
+        self == .titleOrder ? .titleOrderReversed : .titleOrder
     }
 }
 
@@ -99,6 +113,10 @@ public enum LocalPodcastEpisodeListPolicy {
             return items
         case .fileOrderReversed:
             return items.reversed()
+        case .titleOrder:
+            return byTitle(items)
+        case .titleOrderReversed:
+            return byTitle(items).reversed()
         case .newestFirst:
             return byDate(items, newestFirst: true)
         case .oldestFirst:
@@ -165,6 +183,14 @@ public enum LocalPodcastEpisodeListPolicy {
 
     /// 有日期的按日期,日期相同的照章节顺序(从新到旧时倒过来,编号大的在上);
     /// 没有日期的排在最后,保持章节顺序。
+    /// 按标题,数字按大小比(`localizedStandardCompare`);标题相同的保持章节顺序。
+    private static func byTitle(_ items: [SpokenWordBookItem]) -> [SpokenWordBookItem] {
+        Array(items.enumerated()).sorted { lhs, rhs in
+            let order = lhs.element.title.localizedStandardCompare(rhs.element.title)
+            return order != .orderedSame ? order == .orderedAscending : lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
     private static func byDate(_ items: [SpokenWordBookItem], newestFirst: Bool) -> [SpokenWordBookItem] {
         let indexed = Array(items.enumerated())
         let dated = indexed.filter { $0.element.addedAt != nil }.sorted { lhs, rhs in
