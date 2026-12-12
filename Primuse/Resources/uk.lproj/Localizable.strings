@@ -3727,7 +3727,6 @@
 "ai_recommendation_status_needs_consent" = "Потрібен дозвіл на передавання музичних уподобань";
 "s3_bucket" = "Відро";
 "metadata_writeback_error_conflict" = "Вихідний файл змінено під час його редагування. Перескануйте перед повторною спробою, щоб уникнути перезапису іншої зміни.";
-"auto_connect" = "Автоматичне підключення";
 "new_songs_added" = "%d нові пісні";
 "tv_remote_tv" = "телевізор";
 "lyrics_translation_ai_success_format" = "Переклад %@ активний";

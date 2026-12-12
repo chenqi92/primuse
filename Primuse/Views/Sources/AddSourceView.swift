@@ -78,7 +78,6 @@ struct AddSourceView: View {
     @State private var ftpEncryption: FTPEncryption = .none
     @State private var ftpDataConnectionMode: FTPDataConnectionMode = .automatic
     @State private var nfsVersion: NFSVersion = .auto
-    @State private var autoConnect = false
     @State private var rememberDevice = false
     @State private var isInitialized = false
     /// 编辑已有源时钥匙串里到底有没有存过密钥。初始化时读一次就够 ——
@@ -159,6 +158,8 @@ struct AddSourceView: View {
         isEditing && (SpokenWordFolderTag.supportsWholeSourceContentChoice(for: sourceType)
             || sourceType.organizesCatalogByServerLibrary)
     }
+    private var showsServerBasePathField: Bool { SourceFormAdvancedSectionPolicy.showsServerBasePath(for: sourceType, usesVendorRemoteAccess: usesVendorRemoteAccess) }
+    private var showsAdvancedSection: Bool { SourceFormAdvancedSectionPolicy.isVisible(for: sourceType, usesVendorRemoteAccess: usesVendorRemoteAccess, showsICloudSync: showsICloudSyncToggle) }
     private var supportsAdaptiveConnections: Bool { sourceType.supportsAdaptiveConnections }
     private var supportsSSLToggle: Bool {
         ![MusicSourceType.smb, .ftp, .sftp, .nfs].contains(sourceType)
@@ -609,7 +610,7 @@ struct AddSourceView: View {
                 Text(isEditing ? String(localized: "edit_source") : sourceType.displayName)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(PMColor.text)
-                Text(isEditing ? String(localized: "edit_connection_info") : sourceType.displayName)
+                Text(isEditing ? String(localized: "edit_connection_info") : String(localized: "add_source"))
                     .font(.system(size: 11))
                     .foregroundStyle(PMColor.textFaint)
             }
@@ -777,24 +778,23 @@ struct AddSourceView: View {
             }
         }
 
-        macSection("advanced") {
-            if sourceType.isServerLibrary
-                && !sourceType.supportsEndpointSpecificPath
-                && !(sourceType == .fnMusic && usesVendorRemoteAccess) {
-                macTextRow(
-                    sourceType == .fnMusic
-                        ? "fnmusic_server_base_path_hint"
-                        : "server_base_path_hint",
-                    text: $basePath,
-                    focus: .basePath
-                )
-            }
-            macToggleRow("auto_connect", isOn: $autoConnect)
-            if sourceType.supports2FA {
-                macToggleRow("remember_device", isOn: $rememberDevice)
-            }
-            if showsICloudSyncToggle {
-                MacSourceICloudSyncRow(isOn: $syncsViaICloud)
+        if showsAdvancedSection {
+            macSection("advanced") {
+                if showsServerBasePathField {
+                    macTextRow(
+                        sourceType == .fnMusic
+                            ? "fnmusic_server_base_path_hint"
+                            : "server_base_path_hint",
+                        text: $basePath,
+                        focus: .basePath
+                    )
+                }
+                if sourceType.supports2FA {
+                    macToggleRow("remember_device", isOn: $rememberDevice)
+                }
+                if showsICloudSyncToggle {
+                    MacSourceICloudSyncRow(isOn: $syncsViaICloud)
+                }
             }
         }
 
@@ -1317,26 +1317,25 @@ struct AddSourceView: View {
             SourceContentTypeSection(model: contentType)
         }
 
-        Section("advanced") {
-            if sourceType.isServerLibrary
-                && !sourceType.supportsEndpointSpecificPath
-                && !(sourceType == .fnMusic && usesVendorRemoteAccess) {
-                TextField(
-                    sourceType == .fnMusic
-                        ? "fnmusic_server_base_path_hint"
-                        : "server_base_path_hint",
-                    text: $basePath
-                )
-                    .focused($focusedField, equals: .basePath)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-            }
-            Toggle("auto_connect", isOn: $autoConnect)
-            if sourceType.supports2FA {
-                Toggle("remember_device", isOn: $rememberDevice)
-            }
-            if showsICloudSyncToggle {
-                SourceICloudSyncToggle(isOn: $syncsViaICloud)
+        if showsAdvancedSection {
+            Section("advanced") {
+                if showsServerBasePathField {
+                    TextField(
+                        sourceType == .fnMusic
+                            ? "fnmusic_server_base_path_hint"
+                            : "server_base_path_hint",
+                        text: $basePath
+                    )
+                        .focused($focusedField, equals: .basePath)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                }
+                if sourceType.supports2FA {
+                    Toggle("remember_device", isOn: $rememberDevice)
+                }
+                if showsICloudSyncToggle {
+                    SourceICloudSyncToggle(isOn: $syncsViaICloud)
+                }
             }
         }
 
@@ -1631,7 +1630,7 @@ struct AddSourceView: View {
                 basePath = s.s3Region ?? "us-east-1"
                 shareName = s.basePath ?? ""
             }
-            authType = s.authType; autoConnect = s.autoConnect; rememberDevice = s.rememberDevice
+            authType = s.authType; rememberDevice = s.rememberDevice
             // 兼容旧版“账号密码都留空即匿名”的来源记录。旧记录的 authType
             // 仍可能是 password；迁移成显式访客模式后才能正确清理/忽略旧凭据。
             if sourceType.supportsAnonymous,
@@ -1753,7 +1752,7 @@ struct AddSourceView: View {
             ftpEncryption: ftpEncryption.rawValue,
             ftpDataConnectionMode: ftpDataConnectionMode.rawValue,
             nfsVersion: nfsVersion.rawValue,
-            autoConnect: autoConnect,
+            autoConnect: true,
             rememberDevice: rememberDevice,
             addressRows: addressRows.map {
                 AddSourceDraft.AddressRow(
@@ -1821,7 +1820,6 @@ struct AddSourceView: View {
         ftpDataConnectionMode = draft.ftpDataConnectionMode
             .flatMap(FTPDataConnectionMode.init(rawValue:)) ?? ftpDataConnectionMode
         nfsVersion = NFSVersion(rawValue: draft.nfsVersion) ?? nfsVersion
-        autoConnect = draft.autoConnect
         rememberDevice = draft.rememberDevice
         if !draft.addressRows.isEmpty {
             addressRows = draft.addressRows.map { saved in
@@ -2514,7 +2512,7 @@ struct AddSourceView: View {
             ftpDataConnectionMode: sourceType == .ftp && ftpDataConnectionMode != .automatic
                 ? ftpDataConnectionMode : nil,
             nfsVersion: sourceType == .nfs ? nfsVersion : nil,
-            autoConnect: autoConnect, rememberDevice: rememberDevice,
+            autoConnect: latestEditingSource?.autoConnect ?? true, rememberDevice: rememberDevice,
             deviceId: latestEditingSource?.deviceId,
             // 编辑时透传表单未覆盖的字段(取 store 最新快照，避免弹窗内重新登录后被旧快照盖回)。
             lastScannedAt: latestEditingSource?.lastScannedAt,

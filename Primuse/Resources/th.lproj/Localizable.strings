@@ -940,7 +940,6 @@
 "auth_two_factor_required" = "จำเป็นต้องมีการยืนยันแบบสองขั้นตอน";
 "auth_username_password_invalid" = "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง";
 "auth_verification_code_invalid" = "รหัสยืนยันไม่ถูกต้อง";
-"auto_connect" = "เชื่อมต่ออัตโนมัติ";
 "auto_remove_in_n_days" = "ลบอัตโนมัติใน %d วัน";
 "auto_scrape" = "ค้นหาเมทาดาทาอัตโนมัติ";
 "back" = "ย้อนกลับ";

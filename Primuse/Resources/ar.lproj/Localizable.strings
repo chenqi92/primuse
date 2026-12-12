@@ -940,7 +940,6 @@
 "auth_two_factor_required" = "مطلوب التحقق بخطوتين.";
 "auth_username_password_invalid" = "اسم المستخدم أو كلمة المرور غير صحيحة.";
 "auth_verification_code_invalid" = "رمز التحقق غير صالح.";
-"auto_connect" = "الاتصال التلقائي";
 "auto_remove_in_n_days" = "تتم الإزالة تلقائيًا خلال %d يومًا";
 "auto_scrape" = "جلب البيانات تلقائيًا";
 "back" = "رجوع";

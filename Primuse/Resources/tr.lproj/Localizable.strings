@@ -3727,7 +3727,6 @@
 "ai_recommendation_status_needs_consent" = "Dinleme tercihleri için izin gerekiyor";
 "s3_bucket" = "Kova";
 "metadata_writeback_error_conflict" = "Kaynak dosya düzenlenirken değişti. Başka bir değişikliğin üzerine yazılmasını önlemek için yeniden denemeden önce yeniden tarayın.";
-"auto_connect" = "Otomatik Bağlantı";
 "new_songs_added" = "%d yeni şarkılar";
 "tv_remote_tv" = "televizyon";
 "lyrics_translation_ai_success_format" = "%@ çevirisi aktif";

@@ -940,7 +940,6 @@
 "auth_two_factor_required" = "Se requiere verificación en dos pasos.";
 "auth_username_password_invalid" = "El nombre de usuario o contraseña es incorrecto.";
 "auth_verification_code_invalid" = "El código de verificación no es válido.";
-"auto_connect" = "Conexión automática";
 "auto_remove_in_n_days" = "Eliminación automática en %d días";
 "auto_scrape" = "Obtener metadatos automáticamente";
 "back" = "Atrás";

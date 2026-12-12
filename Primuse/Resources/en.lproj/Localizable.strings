@@ -293,7 +293,6 @@
 "empty_directory" = "Empty Directory";
 "no_files_found" = "No files found";
 "advanced" = "Advanced";
-"auto_connect" = "Auto Connect";
 "remember_device" = "Remember Device";
 "two_factor_auth" = "Two-Factor Auth";
 "2fa_hint" = "If 2FA is enabled, you'll be prompted for OTP code when connecting";

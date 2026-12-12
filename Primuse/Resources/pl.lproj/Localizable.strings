@@ -940,7 +940,6 @@
 "auth_two_factor_required" = "Wymagana jest weryfikacja dwuetapowa.";
 "auth_username_password_invalid" = "Nazwa użytkownika lub hasło jest nieprawidłowe.";
 "auth_verification_code_invalid" = "Kod weryfikacyjny jest nieprawidłowy.";
-"auto_connect" = "Połączenie automatyczne";
 "auto_remove_in_n_days" = "Automatyczne usunięcie za %d dni";
 "auto_scrape" = "Automatycznie pobieraj metadane";
 "back" = "Wróć";

@@ -579,7 +579,6 @@
 "empty_directory" = "빈 디렉터리";
 "no_files_found" = "파일 없음";
 "advanced" = "고급";
-"auto_connect" = "자동 연결";
 "remember_device" = "기기 기억하기";
 "two_factor_auth" = "2단계 인증";
 "2fa_hint" = "2단계 인증이 켜져 있으면 연결 시 OTP 코드를 입력하라는 메시지가 표시됩니다";

@@ -281,7 +281,6 @@
 "empty_directory" = "空目錄";
 "no_files_found" = "找不到檔案";
 "advanced" = "進階";
-"auto_connect" = "自動連線";
 "remember_device" = "記住裝置";
 "two_factor_auth" = "兩步驟驗證";
 "2fa_hint" = "若已啟用兩步驟驗證，連線時會要求輸入 OTP 驗證碼";

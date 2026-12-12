@@ -579,7 +579,6 @@
 "empty_directory" = "Dossier vide";
 "no_files_found" = "Aucun fichier trouvé";
 "advanced" = "Avancé";
-"auto_connect" = "Connexion automatique";
 "remember_device" = "Mémoriser l'appareil";
 "two_factor_auth" = "Authentification à deux facteurs";
 "2fa_hint" = "Si l'authentification à deux facteurs est activée, un code OTP vous sera demandé lors de la connexion";

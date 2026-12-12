@@ -293,7 +293,6 @@
 "empty_directory" = "空目录";
 "no_files_found" = "未找到文件";
 "advanced" = "高级";
-"auto_connect" = "自动连接";
 "remember_device" = "记住设备";
 "two_factor_auth" = "两步验证";
 "2fa_hint" = "若已启用两步验证，连接时会要求输入 OTP 验证码";

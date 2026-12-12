@@ -940,7 +940,6 @@
 "auth_two_factor_required" = "दो-चरणीय सत्यापन आवश्यक है।";
 "auth_username_password_invalid" = "उपयोगकर्ता नाम या पासवर्ड गलत है।";
 "auth_verification_code_invalid" = "सत्यापन कोड अमान्य है।";
-"auto_connect" = "ऑटो कनेक्ट";
 "auto_remove_in_n_days" = "%d दिनों में स्वतः हटा दिया जाता है";
 "auto_scrape" = "मेटाडेटा अपने-आप खोजें";
 "back" = "वापस";

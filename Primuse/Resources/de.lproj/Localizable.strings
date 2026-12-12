@@ -579,7 +579,6 @@
 "empty_directory" = "Leeres Verzeichnis";
 "no_files_found" = "Keine Dateien gefunden";
 "advanced" = "Erweitert";
-"auto_connect" = "Automatisch verbinden";
 "remember_device" = "Gerät merken";
 "two_factor_auth" = "Zwei-Faktor-Authentifizierung";
 "2fa_hint" = "Wenn die Zwei-Faktor-Authentifizierung aktiviert ist, wirst du beim Verbinden nach einem OTP-Code gefragt.";

@@ -580,7 +580,6 @@
 "empty_directory" = "空のディレクトリ";
 "no_files_found" = "ファイルが見つかりません";
 "advanced" = "詳細";
-"auto_connect" = "自動接続";
 "remember_device" = "デバイスを記憶";
 "two_factor_auth" = "2 ファクタ認証";
 "2fa_hint" = "2 ファクタ認証が有効な場合、接続時に OTP コードの入力を求められます";
