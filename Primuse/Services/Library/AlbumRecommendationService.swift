@@ -395,18 +395,13 @@ extension AlbumRecommendationService {
 
     /// `trackOrder(for:in:)` on the catalog: each picked album's songs (the
     /// same album membership as `songs(forAlbum:)`), kept to playable music in
-    /// the visible library, in disc/track order.
+    /// the visible library, in disc/track order. An "album" bigger than the
+    /// materialization cap is left out; `songsInTrackOrder` looks it up when played.
     nonisolated private static func trackOrder(
         for picks: [AlbumRecommendation],
         in catalog: LibraryCatalog
     ) throws -> [String: [String]] {
-        var order: [String: [String]] = [:]
-        for albumID in Set(picks.map(\.albumID)) {
-            let ids = try catalog.songs(rowids: catalog.albumSongRowList(albumID: albumID).rowids).map(\.id)
-            let music = try catalog.songs(ids: ids, scope: .visibleMusic).filter { $0.isPlayable && $0.albumID == albumID }
-            if !music.isEmpty { order[albumID] = AlbumTrackOrder.sorted(music).map(\.id) }
-        }
-        return order
+        try catalog.playableAlbumTrackOrder(albumIDs: Set(picks.map(\.albumID)))
     }
 
     /// Album songs in disc/track order, for the few albums picked.
