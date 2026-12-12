@@ -120,11 +120,16 @@ extension SmartPlaylistEngine {
                 unresolvedIndices.append(idx)
             }
         }
-        if !unresolvedIndices.isEmpty,
+        let unresolved = unresolvedIndices.map { identities[$0] }
+        let memoKey = AIIdentityResolutionMemo.Key(unresolved: unresolved, library: library)
+        if !unresolvedIndices.isEmpty, let found = AIIdentityResolutionMemo.found(for: memoKey, in: library) {
+            for (offset, songID) in found {
+                if let song = library.unobservedVisibleSong(id: songID) { byIndex[unresolvedIndices[offset]] = song }
+            }
+        } else if !unresolvedIndices.isEmpty,
            let catalog = library.authoritativeCatalogLookup?.catalog
                ?? library.lookupOutsideTheModel?.catalog
                ?? library.catalogHost?.mirror.caughtUpCatalog {
-            let unresolved = unresolvedIndices.map { identities[$0] }
             let wantedPaths = Set(unresolved.map(\.filePath).filter { !$0.isEmpty })
             let wantedTitles = Set(unresolved.map(\.title).filter { !$0.isEmpty })
             var pathCandidates: [String: [Song]] = [:]
@@ -162,6 +167,8 @@ extension SmartPlaylistEngine {
                     byIndex[idx] = hit
                 }
             }
+            AIIdentityResolutionMemo.store(memoKey, in: library, found: Dictionary(uniqueKeysWithValues: unresolvedIndices.enumerated()
+                .compactMap { offset, idx in byIndex[idx].map { (offset, $0.id) } }))
         }
         var seen = Set<String>()
         return identities.indices.compactMap { idx in
@@ -254,5 +261,42 @@ extension SmartPlaylistEngine {
             return []
         }
         return finalized(ids: result.ids, smart: smart)
+    }
+}
+
+/// AI 歌单里按 id 对不上的那几首(重扫后 id 变了),按路径、标题在整个可见曲库里逐首解码找过一遍的结果。
+/// 电视歌单页每听一首歌后都会重建智能歌单、再问一遍:同一个曲库、目录和歌曲都没变时直接用上次找到的 id,不再整库扫。
+@MainActor
+private enum AIIdentityResolutionMemo {
+    struct Key: Hashable {
+        let unresolved: [SongIdentity]
+        let catalogHost: ObjectIdentifier?
+        let libraryGeneration: UInt64
+
+        @MainActor init(unresolved: [SongIdentity], library: MusicLibrary) {
+            self.unresolved = unresolved
+            catalogHost = library.catalogHost.map(ObjectIdentifier.init)
+            libraryGeneration = library.songMutationGeneration
+                &+ UInt64(bitPattern: library.catalogHost?.revisions.catalogRevision ?? 0)
+        }
+    }
+
+    /// 一个 AI 歌单一份;AI 歌单不会很多,存满了整个清掉重来。
+    private static let capacity = 16
+    /// 存的是哪个曲库的:换了曲库(测试里每次新建一个)或者原来那个已经释放,整个作废。
+    private static weak var owner: MusicLibrary?
+    /// 对不上 id 的第几首 → 找到的歌曲 id。
+    private static var entries: [Key: [Int: String]] = [:]
+
+    static func found(for key: Key, in library: MusicLibrary) -> [Int: String]? {
+        owner === library ? entries[key] : nil
+    }
+
+    static func store(_ key: Key, in library: MusicLibrary, found: [Int: String]) {
+        if owner !== library || entries.count >= capacity {
+            entries.removeAll()
+            owner = library
+        }
+        entries[key] = found
     }
 }
