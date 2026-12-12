@@ -143,7 +143,7 @@ Primuse/Views/Sources/CloudDriveConnectionView.swift	1187
 Primuse/Views/Sources/ConnectionFlowView.swift	1756
 Primuse/Views/Sources/SourceFilesView.swift	1320
 Primuse/Views/Sources/SourceMetadataStatusView.swift	1568
-Primuse/Views/Sources/SourceTypeSelectionView.swift	1546
+Primuse/Views/Sources/SourceTypeSelectionView.swift	1470
 Primuse/Views/Sources/SourcesView.swift	2955
 Primuse/Views/Sources/WiFiTransferSendView.swift	1024
 PrimuseKit/Sources/PrimuseKit/AI/AIIntelligenceModels.swift	1789
