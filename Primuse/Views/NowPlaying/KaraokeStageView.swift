@@ -2006,7 +2006,7 @@ enum KaraokeSingAlongText {
         }
     }
 
-    private static func message(_ reason: KaraokeSingAlongAvailability) -> String? {
+    static func message(_ reason: KaraokeSingAlongAvailability) -> String? {
         switch reason {
         case .appleMusic: String(localized: "karaoke_unavailable_apple_music")
         case .casting: String(localized: "karaoke_unavailable_casting")
@@ -2044,50 +2044,7 @@ struct KaraokeSingAlongMenu: View {
         if !player.isLiveRadio, !player.currentItemIsAmbient {
             let phase = singAlong.menuPhase
             Menu {
-                Toggle(isOn: Binding(
-                    get: { singAlong.isEnabled },
-                    set: { singAlong.setEnabled($0) }
-                )) {
-                    Label(String(localized: "sing_along_title"), systemImage: KaraokeSingAlongText.symbol)
-                }
-                Picker(selection: Binding(
-                    get: { singAlong.level },
-                    set: { level in
-                        singAlong.setLevel(level)
-                        singAlong.setEnabled(true)
-                    }
-                )) {
-                    ForEach(KaraokeSingAlongLevel.allCases, id: \.self) { level in
-                        Text(verbatim: KaraokeSingAlongText.levelTitle(level)).tag(level)
-                    }
-                } label: {
-                    Text("sing_along_level_title")
-                }
-                .pickerStyle(.inline)
-                let notes = KaraokeSingAlongText.notes(singAlong)
-                let offersEffectsOutput = KaraokeSingAlongText.offersEffectsOutput(phase)
-                let canRetry = KaraokeSingAlongText.canRetry(phase)
-                if !notes.isEmpty || offersEffectsOutput || canRetry {
-                    Section {
-                        ForEach(notes, id: \.self) { note in
-                            Text(verbatim: note)
-                        }
-                        if offersEffectsOutput {
-                            Button {
-                                player.playbackSettings.outputMode = .effects
-                            } label: {
-                                Label(String(localized: "karaoke_use_effects_output"), systemImage: "slider.horizontal.3")
-                            }
-                        }
-                        if canRetry {
-                            Button {
-                                singAlong.retry()
-                            } label: {
-                                Label(String(localized: "karaoke_ai_retry"), systemImage: "arrow.clockwise")
-                            }
-                        }
-                    }
-                }
+                KaraokeSingAlongMenuItems()
             } label: {
                 Label {
                     Text("sing_along_title")

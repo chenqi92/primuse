@@ -563,6 +563,31 @@ import Testing
         #expect(Layout.decode(hiddenMenu.encoded()) == hiddenMenu)
     }
 
+    /// 伴唱键(#595):摆在页面上、看得见时「更多」里不再重复那个子菜单;没摆出来时菜单里照旧有。
+    @Test func singAlongCanBePlacedAndSuppressesDuplicateMenuItem() {
+        #expect(NowPlayingControlAction.singAlong.rawValue == "singAlong")
+        #expect(NowPlayingControlAction.singAlong.duplicatesMenuItem)
+        #expect(NowPlayingControlAction.singAlong.fitsTransportEdge)
+        #expect(NowPlayingEffectPlayerControls.allows(.singAlong))
+        #expect(!Layout.default.placedActions.contains(.singAlong))
+        #expect(!Layout.default.menuSuppressed(on: .portrait).contains(.singAlong))
+
+        let positions: [NowPlayingControlPosition] = [.slot(.header), .slot(.trailingEdge), .bar(3)]
+        for position in positions {
+            let placed = Layout.default.placing(.singAlong, at: position)
+            #expect(placed.action(at: position) == .singAlong)
+            #expect(placed.menuSuppressed(on: .portrait).contains(.singAlong))
+            #expect(Layout.decode(placed.encoded()) == placed)
+        }
+        // 摆到歌名旁顶掉了心形,心形补进「更多」;伴唱自己不用补,菜单里本来就有它的子菜单。
+        let header = Layout.default.placing(.singAlong, at: .slot(.header))
+        #expect(header.menuFallback(on: .portrait) == [.like])
+
+        let hiddenMenu = Layout.default.settingMenuItem(.singAlong, visible: false)
+        #expect(!hiddenMenu.showsMenuItem(.singAlong))
+        #expect(Layout.decode(hiddenMenu.encoded()) == hiddenMenu)
+    }
+
     @Test func savedTransitionMenuItemCanBeHiddenAndRoundTrips() {
         #expect(NowPlayingMenuItem.savedTransition.rawValue == "savedTransition")
         #expect(Layout.default.showsMenuItem(.savedTransition))

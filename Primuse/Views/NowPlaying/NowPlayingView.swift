@@ -10581,7 +10581,7 @@ struct NowPlayingView: View {
         let removalSong = librarySong ?? player.currentSong
         let isSegment = removalSong.map(SourceFileDeletionPolicy.isFileSegment) == true
         let snapshot = NowPlayingMoreMenuSnapshot(
-            hiddenMenuItems: menuHidden,
+            hiddenMenuItems: menuSuppressed.contains(.singAlong) ? menuHidden.union([NowPlayingMenuItem.singAlong]) : menuHidden,
             songID: player.currentSong?.id,
             isSpokenWord: isSpokenWord,
             isPodcastEpisode: isPodcastEpisode,
@@ -12098,6 +12098,8 @@ struct NowPlayingView: View {
                 libraryActions: libraryActions, style: style, likedTint: likedHeartTint,
                 onDislikeUnavailable: { controlNotice = unavailableNotice(for: .dislike) }
             ) { controlLabel(controlFace(.likeDislike), style: style) })
+        } else if action == .singAlong {
+            return AnyView(NowPlayingSingAlongControl(style: style) { controlLabel($0, style: style) })
         } else if action == .abRepeat {
             return AnyView(abRepeatControl(style: style))
         } else if action == .playbackSpeed, unavailableNotice(for: .playbackSpeed) == nil {
@@ -12636,12 +12638,9 @@ struct NowPlayingView: View {
             )
         case .karaoke:
             return NowPlayingControlFace(symbol: "music.mic", label: String(localized: "karaoke_title"), requiresSong: true)
+        case .singAlong: return .singAlong(isEnabled: KaraokeSingAlong.shared.isEnabled)
         case .fullScreen:
-            return NowPlayingControlFace(
-                symbol: "viewfinder.rectangular",
-                label: String(localized: "full_screen_player"),
-                requiresSong: true
-            )
+            return NowPlayingControlFace(symbol: "viewfinder.rectangular", label: String(localized: "full_screen_player"), requiresSong: true)
         case .addToPlaylist:
             return NowPlayingControlFace(
                 symbol: "text.badge.plus",
@@ -12794,7 +12793,7 @@ struct NowPlayingView: View {
         case .orientation: togglePlayerOrientation()
         case .comments: openComments()
         case .songRadio: startSongRadioForCurrentSong()
-        case .airPlay, .playbackSpeed: break
+        case .airPlay, .playbackSpeed, .singAlong: break
         }
     }
 

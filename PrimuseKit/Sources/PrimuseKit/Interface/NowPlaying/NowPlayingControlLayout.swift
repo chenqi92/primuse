@@ -36,6 +36,8 @@ public enum NowPlayingControlAction: String, CaseIterable, Codable, Hashable, Id
     case comments
     /// 启动歌曲电台:基于当前歌曲生成相似队列并无缝替换后续播放列表。
     case songRadio
+    /// 「伴唱」(#377):点一下开关伴唱,长按选原唱留多少(#595)。
+    case singAlong
 
     public var id: String { rawValue }
 
@@ -61,7 +63,7 @@ public enum NowPlayingControlAction: String, CaseIterable, Codable, Hashable, Id
     public var duplicatesMenuItem: Bool {
         switch self {
         case .dislike, .sleepTimer, .equalizer, .playbackSpeed, .karaoke,
-             .fullScreen, .addToPlaylist, .share, .cast, .comments, .songRadio:
+             .fullScreen, .addToPlaylist, .share, .cast, .comments, .songRadio, .singAlong:
             true
         // 合成的那一颗不顶替「更多」里的「不喜欢」:那一项标完会切到下一首,这一颗不切。
         case .like, .likeDislike, .lyrics, .airPlay, .queue, .shuffle, .repeatMode, .playMode, .abRepeat, .queueBookmark,

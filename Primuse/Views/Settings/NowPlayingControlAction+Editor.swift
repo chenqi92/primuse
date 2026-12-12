@@ -30,6 +30,7 @@ extension NowPlayingControlAction {
         case .orientation: "rectangle.landscape.rotate"
         case .comments: "bubble.left.and.text.bubble.right"
         case .songRadio: "dot.radiowaves.left.and.right"
+        case .singAlong: KaraokeSingAlongText.symbol
         }
     }
 
@@ -57,6 +58,7 @@ extension NowPlayingControlAction {
         case .orientation: "player_controls_action_orientation"
         case .comments: "comments_view_action"
         case .songRadio: "start_song_radio"
+        case .singAlong: "sing_along_title"
         }
     }
 }
