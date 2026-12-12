@@ -148,6 +148,9 @@ final class AppleMusicService {
     /// AudioPlayerService.play(song:). Await the shared ownership handoff so a
     /// remote renderer is stopped before MusicKit starts local audio.
     @ObservationIgnored var preparePlaybackHandoff: (@MainActor (UUID) async -> Bool)?
+    /// MusicKit lost this request's queue: AudioPlayerService starts the song again from its own queue at the position.
+    @ObservationIgnored var onQueueRebuildNeeded: ((UUID, TimeInterval) -> Void)?
+    @ObservationIgnored var queueRebuildPolicy = AppleMusicQueueRebuildPolicy()
     @ObservationIgnored private var hasObservedActivePlayback = false
     @ObservationIgnored private var wasPausedByUser = false
     @ObservationIgnored private var playbackCommandGeneration: UInt64 = 0
@@ -427,26 +430,6 @@ extension AppleMusicService {
         }
     }
 
-    private enum QueueStartFailure: Error {
-        case preparing(any Error)
-        case playing(any Error)
-
-        var underlyingError: any Error {
-            switch self {
-            case .preparing(let error), .playing(let error): error
-            }
-        }
-
-        var failedWhilePlaying: Bool {
-            if case .playing = self { return true }
-            return false
-        }
-
-        var stage: String {
-            failedWhilePlaying ? "play" : "prepare"
-        }
-    }
-
     private func startPreparedQueue(
         songs: [MusicKit.Song],
         startingAt starting: MusicKit.Song,
@@ -604,46 +587,6 @@ extension AppleMusicService {
                 throw retryFailure
             }
         }
-    }
-
-    private func userFacingPlaybackFailure(
-        _ error: any Error,
-        catalogPlaybackWasVerified: Bool = false
-    ) -> (message: String, stopsSource: Bool) {
-        let underlying: any Error
-        if let failure = error as? QueueStartFailure {
-            underlying = failure.underlyingError
-        } else {
-            underlying = error
-        }
-        let tokenError = underlying as? MusicTokenRequestError
-        let failure = AppleMusicPlaybackFailurePolicy.classify(
-            underlying,
-            catalogPlaybackWasVerified: catalogPlaybackWasVerified,
-            authenticationRequired: tokenError == .userNotSignedIn || tokenError == .userTokenRevoked
-        )
-        let message: String
-        switch failure {
-        case .authenticationRequired:
-            message = String(localized: "playback_error_apple_music_authentication")
-        case .systemPlayerFailedAfterAccessCheck:
-            message = String(localized: "playback_error_apple_music_start_after_access_check")
-        case .systemPlayerFailed:
-            message = String(localized: "playback_error_apple_music_generic")
-        case .other:
-            message = underlying.localizedDescription
-        }
-        return (message, failure.stopsSource)
-    }
-
-    private func logQueueStartFailure(_ error: any Error, context: String) {
-        let failure = error as? QueueStartFailure
-        let underlying = failure?.underlyingError ?? error
-        let nsError = underlying as NSError
-        plog(
-            "⚠️Apple Music \(context) failed at \(failure?.stage ?? "unknown") "
-                + "(domain=\(nsError.domain), code=\(nsError.code)): \(nsError.localizedDescription)"
-        )
     }
 
      /// 把整段 queue 推给 ApplicationMusicPlayer ── 让用户点资料库里某首歌时
@@ -1012,11 +955,17 @@ extension AppleMusicService {
             observePlaybackStatusIfNeeded(requestID: requestID)
             return true
         }
+        let resumeEntryID = ApplicationMusicPlayer.shared.queue.currentEntry?.id
+        if !queueRebuildPolicy.resumesInPlace(requestID: requestID, hasCurrentEntry: resumeEntryID != nil),
+           let onQueueRebuildNeeded {
+            plog("Apple Music has no queue to resume; rebuilding at \(String(format: "%.1f", currentPlaybackTime))s")
+            onQueueRebuildNeeded(requestID, currentPlaybackTime)
+            return true
+        }
         wasPausedByUser = false
         isPlaybackInterrupted = false
         lastPlaybackError = nil
         observePlaybackStatusIfNeeded(requestID: requestID)
-        let resumeEntryID = ApplicationMusicPlayer.shared.queue.currentEntry?.id
         let resumeTime = ApplicationMusicPlayer.shared.playbackTime
         Task { @MainActor [weak self] in
             guard let self,
@@ -1058,7 +1007,9 @@ extension AppleMusicService {
                     return
                 }
                 self.logQueueStartFailure(error, context: "resume")
-                self.lastPlaybackError = self.userFacingPlaybackFailure(error).message
+                if !self.handleLostQueue(error, requestID: requestID, position: resumeTime, trigger: .resume) {
+                    self.lastPlaybackError = self.userFacingPlaybackFailure(error).message
+                }
             }
             guard self.isPlaybackRequestActive(requestID),
                   self.playbackCommandGeneration == commandGeneration,
@@ -1592,14 +1543,11 @@ extension AppleMusicService {
          let entries = songs.map { MusicKit.MusicPlayer.Queue.Entry($0) }
          setManagedQueueProjection(songs: songs, entryIDs: entryIDs, entries: entries)
          let installationID = installedManagedQueue.begin()
-         #if DEBUG && os(iOS)
-         if PlayerUIUpdateDiagnostics.isEnabled {
-             plog("UIProbe managedQueue replace count=\(entryIDs.count)")
-         }
-         #endif
+         plog("Apple Music managed queue replace count=\(entryIDs.count) native=\(nativeEntryIDs.count) playing=\(wasPlaying)")
          ApplicationMusicPlayer.shared.queue = ApplicationMusicPlayer.Queue(
              entries, startingAt: entries[selectedIndex]
          )
+         var reachedPlay = false
          do {
              try await ApplicationMusicPlayer.shared.prepareToPlay()
              guard isPlaybackRequestActive(requestID), managedQueueUpdateID == updateID,
@@ -1618,6 +1566,7 @@ extension AppleMusicService {
              let shouldPlay = playbackCommandGeneration == commandGeneration
                  ? wasPlaying : !wasPausedByUser && !isPlaybackInterrupted
              if shouldPlay {
+                 reachedPlay = true
                  try await ApplicationMusicPlayer.shared.play()
                  guard isPlaybackRequestActive(requestID), managedQueueUpdateID == updateID,
                        !Task.isCancelled else { return }
@@ -1631,10 +1580,17 @@ extension AppleMusicService {
              // still updates this value and takes precedence over the snapshot.
              ApplicationMusicPlayer.shared.playbackTime = currentPlaybackTime
              rememberInstalledManagedQueue(attemptID: installationID)
+             queueRebuildPolicy.recordInstalled(requestID: requestID)
          } catch {
              guard isPlaybackRequestActive(requestID), managedQueueUpdateID == updateID,
                    !Task.isCancelled else { return }
-             logQueueStartFailure(error, context: "queue edit")
+             let failure: QueueStartFailure = reachedPlay ? .playing(error) : .preparing(error)
+             logQueueStartFailure(failure, context: "queue edit")
+             // The replaced queue is gone either way; MusicKit keeps failing until one is installed again.
+             let shouldPlay = playbackCommandGeneration == commandGeneration
+                 ? wasPlaying : !wasPausedByUser && !isPlaybackInterrupted
+             handleLostQueue(failure, requestID: requestID, position: currentPlaybackTime,
+                             trigger: .queueEdit(wasPlaying: shouldPlay))
          }
      }
 

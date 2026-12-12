@@ -9354,17 +9354,8 @@ extension AudioPlayerService {
                 _ = appleMusic.resumeAppleMusic()
             } else {
                 // A restored item or a failed/pending request has no resumable
-                // MusicKit generation. Recreate playback first, then apply the
-                // saved position when the mirror reports that it started.
-                pendingAppleMusicRestoredPosition = (song.id, currentTime)
-                let resumeGeneration = playbackAdvancePolicy.generation
-                Task { @MainActor [weak self] in
-                    guard let self,
-                          self.playbackAdvancePolicy.generation == resumeGeneration,
-                          self.interruptionResumePolicy.playbackIsIntended,
-                          self.currentSong?.id == song.id else { return }
-                    await self.play(song: song, caller: "RestoredAppleMusic")
-                }
+                // MusicKit generation.
+                restartAppleMusicPlayback(of: song, at: currentTime, caller: "RestoredAppleMusic")
             }
             return
         }

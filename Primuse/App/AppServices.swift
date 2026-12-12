@@ -1849,9 +1849,8 @@ final class AppServices {
         player.appleMusicPlaybackRestrictionProvider = { [weak amLibrary] song in
             amLibrary?.activePlaybackRestriction(for: song)
         }
-        amService.onPlaybackEnded = { [weak player] requestID in
-            player?.handleAppleMusicPlaybackEnded(requestID: requestID)
-        }
+        amService.onPlaybackEnded = { [weak player] in player?.handleAppleMusicPlaybackEnded(requestID: $0) }
+        amService.onQueueRebuildNeeded = { [weak player] in player?.rebuildLostAppleMusicQueue(requestID: $0, position: $1) }
         amService.preparePlaybackHandoff = { [weak player] requestID in
             guard let player else { return false }
             return await player.prepareAppleMusicPlaybackHandoff(requestID: requestID)
