@@ -75,6 +75,7 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
         let store = self.store
         ScreenIdleHoldController.shared.start { store.isPlaying }
         startMemoryPressureMonitoring()
+        TVPlaylistVisibilityWarmer.shared.start(store: store)
         radioCatalogObserver = NotificationCenter.default.addObserver(
             forName: .primuseTVSiriRadioCatalogDidChange,
             object: nil,
