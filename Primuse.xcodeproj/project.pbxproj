@@ -1448,6 +1448,7 @@
 		505621F206652967B49C9A1B /* AppleMusicLocalFileReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C82A71C603F4383D65481F69 /* AppleMusicLocalFileReader.swift */; };
 		5059BBCF57B472D7E8BFE619 /* MediaDetailActionBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3305EA479E0347F99584ABAE /* MediaDetailActionBar.swift */; };
 		505E39A67C3B9132DD69552D /* AudioPlayerService+SmartSpeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04002C8BB4785770E0222559 /* AudioPlayerService+SmartSpeed.swift */; };
+		5073EF1F4B357703952D3FE6 /* TVSiriVocabularyRefresher.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAC244C42869016181AE48A5 /* TVSiriVocabularyRefresher.swift */; };
 		5074BF73A0DAF83151196E94 /* AudioPlayerService+QueueIDs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B4920CB6F2EC551D7E5E78A /* AudioPlayerService+QueueIDs.swift */; };
 		507AA6C3F829E444FD797DCD /* FFmpegAudioDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = E083139645350B81D8E8C645 /* FFmpegAudioDecoder.swift */; };
 		5087F05D0D7C94B494DD6775 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF83CE305219EDE25101007A /* SearchView.swift */; };
@@ -7646,6 +7647,7 @@
 		DA1C8E90C0637A0549EC5603 /* DeviceTransferCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceTransferCatalogTests.swift; sourceTree = "<group>"; };
 		DA2344D72579219B5A8DDEF4 /* PlayerBackdropSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerBackdropSettingsViews.swift; sourceTree = "<group>"; };
 		DA96FA47000186D50885B6C6 /* MacHomeDashboardCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeDashboardCatalogTests.swift; sourceTree = "<group>"; };
+		DAC244C42869016181AE48A5 /* TVSiriVocabularyRefresher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSiriVocabularyRefresher.swift; sourceTree = "<group>"; };
 		DACADA741E90A21335AE63D1 /* SpokenWordShelfStartupSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenWordShelfStartupSnapshot.swift; sourceTree = "<group>"; };
 		DAD23F4BFCB3C04845EAD939 /* pl */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = pl; path = pl.lproj/Localizable.strings; sourceTree = "<group>"; };
 		DB14DE8A67533EDCDC866501 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -10407,6 +10409,7 @@
 				91B97BC19912BE8CA2F38D7A /* TVPlayerBackdropResolver.swift */,
 				C53D95B464F9DAE95E595DC2 /* TVPlayMediaIntentHandler.swift */,
 				DE15AA278EAE0987E19CC314 /* TVServerSearchCatalog.swift */,
+				DAC244C42869016181AE48A5 /* TVSiriVocabularyRefresher.swift */,
 				139EF58C77552DC03F51190D /* TVSourceAssetReader.swift */,
 				FC760A27FC544A0A10359129 /* TVSourceErrorText.swift */,
 			);
@@ -16106,6 +16109,7 @@
 				3B034BB485AC24583FFA1AC5 /* TVSettingsView.swift in Sources */,
 				F220D1B3A6EDC3F714DFDA1B /* TVSidebarNavigationSupport.swift in Sources */,
 				9924EF159834873CB9BD56F9 /* TVSidebarShell.swift in Sources */,
+				5073EF1F4B357703952D3FE6 /* TVSiriVocabularyRefresher.swift in Sources */,
 				3BFDAEAE63C5AFF4B2B12421 /* TVSongCommentTicker.swift in Sources */,
 				78B853AC95FDB4EF6E872C15 /* TVSongCommentsMarquee.swift in Sources */,
 				2C3A3FDB9D281A9306D9B029 /* TVSongCommentsView.swift in Sources */,

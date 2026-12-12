@@ -40,6 +40,7 @@ enum TVSiriAuthorizationRuntime {
 
 final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSearchForMediaIntentHandling, @unchecked Sendable {
     private let store: TVStore
+    private let vocabularyRefresher = TVSiriVocabularyRefresher()
 
     @MainActor
     init(store: TVStore) {
@@ -420,22 +421,10 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
         }
     }
 
-    /// Each call replaces the whole set for a vocabulary type, so podcast
-    /// shows and stations, which share `.mediaShowTitle`, go in together.
+    /// 电台、播客节目与书名交给 Siri:在主线程外读目录,没变不重登(见 `TVSiriVocabularyRefresher`)。
     @MainActor
     func refreshRadioVocabulary() {
-        guard TVSiriAuthorizationRuntime.isAuthorized else { return }
-        let stations = SiriRadioStationCatalog.appShortcutStations(
-            from: store.radioStations,
-            enabledSourceIDs: Set(store.sourcesStore.sources.lazy.filter(\.isEnabled).map(\.id))
-        ).map(\.name)
-        let shows = podcastShows(limit: 50).map(\.title)
-        let vocabulary = INVocabulary.shared()
-        vocabulary.setVocabularyStrings(NSOrderedSet(array: shows + stations), of: .mediaShowTitle)
-        vocabulary.setVocabularyStrings(
-            NSOrderedSet(array: spokenWordBooks().prefix(50).map(\.title)),
-            of: .mediaAudiobookTitle
-        )
+        vocabularyRefresher.refresh(store: store)
     }
 
     @MainActor
