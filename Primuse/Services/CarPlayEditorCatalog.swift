@@ -345,7 +345,8 @@ extension CarPlayEditorCatalog {
         result.memberships = input.memberships
         result.artists = input.artists.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         result.artistSongs = Dictionary(grouping: input.songs, by: { $0.artistID ?? "" }).mapValues { $0.map(\.id) }
-        let songs = input.songs.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        // 歌按资料库歌曲页「按标题」的先后(读音键、标题字节,同名按 id;目录那一份是 `songKeysByTitle`)。
+        let songs = SongListSnapshot.sortedSongs(input.songs, order: .title)
         result.entries[.song] = songs.map {
             CarPlayHomeItem(id: $0.id, title: $0.title, subtitle: $0.displayArtistName(configuration: input.artistNames), artwork: .songReference(id: $0.id, coverRef: $0.coverArtFileName), target: .song($0.id, queue: [$0.id]))
         }
@@ -405,8 +406,10 @@ extension CarPlayEditorCatalog {
         result.entries[.radio] = input.stations
         for (kind, values) in result.entries {
             result.lookup[kind] = Dictionary(values.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            result.searchItems[kind] = values.map { CarPlayLayoutItem(id: $0.id, kind: kind, targetID: $0.id, title: $0.title) }
-                .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            let items = values.map { CarPlayLayoutItem(id: $0.id, kind: kind, targetID: $0.id, title: $0.title) }
+            // 歌已经是「按标题」的先后(`entries[.song]`),不再按 `localizedStandardCompare` 重排。
+            result.searchItems[kind] = kind == .song
+                ? items : items.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         }
         if let recommendation = input.recommendation {
             let local = MusicDiscoveryEngine.dailyRecommendations(from: recommendation.makeInput(), limit: 12,

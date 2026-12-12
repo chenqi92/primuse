@@ -57,7 +57,7 @@ struct LibraryCatalogCollationChangeTests {
             artists: Array(try catalog.artistKeys().keys),
             albumsByTitle: Array(try catalog.albumKeysByStandardTitle().keys),
             artistsByName: Array(try catalog.artistKeysByStandardName().keys),
-            songsByTitle: Array(try catalog.songKeysByStandardTitle().keys)
+            songsByTitle: Array(try catalog.songKeysByTitle().keys)
         )
     }
 

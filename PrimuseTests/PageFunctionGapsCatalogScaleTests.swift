@@ -4,7 +4,7 @@ import XCTest
 @testable import Primuse
 
 /// U11:歌曲模型不在内存里时要走整张表的那几条目录查询 —— 音乐源卡片「全部下载」的按钮与要下的歌(计划、按页物化)、
-/// CarPlay 编辑器「添加内容」的整份候选(按 `localizedStandardCompare` 排、按标题查找)与预览的前 60 项、收藏编辑页的候选 ——
+/// CarPlay 编辑器「添加内容」的整份候选(歌按资料库「按标题」的先后、按标题查找)与预览的前 60 项、收藏编辑页的候选 ——
 /// 在规模夹具上的耗时与内存。量法同 U10 的 `ReleaseDateCatalogScaleTests`(RC-b 的 `ReleaseCategoryBackfillProbe`):
 /// 只开规模夹具旁边那份目录的副本,不装曲库,一条一条量;没有夹具时跳过。
 final class PageFunctionGapsCatalogScaleTests: XCTestCase {
@@ -67,14 +67,14 @@ final class PageFunctionGapsCatalogScaleTests: XCTestCase {
                 return count
             }
         }
-        // CarPlay 编辑器:整份候选(没有索引,逐对比较)、预览的前 60 项、按标题查找。
+        // CarPlay 编辑器:整份候选(资料库「按标题」的先后,按二进制键排)、预览的前 60 项、按标题查找。
         var songKeys = ContiguousArray<Int32>()
-        try measure("songKeysByStandardTitle (picker songs, whole list)") {
-            songKeys = try catalog.songKeysByStandardTitle().keys
+        try measure("songKeysByTitle (picker songs, whole list)") {
+            songKeys = try catalog.songKeysByTitle().keys
             return songKeys.count
         }
-        try measure("songKeysByStandardTitle(limit: 60) (preview Songs tab)") {
-            try catalog.songKeysByStandardTitle(limit: 60).keys.count
+        try measure("songKeysByTitle(limit: 60) (preview Songs tab)") {
+            try catalog.songKeysByTitle(limit: 60).keys.count
         }
         for query in ["a", "zzz-nothing"] {
             try measure("picker song find \"\(query)\" (titles read in chunks)") {

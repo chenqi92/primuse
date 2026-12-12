@@ -26,7 +26,7 @@ final class CarPlayPickerSongOrderTests: XCTestCase {
 
         let order = CarPlayPickerSongOrder()
         let first = try order.songKeys(in: catalog)
-        XCTAssertEqual(first, try catalog.songKeysByStandardTitle(), "the same order the picker sorted before")
+        XCTAssertEqual(first, try catalog.songKeysByTitle(), "the same order the picker sorts without the memo")
         XCTAssertEqual(try order.songKeys(in: catalog), first)
         XCTAssertEqual(order.sorts, 1, "the catalog did not change: no second sort")
 
@@ -41,13 +41,13 @@ final class CarPlayPickerSongOrderTests: XCTestCase {
         _ = try catalog.apply(upserts: [Song(id: "order-new", title: "Aardvark", fileFormat: .flac,
                                              filePath: "/Music/new.flac", sourceID: "a")])
         let afterAdd = try order.songKeys(in: catalog)
-        XCTAssertEqual(afterAdd, try catalog.songKeysByStandardTitle())
+        XCTAssertEqual(afterAdd, try catalog.songKeysByTitle())
         XCTAssertEqual(afterAdd.count, first.count + 1)
         XCTAssertEqual(order.sorts, 2, "a changed catalog sorts again")
 
         try catalog.setSourceEnabled(false, sourceID: "b")
         let afterDisable = try order.songKeys(in: catalog)
-        XCTAssertEqual(afterDisable, try catalog.songKeysByStandardTitle(), "a disabled source drops out")
+        XCTAssertEqual(afterDisable, try catalog.songKeysByTitle(), "a disabled source drops out")
         XCTAssertLessThan(afterDisable.count, afterAdd.count)
         XCTAssertEqual(order.sorts, 3)
     }

@@ -6,9 +6,11 @@ import PrimuseKit
 // 手机上 CarPlay 编辑器(设置 → CarPlay)在歌曲模型不在内存里时的整库清单(U11)。模型在内存里时编辑器照旧读整库投影
 // (`CarPlayEditorCatalog.project`);不在时那份投影从曲库目录取,只有首页各块要的那一点(C2),整库的歌、专辑、艺人不在里面。
 // 这里补上编辑器要的那几样:「添加内容」的歌与专辑候选(分页、带查找),预览里各分页的前几项、艺人 / 歌单 / 专辑 / 文件夹那一页的歌、
-// 搜索结果。内容与先后与投影里的相同(同一个比较 `localizedStandardCompare`、同名保持原来的先后、同一套每一项的写法)。
+// 搜索结果。内容与先后与投影里的相同:歌按资料库歌曲页「按标题」的先后(`songKeysByTitle`,投影里是 `SongListSnapshotBuilder`
+// 的 `.title`),专辑、艺人按 `localizedStandardCompare`、同名保持原来的先后;每一项的写法也相同。
 
-/// 「添加内容」的歌或专辑候选:整份按标题排好的行号 / 键,查找时只读标题列筛(同 `localizedStandardContains`),
+/// 「添加内容」的歌或专辑候选:整份按标题排好的行号 / 键(歌是资料库「按标题」的先后,专辑按 `localizedStandardCompare`),
+/// 查找时只读标题列筛(同 `localizedStandardContains`),
 /// 候选项按页物化。同投影里的 `searchItems[.song]` / `searchItems[.album]` 再按查找词筛。
 struct CarPlayPickerCatalogQuery: LibraryListQuery {
     let kind: CarPlayLayoutItem.Kind
@@ -26,7 +28,7 @@ struct CarPlayPickerCatalogQuery: LibraryListQuery {
             let keys = query.isEmpty ? list.keys : try catalog.albumKeys(list.keys, whereTitle: matches)
             return LibraryListRows(ids: keys, sections: [], revision: list.revision)
         default:
-            let list = try songOrder?.songKeys(in: catalog) ?? catalog.songKeysByStandardTitle()
+            let list = try songOrder?.songKeys(in: catalog) ?? catalog.songKeysByTitle()
             let rowids = query.isEmpty ? list.keys : try catalog.songRowids(list.keys, whereTitle: matches)
             return LibraryListRows(ids: rowids, sections: [], revision: list.revision)
         }
@@ -53,8 +55,9 @@ struct CarPlayPickerCatalogQuery: LibraryListQuery {
 }
 
 /// 「添加内容」歌曲候选的整份标题顺序,按目录修订号记住(U12):打开、换查找词、目录静下来一秒后都要这一份,
-/// 整列标题按 `localizedStandardCompare` 排一遍在 50 万首上要几秒(U11 量过);目录没变(修订号相同)就用上一次排好的。
-/// 只留一份行号(4 字节一首),跟着选歌页走,页面关了就放掉。先后就是 `songKeysByStandardTitle` 排出来的那一份。
+/// 目录没变(修订号相同)就用上一次排好的。现在按存下来的二进制键排(资料库「按标题」的先后,10 万首几十毫秒),
+/// 以前按 `localizedStandardCompare` 整列排在 50 万首上要几秒。只留一份行号(4 字节一首),跟着选歌页走,
+/// 页面关了就放掉。先后就是 `songKeysByTitle` 排出来的那一份。
 final class CarPlayPickerSongOrder: @unchecked Sendable {
     private let lock = NSLock()
     private var memo: (catalog: ObjectIdentifier, list: LibraryCatalogKeyList)?
@@ -70,7 +73,7 @@ final class CarPlayPickerSongOrder: @unchecked Sendable {
         if let memo = lock.withLock({ memo }), memo.catalog == identity, memo.list.revision == revision {
             return memo.list
         }
-        let list = try catalog.songKeysByStandardTitle()
+        let list = try catalog.songKeysByTitle()
         lock.withLock {
             memo = (identity, list)
             sortCount += 1
@@ -214,7 +217,7 @@ extension CarPlayEditorPreviewLists {
         }
         switch request {
         case .songs:
-            return (songItems(try catalog.songs(rowids: catalog.songKeysByStandardTitle(limit: pageLimit).keys)), nil)
+            return (songItems(try catalog.songs(rowids: catalog.songKeysByTitle(limit: pageLimit).keys)), nil)
         case .albums:
             let keys = try catalog.albumKeysByStandardTitle(limit: pageLimit).keys
             return (.items(try catalog.albums(keys: keys, visibleCounts: true).map(CarPlayHomeCatalog.albumItem)), nil)
@@ -233,7 +236,7 @@ extension CarPlayEditorPreviewLists {
         case .folderSongs(let ids):
             return (songItems(try listedSongs(ids, limit: folderSongLimit)), nil)
         case .search(let query):
-            let keys = try sortedSongs ?? catalog.songKeysByStandardTitle().keys
+            let keys = try sortedSongs ?? catalog.songKeysByTitle().keys
             var found: [Song] = []
             var start = 0
             while start < keys.count, found.count < pageLimit {

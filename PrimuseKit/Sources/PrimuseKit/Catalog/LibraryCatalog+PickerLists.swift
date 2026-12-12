@@ -5,21 +5,13 @@ import GRDB
 /// 收藏编辑页的专辑与艺人候选。只出行号或键(4 字节一项),内容由调用方按页物化;先后与内存里那几份数组排出来的相同。
 /// 查找按标题分批筛,只读标题一列、不解码整首歌。
 extension LibraryCatalog {
-    /// 可见歌曲按标题(Foundation 的 `localizedStandardCompare`,GRDB 的同名排序规则)排,同名按库内顺序 ——
-    /// 同在 `visibleSongs`(库内顺序)上用这个比较稳定地排一遍。没有索引,排序时逐对比较(主线程外,整库一次)。
-    public func songKeysByStandardTitle(limit: Int? = nil) throws -> LibraryCatalogKeyList {
-        try reader.read { db in
-            let revision = try Self.revision(in: db)
-            let (scope, arguments) = try LibrarySongScope.visible.whereClause(in: db)
-            var keys = ContiguousArray<Int32>()
-            let cursor = try Int64.fetchCursor(db, sql: """
-                SELECT s.rowid FROM song s WHERE \(scope)
-                ORDER BY s.title COLLATE \(LibraryCatalogSchema.localizedStandardCollation), s.rowid
-                \(limit.map { "LIMIT \(max(0, $0))" } ?? "")
-                """, arguments: arguments)
-            while let rowid = try cursor.next() { keys.append(try Self.rowid32(rowid)) }
-            return LibraryCatalogKeyList(keys: keys, revision: revision)
-        }
+    /// 可见歌曲按资料库歌曲页「按标题」的先后:读音键、标题字节,同名按 id(就是 `songRowList(order: .title)`,
+    /// 内存里是 `SongListSnapshotBuilder` 的 `.title`)。按存下来的二进制键排,不逐对做本地化比较:10 万首几十毫秒
+    /// (以前按 `localizedStandardCompare` 整列排要 0.6 秒,50 万首几秒)。`limit` 给前几首,与整份的开头相同。
+    public func songKeysByTitle(limit: Int? = nil) throws -> LibraryCatalogKeyList {
+        let list = try songRowList(order: .title, scope: .visible)
+        guard let limit else { return LibraryCatalogKeyList(keys: list.rowids, revision: list.revision) }
+        return LibraryCatalogKeyList(keys: ContiguousArray(list.rowids.prefix(max(0, limit))), revision: list.revision)
     }
 
     /// 可见专辑按标题(`localizedStandardCompare`)排,同名保持专辑墙的先后(`albumKeys(visibleOnly: true)`:
