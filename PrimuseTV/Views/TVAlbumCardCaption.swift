@@ -22,8 +22,11 @@ enum TVAlbumCardCaptionStyle {
 
 /// 卡片的封面。`.onFocus` 时封面底部多一层浮字(`TVAlbumCardFocusCaption`):它一直在视图树里,
 /// 只按焦点改透明度,不占布局、不推开相邻的卡片;和封面一起被圆角裁、一起放大、随盒盖一起转。
-/// 封面确定没有图(只有音符占位)时浮字常显,一面墙的占位才分得出是哪张。
+/// 封面确定没有图、或者取了 `pendingCaptionDelay` 还没取到(只有音符占位)时浮字常显,一面墙的占位才分得出
+/// 是哪张;源连不上时每张都要等很久才算取失败,以前这段时间整面墙都是没字的音符。
 struct TVAlbumCardArtwork: View {
+    static let pendingCaptionDelay: Duration = .milliseconds(450)
+
     let album: TVAlbum
     let width: CGFloat
     let style: TVAlbumCardCaptionStyle
@@ -32,6 +35,8 @@ struct TVAlbumCardArtwork: View {
     let subtitle: String
     /// 封面取到了没有;nil 是还在取。
     @State private var hasArtwork: Bool?
+    /// 还在取的封面已经等过 `pendingCaptionDelay`:快速滑过时有图的卡片不会先闪一下字。
+    @State private var pendingLongEnough = false
 
     var body: some View {
         if style == .onFocus {
@@ -41,8 +46,13 @@ struct TVAlbumCardArtwork: View {
             .overlay {
                 TVAlbumCardFocusCaption(
                     title: title, subtitle: subtitle, size: width,
-                    isVisible: focused || hasArtwork == false
+                    isVisible: focused || hasArtwork == false || (hasArtwork == nil && pendingLongEnough)
                 )
+            }
+            .task(id: album.id) {
+                pendingLongEnough = false
+                try? await Task.sleep(for: Self.pendingCaptionDelay)
+                if !Task.isCancelled { pendingLongEnough = true }
             }
         } else {
             TVArtworkView(album: album, size: width)
