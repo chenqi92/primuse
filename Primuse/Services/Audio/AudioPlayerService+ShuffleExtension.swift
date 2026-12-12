@@ -243,7 +243,8 @@ extension AudioPlayerService {
     }
 
     /// 各入口「随机播放」先自己排好整张列表再交给 `play(queue:)`, 第一首就是排在最前的那首;
-    /// 完全随机(`.uniform`)保持纯均匀 `shuffled()`, 加权偏好档位叠加防扎堆与顺滑过渡重排(仅重排有界窗口), 连着放的歌(#335)保持整块。
+    /// 完全随机(`.uniform`)保持纯均匀 `shuffled()`, 加权偏好档位叠加防扎堆与顺滑过渡重排(仅重排有界窗口), 连着放的歌(#335)保持整块;
+    /// 存下的过渡(#519)哪一档都接。
     func shufflePlayOrder(_ songs: [Song]) -> [Song] {
         let graph = shuffleLinkGraph()
         let weighting = shuffleWeighting()
@@ -278,12 +279,13 @@ extension AudioPlayerService {
         } else {
             ordered = songs
         }
-        guard playbackSettings.shufflePreference != .uniform else { return ordered }
+        guard playbackSettings.shufflePreference != .uniform else { return chainingSavedTransitions(ordered) }
         return chainingSavedTransitions(smartShuffleArrange(ordered, linkGraph: graph))
     }
 
     /// 队列里这一段位置按抽歌偏好排成的随机顺序; 完全随机(`.uniform`)保持纯均匀 `shuffled()`,
     /// 加权档位再做有界窗口的防扎堆与过渡重排。连着放的歌排在一起(#335); 给了 `lead` 时它打头。
+    /// 存下的过渡(#519)哪一档都接。
     func shuffledQueueIndices(
         _ range: Range<Int>,
         leading lead: Int? = nil,
@@ -318,7 +320,9 @@ extension AudioPlayerService {
                 return weighting.shuffled(heads, song: { entries.indices.contains($0) ? entries[$0].song : nil })
             }
         }
-        guard playbackSettings.shufflePreference != .uniform else { return rawOrder }
+        guard playbackSettings.shufflePreference != .uniform else {
+            return chainingSavedTransitions(rawOrder, preservingLeadingCount: lead != nil ? 1 : 0, previousContext: previousContext)
+        }
         let arranged = smartShuffleArrangeIndices(
             rawOrder,
             linkGraph: graph,

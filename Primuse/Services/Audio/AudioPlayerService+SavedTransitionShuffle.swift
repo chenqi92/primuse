@@ -4,14 +4,14 @@ import PrimuseKit
 /// 随机播放时按存下的过渡往下接(#519 第三步)。
 ///
 /// 随机顺序排好(加权、防扎堆都做完)之后再过一遍 `SavedTransitionShuffleChain`:放到存过过渡的歌,
-/// 就把它接的那首挪到后面,有几首可接时随机挑一首。只在设置里开着、不是完全随机、存的过渡这时真会用上
-/// (音效输出、淡入淡出开着)时才接;存档空着时什么也不做。
+/// 就把它接的那首挪到后面,有几首可接时随机挑一首。只在设置里开着、存的过渡这时真会用上
+/// (音效输出、淡入淡出开着)时才接;存档空着时什么也不做。完全随机也接:存下过渡就是要这两首挨着放,
+/// 而完全随机是默认档,不接的话多数人在随机里永远听不到存的过渡;不想接的在过渡列表里关。
 extension AudioPlayerService {
     /// 这次随机要照着接的那份索引;不接时 nil。
     func savedTransitionShuffleLinks() -> SavedTransitionLinks? {
         let settings = playbackSettings
         guard settings.shuffleFollowsSavedTransitions,
-              settings.shufflePreference != .uniform,
               settings.outputMode == .effects,
               settings.crossfadeEnabled else { return nil }
         let links = savedTransitionStore.shuffleLinks

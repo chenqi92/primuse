@@ -93,8 +93,8 @@ struct PlaybackSettings: Codable, Sendable, Equatable {
     var queueKeepsOrder: Bool = false
     /// 随机播放怎么抽歌(#332): 完全随机, 或按播放次数让常听 / 少听的歌、歌手更常排在前面。
     var shufflePreference: ShufflePreference = .defaultValue
-    /// 随机播放时按存下的过渡往下接(#519):放到存过过渡的歌,就把它接的那首排在后面。完全随机不接;
-    /// 存的过渡只在淡入淡出开着(音效输出)时用得上,别的时候也不接。默认开。
+    /// 随机播放时按存下的过渡往下接(#519):放到存过过渡的歌,就把它接的那首排在后面。哪一档抽歌偏好都接;
+    /// 存的过渡只在淡入淡出开着(音效输出)时用得上,别的时候不接。默认开。
     var shuffleFollowsSavedTransitions: Bool = true
     /// Uses the current synchronized lyric as the system Now Playing title.
     /// Users can still opt out because the remapped metadata is also visible

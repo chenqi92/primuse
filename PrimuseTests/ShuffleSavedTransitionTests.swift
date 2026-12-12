@@ -3,8 +3,8 @@ import PrimuseKit
 import XCTest
 @testable import Primuse
 
-/// 随机播放按存下的过渡往下接(#519 第三步):开关开着、不是完全随机、淡入淡出开着时,
-/// 存了 A → B 的两首在随机顺序里总是挨着;别的时候照常随机。
+/// 随机播放按存下的过渡往下接(#519 第三步):开关开着、淡入淡出开着时,存了 A → B 的两首
+/// 在随机顺序里总是挨着,完全随机(默认档)和按播放次数加权的档位都一样;别的时候照常随机。
 @MainActor
 final class ShuffleSavedTransitionTests: XCTestCase {
     private func temporaryDirectory() throws -> URL {
@@ -24,7 +24,6 @@ final class ShuffleSavedTransitionTests: XCTestCase {
         settings.prewarmQueueCount = 0
         settings.audioCacheEnabled = false
         settings.crossfadeEnabled = true
-        settings.shufflePreference = .rareSongs
         return settings
     }
 
@@ -57,29 +56,29 @@ final class ShuffleSavedTransitionTests: XCTestCase {
         XCTAssertNil(player.savedTransitionShuffleLinks(), "Nothing saved yet")
         store.save(SavedSongTransition(blendStart: 180, blendLength: 8), from: songs[3], to: songs[8])
         XCTAssertNotNil(player.savedTransitionShuffleLinks())
-        XCTAssertEqual(adjacentRounds(player, from: 3, to: 8), 20)
+        for preference in [ShufflePreference.uniform, .rareSongs] {
+            settings.shufflePreference = preference
+            XCTAssertNotNil(player.savedTransitionShuffleLinks(), "\(preference)")
+            XCTAssertEqual(adjacentRounds(player, from: 3, to: 8), 20, "\(preference)")
 
-        // 各入口自己排好的整张列表也一样。
-        for _ in 0..<10 {
-            let ordered = player.shufflePlayOrder(songs).map(\.id)
-            let position = try XCTUnwrap(ordered.firstIndex(of: "s3"))
-            XCTAssertEqual(position + 1 < ordered.count ? ordered[position + 1] : nil, "s8", "\(ordered)")
-        }
+            // 各入口自己排好的整张列表也一样。
+            for _ in 0..<10 {
+                let ordered = player.shufflePlayOrder(songs).map(\.id)
+                XCTAssertEqual(ordered.sorted(), songs.map(\.id).sorted())
+                let position = try XCTUnwrap(ordered.firstIndex(of: "s3"))
+                XCTAssertEqual(position + 1 < ordered.count ? ordered[position + 1] : nil, "s8", "\(preference) \(ordered)")
+            }
 
-        // 打头的那首不动,从它接起。
-        for _ in 0..<10 {
-            XCTAssertEqual(Array(player.shuffledQueueIndices(0..<12, leading: 3).prefix(2)), [3, 8])
+            // 打头的那首不动,从它接起。
+            for _ in 0..<10 {
+                XCTAssertEqual(Array(player.shuffledQueueIndices(0..<12, leading: 3).prefix(2)), [3, 8], "\(preference)")
+            }
         }
 
         settings.shuffleFollowsSavedTransitions = false
         XCTAssertNil(player.savedTransitionShuffleLinks())
         XCTAssertLessThan(adjacentRounds(player, from: 3, to: 8), 20, "Switched off")
         settings.shuffleFollowsSavedTransitions = true
-
-        settings.shufflePreference = .uniform
-        XCTAssertNil(player.savedTransitionShuffleLinks())
-        XCTAssertLessThan(adjacentRounds(player, from: 3, to: 8), 20, "Fully Random stays random")
-        settings.shufflePreference = .rareSongs
 
         settings.crossfadeEnabled = false
         XCTAssertNil(player.savedTransitionShuffleLinks(), "Saved transitions only play with crossfade on")
