@@ -1059,6 +1059,7 @@ targets:
       - path: Primuse/Services/AI/OpenAICompatibleProvider.swift
       - path: Primuse/Services/AI/AppleIntelligenceProvider.swift
       - path: Primuse/Services/AI/PrimuseAIRelayClient.swift
+      - path: Primuse/Services/AI/PrimuseAIRelayDiagnostic.swift
       # Palveni Connect 一键登录要的 primuse-ai 票据。
       - path: Primuse/Services/AI/PrimuseAIRelayClient+ConnectTicket.swift
       # Palveni Connect 的账号、端点池与各路由器共用的小工具,与 iOS / macOS 同一份。
