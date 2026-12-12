@@ -47,6 +47,12 @@ struct LibraryCatalogSortParityTests {
             if rng.chance(25) { songs[index].serverPlayCount = rng.pick([0, 3, nil]) }
             if rng.chance(15) { songs[index].lastModified = rng.pick([Date(timeIntervalSinceReferenceDate: 5_000), nil]) }
         }
+        // 流派也像艺人那样:字节不同而 `localizedCompare` 判等(全角、控制字符、组合字符)的排在同一名次,首尾空白裁掉,
+        // 只有空白的算缺。另用一路随机数,上面各列的取值与加这一段之前一样。
+        var genreRNG = CatalogTestRandom(seed: seed ^ 0x6765_6E72_65)
+        for index in songs.indices where genreRNG.chance(12) {
+            songs[index].genre = genreRNG.pick(["Rock", "Ｒｏｃｋ", "Ro\u{1}ck", "rock", " Rock\t", "Caf\u{E9}", "Cafe\u{301}", " \n"])
+        }
         var playCounts: [String: Int] = [:]
         var downloaded: Set<String> = []
         for song in songs {
