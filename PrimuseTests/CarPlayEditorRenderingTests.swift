@@ -10,7 +10,7 @@ import Synchronization
 
 @MainActor
 final class CarPlayEditorRenderingTests: XCTestCase {
-    func testTitleLyricsPublishEachLineAndPreserveTrackIdentity() async throws {
+    func testTitleLyricsPublishEachLineWithoutTrackIdentityOnlyWhileCarPlayShowsThem() async throws {
         let defaultsName = "CarPlayTitleLyricsTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
         let phone = PlaybackSettingsStore(defaults: defaults)
@@ -59,8 +59,8 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         for (index, line) in lines.enumerated() {
             player.currentTime = max(0, Double(index) * 0.5 - lead + 0.01)
             XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, line)
-            XCTAssertEqual((center.nowPlayingInfo?[MPMediaItemPropertyArtist] as? String)?.replacingOccurrences(of: CarTitleLyricsPresentationPolicy.lineChangeMarker, with: ""), "纸船夜航 · 窗边乐队")
-            XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyExternalContentIdentifier] as? String, song.id)
+            XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyArtist] as? String, "纸船夜航 · 窗边乐队")
+            XCTAssertNil(center.nowPlayingInfo?[MPNowPlayingInfoPropertyExternalContentIdentifier] ?? center.nowPlayingInfo?[MPMediaItemPropertyPersistentID])
             XCTAssertTrue(center.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork === artwork)
             XCTAssertFalse(player.pendingLockScreenLyricsPublish)
             let publishedAt = player.lastLockScreenLyricsPublishAt
@@ -68,13 +68,11 @@ final class CarPlayEditorRenderingTests: XCTestCase {
             XCTAssertEqual(player.lastLockScreenLyricsPublishAt, publishedAt,
                            "Sampling the same line must not republish metadata")
         }
-        let persistentID = try XCTUnwrap(center.nowPlayingInfo?[MPMediaItemPropertyPersistentID] as? NSNumber)
-        XCTAssertNotEqual(persistentID.uint64Value, 0)
         player.currentTime = 0.5
         XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, lines[1])
-        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyPersistentID] as? NSNumber, persistentID)
         player.updateNowPlayingInfo()
-        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyPersistentID] as? NSNumber, persistentID)
+        XCTAssertNil(center.nowPlayingInfo?[MPNowPlayingInfoPropertyExternalContentIdentifier] ?? center.nowPlayingInfo?[MPMediaItemPropertyPersistentID],
+                     "CarPlay throttles title changes of one identified item, so a full rebuild must not bring the identity back")
 
         let lastLineTime = 1.5
         player.isLoading = true
@@ -98,7 +96,8 @@ final class CarPlayEditorRenderingTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, song.title)
-        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyPersistentID] as? NSNumber, persistentID)
+        XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyExternalContentIdentifier] as? String, song.id)
+        let persistentID = try XCTUnwrap(center.nowPlayingInfo?[MPMediaItemPropertyPersistentID] as? NSNumber)
         var nextSong = song
         nextSong.id = UUID().uuidString
         nextSong.title = "河港的清晨"
@@ -168,11 +167,11 @@ final class CarPlayEditorRenderingTests: XCTestCase {
         func waitFor(_ title: String, _ artist: String) async throws {
             for _ in 0..<100 {
                 let value = player.lockScreenLyricsPresentation()
-                if value.title == title, value.artist.replacingOccurrences(of: CarTitleLyricsPresentationPolicy.lineChangeMarker, with: "") == artist { return }
+                if value.title == title, value.artist == artist { return }
                 try await Task.sleep(for: .milliseconds(20))
             }
             XCTAssertEqual(player.lockScreenLyricsPresentation().title, title)
-            XCTAssertEqual(player.lockScreenLyricsPresentation().artist.replacingOccurrences(of: CarTitleLyricsPresentationPolicy.lineChangeMarker, with: ""), artist)
+            XCTAssertEqual(player.lockScreenLyricsPresentation().artist, artist)
         }
         settings.configuration.lyricsPosition = .subtitle
         player.currentSong = song

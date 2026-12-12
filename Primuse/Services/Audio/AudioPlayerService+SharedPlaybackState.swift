@@ -464,7 +464,7 @@ extension AudioPlayerService {
                 Self.reportPlaybackSessionPersistence(playbackSessionPersistence.drain())
             }
         }
-        guard !isRestoringPlaybackSession else { return }
+        guard !isRestoringPlaybackSession, !isPlayingDebugFixture else { return }
         guard let song = currentSong else {
             guard clearWhenEmpty else { return }
             guard playbackSessionRestoreLifecycle.permitsEmptySessionClear else {

@@ -2871,7 +2871,7 @@ private struct DebugLaunchAutomation: ViewModifier {
             .task { await DebugMotionScript.runIfRequested() }
             .task { await FileMetadataReader.writeNativeParityReportIfRequested() }
             #if os(iOS)
-            .task { await DebugScrollScript.runIfRequested() }
+            .task { await CarTitleDebugLab.runIfRequested(); await DebugScrollScript.runIfRequested() }
             #endif
             #if os(macOS)
             .task { await MacSettingsDebugSnapshot.writeIfRequested() }

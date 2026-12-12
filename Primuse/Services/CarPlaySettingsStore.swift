@@ -35,7 +35,12 @@ final class CarPlaySettingsStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        #if DEBUG
+        var configuration = CarPlayLayoutConfiguration.load(from: defaults)
+        CarTitleDebugLab.overrideLayout(&configuration)
+        #else
         let configuration = CarPlayLayoutConfiguration.load(from: defaults)
+        #endif
         self.configuration = configuration
         liveKinds = Self.liveKinds(in: configuration)
         savedLayouts = defaults.data(forKey: Self.savedLayoutsKey)

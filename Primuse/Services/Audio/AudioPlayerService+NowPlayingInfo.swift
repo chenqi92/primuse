@@ -62,6 +62,7 @@ extension AudioPlayerService {
     /// 这些值都没变时, 歌词行推进才可以复用上一份字典和同一个封面对象。
     struct NowPlayingInfoSnapshotKey: Equatable {
         let songID: String
+        let itemIdentity: CarTitleLyricsPresentationPolicy.ItemIdentity?
         let artworkRevision: Int
         let albumTitle: String
         let duration: TimeInterval
@@ -143,11 +144,9 @@ extension AudioPlayerService {
         #endif
         info[MPMediaItemPropertyTitle] = publishedTitle
         info[MPMediaItemPropertyArtist] = publishedArtist
-        info[MPNowPlayingInfoPropertyExternalContentIdentifier] = song.id
+        info[MPNowPlayingInfoPropertyExternalContentIdentifier] = nowPlayingItemIdentity?.externalContentIdentifier
         #if os(iOS)
-        // 主标题可以承载歌词，曲目标识必须独立于标题并在重启后保持稳定。
-        let persistentID = StableFNV1a64.hash("\(song.sourceID)\u{0}\(song.id)")
-        info[MPMediaItemPropertyPersistentID] = NSNumber(value: max(1, persistentID))
+        info[MPMediaItemPropertyPersistentID] = nowPlayingItemIdentity.map { NSNumber(value: $0.persistentID) }
         #endif
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
         info[MPNowPlayingInfoPropertyPlaybackRate] = projection.playbackRate
@@ -276,6 +275,7 @@ extension AudioPlayerService {
             : nil
         return NowPlayingInfoSnapshotKey(
             songID: songID,
+            itemIdentity: nowPlayingItemIdentity,
             artworkRevision: nowPlayingArtworkRevision,
             albumTitle: systemNowPlayingAlbumTitle,
             duration: publishedDuration ?? duration,

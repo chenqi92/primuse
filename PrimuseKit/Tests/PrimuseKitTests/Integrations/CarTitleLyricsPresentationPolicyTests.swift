@@ -10,13 +10,11 @@ struct CarTitleLyricsPresentationPolicyTests {
         LyricLine(id: "second", timestamp: 5, text: "Second", isSynchronized: true),
         LyricLine(id: "third", timestamp: 7.5, text: "Third", isSynchronized: true),
     ]
-    private let marker = CarTitleLyricsPresentationPolicy.lineChangeMarker
 
     private func present(
         at time: TimeInterval,
         lookahead: TimeInterval = 0.4,
         previous: NowPlayingLyricsMetadataPresentation?,
-        marks: Bool = true,
         carTitle: Bool = true
     ) -> NowPlayingLyricsMetadataPresentation {
         CarTitleLyricsPresentationPolicy.presentation(
@@ -28,23 +26,17 @@ struct CarTitleLyricsPresentationPolicyTests {
             isLiveStream: false,
             prefersStableTitle: false,
             lookahead: lookahead,
-            carTitle: carTitle ? .init(previous: previous, marksLineChanges: marks) : nil
+            carTitle: carTitle ? .init(previous: previous) : nil
         )
     }
 
-    @Test("Every line change in the title also changes the subtitle while CarPlay is connected")
-    func subtitleChangesWithEveryLine() {
+    @Test("Every line goes into the title and the subtitle stays the plain song and artist")
+    func titleFollowsEveryLine() {
         let first = present(at: 2.5, previous: nil)
         let second = present(at: 5.5, previous: first)
         let third = present(at: 8, previous: second)
-        #expect(first.title == "First")
-        #expect(second.title == "Second")
-        #expect(third.title == "Third")
-        #expect(first.artist != second.artist)
-        #expect(second.artist != third.artist)
-        #expect([first, second, third].allSatisfy {
-            $0.artist.replacingOccurrences(of: marker, with: "") == "Song · Artist"
-        })
+        #expect([first, second, third].map(\.title) == ["First", "Second", "Third"])
+        #expect([first, second, third].allSatisfy { $0.artist == "Song · Artist" })
     }
 
     @Test("Repeated ticks on the same line publish nothing new")
@@ -54,12 +46,8 @@ struct CarTitleLyricsPresentationPolicyTests {
         #expect(present(at: 4, previous: first) == first)
     }
 
-    @Test("Without CarPlay or outside title mode the subtitle is left as it is")
-    func noMarkerOutsideCarPlay() {
-        let first = present(at: 2.5, previous: nil, marks: false)
-        let second = present(at: 5.5, previous: first, marks: false)
-        #expect(first.artist == "Song · Artist")
-        #expect(second.artist == "Song · Artist")
+    @Test("Outside car title mode the result is the lock-screen presentation")
+    func matchesLockScreenOutsideCarTitleMode() {
         let plain = present(at: 5.5, previous: nil, carTitle: false)
         let reference = NowPlayingLyricsMetadataPolicy.presentation(
             canonicalTitle: "Song",
@@ -93,5 +81,26 @@ struct CarTitleLyricsPresentationPolicyTests {
         let toStart = present(at: 0.5, previous: back)
         #expect(toStart.title == "Song")
         #expect(toStart.lyricLineID == nil)
+    }
+
+    @Test("Lyrics in the car title publish no item identity at all")
+    func carTitleLyricsDropBothIdentifiers() {
+        #expect(CarTitleLyricsPresentationPolicy.itemIdentity(songID: "song", sourceID: "nas", carTitleLyrics: true) == nil)
+    }
+
+    @Test("Everywhere else the identity is the song id plus a stable non-zero persistent id")
+    func otherSurfacesKeepAStableIdentity() throws {
+        let identity = try #require(
+            CarTitleLyricsPresentationPolicy.itemIdentity(songID: "song", sourceID: "nas", carTitleLyrics: false)
+        )
+        #expect(identity.externalContentIdentifier == "song")
+        #expect(identity.persistentID != 0)
+        // Same formula as the identifiers already published by earlier builds.
+        #expect(identity.persistentID == StableFNV1a64.hash("nas\u{0}song"))
+        #expect(CarTitleLyricsPresentationPolicy.itemIdentity(songID: "song", sourceID: "nas", carTitleLyrics: false) == identity)
+        let otherSong = CarTitleLyricsPresentationPolicy.itemIdentity(songID: "other", sourceID: "nas", carTitleLyrics: false)
+        let otherSource = CarTitleLyricsPresentationPolicy.itemIdentity(songID: "song", sourceID: "cloud", carTitleLyrics: false)
+        #expect(otherSong?.persistentID != identity.persistentID)
+        #expect(otherSource?.persistentID != identity.persistentID)
     }
 }

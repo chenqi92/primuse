@@ -1,10 +1,13 @@
 import Foundation
 
-/// 车机把歌词放在主标题时(设置 › CarPlay › 歌词位置 ›「主标题」)发给系统「正在播放」的标题与副标题(#424)。
+/// 车机把歌词放在主标题时(设置 › CarPlay › 歌词位置 ›「主标题」)发给系统「正在播放」的标题、副标题和曲目标识(#424)。
 ///
-/// 车机全屏播放页认副标题的变化:歌词放副标题时每句都跟上,放主标题时同一首歌里只有主标题在变,
-/// 全屏页就停在某一句上,隔一分钟左右才刷新一次,拖一下进度偶尔跟上(车机首页的小卡片不受影响)。
-/// 所以 CarPlay 连着时,主标题每换一句,副标题末尾交替多一个看不见的字符(U+2060),副标题也跟着变一次。
+/// CarPlay 按曲目标识认「同一首」:同一首的元数据改得太勤,它就整份拒收(App 进程里记一行
+/// `Application exceeded audio metadata throttle limit.`),车机全屏播放页停在这一首开播时的那一份,
+/// 隔一分钟以上才放行一次,封面也一起停住;车机首页的小卡片不受影响。标识先认外部内容标识,没有再认
+/// PersistentID,只去掉其中一个照样卡住。所以歌词在车机主标题时两个都不写(`itemIdentity` 为 nil),
+/// 每一句对系统都是新的一条,全屏页逐句跟上;别的时候照旧写,锁屏、控制中心、蓝牙车机、手表靠它对上曲目。
+/// 代价:这段时间里按标识回找曲目的系统功能(例如 Siri 的「再放一次」)找不到原曲。
 ///
 /// 主标题还按「下一句时间 − 提前量」提前发布;下一拍按引擎采样的时间重算时可能还差一点没到,标题会先退回
 /// 上一句再跳回来。刚提前发出去的那一句,在提前量之外再差 `regressionTolerance` 以内都不退回;真往回拖了
@@ -14,19 +17,31 @@ public enum CarTitleLyricsPresentationPolicy {
     public struct Context: Equatable, Sendable {
         /// 上一次发给系统的标题与副标题。
         public var previous: NowPlayingLyricsMetadataPresentation?
-        /// 每换一句让副标题也变一次。只在 CarPlay 连着时打开:蓝牙车机的屏幕不一定认识这个字符。
-        public var marksLineChanges: Bool
 
-        public init(previous: NowPlayingLyricsMetadataPresentation?, marksLineChanges: Bool) {
+        public init(previous: NowPlayingLyricsMetadataPresentation?) {
             self.previous = previous
-            self.marksLineChanges = marksLineChanges
         }
     }
 
-    /// 看不见、不断行的字符(WORD JOINER)。
-    public static let lineChangeMarker = "\u{2060}"
+    /// 发给系统「正在播放」的曲目标识。
+    public struct ItemIdentity: Equatable, Sendable {
+        /// 外部内容标识(`MPNowPlayingInfoPropertyExternalContentIdentifier`),就是歌曲 id。
+        public let externalContentIdentifier: String
+        /// `MPMediaItemPropertyPersistentID`:来源与歌曲 id 的稳定摘要,重启后不变,不为 0。
+        public let persistentID: UInt64
+    }
+
     /// 提前发布的那一句,采样时间比它的换句点早这么多以内不退回上一句。
     public static let regressionTolerance: TimeInterval = 0.25
+
+    /// 这一首的曲目标识;歌词放在车机主标题(`carTitleLyrics`)时为 nil,两个标识都不写。
+    public static func itemIdentity(songID: String, sourceID: String, carTitleLyrics: Bool) -> ItemIdentity? {
+        guard !carTitleLyrics else { return nil }
+        return ItemIdentity(
+            externalContentIdentifier: songID,
+            persistentID: max(1, StableFNV1a64.hash("\(sourceID)\u{0}\(songID)"))
+        )
+    }
 
     /// `carTitle` 为 nil(歌词不在主标题,或者不在车上)时和 `NowPlayingLyricsMetadataPolicy` 一样。
     public static func presentation(
@@ -51,24 +66,13 @@ public enum CarTitleLyricsPresentationPolicy {
             lookahead: lookahead
         )
         guard let carTitle, isEnabled, !isLiveStream, !prefersStableTitle else { return base }
-        if let held = heldLine(
+        return heldLine(
             base: base,
             previous: carTitle.previous,
             lines: synchronizedLyrics,
             playbackTime: playbackTime,
             lookahead: lookahead
-        ) {
-            return held
-        }
-        guard carTitle.marksLineChanges, base.lyricLineID != nil else { return base }
-        let previousIsMarked = carTitle.previous?.artist.hasSuffix(lineChangeMarker) ?? false
-        let isMarked = carTitle.previous?.lyricLineID == base.lyricLineID ? previousIsMarked : !previousIsMarked
-        guard isMarked else { return base }
-        return NowPlayingLyricsMetadataPresentation(
-            title: base.title,
-            artist: base.artist + lineChangeMarker,
-            lyricLineID: base.lyricLineID
-        )
+        ) ?? base
     }
 
     /// 刚提前发出去的那一句:这次算出来的是它前面的句子、而时间离它的换句点只差一点点时,照旧给它。
