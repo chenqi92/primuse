@@ -2671,7 +2671,7 @@ extension CarPlaySceneDelegate {
             }
             _ = library.allPlaylists  // 包含已删除的 — 影响 playlists 计算
             _ = library.allSmartPlaylists  // 智能歌单也列在「歌单」里;整份装回来时不改修订号
-            _ = library.playlistCollectionRevision
+            _ = (library.playlistCollectionRevision, PlaylistHiddenState.shared.revision)  // 后者:歌单页藏起来的歌单(#589)
             _ = library.artworkOverrideRevision
             _ = radioStore.stations
             _ = CarPlayFolderLibrary.shared.index

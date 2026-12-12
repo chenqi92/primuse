@@ -1,0 +1,107 @@
+import Foundation
+import Observation
+import PrimuseKit
+
+/// 歌单页「隐藏」(#589)此刻的状态,整个 App 共用一份:藏起来的引用(`PlaylistVisibility`),以及判断「所在分组藏没藏」
+/// 要用的分组(`PlaylistGrouping`,歌单页自己用 `@AppStorage` 读写)。两样都存在 UserDefaults,随 iCloud 键值同步、
+/// 设置备份与扫码直传一起走(`InterfaceLayoutSync`)。分组的键带点号,侧栏、首页拿 `@AppStorage` 读它会去听整个
+/// UserDefaults 的变更通知(#344);这里只听一次,值真变了才通知读过它的视图。车机建列表时也从这里读。电视暂不读。
+@MainActor
+@Observable
+final class PlaylistHiddenState {
+    private(set) var visibility: PlaylistVisibility
+    private(set) var grouping: PlaylistGrouping
+    /// 上面两样每变一次加一:首页、车机拿它当重建歌单列表的信号。
+    private(set) var revision = 0
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var visibilityRawValue: String
+    @ObservationIgnored private var groupingRawValue: String
+    @ObservationIgnored nonisolated(unsafe) private var observer: NSObjectProtocol?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        visibilityRawValue = defaults.string(forKey: PlaylistVisibility.storageKey) ?? ""
+        groupingRawValue = defaults.string(forKey: PlaylistGrouping.storageKey) ?? ""
+        visibility = PlaylistVisibility.decode(visibilityRawValue)
+        grouping = PlaylistGrouping.decode(groupingRawValue)
+        observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            // 变更通知在写偏好的那条线程上同步送达;不在主线程上时只投递过去,不等。
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.reload() }
+            } else {
+                Task { @MainActor in self?.reload() }
+            }
+        }
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+}
+
+extension PlaylistHiddenState {
+    static let shared = PlaylistHiddenState()
+
+    /// 这张歌单(或智能歌单)此刻列不列:本身藏起来、或所在的分组藏起来时不列。
+    func isHidden(_ reference: String) -> Bool {
+        visibility.isHidden(reference, in: grouping)
+    }
+
+    /// 侧栏、首页、车机列的歌单:去掉藏起来的,先后不变。
+    func visible(_ playlists: [Playlist]) -> [Playlist] {
+        let visibility = visibility
+        guard !visibility.isEmpty else { return playlists }
+        return visibility.visible(playlists, grouping: grouping)
+    }
+
+    func visible(_ smartPlaylists: [SmartPlaylist]) -> [SmartPlaylist] {
+        let visibility = visibility
+        guard !visibility.isEmpty else { return smartPlaylists }
+        return visibility.visible(smartPlaylists, grouping: grouping)
+    }
+
+    /// 长按、右键菜单与多选栏里的「隐藏」「取消隐藏」。写之前顺手清掉已经解散的分组的引用(分组照此刻存着的那份);
+    /// 这台设备上还没有分组那一份(新装、还没同步过来)时不清:答不出「在不在」不当成「不在」。
+    func setHidden(_ hidden: Bool, _ references: [String]) {
+        var updated = visibility
+        if hidden { updated.hide(references) } else { updated.unhide(references) }
+        let groupingRaw = defaults.string(forKey: PlaylistGrouping.storageKey) ?? ""
+        if !groupingRaw.isEmpty { updated.pruneGroups(notIn: PlaylistGrouping.decode(groupingRaw)) }
+        guard updated != visibility else { return }
+        let rawValue = updated.encoded()
+        visibilityRawValue = rawValue
+        visibility = updated
+        revision += 1
+        if rawValue.isEmpty {
+            defaults.removeObject(forKey: PlaylistVisibility.storageKey)
+        } else {
+            defaults.set(rawValue, forKey: PlaylistVisibility.storageKey)
+        }
+    }
+
+    /// 别处写了这两个键(歌单页改分组、iCloud 拉下来、扫码直传):原始字符串变了才重新解码,解出来不一样才通知。
+    private func reload() {
+        var changed = false
+        let visibilityRaw = defaults.string(forKey: PlaylistVisibility.storageKey) ?? ""
+        if visibilityRaw != visibilityRawValue {
+            visibilityRawValue = visibilityRaw
+            let decoded = PlaylistVisibility.decode(visibilityRaw)
+            if decoded != visibility {
+                visibility = decoded
+                changed = true
+            }
+        }
+        let groupingRaw = defaults.string(forKey: PlaylistGrouping.storageKey) ?? ""
+        if groupingRaw != groupingRawValue {
+            groupingRawValue = groupingRaw
+            let decoded = PlaylistGrouping.decode(groupingRaw)
+            if decoded != grouping {
+                grouping = decoded
+                changed = true
+            }
+        }
+        if changed { revision += 1 }
+    }
+}

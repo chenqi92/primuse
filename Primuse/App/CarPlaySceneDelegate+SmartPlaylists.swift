@@ -7,15 +7,17 @@ import UIKit
 /// 设成点集合直接播时按命中的 id 排队,不取整张歌单的歌曲行。
 extension CarPlaySceneDelegate {
     /// 「歌单」标签页与「资料库 › 歌单」:普通歌单在前(最近改过的在前),智能歌单另起一组接在后面;
-    /// 两组合计不超过车机的条数上限(`CarPlayPlaylistListPolicy`)。
+    /// 两组合计不超过车机的条数上限(`CarPlayPlaylistListPolicy`)。歌单页里藏起来的不列(#589)。
     func playlistsSections(browseOnly: Bool = false) -> [CPListSection] {
         let library = AppServices.shared.musicLibrary
+        let hidden = PlaylistHiddenState.shared
         // 「不喜欢的歌」和「我喜欢」一样混在歌单里按最近改过的排;有歌、没在设置里藏起来时才列。
         let disliked = library.listedDislikedPlaylist(
             showsInPlaylistList: DislikedSongsPlaylistPolicy.showsInPlaylistList(in: .standard)
         )
         let list = CarPlayPlaylistListPolicy.arrange(
-            playlists: library.playlists + (disliked.map { [$0] } ?? []), smartPlaylists: library.smartPlaylists,
+            playlists: hidden.visible(library.playlists) + (disliked.map { [$0] } ?? []),
+            smartPlaylists: hidden.visible(library.smartPlaylists),
             limit: CPListTemplate.maximumItemCount
         )
         let playlists = list.playlists.map { playlistEntry($0, browseOnly: browseOnly) }

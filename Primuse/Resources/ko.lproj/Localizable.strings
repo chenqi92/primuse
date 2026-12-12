@@ -7515,6 +7515,10 @@
 "playlist_group_rename" = "그룹 이름 변경";
 "playlist_group_dissolve" = "그룹 해제";
 "playlist_group_dissolve_message" = "플레이리스트가 그룹 없음으로 돌아갑니다. 플레이리스트나 곡은 삭제되지 않습니다.";
+"playlist_hide" = "숨기기";
+"playlist_unhide" = "다시 표시";
+"playlist_hidden_title" = "숨긴 재생 목록";
+"playlist_hidden_empty" = "숨긴 재생 목록 없음";
 
 "fullscreen_effect_compact_disc" = "CD";
 "immersive_disc_position" = "디스크 위치";

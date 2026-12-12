@@ -7492,6 +7492,10 @@
 "playlist_group_rename" = "重新命名群組";
 "playlist_group_dissolve" = "解散群組";
 "playlist_group_dissolve_message" = "播放清單將回到未分組，不會刪除播放清單或歌曲。";
+"playlist_hide" = "隱藏";
+"playlist_unhide" = "取消隱藏";
+"playlist_hidden_title" = "已隱藏的播放清單";
+"playlist_hidden_empty" = "沒有隱藏的播放清單";
 
 "fullscreen_effect_compact_disc" = "光碟";
 "immersive_disc_position" = "盤面位置";

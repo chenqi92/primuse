@@ -7421,6 +7421,10 @@
 "playlist_group_rename" = "เปลี่ยนชื่อกลุ่ม";
 "playlist_group_dissolve" = "ยกเลิกกลุ่ม";
 "playlist_group_dissolve_message" = "เพลย์ลิสต์จะกลับไปอยู่ในส่วนไม่มีกลุ่ม โดยจะไม่ลบเพลย์ลิสต์หรือเพลงใด ๆ";
+"playlist_hide" = "ซ่อน";
+"playlist_unhide" = "เลิกซ่อน";
+"playlist_hidden_title" = "เพลย์ลิสต์ที่ซ่อนอยู่";
+"playlist_hidden_empty" = "ไม่มีเพลย์ลิสต์ที่ซ่อนอยู่";
 
 "fullscreen_effect_compact_disc" = "แผ่นซีดี";
 "immersive_disc_position" = "ตำแหน่งแผ่นดิสก์";

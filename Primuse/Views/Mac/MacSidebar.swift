@@ -601,6 +601,7 @@ struct MacSidebar: View {
         .disabled(isEmpty || scraperService.isScraping)
 
         PlaylistRenameButton(playlist: playlist) { renamingPlaylist = playlist }
+        PlaylistHideButton(playlist: playlist)
 
         if ServerPlaylistCopyService.hasTarget(for: playlist.id, sourcesStore: sourcesStore) {
             Button {
@@ -697,6 +698,7 @@ struct MacSidebar: View {
         .disabled(summary?.count == 0 || scraperService.isScraping)
 
         SmartPlaylistIntentPinButton(playlistID: smart.id)
+        PlaylistHideButton(smartPlaylist: smart)
 
         Divider()
         Button(role: .destructive) {
@@ -714,10 +716,10 @@ struct MacSidebar: View {
         player.playPlaylistMembers(playlist.id, in: library, shuffled: shuffled)
     }
 
-    /// 「歌单」分区展示的歌单 —— 过滤掉 liked 系统歌单, 因为它已经作为
-    /// 「资料库 · 我喜欢的」固定入口出现了, 不重复。
+    /// 「歌单」分区展示的歌单 —— 过滤掉 liked 系统歌单(它已经作为「资料库 · 我喜欢的」固定入口
+    /// 出现了, 不重复)和歌单页里藏起来的(#589, 智能歌单也是)。
     private var sidebarPlaylists: [Playlist] {
-        library.playlists.filter { $0.id != MusicLibrary.likedSongsPlaylistID }
+        PlaylistHiddenState.shared.visible(library.playlists.filter { $0.id != MusicLibrary.likedSongsPlaylistID })
     }
 
     /// 歌单分区列出来的那几行, 跟歌单页同一个排序方式。
@@ -728,7 +730,7 @@ struct MacSidebar: View {
     }
 
     private var sidebarSmartPlaylists: [SmartPlaylist] {
-        library.smartPlaylists
+        PlaylistHiddenState.shared.visible(library.smartPlaylists)
     }
 
     /// 侧栏每个歌单列表最多直接展示的条数, 超出的折叠进「全部歌单」入口。

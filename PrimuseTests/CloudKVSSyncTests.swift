@@ -110,6 +110,7 @@ final class CloudKVSSyncTests: XCTestCase {
         XCTAssertTrue(keys.contains(MinimalTopTabConfiguration.storageKey))
         XCTAssertTrue(keys.contains(LibrarySectionLayoutPolicy.hiddenKey))
         XCTAssertTrue(keys.contains(PlaylistGrouping.storageKey))
+        XCTAssertTrue(keys.contains(PlaylistVisibility.storageKey))
         XCTAssertTrue(keys.contains("primuse.home.showHero"))
         XCTAssertTrue(keys.contains(PodcastLibrarySectionLayout.storageKey))
         XCTAssertTrue(keys.contains(ArtistPageSectionLayout.storageKey))

@@ -227,9 +227,7 @@ private struct HomeLibraryRevisionObserver: View {
             .onChange(of: scanService.scanningSourceIDs.isEmpty, initial: true) { _, idle in
                 onScanningChange(!idle)
             }
-            .onChange(of: library.playlistCollectionRevision) { _, _ in
-                onPlaylistRevisionChange()
-            }
+            .onChange(of: [library.playlistCollectionRevision, PlaylistHiddenState.shared.revision]) { _, _ in onPlaylistRevisionChange() }
     }
 }
 
@@ -2420,6 +2418,7 @@ struct HomeView: View {
         let favoritesRevision: Int
         let showsRecommendations: Bool
         var showsExternalAlbums = false
+        var hiddenPlaylistsRevision = 0
     }
 
     struct HomeAlbumTile: Identifiable, Equatable, Sendable {
@@ -3614,7 +3613,7 @@ struct HomeView: View {
             quickAccess: quickAccessRawValue,
             favoritesRevision: LibraryFavoritesStore.shared.revision,
             showsRecommendations: showForYou,
-            showsExternalAlbums: showsExternalAlbums
+            showsExternalAlbums: showsExternalAlbums, hiddenPlaylistsRevision: PlaylistHiddenState.shared.revision
         )
     }
 
@@ -4433,8 +4432,8 @@ struct HomeView: View {
         let likedPlaylist = allPlaylists.first {
             $0.id == MusicLibrary.likedSongsPlaylistID
         }
-        let regularPlaylists = allPlaylists
-            .filter { $0.id != MusicLibrary.likedSongsPlaylistID }
+        // 歌单区块不列歌单页里藏起来的(#589);收藏的照样在快速访问里。
+        let regularPlaylists = PlaylistHiddenState.shared.visible(allPlaylists.filter { $0.id != MusicLibrary.likedSongsPlaylistID })
             .sorted { $0.updatedAt > $1.updatedAt }
         let playlistTiles = regularPlaylists.prefix(Self.playlistPoolLimit).map(makeHomePlaylistTile)
         let baseFinishedAt = Date()

@@ -7279,6 +7279,10 @@
 "playlist_group_rename" = "Rename Group";
 "playlist_group_dissolve" = "Ungroup Playlists";
 "playlist_group_dissolve_message" = "Playlists will return to Ungrouped. No playlists or songs will be deleted.";
+"playlist_hide" = "Hide";
+"playlist_unhide" = "Unhide";
+"playlist_hidden_title" = "Hidden Playlists";
+"playlist_hidden_empty" = "No Hidden Playlists";
 
 "fullscreen_effect_compact_disc" = "Compact Disc";
 "immersive_disc_position" = "Disc Position";

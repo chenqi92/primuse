@@ -7515,6 +7515,10 @@
 "playlist_group_rename" = "Gruppe umbenennen";
 "playlist_group_dissolve" = "Gruppe auflösen";
 "playlist_group_dissolve_message" = "Die Playlists werden keiner Gruppe mehr zugeordnet. Playlists und Titel bleiben erhalten.";
+"playlist_hide" = "Ausblenden";
+"playlist_unhide" = "Einblenden";
+"playlist_hidden_title" = "Ausgeblendete Wiedergabelisten";
+"playlist_hidden_empty" = "Keine ausgeblendeten Wiedergabelisten";
 
 "fullscreen_effect_compact_disc" = "CD";
 "immersive_disc_position" = "Disc-Position";

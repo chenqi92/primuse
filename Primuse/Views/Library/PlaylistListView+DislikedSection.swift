@@ -2,11 +2,11 @@ import SwiftUI
 import PrimuseKit
 
 /// 歌单页上的系统歌单「不喜欢的歌」:列在最上面(iPhone / iPad 是列表的第一节,Mac 是网格上方的一张卡),
-/// 有歌、没在设置里藏起来时才有;排序、多选时不出现。能播、能同步到服务器、能从列表里藏起来;
+/// 有歌、没在设置里藏起来时才有;排序、多选时和「已隐藏的歌单」那一页里不出现。能播、能同步到服务器、能从列表里藏起来;
 /// 不能改名、删除、移进分组。
 extension PlaylistListView {
     var listedDislikedPlaylist: Playlist? {
-        guard !isOrderingPlaylists, !isManagingPlaylists,
+        guard !isOrderingPlaylists, !isManagingPlaylists, !isHiddenScope,
               let disliked = library.listedDislikedPlaylist(showsInPlaylistList: showsDislikedPlaylist) else { return nil }
         return shown([disliked], name: \.name).first(where: playlistHasOfflineSongs)
     }

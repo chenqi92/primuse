@@ -7516,6 +7516,10 @@
 "playlist_group_rename" = "グループ名を変更";
 "playlist_group_dissolve" = "グループを解除";
 "playlist_group_dissolve_message" = "プレイリストは未分類に戻ります。プレイリストや曲は削除されません。";
+"playlist_hide" = "非表示";
+"playlist_unhide" = "再表示";
+"playlist_hidden_title" = "非表示のプレイリスト";
+"playlist_hidden_empty" = "非表示のプレイリストはありません";
 
 "fullscreen_effect_compact_disc" = "CD";
 "immersive_disc_position" = "ディスクの位置";

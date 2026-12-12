@@ -7421,6 +7421,10 @@
 "playlist_group_rename" = "Перейменувати групу";
 "playlist_group_dissolve" = "Розформувати групу";
 "playlist_group_dissolve_message" = "Плейлисти повернуться до розділу «Без групи». Плейлисти та пісні не буде видалено.";
+"playlist_hide" = "Приховати";
+"playlist_unhide" = "Показати";
+"playlist_hidden_title" = "Приховані плейлисти";
+"playlist_hidden_empty" = "Немає прихованих плейлистів";
 
 "fullscreen_effect_compact_disc" = "Компакт-диск";
 "immersive_disc_position" = "Положення диска";

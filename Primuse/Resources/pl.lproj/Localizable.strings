@@ -7421,6 +7421,10 @@
 "playlist_group_rename" = "Zmień nazwę grupy";
 "playlist_group_dissolve" = "Rozgrupuj playlisty";
 "playlist_group_dissolve_message" = "Playlisty wrócą do sekcji Bez grupy. Żadna playlista ani utwór nie zostanie usunięty.";
+"playlist_hide" = "Ukryj";
+"playlist_unhide" = "Pokaż";
+"playlist_hidden_title" = "Ukryte playlisty";
+"playlist_hidden_empty" = "Brak ukrytych playlist";
 
 "fullscreen_effect_compact_disc" = "Płyta CD";
 "immersive_disc_position" = "Pozycja płyty";

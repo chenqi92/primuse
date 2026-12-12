@@ -81,7 +81,7 @@ Primuse/Views/Home/HomeForYouSection.swift	1024
 Primuse/Views/Home/HomeHeroRecommendations.swift	1088
 Primuse/Views/Home/HomeListeningSpaces.swift	1288
 Primuse/Views/Home/HomeStartListeningSection.swift	1583
-Primuse/Views/Home/HomeView.swift	5839
+Primuse/Views/Home/HomeView.swift	5826
 Primuse/Views/Library/AIRecommendationLibraryView.swift	2182
 Primuse/Views/Library/AlbumDetailView.swift	1704
 Primuse/Views/Library/AlbumGridView.swift	1116
@@ -91,7 +91,7 @@ Primuse/Views/Library/LibraryView.swift	2432
 Primuse/Views/Library/LyricsEditorView.swift	3952
 Primuse/Views/Library/LyricsSourcesView.swift	1070
 Primuse/Views/Library/PlaylistDetailView.swift	3312
-Primuse/Views/Library/PlaylistListView.swift	1767
+Primuse/Views/Library/PlaylistListView.swift	1749
 Primuse/Views/Library/SmartPlaylistDetailView.swift	1152
 Primuse/Views/Library/SongListView.swift	7240
 Primuse/Views/Library/SpokenWordLibraryView.swift	3186

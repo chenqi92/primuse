@@ -7421,6 +7421,10 @@
 "playlist_group_rename" = "समूह का नाम बदलें";
 "playlist_group_dissolve" = "समूह हटाएँ";
 "playlist_group_dissolve_message" = "प्लेलिस्ट बिना समूह वाली सूची में वापस आ जाएँगी। कोई प्लेलिस्ट या गाना नहीं मिटेगा।";
+"playlist_hide" = "छिपाएँ";
+"playlist_unhide" = "दिखाएँ";
+"playlist_hidden_title" = "छिपी हुई प्लेलिस्ट";
+"playlist_hidden_empty" = "कोई छिपी हुई प्लेलिस्ट नहीं";
 
 "fullscreen_effect_compact_disc" = "सीडी";
 "immersive_disc_position" = "डिस्क की स्थिति";

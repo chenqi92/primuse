@@ -7421,6 +7421,10 @@
 "playlist_group_rename" = "إعادة تسمية المجموعة";
 "playlist_group_dissolve" = "إلغاء تجميع قوائم التشغيل";
 "playlist_group_dissolve_message" = "ستعود قوائم التشغيل إلى «بلا مجموعة». لن يتم حذف أي قائمة تشغيل أو أغنية.";
+"playlist_hide" = "إخفاء";
+"playlist_unhide" = "إظهار";
+"playlist_hidden_title" = "قوائم التشغيل المخفية";
+"playlist_hidden_empty" = "لا توجد قوائم تشغيل مخفية";
 
 "fullscreen_effect_compact_disc" = "قرص مضغوط";
 "immersive_disc_position" = "موضع القرص";

@@ -7515,6 +7515,10 @@
 "playlist_group_rename" = "Renommer le groupe";
 "playlist_group_dissolve" = "Dissocier les playlists";
 "playlist_group_dissolve_message" = "Les playlists retourneront dans Sans groupe. Aucune playlist ni aucun morceau ne sera supprimé.";
+"playlist_hide" = "Masquer";
+"playlist_unhide" = "Réafficher";
+"playlist_hidden_title" = "Playlists masquées";
+"playlist_hidden_empty" = "Aucune playlist masquée";
 
 "fullscreen_effect_compact_disc" = "Disque compact";
 "immersive_disc_position" = "Position du disque";

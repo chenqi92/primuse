@@ -7421,6 +7421,10 @@
 "playlist_group_rename" = "Переименовать группу";
 "playlist_group_dissolve" = "Расформировать группу";
 "playlist_group_dissolve_message" = "Плейлисты вернутся в раздел «Без группы». Плейлисты и песни не будут удалены.";
+"playlist_hide" = "Скрыть";
+"playlist_unhide" = "Показать";
+"playlist_hidden_title" = "Скрытые плейлисты";
+"playlist_hidden_empty" = "Нет скрытых плейлистов";
 
 "fullscreen_effect_compact_disc" = "Компакт-диск";
 "immersive_disc_position" = "Положение диска";

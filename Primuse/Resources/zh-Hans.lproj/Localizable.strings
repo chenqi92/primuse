@@ -7608,6 +7608,10 @@
 "playlist_group_rename" = "重命名分组";
 "playlist_group_dissolve" = "解散分组";
 "playlist_group_dissolve_message" = "歌单将回到未分组，不会删除歌单或歌曲。";
+"playlist_hide" = "隐藏";
+"playlist_unhide" = "取消隐藏";
+"playlist_hidden_title" = "已隐藏的歌单";
+"playlist_hidden_empty" = "没有隐藏的歌单";
 
 "fullscreen_effect_compact_disc" = "光盘";
 "immersive_disc_position" = "盘面位置";

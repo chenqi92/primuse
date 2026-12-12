@@ -7421,6 +7421,10 @@
 "playlist_group_rename" = "Grubu Yeniden Adlandır";
 "playlist_group_dissolve" = "Grubu Dağıt";
 "playlist_group_dissolve_message" = "Çalma listeleri Grupsuz bölümüne döner. Hiçbir çalma listesi veya şarkı silinmez.";
+"playlist_hide" = "Gizle";
+"playlist_unhide" = "Göster";
+"playlist_hidden_title" = "Gizli Çalma Listeleri";
+"playlist_hidden_empty" = "Gizli çalma listesi yok";
 
 "fullscreen_effect_compact_disc" = "CD";
 "immersive_disc_position" = "Disk Konumu";

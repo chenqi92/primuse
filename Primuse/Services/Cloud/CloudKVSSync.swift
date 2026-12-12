@@ -748,6 +748,8 @@ final class InterfaceLayoutSync {
         LibrarySectionLayoutPolicy.orderKey,
         LibrarySectionLayoutPolicy.hiddenKey,
         PlaylistGrouping.storageKey,
+        // 藏起来的歌单与分组(#589):只在用户点「隐藏」「取消隐藏」时写。
+        PlaylistVisibility.storageKey,
         QuickAccessCoverStyle.storageKey,
         LibraryRowNumberPreferences.storageKey,
         SongRowSwipePolicy.enabledKey,
