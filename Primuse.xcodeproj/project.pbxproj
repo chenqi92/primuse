@@ -48,6 +48,7 @@
 		02096085711DF2575F35A3C5 /* MacRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFCB474474519BE89590D828 /* MacRoute.swift */; };
 		0210526C4C63B35683700C39 /* SpokenWordTranscriptOffsetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE16D96830F7AC533B4DD362 /* SpokenWordTranscriptOffsetStore.swift */; };
 		022DBA47DAEBEEDB9A60298F /* PodcastModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D5809673781FF8F935A6E82 /* PodcastModels.swift */; };
+		026C050FAF7E53A4A6456DF7 /* MacHomeDetailLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6544500978CD2F530A595C1 /* MacHomeDetailLink.swift */; };
 		026E0A03DA06D528333B41DA /* YearlyReportAutoTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7480FCEBE3DAE7ABBFEEF62 /* YearlyReportAutoTrigger.swift */; };
 		0273C489E7283CE604E41CFE /* NowPlayingFoldMotionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07F920649560045EAE0D4836 /* NowPlayingFoldMotionTests.swift */; };
 		027E12A5B9E972CA9B10D572 /* TVSongDislikedMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600AB302B4E0A3E781E58F19 /* TVSongDislikedMark.swift */; };
@@ -2798,6 +2799,7 @@
 		9BBC1923175DC79486B4A75D /* LocalFileSource+ReferenceLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB8B6D3784BDC44A6AF56B4A /* LocalFileSource+ReferenceLifecycle.swift */; };
 		9BDC10C4891829BBA6D73055 /* LibraryFolderBrowserCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84D43A033E1D52399C880CD7 /* LibraryFolderBrowserCache.swift */; };
 		9C058DC15E21626C96947B86 /* MusicLibrary+PlaylistFamily.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E09BC8BE69D6E8B3097ABC9 /* MusicLibrary+PlaylistFamily.swift */; };
+		9C1769BD07894C5A16CCCE65 /* HomeInitialSnapshotCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 444059B721DAC7255E5299AF /* HomeInitialSnapshotCacheStore.swift */; };
 		9C1ACF55D01E403AE781F1B7 /* MotionArtworkServiceContract.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D13892FA05CE29730A8F2C3 /* MotionArtworkServiceContract.swift */; };
 		9C36C8B4E2455B26E1DD2EF5 /* TVSpokenWordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C188EF6C043E88268C83241F /* TVSpokenWordView.swift */; };
 		9C3E48BACDF56208F9AAC76B /* HomeHeroRecommendationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E0375A360CEC0278FA63C01 /* HomeHeroRecommendationModel.swift */; };
@@ -3287,6 +3289,7 @@
 		B786B6AEA6CACEA58889EAA6 /* AISettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767016AFD74B46B9E0E7AE80 /* AISettingsView.swift */; };
 		B78B0E38874E79B2B39F3FFA /* SourceCardFooterViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 336E7B6D004F7BDDC64B2AA3 /* SourceCardFooterViews.swift */; };
 		B796E7824FC7BB787657F339 /* GeminiAudioQuotaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AFCF4E874E9BD59A0C04699 /* GeminiAudioQuotaTests.swift */; };
+		B7A690D2AE286BC78069BDA6 /* MacHomeDetailLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6544500978CD2F530A595C1 /* MacHomeDetailLink.swift */; };
 		B7C95AD987F7406BA8D62C7D /* CoverTintProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30B7398D5BCEB0CAED2FB0E0 /* CoverTintProvider.swift */; };
 		B7D7B27B3A3C70C7AF09509B /* HomeHeroCarouselMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50C020C453F3974120180A48 /* HomeHeroCarouselMemory.swift */; };
 		B7E037FD7F3B21ACA3406035 /* MusicHapticsTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F252F29944959E971BA9E893 /* MusicHapticsTypes.swift */; };
@@ -4050,6 +4053,7 @@
 		E3CC2BFF8B15664F942612E2 /* LyricsRomanizationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F38656B6186A5B5434F120D9 /* LyricsRomanizationSettingsView.swift */; };
 		E3D208B3995EFA92137A30C4 /* NowPlayingLyricsCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FB23B165FF82D9D93C75E88 /* NowPlayingLyricsCheck.swift */; };
 		E3D8AA0087556C3F608846E2 /* TVServerIdentityNoticeCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4DBF250C5BA8704933E1715 /* TVServerIdentityNoticeCard.swift */; };
+		E3E9E99C39B7461365F7F418 /* HomeInitialSnapshotCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 444059B721DAC7255E5299AF /* HomeInitialSnapshotCacheStore.swift */; };
 		E3FFDF70E3C4D236E5C8DD38 /* PortableSnapshotPreparationRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFDB7F78F09F0F7B0EA3F3B4 /* PortableSnapshotPreparationRun.swift */; };
 		E424CE4EDE7D1613C4FAAAD8 /* ServerIdentityAddressPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9F120CFC45870197B8C2A6F /* ServerIdentityAddressPolicy.swift */; };
 		E43A039C4C8FB967DEC92C20 /* ServerListeningStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27678E1E349C28A0B8CFA6BE /* ServerListeningStats.swift */; };
@@ -5698,6 +5702,7 @@
 		441F5DAE6E1629AB152809E6 /* AppServices+PalveniConnect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppServices+PalveniConnect.swift"; sourceTree = "<group>"; };
 		4430B0204E343AF011F490F1 /* StreamResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamResolver.swift; sourceTree = "<group>"; };
 		443971CF753A492BC97AB2AD /* TVAppleMusicPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVAppleMusicPlayer.swift; sourceTree = "<group>"; };
+		444059B721DAC7255E5299AF /* HomeInitialSnapshotCacheStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeInitialSnapshotCacheStore.swift; sourceTree = "<group>"; };
 		445A0BAEF2FEC14773C44B61 /* NowPlayingTabletopLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingTabletopLayout.swift; sourceTree = "<group>"; };
 		4460B79E2C4604BE1944A5B6 /* DeviceLocalSourcePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceLocalSourcePolicy.swift; sourceTree = "<group>"; };
 		447A893CDF10838438421587 /* PodcastOPML.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PodcastOPML.swift; sourceTree = "<group>"; };
@@ -6925,6 +6930,7 @@
 		A620EA0CD2EEF9F08E3A131D /* KeychainService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainService.swift; sourceTree = "<group>"; };
 		A6224B1080482747DA45D02C /* ScrapeAudioMaterializationPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrapeAudioMaterializationPolicy.swift; sourceTree = "<group>"; };
 		A64B92566951E24CB6386908 /* TVSnapshotInstallReadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSnapshotInstallReadTests.swift; sourceTree = "<group>"; };
+		A6544500978CD2F530A595C1 /* MacHomeDetailLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeDetailLink.swift; sourceTree = "<group>"; };
 		A690C914166FA21E7F6C9662 /* FloatingLyricsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingLyricsService.swift; sourceTree = "<group>"; };
 		A6F6EF272DE4FC33E0D41998 /* LANSettingsTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LANSettingsTransfer.swift; sourceTree = "<group>"; };
 		A6FC949F6597C716D9EA21F7 /* pl */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = pl; path = pl.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -8566,6 +8572,7 @@
 				7BAAF34560FF7EEDC3AEC4A7 /* HomeHeroCoverWallCardFrame.swift */,
 				80CD9740562D561E251AC05B /* HomeHeroLayout.swift */,
 				86615BF85CE62FE06638827E /* HomeHeroRecommendations.swift */,
+				444059B721DAC7255E5299AF /* HomeInitialSnapshotCacheStore.swift */,
 				D58A8EAF8B5EACE572269A93 /* HomeListeningRankingSection.swift */,
 				339F03EDD669B8562FBB34A0 /* HomeListeningRankingSection+Merged.swift */,
 				8AFBA8DC0C727712FFE7F7B1 /* HomeListeningSpaces.swift */,
@@ -9818,6 +9825,7 @@
 				C3E3DD208CD378E081F4194C /* MacGlobalHotKeySettingsView.swift */,
 				9311EB17888867F8F602D640 /* MacHomeAlbumPickHero.swift */,
 				570F73C3FD0012908CB7E75B /* MacHomeDashboardSnapshot.swift */,
+				A6544500978CD2F530A595C1 /* MacHomeDetailLink.swift */,
 				76060473044B926EAD12501E /* MacHomeForYouCatalog.swift */,
 				AEC319E38B82FE71D5DCEA09 /* MacHomeRecentlyAddedPage.swift */,
 				BB092854D451A9F1235A2B2A /* MacHomeView.swift */,
@@ -14543,6 +14551,7 @@
 				26FB68384AFC85BD89900236 /* HomeHeroLayout.swift in Sources */,
 				00E92D73BF1DB07F98EA6D1D /* HomeHeroRecommendationModel.swift in Sources */,
 				347A6CEFA632B6BED35C0758 /* HomeHeroRecommendations.swift in Sources */,
+				9C1769BD07894C5A16CCCE65 /* HomeInitialSnapshotCacheStore.swift in Sources */,
 				1F432F81CC28405052ACF8D9 /* HomeListeningRankingSection+Merged.swift in Sources */,
 				855F531A2B63BA3F028FA596 /* HomeListeningRankingSection.swift in Sources */,
 				515E5908976D73ED3CC2E32C /* HomeListeningSpaces.swift in Sources */,
@@ -14759,6 +14768,7 @@
 				247D9EFB3D17D3B850D6A309 /* MacGlobalHotKeySettingsView.swift in Sources */,
 				B8E2E680EB4E7677B963D5FF /* MacHomeAlbumPickHero.swift in Sources */,
 				58249697091D281FADC70E0E /* MacHomeDashboardSnapshot.swift in Sources */,
+				026C050FAF7E53A4A6456DF7 /* MacHomeDetailLink.swift in Sources */,
 				211F7B8DC9447897C9E7EE60 /* MacHomeForYouCatalog.swift in Sources */,
 				F1199D73761867AB6D13A049 /* MacHomeRecentlyAddedPage.swift in Sources */,
 				75B17A9CFC163869AD0DEA84 /* MacHomeView.swift in Sources */,
@@ -16213,6 +16223,7 @@
 				D7732987AD71C93D59EA4AAC /* HomeHeroLayout.swift in Sources */,
 				9C3E48BACDF56208F9AAC76B /* HomeHeroRecommendationModel.swift in Sources */,
 				E2A2E4AFE9C0E4B76F6A6AD7 /* HomeHeroRecommendations.swift in Sources */,
+				E3E9E99C39B7461365F7F418 /* HomeInitialSnapshotCacheStore.swift in Sources */,
 				BBCF082E772667ECFB198651 /* HomeListeningRankingSection+Merged.swift in Sources */,
 				A7114C499C9E9DAF57F1FECE /* HomeListeningRankingSection.swift in Sources */,
 				435FC400FE584B33CBFA2F98 /* HomeListeningSpaces.swift in Sources */,
@@ -16429,6 +16440,7 @@
 				B160B485A45395EF2310483C /* MacGlobalHotKeySettingsView.swift in Sources */,
 				E37A105F9E1C79DD738DAF5E /* MacHomeAlbumPickHero.swift in Sources */,
 				C6980458E96E4CE3B5785E93 /* MacHomeDashboardSnapshot.swift in Sources */,
+				B7A690D2AE286BC78069BDA6 /* MacHomeDetailLink.swift in Sources */,
 				C811BCAE0786787BCC38E064 /* MacHomeForYouCatalog.swift in Sources */,
 				FC5F42497749BB0C6617F594 /* MacHomeRecentlyAddedPage.swift in Sources */,
 				9622285B5CA76B4E44DE234D /* MacHomeView.swift in Sources */,
