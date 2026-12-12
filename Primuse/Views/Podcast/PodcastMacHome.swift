@@ -21,14 +21,7 @@ struct MacHomePodcastsStrip: View {
                 PMScrollingButton {
                     NotificationCenter.default.post(name: .primuseSelectSpokenWord, object: LibrarySection.podcasts)
                 } label: {
-                    HStack(spacing: 3) {
-                        Text("home_section_view_all")
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(PMColor.brand)
-                    .contentShape(Rectangle())
+                    HomeSectionViewAllLabel()
                 }
             }
 

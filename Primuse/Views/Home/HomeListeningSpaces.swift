@@ -339,14 +339,7 @@ struct SpokenWordContinueShelf: View {
         }
     }
 
-    private var viewAllLabel: some View {
-        HStack(spacing: 4) {
-            Text("home_section_view_all")
-            Image(systemName: "chevron.right").font(.caption)
-        }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
-    }
+    private var viewAllLabel: some View { HomeSectionViewAllLabel() }
 
     private func covers(_ entries: [Entry]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -1223,7 +1216,7 @@ struct QueueBookmarksSection: View {
                     Spacer()
                     // 跟着首页一起滚动:macOS 15 上不能用系统按钮,原因见 `PMScrollingButton`。
                     PMScrollingButton { showsAll = true } label: {
-                        Text("see_all").foregroundStyle(Color.accentColor)
+                        HomeSectionViewAllLabel()
                     }
                 }
                 ScrollView(.horizontal, showsIndicators: false) {

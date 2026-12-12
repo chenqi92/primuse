@@ -2202,7 +2202,7 @@
 "home_recently_added_subtitle" = "最新加入资料库";
 "home_recently_played_subtitle" = "你最近的循环";
 "home_artists_subtitle" = "经常听的人";
-"home_section_view_all" = "全部";
+"home_section_view_all" = "查看全部";
 "home_no_scans_short" = "无扫描";
 "home_no_playing" = "未播放";
 "home_pipeline_metadata_done" = "已完成";

@@ -5043,15 +5043,9 @@ struct HomeView: View {
                 // plain:默认按钮样式会把字染成 App 主题色(主题跟随封面时就是封面色),
                 // 和首页别的区块一样留灰。
                 NavigationLink(value: HomeLibraryPage.quickAccess) {
-                    HStack(spacing: 5) {
-                        Text("see_all")
-                        Image(systemName: "chevron.right").font(.caption)
-                    }
-                    .font(.subheadline)
-                    .contentShape(Rectangle())
+                    HomeSectionViewAllLabel()
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
                 .accessibilityIdentifier("home.allFavorites")
             }
             .padding(.horizontal, 20)
@@ -5499,15 +5493,9 @@ struct HomeView: View {
 
     private func homeViewAllLink(_ page: HomeLibraryPage, id: String) -> some View {
         NavigationLink(value: page) {
-            HStack(spacing: 5) {
-                Text("home_section_view_all")
-                Image(systemName: "chevron.right").font(.caption)
-            }
-            .font(.subheadline)
-            .contentShape(Rectangle())
+            HomeSectionViewAllLabel()
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
         .accessibilityIdentifier(id)
     }
 

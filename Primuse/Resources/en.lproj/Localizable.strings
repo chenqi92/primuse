@@ -2186,7 +2186,7 @@
 "home_recently_added_subtitle" = "Newest in your library";
 "home_recently_played_subtitle" = "On repeat lately";
 "home_artists_subtitle" = "Who you listen to most";
-"home_section_view_all" = "See all";
+"home_section_view_all" = "See All";
 "home_no_scans_short" = "Idle";
 "home_no_playing" = "Nothing playing";
 "home_pipeline_metadata_done" = "Done";

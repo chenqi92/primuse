@@ -170,27 +170,7 @@ struct StartListeningShelf: View {
         #endif
     }
 
-    private var viewAllLabel: some View {
-        #if os(macOS)
-        HStack(spacing: 3) {
-            Text("home_section_view_all")
-            Image(systemName: "chevron.right")
-                .font(.system(size: 9.5, weight: .semibold))
-        }
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(PMColor.brand)
-        .contentShape(Rectangle())
-        #else
-        // 和首页别的区块一样留灰,不跟主题色(主题跟随封面时会变成封面色)。
-        HStack(spacing: 5) {
-            Text("home_section_view_all")
-            Image(systemName: "chevron.right").font(.caption)
-        }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
-        .contentShape(Rectangle())
-        #endif
-    }
+    private var viewAllLabel: some View { HomeSectionViewAllLabel() }
 
     // MARK: Grid
 

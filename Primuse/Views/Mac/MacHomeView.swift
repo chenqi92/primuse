@@ -1279,10 +1279,8 @@ struct MacHomeView: View {
                 PMScrollingButton {
                     NotificationCenter.default.post(name: .primuseSelectRadio, object: nil)
                 } label: {
-                    Text("home_section_view_all")
+                    HomeSectionViewAllLabel()
                 }
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(PMColor.brand)
             }
 
             // 跟 iPhone 首页同一条电台条: 最近听过的在前, 右键有「电台信息」。
@@ -1801,14 +1799,7 @@ struct MacHomeView: View {
     /// 区块标题右边的「全部」:首页换成那一块的整页。
     private func viewAllButton(_ destination: HomeSectionDestination) -> some View {
         PMScrollingButton { openSection(destination) } label: {
-            HStack(spacing: 3) {
-                Text("home_section_view_all")
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9.5, weight: .semibold))
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(PMColor.brand)
-            .contentShape(Rectangle())
+            HomeSectionViewAllLabel()
         }
         .pmScrollingHelp(Text("home_section_view_all"))
     }
@@ -2290,14 +2281,7 @@ private struct MacHomeBooksStrip: View {
                     PMScrollingButton {
                         NotificationCenter.default.post(name: .primuseSelectSpokenWord, object: nil)
                     } label: {
-                        HStack(spacing: 3) {
-                            Text("home_section_view_all")
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                        }
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(PMColor.brand)
-                        .contentShape(Rectangle())
+                        HomeSectionViewAllLabel()
                     }
                 }
 
