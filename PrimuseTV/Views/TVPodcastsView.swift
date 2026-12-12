@@ -223,7 +223,7 @@ struct TVPodcastsView: View {
                     .contextMenu { episodeMenu(item.episode, continuing: [], cardID: cardID) }
                     .id(cardID)
                 }
-            }
+            }.padding(.leading, 14)
         }
     }
 
@@ -249,7 +249,7 @@ struct TVPodcastsView: View {
                     .contextMenu { episodeMenu(episode, continuing: continuing, cardID: cardID) }
                     .id(cardID)
                 }
-            }
+            }.padding(.leading, 14)
         }
     }
 
@@ -285,7 +285,7 @@ struct TVPodcastsView: View {
                     .contextMenu { localEpisodeMenu(song, in: localIDs, cardID: cardID) }
                     .id(cardID)
                 }
-            }
+            }.padding(.leading, 14)
         }
     }
 

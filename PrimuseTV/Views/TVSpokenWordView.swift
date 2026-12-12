@@ -250,7 +250,7 @@ struct TVSpokenWordView: View {
                                             .contextMenu { bookMenu(book, cardID: cardID) }
                                             .id(cardID)
                                     }
-                                }
+                                }.padding(.leading, 14)
                             }
                             if !shelf.isEmpty {
                                 section(
