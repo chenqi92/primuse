@@ -3,7 +3,10 @@ import PrimuseKit
 
 struct SongInfoSheet: View {
     let song: Song
-    private var catalogSong: Song { library.song(id: song.id) ?? song }
+    private var catalogSong: Song {
+        if let editedSong, editedSong.id == song.id { return editedSong }
+        return library.song(id: song.id) ?? song
+    }
     private var contentMetadata: SongContentMetadata? { catalogSong.contentMetadata }
     @Environment(\.dismiss) private var dismiss
     @Environment(MusicLibrary.self) private var library
@@ -11,6 +14,9 @@ struct SongInfoSheet: View {
     @Environment(MetadataBackfillService.self) private var metadataBackfill
     @Environment(SourcesStore.self) private var sourcesStore
     @State private var showSimilarSongs = false
+    @State private var showTagEditor = false
+    /// 在这里改完存下的那一份,信息页立刻按它显示。
+    @State private var editedSong: Song?
     @State private var resolvedServerFilePath: String?
     private let history = PlayHistoryStore.shared
 
@@ -31,6 +37,15 @@ struct SongInfoSheet: View {
             current.serverFilePath = resolved
         }
         return SongPathPresentationPolicy.displayPath(for: current, sourceType: sourcesStore.source(id: current.sourceID)?.type)
+    }
+
+    /// 「编辑」改的那一行,同播放页的「编辑标签」:Apple Music 正在放的目录歌改资料库里那一份,
+    /// 资料库里没有的、播客单集没处存,不给改。
+    private var tagEditorSong: Song? {
+        let current = catalogSong
+        guard !PodcastPlaybackSong.isEpisode(current) else { return nil }
+        guard current.sourceID == AppleMusicLibraryService.systemSourceID else { return current }
+        return library.song(id: NowPlayingLibraryActions.locationSongID(for: current, library: library))
     }
 
     var body: some View {
@@ -60,10 +75,11 @@ struct SongInfoSheet: View {
 
     #if !os(macOS)
     private var legacyBody: some View {
-        NavigationStack {
+        let current = catalogSong
+        return NavigationStack {
             List {
                 // 歌名、艺术家、专辑能长按拷贝(#84), 跟版权那一行一样。
-                infoRow(String(localized: "title_label"), song.title)
+                infoRow(String(localized: "title_label"), current.title)
                     .textSelection(.enabled)
                 if contentMetadata?.isExplicit == true {
                     infoRow(String(localized: "content_rating"), String(localized: "content_explicit"))
@@ -72,18 +88,18 @@ struct SongInfoSheet: View {
                     infoRow(String(localized: "copyright_label"), copyright, multiline: true)
                         .textSelection(.enabled)
                 }
-                if let artist = library.artistDisplayName(for: song) {
+                if let artist = library.artistDisplayName(for: current) {
                     infoRow(String(localized: "artist_label"), artist)
                         .textSelection(.enabled)
                 }
-                if let album = song.albumDisplayTitle {
+                if let album = current.albumDisplayTitle {
                     infoRow(String(localized: "album_label"), album)
                         .textSelection(.enabled)
                 }
-                if let genre = song.genre { infoRow(String(localized: "genre_label"), genre) }
-                if let year = song.year { infoRow(String(localized: "year_label"), "\(year)") }
-                if let disc = song.discNumber { infoRow(String(localized: "disc_label"), "\(disc)") }
-                if let track = song.trackNumber { infoRow(String(localized: "track_label"), "\(track)") }
+                if let genre = current.genre { infoRow(String(localized: "genre_label"), genre) }
+                if let year = current.year { infoRow(String(localized: "year_label"), "\(year)") }
+                if let disc = current.discNumber { infoRow(String(localized: "disc_label"), "\(disc)") }
+                if let track = current.trackNumber { infoRow(String(localized: "track_label"), "\(track)") }
 
                 Section(String(localized: "playback_info")) {
                     infoRow(String(localized: "stats_play_count"), playbackStats.playCount.formatted())
@@ -98,14 +114,14 @@ struct SongInfoSheet: View {
                 }
 
                 Section(String(localized: "library_info")) {
-                    if let serverPlayCount = song.serverPlayCount {
+                    if let serverPlayCount = current.serverPlayCount {
                         infoRow(
                             String(localized: "server_play_count_label"),
                             serverPlayCount.formatted()
                         )
                     }
-                    infoRow(String(localized: "date_added_label"), song.dateAdded.formatted(date: .long, time: .omitted))
-                    if let lastModified = song.lastModified {
+                    infoRow(String(localized: "date_added_label"), current.dateAdded.formatted(date: .long, time: .omitted))
+                    if let lastModified = current.lastModified {
                         infoRow(String(localized: "last_modified_label"), lastModified.formatted(date: .abbreviated, time: .shortened))
                     }
                     if let sourceName {
@@ -123,20 +139,20 @@ struct SongInfoSheet: View {
                 }
 
                 Section(String(localized: "technical_info")) {
-                    infoRow(String(localized: "format_label"), song.detailedFormatName)
-                    if let sampleRate = song.formattedSampleRate {
+                    infoRow(String(localized: "format_label"), current.detailedFormatName)
+                    if let sampleRate = current.formattedSampleRate {
                         infoRow(String(localized: "sample_rate_label"), sampleRate)
                     }
-                    if let bitDepth = song.formattedBitDepthDetail {
+                    if let bitDepth = current.formattedBitDepthDetail {
                         infoRow(String(localized: "bit_depth_label"), bitDepth)
                     }
-                    if let bitRate = song.formattedBitRate {
+                    if let bitRate = current.formattedBitRate {
                         infoRow(String(localized: "songs_column_bitrate"), bitRate)
                     }
                     if let fileSize = formattedFileSize {
                         infoRow(String(localized: "file_size_label"), fileSize)
                     }
-                    infoRow(String(localized: "duration_label"), formatDuration(song.duration))
+                    infoRow(String(localized: "duration_label"), formatDuration(current.duration))
                 }
 
             }
@@ -151,8 +167,21 @@ struct SongInfoSheet: View {
                     }
                     .accessibilityHint(Text("similar_songs_accessibility_hint"))
                 }
+                if tagEditorSong != nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(String(localized: "edit")) { showTagEditor = true }
+                            .accessibilityIdentifier("songInfo.edit")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "done")) { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showTagEditor) {
+                if let target = tagEditorSong {
+                    TagEditorView(song: target) { editedSong = $0 }
+                        .presentationDetents([.large])
+                        .playerPresentationColorScheme()
                 }
             }
             .sheet(isPresented: $showSimilarSongs) {
@@ -211,19 +240,14 @@ struct SongInfoSheet: View {
                         .foregroundStyle(PMColor.textMuted)
                         .lineLimit(1)
                         .textSelection(.enabled)
-                    Button {
-                        showSimilarSongs = true
-                    } label: {
-                        Label(String(localized: "similar_songs"), systemImage: "sparkles")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(PMColor.text)
-                            .padding(.horizontal, 12)
-                            .frame(height: 28)
-                            .background(PMColor.glassBtn, in: .rect(cornerRadius: 6))
+                    HStack(spacing: 8) {
+                        macHeaderButton("similar_songs", systemImage: "sparkles") { showSimilarSongs = true }
+                            .accessibilityHint(Text("similar_songs_accessibility_hint"))
+                        if tagEditorSong != nil {
+                            macHeaderButton("edit", systemImage: "pencil") { showTagEditor = true }
+                                .accessibilityIdentifier("songInfo.edit")
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .help(Text("similar_songs"))
-                    .accessibilityHint(Text("similar_songs_accessibility_hint"))
                     .padding(.top, 5)
                 }
                 .accessibilityElement(children: .contain)
@@ -308,6 +332,28 @@ struct SongInfoSheet: View {
                 .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
         }
         .similarSongsPanel(isPresented: $showSimilarSongs, seed: current)
+        .sheet(isPresented: $showTagEditor) {
+            if let target = tagEditorSong {
+                TagEditorView(song: target) { editedSong = $0 }
+            }
+        }
+    }
+
+    private func macHeaderButton(
+        _ title: LocalizedStringKey,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(PMColor.text)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background(PMColor.glassBtn, in: .rect(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .help(Text(title))
     }
 
     private var macInfoRows: [MacSongInfoRow] {
