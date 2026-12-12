@@ -472,7 +472,7 @@ struct TVNowPlayingView: View {
                         leftColumn.frame(maxWidth: .infinity, maxHeight: .infinity)
                             .focusSection()
                         lyricsColumn.frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .overlay(alignment: .bottom) { commentTicker }
+                            .opacity(showShelf && store.lyrics.isEmpty ? 0 : 1).overlay(alignment: .bottom) { commentTicker }
                     }
                 }
                 .focusScope(playerFocus)
