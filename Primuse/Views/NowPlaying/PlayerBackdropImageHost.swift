@@ -198,8 +198,15 @@ struct FullBleedTopChrome: View {
     /// 把手离这一条正中横着挪多少(屏幕坐标,右为正):iPhone Duo 上封面伸进了竖栏那一条,
     /// 把手要对着版面那一列的正中，和版面里那根重合。
     var grabberOffset: CGFloat = 0
+    /// 全屏封面画在版面底下，版面里那根把手一直露在封面上(颜色用 `grabberFill`)：这里只垫淡底，不画第二根。
+    var drawsGrabber = true
 
     static func bandHeight(topSafeArea: CGFloat) -> CGFloat { topSafeArea + 44 }
+
+    /// 压在封面上的把手的颜色:和状态栏图标差不多的分量(#338)。
+    static func grabberFill(_ appearance: NowPlayingAppearance) -> Color {
+        appearance.primary.opacity(appearance.isLight ? 0.3 : 0.36)
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -211,13 +218,15 @@ struct FullBleedTopChrome: View {
             .frame(height: Self.bandHeight(topSafeArea: topSafeArea))
             .modifier(NowPlayingPullFade(motion: pullMotion))
 
-            Capsule()
-                .fill(appearance.primary.opacity(appearance.isLight ? 0.3 : 0.36))
-                .frame(width: 48, height: 5)
-                .shadow(color: .black.opacity(appearance.isLight ? 0 : 0.16), radius: 1.5)
-                .playerGrabberVisibility()
-                .padding(.top, topSafeArea + 6)
-                .offset(x: grabberOffset)
+            if drawsGrabber {
+                Capsule()
+                    .fill(Self.grabberFill(appearance))
+                    .frame(width: 48, height: 5)
+                    .shadow(color: .black.opacity(appearance.isLight ? 0 : 0.16), radius: 1.5)
+                    .playerGrabberVisibility()
+                    .padding(.top, topSafeArea + 6)
+                    .offset(x: grabberOffset)
+            }
         }
         .frame(height: Self.bandHeight(topSafeArea: topSafeArea), alignment: .top)
         .allowsHitTesting(false)
@@ -261,6 +270,8 @@ struct FullBleedArtworkTop: View {
     var grabberOffset: CGFloat = 0
     /// 全屏封面按主体取景(`FullScreenArtworkAnalysis`),顶上那张模糊封面跟着挪,和下面的封面对齐。
     var framesSubject = false
+    /// 见 `FullBleedTopChrome.drawsGrabber`。
+    var drawsGrabber = true
 
     @AppStorage(PlayerAppearancePreferences.fullBleedTopSofteningKey)
     private var softens = PlayerAppearancePreferences.fullBleedTopSofteningByDefault
@@ -284,7 +295,8 @@ struct FullBleedArtworkTop: View {
                 appearance: appearance,
                 softened: softens,
                 pullMotion: pullMotion,
-                grabberOffset: grabberOffset
+                grabberOffset: grabberOffset,
+                drawsGrabber: drawsGrabber
             )
                 .frame(width: artworkRect.width)
                 .position(x: artworkRect.midX, y: artworkRect.minY + band / 2)

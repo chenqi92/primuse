@@ -129,6 +129,81 @@ struct FullScreenArtworkScrimTests {
         #expect(scrim(isLight: true, luminance: 0.1).bottomOpacity > scrim(isLight: true, luminance: 0.9).bottomOpacity)
     }
 
+    /// 深色外观、「背景浓淡」最鲜艳、封面下半部很亮(白、亮黄、浅粉):艺人那一行 ≥3:1、歌名 ≥4.5:1。
+    @Test("Bright covers keep the artist line at 3:1 and the title at 4.5:1 even at the most vivid setting")
+    func brightCoversStayLegible() {
+        typealias Scrim = FullScreenArtworkScrim
+        typealias RGB = ThemeAccentContrastPolicy.RGB
+        let covers: [RGB] = [
+            .white,
+            RGB(red: 1, green: 0.9, blue: 0.2),
+            RGB(red: 1, green: 1, blue: 0),
+            RGB(red: 1, green: 0.8, blue: 0.85),
+            RGB(red: 0.3, green: 0.95, blue: 0.95),
+            RGB(red: 0.8, green: 0.8, blue: 0.8),
+        ]
+        for strength in [0.7, 1.0] {
+            for cover in covers {
+                let luminance = ThemeAccentContrastPolicy.relativeLuminance(of: cover)
+                let scrim = Scrim(backdrop: PlayerBackdropScrimPolicy.scrim(
+                    isLight: false, strength: strength, usesIncreasedContrast: false, imageLuminance: luminance
+                ), isLight: false, lowerLuminance: luminance)
+                let artist = Scrim.textContrast(
+                    ink: .dark, cover: cover, scrim: scrim.middleOpacity, textOpacity: Scrim.Ink.dark.secondaryOpacity
+                )
+                let title = Scrim.textContrast(
+                    ink: .dark, cover: cover, scrim: scrim.middleOpacity, textOpacity: Scrim.Ink.dark.primaryOpacity
+                )
+                #expect(artist >= 3.0, "artist \(artist) on \(cover) at \(strength)")
+                #expect(title >= 4.49, "title \(title) on \(cover) at \(strength)")
+            }
+        }
+    }
+
+    @Test("The text floor only raises, and leaves the default look and dark covers alone")
+    func textFloorOnlyRaises() {
+        typealias Scrim = FullScreenArtworkScrim
+        func middle(isLight: Bool, strength: Double, luminance: Double?) -> (plain: Double, legible: Double) {
+            let backdrop = PlayerBackdropScrimPolicy.scrim(
+                isLight: isLight, strength: strength, usesIncreasedContrast: false, imageLuminance: luminance
+            )
+            return (Scrim(backdrop: backdrop).middleOpacity,
+                    Scrim(backdrop: backdrop, isLight: isLight, lowerLuminance: luminance).middleOpacity)
+        }
+        // 默认浓淡、深色外观的白封面本来就够,不变;暗封面、中灰、浅色外观都不变;没有亮度时不提。
+        let white = middle(isLight: false, strength: 0.7, luminance: 1)
+        #expect(white.legible == white.plain)
+        for luminance in [0.0, 0.05, 0.21] {
+            let dark = middle(isLight: false, strength: 1, luminance: luminance)
+            #expect(dark.legible == dark.plain)
+        }
+        for luminance in [0.0, 0.2, 0.5, 1] {
+            for strength in [0.0, 0.7, 1] {
+                let light = middle(isLight: true, strength: strength, luminance: luminance)
+                #expect(light.legible == light.plain)
+            }
+        }
+        let unknown = middle(isLight: false, strength: 1, luminance: nil)
+        #expect(unknown.legible == unknown.plain)
+        // 默认浓淡下亮黄这类封面只多一点点;最鲜艳时提得多,但不超过上限,屏底始终不比歌名那一带淡。
+        let yellow = ThemeAccentContrastPolicy.relativeLuminance(of: .init(red: 1, green: 0.9, blue: 0.2))
+        let byDefault = middle(isLight: false, strength: 0.7, luminance: yellow)
+        #expect(byDefault.legible >= byDefault.plain)
+        #expect(byDefault.legible - byDefault.plain < 0.04)
+        for luminance in stride(from: 0.0, through: 1.0, by: 0.05) {
+            for strength in [0.0, 0.5, 1] {
+                let values = middle(isLight: false, strength: strength, luminance: luminance)
+                #expect(values.legible >= values.plain)
+                #expect(values.legible <= Scrim.maximumOpacity)
+                let scrim = Scrim(backdrop: PlayerBackdropScrimPolicy.scrim(
+                    isLight: false, strength: strength, usesIncreasedContrast: false, imageLuminance: luminance
+                ), isLight: false, lowerLuminance: luminance)
+                #expect(scrim.bottomOpacity >= scrim.middleOpacity)
+            }
+        }
+        #expect(Scrim.legibleMiddleOpacity(.nan, isLight: false, lowerLuminance: 1) <= Scrim.maximumOpacity)
+    }
+
     @Test("The gradient is clear above the title and rises smoothly to the bottom")
     func stopsRiseSmoothly() throws {
         let stops = FullScreenArtworkScrim.stops(contentTop: 0.64, middle: 0.4, bottom: 0.7)

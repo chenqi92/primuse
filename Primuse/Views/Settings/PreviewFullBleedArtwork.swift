@@ -86,7 +86,7 @@ struct PreviewFullScreenArtwork: View {
             strength: AppThemePreferences.normalizedAmbientStrength(ambientStrength),
             usesIncreasedContrast: colorSchemeContrast == .increased,
             imageLuminance: resolved?.lowerLuminance
-        ))
+        ), isLight: appearance.isLight, lowerLuminance: resolved?.lowerLuminance)
         ZStack(alignment: .top) {
             artwork(side: side, offset: offset)
             FullScreenArtworkScrimGradient(

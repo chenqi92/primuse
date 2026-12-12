@@ -103,6 +103,26 @@ final class FullScreenArtworkFlightTests: XCTestCase {
         XCTAssertLessThan(red(scrimmed, y: 250), red(scrimmed, y: 150))
     }
 
+    /// 全屏封面画在版面底下时,顶上那一截只垫淡底、不再画把手:版面里那根露在封面上,不会叠成两根。
+    func testTopChromeLeavesTheGrabberToTheLayout() throws {
+        let appearance = NowPlayingAppearance(colorScheme: .dark, contrast: .standard)
+        let size = CGSize(width: 120, height: 80)
+        func chrome(drawsGrabber: Bool) -> some View {
+            ZStack(alignment: .top) {
+                Color.black
+                FullBleedTopChrome(topSafeArea: 20, appearance: appearance, drawsGrabber: drawsGrabber)
+            }
+        }
+        // 把手 48×5,横向居中,上沿在 topSafeArea + 6 = 26。
+        func grabberRed(_ pixels: [UInt8]) -> Int { Int(pixels[(28 * Int(size.width) + 60) * 4]) }
+        let drawn = try render(chrome(drawsGrabber: true), size: size)
+        let left = try render(chrome(drawsGrabber: false), size: size)
+        XCTAssertGreaterThan(grabberRed(drawn), grabberRed(left) + 40)
+        // 淡底照旧:把手以外的那一行两边一样。
+        let bandOffset = (28 * Int(size.width) + 10) * 4
+        XCTAssertLessThanOrEqual(abs(Int(drawn[bandOffset]) - Int(left[bandOffset])), 2)
+    }
+
     /// 顶部柔化那张模糊封面按同一个取景挪:取景点在左边时往右挪,居中或没有取景时不动。
     func testTopSofteningFollowsTheFraming() {
         let page = CGRect(x: 0, y: 0, width: 393, height: 852)

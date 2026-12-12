@@ -55,7 +55,9 @@ public enum FullScreenArtworkFraming {
 /// 全屏封面下半部的渐变遮罩:歌名、进度条和按钮压在封面上,这一截垫一层播放页底色,封面再亮再花字也看得清。
 ///
 /// 浓淡和背景图同一套规则(`PlayerBackdropScrimPolicy`:跟「背景浓淡」走,按封面下半部的亮度增减),
-/// 再垫上两个下限。歌名以上完全透明,往上渐隐 `fadeLength` 那么长,看不出从哪一行开始。
+/// 再垫上两个下限;封面下半部很亮(深色外观)或很暗(浅色外观)时,歌名那一带再按文字的对比度往上提
+/// (`legibleMiddleOpacity`),「背景浓淡」拉到最鲜艳也读得清。歌名以上完全透明,往上渐隐 `fadeLength`
+/// 那么长,看不出从哪一行开始。
 public struct FullScreenArtworkScrim: Equatable, Sendable {
     public struct Stop: Equatable, Sendable {
         /// 占整屏高度的比例,0 是顶。
@@ -69,15 +71,87 @@ public struct FullScreenArtworkScrim: Equatable, Sendable {
     public static let minimumMiddleOpacity = 0.34
     public static let minimumBottomOpacity = 0.56
 
+    /// 最浓到这么浓,封面总还透得出来。
+    public static let maximumOpacity = 0.92
+    /// 艺人那一行(次要文字)压在封面上至少要有的对比度。
+    public static let secondaryTextContrast = 3.0
+    /// 歌名(主要文字)的对比度:遮罩最浓也做得到时才要求,做不到时只保艺人那一行。
+    public static let primaryTextContrast = 4.5
+
     public let middleOpacity: Double
     public let bottomOpacity: Double
 
-    public init(backdrop: PlayerBackdropScrim) {
+    /// `isLight`、`lowerLuminance`(封面下半部的相对亮度)给了时,歌名那一带按文字对比度再提一次;没给时只垫下限。
+    public init(backdrop: PlayerBackdropScrim, isLight: Bool = false, lowerLuminance: Double? = nil) {
         func clamped(_ value: Double, floor: Double) -> Double {
-            min(0.92, max(floor, value.isFinite ? value : floor))
+            min(Self.maximumOpacity, max(floor, value.isFinite ? value : floor))
         }
-        middleOpacity = clamped(backdrop.middleOpacity, floor: Self.minimumMiddleOpacity)
+        middleOpacity = Self.legibleMiddleOpacity(
+            clamped(backdrop.middleOpacity, floor: Self.minimumMiddleOpacity),
+            isLight: isLight,
+            lowerLuminance: lowerLuminance
+        )
         bottomOpacity = max(middleOpacity, clamped(backdrop.bottomOpacity, floor: Self.minimumBottomOpacity))
+    }
+
+    /// 播放页压在封面上的字:底色、字色和主次两档的不透明度,同 App 里 `NowPlayingAppearance` 的标准对比度那一档
+    /// (打开「增强对比度」时字更实,按这一档算是偏保守的)。
+    public struct Ink: Equatable, Sendable {
+        public let base: ThemeAccentContrastPolicy.RGB
+        public let text: ThemeAccentContrastPolicy.RGB
+        public let primaryOpacity: Double
+        public let secondaryOpacity: Double
+
+        public static let dark = Ink(
+            base: .init(red: 0.035, green: 0.043, blue: 0.055), text: .white, primaryOpacity: 1, secondaryOpacity: 0.72
+        )
+        public static let light = Ink(
+            base: .init(red: 0.94, green: 0.945, blue: 0.955), text: .black, primaryOpacity: 0.88, secondaryOpacity: 0.64
+        )
+    }
+
+    /// 歌名那一带的浓度按文字对比度往上提:封面下半部当成相对亮度 `lowerLuminance` 的灰,遮罩(播放页底色)
+    /// 以这个浓度盖在上面,艺人那一行要有 `secondaryTextContrast`、歌名要有 `primaryTextContrast`(最浓也做不到时
+    /// 只保艺人那一行)。只提不降:已经够、没有亮度、或者再浓反而更糊(浅色外观下比底色还亮的封面)时原样返回。
+    public static func legibleMiddleOpacity(_ middle: Double, isLight: Bool, lowerLuminance: Double?) -> Double {
+        let middle = middle.isFinite ? min(max(middle, 0), maximumOpacity) : minimumMiddleOpacity
+        guard let lowerLuminance, lowerLuminance.isFinite else { return middle }
+        let cover = ThemeIconContrastPolicy.gray(withRelativeLuminance: lowerLuminance)
+        let ink = isLight ? Ink.light : Ink.dark
+        func contrast(_ opacity: Double, text textOpacity: Double) -> Double {
+            textContrast(ink: ink, cover: cover, scrim: opacity, textOpacity: textOpacity)
+        }
+        func meets(_ opacity: Double, primary: Bool) -> Bool {
+            contrast(opacity, text: ink.secondaryOpacity) >= secondaryTextContrast
+                && (!primary || contrast(opacity, text: ink.primaryOpacity) >= primaryTextContrast)
+        }
+        guard contrast(maximumOpacity, text: ink.secondaryOpacity) > contrast(middle, text: ink.secondaryOpacity) else {
+            return middle
+        }
+        let wantsPrimary = meets(maximumOpacity, primary: true)
+        if meets(middle, primary: wantsPrimary) { return middle }
+        guard meets(maximumOpacity, primary: wantsPrimary) else { return maximumOpacity }
+        // 遮罩越浓,字和底的对比度越高(上面已经排除了反过来的情况),可以二分。
+        var low = middle
+        var high = maximumOpacity
+        for _ in 0..<32 {
+            let mid = (low + high) / 2
+            if meets(mid, primary: wantsPrimary) {
+                high = mid
+            } else {
+                low = mid
+            }
+        }
+        return high
+    }
+
+    /// 字(`textOpacity` 那么实)压在「以 `scrim` 浓度盖了一层底色的封面」上的对比度。sRGB 数值线性混合,
+    /// 同屏幕上半透明叠加的结果(`ThemeIconContrastPolicy.composite`)。
+    public static func textContrast(
+        ink: Ink, cover: ThemeAccentContrastPolicy.RGB, scrim: Double, textOpacity: Double
+    ) -> Double {
+        let ground = ThemeIconContrastPolicy.composite(ink.base, opacity: scrim, over: cover)
+        return ThemeIconContrastPolicy.contrast(ink.text, opacity: textOpacity, over: ground)
     }
 
     /// 渐变的几个点。`contentTop` 是歌名上沿在整屏里的高度比例:往上一截按 smoothstep 取的点从 0 升到 `middle`,

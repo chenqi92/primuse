@@ -4113,9 +4113,10 @@ struct NowPlayingView: View {
     }
 
     /// 画在版面之上的大封面(按锚点飞到封面 / 歌词小封面位)与手机横屏抬起的那几样。
-    private func playerArtworkOverlays(anchors: LyricsArtworkAnchorKey.Value) -> some View {
+    /// `drawsArtwork` 为假:全屏封面画在版面底下(见 `portraitLayout`)，这里只画其余几样。
+    private func playerArtworkOverlays(anchors: LyricsArtworkAnchorKey.Value, drawsArtwork: Bool) -> some View {
         ZStack {
-            lyricsArtworkOverlay(anchors: anchors)
+            lyricsArtworkOverlay(anchors: drawsArtwork ? anchors : [:])
             if currentItemIsPodcast, player.offersSpokenWordVideoToggle,
                !player.isMusicVideoPlaybackActive, !showLyrics {
                 GeometryReader { geometry in
@@ -4529,6 +4530,10 @@ struct NowPlayingView: View {
             let artSize = portraitLayoutInsets.artworkSize
             // 按尺寸选的是哪一副构图。它变了(开合、转屏)就让封面等主元素滑到新位置、其余淡入。
             let canvasKey = NowPlayingCanvasKey(layoutMode: playerLayoutMode, arrangement: arrangement)
+            // 全屏封面画在版面底下(`portraitLayout` 的背景，同一套输入)，这一层不再画它。不看歌词开关：切歌词时封面层不挪窝。
+            let artworkAboveLayout = arrangement != nil || !usesFullScreenArtwork(
+                in: geo.size, lyricsInline: nil, usesToolColumn: barLayout.column != nil, insets: portraitLayoutInsets
+            )
 
             ZStack {
                 PlayerLyricsLoadingTask(player: player,
@@ -4700,7 +4705,7 @@ struct NowPlayingView: View {
                                 // 常驻歌词先挂、大封面后挂:封面⇄歌词切换途中飞行的封面要盖住正在淡入淡出的歌词。
                                 .modifier(persistentPhoneLyricsOverlay(isActive: usesPersistentPhoneLyrics))
                                 .overlayPreferenceValue(LyricsArtworkAnchorKey.self) { anchors in
-                                    playerArtworkOverlays(anchors: anchors)
+                                    playerArtworkOverlays(anchors: anchors, drawsArtwork: artworkAboveLayout)
                                     playerToolColumnLayer(
                                         geo: geo,
                                         safeInsets: safeInsets,
@@ -4746,7 +4751,7 @@ struct NowPlayingView: View {
                     .overlayPreferenceValue(LyricsArtworkAnchorKey.self) { anchors in
                         // 转轮打开时这一层画在转轮正中那一面里(见上),这里不再画第二份。
                         if !usesPlayerCarousel {
-                            playerArtworkOverlays(anchors: anchors)
+                            playerArtworkOverlays(anchors: anchors, drawsArtwork: artworkAboveLayout)
                             playerToolColumnLayer(
                                 geo: geo,
                                 safeInsets: safeInsets,
@@ -7876,10 +7881,10 @@ struct NowPlayingView: View {
             }
         } else {
         VStack(spacing: 0) {
-                    // Grabber handle (system-matching dimensions)
+                    // 下拉把手(尺寸同系统)。全屏封面画在版面底下，这根一直压在封面上，按封面上那根的分量画(#338)。
                     if retainsCompactLyricsMiddle || !showLyrics || !isLyricsImmersive {
                         Capsule()
-                            .fill(appearance.tertiary)
+                            .fill(fullScreenArtwork ? FullBleedTopChrome.grabberFill(appearance) : appearance.tertiary)
                             .frame(width: 48, height: 5)
                             .playerGrabberVisibility()
                             .frame(maxWidth: .infinity)
@@ -8075,12 +8080,14 @@ struct NowPlayingView: View {
                 .padding(.leading, insets.containerLeading)
                 .padding(.trailing, insets.containerTrailing)
                 // 铺满封面下面那一截垫在歌名和控件底下，盖住色场的下半(见 `FullBleedArtworkExtension`)。
+                // 全屏封面整层画在这里：歌名、进度和按钮压在封面上(版面上面那一层这时不画它，见 `playerCanvas`)。
                 .backgroundPreferenceValue(LyricsArtworkAnchorKey.self) { anchors in
                     fullBleedArtworkExtension(anchor: fullBleedArtwork ? anchors[.cover] : nil)
                         .modifier(NowPlayingCoverExtensionVisibility(
                             presentation: retainsCompactLyricsMiddle && usesFullBleedArtwork ? lyricsPresentation : nil,
                             reduceMotion: reduceMotion
                         ))
+                    if fullScreenArtwork { lyricsArtworkOverlay(anchors: anchors) }
                 }
         }
     }
@@ -9844,6 +9851,7 @@ struct NowPlayingView: View {
 
                 // 铺满封面压住了状态栏与下拉把手：顶上那一截换成模糊的封面(设置里可关)、垫一道淡底，
                 // 把手画在封面上面。版面里那根把手还在原位，被封面盖着；切到歌词时这几样淡出，露出的正是它。
+                // 全屏封面画在版面底下，版面里那根本来就露着，这里只垫淡底、不画第二根。
                 if anchor.coversTopChrome {
                     FullBleedArtworkTop(
                         song: player.currentSong,
@@ -9854,7 +9862,8 @@ struct NowPlayingView: View {
                         allowsLoading: isPresentationSettled,
                         pullMotion: surfaceMotion,
                         grabberOffset: (anchor.chromeLeftInset - anchor.chromeRightInset) / 2,
-                        framesSubject: anchor.fillsPage
+                        framesSubject: anchor.fillsPage,
+                        drawsGrabber: !anchor.fillsPage
                     )
                     .transition(.opacity)
                 }

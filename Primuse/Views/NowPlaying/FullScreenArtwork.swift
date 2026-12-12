@@ -138,14 +138,15 @@ struct FullScreenArtworkFlightInput {
     var cacheKey: String { FullScreenArtworkAnalysis.cacheKey(song: song, coverRevision: coverRevision) }
     var loadKey: LoadKey { LoadKey(cacheKey: cacheKey, allowsLoading: allowsLoading) }
 
-    /// 遮罩的浓淡:和背景图一样跟「背景浓淡」与封面下半部的亮度走,再垫上下限(`FullScreenArtworkScrim`)。
+    /// 遮罩的浓淡:和背景图一样跟「背景浓淡」与封面下半部的亮度走,再垫上下限;封面很亮时歌名那一带按文字
+    /// 对比度再提(`FullScreenArtworkScrim`)。
     func scrim(lowerLuminance: Double?) -> FullScreenArtworkScrim {
         FullScreenArtworkScrim(backdrop: PlayerBackdropScrimPolicy.scrim(
             isLight: isLight,
             strength: strength,
             usesIncreasedContrast: usesIncreasedContrast,
             imageLuminance: lowerLuminance
-        ))
+        ), isLight: isLight, lowerLuminance: lowerLuminance)
     }
 
     /// 交给飞行修饰的那一份:停在全屏位时按主体取景、画遮罩;其余时候取景正中、遮罩为 0,飞行途中一起插值。
