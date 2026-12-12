@@ -119,11 +119,16 @@ struct ArtistMergeView: View {
     @State private var isPreparing = false
     @State private var reviewedSongIDs: [String] = [] // crash-pattern: allow song-id-collection-property bounded song IDs matching selected artist names under review
     @State private var preparationTask: Task<Void, Never>?
+    /// 可挑的名字(艺人与专辑艺人去重,按 `localizedStandardCompare` 排)。艺人、专辑的修订号变了才重取、在主线程外重排:
+    /// body 每输入一个字、每点一行都要求值,不在那里读目录、排上万个名字。`namesToken` 是排好的那一份对应的修订号。
+    @State private var artistNames: [String] = []
+    @State private var namesToken: [UInt64]?
     private var mergeService: ArtistMergeService { .shared }
 
-    private var artistNames: [String] {
-        Set((library.catalogArtists() + library.catalogAlbumArtists()).map(\.name))
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    /// 名字列表跟着变的修订号:`catalogArtists()` 看艺人,`catalogAlbumArtists()` 还看专辑;目录读不了时两者都是空的。
+    private var currentNamesToken: [UInt64] {
+        guard let revisions = library.catalogHost?.revisions else { return [] }
+        return [revisions.artists, revisions.albums, revisions.isReadable ? 1 : 0]
     }
     private var validName: Bool {
         !canonicalName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -201,6 +206,7 @@ struct ArtistMergeView: View {
                         #else
                         TextField("filter_artists_placeholder", text: $query)
                         #endif
+                        if namesToken == nil { ProgressView() }
                         ForEach(artistNames.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }, id: \.self) { name in
                             Button {
                                 if selected.contains(name) { selected.remove(name) } else { selected.insert(name) }
@@ -278,10 +284,21 @@ struct ArtistMergeView: View {
                 }
             }
             .onDisappear { preparationTask?.cancel() }
+            .task(id: currentNamesToken) { await loadArtistNames(token: currentNamesToken) }
         }
         #if os(macOS)
         .frame(minWidth: 480, idealWidth: 520, minHeight: 520, idealHeight: 600)
         #endif
+    }
+
+    private func loadArtistNames(token: [UInt64]) async {
+        let names = (library.catalogArtists() + library.catalogAlbumArtists()).map(\.name)
+        let sorted = await Task.detached(priority: .userInitiated) {
+            Set(names).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        }.value
+        guard !Task.isCancelled else { return }
+        artistNames = sorted
+        namesToken = token
     }
 
     #if os(macOS)
