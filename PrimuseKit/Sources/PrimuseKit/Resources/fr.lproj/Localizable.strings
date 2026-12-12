@@ -1190,3 +1190,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "Garder le menu du haut actuel";
 "ext.tv.miniPlayer.accessibility" = "À l’écoute : %@";
 "ext.tv.miniPlayer.hint" = "Ouvre le lecteur";
+"ext.tv.options.commentTicker" = "Bandeau de commentaires";
+"ext.tv.comments.layout.list" = "Liste";
+"ext.tv.comments.layout.scroll" = "Défilement";
+"ext.tv.comments.scroll.pause" = "Mettre le défilement en pause";
+"ext.tv.comments.scroll.resume" = "Reprendre le défilement";
+"ext.tv.comments.scroll.reducedMotion" = "Réduire les animations ou VoiceOver est activé : les commentaires s’affichent en liste";

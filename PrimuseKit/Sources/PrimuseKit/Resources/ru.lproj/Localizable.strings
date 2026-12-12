@@ -1137,3 +1137,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "Оставить текущее верхнее меню";
 "ext.tv.miniPlayer.accessibility" = "Сейчас играет: %@";
 "ext.tv.miniPlayer.hint" = "Открывает плеер";
+"ext.tv.options.commentTicker" = "Бегущая строка комментариев";
+"ext.tv.comments.layout.list" = "Список";
+"ext.tv.comments.layout.scroll" = "Прокрутка";
+"ext.tv.comments.scroll.pause" = "Остановить прокрутку";
+"ext.tv.comments.scroll.resume" = "Продолжить прокрутку";
+"ext.tv.comments.scroll.reducedMotion" = "Включено «Уменьшение движения» или VoiceOver, поэтому комментарии показаны списком";

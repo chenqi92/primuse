@@ -1137,3 +1137,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "Mevcut üst menüyü koru";
 "ext.tv.miniPlayer.accessibility" = "Şimdi çalıyor: %@";
 "ext.tv.miniPlayer.hint" = "Oynatıcıyı açar";
+"ext.tv.options.commentTicker" = "Yorum bandı";
+"ext.tv.comments.layout.list" = "Liste";
+"ext.tv.comments.layout.scroll" = "Kaydırma";
+"ext.tv.comments.scroll.pause" = "Kaydırmayı duraklat";
+"ext.tv.comments.scroll.resume" = "Kaydırmayı sürdür";
+"ext.tv.comments.scroll.reducedMotion" = "Hareketi Azalt veya VoiceOver açık olduğundan yorumlar liste olarak gösteriliyor";

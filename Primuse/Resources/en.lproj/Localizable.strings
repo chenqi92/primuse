@@ -6823,7 +6823,7 @@
 "lyrics_translation_ai_allow_sending" = "Allow Sending Content";
 "lyrics_translation_offline_unavailable_system" = "Offline packs can't be downloaded on this device right now (requires tvOS 26.4 or later).";
 "lyrics_translation_tv_offline_footer" = "Translates directly between English and Persian, and between English and Chinese (Simplified, Traditional), Japanese and Korean; other pairs among these go through English. Packs stay on this device and can be removed anytime.";
-"lyrics_translation_tv_open_panel_hint" = "Use the Lyrics Translation button in the controls";
+"lyrics_translation_tv_open_panel_hint" = "Open Lyrics Translation from More";
 "lyrics_translation_ai_fell_back_offline" = "Intelligent Translation wasn't used; offline packs took over";
 "lyrics_translation_use_smart" = "Translate Lyrics with AI";
 "lyrics_translation_ai_notice_builtin_consent" = "Built-in AI isn't agreed to yet; used System Translation";

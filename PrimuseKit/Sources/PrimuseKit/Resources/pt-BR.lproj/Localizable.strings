@@ -1137,3 +1137,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "Manter o menu superior atual";
 "ext.tv.miniPlayer.accessibility" = "Tocando agora: %@";
 "ext.tv.miniPlayer.hint" = "Abre o player";
+"ext.tv.options.commentTicker" = "Faixa de comentários";
+"ext.tv.comments.layout.list" = "Lista";
+"ext.tv.comments.layout.scroll" = "Rolagem";
+"ext.tv.comments.scroll.pause" = "Pausar rolagem";
+"ext.tv.comments.scroll.resume" = "Retomar rolagem";
+"ext.tv.comments.scroll.reducedMotion" = "Reduzir Movimento ou VoiceOver está ativado, então os comentários aparecem em lista";

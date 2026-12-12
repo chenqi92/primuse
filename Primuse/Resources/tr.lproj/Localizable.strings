@@ -6965,7 +6965,7 @@
 "lyrics_translation_ai_allow_sending" = "İçerik gönderimine izin ver";
 "lyrics_translation_offline_unavailable_system" = "Bu cihazda şu an çevrimdışı paket indirilemiyor (tvOS 26.4 veya üstü gerekir).";
 "lyrics_translation_tv_offline_footer" = "İngilizce ile Farsça ve İngilizce ile Çince (Basitleştirilmiş, Geleneksel), Japonca ve Korece arasında doğrudan çevirir; diğer eşleşmeler İngilizce üzerinden gider. Paketler bu cihazda kalır ve istediğiniz zaman kaldırılabilir.";
-"lyrics_translation_tv_open_panel_hint" = "Denetimlerdeki Şarkı sözü çevirisi düğmesini kullanın";
+"lyrics_translation_tv_open_panel_hint" = "Daha Fazla menüsündeki Şarkı sözü çevirisini kullanın";
 "lyrics_translation_ai_fell_back_offline" = "Akıllı Çeviri kullanılamadı; çevrimdışı paketler devraldı";
 "lyrics_translation_use_smart" = "Sözleri yapay zekâyla çevir";
 "lyrics_translation_ai_notice_builtin_consent" = "Yerleşik yapay zekâya henüz onay verilmedi; Sistem Çevirisi kullanıldı";

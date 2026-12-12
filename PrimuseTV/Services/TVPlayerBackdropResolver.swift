@@ -16,6 +16,8 @@ final class TVPlayerBackdropResolver {
         let id: String
         let source: PlayerBackdropSource
         let image: CGImage
+        /// 后台估出的亮度（0…1）：保护渐变按它调，深色外观下亮图再压一层黑。
+        let luminance: Double?
     }
 
     struct Request: Equatable {
@@ -151,9 +153,16 @@ final class TVPlayerBackdropResolver {
             if loadingKey != nil, loadingKey != key { cancelLoading() }
             return
         }
-        if let cached = PlayerBackdropMemoryCache.shared.image(forKey: key) {
-            cancelLoading()
-            frame = Frame(id: key, source: source, image: cached)
+        if let cached = PlayerBackdropMemoryCache.shared.entry(forKey: key) {
+            if let luminance = cached.luminance {
+                cancelLoading()
+                frame = Frame(id: key, source: source, image: cached.image, luminance: luminance)
+                return
+            }
+            // 内存里有图却没亮度（专辑页的图片墙用同一个 key 只存了图）：后台补算亮度再换上，
+            // 不先铺一张没按亮度压暗的。
+            let image = cached.image
+            startLoading(key: key, source: source) { image }
             return
         }
         if let failedAt = failedKeys[key] {
@@ -163,27 +172,42 @@ final class TVPlayerBackdropResolver {
             }
             failedKeys[key] = nil
         }
-        guard loadingKey != key else { return }
-        cancelLoading()
-        loadingKey = key
-        loadTask = Task { [weak self] in
-            let image = await Task.detached(priority: .userInitiated) { await load() }.value
-            guard let self, !Task.isCancelled, self.loadingKey == key else { return }
-            self.loadingKey = nil
-            if let image {
-                PlayerBackdropMemoryCache.shared.insert(image, forKey: key)
-                self.frame = Frame(id: key, source: source, image: image)
-            } else {
-                self.failedKeys[key] = Date()
-                self.frame = nil
-            }
-        }
+        startLoading(key: key, source: source, load: load)
     }
 
     private func cancelLoading() {
         loadTask?.cancel()
         loadTask = nil
         loadingKey = nil
+    }
+}
+
+extension TVPlayerBackdropResolver {
+    /// 后台取图（读盘、取图、缩放、模糊）并估亮度，两样一起存进内存缓存，好了再换上。
+    /// 估亮度只把图画进 16×16 的小图取 70 分位，不重新解码。
+    private func startLoading(
+        key: String,
+        source: PlayerBackdropSource,
+        load: @escaping @Sendable () async -> CGImage?
+    ) {
+        guard loadingKey != key else { return }
+        cancelLoading()
+        loadingKey = key
+        loadTask = Task { [weak self] in
+            let resolved: (image: CGImage, luminance: Double)? = await Task.detached(priority: .userInitiated) {
+                guard let image = await load() else { return nil }
+                return (image, PlayerBackdropImaging.estimatedLuminance(of: image))
+            }.value
+            guard let self, !Task.isCancelled, self.loadingKey == key else { return }
+            self.loadingKey = nil
+            if let resolved {
+                PlayerBackdropMemoryCache.shared.insert(resolved.image, luminance: resolved.luminance, forKey: key)
+                self.frame = Frame(id: key, source: source, image: resolved.image, luminance: resolved.luminance)
+            } else {
+                self.failedKeys[key] = Date()
+                self.frame = nil
+            }
+        }
     }
 }
 

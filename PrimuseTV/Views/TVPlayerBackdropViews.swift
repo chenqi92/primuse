@@ -45,6 +45,7 @@ struct TVPlayerBackdrop: View {
 
         TVAmbientBackdrop(
             tint: tint, tint2: tint2, strength: 1, image: frame?.image, imageID: frame?.id,
+            imageLuminance: frame?.luminance,
             meshPalette: source == .coverAmbient && settings.ambientStyle == .mesh
                 ? songID.map { store.artworkAmbientPalette(forSongID: $0) } ?? []
                 : nil,

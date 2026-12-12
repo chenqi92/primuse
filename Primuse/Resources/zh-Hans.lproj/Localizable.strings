@@ -7152,7 +7152,7 @@
 "lyrics_translation_ai_allow_sending" = "允许发送内容";
 "lyrics_translation_offline_unavailable_system" = "这台设备现在下载不了离线翻译包（需要 tvOS 26.4 或更新版本）。";
 "lyrics_translation_tv_offline_footer" = "英语与波斯语、英语与中文（简体、繁体）日语韩语之间直接翻译，这几种语言之间经英语中转。翻译包下载后存在本机，可以随时移除。";
-"lyrics_translation_tv_open_panel_hint" = "按播放控制里的歌词翻译键处理";
+"lyrics_translation_tv_open_panel_hint" = "在「更多」里的「歌词翻译」处理";
 "lyrics_translation_ai_fell_back_offline" = "智能翻译没用上，改用了离线翻译包";
 "lyrics_translation_use_smart" = "歌词用智能翻译";
 "lyrics_translation_ai_notice_builtin_consent" = "内置 AI 还没同意使用，这次用了系统翻译";

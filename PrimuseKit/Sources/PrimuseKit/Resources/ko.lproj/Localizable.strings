@@ -1190,3 +1190,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "지금의 상단 메뉴 유지";
 "ext.tv.miniPlayer.accessibility" = "지금 재생 중: %@";
 "ext.tv.miniPlayer.hint" = "플레이어를 엽니다";
+"ext.tv.options.commentTicker" = "댓글 티커";
+"ext.tv.comments.layout.list" = "목록";
+"ext.tv.comments.layout.scroll" = "스크롤";
+"ext.tv.comments.scroll.pause" = "스크롤 일시 정지";
+"ext.tv.comments.scroll.resume" = "스크롤 다시 시작";
+"ext.tv.comments.scroll.reducedMotion" = "동작 줄이기 또는 VoiceOver가 켜져 있어 댓글이 목록으로 표시됩니다";

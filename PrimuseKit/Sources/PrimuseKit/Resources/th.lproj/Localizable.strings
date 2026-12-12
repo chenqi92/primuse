@@ -1137,3 +1137,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "ใช้เมนูด้านบนแบบเดิม";
 "ext.tv.miniPlayer.accessibility" = "กำลังเล่น: %@";
 "ext.tv.miniPlayer.hint" = "เปิดหน้าเครื่องเล่น";
+"ext.tv.options.commentTicker" = "แถบความคิดเห็น";
+"ext.tv.comments.layout.list" = "รายการ";
+"ext.tv.comments.layout.scroll" = "เลื่อน";
+"ext.tv.comments.scroll.pause" = "หยุดเลื่อนชั่วคราว";
+"ext.tv.comments.scroll.resume" = "เลื่อนต่อ";
+"ext.tv.comments.scroll.reducedMotion" = "เปิดลดการเคลื่อนไหวหรือ VoiceOver อยู่ ความคิดเห็นจึงแสดงเป็นรายการ";

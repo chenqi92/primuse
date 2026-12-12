@@ -6965,7 +6965,7 @@
 "lyrics_translation_ai_allow_sending" = "อนุญาตให้ส่งเนื้อหา";
 "lyrics_translation_offline_unavailable_system" = "ตอนนี้อุปกรณ์นี้ดาวน์โหลดแพ็กออฟไลน์ไม่ได้ (ต้องใช้ tvOS 26.4 ขึ้นไป)";
 "lyrics_translation_tv_offline_footer" = "แปลตรงระหว่างอังกฤษกับเปอร์เซีย และระหว่างอังกฤษกับจีน (ตัวย่อ ตัวเต็ม) ญี่ปุ่น เกาหลี คู่ภาษาอื่นในกลุ่มนี้จะแปลผ่านภาษาอังกฤษ แพ็กจะเก็บไว้ในอุปกรณ์นี้และลบได้ทุกเมื่อ";
-"lyrics_translation_tv_open_panel_hint" = "ใช้ปุ่มแปลเนื้อเพลงในแผงควบคุม";
+"lyrics_translation_tv_open_panel_hint" = "ใช้การแปลเนื้อเพลงในเมนูเพิ่มเติม";
 "lyrics_translation_ai_fell_back_offline" = "ไม่ได้ใช้การแปลอัจฉริยะ แพ็กออฟไลน์แปลแทน";
 "lyrics_translation_use_smart" = "แปลเนื้อเพลงด้วย AI";
 "lyrics_translation_ai_notice_builtin_consent" = "ยังไม่ยินยอมใช้ AI ในตัว จึงใช้การแปลระบบ";

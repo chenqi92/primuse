@@ -1187,3 +1187,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "保持現在的頂部選單";
 "ext.tv.miniPlayer.accessibility" = "正在播放：%@";
 "ext.tv.miniPlayer.hint" = "打開播放頁";
+"ext.tv.options.commentTicker" = "評論橫幅";
+"ext.tv.comments.layout.list" = "列表";
+"ext.tv.comments.layout.scroll" = "捲動";
+"ext.tv.comments.scroll.pause" = "暫停捲動";
+"ext.tv.comments.scroll.resume" = "繼續捲動";
+"ext.tv.comments.scroll.reducedMotion" = "已開啟「減少動態效果」或旁白，評論以列表顯示";

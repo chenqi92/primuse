@@ -7059,7 +7059,7 @@
 "lyrics_translation_ai_allow_sending" = "Autoriser l'envoi de contenu";
 "lyrics_translation_offline_unavailable_system" = "Les packs hors ligne ne peuvent pas être téléchargés sur cet appareil pour le moment (tvOS 26.4 ou version ultérieure requis).";
 "lyrics_translation_tv_offline_footer" = "Traduit directement entre l'anglais et le persan, et entre l'anglais et le chinois (simplifié, traditionnel), le japonais et le coréen ; les autres combinaisons passent par l'anglais. Les packs restent sur l'appareil et peuvent être supprimés à tout moment.";
-"lyrics_translation_tv_open_panel_hint" = "Via le bouton Traduction des paroles des commandes";
+"lyrics_translation_tv_open_panel_hint" = "Via Traduction des paroles dans Plus";
 "lyrics_translation_ai_fell_back_offline" = "Traduction intelligente non utilisée ; les packs hors ligne ont pris le relais";
 "lyrics_translation_use_smart" = "Traduire les paroles avec l'IA";
 "lyrics_translation_ai_notice_builtin_consent" = "IA intégrée non encore acceptée ; traduction système utilisée";

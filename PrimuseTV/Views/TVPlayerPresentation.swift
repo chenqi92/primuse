@@ -18,7 +18,6 @@ enum TVNowPlayingFocusTarget: Hashable, Sendable {
     case liveRadioPrimary
     case songPrimary
     case playPause
-    case scrubber
     case next
 }
 

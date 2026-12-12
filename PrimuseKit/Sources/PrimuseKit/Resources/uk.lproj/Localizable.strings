@@ -1137,3 +1137,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "Залишити поточне верхнє меню";
 "ext.tv.miniPlayer.accessibility" = "Зараз грає: %@";
 "ext.tv.miniPlayer.hint" = "Відкриває плеєр";
+"ext.tv.options.commentTicker" = "Біжучий рядок коментарів";
+"ext.tv.comments.layout.list" = "Список";
+"ext.tv.comments.layout.scroll" = "Прокручування";
+"ext.tv.comments.scroll.pause" = "Призупинити прокручування";
+"ext.tv.comments.scroll.resume" = "Відновити прокручування";
+"ext.tv.comments.scroll.reducedMotion" = "Увімкнено «Зменшення руху» або VoiceOver, тому коментарі показано списком";

@@ -1188,3 +1188,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "Keep the current top menu";
 "ext.tv.miniPlayer.accessibility" = "Now Playing: %@";
 "ext.tv.miniPlayer.hint" = "Opens the player";
+"ext.tv.options.commentTicker" = "Comment Ticker";
+"ext.tv.comments.layout.list" = "List";
+"ext.tv.comments.layout.scroll" = "Scroll";
+"ext.tv.comments.scroll.pause" = "Pause Scrolling";
+"ext.tv.comments.scroll.resume" = "Resume Scrolling";
+"ext.tv.comments.scroll.reducedMotion" = "Reduce Motion or VoiceOver is on, so comments are shown as a list";

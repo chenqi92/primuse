@@ -1190,3 +1190,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "Aktuelles Menü oben beibehalten";
 "ext.tv.miniPlayer.accessibility" = "Wiedergabe: %@";
 "ext.tv.miniPlayer.hint" = "Öffnet den Player";
+"ext.tv.options.commentTicker" = "Kommentar-Laufband";
+"ext.tv.comments.layout.list" = "Liste";
+"ext.tv.comments.layout.scroll" = "Laufband";
+"ext.tv.comments.scroll.pause" = "Laufband anhalten";
+"ext.tv.comments.scroll.resume" = "Laufband fortsetzen";
+"ext.tv.comments.scroll.reducedMotion" = "„Bewegung reduzieren“ oder VoiceOver ist aktiv, daher werden Kommentare als Liste angezeigt";

@@ -1137,3 +1137,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "الإبقاء على القائمة العلوية الحالية";
 "ext.tv.miniPlayer.accessibility" = "قيد التشغيل: %@";
 "ext.tv.miniPlayer.hint" = "يفتح المشغّل";
+"ext.tv.options.commentTicker" = "شريط التعليقات";
+"ext.tv.comments.layout.list" = "قائمة";
+"ext.tv.comments.layout.scroll" = "تمرير";
+"ext.tv.comments.scroll.pause" = "إيقاف التمرير مؤقتًا";
+"ext.tv.comments.scroll.resume" = "استئناف التمرير";
+"ext.tv.comments.scroll.reducedMotion" = "تقليل الحركة أو VoiceOver قيد التشغيل، لذا تظهر التعليقات كقائمة";

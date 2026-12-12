@@ -1187,3 +1187,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "保持现在的顶部菜单";
 "ext.tv.miniPlayer.accessibility" = "正在播放：%@";
 "ext.tv.miniPlayer.hint" = "打开播放页";
+"ext.tv.options.commentTicker" = "评论横幅";
+"ext.tv.comments.layout.list" = "列表";
+"ext.tv.comments.layout.scroll" = "滚动";
+"ext.tv.comments.scroll.pause" = "暂停滚动";
+"ext.tv.comments.scroll.resume" = "继续滚动";
+"ext.tv.comments.scroll.reducedMotion" = "已开启「减弱动态效果」或旁白，评论以列表显示";

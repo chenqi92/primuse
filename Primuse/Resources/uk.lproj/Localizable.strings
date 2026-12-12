@@ -6965,7 +6965,7 @@
 "lyrics_translation_ai_allow_sending" = "Дозволити надсилання вмісту";
 "lyrics_translation_offline_unavailable_system" = "Зараз на цьому пристрої не можна завантажити офлайн-пакети (потрібна tvOS 26.4 або новіша).";
 "lyrics_translation_tv_offline_footer" = "Перекладає напряму між англійською та перською, а також між англійською та китайською (спрощеною, традиційною), японською й корейською; інші пари — через англійську. Пакети зберігаються на пристрої, їх можна будь-коли видалити.";
-"lyrics_translation_tv_open_panel_hint" = "Кнопка перекладу тексту в елементах керування";
+"lyrics_translation_tv_open_panel_hint" = "Відкрийте «Переклад тексту пісні» в меню «Більше»";
 "lyrics_translation_ai_fell_back_offline" = "Інтелектуальний переклад не використано; переклали офлайн-пакети";
 "lyrics_translation_use_smart" = "Перекладати тексти з ШІ";
 "lyrics_translation_ai_notice_builtin_consent" = "Немає згоди на вбудований ШІ; використано переклад системи";

@@ -1137,3 +1137,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "Zostaw obecne menu u góry";
 "ext.tv.miniPlayer.accessibility" = "Teraz odtwarzane: %@";
 "ext.tv.miniPlayer.hint" = "Otwiera odtwarzacz";
+"ext.tv.options.commentTicker" = "Pasek komentarzy";
+"ext.tv.comments.layout.list" = "Lista";
+"ext.tv.comments.layout.scroll" = "Przewijanie";
+"ext.tv.comments.scroll.pause" = "Wstrzymaj przewijanie";
+"ext.tv.comments.scroll.resume" = "Wznów przewijanie";
+"ext.tv.comments.scroll.reducedMotion" = "Włączono Ogranicz ruch lub VoiceOver, więc komentarze są wyświetlane jako lista";

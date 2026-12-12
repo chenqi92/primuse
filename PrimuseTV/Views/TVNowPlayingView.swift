@@ -33,7 +33,6 @@ struct TVNowPlayingView: View {
     @AppStorage(PlayerAppearancePreferences.simulatesWordLyricsKey)
     private var simulatesWordLyrics = PlayerAppearancePreferences.simulatesWordLyricsByDefault
     @State private var simulatedWordWindows: [String: KaraokeLineWindow] = [:]
-    @Environment(MusicIntelligenceService.self) private var intelligence
     @Environment(\.dismiss) private var dismiss
     @Environment(\.resetFocus) private var resetFocus
     @Environment(\.colorScheme) private var colorScheme
@@ -59,10 +58,6 @@ struct TVNowPlayingView: View {
     @State private var showsAudioDetails = false
     @AppStorage(PlayerAppearancePreferences.showsReplayGainBadgeKey)
     private var showsReplayGainBadge = PlayerAppearancePreferences.showsReplayGainBadgeByDefault
-    /// 播放控制里的「歌词翻译」键打开的面板。
-    @State private var showTranslation = false
-    @State private var commentServerStore = CommentAPIServerStore.shared
-    @State private var showComments = false
     @AppStorage(TVLyricsFontLevel.storageKey)
     private var lyricsFontLevelRawValue = TVLyricsFontLevel.standard.rawValue
     @Environment(\.accessibilityReduceTransparency) private var reduceLyricsTransparency
@@ -107,7 +102,7 @@ struct TVNowPlayingView: View {
     @Namespace private var playerFocus
     @FocusState private var focusedTransport: TVNowPlayingFocusTarget?
     @FocusState private var scrubberFocused: Bool
-    /// 传输键这一行里喜欢、随机、循环、浏览、更多这些键(`TVPlayerRowControl.rawValue`)。
+    /// 传输键这一行里循环、全屏效果、更多这几颗键(`TVPlayerRowControl.rawValue`)。
     @FocusState private var focusedRowControl: String?
     /// MV 全屏时下面的控件排藏起来了(遥控几秒不动、或按了返回)。
     @State private var musicVideoChromeHidden = false
@@ -122,7 +117,7 @@ struct TVNowPlayingView: View {
     private let immersiveIdleThreshold: TimeInterval = 20
 
     private var activePresentationCount: Int {
-        [showOptions, showsAudioDetails, showTranslation, showComments, showImmersive, showSpokenWordRate, showSpokenWordSleep, artistLink != nil]
+        [showOptions, showsAudioDetails, showImmersive, showSpokenWordRate, showSpokenWordSleep, artistLink != nil]
             .filter { $0 }.count
     }
 
@@ -241,7 +236,7 @@ struct TVNowPlayingView: View {
             applyFocusRequest(previous == .empty ? focusRequest?.focus ?? .primary : .primary)
         }
         .tvFullScreenCover(isPresented: $showOptions, onDismiss: {
-            guard let tab = pendingShelfTab else { return }
+            guard let tab = pendingShelfTab else { return restoreFocusIfLost() }
             pendingShelfTab = nil
             openShelf(tab)
         }) {
@@ -249,12 +244,6 @@ struct TVNowPlayingView: View {
         }
         .tvFullScreenCover(item: $artistLink) { link in
             TVArtistLinkView(artists: link.artists).environment(store)
-        }
-        .tvFullScreenCover(isPresented: $showTranslation) {
-            TVLyricsTranslationPanel().environment(store).environment(intelligence)
-        }
-        .tvFullScreenCover(isPresented: $showComments) {
-            TVSongCommentsView().environment(store)
         }
         .tvFullScreenCover(isPresented: $showsAudioDetails, onDismiss: registerInteraction) {
             VStack(alignment: .leading, spacing: 28) {
@@ -328,7 +317,7 @@ struct TVNowPlayingView: View {
                       !store.isLiveRadio, !store.isMusicVideoPlaybackActive,
                       !store.currentItemIsSpokenWord,
                       fullscreenPlayerEffect != .native,
-                      !showImmersive, !showShelf, !showOptions, !showTranslation, !showComments, !showsAudioDetails,
+                      !showImmersive, !showShelf, !showOptions, !showsAudioDetails,
                       !scrubberFocused else { continue }
                 if interactionClock.secondsSinceLastInteraction >= immersiveIdleThreshold {
                     presentImmersivePlayer(isUserInitiated: false)
@@ -406,7 +395,7 @@ struct TVNowPlayingView: View {
             case let .control(control): focusedRowControl = control.rawValue
             }
             guard anchor != .transport(.songPrimary) else { return }
-            // 那颗键这会儿不在了(这首没有 MV、已经没有下一首)焦点就落空,退回封面。
+            // 那颗键这会儿不在了(比如换到了 MV 画面,左栏的播放键没了)焦点就落空,退回封面。
             try? await Task.sleep(for: .milliseconds(150))
             let reopened = showShelf && !shelfReleasesFocus
             guard !reopened, focusedTransport == nil, focusedRowControl == nil, !scrubberFocused else { return }
@@ -416,6 +405,15 @@ struct TVNowPlayingView: View {
 
     private var playerHoldsFocus: Bool {
         focusedTransport != nil || focusedRowControl != nil || scrubberFocused
+    }
+
+    /// 关掉「更多」后焦点回到打开它的那颗键;在里面切了 MV、那颗键已经换了画面时落空,退回主按钮。
+    private func restoreFocusIfLost() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !showShelf, activePresentationCount == 0, !playerHoldsFocus else { return }
+            focusedTransport = .songPrimary
+        }
     }
 
     /// 收起货架的第一步:货架不再接焦点、播放页恢复可用,焦点回到播放页后(`playerHoldsFocus`)
@@ -474,6 +472,7 @@ struct TVNowPlayingView: View {
                         leftColumn.frame(maxWidth: .infinity, maxHeight: .infinity)
                             .focusSection()
                         lyricsColumn.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .overlay(alignment: .bottom) { commentTicker }
                     }
                 }
                 .focusScope(playerFocus)
@@ -1014,7 +1013,7 @@ struct TVNowPlayingView: View {
         ))
     }
 
-    /// 从传输键进货架:有队列先看「接下来」,单曲播放时看本专辑。
+    /// 从把手进货架:有队列先看「接下来」,单曲播放时看本专辑。
     private var defaultShelfTab: TVPlayerShelfTab {
         store.queueUpNextIDs.isEmpty ? .thisAlbum : .upNext
     }
@@ -1314,138 +1313,63 @@ struct TVNowPlayingView: View {
         }
     }
 
+    /// 传输键这一行。普通播放页只留播放 / 暂停、循环、全屏效果和更多(主人 12-12 定):换歌靠封面左右拨、
+    /// 遥控播放键双击,喜欢、随机、MV、歌词翻译、评论、浏览都在「更多」里。MV 全屏没有封面可拨,
+    /// 控件排保留上一首 / 下一首。有声内容走 `spokenWordTransport`,不经过这里。
     private func transport(immersiveDark: Bool) -> some View {
         let availability = store.trackNavigationAvailability
-        // 有声内容:上一首 / 下一首换成后退 15 秒 / 前进 30 秒(与 iPhone、Mac 一致)。
-        let isSpokenWord = store.currentItemIsSpokenWord
-        let likedSongID = isSpokenWord ? nil : store.currentSongID
-        let liked = likedSongID.map(store.isLiked) ?? false
-        return HStack(spacing: 16) {
-            // 沉浸展示里居中;左栏里和上面的封面、歌名一样靠左(听书的传输键也是靠左)。
+        return HStack(spacing: 20) {
+            // MV 控件排里居中;左栏里和上面的封面、歌名一样靠左。
             if immersiveDark {
                 Spacer()
+                focusedRoundButton(
+                    icon: "backward.fill", size: 64, accessibilityLabel: PMString("ext.control.previous"),
+                    immersiveDark: true, target: .previous
+                ) { store.transportBackward() }
+                    .disabled(!availability.canGoPrevious)
             }
-            // 喜欢是最常按的一颗,放在传输键这一行,不再藏在「更多」里。
-            if let likedSongID {
-                TVRoundBtn(icon: LikeSymbolStyle.current.symbol(isLiked: liked), size: 56, active: liked,
-                           immersiveDark: immersiveDark,
-                           accessibilityLabel: PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
-                           focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.like.rawValue,
-                           onInteraction: rowInteraction(.like)) { store.toggleLiked(likedSongID) }
-            } else if let target = store.appleMusicNowPlayingLikeTarget {
-                // 搜索或 Apple Music 专辑里点播的歌:标在 iPhone 同步来的那一行上,还没有就先加进资料库。
-                let amLiked = store.isAppleMusicLiked(target)
-                TVRoundBtn(icon: LikeSymbolStyle.current.symbol(isLiked: amLiked), size: 56, active: amLiked,
-                           immersiveDark: immersiveDark,
-                           accessibilityLabel: PMString(amLiked ? "ext.tv.options.loved" : "ext.tv.options.love"),
-                           focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.like.rawValue,
-                           onInteraction: rowInteraction(.like)) { store.toggleAppleMusicLike(target) }
-            }
-            let shuffleKey = ShuffleKeyState(shuffleEnabled: store.shuffleEnabled, queueCount: store.queueSongIDs.count)
-            TVRoundBtn(icon: shuffleKey.symbolName, size: 56, active: shuffleKey.isActive,
-                       immersiveDark: immersiveDark, accessibilityLabel: PMString("shuffle"),
-                       focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.shuffle.rawValue,
-                       onInteraction: rowInteraction(.shuffle)) { store.toggleShuffle() }
-                .accessibilityValue(Text(store.shuffleEnabled ? "a11y_value_on" : "a11y_value_off"))
-            if store.canPlayMusicVideo {
-                TVRoundBtn(icon: store.isMusicVideoModeEnabled ? "play.rectangle.fill" : "play.rectangle",
-                           size: 56, active: store.isMusicVideoModeEnabled, immersiveDark: immersiveDark,
-                           accessibilityLabel: String(localized: "music_video_badge"),
-                           focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.musicVideo.rawValue,
-                           onInteraction: rowInteraction(.musicVideo)) { store.toggleMusicVideoMode() }
-            }
-            focusedRoundButton(
-                icon: isSpokenWord ? "gobackward.15" : "backward.fill",
-                size: 64,
-                accessibilityLabel: isSpokenWord
-                    ? String(localized: "spoken_word_skip_backward")
-                    : PMString("ext.control.previous"),
-                immersiveDark: immersiveDark,
-                target: .previous
-            ) { store.transportBackward() }
-                .disabled(!isSpokenWord && !availability.canGoPrevious)
             focusedRoundButton(
                 icon: store.isPlaying ? "pause.fill" : "play.fill",
                 size: 76,
-                accessibilityLabel: PMString(
-                    store.isPlaying ? "ext.control.pause" : "ext.control.play"
-                ),
+                accessibilityLabel: PMString(store.isPlaying ? "ext.control.pause" : "ext.control.play"),
                 primary: true,
                 immersiveDark: immersiveDark,
                 target: immersiveDark ? .songPrimary : .playPause
             ) { store.togglePlayPause() }
-            focusedRoundButton(
-                icon: isSpokenWord ? "goforward.30" : "forward.fill",
-                size: 64,
-                accessibilityLabel: isSpokenWord
-                    ? String(localized: "spoken_word_skip_forward")
-                    : PMString("ext.control.next"),
-                immersiveDark: immersiveDark,
-                target: .next
-            ) { store.transportForward() }
-                .disabled(!isSpokenWord && !availability.canGoNext)
-            TVRoundBtn(icon: store.repeatMode == .one ? "repeat.1" : "repeat", size: 56,
+            if immersiveDark {
+                focusedRoundButton(
+                    icon: "forward.fill", size: 64, accessibilityLabel: PMString("ext.control.next"),
+                    immersiveDark: true, target: .next
+                ) { store.transportForward() }
+                    .disabled(!availability.canGoNext)
+            }
+            TVRoundBtn(icon: store.repeatMode == .one ? "repeat.1" : "repeat", size: 60,
                        active: store.repeatMode != .off, immersiveDark: immersiveDark,
                        focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.repeatMode.rawValue,
                        onInteraction: rowInteraction(.repeatMode)) { store.cycleRepeatMode() }
                 .accessibilityValue(Text(LocalizedStringKey(
                     store.repeatMode == .one ? "play_mode_repeat_one" : (store.repeatMode == .all ? "play_mode_repeat_all" : "repeat_behavior_off")
                 )))
-            // 歌词翻译直接在播放页:开关、译成什么、交给谁翻,缺翻译包时就地下载。
-            if likedSongID != nil {
-                let translationOn = LyricsTranslationSettingsStore.shared.isEnabled
-                let translation = TVLyricsTranslationController.shared
-                // 缺翻译包、智能翻译没用上时键上加个小圆点:歌词上方那行字选不中,得让人知道按这里。
-                let needsAttention = translation.needsAttention(forSongID: store.currentSongID)
-                TVRoundBtn(icon: translationOn ? "character.bubble.fill" : "character.bubble", size: 56,
-                           active: translationOn,
-                           immersiveDark: immersiveDark,
-                           accessibilityLabel: String(localized: "lyrics_translation_title"),
-                           focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.translation.rawValue,
-                           onInteraction: rowInteraction(.translation)) { showTranslation = true }
-                    .overlay(alignment: .topTrailing) {
-                        if needsAttention {
-                            Circle()
-                                .fill(TVColor.warn)
-                                .frame(width: 14, height: 14)
-                                .overlay(Circle().strokeBorder(.black.opacity(0.25), lineWidth: 1))
-                                .offset(x: 2, y: -2)
-                                .allowsHitTesting(false)
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                    }
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: needsAttention)
-                    .accessibilityValue(Text(verbatim: needsAttention
-                        ? (translation.intelligentIssue?.explanation ?? translation.activity.statusText ?? "")
-                        : ""))
-                    .accessibilityIdentifier("tv.nowPlaying.lyricsTranslation")
-            }
-            if commentServerStore.hasEnabledServers, !isSpokenWord, !store.isLiveRadio, store.currentSongID != nil {
-                TVRoundBtn(icon: "bubble.left.and.text.bubble.right", size: 56,
-                           immersiveDark: immersiveDark,
-                           accessibilityLabel: String(localized: "comments_view_action"),
-                           focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.comments.rawValue,
-                           onInteraction: rowInteraction(.comments)) { showComments = true }
-                    .accessibilityIdentifier("tv.nowPlaying.comments")
-            }
-            // 浏览 / 沉浸 / 更多在同一行——和传输键焦点左右线性可达,不再困在右上角。
-            // 浏览替代原来的队列按钮:「接下来」就是货架的第一栏。
-            if supportsShelf {
-                TVRoundBtn(icon: "rectangle.stack", size: 56, immersiveDark: immersiveDark,
-                           accessibilityLabel: PMString("ext.tv.player.browse"),
-                           focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.browse.rawValue,
-                           onInteraction: rowInteraction(.browse)) { openShelf(defaultShelfTab) }
-            }
-            TVRoundBtn(icon: "sparkles.tv", size: 56, immersiveDark: immersiveDark,
+            TVRoundBtn(icon: "sparkles.tv", size: 60, immersiveDark: immersiveDark,
                        focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.immersive.rawValue,
                        onInteraction: rowInteraction(.immersive)) {
                 presentImmersivePlayer(isUserInitiated: true)
             }
-            TVRoundBtn(icon: "ellipsis", size: 56, immersiveDark: immersiveDark,
+            TVRoundBtn(icon: "ellipsis", size: 60, immersiveDark: immersiveDark,
                        focusBinding: $focusedRowControl, focusID: TVPlayerRowControl.more.rawValue,
                        onInteraction: rowInteraction(.more)) { showOptions = true }
             Spacer()
         }
+    }
+
+    /// 歌词栏底部的评论横幅(「更多」里开关,默认关)。被别的层、货架或全屏效果盖着时原地停住。
+    private var commentTicker: some View {
+        TVSongCommentTicker(
+            songID: store.currentItemIsSpokenWord || store.isLiveRadio ? nil : store.currentSongID,
+            query: SongCommentQuery.tvNowPlaying(store),
+            isActive: isEnabled && !showImmersive && !showShelf && activePresentationCount == 0
+        )
+        .equatable()
     }
 
     private func handleArtworkMove(_ direction: MoveCommandDirection) {
@@ -2640,7 +2564,7 @@ final class TVCoveredPlaybackSnapshot {
 
 /// 播放页传输键这一行里没有接进 `TVNowPlayingFocusTarget` 的圆键。
 enum TVPlayerRowControl: String {
-    case like, shuffle, musicVideo, repeatMode, translation, comments, browse, immersive, more
+    case repeatMode, immersive, more
 }
 
 /// 货架收起后焦点回到哪颗键。

@@ -6965,7 +6965,7 @@
 "lyrics_translation_ai_allow_sending" = "السماح بإرسال المحتوى";
 "lyrics_translation_offline_unavailable_system" = "لا يمكن تنزيل الحزم دون اتصال على هذا الجهاز حاليًا (يتطلب tvOS 26.4 أو أحدث).";
 "lyrics_translation_tv_offline_footer" = "يترجم مباشرة بين الإنجليزية والفارسية، وبين الإنجليزية والصينية (المبسطة والتقليدية) واليابانية والكورية، وتمر الأزواج الأخرى بينها عبر الإنجليزية. تبقى الحزم على هذا الجهاز ويمكن إزالتها في أي وقت.";
-"lyrics_translation_tv_open_panel_hint" = "استخدم زر ترجمة الكلمات في عناصر التحكم";
+"lyrics_translation_tv_open_panel_hint" = "افتح ترجمة كلمات الأغاني من «المزيد»";
 "lyrics_translation_ai_fell_back_offline" = "لم تُستخدم الترجمة الذكية؛ تولّت الحزم دون اتصال الترجمة";
 "lyrics_translation_use_smart" = "ترجمة الكلمات بالذكاء الاصطناعي";
 "lyrics_translation_ai_notice_builtin_consent" = "لم تتم الموافقة على الذكاء الاصطناعي المدمج بعد؛ استُخدمت ترجمة النظام";

@@ -6965,7 +6965,7 @@
 "lyrics_translation_ai_allow_sending" = "Разрешить отправку контента";
 "lyrics_translation_offline_unavailable_system" = "Сейчас на этом устройстве нельзя загрузить офлайн-пакеты (нужна tvOS 26.4 или новее).";
 "lyrics_translation_tv_offline_footer" = "Переводит напрямую между английским и персидским, а также между английским и китайским (упрощённым, традиционным), японским и корейским; остальные пары — через английский. Пакеты хранятся на устройстве и их можно удалить в любой момент.";
-"lyrics_translation_tv_open_panel_hint" = "Кнопка перевода текста в элементах управления";
+"lyrics_translation_tv_open_panel_hint" = "Откройте «Перевод текста песни» в меню «Ещё»";
 "lyrics_translation_ai_fell_back_offline" = "Интеллектуальный перевод не использован; перевели офлайн-пакеты";
 "lyrics_translation_use_smart" = "Переводить тексты с ИИ";
 "lyrics_translation_ai_notice_builtin_consent" = "Нет согласия на встроенный ИИ; использован системный перевод";

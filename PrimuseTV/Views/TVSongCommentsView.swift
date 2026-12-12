@@ -2,7 +2,8 @@
 import PrimuseKit
 import SwiftUI
 
-/// Apple TV 歌曲评论浮层：左侧为歌曲封面、排序与源切换，右侧为适配遥控器焦点的可读大字评论卡片列表。
+/// Apple TV 歌曲评论浮层：左侧为歌曲封面、排序与源切换，右侧为适配遥控器焦点的可读大字评论卡片列表；
+/// 左栏可以换成滚动模式，评论卡片排成两排从右往左匀速滚过（`TVSongCommentsMarquee`）。
 struct TVSongCommentsView: View {
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -22,20 +23,24 @@ struct TVSongCommentsView: View {
     @State private var errorMessage: String?
     @State private var focusedCommentActionTarget: SongCommentItem?
     @State private var fetchTask: Task<Void, Never>?
+    /// 列表还是滚动，只存本机。
+    @AppStorage(SongCommentsLayout.tvStorageKey) private var layoutRawValue = SongCommentsLayout.defaultValue.rawValue
+    @State private var scrollPaused = false
+    /// 开着减弱动态效果或旁白时按了「滚动」：在下面说一句为什么还是列表。
+    @State private var showsScrollUnavailableNote = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.scenePhase) private var scenePhase
 
     private var currentQuery: SongCommentQuery? {
-        let np = store.nowPlaying
-        let title = np.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return nil }
-        let songID = store.currentSongID ?? np.songID
-        let id = songID.isEmpty ? "\(title)|\(np.artist)" : songID
-        return SongCommentQuery(
-            songID: id,
-            title: title,
-            artist: np.artist.isEmpty ? nil : np.artist,
-            album: np.album.isEmpty ? nil : np.album,
-            duration: store.duration > 0 ? store.duration : nil
-        )
+        SongCommentQuery.tvNowPlaying(store)
+    }
+
+    /// 滚动模式只在不减弱动态效果、不开旁白时用（滚动的卡片读屏跟不上）。
+    private var scrollAllowed: Bool { !reduceMotion && !voiceOver }
+
+    private var usesScrollLayout: Bool {
+        SongCommentsLayout(rawValue: layoutRawValue) == .scroll && scrollAllowed
     }
 
     private var visibleSections: (hot: [SongCommentItem], regular: [SongCommentItem]) {
@@ -125,7 +130,8 @@ struct TVSongCommentsView: View {
                 tint: colors.primary,
                 tint2: colors.secondary,
                 glyph: np.glyph,
-                size: 260,
+                // 比原来小一点，给左栏「列表 / 滚动」那一行腾出地方。
+                size: 220,
                 radius: 18
             )
             .shadow(color: .black.opacity(0.4), radius: 22, y: 10)
@@ -180,6 +186,8 @@ struct TVSongCommentsView: View {
                         cycleServer()
                     }
                 }
+
+                layoutControls
 
                 HStack(spacing: 12) {
                     TVPillButton(
@@ -242,6 +250,11 @@ struct TVSongCommentsView: View {
                     .foregroundStyle(TVColor.textMuted)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if usesScrollLayout {
+            TVSongCommentsMarquee(
+                items: sections.hot + sections.regular,
+                isRunning: !scrollPaused && scenePhase == .active
+            )
         } else {
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 20) {
@@ -300,23 +313,9 @@ struct TVSongCommentsView: View {
                                 .tvFont(size: 26, weight: .semibold, relativeTo: .headline)
                                 .foregroundStyle(TVColor.text)
                                 .lineLimit(1)
-                            if item.isPinned {
-                                Text(String(localized: "comments_badge_pinned"))
-                                    .tvFont(size: 18, weight: .semibold, relativeTo: .caption2)
-                                    .foregroundStyle(TVColor.brand)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 3)
-                                    .background(TVColor.brand.opacity(0.18), in: Capsule())
-                            } else if let badge = item.badge, !badge.isEmpty {
-                                Text(verbatim: badge)
-                                    .tvFont(size: 18, weight: .semibold, relativeTo: .caption2)
-                                    .foregroundStyle(Color.orange)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 3)
-                                    .background(Color.orange.opacity(0.18), in: Capsule())
-                            }
+                            TVCommentBadge(item: item)
                         }
-                        let meta = metaLine(for: item)
+                        let meta = Self.metaLine(for: item)
                         if !meta.isEmpty {
                             Text(verbatim: meta)
                                 .tvFont(.meta)
@@ -380,6 +379,50 @@ struct TVSongCommentsView: View {
         return String(localized: "comments_source_auto")
     }
 
+    /// 「列表 / 滚动」与滚动时的暂停键。
+    @ViewBuilder
+    private var layoutControls: some View {
+        let scrolling = usesScrollLayout
+        HStack(spacing: 12) {
+            TVPillButton(
+                title: PMString(scrolling ? "ext.tv.comments.layout.scroll" : "ext.tv.comments.layout.list"),
+                systemImage: scrolling ? "rectangle.split.3x1" : "list.bullet"
+            ) {
+                toggleLayout()
+            }
+            if scrolling {
+                TVRoundBtn(
+                    icon: scrollPaused ? "play.fill" : "pause.fill",
+                    size: 64,
+                    accessibilityLabel: PMString(scrollPaused ? "ext.tv.comments.scroll.resume" : "ext.tv.comments.scroll.pause")
+                ) {
+                    scrollPaused.toggle()
+                }
+            }
+        }
+        if showsScrollUnavailableNote {
+            Text(PMString("ext.tv.comments.scroll.reducedMotion"))
+                .tvFont(.meta)
+                .foregroundStyle(TVColor.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .task {
+                    try? await Task.sleep(for: .seconds(5))
+                    showsScrollUnavailableNote = false
+                }
+        }
+    }
+
+    private func toggleLayout() {
+        guard scrollAllowed else {
+            // 减弱动态效果、旁白时只能看列表：不改偏好，说一句为什么。
+            showsScrollUnavailableNote = true
+            return
+        }
+        let current = SongCommentsLayout(rawValue: layoutRawValue) ?? .defaultValue
+        layoutRawValue = (current == .scroll ? SongCommentsLayout.list : .scroll).rawValue
+        scrollPaused = false
+    }
+
     private func cycleServer() {
         let enabled = serverStore.enabledServers
         guard enabled.count > 1 else { return }
@@ -388,7 +431,8 @@ struct TVSongCommentsView: View {
         selectedServerID = choices[(currentIndex + 1) % choices.count]
     }
 
-    private func metaLine(for item: SongCommentItem) -> String {
+    /// 时间与属地，列表和滚动模式的卡片共用。
+    static func metaLine(for item: SongCommentItem) -> String {
         var parts: [String] = []
         if let timeText = item.timeText, !timeText.isEmpty {
             parts.append(timeText)
@@ -490,7 +534,7 @@ struct TVSongCommentsView: View {
     }
 }
 
-private struct TVCommentAvatar: View {
+struct TVCommentAvatar: View {
     let urlString: String?
     let authorName: String
     let size: CGFloat

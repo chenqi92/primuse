@@ -6965,7 +6965,7 @@
 "lyrics_translation_ai_allow_sending" = "सामग्री भेजने की अनुमति दें";
 "lyrics_translation_offline_unavailable_system" = "इस डिवाइस पर अभी ऑफ़लाइन पैक डाउनलोड नहीं हो सकते (tvOS 26.4 या बाद का चाहिए)।";
 "lyrics_translation_tv_offline_footer" = "अंग्रेज़ी और फ़ारसी, तथा अंग्रेज़ी और चीनी (सरलीकृत, पारंपरिक), जापानी और कोरियाई के बीच सीधे अनुवाद होता है; इनमें बाकी जोड़े अंग्रेज़ी से होकर जाते हैं। पैक इसी डिवाइस पर रहते हैं और कभी भी हटाए जा सकते हैं।";
-"lyrics_translation_tv_open_panel_hint" = "कंट्रोल में गीत अनुवाद बटन का उपयोग करें";
+"lyrics_translation_tv_open_panel_hint" = "‘और’ में गीत के बोल का अनुवाद खोलें";
 "lyrics_translation_ai_fell_back_offline" = "इंटेलिजेंट ट्रांसलेशन इस्तेमाल नहीं हुआ; ऑफ़लाइन पैक ने अनुवाद किया";
 "lyrics_translation_use_smart" = "बोलों का AI से अनुवाद";
 "lyrics_translation_ai_notice_builtin_consent" = "बिल्ट-इन AI के लिए अभी सहमति नहीं; सिस्टम अनुवाद इस्तेमाल हुआ";

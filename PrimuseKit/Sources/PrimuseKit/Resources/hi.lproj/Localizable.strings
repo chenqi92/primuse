@@ -1137,3 +1137,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "मौजूदा ऊपरी मेनू रखें";
 "ext.tv.miniPlayer.accessibility" = "अभी चल रहा है: %@";
 "ext.tv.miniPlayer.hint" = "प्लेयर खोलता है";
+"ext.tv.options.commentTicker" = "टिप्पणी पट्टी";
+"ext.tv.comments.layout.list" = "सूची";
+"ext.tv.comments.layout.scroll" = "स्क्रॉल";
+"ext.tv.comments.scroll.pause" = "स्क्रॉल रोकें";
+"ext.tv.comments.scroll.resume" = "स्क्रॉल फिर से शुरू करें";
+"ext.tv.comments.scroll.reducedMotion" = "गति कम करें या VoiceOver चालू है, इसलिए टिप्पणियाँ सूची में दिखती हैं";

@@ -7059,7 +7059,7 @@
 "lyrics_translation_ai_allow_sending" = "Senden von Inhalten erlauben";
 "lyrics_translation_offline_unavailable_system" = "Offline-Pakete können auf diesem Gerät derzeit nicht geladen werden (tvOS 26.4 oder neuer erforderlich).";
 "lyrics_translation_tv_offline_footer" = "Übersetzt direkt zwischen Englisch und Persisch sowie zwischen Englisch und Chinesisch (vereinfacht, traditionell), Japanisch und Koreanisch; andere Kombinationen laufen über Englisch. Pakete bleiben auf dem Gerät und lassen sich jederzeit entfernen.";
-"lyrics_translation_tv_open_panel_hint" = "Über die Liedtextübersetzungs-Taste in der Steuerung";
+"lyrics_translation_tv_open_panel_hint" = "Über „Liedtextübersetzung“ unter „Mehr“";
 "lyrics_translation_ai_fell_back_offline" = "Intelligente Übersetzung nicht genutzt; Offline-Pakete haben übernommen";
 "lyrics_translation_use_smart" = "Liedtexte mit KI übersetzen";
 "lyrics_translation_ai_notice_builtin_consent" = "Integrierter KI noch nicht zugestimmt; Systemübersetzung genutzt";

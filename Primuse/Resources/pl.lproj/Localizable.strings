@@ -6965,7 +6965,7 @@
 "lyrics_translation_ai_allow_sending" = "Zezwól na wysyłanie treści";
 "lyrics_translation_offline_unavailable_system" = "Na tym urządzeniu nie można teraz pobrać pakietów offline (wymagany tvOS 26.4 lub nowszy).";
 "lyrics_translation_tv_offline_footer" = "Tłumaczy bezpośrednio między angielskim a perskim oraz między angielskim a chińskim (uproszczonym, tradycyjnym), japońskim i koreańskim; pozostałe pary przez angielski. Pakiety zostają na urządzeniu i można je w każdej chwili usunąć.";
-"lyrics_translation_tv_open_panel_hint" = "Użyj przycisku tłumaczenia tekstu w sterowaniu";
+"lyrics_translation_tv_open_panel_hint" = "Użyj Tłumaczenia tekstu w menu Więcej";
 "lyrics_translation_ai_fell_back_offline" = "Nie użyto inteligentnego tłumaczenia; przejęły je pakiety offline";
 "lyrics_translation_use_smart" = "Tłumacz teksty przez SI";
 "lyrics_translation_ai_notice_builtin_consent" = "Brak zgody na wbudowaną SI; użyto tłumaczenia systemu";

@@ -1190,3 +1190,9 @@
 "ext.tv.navStyle.prompt.classicDetail" = "今の上部メニューのまま";
 "ext.tv.miniPlayer.accessibility" = "再生中：%@";
 "ext.tv.miniPlayer.hint" = "プレーヤーを開きます";
+"ext.tv.options.commentTicker" = "コメントテロップ";
+"ext.tv.comments.layout.list" = "リスト";
+"ext.tv.comments.layout.scroll" = "スクロール";
+"ext.tv.comments.scroll.pause" = "スクロールを一時停止";
+"ext.tv.comments.scroll.resume" = "スクロールを再開";
+"ext.tv.comments.scroll.reducedMotion" = "「視差効果を減らす」またはVoiceOverがオンのため、コメントはリストで表示されます";

@@ -6965,7 +6965,7 @@
 "lyrics_translation_ai_allow_sending" = "Permitir enviar contenido";
 "lyrics_translation_offline_unavailable_system" = "Por ahora no se pueden descargar paquetes sin conexión en este dispositivo (requiere tvOS 26.4 o posterior).";
 "lyrics_translation_tv_offline_footer" = "Traduce directamente entre inglés y persa, y entre inglés y chino (simplificado, tradicional), japonés y coreano; las demás combinaciones pasan por el inglés. Los paquetes se guardan en el dispositivo y puedes quitarlos cuando quieras.";
-"lyrics_translation_tv_open_panel_hint" = "Usa el botón Traducción de letras de los controles";
+"lyrics_translation_tv_open_panel_hint" = "Usa Traducción de letras en Más";
 "lyrics_translation_ai_fell_back_offline" = "No se usó la traducción inteligente; se usaron los paquetes sin conexión";
 "lyrics_translation_use_smart" = "Traducir letras con IA";
 "lyrics_translation_ai_notice_builtin_consent" = "Aún no aceptas la IA integrada; se usó la traducción del sistema";

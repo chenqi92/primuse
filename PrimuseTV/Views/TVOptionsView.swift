@@ -11,6 +11,10 @@ struct TVOptionsView: View {
     var onGoTo: ((TVPlayerShelfTab) -> Void)? = nil
     @State private var showKaraoke = false
     @State private var showComments = false
+    @State private var showTranslation = false
+    /// 播放页底部的评论横幅,只存本机。
+    @AppStorage(SongCommentTickerPolicy.bannerEnabledKey)
+    private var showsCommentTicker = SongCommentTickerPolicy.bannerEnabledByDefault
     @State private var showMedleySettings = false
     @State private var pendingMedleyIDs: [String]?
     @State private var matchTarget: TVSongMatchTarget?
@@ -35,6 +39,8 @@ struct TVOptionsView: View {
         let icon: String
         let label: String
         var on: Bool = false
+        /// 有值时图标右上角画个提示小圆点(缺翻译包这类要人处理的事),字是读屏念的说明。
+        var attention: String? = nil
         let run: () -> Void
     }
 
@@ -103,6 +109,18 @@ struct TVOptionsView: View {
             song.append(.init(id: "comments", icon: "bubble.left.and.text.bubble.right",
                               label: String(localized: "comments_view_action"),
                               run: { showComments = true }))
+            song.append(.init(id: "commentTicker", icon: showsCommentTicker ? "captions.bubble.fill" : "captions.bubble",
+                              label: PMString("ext.tv.options.commentTicker"), on: showsCommentTicker,
+                              run: { showsCommentTicker.toggle() }))
+        }
+        // 歌词翻译原来是播放页底部的一颗键:缺翻译包、智能翻译没用上时同样带个小圆点。
+        if store.currentSongID != nil, !isSpokenWord, !store.isLiveRadio {
+            let translation = TVLyricsTranslationController.shared
+            let attention = translation.needsAttention(forSongID: store.currentSongID)
+                ? (translation.intelligentIssue?.explanation ?? translation.activity.statusText ?? "") : nil
+            song.append(.init(id: "translation", icon: "translate", label: String(localized: "lyrics_translation_title"),
+                              on: LyricsTranslationSettingsStore.shared.isEnabled, attention: attention,
+                              run: { showTranslation = true }))
         }
         // 歌词字号:按一下换下一档,和睡眠定时一样就地循环。
         if !isSpokenWord, !store.isLiveRadio {
@@ -156,6 +174,18 @@ struct TVOptionsView: View {
         }
 
         var playback: [Action] = []
+        // 随机与 MV 原来在播放页底部那一排(12-12 起底部只留四颗键)。
+        if !isSpokenWord, !store.isLiveRadio {
+            let shuffleKey = ShuffleKeyState(shuffleEnabled: store.shuffleEnabled, queueCount: store.queueSongIDs.count)
+            playback.append(.init(id: "shuffle", icon: shuffleKey.symbolName, label: PMString("shuffle"),
+                                  on: shuffleKey.isActive, run: { store.toggleShuffle() }))
+        }
+        if store.canPlayMusicVideo {
+            let mvOn = store.isMusicVideoModeEnabled
+            playback.append(.init(id: "musicVideo", icon: mvOn ? "play.rectangle.fill" : "play.rectangle",
+                                  label: String(localized: "music_video_badge"), on: mvOn,
+                                  run: { store.toggleMusicVideoMode() }))
+        }
         if !store.isLiveRadio {
             let thickness = PlayerTrackThickness.resolved(progressThicknessRawValue)
             playback.append(.init(
@@ -363,6 +393,8 @@ struct TVOptionsView: View {
         .tvFullScreenCover(isPresented: $showComments) {
             TVSongCommentsView().environment(store)
         }
+        // 智能翻译的服务对象随环境传下来(每一层全屏页挂的 TVPlayerCoverHost 也在读它)。
+        .tvFullScreenCover(isPresented: $showTranslation) { TVLyricsTranslationPanel().environment(store) }
         .tvFullScreenCover(isPresented: $showMedleySettings) { TVMedleySettingsView() }
         .tvFullScreenCover(item: $matchTarget) { target in
             TVSongMatchView(songID: target.id).environment(store)
@@ -381,6 +413,13 @@ struct TVOptionsView: View {
             VStack(spacing: 14) {
                 Image(systemName: a.icon).font(.system(size: 40, weight: .regular))
                     .foregroundStyle(focused ? TVColor.onBrand : (a.on ? TVColor.brand : TVColor.text))
+                    .overlay(alignment: .topTrailing) {
+                        if a.attention != nil {
+                            Circle().fill(TVColor.warn).frame(width: 14, height: 14)
+                                .overlay(Circle().strokeBorder(.black.opacity(0.25), lineWidth: 1))
+                                .offset(x: 8, y: -4)
+                        }
+                    }
                 Text(a.label).tvFont(.caption, weight: focused ? .bold : .medium)
                     .foregroundStyle(focused ? TVColor.onBrand : TVColor.text)
                     .lineLimit(3).multilineTextAlignment(.center)
@@ -393,6 +432,7 @@ struct TVOptionsView: View {
         }
         .accessibilityIdentifier("tv.options.\(a.id)")
         .accessibilityAddTraits(a.on ? [.isButton, .isSelected] : .isButton)
+        .accessibilityValue(Text(verbatim: a.attention ?? ""))
     }
 }
 
@@ -898,8 +938,8 @@ private struct TVEffectPreviewArtwork: View {
 }
 // MARK: - 歌词翻译
 
-/// 歌词翻译:开关、译成什么、交给谁翻,以及这首歌现在翻成什么样。播放页的翻译键和设置页
-/// 都打开它。电视没有系统翻译,翻译方式是离线翻译包、智能翻译与百度翻译三种;智能翻译或
+/// 歌词翻译:开关、译成什么、交给谁翻,以及这首歌现在翻成什么样。播放页「更多」里的歌词翻译
+/// 和设置页都打开它。电视没有系统翻译,翻译方式是离线翻译包、智能翻译与百度翻译三种;智能翻译或
 /// 百度翻译没用上时这里说清楚差哪一步,并就地给出解决办法。
 struct TVLyricsTranslationPanel: View {
     @Environment(TVStore.self) private var store

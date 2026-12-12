@@ -7059,7 +7059,7 @@
 "lyrics_translation_ai_allow_sending" = "콘텐츠 보내기 허용";
 "lyrics_translation_offline_unavailable_system" = "지금 이 기기에서는 오프라인 번역 팩을 내려받을 수 없습니다(tvOS 26.4 이상 필요).";
 "lyrics_translation_tv_offline_footer" = "영어와 페르시아어, 영어와 중국어(간체·번체)·일본어·한국어 사이를 직접 번역하고, 이들 언어끼리는 영어를 거쳐 번역합니다. 팩은 이 기기에 저장되며 언제든 삭제할 수 있습니다.";
-"lyrics_translation_tv_open_panel_hint" = "재생 컨트롤의 가사 번역 버튼에서 설정";
+"lyrics_translation_tv_open_panel_hint" = "더 보기의 가사 번역에서 설정";
 "lyrics_translation_ai_fell_back_offline" = "지능형 번역을 쓰지 못해 오프라인 번역 팩으로 번역했습니다";
 "lyrics_translation_use_smart" = "가사를 지능형 번역으로";
 "lyrics_translation_ai_notice_builtin_consent" = "내장 AI에 아직 동의하지 않아 시스템 번역을 사용했습니다";
