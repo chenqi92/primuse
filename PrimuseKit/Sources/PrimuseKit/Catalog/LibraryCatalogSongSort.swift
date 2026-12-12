@@ -155,19 +155,9 @@ enum LibraryCatalogSongSort {
         let genres = try String.fetchAll(
             db, sql: "SELECT DISTINCT \(expr) FROM song AS s WHERE (\(whereSQL)) AND \(expr) IS NOT NULL", arguments: arguments
         )
-        var ranks: [String: Int] = [:]
-        ranks.reserveCapacity(genres.count)
-        var rank = 0
-        var previous: String?
-        for genre in genres.sorted(by: { $0.localizedCompare($1) == .orderedAscending }) {
-            if let previous, previous.localizedCompare(genre) != .orderedSame { rank += 1 }
-            ranks[genre] = rank
-            previous = genre
-        }
-        let lookup = ranks
+        let ranks = ranked(genres) { $0.localizedCompare($1) }
         return DatabaseFunction(genreRankFunctionName, argumentCount: 1, pure: true) { values in
-            guard let genre = String.fromDatabaseValue(values[0]), let rank = lookup[genre] else { return nil }
-            return rank
+            String.fromDatabaseValue(values[0]).flatMap { ranks[$0] }
         }
     }
 
@@ -287,7 +277,8 @@ extension LibraryCatalog {
     ) throws -> LibraryRowList {
         // 别的排序与源名无关:都按 `name` 记缓存键,不为同一份结果存两份。
         let ranking: LibrarySongSourceRanking = order.criterion == .source ? sourceRanking : .name
-        // 有索引的排序直接扫索引,不缓存;迁移后、系统或语言变了之后排序索引还在后台补建时,这几种也要整表排序,先缓存。
+        // 有索引的排序直接扫索引,不缓存;迁移后、系统或语言变了之后排序索引还在后台补建(或被隔离)时,这几种也要整表排序
+        // (艺人、专辑改按名次排,见 `LibraryCatalogSongSort+TextRanks.swift`),先缓存。
         var indexed = LibraryCatalogSongSort.indexedCriteria.contains(order.criterion)
         if indexed, let indexName = LibraryCatalogSongSort.sortIndexNameByCriterion[order.criterion],
            try !sortIndexIsAvailable(named: indexName) {
@@ -301,17 +292,21 @@ extension LibraryCatalog {
             order: order, scope: scope, revision: revision, includesAggregates: includeAggregates, sourceRanking: ranking
         )
         if let cached = songListCache.value(for: key) { return cached }
-        let list = try buildSongRowList(order: order, scope: scope, includeAggregates: includeAggregates, sourceRanking: ranking).list
+        let list = try buildSongRowList(
+            order: order, scope: scope, includeAggregates: includeAggregates, sourceRanking: ranking, sortIndexAvailable: false
+        ).list
         if list.revision == revision { songListCache.store(list, for: key) }
         return list
     }
 
     /// 不经缓存排一次;`ties` 是并列组的统计(测试与规模探针看)。`tieStrategy` 只在测试里指定。
+    /// `sortIndexAvailable` 为 false 时艺人、专辑按名次排(覆盖索引用不上,见 `rankedPlan(for:)`)。
     func buildSongRowList(
         order: LibrarySongSortOrder,
         scope: LibrarySongScope,
         includeAggregates: Bool,
         sourceRanking: LibrarySongSourceRanking,
+        sortIndexAvailable: Bool = true,
         tieStrategy: LibrarySongTieOrder.Strategy = .automatic
     ) throws -> (list: LibraryRowList, ties: LibrarySongTieOrder.Statistics) {
         try reader.read { db in
@@ -326,14 +321,15 @@ extension LibraryCatalog {
             // 每行一个字节:分节字母与「与上一行并列」(`LibrarySongRowCode`)。分节在并列的组排好之后再算。
             var codes = ContiguousArray<UInt8>()
 
-            let plan = LibraryCatalogSongSort.plan(
+            let plan = (sortIndexAvailable ? nil : LibraryCatalogSongSort.rankedPlan(for: order)) ?? LibraryCatalogSongSort.plan(
                 for: order, sourceRank: Self.sourceRankExpression(sources.map { ($0.key, $0.label) })
             )
             let reversesAlbumGroups = order == .albumDescending
-            let genreRanks = order.criterion == .genre
-                ? try LibraryCatalogSongSort.genreRankFunction(whereSQL: whereSQL, arguments: arguments, in: db) : nil
-            if let genreRanks { db.add(function: genreRanks) }
-            defer { if let genreRanks { db.remove(function: genreRanks) } }
+            let rankFunctions = try LibraryCatalogSongSort.rankFunctions(
+                for: order, sortIndexAvailable: sortIndexAvailable, whereSQL: whereSQL, arguments: arguments, in: db
+            )
+            for function in rankFunctions { db.add(function: function) }
+            defer { for function in rankFunctions { db.remove(function: function) } }
             let statement = try db.makeStatement(
                 sql: LibraryCatalogSongSort.selectSQL(order: order, plan: plan, whereSQL: whereSQL)
             )

@@ -69,6 +69,10 @@ enum LibraryCatalogScaleBudgets {
     /// 没有索引的排序(文件名、时长、年份、格式、播放次数、来源、码率…):ORDER BY 走临时文件
     /// (文件名多核排序),结果缓存到下一次修订。量的是冷缓存。
     static let unindexedSortMilliseconds = 1_500.0
+    /// 迁移后、系统或语言变了之后专辑的覆盖索引还在后台补建时,专辑排序按名次排(`LibraryCatalogSongSort+TextRanks.swift`;
+    /// 艺人的同一情形用上面那一档)。专辑的名次函数每行要多转一段专辑 id,比艺人慢,另给一档:2026-12-12 Mac mini 10 万首
+    /// 整表本地化比较约 700 ms,按名次在 MacBook 上约 196 ms;这一档挡住退回整表比较,不卡正常的波动。
+    static let pendingAlbumSortMilliseconds = 2_250.0
     /// 计数类(可见、音乐、按源、汇总)。
     static let countMilliseconds = 300.0
     /// 流式遍历整库的 (行号, id, 路径)。

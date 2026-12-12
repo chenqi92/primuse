@@ -162,10 +162,15 @@ struct LibraryCatalogScaleTests: LibraryScaleProbes {
             if migrationPeak > LibraryCatalogScaleBudgets.migrationPeakGrowthMiB {
                 report.failures.append("📏 catalog-scale migration.peakGrowth=\(Int(migrationPeak))MiB (budget \(Int(LibraryCatalogScaleBudgets.migrationPeakGrowthMiB)))")
             }
-            // 迁移后:本地化排序索引还在后台补建时排一次(整表排序),再补建(不计入迁移时长)。
+            // 迁移后:本地化排序索引还在后台补建时排一次(专辑、艺人按名次排,不逐对本地化比较整表),再补建(不计入迁移时长)。
             #expect(try catalog.hasPendingSortIndexes())
-            let (_, pendingSortMs) = try Self.time { try catalog.songRowList(order: .album, scope: .visibleMusic) }
-            report.record("sort.album(sortIndexesPending)", pendingSortMs)
+            for order in [LibrarySongSortOrder.album, .artist] {
+                let (_, pendingSortMs) = try Self.time { try catalog.songRowList(order: order, scope: .visibleMusic) }
+                let budget = order == .album
+                    ? scaled(LibraryCatalogScaleBudgets.pendingAlbumSortMilliseconds, 450)
+                    : scaled(LibraryCatalogScaleBudgets.unindexedSortMilliseconds, 300)
+                report.record("sort.\(order.rawValue)(sortIndexesPending)", pendingSortMs, budget: budget)
+            }
             LibraryCatalogImportProfile.reset()
             let (built, sortIndexMs) = try Self.time { try catalog.buildPendingSortIndexes() }
             #expect(built)
