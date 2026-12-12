@@ -1006,6 +1006,13 @@
 "ext.tv.settings.tabBar.moveUp" = "上移";
 "ext.tv.settings.tabBar.moveDown" = "下移";
 "ext.tv.settings.tabBar.reset" = "恢復預設";
+"ext.tv.settings.navigationStyle" = "導覽樣式";
+"ext.tv.settings.navigationStyle.sidebar" = "系統側欄";
+"ext.tv.settings.navigationStyle.classic" = "經典頂欄";
+"ext.tv.settings.navigationStyle.footer" = "系統側欄：進入內容時自動收起，按返回展開。經典頂欄：頁面排在螢幕上方，和以前一樣。";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "系統側欄需要 tvOS 26 或更新版本。";
+"ext.tv.settings.menuPages" = "選單頁面";
+"ext.tv.settings.menuPages.footer" = "調整側欄中各頁的順序，關掉不常用的頁面。搜尋始終在最上方，設定始終在最下方。";
 "ext.tv.settings.homeSections" = "首頁內容";
 "ext.tv.settings.homeSections.footer" = "調整首頁各排的順序，關掉不想看的排。";
 "ext.tv.settings.homeSections.keepOne" = "首頁至少要保留一排。";

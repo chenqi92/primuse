@@ -956,6 +956,13 @@
 "ext.tv.settings.tabBar.moveUp" = "Вверх";
 "ext.tv.settings.tabBar.moveDown" = "Вниз";
 "ext.tv.settings.tabBar.reset" = "Восстановить по умолчанию";
+"ext.tv.settings.navigationStyle" = "Стиль навигации";
+"ext.tv.settings.navigationStyle.sidebar" = "Боковая панель";
+"ext.tv.settings.navigationStyle.classic" = "Классическая верхняя панель";
+"ext.tv.settings.navigationStyle.footer" = "Боковая панель: скрывается, когда вы переходите на страницу; нажмите «Назад», чтобы показать её. Классическая верхняя панель: страницы вверху экрана, как раньше.";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "Для боковой панели нужна tvOS 26 или новее.";
+"ext.tv.settings.menuPages" = "Страницы меню";
+"ext.tv.settings.menuPages.footer" = "Меняйте порядок страниц на боковой панели и скрывайте ненужные. Поиск всегда вверху, а Настройки — внизу.";
 "ext.tv.settings.homeSections" = "Содержимое главной";
 "ext.tv.settings.homeSections.footer" = "Меняйте порядок рядов на главной и отключайте те, которые не хотите видеть.";
 "ext.tv.settings.homeSections.keepOne" = "На главной должен остаться хотя бы один ряд.";

@@ -1009,6 +1009,13 @@
 "ext.tv.settings.tabBar.moveUp" = "Nach oben";
 "ext.tv.settings.tabBar.moveDown" = "Nach unten";
 "ext.tv.settings.tabBar.reset" = "Standard wiederherstellen";
+"ext.tv.settings.navigationStyle" = "Navigationsstil";
+"ext.tv.settings.navigationStyle.sidebar" = "Seitenleiste";
+"ext.tv.settings.navigationStyle.classic" = "Klassische obere Leiste";
+"ext.tv.settings.navigationStyle.footer" = "Seitenleiste: wird ausgeblendet, sobald du eine Seite öffnest; drücke „Zurück“, um sie einzublenden. Klassische obere Leiste: Seiten oben am Bildschirm wie bisher.";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "Die Seitenleiste erfordert tvOS 26 oder neuer.";
+"ext.tv.settings.menuPages" = "Menüseiten";
+"ext.tv.settings.menuPages.footer" = "Ordne die Seiten der Seitenleiste neu und blende nicht genutzte aus. Die Suche bleibt immer oben, die Einstellungen immer unten.";
 "ext.tv.settings.homeSections" = "Inhalte von Start";
 "ext.tv.settings.homeSections.footer" = "Ändere die Reihenfolge der Reihen auf Start und blende die aus, die du nicht sehen möchtest.";
 "ext.tv.settings.homeSections.keepOne" = "Auf Start muss mindestens eine Reihe bleiben.";

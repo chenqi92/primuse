@@ -956,6 +956,13 @@
 "ext.tv.settings.tabBar.moveUp" = "Yukarı Taşı";
 "ext.tv.settings.tabBar.moveDown" = "Aşağı Taşı";
 "ext.tv.settings.tabBar.reset" = "Varsayılanlara Dön";
+"ext.tv.settings.navigationStyle" = "Gezinme Stili";
+"ext.tv.settings.navigationStyle.sidebar" = "Kenar Çubuğu";
+"ext.tv.settings.navigationStyle.classic" = "Klasik Üst Çubuk";
+"ext.tv.settings.navigationStyle.footer" = "Kenar çubuğu: bir sayfaya girdiğinizde gizlenir; göstermek için Geri’ye basın. Klasik üst çubuk: sayfalar eskisi gibi ekranın üstünde.";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "Kenar çubuğu için tvOS 26 veya üstü gerekir.";
+"ext.tv.settings.menuPages" = "Menü Sayfaları";
+"ext.tv.settings.menuPages.footer" = "Kenar çubuğundaki sayfaları yeniden sıralayın ve kullanmadıklarınızı gizleyin. Arama her zaman en üstte, Ayarlar en altta kalır.";
 "ext.tv.settings.homeSections" = "Ana Sayfa İçeriği";
 "ext.tv.settings.homeSections.footer" = "Ana sayfadaki satırların sırasını değiştirin, görmek istemediklerinizi kapatın.";
 "ext.tv.settings.homeSections.keepOne" = "Ana sayfada en az bir satır kalmalı.";

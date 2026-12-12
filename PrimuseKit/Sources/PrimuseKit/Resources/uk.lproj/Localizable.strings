@@ -956,6 +956,13 @@
 "ext.tv.settings.tabBar.moveUp" = "Угору";
 "ext.tv.settings.tabBar.moveDown" = "Униз";
 "ext.tv.settings.tabBar.reset" = "Відновити стандартні";
+"ext.tv.settings.navigationStyle" = "Стиль навігації";
+"ext.tv.settings.navigationStyle.sidebar" = "Бічна панель";
+"ext.tv.settings.navigationStyle.classic" = "Класична верхня панель";
+"ext.tv.settings.navigationStyle.footer" = "Бічна панель: ховається, коли ви переходите на сторінку; натисніть «Назад», щоб показати її. Класична верхня панель: сторінки вгорі екрана, як раніше.";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "Для бічної панелі потрібна tvOS 26 або новіша.";
+"ext.tv.settings.menuPages" = "Сторінки меню";
+"ext.tv.settings.menuPages.footer" = "Змінюйте порядок сторінок на бічній панелі та приховуйте непотрібні. Пошук завжди вгорі, а Параметри — внизу.";
 "ext.tv.settings.homeSections" = "Вміст головної";
 "ext.tv.settings.homeSections.footer" = "Змінюйте порядок рядів на головній і вимикайте ті, які не хочете бачити.";
 "ext.tv.settings.homeSections.keepOne" = "На головній має лишитися принаймні один ряд.";

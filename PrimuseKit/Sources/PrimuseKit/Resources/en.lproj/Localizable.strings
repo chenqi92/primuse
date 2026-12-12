@@ -1007,6 +1007,13 @@
 "ext.tv.settings.tabBar.moveUp" = "Move Up";
 "ext.tv.settings.tabBar.moveDown" = "Move Down";
 "ext.tv.settings.tabBar.reset" = "Restore Defaults";
+"ext.tv.settings.navigationStyle" = "Navigation Style";
+"ext.tv.settings.navigationStyle.sidebar" = "Sidebar";
+"ext.tv.settings.navigationStyle.classic" = "Classic Top Bar";
+"ext.tv.settings.navigationStyle.footer" = "Sidebar: hides when you move into a page; press Back to show it. Classic Top Bar: pages across the top of the screen, as before.";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "The sidebar requires tvOS 26 or later.";
+"ext.tv.settings.menuPages" = "Menu Pages";
+"ext.tv.settings.menuPages.footer" = "Reorder the pages in the sidebar and turn off the ones you don’t use. Search always stays at the top and Settings at the bottom.";
 "ext.tv.settings.homeSections" = "Home Sections";
 "ext.tv.settings.homeSections.footer" = "Reorder the rows on Home and turn off the ones you don’t want to see.";
 "ext.tv.settings.homeSections.keepOne" = "Keep at least one row on Home.";

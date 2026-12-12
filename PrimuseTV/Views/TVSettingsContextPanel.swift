@@ -28,6 +28,8 @@ enum TVSettingsContextKind: Equatable {
     case backdropCache
     case diagnostics
     case about
+    /// 焦点停在左栏的一类上：只写这一类的名字和通用说明。
+    case category
 }
 
 /// 右栏的说明只存键,显示时才查表:设置页整页重绘时不用把几十段说明都查一遍。
@@ -58,8 +60,58 @@ struct TVSettingsContextEntry: Equatable {
     var note: TVSettingsContextNote? = nil
     var kind: TVSettingsContextKind = .general
 
-    /// 同一页里行标题不重复,拿它认是不是同一行。
-    var id: String { title }
+    /// 同一页里行标题不重复,拿它认是不是同一行。左栏的分类另成一组:英文里分类「Library」
+    /// 和「曲库」那一行同名,不能认成同一行。
+    var id: String { kind == .category ? "category." + title : title }
+}
+
+/// 焦点停在哪一行。行在得到焦点时写,只有右栏的说明卡读:焦点移动只重绘那张卡。
+/// 焦点离开(打开了子页面)时不清掉,回来时还是这一行,也不会闪一下通用说明。
+@MainActor
+@Observable
+final class TVSettingsFocusContext {
+    private(set) var entry: TVSettingsContextEntry?
+    /// 焦点回到同一行时加一(比如关掉从这一行打开的页面回来):右栏另外取的值以它为准重取。
+    private(set) var refreshToken = 0
+    /// 日志占用。在日志自己的队列上算,同一个 `refreshToken` 只算一次,不随焦点移动扫磁盘。
+    private(set) var logSize: Int?
+    @ObservationIgnored private var logSizeToken: Int?
+    /// Last.fm / ListenBrainz 连上没有(要查钥匙串),同样按 `refreshToken` 缓存。
+    private(set) var scrobbleConnections: [ScrobbleProviderID: Bool] = [:]
+    @ObservationIgnored private var scrobbleToken: Int?
+}
+
+extension TVSettingsFocusContext {
+    func focus(_ entry: TVSettingsContextEntry) {
+        if entry.id == self.entry?.id { refreshToken &+= 1 }
+        if self.entry != entry { self.entry = entry }
+    }
+
+    /// 焦点还在这一行时行上的值变了(同步完成、换了一档)。
+    func refresh(_ entry: TVSettingsContextEntry) {
+        guard self.entry?.id == entry.id, self.entry != entry else { return }
+        self.entry = entry
+    }
+
+    func loadLogSize() async {
+        let token = refreshToken
+        guard logSizeToken != token else { return }
+        logSizeToken = token
+        let size = await FileLogger.shared.storedLogSize()
+        logSize = size
+    }
+
+    func loadScrobbleConnections() {
+        let token = refreshToken
+        guard scrobbleToken != token else { return }
+        scrobbleToken = token
+        var listenBrainzReady = false
+        if case .ready = ListenBrainzCredentialsStore.resolve() { listenBrainzReady = true }
+        scrobbleConnections = [
+            .lastFm: LastFmCredentialsStore.isConnected(),
+            .listenBrainz: listenBrainzReady,
+        ]
+    }
 }
 
 /// 系统按钮这类不经过 `TVFocusButton` 的控件,用它把焦点报给右栏。
@@ -169,7 +221,7 @@ private struct TVSettingsContextDetail: View {
 
     var body: some View {
         switch kind {
-        case .general: EmptyView()
+        case .general, .category: EmptyView()
         case .library: TVSettingsLibraryStats()
         case .appIcon: TVSettingsIconGallery()
         case .themeColor: TVSettingsThemeSwatches()
@@ -424,10 +476,13 @@ private struct TVSettingsOrderCell: View {
 
 private struct TVSettingsTabBarOrder: View {
     @AppStorage(TVTabBarConfiguration.storageKey) private var rawValue = ""
+    @AppStorage(TVNavigationStyle.storageKey) private var navigationStyleRawValue: String?
 
     var body: some View {
         let configuration = TVTabBarConfiguration.decode(rawValue)
-        TVSettingsOrderGrid(items: configuration.order.map { item in
+        // 和菜单编辑页列的一样:侧栏样式下搜索固定在最上,不列。
+        let sidebar = TVSettingsNavigationStyleReader.current(navigationStyleRawValue) == .sidebar
+        TVSettingsOrderGrid(items: configuration.listedItems(sidebar: sidebar).map { item in
             TVSettingsOrderItem(
                 id: item.rawValue,
                 icon: item.tvIcon,

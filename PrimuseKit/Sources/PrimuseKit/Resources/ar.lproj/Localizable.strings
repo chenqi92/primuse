@@ -956,6 +956,13 @@
 "ext.tv.settings.tabBar.moveUp" = "نقل لأعلى";
 "ext.tv.settings.tabBar.moveDown" = "نقل لأسفل";
 "ext.tv.settings.tabBar.reset" = "استعادة الافتراضي";
+"ext.tv.settings.navigationStyle" = "نمط التنقل";
+"ext.tv.settings.navigationStyle.sidebar" = "الشريط الجانبي";
+"ext.tv.settings.navigationStyle.classic" = "الشريط العلوي الكلاسيكي";
+"ext.tv.settings.navigationStyle.footer" = "الشريط الجانبي: يختفي عند الدخول إلى صفحة، واضغط رجوع لإظهاره. الشريط العلوي الكلاسيكي: الصفحات في أعلى الشاشة كما كانت من قبل.";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "يتطلب الشريط الجانبي tvOS 26 أو أحدث.";
+"ext.tv.settings.menuPages" = "صفحات القائمة";
+"ext.tv.settings.menuPages.footer" = "أعد ترتيب صفحات الشريط الجانبي وأخفِ الصفحات التي لا تستخدمها. يبقى البحث دائمًا في الأعلى والإعدادات في الأسفل.";
 "ext.tv.settings.homeSections" = "محتوى الرئيسية";
 "ext.tv.settings.homeSections.footer" = "غيّر ترتيب الصفوف في الرئيسية وأوقف ما لا تريد رؤيته.";
 "ext.tv.settings.homeSections.keepOne" = "أبقِ صفًا واحدًا على الأقل في الرئيسية.";

@@ -11,9 +11,17 @@ final class TVSettingsStackBudgetTests: XCTestCase {
     func testSettingsBodyLeavesRoomForSwiftUIOnDeviceStack() {
         // tvOS devices have a roughly 1 MiB main stack; nested builders need
         // room for several copies as well as Swift's type metadata lookup.
-        let bytes = MemoryLayout<TVSettingsView.Body>.size
-        print("TVSettingsView.Body size: \(bytes) bytes")
-        XCTAssertLessThan(bytes, 16 * 1024)
+        // The page shell and the largest category panes are measured separately.
+        let bodies: [(name: String, bytes: Int)] = [
+            ("TVSettingsView", MemoryLayout<TVSettingsView.Body>.size),
+            ("TVSettingsPlaybackPane", MemoryLayout<TVSettingsPlaybackPane.Body>.size),
+            ("TVSettingsLyricsPane", MemoryLayout<TVSettingsLyricsPane.Body>.size),
+            ("TVSettingsLibraryPane", MemoryLayout<TVSettingsLibraryPane.Body>.size),
+        ]
+        for body in bodies {
+            print("\(body.name).Body size: \(body.bytes) bytes")
+            XCTAssertLessThan(body.bytes, 16 * 1024, body.name)
+        }
     }
 
     func testSectionDefersContentUntilItsOwnBodyIsEvaluated() {
@@ -28,6 +36,10 @@ final class TVSettingsStackBudgetTests: XCTestCase {
         }
     }
 
+    /// Settings are split into categories that are rebuilt one at a time. The conditional rows of the
+    /// playback category (replay gain mode and preamp, smart rewind limit) and of the lyrics category
+    /// (translation preferences, romanization languages and method, interlude "always") must still
+    /// follow their settings while the deferred sections are already on screen.
     func testOpeningSettingsRepeatedlyUpdatesConditionalRows() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TVSettingsRendering-\(UUID().uuidString)", isDirectory: true)
@@ -37,8 +49,6 @@ final class TVSettingsStackBudgetTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: CloudSyncChannel.masterDefaultsKey)
-        defaults.set(false, forKey: TVStore.spokenWordSmartRewindEnabledKey)
-        defaults.set(false, forKey: PlayerAppearancePreferences.showsLyricsInterludeKey)
         let replayGain = TVReplayGainSettings.shared
         let translation = LyricsTranslationSettingsStore.shared
         let romanization = LyricsRomanizationSettingsStore.shared
@@ -48,9 +58,13 @@ final class TVSettingsStackBudgetTests: XCTestCase {
             translation.isEnabled = saved.1
             romanization.isAutoGenerationEnabled = saved.2
         }
-        replayGain.enabled = false
-        translation.isEnabled = false
-        romanization.isAutoGenerationEnabled = false
+        func showConditionalRows(_ shown: Bool) {
+            replayGain.enabled = shown
+            translation.isEnabled = shown
+            romanization.isAutoGenerationEnabled = shown
+            defaults.set(shown, forKey: TVStore.spokenWordSmartRewindEnabledKey)
+            defaults.set(shown, forKey: PlayerAppearancePreferences.showsLyricsInterludeKey)
+        }
 
         let library = MusicLibrary.makePreparing(storageDirectory: directory)
         let store = TVStore(sourcesStore: SourcesStore(storageDirectoryURL: directory), library: library,
@@ -62,60 +76,65 @@ final class TVSettingsStackBudgetTests: XCTestCase {
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-        let presentation = SettingsPresentation()
-        let settings = AnyView(TVSettingsView().environment(store).environment(appearance)
-            .environment(intelligence).environment(TVThemeState.shared).defaultAppStorage(defaults))
-        let host = UIHostingController(rootView: SettingsPresenter(presentation: presentation, settings: settings))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
         defer {
-            host.dismiss(animated: false)
             window.isHidden = true
             window.rootViewController = nil
             previous?.makeKeyAndVisible()
             store.engine.stop()
         }
 
-        for pass in 0..<3 {
-            presentation.isPresented = true
-            host.view.frame = window.bounds
-            try await settle(host)
-            let presented = try XCTUnwrap(host.presentedViewController)
-            try await settle(presented)
-            let scroll = try XCTUnwrap(scrollView(in: presented.view))
-            XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height)
-            if pass == 0 {
-                let collapsedHeight = scroll.contentSize.height
-                replayGain.enabled = true
-                translation.isEnabled = true
-                romanization.isAutoGenerationEnabled = true
-                defaults.set(true, forKey: TVStore.spokenWordSmartRewindEnabledKey)
-                defaults.set(true, forKey: PlayerAppearancePreferences.showsLyricsInterludeKey)
+        for category in [TVSettingsCategory.playback, .lyrics] {
+            showConditionalRows(false)
+            let presentation = SettingsPresentation()
+            let settings = AnyView(TVSettingsView(initialCategory: category).environment(store).environment(appearance)
+                .environment(intelligence).environment(TVThemeState.shared).defaultAppStorage(defaults))
+            let host = UIHostingController(rootView: SettingsPresenter(presentation: presentation, settings: settings))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+
+            for pass in 0..<3 {
+                presentation.isPresented = true
+                host.view.frame = window.bounds
+                try await settle(host)
+                let presented = try XCTUnwrap(host.presentedViewController)
                 try await settle(presented)
-                XCTAssertGreaterThan(scroll.contentSize.height, collapsedHeight + 100,
-                                     "Deferred sections must still observe conditional settings")
-            }
-            appearance.select(pass == 1 ? .light : .dark)
-            scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentSize.height - scroll.bounds.height), animated: false)
-            try await settle(presented)
-            if pass == 0 {
-                let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
-                let image = renderer.image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
-                let attachment = XCTAttachment(image: image)
-                attachment.name = "Settings expanded - bottom"
-                attachment.lifetime = .keepAlways
-                add(attachment)
-                scroll.setContentOffset(.zero, animated: false)
+                let scroll = try XCTUnwrap(rowsScrollView(in: presented.view), "\(category)")
+                if pass == 0 {
+                    let collapsedHeight = scroll.contentSize.height
+                    showConditionalRows(true)
+                    try await settle(presented)
+                    XCTAssertGreaterThan(scroll.contentSize.height, collapsedHeight + 100,
+                                         "Deferred sections in \(category) must still observe conditional settings")
+                }
+                appearance.select(pass == 1 ? .light : .dark)
+                // The scroll view keeps the vertical safe area as content inset; scroll within it.
+                let inset = scroll.adjustedContentInset
+                let restingTop = CGPoint(x: 0, y: -inset.top)
+                scroll.setContentOffset(
+                    CGPoint(x: 0, y: max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)),
+                    animated: false
+                )
                 try await settle(presented)
-                let top = renderer.image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
-                let topAttachment = XCTAttachment(image: top)
-                topAttachment.name = "Settings expanded - top"
-                topAttachment.lifetime = .keepAlways
-                add(topAttachment)
+                if pass == 0 {
+                    let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+                    let image = renderer.image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+                    let attachment = XCTAttachment(image: image)
+                    attachment.name = "Settings \(category) expanded - bottom"
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                    scroll.setContentOffset(restingTop, animated: false)
+                    try await settle(presented)
+                    let top = renderer.image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+                    let topAttachment = XCTAttachment(image: top)
+                    topAttachment.name = "Settings \(category) expanded - top"
+                    topAttachment.lifetime = .keepAlways
+                    add(topAttachment)
+                }
+                presentation.isPresented = false
+                try await settle(host)
+                XCTAssertNil(host.presentedViewController)
             }
-            presentation.isPresented = false
-            try await settle(host)
-            XCTAssertNil(host.presentedViewController)
+            host.dismiss(animated: false)
         }
     }
 
@@ -140,9 +159,19 @@ final class TVSettingsStackBudgetTests: XCTestCase {
         host.view.layoutIfNeeded()
     }
 
-    private func scrollView(in view: UIView) -> UIScrollView? {
-        if let scroll = view as? UIScrollView { return scroll }
-        return view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
+    /// Settings scroll in two places: the category column on the left and the rows of the selected
+    /// category in the middle. The rows are the rightmost scroll view.
+    private func rowsScrollView(in view: UIView) -> UIScrollView? {
+        scrollViews(in: view).max {
+            $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX
+        }
+    }
+
+    private func scrollViews(in view: UIView) -> [UIScrollView] {
+        var found: [UIScrollView] = []
+        if let scroll = view as? UIScrollView { found.append(scroll) }
+        for subview in view.subviews { found += scrollViews(in: subview) }
+        return found
     }
 }
 

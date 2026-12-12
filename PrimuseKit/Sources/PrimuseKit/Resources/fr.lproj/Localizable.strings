@@ -1009,6 +1009,13 @@
 "ext.tv.settings.tabBar.moveUp" = "Monter";
 "ext.tv.settings.tabBar.moveDown" = "Descendre";
 "ext.tv.settings.tabBar.reset" = "Rétablir les valeurs par défaut";
+"ext.tv.settings.navigationStyle" = "Style de navigation";
+"ext.tv.settings.navigationStyle.sidebar" = "Barre latérale";
+"ext.tv.settings.navigationStyle.classic" = "Barre supérieure classique";
+"ext.tv.settings.navigationStyle.footer" = "Barre latérale : se masque quand vous entrez dans une page ; appuyez sur Retour pour l’afficher. Barre supérieure classique : les pages en haut de l’écran, comme avant.";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "La barre latérale nécessite tvOS 26 ou une version ultérieure.";
+"ext.tv.settings.menuPages" = "Pages du menu";
+"ext.tv.settings.menuPages.footer" = "Réorganisez les pages de la barre latérale et masquez celles que vous n’utilisez pas. La recherche reste toujours en haut et les réglages en bas.";
 "ext.tv.settings.homeSections" = "Contenu de l’accueil";
 "ext.tv.settings.homeSections.footer" = "Réorganisez les rangées de l’accueil et désactivez celles que vous ne voulez pas voir.";
 "ext.tv.settings.homeSections.keepOne" = "Gardez au moins une rangée sur l’accueil.";

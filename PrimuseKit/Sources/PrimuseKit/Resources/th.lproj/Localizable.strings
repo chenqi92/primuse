@@ -956,6 +956,13 @@
 "ext.tv.settings.tabBar.moveUp" = "เลื่อนขึ้น";
 "ext.tv.settings.tabBar.moveDown" = "เลื่อนลง";
 "ext.tv.settings.tabBar.reset" = "คืนค่าเริ่มต้น";
+"ext.tv.settings.navigationStyle" = "รูปแบบการนำทาง";
+"ext.tv.settings.navigationStyle.sidebar" = "แถบด้านข้าง";
+"ext.tv.settings.navigationStyle.classic" = "แถบด้านบนแบบคลาสสิก";
+"ext.tv.settings.navigationStyle.footer" = "แถบด้านข้าง: ซ่อนอัตโนมัติเมื่อเข้าไปในหน้า กดย้อนกลับเพื่อแสดง แถบด้านบนแบบคลาสสิก: หน้าต่างๆ อยู่ด้านบนของจอเหมือนเดิม";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "แถบด้านข้างต้องใช้ tvOS 26 ขึ้นไป";
+"ext.tv.settings.menuPages" = "หน้าในเมนู";
+"ext.tv.settings.menuPages.footer" = "จัดลำดับหน้าในแถบด้านข้างใหม่และซ่อนหน้าที่ไม่ได้ใช้ การค้นหาอยู่บนสุดและการตั้งค่าอยู่ล่างสุดเสมอ";
 "ext.tv.settings.homeSections" = "เนื้อหาหน้าแรก";
 "ext.tv.settings.homeSections.footer" = "จัดลำดับแถวในหน้าแรกและปิดแถวที่ไม่อยากเห็น";
 "ext.tv.settings.homeSections.keepOne" = "ต้องเหลืออย่างน้อยหนึ่งแถวในหน้าแรก";

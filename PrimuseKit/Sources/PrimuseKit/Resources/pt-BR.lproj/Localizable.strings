@@ -956,6 +956,13 @@
 "ext.tv.settings.tabBar.moveUp" = "Mover para cima";
 "ext.tv.settings.tabBar.moveDown" = "Mover para baixo";
 "ext.tv.settings.tabBar.reset" = "Restaurar padrão";
+"ext.tv.settings.navigationStyle" = "Estilo de navegação";
+"ext.tv.settings.navigationStyle.sidebar" = "Barra lateral";
+"ext.tv.settings.navigationStyle.classic" = "Barra superior clássica";
+"ext.tv.settings.navigationStyle.footer" = "Barra lateral: some quando você entra em uma página; pressione Voltar para mostrá-la. Barra superior clássica: as páginas no topo da tela, como antes.";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "A barra lateral requer o tvOS 26 ou posterior.";
+"ext.tv.settings.menuPages" = "Páginas do menu";
+"ext.tv.settings.menuPages.footer" = "Reordene as páginas da barra lateral e oculte as que você não usa. A busca fica sempre no topo e Ajustes, embaixo.";
 "ext.tv.settings.homeSections" = "Conteúdo do Início";
 "ext.tv.settings.homeSections.footer" = "Reordene as fileiras do Início e desative as que você não quer ver.";
 "ext.tv.settings.homeSections.keepOne" = "Mantenha pelo menos uma fileira no Início.";

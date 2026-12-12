@@ -956,6 +956,13 @@
 "ext.tv.settings.tabBar.moveUp" = "ऊपर ले जाएँ";
 "ext.tv.settings.tabBar.moveDown" = "नीचे ले जाएँ";
 "ext.tv.settings.tabBar.reset" = "डिफ़ॉल्ट पर लौटाएँ";
+"ext.tv.settings.navigationStyle" = "नेविगेशन शैली";
+"ext.tv.settings.navigationStyle.sidebar" = "साइडबार";
+"ext.tv.settings.navigationStyle.classic" = "क्लासिक ऊपरी बार";
+"ext.tv.settings.navigationStyle.footer" = "साइडबार: किसी पेज में जाने पर छिप जाता है; दिखाने के लिए बैक दबाएँ। क्लासिक ऊपरी बार: पेज पहले की तरह स्क्रीन के ऊपर।";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "साइडबार के लिए tvOS 26 या बाद का वर्शन ज़रूरी है।";
+"ext.tv.settings.menuPages" = "मेन्यू पेज";
+"ext.tv.settings.menuPages.footer" = "साइडबार के पेजों का क्रम बदलें और जिन्हें इस्तेमाल नहीं करते उन्हें छिपाएँ। सर्च हमेशा सबसे ऊपर और सेटिंग्स हमेशा सबसे नीचे रहती है।";
 "ext.tv.settings.homeSections" = "होम की सामग्री";
 "ext.tv.settings.homeSections.footer" = "होम की पंक्तियों का क्रम बदलें और जिन्हें नहीं देखना है उन्हें बंद करें।";
 "ext.tv.settings.homeSections.keepOne" = "होम पर कम से कम एक पंक्ति रहनी चाहिए।";

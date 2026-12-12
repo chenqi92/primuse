@@ -1009,6 +1009,13 @@
 "ext.tv.settings.tabBar.moveUp" = "上へ移動";
 "ext.tv.settings.tabBar.moveDown" = "下へ移動";
 "ext.tv.settings.tabBar.reset" = "デフォルトに戻す";
+"ext.tv.settings.navigationStyle" = "ナビゲーションのスタイル";
+"ext.tv.settings.navigationStyle.sidebar" = "サイドバー";
+"ext.tv.settings.navigationStyle.classic" = "従来のトップバー";
+"ext.tv.settings.navigationStyle.footer" = "サイドバー：ページに入ると自動的に隠れ、戻るボタンで表示されます。従来のトップバー：これまでどおり画面上部にページが並びます。";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "サイドバーにはtvOS 26以降が必要です。";
+"ext.tv.settings.menuPages" = "メニューのページ";
+"ext.tv.settings.menuPages.footer" = "サイドバーのページを並べ替えたり、使わないページを非表示にしたりできます。検索は常にいちばん上、設定は常にいちばん下にあります。";
 "ext.tv.settings.homeSections" = "ホームの内容";
 "ext.tv.settings.homeSections.footer" = "ホームの各列の並び順を変えたり、見たくない列をオフにしたりできます。";
 "ext.tv.settings.homeSections.keepOne" = "ホームには少なくとも1列を残してください。";

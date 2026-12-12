@@ -4,35 +4,49 @@ import PrimuseKit
 
 // MARK: - 顶栏菜单
 
-/// 设置 → 顶栏菜单:调整电视顶栏各页的顺序、关掉不常用的页。
+/// 设置 → 顶栏菜单(侧栏样式下叫菜单页面):调整各页的顺序、关掉不常用的页。
 ///
-/// tvOS 的列表拖不动,每行给「上移 / 下移」两颗按钮。设置是顶栏右上角的独立按钮,
+/// tvOS 的列表拖不动,每行给「上移 / 下移」两颗按钮。设置是顶栏右上角(侧栏最下面)的独立入口,
 /// 不在这张表里,也关不掉;不看内容的页至少留一个打开(`TVTabBarConfiguration.canHide`)。
-/// 改动立刻写进 UserDefaults,`TVRoot` 读同一个键,关掉当前所在的页就回到顶栏第一页。
+/// 侧栏样式下搜索固定在侧栏最上、不认隐藏标记,也不列;两种样式共用同一份顺序。
+/// 改动立刻写进 UserDefaults,根视图读同一个键,关掉当前所在的页就回到第一页。
 struct TVTabBarSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(TVTabBarConfiguration.storageKey) private var rawValue = ""
     @AppStorage(TVLibraryFilterConfiguration.storageKey) private var libraryFilterRawValue = ""
+    @AppStorage(TVNavigationStyle.storageKey) private var navigationStyleRawValue: String?
     @FocusState private var focusedID: String?
     @State private var notice: String?
 
     private var configuration: TVTabBarConfiguration { .decode(rawValue) }
 
+    private var usesSidebar: Bool {
+        TVSettingsNavigationStyleReader.current(navigationStyleRawValue) == .sidebar
+    }
+
     var body: some View {
         let configuration = self.configuration
+        let sidebar = usesSidebar
         ZStack {
             TVColor.bg.ignoresSafeArea()
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 24) {
-                    Text(PMString("ext.tv.settings.tabBar"))
+                    Text(PMString(sidebar ? "ext.tv.settings.menuPages" : "ext.tv.settings.tabBar"))
                         .tvFont(.pageTitle)
                         .foregroundStyle(TVColor.text)
+                    if sidebar {
+                        // 列表里少了搜索和设置,说一声它们去哪了。
+                        Text(PMString("ext.tv.settings.menuPages.footer"))
+                            .tvFont(.caption)
+                            .foregroundStyle(TVColor.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     VStack(spacing: 0) {
-                        ForEach(Array(configuration.order.enumerated()), id: \.element) { index, item in
+                        ForEach(Array(configuration.listedItems(sidebar: sidebar).enumerated()), id: \.element) { index, item in
                             if index > 0 {
                                 Rectangle().fill(TVColor.divider).frame(height: 1).padding(.leading, 80)
                             }
-                            row(item, in: configuration)
+                            row(item, in: configuration, sidebar: sidebar)
                         }
                     }
                     .tvPanel(radius: 20)
@@ -143,14 +157,14 @@ struct TVTabBarSettingsView: View {
     private static func upFocusID(_ item: TVTabBarItem) -> String { "tabBar.up." + item.rawValue }
     private static func downFocusID(_ item: TVTabBarItem) -> String { "tabBar.down." + item.rawValue }
 
-    private func row(_ item: TVTabBarItem, in configuration: TVTabBarConfiguration) -> some View {
+    private func row(_ item: TVTabBarItem, in configuration: TVTabBarConfiguration, sidebar: Bool) -> some View {
         TVOrderedSettingRow(
             icon: item.tvIcon,
             title: item.tvTitle,
             hint: item.dependsOnContent ? PMString("ext.tv.settings.tabBar.contentHint") : nil,
             isShown: configuration.isShown(item),
-            canMoveUp: configuration.canMove(item, by: -1),
-            canMoveDown: configuration.canMove(item, by: 1),
+            canMoveUp: configuration.canMoveListed(item, by: -1, sidebar: sidebar),
+            canMoveDown: configuration.canMoveListed(item, by: 1, sidebar: sidebar),
             focusBinding: $focusedID,
             toggleFocusID: Self.toggleFocusID(item),
             upFocusID: Self.upFocusID(item),
@@ -175,12 +189,14 @@ struct TVTabBarSettingsView: View {
     }
 
     /// 挪完焦点跟着这一行走;挪到头了那颗按钮会变成不可用,焦点换到反方向那颗上。
+    /// 侧栏样式下存盘顺序里隔着没列出的搜索时一起越过(`moveListed`)。
     private func move(_ item: TVTabBarItem, by offset: Int) {
+        let sidebar = usesSidebar
         var updated = configuration
-        updated.move(item, by: offset)
+        updated.moveListed(item, by: offset, sidebar: sidebar)
         notice = nil
         rawValue = updated.encoded()
-        if updated.canMove(item, by: offset) {
+        if updated.canMoveListed(item, by: offset, sidebar: sidebar) {
             focusedID = offset < 0 ? Self.upFocusID(item) : Self.downFocusID(item)
         } else {
             focusedID = offset < 0 ? Self.downFocusID(item) : Self.upFocusID(item)

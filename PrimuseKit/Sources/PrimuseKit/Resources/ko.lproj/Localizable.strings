@@ -1009,6 +1009,13 @@
 "ext.tv.settings.tabBar.moveUp" = "위로 이동";
 "ext.tv.settings.tabBar.moveDown" = "아래로 이동";
 "ext.tv.settings.tabBar.reset" = "기본값으로 복원";
+"ext.tv.settings.navigationStyle" = "탐색 스타일";
+"ext.tv.settings.navigationStyle.sidebar" = "사이드바";
+"ext.tv.settings.navigationStyle.classic" = "클래식 상단 바";
+"ext.tv.settings.navigationStyle.footer" = "사이드바: 페이지로 들어가면 자동으로 숨겨지고, 뒤로 버튼을 누르면 나타납니다. 클래식 상단 바: 이전처럼 화면 위쪽에 페이지가 표시됩니다.";
+"ext.tv.settings.navigationStyle.requiresTVOS26" = "사이드바를 사용하려면 tvOS 26 이상이 필요합니다.";
+"ext.tv.settings.menuPages" = "메뉴 페이지";
+"ext.tv.settings.menuPages.footer" = "사이드바의 페이지 순서를 바꾸고 사용하지 않는 페이지를 숨길 수 있습니다. 검색은 항상 맨 위에, 설정은 항상 맨 아래에 있습니다.";
 "ext.tv.settings.homeSections" = "홈 구성";
 "ext.tv.settings.homeSections.footer" = "홈의 각 줄 순서를 바꾸고 보고 싶지 않은 줄은 끕니다.";
 "ext.tv.settings.homeSections.keepOne" = "홈에는 적어도 한 줄을 남겨 두어야 합니다.";

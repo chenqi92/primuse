@@ -50,29 +50,40 @@ struct TVLyricsColorSettings: View {
         }
     }
 
+    /// 标题和四个模式按钮各自的自然宽度、这一行能用的宽度。设置页分成三栏后中间一栏变窄,
+    /// 长文案(德语、俄语这类)放不下一行时按钮排到标题下面;量宽度后用 `AnyLayout` 换排法,
+    /// 按钮还是同一组(不用 `ViewThatFits`:它在后台线程量候选分支会触发 MainActor 断言)。
+    @State private var titleWidth: CGFloat = 0
+    @State private var modesWidth: CGFloat = 0
+    @State private var rowWidth: CGFloat = 0
+
+    private static let rowSpacing: CGFloat = 18
+    private static let minimumGap: CGFloat = 12
+
+    /// 还没量到宽度时先按一行排(和以前一样)。
+    private var modesFitBesideTitle: Bool {
+        rowWidth == 0 || titleWidth + modesWidth + Self.rowSpacing * 2 + Self.minimumGap <= rowWidth
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 18) {
+            let oneLine = modesFitBesideTitle
+            let layout = oneLine
+                ? AnyLayout(HStackLayout(spacing: Self.rowSpacing))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+            layout {
                 Text("player_current_lyric_color").tvFont(.cardTitle, weight: .medium)
-                Spacer()
-                ForEach(PlayerLyricsColorMode.allCases) { mode in
-                    TVFocusButton(radius: 10, scale: 1.04, lift: 0, action: {
-                        colors.modeRawValue = mode.rawValue
-                        CloudKVSSync.shared.markChanged(key: PlayerAppearancePreferences.lyricsColorModeKey)
-                    }, onFocusChanged: { focused in
-                        if focused { focusContext?.focus(contextEntry) }
-                    }) { _ in
-                        Text(mode.localizedTitle)
-                            .tvFont(.caption, weight: .semibold)
-                            .foregroundStyle(colors.mode == mode ? TVColor.onBrand : TVColor.text)
-                            .padding(.horizontal, 20).padding(.vertical, 12)
-                            .background(colors.mode == mode ? TVColor.brand : TVColor.cardElev,
-                                        in: RoundedRectangle(cornerRadius: 10))
-                    }
-                    .accessibilityIdentifier("tv.lyricsColor.mode.\(mode.rawValue)")
-                    .accessibilityAddTraits(colors.mode == mode ? .isSelected : [])
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { titleWidth = $0 }
+                if oneLine {
+                    Spacer(minLength: Self.minimumGap)
                 }
+                modeButtons
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { modesWidth = $0 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
             HStack(spacing: 24) {
                 if colors.mode == .custom {
                     colorButton(.custom)
@@ -92,6 +103,28 @@ struct TVLyricsColorSettings: View {
         .tvFullScreenCover(item: $editingColor) { slot in
             TVLyricsColorPicker(titleKey: slot.titleKey, selection: binding(for: slot), fallback: slot.fallback) {
                 editingColor = nil
+            }
+        }
+    }
+
+    private var modeButtons: some View {
+        HStack(spacing: Self.rowSpacing) {
+            ForEach(PlayerLyricsColorMode.allCases) { mode in
+                TVFocusButton(radius: 10, scale: 1.04, lift: 0, action: {
+                    colors.modeRawValue = mode.rawValue
+                    CloudKVSSync.shared.markChanged(key: PlayerAppearancePreferences.lyricsColorModeKey)
+                }, onFocusChanged: { focused in
+                    if focused { focusContext?.focus(contextEntry) }
+                }) { _ in
+                    Text(mode.localizedTitle)
+                        .tvFont(.caption, weight: .semibold)
+                        .foregroundStyle(colors.mode == mode ? TVColor.onBrand : TVColor.text)
+                        .padding(.horizontal, 20).padding(.vertical, 12)
+                        .background(colors.mode == mode ? TVColor.brand : TVColor.cardElev,
+                                    in: RoundedRectangle(cornerRadius: 10))
+                }
+                .accessibilityIdentifier("tv.lyricsColor.mode.\(mode.rawValue)")
+                .accessibilityAddTraits(colors.mode == mode ? .isSelected : [])
             }
         }
     }
