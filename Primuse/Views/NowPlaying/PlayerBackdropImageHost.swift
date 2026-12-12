@@ -225,6 +225,27 @@ struct FullBleedTopChrome: View {
     }
 }
 
+// MARK: - Grabber
+
+/// 播放页顶上那根下拉把手按「隐藏顶部把手」画不画：只画成透明、照旧占位，版面、下拉收起和点按都不变。
+/// 偏好只在这一层读，拨开关时不牵动整页。
+struct PlayerGrabberVisibility: ViewModifier {
+    @AppStorage(PlayerAppearancePreferences.hidesGrabberKey)
+    private var hidesGrabber = PlayerAppearancePreferences.hidesGrabberByDefault
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(hidesGrabber ? 0 : 1)
+            .accessibilityHidden(hidesGrabber)
+    }
+}
+
+extension View {
+    func playerGrabberVisibility() -> some View {
+        modifier(PlayerGrabberVisibility())
+    }
+}
+
 /// 播放页铺满封面顶上那一截：柔化（设置里开着时）、淡底和把手，摆在封面 `artworkRect` 的顶端。
 /// 只在铺满时挂上，那个开关也只在这时被观察，不让整个播放页跟着它重算。
 struct FullBleedArtworkTop: View {
