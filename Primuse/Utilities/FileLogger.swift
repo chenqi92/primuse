@@ -1,6 +1,6 @@
 import Foundation
 import PrimuseKit
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 import UIKit
 #endif
 
@@ -647,7 +647,7 @@ extension Notification.Name {
 }
 
 #if DEBUG
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 /// 掉帧记录：1 秒级的主线程探测看不见滚动时几十毫秒的卡顿。显示链接每帧回调一次，
 /// 两帧间隔超过预期的 1.5 倍且不短于 50ms 就算一次掉帧，当场记一行（每 10 秒最多
 /// 20 行，免得刷屏），带上时间戳好和同一时刻的其它日志对上。只在诊断模式里跑。
@@ -859,7 +859,7 @@ final class RuntimeDiagnosticsSampler: @unchecked Sendable {
             probe.resume()
             probeTimer = probe
         }
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         Task { @MainActor in FrameHitchMonitor.shared.start() }
         #endif
     }
