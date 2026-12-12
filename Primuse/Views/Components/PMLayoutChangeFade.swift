@@ -407,6 +407,8 @@ final class PMScreenChangeTracker {
     }
     private var last: ScreenChangeTransitionPolicy.Canvas?
     private var sequencer = ScreenChangeTransitionPolicy.HingeSequencer()
+    /// 上一次告诉排程「角度在动」时的角度。
+    private var lastMotionDegrees: Double?
     #if DEBUG
     private var lastLoggedHinge: (status: ScreenChangeTransitionPolicy.HingeSequencer.HingeStatus, degrees: Double, at: Double)?
     #endif
@@ -442,14 +444,24 @@ final class PMScreenChangeTracker {
         return generation
     }
 
-    /// 铰链回报（`nil` 是这里拿不到铰链读数）。只有状态变化交给排程，角度只进日志。
+    /// 铰链回报（`nil` 是这里拿不到铰链读数）。状态变化交给排程；状态没变时角度每变 1° 告诉排程一声
+    /// 「还在动」（半开时分辨慢慢打开和停在桌面半折）。
     func hingeChanged(_ reading: PMHingeReading?) {
         let time = Self.now
         #if DEBUG
         logHinge(reading, at: time)
         #endif
         let changed = reading.map { $0.status != sequencer.status } ?? sequencer.hasHinge
-        guard changed else { return }
+        guard changed else {
+            if let reading, abs(reading.degrees - (lastMotionDegrees ?? reading.degrees)) >= 1 {
+                sequencer.hingeMoved(at: time)
+                lastMotionDegrees = reading.degrees
+            } else if lastMotionDegrees == nil {
+                lastMotionDegrees = reading?.degrees
+            }
+            return
+        }
+        lastMotionDegrees = reading?.degrees
         handle(sequencer.hingeChanged(to: reading?.status, at: time), inRootEvaluation: false)
     }
 

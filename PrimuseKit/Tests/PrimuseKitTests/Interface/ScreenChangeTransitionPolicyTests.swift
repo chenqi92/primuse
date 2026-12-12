@@ -239,6 +239,55 @@ struct ScreenChangeHingeSequencerTests {
         #expect(!isFire(sequencer.tick(at: 10 + Sequencer.hingeGrace)))
     }
 
+    @Test("直接打开成桌面半折:这次不归位,过了很久再摊平也不补放")
+    func openedStraightIntoTabletop() {
+        var sequencer = Sequencer()
+        var decisions: [Sequencer.Decision] = []
+        _ = sequencer.hingeChanged(to: .closed, at: 0)
+        decisions.append(sequencer.hingeChanged(to: .partiallyOpen, at: 1))
+        let moved = sequencer.canvasChanged(from: outer, to: inner, at: 1.2)
+        decisions.append(moved)
+        #expect(recheckDelay(moved) == Sequencer.windowWait)
+        let parked = sequencer.tick(at: 1.2 + Sequencer.windowWait)
+        #expect(parked == .skip(reason: "window moved while the hinge stayed half open, no settle"))
+        // 几分钟后摊平:铰链停稳等窗口,窗口没换屏,不补放。
+        let flattened = sequencer.hingeChanged(to: .fullyOpen, at: 300)
+        decisions.append(flattened)
+        #expect(recheckDelay(flattened) == Sequencer.settleDelay)
+        let waiting = sequencer.tick(at: 300 + Sequencer.settleDelay)
+        decisions.append(waiting)
+        #expect(recheckDelay(waiting) == Sequencer.windowWait)
+        decisions.append(sequencer.tick(at: 300 + Sequencer.settleDelay + Sequencer.windowWait))
+        #expect(!decisions.contains(where: isFire))
+    }
+
+    @Test("慢慢打开、窗口中途换屏后角度一直在变:等铰链停稳,照样归位一次")
+    func slowUnfoldPastTheWindowWaitStillSettles() {
+        var sequencer = Sequencer()
+        _ = sequencer.hingeChanged(to: .closed, at: 0)
+        _ = sequencer.hingeChanged(to: .partiallyOpen, at: 1)
+        _ = sequencer.canvasChanged(from: outer, to: inner, at: 1.2)
+        sequencer.hingeMoved(at: 2.0)
+        sequencer.hingeMoved(at: 2.6)
+        let stillMoving = sequencer.tick(at: 1.2 + Sequencer.windowWait)
+        #expect(!isFire(stillMoving))
+        #expect(recheckDelay(stillMoving) != nil)
+        #expect(recheckDelay(sequencer.hingeChanged(to: .fullyOpen, at: 3.0)) == Sequencer.settleDelay)
+        let settled = sequencer.tick(at: 3.0 + Sequencer.settleDelay)
+        #expect(settled == .fire(axis: .horizontal, reason: "hinge settled at fullyOpen, window already moved"))
+        // 早先约好的复查到点时什么也不做。
+        #expect(!isFire(sequencer.tick(at: 2.6 + Sequencer.windowWait)))
+    }
+
+    @Test("角度只在半开时算在动")
+    func hingeMotionOnlyCountsWhileHalfOpen() {
+        var sequencer = Sequencer()
+        _ = sequencer.hingeChanged(to: .fullyOpen, at: 0)
+        sequencer.hingeMoved(at: 0.5)
+        _ = sequencer.canvasChanged(from: inner, to: outer, at: 3)
+        #expect(isFire(sequencer.tick(at: 3 + Sequencer.hingeGrace)))
+    }
+
     @Test("铰链读数没了就退回尺寸判定")
     func hingeBecomesUnavailable() {
         var sequencer = Sequencer()

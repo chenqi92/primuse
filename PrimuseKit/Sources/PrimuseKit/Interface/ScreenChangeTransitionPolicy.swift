@@ -145,6 +145,9 @@ extension ScreenChangeTransitionPolicy {
     /// 没有铰链读数（Xcode 27.0 构建、iOS 27.1 以前、拿不到铰链的设备）时退回尺寸判定
     /// （`change(from:to:)`），换屏那一刻立刻开始，和原来一样。
     ///
+    /// 铰链半开时窗口换了屏、之后铰链就停在半开（直接打开成桌面半折）：停够 `windowWait` 就把这次换屏
+    /// 作废，不做归位，之后摊平也不补放；角度还在变（`hingeMoved`）说明还在慢慢打开，接着等。
+    ///
     /// 纯状态机：调用方把铰链状态变化、窗口画布变化和到点的复查按时间顺序喂进来，照返回的决定办
     /// （开始归位 / 过一会儿再 `tick` / 什么都不做），原因写进诊断日志。
     public struct HingeSequencer: Sendable {
@@ -191,6 +194,8 @@ extension ScreenChangeTransitionPolicy {
         private var awaitingWindowUntil: Double?
         /// 最近一次窗口画布的变化（还没被一次归位用掉）。
         private var canvasMove: CanvasMove?
+        /// 半开时角度最近一次在变的时刻。
+        private var lastMotionAt: Double?
 
         public init() {}
 
@@ -210,6 +215,7 @@ extension ScreenChangeTransitionPolicy {
             guard previous != newStatus else { return .skip(reason: "hinge still \(newStatus.rawValue)") }
             if newStatus == .partiallyOpen {
                 if leftRestAt == nil { leftRestAt = time }
+                lastMotionAt = time
                 arrivedAt = nil
                 awaitingWindowUntil = nil
                 return .skip(reason: "hinge moving")
@@ -252,13 +258,28 @@ extension ScreenChangeTransitionPolicy {
                 )
             }
             if status == .partiallyOpen || leftRestAt != nil {
-                return .skip(reason: "window moved while hinge is moving, wait for it to settle")
+                // 到时候铰链还停在半开、角度也没再动,就是直接打开成了桌面半折(见 `tick`)。
+                return .recheck(after: Self.windowWait, reason: "window moved while hinge is moving, wait for it to settle")
             }
             return .recheck(after: Self.hingeGrace, reason: "window changed with hinge at rest, waiting for hinge")
         }
 
+        /// 铰链角度在变、状态没变（只在半开时有用：分辨还在慢慢打开和已经停在桌面半折）。
+        public mutating func hingeMoved(at time: Double) {
+            guard status == .partiallyOpen else { return }
+            lastMotionAt = time
+        }
+
         /// 到了上一次决定里约好的复查时间。
         public mutating func tick(at time: Double) -> Decision {
+            if status == .partiallyOpen, let move = canvasMove {
+                let quiet = time - max(move.at, lastMotionAt ?? move.at)
+                if quiet < Self.windowWait - 0.001 {
+                    return .recheck(after: Self.windowWait - quiet, reason: "window moved, hinge still moving")
+                }
+                canvasMove = nil
+                return .skip(reason: "window moved while the hinge stayed half open, no settle")
+            }
             if let arrivedAt, let status, status.isResting {
                 let settledFor = time - arrivedAt
                 if settledFor < Self.settleDelay - 0.001 {
@@ -300,6 +321,7 @@ extension ScreenChangeTransitionPolicy {
         }
 
         private mutating func clearMotion() {
+            lastMotionAt = nil
             leftRestAt = nil
             arrivedAt = nil
             awaitingWindowUntil = nil
