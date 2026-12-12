@@ -673,9 +673,9 @@ extension ServerCatalogAutoRefreshCoordinator {
             )
 
             var needsRefresh = identityChanged || decision == .refresh
-            // Subsonic 系只认 lastScan: 服务器每扫一次(文件监视、重启、启动时请求的完整扫描)就要整库重走。
-            // 先比整库专辑的指纹, 一张没变、上次完整走查也不久, 这一轮就不走; 手动下拉刷新照走。
-            let albumDigest = needsRefresh && currentSource.type.isSubsonicFamily
+            // Subsonic 系只认 lastScan。有专辑账本的源直接扫(按专辑增量,只拉变了的专辑,删了的也看得见);
+            // 没有的(还没完整走查过一次)先比整库专辑指纹, 一张没变、上次完整走查也不久, 这一轮就不走; 手动下拉照走。
+            let albumDigest = needsRefresh && currentSource.type.isSubsonicFamily && !scanService.hasSubsonicAlbumLedger(for: currentSource.id)
                 ? await sourceManager.catalogAlbumDigest(for: currentSource) : nil
             guard applicationIsActive else {
                 deferredSourceIDs.insert(source.id)

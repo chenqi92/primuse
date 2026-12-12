@@ -71,12 +71,13 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
     /// 上一次走查读过的库;扫描收尾时取走(`ServerLibraryListingConnector`)。
     private var observedLibraries: [ServerLibraryDescriptor]?
     private let albumCatalogStore: SubsonicAlbumCatalogStore?
+    let albumLedgerStore: SubsonicAlbumLedgerStore?
     private var catalogScanID: UUID?
     private var catalogRevision: String?
     private var catalogPreparationID = UUID()
     private var albumMetadataTask: Task<Void, Error>?
     private var albumMetadataProgress: (@Sendable (Int) async -> Void)?
-    private var catalogAlbums: [String: ServerCatalogAlbumMetadata] = [:]
+    var catalogAlbums: [String: ServerCatalogAlbumMetadata] = [:]
     private var provisionalAlbumArtists: [String: String] = [:]
     private var overlappingAlbumLibraries = false
     private var legacyAlbumSearchScopes = Set<String>()
@@ -176,10 +177,12 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         alternateTLSValidationHostname: String? = nil,
         excludedLibraryIDs: Set<String> = [],
         session: URLSession? = nil,
-        albumCatalogStore: SubsonicAlbumCatalogStore? = SubsonicAlbumCatalogStore.shared
+        albumCatalogStore: SubsonicAlbumCatalogStore? = SubsonicAlbumCatalogStore.shared,
+        albumLedgerStore: SubsonicAlbumLedgerStore? = SubsonicAlbumLedgerStore.shared
     ) {
         self.sourceID = sourceID
         self.albumCatalogStore = albumCatalogStore
+        self.albumLedgerStore = albumLedgerStore
         self.sourceType = sourceType
         self.excludedLibraryIDs = excludedLibraryIDs
         self.baseURL = Self.makeBaseURL(host: host, port: port, useSsl: useSsl, basePath: basePath)
@@ -1113,7 +1116,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         }
     }
 
-    private var albumScopes: [String] {
+    var albumScopes: [String] {
         if libraryScope?.includedLibraryIDs?.isEmpty == true { return [] }
         guard organizesByLibrary, let libraries = observedLibraries, libraries.count > 1 else { return [""] }
         return libraryScope?.includedLibraryIDs ?? libraries.map(\.id)
@@ -1305,17 +1308,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
             guard let result = container.albumList2 else { throw SubsonicCompatibilityError.directCatalogUnavailable }
             albums = result.album ?? []
         }
-        return albums.map { album in
-            let artistNames = Self.distinctArtistNames(from: album.artists)
-            return ServerCatalogAlbumMetadata(
-                id: album.id,
-                artist: Self.cleaned(album.artist, unknown: "[Unknown Artist]"),
-                artists: artistNames.count > 1 ? artistNames : nil,
-                created: album.created.flatMap(Self.parseCatalogDate),
-                libraryID: scope.isEmpty ? libraryScope?.soleLibraryID : scope,
-                releaseType: album.releaseTypes?.value, version: album.version?.value
-            )
-        }
+        return albums.map { catalogAlbumMetadata(from: $0, scope: scope) }
     }
 
     private func musicFolderID(from path: String) -> String? {
@@ -2648,7 +2641,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         )
     }
 
-    private func libraryFolderLocation(
+    func libraryFolderLocation(
         for child: SubsonicChild,
         album: AlbumSummary? = nil
     ) -> ConnectorLibraryFolderLocation {
@@ -3191,7 +3184,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
         SubsonicCatalogDateParser.shared.date(from: value)
     }
 
-    private static func parseCatalogDate(_ value: String) -> Date? {
+    static func parseCatalogDate(_ value: String) -> Date? {
         parseDate(value).map(ServerSongCatalogMergePolicy.normalizedAddedDate)
     }
 

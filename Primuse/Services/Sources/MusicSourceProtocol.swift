@@ -1794,32 +1794,6 @@ extension ResumablePagedSongCatalogConnector {
     }
 }
 
-struct SongCatalogChanges: Sendable {
-    var upserts: [ConnectorScannedSong]
-    // crash-pattern: allow song-id-collection-property transient single-pass server catalogue ID set returned during incremental sync
-    var authoritativeSongIDs: Set<String>?
-    var hierarchyItems: [SourceSyncIndexedItem]
-    var marker: ServerCatalogSyncMarker
-}
-
-/// A catalogue that can describe what changed since a previous pass instead of re-transferring every row.
-protocol IncrementalSongCatalogConnector: ResumablePagedSongCatalogConnector {
-    func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownSongs: [Song], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges
-    func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownEntries: [(id: String, filePath: String)], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges
-}
-
-extension IncrementalSongCatalogConnector {
-    func songCatalogChanges(since marker: ServerCatalogSyncMarker, knownEntries: [(id: String, filePath: String)], progress: SongCatalogChangeProgress?) async throws -> SongCatalogChanges {
-        try await songCatalogChanges(since: marker, knownSongs: knownEntries.map { Song(id: $0.id, title: "", fileFormat: .mp3, filePath: $0.filePath, sourceID: sourceID) }, progress: progress)
-    }
-}
-
-/// Reports how far a change pass has got, in rows compared against the
-/// catalogue. Finding a deletion means reading the complete id listing, which
-/// on a large library is a minute of requests the card would otherwise spend
-/// on a motionless label.
-typealias SongCatalogChangeProgress = @Sendable (_ checkedCount: Int, _ totalCount: Int) -> Void
-
 struct IncrementalSourceChanges: Sendable {
     var cursors: [String: String]
     var changedParentPaths: Set<String>

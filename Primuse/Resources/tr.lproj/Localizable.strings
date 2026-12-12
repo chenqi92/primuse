@@ -6675,7 +6675,7 @@
 "catalog_prune_mode_title" = "Sunucuda silinen parçalar";
 "catalog_prune_mode_confirm" = "Doğrulandıktan sonra kaldır";
 "catalog_prune_mode_immediate" = "Hemen kaldır";
-"catalog_prune_mode_description" = "Doğrulandıktan sonra kaldır: Bir taramada bulunamayan parçalar korunur ve yalnızca sonraki tam taramalar da onları bulamazsa kaldırılır; böylece sunucu kısa süreliğine daha az parça döndürürse ya da bir kitaplık geçici olarak bağlı değilse hiçbir şey kaybolmaz. Hemen kaldır: Tek bir tam taramada bulunamayan parçalar, sunucudaki kitaplık yalnızca geçici olarak bağlı olmasa bile kaldırılır. Tamamlanmamış bir tarama ya da sırasında sunucu içeriği değişen bir tarama hiçbir şeyi kaldırmaz.";
+"catalog_prune_mode_description" = "Doğrulandıktan sonra kaldır: Sunucuda silinen parçalar hemen kaldırılır; ancak bir tarama kitaplığın büyük bir bölümünü birden kaybederse (örneğin sunucudaki kitaplık geçici olarak bağlı değilse) bu parçalar korunur ve yalnızca sonraki tam taramalar da onları bulamazsa kaldırılır. Hemen kaldır: Büyük bir kayıp bile hemen kaldırılır. Tamamlanmamış bir tarama ya da sırasında sunucu içeriği değişen bir tarama hiçbir şeyi kaldırmaz.";
 "tv_catalog_prune_mode_menu_format" = "Sunucuda silinen parçalar: %@";
 "tv_catalog_prune_held_format" = "Sunucuda artık olmayan %1$d parça şimdilik korunuyor · %2$d tam tarama daha bulamazsa kaldırılacak";
 "tv_catalog_prune_held_immediate_format" = "Sunucuda artık olmayan %1$d parça şimdilik korunuyor · %2$d tam tarama daha bulamazsa kaldırılacak · “Hemen kaldır”a geçmek için basılı tutun";

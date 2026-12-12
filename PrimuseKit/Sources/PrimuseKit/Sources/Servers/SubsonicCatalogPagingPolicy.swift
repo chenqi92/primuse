@@ -78,13 +78,11 @@ public enum SubsonicCatalogPagingPolicy {
     public static let legacyAlbumConcurrency = 6
     public static let maximumAlbumCount = 100_000
     public static let maximumSongCount = 10_000_000
-    /// `getScanStatus.lastScan|count` describes the global server scanner, not
-    /// an immutable snapshot of this account's visible search3 result. Pages
-    /// can therefore shift under permission changes without changing that
-    /// marker, so one complete walk cannot authorize deletion on its own — it
-    /// is one witness, and `ServerCatalogDeletionConfirmationPolicy` decides
-    /// when enough of them agree.
-    public static let deletionAuthority = CatalogDeletionAuthority.confirmationRequired
+    /// 一次没漂移的完整走查(首页、每页偏移、末页探测都核过,目录在走查中途动了就记漂移、不删)里不在的歌,
+    /// 与按专辑增量时服务端逐张确认没了的歌,都直接移除(用户 12-11 定:服务端删掉的直接移除)。
+    /// 一次少了一大批(库没挂载、权限改了)仍按 `ServerCatalogDeletionConfirmationPolicy` 多等几次,
+    /// 除非用户选了「立即移除」。只靠专辑列表的老式走查(不认空 search3 的服务器)仍然只增改不删。
+    public static let deletionAuthority = CatalogDeletionAuthority.authoritative
 
     /// OpenSubsonic requires an empty `search3` query to enumerate all media,
     /// and Navidrome implements that endpoint even on versions whose ping did

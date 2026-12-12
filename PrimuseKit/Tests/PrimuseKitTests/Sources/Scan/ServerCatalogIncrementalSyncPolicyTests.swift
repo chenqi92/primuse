@@ -594,3 +594,31 @@ struct ServerCatalogIncrementalSyncFlowTests {
         #expect(pass.fetchedItemIDs.isEmpty && pass.removedSongIDs.isEmpty)
     }
 }
+
+extension ServerCatalogIncrementalSyncPolicyTests {
+    // MARK: - Subsonic album ledger
+
+    @Test func aSubsonicMarkerWithoutAnAlbumLedgerSkipsTheIncrementalAttempt() {
+        #expect(Policy.refusal(mode: .automatic, marker: marker(), lastFullScanAt: Date(),
+                               requiresDeepScan: false, requiresAlbumLedger: true) == .noAlbumLedger)
+        var ledgered = marker()
+        ledgered.albumLedgerGeneration = "walk-1"
+        #expect(Policy.refusal(mode: .automatic, marker: ledgered, lastFullScanAt: Date(),
+                               requiresDeepScan: false, requiresAlbumLedger: true) == nil)
+        #expect(Policy.refusal(mode: .deep, marker: ledgered, lastFullScanAt: Date(),
+                               requiresDeepScan: false, requiresAlbumLedger: true) == .explicitDeepScan)
+        // 媒体服务器不需要账本。
+        #expect(Policy.refusal(mode: .automatic, marker: marker(), lastFullScanAt: Date(), requiresDeepScan: false) == nil)
+    }
+
+    @Test func markersWrittenBeforeTheAlbumLedgerStillDecode() throws {
+        let old = #"{"version":2,"catalogRevision":"r","modifiedSince":0,"itemCount":3}"#
+        let decoded = try JSONDecoder().decode(ServerCatalogSyncMarker.self, from: Data(old.utf8))
+        #expect(decoded.isUsable)
+        #expect(decoded.albumLedgerGeneration == nil)
+        let seeded = try #require(Policy.seedMarker(catalogRevision: "r", itemCount: 3, albumLedgerGeneration: "walk-1"))
+        let roundTrip = try JSONDecoder().decode(ServerCatalogSyncMarker.self, from: JSONEncoder().encode(seeded))
+        #expect(roundTrip == seeded)
+        #expect(roundTrip.albumLedgerGeneration == "walk-1")
+    }
+}

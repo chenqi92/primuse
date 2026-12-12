@@ -225,7 +225,7 @@ public enum NavidromeAdmin {
         id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id
     }
 
-    private static func send(
+    static func send(
         baseURL: URL, path: String, method: String,
         query: [String: String] = [:], body: [String: Any]? = nil,
         session: inout Session, load: RequestDataLoader

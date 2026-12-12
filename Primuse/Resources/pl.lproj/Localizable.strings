@@ -6675,7 +6675,7 @@
 "catalog_prune_mode_title" = "Utwory usunięte na serwerze";
 "catalog_prune_mode_confirm" = "Usuń po potwierdzeniu";
 "catalog_prune_mode_immediate" = "Usuń od razu";
-"catalog_prune_mode_description" = "Usuń po potwierdzeniu: utwory, których zabrakło w skanowaniu, są zachowywane i usuwane dopiero wtedy, gdy kolejne pełne skanowania też ich nie znajdą — nic nie przepada, gdy serwer na chwilę zwróci mniej utworów albo biblioteka zostanie tymczasowo odmontowana. Usuń od razu: utwory, których zabrakło w jednym pełnym skanowaniu, są usuwane, nawet gdy biblioteka na serwerze jest odmontowana tylko tymczasowo. Skanowanie, które się nie skończyło lub podczas którego zmieniła się zawartość serwera, nigdy niczego nie usuwa.";
+"catalog_prune_mode_description" = "Usuń po potwierdzeniu: utwory usunięte na serwerze znikają od razu, ale gdy w jednym skanowaniu nagle zabraknie dużej części biblioteki — np. bo biblioteka na serwerze jest tymczasowo odmontowana — te utwory są zachowywane i usuwane dopiero wtedy, gdy kolejne pełne skanowania też ich nie znajdą. Usuń od razu: nawet duży ubytek jest usuwany od razu. Skanowanie, które się nie skończyło lub podczas którego zmieniła się zawartość serwera, nigdy niczego nie usuwa.";
 "tv_catalog_prune_mode_menu_format" = "Utwory usunięte na serwerze: %@";
 "tv_catalog_prune_held_format" = "Utwory, których nie ma już na serwerze, są na razie zachowane: %1$d · pozostałe pełne skanowania przed usunięciem: %2$d";
 "tv_catalog_prune_held_immediate_format" = "Utwory, których nie ma już na serwerze, są na razie zachowane: %1$d · pozostałe pełne skanowania przed usunięciem: %2$d · przytrzymaj, aby przełączyć na „Usuń od razu”";

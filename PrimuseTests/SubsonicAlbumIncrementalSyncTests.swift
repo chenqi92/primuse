@@ -1,0 +1,362 @@
+import Foundation
+import PrimuseKit
+import XCTest
+@testable import Primuse
+
+/// 按专辑增量同步(`SubsonicSource+AlbumIncrementalSync.swift`)对着一台假的 Navidrome 走一遍:
+/// 完整走查记账本 → 加专辑 → 删整张专辑 → 删专辑里一首(有 / 没有网页端变化源)→ 只改标签。
+@MainActor
+final class SubsonicAlbumIncrementalSyncTests: XCTestCase {
+    private var host = ""
+    private var sourceID = ""
+    private var server: FakeNavidrome!
+    private var ledger: SubsonicAlbumLedgerStore!
+    private var source: SubsonicSource!
+    private var session: URLSession!
+
+    override func setUp() async throws {
+        host = UUID().uuidString.lowercased() + ".invalid"
+        sourceID = "nav-\(UUID().uuidString.prefix(6))"
+        server = FakeNavidrome()
+        server.addAlbum("A", tracks: ["a1", "a2"])
+        server.addAlbum("B", tracks: ["b1"])
+        FakeNavidromeURLProtocol.install(server, host: host)
+        ledger = try SubsonicAlbumLedgerStore(path: ":memory:")
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FakeNavidromeURLProtocol.self]
+        session = URLSession(configuration: config)
+        source = SubsonicSource(
+            sourceID: sourceID, sourceType: .navidrome, host: host, port: nil,
+            useSsl: true, basePath: nil, username: "qa", password: "qa", session: session,
+            albumCatalogStore: nil, albumLedgerStore: ledger
+        )
+    }
+
+    override func tearDown() async throws {
+        session.invalidateAndCancel()
+        FakeNavidromeURLProtocol.remove(host)
+    }
+
+    func testAlbumLedgerFindsAddedRemovedAndRetaggedSongs() async throws {
+        var (library, marker) = try await walk(generation: "walk-1")
+        XCTAssertEqual(library.count, 3)
+
+        // 服务端没扫过:什么都不拉。
+        var changes = try await incremental(marker, library)
+        XCTAssertTrue(changes.upserts.isEmpty)
+        XCTAssertEqual(changes.verifiedDeletedSongIDs, [])
+        XCTAssertEqual(changes.marker, marker)
+        XCTAssertEqual(server.getAlbumCalls, [])
+
+        // 加了一张专辑:只拉这一张。
+        server.addAlbum("C", tracks: ["c1", "c2"])
+        server.rescan()
+        changes = try await incremental(marker, library)
+        XCTAssertEqual(Set(changes.upserts.map(\.song.title)), ["Track c1", "Track c2"])
+        XCTAssertEqual(changes.verifiedDeletedSongIDs, [])
+        XCTAssertEqual(server.getAlbumCalls, ["C"])
+        XCTAssertEqual(changes.marker.itemCount, 5)
+        XCTAssertNotEqual(changes.marker.albumLedgerGeneration, marker.albumLedgerGeneration)
+        // 同一首歌在增量与完整走查里得到同一行(专辑补全一致),不会来回重写。
+        let walked = try await walkRows()
+        for scanned in changes.upserts {
+            XCTAssertEqual(scanned.song, walked[scanned.song.id], scanned.song.title)
+        }
+        (library, marker) = commit(changes, into: library)
+
+        // 整张专辑没了(文件都丢了):服务端确认后直接删。
+        server.removeAlbum("B")
+        server.rescan()
+        changes = try await incremental(marker, library)
+        XCTAssertTrue(changes.upserts.isEmpty)
+        XCTAssertEqual(changes.verifiedDeletedSongIDs, [libraryID("b1", library)])
+        (library, marker) = commit(changes, into: library)
+
+        // 专辑还在、删了其中一首:专辑曲目数把丢失的文件也算进去,指纹看不出来。
+        server.markMissing("a2")
+        server.rescan()
+        server.nativeEnabled = false
+        do {
+            _ = try await incremental(marker, library)
+            XCTFail("without the change feed the count mismatch hands the scan to the complete walk")
+        } catch let error as PagedSongCatalogError {
+            XCTAssertEqual(error, .unavailable)
+        }
+        server.nativeEnabled = true
+        changes = try await incremental(marker, library)
+        XCTAssertEqual(changes.verifiedDeletedSongIDs, [libraryID("a2", library)])
+        XCTAssertTrue(changes.upserts.isEmpty)
+        (library, marker) = commit(changes, into: library)
+
+        // 只改了标签:专辑指纹不变,变化源点名这张专辑。
+        server.retitle("a1", to: "Track a1 (Remastered)")
+        server.rescan()
+        changes = try await incremental(marker, library)
+        XCTAssertEqual(changes.upserts.map(\.song.title), ["Track a1 (Remastered)"])
+        XCTAssertEqual(changes.upserts.first?.song.id, libraryID("a1", library))
+        XCTAssertEqual(changes.verifiedDeletedSongIDs, [])
+        (library, marker) = commit(changes, into: library)
+        XCTAssertEqual(marker.itemCount, 3)
+    }
+
+    func testIncrementalRefusesWithoutTheCommittedLedger() async throws {
+        let (library, marker) = try await walk(generation: "walk-1")
+        server.rescan()
+        var stale = marker
+        stale.albumLedgerGeneration = "never-committed"
+        do {
+            _ = try await incremental(stale, library)
+            XCTFail("an unknown ledger version must hand the scan to the complete walk")
+        } catch let error as PagedSongCatalogError {
+            XCTAssertEqual(error, .unavailable)
+        }
+    }
+
+    // MARK: - 夹具
+
+    /// 完整走查:开始前读专辑指纹,走一页歌(套专辑补全),记进账本。返回本机曲库与提交的标记。
+    private func walk(generation: String) async throws -> ([Song], ServerCatalogSyncMarker) {
+        let signatures = try await source.albumLedgerSignatures()
+        let revision = try await source.stableSongCatalogRevision()
+        try ledger.beginWalk(
+            sourceID: sourceID, generation: generation, committedGeneration: nil,
+            serverItemCount: SubsonicAlbumLedgerPlanner.itemCount(fromRevision: revision), signatures: signatures
+        )
+        let rows = try await walkPage()
+        try ledger.recordWalk(sourceID: sourceID, generation: generation, members: rows.map {
+            (songID: SubsonicSongIdentityCarryPolicy.serverSongID(fromPath: $0.filePath) ?? "", albumID: $0.serverCatalogAlbum?.id)
+        })
+        let marker = ServerCatalogSyncMarker(
+            catalogRevision: try XCTUnwrap(revision), modifiedSince: server.now,
+            itemCount: rows.count, albumLedgerGeneration: generation
+        )
+        return (rows, marker)
+    }
+
+    private func walkPage() async throws -> [Song] {
+        let scanID = UUID()
+        try await source.beginCatalogEnrichment(scanID: scanID, revision: nil)
+        let page = try await source.songCatalogPage(from: "/", offset: 0)
+        let enrichment = try await source.finishCatalogEnrichment(scanID: scanID, progress: nil)
+        await source.endCatalogEnrichment(scanID: scanID)
+        return page.songs.map { enrichment?.applying(to: $0.song) ?? $0.song }
+    }
+
+    private func walkRows() async throws -> [String: Song] {
+        Dictionary(uniqueKeysWithValues: try await walkPage().map { ($0.id, $0) })
+    }
+
+    private func incremental(_ marker: ServerCatalogSyncMarker, _ library: [Song]) async throws -> SongCatalogChanges {
+        server.getAlbumCalls = []
+        return try await source.songCatalogChanges(
+            since: marker, knownEntries: library.map { ($0.id, $0.filePath) }, progress: nil
+        )
+    }
+
+    /// 像 ScanService 那样落地:改动并进曲库,确认删除的移出,标记换成这一轮的。
+    private func commit(_ changes: SongCatalogChanges, into library: [Song]) -> ([Song], ServerCatalogSyncMarker) {
+        var rows = Dictionary(uniqueKeysWithValues: library.map { ($0.id, $0) })
+        for scanned in changes.upserts { rows[scanned.song.id] = scanned.song }
+        for id in changes.verifiedDeletedSongIDs ?? [] { rows[id] = nil }
+        return (rows.values.sorted { $0.id < $1.id }, changes.marker)
+    }
+
+    private func libraryID(_ serverSongID: String, _ library: [Song]) -> String {
+        library.first { SubsonicSongIdentityCarryPolicy.serverSongID(fromPath: $0.filePath) == serverSongID }?.id ?? "?"
+    }
+}
+
+/// 一台假的 Navidrome:专辑的曲目数把丢失的文件也算进去,专辑列表、`getAlbum`、`search3` 不给丢失的文件,
+/// 网页端 `/api/song` 按 `updatedAt` 倒序给全部歌(含丢失的),与 0.64 实测一致。
+final class FakeNavidrome: @unchecked Sendable {
+    struct Track {
+        var title: String
+        var albumID: String
+        var missing = false
+        var updatedAt: Date
+    }
+
+    private let lock = NSLock()
+    private var albumOrder: [String] = []
+    private var albumTracks: [String: [String]] = [:]
+    private var tracks: [String: Track] = [:]
+    private var scanCount = 1
+    private var clock = Date(timeIntervalSince1970: 1_780_000_000)
+    private var _nativeEnabled = true
+    private var _getAlbumCalls: [String] = []
+    /// 服务端的时钟:每次改动往前走一分钟;完整走查时取它当水位。
+    var now: Date { lock.withLock { clock } }
+
+    var nativeEnabled: Bool {
+        get { lock.withLock { _nativeEnabled } }
+        set { lock.withLock { _nativeEnabled = newValue } }
+    }
+
+    var getAlbumCalls: [String] {
+        get { lock.withLock { _getAlbumCalls.sorted() } }
+        set { lock.withLock { _getAlbumCalls = newValue } }
+    }
+
+    func addAlbum(_ albumID: String, tracks ids: [String]) {
+        lock.withLock {
+            albumOrder.append(albumID)
+            albumTracks[albumID] = ids
+            for id in ids { tracks[id] = Track(title: "Track \(id)", albumID: albumID, updatedAt: tick()) }
+        }
+    }
+
+    func removeAlbum(_ albumID: String) {
+        lock.withLock {
+            for id in albumTracks[albumID] ?? [] {
+                tracks[id]?.missing = true
+                tracks[id]?.updatedAt = tick()
+            }
+        }
+    }
+
+    func markMissing(_ id: String) {
+        lock.withLock {
+            tracks[id]?.missing = true
+            tracks[id]?.updatedAt = tick()
+        }
+    }
+
+    func retitle(_ id: String, to title: String) {
+        lock.withLock {
+            tracks[id]?.title = title
+            tracks[id]?.updatedAt = tick()
+        }
+    }
+
+    func rescan() { lock.withLock { scanCount += 1 } }
+
+    func noteGetAlbum(_ id: String) { lock.withLock { _getAlbumCalls.append(id) } }
+
+    private func tick() -> Date {
+        clock = clock.addingTimeInterval(60)
+        return clock
+    }
+
+    private static func stamp(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+
+    private func child(_ id: String) -> [String: Any] {
+        let track = tracks[id]!
+        return ["id": id, "albumId": track.albumID, "album": "Album \(track.albumID)", "title": track.title,
+                "artist": "Artist", "displayArtist": "Artist", "suffix": "mp3", "duration": 200,
+                "created": "2026-06-14T06:43:48.525657451+08:00", "coverArt": "mf-\(id)"]
+    }
+
+    private func albumIsPresent(_ albumID: String) -> Bool {
+        (albumTracks[albumID] ?? []).contains { tracks[$0]?.missing == false }
+    }
+
+    private func album(_ albumID: String) -> [String: Any] {
+        let ids = albumTracks[albumID] ?? []
+        return ["id": albumID, "name": "Album \(albumID)", "artist": "Various Artists", "songCount": ids.count,
+                "duration": 200 * ids.count, "coverArt": "al-\(albumID)_0bec09c84a1401f0",
+                "created": "2026-06-14T06:43:48.525657451+08:00", "playCount": Int.random(in: 0...99)]
+    }
+
+    func scanStatus() -> [String: Any] {
+        lock.withLock {
+            let count = tracks.values.filter { !$0.missing }.count
+            return ["scanStatus": ["scanning": false, "count": count, "lastScan": "2026-12-11T00:00:0\(scanCount % 10)Z"]]
+        }
+    }
+
+    func albumList() -> [String: Any] {
+        lock.withLock { ["searchResult3": ["album": albumOrder.filter(albumIsPresent).map(album)]] }
+    }
+
+    func songList(offset: Int) -> [String: Any] {
+        lock.withLock {
+            let ids = albumOrder.flatMap { albumTracks[$0] ?? [] }.filter { tracks[$0]?.missing == false }
+            return ["searchResult3": ["song": offset == 0 ? ids.map(child) : []]]
+        }
+    }
+
+    func getAlbum(_ albumID: String) -> [String: Any] {
+        lock.withLock {
+            guard albumTracks[albumID] != nil else { return ["error": ["code": 70, "message": "Album not found"]] }
+            var body = album(albumID)
+            body["song"] = (albumTracks[albumID] ?? []).filter { tracks[$0]?.missing == false }.map(child)
+            return ["album": body]
+        }
+    }
+
+    func nativeSongs() -> [[String: Any]] {
+        lock.withLock {
+            tracks.sorted { $0.value.updatedAt > $1.value.updatedAt }.map { id, track in
+                ["id": id, "albumId": track.albumID, "missing": track.missing,
+                 "updatedAt": Self.stamp(track.updatedAt), "libraryId": 1]
+            }
+        }
+    }
+}
+
+final class FakeNavidromeURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var servers: [String: FakeNavidrome] = [:]
+
+    static func install(_ server: FakeNavidrome, host: String) { lock.withLock { servers[host] = server } }
+    static func remove(_ host: String) { _ = lock.withLock { servers.removeValue(forKey: host) } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, let host = url.host,
+              let server = Self.lock.withLock({ Self.servers[host] }) else { return }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ key: String) -> String? { query.first { $0.name == key }?.value }
+        switch url.lastPathComponent {
+        case "login":
+            guard server.nativeEnabled else { return respond(status: 404, raw: Data("not found".utf8)) }
+            respond(json: ["id": "u1", "username": "qa", "isAdmin": true, "token": "token"])
+        case "song":
+            guard server.nativeEnabled else { return respond(status: 404, raw: Data("not found".utf8)) }
+            let start = Int(value("_start") ?? "0") ?? 0
+            let end = Int(value("_end") ?? "0") ?? 0
+            let rows = server.nativeSongs()
+            respond(json: Array(rows[min(start, rows.count)..<min(end, rows.count)]))
+        case "ping.view": subsonic(["type": "navidrome", "openSubsonic": true])
+        case "getMusicFolders.view": subsonic(["musicFolders": ["musicFolder": [["id": 1, "name": "Music"]]]])
+        case "getScanStatus.view": subsonic(server.scanStatus())
+        case "search3.view":
+            if value("songCount") == "0" {
+                subsonic(Int(value("albumOffset") ?? "0") == 0 ? server.albumList() : ["searchResult3": ["album": []]])
+            } else {
+                subsonic(server.songList(offset: Int(value("songOffset") ?? "0") ?? 0))
+            }
+        case "getAlbum.view":
+            let id = value("id") ?? ""
+            server.noteGetAlbum(id)
+            subsonic(server.getAlbum(id))
+        default: subsonic(["error": ["code": 70, "message": "Unsupported fixture"]])
+        }
+    }
+
+    private func subsonic(_ body: [String: Any]) {
+        var body = body
+        body["status"] = body["error"] == nil ? "ok" : "failed"
+        respond(json: ["subsonic-response": body])
+    }
+
+    private func respond(json: Any) {
+        respond(status: 200, raw: try! JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func respond(status: Int, raw: Data) {
+        guard let url = request.url else { return }
+        let headers = ["Content-Type": status == 200 ? "application/json" : "text/plain"]
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!,
+                            cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: raw)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}

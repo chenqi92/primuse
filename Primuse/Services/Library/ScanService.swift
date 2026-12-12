@@ -3171,7 +3171,7 @@ extension ScanService {
                mode: mode,
                marker: marker,
                lastFullScanAt: previousState.lastFullScanAt,
-               requiresDeepScan: previousState.requiresDeepScan
+               requiresDeepScan: previousState.requiresDeepScan, requiresAlbumLedger: source.type.isSubsonicFamily
            ) == nil,
            // 还有歌在等完整走查确认删除时不走增量：目录没动时这一轮不列 id，会把缺席
            // 读成「都还在」、把攒下的证词清零，Jellyfin/Emby 少了一大批就永远确认不了
@@ -3229,7 +3229,7 @@ extension ScanService {
             // does check the reported total on every page, and keeps the
             // authority its source type declares.
             allowsAuthoritativeCatalogPrune =
-                source.type.catalogDeletionAuthority == .authoritative
+                !source.type.isSubsonicFamily && source.type.catalogDeletionAuthority == .authoritative
             activeCheckpoint = checkpoints[source.id]
         } else if activeCheckpoint?.subsonicCatalogState != nil {
             do {
@@ -4355,7 +4355,7 @@ extension ScanService {
             catalogStart.start.forEachLibraryID { existingSourceSongIDs.insert($0) }
             let knownSongIDs = existingSourceSongIDs
                 .union(library.locallyRemovedSongIDs(forSourceID: source.id))
-            let authoritativeSongIDs = changes.authoritativeSongIDs ?? knownSongIDs
+            let authoritativeSongIDs = changes.songIDsStillOnServer(knownSongIDs: knownSongIDs)
             // 每一轮列全 id 的增量对账各算一票：内容派生的修订在目录稳定后就不再变，
             // 拿它当证词身份会让缺席永远停在一票。
             let deletionPlan = ServerCatalogDeletionConfirmationPolicy.plan(
@@ -4703,16 +4703,15 @@ extension ScanService {
                         try stagingStore.snapshot(sourceID: source.id)
                     }.value
                     try checkScanCommitFence(
-                        sourceID: source.id,
-                        generation: generation,
-                        expectedScopeFingerprint: scopeFingerprint,
-                        expectedScopeDirectories: directories,
-                        sourceStore: sourceStore
+                        sourceID: source.id, generation: generation, expectedScopeFingerprint: scopeFingerprint,
+                        expectedScopeDirectories: directories, sourceStore: sourceStore
                     )
                     guard let resetSnapshot else {
                         throw PagedSongCatalogStagingError.missingStage
                     }
                     stageSnapshot = resetSnapshot
+                    // Subsonic 系从第一页走起的新会话:先记下整库专辑指纹,之后的扫描才能按专辑增量。
+                    await beginSubsonicAlbumLedgerWalk(source: source, connector: connector, stageSessionID: resetSnapshot.stageSessionID, revision: initialRevision)
                 }
                 activeStageSessionID = stageSnapshot.stageSessionID
 
@@ -4877,13 +4876,11 @@ extension ScanService {
                         throw PagedSongCatalogError.snapshotChangedDuringPagination
                     }
                     try checkScanCommitFence(
-                        sourceID: source.id,
-                        generation: generation,
-                        expectedScopeFingerprint: scopeFingerprint,
-                        expectedScopeDirectories: directories,
-                        sourceStore: sourceStore
+                        sourceID: source.id, generation: generation, expectedScopeFingerprint: scopeFingerprint,
+                        expectedScopeDirectories: directories, sourceStore: sourceStore
                     )
                     stageSnapshot = updatedStageSnapshot
+                    await recordSubsonicAlbumLedgerPage(source: source, stageSessionID: stageSessionID, songs: page.songs)
                     driftReanchorsWithoutProgress = 0
                     if receivedItemCount == 0, page.songs.isEmpty, page.nextOffset == nil {
                         observedEmptyTerminalOffset = offset
@@ -5110,7 +5107,7 @@ extension ScanService {
                     sourceID: source.id, scopeFingerprint: scopeFingerprint,
                     identityScopeFingerprint: identityScopeFingerprint, index: stagedCommit.index,
                     previousState: previousState, committedAt: committedAt, driftObserved: catalogDriftObserved,
-                    deletionPlan: deletionPlan, initialRevision: initialRevision,
+                    deletionPlan: deletionPlan, initialRevision: initialRevision, stageSessionID: stageSnapshot.stageSessionID,
                     itemCount: catalogDriftObserved ? stageSnapshot.stagedItemCount : max(expectedCatalogCount, stageSnapshot.stagedItemCount)
                 )
                 try await completeScan(

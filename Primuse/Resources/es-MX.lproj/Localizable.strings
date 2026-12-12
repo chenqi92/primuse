@@ -6675,7 +6675,7 @@
 "catalog_prune_mode_title" = "Canciones borradas en el servidor";
 "catalog_prune_mode_confirm" = "Quitar tras confirmar";
 "catalog_prune_mode_immediate" = "Quitar de inmediato";
-"catalog_prune_mode_description" = "Quitar tras confirmar: las canciones que faltan en un análisis se conservan y solo se quitan si los análisis completos siguientes tampoco las encuentran, así no pierdes nada si el servidor devuelve menos canciones por un momento o una biblioteca se desmonta temporalmente. Quitar de inmediato: se quitan las canciones que faltan en un solo análisis completo, aunque la biblioteca del servidor solo esté desmontada temporalmente. Un análisis que no terminó, o durante el cual cambió el contenido del servidor, nunca quita nada.";
+"catalog_prune_mode_description" = "Quitar tras confirmar: las canciones eliminadas en el servidor se quitan de inmediato, pero si un análisis pierde de golpe gran parte de la biblioteca —por ejemplo, porque la biblioteca del servidor está desmontada temporalmente—, esas canciones se conservan y solo se quitan si los análisis completos siguientes tampoco las encuentran. Quitar de inmediato: incluso una pérdida grande se quita en el acto. Un análisis que no terminó, o durante el cual cambió el contenido del servidor, nunca quita nada.";
 "tv_catalog_prune_mode_menu_format" = "Canciones borradas en el servidor: %@";
 "tv_catalog_prune_held_format" = "%1$d canciones que ya no están en el servidor se conservan por ahora · se quitan si %2$d análisis completos más no las encuentran";
 "tv_catalog_prune_held_immediate_format" = "%1$d canciones que ya no están en el servidor se conservan por ahora · se quitan si %2$d análisis completos más no las encuentran · mantén presionado para cambiar a “Quitar de inmediato”";

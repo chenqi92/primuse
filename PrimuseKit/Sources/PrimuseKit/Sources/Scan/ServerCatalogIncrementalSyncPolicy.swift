@@ -17,17 +17,21 @@ public struct ServerCatalogSyncMarker: Codable, Equatable, Sendable {
     /// Rows the catalogue held at the last commit. A changed count is the
     /// cheapest possible proof that rows were added or removed.
     public var itemCount: Int
+    /// Subsonic 系:和这次提交一起生效的专辑账本版本(`SubsonicAlbumLedgerStore`)。没有就不能按专辑增量。
+    public var albumLedgerGeneration: String?
 
     public init(
         version: Int = Self.currentVersion,
         catalogRevision: String,
         modifiedSince: Date,
-        itemCount: Int
+        itemCount: Int,
+        albumLedgerGeneration: String? = nil
     ) {
         self.version = version
         self.catalogRevision = catalogRevision
         self.modifiedSince = modifiedSince
         self.itemCount = itemCount
+        self.albumLedgerGeneration = albumLedgerGeneration
     }
 
     public var isUsable: Bool {
@@ -62,13 +66,15 @@ public enum ServerCatalogIncrementalSyncPolicy {
     public static func seedMarker(
         catalogRevision: String?,
         itemCount: Int,
-        now: Date = Date()
+        now: Date = Date(),
+        albumLedgerGeneration: String? = nil
     ) -> ServerCatalogSyncMarker? {
         guard let catalogRevision, !catalogRevision.isEmpty, itemCount > 0 else { return nil }
         return ServerCatalogSyncMarker(
             catalogRevision: catalogRevision,
             modifiedSince: now.addingTimeInterval(-initialWatermarkMargin),
-            itemCount: itemCount
+            itemCount: itemCount,
+            albumLedgerGeneration: albumLedgerGeneration
         )
     }
 
@@ -81,19 +87,24 @@ public enum ServerCatalogIncrementalSyncPolicy {
         case deepScanRequired
         /// The periodic complete walk is due.
         case completeWalkDue
+        /// Subsonic 系:上次提交没留下专辑账本(老版本走查过、服务端列不全专辑),只能完整走查。
+        case noAlbumLedger
     }
 
     /// Why this pass may not run incrementally, or nil when it may.
+    /// - Parameter requiresAlbumLedger: 按专辑增量的源(Subsonic 系)要标记里带着账本版本。
     public static func refusal(
         mode: SourceSyncMode,
         marker: ServerCatalogSyncMarker?,
         lastFullScanAt: Date?,
         requiresDeepScan: Bool,
+        requiresAlbumLedger: Bool = false,
         now: Date = Date()
     ) -> Refusal? {
         if mode == .deep { return .explicitDeepScan }
         if requiresDeepScan { return .deepScanRequired }
         guard let marker, marker.isUsable else { return .noUsableMarker }
+        if requiresAlbumLedger, marker.albumLedgerGeneration == nil { return .noAlbumLedger }
         guard let lastFullScanAt else { return .completeWalkDue }
         guard now.timeIntervalSince(lastFullScanAt) < completeWalkInterval else {
             return .completeWalkDue

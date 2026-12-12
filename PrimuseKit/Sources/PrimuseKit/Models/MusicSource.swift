@@ -255,7 +255,7 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
     /// not see. Jellyfin and Emby enumerate by stable item id and report a
     /// per-library total with every page, so a snapshot that passed first-page,
     /// per-page total and terminal-probe verification really is complete.
-    /// Subsonic's `search3` cannot express that, so it stays evidence.
+    /// Subsonic's verified paged walk and album-checked increments do the same.
     public var catalogDeletionAuthority: CatalogDeletionAuthority {
         if isSubsonicFamily { return SubsonicCatalogPagingPolicy.deletionAuthority }
         return .authoritative

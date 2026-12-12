@@ -959,6 +959,8 @@ targets:
       - path: Primuse/Services/Metadata/SVGArtworkRasterizer.swift
       - path: Primuse/Services/Metadata/TagMetadataWritebackTypes.swift
       - path: Primuse/Services/Sources/MusicSourceProtocol.swift
+      # 增量目录协议(从 MusicSourceProtocol.swift 拆出),MediaServerSource / SubsonicSource 声明了它。
+      - path: Primuse/Services/Sources/IncrementalSongCatalogConnector.swift
       # 歌词旁路文件的目标与写回规则(从 MusicSourceProtocol.swift 拆出),连接器协议直接用到。
       - path: Primuse/Services/Sources/LyricsSidecarTarget.swift
       - path: Primuse/Services/Sources/ServerSearchProtocols.swift
@@ -994,6 +996,7 @@ targets:
       - path: Primuse/Services/Sources/SubsonicSource+RecordingArtists.swift
       - path: Primuse/Services/Sources/SubsonicSource+Search.swift
       - path: Primuse/Services/Sources/SubsonicSource+Admin.swift
+      - path: Primuse/Services/Sources/SubsonicSource+AlbumIncrementalSync.swift
       - path: Primuse/Services/Sources/SongloftSource.swift
       - path: Primuse/Services/Sources/MediaServerSource.swift
       - path: Primuse/Services/Sources/MediaServerFlexibleDecoding.swift

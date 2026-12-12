@@ -2,7 +2,7 @@
 CarPlayEditorUITests/CarPlayEditorUITests.swift	1199
 CarPlayEditorUITests/HomeTopSwitchingUITests.swift	1217
 CarPlayEditorUITests/SearchExperienceUITests.swift	1220
-Primuse/App/AppServices.swift	3345
+Primuse/App/AppServices.swift	3334
 Primuse/App/CarPlaySceneDelegate.swift	2893
 Primuse/App/PlayMediaIntentHandler.swift	1547
 Primuse/App/PrimuseApp.swift	3646
@@ -29,7 +29,7 @@ Primuse/Services/FullscreenPlayerEffectSettings.swift	2100
 Primuse/Services/Library/LocalImportService.swift	1383
 Primuse/Services/Library/MetadataBackfillService.swift	9025
 Primuse/Services/Library/MusicLibrary.swift	15958
-Primuse/Services/Library/ScanService.swift	6832
+Primuse/Services/Library/ScanService.swift	6829
 Primuse/Services/Library/SpokenWordStore.swift	1283
 Primuse/Services/Library/SpotlightIndexService.swift	1952
 Primuse/Services/Lyrics/WordLyricsAlignmentService.swift	1008
@@ -55,13 +55,13 @@ Primuse/Services/Sources/FnMusicAPI.swift	1159
 Primuse/Services/Sources/LocalBookmarkStore.swift	1295
 Primuse/Services/Sources/LocalFileSource.swift	2298
 Primuse/Services/Sources/MediaServerSource.swift	6309
-Primuse/Services/Sources/MusicSourceProtocol.swift	2652
+Primuse/Services/Sources/MusicSourceProtocol.swift	2626
 Primuse/Services/Sources/NFSSource.swift	1048
 Primuse/Services/Sources/SMBSource.swift	1448
 Primuse/Services/Sources/SSLTrustStore.swift	1497
 Primuse/Services/Sources/SourceManager.swift	18316
 Primuse/Services/Sources/SourcesStore.swift	1512
-Primuse/Services/Sources/SubsonicSource.swift	4336
+Primuse/Services/Sources/SubsonicSource.swift	4329
 Primuse/Services/Sources/SynologyScanner.swift	1343
 Primuse/Services/Sources/UPnPSource.swift	1859
 Primuse/Services/Sources/WebDAVSource.swift	2144
@@ -170,7 +170,7 @@ PrimuseKit/Sources/PrimuseKit/Models/SourceSyncIndex.swift	2085
 PrimuseKit/Sources/PrimuseKit/Models/SourceSyncState.swift	1844
 PrimuseKit/Sources/PrimuseKit/Playback/PlaybackSessionSnapshot.swift	1070
 PrimuseKit/Sources/PrimuseKit/Podcast/PodcastFeedParser.swift	1089
-PrimuseKit/Sources/PrimuseKit/Sources/Servers/SubsonicCatalogPagingPolicy.swift	1041
+PrimuseKit/Sources/PrimuseKit/Sources/Servers/SubsonicCatalogPagingPolicy.swift	1039
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordBookGroupingRules.swift	1215
 PrimuseKit/Sources/PrimuseKit/SpokenWord/SpokenWordContentPolicy.swift	1026
 PrimuseKit/Sources/PrimuseKit/Storage/ScanCheckpointStore.swift	1017

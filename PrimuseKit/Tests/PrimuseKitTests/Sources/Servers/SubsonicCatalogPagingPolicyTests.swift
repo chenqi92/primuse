@@ -45,8 +45,8 @@ struct SubsonicCatalogPagingPolicyTests {
         #expect(!MusicSourceType.plex.isSubsonicFamily)
     }
 
-    @Test func weakServerRevisionNeverDeletesOnASingleWalk() {
-        #expect(SubsonicCatalogPagingPolicy.deletionAuthority == .confirmationRequired)
+    @Test func aVerifiedWalkRemovesServerDeletions() {
+        #expect(SubsonicCatalogPagingPolicy.deletionAuthority == .authoritative)
     }
 
     @Test func directSongSearchIsLimitedToOpenSubsonicAndNavidrome() {

@@ -358,6 +358,7 @@ extension ScanService {
             identityScopeFingerprint: commit.identityScopeFingerprint, index: index,
             previousState: previousState, committedAt: committedAt, driftObserved: driftObserved,
             deletionPlan: deletionPlan, initialRevision: commit.initialRevision,
+            stageSessionID: commit.stageSnapshot.stageSessionID,
             itemCount: driftObserved ? commit.stageSnapshot.stagedItemCount : max(commit.expectedCount, commit.stageSnapshot.stagedItemCount)
         )
         try await completeScan(
@@ -479,6 +480,7 @@ extension ScanService {
         driftObserved catalogDriftObserved: Bool,
         deletionPlan: ServerCatalogDeletionConfirmationPolicy.Plan,
         initialRevision: String?,
+        stageSessionID: String? = nil,
         itemCount: Int
     ) -> SourceSyncState {
         SourceSyncState(
@@ -518,7 +520,11 @@ extension ScanService {
             catalogSyncMarker: ServerCatalogIncrementalSyncPolicy.seedMarker(
                 catalogRevision: initialRevision,
                 itemCount: itemCount,
-                now: committedAt
+                now: committedAt,
+                // Subsonic 系:这次走查从头记全了专辑账本,下一次扫描就能按专辑增量。
+                albumLedgerGeneration: subsonicAlbumLedgerWalkGeneration(
+                    sourceID: sourceID, stageSessionID: stageSessionID, driftObserved: catalogDriftObserved
+                )
             )
         )
     }

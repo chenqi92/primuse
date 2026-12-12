@@ -6862,7 +6862,7 @@
 "catalog_prune_mode_title" = "服务端删掉的歌";
 "catalog_prune_mode_confirm" = "确认后移除";
 "catalog_prune_mode_immediate" = "立即移除";
-"catalog_prune_mode_description" = "确认后移除：扫描时发现服务器上少了的歌先保留，之后的全量扫描里仍然不在才移除，服务器偶尔少返回或资料库暂时没挂载时不会误删。立即移除：一次全量扫描里不在就移除，服务器上的资料库暂时没挂载时也会移除；扫描途中内容有变动或没扫完时仍然不删。";
+"catalog_prune_mode_description" = "确认后移除：服务器上删掉的歌直接移除；一次扫描里突然少了一大批（比如服务器上的资料库暂时没挂载）时先保留，之后的全量扫描里仍然不在才移除。立即移除：少了一大批也直接移除。扫描途中内容有变动或没扫完时都不删。";
 "tv_catalog_prune_mode_menu_format" = "服务端删掉的歌：%@";
 "tv_catalog_prune_held_format" = "服务端已不在的 %1$d 首暂时保留，再全量扫描 %2$d 次仍不在才移除";
 "tv_catalog_prune_held_immediate_format" = "服务端已不在的 %1$d 首暂时保留，再全量扫描 %2$d 次仍不在才移除；长按可改成立即移除";
