@@ -1917,6 +1917,7 @@
 		6B85210F058C84E396B2A43B /* PlaybackWordLyricsDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C2B682A62F4394D846BA786 /* PlaybackWordLyricsDiscovery.swift */; };
 		6B981CEF8EF05356009EB8AB /* FrameRateMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C30817B25ED4D5EA488C5AD /* FrameRateMonitor.swift */; };
 		6BA760AFE34C8C40F08B5935 /* DuplicateCleanupSelectionPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AD6D0166145F71D5F407F34 /* DuplicateCleanupSelectionPolicy.swift */; };
+		6BA8C3EF2889342DA00368E4 /* TVClassicTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08553E30190B9E6100FC7457 /* TVClassicTabBar.swift */; };
 		6BB70FAFADEDF9854FDC1FD4 /* SidecarWriteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0CD6571B6CA1E276A954F2F /* SidecarWriteService.swift */; };
 		6BC0FE15924608B84E0DE3A9 /* PagedCommitBatchesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CB93E4DC518902957FB8FEC /* PagedCommitBatchesTests.swift */; };
 		6BC4E05FA00815E72844501B /* TVSourceHTTPFailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC17EF2394EFD45DE69246A0 /* TVSourceHTTPFailureTests.swift */; };
@@ -4953,6 +4954,7 @@
 		0846A9E04404BAFD3DD1088C /* LyricSyllableWavePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricSyllableWavePolicy.swift; sourceTree = "<group>"; };
 		0847F0379DE6FD117B74A12A /* MusicLibrary+PagedCommitBatches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MusicLibrary+PagedCommitBatches.swift"; sourceTree = "<group>"; };
 		084B2D5E63FFB860DAEA3CAB /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/Localizable.strings; sourceTree = "<group>"; };
+		08553E30190B9E6100FC7457 /* TVClassicTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVClassicTabBar.swift; sourceTree = "<group>"; };
 		085DFD0DBF1B85D82AE401E0 /* iTunesLibrary.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = iTunesLibrary.framework; path = System/Library/Frameworks/iTunesLibrary.framework; sourceTree = SDKROOT; };
 		086A3336937576845E79321B /* TVPlayerBackdropViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVPlayerBackdropViews.swift; sourceTree = "<group>"; };
 		086F7E4EDFB6719527A8AECF /* MacSourcesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSourcesView.swift; sourceTree = "<group>"; };
@@ -11648,6 +11650,7 @@
 				F032004B023B2AE64349E763 /* TVArtistArtworkView.swift */,
 				FA2B5B65BBC4AABC33D4B523 /* TVArtistMetadataSectionView.swift */,
 				69F4B5C4C176602DE9DEB13F /* TVCatalogProgressOverlay.swift */,
+				08553E30190B9E6100FC7457 /* TVClassicTabBar.swift */,
 				9F771319484D0522D64838A8 /* TVCloudAuthView.swift */,
 				10F58085D12F458697FF2089 /* TVCloudSignInAgainView.swift */,
 				A99DC2BB09ABD813AB70724A /* TVCommentSettingsView.swift */,
@@ -15800,6 +15803,7 @@
 				B25D39602DAF5521CFAB0EEC /* TVArtwork.swift in Sources */,
 				F71064BDCCEB2F5D1F5CC801 /* TVAudioEngine.swift in Sources */,
 				DE836146D34DEA1D3AF903C0 /* TVCatalogProgressOverlay.swift in Sources */,
+				6BA8C3EF2889342DA00368E4 /* TVClassicTabBar.swift in Sources */,
 				D92A31FE90D512731C18E160 /* TVCloudAuthView.swift in Sources */,
 				4477A5D33B39DFC6B29D0D01 /* TVCloudConnectorFactory.swift in Sources */,
 				BD20EE3A0CB5A35C4FD2A68A /* TVCloudCredentialRecovery.swift in Sources */,
