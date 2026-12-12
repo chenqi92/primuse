@@ -315,7 +315,7 @@ public struct AudiobookshelfCatalogItem: Sendable, Equatable {
         switch self.mediaType {
         case .book:
             self.mediaIsComplete = media["audioFiles"] is [[String: Any]]
-            self.reportedAudioFileCount = absInt(media["numAudioFiles"]) ?? absInt(media["numTracks"])
+            self.reportedAudioFileCount = absInt(media["numTracks"]) ?? absInt(media["numAudioFiles"])
         case .podcast:
             self.mediaIsComplete = media["episodes"] is [[String: Any]]
             self.reportedAudioFileCount = absInt(media["numEpisodes"])
@@ -904,7 +904,7 @@ public actor AudiobookshelfServiceClient {
         )
     }
 
-    private struct ExpansionOutcome {
+    struct ExpansionOutcome {
         var items: [String: AudiobookshelfCatalogItem] = [:]
         var lastError: Error?
     }
@@ -912,7 +912,7 @@ public actor AudiobookshelfServiceClient {
     /// 精简行换成展开形态。先用批量接口一次取一批;服务端没有这个接口、拒绝了它,或某一批
     /// 没取回来,剩下的逐条取(同时几条,各重试一次)。单条取不回来只跳过它,不让一本书拖垮
     /// 整轮扫描;鉴权失败和取消照原样抛出。
-    private func expandedItems(ids: [String]) async throws -> ExpansionOutcome {
+    func expandedItems(ids: [String]) async throws -> ExpansionOutcome {
         var outcome = ExpansionOutcome()
         var remaining = ids
         if !batchExpandUnavailable {
@@ -1359,7 +1359,7 @@ public actor AudiobookshelfServiceClient {
 
     // MARK: Requests
 
-    private func authorizedJSON(
+    func authorizedJSON(
         path: String,
         queryItems: [URLQueryItem] = [],
         method: String = "GET",

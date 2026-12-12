@@ -41,7 +41,7 @@ extension AudiobookshelfSource: ServerBookIntroConnector {
     func bookMetadata(for path: String) async throws -> SpokenWordBookMetadata? {
         guard let reference = AudiobookshelfAPIProtocol.trackReference(from: path),
               case .file = reference.kind else { return nil }
-        if let cached = itemCache[reference.itemID], cached.listsLibraryFiles {
+        if let cached = recentItems.item(for: reference.itemID), cached.listsLibraryFiles {
             let meta = Self.catalogBookMetadata(from: cached)
             if meta.intro != nil, !meta.authors.isEmpty {
                 return meta
@@ -114,7 +114,7 @@ extension RoutedAudiobookshelfConnector: ServerBookIntroConnector {
 actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListingConnector {
     let sourceID: String
 
-    private let client: AudiobookshelfServiceClient
+    let client: AudiobookshelfServiceClient
     private let session: URLSession
     private let serverBaseURL: URL?
     private let audioCacheDirectory: URL
@@ -123,9 +123,13 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     private var verifiedRouteGeneration: UInt64?
     /// Set by `scanSongs` when the catalogue moved while it was being paged.
     private var catalogDriftInLastWalk = false
-    private var observedLibraries: [ServerLibraryDescriptor]?
-    /// 扫描时记下的条目(文件布局、章节),章节与进度换算要用;没有的播放时再取一次。
-    private var itemCache: [String: AudiobookshelfCatalogItem] = [:]
+    var observedLibraries: [ServerLibraryDescriptor]?
+    /// 章节、进度换算、文字稿要用的条目只留最近用过的几个(有上限,见 `AudiobookshelfRecentItems`);走查不往里放,没有的用到时再取一次。
+    private var recentItems = AudiobookshelfRecentItems()
+    /// 分页走查的布局与精简清单缓存(见 `AudiobookshelfSource+CatalogPaging.swift`)。
+    let catalogPaging: AudiobookshelfCatalogPaging.Configuration
+    var catalogLayout: AudiobookshelfCatalogLayout?
+    var catalogTrackTotal: (revision: String, total: Int?)?
     /// 为找文字稿向服务端重新取过条目的时刻(#461)。音频旁边没登记文字稿的书隔一阵才再取一次。
     private var transcriptItemFetchedAt: [String: Date] = [:]
 
@@ -140,10 +144,12 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
         authType: SourceAuthType,
         alternateTLSValidationHostname: String? = nil,
         excludedLibraryIDs: Set<String> = [],
-        transport: AudiobookshelfRequestTransport? = nil
+        transport: AudiobookshelfRequestTransport? = nil,
+        catalogPaging: AudiobookshelfCatalogPaging.Configuration = .standard
     ) {
         self.sourceID = sourceID
         self.excludedLibraryIDs = excludedLibraryIDs
+        self.catalogPaging = catalogPaging
         self.serverBaseURL = AudiobookshelfAPIProtocol.serverBaseURL(
             host: host,
             port: port,
@@ -222,12 +228,15 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     func disconnect() async {
         connected = false
         verifiedRouteGeneration = nil
+        recentItems.removeAll()
+        catalogLayout = nil
+        catalogTrackTotal = nil
         await client.invalidateSession()
     }
 
     // MARK: - Libraries
 
-    private func scannedLibraries() async throws -> [AudiobookshelfLibrary] {
+    func scannedLibraries() async throws -> [AudiobookshelfLibrary] {
         try await client.libraries().filter {
             $0.mediaType != .other && !excludedLibraryIDs.contains($0.id)
         }
@@ -319,19 +328,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
             for item in result.items {
                 try Task.checkCancellation()
                 guard walk.admit(item.id) else { continue }
-                itemCache[item.id] = item
-                let location = libraryFolderLocation(for: item, library: library)
-                for song in item.makeSongs(sourceID: sourceID) {
-                    let suffix = (song.filePath as NSString).pathExtension
-                    continuation.yield(
-                        ConnectorScannedSong(
-                            song: song,
-                            displayName: suffix.isEmpty ? song.title : "\(song.title).\(suffix)",
-                            titleMetadataInspected: true,
-                            folderLocation: location
-                        )
-                    )
-                }
+                for scanned in scannedSongs(for: item, in: library) { continuation.yield(scanned) }
             }
             received += result.rawCount
             guard SubsonicCatalogPagingPolicy.isWithinSongLimit(received) else {
@@ -339,6 +336,20 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
             }
             if walk.isFinished(offset: received, rawCount: result.rawCount, pageSize: pageSize) { break }
             page += 1
+        }
+    }
+
+    /// 一个条目出的歌(书的每个文件、播客的每一集),整库走查与分页走查共用,带同样的目录层级。
+    func scannedSongs(for item: AudiobookshelfCatalogItem, in library: AudiobookshelfLibrary) -> [ConnectorScannedSong] {
+        let location = libraryFolderLocation(for: item, library: library)
+        return item.makeSongs(sourceID: sourceID).map { song in
+            let suffix = (song.filePath as NSString).pathExtension
+            return ConnectorScannedSong(
+                song: song,
+                displayName: suffix.isEmpty ? song.title : "\(song.title).\(suffix)",
+                titleMetadataInspected: true,
+                folderLocation: location
+            )
         }
     }
 
@@ -395,12 +406,12 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
         }
     }
 
-    /// 扫描时见过的条目,播放时没有就再取一次(章节与进度换算要文件布局)。
+    /// 最近用过的条目,没有就向服务端取一次(章节与进度换算要文件布局)。
     func catalogItem(id: String) async throws -> AudiobookshelfCatalogItem? {
-        if let cached = itemCache[id] { return cached }
+        if let cached = recentItems.item(for: id) { return cached }
         try await connect()
         let item = try await client.item(id: id)
-        if let item { itemCache[id] = item }
+        if let item { recentItems.insert(item) }
         return item
     }
 
@@ -456,7 +467,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
         case .notPermitted:
             throw MusicServerDeletionError.notPermitted(.audiobookshelf)
         }
-        itemCache[reference.itemID] = nil
+        recentItems.remove(id: reference.itemID)
         let suffix = (path as NSString).pathExtension
         try? FileManager.default.removeItem(at: audioCacheDirectory.appendingPathComponent(
             CacheFileNamePolicy.make(path: path, preferredExtension: suffix.isEmpty ? "bin" : suffix)
@@ -527,24 +538,27 @@ extension AudiobookshelfSource: ServerListeningProgressConnector {
         }
         guard !wantedItemIDs.isEmpty else { return [] }
         try await connect()
+        // 按条目分组:每个有进度的条目只取一次(缓存有上限,不分组会来回淘汰重取)。
+        var progressByItem: [String: [AudiobookshelfMediaProgress]] = [:]
+        for progress in try await client.mediaProgress()
+        where wantedItemIDs.contains(progress.libraryItemID) && progress.lastUpdate != nil {
+            progressByItem[progress.libraryItemID, default: []].append(progress)
+        }
         var result: [ServerListeningProgress] = []
-        for progress in try await client.mediaProgress() where wantedItemIDs.contains(progress.libraryItemID) {
-            guard let stamp = progress.lastUpdate,
-                  let item = try await catalogItem(id: progress.libraryItemID) else { continue }
-            for track in item.trackProgress(from: progress) {
-                let path = AudiobookshelfAPIProtocol.trackPath(
-                    itemID: item.id,
-                    kind: track.kind,
-                    fileExtension: track.fileExtension
-                )
-                guard wanted.contains(path) else { continue }
-                result.append(ServerListeningProgress(
-                    songPath: path,
-                    position: track.position,
-                    duration: track.duration,
-                    isFinished: track.isFinished,
-                    updatedAt: stamp
-                ))
+        for (itemID, entries) in progressByItem {
+            guard let item = try await catalogItem(id: itemID) else { continue }
+            for progress in entries {
+                guard let stamp = progress.lastUpdate else { continue }
+                for track in item.trackProgress(from: progress) {
+                    let path = AudiobookshelfAPIProtocol.trackPath(
+                        itemID: item.id, kind: track.kind, fileExtension: track.fileExtension
+                    )
+                    guard wanted.contains(path) else { continue }
+                    result.append(ServerListeningProgress(
+                        songPath: path, position: track.position, duration: track.duration,
+                        isFinished: track.isFinished, updatedAt: stamp
+                    ))
+                }
             }
         }
         return result
@@ -684,14 +698,14 @@ extension AudiobookshelfSource: ServerTranscriptFileConnector {
 
     /// 找文字稿用的条目:手上的带着文件清单就用它,精简形态的(看不出旁边有什么文件)再取一次。
     private func transcriptItem(id: String) async throws -> (item: AudiobookshelfCatalogItem?, isFresh: Bool) {
-        if let cached = itemCache[id], cached.listsLibraryFiles { return (cached, false) }
+        if let cached = recentItems.item(for: id), cached.listsLibraryFiles { return (cached, false) }
         return (try await fetchTranscriptItem(id: id), true)
     }
 
     private func fetchTranscriptItem(id: String) async throws -> AudiobookshelfCatalogItem? {
         let item = try await client.item(id: id)
         transcriptItemFetchedAt[id] = Date()
-        itemCache[id] = item
+        if let item { recentItems.insert(item) } else { recentItems.remove(id: id) }
         return item
     }
 

@@ -1671,14 +1671,6 @@ enum PagedSongCatalogError: Error, Sendable, Equatable {
     case serverScanInProgress
 }
 
-struct PagedSongCatalogPage: Sendable {
-    let songs: [ConnectorScannedSong]
-    /// Includes non-audio rows that occupy the server's offset window, so
-    /// duplicate/moving-page detection remains aligned with `nextOffset`.
-    let itemIDs: [String]
-    let nextOffset: Int?
-}
-
 /// Songs can be published while optional album metadata is still being read.
 /// The caller applies the enrichment before committing the final snapshot.
 protocol ServerCatalogEnrichingConnector: MusicSourceConnector {

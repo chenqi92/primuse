@@ -963,6 +963,8 @@ targets:
       - path: Primuse/Services/Sources/IncrementalSongCatalogConnector.swift
       # 歌词旁路文件的目标与写回规则(从 MusicSourceProtocol.swift 拆出),连接器协议直接用到。
       - path: Primuse/Services/Sources/LyricsSidecarTarget.swift
+      # 分页目录的一页(从 MusicSourceProtocol.swift 拆出),分页目录协议直接用到。
+      - path: Primuse/Services/Sources/PagedSongCatalogPage.swift
       - path: Primuse/Services/Sources/ServerSearchProtocols.swift
       - path: Primuse/Services/Sources/WebDAVMultistatusParser.swift
       - path: Primuse/Services/Sources/LibNFSSession.swift

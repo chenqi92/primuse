@@ -4800,7 +4800,7 @@ extension ScanService {
                         page = PagedSongCatalogPage(
                             songs: page.songs,
                             itemIDs: keptItemIDs,
-                            nextOffset: page.nextOffset
+                            nextOffset: page.nextOffset, withholdsRemovals: page.withholdsRemovals
                         )
                     }
 
@@ -4823,9 +4823,9 @@ extension ScanService {
                         skippedRowCount = max(skippedRowCount, pageSongs.count - keptSongs.count)
                         pageSongs = keptSongs
                     }
-                    if skippedRowCount > 0 {
+                    if skippedRowCount > 0 || page.withholdsRemovals {
                         catalogDriftObserved = true
-                        plog("↻ \(source.name): \(skippedRowCount) row(s) at offset \(offset) were already staged; skipped")
+                        plog("↻ \(source.name): offset \(offset): \(skippedRowCount) row(s) already staged, unreadable or moved=\(page.withholdsRemovals); nothing removed this round")
                     }
                     pagesWithoutNewItems = receivedItemCount > 0 && page.itemIDs.isEmpty
                         ? pagesWithoutNewItems + 1 : 0

@@ -238,17 +238,17 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
 
     /// 走可续扫的分页暂存目录（`ResumablePagedSongCatalogConnector`）。整页
     /// 校验通过就落进私有 SQLite 暂存区，中断后能从下一页接着走，不必把 7 万
-    /// 首重新拉一遍。
+    /// 首重新拉一遍。Audiobookshelf 按条目（书、播客节目）分页，见 `AudiobookshelfCatalogPaging`。
     public var usesPagedCatalogStaging: Bool {
-        isSubsonicFamily || isMediaServer
+        isSubsonicFamily || isMediaServer || self == .audiobookshelf
     }
 
-    /// 目录在分页途中变了时能不能接着走。这两类服务器的每一行都带稳定 id，
+    /// 目录在分页途中变了时能不能接着走。这几类服务器的每一行都带稳定 id，
     /// 重复出现的行能认出来跳过，所以换到新修订继续读、结果只增改不删，比整轮
     /// 作废重来更可取 —— 公共大服务器几乎一直在入库，Navidrome 的文件监视也会
     /// 在走查中途推进 `lastScan`，严格快照永远走不完。删除仍然只认没漂移过的走查。
     public var toleratesPagedCatalogDrift: Bool {
-        isMediaServer || isSubsonicFamily
+        isMediaServer || isSubsonicFamily || self == .audiobookshelf
     }
 
     /// How much one completed catalogue walk may conclude about rows it did

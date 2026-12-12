@@ -1,0 +1,331 @@
+import Foundation
+import PrimuseKit
+import XCTest
+@testable import Primuse
+
+/// Audiobookshelf 走可续扫的分页暂存目录:用真的 `AudiobookshelfSource` 对一个假服务端(书库 + 播客库)扫描。
+/// 页宽与精简清单块调得很小,一轮走查就有好几页;按条目分页,被打断后从停下的那一页接着走,有条目没读到或库在
+/// 走查途中变了的那一轮只增改不删,播客新下载的单集不妨碍删除。
+@MainActor
+final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
+    private var server: FakeAudiobookshelfServer!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        server = FakeAudiobookshelfServer()
+    }
+
+    override func tearDown() async throws {
+        server = nil
+        try await super.tearDown()
+    }
+
+    private struct Rig {
+        let source: MusicSource
+        let connector: AudiobookshelfSource
+        let scan: ScanService
+        let store: SourcesStore
+        let manager: SourceManager
+        let library: MusicLibrary
+    }
+
+    private func makeRig(_ name: String) throws -> Rig {
+        let source = MusicSource(id: "\(name)-abs", name: "Audiobookshelf", type: .audiobookshelf, host: "abs.example.com")
+        let (library, _) = try makeLaunchedTwin(name, songs: Self.fixture(prefix: name))
+        let root = directory.appendingPathComponent("\(name)-abs-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
+        store.add(source)
+        let fake = server!
+        let connector = AudiobookshelfSource(
+            sourceID: source.id, host: "abs.example.com", port: nil, useSSL: true, basePath: nil,
+            username: "", secret: "fixture", authType: .apiKey,
+            transport: AudiobookshelfRequestTransport(
+                data: { try await fake.respond(to: $0) },
+                download: { _ in throw URLError(.unsupportedURL) }
+            ),
+            catalogPaging: .init(pageSongTarget: 4, listBlockSize: 2)
+        )
+        let scan = ScanService(
+            fileManager: ScanStateRootFileManager(root: root),
+            connectorProvider: { _ in connector },
+            diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) }
+        )
+        scan.serverCatalogRemovalModeHandler = { _ in .confirmFirst }
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        return Rig(source: source, connector: connector, scan: scan, store: store, manager: manager, library: library)
+    }
+
+    private func runScan(_ rig: Rig) async throws {
+        XCTAssertTrue(rig.scan.scanSource(
+            rig.source, sourceManager: rig.manager, library: rig.library, sourceStore: rig.store,
+            requestsContinuedProcessing: false
+        ))
+        await rig.scan.waitForActiveScansToComplete()
+        let deadline = ContinuousClock.now + .seconds(30)
+        while rig.scan.postScanMaintenance.pendingSourceIDs.contains(rig.source.id), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await rig.library.waitForPendingIndex()
+        _ = await rig.library.persistIncrementalWithoutWaitingForTheModel()
+    }
+
+    private func songCount(_ rig: Rig) -> Int {
+        rig.library.songCountsBySourceID()[rig.source.id] ?? 0
+    }
+
+    /// 书库 B1…B4(2、3、1、1 个文件),播客库 P1…P3(5、1、7 集),一共 20 首。库按 id 排:书库在前。
+    private func seedServer() async {
+        await server.addLibrary(id: "lib-books", name: "Books", mediaType: "book", items: [
+            .init(id: "B1", tracks: 2), .init(id: "B2", tracks: 3), .init(id: "B3", tracks: 1), .init(id: "B4", tracks: 1),
+        ])
+        await server.addLibrary(id: "lib-pods", name: "Podcasts", mediaType: "podcast", items: [
+            .init(id: "P1", tracks: 5), .init(id: "P2", tracks: 1), .init(id: "P3", tracks: 7),
+        ])
+    }
+
+    func testTheWalkPagesByItemsAndEpisodeCountsAndLandsEverySong() async throws {
+        await seedServer()
+        let rig = try makeRig("abs-pages")
+        try await runScan(rig)
+        XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+        XCTAssertEqual(songCount(rig), 20)
+        // 首页一条(B1);B2+B3 凑到 4 首;B4;P1 单独就超过;P2(下一条 P3 会超过);P3;最后收尾再读一次首页。
+        let pages = await server.expandedBatches
+        XCTAssertEqual(pages, [["B1"], ["B2", "B3"], ["B4"], ["P1"], ["P2"], ["P3"], ["B1"]])
+        // 文件夹层级随走查提交,回前台不会再触发整源重建。
+        XCTAssertFalse(SourceSyncFolderTopologyPolicy.requiresRebuild(
+            sourceType: .audiobookshelf, state: rig.scan.syncStates[rig.source.id]
+        ))
+        let libraries = await rig.connector.takeObservedServerLibraries()
+        XCTAssertEqual(Set(libraries?.map(\.id) ?? []), ["lib-books", "lib-pods"])
+        let statsRequests = await server.statsRequests
+        XCTAssertGreaterThan(statsRequests, 0, "the walk asked for the expected total")
+    }
+
+    func testAnInterruptedWalkResumesFromTheStagedPage() async throws {
+        await seedServer()
+        let rig = try makeRig("abs-resume")
+        await server.failExpansion(of: "P1")
+        try await runScan(rig)
+        XCTAssertEqual(rig.scan.scanStates[rig.source.id]?.hasPendingWork, true, "the checkpoint is kept")
+        XCTAssertEqual(songCount(rig), 7, "the books staged before the failure are already in the library")
+
+        await server.failExpansion(of: nil)
+        await server.resetLog()
+        try await runScan(rig)
+        XCTAssertEqual(songCount(rig), 20)
+        // 从失败的那一页接着走,书一本都不再取;最后的 B1 是收尾时的首页核对。
+        let resumed = await server.expandedBatches
+        XCTAssertEqual(resumed, [["P1"], ["P2"], ["P3"], ["B1"]])
+    }
+
+    func testAPageWithAnUnreadItemRemovesNothingUntilEveryItemIsReadAgain() async throws {
+        await seedServer()
+        let rig = try makeRig("abs-unread")
+        try await runScan(rig)
+        XCTAssertEqual(songCount(rig), 20)
+
+        // B3 与 B2 同一页:B2 读得到、B3 读不到,这一页只增改不删。
+        await server.removeItem("P3")
+        await server.makeUnreadable("B3")
+        try await runScan(rig)
+        XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+        XCTAssertEqual(songCount(rig), 20, "a walk that could not read B3 removes nothing, not even P3")
+
+        await server.makeUnreadable(nil)
+        try await runScan(rig)
+        XCTAssertEqual(songCount(rig), 13, "a walk that read everything removes P3's seven episodes")
+    }
+
+    func testEpisodesDownloadedDuringTheWalkDoNotStopRemovals() async throws {
+        await seedServer()
+        let rig = try makeRig("abs-episodes")
+        try await runScan(rig)
+        XCTAssertEqual(songCount(rig), 20)
+
+        await server.removeItem("B4")
+        // 走到第二页之后 P1 又下载了两集:条目没变,修订不变。
+        await server.afterBatch(2, .setTracks("P1", 7))
+        try await runScan(rig)
+        XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+        XCTAssertEqual(songCount(rig), 21, "B4 is removed and the two new episodes are added")
+    }
+
+    func testAnItemRemovedDuringTheWalkKeepsEveryRowThisRound() async throws {
+        await seedServer()
+        let rig = try makeRig("abs-moved")
+        try await runScan(rig)
+        XCTAssertEqual(songCount(rig), 20)
+
+        // 读完前两页之后 B1 被删:书库后面的条目前移一位,这一轮按漂移处理。
+        await server.afterBatch(2, .removeItem("B1"))
+        try await runScan(rig)
+        XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+        XCTAssertEqual(songCount(rig), 20, "nothing is removed by a walk that saw the catalogue move")
+
+        try await runScan(rig)
+        XCTAssertEqual(songCount(rig), 18, "the next still walk removes B1's two files")
+    }
+}
+
+/// 假的 Audiobookshelf 服务端:库、条目(每条几个文件或几集),按入库顺序分页;可以让某一条取不回来、
+/// 在第几次批量展开之后改目录。
+actor FakeAudiobookshelfServer {
+    struct Item: Sendable {
+        var id: String
+        var tracks: Int
+        /// 入库先后(毫秒偏移),加库时按顺序给,删掉别的条目也不变。
+        var added = 0
+    }
+
+    enum Change: Sendable {
+        case setTracks(String, Int)
+        case removeItem(String)
+    }
+
+    private struct Library {
+        var id: String
+        var name: String
+        var mediaType: String
+        var items: [Item]
+    }
+
+    private var libraries: [Library] = []
+    private var failing: String?
+    private var unreadable: String?
+    private var batchCount = 0
+    private var pendingChange: (after: Int, change: Change)?
+    private(set) var expandedBatches: [[String]] = []
+    private(set) var statsRequests = 0
+
+    func addLibrary(id: String, name: String, mediaType: String, items: [Item]) {
+        let base = libraries.reduce(0) { $0 + $1.items.count }
+        let stamped = items.enumerated().map { index, item -> Item in
+            var stamped = item
+            stamped.added = (base + index) * 1_000
+            return stamped
+        }
+        libraries.append(Library(id: id, name: name, mediaType: mediaType, items: stamped))
+    }
+
+    func failExpansion(of itemID: String?) { failing = itemID }
+    func makeUnreadable(_ itemID: String?) { unreadable = itemID }
+    func resetLog() { expandedBatches = [] }
+    func removeItem(_ itemID: String) { removeItemNow(itemID) }
+
+    func removeItemNow(_ itemID: String) {
+        for index in libraries.indices { libraries[index].items.removeAll { $0.id == itemID } }
+    }
+
+    func setTracks(of itemID: String, to count: Int) {
+        for index in libraries.indices {
+            for item in libraries[index].items.indices where libraries[index].items[item].id == itemID {
+                libraries[index].items[item].tracks = count
+            }
+        }
+    }
+
+    func afterBatch(_ count: Int, _ change: Change) {
+        batchCount = 0
+        pendingChange = (count, change)
+    }
+
+    func respond(to request: URLRequest) throws -> (Data, URLResponse) {
+        let url = try XCTUnwrap(request.url)
+        let parts = url.path.split(separator: "/").map(String.init)
+        let query = Dictionary(
+            (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+            uniquingKeysWith: { _, last in last }
+        )
+        switch parts {
+        case ["api", "libraries"]:
+            let listed = libraries.enumerated().map { index, library -> [String: Any] in
+                ["id": library.id, "name": library.name, "mediaType": library.mediaType, "displayOrder": index]
+            }
+            return try Self.json(url, ["libraries": listed] as [String: Any])
+        case let path where path.count == 4 && path[1] == "libraries" && path[3] == "items":
+            guard let library = libraries.first(where: { $0.id == path[2] }) else { return try Self.json(url, [String: Any](), status: 404) }
+            let limit = Int(query["limit"] ?? "") ?? 0
+            let page = Int(query["page"] ?? "") ?? 0
+            let ordered = query["desc"] == "1" ? Array(library.items.reversed()) : library.items
+            let start = min(page * limit, ordered.count)
+            let slice = ordered[start..<min(start + limit, ordered.count)]
+            let body: [String: Any] = ["total": library.items.count, "page": page,
+                                       "results": slice.map { Self.minified($0, library: library) }]
+            return try Self.json(url, body)
+        case let path where path.count == 4 && path[1] == "libraries" && path[3] == "stats":
+            statsRequests += 1
+            guard let library = libraries.first(where: { $0.id == path[2] }) else { return try Self.json(url, [String: Any](), status: 404) }
+            let stats: [String: Any] = ["totalItems": library.items.count,
+                                        "numAudioTracks": library.items.reduce(0) { $0 + $1.tracks }]
+            return try Self.json(url, stats)
+        case ["api", "items", "batch", "get"]:
+            let body = try XCTUnwrap(request.httpBody)
+            let payload = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let ids = try XCTUnwrap(payload["libraryItemIds"] as? [String])
+            if let failing, ids.contains(failing) { throw URLError(.networkConnectionLost) }
+            expandedBatches.append(ids)
+            let found = ids.compactMap { id in expanded(id) }.filter { ($0["id"] as? String) != unreadable }
+            defer { applyPendingChange() }
+            return try Self.json(url, ["libraryItems": found] as [String: Any])
+        case let path where path.count == 3 && path[1] == "items":
+            if path[2] == failing { throw URLError(.networkConnectionLost) }
+            guard path[2] != unreadable, let item = expanded(path[2]) else { return try Self.json(url, [String: Any](), status: 500) }
+            return try Self.json(url, item)
+        case ["api", "me"]:
+            return try Self.json(url, ["mediaProgress": [Any]()] as [String: Any])
+        default:
+            return try Self.json(url, [String: Any](), status: 404)
+        }
+    }
+
+    private func applyPendingChange() {
+        batchCount += 1
+        guard let pending = pendingChange, batchCount == pending.after else { return }
+        pendingChange = nil
+        switch pending.change {
+        case .setTracks(let id, let count): setTracks(of: id, to: count)
+        case .removeItem(let id): removeItemNow(id)
+        }
+    }
+
+    private func expanded(_ id: String) -> [String: Any]? {
+        for library in libraries {
+            guard let item = library.items.first(where: { $0.id == id }) else { continue }
+            var row = Self.minified(item, library: library)
+            var media = row["media"] as? [String: Any] ?? [:]
+            let files = (0..<item.tracks).map { index -> [String: Any] in
+                ["ino": "\(id)-\(index)", "index": index + 1, "duration": 60.0,
+                 "metadata": ["filename": "\(index + 1).mp3", "ext": ".mp3", "size": 1_000]]
+            }
+            if library.mediaType == "podcast" {
+                media["episodes"] = files.enumerated().map { index, file -> [String: Any] in
+                    ["id": "\(id)-ep\(index)", "index": index + 1, "title": "\(id) episode \(index + 1)",
+                     "publishedAt": 1_700_000_000_000 + index * 1_000, "audioFile": file]
+                }
+            } else {
+                media["audioFiles"] = files
+            }
+            row["media"] = media
+            return row
+        }
+        return nil
+    }
+
+    private static func minified(_ item: Item, library: Library) -> [String: Any] {
+        var media: [String: Any] = ["metadata": ["title": item.id, "authors": [["id": "au-1", "name": "Author"]]]]
+        if library.mediaType == "podcast" {
+            if item.tracks > 0 { media["numEpisodes"] = item.tracks }
+        } else {
+            media["numTracks"] = item.tracks
+            media["numAudioFiles"] = item.tracks
+        }
+        return ["id": item.id, "libraryId": library.id, "mediaType": library.mediaType,
+                "addedAt": 1_690_000_000_000 + item.added, "updatedAt": 1_690_000_000_000, "media": media]
+    }
+
+    private static func json(_ url: URL, _ object: Any, status: Int = 200) throws -> (Data, URLResponse) {
+        (try JSONSerialization.data(withJSONObject: object),
+         HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+}
